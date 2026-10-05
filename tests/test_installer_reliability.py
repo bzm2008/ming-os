@@ -73,6 +73,7 @@ def create_installed_root(root, uuid="790ec0ef-1111-2222-3333-444444444444"):
         "usr/bin/pkexec",
         "usr/bin/startxfce4",
         "usr/bin/xfce4-session",
+        "usr/bin/xfwm4",
         "usr/local/bin/ming-phone-desktop",
         "usr/local/bin/ming-session-healthcheck",
     ):
@@ -396,6 +397,55 @@ class InstallerReceiptContracts(unittest.TestCase):
 
         self.assertFalse(result["ok"], result)
         self.assertTrue(any("slot B initrd.img" in error for error in result["errors"]))
+
+    def test_installed_gate_requires_a_real_window_manager_binary(self):
+        """Reverse verification: hiding usr/bin/xfwm4 must make the gate fail."""
+        verifier = load_verifier()
+        self.assertIn("usr/bin/xfwm4", verifier.REQUIRED_DESKTOP_EXECUTABLES)
+        uuid = "790ec0ef-1111-2222-3333-444444444444"
+        with tempfile.TemporaryDirectory() as directory:
+            target = pathlib.Path(directory) / "target"
+            create_installed_root(target, uuid)
+            accepted = verifier.verify_installed(target, expected_root_uuid=uuid)
+            (target / "usr/bin/xfwm4").unlink()
+            rejected = verifier.verify_installed(target, expected_root_uuid=uuid)
+        self.assertFalse(
+            any("usr/bin/xfwm4" in item for item in accepted["errors"]), accepted["errors"]
+        )
+        self.assertTrue(
+            any(
+                "Installed desktop executable is missing: usr/bin/xfwm4" in item
+                for item in rejected["errors"]
+            ),
+            rejected["errors"],
+        )
+
+    def test_installed_gate_measures_the_dpkg_package_state(self):
+        """A readable database without xfwm4 is refused; missing database is tolerated."""
+        verifier = load_verifier()
+        self.assertIn("xfwm4", verifier.REQUIRED_INSTALLED_PACKAGES)
+        uuid = "790ec0ef-1111-2222-3333-444444444444"
+        with tempfile.TemporaryDirectory() as directory:
+            target = pathlib.Path(directory) / "target"
+            create_installed_root(target, uuid)
+            write(target, "var/lib/dpkg/status", "Package: bash\nStatus: install ok installed\n")
+            missing = verifier.verify_installed(target, expected_root_uuid=uuid)
+            write(target, "var/lib/dpkg/status", "Package: xfwm4\nStatus: install ok installed\n")
+            present = verifier.verify_installed(target, expected_root_uuid=uuid)
+            (target / "var/lib/dpkg/status").unlink()
+            unreadable = verifier.verify_installed(target, expected_root_uuid=uuid)
+        self.assertTrue(
+            any("does not have package installed: xfwm4" in item for item in missing["errors"]),
+            missing["errors"],
+        )
+        self.assertFalse(
+            any("does not have package installed" in item for item in present["errors"]),
+            present["errors"],
+        )
+        self.assertFalse(
+            any("does not have package installed" in item for item in unreadable["errors"]),
+            unreadable["errors"],
+        )
 
     def test_legacy_mbr_final_boot_gate_accepts_bios_ab_grub(self):
         verifier = load_verifier()

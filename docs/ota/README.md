@@ -40,3 +40,30 @@ Release acceptance still required:
 - verify both `Ming OS slot A/B` GRUB entries can boot and share one GRUB environment;
 - verify the layout manifest remains available through updates and rollback;
 - run power-loss, corrupt-image, no-space and failed-health VM tests.
+
+## Patch-level package delivery (`apt_packages`)
+
+A patch-level manifest may name Debian packages that the updater installs with APT
+while applying the patch:
+
+```json
+{
+  "version": "26.4.1",
+  "update_type": "patch",
+  "apt_packages": ["xfwm4"]
+}
+```
+
+- The client reads `.apt_packages[]` (strings only, sorted) and installs each entry
+  through APT — see `modules/06_ota_update.sh::patch_update()`.
+- **`is_safe_apt_package()` validates the *format* only** (a Debian package name
+  with an optional `=version`, rejecting a trailing `-` or `+`).  It is **not** a
+  security allowlist: any well-formed name in the manifest is installed, so the
+  signature on the manifest is the trust boundary.
+- Delivering a **new** dependency to already-installed systems is supported and is
+  the intended remedy for the missing window manager: images built before
+  2026-10-05 shipped without `xfwm4`, so those desktops have no decorations, focus
+  handling or EWMH (the taskbar may also fail to appear).  Their users need one
+  update run to receive it.  The installed-system gate now also measures the
+  window manager binary and the `xfwm4` package, so a new image cannot ship
+  without one again.

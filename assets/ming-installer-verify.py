@@ -54,8 +54,15 @@ REQUIRED_DESKTOP_EXECUTABLES = (
     "usr/sbin/lightdm",
     "usr/bin/startxfce4",
     "usr/bin/xfce4-session",
+    # The window manager was absent from the product recipe until 2026-10-05 and
+    # nothing measured it, so images with no WM at all passed every gate while the
+    # desktop had no decorations, focus or EWMH.  Require the real binary.
+    "usr/bin/xfwm4",
     "usr/local/bin/ming-phone-desktop",
     "usr/local/bin/ming-session-healthcheck",
+)
+REQUIRED_INSTALLED_PACKAGES = (
+    "xfwm4",
 )
 REQUIRED_ADMIN_EXECUTABLES = (
     "usr/bin/sudo",
@@ -783,6 +790,41 @@ def _safe_profile_path(root_path: Path, home: str, relative: str) -> Path | None
         if stat.S_ISLNK(metadata.st_mode):
             return None
     return current
+
+
+def _validate_installed_packages(
+    root_path: Path,
+    errors: list[str],
+    packages: tuple[str, ...] = REQUIRED_INSTALLED_PACKAGES,
+) -> None:
+    """Measure the target's own dpkg database for the required packages.
+
+    Matching a script's text is not evidence that a package is installed - that
+    blind spot is exactly how every image shipped without a window manager.  The
+    binary assertion above stays primary; this only refuses a target whose dpkg
+    database is readable and does not list the package as installed.  Unreadable
+    or absent databases are tolerated so fixture/recovery targets do not fail.
+    """
+    try:
+        status_text = (root_path / "var/lib/dpkg/status").read_text(
+            encoding="utf-8", errors="replace"
+        )
+    except OSError:
+        return
+    installed: set[str] = set()
+    for stanza in status_text.split("\n\n"):
+        name = ""
+        state = ""
+        for line in stanza.splitlines():
+            if line.startswith("Package: "):
+                name = line[len("Package: "):].strip()
+            elif line.startswith("Status: "):
+                state = line[len("Status: "):].strip()
+        if name and state == "install ok installed":
+            installed.add(name)
+    for package in packages:
+        if package not in installed:
+            errors.append(f"Installed system does not have package installed: {package}")
 
 
 def _validate_installed_profile(
@@ -1784,6 +1826,7 @@ def verify_installed(
         path = root_path / relative
         if not path.is_file() or not os.access(path, os.X_OK):
             errors.append(f"Installed desktop executable is missing: {relative}")
+    _validate_installed_packages(root_path, errors)
     for relative in REQUIRED_DESKTOP_FILES:
         if relative.startswith("home/user/"):
             # The user-specific healthcheck is validated against the account

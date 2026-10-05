@@ -68,6 +68,7 @@ def write_installed_desktop(root, uuid):
         "usr/bin/pkexec",
         "usr/bin/startxfce4",
         "usr/bin/xfce4-session",
+        "usr/bin/xfwm4",
         "usr/local/bin/ming-phone-desktop",
         "usr/local/bin/ming-session-healthcheck",
     ):

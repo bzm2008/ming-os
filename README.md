@@ -101,6 +101,18 @@ onion-update download
 sudo onion-update install
 ```
 
+### Already installed Ming OS 26.4.1 or earlier: run one update
+
+Images built before 2026-10-05 shipped **without a window manager** (`xfwm4`).
+On such an installation the desktop has no window decorations, windows cannot be
+dragged by their title bar, clicking a window does not give it focus, and the
+Ming taskbar may never become visible.
+
+Run one update (the desktop update button, or `sudo onion-update install`) and
+then log out and back in. Patch-level updates install packages named in the
+signed manifest (`apt_packages`), which is how the window manager reaches
+already-installed systems; see `docs/ota/README.md`.
+
 Expected public OTA response:
 
 ```json
