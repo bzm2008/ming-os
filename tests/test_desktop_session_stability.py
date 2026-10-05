@@ -1,4 +1,5 @@
 import json
+import os
 import pathlib
 import subprocess
 import tempfile
@@ -83,6 +84,113 @@ class DesktopSessionStabilityContracts(unittest.TestCase):
         for source in (PHONE, DRAWER):
             self.assertIn("ming-session-healthcheck", source)
             self.assertIn("session_ready", source)
+
+    def test_taskbar_visibility_requires_a_mapped_dock_window(self):
+        """Audit A: a missing probe tool must fail the check, never pass it."""
+        session = generated_script(
+            "cat > /usr/local/bin/ming-session-healthcheck << 'MINGSESSIONHEALTH'",
+            "MINGSESSIONHEALTH",
+        )
+        probe = session.split("taskbar_window_visible() {", 1)[1].split("\n}", 1)[0]
+        self.assertNotIn("|| return 0", probe)  # no self-accepting branch
+        self.assertIn("wmctrl is unavailable", probe)
+        self.assertIn("xwininfo -id", probe)
+        self.assertIn("Map State", probe)
+        self.assertIn("Absolute upper-left", probe)
+        self.assertIn("_NET_WM_STATE_HIDDEN", probe)
+        self.assertIn("_NET_WM_WINDOW_TYPE_DOCK", probe)
+        # The JSON states what "visible" does and does not claim (audit E).
+        self.assertIn('"visible_probe"', session)
+        self.assertIn("xid+mapstate+geometry+ewmh+dock-type", session)
+        self.assertIn("NOT a", session)
+
+    def test_visibility_probes_never_accept_a_missing_wmctrl(self):
+        """Audit A applies to every probe that feeds the JSON contract."""
+        session = generated_script(
+            "cat > /usr/local/bin/ming-session-healthcheck << 'MINGSESSIONHEALTH'",
+            "MINGSESSIONHEALTH",
+        )
+        self.assertNotIn("wmctrl >/dev/null 2>&1 || return 0", session)
+        self.assertIn("dock visibility probe inconclusive", session)
+        watchdog = generated_script(
+            "cat > /usr/local/bin/ming-dock-watchdog << 'MINGDOCKWATCH'", "MINGDOCKWATCH"
+        )
+        probe = watchdog.split("dock_window_visible() {", 1)[1].split("\n}", 1)[0]
+        self.assertNotIn("|| return 0", probe)
+        self.assertIn("command -v wmctrl >/dev/null 2>&1 || return 1", probe)
+
+    def test_taskbar_visibility_probe_behaviour_with_stub_tools(self):
+        """Direct evidence for audit A: run the extracted probe against stubs."""
+        session = generated_script(
+            "cat > /usr/local/bin/ming-session-healthcheck << 'MINGSESSIONHEALTH'",
+            "MINGSESSIONHEALTH",
+        )
+        probe_body = session.split("taskbar_window_visible() {", 1)[1].split("\n}", 1)[0]
+        probe = "taskbar_window_visible() {" + probe_body + "\n}"
+
+        def stubs(state="", window_type="_NET_WM_WINDOW_TYPE_DOCK",
+                  map_state="IsViewable", pos_x=230):
+            return {
+                "wmctrl": "printf '%s\\n' '0x03400007  0 ming-taskbar.Ming-taskbar  host Ming Taskbar'\n",
+                "xwininfo": (
+                    'if [ "$1" = "-root" ]; then printf "Width: 1280\\nHeight: 800\\n"; exit 0; fi\n'
+                    f'printf "Map State: {map_state}\\nAbsolute upper-left X: {pos_x}\\n'
+                    'Absolute upper-left Y: 734\\nWidth: 820\\nHeight: 56\\n"\n'
+                ),
+                "xprop": (
+                    'case "$*" in\n'
+                    f'  *_NET_WM_STATE*) printf "_NET_WM_STATE(ATOM) = {state}\\n" ;;\n'
+                    f'  *_NET_WM_WINDOW_TYPE*) printf "_NET_WM_WINDOW_TYPE(ATOM) = {window_type}\\n" ;;\n'
+                    "esac\n"
+                ),
+            }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bindir = pathlib.Path(tmp, "bin")
+            bindir.mkdir()
+            harness = pathlib.Path(tmp, "harness.sh")
+            harness.write_text(
+                "log() { printf '[log] %s\\n' \"$*\"; }\n"
+                "taskbar_running() { return 0; }\n"
+                'x11_call() { "$@"; }\n'
+                + probe
+                + "\ntaskbar_window_visible\n"
+            )
+
+            def run(stub_set, minimal_path):
+                for stale in bindir.iterdir():
+                    stale.unlink()
+                for name, body in stub_set.items():
+                    script = bindir / name
+                    script.write_text("#!/bin/sh\n" + body)
+                    script.chmod(0o755)
+                path = str(bindir) if minimal_path else f"{bindir}:/usr/bin:/bin"
+                return subprocess.run(
+                    ["/bin/bash", str(harness)],
+                    capture_output=True,
+                    text=True,
+                    env=dict(os.environ, PATH=path),
+                )
+
+            # No wmctrl on a minimal PATH: must fail loudly, not self-accept.
+            missing = run({}, minimal_path=True)
+            self.assertNotEqual(0, missing.returncode, missing.stdout)
+            self.assertIn("wmctrl is unavailable", missing.stdout + missing.stderr)
+
+            # A mapped, on-screen dock window is the only accepted shape.
+            accepted = run(stubs(), minimal_path=False)
+            self.assertEqual(0, accepted.returncode, accepted.stdout + accepted.stderr)
+
+            for name, kwargs, expected in (
+                ("hidden", {"state": "_NET_WM_STATE_HIDDEN"}, "is hidden"),
+                ("off-screen", {"pos_x": 5000}, "off-screen"),
+                ("not-a-dock", {"window_type": "_NET_WM_WINDOW_TYPE_NORMAL"}, "not a dock window"),
+                ("unmapped", {"map_state": "IsUnMapped"}, "not viewable"),
+            ):
+                with self.subTest(case=name):
+                    result = run(stubs(**kwargs), minimal_path=False)
+                    self.assertNotEqual(0, result.returncode, result.stdout)
+                    self.assertIn(expected, result.stdout + result.stderr)
 
     def test_taskbar_visibility_failure_path_backs_off_instead_of_retrying_forever(self):
         """The 2026-10-04 VM run retried the taskbar repair every ~25s forever."""

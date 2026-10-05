@@ -4116,7 +4116,8 @@ dock_process_running() {
 
 dock_window_visible() {
     dock_process_running || return 1
-    command -v wmctrl >/dev/null 2>&1 || return 0
+    # A missing probe tool must never read as "visible" (adversarial audit A).
+    command -v wmctrl >/dev/null 2>&1 || return 1
     local size sw sh
     size="$(xrandr --current 2>/dev/null | awk '/\*/ {print $1; exit}')"
     sw="${size%x*}"
@@ -5356,9 +5357,61 @@ taskbar_running() {
 
 taskbar_window_visible() {
     taskbar_running || return 1
-    command -v wmctrl >/dev/null 2>&1 || return 0
-    x11_call wmctrl -lx 2>/dev/null |
-        awk 'tolower($0) ~ /ming-taskbar|ming taskbar/ {found=1} END {exit !found}'
+    # Never accept a window because a probe tool is missing: the first VM round
+    # reported visible:true from a host without wmctrl (adversarial audit A).
+    if ! command -v wmctrl >/dev/null 2>&1; then
+        log 'taskbar visibility probe inconclusive: wmctrl is unavailable'
+        return 1
+    fi
+    if ! command -v xwininfo >/dev/null 2>&1; then
+        log 'taskbar visibility probe inconclusive: xwininfo is unavailable'
+        return 1
+    fi
+    local window_id geometry map_state width height pos_x pos_y root_width root_height
+    window_id="$(x11_call wmctrl -lx 2>/dev/null \
+        | awk 'tolower($0) ~ /ming-taskbar|ming taskbar/ {print $1; exit}')"
+    if [[ -z "${window_id}" ]]; then
+        log 'taskbar window is not listed by the window manager'
+        return 1
+    fi
+    geometry="$(x11_call xwininfo -id "${window_id}" 2>/dev/null || true)"
+    map_state="$(awk -F': *' '/Map State/ {print $2; exit}' <<<"${geometry}")"
+    if [[ "${map_state}" != "IsViewable" ]]; then
+        log "taskbar window ${window_id} is not viewable (Map State: ${map_state:-unknown})"
+        return 1
+    fi
+    width="$(awk -F': *' '/Width/ {print $2; exit}' <<<"${geometry}")"
+    height="$(awk -F': *' '/Height/ {print $2; exit}' <<<"${geometry}")"
+    pos_x="$(awk -F': *' '/Absolute upper-left X/ {print $2; exit}' <<<"${geometry}")"
+    pos_y="$(awk -F': *' '/Absolute upper-left Y/ {print $2; exit}' <<<"${geometry}")"
+    root_width="$(x11_call xwininfo -root 2>/dev/null | awk -F': *' '/Width/ {print $2; exit}')"
+    root_height="$(x11_call xwininfo -root 2>/dev/null | awk -F': *' '/Height/ {print $2; exit}')"
+    if ! [[ "${width}" =~ ^[0-9]+$ && "${height}" =~ ^[0-9]+$ ]] \
+        || ! [[ "${pos_x}" =~ ^-?[0-9]+$ && "${pos_y}" =~ ^-?[0-9]+$ ]] \
+        || ! [[ "${root_width}" =~ ^[0-9]+$ && "${root_height}" =~ ^[0-9]+$ ]]; then
+        log "taskbar geometry probe failed for ${window_id}"
+        return 1
+    fi
+    if (( width <= 0 || height <= 0 )); then
+        log "taskbar window ${window_id} has a degenerate size (${width}x${height})"
+        return 1
+    fi
+    if (( pos_x >= root_width || pos_y >= root_height \
+        || pos_x + width <= 0 || pos_y + height <= 0 )); then
+        log "taskbar window ${window_id} is off-screen (${pos_x},${pos_y} ${width}x${height} of ${root_width}x${root_height})"
+        return 1
+    fi
+    if x11_call xprop -id "${window_id}" _NET_WM_STATE 2>/dev/null \
+        | grep -q '_NET_WM_STATE_HIDDEN'; then
+        log "taskbar window ${window_id} is hidden (_NET_WM_STATE_HIDDEN)"
+        return 1
+    fi
+    if ! x11_call xprop -id "${window_id}" _NET_WM_WINDOW_TYPE 2>/dev/null \
+        | grep -q '_NET_WM_WINDOW_TYPE_DOCK'; then
+        log "taskbar window ${window_id} is not a dock window"
+        return 1
+    fi
+    return 0
 }
 
 plank_window_visible() {
@@ -5371,7 +5424,10 @@ plank_window_visible() {
         run_bounded "${PROBE_TIMEOUT}" /usr/local/bin/ming-plank-watchdog --check
         return $?
     fi
-    command -v wmctrl >/dev/null 2>&1 || return 0
+    if ! command -v wmctrl >/dev/null 2>&1; then
+        log 'dock visibility probe inconclusive: wmctrl is unavailable'
+        return 1
+    fi
     x11_call wmctrl -lx 2>/dev/null | awk 'tolower($3) ~ /plank/ {found=1} END {exit !found}'
 }
 
@@ -5773,7 +5829,12 @@ payload = {
     "xfce_panel": {"running": boolean("MING_PANEL_RUNNING")},
     "taskbar": {
         "running": boolean("MING_TASKBAR_RUNNING"),
+        # "visible" means the strict probe passed - the window manager lists a
+        # taskbar window that is mapped (IsViewable), on-screen, not
+        # _NET_WM_STATE_HIDDEN and typed _NET_WM_WINDOW_TYPE_DOCK.  It is NOT a
+        # pixel or interaction test (adversarial audit A/E).
         "visible": boolean("MING_TASKBAR_VISIBLE"),
+        "visible_probe": "xid+mapstate+geometry+ewmh+dock-type",
         "pid_count": integer("MING_TASKBAR_PID_COUNT"),
         "elapsed_ms": integer("MING_TASKBAR_ELAPSED_MS"),
         "restarts": integer("MING_TASKBAR_RESTARTS"),
@@ -9701,7 +9762,27 @@ fi
 desktop_running() {
     pgrep -u "$(id -u)" -x xfdesktop >/dev/null 2>&1
 }
-root_pixmap() {
+phone_desktop_owns_wallpaper() {
+    # Ming Phone Desktop renders the wallpaper itself, so once it is ready the
+    # xfdesktop desktop window is covered and xfdesktop need not take part.
+    [[ -s "${HOME}/.cache/ming-os/ming-phone-desktop.ready" ]]
+}
+desktop_layer_window() {
+    command -v xprop >/dev/null 2>&1 || return 1
+    # This xfdesktop publishes its desktop window here and never sets
+    # _XROOTPMAP_ID, so this is the property that reflects real painting.
+    xprop -root XFCE_DESKTOP_WINDOW 2>/dev/null \
+        | sed -n 's/.*# *\(0x[0-9a-fA-F]*\).*/\1/p'
+}
+desktop_layer_viewable() {
+    local window_id
+    window_id="$(desktop_layer_window || true)"
+    [[ -n "${window_id}" ]] || return 1
+    command -v xwininfo >/dev/null 2>&1 || return 1
+    xwininfo -id "${window_id}" 2>/dev/null | grep -q 'Map State: IsViewable'
+}
+root_pixmap_legacy() {
+    # Reference only: never part of the success decision (audit B).
     command -v xprop >/dev/null 2>&1 || return 1
     xprop -root _XROOTPMAP_ID 2>/dev/null | sed -n 's/.*# *\(0x[0-9a-fA-F]*\).*/\1/p'
 }
@@ -9713,23 +9794,25 @@ else
     log_line "xfdesktop is unavailable; cannot render ${wallpaper}"
     exit 1
 fi
-# Returning success after merely spawning xfdesktop is how the 2026-10-04 VM
-# shipped a blank desktop: the helper exited 0 while _XROOTPMAP_ID stayed 0x0.
-# Wait (bounded) for the root pixmap, and only report failure when nothing is
-# running that could still paint it.
+# Success must reflect real painting, not the act of spawning a process: the
+# first VM round exited 0 while _XROOTPMAP_ID stayed 0x0, and that property is not
+# even set by this xfdesktop (adversarial audit B).
+if phone_desktop_owns_wallpaper; then
+    log_line "phone desktop owns the wallpaper; xfdesktop participation is not required"
+    exit 0
+fi
 for _attempt in $(seq 1 20); do
-    pixmap="$(root_pixmap || true)"
-    if [[ -n "${pixmap}" && "${pixmap}" != "0x0" ]]; then
-        log_line "root pixmap is set (${pixmap})"
+    if desktop_layer_viewable; then
+        log_line "desktop layer is viewable ($(desktop_layer_window || printf 'none'))"
         exit 0
     fi
     sleep 0.5
 done
 if desktop_running; then
-    log_line "xfdesktop is running but _XROOTPMAP_ID is still unset on DISPLAY=${display}; leaving it to repaint"
+    log_line "xfdesktop is running but no viewable desktop layer is mapped on DISPLAY=${display}; leaving it to repaint (legacy _XROOTPMAP_ID=$(root_pixmap_legacy || printf 'none'))"
     exit 0
 fi
-log_line "failed to render ${wallpaper}: no xfdesktop process and _XROOTPMAP_ID=$(root_pixmap || printf 'none') on DISPLAY=${display} (see /tmp/ming-installer-xfdesktop.log)"
+log_line "failed to render ${wallpaper}: no xfdesktop process and no viewable desktop layer on DISPLAY=${display} (legacy _XROOTPMAP_ID=$(root_pixmap_legacy || printf 'none'); see /tmp/ming-installer-xfdesktop.log)"
 exit 1
 APPLYWALLPAPER
     chmod 0755 /usr/local/bin/ming-apply-wallpaper

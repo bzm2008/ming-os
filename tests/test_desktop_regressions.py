@@ -1248,7 +1248,7 @@ class DesktopSourceTests(unittest.TestCase):
         # The fallback must be diagnosable instead of silent (2026-10-04 VM run).
         self.assertIn("/tmp/ming-installer-wallpaper.log", installer)
 
-    def test_live_wallpaper_helper_owns_display_and_verifies_the_root_pixmap(self):
+    def test_live_wallpaper_helper_owns_display_and_verifies_the_desktop_layer(self):
         helper = self.desktop[
             self.desktop.index("cat > /usr/local/bin/ming-apply-wallpaper"):
             self.desktop.index("\nAPPLYWALLPAPER", self.desktop.index("cat > /usr/local/bin/ming-apply-wallpaper"))
@@ -1263,9 +1263,19 @@ class DesktopSourceTests(unittest.TestCase):
         self.assertIn("xrandr --listmonitors", helper)
         self.assertIn("Virtual-1", helper)
         self.assertIn("workspace0 workspace1", helper)
-        # Success must prove an effect, not merely that a process was spawned.
-        self.assertIn("_XROOTPMAP_ID", helper)
-        self.assertIn('"0x0"', helper)
+        # Audit B: success must follow a real desktop layer.  This xfdesktop never
+        # sets _XROOTPMAP_ID, so that property cannot decide anything here.
+        self.assertIn("desktop_layer_viewable() {", helper)
+        self.assertIn("xprop -root XFCE_DESKTOP_WINDOW", helper)
+        self.assertIn("Map State: IsViewable", helper)
+        self.assertIn("phone_desktop_owns_wallpaper() {", helper)
+        decision = helper.split("# Success must reflect real painting", 1)[1]
+        self.assertIn("desktop_layer_viewable", decision)
+        self.assertIn("phone_desktop_owns_wallpaper", decision)
+        self.assertNotIn("root_pixmap()", decision)
+        for line in decision.splitlines():
+            if "root_pixmap_legacy" in line:
+                self.assertIn("log_line", line, line)
         self.assertIn("wallpaper_log=/tmp/ming-installer-wallpaper.log", helper)
         # xfdesktop 4.20 indexes backdrops numerically (monitor0/monitor1); writing
         # connector names alone left the packaged desktop-base default in effect

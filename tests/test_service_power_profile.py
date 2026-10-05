@@ -34,7 +34,16 @@ class ServiceProfileContracts(unittest.TestCase):
         self.assertNotIn("network-online.target", unit)
         # The transient live medium must not run the persistent service policy
         # (the 2026-10-04 VM run reported this unit failed at first boot).
-        self.assertIn("ConditionKernelCommandLine=!boot=live", unit)
+        # Widened to every live marker the repo recognises (adversarial audit C).
+        for marker in (
+            "ConditionKernelCommandLine=!boot=live",
+            "ConditionKernelCommandLine=!live-config",
+            "ConditionKernelCommandLine=!ming.installer=1",
+            "ConditionPathExists=!/.disk/info",
+            "ConditionPathExists=!/run/live/medium",
+            "ConditionPathExists=!/lib/live/mount/medium",
+        ):
+            self.assertIn(marker, unit)
 
     def test_service_profile_script_cannot_fail_the_unit_by_its_last_command(self):
         script = BASE.split(
@@ -55,7 +64,26 @@ class ServiceProfileContracts(unittest.TestCase):
         self.assertEqual(2, len(parts), "blueman-mechanism hardware guard drop-in is missing")
         body = parts[1].split("\nBLUEMANGUARD", 1)[0]
         self.assertIn("[Unit]", body)
-        self.assertIn("ConditionPathExists=/sys/class/bluetooth/hci0", body)
+        # Directory-based gating also covers hci1/hci2 (adversarial audit D).
+        self.assertIn("ConditionDirectoryNotEmpty=/sys/class/bluetooth", body)
+        self.assertNotIn("/sys/class/bluetooth/hci0", body)
+
+    def test_every_live_gated_unit_carries_the_widened_marker_set(self):
+        """Audit C: one live marker in the kernel cmdline is not enough."""
+        for unit_opener, marker in (
+            ("cat > /etc/systemd/system/ming-hardware-preload.service << 'HWPRELOADSVC'", "HWPRELOADSVC"),
+            ("cat > /etc/systemd/system/ming-hardware-preload-late.service << 'HWPRELOADLATESVC'", "HWPRELOADLATESVC"),
+        ):
+            unit = BASE.split(unit_opener, 1)[1].split("\n" + marker, 1)[0]
+            for condition in (
+                "ConditionKernelCommandLine=!boot=live",
+                "ConditionKernelCommandLine=!live-config",
+                "ConditionKernelCommandLine=!ming.installer=1",
+                "ConditionPathExists=!/.disk/info",
+                "ConditionPathExists=!/run/live/medium",
+                "ConditionPathExists=!/lib/live/mount/medium",
+            ):
+                self.assertIn(condition, unit, unit_opener)
 
     def test_bluetooth_enablement_happens_after_verified_bluez_runtime(self):
         desktop = BASE  # base must keep its own post-package BlueZ guard

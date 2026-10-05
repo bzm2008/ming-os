@@ -447,6 +447,13 @@ HWPRELOAD
 [Unit]
 Description=Ming OS priority hardware module preload
 ConditionKernelCommandLine=!boot=live
+# All live markers this repo recognises (adversarial audit C).  Conditions are
+# ANDed, so these lines can only add ways to be skipped, never a way to run.
+ConditionKernelCommandLine=!live-config
+ConditionKernelCommandLine=!ming.installer=1
+ConditionPathExists=!/.disk/info
+ConditionPathExists=!/run/live/medium
+ConditionPathExists=!/lib/live/mount/medium
 After=local-fs.target systemd-modules-load.service
 Before=NetworkManager.service bluetooth.service display-manager.service
 
@@ -465,6 +472,12 @@ HWPRELOADSVC
 [Unit]
 Description=Ming OS non-critical hardware module preload
 ConditionKernelCommandLine=!boot=live
+# Same widened live gating as ming-hardware-preload (adversarial audit C).
+ConditionKernelCommandLine=!live-config
+ConditionKernelCommandLine=!ming.installer=1
+ConditionPathExists=!/.disk/info
+ConditionPathExists=!/run/live/medium
+ConditionPathExists=!/lib/live/mount/medium
 After=display-manager.service
 Wants=display-manager.service
 
@@ -1238,13 +1251,14 @@ BTUNBLOCK
 
     # Blueman's mechanism daemon manages adapters; on a host without one it has
     # nothing to do, and the 2026-10-04 VM run reported the unit as failed purely
-    # because no Bluetooth hardware exists.  Skip it instead of failing:
-    # conditions are re-evaluated on every start attempt, so a hotplugged
-    # adapter still activates the D-Bus service later.
+    # because no Bluetooth hardware exists.  Skip it instead of failing.
+    # Directory-based gating covers hci1/hci2 and any future adapter name, not
+    # just hci0 (adversarial audit D); conditions are re-evaluated on every start
+    # attempt, so a hot-plugged adapter still activates the D-Bus service.
     mkdir -p /etc/systemd/system/blueman-mechanism.service.d
     cat > /etc/systemd/system/blueman-mechanism.service.d/10-ming-hardware.conf << 'BLUEMANGUARD'
 [Unit]
-ConditionPathExists=/sys/class/bluetooth/hci0
+ConditionDirectoryNotEmpty=/sys/class/bluetooth
 BLUEMANGUARD
 
     if dpkg-query -W -f='${db:Status-Abbrev}' bluez 2>/dev/null | grep -qx 'ii '; then
@@ -1420,8 +1434,15 @@ MINGSERVICEPROFILE
 Description=Ming OS hardware-aware optional service profile
 # Live media is a transient environment: service policy changes do not persist
 # there, and the 2026-10-04 VM run reported this unit failed at first boot.
-# Same gating as ming-hardware-preload / ming-intel-xorg-migration.
+# Widened to every live marker this repo recognises (adversarial audit C); our
+# own ISO always passes boot=live (enforced by the build gate), but other live
+# boots may only set live-config/ming.installer=1 or the live-boot files.
 ConditionKernelCommandLine=!boot=live
+ConditionKernelCommandLine=!live-config
+ConditionKernelCommandLine=!ming.installer=1
+ConditionPathExists=!/.disk/info
+ConditionPathExists=!/run/live/medium
+ConditionPathExists=!/lib/live/mount/medium
 After=local-fs.target
 Before=display-manager.service
 
