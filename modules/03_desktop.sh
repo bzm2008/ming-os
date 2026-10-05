@@ -3586,17 +3586,12 @@ ming_log() {
     printf '[%s] %s\n' "$(date '+%F %T')" "$*" >>"${file}" 2>/dev/null || true
 }
 
-keep_xfdesktop_backdrop_owner() {
-    # Ming Phone Desktop owns the visible wallpaper, icons and click handling,
-    # but xfdesktop owns the *root window* backdrop (_XROOTPMAP_ID).  Quitting it
-    # once the phone desktop was ready left the root pixmap unset (2026-10-04 VM
-    # run), so keep it running as the backdrop owner with its own icons disabled:
-    # the phone desktop remains the single visible desktop surface.
-    xfconf-query -c xfce4-desktop -p /desktop-icons/style -n -t int -s 0 2>/dev/null || true
-    start_xfdesktop_fallback
-    if command -v xfdesktop >/dev/null 2>&1; then
-        xfdesktop --reload >/dev/null 2>&1 || true
-    fi
+stop_xfdesktop() {
+    # Ming Phone Desktop owns wallpaper, icons and click handling.
+    # Stop xfdesktop only after Ming Phone Desktop is confirmed alive; otherwise
+    # the user would be left with a black root window.
+    xfdesktop --quit >/dev/null 2>&1 || true
+    pkill -u "$(id -u)" -x xfdesktop >/dev/null 2>&1 || true
 }
 
 start_xfdesktop_fallback() {
@@ -3665,7 +3660,7 @@ start_phone_desktop() {
     log_file="$(ming_log_dir)/ming-phone-desktop.log"
     if phone_desktop_running; then
         if wait_phone_desktop_ready "${log_file}"; then
-            keep_xfdesktop_backdrop_owner
+            stop_xfdesktop
             return 0
         fi
         start_xfdesktop_fallback
@@ -3675,7 +3670,7 @@ start_phone_desktop() {
     ming_log "${log_file}" "starting ming-phone-desktop DISPLAY=${DISPLAY}"
     (nohup ming-phone-desktop >>"${log_file}" 2>&1 &) || (nohup ming-phone-desktop >/dev/null 2>&1 &)
     if wait_phone_desktop_ready "${log_file}"; then
-        keep_xfdesktop_backdrop_owner
+        stop_xfdesktop
     else
         ming_log "${log_file}" "ming-phone-desktop did not stay running; keeping xfdesktop fallback"
         start_xfdesktop_fallback
@@ -5345,18 +5340,10 @@ start_xfdesktop_fallback() {
     return 0
 }
 
-ensure_xfdesktop_backdrop_owner() {
-    # xfdesktop owns the root-window backdrop (_XROOTPMAP_ID).  Quitting it once
-    # the phone desktop was ready left that pixmap unset (2026-10-04 VM run:
-    # _XROOTPMAP_ID = 0x0 with the helper reporting "xfdesktop is running but
-    # still unset").  Keep the daemon alive as the backdrop owner, and switch its
-    # desktop icons off so the phone desktop stays the single visible surface.
-    xfconf-query -c xfce4-desktop -p /desktop-icons/style -n -t int -s 0 2>/dev/null || true
-    if ! xfdesktop_running; then
-        start_xfdesktop_fallback || true
-    fi
-    probe_timeout xfdesktop --reload >/dev/null 2>&1 || true
-    return 0
+stop_xfdesktop_after_phone_ready() {
+    phone_desktop_ready || return 1
+    probe_timeout xfdesktop --quit >/dev/null 2>&1 || true
+    probe_timeout pkill -TERM -u "$(id -u)" -x xfdesktop >/dev/null 2>&1 || true
 }
 
 plank_running() {
@@ -5503,7 +5490,7 @@ start_phone_desktop() {
     stop_duplicate_phone_desktops
     if phone_desktop_ready; then
         phone_recovered=true
-        ensure_xfdesktop_backdrop_owner || true
+        stop_xfdesktop_after_phone_ready || true
         return 0
     fi
     phone_restarts=$((phone_restarts + 1))
@@ -5516,7 +5503,7 @@ start_phone_desktop() {
         finished_at="$(now_ms)"
         phone_elapsed_ms=$((finished_at - started_at))
         phone_recovered=true
-        ensure_xfdesktop_backdrop_owner || true
+        stop_xfdesktop_after_phone_ready || true
         log 'Ming Phone Desktop ready'
         return 0
     fi
@@ -5670,7 +5657,8 @@ write_metrics() {
     local phone_enabled=false phone_running=false phone_ready=false
     local xfdesktop=false dock=false dock_visible=false taskbar=false taskbar_visible=false compositor=false panel_running=false
     local compositor_backend=none
-    local backdrop_owner=false root_pixmap=none
+    local backdrop_owner=false desktop_window=none backdrop_painted_by=unknown
+    local desktop_window_present=false desktop_window_viewable=false root_pixmap_legacy=none
     local wallpaper_path=/usr/share/backgrounds/ming-os/default.png wallpaper_present=false
     local phone_pid_count=0 plank_pid_count=0 taskbar_pid_count=0 picom_pid_count=0
     local phone_duplicates=0 plank_duplicates=0 taskbar_duplicates=0 picom_duplicates=0
@@ -5693,12 +5681,33 @@ write_metrics() {
     (( taskbar_pid_count > 1 )) && taskbar_duplicates=$((taskbar_pid_count - 1))
     (( picom_pid_count > 1 )) && picom_duplicates=$((picom_pid_count - 1))
     xfdesktop_running && backdrop_owner=true
-    # Read the root pixmap itself rather than trusting any single owner: this
-    # stays valid whichever component paints the backdrop (task-5 phase 2 is
-    # still deciding between a resident xfdesktop and the phone desktop).
-    root_pixmap="$(probe_timeout xprop -root _XROOTPMAP_ID 2>/dev/null \
+    # This xfdesktop paints the wallpaper into its own desktop window and does
+    # NOT set _XROOTPMAP_ID (an xsetroot/feh-era convention), so that property is
+    # not a wallpaper signal here - reading it reported "no wallpaper" on a
+    # desktop that was showing one (2026-10-05 correction).  Ask the X root
+    # window which desktop window exists and confirm it is actually mapped.
+    desktop_window="$(probe_timeout xprop -root XFCE_DESKTOP_WINDOW 2>/dev/null \
         | sed -n 's/.*# *\(0x[0-9a-fA-F]*\).*/\1/p' || true)"
-    [[ -n "${root_pixmap}" ]] || root_pixmap=none
+    [[ -n "${desktop_window}" ]] || desktop_window=none
+    if [[ "${desktop_window}" != "none" ]]; then
+        desktop_window_present=true
+        if probe_timeout xwininfo -id "${desktop_window}" 2>/dev/null \
+            | grep -q 'Map State: IsViewable'; then
+            desktop_window_viewable=true
+        fi
+    fi
+    # Who is responsible for the visible desktop background: the phone desktop
+    # once it is ready (it renders default.png itself), otherwise xfdesktop when
+    # its desktop window is mapped.
+    if [[ "${phone_ready}" == "true" ]]; then
+        backdrop_painted_by=phone-desktop
+    elif [[ "${desktop_window_viewable}" == "true" ]]; then
+        backdrop_painted_by=xfdesktop
+    fi
+    # Kept for reference only: never treat this as "wallpaper missing".
+    root_pixmap_legacy="$(probe_timeout xprop -root _XROOTPMAP_ID 2>/dev/null \
+        | sed -n 's/.*# *\(0x[0-9a-fA-F]*\).*/\1/p' || true)"
+    [[ -n "${root_pixmap_legacy}" ]] || root_pixmap_legacy=none
     [[ -f "${wallpaper_path}" ]] && wallpaper_present=true
     if picom_user_disabled; then
         compositor_backend=disabled-by-user
@@ -5732,7 +5741,11 @@ write_metrics() {
     MING_PICOM_RECOVERED="${picom_recovered}" MING_PANEL_RUNNING="${panel_running}" \
     MING_TASKBAR_RECOVERED="${taskbar_recovered}" MING_TASKBAR_RESTARTS="${taskbar_restarts}" \
     MING_TASKBAR_ELAPSED_MS="${taskbar_elapsed_ms}" \
-    MING_BACKDROP_OWNER="${backdrop_owner}" MING_ROOT_PIXMAP="${root_pixmap}" \
+    MING_BACKDROP_OWNER="${backdrop_owner}" MING_BACKDROP_PAINTED_BY="${backdrop_painted_by}" \
+    MING_DESKTOP_WINDOW="${desktop_window}" \
+    MING_DESKTOP_WINDOW_PRESENT="${desktop_window_present}" \
+    MING_DESKTOP_WINDOW_VIEWABLE="${desktop_window_viewable}" \
+    MING_ROOT_PIXMAP_LEGACY="${root_pixmap_legacy}" \
     MING_WALLPAPER_PATH="${wallpaper_path}" MING_WALLPAPER_PRESENT="${wallpaper_present}" \
     MING_HEALTH_LOG="${health_log}" python3 - <<'PY'
 import json
@@ -5787,16 +5800,21 @@ payload = {
         "picom": integer("MING_PICOM_DUPLICATES"),
     },
     "backdrop": {
-        # Advisory diagnostics, deliberately NOT part of "healthy": a missing
-        # wallpaper does not make the session unusable, and the 2026-10-05
-        # re-verification reported healthy:True without a running xfdesktop.
-        # root_pixmap is read from the X root window, so it stays valid whichever
-        # component owns the backdrop (task-5 phase 2 is still deciding).
+        # Advisory diagnostics, deliberately NOT part of "healthy".
+        # Semantics: "painted_by" names which component is responsible for the
+        # visible desktop background (phone-desktop once ready, else xfdesktop
+        # while its desktop window is mapped); "desktop_window*" reports whether
+        # that X desktop window exists and is mapped.  _XROOTPMAP_ID is reported
+        # as *legacy* only: xfdesktop 4.20 never sets it, so reading it as
+        # "wallpaper missing" produced a false defect (2026-10-05 correction).
+        "painted_by": os.environ.get("MING_BACKDROP_PAINTED_BY", "unknown"),
         "owner_running": boolean("MING_BACKDROP_OWNER"),
-        "root_pixmap": os.environ.get("MING_ROOT_PIXMAP", "none"),
-        "pixmap_present": os.environ.get("MING_ROOT_PIXMAP", "none") not in ("", "none", "0x0"),
+        "desktop_window": os.environ.get("MING_DESKTOP_WINDOW", "none"),
+        "desktop_window_present": boolean("MING_DESKTOP_WINDOW_PRESENT"),
+        "desktop_window_viewable": boolean("MING_DESKTOP_WINDOW_VIEWABLE"),
         "wallpaper": os.environ.get("MING_WALLPAPER_PATH", ""),
         "wallpaper_present": boolean("MING_WALLPAPER_PRESENT"),
+        "root_pixmap_legacy": os.environ.get("MING_ROOT_PIXMAP_LEGACY", "none"),
     },
 }
 
@@ -10376,8 +10394,8 @@ if [[ "${MEM_MB}" -le 2600 && -f "${PLANK_SETTINGS}" ]]; then
     printf '[ming-appearance] low-memory host keeps approved legacy Dock geometry\n' >&2
 fi
 
-# Ming 手机桌面接管壁纸、图标和点击。xfdesktop 现在保留为根窗口壁纸属主
-# （_XROOTPMAP_ID 需要它常驻），其桌面图标已关闭，因此不会出现第二个可见桌面。
+# Ming 手机桌面接管壁纸、图标和点击。watchdog 只会在确认它就绪后
+# 停止 xfdesktop，因此启动失败时仍保留原生桌面作为安全后备。
 xfconf-query -c xfce4-desktop -p /desktop-icons/style -n -t int -s 0 2>/dev/null || true
 
 # Dock-only 桌面：Xfce 面板只作为兼容组件安装，不作为可见任务栏运行。

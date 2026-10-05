@@ -106,19 +106,54 @@ class DesktopSessionStabilityContracts(unittest.TestCase):
         self.assertNotIn("Plank fallback remains available", DESKTOP)
         self.assertIn("no dock fallback is installed", DESKTOP)
 
-    def test_backdrop_diagnostics_are_advisory_and_do_not_gate_healthy(self):
+    def test_supervisors_stop_xfdesktop_once_the_phone_desktop_is_ready(self):
+        """Restored behaviour: the phone desktop is the visible desktop layer."""
+        health = generated_script(
+            "cat > /usr/local/bin/ming-session-healthcheck << 'MINGSESSIONHEALTH'",
+            "MINGSESSIONHEALTH",
+        )
+        watchdog = generated_script(
+            "cat > /usr/local/bin/ming-phone-desktop-watchdog << 'PHONEDESKWATCH'",
+            "PHONEDESKWATCH",
+        )
+        self.assertIn("stop_xfdesktop_after_phone_ready() {", health)
+        self.assertIn("stop_xfdesktop() {", watchdog)
+        for script in (health, watchdog):
+            self.assertIn("xfdesktop --quit", script)
+        # The "keep it resident as backdrop owner" detour is fully removed.
+        self.assertNotIn("keep_xfdesktop_backdrop_owner", DESKTOP)
+        self.assertNotIn("ensure_xfdesktop_backdrop_owner", DESKTOP)
+        # ... but the task-6 GUI environment hardening must survive the revert.
+        for script in (health, watchdog):
+            self.assertIn('export DISPLAY="${DISPLAY:-:0}"', script)
+            self.assertIn("DBUS_SESSION_BUS_ADDRESS", script)
+
+    def test_backdrop_diagnostics_use_the_desktop_window_not_the_legacy_pixmap(self):
+        """xfdesktop 4.20 never sets _XROOTPMAP_ID: it was a false defect signal."""
         session = generated_script(
             "cat > /usr/local/bin/ming-session-healthcheck << 'MINGSESSIONHEALTH'",
             "MINGSESSIONHEALTH",
         )
         self.assertIn('"backdrop": {', session)
-        # Probe the X root window, not one particular owner: task-5 phase 2 is
-        # still deciding whether xfdesktop stays resident.
-        self.assertIn("_XROOTPMAP_ID", session)
+        # The real signal is the desktop window this xfdesktop paints into,
+        # confirmed to be mapped.
+        self.assertIn("xprop -root XFCE_DESKTOP_WINDOW", session)
+        self.assertIn("xwininfo -id", session)
+        self.assertIn("Map State: IsViewable", session)
+        self.assertIn('"desktop_window_viewable"', session)
+        # _XROOTPMAP_ID may only survive as clearly-labelled reference data.
+        self.assertIn('"root_pixmap_legacy"', session)
+        self.assertIn("root_pixmap_legacy=", session)
+        self.assertNotIn('"pixmap_present"', session)
         self.assertIn("MING_WALLPAPER_PRESENT", session)
+        # "painted_by" states who is responsible for the visible background.
+        self.assertIn('"painted_by"', session)
+        self.assertIn("backdrop_painted_by=phone-desktop", session)
+        self.assertIn("backdrop_painted_by=xfdesktop", session)
+        # Still advisory: presentation must not gate session health.
         healthy = session.split('payload["healthy"] = (', 1)[1].split("\n)", 1)[0]
         self.assertNotIn("backdrop", healthy)
-        self.assertNotIn("MING_ROOT_PIXMAP", healthy)
+        self.assertNotIn("desktop_window", healthy)
 
 
 if __name__ == "__main__":

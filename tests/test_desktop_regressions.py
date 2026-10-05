@@ -1285,21 +1285,6 @@ class DesktopSourceTests(unittest.TestCase):
         # not survive as an actual property value (the comment may name it).
         self.assertNotIn('value="/usr/share/images/desktop-base/default"', xml)
 
-    def test_supervisors_keep_xfdesktop_as_the_root_backdrop_owner(self):
-        """Quitting xfdesktop leaves _XROOTPMAP_ID unset (2026-10-04 VM run)."""
-        health = self.desktop.split(
-            "cat > /usr/local/bin/ming-session-healthcheck << 'MINGSESSIONHEALTH'", 1
-        )[1].split("\nMINGSESSIONHEALTH", 1)[0]
-        watchdog = self.desktop.split(
-            "cat > /usr/local/bin/ming-phone-desktop-watchdog << 'PHONEDESKWATCH'", 1
-        )[1].split("\nPHONEDESKWATCH", 1)[0]
-        self.assertIn("ensure_xfdesktop_backdrop_owner", health)
-        self.assertIn("keep_xfdesktop_backdrop_owner", watchdog)
-        for script in (health, watchdog):
-            self.assertNotIn("xfdesktop --quit", script)
-            self.assertNotIn("stop_xfdesktop", script)
-            self.assertIn("/desktop-icons/style", script)
-
     def test_supervised_gui_children_get_a_normalised_display_environment(self):
         """No script that spawns a GUI child may rely on an inherited display."""
         for opener, marker in (
