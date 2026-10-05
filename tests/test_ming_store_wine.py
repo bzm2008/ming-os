@@ -363,11 +363,20 @@ class MingStoreWineHandoffTests(unittest.TestCase):
         class Catalog:
             registry = Registry()
 
-        controller = self.ui.StoreController(
-            catalog=Catalog(), process_spawner=lambda *_args, **_kwargs: object())
-        controller.live_mode = lambda: False
-        result = controller.run_transaction(
-            "install", "wine-official", "notepad-plus-plus-wine")
+        # Pin handoff_root explicitly.  The default lives under the ambient state
+        # directory, so an unwritable HOME (sandboxes, restricted CI) made the
+        # handoff write fail and this test then reported toolbox_unavailable:
+        # reproduced with HOME mode 0500 -> "AssertionError:
+        # 'toolbox_handoff_pending' != 'toolbox_unavailable'".  The sibling
+        # handoff tests in this file already pin it; this one merely did not.
+        with tempfile.TemporaryDirectory() as directory:
+            controller = self.ui.StoreController(
+                catalog=Catalog(), process_spawner=lambda *_args, **_kwargs: object(),
+                handoff_root=pathlib.Path(directory) / "wine-handoffs",
+            )
+            controller.live_mode = lambda: False
+            result = controller.run_transaction(
+                "install", "wine-official", "notepad-plus-plus-wine")
         self.assertFalse(result["ok"])
         self.assertEqual("toolbox_handoff_pending", result["state"])
         presentation = self.ui.operation_presentation(result)

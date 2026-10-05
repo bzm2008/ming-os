@@ -392,23 +392,34 @@ signature
             "/store/InRelease": self._inrelease(packages),
             "/store/Packages": packages,
         }
-        started = {category: threading.Event() for category in categories}
         active = {"value": 0, "max": 0}
         lock = threading.Lock()
+        called = set()
+        # Order-independent rendezvous: whichever two category fetches run first
+        # must be able to meet, so the assertion no longer depends on which
+        # category the scheduler starts first.  The previous version had only
+        # categories[0] wait for categories[1], so a run in which categories[1]
+        # finished before categories[0] started observed max == 1 and failed:
+        # reproduced 7/60 single-file runs under six CPU burners (0/50 idle).
+        # A serial implementation cannot reach the barrier and still fails the
+        # assertion after the timeout, which is exactly what this test guards.
+        rendezvous = threading.Barrier(2)
 
         def fetch(url, _headers=None):
             path = urllib.parse.urlsplit(url).path
             if path.endswith("/applist.json"):
                 category = path.split("/")[-2]
-                started[category].set()
                 with lock:
+                    called.add(category)
+                    position = len(called)
                     active["value"] += 1
                     active["max"] = max(active["max"], active["value"])
                 try:
-                    # The first request can finish only after another category
-                    # has started; a sequential implementation times out here.
-                    if category == categories[0]:
-                        started[categories[1]].wait(1.5)
+                    if position <= 2:
+                        try:
+                            rendezvous.wait(timeout=15)
+                        except threading.BrokenBarrierError:
+                            pass
                     return {"status": 200, "headers": {}, "body": "[]"}
                 finally:
                     with lock:
@@ -424,6 +435,9 @@ signature
             )
             provider.refresh_catalog()
 
+        # Every category must actually be fetched, otherwise a cache hit or a
+        # skipped request would be misread as "no parallelism".
+        self.assertEqual(set(categories), called)
         self.assertGreaterEqual(active["max"], 2)
 
     def test_catalog_refresh_retries_transient_http_status(self):
