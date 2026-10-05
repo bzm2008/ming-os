@@ -3,6 +3,7 @@ import os
 import pathlib
 import subprocess
 import tempfile
+import time
 import unittest
 
 
@@ -258,10 +259,90 @@ class DesktopSessionStabilityContracts(unittest.TestCase):
         self.assertIn('"painted_by"', session)
         self.assertIn("backdrop_painted_by=phone-desktop", session)
         self.assertIn("backdrop_painted_by=xfdesktop", session)
+        # The legacy root pixmap does reach the JSON, explicitly labelled as
+        # legacy reference data only (adversarial audit D').
+        self.assertIn('"root_pixmap_legacy": os.environ.get("MING_ROOT_PIXMAP_LEGACY"', session)
         # Still advisory: presentation must not gate session health.
         healthy = session.split('payload["healthy"] = (', 1)[1].split("\n)", 1)[0]
         self.assertNotIn("backdrop", healthy)
         self.assertNotIn("desktop_window", healthy)
+
+    def test_live_wallpaper_helper_never_accepts_process_liveness(self):
+        """Audit A': both the timeout branch and the ready marker produced exit 0."""
+        helper = generated_script(
+            "cat > /usr/local/bin/ming-apply-wallpaper << 'APPLYWALLPAPER'", "APPLYWALLPAPER"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            bindir = root / "bin"
+            bindir.mkdir()
+            home = root / "home"
+            marker = home / ".cache" / "ming-os" / "ming-phone-desktop.ready"
+            marker.parent.mkdir(parents=True)
+            wallpaper = root / "default.png"
+            wallpaper.write_bytes(b"\x89PNG\r\n\x1a\n")
+            script = root / "ming-apply-wallpaper"
+            script.write_text(helper)
+
+            stubs = {
+                "sleep": "exit 0\n",
+                "xfconf-query": "exit 0\n",
+                "xfdesktop": "exit 0\n",
+                "xrandr": "printf 'Monitors: 1\\n 0: +*Virtual-1 1280/340x800/190+0+0  Virtual-1\\n'\n",
+                "xwininfo": 'printf "Map State: %s\\n" "${STUB_MAP_STATE:-IsViewable}"\n',
+                "xprop": (
+                    'case "$*" in\n'
+                    '  *XFCE_DESKTOP_WINDOW*) [ -n "${STUB_DESKTOP_WINDOW:-}" ] && '
+                    'printf "XFCE_DESKTOP_WINDOW(WINDOW): window id # %s\\n" "$STUB_DESKTOP_WINDOW"; exit 0 ;;\n'
+                    '  *_XROOTPMAP_ID*) printf "_XROOTPMAP_ID(PIXMAP): pixmap id # 0x0\\n"; exit 0 ;;\n'
+                    "esac\nexit 0\n"
+                ),
+                "pgrep": (
+                    'case "$*" in\n'
+                    '  *xfdesktop*) exit "${STUB_XFDESKTOP:-1}" ;;\n'
+                    '  *ming-phone-desktop*) exit "${STUB_PHONE:-1}" ;;\n'
+                    "esac\nexit 1\n"
+                ),
+            }
+            for name, body in stubs.items():
+                stub = bindir / name
+                stub.write_text("#!/bin/sh\n" + body)
+                stub.chmod(0o755)
+
+            def run(env_extra):
+                env = dict(
+                    os.environ,
+                    HOME=str(home),
+                    PATH=f"{bindir}:/usr/bin:/bin",
+                    DISPLAY=":0",
+                    **env_extra,
+                )
+                return subprocess.run(
+                    ["/bin/bash", str(script), str(wallpaper)],
+                    capture_output=True,
+                    text=True,
+                    env=env,
+                    timeout=60,
+                )
+
+            # (a) xfdesktop merely running while no desktop layer is ever mapped.
+            marker.unlink(missing_ok=True)
+            result = run({"STUB_XFDESKTOP": "0", "STUB_PHONE": "1"})
+            self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertIn("no viewable desktop layer", result.stderr)
+
+            # (b) stale ready marker with no live phone desktop must not pass.
+            marker.write_text("2026-10-05T00:00:00")
+            stale = time.time() - 600
+            os.utime(marker, (stale, stale))
+            result = run({"STUB_XFDESKTOP": "1", "STUB_PHONE": "1"})
+            self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+
+            # (c) live phone desktop plus a fresh marker legitimately owns it.
+            marker.write_text("2026-10-05T00:00:00")
+            result = run({"STUB_XFDESKTOP": "1", "STUB_PHONE": "0"})
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertIn("phone desktop owns the wallpaper", result.stderr)
 
 
 if __name__ == "__main__":

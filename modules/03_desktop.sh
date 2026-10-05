@@ -5778,6 +5778,12 @@ write_metrics() {
             *) compositor_backend=auto ;;
         esac
     fi
+    # NOTE (adversarial audit B'): the dock/plank locals below feed
+    # MING_DOCK_*/MING_PLANK_* which this payload deliberately does not consume.
+    # Those probes are legacy-surface strength (dock_window_visible checks only
+    # geometry; plank_window_visible delegates to a binary that
+    # retire_legacy_desktop_surfaces() deletes and Plank is purged), so they must
+    # not be read as evidence of anything.
     MING_METRICS_FILE="${metrics_file}" \
     MING_PHASE="${phase}" MING_PHONE_ENABLED="${phone_enabled}" \
     MING_PHONE_RUNNING="${phone_running}" MING_PHONE_READY="${phone_ready}" \
@@ -9762,10 +9768,20 @@ fi
 desktop_running() {
     pgrep -u "$(id -u)" -x xfdesktop >/dev/null 2>&1
 }
+phone_desktop_running() {
+    pgrep -u "$(id -u)" -f '(^|[[:space:]])python3([0-9.]*)?[[:space:]]+/usr/local/bin/ming-phone-desktop([[:space:]]|$)|(^|[[:space:]])/usr/local/bin/ming-phone-desktop([[:space:]]|$)' >/dev/null 2>&1
+}
 phone_desktop_owns_wallpaper() {
-    # Ming Phone Desktop renders the wallpaper itself, so once it is ready the
-    # xfdesktop desktop window is covered and xfdesktop need not take part.
-    [[ -s "${HOME}/.cache/ming-os/ming-phone-desktop.ready" ]]
+    # Ming Phone Desktop renders the wallpaper itself, so once it is genuinely
+    # ready the xfdesktop desktop window is covered and xfdesktop need not take
+    # part.  A marker file alone is not evidence (adversarial audit A'): a stale
+    # marker with no live process must not read as success.  The marker holds an
+    # ISO timestamp, so freshness comes from its mtime.
+    phone_desktop_running || return 1
+    local marker="${HOME}/.cache/ming-os/ming-phone-desktop.ready"
+    [[ -s "${marker}" ]] || return 1
+    [[ -n "$(find "${marker}" -mmin -2 2>/dev/null)" ]] || return 1
+    return 0
 }
 desktop_layer_window() {
     command -v xprop >/dev/null 2>&1 || return 1
@@ -9808,11 +9824,10 @@ for _attempt in $(seq 1 20); do
     fi
     sleep 0.5
 done
-if desktop_running; then
-    log_line "xfdesktop is running but no viewable desktop layer is mapped on DISPLAY=${display}; leaving it to repaint (legacy _XROOTPMAP_ID=$(root_pixmap_legacy || printf 'none'))"
-    exit 0
-fi
-log_line "failed to render ${wallpaper}: no xfdesktop process and no viewable desktop layer on DISPLAY=${display} (legacy _XROOTPMAP_ID=$(root_pixmap_legacy || printf 'none'); see /tmp/ming-installer-xfdesktop.log)"
+# Process liveness is not evidence: a stub xfdesktop that never mapped a desktop
+# window still produced exit 0 here (adversarial audit A').  Report failure so the
+# caller applies its documented light-colour fallback.
+log_line "failed to render ${wallpaper}: no viewable desktop layer after the wait on DISPLAY=${display} (xfdesktop_running=$(desktop_running && printf yes || printf no); legacy _XROOTPMAP_ID=$(root_pixmap_legacy || printf 'none'); see /tmp/ming-installer-xfdesktop.log)"
 exit 1
 APPLYWALLPAPER
     chmod 0755 /usr/local/bin/ming-apply-wallpaper

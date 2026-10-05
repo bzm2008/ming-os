@@ -454,6 +454,9 @@ ConditionKernelCommandLine=!ming.installer=1
 ConditionPathExists=!/.disk/info
 ConditionPathExists=!/run/live/medium
 ConditionPathExists=!/lib/live/mount/medium
+ConditionKernelCommandLine=!install
+ConditionPathExists=!/lib/live/boot/boot.sh
+ConditionPathExists=!/run/ming-installer
 After=local-fs.target systemd-modules-load.service
 Before=NetworkManager.service bluetooth.service display-manager.service
 
@@ -478,6 +481,9 @@ ConditionKernelCommandLine=!ming.installer=1
 ConditionPathExists=!/.disk/info
 ConditionPathExists=!/run/live/medium
 ConditionPathExists=!/lib/live/mount/medium
+ConditionKernelCommandLine=!install
+ConditionPathExists=!/lib/live/boot/boot.sh
+ConditionPathExists=!/run/ming-installer
 After=display-manager.service
 Wants=display-manager.service
 
@@ -1252,9 +1258,11 @@ BTUNBLOCK
     # Blueman's mechanism daemon manages adapters; on a host without one it has
     # nothing to do, and the 2026-10-04 VM run reported the unit as failed purely
     # because no Bluetooth hardware exists.  Skip it instead of failing.
-    # Directory-based gating covers hci1/hci2 and any future adapter name, not
-    # just hci0 (adversarial audit D); conditions are re-evaluated on every start
-    # attempt, so a hot-plugged adapter still activates the D-Bus service.
+    # Directory-based gating also covers hci1/hci2 (adversarial audit D).  This
+    # condition does not itself trigger anything (audit E'): it is only
+    # re-evaluated on the next start attempt, e.g. the D-Bus activation performed
+    # when the Blueman UI is opened (assets/ming-settings.py launches
+    # blueman-manager) or the next boot.
     mkdir -p /etc/systemd/system/blueman-mechanism.service.d
     cat > /etc/systemd/system/blueman-mechanism.service.d/10-ming-hardware.conf << 'BLUEMANGUARD'
 [Unit]
@@ -1443,6 +1451,9 @@ ConditionKernelCommandLine=!ming.installer=1
 ConditionPathExists=!/.disk/info
 ConditionPathExists=!/run/live/medium
 ConditionPathExists=!/lib/live/mount/medium
+ConditionKernelCommandLine=!install
+ConditionPathExists=!/lib/live/boot/boot.sh
+ConditionPathExists=!/run/ming-installer
 After=local-fs.target
 Before=display-manager.service
 

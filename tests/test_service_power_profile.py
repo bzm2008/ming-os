@@ -42,6 +42,9 @@ class ServiceProfileContracts(unittest.TestCase):
             "ConditionPathExists=!/.disk/info",
             "ConditionPathExists=!/run/live/medium",
             "ConditionPathExists=!/lib/live/mount/medium",
+            "ConditionKernelCommandLine=!install",
+            "ConditionPathExists=!/lib/live/boot/boot.sh",
+            "ConditionPathExists=!/run/ming-installer",
         ):
             self.assertIn(marker, unit)
 
@@ -82,6 +85,9 @@ class ServiceProfileContracts(unittest.TestCase):
                 "ConditionPathExists=!/.disk/info",
                 "ConditionPathExists=!/run/live/medium",
                 "ConditionPathExists=!/lib/live/mount/medium",
+                "ConditionKernelCommandLine=!install",
+                "ConditionPathExists=!/lib/live/boot/boot.sh",
+                "ConditionPathExists=!/run/ming-installer",
             ):
                 self.assertIn(condition, unit, unit_opener)
 

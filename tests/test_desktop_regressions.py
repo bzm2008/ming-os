@@ -1248,7 +1248,7 @@ class DesktopSourceTests(unittest.TestCase):
         # The fallback must be diagnosable instead of silent (2026-10-04 VM run).
         self.assertIn("/tmp/ming-installer-wallpaper.log", installer)
 
-    def test_live_wallpaper_helper_owns_display_and_verifies_the_desktop_layer(self):
+    def test_live_wallpaper_helper_decision_uses_only_the_desktop_layer(self):
         helper = self.desktop[
             self.desktop.index("cat > /usr/local/bin/ming-apply-wallpaper"):
             self.desktop.index("\nAPPLYWALLPAPER", self.desktop.index("cat > /usr/local/bin/ming-apply-wallpaper"))
