@@ -5597,7 +5597,10 @@ start_taskbar_dock() {
         taskbar_elapsed_ms=$((finished_at - started_at))
         taskbar_recovered=true
         rm -f "${taskbar_cooldown_file}" 2>/dev/null || true
-        stop_plank || true
+        # stop_plank() is defined in ming-plank-watchdog, not in this script, and
+        # Plank is purged from the image (retired dock), so this call only ever
+        # produced "stop_plank: command not found" in the session health log while
+        # `|| true` hid it.  Retired-dock cleanup lives in stop_legacy_ming_dock().
         log 'Ming Taskbar ready'
         return 0
     fi
