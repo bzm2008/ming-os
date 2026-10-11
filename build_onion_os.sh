@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Ming OS 26.4.1 Home Edition - 主构建脚本
+# Ming OS 26.4.2 Home Edition - 主构建脚本
 # ============================================================================
 # 设计意图：
 #   在 Debian 13 (Trixie) 宿主系统上，通过 debootstrap 构建一个完整的
@@ -27,11 +27,11 @@ set -euo pipefail
 
 # ======================== 项目常量 ========================
 readonly MING_OS_NAME="Ming OS"
-readonly MING_OS_VERSION="26.4.1"
+readonly MING_OS_VERSION="26.4.2"
 readonly MING_OS_BUILD_SUFFIX="rc4"
 readonly MING_OS_EDITION="Home"
 readonly MING_OS_CODENAME="ming"
-readonly ISO_VOLUME_ID="MING_OS_2641"
+readonly ISO_VOLUME_ID="MING_OS_2642"
 readonly DEBIAN_MIRROR="${MING_DEBIAN_MIRROR:-https://deb.debian.org/debian/}"
 readonly DEBIAN_SECURITY_MIRROR="${MING_DEBIAN_SECURITY_MIRROR:-https://security.debian.org/debian-security}"
 readonly DEBIAN_SUITE="trixie"
@@ -673,7 +673,7 @@ capture_build_identity() {
         return 1
     fi
     BUILD_TIME_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    BUILD_ID="2641-rc4-${BUILD_SOURCE_COMMIT:0:12}-$(date -u +%Y%m%dT%H%M%SZ)"
+    BUILD_ID="2642-rc4-${BUILD_SOURCE_COMMIT:0:12}-$(date -u +%Y%m%dT%H%M%SZ)"
     export BUILD_SOURCE_COMMIT BUILD_TIME_UTC BUILD_ID
 }
 
@@ -2376,7 +2376,7 @@ try:
                   "source_tree_sha256_prefix", "iso_sha256"):
         if field not in build_identity:
             errors.append(f"ming-os-build.json missing {field}")
-    if build_identity.get("version") != "26.4.1":
+    if build_identity.get("version") != "26.4.2":
         errors.append("ming-os-build.json version mismatch")
     if build_identity.get("iso_sha256") is not None:
         errors.append("rootfs build identity must not claim a self-referential ISO hash")
@@ -3491,7 +3491,7 @@ for retired_path in [
     "home/user/Desktop/ming-wechat.desktop",
     "home/user/Desktop/wechat.desktop",
 ]:
-    require_absent(retired_path, "WeChat and WPS are optional installs in Ming OS 26.4.1")
+    require_absent(retired_path, "WeChat and WPS are optional installs in Ming OS 26.4.2")
 
 for binary in [
     "usr/bin/wmctrl",

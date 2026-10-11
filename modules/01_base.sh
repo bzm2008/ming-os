@@ -2954,7 +2954,7 @@ MINGOTAPREFLIGHT
 #!/usr/bin/env bash
 set -uo pipefail
 
-version="${MING_OS_VERSION:-26.4.1}"
+version="${MING_OS_VERSION:-26.4.2}"
 install_mode_state=/run/ming-installer/install-mode.json
 [[ -f "${install_mode_state}" && ! -L "${install_mode_state}" ]] || {
     echo "ERROR: root-only install mode receipt is missing or unsafe" >&2
@@ -3520,7 +3520,8 @@ copy_profile_file() {
 }
 
 copy_managed_profile_directory() {
-    local source_root="$1" relative_root="$2" source_dir="${source_root}/${relative_root}" entry relative
+    local source_root="$1" relative_root="$2" entry relative
+    local source_dir="${source_root}/${relative_root}"
     profile_source_is_safe "${source_dir}" || return 0
     while IFS= read -r -d '' entry; do
         [[ -f "${entry}" && ! -L "${entry}" ]] || continue
@@ -5357,7 +5358,7 @@ MEMSVC
 
     # 系统内核参数优化
     cat > /etc/sysctl.d/99-ming-performance.conf << 'SYSCTLCONF'
-# Ming OS 26.4.1 内核深度优化
+# Ming OS 26.4.2 内核深度优化
 # 目标：兼容 2GB+ RAM / 老 i3-i5-E3 / 老 AMD / 机械硬盘，同时保持桌面流畅
 
 # ---- 内存：按实际内存由 ming-memory-profile 在 sysctl 后写入 ----

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Ming OS 模块 03: 桌面定制与美化 (26.4.1 GTK3/X11 任务栏版)
+# Ming OS 模块 03: 桌面定制与美化 (26.4.2 GTK3/X11 任务栏版)
 # ============================================================================
 # 设计意图：
 #   将 Xfce 深度定制为 Ming OS 独特风格 —— 丝滑动画、简洁面板、
@@ -2575,7 +2575,7 @@ XFWMMING
 [Desktop Entry]
 Type=X-GNOME-Metatheme
 Name=Ming Glass
-Comment=Ming OS 26.4.1 Light Paper Theme
+Comment=Ming OS 26.4.2 Light Paper Theme
 Encoding=UTF-8
 
 [X-GNOME-Metatheme]
@@ -7051,7 +7051,7 @@ class ControlCenter(Gtk.ApplicationWindow):
         for label, icon, desc, command in TASKS:
             flow.add(self.make_tile(label, icon, desc, command))
 
-        footer = Gtk.Label(label='Ming OS 26.4.1 · Debian Trixie')
+        footer = Gtk.Label(label='Ming OS 26.4.2 · Debian Trixie')
         footer.set_halign(Gtk.Align.END)
         footer.get_style_context().add_class('footer')
         root.pack_start(footer, False, False, 0)
@@ -7199,7 +7199,7 @@ ensure_wps_office() {
 configure_picom() {
     mkdir -p /home/${MING_USER}/.config/picom
     cat > /home/${MING_USER}/.config/picom/picom.conf << 'PICOMCFG'
-# Ming OS 26.4.1 Picom 配置 - 老显卡/虚拟机稳定路径
+# Ming OS 26.4.2 Picom 配置 - 老显卡/虚拟机稳定路径
 # 普通应用窗口保持不透明；透明度只留给 Dock 与通知等独立界面。
 backend = "glx";
 vsync = false;
@@ -7533,14 +7533,14 @@ deploy_release_readme() {
     local doc_dir="/usr/share/doc/ming-os"
     mkdir -p "${doc_dir}"
 
-    cat > "${doc_dir}/MING_OS_26.4.1_RELEASE_README.md" << 'RELEASEREADME'
-# Ming OS 26.4.1 Release And Website Handoff
+    cat > "${doc_dir}/MING_OS_26.4.2_RELEASE_README.md" << 'RELEASEREADME'
+# Ming OS 26.4.2 Release And Website Handoff
 
-This document is the current website and AI handoff source for Ming OS. Use `26.4.1` as the public version. Do not point users to older 26.3.x or failed preview builds as the recommended release.
+This document is the current website and AI handoff source for Ming OS. Use `26.4.2` as the public version. Do not point users to older 26.3.x or failed preview builds as the recommended release.
 
 ## Positioning
 
-Ming OS 26.4.1 is a Debian 13 / Trixie based Chinese desktop system for older PCs and users who prefer buttons over terminal commands. It focuses on daily usability: verified software installation through Ming Store, Wi-Fi/Ethernet controls, audio, brightness, Bluetooth diagnostics, time sync, Live installation, and safe OTA upgrades from the 26.3 and 26.4 families.
+Ming OS 26.4.2 is a Debian 13 / Trixie based Chinese desktop system for older PCs and users who prefer buttons over terminal commands. It focuses on daily usability: verified software installation through Ming Store, Wi-Fi/Ethernet controls, audio, brightness, Bluetooth diagnostics, time sync, Live installation, and safe OTA upgrades from the 26.3 and 26.4 families.
 
 This is the version to use when producing:
 
@@ -7554,17 +7554,17 @@ This is the version to use when producing:
 ## Public Links
 
 - Official website: `https://scallion.uno`
-- ISO download: `https://ming.sca-hub.cn/iso/ming-os-26.4.1-home-amd64.iso`
+- ISO download: `https://ming.sca-hub.cn/iso/ming-os-26.4.2-home-amd64.iso`
 - ISO SHA256: see `SHA256SUMS` on the GitHub release page
 - ISO size: see the current release asset metadata
 - OTA check: `https://ming.sca-hub.cn/api/onion-update/check?version=26.4.0&channel=stable`
 - GitHub repo: `https://github.com/bzm2008/ming-os`
-- GitHub release: `https://github.com/bzm2008/ming-os/releases/tag/v26.4.1`
+- GitHub release: `https://github.com/bzm2008/ming-os/releases/tag/v26.4.2`
 
 ## Feature Summary
 
 - Debian 13 / Trixie base.
-- Rebuilt BIOS/UEFI boot chain with stable label `MING_OS_2641`.
+- Rebuilt BIOS/UEFI boot chain with stable label `MING_OS_2642`.
 - Preserves the 26.3-era boot reliability work while improving daily app, network, audio, brightness, Bluetooth, and OTA behavior.
 - Live/Ventoy auto-login as `ming`.
 - Ming wallpaper applies by default.
@@ -7603,41 +7603,41 @@ It should not be sold as a minimal Linux demo. It is a complete desktop with:
 The complete ISO is available on the official website. GitHub Release uses split assets:
 
 ```text
-ming-os-26.4.1-home-amd64.iso.part01
-ming-os-26.4.1-home-amd64.iso.part02
-ming-os-26.4.1-home-amd64.iso.sha256
+ming-os-26.4.2-home-amd64.iso.part01
+ming-os-26.4.2-home-amd64.iso.part02
+ming-os-26.4.2-home-amd64.iso.sha256
 SHA256SUMS
 ```
 
 Merge on Linux/macOS/WSL:
 
 ```bash
-cat ming-os-26.4.1-home-amd64.iso.part01 ming-os-26.4.1-home-amd64.iso.part02 > ming-os-26.4.1-home-amd64.iso
-sha256sum -c ming-os-26.4.1-home-amd64.iso.sha256
+cat ming-os-26.4.2-home-amd64.iso.part01 ming-os-26.4.2-home-amd64.iso.part02 > ming-os-26.4.2-home-amd64.iso
+sha256sum -c ming-os-26.4.2-home-amd64.iso.sha256
 ```
 
 Merge on Windows PowerShell:
 
 ```powershell
-cmd /c copy /b ming-os-26.4.1-home-amd64.iso.part01+ming-os-26.4.1-home-amd64.iso.part02 ming-os-26.4.1-home-amd64.iso
-Get-FileHash ming-os-26.4.1-home-amd64.iso -Algorithm SHA256
+cmd /c copy /b ming-os-26.4.2-home-amd64.iso.part01+ming-os-26.4.2-home-amd64.iso.part02 ming-os-26.4.2-home-amd64.iso
+Get-FileHash ming-os-26.4.2-home-amd64.iso -Algorithm SHA256
 ```
 
 ## Prompt For Another AI Building The Scallion Product Page
 
-You are a senior product web designer and frontend implementer. Build a Scallion website product page for `Ming OS 26.4.1`. The page should speak to ordinary Chinese users, older-PC users, and users who dislike terminal commands. Do not make it a generic Linux technical page.
+You are a senior product web designer and frontend implementer. Build a Scallion website product page for `Ming OS 26.4.2`. The page should speak to ordinary Chinese users, older-PC users, and users who dislike terminal commands. Do not make it a generic Linux technical page.
 
 Required links:
 
-- ISO download: `https://ming.sca-hub.cn/iso/ming-os-26.4.1-home-amd64.iso`
-- GitHub release: `https://github.com/bzm2008/ming-os/releases/tag/v26.4.1`
+- ISO download: `https://ming.sca-hub.cn/iso/ming-os-26.4.2-home-amd64.iso`
+- GitHub release: `https://github.com/bzm2008/ming-os/releases/tag/v26.4.2`
 - GitHub repo: `https://github.com/bzm2008/ming-os`
 - OTA check: `https://ming.sca-hub.cn/api/onion-update/check?version=26.4.0&channel=stable`
 
 Page goals:
 
 - Explain that Ming OS is a Debian 13 / Trixie based Chinese desktop system.
-- Make `Ming OS 26.4.1` the visible product name in the first viewport.
+- Make `Ming OS 26.4.2` the visible product name in the first viewport.
 - Highlight boot reliability, Live auto-login, optional WeChat/WPS installers, graphical update button, Ming Settings, Android-like app folders, All Disks, and the Ming-branded installer.
 - Tell users clearly that 2GB RAM can run the OS, but optional WeChat/WPS installs may still be heavy.
 - Provide a clear ISO download button, GitHub button, and OTA status area.
@@ -7651,7 +7651,7 @@ Suggested message hierarchy:
 
 Suggested structure:
 
-- Hero: title `Ming OS 26.4.1`; subtitle `给老旧电脑和中文用户的按钮化 Linux 桌面`; buttons `下载 ISO`, `查看 GitHub`, `检查 OTA`.
+- Hero: title `Ming OS 26.4.2`; subtitle `给老旧电脑和中文用户的按钮化 Linux 桌面`; buttons `下载 ISO`, `查看 GitHub`, `检查 OTA`.
 - Trust strip: SHA256, size, release date, OTA ready status.
 - Three cards: `启动更稳`, `不用记命令`, `像手机一样整理应用`.
 - Feature section: optional WeChat/WPS installers, Ming Store, Ming Settings, Ming App Library, All Disks, OTA updates, Ming installer.
@@ -7952,7 +7952,7 @@ SKELDESKTOPSYNC
 setup_welcome_wizard() {
     cat > /usr/local/bin/ming-welcome << 'WELCOMEPY'
 #!/usr/bin/env python3
-# Ming OS 26.4.1 首次启动欢迎引导
+# Ming OS 26.4.2 首次启动欢迎引导
 
 import gi
 gi.require_version('Gtk', '3.0')
@@ -8945,7 +8945,7 @@ CALAMARESPREFLIGHT
     chmod +x /usr/local/sbin/ming-calamares-preflight
 
     # 静态兜底：确保无论 preflight 是否成功执行，
-    # settings.conf/users.conf/partition.conf are the 26.4.1 safe-partition installer defaults.
+    # settings.conf/users.conf/partition.conf are the 26.4.2 safe-partition installer defaults.
     # 这一步由 03_desktop.sh 负责写入，resume_build 也会执行到这里。
     mkdir -p /etc/calamares/modules
     cat > /etc/calamares/settings.conf << 'STATICCALASETTINGS'
@@ -10332,7 +10332,7 @@ SCREENSAVERCFG
 </channel>
 KEYBOARDSHORTCUTSCFG
 
-    # Whisker Menu 配置（26.4.1 玻璃主题版）
+    # Whisker Menu 配置（26.4.2 玻璃主题版）
     mkdir -p "/home/${MING_USER}/.config/xfce4/panel"
     cat > "/home/${MING_USER}/.config/xfce4/panel/whiskermenu-1.rc" << 'WHISKERRC'
 button-title=Ming OS
@@ -10750,7 +10750,7 @@ TOUCHEGGAUTO
 # ======================== 主流程 ========================
 
 main() {
-    echo "=====> [03_desktop] 开始 Ming OS 26.4.1 Dock 桌面定制 <====="
+    echo "=====> [03_desktop] 开始 Ming OS 26.4.2 Dock 桌面定制 <====="
 
     generate_ming_icons
     install_ming_mint_icon_set || return 1
@@ -10785,7 +10785,7 @@ main() {
     setup_welcome_wizard
     configure_appearance_enforcer  # 最后部署登录期自愈强制应用
 
-    echo "=====> [03_desktop] Ming OS 26.4.1 底部任务栏桌面定制完成 <====="
+    echo "=====> [03_desktop] Ming OS 26.4.2 底部任务栏桌面定制完成 <====="
 }
 
 main

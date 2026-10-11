@@ -196,9 +196,9 @@ class ReleaseGateContracts(unittest.TestCase):
         self.assertNotIn("cat > /usr/local/bin/ming-control-center", settings_hub)
         self.assertNotIn("install -m 0755 ${src} /usr/local/bin/ming-control-center", settings_hub)
 
-    def test_build_identity_targets_2641(self):
-        self.assertIn('readonly MING_OS_VERSION="26.4.1"', self.build)
-        self.assertIn('readonly ISO_VOLUME_ID="MING_OS_2641"', self.build)
+    def test_build_identity_targets_2642(self):
+        self.assertIn('readonly MING_OS_VERSION="26.4.2"', self.build)
+        self.assertIn('readonly ISO_VOLUME_ID="MING_OS_2642"', self.build)
 
     def test_debootstrap_requires_and_uses_debian_archive_keyring(self):
         for marker in (
@@ -260,7 +260,7 @@ class ReleaseGateContracts(unittest.TestCase):
 
     def test_runtime_release_handoff_does_not_advertise_2632(self):
         release_doc = self.desktop.split("deploy_release_readme() {", 1)[1].split("deploy_xfce_modern_style() {", 1)[0]
-        self.assertIn("26.4.1", release_doc)
+        self.assertIn("26.4.2", release_doc)
         self.assertNotIn("26.3.2", release_doc)
         self.assertNotIn("MING_OS_2632", release_doc)
 
