@@ -1,0 +1,263 @@
+# 职责：把 ming-tokens-gen 的产物加载进 GTK —— 顶栏的颜色与尺寸**必须**来自
+#       令牌，不许在 Python 里硬编码色值。
+# 契约：docs/design/ming-desktop-config-schema.md（§5 设计令牌 ming-ui-tokens）
+#       §5.1 产物路径；§5.9 规则 5/6/7/8（幂等、同源、失败不覆盖）
+# 状态：M3 第 1 步（只做"加载 + 取色 + 尺寸"；运行时热更新留给后续）
+# 负责人：ming-shell（桌面外壳）
+#
+# --- 为什么必须分两条路径（实测结论，不是推测）---
+#
+# GTK 4.16 起支持 CSS 自定义属性（`:root { --x: ... }` + `var(--x)`）。
+# 4.14 及更早**不支持**：
+#   `:root { }`      → "Unknown name of pseudo-class"（4.14 不认 :root）
+#   `* { --x: red; }`→ "No property named \"--x\""（4.14 不支持自定义属性）
+#   `@define-color a #F4F7F3;` → ✅ 通过（只收**颜色**值）
+# 生成器因此产出两份：
+#   tokens.css        契约形态（:root + --ming-*），需要 GTK >= 4.16
+#   tokens-gtk414.css 兜底（@define-color --ming-color-*，字面值）
+# 本模块按 Gtk.get_major_version()/get_minor_version() 选一份。
+#
+# **4.14 下怎么"引用"令牌而不硬编码色值**：
+# tokens-gtk414.css 里颜色令牌叫 `--ming-color-topbar-bg`（带 -- 前缀）。
+# 在本模块追加的样式表里用 **`@--ming-color-topbar-bg`** 引用它 —— 实测
+# （gpuhome, GTK 4.14.5）`@` + 带 `--` 的 define-color 名可以正常解析，
+# StyleContext.lookup_color("--ming-color-topbar-bg") 返回
+# rgba(255,255,255,0.88) 与 CSS 里的值一致。所以**任何色值都不出现在本文件**。
+#
+# 非颜色令牌（尺寸/字号/圆角）在 4.14 的 CSS 层**无法**表达成变量，只能：
+#   ① 从 tokens.json 读数值 → 以 Python 值的形式下发到控件属性（本模块 get_size）
+#   ② 在 CSS 里用生成器写进注释的"当前生效值"作为字面值 —— **不做**，
+#      那等于硬编码。本模块一律走 ①。
+import json
+import os
+import shutil
+import subprocess
+
+# 生成器的产物名（与 desktop/lib/ming_tokens/cli.py 的常量一致）。
+TOKENS_CSS = "tokens.css"
+TOKENS_GTK414_CSS = "tokens-gtk414.css"
+TOKENS_JSON = "tokens.json"
+
+# 4.16 是 CSS 自定义属性的分界线（GTK 官方文档：Starting with 4.16 ...）。
+CSS_VAR_MIN_MINOR = 16
+
+# 兜底尺寸：**仅在令牌缺失时**使用（例如生成器没跑、tokens.json 读不到）。
+# 这不是"设计值"，只是"没有令牌时不至于崩"的防御值；正常路径一定拿到令牌。
+_FALLBACK = {
+    "size-topbar": 32,
+    "size-icon-sm": 16,
+    "space-1": 4,
+    "space-2": 8,
+    "space-3": 12,
+}
+
+
+def cache_dir():
+    """令牌产物的默认目录：$XDG_CACHE_HOME/ming（回退 ~/.cache/ming）。"""
+    base = os.environ.get("XDG_CACHE_HOME")
+    if not base:
+        base = os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(base, "ming")
+
+
+def uses_css_variables(gtk_module):
+    """当前 GTK 是否支持 `:root` + `var()`（即 >= 4.16）。"""
+    major = gtk_module.get_major_version()
+    minor = gtk_module.get_minor_version()
+    if major != 4:
+        return major > 4
+    return minor >= CSS_VAR_MIN_MINOR
+
+
+def pick_css_path(directory, gtk_module):
+    """按 GTK 版本选样式表：>=4.16 → tokens.css；否则 tokens-gtk414.css。"""
+    name = TOKENS_CSS if uses_css_variables(gtk_module) else TOKENS_GTK414_CSS
+    return os.path.join(directory, name)
+
+
+def generate_if_missing(directory=None, generator=None):
+    """产物不存在时调一次 ming-tokens-gen。返回 (ok, detail)。
+
+    不覆盖已有产物（契约 §5.9 规则 6/7：失败不覆盖、幂等）；生成器自己
+    也是原子写。找不到生成器只记 detail，由调用方决定是否降级。
+    """
+    directory = directory or cache_dir()
+    css = os.path.join(directory, TOKENS_CSS)
+    gtk414 = os.path.join(directory, TOKENS_GTK414_CSS)
+    if os.path.exists(css) and os.path.exists(gtk414):
+        return True, "tokens already present in %s" % directory
+    if generator is None:
+        generator = shutil.which("ming-tokens-gen")
+        if generator is None:
+            # 源码树里的入口脚本（未安装时也能跑）。
+            here = os.path.dirname(os.path.dirname(os.path.dirname(
+                os.path.abspath(__file__))))
+            candidate = os.path.join(here, "lib", "ming-tokens-gen")
+            if os.path.exists(candidate):
+                generator = candidate
+    if generator is None:
+        return False, "ming-tokens-gen not found; cannot generate tokens"
+    try:
+        proc = subprocess.run([generator], capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, "ming-tokens-gen failed: %s" % exc
+    if proc.returncode != 0:
+        return False, "ming-tokens-gen exit %d: %s" % (
+            proc.returncode, (proc.stderr or b"").decode("utf-8", "replace")[-200:])
+    return True, "generated tokens into %s" % directory
+
+
+class Tokens:
+    """令牌的只读视图：CSS 已加载进 GTK，非颜色值从 tokens.json 取。"""
+
+    def __init__(self, directory, css_path, data, uses_vars):
+        self.directory = directory
+        self.css_path = css_path
+        self.data = data or {}
+        self.uses_vars = uses_vars
+
+    # -- 取尺寸/字号等非颜色令牌 ---------------------------------------
+    def get_size(self, name, fallback=None):
+        """取以 px 结尾的尺寸令牌，返回 int。name 不带 --ming- 前缀。"""
+        raw = self.data.get("--ming-" + name)
+        if raw is None:
+            if fallback is not None:
+                return fallback
+            return _FALLBACK.get(name, 0)
+        text = str(raw).strip()
+        if text.endswith("px"):
+            text = text[:-2]
+        try:
+            return int(float(text))
+        except ValueError:
+            return _FALLBACK.get(name, 0) if fallback is None else fallback
+
+    def get_raw(self, name, fallback=None):
+        """取原始字符串值（如 "rgba(...)" / "180ms"）。"""
+        return self.data.get("--ming-" + name, fallback)
+
+    # -- 构造供 CSS 引用的表达式 ---------------------------------------
+    def color(self, name):
+        """返回**指向令牌**的 CSS 表达式，绝不返回字面色值。
+
+        >=4.16：`var(--ming-<name>)`（契约形态）
+        < 4.16：`@--ming-<name>`（引用 tokens-gtk414.css 里的 define-color）
+        """
+        if self.uses_vars:
+            return "var(--ming-%s)" % name
+        return "@--ming-%s" % name
+
+
+def _load_json(path):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def install(gtk_module, gdk_module, directory=None, generate=True):
+    """加载令牌并返回 Tokens；失败返回 (None, detail) 形式的降级结果。
+
+    返回 (tokens, detail)：tokens 为 None 时 detail 说明原因，调用方应当
+    **继续用 GTK 默认样式运行**（顶栏不能因为令牌缺失就不出现）。
+    """
+    directory = directory or cache_dir()
+    if generate:
+        generate_if_missing(directory)
+    uses_vars = uses_css_variables(gtk_module)
+    css_path = pick_css_path(directory, gtk_module)
+    if not os.path.exists(css_path):
+        return None, "tokens stylesheet missing: %s" % css_path
+
+    provider = gtk_module.CssProvider()
+    try:
+        provider.load_from_path(css_path)
+    except Exception as exc:                       # noqa: BLE001 - GTK 抛 GLib.Error
+        return None, "cannot load %s: %s" % (css_path, exc)
+    display = gdk_module.Display.get_default()
+    if display is None:
+        return None, "no GDK display; cannot attach tokens provider"
+    gtk_module.StyleContext.add_provider_for_display(
+        display, provider, gtk_module.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    data = _load_json(os.path.join(directory, TOKENS_JSON)) or {}
+    return Tokens(directory, css_path, data, uses_vars), "loaded %s" % css_path
+
+
+def build_stylesheet(tokens):
+    """用令牌**引用**拼出顶栏样式表（零字面色值）。
+
+    4.14 下非颜色令牌无法写进 CSS（会退化成硬编码），所以这里只写颜色与
+    由 tokens.json 算出的尺寸；尺寸以 f-string 注入 Python 侧读到的令牌值，
+    仍然是"来自令牌"，不是设计值。
+    """
+    topbar_h = tokens.get_size("size-topbar")
+    pad = tokens.get_size("space-3")
+    radius = tokens.get_size("radius-sm")
+    border_w = tokens.get_size("border-width")
+    font_caption = tokens.get_size("font-size-caption")
+
+    return """
+/* ming-shell 顶栏（M3 第 1 步）。**所有颜色都是令牌引用**：
+ * >=GTK4.16 走 var(--ming-*)，4.14 走 @--ming-color-*（define-color）。
+ * 尺寸来自 tokens.json（见 ming_shell/tokens.py:get_size）。 */
+window.ming-topbar {
+  background-color: %(topbar_bg)s;
+  color: %(text)s;
+  border-bottom: %(border_w)dpx solid %(border)s;
+  min-height: %(topbar_h)dpx;
+}
+window.ming-topbar > * {
+  min-height: %(topbar_h)dpx;
+}
+.ming-topbar-left, .ming-topbar-right {
+  padding-left: %(pad)dpx;
+  padding-right: %(pad)dpx;
+}
+.ming-topbar-clock {
+  color: %(text)s;
+  font-size: %(font_caption)dpx;
+  font-weight: bold;
+}
+.ming-topbar-clock-ampm {
+  color: %(muted)s;
+  font-size: %(font_caption)dpx;
+}
+.ming-topbar-button {
+  background: none;
+  border: none;
+  box-shadow: none;
+  color: %(text)s;
+  padding: %(pad_sm)dpx;
+  border-radius: %(radius)dpx;
+  min-height: %(icon_sm)dpx;
+  min-width: %(icon_sm)dpx;
+}
+.ming-topbar-button:hover {
+  background-color: %(subtle)s;
+}
+.ming-topbar-button:active {
+  background-color: %(sunken)s;
+}
+.ming-topbar-status {
+  color: %(muted)s;
+  font-size: %(font_caption)dpx;
+  padding-right: %(pad)dpx;
+}
+""" % {
+        "topbar_bg": tokens.color("color-topbar-bg"),
+        "text": tokens.color("color-text"),
+        "muted": tokens.color("color-text-muted"),
+        "border": tokens.color("color-border"),
+        "subtle": tokens.color("color-surface-subtle"),
+        "sunken": tokens.color("color-surface-sunken"),
+        "topbar_h": topbar_h,
+        "pad": pad,
+        "pad_sm": tokens.get_size("space-1"),
+        "radius": radius,
+        "border_w": max(1, border_w),
+        "font_caption": font_caption,
+        "icon_sm": tokens.get_size("size-icon-sm"),
+    }

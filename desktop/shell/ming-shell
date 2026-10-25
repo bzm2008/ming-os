@@ -1,12 +1,64 @@
 #!/usr/bin/env python3
-# 职责：ming-shell 的进程入口脚本。单实例：通过 Gio.Application 的
-#       application_id = "os.ming.Shell" 拿到唯一的会话内实例。
+# 职责：ming-shell 的进程入口脚本。**真正的逻辑全在 ming_shell/ 包里**，本文件
+#       只做两件事：把包目录挂到 sys.path（支持"未安装、直接从源码树运行"），
+#       然后调用 ming_shell.app.main()。
 # 契约：docs/design/ming-desktop-ipc-summary.md（§7 命名与端口约定）
-# 状态：skeleton（未实现；调用 app.main() 后立即以 1 退出）
+#       docs/build/desktop-build.md（§3.1 路径映射）
+# 状态：M3 第 1 步（可长期存活 + 顶栏骨架 + 就绪 IPC）
 # 负责人：ming-shell（桌面外壳）
+#
+# 安装位置与导入路径（由 meson.build 保证）：
+#   /usr/local/bin/ming-shell                    ← 本脚本
+#   /usr/local/lib/ming-os/ming_shell/*.py       ← 包
+# 安装后 _installed_pkg_dir() 命中 /usr/local/lib/ming-os 直接 import；
+# 源码树里运行时命中本脚本同级目录。
+import os
 import sys
 
-from ming_shell.app import main
+
+def _installed_pkg_dir():
+    """安装后的包目录（meson 的 prefix/lib/ming-os）。
+
+    相对本脚本的固定偏移：<prefix>/bin/ming-shell → <prefix>/lib/ming-os。
+    用 realpath 解开 /usr/local/bin 可能是符号链接的情况。
+    """
+    here = os.path.dirname(os.path.realpath(__file__))
+    prefix = os.path.dirname(here)
+    return os.path.join(prefix, "lib", "ming-os")
+
+
+def _bootstrap_path():
+    """把 ming_shell 包所在目录插到 sys.path 最前面。返回命中的目录或 None。
+
+    顺序：
+      1. 环境变量 MING_SHELL_PKG_DIR（排障/测试用，显式覆盖）
+      2. 安装布局 <prefix>/lib/ming-os
+      3. 源码树布局（本脚本同级目录，即 desktop/shell/）
+    """
+    candidates = []
+    override = os.environ.get("MING_SHELL_PKG_DIR")
+    if override:
+        candidates.append(override)
+    candidates.append(_installed_pkg_dir())
+    candidates.append(os.path.dirname(os.path.realpath(__file__)))
+    for candidate in candidates:
+        if candidate and os.path.isdir(os.path.join(candidate, "ming_shell")):
+            if candidate not in sys.path:
+                sys.path.insert(0, candidate)
+            return candidate
+    return None
+
+
+def main(argv=None):
+    if _bootstrap_path() is None:
+        sys.stderr.write(
+            "ming-shell: 找不到 ming_shell 包。\n"
+            "  期望位置: %s/ming_shell 或本脚本同级目录。\n"
+            "  可用 MING_SHELL_PKG_DIR 显式指定。\n" % _installed_pkg_dir())
+        return 1
+    from ming_shell.app import main as app_main
+    return app_main(argv)
+
 
 if __name__ == "__main__":
     sys.exit(main())

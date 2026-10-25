@@ -1,0 +1,115 @@
+# 职责：GTK 侧的装配 —— Gtk.Application、令牌加载、顶栏创建、GLib 主循环接线
+#       （就绪 IPC 的 fd 也挂在这个循环上）。**所有 GTK import 都在这里**，
+#       app.py 保持无 GTK 依赖，便于在 macOS / CI 上单测纯逻辑。
+# 契约：docs/design/ming-desktop-ipc-summary.md（§3 启动顺序）
+#       docs/design/ming-desktop-config-schema.md（§5 设计令牌）
+# 状态：M3 第 1 步（顶栏骨架）。dock/桌面/OSD/通知第 2–5 步接进来。
+# 负责人：ming-shell（桌面外壳）
+#
+# TODO(M3 第 6 步)：六个 os.ming.Shell1 方法（ShowOSD / ShowPanel /
+#   ToggleDesktop / …）。当前是简化 IPC（socket）方案；M6 换真 D-Bus 时
+#   在这里挂 Gio.DBusConnection 并注册对象路径 /os/ming/Shell。
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+
+from gi.repository import Gdk, Gio, GLib, Gtk   # noqa: E402
+
+from . import tokens as tokens_mod             # noqa: E402
+from .app import APP_ID, APP_NAME, _log        # noqa: E402
+from .panel import TopBar                      # noqa: E402
+
+
+class ShellApplication(Gtk.Application):
+    """os.ming.Shell 的 Gtk.Application。
+
+    application_id 提供**总线可用时**的单实例去重；总线不可用时由 app.py 的
+    flock 兜底（见 app.py 顶部注释的实测结论）。
+    """
+
+    def __init__(self, server=None, **kwargs):
+        super().__init__(application_id=APP_ID,
+                         flags=Gio.ApplicationFlags.DEFAULT_FLAGS, **kwargs)
+        self._server = server
+        self._topbar = None
+        self._tokens = None
+        self._tokens_detail = ""
+        self._ipc_sources = []
+
+    # -- 生命周期 -----------------------------------------------------
+    def do_startup(self):
+        Gtk.Application.do_startup(self)
+        # 令牌必须在建任何窗口之前装好：CSS 是全局 provider。
+        self._tokens, self._tokens_detail = tokens_mod.install(Gtk, Gdk)
+        _log("tokens: " + self._tokens_detail)
+        self._attach_ipc()
+
+    def do_activate(self):
+        if self._topbar is None:
+            self._topbar = TopBar(self, tokens=self._tokens,
+                                  tokens_detail=self._tokens_detail)
+            self._topbar.present()
+            self._topbar.start_clock()
+            _log("topbar presented")
+        else:
+            # 再次激活（第二个实例 --activate，或 session 重连）：把顶栏提到前面。
+            self._topbar.present()
+
+    def do_shutdown(self):
+        self._detach_ipc()
+        if self._topbar is not None:
+            self._topbar.stop_clock()
+        Gtk.Application.do_shutdown(self)
+
+    # -- 就绪 IPC 接线 -------------------------------------------------
+    def _attach_ipc(self):
+        """把就绪 socket 的 fd 挂到 GLib 主循环。"""
+        if self._server is None:
+            return
+        for fd in self._server.listen_fds():
+            source = GLib.io_add_watch(
+                fd,
+                GLib.PRIORITY_DEFAULT,
+                GLib.IOCondition.IN,
+                self._on_ipc_listen,
+            )
+            self._ipc_sources.append(source)
+
+    def _detach_ipc(self):
+        for source in self._ipc_sources:
+            try:
+                GLib.source_remove(source)
+            except Exception:                   # noqa: BLE001 - 源可能已销毁
+                pass
+        self._ipc_sources = []
+
+    def _on_ipc_listen(self, fd, condition):
+        """有新连接：accept 并把每个客户端挂上读 watch。"""
+        if self._server is None:
+            return GLib.SOURCE_REMOVE
+        for client_fd in self._server.accept_from(fd):
+            source = GLib.io_add_watch(
+                client_fd,
+                GLib.PRIORITY_DEFAULT,
+                GLib.IOCondition.IN | GLib.IOCondition.HUP,
+                self._on_ipc_client,
+            )
+            self._ipc_sources.append(source)
+        return GLib.SOURCE_CONTINUE
+
+    def _on_ipc_client(self, client_fd, condition):
+        """客户端可读/挂断：让 server 读一次并应答。"""
+        if self._server is None:
+            return GLib.SOURCE_REMOVE
+        keep = self._server.service(client_fd)
+        return GLib.SOURCE_CONTINUE if keep else GLib.SOURCE_REMOVE
+
+
+def run_application(argv=None, server=None):
+    """创建并运行 Gtk.Application，返回退出码。"""
+    app = ShellApplication(server=server)
+    # Gtk.Application.run 需要 argv[0]（程序名）。这里补一个稳定的名字，
+    # 避免把 python3 的路径透出去（影响 WM_CLASS / 单实例诊断）。
+    args = [APP_NAME] + list(argv or [])
+    return app.run(args)
