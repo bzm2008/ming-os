@@ -52,19 +52,33 @@ const ming_wintype_row_t *ewmh_wintype_lookup(const char *atom_name)
     return &k_wintypes[K_WINTYPE_COUNT - 1u];
 }
 
-bool ewmh_intern_atoms(xcb_connection_t *c, ming_atoms_t *out)
-{
-    /* 契约 §0.2：原子名必须精确。EWMH 原子带 "_NET_"/"_GTK_" 等下划线前缀，
-     * ICCCM 标准原子（WM_PROTOCOLS/WM_DELETE_WINDOW/UTF8_STRING/…）**无**前缀。
-     * 早先用单一宏统一加 "_" 导致 WM_PROTOCOLS 被 intern 成 "_WM_PROTOCOLS"
-     * （不存在的原子）→ ping 永远判定"未声明"（实测踩到）。 */
-    static const char *const k_names[MING_ATOM_COUNT] = {
+/* 契约 §0.2：原子名必须精确。EWMH 原子带 "_NET_"/"_GTK_" 等下划线前缀，
+ * ICCCM 标准原子（WM_PROTOCOLS/WM_DELETE_WINDOW/UTF8_STRING/…）**无**前缀。
+ * 早先用单一宏统一加 "_" 导致 WM_PROTOCOLS 被 intern 成 "_WM_PROTOCOLS"
+ * （不存在的原子）→ ping 永远判定"未声明"（实测踩到）。反向的错误同样致命：
+ * _MOTIF_WM_HINTS/_GTK_FRAME_EXTENTS 被当成 XRAW → 少了 "_" → client_is_csd()
+ * 读不到属性、CSD 判定恒 false（P2-5 之后才暴露）。
+ *
+ * 提为文件级 static：ewmh_atom_name() 要按索引回读它，单测据此断言名字表，
+ * 无需 X server 即可覆盖"前缀写错"这类 bug（这是唯一的无 X 验证手段）。 */
+static const char *const k_names[MING_ATOM_COUNT] = {
 #define MING_WM_ATOM_STR(name) "_" #name,
 #define MING_WM_ATOM_STR_RAW(name) #name,
-        MING_WM_ATOM_LIST(MING_WM_ATOM_STR, MING_WM_ATOM_STR_RAW)
+    MING_WM_ATOM_LIST(MING_WM_ATOM_STR, MING_WM_ATOM_STR_RAW)
 #undef MING_WM_ATOM_STR
 #undef MING_WM_ATOM_STR_RAW
-    };
+};
+
+const char *ewmh_atom_name(size_t i)
+{
+    if (i >= (size_t)MING_ATOM_COUNT) {
+        return NULL;
+    }
+    return k_names[i];
+}
+
+bool ewmh_intern_atoms(xcb_connection_t *c, ming_atoms_t *out)
+{
     xcb_intern_atom_cookie_t cookies[MING_ATOM_COUNT];
     size_t i;
 

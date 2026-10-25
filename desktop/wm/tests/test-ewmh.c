@@ -238,6 +238,120 @@ static void test_supported_atom_count(void **state)
     }
 }
 
+/* ---- 契约 §0.2 原子名表：前缀正确性（不依赖 X server）----
+ *
+ * 为什么这条用例必须存在：_MOTIF_WM_HINTS / _GTK_FRAME_EXTENTS 曾被误写成
+ * XRAW（少了前导下划线）→ intern 出"MOTIF_WM_HINTS"这个不存在的原子 →
+ * wm.c:client_is_csd() 两个判定恒为 false，所有 CSD 应用被多套 28px 外框。
+ * 这是与 WM_PROTOCOLS 被 intern 成 _WM_PROTOCOLS 同一类 bug 的另一半。
+ * 没有 Xvfb/真 X 时，断言"将要 intern 的字符串"是唯一能抓住这类错误的手段。
+ *
+ * 注意：期望值必须是**独立于宏选择的硬编码真值**。若用 MING_WM_ATOM_LIST
+ * 自身展开出期望（XN→带下划线、XRAW→不带），断言就退化成"宏自洽"，
+ * 把 XRAW(MOTIF_WM_HINTS) 改回去也照样通过 —— 那样的测试毫无价值。 */
+
+/* 真实 X11 里**不带**前导下划线的原子（ICCCM/编码标准），8 个。
+ * 其余全部（"_NET_" / "_MOTIF_" / "_GTK_" 前缀）都带下划线。 */
+static const enum ming_wm_atom k_no_underscore[] = {
+    MING_ATOM_WM_PROTOCOLS,
+    MING_ATOM_WM_DELETE_WINDOW,
+    MING_ATOM_WM_TAKE_FOCUS,
+    MING_ATOM_WM_STATE,
+    MING_ATOM_WM_NORMAL_HINTS,
+    MING_ATOM_WM_HINTS,
+    MING_ATOM_WM_TRANSIENT_FOR,
+    MING_ATOM_UTF8_STRING,
+};
+/* 与上表同序的精确名字（硬编码真值，用于逐字节比对）。 */
+static const char *const k_no_underscore_names[] = {
+    "WM_PROTOCOLS",
+    "WM_DELETE_WINDOW",
+    "WM_TAKE_FOCUS",
+    "WM_STATE",
+    "WM_NORMAL_HINTS",
+    "WM_HINTS",
+    "WM_TRANSIENT_FOR",
+    "UTF8_STRING",
+};
+
+#define K_NO_UNDERSCORE_COUNT \
+    (sizeof(k_no_underscore) / sizeof(k_no_underscore[0]))
+
+static bool in_no_underscore_set(size_t idx)
+{
+    size_t i;
+    for (i = 0u; i < K_NO_UNDERSCORE_COUNT; i++) {
+        if ((size_t)k_no_underscore[i] == idx) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* 遍历全表断言前缀规则：带 "_" ⇔ 不在"无下划线"8 元组里。
+ * 这条能抓住的正是"把某个该带下划线的原子写成 XRAW"。 */
+static void test_atom_names_prefix_rule(void **state)
+{
+    size_t i;
+    (void)state;
+
+    for (i = 0u; i < (size_t)MING_ATOM_COUNT; i++) {
+        const char *n = ewmh_atom_name(i);
+        bool has_us;
+        bool want_us;
+
+        assert_non_null(n);
+        assert_true(n[0] != '\0');
+        has_us = (n[0] == '_');
+        want_us = !in_no_underscore_set(i);
+        if (has_us != want_us) {
+            fail_msg("原子 #%zu 名字 \"%s\" 的下划线前缀错误："
+                     "期望%s下划线（契约 §0.2）",
+                     i, n, want_us ? "带" : "不带");
+        }
+    }
+}
+
+/* 8 个 ICCCM/编码标准原子逐字节比对：既断言"不带下划线"，
+ * 也断言没被改成别的名字（如 _WM_PROTOCOLS —— 早先踩过的坑）。 */
+static void test_atom_names_icccm_exact(void **state)
+{
+    size_t i;
+    (void)state;
+
+    for (i = 0u; i < K_NO_UNDERSCORE_COUNT; i++) {
+        const char *n = ewmh_atom_name((size_t)k_no_underscore[i]);
+        assert_non_null(n);
+        assert_string_equal(n, k_no_underscore_names[i]);
+        assert_true(n[0] != '_');
+    }
+}
+
+/* CSD 判定依赖的两个原子：wm.c:client_is_csd() 读的就是这两个属性名。
+ * 它们必须**带**下划线，否则 CSD 判定永远失效。 */
+static void test_atom_names_csd_critical(void **state)
+{
+    (void)state;
+
+    assert_string_equal(ewmh_atom_name(MING_ATOM_MOTIF_WM_HINTS),
+                        "_MOTIF_WM_HINTS");
+    assert_string_equal(ewmh_atom_name(MING_ATOM_GTK_FRAME_EXTENTS),
+                        "_GTK_FRAME_EXTENTS");
+    /* 顺带钉住 EWMH 根属性与 ping 原子的名字 */
+    assert_string_equal(ewmh_atom_name(MING_ATOM_NET_SUPPORTED), "_NET_SUPPORTED");
+    assert_string_equal(ewmh_atom_name(MING_ATOM_NET_WM_PING), "_NET_WM_PING");
+    assert_string_equal(ewmh_atom_name(MING_ATOM_NET_WM_CM_S0), "_NET_WM_CM_S0");
+}
+
+/* 越界必须返回 NULL，不得越界读表。 */
+static void test_atom_name_out_of_range(void **state)
+{
+    (void)state;
+
+    assert_null(ewmh_atom_name((size_t)MING_ATOM_COUNT));
+    assert_null(ewmh_atom_name((size_t)MING_ATOM_COUNT + 100u));
+}
+
 /* ---- 契约 §7.4 冻结参数值（防止被误改） ---- */
 static void test_ping_constants(void **state)
 {
@@ -652,6 +766,11 @@ int main(void)
         cmocka_unit_test(test_size_hints_aspect),
         cmocka_unit_test(test_clamp_to_screen),
         cmocka_unit_test(test_supported_atom_count),
+        /* ---- §0.2 原子名表前缀（无 X server，CSD 判定 bug 的回归）---- */
+        cmocka_unit_test(test_atom_names_prefix_rule),
+        cmocka_unit_test(test_atom_names_icccm_exact),
+        cmocka_unit_test(test_atom_names_csd_critical),
+        cmocka_unit_test(test_atom_name_out_of_range),
         cmocka_unit_test(test_ping_constants),
         cmocka_unit_test(test_ping_never_sends_without_declaration),
         cmocka_unit_test(test_ping_respects_map_grace),

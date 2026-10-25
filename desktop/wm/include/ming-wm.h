@@ -169,8 +169,11 @@ enum ming_wm_exit_code {
     XRAW(WM_NORMAL_HINTS)                                         \
     XRAW(WM_HINTS)                                                \
     XRAW(WM_TRANSIENT_FOR)                                        \
-    XRAW(MOTIF_WM_HINTS)                                          \
-    XRAW(GTK_FRAME_EXTENTS)                                       \
+    /* 这两个**带**下划线（"_MOTIF_WM_HINTS"/"_GTK_FRAME_EXTENTS"），必须用 XN。
+     * 早先误用 XRAW → intern 成不带下划线的名字 → 属性永远读不到 →
+     * wm.c 的 client_is_csd() 两个判定恒为 false，所有 CSD 应用被多套 28px 外框。 */ \
+    XN(MOTIF_WM_HINTS)                                            \
+    XN(GTK_FRAME_EXTENTS)                                         \
     XRAW(UTF8_STRING)                                             \
     /* --- EWMH（带 _NET_ 前缀）--- */ \
     XN(NET_WM_PING)                                              \
@@ -247,6 +250,11 @@ typedef struct {
  * ------------------------------------------------------------------------- */
 /* 一次性 intern 全部原子；返回 false 表示连接已断。 */
 bool ewmh_intern_atoms(xcb_connection_t *c, ming_atoms_t *out);
+
+/* 契约 §0.2：按 enum ming_wm_atom 下标回读"将要 intern 的字符串"（只读）。
+ * 供单测在**无 X server** 时断言原子名表的前缀正确性（"_NET_"/"_MOTIF_"
+ * 带下划线，"WM_" 系与 UTF8_STRING 不带）。i 越界返回 NULL。 */
+const char *ewmh_atom_name(size_t i);
 
 /* 契约 §2.1：_NET_SUPPORTED 的原子集合（只含已实现项，诚实声明）。
  * 返回写入 out 的原子个数；out 容量不足时返回需要的总数且不写。 */
