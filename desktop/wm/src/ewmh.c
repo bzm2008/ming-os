@@ -214,14 +214,21 @@ void ewmh_set_window_list(xcb_connection_t *c, xcb_window_t win, xcb_atom_t prop
                         32u, (uint32_t)count, values);
 }
 
-/* 契约 §2.7：UTF8_STRING[]，元素以 '\0' 分隔（不是 STRING 数组）。 */
+/* 契约 §2.7：UTF8_STRING[]，元素以 '\0' 分隔（不是 STRING 数组）。
+ * type 必须由调用方传入已 intern 的 UTF8_STRING 原子（从 wm->atoms 取）：
+ * EWMH 规定 _NET_DESKTOP_NAMES 的类型是 UTF8_STRING，写成 STRING 会让
+ * 第三方面板/工具按 Latin-1 解码中文工作区名 → 乱码（DE-MING-2650 P2-3）。
+ * 本文件是纯逻辑层，不持有连接级原子表，故不在此处硬编码原子名。 */
 void ewmh_set_utf8_list(xcb_connection_t *c, xcb_window_t win, xcb_atom_t prop,
-                        const char *const *names, size_t count)
+                        xcb_atom_t type, const char *const *names, size_t count)
 {
     size_t total = 0u, i, off = 0u;
     char *buf;
 
-    if (c == NULL || prop == XCB_ATOM_NONE || names == NULL || count == 0u) {
+    /* 类型缺失时**不写**：宁可属性缺席，也不能退回 STRING ——
+     * 那正是 P2-3 要修的乱码根因（调用方 wm.c 恒传 atoms[UTF8_STRING]）。 */
+    if (c == NULL || prop == XCB_ATOM_NONE || type == XCB_ATOM_NONE
+        || names == NULL || count == 0u) {
         return;
     }
     for (i = 0u; i < count; i++) {
@@ -237,7 +244,7 @@ void ewmh_set_utf8_list(xcb_connection_t *c, xcb_window_t win, xcb_atom_t prop,
         off += len + 1u;
     }
     xcb_change_property(c, XCB_PROP_MODE_REPLACE, win, prop,
-                        XCB_ATOM_STRING /* UTF8_STRING 由调用方保证 prop 正确 */,
+                        type,   /* 必须是 UTF8_STRING，不是 STRING（P2-3） */
                         8u, (uint32_t)total, buf);
     free(buf);
 }

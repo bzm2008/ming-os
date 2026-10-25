@@ -43,6 +43,12 @@ extern "C" {
 #define MING_FRAME_TOP     28
 #define MING_FRAME_BOTTOM   1
 
+/* DE-MING-2650 P2-5：自适应 CSD 判定的抖动观察窗口与阈值。
+ * 加框后 FLICKER_WINDOW_MS 内累计 FLICKER_THRESHOLD 次 unmap/remap →
+ * 认定客户端其实自绘装饰，撤框改 CSD。白名单只是快速路径，此路径是兜底。 */
+#define MING_CSD_FLICKER_WINDOW_MS  500
+#define MING_CSD_FLICKER_THRESHOLD    2
+
 /* 标题栏文字（DE-MING-2650 P1-4）。字号与内边距都是像素。
  * 28px 标题栏 + 13px 字号 = 上下各留 ~6px 呼吸空间，13px 中文在 2GB 地板机
  * 的 1280×800 上仍清晰可辨（更小就糊，更大标题栏放不下）。 */
@@ -241,9 +247,11 @@ void ewmh_set_atom_list(xcb_connection_t *c, xcb_window_t win, xcb_atom_t prop,
                         const xcb_atom_t *values, size_t count);
 void ewmh_set_window_list(xcb_connection_t *c, xcb_window_t win, xcb_atom_t prop,
                           const xcb_window_t *values, size_t count);
-/* _NET_DESKTOP_NAMES：UTF8_STRING[]，以 \0 分隔（契约 §2.7）。 */
+/* _NET_DESKTOP_NAMES：UTF8_STRING[]，以 \0 分隔（契约 §2.7）。
+ * type 由调用方传入 intern 后的 UTF8_STRING 原子（atoms.v[MING_ATOM_UTF8_STRING]）；
+ * 传 XCB_ATOM_NONE 时不写属性（绝不退回 STRING —— 那会让中文名乱码，P2-3）。 */
 void ewmh_set_utf8_list(xcb_connection_t *c, xcb_window_t win, xcb_atom_t prop,
-                        const char *const *names, size_t count);
+                        xcb_atom_t type, const char *const *names, size_t count);
 
 /* 契约 §4.0：按窗口类型原子名查表；未知类型回退 NORMAL。 */
 const ming_wintype_row_t *ewmh_wintype_lookup(const char *atom_name);

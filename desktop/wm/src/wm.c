@@ -29,7 +29,14 @@ static const char *const k_ping_exempt[] = {
 /* 正在销毁的 frame 集合：销毁期间忽略其 DestroyNotify（避免二次 unmanage）。 */
 static xcb_window_t g_destroying_frame = XCB_WINDOW_NONE;
 /* 方案 B 兜底：我们自己触发的 unmap/reparent 不能被当成客户端事件。
- * 经典 WM（dwm/i3/openbox）都用这个计数器。 */
+ * 经典 WM（dwm/i3/openbox）都用这个计数器。
+ *
+ * DE-MING-2650 P2-5 教训：这个**全局**计数器不能用来判断"这个 unmap 是不是
+ * 客户端自己发的"。reparent 会为每个被加框窗口 +1，而 X 的 UnmapNotify 是
+ * 按窗口投递的，两者并不一一对应 —— 实测第一个客户端窗口的 unmap 就吃掉了
+ * 别人留下的计数，被误判成 self_inflicted，抖动因此永远抓不到。
+ * 因此抖动判定改用**每客户端**的 ignore_unmap_self 标志（见 ming_client_t），
+ * 全局计数器只保留原有语义（抑制日志/合成器噪音），不再参与判定。 */
 static unsigned g_ignore_unmap = 0u;
 static unsigned g_ignore_reparent = 0u;
 
@@ -57,6 +64,18 @@ typedef struct ming_client {
     uint64_t last_ping_ms;
     uint64_t ping_sent_ms;
     bool ping_inflight;
+    /* DE-MING-2650 P2-5：自适应 CSD 判定（白名单只是快速路径，不再是唯一依据）。
+     * 加框后 MING_CSD_FLICKER_WINDOW_MS 内出现 ≥2 次 map/unmap 抖动 →
+     * 认定客户端其实自己画装饰，撤框改走 CSD。csd_adaptive 一旦置位就**持久到
+     * 窗口销毁**，且 decorate_and_map() 见到它直接走 CSD 分支 —— 这是防死循环
+     * 的硬闸：自适应只会触发一次，不会"撤框→重新加框→再抖动→再撤框"。 */
+    bool csd_adaptive;
+    uint32_t flicker_count;      /* 加框后累计的 unmap/remap 抖动次数 */
+    uint64_t frame_mapped_at_ms; /* 加框基准（抖动窗口起点） */
+    /* P2-5：**每客户端**的"这次 unmap 是我自己发起的"标志。
+     * reparent 前对目标窗口置位，其 UnmapNotify 到达时消费掉。
+     * 用 per-client 而不是全局计数器：全局计数会被无关窗口吃掉（见上方注释）。 */
+    bool ignore_unmap_self;
     struct ming_client *next;
 } ming_client_t;
 
@@ -145,7 +164,10 @@ static void publish_desktop_props(ming_wm_t *wm)
                       wm->ndesktops);
     ewmh_set_cardinal(wm->c, wm->root, wm->atoms.v[MING_ATOM_NET_CURRENT_DESKTOP],
                       wm->current_desktop);
+    /* 类型必须是 UTF8_STRING（从 atoms 表取，不硬编码名字）：
+     * 写成 STRING 会让面板把中文工作区名按 Latin-1 解码成乱码（P2-3）。 */
     ewmh_set_utf8_list(wm->c, wm->root, wm->atoms.v[MING_ATOM_NET_DESKTOP_NAMES],
+                       wm->atoms.v[MING_ATOM_UTF8_STRING],
                        names, wm->ndesktops < MING_DEFAULT_DESKTOPS
                                   ? wm->ndesktops : MING_DEFAULT_DESKTOPS);
     ewmh_set_cardinal(wm->c, wm->root, wm->atoms.v[MING_ATOM_NET_SHOWING_DESKTOP], showing);
@@ -250,13 +272,44 @@ static bool client_declares_ping(ming_wm_t *wm, xcb_window_t win)
     return found;
 }
 
+/* 契约 §6.1（ICCCM 4.2.8）：只有 WM_PROTOCOLS 里声明了 WM_DELETE_WINDOW 的
+ * 客户端才接受"优雅关闭"。模式与 client_declares_ping() 完全一致：读一次属性、
+ * 线性扫描、找不到就是 false。老式程序（xclock/xcalc/xeyes 等）不声明这个协议，
+ * 无条件发 ClientMessage 会被**静默忽略** → 用户点关闭毫无反应 → 以为系统卡了
+ * （DE-MING-2650 P2-4）。 */
+static bool client_declares_delete(ming_wm_t *wm, xcb_window_t win)
+{
+    xcb_get_property_cookie_t ck;
+    xcb_get_property_reply_t *rep;
+    xcb_atom_t *list;
+    uint32_t n, i;
+    bool found = false;
+
+    ck = xcb_get_property(wm->c, 0, win, wm->atoms.v[MING_ATOM_WM_PROTOCOLS],
+                          XCB_ATOM_ATOM, 0u, 32u);
+    rep = xcb_get_property_reply(wm->c, ck, NULL);
+    if (rep == NULL) {
+        return false;
+    }
+    list = (xcb_atom_t *)xcb_get_property_value(rep);
+    n = (uint32_t)xcb_get_property_value_length(rep) / 4u;
+    for (i = 0u; i < n; i++) {
+        if (list[i] == wm->atoms.v[MING_ATOM_WM_DELETE_WINDOW]) {
+            found = true;
+            break;
+        }
+    }
+    free(rep);
+    return found;
+}
+
 /* 前向声明：decorate_and_map 在定义前就要用标题栏重绘。 */
 static void titlebar_redraw(ming_wm_t *wm, ming_client_t *cl);
 static void titlebar_redraw_all(ming_wm_t *wm);
 static bool titlebar_handle_button(ming_wm_t *wm, ming_client_t *cl,
                                    int16_t px, int16_t py);
 static void titlebar_close_rect(ming_client_t *cl, ming_rect_t *out);
-static void send_wm_delete(ming_wm_t *wm, ming_client_t *cl, uint32_t timestamp);
+static bool send_wm_delete(ming_wm_t *wm, ming_client_t *cl, uint32_t timestamp);
 static void publish_wm_state(ming_wm_t *wm, ming_client_t *cl);
 static void publish_allowed_actions(ming_wm_t *wm, ming_client_t *cl);
 
@@ -356,7 +409,10 @@ static void decorate_and_map(ming_wm_t *wm, ming_client_t *cl, bool map_now)
     uint32_t values[2];
     ming_rect_t frame_geom;
 
-    if (client_is_csd(wm, cl->win)) {
+    /* csd_adaptive 是**已判定**的结论（P2-5 自适应兜底），优先级高于任何信号：
+     * 它一旦置位就持久到窗口销毁，这里直接走 CSD 分支 → 绝不再加框，
+     * 从根上杜绝"撤框 → 重新加框 → 又抖动 → 再撤框"的死循环。 */
+    if (cl->csd_adaptive || client_is_csd(wm, cl->win)) {
         /* CSD：extents 全 0，不 reparent、不加框，客户端自己画装饰。 */
         uint32_t zero[4] = { 0u, 0u, 0u, 0u };
         ewmh_set_cardinal_list(wm->c, cl->win,
@@ -371,7 +427,8 @@ static void decorate_and_map(ming_wm_t *wm, ming_client_t *cl, bool map_now)
             cl->mapped = true;
             cl->mapped_at_ms = now_ms();
         }
-        printf("[ming-wm] manage 0x%08x CSD (no frame)\n", cl->win);
+        printf("[ming-wm] manage 0x%08x CSD (no frame%s)\n", cl->win,
+               cl->csd_adaptive ? ", adaptive" : "");
         fflush(stdout);
         return;
     }
@@ -404,8 +461,16 @@ static void decorate_and_map(ming_wm_t *wm, ming_client_t *cl, bool map_now)
                       mask, values);
     cl->geometry_settled = false;
     cl->reparented_at_ms = now_ms();
+    /* P2-5：抖动观察窗口从这里开始计时（加框时刻）。 */
+    cl->frame_mapped_at_ms = cl->reparented_at_ms;
+    cl->flicker_count = 0u;
     g_ignore_unmap++;        /* 契约：reparent 会引发客户端的 Unmap/Reparent 通知 */
     g_ignore_reparent++;
+    /* P2-5：标记"接下来这条 UnmapNotify 是 reparent 造成的，不是客户端自己发的"。
+     * 只有 per-client 标志可靠（全局计数器会被无关窗口吃掉，见文件头注释）。
+     * 仅当窗口本来是 mapped（map_now）时 reparent 才会产生 UnmapNotify；
+     * 对已 unmap 的窗口置位会把客户端之后第一次真实 unmap 白白吞掉。 */
+    cl->ignore_unmap_self = map_now;
     xcb_reparent_window(wm->c, cl->win, cl->frame,
                         (int16_t)extents[0], (int16_t)extents[2]);
     /* 3) 只在需要时 map；adoption 遇到的已最小化窗口保持 unmap */
@@ -417,6 +482,81 @@ static void decorate_and_map(ming_wm_t *wm, ming_client_t *cl, bool map_now)
     } else {
         cl->mapped = false;
     }
+}
+
+/* 前向声明：抖动判定要先撤框再计数（csd_switch_to_client_side 定义在后）。 */
+static void csd_switch_to_client_side(ming_wm_t *wm, ming_client_t *cl);
+
+/* DE-MING-2650 P2-5：抖动计数器。加框后 MING_CSD_FLICKER_WINDOW_MS 内累计
+ * MING_CSD_FLICKER_THRESHOLD 次 unmap/remap → 认定客户端其实自绘装饰。
+ *
+ * 只对"我们加了框"（frame != NONE）且尚未判定 CSD 的窗口计数：
+ *   - CSD 窗口本来就 map/unmap 自由，不该被误判（它们 frame == NONE）；
+ *   - csd_adaptive 已置位的窗口不再计数（一次性判定，防死循环）。
+ * 窗口超出观察期后计数冻结，不再触发（避免长时间运行的正常程序被误判）。 */
+static void csd_note_flicker(ming_wm_t *wm, ming_client_t *cl)
+{
+    uint64_t now;
+
+    if (cl == NULL || cl->csd_adaptive || cl->frame == XCB_WINDOW_NONE) {
+        return;
+    }
+    now = now_ms();
+    if (cl->frame_mapped_at_ms == 0u
+        || now - cl->frame_mapped_at_ms > MING_CSD_FLICKER_WINDOW_MS) {
+        return;   /* 观察期已过：正常程序的一次偶发 unmap 不算抖动 */
+    }
+    cl->flicker_count++;
+    if (cl->flicker_count < MING_CSD_FLICKER_THRESHOLD) {
+        return;
+    }
+    /* 判定：持久标记 + 撤框。csd_adaptive 是防死循环的硬闸 —— 之后任何
+     * decorate_and_map 都直接走 CSD 分支，不会再把框加回来。 */
+    cl->csd_adaptive = true;
+    printf("[ming-wm] event=csd-adaptive detail=detected flicker, switching to CSD "
+           "win=0x%08x frame=0x%08x flicker=%u within=%ums\n",
+           cl->win, cl->frame, cl->flicker_count, MING_CSD_FLICKER_WINDOW_MS);
+    fflush(stdout);
+    csd_switch_to_client_side(wm, cl);
+}
+
+/* DE-MING-2650 P2-5：撤销服务端装饰，改走 CSD。调用方必须已经确认
+ * cl->csd_adaptive == true（本函数只做几何/窗口树迁移）。
+ * 顺序与 unmanage 的教训一致：先把客户端搬回 root 再销毁 frame，
+ * 否则销毁父窗口会连带销毁客户端（触发 DestroyNotify → manage/unmanage 循环）。 */
+static void csd_switch_to_client_side(ming_wm_t *wm, ming_client_t *cl)
+{
+    uint32_t zero[4] = { 0u, 0u, 0u, 0u };
+    xcb_window_t old_frame = cl->frame;
+
+    /* 1) extents 归零：客户端据此知道自己该画装饰了。 */
+    ewmh_set_cardinal_list(wm->c, cl->win,
+                           wm->atoms.v[MING_ATOM_NET_FRAME_EXTENTS], zero, 4u);
+    cl->saved_extents[0] = 0u;
+    cl->saved_extents[1] = 0u;
+    cl->saved_extents[2] = 0u;
+    cl->saved_extents[3] = 0u;
+
+    if (old_frame != XCB_WINDOW_NONE) {
+        /* 2) 客户端搬回 root（保持它在屏幕上的位置），再销毁 frame。 */
+        cl->frame = XCB_WINDOW_NONE;
+        g_ignore_reparent++;
+        xcb_reparent_window(wm->c, cl->win, wm->root,
+                            (int16_t)cl->client_geom.x, (int16_t)cl->client_geom.y);
+        /* 保证 reparent 先于 destroy 到达 server，否则仍是连带销毁。 */
+        xcb_flush(wm->c);
+        g_destroying_frame = old_frame;
+        xcb_destroy_window(wm->c, old_frame);
+        /* 合成器：捕获对象从 frame 换成客户端本身。 */
+        composite_track_window(wm->c, old_frame, false);
+        composite_track_window(wm->c, cl->win, true);
+    }
+    /* 3) 客户端重新 map（撤框后它是 root 的直接子窗口，必须显式可见）。 */
+    if (cl->mapped) {
+        xcb_map_window(wm->c, cl->win);
+    }
+    composite_update_window(wm->c, cl->win, &cl->client_geom, cl->mapped, cl->fullscreen);
+    xcb_flush(wm->c);
 }
 
 /* 契约 §3.12/§4.0：不该被 manage 的窗口类型。MapRequest 与 adoption 共用。 */
@@ -678,18 +818,47 @@ static void titlebar_close_rect(ming_client_t *cl, ming_rect_t *out)
     out->y = (MING_FRAME_TOP - MING_TB_CLOSE_SIZE) / 2;
 }
 
-static void send_wm_delete(ming_wm_t *wm, ming_client_t *cl, uint32_t timestamp)
+/* 契约 §6.1 + ICCCM 4.2.8（DE-MING-2650 P2-4）：关闭请求必须按客户端能力分派。
+ *
+ *   A) WM_PROTOCOLS 含 WM_DELETE_WINDOW → 发 ClientMessage，客户端自己保存退出。
+ *   B) 未声明 → **不发** ClientMessage（发了也是被静默忽略，用户看到"点了没反应"），
+ *      改用 xcb_kill_client() 兜底：ICCCM 允许的"最后手段"，会直接断开该客户端的
+ *      X 连接，客户端**没有机会保存**。日志里显式标注 killed=1 便于事后排查
+ *      "为什么这个程序是被强杀的"。
+ *
+ * 调用后 cl 可能已被 kill 触发的 DestroyNotify 回收，本函数不再解引用 cl。
+ * 返回 true = 走了优雅路径（发了 ClientMessage）；false = 走了 kill_client 兜底。 */
+static bool send_wm_delete(ming_wm_t *wm, ming_client_t *cl, uint32_t timestamp)
 {
     xcb_client_message_event_t del;
+    xcb_window_t win;
+
+    if (cl == NULL) {
+        return false;
+    }
+    win = cl->win;
+
+    if (!client_declares_delete(wm, win)) {
+        /* ICCCM 4.2.8 最后手段：老式程序不认 WM_DELETE_WINDOW，只能杀连接。
+         * 注意这会让客户端丢失未保存数据 —— 因此日志必须留痕（killed=1）。 */
+        printf("[ming-wm] event=close-unsupported detail=client has no WM_DELETE_WINDOW "
+               "win=0x%08x action=kill_client killed=1 note=no-save-chance\n", win);
+        fflush(stdout);
+        xcb_kill_client(wm->c, win);
+        xcb_flush(wm->c);
+        return false;
+    }
+
     memset(&del, 0, sizeof(del));
     del.response_type = XCB_CLIENT_MESSAGE;
     del.format = 32u;
-    del.window = cl->win;
+    del.window = win;
     del.type = wm->atoms.v[MING_ATOM_WM_PROTOCOLS];
     del.data.data32[0] = wm->atoms.v[MING_ATOM_WM_DELETE_WINDOW];
     del.data.data32[1] = timestamp != 0u ? timestamp : XCB_CURRENT_TIME;
-    xcb_send_event(wm->c, 0, cl->win, 0u, (const char *)&del);
+    xcb_send_event(wm->c, 0, win, 0u, (const char *)&del);
     xcb_flush(wm->c);
+    return true;
 }
 
 /* 标题栏文字渲染器（DE-MING-2650 P1-4）。进程级单例：一个 glyphset + 字体
@@ -754,8 +923,10 @@ static bool titlebar_handle_button(ming_wm_t *wm, ming_client_t *cl,
     ming_rect_t r;
     titlebar_close_rect(cl, &r);
     if (px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h) {
-        send_wm_delete(wm, cl, XCB_CURRENT_TIME);
-        printf("[ming-wm] titlebar close clicked 0x%08x\n", cl->win);
+        /* 分派结果已在 send_wm_delete 内记录（graceful / kill_client）。 */
+        bool graceful = send_wm_delete(wm, cl, XCB_CURRENT_TIME);
+        printf("[ming-wm] titlebar close clicked 0x%08x path=%s\n", cl->win,
+               graceful ? "wm-delete-window" : "kill-client");
         fflush(stdout);
         return true;
     }
@@ -980,9 +1151,28 @@ static void wm_ping_sweep(ming_wm_t *wm)
 
 static void handle_map_request(ming_wm_t *wm, xcb_map_request_event_t *ev)
 {
-    /* 防重入：已管理的窗口重复 MapRequest（GTK CSD 常见）不应再次 manage，
-     * 否则会产生 manage/unmanage 抖动（实测 xfce4-terminal 循环 4 次）。 */
-    if (find_client(wm, ev->window) != NULL) {
+    ming_client_t *cl = find_client(wm, ev->window);
+
+    /* 防重入：已管理的窗口**不再 manage**（否则 frame id 递增、无限循环，
+     * 实测 xfce4-terminal 循环 4+ 次）。但也不能直接把请求丢掉 ——
+     * 客户端自己 unmap 后再 map（GTK 重排、以及 P2-5 要抓的抖动）如果被
+     * 静默丢弃，窗口就永久不可见（旧行为的实际后果）。
+     * 正确做法：已管理 → 只重新 map 它自己的窗口树，不重建 frame。 */
+    if (cl != NULL) {
+        if (cl->frame != XCB_WINDOW_NONE) {
+            xcb_map_window(wm->c, cl->frame);
+        }
+        xcb_map_window(wm->c, cl->win);
+        xcb_flush(wm->c);
+        if (!cl->mapped) {
+            cl->mapped = true;
+            composite_update_window(wm->c,
+                                    cl->frame != XCB_WINDOW_NONE ? cl->frame : cl->win,
+                                    &cl->client_geom, true, cl->fullscreen);
+        }
+        /* 抖动计数只在 unmap 侧做（一次 unmap 就是一轮抖动），这里不计数：
+         * 否则"unmap + remap"会被算成 2，一轮就触发，正常程序的一次隐藏
+         * 再显示就会被误判成 CSD。 */
         return;
     }
     manage_window(wm, ev->window, true);
@@ -1209,8 +1399,11 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
     } else if (ev->type == wm->atoms.v[MING_ATOM_NET_CLOSE_WINDOW]) {
         ming_client_t *cl = find_client(wm, ev->window);
         if (cl != NULL) {
-            send_wm_delete(wm, cl, ev->data.data32[0]);
-            printf("[ming-wm] _NET_CLOSE_WINDOW -> WM_DELETE_WINDOW 0x%08x\n", cl->win);
+            /* 日志按实际路径措辞：未声明 WM_DELETE_WINDOW 的客户端走 kill_client，
+             * 此时再写 "-> WM_DELETE_WINDOW" 会误导事后排查（P2-4）。 */
+            bool graceful = send_wm_delete(wm, cl, ev->data.data32[0]);
+            printf("[ming-wm] _NET_CLOSE_WINDOW -> %s 0x%08x\n",
+                   graceful ? "WM_DELETE_WINDOW" : "kill_client", cl->win);
             fflush(stdout);
         }
     } else if (ev->type == wm->atoms.v[MING_ATOM_NET_REQUEST_FRAME_EXTENTS]) {
@@ -1456,10 +1649,18 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace)
             {
                 ming_client_t *cl = find_client(&wm, un->window);
                 if (cl != NULL && un->window == cl->win) {
+                    /* P2-5：用**每客户端**标志判断这条 unmap 是不是我们 reparent
+                     * 造成的。是 → 消费标志、不计数；不是 → 客户端自己的 unmap，
+                     * 这才是抖动信号。全局 g_ignore_unmap 会被无关窗口吃掉，不能用。 */
+                    bool self_inflicted = cl->ignore_unmap_self;
+                    cl->ignore_unmap_self = false;
                     cl->mapped = false;
                     /* 合成器：unmap 的窗口释放离屏捕获（不占内存）。 */
                     composite_update_window(wm.c, cl->frame != XCB_WINDOW_NONE ? cl->frame : cl->win,
                                             &cl->client_geom, false, cl->fullscreen);
+                    if (!self_inflicted) {
+                        csd_note_flicker(&wm, cl);
+                    }
                 }
             }
             break;
@@ -1481,6 +1682,19 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace)
                 /* 合成器：OR 窗口（锁屏/菜单/tooltip/IME 候选）出现。
                  * OR 窗口不走 MapRequest/manage，只有这里能看见。 */
                 composite_note_root_change();
+            }
+            /* P2-5：客户端自己重新 map（抖动周期的后半程）→ 恢复可见性状态，
+             * 否则 unmap 计数后合成器会一直认为它不可见。
+             * 计数只在 unmap 一侧做：我们自己的 map 也会产生 MapNotify，
+             * 在这里计数会让每个 SSD 窗口刚加框就白拿 1 分（误判 CSD）。 */
+            {
+                ming_client_t *cl = find_client(&wm, mn->window);
+                if (cl != NULL && mn->window == cl->win && !cl->mapped) {
+                    cl->mapped = true;
+                    composite_update_window(wm.c,
+                                            cl->frame != XCB_WINDOW_NONE ? cl->frame : cl->win,
+                                            &cl->client_geom, true, cl->fullscreen);
+                }
             }
             break;
         }
