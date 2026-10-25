@@ -1,6 +1,6 @@
 /* 职责：ming-lock 的认证核心实现 —— PAM 校验 + 失败计数/指数退避。
  *       独立于 X11，可单独编译进测试（desktop/lock/tests/）。
- * 状态：DE-MING-2650：替换原 M2 桩（环境变量 + 内置 "1234"）。
+ * 状态：DE-MING-2650：替换原 M2 桩（环境变量 + 内置固定口令）。
  */
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L   /* strdup（-Werror: implicit declaration）*/

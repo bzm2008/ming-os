@@ -1,7 +1,7 @@
 /* 职责：ming-lock 的认证核心 —— PAM 校验 + 失败计数/指数退避。
  *       独立于 X11，可单独编译进测试（desktop/lock/tests/）。
  * 契约：docs/design/ming-desktop-dbus-api.md（§2.1 Lock）
- * 状态：DE-MING-2650：替换原 M2 桩（环境变量 + 内置 "1234"）。
+ * 状态：DE-MING-2650：替换原 M2 桩（环境变量 + 内置固定口令）。
  * 负责人：ming-shell（锁屏层）
  */
 #ifndef MING_LOCK_AUTH_H
