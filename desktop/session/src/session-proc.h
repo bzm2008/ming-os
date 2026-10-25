@@ -1,8 +1,10 @@
 /* 职责：ming-session 的进程管理薄壳 —— fork/exec、就绪探测、存活性检查。
  *       所有"决策"都在 session-launch.c（纯逻辑，可单测）；本文件只做
  *       真实进程操作，不含策略。
+ *       就绪判据的**规则**在 session-probe.h（纯逻辑，可单测），真探针在
+ *       session-probe-live.c（xcb / unix socket）。
  * 契约：docs/design/ming-desktop-ipc-summary.md §3/§4
- * 状态：M2 实现
+ * 状态：P0 修复（de-ming-2650：就绪探测恒真 → 真实判据）
  */
 #ifndef MING_SESSION_PROC_H
 #define MING_SESSION_PROC_H
@@ -12,29 +14,46 @@
 #include <sys/types.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
 
 typedef struct {
     pid_t   pid;
     bool    running;
+    bool    ready;        /* 已通过就绪判据（不是"进程还活着"的同义词） */
+    int     last_exit;    /* 最近一次回收拿到的退出码（信号为负；127 = exec 失败） */
+    bool    has_exit;     /* last_exit 是否有效 */
+    int64_t spawned_ms;   /* spawn 时刻（monotonic ms），settle 判据要用 */
     ming_supervision_state sup;
 } ming_child;
 
 /* fork+exec 一个组件。argv0 为 binary 本身；envp 为 NULL 时继承环境。
  * 失败（fork 或 exec 前置错误）返回 -1。成功后 child->pid 有效。
- * 返回时已把 child->running 置 true，监督状态清零。 */
+ * 返回时已把 child->running 置 true、ready 置 false，监督状态清零。 */
 int ming_spawn(const ming_component_spec *spec, char *const envp[], ming_child *child);
 
 /* 非阻塞回收：waitpid(WNOHANG)。进程仍在 → 返回 0 并保持 running；
- * 已退出 → 返回退出码（被信号杀死为负的信号号）并置 running=false。 */
+ * 已退出 → 返回退出码（被信号杀死为负的信号号）并置 running=false。
+ * 可以反复调用（已回收过返回 0，不报错）。 */
 int ming_reap(ming_child *child);
 
-/* 就绪探测：settings 用 D-Bus 名字存活性（简化 IPC 阶段用 ping 包），
- * wm 用 _NET_SUPPORTING_WM_CHECK，shell 用 Shell1.Ready。
- * 返回 true=就绪。deadline_ms 为剩余毫秒数（由调用方循环控制）。 */
-bool ming_probe_ready(ming_component comp, const ming_child *child,
+/* 就绪探测（真实判据）：
+ *   COMP_WM                    → xcb 读 root 的 _NET_SUPPORTING_WM_CHECK，
+ *                                非 0 且指向窗口的 _NET_WM_NAME == "ming-wm"
+ *                                （构建时无 libxcb 才退化为存活 settle）
+ *   COMP_SETTINGS/SHELL/
+ *   COMP_NOTIFICATIONS         → $XDG_RUNTIME_DIR/ming/<name>.sock 存在且 ping 通；
+ *                                拿不到则退化为"进程存活 ≥ 一个探测周期"
+ *   其它                       → 进程存活超过一个探测周期（MING_PROBE_SETTLE_MS）
+ * 因此 exec 失败（127）一定会在判 ready 之前被发现。
+ * deadline_ms 为本次探测允许消耗的剩余毫秒数。 */
+bool ming_probe_ready(ming_component comp, ming_child *child,
                       uint64_t deadline_ms);
 
-/* SIGTERM → 等 5s → SIGKILL（契约 2.6 副作用）。 */
+/* 同上，并把判据的结论/失败原因写进 diag（诊断日志用，可为 NULL）。 */
+bool ming_probe_ready_ex(ming_component comp, ming_child *child,
+                         uint64_t deadline_ms, char *diag, size_t diag_len);
+
+/* SIGTERM → 等 grace_ms → SIGKILL（契约 2.6 副作用）。 */
 void ming_stop_child(ming_child *child, unsigned grace_ms);
 
 #endif /* MING_SESSION_PROC_H */

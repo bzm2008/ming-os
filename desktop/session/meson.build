@@ -3,25 +3,40 @@
 #       降级决策、锁屏/休眠编排，并持有 os.ming.Session1。
 # 契约：docs/design/ming-desktop-ipc-summary.md（§3 启动顺序、§4 降级矩阵）
 #       docs/design/ming-desktop-dbus-api.md（§2 os.ming.Session1）
-# 状态：M2（main + 纯逻辑决策层 + 简化 IPC + cmocka 单测已实现；
-#       M6 把简化 IPC 换成真 D-Bus，并接 xcb 就绪探测）
+# 状态：P0 修复（de-ming-2650：就绪探测恒真 → 真实判据）
+#       就绪判据分两层：session-probe.c 纯逻辑（可单测）、
+#       session-probe-live.c 真实资源探测（xcb / unix socket）。
 # 负责人：ming-session（会话总管）
+
+# WM 就绪判据需要 xcb 读 _NET_SUPPORTING_WM_CHECK。缺 libxcb 时构建仍然
+# 通过，wm 探测在运行期退化为存活 settle（并在日志里明说）。
+session_xcb_dep = dependency('xcb', version: '>= 1.13', required: false)
 
 session_sources = files(
   'src/main.c',
   'src/session-launch.c',
   'src/session-proc.c',
+  'src/session-probe.c',
+  'src/session-probe-live.c',
   'src/session-ipc.c',
 )
+
+session_cargs = []
+if session_xcb_dep.found()
+  session_cargs += '-DMING_HAVE_XCB'
+endif
 
 ming_session = executable(
   'ming-session',
   session_sources,
+  c_args: session_cargs,
+  dependencies: [session_xcb_dep],
   install: true,
   install_dir: get_option('bindir'),
 )
 
-# 单测：cmocka，只编纯逻辑层（session-launch.c），不链接 main/proc/ipc。
+# 单测：cmocka。链接纯逻辑层（session-launch.c + session-probe.c），
+# 不链接 main/proc/live/ipc —— 用例不依赖真进程、不依赖 X server。
 if get_option('tests')
   cmocka_dep = dependency('cmocka', version: '>= 1.1')
   test_launch = executable(
@@ -32,9 +47,19 @@ if get_option('tests')
     install: false,
   )
   test('session-launch', test_launch, suite: 'session', timeout: 60)
+
+  test_probe = executable(
+    'test-session-probe',
+    files('tests/test-probe.c', 'src/session-probe.c', 'src/session-launch.c'),
+    include_directories: include_directories('src'),
+    dependencies: [cmocka_dep],
+    install: false,
+  )
+  test('session-probe', test_probe, suite: 'session', timeout: 60)
 endif
 
 summary({
-  'ming-session': 'M2: launch order + D1..D4 degrade + 10s supervise + simplified IPC (D-Bus at M6)',
+  'ming-session': 'P0: real ready probes (xcb WM check / IPC ping / settle) + D1..D4 degrade + 10s supervise + simplified IPC (D-Bus at M6)',
+  'wm probe backend': session_xcb_dep.found() ? 'xcb (_NET_SUPPORTING_WM_CHECK)' : 'settle fallback (no libxcb)',
   'tests': get_option('tests'),
 }, section: 'ming-session')

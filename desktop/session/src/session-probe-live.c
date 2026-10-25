@@ -11,6 +11,7 @@
 #include "session-probe-live.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -25,6 +26,9 @@
 
 #include "session-ipc.h"
 #include "session-probe.h"
+
+/* 单次 IPC 探测的 connect / 等回包超时（毫秒）。对端不答不能挂住会话。 */
+#define MING_PROBE_IPC_TIMEOUT_MS 200
 
 #ifdef MING_HAVE_XCB
 #include <xcb/xcb.h>
@@ -50,7 +54,8 @@ bool ming_live_probe_ipc_ready(const char *runtime, const char *component_name,
         return false;
     }
 
-    /* 判据 B：能 connect 且一发一收 ping/ok。 */
+    /* 判据 B：能 connect 且一发一收 ping/ok。
+     * 全程带超时：socket 文件可能存在而对端不接/不回，探测绝不能无限阻塞。 */
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (fd < 0) {
         snprintf(diag, diag_len, "socket(): %s", strerror(errno));
@@ -65,16 +70,51 @@ bool ming_live_probe_ipc_ready(const char *runtime, const char *component_name,
         return false;
     }
     memcpy(addr.sun_path, path, strlen(path) + 1);
-    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+
+    /* 非阻塞 connect + poll：避免对端 backlog 满时把探测挂住。 */
+    int fl = fcntl(fd, F_GETFL, 0);
+    if (fl >= 0)
+        (void)fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+    int crc = connect(fd, (struct sockaddr *)&addr, sizeof(addr));
+    if (crc < 0 && errno == EINPROGRESS) {
+        struct pollfd pfd = { .fd = fd, .events = POLLOUT, .revents = 0 };
+        int pr = poll(&pfd, 1, MING_PROBE_IPC_TIMEOUT_MS);
+        if (pr <= 0) {
+            snprintf(diag, diag_len, "connect(%s): timeout after %dms", path,
+                     MING_PROBE_IPC_TIMEOUT_MS);
+            close(fd);
+            return false;
+        }
+        int soerr = 0;
+        socklen_t slen = sizeof(soerr);
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &slen) != 0 || soerr != 0) {
+            snprintf(diag, diag_len, "connect(%s): %s", path,
+                     soerr != 0 ? strerror(soerr) : strerror(errno));
+            close(fd);
+            return false;
+        }
+    } else if (crc < 0) {
         snprintf(diag, diag_len, "connect(%s): %s", path, strerror(errno));
         close(fd);
         return false;
     }
+    if (fl >= 0)
+        (void)fcntl(fd, F_SETFL, fl); /* 恢复阻塞语义给下面的帧读写 */
 
     char req[64];
     snprintf(req, sizeof(req), "{\"type\":\"ping\"}");
     if (ming_ipc_send_frame(fd, req) < 0) {
         snprintf(diag, diag_len, "send ping failed");
+        close(fd);
+        return false;
+    }
+
+    /* 等回包：对端不答就判失败，不阻塞。 */
+    struct pollfd rpfd = { .fd = fd, .events = POLLIN, .revents = 0 };
+    int rp = poll(&rpfd, 1, MING_PROBE_IPC_TIMEOUT_MS);
+    if (rp <= 0) {
+        snprintf(diag, diag_len, "no ping response from %s (%s)", path,
+                 rp == 0 ? "timeout" : strerror(errno));
         close(fd);
         return false;
     }
@@ -108,13 +148,6 @@ bool ming_live_probe_wm_ready(char *diag, size_t diag_len)
 }
 
 #else /* MING_HAVE_XCB */
-
-static int64_t mono_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 static bool read_window_name(xcb_connection_t *c, xcb_window_t win,
                              xcb_atom_t net_wm_name, xcb_atom_t utf8_string,

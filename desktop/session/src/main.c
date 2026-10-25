@@ -13,6 +13,7 @@
 
 #include "session-launch.h"
 #include "session-proc.h"
+#include "session-probe.h"
 #include "session-ipc.h"
 
 #include <errno.h>
@@ -22,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/socket.h>
@@ -33,6 +35,7 @@
 
 static FILE *g_log;
 static ming_child g_children[COMP_COUNT];
+static ming_child g_lock_child;   /* 锁屏独占槽位：绝不复用 shell 的槽位 */
 static unsigned g_total_restarts;
 static volatile sig_atomic_t g_shutdown_requested;
 static bool g_locked;
@@ -42,12 +45,34 @@ static int g_ipc_listen_fd = -1;
 /* 结构化日志：~/.local/state/ming/session.log（0600，只记事件与错误）    */
 /* ------------------------------------------------------------------ */
 
+/* 递归建目录：$HOME/.local/state/ming 的两级父目录在干净 HOME 里通常不存在，
+ * 单层 mkdir 会失败 → session.log 根本写不出来（取证时才发现）。 */
+static int mkdir_p(const char *path, mode_t mode)
+{
+    char tmp[512];
+    size_t len = strlen(path);
+    if (len == 0 || len >= sizeof(tmp))
+        return -1;
+    memcpy(tmp, path, len + 1);
+    for (char *p = tmp + 1; *p != '\0'; p++) {
+        if (*p != '/')
+            continue;
+        *p = '\0';
+        if (mkdir(tmp, mode) != 0 && errno != EEXIST)
+            return -1;
+        *p = '/';
+    }
+    if (mkdir(tmp, mode) != 0 && errno != EEXIST)
+        return -1;
+    return 0;
+}
+
 static void log_open(void)
 {
     const char *home = getenv("HOME");
     char path[512];
     snprintf(path, sizeof(path), MING_SESSION_LOG_DIR, home ? home : "/root");
-    mkdir(path, 0700); /* 忽略 EEXIST */
+    (void)mkdir_p(path, 0700);
     strncat(path, "/" MING_SESSION_LOG_FILE, sizeof(path) - strlen(path) - 1);
     g_log = fopen(path, "a");
     if (g_log != NULL) {
@@ -114,7 +139,14 @@ static int launch_component(ming_component comp)
 
     /* 内部步骤（restore / startup-apps）没有独立进程，由 main 直接处理。 */
     if (strcmp(s->binary, "(internal)") == 0) {
-        log_event("spawn-internal", s->name, "handled inline", 0, 0);
+        /* P0 修复：这两个步骤目前**尚未实现**。以前这里只打一条
+         * "handled inline" 的 spawn-internal 日志，看起来像成功，实际什么都
+         * 没做（窗口没恢复、startup_apps 没启动）。现在必须明确 warn，
+         * 不能让日志把"没实现"伪装成"已处理"。 */
+        log_event("warn", s->name,
+                  "NOT IMPLEMENTED: internal step is a no-op "
+                  "(window restore / startup_apps not wired yet; M6)",
+                  0, 0);
         return 0;
     }
 
@@ -127,40 +159,45 @@ static int launch_component(ming_component comp)
     log_event("spawn", s->name, "started", 0, c->sup.restart_count);
     g_total_restarts++;
 
-    if (s->probe == READY_PROBE_NONE)
+    if (ming_probe_kind_for(comp) == MING_PROBE_KIND_NONE)
         return 0;
 
-    /* 就绪探测：超时 → 决策函数给动作（重试一次 / 降级 / 继续带警告）。 */
+    /* 就绪探测：超时 → 决策函数给动作（重试一次 / 降级 / 继续带警告）。
+     * 探测本身在 ming_probe_ready_ex 里**真正等待**（轮询判据 + 每轮 reap），
+     * 因此 exec 失败（127）会在判 ready 之前被发现，不会"以为万事大吉"。 */
+    unsigned wait_ms = ming_probe_wait_ms(comp, s->ready_ms);
     unsigned attempt = 1;
     for (;;) {
-        int64_t deadline = (int64_t)s->ready_ms;
-        bool ready = false;
-        for (int64_t waited = 0; waited <= deadline; waited += 100) {
-            if (ming_probe_ready(comp, c, 100)) {
-                ready = true;
-                break;
-            }
-            usleep(100 * 1000);
-            ming_reap(c); /* 探测期间崩溃也要发现 */
-            if (!c->running)
-                break;
-        }
-        if (ready && c->running) {
-            log_event("ready", s->name, "probe ok", 0, c->sup.restart_count);
+        char diag[256] = "";
+        bool ready = ming_probe_ready_ex(comp, c, wait_ms, diag, sizeof(diag));
+        if (ready) {
+            c->ready = true;
+            log_event("ready", s->name, diag[0] ? diag : "probe ok", 0,
+                      c->sup.restart_count);
             return 0;
         }
         if (!c->running) {
-            log_event("died-during-probe", s->name, "process exited", 0,
+            /* 探测期间进程死了（含 exec 失败 127）：如实记录退出码。 */
+            (void)ming_reap(c);
+            char detail[224];
+            snprintf(detail, sizeof(detail), "process exited during probe: %s",
+                     diag[0] ? diag : "no diag");
+            log_event("died-during-probe", s->name, detail,
+                      c->has_exit ? c->last_exit : -1, c->sup.restart_count);
+        } else {
+            log_event("ready-timeout", s->name,
+                      diag[0] ? diag : "deadline reached, criteria unmet", 0,
                       c->sup.restart_count);
         }
-        ming_ready_action act = ming_ready_decision(comp, attempt);
+        ming_ready_action act = ming_probe_ready_action(comp, s->critical, attempt);
         switch (act) {
         case READY_ACTION_RETRY_ONCE:
-            log_event("ready-timeout", s->name, "retry once", 0,
+            log_event("ready-retry", s->name, "retrying once", 0,
                       c->sup.restart_count);
             attempt++;
             if (c->running)
                 ming_stop_child(c, MING_SESSION_STOP_GRACE_MS);
+            (void)ming_reap(c); /* 兜底：确保上一次的进程被回收 */
             if (ming_spawn(s, NULL, c) < 0) {
                 log_event("respawn-failed", s->name, strerror(errno), -1,
                           c->sup.restart_count);
@@ -170,7 +207,8 @@ static int launch_component(ming_component comp)
             continue;
         case READY_ACTION_PROCEED_WARN:
             log_event("ready-timeout", s->name,
-                      "proceed with defaults (warning)", 0, c->sup.restart_count);
+                      "proceed with defaults (warning: component not ready)", 0,
+                      c->sup.restart_count);
             return 0;
         case READY_ACTION_DEGRADE:
             mark_degraded(comp, comp == COMP_WM ? DEGRADE_WM_BUILTIN
@@ -187,9 +225,68 @@ static int launch_component(ming_component comp)
 /* 10s 监督循环：仅检查存活 + 重启决策，不做业务                          */
 /* ------------------------------------------------------------------ */
 
+/* 回收所有已退出的子进程（包括锁屏、以及不在组件表里的孤儿）。
+ * 契约 §4.2：会话是 leader，任何子进程退出都必须被回收——否则 ps 里会
+ * 留一堆 <defunct>。waitpid(-1, WNOHANG) 循环到没有可回收的为止。 */
+static void reap_all_orphans(void)
+{
+    for (;;) {
+        int status = 0;
+        pid_t p = waitpid(-1, &status, WNOHANG);
+        if (p <= 0)
+            break;
+        int rc = -1;
+        if (WIFEXITED(status))
+            rc = WEXITSTATUS(status);
+        else if (WIFSIGNALED(status))
+            rc = -WTERMSIG(status);
+        /* 已在组件槽位里被记录的进程：同步槽位状态，避免重复判死。 */
+        for (int i = 0; i < COMP_COUNT; i++) {
+            if (g_children[i].pid == p) {
+                g_children[i].running = false;
+                g_children[i].ready = false;
+                g_children[i].last_exit = rc;
+                g_children[i].has_exit = true;
+                break;
+            }
+        }
+        if (g_lock_child.pid == p) {
+            g_lock_child.running = false;
+            g_lock_child.ready = false;
+            g_lock_child.last_exit = rc;
+            g_lock_child.has_exit = true;
+        }
+    }
+}
+
+/* 组件重启后重新判就绪：不能让"重启成功"等同于"服务就绪"。 */
+static void recheck_ready_after_respawn(ming_component comp)
+{
+    const ming_component_spec *spec = ming_component_table(NULL);
+    ming_child *c = &g_children[comp];
+    if (!c->running)
+        return;
+    unsigned wait_ms = ming_probe_wait_ms(comp, spec[comp].ready_ms);
+    char diag[256] = "";
+    if (ming_probe_ready_ex(comp, c, wait_ms, diag, sizeof(diag))) {
+        c->ready = true;
+        log_event("ready", spec[comp].name, diag[0] ? diag : "probe ok", 0,
+                  c->sup.restart_count);
+    } else {
+        c->ready = false;
+        log_event(c->running ? "ready-timeout" : "died-during-probe",
+                  spec[comp].name, diag[0] ? diag : "not ready after respawn", 0,
+                  c->sup.restart_count);
+    }
+}
+
 static void supervise_once(void)
 {
     const ming_component_spec *spec = ming_component_table(NULL);
+
+    /* 每轮先把所有已退出子进程收干净（含锁屏与孤儿），再判存活。 */
+    reap_all_orphans();
+
     for (int i = 0; i < COMP_COUNT; i++) {
         ming_child *c = &g_children[i];
         if (strcmp(spec[i].binary, "(internal)") == 0)
@@ -249,6 +346,8 @@ static void supervise_once(void)
         g_total_restarts++;
         c->sup.last_restart_ms = (int64_t)time(NULL) * 1000;
         log_event("respawn", spec[i].name, "after crash", 0, c->sup.restart_count);
+        /* 重启后必须重新验证就绪：否则 components_up 又会变成假象。 */
+        recheck_ready_after_respawn((ming_component)i);
     }
 }
 
@@ -273,7 +372,18 @@ static void do_lock(void)
         log_event("lock", "session", "already locked (I-0 no-op)", 0, 0);
         return;
     }
-    ming_child *c = &g_children[COMP_SHELL]; /* 复用槽位记录锁屏进程 */
+    /* 锁屏用**独立槽位**：以前复用 g_children[COMP_SHELL]，一旦锁屏被 spawn
+     * 覆盖，shell 的 pid 就丢了 → shell 永远不会被 reap（<defunct>），监督
+     * 循环也不再管它。 */
+    ming_child *c = &g_lock_child;
+    if (c->running) {
+        (void)ming_reap(c);
+        if (c->running) {
+            log_event("lock", "lock", "ming-lock already running", 0, 0);
+            g_locked = true;
+            return;
+        }
+    }
     const ming_component_spec lock_spec = { "lock", "ming-lock", PHASE_SHELL,
                                             false, false, 0, READY_PROBE_NONE };
     if (ming_spawn(&lock_spec, NULL, c) < 0) {
@@ -303,14 +413,21 @@ static void do_restart(void)
     g_shutdown_requested = 1;
 }
 
-static bool do_restart_component(const char *name)
+/* RestartComponent 的结果：契约 2.6 要求区分 NotFound 与 Failed——
+ * "组件名不认识" 和 "拉起来了但没就绪" 是两回事，以前都报 NotFound。 */
+typedef enum {
+    RESTART_COMP_OK = 0,
+    RESTART_COMP_NOT_FOUND,
+    RESTART_COMP_FAILED,
+} restart_comp_result;
+
+static restart_comp_result do_restart_component(const char *name)
 {
     /* 契约 2.6：TERM(5s)→KILL→重新拉起→等 Ready(10s)。
-     * 特例：wm 必须 --replace；dock/topbar 是 shell 别名。
-     * 返回 false = os.ming.Error.NotFound。 */
+     * 特例：wm 必须 --replace；dock/topbar 是 shell 别名。 */
     if (name == NULL || name[0] == '\0') {
         log_event("restart-component", "?", "os.ming.Error.NotFound", -1, 0);
-        return false;
+        return RESTART_COMP_NOT_FOUND;
     }
     const char *alias = name;
     if (strcmp(alias, "dock") == 0 || strcmp(alias, "topbar") == 0)
@@ -318,7 +435,7 @@ static bool do_restart_component(const char *name)
     const ming_component_spec *s = ming_component_by_name(alias);
     if (s == NULL || strcmp(s->binary, "(internal)") == 0) {
         log_event("restart-component", name, "os.ming.Error.NotFound", -1, 0);
-        return false;
+        return RESTART_COMP_NOT_FOUND;
     }
     ming_component comp = COMP_COUNT;
     const ming_component_spec *table = ming_component_table(NULL);
@@ -328,35 +445,64 @@ static bool do_restart_component(const char *name)
             break;
         }
     }
+    if (comp == COMP_COUNT) {
+        log_event("restart-component", name, "os.ming.Error.NotFound", -1, 0);
+        return RESTART_COMP_NOT_FOUND;
+    }
     ming_child *c = &g_children[comp];
     log_event("restart-component", alias, "manual restart", 0, c->sup.restart_count);
     if (c->running)
         ming_stop_child(c, MING_SESSION_STOP_GRACE_MS);
+    (void)ming_reap(c); /* 确保旧进程被回收，不留僵尸 */
     c->sup.given_up = false;
     c->sup.degraded = false;
-    if (ming_spawn(s, NULL, c) == 0) {
-        g_total_restarts++;
-        log_event("restart-component-ok", alias, "respawned", 0, c->sup.restart_count);
-        return true;
+    c->ready = false;
+    if (ming_spawn(s, NULL, c) < 0) {
+        log_event("restart-component-failed", alias, "spawn failed", -1,
+                  c->sup.restart_count);
+        return RESTART_COMP_FAILED;
     }
-    log_event("restart-component-failed", alias, "spawn failed", -1,
+    g_total_restarts++;
+
+    /* 契约 2.6：重启后必须等 Ready（最多 10s）。以前只要 spawn 成功就回 ok，
+     * 于是 RestartComponent 也是假成功。 */
+    unsigned wait_ms = ming_probe_wait_ms(comp, s->ready_ms);
+    if (wait_ms < 10000u)
+        wait_ms = 10000u; /* 契约给的等待上限是 10s */
+    char diag[256] = "";
+    if (ming_probe_ready_ex(comp, c, wait_ms, diag, sizeof(diag))) {
+        c->ready = true;
+        log_event("restart-component-ok", alias, diag[0] ? diag : "respawned+ready",
+                  0, c->sup.restart_count);
+        return RESTART_COMP_OK;
+    }
+    log_event("restart-component-failed", alias,
+              diag[0] ? diag : "respawned but never became ready", -1,
               c->sup.restart_count);
-    return false;
+    return RESTART_COMP_FAILED;
 }
 
 static char *build_status_json(void)
 {
     const ming_component_spec *table = ming_component_table(NULL);
     unsigned up = 0, total = 0;
+    bool degraded = false;
+    /* 先收一次尸：GetStatus 不能把已死的子进程算成 up。 */
+    reap_all_orphans();
     for (int i = 0; i < COMP_COUNT; i++) {
         if (strcmp(table[i].binary, "(internal)") == 0)
             continue;
         total++;
-        if (g_children[i].running)
+        (void)ming_reap(&g_children[i]);
+        /* 只有"活着 **且** 通过就绪判据"才算 up（P0 修复：以前只看 running，
+         * 于是 10/10 是假的）。 */
+        if (g_children[i].running && g_children[i].ready)
             up++;
+        if (g_children[i].sup.degraded)
+            degraded = true;
     }
     ming_session_status st = {
-        .phase = "running",
+        .phase = degraded ? "degraded" : "running",
         .components_up = up,
         .components_total = total,
         .locked = g_locked,
@@ -387,10 +533,19 @@ static void ipc_serve_once(void)
         case MING_METHOD_HIBERNATE:   do_hibernate(); resp = ming_ipc_format_ok(NULL); break;
         case MING_METHOD_RESTART:     do_restart(); resp = ming_ipc_format_ok(NULL); break;
         case MING_METHOD_RESTART_COMPONENT:
-            if (do_restart_component(component))
+            switch (do_restart_component(component)) {
+            case RESTART_COMP_OK:
                 resp = ming_ipc_format_ok(NULL);
-            else
+                break;
+            case RESTART_COMP_NOT_FOUND:
                 resp = ming_ipc_format_error("NotFound", "unknown component");
+                break;
+            default:
+                /* 契约 2.6：拉起来了但没就绪 → Failed（不能报成功）。 */
+                resp = ming_ipc_format_error("Failed",
+                                             "component did not become ready");
+                break;
+            }
             break;
         case MING_METHOD_GET_STATUS:  resp = build_status_json(); break;
         case MING_METHOD_PING:        resp = ming_ipc_format_ok(NULL); break;
@@ -491,6 +646,9 @@ int main(void)
         supervise_once();
         for (int i = 0; i < 100 && !g_shutdown_requested; i++) {
             ipc_serve_once();
+            /* 每个 IPC tick 都回收一次：子进程随时可能死，不能等下一轮
+             * 监督（10s）才收，否则 ps 里会堆 <defunct>。 */
+            reap_all_orphans();
             usleep(100 * 1000);
         }
     }
@@ -504,6 +662,12 @@ int main(void)
             ming_stop_child(&g_children[i], MING_SESSION_STOP_GRACE_MS);
         }
     }
+    if (g_lock_child.running) {
+        log_event("stop", "lock", "SIGTERM", 0, 0);
+        ming_stop_child(&g_lock_child, MING_SESSION_STOP_GRACE_MS);
+    }
+    /* 最后清一次孤儿：任何残留子进程都必须被回收（不许留 <defunct>）。 */
+    reap_all_orphans();
     if (g_ipc_listen_fd >= 0)
         close(g_ipc_listen_fd);
     log_event("exit", "session", "clean", 0, 0);
