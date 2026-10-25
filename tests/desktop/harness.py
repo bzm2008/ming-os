@@ -157,7 +157,48 @@ class HarnessTimeout(AssertionError):
 
     Subclasses :class:`AssertionError` so an uncaught instance is a normal test
     FAILURE (never an ERROR) and prints the diagnostic message.
+
+    ``environmental=True`` marks a timeout that says nothing about the product:
+    the *test client* never came up, so no assertion was ever evaluated.  The
+    runner maps those to ENV-FAIL instead of FAIL -- see :class:`EnvFailure`.
     """
+
+    def __init__(self, message, environmental=False):
+        AssertionError.__init__(self, message)
+        self.environmental = environmental
+
+
+class EnvFailure(AssertionError):
+    """The environment, not the product, prevented an assertion from running.
+
+    Raised when a probe window cannot be launched or mapped at all (no X
+    server, libxcb missing, start-up exceeded the adaptive timeout).  It is an
+    ``AssertionError`` so unittest still records it as a failure rather than an
+    error, but the runner classifies it as **ENV-FAIL**: not a product defect,
+    yet loudly reported with a non-zero exit code so a run that did not
+    actually verify anything is never mistaken for a green one.
+
+    Deliberately *not* a :class:`unittest.SkipTest`: a silent skip is exactly
+    the failure mode this class exists to prevent.
+    """
+
+
+def is_environmental_failure(error):
+    """True when ``error`` (an exception or a test outcome) is environmental.
+
+    Accepts an exception instance, an exception class, or the
+    ``(type, value, traceback)`` triple unittest hands to
+    ``TestResult.addFailure``.  Degrades: returns ``bool``, never raises.
+    """
+    if isinstance(error, tuple) and len(error) >= 2:
+        error = error[1]
+    if isinstance(error, type):
+        return issubclass(error, EnvFailure)
+    if isinstance(error, EnvFailure):
+        return True
+    if isinstance(error, HarnessTimeout):
+        return bool(getattr(error, "environmental", False))
+    return False
 
 
 # --------------------------------------------------------------------------
@@ -1555,11 +1596,17 @@ class LaunchHandle(object):
     ``window`` (the first of them).
     """
 
-    def __init__(self, argv, proc, baseline_windows):
+    def __init__(self, argv, proc, baseline_windows, description=None,
+                 is_probe=False):
         self.argv = argv
         self.proc = proc
         self.pid = proc.pid
         self.baseline_windows = baseline_windows
+        self.description = description
+        #: True when this process *is* the harness's own test client.  A probe
+        #: that fails to start is an environment problem, never a product bug,
+        #: so its failures are raised as :class:`EnvFailure`.
+        self.is_probe = is_probe
         self.windows = []
         self.window = None
         self.elapsed_ms = None
@@ -1570,16 +1617,21 @@ class LaunchHandle(object):
 
         Degrades: raises :class:`HarnessUnavailable` if windows cannot be
         enumerated, :class:`HarnessTimeout` if the window never appears (with
-        the process state and stderr tail in the message).
+        the process state and stderr tail in the message).  When
+        ``is_probe`` is set, a probe that exits early or never maps raises
+        :class:`EnvFailure` instead -- the product was never exercised.
         """
         baseline = set(window_id_int(item) for item in self.baseline_windows)
+        environmental = bool(self.is_probe)
 
         def _new_window():
             if self.proc.poll() is not None:
                 tail = self._stderr_tail()
-                raise HarnessTimeout(
-                    "%s exited with rc=%s before showing a window%s"
-                    % (" ".join(self.argv[:2]), self.proc.returncode, tail))
+                message = ("%s exited with rc=%s before showing a window%s"
+                           % (" ".join(self.argv[:2]), self.proc.returncode, tail))
+                if environmental:
+                    raise EnvFailure(message)
+                raise HarnessTimeout(message)
             current = [item for item in list_windows()
                        if window_id_int(item) not in baseline]
             for item in current:
@@ -1591,9 +1643,19 @@ class LaunchHandle(object):
                     return current
             return None
 
-        value, elapsed_ms = measure(
-            _new_window, timeout,
-            description="a mapped window from %r" % (" ".join(self.argv[:3]),))
+        description = self.description or "a mapped window from %r" % (
+            " ".join(self.argv[:3]),)
+        try:
+            value, elapsed_ms = measure(
+                _new_window, timeout, description=description)
+        except HarnessTimeout as exc:
+            if not environmental:
+                raise
+            # Re-raise as an environment failure so the runner can report
+            # ENV-FAIL (loud, non-zero exit) instead of a product FAIL.
+            raise EnvFailure(
+                "the test client itself never came up within %.1f s (%s): %s"
+                % (timeout, description, exc))
         self.windows = value
         self.window = value[0]
         self.elapsed_ms = elapsed_ms
@@ -1637,8 +1699,8 @@ class LaunchHandle(object):
 
 
 @contextlib.contextmanager
-def launch(cmd, wait_ready=True, timeout=5.0, env=None, cwd=None,
-           description=None):
+def launch(cmd, wait_ready=True, timeout=None, env=None, cwd=None,
+           description=None, is_probe=False):
     """Start ``cmd``, optionally wait for its first window, and clean up after.
 
     Usage::
@@ -1651,6 +1713,15 @@ def launch(cmd, wait_ready=True, timeout=5.0, env=None, cwd=None,
     recorded on ``handle.elapsed_ms`` so latency budgets can be asserted against
     a measurement rather than a claim.
 
+    ``timeout=None`` (the default) means *adaptive*: :func:`probe_timeout`
+    derives it from a measured start-up baseline, so a loaded machine gets a
+    proportionally larger budget instead of failing against a constant.  Pass a
+    number to pin it (tests that assert a latency budget do exactly that).
+
+    ``is_probe=True`` marks this process as the harness's own test client: if it
+    never maps, the failure is raised as :class:`EnvFailure` (ENV-FAIL) rather
+    than as a product failure.
+
     Degrades: raises :class:`HarnessUnavailable` when the executable is missing
     (``FileNotFoundError``) or when windows cannot be enumerated; the test then
     skips.  The process is always cleaned up on exit, including on failure.
@@ -1658,6 +1729,15 @@ def launch(cmd, wait_ready=True, timeout=5.0, env=None, cwd=None,
     argv = [str(item) for item in cmd]
     if not argv:
         raise ValueError("launch() needs a non-empty command")
+    # A probe window is *the test client*, not the product under test: its
+    # start-up is environment, so it always gets the adaptive budget and its
+    # failures are always ENV-FAIL, even when the caller pinned a timeout.
+    if is_probe or is_probe_command(argv):
+        is_probe = True
+        if wait_ready:
+            timeout = max(float(timeout or 0.0), probe_timeout())
+    elif wait_ready and timeout is None:
+        timeout = probe_timeout()
     baseline = []
     try:
         baseline = list_windows()
@@ -1678,7 +1758,8 @@ def launch(cmd, wait_ready=True, timeout=5.0, env=None, cwd=None,
             % (argv[0], (" (%s)" % description) if description else ""))
     except OSError as exc:
         raise HarnessUnavailable("cannot launch %s: %s" % (argv[0], exc))
-    handle = LaunchHandle(argv, proc, baseline)
+    handle = LaunchHandle(argv, proc, baseline, description=description,
+                          is_probe=is_probe)
     try:
         if wait_ready:
             handle.wait_ready(timeout=timeout)
@@ -2178,53 +2259,544 @@ def timedatectl_available():
 # Probe windows
 # --------------------------------------------------------------------------
 
-def probe_window_command():
+#: Window title every probe window publishes.  ``bug01`` asserts on geometry,
+#: not on the name, but a stable title makes the probe greppable in
+#: ``xwininfo -root -tree`` when a run has to be diagnosed after the fact.
+PROBE_WINDOW_TITLE = "ming-harness-probe"
+
+#: Probe backend preference order.  ``xcb`` is a bare XCB window built with
+#: ctypes (no toolkit at all); ``xmessage`` is plain Xlib.  GTK is *last*: its
+#: startup cost tracks system load (measured 131 ms idle -> >36 s at load 30+),
+#: which used to turn a healthy WM into a phantom "fullscreen is broken" FAIL.
+PROBE_BACKENDS = ("xcb", "xmessage", "xterm", "gtk")
+
+#: Fixed floor for any probe-related timeout.  A healthy machine needs well
+#: under a second; this floor only keeps a single pathological outlier from
+#: failing a run that a short retry would have survived.
+PROBE_TIMEOUT_FLOOR_S = 15.0
+
+#: Adaptive multiplier applied to the measured startup baseline.
+PROBE_TIMEOUT_MARGIN = 20.0
+
+#: Probe start-up measurements taken per baseline sample and how many samples
+#: are kept.  The *median* is used so one slow fork cannot inflate the timeout.
+PROBE_BASELINE_SAMPLES = 3
+
+#: Source of the ctypes/XCB probe window.  Written to a temporary file at
+#: launch time (``python3 <file> <title>``).  It uses only ``libxcb`` through
+#: ``ctypes``, so it needs no toolkit, no PyGObject and no python-xlib.
+_PROBE_XCB_SOURCE = '''import ctypes
+import ctypes.util
+import os
+import sys
+import time
+
+
+def _fail(message, code=3):
+    sys.stderr.write("ming probe: %s\\n" % (message,))
+    raise SystemExit(code)
+
+
+class Connect(ctypes.Structure):
+    _fields_ = [("fd", ctypes.c_int), ("seq", ctypes.c_uint),
+                ("in", ctypes.c_void_p), ("out", ctypes.c_void_p)]
+
+
+class ScreenIter(ctypes.Structure):
+    _fields_ = [("data", ctypes.c_void_p), ("rem", ctypes.c_int),
+                ("index", ctypes.c_int)]
+
+
+class Screen(ctypes.Structure):
+    _fields_ = [("root", ctypes.c_uint32), ("colormap", ctypes.c_uint32),
+                ("white", ctypes.c_uint32), ("black", ctypes.c_uint32),
+                ("current_input_masks", ctypes.c_uint32),
+                ("width_in_pixels", ctypes.c_uint16),
+                ("height_in_pixels", ctypes.c_uint16),
+                ("width_in_millimeters", ctypes.c_uint16),
+                ("height_in_millimeters", ctypes.c_uint16),
+                ("min_installed_maps", ctypes.c_uint16),
+                ("max_installed_maps", ctypes.c_uint16),
+                ("root_visual", ctypes.c_uint32),
+                ("backing_stores", ctypes.c_uint8),
+                ("save_unders", ctypes.c_uint8),
+                ("root_depth", ctypes.c_uint8),
+                ("allowed_depths_len", ctypes.c_uint8)]
+
+
+class AtomCookie(ctypes.Structure):
+    _fields_ = [("seq", ctypes.c_uint)]
+
+
+class AtomReply(ctypes.Structure):
+    _fields_ = [("response_type", ctypes.c_uint8), ("pad0", ctypes.c_uint8),
+                ("sequence", ctypes.c_uint16), ("length", ctypes.c_uint32),
+                ("atom", ctypes.c_uint32)]
+
+
+def main(argv):
+    title = argv[1] if len(argv) > 1 else "ming-harness-probe"
+    width = int(argv[2]) if len(argv) > 2 else 640
+    height = int(argv[3]) if len(argv) > 3 else 480
+    libname = ctypes.util.find_library("xcb")
+    if not libname:
+        _fail("libxcb not found", 4)
+    xcb = ctypes.CDLL(libname)
+
+    xcb.xcb_connect.restype = ctypes.POINTER(Connect)
+    xcb.xcb_connect.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_int)]
+    xcb.xcb_connection_has_error.restype = ctypes.c_int
+    xcb.xcb_connection_has_error.argtypes = [ctypes.POINTER(Connect)]
+    xcb.xcb_get_setup.restype = ctypes.c_void_p
+    xcb.xcb_get_setup.argtypes = [ctypes.POINTER(Connect)]
+    xcb.xcb_setup_roots_iterator.restype = ScreenIter
+    xcb.xcb_setup_roots_iterator.argtypes = [ctypes.c_void_p]
+    xcb.xcb_generate_id.restype = ctypes.c_uint32
+    xcb.xcb_generate_id.argtypes = [ctypes.POINTER(Connect)]
+    xcb.xcb_create_window.argtypes = [
+        ctypes.POINTER(Connect), ctypes.c_uint8, ctypes.c_uint32,
+        ctypes.c_uint32, ctypes.c_int16, ctypes.c_int16, ctypes.c_uint16,
+        ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint32,
+        ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]
+    xcb.xcb_intern_atom.restype = AtomCookie
+    xcb.xcb_intern_atom.argtypes = [ctypes.POINTER(Connect), ctypes.c_uint8,
+                                    ctypes.c_uint16, ctypes.c_char_p]
+    xcb.xcb_intern_atom_reply.restype = ctypes.POINTER(AtomReply)
+    xcb.xcb_intern_atom_reply.argtypes = [ctypes.POINTER(Connect), AtomCookie,
+                                          ctypes.POINTER(ctypes.c_void_p)]
+    xcb.xcb_change_property.argtypes = [
+        ctypes.POINTER(Connect), ctypes.c_uint8, ctypes.c_uint32,
+        ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint8, ctypes.c_uint32,
+        ctypes.c_void_p]
+    xcb.xcb_map_window.argtypes = [ctypes.POINTER(Connect), ctypes.c_uint32]
+    xcb.xcb_flush.argtypes = [ctypes.POINTER(Connect)]
+
+    error = ctypes.c_int(0)
+    conn = xcb.xcb_connect(None, ctypes.byref(error))
+    if not conn or error.value or xcb.xcb_connection_has_error(conn):
+        _fail("cannot connect to DISPLAY=%r" % (os.environ.get("DISPLAY"),), 2)
+    iterator = xcb.xcb_setup_roots_iterator(xcb.xcb_get_setup(conn))
+    if iterator.rem < 1:
+        _fail("the X server reports no screen", 2)
+    screen = ctypes.cast(iterator.data, ctypes.POINTER(Screen)).contents
+
+    def atom(name):
+        cookie = xcb.xcb_intern_atom(conn, 0, len(name), name.encode("utf-8"))
+        reply = xcb.xcb_intern_atom_reply(conn, cookie, None)
+        if not reply:
+            _fail("cannot intern atom %s" % (name,), 4)
+        return reply.contents.atom
+
+    def set_prop(window, prop, kind, fmt, payload):
+        buffer = ctypes.create_string_buffer(payload, len(payload))
+        xcb.xcb_change_property(
+            conn, ctypes.c_uint8(0), window, prop, kind, ctypes.c_uint8(fmt),
+            ctypes.c_uint32(len(payload) // (fmt // 8)),
+            ctypes.cast(buffer, ctypes.c_void_p))
+
+    def set_cardinals(window, prop, numbers):
+        buffer = (ctypes.c_uint32 * len(numbers))(*numbers)
+        xcb.xcb_change_property(
+            conn, ctypes.c_uint8(0), window, prop, ctypes.c_uint32(6),
+            ctypes.c_uint8(32), ctypes.c_uint32(len(numbers)),
+            ctypes.cast(buffer, ctypes.c_void_p))
+
+    window = xcb.xcb_generate_id(conn)
+    # CW_BACK_PIXEL = 2
+    values = (ctypes.c_uint32 * 1)(screen.white)
+    xcb.xcb_create_window(
+        conn, ctypes.c_uint8(0), window, screen.root, 60, 60, width, height, 0,
+        ctypes.c_uint16(1),  # XCB_WINDOW_CLASS_INPUT_OUTPUT
+        screen.root_visual, ctypes.c_uint32(2), values)
+
+    atom_name = atom("WM_NAME")
+    atom_net_name = atom("_NET_WM_NAME")
+    atom_utf8 = atom("UTF8_STRING")
+    atom_string = atom("STRING")
+    atom_class = atom("WM_CLASS")
+    atom_protocols = atom("WM_PROTOCOLS")
+    atom_delete = atom("WM_DELETE_WINDOW")
+    atom_pid = atom("_NET_WM_PID")
+    atom_type = atom("_NET_WM_WINDOW_TYPE")
+    atom_normal = atom("_NET_WM_WINDOW_TYPE_NORMAL")
+
+    # A plain, managed, decorated toplevel -- exactly what a normal app is.
+    set_prop(window, atom_name, atom_string, 8, title.encode("utf-8"))
+    set_prop(window, atom_net_name, atom_utf8, 8, title.encode("utf-8"))
+    set_prop(window, atom_class, atom_string, 8,
+             b"ming-harness-probe\\0MingHarnessProbe\\0")
+    set_prop(window, atom_type, atom_normal, 32,
+             ctypes.string_at(ctypes.byref(ctypes.c_uint32(atom_normal)), 4))
+    set_prop(window, atom_protocols, atom_protocols, 32,
+             ctypes.string_at(ctypes.byref(ctypes.c_uint32(atom_delete)), 4))
+    set_cardinals(window, atom_pid, [os.getpid()])
+
+    xcb.xcb_map_window(conn, window)
+    xcb.xcb_flush(conn)
+    sys.stdout.write("ming probe window 0x%x mapped\\n" % (window,))
+    sys.stdout.flush()
+    # Stay alive until the harness terminates the process group; the window is
+    # a real X client and needs its connection held open.
+    while True:
+        time.sleep(0.25)
+
+
+if __name__ == "__main__":
+    main(sys.argv)
+'''
+
+#: Backend chosen by the last successful :func:`probe_window_command` call.
+_PROBE_BACKEND = None
+
+
+def _probe_xcb_source_path():
+    """Materialise the ctypes/XCB probe script once per process.
+
+    Degrades: raises :class:`HarnessUnavailable` when the file cannot be
+    written (read-only ``TMPDIR``), so the caller falls through to the next
+    backend instead of erroring out.
+    """
+    cached = _TOOL_CACHE.get("_probe_xcb_path")
+    if cached:
+        return cached
+    try:
+        handle = tempfile.NamedTemporaryFile(
+            prefix="ming-harness-probe-", suffix=".py", delete=False,
+            mode="w", encoding="utf-8")
+        with handle:
+            handle.write(_PROBE_XCB_SOURCE)
+        path = handle.name
+    except OSError as exc:
+        raise HarnessUnavailable("cannot write the xcb probe script: %s" % (exc,))
+    _TOOL_CACHE["_probe_xcb_path"] = path
+    return path
+
+
+def xcb_probe_available():
+    """True when the ctypes/XCB probe can be built and libxcb is present.
+
+    Degrades: returns ``bool``, never raises.
+    """
+    if "_probe_xcb_ok" not in _TOOL_CACHE:
+        ok = False
+        try:
+            _probe_xcb_source_path()
+            probe = ("import ctypes, ctypes.util, sys\n"
+                     "sys.exit(0 if ctypes.util.find_library('xcb') else 1)\n")
+            ok = run(["python3", "-c", probe], timeout=30).ok
+        except HarnessUnavailable:
+            ok = False
+        _TOOL_CACHE["_probe_xcb_ok"] = ok
+    return _TOOL_CACHE["_probe_xcb_ok"]
+
+
+def _xcb_probe_command():
+    """Command list for the ctypes/XCB probe window, or ``None``.
+
+    Degrades: returns ``None`` when libxcb or a writable TMPDIR is missing.
+    """
+    if not xcb_probe_available():
+        return None
+    try:
+        path = _probe_xcb_source_path()
+    except HarnessUnavailable:
+        return None
+    return ["python3", path, PROBE_WINDOW_TITLE, "640", "480"]
+
+
+def _xmessage_probe_command():
+    """Command list for an ``xmessage`` probe window, or ``None``."""
+    path = tool("xmessage")
+    if not path:
+        return None
+    # xmessage publishes ``WM_NAME`` only.  The harness reads window titles
+    # through ``_NET_WM_NAME`` where it can, so the probe script in the xcb
+    # backend is the one that sets both; geometry/state assertions do not
+    # depend on the title.
+    return [path, "-title", PROBE_WINDOW_TITLE, "-geometry", "640x480",
+            "-buttons", "", "ming harness probe"]
+
+
+def _xterm_probe_command():
+    """Command list for an ``xterm`` probe window, or ``None``."""
+    path = tool("xterm")
+    if not path:
+        return None
+    return [path, "-T", PROBE_WINDOW_TITLE, "-geometry", "80x24",
+            "-e", "sleep", "600"]
+
+
+def _gtk_probe_command():
+    """Command list for the legacy GTK4/GTK3 probe window, or ``None``.
+
+    Kept only as a last resort: GTK start-up is load-sensitive and was the
+    direct cause of the flaky ``bug01`` FAILs on a loaded machine.
+    """
+    if not gtk_available():
+        return None
+    probe = (
+        "import gi\n"
+        "try:\n"
+        "    gi.require_version('Gtk','4.0')\n"
+        "    from gi.repository import Gtk as G, GLib\n"
+        "    V = 4\n"
+        "except Exception:\n"
+        "    gi.require_version('Gtk','3.0')\n"
+        "    from gi.repository import Gtk as G\n"
+        "    V = 3\n"
+        "if V == 4:\n"
+        "    class App(G.Application):\n"
+        "        def do_activate(self):\n"
+        "            w = G.ApplicationWindow(application=self)\n"
+        "            w.set_title('ming-harness-probe')\n"
+        "            w.set_default_size(640, 480)\n"
+        "            w.set_child(G.Label(label='ming harness probe'))\n"
+        "            w.present()\n"
+        "    raise SystemExit(App().run([]))\n"
+        "else:\n"
+        "    w = G.Window(title='ming-harness-probe')\n"
+        "    w.set_default_size(640, 480)\n"
+        "    w.add(G.Label(label='ming harness probe'))\n"
+        "    w.connect('destroy', G.main_quit)\n"
+        "    w.show_all()\n"
+        "    G.main()\n"
+    )
+    return ["python3", "-c", probe]
+
+
+_PROBE_BUILDERS = {
+    "xcb": _xcb_probe_command,
+    "xmessage": _xmessage_probe_command,
+    "xterm": _xterm_probe_command,
+    "gtk": _gtk_probe_command,
+}
+
+
+def probe_window_command(backend=None):
     """Command list for a plain, WM-managed test window.
 
-    Returns a list whose first element is the executable.  The GTK4/GTK3
-    variants run ``python3 -c`` inline (no temp files); when PyGObject is
-    absent it falls back to ``xmessage``/``xterm``.
+    Returns a list whose first element is the executable.  Backends are tried
+    in :data:`PROBE_BACKENDS` order: a ctypes/XCB window (no toolkit at all),
+    then ``xmessage`` (plain Xlib), then ``xterm``, and only then GTK.
+
+    GTK used to be first and that was a correctness bug in the harness: its
+    start-up time tracks system load (131 ms idle, >36 s at load average 30),
+    so a fixed launch timeout turned a healthy WM into a phantom FAIL.  The
+    probe only has to be *an EWMH-managed toplevel that a WM can decorate and
+    fullscreen* -- it does not need a toolkit to be that.
+
+    ``backend`` forces one entry of :data:`PROBE_BACKENDS` (used by the
+    start-up benchmark and by tests that want to pin a backend).
 
     Degrades: raises :class:`HarnessUnavailable` when no window-producing
-    binary exists at all -- callers then skip.
+    backend exists at all -- callers then skip.
     """
-    if gtk_available():
-        probe = (
-            "import gi\n"
-            "try:\n"
-            "    gi.require_version('Gtk','4.0')\n"
-            "    from gi.repository import Gtk as G, GLib\n"
-            "    V = 4\n"
-            "except Exception:\n"
-            "    gi.require_version('Gtk','3.0')\n"
-            "    from gi.repository import Gtk as G\n"
-            "    V = 3\n"
-            "if V == 4:\n"
-            "    class App(G.Application):\n"
-            "        def do_activate(self):\n"
-            "            w = G.ApplicationWindow(application=self)\n"
-            "            w.set_title('ming-harness-probe')\n"
-            "            w.set_default_size(640, 480)\n"
-            "            w.set_child(G.Label(label='ming harness probe'))\n"
-            "            w.present()\n"
-            "    raise SystemExit(App().run([]))\n"
-            "else:\n"
-            "    w = G.Window(title='ming-harness-probe')\n"
-            "    w.set_default_size(640, 480)\n"
-            "    w.add(G.Label(label='ming harness probe'))\n"
-            "    w.connect('destroy', G.main_quit)\n"
-            "    w.show_all()\n"
-            "    G.main()\n"
-        )
-        return ["python3", "-c", probe]
-    if tool("xmessage"):
-        return [tool("xmessage"), "-title", "ming-harness-probe",
-                "-buttons", "", "ming harness probe"]
-    if tool("xterm"):
-        return [tool("xterm"), "-T", "ming-harness-probe", "-e", "sleep", "600"]
+    global _PROBE_BACKEND
+    order = (backend,) if backend else PROBE_BACKENDS
+    if backend and backend not in _PROBE_BUILDERS:
+        raise ValueError("unknown probe backend %r (known: %s)"
+                         % (backend, ", ".join(PROBE_BACKENDS)))
+    for name in order:
+        command = _PROBE_BUILDERS[name]()
+        if command:
+            _PROBE_BACKEND = name
+            return command
     raise HarnessUnavailable(
-        "no way to open a plain test window: PyGObject, xmessage and xterm are "
-        "all missing")
+        "no way to open a plain test window: libxcb (ctypes), xmessage, xterm "
+        "and PyGObject are all unavailable")
+
+
+def is_probe_command(argv):
+    """True when ``argv`` is one of the harness's own probe-window commands.
+
+    Lets :func:`launch` apply probe semantics (ENV-FAIL classification and an
+    adaptive timeout floor) to a caller that passed a fixed ``timeout``
+    explicitly -- the bug01 test still does, and a fixed constant there is
+    exactly what made the run flaky on a loaded machine.
+
+    Degrades: returns ``bool``, never raises.
+    """
+    if not argv:
+        return False
+    try:
+        wanted = [str(item) for item in argv]
+    except Exception:
+        return False
+    for name in PROBE_BACKENDS:
+        try:
+            candidate = _PROBE_BUILDERS[name]()
+        except Exception:
+            continue
+        if candidate and [str(item) for item in candidate] == wanted:
+            return True
+    return False
+
+
+def probe_backend_name():
+    """Name of the backend :func:`probe_window_command` would pick now.
+
+    Degrades: returns ``None`` when no backend exists; never raises.
+    """
+    try:
+        probe_window_command()
+    except HarnessUnavailable:
+        return None
+    return _PROBE_BACKEND
+
+
+def measure_probe_startup_ms(samples=PROBE_BASELINE_SAMPLES,
+                             timeout=PROBE_TIMEOUT_FLOOR_S, backend=None):
+    """Measure how long the probe window takes to appear, in milliseconds.
+
+    Launches the probe window ``samples`` times and returns
+    ``(median_ms, raw_ms_list)``.  The median -- not the mean -- is used so one
+    scheduling outlier cannot inflate every subsequent timeout.
+
+    This is what makes :func:`probe_timeout` adaptive: on a loaded machine the
+    baseline grows and the timeout grows with it, instead of the run failing
+    against a constant that was tuned on an idle box.
+
+    The measurement's own per-sample ceiling is the floor, not something
+    enormous: a probe that has not mapped in :data:`PROBE_TIMEOUT_FLOOR_S`
+    seconds on its *first* sample is not going to produce a useful baseline, and
+    waiting three times longer only delays the ENV-FAIL verdict.
+
+    Degrades: raises :class:`HarnessUnavailable` when the probe cannot be
+    launched at all; raises :class:`EnvFailure` when the probe never maps
+    within ``timeout`` (the caller then records an ENV-FAIL).
+    """
+    global _PROBE_MEASURING
+    samples = max(1, int(samples))
+    command = probe_window_command(backend)
+    observed = []
+    # Guard the whole measurement, not just its caller: launch() asks for the
+    # adaptive timeout, which would otherwise re-enter this function and
+    # recurse until the stack dies.
+    was_measuring = _PROBE_MEASURING
+    _PROBE_MEASURING = True
+    try:
+        for index in range(samples):
+            started = time.monotonic()
+            with launch(command, wait_ready=True, timeout=timeout,
+                        is_probe=True,
+                        description="probe startup baseline sample %d"
+                                    % (index + 1,)):
+                pass
+            observed.append((time.monotonic() - started) * 1000.0)
+    finally:
+        _PROBE_MEASURING = was_measuring
+    ordered = sorted(observed)
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        median = ordered[middle]
+    else:
+        median = (ordered[middle - 1] + ordered[middle]) / 2.0
+    return median, observed
+
+
+def probe_timeout(baseline_ms=None, floor=PROBE_TIMEOUT_FLOOR_S,
+                  margin=PROBE_TIMEOUT_MARGIN):
+    """Effective probe timeout in seconds, derived from a measured baseline.
+
+    ``timeout = max(floor, baseline_ms / 1000 * margin)`` -- at least
+    :data:`PROBE_TIMEOUT_MARGIN` times the observed start-up cost and never
+    below :data:`PROBE_TIMEOUT_FLOOR_S`.
+
+    Degrades: when the baseline cannot be measured at all it falls back to
+    ``floor`` (the historical constant), so a broken probe is reported as an
+    ENV-FAIL rather than as a product FAIL.
+    """
+    if baseline_ms is None:
+        # Re-entrant call from inside the measurement itself: never measure
+        # again, or launch() -> probe_timeout() -> measure -> launch() recurses
+        # forever.  The floor is the only sane answer there.
+        if _PROBE_MEASURING:
+            return float(floor)
+        # Otherwise reuse the process-wide measurement.  Measuring here
+        # instead would re-launch the probe on every single call.
+        cached_ms, cached_timeout = probe_baseline()
+        if cached_ms is None:
+            return float(cached_timeout or floor)
+        return float(cached_timeout)
+    return max(float(floor), (float(baseline_ms) / 1000.0) * float(margin))
+
+
+#: Cached baseline so one process measures start-up once, not once per test.
+_PROBE_BASELINE_MS = None
+_PROBE_BASELINE_RAW = None
+_PROBE_BASELINE_ERROR = None
+_PROBE_TIMEOUT_S = None
+
+#: True once a measurement has been *attempted*, successful or not.  Without
+#: this a failed measurement (``_PROBE_BASELINE_MS is None``) looks like "not
+#: measured yet", so every single launch would retry it -- turning one 15 s
+#: ENV-FAIL into minutes of repeated timeouts.
+_PROBE_BASELINE_DONE = False
+
+#: True while :func:`probe_baseline` is inside its own measurement.  The
+#: measurement launches the probe through :func:`launch`, which asks for the
+#: adaptive timeout -- without this guard that ask re-enters the measurement
+#: and recurses until the stack dies.
+_PROBE_MEASURING = False
+
+
+def probe_baseline(force=False):
+    """Return ``(baseline_ms, effective_timeout_s)``, measuring at most once.
+
+    The first call launches the probe :data:`PROBE_BASELINE_SAMPLES` times and
+    caches the median; later calls are free.  ``force=True`` re-measures.
+
+    Degrades: never raises.  A probe that cannot start at all yields
+    ``(None, floor)`` and the reason is available from
+    :func:`probe_baseline_error`, so the runner can report ENV-FAIL with the
+    real cause instead of a bare timeout.
+    """
+    global _PROBE_BASELINE_MS, _PROBE_BASELINE_RAW, _PROBE_BASELINE_ERROR
+    global _PROBE_TIMEOUT_S, _PROBE_MEASURING, _PROBE_BASELINE_DONE
+    if force or not _PROBE_BASELINE_DONE:
+        _PROBE_MEASURING = True
+        try:
+            _PROBE_BASELINE_MS, _PROBE_BASELINE_RAW = measure_probe_startup_ms()
+            _PROBE_BASELINE_ERROR = None
+        except (HarnessUnavailable, HarnessTimeout, EnvFailure) as exc:
+            _PROBE_BASELINE_MS = None
+            _PROBE_BASELINE_RAW = None
+            _PROBE_BASELINE_ERROR = "%s: %s" % (exc.__class__.__name__, exc)
+        finally:
+            _PROBE_MEASURING = False
+            _PROBE_BASELINE_DONE = True
+        # No baseline means "the probe cannot be measured here": fall back to
+        # the floor.  Passing None back into probe_timeout() would re-measure
+        # and recurse.
+        if _PROBE_BASELINE_MS is None:
+            _PROBE_TIMEOUT_S = float(PROBE_TIMEOUT_FLOOR_S)
+        else:
+            _PROBE_TIMEOUT_S = probe_timeout(_PROBE_BASELINE_MS)
+    return _PROBE_BASELINE_MS, _PROBE_TIMEOUT_S
+
+
+def probe_baseline_error():
+    """Why the last :func:`probe_baseline` measurement failed, or ``None``."""
+    return _PROBE_BASELINE_ERROR
+
+
+def probe_baseline_report():
+    """One-line ``probe_baseline_ms=... effective_timeout_s=...`` banner.
+
+    Printed by the runner so a failed run can be attributed to the environment
+    from the log alone.
+    """
+    baseline_ms, timeout_s = probe_baseline()
+    if baseline_ms is None:
+        text = ("probe_baseline_ms=unavailable effective_timeout_s=%.1f "
+                "probe_backend=%s" % (timeout_s, probe_backend_name()))
+        if _PROBE_BASELINE_ERROR:
+            text += " baseline_error=%s" % (_PROBE_BASELINE_ERROR,)
+        return text
+    return ("probe_baseline_ms=%.1f effective_timeout_s=%.1f probe_backend=%s "
+            "probe_samples_ms=%s"
+            % (baseline_ms, timeout_s, probe_backend_name(),
+               ",".join("%.0f" % item for item in (_PROBE_BASELINE_RAW or []))))
 
 
 def can_open_probe_window():
@@ -2322,6 +2894,7 @@ def describe_environment():
         "atspi=%s" % ("yes" if accessibility_available() else "no"),
         "shot=%s" % ("yes" if screenshot_available() else "no"),
         "gtk=%s" % ("yes" if gtk_available() else "no"),
+        "probe=%s" % (probe_backend_name() or "<none>"),
     ]
     return " ".join(parts)
 
