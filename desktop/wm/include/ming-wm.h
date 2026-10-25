@@ -1,0 +1,398 @@
+/* 职责：ming-wm 的公共类型、常量与对外声明。
+ * 契约：docs/design/ming-desktop-ewmh-matrix.md（§0 通用规则、§1 所有权、§2 根属性、
+ *       §3 窗口状态、§4 窗口类型、§5 几何、§6 ICCCM、§7 PING、§8 全屏、§9 显示器）
+ * 状态：M1 垂直切片实现中
+ * 负责人：ming-wm（窗口管理 + 合成，C11 + xcb，单进程）
+ */
+#ifndef MING_WM_H
+#define MING_WM_H
+
+/* 契约 §7.4 要求 CLOCK_MONOTONIC；-Wpedantic + c11 下需显式开启 POSIX 特性。
+ * 放在所有 #include 之前，供全部 .c 共用。 */
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <xcb/xcb.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define MING_WM_NAME    "ming-wm"
+#define MING_WM_VERSION "26.5.0-m1"
+
+/* 契约 §7.4 冻结的计时参数（毫秒）。禁止在此之外硬编码这些数字。 */
+#define MING_PING_INTERVAL_MS        5000
+#define MING_PING_TIMEOUT_MS        12000
+#define MING_MAP_GRACE_MS           15000
+#define MING_RESUME_GRACE_MS         8000
+#define MING_RESIZE_GRACE_MS         1000
+#define MING_HUNG_DIALOG_DELAY_MS    3000
+#define MING_MAX_CONCURRENT_PINGS       8
+#define MING_FULLSCREEN_GRACE_MS    10000
+#define MING_PING_UNSUPPORTED_CYCLES    3
+
+/* 契约 §5.3：SSD 窗口的默认边框厚度（left, right, top, bottom）。 */
+#define MING_FRAME_LEFT     1
+#define MING_FRAME_RIGHT    1
+#define MING_FRAME_TOP     28
+#define MING_FRAME_BOTTOM   1
+
+/* 契约 §2.5/§2.6：工作区默认数量。 */
+#define MING_DEFAULT_DESKTOPS 4
+
+/* 退出码，供构建机 smoke test 断言（见 docs/build/desktop-build.md）。 */
+enum ming_wm_exit_code {
+    MING_WM_EXIT_OK           = 0,
+    MING_WM_EXIT_USAGE        = 1,
+    MING_WM_EXIT_NO_DISPLAY   = 2,
+    MING_WM_EXIT_X_ERROR      = 3,
+    MING_WM_EXIT_NO_PROPERTY  = 4,
+    MING_WM_EXIT_ALREADY_WM   = 5
+};
+
+/* ---------------------------------------------------------------------------
+ * 集中式原子表（契约 §0.2 规则：禁止散落硬编码原子名）
+ *
+ * 顺序即 MING_WM_ATOMS(X) 宏的展开顺序；ewmh.c 负责一次性 intern 全部原子。
+ * _NET_SUPPORTED 的内容由 ewmh_supported_atoms() 按契约 §2.1 生成，
+ * 只包含**真正实现**的原子（契约要求"完整且诚实"）。
+ * ------------------------------------------------------------------------- */
+#define MING_WM_ATOM_LIST(XN, XRAW)                                    \
+    /* --- 根属性（§2）--- */                                    \
+    XN(NET_SUPPORTED)                                            \
+    XN(NET_CLIENT_LIST)                                          \
+    XN(NET_CLIENT_LIST_STACKING)                                 \
+    XN(NET_ACTIVE_WINDOW)                                        \
+    XN(NET_NUMBER_OF_DESKTOPS)                                   \
+    XN(NET_CURRENT_DESKTOP)                                      \
+    XN(NET_DESKTOP_NAMES)                                        \
+    XN(NET_WORKAREA)                                             \
+    XN(NET_SHOWING_DESKTOP)                                      \
+    XN(NET_SUPPORTING_WM_CHECK)                                  \
+    XN(NET_DESKTOP_GEOMETRY)                                     \
+    XN(NET_DESKTOP_VIEWPORT)                                     \
+    XN(NET_CLOSE_WINDOW)                                         \
+    XN(NET_MOVERESIZE_WINDOW)                                    \
+    XN(NET_RESTACK_WINDOW)                                       \
+    XN(NET_REQUEST_FRAME_EXTENTS)                                \
+    XN(NET_WM_NAME)                                              \
+    /* --- 窗口状态（§3）--- */                                  \
+    XN(NET_WM_STATE)                                             \
+    XN(NET_WM_STATE_MODAL)                                       \
+    XN(NET_WM_STATE_STICKY)                                      \
+    XN(NET_WM_STATE_MAXIMIZED_VERT)                              \
+    XN(NET_WM_STATE_MAXIMIZED_HORZ)                              \
+    XN(NET_WM_STATE_SHADED)                                      \
+    XN(NET_WM_STATE_SKIP_TASKBAR)                                \
+    XN(NET_WM_STATE_SKIP_PAGER)                                  \
+    XN(NET_WM_STATE_HIDDEN)                                      \
+    XN(NET_WM_STATE_FULLSCREEN)                                  \
+    XN(NET_WM_STATE_ABOVE)                                       \
+    XN(NET_WM_STATE_BELOW)                                       \
+    XN(NET_WM_STATE_DEMANDS_ATTENTION)                           \
+    XN(NET_WM_STATE_FOCUSED)                                     \
+    XN(NET_WM_ALLOWED_ACTIONS)                                   \
+    XN(NET_WM_ACTION_MOVE)                                       \
+    XN(NET_WM_ACTION_RESIZE)                                     \
+    XN(NET_WM_ACTION_MINIMIZE)                                   \
+    XN(NET_WM_ACTION_SHADE)                                      \
+    XN(NET_WM_ACTION_MAXIMIZE_HORZ)                              \
+    XN(NET_WM_ACTION_MAXIMIZE_VERT)                              \
+    XN(NET_WM_ACTION_FULLSCREEN)                                 \
+    XN(NET_WM_ACTION_CHANGE_DESKTOP)                             \
+    XN(NET_WM_ACTION_CLOSE)                                      \
+    /* --- 窗口类型（§4）--- */                                  \
+    XN(NET_WM_WINDOW_TYPE)                                       \
+    XN(NET_WM_WINDOW_TYPE_DESKTOP)                               \
+    XN(NET_WM_WINDOW_TYPE_DOCK)                                  \
+    XN(NET_WM_WINDOW_TYPE_TOOLBAR)                               \
+    XN(NET_WM_WINDOW_TYPE_MENU)                                  \
+    XN(NET_WM_WINDOW_TYPE_UTILITY)                               \
+    XN(NET_WM_WINDOW_TYPE_SPLASH)                                \
+    XN(NET_WM_WINDOW_TYPE_DIALOG)                                \
+    XN(NET_WM_WINDOW_TYPE_DROPDOWN_MENU)                         \
+    XN(NET_WM_WINDOW_TYPE_POPUP_MENU)                            \
+    XN(NET_WM_WINDOW_TYPE_TOOLTIP)                               \
+    XN(NET_WM_WINDOW_TYPE_NOTIFICATION)                          \
+    XN(NET_WM_WINDOW_TYPE_COMBO)                                 \
+    XN(NET_WM_WINDOW_TYPE_DND)                                   \
+    XN(NET_WM_WINDOW_TYPE_NORMAL)                                \
+    /* --- 几何与状态细节（§5）--- */                            \
+    XN(NET_FRAME_EXTENTS)                                        \
+    XN(NET_WM_DESKTOP)                                           \
+    XN(NET_WM_STRUT)                                             \
+    XN(NET_WM_STRUT_PARTIAL)                                     \
+    XN(NET_WM_PID)                                               \
+    XN(NET_WM_ICON)                                              \
+    XN(NET_WM_USER_TIME)                                         \
+    XN(NET_WM_USER_TIME_WINDOW)                                  \
+    XN(NET_WM_OPAQUE_REGION)                                     \
+    /* --- ICCCM / 协议（§6）--- 这些是 X 标准原子，名字【无下划线前缀】 */ \
+    XRAW(WM_PROTOCOLS)                                            \
+    XRAW(WM_DELETE_WINDOW)                                        \
+    XRAW(WM_TAKE_FOCUS)                                           \
+    XRAW(WM_STATE)                                                \
+    XRAW(WM_NORMAL_HINTS)                                         \
+    XRAW(WM_HINTS)                                                \
+    XRAW(WM_TRANSIENT_FOR)                                        \
+    XRAW(MOTIF_WM_HINTS)                                          \
+    XRAW(GTK_FRAME_EXTENTS)                                       \
+    XRAW(UTF8_STRING)                                             \
+    /* --- EWMH（带 _NET_ 前缀）--- */ \
+    XN(NET_WM_PING)                                              \
+    XN(NET_WM_CM_S0)                                             \
+    XN(NET_WM_BYPASS_COMPOSITOR)
+
+/* 原子索引枚举，名字与上表一一对应。 */
+enum ming_wm_atom {
+#define MING_WM_ATOM_ENUM(name) MING_ATOM_##name,
+#define MING_WM_ATOM_ENUM0(name) MING_ATOM_##name,
+    MING_WM_ATOM_LIST(MING_WM_ATOM_ENUM, MING_WM_ATOM_ENUM0)
+#undef MING_WM_ATOM_ENUM
+#undef MING_WM_ATOM_ENUM0
+    MING_ATOM_COUNT
+};
+
+/* intern 后的原子句柄表。下标即 enum ming_wm_atom。 */
+typedef struct {
+    xcb_atom_t v[MING_ATOM_COUNT];
+} ming_atoms_t;
+
+/* 契约 §4.0 的层级表：由同一张内部表派生层级/装饰/焦点/任务栏四列。 */
+enum ming_layer {
+    MING_LAYER_DESKTOP = 0,
+    MING_LAYER_BELOW,
+    MING_LAYER_NORMAL,
+    MING_LAYER_ABOVE,
+    MING_LAYER_DOCK,
+    MING_LAYER_FULLSCREEN,
+    MING_LAYER_TOP
+};
+
+/* 契约 §4.0 单张表的一行。 */
+typedef struct {
+    const char *atom_name;   /* 例如 "_NET_WM_WINDOW_TYPE_DIALOG" */
+    enum ming_layer layer;
+    bool decorated;
+    bool focusable;
+    bool in_taskbar;
+    bool override_redirect;
+} ming_wintype_row_t;
+
+/* 矩形（屏幕绝对坐标，契约 §9.3）。 */
+typedef struct {
+    int32_t x, y;
+    int32_t w, h;
+} ming_rect_t;
+
+/* 契约 §5.1/§5.2 的 strut（已归一化到屏幕坐标，恒 >= 0）。 */
+typedef struct {
+    uint32_t left, right, top, bottom;
+    uint32_t left_start_y, left_end_y;
+    uint32_t right_start_y, right_end_y;
+    uint32_t top_start_x, top_end_x;
+    uint32_t bottom_start_x, bottom_end_x;
+} ming_strut_t;
+
+/* ---------------------------------------------------------------------------
+ * ewmh.c —— 纯逻辑 + 属性写入
+ * ------------------------------------------------------------------------- */
+/* 一次性 intern 全部原子；返回 false 表示连接已断。 */
+bool ewmh_intern_atoms(xcb_connection_t *c, ming_atoms_t *out);
+
+/* 契约 §2.1：_NET_SUPPORTED 的原子集合（只含已实现项，诚实声明）。
+ * 返回写入 out 的原子个数；out 容量不足时返回需要的总数且不写。 */
+size_t ewmh_supported_atoms(const ming_atoms_t *atoms, xcb_atom_t *out, size_t cap);
+
+/* 契约 §0.2 规则 2：format=32 的属性必须显式截断到 32 位后单次 Replace 写入。 */
+void ewmh_set_cardinal(xcb_connection_t *c, xcb_window_t win, xcb_atom_t prop,
+                       uint32_t value);
+void ewmh_set_cardinal_list(xcb_connection_t *c, xcb_window_t win, xcb_atom_t prop,
+                            const uint32_t *values, size_t count);
+void ewmh_set_atom_list(xcb_connection_t *c, xcb_window_t win, xcb_atom_t prop,
+                        const xcb_atom_t *values, size_t count);
+void ewmh_set_window_list(xcb_connection_t *c, xcb_window_t win, xcb_atom_t prop,
+                          const xcb_window_t *values, size_t count);
+/* _NET_DESKTOP_NAMES：UTF8_STRING[]，以 \0 分隔（契约 §2.7）。 */
+void ewmh_set_utf8_list(xcb_connection_t *c, xcb_window_t win, xcb_atom_t prop,
+                        const char *const *names, size_t count);
+
+/* 契约 §4.0：按窗口类型原子名查表；未知类型回退 NORMAL。 */
+const ming_wintype_row_t *ewmh_wintype_lookup(const char *atom_name);
+
+/* 契约 §3.0：把状态原子集合按原子名排序输出（稳定顺序，便于测试比对）。
+ * in/out 可为同一数组。返回排序后元素个数。 */
+size_t ewmh_sort_state_atoms(const char *const *names, const char **out, size_t count);
+
+/* ---------------------------------------------------------------------------
+ * geometry.c —— 纯逻辑，无 X 依赖（可 cmocka 单测）
+ * ------------------------------------------------------------------------- */
+/* 契约 §5.1：把任意 strut 值裁剪到屏幕尺寸内（防止 workarea 被打成 0）。 */
+uint32_t geometry_clamp_strut(uint32_t value, uint32_t screen_extent);
+
+/* 契约 §5.2：同一屏同一侧多个 strut 取 max（不是求和）。 */
+uint32_t geometry_merge_side_max(const uint32_t *values, size_t count);
+
+/* 契约 §5.1/§2.8：由 strut 集合计算 workarea（扣 left/right/top/bottom）。
+ * screen 为显示器矩形；结果保证 w/h >= 1（契约 §5.1 T-GEO-02）。 */
+ming_rect_t geometry_workarea(const ming_rect_t *screen, const ming_strut_t *struts,
+                              size_t count);
+
+/* 契约 §5.2：把 _NET_WM_STRUT_PARTIAL 的 12 个 CARDINAL 解析为 ming_strut_t。
+ * 长度不足 12 时按契约 §0.2 规则 5 回退（返回 false，调用方用默认值）。 */
+bool geometry_parse_strut_partial(const uint32_t *values, size_t count,
+                                  ming_strut_t *out);
+/* 旧式 _NET_WM_STRUT（4 个 CARDINAL）；partial 缺失时的退化路径。 */
+bool geometry_parse_strut(const uint32_t *values, size_t count, ming_strut_t *out);
+
+/* 契约 §8.2 步骤 2：全屏目标矩形 = 窗口所在显示器的完整矩形（不扣 strut）。 */
+ming_rect_t geometry_fullscreen_rect(const ming_rect_t *monitor);
+
+/* 契约 §5.3：frame extents 的应用——客户端内容矩形 → 外框矩形。 */
+ming_rect_t geometry_frame_rect(const ming_rect_t *client,
+                                uint32_t left, uint32_t right,
+                                uint32_t top, uint32_t bottom);
+
+/* 契约 §6.2：WM_NORMAL_HINTS 约束应用顺序 min/max → base → resize_inc → aspect。
+ * 返回满足全部约束的宽度/高度（整数运算，无浮点漂移）。 */
+void geometry_apply_size_hints(int32_t *w, int32_t *h,
+                               int32_t min_w, int32_t min_h,
+                               int32_t max_w, int32_t max_h,
+                               int32_t base_w, int32_t base_h,
+                               int32_t inc_w, int32_t inc_h,
+                               int32_t aspect_min_num, int32_t aspect_min_den,
+                               int32_t aspect_max_num, int32_t max_den_placeholder);
+
+/* 契约 §6.2：把矩形约束在给定屏幕内（窗口不越界，T-MON-04/06）。 */
+ming_rect_t geometry_clamp_to_screen(const ming_rect_t *rect, const ming_rect_t *screen);
+
+/* ---------------------------------------------------------------------------
+ * ping.c —— _NET_WM_PING 心跳状态机（纯逻辑，时钟可注入，可 cmocka 单测）
+ *
+ * 契约 §7.4 的 7 个冻结参数 + §7.5 的 8 条"不能误杀"硬规则。
+ * 时钟可注入是**必须**的：契约要求用假时钟加速断言 100 个周期（T-PING-01），
+ * 靠真实 sleep 跑 60 秒既慢又不稳。
+ * ------------------------------------------------------------------------- */
+typedef uint64_t (*ming_clock_fn)(void *ctx);
+
+/* 一个被 ping 的窗口的判定状态。 */
+typedef enum {
+    MING_PING_IDLE = 0,      /* 未在途 */
+    MING_PING_INFLIGHT,      /* 已发、等回显 */
+    MING_PING_HUNG,          /* 曾回显过、本次超时 → 可报"无响应"（永不自动杀） */
+    MING_PING_UNSUPPORTED    /* 从未回显且连续 3 周期 → 永久停 ping，永不弹窗 */
+} ming_ping_state_t;
+
+typedef struct {
+    ming_ping_state_t state;
+    uint64_t mapped_at_ms;     /* MAP_GRACE 基准 */
+    uint64_t last_ping_ms;
+    uint64_t sent_ms;
+    bool ever_replied;
+    uint32_t missed;
+    bool fullscreen;
+    bool exempt;               /* 契约 §7.5 规则 6：系统级豁免 */
+    bool declares_ping;        /* WM_PROTOCOLS 含 _NET_WM_PING（规则 3 前置） */
+} ming_ping_t;
+
+/* 判定是否应在当前时刻发 ping（§7.3 五个条件全部满足）。
+ * 返回 true 时 *out_phase 给出错峰相位要求（调用方用它决定是否真的发）。 */
+bool ping_should_send(const ming_ping_t *p, uint64_t now_ms, uint32_t xid_hash,
+                      bool wm_grab_active, uint32_t inflight);
+
+/* 标记已发出 ping。 */
+void ping_mark_sent(ming_ping_t *p, uint64_t now_ms);
+
+/* 收到回显。 */
+void ping_mark_replied(ming_ping_t *p);
+
+/* 推进一次 tick，返回本 tick 产生的状态转移（供日志/断言）。
+ * 返回 MING_PING_HUNG 表示"可报无响应"（**不是**杀）；MING_PING_UNSUPPORTED 表示永久停 ping。 */
+ming_ping_state_t ping_tick(ming_ping_t *p, uint64_t now_ms, bool wm_grab_active);
+
+/* ---------------------------------------------------------------------------
+ * composite.c —— 合成器（WM + 合成同一进程，契约 §8.2 步骤 9 / §8.5 / ADR-03）
+ * ------------------------------------------------------------------------- */
+/* 合成帧率上限（硬指标：空闲 CPU < 5%；无 damage 不重绘）。 */
+#define MING_COMPOSITE_MAX_FPS 60
+/* settings.json / 壁纸路径缓冲上限。 */
+#define MING_COMPOSITE_PATH_MAX 512
+/* assets 目录（默认壁纸所在，ADR-03）。构建机上的绝对路径由 meson 定义
+ * MING_ASSETS_DIR 注入；头文件只声明占位宏防止编译失败。 */
+#ifndef MING_ASSETS_DIR
+#define MING_ASSETS_DIR "/usr/share/ming-os"
+#endif
+
+/* 合成器：初始化（XRender/Damage/Composite 探测 + compositor.enabled +
+ * 壁纸加载 + 根级 MANUAL redirect）。返回 false 表示连接已断。
+ * enabled=false 时完全不 redirect，等价普通 WM（2GB/安全模式退路）。 */
+bool composite_init(xcb_connection_t *c, xcb_screen_t *screen, bool enabled);
+/* 合成器：软件渲染路径标记（R4 门禁会 grep .rodata 里的
+ * software-renderer / low-memory）。返回值来自真实探测结果。 */
+const char *composite_renderer_name(void);
+/* 合成器：当前硬件档位标记（default / low-memory）。 */
+const char *composite_profile_name(void);
+/* 合成器：active = enabled && 扩展可用 && redirect 成功（诊断用）。 */
+bool composite_is_active(void);
+/* 合成器主循环钩子：由 wm_run 在事件轮空闲时调用（damage 合并 + 60fps 节流）。 */
+void composite_poll(void);
+/* 合成器：管理/放弃一个客户端窗口（wm.c 的 manage/unmanage 调用）。 */
+void composite_track_window(xcb_connection_t *c, xcb_window_t win, bool tracked);
+/* 合成器：窗口几何/映射/全屏状态同步（wm.c 在几何变化后调用）。 */
+void composite_update_window(xcb_connection_t *c, xcb_window_t win,
+                             const ming_rect_t *geom, bool mapped, bool fullscreen);
+/* 合成器：DAMAGE 事件入口（wm.c 主事件循环转发）。 */
+void composite_handle_damage_event(xcb_generic_event_t *ev);
+/* 合成器：全屏状态切换通知（wm.c 的 fullscreen_enter/leave 调用）。 */
+void composite_notify_fullscreen(bool any_fullscreen);
+/* 合成器：root 子窗口栈序/映射/内容变化（override-redirect 的 Map/
+ * Configure/Circulate/Unmap/Destroy/Damage）→ 下一帧重建绘制序列。
+ * OR 窗口不进 manage 流程，这是合成器看见它们的唯一入口（DE-MING-2650）。 */
+void composite_note_root_change(void);
+/* 合成器：连接断开前释放全部离屏资源（离屏 pixmap/picture/damage）。 */
+void composite_shutdown(void);
+
+/* ---- 纯逻辑（cmocka 单测，不依赖 X）---- */
+/* damage 矩形并入 dirty 区域（包围盒合并）。 */
+ming_rect_t composite_damage_merge(const ming_rect_t *dirty, const ming_rect_t *damage);
+/* 矩形裁剪到屏幕内（完全越界 → w=h=0）。 */
+ming_rect_t composite_rect_clip(const ming_rect_t *r, int32_t screen_w, int32_t screen_h);
+/* 壁纸适配矩形（cover/contain/stretch/center，纯整数）。 */
+void composite_wallpaper_fit_rect(const char *fit, int32_t img_w, int32_t img_h,
+                                  int32_t screen_w, int32_t screen_h,
+                                  ming_rect_t *out);
+/* 帧预算（60fps 节流；可注入时钟单测）。 */
+bool composite_frame_budget(uint64_t *last_ms, uint64_t now_ms);
+/* 壁纸路径解析（"default"/相对 → assets 默认壁纸；绝对路径原样）。 */
+char *composite_wallpaper_path(const char *config_value, const char *assets_dir);
+/* settings.json 两层键的字符串/布尔值提取（零依赖 JSON 读取）。 */
+const char *composite_config_string_value(const char *text, const char *dotkey,
+                                          size_t *len);
+bool composite_config_bool_value(const char *text, const char *dotkey,
+                                 bool default_value);
+
+/* 输入：抓键/指针的辅助（M1 只做事件分发，不做 grab 策略）。
+ * 契约 §7.5 规则 1：WM 持有 grab 期间 ping 计时器必须暂停。 */
+void input_handle_event(void *state, xcb_generic_event_t *ev);
+bool input_grab_active(void);
+void input_set_grab_active(bool active);
+/* 合成器状态查询。 */
+bool composite_is_enabled(void);
+
+/* ---------------------------------------------------------------------------
+ * wm.c / input.c 的对外入口
+ * ------------------------------------------------------------------------- */
+/* 主事件循环；接管 SubstructureRedirect 并运行直到连接断开或收到退出请求。 */
+int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* MING_WM_H */

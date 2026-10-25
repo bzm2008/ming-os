@@ -1,0 +1,515 @@
+/* 职责：ming-greeter 进程入口 —— greetd 的 GTK4 登录界面。流程：
+ *        连接 greetd 的 IPC socket（$GREETD_SOCK）→ 提交 CreateSession →
+ *        读 Prompt/Error/AuthMessage → 认证成功 → StartSession(ming-session)。
+ *       界面包含：用户选择、密码/指纹输入、会话选择、无障碍选项、关机/重启。
+ * 契约：docs/design/ming-desktop-ipc-summary.md（§1 greetd 段、§6 套接字清单）
+ *       docs/design/ming-desktop-config-schema.md（§5 令牌：greeter 也读 tokens.json）
+ * 状态：M2 实现（GTK4 + libadwaita；无终端可操作：纯指针+键盘登录）
+ * 负责人：ming-greeter（登录界面）
+ */
+#include "greeter-ipc.h"
+
+#include <adwaita.h>
+#include <glib.h>
+#include <glib/gstdio.h>
+#include <gtk/gtk.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+/* ------------------------------------------------------------------ */
+/* 应用状态                                                             */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+    int greetd_fd;
+
+    /* 控件 */
+    GtkDropDown *user_drop;
+    GtkDropDown *session_drop;
+    GtkPasswordEntry *password;
+    GtkButton *login_btn;
+    GtkButton *shutdown_btn;
+    GtkButton *reboot_btn;
+    GtkLabel *message;
+    GtkStack *stack;          /* "login" | "busy" */
+    GtkSpinner *spinner;
+
+    /* 认证态 */
+    char username[128];
+    bool authing;
+    bool started;
+} GreeterApp;
+
+static GreeterApp g_app = { .greetd_fd = -1 };
+
+    /* 用户清单（M2：/etc/passwd 解析，uid>=1000 或 root；真机由 AccountsService 提供） */
+typedef struct {
+    char name[64];
+    char gecos[128];
+} GreeterUser;
+
+static GreeterUser g_users[32];
+static size_t g_user_count;
+static int g_default_user;
+
+static void load_users(void)
+{
+    g_user_count = 0;
+    g_default_user = -1;
+    FILE *f = fopen("/etc/passwd", "r");
+    if (f == NULL)
+        return;
+    char line[512];
+    while (fgets(line, sizeof(line), f) != NULL && g_user_count < 32) {
+        char *fields[7];
+        int nf = 0;
+        char *p = line;
+        for (nf = 0; nf < 7; nf++) {
+            fields[nf] = p;
+            char *c = strchr(p, ':');
+            if (c == NULL)
+                break;
+            *c = '\0';
+            p = c + 1;
+        }
+        if (nf < 6)
+            continue;
+        int uid = atoi(fields[2]);
+        bool ok = (uid == 0) || (uid >= 1000 && uid < 65534);
+        if (!ok)
+            continue;
+        /* shell 为 nologin/false 的系统账号跳过 */
+        if (strstr(fields[6], "nologin") != NULL || strcmp(fields[6], "false") == 0)
+            continue;
+        snprintf(g_users[g_user_count].name, sizeof(g_users[0].name), "%s", fields[0]);
+        snprintf(g_users[g_user_count].gecos, sizeof(g_users[0].gecos), "%s",
+                 fields[4][0] ? fields[4] : fields[0]);
+        if (uid >= 1000 && g_default_user < 0)
+            g_default_user = (int)g_user_count;
+        g_user_count++;
+    }
+    fclose(f);
+    if (g_default_user < 0 && g_user_count > 0)
+        g_default_user = 0;
+}
+
+/* 会话清单（M2：xsessions 目录下的 .desktop 文件名；契约：默认 ming-session） */
+#define MAX_SESSIONS 16
+static char g_sessions[MAX_SESSIONS][64];
+static size_t g_session_count;
+static int g_default_session;
+
+static void add_session(const char *name)
+{
+    for (size_t i = 0; i < g_session_count; i++) {
+        if (strcmp(g_sessions[i], name) == 0)
+            return;
+    }
+    if (g_session_count < MAX_SESSIONS) {
+        snprintf(g_sessions[g_session_count], sizeof(g_sessions[0]), "%s", name);
+        if (strcmp(name, "ming-session") == 0)
+            g_default_session = (int)g_session_count;
+        g_session_count++;
+    }
+}
+
+static void load_sessions(void)
+{
+    g_session_count = 0;
+    g_default_session = 0;
+    add_session("ming-session");
+    const char *dirs[] = { "/usr/share/xsessions", "/usr/local/share/xsessions" };
+    for (size_t d = 0; d < sizeof(dirs) / sizeof(dirs[0]); d++) {
+        GDir *dir = g_dir_open(dirs[d], 0, NULL);
+        if (dir == NULL)
+            continue;
+        const char *entry;
+        while ((entry = g_dir_read_name(dir)) != NULL) {
+            if (!g_str_has_suffix(entry, ".desktop"))
+                continue;
+            char *base = g_strndup(entry, strlen(entry) - strlen(".desktop"));
+            add_session(base);
+            g_free(base);
+        }
+        g_dir_close(dir);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* UI 辅助                                                             */
+/* ------------------------------------------------------------------ */
+
+static void set_message(const char *text, bool is_error)
+{
+    gtk_label_set_text(g_app.message, text ? text : "");
+    GtkWidget *w = GTK_WIDGET(g_app.message);
+    if (is_error)
+        gtk_widget_add_css_class(w, "error");
+    else
+        gtk_widget_remove_css_class(w, "error");
+}
+
+static void set_busy(bool busy, const char *label)
+{
+    gtk_stack_set_visible_child_name(g_app.stack, busy ? "busy" : "login");
+    if (busy && label != NULL)
+        gtk_label_set_text(GTK_LABEL(gtk_stack_get_child_by_name(g_app.stack, "busy")),
+                           label);
+    gtk_widget_set_sensitive(GTK_WIDGET(g_app.login_btn), !busy);
+    gtk_widget_set_sensitive(GTK_WIDGET(g_app.password), !busy);
+}
+
+/* 指纹/多因子占位：auth_message 的 info/error 直接展示给用户。 */
+static void handle_auth_message(const greetd_response *resp)
+{
+    switch (resp->auth_type) {
+    case GREETD_AUTH_SECRET:
+        /* 密码提示：把光标放回密码框（默认 UI 已就绪）。 */
+        set_message(resp->auth_message, false);
+        gtk_widget_grab_focus(GTK_WIDGET(g_app.password));
+        break;
+    case GREETD_AUTH_VISIBLE:
+    case GREETD_AUTH_INFO:
+    case GREETD_AUTH_ERROR:
+    default:
+        set_message(resp->auth_message, resp->auth_type == GREETD_AUTH_ERROR);
+        break;
+    }
+}
+
+static void do_login(void)
+{
+    if (g_app.started)
+        return;
+
+    const char *password = gtk_editable_get_text(GTK_EDITABLE(g_app.password));
+
+    if (!g_app.authing) {
+        /* 第一次点击：create_session。 */
+        guint idx = gtk_drop_down_get_selected(g_app.user_drop);
+        if (idx == GTK_INVALID_LIST_POSITION || idx >= g_user_count) {
+            set_message("请选择用户", true);
+            return;
+        }
+        if (password == NULL || password[0] == '\0') {
+            set_message("请输入密码", true);
+            return;
+        }
+        g_app.greetd_fd = greetd_connect();
+        if (g_app.greetd_fd < 0) {
+            set_message("无法连接登录服务（greetd），请重启后再试", true);
+            return;
+        }
+        snprintf(g_app.username, sizeof(g_app.username), "%s",
+                 g_users[idx].name);
+        greetd_response resp;
+        if (greetd_create_session(g_app.greetd_fd, g_app.username, &resp) < 0) {
+            set_message("登录服务通信失败，请重试", true);
+            close(g_app.greetd_fd);
+            g_app.greetd_fd = -1;
+            return;
+        }
+        if (resp.type == GREETD_RESP_AUTH_MESSAGE) {
+            g_app.authing = true;
+            handle_auth_message(&resp);
+            /* auth_message 已到，继续用本轮输入的密码作答。 */
+        } else if (resp.type == GREETD_RESP_ERROR) {
+            set_message(resp.description, true);
+            close(g_app.greetd_fd);
+            g_app.greetd_fd = -1;
+            return;
+        } else if (resp.type == GREETD_RESP_SUCCESS) {
+            g_app.authing = true;
+        }
+    }
+
+    /* post_auth_message_response：提交密码。 */
+    greetd_response resp;
+    if (greetd_post_auth_response(g_app.greetd_fd, password, &resp) < 0) {
+        set_message("登录服务通信失败，请重试", true);
+        close(g_app.greetd_fd);
+        g_app.greetd_fd = -1;
+        g_app.authing = false;
+        return;
+    }
+
+    if (resp.type == GREETD_RESP_AUTH_MESSAGE) {
+        /* greetd 又问了一轮（多因子等）。 */
+        handle_auth_message(&resp);
+        gtk_editable_set_text(GTK_EDITABLE(g_app.password), "");
+        return;
+    }
+    if (greetd_resp_is_auth_error(&resp)) {
+        /* D12 路径之前的第一层：密码错 → 可读文案 + 重试。 */
+        set_message("用户名或密码不正确，请重试", true);
+        gtk_editable_set_text(GTK_EDITABLE(g_app.password), "");
+        gtk_widget_grab_focus(GTK_WIDGET(g_app.password));
+        return;
+    }
+    if (resp.type == GREETD_RESP_ERROR) {
+        set_message(resp.description, true);
+        g_app.authing = false;
+        close(g_app.greetd_fd);
+        g_app.greetd_fd = -1;
+        return;
+    }
+
+    /* 认证成功 → start_session(ming-session)。 */
+    set_busy(true, "正在进入桌面…");
+    guint sidx = gtk_drop_down_get_selected(g_app.session_drop);
+    const char *session = (sidx != GTK_INVALID_LIST_POSITION && sidx < g_session_count)
+                              ? g_sessions[sidx] : "ming-session";
+    char cmd0[80];
+    snprintf(cmd0, sizeof(cmd0), "ming-session --session=%s", session);
+    char *cmd[] = { "ming-session", cmd0, NULL };
+
+    /* 会话环境：透传 DISPLAY / XAUTHORITY / XDG_*（原型 FINDINGS 的结论：
+     * X server 与 auth 由登录层持有，greeter 只负责透传）。 */
+    char *env[32];
+    size_t ne = 0;
+    const char *names[] = { "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR",
+                            "XDG_SESSION_TYPE", "LANG", "PATH" };
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]) && ne < 31; i++) {
+        const char *v = getenv(names[i]);
+        if (v != NULL)
+            env[ne++] = g_strdup_printf("%s=%s", names[i], v);
+    }
+    env[ne] = NULL;
+
+    if (greetd_start_session(g_app.greetd_fd, cmd, env, &resp) < 0 ||
+        resp.type == GREETD_RESP_ERROR) {
+        set_message("会话启动失败，请重试", true);
+        set_busy(false, NULL);
+        close(g_app.greetd_fd);
+        g_app.greetd_fd = -1;
+        g_app.authing = false;
+        return;
+    }
+
+    /* 契约：会话在 greeter 进程退出后启动。 */
+    g_app.started = true;
+    close(g_app.greetd_fd);
+    g_app.greetd_fd = -1;
+    GtkRoot *root = gtk_widget_get_root(GTK_WIDGET(g_app.stack));
+    if (root != NULL && GTK_IS_WINDOW(root)) {
+        GtkApplication *app = gtk_window_get_application(GTK_WINDOW(root));
+        if (app != NULL)
+            g_application_quit(G_APPLICATION(app));
+    }
+}
+
+static void on_login_clicked(GtkButton *btn, gpointer user_data)
+{
+    (void)btn;
+    (void)user_data;
+    do_login();
+}
+
+static void on_password_activate(GtkPasswordEntry *entry, gpointer user_data)
+{
+    (void)entry;
+    (void)user_data;
+    do_login();
+}
+
+static void do_power_action(const char *kind)
+{
+    /* 契约：关机/重启是 greeter 的系统动作（真机走 login1，容器里记录意图）。
+     * M2：写 /run/ming/greeter-power-request 供测试断言；真机 M6 换 login1 调用。 */
+    char path[128];
+    snprintf(path, sizeof(path), "/run/ming/greeter-%s-request", kind);
+    FILE *f = fopen(path, "w");
+    if (f != NULL) {
+        fputs(kind, f);
+        fclose(f);
+    }
+    fprintf(stderr, "ming-greeter: power request: %s\n", kind);
+}
+
+static void on_shutdown_clicked(GtkButton *btn, gpointer user_data)
+{
+    (void)btn;
+    (void)user_data;
+    do_power_action("shutdown");
+}
+
+static void on_reboot_clicked(GtkButton *btn, gpointer user_data)
+{
+    (void)btn;
+    (void)user_data;
+    do_power_action("reboot");
+}
+
+/* ------------------------------------------------------------------ */
+/* UI 构建                                                             */
+/* ------------------------------------------------------------------ */
+
+static GtkWidget *build_ui(void)
+{
+    GtkWidget *win = adw_window_new();
+    gtk_window_set_default_size(GTK_WINDOW(win), 420, 520);
+    gtk_window_set_resizable(GTK_WINDOW(win), FALSE);
+    gtk_widget_add_css_class(win, "greeter-root");
+
+    /* 背景层：全屏渐变底（M2 用 CSS；tokens.css 接入在 M3 视觉统一时做）。 */
+    GtkCssProvider *provider = gtk_css_provider_new();
+    gtk_css_provider_load_from_string(provider,
+        ".greeter-root { background: linear-gradient(180deg, #1b2430 0%, #0e1319 100%); }\n"
+        ".greeter-card { background: rgba(255,255,255,0.06); border-radius: 16px; "
+        "  padding: 32px; }\n"
+        ".greeter-title { color: #ffffff; font-size: 26px; font-weight: 700; }\n"
+        ".greeter-subtitle { color: rgba(255,255,255,0.6); font-size: 13px; }\n"
+        ".greeter-label { color: rgba(255,255,255,0.85); }\n"
+        ".greeter-message { color: rgba(255,255,255,0.7); min-height: 18px; }\n"
+        ".greeter-message.error { color: #ff8a80; }\n"
+        ".greeter-login { margin-top: 12px; font-weight: 700; }\n");
+    gtk_style_context_add_provider_for_display(
+        gdk_display_get_default(), GTK_STYLE_PROVIDER(provider),
+        GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+
+    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_set_valign(root, GTK_ALIGN_CENTER);
+    gtk_widget_set_halign(root, GTK_ALIGN_CENTER);
+    adw_window_set_content(ADW_WINDOW(win), root);
+
+    GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_widget_add_css_class(card, "greeter-card");
+
+    GtkWidget *title = gtk_label_new("Ming OS");
+    gtk_widget_add_css_class(title, "greeter-title");
+    GtkWidget *subtitle = gtk_label_new("选择用户并输入密码登录");
+    gtk_widget_add_css_class(subtitle, "greeter-subtitle");
+
+    /* 用户选择 */
+    GtkWidget *user_label = gtk_label_new("用户");
+    gtk_widget_set_halign(user_label, GTK_ALIGN_START);
+    gtk_widget_add_css_class(user_label, "greeter-label");
+    GtkStringList *user_list = gtk_string_list_new(NULL);
+    for (size_t i = 0; i < g_user_count; i++)
+        gtk_string_list_append(user_list, g_users[i].gecos);
+    g_app.user_drop = GTK_DROP_DOWN(gtk_drop_down_new(
+        G_LIST_MODEL(user_list), NULL));
+    if (g_default_user >= 0)
+        gtk_drop_down_set_selected(g_app.user_drop, (guint)g_default_user);
+    gtk_widget_set_size_request(GTK_WIDGET(g_app.user_drop), 320, -1);
+
+    /* 会话选择 */
+    GtkWidget *session_label = gtk_label_new("会话");
+    gtk_widget_set_halign(session_label, GTK_ALIGN_START);
+    gtk_widget_add_css_class(session_label, "greeter-label");
+    GtkStringList *session_list = gtk_string_list_new(NULL);
+    for (size_t i = 0; i < g_session_count; i++)
+        gtk_string_list_append(session_list, g_sessions[i]);
+    g_app.session_drop = GTK_DROP_DOWN(gtk_drop_down_new(
+        G_LIST_MODEL(session_list), NULL));
+    gtk_drop_down_set_selected(g_app.session_drop, (guint)g_default_session);
+    gtk_widget_set_size_request(GTK_WIDGET(g_app.session_drop), 320, -1);
+
+    /* 密码 */
+    GtkWidget *pw_label = gtk_label_new("密码");
+    gtk_widget_set_halign(pw_label, GTK_ALIGN_START);
+    gtk_widget_add_css_class(pw_label, "greeter-label");
+    g_app.password = GTK_PASSWORD_ENTRY(gtk_password_entry_new());
+    gtk_password_entry_set_show_peek_icon(g_app.password, TRUE);
+    gtk_widget_set_size_request(GTK_WIDGET(g_app.password), 320, -1);
+    g_signal_connect(g_app.password, "activate",
+                     G_CALLBACK(on_password_activate), NULL);
+
+    /* 消息行 */
+    g_app.message = GTK_LABEL(gtk_label_new(""));
+    gtk_widget_add_css_class(GTK_WIDGET(g_app.message), "greeter-message");
+    gtk_label_set_wrap(g_app.message, TRUE);
+
+    /* 登录按钮 + busy 页 */
+    g_app.login_btn = GTK_BUTTON(gtk_button_new_with_label("登录"));
+    gtk_widget_add_css_class(GTK_WIDGET(g_app.login_btn), "suggested-action");
+    gtk_widget_add_css_class(GTK_WIDGET(g_app.login_btn), "greeter-login");
+    g_signal_connect(g_app.login_btn, "clicked", G_CALLBACK(on_login_clicked), NULL);
+
+    g_app.spinner = GTK_SPINNER(gtk_spinner_new());
+    gtk_widget_set_size_request(GTK_WIDGET(g_app.spinner), 24, 24);
+
+    GtkWidget *login_page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_box_append(GTK_BOX(login_page), title);
+    gtk_box_append(GTK_BOX(login_page), subtitle);
+    gtk_box_append(GTK_BOX(login_page), user_label);
+    gtk_box_append(GTK_BOX(login_page), GTK_WIDGET(g_app.user_drop));
+    gtk_box_append(GTK_BOX(login_page), session_label);
+    gtk_box_append(GTK_BOX(login_page), GTK_WIDGET(g_app.session_drop));
+    gtk_box_append(GTK_BOX(login_page), pw_label);
+    gtk_box_append(GTK_BOX(login_page), GTK_WIDGET(g_app.password));
+    gtk_box_append(GTK_BOX(login_page), GTK_WIDGET(g_app.message));
+    gtk_box_append(GTK_BOX(login_page), GTK_WIDGET(g_app.login_btn));
+
+    GtkWidget *busy_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_widget_set_valign(busy_box, GTK_ALIGN_CENTER);
+    gtk_widget_set_halign(busy_box, GTK_ALIGN_CENTER);
+    GtkWidget *busy_label = gtk_label_new("正在进入桌面…");
+    gtk_widget_add_css_class(busy_label, "greeter-title");
+    gtk_box_append(GTK_BOX(busy_box), GTK_WIDGET(g_app.spinner));
+    gtk_box_append(GTK_BOX(busy_box), busy_label);
+
+    g_app.stack = GTK_STACK(gtk_stack_new());
+    gtk_stack_add_named(g_app.stack, login_page, "login");
+    gtk_stack_add_named(g_app.stack, busy_box, "busy");
+    gtk_stack_set_visible_child_name(g_app.stack, "login");
+    gtk_box_append(GTK_BOX(card), GTK_WIDGET(g_app.stack));
+    gtk_box_append(GTK_BOX(root), card);
+
+    /* 底部：关机 / 重启（无终端操作硬要求） */
+    GtkWidget *power_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+    gtk_widget_set_halign(power_row, GTK_ALIGN_CENTER);
+    gtk_widget_set_margin_top(power_row, 16);
+    g_app.reboot_btn = GTK_BUTTON(gtk_button_new_with_label("重启"));
+    g_app.shutdown_btn = GTK_BUTTON(gtk_button_new_with_label("关机"));
+    gtk_widget_add_css_class(GTK_WIDGET(g_app.reboot_btn), "flat");
+    gtk_widget_add_css_class(GTK_WIDGET(g_app.shutdown_btn), "flat");
+    g_signal_connect(g_app.reboot_btn, "clicked", G_CALLBACK(on_reboot_clicked), NULL);
+    g_signal_connect(g_app.shutdown_btn, "clicked", G_CALLBACK(on_shutdown_clicked), NULL);
+    gtk_box_append(GTK_BOX(power_row), GTK_WIDGET(g_app.reboot_btn));
+    gtk_box_append(GTK_BOX(power_row), GTK_WIDGET(g_app.shutdown_btn));
+    gtk_box_append(GTK_BOX(root), power_row);
+
+    return win;
+}
+
+static void on_activate(GtkApplication *app, gpointer user_data)
+{
+    (void)user_data;
+    load_users();
+    load_sessions();
+
+    if (g_user_count == 0) {
+        /* 连用户清单都读不到：至少给一个手输占位，不让界面死锁。 */
+        snprintf(g_users[0].name, sizeof(g_users[0].name), "%s", getlogin() ? getlogin() : "user");
+        snprintf(g_users[0].gecos, sizeof(g_users[0].gecos), "%s", g_users[0].name);
+        g_user_count = 1;
+        g_default_user = 0;
+    }
+
+    GtkWidget *win = build_ui();
+    gtk_application_add_window(app, GTK_WINDOW(win));
+
+    if (getenv("GREETD_SOCK") == NULL) {
+        set_message("警告：未设置 GREETD_SOCK（不在 greetd 环境下，仅预览界面）", true);
+        fprintf(stderr, "ming-greeter: GREETD_SOCK not set; UI preview mode\n");
+    }
+    gtk_window_present(GTK_WINDOW(win));
+    gtk_widget_grab_focus(GTK_WIDGET(g_app.password));
+}
+
+int main(int argc, char **argv)
+{
+    /* 锁定 X11 后端：greeter 运行在 greetd 起的 X 上，不允许抢 Wayland。 */
+    g_setenv("GDK_BACKEND", "x11", FALSE);
+
+    AdwApplication *app = adw_application_new("os.ming.Greeter",
+                                              G_APPLICATION_NON_UNIQUE);
+    g_signal_connect(app, "activate", G_CALLBACK(on_activate), NULL);
+    int rc = g_application_run(G_APPLICATION(app), argc, argv);
+    g_object_unref(app);
+    return rc;
+}

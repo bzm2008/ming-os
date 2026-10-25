@@ -1,0 +1,7 @@
+# 职责：desktop/ 的全局构建选项。
+# 契约：docs/build/desktop-build.md
+# 状态：skeleton
+# 负责人：desktop 平台组
+
+option('tests', type: 'boolean', value: false,
+       description: '构建各组件的单测（wm 需要 libcmocka-dev；默认关闭，避免构建机缺依赖时整树失败）')

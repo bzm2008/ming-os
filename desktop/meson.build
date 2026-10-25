@@ -1,0 +1,34 @@
+# 职责：desktop/ 的顶层构建入口。当前只 subdir('wm')；session/shell/greeter/apps/lib
+#       在各自落地后逐个加入。构建方式与验证命令见 docs/build/desktop-build.md。
+# 契约：docs/build/desktop-build.md
+# 状态：skeleton（只构建 wm 的最小探针）
+# 负责人：desktop 平台组（各组件负责人见 desktop/README.md 的模块地图）
+
+project(
+  'ming-desktop',
+  'c',
+  version: '26.5.0',
+  license: 'GPL-3.0-or-later',
+  meson_version: '>= 1.1.0',
+  default_options: [
+    'c_std=c11',
+    'warning_level=3',
+    'werror=true',
+    'buildtype=debugoptimized',
+    'b_lto=false',
+  ],
+)
+
+# 后续按落地顺序逐个放开：
+#   subdir('lib')        # GTK4 共享库（替代 assets/ming-shell-common.py）
+#   subdir('shell')      # ming-shell（单实例单进程）
+#   subdir('apps')       # settings / files / store / terminal / launcher
+subdir('wm')
+subdir('session')   # M2：会话 leader（启动顺序 + 降级 + 监督 + Session1 方法面）
+subdir('greeter')   # M2：greetd 登录界面（greetd-ipc 客户端 + GTK4 UI）
+subdir('lock')      # M2：锁屏（Session1.Lock 拉起，override-redirect 全屏）
+
+summary({
+  'components built': 'wm, session, greeter, lock',
+  'not yet wired': 'shell, apps, lib',
+}, section: 'ming-desktop')

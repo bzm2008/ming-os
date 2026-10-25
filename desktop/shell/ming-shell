@@ -1,0 +1,12 @@
+#!/usr/bin/env python3
+# 职责：ming-shell 的进程入口脚本。单实例：通过 Gio.Application 的
+#       application_id = "os.ming.Shell" 拿到唯一的会话内实例。
+# 契约：docs/design/ming-desktop-ipc-summary.md（§7 命名与端口约定）
+# 状态：skeleton（未实现；调用 app.main() 后立即以 1 退出）
+# 负责人：ming-shell（桌面外壳）
+import sys
+
+from ming_shell.app import main
+
+if __name__ == "__main__":
+    sys.exit(main())

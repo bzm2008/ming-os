@@ -1,0 +1,9 @@
+/* 职责：Ming-Dark 主题的 GTK4 样式表。只定义控件结构与状态样式，颜色一律引用
+ *       tokens.css 里的 --ming-* 变量（禁止颜色字面量）。
+ * 契约：docs/design/ming-desktop-config-schema.md（§5 设计令牌）
+ * 状态：skeleton（未实现；只有这一行占位，避免空目录不被 git 跟踪）
+ * 负责人：desktop 平台组（视觉）
+ *
+ * TODO：从 modules/03_desktop.sh 的 install_themes（2144–2705）迁入
+ *       Ming-Dark 的 gtk-3.0/gtk.css 与 gtk-4.0/gtk.css，删除 xfce-notify-4.0/ 与 xfwm4/。
+ */
