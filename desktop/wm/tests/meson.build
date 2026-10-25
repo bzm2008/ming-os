@@ -3,9 +3,12 @@
 #       ping.c（PING 状态机）、composite.c 的纯逻辑（damage 合并/裁剪/
 #       壁纸适配/帧预算/settings 键提取）与 titlebar-text.c 的纯逻辑
 #       （UTF-8 解码 / Latin-1 转码 / 宽度预算截断）。
+#       另有 test-monitor.c：monitor.c 的窗口→显示器归属（ming_monitor_for_rect）
+#       与按屏全屏矩形（geometry_fullscreen_rect）——多显示器在 Xvfb 里无法行为
+#       验证（RandR 1.5 monitor 对象不被支持），只能靠纯逻辑单测兜住。
 #       这些用例**不依赖 X server**，可在任意构建机跑。
-# 契约：docs/design/ming-desktop-ewmh-matrix.md §2.1/§3.0/§4.0/§5.1/§5.2/§5.3/§6.2/§7.4/§8.2/§9.4
-# 状态：M1（36 条纯逻辑用例 + 标题栏文字纯逻辑）
+# 契约：docs/design/ming-desktop-ewmh-matrix.md §2.1/§3.0/§4.0/§5.1/§5.2/§5.3/§6.2/§7.4/§8.2/§8.3/§9/§9.4
+# 状态：M1（36 条纯逻辑用例 + 标题栏文字纯逻辑 + 18 条多显示器纯逻辑）
 # 负责人：ming-wm（窗口管理 + 合成，C11 + xcb，单进程）
 
 # 纯逻辑单测：直接编译被测源文件，不链接整个 WM（避免引入 main 与 X 连接）。
@@ -32,3 +35,21 @@ ming_wm_tests = executable(
 )
 
 test('ewmh', ming_wm_tests, suite: 'wm', timeout: 60)
+
+# 多显示器纯逻辑单测（DE-MING-2650 P1-7 补测）。
+# 为什么要单独一个目标：Xvfb 的 RandR 不支持 1.5 的 monitor 对象
+# （`xrandr --setmonitor` 静默无效、`--listmonitors` 永远 1 个），
+# "右屏全屏只覆盖右屏"在容器里**无法行为验证**，纯逻辑单测是唯一手段。
+# 注意：test-monitor.c 直接 #include 了 src/monitor.c 与 src/geometry.c，
+# 因此**不能**再把 ming_wm_logic_sources 加进来（geometry.c 会重复定义符号）。
+ming_wm_monitor_test = executable(
+  'test-monitor',
+  files('test-monitor.c'),
+  include_directories: include_directories('../include'),
+  # monitor.c 里的 ming_monitors_query 引用 xcb-randr 符号；单测不连 X server，
+  # 只是符号解析需要（被测的 ming_monitor_for_rect 本身不碰 xcb）。
+  dependencies: [xcb_dep, xcb_randr_dep, cmocka_dep],
+  install: false,
+)
+
+test('monitor', ming_wm_monitor_test, suite: 'wm', timeout: 60)
