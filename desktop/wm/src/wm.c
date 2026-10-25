@@ -252,6 +252,7 @@ static bool client_declares_ping(ming_wm_t *wm, xcb_window_t win)
 
 /* 前向声明：decorate_and_map 在定义前就要用标题栏重绘。 */
 static void titlebar_redraw(ming_wm_t *wm, ming_client_t *cl);
+static void titlebar_redraw_all(ming_wm_t *wm);
 static bool titlebar_handle_button(ming_wm_t *wm, ming_client_t *cl,
                                    int16_t px, int16_t py);
 static void titlebar_close_rect(ming_client_t *cl, ming_rect_t *out);
@@ -559,6 +560,8 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now)
     if (wm->active == XCB_WINDOW_NONE) {
         wm->active = win;
         publish_active(wm);
+        /* 首个窗口成为焦点 → 所有标题栏按焦点色重画（DE-MING-2650 P1-4）。 */
+        titlebar_redraw_all(wm);
     }
     printf("[ming-wm] manage 0x%08x frame=0x%08x geom=%dx%d+%d+%d ping=%s\n",
            win, cl->frame, cl->client_geom.w, cl->client_geom.h,
@@ -689,6 +692,10 @@ static void send_wm_delete(ming_wm_t *wm, ming_client_t *cl, uint32_t timestamp)
     xcb_flush(wm->c);
 }
 
+/* 标题栏文字渲染器（DE-MING-2650 P1-4）。进程级单例：一个 glyphset + 字体
+ * face 集合，所有窗口共用；NULL = 文字渲染不可用（标题栏只画背景与按钮）。 */
+static ming_text_renderer_t *g_title_text = NULL;
+
 static void titlebar_redraw(ming_wm_t *wm, ming_client_t *cl)
 {
     xcb_gcontext_t gc;
@@ -716,6 +723,28 @@ static void titlebar_redraw(ming_wm_t *wm, ming_client_t *cl)
     xcb_poly_fill_rectangle(wm->c, cl->frame, gc, 1, &btn);
 
     xcb_free_gc(wm->c, gc);
+
+    /* 标题文字：背景与关闭按钮画完再画，否则会被后面的 fill 覆盖。
+     * 宽度预算 = 标题栏宽 - 左内边距 - 关闭按钮 - 间隙；超长由
+     * ming_text_draw 内部截断加省略号，绝不溢出到按钮上。 */
+    if (g_title_text != NULL) {
+        char title[MING_TB_TITLE_MAX];
+        int32_t avail = (int32_t)bar.width - MING_TB_TEXT_PAD
+                        - MING_TB_CLOSE_MARGIN - MING_TB_CLOSE_SIZE - MING_TB_TEXT_GAP;
+
+        if (avail > 0
+            && ming_window_title(wm->c, cl->win,
+                                 wm->atoms.v[MING_ATOM_NET_WM_NAME],
+                                 wm->atoms.v[MING_ATOM_UTF8_STRING],
+                                 title, sizeof(title))) {
+            uint32_t colour = (wm->active == cl->win || cl->focused)
+                              ? MING_TB_TEXT_FOCUSED : MING_TB_TEXT_UNFOCUSED;
+            (void)ming_text_draw(g_title_text, cl->frame,
+                                 (int16_t)MING_TB_TEXT_PAD,
+                                 ming_text_baseline(g_title_text, MING_FRAME_TOP),
+                                 (uint32_t)avail, title, colour);
+        }
+    }
     xcb_flush(wm->c);
 }
 
@@ -731,6 +760,19 @@ static bool titlebar_handle_button(ming_wm_t *wm, ming_client_t *cl,
         return true;
     }
     return false;
+}
+
+/* 焦点变化后重画**所有**标题栏：焦点/非焦点用不同文字颜色，
+ * 只重画新的焦点窗口会留下旧窗口的"看起来还是焦点"的假象。 */
+static void titlebar_redraw_all(ming_wm_t *wm)
+{
+    ming_client_t *it;
+
+    for (it = wm->clients; it != NULL; it = it->next) {
+        if (it->frame != XCB_WINDOW_NONE && it->mapped) {
+            titlebar_redraw(wm, it);
+        }
+    }
 }
 
 /* ---------------------------------------------------------- 全屏序列 §8.2 */
@@ -799,6 +841,7 @@ static void fullscreen_enter(ming_wm_t *wm, ming_client_t *cl)
     /* 12) 焦点 + FULLSCREEN_GRACE（grace 由 mapped_at_ms 之后的 ping 判定跳过） */
     wm->active = cl->win;
     publish_active(wm);
+    titlebar_redraw_all(wm);   /* 焦点颜色跟着变（全屏窗口无标题栏，其余要重画） */
     /* 契约 §8.2 步骤 9：全屏窗口跳过装饰 → 合成器切直接 blit 路径。
      * 全屏时 frame 与 client 同矩形（extents=0）。 */
     composite_update_window(wm->c, cl->frame, &target, cl->mapped, true);
@@ -1131,10 +1174,12 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
     } else if (ev->type == wm->atoms.v[MING_ATOM_NET_ACTIVE_WINDOW]) {
         ming_client_t *cl = find_client(wm, ev->window);
         if (cl != NULL) {
+            bool changed = (wm->active != cl->win);
             wm->active = cl->win;
             xcb_set_input_focus(wm->c, XCB_INPUT_FOCUS_POINTER_ROOT, cl->win,
                                 XCB_CURRENT_TIME);
             publish_active(wm);
+            if (changed) { titlebar_redraw_all(wm); }
         }
     } else if (ev->type == wm->atoms.v[MING_ATOM_NET_MOVERESIZE_WINDOW]) {
         ming_client_t *cl = find_client(wm, ev->window);
@@ -1288,6 +1333,14 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace)
     printf("[ming-wm] renderer=%s\n", composite_renderer_name());
     fflush(stdout);
 
+    /* 标题栏文字渲染器（DE-MING-2650 P1-4）：FreeType + fontconfig 取中文字体，
+     * 字形上传到 XRender glyphset。失败只是"标题栏无文字"，不影响其它功能。 */
+    g_title_text = ming_text_init(c, wm.screen->root_depth);
+    if (g_title_text != NULL) {
+        titlebar_redraw_all(&wm);   /* 接管已有窗口后补画标题 */
+    }
+    xcb_flush(c);
+
     /* 主事件循环。
      * 空闲等待策略（CPU 预算）：无合成任务时 20ms 轮询（ping 精度足够）；
      * 有待合成 damage 时 2ms 轮询 + composite_poll 的 60fps 节流保证
@@ -1317,6 +1370,19 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace)
         case XCB_CLIENT_MESSAGE:
             handle_client_message(&wm, (xcb_client_message_event_t *)ev);
             break;
+        case XCB_PROPERTY_NOTIFY: {
+            /* 应用改标题（_NET_WM_NAME / WM_NAME）→ 立刻重画标题栏。
+             * 这是"设置标题后标题栏文字出现"的唯一触发点（DE-MING-2650
+             * P1-4）：窗口在 manage 时可能还没有标题，之后才写属性。 */
+            xcb_property_notify_event_t *pn = (xcb_property_notify_event_t *)ev;
+            ming_client_t *cl = find_client(&wm, pn->window);
+            if (cl != NULL && pn->window == cl->win
+                && (pn->atom == wm.atoms.v[MING_ATOM_NET_WM_NAME]
+                    || pn->atom == XCB_ATOM_WM_NAME)) {
+                titlebar_redraw(&wm, cl);
+            }
+            break;
+        }
         case XCB_BUTTON_PRESS: {
             xcb_button_press_event_t *bp = (xcb_button_press_event_t *)ev;
             ming_client_t *cl = find_client(&wm, bp->event);
@@ -1442,5 +1508,7 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace)
         xcb_flush(c);
     }
     composite_shutdown();       /* 连接断开：释放离屏 pixmap/picture/damage */
+    ming_text_shutdown(g_title_text);   /* 标题栏 glyphset / 字体 / 纯色源 */
+    g_title_text = NULL;
     return MING_WM_EXIT_OK;
 }

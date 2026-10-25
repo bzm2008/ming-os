@@ -43,6 +43,28 @@ extern "C" {
 #define MING_FRAME_TOP     28
 #define MING_FRAME_BOTTOM   1
 
+/* 标题栏文字（DE-MING-2650 P1-4）。字号与内边距都是像素。
+ * 28px 标题栏 + 13px 字号 = 上下各留 ~6px 呼吸空间，13px 中文在 2GB 地板机
+ * 的 1280×800 上仍清晰可辨（更小就糊，更大标题栏放不下）。 */
+#define MING_TB_FONT_PX     13
+#define MING_TB_TEXT_PAD    8   /* 文字距标题栏左边缘 */
+#define MING_TB_TEXT_GAP    6   /* 文字距关闭按钮的左间隙 */
+/* 标题缓冲上限：200 字符的长标题足够，超出由截断逻辑加省略号。 */
+#define MING_TB_TITLE_MAX 512
+
+/* 省略号 U+2026（超长标题截断时追加）。 */
+#define MING_TEXT_ELLIPSIS  0x2026u
+
+/* 标题栏文字颜色（近似取 ming-ui-tokens：text=#1B2320 / muted=#5B6B64）。
+ * 标题栏底色是深色 #2E3440，token 的深色文字在深底上不可读，因此取
+ * 同一套 Ming Mint 色系里对比度足够的浅色变体并在此注明来源：
+ *   焦点窗口   #F2F7F5 ≈ tokens["surface_elevated"] #FBFDFB 向 surface_subtle 靠
+ *   非焦点窗口 #A9B7B1 ≈ tokens["muted"] #5B6B64 提亮到深底可读
+ * 硬编码是刻意的：合成器不链接 libming-ui（那是 GTK 侧共享库），
+ * M3 接入 tokens 生成的头文件后这两行会被替换。 */
+#define MING_TB_TEXT_FOCUSED  0xF2F7F5u
+#define MING_TB_TEXT_UNFOCUSED 0xA9B7B1u
+
 /* 契约 §2.5/§2.6：工作区默认数量。 */
 #define MING_DEFAULT_DESKTOPS 4
 
@@ -384,6 +406,45 @@ bool input_grab_active(void);
 void input_set_grab_active(bool active);
 /* 合成器状态查询。 */
 bool composite_is_enabled(void);
+
+/* ---------------------------------------------------------------------------
+ * titlebar-text.c —— 标题栏文字（UTF-8 → XRender 字形，DE-MING-2650 P1-4）
+ *
+ * 为什么需要独立模块：合成器是纯 xcb + Render，没有 Pango/Xft。core font
+ * （xcb_open_font + xcb_image_text_8）只支持 Latin-1，中文必然乱码，因此
+ * 走 FreeType 取字形位图 → xcb_render_add_glyphs 上传 → composite_glyphs_32。
+ * ------------------------------------------------------------------------- */
+typedef struct ming_text_renderer ming_text_renderer_t;
+
+/* 初始化：fontconfig 选字体（Noto Sans CJK SC 优先）→ FreeType 建 face →
+ * 建 A8 glyphset。返回 NULL 表示文字渲染不可用（标题栏退化为无文字，
+ * 不影响 WM 其它功能；日志会写明原因）。 */
+ming_text_renderer_t *ming_text_init(xcb_connection_t *c, uint8_t win_depth);
+/* 释放 glyphset / picture / FreeType / fontconfig 资源。 */
+void ming_text_shutdown(ming_text_renderer_t *tr);
+/* 在窗口 win 上绘制 UTF-8 文本（基线坐标），返回绘制的像素宽度。
+ * 超长自动截断并加省略号；非法 UTF-8 / 字体缺字 → 跳过该码点。
+ * tr==NULL、空串、max_w<=0 都是合法的"不画"。 */
+int32_t ming_text_draw(ming_text_renderer_t *tr, xcb_window_t win,
+                       int16_t x, int16_t baseline_y, uint32_t max_w,
+                       const char *utf8, uint32_t color_rgb);
+/* 在高度 box_h 的条带内垂直居中时的基线 y 偏移（用首个 face 的度量）。 */
+int16_t ming_text_baseline(ming_text_renderer_t *tr, int16_t box_h);
+/* 读窗口标题（UTF-8）。优先级 _NET_WM_NAME(UTF8_STRING) → WM_NAME；
+ * WM_NAME 为 STRING 时按 Latin-1 转码，避免乱码。返回 true = 取到非空标题。 */
+bool ming_window_title(xcb_connection_t *c, xcb_window_t win,
+                       xcb_atom_t net_wm_name_atom, xcb_atom_t utf8_atom,
+                       char *out, size_t out_cap);
+
+/* ---- 纯逻辑（cmocka 单测，不依赖 X / FreeType）---- */
+/* 解码一个 UTF-8 码点；返回消耗字节数（>=1），*out_cp=0 表示非法序列。 */
+size_t ming_utf8_next(const char *s, uint32_t *out_cp);
+/* ISO-8859-1 → UTF-8。返回写入字节数（不含 NUL）。 */
+size_t ming_latin1_to_utf8(const char *src, size_t src_len, char *dst, size_t dst_cap);
+/* 宽度预算内挑码点（超长 → 末尾换 U+2026）。返回写入 out 的码点数。 */
+size_t ming_text_fit(const uint32_t *cps, size_t n, int32_t max_w,
+                     int32_t (*advance_fn)(void *ctx, uint32_t cp), void *ctx,
+                     uint32_t *out, size_t out_cap);
 
 /* ---------------------------------------------------------------------------
  * wm.c / input.c 的对外入口
