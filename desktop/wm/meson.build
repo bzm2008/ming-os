@@ -44,6 +44,9 @@ ming_wm_sources = files(
   'src/ping.c',
   'src/titlebar-text.c',
   'src/monitor.c',
+  # DE-MING-2650 P0：拖动 / 点击命中 / 焦点 / 叠放序的纯逻辑（无 xcb 连接，
+  # 与 wm.c 一起编进 ming-wm，同时被 tests/test-interact.c 单测）。
+  'src/interact.c',
 )
 
 ming_wm_deps = [xcb_dep, xcb_randr_dep, freetype_dep, fontconfig_dep]

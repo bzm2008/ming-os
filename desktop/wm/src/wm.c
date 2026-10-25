@@ -84,6 +84,16 @@ typedef struct ming_client {
     /* 最大化前的几何快照（退出最大化时恢复）。与 saved_geom（全屏快照）
      * 分开保存：全屏与最大化是两条独立的状态机，互相不覆盖对方的快照。 */
     ming_rect_t maximized_saved_geom;
+    /* DE-MING-2650 P0：拖动状态（标题栏拖动）。
+     * drag_dx/drag_dy 是"指针根坐标 − frame 根坐标"的**固定偏移**，按下时
+     * 算一次；之后每步用 指针绝对位置 − 偏移 求新位置（绝不增量累加，
+     * 否则 MotionNotify 被合并时窗口会永久落后于指针，见 interact.c）。 */
+    bool dragging;
+    int32_t drag_dx;
+    int32_t drag_dy;
+    /* ICCCM 4.1.7：WM_PROTOCOLS 声明了 WM_TAKE_FOCUS → 焦点走 ClientMessage
+     * 而不是强设 input focus。manage 时读一次（与 ping/delete 同样的模式）。 */
+    bool take_focus_supported;
     struct ming_client *next;
 } ming_client_t;
 
@@ -138,20 +148,67 @@ static uint64_t now_ms(void)
 
 /* ------------------------------------------------------------------ 根属性 */
 
-/* 契约 §2.2：_NET_CLIENT_LIST 按 manage 顺序，不随激活/叠放重排。 */
+/* 契约 §2.2：_NET_CLIENT_LIST 按 manage 顺序，不随激活/叠放重排。
+ *
+ * 契约 §2.3（DE-MING-2650 P0 缺陷 4）：_NET_CLIENT_LIST_STACKING 必须反映
+ * **真实 X 叠放序**。原来这里直接复用 manage 序，而合成器
+ * （composite.c 的 composite_refresh_draw_order）早就用 query_tree(root) 拿真
+ * 叠放序绘制 —— 两套真相，第三方 pager / 截图工具按属性排的层级和屏幕上的
+ * 实际层叠对不上。
+ *
+ * 现在两处同源：都读 query_tree(root) 的 children（底→顶），再由
+ * ming_stack_order() 把 frame 映射回 client。query_tree 失败（连接抖动）时
+ * 退回 manage 序而不是写空列表 —— 空 STACKING 会让面板把窗口全丢掉。 */
 static void publish_client_list(ming_wm_t *wm)
 {
-    xcb_window_t stack[256];
+    xcb_window_t stack[MING_WM_MAX_CLIENTS];
+    xcb_window_t tree_children[MING_WM_MAX_CLIENTS];
+    ming_stack_client_t snap[MING_WM_MAX_CLIENTS];
     ming_client_t *it;
     size_t n = 0u;
+    size_t ntree = 0u;
+    size_t nsorted;
 
-    for (it = wm->clients; it != NULL && n < 256u; it = it->next) {
-        stack[n++] = it->win;
+    for (it = wm->clients; it != NULL && n < MING_WM_MAX_CLIENTS; it = it->next) {
+        stack[n] = it->win;
+        snap[n].win = it->win;
+        snap[n].frame = it->frame;
+        n++;
     }
     ewmh_set_window_list(wm->c, wm->root, wm->atoms.v[MING_ATOM_NET_CLIENT_LIST], stack, n);
-    /* M1：叠放序暂与 manage 序一致；M2 接入真实 restack 追踪。 */
-    ewmh_set_window_list(wm->c, wm->root, wm->atoms.v[MING_ATOM_NET_CLIENT_LIST_STACKING],
-                         stack, n);
+
+    if (n == 0u) {
+        ewmh_set_window_list(wm->c, wm->root,
+                             wm->atoms.v[MING_ATOM_NET_CLIENT_LIST_STACKING], stack, 0u);
+        return;
+    }
+
+    /* 真实叠放序：query_tree 的 children 顺序即 bottom→top。 */
+    {
+        xcb_query_tree_cookie_t tck = xcb_query_tree(wm->c, wm->root);
+        xcb_query_tree_reply_t *trep = xcb_query_tree_reply(wm->c, tck, NULL);
+
+        if (trep != NULL) {
+            int nchild = xcb_query_tree_children_length(trep);
+            xcb_window_t *children = xcb_query_tree_children(trep);
+            for (int i = 0; i < nchild && ntree < MING_WM_MAX_CLIENTS; i++) {
+                tree_children[ntree++] = children[i];
+            }
+            free(trep);
+        }
+    }
+    if (ntree == 0u) {
+        /* query_tree 失败：退回 manage 序（绝不留空 STACKING）。 */
+        ewmh_set_window_list(wm->c, wm->root,
+                             wm->atoms.v[MING_ATOM_NET_CLIENT_LIST_STACKING], stack, n);
+        return;
+    }
+    nsorted = ming_stack_order(tree_children, ntree, snap, n, stack, MING_WM_MAX_CLIENTS);
+    if (nsorted > MING_WM_MAX_CLIENTS) {
+        nsorted = MING_WM_MAX_CLIENTS;      /* 截断（不应发生，防御） */
+    }
+    ewmh_set_window_list(wm->c, wm->root,
+                         wm->atoms.v[MING_ATOM_NET_CLIENT_LIST_STACKING], stack, nsorted);
 }
 
 /* 契约 §2.8：workarea 为 CARDINAL[4*N]，每工作区一份（本项目全局工作区，ADR-04）。 */
@@ -264,8 +321,13 @@ static bool client_ping_exempt(ming_wm_t *wm, ming_client_t *cl)
     return false;
 }
 
-/* 契约 §6.1：只有声明了 _NET_WM_PING 才 ping（未声明永不 ping）。 */
-static bool client_declares_ping(ming_wm_t *wm, xcb_window_t win)
+/* WM_PROTOCOLS 扫描的**唯一**实现（契约 §6.1）。
+ *
+ * 原来 ping / delete 各抄了一份一模一样的"读属性 + 线性扫描"，P0 又要加
+ * WM_TAKE_FOCUS 的第三份 —— 三份拷贝必然漂移（读的长度、free 时机、NULL
+ * 处理任何一处改了另外两份不跟）。抽成一个函数，三处协议判定共用。
+ * 读一次属性、找不到就是 false（客户端未声明该协议）。 */
+static bool client_declares_protocol(ming_wm_t *wm, xcb_window_t win, xcb_atom_t proto)
 {
     xcb_get_property_cookie_t ck;
     xcb_get_property_reply_t *rep;
@@ -282,7 +344,7 @@ static bool client_declares_ping(ming_wm_t *wm, xcb_window_t win)
     list = (xcb_atom_t *)xcb_get_property_value(rep);
     n = (uint32_t)xcb_get_property_value_length(rep) / 4u;
     for (i = 0u; i < n; i++) {
-        if (list[i] == wm->atoms.v[MING_ATOM_NET_WM_PING]) {
+        if (list[i] == proto) {
             found = true;
             break;
         }
@@ -291,46 +353,45 @@ static bool client_declares_ping(ming_wm_t *wm, xcb_window_t win)
     return found;
 }
 
+/* 契约 §6.1：只有声明了 _NET_WM_PING 才 ping（未声明永不 ping）。 */
+static bool client_declares_ping(ming_wm_t *wm, xcb_window_t win)
+{
+    return client_declares_protocol(wm, win, wm->atoms.v[MING_ATOM_NET_WM_PING]);
+}
+
 /* 契约 §6.1（ICCCM 4.2.8）：只有 WM_PROTOCOLS 里声明了 WM_DELETE_WINDOW 的
- * 客户端才接受"优雅关闭"。模式与 client_declares_ping() 完全一致：读一次属性、
- * 线性扫描、找不到就是 false。老式程序（xclock/xcalc/xeyes 等）不声明这个协议，
+ * 客户端才接受"优雅关闭"。老式程序（xclock/xcalc/xeyes 等）不声明这个协议，
  * 无条件发 ClientMessage 会被**静默忽略** → 用户点关闭毫无反应 → 以为系统卡了
  * （DE-MING-2650 P2-4）。 */
 static bool client_declares_delete(ming_wm_t *wm, xcb_window_t win)
 {
-    xcb_get_property_cookie_t ck;
-    xcb_get_property_reply_t *rep;
-    xcb_atom_t *list;
-    uint32_t n, i;
-    bool found = false;
+    return client_declares_protocol(wm, win, wm->atoms.v[MING_ATOM_WM_DELETE_WINDOW]);
+}
 
-    ck = xcb_get_property(wm->c, 0, win, wm->atoms.v[MING_ATOM_WM_PROTOCOLS],
-                          XCB_ATOM_ATOM, 0u, 32u);
-    rep = xcb_get_property_reply(wm->c, ck, NULL);
-    if (rep == NULL) {
-        return false;
-    }
-    list = (xcb_atom_t *)xcb_get_property_value(rep);
-    n = (uint32_t)xcb_get_property_value_length(rep) / 4u;
-    for (i = 0u; i < n; i++) {
-        if (list[i] == wm->atoms.v[MING_ATOM_WM_DELETE_WINDOW]) {
-            found = true;
-            break;
-        }
-    }
-    free(rep);
-    return found;
+/* ICCCM 4.1.7（DE-MING-2650 P0 焦点）：声明了 WM_TAKE_FOCUS 的客户端，WM
+ * **不得**直接 xcb_set_input_focus —— 必须发 WM_TAKE_FOCUS ClientMessage，
+ * 由客户端自己决定把键盘焦点交给哪个内部子控件（GTK/Qt 都依赖这一点）。
+ * 强设 input focus 会让这类应用"看着有焦点但打不进字"。 */
+static bool client_declares_take_focus(ming_wm_t *wm, xcb_window_t win)
+{
+    return client_declares_protocol(wm, win, wm->atoms.v[MING_ATOM_WM_TAKE_FOCUS]);
 }
 
 /* 前向声明：decorate_and_map 在定义前就要用标题栏重绘。 */
 static void titlebar_redraw(ming_wm_t *wm, ming_client_t *cl);
 static void titlebar_redraw_all(ming_wm_t *wm);
-static bool titlebar_handle_button(ming_wm_t *wm, ming_client_t *cl,
-                                   int16_t px, int16_t py);
 static void titlebar_close_rect(ming_client_t *cl, ming_rect_t *out);
 static bool send_wm_delete(ming_wm_t *wm, ming_client_t *cl, uint32_t timestamp);
 static void publish_wm_state(ming_wm_t *wm, ming_client_t *cl);
 static void publish_allowed_actions(ming_wm_t *wm, ming_client_t *cl);
+/* P0：交互三件事（拖动 / raise / 焦点）在 manage 流程与事件循环里都要用。 */
+static const ming_rect_t *client_monitor(ming_wm_t *wm, ming_client_t *cl);
+static void focus_window(ming_wm_t *wm, ming_client_t *cl);
+static void raise_window(ming_wm_t *wm, ming_client_t *cl);
+static bool handle_pointer_press(ming_wm_t *wm, ming_client_t *cl, bool from_client,
+                                 int32_t px, int32_t py, int32_t root_x, int32_t root_y);
+static void drag_motion(ming_wm_t *wm, ming_client_t *cl, int32_t pointer_root_x,
+                        int32_t pointer_root_y);
 
 /* 契约 §5.3：CSD 窗口（自己画装饰）必须 frame extents = 0 且不加框。
  * 判定依据（任一成立）：
@@ -420,6 +481,39 @@ static bool client_is_csd(ming_wm_t *wm, xcb_window_t win)
     return false;
 }
 
+/* P0：在客户端窗口上装**被动按钮 grab**。
+ *
+ * 为什么必须有这个：客户区的 ButtonPress 我们**根本收不到**，只靠事件掩码
+ * 是不行的 —— 客户端（GTK/Qt/终端）自己 select 了 ButtonPress，事件直接投给
+ * 它，WM 连影子都看不见。经典 WM（dwm/i3/openbox/xfwm4）统一的做法是
+ * 在客户窗口上 xcb_grab_button 装被动 grab：按下时服务器把指针**冻结**并
+ * 把事件发给 WM，WM 处理完（raise / 聚焦 / 拖动）再 allow_events(REPLAY_POINTER)
+ * 让服务器把这次按下重放给客户端 —— 应用照常收到点击，但层级与焦点已经由
+ * WM 决定。没有 grab 的后果：既不能点选切换、也不能 raise，而"加掩码"这个
+ * 直觉做法完全无效（掩码只能加给**我们自己的**窗口）。
+ *
+ * 参数说明：
+ *   - ANY 修饰键：Alt+点击、Ctrl+点击 也要能切换窗口（用户不会先松修饰键）；
+ *   - ButtonPress 掩码 + Async 模式：sync 模式会让指针彻底冻结直到我们
+ *     allow_events，一旦哪条路径漏了 allow，整个桌面就点不动了；
+ *   - confine_to / cursor = NONE：不限制指针、不换光标；
+ *   - owner_events = false：事件发给我们，不是客户端。
+ * 只 grab 左键（Button1）：右键/中键（应用菜单、粘贴）不需要 WM 介入，
+ * grab 了反而要每条路径都记得放行，风险大于收益。 */
+static void grab_client_buttons(ming_wm_t *wm, ming_client_t *cl)
+{
+    xcb_grab_button(wm->c,
+                    0,                          /* owner_events = false */
+                    cl->win,                    /* grab_window */
+                    XCB_EVENT_MASK_BUTTON_PRESS,
+                    XCB_GRAB_MODE_ASYNC,        /* pointer_mode */
+                    XCB_GRAB_MODE_ASYNC,        /* keyboard_mode */
+                    XCB_WINDOW_NONE,            /* confine_to */
+                    XCB_CURSOR_NONE,            /* cursor */
+                    1u,                         /* button = Button1 */
+                    XCB_MOD_MASK_ANY);          /* modifiers */
+}
+
 /* 契约 §5.3 顺序硬约束：写 _NET_FRAME_EXTENTS → Reparent → Map → 首个 ConfigureNotify。 */
 static void decorate_and_map(ming_wm_t *wm, ming_client_t *cl, bool map_now)
 {
@@ -441,6 +535,23 @@ static void decorate_and_map(ming_wm_t *wm, ming_client_t *cl, bool map_now)
         cl->saved_extents[2] = 0u;
         cl->saved_extents[3] = 0u;
         cl->frame = XCB_WINDOW_NONE;
+        /* DE-MING-2650 缺陷 2：客户端窗口必须订阅 PROPERTY_CHANGE，否则
+         * wm.c 的 XCB_PROPERTY_NOTIFY 分支永远收不到客户端事件 ——
+         * 应用改标题（_NET_WM_NAME / WM_NAME）后标题栏**永不刷新**。
+         * 只给 client 窗口加，不给 frame 加（frame 的掩码见 decorate_and_map
+         * 的 SSD 分支：那里不需要属性变化，多订阅只是噪音）。
+         *
+         * 注意用 change 而不是覆盖式设置：这里只加 PROPERTY_CHANGE 这一位，
+         * 不动客户端自己 select 的其它事件。 */
+        {
+            uint32_t pmask = XCB_EVENT_MASK_PROPERTY_CHANGE;
+            xcb_change_window_attributes(wm->c, cl->win,
+                                         XCB_CW_EVENT_MASK, &pmask);
+        }
+        /* P0：客户区点击要靠被动 grab 才到得了 WM（CSD 窗口尤其重要 ——
+         * 它没有 frame，标题栏是应用自己画的，没有 grab 就既不能点选切换
+         * 也不能 raise）。与 SSD 分支同一个函数，见那里的详细说明。 */
+        grab_client_buttons(wm, cl);
         if (map_now) {
             xcb_map_window(wm->c, cl->win);
             cl->mapped = true;
@@ -468,9 +579,18 @@ static void decorate_and_map(ming_wm_t *wm, ming_client_t *cl, bool map_now)
     frame_geom = geometry_frame_rect(&cl->client_geom, extents[0], extents[1],
                                      extents[2], extents[3]);
     values[0] = wm->screen->white_pixel;
-    /* 标题栏必须可点击（bug03 按右上角内缩 18px、顶栏垂直居中点击关闭控件）。 */
+    /* 标题栏必须可点击（bug03 按右上角内缩 18px、顶栏垂直居中点击关闭控件）。
+     *
+     * DE-MING-2650 P0：MOTION_NOTIFY 曾经一条都没订阅 —— 于是窗口既不能拖动，
+     * 也收不到任何指针移动。现在补上三项：
+     *   BUTTON_RELEASE  拖动结束的唯一信号（没有它拖动状态永远退不出）
+     *   BUTTON_1_MOTION 按住左键移动（订阅成 MOTION_NOTIFY 会把不按键的
+     *                   划过也算进来，每划一下就 configure 一次，白白吵服务器）
+     * 客户区的按下**不在这里**：客户区事件仍归客户端（frame 不覆盖 client
+     * 窗口的指针事件，除了这次被 SUBSTRUCTURE 机制拦下的）。 */
     values[1] = XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY
                 | XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_BUTTON_PRESS
+                | XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_BUTTON_1_MOTION
                 | XCB_EVENT_MASK_ENTER_WINDOW | XCB_EVENT_MASK_LEAVE_WINDOW;
     cl->frame = xcb_generate_id(wm->c);
     xcb_create_window(wm->c, XCB_COPY_FROM_PARENT, cl->frame, wm->root,
@@ -492,6 +612,17 @@ static void decorate_and_map(ming_wm_t *wm, ming_client_t *cl, bool map_now)
     cl->ignore_unmap_self = map_now;
     xcb_reparent_window(wm->c, cl->win, cl->frame,
                         (int16_t)extents[0], (int16_t)extents[2]);
+    /* DE-MING-2650 缺陷 2（P1）：客户端窗口的事件掩码必须含 PROPERTY_CHANGE，
+     * 否则主循环的 XCB_PROPERTY_NOTIFY 分支永远收不到客户端事件 ——
+     * titlebar_redraw 只在 manage 时被调一次，应用之后 set_title 全无反应。
+     * 只给 client 窗口加：frame 窗口的属性变化对我们没有意义。 */
+    {
+        uint32_t pmask = XCB_EVENT_MASK_PROPERTY_CHANGE;
+
+        xcb_change_window_attributes(wm->c, cl->win, XCB_CW_EVENT_MASK, &pmask);
+    }
+    /* P0：客户区点击的被动 grab（见 grab_client_buttons 的说明）。 */
+    grab_client_buttons(wm, cl);
     /* 3) 只在需要时 map；adoption 遇到的已最小化窗口保持 unmap */
     if (map_now) {
         xcb_map_window(wm->c, cl->frame);
@@ -691,6 +822,9 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now)
     ewmh_set_cardinal(wm->c, win, wm->atoms.v[MING_ATOM_NET_WM_DESKTOP], cl->desktop);
 
     cl->ping_supported = client_declares_ping(wm, win);
+    /* ICCCM 4.1.7（P0 焦点）：声明了 WM_TAKE_FOCUS 的客户端不能强设 input focus。
+     * 与 ping/delete 一样在 manage 时读一次（客户端不会中途改 WM_PROTOCOLS）。 */
+    cl->take_focus_supported = client_declares_take_focus(wm, win);
 
     /* P1-7 契约 §9：按窗口**中心点**落在哪块屏决定归属（跨屏时以中心为准）；
      * 中心点都不在则取重叠面积最大的那块。必须在 decorate_and_map 之前算，
@@ -722,10 +856,11 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now)
     }
     publish_client_list(wm);
     if (wm->active == XCB_WINDOW_NONE) {
-        wm->active = win;
-        publish_active(wm);
-        /* 首个窗口成为焦点 → 所有标题栏按焦点色重画（DE-MING-2650 P1-4）。 */
-        titlebar_redraw_all(wm);
+        /* 首个窗口成为焦点 → 走统一焦点路径（设 input focus / WM_TAKE_FOCUS +
+         * 按焦点色重画所有标题栏，DE-MING-2650 P0/P1-4）。
+         * 以前这里只改 wm->active，**从不设 input focus** —— 新窗口看着有
+         * 焦点色却打不进字。 */
+        focus_window(wm, cl);
     }
     printf("[ming-wm] manage 0x%08x frame=0x%08x geom=%dx%d+%d+%d ping=%s\n",
            win, cl->frame, cl->client_geom.w, cl->client_geom.h,
@@ -754,6 +889,13 @@ static void unmanage_window_from(ming_wm_t *wm, xcb_window_t win, const char *wh
     if (cl->fullscreen && wm->fullscreen_refcount > 0u) {
         wm->fullscreen_refcount--;
     }
+    /* 拖动中被销毁（应用崩溃 / 用户从别处关掉）：必须补一次 ungrab_pointer，
+     * 否则那个 grab 会挂到连接结束为止，整个桌面指针都点不动。
+     * 这种"漏 ungrab"是经典 WM 的死机级 bug，宁可多放一次。 */
+    if (cl->dragging) {
+        cl->dragging = false;
+        xcb_ungrab_pointer(wm->c, XCB_CURRENT_TIME);
+    }
     if (cl->frame != XCB_WINDOW_NONE) {
         /* 先置 NONE 再销毁：destroy 产生 DestroyNotify，不置 NONE 会二次 unmanage */
         xcb_window_t frame = cl->frame;
@@ -774,9 +916,25 @@ static void unmanage_window_from(ming_wm_t *wm, xcb_window_t win, const char *wh
     /* 合成器：释放捕获（离屏 pixmap / picture / damage）。 */
     composite_track_window(wm->c, cl->frame != XCB_WINDOW_NONE ? cl->frame : cl->win,
                            false);
+    /* DE-MING-2650 P0：焦点窗口消失 → 把焦点交给剩下的第一个窗口，并且**真的**
+     * 设 input focus（旧代码只改 wm->active，键盘焦点还留在已销毁的窗口上，
+     * 之后整个桌面打不进字）。没有剩余窗口 → 焦点退回 PointerRoot（ICCCM
+     * 的默认回退语义），绝不留一个悬空的 focus 指向已销毁的 XID。
+     * 注意必须在 free(cl) 之前取好 fallback 指针。 */
     if (wm->active == cl->win) {
-        wm->active = (wm->clients != NULL) ? wm->clients->win : XCB_WINDOW_NONE;
-        publish_active(wm);
+        ming_client_t *fallback = wm->clients;
+        xcb_window_t gone = cl->win;
+
+        wm->active = (fallback != NULL) ? fallback->win : XCB_WINDOW_NONE;
+        if (fallback != NULL) {
+            focus_window(wm, fallback);
+        } else {
+            xcb_set_input_focus(wm->c, XCB_INPUT_FOCUS_POINTER_ROOT, XCB_WINDOW_NONE,
+                                XCB_CURRENT_TIME);
+            publish_active(wm);
+        }
+        printf("[ming-wm] focus fallback 0x%08x -> 0x%08x\n", gone, wm->active);
+        fflush(stdout);
     }
     free(cl);
     wm->client_count--;
@@ -941,21 +1099,11 @@ static void titlebar_redraw(ming_wm_t *wm, ming_client_t *cl)
     xcb_flush(wm->c);
 }
 
-static bool titlebar_handle_button(ming_wm_t *wm, ming_client_t *cl,
-                                   int16_t px, int16_t py)
-{
-    ming_rect_t r;
-    titlebar_close_rect(cl, &r);
-    if (px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h) {
-        /* 分派结果已在 send_wm_delete 内记录（graceful / kill_client）。 */
-        bool graceful = send_wm_delete(wm, cl, XCB_CURRENT_TIME);
-        printf("[ming-wm] titlebar close clicked 0x%08x path=%s\n", cl->win,
-               graceful ? "wm-delete-window" : "kill-client");
-        fflush(stdout);
-        return true;
-    }
-    return false;
-}
+/* DE-MING-2650 P0：关闭控件的点击分派已并入 handle_pointer_press
+ * （走 interact.c 的 ming_hit_test / ming_press_plan 单一决策点），
+ * 原来的 titlebar_handle_button 只剩"判命中 + 关窗"两件事，被它取代。
+ * 保留本注释而不是留一个死函数：死函数会被 -Werror=unused-function 拦下，
+ * 而注释能解释"为什么这里少了一个函数"。 */
 
 /* 焦点变化后重画**所有**标题栏：焦点/非焦点用不同文字颜色，
  * 只重画新的焦点窗口会留下旧窗口的"看起来还是焦点"的假象。 */
@@ -968,6 +1116,226 @@ static void titlebar_redraw_all(ming_wm_t *wm)
             titlebar_redraw(wm, it);
         }
     }
+}
+
+/* ------------------------------------------- 交互：拖动 / raise / 焦点（P0） */
+
+/* DE-MING-2650 P0 —— 修"窗口不能拖动、不能点选切换、不能 raise"。
+ *
+ * 修复前的事实（grep 可证）：MOTION_NOTIFY 0 处、STACK_MODE 0 处、
+ * BUTTON_PRESS 只有 2 处且只处理标题栏关闭按钮。后果是 SSD 标题栏只能点关闭，
+ * 整个桌面实际上不可用。
+ *
+ * 本节的四个动作全部由 interact.c 的**纯函数**决策（可 cmocka 单测），
+ * wm.c 只负责把决策落到 xcb 请求上：
+ *   ming_hit_test        → 点在哪（关闭控件 / 标题栏 / 客户区）
+ *   ming_press_plan      → 该 raise / 聚焦 / 拖动 / 转发
+ *   ming_drag_begin/target → 拖动坐标（绝对位置，无累加漂移）
+ *   ming_focus_transition → 设 input focus 还是发 WM_TAKE_FOCUS
+ */
+
+/* 把窗口提到最上层，并把真实叠放序重新发布一次。
+ *
+ * 为什么要顺带 publish_client_list：STACKING 现在读 query_tree 的真实顺序
+ * （缺陷 4），restack 之后必须立刻刷新，否则 pager 要到下一次 manage/unmanage
+ * 才看到新层级。configure 是异步的，但同一个连接上的请求按发送顺序执行，
+ * 紧随其后的 query_tree 一定看到 restack 之后的状态。 */
+static void raise_window(ming_wm_t *wm, ming_client_t *cl)
+{
+    uint32_t mode = XCB_STACK_MODE_ABOVE;
+    xcb_window_t top = (cl->frame != XCB_WINDOW_NONE) ? cl->frame : cl->win;
+
+    xcb_configure_window(wm->c, top, XCB_CONFIG_WINDOW_STACK_MODE, &mode);
+    /* 合成器：root 子窗口栈序变了 → 下一帧重建绘制序列（与 XRaiseWindow
+     * 走同一条 Circulate/Configure 路径，这里显式通知更及时）。 */
+    composite_note_root_change();
+    publish_client_list(wm);
+}
+
+/* 设焦点窗口：更新 wm->active、_NET_ACTIVE_WINDOW、_NET_WM_STATE_FOCUSED，
+ * 按 ICCCM 4.1.7 决定"强设 input focus"还是"发 WM_TAKE_FOCUS"，最后重画所有
+ * 标题栏（焦点色 ≠ 非焦点色，只重画新焦点窗口会留下旧窗口的假焦点外观）。
+ *
+ * 注意 CSD 窗口（frame == NONE）：它自己就是顶层，没有标题栏可重画，
+ * 但**焦点语义完全一样**（点击它也要变成 active）。 */
+static void focus_window(ming_wm_t *wm, ming_client_t *cl)
+{
+    ming_focus_transition_t ft;
+    ming_client_t *it;
+
+    if (cl == NULL) {
+        return;
+    }
+    ming_focus_transition(wm->active, cl->win, cl->take_focus_supported, &ft);
+
+    /* 内部状态是唯一真相（契约 §3.0）：focused 标志按 active 重算，
+     * _NET_WM_STATE 从它派生。 */
+    for (it = wm->clients; it != NULL; it = it->next) {
+        bool was = it->focused;
+        it->focused = (it->win == ft.active);
+        if (was != it->focused) {
+            publish_wm_state(wm, it);
+        }
+    }
+    wm->active = ft.active;
+    publish_active(wm);
+
+    if (ft.mode == MING_FOCUS_SEND_TAKE_FOCUS) {
+        /* ICCCM 4.1.7：客户端声明了 WM_TAKE_FOCUS → 由它自己决定焦点落点。
+         * 时间戳用 XCB_CURRENT_TIME（无真实事件时间可用时 ICCCM 允许）。 */
+        xcb_client_message_event_t tf;
+
+        memset(&tf, 0, sizeof(tf));
+        tf.response_type = XCB_CLIENT_MESSAGE;
+        tf.format = 32u;
+        tf.window = cl->win;
+        tf.type = wm->atoms.v[MING_ATOM_WM_PROTOCOLS];
+        tf.data.data32[0] = wm->atoms.v[MING_ATOM_WM_TAKE_FOCUS];
+        tf.data.data32[1] = XCB_CURRENT_TIME;
+        xcb_send_event(wm->c, 0, cl->win, 0u, (const char *)&tf);
+    } else {
+        xcb_set_input_focus(wm->c, XCB_INPUT_FOCUS_POINTER_ROOT, cl->win,
+                            XCB_CURRENT_TIME);
+    }
+    if (ft.changed) {
+        titlebar_redraw_all(wm);
+    }
+    xcb_flush(wm->c);
+}
+
+/* 拖动状态的起点。返回 false = 该窗口不允许拖动（最大化/全屏，见
+ * ming_drag_allowed 的选择说明：禁止拖动，而不是先取消最大化）。 */
+static bool drag_begin(ming_wm_t *wm, ming_client_t *cl, int32_t pointer_root_x,
+                       int32_t pointer_root_y)
+{
+    ming_rect_t frame;
+
+    if (cl == NULL || cl->frame == XCB_WINDOW_NONE) {
+        return false;       /* CSD 窗口没有我们画的标题栏，无从拖起 */
+    }
+    if (!ming_drag_allowed(cl->maximized_v, cl->maximized_h, cl->fullscreen)) {
+        printf("[ming-wm] drag refused 0x%08x (maximized=%d/%d fullscreen=%d)\n",
+               cl->win, cl->maximized_h ? 1 : 0, cl->maximized_v ? 1 : 0,
+               cl->fullscreen ? 1 : 0);
+        fflush(stdout);
+        return false;
+    }
+    frame = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT, MING_FRAME_RIGHT,
+                                MING_FRAME_TOP, MING_FRAME_BOTTOM);
+    if (!ming_drag_begin(&frame, pointer_root_x, pointer_root_y,
+                         &cl->drag_dx, &cl->drag_dy)) {
+        return false;
+    }
+    /* 主动指针 grab：拖动期间**必须**独占指针，否则指针一旦跑出 frame
+     * （用户快速拖动时窗口总比指针慢半拍），MotionNotify 就投给指针底下那个
+     * 窗口而不是我们 —— 拖动会在中途"卡住"，直到指针又回到窗口上。
+     * 经典 WM 全都这么做。这里用 Async 模式 + 只订 Motion/Button 事件：
+     * 不订 Pointer/Enter 事件（省流量），Async 保证不会因为我们处理慢而冻结指针。
+     * 失败（BadAccess，极少见）不致命：退化成"指针在窗口内才跟手"。 */
+    {
+        xcb_grab_pointer_cookie_t gck = xcb_grab_pointer(
+            wm->c, 0, cl->frame,
+            XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_BUTTON_1_MOTION,
+            XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC,
+            XCB_WINDOW_NONE, XCB_CURSOR_NONE, XCB_CURRENT_TIME);
+        xcb_grab_pointer_reply_t *grep = xcb_grab_pointer_reply(wm->c, gck, NULL);
+        free(grep);     /* status 为 0（失败）时也照常进入拖动：退化行为可接受 */
+    }
+    cl->dragging = true;
+    return true;
+}
+
+/* 一次指针移动：把 frame 挪到"指针当前位置 − 固定偏移"，并同步 client_geom。
+ *
+ * 三条硬约束：
+ *   ① 绝不做增量累加（X 会合并 MotionNotify，累加会永久丢失位移）；
+ *   ② client_geom 必须一起更新 —— 它是 unmanage 时把客户端搬回 root 的落点、
+ *      也是下一次 frame 矩形的输入；只改 frame 会让两套几何漂开；
+ *   ③ 只发 X 请求，不在这里重画标题栏（位置变了但尺寸没变，内容无需重绘）。 */
+static void drag_motion(ming_wm_t *wm, ming_client_t *cl, int32_t pointer_root_x,
+                        int32_t pointer_root_y)
+{
+    ming_rect_t frame;
+    const ming_rect_t *mon;
+    uint32_t pos[2];
+
+    if (cl == NULL || !cl->dragging || cl->frame == XCB_WINDOW_NONE) {
+        return;
+    }
+    frame = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT, MING_FRAME_RIGHT,
+                                MING_FRAME_TOP, MING_FRAME_BOTTOM);
+    /* 裁剪到窗口所在显示器（不是主显示器 —— 双屏下右屏窗口要能在右屏拖）。 */
+    mon = client_monitor(wm, cl);
+    ming_drag_target(frame.w, frame.h, cl->drag_dx, cl->drag_dy,
+                     pointer_root_x, pointer_root_y, mon, &frame);
+
+    cl->client_geom.x = frame.x + (int32_t)MING_FRAME_LEFT;
+    cl->client_geom.y = frame.y + (int32_t)MING_FRAME_TOP;
+    pos[0] = (uint32_t)frame.x;
+    pos[1] = (uint32_t)frame.y;
+    xcb_configure_window(wm->c, cl->frame,
+                         XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, pos);
+    {
+        ming_rect_t tr;
+
+        client_top_rect(cl, &tr);
+        composite_update_window(wm->c, cl->frame, &tr, cl->mapped, cl->fullscreen);
+    }
+    client_update_monitor(wm, cl);      /* 可能被拖到另一块屏 */
+}
+
+/* 一次左键按下的统一入口（标题栏与客户区共用）。
+ *
+ * from_client=true 表示事件来自**客户端窗口**（event == cl->win）：此时
+ * px/py 是客户端窗口内坐标，必须走 ming_hit_test_client_event（CSD 窗口
+ * 没有 frame，任何位置都算客户区）。
+ * root_x/root_y 是指针根坐标（拖动偏移的基准）。
+ * 返回 true 表示"客户区按下要转交给客户端"（调用方据此 allow_events）。 */
+static bool handle_pointer_press(ming_wm_t *wm, ming_client_t *cl, bool from_client,
+                                 int32_t px, int32_t py, int32_t root_x, int32_t root_y)
+{
+    ming_rect_t close_r;
+    ming_rect_t frame;
+    ming_hit_t hit;
+    ming_press_plan_t plan;
+    bool can_drag;
+
+    if (cl == NULL) {
+        return false;
+    }
+    frame = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT, MING_FRAME_RIGHT,
+                                MING_FRAME_TOP, MING_FRAME_BOTTOM);
+    titlebar_close_rect(cl, &close_r);
+    if (from_client) {
+        hit = ming_hit_test_client_event(cl->frame != XCB_WINDOW_NONE, &close_r,
+                                         frame.w, frame.h, px, py);
+    } else {
+        hit = ming_hit_test(frame.w, frame.h, &close_r, px, py);
+    }
+    can_drag = ming_drag_allowed(cl->maximized_v, cl->maximized_h, cl->fullscreen);
+    ming_press_plan(hit, can_drag, &plan);
+
+    /* ① raise（任何命中都要）—— 含客户区，这是"点哪都能把窗口提到前面"。 */
+    if (plan.raise) {
+        raise_window(wm, cl);
+    }
+    /* ② 焦点跟随点击。 */
+    if (plan.focus) {
+        focus_window(wm, cl);
+    }
+    /* ③ 关闭控件。 */
+    if (plan.close_click) {
+        bool graceful = send_wm_delete(wm, cl, XCB_CURRENT_TIME);
+        printf("[ming-wm] titlebar close clicked 0x%08x path=%s\n", cl->win,
+               graceful ? "wm-delete-window" : "kill-client");
+        fflush(stdout);
+        return false;
+    }
+    /* ④ 标题栏拖动（关闭控件不拖动：按住关闭按钮拖不是用户预期，且松手就关窗）。 */
+    if (plan.begin_drag) {
+        (void)drag_begin(wm, cl, root_x, root_y);
+    }
+    return plan.forward;
 }
 
 /* ------------------------------------------------------ 显示器 §9（P1-7） */
@@ -1712,12 +2080,12 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
     } else if (ev->type == wm->atoms.v[MING_ATOM_NET_ACTIVE_WINDOW]) {
         ming_client_t *cl = find_client(wm, ev->window);
         if (cl != NULL) {
-            bool changed = (wm->active != cl->win);
-            wm->active = cl->win;
-            xcb_set_input_focus(wm->c, XCB_INPUT_FOCUS_POINTER_ROOT, cl->win,
-                                XCB_CURRENT_TIME);
-            publish_active(wm);
-            if (changed) { titlebar_redraw_all(wm); }
+            /* P0：外部请求激活（面板点任务栏、wmctrl -a）走**同一条**焦点路径 ——
+             * 含 WM_TAKE_FOCUS 分派与 _NET_WM_STATE_FOCUSED 派生。以前这里
+             * 无条件强设 input focus，对声明 WM_TAKE_FOCUS 的客户端是错的。
+             * 按 EWMH 惯例同时 raise（用户点任务栏的语义就是"把它拿到前面"）。 */
+            raise_window(wm, cl);
+            focus_window(wm, cl);
         }
     } else if (ev->type == wm->atoms.v[MING_ATOM_NET_MOVERESIZE_WINDOW]) {
         ming_client_t *cl = find_client(wm, ev->window);
@@ -1960,10 +2328,68 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace)
             break;
         }
         case XCB_BUTTON_PRESS: {
+            /* DE-MING-2650 P0：按下 = raise + 聚焦 + （标题栏）开始拖动。
+             *
+             * 两个来源都要处理：
+             *   ① bp->event == cl->frame：标题栏（frame 自己的 BUTTON_PRESS）。
+             *   ② bp->event == cl->win：**客户区**。客户区事件能到我们手里，靠的是
+             *      decorate_and_map 里对客户端窗口装的**被动 grab**
+             *      （xcb_grab_button，见那里的说明）—— 不是掩码：客户端自己
+             *      select 了 ButtonPress，掩码这条路轮不到 WM。
+             *
+             * 客户区必须 xcb_allow_events(XCB_ALLOW_REPLAY_POINTER)：被动 grab
+             * 期间指针事件被冻结在服务器，REPLAY_POINTER 让 grab 结束后把这次
+             * 按下**重放**给客户端，否则应用表现为"点一下没反应"（我们白吃了
+             * 用户每一次点击）。标题栏的按下不重放（那是我们自己的交互）。
+             *
+             * 两种来源都必须 raise + 聚焦：这是"点哪都能把窗口提到前面"，
+             * 也是"点击切换焦点"的全部实现。 */
             xcb_button_press_event_t *bp = (xcb_button_press_event_t *)ev;
             ming_client_t *cl = find_client(&wm, bp->event);
             if (cl != NULL && bp->event == cl->frame) {
-                (void)titlebar_handle_button(&wm, cl, bp->event_x, bp->event_y);
+                (void)handle_pointer_press(&wm, cl, false, bp->event_x, bp->event_y,
+                                           bp->root_x, bp->root_y);
+            } else if (cl != NULL && bp->event == cl->win) {
+                if (handle_pointer_press(&wm, cl, true, bp->event_x, bp->event_y,
+                                         bp->root_x, bp->root_y)) {
+                    xcb_allow_events(wm.c, XCB_ALLOW_REPLAY_POINTER, bp->time);
+                }
+            } else {
+                /* 不属于任何客户端的按下（root / 桌面 / OR 窗口）：被动 grab 已经
+                 * 冻结了指针，这里必须放行，否则整块桌面会"点不动"（连桌面菜单
+                 * 都打不开）。没有这一条，grab 就是全局的指针黑洞。 */
+                xcb_allow_events(wm.c, XCB_ALLOW_REPLAY_POINTER, bp->time);
+            }
+            break;
+        }
+        case XCB_BUTTON_RELEASE: {
+            /* 拖动结束的唯一出口。没有这条分支，cl->dragging 永远为真 ——
+             * 之后任何一次指针移动都会继续搬窗口（"窗口粘在鼠标上"）。
+             * 这里不校验 detail：拖动是左键开始的，但用户可能在按住左键时
+             * 同时按右键再松开；任何松开都应当结束拖动（宁可早停，不可粘住）。 */
+            xcb_button_release_event_t *br = (xcb_button_release_event_t *)ev;
+            ming_client_t *cl = find_client(&wm, br->event);
+            if (cl != NULL && cl->dragging) {
+                cl->dragging = false;
+                /* 与 drag_begin 的 grab_pointer 成对：不 ungrab 会把整个桌面的
+                 * 指针永久锁在这个 frame 上（连点别的窗口都没反应）。
+                 * 无论这次 release 是哪个键，都无条件释放（宁可早放，不可锁死）。 */
+                xcb_ungrab_pointer(wm.c, XCB_CURRENT_TIME);
+                printf("[ming-wm] drag end 0x%08x -> %dx%d+%d+%d\n", cl->win,
+                       cl->client_geom.w, cl->client_geom.h,
+                       cl->client_geom.x, cl->client_geom.y);
+                fflush(stdout);
+            }
+            break;
+        }
+        case XCB_MOTION_NOTIFY: {
+            /* 只在拖动状态里搬窗口。用 bp->root_x/root_y（指针**绝对**位置）
+             * 减固定偏移求新位置，不做增量累加 —— X 会合并 MotionNotify，
+             * 累加会把丢掉的位移永久丢失（见 interact.c 的说明）。 */
+            xcb_motion_notify_event_t *mo = (xcb_motion_notify_event_t *)ev;
+            ming_client_t *cl = find_client(&wm, mo->event);
+            if (cl != NULL && cl->dragging) {
+                drag_motion(&wm, cl, mo->root_x, mo->root_y);
             }
             break;
         }

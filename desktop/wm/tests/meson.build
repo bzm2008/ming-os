@@ -53,3 +53,26 @@ ming_wm_monitor_test = executable(
 )
 
 test('monitor', ming_wm_monitor_test, suite: 'wm', timeout: 60)
+
+# DE-MING-2650 P0 补测（拖动 / 点击 raise / 焦点 / 叠放序）。
+# 为什么需要：MOTION_NOTIFY 与 STACK_MODE 修复前在 wm.c 里是 **0 处**，
+# 即"窗口不能拖、不能点选切换、不能 raise"。这三件事的行为验证必须真 X
+# server（gpuhome 停机时做不到），因此把决策逻辑抽进 src/interact.c 做纯逻辑
+# 单测；另有 F 组用例读 wm.c / titlebar-text.c 的**源码文本**，断言关键调用
+# 与事件掩码真的写在文件里 —— 否则把 raise 整段注释掉测试也会全绿，
+# 那样的用例对本次缺陷零防护力。
+ming_wm_interact_test = executable(
+  'test-interact',
+  files('test-interact.c', '../src/interact.c'),
+  include_directories: include_directories('../include'),
+  # interact.c 只用 XID 整数（不碰 xcb 连接），链接 xcb 只为常量定义。
+  dependencies: [xcb_dep, cmocka_dep],
+  c_args: [
+    # F 组用例要读 ../src/wm.c 等源码做接线断言：把源码目录注入进去，
+    # 避免把测试绑死在某个绝对路径上。
+    '-DMING_WM_SRC_DIR="' + meson.current_source_dir() + '/../src"',
+  ],
+  install: false,
+)
+
+test('interact', ming_wm_interact_test, suite: 'wm', timeout: 60)

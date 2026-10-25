@@ -647,10 +647,21 @@ int32_t ming_text_draw(ming_text_renderer_t *tr, xcb_window_t win,
 {
     uint32_t cps[MING_TEXT_MAX_CODEPOINTS];
     uint32_t chosen[MING_TEXT_MAX_CODEPOINTS + 1u];
-    uint32_t gids[MING_TEXT_MAX_CODEPOINTS + 1u];
-    int16_t advs[MING_TEXT_MAX_CODEPOINTS + 1u];
+    /* DE-MING-2650 缺陷 3（P1，UB）：gids[] / advs[] 原来**未初始化**。
+     * text_glyph() 返回 0（字体缺字）时下面的循环 continue 跳过赋值，而
+     * 组装段时又用 `if (gids[i] == 0u) continue;` 来判断"这一槽是不是缺字" ——
+     * 那个判断完全依赖未初始化栈内存**恰好非 0**，是教科书级未定义行为：
+     *   ① 栈上残留恰好为 0 → 已渲染的字形被当成缺字丢掉（标题少字）；
+     *   ② 残留是任意非 0 垃圾 → 被当成真 glyph id 提交给 X 服务器
+     *      （BadGlyph / 画出随机符号），advs[i] 的垃圾值还会把 total 算歪。
+     * 改成"只在成功时写 + 下标独立递增"（下面 for 循环），让**未写的槽位
+     * 根本不可能被读到**：nvalid 之后的内容一律不看，也不再用 gids[i]==0
+     * 作为"缺字"的哨兵。初始化 {0} 保留为第二道保险（静态分析/审计友好）。 */
+    uint32_t gids[MING_TEXT_MAX_CODEPOINTS + 1u] = { 0u };
+    int16_t advs[MING_TEXT_MAX_CODEPOINTS + 1u] = { 0 };
     uint8_t cmds[MING_TEXT_MAX_CODEPOINTS * 12u + 16u];
     size_t n = 0u, nchosen, i;
+    size_t nvalid = 0u;         /* 真正拿到字形的槽位数（<= nchosen） */
     size_t pos = 0u;
     int32_t total = 0;
     xcb_render_picture_t src;
@@ -681,15 +692,19 @@ int32_t ming_text_draw(ming_text_renderer_t *tr, xcb_window_t win,
     if (nchosen == 0u) {
         return 0;
     }
-    /* 3) 取字形（缓存命中则零请求） */
+    /* 3) 取字形（缓存命中则零请求）。
+     * 缺陷 3 的修法：**只在成功时写、下标独立递增**。缺字不占槽位，因此
+     * [0, nvalid) 之外的内容永远不会被第 4 步读到，也不再需要"gids[i]==0
+     * 表示缺字"这个依赖未初始化内存的哨兵。 */
     for (i = 0u; i < nchosen; i++) {
         int16_t adv = 0;
         uint32_t gid = text_glyph(tr, chosen[i], &adv);
         if (gid == 0u) {
-            continue;           /* 字体缺字：跳过该码点，不留方块 */
+            continue;           /* 字体缺字：跳过该码点，不留方块、不占槽位 */
         }
-        gids[i] = gid;
-        advs[i] = adv;
+        gids[nvalid] = gid;
+        advs[nvalid] = adv;
+        nvalid++;
     }
     /* 4) 组装 glyphcmds。
      *
@@ -734,10 +749,9 @@ int32_t ming_text_draw(ming_text_renderer_t *tr, xcb_window_t win,
         cmds[pos++] = (uint8_t)((x >> 8) & 0xFF);       /* deltax 高字节 */
         cmds[pos++] = (uint8_t)(baseline_y & 0xFF);     /* deltay 低字节 */
         cmds[pos++] = (uint8_t)((baseline_y >> 8) & 0xFF); /* deltay 高字节 */
-        for (i = 0u; i < nchosen; i++) {
-            if (gids[i] == 0u) {
-                continue;       /* 缺字：不写进段，避免 notdef 方块 */
-            }
+        /* 缺陷 3：只遍历 [0, nvalid) —— 未写过的槽位根本读不到，
+         * 不再需要 `if (gids[i] == 0u) continue;` 这个未定义行为哨兵。 */
+        for (i = 0u; i < nvalid; i++) {
             if (count >= 0xFEu) {
                 break;          /* len 是 CARD8 且 0xff 保留给切 glyphset */
             }

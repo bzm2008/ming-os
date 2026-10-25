@@ -74,6 +74,11 @@ extern "C" {
 /* 契约 §2.5/§2.6：工作区默认数量。 */
 #define MING_DEFAULT_DESKTOPS 4
 
+/* 契约 §2.2/§2.3：_NET_CLIENT_LIST(_STACKING) 的静态缓冲上限。
+ * 与 publish_client_list 的栈上数组同源 —— 两个属性必须用同一个上限，
+ * 否则 STACKING 会被静默截断成 CLIENT_LIST 的前缀（层级错乱）。 */
+#define MING_WM_MAX_CLIENTS 256
+
 /* 退出码，供构建机 smoke test 断言（见 docs/build/desktop-build.md）。 */
 enum ming_wm_exit_code {
     MING_WM_EXIT_OK           = 0,
@@ -500,6 +505,88 @@ size_t ming_latin1_to_utf8(const char *src, size_t src_len, char *dst, size_t ds
 size_t ming_text_fit(const uint32_t *cps, size_t n, int32_t max_w,
                      int32_t (*advance_fn)(void *ctx, uint32_t cp), void *ctx,
                      uint32_t *out, size_t out_cap);
+
+/* ---------------------------------------------------------------------------
+ * interact.c —— 窗口交互的纯逻辑（拖动 / 点击命中 / 焦点 / 叠放序）
+ *
+ * DE-MING-2650 P0：修"窗口不能拖动、不能点选切换、不能 raise"。
+ * 这些函数**不碰 xcb 连接**（只用 XID 整数），可在无 X server 的机器上单测 ——
+ * 拖动/raise/焦点的行为验证必须等真 X，但坐标数学与状态判定不必等。
+ * ------------------------------------------------------------------------- */
+/* 契约 §5.3：最大化 / 全屏期间禁止拖动（见 interact.c 顶部的选择说明）。 */
+bool ming_drag_allowed(bool maximized_v, bool maximized_h, bool fullscreen);
+
+/* 拖动起点偏移 = 指针根坐标 − frame 根坐标。frame 为 NULL 返回 false。 */
+bool ming_drag_begin(const ming_rect_t *frame, int32_t pointer_root_x,
+                     int32_t pointer_root_y, int32_t *out_dx, int32_t *out_dy);
+
+/* 由指针**绝对位置**与固定偏移求新 frame 矩形（绝不做增量累加，避免事件
+ * 合并造成漂移）。screen 为 NULL 时不裁剪；否则水平至少留 MING_DRAG_MIN_VISIBLE
+ * 可见、垂直保证标题栏完整留在屏内（不可恢复状态的硬闸）。 */
+void ming_drag_target(int32_t frame_w, int32_t frame_h, int32_t dx, int32_t dy,
+                      int32_t pointer_root_x, int32_t pointer_root_y,
+                      const ming_rect_t *screen, ming_rect_t *out);
+
+/* 点击命中位置（x/y 为 frame 内坐标）。 */
+typedef enum {
+    MING_HIT_NONE = 0,      /* 落在 frame 外（含越界坐标） */
+    MING_HIT_CLOSE,         /* 标题栏关闭控件 */
+    MING_HIT_TITLEBAR,      /* 标题栏（可拖动区） */
+    MING_HIT_CLIENT         /* 客户区（要转交给客户端） */
+} ming_hit_t;
+
+/* 先判关闭控件再判标题栏（关闭控件落在标题栏带内，顺序反了就永远点不到）。 */
+ming_hit_t ming_hit_test(int32_t frame_w, int32_t frame_h,
+                         const ming_rect_t *close_rect, int32_t x, int32_t y);
+
+/* 客户区事件（event == client 窗口）的命中判定。
+ *
+ * 坐标语义与 ming_hit_test 不同：客户区事件带的是**客户端窗口内**坐标，
+ * 与 frame 内坐标只在 SSD 窗口上相差 (MING_FRAME_LEFT, MING_FRAME_TOP)。
+ * CSD 窗口没有 frame → 一律返回 MING_HIT_CLIENT（否则应用自绘的顶部
+ * 28px 会被判成我们的标题栏，那片区域变成点不动的死区）。 */
+ming_hit_t ming_hit_test_client_event(bool has_frame, const ming_rect_t *close_rect,
+                                      int32_t frame_w, int32_t frame_h,
+                                      int32_t client_x, int32_t client_y);
+
+/* 一次左键按下要执行的动作用位（wm.c 只执行，不再二次判断）。 */
+typedef struct {
+    bool raise;         /* 提到最上层 + 更新 STACKING */
+    bool focus;         /* 成为焦点窗口 */
+    bool begin_drag;    /* 进入拖动状态 */
+    bool close_click;   /* 走关闭序列 */
+    bool forward;       /* 客户区：allow_events(REPLAY_POINTER) 转交给客户端 */
+} ming_press_plan_t;
+
+void ming_press_plan(ming_hit_t hit, bool can_drag, ming_press_plan_t *out);
+
+/* ICCCM 4.1.7：声明了 WM_TAKE_FOCUS 的客户端走 ClientMessage，否则强设 input focus。 */
+typedef enum {
+    MING_FOCUS_SET_INPUT = 0,   /* xcb_set_input_focus */
+    MING_FOCUS_SEND_TAKE_FOCUS  /* 发 WM_TAKE_FOCUS ClientMessage */
+} ming_focus_mode_t;
+
+typedef struct {
+    uint32_t active;            /* 新的 _NET_ACTIVE_WINDOW 值 */
+    bool changed;               /* 焦点真的变了 → 重画所有标题栏 */
+    ming_focus_mode_t mode;
+} ming_focus_transition_t;
+
+void ming_focus_transition(uint32_t current_active, uint32_t clicked_win,
+                           bool declares_take_focus, ming_focus_transition_t *out);
+
+/* 叠放序映射用的客户端快照（win = 客户端窗口，frame = 外框，CSD 时为 NONE）。 */
+typedef struct {
+    uint32_t win;
+    uint32_t frame;
+} ming_stack_client_t;
+
+/* 契约 §2.3：把 query_tree(root) 的 children 序（底→顶）映射回客户端窗口序。
+ * 树里没有的客户端追加到末尾，保证与 _NET_CLIENT_LIST 集合相等。
+ * 返回需要的条目数；cap 不足或 out==NULL 时不写 out。 */
+size_t ming_stack_order(const uint32_t *children, size_t nchild,
+                        const ming_stack_client_t *clients, size_t nclients,
+                        uint32_t *out, size_t cap);
 
 /* ---------------------------------------------------------------------------
  * wm.c / input.c 的对外入口
