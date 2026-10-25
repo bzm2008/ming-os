@@ -4,6 +4,7 @@
 #include "greeter-ipc.h"
 
 #include <errno.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -218,41 +219,83 @@ static int request(int fd, const char *payload, greetd_response *resp)
 
 int greetd_create_session(int fd, const char *username, greetd_response *resp)
 {
-    char payload[128];
-    snprintf(payload, sizeof(payload),
-             "{\"type\": \"create_session\", \"username\": \"%s\"}",
-             username ? username : "");
+    char payload[256];
+    int n = snprintf(payload, sizeof(payload),
+                     "{\"type\": \"create_session\", \"username\": \"%s\"}",
+                     username ? username : "");
+    if (n < 0 || (size_t)n >= sizeof(payload))
+        return -1;
     return request(fd, payload, resp);
 }
 
 int greetd_post_auth_response(int fd, const char *response, greetd_response *resp)
 {
-    char payload[512];
+    char payload[1024];
+    int n;
     if (response != NULL && response[0] != '\0')
-        snprintf(payload, sizeof(payload),
-                 "{\"type\": \"post_auth_message_response\", \"response\": \"%s\"}",
-                 response);
+        n = snprintf(payload, sizeof(payload),
+                     "{\"type\": \"post_auth_message_response\", \"response\": \"%s\"}",
+                     response);
     else
-        snprintf(payload, sizeof(payload),
-                 "{\"type\": \"post_auth_message_response\"}");
+        /* info/error 类：**不带** response 字段，greetd 才会继续流程。 */
+        n = snprintf(payload, sizeof(payload),
+                     "{\"type\": \"post_auth_message_response\"}");
+    if (n < 0 || (size_t)n >= sizeof(payload))
+        return -1; /* 截断的密码会被误判：宁可报错也不发半截 */
     return request(fd, payload, resp);
+}
+
+/* 有界累加：snprintf 返回的是「本该写入的长度」，超缓冲区时会 >= 剩余空间。
+ * 直接 off += (size_t)n 会让 off 越过 sizeof(payload)（甚至下溢成极大值），
+ * 后续写入就越界。这里统一判 n<0 / n>=space：一旦截断立即停止并报错。 */
+static bool append_fmt(char *buf, size_t cap, size_t *off, const char *fmt, ...)
+    __attribute__((format(printf, 4, 5)));
+
+static bool append_fmt(char *buf, size_t cap, size_t *off, const char *fmt, ...)
+{
+    if (*off >= cap)
+        return false;
+    size_t space = cap - *off;
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf + *off, space, fmt, ap);
+    va_end(ap);
+    if (n < 0 || (size_t)n >= space)
+        return false; /* 截断：调用方必须停下，不能继续累加 */
+    *off += (size_t)n;
+    return true;
 }
 
 int greetd_start_session(int fd, char *const cmd[], char *const env[],
                          greetd_response *resp)
 {
-    /* cmd/env 数组 → JSON 数组（元素仅含安全字符，来自 .desktop 与环境）。 */
+    /* cmd/env 数组 → JSON 数组。用 append_fmt 有界累加：任意长度的 cmd/env
+     * （例如 200 个环境变量）都只会被判定为「太长」而干净失败，
+     * 不会写越界、也不会让 off 下溢。 */
     char payload[2048];
-    size_t off = (size_t)snprintf(payload, sizeof(payload),
-                                  "{\"type\": \"start_session\", \"cmd\": [");
-    for (int i = 0; cmd != NULL && cmd[i] != NULL && off < sizeof(payload); i++)
-        off += (size_t)snprintf(payload + off, sizeof(payload) - off,
-                                "%s\"%s\"", i ? ", " : "", cmd[i]);
-    off += (size_t)snprintf(payload + off, sizeof(payload) - off, "], \"env\": [");
-    for (int i = 0; env != NULL && env[i] != NULL && off < sizeof(payload); i++)
-        off += (size_t)snprintf(payload + off, sizeof(payload) - off,
-                                "%s\"%s\"", i ? ", " : "", env[i]);
-    snprintf(payload + off, sizeof(payload) - off, "]}");
+    size_t off = 0;
+    bool ok = append_fmt(payload, sizeof(payload), &off,
+                         "{\"type\": \"start_session\", \"cmd\": [");
+    for (int i = 0; ok && cmd != NULL && cmd[i] != NULL; i++)
+        ok = append_fmt(payload, sizeof(payload), &off, "%s\"%s\"", i ? ", " : "",
+                        cmd[i]);
+    ok = ok && append_fmt(payload, sizeof(payload), &off, "], \"env\": [");
+    for (int i = 0; ok && env != NULL && env[i] != NULL; i++)
+        ok = append_fmt(payload, sizeof(payload), &off, "%s\"%s\"", i ? ", " : "",
+                        env[i]);
+    ok = ok && append_fmt(payload, sizeof(payload), &off, "]}");
+
+    if (!ok) {
+        /* 不静默发送半截 JSON：明确失败，让上层显示可读错误。 */
+        if (resp != NULL) {
+            memset(resp, 0, sizeof(*resp));
+            resp->type = GREETD_RESP_ERROR;
+            resp->error_type = GREETD_ERR_GENERAL;
+            snprintf(resp->description, sizeof(resp->description),
+                     "%s", "start_session payload too large");
+        }
+        return -1;
+    }
     return request(fd, payload, resp);
 }
 

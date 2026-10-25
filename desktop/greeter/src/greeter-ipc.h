@@ -51,10 +51,14 @@ int greetd_connect(void);
 /* 发送 create_session。成功返回 0 并把响应写入 resp。 */
 int greetd_create_session(int fd, const char *username, greetd_response *resp);
 
-/* 回答 auth_message。informative 响应（info/error）response 可传 NULL/""。 */
+/* 回答 auth_message。secret/visible 传用户输入；info/error 传 NULL/""，
+ * 此时发出的 JSON **不带 response 字段**（协议要求，否则流程卡住）。
+ * 返回 -1 表示没发出去（含 payload 被截断，绝不发半截 JSON）。 */
 int greetd_post_auth_response(int fd, const char *response, greetd_response *resp);
 
-/* 认证成功后请求启动会话。env 为 "KEY=value" 字符串数组。 */
+/* 认证成功后请求启动会话。cmd 是 argv 数组（cmd[0]=程序名，其后每个参数一项，
+ * 以 NULL 结尾）；env 为 "KEY=value" 字符串数组。
+ * 返回 -1 表示 payload 超长被截断或连接失败（不会发送半截 JSON）。 */
 int greetd_start_session(int fd, char *const cmd[], char *const env[],
                          greetd_response *resp);
 
