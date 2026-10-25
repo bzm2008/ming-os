@@ -7,6 +7,10 @@
  *         - 密码校验走 PAM（服务名 ming-lock，pam_authenticate +
  *           pam_acct_mgmt），通过后退出；Esc 取消输入。
  *         - 无任何内置口令；PAM 不可用一律拒绝（fail-closed）。
+ *       渲染：文字走 cairo + Pango（cairo-xlib surface），UTF-8 直出中文。
+ *       Xlib core font 是 8-bit 编码，画不了中文（乱码/方块），已彻底移除。
+ *       字体缺失（如未装 fonts-noto-cjk）时不崩：退回 Pango 系统默认字体并
+ *       在 stderr 打警告（见 ensure_font）。
  * 契约：docs/design/ming-desktop-dbus-api.md（§2.1 Lock）
  * 状态：DE-MING-2650（PAM 接入替换 M2 桩；M6 换 xcb + tokens.css 视觉统一）
  * 负责人：ming-shell（锁屏层）/ ming-session（编排）
@@ -17,6 +21,9 @@
 #include <X11/Xlib.h>
 #include <X11/keysym.h>
 #include <X11/Xutil.h>
+
+#include <cairo/cairo-xlib.h>
+#include <pango/pangocairo.h>
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -30,6 +37,17 @@
 
 #define LOCK_FAIL_MSG "密码不正确"
 #define MAX_PW 64
+
+/* 字体族：中文用 Noto Sans CJK SC（发行版包 fonts-noto-cjk）。
+ * 缺失时不崩，退回 Pango 默认字体并警告 —— 见 ensure_font。 */
+#define LOCK_FONT_FAMILY "Noto Sans CJK SC"
+
+/* 字号（像素）：时钟 / 提示 / 输入 / 错误。原来是 core font 的固定 13px，
+ * 中文在这个尺寸下几乎不可读，统一提到正文尺寸（位置不变）。 */
+#define LOCK_FS_CLOCK 28.0
+#define LOCK_FS_HINT 20.0
+#define LOCK_FS_INPUT 24.0
+#define LOCK_FS_ERROR 20.0
 
 /* 失败计数与退避由 auth.c 管理（见 auth.h：lock_note_failure）。 */
 
@@ -60,6 +78,99 @@ static void update_clock(void)
     struct tm tm;
     localtime_r(&now, &tm);
     strftime(g_clock_text, sizeof(g_clock_text), "%H:%M  %Y-%m-%d %a", &tm);
+}
+
+/* 全局字体描述（进程生命周期内复用）。ensure_font 在开窗后调用一次。 */
+static PangoFontDescription *g_font;
+
+/* 选定字体族。Noto Sans CJK SC 不存在时退回 Pango 默认字体并打警告：
+ * 锁屏必须能用（画不出中文也不能崩），但不能静默降级。 */
+static void ensure_font(void)
+{
+    g_font = pango_font_description_new();
+    pango_font_description_set_family(g_font, LOCK_FONT_FAMILY);
+
+    /* 族名比对用 pango_font_map_list_families：这是"该族是否装了"的权威答案，
+     * 且不依赖任何 deprecated 接口。 */
+    PangoFontMap *map = pango_cairo_font_map_get_default();
+    PangoFontFamily **families = NULL;
+    int n_families = 0;
+    bool have_cjk = false;
+    pango_font_map_list_families(map, &families, &n_families);
+    for (int i = 0; i < n_families; i++) {
+        const char *name = pango_font_family_get_name(families[i]);
+        if (name != NULL &&
+            g_ascii_strncasecmp(name, LOCK_FONT_FAMILY,
+                                strlen(LOCK_FONT_FAMILY)) == 0) {
+            have_cjk = true;
+            break;
+        }
+    }
+    g_free(families);
+
+    if (!have_cjk)
+        fprintf(stderr,
+                "ming-lock: warning: font family \"%s\" not available "
+                "(install fonts-noto-cjk); falling back to Pango default, "
+                "Chinese text may render as tofu\n",
+                LOCK_FONT_FAMILY);
+}
+
+/* 在 (cx, cy) 居中画一行 UTF-8 文字。整屏重绘一次只建一次 surface/cairo_t，
+ * 由调用方持有；本函数只负责布局 + 着色 + 落笔。 */
+static void draw_text(cairo_t *cr, PangoLayout *layout, const char *utf8,
+                      int cx, int cy, double px, double r, double g, double b)
+{
+    PangoFontDescription *desc = pango_font_description_copy(g_font);
+    pango_font_description_set_absolute_size(desc, px * PANGO_SCALE);
+    pango_layout_set_font_description(layout, desc);
+    pango_layout_set_text(layout, utf8, -1);
+
+    /* 缺字检测：字体缺失/无该字形时 Pango 会记 unknown glyph，明确告警。 */
+    int unknown = pango_layout_get_unknown_glyphs_count(layout);
+    if (unknown > 0)
+        fprintf(stderr,
+                "ming-lock: warning: %d glyph(s) missing for \"%s\" "
+                "(font \"%s\" incomplete?)\n",
+                unknown, utf8, LOCK_FONT_FAMILY);
+
+    int tw = 0, th = 0;
+    pango_layout_get_pixel_size(layout, &tw, &th);
+    cairo_set_source_rgb(cr, r, g, b);
+    cairo_move_to(cr, cx - tw / 2.0, cy - th / 2.0);
+    pango_cairo_show_layout(cr, layout);
+
+    pango_font_description_free(desc);
+}
+
+/* 整屏重绘：黑底 + 时钟 + 提示 + 输入行 (+ 失败提示)。
+ * 位置沿用 core font 时代的排布：时钟 h/2-40、提示 h/2、输入 h/2+40、
+ * 失败提示 h/2+80，全部水平居中（原来是左边缘减去半行宽，等价）。 */
+static void redraw(Display *dpy, Window win, int w, int h, const char *status,
+                   bool failed_shown)
+{
+    cairo_surface_t *surface = cairo_xlib_surface_create(
+        dpy, win, DefaultVisual(dpy, DefaultScreen(dpy)), w, h);
+    cairo_t *cr = cairo_create(surface);
+    PangoLayout *layout = pango_cairo_create_layout(cr);
+
+    cairo_set_source_rgb(cr, 0, 0, 0);
+    cairo_paint(cr);
+
+    draw_text(cr, layout, g_clock_text, w / 2, h / 2 - 40, LOCK_FS_CLOCK,
+              1, 1, 1);
+    draw_text(cr, layout, "请输入密码解锁，回车确认，Esc 清空", w / 2, h / 2,
+              LOCK_FS_HINT, 0.5333, 0.5333, 0.5333); /* #888888 */
+    draw_text(cr, layout, status, w / 2, h / 2 + 40, LOCK_FS_INPUT, 1, 1, 1);
+    if (failed_shown)
+        draw_text(cr, layout, LOCK_FAIL_MSG, w / 2, h / 2 + 80, LOCK_FS_ERROR,
+                  0.5333, 0.5333, 0.5333);
+
+    g_object_unref(layout);
+    cairo_destroy(cr);
+    cairo_surface_flush(surface);
+    cairo_surface_destroy(surface);
+    XFlush(dpy);
 }
 
 
@@ -94,12 +205,7 @@ int main(void)
 
     XSelectInput(dpy, root, SubstructureNotifyMask);
 
-    Font font = XLoadFont(dpy, "fixed");
-    (void)font; /* M6：GTK 视觉统一时改用 tokens 字体 */
-    XColor white, dummy;
-    XAllocNamedColor(dpy, DefaultColormap(dpy, scr), "#ffffff", &white, &dummy);
-    XColor dim;
-    XAllocNamedColor(dpy, DefaultColormap(dpy, scr), "#888888", &dim, &dummy);
+    ensure_font();
 
     char status[256];
     bool running = true;
@@ -115,23 +221,8 @@ int main(void)
             if (ev.type == Expose && ev.xexpose.window == win) {
                 /* 全屏黑底 + 时钟 + 提示（最小可用；M6 换 GTK 视觉）。 */
                 update_clock();
-                XSetForeground(dpy, DefaultGC(dpy, scr), white.pixel);
-                XDrawString(dpy, win, DefaultGC(dpy, scr), w / 2 - 100, h / 2 - 40,
-                            g_clock_text, (int)strlen(g_clock_text));
-                const char *hint = "请输入密码解锁，回车确认，Esc 清空";
-                XSetForeground(dpy, DefaultGC(dpy, scr), dim.pixel);
-                XDrawString(dpy, win, DefaultGC(dpy, scr), w / 2 - 110, h / 2,
-                            hint, (int)strlen(hint));
                 snprintf(status, sizeof(status), "密码: %s", g_input);
-                XSetForeground(dpy, DefaultGC(dpy, scr), white.pixel);
-                XDrawString(dpy, win, DefaultGC(dpy, scr), w / 2 - 110, h / 2 + 40,
-                            status, (int)strlen(status));
-                if (failed_shown) {
-                    const char *err = LOCK_FAIL_MSG;
-                    XSetForeground(dpy, DefaultGC(dpy, scr), dim.pixel);
-                    XDrawString(dpy, win, DefaultGC(dpy, scr), w / 2 - 60,
-                                h / 2 + 80, err, (int)strlen(err));
-                }
+                redraw(dpy, win, w, h, status, failed_shown);
             } else if (ev.type == KeyPress) {
                 KeySym ks;
                 char buf[8];
@@ -164,26 +255,9 @@ int main(void)
                     failed_shown = false;
                 }
                 /* 重绘 */
-                XClearWindow(dpy, win);
                 update_clock();
-                XSetForeground(dpy, DefaultGC(dpy, scr), white.pixel);
-                XDrawString(dpy, win, DefaultGC(dpy, scr), w / 2 - 100, h / 2 - 40,
-                            g_clock_text, (int)strlen(g_clock_text));
-                const char *hint2 = "请输入密码解锁，回车确认，Esc 清空";
-                XSetForeground(dpy, DefaultGC(dpy, scr), dim.pixel);
-                XDrawString(dpy, win, DefaultGC(dpy, scr), w / 2 - 110, h / 2,
-                            hint2, (int)strlen(hint2));
                 snprintf(status, sizeof(status), "密码: %s", g_input);
-                XSetForeground(dpy, DefaultGC(dpy, scr), white.pixel);
-                XDrawString(dpy, win, DefaultGC(dpy, scr), w / 2 - 110, h / 2 + 40,
-                            status, (int)strlen(status));
-                if (failed_shown) {
-                    const char *err2 = LOCK_FAIL_MSG;
-                    XSetForeground(dpy, DefaultGC(dpy, scr), dim.pixel);
-                    XDrawString(dpy, win, DefaultGC(dpy, scr), w / 2 - 60,
-                                h / 2 + 80, err2, (int)strlen(err2));
-                }
-                XFlush(dpy);
+                redraw(dpy, win, w, h, status, failed_shown);
                 /* 失败退避：先把提示画出来再睡；期间键盘仍被本进程抓住。 */
                 if (backoff > 0) {
                     fprintf(stderr, "ming-lock: auth failed, backing off %ds\n",
@@ -204,6 +278,8 @@ int main(void)
     XUngrabPointer(dpy, CurrentTime);
     XDestroyWindow(dpy, win);
     XCloseDisplay(dpy);
+    if (g_font != NULL)
+        pango_font_description_free(g_font);
     fprintf(stderr, "ming-lock: unlocked, exiting\n");
     return 0;
 }

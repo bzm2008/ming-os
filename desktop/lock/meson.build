@@ -6,17 +6,22 @@
 
 x11_dep = dependency('x11')
 pam_dep = dependency('pam')
+# 文字渲染：cairo + Pango（cairo-xlib surface）。Xlib core font 是 8-bit 编码，
+# 画不了中文；锁屏文案全是中文，必须走 Pango。
+cairo_dep = dependency('cairo')
+pango_dep = dependency('pango')
+pangocairo_dep = dependency('pangocairo')
 
 ming_lock = executable(
   'ming-lock',
   files('src/main.c', 'src/auth.c'),
-  dependencies: [x11_dep, pam_dep],
+  dependencies: [x11_dep, pam_dep, cairo_dep, pango_dep, pangocairo_dep],
   install: true,
   install_dir: get_option('bindir'),
 )
 
 summary({
-  'ming-lock': 'M2: override-redirect fullscreen + grab + clock + PAM password',
+  'ming-lock': 'M2: override-redirect fullscreen + grab + clock + PAM password (cairo/pango text)',
 }, section: 'ming-lock')
 
 # PAM 配置模板（DE-MING-2650）：装到 /etc/pam.d/ming-lock，属主 root:root 0644。
