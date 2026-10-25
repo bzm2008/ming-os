@@ -1,0 +1,500 @@
+##### tokens.css #####
+/* ming-tokens-gen 0.1.0 —— 自动生成，请勿手改。
+ * 权威：docs/design/ming-desktop-config-schema.md §5（设计令牌）。
+ * 改值流程：改契约 → 改 tokens.py → 重新生成（契约 §5.9 规则 5）。
+ * 本文件是解析后的**当前状态**（dark=false, care=false, accent=custom）。
+ */
+
+:root {
+  /* 颜色（26） */
+  --ming-color-accent: #2F8A7D;
+  --ming-color-accent-soft: #DCEBE6;
+  --ming-color-accent-strong: #1F7668;
+  --ming-color-accent-text: #FFFFFF;
+  --ming-color-border: #D7E4DE;
+  --ming-color-border-strong: #B9CDC4;
+  --ming-color-canvas: #F4F7F3;
+  --ming-color-danger: #C24B4B;
+  --ming-color-danger-strong: #A63B3B;
+  --ming-color-dock-bg: rgba(255, 255, 255, 0.82);
+  --ming-color-focus: #3AAE99;
+  --ming-color-info: #2F7EA8;
+  --ming-color-notification-bg: #FFFFFF;
+  --ming-color-overlay-scrim: rgba(12, 20, 17, 0.42);
+  --ming-color-shadow: rgba(23, 72, 60, 0.18);
+  --ming-color-success: #2E8B68;
+  --ming-color-surface: #FFFFFF;
+  --ming-color-surface-elevated: #FBFDFB;
+  --ming-color-surface-subtle: #EEF5F1;
+  --ming-color-surface-sunken: #E8EFEA;
+  --ming-color-text: #1B2320;
+  --ming-color-text-disabled: #9AA8A2;
+  --ming-color-text-inverse: #FFFFFF;
+  --ming-color-text-muted: #5B6B64;
+  --ming-color-topbar-bg: rgba(255, 255, 255, 0.88);
+  --ming-color-warning: #B7791F;
+
+  /* 间距（11） */
+  --ming-space-0: 0;
+  --ming-space-1: 4px;
+  --ming-space-10: 40px;
+  --ming-space-12: 48px;
+  --ming-space-16: 64px;
+  --ming-space-2: 8px;
+  --ming-space-3: 12px;
+  --ming-space-4: 16px;
+  --ming-space-5: 20px;
+  --ming-space-6: 24px;
+  --ming-space-8: 32px;
+
+  /* 字号（9） */
+  --ming-font-size-body: 14px;
+  --ming-font-size-body-strong: 14px;
+  --ming-font-size-caption: 11px;
+  --ming-font-size-display: 32px;
+  --ming-font-size-headline: 24px;
+  --ming-font-size-mono: 13px;
+  --ming-font-size-small: 12px;
+  --ming-font-size-subtitle: 16px;
+  --ming-font-size-title: 20px;
+
+  /* 行高（9） */
+  --ming-line-height-body: 20px;
+  --ming-line-height-body-strong: 20px;
+  --ming-line-height-caption: 16px;
+  --ming-line-height-display: 40px;
+  --ming-line-height-headline: 32px;
+  --ming-line-height-mono: 19px;
+  --ming-line-height-small: 18px;
+  --ming-line-height-subtitle: 24px;
+  --ming-line-height-title: 28px;
+
+  /* 圆角（6） */
+  --ming-radius-lg: 10px;
+  --ming-radius-md: 8px;
+  --ming-radius-none: 0;
+  --ming-radius-pill: 9999px;
+  --ming-radius-sm: 4px;
+  --ming-radius-xl: 16px;
+
+  /* 阴影（6） */
+  --ming-shadow-dock: 0 -2px 12px rgba(23,72,60,0.16);
+  --ming-shadow-lg: 0 8px 24px rgba(23,72,60,0.18);
+  --ming-shadow-md: 0 2px 8px rgba(23,72,60,0.14);
+  --ming-shadow-none: none;
+  --ming-shadow-sm: 0 1px 2px rgba(23,72,60,0.10);
+  --ming-shadow-xl: 0 16px 48px rgba(23,72,60,0.24);
+
+  /* 动画时长（5） */
+  --ming-duration-base: 180ms;
+  --ming-duration-fast: 120ms;
+  --ming-duration-instant: 0ms;
+  --ming-duration-slow: 260ms;
+  --ming-duration-slower: 400ms;
+
+  /* 缓动（4） */
+  --ming-ease-accelerate: cubic-bezier(0.3, 0, 1, 1);
+  --ming-ease-decelerate: cubic-bezier(0, 0, 0, 1);
+  --ming-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ming-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
+  /* 尺寸（11） */
+  --ming-size-control-height: 32px;
+  --ming-size-control-height-lg: 40px;
+  --ming-size-dock-item: 48px;
+  --ming-size-focus-ring: 2px;
+  --ming-size-hit-target-min: 44px;
+  --ming-size-icon-lg: 32px;
+  --ming-size-icon-md: 24px;
+  --ming-size-icon-sm: 16px;
+  --ming-size-icon-xl: 48px;
+  --ming-size-titlebar: 32px;
+  --ming-size-topbar: 32px;
+
+  /* 边框宽度（1） */
+  --ming-border-width: 1px;
+
+  /* 透明度（2） */
+  --ming-opacity-disabled: 0.45;
+  --ming-opacity-muted: 0.70;
+
+  /* 层级（8） */
+  --ming-z-dialog: 600;
+  --ming-z-dock: 200;
+  --ming-z-launcher: 300;
+  --ming-z-lockscreen: 900;
+  --ming-z-notification: 500;
+  --ming-z-osd: 400;
+  --ming-z-overlay-scrim: 100;
+  --ming-z-topbar: 210;
+}
+
+/* 主题作用域（契约 §5.9 规则 3）：加 .ming-theme-dark 即切到深色调色板。 */
+.ming-theme-dark {
+  --ming-color-accent: #4FB3A2;
+  --ming-color-accent-soft: #1E3A34;
+  --ming-color-accent-strong: #6AC9B8;
+  --ming-color-accent-text: #0B1412;
+  --ming-color-border: #2C3B36;
+  --ming-color-border-strong: #3F534C;
+  --ming-color-canvas: #121917;
+  --ming-color-danger: #E07070;
+  --ming-color-danger-strong: #F08A8A;
+  --ming-color-dock-bg: rgba(26, 36, 33, 0.84);
+  --ming-color-focus: #6AC9B8;
+  --ming-color-info: #6AB4D8;
+  --ming-color-notification-bg: #1E2A26;
+  --ming-color-overlay-scrim: rgba(0, 0, 0, 0.58);
+  --ming-color-shadow: rgba(0, 0, 0, 0.45);
+  --ming-color-success: #4FBF94;
+  --ming-color-surface: #1A2421;
+  --ming-color-surface-elevated: #212D29;
+  --ming-color-surface-subtle: #182320;
+  --ming-color-surface-sunken: #0E1513;
+  --ming-color-text: #E8F0EC;
+  --ming-color-text-disabled: #6B7C76;
+  --ming-color-text-inverse: #101715;
+  --ming-color-text-muted: #A3B5AE;
+  --ming-color-topbar-bg: rgba(26, 36, 33, 0.88);
+  --ming-color-warning: #E0A64B;
+}
+
+/* 关怀模式覆盖（契约 §5.9 规则 4 / §5.10 924–965）：只覆盖受影响的令牌。 */
+.ming-care {
+  /* care.enabled=false：无覆盖 */
+}
+
+##### tokens.json #####
+{
+  "--ming-border-width": "1px",
+  "--ming-color-accent": "#2F8A7D",
+  "--ming-color-accent-soft": "#DCEBE6",
+  "--ming-color-accent-strong": "#1F7668",
+  "--ming-color-accent-text": "#FFFFFF",
+  "--ming-color-border": "#D7E4DE",
+  "--ming-color-border-strong": "#B9CDC4",
+  "--ming-color-canvas": "#F4F7F3",
+  "--ming-color-danger": "#C24B4B",
+  "--ming-color-danger-strong": "#A63B3B",
+  "--ming-color-dock-bg": "rgba(255, 255, 255, 0.82)",
+  "--ming-color-focus": "#3AAE99",
+  "--ming-color-info": "#2F7EA8",
+  "--ming-color-notification-bg": "#FFFFFF",
+  "--ming-color-overlay-scrim": "rgba(12, 20, 17, 0.42)",
+  "--ming-color-shadow": "rgba(23, 72, 60, 0.18)",
+  "--ming-color-success": "#2E8B68",
+  "--ming-color-surface": "#FFFFFF",
+  "--ming-color-surface-elevated": "#FBFDFB",
+  "--ming-color-surface-subtle": "#EEF5F1",
+  "--ming-color-surface-sunken": "#E8EFEA",
+  "--ming-color-text": "#1B2320",
+  "--ming-color-text-disabled": "#9AA8A2",
+  "--ming-color-text-inverse": "#FFFFFF",
+  "--ming-color-text-muted": "#5B6B64",
+  "--ming-color-topbar-bg": "rgba(255, 255, 255, 0.88)",
+  "--ming-color-warning": "#B7791F",
+  "--ming-duration-base": "180ms",
+  "--ming-duration-fast": "120ms",
+  "--ming-duration-instant": "0ms",
+  "--ming-duration-slow": "260ms",
+  "--ming-duration-slower": "400ms",
+  "--ming-ease-accelerate": "cubic-bezier(0.3, 0, 1, 1)",
+  "--ming-ease-decelerate": "cubic-bezier(0, 0, 0, 1)",
+  "--ming-ease-spring": "cubic-bezier(0.34, 1.56, 0.64, 1)",
+  "--ming-ease-standard": "cubic-bezier(0.2, 0, 0, 1)",
+  "--ming-font-size-body": "14px",
+  "--ming-font-size-body-strong": "14px",
+  "--ming-font-size-caption": "11px",
+  "--ming-font-size-display": "32px",
+  "--ming-font-size-headline": "24px",
+  "--ming-font-size-mono": "13px",
+  "--ming-font-size-small": "12px",
+  "--ming-font-size-subtitle": "16px",
+  "--ming-font-size-title": "20px",
+  "--ming-line-height-body": "20px",
+  "--ming-line-height-body-strong": "20px",
+  "--ming-line-height-caption": "16px",
+  "--ming-line-height-display": "40px",
+  "--ming-line-height-headline": "32px",
+  "--ming-line-height-mono": "19px",
+  "--ming-line-height-small": "18px",
+  "--ming-line-height-subtitle": "24px",
+  "--ming-line-height-title": "28px",
+  "--ming-opacity-disabled": "0.45",
+  "--ming-opacity-muted": "0.70",
+  "--ming-radius-lg": "10px",
+  "--ming-radius-md": "8px",
+  "--ming-radius-none": "0",
+  "--ming-radius-pill": "9999px",
+  "--ming-radius-sm": "4px",
+  "--ming-radius-xl": "16px",
+  "--ming-shadow-dock": "0 -2px 12px rgba(23,72,60,0.16)",
+  "--ming-shadow-lg": "0 8px 24px rgba(23,72,60,0.18)",
+  "--ming-shadow-md": "0 2px 8px rgba(23,72,60,0.14)",
+  "--ming-shadow-none": "none",
+  "--ming-shadow-sm": "0 1px 2px rgba(23,72,60,0.10)",
+  "--ming-shadow-xl": "0 16px 48px rgba(23,72,60,0.24)",
+  "--ming-size-control-height": "32px",
+  "--ming-size-control-height-lg": "40px",
+  "--ming-size-dock-item": "48px",
+  "--ming-size-focus-ring": "2px",
+  "--ming-size-hit-target-min": "44px",
+  "--ming-size-icon-lg": "32px",
+  "--ming-size-icon-md": "24px",
+  "--ming-size-icon-sm": "16px",
+  "--ming-size-icon-xl": "48px",
+  "--ming-size-titlebar": "32px",
+  "--ming-size-topbar": "32px",
+  "--ming-space-0": "0",
+  "--ming-space-1": "4px",
+  "--ming-space-10": "40px",
+  "--ming-space-12": "48px",
+  "--ming-space-16": "64px",
+  "--ming-space-2": "8px",
+  "--ming-space-3": "12px",
+  "--ming-space-4": "16px",
+  "--ming-space-5": "20px",
+  "--ming-space-6": "24px",
+  "--ming-space-8": "32px",
+  "--ming-z-dialog": "600",
+  "--ming-z-dock": "200",
+  "--ming-z-launcher": "300",
+  "--ming-z-lockscreen": "900",
+  "--ming-z-notification": "500",
+  "--ming-z-osd": "400",
+  "--ming-z-overlay-scrim": "100",
+  "--ming-z-topbar": "210",
+  "_meta": {
+    "care_changes": [],
+    "contract": "docs/design/ming-desktop-config-schema.md",
+    "contract_section": "§5",
+    "counts": {
+      "border-width": 1,
+      "color": 26,
+      "duration": 5,
+      "ease": 4,
+      "font-size": 9,
+      "line-height": 9,
+      "opacity": 2,
+      "radius": 6,
+      "shadow": 6,
+      "size": 11,
+      "space": 11,
+      "z": 8
+    },
+    "css_token_total": 98,
+    "gaps": [
+      "appearance.accent=custom：契约 §5.2（735–742）只给'亮度 ×0.85 / ×0.92 + 去饱和'的定性描述，没有可复现算法；本生成器回退 teal，不发明数值"
+    ],
+    "generator": "ming-tokens-gen",
+    "non_css_tokens": [
+      "cursor_size",
+      "notification_timeout",
+      "double_click_speed",
+      "show_labels"
+    ],
+    "settings": {
+      "accent": "custom",
+      "accent_custom": "#7A5AA8",
+      "animations": true,
+      "care_contrast": "high",
+      "care_cursor_scale": 1.5,
+      "care_enabled": false,
+      "care_icon_scale": 1.25,
+      "care_larger_hit_targets": true,
+      "care_motion": "reduced",
+      "care_show_labels": true,
+      "care_text_scale": 1.25,
+      "corner_radius": 10,
+      "dark": false,
+      "font_size": 14,
+      "shadows": true,
+      "theme_raw": "light",
+      "transparency": true,
+      "warnings": []
+    },
+    "version": "0.1.0",
+    "warnings": []
+  },
+  "cursor_size": 24,
+  "double_click_speed": 400,
+  "notification_timeout": 5000,
+  "show_labels": false
+}
+
+##### tokens-gtk414.css #####
+/* ming-tokens-gen 0.1.0 —— GTK < 4.16 回退样式表（自动生成，请勿手改）。
+ * 为什么需要：GTK 4.16 才支持 `:root` 与 CSS 自定义属性；4.14 及更早
+ * 只认 `@define-color`（且只收颜色值）。主产物 tokens.css 按契约 §5.9
+ * 使用 `:root` + `--ming-*`，需要 GTK ≥ 4.16。
+ * 本文件给 4.14 机器兜底：颜色可用；非颜色令牌见文件末尾注释，
+ * 由 ming-ui-tokens.c 从 tokens.json 读取后按属性下发（契约 §5.1）。
+ * 当前状态：dark=false, care=false, accent=custom。
+ */
+
+/* 颜色令牌 —— 当前生效值 */
+@define-color --ming-color-accent #2F8A7D;
+@define-color --ming-color-accent-soft #DCEBE6;
+@define-color --ming-color-accent-strong #1F7668;
+@define-color --ming-color-accent-text #FFFFFF;
+@define-color --ming-color-border #D7E4DE;
+@define-color --ming-color-border-strong #B9CDC4;
+@define-color --ming-color-canvas #F4F7F3;
+@define-color --ming-color-danger #C24B4B;
+@define-color --ming-color-danger-strong #A63B3B;
+@define-color --ming-color-dock-bg rgba(255, 255, 255, 0.82);
+@define-color --ming-color-focus #3AAE99;
+@define-color --ming-color-info #2F7EA8;
+@define-color --ming-color-notification-bg #FFFFFF;
+@define-color --ming-color-overlay-scrim rgba(12, 20, 17, 0.42);
+@define-color --ming-color-shadow rgba(23, 72, 60, 0.18);
+@define-color --ming-color-success #2E8B68;
+@define-color --ming-color-surface #FFFFFF;
+@define-color --ming-color-surface-elevated #FBFDFB;
+@define-color --ming-color-surface-subtle #EEF5F1;
+@define-color --ming-color-surface-sunken #E8EFEA;
+@define-color --ming-color-text #1B2320;
+@define-color --ming-color-text-disabled #9AA8A2;
+@define-color --ming-color-text-inverse #FFFFFF;
+@define-color --ming-color-text-muted #5B6B64;
+@define-color --ming-color-topbar-bg rgba(255, 255, 255, 0.88);
+@define-color --ming-color-warning #B7791F;
+
+/* 颜色令牌 —— 深色 调色板（运行时切换用） */
+@define-color --ming-color-border-dark #2C3B36;
+@define-color --ming-color-border-strong-dark #3F534C;
+@define-color --ming-color-canvas-dark #121917;
+@define-color --ming-color-danger-dark #E07070;
+@define-color --ming-color-danger-strong-dark #F08A8A;
+@define-color --ming-color-dock-bg-dark rgba(26, 36, 33, 0.84);
+@define-color --ming-color-focus-dark #6AC9B8;
+@define-color --ming-color-info-dark #6AB4D8;
+@define-color --ming-color-notification-bg-dark #1E2A26;
+@define-color --ming-color-overlay-scrim-dark rgba(0, 0, 0, 0.58);
+@define-color --ming-color-shadow-dark rgba(0, 0, 0, 0.45);
+@define-color --ming-color-success-dark #4FBF94;
+@define-color --ming-color-surface-dark #1A2421;
+@define-color --ming-color-surface-elevated-dark #212D29;
+@define-color --ming-color-surface-subtle-dark #182320;
+@define-color --ming-color-surface-sunken-dark #0E1513;
+@define-color --ming-color-text-dark #E8F0EC;
+@define-color --ming-color-text-disabled-dark #6B7C76;
+@define-color --ming-color-text-inverse-dark #101715;
+@define-color --ming-color-text-muted-dark #A3B5AE;
+@define-color --ming-color-topbar-bg-dark rgba(26, 36, 33, 0.88);
+@define-color --ming-color-warning-dark #E0A64B;
+
+@define-color --ming-color-accent-dark #4FB3A2;
+@define-color --ming-color-accent-strong-dark #6AC9B8;
+@define-color --ming-color-accent-soft-dark #1E3A34;
+
+/* 关怀模式（契约 §5.10）：4.14 只能表达颜色，其余见下方注释 */
+.ming-care {
+  /* care.enabled=false：无覆盖 */
+}
+
+/* 非颜色令牌的当前生效值 —— GTK 4.14 的 CSS 层无法表达变量，
+ * 仅供人工核对 / ming-ui-tokens.c 读取 tokens.json 时对照。
+ *   --ming-space-0: 0;
+ *   --ming-space-1: 4px;
+ *   --ming-space-10: 40px;
+ *   --ming-space-12: 48px;
+ *   --ming-space-16: 64px;
+ *   --ming-space-2: 8px;
+ *   --ming-space-3: 12px;
+ *   --ming-space-4: 16px;
+ *   --ming-space-5: 20px;
+ *   --ming-space-6: 24px;
+ *   --ming-space-8: 32px;
+ *   --ming-font-size-body: 14px;
+ *   --ming-font-size-body-strong: 14px;
+ *   --ming-font-size-caption: 11px;
+ *   --ming-font-size-display: 32px;
+ *   --ming-font-size-headline: 24px;
+ *   --ming-font-size-mono: 13px;
+ *   --ming-font-size-small: 12px;
+ *   --ming-font-size-subtitle: 16px;
+ *   --ming-font-size-title: 20px;
+ *   --ming-line-height-body: 20px;
+ *   --ming-line-height-body-strong: 20px;
+ *   --ming-line-height-caption: 16px;
+ *   --ming-line-height-display: 40px;
+ *   --ming-line-height-headline: 32px;
+ *   --ming-line-height-mono: 19px;
+ *   --ming-line-height-small: 18px;
+ *   --ming-line-height-subtitle: 24px;
+ *   --ming-line-height-title: 28px;
+ *   --ming-radius-lg: 10px;
+ *   --ming-radius-md: 8px;
+ *   --ming-radius-none: 0;
+ *   --ming-radius-pill: 9999px;
+ *   --ming-radius-sm: 4px;
+ *   --ming-radius-xl: 16px;
+ *   --ming-shadow-dock: 0 -2px 12px rgba(23,72,60,0.16);
+ *   --ming-shadow-lg: 0 8px 24px rgba(23,72,60,0.18);
+ *   --ming-shadow-md: 0 2px 8px rgba(23,72,60,0.14);
+ *   --ming-shadow-none: none;
+ *   --ming-shadow-sm: 0 1px 2px rgba(23,72,60,0.10);
+ *   --ming-shadow-xl: 0 16px 48px rgba(23,72,60,0.24);
+ *   --ming-duration-base: 180ms;
+ *   --ming-duration-fast: 120ms;
+ *   --ming-duration-instant: 0ms;
+ *   --ming-duration-slow: 260ms;
+ *   --ming-duration-slower: 400ms;
+ *   --ming-ease-accelerate: cubic-bezier(0.3, 0, 1, 1);
+ *   --ming-ease-decelerate: cubic-bezier(0, 0, 0, 1);
+ *   --ming-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+ *   --ming-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+ *   --ming-size-control-height: 32px;
+ *   --ming-size-control-height-lg: 40px;
+ *   --ming-size-dock-item: 48px;
+ *   --ming-size-focus-ring: 2px;
+ *   --ming-size-hit-target-min: 44px;
+ *   --ming-size-icon-lg: 32px;
+ *   --ming-size-icon-md: 24px;
+ *   --ming-size-icon-sm: 16px;
+ *   --ming-size-icon-xl: 48px;
+ *   --ming-size-titlebar: 32px;
+ *   --ming-size-topbar: 32px;
+ *   --ming-border-width: 1px;
+ *   --ming-opacity-disabled: 0.45;
+ *   --ming-opacity-muted: 0.70;
+ *   --ming-z-dialog: 600;
+ *   --ming-z-dock: 200;
+ *   --ming-z-launcher: 300;
+ *   --ming-z-lockscreen: 900;
+ *   --ming-z-notification: 500;
+ *   --ming-z-osd: 400;
+ *   --ming-z-overlay-scrim: 100;
+ *   --ming-z-topbar: 210;
+ */
+
+##### tokens-gtk3.css #####
+/* ming-tokens-gen 生成的 GTK3 兼容层（契约 §5.9 规则 9）。
+ *
+ * 为什么不写进 tokens.css：`@define-color` 是 GTK3 语法，GTK4 的
+ * GtkCssProvider 会把它当解析错误。GTK4 主消费方加载 tokens.css，
+ * 仍用 GTK3 语义色的第三方组件显式加载本文件即可。 */
+
+@define-color theme_bg_color var(--ming-color-canvas);
+@define-color theme_fg_color var(--ming-color-text);
+@define-color theme_base_color var(--ming-color-surface);
+@define-color theme_text_color var(--ming-color-text);
+@define-color theme_selected_bg_color var(--ming-color-accent);
+@define-color theme_selected_fg_color var(--ming-color-accent-text);
+@define-color insensitive_fg_color var(--ming-color-text-disabled);
+@define-color borders var(--ming-color-border);
+@define-color unfocused_borders var(--ming-color-border-strong);
+@define-color warning_color var(--ming-color-warning);
+@define-color error_color var(--ming-color-danger);
+@define-color success_color var(--ming-color-success);
+@define-color accent_color var(--ming-color-accent);
+@define-color accent_bg_color var(--ming-color-accent);
+@define-color accent_fg_color var(--ming-color-accent-text);
+@define-color window_bg_color var(--ming-color-canvas);
+@define-color window_fg_color var(--ming-color-text);
+@define-color view_bg_color var(--ming-color-surface);
+@define-color view_fg_color var(--ming-color-text);
+@define-color headerbar_bg_color var(--ming-color-topbar-bg);
+@define-color popover_bg_color var(--ming-color-surface-elevated);
+
