@@ -6,6 +6,8 @@
 # 状态：P0 修复（de-ming-2650：就绪探测恒真 → 真实判据）
 #       就绪判据分两层：session-probe.c 纯逻辑（可单测）、
 #       session-probe-live.c 真实资源探测（xcb / unix socket）。
+#       startup_apps 阶段实现 XDG Autostart：session-autostart.c 纯逻辑（可单测）
+#       + session-autostart-run.c 目录扫描与 fork/exec。
 # 负责人：ming-session（会话总管）
 
 # WM 就绪判据需要 xcb 读 _NET_SUPPORTING_WM_CHECK。缺 libxcb 时构建仍然
@@ -19,6 +21,8 @@ session_sources = files(
   'src/session-probe.c',
   'src/session-probe-live.c',
   'src/session-ipc.c',
+  'src/session-autostart.c',
+  'src/session-autostart-run.c',
 )
 
 session_cargs = []
@@ -56,10 +60,22 @@ if get_option('tests')
     install: false,
   )
   test('session-probe', test_probe, suite: 'session', timeout: 60)
+
+  # XDG Autostart 纯逻辑：解析 / 字段码 / Hidden / OnlyShowIn / NotShowIn /
+  # TryExec / X-GNOME-Autostart-enabled。不读文件、不 fork、不依赖 X。
+  test_autostart = executable(
+    'test-session-autostart',
+    files('tests/test-autostart.c', 'src/session-autostart.c'),
+    include_directories: include_directories('src'),
+    dependencies: [cmocka_dep],
+    install: false,
+  )
+  test('session-autostart', test_autostart, suite: 'session', timeout: 60)
 endif
 
 summary({
   'ming-session': 'P0: real ready probes (xcb WM check / IPC ping / settle) + D1..D4 degrade + 10s supervise + simplified IPC (D-Bus at M6)',
+  'startup_apps': 'XDG Autostart (/etc/xdg/autostart + $XDG_CONFIG_HOME/autostart; Type/Exec/TryExec/Hidden/OnlyShowIn/NotShowIn/X-GNOME-Autostart-*)',
   'wm probe backend': session_xcb_dep.found() ? 'xcb (_NET_SUPPORTING_WM_CHECK)' : 'settle fallback (no libxcb)',
   'tests': get_option('tests'),
 }, section: 'ming-session')

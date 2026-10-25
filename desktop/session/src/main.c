@@ -16,6 +16,8 @@
 #include "session-proc.h"
 #include "session-probe.h"
 #include "session-ipc.h"
+#include "session-autostart.h"
+#include "session-autostart-run.h"
 
 #include <errno.h>
 #include <signal.h>
@@ -173,6 +175,62 @@ static void mark_degraded(ming_component comp, ming_degrade d)
     }
 }
 
+/* ------------------------------------------------------------------ */
+/* startup_apps：XDG Autostart（换栈后输入法/音频/启动代理的自启路径）     */
+/* ------------------------------------------------------------------ */
+
+/* autostart 事件的日志行。契约要求字段名是 entry=（不是 component=）：
+ *   event=autostart entry=<文件名> detail=spawned|skipped:<原因>
+ * 这里单独写一行，保持既有 log_event 的字段名与顺序不变。 */
+static void log_autostart(const char *event, const char *entry, const char *detail,
+                          void *user)
+{
+    (void)user;
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    struct tm tm;
+    localtime_r(&ts.tv_sec, &tm);
+    char stamp[32];
+    strftime(stamp, sizeof(stamp), "%Y-%m-%dT%H:%M:%S", &tm);
+    fprintf(stderr, "%s.%03ld ming-session: event=%s entry=%s detail=%s\n",
+            stamp, ts.tv_nsec / 1000000, event ? event : "-",
+            entry ? entry : "-", detail ? detail : "-");
+    if (g_log != NULL) {
+        fprintf(g_log, "%s.%03ld event=%s entry=%s detail=%s\n",
+                stamp, ts.tv_nsec / 1000000, event ? event : "-",
+                entry ? entry : "-", detail ? detail : "-");
+        fflush(g_log);
+    }
+}
+
+/* 返回 0（autostart 永不阻塞会话：任何单条目失败只记 warn）。 */
+static int run_startup_apps(void)
+{
+    unsigned spawned = 0, skipped = 0, failed = 0;
+    ming_autostart_opts opts;
+    memset(&opts, 0, sizeof(opts));
+    opts.dirs = NULL;      /* 默认：/etc/xdg/autostart + $XDG_CONFIG_HOME/autostart */
+    opts.ndirs = 0;
+    opts.desktop = MING_AUTOSTART_DESKTOP;   /* "Ming" */
+    opts.session = MING_AUTOSTART_SESSION;   /* "ming" */
+    opts.log = log_autostart;
+    opts.user = NULL;
+    opts.spawned_out = &spawned;
+    opts.skipped_out = &skipped;
+    opts.failed_out = &failed;
+
+    int rc = ming_autostart_run(&opts);
+    if (rc < 0) {
+        log_event("warn", "startup-apps", "autostart scan failed", -1, 0);
+        return 0;
+    }
+    char detail[128];
+    snprintf(detail, sizeof(detail), "autostart done: spawned=%u skipped=%u failed=%u",
+             spawned, skipped, failed);
+    log_event("startup-apps", "startup-apps", detail, 0, 0);
+    return 0;
+}
+
 /* 返回 0 = 就绪/降级后继续；-1 = 关键组件彻底失败（按契约不应发生）。 */
 static int launch_component(ming_component comp)
 {
@@ -180,15 +238,23 @@ static int launch_component(ming_component comp)
     const ming_component_spec *s = &spec[comp];
     ming_child *c = &g_children[comp];
 
-    /* 内部步骤（restore / startup-apps）没有独立进程，由 main 直接处理。 */
+    /* startup_apps 不是独立进程，但**有真实现**：XDG Autostart 规范。
+     * 换栈前 ~/.config/autostart/ 下的 .desktop 由 xfce4-session 消费（输入法、
+     * 音频会话、启动代理都在里面）；xfce 退役后必须由会话自己承担，
+     * 否则换栈那一刻输入法不自启。 */
+    if (comp == COMP_STARTUP_APPS) {
+        log_event("spawn-internal", s->name, "xdg-autostart", 0, 0);
+        return run_startup_apps();
+    }
+
+    /* 其余内部步骤（窗口恢复）目前**尚未实现**。以前这里只打一条
+     * "handled inline" 的 spawn-internal 日志，看起来像成功，实际什么都
+     * 没做（窗口没恢复）。现在必须明确 warn，不能让日志把"没实现"伪装成
+     * "已处理"。 */
     if (strcmp(s->binary, "(internal)") == 0) {
-        /* P0 修复：这两个步骤目前**尚未实现**。以前这里只打一条
-         * "handled inline" 的 spawn-internal 日志，看起来像成功，实际什么都
-         * 没做（窗口没恢复、startup_apps 没启动）。现在必须明确 warn，
-         * 不能让日志把"没实现"伪装成"已处理"。 */
         log_event("warn", s->name,
                   "NOT IMPLEMENTED: internal step is a no-op "
-                  "(window restore / startup_apps not wired yet; M6)",
+                  "(window restore not wired yet; M6)",
                   0, 0);
         return 0;
     }
@@ -1177,6 +1243,12 @@ int main(void)
 
     log_open();
     log_event("startup", "session", "ming-session starting (M2)", 0, 0);
+
+    /* 会话身份：换栈后不再有 xfce4-session 声明桌面名。这里统一声明，
+     * 让所有子进程（含 startup_apps 拉起的条目）都看到一致的身份，
+     * OnlyShowIn/NotShowIn 的判断也以它为准。 */
+    setenv("XDG_CURRENT_DESKTOP", MING_AUTOSTART_DESKTOP, 1);
+    setenv("DESKTOP_SESSION", MING_AUTOSTART_SESSION, 1);
 
     /* 1. 建 session bus（§3 第 1 步）。容器/CI 无 dbus-daemon 时不致命：
      *    简化 IPC 承担方法面；真机由 systemd --user 提供 bus（M6 接 D-Bus）。 */
