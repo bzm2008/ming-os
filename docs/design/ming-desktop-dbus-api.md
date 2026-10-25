@@ -88,7 +88,7 @@
 |---|---|
 | `Shell1` | 仅允许同一会话内的进程；`SetDockVisible` 额外要求调用方是 `ming-settings` 或用户显式快捷键（带 `source=user`） |
 | `Session1.Lock/Suspend` | 同会话进程即可 |
-| `Session1.Logout/Reboot/Shutdown` | **必须**由 `ming-shell` 的确认对话框发起；直接调用返回 `os.ming.Error.NotAuthorized`，除非调用方带 `token`（见 3.0） |
+| `Session1.Logout/Reboot/Shutdown` | **必须**由 `ming-shell` 的确认对话框发起；直接调用返回 `os.ming.Error.NotAuthorized`，除非调用方带 `token`（见 0.5 授权模型） |
 | `Settings1.Set` | 只允许**已注册 schema 的键**；键值范围校验在服务端完成 |
 | `Store1.Install/Remove` | 必须经用户确认（`ming-store` UI 持有 `token`） |
 | `Update1.Start/Rollback` | 系统总线 + polkit `os.ming.update.apply`；`ming-updated` 校验调用方是 `ming-settings` 或 `ming-shell` |
