@@ -1,7 +1,7 @@
 /* 职责：ming-session 的简化 IPC 层 —— 当前 M2 阶段用 Unix socket +
  *       长度前缀 JSON（与 greetd-ipc 同帧格式），对外提供 os.ming.Session1
- *       的方法面（Logout / Lock / Hibernate / Restart / GetStatus /
- *       RestartComponent）。
+ *       的方法面（Logout / Lock / Hibernate / Suspend / Reboot / Shutdown /
+ *       GetStatus / RestartComponent）。
  *
  *       ⚠ 待 M6 换成真 D-Bus（sd-bus 或 GDBus，总线名 os.ming.Session，
  *       路径 /os/ming/Session，接口 os.ming.Session1，见
@@ -28,13 +28,19 @@ typedef struct {
     unsigned    restart_count_total;
 } ming_session_status;
 
-/* 方法标识。 */
+/* 方法标识。
+ * 契约 §2.3 要求重启的方法名是 "reboot"，而历史 IPC 线一直用 "restart"。
+ * 两者是**同一个方法**：MING_METHOD_RESTART 保留为 MING_METHOD_REBOOT 的
+ * 别名（同值），解析层同时接受 "reboot" 与 "restart" 两个字符串。 */
 typedef enum {
     MING_METHOD_NONE = 0,
     MING_METHOD_LOGOUT,
     MING_METHOD_LOCK,
     MING_METHOD_HIBERNATE,
-    MING_METHOD_RESTART,
+    MING_METHOD_SUSPEND,        /* 契约 §2.5：login1 Suspend */
+    MING_METHOD_REBOOT,         /* 契约 §2.3：login1 Reboot（IPC 名 "reboot"） */
+    MING_METHOD_RESTART = MING_METHOD_REBOOT, /* 别名：IPC 名 "restart" */
+    MING_METHOD_SHUTDOWN,       /* 契约 §2.4：login1 PowerOff */
     MING_METHOD_RESTART_COMPONENT,
     MING_METHOD_GET_STATUS,
     MING_METHOD_PING,

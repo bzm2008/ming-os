@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/reboot.h>   /* 关机/重启的最后一层兜底：sync(2) + reboot(2) */
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -33,6 +34,10 @@
 #define MING_SESSION_LOG_DIR  "%s/.local/state/ming"
 #define MING_SESSION_LOG_FILE "session.log"
 #define MING_SESSION_STOP_GRACE_MS 5000  /* 契约 2.6：TERM 后 5s 再 KILL */
+/* 关机/重启前的组件停止窗口比常规重启短：动作在 IPC 服务里同步执行，
+ * 不能让一次 Shutdown 请求把方法面阻塞几十秒。超时的组件由
+ * ming_stop_child 升级为 SIGKILL。 */
+#define MING_SESSION_POWER_STOP_GRACE_MS 2000
 
 /* P1-2：IPC socket 与所在目录的权限。会话 IPC 只服务本用户（以及 root 的
  * 运维/取证），因此目录 0700、socket 0600 —— 绝不允许世界可读写。 */
@@ -442,13 +447,280 @@ static void do_hibernate(void)
     do_lock();
 }
 
-static void do_restart(void)
+/* ------------------------------------------------------------------ */
+/* 关机 / 重启 / 挂起（契约 §2.3 / §2.4 / §2.5）                         */
+/* ------------------------------------------------------------------ */
+
+/* 后端调用的结果：IPC 要把"真的下发了"和"后端不可用"区分开，不能再像
+ * 以前的 do_restart 那样只记日志就回 ok（假成功）。 */
+typedef enum {
+    POWER_ACTION_OK = 0,      /* 后端已受理（真机上机器随后就下去了） */
+    POWER_ACTION_FAILED,      /* 所有后端都失败 → os.ming.Error.Failed */
+} power_action_result;
+
+/* 契约 §2.3/§2.4/§2.5 都写明底层调用带 interactive=false —— 动作已经由
+ * shell 的确认对话框拍过板，logind 这里不需要（也不该）再弹 polkit 交互。 */
+#define LOGIND_INTERACTIVE_ARG "boolean:false"
+
+/* 关机/重启的最后一层兜底超时：poweroff(8) 在 systemd 下可能一直等
+ * （等 inhibitor / 等 unit 收尾），不能让 IPC 线程无限挂住。 */
+#define POWER_HELPER_WAIT_MS 5000
+
+/* 调 logind 的 org.freedesktop.login1.Manager.<method>(interactive)。
+ * 不引 libsystemd：fork 一个 dbus-send 子进程即可（容器里没有 dbus-send
+ * 也没有 logind 时，exec 失败 → 127，调用方据此判定"后端不可用"）。
+ *
+ * ⚠ dbus-send 的接口与方法必须写成**一个点分 token**
+ * （`org.freedesktop.login1.Manager.PowerOff`）。分成两个参数时
+ * dbus-send 会把方法名当数据项解析，直接报
+ * `Data item "PowerOff" is badly formed` 并退出 1 —— 那会让真机上
+ * 每一次关机都"失败"并掉进回退路径（实测踩到）。 */
+static int logind_call(const char *method, int *exit_code_out)
 {
-    /* 契约 2.3：login1 Reboot → 回退 reboot(8)。容器无 login1/systemd。 */
-    log_event("restart", "session", ming_save_reason_str(SAVE_REASON_REBOOT), 0, 0);
-    log_event("restart-degraded", "session",
-              "no login1 in container; reboot request logged only (M2)", 0, 0);
-    g_shutdown_requested = 1;
+    if (exit_code_out != NULL)
+        *exit_code_out = -1;
+    char dest_method[160];
+    int n = snprintf(dest_method, sizeof(dest_method),
+                     "org.freedesktop.login1.Manager.%s", method);
+    if (n < 0 || (size_t)n >= sizeof(dest_method)) {
+        log_event("logind-bad-method", "session", method ? method : "(null)", -1, 0);
+        return -1;
+    }
+    pid_t p = fork();
+    if (p < 0) {
+        log_event("logind-fork-failed", "session", strerror(errno), -1, 0);
+        return -1;
+    }
+    if (p == 0) {
+        execlp("dbus-send", "dbus-send", "--system", "--print-reply",
+               "--dest=org.freedesktop.login1",
+               "/org/freedesktop/login1",
+               dest_method,
+               LOGIND_INTERACTIVE_ARG, (char *)NULL);
+        _exit(127); /* dbus-send 不在 PATH / 无法 exec：127 = 后端不可用 */
+    }
+    int st = 0;
+    if (waitpid(p, &st, 0) < 0) {
+        log_event("logind-wait-failed", "session", strerror(errno), -1, 0);
+        return -1;
+    }
+    int rc = -1;
+    if (WIFEXITED(st))
+        rc = WEXITSTATUS(st);
+    else if (WIFSIGNALED(st))
+        rc = -WTERMSIG(st);
+    if (exit_code_out != NULL)
+        *exit_code_out = rc;
+    return (WIFEXITED(st) && rc == 0) ? 0 : -1;
+}
+
+/* 跑一个外部程序（poweroff(8) / reboot(8)），最多等 wait_ms。
+ * 返回 0 = 拉起并退出码 0；-1 = 拉起失败 / 非 0 退出 / 超时仍在跑。
+ * 超时不算失败到要杀它：helper 可能正在做合法的收尾工作，只是我们不
+ * 再等它（日志里如实写 still-running）。 */
+static int run_power_helper(const char *path, char *const argv[], int *exit_code_out)
+{
+    if (exit_code_out != NULL)
+        *exit_code_out = -1;
+    pid_t p = fork();
+    if (p < 0) {
+        log_event("power-helper-fork-failed", "session", strerror(errno), -1, 0);
+        return -1;
+    }
+    if (p == 0) {
+        execv(path, argv);
+        _exit(127); /* 路径不存在 / 不可执行 */
+    }
+    int waited = 0;
+    for (;;) {
+        int st = 0;
+        pid_t r = waitpid(p, &st, WNOHANG);
+        if (r == p) {
+            int rc = -1;
+            if (WIFEXITED(st))
+                rc = WEXITSTATUS(st);
+            else if (WIFSIGNALED(st))
+                rc = -WTERMSIG(st);
+            if (exit_code_out != NULL)
+                *exit_code_out = rc;
+            return (WIFEXITED(st) && rc == 0) ? 0 : -1;
+        }
+        if (r < 0 && errno != EINTR)
+            return -1;
+        if (waited >= POWER_HELPER_WAIT_MS) {
+            if (exit_code_out != NULL)
+                *exit_code_out = -2; /* -2 = 仍在运行（不是退出码） */
+            return -1;
+        }
+        usleep(50 * 1000);
+        waited += 50;
+    }
+}
+
+/* P1-3 的顺序：关机/重启前**先**给已拉起的组件发 SIGTERM（TERM → 5s →
+ * KILL），让它们有机会自己保存状态，而不是被 logind/poweroff 一刀切。
+ * 逆启动顺序停止（先停依赖方，后停被依赖方）。 */
+static void stop_all_children(const char *why)
+{
+    const ming_component_spec *table = ming_component_table(NULL);
+    for (int i = COMP_COUNT - 1; i >= 0; i--) {
+        if (!g_children[i].running)
+            continue;
+        log_event("stop", table[i].name, why, 0, g_children[i].sup.restart_count);
+        ming_stop_child(&g_children[i], MING_SESSION_POWER_STOP_GRACE_MS);
+    }
+    if (g_lock_child.running) {
+        log_event("stop", "lock", why, 0, 0);
+        ming_stop_child(&g_lock_child, MING_SESSION_POWER_STOP_GRACE_MS);
+    }
+    reap_all_orphans();
+}
+
+/* 关机/重启共用的兜底：poweroff(8) / reboot(8) 程序 → 再不行就
+ * sync(2) + reboot(2)。两条都失败时返回 -1（真机上要提示用户手动关机）。 */
+static int power_backend_fallback(const char *verb, int rb_flag, int *detail_rc)
+{
+    char path[64];
+    char *argv[2];
+    /* poweroff(8)/reboot(8) 在 systemd 发行版里位于 /sbin，老发行版在
+     * /usr/sbin 或 /bin；逐一试（不依赖 PATH，避免被 PATH 前置劫持）。 */
+    static const char *const dirs[] = { "/sbin", "/usr/sbin", "/bin", "/usr/bin" };
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
+        snprintf(path, sizeof(path), "%s/%s", dirs[i], verb);
+        if (access(path, X_OK) != 0)
+            continue;
+        argv[0] = (char *)verb;
+        argv[1] = NULL;
+        int rc = -1;
+        if (run_power_helper(path, argv, &rc) == 0) {
+            if (detail_rc != NULL)
+                *detail_rc = rc;
+            char detail[160];
+            snprintf(detail, sizeof(detail), "%s(8) succeeded", verb);
+            log_event("power-backend", "session", detail, rc, 0);
+            return 0;
+        }
+        char detail[192];
+        if (rc == -2)
+            snprintf(detail, sizeof(detail), "%s(8) still running after wait", verb);
+        else
+            snprintf(detail, sizeof(detail), "%s(8) failed exit_code=%d", verb, rc);
+        log_event("power-backend", "session", detail, rc, 0);
+        if (detail_rc != NULL)
+            *detail_rc = rc;
+        break; /* 找到了程序但失败：不再试别的目录，直接进 reboot(2) 兜底 */
+    }
+    /* 最后一层：sync(2) 后直接 reboot(2)。需要 CAP_SYS_BOOT；容器里没有
+     * 这个能力 → EPERM，正是"后端不可用"的如实记录。
+     * 安全阀：MING_SESSION_DISABLE_POWER_SYSCALL 非空时跳过 reboot(2) ——
+     * CI/取证环境里绝不能因为一条 IPC 就把宿主机下电。 */
+    const char *kill_switch = getenv("MING_SESSION_DISABLE_POWER_SYSCALL");
+    if (kill_switch != NULL && kill_switch[0] != '\0' &&
+        strcmp(kill_switch, "0") != 0) {
+        if (detail_rc != NULL)
+            *detail_rc = -1;
+        log_event("power-backend", "session",
+                  "reboot(2) skipped: MING_SESSION_DISABLE_POWER_SYSCALL set",
+                  -1, 0);
+        return -1;
+    }
+    sync();
+    if (reboot(rb_flag) == 0) {
+        if (detail_rc != NULL)
+            *detail_rc = 0;
+        log_event("power-backend", "session", "reboot(2) accepted", 0, 0);
+        return 0;
+    }
+    int err = errno;
+    if (detail_rc != NULL)
+        *detail_rc = -1;
+    char detail[160];
+    snprintf(detail, sizeof(detail), "reboot(2) failed: %s", strerror(err));
+    log_event("power-backend", "session", detail, -1, 0);
+    return -1;
+}
+
+/* 契约 §2.4 Shutdown()：logind PowerOff → poweroff(8) → sync+reboot(2)。 */
+static power_action_result do_shutdown(void)
+{
+    log_event("shutdown", "session", ming_save_reason_str(SAVE_REASON_SHUTDOWN), 0, 0);
+    /* P1-3：先让组件自己退，再让机器下电。 */
+    stop_all_children("SIGTERM before shutdown");
+
+    int rc = -1;
+    if (logind_call("PowerOff", &rc) == 0) {
+        log_event("shutdown-backend", "session", "logind PowerOff accepted", 0, 0);
+        g_shutdown_requested = 1;
+        return POWER_ACTION_OK;
+    }
+    /* 容器里没有 systemd/logind：必须走回退，并且把"为什么回退"写清楚。 */
+    log_event("shutdown", "session",
+              "logind-unavailable falling back to poweroff(8)", rc, 0);
+    log_event("shutdown-backend", "session",
+              "logind-unavailable falling back to poweroff(8)", rc, 0);
+    int back_rc = -1;
+    if (power_backend_fallback("poweroff", RB_POWER_OFF, &back_rc) == 0) {
+        g_shutdown_requested = 1;
+        return POWER_ACTION_OK;
+    }
+    log_event("shutdown-failed", "session",
+              "no shutdown backend available (logind/poweroff(8)/reboot(2))",
+              back_rc, 0);
+    /* 已经按 P1-3 把组件停掉了，但机器没下电：如实说明会话仍在跑，
+     * 未降级/未放弃的组件由 10s 监督循环重新拉起（不让"关机失败"
+     * 变成"桌面没了"）。 */
+    log_event("shutdown-failed", "session",
+              "session stays up; supervision respawns non-degraded components",
+              back_rc, 0);
+    return POWER_ACTION_FAILED;
+}
+
+/* 契约 §2.3 Reboot()：logind Reboot → reboot(8) → sync+reboot(2)。
+ * IPC 方法名是 "reboot"；"restart" 作为同一方法的别名保留。 */
+static power_action_result do_reboot(void)
+{
+    log_event("reboot", "session", ming_save_reason_str(SAVE_REASON_REBOOT), 0, 0);
+    stop_all_children("SIGTERM before reboot");
+
+    int rc = -1;
+    if (logind_call("Reboot", &rc) == 0) {
+        log_event("reboot-backend", "session", "logind Reboot accepted", 0, 0);
+        g_shutdown_requested = 1;
+        return POWER_ACTION_OK;
+    }
+    log_event("reboot", "session",
+              "logind-unavailable falling back to reboot(8)", rc, 0);
+    log_event("reboot-backend", "session",
+              "logind-unavailable falling back to reboot(8)", rc, 0);
+    int back_rc = -1;
+    if (power_backend_fallback("reboot", RB_AUTOBOOT, &back_rc) == 0) {
+        g_shutdown_requested = 1;
+        return POWER_ACTION_OK;
+    }
+    log_event("reboot-failed", "session",
+              "no reboot backend available (logind/reboot(8)/reboot(2))",
+              back_rc, 0);
+    return POWER_ACTION_FAILED;
+}
+
+/* 契约 §2.5 Suspend()：先 Lock()（安全默认）→ logind Suspend。
+ * 挂起**没有**可用的降级后端（容器里 systemctl 也走同一个 logind），
+ * 所以失败就如实返回 os.ming.Error.Failed，不做假成功。 */
+static power_action_result do_suspend(void)
+{
+    log_event("suspend", "session", ming_save_reason_str(SAVE_REASON_SUSPEND), 0, 0);
+    do_lock(); /* 安全默认：suspend 前先锁屏 */
+
+    int rc = -1;
+    if (logind_call("Suspend", &rc) == 0) {
+        log_event("suspend-backend", "session", "logind Suspend accepted", 0, 0);
+        return POWER_ACTION_OK;
+    }
+    log_event("suspend-backend", "session",
+              "logind-unavailable (no fallback backend; systemctl also needs logind)",
+              rc, 0);
+    log_event("suspend-failed", "session", "os.ming.Error.Failed", rc, 0);
+    return POWER_ACTION_FAILED;
 }
 
 /* RestartComponent 的结果：契约 2.6 要求区分 NotFound 与 Failed——
@@ -567,7 +839,9 @@ static const char *ipc_method_name(ming_ipc_method m)
     case MING_METHOD_LOGOUT:            return "logout";
     case MING_METHOD_LOCK:              return "lock";
     case MING_METHOD_HIBERNATE:         return "hibernate";
-    case MING_METHOD_RESTART:           return "restart";
+    case MING_METHOD_SUSPEND:           return "suspend";
+    case MING_METHOD_REBOOT:            return "reboot"; /* "restart" 是同一方法 */
+    case MING_METHOD_SHUTDOWN:          return "shutdown";
     case MING_METHOD_RESTART_COMPONENT: return "restart_component";
     case MING_METHOD_GET_STATUS:        return "get_status";
     case MING_METHOD_PING:              return "ping";
@@ -578,14 +852,18 @@ static const char *ipc_method_name(ming_ipc_method m)
 
 /* 危险方法：会改变会话或系统状态。uid 校验不过时**不得执行**，只能回
  * os.ming.Error.NotAuthorized（契约错误名）。get_status / ping 是只读的，
- * 但仍然过 accept 阶段的 uid 闸门（见 ipc_serve_once）。 */
+ * 但仍然过 accept 阶段的 uid 闸门（见 ipc_serve_once）。
+ * shutdown / suspend / reboot 是最高危的三个（会让整台机器下电/挂起），
+ * 必须在这张表里 —— 否则一次越权调用就能关掉别人的机器。 */
 static bool ipc_method_privileged(ming_ipc_method m)
 {
     switch (m) {
     case MING_METHOD_LOGOUT:
     case MING_METHOD_LOCK:
     case MING_METHOD_HIBERNATE:
-    case MING_METHOD_RESTART:
+    case MING_METHOD_SUSPEND:
+    case MING_METHOD_REBOOT:            /* 含别名 "restart" */
+    case MING_METHOD_SHUTDOWN:
     case MING_METHOD_RESTART_COMPONENT:
         return true;
     default:
@@ -646,7 +924,26 @@ static void ipc_serve_once(void)
             case MING_METHOD_LOGOUT:      do_logout(); resp = ming_ipc_format_ok(NULL); break;
             case MING_METHOD_LOCK:        do_lock(); resp = ming_ipc_format_ok(NULL); break;
             case MING_METHOD_HIBERNATE:   do_hibernate(); resp = ming_ipc_format_ok(NULL); break;
-            case MING_METHOD_RESTART:     do_restart(); resp = ming_ipc_format_ok(NULL); break;
+            /* 契约 §2.3/§2.4/§2.5：后端（logind → poweroff/reboot(8) →
+             * reboot(2)）全都失败时必须如实报 Failed，不能假成功。 */
+            case MING_METHOD_SUSPEND:
+                resp = (do_suspend() == POWER_ACTION_OK)
+                           ? ming_ipc_format_ok(NULL)
+                           : ming_ipc_format_error("Failed",
+                                                   "suspend backend unavailable");
+                break;
+            case MING_METHOD_REBOOT:
+                resp = (do_reboot() == POWER_ACTION_OK)
+                           ? ming_ipc_format_ok(NULL)
+                           : ming_ipc_format_error("Failed",
+                                                   "reboot backend unavailable");
+                break;
+            case MING_METHOD_SHUTDOWN:
+                resp = (do_shutdown() == POWER_ACTION_OK)
+                           ? ming_ipc_format_ok(NULL)
+                           : ming_ipc_format_error("Failed",
+                                                   "shutdown backend unavailable");
+                break;
             case MING_METHOD_RESTART_COMPONENT:
                 switch (do_restart_component(component)) {
                 case RESTART_COMP_OK:

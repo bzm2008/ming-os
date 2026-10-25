@@ -67,8 +67,14 @@ ming_ipc_method ming_ipc_parse_request(const char *json, char *component_buf,
         return MING_METHOD_LOCK;
     if (strcmp(type, "hibernate") == 0)
         return MING_METHOD_HIBERNATE;
-    if (strcmp(type, "restart") == 0)
-        return MING_METHOD_RESTART;
+    if (strcmp(type, "suspend") == 0)
+        return MING_METHOD_SUSPEND;
+    if (strcmp(type, "shutdown") == 0)
+        return MING_METHOD_SHUTDOWN;
+    /* 契约 §2.3 的方法名是 "reboot"；"restart" 是历史 IPC 名，作为同一
+     * 方法的别名保留（两个字符串都解析到 MING_METHOD_REBOOT）。 */
+    if (strcmp(type, "reboot") == 0 || strcmp(type, "restart") == 0)
+        return MING_METHOD_REBOOT;
     if (strcmp(type, "restart_component") == 0) {
         if (component_buf != NULL && buf_len > 0)
             json_find_string(json, "component", component_buf, buf_len);
