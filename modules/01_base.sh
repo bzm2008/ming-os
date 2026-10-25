@@ -5521,17 +5521,22 @@ MINGOOMPOLICYSVC
     # 但 earlyoom 名单在这里。改桌面的人不一定翻基础模块，漏登记的后果是内存
     # 压力下 earlyoom 杀掉占用最大的 ming-wm（含合成器）或 ming-shell = 用户黑屏。
     # 2GB 地板机是硬指标，名单必须覆盖登录器 + 会话 + WM + 外壳。
+    #
+    # ming-lock 必须在内：desktop/session 的 sync_locked_state() 把"锁屏进程
+    # 退出"一律当解锁，所以 earlyoom 杀掉 ming-lock 等于直接解锁 —— 2GB 机器
+    # 上那是"内存一紧张桌面就裸露"的 P0。锁屏进程本身很小，保护成本可忽略。
     cat > /etc/default/earlyoom << EARLYOOMCFG
-# 新桌面常驻进程必须在此登记：ming-session / ming-wm / ming-shell / greetd。
+# 新桌面常驻进程必须在此登记：ming-session / ming-wm / ming-shell / ming-lock / greetd。
 # 桌面栈在 03_desktop.sh，名单在 01_base.sh —— 两边都要改，别只改一边。
 # 漏登记 -> earlyoom 在内存压力下杀掉最大的 ming-wm / ming-shell -> 黑屏。
+# 漏登记 ming-lock -> 锁屏被杀 = 解锁（会话把锁屏退出当解锁）-> 桌面裸露。
 #
 # 过渡期：lightdm 仍是当前登录器（01_base.sh:4033 会 enable 它），greetd 尚未接管
 # （modules/ 里 0 处实际引用，要等 04_wm.sh 落地）。两者都必须保护。
 # M6 换栈完成后，可从本名单移除 lightdm。
 #
 # ming-phone-desktop 属手机产品线（另有 watchdog 守护），故一并保留。
-EARLYOOM_ARGS="-m 8 -s 12 -r 60 --avoid '^(Xorg|lightdm|greetd|ming-session|ming-wm|ming-shell|NetworkManager|pipewire|pulseaudio|wireplumber|fcitx5|ming-phone-desktop|ming-update)$'"
+EARLYOOM_ARGS="-m 8 -s 12 -r 60 --avoid '^(Xorg|lightdm|greetd|ming-session|ming-wm|ming-shell|ming-lock|NetworkManager|pipewire|pulseaudio|wireplumber|fcitx5|ming-phone-desktop|ming-update)$'"
 EARLYOOMCFG
 
     # Apply timer migration only when this kernel exposes the key.  The helper
