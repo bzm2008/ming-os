@@ -14,6 +14,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <stdint.h>
+#include <sys/socket.h>   /* send(2) + MSG_NOSIGNAL：写 socket 时不发 SIGPIPE */
 
 /* ------------------------------------------------------------------ */
 /* 请求解析：手写最小 JSON 提取（避免引依赖；输入只来自本机可信对端）      */
@@ -171,10 +172,47 @@ char *ming_ipc_format_error(const char *error_name, const char *message)
 /* 帧收发（32 位本机字节序长度前缀 + payload，同 greetd-ipc）             */
 /* ------------------------------------------------------------------ */
 
+/* SIGPIPE 防线第 2 层：写失败时**保住 errno**。
+ * 原来的循环里 EINTR 分支之后直接 return -1，但中途任何一次成功的 write
+ * 都会把 errno 留在旧值上；调用方要按 errno 区分 EPIPE/ECONNRESET 就不能
+ * 靠猜。这里统一在返回前把"真正出错那一次"的 errno 存下来。 */
+static int write_all_no_sigpipe(int fd, const void *buf, size_t len, int *err_out)
+{
+    const char *p = (const char *)buf;
+    size_t off = 0;
+    while (off < len) {
+        /* MSG_NOSIGNAL：即便进程级 SIGPIPE 忽略被谁改回去，单次 send 也不会
+         * 触发 SIGPIPE。write() 没有这个标志，所以这里用 send(2)。
+         * ENOTSOCK 兜底：本函数历史上用 write()，调用方给的不一定是 socket
+         * （管道/其它 fd）。此时退回 write()；SIGPIPE 已在进程级忽略，安全。 */
+        ssize_t n = send(fd, p + off, len - off, MSG_NOSIGNAL);
+        if (n < 0 && errno == ENOTSOCK)
+            n = write(fd, p + off, len - off);
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            if (err_out != NULL)
+                *err_out = errno;
+            return -1;
+        }
+        if (n == 0) {
+            /* 写了 0 字节：对端已关（或 fd 不可写）。原实现会在这里无限
+             * 循环，把整个会话挂在 IPC 路径上 —— 比崩溃更糟。当作对端已走。 */
+            if (err_out != NULL)
+                *err_out = EPIPE;
+            return -1;
+        }
+        off += (size_t)n;
+    }
+    return 0;
+}
+
 int ming_ipc_send_frame(int fd, const char *payload)
 {
-    if (fd < 0 || payload == NULL)
+    if (fd < 0 || payload == NULL) {
+        errno = EINVAL;
         return -1;
+    }
     size_t len = strlen(payload);
     /* 契约（greetd-ipc 同款）：32 位本机字节序长度前缀。为保证与
      * mock-greetd.py（struct.unpack('<I')）跨端一致，序列化统一小端。 */
@@ -185,25 +223,13 @@ int ming_ipc_send_frame(int fd, const char *payload)
         (unsigned char)((le >> 16) & 0xff),
         (unsigned char)((le >> 24) & 0xff),
     };
-    size_t off = 0;
-    while (off < sizeof(hdr)) {
-        ssize_t n = write(fd, hdr + off, sizeof(hdr) - off);
-        if (n < 0) {
-            if (errno == EINTR)
-                continue;
-            return -1;
-        }
-        off += (size_t)n;
-    }
-    off = 0;
-    while (off < len) {
-        ssize_t n = write(fd, payload + off, len - off);
-        if (n < 0) {
-            if (errno == EINTR)
-                continue;
-            return -1;
-        }
-        off += (size_t)n;
+    int err = 0;
+    /* 头或负载任一失败：把失败那一次的 errno 原样交给调用方，好让它区分
+     * EPIPE / ECONNRESET（对端已走，只关这一个连接）与其它真错误。 */
+    if (write_all_no_sigpipe(fd, hdr, sizeof(hdr), &err) < 0 ||
+        write_all_no_sigpipe(fd, payload, len, &err) < 0) {
+        errno = err;
+        return -1;
     }
     return 0;
 }

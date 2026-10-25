@@ -1003,7 +1003,19 @@ static void ipc_serve_once(void)
                 break;
             }
         }
-        ming_ipc_send_frame(fd, resp);
+        /* SIGPIPE 防线第 2/3 层：写失败只影响这一个连接。
+         * 进程级已忽略 SIGPIPE（见 main()），所以对端已断开时这里拿到的是
+         * EPIPE / ECONNRESET 而不是被信号打死。此时只记录一条事件、关掉本
+         * 连接，绝不 touch 会话状态：客户端超时是客户端的事。 */
+        if (ming_ipc_send_frame(fd, resp) < 0) {
+            int werr = errno;
+            const char *wd = (werr == EPIPE)        ? "EPIPE"
+                             : (werr == ECONNRESET) ? "ECONNRESET"
+                                                    : strerror(werr);
+            /* 对端已走 → 算"客户端侧失败"，exit_code 记 -1 表示非会话故障。 */
+            log_event_peer("ipc-write-failed", "session", wd, -1, 0,
+                           true, cred.uid, cred.gid, cred.pid);
+        }
         free(resp);
     }
     free(req);
@@ -1153,6 +1165,16 @@ static void on_term(int sig)
 
 int main(void)
 {
+    /* SIGPIPE 防线第 1 层（最先做，早于任何 socket 操作）：
+     * 客户端超时/崩溃后断开，我们往已断开的 socket 写响应会收到 SIGPIPE，
+     * 而它的**默认动作是终止进程** —— 任何一个客户端（shell、设置、dock）
+     * 在负载高时超时断开，就能连带打死整个 ming-session（实测 exit=141），
+     * 连 exit 日志都来不及写。这里进程级忽略，让 write/send 返回 EPIPE，
+     * 由 IPC 层只关掉那一个连接。SIG_IGN 会被 exec 继承清除、也不会自动
+     * 重置，正合"整进程有效"的要求；不用 SA_RESTART 也不会打断我们的
+     * 阻塞读——被信号打断的 read/write 仍走 EINTR 重试分支。 */
+    signal(SIGPIPE, SIG_IGN);
+
     log_open();
     log_event("startup", "session", "ming-session starting (M2)", 0, 0);
 
