@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+# 职责：ming-tokens-gen 的进程入口脚本 —— 读 settings.json，生成 tokens.css /
+#       tokens.json / tokens-gtk3.css 到 ~/.cache/ming/（原子写入）。
+# 契约：docs/design/ming-desktop-config-schema.md（§5 设计令牌 ming-ui-tokens）
+#       §5.1 产物路径；§5.9 规则 5/6/7/8（幂等、≤50ms、同源、失败不覆盖）
+# 负责人：desktop 平台组（视觉）+ ming-shell（消费方）
+#
+# 用法：
+#   ming-tokens-gen                              # 一次性生成到 ~/.cache/ming/
+#   ming-tokens-gen --settings P --out-dir D     # 指定输入/输出
+#   ming-tokens-gen --watch                      # 监听 settings.json 变化
+import os
+import sys
+
+# 允许直接从源码树运行（无需 pip install）：把本脚本所在目录加入 sys.path，
+# 这样 `from ming_tokens.cli import main` 能找到同级的 ming_tokens/ 包。
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from ming_tokens.cli import main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(main())
