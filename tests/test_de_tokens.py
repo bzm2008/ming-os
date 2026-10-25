@@ -830,35 +830,42 @@ class ContractCareModeTests(unittest.TestCase):
 
 
 # ===========================================================================
-# 6) 已知的契约/实现不一致（不改代码，用测试固定住现状）
+# 6) 曾经的契约/实现不一致（已修复，用例留作回归防线）
 # ===========================================================================
 class KnownContractDeviationsTests(unittest.TestCase):
-    """这里记录"代码与契约不一致"的**事实**，避免悄悄漂移。
+    """这里记录"代码与契约曾经不一致"的地方，避免悄悄漂移回去。
 
-    修好后应把 `expectedFailure` 标记删掉（届时会变成 unexpected success 报错）。
+    本类原有一条 `@unittest.expectedFailure`（深色块 accent 恒为 teal）；该缺陷
+    已修复，标记随之删除，用例变成正常断言。**不要**再把 expectedFailure 加回来。
     """
 
-    @unittest.expectedFailure
     def test_dark_theme_class_keeps_selected_accent_variant(self):
-        """§5.9 规则 3 + §5.2：`.ming-theme-dark` 里的 accent 应跟随所选 accent 变体。
-
-        现状：`gen.render_css()` 用 `T.COLOR_DARK[name]` 硬编码深色块，绕过了
-        `_accent_triplet()`，因此无论 accent=blue/green/purple/orange/red，
-        `.ming-theme-dark` 里的 --ming-color-accent 恒为 teal 的 #4FB3A2。
-        后果：运行时从浅色切到深色（加 .ming-theme-dark 类）时，非 teal 的强调色
-        会掉回青绿。契约 §5.2 已给出这些 accent 的深色值。
-        """
+        """深色块 accent 三件套 == 该 accent 在契约 §5.2 里的深色值，且 != 浅色值。"""
         variants = contract_accent_variants()
-        for accent, (_, _, _, _) in variants.items():
+        self.assertEqual(len(variants), 6, "契约 §5.2 的强调色变体表解析不全")
+        for accent, (light_accent, _, _, _) in variants.items():
             built = build("light", False, accent, True)
             block = built["css"].split(".ming-theme-dark {", 1)[1].split("\n}", 1)[0]
             values = dict(re.findall(r"(--ming-[a-z0-9-]+):\s*([^;]+);", block))
-            with self.subTest(accent=accent):
+            dark_tokens = build("dark", False, accent, True)["tokens"]
+            with self.subTest(accent=accent, token="color-accent"):
                 self.assertEqual(
                     values["--ming-color-accent"],
-                    build("dark", False, accent, True)["tokens"]["color-accent"],
+                    dark_tokens["color-accent"],
                     "accent=%s：.ming-theme-dark 块里的强调色没有跟随 accent 变体" % accent,
                 )
+            with self.subTest(accent=accent, token="color-accent"):
+                self.assertNotEqual(
+                    values["--ming-color-accent"], light_accent,
+                    "accent=%s：深色块的强调色与浅色值相同，深底对比度不足（§5.2 745）" % accent,
+                )
+            for token in ("--ming-color-accent-strong", "--ming-color-accent-soft"):
+                with self.subTest(accent=accent, token=token):
+                    self.assertEqual(
+                        values[token], dark_tokens[token[len("--ming-"):]],
+                        "accent=%s：深色块的 %s 没有跟随 accent 变体" % (accent, token),
+                    )
+
 
 
 # ---------------------------------------------------------------------------

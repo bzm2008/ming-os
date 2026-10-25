@@ -424,15 +424,20 @@ def render_gtk414(
 # ---------------------------------------------------------------------------
 # 1. 组装基准令牌表（未应用关怀模式）
 # ---------------------------------------------------------------------------
-def _accent_triplet(settings: Settings) -> Tuple[str, str, str]:
-    """按 appearance.accent 取 (accent, accent-strong, accent-soft)（契约 §5.2 735–742）。"""
+def _accent_triplet(settings: Settings, dark: Optional[bool] = None) -> Tuple[str, str, str]:
+    """按 appearance.accent 取 (accent, accent-strong, accent-soft)（契约 §5.2 735–742）。
+
+    `dark` 显式指定要取哪一套明暗值；缺省时跟随 `settings.dark`。
+    `.ming-theme-dark` 块必须用 `dark=True` 调用 —— 该块表达的是"另一套明暗值"，
+    与当前 `settings.dark` 无关（见 `render_css`）。
+    """
     accent = settings.accent
     if accent not in T.ACCENT_VARIANTS:
         # custom：契约只给"亮度 ×0.85 / ×0.92 + 去饱和"的定性描述，没有可复现算法
         # → 不发明，回退 teal（调用方会在 gaps 里记一条）。
         accent = "teal"
     light_a, light_s, light_soft, dark_a, dark_s, dark_soft = T.ACCENT_VARIANTS[accent]
-    if settings.dark:
+    if settings.dark if dark is None else dark:
         return dark_a, dark_s, dark_soft
     return light_a, light_s, light_soft
 
@@ -713,8 +718,17 @@ def render_css(
     dark_names = sorted(n for n in css_names if T.category_of(n) == "color")
     out.append("/* 主题作用域（契约 §5.9 规则 3）：加 .ming-theme-dark 即切到深色调色板。 */")
     out.append(".ming-theme-dark {")
+    # 非 accent 令牌照旧取冻结深色表；accent 三件套必须跟随所选 accent 变体，
+    # 否则 accent=blue/green/… 的用户运行时切深色会掉回 teal（契约 §5.2 735–742）。
+    dark_accent, dark_accent_strong, dark_accent_soft = _accent_triplet(settings, dark=True)
+    dark_accent_values = {
+        "color-accent": dark_accent,
+        "color-accent-strong": dark_accent_strong,
+        "color-accent-soft": dark_accent_soft,
+    }
     for name in dark_names:
-        out.append("  %s: %s;" % (T.css_var(name), T.COLOR_DARK[name]))
+        value = dark_accent_values.get(name, T.COLOR_DARK[name])
+        out.append("  %s: %s;" % (T.css_var(name), value))
     out.append("}")
     out.append("")
 
