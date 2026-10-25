@@ -1,6 +1,6 @@
 # 职责：ming-wm 的构建定义（作为 desktop/ 顶层项目的 subdir 被包含）。
 # 契约：docs/build/desktop-build.md
-# 状态：M1 —— 7 个源文件 + 标题栏文字（DE-MING-2650 P1-4）
+# 状态：M1 —— 9 个源文件（P1-7 加入 monitor.c 多显示器）
 # 负责人：ming-wm（窗口管理 + 合成，C11 + xcb，单进程）
 
 # 注意：这里不调用 project()。顶层 desktop/meson.build 已经声明了 C11 /
@@ -17,6 +17,10 @@
 # 刻意不引入 Xft/Pango：合成器是纯 xcb，Xft 会把 Xlib 拖进来（且不支持
 # 我们要的 glyphset 精细控制）。FreeType + fontconfig 是最小可行组合。
 xcb_dep = dependency('xcb', version: '>= 1.13')
+# RandR 1.5（P1-7 多显示器）：get_monitors 需要 1.5 请求，但客户端库 1.12+
+# 就带这些绑定。required: true —— 多显示器是契约 §8.3/§9 的硬要求，
+# 缺库时宁可构建失败，也不要静默退化成"整个 screen 一块屏"。
+xcb_randr_dep = dependency('xcb-randr', version: '>= 1.12')
 xcb_render_dep = dependency('xcb-render', version: '>= 1.13', required: false)
 xcb_composite_dep = dependency('xcb-composite', version: '>= 1.13', required: false)
 xcb_damage_dep = dependency('xcb-damage', version: '>= 1.13', required: false)
@@ -39,9 +43,10 @@ ming_wm_sources = files(
   'src/input.c',
   'src/ping.c',
   'src/titlebar-text.c',
+  'src/monitor.c',
 )
 
-ming_wm_deps = [xcb_dep, freetype_dep, fontconfig_dep]
+ming_wm_deps = [xcb_dep, xcb_randr_dep, freetype_dep, fontconfig_dep]
 foreach d : [xcb_render_dep, xcb_composite_dep, xcb_damage_dep]
   if d.found()
     ming_wm_deps += d
@@ -66,7 +71,7 @@ endif
 
 summary({
   'ming-wm version': meson.project_version(),
-  'sources built': 'M1: main/wm/composite/geometry/ewmh/input/ping/titlebar-text (8 files)',
+  'sources built': 'M1: main/wm/composite/geometry/ewmh/input/ping/titlebar-text/monitor (9 files)',
   'titlebar text': 'freetype2 + fontconfig -> XRender glyphs',
   'tests enabled': get_option('tests'),
 }, section: 'ming-wm')

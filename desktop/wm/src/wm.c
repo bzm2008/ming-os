@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include <xcb/xcb.h>
+#include <xcb/randr.h>
 
 #include "ming-wm.h"
 
@@ -76,6 +77,13 @@ typedef struct ming_client {
      * reparent 前对目标窗口置位，其 UnmapNotify 到达时消费掉。
      * 用 per-client 而不是全局计数器：全局计数会被无关窗口吃掉（见上方注释）。 */
     bool ignore_unmap_self;
+    /* DE-MING-2650 P1-7：窗口归属哪块屏（wm->monitors 的下标）。
+     * manage 时按中心点决定；热插拔后若越界钳到 0。
+     * 全屏/最大化的目标矩形一律取 monitors[monitor_index]（契约 §8.3）。 */
+    int monitor_index;
+    /* 最大化前的几何快照（退出最大化时恢复）。与 saved_geom（全屏快照）
+     * 分开保存：全屏与最大化是两条独立的状态机，互相不覆盖对方的快照。 */
+    ming_rect_t maximized_saved_geom;
     struct ming_client *next;
 } ming_client_t;
 
@@ -89,8 +97,17 @@ typedef struct {
     xcb_window_t active;
     uint32_t ndesktops;
     uint32_t current_desktop;
-    ming_rect_t monitor;         /* 主显示器（契约 ADR-04：workarea 仅主显示器） */
+    ming_rect_t monitor;         /* 主显示器 = monitors[0]（契约 ADR-04：workarea 仅主显示器） */
     ming_rect_t workarea;
+    /* DE-MING-2650 P1-7：RandR 枚举出来的活动显示器列表。
+     * monitor 字段保留为 monitors[0] 的别名，专门给 EWMH 属性用
+     * （_NET_WORKAREA / _NET_DESKTOP_GEOMETRY 语义不变，ADR-04）；
+     * 窗口几何一律走 monitors[cl->monitor_index]，两者用途不混。 */
+    ming_rect_t monitors[MING_MAX_MONITORS];
+    size_t monitor_count;        /* >= 1（最差退化为整个 screen） */
+    bool randr_available;        /* RandR 扩展存在（决定要不要选 ScreenChange） */
+    uint8_t randr_event_base;    /* RandR 事件编号基址 */
+    uint64_t last_monitor_poll_ms;  /* 显示器轮询兜底的上次时间 */
     bool showing_desktop;
     bool replace;
     uint32_t fullscreen_refcount;
@@ -109,6 +126,8 @@ static void client_top_rect(const ming_client_t *cl, ming_rect_t *out)
 }
 
 static void unmanage_window_from(ming_wm_t *wm, xcb_window_t win, const char *why);
+/* P1-7：manage_window 里就要定归属（加框前），实现放在显示器一节。 */
+static void client_update_monitor(ming_wm_t *wm, ming_client_t *cl);
 
 static uint64_t now_ms(void)
 {
@@ -673,6 +692,11 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now)
 
     cl->ping_supported = client_declares_ping(wm, win);
 
+    /* P1-7 契约 §9：按窗口**中心点**落在哪块屏决定归属（跨屏时以中心为准）；
+     * 中心点都不在则取重叠面积最大的那块。必须在 decorate_and_map 之前算，
+     * 因为加框后的几何要基于正确的屏。 */
+    client_update_monitor(wm, cl);
+
     /* 追加到链表尾部 = manage 顺序 = _NET_CLIENT_LIST 顺序（契约 §2.2） */
     if (wm->clients == NULL) {
         wm->clients = cl;
@@ -946,6 +970,160 @@ static void titlebar_redraw_all(ming_wm_t *wm)
     }
 }
 
+/* ------------------------------------------------------ 显示器 §9（P1-7） */
+
+/* 前向声明：热插拔后要重算全屏窗口几何（定义在全屏序列之后）。 */
+static void fullscreen_enter(ming_wm_t *wm, ming_client_t *cl);
+static void fullscreen_leave(ming_wm_t *wm, ming_client_t *cl);
+static void apply_maximized(ming_wm_t *wm, ming_client_t *cl);
+static void titlebar_redraw(ming_wm_t *wm, ming_client_t *cl);
+
+/* 取窗口所在显示器的矩形。monitor_index 越界时（热插拔把屏拿掉了）钳到 0，
+ * 并且顺手把 cl 的字段改回合法值 —— 否则每次几何计算都要重新钳一遍。 */
+static const ming_rect_t *client_monitor(ming_wm_t *wm, ming_client_t *cl)
+{
+    if (wm->monitor_count == 0u) {
+        return &wm->monitor;      /* 理论上不会发生（枚举至少 1 个） */
+    }
+    if (cl->monitor_index < 0 || (size_t)cl->monitor_index >= wm->monitor_count) {
+        cl->monitor_index = 0;
+    }
+    return &wm->monitors[cl->monitor_index];
+}
+
+/* 按窗口当前几何重算归属（manage 时 + 窗口移动后调用）。 */
+static void client_update_monitor(ming_wm_t *wm, ming_client_t *cl)
+{
+    cl->monitor_index = ming_monitor_for_rect(&cl->client_geom, wm->monitors,
+                                              wm->monitor_count);
+}
+
+/* 重新枚举显示器。返回 true 表示"显示器布局变了"（数量或任一矩形不同）。
+ *
+ * 契约 §9 热插拔三件事：
+ *   1) 窗口 monitor_index 越界 → 钳到 0（由 client_monitor 兜底）；
+ *   2) 已有全屏窗口不能突然跨屏 → 按新布局重算它的几何；
+ *   3) _NET_WORKAREA/_NET_DESKTOP_GEOMETRY 语义不变（ADR-04，只描述主显示器），
+ *      但主显示器本身变了就要重发属性。
+ */
+static bool monitors_refresh(ming_wm_t *wm)
+{
+    ming_rect_t fresh[MING_MAX_MONITORS];
+    size_t n;
+    size_t i;
+    bool changed = false;
+
+    memset(fresh, 0, sizeof(fresh));
+    n = ming_monitors_query(wm->c, wm->root, wm->screen, true, fresh, MING_MAX_MONITORS);
+    if (n == 0u) {
+        /* 枚举彻底失败：保留旧列表（比清空安全 —— 清空会让全屏窗口变 0x0）。 */
+        return false;
+    }
+
+    if (n != wm->monitor_count) {
+        changed = true;
+    } else {
+        for (i = 0u; i < n; i++) {
+            if (fresh[i].x != wm->monitors[i].x || fresh[i].y != wm->monitors[i].y
+                || fresh[i].w != wm->monitors[i].w || fresh[i].h != wm->monitors[i].h) {
+                changed = true;
+                break;
+            }
+        }
+    }
+    memcpy(wm->monitors, fresh, n * sizeof(fresh[0]));
+    wm->monitor_count = n;
+    wm->monitor = wm->monitors[0];   /* EWMH 属性仍只看主显示器（ADR-04） */
+    wm->workarea = geometry_workarea(&wm->monitor, NULL, 0u);
+    return changed;
+}
+
+/* 显示器布局变化后的几何重算（契约 §9 热插拔）。
+ *
+ * 关键：**已经全屏的窗口按新布局重新铺**，而不是让它保持旧矩形。
+ * 旧矩形在 --delmonitor 之后可能指向一块已经不存在的屏（窗口悬空、跨屏），
+ * 这正是任务书里"不要让已有的全屏窗口突然跨屏"要防的。 */
+static void monitors_apply_layout_change(ming_wm_t *wm)
+{
+    ming_client_t *it;
+
+    for (it = wm->clients; it != NULL; it = it->next) {
+        int before = it->monitor_index;
+        const ming_rect_t *mon;
+
+        client_update_monitor(wm, it);   /* 按新布局重算归属 */
+        mon = client_monitor(wm, it);
+
+        if (it->fullscreen) {
+            /* 全屏窗口：直接按新屏铺满。不重进 fullscreen_enter ——
+             * 那会覆盖 saved_geom 快照（窗口退出全屏后就回不到原位置了）。 */
+            ming_rect_t target = geometry_fullscreen_rect(mon);
+            uint32_t vals[4];
+
+            vals[0] = (uint32_t)target.x;
+            vals[1] = (uint32_t)target.y;
+            vals[2] = (uint32_t)target.w;
+            vals[3] = (uint32_t)target.h;
+            if (it->frame != XCB_WINDOW_NONE) {
+                xcb_configure_window(wm->c, it->frame,
+                                     XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
+                                     | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT,
+                                     vals);
+            }
+            xcb_configure_window(wm->c, it->win,
+                                 XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
+                                 | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, vals);
+            it->client_geom = target;
+            if (it->frame != XCB_WINDOW_NONE) {
+                composite_update_window(wm->c, it->frame, &target, it->mapped, true);
+            }
+            printf("[ming-wm] monitors: refit fullscreen 0x%08x -> %dx%d+%d+%d\n",
+                   it->win, target.w, target.h, target.x, target.y);
+        } else if (it->maximized_v || it->maximized_h) {
+            /* 最大化窗口：按新屏重算（apply_maximized 内部取 client_monitor）。 */
+            apply_maximized(wm, it);
+            printf("[ming-wm] monitors: refit maximized 0x%08x -> %dx%d+%d+%d\n",
+                   it->win, it->client_geom.w, it->client_geom.h,
+                   it->client_geom.x, it->client_geom.y);
+        } else if (before != it->monitor_index) {
+            /* 普通窗口：归属变了但几何不动（不擅自搬用户的窗口）。
+             * 只要保证它不会完全落在已消失的那块屏外即可。 */
+            ming_rect_t clamped = geometry_clamp_to_screen(&it->client_geom, mon);
+            if (clamped.x != it->client_geom.x || clamped.y != it->client_geom.y
+                || clamped.w != it->client_geom.w || clamped.h != it->client_geom.h) {
+                ming_rect_t fg;
+                uint32_t ff[4];
+                uint32_t cw[2];
+
+                it->client_geom = clamped;
+                fg = geometry_frame_rect(&it->client_geom, MING_FRAME_LEFT,
+                                         MING_FRAME_RIGHT, MING_FRAME_TOP,
+                                         MING_FRAME_BOTTOM);
+                ff[0] = (uint32_t)fg.x; ff[1] = (uint32_t)fg.y;
+                ff[2] = (uint32_t)fg.w; ff[3] = (uint32_t)fg.h;
+                if (it->frame != XCB_WINDOW_NONE) {
+                    xcb_configure_window(wm->c, it->frame,
+                                         XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
+                                         | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT,
+                                         ff);
+                }
+                cw[0] = (uint32_t)it->client_geom.w;
+                cw[1] = (uint32_t)it->client_geom.h;
+                xcb_configure_window(wm->c, it->win,
+                                     XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, cw);
+                printf("[ming-wm] monitors: clamp 0x%08x -> %dx%d+%d+%d\n",
+                       it->win, it->client_geom.w, it->client_geom.h,
+                       it->client_geom.x, it->client_geom.y);
+            }
+        }
+    }
+    /* ADR-04：workarea/desktop-geometry 仍只描述主显示器，但主显示器变了要重发。 */
+    publish_workarea(wm);
+    publish_desktop_props(wm);
+    titlebar_redraw_all(wm);
+    xcb_flush(wm->c);
+}
+
 /* ---------------------------------------------------------- 全屏序列 §8.2 */
 
 /* 契约 §8.2：12 步进入序列，顺序不可交换。 */
@@ -964,8 +1142,12 @@ static void fullscreen_enter(ming_wm_t *wm, ming_client_t *cl)
     cl->fullscreen = true;
     cl->hidden = false;
 
-    /* 2) 目标矩形 = 窗口所在显示器的完整矩形（不扣 strut/dock） */
-    target = geometry_fullscreen_rect(&wm->monitor);
+    /* 2) 目标矩形 = **窗口所在显示器**的完整矩形（不扣 strut/dock）。
+     * 契约 §8.3：只覆盖窗口所在的那一块屏，其它屏的窗口和 dock 不受影响。
+     * 归属在 manage 时按中心点定过，这里重新算一次 —— 窗口可能在进入全屏
+     * 之前被移动到了另一块屏（"移动到另一块屏后再全屏必须按新的那块屏"）。 */
+    client_update_monitor(wm, cl);
+    target = geometry_fullscreen_rect(client_monitor(wm, cl));
 
     /* 3) 保留 MAXIMIZED 原子（不生效）——本 M1 不改动其值 */
 
@@ -984,7 +1166,23 @@ static void fullscreen_enter(ming_wm_t *wm, ming_client_t *cl)
                              | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, vals);
         /* client 在 frame 内的位置也要归零：extents 已写 0，client 若还停在
          * 旧的 (left, top) 偏移上，屏幕绝对坐标就会差 (1, 28)（实测 bug01），
-         * xwininfo 读出 1280x800+1+28 而不是 +0+0。 */
+         * xwininfo 读出 1280x800+1+28 而不是 +0+0。
+         *
+         * P1-7 修正：client 此刻 reparent 在 frame 里，它的 x/y 是**相对 frame**
+         * 的。以前直接写屏幕绝对坐标是对的，只因为目标恒为 +0+0 —— 单屏下
+         * 两者恰好相等。多屏后右屏目标是 +1280+0，再写绝对坐标就会让 client
+         * 在 frame 内偏移 1280px（窗口内容跑到屏外）。正确值是 frame 内的 (0,0)：
+         * frame 已经在 target 位置，client 填满它。 */
+        {
+            uint32_t inner[2] = { 0u, 0u };
+            uint32_t size[2] = { (uint32_t)target.w, (uint32_t)target.h };
+            xcb_configure_window(wm->c, cl->win,
+                                 XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, inner);
+            xcb_configure_window(wm->c, cl->win,
+                                 XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, size);
+        }
+    } else {
+        /* CSD：没有 frame，client 直接挂在 root 上 → 用屏幕绝对坐标。 */
         xcb_configure_window(wm->c, cl->win,
                              XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
                              | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, vals);
@@ -1047,14 +1245,26 @@ static void fullscreen_leave(ming_wm_t *wm, ming_client_t *cl)
         xcb_configure_window(wm->c, cl->frame,
                              XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
                              | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, vals);
-        /* 对称：退出全屏时 client 在 frame 内的偏移由 reparent 到 root 的
-         * unmanage 路径或下次 decorate 决定；这里只把 client 的绝对位置
-         * 对齐 saved_geom（与 frame 同步），尺寸同样恢复。 */
+        /* client 仍在 frame 里 → 位置是**相对 frame**的。frame 已按 saved_geom
+         * 摆好，client 回到 frame 内的装饰偏移 (left, top)，尺寸取 saved_geom。
+         * （以前这里写屏幕绝对坐标，单屏 +0+0 时恰好蒙对，多屏就错位。） */
+        {
+            uint32_t inner[2] = { (uint32_t)MING_FRAME_LEFT, (uint32_t)MING_FRAME_TOP };
+            uint32_t size[2] = { (uint32_t)cl->saved_geom.w, (uint32_t)cl->saved_geom.h };
+            xcb_configure_window(wm->c, cl->win,
+                                 XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, inner);
+            xcb_configure_window(wm->c, cl->win,
+                                 XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, size);
+        }
+    } else {
+        /* CSD：client 挂在 root 上 → 屏幕绝对坐标。 */
         xcb_configure_window(wm->c, cl->win,
                              XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
                              | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, vals);
     }
     cl->client_geom = cl->saved_geom;
+    /* 退出全屏后归属可能变了（窗口回到别的屏上）→ 重算。 */
+    client_update_monitor(wm, cl);
 
     /* 5) 恢复 allowed actions（M1：恢复为完整集合） */
     {
@@ -1081,6 +1291,116 @@ static void fullscreen_leave(ming_wm_t *wm, ming_client_t *cl)
     printf("[ming-wm] fullscreen leave 0x%08x -> %dx%d+%d+%d refcount=%u\n",
            cl->win, cl->saved_geom.w, cl->saved_geom.h,
            cl->saved_geom.x, cl->saved_geom.y, wm->fullscreen_refcount);
+    fflush(stdout);
+}
+
+/* ------------------------------------------------------- 最大化（P1-7） */
+
+/* 契约 §8.3 的同一条规则也适用于最大化：铺满**窗口所在的那块屏**，
+ * 而不是整个 X screen（否则双屏用户的窗口会横跨两块屏）。
+ *
+ * 与全屏的区别：最大化保留装饰（标题栏还在），并且扣掉 workarea 的 strut
+ * 是不做的 —— ADR-04 明确 workarea 只描述主显示器，用它去算副屏的最大化
+ * 矩形会把副屏裁错。这里统一用显示器完整矩形减去装饰厚度。 */
+static void apply_maximized(ming_wm_t *wm, ming_client_t *cl)
+{
+    const ming_rect_t *mon = client_monitor(wm, cl);
+    ming_rect_t want;
+    ming_rect_t fg;
+    uint32_t ff[4];
+    uint32_t cw[2];
+
+    if (!cl->maximized_v && !cl->maximized_h) {
+        return;
+    }
+    /* 单轴最大化：另一个轴保持当前尺寸/位置。 */
+    want = cl->client_geom;
+    if (cl->maximized_h) {
+        want.w = mon->w;
+    }
+    if (cl->maximized_v) {
+        want.h = mon->h;
+    }
+    /* 扣掉装饰：frame 比 client 大 (left+right, top+bottom)。
+     * 要让 **frame** 恰好等于显示器矩形（而不是 client 等于），
+     * client 就得同时内缩尺寸**和原点**：
+     *   frame.x = client.x - left = mon.x  →  client.x = mon.x + left
+     *   frame.w = client.w + left + right = mon.w  →  client.w = mon.w - left - right
+     * 只扣尺寸不内缩原点会让 frame 跑到 mon.x-1 / mon.y-28（实测 +1279-28）。 */
+    if (cl->frame != XCB_WINDOW_NONE) {
+        if (cl->maximized_h) {
+            want.x = mon->x + (int32_t)MING_FRAME_LEFT;
+            want.w -= (int32_t)(MING_FRAME_LEFT + MING_FRAME_RIGHT);
+        }
+        if (cl->maximized_v) {
+            want.y = mon->y + (int32_t)MING_FRAME_TOP;
+            want.h -= (int32_t)(MING_FRAME_TOP + MING_FRAME_BOTTOM);
+        }
+    } else {
+        /* CSD：没有 frame，client 自己就是顶层 → 直接用显示器矩形。 */
+        if (cl->maximized_h) { want.x = mon->x; }
+        if (cl->maximized_v) { want.y = mon->y; }
+    }
+    if (want.w < 1) { want.w = 1; }
+    if (want.h < 1) { want.h = 1; }
+
+    cl->client_geom = want;
+    fg = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT, MING_FRAME_RIGHT,
+                             MING_FRAME_TOP, MING_FRAME_BOTTOM);
+    ff[0] = (uint32_t)fg.x; ff[1] = (uint32_t)fg.y;
+    ff[2] = (uint32_t)fg.w; ff[3] = (uint32_t)fg.h;
+    if (cl->frame != XCB_WINDOW_NONE) {
+        xcb_configure_window(wm->c, cl->frame,
+                             XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
+                             | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, ff);
+    }
+    cw[0] = (uint32_t)cl->client_geom.w;
+    cw[1] = (uint32_t)cl->client_geom.h;
+    xcb_configure_window(wm->c, cl->win,
+                         XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, cw);
+    if (cl->frame != XCB_WINDOW_NONE) {
+        ming_rect_t tr;
+        client_top_rect(cl, &tr);
+        composite_update_window(wm->c, cl->frame, &tr, cl->mapped, cl->fullscreen);
+        titlebar_redraw(wm, cl);
+    }
+    printf("[ming-wm] maximize 0x%08x mon=%d -> %dx%d+%d+%d (h=%d v=%d)\n",
+           cl->win, cl->monitor_index, cl->client_geom.w, cl->client_geom.h,
+           cl->client_geom.x, cl->client_geom.y,
+           cl->maximized_h ? 1 : 0, cl->maximized_v ? 1 : 0);
+    fflush(stdout);
+}
+
+/* 退出最大化：恢复快照（契约 §3：状态与几何必须一起回滚）。 */
+static void unmaximize(ming_wm_t *wm, ming_client_t *cl)
+{
+    ming_rect_t fg;
+    uint32_t ff[4];
+    uint32_t cw[2];
+
+    cl->client_geom = cl->maximized_saved_geom;
+    fg = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT, MING_FRAME_RIGHT,
+                             MING_FRAME_TOP, MING_FRAME_BOTTOM);
+    ff[0] = (uint32_t)fg.x; ff[1] = (uint32_t)fg.y;
+    ff[2] = (uint32_t)fg.w; ff[3] = (uint32_t)fg.h;
+    if (cl->frame != XCB_WINDOW_NONE) {
+        xcb_configure_window(wm->c, cl->frame,
+                             XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
+                             | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, ff);
+    }
+    cw[0] = (uint32_t)cl->client_geom.w;
+    cw[1] = (uint32_t)cl->client_geom.h;
+    xcb_configure_window(wm->c, cl->win,
+                         XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, cw);
+    if (cl->frame != XCB_WINDOW_NONE) {
+        ming_rect_t tr;
+        client_top_rect(cl, &tr);
+        composite_update_window(wm->c, cl->frame, &tr, cl->mapped, cl->fullscreen);
+        titlebar_redraw(wm, cl);
+    }
+    client_update_monitor(wm, cl);
+    printf("[ming-wm] unmaximize 0x%08x -> %dx%d+%d+%d\n", cl->win,
+           cl->client_geom.w, cl->client_geom.h, cl->client_geom.x, cl->client_geom.y);
     fflush(stdout);
 }
 
@@ -1258,7 +1578,15 @@ static void handle_configure_request(ming_wm_t *wm, xcb_configure_request_event_
                 }
             }
         }
-        want = geometry_clamp_to_screen(&want, &wm->monitor);
+        /* P1-7：按窗口**所在显示器**约束，而不是主显示器。用 wm->monitor（主屏）
+         * 会把右屏的窗口强行拽回左屏 —— 双屏下等于禁用第二块屏。
+         * 先按新几何重算归属（窗口可能被 resize/移动到了另一块屏）。 */
+        {
+            ming_rect_t probe = want;
+            cl->monitor_index = ming_monitor_for_rect(&probe, wm->monitors,
+                                                      wm->monitor_count);
+        }
+        want = geometry_clamp_to_screen(&want, client_monitor(wm, cl));
         cl->client_geom = want;
         {
             uint32_t fv[4] = { (uint32_t)cl->client_geom.x, (uint32_t)cl->client_geom.y,
@@ -1323,6 +1651,26 @@ static void handle_wm_state_request(ming_wm_t *wm, xcb_client_message_event_t *e
     }
     for (i = 0; i < 2; i++) {
         if (tgt[i] != NULL) { *tgt[i] = want[i]; }
+    }
+    /* P1-7：最大化必须真的改几何（以前只翻状态位，窗口尺寸不变 —— 双屏下
+     * 这条路径等于什么都没做）。先拍快照再应用；退出时回滚。
+     * 全屏优先：全屏期间忽略最大化请求（契约 §8.5 状态互斥）。 */
+    {
+        bool was_max = (cl->maximized_v || cl->maximized_h);
+        bool now_max = (cl->maximized_v || cl->maximized_h);
+
+        if (!cl->fullscreen) {
+            if (now_max && !was_max) {
+                cl->maximized_saved_geom = cl->client_geom;
+                client_update_monitor(wm, cl);
+                apply_maximized(wm, cl);
+            } else if (now_max && was_max) {
+                client_update_monitor(wm, cl);
+                apply_maximized(wm, cl);
+            } else if (!now_max && was_max) {
+                unmaximize(wm, cl);
+            }
+        }
     }
     /* 契约 §3.2：STICKY ↔ _NET_WM_DESKTOP == 0xFFFFFFFF 同步 */
     if (cl->sticky) {
@@ -1444,10 +1792,29 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace)
     }
     wm.screen = iter.data;
     wm.root = wm.screen->root;
-    wm.monitor.x = 0;
-    wm.monitor.y = 0;
-    wm.monitor.w = (int32_t)wm.screen->width_in_pixels;
-    wm.monitor.h = (int32_t)wm.screen->height_in_pixels;
+    /* P1-7 契约 §9：先枚举显示器，再算 workarea。
+     * 单屏时 monitors[0] == 整个 screen，行为与 P1-7 之前完全一致（退化保证）。 */
+    {
+        const xcb_query_extension_reply_t *rrext = xcb_get_extension_data(c, &xcb_randr_id);
+        wm.randr_available = (rrext != NULL && rrext->present);
+        wm.randr_event_base = wm.randr_available ? rrext->first_event : 0u;
+        if (wm.randr_available) {
+            /* 订阅热插拔：ScreenChangeNotify 是 RandR 的 1 号事件。 */
+            xcb_randr_select_input(c, wm.root, XCB_RANDR_NOTIFY_MASK_SCREEN_CHANGE);
+        }
+        wm.monitor_count = ming_monitors_query(c, wm.root, wm.screen, true,
+                                               wm.monitors, MING_MAX_MONITORS);
+        if (wm.monitor_count == 0u) {
+            /* 枚举函数保证 >= 1，这里是双保险：绝不留下 0 个显示器。 */
+            wm.monitors[0].x = 0;
+            wm.monitors[0].y = 0;
+            wm.monitors[0].w = (int32_t)wm.screen->width_in_pixels;
+            wm.monitors[0].h = (int32_t)wm.screen->height_in_pixels;
+            wm.monitor_count = 1u;
+        }
+        ming_monitor_log(wm.monitors, wm.monitor_count);
+    }
+    wm.monitor = wm.monitors[0];   /* ADR-04：EWMH 属性只描述主显示器 */
     wm.workarea = geometry_workarea(&wm.monitor, NULL, 0u);
 
     /* 契约 §1：接管 SubstructureRedirect（已有 WM 时返回 BadAccess） */
@@ -1545,6 +1912,22 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace)
                 break;
             }
             wm_ping_sweep(&wm);
+            /* 契约 §9 热插拔兜底：RandR 不保证为 --setmonitor 发事件，
+             * 所以按 MING_MONITOR_POLL_MS 主动对账一次。只在布局真变了时
+             * 才重算几何，正常情况是一次 get_monitors + 一次比较。 */
+            if (wm.randr_available) {
+                uint64_t now = now_ms();
+                if (now - wm.last_monitor_poll_ms >= MING_MONITOR_POLL_MS) {
+                    wm.last_monitor_poll_ms = now;
+                    if (monitors_refresh(&wm)) {
+                        printf("[ming-wm] monitor layout changed (poll): %zu monitor(s)\n",
+                               wm.monitor_count);
+                        fflush(stdout);
+                        ming_monitor_log(wm.monitors, wm.monitor_count);
+                        monitors_apply_layout_change(&wm);
+                    }
+                }
+            }
             xcb_flush(c);
             composite_poll();
             {
@@ -1714,6 +2097,23 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace)
             break;
         }
         default:
+            /* RandR 事件（response_type 在 first_event 之后）——
+             * 契约 §9 热插拔：屏幕/显示器布局变化后重新枚举。
+             * 放在 default 里是因为事件编号是运行期才知道的（first_event 不是
+             * 编译期常量，不能写进 case 标签）。 */
+            if (wm.randr_available
+                && (ev->response_type & ~0x80u)
+                   == (uint8_t)(wm.randr_event_base + XCB_RANDR_SCREEN_CHANGE_NOTIFY)) {
+                bool changed = monitors_refresh(&wm);
+                printf("[ming-wm] RandR ScreenChangeNotify: monitors=%zu changed=%s\n",
+                       wm.monitor_count, changed ? "yes" : "no");
+                fflush(stdout);
+                if (changed) {
+                    ming_monitor_log(wm.monitors, wm.monitor_count);
+                    monitors_apply_layout_change(&wm);
+                }
+                break;
+            }
             /* Damage 扩展事件（response_type 在 first_event 之后）走 default。 */
             composite_handle_damage_event(ev);
             break;

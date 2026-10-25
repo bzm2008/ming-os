@@ -219,6 +219,20 @@ typedef struct {
     int32_t w, h;
 } ming_rect_t;
 
+/* 契约 §9：WM 跟踪的显示器数量上限（静态数组，避免热插拔时的堆所有权问题）。
+ * 8 屏工作站是现实上限，16 留一倍余量。 */
+#define MING_MAX_MONITORS 16
+
+/* 契约 §9 热插拔兜底轮询周期（毫秒）。
+ *
+ * 为什么需要兜底：RandR 的 ScreenChangeNotify 由 CRTC/output 变化触发，但
+ * **RRSetMonitor（--setmonitor）本身不保证发事件** —— 实测 Xvfb 上完全不发
+ * （xrandr --delmonitor/--setmonitor 静默，只有 --output 改动才发）。
+ * 只靠事件会让"手工改显示器布局"这条路径永远不生效。
+ * 500ms 一次 get_monitors 的代价可以忽略（一次 round-trip，比 20ms 的主循环
+ * 空转便宜得多），且只在布局真变了时才做几何重算。 */
+#define MING_MONITOR_POLL_MS 500
+
 /* 契约 §5.1/§5.2 的 strut（已归一化到屏幕坐标，恒 >= 0）。 */
 typedef struct {
     uint32_t left, right, top, bottom;
@@ -301,6 +315,31 @@ void geometry_apply_size_hints(int32_t *w, int32_t *h,
 
 /* 契约 §6.2：把矩形约束在给定屏幕内（窗口不越界，T-MON-04/06）。 */
 ming_rect_t geometry_clamp_to_screen(const ming_rect_t *rect, const ming_rect_t *screen);
+
+/* ---------------------------------------------------------------------------
+ * monitor.c —— 显示器枚举与窗口归属（DE-MING-2650 P1-7）
+ *
+ * 契约 §8.3：全屏只覆盖"窗口所在的那一块屏"；§9：多显示器几何与热插拔。
+ * ADR-04 不变：_NET_WORKAREA / _NET_DESKTOP_GEOMETRY 仍然只描述主显示器
+ * （调用方用 monitors[0]），窗口几何用 monitors[cl->monitor_index]。
+ * ------------------------------------------------------------------------- */
+/* 枚举活动显示器矩形，返回写入 out 的个数（>= 1；最差退化为整个 screen）。
+ * 退化顺序：RandR 1.5 Monitor → RandR 1.2 CRTC 拼接 → 整个 screen（打日志）。
+ * active_only=false 时连非活动 Monitor 一起返回（诊断用）。 */
+size_t ming_monitors_query(xcb_connection_t *c, xcb_window_t root,
+                           const xcb_screen_t *screen, bool active_only,
+                           ming_rect_t *out, size_t cap);
+
+/* 契约 §9：矩形（窗口）中心点是否落在 area 内。边界含左/上，不含右/下。 */
+bool ming_rect_center_in(const ming_rect_t *rect, const ming_rect_t *area);
+
+/* 契约 §9：窗口归属哪块屏 —— 中心点所在的那块；中心点都不在则取重叠面积
+ * 最大者；完全在屏外则归 0（主显示器）。count==0 返回 0。 */
+int ming_monitor_for_rect(const ming_rect_t *rect, const ming_rect_t *monitors,
+                          size_t count);
+
+/* 打印显示器列表（验收要求：日志里能看到每个显示器的 x/y/w/h）。 */
+void ming_monitor_log(const ming_rect_t *monitors, size_t count);
 
 /* ---------------------------------------------------------------------------
  * ping.c —— _NET_WM_PING 心跳状态机（纯逻辑，时钟可注入，可 cmocka 单测）
