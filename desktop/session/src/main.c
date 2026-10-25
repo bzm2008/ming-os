@@ -18,8 +18,10 @@
 #include "session-ipc.h"
 #include "session-autostart.h"
 #include "session-autostart-run.h"
+#include "session-lifecycle.h"
 
 #include <errno.h>
+#include <fcntl.h>        /* O_NONBLOCK：IPC listen fd 必须非阻塞 */
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -486,12 +488,179 @@ static void supervise_once(void)
 /* os.ming.Session1 方法面（M2：简化 IPC；M6 换真 D-Bus）                 */
 /* ------------------------------------------------------------------ */
 
+/* 登出用的两个真实动作。顺序由 session-lifecycle.c 的 ming_logout_run()
+ * 决定（纯逻辑、可单测）：**先** stop_all_children，**再** 置退出标志。
+ * 以前这里只置 g_shutdown_requested = 1，子进程（WM/shell/lock/greeter…）
+ * 全变孤儿继续跑 → 下次登录撞 EXIT_ALREADY_WM。 */
+static void stop_all_children(const char *why);   /* 定义在电源一节 */
+static int logind_call(const char *method, int *exit_code_out);
+static void do_lock(void);                        /* 定义在下一节 */
+
+static void logout_stop_children(void *ud)
+{
+    (void)ud;
+    stop_all_children("SIGTERM before logout");
+}
+
+static void logout_request_exit(void *ud)
+{
+    (void)ud;
+    g_shutdown_requested = 1;
+}
+
 static void do_logout(void)
 {
-    /* 契约 2.2：写 session.json（saved_reason=logout）→ 停止 user target。
-     * M2 简化：写日志 + 请求自身退出（greetd/外层回收）。 */
+    /* 契约 2.2：写 session.json（saved_reason=logout）→ 停止子进程 →
+     * 请求自身退出（greetd/外层回收）。 */
     log_event("logout", "session", ming_save_reason_str(SAVE_REASON_LOGOUT), 0, 0);
-    g_shutdown_requested = 1;
+    const ming_logout_ops ops = {
+        .stop_children = logout_stop_children,
+        .request_exit  = logout_request_exit,
+    };
+    if (!ming_logout_run(&ops, NULL))
+        log_event("warn", "session", "logout orchestration incomplete", -1, 0);
+}
+
+/* 休眠的后端探测与调用（真实 IO；顺序决策在 session-lifecycle.c）。 */
+
+/* /sys/power/state 里是否有 "disk"（= 休眠到磁盘可用）。
+ * 返回 1 有 / 0 没有 / -1 读不到（无此文件、权限不足、内核不支持）。 */
+static int sysfs_hibernate_available(void)
+{
+    FILE *f = fopen("/sys/power/state", "r");
+    if (f == NULL)
+        return -1;
+    char buf[256];
+    size_t n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+    /* 该文件是空格分隔的状态列表，例如 "freeze mem disk"。按 token 精确匹配，
+     * 不能用 strstr —— 否则 "nondisk" 之类会被误判成支持 disk。 */
+    const char *p = buf;
+    while (*p != '\0') {
+        while (*p == ' ' || *p == '\t' || *p == '\n')
+            p++;
+        const char *start = p;
+        while (*p != '\0' && *p != ' ' && *p != '\t' && *p != '\n')
+            p++;
+        size_t len = (size_t)(p - start);
+        if (len == 4 && memcmp(start, "disk", 4) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+/* 写 "disk" 到 /sys/power/state。成功 0；失败 -1 并把原因写进 diag。
+ * 需要 root 或 polkit 授权：普通用户写会 EACCES/EPERM —— 这正是
+ * "后端不可用"，必须如实上报，不能当成功。 */
+static int sysfs_hibernate_request(char *diag, size_t diag_len)
+{
+    int fd = open("/sys/power/state", O_WRONLY | O_CLOEXEC);
+    if (fd < 0) {
+        snprintf(diag, diag_len, "open(/sys/power/state): %s", strerror(errno));
+        return -1;
+    }
+    /* 安全阀（与 power_backend_fallback 同一开关）：取证/CI 环境里绝不能
+     * 因为一条 IPC 就把宿主机的内存镜像写到磁盘上。
+     * 注意本分支只有在**真的**要写内核时才需要判断。 */
+    const char *kill_switch = getenv("MING_SESSION_DISABLE_POWER_SYSCALL");
+    if (kill_switch != NULL && kill_switch[0] != '\0' &&
+        strcmp(kill_switch, "0") != 0) {
+        close(fd);
+        snprintf(diag, diag_len,
+                 "sysfs hibernate skipped: MING_SESSION_DISABLE_POWER_SYSCALL set");
+        return -1;
+    }
+    /* sync(2)：进休眠前把脏页落盘，否则镜像里可能缺最后一段写入。 */
+    sync();
+    ssize_t w = write(fd, "disk", 4);
+    int err = errno;
+    close(fd);
+    if (w != 4) {
+        snprintf(diag, diag_len, "write(disk): %s",
+                 w < 0 ? strerror(err) : "short write");
+        return -1;
+    }
+    return 0;
+}
+
+/* 契约 §2.5 Hibernate()：先 Lock()（安全默认：休眠镜像里不该有解锁的桌面）
+ * → logind Hibernate → /sys/power/state(disk) → 全失败则 Failed。
+ *
+ * 与 P0-3 的 Shutdown/Suspend/Reboot 同类：以前这里只记日志 + 锁屏就回 ok，
+ * 是**假成功**（机器根本没休眠）。现在复用同一套 logind_call() /
+ * 安全阀 / power_action_result 语义。 */
+static power_action_result do_hibernate(void)
+{
+    log_event("hibernate", "session", ming_save_reason_str(SAVE_REASON_SUSPEND), 0, 0);
+    /* 顺序不可交换：先锁屏再休眠。 */
+    do_lock();
+
+    /* 探测后端可用性（纯 IO 探测，决策交给纯逻辑层）。 */
+    ming_power_availability avail = { .logind = true, .sysfs_disk = false };
+    int sysfs_state = sysfs_hibernate_available();
+    avail.sysfs_disk = (sysfs_state == 1);
+    if (sysfs_state < 0)
+        log_event("hibernate", "session", "/sys/power/state unreadable", -1, 0);
+    else if (sysfs_state == 0)
+        log_event("hibernate", "session",
+                  "/sys/power/state has no 'disk' entry", -1, 0);
+
+    ming_power_plan plan = ming_hibernate_plan(&avail);
+    if (plan.count == 0) {
+        /* 连"试哪个后端"都排不出来：如实报 Failed（绝不再假成功）。 */
+        log_event("hibernate-backend", "session",
+                  "no hibernation backend available (logind/sysfs-disk)", -1, 0);
+        log_event("hibernate-failed", "session", "os.ming.Error.Failed", -1, 0);
+        return POWER_ACTION_FAILED;
+    }
+
+    bool attempt_ok[2] = { false, false };
+    for (size_t i = 0; i < plan.count; i++) {
+        ming_power_backend b = plan.order[i];
+        const char *bname = ming_power_backend_name(b);
+        int rc = -1;
+        if (b == MING_POWER_BACKEND_LOGIND) {
+            if (logind_call("Hibernate", &rc) == 0) {
+                attempt_ok[i] = true;
+                log_event("hibernate-backend", "session",
+                          "logind Hibernate accepted", rc, 0);
+                break;
+            }
+            /* dbus-send 不在 PATH（127）或 logind 拒绝：都算后端不可用，
+             * 继续试下一个后端。 */
+            char detail[128];
+            snprintf(detail, sizeof(detail),
+                     "%s Hibernate unavailable; trying next backend", bname);
+            log_event("hibernate-backend", "session", detail, rc, 0);
+            continue;
+        }
+        if (b == MING_POWER_BACKEND_SYSFS_DISK) {
+            char diag[192] = "";
+            if (sysfs_hibernate_request(diag, sizeof(diag)) == 0) {
+                attempt_ok[i] = true;
+                log_event("hibernate-backend", "session",
+                          "sysfs /sys/power/state=disk accepted", 0, 0);
+                break;
+            }
+            /* 普通用户写 /sys/power/state 会 EACCES —— 需要 root 或 polkit。
+             * 这是"后端不可用"的如实记录，不是成功。 */
+            log_event("hibernate-backend", "session",
+                      diag[0] ? diag : "sysfs write failed", -1, 0);
+            continue;
+        }
+        /* 计划里出现未知后端：如实记一条（不静默跳过）。 */
+        char detail[128];
+        snprintf(detail, sizeof(detail), "unknown backend '%s' skipped", bname);
+        log_event("hibernate-backend", "session", detail, -1, 0);
+    }
+
+    if (ming_power_reduce(&plan, attempt_ok) == POWER_ACTION_OK)
+        return POWER_ACTION_OK;
+    log_event("hibernate-failed", "session",
+              "no hibernation backend succeeded (logind/sysfs-disk); "
+              "os.ming.Error.Failed", -1, 0);
+    return POWER_ACTION_FAILED;
 }
 
 static void do_lock(void)
@@ -536,24 +705,12 @@ static void do_lock(void)
     log_event("lock", "lock", "ming-lock spawned", 0, 0);
 }
 
-static void do_hibernate(void)
-{
-    /* 契约 2.5：先 Lock()（session.lock_on_suspend 默认 true）→ login1 Suspend。
-     * 容器无 login1：写 session.json(saved_reason=suspend) + 记日志。 */
-    log_event("hibernate", "session", ming_save_reason_str(SAVE_REASON_SUSPEND), 0, 0);
-    do_lock();
-}
-
 /* ------------------------------------------------------------------ */
-/* 关机 / 重启 / 挂起（契约 §2.3 / §2.4 / §2.5）                         */
+/* 关机 / 重启 / 挂起 / 休眠（契约 §2.3 / §2.4 / §2.5）                   */
 /* ------------------------------------------------------------------ */
 
-/* 后端调用的结果：IPC 要把"真的下发了"和"后端不可用"区分开，不能再像
- * 以前的 do_restart 那样只记日志就回 ok（假成功）。 */
-typedef enum {
-    POWER_ACTION_OK = 0,      /* 后端已受理（真机上机器随后就下去了） */
-    POWER_ACTION_FAILED,      /* 所有后端都失败 → os.ming.Error.Failed */
-} power_action_result;
+/* 后端调用的结果（power_action_result）与"休眠后端顺序"的纯逻辑都在
+ * session-lifecycle.h：那里可单测，这里只做真实 IO。 */
 
 /* 契约 §2.3/§2.4/§2.5 都写明底层调用带 interactive=false —— 动作已经由
  * shell 的确认对话框拍过板，logind 这里不需要（也不该）再弹 polkit 交互。 */
@@ -978,9 +1135,19 @@ static void ipc_serve_once(void)
 {
     if (g_ipc_listen_fd < 0)
         return;
+    /* listen fd 是 O_NONBLOCK（见 ipc_listen）→ 没有待处理连接时 accept
+     * 返回 EAGAIN。**这不是错误**：主循环必须照常往下走，
+     * 否则 supervise_once() 就再也不会执行（组件崩溃不再重启）。
+     * 以前这里 accept 是阻塞的，主循环注释自称"非阻塞轮询"其实不成立。 */
     int fd = accept(g_ipc_listen_fd, NULL, NULL);
-    if (fd < 0)
+    if (fd < 0) {
+        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+            return; /* 正常：没有连接排队 */
+        /* 其余错误（EMFILE/ECONNABORTED…）：记一条，本轮放弃，
+         * 绝不让一次 accept 失败终止会话。 */
+        log_event("ipc-accept-failed", "session", strerror(errno), -1, 0);
         return;
+    }
 
     /* P1-1 第一步：accept 之后、**读帧之前**取对端凭据。
      * SO_PEERCRED 由内核在 connect(2) 时记录，对端无法伪造。 */
@@ -1006,7 +1173,38 @@ static void ipc_serve_once(void)
         return;
     }
 
-    char *req = ming_ipc_recv_frame(fd);
+    /* 读帧带超时（poll + MING_SESSION_IPC_READ_TIMEOUT_MS）：一个连上却不
+     * 发帧的同 uid 客户端以前能让这里永久阻塞，把整个监督循环挂死。
+     * 超时 → 记 event=ipc-read-timeout 并关掉这一个连接，会话继续跑。 */
+    ming_ipc_recv_status rstatus = MING_IPC_RECV_ERROR;
+    char *req = ming_ipc_recv_frame_ex(fd, MING_SESSION_IPC_READ_TIMEOUT_MS,
+                                       &rstatus);
+    if (req == NULL) {
+        const char *why = NULL;
+        switch (rstatus) {
+        case MING_IPC_RECV_TIMEOUT:
+            why = "ipc-read-timeout";
+            break;
+        case MING_IPC_RECV_PEER_CLOSED:
+            why = "ipc-peer-closed";   /* 连上就断：不算会话故障 */
+            break;
+        case MING_IPC_RECV_BAD_FRAME:
+            why = "ipc-bad-frame";
+            break;
+        case MING_IPC_RECV_NOMEM:
+            why = "ipc-read-nomem";
+            break;
+        case MING_IPC_RECV_ERROR:
+        default:
+            why = "ipc-read-failed";
+            break;
+        }
+        log_event_peer(why, "session",
+                       rstatus == MING_IPC_RECV_TIMEOUT
+                           ? "client connected but sent no frame within timeout"
+                           : "frame read aborted",
+                       -1, 0, true, cred.uid, cred.gid, cred.pid);
+    }
     if (req != NULL) {
         char component[64];
         ming_ipc_method m = ming_ipc_parse_request(req, component, sizeof(component));
@@ -1026,7 +1224,15 @@ static void ipc_serve_once(void)
             switch (m) {
             case MING_METHOD_LOGOUT:      do_logout(); resp = ming_ipc_format_ok(NULL); break;
             case MING_METHOD_LOCK:        do_lock(); resp = ming_ipc_format_ok(NULL); break;
-            case MING_METHOD_HIBERNATE:   do_hibernate(); resp = ming_ipc_format_ok(NULL); break;
+            /* 契约 §2.5：hibernate 与 suspend 同源 —— 后端（logind →
+             * /sys/power/state=disk）全失败时必须如实报 Failed。
+             * 以前这里无条件回 ok，是假成功（机器根本没休眠）。 */
+            case MING_METHOD_HIBERNATE:
+                resp = (do_hibernate() == POWER_ACTION_OK)
+                           ? ming_ipc_format_ok(NULL)
+                           : ming_ipc_format_error("Failed",
+                                                   "hibernate backend unavailable");
+                break;
             /* 契约 §2.3/§2.4/§2.5：后端（logind → poweroff/reboot(8) →
              * reboot(2)）全都失败时必须如实报 Failed，不能假成功。 */
             case MING_METHOD_SUSPEND:
@@ -1211,6 +1417,20 @@ static int ipc_listen(void)
         return -1;
     }
     if (listen(fd, 8) < 0) {
+        close(fd);
+        (void)unlink(path);
+        return -1;
+    }
+    /* listen fd 必须**非阻塞**：主循环在同一线程里既跑监督又轮询 IPC
+     * （见 main 的注释"同一循环内非阻塞轮询"）。阻塞 accept 会让
+     * supervise_once() 永久不执行 —— 任何连上但不发帧的客户端都能让
+     * 所有组件的崩溃重启停摆。O_NONBLOCK 失败是致命配置问题：与其带着
+     * 阻塞 fd 跑起来（表面正常、实际会停摆），不如拒绝启动。 */
+    int fl = fcntl(fd, F_GETFL, 0);
+    if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0) {
+        log_event("ipc-refused", "session",
+                  "cannot set O_NONBLOCK on listen fd; refusing to listen",
+                  -1, 0);
         close(fd);
         (void)unlink(path);
         return -1;

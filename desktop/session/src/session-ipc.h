@@ -19,6 +19,29 @@
 
 #define MING_SESSION_IPC_NAME "session.sock"
 
+/* 单帧读取的超时（毫秒）。会话的 accept 之后紧跟 recv_frame，**一个连上却
+ * 不发帧的客户端以前能把整个监督循环挂死**（supervise_once 永不执行 →
+ * 组件崩溃不再重启）。现在 recv_frame 用 poll() 等数据，超时就放弃该连接。
+ * 500ms 足够本机正常客户端（shell/settings/dock）发完一帧，又远短于
+ * 监督周期（10s），不会让一次坏连接拖过一个监督周期。 */
+#define MING_SESSION_IPC_READ_TIMEOUT_MS 500
+
+/* recv_frame 的失败原因（供调用方记日志：超时与对端断开要能区分开）。 */
+typedef enum {
+    MING_IPC_RECV_OK = 0,
+    MING_IPC_RECV_ERROR,        /* read/poll 真错误 */
+    MING_IPC_RECV_TIMEOUT,      /* poll 超时：对端连上但不发帧 */
+    MING_IPC_RECV_PEER_CLOSED,  /* 对端在发完一帧前就关了 */
+    MING_IPC_RECV_BAD_FRAME,    /* 长度前缀非法（0 或 > 4MiB） */
+    MING_IPC_RECV_NOMEM,
+} ming_ipc_recv_status;
+
+/* 带失败原因与超时的读帧。timeout_ms <= 0 时用 MING_SESSION_IPC_READ_TIMEOUT_MS。
+ * 成功返回 malloc 的 payload（调用方 free）；失败返回 NULL 并写 *status_out
+ * （可为 NULL）。**任何路径都不会无限阻塞。** */
+char *ming_ipc_recv_frame_ex(int fd, int timeout_ms,
+                             ming_ipc_recv_status *status_out);
+
 /* GetStatus 返回的状态结构（JSON 序列化后经 IPC 下发）。 */
 typedef struct {
     const char *phase;          /* "starting" | "running" | "degraded" */
@@ -61,7 +84,9 @@ char *ming_ipc_format_error(const char *error_name, const char *message);
 /* 帧格式：32 位本机字节序长度 + payload（与 greetd-ipc 一致，便于工具复用）。
  * 写一帧；成功返回 0。 */
 int ming_ipc_send_frame(int fd, const char *payload);
-/* 读一帧；返回 malloc 的 payload（调用方 free），失败返回 NULL。 */
+/* 读一帧；返回 malloc 的 payload（调用方 free），失败返回 NULL。
+ * 走 ming_ipc_recv_frame_ex，带 MING_SESSION_IPC_READ_TIMEOUT_MS 超时，
+ * 因此不会因为对端不发帧而永久阻塞。 */
 char *ming_ipc_recv_frame(int fd);
 
 #endif /* MING_SESSION_IPC_H */

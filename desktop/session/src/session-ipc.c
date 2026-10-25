@@ -8,6 +8,7 @@
 #include "session-ipc.h"
 
 #include <errno.h>
+#include <poll.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -234,44 +235,98 @@ int ming_ipc_send_frame(int fd, const char *payload)
     return 0;
 }
 
-char *ming_ipc_recv_frame(int fd)
+/* 读满 len 字节，每轮先 poll() 等可读，超时即放弃。
+ * 以前这里是裸 read()：一个连上却不发帧的同 uid 客户端就能让
+ * ming_ipc_recv_frame 永久阻塞 → 主循环里的 supervise_once() 再也不执行
+ * → 所有组件崩溃都不再重启（整个会话停摆）。现在**任何路径都不会无限阻塞**：
+ *   poll 超时        → MING_IPC_RECV_TIMEOUT
+ *   poll/read 出错   → MING_IPC_RECV_ERROR
+ *   对端关闭（n==0） → MING_IPC_RECV_PEER_CLOSED
+ * 返回 0 = 读满；-1 = 失败（*st_out 写原因）。 */
+static int read_all_timeout(int fd, void *buf, size_t len, int timeout_ms,
+                            ming_ipc_recv_status *st_out)
 {
-    unsigned char hdr[4];
+    char *p = (char *)buf;
     size_t off = 0;
-    while (off < sizeof(hdr)) {
-        ssize_t n = read(fd, hdr + off, sizeof(hdr) - off);
-        if (n < 0) {
-            if (errno == EINTR)
-                continue;
-            return NULL;
-        }
-        if (n == 0)
-            return NULL;
-        off += (size_t)n;
-    }
-    uint32_t len = (uint32_t)hdr[0] | ((uint32_t)hdr[1] << 8) |
-                   ((uint32_t)hdr[2] << 16) | ((uint32_t)hdr[3] << 24);
-    if (len == 0 || len > 4 * 1024 * 1024)
-        return NULL;
-
-    char *buf = malloc(len + 1);
-    if (buf == NULL)
-        return NULL;
-    off = 0;
     while (off < len) {
-        ssize_t n = read(fd, buf + off, len - off);
+        struct pollfd pfd = { .fd = fd, .events = POLLIN, .revents = 0 };
+        int pr = poll(&pfd, 1, timeout_ms);
+        if (pr == 0) {
+            *st_out = MING_IPC_RECV_TIMEOUT;
+            return -1;
+        }
+        if (pr < 0) {
+            if (errno == EINTR)
+                continue; /* 信号打断：重新等，不消耗超时预算之外的东西 */
+            *st_out = MING_IPC_RECV_ERROR;
+            return -1;
+        }
+        /* POLLIN 也可能伴随 POLLHUP：先 read，由 n==0 走"对端已关"。 */
+        ssize_t n = read(fd, p + off, len - off);
         if (n < 0) {
             if (errno == EINTR)
                 continue;
-            free(buf);
-            return NULL;
+            if (errno == EAGAIN || errno == EWOULDBLOCK)
+                continue; /* 竞态：poll 说可读但 read 空了，重等 */
+            *st_out = MING_IPC_RECV_ERROR;
+            return -1;
         }
         if (n == 0) {
-            free(buf);
-            return NULL;
+            *st_out = MING_IPC_RECV_PEER_CLOSED;
+            return -1;
         }
         off += (size_t)n;
     }
-    buf[len] = '\0';
-    return buf;
+    return 0;
+}
+
+char *ming_ipc_recv_frame_ex(int fd, int timeout_ms,
+                             ming_ipc_recv_status *status_out)
+{
+    ming_ipc_recv_status st = MING_IPC_RECV_ERROR;
+    char *out = NULL;
+    if (status_out != NULL)
+        *status_out = MING_IPC_RECV_ERROR;
+    if (fd < 0) {
+        errno = EINVAL;
+        return NULL;
+    }
+    if (timeout_ms <= 0)
+        timeout_ms = MING_SESSION_IPC_READ_TIMEOUT_MS;
+
+    unsigned char hdr[4];
+    if (read_all_timeout(fd, hdr, sizeof(hdr), timeout_ms, &st) < 0)
+        goto fail;
+
+    uint32_t len = (uint32_t)hdr[0] | ((uint32_t)hdr[1] << 8) |
+                   ((uint32_t)hdr[2] << 16) | ((uint32_t)hdr[3] << 24);
+    if (len == 0 || len > 4 * 1024 * 1024) {
+        st = MING_IPC_RECV_BAD_FRAME;
+        goto fail;
+    }
+
+    out = malloc(len + 1);
+    if (out == NULL) {
+        st = MING_IPC_RECV_NOMEM;
+        goto fail;
+    }
+    if (read_all_timeout(fd, out, len, timeout_ms, &st) < 0) {
+        free(out);
+        out = NULL;
+        goto fail;
+    }
+    out[len] = '\0';
+    if (status_out != NULL)
+        *status_out = MING_IPC_RECV_OK;
+    return out;
+
+fail:
+    if (status_out != NULL)
+        *status_out = st;
+    return NULL;
+}
+
+char *ming_ipc_recv_frame(int fd)
+{
+    return ming_ipc_recv_frame_ex(fd, MING_SESSION_IPC_READ_TIMEOUT_MS, NULL);
 }

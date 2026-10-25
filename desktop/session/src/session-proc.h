@@ -18,6 +18,9 @@
 
 typedef struct {
     pid_t   pid;
+    pid_t   pgid;         /* 子进程自成的进程组（setpgid(0,0) → pgid == pid）。
+                           * 0 = 未知/未设置 → 停止时退化为单 pid 信号。
+                           * 有它才能 kill(-pgid) 连带收掉组件 fork 的孙进程。 */
     bool    running;
     bool    ready;        /* 已通过就绪判据（不是"进程还活着"的同义词） */
     int     last_exit;    /* 最近一次回收拿到的退出码（信号为负；127 = exec 失败） */
@@ -28,7 +31,12 @@ typedef struct {
 
 /* fork+exec 一个组件。argv0 为 binary 本身；envp 为 NULL 时继承环境。
  * 失败（fork 或 exec 前置错误）返回 -1。成功后 child->pid 有效。
- * 返回时已把 child->running 置 true、ready 置 false，监督状态清零。 */
+ * 返回时已把 child->running 置 true、ready 置 false，监督状态清零。
+ *
+ * 进程组：子进程在 fork 之后、exec 之前调 setpgid(0, 0) 自成一组，
+ * **父进程也调一次 setpgid(pid, pid)** —— 两边都调是避免竞态的标准做法
+ * （谁先跑到就谁生效，重复调用无害），这样 ming_stop_child 能用
+ * kill(-pgid) 把组件自己 fork 的孙进程一起收掉。 */
 int ming_spawn(const ming_component_spec *spec, char *const envp[], ming_child *child);
 
 /* 非阻塞回收：waitpid(WNOHANG)。进程仍在 → 返回 0 并保持 running；
@@ -53,7 +61,10 @@ bool ming_probe_ready(ming_component comp, ming_child *child,
 bool ming_probe_ready_ex(ming_component comp, ming_child *child,
                          uint64_t deadline_ms, char *diag, size_t diag_len);
 
-/* SIGTERM → 等 grace_ms → SIGKILL（契约 2.6 副作用）。 */
+/* SIGTERM → 等 grace_ms → SIGKILL（契约 2.6 副作用）。
+ * 信号发往**进程组**（kill(-pgid, …)）而不是单个 pid：组件自己 fork 的
+ * 孙进程也必须被收掉，否则它们会变孤儿继续跑，下次登录撞 EXIT_ALREADY_WM。
+ * pgid 不可用（0 / 与 pid 不一致）时退化为单 pid 信号 —— 绝不用 kill(-1)。 */
 void ming_stop_child(ming_child *child, unsigned grace_ms);
 
 #endif /* MING_SESSION_PROC_H */

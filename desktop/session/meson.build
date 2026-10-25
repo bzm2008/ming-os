@@ -23,6 +23,7 @@ session_sources = files(
   'src/session-ipc.c',
   'src/session-autostart.c',
   'src/session-autostart-run.c',
+  'src/session-lifecycle.c',
 )
 
 session_cargs = []
@@ -71,6 +72,26 @@ if get_option('tests')
     install: false,
   )
   test('session-autostart', test_autostart, suite: 'session', timeout: 60)
+
+  # 生命周期决策纯逻辑（de-ming-2650 的三条 P1）：
+  #   缺陷 1 hibernate 后端顺序（logind → sysfs-disk → Failed）
+  #   缺陷 2 logout 停止顺序（先 stop_all_children 再置退出标志）
+  #   缺陷 2b 进程组信号目标（-pgid，永不 -1）
+  #   缺陷 3 帧读取超时（socketpair 实测，不依赖真组件）
+  # 只链 session-lifecycle.c + session-ipc.c（后者只做帧编解码，
+  # 不需要 logind/X/真组件）。
+  test_lifecycle = executable(
+    'test-session-lifecycle',
+    files('tests/test-lifecycle.c', 'src/session-lifecycle.c',
+          'src/session-ipc.c'),
+    include_directories: include_directories('src'),
+    dependencies: [cmocka_dep],
+    # 源码契约用例要读 src/main.c 的文本（见 test-lifecycle.c 的说明）：
+    # 注入源码目录，避免依赖测试二进制的 CWD。
+    c_args: ['-DMING_SESSION_SRC_DIR="' + meson.current_source_dir() / 'src' + '"'],
+    install: false,
+  )
+  test('session-lifecycle', test_lifecycle, suite: 'session', timeout: 60)
 endif
 
 summary({

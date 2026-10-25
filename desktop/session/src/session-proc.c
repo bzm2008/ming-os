@@ -10,6 +10,7 @@
 
 #include "session-proc.h"
 
+#include "session-lifecycle.h"
 #include "session-probe.h"
 #include "session-probe-live.h"
 
@@ -18,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -41,7 +43,15 @@ int ming_spawn(const ming_component_spec *spec, char *const envp[], ming_child *
     if (pid < 0)
         return -1;
     if (pid == 0) {
-        /* 子进程：重置信号处置，然后 exec。exec 失败必须 _exit(127)。 */
+        /* 子进程：自成进程组（fork 之后、exec 之前）。
+         * 这样 ming_stop_child 的 kill(-pgid) 能连带收掉本组件自己 fork 的
+         * 孙进程（WM 的合成器、shell 的子面板…）。父进程下面也调一次
+         * setpgid(pid, pid)：两边都调是避免"父进程在子进程还没跑到 setpgid
+         * 之前就发信号"的竞态的标准做法，重复调用是无害的幂等操作。
+         * 失败不致命（极少数环境 EACCES/EPERM），此时 pgid 记 0，
+         * 停止路径自动退化为单 pid 信号。 */
+        (void)setpgid(0, 0);
+        /* 重置信号处置，然后 exec。exec 失败必须 _exit(127)。 */
         signal(SIGTERM, SIG_DFL);
         signal(SIGINT, SIG_DFL);
         signal(SIGPIPE, SIG_DFL);
@@ -52,7 +62,17 @@ int ming_spawn(const ming_component_spec *spec, char *const envp[], ming_child *
         _exit(127);
     }
 
+    /* 父进程侧：与子进程竞态无关地也设一次（子进程可能还没跑到自己的
+     * setpgid）。成功 → pgid == pid。EACCES 表示子进程已经 exec 完成、
+     * 组已由它自己那次 setpgid 定好（同样等价于 pgid == pid）。
+     * ESRCH（子进程已退出）/ EPERM 等 → 组关系未知，记 0，
+     * 停止路径自动退化为单 pid 信号。 */
+    pid_t pgid = 0;
+    if (setpgid(pid, pid) == 0 || errno == EACCES)
+        pgid = pid;
+
     child->pid = pid;
+    child->pgid = pgid;
     child->running = true;
     child->ready = false;
     child->last_exit = 0;
@@ -216,21 +236,50 @@ bool ming_probe_ready(ming_component comp, ming_child *child, uint64_t deadline_
     return ming_probe_ready_ex(comp, child, deadline_ms, NULL, 0);
 }
 
+/* 给子进程发信号：目标是**进程组**（kill(-pgid)），不是单个 pid。
+ * 原因：组件自己会 fork 孙进程（WM 的合成器、shell 的子面板、输入法引擎…）。
+ * 只杀 leader 的话，孙进程会变孤儿继续跑 —— 下次登录撞 EXIT_ALREADY_WM
+ * 就是这么来的。目标值由纯逻辑 ming_child_kill_target() 决定：
+ * pgid 可用 → -pgid；pgid 未知/不可信 → 退回单 pid。
+ * 返回 kill(2) 的结果（-1 + errno 由调用方决定是否在意）。 */
+static int kill_child(const ming_child *child, int sig)
+{
+    pid_t target = ming_child_kill_target(child->pid, child->pgid);
+    if (target == 0)
+        return -1; /* 没有子进程：不发信号（绝不能是 kill(-1)） */
+    return kill(target, sig);
+}
+
 void ming_stop_child(ming_child *child, unsigned grace_ms)
 {
     if (child == NULL || !child->running)
         return;
-    kill(child->pid, SIGTERM);
+    (void)kill_child(child, SIGTERM);
     int64_t deadline = now_ms() + (int64_t)grace_ms;
     for (;;) {
         (void)ming_reap(child);
         if (!child->running)
-            return;
+            break;
         if (now_ms() >= deadline)
             break;
         usleep(50 * 1000);
     }
-    kill(child->pid, SIGKILL);
+    /* 两种情况都要补一次组 SIGKILL：
+     *   a) 宽限期到了 leader 还活着 → 升级 KILL；
+     *   b) leader 已经退出，但**组里还有残留**（孙进程忽略了 SIGTERM）。
+     *      leader 一死 child->running 就变 false，若只按 a) 判断就会直接返回，
+     *      把忽略 SIGTERM 的孙进程留成孤儿 —— 这正是 EXIT_ALREADY_WM 的来源。
+     * kill(-pgid, 0) 用来探测组里是否还有人（组信号 0 不发信号，只做存在性检查）。 */
+    pid_t target = ming_child_kill_target(child->pid, child->pgid);
+    if (target != 0) {
+        bool group_alive = (target < 0) ? (kill(target, 0) == 0) : false;
+        if (child->running || group_alive) {
+            (void)kill_child(child, SIGKILL);
+            /* 组信号发出后给内核一点时间落地，再回收 leader。 */
+            if (!child->running)
+                usleep(20 * 1000);
+        }
+    }
     /* 最后回收一次（阻塞，防止僵尸）。 */
     int status = 0;
     waitpid(child->pid, &status, 0);
