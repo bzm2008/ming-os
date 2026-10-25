@@ -8,6 +8,7 @@
  * 状态：M2 实现
  * 负责人：ming-session（会话总管）
  */
+#define _GNU_SOURCE   /* struct ucred / SO_PEERCRED（P1-1 授权校验） */
 #define _POSIX_C_SOURCE 200809L
 #define _DEFAULT_SOURCE
 
@@ -32,6 +33,11 @@
 #define MING_SESSION_LOG_DIR  "%s/.local/state/ming"
 #define MING_SESSION_LOG_FILE "session.log"
 #define MING_SESSION_STOP_GRACE_MS 5000  /* 契约 2.6：TERM 后 5s 再 KILL */
+
+/* P1-2：IPC socket 与所在目录的权限。会话 IPC 只服务本用户（以及 root 的
+ * 运维/取证），因此目录 0700、socket 0600 —— 绝不允许世界可读写。 */
+#define MING_SESSION_IPC_DIR_MODE  0700
+#define MING_SESSION_IPC_SOCK_MODE 0600
 
 static FILE *g_log;
 static ming_child g_children[COMP_COUNT];
@@ -99,6 +105,38 @@ static void log_event(const char *event, const char *component, const char *deta
         fprintf(g_log, "%s.%03ld event=%s component=%s detail=%s exit_code=%d restarts=%u\n",
                 stamp, ts.tv_nsec / 1000000, event, component ? component : "-",
                 detail ? detail : "-", exit_code, restarts);
+        fflush(g_log);
+    }
+}
+
+/* P1-1：IPC 事件的日志变体。**在既有字段之后追加** peer_uid / peer_gid /
+ * peer_pid（新字段），既有字段的名字与顺序一字不改 —— 已有的日志解析器
+ * 按键名取值，不受影响。peer 为 NULL 时等同于 log_event。 */
+static void log_event_peer(const char *event, const char *component,
+                           const char *detail, int exit_code, unsigned restarts,
+                           bool have_peer, uid_t peer_uid, gid_t peer_gid,
+                           pid_t peer_pid)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    struct tm tm;
+    localtime_r(&ts.tv_sec, &tm);
+    char stamp[32];
+    strftime(stamp, sizeof(stamp), "%Y-%m-%dT%H:%M:%S", &tm);
+    char peer[96] = "";
+    if (have_peer) {
+        snprintf(peer, sizeof(peer), " peer_uid=%ld peer_gid=%ld peer_pid=%ld",
+                 (long)peer_uid, (long)peer_gid, (long)peer_pid);
+    }
+    fprintf(stderr, "%s.%03ld ming-session: event=%s component=%s detail=%s "
+                    "exit_code=%d restarts=%u%s\n",
+            stamp, ts.tv_nsec / 1000000, event, component ? component : "-",
+            detail ? detail : "-", exit_code, restarts, peer);
+    if (g_log != NULL) {
+        fprintf(g_log, "%s.%03ld event=%s component=%s detail=%s exit_code=%d "
+                       "restarts=%u%s\n",
+                stamp, ts.tv_nsec / 1000000, event, component ? component : "-",
+                detail ? detail : "-", exit_code, restarts, peer);
         fflush(g_log);
     }
 }
@@ -515,6 +553,46 @@ static char *build_status_json(void)
 /* 简化 IPC 服务：$XDG_RUNTIME_DIR/ming/session.sock（M6 换真 D-Bus）     */
 /* ------------------------------------------------------------------ */
 
+/* P1-1：授权模型。IPC 会改会话/系统状态（logout/restart/lock…），因此只服务
+ * 两个主体：会话所有者本人（getuid()）与 root（运维/取证）。其他任何 uid
+ * 一律拒绝。 */
+static bool ipc_peer_authorized(uid_t uid)
+{
+    return uid == getuid() || uid == 0;
+}
+
+static const char *ipc_method_name(ming_ipc_method m)
+{
+    switch (m) {
+    case MING_METHOD_LOGOUT:            return "logout";
+    case MING_METHOD_LOCK:              return "lock";
+    case MING_METHOD_HIBERNATE:         return "hibernate";
+    case MING_METHOD_RESTART:           return "restart";
+    case MING_METHOD_RESTART_COMPONENT: return "restart_component";
+    case MING_METHOD_GET_STATUS:        return "get_status";
+    case MING_METHOD_PING:              return "ping";
+    case MING_METHOD_NONE:              break;
+    }
+    return "unknown";
+}
+
+/* 危险方法：会改变会话或系统状态。uid 校验不过时**不得执行**，只能回
+ * os.ming.Error.NotAuthorized（契约错误名）。get_status / ping 是只读的，
+ * 但仍然过 accept 阶段的 uid 闸门（见 ipc_serve_once）。 */
+static bool ipc_method_privileged(ming_ipc_method m)
+{
+    switch (m) {
+    case MING_METHOD_LOGOUT:
+    case MING_METHOD_LOCK:
+    case MING_METHOD_HIBERNATE:
+    case MING_METHOD_RESTART:
+    case MING_METHOD_RESTART_COMPONENT:
+        return true;
+    default:
+        return false;
+    }
+}
+
 static void ipc_serve_once(void)
 {
     if (g_ipc_listen_fd < 0)
@@ -522,36 +600,74 @@ static void ipc_serve_once(void)
     int fd = accept(g_ipc_listen_fd, NULL, NULL);
     if (fd < 0)
         return;
+
+    /* P1-1 第一步：accept 之后、**读帧之前**取对端凭据。
+     * SO_PEERCRED 由内核在 connect(2) 时记录，对端无法伪造。 */
+    struct ucred cred;
+    socklen_t cred_len = sizeof(cred);
+    memset(&cred, 0, sizeof(cred));
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &cred_len) < 0 ||
+        cred_len != sizeof(cred)) {
+        /* 拿不到凭据 → 无法授权 → 失败即关闭（fail closed），不回响应。 */
+        log_event_peer("ipc-peercred-failed", "session", strerror(errno), -1, 0,
+                       false, 0, 0, 0);
+        close(fd);
+        return;
+    }
+    bool authorized = ipc_peer_authorized(cred.uid);
+
+    /* P1-1 第二步：uid 不是本人也不是 root → 直接关闭连接，**不发任何响应**
+     * （连"你被拒绝了"都不告诉对方，避免成为探测面）。 */
+    if (!authorized) {
+        log_event_peer("ipc-denied", "session", "peer uid not authorized", -1, 0,
+                       true, cred.uid, cred.gid, cred.pid);
+        close(fd);
+        return;
+    }
+
     char *req = ming_ipc_recv_frame(fd);
     if (req != NULL) {
         char component[64];
         ming_ipc_method m = ming_ipc_parse_request(req, component, sizeof(component));
+        /* 每个请求都记录调用方 uid/gid/pid（新字段，追加在既有字段之后）。 */
+        log_event_peer("ipc-request", "session", ipc_method_name(m), 0, 0,
+                       true, cred.uid, cred.gid, cred.pid);
         char *resp = NULL;
-        switch (m) {
-        case MING_METHOD_LOGOUT:      do_logout(); resp = ming_ipc_format_ok(NULL); break;
-        case MING_METHOD_LOCK:        do_lock(); resp = ming_ipc_format_ok(NULL); break;
-        case MING_METHOD_HIBERNATE:   do_hibernate(); resp = ming_ipc_format_ok(NULL); break;
-        case MING_METHOD_RESTART:     do_restart(); resp = ming_ipc_format_ok(NULL); break;
-        case MING_METHOD_RESTART_COMPONENT:
-            switch (do_restart_component(component)) {
-            case RESTART_COMP_OK:
-                resp = ming_ipc_format_ok(NULL);
+        /* P1-1 第三步（纵深防御）：危险方法再判一次权限。accept 阶段已经拦掉
+         * 未授权 uid，这里保证即使将来有人放宽了那道闸门，危险方法仍然不会
+         * 被越权执行。 */
+        if (ipc_method_privileged(m) && !authorized) {
+            log_event_peer("ipc-not-authorized", "session", ipc_method_name(m), -1, 0,
+                           true, cred.uid, cred.gid, cred.pid);
+            resp = ming_ipc_format_error("NotAuthorized",
+                                         "caller uid is not the session owner");
+        } else {
+            switch (m) {
+            case MING_METHOD_LOGOUT:      do_logout(); resp = ming_ipc_format_ok(NULL); break;
+            case MING_METHOD_LOCK:        do_lock(); resp = ming_ipc_format_ok(NULL); break;
+            case MING_METHOD_HIBERNATE:   do_hibernate(); resp = ming_ipc_format_ok(NULL); break;
+            case MING_METHOD_RESTART:     do_restart(); resp = ming_ipc_format_ok(NULL); break;
+            case MING_METHOD_RESTART_COMPONENT:
+                switch (do_restart_component(component)) {
+                case RESTART_COMP_OK:
+                    resp = ming_ipc_format_ok(NULL);
+                    break;
+                case RESTART_COMP_NOT_FOUND:
+                    resp = ming_ipc_format_error("NotFound", "unknown component");
+                    break;
+                default:
+                    /* 契约 2.6：拉起来了但没就绪 → Failed（不能报成功）。 */
+                    resp = ming_ipc_format_error("Failed",
+                                                 "component did not become ready");
+                    break;
+                }
                 break;
-            case RESTART_COMP_NOT_FOUND:
-                resp = ming_ipc_format_error("NotFound", "unknown component");
-                break;
+            case MING_METHOD_GET_STATUS:  resp = build_status_json(); break;
+            case MING_METHOD_PING:        resp = ming_ipc_format_ok(NULL); break;
             default:
-                /* 契约 2.6：拉起来了但没就绪 → Failed（不能报成功）。 */
-                resp = ming_ipc_format_error("Failed",
-                                             "component did not become ready");
+                resp = ming_ipc_format_error("InvalidArgument", "unknown request");
                 break;
             }
-            break;
-        case MING_METHOD_GET_STATUS:  resp = build_status_json(); break;
-        case MING_METHOD_PING:        resp = ming_ipc_format_ok(NULL); break;
-        default:
-            resp = ming_ipc_format_error("InvalidArgument", "unknown request");
-            break;
         }
         ming_ipc_send_frame(fd, resp);
         free(resp);
@@ -560,17 +676,88 @@ static void ipc_serve_once(void)
     close(fd);
 }
 
+/* 建目录并**校验**权限/属主：目录必须是本用户的普通目录且 0700。
+ * 返回 0 成功；-1 拒绝（调用方必须放弃启动 IPC，不得降级到别的路径）。 */
+static int ipc_prepare_dir(const char *dir)
+{
+    if (mkdir(dir, MING_SESSION_IPC_DIR_MODE) != 0 && errno != EEXIST) {
+        log_event("ipc", "session", "cannot create runtime dir", -1, 0);
+        return -1;
+    }
+    struct stat st;
+    if (lstat(dir, &st) != 0) {
+        log_event("ipc", "session", "cannot stat runtime dir", -1, 0);
+        return -1;
+    }
+    /* 防 symlink 攻击：目录本身不许是符号链接，必须是真目录。 */
+    if (!S_ISDIR(st.st_mode)) {
+        log_event("ipc", "session", "runtime dir is not a directory", -1, 0);
+        return -1;
+    }
+    if (st.st_uid != getuid()) {
+        log_event("ipc", "session", "runtime dir not owned by session user", -1, 0);
+        return -1;
+    }
+    /* 已存在的目录可能权限过宽（历史遗留）：强制收回 0700。 */
+    if ((st.st_mode & 07777) != MING_SESSION_IPC_DIR_MODE) {
+        if (chmod(dir, MING_SESSION_IPC_DIR_MODE) != 0) {
+            log_event("ipc", "session", "cannot chmod runtime dir 0700", -1, 0);
+            return -1;
+        }
+    }
+    return 0;
+}
+
 static int ipc_listen(void)
 {
+    /* P1-2：禁止 /tmp 回退。XDG_RUNTIME_DIR 为空时**拒绝启动**，而不是退到
+     * 可预测路径（/tmp/ming/session.sock 是经典的 symlink/pre-creation 攻击面）。 */
     const char *runtime = getenv("XDG_RUNTIME_DIR");
-    if (runtime == NULL || runtime[0] == '\0')
-        runtime = "/tmp";
+    if (runtime == NULL || runtime[0] == '\0') {
+        log_event("ipc-refused", "session",
+                  "XDG_RUNTIME_DIR unset or empty; refusing to listen "
+                  "(no /tmp fallback)", -1, 0);
+        return -1;
+    }
     char dir[512];
     snprintf(dir, sizeof(dir), "%s/ming", runtime);
-    mkdir(dir, 0700);
+    if (ipc_prepare_dir(dir) != 0)
+        return -1;
+
     char path[600];
     snprintf(path, sizeof(path), "%s/" MING_SESSION_IPC_NAME, dir);
-    unlink(path);
+
+    /* P1-2：bind 前先看路径现状。只允许"不存在"或"普通 socket"两种情形；
+     * 符号链接一律拒绝（否则 unlink 会跟随/覆盖攻击者指定的目标），其他
+     * 类型（普通文件、目录、fifo）同样拒绝 —— 不是我们的东西，不能删。 */
+    struct stat st;
+    if (lstat(path, &st) == 0) {
+        if (S_ISLNK(st.st_mode)) {
+            log_event("ipc-refused", "session",
+                      "existing socket path is a symlink; refusing", -1, 0);
+            return -1;
+        }
+        if (!S_ISSOCK(st.st_mode)) {
+            log_event("ipc-refused", "session",
+                      "existing socket path is not a socket; refusing", -1, 0);
+            return -1;
+        }
+        if (st.st_uid != getuid()) {
+            log_event("ipc-refused", "session",
+                      "stale socket owned by another user; refusing", -1, 0);
+            return -1;
+        }
+        /* 确认是普通 socket 且属于自己，才清掉旧节点（防 TOCTOU：上面的
+         * lstat 与这里的 unlink 之间即使被替换，攻击者也只能换掉自己的
+         * socket —— bind 会因为路径仍存在而失败，不会写到别处）。 */
+        if (unlink(path) != 0) {
+            log_event("ipc", "session", "cannot remove stale socket", -1, 0);
+            return -1;
+        }
+    } else if (errno != ENOENT) {
+        log_event("ipc", "session", "cannot lstat socket path", -1, 0);
+        return -1;
+    }
 
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0)
@@ -584,12 +771,36 @@ static int ipc_listen(void)
         return -1;
     }
     memcpy(addr.sun_path, path, strlen(path) + 1);
-    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+
+    /* bind 的瞬间就收紧权限：umask 0177 让内核建节点时直接是 0600，避免
+     * "bind 后 chmod 前" 的窗口里出现世界可执行（srwxr-xr-x）的 socket。 */
+    mode_t old_mask = umask(0177);
+    int bind_rc = bind(fd, (struct sockaddr *)&addr, sizeof(addr));
+    umask(old_mask);
+    if (bind_rc < 0) {
+        log_event("ipc", "session", "bind failed", -1, 0);
         close(fd);
+        return -1;
+    }
+    /* 再显式 chmod 一次并**验证最终权限**：不假设 umask 一定生效。 */
+    if (chmod(path, MING_SESSION_IPC_SOCK_MODE) != 0) {
+        log_event("ipc", "session", "cannot chmod socket 0600", -1, 0);
+        close(fd);
+        (void)unlink(path);
+        return -1;
+    }
+    struct stat sst;
+    if (lstat(path, &sst) != 0 || !S_ISSOCK(sst.st_mode) ||
+        (sst.st_mode & 07777) != MING_SESSION_IPC_SOCK_MODE ||
+        sst.st_uid != getuid()) {
+        log_event("ipc", "session", "socket permission verification failed", -1, 0);
+        close(fd);
+        (void)unlink(path);
         return -1;
     }
     if (listen(fd, 8) < 0) {
         close(fd);
+        (void)unlink(path);
         return -1;
     }
     log_event("ipc", "session", path, 0, 0);
@@ -638,7 +849,30 @@ int main(void)
         }
     }
 
+    /* P1-2：IPC 监听失败是**致命**的（尤其 XDG_RUNTIME_DIR 为空时）：以前
+     * 失败只让 fd 保持 -1，进程照样跑起来，看起来"会话正常"其实没有方法面，
+     * 而且已经退到过 /tmp。现在直接拒绝启动，把原因写进日志。 */
     g_ipc_listen_fd = ipc_listen();
+    if (g_ipc_listen_fd < 0) {
+        log_event("fatal", "session",
+                  "IPC listen failed; refusing to start session "
+                  "(check XDG_RUNTIME_DIR and $XDG_RUNTIME_DIR/ming permissions)",
+                  -1, 0);
+        /* 已经把组件拉起来了：退出前必须收干净，不留孤儿/僵尸。 */
+        const ming_component_spec *table0 = ming_component_table(NULL);
+        for (int i = COMP_COUNT - 1; i >= 0; i--) {
+            if (g_children[i].running) {
+                log_event("stop", table0[i].name, "SIGTERM", 0, 0);
+                ming_stop_child(&g_children[i], MING_SESSION_STOP_GRACE_MS);
+            }
+        }
+        if (g_lock_child.running)
+            ming_stop_child(&g_lock_child, MING_SESSION_STOP_GRACE_MS);
+        reap_all_orphans();
+        if (g_log != NULL)
+            fclose(g_log);
+        return 1;
+    }
     log_event("supervise", "session", "entering 10s supervision loop", 0, 0);
 
     /* 15. 10s 监督循环 + IPC 服务（同一循环内非阻塞轮询）。 */

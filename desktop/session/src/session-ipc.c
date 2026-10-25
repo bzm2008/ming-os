@@ -109,12 +109,55 @@ char *ming_ipc_format_ok(const ming_session_status *status)
     return xasprintf("{\"result\":\"ok\"}");
 }
 
+/* 把字符串写进 JSON 字面量：转义 " 与 \ 以及控制字符。
+ * P1-1 之后错误响应也在**安全路径**上（NotAuthorized 就是一条错误响应），
+ * 所以 message 里出现引号时不能再把 JSON 打坏 —— 以前是裸 "%s"。 */
+static char *json_escape_dup(const char *s)
+{
+    if (s == NULL)
+        return strdup("");
+    size_t n = 0;
+    for (const char *p = s; *p != '\0'; p++) {
+        if (*p == '"' || *p == '\\')
+            n += 2;
+        else if ((unsigned char)*p < 0x20)
+            n += 6; /* \u00XX */
+        else
+            n += 1;
+    }
+    char *out = malloc(n + 1);
+    if (out == NULL)
+        return NULL;
+    char *q = out;
+    for (const char *p = s; *p != '\0'; p++) {
+        if (*p == '"' || *p == '\\') {
+            *q++ = '\\';
+            *q++ = *p;
+        } else if ((unsigned char)*p < 0x20) {
+            static const char hex[] = "0123456789abcdef";
+            *q++ = '\\';
+            *q++ = 'u';
+            *q++ = '0';
+            *q++ = '0';
+            *q++ = hex[((unsigned char)*p >> 4) & 0xf];
+            *q++ = hex[(unsigned char)*p & 0xf];
+        } else {
+            *q++ = *p;
+        }
+    }
+    *q = '\0';
+    return out;
+}
+
 char *ming_ipc_format_error(const char *error_name, const char *message)
 {
+    char *msg = json_escape_dup(message ? message : "");
+    if (msg == NULL)
+        return NULL;
     char *e = xasprintf("{\"result\":\"error\",\"error\":\"os.ming.Error.%s\","
                         "\"message\":\"%s\"}",
-                        error_name ? error_name : "Failed",
-                        message ? message : "");
+                        error_name ? error_name : "Failed", msg);
+    free(msg);
     return e;
 }
 
