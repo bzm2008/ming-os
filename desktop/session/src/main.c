@@ -268,6 +268,23 @@ static int launch_component(ming_component comp)
 /* 10s 监督循环：仅检查存活 + 重启决策，不做业务                          */
 /* ------------------------------------------------------------------ */
 
+/* 锁屏状态位校正：g_locked 只在两处置 true，必须有人负责置回 false。
+ * 唯一真相是"锁屏进程还在不在跑"——进程一旦退出/被停/被杀，g_locked 立刻
+ * 复位，否则第二次 Lock() 会命中幂等判重（I-0 no-op），会话再也锁不上。
+ * TODO(unlock): 契约里没有定义 Unlock 方法（已知缺口），所以"解锁"目前的
+ * 实现路径就是锁屏进程自己退出（用户通过验证后 ming-lock 自行 exit），会话
+ * 靠回收它的尸体来复位状态。将来契约补上显式 Unlock() 再走 IPC 复位。 */
+static void sync_locked_state(const char *why)
+{
+    if (!g_locked)
+        return;
+    if (g_lock_child.running)
+        return;
+    g_locked = false;
+    log_event("unlock", "lock", why,
+              g_lock_child.has_exit ? g_lock_child.last_exit : 0, 0);
+}
+
 /* 回收所有已退出的子进程（包括锁屏、以及不在组件表里的孤儿）。
  * 契约 §4.2：会话是 leader，任何子进程退出都必须被回收——否则 ps 里会
  * 留一堆 <defunct>。waitpid(-1, WNOHANG) 循环到没有可回收的为止。 */
@@ -298,6 +315,11 @@ static void reap_all_orphans(void)
             g_lock_child.ready = false;
             g_lock_child.last_exit = rc;
             g_lock_child.has_exit = true;
+            /* 缺陷修复：锁屏进程退出的**唯一**收尸点，状态位必须在这里
+             * 一起复位。以前只清了 running/ready/last_exit/has_exit，
+             * g_locked 永远是 true → 第二次 Lock() 被 I-0 判重吞掉，
+             * 会话只能锁一次。 */
+            sync_locked_state("lock process exited, locked state cleared");
         }
     }
 }
@@ -410,7 +432,10 @@ static void do_lock(void)
 {
     /* 契约 2.1：拉起 ming-lock 全屏锁屏层（override-redirect）。
      * M2：锁屏是独立可执行 ming-lock（见 desktop/lock/），由会话直接 spawn；
-     * 幂等（I-0）：已锁定时无操作。 */
+     * 幂等（I-0）：已锁定时无操作。
+     * 解锁：契约未定义 Unlock 方法（已知缺口）→ 靠锁屏进程自身退出（用户
+     * 验证通过后 ming-lock 自行 exit），会话在收尸时复位 g_locked，见
+     * sync_locked_state()。 */
     if (g_locked) {
         log_event("lock", "session", "already locked (I-0 no-op)", 0, 0);
         return;
@@ -427,10 +452,16 @@ static void do_lock(void)
             return;
         }
     }
+    /* 走到这里说明锁屏进程确实不在跑（刚 reap 掉/从未启动）：任何残留的
+     * 状态位都必须先清掉，否则下面的 spawn 会白干（spawn 成功但调用方以为
+     * 早就锁着，或者反过来 I-0 判重吞掉这次请求）。 */
+    sync_locked_state("stale locked state cleared before spawn");
     const ming_component_spec lock_spec = { "lock", "ming-lock", PHASE_SHELL,
                                             false, false, 0, READY_PROBE_NONE };
     if (ming_spawn(&lock_spec, NULL, c) < 0) {
-        /* D13：200ms 无首帧 → 回退 loginctl lock-session；M2 记日志。 */
+        /* D13：200ms 无首帧 → 回退 loginctl lock-session；M2 记日志。
+         * spawn 失败：没有进程就绝不能留 locked=true，否则会话永久锁死。 */
+        sync_locked_state("spawn failed, locked state cleared");
         log_event("lock-failed", "lock", "D13 fallback loginctl lock-session",
                   -1, 0);
         return;
@@ -574,6 +605,9 @@ static void stop_all_children(const char *why)
         ming_stop_child(&g_lock_child, MING_SESSION_POWER_STOP_GRACE_MS);
     }
     reap_all_orphans();
+    /* 关机/重启把锁屏也停了：状态位跟着复位（本进程随后就退，但 GetStatus
+     * 在 poweroff 落地前的窗口里仍可能被问到，不能报 locked:true）。 */
+    sync_locked_state("lock stopped by stop_all_children");
 }
 
 /* 关机/重启共用的兜底：poweroff(8) / reboot(8) 程序 → 再不行就
@@ -811,11 +845,14 @@ static char *build_status_json(void)
         if (g_children[i].sup.degraded)
             degraded = true;
     }
+    /* 防御性上报：locked 不能只信状态位，必须"状态位 **且** 锁屏进程真的在跑"。
+     * 两者不一致时如实报 false —— 状态位再正确也不如进程实际存在可信。 */
+    bool locked = g_locked && g_lock_child.running;
     ming_session_status st = {
         .phase = degraded ? "degraded" : "running",
         .components_up = up,
         .components_total = total,
-        .locked = g_locked,
+        .locked = locked,
         .restart_count_total = g_total_restarts,
     };
     return ming_ipc_format_ok(&st);
@@ -1166,6 +1203,7 @@ int main(void)
         if (g_lock_child.running)
             ming_stop_child(&g_lock_child, MING_SESSION_STOP_GRACE_MS);
         reap_all_orphans();
+        sync_locked_state("lock stopped by IPC-listen abort");
         if (g_log != NULL)
             fclose(g_log);
         return 1;
@@ -1199,6 +1237,7 @@ int main(void)
     }
     /* 最后清一次孤儿：任何残留子进程都必须被回收（不许留 <defunct>）。 */
     reap_all_orphans();
+    sync_locked_state("lock stopped by session shutdown");
     if (g_ipc_listen_fd >= 0)
         close(g_ipc_listen_fd);
     log_event("exit", "session", "clean", 0, 0);
