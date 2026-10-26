@@ -15,9 +15,23 @@ import os
 import sys
 
 
+def _installed_pkg_dir():
+    """安装后的包目录（meson 的 <prefix>/lib/ming-os）。
+
+    **不能用 `sys.prefix`**：系统 python 的 sys.prefix 是 `/usr`，
+    而 meson 默认 prefix 是 `/usr/local` —— 装完会永远找不到包。
+    与 desktop/shell/ming-shell 用同一套相对偏移：
+        <prefix>/bin/ming-term → <prefix>/lib/ming-os
+    realpath 解开 /usr/local/bin 可能是符号链接的情况。
+    """
+    here = os.path.dirname(os.path.realpath(__file__))
+    prefix = os.path.dirname(here)
+    return os.path.join(prefix, "lib", "ming-os")
+
+
 def _pkg_dir():
     """返回 ming_terminal.py 所在目录（安装态与源码树都适用）。"""
-    installed = os.path.join(sys.prefix, "lib", "ming-os")
+    installed = _installed_pkg_dir()
     if os.path.isfile(os.path.join(installed, "ming_terminal.py")):
         return installed
     return os.path.dirname(os.path.realpath(__file__))
