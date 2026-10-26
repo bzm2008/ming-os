@@ -1766,6 +1766,96 @@ MINGGPCPATHREB
     echo "[01_base] greeter power consumer installed (ming-greeter-power@.service + 2 .path units)"
 }
 
+deploy_power_key_event_source() {
+    # 电源键**事件源**（不是执行者）。
+    #
+    # 补的是哪条断链：本模块在 /etc/systemd/logind.conf.d/ming-lid.conf 里写
+    # HandlePowerKey=ignore（见 set_governors()，契约
+    # docs/design/ming-desktop-dbus-api.md:818）。改完之后 logind 收到电源键
+    # 只会 log_debug 一句就返回（systemd src/login/logind-action.c:357-361
+    # "Handling of handle-power-key (edge) is disabled, taking no action."），
+    # 误触不再关机 —— 但也没人知道按键被按了。会话侧策略早已就绪
+    # （desktop/session/src/session-power-events.c 的 ming_power_key_decide /
+    # ming_power_key_degrade，main.c:1795-1804 明说"只缺事件源"），缺的就是
+    # 这条从 ACPI 到会话的通路。
+    #
+    # 方案：acpid（镜像里本来就有，包列表含 acpid，早已 `systemctl enable`）
+    #   规则 /etc/acpi/events/powerbtn  →  action /usr/local/sbin/ming-power-key
+    #   → 该脚本只往 /run/ming-power/power-key-request 写一行，**永不关机**。
+    #
+    # 为什么 acpid 收得到（且不会和 logind 抢设备）：
+    #   · acpid 2.x 在 /proc/acpi/event 不存在时自动改用 input layer（acpid.8），
+    #     input_layer.c 的表里就有 { EV_KEY, KEY_POWER, 1, "button/power PBTN …" }。
+    #   · acpid 用 O_RDONLY|O_NONBLOCK|O_CLOEXEC 打开 /dev/input/event*
+    #     （input_layer.c:516），logind 用 O_RDWR|…（logind-button.c:578），
+    #     两边都**没有 EVIOCGRAB**；内核 evdev 把事件广播给所有 client
+    #     （drivers/input/evdev.c evdev_events()："Pass incoming events to all
+    #     connected clients"），每个 fd 各有独立缓冲。所以
+    #     HandlePowerKey=ignore 只让 logind "不处理"，不影响 acpid 收到事件。
+    #
+    # 为什么规则文件名叫 powerbtn（**刻意**）：
+    #   Debian 的 acpi-support-base 装了 /etc/acpi/events/powerbtn-acpi-support
+    #   （event=button[ /]power → /etc/acpi/powerbtn-acpi-support.sh），那个脚本
+    #   开头就检查 "/etc/acpi/events/powerbtn 存在则 exit 0"，否则在
+    #   CheckPolicy/HasDBusLogin1 都不成立时执行
+    #   `/sbin/shutdown -h -P now "Power button pressed"`（acpi-support 0.143-5.2
+    #   源码）。用这个名字 = **确定性**地关掉那条"无确认直接关机"的兜底，
+    #   而不是依赖它的 HasDBusLogin1 探测恰好成功。
+    #
+    # 安全边界（细节见 assets/ming-power-key.sh 头部）：
+    #   只交付不执行；事件串必须逐字是 button/power；没有
+    #   Class=user+active+x11/wayland 会话时什么都不做（greeter 阶段天然排除，
+    #   契约对 greeter 阶段按电源键无规定 → 选"不响应"）；3s 去抖；
+    #   请求目录必须 root 拥有且组/其他人不可写；原子写（tmp+rename）。
+    local asset="/tmp/ming-build/assets/ming-power-key.sh"
+    if [[ ! -s "${asset}" ]]; then
+        echo "[ERROR] missing power key event source asset: ${asset}" >&2
+        return 1
+    fi
+    install -m 0755 -o root -g root "${asset}" /usr/local/sbin/ming-power-key || return 1
+    # 装机前的静态检查：语法错 = 电源键事件源静默失效（虽然不会再误关机，
+    # 但用户按了没反应）。宁可在这里失败。
+    bash -n /usr/local/sbin/ming-power-key || return 1
+
+    # acpid 的规则目录在 Debian 上不随 acpid 包创建（由 acpi-support 带出来），
+    # 自己建，避免"规则写了但 acpid 找不到目录"。
+    install -d -m 0755 /etc/acpi/events
+    cat > /etc/acpi/events/powerbtn << 'MINGPKEVENT'
+# Ming OS 电源键事件源 —— 只通知用户会话，**绝不关机**。
+#
+# event 同时匹配现代 input layer 形态（button/power PBTN 00000080 00000000）
+# 与老的 netlink/proc 形态（button power …）。
+# action 里的 %e 由 acpid 替换成事件原文，脚本会逐字校验，非电源键一律丢弃。
+#
+# 文件名刻意取 powerbtn：acpi-support-base 的 /etc/acpi/powerbtn-acpi-support.sh
+# 发现 /etc/acpi/events/powerbtn 存在就直接 exit 0，从而屏蔽它最后那条
+# /sbin/shutdown -h -P now "Power button pressed" 兜底。
+event=button[ /]power
+action=/usr/local/sbin/ming-power-key notify "%e"
+MINGPKEVENT
+    chmod 0644 /etc/acpi/events/powerbtn
+
+    # /run 是 tmpfs，每次启动都空 —— 交付目录必须由 tmpfiles 重建。
+    # 0755 root:root：会话用户要能读请求文件，但**不能**写（否则可伪造）。
+    install -d -m 0755 /etc/tmpfiles.d
+    cat > /etc/tmpfiles.d/ming-power-key.conf << 'MINGPKTMPFILES'
+d /run/ming-power 0755 root root -
+d /run/ming-power-state 0700 root root -
+MINGPKTMPFILES
+
+    systemd-tmpfiles --create /etc/tmpfiles.d/ming-power-key.conf >/dev/null 2>&1 || true
+    # acpid 早已在 optimize_system() 里 enable 过，这里保证"事件源存在时
+    # 守护进程一定被启用"。规则热加载必须发 SIGHUP：acpid 的 inotify 只监听
+    # /dev/input（inotify_handler.c:149 只有 ACPID_INPUTLAYERDIR 一处 watch），
+    # 配置目录的改动不会被自动发现；Debian 的 acpid.service 也没有 ExecReload，
+    # 所以用 `systemctl kill -s HUP`（升级场景下对运行中的 acpid 生效，
+    # chroot 构建时无运行实例，失败无害）。
+    systemctl enable acpid >/dev/null 2>&1 || true
+    systemctl start acpid >/dev/null 2>&1 || true
+    systemctl kill -s HUP --kill-who=main acpid.service >/dev/null 2>&1 || true
+    echo "[01_base] power key event source installed (acpid rule -> ming-power-key notify; deliver-only, never powers off)"
+}
+
 deploy_performance_status() {
     # Keep the performance baseline helper in assets so the same implementation
     # is used by the rootfs gate and by an installed system.  It is read-only and
@@ -5968,7 +6058,22 @@ RUNTIME_PM_ON_AC=on
 RUNTIME_PM_ON_BAT=on
 TLPCONF
 
-    # systemd-logind 合盖行为（笔记本合盖不挂起，仅锁定屏幕）
+    # systemd-logind 合盖/电源键行为（笔记本合盖不挂起，仅锁定屏幕）
+    #
+    # HandlePowerKey=ignore 是**安全兜底**。契约依据
+    # docs/design/ming-desktop-dbus-api.md:818：
+    #   "logind 的 HandlePowerKey=poweroff 会被本项目改为 HandlePowerKey=ignore，
+    #    由 ming-session 监听 ACPI 事件并调用 os.ming.Shell1 显示确认对话框
+    #    （小白不能误触直接关机）"
+    # 不改的话 logind 默认就是 poweroff（/etc/systemd/logind.conf 里那句
+    # `#HandlePowerKey=poweroff` 是注释，编译默认即 poweroff）→ 误触电源键 =
+    # 立即关机，无确认、可能丢数据。改成 ignore 后 logind 只会
+    # log_debug("Handling of handle-power-key (edge) is disabled, taking no
+    # action.")（systemd src/login/logind-action.c:357-361），**永远不会**
+    # 因为电源键关机 —— 即使第二部分的事件源整体失效也不会误关机。
+    #
+    # 事件源见 deploy_power_key_event_source()：acpid 规则只"通知用户会话"，
+    # 绝不执行任何电源动作。
     mkdir -p /etc/systemd/logind.conf.d
     cat > /etc/systemd/logind.conf.d/ming-lid.conf << LIDCONF
 [Login]
@@ -5976,6 +6081,7 @@ HandleLidSwitch=lock
 HandleLidSwitchExternalPower=lock
 HandleLidSwitchDocked=ignore
 LidSwitchIgnoreInhibited=yes
+HandlePowerKey=ignore
 LIDCONF
 
     # 触摸板配置（点击即点击、双指滚动、自然滚动）
@@ -6591,6 +6697,7 @@ main() {
     deploy_service_profile || return 1
     deploy_time_sync || return 1
     deploy_greeter_power_consumer || return 1
+    deploy_power_key_event_source || return 1
     deploy_performance_status || return 1
     deploy_performance_policy || return 1
     deploy_hardware_diagnostics || return 1
