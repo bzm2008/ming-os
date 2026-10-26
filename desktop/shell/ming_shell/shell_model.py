@@ -12,9 +12,9 @@
 #
 # --- 为什么决策必须是"可注入的能力位"而不是硬编码 if False ---
 #
-# 本步骤的现实是：**启动器（M3 第 4 步）与 OSD（M3 第 4/5 步）都还不存在**，
-# ming-wm 也**没有**任何改写 `_NET_SHOWING_DESKTOP` 的入口（实测：wm.c 只有
-# 第 127 行 `bool showing_desktop;` 与第 250 行读它，全仓再无一处写它）。
+# 本步骤的现实是：**OSD（M3 第 4/5 步）还不存在**，ming-wm 也**没有**任何改写
+# `_NET_SHOWING_DESKTOP` 的入口（实测：wm.c 只有第 127 行
+# `bool showing_desktop;` 与第 250 行读它，全仓再无一处写它）。
 # 任务书的纪律是"做不到的必须明确说 NotAvailable，不许假成功"，今晚已经出现
 # 太多次"日志说成功、效果没达成"。
 #
@@ -23,8 +23,9 @@
 #   · 能力位为 False → 返回 §0.2 里语义正确的错误名，并写一行"为什么"的日志
 #   · 能力位为 True  → 才返回 ok
 # 这样"假成功"不是靠自觉避免，而是**没有代码路径**：想返回 ok 就必须把能力位
-# 打开，而能力位的取值在 app_gtk.py 里只有一处（且写着"尚未实现"），
-# 变异测试（tests/mutation_check_shell.py）会把它改成 True 看用例是否变红。
+# 打开，而 launcher_available 的取值在 app_gtk.py 里只有一处，且是**运行时
+# 真实探测**（启动器 UI 是否真的建成），不是硬编码 true —— 变异测试
+# （tests/mutation_check_launcher.py）会把它改成恒 True 看用例是否变红。
 #
 # --- 错误名的选择：为什么是 NotSupported / Unavailable，而不是 "NotAvailable" ---
 #
@@ -38,10 +39,16 @@
 #     "最小化所有窗口"去模拟。SHELL 侧确实拿不到任何改写该属性的入口。
 # 两条都满足任务书的核心要求：**不返回 ok、不假装成功**，并且错误名可让调用方
 # 做出正确决策。
+from . import launcher_model
 from . import shell_contract as contract
 
 # 契约 §0.2：message 是"面向电脑小白的中文短句（≤ 40 字，无术语、无堆栈）"。
 MAX_MESSAGE_CHARS = 40
+
+# 契约 §1.3 第 150 行：Win 键的 500 ms 去抖窗口（毫秒）。
+# 取值**只有一处**：launcher_model.TOGGLE_DEBOUNCE_MS。这里留一个别名是为了
+# 让本文件与测试读起来像契约原文，实际值不在这里定义（避免两处数字分叉）。
+LAUNCHER_TOGGLE_DEBOUNCE_MS = launcher_model.TOGGLE_DEBOUNCE_MS
 
 
 # ---------------------------------------------------------------------------
@@ -161,6 +168,8 @@ class ShellState:
                  shutdown_dialog=False,      # 关机确认中（§1.1 → Busy）
                  oobe_complete=True,         # OOBE 已完成（§1.1 → 未完成时 Busy）
                  launcher_visible=False,     # 启动器当前是否可见（§1.2 幂等用）
+                 launcher_toggle_ms=None,    # 上次 toggle **生效**的时刻（§1.3 去抖）
+                 now_ms=None,                # 当前时刻（§1.3 去抖比较用；None = 未知）
                  dock_visible=True,          # dock **实际**可见性
                  dock_intent=True,           # dock 用户期望可见性（§1.5）
                  fullscreen_count=0,         # 全屏引用计数（§1.5 硬规则）
@@ -177,6 +186,10 @@ class ShellState:
         self.shutdown_dialog = bool(shutdown_dialog)
         self.oobe_complete = bool(oobe_complete)
         self.launcher_visible = bool(launcher_visible)
+        # §1.3 第 150 行：Win 键的 500 ms 去抖。两个字段都是**注入的时钟事实**，
+        # 决策函数自己不读时钟（纯函数，否则测不了去抖）。
+        self.launcher_toggle_ms = launcher_toggle_ms
+        self.now_ms = now_ms
         self.dock_visible = bool(dock_visible)
         self.dock_intent = bool(dock_intent)
         self.fullscreen_count = max(0, int(fullscreen_count or 0))
@@ -231,23 +244,26 @@ def _launcher_blockers(state, method):
 def decide_show_launcher(state):
     """§1.1 `ShowLauncher() → ()`。
 
-    本构建的实际结果：`NotSupported`（启动器 UI 属 M3 第 4 步，尚未实现）。
-    **不会**返回 ok —— 那会是"日志说成功、屏幕上什么都没有"的典型假成功。
-    幂等 I-0（已显示时不重置搜索词）在本构建无从谈起（永远不可见）。
+    能力位 launcher_available 现在由 **运行时真实探测** 决定
+    （app_gtk._attach_launcher 里"UI 是否真的建成了"），不是硬编码。
+    能力位为 False → `NotSupported`（本构建确实做不到，**不许**假装成功）；
+    能力位为 True → 走契约 §1.1 的前置条件与幂等。
+
+    幂等 I-0（§1.1 第 117 行）：已显示时不做任何事 —— 不重置搜索词、不重播
+    动画、不改变选中项，**也不发信号**（§1.7 "仅在状态实际变化时"）。
     """
     if not state.launcher_available:
         return failure(
             contract.ERROR_NOT_SUPPORTED,
             "这个版本还不能打开应用列表",
-            "ShowLauncher: 启动器尚未实现（M3 第 4 步）；"
-            "ShellState.launcher_available=False",
-            log="ShowLauncher -> NotSupported（启动器未实现，M3 第 4 步）")
+            "ShowLauncher: 启动器 UI 未建成（launcher_available=False）；"
+            "见 app_gtk._attach_launcher 的运行时探测结果",
+            log="ShowLauncher -> NotSupported（启动器 UI 未建成）")
     blocker = _launcher_blockers(state, "ShowLauncher")
     if blocker is not None:
         error, message, detail = blocker
         return failure(error, message, detail,
                        log="ShowLauncher -> %s（%s）" % (error, detail))
-    # 只有 launcher_available=True 才会走到这里（本构建不可达）。
     if state.launcher_visible:
         # §1.1 幂等 I-0：已显示时不做任何事，也**不发**信号（§1.7 只在变化时发）。
         # effect=False：状态已符合请求，不需要再动窗口。
@@ -260,19 +276,18 @@ def decide_show_launcher(state):
 
 
 def decide_hide_launcher(state):
-    """§1.2 `HideLauncher() → ()`。本构建实际结果：`NotSupported`。
+    """§1.2 `HideLauncher() → ()`。
 
-    §1.2 的幂等 I-0 是"未显示时无操作"——注意它**不是**"未显示时返回 ok 之外的
-    错误"，而是**成功的无操作**。但那是"启动器存在但没显示"的语义；本构建里
-    启动器根本不存在，"无操作"会让调用方以为关掉了。所以这里必须是 NotSupported。
+    §1.2 的幂等 I-0 是"未显示时无操作"——注意它**不是**错误，而是**成功的
+    无操作**（effect=False，不发信号）。前提是启动器**真的存在**：能力位为
+    False 时仍然必须回 NotSupported，否则调用方会以为关掉了。
     """
     if not state.launcher_available:
         return failure(
             contract.ERROR_NOT_SUPPORTED,
             "这个版本还不能打开应用列表",
-            "HideLauncher: 启动器尚未实现（M3 第 4 步）；"
-            "ShellState.launcher_available=False",
-            log="HideLauncher -> NotSupported（启动器未实现，M3 第 4 步）")
+            "HideLauncher: 启动器 UI 未建成（launcher_available=False）",
+            log="HideLauncher -> NotSupported（启动器 UI 未建成）")
     if not state.launcher_visible:
         # effect=False：本来就没显示，不必再动窗口（§1.2 幂等 I-0）。
         return success("HideLauncher: 未显示，无操作（I-0）",
@@ -284,25 +299,36 @@ def decide_hide_launcher(state):
 
 
 def decide_toggle_launcher(state):
-    """§1.3 `ToggleLauncher() → ()`。本构建实际结果：`NotSupported`。
+    """§1.3 `ToggleLauncher() → ()` —— **Win 键的唯一绑定目标**。
 
-    §1.3 是 Win 键的唯一绑定目标，契约要求 500 ms 内重复调用只生效一次（去抖）。
-    去抖属于"启动器存在时"的实现细节，本构建没有启动器 → 一律 NotSupported。
-    ⚠ 明确记录：**不做**去抖，因为那会让人误以为功能已接上（真接上时
-    去抖与 ShowLauncher/HideLauncher 的可见性状态机一起实现）。
+    契约 §1.3 第 150 行硬要求："必须处理按键自动重复：500 ms 内的重复调用
+    只生效一次（去抖），否则长按 Win 会疯狂闪烁。"
+
+    去抖判定放在这里（决策层），因为它是"这次调用该不该生效"的判断；真正的
+    状态机与时钟在 launcher_model.LauncherVisibility / launcher.py。
+    两个时刻都来自 ShellState（注入），决策函数不读时钟。
+
+    被去抖吃掉时：返回 **ok + effect=False + 不发信号**。理由：对调用方
+    （ming-wm 的 Win 键转发）来说这不是错误 —— 它只是"这次按键是自动重复"，
+    回错误会让 wm 记录一串失败日志；而状态确实没变，所以不发信号。
     """
     if not state.launcher_available:
         return failure(
             contract.ERROR_NOT_SUPPORTED,
             "这个版本还不能打开应用列表",
-            "ToggleLauncher: 启动器尚未实现（M3 第 4 步）；"
-            "ShellState.launcher_available=False",
-            log="ToggleLauncher -> NotSupported（启动器未实现，M3 第 4 步）")
+            "ToggleLauncher: 启动器 UI 未建成（launcher_available=False）",
+            log="ToggleLauncher -> NotSupported（启动器 UI 未建成）")
     blocker = _launcher_blockers(state, "ToggleLauncher")
     if blocker is not None:
         error, message, detail = blocker
         return failure(error, message, detail,
                        log="ToggleLauncher -> %s（%s）" % (error, detail))
+
+    if _toggle_is_debounced(state):
+        return success("ToggleLauncher: 按键重复，忽略（500 ms 去抖）",
+                       log="ToggleLauncher -> ok（去抖：%d ms 内的重复调用）"
+                           % LAUNCHER_TOGGLE_DEBOUNCE_MS,
+                       effect=False)
     if state.launcher_visible:
         return success("ToggleLauncher: 隐藏启动器",
                        log="ToggleLauncher -> ok（可见→隐藏）",
@@ -310,6 +336,17 @@ def decide_toggle_launcher(state):
     return success("ToggleLauncher: 显示启动器",
                    log="ToggleLauncher -> ok（不可见→显示）",
                    signal=("LauncherVisibleChanged", True))
+
+
+def _toggle_is_debounced(state):
+    """§1.3 去抖判定 —— **委托**给 launcher_model.is_toggle_debounced()。
+
+    为什么不在本文件里重写一份：去抖规则只有一条（"距上次生效 <500 ms"），
+    两处实现必然分叉，而分叉的表现是"Win 键偶尔失灵/偶尔双触发"。
+    launcher_model 是纯逻辑、零 gi，决策层 import 它不会破坏"纯函数"性质。
+    """
+    return launcher_model.is_toggle_debounced(
+        state.launcher_toggle_ms, state.now_ms)
 
 
 # ---------------------------------------------------------------------------

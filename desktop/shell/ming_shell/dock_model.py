@@ -126,11 +126,13 @@ class DesktopEntry:
 
     __slots__ = ("app_id", "desktop_file", "name", "generic_name", "icon",
                  "exec_argv", "startup_wm_class", "no_display", "terminal",
-                 "type", "missing_name", "missing_icon")
+                 "type", "missing_name", "missing_icon", "hidden",
+                 "keywords", "only_show_in", "not_show_in")
 
     def __init__(self, app_id=None, desktop_file=None, name="", generic_name="",
                  icon="", exec_argv=None, startup_wm_class="", no_display=False,
-                 terminal=False, type_="Application"):
+                 terminal=False, type_="Application", hidden=False,
+                 keywords=None, only_show_in=None, not_show_in=None):
         self.app_id = app_id or ""
         self.desktop_file = desktop_file or ""
         self.name = name
@@ -145,6 +147,18 @@ class DesktopEntry:
         self.no_display = no_display
         self.terminal = terminal
         self.type = type_
+        # --- 启动器需要的三个字段（M3 第 4 步新增；dock 不读，保持向后兼容）---
+        # Hidden=true：规范语义是"该条目已被删除/屏蔽"，与 NoDisplay（存在但
+        # 不该出现在菜单里）**不是**同一件事，所以必须分开记，不能合并成一个
+        # "不可见"位（契约 §1.1 的过滤要求两者都排，但排的理由不同）。
+        self.hidden = bool(hidden)
+        # Keywords 是分号分隔的本地化关键词列表（规范：`Keywords=edit;text;`）。
+        # 空串 → []（不是 [""]），否则搜索会匹配到每一个条目。
+        self.keywords = list(keywords or [])
+        # OnlyShowIn / NotShowIn 是桌面环境过滤（规范）。契约没要求启动器按它们
+        # 过滤，但**必须解析出来**，否则呈现层会自己 split，两处规则就分叉了。
+        self.only_show_in = list(only_show_in or [])
+        self.not_show_in = list(not_show_in or [])
 
     @property
     def display_name(self):
@@ -255,7 +269,29 @@ def parse_desktop(text, app_id=None, desktop_file=None):
         no_display=_as_bool(fields.get("nodisplay", "")),
         terminal=_as_bool(fields.get("terminal", "")),
         type_=fields.get("type", "Application") or "Application",
+        hidden=_as_bool(fields.get("hidden", "")),
+        keywords=parse_list(fields.get("keywords", "")),
+        only_show_in=parse_list(fields.get("onlyshowin", "")),
+        not_show_in=parse_list(fields.get("notshowin", "")),
     )
+
+
+def parse_list(text):
+    """分号分隔的列表键（`Keywords=edit;text;`）→ list[str]。
+
+    规范要点（Desktop Entry Spec §List Values）：
+      · 分隔符是 `;`，**尾随分号必须有**（`a;b;`），所以 split 后要丢掉空段
+      · 转义 `\\;` 表示字面分号（少见，但畸形文件里会出现）
+    空串 → []（**不是** [""]）：否则每个条目都会"匹配"空关键词。
+    """
+    text = (text or "").strip()
+    if not text:
+        return []
+    # 先把转义的分号换成占位符，split 后再换回来（避免被当分隔符）。
+    _ESCAPED = "\x00SEMI\x00"
+    text = text.replace("\\;", _ESCAPED)
+    parts = [part.strip().replace(_ESCAPED, ";") for part in text.split(";")]
+    return [part for part in parts if part]
 
 
 # bool 键的字符串字面量（大小写不敏感）。契约 §0.4 的 `b` 类型在 JSON 里是

@@ -109,8 +109,10 @@ class ShellService:
     """
 
     def __init__(self, target=None, state=None, visibility=None,
-                 connection=None, peer_pid_resolver=None):
+                 connection=None, peer_pid_resolver=None, clock=None):
         self.target = target
+        # §1.3 去抖的时钟可注入（单测要能控制"现在"）。默认读 GLib 单调时钟。
+        self._clock = clock
         self.state = state if state is not None else model.ShellState()
         self.visibility = (visibility if visibility is not None
                            else model.DockVisibility(
@@ -270,6 +272,12 @@ class ShellService:
                 "未知方法 %r（契约 §1.1-§1.6 只有 6 个）" % (method_name,),
                 log="%s -> NotFound（未知方法）" % method_name)
 
+        # §1.3 第 150 行去抖需要一个**当前**时刻。ShellState 是纯数据、不读时钟，
+        # 所以由本层（协议层，知道"现在"）在每次调用前打一个时间戳。
+        # 不写这一行，decide_toggle_launcher 的去抖永远拿不到 now_ms
+        # → 恒不去抖 → 长按 Win 会疯狂闪烁（契约明文禁止）。
+        self._stamp_now()
+
         if peer_pid is None and sender is not None:
             peer_pid = self._peer_pid_resolver(sender, connection)
         if peer_uid is None and sender is not None:
@@ -311,6 +319,24 @@ class ShellService:
         if decision.signal is not None:
             self._emit(decision.signal, connection)
         return decision
+
+    def _stamp_now(self):
+        """把当前单调毫秒写进 state.now_ms（§1.3 去抖的输入）。
+
+        取不到时钟 → None（→ 决策层不去抖，宁可多切一次也不要让 Win 键失灵）。
+        """
+        if self._clock is not None:
+            try:
+                self.state.now_ms = int(self._clock())
+                return self.state.now_ms
+            except Exception:                    # noqa: BLE001
+                self.state.now_ms = None
+                return None
+        try:
+            self.state.now_ms = int(GLib.get_monotonic_time() // 1000)
+        except Exception:                        # noqa: BLE001
+            self.state.now_ms = None
+        return self.state.now_ms
 
     def _run_decider(self, decider, method_name, args, peer_pid, peer_uid):
         """按方法签名调用决策函数。参数不符返回 None（→ InvalidArgument）。
@@ -375,6 +401,20 @@ class ShellService:
             _log("warning: 无连接，信号 %s 未发出" % (signal[0],))
             return False
         name, value = signal
+        return self.emit_visibility_signal(name, value, connection=conn)
+
+    def emit_visibility_signal(self, name, value, connection=None):
+        """发一个 bool 载荷的可见性信号（§1.7）。
+
+        为什么单独开一个公开方法：ESC / 点击外部 / 启动应用 这三种关闭路径
+        **不经过 D-Bus 方法**（契约 §1.7 第 218 行把它们列为信号触发源），
+        但它们仍必须发 `LauncherVisibleChanged(false)`。启动器把变化回调给
+        app_gtk，app_gtk 调这个方法。走同一段代码，避免两处信号格式不一致。
+        """
+        conn = connection or self._connection
+        if conn is None:
+            _log("warning: 无连接，信号 %s 未发出" % (name,))
+            return False
         try:
             conn.emit_signal(None, contract.OBJECT_PATH, contract.INTERFACE,
                              name, GLib.Variant("(b)", (bool(value),)))

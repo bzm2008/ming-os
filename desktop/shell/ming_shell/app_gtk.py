@@ -5,7 +5,8 @@
 # 契约：docs/design/ming-desktop-ipc-summary.md（§3 启动顺序）
 #       docs/design/ming-desktop-config-schema.md（§5 设计令牌）
 #       docs/design/ming-desktop-dbus-api.md（§1 Shell1 六个方法、§6 Notifications）
-# 状态：M3 第 6 步（Shell1 六个方法已导出；启动器/OSD 仍返回 NotSupported）
+# 状态：M3 第 4 步（启动器已实现：ShowLauncher/HideLauncher/ToggleLauncher 真做事；
+#       OSD 仍返回 NotSupported）
 # 负责人：ming-shell（桌面外壳）
 #
 # --- 通知守护为什么在 do_startup 里注册而不是 do_activate ---
@@ -20,8 +21,9 @@
 # **协议**全部在 shell_service.py（D-Bus 适配）。本文件只做两件事：
 #   ① 把六个 apply_* 效果钩子挂到 self 上（真正动窗口的地方）
 #   ② 把 ShellState 的能力位按**本构建的真实能力**填好
-# 能力位的取值就是"不许假成功"的开关：launcher_available / osd_available 在
-# 启动器（M3 第 4 步）与 OSD 落地之前**必须**是 False，对应方法回 NotSupported。
+# 能力位的取值就是"不许假成功"的开关：launcher_available 由 _attach_launcher()
+# 的**运行时探测**决定（启动器 UI 真的建成了才 True）；osd_available 在 OSD 落地
+# 之前**必须**是 False，对应方法回 NotSupported。
 # 想让它们变 True，得先真的把 UI 建出来 —— 光改这一行会在
 # shell_service 的硬闸门（钩子必须 return True）上暴露成 Failed。
 import gi
@@ -121,8 +123,10 @@ class ShellApplication(Gtk.Application):
         self.activated = False
         # 能力位按**本构建的真实能力**填。改这些值等于声称功能已实现 ——
         # 对应方法会在 shell_service 的硬闸门上暴露成 Failed，见文件头。
+        # ⚠ launcher_available 在这里刻意是 False：它的**真实取值**由
+        # _attach_launcher() 的运行时探测决定（UI 真的建成了才置 True）。
         self._state = shell_model_mod.ShellState(
-            launcher_available=False,    # 启动器：M3 第 4 步，未实现
+            launcher_available=False,    # 运行时探测：见 _attach_launcher()
             osd_available=False,         # OSD：osd.py 仍是骨架，未实现
             wm_showing_desktop=False,    # ming-wm 无切换入口（见 shell_model）
             dock_present=False,          # _attach_dock() 成功后置 True
@@ -135,6 +139,7 @@ class ShellApplication(Gtk.Application):
             self_pid=_current_pid(),
         )
         self._shell_service = None
+        self._launcher = None
 
     # -- 生命周期 -----------------------------------------------------
     def do_startup(self):
@@ -145,6 +150,7 @@ class ShellApplication(Gtk.Application):
         self._attach_ipc()
         self._attach_notifications()
         self._attach_dock()
+        self._attach_launcher()
         self._attach_shell1()
         self.startup_done = True
         self._refresh_ready()
@@ -176,6 +182,12 @@ class ShellApplication(Gtk.Application):
             except Exception as exc:            # noqa: BLE001 - 退出路径不能抛
                 _log("dock stop failed: %s" % exc)
             self._dock = None
+        if self._launcher is not None:
+            try:
+                self._launcher.stop()
+            except Exception as exc:            # noqa: BLE001 - 退出路径不能抛
+                _log("launcher stop failed: %s" % exc)
+            self._launcher = None
         if self._notifications is not None:
             try:
                 self._notifications.unexport()
@@ -236,6 +248,82 @@ class ShellApplication(Gtk.Application):
         """供验收/排障读取（例如问"dock 起来了吗、是 OR 吗"）。"""
         return self._dock
 
+    # -- 启动器接线（M3 第 4 步）-----------------------------------------
+    def _attach_launcher(self):
+        """创建启动器 UI，并把 launcher_available 置成**探测到的真实结果**。
+
+        为什么在 do_startup 里：启动器必须能在第一帧就被 Win 键唤起（契约
+        §1.1 第 127 行：首帧 ≤300 ms），而首次扫描 .desktop 是最慢的一步。
+        在这里预建窗口 + 预扫一次，ShowLauncher 时只需重新扫描与渲染。
+
+        ⚠ launcher_available **不是**硬编码 True：
+          · UI 建成了（Launcher.build() 返回 True）→ True → 三个方法才可能返回 ok
+          · 建不出来（无 GTK / 异常）→ False → 三个方法回 NotSupported
+        这就是"能力位 = 运行时真实探测"的落点。变异测试
+        tests/mutation_check_launcher.py 把它改成恒 True 会让用例变红。
+
+        失败不致命：外壳照常运行（顶栏 + dock + 通知仍然在），只记一行日志。
+        """
+        from .launcher import Launcher
+        try:
+            launcher = Launcher(
+                application=self, tokens=self._tokens,
+                tokens_detail=self._tokens_detail,
+                on_visibility_changed=self._on_launcher_visibility_changed)
+            built = bool(launcher.build())
+        except Exception as exc:                # noqa: BLE001 - 外壳不能因此崩
+            _log("launcher failed: %s" % exc)
+            self._launcher = None
+            self._state.launcher_available = False
+            return False
+        self._launcher = launcher
+        # 能力位 = **探测结果**（不是"我们写了这个类"）。
+        self._state.launcher_available = built
+        if not built:
+            _log("launcher: UI 构建失败 → launcher_available=False"
+                 "（三个方法将回 NotSupported）")
+            return False
+        # 预扫一次：让第一次 ShowLauncher 不必等文件系统。
+        try:
+            apps = launcher.refresh_apps()
+            _log("launcher presented (%d 个可启动应用)" % len(apps))
+        except Exception as exc:                # noqa: BLE001
+            _log("launcher: 预扫 .desktop 失败（不影响能力位）：%s" % exc)
+        return True
+
+    def _on_launcher_visibility_changed(self, visible):
+        """启动器可见性**实际**变化时的回调（契约 §1.7 第 218 行）。
+
+        ESC / 点击外部 / 启动应用 这三种关闭路径**不经过 D-Bus 方法**，
+        但它们也必须发出 `LauncherVisibleChanged(false)`（§1.7 明文列出）。
+        所以启动器把变化回调到这里，由 service 发信号。
+
+        注意：这里**不**重复发 ShowLauncher/HideLauncher 已经发过的信号 ——
+        方法的信号由 shell_service.invoke() 发，本回调只处理"非方法路径"。
+        两者互斥：方法路径走 apply_* 钩子，钩子里改 state 但**不**调本回调
+        （见 apply_show_launcher 的说明）。
+        """
+        self._state.launcher_visible = bool(visible)
+        # 打开时清掉去抖基准：下一次 toggle 必须立即生效（用户按 Win 就是要开）。
+        # 关闭时记下时刻，让紧随其后的重复 Win 键被去抖掉（§1.3 第 150 行）。
+        self._state.launcher_toggle_ms = (None if visible
+                                         else self._monotonic_ms())
+        service = self._shell_service
+        if service is None:
+            return False
+        try:
+            service.emit_visibility_signal("LauncherVisibleChanged", visible)
+        except Exception as exc:                # noqa: BLE001 - 不能因此崩外壳
+            _log("warning: 发 LauncherVisibleChanged(%s) 失败：%s"
+                 % (visible, exc))
+            return False
+        return True
+
+    @property
+    def launcher(self):
+        """启动器对象（排障：看 apps / visible / override_redirect）。"""
+        return self._launcher
+
     @property
     def notifications(self):
         """供验收/排障读取（例如从 IPC 或测试里问"通知守护起来了吗"）。"""
@@ -292,19 +380,92 @@ class ShellApplication(Gtk.Application):
     # "给将来用"的诚实占位：它们明确返回 False，让任何绕过决策层的调用
     # 也变成 Failed 而不是假成功。
     def apply_show_launcher(self):
-        """§1.1 效果：显示启动器。**未实现**（M3 第 4 步）。"""
-        _log("apply_show_launcher: 启动器尚未实现（M3 第 4 步）")
-        return False
+        """§1.1 效果：显示启动器（**M3 第 4 步已实现**）。
+
+        硬闸门要求显式 `return True`：只有真的把窗口 map 出来才算做成。
+        · launcher 对象不存在 / UI 没建成 → False（→ Failed，不是假成功）
+        · 已经可见（幂等 I-0，决策层已判 effect=False，走不到这里）
+        · 失败（GTK 异常）→ False
+
+        ⚠ `launcher.show(notify=False)`：方法路径的信号由 shell_service.invoke()
+        统一发。若这里也回调 _on_launcher_visibility_changed，同一变化会发
+        **两次** LauncherVisibleChanged（契约 §1.7 要求"仅在状态实际变化时"发）。
+        """
+        launcher = self._launcher
+        if launcher is None or not self._state.launcher_available:
+            _log("apply_show_launcher: 启动器不可用（launcher_available=False）")
+            return False
+        try:
+            changed = launcher.show(notify=False)
+        except Exception as exc:                # noqa: BLE001 - 外壳不能崩
+            _log("apply_show_launcher: launcher.show() 抛异常 %s" % exc)
+            return False
+        if not changed:
+            # 决策层说"要显示"，呈现层说"已经是显示状态" → 状态不一致，
+            # 按没做成处理（宁可回 Failed，也不要假成功）。
+            _log("apply_show_launcher: 窗口未变化（状态不一致）")
+            return False
+        self._state.launcher_visible = True
+        self._state.launcher_toggle_ms = None
+        _log("apply_show_launcher: 启动器已显示")
+        return True
 
     def apply_hide_launcher(self):
-        """§1.2 效果：隐藏启动器。**未实现**（M3 第 4 步）。"""
-        _log("apply_hide_launcher: 启动器尚未实现（M3 第 4 步）")
-        return False
+        """§1.2 效果：隐藏启动器。硬闸门要求显式 `return True`。"""
+        launcher = self._launcher
+        if launcher is None or not self._state.launcher_available:
+            _log("apply_hide_launcher: 启动器不可用（launcher_available=False）")
+            return False
+        try:
+            changed = launcher.hide(notify=False)
+        except Exception as exc:                # noqa: BLE001
+            _log("apply_hide_launcher: launcher.hide() 抛异常 %s" % exc)
+            return False
+        if not changed:
+            _log("apply_hide_launcher: 窗口未变化（状态不一致）")
+            return False
+        self._state.launcher_visible = False
+        _log("apply_hide_launcher: 启动器已隐藏")
+        return True
 
     def apply_toggle_launcher(self):
-        """§1.3 效果：切换启动器。**未实现**（M3 第 4 步）。"""
-        _log("apply_toggle_launcher: 启动器尚未实现（M3 第 4 步）")
-        return False
+        """§1.3 效果：切换启动器（Win 键）。硬闸门要求显式 `return True`。
+
+        去抖已经在决策层判过（shell_model._toggle_is_debounced，委托
+        launcher_model.is_toggle_debounced）。呈现层这里也调一次
+        LauncherVisibility.toggle() —— 它用的是**同一份**去抖实现，
+        但时钟来自启动器自己的单调时钟，所以两次判定是"同一规则的两个视角"：
+        决策层看到的是 ShellState 里的时刻，呈现层看到的是真实时刻。
+        呈现层被去抖吃掉时返回 False（→ Failed），这是**如实**的：
+        状态确实没变。正常情况下决策层已经挡住，这里不会触发。
+        """
+        launcher = self._launcher
+        if launcher is None or not self._state.launcher_available:
+            _log("apply_toggle_launcher: 启动器不可用（launcher_available=False）")
+            return False
+        try:
+            # debounce=False：去抖权威在决策层（见 launcher.toggle 的说明）。
+            changed = launcher.toggle(notify=False, debounce=False)
+        except Exception as exc:                # noqa: BLE001
+            _log("apply_toggle_launcher: launcher.toggle() 抛异常 %s" % exc)
+            return False
+        if not changed:
+            _log("apply_toggle_launcher: 状态未变化（去抖或状态不一致）")
+            return False
+        self._state.launcher_visible = launcher.visible
+        # 记下这次 toggle **生效**的时刻，供下一次调用的决策层去抖比较
+        # （契约 §1.3 第 150 行）。不写这一行，决策层的去抖永远是死代码。
+        self._state.launcher_toggle_ms = self._monotonic_ms()
+        _log("apply_toggle_launcher: 启动器可见性 -> %s" % launcher.visible)
+        return True
+
+    @staticmethod
+    def _monotonic_ms():
+        """单调毫秒时钟（§1.3 去抖比较用）。取不到返回 None（→ 不去抖）。"""
+        try:
+            return int(GLib.get_monotonic_time() // 1000)
+        except Exception:                       # noqa: BLE001
+            return None
 
     def apply_show_desktop(self):
         """§1.4 效果：切换 _NET_SHOWING_DESKTOP。**无法实现**。
