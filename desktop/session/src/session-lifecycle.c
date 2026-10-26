@@ -130,3 +130,34 @@ pid_t ming_child_kill_target(pid_t pid, pid_t pgid)
         return -pgid; /* 组信号：连带收掉组件 fork 的孙进程 */
     return pid;       /* 退化：只打这一个进程 */
 }
+
+/* ------------------------------------------------------------------ */
+/* 5. 父死子亡绑定（PR_SET_PDEATHSIG）—— 缺陷 B23                       */
+/* ------------------------------------------------------------------ */
+
+bool ming_child_pdeathsig_should_set(const ming_child_bind_ctx *ctx)
+{
+    if (ctx == NULL)
+        return false;   /* 没有事实就没有授权：不设（fail safe） */
+    /* 三条必须同时成立，任何一条不成立都**不设**：
+     *   · 非 Linux：没有 prctl，没有等价语义；
+     *   · 不在子进程分支：设了改的是会话自己的 pdeathsig（自杀式绑定）；
+     *   · 父进程多线程：pdeathsig 绑的是**父线程**，线程先退会把子进程
+     *     一起带走（表现为组件莫名重启）。 */
+    return ctx->linux_kernel && ctx->in_child && ctx->single_threaded_parent;
+}
+
+bool ming_child_parent_gone(pid_t parent_pid_before, pid_t parent_pid_now)
+{
+    /* before <= 0：调用方没拿到有效父 pid（异常环境）→ 不据此杀人，
+     * 交给随后的 getppid 一致性检查之外的正常路径处理。 */
+    if (parent_pid_before <= 0)
+        return false;
+    /* 父 pid 变了（或变成 1 = 被 init 收养）→ 父进程已经死了。
+     * 这一条必须查：pdeathsig 只在"设完之后"父进程才死时发信号；如果父进程
+     * 在 fork 与 prctl 之间就死了，信号永远不会来，子进程会变成孤儿 ——
+     * 正是 B23 要消灭的形态。 */
+    if (parent_pid_now <= 0)
+        return true;
+    return parent_pid_now != parent_pid_before;
+}

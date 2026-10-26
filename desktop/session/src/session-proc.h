@@ -40,7 +40,14 @@ typedef struct {
  * 进程组：子进程在 fork 之后、exec 之前调 setpgid(0, 0) 自成一组，
  * **父进程也调一次 setpgid(pid, pid)** —— 两边都调是避免竞态的标准做法
  * （谁先跑到就谁生效，重复调用无害），这样 ming_stop_child 能用
- * kill(-pgid) 把组件自己 fork 的孙进程一起收掉。 */
+ * kill(-pgid) 把组件自己 fork 的孙进程一起收掉。
+ *
+ * 父死子亡（缺陷 B23）：子进程里还会调 `prctl(PR_SET_PDEATHSIG, SIGTERM)`
+ * （仅 Linux；"该不该设"的判定在 session-lifecycle.c 的
+ * ming_child_pdeathsig_should_set()，可单测）。父进程一死，内核给子进程
+ * 发 SIGTERM —— 这样 ming-session 崩溃时 ming-wm 不会变成孤儿，下次登录
+ * 也就不会撞 EXIT_ALREADY_WM → D1 → 裸 X。
+ * 竞态兜底：prctl 之后复核 getppid()，父进程若已死则 _exit(125)。 */
 int ming_spawn(const ming_component_spec *spec, char *const envp[],
                const char *const argv_extra[], ming_child *child);
 

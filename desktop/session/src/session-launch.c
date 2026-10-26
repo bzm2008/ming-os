@@ -170,3 +170,60 @@ const char *ming_save_reason_str(ming_save_reason reason)
     }
     return "unknown";
 }
+
+/* ------------------------------------------------------------------ */
+/* wm 的启动参数（缺陷 B23）                                            */
+/* ------------------------------------------------------------------ */
+
+ming_wm_args ming_wm_start_args(bool wm_already_running, bool degraded_minimal)
+{
+    /* 顺序即优先级：D1 是契约强制的降级形态，不能被 --replace 覆盖成普通模式
+     * （那等于悄悄取消降级，违反 §4.2 规则 3）。 */
+    if (degraded_minimal)
+        return wm_already_running ? MING_WM_ARGS_MINIMAL_REPLACE
+                                  : MING_WM_ARGS_MINIMAL;
+    return wm_already_running ? MING_WM_ARGS_REPLACE : MING_WM_ARGS_PLAIN;
+}
+
+const char *const *ming_wm_args_argv(ming_wm_args a)
+{
+    /* 静态常量表：ming_spawn 只读不写，且会在 fork 之后立刻 exec。 */
+    static const char *const plain[]   = { NULL };
+    static const char *const replace[] = { "--replace", NULL };
+    static const char *const minimal[] = { "--minimal", NULL };
+    static const char *const minimal_replace[] = { "--minimal", "--replace", NULL };
+
+    switch (a) {
+    case MING_WM_ARGS_PLAIN:           return plain;
+    case MING_WM_ARGS_REPLACE:         return replace;
+    case MING_WM_ARGS_MINIMAL:         return minimal;
+    case MING_WM_ARGS_MINIMAL_REPLACE: return minimal_replace;
+    }
+    return plain;
+}
+
+const char *ming_wm_args_name(ming_wm_args a)
+{
+    switch (a) {
+    case MING_WM_ARGS_PLAIN:           return "plain";
+    case MING_WM_ARGS_REPLACE:         return "--replace";
+    case MING_WM_ARGS_MINIMAL:         return "--minimal";
+    case MING_WM_ARGS_MINIMAL_REPLACE: return "--minimal --replace";
+    }
+    return "?";
+}
+
+ming_wm_exit_action ming_wm_exit_action_for(int exit_code,
+                                            bool already_used_replace)
+{
+    /* MING_WM_EXIT_ALREADY_WM = 5（desktop/wm/include/ming-wm.h）。
+     * 这个分支就是 B23 的第二半：新会话撞上孤儿 WM 时**接管**（--replace），
+     * 而不是立刻失败进 D1（D1 的 minimal 在服务器侧独占资源被占着时也起不来
+     * → 裸 X）。只允许重试一次：already_used_replace 为真说明接管也失败了，
+     * 此时如实走 D1，绝不无限重试（§4.2 规则 1 的"桌面永远可用"要求有上限）。 */
+    if (exit_code != MING_WM_EXIT_ALREADY_WM_CODE)
+        return MING_WM_EXIT_ACTION_OTHER;
+    if (already_used_replace)
+        return MING_WM_EXIT_ACTION_DEGRADE_D1;
+    return MING_WM_EXIT_ACTION_RETRY_REPLACE;
+}

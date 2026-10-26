@@ -14,6 +14,11 @@
 # 通过，wm 探测在运行期退化为存活 settle（并在日志里明说）。
 session_xcb_dep = dependency('xcb', version: '>= 1.13', required: false)
 
+# B20：session.json 的 displays[] 要求"RandR 输出名"（契约 §4.1）。有 libxcb-randr
+# 就按输出逐个采（eDP-1 / HDMI-1 …）；没有则退化为单个 "x11" 条目并在会话日志里
+# 如实说明 —— 绝不假装自己拿到了真名字。
+session_xcb_randr_dep = dependency('xcb-randr', version: '>= 1.13', required: false)
+
 # B22（合盖不锁屏）：logind 的 `HandleLidSwitch=lock` 动作是**发 Lock 信号**
 # 到会话的 system bus 对象，会话侧必须订阅它才叫"锁屏"。
 # 订阅信号只能用真正的总线客户端 —— dbus-send 发一次就退出，订阅不了。
@@ -54,6 +59,11 @@ session_sources = files(
   #                          只搬信号、只做 Session.Lock()，不做决策）
   'src/session-power-events.c',
   'src/session-logind.c',
+  # 会话恢复（de-ming-2650 B20：session.json 从未被写 / COMP_RESTORE 是 no-op）：
+  #   session-restore.c 纯逻辑（契约 §4.1 字段集 / §4.2 恢复规则 /
+  #                     §4.3 写入时机与原子性）+ 一小段文件层（原子写 rename）
+  # 崩溃判定 = saved_reason + 正常收尾标记（session.alive，实现细节非字段）。
+  'src/session-restore.c',
 )
 
 session_cargs = []
@@ -63,12 +73,15 @@ endif
 if session_sdbus_dep.found()
   session_cargs += '-DMING_HAVE_SDBUS'
 endif
+if session_xcb_randr_dep.found()
+  session_cargs += '-DMING_HAVE_XCB_RANDR'
+endif
 
 ming_session = executable(
   'ming-session',
   session_sources,
   c_args: session_cargs,
-  dependencies: [session_xcb_dep, session_sdbus_dep],
+  dependencies: [session_xcb_dep, session_xcb_randr_dep, session_sdbus_dep],
   install: true,
   install_dir: get_option('bindir'),
 )
@@ -185,6 +198,27 @@ if get_option('tests')
     install: false,
   )
   test('session-power-events', test_power_events, suite: 'session', timeout: 60)
+
+  # 会话恢复的纯逻辑（de-ming-2650 B20 + B23 的可测部分）：
+  #   session.json 的结构与序列化/解析往返、畸形/空/超大输入、
+  #   saved_reason 五种取值、崩溃判定（crash / 非法值 / 无收尾标记 / 陈旧）、
+  #   §4.2 恢复规则（restore_apps / 7 天 / crash 提示）、
+  #   §4.3 写入时机（必须先写后停）、原子写（.tmp + rename）往返、
+  #   256 KB 上限的丢弃策略、app_id → .desktop 映射与安全性、
+  #   PR_SET_PDEATHSIG 的调用条件（linux && 子进程 && 父进程单线程）、
+  #   wm 的 --replace 接管决策（B23）。
+  # 只链 session-restore.c + session-launch.c + session-lifecycle.c ——
+  # 不链 main/proc/live/ipc：用例不依赖 X、不依赖真进程、不依赖时钟。
+  test_restore = executable(
+    'test-session-restore',
+    files('tests/test-restore.c', 'src/session-restore.c',
+          'src/session-launch.c', 'src/session-lifecycle.c'),
+    include_directories: include_directories('src'),
+    dependencies: [cmocka_dep],
+    c_args: ['-DMING_SESSION_SRC_DIR="' + meson.current_source_dir() / 'src' + '"'],
+    install: false,
+  )
+  test('session-restore', test_restore, suite: 'session', timeout: 60)
 endif
 
 summary({
@@ -196,5 +230,7 @@ summary({
   'degrade D1..D4': 'session-degrade.c: crash window (60s, 3 consecutive -> D1) + degraded_until retry every 60s + degraded.json (atomic, 0600) + RestartComponent force-clear (§4.2 rules 3/4)',
   'lid/power/sleep (B22)': 'logind Session.Lock signal -> do_lock() (contract §7.2; HandleLidSwitch=lock already set in modules/01_base.sh); PrepareForSleep(true) -> lock; lock failure -> D13 loginctl fallback; policy in session-power-events.c (unit-tested), sd-bus in session-logind.c',
   'logind backend': session_sdbus_dep.found() ? 'sd-bus (libsystemd, system bus)' : 'disabled (no libsystemd) — lid-lock unavailable, IPC Session1.Lock() still works',
+  'session restore (B20)': 'session-restore.c: session.json (schema §4.1) write before stop + atomic rename (0600) + read/crash verdict (saved_reason + clean-exit mark + 7-day staleness) + restore plan (§4.2); snapshot every 5 min on window-set change',
+  'parent-death binding (B23)': 'ming_spawn: prctl(PR_SET_PDEATHSIG, SIGTERM) in the child (linux && in_child && single-threaded parent, unit-tested) + wm launched with --replace when a WM already exists / on EXIT_ALREADY_WM',
   'tests': get_option('tests'),
 }, section: 'ming-session')

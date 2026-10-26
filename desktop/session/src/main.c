@@ -28,6 +28,8 @@
 #include "session-idle-x11.h"/* 空闲的 X 薄层：空闲秒数 / DPMS / 全屏窗口 / 背光 */
 #include "session-power-events.h" /* 合盖/电源键/睡眠策略纯逻辑（B22；零 D-Bus 依赖） */
 #include "session-logind.h"       /* logind 的 D-Bus 适配层（B22；唯一碰 sd-bus 的地方） */
+#include "session-restore.h"      /* B20：session.json 的结构/崩溃判定/恢复计划（纯逻辑） */
+#include "session-probe-live.h"   /* B20/B23：X11 快照采集 + "桌面上是否已有 WM" */
 
 #include <errno.h>
 #include <fcntl.h>        /* O_NONBLOCK：IPC listen fd 必须非阻塞 */
@@ -512,6 +514,456 @@ static bool clear_degraded(ming_component comp, const char *why)
 }
 
 /* ------------------------------------------------------------------ */
+/* B20：会话恢复（session.json 的写 / 读 / 崩溃判定 / 恢复动作）          */
+/* ------------------------------------------------------------------ */
+/* 缺陷 B20 的原形（修复前）：
+ *   · `grep -n fopen desktop/session/src/main.c` 只有 g_log —— 会话**从未
+ *     写过** session.json，契约 §4.1 冻结的最小字段集一个都没落盘；
+ *   · COMP_RESTORE 是 `(internal)` 步骤，launch_component() 只打一条
+ *     "NOT IMPLEMENTED" 的 warn 就 return 0 —— 恢复从未实现；
+ *   · 于是"崩溃后下次登录恢复会话"整条链路是空的：连 saved_reason 都没有，
+ *     下次启动更无从判断上次是不是异常结束。
+ *
+ * 分工（与既有模块同样的三分法）：
+ *   纯逻辑  session-restore.c     结构 / 序列化 / 崩溃判定 / 恢复计划（可单测）
+ *   X 采集  session-probe-live.c  workspaces / displays / windows 快照
+ *   接线    本节                 何时写、写到哪、读出来之后做什么
+ *
+ * 写入时机**逐字**照契约 §4.3：
+ *   Session1.Logout/Reboot/Shutdown 的步骤 5、PrepareForSleep(true)、
+ *   收到 SIGTERM、每 5 分钟自动快照（仅在窗口集合变化时）。
+ * 前四处都在"之后进程就没了"的路径上，所以必须在停子进程/下电**之前**写
+ * （restore_save() 一律放在 do_logout/do_shutdown/do_reboot/do_suspend 的
+ * 第一行；变异测试 m2 专门钉住这个顺序）。 */
+
+/* 路径：与 session.log 同目录（$HOME/.local/state/ming，契约 §4 的 0600）。 */
+static ming_session_state   g_restore;          /* 启动时读到的上次会话状态 */
+static ming_restore_verdict g_restore_verdict;  /* 恢复计划（纯逻辑算出来的） */
+static ming_restore_facts   g_restore_facts;    /* 崩溃判定的输入事实 */
+static char g_session_json_path[600];
+static char g_session_marker_path[600];
+static char g_session_id[MING_RESTORE_ID_MAX];
+static bool g_restore_saved;                    /* 本次会话是否已写过 session.json */
+static ming_save_reason g_restore_saved_reason;
+static int64_t g_snapshot_last_ms;              /* 上一次快照尝试（单调毫秒） */
+static unsigned g_snapshot_last_fp;             /* 上一次快照的窗口集合指纹 */
+static bool g_snapshot_has_last;
+
+/* idle 模块的零依赖 JSON 取值器（定义在空闲一节）——settings.json 只有一个
+ * 真相来源，会话恢复不该自己再写一份解析。 */
+static char *idle_read_file(const char *path, size_t max_bytes);
+
+/* 生成会话 UUID（契约 §4.1：session_id 与 loginctl 的会话 ID **不同**，
+ * 后者每次登录都变）。用 /dev/urandom；拿不到就退化为 时间+pid 拼出来的
+ * 伪 UUID —— 它只用于"这份快照是不是本次会话写的"，不参与任何授权判断。 */
+static void session_id_generate(char *out, size_t cap)
+{
+    if (out == NULL || cap == 0)
+        return;
+    unsigned char raw[16];
+    bool ok = false;
+    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        size_t got = 0;
+        while (got < sizeof(raw)) {
+            ssize_t n = read(fd, raw + got, sizeof(raw) - got);
+            if (n <= 0) {
+                if (n < 0 && errno == EINTR)
+                    continue;
+                break;
+            }
+            got += (size_t)n;
+        }
+        close(fd);
+        ok = (got == sizeof(raw));
+    }
+    if (!ok) {
+        int64_t now = now_sec_wallclock();
+        unsigned pid = (unsigned)getpid();
+        for (size_t i = 0; i < sizeof(raw); i++) {
+            raw[i] = (unsigned char)((now >> ((i % 8) * 8)) ^ (pid << (i % 5)) ^
+                                     (unsigned)(i * 31u));
+        }
+    }
+    size_t o = 0;
+    for (size_t i = 0; i < sizeof(raw) && o + 3u < cap; i++) {
+        int n = snprintf(out + o, cap - o, "%02x", raw[i]);
+        if (n < 0)
+            break;
+        o += (size_t)n;
+    }
+    out[o < cap ? o : cap - 1u] = '\0';
+}
+
+static void restore_paths_init(void)
+{
+    const char *home = getenv("HOME");
+    const char *base = (home != NULL && home[0] != '\0') ? home : "/root";
+    char dir[512];
+    snprintf(dir, sizeof(dir), MING_SESSION_LOG_DIR, base);
+    (void)mkdir_p(dir, 0700);
+    snprintf(g_session_json_path, sizeof(g_session_json_path), "%s/session.json", dir);
+    snprintf(g_session_marker_path, sizeof(g_session_marker_path),
+             "%s/session.alive", dir);
+}
+
+/* 契约 §1.10 / §4.2 的 session.restore_apps（默认 true）：
+ * false → 完全不读 windows[]，只恢复工作区数与当前工作区。 */
+static bool restore_apps_setting(void)
+{
+    bool v = true;
+    const char *home = getenv("HOME");
+    if (home == NULL || home[0] == '\0')
+        return v;
+    char path[512];
+    snprintf(path, sizeof(path), "%s/.config/ming/settings.json", home);
+    /* 与空闲一节同一个上限（settings.json 不是大数据文件）。 */
+    char *text = idle_read_file(path, 256 * 1024);
+    if (text != NULL) {
+        bool got = ming_idle_json_bool(text, "session.restore_apps", &v);
+        free(text);
+        if (!got)
+            v = true;   /* 读不到/没这个键 → 契约默认 true */
+    }
+    return v;
+}
+
+/* 窗口集合的指纹（契约 §4.3：快照"仅在窗口集合变化时"写）。
+ * 只用来判断"要不要写"，不参与恢复决策，所以 FNV-1a 足够。 */
+static unsigned snapshot_fingerprint(const ming_session_state *st)
+{
+    unsigned h = 2166136261u;
+    for (unsigned i = 0; i < st->n_windows; i++) {
+        const unsigned char *p = (const unsigned char *)st->windows[i].app_id;
+        while (*p != '\0') {
+            h = (h ^ *p) * 16777619u;
+            p++;
+        }
+        h = (h ^ (unsigned)st->windows[i].workspace) * 16777619u;
+        h = (h ^ (unsigned)st->windows[i].x) * 16777619u;
+        h = (h ^ (unsigned)st->windows[i].y) * 16777619u;
+    }
+    return (h ^ st->n_windows) * 16777619u;
+}
+
+/* 采集一份当前状态（工作区 / 显示器 / 窗口）。X 连不上也返回（工作区记默认值、
+ * 窗口表为空）：契约 §4.3 要求的是"写"，不是"写全"。 */
+static void restore_collect(ming_session_state *st, ming_save_reason reason,
+                            char *diag, size_t diag_len)
+{
+    ming_restore_state_init(st);
+    st->saved_at = now_sec_wallclock();
+    st->reason = reason;
+    st->reason_valid = true;
+    snprintf(st->session_id, sizeof(st->session_id), "%s", g_session_id);
+    (void)ming_live_collect_snapshot(st, diag, diag_len);
+}
+
+/* 写 session.json。**必须**在任何"进程就没了"的动作之前调用。 */
+static void restore_save(ming_save_reason reason, const char *why)
+{
+    if (g_session_json_path[0] == '\0')
+        return;   /* 没有 HOME：日志也写不了，IPC 也不会起来，无需处理 */
+
+    ming_session_state st;
+    char diag[256] = "";
+    restore_collect(&st, reason, diag, sizeof(diag));
+
+    size_t bytes = 0;
+    int rc = ming_restore_save(g_session_json_path, &st, &bytes);
+    char detail[384];
+    snprintf(detail, sizeof(detail),
+             "%s: reason=%s windows=%u ws=%u/%u displays=%u bytes=%zu (%s)",
+             rc == 0 ? "written" : "write-failed",
+             ming_save_reason_str(reason), st.n_windows,
+             st.workspaces.current, st.workspaces.count, st.n_displays,
+             bytes, diag[0] != '\0' ? diag : "x11-unavailable");
+    log_event(rc == 0 ? "session-json" : "session-json-failed", "session",
+              detail, rc == 0 ? 0 : -1, 0);
+    if (rc == 0) {
+        g_restore_saved = true;
+        g_restore_saved_reason = reason;
+    }
+    (void)why;   /* 调用点的语义已在 event/detail 里（reason 即 why） */
+}
+
+/* 契约 §4.3：每 5 分钟自动快照（**仅在窗口集合变化时**）。
+ * 快照写的是 saved_reason=crash（见 ming_restore_reason_for 的说明）：
+ * 运行期写的文件若一路留到下次登录，就说明上次没走到终止路径 ——
+ * 这正是"文件陈旧 → 判 crash"的判据之一。 */
+static void restore_snapshot_tick(void)
+{
+    if (g_session_json_path[0] == '\0')
+        return;
+    int64_t now = now_ms_monotonic();
+    if (g_snapshot_last_ms != 0 &&
+        now - g_snapshot_last_ms < (int64_t)MING_RESTORE_SNAPSHOT_PERIOD_MS)
+        return;
+    g_snapshot_last_ms = now;
+
+    ming_session_state st;
+    char diag[256] = "";
+    restore_collect(&st, ming_restore_reason_for(MING_RESTORE_TRIGGER_SNAPSHOT),
+                    diag, sizeof(diag));
+    unsigned fp = snapshot_fingerprint(&st);
+    if (g_snapshot_has_last && fp == g_snapshot_last_fp) {
+        /* 窗口集合没变 → 不写（契约原文）。这一步很重要：无谓的写会让
+         * 终止快照的时间戳一直刷新，"文件陈旧"这条判据就永远不成立。 */
+        log_event("session-snapshot", "session", "unchanged; skipped", 0, 0);
+        return;
+    }
+    size_t bytes = 0;
+    int rc = ming_restore_save(g_session_json_path, &st, &bytes);
+    if (rc == 0) {
+        g_snapshot_has_last = true;
+        g_snapshot_last_fp = fp;
+    }
+    char detail[320];
+    snprintf(detail, sizeof(detail), "%s: windows=%u ws=%u/%u bytes=%zu (%s)",
+             rc == 0 ? "snapshot" : "snapshot-failed", st.n_windows,
+             st.workspaces.current, st.workspaces.count, bytes,
+             diag[0] != '\0' ? diag : "x11-unavailable");
+    log_event(rc == 0 ? "session-snapshot" : "session-snapshot-failed", "session",
+              detail, rc == 0 ? 0 : -1, 0);
+}
+
+/* §3 第 2 步：建目录、读 session.json（若 restore_apps）+ 崩溃判定。
+ * 必须在拉起第一个组件之前完成 —— COMP_RESTORE 要用它，而且"上次异常结束"
+ * 的判定越早越可靠（越晚越可能被别的东西改掉文件）。 */
+static void restore_load_at_startup(void)
+{
+    restore_paths_init();
+    session_id_generate(g_session_id, sizeof(g_session_id));
+
+    char *body = malloc(MING_RESTORE_FILE_MAX + 1u);
+    bool parsed = false;
+    if (body != NULL) {
+        int n = ming_restore_read_file(g_session_json_path, body,
+                                       MING_RESTORE_FILE_MAX + 1u);
+        if (n > 0)
+            parsed = ming_restore_json_parse(body, &g_restore);
+        free(body);
+    }
+
+    bool marker_present = false;
+    bool marker_clean = ming_restore_marker_is_clean(g_session_marker_path,
+                                                    &marker_present);
+    g_restore_facts.loaded = parsed && g_restore.loaded;
+    g_restore_facts.clean_exit_mark = marker_clean;
+    g_restore_facts.now_s = now_sec_wallclock();
+
+    bool restore_apps = restore_apps_setting();
+    g_restore_verdict = ming_restore_plan(&g_restore, &g_restore_facts, restore_apps);
+
+    char detail[384];
+    snprintf(detail, sizeof(detail),
+             "cause=%s restore=%s crash=%s geometry=%s apps=%s windows=%u "
+             "ws=%u/%u saved_at=%lld marker=%s",
+             ming_restore_cause_name(g_restore_verdict.cause),
+             g_restore_verdict.restore ? "yes" : "no",
+             g_restore_verdict.is_crash ? "yes" : "no",
+             g_restore_verdict.restore_geometry ? "yes" : "no",
+             restore_apps ? "yes" : "no",
+             g_restore_verdict.window_candidates,
+             g_restore.workspaces.current, g_restore.workspaces.count,
+             (long long)g_restore.saved_at,
+             marker_present ? (marker_clean ? "clean" : "running") : "absent");
+    log_event("session-restore-load", "session", detail,
+              g_restore_verdict.is_crash ? -1 : 0, 0);
+
+    /* 本次会话开始：写 running 标记。正常终止路径会把它改写成 clean
+     * （见 session-restore.h 的 marker 一节）—— 崩溃时来不及改，
+     * 下次启动就能据此判定"上次没走正常收尾路径"。 */
+    if (ming_restore_marker_write(g_session_marker_path, false, g_session_id,
+                                  now_sec_wallclock()) != 0)
+        log_event("warn", "session",
+                  "cannot write session.alive; crash detection degraded to "
+                  "saved_reason only", -1, 0);
+}
+
+/* 按 app_id 找 .desktop 并拉起应用（契约 §4.2：应用找不到 → 跳过，不报错）。
+ * 返回 >0 = 子进程 pid；0 = 跳过（找不到/不该启动）；<0 = 拉起失败。
+ *
+ * 为什么复用 ming_autostart_parse/decide/build_argv：.desktop 的解析规则
+ * （Type/Hidden/OnlyShowIn/NotShowIn/TryExec/Exec 字段码/引号分词）在
+ * autostart 一节已经实现并单测过，恢复窗口时再造一份必然漂移。 */
+static int restore_launch_app(const char *app_id, const char *title)
+{
+    char fname[128];
+    if (ming_restore_desktop_name(app_id, fname, sizeof(fname)) < 0)
+        return 0;
+
+    /* XDG_DATA_DIRS 的查找顺序：$XDG_DATA_HOME（默认 ~/.local/share）优先，
+     * 然后 $XDG_DATA_DIRS（默认 /usr/local/share:/usr/share）。 */
+    const char *home = getenv("HOME");
+    const char *data_dirs = getenv("XDG_DATA_DIRS");
+    char candidates[6][600];
+    size_t ncand = 0;
+    const char *xdg_data_home = getenv("XDG_DATA_HOME");
+    if (xdg_data_home != NULL && xdg_data_home[0] != '\0' && ncand < 6)
+        snprintf(candidates[ncand++], 600, "%s/applications/%s", xdg_data_home, fname);
+    else if (home != NULL && home[0] != '\0' && ncand < 6)
+        snprintf(candidates[ncand++], 600, "%s/.local/share/applications/%s", home, fname);
+    if (data_dirs == NULL || data_dirs[0] == '\0')
+        data_dirs = "/usr/local/share:/usr/share";
+    {
+        char dirs[8][256];
+        size_t nd = 0;
+        const char *p = data_dirs;
+        while (*p != '\0' && nd < 8) {
+            const char *colon = strchr(p, ':');
+            size_t len = (colon != NULL) ? (size_t)(colon - p) : strlen(p);
+            if (len > 0 && len < sizeof(dirs[0])) {
+                memcpy(dirs[nd], p, len);
+                dirs[nd][len] = '\0';
+                nd++;
+            }
+            if (colon == NULL)
+                break;
+            p = colon + 1;
+        }
+        for (size_t i = 0; i < nd && ncand < 6; i++)
+            snprintf(candidates[ncand++], 600, "%s/applications/%s", dirs[i], fname);
+    }
+
+    for (size_t i = 0; i < ncand; i++) {
+        char *text = idle_read_file(candidates[i], 64 * 1024);
+        if (text == NULL)
+            continue;
+        ming_autostart_entry e;
+        ming_autostart_entry_init(&e);
+        if (!ming_autostart_parse(text, &e)) {
+            free(text);
+            continue;
+        }
+        free(text);
+
+        const ming_autostart_ctx ctx = {
+            .desktop = MING_AUTOSTART_DESKTOP,
+            .tryexec = NULL,   /* NULL = 视为存在（与 autostart 一节同一语义） */
+            .user = NULL,
+        };
+        const char *skip_reason = NULL;
+        if (ming_autostart_decide(&e, &ctx, &skip_reason) != MING_AUTOSTART_ACTION_SPAWN) {
+            char detail[160];
+            snprintf(detail, sizeof(detail), "skipped: %s",
+                     skip_reason != NULL ? skip_reason : "decision");
+            log_event("restore-window", app_id, detail, 0, 0);
+            return 0;
+        }
+
+        char buf[MING_AUTOSTART_EXEC_MAX];
+        char *argv[MING_AUTOSTART_MAX_ARGS];
+        char adiag[64] = "";
+        int argc = ming_autostart_build_argv(e.exec, buf, sizeof(buf), argv,
+                                             MING_AUTOSTART_MAX_ARGS, adiag,
+                                             sizeof(adiag));
+        if (argc < 1) {
+            log_event("restore-window-failed", app_id, "Exec unusable", -1, 0);
+            return -1;
+        }
+
+        /* 用 ming_spawn 拉起（而不是裸 fork/exec）：它顺带给了 setpgid 与
+         * PR_SET_PDEATHSIG（B23），这样恢复出来的应用也不会在会话崩溃后
+         * 变成孤儿、下次登录又被拉一遍。 */
+        ming_component_spec spec;
+        memset(&spec, 0, sizeof(spec));
+        spec.name = "restore";
+        spec.binary = argv[0];
+        const char *const *extra = (const char *const *)&argv[1];
+        ming_child child;
+        memset(&child, 0, sizeof(child));
+        if (ming_spawn(&spec, NULL, extra, &child) < 0) {
+            log_event("restore-window-failed", app_id, strerror(errno), -1, 0);
+            return -1;
+        }
+        peers_add_pid(child.pid, "restore");
+        char detail[224];
+        snprintf(detail, sizeof(detail),
+                 "relaunched pid=%ld title=\"%s\" (geometry NOT applied)",
+                 (long)child.pid, title != NULL ? title : "");
+        log_event("restore-window", app_id, detail, 0, 0);
+        return (int)child.pid;
+    }
+    return 0;   /* 所有候选都没有 → 应用已卸载：跳过，不报错（§4.2） */
+}
+
+/* COMP_RESTORE 的真实现（以前只打一条 NOT IMPLEMENTED）。
+ * 契约 §4.2 的恢复规则在这里逐条落地；**没有**落地的部分见交付报告的
+ * "哪些字段还没被消费"一节（几何/叠放/全屏/显示器拓扑需要 WM 侧接口）。 */
+static int run_session_restore(void)
+{
+    if (!g_restore_verdict.restore) {
+        log_event("restore-skipped", "restore", g_restore_verdict.why, 0, 0);
+        return 0;
+    }
+
+    log_event("session-restore", "restore", g_restore_verdict.why, 0, 0);
+
+    /* §4.2：「saved_reason = crash → 恢复，并在恢复后显示一次提示"上次会话
+     * 异常结束"」。M6 之前没有 Shell1 的 D-Bus 通道（会话侧只有简化 IPC），
+     * 所以这条提示目前只能落进会话日志 —— 交付报告里如实标注为"未消费"。 */
+    if (g_restore_verdict.announce_crash)
+        log_event("restore-crash-notice", "restore",
+                  "previous session ended abnormally; notice for shell queued "
+                  "(no Shell1 channel until M6)", 0, 0);
+
+    char detail[320];
+    snprintf(detail, sizeof(detail),
+             "workspaces: restore count=%u current=%u names=%u "
+             "(WM owns _NET_*; session cannot apply it)",
+             g_restore.workspaces.count, g_restore.workspaces.current,
+             g_restore.workspaces.n_names);
+    log_event("restore-workspaces", "restore", detail, 0, 0);
+
+    if (!g_restore_verdict.restore_windows) {
+        log_event("restore-windows-skipped", "restore",
+                  "session.restore_apps=false (contract §4.2)", 0, 0);
+        return 0;
+    }
+    if (!g_restore_verdict.restore_geometry)
+        log_event("restore-geometry-skipped", "restore",
+                  "saved_at older than 7 days or clock skew (contract §4.2)", 0, 0);
+
+    unsigned launched = 0, skipped = 0, failed = 0;
+    for (unsigned i = 0; i < g_restore.n_windows; i++) {
+        const ming_restore_window *w = &g_restore.windows[i];
+        switch (ming_restore_window_action_for(w, &g_restore_verdict)) {
+        case MING_RESTORE_WINDOW_SKIP_DISABLED:
+            skipped++;
+            break;
+        case MING_RESTORE_WINDOW_SKIP_NO_APP_ID:
+            skipped++;
+            log_event("restore-window", w->wm_class_class[0] != '\0'
+                                            ? w->wm_class_class : "?",
+                      "skipped: no usable app_id (contract §4.2)", 0, 0);
+            break;
+        case MING_RESTORE_WINDOW_RELAUNCH: {
+            int rc = restore_launch_app(w->app_id, w->title);
+            if (rc > 0)
+                launched++;
+            else if (rc == 0)
+                skipped++;
+            else
+                failed++;
+            break;
+        }
+        }
+    }
+
+    snprintf(detail, sizeof(detail), "launched=%u skipped=%u failed=%u",
+             launched, skipped, failed);
+    log_event("session-restored", "restore", detail, 0, 0);
+
+    /* §4.2：「超过 3 个失败 → 通知"部分应用未能恢复"」（同样受 M6 之前没有
+     * Shell1 通道的限制：目前落日志）。 */
+    if (ming_restore_should_notify_partial(failed))
+        log_event("restore-partial", "restore",
+                  "部分应用未能恢复（通知待 M6 的 Shell1 通道）", -1, 0);
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
 /* startup_apps：XDG Autostart（换栈后输入法/音频/启动代理的自启路径）     */
 /* ------------------------------------------------------------------ */
 
@@ -593,19 +1045,46 @@ static int launch_component(ming_component comp)
         return run_startup_apps();
     }
 
-    /* 其余内部步骤（窗口恢复）目前**尚未实现**。以前这里只打一条
-     * "handled inline" 的 spawn-internal 日志，看起来像成功，实际什么都
-     * 没做（窗口没恢复）。现在必须明确 warn，不能让日志把"没实现"伪装成
-     * "已处理"。 */
+    /* B20：会话恢复（契约 §3 第 13 步「按 session.json 渐进恢复窗口，不抢
+     * 焦点」）。以前这里是 NOT IMPLEMENTED 的 no-op —— 恢复从未实现。
+     * 现在读出来的状态 + 纯逻辑算出的恢复计划在 run_session_restore() 里
+     * 逐条落地（工作区 / 应用重启 / crash 提示 / 失败计数）。 */
+    if (comp == COMP_RESTORE) {
+        log_event("spawn-internal", s->name, "session-restore", 0, 0);
+        return run_session_restore();
+    }
+
+    /* 其余内部步骤仍未实现：必须明确 warn，不能让日志把"没实现"伪装成
+     * "已处理"（这是 B20 留下的教训：no-op 打 success 日志比不实现更糟）。 */
     if (strcmp(s->binary, "(internal)") == 0) {
         log_event("warn", s->name,
-                  "NOT IMPLEMENTED: internal step is a no-op "
-                  "(window restore not wired yet; M6)",
-                  0, 0);
+                  "NOT IMPLEMENTED: internal step is a no-op", 0, 0);
         return 0;
     }
 
-    if (ming_spawn(s, NULL, NULL, c) < 0) {
+    /* B23：wm 的启动参数（契约 §3 第 5 步「启动 ming-wm（--replace 若已有）」）。
+     * 会话启动时桌面**可能**已经有一个 WM（上个会话崩溃后留下的孤儿）——
+     * 不带 --replace 的话新 WM 会以 EXIT_ALREADY_WM 退出 → D1 → minimal 也
+     * 起不来 → 有窗口、无装饰、无合成的裸 X。 */
+    const char *const *extra = NULL;
+    bool wm_used_replace = false;
+    if (comp == COMP_WM) {
+        char wdiag[128] = "";
+        bool occupied = ming_live_probe_wm_occupied(wdiag, sizeof(wdiag));
+        int didx = degrade_index(COMP_WM);
+        bool minimal = (didx >= 0 &&
+                        g_degrade[didx].level == DEGRADE_LEVEL_MINIMAL);
+        ming_wm_args wa = ming_wm_start_args(occupied, minimal);
+        extra = ming_wm_args_argv(wa);
+        wm_used_replace = (wa == MING_WM_ARGS_REPLACE ||
+                           wa == MING_WM_ARGS_MINIMAL_REPLACE);
+        char wdetail[192];
+        snprintf(wdetail, sizeof(wdetail), "args=%s (%s)",
+                 ming_wm_args_name(wa), wdiag);
+        log_event("spawn-args", s->name, wdetail, 0, 0);
+    }
+
+    if (ming_spawn(s, NULL, extra, c) < 0) {
         log_event("spawn-failed", s->name, strerror(errno), -1, c->sup.restart_count);
         if (!s->critical)
             return 0; /* 可选组件 spawn 失败：跳过，不阻塞会话（§4.2 规则 1） */
@@ -646,6 +1125,41 @@ static int launch_component(ming_component comp)
                      diag[0] ? diag : "no diag");
             log_event("died-during-probe", s->name, detail,
                       c->has_exit ? c->last_exit : -1, c->sup.restart_count);
+
+            /* B23 的第二半：新会话撞上**孤儿 WM** 时应当"接管"而不是失败。
+             * ming-wm 以 MING_WM_EXIT_ALREADY_WM(5) 退出说明服务器侧的
+             * WM_S0 / SubstructureRedirect 已被占用 —— 此时用 --replace 走
+             * ICCCM 2.8 握手（takeover.c）把旧 WM 请下去，保留 X 连接与
+             * 客户端窗口。不接管的话只能进 D1，而 D1 的 minimal 同样抢不到
+             * 那些独占资源 → 用户看到裸 X。只重试一次（防无限循环）。 */
+            if (comp == COMP_WM) {
+                ming_wm_exit_action wa = ming_wm_exit_action_for(
+                    c->has_exit ? c->last_exit : 0, wm_used_replace);
+                if (wa == MING_WM_EXIT_ACTION_RETRY_REPLACE) {
+                    log_event("wm-takeover", s->name,
+                              "EXIT_ALREADY_WM → retrying with --replace (B23)",
+                              c->last_exit, c->sup.restart_count);
+                    int didx = degrade_index(COMP_WM);
+                    bool minimal = (didx >= 0 &&
+                                    g_degrade[didx].level == DEGRADE_LEVEL_MINIMAL);
+                    extra = ming_wm_args_argv(ming_wm_start_args(true, minimal));
+                    wm_used_replace = true;
+                    if (ming_spawn(s, NULL, extra, c) == 0) {
+                        peers_add_pid(c->pid, s->name);
+                        g_total_restarts++;
+                        continue;   /* 重新做就绪探测（新一轮） */
+                    }
+                    log_event("wm-takeover-failed", s->name, strerror(errno),
+                              -1, c->sup.restart_count);
+                } else if (wa == MING_WM_EXIT_ACTION_DEGRADE_D1) {
+                    /* 接管也失败：如实进 D1（--minimal），绝不无限重试。 */
+                    log_event("wm-takeover-failed", s->name,
+                              "already tried --replace; degrading to D1", -1,
+                              c->sup.restart_count);
+                    mark_degraded(COMP_WM, DEGRADE_WM_BUILTIN);
+                    return 0;
+                }
+            }
         } else {
             log_event("ready-timeout", s->name,
                       diag[0] ? diag : "deadline reached, criteria unmet", 0,
@@ -660,7 +1174,9 @@ static int launch_component(ming_component comp)
             if (c->running)
                 ming_stop_child(c, MING_SESSION_STOP_GRACE_MS);
             (void)ming_reap(c); /* 兜底：确保上一次的进程被回收 */
-            if (ming_spawn(s, NULL, NULL, c) < 0) {
+            /* 重试必须**保留** extra（wm 的 --replace/--minimal）：丢掉它
+             * 会让重试退化成裸 binary，D1/D2 的参数就白传了。 */
+            if (ming_spawn(s, NULL, extra, c) < 0) {
                 log_event("respawn-failed", s->name, strerror(errno), -1,
                           c->sup.restart_count);
                 return s->critical ? -1 : 0;
@@ -1056,8 +1572,12 @@ static void logout_request_exit(void *ud)
 
 static void do_logout(void)
 {
-    /* 契约 2.2：写 session.json（saved_reason=logout）→ 停止子进程 →
-     * 请求自身退出（greetd/外层回收）。 */
+    /* 契约 2.2 的副作用原文：「注销前必须把会话状态写入
+     * ~/.local/state/ming/session.json，供下次登录恢复」；
+     * 配置文档 §4.3 把它定为「步骤 5」—— 在关应用**之前**。
+     * 顺序不可交换：之后进程就没了，写到后面等于永远不写（B20 的原形）。
+     * 变异测试 m2 专门把这一行挪到 stop_all_children 之后，用例必须变红。 */
+    restore_save(ming_restore_reason_for(MING_RESTORE_TRIGGER_LOGOUT), "logout");
     log_event("logout", "session", ming_save_reason_str(SAVE_REASON_LOGOUT), 0, 0);
     const ming_logout_ops ops = {
         .stop_children = logout_stop_children,
@@ -1505,6 +2025,9 @@ static int power_backend_fallback(const char *verb, int rb_flag, int *detail_rc)
 /* 契约 §2.4 Shutdown()：logind PowerOff → poweroff(8) → sync+reboot(2)。 */
 static power_action_result do_shutdown(void)
 {
+    /* 契约 §4.3：Shutdown 的步骤 5 = 写 session.json(saved_reason=shutdown)，
+     * 必须在停组件与下电**之前**（之后进程就没了）。 */
+    restore_save(ming_restore_reason_for(MING_RESTORE_TRIGGER_SHUTDOWN), "shutdown");
     log_event("shutdown", "session", ming_save_reason_str(SAVE_REASON_SHUTDOWN), 0, 0);
     /* P1-3：先让组件自己退，再让机器下电。 */
     stop_all_children("SIGTERM before shutdown");
@@ -1541,6 +2064,9 @@ static power_action_result do_shutdown(void)
  * IPC 方法名是 "reboot"；"restart" 作为同一方法的别名保留。 */
 static power_action_result do_reboot(void)
 {
+    /* 契约 §4.3：Reboot 的步骤 5 = 写 session.json(saved_reason=reboot)，
+     * 必须在停组件与重启**之前**。 */
+    restore_save(ming_restore_reason_for(MING_RESTORE_TRIGGER_REBOOT), "reboot");
     log_event("reboot", "session", ming_save_reason_str(SAVE_REASON_REBOOT), 0, 0);
     stop_all_children("SIGTERM before reboot");
 
@@ -1570,6 +2096,10 @@ static power_action_result do_reboot(void)
  * 所以失败就如实返回 os.ming.Error.Failed，不做假成功。 */
 static power_action_result do_suspend(void)
 {
+    /* 契约 §4.3：`PrepareForSleep(true)` 之前写 session.json
+     * (saved_reason=suspend)。必须早于锁屏与 logind 调用 ——
+     * 机器一睡下去，会话就没有执行机会了。 */
+    restore_save(ming_restore_reason_for(MING_RESTORE_TRIGGER_SUSPEND), "suspend");
     log_event("suspend", "session", ming_save_reason_str(SAVE_REASON_SUSPEND), 0, 0);
     do_lock(); /* 安全默认：suspend 前先锁屏 */
 
@@ -2743,11 +3273,18 @@ int main(void)
         log_event("warn", "session",
                   "no DBUS_SESSION_BUS_ADDRESS; simplified-IPC mode", 0, 0);
 
-    /* 2. 建目录、读 session.json（§3 第 2 步；M2 只建目录 + 记日志）。 */
+    /* 2. 建目录、读 session.json（§3 第 2 步）。B20 之前这里只建目录 +
+     *    记日志 —— 文件从来没被写，也没被读。现在：
+     *    · 建目录（$HOME/.local/state/ming，0600 文件的落点）；
+     *    · 读 session.json + 读"正常收尾标记" → 纯逻辑算崩溃判定与恢复计划；
+     *    · 写 running 标记（崩溃检测的基准）。
+     *    必须**在拉起第一个组件之前**做：COMP_RESTORE 要用这份状态，
+     *    而且越晚读越可能被别的东西改掉文件。 */
     const char *home = getenv("HOME");
     char path[512];
     snprintf(path, sizeof(path), MING_SESSION_LOG_DIR, home ? home : "/root");
     mkdir(path, 0700);
+    restore_load_at_startup();
 
     signal(SIGTERM, on_term);
     signal(SIGINT, on_term);
@@ -2850,11 +3387,21 @@ int main(void)
              * 信号在这里被搬进队列并**在主循环里**执行动作 —— 绝不在
              * sd-bus 的回调栈上 fork/exec（见 power_dispatch_queue 的说明）。 */
             power_events_tick();
+            /* 契约 §4.3：每 5 分钟自动快照（内部按 5 分钟节流，且只在窗口
+             * 集合变化时写）。放在 IPC tick 里是为了"崩溃最多丢 5 分钟"，
+             * 而不是"崩溃就全丢"——崩溃时进程来不及写终止快照。 */
+            restore_snapshot_tick();
             usleep(100 * 1000);
         }
     }
 
-    /* 退出路径：写 session.json(saved_reason=logout/shutdown)（M2 记日志）。 */
+    /* 退出路径：写 session.json。契约 §4.3 把「收到 SIGTERM」列为写入时机，
+     * 且必须在**停止子进程之前**（之后 X 上的窗口已经没了，采集出来是空的）。
+     * 终止路径（logout/shutdown/reboot/suspend）已经写过的话不重复写 ——
+     * 重复写会把 saved_reason 覆盖成 logout（例如一次 shutdown 被记成 logout）。 */
+    if (!g_restore_saved)
+        restore_save(ming_restore_reason_for(MING_RESTORE_TRIGGER_SIGTERM),
+                     "session exit");
     log_event("shutdown", "session", "stopping children", 0, 0);
     const ming_component_spec *table = ming_component_table(NULL);
     for (int i = COMP_COUNT - 1; i >= 0; i--) {
@@ -2883,6 +3430,19 @@ int main(void)
     /* 契约 §0.5：会话退出必须删掉 allowed-peers —— 它描述的是"本会话内"
      * 允许的 PID，会话结束即失效（下次登录的 pid 空间完全是另一批进程）。 */
     peers_shutdown();
+    /* 崩溃检测的收尾：把 marker 改写成 "clean <reason>"。**必须**在
+     * session.json 写完（上面）之后 —— 反过来会让"文件新、标记旧"的窗口
+     * 出现，那种窗口里崩溃会被误判成 clean。 */
+    if (g_session_marker_path[0] != '\0') {
+        ming_save_reason mr = g_restore_saved ? g_restore_saved_reason
+                                             : SAVE_REASON_LOGOUT;
+        if (ming_restore_marker_write(g_session_marker_path, true,
+                                      ming_save_reason_str(mr),
+                                      now_sec_wallclock()) != 0)
+            log_event("warn", "session",
+                      "cannot rewrite session.alive as clean; next login may "
+                      "report a false crash", -1, 0);
+    }
     log_event("exit", "session", "clean", 0, 0);
     if (g_log != NULL)
         fclose(g_log);

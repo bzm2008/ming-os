@@ -157,4 +157,52 @@ const char *ming_save_reason_str(ming_save_reason reason);
 /* 每 5 分钟自动快照仅在窗口集合变化时写（§4.3 写入时机）。 */
 #define MING_SNAPSHOT_PERIOD_MS (5 * 60 * 1000)
 
+/* ------------------------------------------------------------------ */
+/* wm 的启动参数（缺陷 B23：崩溃后旧 WM 变孤儿 → 新会话必须"接管"）        */
+/* ------------------------------------------------------------------ */
+
+/* 契约 §3 第 5 步的原文是「启动 ming-wm（**--replace 若已有**）」——
+ * 括号里那半句就是本节存在的理由：会话启动时桌面**可能**已经有一个 WM
+ * （上一个会话崩溃后留下的孤儿）。此时不带 --replace 的话，新 WM 会在
+ * 抢 WM_S0 / SubstructureRedirect 时失败并以 MING_WM_EXIT_ALREADY_WM
+ * 退出 → 会话只能走 D1（--minimal）→ 而 minimal 那条路在"已有 WM 占着
+ * 服务器侧独占资源"时同样起不来 → 用户看到**有窗口、无装饰、无合成的裸 X**。
+ *
+ * `desktop/wm/src/takeover.c` 已经实现了 ICCCM 2.8 的接管握手（请旧 WM
+ * 释放 WM_S0 → 等待 → acquire + 设 SubstructureRedirect），所以会话这边
+ * 唯一要做的事就是**把 --replace 传下去**（旧实现只启动裸 binary）。 */
+typedef enum {
+    MING_WM_ARGS_PLAIN = 0,       /* 干净桌面：裸 ming-wm */
+    MING_WM_ARGS_REPLACE,         /* 已有 WM（孤儿/上个会话）→ --replace 接管 */
+    MING_WM_ARGS_MINIMAL,         /* D1 降级：--minimal（仅 map/raise/close） */
+    MING_WM_ARGS_MINIMAL_REPLACE, /* D1 + 已有 WM：--minimal --replace */
+} ming_wm_args;
+
+/* 纯逻辑：该给 wm 传什么参数。
+ *   degraded_minimal=true 优先（D1 是契约强制的降级形态，不能被 --replace
+ *   覆盖成"普通模式"——那等于悄悄取消降级，违反 §4.2 规则 3"降级必须可见"）。 */
+ming_wm_args ming_wm_start_args(bool wm_already_running, bool degraded_minimal);
+
+/* 参数表（以 NULL 结尾，可直接当 ming_spawn 的 argv_extra）。 */
+const char *const *ming_wm_args_argv(ming_wm_args a);
+
+const char *ming_wm_args_name(ming_wm_args a);
+
+/* ming-wm 的"已有别的 WM 占着"退出码。数值来自 desktop/wm/include/ming-wm.h
+ * 的 MING_WM_EXIT_ALREADY_WM = 5；这里不 include 那个头（session 不依赖 wm 的
+ * 实现头），但用同一个数值，并在 session-launch.c 的注释里写明来源。 */
+#define MING_WM_EXIT_ALREADY_WM_CODE 5
+
+/* wm 启动失败后该怎么办（纯逻辑）。 */
+typedef enum {
+    MING_WM_EXIT_ACTION_RETRY_REPLACE = 0, /* 撞 ALREADY_WM 且还没用过 --replace → 用 --replace 重试（接管） */
+    MING_WM_EXIT_ACTION_DEGRADE_D1,        /* 已经用过 --replace 仍撞 → 放弃，走 D1 */
+    MING_WM_EXIT_ACTION_OTHER,             /* 不是 ALREADY_WM → 交给原有重试/降级链 */
+} ming_wm_exit_action;
+
+/* exit_code 为子进程退出码（被信号杀死是负数，由 ming_reap 给出）。
+ * already_used_replace = 本次启动是否已经带过 --replace（防无限重试）。 */
+ming_wm_exit_action ming_wm_exit_action_for(int exit_code,
+                                            bool already_used_replace);
+
 #endif /* MING_SESSION_LAUNCH_H */

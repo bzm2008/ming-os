@@ -27,6 +27,32 @@
 /* 单轮探测之间的间隔（毫秒）。 */
 #define MING_PROBE_POLL_MS 100
 
+/* ------------------------------------------------------------------ */
+/* 缺陷 B23：父死子亡绑定（PR_SET_PDEATHSIG）                            */
+/* ------------------------------------------------------------------ */
+/* prctl(2) 只在 Linux 有（<sys/prctl.h>）。这里用编译期常量喂给纯逻辑谓词
+ * ming_child_pdeathsig_should_set()，让"该不该设"这件事在 macOS 上也能被
+ * 单测穷举；真正的 prctl 调用整段包在 #ifdef __linux__ 里，
+ * 因此 macOS / Debian 交叉类型检查都不会碰到未声明的符号。 */
+#ifdef __linux__
+#include <sys/prctl.h>
+#define MING_CHILD_BIND_IS_LINUX 1
+#else
+#define MING_CHILD_BIND_IS_LINUX 0
+#endif
+
+/* ming-session 是**单线程**的（全程一个 main 循环，无 pthread_create；
+ * `grep -c pthread_create desktop/session/src/` = 0）。这一条是
+ * PR_SET_PDEATHSIG 的前提：pdeathsig 绑的是**设置时那个父线程**，
+ * 多线程下 fork 线程先退会把子进程一起带走。将来若引入线程，必须把这里
+ * 改成运行时探测（读 /proc/self/status 的 Threads），否则会埋雷。 */
+#define MING_SESSION_PARENT_SINGLE_THREADED 1
+
+/* 子进程发现"父进程在 fork 与 prctl 之间就死了"时的退出码。
+ * 不复用 127（那是 exec 失败的约定），单独给 125 便于在会话日志里区分：
+ * 出现 125 = 会话在上一次 spawn 期间崩了，子进程主动自杀而不是变孤儿。 */
+#define MING_CHILD_EXIT_PARENT_GONE 125
+
 static int64_t now_ms(void)
 {
     struct timespec ts;
@@ -55,6 +81,12 @@ int ming_spawn(const ming_component_spec *spec, char *const envp[],
     }
     argv[argc] = NULL;
 
+    /* fork 之前记下父 pid：PR_SET_PDEATHSIG 有一个经典竞态 —— 若父进程在
+     * fork 与 prctl 之间就死了，信号永远不会发（pdeathsig 只对"设完之后"
+     * 的父进程死亡生效），子进程照样变孤儿。所以 prctl 之后必须复核
+     * getppid()（见下面的 ming_child_parent_gone）。 */
+    const pid_t parent_pid_before = getppid();
+
     pid_t pid = fork();
     if (pid < 0)
         return -1;
@@ -67,7 +99,42 @@ int ming_spawn(const ming_component_spec *spec, char *const envp[],
          * 失败不致命（极少数环境 EACCES/EPERM），此时 pgid 记 0，
          * 停止路径自动退化为单 pid 信号。 */
         (void)setpgid(0, 0);
-        /* 重置信号处置，然后 exec。exec 失败必须 _exit(127)。 */
+
+        /* 缺陷 B23 的根因修复：父死子亡绑定。
+         *
+         * 没有这一段的后果（缺陷原形）：ming-session 崩溃后 ming-wm 变成
+         * 孤儿继续跑；下次登录新 WM 撞 EXIT_ALREADY_WM → D1 → minimal 也
+         * 起不来 → 有窗口、无装饰、无合成的裸 X。
+         *
+         * 条件判定在纯逻辑层（session-lifecycle.c），所以"该不该设"能被
+         * 单测穷举；这里只负责在**子进程分支**里真的调 prctl。
+         * 注意：pdeathsig 在 exec 后**保留**（不随 exec 清除），除非被
+         * setuid 提权（我们没有 setuid 组件）。 */
+        {
+            const ming_child_bind_ctx bind = {
+                .linux_kernel = (MING_CHILD_BIND_IS_LINUX != 0),
+                .in_child = true,   /* 我们在 fork 之后、exec 之前的子进程分支里 */
+                .single_threaded_parent =
+                    (MING_SESSION_PARENT_SINGLE_THREADED != 0),
+            };
+            if (ming_child_pdeathsig_should_set(&bind)) {
+#ifdef __linux__
+                if (prctl(PR_SET_PDEATHSIG, SIGTERM) == 0) {
+                    /* 竞态复核：父进程已经死了 → 立刻自杀，绝不 exec 成孤儿。 */
+                    if (ming_child_parent_gone(parent_pid_before, getppid()))
+                        _exit(MING_CHILD_EXIT_PARENT_GONE);
+                }
+                /* prctl 失败（极老内核/被 seccomp 拦）：不致命 —— 只是退回
+                 * 修复前的行为（靠 setpgid + 监督循环兜底），不阻塞启动。 */
+#endif
+            }
+        }
+
+        /* 重置信号处置，然后 exec。exec 失败必须 _exit(127)。
+         * 顺序有讲究：**先** prctl 再重置 SIGTERM —— 若父进程在这两步之间
+         * 死掉，SIGTERM 的处置还是继承来的（可能是 SIG_IGN），子进程会漏掉
+         * 这次父死信号；先设 pdeathsig 后重置，最坏情况是信号在默认处置下
+         * 送达（正是我们要的）。 */
         signal(SIGTERM, SIG_DFL);
         signal(SIGINT, SIG_DFL);
         signal(SIGPIPE, SIG_DFL);
