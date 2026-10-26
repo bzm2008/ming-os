@@ -142,14 +142,12 @@ static uint8_t *raw_request_reply(ming_idle_x11 *x, const uint8_t *req,
                 return NULL;
             }
             free(err);
-            /* reply 的实际长度：generic header 的 length 字段是"额外 4 字节
-             * 单元数"，含自身 → 总长 = (length + 1) * 4。 */
+            /* reply 的总长度：X11 回复是 32 字节固定头 + length*4 字节附加数据
+             * （length 字段只数**附加**部分，不含那 32 字节头本身）。 */
             const uint8_t *bytes = (const uint8_t *)reply;
             bool little = host_is_little_endian();
             uint32_t extra = read_u32(bytes + 4, little);
-            size_t total = ((size_t)extra + 1u) * 4u;
-            if (total < MING_XSS_REPLY_LEN)
-                total = MING_XSS_REPLY_LEN;
+            size_t total = 32u + (size_t)extra * 4u;
             if (reply_len_out != NULL)
                 *reply_len_out = total;
             return (uint8_t *)reply;
@@ -577,7 +575,10 @@ int ming_idle_x11_count_fullscreen(ming_idle_x11 *x, char *diag, size_t diag_len
         return -1;
     }
     xcb_window_t *children = xcb_query_tree_children(trep);
-    int cn = xcb_query_tree_children_length(trep) / 4;
+    /* 注意：xcb_query_tree_children_length() 返回的是**窗口个数**
+     * （即 children_len 字段原值），不是字节数 —— 这里**不能**再 /4。
+     * （xcb_get_property_value_length() 则相反，返回字节数，那里要 /4。） */
+    int cn = xcb_query_tree_children_length(trep);
     for (int i = 0; i < cn; i++) {
         if (window_is_fullscreen(x, children[i]))
             count++;

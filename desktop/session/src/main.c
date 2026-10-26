@@ -20,6 +20,8 @@
 #include "session-autostart-run.h"
 #include "session-lifecycle.h"
 #include "session-peers.h"   /* 契约 §0.5：allowed-peers PID 集合（uid+pid 双条件） */
+#include "session-idle.h"    /* 空闲策略纯逻辑（契约 §1.9 / §1.10 / §2.5） */
+#include "session-idle-x11.h"/* 空闲的 X 薄层：空闲秒数 / DPMS / 全屏窗口 / 背光 */
 
 #include <errno.h>
 #include <fcntl.h>        /* O_NONBLOCK：IPC listen fd 必须非阻塞 */
@@ -1158,6 +1160,352 @@ static power_action_result do_suspend(void)
     return POWER_ACTION_FAILED;
 }
 
+/* ------------------------------------------------------------------ */
+/* 空闲检测 / 自动锁屏 / 息屏（契约 §1.9 / §1.10 / §2.5）                */
+/* ------------------------------------------------------------------ */
+/*
+ * 结构（为什么这么分）：
+ *   策略   session-idle.c      纯函数：idle 秒数 + 设置 → 该做什么
+ *   X 查询 session-idle-x11.c  真 X：空闲秒数 / DPMS / 全屏窗口 / 背光
+ *   本节                       把两者接起来：读设置、按 tick 轮询、
+ *                              执行动作、维护"上次动作"以保证幂等
+ *
+ * 两个正交通道（重要）：
+ *   只用一个"取最严重"的决策会让 power.idle_dim 与
+ *   power.idle_sleep_display 在默认配置下**永远不生效**：
+ *   lock_timeout(300) == idle_dim(300)，LOCK(3) > DIM(1)，而 600 秒时
+ *   LOCK(3) 仍然 > BLANK(2)。所以这里跑两条独立的通道：
+ *     显示器通道 → dim / blank（改显示器电源与背光）
+ *     系统通道   → lock / suspend（锁屏、挂起）
+ *   每条通道各自保存"上次动作"，各自只在**升级**时执行。
+ *
+ * 幂等：idle 每秒增长，决策每秒都返回同一个值。只在
+ * ming_idle_action_is_upgrade() 为真时执行，否则每秒 spawn 一次
+ * ming-lock / 每秒发一次 DPMS（用户会看到屏幕闪、日志被刷爆）。
+ */
+
+/* 轮询间隔：1s。空闲秒数的分辨率是毫秒，但 1s 轮询足够（最小阈值 300s），
+ * 又不会给 10s 监督循环添负担（每次 tick 只是一次已缓存的 X 请求）。 */
+#define MING_IDLE_TICK_MS 1000
+
+/* settings.json 的读取上限：配置再大也不该吃掉内存。 */
+#define MING_IDLE_SETTINGS_MAX_BYTES (256 * 1024)
+
+static struct {
+    bool                 enabled;        /* false = 空闲功能整体停用（已记日志） */
+    bool                 tried_open;     /* 已经尝试过 open（不重复刷日志） */
+    ming_idle_x11       *x11;
+    ming_idle_settings   settings;
+    bool                 settings_loaded;
+
+    idle_action_t        last_display;   /* 显示器通道上次执行的动作 */
+    idle_action_t        last_system;    /* 系统通道上次执行的动作 */
+
+    /* 失败降级计数：连续 N 次查不到空闲秒数 → 整体停用（只记一次日志）。
+     * 偶发一次失败（server 忙）不该关掉功能，所以不是"一次就停"。 */
+    unsigned             idle_query_failures;
+    bool                 logged_no_dpms;
+    bool                 logged_no_dim;
+
+    int64_t              last_tick_ms;
+} g_idle;
+
+/* 读一个小文件到 malloc 的缓冲（NUL 结尾）。失败返回 NULL。 */
+static char *idle_read_file(const char *path, size_t max_bytes)
+{
+    FILE *f = fopen(path, "rb");
+    if (f == NULL)
+        return NULL;
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return NULL;
+    }
+    long n = ftell(f);
+    if (n <= 0 || (size_t)n > max_bytes) {
+        fclose(f);
+        return NULL;
+    }
+    rewind(f);
+    char *buf = malloc((size_t)n + 1);
+    if (buf == NULL) {
+        fclose(f);
+        return NULL;
+    }
+    size_t got = fread(buf, 1, (size_t)n, f);
+    fclose(f);
+    buf[got] = '\0';
+    return buf;
+}
+
+/* 读 ~/.config/ming/settings.json（§1 settings.json）与
+ * ~/.config/ming/shell.json（§2.5 components.*），归一化后存进 g_idle。
+ *
+ * 缺文件 / 缺键 / 非法值 → 契约默认值（不崩、不猜）。
+ * 为什么 ming-session 也读 settings.json：契约 §0.3 的"唯一写入者"是
+ * ming-settings，但读取方明确包括会话组件，且 §0.3 要求"bootstrap 时
+ * 直接读一次" —— 空闲策略必须在 ming-settings 崩溃时仍然工作
+ * （否则一次设置后端崩溃 = 永不锁屏）。 */
+static void idle_load_settings(void)
+{
+    ming_idle_settings s = ming_idle_settings_default();
+
+    const char *home = getenv("HOME");
+    if (home != NULL && home[0] != '\0') {
+        char path[512];
+        snprintf(path, sizeof(path), "%s/.config/ming/settings.json", home);
+        char *text = idle_read_file(path, MING_IDLE_SETTINGS_MAX_BYTES);
+        if (text != NULL) {
+            uint64_t v = 0;
+            if (ming_idle_json_u64(text, "power.idle_dim", &v))
+                s.dim_after = v;
+            if (ming_idle_json_u64(text, "power.idle_sleep_display", &v))
+                s.blank_after = v;
+            if (ming_idle_json_u64(text, "power.idle_suspend", &v))
+                s.suspend_after = v;
+            if (ming_idle_json_u64(text, "session.lock_timeout", &v))
+                s.lock_after = v;
+            free(text);
+        }
+
+        /* §2.5 的 components.screensaver_inhibit 在 shell.json；
+         * §2.5 又规定"与 settings.json 重复时以 settings.json 为准" →
+         * 所以先读 shell.json，再让 settings.json 覆盖（顺序即优先级）。 */
+        snprintf(path, sizeof(path), "%s/.config/ming/shell.json", home);
+        char *shell = idle_read_file(path, MING_IDLE_SETTINGS_MAX_BYTES);
+        if (shell != NULL) {
+            bool b = true;
+            if (ming_idle_json_bool(shell, "components.screensaver_inhibit", &b))
+                s.inhibit_allowed = b;
+            free(shell);
+        }
+        snprintf(path, sizeof(path), "%s/.config/ming/settings.json", home);
+        char *text2 = idle_read_file(path, MING_IDLE_SETTINGS_MAX_BYTES);
+        if (text2 != NULL) {
+            bool b = true;
+            if (ming_idle_json_bool(text2, "components.screensaver_inhibit", &b))
+                s.inhibit_allowed = b;
+            free(text2);
+        }
+    }
+
+    g_idle.settings = ming_idle_settings_normalize(s);
+    g_idle.settings_loaded = true;
+
+    char detail[256];
+    snprintf(detail, sizeof(detail),
+             "dim=%llus blank=%llus suspend=%llus lock=%llus inhibit=%s",
+             (unsigned long long)g_idle.settings.dim_after,
+             (unsigned long long)g_idle.settings.blank_after,
+             (unsigned long long)g_idle.settings.suspend_after,
+             (unsigned long long)g_idle.settings.lock_after,
+             g_idle.settings.inhibit_allowed ? "allowed" : "denied");
+    log_event("idle-settings", "session", detail, 0, 0);
+}
+
+/* 首次尝试打开 X 侧。失败 → 记**一次**日志并整体停用空闲功能，
+ * 会话其它部分完全不受影响（这是"优雅降级"的落地点）。 */
+static void idle_init_once(void)
+{
+    if (g_idle.tried_open)
+        return;
+    g_idle.tried_open = true;
+
+    if (!g_idle.settings_loaded)
+        idle_load_settings();
+
+    char diag[256] = "";
+    g_idle.x11 = ming_idle_x11_open(diag, sizeof(diag));
+    if (g_idle.x11 == NULL) {
+        g_idle.enabled = false;
+        /* 如实说明：不是"空闲功能正常"，而是"不可用，已停用"。
+         * 会话继续跑，锁屏/挂起仍可由 IPC 手动触发。 */
+        log_event("idle-unavailable", "session",
+                  diag[0] ? diag : "no idle backend", -1, 0);
+        return;
+    }
+    g_idle.enabled = true;
+    log_event("idle-ready", "session", diag[0] ? diag : "idle engine ready", 0, 0);
+
+    /* DPMS / 背光缺失时各记一次（不反复刷）。 */
+    if (!ming_idle_x11_dpms_available(g_idle.x11)) {
+        g_idle.logged_no_dpms = true;
+        log_event("idle-degraded", "session",
+                  "DPMS unavailable; BLANK falls back to nothing (no mask layer)",
+                  -1, 0);
+    }
+    if (!ming_idle_x11_dim_available(g_idle.x11)) {
+        g_idle.logged_no_dim = true;
+        log_event("idle-degraded", "session",
+                  "no writable backlight; DIM is a no-op (BLANK still applies)",
+                  -1, 0);
+    }
+}
+
+/* 执行显示器通道的动作（只在升级时被调用）。 */
+static void idle_apply_display(idle_action_t action)
+{
+    char diag[192] = "";
+    switch (action) {
+    case IDLE_DIM:
+        if (!ming_idle_x11_dim(g_idle.x11, true, diag, sizeof(diag))) {
+            if (!g_idle.logged_no_dim) {
+                g_idle.logged_no_dim = true;
+                log_event("idle-dim-unavailable", "session", diag, -1, 0);
+            }
+        } else {
+            log_event("idle-dim", "session", diag, 0, 0);
+        }
+        break;
+    case IDLE_BLANK:
+        /* 息屏：DPMS off。DPMS 不可用时**如实**记录 —— 不用 ming-shell 遮罩
+         * 假装息屏（M3 的 shell 还没有遮罩方法面，见交付说明）。 */
+        if (!ming_idle_x11_blank(g_idle.x11, diag, sizeof(diag))) {
+            if (!g_idle.logged_no_dpms) {
+                g_idle.logged_no_dpms = true;
+                log_event("idle-blank-unavailable", "session", diag, -1, 0);
+            }
+        } else {
+            log_event("idle-blank", "session", diag, 0, 0);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+/* 执行系统通道的动作（只在升级时被调用）。 */
+static void idle_apply_system(idle_action_t action)
+{
+    switch (action) {
+    case IDLE_LOCK:
+        /* 复用已有的 do_lock()：它已经处理了"已在锁屏"的幂等、
+         * 独立槽位、allowed-peers 注册、spawn 失败回退 loginctl。 */
+        log_event("idle-lock", "session", "lock_timeout reached", 0, 0);
+        do_lock();
+        break;
+    case IDLE_SUSPEND:
+        /* 复用已有的 do_suspend()：它内部已经先 do_lock() 再 logind Suspend。
+         * 挂起失败只记日志，不重试（重试会反复锁屏）。 */
+        log_event("idle-suspend", "session", "idle_suspend reached", 0, 0);
+        if (do_suspend() != POWER_ACTION_OK)
+            log_event("idle-suspend-failed", "session",
+                      "suspend backend unavailable; staying awake", -1, 0);
+        break;
+    default:
+        break;
+    }
+}
+
+/* 有活动（idle 归零 / 动作降级）→ 恢复：DPMS on + 撤销变暗。
+ * 这是"用户回来屏幕要亮"的实现；不做的话息屏后一动鼠标屏幕还是黑的
+ * （X 不会自己把 DPMS off 撤回来 —— 我们不接管它的自动超时）。 */
+static void idle_restore_display(idle_action_t prev)
+{
+    char diag[192] = "";
+    if (prev == IDLE_BLANK) {
+        if (ming_idle_x11_unblank(g_idle.x11, diag, sizeof(diag)))
+            log_event("idle-unblank", "session", diag, 0, 0);
+        else
+            log_event("idle-unblank-failed", "session", diag, -1, 0);
+    }
+    if (prev == IDLE_DIM || prev == IDLE_BLANK) {
+        if (ming_idle_x11_dim(g_idle.x11, false, diag, sizeof(diag)))
+            log_event("idle-undim", "session", diag, 0, 0);
+    }
+}
+
+/* 一次 tick：查空闲秒数 → 两个通道各判一次 → 只执行升级的动作。
+ * 由 main 的 100ms IPC tick 里按 MING_IDLE_TICK_MS 节流调用。 */
+static void idle_tick(void)
+{
+    if (!g_idle.enabled) {
+        /* 首次调用时尝试初始化；失败后不再重试（tried_open 已置位）。
+         * 这样"没有 X 的容器"里只留下一条 idle-unavailable 日志。 */
+        idle_init_once();
+        if (!g_idle.enabled)
+            return;
+    }
+
+    /* 节流：IPC tick 是 100ms，空闲检测 1s 一次就够。 */
+    int64_t now_ms = (int64_t)time(NULL) * 1000;
+    if (g_idle.last_tick_ms != 0 &&
+        now_ms - g_idle.last_tick_ms < MING_IDLE_TICK_MS)
+        return;
+    g_idle.last_tick_ms = now_ms;
+
+    /* 设置热重载：用户改了设置不必重启会话（每 10 个 tick ≈ 10s 一次）。 */
+    static unsigned reload_counter;
+    if (++reload_counter >= 10u) {
+        reload_counter = 0;
+        idle_load_settings();
+    }
+
+    char diag[192] = "";
+    uint64_t idle_seconds = 0;
+    if (!ming_idle_x11_query_idle(g_idle.x11, &idle_seconds, diag, sizeof(diag))) {
+        /* 单次失败不清状态、不动作（下一轮可能就好了）；连续 3 次失败 →
+         * 整体停用并记一条日志（不让一个坏掉的扩展反复刷日志）。 */
+        g_idle.idle_query_failures++;
+        if (g_idle.idle_query_failures == 1) {
+            log_event("idle-query-failed", "session", diag, -1, 0);
+        } else if (g_idle.idle_query_failures >= 3) {
+            g_idle.enabled = false;
+            log_event("idle-disabled", "session",
+                      "idle query failed 3x; idle features disabled for this session",
+                      -1, 0);
+        }
+        return;
+    }
+    g_idle.idle_query_failures = 0;
+
+    /* 抑制：全屏应用（播放器/演示/游戏）+ 契约开关 components.screensaver_inhibit。
+     * 选择"检测 root 上的 _NET_WM_STATE_FULLSCREEN 窗口"而不是标志文件：
+     *   · 不需要任何应用配合/写文件权限，普通播放器本来就会声明全屏；
+     *   · 标志文件要额外定路径、权限、清理（崩溃后留下脏标志 = 永不锁屏）；
+     *   · WM 已经在维护 _NET_WM_STATE（见 desktop/wm/src/wm.c:961）。 */
+    char fdiag[192] = "";
+    int fullscreen = ming_idle_x11_count_fullscreen(g_idle.x11, fdiag, sizeof(fdiag));
+    bool inhibited = ming_idle_inhibited(fullscreen, g_idle.settings.inhibit_allowed);
+
+    const ming_idle_settings *s = &g_idle.settings;
+
+    /* --- 显示器通道 --- */
+    idle_action_t disp = ming_idle_decide_display(idle_seconds, s->dim_after,
+                                                  s->blank_after, inhibited);
+    if (ming_idle_action_is_upgrade(g_idle.last_display, disp)) {
+        idle_apply_display(disp);
+        g_idle.last_display = disp;
+    } else if (ming_idle_action_needs_restore(g_idle.last_display, disp)) {
+        idle_restore_display(g_idle.last_display);
+        g_idle.last_display = disp;
+    }
+
+    /* --- 系统通道 --- */
+    idle_action_t sys = ming_idle_decide(idle_seconds, s->lock_after, s->dim_after,
+                                         s->blank_after, s->suspend_after,
+                                         inhibited);
+    if (ming_idle_action_is_upgrade(g_idle.last_system, sys)) {
+        idle_apply_system(sys);
+        g_idle.last_system = sys;
+    } else if (ming_idle_action_needs_restore(g_idle.last_system, sys)) {
+        /* 系统通道降级：不需要额外恢复动作（锁屏由 ming-lock 自己退出、
+         * 挂起由内核唤醒），但必须把"上次动作"降下来，否则下次到期时
+         * 不会重新触发。 */
+        g_idle.last_system = sys;
+    }
+}
+
+/* 会话退出时收尾：把显示器交还给 On、还原背光、关连接。
+ * 不做的话退出后屏幕可能一直是暗的/息屏的。 */
+static void idle_shutdown(void)
+{
+    if (g_idle.x11 != NULL) {
+        ming_idle_x11_close(g_idle.x11);
+        g_idle.x11 = NULL;
+    }
+    g_idle.enabled = false;
+}
+
 /* RestartComponent 的结果：契约 2.6 要求区分 NotFound 与 Failed——
  * "组件名不认识" 和 "拉起来了但没就绪" 是两回事，以前都报 NotFound。 */
 typedef enum {
@@ -1742,6 +2090,8 @@ int main(void)
             ming_stop_child(&g_lock_child, MING_SESSION_STOP_GRACE_MS);
         reap_all_orphans();
         sync_locked_state("lock stopped by IPC-listen abort");
+        /* 空闲引擎：把显示器交还 On、还原背光（退出后屏幕不能一直是暗的）。 */
+        idle_shutdown();
         /* 契约 §0.5：会话没起来 → allowed-peers 也不能留下（否则下次登录前
          * 它会一直存在，且里面可能留着已死的 pid）。 */
         peers_shutdown();
@@ -1759,6 +2109,10 @@ int main(void)
             /* 每个 IPC tick 都回收一次：子进程随时可能死，不能等下一轮
              * 监督（10s）才收，否则 ps 里会堆 <defunct>。 */
             reap_all_orphans();
+            /* 空闲检测：内部按 1s 节流（IPC tick 是 100ms），因此不会给
+             * 监督循环添负担。首次调用时才去连 X；连不上就整体停用并
+             * 记一条日志，会话其它部分不受影响。 */
+            idle_tick();
             usleep(100 * 1000);
         }
     }
@@ -1779,6 +2133,9 @@ int main(void)
     /* 最后清一次孤儿：任何残留子进程都必须被回收（不许留 <defunct>）。 */
     reap_all_orphans();
     sync_locked_state("lock stopped by session shutdown");
+    /* 空闲引擎收尾：DPMS 交还 On + 背光还原。必须在 log 关闭之前做，
+     * 这样失败原因能进日志。 */
+    idle_shutdown();
     if (g_ipc_listen_fd >= 0)
         close(g_ipc_listen_fd);
     /* 契约 §0.5：会话退出必须删掉 allowed-peers —— 它描述的是"本会话内"

@@ -109,9 +109,14 @@ idle_action_t ming_idle_decide(uint64_t idle_seconds, uint64_t lock_after,
 
     /* 顺序即优先级：suspend > lock > blank > dim。
      * 先判最严重的那个，因此"多个阈值同时满足"自然得到最严重者 ——
-     * 这正是变异测试要打的点（改成"最先匹配"就会返回 DIM）。 */
-    if (ming_idle_threshold_reached(idle_seconds, suspend_after))
-        return inhibited ? IDLE_NONE : IDLE_SUSPEND;
+     * 这正是变异测试要打的点（改成"最先匹配"就会返回 DIM）。
+     *
+     * 注意 suspend 被抑制时**不能 return NONE**：那会让下面的 LOCK 分支
+     * 永远走不到，等于"抑制挂起"顺带把不可抑制的锁屏也免掉了 —— 直接
+     * 违背判断 1。正确做法是**降级到次严重且允许的动作**（fall through
+     * 到 LOCK）。这个 bug 是写完全套用例后自查发现的（见交付说明）。 */
+    if (ming_idle_threshold_reached(idle_seconds, suspend_after) && !inhibited)
+        return IDLE_SUSPEND;
 
     /* 锁屏**不受抑制影响**（判断 1，见文件头）。 */
     if (ming_idle_threshold_reached(idle_seconds, lock_after))

@@ -194,20 +194,34 @@ static void test_inhibited_still_locks(void **state)
                      IDLE_LOCK);
 }
 
-/* 抑制 + 到 suspend 级（lock 已过期）→ NONE：挂起可被抑制。
- * 注意这里 idle=1800 同时满足 lock(300)，但 suspend 分支先判且被抑制后
- * **直接返回 NONE**，所以抑制期间连 LOCK 都不会执行 —— 这是一个已知的
- * 保守取舍，写在下面的用例里显式固定下来。 */
-static void test_inhibited_suspend_returns_none(void **state)
+/* 抑制 + 到 suspend 级（lock 已过期）→ **LOCK**，不是 NONE。
+ *
+ * 这条用例是自查发现的真实缺陷的回归：
+ *   第一版实现写的是
+ *     if (达到 suspend) return inhibited ? IDLE_NONE : IDLE_SUSPEND;
+ *   于是"抑制挂起"时直接 return NONE，**下面不可抑制的 LOCK 分支永远走
+ *   不到** —— 全屏播视频的场景下（正是本次 P0 要修的成因）锁屏被静默
+ *   跳过，直接违背判断 1。
+ *   正确行为：suspend 被压制时**降级到次严重且允许的动作**（LOCK）。
+ * 变异（改回 return inhibited ? NONE : SUSPEND）→ 本用例红。 */
+static void test_inhibited_suspend_degrades_to_lock(void **state)
 {
     (void)state;
     /* 先确认没有抑制时是 SUSPEND。 */
     assert_int_equal(ming_idle_decide(1800, D_LOCK, D_DIM, D_BLANK, D_SUSPEND,
                                       false),
                      IDLE_SUSPEND);
-    /* 抑制时：suspend 被压制。 */
+    /* 抑制时：挂起被压制 → 降级为 LOCK（锁屏不可被抑制）。 */
     assert_int_equal(ming_idle_decide(1800, D_LOCK, D_DIM, D_BLANK, D_SUSPEND,
                                       true),
+                     IDLE_LOCK);
+}
+
+/* 抑制 + suspend 到期但 lock 已禁用（0）→ NONE：没有可降级的动作。 */
+static void test_inhibited_suspend_without_lock_is_none(void **state)
+{
+    (void)state;
+    assert_int_equal(ming_idle_decide(1800, 0, D_DIM, D_BLANK, D_SUSPEND, true),
                      IDLE_NONE);
 }
 
@@ -548,29 +562,45 @@ static void test_json_bool(void **state)
 /* 九、端到端序列：模拟 idle 从 0 长到 1800 再归零                       */
 /* ================================================================== */
 
+/* 下面两个用例**按 main.c 的真实用法**跑两个正交通道，而不是只用
+ * ming_idle_decide()。这不是为了迁就用例 —— 而是单通道在默认配置下
+ * 根本产不出 DIM/BLANK：
+ *   默认 lock_timeout(300) == idle_dim(300)，LOCK(3) > DIM(1)
+ *   → t=300 起一直是 LOCK；t=600 时 LOCK(3) > BLANK(2) 仍是 LOCK。
+ * 也就是说"只用一个取最严重的函数"会让 power.idle_dim 与
+ * power.idle_sleep_display **永远不生效**（这正是写这两个用例时
+ * 第一次跑红发现的，见交付说明）。所以 main.c 用两个通道：
+ *   显示器通道 ming_idle_decide_display() → dim / blank
+ *   系统通道   ming_idle_decide()         → lock / suspend
+ * 每个通道各自保存"上次动作"，各自只在升级时执行。 */
+
 /* 这是"动作幂等 + 只在升级时执行"的行为级验证：
- * 把 ming_idle_decide 与 ming_idle_action_is_upgrade 按 main.c 的用法串起来，
- * 统计真正执行的动作次数。idle 每秒增长一次，若幂等写错，执行次数会等于
- * 采样次数（每轮都 spawn 锁屏）。 */
+ * idle 每秒增长一次，若幂等写错，执行次数会等于采样次数（每轮都 spawn
+ * 一次锁屏 / 每轮都发一次 DPMS）。 */
 static void test_sequence_executes_only_on_upgrade(void **state)
 {
     (void)state;
     ming_idle_settings s = ming_idle_settings_default();
-    idle_action_t last = IDLE_NONE;
+    idle_action_t last_sys = IDLE_NONE;
+    idle_action_t last_disp = IDLE_NONE;
     int exec_dim = 0, exec_blank = 0, exec_lock = 0, exec_suspend = 0;
 
     for (uint64_t t = 0; t <= 1800u; t++) {
+        /* 显示器通道。 */
+        idle_action_t d = ming_idle_decide_display(t, s.dim_after, s.blank_after,
+                                                   false);
+        if (ming_idle_action_is_upgrade(last_disp, d)) {
+            if (d == IDLE_DIM)   exec_dim++;
+            if (d == IDLE_BLANK) exec_blank++;
+            last_disp = d;
+        }
+        /* 系统通道。 */
         idle_action_t a = ming_idle_decide(t, s.lock_after, s.dim_after,
                                            s.blank_after, s.suspend_after, false);
-        if (ming_idle_action_is_upgrade(last, a)) {
-            switch (a) {
-            case IDLE_DIM:     exec_dim++;     break;
-            case IDLE_BLANK:   exec_blank++;   break;
-            case IDLE_LOCK:    exec_lock++;    break;
-            case IDLE_SUSPEND: exec_suspend++; break;
-            default: break;
-            }
-            last = a;
+        if (ming_idle_action_is_upgrade(last_sys, a)) {
+            if (a == IDLE_LOCK)    exec_lock++;
+            if (a == IDLE_SUSPEND) exec_suspend++;
+            last_sys = a;
         }
     }
     /* 1801 次采样，但每级动作只执行一次。 */
@@ -578,30 +608,63 @@ static void test_sequence_executes_only_on_upgrade(void **state)
     assert_int_equal(exec_blank, 1);
     assert_int_equal(exec_lock, 1);
     assert_int_equal(exec_suspend, 1);
-    assert_int_equal(last, IDLE_SUSPEND);
+    assert_int_equal(last_disp, IDLE_BLANK);
+    assert_int_equal(last_sys, IDLE_SUSPEND);
 }
 
-/* 有活动（idle 归零）→ 回到 NONE 且需要恢复（DPMS on / 撤销变暗）。 */
+/* 有活动（idle 归零）→ 两个通道都回到 NONE，且显示器通道需要恢复
+ * （DPMS on / 撤销变暗）。 */
 static void test_sequence_activity_restores(void **state)
 {
     (void)state;
     ming_idle_settings s = ming_idle_settings_default();
 
-    /* 走到 BLANK。 */
-    idle_action_t last = IDLE_NONE;
+    /* 走到 BLANK（显示器通道）。 */
+    idle_action_t last_disp = IDLE_NONE;
     for (uint64_t t = 0; t <= 600u; t++) {
-        idle_action_t a = ming_idle_decide(t, s.lock_after, s.dim_after,
-                                           s.blank_after, s.suspend_after, false);
-        if (ming_idle_action_is_upgrade(last, a))
-            last = a;
+        idle_action_t d = ming_idle_decide_display(t, s.dim_after, s.blank_after,
+                                                   false);
+        if (ming_idle_action_is_upgrade(last_disp, d))
+            last_disp = d;
     }
-    assert_int_equal(last, IDLE_BLANK);
+    assert_int_equal(last_disp, IDLE_BLANK);
 
     /* 用户动鼠标：idle 归零。 */
-    idle_action_t now = ming_idle_decide(0, s.lock_after, s.dim_after,
-                                        s.blank_after, s.suspend_after, false);
-    assert_int_equal(now, IDLE_NONE);
-    assert_true(ming_idle_action_needs_restore(last, now));
+    idle_action_t now_disp = ming_idle_decide_display(0, s.dim_after,
+                                                      s.blank_after, false);
+    assert_int_equal(now_disp, IDLE_NONE);
+    assert_true(ming_idle_action_needs_restore(last_disp, now_disp));
+
+    /* 系统通道同理：LOCK → NONE 也要恢复（息屏可能已发生）。 */
+    idle_action_t last_sys = IDLE_NONE;
+    for (uint64_t t = 0; t <= 300u; t++) {
+        idle_action_t a = ming_idle_decide(t, s.lock_after, s.dim_after,
+                                           s.blank_after, s.suspend_after, false);
+        if (ming_idle_action_is_upgrade(last_sys, a))
+            last_sys = a;
+    }
+    assert_int_equal(last_sys, IDLE_LOCK);
+    assert_true(ming_idle_action_needs_restore(
+        last_sys, ming_idle_decide(0, s.lock_after, s.dim_after, s.blank_after,
+                                   s.suspend_after, false)));
+}
+
+/* 反向证明：只用 ming_idle_decide() 单通道时，默认配置下 DIM/BLANK
+ * **永远选不中**。这条用例把这个已知约束固定下来 —— 它是
+ * ming_idle_decide_display() 存在的理由，也是代码审查时要看的证据。 */
+static void test_single_channel_never_yields_dim_or_blank(void **state)
+{
+    (void)state;
+    ming_idle_settings s = ming_idle_settings_default();
+    bool saw_dim = false, saw_blank = false;
+    for (uint64_t t = 0; t <= 3600u; t++) {
+        idle_action_t a = ming_idle_decide(t, s.lock_after, s.dim_after,
+                                           s.blank_after, s.suspend_after, false);
+        if (a == IDLE_DIM)   saw_dim = true;
+        if (a == IDLE_BLANK) saw_blank = true;
+    }
+    assert_false(saw_dim);
+    assert_false(saw_blank);
 }
 
 /* ================================================================== */
@@ -630,7 +693,8 @@ int main(void)
         cmocka_unit_test(test_inhibited_suppresses_dim),
         cmocka_unit_test(test_inhibited_suppresses_blank),
         cmocka_unit_test(test_inhibited_still_locks),
-        cmocka_unit_test(test_inhibited_suspend_returns_none),
+        cmocka_unit_test(test_inhibited_suspend_degrades_to_lock),
+        cmocka_unit_test(test_inhibited_suspend_without_lock_is_none),
         cmocka_unit_test(test_inhibited_with_lock_disabled),
         cmocka_unit_test(test_inhibit_flag_semantics),
         /* 四、0 = 禁用 */
@@ -661,6 +725,7 @@ int main(void)
         /* 九、序列 */
         cmocka_unit_test(test_sequence_executes_only_on_upgrade),
         cmocka_unit_test(test_sequence_activity_restores),
+        cmocka_unit_test(test_single_channel_never_yields_dim_or_blank),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

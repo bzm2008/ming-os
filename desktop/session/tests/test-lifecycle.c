@@ -552,6 +552,73 @@ static void test_source_ipc_uses_uid_and_pid_gate(void **state)
     free(peers_src);
 }
 
+/* 空闲检测 / 自动锁屏 / 息屏的**接线检查**（de-ming-2650 P0）。
+ *
+ * 纯逻辑已经在 tests/test-idle.c 里覆盖到边界；这里断言的是
+ * "策略写好了、main.c 真的接上了"—— 否则会出现"单测全绿但功能不存在"
+ * 的半截交付（本仓库踩过：probe 恒真、hibernate 假成功）。
+ *
+ * 断言三件事：
+ *   1) idle_tick() 在 main 的监督循环里被真的调用（不是只定义）
+ *   2) IDLE_LOCK / IDLE_SUSPEND 复用已有的 do_lock() / do_suspend()
+ *   3) 有活动时**恢复** DPMS（unblank）与撤销变暗（dim false） */
+static void test_source_idle_engine_wired(void **state)
+{
+    (void)state;
+    char *src = read_source_file("main.c", NULL);
+    assert_non_null(src);
+
+    /* 1) tick 在监督循环里被调用（实调用形态，带分号）。 */
+    assert_non_null(find_live(src, "idle_tick();"));
+    /* 退出路径必须收尾（DPMS 交还 On + 背光还原）。 */
+    assert_non_null(find_live(src, "idle_shutdown();"));
+    /* 首次打开失败 → 只记一次日志并停用（优雅降级）。 */
+    assert_non_null(find_live(src, "\"idle-unavailable\""));
+
+    /* 2) 动作复用已有函数，而不是另写一套锁屏/挂起。 */
+    const char *sysfn = strstr(src, "static void idle_apply_system(idle_action_t action)");
+    assert_non_null(sysfn);
+    const char *sysend = strstr(sysfn, "\n}\n");
+    assert_non_null(sysend);
+    size_t slen = (size_t)(sysend - sysfn);
+    char *sysbody = malloc(slen + 1);
+    assert_non_null(sysbody);
+    memcpy(sysbody, sysfn, slen);
+    sysbody[slen] = '\0';
+    assert_non_null(find_live(sysbody, "do_lock();"));
+    assert_non_null(find_live(sysbody, "do_suspend()"));
+    /* 挂起失败不能假装成功，也不能重试（重试会反复锁屏）。 */
+    assert_non_null(find_live(sysbody, "do_suspend() != POWER_ACTION_OK"));
+    free(sysbody);
+
+    /* 3) 有活动时必须恢复：DPMS on + 撤销变暗。 */
+    const char *restfn = strstr(src, "static void idle_restore_display(idle_action_t prev)");
+    assert_non_null(restfn);
+    const char *restend = strstr(restfn, "\n}\n");
+    assert_non_null(restend);
+    size_t rlen = (size_t)(restend - restfn);
+    char *restbody = malloc(rlen + 1);
+    assert_non_null(restbody);
+    memcpy(restbody, restfn, rlen);
+    restbody[rlen] = '\0';
+    assert_non_null(find_live(restbody, "ming_idle_x11_unblank("));
+    assert_non_null(find_live(restbody, "ming_idle_x11_dim(g_idle.x11, false"));
+    free(restbody);
+
+    /* 幂等：两个通道都必须只在**升级**时执行，不能每 tick 都执行。 */
+    assert_non_null(find_live(src,
+                              "ming_idle_action_is_upgrade(g_idle.last_display, disp)"));
+    assert_non_null(find_live(src,
+                              "ming_idle_action_is_upgrade(g_idle.last_system, sys)"));
+    /* 两个正交通道都要在（单通道会让 dim/blank 永远选不中）。 */
+    assert_non_null(find_live(src, "ming_idle_decide_display("));
+    assert_non_null(find_live(src, "ming_idle_decide("));
+    /* 抑制来源：全屏窗口 + 契约开关。 */
+    assert_non_null(find_live(src, "ming_idle_x11_count_fullscreen("));
+    assert_non_null(find_live(src, "ming_idle_inhibited(fullscreen,"));
+    free(src);
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -580,6 +647,8 @@ int main(void)
         cmocka_unit_test(test_source_process_group_and_nonblocking_accept),
         /* 契约 §0.5：uid+pid 双条件接线 */
         cmocka_unit_test(test_source_ipc_uses_uid_and_pid_gate),
+        /* de-ming-2650 P0：空闲检测/自动锁屏/息屏接线 */
+        cmocka_unit_test(test_source_idle_engine_wired),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

@@ -25,6 +25,13 @@ session_sources = files(
   'src/session-autostart-run.c',
   'src/session-lifecycle.c',
   'src/session-peers.c',
+  # 空闲检测 / 自动锁屏 / 息屏（de-ming-2650 P0）：
+  #   session-idle.c     纯逻辑（策略：idle 秒数 + 设置 → 动作；可离线单测）
+  #   session-idle-x11.c X 薄层（空闲秒数 / DPMS / 全屏窗口 / 背光）
+  # 缺 libxcb 时 session-idle-x11.c 整体退化为"不可用"，接口签名不变，
+  # main.c 不需要 #ifdef（降级路径只有一条，且只记一次日志）。
+  'src/session-idle.c',
+  'src/session-idle-x11.c',
 )
 
 session_cargs = []
@@ -107,12 +114,28 @@ if get_option('tests')
     install: false,
   )
   test('session-peers', test_peers, suite: 'session', timeout: 60)
+
+  # 空闲检测 / 自动锁屏 / 息屏的纯逻辑（de-ming-2650 P0）：
+  #   ming_idle_decide() 的边界（各级阈值差 1 秒 / 刚好达到）、
+  #   多阈值同时满足取最严重、inhibited 语义（压制 DIM/BLANK/SUSPEND
+  #   但**不**压制 LOCK）、0=禁用该级、动作等级比较（幂等：只在升级时执行）、
+  #   显示器通道与系统通道正交、设置默认值与归一化、零依赖 JSON 取值。
+  # 只链 session-idle.c —— 不链 session-idle-x11.c（那需要真 X server）。
+  test_idle = executable(
+    'test-session-idle',
+    files('tests/test-idle.c', 'src/session-idle.c'),
+    include_directories: include_directories('src'),
+    dependencies: [cmocka_dep],
+    install: false,
+  )
+  test('session-idle', test_idle, suite: 'session', timeout: 60)
 endif
 
 summary({
   'ming-session': 'P0: real ready probes (xcb WM check / IPC ping / settle) + D1..D4 degrade + 10s supervise + simplified IPC (D-Bus at M6)',
   'startup_apps': 'XDG Autostart (/etc/xdg/autostart + $XDG_CONFIG_HOME/autostart; Type/Exec/TryExec/Hidden/OnlyShowIn/NotShowIn/X-GNOME-Autostart-*)',
   'caller identification': 'contract §0.5: uid AND pid-in-allowed-peers (0600, atomic write); token is M3/M5, see TOKEN-DESIGN.md',
+  'idle/lock/blank': 'contract §1.9/§1.10/§2.5: idle_dim 300 / idle_sleep_display 600 / idle_suspend 1800 / lock_timeout 300; strategy (session-idle.c, unit-tested) split from X queries (session-idle-x11.c: MIT-SCREEN-SAVER idle, DPMS, fullscreen-inhibit)',
   'wm probe backend': session_xcb_dep.found() ? 'xcb (_NET_SUPPORTING_WM_CHECK)' : 'settle fallback (no libxcb)',
   'tests': get_option('tests'),
 }, section: 'ming-session')
