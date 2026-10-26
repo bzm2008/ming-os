@@ -345,3 +345,23 @@ bool ming_power_json_str(const char *text, const char *dotkey,
     out[n] = '\0';
     return true;
 }
+
+/* ================================================================== */
+/* 六、电源键事件文件：该不该消费（de-ming-2650）                        */
+/* ================================================================== */
+
+bool ming_power_key_should_consume(const ming_power_key_seen *prev,
+                                   const struct timespec *cur_mtime,
+                                   bool dir_ok, bool size_ok)
+{
+    if (!dir_ok || !size_ok)
+        return false;
+    if (prev == NULL || cur_mtime == NULL)
+        return false;
+    if (!prev->have)
+        return true; /* 第一次见到合法事件文件 */
+    /* timespec 逐字段比较：任一不同 = 新事件。 */
+    if (cur_mtime->tv_sec != prev->mtime.tv_sec)
+        return true;
+    return cur_mtime->tv_nsec != prev->mtime.tv_nsec;
+}

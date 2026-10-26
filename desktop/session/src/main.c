@@ -11,7 +11,8 @@
  *       策略在 session-power-events.c（可离线单测），总线在 session-logind.c。
  * 负责人：ming-session（会话总管）
  */
-#define _GNU_SOURCE   /* struct ucred / SO_PEERCRED（P1-1 授权校验） */
+#define _GNU_SOURCE   /* struct ucred / SO_PEERCRED（P1-1 授权校验）；
+                       * RB_POWER_OFF（sys/reboot.h 的 reboot(2) 常量） */
 #define _POSIX_C_SOURCE 200809L
 #define _DEFAULT_SOURCE
 
@@ -33,6 +34,7 @@
 
 #include <errno.h>
 #include <fcntl.h>        /* O_NONBLOCK：IPC listen fd 必须非阻塞 */
+#include <sys/file.h>     /* 电源键事件文件：stat/open/read/unlink（de-ming-2650） */
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -2151,6 +2153,23 @@ static bool lock_with_d13_fallback(const char *signal_name);
 /* 电源键计划日志（定义在本节末尾）。 */
 static void power_key_plan_log(void);
 
+/* 读 /run/ming-power/power-key-request。返回 true = 消费到一个新事件。
+ * 定义在 power_key_plan_log() 之后；声明放这里是因为 power_events_tick()
+ * 在文件更靠前的位置就要调用它。 */
+static bool power_key_request_consume(char *out, size_t out_len);
+
+/* 电源键请求文件（de-ming-2650）：路径 + 事件 mtime 的消费记录。
+ * "该不该消费"的纯判据在 session-power-events.c
+ * （ming_power_key_should_consume，可离线单测），这里只做文件 IO。
+ * ming_power_key_seen 类型来自 session-power-events.h。 */
+#define MING_POWER_KEY_REQ_PATH "/run/ming-power/power-key-request"
+#define MING_POWER_KEY_REQ_MAX  64   /* 读上限；超长视为坏文件，不消费 */
+static ming_power_key_seen g_power_key_seen;
+/* 上次 stat 到的 mtime（**含被拒的**）：只用于日志去重 —— 不可信目录里的
+ * 文件每 100ms 会被 stat 到一次，不按 mtime 去重的话日志每秒 10 行。 */
+static struct timespec g_power_key_observed_mtime;
+static bool g_power_key_observed_have;
+
 /* idle_read_file 定义在下面的空闲一节；这里先声明，避免为读一个文件
  * 复制一份实现（settings.json 的读取规则必须只有一处）。 */
 static char *idle_read_file(const char *path, size_t max_bytes);
@@ -2356,6 +2375,41 @@ static void power_events_tick(void)
         return;
     }
     power_dispatch_queue();
+
+    /* 电源键事件文件（de-ming-2650）：logind 对 HandlePowerKey 不发信号，
+     * 事件由 modules/ 的 ACPI 监听器落到 /run/ming-power。这里只做消费与
+     * 动作分发，**决策**仍然全在 session-power-events.c（g_power.key_action
+     * 已在 power_load_settings() 里归一化 + 降级）。 */
+    char req[64];
+    if (power_key_request_consume(req, sizeof(req))) {
+        ming_power_key_action act =
+            ming_power_key_decide(g_power.key_setting[0] ? g_power.key_setting
+                                                          : NULL);
+        /* shell 可用性：与 power_load_settings() 同一判据 —— M2 还没有
+         * os.ming.Shell1 通道（见 main.c 恢复一节的注释），确认框弹不出来，
+         * 这里按"不可用"处理。硬约束：ASK 绝不能退化成 shutdown；
+         * degrade(ASK, false) = NONE，即不动作 + 留痕，与既有计划一致。 */
+        act = ming_power_key_degrade(act, /* shell_available */ false);
+        switch (act) {
+        case MING_POWER_KEY_ASK:
+            /* 确认框在 shell 里，当前无可靠调用途径（M6 才有 Shell1 通道）。
+             * 走不到这里 —— degrade 已把 ASK 变成 NONE；万一未来 shell 可用
+             * 而调用通道缺失，也只记日志，绝不退化为 shutdown。 */
+            log_event("power-key-ask", "session",
+                      "confirm dialog unavailable in session; no action", 0, 0);
+            break;
+        case MING_POWER_KEY_SUSPEND:
+            do_suspend();
+            break;
+        case MING_POWER_KEY_SHUTDOWN:
+            do_shutdown();
+            break;
+        case MING_POWER_KEY_NONE:
+        default:
+            break;
+        }
+        log_event("power-key", "session", ming_power_key_action_name(act), 0, 0);
+    }
 }
 
 /* 电源键计划（供诊断/后续接线用）：把归一化后的动作打出来。
@@ -2369,6 +2423,114 @@ static void power_key_plan_log(void)
              g_power.key_setting[0] ? g_power.key_setting : "(default)",
              ming_power_key_action_name(g_power.key_action));
     log_event("power-key-plan", "session", detail, 0, 0);
+}
+
+/* 读 /run/ming-power/power-key-request。返回 true = 消费到一个新事件。
+ *
+ * 事件协议（modules/ 侧的 ACPI 监听器每按一次键写一个新文件，写完立即
+ * 落盘）：会话每 100ms 来取一次。mtime 就是事件身份 —— 写入器每按一次
+ * 键必然产生一个新 mtime，所以"mtime 没变"= "还是上次消费过的那一个"。
+ * **读完立即 unlink**：无论之后走哪一档动作，文件都不能留 —— 否则
+ * logind 侧 HandlePowerKey=ignore 生效前，一次按键可能被两个渠道消费。
+ */
+
+/* 事件文件的 mtime（事件身份）。glibc 叫 st_mtim，Apple 的 SDK 叫
+ * st_mtimespec（且 POSIX 宏模式下没有该成员）——main.c 虽然只在 Linux
+ * 上真正构建，但 Mac 上的 clang 完整性检查要能过，这里收敛成一个取值函数。 */
+static struct timespec power_key_req_mtime(const struct stat *st)
+{
+#if defined(__APPLE__)
+    struct timespec ts;
+    ts.tv_sec = st->st_mtime;
+    ts.tv_nsec = st->st_mtimensec;
+    return ts;
+#else
+    return st->st_mtim;
+#endif
+}
+
+static bool power_key_request_consume(char *out, size_t out_len)
+{
+    struct stat st;
+    if (stat(MING_POWER_KEY_REQ_PATH, &st) != 0)
+        return false;                     /* 没有事件文件：安静返回 */
+
+    /* 校验父目录：/run/ming-power 必须 uid==0 且不开放组/其他写位。
+     * /run 本身只有 root 能建目录，这里防的是"有人先建了假目录"——
+     * 事件文件驱动 suspend/shutdown，写权等于按别人电源键。 */
+    bool dir_ok = false;
+    {
+        char dir[512];
+        snprintf(dir, sizeof(dir), "%s", MING_POWER_KEY_REQ_PATH);
+        char *slash = strrchr(dir, '/');
+        struct stat dst;
+        if (slash != NULL && slash != dir) {
+            *slash = '\0';
+            if (stat(dir, &dst) == 0 && dst.st_uid == 0 &&
+                (dst.st_mode & (S_IWGRP | S_IWOTH)) == 0)
+                dir_ok = true;
+        }
+    }
+    bool size_ok = st.st_size > 0 && st.st_size <= MING_POWER_KEY_REQ_MAX;
+    /* 日志去重：被拒的文件（目录不可信/尺寸坏）无法消费，也就永远不会
+     * 进 g_power_key_seen；用单独的"上次观察到"记录避免每 100ms 刷日志。
+     * 消费去重（同一 mtime 不重复消费）由 should_consume 负责。 */
+    bool log_new = !g_power_key_observed_have ||
+                   power_key_req_mtime(&st).tv_sec !=
+                       g_power_key_observed_mtime.tv_sec ||
+                   power_key_req_mtime(&st).tv_nsec !=
+                       g_power_key_observed_mtime.tv_nsec;
+    g_power_key_observed_mtime = power_key_req_mtime(&st);
+    g_power_key_observed_have = true;
+
+    struct timespec cur_mtime = power_key_req_mtime(&st);
+    if (!ming_power_key_should_consume(&g_power_key_seen, &cur_mtime,
+                                       dir_ok, size_ok)) {
+        /* 只在"首次观察到这个 mtime"时记一条拒绝日志（否则不可信目录里
+         * 的文件每 100ms 刷一行）。目录不可信或尺寸坏都算"未消费"。 */
+        if (log_new)
+            log_event("power-key-request", "session",
+                      dir_ok ? "request file size invalid; ignored"
+                             : "parent directory untrusted; ignored",
+                      -1, 0);
+        return false;
+    }
+
+    int fd = open(MING_POWER_KEY_REQ_PATH, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        log_event("power-key-request", "session", "open failed", -1, 0);
+        return false;
+    }
+    char buf[MING_POWER_KEY_REQ_MAX];
+    ssize_t n = read(fd, buf, sizeof(buf));
+    int saved_errno = errno;
+    close(fd);
+    /* 读完立即 unlink（在内容校验之前：坏文件也不能留——留着会被
+     * 下一轮又 stat 到；日志里说明为什么被拒）。 */
+    if (unlink(MING_POWER_KEY_REQ_PATH) != 0)
+        log_event("power-key-request", "session",
+                  "unlink failed; file left behind", -1, 0);
+    if (n <= 0) {
+        char d[96];
+        snprintf(d, sizeof(d), "read failed/empty: %s",
+                 n < 0 ? strerror(saved_errno) : "0 bytes");
+        log_event("power-key-request", "session", d, n < 0 ? -1 : 0, 0);
+        return false;
+    }
+
+    /* 内容即事件（当前协议里文件内容不携带额外字段，非空即一个按键）。
+     * 送到 out 的是去尾换行的原文，供日志/后续扩展使用。 */
+    size_t len = (size_t)n;
+    while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
+        len--;
+    if (len >= out_len)
+        len = out_len - 1;                /* 理论不可达：读上限 64 == out_len */
+    memcpy(out, buf, len);
+    out[len] = '\0';
+
+    g_power_key_seen.mtime = cur_mtime;
+    g_power_key_seen.have = true;
+    return true;
 }
 
 /* ------------------------------------------------------------------ */

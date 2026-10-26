@@ -30,6 +30,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>       /* struct timespec（电源键事件判据） */
 
 #include <cmocka.h>
 
@@ -497,6 +498,114 @@ static void test_full_lid_cycle(void **state)
     assert_int_equal(st.failures, 1u);
 }
 
+/* ================================================================== */
+/* 十、电源键事件文件：该不该消费（de-ming-2650）                        */
+/* ================================================================== */
+
+/* 第一次见到合法事件文件（never consumed）→ 消费。 */
+static void test_key_consume_first_valid(void **state)
+{
+    (void)state;
+    struct timespec cur = { 1000, 5 };
+    ming_power_key_seen prev = { { 0, 0 }, false };
+    assert_true(ming_power_key_should_consume(&prev, &cur, true, true));
+}
+
+/* 同一 mtime 已消费过 → 不重复消费（同一事件不能触发两次 suspend/shutdown）。 */
+static void test_key_consume_same_mtime_not_twice(void **state)
+{
+    (void)state;
+    struct timespec cur = { 1000, 5 };
+    ming_power_key_seen prev = { { 1000, 5 }, true };
+    assert_false(ming_power_key_should_consume(&prev, &cur, true, true));
+}
+
+/* mtime 变了（新按键）→ 消费。秒和纳秒任一变化都算新事件。 */
+static void test_key_consume_new_mtime(void **state)
+{
+    (void)state;
+    ming_power_key_seen prev = { { 1000, 5 }, true };
+    struct timespec later_sec = { 1001, 5 };
+    struct timespec later_nsec = { 1000, 6 };
+    assert_true(ming_power_key_should_consume(&prev, &later_sec, true, true));
+    assert_true(ming_power_key_should_consume(&prev, &later_nsec, true, true));
+}
+
+/* 父目录不可信（非 root 属主 / 组或其他可写）→ 拒绝，哪怕 mtime 是新的。 */
+static void test_key_consume_untrusted_dir(void **state)
+{
+    (void)state;
+    struct timespec cur = { 2000, 0 };
+    ming_power_key_seen prev = { { 1000, 5 }, true };
+    assert_false(ming_power_key_should_consume(&prev, &cur, false, true));
+    ming_power_key_seen none = { { 0, 0 }, false };
+    assert_false(ming_power_key_should_consume(&none, &cur, false, true));
+}
+
+/* 尺寸非法（0 字节 / 超过 64 字节上限）→ 拒绝。 */
+static void test_key_consume_bad_size(void **state)
+{
+    (void)state;
+    struct timespec cur = { 3000, 0 };
+    ming_power_key_seen prev = { { 1000, 5 }, true };
+    assert_false(ming_power_key_should_consume(&prev, &cur, true, false));
+    ming_power_key_seen none = { { 0, 0 }, false };
+    assert_false(ming_power_key_should_consume(&none, &cur, true, false));
+}
+
+/* 空指针防御：调用方不该崩（prev/cur 任一为 NULL → 拒绝）。 */
+static void test_key_consume_null_args(void **state)
+{
+    (void)state;
+    struct timespec cur = { 1000, 5 };
+    ming_power_key_seen prev = { { 0, 0 }, false };
+    assert_false(ming_power_key_should_consume(NULL, &cur, true, true));
+    assert_false(ming_power_key_should_consume(&prev, NULL, true, true));
+}
+
+/* 被拒的坏文件**不得**更新"已消费"身份：修好之后（新 mtime）仍可消费。
+ * 这里验证判据本身不吞合法事件：目录可信恢复 + 新 mtime → true。 */
+static void test_key_consume_reject_keeps_state(void **state)
+{
+    (void)state;
+    struct timespec bad = { 4000, 0 };
+    ming_power_key_seen prev = { { 1000, 5 }, true };
+    assert_false(ming_power_key_should_consume(&prev, &bad, false, true));
+    /* 写入者修好目录（仍是新 mtime）→ 必须能消费，不能被卡死。 */
+    struct timespec fixed = { 5000, 0 };
+    assert_true(ming_power_key_should_consume(&prev, &fixed, true, true));
+}
+
+/* 硬约束（de-ming-2650）：ASK + shell 不可用 → 绝不是 SHUTDOWN。
+ * M2 没有 Shell1 通道，会话侧只能不动作（degrade 成 NONE）+ 留痕。 */
+static void test_key_ask_without_shell_is_not_shutdown(void **state)
+{
+    (void)state;
+    ming_power_key_action a = ming_power_key_degrade(MING_POWER_KEY_ASK, false);
+    assert_int_equal(a, MING_POWER_KEY_NONE);
+    assert_int_not_equal(a, MING_POWER_KEY_SHUTDOWN);
+    assert_int_not_equal(a, MING_POWER_KEY_SUSPEND);
+    /* 事件驱动路径的完整决策链（与 power_events_tick 相同的两次调用）：
+     * 设置缺失 → 默认 ask → 无 shell → NONE，仍然不是 shutdown。 */
+    ming_power_key_action full =
+        ming_power_key_degrade(ming_power_key_decide(NULL), false);
+    assert_int_equal(full, MING_POWER_KEY_NONE);
+    assert_int_not_equal(full, MING_POWER_KEY_SHUTDOWN);
+}
+
+/* 设置 = shutdown 时事件驱动路径仍然直接 shutdown（不被去重挡住）：
+ * should_consume 对新事件放行，decide 保真。 */
+static void test_key_shutdown_setting_passes_through(void **state)
+{
+    (void)state;
+    struct timespec cur = { 6000, 0 };
+    ming_power_key_seen prev = { { 5000, 0 }, true };
+    assert_true(ming_power_key_should_consume(&prev, &cur, true, true));
+    assert_int_equal(ming_power_key_decide("shutdown"), MING_POWER_KEY_SHUTDOWN);
+    assert_int_equal(ming_power_key_degrade(MING_POWER_KEY_SHUTDOWN, false),
+                     MING_POWER_KEY_SHUTDOWN);
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -540,6 +649,16 @@ int main(void)
         cmocka_unit_test(test_json_str_missing_or_invalid),
         /* 九、端到端 */
         cmocka_unit_test(test_full_lid_cycle),
+        /* 十、电源键事件文件（de-ming-2650） */
+        cmocka_unit_test(test_key_consume_first_valid),
+        cmocka_unit_test(test_key_consume_same_mtime_not_twice),
+        cmocka_unit_test(test_key_consume_new_mtime),
+        cmocka_unit_test(test_key_consume_untrusted_dir),
+        cmocka_unit_test(test_key_consume_bad_size),
+        cmocka_unit_test(test_key_consume_null_args),
+        cmocka_unit_test(test_key_consume_reject_keeps_state),
+        cmocka_unit_test(test_key_ask_without_shell_is_not_shutdown),
+        cmocka_unit_test(test_key_shutdown_setting_passes_through),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

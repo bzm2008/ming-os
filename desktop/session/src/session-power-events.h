@@ -41,6 +41,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <time.h>       /* struct timespec（电源键事件身份） */
 
 /* ------------------------------------------------------------------ */
 /* 一、信号分类                                                        */
@@ -211,5 +212,34 @@ const char *ming_power_key_setting_name(ming_power_key_action action);
  * 只认 "key" : "value" 这一种形态、找不到就返回 false（不猜默认值）。 */
 bool ming_power_json_str(const char *text, const char *dotkey,
                          char *out, size_t out_len);
+
+/* ------------------------------------------------------------------ */
+/* 六、电源键事件文件的"该不该消费"判据（de-ming-2650）                  */
+/* ------------------------------------------------------------------ */
+
+/* 事件文件 = /run/ming-power/power-key-request。会话侧 100ms 轮询：
+ *   stat 一次 → 用本函数判断该不该消费 → 该消费才 open/read/unlink。
+ * 文件系统部分在 main.c 的 power_key_request_consume()（无法离线单测）；
+ * 下面这个是**纯判据**，输入只有布尔结果与 mtime，cmocka 可穷举：
+ *
+ *   dir_ok    父目录可信（uid==0 且无组/其他写位）
+ *   size_ok   0 < st_size <= 64
+ *   cur_mtime 本次 stat 的 st_mtim（事件身份：每按一次键一个新 mtime）
+ *   prev      上次**已消费**事件的身份；have=false = 从未消费过
+ *
+ * 规则：
+ *   · dir_ok / size_ok 任何一条不满足 → false（坏文件绝不进动作分发）；
+ *   · prev->have == false → true（第一次见到合法事件，直接消费）；
+ *   · 否则只有 mtime 与上次已消费的**不同**才是新事件（同一事件在
+ *     unlink 失败等情况下会连续多轮被 stat 到，不能重复消费 ——
+ *     否则一次按键会被分发成两次 suspend/shutdown）。 */
+typedef struct {
+    struct timespec mtime;  /* 上次已消费事件的 st_mtim（have=true 时有意义） */
+    bool have;              /* false = 从未消费过任何事件 */
+} ming_power_key_seen;
+
+bool ming_power_key_should_consume(const ming_power_key_seen *prev,
+                                   const struct timespec *cur_mtime,
+                                   bool dir_ok, bool size_ok);
 
 #endif /* MING_SESSION_POWER_EVENTS_H */
