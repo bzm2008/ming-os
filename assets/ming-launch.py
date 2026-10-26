@@ -609,7 +609,7 @@ def reduced_motion_enabled(path=None):
         return True
     if override in {"0", "false", "no", "off"}:
         return False
-    path = pathlib.Path(path or pathlib.Path.home() / ".config/ming-os/settings.json")
+    path = pathlib.Path(path or pathlib.Path.home() / ".config/ming/settings.json")
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
         return value.get("reduced_motion") is True if isinstance(value, dict) else False

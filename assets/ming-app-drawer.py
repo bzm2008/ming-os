@@ -426,7 +426,7 @@ def apply_dock_immersive_state(opened):
 
 
 def reduced_motion_enabled(path=None):
-    path = pathlib.Path(path or pathlib.Path.home() / ".config/ming-os/settings.json")
+    path = pathlib.Path(path or pathlib.Path.home() / ".config/ming/settings.json")
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):

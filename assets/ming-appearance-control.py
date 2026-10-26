@@ -42,11 +42,11 @@ BUILTIN_WALLPAPERS = {
 
 
 def config_path():
-    return home_path() / ".config/ming-os/appearance.json"
+    return home_path() / ".config/ming/appearance.json"
 
 
 def last_good_config_path():
-    return home_path() / ".config/ming-os/appearance.last-good.json"
+    return home_path() / ".config/ming/appearance.last-good.json"
 
 
 def home_path():
@@ -57,7 +57,7 @@ def home_path():
 
 
 def legacy_settings_path():
-    return home_path() / ".config/ming-os/settings.json"
+    return home_path() / ".config/ming/settings.json"
 
 
 def fsync_directory(path):
