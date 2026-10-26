@@ -109,6 +109,12 @@ typedef struct {
     uint32_t current_desktop;
     ming_rect_t monitor;         /* 主显示器 = monitors[0]（契约 ADR-04：workarea 仅主显示器） */
     ming_rect_t workarea;
+    /* DE-MING-2650 P0：root 子树上**所有**窗口（含未 manage 的 OR 窗口）设的
+     * strut。这是 workarea 的唯一输入 —— 以前结构体里根本没有这个集合，
+     * 算 workarea 时直接传 struts=NULL/count=0，于是 dock 与顶栏的 strut
+     * 全被忽略。收集实现在 struts_recollect()（strut.c 的纯逻辑 + 本文件的
+     * X 读取），汇总/扣减在 strut.c 的 ming_strut_workarea()。 */
+    ming_strut_set_t struts;
     /* DE-MING-2650 P1-7：RandR 枚举出来的活动显示器列表。
      * monitor 字段保留为 monitors[0] 的别名，专门给 EWMH 属性用
      * （_NET_WORKAREA / _NET_DESKTOP_GEOMETRY 语义不变，ADR-04）；
@@ -143,6 +149,9 @@ static void client_top_rect(const ming_client_t *cl, ming_rect_t *out)
 static void unmanage_window_from(ming_wm_t *wm, xcb_window_t win, const char *why);
 /* P1-7：manage_window 里就要定归属（加框前），实现放在显示器一节。 */
 static void client_update_monitor(ming_wm_t *wm, ming_client_t *cl);
+/* DE-MING-2650 P0：strut → workarea 的统一重算入口（定义在显示器一节）。
+ * unmanage_window_from 在它之前，需要前向声明。 */
+static void workarea_recollect(ming_wm_t *wm);
 
 static uint64_t now_ms(void)
 {
@@ -945,6 +954,14 @@ static void unmanage_window_from(ming_wm_t *wm, xcb_window_t win, const char *wh
     wm->client_count--;
     /* 契约 §2.2：移除必须与 DestroyNotify 同一事件循环轮次完成。 */
     publish_client_list(wm);
+    /* DE-MING-2650 P0：窗口消失可能带走一条 strut（窗口自己就是 dock 时；
+     * 也可能是它 map/unmap 让 root 子树变了）→ 重算 workarea 并重发属性。
+     * 这里与 DestroyNotify/UnmapNotify 的 root 分支互补：那条路径只在
+     * event == root 时触发，而 unmanage 可能由客户端自己的 WithdrawWindow
+     * 引起（没有 root 的 DestroyNotify）。 */
+    if (!wm->minimal) {
+        workarea_recollect(wm);   /* D1：minimal 不维护 workarea */
+    }
     printf("[ming-wm] unmanage 0x%08x (why=%s)\n", win, why);
     fflush(stdout);
 }
@@ -1351,6 +1368,261 @@ static void fullscreen_leave(ming_wm_t *wm, ming_client_t *cl);
 static void apply_maximized(ming_wm_t *wm, ming_client_t *cl);
 static void titlebar_redraw(ming_wm_t *wm, ming_client_t *cl);
 
+/* ------------------------------------------------- _NET_WM_STRUT 收集（P0） */
+
+/* DE-MING-2650 P0（本次修复的核心）：把**所有**可能设了 strut 的窗口扫一遍。
+ *
+ * ── 为什么不能只看 wm->clients ──
+ * 设 strut 的窗口只有一类：dock / 顶栏 / 面板。它们的**主路径**是
+ * override-redirect（ming-shell 的 dock.py：realize → set_override_redirect
+ * → map，契约 ADR-01），而 should_manage() 对 override_redirect 一律返回
+ * false（契约 §3.12/§4.0）。所以 OR 的 dock **永远不在 wm->clients 里** ——
+ * 任何"从 managed client 列表里找 strut"的写法都收不到一条 strut，且表现成
+ * "代码写了、日志正常、dock 依然被盖住"这种最难查的形态。
+ *
+ * ── 为什么也不能只看 query_tree(root) ──
+ * 反过来，ming-shell 还有一条**受管退化路径**（dock.py：没有 Xlib / 不是
+ * X11 会话时 → set_decorated(False) + 自己写 _NET_WM_STRUT_PARTIAL）。
+ * 受管窗口被我们 reparent 进 frame，**已经不是 root 的直接子窗口**了，
+ * query_tree(root) 只看得到 frame。只扫 root 会漏掉这条路径。
+ *
+ * ⇒ 真值来源是**并集**：root 直接子窗口 ∪ wm->clients。判定逻辑在 strut.c 的
+ * ming_strut_candidate_windows()（纯逻辑，可单测）。
+ *
+ * ── 为什么遍历是主、PropertyNotify 只是补 ──
+ * 单靠 PropertyNotify 不可靠，两个硬伤：
+ *   1) 事件掩码是**每连接**的：dock 在它自己连到 server 之前就设好 strut、
+ *      或者我们启动晚于它设属性，那条 PropertyNotify 我们**永远收不到**
+ *      （EWMH 没有"属性已存在时补发通知"这回事）。
+ *   2) 它要求我们对**每一个** OR 窗口单独 select PROPERTY_CHANGE，而 OR 窗口
+ *      随时出现/消失（菜单、tooltip、锁屏），漏一个就漏一条 strut。
+ * 遍历是**幂等且可重放**的：任何时刻扫一遍都能得到当前真值，不依赖事件是否
+ * 送达。PropertyNotify 保留为"值变了但没 map/unmap"的补充触发器（主循环里
+ * 那个分支），但**真值来源永远是遍历**。两者是"主 + 补"，不是"二选一"。
+ *
+ * ── 只认 mapped 的窗口 ──
+ * 契约 §2.8/T-SUP-27/T-TYP-06：dock 自动隐藏（unmap）时 workarea 必须回到
+ * 整屏。一个已经 unmap 的 dock 即使属性还在，也不能继续占位。
+ */
+static void wm_screen_rect(ming_wm_t *wm, ming_rect_t *out)
+{
+    out->x = 0;
+    out->y = 0;
+    out->w = (int32_t)wm->screen->width_in_pixels;
+    out->h = (int32_t)wm->screen->height_in_pixels;
+}
+
+/* 该 XID 是不是我们自己建的 frame？是则收集时跳过。 */
+static bool win_is_our_frame(ming_wm_t *wm, xcb_window_t win)
+{
+    ming_client_t *it;
+
+    for (it = wm->clients; it != NULL; it = it->next) {
+        if (it->frame == win) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* 从一次 get_property 回复里取 32 位数组（长度不足/类型不符 → 0 项）。 */
+static size_t read_prop_u32(ming_wm_t *wm, xcb_get_property_cookie_t ck,
+                            uint32_t *out, size_t cap)
+{
+    xcb_get_property_reply_t *rep = xcb_get_property_reply(wm->c, ck, NULL);
+    size_t n = 0u;
+
+    if (rep == NULL) {
+        return 0u;
+    }
+    if (rep->type != XCB_ATOM_NONE && rep->format == 32u) {
+        size_t avail = (size_t)xcb_get_property_value_length(rep) / 4u;
+        const uint32_t *vals = (const uint32_t *)xcb_get_property_value(rep);
+
+        if (avail > cap) {
+            avail = cap;
+        }
+        if (avail > 0u) {
+            memcpy(out, vals, avail * sizeof(uint32_t));
+            n = avail;
+        }
+    }
+    free(rep);
+    return n;
+}
+
+/* 收集候选窗口的 X 侧输入，判定交给 strut.c 的纯逻辑
+ * （ming_strut_candidate_windows —— 那里有"为什么必须是并集"的完整说明）。 */
+static size_t struts_candidate_windows(ming_wm_t *wm, xcb_window_t *out, size_t cap)
+{
+    xcb_window_t tree_children[MING_WM_MAX_CLIENTS];
+    xcb_window_t client_wins[MING_WM_MAX_CLIENTS];
+    size_t ntree = 0u;
+    size_t nclient = 0u;
+    ming_client_t *it;
+    xcb_query_tree_cookie_t tck;
+    xcb_query_tree_reply_t *trep;
+
+    /* 1) root 的直接子窗口（override-redirect 的 dock/顶栏在这里）。 */
+    tck = xcb_query_tree(wm->c, wm->root);
+    trep = xcb_query_tree_reply(wm->c, tck, NULL);
+    if (trep != NULL) {
+        int nchild = xcb_query_tree_children_length(trep);
+        xcb_window_t *children = xcb_query_tree_children(trep);
+        int i;
+
+        for (i = 0; i < nchild && ntree < MING_WM_MAX_CLIENTS; i++) {
+            tree_children[ntree++] = children[i];
+        }
+        free(trep);
+    }
+    /* 2) 已 manage 的客户端（受管 dock 的路径；它们此刻 reparent 在 frame 里，
+     *    所以**不在** root 的 children 中）。 */
+    for (it = wm->clients; it != NULL && nclient < MING_WM_MAX_CLIENTS; it = it->next) {
+        client_wins[nclient++] = it->win;
+    }
+    return ming_strut_candidate_windows(tree_children, ntree,
+                                        client_wins, nclient, out, cap);
+}
+
+/* 重扫 root 子树 + 客户端列表 → 重建 wm->struts。
+ * 三个 X 请求全部先发后收（每个候选窗口的 attributes/partial/strut），
+ * 因此一次重扫只有 3 个 round-trip，而不是 3×候选数。 */
+static void struts_recollect(ming_wm_t *wm)
+{
+    ming_strut_set_t fresh;
+    xcb_window_t wins[MING_WM_MAX_CLIENTS + 64u];
+    size_t nwin;
+    size_t i;
+    xcb_get_window_attributes_cookie_t *acks;
+    xcb_get_property_cookie_t *partial_cks;
+    xcb_get_property_cookie_t *strut_cks;
+
+    ming_strut_set_reset(&fresh);
+
+    nwin = struts_candidate_windows(wm, wins, sizeof(wins) / sizeof(wins[0]));
+    if (nwin == 0u) {
+        wm->struts = fresh;    /* 真的没有候选窗口 → 真的没有 strut */
+        return;
+    }
+
+    acks = calloc(nwin, sizeof(*acks));
+    partial_cks = calloc(nwin, sizeof(*partial_cks));
+    strut_cks = calloc(nwin, sizeof(*strut_cks));
+    if (acks == NULL || partial_cks == NULL || strut_cks == NULL) {
+        free(acks);
+        free(partial_cks);
+        free(strut_cks);
+        return;                /* 内存不足：保留旧集合（同 query_tree 失败） */
+    }
+
+    for (i = 0u; i < nwin; i++) {
+        xcb_window_t win = wins[i];
+
+        acks[i] = xcb_get_window_attributes(wm->c, win);
+        /* long_length 精确给到契约长度：partial 12、旧式 4。
+         * 多要没有意义（客户端多写的内容 EWMH 未定义），少要会截断。 */
+        partial_cks[i] = xcb_get_property(wm->c, 0, win,
+                                          wm->atoms.v[MING_ATOM_NET_WM_STRUT_PARTIAL],
+                                          XCB_ATOM_CARDINAL, 0u, 12u);
+        strut_cks[i] = xcb_get_property(wm->c, 0, win,
+                                        wm->atoms.v[MING_ATOM_NET_WM_STRUT],
+                                        XCB_ATOM_CARDINAL, 0u, 4u);
+    }
+
+    for (i = 0u; i < nwin; i++) {
+        xcb_window_t win = wins[i];
+        xcb_get_window_attributes_reply_t *arep;
+        uint32_t partial_vals[12];
+        uint32_t strut_vals[4];
+        size_t np;
+        size_t ns;
+        bool mapped = false;
+        bool input_only = false;
+
+        arep = xcb_get_window_attributes_reply(wm->c, acks[i], NULL);
+        if (arep == NULL) {
+            /* 窗口在我们扫的这一刻消失了：既没有 strut 可言，也不该为它
+             * 再发 change_window_attributes（只会换来 BadWindow）。 */
+            continue;
+        }
+        mapped = (arep->map_state == XCB_MAP_STATE_VIEWABLE);
+        input_only = (arep->_class == XCB_WINDOW_CLASS_INPUT_ONLY);
+        free(arep);
+
+        np = read_prop_u32(wm, partial_cks[i], partial_vals, 12u);
+        ns = read_prop_u32(wm, strut_cks[i], strut_vals, 4u);
+
+        /* 未 mapped 的窗口不占位（契约 §2.8/T-SUP-27/T-TYP-06：dock 自动隐藏
+         * → strut 必须清零、workarea 立即恢复）。输入窗口不可能有 dock 语义；
+         * 我们自己的 frame 也不会有 strut（防御：正常路径下它已在候选之外）。 */
+        if (!mapped || input_only || win_is_our_frame(wm, win)) {
+            continue;
+        }
+        (void)ming_strut_set_update(&fresh, win, partial_vals, np, strut_vals, ns);
+
+        /* 补订阅：**OR 窗口的 strut 值可能在 map 之后才写**（面板常见做法：
+         * 先 map 再算尺寸、再设 strut）。事件掩码是 per-connection 的，我们对
+         * 这个窗口 select 一次 PROPERTY_CHANGE 就能收到它之后的属性变化 ——
+         * 不需要 manage 它，也不会影响它自己收到的那些事件。
+         * 只对"刚刚确认活着的窗口"订阅（上面 attributes 拿到了回复）。 */
+        {
+            uint32_t pmask = XCB_EVENT_MASK_PROPERTY_CHANGE;
+
+            xcb_change_window_attributes(wm->c, win, XCB_CW_EVENT_MASK, &pmask);
+        }
+    }
+
+    free(acks);
+    free(partial_cks);
+    free(strut_cks);
+    wm->struts = fresh;
+}
+
+/* 重算 workarea → 重发 _NET_WORKAREA → 重新约束已最大化的窗口。
+ *
+ * 为什么重算后必须**重新约束最大化窗口**：最大化的几何是"当时"按 workarea
+ * 算出来的一次性结果，不会自己跟着变。用户把 dock 调大/隐藏后，已经最大化
+ * 的窗口还停在旧几何上 —— 表现就是"改了 dock 大小，窗口不跟着变，dock 又被
+ * 盖住"。所以 workarea 一变，把每个 maximized 窗口按新 workarea 重铺一遍。 */
+static void workarea_recompute(ming_wm_t *wm)
+{
+    ming_rect_t screen;
+    ming_rect_t before = wm->workarea;
+    ming_client_t *it;
+
+    wm_screen_rect(wm, &screen);
+    wm->workarea = ming_strut_workarea(&wm->struts, &screen, &wm->monitor);
+
+    /* 契约 §2.8：strut 变化后必须重发 _NET_WORKAREA（每个工作区一份）。
+     * 无条件重发：即使矩形没变，工作区数变化/重扫后也要求属性反映当前真值，
+     * 而且"变了才发"这种优化一旦判断错就是客户端永远读到旧值。 */
+    publish_workarea(wm);
+
+    if (before.x != wm->workarea.x || before.y != wm->workarea.y
+        || before.w != wm->workarea.w || before.h != wm->workarea.h) {
+        printf("[ming-wm] workarea -> %dx%d+%d+%d (struts=%zu)\n",
+               wm->workarea.w, wm->workarea.h, wm->workarea.x, wm->workarea.y,
+               ming_strut_set_size(&wm->struts));
+        fflush(stdout);
+    }
+
+    for (it = wm->clients; it != NULL; it = it->next) {
+        if (!it->maximized_v && !it->maximized_h) {
+            continue;
+        }
+        apply_maximized(wm, it);
+    }
+    xcb_flush(wm->c);
+}
+
+/* 统一入口：重扫 strut + 重算/重发/重约束。所有触发点都调它。 */
+static void workarea_recollect(ming_wm_t *wm)
+{
+    struts_recollect(wm);
+    workarea_recompute(wm);
+}
+
 /* 取窗口所在显示器的矩形。monitor_index 越界时（热插拔把屏拿掉了）钳到 0，
  * 并且顺手把 cl 的字段改回合法值 —— 否则每次几何计算都要重新钳一遍。 */
 static const ming_rect_t *client_monitor(ming_wm_t *wm, ming_client_t *cl)
@@ -1407,7 +1679,15 @@ static bool monitors_refresh(ming_wm_t *wm)
     memcpy(wm->monitors, fresh, n * sizeof(fresh[0]));
     wm->monitor_count = n;
     wm->monitor = wm->monitors[0];   /* EWMH 属性仍只看主显示器（ADR-04） */
-    wm->workarea = geometry_workarea(&wm->monitor, NULL, 0u);
+    /* DE-MING-2650 P0：workarea 必须带上已收集的 strut（这里只重算内存值，
+     * 属性的重发与最大化窗口的重约束在 workarea_recollect() 里统一做 ——
+     * monitors_refresh 也会被启动路径调用，那时还没有窗口可重约束）。 */
+    {
+        ming_rect_t screen_rect;
+
+        wm_screen_rect(wm, &screen_rect);
+        wm->workarea = ming_strut_workarea(&wm->struts, &screen_rect, &wm->monitor);
+    }
     return changed;
 }
 
@@ -1490,8 +1770,10 @@ static void monitors_apply_layout_change(ming_wm_t *wm)
             }
         }
     }
-    /* ADR-04：workarea/desktop-geometry 仍只描述主显示器，但主显示器变了要重发。 */
-    publish_workarea(wm);
+    /* ADR-04：workarea/desktop-geometry 仍只描述主显示器，但主显示器变了要重发。
+     * DE-MING-2650 P0：重发之前必须**重扫 strut 并重算**（显示器换了，哪条
+     * strut 落在主屏上也可能变），同时把已最大化窗口按新 workarea 重铺。 */
+    workarea_recollect(wm);
     publish_desktop_props(wm);
     titlebar_redraw_all(wm);
     xcb_flush(wm->c);
@@ -1672,12 +1954,22 @@ static void fullscreen_leave(ming_wm_t *wm, ming_client_t *cl)
 /* 契约 §8.3 的同一条规则也适用于最大化：铺满**窗口所在的那块屏**，
  * 而不是整个 X screen（否则双屏用户的窗口会横跨两块屏）。
  *
- * 与全屏的区别：最大化保留装饰（标题栏还在），并且扣掉 workarea 的 strut
- * 是不做的 —— ADR-04 明确 workarea 只描述主显示器，用它去算副屏的最大化
- * 矩形会把副屏裁错。这里统一用显示器完整矩形减去装饰厚度。 */
+ * DE-MING-2650 P0：目标矩形不是"显示器完整矩形"，而是**该显示器扣除与之
+ * 相交的 strut 之后**的矩形 —— 否则最大化窗口会盖住 dock 与顶栏（这正是
+ * 本次要修的缺陷的用户可见形态）。契约 §2.8 对这件事有两句话，必须一起满足：
+ *   · `_NET_WORKAREA` **只**描述主显示器（ADR-04）；
+ *   · "最大化到副屏时由 WM 内部按副屏矩形减去**该屏相交** strut 计算，
+ *     不写进 `_NET_WORKAREA`"。
+ * 所以这里不能用 wm->workarea（那只对主屏成立），而是按窗口所在显示器现算
+ * 一份（ming_strut_workarea），主屏时结果与 wm->workarea 完全相同。
+ *
+ * 与全屏的区别：最大化保留装饰（标题栏还在）；全屏仍然铺满整块屏、不扣 strut
+ * （契约 §8.2 步骤 2 / T-SUP-29）。 */
 static void apply_maximized(ming_wm_t *wm, ming_client_t *cl)
 {
     const ming_rect_t *mon = client_monitor(wm, cl);
+    ming_rect_t screen;
+    ming_rect_t area;
     ming_rect_t want;
     ming_rect_t fg;
     uint32_t ff[4];
@@ -1686,6 +1978,11 @@ static void apply_maximized(ming_wm_t *wm, ming_client_t *cl)
     if (!cl->maximized_v && !cl->maximized_h) {
         return;
     }
+    /* 该显示器扣除相交 strut 后的可用矩形（主屏 == wm->workarea）。 */
+    wm_screen_rect(wm, &screen);
+    area = ming_strut_workarea(&wm->struts, &screen, mon);
+    mon = &area;
+
     /* 单轴最大化：另一个轴保持当前尺寸/位置。 */
     want = cl->client_geom;
     if (cl->maximized_h) {
@@ -1695,7 +1992,7 @@ static void apply_maximized(ming_wm_t *wm, ming_client_t *cl)
         want.h = mon->h;
     }
     /* 扣掉装饰：frame 比 client 大 (left+right, top+bottom)。
-     * 要让 **frame** 恰好等于显示器矩形（而不是 client 等于），
+     * 要让 **frame** 恰好等于可用矩形（而不是 client 等于），
      * client 就得同时内缩尺寸**和原点**：
      *   frame.x = client.x - left = mon.x  →  client.x = mon.x + left
      *   frame.w = client.w + left + right = mon.w  →  client.w = mon.w - left - right
@@ -1896,9 +2193,16 @@ static void handle_map_request(ming_wm_t *wm, xcb_map_request_event_t *ev)
         /* 抖动计数只在 unmap 侧做（一次 unmap 就是一轮抖动），这里不计数：
          * 否则"unmap + remap"会被算成 2，一轮就触发，正常程序的一次隐藏
          * 再显示就会被误判成 CSD。 */
+        /* DE-MING-2650 P0：窗口重新可见 → root 子树可能多了一个占位的
+         * dock/顶栏（map 就是它们"开始占位"的时刻）→ 重算 workarea。 */
+        workarea_recollect(wm);
         return;
     }
     manage_window(wm, ev->window, true);
+    /* DE-MING-2650 P0：manage 之后重算 workarea。新窗口自己可能是 dock
+     * （DOCK 类型不走 manage，但 NORMAL 窗口也可能设 strut），更重要的是
+     * "root 子树变了"这件事必须有统一的收口点，而不是散落在各事件分支。 */
+    workarea_recollect(wm);
 }
 
 static void handle_configure_request(ming_wm_t *wm, xcb_configure_request_event_t *ev)
@@ -2302,7 +2606,14 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
         ming_monitor_log(wm.monitors, wm.monitor_count);
     }
     wm.monitor = wm.monitors[0];   /* ADR-04：EWMH 属性只描述主显示器 */
-    wm.workarea = geometry_workarea(&wm.monitor, NULL, 0u);
+    /* DE-MING-2650 P0：初始 workarea 也走同一套（此时 strut 集合为空，结果
+     * 等于显示器矩形；接管完成后立刻 workarea_recollect() 用真实 strut 重算）。 */
+    {
+        ming_rect_t screen_rect;
+
+        wm_screen_rect(&wm, &screen_rect);
+        wm.workarea = ming_strut_workarea(&wm.struts, &screen_rect, &wm.monitor);
+    }
 
     /* 契约 §1 + §4.1 D2：接管 SubstructureRedirect。
      *
@@ -2485,6 +2796,13 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
         publish_client_list(&wm);
         publish_active(&wm);
     }
+    /* DE-MING-2650 P0：接管完成 → 立刻按真实 strut 重算 workarea 并重发
+     * _NET_WORKAREA。--replace 重启时 dock/顶栏可能**已经在跑**（它们的 strut
+     * 属性早就设好了），这一步让重启后的 workarea 从第一秒就是对的。
+     * 契约 §4.1 D1：minimal 模式不维护 workarea（它只做 map/raise/close）。 */
+    if (!wm.minimal) {
+        workarea_recollect(&wm);
+    }
     xcb_flush(c);
 
     printf("[ming-wm] 已接管 root=0x%08x screen=%ux%u workarea=%dx%d+%d+%d\n",
@@ -2585,6 +2903,23 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
                 && (pn->atom == wm.atoms.v[MING_ATOM_NET_WM_NAME]
                     || pn->atom == XCB_ATOM_WM_NAME)) {
                 titlebar_redraw(&wm, cl);
+            }
+            /* DE-MING-2650 P0：strut 变化 → 立刻重算 workarea。
+             *
+             * 这是"dock 改了尺寸/自动隐藏，但没 map/unmap"的唯一信号来源。
+             * 注意 pn->window 可以**不是** managed client —— dock/顶栏是
+             * override-redirect 窗口，永远不在 wm.clients 里，所以这里
+             * **不能**用 `cl != NULL` 做前置条件（这正是原缺陷的同款陷阱）。
+             * 我们对 root 子树的每个窗口都 select 了 PROPERTY_CHANGE
+             * （见 struts_recollect），所以 OR 窗口的 strut 变化也能收到。 */
+            if (pn->atom == wm.atoms.v[MING_ATOM_NET_WM_STRUT_PARTIAL]
+                || pn->atom == wm.atoms.v[MING_ATOM_NET_WM_STRUT]) {
+                printf("[ming-wm] strut property changed on 0x%08x (%s) -> recompute\n",
+                       pn->window,
+                       pn->atom == wm.atoms.v[MING_ATOM_NET_WM_STRUT_PARTIAL]
+                           ? "_NET_WM_STRUT_PARTIAL" : "_NET_WM_STRUT");
+                fflush(stdout);
+                workarea_recollect(&wm);
             }
             break;
         }
@@ -2694,6 +3029,12 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
                 /* 合成器：root 直接子窗口（含 override-redirect）从栈序
                  * 消失（DE-MING-2650；对 managed 窗口是幂等置位）。 */
                 composite_note_root_change();
+                /* DE-MING-2650 P0：root 子窗口没了 → 可能少了一条 strut
+                 * （dock 退出）。注意 managed 客户端的窗口此刻在 frame 里，
+                 * 它们的销毁走下面的 unmanage 分支（那里也会重算）。 */
+                if (!wm.minimal) {
+                    workarea_recollect(&wm);
+                }
             }
             if (dw == g_destroying_frame) {
                 g_destroying_frame = XCB_WINDOW_NONE;
@@ -2715,6 +3056,12 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
             if (un->event == wm.root) {
                 /* 合成器：OR 窗口（锁屏/菜单/tooltip/IME 候选）隐藏。 */
                 composite_note_root_change();
+                /* DE-MING-2650 P0：契约 §2.8/T-SUP-27 —— dock 自动隐藏
+                 * （unmap）后 workarea 必须回到整屏。struts_recollect 只认
+                 * mapped 的窗口，所以重扫一次就能正确地把这条 strut 去掉。 */
+                if (!wm.minimal) {
+                    workarea_recollect(&wm);
+                }
             }
             {
                 ming_client_t *cl = find_client(&wm, un->window);
@@ -2752,6 +3099,12 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
                 /* 合成器：OR 窗口（锁屏/菜单/tooltip/IME 候选）出现。
                  * OR 窗口不走 MapRequest/manage，只有这里能看见。 */
                 composite_note_root_change();
+                /* DE-MING-2650 P0：OR 窗口 map 是它"开始占位"的时刻 ——
+                 * dock/顶栏**不会**触发 MapRequest（override-redirect），
+                 * 所以这里是没有 MapRequest 的那条路径上唯一的触发点。 */
+                if (!wm.minimal) {
+                    workarea_recollect(&wm);
+                }
             }
             /* P2-5：客户端自己重新 map（抖动周期的后半程）→ 恢复可见性状态，
              * 否则 unmap 计数后合成器会一直认为它不可见。

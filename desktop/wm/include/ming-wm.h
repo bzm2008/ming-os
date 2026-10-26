@@ -337,6 +337,104 @@ void geometry_apply_size_hints(int32_t *w, int32_t *h,
 ming_rect_t geometry_clamp_to_screen(const ming_rect_t *rect, const ming_rect_t *screen);
 
 /* ---------------------------------------------------------------------------
+ * strut.c —— _NET_WM_STRUT(_PARTIAL) 的收集与汇总（纯逻辑，无 X 依赖）
+ *
+ * 背景（DE-MING-2650 缺陷）：wm.c 以前用 `geometry_workarea(&monitor, NULL, 0)`
+ * 算 workarea —— struts 恒为 NULL，于是 dock 与顶栏设的 strut **全部被忽略**，
+ * 最大化窗口必然盖住它们。解析函数（geometry_parse_strut*）早就存在，缺的是
+ * "把 root 子树的 strut 收上来汇总"这一层。
+ *
+ * 本模块只做纯计算：把「每个候选窗口的属性值」变成「某显示器要扣多少」。
+ * 读属性（get_property / query_tree）在 wm.c，因为它需要 X 连接。
+ * ------------------------------------------------------------------------- */
+/* 一次最多跟踪多少个设了 strut 的窗口。桌面真实场景是个位数（dock、顶栏、
+ * 也许一两个面板）；64 已经远大于任何合理布局，超出按"先到先得"截断。 */
+#define MING_MAX_STRUTS 64
+
+/* 边的编号（与 ming_strut_side_applies 的 side 参数对应）。 */
+#define MING_STRUT_SIDE_LEFT    0
+#define MING_STRUT_SIDE_RIGHT   1
+#define MING_STRUT_SIDE_TOP     2
+#define MING_STRUT_SIDE_BOTTOM  3
+
+typedef struct {
+    xcb_window_t win;    /* 设 strut 的窗口；**可以**是 override-redirect（dock/顶栏） */
+    ming_strut_t strut;
+    /* true = 值来自 _NET_WM_STRUT_PARTIAL（带"边跨度"），false = 旧式
+     * _NET_WM_STRUT（无跨度信息，按整条屏边处理）。两者在多屏下的语义不同，
+     * 见 ming_strut_side_applies()。 */
+    bool partial;
+} ming_strut_entry_t;
+
+typedef struct {
+    ming_strut_entry_t items[MING_MAX_STRUTS];
+    size_t count;
+} ming_strut_set_t;
+
+/* 清空集合（每次重扫前调用）。 */
+void ming_strut_set_reset(ming_strut_set_t *set);
+
+/* 用某窗口**当前**的属性值更新/新增/移除集合项。
+ *   partial/partial_count：_NET_WM_STRUT_PARTIAL 的原始 32 位值（可为 NULL）
+ *   basic/basic_count    ：_NET_WM_STRUT 的原始 32 位值（可为 NULL）
+ * 规则（契约 §5.2 + §0.2 规则 5）：
+ *   1) partial 完整（>=12 且跨度自洽）→ 用它，partial = true；
+ *   2) partial 缺失/长度不足 → 退回 basic（>=4）；两者都无效 → 移除该项；
+ *   3) 四条边全为 0 → 视为"没有 strut"，移除该项（不是"扣 0"）；
+ *   4) 跨度倒挂（start > end 且该边 > 0）→ 整项视为畸形，忽略（不部分采用）。
+ * 返回 true 表示集合里现在存在该窗口的有效 strut。 */
+bool ming_strut_set_update(ming_strut_set_t *set, xcb_window_t win,
+                           const uint32_t *partial, size_t partial_count,
+                           const uint32_t *basic, size_t basic_count);
+
+/* 移除某窗口的项（窗口销毁 / unmap 时）。返回是否真的移除了。 */
+bool ming_strut_set_remove(ming_strut_set_t *set, xcb_window_t win);
+
+/* 候选窗口清单 = root 直接子窗口 ∪ 已 manage 的客户端窗口（保序、不重复）。
+ *
+ * 为什么必须是**并集**（本次修复最关键的一个判断，也是变异测试的靶点）：
+ *   · 只扫 root 子树 → 收不到**受管**的 dock。契约 ADR-01 要求 dock 是真实
+ *     X11 窗口；ming-shell 的退化路径（没有 Xlib / 不是 X11 会话）正是
+ *     "受管窗口 + set_decorated(False) + 自己写 _NET_WM_STRUT_PARTIAL"。
+ *     受管窗口被 WM reparent 进 frame，**已经不是 root 的直接子窗口**。
+ *   · 只扫 clients → 收不到 OR 的 dock/顶栏。它们 override-redirect，
+ *     should_manage() 直接拒绝（契约 §3.12/§4.0），永远不在 clients 里。
+ * 真实产品里两条路径都存在，所以两个来源都要扫。
+ *
+ * root_children 按 query_tree 的顺序（底→顶）；client_wins 按 manage 序。
+ * 返回写入 out 的个数（<= cap）。入参为 NULL 时按空集处理。 */
+size_t ming_strut_candidate_windows(const xcb_window_t *root_children, size_t n_root,
+                                    const xcb_window_t *client_wins, size_t n_clients,
+                                    xcb_window_t *out, size_t cap);
+
+/* 集合里有效项的个数（给日志/单测用）。 */
+size_t ming_strut_set_size(const ming_strut_set_t *set);
+
+/* 某条边是否对这块显示器生效（多屏关键）：
+ *   - partial：按跨度（top/bottom 看 start_x 与 end_x，left/right 看 start_y 与
+ *     end_y，闭区间）与该显示器相交才生效；跨度为 0（客户端没填）时退化为
+ *     整条边（兼容老客户端）。
+ *   - 非 partial：无跨度信息 → 只有"贴着对应屏边"的显示器才算（否则主屏底部
+ *     dock 的 64px 会去扣一块根本不挨着底边的副屏）。 */
+bool ming_strut_side_applies(const ming_strut_entry_t *entry, int side,
+                             const ming_rect_t *screen, const ming_rect_t *monitor);
+
+/* 汇总"对这块显示器生效"的 strut 列表（每项只保留生效的边）。
+ * screen 用于判定非 partial 项的屏边归属；monitor 是要算的目标显示器。
+ * 返回写入 out 的项数（<= cap）。 */
+size_t ming_strut_collect_for_monitor(const ming_strut_set_t *set,
+                                      const ming_rect_t *screen,
+                                      const ming_rect_t *monitor,
+                                      ming_strut_t *out, size_t cap);
+
+/* 某显示器扣除相交 strut 后的 workarea（= 最大化目标矩形）。
+ * 契约 §2.8/ADR-04：_NET_WORKAREA 只发布**主显示器**的这一份；
+ * 副屏的最大化用同一函数按副屏算，不写进 _NET_WORKAREA。 */
+ming_rect_t ming_strut_workarea(const ming_strut_set_t *set,
+                                const ming_rect_t *screen,
+                                const ming_rect_t *monitor);
+
+/* ---------------------------------------------------------------------------
  * monitor.c —— 显示器枚举与窗口归属（DE-MING-2650 P1-7）
  *
  * 契约 §8.3：全屏只覆盖"窗口所在的那一块屏"；§9：多显示器几何与热插拔。

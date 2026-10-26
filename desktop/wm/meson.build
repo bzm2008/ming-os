@@ -54,6 +54,11 @@ ming_wm_sources = files(
   # 同时被 tests/test-minimal.c 单测。
   'src/minimal.c',
   'src/takeover.c',
+  # DE-MING-2650 P0：_NET_WM_STRUT(_PARTIAL) 的收集与汇总（纯逻辑，无 xcb 连接）。
+  # 缺陷形态：wm.c 算 workarea 时传 struts=NULL/count=0，dock 与顶栏的 strut
+  # 从未被收集 → 最大化窗口盖住它们。解析与扣减函数早就存在，缺的就是这一层。
+  # 与 wm.c 一起编进 ming-wm，同时被 tests/test-strut.c 单测。
+  'src/strut.c',
 )
 
 ming_wm_deps = [xcb_dep, xcb_randr_dep, freetype_dep, fontconfig_dep]

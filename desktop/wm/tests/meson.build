@@ -96,3 +96,32 @@ ming_wm_minimal_test = executable(
 )
 
 test('minimal', ming_wm_minimal_test, suite: 'wm', timeout: 60)
+
+# DE-MING-2650 P0（"strut 从未被收集"）的验收用例。
+# 缺陷形态：解析（geometry_parse_strut_partial）与扣减（geometry_workarea）
+# 都在、都有单测，但**没人收集** —— wm.c 里恒为 `geometry_workarea(..., NULL, 0u)`，
+# 于是 strut 分支一次都没被执行，而 test-ewmh.c 的 workarea 用例照样全绿
+# （那些用例直接喂 struts 数组，绕过了"谁来收集"这一层）。本目标补的是这一层：
+#   A/B 单个与多 strut 的扣减、同侧取 max、超屏钳制、畸形值忽略
+#   C   **OR 窗口**的 strut 必须能收到（候选是 root 子树 ∪ clients 的并集）
+#   D   多显示器 partial 的 start/end 跨度归属
+#   E   接线不变量（读 wm.c 源码文本）—— 抓"纯逻辑对但没接上"
+# 注意：test-strut.c **不** #include 任何 .c（与 test-monitor.c 相反），
+# 它链接 strut.c + geometry.c，所以这两个源文件必须挂在这里；
+# 也不复用 ming_wm_logic_sources（那会带进 ewmh/ping/composite/titlebar-text
+# 以及 FreeType/fontconfig/xcb-render 依赖，本目标一个都不需要）。
+# 不依赖 X server：strut.c/geometry.c 里 0 处 xcb 调用，链接 xcb 只为类型与常量。
+ming_wm_strut_test = executable(
+  'test-strut',
+  files('test-strut.c', '../src/strut.c', '../src/geometry.c'),
+  include_directories: include_directories('../include'),
+  dependencies: [xcb_dep, cmocka_dep],
+  c_args: [
+    # E 组用例要读 ../src/wm.c 源码做接线断言：把源码目录注入进去，
+    # 避免把测试绑死在某个绝对路径上（同 test-interact / test-minimal）。
+    '-DMING_WM_SRC_DIR="' + meson.current_source_dir() + '/../src"',
+  ],
+  install: false,
+)
+
+test('strut', ming_wm_strut_test, suite: 'wm', timeout: 60)
