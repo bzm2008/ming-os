@@ -883,6 +883,64 @@ class Dock:
         return set_cardinal_array(
             self._display, self._lib, self._xid, NET_WM_STRUT_PARTIAL, values)
 
+    def _clear_strut(self):
+        """把 _NET_WM_STRUT_PARTIAL 清零（契约 §1.5 隐藏顺序的第一步）。
+
+        契约 §1.5 第 180-181 行："隐藏必须同时把 strut 清零（0,0,0,0），且顺序为：
+        先清 strut → 等 ming-wm 重算 → 再 unmap 窗口。反过来会留下 64 px 空白
+        （真实 bug）。"
+        OR 路径下不需要（WM 不 manage 它，也就不读它的 strut），返回 True 表示
+        "无需清零即已满足"——**不是**失败。
+        """
+        if not self._xid or self._display is None or self._lib is None:
+            return True
+        if self._override_redirect:
+            return True
+        return set_cardinal_array(
+            self._display, self._lib, self._xid, NET_WM_STRUT_PARTIAL,
+            [0, 0, 0, 0])
+
+    # -- 可见性（Shell1.SetDockVisible 的效果施加点，契约 §1.5）---------
+    def set_visible(self, visible):
+        """map / unmap dock 窗口。返回 True 表示窗口状态已按请求改变。
+
+        ⚠ 这是**实际可见性**，不是用户意图：意图由 shell_model.DockVisibility
+        保存（契约 §1.5："与'自动隐藏的当前瞬时可见性'是两件事"）。调用方
+        （ShellApplication.apply_set_dock_visible）负责先过全屏抑制判定。
+
+        隐藏顺序严格按契约 §1.5：
+          ① 清 strut（_clear_strut）
+          ② XFlush，让 ming-wm 收到 PropertyNotify 并重算 _NET_WORKAREA
+          ③ 才 unmap 窗口（set_visible(False)）
+        第②步的"等"是异步的：这里只能 flush 后立刻 unmap，**真正的时序正确性
+        需要真 ming-wm + 真 X 才能验证**（见交付说明的"未验证"清单）。
+        已知风险：WM 若在 unmap 之后才处理 PropertyNotify，会短暂出现
+        "dock 没了但 workarea 还没恢复"的窗口 —— 方向是对的（不会留下空白），
+        因为 strut 是先清的。
+        """
+        visible = bool(visible)
+        if not visible:
+            self._clear_strut()
+            if self._display is not None and self._lib is not None:
+                try:
+                    self._lib.XFlush(self._display)
+                except Exception:            # noqa: BLE001
+                    pass
+        try:
+            self.window.set_visible(visible)
+        except Exception as exc:             # noqa: BLE001 - 不能因此崩外壳
+            _log("warning: dock set_visible(%s) 失败: %s" % (visible, exc))
+            return False
+        if visible:
+            # 显示：先 map，再写 strut（隐藏顺序的反向 —— 先有窗口才有 strut
+            # 的意义；写早了会在窗口未映射时短暂收缩 workarea）。
+            # OR 路径不写：WM 不 manage OR 窗口，也就不读它的 strut
+            # （与 _clear_strut 的提前返回同一口径，否则两条路径不对称）。
+            self.place()
+            if not self._override_redirect:
+                self._apply_strut()
+        return True
+
     # -- X 连接 -------------------------------------------------------
     def _open_display(self):
         """打开并缓存一个 X display（属性读取与事件订阅共用同一条连接）。"""

@@ -913,6 +913,91 @@ class TestStylesheet(DockRenderTest):
 # ---------------------------------------------------------------------------
 # ⑩ X 属性读取 / 客户端消息（纯 ctypes 层，用假 lib 断言协议字段）
 # ---------------------------------------------------------------------------
+class TestSetVisible(DockRenderTest):
+    """Shell1.SetDockVisible 的效果施加点（契约 §1.5 的隐藏顺序硬规则）。
+
+    契约 §1.5 第 180-181 行："隐藏必须同时把 strut 清零（0,0,0,0），且顺序为：
+    先清 strut → 等 ming-wm 重算 → 再 unmap 窗口。反过来会留下 64 px 空白
+    （真实 bug）。" 这里把**顺序**钉死 —— 只断言"清了 strut 也 unmap 了"
+    是不够的，顺序反了照样是那个 bug。
+    """
+
+    def make_presented_dock(self):
+        """造一个"已 present 过"的 dock：有 xid、有假 X 连接、受管（非 OR）。"""
+        dock = self.make_dock()
+        dock._xid = 0x2A
+        dock._override_redirect = False
+        dock._lib = _FakeLib()
+        dock._display = 0x1234
+        return dock
+
+    def test_hide_clears_strut_before_unmapping(self):
+        dock = self.make_presented_dock()
+        timeline = []
+        real_window = dock.window
+        with mock.patch.object(self.dock_mod, "set_cardinal_array",
+                               side_effect=lambda *a: timeline.append(
+                                   ("strut", a[4])) or True), \
+             mock.patch.object(dock._lib, "XFlush",
+                               side_effect=lambda d: timeline.append(
+                                   ("flush", None))), \
+             mock.patch.object(real_window, "set_visible",
+                               side_effect=lambda v: timeline.append(
+                                   ("visible", v))):
+            self.assertTrue(dock.set_visible(False))
+
+        kinds = [entry[0] for entry in timeline]
+        self.assertEqual(kinds, ["strut", "flush", "visible"],
+                         "顺序必须是 清 strut → flush → unmap，实际：%r"
+                         % (timeline,))
+        self.assertEqual(timeline[0][1], [0, 0, 0, 0], "strut 必须清零")
+        self.assertIs(timeline[-1][1], False, "最后才是 unmap")
+
+    def test_show_maps_before_writing_strut(self):
+        """显示是反向：先 map，再 place，再写 strut（避免未映射时收缩 workarea）。"""
+        dock = self.make_presented_dock()
+        timeline = []
+        real_window = dock.window
+        with mock.patch.object(self.dock_mod, "set_cardinal_array",
+                               side_effect=lambda *a: timeline.append(
+                                   "strut") or True), \
+             mock.patch.object(dock, "place",
+                               side_effect=lambda: timeline.append("place")), \
+             mock.patch.object(real_window, "set_visible",
+                               side_effect=lambda v: timeline.append("visible")):
+            self.assertTrue(dock.set_visible(True))
+        self.assertEqual(timeline, ["visible", "place", "strut"])
+
+    def test_override_redirect_dock_skips_strut_writes(self):
+        """OR 窗口的 strut 会被 WM 忽略（不 manage）→ 不该写。"""
+        dock = self.make_presented_dock()
+        dock._override_redirect = True
+        with mock.patch.object(self.dock_mod, "set_cardinal_array") as strut, \
+             mock.patch.object(dock.window, "set_visible", return_value=None):
+            self.assertTrue(dock.set_visible(False))
+            strut.assert_not_called()
+            self.assertTrue(dock.set_visible(True))
+            strut.assert_not_called()
+
+    def test_no_x_connection_does_not_crash(self):
+        """没有 X 连接（macOS / 无 X 会话）时也不能抛。"""
+        dock = self.make_dock()
+        dock._xid = 0
+        dock._display = None
+        dock._lib = None
+        with mock.patch.object(dock.window, "set_visible", return_value=None):
+            self.assertTrue(dock.set_visible(False))
+
+    def test_set_visible_false_when_window_raises(self):
+        """窗口操作抛异常 → 返回 False（让上层降级成 Failed，不许假成功）。"""
+        dock = self.make_presented_dock()
+
+        def boom(value):
+            raise RuntimeError("no display")
+        with mock.patch.object(dock.window, "set_visible", side_effect=boom):
+            self.assertFalse(dock.set_visible(False))
+
+
 class TestXProtocol(DockRenderTest):
     def test_send_active_window_uses_pager_source(self):
         """source 必须是 pager(2)：application(1) 会被 WM 的防焦点窃取拒绝。"""
