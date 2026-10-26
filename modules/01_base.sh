@@ -1623,6 +1623,149 @@ MINGTIMEDISPATCH
     chmod 0755 /etc/NetworkManager/dispatcher.d/90-ming-time-sync
 }
 
+deploy_greeter_power_consumer() {
+    # greeter 关机/重启请求的**消费者**（以 root 运行的 systemd 单元）。
+    #
+    # 补的是哪条断链：desktop/greeter/src/greeter-power.c 会原子写
+    #   /run/ming/greeter-shutdown-request   内容 "shutdown\n"
+    #   /run/ming/greeter-reboot-request     内容 "reboot\n"
+    # 而此前全仓没有任何消费者 —— 用户点"关机"只能看到"请求已记录，但系统没有
+    # 响应"。本函数部署唯一消费者。
+    #
+    # 为什么这个单元就是"greeter 阶段的 ming-session"：
+    #   docs/design/ming-desktop-ipc-summary.md §8 判断 4 —— "关机/重启/注销/挂起
+    #   只有 ming-session 能执行"。greeter 阶段没有 ming-session
+    #   （desktop/session/prototype/FINDINGS.md:96-99：greeter 由 greetd 以无特权
+    #   用户拉起），且 dbus-api.md:492 明说 polkit 在 greeter 阶段不可用，所以
+    #   greeter 不能直接调 logind。这条请求文件通路必须有消费者，否则电源按钮
+    #   永远只能"记一笔"。
+    #
+    # 契约状态（如实说明）：冻结契约**没有**规定 /run/ming/greeter-*-request 的
+    # 格式、属主、消费语义、速率限制与清理责任（全仓只在 update.sock 处提到
+    # /run/ming）。这套机制是自研的，语义由本单元定义并固定在
+    # assets/ming-greeter-power-test.sh 的 55 条单测里。
+    #
+    # 安全边界（细节见 assets/ming-greeter-power.sh 头部注释）：
+    #   属主白名单(root/greeter)、拒绝符号链接、拒绝非普通文件、目录不可世界可写、
+    #   组可写仅限 root/greeter 组、文件不可组/其他人可写、大小 1..64 字节、
+    #   内容必须是 shutdown/reboot、同类型 20s 速率限制、先 rename 认领再判定
+    #   （等价 O_NOFOLLOW 且无 TOCTOU 窗口）、残留请求过期不执行。
+    local asset="/tmp/ming-build/assets/ming-greeter-power.sh"
+    local unit_dir="/etc/systemd/system"
+    if [[ ! -s "${asset}" ]]; then
+        echo "[ERROR] missing greeter power consumer asset: ${asset}" >&2
+        return 1
+    fi
+    install -m 0755 -o root -g root "${asset}" /usr/local/sbin/ming-greeter-power || return 1
+    # 装机前的最后一道静态检查：语法错就等于"关机按钮又静默失效"。
+    bash -n /usr/local/sbin/ming-greeter-power || return 1
+
+    # /run 是 tmpfs，每次启动都空 —— 请求目录必须由 tmpfiles 重建，否则
+    # greeter 写请求时 /run/ming 可能还不存在（.path 单元会等它出现，但
+    # greeter 侧也要能写）。
+    # 属主/权限与 greeter 侧一致：真实部署里 greeter 是无特权用户，靠
+    # root:greeter 0770 授权（见 greeter-power.c 里 greeter_power_ensure_dir 的
+    # 部署说明）；没有 greeter 组时退回 0700 root:root。
+    install -d -m 0755 /etc/tmpfiles.d
+    if getent group greeter >/dev/null 2>&1 || id -u greeter >/dev/null 2>&1; then
+        printf 'd /run/ming 0770 root greeter -\n' > /etc/tmpfiles.d/ming-greeter-power.conf
+    else
+        printf 'd /run/ming 0700 root root -\n' > /etc/tmpfiles.d/ming-greeter-power.conf
+    fi
+    cat >> /etc/tmpfiles.d/ming-greeter-power.conf << 'MINGGPCTMPFILES'
+d /run/ming-greeter-power 0700 root root -
+d /run/ming-greeter-power/claimed 0700 root root -
+MINGGPCTMPFILES
+
+    cat > "${unit_dir}/ming-greeter-power@.service" << 'MINGGPCSVC'
+[Unit]
+Description=Ming OS greeter power request consumer (%i)
+Documentation=file:///usr/local/sbin/ming-greeter-power
+# 只有真正有登录界面的机器才需要这条链路：live 介质与安装器环境里
+# 既没有 greeter，也不该让一个 root 关机单元处于可触发状态。
+ConditionKernelCommandLine=!boot=live
+ConditionKernelCommandLine=!live-config
+ConditionKernelCommandLine=!ming.installer=1
+ConditionKernelCommandLine=!install
+ConditionPathExists=!/run/ming-installer
+ConditionPathExists=!/.disk/info
+# 关掉 systemd 的启动限流（默认 5 次/10s）。限流一旦命中，单元进入 failed，
+# 用户就再也关不了机 —— 而真正的防滥用是脚本里 20s/类型的速率限制，
+# 它只丢请求、不会让单元失效。
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ming-greeter-power consume %i
+# 脚本内部有界（读最多 64 字节）；systemctl 用 --no-block，立即返回。
+TimeoutStartSec=25s
+Restart=no
+# 以 root 身份触发关机，能收窄的都收窄。systemctl 只需通过
+# /run/systemd/private 的 unix socket 把请求交给 PID 1，不需要任何 capability，
+# 也不需要写 /usr /etc /boot。
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+MINGGPCSVC
+
+    cat > "${unit_dir}/ming-greeter-power-shutdown.path" << 'MINGGPCPATHSHUT'
+[Unit]
+Description=Ming OS greeter shutdown request watcher
+Documentation=file:///usr/local/sbin/ming-greeter-power
+
+[Path]
+# 文件一出现就触发，零轮询、零常驻进程。
+# 父目录 /run/ming 尚不存在时 systemd 会 watch 最近的存在祖先
+# （src/core/path.c path_spec_watch(): inotify_add_watch 返回 ENOENT → 只装
+# 父目录的 IN_CREATE|IN_MOVED_TO），目录一出现即重新布防；打包侧另有
+# /etc/tmpfiles.d/ming-greeter-power.conf 保证每次启动就有它。
+PathExists=/run/ming/greeter-shutdown-request
+Unit=ming-greeter-power@shutdown.service
+# 关掉 .path 自身的触发限流（默认 200 次/2s）。命中后 path 单元进 failed，
+# 等于"关机按钮失效"；防滥用交给脚本里的速率限制。
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=multi-user.target
+MINGGPCPATHSHUT
+
+    cat > "${unit_dir}/ming-greeter-power-reboot.path" << 'MINGGPCPATHREB'
+[Unit]
+Description=Ming OS greeter reboot request watcher
+Documentation=file:///usr/local/sbin/ming-greeter-power
+
+[Path]
+PathExists=/run/ming/greeter-reboot-request
+Unit=ming-greeter-power@reboot.service
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=multi-user.target
+MINGGPCPATHREB
+
+    systemd-tmpfiles --create /etc/tmpfiles.d/ming-greeter-power.conf >/dev/null 2>&1 || true
+    systemctl daemon-reload 2>/dev/null || true
+    systemctl enable ming-greeter-power-shutdown.path ming-greeter-power-reboot.path \
+        >/dev/null 2>&1 || true
+    # 安装环境（chroot）里没有运行中的 manager，start 是尽力而为；
+    # 单元已 enable，首次真启动会自动生效。
+    systemctl start ming-greeter-power-shutdown.path ming-greeter-power-reboot.path \
+        >/dev/null 2>&1 || true
+    echo "[01_base] greeter power consumer installed (ming-greeter-power@.service + 2 .path units)"
+}
+
 deploy_performance_status() {
     # Keep the performance baseline helper in assets so the same implementation
     # is used by the rootfs gate and by an installed system.  It is read-only and
@@ -6447,6 +6590,7 @@ main() {
     configure_network
     deploy_service_profile || return 1
     deploy_time_sync || return 1
+    deploy_greeter_power_consumer || return 1
     deploy_performance_status || return 1
     deploy_performance_policy || return 1
     deploy_hardware_diagnostics || return 1
