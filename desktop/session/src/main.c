@@ -6,6 +6,9 @@
  *       docs/design/ming-desktop-dbus-api.md（§2 os.ming.Session1）
  *       docs/design/ming-desktop-config-schema.md（§4 session.json）
  * 状态：M2 实现
+ *       B22（de-ming-2650）：合盖/电源键/睡眠 —— 订阅 logind 的 Session.Lock
+ *       信号 → 纯逻辑决策 → do_lock()；失败走 D13 loginctl 兜底。
+ *       策略在 session-power-events.c（可离线单测），总线在 session-logind.c。
  * 负责人：ming-session（会话总管）
  */
 #define _GNU_SOURCE   /* struct ucred / SO_PEERCRED（P1-1 授权校验） */
@@ -23,6 +26,8 @@
 #include "session-degrade.h" /* 降级状态机：degraded_until / 60s 自动恢复 / degraded.json */
 #include "session-idle.h"    /* 空闲策略纯逻辑（契约 §1.9 / §1.10 / §2.5） */
 #include "session-idle-x11.h"/* 空闲的 X 薄层：空闲秒数 / DPMS / 全屏窗口 / 背光 */
+#include "session-power-events.h" /* 合盖/电源键/睡眠策略纯逻辑（B22；零 D-Bus 依赖） */
+#include "session-logind.h"       /* logind 的 D-Bus 适配层（B22；唯一碰 sd-bus 的地方） */
 
 #include <errno.h>
 #include <fcntl.h>        /* O_NONBLOCK：IPC listen fd 必须非阻塞 */
@@ -59,6 +64,30 @@ static unsigned g_total_restarts;
 static volatile sig_atomic_t g_shutdown_requested;
 static bool g_locked;
 static int g_ipc_listen_fd = -1;
+
+/* ------------------------------------------------------------------ */
+/* B22：合盖 / 电源键 / 睡眠                                            */
+/* ------------------------------------------------------------------ */
+/* 为什么状态（g_power）与决策（session-power-events.c）分开：
+ * 决策是纯函数，能在 macOS 上用 cmocka 穷举；本文件只负责"把信号搬进来、
+ * 把动作执行掉"。缺陷 B22 的成因正是**两边都没有** —— logind 发了 Lock
+ * 信号，会话没有总线监听（grep dbus = 7，全是注释），于是合盖只关屏不锁。 */
+#define MING_POWER_QUEUE_CAP 8   /* 信号队列容量：一次 tick 内最多积压 8 条 */
+
+typedef struct {
+    ming_power_state state;              /* 纯逻辑层的状态机 */
+    ming_logind *logind;                 /* D-Bus 适配层（NULL = 不可用） */
+    bool init_tried;                     /* 只尝试连一次总线（失败不反复重连刷日志） */
+    bool lock_on_suspend;                /* 契约 §7.3 步骤 3，默认 true */
+    char key_setting[16];                /* 契约 §1.9 power.power_key 的原文 */
+    ming_power_key_action key_action;    /* 归一化 + 降级之后的电源键计划 */
+    ming_power_signal queue[MING_POWER_QUEUE_CAP];
+    unsigned queue_len;
+    unsigned queue_dropped;              /* 队列满而丢弃的条数（要记日志，不静默） */
+    unsigned events;                     /* 已处理的信号数（诊断用） */
+} ming_power_runtime;
+
+static ming_power_runtime g_power;
 
 /* 契约 §0.5：会话内允许的 PID 集合（uid+pid 双条件的第一层之外的**第二层**）。
  * 内存集合是唯一真相；文件 $XDG_RUNTIME_DIR/ming/allowed-peers 是它的镜像
@@ -672,6 +701,11 @@ static void sync_locked_state(const char *why)
     if (g_lock_child.running)
         return;
     g_locked = false;
+    /* B22：锁屏进程真的没了（用户解锁 / 锁屏崩溃）→ 复位信号层的幂等
+     * 标记，否则下一次合盖会被当成"重复信号"吞掉，等于**只锁一次**。
+     * 这是幂等标记唯一的复位入口（不是唤醒）：唤醒后屏幕仍然锁着
+     * （契约 §7.3 步骤 7），在那里清标记会让开盖后立刻再锁一次。 */
+    ming_power_notify_unlocked(&g_power.state);
     log_event("unlock", "lock", why,
               g_lock_child.has_exit ? g_lock_child.last_exit : 0, 0);
 }
@@ -1002,7 +1036,11 @@ static void supervise_once(void)
  * 全变孤儿继续跑 → 下次登录撞 EXIT_ALREADY_WM。 */
 static void stop_all_children(const char *why);   /* 定义在电源一节 */
 static int logind_call(const char *method, int *exit_code_out);
-static void do_lock(void);                        /* 定义在下一节 */
+/* B22：do_lock() 现在返回成败 —— 合盖路径必须能判断"锁屏到底起没起来"，
+ * 起不来就不能静默（要走 D13 兜底并记 event=lid-lock-failed）。
+ * 其它调用点（休眠/挂起/空闲/IPC）忽略返回值，行为与以前完全一致。 */
+static bool do_lock(void);                        /* 定义在下一节 */
+static int lock_fallback_loginctl(void);          /* D13 兜底，定义在 do_lock 之后 */
 
 static void logout_stop_children(void *ud)
 {
@@ -1171,17 +1209,20 @@ static power_action_result do_hibernate(void)
     return POWER_ACTION_FAILED;
 }
 
-static void do_lock(void)
+static bool do_lock(void)
 {
     /* 契约 2.1：拉起 ming-lock 全屏锁屏层（override-redirect）。
      * M2：锁屏是独立可执行 ming-lock（见 desktop/lock/），由会话直接 spawn；
      * 幂等（I-0）：已锁定时无操作。
      * 解锁：契约未定义 Unlock 方法（已知缺口）→ 靠锁屏进程自身退出（用户
      * 验证通过后 ming-lock 自行 exit），会话在收尸时复位 g_locked，见
-     * sync_locked_state()。 */
+     * sync_locked_state()。
+     *
+     * 返回值（B22）：true = 锁屏进程确实在跑（或本来就锁着）；
+     *               false = 没起来。合盖路径据此决定是否走 D13 兜底。 */
     if (g_locked) {
         log_event("lock", "session", "already locked (I-0 no-op)", 0, 0);
-        return;
+        return true;
     }
     /* 锁屏用**独立槽位**：以前复用 g_children[COMP_SHELL]，一旦锁屏被 spawn
      * 覆盖，shell 的 pid 就丢了 → shell 永远不会被 reap（<defunct>），监督
@@ -1193,7 +1234,7 @@ static void do_lock(void)
         if (c->running) {
             log_event("lock", "lock", "ming-lock already running", 0, 0);
             g_locked = true;
-            return;
+            return true;
         }
         /* 契约 §0.5：旧锁屏进程已死 → 从 allowed-peers 移除后再拉新的。 */
         peers_remove_pid(old_pid, "lock");
@@ -1205,18 +1246,68 @@ static void do_lock(void)
     const ming_component_spec lock_spec = { "lock", "ming-lock", PHASE_SHELL,
                                             false, false, 0, READY_PROBE_NONE };
     if (ming_spawn(&lock_spec, NULL, NULL, c) < 0) {
-        /* D13：200ms 无首帧 → 回退 loginctl lock-session；M2 记日志。
-         * spawn 失败：没有进程就绝不能留 locked=true，否则会话永久锁死。 */
+        /* spawn 失败：没有进程就绝不能留 locked=true，否则会话永久锁死。
+         * 这里**只**如实记失败并返回 false；真正的 D13 兜底
+         * （loginctl lock-session）由 lock_with_d13_fallback() 执行 ——
+         * 兜底只在一处发生，避免"do_lock 里做一次、调用方又做一次"
+         * 导致两条锁屏请求同时打到 logind。 */
         sync_locked_state("spawn failed, locked state cleared");
-        log_event("lock-failed", "lock", "D13 fallback loginctl lock-session",
-                  -1, 0);
-        return;
+        log_event("lock-failed", "lock", "ming-lock spawn failed", -1, 0);
+        return false;
     }
     g_locked = true;
     /* 锁屏进程也是会话拉起的组件：同样进 allowed-peers（否则 ming-lock
      * 自己调 Session1（例如"锁屏里点关机"）会被拒）。 */
     peers_add_pid(c->pid, "lock");
     log_event("lock", "lock", "ming-lock spawned", 0, 0);
+    return true;
+}
+
+/* D13 兜底：让 **logind** 去锁屏。两条独立的路，按可靠性递减：
+ *
+ *   1. sd-bus 直连 → Session.Lock()（session-logind.c）。
+ *      最可靠，但要求 libsystemd + system bus 都在。
+ *   2. fork `loginctl lock-session`。loginctl 自己走 system bus，
+ *      所以这条路在"没有 libsystemd 头但有 loginctl"的镜像里仍可用；
+ *      最小镜像里 loginctl 可能没装 → 127。
+ *
+ * 两条都失败 → 返回 -1，调用方如实记 event=lid-lock-failed（不静默）。
+ * 注意：loginctl 成功也只意味着"logind 收到了锁屏要求"，而 logind 的
+ * 做法还是往会话总线发 Lock 信号 —— 如果连这条路都不通，就只能靠
+ * ming-lock 自己的 X grab 兜着（契约 §2.1 的已知缺口）。 */
+static int lock_fallback_loginctl(void)
+{
+    if (ming_logind_lock_session(g_power.logind) == 0) {
+        log_event("lock-fallback", "lock", "D13 Session.Lock() via sd-bus", 0, 0);
+        return 0;
+    }
+    pid_t p = fork();
+    if (p < 0) {
+        log_event("lock-fallback", "lock", strerror(errno), -1, 0);
+        return -1;
+    }
+    if (p == 0) {
+        execlp("loginctl", "loginctl", "lock-session", (char *)NULL);
+        _exit(127); /* loginctl 不在 PATH（最小镜像常见） */
+    }
+    int st = 0;
+    if (waitpid(p, &st, 0) < 0) {
+        log_event("lock-fallback", "lock", strerror(errno), -1, 0);
+        return -1;
+    }
+    int rc = -1;
+    if (WIFEXITED(st))
+        rc = WEXITSTATUS(st);
+    else if (WIFSIGNALED(st))
+        rc = -WTERMSIG(st);
+    if (WIFEXITED(st) && rc == 0) {
+        log_event("lock-fallback", "lock", "D13 loginctl lock-session", 0, 0);
+        return 0;
+    }
+    char detail[128];
+    snprintf(detail, sizeof(detail), "loginctl lock-session exit=%d", rc);
+    log_event("lock-fallback", "lock", detail, rc, 0);
+    return -1;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1492,6 +1583,262 @@ static power_action_result do_suspend(void)
               rc, 0);
     log_event("suspend-failed", "session", "os.ming.Error.Failed", rc, 0);
     return POWER_ACTION_FAILED;
+}
+
+/* ------------------------------------------------------------------ */
+/* B22：合盖 / 电源键 / 睡眠的运行时接线                                 */
+/* ------------------------------------------------------------------ */
+/*
+ * 结构（与空闲一节同样的三分法）：
+ *   策略   session-power-events.c  纯函数：信号 + 状态 → 动作（可离线单测）
+ *   总线   session-logind.c        sd-bus：连 system bus、订阅、搬信号
+ *   本节                           接线：初始化时机、信号队列、执行动作、
+ *                                  失败兜底、设置热重载
+ *
+ * 缺陷 B22 的完整因果链（修复前后对照）：
+ *   修复前：modules/01_base.sh 写 HandleLidSwitch=lock
+ *        → logind 合盖时往会话的 system bus 对象发 `Lock` 信号
+ *        → ming-session 没有总线监听（grep dbus main.c = 7，全是注释/日志）
+ *        → 信号无人接收 → 合盖关屏、会话不锁、开盖即见桌面
+ *   修复后：本节订阅 `Lock` → 队列 → 纯逻辑判 LOCK → do_lock()
+ *        → 失败则 event=lid-lock-failed + loginctl lock-session
+ *
+ * 为什么信号只入队、不在 sd-bus 回调里直接执行：
+ *   sd-bus 的回调是在 sd_bus_process() 的栈上跑的，此时总线处于"正在读
+ *   消息"的中间态。do_lock() 会 fork/exec（ming-lock），在那种状态下做
+ *   重活既不必要也不好排查；更要紧的是**用户可见的时序**：先把这一批
+ *   信号全部收完，再按顺序执行动作，避免"回调里 spawn 的进程还没起来，
+ *   下一条信号又进来"造成的重入。所以回调只做一件事：塞队列。
+ */
+
+/* settings.json 的读取上限（与空闲一节同一个理由：配置再大也不该吃内存）。 */
+#define MING_POWER_SETTINGS_MAX_BYTES (256 * 1024)
+
+/* 带 D13 兜底的锁屏。B22 的合盖路径**必须**走这个，而不是直接 do_lock()：
+ * do_lock() 只负责"尽力拉起 ming-lock"，起不来时必须有人接着做 loginctl。 */
+static bool lock_with_d13_fallback(const char *signal_name);
+
+/* 电源键计划日志（定义在本节末尾）。 */
+static void power_key_plan_log(void);
+
+/* idle_read_file 定义在下面的空闲一节；这里先声明，避免为读一个文件
+ * 复制一份实现（settings.json 的读取规则必须只有一处）。 */
+static char *idle_read_file(const char *path, size_t max_bytes);
+
+/* 读 settings.json 里与电源相关的两个键（缺文件/缺键/非法值 → 契约默认）。
+ * 与 idle_load_settings() 同样在**每次热重载**时调用（用户改设置不必重启会话）。 */
+static void power_load_settings(void)
+{
+    bool lock_on_suspend = true;              /* 契约 §2.5 默认 true */
+    char key[16] = "";
+    bool have_key = false;
+
+    const char *home = getenv("HOME");
+    if (home != NULL && home[0] != '\0') {
+        char path[512];
+        snprintf(path, sizeof(path), "%s/.config/ming/settings.json", home);
+        char *text = idle_read_file(path, MING_POWER_SETTINGS_MAX_BYTES);
+        if (text != NULL) {
+            bool b = true;
+            if (ming_idle_json_bool(text, "session.lock_on_suspend", &b))
+                lock_on_suspend = b;
+            have_key = ming_power_json_str(text, "power.power_key", key,
+                                           sizeof(key));
+            free(text);
+        }
+    }
+    g_power.lock_on_suspend = lock_on_suspend;
+
+    /* 归一化：未知值 → "ask"（契约默认），绝不退化成 shutdown。 */
+    snprintf(g_power.key_setting, sizeof(g_power.key_setting), "%s",
+             have_key ? key : "");
+    ming_power_key_action raw = ming_power_key_decide(have_key ? key : NULL);
+    /* shell 是否可用 = "ask" 档能否弹确认框。M2 还没有 os.ming.Shell1
+     * （M3 才实现），所以这里一律按"不可用"处理：ask → NONE。
+     * 这不是偷懒 —— 见 session-power-events.h 里 ming_power_key_degrade()
+     * 的说明：宁可电源键不响应，也不误关机。 */
+    g_power.key_action = ming_power_key_degrade(raw, /* shell_available */ false);
+
+    char detail[192];
+    snprintf(detail, sizeof(detail),
+             "power_key=%s raw=%s effective=%s lock_on_suspend=%s",
+             have_key ? key : "(default)",
+             ming_power_key_action_name(raw),
+             ming_power_key_action_name(g_power.key_action),
+             g_power.lock_on_suspend ? "true" : "false");
+    log_event("power-settings", "session", detail, 0, 0);
+}
+
+/* 执行一次"要求锁屏"：do_lock() → 失败则 D13 loginctl。
+ * 返回 true = 某一条路成功了。 */
+static bool lock_with_d13_fallback(const char *signal_name)
+{
+    if (do_lock())
+        return true;
+
+    /* 走到这里说明 ming-lock 没起来。**不能静默**：用户以为合盖会锁屏，
+     * 实际上屏幕亮着回到桌面 —— 这正是 B22 被对抗性复盘抓到的形态。
+     * 记 event=lid-lock-failed（名字沿用 PM 指定的那个），然后走 D13。 */
+    ming_power_fallback fb = ming_power_lock_failed(&g_power.state);
+    char detail[160];
+    snprintf(detail, sizeof(detail),
+             "signal=%s ming-lock did not start; D13 fallback=%s",
+             signal_name ? signal_name : "-", ming_power_fallback_name(fb));
+    log_event("lid-lock-failed", "session", detail, -1, 0);
+
+    if (fb == MING_POWER_FALLBACK_LOGINCTL && lock_fallback_loginctl() != 0) {
+        /* 两条路都断了：如实记第二条（不假装成功）。此时唯一的防线是
+         * ming-lock 自己（如果它其实起来了）与下一次信号的幂等标记已清，
+         * 下一次合盖会再试一次。 */
+        log_event("lid-lock-failed", "session",
+                  "loginctl lock-session also failed; screen may stay unlocked",
+                  -1, 0);
+        return false;
+    }
+    return true;
+}
+
+/* 一个信号 → 决策 → 动作。纯逻辑在 session-power-events.c，这里只执行。 */
+static void power_handle_signal(ming_power_signal sig)
+{
+    const char *sig_name = ming_power_signal_name(sig);
+    ming_power_decision d = ming_power_decide(&g_power.state, sig,
+                                              g_power.lock_on_suspend);
+    g_power.events++;
+
+    if (d.action == MING_POWER_ACTION_NONE) {
+        /* 忽略也要留痕（幂等吞掉的信号、未知信号、总线不可用都在这里）。
+         * 排查"合盖没锁"时，这一行是判断"信号到没到"的唯一依据。 */
+        char detail[192];
+        snprintf(detail, sizeof(detail), "signal=%s action=none reason=%s",
+                 sig_name, d.reason ? d.reason : "-");
+        log_event("power-signal", "session", detail, 0, 0);
+        return;
+    }
+
+    char detail[160];
+    snprintf(detail, sizeof(detail), "signal=%s action=%s reason=%s",
+             sig_name, ming_power_action_name(d.action), d.reason ? d.reason : "-");
+    log_event("power-signal", "session", detail, 0, 0);
+
+    if (d.action == MING_POWER_ACTION_LOCK)
+        (void)lock_with_d13_fallback(sig_name);
+}
+
+/* sd-bus 回调：**只入队**（理由见本节开头的说明）。 */
+static void on_logind_signal(ming_power_signal sig, void *userdata)
+{
+    (void)userdata;
+    if (g_power.queue_len >= MING_POWER_QUEUE_CAP) {
+        /* 队列满：丢弃并计数。丢的是"又来一次锁屏要求"这种重复信号
+         * （幂等本来也会吞掉），但仍然要记，不能静默。 */
+        g_power.queue_dropped++;
+        return;
+    }
+    g_power.queue[g_power.queue_len++] = sig;
+}
+
+/* 把队列里的信号按到达顺序执行掉（在主循环里，不在总线回调里）。 */
+static void power_dispatch_queue(void)
+{
+    if (g_power.queue_len == 0 && g_power.queue_dropped == 0)
+        return;
+    if (g_power.queue_dropped > 0) {
+        char detail[96];
+        snprintf(detail, sizeof(detail), "signal queue overflow, dropped=%u",
+                 g_power.queue_dropped);
+        log_event("power-queue", "session", detail, -1, 0);
+        g_power.queue_dropped = 0;
+    }
+    unsigned n = g_power.queue_len;
+    g_power.queue_len = 0;
+    for (unsigned i = 0; i < n; i++)
+        power_handle_signal(g_power.queue[i]);
+}
+
+/* 连接 system bus + 订阅信号。失败**不是**致命错误：
+ * 记一条日志、把 state 置为停用，会话其它部分照常跑
+ * （IPC 的 Session1.Lock() 仍然可以手动锁屏）。 */
+static void power_events_init(void)
+{
+    if (g_power.init_tried)
+        return;
+    g_power.init_tried = true;
+
+    ming_power_state_init(&g_power.state);
+    g_power.queue_len = 0;
+    g_power.queue_dropped = 0;
+    g_power.events = 0;
+    power_load_settings();
+    /* 电源键计划**无条件**先记一条：即使总线连不上，真机上也应该能
+     * `grep power-key-plan` 看到配置到底读对没有。 */
+    power_key_plan_log();
+
+    char diag[256] = "";
+    g_power.logind = ming_logind_start(on_logind_signal, NULL, diag,
+                                       sizeof(diag));
+    if (g_power.logind == NULL || !ming_logind_available(g_power.logind)) {
+        ming_power_set_enabled(&g_power.state, false);
+        /* 如实说明：不是"合盖锁屏正常"，而是"不可用，已停用"。
+         * 容器/CI 里没有 system bus 是常态，这条日志是唯一提示。 */
+        log_event("lid-lock-unavailable", "session",
+                  diag[0] ? diag : "no system bus / no logind", -1, 0);
+        return;
+    }
+    ming_power_set_enabled(&g_power.state, true);
+    char detail[256];
+    snprintf(detail, sizeof(detail),
+             "subscribed Session.Lock @ %s + Manager.PrepareForSleep/Shutdown",
+             ming_logind_session_path(g_power.logind));
+    log_event("lid-lock-ready", "session", detail, 0, 0);
+
+    /* 电源键：logind 对 HandlePowerKey 的处理**不发任何信号**
+     * （Inhibit("handle-power-key") 拿到的是"别人在处理"的锁，不是按键
+     * 事件源），所以会话侧拿不到电源键按下这个事实。契约 §7.2 要求的是
+     * logind 侧改成 HandlePowerKey=ignore + 由会话监听 ACPI —— 那是
+     * modules/ 的改动，不在本次 B22 的范围内（本次只改 desktop/session/）。
+     * 这里把**计划**算出来并记日志（见 power_key_plan_log()）：一旦
+     * logind 侧配置到位，只需把事件源接到一个"读 g_power.key_action 并
+     * 调 do_suspend()/do_shutdown()"的执行函数上，策略不用重写。 */
+    log_event("power-key-unavailable", "session",
+              "no power-key event source: logind emits no signal for it; "
+              "requires HandlePowerKey=ignore + ACPI listener (modules/ change, "
+              "out of B22 scope). plan logged, no action taken", -1, 0);
+}
+
+/* 每个 IPC tick（100ms）调一次：非阻塞地把总线消息搬进队列，再执行。
+ * 位置与 idle_tick() 相同 —— 都在主循环里，不在信号处理器里。 */
+static void power_events_tick(void)
+{
+    if (!g_power.init_tried)
+        power_events_init();
+    if (!ming_power_available(&g_power.state))
+        return;
+
+    int n = ming_logind_tick(g_power.logind);
+    if (n < 0) {
+        /* 总线断了（dbus-daemon 重启 / systemd 退出）：停用本功能，
+         * 会话继续跑。不重连：一个 tick 100ms，重连风暴比不锁更糟。 */
+        ming_power_set_enabled(&g_power.state, false);
+        log_event("lid-lock-disabled", "session",
+                  "system bus went away; lid-lock disabled for this session",
+                  -1, 0);
+        return;
+    }
+    power_dispatch_queue();
+}
+
+/* 电源键计划（供诊断/后续接线用）：把归一化后的动作打出来。
+ * 现在没有任何事件源会调它，所以它在 power_events_init() 里被调用一次，
+ * 目的只是让真机上 `grep power-key-plan` 能直接看到"配置读对没有"。 */
+static void power_key_plan_log(void)
+{
+    char detail[192];
+    snprintf(detail, sizeof(detail),
+             "power_key=%s effective=%s shell_available=false",
+             g_power.key_setting[0] ? g_power.key_setting : "(default)",
+             ming_power_key_action_name(g_power.key_action));
+    log_event("power-key-plan", "session", detail, 0, 0);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2472,6 +2819,20 @@ int main(void)
     }
     log_event("supervise", "session", "entering 10s supervision loop", 0, 0);
 
+    /* B22：合盖/电源键/睡眠的总线订阅。
+     *
+     * 为什么在**这里**（IPC 起来之后、进入监督循环之前）：
+     *   · 不能更早：订阅要用 system bus，而会话此时才刚确认自己"起来了"
+     *     （IPC listen 失败会走上面的 abort 路径，没必要为一次注定失败的
+     *     启动去连总线）；
+     *   · 不能更晚：更晚就要等到第一次 supervise_once() 之后 —— 合盖
+     *     发生在启动那几秒里的话，信号会漏掉（缺陷原形就是这个"漏掉"）；
+     *   · 不能在组件拉起阶段（§3 冻结顺序）里插：那会打乱契约的启动顺序，
+     *     而且 ming-lock 的 spawn 依赖 allowed-peers 已就绪（已就绪）。
+     * 失败不致命：power_events_init() 内部记一条 lid-lock-unavailable
+     * 并把功能停用，会话其余部分完全不受影响。 */
+    power_events_init();
+
     /* 15. 10s 监督循环 + IPC 服务（同一循环内非阻塞轮询）。 */
     while (!g_shutdown_requested) {
         supervise_once();
@@ -2484,6 +2845,11 @@ int main(void)
              * 监督循环添负担。首次调用时才去连 X；连不上就整体停用并
              * 记一条日志，会话其它部分不受影响。 */
             idle_tick();
+            /* logind 信号：纯非阻塞轮询（sd_bus_process 读到 0 就返回），
+             * 空转时只是一次 read() 返回 EAGAIN，比空闲检测还便宜。
+             * 信号在这里被搬进队列并**在主循环里**执行动作 —— 绝不在
+             * sd-bus 的回调栈上 fork/exec（见 power_dispatch_queue 的说明）。 */
+            power_events_tick();
             usleep(100 * 1000);
         }
     }
@@ -2507,6 +2873,11 @@ int main(void)
     /* 空闲引擎收尾：DPMS 交还 On + 背光还原。必须在 log 关闭之前做，
      * 这样失败原因能进日志。 */
     idle_shutdown();
+    /* B22：断开 system bus 并释放订阅。放在 log 关闭之前，若 flush 失败
+     * 还能记一条（sd-bus 的 unref 本身不报错，这里只是保持顺序明确）。 */
+    ming_logind_stop(g_power.logind);
+    g_power.logind = NULL;
+    ming_power_set_enabled(&g_power.state, false);
     if (g_ipc_listen_fd >= 0)
         close(g_ipc_listen_fd);
     /* 契约 §0.5：会话退出必须删掉 allowed-peers —— 它描述的是"本会话内"

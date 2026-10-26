@@ -14,6 +14,15 @@
 # 通过，wm 探测在运行期退化为存活 settle（并在日志里明说）。
 session_xcb_dep = dependency('xcb', version: '>= 1.13', required: false)
 
+# B22（合盖不锁屏）：logind 的 `HandleLidSwitch=lock` 动作是**发 Lock 信号**
+# 到会话的 system bus 对象，会话侧必须订阅它才叫"锁屏"。
+# 订阅信号只能用真正的总线客户端 —— dbus-send 发一次就退出，订阅不了。
+# 这里选 sd-bus（libsystemd）：只要 sd_bus_process() 在主循环里非阻塞轮询，
+# 不需要把 glib 的 GMainContext 嵌进会话主循环。
+# 缺 libsystemd（容器/CI/最小镜像）→ session-logind.c 退化成桩，
+# 构建照样通过，合盖锁屏停用并记一条日志，会话其它部分不受影响。
+session_sdbus_dep = dependency('libsystemd', version: '>= 240', required: false)
+
 session_sources = files(
   'src/main.c',
   'src/session-launch.c',
@@ -38,18 +47,28 @@ session_sources = files(
   # 修复：旧 session-launch.c:154 对已降级组件返回 SUPERVISE_GIVE_UP
   # → 永不重试，违反契约 §4.2 规则 4"每 60s 尝试一次自动恢复"。
   'src/session-degrade.c',
+  # 合盖 / 电源键 / 睡眠（de-ming-2650 B22）：
+  #   session-power-events.c 纯逻辑（信号 + 状态 → 动作；幂等；失败兜底；
+  #                          电源键四档；零 D-Bus 依赖，可离线单测）
+  #   session-logind.c       D-Bus 适配层（全项目唯一 include sd-bus.h 的文件；
+  #                          只搬信号、只做 Session.Lock()，不做决策）
+  'src/session-power-events.c',
+  'src/session-logind.c',
 )
 
 session_cargs = []
 if session_xcb_dep.found()
   session_cargs += '-DMING_HAVE_XCB'
 endif
+if session_sdbus_dep.found()
+  session_cargs += '-DMING_HAVE_SDBUS'
+endif
 
 ming_session = executable(
   'ming-session',
   session_sources,
   c_args: session_cargs,
-  dependencies: [session_xcb_dep],
+  dependencies: [session_xcb_dep, session_sdbus_dep],
   install: true,
   install_dir: get_option('bindir'),
 )
@@ -149,6 +168,23 @@ if get_option('tests')
     install: false,
   )
   test('session-idle', test_idle, suite: 'session', timeout: 60)
+
+  # 合盖 / 电源键 / 睡眠的纯逻辑（de-ming-2650 B22）：
+  #   Lock 信号 → LOCK；PrepareForSleep(true) → LOCK（受 lock_on_suspend 控制）；
+  #   PrepareForSleep(false) → NONE（唤醒不锁）；未知信号 → 忽略；
+  #   重复信号 → 幂等（suppressed++，不重复 spawn 锁屏）；
+  #   锁屏失败 → D13 loginctl 兜底 + 清幂等标记（可重试）；
+  #   D-Bus 不可用 → 动作恒为 NONE 但状态机其它部分照常；
+  #   电源键四档 + ask 在 shell 不可用时降级为 NONE（绝不误关机）。
+  # 只链 session-power-events.c —— 不链 session-logind.c（那需要真 system bus）。
+  test_power_events = executable(
+    'test-session-power-events',
+    files('tests/test-power-events.c', 'src/session-power-events.c'),
+    include_directories: include_directories('src'),
+    dependencies: [cmocka_dep],
+    install: false,
+  )
+  test('session-power-events', test_power_events, suite: 'session', timeout: 60)
 endif
 
 summary({
@@ -158,5 +194,7 @@ summary({
   'idle/lock/blank': 'contract §1.9/§1.10/§2.5: idle_dim 300 / idle_sleep_display 600 / idle_suspend 1800 / lock_timeout 300; strategy (session-idle.c, unit-tested) split from X queries (session-idle-x11.c: MIT-SCREEN-SAVER idle, DPMS, fullscreen-inhibit)',
   'wm probe backend': session_xcb_dep.found() ? 'xcb (_NET_SUPPORTING_WM_CHECK)' : 'settle fallback (no libxcb)',
   'degrade D1..D4': 'session-degrade.c: crash window (60s, 3 consecutive -> D1) + degraded_until retry every 60s + degraded.json (atomic, 0600) + RestartComponent force-clear (§4.2 rules 3/4)',
+  'lid/power/sleep (B22)': 'logind Session.Lock signal -> do_lock() (contract §7.2; HandleLidSwitch=lock already set in modules/01_base.sh); PrepareForSleep(true) -> lock; lock failure -> D13 loginctl fallback; policy in session-power-events.c (unit-tested), sd-bus in session-logind.c',
+  'logind backend': session_sdbus_dep.found() ? 'sd-bus (libsystemd, system bus)' : 'disabled (no libsystemd) — lid-lock unavailable, IPC Session1.Lock() still works',
   'tests': get_option('tests'),
 }, section: 'ming-session')
