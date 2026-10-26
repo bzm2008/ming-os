@@ -135,8 +135,16 @@ class ShellApplication(Gtk.Application):
     """
 
     def __init__(self, server=None, **kwargs):
+        # 用 FLAGS_NONE 而**不是** DEFAULT_FLAGS：两者是**同一个值 0** 的两个
+        # 名字，但 DEFAULT_FLAGS 是 GLib **2.74** 才加的新名（FLAGS_NONE 从
+        # GLib 2.0 起就有，2.74 只是把它标成 deprecated、**没有删除**）。
+        # 写 DEFAULT_FLAGS 会让 GLib 2.6x（RHEL 8 / 验证机 2.68）直接崩在这行：
+        #   AttributeError: type object 'ApplicationFlags' has no attribute
+        #                   'DEFAULT_FLAGS'
+        # FLAGS_NONE 在 2.68 与 2.84 上取值都是 0 → 行为完全相同、成本为零。
+        # 依据与最低版本声明见 README.md。
         super().__init__(application_id=APP_ID,
-                         flags=Gio.ApplicationFlags.DEFAULT_FLAGS, **kwargs)
+                         flags=Gio.ApplicationFlags.FLAGS_NONE, **kwargs)
         self._server = server
         self._topbar = None
         self._tokens = None

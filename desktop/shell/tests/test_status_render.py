@@ -201,7 +201,8 @@ class _Harness:
             SOURCE_CONTINUE=True, SOURCE_REMOVE=False,
         )
         repo.Gio = types.SimpleNamespace(
-            ApplicationFlags=types.SimpleNamespace(DEFAULT_FLAGS=0),
+            # 只给 FLAGS_NONE：与 GLib 2.68 的真实情况一致（见 test_shell1_service）。
+            ApplicationFlags=types.SimpleNamespace(FLAGS_NONE=0),
             DBusCallFlags=types.SimpleNamespace(NONE=0),
             BusType=types.SimpleNamespace(SESSION=1),
         )

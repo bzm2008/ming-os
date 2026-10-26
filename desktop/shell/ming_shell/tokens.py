@@ -98,7 +98,13 @@ def generate_if_missing(directory=None, generator=None):
     if generator is None:
         return False, "ming-tokens-gen not found; cannot generate tokens"
     try:
-        proc = subprocess.run([generator], capture_output=True, timeout=30)
+        # 用 stdout=/stderr= 而不是 capture_output=：capture_output 是 **Python
+        # 3.7** 才有的关键字参数，3.6 上会抛 TypeError，而下面的 except 只接
+        # OSError/SubprocessError → TypeError 会一路冒到 do_startup 把外壳打死
+        # （验证机 RHEL 8 是 Python 3.6.8）。两者语义完全相同，写法与
+        # status_collect._run_command 保持一致。
+        proc = subprocess.run([generator], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, timeout=30)
     except (OSError, subprocess.SubprocessError) as exc:
         return False, "ming-tokens-gen failed: %s" % exc
     if proc.returncode != 0:

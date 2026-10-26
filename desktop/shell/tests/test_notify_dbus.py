@@ -223,7 +223,8 @@ def install_fakes():
         BusNameOwnerFlags=types.SimpleNamespace(DO_NOT_QUEUE=4,
                                                 REPLACE_EXISTING=2),
         DBusNodeInfo=FakeNodeInfo,
-        ApplicationFlags=types.SimpleNamespace(DEFAULT_FLAGS=0),
+        # 只给 FLAGS_NONE：与 GLib 2.68 的真实情况一致（见 test_shell1_service）。
+        ApplicationFlags=types.SimpleNamespace(FLAGS_NONE=0),
         bus_get_sync=lambda *a, **k: connection,
         bus_own_name_on_connection=lambda *a, **k: 7,
         bus_unown_name=lambda ident: calls.append(("bus_unown_name", (ident,), {})))

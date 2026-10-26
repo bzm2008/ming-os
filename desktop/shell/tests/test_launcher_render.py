@@ -273,7 +273,8 @@ def _install_fake_gi(calls):
     repo.Gio = types.SimpleNamespace(
         AppInfo=types.SimpleNamespace(),
         AppInfoCreateFlags=types.SimpleNamespace(NONE=0),
-        ApplicationFlags=types.SimpleNamespace(DEFAULT_FLAGS=0),
+        # 只给 FLAGS_NONE：与 GLib 2.68 的真实情况一致（见 test_shell1_service）。
+        ApplicationFlags=types.SimpleNamespace(FLAGS_NONE=0),
         BusType=types.SimpleNamespace(SESSION=1),
         BusNameOwnerFlags=types.SimpleNamespace(DO_NOT_QUEUE=4,
                                                 REPLACE_EXISTING=2),

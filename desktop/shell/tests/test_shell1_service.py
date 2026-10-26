@@ -131,7 +131,11 @@ def install_fakes(peer_pid=None, peer_uid=None):
                                                 REPLACE_EXISTING=2),
         DBusNodeInfo=FakeNodeInfo,
         DBusCallFlags=types.SimpleNamespace(NONE=0),
-        ApplicationFlags=types.SimpleNamespace(DEFAULT_FLAGS=0),
+        # 只给 FLAGS_NONE（不给 DEFAULT_FLAGS）：与 GLib 2.68 的**真实**情况
+        # 一致（DEFAULT_FLAGS 是 2.74+ 才有的名字）。这样一旦有人把
+        # app_gtk.py 改回 DEFAULT_FLAGS，本用例会立刻红，而不是等到
+        # 验证机上 AttributeError。
+        ApplicationFlags=types.SimpleNamespace(FLAGS_NONE=0),
         bus_get_sync=lambda *a, **k: connection,
         bus_own_name_on_connection=lambda *a, **k: 7,
         bus_unown_name=lambda ident: None)
