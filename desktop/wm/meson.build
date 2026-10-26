@@ -59,6 +59,12 @@ ming_wm_sources = files(
   # 从未被收集 → 最大化窗口盖住它们。解析与扣减函数早就存在，缺的就是这一层。
   # 与 wm.c 一起编进 ming-wm，同时被 tests/test-strut.c 单测。
   'src/strut.c',
+  # _NET_SHOWING_DESKTOP 的状态机（纯逻辑，无 xcb 连接）。
+  # 缺陷形态：wm.c 里 `showing_desktop` 只有声明与读取，**没有一处赋值**，
+  # 也没有 ClientMessage 分支 → 属性恒 0 → shell 侧 ShowDesktop() 只能报
+  # Unavailable。契约 §2.9 要求的效果是"合成器不绘制"（**不是** unmap）。
+  # 与 wm.c 一起编进 ming-wm，同时被 tests/test-showing-desktop.c 单测。
+  'src/showing-desktop.c',
 )
 
 ming_wm_deps = [xcb_dep, xcb_randr_dep, freetype_dep, fontconfig_dep]

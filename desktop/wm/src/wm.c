@@ -94,6 +94,24 @@ typedef struct ming_client {
     /* ICCCM 4.1.7：WM_PROTOCOLS 声明了 WM_TAKE_FOCUS → 焦点走 ClientMessage
      * 而不是强设 input focus。manage 时读一次（与 ping/delete 同样的模式）。 */
     bool take_focus_supported;
+    /* _NET_SHOWING_DESKTOP 的**每客户端标记位**（契约 §2.9）。
+     *
+     * 语义是"合成器**不绘制**它"，**不是** unmap —— 契约 §2.9 第 227-231 行
+     * 明文禁止 unmap（应用会感知 UnmapNotify 后自行退出或暂停渲染，且 2GB
+     * 机器上重新 map 一批窗口会触发大量重绘与纹理重建）。窗口保持
+     * mapped/viewable，于是 T-SUP-31（仍 IsViewable）与 T-STA-25（不含
+     * HIDDEN）两条断言都成立。
+     *
+     * 为什么用每客户端标记位而不是全局"当前是否显示桌面"：退出时要恢复
+     * 的窗口集合必须精确（显示桌面期间可能销毁窗口、也可能新 map 窗口被
+     * 自动隐藏）。全局布尔只能回答"要不要画窗口"，回答不了"这次藏了谁"。
+     * 名单另有 ming_showing_desktop_set_t（进入时按叠放序拍快照）。 */
+    bool showing_desktop_hidden;
+    /* 该窗口的 _NET_WM_WINDOW_TYPE 首 atom 是否属于"不受显示桌面影响"的
+     * 类型（DOCK / DESKTOP）。manage 时读一次并缓存：进入显示桌面时要为
+     * 每个 client 做判定，届时再逐窗口 get_property 会产生 N 次 round-trip，
+     * 在 2GB 机器上会明显卡顿。 */
+    bool showing_desktop_exempt;
     struct ming_client *next;
 } ming_client_t;
 
@@ -125,6 +143,11 @@ typedef struct {
     uint8_t randr_event_base;    /* RandR 事件编号基址 */
     uint64_t last_monitor_poll_ms;  /* 显示器轮询兜底的上次时间 */
     bool showing_desktop;
+    /* 进入显示桌面时按**叠放序**拍下的隐藏名单（契约 §2.9 最后一条：
+     * "退出时必须恢复进入前的叠放顺序与焦点"）。退出时只按这张名单恢复，
+     * 于是顺序天然与进入时一致；窗口在期间被销毁时由 unmanage 调
+     * ming_showing_desktop_set_remove() 剔除，避免恢复时去碰失效 XID。 */
+    ming_showing_desktop_set_t showing_desktop_wins;
     bool replace;
     /* 契约 §4.1 D1：内置最小 WM 模式。为 true 时**不建 frame、不初始化合成器、
      * 不画标题栏**，只做 map / 几何 / close（取舍说明见 minimal.c 顶部）。
@@ -297,6 +320,244 @@ static ming_client_t *find_client(ming_wm_t *wm, xcb_window_t win)
         }
     }
     return NULL;
+}
+
+/* ---------------------------------------------------------------------------
+ * _NET_SHOWING_DESKTOP（契约 §2.9）
+ *
+ * 缺陷（本次修复）：`wm->showing_desktop` 只有声明与读取，**全仓没有一处写它**，
+ * 也没有 `_NET_SHOWING_DESKTOP` 的 ClientMessage 分支 → 属性恒 0 →
+ * shell 侧 ShowDesktop() 只能对用户报 Unavailable（dbus-api §1.4）。
+ *
+ * 效果实现：契约 §2.9 第 227-231 行**禁止** unmap，要求"合成器层……停止绘制，
+ * 同时保持输入区域为空"。所以这里只翻转 per-client 的 showing_desktop_hidden
+ * 标记位，由 composite.c 的绘制循环跳过它；窗口本身仍 mapped/viewable
+ * （T-SUP-31 / T-STA-25 才可能通过）。
+ *
+ * 为什么跳过绘制而不是把 alpha 降到 0：root 的 pictformat 由
+ * query_root_pictformat() 按 screen->root_depth 选第一种 DIRECT 格式，24 位屏
+ * 上没有 alpha 通道，XRender 在无 alpha 的目标上把源 alpha 当 1.0 处理
+ * （PictOpOver 约定），"alpha=0 即不可见"不成立。跳过绘制是确定的正确做法，
+ * 还省掉一次全屏混合（2GB 机器上正是要省的）。
+ * ------------------------------------------------------------------------- */
+
+/* 当前工作区是否存在全屏窗口（契约 §2.9 第 234 行：有则拒绝进入）。 */
+static bool any_fullscreen_client(const ming_wm_t *wm)
+{
+    const ming_client_t *it;
+
+    for (it = wm->clients; it != NULL; it = it->next) {
+        if (it->fullscreen && it->desktop == wm->current_desktop) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* 进入显示桌面：按**叠放序**（_NET_CLIENT_LIST_STACKING 的口径 = root 子窗口
+ * 的 bottom→top 序）挑出要隐藏的窗口，置标记位并记进名单。
+ *
+ * 为什么用叠放序而不是 manage 序：契约 §2.9 最后一条要求"退出时必须恢复进入
+ * 前的**叠放顺序**"。名单顺序 = 恢复顺序，所以快照必须按叠放序拍。
+ *
+ * 叠放序的取得方式与 publish_client_list() 一致：query_tree 的 children 就是
+ * bottom→top；对每个 root 子窗口用 find_client() 反查（它同时认 frame 与
+ * client 窗口，SSD/CSD 两种形态都能命中）。query_tree 失败时退回 manage 序
+ * （绝不留空名单 —— 那会让退出恢复漏掉所有窗口）。
+ */
+static void showing_desktop_enter(ming_wm_t *wm)
+{
+    ming_client_t *ordered[MING_SHOWING_DESKTOP_MAX_HIDDEN];
+    ming_client_t *it;
+    size_t n = 0u;
+    size_t i;
+
+    ming_showing_desktop_set_reset(&wm->showing_desktop_wins);
+
+    /* 1) 按 root 子窗口栈序收集（bottom→top）。 */
+    {
+        xcb_query_tree_cookie_t tck = xcb_query_tree(wm->c, wm->root);
+        xcb_query_tree_reply_t *trep = xcb_query_tree_reply(wm->c, tck, NULL);
+
+        if (trep != NULL) {
+            int nchild = xcb_query_tree_children_length(trep);
+            xcb_window_t *children = xcb_query_tree_children(trep);
+            for (int k = 0; k < nchild && n < MING_SHOWING_DESKTOP_MAX_HIDDEN; k++) {
+                ming_client_t *cl = find_client(wm, children[k]);
+                if (cl != NULL) {
+                    /* 同一 client 的 frame 与 win 都可能出现在 root 子窗口里
+                     * （CSD 时只有 win）；去重避免同一窗口占两个槽位。 */
+                    size_t j;
+                    bool seen = false;
+                    for (j = 0u; j < n; j++) {
+                        if (ordered[j] == cl) {
+                            seen = true;
+                            break;
+                        }
+                    }
+                    if (!seen) {
+                        ordered[n++] = cl;
+                    }
+                }
+            }
+            free(trep);
+        }
+    }
+    /* 2) query_tree 失败或一个都没命中 → 退回 manage 序。 */
+    if (n == 0u) {
+        for (it = wm->clients; it != NULL && n < MING_SHOWING_DESKTOP_MAX_HIDDEN;
+             it = it->next) {
+            ordered[n++] = it;
+        }
+    }
+
+    /* 3) 用纯逻辑挑出该隐藏的下标（豁免判定见 showing-desktop.c）。 */
+    {
+        bool exempt[MING_SHOWING_DESKTOP_MAX_HIDDEN];
+        bool skip_taskbar[MING_SHOWING_DESKTOP_MAX_HIDDEN];
+        bool fullscreen[MING_SHOWING_DESKTOP_MAX_HIDDEN];
+        bool mapped[MING_SHOWING_DESKTOP_MAX_HIDDEN];
+        size_t picked[MING_SHOWING_DESKTOP_MAX_HIDDEN];
+        size_t npick;
+
+        for (i = 0u; i < n; i++) {
+            exempt[i] = ordered[i]->showing_desktop_exempt;
+            skip_taskbar[i] = ordered[i]->skip_taskbar;
+            fullscreen[i] = ordered[i]->fullscreen;
+            mapped[i] = ordered[i]->mapped;
+        }
+        npick = ming_showing_desktop_select_hidden(exempt, skip_taskbar, fullscreen,
+                                                   mapped, n, picked,
+                                                   MING_SHOWING_DESKTOP_MAX_HIDDEN);
+        for (i = 0u; i < npick; i++) {
+            ming_client_t *cl = ordered[picked[i]];
+            cl->showing_desktop_hidden = true;
+            (void)ming_showing_desktop_set_add(&wm->showing_desktop_wins, cl->win);
+            /* 通知合成器跳过绘制（契约 §2.9 的效果落地点）。传顶层窗口：
+             * SSD 时是 frame，CSD 时是客户端窗口本身，与
+             * composite_update_window 的口径一致。 */
+            composite_set_showing_desktop_hidden(wm->c,
+                                                 cl->frame != XCB_WINDOW_NONE
+                                                     ? cl->frame : cl->win, true);
+        }
+        printf("[ming-wm] showing-desktop enter: %zu/%zu client(s) hidden\n",
+               npick, n);
+    }
+    fflush(stdout);
+}
+
+/* 退出显示桌面：按名单**原序**恢复（契约 §2.9"退出时必须恢复进入前的叠放
+ * 顺序与焦点"）。
+ *
+ * 恢复动作本身很轻：清掉标记位，合成器下一帧就会重新绘制它 —— 没有 unmap/map，
+ * 所以不存在"重新 map 一批窗口触发大量重绘与纹理重建"的问题（契约 §2.9 的
+ * 选择理由）。这也是本方案在 2GB 机器上优于 unmap 方案的地方。
+ */
+static void showing_desktop_leave(ming_wm_t *wm)
+{
+    xcb_window_t order[MING_SHOWING_DESKTOP_MAX_HIDDEN];
+    size_t n;
+    size_t i;
+
+    n = ming_showing_desktop_restore_order(&wm->showing_desktop_wins, order,
+                                           MING_SHOWING_DESKTOP_MAX_HIDDEN);
+    for (i = 0u; i < n; i++) {
+        ming_client_t *cl = find_client(wm, order[i]);
+        if (cl != NULL) {
+            cl->showing_desktop_hidden = false;
+            /* 让合成器重新绘制它（离屏 pixmap/damage 一直保留着，
+             * 这里只是取消"跳过"，不需要重建纹理）。 */
+            composite_set_showing_desktop_hidden(wm->c,
+                                                 cl->frame != XCB_WINDOW_NONE
+                                                     ? cl->frame : cl->win, false);
+        }
+    }
+    /* 兜底：名单之外的 client（理论上不该有）也一并清掉，避免"退出后仍有
+     * 窗口不显示"这种最糟糕的残留状态。 */
+    {
+        ming_client_t *it;
+        for (it = wm->clients; it != NULL; it = it->next) {
+            if (it->showing_desktop_hidden) {
+                it->showing_desktop_hidden = false;
+                composite_set_showing_desktop_hidden(wm->c,
+                                                     it->frame != XCB_WINDOW_NONE
+                                                         ? it->frame : it->win, false);
+            }
+        }
+    }
+    ming_showing_desktop_set_reset(&wm->showing_desktop_wins);
+    printf("[ming-wm] showing-desktop leave: %zu client(s) restored\n", n);
+    fflush(stdout);
+}
+
+/* 显示桌面期间新 map 的窗口要**自动隐藏**（否则用户点一下通知就露出窗口）。
+ *
+ * 在 decorate_and_map() 的末尾调用。只对"真的被 map 且应当隐藏"的窗口置位，
+ * 并记进名单 —— 退出时它才会被恢复。
+ */
+static void showing_desktop_mark_new(ming_wm_t *wm, ming_client_t *cl)
+{
+    if (!wm->showing_desktop || cl == NULL) {
+        return;
+    }
+    if (!ming_showing_desktop_should_hide(cl->showing_desktop_exempt,
+                                          cl->skip_taskbar,
+                                          cl->fullscreen, cl->mapped)) {
+        return;
+    }
+    cl->showing_desktop_hidden = true;
+    (void)ming_showing_desktop_set_add(&wm->showing_desktop_wins, cl->win);
+    composite_set_showing_desktop_hidden(wm->c,
+                                         cl->frame != XCB_WINDOW_NONE
+                                             ? cl->frame : cl->win, true);
+    printf("[ming-wm] showing-desktop: auto-hide new window 0x%08x\n", cl->win);
+    fflush(stdout);
+}
+
+/* 统一入口：解析 data.l[0] → 状态机 → 执行效果 → 重发 root 属性。
+ *
+ * 返回 true 表示状态真的变了（调用方/日志可据此区分"幂等重复"与"真的切换"）。
+ * 属性重发复用 publish_desktop_props()（§2.9 的写者），保证
+ * `_NET_SHOWING_DESKTOP` 与内部状态永远一致 —— 这正是原缺陷缺的一环。
+ */
+static bool showing_desktop_apply(ming_wm_t *wm, uint32_t data_l0)
+{
+    int request = ming_showing_desktop_parse_request(data_l0);
+    bool want = wm->showing_desktop;
+    bool fullscreen = any_fullscreen_client(wm);
+
+    if (request < 0) {
+        printf("[ming-wm] _NET_SHOWING_DESKTOP: ignore data.l[0]=%u (not 0/1)\n",
+               data_l0);
+        fflush(stdout);
+        return false;
+    }
+    if (!ming_showing_desktop_transition(wm->showing_desktop, request,
+                                         fullscreen, &want)) {
+        /* 幂等重复，或因全屏被拒绝（契约 §2.9：属性保持 0，T-SUP-33）。 */
+        if (request == 1 && !wm->showing_desktop && fullscreen) {
+            printf("[ming-wm] _NET_SHOWING_DESKTOP: refuse enter (fullscreen "
+                   "window present, contract 2.9)\n");
+        } else {
+            printf("[ming-wm] _NET_SHOWING_DESKTOP: idempotent (already %d)\n",
+                   wm->showing_desktop ? 1 : 0);
+        }
+        fflush(stdout);
+        return false;
+    }
+
+    wm->showing_desktop = want;
+    if (want) {
+        showing_desktop_enter(wm);
+    } else {
+        showing_desktop_leave(wm);
+    }
+    /* 契约 §2.9：切换后必须重发 root 属性（唯一真相源）。 */
+    publish_desktop_props(wm);
+    xcb_flush(wm->c);
+    printf("[ming-wm] _NET_SHOWING_DESKTOP = %u\n", want ? 1u : 0u);
+    fflush(stdout);
+    return true;
 }
 
 static bool client_ping_exempt(ming_wm_t *wm, ming_client_t *cl)
@@ -646,6 +907,11 @@ static void decorate_and_map(ming_wm_t *wm, ming_client_t *cl, bool map_now)
     } else {
         cl->mapped = false;
     }
+    /* 契约 §2.9：显示桌面期间新 map 的窗口要**自动隐藏**（只置"不绘制"
+     * 标记位，不 unmap）。否则用户点一下通知/打开一个应用，窗口就直接盖在
+     * 桌面上 —— "显示桌面"状态被静默破坏。必须在 mapped 更新之后调用，
+     * 否则 should_hide 会因 mapped==false 而跳过它。 */
+    showing_desktop_mark_new(wm, cl);
 }
 
 /* 前向声明：抖动判定要先撤框再计数（csd_switch_to_client_side 定义在后）。 */
@@ -786,6 +1052,47 @@ static bool should_manage(ming_wm_t *wm, xcb_window_t win, uint8_t map_state)
     return !wintype_is_unmanaged(wm, win);
 }
 
+/* 读窗口 `_NET_WM_WINDOW_TYPE` 的**首个** atom，并判断它是否"不受显示桌面
+ * 影响"（DOCK / DESKTOP，见 ming_showing_desktop_type_exempt）。
+ *
+ * 只看 list[0]：与 wintype_is_unmanaged() 的既有约定一致（契约 §4.0 的
+ * 单张表按首个类型决定层级/装饰/焦点/任务栏四列），两处判定不能不一致，
+ * 否则会出现"按 unmanaged 处理了却仍被显示桌面隐藏"这种自相矛盾的状态。
+ *
+ * 返回 true = 豁免（不隐藏）。读失败/未设置 → false（按 NORMAL 处理）。
+ * 在 manage 时调用一次并缓存到 cl->showing_desktop_exempt：进入显示桌面时
+ * 要为每个 client 判定，届时再逐窗口 get_property 会产生 N 次 round-trip。 */
+static bool client_showing_desktop_exempt(ming_wm_t *wm, xcb_window_t win)
+{
+    xcb_get_property_cookie_t ck;
+    xcb_get_property_reply_t *rep;
+    xcb_atom_t *list;
+    uint32_t n;
+    bool exempt = false;
+
+    ck = xcb_get_property(wm->c, 0, win, wm->atoms.v[MING_ATOM_NET_WM_WINDOW_TYPE],
+                          XCB_ATOM_ATOM, 0u, 1u);
+    rep = xcb_get_property_reply(wm->c, ck, NULL);
+    if (rep == NULL) {
+        return false;
+    }
+    list = (xcb_atom_t *)xcb_get_property_value(rep);
+    n = (uint32_t)xcb_get_property_value_length(rep) / 4u;
+    if (n > 0u) {
+        /* 用原子名反查（ewmh_atom_name 是静态表），把 XID 变回契约里的名字，
+         * 于是"哪些类型豁免"这条策略只存在于 showing-desktop.c 一处。 */
+        size_t i;
+        for (i = 0u; i < (size_t)MING_ATOM_COUNT; i++) {
+            if (wm->atoms.v[i] == list[0]) {
+                exempt = ming_showing_desktop_type_exempt(ewmh_atom_name(i));
+                break;
+            }
+        }
+    }
+    free(rep);
+    return exempt;
+}
+
 static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now)
 {
     ming_client_t *cl;
@@ -839,6 +1146,9 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now)
     /* ICCCM 4.1.7（P0 焦点）：声明了 WM_TAKE_FOCUS 的客户端不能强设 input focus。
      * 与 ping/delete 一样在 manage 时读一次（客户端不会中途改 WM_PROTOCOLS）。 */
     cl->take_focus_supported = client_declares_take_focus(wm, win);
+    /* 契约 §2.9：DOCK / DESKTOP 窗口**不受**显示桌面影响（"只留桌面与 dock"）。
+     * 与 ping/take_focus 同样在 manage 时读一次并缓存。 */
+    cl->showing_desktop_exempt = client_showing_desktop_exempt(wm, win);
 
     /* P1-7 契约 §9：按窗口**中心点**落在哪块屏决定归属（跨屏时以中心为准）；
      * 中心点都不在则取重叠面积最大的那块。必须在 decorate_and_map 之前算，
@@ -902,6 +1212,13 @@ static void unmanage_window_from(ming_wm_t *wm, xcb_window_t win, const char *wh
     /* 契约 §8.5：全屏窗口被销毁 → 只走退出序列的 7–9 步（不恢复几何）。 */
     if (cl->fullscreen && wm->fullscreen_refcount > 0u) {
         wm->fullscreen_refcount--;
+    }
+    /* 契约 §2.9：显示桌面期间被隐藏的窗口被销毁 → 从名单里剔除。
+     * 不剔除的后果：退出显示桌面时会对一个已失效的 XID 做恢复动作
+     * （X 会回 BadWindow，且名单里那条永远清不掉）。 */
+    if (cl->showing_desktop_hidden) {
+        (void)ming_showing_desktop_set_remove(&wm->showing_desktop_wins, cl->win);
+        cl->showing_desktop_hidden = false;
     }
     /* 拖动中被销毁（应用崩溃 / 用户从别处关掉）：必须补一次 ungrab_pointer，
      * 否则那个 grab 会挂到连接结束为止，整个桌面指针都点不动。
@@ -2550,6 +2867,20 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
         ewmh_set_cardinal_list(wm->c, ev->window,
                                wm->atoms.v[MING_ATOM_NET_FRAME_EXTENTS], extents, 4u);
         xcb_flush(wm->c);
+    } else if (ev->type == wm->atoms.v[MING_ATOM_NET_SHOWING_DESKTOP]) {
+        /* 契约 §2.9：`_NET_SHOWING_DESKTOP` 是**根属性 + 客户端消息**。
+         * 客户端发 ClientMessage 到 root，data.l[0] = 0/1 **显式指定**目标
+         * 状态（不是让 WM 取反 —— 取反会让两条相同消息产生相反效果，
+         * 与 §2.9 的幂等要求冲突）。
+         *
+         * 这是原缺陷缺的最后一块：属性、字段、publish 路径都在，唯独没有
+         * 这条分支，于是 shell 侧 ShowDesktop() 只能报 Unavailable。
+         *
+         * ev->window 应为 root（EWMH 惯例）；不强制校验 —— 有些工具会把
+         * 消息发到别的窗口，只要 type 对、目标是 root 就按契约处理更宽容。
+         * 全部动作（解析/状态机/隐藏名单/重发属性）都在
+         * showing_desktop_apply() 里，此处只做分派。 */
+        (void)showing_desktop_apply(wm, ev->data.data32[0]);
     }
 }
 

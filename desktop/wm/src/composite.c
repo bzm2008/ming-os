@@ -427,6 +427,18 @@ typedef struct comp_client {
     ming_rect_t geom;         /* 该顶层窗口的屏幕坐标（SSD=frame 矩形） */
     bool mapped;
     bool fullscreen;
+    /* _NET_SHOWING_DESKTOP=1 期间"不绘制"（契约 §2.9）。
+     *
+     * 契约明文要求的效果是"合成器层……停止绘制，同时保持输入区域为空"，
+     * 而**不是** unmap —— 窗口必须保持 mapped/viewable（T-SUP-31、T-STA-25）。
+     * 所以这里只控制绘制循环要不要 composite 它，X 侧的映射状态一概不动。
+     *
+     * 为什么不用"把离屏 picture 的 alpha 设成 0"：root 的 pictformat 由
+     * query_root_pictformat() 按 screen->root_depth 取第一种 DIRECT 格式，
+     * 24 位屏上**没有 alpha 通道**；XRender 在无 alpha 的目标上按 PictOpOver
+     * 约定把源 alpha 当 1.0 处理，"alpha=0 即不可见"根本不成立。
+     * 跳过绘制既确定正确，又省掉一次全屏混合（2GB 机器上正是要省的）。 */
+    bool showing_desktop_hidden;
     struct comp_client *next;
 } comp_client_t;
 
@@ -738,6 +750,14 @@ static void composite_repaint(comp_state_t *st)
         if (st->order[i].managed) {
             comp_client_t *cc = comp_find(st, st->order[i].win);
             if (cc == NULL || cc->offscreen == 0u || cc->pic == 0u || !cc->mapped) {
+                continue;
+            }
+            /* 契约 §2.9：_NET_SHOWING_DESKTOP=1 期间**跳过绘制**（不是 unmap）。
+             * 窗口仍 mapped/viewable，只是不合成到屏幕上 —— 于是 T-SUP-31
+             * （IsViewable 但像素不含其内容）与 T-STA-25（不含 HIDDEN）成立。
+             * 放在 mapped 判断之后、composite 之前：隐藏窗口的离屏 pixmap 与
+             * damage 全部保留，退出时无需重建（2GB 机器上的关键取舍）。 */
+            if (cc->showing_desktop_hidden) {
                 continue;
             }
             xcb_render_composite(st->c, XCB_RENDER_PICT_OP_OVER, cc->pic, XCB_NONE,
@@ -1204,6 +1224,37 @@ void composite_notify_fullscreen(bool any_fullscreen)
     printf("[ming-wm] composite fullscreen path=%s\n",
            any_fullscreen ? "direct-blit" : "alpha-composite");
     fflush(stdout);
+}
+
+/* _NET_SHOWING_DESKTOP 的"不绘制"开关（契约 §2.9）。
+ *
+ * 契约要求"合成器层停止绘制，同时保持输入区域为空"，而**不是** unmap ——
+ * 窗口必须保持 mapped/viewable（T-SUP-31：3 个窗口仍 IsViewable 但合成输出
+ * 中像素不包含其内容；T-STA-25：期间不含 HIDDEN）。所以这里只改一个跳过
+ * 条件，X 映射状态一概不动。
+ *
+ * 每次都置 full_redraw：进入时要让刚被隐藏的窗口从屏幕上**消失**，退出时要
+ * 让它重新出现 —— 两者都不是 damage 事件（我们没有动窗口内容），不主动全量
+ * 重绘就会看到"按了没反应"或"退出了窗口还在"的残留。 */
+void composite_set_showing_desktop_hidden(xcb_connection_t *c, xcb_window_t win,
+                                          bool hidden)
+{
+    comp_state_t *st = &g_comp;
+    comp_client_t *cc;
+
+    (void)c;
+    if (!st->active || win == XCB_WINDOW_NONE) {
+        return;
+    }
+    cc = comp_find(st, win);
+    if (cc == NULL) {
+        return;         /* 未跟踪的窗口（OR 窗口不归本开关管） */
+    }
+    if (cc->showing_desktop_hidden == hidden) {
+        return;         /* 幂等：值没变就不触发重绘 */
+    }
+    cc->showing_desktop_hidden = hidden;
+    st->full_redraw = true;
 }
 
 /* ---------------------------------------------------------------------------

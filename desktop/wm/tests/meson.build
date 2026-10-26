@@ -125,3 +125,31 @@ ming_wm_strut_test = executable(
 )
 
 test('strut', ming_wm_strut_test, suite: 'wm', timeout: 60)
+
+# _NET_SHOWING_DESKTOP 状态机的验收用例。
+# 缺陷形态：`bool showing_desktop;` 声明了、读了、写进 root 属性了，但**全仓
+# 没有一处写它**，也没有 ClientMessage 分支 → 属性恒 0 → shell 侧
+# ShowDesktop() 只能报 Unavailable（dbus-api §1.4 错误列）。
+#   A data.l[0] 的 0/1/畸形值解析（显式设置，不是取反）
+#   B 状态机：进入/退出/幂等/全屏拒绝进入但允许退出
+#   C 谁被隐藏：dock 与桌面**必须豁免**、SKIP_TASKBAR/全屏/未 mapped 不藏、
+#     显示桌面期间新 map 的窗口要藏、空列表
+#   D 隐藏名单与**恢复顺序**（契约 §2.9：退出必须恢复进入前的叠放顺序）
+#   E 接线不变量（读 wm.c / composite.c 源码文本）—— 抓"纯逻辑对但没接上"，
+#     这正是本缺陷的形态（字段有、读它的有、写它的没有）
+# 注意：与 test-strut.c 一样**不** #include 任何 .c，只链接 showing-desktop.c，
+# 所以不需要 xcb-render/composite/damage/FreeType 那一串依赖。
+# 不依赖 X server：showing-desktop.c 里 0 处 xcb 调用，链接 xcb 只为类型与常量。
+ming_wm_showing_desktop_test = executable(
+  'test-showing-desktop',
+  files('test-showing-desktop.c', '../src/showing-desktop.c'),
+  include_directories: include_directories('../include'),
+  dependencies: [xcb_dep, cmocka_dep],
+  c_args: [
+    # E 组用例要读 ../src/wm.c 与 ../src/composite.c 做接线断言。
+    '-DMING_WM_SRC_DIR="' + meson.current_source_dir() + '/../src"',
+  ],
+  install: false,
+)
+
+test('showing-desktop', ming_wm_showing_desktop_test, suite: 'wm', timeout: 60)

@@ -435,6 +435,144 @@ ming_rect_t ming_strut_workarea(const ming_strut_set_t *set,
                                 const ming_rect_t *monitor);
 
 /* ---------------------------------------------------------------------------
+ * showing-desktop.c —— _NET_SHOWING_DESKTOP 的状态机（纯逻辑，无 X 依赖）
+ *
+ * 背景（本次修复的缺陷）：wm.c 里 `bool showing_desktop;` 只在第 127 行声明、
+ * 第 250 行被读出来写进 root 属性 —— **全仓没有一处写它**，也没有
+ * `_NET_SHOWING_DESKTOP` 的 ClientMessage 分支。于是属性恒为 0，shell 侧的
+ * `ShowDesktop()` 只能对用户报 `Unavailable`，按了没反应。
+ *
+ * ── 实现方式：契约指定的"合成器不绘制"，**不是** unmap ────────────────
+ * 契约 docs/design/ming-desktop-ewmh-matrix.md §2.9（第 227-231 行）明文规定：
+ *   "进入时**不销毁、不 unmap** 客户端窗口（避免应用感知到 `UnmapNotify` 后
+ *    自行退出或暂停渲染）；正确做法是合成器层把窗口透明度降到 0 并停止绘制，
+ *    同时保持输入区域为空。"
+ * 配套断言：T-SUP-31（窗口仍 `IsViewable`）、T-STA-25（期间不含 HIDDEN）、
+ * §3.8（`_NET_SHOWING_DESKTOP=1` 时**不**设 HIDDEN）。
+ *
+ * 所以"隐藏"在这里是**合成器层面的不绘制**：窗口保持 mapped/viewable，
+ * 每客户端一个 marker 位（见 ming_client_t.showing_desktop_hidden）。好处是
+ * 恢复不需要 unmap/map 一批窗口（2GB 机器上那会触发大量重绘与纹理重建），
+ * 且天然幂等。
+ *
+ * 为什么不给离屏 picture 加 0 的 alpha：root 的 pictformat 是
+ * query_root_pictformat() 按 screen->root_depth 选的第一种 DIRECT 格式，
+ * 24 位屏上**没有 alpha 通道**；XRender 在无 alpha 的目标上会把源 alpha 当
+ * 1.0 处理（PictOpOver 的约定），"alpha=0 即不可见"不成立。绘制循环里跳过
+ * 才是确定的正确做法，也省掉一次全屏混合。
+ * ------------------------------------------------------------------------- */
+
+/* 客户端消息里 data.l[0] 的取值（EWMH：0/1，显式设置而非取反）。 */
+#define MING_SHOWING_DESKTOP_OFF 0u
+#define MING_SHOWING_DESKTOP_ON  1u
+
+/* 一次最多跟踪多少个"进入显示桌面时被隐藏"的窗口（= 叠放序快照容量）。
+ * 与 MING_WM_MAX_CLIENTS 一致，正常桌面远达不到。 */
+#define MING_SHOWING_DESKTOP_MAX_HIDDEN 256
+
+/* 解析 `_NET_SHOWING_DESKTOP` ClientMessage 的 data.l[0]。
+ *
+ * 契约 §2.9 要求"显式设置"：客户端发 0/1 指定目标状态，**不是**让 WM 取反。
+ * 两者在"重复发同一个值"时行为不同 —— 取反会让两次 ShowDesktop 变成
+ * 一次进一次出，而显式设置是幂等的（契约 §2.9"重复 ShowDesktop 不叠加状态"、
+ * dbus-api §1.4 的 I-1）。
+ *
+ * 返回值：1 = 进入显示桌面；0 = 退出；-1 = **忽略**（其它值一律不动作，
+ * 不做"非 0 即真"的宽松解释 —— 那会把 data.l[0]=2 这种畸形消息当成进入）。 */
+int ming_showing_desktop_parse_request(uint32_t data_l0);
+
+/* 该窗口类型是否**不受**"显示桌面"影响（即进入时**不**隐藏它）。
+ *
+ * 依据契约 §2.9 第 226 行"1 = 所有普通窗口被隐藏、只留桌面与 dock"：
+ *   · DESKTOP —— 桌面窗口本身就是"桌面"，藏了就没有东西可显示；
+ *   · DOCK    —— dock/顶栏是用户**唯一**的应用入口，藏了用户只能干瞪眼
+ *                （这正是 D3 降级矩阵里的残留风险）；
+ *   · 其它 OR 窗口（菜单/tooltip/通知/锁屏/IME 候选）—— 它们不进 manage
+ *                流程，本来就不由本 marker 控制，返回 true 保持一致。
+ * 入参是 `_NET_WM_WINDOW_TYPE` 的**首个** atom 对应的名字（与
+ * wintype_is_unmanaged() 一样只看 list[0]）；NULL = 未设置 → 按 NORMAL 处理。 */
+bool ming_showing_desktop_type_exempt(const char *wintype_atom_name);
+
+/* 该客户端是否应当在"显示桌面"期间被隐藏（= 不绘制）。
+ *   exempt      ：ming_showing_desktop_type_exempt() 的结果
+ *   skip_taskbar：_NET_WM_STATE_SKIP_TASKBAR（面板自己/纯装饰窗口）
+ *   is_fullscreen：全屏窗口 —— 契约 §2.9 第 234 行规定**存在全屏窗口时
+ *                  ShowDesktop 直接拒绝（Busy）**，所以正常情况下走不到这里；
+ *                  但"已经在显示桌面期间，某个窗口后来才变成全屏"是可能的，
+ *                  此时按"不隐藏全屏窗口"处理更安全（用户正在看视频）。
+ *   mapped      ：未 mapped 的窗口无需隐藏（它本来就不可见）。 */
+bool ming_showing_desktop_should_hide(bool exempt, bool skip_taskbar,
+                                      bool is_fullscreen, bool mapped);
+
+/* 计算"进入显示桌面"时要隐藏的窗口集合。
+ *
+ * 输入四个等长数组（第 i 个窗口的四个属性），输出被选中窗口的**下标**，
+ * 顺序 = 调用方给出的顺序（调用方传叠放序，于是快照天然记录叠放序）。
+ * 返回写入 out 的个数（<= cap）；入参为 NULL / count==0 时返回 0（空窗口列表）。
+ *
+ * 为什么不直接返回窗口 XID：下标让"恢复顺序 == 隐藏顺序"可以用纯整数验证，
+ * 不必在单测里伪造 xcb 连接。 */
+size_t ming_showing_desktop_select_hidden(const bool *exempt,
+                                          const bool *skip_taskbar,
+                                          const bool *is_fullscreen,
+                                          const bool *mapped,
+                                          size_t count,
+                                          size_t *out, size_t cap);
+
+/* 状态机：给定当前状态与请求值，算出新状态与"是否需要真的动作"。
+ *
+ *   current_on   ：当前是否处于显示桌面
+ *   request      ：ming_showing_desktop_parse_request() 的返回值（-1 = 忽略）
+ *   has_fullscreen：当前工作区是否存在全屏窗口（契约 §2.9 第 234 行 → 拒绝）
+ *   *out_on      ：新状态（仅在返回 true 时有效）
+ *
+ * 返回 true = 状态**需要改变**（调用方据此做隐藏/恢复 + 重发属性）；
+ * false = 什么都不做（幂等重复、畸形值、或因全屏被拒绝）。
+ *
+ * 为什么把"拒绝"也归到 false：契约要求全屏时 `_NET_SHOWING_DESKTOP` **保持 0**
+ * （T-SUP-33）。从"当前为 0"的角度看，拒绝的结果就是"状态不变"，与幂等
+ * 重复是同一个动作集（不隐藏、不恢复、不改属性）。差别只在日志与 D-Bus 返回
+ * 值，那属于调用方（wm.c 打日志、shell 侧返回 Busy），不属于纯状态机。 */
+bool ming_showing_desktop_transition(bool current_on, int request,
+                                     bool has_fullscreen, bool *out_on);
+
+/* "进入显示桌面时被隐藏"的窗口集合（= 恢复时的清单 + 叠放序快照）。
+ *
+ * 为什么必须显式记录：marker 位在 client 上（谁被藏了一眼可见），但**退出**
+ * 时还要能回答"这次进入到底藏了哪些" —— 显示桌面期间可能有窗口被销毁、
+ * 也可能有新窗口 map 进来后被自动隐藏（契约隐含要求：否则用户点一下通知
+ * 就露出一个窗口）。只靠"遍历所有 client 清 marker"会漏掉已销毁的窗口、
+ * 也会把"本来就不该显示"的窗口误算进恢复集合。所以进入时拍一张名单，
+ * 退出时**只按这张名单**恢复，顺序与进入时一致。 */
+typedef struct {
+    xcb_window_t wins[MING_SHOWING_DESKTOP_MAX_HIDDEN];
+    size_t count;
+} ming_showing_desktop_set_t;
+
+/* 清空集合（进入/退出时各调用一次）。 */
+void ming_showing_desktop_set_reset(ming_showing_desktop_set_t *set);
+
+/* 追加一个被隐藏的窗口（重复追加不产生重复项，保持首次出现的顺序）。
+ * 返回 true = 本次真的新增了（调用方据此决定要不要设 marker）。
+ * 容量满时返回 false（不覆盖已有项 —— 丢掉早先的记录会让退出恢复漏窗口）。 */
+bool ming_showing_desktop_set_add(ming_showing_desktop_set_t *set, xcb_window_t win);
+
+/* 移除一个窗口（显示桌面期间该窗口被销毁时必须调用，否则退出恢复会去碰
+ * 一个已经失效的 XID）。返回是否真的移除了。 */
+bool ming_showing_desktop_set_remove(ming_showing_desktop_set_t *set, xcb_window_t win);
+
+/* 该窗口是否在名单里。 */
+bool ming_showing_desktop_set_contains(const ming_showing_desktop_set_t *set,
+                                       xcb_window_t win);
+
+/* 恢复顺序 = 名单顺序（契约 §2.9 最后一条"退出时必须恢复进入前的叠放顺序"）。
+ * 本函数把名单**原序**拷到 out，返回拷贝个数（<= cap）。
+ * 之所以单独给一个函数：调用方若直接遍历结构体内部数组，很容易写成逆序或
+ * 排序，而"恢复顺序必须与隐藏顺序一致"是需要被单测钉住的不变量。 */
+size_t ming_showing_desktop_restore_order(const ming_showing_desktop_set_t *set,
+                                          xcb_window_t *out, size_t cap);
+
+/* ---------------------------------------------------------------------------
  * monitor.c —— 显示器枚举与窗口归属（DE-MING-2650 P1-7）
  *
  * 契约 §8.3：全屏只覆盖"窗口所在的那一块屏"；§9：多显示器几何与热插拔。
@@ -538,6 +676,17 @@ void composite_update_window(xcb_connection_t *c, xcb_window_t win,
 void composite_handle_damage_event(xcb_generic_event_t *ev);
 /* 合成器：全屏状态切换通知（wm.c 的 fullscreen_enter/leave 调用）。 */
 void composite_notify_fullscreen(bool any_fullscreen);
+/* 合成器：某顶层窗口在 _NET_SHOWING_DESKTOP 期间是否"不绘制"（契约 §2.9）。
+ *
+ * 契约要求的效果是"合成器层停止绘制，同时保持输入区域为空"，而**不是**
+ * unmap —— 窗口仍 mapped/viewable（T-SUP-31 / T-STA-25）。所以这只是绘制
+ * 循环里的一个跳过条件，不触碰任何 X 映射状态。
+ *
+ * 由 wm.c 在进入/退出显示桌面、以及新窗口被自动隐藏时调用；传入的是
+ * 合成器跟踪的顶层窗口（SSD=frame / CSD=客户端窗口），与
+ * composite_update_window 的口径一致。 */
+void composite_set_showing_desktop_hidden(xcb_connection_t *c, xcb_window_t win,
+                                          bool hidden);
 /* 合成器：root 子窗口栈序/映射/内容变化（override-redirect 的 Map/
  * Configure/Circulate/Unmap/Destroy/Damage）→ 下一帧重建绘制序列。
  * OR 窗口不进 manage 流程，这是合成器看见它们的唯一入口（DE-MING-2650）。 */
