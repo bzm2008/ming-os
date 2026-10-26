@@ -47,6 +47,13 @@ ming_wm_sources = files(
   # DE-MING-2650 P0：拖动 / 点击命中 / 焦点 / 叠放序的纯逻辑（无 xcb 连接，
   # 与 wm.c 一起编进 ming-wm，同时被 tests/test-interact.c 单测）。
   'src/interact.c',
+  # DE-MING-2650 P0（降级矩阵 D1–D4，最后一个 P0）：
+  #   minimal.c  `--minimal` 内置最小 WM 模式的接管判定（契约 §4.1 D1）
+  #   takeover.c `--replace` 的 ICCCM 2.8 接管握手决策（契约 §4.1 D2）
+  # 两者都是纯逻辑（不碰 xcb 连接），与 wm.c 一起编进 ming-wm，
+  # 同时被 tests/test-minimal.c 单测。
+  'src/minimal.c',
+  'src/takeover.c',
 )
 
 ming_wm_deps = [xcb_dep, xcb_randr_dep, freetype_dep, fontconfig_dep]

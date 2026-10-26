@@ -250,7 +250,7 @@ static void test_supported_atom_count(void **state)
  * 自身展开出期望（XN→带下划线、XRAW→不带），断言就退化成"宏自洽"，
  * 把 XRAW(MOTIF_WM_HINTS) 改回去也照样通过 —— 那样的测试毫无价值。 */
 
-/* 真实 X11 里**不带**前导下划线的原子（ICCCM/编码标准），8 个。
+/* 真实 X11 里**不带**前导下划线的原子（ICCCM/编码标准），10 个。
  * 其余全部（"_NET_" / "_MOTIF_" / "_GTK_" 前缀）都带下划线。 */
 static const enum ming_wm_atom k_no_underscore[] = {
     MING_ATOM_WM_PROTOCOLS,
@@ -261,6 +261,12 @@ static const enum ming_wm_atom k_no_underscore[] = {
     MING_ATOM_WM_HINTS,
     MING_ATOM_WM_TRANSIENT_FOR,
     MING_ATOM_UTF8_STRING,
+    /* DE-MING-2650 D2：--replace 的接管握手用（ICCCM 2.8 选择所有权）。
+     * 两个都是 X 标准原子，**无**下划线前缀 —— 写成 "_WM_S0" 会 intern 到
+     * 一个不存在的原子，XGetSelectionOwner 永远返回 None，--replace 于是
+     * 永远走不到"请旧 WM 退出"这一步（静默退化成 BadAccess 失败退出）。 */
+    MING_ATOM_WM_S0,
+    MING_ATOM_MANAGER,
 };
 /* 与上表同序的精确名字（硬编码真值，用于逐字节比对）。 */
 static const char *const k_no_underscore_names[] = {
@@ -272,6 +278,8 @@ static const char *const k_no_underscore_names[] = {
     "WM_HINTS",
     "WM_TRANSIENT_FOR",
     "UTF8_STRING",
+    "WM_S0",
+    "MANAGER",
 };
 
 #define K_NO_UNDERSCORE_COUNT \

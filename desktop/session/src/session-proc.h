@@ -30,6 +30,10 @@ typedef struct {
 } ming_child;
 
 /* fork+exec 一个组件。argv0 为 binary 本身；envp 为 NULL 时继承环境。
+ * argv_extra 为 NULL 或以 NULL 结尾的**附加参数**（不含 argv0），
+ * 例如 wm 崩溃重启要带 {"--replace", NULL}、D1 降级要带 {"--minimal", NULL}。
+ * 契约 §4.1 D1/D2 的降级路径全靠这个参数落地 —— 旧实现只能启动裸 binary，
+ * 于是 --replace 从未被真正传下去（这正是 D2 重启失效的直接原因之一）。
  * 失败（fork 或 exec 前置错误）返回 -1。成功后 child->pid 有效。
  * 返回时已把 child->running 置 true、ready 置 false，监督状态清零。
  *
@@ -37,7 +41,8 @@ typedef struct {
  * **父进程也调一次 setpgid(pid, pid)** —— 两边都调是避免竞态的标准做法
  * （谁先跑到就谁生效，重复调用无害），这样 ming_stop_child 能用
  * kill(-pgid) 把组件自己 fork 的孙进程一起收掉。 */
-int ming_spawn(const ming_component_spec *spec, char *const envp[], ming_child *child);
+int ming_spawn(const ming_component_spec *spec, char *const envp[],
+               const char *const argv_extra[], ming_child *child);
 
 /* 非阻塞回收：waitpid(WNOHANG)。进程仍在 → 返回 0 并保持 running；
  * 已退出 → 返回退出码（被信号杀死为负的信号号）并置 running=false。

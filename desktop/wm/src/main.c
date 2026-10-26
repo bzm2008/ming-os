@@ -20,10 +20,13 @@
 static void usage(const char *argv0)
 {
     fprintf(stderr,
-            "用法: %s [--display <name>] [--replace] [--probe-supported] "
+            "用法: %s [--display <name>] [--replace] [--minimal] [--probe-supported] "
             "[--renderer] [--version] [--help]\n"
             "  --display <name>     指定 DISPLAY（默认读环境变量）\n"
-            "  --replace            替换已在运行的窗口管理器（--replace）\n"
+            "  --replace            接管已在运行的窗口管理器（ICCCM 2.8 MANAGER 握手；\n"
+            "                       D2 崩溃重启走这条路，保留已有窗口）\n"
+            "  --minimal            内置最小 WM 模式（D1）：仅 map/raise/close，\n"
+            "                       不建 frame、不初始化合成器、不画标题栏\n"
             "  --probe-supported    打印本 WM 打算声明的 _NET_SUPPORTED 原子数后退出（M1 语义）\n"
             "  --dump-root-supported 读真实 root 的 _NET_SUPPORTED 原子数后退出（验收用；\n"
             "                       无 WM 时返回 4）\n"
@@ -40,6 +43,7 @@ int main(int argc, char **argv)
     bool probe_only = false;
     bool dump_root = false;
     bool replace = false;
+    bool minimal = false;
     xcb_connection_t *c;
     ming_atoms_t atoms;
     int screen_num = 0;
@@ -54,6 +58,11 @@ int main(int argc, char **argv)
             displayname = argv[++i];
         } else if (strcmp(argv[i], "--replace") == 0) {
             replace = true;
+        } else if (strcmp(argv[i], "--minimal") == 0) {
+            /* 契约 §4.1 D1 的内置最小 WM 模式。单独一个开关而不是
+             * --degrade=minimal：参数解析越简单，降级路径上能出错的地方越少
+             * （D1 的触发条件本身就是"正常路径起不来"）。 */
+            minimal = true;
         } else if (strcmp(argv[i], "--probe-supported") == 0) {
             probe_only = true;
         } else if (strcmp(argv[i], "--dump-root-supported") == 0) {
@@ -133,16 +142,24 @@ int main(int argc, char **argv)
     }
 
     /* 契约硬件地板：无 GPU 也必须可用 → 默认走软件渲染回退。
-     * compositor.enabled 由 composite_init 内部读 settings.json。 */
-    {
+     * compositor.enabled 由 composite_init 内部读 settings.json。
+     *
+     * 契约 §4.1 D1：--minimal **不初始化合成器**（"无合成"）。这不是省事：
+     * D1 的触发条件就是"正常 WM 起不来"，而合成器（离屏 pixmap + Render +
+     * Damage）是整条启动路径上最重、最容易在低配/驱动异常的机器上失败的一环。
+     * 降级模式还去初始化它，等于把刚失败的那一步再走一遍。 */
+    if (ming_minimal_does(MING_MINIMAL_OP_COMPOSITE) && !minimal) {
         xcb_screen_iterator_t iter = xcb_setup_roots_iterator(xcb_get_setup(c));
         composite_init(c, iter.data, true);
+        printf("[ming-wm] renderer=%s active=%s profile=%s\n",
+               composite_renderer_name(), composite_is_active() ? "yes" : "no",
+               composite_profile_name());
+    } else {
+        printf("[ming-wm] minimal: compositor not initialized (D1)\n");
     }
-    printf("[ming-wm] renderer=%s active=%s profile=%s\n",
-           composite_renderer_name(), composite_is_active() ? "yes" : "no",
-           composite_profile_name());
+    fflush(stdout);
 
-    rc = wm_run(c, &atoms, replace);
+    rc = wm_run(c, &atoms, replace, minimal);
     xcb_disconnect(c);
     return rc;
 }

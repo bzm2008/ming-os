@@ -34,10 +34,26 @@ static int64_t now_ms(void)
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-int ming_spawn(const ming_component_spec *spec, char *const envp[], ming_child *child)
+int ming_spawn(const ming_component_spec *spec, char *const envp[],
+               const char *const argv_extra[], ming_child *child)
 {
     if (spec == NULL || child == NULL)
         return -1;
+
+    /* 构造 argv：argv0 = binary，随后是附加参数。上限 8 个足够
+     * （目前最多 1 个："--replace" 或 "--minimal"），有上限才能保证
+     * 栈上数组不会被将来的调用方写越界。 */
+    char *argv[9];
+    size_t argc = 0;
+    argv[argc++] = (char *)spec->binary;
+    if (argv_extra != NULL) {
+        for (size_t k = 0; argv_extra[k] != NULL; k++) {
+            if (argc + 1u >= sizeof(argv) / sizeof(argv[0]))
+                break;
+            argv[argc++] = (char *)argv_extra[k];
+        }
+    }
+    argv[argc] = NULL;
 
     pid_t pid = fork();
     if (pid < 0)
@@ -56,9 +72,9 @@ int ming_spawn(const ming_component_spec *spec, char *const envp[], ming_child *
         signal(SIGINT, SIG_DFL);
         signal(SIGPIPE, SIG_DFL);
         if (envp != NULL)
-            execvpe(spec->binary, (char *const[]){ (char *)spec->binary, NULL }, envp);
+            execvpe(spec->binary, argv, envp);
         else
-            execlp(spec->binary, spec->binary, (char *)NULL);
+            execvp(spec->binary, argv);
         _exit(127);
     }
 

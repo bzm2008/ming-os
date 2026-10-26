@@ -76,3 +76,23 @@ ming_wm_interact_test = executable(
 )
 
 test('interact', ming_wm_interact_test, suite: 'wm', timeout: 60)
+
+# DE-MING-2650 P0（降级矩阵 D1–D4，最后一个 P0）：
+#   A 组：`--minimal` 内置最小 WM 模式的接管判定（契约 §4.1 D1
+#         "仅 map/raise/close，无装饰无合成"）
+#   B 组：`--replace` 的 ICCCM 2.8 接管握手决策（契约 §4.1 D2）与 3 次上限
+#   C 组：接线不变量（读 wm.c / main.c 源码文本）—— 抓"纯逻辑对但没接上"，
+#         这正是旧 `--replace` 的缺陷形态（解析了、存了、没人读）。
+# 不依赖 X server。只链 minimal.c + takeover.c（纯逻辑，不碰 xcb 连接）。
+ming_wm_minimal_test = executable(
+  'test-minimal',
+  files('test-minimal.c', '../src/minimal.c', '../src/takeover.c'),
+  include_directories: include_directories('../include'),
+  dependencies: [xcb_dep, cmocka_dep],
+  c_args: [
+    '-DMING_WM_SRC_DIR="' + meson.current_source_dir() + '/../src"',
+  ],
+  install: false,
+)
+
+test('minimal', ming_wm_minimal_test, suite: 'wm', timeout: 60)

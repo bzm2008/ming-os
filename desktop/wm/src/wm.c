@@ -120,6 +120,11 @@ typedef struct {
     uint64_t last_monitor_poll_ms;  /* 显示器轮询兜底的上次时间 */
     bool showing_desktop;
     bool replace;
+    /* 契约 §4.1 D1：内置最小 WM 模式。为 true 时**不建 frame、不初始化合成器、
+     * 不画标题栏**，只做 map / 几何 / close（取舍说明见 minimal.c 顶部）。
+     * 放在结构体里而不是逐层传参：decorate_and_map / publish_client_list /
+     * handle_* 等深层函数都要问它一次，逐层传参漏一层就是"降级模式里建了 frame"。 */
+    bool minimal;
     uint32_t fullscreen_refcount;
 } ming_wm_t;
 
@@ -1839,7 +1844,37 @@ static void wm_ping_sweep(ming_wm_t *wm)
 
 static void handle_map_request(ming_wm_t *wm, xcb_map_request_event_t *ev)
 {
-    ming_client_t *cl = find_client(wm, ev->window);
+    ming_client_t *cl;
+
+    /* 契约 §4.1 D1（--minimal）：**直接 map，不进 manage 流程**。
+     *
+     * 为什么在这里短路，而不是在 decorate_and_map 里判 wm->minimal：
+     * manage 流程的后半段（titlebar_redraw / composite_track_window /
+     * publish_client_list / focus_window）都是"有装饰有合成"才成立的动作。
+     * 只在 decorate_and_map 里分支，就得在 manage_window 里再加四处判断 ——
+     * 漏一处就是降级模式里画了标题栏或调了合成器（正是 D1 明令禁止的）。
+     * 在入口短路只有一个判断点，且**根本不进**那条代码路径。
+     *
+     * minimal 模式下不维护 wm->clients：没有 frame 就没有需要清理的每窗口
+     * 状态，窗口都是 root 的直接子窗口，query_tree(root) 就是准确列表。
+     * 这也意味着 _NET_CLIENT_LIST 不会更新 —— 契约允许（D1 只要求
+     * map/raise/close），且 D1 场景下面板/任务栏通常也不在。 */
+    if (wm->minimal) {
+        if (ming_minimal_handles(MING_MINIMAL_EV_MAP_REQUEST)
+            && ming_minimal_does(MING_MINIMAL_OP_MAP)) {
+            /* ICCCM 4.1.5：MapRequest 时窗口处于 IsUnmapped 且
+             * WM 必须把它 map（除非有正当理由拒绝）。minimal 模式没有
+             * 正当理由 —— 拒绝 map 就是"应用打不开"，违反 §4.2 规则 1。 */
+            xcb_map_window(wm->c, ev->window);
+            xcb_flush(wm->c);
+            printf("[ming-wm] minimal: map 0x%08x (no frame, no composite)\n",
+                   ev->window);
+            fflush(stdout);
+        }
+        return;
+    }
+
+    cl = find_client(wm, ev->window);
 
     /* 防重入：已管理的窗口**不再 manage**（否则 frame id 递增、无限循环，
      * 实测 xfce4-terminal 循环 4+ 次）。但也不能直接把请求丢掉 ——
@@ -1872,6 +1907,35 @@ static void handle_configure_request(ming_wm_t *wm, xcb_configure_request_event_
     uint32_t vals[7];
     uint16_t mask = 0u;
     unsigned n = 0u;
+
+    /* 契约 §4.1 D1（--minimal）：几何照做、叠放一律拒绝。
+     * 分诊逻辑在 minimal.c（纯逻辑，可单测）：哪个字段满足、哪个字段拒绝、
+     * 空 mask 要不要发请求，全部由 ming_minimal_configure_plan 决定。
+     * 这里只负责把结论翻译成 xcb 调用 —— 判定与执行分离，才能在没有
+     * X server 的机器上验证"minimal 模式拒绝了 stacking 改动"。 */
+    if (wm->minimal) {
+        ming_minimal_configure_plan_t plan;
+        ming_minimal_configure_plan(ev->value_mask, &plan);
+        if (plan.stacking_requested) {
+            /* 拒绝但不静默：日志里留痕，便于排查"某应用在降级模式下
+             * 总是跑到别的窗口后面"这类投诉。 */
+            printf("[ming-wm] minimal: refuse stacking change 0x%08x "
+                   "(mask=0x%04x)\n", ev->window, (unsigned)ev->value_mask);
+            fflush(stdout);
+        }
+        if (plan.send_configure
+            && ming_minimal_does(MING_MINIMAL_OP_CONFIGURE_GEOMETRY)) {
+            /* 顺序必须与 XCB_CONFIG_WINDOW_* 的位序一致：x/y/w/h/border。 */
+            if (plan.apply_mask & XCB_MINIMAL_CFG_X)            { vals[n++] = ev->x; mask |= XCB_CONFIG_WINDOW_X; }
+            if (plan.apply_mask & XCB_MINIMAL_CFG_Y)            { vals[n++] = ev->y; mask |= XCB_CONFIG_WINDOW_Y; }
+            if (plan.apply_mask & XCB_MINIMAL_CFG_WIDTH)        { vals[n++] = ev->width; mask |= XCB_CONFIG_WINDOW_WIDTH; }
+            if (plan.apply_mask & XCB_MINIMAL_CFG_HEIGHT)       { vals[n++] = ev->height; mask |= XCB_CONFIG_WINDOW_HEIGHT; }
+            if (plan.apply_mask & XCB_MINIMAL_CFG_BORDER_WIDTH) { vals[n++] = ev->border_width; mask |= XCB_CONFIG_WINDOW_BORDER_WIDTH; }
+            xcb_configure_window(wm->c, ev->window, mask, vals);
+            xcb_flush(wm->c);
+        }
+        return;
+    }
 
     if (cl == NULL) {
         /* 未管理窗口（override-redirect）：原样满足请求 */
@@ -2073,6 +2137,59 @@ static void handle_ping_reply(ming_wm_t *wm, xcb_client_message_event_t *ev)
 
 static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
 {
+    /* 契约 §4.1 D1（--minimal）：只认 close 与 raise，其余一概不处理。
+     *
+     * "仅 map/raise/close"里的 raise 在 minimal 模式下的正确实现是
+     * **XRaiseWindow**（服务器自己搬叠放序），而不是我们的 raise_window() ——
+     * 后者会去改 _NET_CLIENT_LIST_STACKING、重算层、动合成器，全是
+     * minimal 模式明确不做的事（见 minimal.c 的 k_minimal_ops）。
+     * close 则完全复用正常模式的判定：有 WM_DELETE_WINDOW 就优雅关，
+     * 没有就 kill_client（ICCCM 4.2.8 最后手段）—— 这段逻辑与装饰无关，
+     * 复用它才能保证降级模式下"点关闭"的行为与正常模式一致。 */
+    if (wm->minimal) {
+        if (!ming_minimal_handles(MING_MINIMAL_EV_CLIENT_MESSAGE)) {
+            return;
+        }
+        if (ev->type == wm->atoms.v[MING_ATOM_NET_CLOSE_WINDOW]
+            && ming_minimal_does(MING_MINIMAL_OP_CLOSE)) {
+            /* minimal 模式没有 cl（不 manage），所以直接按窗口判定协议。
+             * 用与 send_wm_delete 相同的两条路径，但作用于裸窗口：
+             *   A) 声明了 WM_DELETE_WINDOW → 发 ClientMessage（客户端自己保存退出）
+             *   B) 未声明 → xcb_kill_client（ICCCM 4.2.8 最后手段，无保存机会） */
+            if (client_declares_delete(wm, ev->window)) {
+                xcb_client_message_event_t del;
+                memset(&del, 0, sizeof(del));
+                del.response_type = XCB_CLIENT_MESSAGE;
+                del.format = 32u;
+                del.window = ev->window;
+                del.type = wm->atoms.v[MING_ATOM_WM_PROTOCOLS];
+                del.data.data32[0] = wm->atoms.v[MING_ATOM_WM_DELETE_WINDOW];
+                del.data.data32[1] = ev->data.data32[0] != 0u
+                                     ? ev->data.data32[0] : XCB_CURRENT_TIME;
+                xcb_send_event(wm->c, 0, ev->window, XCB_EVENT_MASK_NO_EVENT,
+                               (const char *)&del);
+                printf("[ming-wm] minimal: _NET_CLOSE_WINDOW -> WM_DELETE_WINDOW "
+                       "0x%08x\n", ev->window);
+            } else {
+                printf("[ming-wm] minimal: _NET_CLOSE_WINDOW -> kill_client "
+                       "0x%08x (no WM_DELETE_WINDOW, no-save-chance)\n",
+                       ev->window);
+                xcb_kill_client(wm->c, ev->window);
+            }
+            xcb_flush(wm->c);
+        } else if (ev->type == wm->atoms.v[MING_ATOM_NET_ACTIVE_WINDOW]
+                   || ev->type == wm->atoms.v[MING_ATOM_NET_RESTACK_WINDOW]) {
+            /* raise：XRaiseWindow 是服务器侧操作，不需要我们维护任何状态。 */
+            xcb_configure_window(wm->c, ev->window,
+                                 XCB_CONFIG_WINDOW_STACK_MODE,
+                                 (uint32_t[]){ XCB_STACK_MODE_ABOVE });
+            xcb_flush(wm->c);
+            printf("[ming-wm] minimal: raise 0x%08x\n", ev->window);
+        }
+        fflush(stdout);
+        return;
+    }
+
     if (ev->type == wm->atoms.v[MING_ATOM_NET_WM_STATE]) {
         handle_wm_state_request(wm, ev);
     } else if (ev->type == wm->atoms.v[MING_ATOM_NET_WM_PING]) {
@@ -2132,7 +2249,8 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
     }
 }
 
-int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace)
+int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
+           bool minimal)
 {
     ming_wm_t wm;
     xcb_screen_iterator_t iter;
@@ -2149,6 +2267,7 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace)
     wm.c = c;
     wm.atoms = *atoms;
     wm.replace = replace;
+    wm.minimal = minimal;
     wm.ndesktops = MING_DEFAULT_DESKTOPS;
     wm.current_desktop = 0u;
     wm.active = XCB_WINDOW_NONE;
@@ -2185,18 +2304,117 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace)
     wm.monitor = wm.monitors[0];   /* ADR-04：EWMH 属性只描述主显示器 */
     wm.workarea = geometry_workarea(&wm.monitor, NULL, 0u);
 
-    /* 契约 §1：接管 SubstructureRedirect（已有 WM 时返回 BadAccess） */
-    mask = XCB_CW_EVENT_MASK;
-    vals[0] = XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT
-              | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY
-              | XCB_EVENT_MASK_STRUCTURE_NOTIFY
-              | XCB_EVENT_MASK_PROPERTY_CHANGE;
-    ck = xcb_change_window_attributes_checked(c, wm.root, mask, vals);
-    err = xcb_request_check(c, ck);
-    if (err != NULL) {
-        free(err);
-        fprintf(stderr, "[ming-wm] 无法接管 SubstructureRedirect（已有窗口管理器在运行）\n");
-        return MING_WM_EXIT_ALREADY_WM;
+    /* 契约 §1 + §4.1 D2：接管 SubstructureRedirect。
+     *
+     * 旧行为（缺陷）：直接 change_window_attributes，失败就 return
+     * MING_WM_EXIT_ALREADY_WM —— `--replace` 参数虽然解析了，但 wm.replace
+     * 只被赋值、从未被读取。后果：D2（wm 运行中崩溃）的重启路径**永远失败**，
+     * 用户的窗口失去 WM（不能拖、不能关、新窗口不出现）→ 违反 §4.2 规则 1。
+     *
+     * 现在的流程按 ICCCM 2.8：
+     *   1) 探测 WM_S0 选择是否已有 owner、SubstructureRedirect 是否已被占用；
+     *   2) 交给纯逻辑 ming_takeover_decide() 决定 acquire / ask-old-wm / give-up；
+     *   3) ask-old-wm → 发 MANAGER ClientMessage 请旧 WM 退出，等它释放；
+     *      旧进程一消失，X server 会自动清掉它的选择所有权与 redirect 掩码，
+     *      于是下一轮 acquire 必然成功（这就是"保留 X 连接"的含义：
+     *      **我们**不重建连接，窗口与资源都还在，只是换了个管理者）。
+     * 重试上限 MING_TAKEOVER_MAX_ATTEMPTS 保证不会无限循环 ——
+     * 重试用尽 → 返回 ALREADY_WM，由 ming-session 走 D1（--minimal）。 */
+    {
+        ming_takeover_state tst;
+        memset(&tst, 0, sizeof(tst));
+        tst.replace = wm.replace;
+
+        mask = XCB_CW_EVENT_MASK;
+        vals[0] = XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT
+                  | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY
+                  | XCB_EVENT_MASK_STRUCTURE_NOTIFY
+                  | XCB_EVENT_MASK_PROPERTY_CHANGE;
+
+        for (;;) {
+            ming_takeover_action act;
+
+            /* 每轮重新探测两个事实：旧 WM 可能刚刚释放。 */
+            {
+                xcb_get_selection_owner_cookie_t sck =
+                    xcb_get_selection_owner(c, wm.atoms.v[MING_ATOM_WM_S0]);
+                xcb_get_selection_owner_reply_t *srep =
+                    xcb_get_selection_owner_reply(c, sck, NULL);
+                tst.wm_selection_owned =
+                    (srep != NULL && srep->owner != XCB_WINDOW_NONE);
+                if (srep != NULL) { free(srep); }
+            }
+            act = ming_takeover_decide(&tst);
+
+            if (act == MING_TAKEOVER_GIVE_UP) {
+                fprintf(stderr,
+                        "[ming-wm] 无法接管 SubstructureRedirect（已有窗口管理器在运行，"
+                        "replace=%s attempts=%u）\n",
+                        wm.replace ? "yes" : "no", tst.attempt);
+                return MING_WM_EXIT_ALREADY_WM;
+            }
+
+            if (act == MING_TAKEOVER_ASK_OLD_WM) {
+                /* ICCCM 2.8 MANAGER ClientMessage：
+                 *   data32[0] = 时间戳（CURRENT_TIME 表示"尽快"）
+                 *   data32[1] = 选择原子 WM_S0
+                 *   data32[2] = 请求方窗口（这里用 root，我们还没有自己的窗口） */
+                xcb_client_message_event_t msg;
+                memset(&msg, 0, sizeof(msg));
+                msg.response_type = XCB_CLIENT_MESSAGE;
+                msg.format = 32u;
+                msg.window = wm.root;
+                msg.type = wm.atoms.v[MING_ATOM_MANAGER];
+                msg.data.data32[0] = XCB_CURRENT_TIME;
+                msg.data.data32[1] = wm.atoms.v[MING_ATOM_WM_S0];
+                msg.data.data32[2] = wm.root;
+                xcb_send_event(c, 0, wm.root,
+                               XCB_EVENT_MASK_STRUCTURE_NOTIFY, (const char *)&msg);
+                xcb_flush(c);
+                printf("[ming-wm] --replace: 已请旧 WM 释放 WM_S0，等待中（attempt %u）\n",
+                       tst.attempt + 1u);
+                fflush(stdout);
+                {
+                    struct timespec ts = { 0, (long)ming_takeover_wait_ms(tst.attempt)
+                                               * 1000L * 1000L };
+                    nanosleep(&ts, NULL);
+                }
+                tst.attempt++;
+                continue;
+            }
+
+            /* MING_TAKEOVER_ACQUIRE：真正设 redirect 掩码。 */
+            ck = xcb_change_window_attributes_checked(c, wm.root, mask, vals);
+            err = xcb_request_check(c, ck);
+            if (err == NULL) {
+                break;   /* 接管成功 */
+            }
+            free(err);
+            err = NULL;
+            /* redirect 仍被占用：可能是旧 WM 还没完全退出，也可能是
+             * 探测与设置之间被第三方抢了。计数后重来一轮。 */
+            tst.attempt++;
+            if (tst.attempt >= MING_TAKEOVER_MAX_ATTEMPTS) {
+                fprintf(stderr,
+                        "[ming-wm] 无法接管 SubstructureRedirect（已有窗口管理器在运行，"
+                        "replace=%s attempts=%u）\n",
+                        wm.replace ? "yes" : "no", tst.attempt);
+                return MING_WM_EXIT_ALREADY_WM;
+            }
+            {
+                struct timespec ts = { 0, (long)ming_takeover_wait_ms(tst.attempt)
+                                           * 1000L * 1000L };
+                nanosleep(&ts, NULL);
+            }
+        }
+
+        /* 拿到 redirect 后立即 acquire WM_S0（ICCCM 2.8）。失败不致命：
+         * 有些服务器/测试环境不允许选择所有权，但 redirect 已经在手，
+         * 窗口管理功能不受影响（只有"下一个 WM 用 MANAGER 请我们退出"这条
+         * 握手会退化 —— 那种环境下本来也没人用 --replace）。 */
+        xcb_set_selection_owner(c, wm.root, wm.atoms.v[MING_ATOM_WM_S0],
+                                XCB_CURRENT_TIME);
+        xcb_flush(c);
     }
 
     /* 契约 §2.10：先建 _NET_SUPPORTING_WM_CHECK，再写 _NET_SUPPORTED */
@@ -2223,8 +2441,16 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace)
     }
     publish_desktop_props(&wm);
     publish_workarea(&wm);
-    /* 契约 §1：--replace 启动时必须接管已有窗口（否则崩溃重启后用户窗口失去标题栏）。 */
-    {
+    /* 契约 §1：--replace 启动时必须接管已有窗口（否则崩溃重启后用户窗口失去标题栏）。
+     *
+     * 契约 §4.1 D1（--minimal）：**跳过**接管循环。理由 —— minimal 模式不
+     * manage 窗口（不建 frame、不维护 cl 链表），而 manage_window 正是"建
+     * frame + 写 CLIENT_LIST + 设焦点"的那条路径。已有的窗口本来就是 root
+     * 的直接子窗口，已经 map 着、用户已经能看见能用 —— 此时**什么都不做**
+     * 才是正确的接管（"接管"在这里退化成"不要把它们弄坏"）。
+     * 反过来若照常跑一遍，D1 场景下会在崩溃恢复的关键路径上再建一遍 frame，
+     * 那正是 D1 明令禁止的"有装饰"。 */
+    if (!wm.minimal) {
         xcb_query_tree_cookie_t tck = xcb_query_tree(c, wm.root);
         xcb_query_tree_reply_t *trep = xcb_query_tree_reply(c, tck, NULL);
         unsigned adopted = 0u;
@@ -2251,23 +2477,41 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace)
         printf("[ming-wm] adopted=%u existing windows\n", adopted);
         fflush(stdout);
     }
-    publish_client_list(&wm);
-    publish_active(&wm);
+    /* 契约 §4.1 D1：minimal 模式不维护 _NET_CLIENT_LIST / _NET_ACTIVE_WINDOW。
+     * 写一份"我们其实没在管这些窗口"的空列表比不写更糟 —— 面板读到空列表
+     * 会以为桌面上没有窗口。属性不存在时消费者会回退到 query_tree(root)，
+     * 而 minimal 模式下 query_tree 是准确的（窗口都是 root 直接子窗口）。 */
+    if (ming_minimal_does(MING_MINIMAL_OP_KEEP_CLIENT_LIST) && !wm.minimal) {
+        publish_client_list(&wm);
+        publish_active(&wm);
+    }
     xcb_flush(c);
 
     printf("[ming-wm] 已接管 root=0x%08x screen=%ux%u workarea=%dx%d+%d+%d\n",
            wm.root, wm.screen->width_in_pixels, wm.screen->height_in_pixels,
            wm.workarea.w, wm.workarea.h, wm.workarea.x, wm.workarea.y);
-    printf("[ming-wm] renderer=%s\n", composite_renderer_name());
+    if (wm.minimal) {
+        /* 降级模式必须**可见**（§4.2 规则 3）：这一行是 D1 生效的唯一
+         * 机器可读证据，ming-session 会把它写进 degraded.json。 */
+        printf("[ming-wm] MINIMAL MODE (D1): map/raise/close only, "
+               "no frame, no composite\n");
+    } else {
+        printf("[ming-wm] renderer=%s\n", composite_renderer_name());
+    }
     fflush(stdout);
 
     /* 标题栏文字渲染器（DE-MING-2650 P1-4）：FreeType + fontconfig 取中文字体，
-     * 字形上传到 XRender glyphset。失败只是"标题栏无文字"，不影响其它功能。 */
-    g_title_text = ming_text_init(c, wm.screen->root_depth);
-    if (g_title_text != NULL) {
-        titlebar_redraw_all(&wm);   /* 接管已有窗口后补画标题 */
+     * 字形上传到 XRender glyphset。失败只是"标题栏无文字"，不影响其它功能。
+     * 契约 §4.1 D1：minimal 模式**不画标题栏** → 连渲染器都不初始化
+     * （它要建 glyphset、上传字形、分配 XRender 资源，正是降级机器上
+     * 最容易失败的一环，而且没有任何东西需要它）。 */
+    if (!wm.minimal) {
+        g_title_text = ming_text_init(c, wm.screen->root_depth);
+        if (g_title_text != NULL) {
+            titlebar_redraw_all(&wm);   /* 接管已有窗口后补画标题 */
+        }
+        xcb_flush(c);
     }
-    xcb_flush(c);
 
     /* 主事件循环。
      * 空闲等待策略（CPU 预算）：无合成任务时 20ms 轮询（ping 精度足够）；
@@ -2279,25 +2523,36 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace)
             if (xcb_connection_has_error(c) != 0) {
                 break;
             }
-            wm_ping_sweep(&wm);
-            /* 契约 §9 热插拔兜底：RandR 不保证为 --setmonitor 发事件，
-             * 所以按 MING_MONITOR_POLL_MS 主动对账一次。只在布局真变了时
-             * 才重算几何，正常情况是一次 get_monitors + 一次比较。 */
-            if (wm.randr_available) {
-                uint64_t now = now_ms();
-                if (now - wm.last_monitor_poll_ms >= MING_MONITOR_POLL_MS) {
-                    wm.last_monitor_poll_ms = now;
-                    if (monitors_refresh(&wm)) {
-                        printf("[ming-wm] monitor layout changed (poll): %zu monitor(s)\n",
-                               wm.monitor_count);
-                        fflush(stdout);
-                        ming_monitor_log(wm.monitors, wm.monitor_count);
-                        monitors_apply_layout_change(&wm);
+            /* 契约 §4.1 D1：minimal 模式不做 ping 心跳（它要求 _NET_WM_PING
+             * 协议与 PING 状态机，而 minimal 模式不维护每窗口状态），也不轮询
+             * 显示器（没有 workarea/最大化要重算）。只剩"呼吸"式 flush ——
+             * 保持极低的 CPU 占用正是降级机器最需要的。 */
+            if (!wm.minimal) {
+                wm_ping_sweep(&wm);
+                /* 契约 §9 热插拔兜底：RandR 不保证为 --setmonitor 发事件，
+                 * 所以按 MING_MONITOR_POLL_MS 主动对账一次。只在布局真变了时
+                 * 才重算几何，正常情况是一次 get_monitors + 一次比较。 */
+                if (wm.randr_available) {
+                    uint64_t now = now_ms();
+                    if (now - wm.last_monitor_poll_ms >= MING_MONITOR_POLL_MS) {
+                        wm.last_monitor_poll_ms = now;
+                        if (monitors_refresh(&wm)) {
+                            printf("[ming-wm] monitor layout changed (poll): %zu monitor(s)\n",
+                                   wm.monitor_count);
+                            fflush(stdout);
+                            ming_monitor_log(wm.monitors, wm.monitor_count);
+                            monitors_apply_layout_change(&wm);
+                        }
                     }
                 }
             }
             xcb_flush(c);
-            composite_poll();
+            /* 契约 §4.1 D1：minimal 模式**不初始化合成器**，自然也不轮询它。
+             * 调 composite_poll() 在未初始化时是 no-op，但"调了"这件事本身
+             * 会让后来者以为降级模式在跑合成 —— 所以显式跳过。 */
+            if (!wm.minimal) {
+                composite_poll();
+            }
             {
                 struct timespec ts = { 0, 20 * 1000 * 1000 };  /* 20 ms */
                 nanosleep(&ts, NULL);
@@ -2315,6 +2570,12 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace)
             handle_client_message(&wm, (xcb_client_message_event_t *)ev);
             break;
         case XCB_PROPERTY_NOTIFY: {
+            /* 契约 §4.1 D1：minimal 模式没有标题栏 → 没有要刷新的文字。
+             * 跳过整段（titlebar_redraw 在 g_title_text 为 NULL 时虽然安全，
+             * 但"为不存在的东西找客户端"只会让人误以为降级模式在画标题）。 */
+            if (wm.minimal) {
+                break;
+            }
             /* 应用改标题（_NET_WM_NAME / WM_NAME）→ 立刻重画标题栏。
              * 这是"设置标题后标题栏文字出现"的唯一触发点（DE-MING-2650
              * P1-4）：窗口在 manage 时可能还没有标题，之后才写属性。 */
@@ -2550,5 +2811,11 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace)
     composite_shutdown();       /* 连接断开：释放离屏 pixmap/picture/damage */
     ming_text_shutdown(g_title_text);   /* 标题栏 glyphset / 字体 / 纯色源 */
     g_title_text = NULL;
+    /* ICCCM 2.8：退出时释放 WM_S0 选择所有权，让下一个 --replace 能
+     * 走"探测到无 owner → 直接 acquire"的快路径，而不必等 MANAGER 握手。
+     * minimal 模式同样要放（它也可能被 --replace 顶替）。 */
+    xcb_set_selection_owner(c, XCB_WINDOW_NONE, wm.atoms.v[MING_ATOM_WM_S0],
+                            XCB_CURRENT_TIME);
+    xcb_flush(c);
     return MING_WM_EXIT_OK;
 }

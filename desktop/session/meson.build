@@ -32,6 +32,12 @@ session_sources = files(
   # main.c 不需要 #ifdef（降级路径只有一条，且只记一次日志）。
   'src/session-idle.c',
   'src/session-idle-x11.c',
+  # 降级状态机（de-ming-2650 P0：降级矩阵 D1–D4 的最后一个 P0）：
+  #   session-degrade.c  纯逻辑（崩溃窗口期 / degraded_until 到期重试 /
+  #                      degraded.json 序列化）+ 一小段文件层（原子写）
+  # 修复：旧 session-launch.c:154 对已降级组件返回 SUPERVISE_GIVE_UP
+  # → 永不重试，违反契约 §4.2 规则 4"每 60s 尝试一次自动恢复"。
+  'src/session-degrade.c',
 )
 
 session_cargs = []
@@ -121,6 +127,20 @@ if get_option('tests')
   #   但**不**压制 LOCK）、0=禁用该级、动作等级比较（幂等：只在升级时执行）、
   #   显示器通道与系统通道正交、设置默认值与归一化、零依赖 JSON 取值。
   # 只链 session-idle.c —— 不链 session-idle-x11.c（那需要真 X server）。
+  # 降级状态机纯逻辑（de-ming-2650 P0）：
+  #   崩溃计数与"连续 3 次 → D1"的**窗口期**（60s 内的相邻崩溃才算连续）、
+  #   降级态的设置/到期/重试/清除、RestartComponent 的无条件强制重试、
+  #   degraded.json 的序列化/解析/原子写。
+  # 只链 session-degrade.c —— 不碰真进程、不碰 X server。
+  test_degrade = executable(
+    'test-session-degrade',
+    files('tests/test-degrade.c', 'src/session-degrade.c'),
+    include_directories: include_directories('src'),
+    dependencies: [cmocka_dep],
+    install: false,
+  )
+  test('session-degrade', test_degrade, suite: 'session', timeout: 60)
+
   test_idle = executable(
     'test-session-idle',
     files('tests/test-idle.c', 'src/session-idle.c'),
@@ -137,5 +157,6 @@ summary({
   'caller identification': 'contract §0.5: uid AND pid-in-allowed-peers (0600, atomic write); token is M3/M5, see TOKEN-DESIGN.md',
   'idle/lock/blank': 'contract §1.9/§1.10/§2.5: idle_dim 300 / idle_sleep_display 600 / idle_suspend 1800 / lock_timeout 300; strategy (session-idle.c, unit-tested) split from X queries (session-idle-x11.c: MIT-SCREEN-SAVER idle, DPMS, fullscreen-inhibit)',
   'wm probe backend': session_xcb_dep.found() ? 'xcb (_NET_SUPPORTING_WM_CHECK)' : 'settle fallback (no libxcb)',
+  'degrade D1..D4': 'session-degrade.c: crash window (60s, 3 consecutive -> D1) + degraded_until retry every 60s + degraded.json (atomic, 0600) + RestartComponent force-clear (§4.2 rules 3/4)',
   'tests': get_option('tests'),
 }, section: 'ming-session')

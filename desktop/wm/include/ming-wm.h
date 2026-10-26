@@ -183,7 +183,14 @@ enum ming_wm_exit_code {
     /* --- EWMH（带 _NET_ 前缀）--- */ \
     XN(NET_WM_PING)                                              \
     XN(NET_WM_CM_S0)                                             \
-    XN(NET_WM_BYPASS_COMPOSITOR)
+    XN(NET_WM_BYPASS_COMPOSITOR)                                 \
+    /* --- WM 选择所有者（契约 §4.1 D2：--replace 的接管握手）---
+     * 标准 ICCCM 2.8 的做法：新 WM 先看 WM_S0 是否已有 owner，有则给它发
+     * MANAGER ClientMessage 请它退出，等它释放后再 acquire。**不能**只靠
+     * "再设一次 SubstructureRedirect" —— 已接管时那会直接 BadAccess，
+     * 而契约要求 --replace **接管**而不是失败退出（见 wm.c:takeover_redirect）。 */ \
+    XRAW(WM_S0)                                                  \
+    XRAW(MANAGER)
 
 /* 原子索引枚举，名字与上表一一对应。 */
 enum ming_wm_atom {
@@ -589,10 +596,119 @@ size_t ming_stack_order(const uint32_t *children, size_t nchild,
                         uint32_t *out, size_t cap);
 
 /* ---------------------------------------------------------------------------
+ * minimal.c —— `--minimal`（契约 §4.1 D1 内置最小 WM）的纯逻辑
+ *
+ * DE-MING-2650 P0：D1 的降级模式**复用同一个 ming-wm 进程**，因此差异必须
+ * 收敛成"少数可穷举的判定"，否则漏一处就是行为泄漏（例如降级后还在建 frame）。
+ * 这些函数不碰 xcb 连接，可在无 X server 的机器上全量单测。
+ * ------------------------------------------------------------------------- */
+
+/* minimal 模式"做/不做"的动作清单。前 5 项是契约点名的 map/raise/close
+ * 与接管、写 WM check；后 4 项是契约明令**不做**的（无装饰无合成）。
+ * 用清单而不是散落的 if，是为了让"降级模式到底降了什么"可以一眼读完、
+ * 也可以被单测逐条钉住。 */
+typedef enum {
+    MING_MINIMAL_OP_SUBSTRUCTURE_REDIRECT = 0, /* 接管 SubstructureRedirect（必须） */
+    MING_MINIMAL_OP_SUPPORTING_WM_CHECK,       /* 写 _NET_SUPPORTING_WM_CHECK（必须） */
+    MING_MINIMAL_OP_MAP,                       /* MapRequest → xcb_map_window（必须） */
+    MING_MINIMAL_OP_CONFIGURE_GEOMETRY,        /* ConfigureRequest 的尺寸/位置（必须） */
+    MING_MINIMAL_OP_CLOSE,                     /* _NET_CLOSE_WINDOW（必须） */
+    MING_MINIMAL_OP_CREATE_FRAME,              /* 建 frame / 画标题栏（**必须不做**） */
+    MING_MINIMAL_OP_COMPOSITE,                 /* 初始化合成器（**必须不做**） */
+    MING_MINIMAL_OP_MANAGE_FOCUS,              /* 管理 input focus（**必须不做**） */
+    MING_MINIMAL_OP_KEEP_CLIENT_LIST,          /* 维护 _NET_CLIENT_LIST（**必须不做**） */
+    MING_MINIMAL_OP_COUNT
+} ming_minimal_op;
+
+/* minimal 模式是否执行该动作。越界 op 一律 false（宁可少做，不可越界乱做）。 */
+bool ming_minimal_does(ming_minimal_op op);
+
+/* minimal 模式关心的事件类别（与 XCB_* 事件号**解耦**：纯逻辑模块不 include
+ * xcb，映射在 wm.c 里做，由接线用例兜住）。 */
+typedef enum {
+    MING_MINIMAL_EV_MAP_REQUEST = 0,
+    MING_MINIMAL_EV_CONFIGURE_REQUEST,
+    MING_MINIMAL_EV_CLIENT_MESSAGE,
+    MING_MINIMAL_EV_DESTROY_NOTIFY,
+    MING_MINIMAL_EV_UNMAP_NOTIFY,
+    MING_MINIMAL_EV_BUTTON_PRESS,
+    MING_MINIMAL_EV_BUTTON_RELEASE,
+    MING_MINIMAL_EV_MOTION_NOTIFY,
+    MING_MINIMAL_EV_EXPOSE,
+    MING_MINIMAL_EV_ENTER_NOTIFY,
+    MING_MINIMAL_EV_LEAVE_NOTIFY,
+    MING_MINIMAL_EV_OTHER
+} ming_minimal_event;
+
+/* minimal 模式是否处理该事件。只有 map / configure / client-message 三类。 */
+bool ming_minimal_handles(ming_minimal_event ev);
+
+/* ConfigureRequest 字段位（与 XCB_CONFIG_WINDOW_* 数值相同，但独立命名：
+ * 纯逻辑模块不依赖 xcb 头，且这些位是 ICCCM 语义而不是某个库的常量）。 */
+#define XCB_MINIMAL_CFG_X              0x0001u
+#define XCB_MINIMAL_CFG_Y              0x0002u
+#define XCB_MINIMAL_CFG_WIDTH          0x0004u
+#define XCB_MINIMAL_CFG_HEIGHT         0x0008u
+#define XCB_MINIMAL_CFG_BORDER_WIDTH   0x0010u
+#define XCB_MINIMAL_CFG_SIBLING        0x0020u
+#define XCB_MINIMAL_CFG_STACK_MODE     0x0040u
+
+typedef struct {
+    uint16_t apply_mask;         /* 要原样满足给客户端的字段（几何 + 边框） */
+    bool     stacking_requested; /* 客户端请求了叠放改动 */
+    bool     stacking_refused;   /* minimal 模式拒绝叠放改动（恒等于上者） */
+    bool     send_configure;     /* apply_mask 非空才发 configure（空 mask 会 BadValue） */
+} ming_minimal_configure_plan_t;
+
+/* 契约"仅 map/raise/close"：几何照做，叠放一律拒绝（minimal 模式没有层级
+ * 维护机制，接了也无法保持一致）。out 为 NULL 时安全返回。 */
+void ming_minimal_configure_plan(uint16_t request_mask,
+                                 ming_minimal_configure_plan_t *out);
+
+const char *ming_minimal_op_name(ming_minimal_op op);
+const char *ming_minimal_event_name(ming_minimal_event ev);
+
+/* ---------------------------------------------------------------------------
+ * takeover.c —— `--replace` 接管握手（契约 §4.1 D2）的纯逻辑
+ *
+ * 旧实现里 `--replace` **解析了但从未使用**：只赋值给 wm.replace 就再没人读，
+ * 于是崩溃重启时新进程照样以 MING_WM_EXIT_ALREADY_WM 退出，用户窗口永久
+ * 失去 WM。这段逻辑把"该不该接管 / 该不该先请旧 WM 退出 / 什么时候放弃"
+ * 抽出来，好让"3 次上限""没有 --replace 就放弃"这些边界被单测钉住。
+ * ------------------------------------------------------------------------- */
+
+/* 单次启动内允许的接管重试次数。**不是** D2 的"连续 3 次崩溃"计数：
+ * 那个计数在 session 侧（session-degrade.c），两者的窗口期语义不同。 */
+#define MING_TAKEOVER_MAX_ATTEMPTS 3u
+
+typedef struct {
+    bool     replace;              /* 命令行给了 --replace */
+    bool     wm_selection_owned;   /* WM_S0 选择已有 owner（XGetSelectionOwner 非 None） */
+    bool     redirect_taken;       /* SubstructureRedirect 已被别的客户端占用 */
+    unsigned attempt;              /* 本次启动内已尝试接管的次数（从 0 起） */
+} ming_takeover_state;
+
+typedef enum {
+    MING_TAKEOVER_ACQUIRE = 0,  /* 直接 acquire WM_S0 + 设 SubstructureRedirect */
+    MING_TAKEOVER_ASK_OLD_WM,   /* 发 MANAGER ClientMessage 请旧 WM 退出，等它释放 */
+    MING_TAKEOVER_GIVE_UP       /* 放弃（无 --replace，或重试用尽 → 调用方走 D1） */
+} ming_takeover_action;
+
+ming_takeover_action ming_takeover_decide(const ming_takeover_state *st);
+
+/* 等旧 WM 释放选择的时间上限（毫秒）；attempt 超过上限时返回 0。 */
+unsigned ming_takeover_wait_ms(unsigned attempt);
+
+const char *ming_takeover_action_name(ming_takeover_action a);
+
+/* ---------------------------------------------------------------------------
  * wm.c / input.c 的对外入口
  * ------------------------------------------------------------------------- */
-/* 主事件循环；接管 SubstructureRedirect 并运行直到连接断开或收到退出请求。 */
-int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace);
+/* 主事件循环；接管 SubstructureRedirect 并运行直到连接断开或收到退出请求。
+ * minimal = true 时进入契约 §4.1 D1 的内置最小 WM 模式（不建 frame、
+ * 不初始化合成器、不画标题栏），见 minimal.c 顶部的设计说明。 */
+int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
+           bool minimal);
 
 #ifdef __cplusplus
 }

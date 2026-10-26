@@ -20,6 +20,7 @@
 #include "session-autostart-run.h"
 #include "session-lifecycle.h"
 #include "session-peers.h"   /* 契约 §0.5：allowed-peers PID 集合（uid+pid 双条件） */
+#include "session-degrade.h" /* 降级状态机：degraded_until / 60s 自动恢复 / degraded.json */
 #include "session-idle.h"    /* 空闲策略纯逻辑（契约 §1.9 / §1.10 / §2.5） */
 #include "session-idle-x11.h"/* 空闲的 X 薄层：空闲秒数 / DPMS / 全屏窗口 / 背光 */
 
@@ -68,6 +69,19 @@ static char g_allowed_peers_path[600];
 /* fail-closed 开关：allowed-peers **写失败**后置位，此后非 root 一律拒绝。
  * 理由见 peers_persist() 的注释（选 fail-closed，不选 fail-open）。 */
 static bool g_peers_unavailable;
+
+/* 契约 §4.1 D1–D4 + §4.2 规则 3/4：每个可降级组件一份降级状态。
+ *
+ * 为什么状态放在这里、逻辑放在 session-degrade.c：本文件是"执行层"（fork、
+ * kill、读时钟、写文件），决策层必须能在 cmocka 里穷举 60 秒的边界 ——
+ * 那些边界在真机上要等 60s × N 轮才可能观察到，手工测试几乎不可能稳定
+ * 复现（修复前的缺陷"降级后永不重试"正是这样活下来的）。
+ *
+ * 下标用 ming_degrade_component（wm/shell/settings），不是 ming_component：
+ * 只有这三个有"降级态"概念，其余组件崩溃就是重启（契约 D5–D8）。 */
+static ming_degrade_state g_degrade[DEGRADE_COMP_COUNT];
+/* degraded.json 的路径；空串 = 没有 XDG_RUNTIME_DIR（IPC 也起不来）。 */
+static char g_degraded_path[600];
 
 /* ------------------------------------------------------------------ */
 /* 结构化日志：~/.local/state/ming/session.log（0600，只记事件与错误）    */
@@ -296,27 +310,176 @@ static void peers_shutdown(void)
 /* 启动一个组件并按契约做就绪探测 / 重试 / 降级                          */
 /* ------------------------------------------------------------------ */
 
+/* 当前单调毫秒（契约 §7.4 精神：计时一律 CLOCK_MONOTONIC，禁止墙钟）。
+ * 降级状态的"到期"与崩溃窗口期都用它，跨 NTP 跳变也不会误判。 */
+static int64_t now_ms_monotonic(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + (int64_t)(ts.tv_nsec / 1000000);
+}
+
+/* 墙钟秒（degraded.json 的 since 字段用）。
+ * 为什么这里**必须**用墙钟而不是单调钟：这个字段是写给 UI/人看的
+ * "从什么时候开始降级"，单调钟的零点在重启后无意义（会显示 1970 年）。
+ * 两者分工明确：**判定**用单调钟，**展示**用墙钟。 */
+static int64_t now_sec_wallclock(void)
+{
+    return (int64_t)time(NULL);
+}
+
+static int degrade_index(ming_component comp)
+{
+    switch (comp) {
+    case COMP_WM:       return DEGRADE_COMP_WM;
+    case COMP_SHELL:    return DEGRADE_COMP_SHELL;
+    case COMP_SETTINGS: return DEGRADE_COMP_SETTINGS;
+    default:            return -1;   /* 其余组件没有"降级态"概念（D5–D8 只重启） */
+    }
+}
+
+/* 契约 §4.2 规则 3"降级必须可见"：把当前降级集合**原子写**进
+ * $XDG_RUNTIME_DIR/ming/degraded.json。
+ *
+ * 为什么是"写文件"而不是"弹通知"：通知守护与顶栏都住在 ming-shell 里，
+ * 而 D3/D4 恰恰是 shell 起不来/崩了 —— 在 shell 里做提示，最需要提示的
+ * 那一刻恰恰没有提示器（自举悖论）。所以本轮的分工是：
+ *   · session 只负责**如实记录状态**（它永远在，是会话 leader）；
+ *   · 显示责任交给 M3/M5 的 shell / settings（启动时读一次这个文件）。
+ * 这是 M3 之前唯一不依赖"被降级组件自身"的方案。
+ *
+ * 全恢复（没有任何组件降级）→ **删除**文件，而不是留下 {"components":{}}：
+ * 空对象会让 UI 以为"有降级信息可读"，于是每次启动都去解析一个空文件。 */
+static void degrade_persist(const char *why)
+{
+    char body[2048];
+    int n;
+
+    if (g_degraded_path[0] == '\0')
+        return;   /* 没有 XDG_RUNTIME_DIR：IPC 本身也起不来，无从记录 */
+
+    n = ming_degrade_json_serialize(g_degrade, DEGRADE_COMP_COUNT,
+                                    body, sizeof(body));
+    if (n < 0) {
+        /* 序列化失败（缓冲区不足/调用方 bug）→ **保留旧文件**。
+         * 写半截 JSON 会让 UI 解析失败 → 降级提示消失；
+         * 而"误当成全恢复去删文件"更糟（规则 3 直接失效）。 */
+        log_event("degrade-file", "session", "serialize failed; keeping old file",
+                  -1, 0);
+        return;
+    }
+    if (n == 0) {
+        /* 全恢复：删文件（幂等）。只在"确实曾经写过"时才记事件，
+         * 否则每轮监督都会刷一行日志。 */
+        if (ming_degrade_remove_file(g_degraded_path) == 0) {
+            if (why != NULL && strcmp(why, "periodic") != 0) {
+                log_event("degrade-file", "session",
+                          "degraded.json removed (all components recovered)", 0, 0);
+            }
+        } else {
+            log_event("degrade-file", "session", "cannot remove degraded.json",
+                      -1, 0);
+        }
+        return;
+    }
+    if (ming_degrade_write_file(g_degraded_path, body, (size_t)n) == 0) {
+        if (why != NULL && strcmp(why, "periodic") != 0) {
+            log_event("degrade-file", "session", "degraded.json written", 0, 0);
+        }
+    } else {
+        log_event("degrade-file", "session", "cannot write degraded.json", -1, 0);
+    }
+}
+
+static void degrade_path_init(void)
+{
+    const char *runtime = getenv("XDG_RUNTIME_DIR");
+    if (runtime == NULL || runtime[0] == '\0') {
+        g_degraded_path[0] = '\0';
+        return;
+    }
+    snprintf(g_degraded_path, sizeof(g_degraded_path), "%s/ming/degraded.json",
+             runtime);
+}
+
+/* 组件进入降级态（D1 / D3）。旧的 mark_degraded 只打一行日志、置一个 bool，
+ * 于是"降级"在系统里没有任何可观测的后果：既没有状态文件（规则 3 的
+ * "可见"无从谈起），也没有到期时间（规则 4 的"可恢复"无从谈起）。
+ * 现在它做三件事：
+ *   1) 更新纯逻辑状态机（level / since / reason / retry_at = now + 60s）
+ *   2) 置 child->sup.degraded（既有字段，GetStatus 的 phase 靠它）
+ *   3) 原子写 degraded.json（规则 3） */
 static void mark_degraded(ming_component comp, ming_degrade d)
 {
     ming_child *c = &g_children[comp];
-    c->sup.degraded = true;
     const ming_component_spec *spec = ming_component_table(NULL);
-    switch (d) {
-    case DEGRADE_WM_BUILTIN:
-    case DEGRADE_WM_BUILTIN_AFTER3:
-        /* D1：内置最小 WM 模式 + 通知（M2 阶段以日志 + 状态字段承载） */
-        log_event("degrade", spec[comp].name, "D1 builtin-minimal-wm", 0,
+    int idx = degrade_index(comp);
+
+    c->sup.degraded = true;
+
+    if (idx >= 0) {
+        ming_degrade_level level = DEGRADE_LEVEL_RESTART_ONLY;
+        const char *reason = "generic";
+
+        switch (d) {
+        case DEGRADE_WM_BUILTIN:
+            level = DEGRADE_LEVEL_MINIMAL;
+            reason = "D1 builtin-minimal-wm: ming-wm did not become ready";
+            break;
+        case DEGRADE_WM_BUILTIN_AFTER3:
+            level = DEGRADE_LEVEL_MINIMAL;
+            reason = "D1 builtin-minimal-wm after 3 consecutive crashes (D2)";
+            break;
+        case DEGRADE_SHELL_NOBAR:
+            level = DEGRADE_LEVEL_NOBAR;
+            reason = "D3 no-dock-topbar: ming-shell did not become ready";
+            break;
+        default:
+            break;
+        }
+        /* 契约 §4.1 "用户可见"列的文案由纯逻辑层按 level 冻结（
+         * ming_degrade_default_message），这里只传 level 与诊断原因 ——
+         * UI 拿 degraded.json 的 message 字段原样显示即可。 */
+        ming_degrade_enter(&g_degrade[idx], level,
+                           now_ms_monotonic(),      /* 到期判定：单调钟 */
+                           now_sec_wallclock(),     /* since 展示：墙钟 */
+                           reason);
+        log_event("degrade", spec[comp].name, reason, 0, c->sup.restart_count);
+    } else {
+        /* 可选组件（store/updated/…）：崩溃即重启，不构成降级态。
+         * 仍然记一行日志，但不进 degraded.json（否则 UI 会弹一个用户
+         * 无法理解的提示，把真正的降级信息淹掉）。 */
+        log_event("degrade", spec[comp].name, "generic (no degrade state)", 0,
                   c->sup.restart_count);
-        break;
-    case DEGRADE_SHELL_NOBAR:
-        /* D3：无 dock/顶栏运行 + 右上角常驻"应用"按钮 */
-        log_event("degrade", spec[comp].name, "D3 no-dock-topbar", 0,
-                  c->sup.restart_count);
-        break;
-    default:
-        log_event("degrade", spec[comp].name, "generic", 0, c->sup.restart_count);
-        break;
     }
+    degrade_persist("enter");
+}
+
+/* 组件恢复正常：清除降级态并重写 degraded.json（全恢复时会删文件）。
+ * 返回 true = 之前**确实**在降级（调用方据此记一条恢复事件，
+ * 避免每轮监督都刷"已恢复"日志）。 */
+static bool clear_degraded(ming_component comp, const char *why)
+{
+    ming_child *c = &g_children[comp];
+    int idx = degrade_index(comp);
+    bool was = false;
+
+    if (idx >= 0) {
+        was = ming_degrade_is_degraded(&g_degrade[idx]);
+        if (was)
+            ming_degrade_clear(&g_degrade[idx]);
+    }
+    if (c->sup.degraded) {
+        c->sup.degraded = false;
+        was = true;
+    }
+    if (was) {
+        const ming_component_spec *spec = ming_component_table(NULL);
+        log_event("recovered", spec[comp].name,
+                  why != NULL ? why : "component healthy", 0, c->sup.restart_count);
+        degrade_persist("clear");
+    }
+    return was;
 }
 
 /* ------------------------------------------------------------------ */
@@ -413,7 +576,7 @@ static int launch_component(ming_component comp)
         return 0;
     }
 
-    if (ming_spawn(s, NULL, c) < 0) {
+    if (ming_spawn(s, NULL, NULL, c) < 0) {
         log_event("spawn-failed", s->name, strerror(errno), -1, c->sup.restart_count);
         if (!s->critical)
             return 0; /* 可选组件 spawn 失败：跳过，不阻塞会话（§4.2 规则 1） */
@@ -468,7 +631,7 @@ static int launch_component(ming_component comp)
             if (c->running)
                 ming_stop_child(c, MING_SESSION_STOP_GRACE_MS);
             (void)ming_reap(c); /* 兜底：确保上一次的进程被回收 */
-            if (ming_spawn(s, NULL, c) < 0) {
+            if (ming_spawn(s, NULL, NULL, c) < 0) {
                 log_event("respawn-failed", s->name, strerror(errno), -1,
                           c->sup.restart_count);
                 return s->critical ? -1 : 0;
@@ -581,17 +744,135 @@ static void recheck_ready_after_respawn(ming_component comp)
     }
 }
 
+/* 契约 §4.1 D2 / D4：重启一个组件时该带什么参数。
+ *
+ * D2：「ming-wm 运行中崩溃 → 立即 ming-wm --replace（**保留 X 连接**）」
+ *     —— 不带 --replace 的话，新进程会看到 SubstructureRedirect 已被占
+ *     （其实是**自己**崩溃前占的，X server 还没清理完），于是以
+ *     MING_WM_EXIT_ALREADY_WM 退出 → 无限重启 → 用户桌面永久没有 WM。
+ *     这是 D2 的核心，不是可选优化。
+ * D4：「shell 运行中崩溃 → 立即重启（≤1s）」—— shell 不需要额外参数。
+ * D1：降级态下的 wm 重启用 --minimal（见 degraded_respawn_args）。 */
+static const char *const *respawn_args_for(ming_component comp)
+{
+    static const char *const wm_replace[] = { "--replace", NULL };
+    static const char *const wm_minimal[] = { "--minimal", NULL };
+    static const char *const none[] = { NULL };
+
+    if (comp == COMP_WM) {
+        int idx = degrade_index(COMP_WM);
+        /* 已进 D1（minimal）→ 重启用 --minimal；否则走 D2 的 --replace。 */
+        if (idx >= 0 && g_degrade[idx].level == DEGRADE_LEVEL_MINIMAL)
+            return wm_minimal;
+        return wm_replace;
+    }
+    return none;
+}
+
+/* 契约 §4.2 规则 4：「ming-session **每 60s** 尝试一次自动恢复」。
+ *
+ * 修复的缺陷：旧实现（session-launch.c:154）是
+ *   `return st->degraded ? SUPERVISE_GIVE_UP : SUPERVISE_RESTART;`
+ * —— 组件一旦降级就**永久放弃**，只等人工 RestartComponent。于是 wm 崩过
+ * 3 次之后桌面永久没有装饰，除非用户自己发现并手动重启组件。
+ *
+ * 现在的语义：降级 ≠ 放弃。降级态里记一个 degraded_until（= now + 60s），
+ * 主循环每轮检查，到期就**重试一次**拉起：
+ *   · 成功（就绪探测通过）→ 清除降级态 + 删/改写 degraded.json
+ *   · 失败 → 计数 +1，retry_at 推后 60s（契约写的是"每 60s 一次"，
+ *            不是指数退避）；连续失败 MING_DEGRADE_RETRY_MAX_FAILURES 次
+ *            后停止自动重试，但**保留降级态**（degraded.json 继续如实记录），
+ *            且 RestartComponent 仍可强制再来（见 do_restart_component）。 */
+static void degrade_auto_recover(ming_component comp, int64_t now)
+{
+    const ming_component_spec *spec = ming_component_table(NULL);
+    ming_child *c = &g_children[comp];
+    int idx = degrade_index(comp);
+    char detail[192];
+
+    if (idx < 0)
+        return;                                   /* 无降级态的组件 */
+    if (!ming_degrade_is_degraded(&g_degrade[idx]))
+        return;
+    if (!ming_degrade_should_auto_retry(&g_degrade[idx]))
+        return;                                   /* 自动重试用尽 */
+    if (!ming_degrade_retry_due(&g_degrade[idx], now))
+        return;                                   /* 还没到 60s */
+
+    snprintf(detail, sizeof(detail), "auto-recover attempt %u (D%s)",
+             g_degrade[idx].retry_failures + 1u,
+             g_degrade[idx].level == DEGRADE_LEVEL_MINIMAL ? "1" : "3");
+    log_event("degrade-retry", spec[comp].name, detail, 0, c->sup.restart_count);
+
+    /* 先把旧进程收干净（可能还活着但从未就绪 —— D1/D3 的典型形态）。 */
+    if (c->running) {
+        ming_stop_child(c, MING_SESSION_STOP_GRACE_MS);
+        peers_remove_pid(c->pid, spec[comp].name);
+    }
+    (void)ming_reap(c);
+    c->ready = false;
+
+    /* 关键：**不清降级态**再拉起。若拉起失败，降级态必须继续如实存在
+     * （规则 3），否则 UI 会先看到"恢复了"再看到"又降级了"—— 两次提示。 */
+    if (ming_spawn(&spec[comp], NULL, respawn_args_for(comp), c) < 0) {
+        log_event("degrade-retry-failed", spec[comp].name, "spawn failed",
+                  -1, c->sup.restart_count);
+        ming_degrade_note_retry(&g_degrade[idx], now, false);
+        degrade_persist("retry-failed");
+        return;
+    }
+    peers_add_pid(c->pid, spec[comp].name);
+    g_total_restarts++;
+    c->sup.restart_count++;
+
+    {
+        unsigned wait_ms = ming_probe_wait_ms(comp, spec[comp].ready_ms);
+        char diag[256] = "";
+        bool ok = ming_probe_ready_ex(comp, c, wait_ms, diag, sizeof(diag));
+        if (ok) {
+            c->ready = true;
+            ming_degrade_note_retry(&g_degrade[idx], now, true);
+            (void)clear_degraded(comp, "auto-recovered after degraded period");
+            log_event("degrade-recovered", spec[comp].name,
+                      diag[0] ? diag : "ready after auto-recover",
+                      0, c->sup.restart_count);
+        } else {
+            c->ready = false;
+            ming_degrade_note_retry(&g_degrade[idx], now, false);
+            log_event("degrade-retry-failed", spec[comp].name,
+                      diag[0] ? diag : "still not ready", -1, c->sup.restart_count);
+            degrade_persist("retry-failed");
+        }
+    }
+}
+
 static void supervise_once(void)
 {
     const ming_component_spec *spec = ming_component_table(NULL);
+    int64_t now = now_ms_monotonic();
 
     /* 每轮先把所有已退出子进程收干净（含锁屏与孤儿），再判存活。 */
     reap_all_orphans();
 
     for (int i = 0; i < COMP_COUNT; i++) {
         ming_child *c = &g_children[i];
+        int didx = degrade_index((ming_component)i);
+
         if (strcmp(spec[i].binary, "(internal)") == 0)
             continue;
+
+        /* 契约 §4.2 规则 4：**先**处理降级态到期的自动恢复，再处理存活判定。
+         * 顺序有讲究：降级态的组件可能"活着但从未就绪"（c->pid > 0、
+         * running 为真），只看存活判定会一路 SUPERVISE_OK 永不重试。
+         * 这正是修复前"降级后永不恢复"的形态之一。 */
+        if (didx >= 0 && ming_degrade_is_degraded(&g_degrade[didx])) {
+            degrade_auto_recover((ming_component)i, now);
+            /* 自动恢复可能刚拉起一个新进程 → 本轮不再重复处理。 */
+            if (g_shutdown_requested)
+                return;
+            continue;
+        }
+
         if (c->pid <= 0)
             continue;
         int rc = ming_reap(c);
@@ -623,8 +904,33 @@ static void supervise_once(void)
 
         switch (act) {
         case SUPERVISE_DEGRADE_WM:
+            /* 契约 §4.1 D2：连续 3 次崩溃 → 进 D1（内置最小 WM）。
+             * 注意 **不** 置 given_up：旧实现置了 given_up，于是 wm 再也
+             * 不会被拉起，而 D1 要求"用内置最小 WM 模式"—— 那是一个**要跑
+             * 起来的进程**（--minimal），不是"什么都不跑"。§4.2 规则 1
+             * 「桌面永远可用」要求任何时刻都有一个 WM 在管窗口。 */
             mark_degraded(COMP_WM, DEGRADE_WM_BUILTIN_AFTER3);
-            c->sup.given_up = true;
+            /* 立即用 --minimal 拉起（不等 60s）：用户此刻没有 WM，
+             * 每一秒都是"桌面不可用"。D1 的降级态只影响**下一次**重启的
+             * 参数，不阻止这次兜底启动。 */
+            if (c->running) {
+                ming_stop_child(c, MING_SESSION_STOP_GRACE_MS);
+                peers_remove_pid(c->pid, spec[i].name);
+            }
+            (void)ming_reap(c);
+            if (ming_spawn(&spec[i], NULL, respawn_args_for((ming_component)i),
+                           c) == 0) {
+                peers_add_pid(c->pid, spec[i].name);
+                g_total_restarts++;
+                c->sup.restart_count++;
+                log_event("respawn", spec[i].name,
+                          "D1 fallback: started with --minimal", 0,
+                          c->sup.restart_count);
+                recheck_ready_after_respawn((ming_component)i);
+            } else {
+                log_event("respawn-failed", spec[i].name,
+                          "D1 --minimal spawn failed", -1, c->sup.restart_count);
+            }
             continue;
         case SUPERVISE_SKIP_OOBE:
             log_event("degrade", spec[i].name, "D14 oobe skipped", exit_code,
@@ -648,13 +954,41 @@ static void supervise_once(void)
             if (g_shutdown_requested)
                 return;
         }
-        if (ming_spawn(&spec[i], NULL, c) == 0)
+        /* 契约 §4.1 D2：wm 崩溃重启走 --replace（保留 X 连接与已有窗口）。 */
+        if (ming_spawn(&spec[i], NULL, respawn_args_for((ming_component)i),
+                       c) == 0) {
             peers_add_pid(c->pid, spec[i].name);  /* 崩溃重启：新 pid 入集合 */
+        }
         g_total_restarts++;
-        c->sup.last_restart_ms = (int64_t)time(NULL) * 1000;
+        c->sup.last_restart_ms = now_ms_monotonic();
         log_event("respawn", spec[i].name, "after crash", 0, c->sup.restart_count);
         /* 重启后必须重新验证就绪：否则 components_up 又会变成假象。 */
         recheck_ready_after_respawn((ming_component)i);
+
+        /* 契约 §4.1 D2：**连续 3 次崩溃 → 进 D1**。窗口期判定在纯逻辑层
+         * （session-degrade.c）：相邻两次崩溃间隔 > 60s 就不算"连续"。
+         * 这条窗口期不是可选的严谨性 —— 没有它，一台跑一天的机器上 wm 在
+         * 09:00/14:00/20:00 各崩一次（每次都被成功 --replace 恢复、用户毫无
+         * 感知）就会被误判"连续 3 次"并把桌面永久降级到 minimal。 */
+        if (didx >= 0 && dead) {
+            unsigned n = ming_degrade_note_crash(&g_degrade[didx], now,
+                                                 (ming_degrade_component)didx);
+            if (ming_degrade_crash_limit_reached(&g_degrade[didx])) {
+                log_event("degrade", spec[i].name,
+                          "3 consecutive crashes within window -> D1", exit_code,
+                          c->sup.restart_count);
+                mark_degraded((ming_component)i,
+                              (ming_component)i == COMP_WM
+                                  ? DEGRADE_WM_BUILTIN_AFTER3
+                                  : DEGRADE_SHELL_NOBAR);
+            } else {
+                char d[96];
+                snprintf(d, sizeof(d), "consecutive crash %u/%u", n,
+                         MING_DEGRADE_CRASH_LIMIT);
+                log_event("crash-streak", spec[i].name, d, exit_code,
+                          c->sup.restart_count);
+            }
+        }
     }
 }
 
@@ -870,7 +1204,7 @@ static void do_lock(void)
     sync_locked_state("stale locked state cleared before spawn");
     const ming_component_spec lock_spec = { "lock", "ming-lock", PHASE_SHELL,
                                             false, false, 0, READY_PROBE_NONE };
-    if (ming_spawn(&lock_spec, NULL, c) < 0) {
+    if (ming_spawn(&lock_spec, NULL, NULL, c) < 0) {
         /* D13：200ms 无首帧 → 回退 loginctl lock-session；M2 记日志。
          * spawn 失败：没有进程就绝不能留 locked=true，否则会话永久锁死。 */
         sync_locked_state("spawn failed, locked state cleared");
@@ -1554,7 +1888,29 @@ static restart_comp_result do_restart_component(const char *name)
     c->sup.given_up = false;
     c->sup.degraded = false;
     c->ready = false;
-    if (ming_spawn(s, NULL, c) < 0) {
+
+    /* 契约 §4.2 规则 4 后半：「RestartComponent() 必须能从**任何**降级状态
+     * 恢复回正常」。旧实现只清了 c->sup 的两个 bool，**没清** session-degrade
+     * 的状态机 —— 于是 wm 已经进了 D1（level=minimal），用户手动
+     * RestartComponent 拉起来的仍会是 --minimal（因为 respawn_args_for 看
+     * 的正是 g_degrade[].level），"手动恢复"永远恢复不到带装饰的正常 WM。
+     * 这是"降级不可恢复"的第二个形态（第一个是自动重试永不发生）。
+     *
+     * ming_degrade_force_retry 的关键语义：**无条件**清降级态并让重试立即
+     * 到期 —— 不检查 retry_failures、不检查退避时间。用户显式表达"现在就试"
+     * 的意图，任何"还在退避中，请稍候"都是在跟用户对着干，而且会让
+     * "恢复不了"这个结论无法被证伪。 */
+    {
+        int didx = degrade_index(comp);
+        if (didx >= 0) {
+            ming_degrade_force_retry(&g_degrade[didx], now_ms_monotonic());
+            ming_degrade_clear(&g_degrade[didx]);
+            ming_degrade_clear_crashes(&g_degrade[didx]);
+        }
+    }
+    /* 降级态已清 → respawn_args_for() 现在返回 wm 的 --replace
+     * （正常模式），而不是 --minimal。这正是"能恢复回正常"的落地。 */
+    if (ming_spawn(s, NULL, respawn_args_for(comp), c) < 0) {
         log_event("restart-component-failed", alias, "spawn failed", -1,
                   c->sup.restart_count);
         return RESTART_COMP_FAILED;
@@ -2057,6 +2413,21 @@ int main(void)
     peers_path_init();
     ming_peer_set_init(&g_allowed_peers);
     peers_persist("init (empty)");
+
+    /* 契约 §4.2 规则 3/4：降级状态机的初始状态 + degraded.json 的位置。
+     * 必须**在拉起第一个组件之前**建好：launch_component 里就可能进降级态
+     * （D1/D3 的就绪超时），那时 degrade_persist() 要能立刻写出文件。
+     * 启动时**先删掉旧的 degraded.json** —— 它是上一个会话的残留，本次会话
+     * 尚未降级；留着会让 UI 一登录就显示"桌面效果已简化"（假提示，
+     * 违反规则 3 的本意：可见 ≠ 谎报）。 */
+    degrade_path_init();
+    for (int di = 0; di < DEGRADE_COMP_COUNT; di++)
+        ming_degrade_init(&g_degrade[di], (ming_degrade_component)di);
+    if (g_degraded_path[0] != '\0') {
+        if (ming_degrade_remove_file(g_degraded_path) == 0)
+            log_event("degrade-file", "session",
+                      "stale degraded.json removed at session start", 0, 0);
+    }
 
     /* 3..14 按 §3 的冻结顺序逐组件拉起。 */
     for (int i = 0; i < COMP_COUNT; i++) {
