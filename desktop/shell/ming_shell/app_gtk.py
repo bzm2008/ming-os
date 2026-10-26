@@ -46,6 +46,7 @@ class ShellApplication(Gtk.Application):
         self._tokens_detail = ""
         self._ipc_sources = []
         self._notifications = None
+        self._dock = None
 
     # -- 生命周期 -----------------------------------------------------
     def do_startup(self):
@@ -55,6 +56,7 @@ class ShellApplication(Gtk.Application):
         _log("tokens: " + self._tokens_detail)
         self._attach_ipc()
         self._attach_notifications()
+        self._attach_dock()
 
     def do_activate(self):
         if self._topbar is None:
@@ -69,6 +71,12 @@ class ShellApplication(Gtk.Application):
 
     def do_shutdown(self):
         self._detach_ipc()
+        if self._dock is not None:
+            try:
+                self._dock.stop()
+            except Exception as exc:            # noqa: BLE001 - 退出路径不能抛
+                _log("dock stop failed: %s" % exc)
+            self._dock = None
         if self._notifications is not None:
             try:
                 self._notifications.unexport()
@@ -96,6 +104,36 @@ class ShellApplication(Gtk.Application):
             return False
         self._notifications = daemon
         return True
+
+    # -- dock 接线 ------------------------------------------------------
+    def _attach_dock(self):
+        """创建并显示 dock（契约 §1.4 dock.*；策略在 dock_model.py）。
+
+        为什么在 do_startup 里：dock 与通知守护一样必须**早于**用户窗口出现 ——
+        否则 session 拉起 shell 后先是"没有 dock"，几百毫秒后才补上，看起来
+        像崩溃。此时令牌已装好（do_startup 第一件事），CSS 全局可用。
+
+        失败不致命：dock 起不来时外壳照常运行（顶栏 + 通知仍然在），
+        只记一行日志。所以这里把异常全接住，绝不往上抛。
+        """
+        from .dock import Dock
+        try:
+            dock = Dock(self, tokens=self._tokens,
+                        tokens_detail=self._tokens_detail)
+            dock.present()
+        except Exception as exc:                # noqa: BLE001 - 外壳不能因此崩
+            _log("dock failed: %s" % exc)
+            self._dock = None
+            return False
+        self._dock = dock
+        _log("dock presented (%s)" % (
+            "override-redirect" if dock.override_redirect else "managed"))
+        return True
+
+    @property
+    def dock(self):
+        """供验收/排障读取（例如问"dock 起来了吗、是 OR 吗"）。"""
+        return self._dock
 
     @property
     def notifications(self):
