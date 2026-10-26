@@ -10,10 +10,22 @@
 #   3. 写回映射（theme → appearance.theme + appearance.dark；care → care.enabled）
 #   4. 纯函数性（不修改入参 —— 调用方可能还要用旧值做对比）
 #   5. 契约 §0.1：未知枚举回退 auto，不崩
-
+#
+# 跑法：
+#   python3 -m unittest discover -s desktop/oobe/tests -p 'test_*.py' -v
+import os
+import sys
 import unittest
 
-import oobe_model as M
+# `oobe_model.py` 与 `tests/` 同级（都在 desktop/oobe/ 下），不是子包。
+# 与 desktop/shell/tests/test_launcher_model.py 同一套写法：把包根塞进 sys.path，
+# 这样从仓库根 discover 也能 import（否则 ModuleNotFoundError）。
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_PKG_ROOT = os.path.dirname(_HERE)          # desktop/oobe
+if _PKG_ROOT not in sys.path:
+    sys.path.insert(0, _PKG_ROOT)
+
+import oobe_model as M                       # noqa: E402
 
 
 class NextStepTests(unittest.TestCase):
