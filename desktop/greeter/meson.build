@@ -13,6 +13,7 @@ adwaita_dep = dependency('libadwaita-1', version: '>= 1.2')
 greeter_sources = files(
   'src/main.c',
   'src/greeter-ipc.c',
+  'src/greeter-power.c',
 )
 
 ming_greeter = executable(
@@ -40,8 +41,26 @@ test_start_session_env = executable(
 test('greeter-start-session-env', test_start_session_env,
      suite: 'greeter', timeout: 120)
 
+# 关机/重启按钮回归测试：请求路径构造、errno 失败分类、目录安全性、状态机、
+# 原子写（.tmp + rename，不留半截文件）。
+# 与 test-start-session-env 的关键差别：greeter-power.c **不依赖 GTK/GLib**，
+# 所以这个目标在 macOS 上也能真编译真运行（deb-cross-check 亦可通过），
+# 不像 main.c 那样受 glibconfig.h 缺失的打包限制拖累。
+# 因为它不含系统头，所以**不需要** -Wno-pedantic —— 让 warning_level=3 +
+# werror=true 全量生效（已实测 pedantic-clean）。
+test_greeter_power = executable(
+  'test-greeter-power',
+  files('tests/test-greeter-power.c', 'src/greeter-power.c'),
+  include_directories: include_directories('src'),
+  install: false,
+)
+
+test('greeter-power-request', test_greeter_power,
+     suite: 'greeter', timeout: 60)
+
 summary({
   'ming-greeter': 'M2: greetd-ipc client + GTK4/libadwaita login UI',
   'mock greetd': 'tests/mock-greetd.py (protocol conformance, --auth-flow)',
-  'greeter tests': 'test-start-session-env (P2-2 bounded payload)',
+  'greeter tests': 'test-start-session-env (P2-2 bounded payload); '
+                   'test-greeter-power (shutdown/reboot request, no GTK)',
 }, section: 'ming-greeter')

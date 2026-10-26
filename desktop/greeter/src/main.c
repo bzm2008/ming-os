@@ -8,6 +8,7 @@
  * 负责人：ming-greeter（登录界面）
  */
 #include "greeter-ipc.h"
+#include "greeter-power.h"
 
 #include <adwaita.h>
 #include <glib.h>
@@ -44,10 +45,14 @@ typedef struct {
     greetd_auth_type input_mode;  /* 当前在收集哪种输入 */
     bool authing;
     bool started;
+
+    /* 电源请求态（关机/重启）。见 greeter-power.h 的状态机。 */
+    greeter_power_state power_state;
 } GreeterApp;
 
 static GreeterApp g_app = { .greetd_fd = -1,
-                            .input_mode = GREETD_AUTH_SECRET };
+                            .input_mode = GREETD_AUTH_SECRET,
+                            .power_state = GREETER_POWER_IDLE };
 
     /* 用户清单（M2：/etc/passwd 解析，uid>=1000 或 root；真机由 AccountsService 提供） */
 typedef struct {
@@ -400,32 +405,109 @@ static void on_password_activate(GtkPasswordEntry *entry, gpointer user_data)
     do_login();
 }
 
-static void do_power_action(const char *kind)
+/* ------------------------------------------------------------------ */
+/* 关机 / 重启                                                          */
+/* ------------------------------------------------------------------ */
+
+/* 契约依据（docs/design/）：
+ *  - ipc-summary.md §8 判断 4：「关机/重启/注销/挂起只有 ming-session 能执行。」
+ *    greeter 阶段**没有** ming-session，所以 greeter 只能**提交请求**，
+ *    不能自己执行动作 —— 这也是本模块不直接调 logind 的原因。
+ *  - dbus-api.md §7.2 的 Manager.PowerOff/Reboot 是**会话侧**路径；
+ *    dbus-api.md:492 明说「polkit 交互在 greeter 阶段不可用」，
+ *    所以走 system bus 调 login1 在 greeter 里必然拿不到授权。
+ *  - ipc-summary.md 降级原则 3「降级必须可见」同样适用于这里：
+ *    失败/无人响应都必须在界面上说出来，绝不静默。
+ *
+ * 因此实现为：原子写请求文件 + 用户可见的过渡态 + 超时后明确告知没人处理。
+ * 消费者不在 greeter 内（本任务只改 greeter/）——见 greeter-power.h 与交付说明。
+ */
+
+/* 电源请求的"正在等待"计时器。超时后必须告诉用户系统没响应，
+ * 而不是让界面永远停在"正在关机…"（那和原缺陷一样是死路）。 */
+static guint g_power_timeout_id;
+static greeter_power_kind g_power_kind = GREETER_POWER_SHUTDOWN;
+
+static void power_set_busy(bool busy)
 {
-    /* 契约：关机/重启是 greeter 的系统动作（真机走 login1，容器里记录意图）。
-     * M2：写 /run/ming/greeter-power-request 供测试断言；真机 M6 换 login1 调用。 */
-    char path[128];
-    snprintf(path, sizeof(path), "/run/ming/greeter-%s-request", kind);
-    FILE *f = fopen(path, "w");
-    if (f != NULL) {
-        fputs(kind, f);
-        fclose(f);
+    /* 等待期间禁用两个电源按钮 + 登录按钮：防止重复提交，也让"已受理"可见。 */
+    gtk_widget_set_sensitive(GTK_WIDGET(g_app.shutdown_btn), !busy);
+    gtk_widget_set_sensitive(GTK_WIDGET(g_app.reboot_btn), !busy);
+    gtk_widget_set_sensitive(GTK_WIDGET(g_app.login_btn), !busy);
+}
+
+static void power_clear_timeout(void)
+{
+    if (g_power_timeout_id != 0) {
+        g_source_remove(g_power_timeout_id);
+        g_power_timeout_id = 0;
     }
-    fprintf(stderr, "ming-greeter: power request: %s\n", kind);
+}
+
+static gboolean on_power_timeout(gpointer user_data)
+{
+    (void)user_data;
+    g_power_timeout_id = 0;
+    /* 请求写成功了，但没有任何东西执行它 —— 必须说出来。 */
+    g_app.power_state = greeter_power_next_state(g_app.power_state,
+                                                 GREETER_POWER_EV_TIMEOUT);
+    set_message(greeter_power_unanswered_text(g_power_kind), true);
+    power_set_busy(false);
+    fprintf(stderr, "ming-greeter: power request unanswered after %ums\n",
+            (unsigned)GREETER_POWER_RESPONSE_TIMEOUT_MS);
+    return G_SOURCE_REMOVE;
+}
+
+static void do_power_action(greeter_power_kind kind)
+{
+    power_clear_timeout();
+    g_power_kind = kind;
+    g_app.power_state = greeter_power_next_state(g_app.power_state,
+                                                 GREETER_POWER_EV_CLICKED);
+
+    /* ① 过渡态：点击后**立刻**给出可见反馈，不等文件 IO 结果。 */
+    set_message(greeter_power_pending_label(kind), false);
+    power_set_busy(true);
+
+    char path[256];
+    greeter_power_error err = greeter_power_submit(kind, GREETER_POWER_RUN_DIR, path,
+                                                   sizeof(path));
+
+    if (err != GREETER_POWER_ERR_NONE) {
+        /* ② 失败必须可见：分类过的中文原因，不是静默。 */
+        char msg[128];
+        greeter_power_failure_text(kind, err, msg, sizeof(msg));
+        g_app.power_state = greeter_power_next_state(g_app.power_state,
+                                                     GREETER_POWER_EV_FAILED);
+        set_message(msg, true);
+        power_set_busy(false);
+        fprintf(stderr, "ming-greeter: power request failed: kind=%s err=%d (%s) path=%s\n",
+                greeter_power_kind_token(kind), (int)err, greeter_power_error_text(err),
+                path[0] ? path : "(unbuilt)");
+        return;
+    }
+
+    /* ③ 写成功：仍然停在"正在…"过渡态，并起超时计时。
+     *    绝不把"文件写成功"当成"正在关机" —— 旧实现正是这样静默失败的。 */
+    g_app.power_state = greeter_power_next_state(g_app.power_state,
+                                                 GREETER_POWER_EV_SUBMITTED);
+    g_power_timeout_id = g_timeout_add(GREETER_POWER_RESPONSE_TIMEOUT_MS,
+                                       on_power_timeout, NULL);
+    fprintf(stderr, "ming-greeter: power request written: %s\n", path);
 }
 
 static void on_shutdown_clicked(GtkButton *btn, gpointer user_data)
 {
     (void)btn;
     (void)user_data;
-    do_power_action("shutdown");
+    do_power_action(GREETER_POWER_SHUTDOWN);
 }
 
 static void on_reboot_clicked(GtkButton *btn, gpointer user_data)
 {
     (void)btn;
     (void)user_data;
-    do_power_action("reboot");
+    do_power_action(GREETER_POWER_REBOOT);
 }
 
 /* ------------------------------------------------------------------ */
