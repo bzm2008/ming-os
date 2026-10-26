@@ -3,6 +3,8 @@
 
 import argparse
 import configparser
+import ctypes
+import ctypes.util
 import hashlib
 import importlib.util
 import json
@@ -617,17 +619,217 @@ def reduced_motion_enabled(path=None):
         return False
 
 
-def _default_workarea():
+# ---------------------------------------------------------------------------
+# X11 小工具（GTK4 没有这些能力）
+#
+# GTK4 刻意去掉了 `Gtk.Window.move()` 与 `WindowType.POPUP`：
+# 顶层窗口的位置/是否被 WM 管理都交给合成器。可是 launch 反馈需要
+#   · 精确摆在 workarea 顶部居中（设计如此）
+#   · 不抢焦点、不进任务列表
+# 所以这里直接用 Xlib（ctypes）补两件 GTK4 做不到的事：
+#   `_x11_set_override_redirect()` 与 `_x11_place()`。
+# 全部失败静默 —— 退回"由 WM 放置的普通无边框窗口"，功能不受影响。
+# ---------------------------------------------------------------------------
+_CW_OVERRIDE_REDIRECT = 1 << 9
+
+
+class _XSetWindowAttributes(ctypes.Structure):
+    """Xlib 的 XSetWindowAttributes（x86_64 布局，112 字节）。
+
+    只为 CWOverrideRedirect 一个掩码服务，其它字段恒 0（Xlib 只读掩码选中的字段）。
+    """
+
+    _fields_ = [
+        ("background_pixmap", ctypes.c_ulong),
+        ("background_pixel", ctypes.c_ulong),
+        ("border_pixmap", ctypes.c_ulong),
+        ("border_pixel", ctypes.c_ulong),
+        ("bit_gravity", ctypes.c_int),
+        ("win_gravity", ctypes.c_int),
+        ("backing_store", ctypes.c_int),
+        ("backing_planes", ctypes.c_ulong),
+        ("backing_pixel", ctypes.c_ulong),
+        ("save_under", ctypes.c_int),
+        ("event_mask", ctypes.c_long),
+        ("do_not_propagate_mask", ctypes.c_long),
+        ("override_redirect", ctypes.c_int),
+        ("colormap", ctypes.c_ulong),
+        ("cursor", ctypes.c_ulong),
+    ]
+
+
+def _x11_lib():
+    try:
+        return ctypes.CDLL(ctypes.util.find_library("X11") or "libX11.so.6")
+    except OSError:
+        return None
+
+
+def _x11_declare(lib):
+    """一次性声明所有用到的 Xlib 原型。
+
+    **必须声明 argtypes**：Display* 是 64 位指针，ctypes 默认按 C int（32 位）传，
+    会被截断成野指针 —— 表现为 `XCloseDisplay`/`XFlush` 处**段错误**。
+    这个坑只在 64 位 + ASLR 下暴露，所以本文件所有 Xlib 调用都走这里。
+    """
+    lib.XOpenDisplay.restype = ctypes.c_void_p
+    lib.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    for name in ("XFlush", "XCloseDisplay", "XSync"):
+        fn = getattr(lib, name, None)
+        if fn is not None:
+            fn.restype = ctypes.c_int
+            fn.argtypes = [ctypes.c_void_p]
+    lib.XFree.restype = ctypes.c_int
+    lib.XFree.argtypes = [ctypes.c_void_p]
+    lib.XDefaultRootWindow.restype = ctypes.c_ulong
+    lib.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+    lib.XInternAtom.restype = ctypes.c_ulong
+    lib.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+    lib.XChangeWindowAttributes.restype = ctypes.c_int
+    lib.XChangeWindowAttributes.argtypes = [ctypes.c_void_p, ctypes.c_ulong,
+                                            ctypes.c_ulong, ctypes.c_void_p]
+    lib.XMoveResizeWindow.restype = ctypes.c_int
+    lib.XMoveResizeWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong,
+                                      ctypes.c_int, ctypes.c_int,
+                                      ctypes.c_uint, ctypes.c_uint]
+    lib.XGetWindowProperty.restype = ctypes.c_int
+    lib.XGetWindowProperty.argtypes = [
+        ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_long,
+        ctypes.c_long, ctypes.c_int, ctypes.c_ulong,
+        ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong),
+        ctypes.POINTER(ctypes.c_void_p)]
+
+
+def _x11_open():
+    """打开默认 display 并完成原型声明。失败返回 (None, None)。"""
+    lib = _x11_lib()
+    if lib is None:
+        return None, None
+    try:
+        _x11_declare(lib)
+        display = lib.XOpenDisplay(None)
+        if not display:
+            return lib, None
+        return lib, display
+    except Exception:
+        return None, None
+
+
+def _x11_window_id(widget):
+    """拿 GTK4 组件的 X11 window id；非 X11 后端返回 0。"""
     try:
         import gi
-        gi.require_version("Gdk", "3.0")
+        gi.require_version("GdkX11", "4.0")
+        from gi.repository import GdkX11
+        native = widget.get_native()
+        surface = native.get_surface() if native is not None else None
+        if surface is None:
+            return 0
+        return int(GdkX11.X11Surface.get_xid(surface))
+    except Exception:  # 非 X11 后端 / 缺 GdkX11 / 尚未 realize
+        return 0
+
+
+def _x11_set_override_redirect(widget):
+    """把窗口标成 override-redirect（等价 GTK3 的 WindowType.POPUP）。成功返回 True。"""
+    xid = _x11_window_id(widget)
+    lib, display = _x11_open()
+    if not xid or display is None:
+        return False
+    try:
+        attrs = _XSetWindowAttributes()
+        attrs.override_redirect = 1
+        lib.XChangeWindowAttributes(display, ctypes.c_ulong(xid),
+                                    ctypes.c_ulong(_CW_OVERRIDE_REDIRECT),
+                                    ctypes.byref(attrs))
+        lib.XFlush(display)
+        lib.XCloseDisplay(display)
+        return True
+    except Exception:
+        return False
+
+
+def _x11_place(widget, x, y, width, height):
+    """把已 realize 的 X11 窗口挪到 (x,y) 并设尺寸。成功返回 True。"""
+    xid = _x11_window_id(widget)
+    lib, display = _x11_open()
+    if not xid or display is None:
+        return False
+    try:
+        lib.XMoveResizeWindow(display, ctypes.c_ulong(xid),
+                              ctypes.c_int(int(x)), ctypes.c_int(int(y)),
+                              ctypes.c_uint(int(width)), ctypes.c_uint(int(height)))
+        lib.XFlush(display)
+        lib.XCloseDisplay(display)
+        return True
+    except Exception:
+        return False
+
+
+def _x11_net_workarea():
+    """读 root 的 `_NET_WORKAREA`（CARDINAL[4×N]，每工作区一份）。
+
+    **为什么不用 GTK4 的 `Gdk.Monitor.get_geometry()`**：那是整块显示器，
+    y 恒为 0。而反馈窗口的设计位置是 `workarea.y + 24..72` —— 用几何会把窗口
+    摆在 y=24..72，**正好被 32px 的顶栏盖住**。workarea 才扣掉了顶栏与 dock。
+    """
+    lib, display = _x11_open()
+    if display is None:
+        return None
+    try:
+        root = lib.XDefaultRootWindow(display)
+        atom = lib.XInternAtom(display, b"_NET_WORKAREA", 0)
+        if not atom:
+            lib.XCloseDisplay(display)
+            return None
+
+        xa_workarea_prop = 0
+        actual_type = ctypes.c_ulong()
+        actual_format = ctypes.c_int()
+        nitems = ctypes.c_ulong()
+        bytes_after = ctypes.c_ulong()
+        prop = ctypes.c_void_p()
+        status = lib.XGetWindowProperty(
+            display, ctypes.c_ulong(root), ctypes.c_ulong(atom), ctypes.c_long(0),
+            ctypes.c_long(4), ctypes.c_int(0), ctypes.c_ulong(xa_workarea_prop),
+            ctypes.byref(actual_type), ctypes.byref(actual_format),
+            ctypes.byref(nitems), ctypes.byref(bytes_after), ctypes.byref(prop))
+        result = None
+        if status == 0 and prop.value and nitems.value >= 4:
+            values = ctypes.cast(prop, ctypes.POINTER(ctypes.c_ulong))
+            x, y, w, h = (int(values[i]) for i in range(4))
+            if w > 0 and h > 0:
+                result = {"x": x, "y": y, "width": w, "height": h}
+        if prop.value:
+            lib.XFree(prop)
+        lib.XCloseDisplay(display)
+        return result
+    except Exception:
+        return None
+
+
+def _default_workarea():
+    """桌面可用区域（扣掉顶栏 / dock）。三级降级，永不抛。"""
+    area = _x11_net_workarea()
+    if area is not None:
+        return area
+    try:
+        import gi
+        gi.require_version("Gdk", "4.0")
         from gi.repository import Gdk
         display = Gdk.Display.get_default()
-        monitor = display.get_primary_monitor() or display.get_monitor(0)
-        area = monitor.get_workarea()
-        return {"x": area.x, "y": area.y, "width": area.width, "height": area.height}
+        if display is not None:
+            monitors = display.get_monitors()
+            monitor = monitors.get_item(0) if monitors is not None else None
+            if monitor is not None:
+                geometry = monitor.get_geometry()
+                if geometry.width > 0 and geometry.height > 0:
+                    return {"x": geometry.x, "y": geometry.y,
+                            "width": geometry.width, "height": geometry.height}
     except (ImportError, AttributeError, ValueError):
-        return {"x": 0, "y": 0, "width": 1280, "height": 720}
+        pass
+    return {"x": 0, "y": 0, "width": 1280, "height": 720}
 
 
 def desktop_window_tokens(desktop_file):
@@ -916,67 +1118,89 @@ class LaunchBroker:
 def _launch_feedback_window(request, workarea=None, animated=True):
     try:
         import gi
-        gi.require_version("Gtk", "3.0")
-        gi.require_version("Gdk", "3.0")
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("Gdk", "4.0")
         from gi.repository import Gdk, GLib, Gtk
     except (ImportError, ValueError):
         return
     workarea = COMMON.Rect.from_mapping(workarea or _default_workarea())
-    window = Gtk.Window(type=Gtk.WindowType.POPUP)
+    # GTK4 去掉了 WindowType.POPUP，也去掉了"声明非 RGBA / 保持置顶 /
+    # 不接受焦点 / 设不透明度 / 移动 / 缩放 / 一次性显示"这一整组 GTK3 接口。
+    # 等价做法：普通无边框窗口 + X11 override-redirect + XMoveResizeWindow。
+    window = Gtk.Window()
     window.set_decorated(False)
-    # Keep feedback as a normal opaque X11 surface.  Requesting an RGBA visual
-    # for a short-lived popup can be painted black by XRender/VirtualBox and
-    # leave an input-blocking rectangle after the application starts.
-    window.set_app_paintable(False)
-    window.set_keep_above(True)
-    window.set_accept_focus(False)
+    window.set_resizable(False)
+    # 反馈窗口不该抢焦点（否则会从刚启动的应用那里夺走键盘）。
+    # GTK4 里这由 override-redirect 保证；拿不到 X11 时退回不聚焦的普通窗口。
+    try:
+        window.set_focusable(False)
+    except AttributeError:
+        pass
 
     width = min(320, max(240, int(workarea.width * 0.28)))
     height = 76
-    window.resize(width, height)
-    window.move(
-        int(workarea.x + (workarea.width - width) / 2.0),
-        int(workarea.y + max(24, min(72, workarea.height * 0.10))),
-    )
-    # Keep the top-level feedback surface opaque. Transparent top-level
-    # windows become unreadable on XRender and older GPUs.
-    window.set_opacity(1.0)
+    window.set_default_size(width, height)
+    target_x = int(workarea.x + (workarea.width - width) / 2.0)
+    target_y = int(workarea.y + max(24, min(72, workarea.height * 0.10)))
 
+    # GTK4 的 CssProvider：4.12+ 有 load_from_string()，更早只有 load_from_data()。
     provider = Gtk.CssProvider()
-    provider.load_from_data(
-        b".ming-launch-feedback { background-color: rgba(247,252,250,0.96);"
-        b" border: 1px solid rgba(38,110,91,0.30); border-radius: 10px;"
-        b" padding: 10px 14px; }"
-    )
-    window.get_style_context().add_provider(provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-    window.get_style_context().add_class("ming-launch-feedback")
+    # RC3 的教训：XRender 上**半透明 popup 会画成黑块并残留输入矩形**。
+    # GTK4 强制 RGBA + 强制合成，没有"声明非 RGBA 窗口"这个开关，
+    # 等价做法是让背景**完全不透明**（不写 alpha），窗口就没有可残留的透明层。
+    css = (".ming-launch-feedback { background-color: #F7FCFA;"
+           " border: 1px solid rgba(38,110,91,0.30); border-radius: 10px;"
+           " padding: 10px 14px; }"
+           " window.ming-launch-feedback { background-color: #F7FCFA; }")
+    load_from_string = getattr(provider, "load_from_string", None)
+    if load_from_string is not None:
+        load_from_string(css)
+    else:
+        provider.load_from_data(css.encode("utf-8"))
+    # GTK4：provider 挂在 display 上（StyleContext 不再按 widget 实例取）。
+    display = Gdk.Display.get_default()
+    if display is not None:
+        Gtk.StyleContext.add_provider_for_display(
+            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
     panel = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-    panel.get_style_context().add_class("ming-launch-feedback")
+    panel.add_css_class("ming-launch-feedback")
     icon_name = "application-x-executable"
     if request.desktop_file:
         entry = COMMON.parse_desktop_file(request.desktop_file)
         if entry and entry.icon:
             icon_name = entry.icon
-    image = Gtk.Image.new_from_icon_name(icon_name, Gtk.IconSize.DIALOG)
+    # GTK4 没有 Gtk.IconSize：图标尺寸用 set_pixel_size() 指定。
+    image = Gtk.Image.new_from_icon_name(icon_name)
     image.set_pixel_size(28)
-    panel.pack_start(image, False, False, 0)
+    panel.append(image)
     text = Gtk.Label(label="正在打开 %s" % (
         pathlib.Path(request.desktop_file).stem if request.desktop_file else "应用"))
     text.set_halign(Gtk.Align.START)
     text.set_hexpand(True)
-    panel.pack_start(text, True, True, 0)
+    panel.append(text)
     spinner = Gtk.Spinner()
     if animated:
         spinner.start()
-    else:
-        spinner.set_no_show_all(True)
-        spinner.hide()
-    panel.pack_start(spinner, False, False, 0)
-    window.add(panel)
-    window.show_all()
+    panel.append(spinner)
+    window.set_child(panel)
+
+    # 先 realize 拿 X11 window id，再标 override-redirect + 摆位置，最后 present。
+    # 顺序不能反：X11 只在 map 时读 override_redirect。
+    try:
+        window.realize()
+    except Exception:
+        pass
+    positioned = False
+    if _x11_set_override_redirect(window):
+        positioned = _x11_place(window, target_x, target_y, width, height)
+    window.present()
+    if not positioned:
+        # 拿不到 X11（非 X11 后端 / 无 libX11）：退回普通无边框窗口，
+        # 位置交给 WM。反馈仍然可见，只是不保证顶部居中。
+        pass
     if not animated:
-        spinner.hide()
+        spinner.set_visible(False)
     started = GLib.get_monotonic_time()
 
     state = {"destroyed": False}
@@ -994,10 +1218,9 @@ def _launch_feedback_window(request, workarea=None, animated=True):
         def step():
             elapsed = (GLib.get_monotonic_time() - started) / 1000.0
             progress = min(1.0, elapsed / ANIMATION_DURATION_MS)
-            # Keep the surface opaque on XRender/old GPUs; only the spinner
-            # communicates progress so a transparent black rectangle cannot
-            # remain after a window manager repaint.
-            window.set_opacity(1.0)
+            # GTK4 没有"给窗口设不透明度"这个接口；不透明已经由上面的 CSS
+            # 全不透明背景保证，动画只靠 spinner 传达进度。
+            # （RC3 的"透明黑块残留"在 GTK4 里由不透明 CSS 排除。）
             return progress < 1.0 and not state["destroyed"]
         GLib.timeout_add(33, step)
     GLib.timeout_add(FEEDBACK_TIMEOUT_MS, destroy)
@@ -1049,7 +1272,7 @@ class LaunchServer:
         self.socket = COMMON.claim_runtime_socket("launch", backlog=8)
         try:
             import gi
-            gi.require_version("Gtk", "3.0")
+            gi.require_version("Gtk", "4.0")
             from gi.repository import GLib, Gtk
         except (ImportError, ValueError):
             if initial_request is not None:
@@ -1064,7 +1287,10 @@ class LaunchServer:
         ).start()
         if initial_request is not None:
             self.broker.launch(initial_request)
-        Gtk.main()
+        # GTK4 没有 Gtk.main()。这里要的只是"让 GLib 主循环活着以便
+        # GLib.idle_add / GLib.timeout_add 能跑"，不需要 Gtk.Application 的
+        # 单实例语义 —— 守护进程的生命周期由 serve_forever() 自己管。
+        GLib.MainLoop().run()
 
 
 def send_to_broker(request):
