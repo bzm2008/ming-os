@@ -98,7 +98,10 @@ class XiahaiIntegrationContracts(unittest.TestCase):
         self.assertIn("xiahai-xiaoming", DESKTOP)
 
     def test_launch_feedback_starts_opaque_for_xrender_compatibility(self):
-        self.assertIn("window.set_opacity(1.0)", LAUNCH)
+        # GTK4 没有 `window.set_opacity()`；"反馈窗口不透明"这条契约在
+        # GTK4 里由**完全不透明的 CSS 背景**保证（见 _launch_feedback_window）。
+        self.assertNotIn("window.set_opacity", LAUNCH)
+        self.assertIn("background-color: #F7FCFA", LAUNCH)
         self.assertNotIn("window.set_opacity(0.0 if animated else 1.0)", LAUNCH)
 
     def test_xiahai_desktop_marks_brokered_non_desktop_entrypoints_without_recursing(self):

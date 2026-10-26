@@ -23,13 +23,23 @@ class WinKeyRoutingContracts(unittest.TestCase):
         self.assertNotIn("self.status.set_collapsed", toggle)
 
 class DesktopLayerContracts(unittest.TestCase):
-    def test_feedback_surface_uses_an_opaque_non_rgba_window_on_xrender(self):
+    def test_feedback_surface_uses_an_opaque_window_on_xrender(self):
+        """RC3 的教训：XRender 上半透明 popup 会画成黑块并残留输入矩形。
+
+        GTK4 强制 RGBA + 强制合成，没有 `set_app_paintable(False)` 可选，
+        所以这条断言改为检查 GTK4 的等价保证：**反馈窗口的 CSS 背景不含 alpha**
+        （不写 `rgba(...)`，用 hex），窗口就没有可残留的透明层。
+        """
         feedback = LAUNCH.split("def _launch_feedback_window", 1)[1].split(
             "def schedule_launch", 1
         )[0]
-        self.assertIn("set_app_paintable(False)", feedback)
+        # GTK4 等价物：背景必须是不含 alpha 的实色
+        self.assertIn("background-color: #F7FCFA", feedback)
+        self.assertNotIn("background-color: rgba(247,252,250", feedback)
+        # GTK3 专有 API 不应再出现在 GTK4 代码里
+        self.assertNotIn("set_app_paintable", feedback)
         self.assertNotIn("set_rgba_visual", feedback)
-        self.assertIn("window.set_opacity(1.0)", feedback)
+        self.assertNotIn("window.set_opacity", feedback)
 
     def test_dock_uses_one_compositor_path_and_disables_animations_when_policy_disables_it(self):
         self.assertIn("stop_duplicate_picom", DESKTOP)
