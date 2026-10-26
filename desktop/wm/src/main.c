@@ -148,7 +148,13 @@ int main(int argc, char **argv)
      * D1 的触发条件就是"正常 WM 起不来"，而合成器（离屏 pixmap + Render +
      * Damage）是整条启动路径上最重、最容易在低配/驱动异常的机器上失败的一环。
      * 降级模式还去初始化它，等于把刚失败的那一步再走一遍。 */
-    if (ming_minimal_does(MING_MINIMAL_OP_COMPOSITE) && !minimal) {
+    /* 修复回归（d239409 引入）：ming_minimal_does(OP_COMPOSITE) 的语义是
+     * "minimal 模式是否执行这个 op"，而 minimal 本来就不初始化合成器
+     * （k_minimal_ops[COMPOSITE] = false）。所以原条件
+     *   ming_minimal_does(OP_COMPOSITE) && !minimal
+     * 恒为 false —— 合成器在**任何模式**下都不初始化，包括正常模式。
+     * 正确判据是"不在 minimal 模式"。 */
+    if (!minimal) {
         xcb_screen_iterator_t iter = xcb_setup_roots_iterator(xcb_get_setup(c));
         composite_init(c, iter.data, true);
         printf("[ming-wm] renderer=%s active=%s profile=%s\n",
