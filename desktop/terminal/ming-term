@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+# 职责：ming-terminal 的进程入口脚本。**真正的逻辑全在 ming_terminal.py 里**，
+#       本文件只把目录挂到 sys.path（支持"未安装、直接从源码树运行"）再调 main()。
+# 契约：docs/design/ming-desktop-ipc-summary.md（§7 命名与端口约定）
+#       docs/build/desktop-build.md（§3.1 路径映射）
+# 状态：M4 第 1 步（最小可用 + 关闭键三条路径）
+# 负责人：ming-terminal（标准工具）
+#
+# 安装位置（由 meson.build 保证）：
+#   /usr/local/bin/ming-term                        ← 本脚本
+#   /usr/local/lib/ming-os/ming_terminal.py         ← 逻辑
+# 安装后 _pkg_dir() 命中 /usr/local/lib/ming-os；
+# 源码树里运行时命中本脚本同级目录。
+import os
+import sys
+
+
+def _pkg_dir():
+    """返回 ming_terminal.py 所在目录（安装态与源码树都适用）。"""
+    installed = os.path.join(sys.prefix, "lib", "ming-os")
+    if os.path.isfile(os.path.join(installed, "ming_terminal.py")):
+        return installed
+    return os.path.dirname(os.path.realpath(__file__))
+
+
+def main(argv=None):
+    pkg = _pkg_dir()
+    if pkg not in sys.path:
+        sys.path.insert(0, pkg)
+    import ming_terminal
+
+    return ming_terminal.main(argv if argv is not None else sys.argv[1:])
+
+
+if __name__ == "__main__":
+    sys.exit(main())
