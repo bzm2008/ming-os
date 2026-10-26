@@ -19,6 +19,7 @@
 #include "session-autostart.h"
 #include "session-autostart-run.h"
 #include "session-lifecycle.h"
+#include "session-peers.h"   /* 契约 §0.5：allowed-peers PID 集合（uid+pid 双条件） */
 
 #include <errno.h>
 #include <fcntl.h>        /* O_NONBLOCK：IPC listen fd 必须非阻塞 */
@@ -55,6 +56,16 @@ static unsigned g_total_restarts;
 static volatile sig_atomic_t g_shutdown_requested;
 static bool g_locked;
 static int g_ipc_listen_fd = -1;
+
+/* 契约 §0.5：会话内允许的 PID 集合（uid+pid 双条件的第一层之外的**第二层**）。
+ * 内存集合是唯一真相；文件 $XDG_RUNTIME_DIR/ming/allowed-peers 是它的镜像
+ * （供其它被调服务/运维查看）。见下方 peers_* 一节。 */
+static ming_peer_set g_allowed_peers;
+/* allowed-peers 文件的路径；为空串表示"会话启动时没建起来"（见 peers_persist）。 */
+static char g_allowed_peers_path[600];
+/* fail-closed 开关：allowed-peers **写失败**后置位，此后非 root 一律拒绝。
+ * 理由见 peers_persist() 的注释（选 fail-closed，不选 fail-open）。 */
+static bool g_peers_unavailable;
 
 /* ------------------------------------------------------------------ */
 /* 结构化日志：~/.local/state/ming/session.log（0600，只记事件与错误）    */
@@ -151,6 +162,135 @@ static void log_event_peer(const char *event, const char *component,
 }
 
 /* ------------------------------------------------------------------ */
+/* 契约 §0.5：allowed-peers（会话内允许的 PID 集合）                     */
+/* ------------------------------------------------------------------ */
+
+/* 为什么这层必须先做（而不是等 M6 的 token）：同 uid 的**任意进程**现在都能
+ * 调 logout/reboot/shutdown —— 那正是契约点名排除的"谁在总线上"式弱校验。
+ * PID 集合把调用方限定为"会话自己拉起的组件"，今天就有实际意义。
+ *
+ * 文件位置：契约写死 /run/user/<uid>/ming/allowed-peers；本实现用
+ * $XDG_RUNTIME_DIR/ming/allowed-peers（正常登录会话里两者是同一条路径：
+ * systemd-logind 把 XDG_RUNTIME_DIR 设为 /run/user/<uid>）。不硬编码
+ * /run/user 是为了容器/CI 里也能跑，同时与 session.sock 同目录、同权限模型。
+ *
+ * 写失败怎么办 —— **选 fail-closed**：
+ *   磁盘满 / 权限错 / 目录被换成符号链接时，allowed-peers 写不出来。
+ *   若选 fail-open（写失败就退回 uid-only），攻击者只需让这次写失败
+ *   （例如把 $XDG_RUNTIME_DIR/ming 塞满或改成只读）就能把整套 PID 校验
+ *   关掉，退回契约明确排除的弱校验 —— 授权机制的失效路径必须是"拒绝"，
+ *   不能是"降级"。代价是：写失败后同 uid 的组件调 logout 会被拒（用户会
+ *   看到"退出没反应"），但这只影响**非 root**，且日志里有明确事件可查；
+ *   反过来（fail-open）代价是静默失去授权边界。会话自身与 root 不受影响
+ *   （见 ming_peer_authorize：self_pid 与 root 单独放行），所以用户不会
+ *   被完全锁死。 */
+/* 前向声明：IPC 目录的建目录 + 属主/权限校验（定义在 IPC 一节）。
+ * allowed-peers 与 session.sock 同目录，复用同一套校验（防符号链接目录、
+ * 防别人拥有的目录）—— 绝不能为了写授权文件就放宽目录检查。 */
+static int ipc_prepare_dir(const char *dir);
+
+static void peers_path_init(void)
+{
+    const char *runtime = getenv("XDG_RUNTIME_DIR");
+    if (runtime == NULL || runtime[0] == '\0') {
+        g_allowed_peers_path[0] = '\0';
+        return;
+    }
+    snprintf(g_allowed_peers_path, sizeof(g_allowed_peers_path),
+             "%s/ming/allowed-peers", runtime);
+    /* 目录必须先建好并校验：$XDG_RUNTIME_DIR/ming 由 ipc_prepare_dir() 负责，
+     * 但它在 ipc_listen() 里、**晚于**第一次 peers_persist()。若不在这里
+     * 先建，第一次写必然 ENOENT → 误触发 fail-closed，把本该合法的组件调用
+     * 全拒掉（"退出没反应"）。这里复用同一个校验函数，权限/属主/符号链接
+     * 的判据与 IPC 完全一致；失败就让随后的写失败走 fail-closed（此时
+     * IPC 也必然 listen 失败 → 会话拒绝启动，不会带着半套授权跑起来）。 */
+    char dir[600];
+    int n = snprintf(dir, sizeof(dir), "%s/ming", runtime);
+    if (n > 0 && (size_t)n < sizeof(dir))
+        (void)ipc_prepare_dir(dir);
+}
+
+/* 把内存集合刷到文件。失败 → 置 g_peers_unavailable（fail-closed）并记一条
+ * 事件；成功 → 清掉该标志（写恢复后自动回到正常授权）。 */
+static void peers_persist(const char *why)
+{
+    if (g_allowed_peers_path[0] == '\0')
+        return;   /* 没有 XDG_RUNTIME_DIR：IPC 本身也拒绝启动了，无需再判 */
+    if (ming_peer_set_write_atomic(g_allowed_peers_path, &g_allowed_peers) != 0) {
+        bool was_ok = !g_peers_unavailable;
+        g_peers_unavailable = true;
+        if (was_ok) {
+            /* 只在"第一次失败"时记，避免每个 IPC tick 刷屏。 */
+            log_event("peers-write-failed", "session",
+                      "allowed-peers not writable; failing CLOSED for "
+                      "non-root callers (see peers_persist)",
+                      -1, 0);
+        }
+        return;
+    }
+    if (g_peers_unavailable) {
+        g_peers_unavailable = false;
+        log_event("peers-write-recovered", "session",
+                  "allowed-peers writable again; pid gate re-enabled", 0, 0);
+    }
+    char detail[192];
+    snprintf(detail, sizeof(detail), "%s: %zu pid(s)",
+             why != NULL ? why : "rewrite", ming_peer_set_count(&g_allowed_peers));
+    log_event("peers", "session", detail, 0, 0);
+}
+
+/* 组件成功拉起后：把子进程 pid 加入集合并重写文件。
+ * 只在 ming_spawn 成功后调用 —— spawn 失败时 pid 无效，绝不能进集合。 */
+static void peers_add_pid(pid_t pid, const char *name)
+{
+    int rc = ming_peer_set_add(&g_allowed_peers, pid);
+    if (rc < 0) {
+        /* 加不进去（越界/内存不足）：**不**写文件，也**不**放行这个 pid。
+         * 该组件随后的 IPC 调用会被拒（fail-closed），日志里有据可查。 */
+        char detail[160];
+        snprintf(detail, sizeof(detail), "cannot add pid %ld (%s); not allowed",
+                 (long)pid, name != NULL ? name : "?");
+        log_event("peers-add-failed", "session", detail, -1, 0);
+        return;
+    }
+    char why[128];
+    snprintf(why, sizeof(why), "add %s pid=%ld", name != NULL ? name : "?",
+             (long)pid);
+    peers_persist(why);
+}
+
+/* 组件退出/被 reap 后：从集合移除并重写文件。
+ * 必须在**每一个** pid 失效点调用（ming_reap 收尸、reap_all_orphans 兜底），
+ * 否则集合里会留着已死的 pid —— 而 Linux 会复用 pid，那等于把授权发给
+ * 一个不相干的新进程（本任务最危险的失效模式）。 */
+static void peers_remove_pid(pid_t pid, const char *name)
+{
+    if (pid <= 0)
+        return;
+    int rc = ming_peer_set_remove(&g_allowed_peers, pid);
+    if (rc != 0)
+        return;   /* 本来就不在（例如从未成功 spawn 的槽位）：不用重写文件 */
+    char why[128];
+    snprintf(why, sizeof(why), "remove %s pid=%ld", name != NULL ? name : "?",
+             (long)pid);
+    peers_persist(why);
+}
+
+/* 会话退出：删掉 allowed-peers（契约：会话内集合，会话结束即失效）。
+ * 内存集合里还留着 pid 也不影响 —— 进程马上就退出了。 */
+static void peers_shutdown(void)
+{
+    if (g_allowed_peers_path[0] == '\0')
+        return;
+    if (ming_peer_set_unlink(g_allowed_peers_path) == 0)
+        log_event("peers", "session", "allowed-peers removed on exit", 0, 0);
+    else
+        log_event("peers", "session", "cannot remove allowed-peers on exit",
+                  -1, 0);
+    ming_peer_set_free(&g_allowed_peers);
+}
+
+/* ------------------------------------------------------------------ */
 /* 启动一个组件并按契约做就绪探测 / 重试 / 降级                          */
 /* ------------------------------------------------------------------ */
 
@@ -205,6 +345,15 @@ static void log_autostart(const char *event, const char *entry, const char *deta
     }
 }
 
+/* autostart 条目成功拉起后：把 pid 加进 allowed-peers 集合。
+ * 契约 §0.5 的"会话自己拉起的组件"包含 autostart 条目 —— 它们是用户登录后
+ * 由会话 fork 的进程（输入法、音频会话…），调 Session1/Shell1 必须能过闸门。 */
+static void on_autostart_spawn(pid_t pid, const char *entry, void *user)
+{
+    (void)user;
+    peers_add_pid(pid, entry);
+}
+
 /* 返回 0（autostart 永不阻塞会话：任何单条目失败只记 warn）。 */
 static int run_startup_apps(void)
 {
@@ -216,6 +365,7 @@ static int run_startup_apps(void)
     opts.desktop = MING_AUTOSTART_DESKTOP;   /* "Ming" */
     opts.session = MING_AUTOSTART_SESSION;   /* "ming" */
     opts.log = log_autostart;
+    opts.on_spawn = on_autostart_spawn;      /* 契约 §0.5：pid 进 allowed-peers */
     opts.user = NULL;
     opts.spawned_out = &spawned;
     opts.skipped_out = &skipped;
@@ -267,6 +417,9 @@ static int launch_component(ming_component comp)
             return 0; /* 可选组件 spawn 失败：跳过，不阻塞会话（§4.2 规则 1） */
         return -1;
     }
+    /* 契约 §0.5 第 1 步：**成功拉起之后**才把子进程 pid 加入允许集合。
+     * spawn 失败时 c->pid 无效，绝不能进集合。 */
+    peers_add_pid(c->pid, s->name);
     log_event("spawn", s->name, "started", 0, c->sup.restart_count);
     g_total_restarts++;
 
@@ -289,7 +442,11 @@ static int launch_component(ming_component comp)
         }
         if (!c->running) {
             /* 探测期间进程死了（含 exec 失败 127）：如实记录退出码。 */
+            pid_t dead_pid = c->pid;
             (void)ming_reap(c);
+            /* 契约 §0.5：进程已经不在 → 立刻从 allowed-peers 移除，
+             * 不等下一次 waitpid(-1) 兜底（pid 会被内核复用）。 */
+            peers_remove_pid(dead_pid, s->name);
             char detail[224];
             snprintf(detail, sizeof(detail), "process exited during probe: %s",
                      diag[0] ? diag : "no diag");
@@ -314,6 +471,7 @@ static int launch_component(ming_component comp)
                           c->sup.restart_count);
                 return s->critical ? -1 : 0;
             }
+            peers_add_pid(c->pid, s->name);   /* 重试的新 pid 同样入集合 */
             g_total_restarts++;
             continue;
         case READY_ACTION_PROCEED_WARN:
@@ -375,6 +533,12 @@ static void reap_all_orphans(void)
                 g_children[i].ready = false;
                 g_children[i].last_exit = rc;
                 g_children[i].has_exit = true;
+                /* 契约 §0.5：进程没了就立刻从 allowed-peers 移除。
+                 * 这里（而不是只在 ming_reap 里）必须做：本函数是
+                 * waitpid(-1) 的**唯一**兜底回收点，会把 ming_reap 之后
+                 * 才退出的进程也收掉。留着已死 pid 等于把授权发给未来
+                 * 复用了同一个 pid 的不相干进程。 */
+                peers_remove_pid(p, ming_component_table(NULL)[i].name);
                 break;
             }
         }
@@ -383,6 +547,8 @@ static void reap_all_orphans(void)
             g_lock_child.ready = false;
             g_lock_child.last_exit = rc;
             g_lock_child.has_exit = true;
+            /* 契约 §0.5：锁屏进程同样要从 allowed-peers 移除。 */
+            peers_remove_pid(p, "lock");
             /* 缺陷修复：锁屏进程退出的**唯一**收尸点，状态位必须在这里
              * 一起复位。以前只清了 running/ready/last_exit/has_exit，
              * g_locked 永远是 true → 第二次 Lock() 被 I-0 判重吞掉，
@@ -428,6 +594,11 @@ static void supervise_once(void)
             continue;
         int rc = ming_reap(c);
         bool dead = !c->running;
+        /* 契约 §0.5：监督循环判死 → 从 allowed-peers 移除（幂等；上面的
+         * reap_all_orphans 通常已经移除过，这里兜住"ming_reap 才收到"的
+         * 边界：pid 一旦可被复用，留在集合里就是授权泄漏）。 */
+        if (dead)
+            peers_remove_pid(c->pid, spec[i].name);
         ming_supervise_action act = ming_supervise_decision((ming_component)i,
                                                             &c->sup, dead);
         if (act == SUPERVISE_OK) {
@@ -475,7 +646,8 @@ static void supervise_once(void)
             if (g_shutdown_requested)
                 return;
         }
-        ming_spawn(&spec[i], NULL, c);
+        if (ming_spawn(&spec[i], NULL, c) == 0)
+            peers_add_pid(c->pid, spec[i].name);  /* 崩溃重启：新 pid 入集合 */
         g_total_restarts++;
         c->sup.last_restart_ms = (int64_t)time(NULL) * 1000;
         log_event("respawn", spec[i].name, "after crash", 0, c->sup.restart_count);
@@ -680,12 +852,15 @@ static void do_lock(void)
      * 循环也不再管它。 */
     ming_child *c = &g_lock_child;
     if (c->running) {
+        pid_t old_pid = c->pid;
         (void)ming_reap(c);
         if (c->running) {
             log_event("lock", "lock", "ming-lock already running", 0, 0);
             g_locked = true;
             return;
         }
+        /* 契约 §0.5：旧锁屏进程已死 → 从 allowed-peers 移除后再拉新的。 */
+        peers_remove_pid(old_pid, "lock");
     }
     /* 走到这里说明锁屏进程确实不在跑（刚 reap 掉/从未启动）：任何残留的
      * 状态位都必须先清掉，否则下面的 spawn 会白干（spawn 成功但调用方以为
@@ -702,6 +877,9 @@ static void do_lock(void)
         return;
     }
     g_locked = true;
+    /* 锁屏进程也是会话拉起的组件：同样进 allowed-peers（否则 ming-lock
+     * 自己调 Session1（例如"锁屏里点关机"）会被拒）。 */
+    peers_add_pid(c->pid, "lock");
     log_event("lock", "lock", "ming-lock spawned", 0, 0);
 }
 
@@ -1018,9 +1196,13 @@ static restart_comp_result do_restart_component(const char *name)
     }
     ming_child *c = &g_children[comp];
     log_event("restart-component", alias, "manual restart", 0, c->sup.restart_count);
+    pid_t old_pid = c->pid;
     if (c->running)
         ming_stop_child(c, MING_SESSION_STOP_GRACE_MS);
     (void)ming_reap(c); /* 确保旧进程被回收，不留僵尸 */
+    /* 契约 §0.5：旧 pid 必须先从集合移除 —— 否则它会被内核复用给不相干的
+     * 新进程，那个新进程就白得了一份授权。 */
+    peers_remove_pid(old_pid, alias);
     c->sup.given_up = false;
     c->sup.degraded = false;
     c->ready = false;
@@ -1029,6 +1211,7 @@ static restart_comp_result do_restart_component(const char *name)
                   c->sup.restart_count);
         return RESTART_COMP_FAILED;
     }
+    peers_add_pid(c->pid, alias);   /* 手动重启：新 pid 入集合 */
     g_total_restarts++;
 
     /* 契约 2.6：重启后必须等 Ready（最多 10s）。以前只要 spawn 成功就回 ok，
@@ -1060,7 +1243,12 @@ static char *build_status_json(void)
         if (strcmp(table[i].binary, "(internal)") == 0)
             continue;
         total++;
+        pid_t status_pid = g_children[i].pid;
+        bool was_running = g_children[i].running;
         (void)ming_reap(&g_children[i]);
+        /* 契约 §0.5：GetStatus 也会收尸，收掉的那个 pid 必须同步出集合。 */
+        if (was_running && !g_children[i].running)
+            peers_remove_pid(status_pid, table[i].name);
         /* 只有"活着 **且** 通过就绪判据"才算 up（P0 修复：以前只看 running，
          * 于是 10/10 是假的）。 */
         if (g_children[i].running && g_children[i].ready)
@@ -1085,12 +1273,33 @@ static char *build_status_json(void)
 /* 简化 IPC 服务：$XDG_RUNTIME_DIR/ming/session.sock（M6 换真 D-Bus）     */
 /* ------------------------------------------------------------------ */
 
-/* P1-1：授权模型。IPC 会改会话/系统状态（logout/restart/lock…），因此只服务
- * 两个主体：会话所有者本人（getuid()）与 root（运维/取证）。其他任何 uid
- * 一律拒绝。 */
-static bool ipc_peer_authorized(uid_t uid)
+/* P1-1 / 契约 §0.5：授权模型。IPC 会改会话/系统状态（logout/restart/lock…），
+ * 因此调用方必须同时满足**两个**条件（判定本身在 session-peers.c，
+ * 纯逻辑、可单测）：
+ *   1. cred.uid == 会话所有者（getuid()）或 root（运维/取证）；
+ *   2. cred.pid 在会话允许的 PID 集合里（会话自己拉起的组件）。
+ *
+ * 为什么不能只看 uid：同 uid 的**任意进程**（用户随手跑的脚本、浏览器插件
+ * 的 helper、任何本地程序）都能调 logout/shutdown —— 那正是契约点名排除的
+ * "谁在总线上"式弱校验。PID 集合把它收窄到"会话拉起的组件"。
+ *
+ * 三处例外（都是有理由的，不是漏网）：
+ *   - root：不受 PID 集合约束（root 本来就能改 allowed-peers 文件）；
+ *   - 本进程 pid：会话自身的自检路径，它从不进集合（不是自己的子进程）；
+ *   - allowed-peers **写失败**时（g_peers_unavailable）：非 root 一律拒绝
+ *     （fail-closed，理由见 peers_persist 的注释）。
+ *
+ * 返回 MING_PEER_AUTH_*（日志里按 ming_peer_auth_str 记原因）。 */
+static ming_peer_auth ipc_peer_authorize(const struct ucred *cred)
 {
-    return uid == getuid() || uid == 0;
+    if (cred == NULL)
+        return MING_PEER_AUTH_BAD_CRED;
+    /* fail-closed：集合的持久化坏了，就不能再信任内存集合与文件一致 ——
+     * 直接拒绝非 root（root 仍然放行，保证运维能救场）。 */
+    if (g_peers_unavailable && cred->uid != 0)
+        return MING_PEER_AUTH_BAD_CRED;
+    return ming_peer_authorize(cred->uid, cred->pid, getuid(), getpid(),
+                               &g_allowed_peers);
 }
 
 static const char *ipc_method_name(ming_ipc_method m)
@@ -1162,12 +1371,19 @@ static void ipc_serve_once(void)
         close(fd);
         return;
     }
-    bool authorized = ipc_peer_authorized(cred.uid);
+    /* 契约 §0.5：uid + pid **双条件**（实现在 session-peers.c）。
+     * 注意这里不再有"uid 对就放行"的短路 —— 那正是契约排除的弱校验。 */
+    ming_peer_auth auth = ipc_peer_authorize(&cred);
+    bool authorized = (auth == MING_PEER_AUTH_OK);
 
-    /* P1-1 第二步：uid 不是本人也不是 root → 直接关闭连接，**不发任何响应**
-     * （连"你被拒绝了"都不告诉对方，避免成为探测面）。 */
+    /* P1-1 第二步：不授权 → 直接关闭连接，**不发任何响应**
+     * （连"你被拒绝了"都不告诉对方，避免成为探测面）。
+     * 拒绝原因（not-session-user / not-in-allowed-peers / bad-credentials）
+     * 写进日志的 detail，便于取证时区分"uid 不对"与"uid 对但 pid 不在集合里"。 */
     if (!authorized) {
-        log_event_peer("ipc-denied", "session", "peer uid not authorized", -1, 0,
+        char why[96];
+        snprintf(why, sizeof(why), "peer denied: %s", ming_peer_auth_str(auth));
+        log_event_peer("ipc-denied", "session", why, -1, 0,
                        true, cred.uid, cred.gid, cred.pid);
         close(fd);
         return;
@@ -1486,6 +1702,14 @@ int main(void)
     signal(SIGINT, on_term);
     signal(SIGCHLD, SIG_DFL); /* 用同步 waitpid(WNOHANG)，不用异步处理 */
 
+    /* 契约 §0.5：allowed-peers 的位置与初始内容。必须在**拉起第一个组件之前**
+     * 建好：否则先起来的组件调 Session1 会因为"文件不存在"被拒。
+     * 初始内容为空集合（此时确实还没有任何组件被拉起）—— 空集合意味着
+     * "除 root 与会话自身外谁都不允许"，正是启动瞬间应有的状态。 */
+    peers_path_init();
+    ming_peer_set_init(&g_allowed_peers);
+    peers_persist("init (empty)");
+
     /* 3..14 按 §3 的冻结顺序逐组件拉起。 */
     for (int i = 0; i < COMP_COUNT; i++) {
         if (g_shutdown_requested)
@@ -1518,6 +1742,9 @@ int main(void)
             ming_stop_child(&g_lock_child, MING_SESSION_STOP_GRACE_MS);
         reap_all_orphans();
         sync_locked_state("lock stopped by IPC-listen abort");
+        /* 契约 §0.5：会话没起来 → allowed-peers 也不能留下（否则下次登录前
+         * 它会一直存在，且里面可能留着已死的 pid）。 */
+        peers_shutdown();
         if (g_log != NULL)
             fclose(g_log);
         return 1;
@@ -1554,6 +1781,9 @@ int main(void)
     sync_locked_state("lock stopped by session shutdown");
     if (g_ipc_listen_fd >= 0)
         close(g_ipc_listen_fd);
+    /* 契约 §0.5：会话退出必须删掉 allowed-peers —— 它描述的是"本会话内"
+     * 允许的 PID，会话结束即失效（下次登录的 pid 空间完全是另一批进程）。 */
+    peers_shutdown();
     log_event("exit", "session", "clean", 0, 0);
     if (g_log != NULL)
         fclose(g_log);

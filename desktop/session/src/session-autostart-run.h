@@ -16,11 +16,19 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <sys/types.h>   /* pid_t（on_spawn 回调用） */
 
 /* 日志回调：event 为 "autostart" 或 "warn"；entry 为文件名（含 .desktop）；
  * detail 为 "spawned" / "skipped:<原因>" / "spawn-failed:<原因>"。 */
 typedef void (*ming_autostart_log_fn)(const char *event, const char *entry,
                                       const char *detail, void *user);
+
+/* 成功 fork+exec 一个条目后的回调（pid 为子进程 pid，entry 为文件名）。
+ * 契约 §0.5 需要它：autostart 条目是**会话拉起的组件**，必须进
+ * allowed-peers 的 PID 集合，否则它们连 get_status 都调不通。
+ * 可为 NULL（纯逻辑单测/不关心 pid 的调用方）。 */
+typedef void (*ming_autostart_spawn_fn)(pid_t pid, const char *entry,
+                                        void *user);
 
 typedef struct {
     const char *const *dirs;   /* NULL → 用 ming_autostart_default_dirs 的结果 */
@@ -28,6 +36,7 @@ typedef struct {
     const char *desktop;       /* 写进子进程环境的 XDG_CURRENT_DESKTOP */
     const char *session;       /* 写进子进程环境的 DESKTOP_SESSION */
     ming_autostart_log_fn log; /* 可为 NULL（则不记日志） */
+    ming_autostart_spawn_fn on_spawn; /* 可为 NULL；成功拉起后回报 pid */
     void *user;
     unsigned *spawned_out;     /* 可为 NULL */
     unsigned *skipped_out;     /* 可为 NULL */

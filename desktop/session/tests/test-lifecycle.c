@@ -517,6 +517,41 @@ static void test_source_process_group_and_nonblocking_accept(void **state)
     free(main_src);
 }
 
+/* 契约 §0.5 的接线检查：uid+pid 双条件必须真的接在 main.c 的 IPC 路径上。
+ * 这里断言的是**实调用形态**（带分号/赋值），把调用注释掉就会失败 ——
+ * 防止"纯逻辑层写好了、main.c 还在用旧的 uid 闸门"这种半截交付。 */
+static void test_source_ipc_uses_uid_and_pid_gate(void **state)
+{
+    (void)state;
+    char *main_src = read_source_file("main.c", NULL);
+    assert_non_null(main_src);
+
+    /* 判定走 session-peers.c 的双条件函数（uid + pid），不是只传 uid。
+     * 断言**调用点**（ipc_serve_once 里的那一行），不是函数定义 —— 只匹配
+     * 定义的话，把调用点改回 uid-only 也照样通过（实测踩过这个坑）。 */
+    assert_non_null(find_live(main_src,
+                              "ming_peer_auth auth = ipc_peer_authorize(&cred);"));
+    assert_non_null(find_live(main_src, "bool authorized = (auth == MING_PEER_AUTH_OK);"));
+    /* 旧的弱校验（"uid 对就放行"）必须彻底消失 —— 契约点名排除它。 */
+    assert_null(strstr(main_src, "return uid == getuid() || uid == 0;"));
+    assert_null(strstr(main_src, "ipc_peer_authorized(cred.uid)"));
+
+    /* spawn 成功后 pid 入集合；收尸后 pid 出集合。 */
+    assert_non_null(find_live(main_src, "peers_add_pid(c->pid, s->name);"));
+    assert_non_null(find_live(main_src, "peers_remove_pid(p, ming_component_table(NULL)[i].name);"));
+    /* 会话退出删文件。 */
+    assert_non_null(find_live(main_src, "peers_shutdown();"));
+    free(main_src);
+
+    /* 原子写必须在文件层真的用 .tmp + rename。 */
+    char *peers_src = read_source_file("session-peers.c", NULL);
+    assert_non_null(peers_src);
+    assert_non_null(find_live(peers_src, "snprintf(tmp, sizeof(tmp), \"%s.tmp\", path);"));
+    assert_non_null(find_live(peers_src, "if (rename(tmp, path) != 0)"));
+    assert_non_null(find_live(peers_src, "if (fchmod(fd, 0600) != 0)"));
+    free(peers_src);
+}
+
 int main(void)
 {
     const struct CMUnitTest tests[] = {
@@ -543,6 +578,8 @@ int main(void)
         cmocka_unit_test(test_source_do_logout_wires_stop_children),
         cmocka_unit_test(test_source_do_hibernate_calls_backends),
         cmocka_unit_test(test_source_process_group_and_nonblocking_accept),
+        /* 契约 §0.5：uid+pid 双条件接线 */
+        cmocka_unit_test(test_source_ipc_uses_uid_and_pid_gate),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

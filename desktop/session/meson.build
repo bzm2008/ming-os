@@ -24,6 +24,7 @@ session_sources = files(
   'src/session-autostart.c',
   'src/session-autostart-run.c',
   'src/session-lifecycle.c',
+  'src/session-peers.c',
 )
 
 session_cargs = []
@@ -92,11 +93,26 @@ if get_option('tests')
     install: false,
   )
   test('session-lifecycle', test_lifecycle, suite: 'session', timeout: 60)
+
+  # 契约 §0.5 会话内调用方识别（allowed-peers PID 集合）：
+  #   集合增删 / 序列化格式 / 解析往返 / 空集合 / 畸形输入 / 越界 pid /
+  #   容量上限 / uid+pid 双条件判定 / allowed-peers 文件原子写与读回。
+  # 只链 session-peers.c（纯逻辑 + 文件层；不碰 socket / SO_PEERCRED /
+  # getuid() 的具体取值，uid 与 pid 都由用例显式传入）。
+  test_peers = executable(
+    'test-session-peers',
+    files('tests/test-peers.c', 'src/session-peers.c'),
+    include_directories: include_directories('src'),
+    dependencies: [cmocka_dep],
+    install: false,
+  )
+  test('session-peers', test_peers, suite: 'session', timeout: 60)
 endif
 
 summary({
   'ming-session': 'P0: real ready probes (xcb WM check / IPC ping / settle) + D1..D4 degrade + 10s supervise + simplified IPC (D-Bus at M6)',
   'startup_apps': 'XDG Autostart (/etc/xdg/autostart + $XDG_CONFIG_HOME/autostart; Type/Exec/TryExec/Hidden/OnlyShowIn/NotShowIn/X-GNOME-Autostart-*)',
+  'caller identification': 'contract §0.5: uid AND pid-in-allowed-peers (0600, atomic write); token is M3/M5, see TOKEN-DESIGN.md',
   'wm probe backend': session_xcb_dep.found() ? 'xcb (_NET_SUPPORTING_WM_CHECK)' : 'settle fallback (no libxcb)',
   'tests': get_option('tests'),
 }, section: 'ming-session')

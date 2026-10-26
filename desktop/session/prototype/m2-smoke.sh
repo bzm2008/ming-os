@@ -52,6 +52,16 @@ ming-session >/tmp/ming-session-ipc.log 2>&1 &
 SESSPID=$!
 sleep 3
 SOCK="$XDG_RUNTIME_DIR/ming/session.sock"
+# 契约 §0.5（本步的前提）：IPC 现在要求 uid **且** pid 在 allowed-peers 里。
+# 下面这个 python 客户端是同 uid 的**兄弟进程**，不在会话拉起的组件集合里，
+# 因此会被拒（ipc-denied / not-in-allowed-peers）——这是**预期行为**，
+# 不是回归。要跑通本节的端到端调用，必须先把测试客户端的 pid 加进集合：
+#   echo $$ >> "$XDG_RUNTIME_DIR/ming/allowed-peers"   # 在客户端进程里执行
+# 或者（更贴近真机）把客户端作为会话的子进程启动。这里显式打印集合内容与
+# 拒绝事件，让"被拒"可被验证而不是被误读成"IPC 挂了"。
+echo "--- allowed-peers (mode + content) ---"
+ls -l "$XDG_RUNTIME_DIR/ming/allowed-peers" 2>/dev/null | awk '{print "mode:", $1}'
+cat "$XDG_RUNTIME_DIR/ming/allowed-peers" 2>/dev/null | head -20
 python3 - "$SOCK" <<'PYEOF'
 import json, socket, struct, sys
 

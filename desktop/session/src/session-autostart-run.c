@@ -235,9 +235,12 @@ static void scan_dir(autostart_slot *slots, size_t *count, const char *dir)
  * 用 close-on-exec 管道确认 exec 是否真的成功：exec 成功时 fd 被内核关闭，
  * 父进程立刻读到 EOF；exec 失败时子进程把 errno 写回，父进程据此记 warn。
  * 关键点：写端必须 O_CLOEXEC，否则 exec 后 fd 仍开着，父进程会**阻塞到
- * 子进程退出**——那就等于用 autostart 卡住整个会话启动。 */
+ * 子进程退出**——那就等于用 autostart 卡住整个会话启动。
+ * pid_out：成功时写子进程 pid（可为 NULL）。契约 §0.5 要用它把 autostart
+ * 条目加进 allowed-peers 的 PID 集合。 */
 static int spawn_entry(const ming_autostart_entry *e, const char *desktop,
-                       const char *session, char *err, size_t err_len)
+                       const char *session, char *err, size_t err_len,
+                       pid_t *pid_out)
 {
     char buf[MING_AUTOSTART_EXEC_MAX];
     char *argv[MING_AUTOSTART_MAX_ARGS + 1];
@@ -316,6 +319,8 @@ static int spawn_entry(const ming_autostart_entry *e, const char *desktop,
         (void)waitpid(pid, &status, 0);   /* 收尸，不留僵尸 */
         return -1;
     }
+    if (pid_out != NULL)
+        *pid_out = pid;
     return 0;
 }
 
@@ -404,8 +409,14 @@ int ming_autostart_run(const ming_autostart_opts *opts)
         }
 
         char err[192] = "";
-        if (spawn_entry(&e, ctx.desktop, opts->session, err, sizeof(err)) == 0) {
+        pid_t child_pid = 0;
+        if (spawn_entry(&e, ctx.desktop, opts->session, err, sizeof(err),
+                        &child_pid) == 0) {
             spawned++;
+            /* 契约 §0.5：autostart 条目是会话拉起的组件，必须进
+             * allowed-peers 的 PID 集合（否则它们连 get_status 都调不通）。 */
+            if (opts->on_spawn != NULL && child_pid > 0)
+                opts->on_spawn(child_pid, slots[i].name, opts->user);
             if (opts->log != NULL) {
                 char detail[128];
                 if (e.delay_s > 0)
