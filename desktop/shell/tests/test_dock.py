@@ -13,8 +13,8 @@
 # 跑法：
 #   python3 -m unittest discover -s desktop/shell/tests -p 'test_dock.py' -v
 #
-# 说明：本文件只测**已存在的实现**，不修改 dock_model.py。文末 TestKnownBugs
-#       一组用 @unittest.expectedFailure 固定了 4 类已发现的缺陷（见各组注释）。
+# 说明：本文件只测**已存在的实现**。文末 TestFixedBugs 一组是 6 条曾经用
+#       "预期失败"标记钉住的缺陷，现已全部修复、标记已摘除，保留作防回归。
 import os
 import sys
 import unittest
@@ -110,7 +110,9 @@ class TestNormalizeSettings(unittest.TestCase):
         self.assertEqual(got["icon_size"], 64)
 
     def test_boolean_flags_are_coerced(self):
-        # bool() 语义：非空字符串为 True（"false" 也是 True —— 见 TestKnownBugs）
+        # 注意：bool() 的"非空字符串为 True"语义**不能**用于 b 键 ——
+        # "false" 会变成 True（这正是缺陷 5，见文末 TestFixedBugs）。
+        # 数值 0/1 仍按 0/非 0 解析，行为与 bool() 一致。
         self.assertIs(dm.normalize_settings({"visible": 0})["visible"], False)
         self.assertIs(dm.normalize_settings({"zoom": 1})["zoom"], True)
         self.assertIs(dm.normalize_settings({})["zoom"], False)   # 出厂默认关（文件头 ①）
@@ -249,8 +251,11 @@ class TestBuildDockItems(unittest.TestCase):
         self.assertFalse(items[0].running)
 
     def test_max_items_folds_tail_into_overflow(self):
-        pinned = [("p%d" % i, "p%d.desktop" % i) for i in range(6)]
-        items = dm.build_dock_items(pinned, [], [], max_items=4)
+        # 折叠只作用于**未固定**的运行中应用（契约 §2.3：固定项不可移除）。
+        # 原夹具用 6 个 pinned 造"更多"，那正是缺陷 6 的行为 —— 已随缺陷 6 的
+        # 修复改成运行区应用；用例意图（尾部折进"更多"、badge=折叠数）不变。
+        windows = [win(i + 1, "app%d" % i, "App%d" % i) for i in range(6)]
+        items = dm.build_dock_items([], windows, [], max_items=4)
         self.assertEqual(len(items), 4)                  # 3 项 + 1 个"更多"
         self.assertEqual(items[-1].key, dm.OVERFLOW_KEY)
         self.assertEqual(items[-1].name, "更多")
@@ -645,22 +650,25 @@ class TestConstants(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# 已发现的缺陷：**不修改 dock_model.py**，用 expectedFailure 把行为钉住。
-# 一旦实现被修好，这些用例会变成 "unexpected success"（unittest 会报告），
-# 提醒把装饰器摘掉。
+# 曾经的缺陷：**已修复**，用例保留防回归。
+# 这 6 条原先带"预期失败"装饰器（把 bug 行为钉住，unittest 报 expected failures）；
+# 实现修好后装饰器已全部摘掉，现在是正常断言。**不要**再把预期失败标记加回来 ——
+# 它们现在的职责是"一旦有人把缺陷改回去就立刻变红"。
 # ---------------------------------------------------------------------------
-class TestKnownBugs(unittest.TestCase):
-    @unittest.expectedFailure
-    def test_bug_startup_wm_class_should_beat_lower_priority_case_insensitively(self):
-        """缺陷 1：StartupWMClass 的大小写不敏感匹配被低优先级 key 抢先。
+class TestFixedBugs(unittest.TestCase):
+    def test_startup_wm_class_should_beat_lower_priority_case_insensitively(self):
+        """缺陷 1（已修）：StartupWMClass 的大小写不敏感匹配曾被低优先级 key 抢先。
 
-        resolve_app 的扫描顺序是 for case_sensitive in (True, False)，而层内顺序是
-        (klass,0),(instance,0),(klass,1),(klass,2)... 于是"大小写敏感的 priority 1/2"
-        会压在"大小写不敏感的 priority 0（StartupWMClass）"之上 —— 与文档写的
-        "StartupWMClass 单独最高、0 层永远压过 1/2 层"矛盾。
+        原因：resolve_app 的扫描顺序是 for case_sensitive in (True, False)，
+        而层内顺序是 (klass,0),(instance,0),(klass,1),(klass,2)... 于是
+        "大小写敏感的 priority 1/2"会压在"大小写不敏感的 priority 0
+        （StartupWMClass）"之上。
 
-        期望：app.a（StartupWMClass=Navigator，大小写不同应命中）
-        实际：app.b（文件名 navigator.desktop 精确命中）
+        修法：priority 提到外层、case_sensitive 落到内层，保证 0 层无条件
+        压过 1/2 层（同一层内才分大小写敏感/不敏感两轮）。
+
+        期望（现行为）：app.a（StartupWMClass=Navigator，大小写不同仍命中）
+        修复前：app.b（文件名 navigator.desktop 精确命中）
         """
         a = dm.parse_desktop("[Desktop Entry]\nName=A\nStartupWMClass=Navigator\n",
                              app_id="app.a", desktop_file="a.desktop")
@@ -668,70 +676,113 @@ class TestKnownBugs(unittest.TestCase):
                              app_id="app.b", desktop_file="navigator.desktop")
         self.assertEqual(dm.resolve_app("navigator", "navigator", [a, b]), "app.a")
 
-    @unittest.expectedFailure
-    def test_bug_overflow_item_click_raises_indexerror(self):
-        """缺陷 2：max_items 折叠出的"更多"项一点击就抛 IndexError。
+    def test_overflow_item_click_returns_launch(self):
+        """缺陷 2（已修）：max_items 折叠出的"更多"项一点击就抛 IndexError。
 
         build_dock_items 造 OVERFLOW_KEY 项时给了 count=被折叠数、xids=[]，
         decide_click 看到 count>=2 走 ACTION_CYCLE，取 item.xids[index] 越界。
-        期望：ACTION_LAUNCH（打开"更多"列表），或至少不抛异常
-        实际：IndexError: list index out of range
+
+        修法：给折叠项加 overflow=True 标记，decide_click 见到它就返回
+        ACTION_LAUNCH（打开"更多"列表），不参与窗口数判断。
+
+        注：夹具原用 6 个 **pinned** 造"更多"，那依赖缺陷 6 的错误折叠；
+        缺陷 6 修好后固定项不再折叠，所以这里改用 6 个运行中应用 ——
+        被测对象（折叠项）与折叠来源（运行区）都符合契约。
         """
-        pinned = [("p%d" % i, "p%d.desktop" % i) for i in range(6)]
-        overflow = dm.build_dock_items(pinned, [], [], max_items=4)[-1]
+        windows = [win(i + 1, "app%d" % i, "App%d" % i) for i in range(6)]
+        overflow = dm.build_dock_items([], windows, [], max_items=4)[-1]
         self.assertEqual(overflow.key, dm.OVERFLOW_KEY)
+        self.assertEqual(overflow.xids, [])              # 折叠项不对应任何窗口
         self.assertEqual(dm.decide_click(overflow).action, dm.ACTION_LAUNCH)
 
-    @unittest.expectedFailure
-    def test_bug_activate_decision_crashes_when_count_disagrees_with_xids(self):
-        """缺陷 3：decide_click 信任 count 却直接用 xids[0]，两者不一致即崩。
+    def test_activate_decision_survives_count_xids_mismatch(self):
+        """缺陷 3（已修）：decide_click 曾信任 count 却直接用 xids[0]，不一致即崩。
 
         DockItem 的 count 与 xids 是两个独立字段，构造时不校验；任何调用方
-        （呈现层 / 未来的 dock.py）传 count=1、xids=[] 就 IndexError。
-        期望：ACTION_NONE（无窗口可激活），或按 count=0 处理
-        实际：IndexError: list index out of range
+        （呈现层 / dock.py）传 count=1、xids=[] 就 IndexError。
+
+        修法：decide_click 只信 xids（total = len(item.xids)），count 仅用于
+        badge 文案；所有 xids 下标访问都在长度检查之后。
+
+        期望（现行为）：ACTION_NONE（无窗口可激活）
+        修复前：IndexError: list index out of range
         """
         decision = dm.decide_click(dm.DockItem("k", count=1, xids=[]))
         self.assertEqual(decision.action, dm.ACTION_NONE)
 
-    @unittest.expectedFailure
-    def test_bug_delays_clamped_to_0_2000_instead_of_contract_ranges(self):
-        """缺陷 4：show_delay / autohide_zone / zoom_max / magnification 的钳制区间
-        与契约 §1.4 表格不一致 —— 实现统一用了 0..2000。
+    def test_delays_clamped_to_contract_ranges(self):
+        """缺陷 4（已修）：4 个数值键的钳制区间曾统一用 0..2000（下界也丢了）。
 
-        契约：show_delay 0–1000、autohide_zone 1–16、zoom_max 110–180、
-              magnification 0–200；实现全部钳到 0–2000（下界也丢了）。
-        期望：show_delay(5000)==1000、autohide_zone(999)==16、zoom_max(0)==110
-        实际：2000、999、0（magnification(9999)→2000，契约上限 200）
+        契约 §1.4 表格：show_delay 0–1000、autohide_zone 1–16、
+        zoom_max 110–180、magnification 0–200。
+
+        修法：_SETTING_RANGES 逐键给出 (下界, 上界)，normalize_settings 按表钳制；
+        _clamp_int 的 default 也会被钳（否则越界兜底值会漏出契约区间）。
         """
         self.assertEqual(dm.normalize_settings({"show_delay": 5000})["show_delay"], 1000)
         self.assertEqual(dm.normalize_settings({"autohide_zone": 999})["autohide_zone"], 16)
         self.assertEqual(dm.normalize_settings({"zoom_max": 0})["zoom_max"], 110)
+        self.assertEqual(dm.normalize_settings({"magnification": 9999})["magnification"], 200)
+        # 下界必须真的存在（修复前 autohide_zone 允许 0、zoom_max 允许 0）
+        self.assertEqual(dm.normalize_settings({"autohide_zone": 0})["autohide_zone"], 1)
+        self.assertEqual(dm.normalize_settings({"zoom_max": 999})["zoom_max"], 180)
+        # 合法值原样保留
+        self.assertEqual(dm.normalize_settings({"show_delay": 500})["show_delay"], 500)
+        self.assertEqual(dm.normalize_settings({"zoom_max": 150})["zoom_max"], 150)
+        # 非数字 → 回退（0 在区间内用 0；0 越界则用契约默认值，见契约 §0.1）
+        self.assertEqual(dm.normalize_settings({"hide_delay": "abc"})["hide_delay"], 0)
+        self.assertEqual(dm.normalize_settings({"autohide_zone": "abc"})["autohide_zone"], 4)
+        self.assertEqual(dm.normalize_settings({"zoom_max": "abc"})["zoom_max"], 140)
 
-    @unittest.expectedFailure
-    def test_bug_string_booleans_are_truthy(self):
-        """缺陷 5：bool 键不解析字符串，settings.json 里写 "false" 会变成 True。
+    def test_string_booleans_are_parsed_not_truthy(self):
+        """缺陷 5（已修）：bool 键不解析字符串，settings.json 里写 "false" 变 True。
 
-        normalize_settings 用 bool(value)，非空字符串恒为 True；契约 §1.4 的
-        b 类型键从 JSON 读到 "false" 时用户以为关了，实际是开的。
-        期望：{"visible": "false"} → visible is False
-        实际：True
+        normalize_settings 曾用 bool(value)，非空字符串恒为 True；契约 §1.4 的
+        b 类型键从 JSON 读到 "false" 时用户以为关了，实际是开的（静默反向）。
+
+        修法：_as_bool(value, default) 正确解析 —— True/False 原样、数字按 0/非 0、
+        "true"/"1"/"yes"/"on" → True、"false"/"0"/"no"/"off"/"" → False、
+        其它 → default。注意 _as_bool 早已存在但只被 parse_desktop 用，
+        normalize_settings 走的是 bool() —— 这是缺陷 5 一直没被发现的原因。
         """
         self.assertIs(dm.normalize_settings({"visible": "false"})["visible"], False)
+        self.assertIs(dm.normalize_settings({"visible": "FALSE"})["visible"], False)
+        self.assertIs(dm.normalize_settings({"visible": "0"})["visible"], False)
+        self.assertIs(dm.normalize_settings({"visible": "off"})["visible"], False)
+        self.assertIs(dm.normalize_settings({"visible": ""})["visible"], False)
+        self.assertIs(dm.normalize_settings({"visible": "true"})["visible"], True)
+        self.assertIs(dm.normalize_settings({"visible": "on"})["visible"], True)
+        # 全部 b 键都走同一条解析（不是只修了 visible）
+        for flag in ("zoom", "show_running", "show_workspaces",
+                     "show_trash", "show_separator"):
+            self.assertIs(dm.normalize_settings({flag: "false"})[flag], False, flag)
+        # 无法识别的值 → 用默认值（契约 §0.1：不崩溃）
+        self.assertIs(dm.normalize_settings({"visible": "maybe"})["visible"], True)
+        self.assertIs(dm.normalize_settings({"show_trash": "maybe"})["show_trash"], True)
 
-    @unittest.expectedFailure
-    def test_bug_pinned_items_can_be_folded_by_max_items(self):
-        """缺陷 6：max_items 折叠会吃掉固定项，与 docstring 的"固定项优先保留"矛盾。
+    def test_pinned_items_are_never_folded_by_max_items(self):
+        """缺陷 6（已修）：max_items 折叠曾吃掉固定项。
 
         build_dock_items 的 docstring 写"固定项优先保留（用户明确放上去的不能先
         消失）"，但折叠逻辑只是 items[:limit-1] —— 固定项排在最前面，超限时
-        被折叠的恰恰是固定项尾部。
-        期望：6 个固定项 + limit=4 时至少保留 launcher，或明确不折叠固定项
-        实际：p3/p4/p5 被折叠进"更多"
+        被折叠的恰恰是固定项尾部。契约 §2.3 还规定 launcher 不可移除。
+
+        修法：折叠只作用于**未固定**的运行中应用；固定项永不折叠；固定项本身
+        就超 max_items 时全部保留（宁可超出也不折叠固定项）。
         """
         pinned = [("p%d" % i, "p%d.desktop" % i) for i in range(6)]
         items = dm.build_dock_items(pinned, [], [], max_items=4)
         self.assertNotIn(dm.OVERFLOW_KEY, [i.key for i in items])
+        self.assertEqual([i.key for i in items], [p[0] for p in pinned])  # 6 个全留
+        # 契约 §2.3 的 launcher 永远在（默认固定项超限时也不折）
+        defaults = dm.build_dock_items(dm.default_pinned(), [], [], max_items=4)
+        self.assertIn("os.ming.app.launcher", [i.key for i in defaults])
+        self.assertNotIn(dm.OVERFLOW_KEY, [i.key for i in defaults])
+        # 但运行区仍然按 max_items 折叠（缺陷 6 的修复不能顺手废掉折叠）
+        windows = [win(i + 1, "app%d" % i, "App%d" % i) for i in range(6)]
+        folded = dm.build_dock_items(pinned, windows, [], max_items=4)
+        self.assertIn(dm.OVERFLOW_KEY, [i.key for i in folded])
+        self.assertEqual(len([i for i in folded if i.pinned]), 6)   # 固定项一个不少
 
 
 if __name__ == "__main__":

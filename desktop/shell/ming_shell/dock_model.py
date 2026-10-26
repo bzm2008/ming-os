@@ -258,8 +258,33 @@ def parse_desktop(text, app_id=None, desktop_file=None):
     )
 
 
-def _as_bool(value):
-    return str(value or "").strip().lower() in ("true", "1", "yes")
+# bool 键的字符串字面量（大小写不敏感）。契约 §0.4 的 `b` 类型在 JSON 里是
+# 真正的 boolean，但 settings.json 可能被人手改成 "false" / "0" / "off"，
+# 也可能来自 D-Bus 的字符串参数 —— bool("false") 是 True，用户以为关了其实开着，
+# 这是**最坏的一类 bug**（静默反向）。所以所有 b 键统一走 _as_bool 解析。
+_TRUE_LITERALS = ("true", "1", "yes", "on")
+_FALSE_LITERALS = ("false", "0", "no", "off", "")
+
+
+def _as_bool(value, default=False):
+    """把任意值解析成 bool（**不**用 bool() 的"非空即真"语义）。
+
+    True/False 原样；数字按 0/非 0；字符串按 _TRUE_LITERALS / _FALSE_LITERALS
+    （大小写不敏感、去首尾空白）；其它无法识别的值 → default（契约 §0.1
+    "读到未知值 → 回退默认值，不崩溃"）。
+    """
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    if isinstance(value, (int, float)):
+        return value != 0
+    text = str(value).strip().lower()
+    if text in _TRUE_LITERALS:
+        return True
+    if text in _FALSE_LITERALS:
+        return False
+    return default
 
 
 def entry_from_pinned(app_id, desktop_file):
@@ -342,13 +367,18 @@ def resolve_app(instance, klass, entries):
         return ""
 
     # 契约的匹配顺序是"先 class 后 instance"，但 StartupWMClass 单独最高。
-    # 逐轮扫描（每轮只接受一个 priority 层），保证 0 层永远压过 1/2 层。
-    for case_sensitive in (True, False):
-        for target, priority in ((klass, 0), (instance, 0),
-                                 (klass, 1), (klass, 2),
-                                 (instance, 1), (instance, 2)):
-            if not target:
-                continue
+    # ⚠ 扫描顺序：**priority 在外层、case_sensitive 在内层**。
+    # 反过来（case_sensitive 在外层）会让"大小写敏感的 1/2 层"压过
+    # "大小写不敏感的 0 层" —— 例如 StartupWMClass=Navigator 与文件名
+    # navigator.desktop 竞争时，后者会抢先命中，与"0 层永远压过 1/2 层"矛盾。
+    # 正确的语义是：**同一个 priority 层内**才分大小写敏感/不敏感两轮，
+    # 全部层扫完才降级到下一个 priority。
+    for target, priority in ((klass, 0), (instance, 0),
+                             (klass, 1), (klass, 2),
+                             (instance, 1), (instance, 2)):
+        if not target:
+            continue
+        for case_sensitive in (True, False):
             for entry in candidates:
                 for key_priority, key in _entry_match_keys(entry):
                     if key_priority != priority:
@@ -444,13 +474,13 @@ class DockItem:
 
     __slots__ = ("key", "app_id", "name", "icon", "count", "xids", "pinned",
                  "running", "active", "badge", "index", "first_seen", "region",
-                 "desktop_file", "invalid", "exec_argv", "indicator")
+                 "desktop_file", "invalid", "exec_argv", "indicator", "overflow")
 
     def __init__(self, key, app_id="", name="", icon=PLACEHOLDER_ICON, count=0,
                  xids=None, pinned=False, running=False, active=False,
                  index=-1, first_seen=-1, region=REGION_RUNNING,
                  desktop_file="", invalid=False, exec_argv=None,
-                 indicator="none"):
+                 indicator="none", overflow=False):
         self.key = key
         self.app_id = app_id or key
         self.name = name
@@ -471,10 +501,20 @@ class DockItem:
         # 运行指示器（契约 §1.4 indicator_style，默认 dot）：由呈现层按
         # indicator_style 渲染，模型只给"是否运行"的事实。
         self.indicator = "on" if self.running else "none"
+        # "更多"折叠项标记：decide_click 见到它就走 LAUNCH（打开折叠列表），
+        # **绝不**按窗口数循环 —— 它的 count 是"被折叠的应用数"，不是窗口数。
+        self.overflow = bool(overflow)
 
     @property
     def window_count(self):
-        return self.count
+        """**真实**的窗口数 = len(xids)。
+
+        `count` 是构造时传入的声明值（badge 用它），但 `xids` 才是数据的真相：
+        两者可能不一致（外部构造、折叠项、呈现层笔误）。所有需要"有几个窗口"的
+        决策都读这个属性，而不是 count —— 这样就不存在"按 count 算出索引、
+        却用 xids 取窗口"的越界组合。
+        """
+        return len(self.xids)
 
     def __repr__(self):
         return "<DockItem %s count=%d pinned=%s badge=%r>" % (
@@ -570,11 +610,34 @@ def default_pinned():
 
 
 def _clamp_int(value, low, high, default):
+    """把 value 钳进 [low, high]；无法解析时用 default（**default 也要被钳**，
+    否则越界的 default 会把结果带出契约区间 —— 例如 zoom_max 的 default 若是 0，
+    而契约下界是 110，兜底值本身就是非法值）。"""
     try:
         number = int(value)
     except (TypeError, ValueError):
-        return default
+        number = int(default)
     return max(low, min(high, number))
+
+
+# 契约 §1.4 表格的**逐键**数值区间：(下界, 上界)。
+# 不能统一用 0..2000 —— 四个键的区间各不相同，且三个键有非零下界：
+#   hide_delay     0–2000   （唯一一个是 0..2000 的）
+#   show_delay     0–1000
+#   autohide_zone  1–16
+#   zoom_max       110–180
+#   magnification  0–200
+_SETTING_RANGES = {
+    "hide_delay": (0, 2000),
+    "show_delay": (0, 1000),
+    "autohide_zone": (1, 16),
+    "zoom_max": (110, 180),
+    "magnification": (0, 200),
+}
+
+# 契约 §1.4 的 b 类型键（全部走 _as_bool，绝不用 bool()）。
+_SETTING_FLAGS = ("visible", "zoom", "show_running", "show_workspaces",
+                  "show_trash", "show_separator")
 
 
 def normalize_settings(settings):
@@ -597,12 +660,17 @@ def normalize_settings(settings):
         merged["hide_mode"] = DEFAULT_SETTINGS["hide_mode"]
     if merged.get("indicator_style") not in INDICATOR_STYLES:
         merged["indicator_style"] = DEFAULT_SETTINGS["indicator_style"]
-    for flag in ("visible", "zoom", "show_running", "show_workspaces",
-                 "show_trash", "show_separator"):
-        merged[flag] = bool(merged.get(flag))
-    for number in ("hide_delay", "show_delay", "autohide_zone", "zoom_max",
-                   "magnification"):
-        merged[number] = _clamp_int(merged.get(number), 0, 2000, 0)
+    for flag in _SETTING_FLAGS:
+        # ⚠ 不能用 bool()：bool("false") 是 True，用户以为关了其实开着。
+        merged[flag] = _as_bool(merged.get(flag), DEFAULT_SETTINGS[flag])
+    for number, (low, high) in _SETTING_RANGES.items():
+        # 无法解析时的兜底值：0 在区间内就用 0（hide_delay/show_delay/
+        # magnification 的既有行为，见 test_hide_delay_clamped_to_0_2000）；
+        # 0 不在区间内（autohide_zone 1–16、zoom_max 110–180）则回退契约
+        # 默认值 —— 否则 "abc" 会被钳成下界（1 / 110），那是合法值但不是默认值，
+        # 与契约 §0.1"读到未知值 → 回退默认值"不符。
+        fallback = 0 if low <= 0 <= high else DEFAULT_SETTINGS[number]
+        merged[number] = _clamp_int(merged.get(number), low, high, fallback)
     return merged
 
 
@@ -703,23 +771,46 @@ def build_dock_items(pinned, windows, entries, active_xid=None, *,
     if show_trash:
         items.append(trash_item(index=len(items)))
 
-    # -- max_items 折叠 --------------------------------------------
+    # -- max_items 折叠（契约 §1.4：最多显示项数，含固定项）---------
+    # ⚠ 折叠**只作用于未固定的运行中应用**：
+    #   · 固定项永不折叠 —— 契约 §2.3 "launcher 不可从 pinned 移除"，固定项是
+    #     用户明确放上去的入口，先消失的不能是它们（旧实现 items[:limit-1]
+    #     恰好把固定区尾部折掉，与自己的 docstring 矛盾）。
+    #   · 固定项本身就超 max_items 时**全部保留**（宁可超出也不折叠固定项）。
+    #   · 回收站同理（系统项，不是"运行中的应用"）。
+    # 这样"更多"项的数量只会来自运行区，语义单一。
+    foldable = [i for i in items
+                if not i.pinned and i.region == REGION_RUNNING]
+    fixed = len(items) - len(foldable)
     if limit and len(items) > limit:
-        keep = max(1, limit - 1)
-        folded = items[keep:]
-        items = items[:keep]
-        items.append(DockItem(
-            key=OVERFLOW_KEY,
-            app_id=OVERFLOW_KEY,
-            name="更多",
-            icon="view-more-symbolic",
-            count=len(folded),
-            xids=[],
-            pinned=False,
-            running=True,
-            index=len(items),
-            region=REGION_RUNNING,
-        ))
+        keep_running = max(0, limit - fixed - 1)   # 留 1 个位置给"更多"
+        if keep_running < len(foldable):
+            kept, folded = [], []
+            for item in items:
+                # 固定项 / 回收站无条件保留；运行区按配额保留
+                if item.pinned or item.region != REGION_RUNNING:
+                    kept.append(item)
+                elif len(kept) - fixed < keep_running:
+                    kept.append(item)
+                else:
+                    folded.append(item)
+            items = kept
+            items.append(DockItem(
+                key=OVERFLOW_KEY,
+                app_id=OVERFLOW_KEY,
+                name="更多",
+                icon="view-more-symbolic",
+                # count = 被折叠的**应用数**（badge 显示该数）。
+                # xids 保持空 —— 折叠项不对应任何窗口，点击语义是"打开列表"，
+                # 由 overflow=True 标记，decide_click 不会去取 xids。
+                count=len(folded),
+                xids=[],
+                pinned=False,
+                running=True,
+                index=len(items),
+                region=REGION_RUNNING,
+                overflow=True,
+            ))
 
     for position, item in enumerate(items):
         item.index = position
@@ -844,23 +935,38 @@ def decide_click(item, active_xid=None, last_index=-1):
                              item_key=item.key, reason="trash",
                              exec_argv=item.exec_argv)
 
-    if item.count <= 0:
+    # "更多"折叠项：count 是**被折叠的应用数**，xids 为空。
+    # 它不对应任何窗口，点击语义只能是"打开折叠列表"（ACTION_LAUNCH）。
+    # 必须先于下面的窗口数判断处理，否则 count>=2 会把它当多窗口应用去循环。
+    if item.overflow or item.key == OVERFLOW_KEY:
+        return ClickDecision(ACTION_LAUNCH, item_key=item.key,
+                             reason="overflow",
+                             exec_argv=item.exec_argv)
+
+    # ⚠ 以下**只信 xids**：`count` 是构造时传入的声明值，`xids` 才是数据的真相。
+    # 两者不一致时以 xids 为准（count=1 而 xids=[] 时按"没有窗口"处理，而不是
+    # 去取 xids[0] 越界）。所有 xids 下标访问都在长度检查之后。
+    total = len(item.xids)
+
+    if total <= 0:
         if not item.exec_argv:
             return ClickDecision(ACTION_NONE, item_key=item.key,
                                  reason="no-window-no-exec")
         return ClickDecision(ACTION_LAUNCH, item_key=item.key,
                              exec_argv=item.exec_argv)
 
-    if item.count == 1:
+    if total == 1:
         return ClickDecision(ACTION_ACTIVATE, item_key=item.key,
                              window=item.xids[0], cycle_index=0,
                              cycle_total=1, reason="single-window")
 
     active_index = _index_of(active_xid, item.xids)
-    index = next_cycle_index(last_index, item.count, active_index)
+    index = next_cycle_index(last_index, total, active_index)
+    if not 0 <= index < total:              # 防御：绝不越界取 xids[index]
+        index = 0
     return ClickDecision(ACTION_CYCLE, item_key=item.key,
                          window=item.xids[index], cycle_index=index,
-                         cycle_total=item.count, reason="multi-window")
+                         cycle_total=total, reason="multi-window")
 
 
 def _index_of(xid, xids):
