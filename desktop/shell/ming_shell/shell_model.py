@@ -145,6 +145,32 @@ def validate_decision(decision):
     return problems
 
 
+def should_launch_oobe(settings):
+    """`oobe.completed` 不为 True 时返回 True（键缺失也算未完成）。
+
+    契约 `config-schema.md` §1.15：
+      > `oobe.completed = false` 时，`ming-shell` 必须自动拉起 OOBE，
+      > 且**禁止**用户关闭它（只能最小化）。
+
+    **为什么用 `is True` 而不是 truthy**：`settings.json` 是纯文本，用户
+    （或某次写坏的设置界面）可能把布尔写成字符串 `"false"`、数字 `1`、
+    `"0"`。按 Python 的真值语义 `bool("false") is True` —— 一个写坏的
+    `"false"` 会让**新装机器跳过引导**，而这台机器上可能连网络都还没配。
+    所以只有**严格的 JSON `true`** 才算已完成；其余一律当作未完成。
+
+    反过来讲：判定失误的两个方向代价不对等 ——
+      · 误判成"未完成" → 老用户多看一次引导（可跳过，代价小）
+      · 误判成"已完成" → 新用户永远见不到引导（代价大）
+    所以这里刻意从严。
+    """
+    if not isinstance(settings, dict):
+        return True
+    oobe = settings.get("oobe")
+    if not isinstance(oobe, dict):
+        return True
+    return oobe.get("completed") is not True
+
+
 # ---------------------------------------------------------------------------
 # 外壳状态（能力位 + 当前情境）
 # ---------------------------------------------------------------------------

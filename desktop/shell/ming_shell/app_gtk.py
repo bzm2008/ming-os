@@ -27,6 +27,8 @@
 # 之前**必须**是 False，对应方法回 NotSupported。
 # 想让它们变 True，得先真的把 UI 建出来 —— 光改这一行会在
 # shell_service 的硬闸门（钩子必须 return True）上暴露成 Failed。
+import os
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -38,6 +40,7 @@ from . import shell_model as shell_model_mod   # noqa: E402
 from . import shell_service as shell_service_mod  # noqa: E402
 from . import tokens as tokens_mod             # noqa: E402
 from . import x11 as x11_mod                   # noqa: E402
+from . import oobe_launch as oobe_launch_mod  # noqa: E402
 from .app import APP_ID, APP_NAME, _log        # noqa: E402
 from .panel import TopBar                      # noqa: E402
 
@@ -188,6 +191,9 @@ class ShellApplication(Gtk.Application):
         self._attach_dock()
         self._attach_launcher()
         self._attach_shell1()
+        # 契约 §1.15：`oobe.completed` 不为 true → 必须自动拉起 OOBE。
+        # 放在最后：OOBE 是独立进程，且它要覆盖屏幕，不该和顶栏抢首帧。
+        self._attach_oobe()
         self.startup_done = True
         self._refresh_ready()
 
@@ -203,6 +209,30 @@ class ShellApplication(Gtk.Application):
         _log("wm capability: _NET_SHOWING_DESKTOP=%s (%s)"
              % (supported, detail))
         return supported
+
+    def _attach_oobe(self):
+        """契约 §1.15：`oobe.completed` 不为 true 时自动拉起 OOBE。
+
+        **判定用 `is True`（见 shell_model.should_launch_oobe）** —— 配置文件里
+        被写坏的 `"false"` / `1` 一律算"未完成"。从严的理由是代价不对等：
+        误判成"未完成"只是老用户多看一次引导（可跳过），
+        误判成"已完成"则新用户**永远见不到引导**。
+
+        **失败不致命**：`ming-oobe` 找不到或起不来，只记一行 stderr，
+        shell 照常运行。OOBE 缺失不该让整个桌面起不来 —— 那比没有引导更糟。
+        """
+        settings = oobe_launch_mod.read_settings()
+        if not shell_model_mod.should_launch_oobe(settings):
+            _log("oobe: completed=true, nothing to launch")
+            self.oobe_launched = False
+            return False
+        ok, detail = oobe_launch_mod.launch_oobe()
+        self.oobe_launched = ok
+        if ok:
+            _log("oobe: launched (%s)" % detail)
+        else:
+            _log("oobe: launch failed (%s) - shell continues" % detail)
+        return ok
 
     def do_activate(self):
         if self._topbar is None:
