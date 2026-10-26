@@ -241,6 +241,69 @@ window.ming-topbar > * {
 .ming-topbar-button:active {
   background-color: %(sunken)s;
 }
+/* --- 状态区（M3 第 3 步）---------------------------------------------
+ * 颜色**只**通过 `ming-token-<令牌名>` 类引用令牌：低电量变红 = 换一个类名，
+ * 色值仍然只存在于令牌里（零字面色值）。类名由 panel._apply_view() 按
+ * status_model 产出的 color_token 拼出。 */
+.ming-status-button,
+.ming-status-power {
+  background: none;
+  border: none;
+  box-shadow: none;
+  color: %(text)s;
+  padding: 0 %(pad_sm)dpx;
+  border-radius: %(radius)dpx;
+  min-height: %(icon_sm)dpx;
+}
+.ming-status-button:hover,
+.ming-status-power:hover {
+  background-color: %(subtle)s;
+}
+.ming-status-text {
+  font-size: %(font_caption)dpx;
+}
+.ming-token-color-text { color: %(text)s; }
+.ming-token-color-text-muted { color: %(muted)s; }
+.ming-token-color-warning { color: %(warning)s; }
+.ming-token-color-danger { color: %(danger)s; }
+.ming-token-color-success { color: %(success)s; }
+/* --- 关机菜单（Popover，M3 第 3 步）---------------------------------- */
+.ming-power-menu {
+  padding: %(pad_sm)dpx;
+  background-color: %(surface)s;
+}
+.ming-power-reason {
+  color: %(muted)s;
+  font-size: %(font_caption)dpx;
+  padding: 0 %(pad_sm)dpx %(pad_sm)dpx %(pad_sm)dpx;
+}
+.ming-power-item,
+.ming-power-cancel,
+.ming-power-ok {
+  background: none;
+  border: none;
+  box-shadow: none;
+  color: %(text)s;
+  font-size: %(font_caption)dpx;
+  padding: %(pad_sm)dpx %(pad)dpx;
+  border-radius: %(radius)dpx;
+  min-height: %(icon_sm)dpx;
+}
+.ming-power-item:hover,
+.ming-power-cancel:hover,
+.ming-power-ok:hover {
+  background-color: %(subtle)s;
+}
+/* 破坏性动作（关机/重启/注销）用 danger 令牌，不是字面红色。 */
+.ming-power-destructive {
+  color: %(danger)s;
+}
+.ming-power-item:disabled {
+  color: %(disabled)s;
+}
+.ming-power-confirm {
+  padding: %(pad_sm)dpx;
+}
 window.ming-topbar-status {
   color: %(muted)s;
   font-size: %(font_caption)dpx;
@@ -290,6 +353,10 @@ window.ming-notification.ming-notification-critical {
         "topbar_bg": tokens.color("color-topbar-bg"),
         "text": tokens.color("color-text"),
         "muted": tokens.color("color-text-muted"),
+        "disabled": tokens.color("color-text-disabled"),
+        "warning": tokens.color("color-warning"),
+        "success": tokens.color("color-success"),
+        "surface": tokens.color("color-surface"),
         "border": tokens.color("color-border"),
         "subtle": tokens.color("color-surface-subtle"),
         "sunken": tokens.color("color-surface-sunken"),

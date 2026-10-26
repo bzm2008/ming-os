@@ -294,3 +294,221 @@ def send_moveresize(xid, x, y, width=None, height=None,
         return bool(sent)
     finally:
         lib.XCloseDisplay(display)
+
+
+# ---------------------------------------------------------------------------
+# root 属性读取 + `_NET_SHOWING_DESKTOP` 客户端消息（M3 第 3 步）
+# ---------------------------------------------------------------------------
+# 职责：给 `ShowDesktop()` 补上"能力探测"与"真的发一条消息"两块。
+#
+# --- 能力探测为什么读 `_NET_SUPPORTED`，而不是"属性存在" ---
+#
+# EWMH 规定 WM 用 `_NET_SUPPORTED` 声明它**实现了**哪些提示；root 上某个属性
+# 是否存在只说明"WM 写过它一次"（多数 WM 启动即写 0），混淆了"能力"与"状态"。
+# 更糟的是存在"写属性但不处理 ClientMessage"的 WM —— 探测属性存在性会让
+# SHELL 认为可用，用户点了却毫无反应（正是任务书禁止的"假成功"）。
+# 所以探测源只有一个：`_NET_SUPPORTED` 里有没有 `_NET_SHOWING_DESKTOP`
+# （ming-wm 在 ewmh.c:116 早已列进去）。
+#
+# --- 状态为什么仍然读 root 属性 ---
+#
+# 契约 §1.4 第 159 行："状态以 `_NET_SHOWING_DESKTOP` 为唯一真相"，且**不要**
+# 新增 ShowDesktopChanged 信号。所以 SHELL 每次切换前读一次 root 属性拿"当前
+# 状态"，再发"显式设置"的客户端消息（ming-wm 的
+# ming_showing_desktop_parse_request() 只认 0/1，不认取反）。
+NET_SUPPORTED = "_NET_SUPPORTED"
+NET_SHOWING_DESKTOP = "_NET_SHOWING_DESKTOP"
+ANY_PROPERTY_TYPE = 0
+XA_CARDINAL = 6
+
+# 一次最多读多少项（`_NET_SUPPORTED` 在真机上约 60–120 个原子，4096 足够）。
+_PROPERTY_MAX_ITEMS = 4096
+
+
+def _load_xlib_props(lib):
+    """补上读属性需要的原型（失败返回 False，不抛）。"""
+    try:
+        lib.XGetWindowProperty.restype = ctypes.c_int
+        lib.XGetWindowProperty.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_long,
+            ctypes.c_long, ctypes.c_int, ctypes.c_ulong,
+            ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_int),
+            ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(ctypes.c_ulong),
+            ctypes.POINTER(ctypes.c_void_p)]
+        lib.XFree.restype = ctypes.c_int
+        lib.XFree.argtypes = [ctypes.c_void_p]
+        lib.XGetAtomName.restype = ctypes.c_void_p
+        lib.XGetAtomName.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    except AttributeError:
+        return False
+    return True
+
+
+def _read_property(lib, display, xid, name, req_type=ANY_PROPERTY_TYPE):
+    """读一个 X 属性 → (format, values)。不存在/失败返回 (0, [])。
+
+    format 32 的值在 64 位 Xlib 里各占一个 long 的低 32 位，统一 `& 0xFFFFFFFF`。
+    **任何失败都返回空值**：读属性失败不该让外壳崩掉（降级 = 当作"没有能力"）。
+    """
+    try:
+        atom = lib.XInternAtom(display, name.encode("utf-8"), 0)
+    except Exception:                        # noqa: BLE001
+        return 0, []
+    if not atom:
+        return 0, []
+    actual_type = ctypes.c_ulong()
+    actual_format = ctypes.c_int()
+    nitems = ctypes.c_ulong()
+    bytes_after = ctypes.c_ulong()
+    data = ctypes.c_void_p()
+    try:
+        status = lib.XGetWindowProperty(
+            display, xid, atom, 0, _PROPERTY_MAX_ITEMS, 0, req_type,
+            ctypes.byref(actual_type), ctypes.byref(actual_format),
+            ctypes.byref(nitems), ctypes.byref(bytes_after),
+            ctypes.byref(data))
+    except Exception:                        # noqa: BLE001
+        return 0, []
+    if status != 0 or not data:
+        return 0, []
+    try:
+        fmt = actual_format.value
+        count = int(nitems.value)
+        if fmt == 32:
+            array = ctypes.cast(
+                data, ctypes.POINTER(ctypes.c_ulong * max(1, count))).contents
+            return fmt, [int(array[i]) & 0xFFFFFFFF for i in range(count)]
+        if fmt == 8:
+            return fmt, [ctypes.string_at(data, count)]
+        return fmt, []
+    except Exception:                        # noqa: BLE001
+        return 0, []
+    finally:
+        try:
+            lib.XFree(data)
+        except Exception:                    # noqa: BLE001
+            pass
+
+
+def _atom_names(lib, display, atoms):
+    """原子 id 列表 → 名字列表（取不到名字的跳过）。"""
+    names = []
+    for atom in atoms:
+        if not atom:
+            continue
+        try:
+            pointer = lib.XGetAtomName(display, atom)
+        except Exception:                    # noqa: BLE001
+            continue
+        if not pointer:
+            continue
+        try:
+            names.append(ctypes.string_at(pointer).decode("utf-8", "replace"))
+        except Exception:                    # noqa: BLE001
+            pass
+        finally:
+            try:
+                lib.XFree(pointer)
+            except Exception:                # noqa: BLE001
+                pass
+    return names
+
+
+def read_supported_atoms(property_name=NET_SUPPORTED):
+    """读 root 的 `_NET_SUPPORTED` → (名字列表, 说明)。
+
+    没有 X / 没有该属性 / 读失败都返回 `([], 原因)` —— 调用方据此判定
+    "WM 不声明该能力"，即**不可用**（fail-closed，不猜）。
+    """
+    lib = _load_xlib()
+    if lib is None:
+        return [], "no libX11（无 X 环境，视为 WM 无能力声明）"
+    if not _load_xlib_props(lib):
+        return [], "libX11 缺少读属性所需的符号"
+    display = lib.XOpenDisplay(None)
+    if not display:
+        return [], "XOpenDisplay 失败（DISPLAY 不可用）"
+    try:
+        root = lib.XDefaultRootWindow(display)
+        if not root:
+            return [], "XDefaultRootWindow 返回 0"
+        fmt, values = _read_property(lib, display, root, property_name)
+        if fmt != 32 or not values:
+            return [], "root 上没有 %s（或格式不是 ATOM[]）" % property_name
+        names = _atom_names(lib, display, values)
+        if not names:
+            return [], "%s 里的原子名都读不出来" % property_name
+        return names, "%s: %d 个原子" % (property_name, len(names))
+    finally:
+        lib.XCloseDisplay(display)
+
+
+def read_root_cardinal(name):
+    """读 root 上一个 CARDINAL 属性 → (值, 说明)；读不到返回 (None, 原因)。"""
+    lib = _load_xlib()
+    if lib is None:
+        return None, "no libX11"
+    if not _load_xlib_props(lib):
+        return None, "libX11 缺少读属性所需的符号"
+    display = lib.XOpenDisplay(None)
+    if not display:
+        return None, "XOpenDisplay 失败"
+    try:
+        root = lib.XDefaultRootWindow(display)
+        if not root:
+            return None, "XDefaultRootWindow 返回 0"
+        fmt, values = _read_property(lib, display, root, name, XA_CARDINAL)
+        if fmt != 32 or not values:
+            return None, "root 上没有 %s" % name
+        return int(values[0]), "%s = %d" % (name, int(values[0]))
+    finally:
+        lib.XCloseDisplay(display)
+
+
+def send_showing_desktop(target):
+    """向 root 发 `_NET_SHOWING_DESKTOP` 客户端消息，data.l[0] = 0/1。
+
+    ming-wm 的处理器要求**显式设置**（wm.c 的 MING_ATOM_NET_SHOWING_DESKTOP
+    分支 → showing_desktop_apply()），不是取反；发 0/1 才幂等。
+
+    返回 True = 消息已交给 X server（不代表 WM 一定照做）。任何失败返回
+    False，绝不抛：显示桌面失败不该让外壳崩掉。
+    """
+    if target not in (0, 1):
+        return False
+    lib = _load_xlib()
+    if lib is None:
+        return False
+    display = lib.XOpenDisplay(None)
+    if not display:
+        return False
+    try:
+        atom = lib.XInternAtom(display, NET_SHOWING_DESKTOP.encode(), 0)
+        if not atom:
+            return False
+        root = lib.XDefaultRootWindow(display)
+        if not root:
+            return False
+        event = XEvent()
+        event.xclient.type = CLIENT_MESSAGE
+        event.xclient.serial = 0
+        event.xclient.send_event = 1
+        event.xclient.display = display
+        event.xclient.window = root       # EWMH：发给 root
+        event.xclient.message_type = atom
+        event.xclient.format = 32
+        event.xclient.l0 = int(target)
+        event.xclient.l1 = 0
+        event.xclient.l2 = 0
+        event.xclient.l3 = 0
+        event.xclient.l4 = 0
+        sent = lib.XSendEvent(
+            display, root, 0,
+            SUBSTRUCTURE_REDIRECT_MASK | SUBSTRUCTURE_NOTIFY_MASK,
+            ctypes.byref(event))
+        lib.XFlush(display)
+        return bool(sent)
+    except Exception:                        # noqa: BLE001
+        return False
+    finally:
+        lib.XCloseDisplay(display)

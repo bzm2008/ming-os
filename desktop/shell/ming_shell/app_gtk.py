@@ -6,7 +6,8 @@
 #       docs/design/ming-desktop-config-schema.md（§5 设计令牌）
 #       docs/design/ming-desktop-dbus-api.md（§1 Shell1 六个方法、§6 Notifications）
 # 状态：M3 第 4 步（启动器已实现：ShowLauncher/HideLauncher/ToggleLauncher 真做事；
-#       OSD 仍返回 NotSupported）
+#       OSD 仍返回 NotSupported）+ M3 第 3 步（顶栏状态区与关机菜单；
+#       ShowDesktop 的能力位改为对 `_NET_SUPPORTED` 的运行时探测）
 # 负责人：ming-shell（桌面外壳）
 #
 # --- 通知守护为什么在 do_startup 里注册而不是 do_activate ---
@@ -36,8 +37,34 @@ from gi.repository import Gdk, Gio, GLib, Gtk   # noqa: E402
 from . import shell_model as shell_model_mod   # noqa: E402
 from . import shell_service as shell_service_mod  # noqa: E402
 from . import tokens as tokens_mod             # noqa: E402
+from . import x11 as x11_mod                   # noqa: E402
 from .app import APP_ID, APP_NAME, _log        # noqa: E402
 from .panel import TopBar                      # noqa: E402
+
+
+def probe_wm_showing_desktop(reader=None):
+    """运行时探测：WM 是否声明了 `_NET_SHOWING_DESKTOP` 能力。
+
+    探测源**只有** `_NET_SUPPORTED`（EWMH 规定的能力声明），**不是** root 上
+    `_NET_SHOWING_DESKTOP` 属性是否存在 —— 后者混淆"能力"与"状态"（WM 启动
+    即写 0），且存在"写属性但不处理 ClientMessage"的 WM。理由见
+    shell_model.wm_supports_showing_desktop 的注释。
+
+    返回 (可用?, 说明)。任何读取失败 → (False, 原因)：探测不到就当作不可用，
+    方法回 Unavailable，**绝不**猜"应该可以吧"。
+    """
+    reader = reader or x11_mod.read_supported_atoms
+    try:
+        names, detail = reader()
+    except Exception as exc:                     # noqa: BLE001 - 探测失败不许崩
+        return False, "读 %s 失败：%s" % (
+            shell_model_mod.SUPPORTED_ATOMS_PROPERTY, exc)
+    supported = shell_model_mod.wm_supports_showing_desktop(names)
+    return supported, "%s（%s 声明 %s：%s）" % (
+        detail,
+        shell_model_mod.SUPPORTED_ATOMS_PROPERTY,
+        shell_model_mod.SHOWING_DESKTOP_ATOM,
+        "有" if supported else "没有")
 
 
 def _current_pid():
@@ -128,7 +155,7 @@ class ShellApplication(Gtk.Application):
         self._state = shell_model_mod.ShellState(
             launcher_available=False,    # 运行时探测：见 _attach_launcher()
             osd_available=False,         # OSD：osd.py 仍是骨架，未实现
-            wm_showing_desktop=False,    # ming-wm 无切换入口（见 shell_model）
+            wm_showing_desktop=False,    # 运行时探测：见 _attach_wm_capabilities()
             dock_present=False,          # _attach_dock() 成功后置 True
             ready=False,
             oobe_complete=True,          # OOBE 属 ming-oobe，此处不做判定
@@ -147,6 +174,7 @@ class ShellApplication(Gtk.Application):
         # 令牌必须在建任何窗口之前装好：CSS 是全局 provider。
         self._tokens, self._tokens_detail = tokens_mod.install(Gtk, Gdk)
         _log("tokens: " + self._tokens_detail)
+        self._attach_wm_capabilities()
         self._attach_ipc()
         self._attach_notifications()
         self._attach_dock()
@@ -155,12 +183,28 @@ class ShellApplication(Gtk.Application):
         self.startup_done = True
         self._refresh_ready()
 
+    def _attach_wm_capabilities(self):
+        """探测 WM 的能力声明（M3 第 3 步）—— `ShowDesktop` 的真开关。
+
+        只在 do_startup 里探测一次：`_NET_SUPPORTED` 在 WM 生命周期内不变
+        （换 WM 会重建整个 `_NET_SUPPORTING_WM_CHECK`，SHELL 也会被 session
+        重启）。探测失败 = False = 方法回 Unavailable，不猜。
+        """
+        supported, detail = probe_wm_showing_desktop()
+        self._state.wm_showing_desktop = supported
+        _log("wm capability: _NET_SHOWING_DESKTOP=%s (%s)"
+             % (supported, detail))
+        return supported
+
     def do_activate(self):
         if self._topbar is None:
             self._topbar = TopBar(self, tokens=self._tokens,
                                   tokens_detail=self._tokens_detail)
             self._topbar.present()
             self._topbar.start_clock()
+            # 状态区采集（M3 第 3 步）：网络/音量 2 s、电池 30 s、会话 10 s。
+            # 三个源在无服务环境里全部降级成"未知"，不会抛（见 status_collect）。
+            self._topbar.start_status()
             _log("topbar presented")
         else:
             # 再次激活（第二个实例 --activate，或 session 重连）：把顶栏提到前面。
@@ -196,6 +240,7 @@ class ShellApplication(Gtk.Application):
             self._notifications = None
         if self._topbar is not None:
             self._topbar.stop_clock()
+            self._topbar.stop_status()
         Gtk.Application.do_shutdown(self)
 
     # -- 通知守护接线 ---------------------------------------------------
@@ -468,14 +513,34 @@ class ShellApplication(Gtk.Application):
             return None
 
     def apply_show_desktop(self):
-        """§1.4 效果：切换 _NET_SHOWING_DESKTOP。**无法实现**。
+        """§1.4 效果：向 ming-wm 发 `_NET_SHOWING_DESKTOP` 客户端消息（真做事）。
 
-        契约 §1.4 规定由 ming-wm 写该属性（SHELL 不写 root 上的 _NET_*），
-        而 ming-wm 当前没有任何切换入口（见 shell_model.decide_show_desktop）。
-        这里返回 False 是**如实**：没有"假装发给 wm"的调用。
+        顺序（每一步都按契约，不猜）：
+          ① 能力位必须是探测来的 True（否则决策层已经回了 Unavailable，
+             走到这里说明有人绕过了决策 —— 直接 False，不假装成功）。
+          ② 读 root 的 `_NET_SHOWING_DESKTOP` 拿**当前状态**
+             （契约 §1.4 第 159 行："状态以该属性为唯一真相"，且**不要**新增
+             ShowDesktopChanged 信号 → SHELL 每次切换前自己读一次）。
+          ③ 发 data.l[0] = 目标值（0/1 **显式设置**，不是取反）：ming-wm 的
+             ming_showing_desktop_parse_request() 只认 0/1，显式设置才幂等。
+          ④ 属性读不到（首次、WM 还没写过）→ 当作"当前未显示"→ 请求进入。
+
+        SHELL **不**自己写 root 属性（契约 §1.4 副作用列 + ipc-summary 边界表
+        "ming-wm 独占写所有 root 上的 _NET_*"），只发消息请求。
+        返回 True = 消息已被 X server 接受（WM 仍可拒绝，例如它自己判定全屏）。
         """
-        _log("apply_show_desktop: ming-wm 无切换入口（契约 §1.4）")
-        return False
+        if not self._state.wm_showing_desktop:
+            _log("apply_show_desktop: 能力位为 False（%s 未声明 %s）"
+                 % (shell_model_mod.SUPPORTED_ATOMS_PROPERTY,
+                    shell_model_mod.SHOWING_DESKTOP_ATOM))
+            return False
+        current, detail = x11_mod.read_root_cardinal(
+            x11_mod.NET_SHOWING_DESKTOP)
+        target = 0 if current == 1 else 1
+        ok = x11_mod.send_showing_desktop(target)
+        _log("apply_show_desktop: %s → 请求 _NET_SHOWING_DESKTOP=%d（%s）"
+             % (detail, target, "已发出" if ok else "发送失败"))
+        return bool(ok)
 
     def apply_set_dock_visible(self, visible):
         """§1.5 效果：map/unmap dock（这是本步骤**真的会做事**的方法之一）。

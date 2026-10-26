@@ -561,7 +561,9 @@ class GtkWiringTest(unittest.TestCase):
             Application=Application, ApplicationWindow=Window, Window=Window,
             CssProvider=CssProvider, StyleContext=StyleContext, Box=Rec,
             Button=Rec, Label=Label, Image=Image,
-            Orientation=types.SimpleNamespace(HORIZONTAL=0),
+            # M3 第 3 步：状态区用到的两个控件（假 gi 必须覆盖 panel.py 的用法）
+            MenuButton=Rec, Popover=Rec,
+            Orientation=types.SimpleNamespace(HORIZONTAL=0, VERTICAL=1),
             Align=types.SimpleNamespace(FILL=0, CENTER=1),
             STYLE_PROVIDER_PRIORITY_APPLICATION=600,
             get_major_version=lambda: 4, get_minor_version=lambda: 14,

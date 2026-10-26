@@ -12,9 +12,12 @@
 #
 # --- 为什么决策必须是"可注入的能力位"而不是硬编码 if False ---
 #
-# 本步骤的现实是：**OSD（M3 第 4/5 步）还不存在**，ming-wm 也**没有**任何改写
-# `_NET_SHOWING_DESKTOP` 的入口（实测：wm.c 只有第 127 行
-# `bool showing_desktop;` 与第 250 行读它，全仓再无一处写它）。
+# 本步骤的现实是：**OSD（M3 第 4/5 步）还不存在**；`ShowDesktop` 在 M3 第 3 步
+# 之前也确实做不到 —— 当时 ming-wm 没有任何改写 `_NET_SHOWING_DESKTOP` 的入口
+# （wm.c 只声明与读取 `showing_desktop`，全仓无一处写它）。**该缺口已在 wm 侧
+# 修掉**（commit 4d1c4fb：合成器层跳过绘制 + ClientMessage 分支 + 把 atom 列进
+# `_NET_SUPPORTED`），所以 shell 侧的能力位改成**运行时探测** `_NET_SUPPORTED`
+# （见 wm_supports_showing_desktop），探测到就真的可用、探测不到才报 Unavailable。
 # 任务书的纪律是"做不到的必须明确说 NotAvailable，不许假成功"，今晚已经出现
 # 太多次"日志说成功、效果没达成"。
 #
@@ -23,9 +26,10 @@
 #   · 能力位为 False → 返回 §0.2 里语义正确的错误名，并写一行"为什么"的日志
 #   · 能力位为 True  → 才返回 ok
 # 这样"假成功"不是靠自觉避免，而是**没有代码路径**：想返回 ok 就必须把能力位
-# 打开，而 launcher_available 的取值在 app_gtk.py 里只有一处，且是**运行时
-# 真实探测**（启动器 UI 是否真的建成），不是硬编码 true —— 变异测试
-# （tests/mutation_check_launcher.py）会把它改成恒 True 看用例是否变红。
+# 打开，而两个能力位的取值在 app_gtk.py 里各只有一处，且都是**运行时真实探测**
+# （启动器 UI 是否真的建成 / `_NET_SUPPORTED` 里有没有该 atom），不是硬编码
+# true —— 变异测试（tests/mutation_check_launcher.py、mutation_check_status.py）
+# 会把它改成恒 True 看用例是否变红。
 #
 # --- 错误名的选择：为什么是 NotSupported / Unavailable，而不是 "NotAvailable" ---
 #
@@ -36,9 +40,8 @@
 #     客户端会无限重试一个**本构建永远不会有**的功能。
 #   · `ShowDesktop` → `Unavailable`：契约 §1.4 的错误列里**点名**了这条
 #     （"ming-wm 不可用 → 无法实现，直接返回"），且 §1.4 降级列明确禁止用
-#     "最小化所有窗口"去模拟。SHELL 侧确实拿不到任何改写该属性的入口。
-# 两条都满足任务书的核心要求：**不返回 ok、不假装成功**，并且错误名可让调用方
-# 做出正确决策。
+#     "最小化所有窗口"去模拟。**只在 WM 没在 `_NET_SUPPORTED` 里声明该能力时**
+#     返回它 —— 声明了就是真能做（SHELL 发 ClientMessage，WM 写属性）。
 from . import launcher_model
 from . import shell_contract as contract
 
@@ -160,7 +163,11 @@ class ShellState:
                  # -- ① 能力位（本构建的实际能力）--------------------------
                  launcher_available=False,   # 启动器：M3 第 4 步，**尚未实现**
                  osd_available=False,        # OSD：M3 第 4/5 步，**尚未实现**
-                 wm_showing_desktop=False,   # ming-wm 能否切换 _NET_SHOWING_DESKTOP：**不能**
+                 # ming-wm 能否切换 _NET_SHOWING_DESKTOP。M3 第 3 步起由
+                 # wm_supports_showing_desktop() 对 `_NET_SUPPORTED` 做**运行时
+                 # 探测**（不是硬编码）；探测源与理由见该函数的注释。
+                 # 默认 False = "没探测到就是没有"，忘传参数不会变成假成功。
+                 wm_showing_desktop=False,
                  dock_present=False,         # dock 是否真的建起来了（第 2 步已实现）
                  # -- ② 情境 --------------------------------------------
                  ready=False,                # §0.4 Ready 属性
@@ -350,39 +357,85 @@ def _toggle_is_debounced(state):
 
 
 # ---------------------------------------------------------------------------
+# §1.4 ShowDesktop —— 能力探测（纯逻辑）
+# ---------------------------------------------------------------------------
+# `_NET_SUPPORTED` 里声明该提示 = WM 实现了它。这是 EWMH 规定的能力声明，
+# 也是**唯一**可信的探测源：
+#   · root 上 `_NET_SHOWING_DESKTOP` **属性存在**只说明"WM 写过一次"（多数 WM
+#     启动即写 0），把"能力"与"状态"混为一谈；
+#   · 还存在"写属性但不处理 ClientMessage"的 WM —— 探测属性存在性会让 SHELL
+#     报可用，用户点了却毫无反应（正是任务书禁止的假成功）。
+# ming-wm 自 commit 4d1c4fb 起在 ewmh.c:116 把 `_NET_SHOWING_DESKTOP` 列进了
+# `_NET_SUPPORTED`，并实现了 ClientMessage 分支（wm.c:2867-2883），所以
+# shell 侧**只改探测源**就自动变可用，不需要再动 wm。
+SHOWING_DESKTOP_ATOM = "_NET_SHOWING_DESKTOP"
+SUPPORTED_ATOMS_PROPERTY = "_NET_SUPPORTED"
+
+
+def wm_supports_showing_desktop(atom_names):
+    """`_NET_SUPPORTED` 的原子名列表里有没有 `_NET_SHOWING_DESKTOP`。
+
+    纯函数（零 gi / 零 X）：调用方负责把 root 属性读成名字列表
+    （x11.read_supported_atoms），本函数只做判定，因此在 macOS 上可单测。
+    列表为 None / 空 / 含脏元素都安全 —— 只认精确匹配的字符串。
+    """
+    if not atom_names:
+        return False
+    for name in atom_names:
+        if isinstance(name, bytes):
+            try:
+                name = name.decode("utf-8", "replace")
+            except Exception:                # noqa: BLE001 - 脏数据按"没有"处理
+                continue
+        if not isinstance(name, str):
+            continue
+        if name.strip() == SHOWING_DESKTOP_ATOM:
+            return True
+    return False
+
+
+# ---------------------------------------------------------------------------
 # §1.4 ShowDesktop
 # ---------------------------------------------------------------------------
 def decide_show_desktop(state):
     """§1.4 `ShowDesktop() → ()` —— **切换** `_NET_SHOWING_DESKTOP`（0↔1）。
 
-    本构建实际结果：`Unavailable`。理由不是"我们懒得做"，而是**结构性的**：
-      · 契约 §1.4 副作用列："`ming-wm` 写 `_NET_SHOWING_DESKTOP`"，即 SHELL
-        **不得**自己写 root 属性（§1 第 109 行："该接口不直接操作 X11 属性"；
-        ipc-summary 的边界表："ming-wm 独占写所有 root 上的 _NET_*"）。
-      · 实测 ming-wm（HEAD 4dc0f84）：`showing_desktop` 只在 wm.c:127 声明、
-        wm.c:250 读出来写属性；**全仓没有一处写它**，也没有 client message
-        分支（handle_client_message 只认 WM_STATE / PING / ACTIVE_WINDOW /
-        MOVERESIZE / CLOSE_WINDOW）与 D-Bus 入口。
-      · 所以 SHELL 无法通过任何合法路径改变这个状态 → 契约 §1.4 的错误列里
-        点名的 `Unavailable`（"ming-wm 不可用 → 无法实现，直接返回"）。
-    §1.4 降级列还明确禁止用"最小化所有窗口"模拟（会丢失还原信息）—— 不做。
+    判定顺序 = 契约 §1.4 表格顺序（前置条件 → 错误）：
+
+      ① 前置条件"当前工作区无全屏窗口"不满足 → `Busy`
+         （契约 §1.4 第 161 行错误列点名 Busy，理由指向 EWMH §2.9 第 234 行：
+          "全屏窗口存在时调用 ShowDesktop() —— **拒绝**并返回 os.ming.Error.Busy"）。
+         **前置条件先于能力判定**：全屏是"此刻不能做"，与 WM 有没有实现无关；
+         反过来的话，能力位为 False 时用户永远看不到"请先退出全屏"这条真正
+         可行动的原因。
+      ② 能力位 False（`_NET_SUPPORTED` 里没有 `_NET_SHOWING_DESKTOP`）→
+         `Unavailable`（§1.4："ming-wm 不可用 → 无法实现，直接返回"）。
+      ③ 否则 ok，效果由 app_gtk.apply_show_desktop() 发 ClientMessage。
+
+    为什么 SHELL 不自己写 root 属性：契约 §1.4 副作用列规定"`ming-wm` 写
+    `_NET_SHOWING_DESKTOP`"（§1 第 109 行"该接口不直接操作 X11 属性"；
+    ipc-summary 边界表"ming-wm 独占写所有 root 上的 _NET_*"）。SHELL 只发
+    客户端消息**请求** WM 切换。§1.4 降级列还禁止用"最小化所有窗口"模拟
+    （会丢失还原信息）—— 不做。
     """
-    if not state.wm_showing_desktop:
-        return failure(
-            contract.ERROR_UNAVAILABLE,
-            "桌面暂时不支持这个操作",
-            "ShowDesktop: ming-wm 未提供切换 _NET_SHOWING_DESKTOP 的入口"
-            "（wm.c 只读不写，无 client message / 无 D-Bus）；"
-            "契约 §1.4 规定该属性由 ming-wm 独占写",
-            log="ShowDesktop -> Unavailable（ming-wm 无切换入口，契约 §1.4）")
     if state.fullscreen_count > 0:
-        # §1.4 前置条件："当前工作区无全屏窗口"；有 → Busy。
+        # §1.4 前置条件 + EWMH §2.9:234：有全屏窗口 → 拒绝，Busy。
         return failure(
             contract.ERROR_BUSY,
             "请先退出全屏应用",
             "ShowDesktop: 存在全屏窗口（fullscreen_count=%d，§1.4 Busy）"
             % state.fullscreen_count,
             log="ShowDesktop -> Busy（全屏计数 %d）" % state.fullscreen_count)
+    if not state.wm_showing_desktop:
+        return failure(
+            contract.ERROR_UNAVAILABLE,
+            "桌面暂时不支持这个操作",
+            "ShowDesktop: 窗口管理器没有声明 %s 能力"
+            "（%s 里没有 %s）；契约 §1.4 规定该属性由 ming-wm 独占写"
+            % (SHOWING_DESKTOP_ATOM, SUPPORTED_ATOMS_PROPERTY,
+               SHOWING_DESKTOP_ATOM),
+            log="ShowDesktop -> Unavailable（%s 未声明 %s）"
+                % (SUPPORTED_ATOMS_PROPERTY, SHOWING_DESKTOP_ATOM))
     return success("ShowDesktop: 切换显示桌面（由 ming-wm 写属性）",
                    log="ShowDesktop -> ok（已请求 ming-wm 切换）")
 
