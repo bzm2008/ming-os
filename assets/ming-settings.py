@@ -51,6 +51,7 @@ TOKENS = load_ui_tokens()
 USER = getpass.getuser()
 HOME = os.path.expanduser("~")
 SETTINGS_BACKEND = "/usr/local/lib/ming-os/ming-settings-backend"
+TOKENS_GENERATOR = "/usr/local/bin/ming-tokens-gen"
 TIME_SYNC_HELPER = "/usr/local/sbin/ming-time-sync"
 DISPLAY_CONTROL_HELPER = "/usr/local/bin/ming-display-control"
 STORAGE_STATUS_HELPER = "/usr/local/bin/ming-storage-status"
@@ -789,6 +790,7 @@ PAGE_ALIASES = {
     "appearance": "外观与指针",
     "update": "系统更新",
     "display": "显示与无障碍",
+    "care": "关怀模式",
     "advanced": "高级设置",
     "hardware": "硬件与诊断",
     "restore": "系统还原",
@@ -879,6 +881,7 @@ class MingSettings(Adw.ApplicationWindow):
             ("preferences-desktop-theme-symbolic", "外观与指针", self.build_appearance_pointer),
             ("software-update-available-symbolic", "系统更新", self.build_update),
             ("preferences-desktop-display-symbolic", "显示与无障碍", self.build_display),
+            ("preferences-desktop-accessibility-symbolic", "关怀模式", self.build_care),
             ("preferences-other-symbolic", "高级设置", self.build_advanced),
             ("applications-system-symbolic", "硬件与诊断", self.build_hardware),
             ("view-refresh-symbolic", "系统还原", self.build_restore),
@@ -1403,6 +1406,40 @@ class MingSettings(Adw.ApplicationWindow):
                 "value-changed",
                 lambda control: self.schedule_backend_value(
                     key, int(round(control.get_value()))))
+            scale.set_sensitive(True)
+
+        self.backend_get_async(key, default, loaded)
+        row.add_suffix(scale)
+        return row
+
+    def backend_float_scale_row(self, title, subtitle, key, lower, upper, step,
+                                default, digits=2):
+        """浮点档位滑条。
+
+        `backend_scale_row` 只取整（`int(round(...))`），而契约 §5.10 的
+        `care.icon_scale` / `care.text_scale` / `care.cursor_scale` 都是
+        1.0–2.0 之间的小数 —— 用整数滑条会把 1.25 吃成 1，等于没生效。
+        """
+        row = Adw.ActionRow(title=title, subtitle=subtitle)
+        adjustment = Gtk.Adjustment(
+            value=float(default), lower=lower, upper=upper,
+            step_increment=step, page_increment=max(step, (upper - lower) / 5))
+        scale = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=adjustment)
+        scale.set_digits(digits)
+        scale.set_draw_value(True)
+        scale.set_size_request(240, -1)
+        scale.set_valign(Gtk.Align.CENTER)
+        scale.set_sensitive(False)
+
+        def loaded(value):
+            try:
+                adjustment.set_value(float(value))
+            except (TypeError, ValueError):
+                adjustment.set_value(float(default))
+            scale.connect(
+                "value-changed",
+                lambda control: self.schedule_backend_value(
+                    key, round(float(control.get_value()), digits)))
             scale.set_sensitive(True)
 
         self.backend_get_async(key, default, loaded)
@@ -3531,6 +3568,170 @@ class MingSettings(Adw.ApplicationWindow):
                 self.toast("无法打开输入法设置：%s" % exc, "error")
         else:
             self.toast("系统未安装 Fcitx5 设置工具，请先点击修复输入法。", "error")
+
+    # ---- 5.5 关怀模式：契约 §5.10 的 care.* 键 ----
+    def build_care(self):
+        """关怀模式页。每个控件直接读写 settings.json 的 `care.*` 键。
+
+        契约 §5.10 允许的档位都是**窄区间**（如 icon_scale 1.0–1.6），
+        所以滑条上下界直接钉成契约值，用户拖不出范围外的数值。
+        """
+        sc, box = self.page_scroller()
+        self.care_page = sc
+
+        master_grp = Adw.PreferencesGroup(
+            title="关怀模式",
+            description="为视力、操作精度或对动效敏感的用户放大整个界面。"
+                        "开启后图标、文字、光标与点击区域都会变大，动效减弱。")
+        box.append(master_grp)
+        self.care_master_row = self.backend_switch_row(
+            "开启关怀模式",
+            "一次性放大界面并提高对比度；下面各项可以再单独微调。",
+            "care.enabled", False)
+        master_grp.add(self.care_master_row)
+
+        # tokens 依赖 settings.json，改完这里要重建令牌，否则当前窗口不会变。
+        def on_master_toggled(row, _prop):
+            if not row.get_sensitive():
+                return  # 初次加载时的 set_active，跳过
+            self.regenerate_tokens()
+
+        self.care_master_row.connect("notify::active", on_master_toggled)
+
+        size_grp = Adw.PreferencesGroup(
+            title="界面大小",
+            description="倍率以标准大小为 1.00。范围由契约 §5.10 规定，拖不出界。")
+        box.append(size_grp)
+        size_grp.add(self.backend_float_scale_row(
+            "图标大小", "1.00–1.60 倍。Dock 与顶栏图标一起放大。",
+            "care.icon_scale", 1.0, 1.6, 0.05, 1.25, 2))
+        size_grp.add(self.backend_float_scale_row(
+            "文字大小", "1.00–2.00 倍。正文、标签与菜单一起放大。",
+            "care.text_scale", 1.0, 2.0, 0.05, 1.25, 2))
+        size_grp.add(self.backend_float_scale_row(
+            "光标大小", "1.00–2.00 倍。鼠标指针跟随放大，便于定位。",
+            "care.cursor_scale", 1.0, 2.0, 0.05, 1.5, 2))
+
+        visual_grp = Adw.PreferencesGroup(
+            title="对比度与动效",
+            description="对比度越高，文字与背景的差别越明显；动效越弱，界面越安静。")
+        box.append(visual_grp)
+        visual_grp.add(self.backend_combo_row(
+            "对比度", "标准 / 高 / 最高。看不清小字时选「最高」。",
+            "care.contrast", ["标准", "高", "最高"],
+            ["normal", "high", "maximum"], 1))
+        visual_grp.add(self.backend_combo_row(
+            "动效", "标准 / 减弱 / 关闭。对闪烁或移动敏感时请选「关闭」。",
+            "care.motion", ["标准", "减弱", "关闭"],
+            ["normal", "reduced", "none"], 1))
+
+        input_grp = Adw.PreferencesGroup(
+            title="操作辅助",
+            description="让键盘导航更清楚，并减少手抖造成的误触。")
+        box.append(input_grp)
+        input_grp.add(self.backend_switch_row(
+            "粗焦点框",
+            "用键盘切换焦点时显示明显的粗边框。",
+            "care.focus_ring", True))
+        input_grp.add(self.backend_switch_row(
+            "扩大可点击区域",
+            "按钮与开关至少 44 × 44 像素，更容易点中。",
+            "care.larger_hit_targets", True))
+        input_grp.add(self.backend_scale_row(
+            "点击防误触延迟",
+            "按下后延迟这么久才生效，用来过滤手抖。0 为关闭（毫秒）。",
+            "care.click_delay", 0, 1000, 50, 0))
+        input_grp.add(self.backend_switch_row(
+            "粘滞键",
+            "组合键（如 Ctrl+C）可以依次按下，不必同时按住。",
+            "care.sticky_keys", False))
+
+        read_grp = Adw.PreferencesGroup(
+            title="读屏",
+            description="需要屏幕阅读器 orca。未安装时本项不可用，也不会假装成功。")
+        box.append(read_grp)
+        orca_available = bool(shutil.which("orca"))
+        # 不能直接用 backend_switch_row：它的 loaded() 收尾会 set_sensitive(True)，
+        # 那一步是异步的，会把下面按 orca 做的置灰覆盖掉 —— 结果就是
+        # "没装 orca 也能点"，写进一个永远不生效的设置。所以这里自建一行，
+        # 把 sensitive 的最终裁决放进 loaded() 里。
+        read_row = Adw.SwitchRow(
+            title="读屏朗读",
+            subtitle="需要安装 orca；未安装时不可用。" if orca_available
+            else "未检测到 orca，安装后本项才可用：sudo apt install orca")
+        read_row.set_active(False)
+        read_row.set_sensitive(False)
+
+        def read_loaded(value):
+            read_row.set_active(bool(value))
+            if orca_available:
+                read_row.connect(
+                    "notify::active",
+                    lambda control, _prop: self.backend_set_async(
+                        "care.read_aloud", control.get_active()))
+            # 契约 §5.10：依赖 orca，未安装时 NotSupported —— 置灰而不是静默无效。
+            read_row.set_sensitive(orca_available)
+
+        self.backend_get_async("care.read_aloud", False, read_loaded)
+        read_grp.add(read_row)
+        self.care_read_aloud_row = read_row
+        if not orca_available:
+            hint_row = Adw.ActionRow(
+                title="未检测到 orca",
+                subtitle="安装命令：sudo apt install orca（装好后重开设置）")
+            hint_row.set_sensitive(False)
+            read_grp.add(hint_row)
+
+        apply_grp = Adw.PreferencesGroup(
+            title="立即应用",
+            description="改动会马上写入设置；点下面按钮可立刻重建界面令牌，不用重启。")
+        box.append(apply_grp)
+        regen_button = Gtk.Button(label="重建界面令牌")
+        regen_button.connect("clicked", lambda _b: self.regenerate_tokens())
+        apply_grp.add(self.button_row(
+            "应用到顶栏与 Dock",
+            "把当前关怀模式设置立刻应用到顶栏、Dock 与所有窗口。",
+            regen_button))
+
+        return sc
+
+    @staticmethod
+    def _token_generator_candidates():
+        """`ming-tokens-gen` 的候选路径，按优先级排列。
+
+        安装态在 `TOKENS_GENERATOR`；开发树里它在 `desktop/lib/` 下
+        （`assets/` 与 `desktop/` 平级）—— 这两者布局不同，写死一个必然漏另一个。
+        """
+        here = os.path.dirname(os.path.realpath(__file__))     # …/assets
+        repo = os.path.dirname(here)                            # 仓库根
+        return [
+            TOKENS_GENERATOR,
+            os.path.join(repo, "desktop", "lib", "ming-tokens-gen"),
+            os.path.join(repo, "lib", "ming-tokens-gen"),
+        ]
+
+    def regenerate_tokens(self):
+        """运行 `ming-tokens-gen` 重建界面令牌（契约 §5.1）。
+
+        设置写进 settings.json 只是"存下来了"；顶栏 / Dock / 已打开的窗口
+        要真正变样，必须重新生成 tokens.css。这里用子进程，不阻塞界面。
+        """
+        generator = None
+        for candidate in self._token_generator_candidates():
+            if os.path.exists(candidate):
+                generator = candidate
+                break
+        if not generator:
+            self.toast("找不到 ming-tokens-gen，界面令牌未重建。", "error")
+            return
+
+        def done(rc, output, error):
+            if rc == 0:
+                self.toast("界面令牌已重建，外观已更新。", "info")
+            else:
+                self.toast("重建界面令牌失败：%s" % (error or output or rc), "error")
+
+        run_capture_async([generator], timeout=30, on_done=done)
 
     # ---- 6. 高级设置：只展示 Ming 桌面仍然支持的有效选项 ----
     def build_advanced(self):
