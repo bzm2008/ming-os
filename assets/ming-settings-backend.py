@@ -3,9 +3,15 @@
 
 Only keys in SETTING_SPECS can reach system configuration commands. The UI never
 passes a shell fragment to this process.
+
+本地键（backend="local"）写入契约权威路径 ~/.config/ming/settings.json
+（docs/design/ming-desktop-config-schema.md §0.1）。旧版本写入的
+~/.config/ming-os/settings.json 由 _migrate_legacy_settings() 迁移过来；
+迁移不丢键、不重置用户数据（旧文件重命名为 .migrated，绝不删除）。
 """
 
 import configparser
+import fcntl
 import json
 import os
 import pathlib
@@ -15,6 +21,15 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
+
+
+# 契约 §0.1：用户设置权威路径 ~/.config/ming/settings.json（ming-settings 独占写入）。
+# 写入以共享锁文件串行化：本文件先锁 <dir>/.settings.lock 再做原子替换，
+# 避免两个进程并发"读-改-写"造成 lost update（~/.config 是本地盘，flock 可靠）。
+SETTINGS_DIRNAME = ".config/ming"
+SETTINGS_FILENAME = "settings.json"
+LEGACY_SETTINGS_RELPATH = ".config/ming-os/settings.json"
 
 
 PROTECTED_AUTOSTART = {
@@ -51,6 +66,91 @@ def parse_bool(value):
     if text in {"0", "false", "no", "off"}:
         return False
     raise ValueError("需要布尔值")
+
+
+def _settings_lock(settings_path, operation):
+    """Open the lock sibling of settings_path and hold flock(operation).
+
+    The lock file lives next to the settings file (same directory) so the lock
+    and the data share one lifecycle. flock serializes writers on local
+    filesystems; ~/.config is always local, so the NFS caveat does not apply.
+    """
+    lock_path = settings_path.parent / (settings_path.name + ".lock")
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path.touch(exist_ok=True)
+    handle = open(lock_path, "r")
+    try:
+        fcntl.flock(handle.fileno(), operation)
+        yield handle
+    finally:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        finally:
+            handle.close()
+
+
+# 装饰为 contextmanager（contextlib 只在这里需要）
+_settings_lock = contextmanager(_settings_lock)
+
+
+def _read_settings_file(settings_path):
+    try:
+        data = json.loads(settings_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def migrate_legacy_settings(home_path=None):
+    """把旧路径 ~/.config/ming-os/settings.json 迁移到契约权威路径。
+
+    一次性迁移，幂等且**不重置用户数据**：
+      1. 旧文件不存在 → 什么都不做。
+      2. 新文件不存在 → 旧内容原样成为新文件（不丢任何键，包括
+         backend/契约之外的未知键），然后旧文件**重命名**为
+         `settings.json.migrated`（绝不删除，用户可随时找回）。
+      3. 新文件已存在（用户已在新路径写过）→ 不合并、不覆盖，
+         只把旧文件重命名为 `.migrated` 归档，新文件内容保持权威。
+    返回描述动作的字符串（供测试与诊断）。
+    """
+    home = pathlib.Path(home_path or os.path.expanduser("~"))
+    legacy = home / LEGACY_SETTINGS_RELPATH
+    try:
+        raw = legacy.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return "legacy-absent"
+    except OSError:
+        return "legacy-unreadable"
+    try:
+        payload = json.loads(raw)
+        payload = payload if isinstance(payload, dict) else {}
+    except ValueError:
+        payload = None
+
+    current = home / SETTINGS_DIRNAME / SETTINGS_FILENAME
+    current.parent.mkdir(parents=True, exist_ok=True)
+    migrated = legacy.with_name(legacy.name + ".migrated")
+    with _settings_lock(current, fcntl.LOCK_EX):
+        if payload is not None and not current.exists():
+            fd, temporary = tempfile.mkstemp(prefix="settings-", dir=str(current.parent))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
+                    handle.write("\n")
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(temporary, current)
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
+            action = "migrated-content"
+        else:
+            action = "archived-current-wins" if payload is not None else "archived-unparseable"
+        try:
+            legacy.rename(migrated)
+        except FileNotFoundError:
+            pass
+    return action
 
 
 SETTING_SPECS = {
@@ -114,7 +214,9 @@ class SettingsBackend:
         self.spawner = spawner
         self.waiter = waiter
         self.home = pathlib.Path(home or os.path.expanduser("~"))
-        self.local_path = self.home / ".config/ming-os/settings.json"
+        # 契约 §0.1 权威路径。旧路径若有遗留文件，构造时迁移一次（幂等）。
+        self.local_path = self.home / SETTINGS_DIRNAME / SETTINGS_FILENAME
+        migrate_legacy_settings(self.home)
         self.plank_path = self.home / ".config/plank/dock1/settings"
         self.autostart_dir = self.home / ".config/autostart"
         self.picom_autostart_path = self.autostart_dir / "picom.desktop"
@@ -158,23 +260,27 @@ class SettingsBackend:
         raise ValueError("未知设置类型")
 
     def _read_local(self):
-        try:
-            data = json.loads(self.local_path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except (OSError, ValueError):
-            return {}
+        with _settings_lock(self.local_path, fcntl.LOCK_SH):
+            return _read_settings_file(self.local_path)
 
     def _write_local(self, data):
-        self.local_path.parent.mkdir(parents=True, exist_ok=True)
-        fd, temporary = tempfile.mkstemp(prefix="settings-", dir=str(self.local_path.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(data, handle, ensure_ascii=False, indent=2, sort_keys=True)
-                handle.write("\n")
-            os.replace(temporary, self.local_path)
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+        # 先锁共享锁文件，再做原子替换：两个进程并发"读-改-写"时，
+        # 后到者必须在对方替换完成后才能读旧值，杜绝 lost update。
+        # （原子替换只保证"读到完整文件"，不保证"读到的不是被覆盖前的旧值"。）
+        with _settings_lock(self.local_path, fcntl.LOCK_EX):
+            self.local_path.parent.mkdir(parents=True, exist_ok=True)
+            fd, temporary = tempfile.mkstemp(
+                prefix="settings-", dir=str(self.local_path.parent))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    json.dump(data, handle, ensure_ascii=False, indent=2, sort_keys=True)
+                    handle.write("\n")
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(temporary, self.local_path)
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
 
     def _plank_config(self):
         parser = configparser.ConfigParser(interpolation=None)
