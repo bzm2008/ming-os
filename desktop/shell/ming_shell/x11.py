@@ -27,6 +27,19 @@ GRAVITY_STATIC = 10
 SOURCE_APPLICATION = 1
 SOURCE_PAGER = 2
 
+# XChangeWindowAttributes 的 value-mask 位（X11 协议固定值）。
+# 通知气泡要 override-redirect：WM 完全不参与（不 reparent、不加框、不抢焦点）。
+# ⚠ 必须**在 map 之前**设置 —— X11 里 override_redirect 只影响后续的 map。
+CW_OVERRIDE_REDIRECT = 1 << 9
+
+# XChangeProperty 的 format / mode / XA_ATOM（X11 协议固定值）。
+PROP_MODE_REPLACE = 0
+XA_ATOM = 4
+
+# 通知气泡的窗口类型（EWMH §_NET_WM_WINDOW_TYPE_NOTIFICATION）。
+WINDOW_TYPE_NOTIFICATION = "_NET_WM_WINDOW_TYPE_NOTIFICATION"
+NET_WM_WINDOW_TYPE = "_NET_WM_WINDOW_TYPE"
+
 
 def moveresize_flags(gravity=GRAVITY_NORTH_WEST, source=SOURCE_APPLICATION,
                      set_x=True, set_y=True, set_w=False, set_h=False):
@@ -101,6 +114,135 @@ def _load_xlib():
     lib.XFlush.argtypes = [ctypes.c_void_p]
     lib.XCloseDisplay.argtypes = [ctypes.c_void_p]
     return lib
+
+
+# --- override-redirect 与窗口类型（通知气泡用；gtk4 的 Python 绑定没有暴露
+#     override_redirect，只能直发 Xlib）------------------------------------
+class XSetWindowAttributes(ctypes.Structure):
+    """XSetWindowAttributes（Xlib.h）。这里只用到 override_redirect 字段，
+    但必须给全字段以保证结构体大小/偏移正确（C 侧是 15 个字段）。"""
+
+    _fields_ = [
+        ("background_pixmap", ctypes.c_ulong),
+        ("background_pixel", ctypes.c_ulong),
+        ("border_pixmap", ctypes.c_ulong),
+        ("border_pixel", ctypes.c_ulong),
+        ("bit_gravity", ctypes.c_int),
+        ("win_gravity", ctypes.c_int),
+        ("backing_store", ctypes.c_int),
+        ("backing_planes", ctypes.c_ulong),
+        ("backing_pixel", ctypes.c_ulong),
+        ("save_under", ctypes.c_int),
+        ("event_mask", ctypes.c_long),
+        ("do_not_propagate_mask", ctypes.c_long),
+        ("override_redirect", ctypes.c_int),
+        ("colormap", ctypes.c_ulong),
+        ("cursor", ctypes.c_ulong),
+    ]
+
+
+def _load_xlib_extra(lib):
+    """补上只有通知窗口需要的三个函数原型（失败就返回 False，不抛）。"""
+    try:
+        lib.XChangeWindowAttributes.restype = ctypes.c_int
+        lib.XChangeWindowAttributes.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong,
+            ctypes.POINTER(XSetWindowAttributes)]
+        lib.XChangeProperty.restype = ctypes.c_int
+        lib.XChangeProperty.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong,
+            ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+        lib.XRaiseWindow.restype = ctypes.c_int
+        lib.XRaiseWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    except AttributeError:
+        return False
+    return True
+
+
+def set_override_redirect(xid):
+    """把已创建但**尚未 map** 的窗口设成 override-redirect。
+
+    返回 True 表示 Xlib 接受了请求。X11 协议规定 override_redirect 只在
+    map 时被读取，所以本函数必须在窗口 map 之前调用 —— 调用方（notifications.py）
+    的时序是：realize → set_override_redirect → set_window_type → present。
+
+    为什么要 OR：契约 §6.2 要求通知"不得改变焦点、_NET_ACTIVE_WINDOW 或工作区"。
+    受管窗口一定会被 ming-wm 走 manage 路径（focus 策略/栈序/工作区），
+    override-redirect 是唯一能让 WM 彻底不管的做法（WM 侧 wm.c:770 也明确
+    跳过 override_redirect 窗口）。
+    """
+    if not xid:
+        return False
+    lib = _load_xlib()
+    if lib is None or not _load_xlib_extra(lib):
+        return False
+    display = lib.XOpenDisplay(None)
+    if not display:
+        return False
+    try:
+        attributes = XSetWindowAttributes()
+        # 只把 override_redirect 置 1；其余字段由 mask 决定不参与。
+        attributes.override_redirect = 1
+        result = lib.XChangeWindowAttributes(
+            display, xid, CW_OVERRIDE_REDIRECT, ctypes.byref(attributes))
+        lib.XFlush(display)
+        return result != 0
+    except Exception:                       # noqa: BLE001 - 绝不让外壳崩
+        return False
+    finally:
+        lib.XCloseDisplay(display)
+
+
+def set_window_type(xid, type_name=WINDOW_TYPE_NOTIFICATION):
+    """设置 _NET_WM_WINDOW_TYPE（ATOM 数组，单个元素）。
+
+    override-redirect 窗口不会被 WM 读类型，但合成器（ming-wm 的 composite.c）
+    与调试工具会读，且契约 §6.2 明确要求通知以
+    `_NET_WM_WINDOW_TYPE_NOTIFICATION` 绘制。所以两个都设。
+    """
+    if not xid or not type_name:
+        return False
+    lib = _load_xlib()
+    if lib is None or not _load_xlib_extra(lib):
+        return False
+    display = lib.XOpenDisplay(None)
+    if not display:
+        return False
+    try:
+        property_atom = lib.XInternAtom(display, NET_WM_WINDOW_TYPE.encode(), 0)
+        value_atom = lib.XInternAtom(display, type_name.encode(), 0)
+        if not property_atom or not value_atom:
+            return False
+        value = ctypes.c_ulong(value_atom)
+        result = lib.XChangeProperty(
+            display, xid, property_atom, XA_ATOM, 32, PROP_MODE_REPLACE,
+            ctypes.byref(value), 1)
+        lib.XFlush(display)
+        return result != 0
+    except Exception:                       # noqa: BLE001
+        return False
+    finally:
+        lib.XCloseDisplay(display)
+
+
+def raise_window(xid):
+    """把窗口提到栈顶（通知堆叠顺序由 SHELL 决定，见 EWMH §4.11）。"""
+    if not xid:
+        return False
+    lib = _load_xlib()
+    if lib is None or not _load_xlib_extra(lib):
+        return False
+    display = lib.XOpenDisplay(None)
+    if not display:
+        return False
+    try:
+        lib.XRaiseWindow(display, xid)
+        lib.XFlush(display)
+        return True
+    except Exception:                       # noqa: BLE001
+        return False
+    finally:
+        lib.XCloseDisplay(display)
 
 
 def send_moveresize(xid, x, y, width=None, height=None,

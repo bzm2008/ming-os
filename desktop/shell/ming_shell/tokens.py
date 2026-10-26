@@ -241,10 +241,50 @@ window.ming-topbar > * {
 .ming-topbar-button:active {
   background-color: %(sunken)s;
 }
-.ming-topbar-status {
+window.ming-topbar-status {
   color: %(muted)s;
   font-size: %(font_caption)dpx;
   padding-right: %(pad)dpx;
+}
+/* 通知气泡（M3 第 5 步）。背景**必须不透明**（契约 §5.2：
+ * color-notification-bg 的注释是"文字不得叠壁纸"）。 */
+window.ming-notification {
+  background-color: %(notification_bg)s;
+  color: %(text)s;
+  border: %(border_w)dpx solid %(border)s;
+  border-radius: %(radius_lg)dpx;
+  box-shadow: %(shadow_lg)s;
+}
+window.ming-notification.ming-notification-critical {
+  border-color: %(danger)s;
+  border-left-width: %(critical_bar)dpx;
+}
+.ming-notification-summary {
+  color: %(text)s;
+  font-size: %(font_body)dpx;
+  font-weight: bold;
+}
+.ming-notification-text {
+  color: %(muted)s;
+  font-size: %(font_caption)dpx;
+}
+.ming-notification-close,
+.ming-notification-action {
+  background: none;
+  border: none;
+  box-shadow: none;
+  color: %(text)s;
+  padding: %(pad_sm)dpx;
+  border-radius: %(radius)dpx;
+  min-height: %(icon_sm)dpx;
+  min-width: %(icon_sm)dpx;
+}
+.ming-notification-close:hover,
+.ming-notification-action:hover {
+  background-color: %(subtle)s;
+}
+.ming-notification-action {
+  font-size: %(font_caption)dpx;
 }
 """ % {
         "topbar_bg": tokens.color("color-topbar-bg"),
@@ -260,4 +300,11 @@ window.ming-topbar > * {
         "border_w": max(1, border_w),
         "font_caption": font_caption,
         "icon_sm": tokens.get_size("size-icon-sm"),
+        "notification_bg": tokens.color("color-notification-bg"),
+        "danger": tokens.color("color-danger"),
+        "radius_lg": tokens.get_size("radius-lg"),
+        "shadow_lg": tokens.get_raw("shadow-lg", "none"),
+        "font_body": tokens.get_size("font-size-body"),
+        # critical 的左侧强调条：2×常规边框（与关怀模式的加粗口径一致）
+        "critical_bar": max(1, border_w) * 2,
     }

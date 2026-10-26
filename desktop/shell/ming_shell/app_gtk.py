@@ -1,10 +1,19 @@
-# 职责：GTK 侧的装配 —— Gtk.Application、令牌加载、顶栏创建、GLib 主循环接线
-#       （就绪 IPC 的 fd 也挂在这个循环上）。**所有 GTK import 都在这里**，
-#       app.py 保持无 GTK 依赖，便于在 macOS / CI 上单测纯逻辑。
+# 职责：GTK 侧的装配 —— Gtk.Application、令牌加载、顶栏创建、通知守护、
+#       GLib 主循环接线（就绪 IPC 的 fd 也挂在这个循环上）。
+#       **所有 GTK import 都在这里**，app.py 保持无 GTK 依赖，便于在 macOS /
+#       CI 上单测纯逻辑。
 # 契约：docs/design/ming-desktop-ipc-summary.md（§3 启动顺序）
 #       docs/design/ming-desktop-config-schema.md（§5 设计令牌）
-# 状态：M3 第 1 步（顶栏骨架）。dock/桌面/OSD/通知第 2–5 步接进来。
+#       docs/design/ming-desktop-dbus-api.md（§6 org.freedesktop.Notifications）
+# 状态：M3 第 5 步（顶栏骨架 + 通知守护）。dock/桌面/OSD 第 2–4 步接进来。
 # 负责人：ming-shell（桌面外壳）
+#
+# --- 通知守护为什么在 do_startup 里注册而不是 do_activate ---
+# 通知守护必须**早于**任何窗口存在：session 拉起 shell 之后，其它组件
+# （ming-settings / ming-store / OTA）可能立刻发 notify-send。do_startup 是
+# Gtk.Application 最早能拿到 session bus 的时机，且此时顶栏还没建，不会出现
+# "通知先弹、顶栏后出"的错序。失败不致命：没有 session bus 时 export() 返回
+# False，外壳照常运行（顶栏在，只是 notify-send 仍然无处可去）。
 #
 # TODO(M3 第 6 步)：六个 os.ming.Shell1 方法（ShowOSD / ShowPanel /
 #   ToggleDesktop / …）。当前是简化 IPC（socket）方案；M6 换真 D-Bus 时
@@ -36,6 +45,7 @@ class ShellApplication(Gtk.Application):
         self._tokens = None
         self._tokens_detail = ""
         self._ipc_sources = []
+        self._notifications = None
 
     # -- 生命周期 -----------------------------------------------------
     def do_startup(self):
@@ -44,6 +54,7 @@ class ShellApplication(Gtk.Application):
         self._tokens, self._tokens_detail = tokens_mod.install(Gtk, Gdk)
         _log("tokens: " + self._tokens_detail)
         self._attach_ipc()
+        self._attach_notifications()
 
     def do_activate(self):
         if self._topbar is None:
@@ -58,9 +69,38 @@ class ShellApplication(Gtk.Application):
 
     def do_shutdown(self):
         self._detach_ipc()
+        if self._notifications is not None:
+            try:
+                self._notifications.unexport()
+            except Exception as exc:            # noqa: BLE001 - 退出路径不能抛
+                _log("notifications unexport failed: %s" % exc)
+            self._notifications = None
         if self._topbar is not None:
             self._topbar.stop_clock()
         Gtk.Application.do_shutdown(self)
+
+    # -- 通知守护接线 ---------------------------------------------------
+    def _attach_notifications(self):
+        """在 session bus 上导出 org.freedesktop.Notifications。
+
+        没有 session bus（容器/CI/单测）时返回 False 并记一行日志 —— 这是
+        **预期**情形，不是错误（见 app.py 顶部关于无总线的实测结论）。
+        """
+        from .notifications import NotificationDaemon
+        daemon = NotificationDaemon(application=self, tokens=self._tokens)
+        ok, detail = daemon.export()
+        _log("notifications: " + detail)
+        if not ok:
+            # 保留对象以便后续（总线晚到 / Settings1 热更新）重试，但不持有总线名。
+            self._notifications = daemon
+            return False
+        self._notifications = daemon
+        return True
+
+    @property
+    def notifications(self):
+        """供验收/排障读取（例如从 IPC 或测试里问"通知守护起来了吗"）。"""
+        return self._notifications
 
     # -- 就绪 IPC 接线 -------------------------------------------------
     def _attach_ipc(self):
