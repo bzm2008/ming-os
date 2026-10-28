@@ -190,7 +190,11 @@ enum ming_wm_exit_code {
      * "再设一次 SubstructureRedirect" —— 已接管时那会直接 BadAccess，
      * 而契约要求 --replace **接管**而不是失败退出（见 wm.c:takeover_redirect）。 */ \
     XRAW(WM_S0)                                                  \
-    XRAW(MANAGER)
+    XRAW(MANAGER)                                                \
+    /* --- M7：window.minimize 需要 ICCCM 4.1.4 的 WM_CHANGE_STATE ---
+     * 最小化必须让**客户端知道**（它要保存"曾被最小化"的状态，有些程序
+     * 把它当暂停信号）。直接 unmap 客户端会以为是被切走，恢复时行为不同。 */ \
+    XRAW(WM_CHANGE_STATE)
 
 /* 原子索引枚举，名字与上表一一对应。 */
 enum ming_wm_atom {

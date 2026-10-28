@@ -3159,6 +3159,23 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
 #define MING_KEYSYM_8     0x38u
 #define MING_KEYSYM_9     0x39u
 
+/* M7 补齐契约键位表时新增的键符（X11 keysymdef.h 的固定值）。
+ * 都是 ASCII / 标准功能键，不随键盘布局变。 */
+#define MING_KEYSYM_F4        0xffc1u
+#define MING_KEYSYM_F11       0xffc8u
+#define MING_KEYSYM_ESCAPE    0xff1bu
+#define MING_KEYSYM_SPACE     0x0020u
+#define MING_KEYSYM_COMMA     0x002cu
+#define MING_KEYSYM_GRAVE     0x0060u
+#define MING_KEYSYM_PAGE_UP   0xff55u
+#define MING_KEYSYM_PAGE_DOWN 0xff56u
+#define MING_KEYSYM_A         0x0061u
+#define MING_KEYSYM_D         0x0064u
+#define MING_KEYSYM_H         0x0068u
+#define MING_KEYSYM_L         0x006cu
+#define MING_KEYSYM_Q         0x0071u
+#define MING_KEYSYM_S         0x0073u
+
 /* Super 键 = Mod4。这是 X11 桌面环境的通行约定，也是契约快捷键表的前提。 */
 #define MING_KEY_SUPER XCB_MOD_MASK_4
 /* Alt 键 = Mod1。契约 `:490` window.cycle 用的是 `<Alt>Tab` 而不是 Super ——
@@ -3181,12 +3198,51 @@ typedef enum {
     MING_WMKEY_WS_7,
     MING_WMKEY_WS_8,
     MING_WMKEY_WS_9,
+
+    /* ---- M7 补齐：契约键位表里标「是」但一直没 grab 的那些 ---- */
+    MING_WMKEY_CLOSE,          /* :485 window.close           <Alt>F4       */
+    MING_WMKEY_MINIMIZE,       /* :486 window.minimize        <Super>comma  */
+    MING_WMKEY_TOGGLE_ABOVE,   /* :488 window.toggle_above    <Super>a      */
+    MING_WMKEY_FULLSCREEN,     /* :487 window.fullscreen      F11           */
+    MING_WMKEY_CYCLE_SAME_APP, /* :492 window.cycle_same_app  <Alt>grave    */
+
+    /* :501 workspace.move.1..9 —— 连续一段 */
+    MING_WMKEY_WS_MOVE_1,
+    MING_WMKEY_WS_MOVE_2,
+    MING_WMKEY_WS_MOVE_3,
+    MING_WMKEY_WS_MOVE_4,
+    MING_WMKEY_WS_MOVE_5,
+    MING_WMKEY_WS_MOVE_6,
+    MING_WMKEY_WS_MOVE_7,
+    MING_WMKEY_WS_MOVE_8,
+    MING_WMKEY_WS_MOVE_9,
+
+    MING_WMKEY_WS_NEXT,        /* :503 workspace.next       <Super>Page_Down */
+    MING_WMKEY_WS_PREV,        /* :504 workspace.prev       <Super>Page_Up   */
+    MING_WMKEY_WS_MOVE_NEXT,   /* :505 workspace.move_next  <Super><Shift>Page_Down */
+    MING_WMKEY_WS_MOVE_PREV,   /* :506 workspace.move_prev  <Super><Shift>Page_Up   */
+
+    /* ---- 外壳动作：WM 只转达，不执行（launcher/dock/桌面都属 shell）---- */
+    MING_WMKEY_LAUNCHER_TOGGLE,   /* :467 launcher.toggle     <Super>       */
+    MING_WMKEY_LAUNCHER_SEARCH,   /* :468 launcher.search     <Super>space  */
+    MING_WMKEY_SHOW_DESKTOP,      /* :469 shell.show_desktop  <Super>d      */
+    MING_WMKEY_TOGGLE_DOCK,       /* :470 shell.toggle_dock   <Super>h      */
+
+    /* ---- 会话动作：同样只转达（锁屏/关机/注销/挂起 属 ming-session）---- */
+    MING_WMKEY_SESSION_LOCK,      /* :511 session.lock            <Super>l        */
+    MING_WMKEY_SESSION_LOCK_ALT,  /* :512 session.lock_alt        <Primary><Alt>l */
+    MING_WMKEY_SESSION_SHUTDOWN,  /* :513 session.shutdown_dialog <Super>Escape   */
+    MING_WMKEY_SESSION_LOGOUT,    /* :514 session.logout          <Super><Shift>q */
+    MING_WMKEY_SESSION_SUSPEND,   /* :515 session.suspend         <Super><Shift>s */
+
     MING_WMKEY_COUNT
 } ming_wmkey_action_t;
 
 /* 工作区动作 → 按键数字（1..9）；非工作区动作返回 0。 */
 #define MING_WMKEY_WS_FIRST MING_WMKEY_WS_1
 #define MING_WMKEY_WS_LAST  MING_WMKEY_WS_9
+#define MING_WMKEY_WSMOVE_FIRST MING_WMKEY_WS_MOVE_1
+#define MING_WMKEY_WSMOVE_LAST  MING_WMKEY_WS_MOVE_9
 
 typedef struct {
     xcb_keysym_t sym;
@@ -3202,23 +3258,90 @@ typedef struct {
 } ming_wmkey_t;
 
 /* Alt+Tab 的 Shift 变体单独一项：`mod` 里带上 SHIFT 即得 `<Shift><Alt>Tab`。 */
+/* ★ **必须用指定初始化器**（`[ENUM_VALUE] = {...}`），不能用列表顺序。
+ *
+ * 为什么：`handle_key_press` 把**表下标**强转成动作枚举
+ * （`wmkey_dispatch(wm, cl, (ming_wmkey_action_t)i)`）。列表顺序一旦和
+ * 枚举顺序错开一格，之后每一项都会**分派到相邻动作** ——
+ * 而日志会打出正确的键名、文件里存的是**上一个动作**的名字。
+ *
+ * 这个 bug 在 M7 补齐时真实发生过：枚举里加了 `LAUNCHER_TOGGLE`
+ * 但表里漏了对应条目，结果 Super+d 写的是 `launcher-search`、
+ * Super+h 写的是 `show-desktop`……**全都偏移一格，而日志看起来完全正常。**
+ * 指定初始化器让下标由枚举决定，漏项归零（`sym == 0` → grab 时明确报缺失），
+ * 顺序就再也不会错。
+ *
+ * `MING_WMKEY_LAUNCHER_TOGGLE` 的 `<Super>` 是**裸 Super 键**，它不能用
+ * 普通的抓取-分派做：Super+X 的组合会**先**单独来一个 Super 按键事件，
+ * 于是每按一次 Super+D 都会先弹一次启动器。正确做法是等 Super **松开**
+ * 且期间没按过别的键才触发。那需要 KeyRelease 处理，本步没做 ——
+ * 这里留空（`sym == 0`），grab 阶段会明确打印"键符 0x0 无对应键码"，
+ * 不静默。契约 `:467` 的 launcher.toggle 因此**仍未可用**，见交付说明。 */
 static const ming_wmkey_t k_wmkeys[MING_WMKEY_COUNT] = {
-    { MING_KEYSYM_LEFT,  "window.snap_left",    "<Super>Left",      MING_KEY_SUPER },
-    { MING_KEYSYM_RIGHT, "window.snap_right",   "<Super>Right",     MING_KEY_SUPER },
-    { MING_KEYSYM_UP,    "window.maximize",     "<Super>Up",        MING_KEY_SUPER },
-    { MING_KEYSYM_DOWN,  "window.snap_restore", "<Super>Down",      MING_KEY_SUPER },
-    { MING_KEYSYM_TAB,   "window.cycle",        "<Alt>Tab",         MING_KEY_ALT   },
-    { MING_KEYSYM_TAB,   "window.cycle_reverse", "<Shift><Alt>Tab", MING_KEY_ALT | XCB_MOD_MASK_SHIFT },
-    { MING_KEYSYM_1,     "workspace.switch.1",  "<Super>1",         MING_KEY_SUPER },
-    { MING_KEYSYM_2,     "workspace.switch.2",  "<Super>2",         MING_KEY_SUPER },
-    { MING_KEYSYM_3,     "workspace.switch.3",  "<Super>3",         MING_KEY_SUPER },
-    { MING_KEYSYM_4,     "workspace.switch.4",  "<Super>4",         MING_KEY_SUPER },
-    { MING_KEYSYM_5,     "workspace.switch.5",  "<Super>5",         MING_KEY_SUPER },
-    { MING_KEYSYM_6,     "workspace.switch.6",  "<Super>6",         MING_KEY_SUPER },
-    { MING_KEYSYM_7,     "workspace.switch.7",  "<Super>7",         MING_KEY_SUPER },
-    { MING_KEYSYM_8,     "workspace.switch.8",  "<Super>8",         MING_KEY_SUPER },
-    { MING_KEYSYM_9,     "workspace.switch.9",  "<Super>9",         MING_KEY_SUPER },
+    [MING_WMKEY_SNAP_LEFT]     = { MING_KEYSYM_LEFT,  "window.snap_left",     "<Super>Left",      MING_KEY_SUPER },
+    [MING_WMKEY_SNAP_RIGHT]    = { MING_KEYSYM_RIGHT, "window.snap_right",    "<Super>Right",     MING_KEY_SUPER },
+    [MING_WMKEY_MAXIMIZE]      = { MING_KEYSYM_UP,    "window.maximize",     "<Super>Up",        MING_KEY_SUPER },
+    [MING_WMKEY_RESTORE]       = { MING_KEYSYM_DOWN,  "window.snap_restore", "<Super>Down",      MING_KEY_SUPER },
+    [MING_WMKEY_CYCLE]         = { MING_KEYSYM_TAB,   "window.cycle",        "<Alt>Tab",         MING_KEY_ALT   },
+    [MING_WMKEY_CYCLE_REVERSE] = { MING_KEYSYM_TAB,   "window.cycle_reverse", "<Shift><Alt>Tab", MING_KEY_ALT | XCB_MOD_MASK_SHIFT },
+
+    [MING_WMKEY_WS_1] = { MING_KEYSYM_1, "workspace.switch.1", "<Super>1", MING_KEY_SUPER },
+    [MING_WMKEY_WS_2] = { MING_KEYSYM_2, "workspace.switch.2", "<Super>2", MING_KEY_SUPER },
+    [MING_WMKEY_WS_3] = { MING_KEYSYM_3, "workspace.switch.3", "<Super>3", MING_KEY_SUPER },
+    [MING_WMKEY_WS_4] = { MING_KEYSYM_4, "workspace.switch.4", "<Super>4", MING_KEY_SUPER },
+    [MING_WMKEY_WS_5] = { MING_KEYSYM_5, "workspace.switch.5", "<Super>5", MING_KEY_SUPER },
+    [MING_WMKEY_WS_6] = { MING_KEYSYM_6, "workspace.switch.6", "<Super>6", MING_KEY_SUPER },
+    [MING_WMKEY_WS_7] = { MING_KEYSYM_7, "workspace.switch.7", "<Super>7", MING_KEY_SUPER },
+    [MING_WMKEY_WS_8] = { MING_KEYSYM_8, "workspace.switch.8", "<Super>8", MING_KEY_SUPER },
+    [MING_WMKEY_WS_9] = { MING_KEYSYM_9, "workspace.switch.9", "<Super>9", MING_KEY_SUPER },
+
+    /* ---- M7：契约 §3.2 键位表里标「是」但此前完全没 grab 的那些 ---- */
+    [MING_WMKEY_CLOSE]       = { MING_KEYSYM_F4,    "window.close",        "<Alt>F4",       MING_KEY_ALT },
+    [MING_WMKEY_MINIMIZE]    = { MING_KEYSYM_COMMA, "window.minimize",     "<Super>comma",  MING_KEY_SUPER },
+    [MING_WMKEY_TOGGLE_ABOVE]= { MING_KEYSYM_A,     "window.toggle_above", "<Super>a",      MING_KEY_SUPER },
+    [MING_WMKEY_FULLSCREEN]  = { MING_KEYSYM_F11,   "window.fullscreen",   "F11",           0u },
+    [MING_WMKEY_CYCLE_SAME_APP] = { MING_KEYSYM_GRAVE, "window.cycle_same_app", "<Alt>grave", MING_KEY_ALT },
+
+    /* `:501` workspace.move.1..9。
+     *
+     * ⚠ **契约自身冲突**：`:501` 把 `workspace.move.3/4` 绑到 `<Super><Shift>3/4`，
+     * 而 `:519`/`:520` 又把 `screenshot.window/region` 绑到同一对组合。
+     * `:537` 只声明了「`<Print>` 与 `<Super><Shift>3/4` 双绑，两者不冲突」——
+     * **没提 workspace.move.3/4**，说明是契约笔误。
+     *
+     * 本构建的取舍：**screenshot 尚未实现（缺外部工具）**，所以先把 9 个
+     * move 全部 grab 上；等 screenshot 落地时，3/4 两条必须回来重新分配。
+     * 这是**已知的临时冲突**，不是遗漏。 */
+    [MING_WMKEY_WS_MOVE_1] = { MING_KEYSYM_1, "workspace.move.1", "<Super><Shift>1", MING_KEY_SUPER | XCB_MOD_MASK_SHIFT },
+    [MING_WMKEY_WS_MOVE_2] = { MING_KEYSYM_2, "workspace.move.2", "<Super><Shift>2", MING_KEY_SUPER | XCB_MOD_MASK_SHIFT },
+    [MING_WMKEY_WS_MOVE_3] = { MING_KEYSYM_3, "workspace.move.3", "<Super><Shift>3", MING_KEY_SUPER | XCB_MOD_MASK_SHIFT },
+    [MING_WMKEY_WS_MOVE_4] = { MING_KEYSYM_4, "workspace.move.4", "<Super><Shift>4", MING_KEY_SUPER | XCB_MOD_MASK_SHIFT },
+    [MING_WMKEY_WS_MOVE_5] = { MING_KEYSYM_5, "workspace.move.5", "<Super><Shift>5", MING_KEY_SUPER | XCB_MOD_MASK_SHIFT },
+    [MING_WMKEY_WS_MOVE_6] = { MING_KEYSYM_6, "workspace.move.6", "<Super><Shift>6", MING_KEY_SUPER | XCB_MOD_MASK_SHIFT },
+    [MING_WMKEY_WS_MOVE_7] = { MING_KEYSYM_7, "workspace.move.7", "<Super><Shift>7", MING_KEY_SUPER | XCB_MOD_MASK_SHIFT },
+    [MING_WMKEY_WS_MOVE_8] = { MING_KEYSYM_8, "workspace.move.8", "<Super><Shift>8", MING_KEY_SUPER | XCB_MOD_MASK_SHIFT },
+    [MING_WMKEY_WS_MOVE_9] = { MING_KEYSYM_9, "workspace.move.9", "<Super><Shift>9", MING_KEY_SUPER | XCB_MOD_MASK_SHIFT },
+
+    [MING_WMKEY_WS_NEXT]      = { MING_KEYSYM_PAGE_DOWN, "workspace.next",      "<Super>Page_Down", MING_KEY_SUPER },
+    [MING_WMKEY_WS_PREV]      = { MING_KEYSYM_PAGE_UP,   "workspace.prev",      "<Super>Page_Up",   MING_KEY_SUPER },
+    [MING_WMKEY_WS_MOVE_NEXT] = { MING_KEYSYM_PAGE_DOWN, "workspace.move_next", "<Super><Shift>Page_Down", MING_KEY_SUPER | XCB_MOD_MASK_SHIFT },
+    [MING_WMKEY_WS_MOVE_PREV] = { MING_KEYSYM_PAGE_UP,   "workspace.move_prev", "<Super><Shift>Page_Up",   MING_KEY_SUPER | XCB_MOD_MASK_SHIFT },
+
+    /* `MING_WMKEY_LAUNCHER_TOGGLE` 故意留空 —— 见本表上方的说明。 */
+
+    /* ---- 外壳动作：WM 只把动作名递给 shell，不自己执行 ---- */
+    [MING_WMKEY_LAUNCHER_SEARCH] = { MING_KEYSYM_SPACE, "launcher.search",    "<Super>space", MING_KEY_SUPER },
+    [MING_WMKEY_SHOW_DESKTOP]    = { MING_KEYSYM_D,     "shell.show_desktop", "<Super>d",     MING_KEY_SUPER },
+    [MING_WMKEY_TOGGLE_DOCK]     = { MING_KEYSYM_H,     "shell.toggle_dock",  "<Super>h",     MING_KEY_SUPER },
+
+    /* ---- 会话动作 ---- */
+    [MING_WMKEY_SESSION_LOCK]       = { MING_KEYSYM_L,      "session.lock",            "<Super>l",          MING_KEY_SUPER },
+    [MING_WMKEY_SESSION_LOCK_ALT]   = { MING_KEYSYM_L,      "session.lock_alt",        "<Primary><Alt>l",   XCB_MOD_MASK_CONTROL | MING_KEY_ALT },
+    [MING_WMKEY_SESSION_SHUTDOWN]   = { MING_KEYSYM_ESCAPE, "session.shutdown_dialog", "<Super>Escape",     MING_KEY_SUPER },
+    [MING_WMKEY_SESSION_LOGOUT]     = { MING_KEYSYM_Q,      "session.logout",          "<Super><Shift>q",   MING_KEY_SUPER | XCB_MOD_MASK_SHIFT },
+    [MING_WMKEY_SESSION_SUSPEND]    = { MING_KEYSYM_S,      "session.suspend",         "<Super><Shift>s",   MING_KEY_SUPER | XCB_MOD_MASK_SHIFT },
 };
+
 
 /* grab 成功后记下键码，KeyPress 时按 keycode 匹配（比每次都查键符映射快，
  * 也避免键盘布局在运行中被切换后与 grab 时的键码对不上）。 */
@@ -3273,64 +3396,91 @@ static xcb_keycode_t g_osdkey_keycode[MING_OSDKEY_COUNT];
 /* osd-request 的绝对路径（grab_wm_keys 时算一次；空字符串 = 没算出来）。 */
 static char g_osd_request_path[512];
 
+/* shell-request 的绝对路径（M7：外壳动作的转达通道，与 osd 同一套机制）。
+ *
+ * 为什么要第二条通道而不是复用 osd-request：`osd_model.parse_request` 只认
+ * 五个音量/亮度动作，**未知动作一律返回 None 并静默丢弃**（那是刻意的健壮性
+ * 设计 —— WM 写坏一次不能让 shell 崩）。把 launch/show-desktop 塞进同一个
+ * 文件会让它们被当成"未知动作"丢掉，而且改解析器会削弱那条健壮性。
+ * 两条通道各自只管一类，斜度最小。 */
+static char g_shell_request_path[512];
+
 /* 请求文件的写入序号：同一次会话里连按，原子 rename 需要一个唯一临时名。 */
 static unsigned g_osd_request_seq;
+static unsigned g_shell_request_seq;
 
-/* 算出请求文件路径：$XDG_RUNTIME_DIR/ming/osd-request，
- * 无 XDG 时退 /tmp/ming-<uid>/osd-request（与 app_gtk.osd_request_path 一致）。 */
-static void osd_request_init(void)
+/* 算出请求文件路径：$XDG_RUNTIME_DIR/ming/<name>，
+ * 无 XDG 时退 /tmp/ming-<uid>/<name>（与 app_gtk 的同名函数一致）。 */
+static void request_path_init(char *out, size_t cap, const char *name)
 {
     const char *xdg = getenv("XDG_RUNTIME_DIR");
     int n;
 
     if (xdg != NULL && xdg[0] != '\0') {
-        n = snprintf(g_osd_request_path, sizeof(g_osd_request_path),
-                     "%s/ming/osd-request", xdg);
+        n = snprintf(out, cap, "%s/ming/%s", xdg, name);
     } else {
-        n = snprintf(g_osd_request_path, sizeof(g_osd_request_path),
-                     "/tmp/ming-%u/osd-request", (unsigned)getuid());
+        n = snprintf(out, cap, "/tmp/ming-%u/%s", (unsigned)getuid(), name);
     }
-    if (n < 0 || (size_t)n >= sizeof(g_osd_request_path)) {
-        g_osd_request_path[0] = '\0';
+    if (n < 0 || (size_t)n >= cap) {
+        out[0] = '\0';
     }
+}
+
+static void osd_request_init(void)
+{
+    request_path_init(g_osd_request_path, sizeof(g_osd_request_path),
+                      "osd-request");
+    request_path_init(g_shell_request_path, sizeof(g_shell_request_path),
+                      "shell-request");
 }
 
 /* 把动作名原子地写到请求文件（先写 .tmp 再 rename）。
  *
  * 为什么必须原子：shell 的 FileMonitor 可能在读到半个动作名时醒来 ——
- * 那会解析成"未知动作"并静默丢弃，表现为"偶尔按音量键没反应"。
+ * 那会解析成"未知动作"并静默丢弃，表现为"偶尔按键没反应"。
  * rename 在同一文件系统内是原子的，读方要么看到旧内容要么看到完整新内容。 */
-static void osd_write_request(const char *action)
+static void request_write(const char *path, unsigned *seq, const char *tag,
+                          const char *action)
 {
     char tmp[600];
     int fd;
     size_t len;
 
-    if (g_osd_request_path[0] == '\0') {
+    if (path == NULL || path[0] == '\0') {
         return;
     }
-    snprintf(tmp, sizeof(tmp), "%s.%u.tmp", g_osd_request_path,
-             g_osd_request_seq++);
+    snprintf(tmp, sizeof(tmp), "%s.%u.tmp", path, (*seq)++);
     fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd < 0) {
-        printf("[ming-wm] osd: 打不开请求文件 %s（%s）\n", tmp, strerror(errno));
+        printf("[ming-wm] %s: 打不开请求文件 %s（%s）\n", tag, tmp,
+               strerror(errno));
         fflush(stdout);
         return;
     }
     len = strlen(action);
     if (write(fd, action, len) != (ssize_t)len || write(fd, "\n", 1u) != 1) {
-        printf("[ming-wm] osd: 写请求文件失败（%s）\n", strerror(errno));
+        printf("[ming-wm] %s: 写请求文件失败（%s）\n", tag, strerror(errno));
         fflush(stdout);
         close(fd);
         unlink(tmp);
         return;
     }
     close(fd);
-    if (rename(tmp, g_osd_request_path) != 0) {
-        printf("[ming-wm] osd: rename 失败（%s）\n", strerror(errno));
+    if (rename(tmp, path) != 0) {
+        printf("[ming-wm] %s: rename 失败（%s）\n", tag, strerror(errno));
         fflush(stdout);
         unlink(tmp);
     }
+}
+
+static void osd_write_request(const char *action)
+{
+    request_write(g_osd_request_path, &g_osd_request_seq, "osd", action);
+}
+
+static void shell_write_request(const char *action)
+{
+    request_write(g_shell_request_path, &g_shell_request_seq, "shell", action);
 }
 /* NumLock 占用的修饰位（多数键盘是 Mod2，但不保证）。 */
 static uint32_t g_numlock_mask = XCB_MOD_MASK_2;
@@ -3460,6 +3610,18 @@ static void grab_wm_keys(ming_wm_t *wm)
         xcb_keycode_t kc = 0;
 
         g_wmkey_keycode[i] = 0;
+        if (k_wmkeys[i].sym == 0u) {
+            /* 表里**故意留空**的项（见 k_wmkeys 上方说明）。
+             * 不能走下面"键符 0x0 无对应键码"那条 —— 那句话会让人以为
+             * 是键盘映射问题，实际是"这个动作还没实现"。
+             *
+             * 注意 accel/action_id 也可能是 NULL（指定初始化器零填充）——
+             * 直接 %s 会打出 "(null) ((null))"，排障时毫无信息。
+             * 所以按枚举下标找名字，找不到就打印索引。 */
+            printf("[ming-wm] keybind: 动作 #%d 尚未实现（表项留空）—— 跳过\n",
+                   i);
+            continue;
+        }
         if (!keysym_to_keycode(wm->c, k_wmkeys[i].sym, &kc)) {
             printf("[ming-wm] keybind %s (%s): 键盘映射里没有这个键符 —— 跳过\n",
                    k_wmkeys[i].accel, k_wmkeys[i].action_id);
@@ -3738,6 +3900,239 @@ static void switch_workspace(ming_wm_t *wm, uint32_t target)
     xcb_flush(wm->c);
 }
 
+/* ------------------------------------------------------------------------- *
+ * M7 补齐：window.close / minimize / toggle_above / fullscreen /
+ * cycle_same_app / workspace.move.* 的实现。
+ *
+ * 全部是 wmkey_dispatch 的分支体，抽出来只是因为它们各自要十来行。
+ * ------------------------------------------------------------------------- */
+
+/* `workspace.move.N`：把窗口挪到目标工作区。
+ *
+ * 语义与 `switch_workspace` 的对偶：那边切"当前区"，这边改"窗口所属区"。
+ * 改完必须立刻同步显隐 —— 否则用户按 Super+Shift+2，窗口在当前区还留着，
+ * 视觉上像没生效（真到下次切工作区才忽然消失，那时用户已经忘了按过什么）。 */
+static void move_client_to_workspace(ming_wm_t *wm, ming_client_t *cl,
+                                     uint32_t target)
+{
+    xcb_atom_t prop;
+    uint32_t val;
+    xcb_window_t w;
+
+    if (cl == NULL) {
+        return;
+    }
+    if (target >= wm->ndesktops) {
+        printf("[ming-wm] workspace-move: 目标 %u 越界（共 %u 个）—— 忽略\n",
+               target, wm->ndesktops);
+        fflush(stdout);
+        return;
+    }
+    if (cl->desktop == target) {
+        return;
+    }
+    cl->desktop = target;
+
+    /* EWMH：把 `_NET_WM_DESKTOP` 同步到窗口上（外部工具/恢复逻辑都读它）。 */
+    prop = wm->atoms.v[MING_ATOM_NET_WM_DESKTOP];
+    if (prop != XCB_ATOM_NONE) {
+        val = target;
+        xcb_change_property(wm->c, XCB_PROP_MODE_REPLACE, cl->win, prop,
+                            XCB_ATOM_CARDINAL, 32u, 1u, &val);
+    }
+
+    /* 立刻同步显隐（对偶于 switch_workspace 的第 1/3 步）。 */
+    w = (cl->frame != XCB_WINDOW_NONE) ? cl->frame : cl->win;
+    if (ming_workspace_should_show(target, wm->current_desktop, cl->sticky)) {
+        if (!cl->mapped) {
+            xcb_map_window(wm->c, w);
+            cl->mapped = true;
+        }
+    } else if (cl->mapped) {
+        /* 标记"这条 unmap 是我发的" —— 与 switch_workspace 同款，
+         * 否则 csd_note_flicker 会把它当成客户端闪断。 */
+        cl->ignore_unmap_self = true;
+        xcb_unmap_window(wm->c, w);
+        cl->mapped = false;
+        /* 被移走的窗口如果正有焦点，焦点必须交出去 —— 否则键盘输入会
+         * 打进一个已 unmap 的窗口（用户看起来像"键盘坏了"）。 */
+        if (wm->active == cl->win) {
+            focus_window(wm, NULL);
+        }
+    }
+
+    printf("[ming-wm] workspace-move: win=0x%08x -> %u（当前区 %u）\n",
+           cl->win, target, wm->current_desktop);
+    fflush(stdout);
+    xcb_flush(wm->c);
+}
+
+/* `window.toggle_above`：置顶切换。复用 EWMH 的 post_wm_state(TOGGLE)。 */
+static void toggle_above(ming_wm_t *wm, ming_client_t *cl)
+{
+    xcb_atom_t above;
+
+    if (cl == NULL) {
+        return;
+    }
+    above = wm->atoms.v[MING_ATOM_NET_WM_STATE_ABOVE];
+    if (above == XCB_ATOM_NONE) {
+        printf("[ming-wm] toggle_above: 原子缺失，无法切换\n");
+        fflush(stdout);
+        return;
+    }
+    post_wm_state(wm, cl, 2u, above, XCB_ATOM_NONE);   /* 2 = TOGGLE */
+    printf("[ming-wm] toggle_above: win=0x%08x -> %s\n", cl->win,
+           cl->above ? "above" : "normal");
+    fflush(stdout);
+}
+
+/* `window.fullscreen`：全屏切换。 */
+static void toggle_fullscreen(ming_wm_t *wm, ming_client_t *cl)
+{
+    xcb_atom_t fs;
+
+    if (cl == NULL) {
+        return;
+    }
+    fs = wm->atoms.v[MING_ATOM_NET_WM_STATE_FULLSCREEN];
+    if (fs == XCB_ATOM_NONE) {
+        printf("[ming-wm] fullscreen: 原子缺失，无法切换\n");
+        fflush(stdout);
+        return;
+    }
+    post_wm_state(wm, cl, 2u, fs, XCB_ATOM_NONE);
+    printf("[ming-wm] fullscreen: win=0x%08x -> %s\n", cl->win,
+           cl->fullscreen ? "fullscreen" : "normal");
+    fflush(stdout);
+}
+
+/* `window.minimize`：最小化（ICCCM 的 WM_CHANGE_STATE → IconicState）。
+ *
+ * 为什么走 WM_CHANGE_STATE 而不是自己 unmap：ICCCM 4.1.4 规定最小化必须让
+ * **客户端知道**（它要保存"我曾被最小化"的状态，有些程序把它当暂停信号）。
+ * 直接 unmap 客户端会以为是"被切走"，恢复时行为不一样。 */
+static void minimize_client(ming_wm_t *wm, ming_client_t *cl)
+{
+    xcb_client_message_event_t ev;
+
+    if (cl == NULL) {
+        return;
+    }
+    memset(&ev, 0, sizeof(ev));
+    ev.response_type = XCB_CLIENT_MESSAGE;
+    ev.format = 32u;
+    ev.window = cl->win;
+    ev.type = wm->atoms.v[MING_ATOM_WM_CHANGE_STATE];
+    ev.data.data32[0] = 3u;                 /* IconicState */
+    xcb_send_event(wm->c, 0, cl->win, 0u, (const char *)&ev);
+    xcb_flush(wm->c);
+    printf("[ming-wm] minimize: win=0x%08x -> WM_CHANGE_STATE(IconicState)\n",
+           cl->win);
+    fflush(stdout);
+}
+
+/* 读一个窗口的 WM_CLASS 的 **class** 部分到 buf（NUL 结尾）。
+ *
+ * 返回 false = 该窗口没有 WM_CLASS（老程序可能有）。调用方要能接受这种情况。
+ * 不引入 xcb-icccm 依赖，与文件里其它读 WM_CLASS 的地方同一写法。 */
+static bool client_class_name(ming_wm_t *wm, ming_client_t *cl,
+                              char *buf, size_t cap)
+{
+    xcb_get_property_cookie_t ck;
+    xcb_get_property_reply_t *rep;
+    const char *data;
+    int len;
+
+    if (cl == NULL || buf == NULL || cap == 0u) {
+        return false;
+    }
+    buf[0] = '\0';
+    ck = xcb_get_property(wm->c, 0, cl->win, XCB_ATOM_WM_CLASS,
+                          XCB_ATOM_STRING, 0u, 64u);
+    rep = xcb_get_property_reply(wm->c, ck, NULL);
+    if (rep == NULL) {
+        return false;
+    }
+    data = (const char *)xcb_get_property_value(rep);
+    len = xcb_get_property_value_length(rep);
+    if (data != NULL && len > 0) {
+        size_t ilen = strnlen(data, (size_t)len);
+        /* WM_CLASS 是 "instance\0class\0"；class 在第二个 NUL 段。 */
+        if (ilen + 1u < (size_t)len) {
+            const char *klass = data + ilen + 1u;
+            size_t klen = strnlen(klass, (size_t)len - ilen - 1u);
+            if (klen >= cap) {
+                klen = cap - 1u;
+            }
+            memcpy(buf, klass, klen);
+            buf[klen] = '\0';
+        } else {
+            /* 只有 instance 段：退而用它。 */
+            size_t n = (ilen >= cap) ? cap - 1u : ilen;
+            memcpy(buf, data, n);
+            buf[n] = '\0';
+        }
+    }
+    free(rep);
+    return buf[0] != '\0';
+}
+
+/* `window.cycle_same_app`：在同一应用的多个窗口间循环。
+ *
+ * "同一应用"的判据用 `WM_CLASS`（ICCCM/EWMH 都认它），**不用 PID**：
+ * 一个应用可能多进程（浏览器 tab 分进程），而 PID 还得额外查
+ * `_NET_WM_PID` 且老程序没有。WM_CLASS 是每个窗口都有的。 */
+static void cycle_same_app(ming_wm_t *wm, ming_client_t *cl)
+{
+    ming_client_t *it;
+    ming_client_t *first = NULL;
+    ming_client_t *after = NULL;
+    bool seen_current = false;
+    char cur_class[128];
+
+    if (cl == NULL) {
+        /* 无聚焦窗口时退化成普通 cycle —— 总比什么都不做强。 */
+        cycle_windows(wm, false);
+        return;
+    }
+    /* 拿不到 WM_CLASS → 退化成普通 cycle（不能让"没 class"变成"按键无效"）。 */
+    if (!client_class_name(wm, cl, cur_class, sizeof(cur_class))) {
+        cycle_windows(wm, false);
+        return;
+    }
+
+    for (it = wm->clients; it != NULL; it = it->next) {
+        char klass[128];
+        if (!cycle_eligible(wm, it)) {
+            continue;
+        }
+        if (!client_class_name(wm, it, klass, sizeof(klass))) {
+            continue;
+        }
+        if (strcmp(klass, cur_class) != 0) {
+            continue;
+        }
+        if (first == NULL) {
+            first = it;
+        }
+        if (seen_current && after == NULL) {
+            after = it;
+        }
+        if (it == cl) {
+            seen_current = true;
+        }
+    }
+    if (first == NULL) {
+        return;
+    }
+    /* 当前窗口之后的下一个；没有就回卷到第一个（契约 workspaces.wrap 同口径）。 */
+    focus_window(wm, after != NULL ? after : first);
+    printf("[ming-wm] cycle_same_app: class=%s -> win=0x%08x\n",
+           cur_class, (after != NULL ? after : first)->win);
+    fflush(stdout);
+}
+
 /* 快捷键分派。cl 是聚焦窗口，可能为 NULL（无焦点）。 */
 static void wmkey_dispatch(ming_wm_t *wm, ming_client_t *cl,
                            ming_wmkey_action_t action)
@@ -3780,6 +4175,81 @@ static void wmkey_dispatch(ming_wm_t *wm, ming_client_t *cl,
          * handle_key_press）。 */
         cycle_windows(wm, action == MING_WMKEY_CYCLE_REVERSE);
         break;
+
+    /* ---- M7 补齐的窗口动作 ---- */
+    case MING_WMKEY_CLOSE:
+        /* 契约 :485。复用标题栏关闭按钮的同一条路径（含 ICCCM 兜底）。 */
+        if (cl != NULL) {
+            (void)send_wm_delete(wm, cl, XCB_CURRENT_TIME);
+        }
+        break;
+    case MING_WMKEY_MINIMIZE:
+        minimize_client(wm, cl);
+        break;
+    case MING_WMKEY_TOGGLE_ABOVE:
+        toggle_above(wm, cl);
+        break;
+    case MING_WMKEY_FULLSCREEN:
+        toggle_fullscreen(wm, cl);
+        break;
+    case MING_WMKEY_CYCLE_SAME_APP:
+        cycle_same_app(wm, cl);
+        break;
+
+    /* ---- 外壳动作：转达给 shell（WM 不执行）---- */
+    case MING_WMKEY_LAUNCHER_TOGGLE:
+        shell_write_request("launcher-toggle");
+        break;
+    case MING_WMKEY_LAUNCHER_SEARCH:
+        shell_write_request("launcher-search");
+        break;
+    case MING_WMKEY_SHOW_DESKTOP:
+        shell_write_request("show-desktop");
+        break;
+    case MING_WMKEY_TOGGLE_DOCK:
+        shell_write_request("toggle-dock");
+        break;
+
+    /* ---- 会话动作：转达给 shell（shell 已有对应 D-Bus 处理器）---- */
+    case MING_WMKEY_SESSION_LOCK:
+    case MING_WMKEY_SESSION_LOCK_ALT:
+        shell_write_request("session-lock");
+        break;
+    case MING_WMKEY_SESSION_SHUTDOWN:
+        shell_write_request("session-shutdown-dialog");
+        break;
+    case MING_WMKEY_SESSION_LOGOUT:
+        shell_write_request("session-logout");
+        break;
+    case MING_WMKEY_SESSION_SUSPEND:
+        shell_write_request("session-suspend");
+        break;
+
+    /* ---- workspace.next / prev / move_next / move_prev ---- */
+    case MING_WMKEY_WS_NEXT:
+    case MING_WMKEY_WS_PREV: {
+        uint32_t n = wm->ndesktops;
+        uint32_t cur = wm->current_desktop;
+        if (n != 0u) {
+            uint32_t tgt = (action == MING_WMKEY_WS_NEXT)
+                           ? (cur + 1u) % n
+                           : (cur + n - 1u) % n;
+            switch_workspace(wm, tgt);
+        }
+        break;
+    }
+    case MING_WMKEY_WS_MOVE_NEXT:
+    case MING_WMKEY_WS_MOVE_PREV: {
+        uint32_t n = wm->ndesktops;
+        if (cl != NULL && n != 0u) {
+            uint32_t tgt = (action == MING_WMKEY_WS_MOVE_NEXT)
+                           ? (cl->desktop + 1u) % n
+                           : (cl->desktop + n - 1u) % n;
+            move_client_to_workspace(wm, cl, tgt);
+        }
+        break;
+    }
+
     default:
         /* 契约 `:498` workspace.switch.1..9 —— 动作枚举是连续的一段。 */
         if ((int)action >= (int)MING_WMKEY_WS_FIRST
@@ -3791,6 +4261,16 @@ static void wmkey_dispatch(ming_wm_t *wm, ming_client_t *cl,
             uint32_t target = ming_workspace_for_key(num, wm->ndesktops, true);
             if (target != UINT32_MAX) {
                 switch_workspace(wm, target);
+            }
+        }
+        /* 契约 `:501` workspace.move.1..9 —— 同样是一段连续枚举。 */
+        else if ((int)action >= (int)MING_WMKEY_WSMOVE_FIRST
+                 && (int)action <= (int)MING_WMKEY_WSMOVE_LAST) {
+            uint32_t num = (uint32_t)((int)action
+                                      - (int)MING_WMKEY_WSMOVE_FIRST) + 1u;
+            uint32_t target = ming_workspace_for_key(num, wm->ndesktops, true);
+            if (target != UINT32_MAX) {
+                move_client_to_workspace(wm, cl, target);
             }
         }
         break;
@@ -3869,7 +4349,28 @@ static void handle_key_press(ming_wm_t *wm, xcb_key_press_event_t *ev)
             bool needs_window = (i == (int)MING_WMKEY_SNAP_LEFT
                                  || i == (int)MING_WMKEY_SNAP_RIGHT
                                  || i == (int)MING_WMKEY_MAXIMIZE
-                                 || i == (int)MING_WMKEY_RESTORE);
+                                 || i == (int)MING_WMKEY_RESTORE
+                                 /* M7 补齐的五个窗口动作同样需要聚焦窗口。
+                                  *
+                                  * 少了这里的任何一条，行为就是"按了没反应
+                                  * 但日志说 -> (无聚焦窗口)" —— 用户看不懂，
+                                  * 排障的人也容易当成键位没 grab。 */
+                                 || i == (int)MING_WMKEY_CLOSE
+                                 || i == (int)MING_WMKEY_MINIMIZE
+                                 || i == (int)MING_WMKEY_TOGGLE_ABOVE
+                                 || i == (int)MING_WMKEY_FULLSCREEN
+                                 || i == (int)MING_WMKEY_CYCLE_SAME_APP);
+            /* workspace.move.* 也必须有窗口可移（无窗口时 move 无意义）。 */
+            if (!needs_window
+                && (int)(ming_wmkey_action_t)i >= (int)MING_WMKEY_WSMOVE_FIRST
+                && (int)(ming_wmkey_action_t)i <= (int)MING_WMKEY_WSMOVE_LAST) {
+                needs_window = true;
+            }
+            if (!needs_window
+                && (i == (int)MING_WMKEY_WS_MOVE_NEXT
+                    || i == (int)MING_WMKEY_WS_MOVE_PREV)) {
+                needs_window = true;
+            }
             if (needs_window) {
                 printf("[ming-wm] keybind %s (%s): 无聚焦窗口，忽略\n",
                        k_wmkeys[i].accel, k_wmkeys[i].action_id);

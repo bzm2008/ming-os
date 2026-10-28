@@ -77,6 +77,38 @@ def probe_wm_showing_desktop(reader=None):
 #: WM 送来的按键请求文件名（与 desktop/wm/src/wm.c 的 `k_osd_request_name` 同一份约定）。
 OSD_REQUEST_NAME = "osd-request"
 
+#: WM 送来的**外壳动作**请求文件名（M7 补齐契约键位表时新增的第二条通道）。
+#:
+#: 为什么不复用 osd-request：`osd_model.parse_request` 只认五个音量/亮度动作，
+#: **未知动作一律返回 None 并静默丢弃**（那是刻意的健壮性设计 —— WM 写坏一次
+#: 不能让 shell 崩）。把 launch/show-desktop 塞进同一个文件会让它们被当成
+#: "未知动作"丢掉，而改那个解析器会削弱那条健壮性。两条通道各管一类。
+SHELL_REQUEST_NAME = "shell-request"
+
+#: shell-request 认的动作名 → 处理器（`MingShell` 上的方法名）。
+#:
+#: **动作名是本文件与 `desktop/wm/src/wm.c` 的唯一约定**，改名必须两边一起改。
+#: `tests/test_m7_keybindings.py` 会读两边的源码，断言这份表覆盖了 WM 写的
+#: 每个名字 —— 少一条就是"用户按键后什么都没发生，而两边日志都说成功"。
+SHELL_REQUEST_ACTIONS = {
+    "launcher-toggle": "apply_toggle_launcher",
+    "launcher-search": "apply_show_launcher",
+    "show-desktop": "apply_show_desktop",
+    "toggle-dock": "_toggle_dock_from_key",
+    "session-lock": "_session_action_from_key",
+    "session-shutdown-dialog": "_session_action_from_key",
+    "session-logout": "_session_action_from_key",
+    "session-suspend": "_session_action_from_key",
+}
+
+
+def request_path(name):
+    """`$XDG_RUNTIME_DIR/ming/<name>`；无 XDG 时退 `/tmp/ming-<uid>/<name>`。"""
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    if base:
+        return os.path.join(base, "ming", name)
+    return os.path.join("/tmp", "ming-%d" % _current_uid(), name)
+
 
 def osd_request_path():
     """`$XDG_RUNTIME_DIR/ming/osd-request`；无 XDG 时退 `/tmp/ming-<uid>/`。
@@ -84,10 +116,12 @@ def osd_request_path():
     为什么用 XDG_RUNTIME_DIR：它与会话同生命周期（登出即清），
     不会在两次开机之间残留一条过期的按键请求。
     """
-    base = os.environ.get("XDG_RUNTIME_DIR")
-    if base:
-        return os.path.join(base, "ming", OSD_REQUEST_NAME)
-    return os.path.join("/tmp", "ming-%d" % _current_uid(), OSD_REQUEST_NAME)
+    return request_path(OSD_REQUEST_NAME)
+
+
+def shell_request_path():
+    """`$XDG_RUNTIME_DIR/ming/shell-request`（外壳动作通道）。"""
+    return request_path(SHELL_REQUEST_NAME)
 
 
 def _current_pid():
@@ -231,6 +265,7 @@ class ShellApplication(Gtk.Application):
         # OSD（M7）：放在 shell1 之前 —— osd_available 是 ShowOSD 的硬闸门，
         # 若 D-Bus 先起来了而能力位还是 False，第一个 ShowOSD 会误报 NotSupported。
         self._attach_osd()
+        self._attach_shell_keys()
         self._attach_shell1()
         # 契约 §1.15：`oobe.completed` 不为 true → 必须自动拉起 OOBE。
         # 放在最后：OOBE 是独立进程，且它要覆盖屏幕，不该和顶栏抢首帧。
@@ -831,6 +866,112 @@ class ShellApplication(Gtk.Application):
             _log("osd: 监视失败 %s: %s（键可显示但按键无反应）"
                  % (type(exc).__name__, exc))
         return True
+
+    # ---- M7：外壳动作通道（契约键位表里 launcher/shell/session 那批）----
+    def _attach_shell_keys(self):
+        """监视 WM 送来的 shell-request，把动作转给已有的处理器。
+
+        **为什么不直接在 WM 里执行**：launcher / 桌面显隐 / dock 显隐 /
+        锁屏 / 关机对话框 全都是 shell 与 session 的职责 —— WM 只是个
+        键盘中转站。WM 不链 GTK，也不知道这些组件存不存在。
+
+        失败不致命：键可以按下，只是没人响应（日志会说明）。
+        """
+        try:
+            self._shell_request_path = shell_request_path()
+            watch_dir = os.path.dirname(self._shell_request_path)
+            os.makedirs(watch_dir, mode=0o700, exist_ok=True)
+            gfile = Gio.File.new_for_path(watch_dir)
+            self._shell_monitor = gfile.monitor_directory(
+                Gio.FileMonitorFlags.NONE, None)
+            self._shell_monitor.connect(
+                "changed", self._on_shell_request_dir_changed)
+            _log("shell-keys: 已监视 %s" % watch_dir)
+        except Exception as exc:               # noqa: BLE001
+            self._shell_monitor = None
+            _log("shell-keys: 监视失败 %s: %s（快捷键会按下无反应）"
+                 % (type(exc).__name__, exc))
+            return False
+        return True
+
+    def _on_shell_request_dir_changed(self, _monitor, gfile, _other, event):
+        try:
+            if gfile is None:
+                return
+            if os.path.basename(gfile.get_path() or "") != SHELL_REQUEST_NAME:
+                return
+            if event not in (Gio.FileMonitorEvent.CHANGES_DONE_HINT,
+                             Gio.FileMonitorEvent.CREATED,
+                             Gio.FileMonitorEvent.MOVED_IN):
+                return
+            self._handle_shell_request()
+        except Exception as exc:               # noqa: BLE001
+            _log("shell-keys: 处理请求异常 %s: %s"
+                 % (type(exc).__name__, exc))
+
+    def _handle_shell_request(self):
+        """读一行动作名 → 调对应的处理器。未知动作记日志，不崩。"""
+        try:
+            with open(self._shell_request_path, "r", encoding="utf-8") as fp:
+                text = fp.read(64)
+        except OSError:
+            return
+        action = text.strip().splitlines()[0].strip() if text.strip() else ""
+        if not action:
+            return
+        if action not in SHELL_REQUEST_ACTIONS:
+            _log("shell-keys: 忽略未知动作 %r" % (action,))
+            return
+        self._dispatch_shell_request(action)
+
+    def _dispatch_shell_request(self, action):
+        """把动作名映射到处理器并调用。单独成函数是为了能在 Mac 上单测。"""
+        if action == "show-desktop":
+            self.apply_show_desktop()
+            _log("shell-keys: show-desktop")
+        elif action == "launcher-toggle":
+            self.apply_toggle_launcher()
+            _log("shell-keys: launcher-toggle")
+        elif action == "launcher-search":
+            # "打开并聚焦搜索"的后半句：apply_show_launcher 只负责打开。
+            # 聚焦搜索框由 launcher 自己在 present 时做（见 launcher.py）。
+            self.apply_show_launcher()
+            _log("shell-keys: launcher-search")
+        elif action == "toggle-dock":
+            self._toggle_dock_from_key()
+        elif action.startswith("session-"):
+            self._session_action_from_key(action)
+
+    def _toggle_dock_from_key(self):
+        """`shell.toggle_dock`：翻转 dock 的可见性。
+
+        可见性取自 `self._state.dock_visible` —— **那是唯一真相源**：
+        `apply_set_dock_visible()` 成功后会更新它，而契约 §1.5 的全屏抑制
+        走的也是它。自己再维护一个布尔就会跟它脱节（dock 被全屏程序藏起来
+        之后，用户按 Super+H 会"第一次没反应、第二次才出来"）。
+        """
+        st = getattr(self, "_state", None)
+        currently = bool(getattr(st, "dock_visible", True))
+        ok = self.apply_set_dock_visible(not currently)
+        _log("shell-keys: toggle-dock %s -> %s（%s）"
+             % (currently, not currently, "成功" if ok else "失败"))
+
+    def _session_action_from_key(self, action):
+        """会话动作（锁屏/关机/注销/挂起）—— 转给 session 的 D-Bus 或本地钩子。
+
+        **优先走已有钩子**：这几个动作在 `ming-session` 有对应接口，
+        shell 侧不重复实现。拿不到就走本地降级（关机对话框在 shell 里）。
+        """
+        hook = getattr(self, "_session_request", None)
+        if callable(hook):
+            try:
+                hook(action)
+                _log("shell-keys: %s -> session 钩子" % (action,))
+                return
+            except Exception as exc:           # noqa: BLE001
+                _log("shell-keys: %s 调 session 钩子失败 %s: %s"
+                     % (action, type(exc).__name__, exc))
+        _log("shell-keys: %s 尚无 session 钩子（待接线）" % (action,))
 
     def _on_osd_request_dir_changed(self, _monitor, gfile, _other, event):
         """目录变化 → 若是我们的请求文件且写完，就处理。"""

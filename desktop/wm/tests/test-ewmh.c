@@ -267,6 +267,11 @@ static const enum ming_wm_atom k_no_underscore[] = {
      * 永远走不到"请旧 WM 退出"这一步（静默退化成 BadAccess 失败退出）。 */
     MING_ATOM_WM_S0,
     MING_ATOM_MANAGER,
+    /* M7：window.minimize 走 ICCCM 4.1.4 的 WM_CHANGE_STATE → IconicState。
+     * 它也是 X 标准原子，**无**下划线 —— 写成 "_WM_CHANGE_STATE" 会 intern
+     * 到不存在的原子，xcb_send_event 的类型字段就是 0，客户端收到一条
+     * 类型为 None 的 ClientMessage 会直接忽略，表现为"按最小化没反应"。 */
+    MING_ATOM_WM_CHANGE_STATE,
 };
 /* 与上表同序的精确名字（硬编码真值，用于逐字节比对）。 */
 static const char *const k_no_underscore_names[] = {
@@ -280,6 +285,7 @@ static const char *const k_no_underscore_names[] = {
     "UTF8_STRING",
     "WM_S0",
     "MANAGER",
+    "WM_CHANGE_STATE",
 };
 
 #define K_NO_UNDERSCORE_COUNT \
