@@ -649,6 +649,43 @@ def read_root_cardinal(name):
         lib.XCloseDisplay(display)
 
 
+def read_cardinal_array(name, xid=None):
+    """读某个窗口（默认 root）上的 CARDINAL 数组属性 → list[int]；失败返回 None。
+
+    与 `read_root_cardinal()` 的区别：那个只返回 `values[0]`（给单值属性用），
+    本函数返回**全部**元素 —— `_NET_WORKAREA` 是 4×N（每工作区一份 x/y/w/h），
+    只看第一个值会漏掉多工作区。
+
+    **为什么顶栏需要读它**：`write_cardinal_array` 成功只代表"属性写进去了"；
+    ming-wm 收到 PropertyNotify 时会重新查窗口 attributes，若那一刻窗口还不
+    VIEWABLE，它按契约 §2.8 跳过这条 strut。客户端读回 workarea 才能知道
+    "我的 strut 到底生效了没有"，进而自愈。
+
+    任何失败返回 None（不抛）—— 读不到不该让外壳崩。
+    """
+    lib = _load_xlib()
+    if lib is None:
+        return None
+    if not _load_xlib_props(lib):
+        return None
+    display = lib.XOpenDisplay(None)
+    if not display:
+        return None
+    try:
+        target = xid if xid else lib.XDefaultRootWindow(display)
+        if not target:
+            return None
+        fmt, values = _read_property(lib, display, target, name, XA_CARDINAL)
+        if fmt != 32 or values is None:
+            return None
+        return [int(v) for v in values]
+    finally:
+        try:
+            lib.XCloseDisplay(display)
+        except Exception:                    # noqa: BLE001
+            pass
+
+
 def send_showing_desktop(target):
     """向 root 发 `_NET_SHOWING_DESKTOP` 客户端消息，data.l[0] = 0/1。
 
