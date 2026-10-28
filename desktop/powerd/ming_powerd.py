@@ -255,7 +255,18 @@ def apply_lid_conf(settings, home=None, dry_run=False, write=None):
     """
     section = _power_section(settings)
     action = section.get("lid_action")
-    text = powerd_model.lid_conf_text(action, warn=_log)
+    # 契约 `:234` `power.lid_action_docked`（外接显示器时合盖）默认 `nothing`。
+    #
+    # **必须单独取值，且缺失时要补契约默认**：
+    # `lid_conf_text` 在 `docked_action is None` 时会沿用 `action` —— 那等于
+    # "插底座合盖也跟着挂起"，与外接显示器场景的预期相反（接着大屏时合盖
+    # 通常只想关笔记本屏）。而且契约 `:234` 明写默认是 `nothing`，不是
+    # "跟随 lid_action"。之前这里没传参数，于是 `power.lid_action_docked`
+    # 即使写了也永远不生效；键缺失时更会错用 `suspend`。
+    docked_action = section.get("lid_action_docked")
+    if docked_action is None:
+        docked_action = "nothing"     # 契约 `:234` 默认值
+    text = powerd_model.lid_conf_text(action, docked_action=docked_action, warn=_log)
 
     writer = write or _atomic_write
 

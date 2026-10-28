@@ -293,14 +293,82 @@ class SettingsBackendTests(unittest.TestCase):
         stored = json.loads(self.backend.local_path.read_text(encoding="utf-8"))
         self.assertEqual(internal, stored["audio_output_selection"])
 
-    def test_lid_power_policy_updates_both_ac_and_battery_and_reads_back(self):
+    def test_lid_power_policy_writes_nested_settings_and_reads_back(self):
+        """合盖动作写进 settings.json 的嵌套 `power.lid_action`，**不走 xfconf**。
+
+        这条测试原先断言的是"写进 xfconf 的 lid-action-on-ac / -on-battery"
+        —— 那正是本次要修的缺陷：`xfconf-query` 随 Xfce 一起移除了，
+        而唯一消费这个值的 `ming-powerd` 读的是 `settings["power"]["lid_action"]`。
+        **两边永远对不上，用户在设置里改合盖什么都不会发生。**
+        """
+        before = len(self.runner.calls)
         result = self.backend.set_value("lid_close_action", "suspend")
         self.assertTrue(result["ok"])
-        writes = [call for call in self.runner.calls if "-s" in call]
-        properties = {call[call.index("-p") + 1] for call in writes}
-        self.assertIn("/xfce4-power-manager/lid-action-on-ac", properties)
-        self.assertIn("/xfce4-power-manager/lid-action-on-battery", properties)
+
+        # ① 真的写进了 settings.json 的嵌套结构（powerd 读的就是这里）
+        stored = json.loads(self.backend.local_path.read_text(encoding="utf-8"))
+        self.assertEqual({"lid_action": "suspend"}, stored.get("power"))
+
+        # ② 全程没有任何 xfconf 调用（换栈后它不存在，调用必失败）
+        xfconf_calls = [c for c in self.runner.calls[before:]
+                        if c and c[0] == "xfconf-query"]
+        self.assertEqual([], xfconf_calls)
+
+        # ③ 读回来一致
         self.assertEqual("suspend", self.backend.get_value("lid_close_action")["value"])
+
+    def test_lid_power_policy_accepts_all_four_contract_actions(self):
+        """契约 `:233` 允许四个值 —— 旧 spec 只列了三个，漏了 `shutdown`。"""
+        for action in ("nothing", "suspend", "hibernate", "shutdown"):
+            with self.subTest(action=action):
+                self.assertTrue(
+                    self.backend.set_value("lid_close_action", action)["ok"])
+                self.assertEqual(
+                    action, self.backend.get_value("lid_close_action")["value"])
+
+    def test_lid_power_policy_unknown_stored_value_falls_back_to_default(self):
+        """配置被手改坏不该让设置页打不开 —— 回退契约默认 `suspend`。"""
+        data = json.loads(self.backend.local_path.read_text(encoding="utf-8")) \
+            if self.backend.local_path.exists() else {}
+        data.setdefault("power", {})["lid_action"] = "garbage"
+        self.backend.local_path.parent.mkdir(parents=True, exist_ok=True)
+        self.backend.local_path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual("suspend", self.backend.get_value("lid_close_action")["value"])
+
+    def test_lid_docked_action_round_trips_with_contract_default(self):
+        """`power.lid_action_docked`（契约 `:234`）此前完全没有实现。
+
+        默认值是 `nothing`（外接显示器时合盖不动），与 `lid_action` 的
+        `suspend` **不同** —— 这条同时验证两个键互不串味。
+        """
+        # 未写过 → 契约默认 nothing
+        self.assertEqual(
+            "nothing", self.backend.get_value("lid_close_action_docked")["value"])
+        # 写 hibernate → 往返一致
+        self.assertTrue(self.backend.set_value("lid_close_action_docked", "hibernate")["ok"])
+        stored = json.loads(self.backend.local_path.read_text(encoding="utf-8"))
+        self.assertEqual({"lid_action_docked": "hibernate"}, stored.get("power"))
+        self.assertEqual(
+            "hibernate", self.backend.get_value("lid_close_action_docked")["value"])
+        # 两个键互不影响
+        self.assertTrue(self.backend.set_value("lid_close_action", "shutdown")["ok"])
+        stored = json.loads(self.backend.local_path.read_text(encoding="utf-8"))
+        self.assertEqual({"lid_action": "shutdown",
+                          "lid_action_docked": "hibernate"}, stored.get("power"))
+
+    def test_lid_action_write_preserves_other_power_keys(self):
+        """改合盖动作不能把同一 section 里的 `power.idle_*` 一起抹掉。"""
+        data = json.loads(self.backend.local_path.read_text(encoding="utf-8")) \
+            if self.backend.local_path.exists() else {}
+        data["power"] = {"idle_suspend": 1800, "battery_low_pct": 15}
+        self.backend.local_path.parent.mkdir(parents=True, exist_ok=True)
+        self.backend.local_path.write_text(json.dumps(data), encoding="utf-8")
+
+        self.assertTrue(self.backend.set_value("lid_close_action", "hibernate")["ok"])
+
+        stored = json.loads(self.backend.local_path.read_text(encoding="utf-8"))
+        self.assertEqual({"idle_suspend": 1800, "battery_low_pct": 15,
+                          "lid_action": "hibernate"}, stored.get("power"))
 
     def test_default_browser_candidates_are_allowlisted_and_read_back(self):
         app_dir = pathlib.Path(self.tempdir.name) / "applications"

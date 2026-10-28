@@ -153,6 +153,12 @@ def migrate_legacy_settings(home_path=None):
     return action
 
 
+#: 契约 §1.11 的合盖动作枚举（`power.lid_action` / `power.lid_action_docked`）。
+#: **四个值** —— 之前 backend 只列了前三个（nothing/suspend/hibernate），漏了
+#: `shutdown`，而契约 `:233` 明确允许它。
+LID_ACTIONS = ("nothing", "suspend", "hibernate", "shutdown")
+
+
 SETTING_SPECS = {
     "focus_mode": {
         "kind": "enum", "choices": ("click", "follows"),
@@ -198,11 +204,24 @@ SETTING_SPECS = {
     "compositor_profile": {
         "kind": "enum", "choices": ("auto", "software", "off"), "backend": "local",
     },
+    # 合盖行为（契约 §1.11 `power.lid_action`）。
+    #
+    # **换栈后不再走 xfconf**：`xfconf-query` 随 Xfce 一起移除了，读它会失败；
+    # 而唯一真正消费这个值的 `ming-powerd`（`desktop/powerd/ming_powerd.py`
+    # 的 `apply_lid_conf`）读的是 **`settings.json` 的 `power.lid_action`**
+    # （嵌套，见 `_power_section`）。两边本来永远对不上 —— 用户在设置里改合盖
+    # 什么都发生不了。所以这里改成写同一份 settings.json 的嵌套键。
     "lid_close_action": {
-        "kind": "enum", "choices": ("nothing", "suspend", "hibernate"),
-        "backend": "lid_action",
-        "encode": lambda value: {"nothing": 0, "suspend": 1, "hibernate": 2}[value],
-        "decode": lambda value: {0: "nothing", 1: "suspend", 2: "hibernate"}[int(value)],
+        "kind": "enum", "choices": LID_ACTIONS,
+        "backend": "native", "section": "power", "key": "lid_action",
+        "default": "suspend",
+    },
+    # 契约 `:234` `power.lid_action_docked`（外接显示器时合盖）。
+    # 之前**完全没有实现** —— powerd 读它、契约定义它，但没有任何写入口。
+    "lid_close_action_docked": {
+        "kind": "enum", "choices": LID_ACTIONS,
+        "backend": "native", "section": "power", "key": "lid_action_docked",
+        "default": "nothing",
     },
 }
 
@@ -262,6 +281,34 @@ class SettingsBackend:
     def _read_local(self):
         with _settings_lock(self.local_path, fcntl.LOCK_SH):
             return _read_settings_file(self.local_path)
+
+    def _read_native(self, section, key):
+        """读契约的嵌套键 `<section>.<key>`；缺失或 section 类型不对返回 None。
+
+        **为什么嵌套**：契约 §1.1 规定"设置键的完整名 = `<section>.<key>`"，
+        而所有新消费方（`ming-powerd` / `ming-updated` / `ming-oobe` /
+        `ming-shell`）都按 `settings.get("<section>")` 读嵌套。`local` 后端
+        写的是扁平键，那是 26.4.x 的旧约定 —— 两者不能混用。
+        """
+        data = self._read_local()
+        sec = data.get(section)
+        if not isinstance(sec, dict):
+            return None
+        return sec.get(key)
+
+    def _write_native(self, section, key, value):
+        """把 `<section>.<key>` 写进 settings.json（走 `_write_local` 的 flock + 原子替换）。
+
+        **不动同一 section 里的其它键**：先把整个 section 读出来，只改这一个键
+        再整体写回 —— 否则用户改合盖动作会把 `power.idle_*` 一起抹掉。
+        """
+        data = self._read_local()
+        sec = data.get(section)
+        if not isinstance(sec, dict):
+            sec = {}
+        sec[key] = value
+        data[section] = sec
+        self._write_local(data)
 
     def _write_local(self, data):
         # 先锁共享锁文件，再做原子替换：两个进程并发"读-改-写"时，
@@ -545,17 +592,16 @@ class SettingsBackend:
                 "xfconf-query", "-c", spec["channel"], "-p", spec["property"]])
             if rc != 0:
                 return self._result(False, key, error=error or "无法读取 Xfconf")
-        elif backend == "lid_action":
-            try:
-                ac = self._read_xfconf(
-                    "xfce4-power-manager", "/xfce4-power-manager/lid-action-on-ac")
-                battery = self._read_xfconf(
-                    "xfce4-power-manager", "/xfce4-power-manager/lid-action-on-battery")
-            except RuntimeError as exc:
-                return self._result(False, key, error=str(exc))
-            if ac != battery:
-                return self._result(False, key, error="交流电与电池合盖策略不一致")
-            raw = ac
+        elif backend == "native":
+            # 嵌套键：`settings.json` 的 `<section>.<key>`。
+            #
+            # **未知值/缺失/类型不对一律回退契约默认，不报错** ——
+            # 配置文件被手改坏不该让整页设置打不开（终端也起不来就没法自救）。
+            # 这与契约 §0.1 处理未知枚举的思路一致：回退 + 记 warn，不崩。
+            raw = self._read_native(spec["section"], spec["key"])
+            if raw not in spec["choices"]:
+                return self._result(True, key, spec["default"])
+            return self._result(True, key, raw)
         elif backend == "gsettings":
             rc, raw, error = self.runner([
                 "gsettings", "get", spec["schema"], spec["property"]])
@@ -600,15 +646,8 @@ class SettingsBackend:
                 "-n", "-t", value_type, "-s", str(encoded).lower() if isinstance(encoded, bool) else str(encoded)])
             if rc != 0:
                 return self._result(False, key, error=error or "写入 Xfconf 失败")
-        elif backend == "lid_action":
-            try:
-                for prop in (
-                    "/xfce4-power-manager/lid-action-on-ac",
-                    "/xfce4-power-manager/lid-action-on-battery",
-                ):
-                    self._write_xfconf("xfce4-power-manager", prop, encoded, "uint")
-            except RuntimeError as exc:
-                return self._result(False, key, error=str(exc))
+        elif backend == "native":
+            self._write_native(spec["section"], spec["key"], validated)
         elif backend == "gsettings":
             rc, _out, error = self.runner([
                 "gsettings", "set", spec["schema"], spec["property"], str(encoded)])
