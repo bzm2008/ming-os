@@ -21,8 +21,6 @@
     合计         98
 """
 
-from __future__ import annotations
-
 from typing import Dict, Tuple
 
 CONTRACT = "docs/design/ming-desktop-config-schema.md"

@@ -37,8 +37,6 @@
    产出 `tokens-gtk414.css` 供 4.14 机器兜底，主产物 `tokens.css` 保持契约形态。
 """
 
-from __future__ import annotations
-
 import json
 import math
 from dataclasses import dataclass

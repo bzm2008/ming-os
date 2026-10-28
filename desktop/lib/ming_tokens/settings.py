@@ -9,8 +9,6 @@
   - `care.*`       见 262–275 行（§2 关怀模式）
 """
 
-from __future__ import annotations
-
 import json
 import os
 import pathlib

@@ -13,8 +13,6 @@
 因此任何时刻读到的都是"全新"或"全旧"的完整文件，不存在半截文件。
 """
 
-from __future__ import annotations
-
 import argparse
 import errno
 import os
