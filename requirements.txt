@@ -1,0 +1,35 @@
+# Ming Desktop —— 运行时 Python 依赖清单
+#
+# ⚠️ 在 Debian / Ubuntu 上，**优先用 apt 装 `debian/control` 里列出的 gir1.2-* 包**，
+#    不要用 pip 装 PyGObject：
+#      · pip 版 PyGObject 需要本机编译，要装 libgirepository1.0-dev + 一堆 -dev
+#      · 它**不带 typelib**（.typelib 由 gir1.2-* 提供），于是会出现
+#        `import gi` 成功、但 `gi.require_version("Gtk","4.0")` 抛
+#        "Namespace Gtk not available" 这种怪状态
+#      · 系统 python 与 pip 的 site-packages 混用还会让 GI_TYPELIB_PATH 失配
+#
+# 这个文件的作用是**让人知道要装什么**（以及给非 Debian 环境一个起点），
+# 不是 `pip install -r` 的推荐用法。
+
+# ---- GObject Introspection 基础（Debian: python3-gi + grep 下面各 gir1.2-*）----
+PyGObject>=3.42          # Debian: python3-gi / gir1.2-glib-2.0
+
+# ---- 各 GI 命名空间（版本号与代码里 gi.require_version 一一对应）----
+# Gtk 4.0 / Gdk 4.0 / GdkX11 4.0 / Gio 2.0   → Debian: gir1.2-gtk-4.0, gir1.2-gio-2.0
+# Adw 1                                       → Debian: gir1.2-adw-1
+# Pango 1.0                                   → Debian: gir1.2-pango-1.0
+# GdkPixbuf 2.0                               → Debian: gir1.2-gdkpixbuf-2.0
+# Vte 3.91（仅 ming-terminal）                 → Debian: gir1.2-vte-3.91
+PyGObject 本身不提供这些命名空间 —— 它们由系统的 typelib 提供，
+见 debian/control 的 Depends: gir1.2-*
+
+# ---- 非 GI 的 Python 依赖 ----
+PyYAML>=5.4              # Debian: python3-yaml    （ming_tokens / 配置解析）
+dbus-python>=1.2         # Debian: python3-dbus    （ming-agent-service 与 dbus_wire_check）
+pycairo>=1.20            # Debian: python3-gi-cairo（GTK4 需要，用于部分 cairo 互操作）
+
+# ---- 明确**不**需要的 ----
+# · Pillow        —— 仓库里没有 PIL 引用（壁纸解码在 WM 的 C 侧，用 stb/自研）
+# · Xlib          —— 全部 X11 调用走 ctypes 直调 libX11（见 ming_shell/x11.py），
+#                    刻意不引入 python-xlib（少一层依赖，且要精确控制 argtypes）
+# · requests      —— 网络请求走 curl 子进程（ming-updated），不引 requests

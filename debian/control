@@ -1,0 +1,122 @@
+Source: ming-desktop
+Section: x11
+Priority: optional
+Maintainer: Ming OS <dev@scallion.uno>
+Build-Depends:
+ debhelper-compat (= 13),
+ meson (>= 1.1.0),
+ ninja-build,
+ gcc,
+ pkg-config,
+ # ---- X11 / xcb（wm 与 lock/greeter 直接用）----
+ libxcb1-dev,
+ libxcb-randr0-dev,
+ libxcb-render0-dev,
+ libxcb-composite0-dev,
+ libxcb-damage0-dev,
+ libxcb-shm0-dev,
+ libxcb-icccm4-dev,
+ libxcb-keysyms1-dev,
+ libxcb-util-dev,
+ libxcb-image0-dev,
+ libxcb-xkb-dev,
+ libxcb-screensaver0-dev,
+ libxcb-dpms0-dev,
+ libx11-dev,
+ # ---- 图形 / 字体 ----
+ libcairo2-dev,
+ libpango1.0-dev,
+ libfontconfig1-dev,
+ libfreetype-dev,
+ # ---- GTK4 / libadwaita（greeter、shell 的 C 侧若用到）----
+ libgtk-4-dev,
+ libadwaita-1-dev,
+ # ---- 系统集成 ----
+ libsystemd-dev,
+ libpam0g-dev,
+ # ---- 测试 ----
+ libcmocka-dev,
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+Homepage: https://ming.scallion.uno
+
+# ─────────────────────────────────────────────────────────────────────
+# 为什么拆成 3 个包（而不是 1 个）：
+#
+#   ① ming-wm 的依赖面**远小于**其余组件 —— 它只用 xcb + freetype + fontconfig，
+#      **完全不依赖 GTK4 / PyGObject / Python**。把它独立出来：
+#      · 用户能只装 WM 做排障（shell 挂了至少还有窗口管理器）
+#      · 依赖冲突时能单独降级/回滚（它是唯一"坏了就什么都看不见"的组件）
+#
+#   ② session 组件的依赖是 GTK4 + PyGObject + systemd + PAM，
+#      且它们是**登录必经路径**（坏了就进不了桌面）
+#
+#   ③ apps 是可选的应用层 —— 用户可以不装商店/终端，桌面仍可用
+#
+#   如果一个包里塞全部，用户想排障就得装齐全套（含商店、OTA）。
+# ─────────────────────────────────────────────────────────────────────
+
+Package: ming-wm
+Architecture: any
+Depends:
+ ${shlibs:Depends},
+ ${misc:Depends},
+Description: Ming Desktop window manager and compositor
+ 自研 X11 窗口管理器 + 合成器（单一进程）。提供 SSD 标题栏、窗口吸附、
+ 虚拟键盘快捷键、_NET_WM_STRUT_PARTIAL 工作区扣减、_NET_SHOWING_DESKTOP、
+  多显示器（RandR）、以及基于 xcb-render/composite/damage 的软件渲染合成器。
+ .
+ 刻意不依赖 GTK4 或 Python —— 它是整个桌面里依赖面最小、也是最后一道
+ 可排障的组件。
+
+Package: ming-desktop-session
+Architecture: any
+Depends:
+ ${shlibs:Depends},
+ ${misc:Depends},
+ ming-wm,
+ python3,
+ python3-gi,
+ gir1.2-gtk-4.0,
+ gir1.2-gio-2.0,
+ gir1.2-pango-1.0,
+ gir1.2-gdkpixbuf-2.0,
+ libgtk-4-1,
+ libadwaita-1-0,
+ gir1.2-adw-1,
+ greetd,
+ libpam0g,
+ libsystemd0,
+ systemd,
+Description: Ming Desktop session, login and lock screen
+ 会话总管（启动顺序、D1–D4 降级矩阵、组件监督、崩溃恢复、Session1 D-Bus
+ 方法面、XDG Autostart、空闲/锁屏/挂起策略、输入法环境导出），
+ greetd 登录界面（GTK4 自研 greeter），以及全屏锁屏。
+ .
+ 这一层是登录必经路径：它坏掉用户就进不了桌面。
+
+Package: ming-desktop-apps
+Architecture: any
+Depends:
+ ${shlibs:Depends},
+ ${misc:Depends},
+ ming-desktop-session,
+ gir1.2-vte-3.91,
+ libvte-2.91-gtk4-0,
+ python3-dbus,
+ python3-yaml,
+ python3-gi-cairo,
+Description: Ming Desktop standard applications
+ 终端（GTK4 + VTE）、首次启动引导（OOBE，可中断续做）、系统设置
+ （含关怀模式的 11 个设置项）、应用商店、文件管理器、更新守护、电源守护。
+ .
+ 这些是应用层：不装也可以正常登录和使用桌面。
+
+# ─────────────────────────────────────────────────────────────────────
+# 构建：  dpkg-buildpackage -b -us -uc
+# 或      meson setup build desktop && ninja -C build && meson install -C build
+#
+# 运行时 Python 依赖：见 requirements.txt（Debian 上应优先用 apt 装上面的
+# gir1.2-* 包，而不是 pip —— pip 装的 PyGObject 需要自己编译，且不带
+# typelib，很容易装出一个 import 得通但 Gtk 初始化失败的怪状态）。
+# ─────────────────────────────────────────────────────────────────────

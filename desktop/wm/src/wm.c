@@ -3610,6 +3610,47 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
         xcb_flush(c);
     }
 
+    /* EWMH §「Compositing Manager」：合成器在跑时必须持有 _NET_WM_CM_S0
+     * 选择所有权。**这是"我存在"的唯一标准声明**，不是可选装饰：
+     *
+     *   · 应用读 root 的这个选择区判断"有没有合成器"，没有就关掉自己的
+     *     半透明/阴影/自绘动画（GTK/Qt/Electron 都这么做）；
+     *   · 截图与录屏工具靠它找到 overlay 窗口去抓**合成结果** ——
+     *     没有它，`import -window root` 拿到的是空白
+     *     （合成器 redirect=root 之后，root 自己不再显示子窗口内容）；
+     *   · 部分 EWMH 一致性检查会读它。
+     *
+     * 缺陷原形：该原子在 ewmh.c 的原子表里**已经声明**，但从未被
+     * set_selection_owner 用过 —— 于是 `xprop -root _NET_WM_CM_S0` 恒为
+     * "not found"，外界（包括本项目自己的验收脚本）一直以为没有合成器。
+     *
+     * **只在合成器真的活跃时申请**：D1 minimal 没有合成器，此时持有这个
+     * 选择区等于对外撒谎（应用会以为有合成器而开透明 → 在无合成的裸 X 上
+     * 画出黑块）。与契约 §4.1 D1「minimal = 无合成」一致。
+     *
+     * 失败不致命：拿不到只影响"外界能否检测到合成器"，合成本身不受影响。 */
+    if (composite_is_active()) {
+        /* 用 _checked + request_check 才能区分"发出去了"和"真的成了" ——
+         * 裸 xcb_set_selection_owner 静默失败时，日志会说 claimed 而
+         * xprop 恒为 not found（本项目已在此吃过一次亏）。 */
+        xcb_void_cookie_t sck =
+            xcb_set_selection_owner_checked(c, wm.root,
+                                            wm.atoms.v[MING_ATOM_NET_WM_CM_S0],
+                                            XCB_CURRENT_TIME);
+        xcb_generic_error_t *serr = xcb_request_check(c, sck);
+        if (serr != NULL) {
+            printf("[ming-wm] _NET_WM_CM_S0 claim FAILED: X error code=%u\n",
+                   (unsigned)serr->error_code);
+            free(serr);
+        } else {
+            printf("[ming-wm] _NET_WM_CM_S0 claimed (atom=%u owner=0x%08x)\n",
+                   (unsigned)wm.atoms.v[MING_ATOM_NET_WM_CM_S0],
+                   (unsigned)wm.root);
+        }
+        fflush(stdout);
+        xcb_flush(c);
+    }
+
     /* 契约 §2.10：先建 _NET_SUPPORTING_WM_CHECK，再写 _NET_SUPPORTED */
     {
         xcb_window_t check = xcb_generate_id(c);
@@ -4089,6 +4130,8 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
         free(ev);
         xcb_flush(c);
     }
+    /* 必须在 composite_shutdown() 之前捕获：那个函数会把 active 置 false。 */
+    const bool composite_was_active = composite_is_active();
     composite_shutdown();       /* 连接断开：释放离屏 pixmap/picture/damage */
     ming_text_shutdown(g_title_text);   /* 标题栏 glyphset / 字体 / 纯色源 */
     g_title_text = NULL;
@@ -4097,6 +4140,16 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
      * minimal 模式同样要放（它也可能被 --replace 顶替）。 */
     xcb_set_selection_owner(c, XCB_WINDOW_NONE, wm.atoms.v[MING_ATOM_WM_S0],
                             XCB_CURRENT_TIME);
+    /* 同时释放 _NET_WM_CM_S0（若当初申请过）。**不释放的后果**：下一个
+     * 合成器启动时发现选择区已被一个**已退出的进程的 root 窗口**占着，
+     * 而 X 只在 owner 窗口销毁时才真正清掉所有权 —— ours 是 root 窗口，
+     * root 永远不销毁 ⇒ 所有权会**永久卡死**，之后再也没有工具能检测到
+     * 合成器。这比"忘了申请"更难排查。 */
+    if (composite_was_active) {
+        xcb_set_selection_owner(c, XCB_WINDOW_NONE,
+                                wm.atoms.v[MING_ATOM_NET_WM_CM_S0],
+                                XCB_CURRENT_TIME);
+    }
     xcb_flush(c);
     return MING_WM_EXIT_OK;
 }
