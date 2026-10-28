@@ -236,6 +236,34 @@ if get_option('tests')
     install: false,
   )
   test('session-restore', test_restore, suite: 'session', timeout: 60)
+
+  # ⚠️ 这个测试**真的 fork**（本文件里唯一一个）——它抓的是纯逻辑单测永远
+  # 抓不到的缺陷：
+  #
+  #   session-proc.c 的父死子亡竞态复核曾经写成
+  #       const pid_t parent_pid_before = getppid();   // ← 记的是"祖父"
+  #   而子进程里 getppid() 等于**会话自己**，两者按定义永不相等 →
+  #   ming_child_parent_gone() 恒 true → **每个子进程在 exec 前 _exit(125)**。
+  #
+  #   后果：ming-session 是 M2 的会话 leader，负责拉起 settings / wm / shell /
+  #   store / updated / notifications / input-method / audio / power / oobe ——
+  #   一次启动日志 15 条全部 "exited with 125"，**一个组件都起不来**，
+  #   整个桌面不可能工作。而当时 227 条 session 单测全绿，
+  #   因为错的是**传进函数的参数**，不是函数本身。
+  #
+  # ⇒ 所以这里链上真实现 session-proc.c，用 /bin/sh 当被测组件跑真 fork。
+  #   断言"退出码 == 0"，同时排除 125（误杀）与 127（exec 失败）。
+  test_proc_fork = executable(
+    'test-session-proc-fork',
+    files('tests/test-proc-fork.c', 'src/session-proc.c',
+          'src/session-probe.c', 'src/session-probe-live.c',
+          'src/session-ipc.c',      # probe-live 的 IPC ping 用它的帧编解码
+          'src/session-launch.c', 'src/session-lifecycle.c'),
+    include_directories: include_directories('src'),
+    dependencies: [cmocka_dep, session_xcb_dep],
+    install: false,
+  )
+  test('session-proc-fork', test_proc_fork, suite: 'session', timeout: 120)
 endif
 
 summary({

@@ -81,11 +81,25 @@ int ming_spawn(const ming_component_spec *spec, char *const envp[],
     }
     argv[argc] = NULL;
 
-    /* fork 之前记下父 pid：PR_SET_PDEATHSIG 有一个经典竞态 —— 若父进程在
-     * fork 与 prctl 之间就死了，信号永远不会发（pdeathsig 只对"设完之后"
-     * 的父进程死亡生效），子进程照样变孤儿。所以 prctl 之后必须复核
-     * getppid()（见下面的 ming_child_parent_gone）。 */
-    const pid_t parent_pid_before = getppid();
+    /* fork 之前记下**会话自己的** pid（不是父 pid）。
+     *
+     * PR_SET_PDEATHSIG 有一个经典竞态 —— 若父进程在 fork 与 prctl 之间就死了，
+     * 信号永远不会发（pdeathsig 只对"设完之后"的父进程死亡生效），子进程照样
+     * 变孤儿。所以 prctl 之后必须复核一次，见下面的 ming_child_parent_gone。
+     *
+     * **复核的是什么**：子进程的 getppid() 是否仍等于本进程（会话）的 pid。
+     * 子进程刚 fork 出来时 getppid() 必定是本进程的 pid；若它变成了 1
+     * （被 init 收养）或别的值，说明本进程在 fork 与 prctl 之间已经死了。
+     *
+     * ⚠️ 这里必须用 getpid()，不能用 getppid()。
+     * 曾经写成 getppid()（记下的是"祖父"= 会话的父进程，如 greetd），
+     * 而子进程里 getppid() 等于**会话自己** —— 两者按定义永不相等 →
+     * 检测恒 true → **每个子进程在 exec 前 _exit(125)**，
+     * 于是 ming-session 一个组件都拉不起来（日志一次 15 条 "exited with 125"）。
+     *
+     * 这个 bug **只在真 fork 时暴露**，纯逻辑单测全绿也发现不了 ——
+     * 回归测试见 tests/test-proc-fork.c。 */
+    const pid_t parent_pid_before = getpid();
 
     pid_t pid = fork();
     if (pid < 0)

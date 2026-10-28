@@ -47,7 +47,14 @@ typedef struct {
  * ming_child_pdeathsig_should_set()，可单测）。父进程一死，内核给子进程
  * 发 SIGTERM —— 这样 ming-session 崩溃时 ming-wm 不会变成孤儿，下次登录
  * 也就不会撞 EXIT_ALREADY_WM → D1 → 裸 X。
- * 竞态兜底：prctl 之后复核 getppid()，父进程若已死则 _exit(125)。 */
+ * 竞态兜底：prctl 之后复核一次"子进程的 getppid() 是否仍等于本进程 pid"，
+ * 不相等（父在 fork 与 prctl 之间就死了）则 `_exit(125)`，绝不 exec 成孤儿。
+ *
+ * ⚠️ 这里的基准值必须是 `getpid()`（本进程 = 会话自己），**不能**是 `getppid()`。
+ * 写成 getppid() 记的是"祖父"（greetd 等），而子进程里 getppid() 等于会话
+ * 自己 —— 两者永不相等 → 检测恒真 → **每个子进程在 exec 前 _exit(125)**，
+ * ming-session 一个组件都拉不起来。这个缺陷只在真 fork 时暴露，
+ * 回归测试见 tests/test-proc-fork.c。 */
 int ming_spawn(const ming_component_spec *spec, char *const envp[],
                const char *const argv_extra[], ming_child *child);
 
