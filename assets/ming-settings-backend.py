@@ -202,6 +202,16 @@ SETTING_SPECS = {
         "backend": "native", "section": "dock", "key": "icon_size",
         "default": 48,                          # 契约 :149
     },
+    "dock_zoom": {
+        # 契约 `:154`：悬停放大的**总开关**（默认 true）。
+        #
+        # 为什么必须单独有这个键：`dock.zoom_max`（`:155`）只是"放大到多少"，
+        # 而用户想"**彻底关掉**放大"时没有开关可关 —— 只能把 zoom_max 拖到
+        # 110（仍会放大 10%）。这是"能调大小不能关功能"的缺陷。
+        "kind": "bool",
+        "backend": "native", "section": "dock", "key": "zoom",
+        "default": True,                        # 契约 :154
+    },
     "dock_zoom_percent": {
         # 范围从旧的 100–180 收到契约的 110–180（契约 :155）。
         "kind": "int", "min": 110, "max": 180,

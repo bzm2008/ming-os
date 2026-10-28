@@ -218,6 +218,17 @@ window.ming-topbar {
 window.ming-topbar > * {
   min-height: %(topbar_h)dpx;
 }
+/* 契约 `:375` topbar.transparent=false —— 背景改成**不透明**的 surface 色。
+ *
+ * 为什么改背景色而不是 set_opacity：set_opacity 会把文字和图标一起淡化
+ * （那是"整体半透明"，不是"背景不透明"）。契约要的是背景实色、前景照旧。
+ *
+ * 为什么要单独的 class 而不是改 window.ming-topbar：transparent 默认是
+ * true（半透明），大多数用户就走默认那条；只有显式关掉时才加这个 class，
+ * 不必为少数情况重装整张样式表。 */
+window.ming-topbar.ming-topbar-opaque {
+  background-color: %(surface)s;
+}
 .ming-topbar-left, .ming-topbar-right {
   padding-left: %(pad)dpx;
   padding-right: %(pad)dpx;

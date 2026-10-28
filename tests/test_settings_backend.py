@@ -226,6 +226,52 @@ class SettingsBackendTests(unittest.TestCase):
         self.assertNotIn("cursor_size", module.SETTING_SPECS)
         self.assertNotIn("text_scale", module.SETTING_SPECS)
 
+    def test_dock_zoom_switch_reads_contract_key(self):
+        """契约 `:154` `dock.zoom` —— 总开关。
+
+        没有它用户只能把"放大幅度"拖到 110（仍放大 10%），
+        没办法**彻底关掉**悬停放大。
+        """
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "be_zoom", pathlib.Path(__file__).resolve().parents[1]
+            / "assets/ming-settings-backend.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        entry = module.SETTING_SPECS.get("dock_zoom")
+        self.assertIsNotNone(entry, "SETTING_SPECS 里没有 dock_zoom")
+        self.assertEqual("native", entry["backend"])
+        self.assertEqual("dock", entry["section"])
+        self.assertEqual("zoom", entry["key"])
+        self.assertEqual("bool", entry["kind"])
+        # 契约 `:154` 默认 true。
+        self.assertIs(entry.get("default"), True)
+
+    def test_dock_zoom_roundtrip_and_defaults(self):
+        """写 → 读一致；键缺失/垃圾值 → 回退契约默认 true。"""
+        self.assertTrue(self.backend.get_value("dock_zoom").get("value"))
+        for value in (False, True):
+            self.backend.set_value("dock_zoom", value)
+            self.assertIs(self.backend.get_value("dock_zoom").get("value"), value,
+                          "dock_zoom 写了 %r 却读回别的值" % (value,))
+
+    def test_dock_zoom_percent_range_matches_contract(self):
+        """`dock.zoom_max` 的范围必须是契约 `:155` 的 110–180。
+
+        GUI 里那个滑条原来给的是 100–180，而后端按契约拒 <110 ⇒
+        用户拖到 100 会拿到"范围 110–180"的错误却看不出为什么。
+        """
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "be_zoom2", pathlib.Path(__file__).resolve().parents[1]
+            / "assets/ming-settings-backend.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        entry = module.SETTING_SPECS["dock_zoom_percent"]
+        self.assertEqual(110, entry["min"])
+        self.assertEqual(180, entry["max"])
+        self.assertEqual(140, entry["default"])
+
     def test_no_spec_points_at_removed_desktop_frameworks(self):
         """没有任何 spec 还指向 xfconf / gsettings / plank（换栈后它们都没了）。"""
         import importlib.util

@@ -1324,7 +1324,13 @@ class MingSettings(Adw.ApplicationWindow):
 
         self.backend_timers[key] = GLib.timeout_add(delay, apply_value)
 
-    def backend_switch_row(self, title, subtitle, key, default=False):
+    def backend_switch_row(self, title, subtitle, key, default=False, on_change=None):
+        """布尔开关行。
+
+        `on_change(active)` 在**用户**翻转开关时被调用（异步回读完成后才连
+        `notify::active`，所以程序性 set_active 不会误触发）。用于联动置灰
+        之类的跨控件依赖 —— 没有它就只能自己去轮询另一个控件。
+        """
         row = Adw.SwitchRow(title=title, subtitle=subtitle)
         row.set_active(bool(default))
         row.set_sensitive(False)
@@ -1334,6 +1340,16 @@ class MingSettings(Adw.ApplicationWindow):
             row.connect(
                 "notify::active",
                 lambda control, _prop: self.backend_set_async(key, control.get_active()))
+            if on_change is not None:
+                # 放在"已连 notify"之后：程序性 set_active 发生在 loaded 之前，
+                # 所以不会触发；只有用户翻转才走到这里。
+                row.connect(
+                    "notify::active",
+                    lambda control, _prop: on_change(control.get_active()))
+                try:
+                    on_change(bool(value))
+                except Exception:            # noqa: BLE001 - 联动失败不能让行加载不出来
+                    pass
             row.set_sensitive(True)
 
         self.backend_get_async(key, default, loaded)
@@ -1388,7 +1404,15 @@ class MingSettings(Adw.ApplicationWindow):
         self.backend_get_async(key, values[default_index], loaded)
         return row
 
-    def backend_scale_row(self, title, subtitle, key, lower, upper, step, default):
+    def backend_scale_row(self, title, subtitle, key, lower, upper, step, default,
+                          gate=None):
+        """整数滑条行。
+
+        `gate()` 返回 False 时本行置灰（联动用）。**它在 `loaded()` 内部被调**，
+        不是在构造时调 —— 因为异步回读结束时这里会 `set_sensitive(True)`，
+        任何在外层设置的置灰都会被覆盖掉（今晚在 `read_aloud` 上踩过同一个坑：
+        结果就是"关掉总开关后滑条又能拖了"）。
+        """
         row = Adw.ActionRow(title=title, subtitle=subtitle)
         adjustment = Gtk.Adjustment(
             value=float(default), lower=lower, upper=upper,
@@ -1406,10 +1430,12 @@ class MingSettings(Adw.ApplicationWindow):
                 "value-changed",
                 lambda control: self.schedule_backend_value(
                     key, int(round(control.get_value()))))
-            scale.set_sensitive(True)
+            # gate 的最后裁决必须在这里 —— 见 docstring。
+            scale.set_sensitive(bool(gate()) if gate is not None else True)
 
         self.backend_get_async(key, default, loaded)
         row.add_suffix(scale)
+        row.row_scale = scale
         return row
 
     def backend_float_scale_row(self, title, subtitle, key, lower, upper, step,
@@ -3851,9 +3877,37 @@ class MingSettings(Adw.ApplicationWindow):
         dock_grp.add(self.backend_scale_row(
             "图标大小", "调整 Dock 的基础图标尺寸。",
             "dock_icon_size", 32, 96, 4, 48))
-        dock_grp.add(self.backend_scale_row(
-            "悬停放大", "控制苹果式放大幅度。",
-            "dock_zoom_percent", 100, 180, 5, 126))
+
+        # 契约 `:154` dock.zoom（总开关）与 `:155` dock.zoom_max（放大到多少）。
+        #
+        # **必须先开关后幅度**：关掉放大时下面那个滑条没有意义，置灰即可；
+        # 反过来先摆幅度再摆开关会让用户以为"拖到 110 就是关掉"（实际仍放大 10%）。
+        #
+        # 幅度滑条的范围从旧的 100–180 收到契约的 110–180（`:155`）——
+        # 原来 GUI 给 100，而后端已按契约拒 <110，用户拖到 100 会拿到
+        # "范围 110–180"的错误却看不出为什么。默认值同步成契约的 140。
+        #
+        # 联动用 `gate` 而不是"开关变了就 set_sensitive"：两条异步回读的完成
+        # 顺序不确定，谁后到谁说了算 —— 用 gate 让**滑条自己的 loaded()**
+        # 做最终裁决，与"哪个先回来"无关。
+        self._dock_zoom_enabled = True
+        zoom_row = self.backend_scale_row(
+            "放大幅度", "悬停时图标放大到多少。关闭上面的开关即完全不放大。",
+            "dock_zoom_percent", 110, 180, 5, 140,
+            gate=lambda: self._dock_zoom_enabled)
+
+        def on_zoom_toggled(active):
+            # 记住状态（gate 读它），并把滑条立即同步成同一状态。
+            # 滑条若还没回读完成，它自己的 loaded() 会用 gate() 再裁一次。
+            self._dock_zoom_enabled = bool(active)
+            scale = getattr(zoom_row, "row_scale", None)
+            if scale is not None:
+                scale.set_sensitive(self._dock_zoom_enabled)
+
+        dock_grp.add(self.backend_switch_row(
+            "悬停放大", "鼠标悬停在 Dock 图标上时放大。关闭后图标尺寸恒定。",
+            "dock_zoom", True, on_change=on_zoom_toggled))
+        dock_grp.add(zoom_row)
         dock_grp.add(self.backend_combo_row(
             "隐藏方式", "智能隐藏只在窗口挡住 Dock 时收起。",
             "dock_hide_mode", ["始终显示", "智能隐藏", "自动隐藏"],

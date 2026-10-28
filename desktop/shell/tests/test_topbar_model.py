@@ -231,5 +231,94 @@ class SimpleKeyTests(unittest.TestCase):
         self.assertFalse(T.topbar_transparent(_s(transparent=False)))
 
 
+class AutoHideTests(unittest.TestCase):
+    """`should_autohide` —— 顶栏该不该收起。
+
+    这是"顶栏消失且唤不回"的唯一防线，所以每条失败路径都必须落到**显示**。
+    """
+
+    _ON = {"topbar": {"autohide": True}}
+    _OFF = {"topbar": {"autohide": False}}
+
+    def test_autohide_off_never_hides_regardless_of_pointer(self):
+        # autohide 关闭时指针位置**完全无关** —— 四个位置都不能收起。
+        for y in (None, 0, 1, 2, 32, 500):
+            self.assertFalse(T.should_autohide(self._OFF, y, 32),
+                             "autohide=off 却因 y=%r 收起了" % (y,))
+
+    def test_autohide_off_wins_even_with_garbage_settings_shape(self):
+        self.assertFalse(T.should_autohide({"topbar": "garbage"}, 100, 32))
+
+    def test_pointer_at_top_edge_shows(self):
+        self.assertFalse(T.should_autohide(self._ON, 0, 32))
+
+    def test_pointer_within_band_shows_inclusive(self):
+        # 边界值（y == band）必须**显示**：少一像素就变成"怎么也唤不出"。
+        self.assertFalse(T.should_autohide(self._ON, 2, 32))
+        self.assertFalse(T.should_autohide(self._ON, 2, 32, hover_band=2))
+
+    def test_pointer_past_band_hides(self):
+        self.assertTrue(T.should_autohide(self._ON, 3, 32))
+        self.assertTrue(T.should_autohide(self._ON, 32, 32))
+        self.assertTrue(T.should_autohide(self._ON, 500, 32))
+
+    def test_pointer_none_hides_when_autohide_on(self):
+        # 还没收到 motion / 指针已离开窗口。
+        self.assertTrue(T.should_autohide(self._ON, None, 32))
+
+    def test_custom_band_shifts_the_boundary(self):
+        self.assertFalse(T.should_autohide(self._ON, 5, 32, hover_band=5))
+        self.assertTrue(T.should_autohide(self._ON, 6, 32, hover_band=5))
+
+    def test_band_is_clamped_low(self):
+        # 0 / 负数 → 1：不能归一成 0，否则"指针恰在 y=0"会算出 0>0=False
+        # 却让 band=0 的"唤出条"没有高度。
+        self.assertEqual(T.autohide_band(0), 1)
+        self.assertEqual(T.autohide_band(-5), 1)
+        self.assertFalse(T.should_autohide(self._ON, 1, 32, hover_band=0))
+        self.assertTrue(T.should_autohide(self._ON, 2, 32, hover_band=0))
+
+    def test_band_is_clamped_high(self):
+        self.assertEqual(T.autohide_band(999), T.AUTOHIDE_BAND_MAX)
+        self.assertEqual(T.autohide_band("bad"), T.AUTOHIDE_BAND_DEFAULT)
+
+    def test_negative_and_nonnumeric_pointer_shows(self):
+        # 负 y / 非数值只可能来自越界或坐标系异常 —— 选"显示"。
+        self.assertFalse(T.should_autohide(self._ON, -1, 32))
+        self.assertFalse(T.should_autohide(self._ON, "bad", 32))
+        # 坏 band **不能**把判定搞崩；钳制后仍以 band 为界。
+        self.assertFalse(T.should_autohide(self._ON, 1, 32, hover_band="bad"))
+        self.assertTrue(T.should_autohide(self._ON, 100, 32, hover_band="bad"))
+
+    def test_nan_pointer_shows(self):
+        nan = float("nan")
+        self.assertFalse(T.should_autohide(self._ON, nan, 32))
+
+    def test_broken_settings_does_not_raise(self):
+        for bad in (None, "garbage", [], 42, {"topbar": None}, {"topbar": []}):
+            with self.subTest(bad=bad):
+                # 只要不抛就算过；返回值按契约默认（autohide=false）→ False。
+                self.assertFalse(T.should_autohide(bad, 100, 32))
+
+    def test_does_not_mutate_settings(self):
+        settings = {"topbar": {"autohide": True}}
+        snapshot = {"topbar": dict(settings["topbar"])}
+        T.should_autohide(settings, 100, 32)
+        self.assertEqual(settings, snapshot)
+
+    def test_mutation_guard_would_be_caught(self):
+        """钉住"函数真的有判断"这件事。
+
+        如果有人把 `should_autohide` 改成恒 False（或恒 True），上面那些
+        用例必须有失败。这条不重复断言返回值，而是**同时**要求
+        "autohide=on 且指针远离" 与 "autohide=on 且指针在顶部" 得到**不同**结果。
+        恒返回任何单一值都会让这条失败。
+        """
+        near = T.should_autohide(self._ON, 0, 32)
+        far = T.should_autohide(self._ON, 999, 32)
+        self.assertNotEqual(near, far,
+                            "should_autohide 对近/远指针给出了相同结果 —— 判定是死的")
+
+
 if __name__ == "__main__":
     unittest.main()

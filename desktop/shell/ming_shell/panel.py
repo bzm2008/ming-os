@@ -117,6 +117,12 @@ class TopBar:
         self._clock_timer = None
         self._last_text = None
         self._moved = False
+        # 契约 `:374`/`:375` 的状态。`_content` 在 _build_content 里被赋值，
+        # 这里先置 None 是为了 _apply_autohide 在任何调用顺序下都不炸。
+        self._content = None
+        self._autohide_on = False
+        self._autohide_band = topbar_mod.AUTOHIDE_BAND_DEFAULT
+        self._autohide_hidden = False
 
         # -- 状态区（M3 第 3 步）--------------------------------------
         # 三个槽位：网络 / 音量 / 电池（无电池时隐藏）。
@@ -152,6 +158,10 @@ class TopBar:
         self._build_content()
         self._apply_tokens()
         self._fit_to_screen()
+        # 契约 `:375` 的 transparent 与 `:374` 的 autohide —— 两者都必须在
+        # 内容建好之后才能应用（一个改 CSS class，一个改窗口尺寸 + 藏内容）。
+        self._apply_transparency()
+        self._setup_autohide()
 
     # -- 内容 ---------------------------------------------------------
     def _on_close_request(self, _window):
@@ -170,6 +180,9 @@ class TopBar:
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         box.set_hexpand(True)
         box.set_valign(Gtk.Align.FILL)
+        # 收起时要把它整块藏掉 —— 只缩窗口高度会让 24–56px 的内容被压成 2px
+        # 的一条彩线（比不显示更难看）。留引用是为了 _apply_autohide 能切。
+        self._content = box
 
         left = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         left.add_css_class("ming-topbar-left")
@@ -667,6 +680,93 @@ class TopBar:
         self.window.set_default_size(width, height)
         self.window.set_size_request(width, height)
         return width, height
+
+    # -- 契约 `:375` transparent --------------------------------------
+    #: 不透明顶栏的 CSS class（规则在 `tokens.py`，用 `color-surface`）。
+    OPAQUE_CLASS = "ming-topbar-opaque"
+
+    def _apply_transparency(self):
+        """`topbar.transparent`（契约 `:375`，默认 `true`）。
+
+        **为什么用 CSS class 而不是 `set_opacity()`**：`set_opacity` 会把
+        **子控件一起**变透明（连文字和图标），那是"整体淡化"，不是"背景透明"。
+        契约要的是背景半透明、前景照旧 —— 只有换背景色能做到。
+
+        **为什么 class 而不是重装样式表**：顶栏是常驻表面，改透明不该触发
+        整个 CssProvider 重载（会闪一下）。一个 class 的增删是局部的。
+        """
+        transparent = topbar_mod.topbar_transparent(self.settings)
+        if transparent:
+            if self.window.has_css_class(self.OPAQUE_CLASS):
+                self.window.remove_css_class(self.OPAQUE_CLASS)
+        else:
+            self.window.add_css_class(self.OPAQUE_CLASS)
+        return transparent
+
+    # -- 契约 `:374` autohide -----------------------------------------
+    def _setup_autohide(self):
+        """`topbar.autohide`（契约 `:374`，默认 `false`）。
+
+        **机制**：收起时把窗口高度压到 `autohide_band` 像素（一条"唤出条"），
+        并把内容藏起来；指针进入这条带 → 展开；指针往下离开 → 收起。
+
+        **为什么必须留一条带**：完全隐藏（高度 0）后指针进不到窗口里，
+        motion 事件永远不会来 —— 顶栏就再也唤不回来了。这是这套机制的
+        前提条件，不是"顺手留的余量"。
+
+        **为什么不用 `hide()`**：`hide()` 会让窗口 unmap，WM 随之撤掉
+        它记录的窗口几何，再 `show()` 时还会有 map 动画、重新走一遍 manage /
+        focus 策略。改尺寸不 unmap，窗口身份与栈序都不变。
+
+        **⚠ 本方法只管"窗口多高"**：顶栏**没有**写 `_NET_WM_STRUT_PARTIAL`
+        （本文件从未写过，见 panel.py 头部"已知缺陷"段），所以无论收起还是
+        展开，最大化窗口的可用区都**没有**扣掉顶栏高度。收起后的 2px 带同样
+        不占工作区。strut 的发布是独立缺陷，不在本单范围。
+        """
+        self._autohide_on = topbar_mod.topbar_autohide(self.settings)
+        if not self._autohide_on:
+            # autohide 关闭：什么都不装，顶栏恒显。
+            return False
+        self._autohide_band = topbar_mod.autohide_band()
+        self._autohide_hidden = False
+        controller = Gtk.EventControllerMotion()
+        controller.connect("motion", self._on_topbar_motion)
+        controller.connect("leave", self._on_topbar_leave)
+        self.window.add_controller(controller)
+        return True
+
+    def _on_topbar_motion(self, _controller, _x, y):
+        """指针在顶栏上移动 → 按 `should_autohide` 决定展开/收起。"""
+        hidden = topbar_mod.should_autohide(
+            self.settings, y, self.topbar_height(), self._autohide_band)
+        return self._apply_autohide(hidden)
+
+    def _on_topbar_leave(self, _controller):
+        """指针离开顶栏 → 收起（`should_autohide` 的 pointer_y=None 分支）。"""
+        hidden = topbar_mod.should_autohide(
+            self.settings, None, self.topbar_height(), self._autohide_band)
+        return self._apply_autohide(hidden)
+
+    def _apply_autohide(self, hidden):
+        """把"收起/展开"落到窗口尺寸与内容可见性。幂等。
+
+        返回**是否发生了变化** —— 幂等很重要：motion 每秒能来几十次，
+        每次都 `set_size_request` 会触发无谓的 realloc 与重绘。
+        """
+        hidden = bool(hidden)
+        if getattr(self, "_autohide_hidden", False) == hidden:
+            return False
+        self._autohide_hidden = hidden
+        width = self._screen_width()
+        if hidden:
+            self.window.set_size_request(width, self._autohide_band)
+            if self._content is not None:
+                self._content.set_visible(False)
+        else:
+            self.window.set_size_request(width, self.topbar_height())
+            if self._content is not None:
+                self._content.set_visible(True)
+        return True
 
     # -- 时钟 ---------------------------------------------------------
     def start_clock(self):

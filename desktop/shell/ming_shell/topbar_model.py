@@ -200,6 +200,64 @@ def topbar_transparent(settings):
     return _as_bool(_section(settings, "topbar").get("transparent"), True)
 
 
+#: 自动隐藏时留在屏幕上的"唤出条"高度（px）。
+#:
+#: 为什么必须有这条而不是"完全隐藏"：顶栏隐藏后若一个像素都不剩，**指针
+#: 再也进不到顶栏窗口里**，也就不会产生 motion 事件 → 顶栏永远唤不回来。
+#: 留一条可用边是这套机制能工作的前提（现代桌面普遍用 1–4px）。
+AUTOHIDE_BAND_DEFAULT = 2
+AUTOHIDE_BAND_MAX = 8
+
+
+def autohide_band(hover_band=AUTOHIDE_BAND_DEFAULT):
+    """归一"唤出条"高度，钳制到 1–`AUTOHIDE_BAND_MAX`。
+
+    单独抽出来是因为 UI 侧每次收起/展开都要用它算窗口高度，
+    两处各写一份钳制必然漂移。
+    """
+    try:
+        band = int(hover_band)
+    except (TypeError, ValueError):
+        return AUTOHIDE_BAND_DEFAULT
+    if band < 1:
+        return 1
+    if band > AUTOHIDE_BAND_MAX:
+        return AUTOHIDE_BAND_MAX
+    return band
+
+
+def should_autohide(settings, pointer_y, window_h, hover_band=AUTOHIDE_BAND_DEFAULT):
+    """顶栏此刻是否应当**收起**（`True` = 收起）。
+
+    契约 `:374` `topbar.autohide`（默认 `false`）。
+
+    规则：
+      - `autohide` 为假 → **恒不收起**（指针位置完全无关）
+      - `autohide` 为真 → 指针在顶部 `hover_band` 像素内（**含边界**）时显示，
+        否则收起
+
+    `pointer_y is None` = 指针不在顶栏上（还没收到 motion，或已离开窗口）
+    → autohide 开启时收起。
+
+    失败方向一律取"**显示**"：顶栏是常驻表面，判错一次就是
+    "顶栏消失且唤不回"。所以坏 settings、非数值指针、负 y 全部落到显示。
+    """
+    if not topbar_autohide(settings):
+        return False
+    band = autohide_band(hover_band)
+    if pointer_y is None:
+        return True
+    try:
+        y = float(pointer_y)
+    except (TypeError, ValueError):
+        return False
+    if y != y:                    # NaN：比较恒假，显式判掉，否则会走到"收起"
+        return False
+    if y < 0:
+        return False
+    return y > band
+
+
 def clock_format(settings):
     """`topbar.clock_format` ∈ {12h, 24h, custom}；未知回退 `"24h"`（契约 `:379`）。"""
     value = _section(settings, "topbar").get("clock_format")
