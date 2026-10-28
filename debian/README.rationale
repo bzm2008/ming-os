@@ -1,0 +1,66 @@
+# `debian/control` 的取舍说明
+
+**为什么单独一个文件**：`debian/control` 是 Deb822 格式，**不支持 `#` 注释**
+（`dpkg` 会把列 0 的 `#` 当成"没有冒号的字段名"直接报错）。
+原来那份 control 里塞了 30 多行 `#` 注释 —— 文件本身是**装不起来的**，
+而它的全部意义就是"让新机器能装起来"。
+
+所以：**control 里只留合法字段，理由写在这里。**
+
+---
+
+## 为什么拆成 3 个包（而不是 1 个）
+
+### ① `ming-wm` —— 依赖面远小于其余组件
+它只用 `xcb + freetype + fontconfig`，**完全不依赖 GTK4 / PyGObject / Python**。
+独立出来有两个好处：
+- **用户能只装 WM 做排障** —— shell 挂了至少还有窗口管理器，能开个终端看看日志
+- **依赖冲突时能单独降级/回滚** —— 它是唯一"坏了就什么都看不见"的组件
+
+### ② `ming-desktop-session` —— 登录必经路径
+依赖 GTK4 + PyGObject + systemd + PAM。坏掉就进不了桌面。
+
+### ③ `ming-desktop-apps` —— 可选应用层
+用户可以不装商店/终端，桌面仍可用。
+
+**如果一个包里塞全部，用户想排障就得装齐全套（含商店、OTA）。**
+
+---
+
+## 为什么 `orca` 放 `Recommends` 而不是 `Depends`
+
+读屏（契约 `care.read_aloud`，`docs/design/ming-desktop-config-schema.md:271`）:
+
+```
+| care.read_aloud | b | false | | 读屏（依赖 orca，未安装时 NotSupported） |
+```
+
+`:278`:
+```
+care.read_aloud = true 但 orca 未安装 → Set 返回 NotSupported，
+UI 显示"未安装读屏组件"。
+```
+
+三条理由：
+1. **契约本身就把它定义成可选能力** —— "未安装"是**合法状态**，不是缺依赖
+2. **orca 会拉进很大的 GNOME 语音栈**（speech-dispatcher + espeak-ng），
+   2GB 内存地板机上不该为绝大多数用户不用的功能付这个代价
+3. **会话侧只在开关打开且 orca 在 PATH 里才拉起**
+   （见 `desktop/session/src/session-read-aloud.c`）
+
+---
+
+## 构建
+
+```bash
+dpkg-buildpackage -b -us -uc
+# 或
+meson setup build desktop && ninja -C build && meson install -C build
+```
+
+## 运行时 Python 依赖
+
+见 `requirements.txt`。**Debian 上应优先用 apt 装 control 里列的 `gir1.2-*` 包，
+而不是 pip** —— pip 装的 PyGObject 需要自己编译、且**不带 typelib**，
+很容易装出一个 "import 得通但 Gtk 初始化失败" 的怪状态
+（本项目在验证机上真遇到过同款）。

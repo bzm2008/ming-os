@@ -28,6 +28,7 @@
 #include "session-idle.h"    /* 空闲策略纯逻辑（契约 §1.9 / §1.10 / §2.5） */
 #include "session-idle-x11.h"/* 空闲的 X 薄层：空闲秒数 / DPMS / 全屏窗口 / 背光 */
 #include "session-power-events.h" /* 合盖/电源键/睡眠策略纯逻辑（B22；零 D-Bus 依赖） */
+#include "session-read-aloud.h"  /* 读屏启停决策（契约 :271 care.read_aloud） */
 #include "session-ime.h"        /* 输入法框架 → 会话环境变量（契约 §1.2） */
 #include "session-logind.h"       /* logind 的 D-Bus 适配层（B22；唯一碰 sd-bus 的地方） */
 #include "session-restore.h"      /* B20：session.json 的结构/崩溃判定/恢复计划（纯逻辑） */
@@ -1032,12 +1033,112 @@ static int run_startup_apps(void)
     return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* 读屏（care.read_aloud，契约 :271）的 I/O 两半                        */
+/*                                                                     */
+/* 决策本身在 session-read-aloud.c（纯逻辑、Mac 可单测）。这里只负责把  */
+/* 两个输入取出来：(1) settings.json 里的布尔值；(2) orca 在不在 PATH。 */
+/*                                                                     */
+/* 为什么 orca 存在性自己扫 PATH 而不用 execvp 试：                     */
+/*   execvp 试一次要 fork（贵、脏、可能在 child 里留下 trace），而       */
+/*   access(X_OK) 是纯查询。orca 是「可选运行时」不是构建依赖，         */
+/*   所以**不能**硬编码 /usr/bin/orca —— 用户可能装在 ~/.local/bin。    */
+/* ------------------------------------------------------------------ */
+
+/* settings.json 里 care.read_aloud。读不到 → false（契约默认值）。
+ *
+ * **不做"缺键 vs 显式 false"的区分**：契约 :271 的默认值就是 false，
+ * 缺键等价于 false。猜错方向的代价是"用户没开却被读出开着" →
+ * 桌面开始朗读屏幕，这是最不该发生的误判。 */
+static bool read_aloud_setting(void)
+{
+    const char *home = getenv("HOME");
+    bool out = false;
+
+    if (home == NULL || home[0] == '\0')
+        return false;
+
+    char path[512];
+    snprintf(path, sizeof(path), "%s/.config/ming/settings.json", home);
+    char *text = idle_read_file(path, 256 * 1024);
+    if (text == NULL)
+        return false;
+    (void)ming_idle_json_bool(text, "care.read_aloud", &out);
+    free(text);
+    return out;
+}
+
+/* orca 是否在 PATH 里可执行。
+ *
+ * PATH 未设置时按 POSIX 默认值 /usr/bin:/bin。 */
+static bool read_aloud_orca_present(void)
+{
+    const char *path = getenv("PATH");
+    static const char k_fallback_path[] = "/usr/local/bin:/usr/bin:/bin";
+    const size_t bin_len = sizeof(MING_READ_ALOUD_BINARY); /* 含 NUL */
+
+    if (path == NULL || path[0] == '\0')
+        path = k_fallback_path;
+
+    const char *p = path;
+    while (*p != '\0') {
+        const char *end = strchr(p, ':');
+        size_t n = (end != NULL) ? (size_t)(end - p) : strlen(p);
+        char cand[512];
+
+        /* 空段（"a::b" 或结尾的 ':'）按 POSIX 语义表示"当前目录"。
+         * 对 orca 这种**会被 exec 的东西**，从当前目录找是危险的
+         * （PATH 注入），所以空段直接跳过 —— 宁可不启动读屏，
+         * 也不要执行一个来路不明的 orca。 */
+        if (n > 0u && n + 1u + bin_len <= sizeof(cand)) {
+            memcpy(cand, p, n);
+            cand[n] = '/';
+            memcpy(cand + n + 1u, MING_READ_ALOUD_BINARY, bin_len);
+            if (access(cand, X_OK) == 0)
+                return true;
+        }
+        if (end == NULL)
+            break;
+        p = end + 1;
+    }
+    return false;
+}
+
 /* 返回 0 = 就绪/降级后继续；-1 = 关键组件彻底失败（按契约不应发生）。 */
 static int launch_component(ming_component comp)
 {
     const ming_component_spec *spec = ming_component_table(NULL);
     const ming_component_spec *s = &spec[comp];
     ming_child *c = &g_children[comp];
+
+    /* 读屏（契约 :271 `care.read_aloud`）：**条件式启动**。
+     *
+     * 「设置关」和「orca 没装」都不 spawn，但**日志级别不同**：
+     *   · 设置关   → event=read-aloud-disabled（正常，info 级）
+     *   · orca 没装 → event=read-aloud-missing（warn 级，用户该去装）
+     * 混在一起记会让"天天一条假 warn"，真告警就没人看了。
+     *
+     * **绝不因为这里失败而让会话起不来**：读屏是可选能力，
+     * 它出问题最多是"没有读屏"，不该是"没有桌面"。 */
+    if (comp == COMP_READ_ALOUD) {
+        bool want = read_aloud_setting();
+        bool present = want ? read_aloud_orca_present() : false;
+        ming_read_aloud_action act = ming_read_aloud_decide(want, present);
+        const char *lvl = ming_read_aloud_is_warn(act) ? "warn" : "spawn-skip";
+
+        if (!ming_read_aloud_should_spawn(act)) {
+            char detail[192];
+            log_event(lvl, s->name, ming_read_aloud_event(act), 0, 0);
+            snprintf(detail, sizeof(detail),
+                     "care.read_aloud=%s orca=%s -> not spawned",
+                     want ? "true" : "false", present ? "present" : "absent");
+            log_event(lvl, s->name, detail, 0, 0);
+            return 0;
+        }
+        log_event("read-aloud", s->name, ming_read_aloud_event(act), 0, 0);
+        /* 落到下面的通用 spawn 路径 —— 享受现有的崩溃重启/退避/监督循环，
+         * 不在本模块里另造一套。 */
+    }
 
     /* startup_apps 不是独立进程，但**有真实现**：XDG Autostart 规范。
      * 换栈前 ~/.config/autostart/ 下的 .desktop 由 xfce4-session 消费（输入法、

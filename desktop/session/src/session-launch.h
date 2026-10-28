@@ -40,6 +40,10 @@ typedef enum {
     COMP_INPUT_METHOD,
     COMP_AUDIO,
     COMP_POWER,
+    /* 读屏（`care.read_aloud`，契约 :271）。**可选 + 条件式**：
+     * 只有设置开启且 orca 在 PATH 里才真的 spawn（见 session-read-aloud.h）。
+     * 排在 POWER 之后：读屏要读的是"已经就绪的桌面"，不是启动中的半成品。 */
+    COMP_READ_ALOUD,
     COMP_OOBE,
     COMP_RESTORE,
     COMP_STARTUP_APPS,

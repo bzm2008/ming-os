@@ -6,6 +6,9 @@
 
 #include <string.h>
 
+/* 组件表里的读屏条目要引用常量（不重复写字面量，改一处漏一处的老毛病）。 */
+#include "session-read-aloud.h"
+
 /* ------------------------------------------------------------------ */
 /* 组件表：顺序即启动顺序（§3 硬约束，不可交换）                         */
 /* ------------------------------------------------------------------ */
@@ -34,6 +37,14 @@ static const ming_component_spec ming_components[COMP_COUNT] = {
     [COMP_AUDIO]         = { .name = "audio", .binary = "pipewire",
                              .phase = PHASE_PARALLEL, .critical = false },
     [COMP_POWER]         = { .name = "power", .binary = "ming-powerd",
+                             .phase = PHASE_PARALLEL, .critical = false },
+    /* 读屏（契约 :271 `care.read_aloud`）。**可选 + 条件式**：
+     * 名字/可执行名与会话侧常量同源（session-read-aloud.h），不在这里
+     * 重复写字面量 —— 否则改一处漏一处。`.essential = false` 表示
+     * orca 不存在是**正常状态**（绝大多数机器没装），不是启动失败。
+     * 真正的启停决策在 launch_component() 里由 ming_read_aloud_decide() 做。 */
+    [COMP_READ_ALOUD]    = { .name = MING_READ_ALOUD_COMPONENT,
+                             .binary = MING_READ_ALOUD_BINARY,
                              .phase = PHASE_PARALLEL, .critical = false },
     [COMP_OOBE]     = { .name = "oobe", .binary = "ming-oobe",
                         .phase = PHASE_OOBE, .critical = false },

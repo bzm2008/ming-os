@@ -69,6 +69,11 @@ session_sources = files(
   # 旧链路 .xinputrc + im-config 换栈后无人读，GTK/Qt 拿不到 GTK_IM_MODULE，
   # 于是 fcitx5 被拉起却没有任何应用连得上它。
   'src/session-ime.c',
+  # 读屏启停决策（契约 :271 `care.read_aloud`）：
+  #   session-read-aloud.c 纯逻辑（设置 × orca 存在性 → 拉起/跳过/缺装）。
+  # 在此之前会话侧**一处引用都没有** —— 设置界面检测 orca、置灰开关、
+  # 显示安装命令全做对了，但装好 orca 打开开关什么都不会发生。
+  'src/session-read-aloud.c',
 )
 
 session_cargs = []
@@ -135,6 +140,22 @@ if get_option('tests')
     install: false,
   )
   test('session-ime', test_ime, suite: 'session', timeout: 60)
+
+  # 读屏启停决策纯逻辑（契约 :271 `care.read_aloud`）：
+  # 设置 × orca 存在性四象限 / 日志事件名互不相同且钉死字面值 /
+  # 非法强转不返回 NULL / should_spawn 只在 RUN 时真。零 X、零 dbus。
+  #
+  # 这一条存在的原因是：设置界面早就做对了（检测 orca、置灰、显示安装命令），
+  # 但会话侧**一处引用都没有** —— 用户装好 orca 打开开关什么都不会发生。
+  # 纯逻辑先钉住，I/O 两半（读 settings / 扫 PATH）在 main.c。
+  test_read_aloud = executable(
+    'test-session-read-aloud',
+    files('tests/test-read-aloud.c', 'src/session-read-aloud.c'),
+    include_directories: include_directories('src'),
+    dependencies: [cmocka_dep],
+    install: false,
+  )
+  test('session-read-aloud', test_read_aloud, suite: 'session', timeout: 60)
 
   # 生命周期决策纯逻辑（de-ming-2650 的三条 P1）：
   #   缺陷 1 hibernate 后端顺序（logind → sysfs-disk → Failed）
