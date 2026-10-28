@@ -348,7 +348,14 @@ class Launcher:
         # 搜索框（契约 §1.1：键盘焦点交给启动器的搜索框）。
         self.search_entry = Gtk.SearchEntry()
         self.search_entry.add_css_class("ming-launcher-search")
-        self.search_entry.set_placeholder_text("搜索应用")
+        # GTK 4.4 的 Gtk.SearchEntry **不再继承 Gtk.Entry**（实测父类是 Widget），
+        # 所以没有 set_placeholder_text() —— 那个 API 是 GTK 4.8 才加回 SearchEntry 的。
+        # Debian trixie 的 GTK 4.18 有；阿里云验证机的 4.4.1 没有。用 hasattr 兼容两边，
+        # 退化成 tooltip（信息不丢，只是显示位置不同）。
+        if hasattr(self.search_entry, "set_placeholder_text"):
+            self.search_entry.set_placeholder_text("搜索应用")
+        else:
+            self.search_entry.set_tooltip_text("搜索应用")
         self.search_entry.connect("search-changed", self._on_search_changed)
         self.panel.append(self.search_entry)
 
@@ -430,7 +437,9 @@ class Launcher:
         for index, app in enumerate(self._apps):
             row = self._build_row(app, index)
             self._rows.append(row)
-            self.flow.append(row)
+            # GTK4 的 Gtk.FlowBox **没有 append()**（实测 4.4.1，父类是 Widget 不是 Box）：
+            # 它是 FlowBoxChild 容器，只有 insert(child, position)。-1 = 追加到末尾。
+            self.flow.insert(row, -1)
         has_apps = bool(self._apps)
         self.flow.set_visible(has_apps)
         self.empty_label.set_visible(not has_apps)
