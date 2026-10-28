@@ -629,10 +629,10 @@ class TopBar:
         """把令牌样式表装到本窗口。tokens 为 None 时用 GTK 默认样式（不崩）。"""
         if self.tokens is None:
             return False
-        from .tokens import build_stylesheet
+        from .tokens import build_stylesheet, load_css
         provider = Gtk.CssProvider()
         try:
-            provider.load_from_data(build_stylesheet(self.tokens).encode("utf-8"), -1)
+            load_css(provider, build_stylesheet(self.tokens))
         except Exception:                       # noqa: BLE001 - GTK 抛 GLib.Error
             return False
         display = Gdk.Display.get_default()

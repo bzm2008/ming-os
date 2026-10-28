@@ -53,6 +53,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk   # noqa: E402
 
 from . import dock_model as model               # noqa: E402
 from . import x11 as x11_mod                    # noqa: E402
+from .tokens import load_css            # noqa: E402
 
 # ---------------------------------------------------------------------------
 # 常量：EWMH 属性名（都是 **原子名**，不是色值）
@@ -781,7 +782,7 @@ class Dock:
             return False
         provider = Gtk.CssProvider()
         try:
-            provider.load_from_data(css.encode("utf-8"), -1)
+            load_css(provider, css)
         except Exception:                    # noqa: BLE001 - GTK 抛 GLib.Error
             _log("warning: dock 样式表加载失败，退回 GTK 默认样式")
             return False

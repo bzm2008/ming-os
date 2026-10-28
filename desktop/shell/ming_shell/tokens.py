@@ -192,6 +192,50 @@ def install(gtk_module, gdk_module, directory=None, generate=True):
     return Tokens(directory, css_path, data, uses_vars), "loaded %s" % css_path
 
 
+def load_css(provider, css):
+    """把 CSS 字符串装进 `Gtk.CssProvider`，**跨 GTK 版本**。
+
+    为什么需要这个函数：`Gtk.CssProvider.load_from_data()` 的 Python 绑定
+    参数个数**随 GTK 版本变**：
+      · GTK 4.4（验证机）：`load_from_data(self, data)` —— 只接受 1 个参数；
+      · GTK 4.12+：`load_from_data(self, data, length)` —— 2 个参数；
+      · GTK 4.16+：推荐 `load_from_string(self, string)`。
+
+    产品代码原先**硬写 2 参数形式**，在 GTK 4.4 上直接 TypeError ——
+    dock / launcher / panel 三个表面的样式表**一个都没装上**（静默，
+    因为调用点外面有 try/except，界面退化成 GTK 默认样式）。
+    目标平台 Debian trixie 是 4.18（2 参数可用），但"能用"不代表"该硬写"。
+
+    返回 (ok, detail)。**失败必须让调用方知道** —— 不要吞掉。
+    """
+    try:
+        provider.load_from_string(str(css))
+        return True, "load_from_string"
+    except (AttributeError, TypeError):
+        pass
+    except Exception as exc:                    # noqa: BLE001 - GLib.Error
+        return False, "load_from_string 失败：%s" % (exc,)
+    try:
+        provider.load_from_data(str(css), -1)
+        return True, "load_from_data(data, -1)"
+    except TypeError:
+        pass
+    except Exception as exc:                    # noqa: BLE001 - GLib.Error
+        return False, "load_from_data(data, -1) 失败：%s" % (exc,)
+    try:
+        provider.load_from_data(str(css))
+        return True, "load_from_data(data)"
+    except (TypeError, Exception):              # noqa: BLE001
+        pass
+    # GTK 4.4 的绑定签名是 `load_from_data(self, data:list)` —— 它要的是
+    # **字节值列表**（`Must be number, not str`），不是 str 也不是 bytes。
+    try:
+        provider.load_from_data(list(css.encode("utf-8")))
+        return True, "load_from_data(list[byte])"
+    except Exception as exc:                    # noqa: BLE001
+        return False, "所有 load 形式都失败：%s" % (exc,)
+
+
 def build_stylesheet(tokens):
     """用令牌**引用**拼出顶栏样式表（零字面色值）。
 
@@ -365,6 +409,31 @@ window.ming-notification.ming-notification-critical {
 }
 .ming-notification-action {
   font-size: %(font_caption)dpx;
+}
+/* OSD 浮层（M7）。背景必须**不透明**：它盖在窗口/壁纸上，
+ * 半透明会让数字看不清（与 color-notification-bg 的口径一致）。 */
+window.ming-osd {
+  background-color: %(notification_bg)s;
+  color: %(text)s;
+  border: %(border_w)dpx solid %(border)s;
+  border-radius: %(radius_lg)dpx;
+  box-shadow: %(shadow_lg)s;
+  padding: %(pad)dpx;
+}
+.ming-osd-body {
+  padding: %(pad_sm)dpx;
+}
+.ming-osd-icon {
+  color: %(text)s;
+}
+.ming-osd-title {
+  color: %(muted)s;
+  font-size: %(font_caption)dpx;
+}
+.ming-osd-value {
+  color: %(text)s;
+  font-size: %(font_body)dpx;
+  font-weight: bold;
 }
 """ % {
         "topbar_bg": tokens.color("color-topbar-bg"),

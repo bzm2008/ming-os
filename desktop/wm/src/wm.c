@@ -16,6 +16,9 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+/* M7：XF86 媒体键 → osd-request 文件（open/write/rename/unlink + errno）。 */
+#include <errno.h>
+#include <fcntl.h>
 
 #include <xcb/xcb.h>
 #include <xcb/randr.h>
@@ -3164,6 +3167,115 @@ static const ming_wmkey_t k_wmkeys[MING_WMKEY_COUNT] = {
 /* grab 成功后记下键码，KeyPress 时按 keycode 匹配（比每次都查键符映射快，
  * 也避免键盘布局在运行中被切换后与 grab 时的键码对不上）。 */
 static xcb_keycode_t g_wmkey_keycode[MING_WMKEY_COUNT];
+
+/* ------------------------------------------------------------------------- *
+ * XF86 媒体键（M7，契约 `:471-474` 的 shell.osd_* 四项）
+ *
+ * 与上面那组 Super 快捷键**是两套东西**，不能合并：
+ *   · 这组**不带任何修饰键** —— 用户按音量键不会去按 Super；
+ *   · 这组**不需要有聚焦窗口** —— 桌面上没有窗口时音量键也必须有效；
+ *   · 这组**不由 WM 执行动作**，只把"用户按了什么"转给 shell。
+ *     音量/亮度属于会话层（PulseAudio / sysfs），WM 不该碰。
+ *
+ * 通信通道：写 $XDG_RUNTIME_DIR/ming/osd-request（一行动作名）。
+ * 为什么不走 D-Bus：WM 是纯 C 且不链 libdbus，为一条按键引 D-Bus
+ * 客户端（还要处理"shell 还没起"的时序）代价远大于收益。
+ * 文件是单向、无握手、天然幂等的 —— shell 那边用 Gio.FileMonitor 收。
+ * ------------------------------------------------------------------------- */
+#define MING_KEYSYM_XF86_AUDIO_RAISE_VOLUME 0x1008ff13u
+#define MING_KEYSYM_XF86_AUDIO_LOWER_VOLUME 0x1008ff11u
+#define MING_KEYSYM_XF86_AUDIO_MUTE         0x1008ff12u
+#define MING_KEYSYM_XF86_MON_BRIGHTNESS_UP  0x1008ff02u
+#define MING_KEYSYM_XF86_MON_BRIGHTNESS_DOWN 0x1008ff03u
+
+typedef enum {
+    MING_OSDKEY_VOLUME_UP = 0,
+    MING_OSDKEY_VOLUME_DOWN,
+    MING_OSDKEY_VOLUME_MUTE,
+    MING_OSDKEY_BRIGHTNESS_UP,
+    MING_OSDKEY_BRIGHTNESS_DOWN,
+    MING_OSDKEY_COUNT
+} ming_osdkey_action_t;
+
+typedef struct {
+    xcb_keysym_t sym;
+    const char *request;      /* 写进 osd-request 的动作名（与 osd_model.parse_request 同一约定） */
+    const char *accel;        /* 人类可读键名，日志用 */
+} ming_osdkey_t;
+
+static const ming_osdkey_t k_osdkeys[MING_OSDKEY_COUNT] = {
+    { MING_KEYSYM_XF86_AUDIO_RAISE_VOLUME,  "volume-up",       "<XF86AudioRaiseVolume>"  },
+    { MING_KEYSYM_XF86_AUDIO_LOWER_VOLUME,  "volume-down",     "<XF86AudioLowerVolume>"  },
+    { MING_KEYSYM_XF86_AUDIO_MUTE,          "volume-mute",     "<XF86AudioMute>"         },
+    { MING_KEYSYM_XF86_MON_BRIGHTNESS_UP,   "brightness-up",   "<XF86MonBrightnessUp>"   },
+    { MING_KEYSYM_XF86_MON_BRIGHTNESS_DOWN, "brightness-down", "<XF86MonBrightnessDown>" },
+};
+
+/* grab 成功后记键码；KeyPress 时按 keycode 匹配。 */
+static xcb_keycode_t g_osdkey_keycode[MING_OSDKEY_COUNT];
+
+/* osd-request 的绝对路径（grab_wm_keys 时算一次；空字符串 = 没算出来）。 */
+static char g_osd_request_path[512];
+
+/* 请求文件的写入序号：同一次会话里连按，原子 rename 需要一个唯一临时名。 */
+static unsigned g_osd_request_seq;
+
+/* 算出请求文件路径：$XDG_RUNTIME_DIR/ming/osd-request，
+ * 无 XDG 时退 /tmp/ming-<uid>/osd-request（与 app_gtk.osd_request_path 一致）。 */
+static void osd_request_init(void)
+{
+    const char *xdg = getenv("XDG_RUNTIME_DIR");
+    int n;
+
+    if (xdg != NULL && xdg[0] != '\0') {
+        n = snprintf(g_osd_request_path, sizeof(g_osd_request_path),
+                     "%s/ming/osd-request", xdg);
+    } else {
+        n = snprintf(g_osd_request_path, sizeof(g_osd_request_path),
+                     "/tmp/ming-%u/osd-request", (unsigned)getuid());
+    }
+    if (n < 0 || (size_t)n >= sizeof(g_osd_request_path)) {
+        g_osd_request_path[0] = '\0';
+    }
+}
+
+/* 把动作名原子地写到请求文件（先写 .tmp 再 rename）。
+ *
+ * 为什么必须原子：shell 的 FileMonitor 可能在读到半个动作名时醒来 ——
+ * 那会解析成"未知动作"并静默丢弃，表现为"偶尔按音量键没反应"。
+ * rename 在同一文件系统内是原子的，读方要么看到旧内容要么看到完整新内容。 */
+static void osd_write_request(const char *action)
+{
+    char tmp[600];
+    int fd;
+    size_t len;
+
+    if (g_osd_request_path[0] == '\0') {
+        return;
+    }
+    snprintf(tmp, sizeof(tmp), "%s.%u.tmp", g_osd_request_path,
+             g_osd_request_seq++);
+    fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) {
+        printf("[ming-wm] osd: 打不开请求文件 %s（%s）\n", tmp, strerror(errno));
+        fflush(stdout);
+        return;
+    }
+    len = strlen(action);
+    if (write(fd, action, len) != (ssize_t)len || write(fd, "\n", 1u) != 1) {
+        printf("[ming-wm] osd: 写请求文件失败（%s）\n", strerror(errno));
+        fflush(stdout);
+        close(fd);
+        unlink(tmp);
+        return;
+    }
+    close(fd);
+    if (rename(tmp, g_osd_request_path) != 0) {
+        printf("[ming-wm] osd: rename 失败（%s）\n", strerror(errno));
+        fflush(stdout);
+        unlink(tmp);
+    }
+}
 /* NumLock 占用的修饰位（多数键盘是 Mod2，但不保证）。 */
 static uint32_t g_numlock_mask = XCB_MOD_MASK_2;
 
@@ -3328,6 +3440,55 @@ static void grab_wm_keys(ming_wm_t *wm)
     printf("[ming-wm] keybind: %d 个 grab 成功，%d 个失败（%d 个动作）\n",
            grabbed, failed, (int)MING_WMKEY_COUNT);
     fflush(stdout);
+
+    /* ---- XF86 媒体键（M7）----
+     *
+     * **不带任何修饰键、也不带 NumLock 变体** —— XF86 键在 keysym 层面
+     * 就已经是最终形态，没有大小写/NumLock 二义性（那四个变体是给
+     * "Super + 字母/箭头"这种会受布局与锁键影响的组合准备的）。
+     * 只 grab 0 修饰；用户按住 Super 再按音量键不是本功能要覆盖的场景。 */
+    osd_request_init();
+    {
+        int osd_grabbed = 0;
+        int osd_failed = 0;
+        int j;
+
+        for (j = 0; j < (int)MING_OSDKEY_COUNT; j++) {
+            xcb_keycode_t kc = 0;
+            xcb_generic_error_t *err;
+
+            g_osdkey_keycode[j] = 0;
+            if (!keysym_to_keycode(wm->c, k_osdkeys[j].sym, &kc)) {
+                /* 不装键盘映射里就没有这个键符 —— 笔记本/虚拟机常见。
+                 * 这不是错误，只是这台机器没有这颗键。 */
+                printf("[ming-wm] keybind %s: 键盘映射里没有这个键符 —— 跳过\n",
+                       k_osdkeys[j].accel);
+                osd_failed++;
+                continue;
+            }
+            g_osdkey_keycode[j] = kc;
+            err = xcb_request_check(
+                wm->c,
+                xcb_grab_key_checked(wm->c, 0, wm->root, 0u, kc,
+                                     XCB_GRAB_MODE_ASYNC,
+                                     XCB_GRAB_MODE_ASYNC));
+            if (err != NULL) {
+                printf("[ming-wm] keybind %s: grab 失败 error_code=%u%s\n",
+                       k_osdkeys[j].accel, (unsigned)err->error_code,
+                       (err->error_code == 10u) ? " (BadAccess: 被其它客户端占用)"
+                                                : "");
+                free(err);
+                osd_failed++;
+            } else {
+                osd_grabbed++;
+            }
+        }
+        printf("[ming-wm] osd-keys: %d 个 grab 成功，%d 个失败（%d 个动作）；"
+               "请求文件 %s\n",
+               osd_grabbed, osd_failed, (int)MING_OSDKEY_COUNT,
+               g_osd_request_path[0] ? g_osd_request_path : "(未算出)");
+        fflush(stdout);
+    }
 }
 
 /* 合成一条 `_NET_WM_STATE` ClientMessage 交给既有处理器。
@@ -3410,6 +3571,39 @@ static void handle_key_press(ming_wm_t *wm, xcb_key_press_event_t *ev)
     if (ev->response_type != XCB_KEY_PRESS) {
         return;
     }
+
+    /* ---- XF86 媒体键（M7）----
+     *
+     * **必须放在 Super 判断之前**：这组键不带修饰键，而下面的逻辑
+     * 第一件事就是"没有 Super 就 return"。放在后面等于永不触发
+     * （这正是"按音量键没反应"的断点①）。
+     *
+     * 不受锁键影响：XF86 键符与 CapsLock/NumLock 无关，但仍然排除掉
+     * 锁键位再比 —— 有些键盘把它映射在带 Mod2 的层上。 */
+    {
+        uint32_t bare = (uint32_t)ev->state
+                        & (uint32_t)~(XCB_MOD_MASK_LOCK | g_numlock_mask);
+        /* 允许多按 Shift/Ctrl 之外的锁键；其余修饰键一律不认。 */
+        if ((bare & (XCB_MOD_MASK_SHIFT | XCB_MOD_MASK_CONTROL
+                     | MING_KEY_SUPER | XCB_MOD_MASK_1)) == 0u) {
+            int j;
+            for (j = 0; j < (int)MING_OSDKEY_COUNT; j++) {
+                if (g_osdkey_keycode[j] == 0
+                    || ev->detail != g_osdkey_keycode[j]) {
+                    continue;
+                }
+                /* **不在这里执行音量** —— 那是会话层的事。
+                 * 只把"用户按了什么"递给 shell（见 osd_write_request）。 */
+                osd_write_request(k_osdkeys[j].request);
+                xcb_flush(wm->c);
+                printf("[ming-wm] keybind %s -> osd-request '%s'\n",
+                       k_osdkeys[j].accel, k_osdkeys[j].request);
+                fflush(stdout);
+                return;
+            }
+        }
+    }
+
     mods = (uint32_t)ev->state;
     mods &= (uint32_t)~(XCB_MOD_MASK_LOCK | g_numlock_mask);
     if ((mods & MING_KEY_SUPER) == 0u || (mods & ~MING_KEY_SUPER) != 0u) {

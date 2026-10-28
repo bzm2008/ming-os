@@ -722,13 +722,17 @@ def check_osd_argument(kind, value):
 def decide_show_osd(state, kind, value):
     """§1.6 `ShowOSD(s kind, v value) → ()`。
 
-    本构建的实际行为分两段（这是本文件里唯一"部分做事"的方法，刻意如此）：
-      · **参数校验是真的**：未知 kind / 类型不符 / 越界 → `InvalidArgument`。
+    分两段，两段都是真的：
+      · **参数校验**：未知 kind / 类型不符 / 越界 → `InvalidArgument`。
         契约 §1.6 第 209 行："未知 kind → InvalidArgument（不得静默忽略：
-        这是调用方 bug，需要暴露）"。这条不依赖 OSD 是否存在，现在就成立。
-      · **绘制是假的**：参数合法但 OSD 层（osd.py）还是骨架注释（M3 第 4/5 步），
-        所以返回 `NotSupported`，**绝不**返回 ok —— 否则音量键按下去没有任何
-        反馈，而日志说成功（正是今晚反复出现的那个坏模式）。
+        这是调用方 bug，需要暴露）"。
+      · **绘制**：`osd_available` 为真才画。这个能力位由 `_attach_osd()`
+        的运行时探测决定（OSD 真的建成了才 True）。
+
+    历史：M3-M6 期间这里恒返回 `NotSupported`，因为 osd.py 是骨架注释。
+    **当时的注释特意写了"绝不返回 ok"** —— 那是对的诚实，但它只是把谎言
+    换成了"明确报错"，用户按音量键依然没有任何反馈。
+    M7 把两端都补上后（WM grab XF86 + osd.py 真画），这一段才终于能返回 ok。
     """
     ok, error, message, detail = check_osd_argument(kind, value)
     if not ok:
@@ -738,9 +742,9 @@ def decide_show_osd(state, kind, value):
         return failure(
             contract.ERROR_NOT_SUPPORTED,
             "这个版本还不能显示屏幕提示",
-            "ShowOSD: OSD 层尚未实现（M3 第 4/5 步，osd.py 仍是骨架）；"
+            "ShowOSD: OSD 层未接线（_attach_osd 失败）；"
             "ShellState.osd_available=False",
-            log="ShowOSD -> NotSupported（kind=%r 合法，但 OSD 未实现）"
+            log="ShowOSD -> NotSupported（kind=%r 合法，但 OSD 未接线）"
                 % kind)
     return success("ShowOSD: 显示 %r" % kind,
                    log="ShowOSD -> ok（kind=%r value=%r）" % (kind, value))

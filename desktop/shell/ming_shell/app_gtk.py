@@ -37,8 +37,10 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk   # noqa: E402
 
 from . import crash as crash_mod
+from . import osd_model as osd_model_mod       # noqa: E402
 from . import shell_model as shell_model_mod   # noqa: E402
 from . import shell_service as shell_service_mod  # noqa: E402
+from . import status_collect as collect_mod    # noqa: E402
 from . import tokens as tokens_mod             # noqa: E402
 from . import x11 as x11_mod                   # noqa: E402
 from . import oobe_launch as oobe_launch_mod  # noqa: E402
@@ -71,9 +73,24 @@ def probe_wm_showing_desktop(reader=None):
         "有" if supported else "没有")
 
 
+#: WM 送来的按键请求文件名（与 desktop/wm/src/wm.c 的 `k_osd_request_name` 同一份约定）。
+OSD_REQUEST_NAME = "osd-request"
+
+
+def osd_request_path():
+    """`$XDG_RUNTIME_DIR/ming/osd-request`；无 XDG 时退 `/tmp/ming-<uid>/`。
+
+    为什么用 XDG_RUNTIME_DIR：它与会话同生命周期（登出即清），
+    不会在两次开机之间残留一条过期的按键请求。
+    """
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    if base:
+        return os.path.join(base, "ming", OSD_REQUEST_NAME)
+    return os.path.join("/tmp", "ming-%d" % _current_uid(), OSD_REQUEST_NAME)
+
+
 def _current_pid():
     """本进程 pid（ShellState.self_pid 用；§0.5 的自检放行）。"""
-    import os
     try:
         return os.getpid()
     except Exception:                            # noqa: BLE001
@@ -166,7 +183,7 @@ class ShellApplication(Gtk.Application):
         # _attach_launcher() 的运行时探测决定（UI 真的建成了才置 True）。
         self._state = shell_model_mod.ShellState(
             launcher_available=False,    # 运行时探测：见 _attach_launcher()
-            osd_available=False,         # OSD：osd.py 仍是骨架，未实现
+            osd_available=False,         # 运行时探测：见 _attach_osd()
             wm_showing_desktop=False,    # 运行时探测：见 _attach_wm_capabilities()
             dock_present=False,          # _attach_dock() 成功后置 True
             ready=False,
@@ -179,6 +196,10 @@ class ShellApplication(Gtk.Application):
         )
         self._shell_service = None
         self._launcher = None
+        # OSD（M7）：_attach_osd() 成功后非 None；osd_request_path 是 WM 请求文件。
+        self._osd = None
+        self._osd_monitor = None
+        self._osd_request_path = None
 
     # -- 生命周期 -----------------------------------------------------
     def do_startup(self):
@@ -205,6 +226,9 @@ class ShellApplication(Gtk.Application):
         self._attach_crash_notice()
         self._attach_dock()
         self._attach_launcher()
+        # OSD（M7）：放在 shell1 之前 —— osd_available 是 ShowOSD 的硬闸门，
+        # 若 D-Bus 先起来了而能力位还是 False，第一个 ShowOSD 会误报 NotSupported。
+        self._attach_osd()
         self._attach_shell1()
         # 契约 §1.15：`oobe.completed` 不为 true → 必须自动拉起 OOBE。
         # 放在最后：OOBE 是独立进程，且它要覆盖屏幕，不该和顶栏抢首帧。
@@ -656,11 +680,137 @@ class ShellApplication(Gtk.Application):
         return True
 
     def apply_show_osd(self, kind, value):
-        """§1.6 效果：绘制 OSD。**未实现**（osd.py 仍是骨架注释）。"""
-        _log("apply_show_osd: OSD 尚未实现（M3 第 4/5 步，kind=%r）" % (kind,))
-        return False
+        """§1.6 效果：真的画 OSD。返回 True = 真的画了。
 
-    # -- 就绪 IPC 接线 -------------------------------------------------
+        **返回值的语义是"画出来了"，不是"消息发出去了"** —— 这正是本项目
+        反复踩的坑（`apply_show_osd` 曾经恒 False，而日志说 ok；反过来更糟：
+        返回 True 但屏幕上什么都没有）。
+        """
+        if self._osd is None:
+            _log("apply_show_osd: OSD 未接线（_attach_osd 未成功），kind=%r"
+                 % (kind,))
+            return False
+        ok = self._osd.show(kind, value)
+        if ok:
+            _log("apply_show_osd: 已显示 kind=%r value=%r" % (kind, value))
+        else:
+            _log("apply_show_osd: 显示失败 kind=%r value=%r" % (kind, value))
+        return bool(ok)
+
+    # -- OSD 接线 ------------------------------------------------------
+    def _attach_osd(self):
+        """建 OSD 浮层 + 监视 WM 送来的按键请求文件。失败不致命。
+
+        **为什么走文件而不是 D-Bus**：WM 是纯 C，没有 D-Bus 客户端；
+        为它引一条 D-Bus 依赖（而且要在开机早期就绪）代价远大于收益。
+        文件 + Gio.FileMonitor 是单向、无握手、天然幂等的最小通道。
+
+        请求文件路径 `$XDG_RUNTIME_DIR/ming/osd-request`，内容一行：
+            <action>\\n
+        action ∈ {volume-up, volume-down, volume-mute, brightness-up, brightness-down}
+        """
+        try:
+            from .osd import Osd
+            self._osd = Osd(application=self, tokens=getattr(self, "_tokens", None))
+            self._state.osd_available = True
+            _log("osd: 已接线（osd_available=True）")
+        except Exception as exc:               # noqa: BLE001
+            self._osd = None
+            self._state.osd_available = False
+            _log("osd: 接线失败 %s: %s（ShowOSD 会报 NotSupported）"
+                 % (type(exc).__name__, exc))
+            return False
+
+        try:
+            self._osd_request_path = osd_request_path()
+            watch_dir = os.path.dirname(self._osd_request_path)
+            os.makedirs(watch_dir, mode=0o700, exist_ok=True)
+            # 监视**目录**而不是文件：文件由 WM 每次原子替换（write+rename），
+            # 监视文件本体在 rename 之后就失效了（inode 变了）。
+            gfile = Gio.File.new_for_path(watch_dir)
+            self._osd_monitor = gfile.monitor_directory(
+                Gio.FileMonitorFlags.NONE, None)
+            self._osd_monitor.connect("changed", self._on_osd_request_dir_changed)
+            _log("osd: 已监视 %s" % watch_dir)
+        except Exception as exc:               # noqa: BLE001
+            self._osd_monitor = None
+            _log("osd: 监视失败 %s: %s（键可显示但按键无反应）"
+                 % (type(exc).__name__, exc))
+        return True
+
+    def _on_osd_request_dir_changed(self, _monitor, gfile, _other, event):
+        """目录变化 → 若是我们的请求文件且写完，就处理。"""
+        try:
+            if gfile is None:
+                return
+            if os.path.basename(gfile.get_path() or "") != OSD_REQUEST_NAME:
+                return
+            # CHANGES_DONE_HINT / CREATED 都可能；MOVED_IN 是 rename 落位。
+            if event not in (Gio.FileMonitorEvent.CHANGES_DONE_HINT,
+                             Gio.FileMonitorEvent.CREATED,
+                             Gio.FileMonitorEvent.MOVED_IN):
+                return
+            self._handle_osd_request()
+        except Exception as exc:               # noqa: BLE001
+            _log("osd: 处理请求异常 %s: %s" % (type(exc).__name__, exc))
+
+    def _handle_osd_request(self):
+        """读请求 → 算数值 → 真的改系统状态 → 画 OSD。"""
+        try:
+            with open(self._osd_request_path, "r", encoding="utf-8") as fp:
+                text = fp.read(64)             # 只有一行短动作名
+        except OSError:
+            return
+        action, why = osd_model_mod.parse_request(text)
+        if action is None:
+            _log("osd: 忽略请求（%s）" % (why,))
+            return
+        kind = osd_model_mod.kind_for_action(action)
+        if kind is None:
+            return
+
+        # 音量类：读当前 → 步进 → 写回 → 显示新值。
+        # 亮度类：同理，但走 sysfs/brightnessctl。
+        value = 0
+        try:
+            if action in (osd_model_mod.OSD_ACTION_VOLUME_UP,
+                          osd_model_mod.OSD_ACTION_VOLUME_DOWN):
+                current = collect_mod.read_volume()
+                level = current.get("level") if current.get("available") else None
+                delta = (osd_model_mod.VOLUME_STEP
+                         if action == osd_model_mod.OSD_ACTION_VOLUME_UP
+                         else -osd_model_mod.VOLUME_STEP)
+                value = osd_model_mod.step_volume(level, delta)
+                ok, detail = collect_mod.set_volume(value, muted=False)
+                _log("osd: 音量 -> %d%%（%s：%s）"
+                     % (value, "成功" if ok else "失败", detail))
+            elif action == osd_model_mod.OSD_ACTION_VOLUME_MUTE:
+                current = collect_mod.read_volume()
+                muted = bool(current.get("muted")) if current.get("available") else False
+                new_muted = not muted
+                value = new_muted
+                ok, detail = collect_mod.set_muted(new_muted)
+                _log("osd: 静音 -> %r（%s：%s）"
+                     % (new_muted, "成功" if ok else "失败", detail))
+            elif action in (osd_model_mod.OSD_ACTION_BRIGHTNESS_UP,
+                            osd_model_mod.OSD_ACTION_BRIGHTNESS_DOWN):
+                current = collect_mod.read_brightness_percent()
+                delta = (osd_model_mod.BRIGHTNESS_STEP
+                         if action == osd_model_mod.OSD_ACTION_BRIGHTNESS_UP
+                         else -osd_model_mod.BRIGHTNESS_STEP)
+                value = osd_model_mod.step_brightness(current, delta)
+                ok, detail = collect_mod.set_brightness_percent(value)
+                _log("osd: 亮度 -> %d%%（%s：%s）"
+                     % (value, "成功" if ok else "失败", detail))
+        except Exception as exc:               # noqa: BLE001
+            _log("osd: 动作 %r 执行异常 %s: %s"
+                 % (action, type(exc).__name__, exc))
+
+        # **无论改没改成，都要显示** —— 用户按了键就必须有反馈；
+        # 改失败时 OSD 显示的仍是"目标值"，但日志里有明确的失败记录。
+        # （不显示反而更糟：用户会以为键盘坏了。）
+        self.apply_show_osd(kind, value)
+
     def _attach_ipc(self):
         """把就绪 socket 的 fd 挂到 GLib 主循环。"""
         if self._server is None:

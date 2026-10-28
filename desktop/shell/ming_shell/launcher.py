@@ -47,6 +47,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk     # noqa: E402
 
 from . import launcher_model as model        # noqa: E402
+from .tokens import load_css            # noqa: E402
 
 # 令牌缺失时的兜底（**不是设计值**，只是"没有令牌也不至于崩"）。
 # 与 dock.py 的 _FALLBACK_TOKEN 同一性质。
@@ -274,7 +275,7 @@ class Launcher:
             return False
         provider = Gtk.CssProvider()
         try:
-            provider.load_from_data(css.encode("utf-8"), -1)
+            load_css(provider, css)
         except Exception:                    # noqa: BLE001 - GTK 抛 GLib.Error
             _log("warning: 启动器样式表加载失败，退回 GTK 默认样式")
             return False
