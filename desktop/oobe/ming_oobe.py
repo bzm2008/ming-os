@@ -175,12 +175,23 @@ def read_system_version(path=OS_RELEASE_PATH):
 # --- 选项数据（写成常量，便于单测与翻译）------------------------------------
 
 #: 语言选项：(BCP-47, 显示名)。契约要 BCP-47。
-#: 第一版只给中文环境最常用的几项 —— 完整列表应由 locale 数据生成（见"未做"）。
+#:
+#: ⚠ **本版本只有 zh-CN 可选**（见 `LANGUAGE_ENFORCED`）。
+#: 为什么保留完整列表：契约 §1.15 有 `oobe.language` 键，值是 BCP-47，
+#: 将来做 i18n 时这张表直接能用；现在只把不可用的项**置灰**，不删。
 LANGUAGE_CHOICES = (
     ("zh-CN", "简体中文"),
     ("zh-TW", "繁體中文"),
     ("en-US", "English (United States)"),
 )
+
+#: 本版本唯一真正生效的界面语言。
+#:
+#: **为什么需要一个常量而不是直接把别的项删掉**：
+#:   · 契约 §1.15 要求 `oobe.language` 写 BCP-47 ⇒ 键必须继续写，值是 "zh-CN"
+#:   · 用户看到完整列表才知道"以后会支持"，比直接藏起来诚实
+#:   · 置灰（而不是隐藏）让"为什么不能选"有解释 —— 正文写明了
+LANGUAGE_ENFORCED = "zh-CN"
 
 #: 时区选项：(IANA 名, 显示名)。第一版给中国与常见区。
 TIMEZONE_CHOICES = (
@@ -200,9 +211,28 @@ THEME_CHOICES = (
 )
 
 #: 每一步的标题与说明（小白友好：说"会发生什么"，不说术语）。
+#:
+#: ⚠ **文案纪律：只承诺本版本真的做得到的事。**
+#:   曾经的缺陷（2026-10-28，第三方复核 C 角发现、PM 逐条核实）：
+#:     `STEP_LANGUAGE` 原文写「界面会立即切换成你选的语言。」
+#:     但全仓 `gettext` **0 个文件**、`.po` **0 个**、2433 处硬编码中文字面量
+#:     ⇒ 用户选 English，界面纹丝不动。**这是对用户撒谎。**
+#:   一个"谎报功能"的 Beta 比"功能不全"的 Beta 更危险 ——
+#:   用户会以为是自己不会用，而不是软件没做。
+#:   护栏测试：`tests/test_oobe_model.py::test_no_i18n_promise_without_gettext`
 STEP_COPY = {
-    model.STEP_LANGUAGE: ("选择语言", "界面会立即切换成你选的语言。"),
-    model.STEP_TIMEZONE: ("设置时区", "系统时间会按这个时区显示。"),
+    model.STEP_LANGUAGE: ("选择语言",
+                          "界面语言将在后续版本支持。本版本界面固定为简体中文，"
+                          "你在这里选择的语言会被记录下来。"),
+    # ⚠ 第二个"撒谎"（同一轮复核发现）：原文写「系统时间会按这个时区显示。」
+    #   但全仓**没有任何地方调 `timedatectl set-timezone`** —— OOBE 只是把值写进
+    #   `settings.json` 的 `oobe.timezone`，而 `ming-session` 也不读它。
+    #   （`modules/01_base.sh` 只有构建时的 `timedatectl set-ntp true`，与时区无关。）
+    #   OOBE 以普通用户运行，`timedatectl set-timezone` 需要提权 ——
+    #   所以"应用时区"属 M6 系统集成，不在本轮范围。**文案必须先诚实。**
+    model.STEP_TIMEZONE: ("设置时区",
+                          "时区会被记录下来。系统时间目前由安装器设定，"
+                          "暂时还不能在这里切换。"),
     model.STEP_THEME: ("选择外观", "随时可以在「设置 → 外观」里改。"),
     model.STEP_CARE: ("关怀模式",
                       "字更大、对比度更高、动画更少。\n给长辈用，或屏幕看着累时打开。"),
@@ -352,10 +382,18 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
             body.add_css_class("oobe-body")
             self._content.append(body)
 
-        def _add_choices(self, step, options, current):
-            """一组单选（Gtk.CheckButton + group），返回选中的值。"""
+        def _add_choices(self, step, options, current, disabled_values=()):
+            """一组单选（Gtk.CheckButton + group）。
+
+            `disabled_values`：其中列出的值**可见但不可点**。
+            为什么"可见但置灰"而不是"直接隐藏"：
+              用户看到完整列表才知道"以后会支持"；藏起来只会让人以为这系统
+              天生只认中文。而置灰必须配正文解释（`STEP_COPY` 里写明了原因），
+              否则小白会一直点它。
+            """
             group = []
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            disabled_values = tuple(disabled_values)
             for value, label in options:
                 button = Gtk.CheckButton(label=label)
                 if group:
@@ -363,6 +401,11 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
                 group.append(button)
                 if current is not None and value == current:
                     button.set_active(True)
+                # 置灰必须在 set_active 之后：置灰不会阻止 toggled 回调，
+                # 而我们要保证 `current` 那一项仍然写进 state["choice"]。
+                if value in disabled_values:
+                    button.set_sensitive(False)
+                    button.set_tooltip_text("本版本暂不支持，将在后续版本提供")
                 # 用闭包把 value 绑进回调（lambda 默认参数避免晚绑定）
                 button.connect("toggled", self._on_choice_toggled, value)
                 box.append(button)
@@ -383,7 +426,14 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
 
             if step == model.STEP_LANGUAGE:
                 self._add_heading(step)
-                self._add_choices(step, LANGUAGE_CHOICES, oobe.get("language") or "zh-CN")
+                # 本版本只有 `LANGUAGE_ENFORCED` 生效，其余**可见但置灰**。
+                # 为什么强制把 current 定成 enforced（而不是照 settings 里存的）：
+                #   如果老 settings 里留着 "en-US"，照读会让界面上"English 被选中"
+                #   —— 那正是本 bug 的原形（选了英文但界面没变）。
+                #   现在固定选中 zh-CN，让"当前生效的就是中文"这件事**在界面上自洽**。
+                others = tuple(v for v, _ in LANGUAGE_CHOICES if v != LANGUAGE_ENFORCED)
+                self._add_choices(step, LANGUAGE_CHOICES, LANGUAGE_ENFORCED,
+                                  disabled_values=others)
             elif step == model.STEP_TIMEZONE:
                 self._add_heading(step)
                 self._add_choices(step, TIMEZONE_CHOICES, oobe.get("timezone") or "Asia/Shanghai")
@@ -420,7 +470,15 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
             heading.set_halign(Gtk.Align.START)
             self._content.append(heading)
             body = Gtk.Label(
-                label="Ming OS %s 已设置完成。\n随时可以在「设置」里修改语言、时区和外观。"
+                # ⚠ 只列**设置里真的有的页**。
+                # 曾经的缺陷：原文写「随时可以在「设置」里修改语言、时区和外观」，
+                # 而设置页只有 11 个（home/account/network/storage/appearance/
+                # update/display/care/advanced/hardware/restore）——
+                # **没有语言页，也没有时区页。** 用户照着去找，找不到，
+                # 只会以为系统坏了。三件里两件是假的。
+                # 现在只承诺外观（appearance 页确实存在，见 ming-settings.py）。
+                label="Ming OS %s 已设置完成。\n"
+                      "外观（主题 / 字号 / 光标）随时可以在「设置 → 外观」里修改。"
                       % state["version"])
             body.set_halign(Gtk.Align.START)
             body.set_wrap(True)

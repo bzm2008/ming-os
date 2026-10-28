@@ -327,5 +327,173 @@ class FullWalkthroughTests(unittest.TestCase):
         self.assertEqual(M.step_index("nonsense"), -1)
 
 
+# ---------------------------------------------------------------------------
+# 文案护栏：界面不许承诺代码做不到的事
+#
+# 背景（2026-10-28，第三方复核 C 角发现、PM 逐条核实）：
+#   OOBE 第一步原文写「界面会立即切换成你选的语言。」
+#   而全仓 gettext 0 个文件、.po 0 个、2433 处硬编码中文字面量
+#   ⇒ 用户选 English，界面纹丝不动。**这是对用户撒谎。**
+#   完成页还写「随时可以在「设置」里修改语言、时区和外观」——
+#   设置里既没有语言页也没有时区页，三件里两件是假的。
+#
+# 一个"谎报功能"的 Beta 比"功能不全"的 Beta 更危险：
+#   用户会以为是自己不会用，而不是软件没做。
+#
+# 这几条测试存在的意义：**同类文案再被加回来时立刻变红。**
+# ---------------------------------------------------------------------------
+
+import pathlib as _pathlib
+
+_REPO_ROOT = _pathlib.Path(__file__).resolve().parents[3]
+_OOBE_SRC = _pathlib.Path(_PKG_ROOT) / "ming_oobe.py"
+_DESKTOP = _REPO_ROOT / "desktop"
+_ASSETS = _REPO_ROOT / "assets"
+
+
+def _oobe_text():
+    return _OOBE_SRC.read_text(encoding="utf-8")
+
+
+def _strip_comments(text):
+    """去掉 # 注释与 docstring 行 —— **护栏不能被我自己的注释骗过**。
+
+    这条是踩出来的：第一版护栏用「文件里有没有出现 gettext」判断 i18n 是否存在，
+    而我自己在说明这个 bug 的注释里就写了 "gettext" 三个字，
+    于是护栏判定"已有 i18n" → skipTest → **护栏把自己关掉了**。
+    """
+    out = []
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith("#"):
+            continue
+        # 去掉行尾注释（够用即可：本项目不在字符串里放 # 注释）
+        idx = line.find("  #")
+        out.append(line[:idx] if idx > 0 else line)
+    return "\n".join(out)
+
+
+def _iter_prod_py():
+    """遍历**产品代码**的 .py（排除 tests/ 与 __pycache__）。
+
+    为什么必须排除 tests：护栏扫描 `desktop/**/*.py` 时，
+    **护栏测试文件自己也在里面** —— 它的 docstring 和断言里写着
+    "timedatectl set-timezone"，于是护栏判定"已有代码调用" → skipTest。
+    **护栏把自己关掉了。** 这个坑今晚踩了两次（另一次是注释里的 gettext）。
+    """
+    for root in (_DESKTOP, _ASSETS):
+        if not root.exists():
+            continue
+        for path in root.rglob("*.py"):
+            if not path.is_file():
+                continue
+            parts = path.parts
+            if "tests" in parts or "__pycache__" in parts:
+                continue
+            if path.name.startswith("test_"):
+                continue
+            yield path
+
+
+def _has_gettext():
+    """全仓是否**真的 import 了** gettext（不是注释里提过）。"""
+    for path in _iter_prod_py():
+        try:
+            code = _strip_comments(path.read_text(encoding="utf-8", errors="ignore"))
+        except OSError:
+            continue
+        for line in code.splitlines():
+            t = line.strip()
+            if t.startswith("import gettext") or t.startswith("from gettext"):
+                return True
+    return False
+
+
+class CopyHonestyTests(unittest.TestCase):
+    """文案只能承诺本版本真的做得到的事。"""
+
+    #: 如果没有 i18n，这些短语就**不许出现**在 OOBE 文案里。
+    I18N_PROMISES = (
+        "立即切换",          # 原缺陷原话
+        "修改语言",          # 完成页让用户去设置里改语言
+        "切换语言",
+        "界面语言会变",
+    )
+
+    def test_no_i18n_promise_without_gettext(self):
+        """承诺"语言会切换"之前，必须真的有 gettext。
+
+        这条钉的是 2026-10-28 那个 P0：文案承诺了 i18n，代码里一个 gettext 都没有。
+        """
+        src = _strip_comments(_oobe_text())
+        if _has_gettext():
+            self.skipTest("全仓已有 gettext —— 文案承诺合法")
+        for phrase in self.I18N_PROMISES:
+            self.assertNotIn(
+                phrase, src,
+                "OOBE 文案出现「%s」，但全仓没有 gettext —— 这是在向用户承诺"
+                "本版本做不到的事" % phrase)
+
+    def test_completion_page_only_points_to_existing_settings_pages(self):
+        """完成页只许指向设置里**真的存在**的页。
+
+        设置页实际清单（assets/ming-settings.py）：
+          home/account/network/storage/appearance/update/display/care/
+          advanced/hardware/restore
+        **没有 language，没有 timezone。**
+        """
+        src = _strip_comments(_oobe_text())
+        picker = _pathlib.Path(_REPO_ROOT) / "assets" / "ming-settings.py"
+        if not picker.exists():
+            self.skipTest("ming-settings.py 不在，无法核对设置页清单")
+        settings_src = picker.read_text(encoding="utf-8", errors="ignore")
+
+        # 完成页正文那一行（含「已设置完成」）
+        line = ""
+        for l in src.splitlines():
+            if "已设置完成" in l:
+                line = l
+                break
+        self.assertTrue(line, "找不到完成页正文")
+
+        # 它提到的每个 "X" 都必须在设置页清单里
+        for claim, key in (("语言", "language"), ("时区", "timezone")):
+            if claim in line:
+                self.assertIn(
+                    '"%s"' % key, settings_src,
+                    "完成页承诺可以在设置里改「%s」，但 settings 里没有 %r 页"
+                    % (claim, key))
+
+    def test_timezone_copy_does_not_claim_it_is_applied(self):
+        """没调用 timedatectl set-timezone 之前，不许说"系统时间会按这个时区显示"。"""
+        src = _strip_comments(_oobe_text())
+        applied = False
+        for p in _iter_prod_py():
+            try:
+                code = _strip_comments(p.read_text(encoding="utf-8", errors="ignore"))
+            except OSError:
+                continue
+            # 必须是真的调用：出现在 subprocess/runner 里，或裸调用
+            for line in code.splitlines():
+                if "timedatectl" in line and "set-timezone" in line:
+                    applied = True
+                    break
+            if applied:
+                break
+        if applied:
+            self.skipTest("已有代码调用 timedatectl set-timezone —— 文案承诺合法")
+        self.assertNotIn(
+            "系统时间会按这个时区显示", src,
+            "OOBE 说时区会生效，但没有任何代码调 timedatectl set-timezone")
+
+    def test_language_choices_mark_the_enforced_one(self):
+        """语言列表里必须有一个 `LANGUAGE_ENFORCED`，且其余项被置灰传入。"""
+        src = _strip_comments(_oobe_text())
+        self.assertIn("LANGUAGE_ENFORCED", src,
+                      "语言步骤必须显式声明本版本唯一生效的语言")
+        self.assertIn("disabled_values=others", src,
+                      "语言步骤必须把非 enforced 的项置灰")
+
+
 if __name__ == "__main__":
     unittest.main()
