@@ -64,6 +64,11 @@ session_sources = files(
   #                     §4.3 写入时机与原子性）+ 一小段文件层（原子写 rename）
   # 崩溃判定 = saved_reason + 正常收尾标记（session.alive，实现细节非字段）。
   'src/session-restore.c',
+  # 输入法框架 → 会话环境变量（de-ming-2650 P0：中文用户打不了字）：
+  #   session-ime.c 纯逻辑（im_module 归一化 + 变量表 + 写进进程环境）。
+  # 旧链路 .xinputrc + im-config 换栈后无人读，GTK/Qt 拿不到 GTK_IM_MODULE，
+  # 于是 fcitx5 被拉起却没有任何应用连得上它。
+  'src/session-ime.c',
 )
 
 session_cargs = []
@@ -118,6 +123,18 @@ if get_option('tests')
     install: false,
   )
   test('session-autostart', test_autostart, suite: 'session', timeout: 60)
+
+  # 输入法环境变量纯逻辑：im_module 归一化（fcitx5/ibus/none + 回退）/
+  # 变量表（fcitx5 → 值 fcitx；XMODIFIERS 带 @im= 前缀）/ cap 边界 /
+  # apply 真写进进程环境 / none 时 unset 旧值。零 X、零 dbus。
+  test_ime = executable(
+    'test-session-ime',
+    files('tests/test-ime.c', 'src/session-ime.c'),
+    include_directories: include_directories('src'),
+    dependencies: [cmocka_dep],
+    install: false,
+  )
+  test('session-ime', test_ime, suite: 'session', timeout: 60)
 
   # 生命周期决策纯逻辑（de-ming-2650 的三条 P1）：
   #   缺陷 1 hibernate 后端顺序（logind → sysfs-disk → Failed）

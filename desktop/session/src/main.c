@@ -28,6 +28,7 @@
 #include "session-idle.h"    /* 空闲策略纯逻辑（契约 §1.9 / §1.10 / §2.5） */
 #include "session-idle-x11.h"/* 空闲的 X 薄层：空闲秒数 / DPMS / 全屏窗口 / 背光 */
 #include "session-power-events.h" /* 合盖/电源键/睡眠策略纯逻辑（B22；零 D-Bus 依赖） */
+#include "session-ime.h"        /* 输入法框架 → 会话环境变量（契约 §1.2） */
 #include "session-logind.h"       /* logind 的 D-Bus 适配层（B22；唯一碰 sd-bus 的地方） */
 #include "session-restore.h"      /* B20：session.json 的结构/崩溃判定/恢复计划（纯逻辑） */
 #include "session-probe-live.h"   /* B20/B23：X11 快照采集 + "桌面上是否已有 WM" */
@@ -2218,6 +2219,56 @@ static void power_load_settings(void)
     log_event("power-settings", "session", detail, 0, 0);
 }
 
+/* 契约 §1.2 `input.im_module`（默认 "fcitx5"）：把输入法环境变量写进本进程，
+ * 由所有子组件 exec 后继承。
+ *
+ * **为什么必须在拉起第一个组件之前调**：GTK/Qt 在进程启动时读
+ * GTK_IM_MODULE / QT_IM_MODULE 决定加载哪个 IM 模块，之后不再是环境变量能
+ * 改变的事。晚一步设，组件就已经按"没有输入法"初始化完了。
+ *
+ * **为什么这是 P0**：26.4.x 靠 `assets/ming-input-repair.py` 写 ~/.xinputrc、
+ * 再由 Debian 的 im-config 把它 export 进 Xfce 会话。换栈后这两环都没有了，
+ * ming-session 只设了 XDG_CURRENT_DESKTOP / DESKTOP_SESSION —— 于是
+ * session-launch.c 照样把 fcitx5 拉起来，但没有任何 GTK/Qt 应用连得上它，
+ * 中文用户一个字都打不出来。
+ *
+ * 失败不致命：读不到 settings → 用契约默认 fcitx5；setenv 失败 → 记账后继续。
+ * 输入法不是会话能否起来的条件，记一条 warn 让排障有据即可。 */
+static void ime_apply_at_startup(void)
+{
+    const char *raw = NULL;
+    char value[64];
+    bool have_key = false;
+    int unrecognized = 0;
+    int unset_count = 0;
+    int failed = 0;
+    int applied;
+    const char *home = getenv("HOME");
+
+    if (home != NULL && home[0] != '\0') {
+        char path[512];
+        snprintf(path, sizeof(path), "%s/.config/ming/settings.json", home);
+        char *text = idle_read_file(path, MING_POWER_SETTINGS_MAX_BYTES);
+        if (text != NULL) {
+            have_key = ming_power_json_str(text, "input.im_module", value,
+                                           sizeof(value));
+            free(text);
+        }
+    }
+    raw = have_key ? value : NULL;
+
+    applied = ming_ime_apply(raw, &unset_count, &failed);
+    const char *norm = ming_ime_module(raw, &unrecognized);
+
+    char detail[224];
+    snprintf(detail, sizeof(detail),
+             "im_module=%s raw=%s applied=%d unset=%d failed=%d%s",
+             norm, have_key ? value : "(default)", applied, unset_count, failed,
+             unrecognized ? " (unrecognized -> fcitx5)" : "");
+    log_event(unrecognized || failed > 0 ? "warn" : "ime-settings",
+              "session", detail, failed > 0 ? -1 : 0, 0);
+}
+
 /* 执行一次"要求锁屏"：do_lock() → 失败则 D13 loginctl。
  * 返回 true = 某一条路成功了。 */
 static bool lock_with_d13_fallback(const char *signal_name)
@@ -3428,6 +3479,10 @@ int main(void)
      * OnlyShowIn/NotShowIn 的判断也以它为准。 */
     setenv("XDG_CURRENT_DESKTOP", MING_AUTOSTART_DESKTOP, 1);
     setenv("DESKTOP_SESSION", MING_AUTOSTART_SESSION, 1);
+
+    /* 契约 §1.2：输入法环境变量。**必须在这里**（拉起第一个组件之前），
+     * 理由见 ime_apply_at_startup() 的注释 —— 这是 26.5.0 "中文打不了字"的修复点。 */
+    ime_apply_at_startup();
 
     /* 1. 建 session bus（§3 第 1 步）。容器/CI 无 dbus-daemon 时不致命：
      *    简化 IPC 承担方法面；真机由 systemd --user 提供 bus（M6 接 D-Bus）。 */
