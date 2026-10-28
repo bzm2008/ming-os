@@ -160,45 +160,58 @@ LID_ACTIONS = ("nothing", "suspend", "hibernate", "shutdown")
 
 
 SETTING_SPECS = {
+    # ── 换栈后不再走 xfconf / gsettings / plank ────────────────────────────
+    #
+    # 这一批原本是 **Xfce 时代的桥**：`xfconf`（xfwm4 / xsettings /
+    # xfce4-notifyd）、`gsettings`（GNOME）、`plank`（Plank dock）。
+    # 换栈后这三个后端全部消失，于是读取会抛
+    # `No such file or directory`（xfconf-query / gsettings）或
+    # `读取值无效`（plank 配置文件不存在），写入同样失败。
+    # ⇒ **用户打开设置，这些项全部读不出来。**
+    #
+    # 现在统一改成 `native`：读写 `~/.config/ming/settings.json` 的嵌套键
+    # `<section>.<key>`（契约 §1.1 的完整键名约定），与所有新消费方
+    # （`ming-shell` / `ming-powerd` / `ming-updated` / `ming-oobe`）一致。
+    # 每条的 section / key / default / 范围都逐条核对了契约原文（行号见下）。
     "focus_mode": {
         "kind": "enum", "choices": ("click", "follows"),
-        "backend": "xfconf", "channel": "xfwm4", "property": "/general/click_to_focus",
-        "xfconf_type": "bool",
-        "encode": lambda value: value == "click",
-        "decode": lambda value: "click" if parse_bool(value) else "follows",
+        "backend": "native", "section": "desktop", "key": "window_focus",
+        "default": "click",                     # 契约 :126
     },
     "window_raise_delay": {
         "kind": "int", "min": 0, "max": 2000,
-        "backend": "xfconf", "channel": "xfwm4", "property": "/general/raise_delay",
+        "backend": "native", "section": "desktop", "key": "raise_delay",
+        "default": 0,                           # 契约 :129
     },
-    "cursor_size": {
-        "kind": "int", "min": 16, "max": 64,
-        "backend": "xfconf", "channel": "xsettings", "property": "/Gtk/CursorThemeSize",
-    },
-    "text_scale": {
-        "kind": "float", "min": 0.8, "max": 2.0,
-        "backend": "gsettings", "schema": "org.gnome.desktop.interface",
-        "property": "text-scaling-factor",
-    },
+    # `cursor_size` / `text_scale` 已删除：**两头都死** ——
+    # backend 指向上层已移除的 xfconf/gsettings，且 `ming-settings.py` 对它们
+    # 零引用。同类能力分别由 `appearance.cursor_size`（契约 :103）与
+    # `care.text_scale`（契约 :264，关怀模式页已在用）承担，不在这里重复。
     "notification_dnd": {
-        "kind": "bool", "backend": "xfconf", "channel": "xfce4-notifyd",
-        "property": "/do-not-disturb",
+        "kind": "bool",
+        "backend": "native", "section": "notifications", "key": "dnd",
+        "default": False,                       # 契约 :207
     },
     "notification_history_size": {
-        "kind": "int", "min": 10, "max": 200, "backend": "xfconf",
-        "channel": "xfce4-notifyd", "property": "/log-max-size",
+        "kind": "int", "min": 10, "max": 200,
+        "backend": "native", "section": "notifications", "key": "history_size",
+        "default": 200,                         # 契约 :211（**不是旧 spec 的 20**）
     },
     "dock_icon_size": {
-        "kind": "int", "min": 32, "max": 96, "backend": "plank", "key": "IconSize",
+        "kind": "int", "min": 32, "max": 96,
+        "backend": "native", "section": "dock", "key": "icon_size",
+        "default": 48,                          # 契约 :149
     },
     "dock_zoom_percent": {
-        "kind": "int", "min": 100, "max": 180, "backend": "plank", "key": "ZoomPercent",
+        # 范围从旧的 100–180 收到契约的 110–180（契约 :155）。
+        "kind": "int", "min": 110, "max": 180,
+        "backend": "native", "section": "dock", "key": "zoom_max",
+        "default": 140,                         # 契约 :155
     },
     "dock_hide_mode": {
         "kind": "enum", "choices": ("never", "intellihide", "autohide"),
-        "backend": "plank", "key": "HideMode",
-        "encode": lambda value: {"never": 0, "intellihide": 1, "autohide": 2}[value],
-        "decode": lambda value: {0: "never", 1: "intellihide", 2: "autohide"}.get(int(value), "never"),
+        "backend": "native", "section": "dock", "key": "hide_mode",
+        "default": "intellihide",               # 契约 :150
     },
     "reduced_motion": {"kind": "bool", "backend": "local"},
     "compositor_profile": {
@@ -595,13 +608,20 @@ class SettingsBackend:
         elif backend == "native":
             # 嵌套键：`settings.json` 的 `<section>.<key>`。
             #
-            # **未知值/缺失/类型不对一律回退契约默认，不报错** ——
+            # **缺失 / 类型不对 / 超出范围一律回退契约默认，不报错** ——
             # 配置文件被手改坏不该让整页设置打不开（终端也起不来就没法自救）。
             # 这与契约 §0.1 处理未知枚举的思路一致：回退 + 记 warn，不崩。
+            #
+            # 用 `_validate` 做统一的类型与范围校验（bool/int/float/enum 四种
+            # kind 都覆盖），而不是像早先只有 enum 时那样直接比 `choices` ——
+            # 后者对 int/bool 会 `KeyError`。
             raw = self._read_native(spec["section"], spec["key"])
-            if raw not in spec["choices"]:
+            if raw is None:
                 return self._result(True, key, spec["default"])
-            return self._result(True, key, raw)
+            try:
+                return self._result(True, key, self._validate(spec, raw))
+            except (TypeError, ValueError):
+                return self._result(True, key, spec["default"])
         elif backend == "gsettings":
             rc, raw, error = self.runner([
                 "gsettings", "get", spec["schema"], spec["property"]])
