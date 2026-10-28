@@ -28,6 +28,7 @@
 # 想让它们变 True，得先真的把 UI 建出来 —— 光改这一行会在
 # shell_service 的硬闸门（钩子必须 return True）上暴露成 Failed。
 import os
+import time
 
 import gi
 
@@ -220,6 +221,7 @@ class ShellApplication(Gtk.Application):
         # 令牌必须在建任何窗口之前装好：CSS 是全局 provider。
         self._tokens, self._tokens_detail = tokens_mod.install(Gtk, Gdk)
         _log("tokens: " + self._tokens_detail)
+        self._attach_theme_watch()
         self._attach_wm_capabilities()
         self._attach_ipc()
         self._attach_notifications()
@@ -235,6 +237,86 @@ class ShellApplication(Gtk.Application):
         self._attach_oobe()
         self.startup_done = True
         self._refresh_ready()
+
+    def _attach_theme_watch(self):
+        """主题热切换（M7）：监视 settings.json，改了立即生效，不用重启 shell。
+
+        缺陷原形：`tokens.install()` 只在启动时调一次。用户在「设置 → 外观」
+        里改成深色，界面纹丝不动 —— 他会以为设置坏了。这正是 C 角批评的
+        "界面在对用户撒谎"的同一类问题。
+
+        监视**目录**而不是文件：settings 由 `ming-settings` / 前端原子写
+        （write + rename），rename 之后旧 inode 就失效了（osd 那边踩过同款）。
+        """
+        self._theme_monitor = None
+        self._theme_gate = tokens_mod.DebounceGate(tokens_mod.DEBOUNCE_MS)
+        path = tokens_mod.settings_path()
+        watch_dir = os.path.dirname(path)
+        try:
+            os.makedirs(watch_dir, mode=0o700, exist_ok=True)
+            gfile = Gio.File.new_for_path(watch_dir)
+            self._theme_monitor = gfile.monitor_directory(
+                Gio.FileMonitorFlags.NONE, None)
+            self._theme_monitor.connect("changed", self._on_theme_dir_changed)
+            _log("theme: 已监视 %s（改了立即生效）" % watch_dir)
+        except Exception as exc:                 # noqa: BLE001
+            self._theme_monitor = None
+            _log("theme: 监视失败 %s: %s（改主题需重启 shell）"
+                 % (type(exc).__name__, exc))
+
+    def _on_theme_dir_changed(self, _monitor, gfile, _other, event):
+        """settings.json 变了 → 防抖 → 热切换。"""
+        try:
+            if gfile is None:
+                return
+            if os.path.basename(gfile.get_path() or "") != "settings.json":
+                return
+            if event not in (Gio.FileMonitorEvent.CHANGES_DONE_HINT,
+                             Gio.FileMonitorEvent.CREATED,
+                             Gio.FileMonitorEvent.MOVED_IN,
+                             Gio.FileMonitorEvent.DELETED):
+                return
+            now = int(time.monotonic() * 1000)
+            if self._theme_gate.note_change(now):
+                GLib.timeout_add(tokens_mod.DEBOUNCE_MS, self._fire_theme_swap)
+        except Exception as exc:                 # noqa: BLE001
+            _log("theme: 变更处理异常 %s: %s" % (type(exc).__name__, exc))
+
+    def _fire_theme_swap(self):
+        """防抖到期：真的换。失败保留旧样式。"""
+        try:
+            now = int(time.monotonic() * 1000)
+            if not self._theme_gate.fire(now):
+                return False                     # 期间又变了，让新定时器处理
+            new_tokens, detail = tokens_mod.refresh(Gtk, Gdk)
+            if new_tokens is None:
+                # 换主题失败不该让整个界面失去样式 —— 旧 provider 还在。
+                _log("theme: 热切换失败（保留旧样式）: %s" % detail)
+                return False
+            self._tokens = new_tokens
+            self._tokens_detail = detail
+            self._propagate_tokens(new_tokens)
+            _log("theme: 已热切换 %s（provider 净挂 %d）"
+                 % (detail, tokens_mod.LEDGER.net()))
+        except Exception as exc:                 # noqa: BLE001
+            _log("theme: 热切换异常 %s: %s（旧样式仍在）"
+                 % (type(exc).__name__, exc))
+        return False
+
+    def _propagate_tokens(self, tokens):
+        """把新 Tokens 推给缓存的组件；单个失败不影响其它。
+
+        组件拿的是**值拷贝**（Tokens 是不可变的），所以没能拿到新的那些会
+        继续用旧值 —— 视觉上只有它们不变，不会崩。
+        """
+        for attr in ("_topbar", "_dock", "_launcher", "_notifications"):
+            comp = getattr(self, attr, None)
+            if comp is None or not hasattr(comp, "tokens"):
+                continue
+            try:
+                comp.tokens = tokens
+            except Exception as exc:             # noqa: BLE001
+                _log("theme: 推送 tokens 到 %s 失败: %s" % (attr, exc))
 
     def _attach_wm_capabilities(self):
         """探测 WM 的能力声明（M3 第 3 步）—— `ShowDesktop` 的真开关。

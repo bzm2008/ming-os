@@ -30,6 +30,7 @@
 #      那等于硬编码。本模块一律走 ①。
 import json
 import os
+import sys
 import shutil
 import subprocess
 
@@ -50,6 +51,16 @@ _FALLBACK = {
     "space-2": 8,
     "space-3": 12,
 }
+
+
+def _log(message):
+    """与仓库其它模块同款：写 stderr，带 [ming-shell] 前缀。
+
+    tokens 模块刻意不 import 别的 ming_shell 模块（它是最底层依赖，
+    反向 import 会成环），所以这里自己实现，不借用 app._log。
+    """
+    sys.stderr.write("[ming-shell] tokens: %s\n" % (message,))
+    sys.stderr.flush()
 
 
 def cache_dir():
@@ -207,6 +218,87 @@ def _load_json(path):
     return data if isinstance(data, dict) else None
 
 
+# ── 主题热切换：provider 生命周期 ─────────────────────────────────────
+#
+# 缺陷原形：`install()` 每次都 `CssProvider()` + `add_provider_for_display()`，
+# **从不记录、也从不移除旧的**。`add_provider_for_display` 是**叠加**的：
+# 切 10 次主题就挂 10 个 provider，样式互相覆盖（后加的优先级相同 → 结果取决于
+# attach 顺序）且越来越慢。而启动时只调一次，所以这个泄漏**从来没被看见过**。
+#
+# 这里把"当前 attach 了哪个 provider"记成模块级状态，`install()` 进去先卸旧的。
+# 纯状态（不碰 GTK）单独抽成 SwapLedger，可在 Mac 上测。
+class SwapLedger(object):
+    """记录 provider 的 attach / detach 次数，用于验证"净增量 = 1"。
+
+    它不持 GTK 对象，只计数 —— 所以能在没有 GTK 的环境里断言**泄漏**。
+    """
+
+    __slots__ = ("attached", "detached", "failures")
+
+    def __init__(self):
+        self.attached = 0
+        self.detached = 0
+        self.failures = 0
+
+    def on_attach(self):
+        self.attached += 1
+
+    def on_detach(self, ok=True):
+        if ok:
+            self.detached += 1
+        else:
+            self.failures += 1
+
+    def net(self):
+        """净挂着几个 provider。健康值恒为 0（未 attach）或 1（已 attach）。"""
+        return self.attached - self.detached
+
+    def as_dict(self):
+        return {"attached": self.attached, "detached": self.detached,
+                "failures": self.failures, "net": self.net()}
+
+
+LEDGER = SwapLedger()
+_ATTACHED = {"provider": None, "tokens": None}
+
+
+def attached_provider():
+    """当前挂在 display 上的 tokens provider（没挂则 None）。给测试用。"""
+    return _ATTACHED.get("provider")
+
+
+def attached_tokens():
+    """当前生效的 Tokens（没挂则 None）。热切换后组件可从这里取最新值。"""
+    return _ATTACHED.get("tokens")
+
+
+def detach(gtk_module, gdk_module):
+    """把上一次 attach 的 provider 从 display 上摘掉。
+
+    返回 True 表示"确实摘掉了一个"，False 表示本来就没挂着（不是错误）。
+    摘除失败（老 GTK 没这个 API / display 已消失）会记 failure 并**保留引用**，
+    以免下次 attach 时把同一对象摘两次。
+    """
+    prev = _ATTACHED.get("provider")
+    if prev is None:
+        return False
+    display = gdk_module.Display.get_default()
+    if display is None:
+        LEDGER.on_detach(False)
+        _log("tokens: 热切换时没有 GDK display，旧 provider 无法摘除")
+        return False
+    try:
+        gtk_module.StyleContext.remove_provider_for_display(display, prev)
+    except Exception as exc:                       # noqa: BLE001
+        LEDGER.on_detach(False)
+        _log("tokens: remove_provider_for_display 失败 %s: %s"
+             % (type(exc).__name__, exc))
+        return False
+    LEDGER.on_detach(True)
+    _ATTACHED["provider"] = None
+    return True
+
+
 def install(gtk_module, gdk_module, directory=None, generate=True):
     """加载令牌并返回 Tokens；失败返回 (None, detail) 形式的降级结果。
 
@@ -219,6 +311,7 @@ def install(gtk_module, gdk_module, directory=None, generate=True):
     uses_vars = uses_css_variables(gtk_module)
     css_path = pick_css_path(directory, gtk_module)
     if not os.path.exists(css_path):
+        _ATTACHED["tokens"] = None
         return None, "tokens stylesheet missing: %s" % css_path
 
     provider = gtk_module.CssProvider()
@@ -229,11 +322,84 @@ def install(gtk_module, gdk_module, directory=None, generate=True):
     display = gdk_module.Display.get_default()
     if display is None:
         return None, "no GDK display; cannot attach tokens provider"
-    gtk_module.StyleContext.add_provider_for_display(
-        display, provider, gtk_module.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    # 先摘旧的：`add_provider_for_display` 是叠加的，不摘就会越切越厚。
+    detach(gtk_module, gdk_module)
+    try:
+        gtk_module.StyleContext.add_provider_for_display(
+            display, provider, gtk_module.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    except Exception as exc:                       # noqa: BLE001
+        LEDGER.on_detach(False)
+        return None, "cannot attach provider: %s" % (exc,)
+    LEDGER.on_attach()
+    _ATTACHED["provider"] = provider
 
     data = _load_json(os.path.join(directory, TOKENS_JSON)) or {}
-    return Tokens(directory, css_path, data, uses_vars), "loaded %s" % css_path
+    tokens = Tokens(directory, css_path, data, uses_vars)
+    _ATTACHED["tokens"] = tokens
+    return tokens, "loaded %s" % css_path
+
+
+# ── 热切换入口 + 防抖判据 ───────────────────────────────────────────
+#
+# 用户场景：在「设置 → 外观」里把主题改成深色，**不重启 shell**，
+# 桌面应当立刻变深。缺陷原形是 `install()` 只在启动时调一次 ——
+# 改了设置界面纹丝不动，用户会以为设置坏了（C 角批评的"界面在撒谎"同类）。
+DEBOUNCE_MS = 300
+
+
+class DebounceGate(object):
+    """纯逻辑防抖：连续变更只在最后一次之后放行一次。
+
+    为什么不用 `GLib.timeout_add` 直接判：那样逻辑埋在 GTK 里，Mac 上测不到。
+    这里只维护"已排队的截止时间戳"，由调用方（GTK 侧）用
+    `GLib.timeout_add(DEBOUNCE_MS, ...)` 驱动 `fire()`。
+
+    用法：
+        gate = DebounceGate(300)
+        if gate.note_change(now_ms):      # True = 需要排一次定时器
+            GLib.timeout_add(300, lambda: gate.fire(now_ms_now) and refresh())
+    """
+
+    __slots__ = ("window_ms", "due_ms", "_armed")
+
+    def __init__(self, window_ms=DEBOUNCE_MS):
+        self.window_ms = window_ms
+        self.due_ms = 0
+        self._armed = False
+
+    def note_change(self, now_ms):
+        """收到一次变更。返回 True 表示**应当**（重新）排一次定时器。"""
+        self.due_ms = now_ms + self.window_ms
+        was = self._armed
+        self._armed = True
+        # 已经排过就不再排 —— 但 due 已顺延，所以原有定时器到期时会被下面挡掉。
+        return not was
+
+    def fire(self, now_ms):
+        """定时器到期。返回 True 表示"现在真的该刷新了"。"""
+        if not self._armed:
+            return False
+        if now_ms < self.due_ms:
+            return False                       # 期间又有变更，这一枪打空
+        self._armed = False
+        self.due_ms = 0
+        return True
+
+    def armed(self):
+        return self._armed
+
+
+def refresh(gtk_module, gdk_module, directory=None):
+    """热切换：按当前 settings 重新生成（若陈旧）并换上新的 provider。
+
+    **失败时保留旧样式** —— 换个主题失败不该让整个界面失去样式。
+    实现上靠 install() 的顺序：它先 load 新 provider（失败就 return None，
+    此时旧 provider 还在 display 上，因为 detach 在 load 成功之后才调），
+    再 detach 旧的、attach 新的。
+
+    返回 (Tokens|None, detail)。
+    """
+    return install(gtk_module, gdk_module, directory=directory, generate=True)
 
 
 def load_css(provider, css):
