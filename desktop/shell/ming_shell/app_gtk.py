@@ -36,6 +36,7 @@ gi.require_version("Gdk", "4.0")
 
 from gi.repository import Gdk, Gio, GLib, Gtk   # noqa: E402
 
+from . import crash as crash_mod
 from . import shell_model as shell_model_mod   # noqa: E402
 from . import shell_service as shell_service_mod  # noqa: E402
 from . import tokens as tokens_mod             # noqa: E402
@@ -182,12 +183,26 @@ class ShellApplication(Gtk.Application):
     # -- 生命周期 -----------------------------------------------------
     def do_startup(self):
         Gtk.Application.do_startup(self)
+        # M7 崩溃兜底：**必须在一切之前**。若 tokens/GTK 初始化就崩了，
+        # 这一步已经把 faulthandler 挂上，栈会留在 crash/ 目录里。
+        # install() 内部全 try/except —— 写不了日志绝不能让桌面起不来。
+        try:
+            self._crash = crash_mod.install()
+        except Exception as exc:                  # noqa: BLE001 - 最后一道防线
+            self._crash = {}
+            _log("crash: install failed: %s" % exc)
+        else:
+            _log("crash: faulthandler=%s log=%s pruned=%d crashed_before=%s"
+                 % (self._crash.get("enabled"), self._crash.get("log"),
+                    self._crash.get("pruned", 0),
+                    self._crash.get("crashed_before")))
         # 令牌必须在建任何窗口之前装好：CSS 是全局 provider。
         self._tokens, self._tokens_detail = tokens_mod.install(Gtk, Gdk)
         _log("tokens: " + self._tokens_detail)
         self._attach_wm_capabilities()
         self._attach_ipc()
         self._attach_notifications()
+        self._attach_crash_notice()
         self._attach_dock()
         self._attach_launcher()
         self._attach_shell1()
@@ -279,6 +294,13 @@ class ShellApplication(Gtk.Application):
         if self._topbar is not None:
             self._topbar.stop_clock()
             self._topbar.stop_status()
+        # M7：走到这里 = clean shutdown → 删 marker，下次启动就不会误报"上次崩了"。
+        # 放最后：前面任何一步抛异常都不该让 marker 被提前删掉（那会掩盖真崩溃）。
+        try:
+            if getattr(self, "_crash", None):
+                crash_mod.clear_marker(self._crash.get("marker"))
+        except Exception as exc:                  # noqa: BLE001 - 退出路径不能抛
+            _log("crash: clear marker failed: %s" % exc)
         Gtk.Application.do_shutdown(self)
 
     # -- 通知守护接线 ---------------------------------------------------
@@ -298,6 +320,37 @@ class ShellApplication(Gtk.Application):
             return False
         self._notifications = daemon
         return True
+
+    def _attach_crash_notice(self):
+        """上一次非正常退出 → 发一条通知告诉用户（M7 崩溃兜底第 3 步）。
+
+        **为什么不在崩溃发生时弹对话框**：崩溃那一刻 GTK/GDK 状态未知，
+        再建窗口有很大概率二次崩溃，把真正的栈冲掉。改成"由重启后的
+        shell 回报上一次" —— 此时进程是健康的，通知走的是既有通道。
+
+        **为什么只发通知、不在顶栏加常驻图标**：常驻图标要改 status_model
+        的状态机与渲染层，而崩溃提示是"一次性事件"，通知更贴切；
+        用户读过就没了，不会在顶栏留一个永远消不掉的感叹号。
+
+        **失败不影响任何东西** —— 通知发不出去只是少一条提示。
+        """
+        info = getattr(self, "_crash", None)
+        if not info or not info.get("crashed_before"):
+            return False
+        if self._notifications is None:
+            _log("crash: 上次非正常退出，但通知守护不可用，跳过提示")
+            return False
+        try:
+            self._notifications.notify(
+                "Ming 桌面", 0, "dialog-warning-symbolic",
+                crash_mod.hint_text(info.get("log")),
+                "如果反复出现，可以在「设置 → 关于」里上报问题。",
+                "", {}, 0)
+            _log("crash: 已提示用户上次非正常退出")
+            return True
+        except Exception as exc:                  # noqa: BLE001 - 提示失败不该影响启动
+            _log("crash: 提示失败: %s" % exc)
+            return False
 
     # -- dock 接线 ------------------------------------------------------
     def _attach_dock(self):
