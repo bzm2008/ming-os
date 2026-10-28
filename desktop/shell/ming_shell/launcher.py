@@ -318,8 +318,10 @@ class Launcher:
         # 全屏遮罩（契约 §1.1 第 116 行）。用 fullscreen 让 GTK 铺满当前显示器。
         self.window.fullscreen()
         # 启动器打开时 _NET_ACTIVE_WINDOW 不变 → 不抢任务栏/分页器。
-        self.window.set_skip_taskbar_hint(True)
-        self.window.set_skip_pager_hint(True)
+        # GTK4 删除了 set_skip_taskbar_hint / set_skip_pager_hint()（GTK3-only）。本栈里也不需要：老 Xfce 的任务栏/翻页器
+        # 已被 ming-wm + dock 取代，而 dock 就是本系统的任务栏 —— 跳过自己没有意义。
+        # 真要设，等价物是 x11 的 _NET_WM_STATE_SKIP_TASKBAR（见 x11.py 的 write_cardinal_array）。
+        # pass
         # 默认隐藏：只有 ShowLauncher 才 map（契约 §1.1）。
         self.window.set_visible(False)
         self.window.connect("close-request", self._on_close_request)

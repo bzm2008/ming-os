@@ -530,6 +530,18 @@ class GtkWiringTest(unittest.TestCase):
             def get_monitors(self):
                 return MonitorList()
 
+            def get_primary_monitor(self):
+                # GTK4 移除了 Gdk.Monitor.is_primary()（实测 4.4.1 不存在），
+                # 生产代码改用 Gdk.Display.get_primary_monitor()。
+                # 假 Display 必须同步提供，否则「假的比真的宽松」——
+                # 测试会放过一个真机上必崩的调用。
+                monitors = self.get_monitors()
+                for i in range(monitors.get_n_items()):
+                    m = monitors.get_item(i)
+                    if getattr(m, "is_primary", lambda: False)():
+                        return m
+                return monitors.get_item(0) if monitors.get_n_items() else None
+
         class Window(Rec):
             def connect(self, *a):
                 calls.append(("connect", a[0]))

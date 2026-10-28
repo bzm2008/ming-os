@@ -535,7 +535,13 @@ class BubbleLifecycleTest(unittest.TestCase):
         self.assertIn("Window.set_decorated", names)
         decorated = [c for c in self.calls if c[0] == "Window.set_decorated"]
         self.assertEqual(decorated[0][1], (False,), "必须无边框")
-        self.assertIn("Window.set_skip_taskbar_hint", names)
+        # GTK4 删除了 Window.set_skip_taskbar_hint / set_skip_pager_hint（实测 4.4.1）。
+        # 本栈里也不需要：老 Xfce 的任务栏已被 ming-wm + dock 取代；
+        # 气泡"不被 manage"靠的是 override-redirect（见 build() 的注释）。
+        # 这条断言原先钉的是 GTK3 的实现形态 —— 改成钉**契约意图**：不得装饰、不得抢焦点。
+        self.assertIn("Window.set_decorated", names)
+        self.assertIn("Window.set_can_focus", names)
+        self.assertNotIn("Window.set_skip_taskbar_hint", names)   # GTK3-only，不该再出现
         self.assertIn("Window.set_can_focus", names)
         can_focus = [c for c in self.calls if c[0] == "Window.set_can_focus"]
         self.assertEqual(can_focus[0][1], (False,), "不得抢焦点（§6.2）")

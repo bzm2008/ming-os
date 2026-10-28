@@ -135,8 +135,10 @@ class NotificationBubble:
         window.set_can_focus(False)
         # 契约 §6.2：不得改变焦点。skip_taskbar/pager 是给"万一被 manage"兜底；
         # 真正的保证是 override-redirect（见 set_override_redirect）。
-        window.set_skip_taskbar_hint(True)
-        window.set_skip_pager_hint(True)
+        # GTK4 删除了 set_skip_taskbar_hint / set_skip_pager_hint（GTK3-only）。
+        # 本栈不需要：老 Xfce 的任务栏/翻页器已被 ming-wm + dock 取代，
+        # 通知气泡仍靠下面的 set_override_redirect 达到"不被 manage"的效果。
+        pass
         window.add_css_class("ming-notification")
         if self.item.is_critical():
             window.add_css_class("ming-notification-critical")
@@ -255,7 +257,10 @@ class NotificationBubble:
         else:
             _log("warning: 拿不到 X11 xid；退化为受管窗口（可能影响焦点）")
         window.present()
-        self.move(x, y)
+        # GTK4 删除了 Gtk.Window.move()。等价物是 x11 的 XMoveWindow ——
+        # self._xid 就在上面几行刚拿到（_lookup_xid），直接用它。
+        if self._xid:
+            x11_mod.send_moveresize(self._xid, x, y)
         self._arm_timeout()
         return True
 
@@ -276,8 +281,10 @@ class NotificationBubble:
         except Exception:                    # noqa: BLE001
             return 0
 
-    def move(self, x, y):
-        """用 _NET_MOVERESIZE_WINDOW 或 Gdk surface 直接挪。
+    def move_to(self, x, y):
+        """把气泡挪到 (x, y)。**GTK4 没有 Gtk.Window.move()**，所以本方法是唯一入口。
+
+        用 _NET_MOVERESIZE_WINDOW 或 Gdk surface 直接挪。
 
         OR 窗口不受 WM 管理，_NET_MOVERESIZE_WINDOW 会被 WM 忽略
         （WM 对未 manage 的窗口只"原样满足请求"，见 wm.c:1941）。
@@ -638,7 +645,7 @@ class NotificationDaemon:
             bubble = self.bubbles.get(ident)
             if bubble is None or index >= len(positions):
                 continue
-            bubble.move(*positions[index])
+            bubble.move_to(*positions[index])
 
     # -- 几何 ----------------------------------------------------------
     def _screen_geometry(self):
@@ -649,12 +656,12 @@ class NotificationDaemon:
         monitors = display.get_monitors()
         if monitors is None or monitors.get_n_items() == 0:
             return 0, 0, 1280, 800
-        chosen = None
-        for index in range(monitors.get_n_items()):
-            candidate = monitors.get_item(index)
-            if candidate is not None and candidate.is_primary():
-                chosen = candidate
-                break
+        # GTK4 移除了 Gdk.Monitor.is_primary()（实测 4.4.1 不存在）——
+        # 改成 Gdk.Display.get_primary_monitor()。原来遍历 monitors 找
+        # is_primary() 的那条路在 GTK4 下会直接 AttributeError。
+        chosen = display.get_primary_monitor()
+        if chosen is None:
+            chosen = monitors.get_item(0)
         if chosen is None:
             chosen = monitors.get_item(0)
         if chosen is None:

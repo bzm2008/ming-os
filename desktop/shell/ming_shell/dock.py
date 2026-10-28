@@ -679,12 +679,12 @@ def monitor_geometry():
         monitors = display.get_monitors()
         if monitors is None or monitors.get_n_items() == 0:
             return 0, 0, _FALLBACK_SCREEN_WIDTH, _FALLBACK_SCREEN_HEIGHT
-        chosen = None
-        for index in range(monitors.get_n_items()):
-            candidate = monitors.get_item(index)
-            if candidate is not None and candidate.is_primary():
-                chosen = candidate
-                break
+        # GTK4 移除了 Gdk.Monitor.is_primary()（实测 4.4.1 不存在）——
+        # 改成 Gdk.Display.get_primary_monitor()。原来遍历 monitors 找
+        # is_primary() 的那条路在 GTK4 下会直接 AttributeError。
+        chosen = display.get_primary_monitor()
+        if chosen is None:
+            chosen = monitors.get_item(0)
         if chosen is None:
             chosen = monitors.get_item(0)
         if chosen is None:
@@ -739,8 +739,10 @@ class Dock:
         self.window.set_resizable(False)
         self.window.set_can_focus(False)
         # 兜底：万一 OR 失败被 WM manage，至少不进任务栏/分页器。
-        self.window.set_skip_taskbar_hint(True)
-        self.window.set_skip_pager_hint(True)
+        # GTK4 删除了 set_skip_taskbar_hint / set_skip_pager_hint()（GTK3-only）。本栈里也不需要：老 Xfce 的任务栏/翻页器
+        # 已被 ming-wm + dock 取代，而 dock 就是本系统的任务栏 —— 跳过自己没有意义。
+        # 真要设，等价物是 x11 的 _NET_WM_STATE_SKIP_TASKBAR（见 x11.py 的 write_cardinal_array）。
+        # pass
         self.window.add_css_class("ming-dock")
         self.window.set_title("Ming dock")
         # dock 是常驻表面：**不许被关掉**（一次误触会让 dock 消失）。

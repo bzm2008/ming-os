@@ -104,7 +104,10 @@ class TopBar:
         self.window.add_css_class("ming-topbar")
         # 顶栏不该进任务栏（GTK 映射到 _NET_WM_STATE_SKIP_TASKBAR）。
         # 仍然走 WM 的 manage 路径 —— 不是 override-redirect。
-        self.window.set_skip_taskbar_hint(True)
+        # GTK4 删除了 Gtk.Window.set_skip_taskbar_hint()（GTK3-only）。本栈里也不需要：老 Xfce 的任务栏/翻页器
+        # 已被 ming-wm + dock 取代，而 dock 就是本系统的任务栏 —— 跳过自己没有意义。
+        # 真要设，等价物是 x11 的 _NET_WM_STATE_SKIP_TASKBAR（见 x11.py 的 write_cardinal_array）。
+        # pass
         self.window.set_resizable(False)
         self.window.set_title("Ming 顶栏")
 
@@ -370,7 +373,9 @@ class TopBar:
         button.add_css_class("ming-topbar-button")
         button.add_css_class("ming-status-power")
         button.set_tooltip_text("关机、重启、挂起、休眠、注销、锁屏")
-        button.set_child(Gtk.Image.new_from_icon_name(POWER_ICON_NAME))
+        # GTK4 的 Gtk.MenuButton 没有 set_child()（实测 4.4.1）——
+        # 它继承 Gtk.Widget，不是 Gtk.Button。图标走 set_icon_name()。
+        button.set_icon_name(POWER_ICON_NAME)
         popover = Gtk.Popover()
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         box.add_css_class("ming-power-menu")
@@ -664,12 +669,12 @@ class TopBar:
         monitors = display.get_monitors()
         if monitors is None or monitors.get_n_items() == 0:
             return _FALLBACK_SCREEN_WIDTH
-        chosen = None
-        for index in range(monitors.get_n_items()):
-            candidate = monitors.get_item(index)
-            if candidate is not None and candidate.is_primary():
-                chosen = candidate
-                break
+        # GTK4 移除了 Gdk.Monitor.is_primary()（实测 4.4.1 不存在）——
+        # 改成 Gdk.Display.get_primary_monitor()。原来遍历 monitors 找
+        # is_primary() 的那条路在 GTK4 下会直接 AttributeError。
+        chosen = display.get_primary_monitor()
+        if chosen is None:
+            chosen = monitors.get_item(0)
         if chosen is None:
             chosen = monitors.get_item(0)
         if chosen is None:

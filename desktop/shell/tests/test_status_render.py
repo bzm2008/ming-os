@@ -164,6 +164,16 @@ class _Harness:
             def get_monitors(self):
                 return MonitorList()
 
+            def get_primary_monitor(self):
+                # GTK4 移除了 Gdk.Monitor.is_primary()（实测 4.4.1 不存在），
+                # 生产代码改用 Gdk.Display.get_primary_monitor()。
+                monitors = self.get_monitors()
+                for i in range(monitors.get_n_items()):
+                    m = monitors.get_item(i)
+                    if getattr(m, "is_primary", lambda: False)():
+                        return m
+                return monitors.get_item(0) if monitors.get_n_items() else None
+
         class CssProvider(Rec):
             def load_from_data(self, data, length):
                 calls.append(("load_from_data", (len(data),)))
