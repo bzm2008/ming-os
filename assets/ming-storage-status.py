@@ -14,7 +14,7 @@ EXCLUDED_TYPES = {"loop", "rom", "zram", "ram", "squashfs"}
 def run_command(command, timeout=3):
     try:
         result = subprocess.run(
-            command, capture_output=True, text=True, timeout=timeout, check=False,
+            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout, check=False,
             shell=False)
         return result.returncode, result.stdout, result.stderr
     except (OSError, subprocess.SubprocessError) as exc:

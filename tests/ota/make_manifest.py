@@ -111,7 +111,7 @@ def _canonical_via_jq(manifest: dict) -> str:
         out = subprocess.run(
             ["jq", "-S", "del(.signature, .minisign_signature)"],
             input=json.dumps(manifest),
-            capture_output=True, text=True, check=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, check=True,
         )
         return out.stdout
     except (OSError, subprocess.CalledProcessError):

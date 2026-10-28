@@ -129,7 +129,7 @@ def run_tests():
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     return subprocess.run(
         [sys.executable, "-B", "-m", "unittest", "-v"] + list(TEST_TARGETS),
-        cwd=HERE, capture_output=True, text=True, env=env)
+        cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, env=env)
 
 
 def clear_pycache():

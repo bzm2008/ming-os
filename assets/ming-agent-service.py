@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Optional per-user D-Bus facade for the Ming DSH agent bridge."""
 
-from __future__ import annotations
 
 import importlib.util
 import json
@@ -38,7 +37,7 @@ def _load_cli():
     return module
 
 
-def service_metadata() -> dict[str, Any]:
+def service_metadata() -> "dict[str, Any]":
     return {
         "protocol": PROTOCOL,
         "bus_name": BUS_NAME,
@@ -50,7 +49,7 @@ def service_metadata() -> dict[str, Any]:
     }
 
 
-def dispatch_json(payload: str) -> dict[str, Any]:
+def dispatch_json(payload: str) -> "dict[str, Any]":
     request_id = "agent-service"
     try:
         document = json.loads(payload)

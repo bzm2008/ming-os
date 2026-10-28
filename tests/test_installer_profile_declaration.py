@@ -39,7 +39,7 @@ printf 'REGRESSION_OK\\n'
 """
         result = subprocess.run(
             [bash, "-u", "-c", harness],
-            capture_output=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True,
             check=False,
         )

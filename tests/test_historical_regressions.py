@@ -150,7 +150,7 @@ class HistoricalRegressionContracts(unittest.TestCase):
             completed = subprocess.run(
                 [str(bash), git_bash_path(script)],
                 check=False,
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
@@ -207,7 +207,7 @@ class HistoricalRegressionContracts(unittest.TestCase):
             completed = subprocess.run(
                 [str(bash), git_bash_path(script)],
                 check=False,
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
@@ -243,7 +243,7 @@ class HistoricalRegressionContracts(unittest.TestCase):
             script.chmod(0o755)
             env = os.environ.copy()
             env["PATH"] = git_bash_path(bin_dir) + ":/usr/bin:/bin"
-            completed = subprocess.run([str(bash), git_bash_path(script)], check=False, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=10)
+            completed = subprocess.run([str(bash), git_bash_path(script)], check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, encoding="utf-8", errors="replace", env=env, timeout=10)
         self.assertNotEqual(0, completed.returncode)
         self.assertIn("包数据库状态读取失败", completed.stderr)
 
@@ -288,7 +288,7 @@ class HistoricalRegressionContracts(unittest.TestCase):
             completed = subprocess.run(
                 [str(bash), git_bash_path(script)],
                 check=False,
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True,
                 errors="replace",
                 env=env,

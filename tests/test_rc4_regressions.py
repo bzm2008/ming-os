@@ -159,7 +159,7 @@ class DiagnosticsAndRc4Contracts(unittest.TestCase):
                 newline="\n",
             )
             completed = subprocess.run(
-                [str(bash), git_path(script)], capture_output=True, check=False,
+                [str(bash), git_path(script)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
                 text=True, encoding="utf-8", errors="replace", timeout=10,
                 env={**os.environ, "PATH": git_path(bin_dir) + ":/usr/bin:/bin"},
             )

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Manage isolated per-user X11 sessions for Ming's local agent bridge."""
 
-from __future__ import annotations
 
 import argparse
 import datetime as _datetime
@@ -26,7 +25,7 @@ def _now() -> str:
     return _datetime.datetime.now(_datetime.timezone.utc).isoformat()
 
 
-def _json_result(request_id: str, ok: bool, state: str, message: str, **data: Any) -> dict[str, Any]:
+def _json_result(request_id: str, ok: bool, state: str, message: str, **data: Any) -> "dict[str, Any]":
     result = {
         "protocol": PROTOCOL,
         "request_id": request_id,
@@ -42,7 +41,7 @@ class _ProcessRef:
     def __init__(self, pid: int):
         self.pid = int(pid)
 
-    def poll(self) -> int | None:
+    def poll(self) -> "int | None":
         try:
             os.kill(self.pid, 0)
         except ProcessLookupError:
@@ -65,7 +64,7 @@ class _ProcessRef:
 
 
 class _SubprocessRunner:
-    def popen(self, command: list[str], env: dict[str, str]) -> subprocess.Popen[Any]:
+    def popen(self, command: "list[str]", env: "dict[str, str]") -> subprocess.Popen[Any]:
         return subprocess.Popen(
             command,
             env=env,
@@ -75,7 +74,7 @@ class _SubprocessRunner:
             start_new_session=True,
         )
 
-    def start_dbus(self, address: str, env: dict[str, str]) -> _ProcessRef:
+    def start_dbus(self, address: str, env: "dict[str, str]") -> _ProcessRef:
         completed = subprocess.run(
             [
                 "dbus-daemon",
@@ -101,9 +100,9 @@ class _SubprocessRunner:
 class AgentSessionManager:
     def __init__(
         self,
-        runtime_root: pathlib.Path | None = None,
-        runner: Any | None = None,
-        foreground_display: str | None = None,
+        runtime_root: "pathlib.Path | None" = None,
+        runner: "Any | None" = None,
+        foreground_display: "str | None" = None,
     ):
         default_root = pathlib.Path(
             os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
@@ -120,13 +119,13 @@ class AgentSessionManager:
         return self.sessions_root / session_id / "state.json"
 
     def _display_available(self, display: str) -> bool:
-        number = display.removeprefix(":").split(".", 1)[0]
+        number = (display[len(":"):] if display.startswith(":") else display).split(".", 1)[0]
         if not number.isdigit():
             return False
         socket_path = pathlib.Path("/tmp/.X11-unix") / f"X{number}"
         return not socket_path.exists()
 
-    def _allocate_display(self, requested: str | None) -> str:
+    def _allocate_display(self, requested: "str | None") -> str:
         if requested:
             if requested == self.foreground_display or not self._display_available(requested):
                 raise RuntimeError("display_unavailable")
@@ -137,7 +136,7 @@ class AgentSessionManager:
                 return display
         raise RuntimeError("no isolated X11 display is available")
 
-    def _session_env(self, display: str, session_dir: pathlib.Path) -> dict[str, str]:
+    def _session_env(self, display: str, session_dir: pathlib.Path) -> "dict[str, str]":
         bus_path = session_dir / "bus"
         env = os.environ.copy()
         env.update(
@@ -157,14 +156,14 @@ class AgentSessionManager:
             return
         _ProcessRef(pid).terminate()
 
-    def _cleanup_processes(self, processes: list[Any]) -> None:
+    def _cleanup_processes(self, processes: "list[Any]") -> None:
         for process in reversed(processes):
             try:
                 process.terminate()
             except (AttributeError, OSError):
                 self._terminate(int(process.pid))
 
-    def create(self, session_id: str, display: str | None = None) -> dict[str, Any]:
+    def create(self, session_id: str, display: "str | None" = None) -> "dict[str, Any]":
         request_id = uuid.uuid4().hex
         if not self._valid_session(session_id):
             return _json_result(request_id, False, "invalid_session", "会话名称不合法。")
@@ -229,7 +228,7 @@ class AgentSessionManager:
             state = "display_unavailable" if message == "display_unavailable" else "startup_failed"
             return _json_result(request_id, False, state, message)
 
-    def status(self, session_id: str) -> dict[str, Any]:
+    def status(self, session_id: str) -> "dict[str, Any]":
         request_id = uuid.uuid4().hex
         if not self._valid_session(session_id):
             return _json_result(request_id, False, "invalid_session", "会话名称不合法。")
@@ -249,7 +248,7 @@ class AgentSessionManager:
         except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
             return _json_result(request_id, False, "state_invalid", str(exc))
 
-    def stop(self, session_id: str) -> dict[str, Any]:
+    def stop(self, session_id: str) -> "dict[str, Any]":
         request_id = uuid.uuid4().hex
         if not self._valid_session(session_id):
             return _json_result(request_id, False, "invalid_session", "会话名称不合法。")
@@ -270,7 +269,7 @@ class AgentSessionManager:
             return _json_result(request_id, False, "stop_failed", str(exc))
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: "list[str] | None" = None) -> int:
     parser = argparse.ArgumentParser(prog="ming-agent-runtime")
     parser.add_argument("action", choices=("create", "status", "stop"))
     parser.add_argument("session_id", nargs="?")

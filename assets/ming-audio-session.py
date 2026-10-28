@@ -23,7 +23,7 @@ DEFAULT_LOG_PATH = Path.home() / ".cache" / "ming-os" / "audio-session.log"
 def default_runner(argv, timeout=COMMAND_TIMEOUT):
     try:
         completed = subprocess.run(
-            list(argv), capture_output=True, text=True, timeout=timeout, check=False)
+            list(argv), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout, check=False)
         return completed.returncode, completed.stdout.strip(), completed.stderr.strip()
     except subprocess.TimeoutExpired:
         return 1, "", "音频会话检查超时。"

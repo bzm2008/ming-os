@@ -47,7 +47,7 @@ def run_command(command, timeout=8):
     try:
         result = subprocess.run(
             command,
-            capture_output=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True,
             errors="replace",
             timeout=timeout,
@@ -63,7 +63,7 @@ def run_command_with_input(command, input_text, timeout=8):
         result = subprocess.run(
             command,
             input=input_text,
-            capture_output=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True,
             errors="replace",
             timeout=timeout,

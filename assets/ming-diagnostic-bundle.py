@@ -17,7 +17,7 @@ def main():
         report = {"schema": "ming.diagnostic.v1", "commands": {}}
         for name, command in (("uname", ["uname", "-a"]), ("memory", ["free", "-h"]), ("failed", ["systemctl", "--failed", "--no-pager"])):
             try:
-                result = subprocess.run(command, capture_output=True, text=True, timeout=5, check=False)
+                result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=5, check=False)
                 report["commands"][name] = {"returncode": result.returncode, "stdout": result.stdout[-20000:], "stderr": result.stderr[-4000:]}
             except (OSError, subprocess.SubprocessError) as error:
                 report["commands"][name] = {"error": str(error)}

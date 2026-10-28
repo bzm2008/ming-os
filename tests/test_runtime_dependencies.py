@@ -101,7 +101,7 @@ def run_backend_validator(root):
         [sys.executable, "-", str(root)],
         input=desktop_backend_validator_source(),
         text=True,
-        capture_output=True,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         check=False,
     )
 

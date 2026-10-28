@@ -28,7 +28,7 @@ def gnu_coreutils_probe():
     for probe in (["realpath", "-m", "."], ["du", "-sb", "."]):
         try:
             completed = subprocess.run(
-                prefix + probe, capture_output=True, text=True, timeout=10
+                prefix + probe, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=10
             )
         except (OSError, subprocess.SubprocessError):
             return False
@@ -44,7 +44,7 @@ class OtaBackupTests(unittest.TestCase):
             try:
                 probe = subprocess.run(
                     ["wsl.exe", "-d", "Ubuntu", "--", "sh", "-c", "test -r /etc/passwd"],
-                    capture_output=True,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     check=False,
                     timeout=5,
                 )
@@ -76,7 +76,7 @@ class OtaBackupTests(unittest.TestCase):
             subprocess.run(
                 ["wsl.exe", "ln", "-s", "Documents/note.txt", self.shell_path(link)],
                 check=True,
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             )
         else:
             link.symlink_to("Documents/note.txt")
@@ -111,7 +111,7 @@ class OtaBackupTests(unittest.TestCase):
             command,
             env=process_env,
             text=True,
-            capture_output=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             check=False,
         )
 
@@ -210,7 +210,7 @@ class OtaBackupTests(unittest.TestCase):
             subprocess.run(
                 ["wsl.exe", "ln", "-snf", ".profile", self.shell_path(link)],
                 check=True,
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             )
         else:
             link.unlink()
@@ -241,7 +241,7 @@ class OtaBackupTests(unittest.TestCase):
             subprocess.run(
                 ["wsl.exe", "ln", "-s", self.shell_path(real_target), self.shell_path(link_target)],
                 check=True,
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             )
         else:
             link_target.symlink_to(real_target, target_is_directory=True)
@@ -434,7 +434,7 @@ class OtaModuleContracts(unittest.TestCase):
         module_check = subprocess.run(
             [*runner, "-n", shell_path(OTA_MODULE)],
             text=True,
-            capture_output=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             check=False,
         )
         self.assertEqual(module_check.returncode, 0, module_check.stderr)
@@ -448,7 +448,7 @@ class OtaModuleContracts(unittest.TestCase):
             cli_check = subprocess.run(
                 [*runner, "-n", shell_path(cli_path)],
                 text=True,
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 check=False,
             )
             self.assertEqual(cli_check.returncode, 0, cli_check.stderr)
@@ -457,7 +457,7 @@ class OtaModuleContracts(unittest.TestCase):
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 check=False,
             )
             self.assertEqual(help_check.returncode, 0, help_check.stderr)

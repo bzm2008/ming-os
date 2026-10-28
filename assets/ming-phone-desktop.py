@@ -2228,7 +2228,7 @@ def window_is_ready(item):
     name = item.get("name", "").lower()
     tokens = {
         basename,
-        basename.removeprefix("ming-"),
+        basename[len("ming-"):] if basename.startswith("ming-") else basename,
         name,
         name.split()[0] if name else "",
     }

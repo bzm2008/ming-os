@@ -168,7 +168,7 @@ class DesktopSessionStabilityContracts(unittest.TestCase):
                 path = str(bindir) if minimal_path else f"{bindir}:/usr/bin:/bin"
                 return subprocess.run(
                     ["/bin/bash", str(harness)],
-                    capture_output=True,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     text=True,
                     env=dict(os.environ, PATH=path),
                 )
@@ -319,7 +319,7 @@ class DesktopSessionStabilityContracts(unittest.TestCase):
                 )
                 return subprocess.run(
                     ["/bin/bash", str(script), str(wallpaper)],
-                    capture_output=True,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     text=True,
                     env=env,
                     timeout=60,

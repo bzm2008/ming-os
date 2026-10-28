@@ -45,7 +45,7 @@ PROTECTED_AUTOSTART = {
 def default_runner(argv, timeout=8):
     try:
         completed = subprocess.run(
-            list(argv), capture_output=True, text=True, timeout=timeout, check=False)
+            list(argv), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout, check=False)
         return completed.returncode, completed.stdout.strip(), completed.stderr.strip()
     except Exception as exc:
         return 1, "", str(exc)

@@ -37,7 +37,7 @@ LOCAL_USER_PATTERN = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 def _run(command, timeout=20):
     completed = subprocess.run(
         list(command),
-        capture_output=True,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         check=False,
         text=True,
         timeout=timeout,

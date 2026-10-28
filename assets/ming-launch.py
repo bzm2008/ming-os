@@ -415,7 +415,7 @@ def verify_package_owned_system_desktop(path, system_dir=SYSTEM_APPLICATION_DIR,
 def _run_dpkg_query(arguments, timeout=2):
     try:
         completed = subprocess.run(
-            ["/usr/bin/dpkg-query", *arguments], capture_output=True, text=True,
+            ["/usr/bin/dpkg-query", *arguments], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
             timeout=timeout, check=False, shell=False)
         return completed.returncode, completed.stdout, completed.stderr
     except (OSError, subprocess.SubprocessError) as exc:
@@ -889,7 +889,7 @@ def probe_window_async(
             returncode = process.poll() if hasattr(process, "poll") else None
             try:
                 result = subprocess.run(
-                    ["wmctrl", "-lx", "-p"], capture_output=True, text=True, timeout=1,
+                    ["wmctrl", "-lx", "-p"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=1,
                     check=False, shell=False,
                 )
                 if window_matches(result.stdout, pid=pid, desktop_file=desktop_file):

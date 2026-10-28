@@ -312,7 +312,7 @@ def _default_apk_metadata(path):
             continue
         try:
             completed = subprocess.run(
-                list(command), capture_output=True, text=True, timeout=20,
+                list(command), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=20,
                 check=False, shell=False,
             )
         except (OSError, subprocess.SubprocessError):
@@ -781,7 +781,7 @@ class AndroidRuntime:
         """Read exact status lines from Waydroid, never a loose substring."""
         try:
             rc, output, _error = self.runner(
-                ("waydroid", "status"), capture_output=True, text=True, timeout=20
+                ("waydroid", "status"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=20
             )
         except (OSError, subprocess.SubprocessError):
             return "unavailable"
@@ -867,7 +867,7 @@ class AndroidRuntime:
         self._last_list_error = None
         try:
             rc, output, _error = self.runner(
-                ("waydroid", "app", "list"), capture_output=True, text=True, timeout=30
+                ("waydroid", "app", "list"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=30
             )
         except subprocess.TimeoutExpired:
             self._last_list_error = "timeout"
@@ -1095,7 +1095,7 @@ class AndroidRuntime:
         try:
             rc, output, error = self.runner(
                 ("waydroid", "app", "remove", package),
-                capture_output=True, text=True, timeout=120,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=120,
             )
         except (OSError, subprocess.SubprocessError):
             return False
@@ -1140,7 +1140,7 @@ class AndroidRuntime:
                 try:
                     rc, output, error = self.runner(
                         ("waydroid", "app", "install", str(artifact)),
-                        capture_output=True, text=True, timeout=900,
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=900,
                     )
                 except subprocess.TimeoutExpired as exc:
                     self._cleanup_install_files(app_dir, metadata_path, package, remove_launchers=not had_metadata)
@@ -1242,7 +1242,7 @@ class AndroidRuntime:
         try:
             rc, output, error = self.runner(
                 ("waydroid", "app", "remove", package),
-                capture_output=True, text=True, timeout=120,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=120,
             )
         except subprocess.TimeoutExpired as exc:
             self._log(package, "uninstall", "uninstall_timeout", exc)
@@ -1285,7 +1285,7 @@ class AndroidRuntime:
         """Read back the Waydroid session instead of trusting cage's rc."""
         try:
             rc, output, _error = self.runner(
-                ("waydroid", "status"), capture_output=True, text=True, timeout=20
+                ("waydroid", "status"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=20
             )
         except (OSError, subprocess.SubprocessError):
             return False
@@ -1307,7 +1307,7 @@ class AndroidRuntime:
         pattern = "cage.*waydroid.*" + re.escape(str(package))
         try:
             rc, output, _error = self.runner(
-                ("pgrep", "-af", pattern), capture_output=True, text=True, timeout=20
+                ("pgrep", "-af", pattern), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=20
             )
         except (OSError, subprocess.SubprocessError):
             return None
@@ -1329,7 +1329,7 @@ class AndroidRuntime:
         try:
             rc, output, _error = self.runner(
                 ("xdotool", "search", "--name", str(package)),
-                capture_output=True, text=True, timeout=20,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=20,
             )
         except (OSError, subprocess.SubprocessError):
             return None
@@ -1451,7 +1451,7 @@ class AndroidRuntime:
         try:
             rc, output, _error = self.runner(
                 ("ps", "-p", str(pid), "-o", "args="),
-                capture_output=True, text=True, timeout=20,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=20,
             )
         except subprocess.TimeoutExpired:
             return {"unknown": True}
@@ -1575,7 +1575,7 @@ class AndroidRuntime:
                         return {"ok": False, "state": "launch_failed", "error": "Android 应用启动后立即退出。"}
                     self.sleeper(0.1)
             elif not self.production:
-                rc, output, error = self.runner(command, capture_output=True, text=True, timeout=60)
+                rc, output, error = self.runner(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
                 if rc != 0:
                     self._release_lock(lock_path, lock_fd)
                     self._log(package, "launch", "failed", error or output)

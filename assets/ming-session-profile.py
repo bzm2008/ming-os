@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Small, read-only desktop resource policy probe for Ming OS."""
 
-from __future__ import annotations
 
 import json
 import re
@@ -22,7 +21,7 @@ class CommandResult:
 def run_command(argv, timeout=2):
     try:
         completed = subprocess.run(
-            list(argv), capture_output=True, text=True, timeout=timeout,
+            list(argv), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout,
             check=False, shell=False,
         )
     except FileNotFoundError:

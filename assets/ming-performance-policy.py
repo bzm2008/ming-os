@@ -7,7 +7,6 @@ cpufreq, ionice or renice support is reported as a degradation rather than a
 desktop startup failure.
 """
 
-from __future__ import annotations
 
 import argparse
 import json
@@ -37,10 +36,10 @@ def _effective_uid() -> int:
     return -1
 
 
-def _run(command: Sequence[str], timeout: float = 1.0) -> tuple[int, str, str]:
+def _run(command: Sequence[str], timeout: float = 1.0) -> "tuple[int, str, str]":
     try:
         completed = subprocess.run(
-            list(command), check=False, capture_output=True, text=True,
+            list(command), check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
             timeout=max(0.1, float(timeout)),
         )
     except FileNotFoundError as exc:
@@ -56,12 +55,12 @@ class PerformancePolicy:
     def __init__(
         self,
         *,
-        proc_root: pathlib.Path | str = "/proc",
-        runtime_dir: pathlib.Path | str = "/run/ming-os/resource-policy",
-        cgroup_root: pathlib.Path | str = "/sys/fs/cgroup",
-        status_path: pathlib.Path | str = "/run/ming-os/resource-policy.json",
-        command_runner: Callable[[Sequence[str], float], tuple[int, str, str]] = _run,
-        uid_getter: Callable[[], int] | None = None,
+        proc_root: "pathlib.Path | str" = "/proc",
+        runtime_dir: "pathlib.Path | str" = "/run/ming-os/resource-policy",
+        cgroup_root: "pathlib.Path | str" = "/sys/fs/cgroup",
+        status_path: "pathlib.Path | str" = "/run/ming-os/resource-policy.json",
+        command_runner: "Callable[[Sequence[str], float], tuple[int, str, str]]" = _run,
+        uid_getter: "Callable[[], int] | None" = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self.proc_root = pathlib.Path(proc_root)
@@ -87,7 +86,7 @@ class PerformancePolicy:
         except OSError:
             return ""
 
-    def _proc_info(self, pid: int) -> dict[str, Any]:
+    def _proc_info(self, pid: int) -> "dict[str, Any]":
         stat = self._read_text(self._proc_dir(pid) / "stat")
         status = self._read_text(self._proc_dir(pid) / "status")
         if not stat or ")" not in stat:
@@ -113,7 +112,7 @@ class PerformancePolicy:
             starttime = ""
         return {"exists": True, "name": name, "uid": uid, "nice": nice, "starttime": starttime}
 
-    def _validate_pid(self, pid: int, starttime: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    def _validate_pid(self, pid: int, starttime: str) -> "tuple[dict[str, Any] | None, dict[str, Any] | None]":
         info = self._proc_info(pid)
         if not info.get("exists"):
             return None, self._result(False, "E_PID_MISSING", "进程不存在。")
@@ -127,12 +126,12 @@ class PerformancePolicy:
         return info, None
 
     @staticmethod
-    def _result(ok: bool, error_code: str = "", reason: str = "", **values: Any) -> dict[str, Any]:
+    def _result(ok: bool, error_code: str = "", reason: str = "", **values: Any) -> "dict[str, Any]":
         payload = {"ok": bool(ok), "error_code": error_code, "reason": reason}
         payload.update(values)
         return payload
 
-    def _load_json(self, name: str) -> dict[str, Any]:
+    def _load_json(self, name: str) -> "dict[str, Any]":
         path = self.runtime_dir / name
         try:
             value = json.loads(path.read_text(encoding="utf-8"))
@@ -141,7 +140,7 @@ class PerformancePolicy:
             return {}
 
     @staticmethod
-    def _write_json(target: pathlib.Path, value: dict[str, Any]) -> bool:
+    def _write_json(target: pathlib.Path, value: "dict[str, Any]") -> bool:
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
             tmp = target.with_suffix(target.suffix + ".tmp.%s" % os.getpid())
@@ -151,11 +150,11 @@ class PerformancePolicy:
             return False
         return True
 
-    def _save_json(self, name: str, value: dict[str, Any]) -> bool:
+    def _save_json(self, name: str, value: "dict[str, Any]") -> bool:
         target = self.runtime_dir / name
         return self._write_json(target, value)
 
-    def _prune_expired_leases(self, leases: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    def _prune_expired_leases(self, leases: "dict[str, Any]") -> "tuple[dict[str, Any], bool]":
         now = self.clock()
         changed = False
         for token, lease in list(leases.items()):
@@ -181,9 +180,9 @@ class PerformancePolicy:
 
     def _publish_status(
         self,
-        leases: dict[str, Any] | None = None,
-        backgrounds: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+        leases: "dict[str, Any] | None" = None,
+        backgrounds: "dict[str, Any] | None" = None,
+    ) -> "dict[str, Any]":
         leases = leases if isinstance(leases, dict) else self._load_json("leases.json")
         backgrounds = backgrounds if isinstance(backgrounds, dict) else self._load_json("background.json")
         cgroup = self.cgroup_status()
@@ -213,7 +212,7 @@ class PerformancePolicy:
             return False
         return int(rc) == 0
 
-    def begin(self, pid: int, starttime: str, reason: str) -> dict[str, Any]:
+    def begin(self, pid: int, starttime: str, reason: str) -> "dict[str, Any]":
         info, error = self._validate_pid(pid, starttime)
         if error:
             return error
@@ -238,7 +237,7 @@ class PerformancePolicy:
         self._publish_status(leases=leases)
         return self._result(True, token=token, degraded=degraded, expires_in=1.5)
 
-    def end(self, token: str) -> dict[str, Any]:
+    def end(self, token: str) -> "dict[str, Any]":
         leases = self._load_json("leases.json")
         lease = leases.pop(token, None)
         if not isinstance(lease, dict):
@@ -252,7 +251,7 @@ class PerformancePolicy:
         self._publish_status(leases=leases)
         return self._result(True, restored=True)
 
-    def apply_background(self, pid: int, starttime: str, desktop_file: str, visible: bool) -> dict[str, Any]:
+    def apply_background(self, pid: int, starttime: str, desktop_file: str, visible: bool) -> "dict[str, Any]":
         info, error = self._validate_pid(pid, starttime)
         if error:
             return error
@@ -286,7 +285,7 @@ class PerformancePolicy:
         self._publish_status(backgrounds=backgrounds)
         return self._result(True, visible=False, degraded=degraded)
 
-    def cgroup_status(self) -> dict[str, Any]:
+    def cgroup_status(self) -> "dict[str, Any]":
         controllers_file = self.cgroup_root / "cgroup.controllers"
         try:
             controllers = sorted(set(controllers_file.read_text(encoding="ascii").split()))
@@ -302,7 +301,7 @@ class PerformancePolicy:
                 degraded.append("missing-%s-controller" % controller)
         return {"version": version, "controllers": controllers, "degraded": list(dict.fromkeys(degraded))}
 
-    def status(self) -> dict[str, Any]:
+    def status(self) -> "dict[str, Any]":
         leases = self._load_json("leases.json")
         leases, changed = self._prune_expired_leases(leases)
         if changed:
@@ -310,7 +309,7 @@ class PerformancePolicy:
         backgrounds = self._load_json("background.json")
         return self._publish_status(leases=leases, backgrounds=backgrounds)
 
-    def prefetch_status(self) -> dict[str, Any]:
+    def prefetch_status(self) -> "dict[str, Any]":
         rotational = []
         for path in pathlib.Path("/sys/block").glob("*/queue/rotational"):
             try:
@@ -321,12 +320,12 @@ class PerformancePolicy:
         return {"ok": True, "enabled": bool(rotational), "backend": "posix_fadvise", "hdd_devices": rotational}
 
 
-def _print(payload: dict[str, Any], stdout: Any) -> int:
+def _print(payload: "dict[str, Any]", stdout: Any) -> int:
     print(json.dumps(payload, ensure_ascii=False, sort_keys=True), file=stdout)
     return 0 if payload.get("ok") else 2
 
 
-def main(argv: Sequence[str] | None = None, *, service: PerformancePolicy | None = None, stdout: Any = None) -> int:
+def main(argv: "Sequence[str] | None" = None, *, service: "PerformancePolicy | None" = None, stdout: Any = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     stdout = stdout or sys.stdout
     service = service or PerformancePolicy()

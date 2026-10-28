@@ -28,7 +28,6 @@
 默认**只比对不写入**：缺快照即失败，避免"没写过"被当成"通过"。
 """
 
-from __future__ import annotations
 
 import hashlib
 import json
@@ -520,7 +519,7 @@ class DeterminismTests(unittest.TestCase):
                         "--quiet",
                     ],
                     env=env,
-                    capture_output=True,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     text=True,
                 )
                 self.assertEqual(proc.returncode, 0, "生成器退出码非 0：%s" % proc.stderr)

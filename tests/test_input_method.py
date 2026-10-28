@@ -242,7 +242,7 @@ class MingInputMethodContractTests(unittest.TestCase):
                         *args,
                     ],
                     text=True,
-                    capture_output=True,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     check=False,
                     env=process_env,
                 )
@@ -250,7 +250,7 @@ class MingInputMethodContractTests(unittest.TestCase):
                 result = subprocess.run(
                     ["bash", str(script), *args],
                     text=True,
-                    capture_output=True,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     env=env,
                     check=False,
                 )

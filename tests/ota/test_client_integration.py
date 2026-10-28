@@ -65,7 +65,7 @@ def _canonical(manifest: dict) -> bytes:
     try:
         out = subprocess.run(
             ["jq", "-S", "del(.signature, .minisign_signature)"],
-            input=json.dumps(manifest), capture_output=True, text=True, check=True)
+            input=json.dumps(manifest), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, check=True)
         return out.stdout.encode()
     except (OSError, subprocess.CalledProcessError):
         clean = {k: v for k, v in manifest.items()
@@ -215,7 +215,7 @@ class OtaClientIntegration(unittest.TestCase):
         if extra:
             cmd += extra
         cmd.append("https://ming.sca-hub.cn:%d%s" % (self.server_port, path))
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=30)
 
     # ---- CLI generation -------------------------------------------------
     def _generated_cli(self) -> str:
@@ -287,7 +287,7 @@ class OtaClientIntegration(unittest.TestCase):
         # inject URL override so api_url/download_url point at the mock server.
         return subprocess.run(
             ["bash", str(cli_path), *args],
-            capture_output=True, text=True, timeout=timeout, env=e)
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout, env=e)
 
     # helper: rewrite download_url in manifest to the live mock server port
     def point_manifest_at_server(self):
@@ -331,7 +331,7 @@ class TestApiUrl(OtaClientIntegration):
             cli.read_text().split('case "${1:-help}" in', 1)[0]
             + "\nset_config '.update_server' 'https://evil.example.com'\n"
             + "api_url\n", encoding="utf-8", newline="\n")
-        r = subprocess.run(["bash", str(script)], capture_output=True,
+        r = subprocess.run(["bash", str(script)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                            text=True, timeout=30,
                            env={**os.environ, "HOME": str(self.tmp / "home")})
         self.assertNotEqual(0, r.returncode,
@@ -344,7 +344,7 @@ class TestApiUrl(OtaClientIntegration):
         script.write_text(
             cli.read_text().split('case "${1:-help}" in', 1)[0]
             + "\napi_url\n", encoding="utf-8", newline="\n")
-        r = subprocess.run(["bash", str(script)], capture_output=True,
+        r = subprocess.run(["bash", str(script)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                            text=True, timeout=30,
                            env={**os.environ, "HOME": str(self.tmp / "home")})
         self.assertEqual(0, r.returncode, r.stderr)
@@ -360,7 +360,7 @@ class TestApiUrl(OtaClientIntegration):
                 script.write_text(
                     cli.read_text().split('case "${1:-help}" in', 1)[0]
                     + "\napi_url\n", encoding="utf-8", newline="\n")
-                r = subprocess.run(["bash", str(script)], capture_output=True,
+                r = subprocess.run(["bash", str(script)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    text=True, timeout=30,
                                    env={**os.environ, "HOME": str(self.tmp / "home")})
                 self.assertNotEqual(0, r.returncode,
@@ -383,7 +383,7 @@ class TestDiscoverySchema(OtaClientIntegration):
         cli = self.make_cli()
         script = self._schema_only_script(cli)
         r = subprocess.run(["bash", str(script), str(self.manifest)],
-                           capture_output=True, text=True, timeout=30)
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=30)
         self.assertEqual(0, r.returncode, "valid manifest rejected: %s" % r.stderr)
 
     def test_missing_fields_are_rejected(self):
@@ -397,7 +397,7 @@ class TestDiscoverySchema(OtaClientIntegration):
                 cli = self.make_cli()
                 script = self._schema_only_script(cli)
                 r = subprocess.run(["bash", str(script), str(bad)],
-                                   capture_output=True, text=True, timeout=30)
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=30)
                 self.assertNotEqual(0, r.returncode,
                                     "manifest missing %s was accepted" % field)
 
@@ -418,7 +418,7 @@ class TestDiscoverySchema(OtaClientIntegration):
             + "verify_signed_ota_manifest \"$1\"\n",
             encoding="utf-8", newline="\n")
         c = subprocess.run(["bash", str(script), str(body_file)],
-                           capture_output=True, text=True, timeout=30)
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=30)
         self.assertEqual("system_manifest", c.stdout.splitlines()[0],
                          "bad_signature body should pass schema: %s" % c.stdout)
         self.assertNotEqual(0, c.returncode,
@@ -455,7 +455,7 @@ class TestVerifySignature(OtaClientIntegration):
         cli = self.make_cli()
         script = self._verify_script(cli, key)
         r = subprocess.run(["bash", str(script), str(self.manifest)],
-                           capture_output=True, text=True, timeout=30)
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=30)
         self.assertEqual(0, r.returncode,
                          "real minisign could not verify our manifest: %s" % r.stderr)
 
@@ -469,7 +469,7 @@ class TestVerifySignature(OtaClientIntegration):
         cli = self.make_cli()
         script = self._verify_script(cli, key)
         r = subprocess.run(["bash", str(script), str(tampered)],
-                           capture_output=True, text=True, timeout=30)
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=30)
         self.assertNotEqual(0, r.returncode,
                             "tampered manifest accepted: %s" % r.stdout)
 
@@ -478,7 +478,7 @@ class TestVerifySignature(OtaClientIntegration):
         cli = self.make_cli()
         script = self._verify_script(cli, key)
         r = subprocess.run(["bash", str(script), str(self.manifest)],
-                           capture_output=True, text=True, timeout=30)
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=30)
         self.assertNotEqual(0, r.returncode)
         self.assertIn("公钥缺失", r.stderr, r.stderr)
 
@@ -490,7 +490,7 @@ class TestVerifySignature(OtaClientIntegration):
         cli = self.make_cli()
         script = self._verify_script(cli, link)
         r = subprocess.run(["bash", str(script), str(self.manifest)],
-                           capture_output=True, text=True, timeout=30)
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=30)
         self.assertNotEqual(0, r.returncode,
                             "symlinked pubkey accepted (TOCTOU vector)")
 
@@ -503,7 +503,7 @@ class TestVerifySignature(OtaClientIntegration):
         cli = self.make_cli()
         script = self._verify_script(cli, key)
         r = subprocess.run(["bash", str(script), str(self.manifest)],
-                           capture_output=True, text=True, timeout=30)
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=30)
         if os.geteuid() == 0:
             self.assertEqual(0, r.returncode,
                              "root-owned key rejected by verify_signed_ota_manifest: %s"

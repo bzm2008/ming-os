@@ -218,7 +218,7 @@ def _desktop_directories():
     try:
         resolved = subprocess.run(
             ["xdg-user-dir", "DESKTOP"],
-            capture_output=True, text=True, timeout=1, check=False,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=1, check=False,
         )
     except (OSError, subprocess.SubprocessError):
         resolved = None

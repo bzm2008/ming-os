@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Unified JSON CLI for the Ming OS Agent integration."""
 
-from __future__ import annotations
 
 import argparse
 import configparser

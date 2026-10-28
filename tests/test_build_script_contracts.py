@@ -31,7 +31,7 @@ def host_runs_build_payloads():
             return False
     for probe in (["du", "-sb", "."], ["sha256sum", "--version"]):
         try:
-            completed = subprocess.run(probe, capture_output=True, text=True, timeout=10)
+            completed = subprocess.run(probe, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=10)
         except (OSError, subprocess.SubprocessError):
             return False
         if completed.returncode != 0:
@@ -70,7 +70,7 @@ class BuildScriptContractTests(unittest.TestCase):
             cwd=str(cwd),
             check=False,
             input=script,
-            capture_output=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
             errors="replace",

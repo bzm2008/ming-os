@@ -307,7 +307,7 @@ class InstalledDesktopMigrationTests(unittest.TestCase):
             if os.name == "nt":
                 converted = subprocess.run(
                     [bash, "-lc", 'cygpath -u -- "$1"', "--", str(root)],
-                    capture_output=True,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     text=True,
                     encoding="utf-8",
                     errors="replace",
@@ -351,7 +351,7 @@ class InstalledDesktopMigrationTests(unittest.TestCase):
             environment["MING_TEST_MARKER"] = f"{root_for_bash}/after-unsafe-ownership-repair"
             result = subprocess.run(
                 [bash, f"{root_for_bash}/exercise-repair-ownership.sh"],
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf-8",
                 errors="replace",

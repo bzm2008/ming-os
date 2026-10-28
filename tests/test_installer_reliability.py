@@ -1344,14 +1344,14 @@ class InstallerReceiptContracts(unittest.TestCase):
             success = subprocess.run(
                 [sys.executable, "-c", probe, str(job_path)],
                 env=environment,
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True,
                 timeout=15,
             )
             failure = subprocess.run(
                 [sys.executable, "-c", probe, str(job_path)],
                 env={**environment, "STUB_FAIL": "1"},
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True,
                 timeout=15,
             )
@@ -1519,7 +1519,7 @@ class InstallerReceiptContracts(unittest.TestCase):
                 )
             )
             return subprocess.run(
-                [shell, "-c", script], capture_output=True, text=True, timeout=15
+                [shell, "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=15
             )
 
         with tempfile.TemporaryDirectory() as directory:

@@ -24,7 +24,7 @@ def bash_major_version():
     """
     try:
         completed = subprocess.run(
-            ["/bin/bash", "--version"], capture_output=True, text=True, timeout=10
+            ["/bin/bash", "--version"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=10
         )
     except (OSError, subprocess.SubprocessError):
         return 0
@@ -418,7 +418,7 @@ fi
             environment["HOME"] = str(root / "home")
             for command in (["bash", str(control_path), "status", "--json"],
                             ["bash", str(health_path), "--json"]):
-                result = subprocess.run(command, capture_output=True, text=True, env=environment, timeout=10)
+                result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, env=environment, timeout=10)
                 self.assertEqual(0, result.returncode, result.stderr)
                 payload = json.loads(result.stdout)
                 self.assertIsInstance(payload, dict)

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Ming Store UI shell and dependency-free presentation controller."""
 
-from __future__ import annotations
 
 import argparse
 import importlib
@@ -484,7 +483,7 @@ class StoreController:
         try:
             completed = self.command_runner(
                 ("/usr/local/bin/ming-refresh-desktop-state",),
-                capture_output=True, text=True, timeout=60, check=False, shell=False,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=60, check=False, shell=False,
             )
         except TypeError:
             # Small test doubles and the legacy runner accept only command/timeout.
@@ -604,7 +603,7 @@ class StoreController:
         try:
             completed = subprocess.run(
                 ["dpkg", "--compare-versions", str(installed), "lt", str(candidate)],
-                capture_output=True, text=True, timeout=10, check=False, shell=False,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=10, check=False, shell=False,
             )
         except (OSError, subprocess.SubprocessError):
             return False
@@ -844,7 +843,7 @@ class StoreController:
         command = self.diagnostic_command(upload=upload, confirmed=confirmed)
         try:
             completed = self.command_runner(
-                command, capture_output=True, text=True, timeout=timeout,
+                command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout,
                 check=False, shell=False,
             )
         except (OSError, subprocess.SubprocessError) as exc:
@@ -863,7 +862,7 @@ class StoreController:
                 "dpkg-deb", "--field", str(path),
                 "Package", "Version", "Architecture", "Description",
             ],
-            capture_output=True, text=True, timeout=15, check=False, shell=False,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=15, check=False, shell=False,
         )
         if completed.returncode != 0:
             raise ValueError("无法读取 DEB 软件信息。")
@@ -1051,7 +1050,7 @@ class StoreController:
             command = self.authorization_command(action, payload["request_id"])
             self._report_progress(progress_callback, "awaiting_authorization")
             completed = self.command_runner(
-                command, capture_output=True, text=True, timeout=timeout,
+                command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout,
                 check=False, shell=False,
             )
             self._report_progress(progress_callback, "readback")
@@ -1136,7 +1135,7 @@ class StoreController:
         try:
             completed = self.command_runner(
                 ["/usr/local/bin/ming-authorized-action", "package", "install", str(staged)],
-                capture_output=True, text=True, timeout=timeout, check=False, shell=False,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout, check=False, shell=False,
             )
             raw = (completed.stdout or completed.stderr or "").strip().splitlines()
             try:

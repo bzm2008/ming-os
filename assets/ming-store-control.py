@@ -6,7 +6,6 @@ helper reloads the request and catalog from fixed local locations, resolves
 the APT candidate itself, performs the mutation, and verifies the result.
 """
 
-from __future__ import annotations
 
 import argparse
 import calendar
@@ -59,7 +58,7 @@ def _load_core():
 
 def default_runner(command, timeout=300):
     completed = subprocess.run(
-        list(command), capture_output=True, text=True, timeout=timeout,
+        list(command), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout,
         check=False, shell=False,
     )
     return completed.returncode, completed.stdout, completed.stderr

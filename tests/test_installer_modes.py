@@ -366,7 +366,7 @@ class InstallerModeTests(unittest.TestCase):
                     sys.executable, str(MODE_PATH), "write", "--mode", "blank_ab",
                     "--state", str(state), "--partition", str(partition),
                 ],
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True,
                 check=False,
             )

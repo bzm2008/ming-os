@@ -6,7 +6,6 @@ accepts a shell fragment and it keeps foreground control behind an explicit
 per-login grant.
 """
 
-from __future__ import annotations
 
 import json
 import os
@@ -37,7 +36,7 @@ def request_id() -> str:
     return uuid.uuid4().hex
 
 
-def envelope(request: str | None, ok: bool, state: str, message: str, **data: Any) -> dict[str, Any]:
+def envelope(request: "str | None", ok: bool, state: str, message: str, **data: Any) -> "dict[str, Any]":
     result = {
         "protocol": PROTOCOL,
         "request_id": request or request_id(),
@@ -49,7 +48,7 @@ def envelope(request: str | None, ok: bool, state: str, message: str, **data: An
     return result
 
 
-def _atomic_write(path: pathlib.Path, payload: dict[str, Any], mode: int = 0o600) -> None:
+def _atomic_write(path: pathlib.Path, payload: "dict[str, Any]", mode: int = 0o600) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
     try:
@@ -65,7 +64,7 @@ def _atomic_write(path: pathlib.Path, payload: dict[str, Any], mode: int = 0o600
 
 
 class ForegroundGrantManager:
-    def __init__(self, runtime_root: pathlib.Path | str | None = None, uid: int | None = None, audit_path=None):
+    def __init__(self, runtime_root: "pathlib.Path | str | None" = None, uid: "int | None" = None, audit_path=None):
         default_root = pathlib.Path(
             os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
         ) / "ming-os" / "agent"
@@ -81,7 +80,7 @@ class ForegroundGrantManager:
             handle.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
         os.chmod(self.audit_path, 0o600)
 
-    def _read(self) -> dict[str, Any] | None:
+    def _read(self) -> "dict[str, Any] | None":
         try:
             data = json.loads(self.grant_path.read_text(encoding="utf-8"))
         except (OSError, ValueError, TypeError):
@@ -92,7 +91,7 @@ class ForegroundGrantManager:
             return None
         return data
 
-    def grant(self, scopes: Iterable[str], session_id: str, display: str, confirmed: bool = False) -> dict[str, Any]:
+    def grant(self, scopes: Iterable[str], session_id: str, display: str, confirmed: bool = False) -> "dict[str, Any]":
         if not confirmed:
             result = envelope(None, False, "confirmation_required", "授予前台控制权需要明确确认。")
             self._audit("foreground.grant", False, state=result["state"])
@@ -118,13 +117,13 @@ class ForegroundGrantManager:
         self._audit("foreground.grant", True, scopes=grant["scopes"], display=display, session_id=session_id)
         return envelope(None, True, "granted", "前台控制权已授予当前登录会话。", grant=grant)
 
-    def status(self) -> dict[str, Any]:
+    def status(self) -> "dict[str, Any]":
         grant = self._read()
         if grant is None:
             return envelope(None, True, "inactive", "当前没有有效的前台授权。", grant=None)
         return envelope(None, True, "active", "当前登录会话拥有前台授权。", grant=grant)
 
-    def require(self, scope: str, session_id: str, display: str) -> dict[str, Any]:
+    def require(self, scope: str, session_id: str, display: str) -> "dict[str, Any]":
         grant = self._read()
         valid = bool(
             grant
@@ -139,7 +138,7 @@ class ForegroundGrantManager:
         self._audit("foreground.require", True, scope=scope, session_id=session_id, display=display)
         return envelope(None, True, "authorized", "前台授权有效。", scope=scope)
 
-    def revoke(self, session_id: str | None = None) -> dict[str, Any]:
+    def revoke(self, session_id: "str | None" = None) -> "dict[str, Any]":
         grant = self._read()
         if session_id and grant and grant.get("login_session") != session_id:
             return envelope(None, False, "session_mismatch", "不能撤销其他登录会话的授权。")
@@ -152,12 +151,12 @@ class ForegroundGrantManager:
 
 
 class ControlledFiles:
-    def __init__(self, roots: Iterable[pathlib.Path | str] | None = None, max_bytes: int = MAX_FILE_BYTES):
+    def __init__(self, roots: "Iterable[pathlib.Path | str] | None" = None, max_bytes: int = MAX_FILE_BYTES):
         default_roots = [pathlib.Path.home() / name for name in ("Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos")]
         self.roots = tuple(pathlib.Path(item).expanduser().resolve() for item in (roots or default_roots))
         self.max_bytes = int(max_bytes)
 
-    def _safe(self, path: pathlib.Path | str, allow_missing: bool = False) -> pathlib.Path | None:
+    def _safe(self, path: "pathlib.Path | str", allow_missing: bool = False) -> "pathlib.Path | None":
         candidate = pathlib.Path(path).expanduser()
         if not candidate.is_absolute():
             return None
@@ -172,7 +171,7 @@ class ControlledFiles:
             return resolved
         return None
 
-    def read(self, path: pathlib.Path | str) -> dict[str, Any]:
+    def read(self, path: "pathlib.Path | str") -> "dict[str, Any]":
         safe = self._safe(path)
         if safe is None or not safe.is_file():
             return envelope(None, False, "path_rejected", "文件路径不在受控范围内。")
@@ -183,7 +182,7 @@ class ControlledFiles:
         except (OSError, UnicodeDecodeError) as exc:
             return envelope(None, False, "read_failed", str(exc))
 
-    def list(self, path: pathlib.Path | str) -> dict[str, Any]:
+    def list(self, path: "pathlib.Path | str") -> "dict[str, Any]":
         safe = self._safe(path)
         if safe is None or not safe.is_dir():
             return envelope(None, False, "path_rejected", "目录路径不在受控范围内。")
@@ -194,7 +193,7 @@ class ControlledFiles:
             entries.append({"name": item.name, "path": str(item), "directory": item.is_dir(), "size": item.stat().st_size if item.is_file() else None})
         return envelope(None, True, "ready", "目录已读取。", path=str(safe), entries=entries)
 
-    def write(self, path: pathlib.Path | str, content: str, confirmed: bool = False) -> dict[str, Any]:
+    def write(self, path: "pathlib.Path | str", content: str, confirmed: bool = False) -> "dict[str, Any]":
         if not confirmed:
             return envelope(None, False, "confirmation_required", "写入文件需要明确确认。")
         if not isinstance(content, str) or len(content.encode("utf-8")) > self.max_bytes:
@@ -251,9 +250,9 @@ class ControlledFiles:
             return envelope(None, False, f"{action}_failed", str(exc))
 
 
-def run_fixed(command: list[str], timeout: float = 8, env: dict[str, str] | None = None) -> dict[str, Any]:
+def run_fixed(command: "list[str]", timeout: float = 8, env: "dict[str, str] | None" = None) -> "dict[str, Any]":
     try:
-        completed = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout, check=False)
+        completed = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         return {"ok": False, "state": "runtime_missing", "error": str(exc)}
     return {"ok": completed.returncode == 0, "state": "ready" if completed.returncode == 0 else "action_failed", "stdout": completed.stdout.strip(), "stderr": completed.stderr.strip(), "returncode": completed.returncode}

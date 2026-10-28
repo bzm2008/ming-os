@@ -271,7 +271,7 @@ class PerformancePolicyBuildContracts(unittest.TestCase):
             completed = subprocess.run(
                 [str(git_bash), git_path(wrapper_path), "check"],
                 check=False,
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True,
                 env=environment,
                 cwd=root,

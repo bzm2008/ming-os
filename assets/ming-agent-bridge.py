@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Versioned local JSON bridge for isolated Ming agent sessions."""
 
-from __future__ import annotations
 
 import argparse
 import importlib.util
@@ -28,7 +27,7 @@ _runtime = importlib.util.module_from_spec(_runtime_spec)
 _runtime_spec.loader.exec_module(_runtime)
 
 
-def envelope(request_id: str, ok: bool, state: str, message: str, **data: Any) -> dict[str, Any]:
+def envelope(request_id: str, ok: bool, state: str, message: str, **data: Any) -> "dict[str, Any]":
     result = {
         "protocol": PROTOCOL,
         "request_id": request_id,
@@ -44,7 +43,7 @@ def _request_id() -> str:
     return uuid.uuid4().hex
 
 
-def _read_state(runtime_root: pathlib.Path, session_id: str) -> dict[str, Any] | None:
+def _read_state(runtime_root: pathlib.Path, session_id: str) -> "dict[str, Any] | None":
     if not _runtime.SESSION_RE.fullmatch(session_id or ""):
         return None
     path = runtime_root / "sessions" / session_id / "state.json"
@@ -57,7 +56,7 @@ def _read_state(runtime_root: pathlib.Path, session_id: str) -> dict[str, Any] |
     return state
 
 
-def capabilities(runtime_root: pathlib.Path) -> dict[str, Any]:
+def capabilities(runtime_root: pathlib.Path) -> "dict[str, Any]":
     return envelope(
         _request_id(), True, "ready", "agent bridge capabilities are available.",
         capabilities={
@@ -69,7 +68,7 @@ def capabilities(runtime_root: pathlib.Path) -> dict[str, Any]:
     )
 
 
-def _session_or_error(runtime_root: pathlib.Path, session_id: str, foreground_display: str | None) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+def _session_or_error(runtime_root: pathlib.Path, session_id: str, foreground_display: "str | None") -> "tuple[dict[str, Any] | None, dict[str, Any] | None]":
     request_id = _request_id()
     state = _read_state(runtime_root, session_id)
     if state is None:
@@ -79,7 +78,7 @@ def _session_or_error(runtime_root: pathlib.Path, session_id: str, foreground_di
     return state, None
 
 
-def _run(command: list[str], env: dict[str, str], timeout: float = 5.0) -> subprocess.CompletedProcess[str]:
+def _run(command: "list[str]", env: "dict[str, str]", timeout: float = 5.0) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         command,
         env=env,
@@ -92,7 +91,7 @@ def _run(command: list[str], env: dict[str, str], timeout: float = 5.0) -> subpr
     )
 
 
-def _session_env(state: dict[str, Any]) -> dict[str, str]:
+def _session_env(state: "dict[str, Any]") -> "dict[str, str]":
     env = os.environ.copy()
     env.update(
         {
@@ -126,9 +125,9 @@ STORE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+._:-]{0,127}$")
 
 
 def store_action(
-    args: list[str],
+    args: "list[str]",
     controller_factory=None,
-) -> dict[str, Any]:
+) -> "dict[str, Any]":
     request_id = _request_id()
     if not args or args[0] not in {"search", "details", "inventory", "updates", "log", "install", "update", "remove", "refresh"}:
         return envelope(request_id, False, "action_not_allowed", "不允许的商店操作。")
@@ -181,7 +180,7 @@ def store_action(
         return envelope(request_id, False, "store_unavailable", str(exc))
 
 
-def screen_action(args: list[str], runtime_root: pathlib.Path, foreground_display: str | None) -> dict[str, Any]:
+def screen_action(args: "list[str]", runtime_root: pathlib.Path, foreground_display: "str | None") -> "dict[str, Any]":
     if not args or args[0] not in {"status", "windows", "screenshot", "activate", "click", "type", "key"}:
         return envelope(_request_id(), False, "action_not_allowed", "不允许的屏幕操作。")
     action = args[0]
@@ -251,7 +250,7 @@ def screen_action(args: list[str], runtime_root: pathlib.Path, foreground_displa
     return envelope(request_id, True, "ready", "屏幕操作已完成。", display=state["display"], session_id=parsed.session)
 
 
-def dispatch(argv: list[str], runtime_root: pathlib.Path | None = None, foreground_display: str | None = None, store_controller_factory=None) -> dict[str, Any]:
+def dispatch(argv: "list[str]", runtime_root: "pathlib.Path | None" = None, foreground_display: "str | None" = None, store_controller_factory=None) -> "dict[str, Any]":
     runtime_root = pathlib.Path(runtime_root or (pathlib.Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "ming-os" / "agent"))
     foreground_display = os.environ.get("DISPLAY", "") if foreground_display is None else foreground_display
     if not argv:
@@ -265,7 +264,7 @@ def dispatch(argv: list[str], runtime_root: pathlib.Path | None = None, foregrou
     return envelope(_request_id(), False, "action_not_allowed", "不允许的 agent 操作。")
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: "list[str] | None" = None) -> int:
     result = dispatch(list(argv if argv is not None else sys.argv[1:]))
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     return 0 if result["ok"] else 1

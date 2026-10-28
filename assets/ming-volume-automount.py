@@ -199,7 +199,7 @@ def read_partitions():
         "lsblk", "-J", "-o",
         "NAME,TYPE,FSTYPE,UUID,LABEL,MOUNTPOINT,PARTLABEL,PARTTYPE,RM",
     ]
-    completed = subprocess.run(command, check=False, capture_output=True, text=True, timeout=5)
+    completed = subprocess.run(command, check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=5)
     if completed.returncode != 0:
         raise RuntimeError(completed.stderr.strip() or "lsblk failed")
     return _flatten_lsblk(json.loads(completed.stdout).get("blockdevices", []))
@@ -218,7 +218,7 @@ def mount_record(record, runner=None):
     runner = runner or subprocess.run
     target = pathlib.Path(record["target"])
     target.mkdir(mode=0o755, parents=True, exist_ok=True)
-    if subprocess.run(["findmnt", "-rn", str(target)], check=False, capture_output=True).returncode == 0:
+    if subprocess.run(["findmnt", "-rn", str(target)], check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode == 0:
         record["mounted"] = True
         record["changed"] = False
         return record
@@ -229,7 +229,7 @@ def mount_record(record, runner=None):
         record["device"],
         str(target),
     ]
-    completed = runner(command, check=False, capture_output=True, text=True, timeout=15)
+    completed = runner(command, check=False, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=15)
     record["mounted"] = completed.returncode == 0
     record["changed"] = completed.returncode == 0
     if completed.returncode != 0:

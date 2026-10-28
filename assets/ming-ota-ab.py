@@ -326,7 +326,7 @@ def _write_atomic(path, value):
 
 def _mount_uuid(path):
     result = subprocess.run(
-        ["findmnt", "-nro", "UUID", "-T", path], capture_output=True,
+        ["findmnt", "-nro", "UUID", "-T", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, timeout=5, check=False,
     )
     return result.stdout.strip() if result.returncode == 0 else ""

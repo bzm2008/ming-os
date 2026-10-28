@@ -182,7 +182,7 @@ class DisplayController:
             environment = os.environ.copy()
             environment["LC_ALL"] = "C"
             return subprocess.run(
-                argv, text=True, capture_output=True, timeout=8, check=False,
+                argv, universal_newlines=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8, check=False,
                 env=environment)
         except (OSError, subprocess.TimeoutExpired) as exc:
             return subprocess.CompletedProcess(argv, 127, "", str(exc))

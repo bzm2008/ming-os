@@ -15,7 +15,7 @@ def run_command(command, timeout=8):
     environment["LC_ALL"] = "C"
     try:
         result = subprocess.run(
-            command, capture_output=True, text=True, errors="replace",
+            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, errors="replace",
             timeout=timeout, env=environment)
         return result.returncode, result.stdout.strip(), result.stderr.strip()
     except Exception as exc:

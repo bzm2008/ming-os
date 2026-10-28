@@ -297,7 +297,7 @@ class UpdateSingleFlowContractTests(unittest.TestCase):
             }), encoding="utf-8")
             result = subprocess.run(
                 [str(git_bash), git_path(script), "status", "--json"],
-                capture_output=True, timeout=20,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20,
                 env={**os.environ, "HOME": root_posix},
             )
         output = result.stdout.decode("utf-8", errors="replace")
@@ -348,7 +348,7 @@ ota_backup_destination() { return 1; }
             }), encoding="utf-8")
             result = subprocess.run(
                 [str(git_bash), git_path(script), "status", "--json"],
-                capture_output=True, timeout=20,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20,
                 env={**os.environ, "HOME": root_posix},
             )
         self.assertEqual(0, result.returncode, result.stderr.decode("utf-8", errors="replace"))
@@ -389,7 +389,7 @@ check_update() {
             (root / "config").mkdir()
             result = subprocess.run(
                 [str(git_bash), git_path(script), "auto-restart"],
-                capture_output=True, timeout=20,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20,
                 env={**os.environ, "HOME": root_posix},
             )
         self.assertEqual(0, result.returncode, result.stderr.decode("utf-8", errors="replace"))
@@ -448,7 +448,7 @@ check_update() {
             }), encoding="utf-8")
             result = subprocess.run(
                 [str(git_bash), git_path(script), "status", "--json"],
-                capture_output=True, timeout=20,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20,
                 env={**os.environ, "HOME": git_path(home)},
             )
         self.assertEqual(0, result.returncode, result.stderr.decode("utf-8", errors="replace"))
@@ -532,7 +532,7 @@ selected_manifest_path_is_safe() {
             status_script.write_text(status_cli, encoding="utf-8")
             status_result = subprocess.run(
                 [str(git_bash), git_path(status_script), "status", "--json"],
-                capture_output=True, timeout=20,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20,
                 env={**os.environ, "HOME": git_path(home)},
             )
             self.assertEqual(0, status_result.returncode,
@@ -569,7 +569,7 @@ apply_manifest_apt_update() {
             result = subprocess.run(
                 [str(git_bash), git_path(script), "apply", "--manifest",
                  status["manifest_path"], "--sha256", status["manifest_sha256"]],
-                capture_output=True, timeout=20,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20,
                 env={
                     **os.environ,
                     "HOME": git_path(home),

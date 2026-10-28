@@ -59,7 +59,7 @@ MUTATIONS = [
 def run_tests():
     return subprocess.run(
         [sys.executable, "-m", "unittest", "test_notify", "-v"],
-        cwd=HERE, capture_output=True, text=True)
+        cwd=HERE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
 
 
 def main():

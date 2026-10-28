@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-from __future__ import annotations
 """File and navigation model for Ming Files.
 
 The production factory requires Gio/GVfs.  ``LocalFileBackend`` exists so the
@@ -80,14 +79,14 @@ class OperationResult:
     success: bool
     source_uri: str = ""
     target_uri: str = ""
-    error: OperationError | None = None
+    error: "OperationError | None" = None
 
 
 @dataclass(frozen=True)
 class LocationQuery:
     uri: str
-    back: tuple[str, ...]
-    forward: tuple[str, ...]
+    back: "tuple[str, ...]"
+    forward: "tuple[str, ...]"
     search_text: str
     show_hidden: bool
     sort_key: SortKey
@@ -97,7 +96,7 @@ class LocationQuery:
 @dataclass(frozen=True)
 class LocationQueryResult:
     query: LocationQuery
-    items: tuple[FileItem, ...]
+    items: "tuple[FileItem, ...]"
 
 
 class _OperationCancelled(Exception):
@@ -107,7 +106,7 @@ class _OperationCancelled(Exception):
 @dataclass
 class CancellationToken:
     _event: threading.Event = field(default_factory=threading.Event, repr=False)
-    _callbacks: list[Callable[[], None]] = field(default_factory=list, repr=False)
+    _callbacks: "list[Callable[[], None]]" = field(default_factory=list, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def cancel(self):
@@ -985,7 +984,7 @@ def _valid_uri(value):
     return isinstance(value, str) and bool(value) and "://" in value
 
 
-def migrate_location_state(raw: Mapping[str, object] | None, home_uri: str):
+def migrate_location_state(raw: "Mapping[str, object] | None", home_uri: str):
     """Migrate persisted UI state only; this function never moves user files."""
     raw = raw if isinstance(raw, Mapping) else {}
     location = raw.get("location_uri", raw.get("location", home_uri))

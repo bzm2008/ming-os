@@ -44,7 +44,7 @@ class Ota2641CompatibilityTests(unittest.TestCase):
             )
             return subprocess.run(
                 [str(GIT_BASH), git_path(script), source, target, source_build_id, target_build_id],
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
@@ -112,7 +112,7 @@ minisign() { return 0; }
             script.write_text(cli, encoding="utf-8", newline="\n")
             result = subprocess.run(
                 [str(GIT_BASH), git_path(script), "check"],
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
@@ -223,7 +223,7 @@ minisign() { return 0; }
             )
             result = subprocess.run(
                 [str(GIT_BASH), git_path(script)],
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf-8",
                 errors="replace",

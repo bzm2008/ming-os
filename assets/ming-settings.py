@@ -239,7 +239,7 @@ def responsive_window_size(preferred_width=860, preferred_height=620):
 def run(cmd, timeout=20):
     """运行命令，返回 (rc, stdout, stderr)。不抛异常。"""
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout)
         return p.returncode, p.stdout.strip(), p.stderr.strip()
     except Exception as e:
         return 1, "", str(e)

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Trusted catalog, provider, transaction and download logic for Ming Store."""
 
-from __future__ import annotations
 
 import base64
 import copy
@@ -170,7 +169,7 @@ class IntegrityError(StoreError):
 def _default_runner(command, timeout=15):
     try:
         completed = subprocess.run(
-            list(command), capture_output=True, text=True, timeout=timeout,
+            list(command), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout,
             check=False, shell=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
@@ -728,7 +727,7 @@ class MingOfficialProvider(CatalogProvider):
                 detached.write_text(signature + "\n", encoding="utf-8")
                 result = subprocess.run(
                     ["minisign", "-Vm", str(message), "-x", str(detached), "-p", str(public_key)],
-                    capture_output=True, text=True, timeout=15, check=False, shell=False,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=15, check=False, shell=False,
                 )
                 return result.returncode == 0
         except (OSError, subprocess.SubprocessError):
@@ -905,7 +904,7 @@ class WineOfficialProvider(CatalogProvider):
                 result = subprocess.run(
                     ["minisign", "-Vm", str(message), "-x", str(detached),
                      "-p", str(public_key)],
-                    capture_output=True, text=True, timeout=15,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=15,
                     check=False, shell=False,
                 )
                 if result.returncode != 0:
@@ -1606,7 +1605,7 @@ class SparkPublicProvider(Provider):
             try:
                 result = subprocess.run(
                     ["gpgv", "--status-fd=1", "--keyring", str(self.keyring_path), str(path)],
-                    capture_output=True, text=True, timeout=20, check=False, shell=False,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=20, check=False, shell=False,
                 )
             except (OSError, subprocess.SubprocessError) as exc:
                 raise ProviderUnavailable("星火仓库签名校验组件不可用。") from exc

@@ -81,7 +81,7 @@ class OtaAdversarialAuditTests(unittest.TestCase):
         script.write_text(cli, encoding="utf-8", newline="\n")
         return subprocess.run(
             [str(GIT_BASH), git_path(script), *args],
-            capture_output=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
             errors="replace",
@@ -121,7 +121,7 @@ verify_signed_ota_manifest "${MING_TEST_MANIFEST}"
             )
             result = subprocess.run(
                 [str(GIT_BASH), git_path(script)],
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
@@ -154,7 +154,7 @@ verify_signed_ota_manifest "${MING_TEST_MANIFEST}"
             )
             result = subprocess.run(
                 [str(GIT_BASH), git_path(script)],
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
@@ -190,7 +190,7 @@ verify_signed_ota_manifest "${MING_TEST_MANIFEST}"
                     script.write_text(prefix + "\napi_url\n", encoding="utf-8", newline="\n")
                     result = subprocess.run(
                         [str(GIT_BASH), git_path(script)],
-                        capture_output=True,
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                         text=True,
                         encoding="utf-8",
                         errors="replace",
@@ -208,7 +208,7 @@ verify_signed_ota_manifest "${MING_TEST_MANIFEST}"
             script.write_text(prefix + "\napi_url\n", encoding="utf-8", newline="\n")
             result = subprocess.run(
                 [str(GIT_BASH), git_path(script)],
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
@@ -441,7 +441,7 @@ configure_ota_next_boot 'Ming OS test OTA'
             )
             result = subprocess.run(
                 [str(GIT_BASH), git_path(script)],
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf-8",
                 errors="replace",

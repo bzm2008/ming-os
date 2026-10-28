@@ -80,7 +80,7 @@ def clear_ready():
 def run_command(command, timeout=2):
     try:
         return subprocess.run(
-            command, capture_output=True, text=True, timeout=timeout,
+            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout,
             check=False, env=os.environ.copy(),
         )
     except (OSError, subprocess.SubprocessError):

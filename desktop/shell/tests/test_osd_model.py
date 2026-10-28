@@ -258,6 +258,22 @@ class LoadCssTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(how)
 
+    def test_rejects_empty_css(self):
+        """空 CSS 必须算失败。
+
+        `build_stylesheet(None)` 返回 ""（tokens 没加载到时就是这种情况）。
+        四种 load 形式对空串**全都成功** —— 于是 provider 里什么都没有，
+        界面静默退化成 GTK 默认样式，而调用方以为装上了。
+        这正是本项目的"返回成功但什么都没做"。
+        """
+        from ming_shell import tokens as tokens_mod
+        for bad in ("", "   ", "\n\t ", None):
+            prov = self._provider("string")   # 连"最能成功"的 provider 也必须被拒
+            ok, how = tokens_mod.load_css(prov, bad)
+            self.assertFalse(ok, "空 CSS %r 被当成成功了：%s" % (bad, how))
+            self.assertIn("空", how)
+            self.assertIsNone(prov.used, "不该真的调用 load_*：%r" % (bad,))
+
     def test_osd_styles_are_in_the_shared_stylesheet(self):
         """OSD 的 CSS 必须真的在 tokens.build_stylesheet 里 ——
         否则 osd.py 加了 class 也没有任何视觉效果（静默）。"""

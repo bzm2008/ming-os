@@ -168,7 +168,7 @@ class PackageRuntimeContracts(unittest.TestCase):
             script.write_text(bridge, encoding="utf-8", newline="\n")
             result = subprocess.run(
                 [str(GIT_BASH), str(script).replace("\\", "/"), "broadcom", "install"],
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf-8",
                 errors="replace",

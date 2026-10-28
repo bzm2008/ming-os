@@ -208,6 +208,12 @@ def load_css(provider, css):
 
     返回 (ok, detail)。**失败必须让调用方知道** —— 不要吞掉。
     """
+    # 空 CSS：四种 load 形式**全都会成功**（装了个空样式表），于是本函数返回 True，
+    # 调用方以为样式装上了 —— 但 provider 里什么都没有，界面静默退化成 GTK 默认样式。
+    # 这是本项目反复出现的"返回成功但什么都没做"（今晚第 N 次）。
+    # 典型触发：`build_stylesheet(None)` 返回 ""（tokens 没加载到时）。
+    if not css or not str(css).strip():
+        return False, "CSS 为空（provider 什么都没装）"
     try:
         provider.load_from_string(str(css))
         return True, "load_from_string"

@@ -55,7 +55,6 @@ line, e.g. {"action": "expect_started", "cmd": ["ming-session"]} — see the
 bottom of this file for the scenario verbs used by the integration test.
 """
 
-from __future__ import annotations
 
 import argparse
 import json
@@ -80,14 +79,14 @@ class MockGreetd:
         self.auth_failures = 0
         self.pending_username = None
         # Pending auth_message queue: list of (type, message) still to be sent.
-        self.queue: list[tuple[str, str]] = []
+        self.queue: "list[tuple[str, str]]" = []
         # The info/error message we are currently waiting to be acknowledged.
-        self.awaiting_ack: tuple[str, str] | None = None
+        self.awaiting_ack: "tuple[str, str] | None" = None
         # The secret/visible prompt we are currently waiting an answer for.
-        self.pending_prompt: tuple[str, str | None] | None = None
-        self.acks: list[dict] = []
-        self.violations: list[str] = []
-        self.started: dict | None = None
+        self.pending_prompt: "tuple[str, str | None] | None" = None
+        self.acks: "list[dict]" = []
+        self.violations: "list[str]" = []
+        self.started: "dict | None" = None
         self.lock = threading.Lock()
 
     # ---------------- logging ----------------
@@ -103,7 +102,7 @@ class MockGreetd:
         self.record("protocol_violation", reason=reason)
 
     # ---------------- auth flow planning ----------------
-    def plan(self) -> list[tuple[str, str, str | None]]:
+    def plan(self) -> "list[tuple[str, str, str | None]]":
         """auth_message sequence: (type, text, expected_answer|None).
 
         info/error entries carry expected_answer=None → the greeter must answer
@@ -125,7 +124,7 @@ class MockGreetd:
             "all": [info, vis_otp, err, secret],
         }[self.auth_flow]
 
-    def next_message(self) -> tuple[str, str, str | None] | None:
+    def next_message(self) -> "tuple[str, str, str | None] | None":
         while self.queue:
             mtype, text, expect = self.queue.pop(0)
             if mtype in ("info", "error"):
@@ -150,7 +149,7 @@ class MockGreetd:
 
     # ---------------- protocol ----------------
     @staticmethod
-    def recv_frame(conn: socket.socket) -> dict | None:
+    def recv_frame(conn: socket.socket) -> "dict | None":
         header = b""
         while len(header) < 4:
             chunk = conn.recv(4 - len(header))

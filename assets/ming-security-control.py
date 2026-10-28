@@ -25,7 +25,7 @@ DEFAULT_STATE = {
 def run_command(command, input_text=None):
     try:
         result = subprocess.run(
-            command, input=input_text, capture_output=True, text=True,
+            command, input=input_text, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
             errors="replace", timeout=20)
         return result.returncode, result.stdout.rstrip("\r\n"), result.stderr.strip()
     except Exception as exc:

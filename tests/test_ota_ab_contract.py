@@ -416,7 +416,7 @@ validate_staging_inputs "${MING_TEST_STATE}"
             )
             result = subprocess.run(
                 [str(GIT_BASH), git_path(script)],
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf-8",
                 errors="replace",

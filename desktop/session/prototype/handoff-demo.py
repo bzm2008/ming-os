@@ -41,7 +41,6 @@ connect with `-ac`-style no-auth (Xvfb default allows local root when no auth
 file is given).  The real-device xauth story is documented in FINDINGS.md.
 """
 
-from __future__ import annotations
 
 import argparse
 import os
@@ -59,8 +58,8 @@ GREETER_LABEL = "xterm  [Ming greeter  (tk login mock)]"
 SESSION_LABEL = "xterm  [Ming session (xterm stand-in)]"
 
 
-def sh(cmd: list[str], **kw) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+def sh(cmd: "list[str]", **kw) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, **kw)
 
 
 def pid_alive(pid: int) -> bool:

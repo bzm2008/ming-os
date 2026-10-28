@@ -22,7 +22,6 @@ Usage:
         --mock tests/mock-greetd.py --display :64
 """
 
-from __future__ import annotations
 
 import argparse
 import json
@@ -89,7 +88,7 @@ class Runner:
             time.sleep(0.05)
         return False
 
-    def log_lines(self, path: str) -> list[dict]:
+    def log_lines(self, path: str) -> "list[dict]":
         if not os.path.exists(path):
             return []
         out = []
@@ -105,9 +104,9 @@ class Runner:
 
     def xdo(self, *args: str, timeout: float = 10) -> subprocess.CompletedProcess:
         return subprocess.run(["xdotool", *args], env=self.env(),
-                              capture_output=True, text=True, timeout=timeout)
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout)
 
-    def find_window(self, name: str = "Ming OS", timeout: float = 15.0) -> str | None:
+    def find_window(self, name: str = "Ming OS", timeout: float = 15.0) -> "str | None":
         deadline = time.time() + timeout
         while time.time() < deadline:
             r = self.xdo("search", "--name", name)

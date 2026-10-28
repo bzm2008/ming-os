@@ -74,7 +74,7 @@ get_config '.update_server'
             curl_args = root / "curl-args.txt"
             result = subprocess.run(
                 [str(GIT_BASH), git_path(script)],
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf-8",
                 errors="replace",

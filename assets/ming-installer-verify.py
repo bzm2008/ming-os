@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Dependency-free validation for Ming's Calamares install target."""
 
-from __future__ import annotations
 
 import argparse
 import json
@@ -118,12 +117,12 @@ def _read_text(path: Path) -> str:
         return ""
 
 
-def _result(errors: Iterable[str], **values: Any) -> dict[str, Any]:
+def _result(errors: Iterable[str], **values: Any) -> "dict[str, Any]":
     messages = list(errors)
     return {"ok": not messages, "errors": messages, **values}
 
 
-def _yaml_scalar(text: str, key: str) -> str | None:
+def _yaml_scalar(text: str, key: str) -> "str | None":
     pattern = re.compile(r"^\s*(?:-\s+)?%s\s*:\s*(.*?)\s*(?:#.*)?$" % re.escape(key))
     for line in text.splitlines():
         match = pattern.match(line)
@@ -136,7 +135,7 @@ def _yaml_scalar(text: str, key: str) -> str | None:
     return None
 
 
-def _yaml_bool(text: str, key: str) -> bool | None:
+def _yaml_bool(text: str, key: str) -> "bool | None":
     value = _yaml_scalar(text, key)
     if value is None:
         return None
@@ -187,12 +186,12 @@ def _firmware_efi_detected() -> bool:
     return Path("/sys/firmware/efi").is_dir()
 
 
-def _command_stdout(args: list[str]) -> str:
+def _command_stdout(args: "list[str]") -> str:
     try:
         completed = subprocess.run(
             args,
             check=False,
-            capture_output=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True,
             timeout=3,
         )
@@ -203,7 +202,7 @@ def _command_stdout(args: list[str]) -> str:
     return completed.stdout.strip()
 
 
-def _system_storage_info(root_source: str) -> dict[str, Any]:
+def _system_storage_info(root_source: str) -> "dict[str, Any]":
     """Return target-disk facts needed to gate the installed boot layout."""
     if os.name == "nt":
         return {"available": False}
@@ -261,7 +260,7 @@ def _system_storage_info(root_source: str) -> dict[str, Any]:
     }
 
 
-def _read_install_mode(path: Path) -> dict[str, Any] | None:
+def _read_install_mode(path: Path) -> "dict[str, Any] | None":
     """Read an optional install-mode receipt without following target symlinks."""
     try:
         metadata = os.lstat(path)
@@ -291,7 +290,7 @@ def _read_install_mode(path: Path) -> dict[str, Any] | None:
     return payload
 
 
-def _calamares_show_steps(settings: str) -> set[str]:
+def _calamares_show_steps(settings: str) -> "set[str]":
     steps: set[str] = set()
     in_show = False
     show_indent = -1
@@ -313,7 +312,7 @@ def _calamares_show_steps(settings: str) -> set[str]:
     return steps
 
 
-def verify_live(root: Path | str = "/", source: Path | str | None = None) -> dict[str, Any]:
+def verify_live(root: "Path | str" = "/", source: "Path | str | None" = None) -> "dict[str, Any]":
     root_path = Path(root)
     errors: list[str] = []
     settings = _read_text(root_path / "etc/calamares/settings.conf")
@@ -511,7 +510,7 @@ def _command_value(*command: str) -> str:
         completed = subprocess.run(
             command,
             check=False,
-            capture_output=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True,
             timeout=4,
         )
@@ -523,7 +522,7 @@ def _command_value(*command: str) -> str:
     return value
 
 
-def _system_mount_info(target: Path) -> dict[str, Any]:
+def _system_mount_info(target: Path) -> "dict[str, Any]":
     mount_target = _safe_path(
         _command_value("findmnt", "-nro", "TARGET", "--target", str(target)),
         "mount target",
@@ -553,7 +552,7 @@ def _system_mount_info(target: Path) -> dict[str, Any]:
     }
 
 
-def _validate_mount_info(target: Path, mount_info: Mapping[str, Any]) -> dict[str, str]:
+def _validate_mount_info(target: Path, mount_info: Mapping[str, Any]) -> "dict[str, str]":
     fields = ("target", "canonical_target", "source", "canonical_source", "fstype", "uuid")
     if not isinstance(mount_info, Mapping) or any(
         not isinstance(mount_info.get(field), str) for field in fields
@@ -661,7 +660,7 @@ def _validate_target_boundary_entry(root: Path, relative: str, *, expect_directo
     return current
 
 
-def validate_target_boundary(root: Path | str) -> Path:
+def validate_target_boundary(root: "Path | str") -> Path:
     """Reject symlink, FIFO, and outside-target paths before installed reads/writes."""
     root_path = _safe_path(str(root), "installed target")
     try:
@@ -692,7 +691,7 @@ def _passwd_has_user(root_path: Path, user: str) -> bool:
     return False
 
 
-def _group_members(root_path: Path, group: str) -> set[str]:
+def _group_members(root_path: Path, group: str) -> "set[str]":
     for line in _read_text(root_path / "etc/group").splitlines():
         if not line or line.startswith("#"):
             continue
@@ -712,7 +711,7 @@ def _sudoers_allows_sudo_group(root_path: Path) -> bool:
     return False
 
 
-def _local_user_records(root_path: Path) -> list[tuple[str, int, str]]:
+def _local_user_records(root_path: Path) -> "list[tuple[str, int, str]]":
     records: list[tuple[str, int, str]] = []
     for line in _read_text(root_path / "etc/passwd").splitlines():
         fields = line.split(":")
@@ -747,7 +746,7 @@ def _configured_lightdm_user(root_path: Path) -> str:
     return ""
 
 
-def _discover_primary_user(root_path: Path) -> tuple[str, str] | None:
+def _discover_primary_user(root_path: Path) -> "tuple[str, str] | None":
     records = _local_user_records(root_path)
     if not records:
         return None
@@ -765,7 +764,7 @@ def _discover_primary_user(root_path: Path) -> tuple[str, str] | None:
     return None
 
 
-def _safe_profile_path(root_path: Path, home: str, relative: str) -> Path | None:
+def _safe_profile_path(root_path: Path, home: str, relative: str) -> "Path | None":
     if not home.startswith("/home/") or "/../" in home or "/./" in home:
         return None
     relative_parts = [part for part in relative.split("/") if part]
@@ -794,8 +793,8 @@ def _safe_profile_path(root_path: Path, home: str, relative: str) -> Path | None
 
 def _validate_installed_packages(
     root_path: Path,
-    errors: list[str],
-    packages: tuple[str, ...] = REQUIRED_INSTALLED_PACKAGES,
+    errors: "list[str]",
+    packages: "tuple[str, ...]" = REQUIRED_INSTALLED_PACKAGES,
 ) -> None:
     """Measure the target's own dpkg database for the required packages.
 
@@ -831,7 +830,7 @@ def _validate_installed_profile(
     root_path: Path,
     primary_user: str,
     primary_home: str,
-    errors: list[str],
+    errors: "list[str]",
 ) -> None:
     """Require the profile that keeps the installed desktop alive after reboot."""
     home_path = _safe_profile_path(root_path, primary_home, "")
@@ -867,7 +866,7 @@ def _validate_installed_profile(
             errors.append(f"Installed canonical Ming desktop entry is missing: {launcher}")
 
 
-def _validate_installed_admin(root_path: Path, errors: list[str]) -> tuple[str, str]:
+def _validate_installed_admin(root_path: Path, errors: "list[str]") -> "tuple[str, str]":
     """The installed desktop must remain maintainable after the ISO is removed."""
     primary = _discover_primary_user(root_path)
     if primary is None:
@@ -909,7 +908,7 @@ def _read_regular_at(directory_fd: int, name: str, relative: str) -> str:
             os.close(descriptor)
 
 
-def _fstab_without_root_entries(text: str) -> list[str]:
+def _fstab_without_root_entries(text: str) -> "list[str]":
     preserved: list[str] = []
     for line in text.splitlines():
         stripped = line.strip()
@@ -920,7 +919,7 @@ def _fstab_without_root_entries(text: str) -> list[str]:
     return preserved
 
 
-def ensure_target_root_fstab(root: Path | str, root_uuid: str, root_fstype: str) -> None:
+def ensure_target_root_fstab(root: "Path | str", root_uuid: str, root_fstype: str) -> None:
     """Atomically normalize target fstab without following target-side links."""
     if not UUID_PATTERN.fullmatch(root_uuid) or not root_fstype or root_fstype in {"overlay", "tmpfs", "squashfs"}:
         raise TargetReceiptError("authoritative root filesystem identity is invalid")
@@ -1034,7 +1033,7 @@ def _ensure_receipt_directory(receipt_path: Path) -> None:
         raise TargetReceiptError("receipt directory permissions are unsafe")
 
 
-def _attempt_path_for(receipt_path: Path | str, attempt_path: Path | str | None) -> Path:
+def _attempt_path_for(receipt_path: "Path | str", attempt_path: "Path | str | None") -> Path:
     return Path(attempt_path) if attempt_path is not None else Path(receipt_path).with_name(
         TARGET_RECEIPT_ATTEMPT_PATH.name
     )
@@ -1075,7 +1074,7 @@ def _read_secure_json(
     label: str,
     lstat_func: Callable[[Path], object],
     fstat_func: Callable[[int], object],
-) -> dict[str, Any]:
+) -> "dict[str, Any]":
     try:
         _validate_receipt_stat(path, lstat_func(path))
     except OSError as exc:
@@ -1118,11 +1117,11 @@ def _remove_current_target_receipt(
 
 def begin_target_receipt_attempt(
     *,
-    receipt_path: Path | str = TARGET_RECEIPT_PATH,
-    attempt_path: Path | str | None = None,
+    receipt_path: "Path | str" = TARGET_RECEIPT_PATH,
+    attempt_path: "Path | str | None" = None,
     nonce_factory: Callable[[int], str] = secrets.token_urlsafe,
     lstat_func: Callable[[Path], object] = os.lstat,
-) -> dict[str, Any]:
+) -> "dict[str, Any]":
     """Clear prior target state and create a new root-only mount-attempt nonce."""
     path = Path(receipt_path)
     attempt = _attempt_path_for(path, attempt_path)
@@ -1143,12 +1142,12 @@ def begin_target_receipt_attempt(
 
 
 def _read_target_receipt_attempt(
-    receipt_path: Path | str,
+    receipt_path: "Path | str",
     *,
-    attempt_path: Path | str | None,
+    attempt_path: "Path | str | None",
     lstat_func: Callable[[Path], object],
     fstat_func: Callable[[int], object],
-) -> dict[str, Any]:
+) -> "dict[str, Any]":
     attempt = _attempt_path_for(receipt_path, attempt_path)
     payload = _read_secure_json(
         attempt,
@@ -1169,14 +1168,14 @@ def _read_target_receipt_attempt(
 
 
 def capture_target_receipt(
-    root_mount_point: Path | str,
+    root_mount_point: "Path | str",
     *,
-    receipt_path: Path | str = TARGET_RECEIPT_PATH,
-    attempt_path: Path | str | None = None,
-    mount_info_provider: Callable[[Path], Mapping[str, Any]] | None = None,
+    receipt_path: "Path | str" = TARGET_RECEIPT_PATH,
+    attempt_path: "Path | str | None" = None,
+    mount_info_provider: "Callable[[Path], Mapping[str, Any]] | None" = None,
     lstat_func: Callable[[Path], object] = os.lstat,
     fstat_func: Callable[[int], object] = os.fstat,
-) -> dict[str, Any]:
+) -> "dict[str, Any]":
     """Capture only Calamares globalstorage.rootMountPoint after mount."""
     target = _safe_path(str(root_mount_point), "rootMountPoint")
     path = Path(receipt_path)
@@ -1199,13 +1198,13 @@ def capture_target_receipt(
 
 
 def read_target_receipt(
-    receipt_path: Path | str = TARGET_RECEIPT_PATH,
+    receipt_path: "Path | str" = TARGET_RECEIPT_PATH,
     *,
-    attempt_path: Path | str | None = None,
-    mount_info_provider: Callable[[Path], Mapping[str, Any]] | None = None,
+    attempt_path: "Path | str | None" = None,
+    mount_info_provider: "Callable[[Path], Mapping[str, Any]] | None" = None,
     lstat_func: Callable[[Path], object] = os.lstat,
     fstat_func: Callable[[int], object] = os.fstat,
-) -> dict[str, Any]:
+) -> "dict[str, Any]":
     """Read root-only state and re-check every mount fact before use."""
     path = Path(receipt_path)
     payload = _read_secure_json(
@@ -1249,7 +1248,7 @@ def read_target_receipt(
     return {key: payload[key] for key in expected_keys}
 
 
-def _fstab_entries(text: str) -> Iterable[list[str]]:
+def _fstab_entries(text: str) -> "Iterable[list[str]]":
     for line in text.splitlines():
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
@@ -1261,10 +1260,10 @@ def _fstab_entries(text: str) -> Iterable[list[str]]:
 
 def _validate_blank_ab_storage(
     *,
-    root_source: str | None,
-    firmware_efi: bool | None,
-    storage_info_provider: Callable[[str], Mapping[str, Any]] | None,
-    errors: list[str],
+    root_source: "str | None",
+    firmware_efi: "bool | None",
+    storage_info_provider: "Callable[[str], Mapping[str, Any]] | None",
+    errors: "list[str]",
 ) -> None:
     if not root_source:
         return
@@ -1294,9 +1293,9 @@ def _validate_blank_ab_storage(
 
 def _validate_legacy_mbr_storage(
     *,
-    root_source: str | None,
-    storage_info_provider: Callable[[str], Mapping[str, Any]] | None,
-    errors: list[str],
+    root_source: "str | None",
+    storage_info_provider: "Callable[[str], Mapping[str, Any]] | None",
+    errors: "list[str]",
 ) -> None:
     if not root_source:
         return
@@ -1350,11 +1349,11 @@ def _validate_legacy_mbr_storage(
 
 def _validate_legacy_mbr_install(
     root_path: Path,
-    errors: list[str],
+    errors: "list[str]",
     *,
-    root_source: str | None = None,
-    expected_root_uuid: str | None = None,
-    storage_info_provider: Callable[[str], Mapping[str, Any]] | None = None,
+    root_source: "str | None" = None,
+    expected_root_uuid: "str | None" = None,
+    storage_info_provider: "Callable[[str], Mapping[str, Any]] | None" = None,
 ) -> None:
     entries = list(_fstab_entries(_read_text(root_path / "etc/fstab")))
     entries_by_mount: dict[str, list[list[str]]] = {}
@@ -1406,11 +1405,11 @@ def _validate_legacy_mbr_install(
 
 def _validate_blank_ab_install(
     root_path: Path,
-    errors: list[str],
+    errors: "list[str]",
     *,
-    root_source: str | None = None,
-    firmware_efi: bool | None = None,
-    storage_info_provider: Callable[[str], Mapping[str, Any]] | None = None,
+    root_source: "str | None" = None,
+    firmware_efi: "bool | None" = None,
+    storage_info_provider: "Callable[[str], Mapping[str, Any]] | None" = None,
 ) -> None:
     entries = list(_fstab_entries(_read_text(root_path / "etc/fstab")))
     entries_by_mount: dict[str, list[list[str]]] = {}
@@ -1469,7 +1468,7 @@ def _validate_blank_ab_install(
     )
 
 
-def _grub_top_level_entries(text: str) -> list[tuple[str, str]]:
+def _grub_top_level_entries(text: str) -> "list[tuple[str, str]]":
     entries: list[tuple[str, str]] = []
     depth = 0
     pattern = re.compile(
@@ -1483,7 +1482,7 @@ def _grub_top_level_entries(text: str) -> list[tuple[str, str]]:
     return entries
 
 
-def _final_grub_linux_entries(text: str) -> list[tuple[str, list[str]]]:
+def _final_grub_linux_entries(text: str) -> "list[tuple[str, list[str]]]":
     entries: list[tuple[str, list[str]]] = []
     pattern = re.compile(
         r"^\s*linux\s+(?P<path>/(?:vmlinuz|boot/vmlinuz[^\s]*|ming-slots/[AB]/vmlinuz))"
@@ -1497,8 +1496,8 @@ def _final_grub_linux_entries(text: str) -> list[tuple[str, list[str]]]:
 
 
 def _read_final_ab_uuids(
-    root_path: Path, expected_root_uuid: str, errors: list[str]
-) -> tuple[str | None, str | None]:
+    root_path: Path, expected_root_uuid: str, errors: "list[str]"
+) -> "tuple[str | None, str | None]":
     try:
         slots = json.loads(_read_text(root_path / "etc/ming-update/slots.json"))
         slot_a_uuid = slots["slots"]["A"]["uuid"]
@@ -1522,10 +1521,10 @@ def _read_final_ab_uuids(
 
 def _validate_final_grub(
     root_path: Path,
-    errors: list[str],
+    errors: "list[str]",
     *,
     install_mode: str,
-    expected_root_uuid: str | None,
+    expected_root_uuid: "str | None",
 ) -> None:
     grub_cfg = _read_text(root_path / "boot/grub/grub.cfg")
     if not grub_cfg:
@@ -1613,17 +1612,17 @@ def _system_target(path: Path) -> str:
 
 
 def verify_installed(
-    root: Path | str | None,
+    root: "Path | str | None",
     *,
     target_mode: str = "explicit",
-    expected_root_uuid: str | None = None,
-    expected_root_fstype: str | None = None,
+    expected_root_uuid: "str | None" = None,
+    expected_root_fstype: "str | None" = None,
     final_boot: bool = False,
-    root_source: str | None = None,
-    firmware_efi: bool | None = None,
-    storage_info_provider: Callable[[str], Mapping[str, Any]] | None = None,
-    require_desktop_profile: bool | None = None,
-) -> dict[str, Any]:
+    root_source: "str | None" = None,
+    firmware_efi: "bool | None" = None,
+    storage_info_provider: "Callable[[str], Mapping[str, Any]] | None" = None,
+    require_desktop_profile: "bool | None" = None,
+) -> "dict[str, Any]":
     requested_target = str(root or "")
     if root is None:
         return _result(
@@ -1864,17 +1863,17 @@ def verify_installed(
 
 
 def verify_installed_from_receipt(
-    receipt_path: Path | str = TARGET_RECEIPT_PATH,
+    receipt_path: "Path | str" = TARGET_RECEIPT_PATH,
     *,
     final_boot: bool = False,
     require_desktop_profile: bool = False,
-    attempt_path: Path | str | None = None,
-    mount_info_provider: Callable[[Path], Mapping[str, Any]] | None = None,
-    firmware_efi: bool | None = None,
-    storage_info_provider: Callable[[str], Mapping[str, Any]] | None = None,
+    attempt_path: "Path | str | None" = None,
+    mount_info_provider: "Callable[[Path], Mapping[str, Any]] | None" = None,
+    firmware_efi: "bool | None" = None,
+    storage_info_provider: "Callable[[str], Mapping[str, Any]] | None" = None,
     lstat_func: Callable[[Path], object] = os.lstat,
     fstat_func: Callable[[int], object] = os.fstat,
-) -> dict[str, Any]:
+) -> "dict[str, Any]":
     receipt = read_target_receipt(
         receipt_path,
         attempt_path=attempt_path,
@@ -1895,7 +1894,7 @@ def verify_installed_from_receipt(
     )
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: "list[str] | None" = None) -> int:
     parser = argparse.ArgumentParser(description="Verify Ming Calamares install contracts")
     commands = parser.add_subparsers(dest="command", required=True)
     live = commands.add_parser("live")

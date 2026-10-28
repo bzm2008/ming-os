@@ -58,7 +58,7 @@ class DualBootGrubContracts(unittest.TestCase):
         return subprocess.run(
             [sys.executable, str(DETECTOR)],
             env=env,
-            capture_output=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True,
             check=False,
         )
@@ -122,7 +122,7 @@ class DualBootGrubContracts(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, str(DETECTOR)],
                 env=env,
-                capture_output=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True,
                 check=False,
             )

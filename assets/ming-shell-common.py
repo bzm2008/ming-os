@@ -397,7 +397,7 @@ def run_command(argv, timeout=8):
         raise ValueError("timeout is out of range")
     try:
         completed = subprocess.run(
-            list(argv), capture_output=True, text=True, timeout=timeout,
+            list(argv), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout,
             check=False, shell=False,
         )
         return CommandResult(argv, completed.returncode, completed.stdout, completed.stderr)

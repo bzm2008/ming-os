@@ -580,7 +580,7 @@ class BuildContractTests(unittest.TestCase):
             source.write_text("#!/bin/sh\n", encoding="utf-8")
             subprocess.run(
                 [install_executable] + argv[1:3] + [str(source), str(destination)],
-                check=True, capture_output=True, text=True)
+                check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
             self.assertEqual(source.read_bytes(), destination.read_bytes())
 
     def test_settings_uses_fixed_account_helper_with_stdin(self):

@@ -680,8 +680,10 @@ if GTK_AVAILABLE:
             self.view_stack.set_visible(not empty)
 
         def _render_breadcrumbs(self):
-            while child := self.crumb_box.get_first_child():
+            child = self.crumb_box.get_first_child()
+            while child is not None:
                 self.crumb_box.remove(child)
+                child = self.crumb_box.get_first_child()
             for index, crumb in enumerate(self.model.breadcrumbs()):
                 if index:
                     self.crumb_box.append(

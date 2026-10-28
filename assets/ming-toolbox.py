@@ -394,7 +394,7 @@ class ToolboxController:
     @staticmethod
     def _run(command, timeout=60):
         completed = subprocess.run(
-            list(command), capture_output=True, text=True, timeout=timeout,
+            list(command), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout,
             check=False, shell=False,
         )
         return completed.returncode, completed.stdout, completed.stderr
@@ -542,7 +542,7 @@ class ToolboxController:
         try:
             completed = subprocess.run(
                 ["/usr/local/bin/ming-authorized-action", "wine", action],
-                capture_output=True, text=True, timeout=900, check=False, shell=False,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=900, check=False, shell=False,
             )
         except (OSError, subprocess.SubprocessError) as exc:
             return {"ok": False, "state": "action_failed", "error": str(exc)}
@@ -556,7 +556,7 @@ class ToolboxController:
         try:
             completed = subprocess.run(
                 ["/usr/local/bin/ming-authorized-action", "android", action],
-                capture_output=True, text=True, timeout=900, check=False, shell=False,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=900, check=False, shell=False,
             )
         except (OSError, subprocess.SubprocessError) as exc:
             return {"ok": False, "state": "action_failed", "error": str(exc)}
@@ -1101,7 +1101,7 @@ def _gtk_main(section="toolbox", install_file="", wine_app_id="", wine_request_i
             try:
                 result = subprocess.run(
                     ["/usr/local/bin/ming-refresh-desktop-state"],
-                    capture_output=True, text=True, timeout=60, check=False, shell=False,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=60, check=False, shell=False,
                 )
                 ok = result.returncode == 0
                 _show_dialog("桌面入口", "刷新完成。" if ok else (result.stderr or "刷新失败。"), error=not ok)
