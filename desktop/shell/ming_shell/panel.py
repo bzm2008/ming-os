@@ -123,6 +123,10 @@ class TopBar:
         self._autohide_on = False
         self._autohide_band = topbar_mod.AUTOHIDE_BAND_DEFAULT
         self._autohide_hidden = False
+        # 顶栏自己的 X11 window id。在 `_place_at_origin` 里拿到后缓存 ——
+        # `_apply_strut` / `_clear_strut` 需要它，而 autohide 的 motion 回调里
+        # 拿不到 surface（那里只有坐标）。
+        self._xid = None
 
         # -- 状态区（M3 第 3 步）--------------------------------------
         # 三个槽位：网络 / 音量 / 电池（无电池时隐藏）。
@@ -718,10 +722,10 @@ class TopBar:
         它记录的窗口几何，再 `show()` 时还会有 map 动画、重新走一遍 manage /
         focus 策略。改尺寸不 unmap，窗口身份与栈序都不变。
 
-        **⚠ 本方法只管"窗口多高"**：顶栏**没有**写 `_NET_WM_STRUT_PARTIAL`
-        （本文件从未写过，见 panel.py 头部"已知缺陷"段），所以无论收起还是
-        展开，最大化窗口的可用区都**没有**扣掉顶栏高度。收起后的 2px 带同样
-        不占工作区。strut 的发布是独立缺陷，不在本单范围。
+        **strut 的处理**：窗口高度变化必须同步 `_NET_WM_STRUT_PARTIAL`，
+        否则收起后工作区仍按 32px 缩进，屏幕顶上留一条抓不到的空白。
+        顺序照契约 §1.5：**先清 strut → 让 ming-wm 重算 → 再改尺寸**。
+        见 `_apply_strut` / `_clear_strut`。
         """
         self._autohide_on = topbar_mod.topbar_autohide(self.settings)
         if not self._autohide_on:
@@ -758,6 +762,11 @@ class TopBar:
             return False
         self._autohide_hidden = hidden
         width = self._screen_width()
+        # 契约 §1.5 的顺序：**先清 strut → 等 ming-wm 重算 → 再改窗口**。
+        # 先 clear 再 set_size_request，WM 收到 PropertyNotify 时窗口还是旧尺寸，
+        # 算出的 workarea 与随后到来的 ConfigureNotify 一致；反过来会有一帧
+        # "工作区按新尺寸、strut 按旧值"的错位。
+        self._clear_strut()
         if hidden:
             self.window.set_size_request(width, self._autohide_band)
             if self._content is not None:
@@ -766,7 +775,50 @@ class TopBar:
             self.window.set_size_request(width, self.topbar_height())
             if self._content is not None:
                 self._content.set_visible(True)
+        # 展开后重新发布真实厚度（收起时保持全 0：那 2px 带不该占工作区）。
+        if not hidden:
+            self._apply_strut()
         return True
+
+    # -- 契约 §1.4 / §1.5：_NET_WM_STRUT_PARTIAL ----------------------
+    def _apply_strut(self):
+        """写 `_NET_WM_STRUT_PARTIAL`，让 `ming-wm` 把顶栏高度从工作区里扣掉。
+
+        **为什么必须发**：顶栏是受管窗口、占 32px，但不发布 strut 时 WM 算不出
+        "这块边被占了" —— `_NET_WORKAREA` 仍是全屏，最大化窗口会盖住顶栏
+        （PM 早先实测 `_NET_WORKAREA = 0,0,1280,0` 就是这个现象）。
+        WM 的**读**侧早先已修（`4dc0f84`），本方法是**写**侧，此前从未实现。
+
+        收起（autohide hidden）时写全 0：2px 的唤出条不该占工作区，
+        否则屏幕上会有一条抓不到东西的空白。
+
+        任何一步失败只记日志，不抛 —— 写不上 strut 的后果是"窗口可能被盖住"，
+        远好过外壳崩掉。
+        """
+        xid = getattr(self, "_xid", None)
+        if not xid:
+            # 还没 realize / 拿不到 xid：这里不是错误，present 之后再走一次。
+            return False
+        values = topbar_mod.strut_values_top(
+            self.settings, self._screen_width(),
+            collapsed=bool(getattr(self, "_autohide_hidden", False)))
+        ok = x11_mod.write_cardinal_array(
+            xid, topbar_mod.STRUT_ATOM, values)
+        if not ok:
+            _log("topbar: _NET_WM_STRUT_PARTIAL 写入失败（窗口可能被最大化窗口盖住）")
+        return ok
+
+    def _clear_strut(self):
+        """把 `_NET_WM_STRUT_PARTIAL` 清零（契约 §1.5 隐藏顺序的第一步）。
+
+        与同文件的 `_apply_strut` 分开，是因为**顺序有语义**：
+        必须先清 strut 再改窗口尺寸，否则中间会有一帧工作区与 strut 错位。
+        """
+        xid = getattr(self, "_xid", None)
+        if not xid:
+            return True                 # 没有 xid ⇒ 没有可清的属性 ⇒ 已满足
+        return x11_mod.write_cardinal_array(
+            xid, topbar_mod.STRUT_ATOM, [0] * topbar_mod.STRUT_LENGTH)
 
     # -- 时钟 ---------------------------------------------------------
     def start_clock(self):
@@ -856,6 +908,8 @@ class TopBar:
             return False
         if not xid:
             return False
+        # 缓存 xid：autohide 的 motion 回调里拿不到 surface，但必须能改 strut。
+        self._xid = xid
         # 只请求位置；宽高由 set_size_request 定死，不交给 WM 覆盖。
         #
         # 契约 `:372`：`topbar.position` ∈ {top, bottom}。`bottom` 时 y 取
@@ -866,6 +920,10 @@ class TopBar:
             _width, screen_h = self._screen_size()
             y = max(0, screen_h - self.topbar_height())
         self._moved = x11_mod.send_moveresize(xid, 0, y)
+        # 位置定了就发 strut。**顺序**：先 moveresize 再写属性 ——
+        # 反过来 WM 会按"新 strut + 旧几何"算一次 workarea，再被 ConfigureNotify
+        # 纠正，用户能看到工作区跳一下。
+        self._apply_strut()
         return self._moved
 
     def _screen_size(self):

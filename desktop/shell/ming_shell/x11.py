@@ -245,6 +245,69 @@ def raise_window(xid):
         lib.XCloseDisplay(display)
 
 
+def write_cardinal_array(xid, name, values):
+    """把一组 32 位整数写成窗口的 CARDINAL 数组属性。返回 True 表示 Xlib 接受了。
+
+    用途：`_NET_WM_STRUT_PARTIAL`（顶栏 / dock 保留屏幕边缘用）。
+
+    **为什么放在这里而不是各模块各写一份**：dock 与顶栏都要写同一个属性、同一套
+    `(c_ulong * n)` 编组与 `XChangeProperty` 参数。两处各写一份的话，一处改格式
+    另一处不同步，症状是"一个保留了边缘，另一个没保留"——而且不会报错。
+
+    **只在受管窗口上有意义**：override-redirect 窗口 WM 不 manage，也就不读它的
+    strut。调用方自己保证 xid 是受管窗口。
+
+    **为什么不复用一条长连接**：该属性只在变化时写一次（realize / 尺寸变 /
+    收起展开），不是热路径；每次开合一条连接，好过让调用方持有一条可能失效的
+    （X server 重启、显示器热插拔）长连接 —— 与同文件
+    `set_override_redirect` / `raise_window` 的做法一致。
+
+    任何一步失败都返回 False，绝不抛：写不上 strut 只是"窗口可能被盖住"，
+    不该让外壳崩掉。
+    """
+    if not xid or not name:
+        return False
+    try:
+        values = [int(v) & 0xFFFFFFFF for v in values]
+    except (TypeError, ValueError):
+        return False
+    count = len(values)
+    if count <= 0:
+        return False
+    lib = _load_xlib()
+    if lib is None:
+        return False
+    # ⚠ **必须**先补原型：`XChangeProperty` 的 argtypes 声明在
+    # `_load_xlib_extra` 里，而 `_load_xlib` 只声明了另一个子集。
+    # 不调这一步，ctypes 会把 `display`（64 位指针）按默认的 C int（32 位）传，
+    # 指针被截断成野指针 → **段错误**（本机实测 rc=139）。
+    # 这个坑只在 64 位 + ASLR 下暴露，Mac 上跑不到。
+    if not _load_xlib_extra(lib):
+        return False
+    display = lib.XOpenDisplay(None)
+    if not display:
+        return False
+    try:
+        atom = lib.XInternAtom(display, name.encode("utf-8"), 0)
+        if not atom:
+            return False
+        array = (ctypes.c_ulong * count)(*values)
+        # format=32 时 Xlib 按 long 逐元素读；64 位机上每个 long 只低 32 位有效，
+        # 所以上面统一 `& 0xFFFFFFFF`，与 `_read_property` 的读侧对称。
+        result = lib.XChangeProperty(
+            display, xid, atom, XA_CARDINAL, 32, PROP_MODE_REPLACE,
+            ctypes.byref(array), count)
+        lib.XFlush(display)
+        return bool(result)
+    except Exception:                       # noqa: BLE001 - 绝不让外壳崩
+        return False
+    finally:
+        try:
+            lib.XCloseDisplay(display)
+        except Exception:                   # noqa: BLE001
+            pass
+
+
 def send_moveresize(xid, x, y, width=None, height=None,
                     gravity=GRAVITY_NORTH_WEST):
     """请求 WM 把窗口 xid 移到 (x,y)（可选同时改宽高）。

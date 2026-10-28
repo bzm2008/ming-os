@@ -200,6 +200,63 @@ def topbar_transparent(settings):
     return _as_bool(_section(settings, "topbar").get("transparent"), True)
 
 
+#: `_NET_WM_STRUT_PARTIAL` 的元素个数（EWMH：4 个厚度 + 4×2 个起止）。
+STRUT_LENGTH = 12
+STRUT_ATOM = "_NET_WM_STRUT_PARTIAL"
+
+
+def strut_values_top(settings, screen_width, collapsed=False):
+    """顶栏占**顶部**时 `_NET_WM_STRUT_PARTIAL` 的 12 个 CARDINAL。
+
+    EWMH 顺序：left, right, top, bottom,
+               left_start_y, left_end_y, right_start_y, right_end_y,
+               top_start_x, top_end_x, bottom_start_x, bottom_end_x。
+
+    返回长 12 的 list[int]：
+      - `top` = 顶栏高度（收起时 0）
+      - `top_start_x` = 0、`top_end_x` = `screen_width - 1`（整条边都保留）
+      - 其余 10 个恒 0
+
+    **为什么必须发这个属性**：顶栏是受管窗口、占 32px，但不发布 strut 时
+    `ming-wm` 算不出"这块边被占了"，`_NET_WORKAREA` 仍是全屏，最大化窗口
+    会盖住顶栏。PM 早先修过 WM 的**读**侧（`4dc0f84`），**写侧从来没做**。
+
+    **`collapsed`（autohide 收起）必须传 True → 全 0**：契约 §1.5 的顺序要求是
+    "先清 strut → 等 ming-wm 重算 → 再收起"，否则收起后工作区仍按 32px 缩进，
+    屏幕顶上留一条抓不到的空白。
+
+    `topbar.enabled = false` 视为"整条不存在"，同样全 0。
+    """
+    if not topbar_visible(settings):
+        return [0] * STRUT_LENGTH
+    if collapsed:
+        return [0] * STRUT_LENGTH
+    try:
+        width = int(screen_width or 0)
+    except (TypeError, ValueError):
+        width = 0
+    height = topbar_height(settings)
+    if width <= 0:
+        # 屏宽未知时仍要发 strut（否则顶栏一定被盖），区间退化成 0..0：
+        # 宽度信息只影响"哪几个 x 上保留"，top 厚度才是决定工作区的那一位。
+        width = 1
+    values = [0] * STRUT_LENGTH
+    values[2] = height              # top
+    values[8] = 0                   # top_start_x
+    values[9] = width - 1           # top_end_x
+    return values
+
+
+def strut_is_empty(values):
+    """12 个值是否全 0（= 不保留任何边缘）。用于判断"要不要发一次清零"。"""
+    if not values:
+        return True
+    try:
+        return not any(int(v) for v in values)
+    except (TypeError, ValueError):
+        return True
+
+
 #: 自动隐藏时留在屏幕上的"唤出条"高度（px）。
 #:
 #: 为什么必须有这条而不是"完全隐藏"：顶栏隐藏后若一个像素都不剩，**指针

@@ -320,5 +320,106 @@ class AutoHideTests(unittest.TestCase):
                             "should_autohide 对近/远指针给出了相同结果 —— 判定是死的")
 
 
+class StrutValuesTopTests(unittest.TestCase):
+    """`_NET_WM_STRUT_PARTIAL` 的 12 个 CARDINAL（契约 §1.4 / §2.2）。
+
+    为什么要专门测这个：顶栏是受管窗口、占 32px，但**不发布 strut 时
+    ming-wm 算不出"这块边被占了"** —— `_NET_WORKAREA` 仍是全屏，最大化
+    窗口会盖住顶栏。PM 早先修过 WM 的读侧（4dc0f84），写侧从来没做，
+    所以这整块逻辑此前不存在。
+    """
+
+    def test_default_layout_reserves_top_by_height(self):
+        """默认（不改任何键）：top = 32，x 区间覆盖整屏。"""
+        values = T.strut_values_top({}, 1280)
+        self.assertEqual(len(values), T.STRUT_LENGTH)
+        self.assertEqual(len(values), 12)
+        # EWMH 顺序：left, right, top, bottom, ...
+        self.assertEqual(values[0], 0, "left 不该被顶栏占用")
+        self.assertEqual(values[1], 0, "right 不该被顶栏占用")
+        self.assertEqual(values[2], 32, "top 必须是顶栏高度")
+        self.assertEqual(values[3], 0, "bottom 不该被顶栏占用")
+        self.assertEqual(values[8], 0, "top_start_x")
+        self.assertEqual(values[9], 1279, "top_end_x 必须是 width-1")
+
+    def test_disabled_topbar_reserves_nothing(self):
+        """`topbar.enabled=false` ⇒ 整条不存在 ⇒ 全 0（不能还占 32px）。"""
+        values = T.strut_values_top({"topbar": {"enabled": False}}, 1280)
+        self.assertEqual(values, [0] * 12)
+
+    def test_collapsed_reserves_nothing(self):
+        """autohide 收起 ⇒ 全 0。那 2px 唤出条不该占工作区。"""
+        values = T.strut_values_top({}, 1280, collapsed=True)
+        self.assertEqual(values, [0] * 12)
+
+    def test_collapsed_overrides_enabled(self):
+        """收起优先于 enabled：两者同时为真时仍必须全 0。"""
+        settings = {"topbar": {"enabled": True}}
+        self.assertEqual(T.strut_values_top(settings, 1280, collapsed=True),
+                         [0] * 12)
+
+    def test_height_is_clamped_low(self):
+        """`topbar.height` 低于 24 时钳到 24（契约 `:373`）。"""
+        self.assertEqual(T.strut_values_top({"topbar": {"height": 1}}, 1280)[2], 24)
+
+    def test_height_is_clamped_high(self):
+        """`topbar.height` 高于 56 时钳到 56（契约 `:373`）。"""
+        self.assertEqual(T.strut_values_top({"topbar": {"height": 999}}, 1280)[2], 56)
+
+    def test_height_custom_value_is_used(self):
+        """合法自定义高度原样生效。"""
+        self.assertEqual(T.strut_values_top({"topbar": {"height": 48}}, 1280)[2], 48)
+
+    def test_top_end_x_follows_screen_width(self):
+        """屏宽变化 ⇒ top_end_x 跟着变（否则窄屏上右侧会留下没保留的区段）。"""
+        self.assertEqual(T.strut_values_top({}, 800)[9], 799)
+        self.assertEqual(T.strut_values_top({}, 1920)[9], 1919)
+        self.assertNotEqual(T.strut_values_top({}, 800)[9],
+                            T.strut_values_top({}, 1920)[9])
+
+    def test_only_top_thickness_is_nonzero(self):
+        """除 top 厚度与 top 的 x 区间外，其余 10 个必须全 0。
+
+        这条防的是"抄 dock 的实现时把 bottom 也填了"——那会让屏幕底部
+        莫名多出一条保留区。
+        """
+        values = T.strut_values_top({}, 1280)
+        for index in (0, 1, 3, 4, 5, 6, 7, 10, 11):
+            self.assertEqual(values[index], 0,
+                             "索引 %d 必须为 0（只有 top 相关位可非零）" % index)
+
+    def test_zero_width_does_not_crash(self):
+        """屏宽未知（0/None）仍要发 strut：top 厚度才是决定工作区的那一位。"""
+        for width in (0, None, "abc"):
+            values = T.strut_values_top({}, width)
+            self.assertEqual(len(values), 12)
+            self.assertEqual(values[2], 32, "屏宽未知时 top 厚度仍必须发出去")
+
+    def test_bad_settings_does_not_crash(self):
+        """坏 settings（字符串/None/list）不崩，且回退到契约默认。"""
+        for bad in ("garbage", None, [], 42):
+            values = T.strut_values_top(bad, 1280)
+            self.assertEqual(values[2], 32, "坏 settings 必须回退默认高度")
+
+    def test_string_height_falls_back_to_default(self):
+        """`height` 被手改成字符串时按无效处理（不能 int("abc") 崩）。"""
+        self.assertEqual(
+            T.strut_values_top({"topbar": {"height": "abc"}}, 1280)[2], 32)
+
+    def test_strut_is_empty_helper(self):
+        """`strut_is_empty` 对全 0 与含非零的判断。"""
+        self.assertTrue(T.strut_is_empty([0] * 12))
+        self.assertTrue(T.strut_is_empty([]))
+        self.assertTrue(T.strut_is_empty(None))
+        self.assertFalse(T.strut_is_empty(T.strut_values_top({}, 1280)))
+
+    def test_strut_values_are_integers(self):
+        """XChangeProperty 要 32 位无符号；float 会静默截断成 0。"""
+        for value in T.strut_values_top({"topbar": {"height": 40}}, 1280):
+            self.assertIsInstance(value, int)
+            self.assertGreaterEqual(value, 0)
+            self.assertLess(value, 2 ** 32)
+
+
 if __name__ == "__main__":
     unittest.main()
