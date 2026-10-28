@@ -107,6 +107,10 @@ typedef struct ming_client {
      * "居中"（ming_snap_geometry(NONE) 的默认落点）—— 用户吸附前把窗口
      * 摆在哪是他自己的选择，不该被我们的默认值覆盖。 */
     ming_rect_t snap_saved_geom;
+    /* 快照是否有效。为什么需要单独一位：MING_SNAP_BOTTOM（还原）与
+     * "从没吸附过"都要读 snap_saved_geom，但后者读到的是未初始化的 0 矩形。
+     * 不清这一位的话，还原会把窗口塞到 (0,0) 1x1。 */
+    bool snap_saved_valid;
     /* ICCCM 4.1.7：WM_PROTOCOLS 声明了 WM_TAKE_FOCUS → 焦点走 ClientMessage
      * 而不是强设 input focus。manage 时读一次（与 ping/delete 同样的模式）。 */
     bool take_focus_supported;
@@ -1596,6 +1600,16 @@ static bool drag_begin(ming_wm_t *wm, ming_client_t *cl, int32_t pointer_root_x,
     }
     frame = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT, MING_FRAME_RIGHT,
                                 MING_FRAME_TOP, MING_FRAME_BOTTOM);
+    /* M7：把"用户原来的摆放位置"记成吸附的还原点。
+     *
+     * **必须在拖动开始前记**。真 X 实测踩过：第一版是在 apply_snap 里记的，
+     * 那时 frame 已经被 ming_drag_target 钳过 —— 拖到左边缘时 x 变成
+     * `0 - 201 + 48 = -153`，快照存成 `201x137+-98+288`，还原后窗口在屏幕外。
+     * 在这里记，拿到的一定是用户松手前自己摆的位置。 */
+    if (cl->snap_zone == MING_SNAP_NONE) {
+        cl->snap_saved_geom = frame;
+        cl->snap_saved_valid = true;
+    }
     if (!ming_drag_begin(&frame, pointer_root_x, pointer_root_y,
                          &cl->drag_dx, &cl->drag_dy)) {
         return false;
@@ -1686,7 +1700,13 @@ static bool handle_pointer_press(ming_wm_t *wm, ming_client_t *cl, bool from_cli
     } else {
         hit = ming_hit_test(frame.w, frame.h, &close_r, px, py);
     }
-    can_drag = ming_drag_allowed(cl->maximized_v, cl->maximized_h, cl->fullscreen);
+    /* 吸附的窗口**必须允许拖动**：drag_begin 会先 apply_snap(NONE) 还原，
+     * 再按恢复后的尺寸跟随指针（见 drag_begin 的说明）。
+     * 不加这一个条件，半屏窗口会永久拖不动 —— 而半屏没有"还原"按钮，
+     * 用户就再也拿不回来了。（真 X 实测发现的：第一版这里只调
+     * ming_drag_allowed，于是吸附后第二次拖动完全没触发。） */
+    can_drag = ming_drag_allowed(cl->maximized_v, cl->maximized_h, cl->fullscreen)
+               || (cl->snap_zone != MING_SNAP_NONE);
     ming_press_plan(hit, can_drag, &plan);
 
     /* ① raise（任何命中都要）—— 含客户区，这是"点哪都能把窗口提到前面"。 */
@@ -2506,10 +2526,20 @@ static void apply_snap(ming_wm_t *wm, ming_client_t *cl, ming_snap_zone_t zone)
         }
         /* 还原到吸附前的快照（见字段注释：不是"居中"）。 */
         want = cl->snap_saved_geom;
+        cl->snap_saved_valid = false;   /* 用掉了，下次吸附重新记 */
     } else {
-        /* 见 ②：快照只在首次吸附时写。 */
-        if (!was_snapped) {
+        /* 见 ②：快照只在**还没有有效快照**时写。
+         * 正常路径下 drag_begin 已经在拖动开始前记好了（那是用户原来的
+         * 摆放位置）；这里只是给"没有拖动、直接调 apply_snap"的路径兜底。
+         *
+         * ⚠️ 真 X 实测发现的 bug：第一版无条件在这里写 cur_frame，
+         * 而拖动到边缘时 ming_drag_target 会把 frame 钳到
+         * `screen.x - frame_w + MING_DRAG_MIN_VISIBLE`（负值），
+         * 于是快照被存成 `201x137+-98+288` —— **还原后窗口在屏幕外**，
+         * 用户再也找不回来。 */
+        if (!was_snapped && !cl->snap_saved_valid) {
             cl->snap_saved_geom = cur_frame;
+            cl->snap_saved_valid = true;
         }
         /* 四角在极小 workarea 上退化成半屏（避免算出比标题栏还窄的窗口）。 */
         if ((zone == MING_SNAP_TOP_LEFT || zone == MING_SNAP_TOP_RIGHT
@@ -3072,6 +3102,339 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
     }
 }
 
+/* ---------------------------------------------------------------------------
+ * 键盘快捷键（契约 config-schema.md §快捷键表 :486-487）
+ *
+ * 缺陷：契约把 `window.snap_left/<Super>Left` 与 `window.snap_right/<Super>Right`
+ * 标为**「是」级**（必须实现），而 `snap.c` + `apply_snap()` 只覆盖了"拖动到
+ * 边缘吸附"这条**鼠标**路径 —— 整个 `desktop/wm/src/` 里一条 `xcb_grab_key`
+ * 都没有，所以 `<Super>Left` 被原样发给聚焦应用，WM 完全不知情。
+ *
+ * 为什么键盘路径不能靠"合成一个拖动事件"偷懒：吸附的**触发源**不同（指针
+ * 位置 vs 显式动作），状态机也不一样 —— 拖动路径要判断指针是否停在边缘、
+ * 要不要防抖，键盘路径是用户明确表达的意图，应当立即生效、不看指针在哪。
+ *
+ * ## 为什么用 xcb_grab_key_checked + xcb_request_check 而不是等 GRAB_NOTIFY
+ * `XCB_GRAB_NOTIFY` 是**主动** grab（`xcb_grab_keyboard` / `xcb_grab_pointer`）
+ * 的事件；被动 grab（`xcb_grab_key`）没有同步回复，失败以 `BadAccess` **错误**
+ * 的形式返回。所以"证明 grab 真的成功"的正确手段是 checked 请求 + 立即取错误：
+ * 它同步、逐键、能拿到具体错误码，比等一个不会来的事件强。
+ * （这正是今晚反复出现的"看起来 grab 了但实际被别的客户端抢了"那类静默失效
+ * 的对症解法 —— 不靠日志猜，靠协议回复断言。）
+ *
+ * ## 为什么还要 grab CapsLock / NumLock 变体
+ * X11 的被动 grab 是**逐修饰键组合**匹配的：只 grab `Super` 时，CapsLock 亮着
+ * 按 `<Super>Left` 的 state 是 `Super|Lock`，匹配不上 → 快捷键"有时候不好使"。
+ * 用户不会把 CapsLock 当成"快捷键失效的原因"，只会觉得这系统有毛病。
+ * NumLock 的修饰位在 XKB 下不固定，所以先查 modifier map 定位再说。
+ * ------------------------------------------------------------------------- */
+
+/* 键符常量：不引 <X11/keysym.h>（WM 刻意只依赖 xcb，头文件里的
+ * XK_* 会把人引回 Xlib）。这四个是 X11 协议里固定的 Latin-1 之外的键符。 */
+#define MING_KEYSYM_LEFT  0xff51u
+#define MING_KEYSYM_UP    0xff52u
+#define MING_KEYSYM_RIGHT 0xff53u
+#define MING_KEYSYM_DOWN  0xff54u
+#define MING_KEYSYM_NUMLOCK 0xff7fu
+
+/* Super 键 = Mod4。这是 X11 桌面环境的通行约定，也是契约快捷键表的前提。 */
+#define MING_KEY_SUPER XCB_MOD_MASK_4
+
+typedef enum {
+    MING_WMKEY_SNAP_LEFT = 0,
+    MING_WMKEY_SNAP_RIGHT,
+    MING_WMKEY_MAXIMIZE,      /* 契约 window.maximize：最大化/还原 */
+    MING_WMKEY_RESTORE,       /* 未在契约表内，作为还原的对称键 */
+    MING_WMKEY_COUNT
+} ming_wmkey_action_t;
+
+typedef struct {
+    xcb_keysym_t sym;
+    const char *action_id;    /* 契约里的 action_id，日志/排障用 */
+    const char *accel;        /* 人类可读加速器，日志用 */
+} ming_wmkey_t;
+
+static const ming_wmkey_t k_wmkeys[MING_WMKEY_COUNT] = {
+    { MING_KEYSYM_LEFT,  "window.snap_left",   "<Super>Left"  },
+    { MING_KEYSYM_RIGHT, "window.snap_right",  "<Super>Right" },
+    { MING_KEYSYM_UP,    "window.maximize",    "<Super>Up"    },
+    { MING_KEYSYM_DOWN,  "window.snap_restore", "<Super>Down" },
+};
+
+/* grab 成功后记下键码，KeyPress 时按 keycode 匹配（比每次都查键符映射快，
+ * 也避免键盘布局在运行中被切换后与 grab 时的键码对不上）。 */
+static xcb_keycode_t g_wmkey_keycode[MING_WMKEY_COUNT];
+/* NumLock 占用的修饰位（多数键盘是 Mod2，但不保证）。 */
+static uint32_t g_numlock_mask = XCB_MOD_MASK_2;
+
+/* 键符 → 键码。直查键盘映射表，不引 xcb-keysyms 依赖。
+ * 同一键符可能出现在多个键码上（主键盘 + 小键盘），取**第一个**：箭头键的
+ * 主键区键码在所有 PC 布局上都靠前，小键盘的在后面。 */
+static bool keysym_to_keycode(xcb_connection_t *c, xcb_keysym_t target,
+                              xcb_keycode_t *out)
+{
+    const xcb_setup_t *setup = xcb_get_setup(c);
+    xcb_get_keyboard_mapping_cookie_t ck;
+    xcb_get_keyboard_mapping_reply_t *r;
+    xcb_keysym_t *syms;
+    int per;
+    int nkc;
+    int k;
+    int j;
+    bool found = false;
+
+    if (setup == NULL || out == NULL) {
+        return false;
+    }
+    ck = xcb_get_keyboard_mapping(c, setup->min_keycode,
+                                  (uint8_t)(setup->max_keycode
+                                            - setup->min_keycode + 1u));
+    r = xcb_get_keyboard_mapping_reply(c, ck, NULL);
+    if (r == NULL) {
+        return false;
+    }
+    per = (int)r->keysyms_per_keycode;
+    syms = xcb_get_keyboard_mapping_keysyms(r);
+    if (per <= 0 || syms == NULL) {
+        free(r);
+        return false;
+    }
+    nkc = (int)r->length / per;
+    for (k = 0; k < nkc && !found; k++) {
+        for (j = 0; j < per; j++) {
+            if (syms[k * per + j] == target) {
+                *out = (xcb_keycode_t)(setup->min_keycode + (xcb_keycode_t)k);
+                found = true;
+                break;
+            }
+        }
+    }
+    free(r);
+    return found;
+}
+
+/* NumLock 占哪个修饰位。XKB 下不固定，所以查 modifier map 定位；
+ * 查不到时退到 Mod2（绝大多数 PC 键盘的实际情况），并让调用方记一行日志。 */
+static uint32_t numlock_modifier_mask(xcb_connection_t *c, bool *guessed)
+{
+    xcb_get_modifier_mapping_cookie_t ck;
+    xcb_get_modifier_mapping_reply_t *r;
+    xcb_keycode_t *map;
+    xcb_keycode_t nl = 0;
+    uint32_t mask = 0u;
+    int per;
+    int i;
+
+    if (guessed != NULL) {
+        *guessed = false;
+    }
+    if (!keysym_to_keycode(c, MING_KEYSYM_NUMLOCK, &nl)) {
+        if (guessed != NULL) { *guessed = true; }
+        return XCB_MOD_MASK_2;
+    }
+    ck = xcb_get_modifier_mapping(c);
+    r = xcb_get_modifier_mapping_reply(c, ck, NULL);
+    if (r == NULL) {
+        if (guessed != NULL) { *guessed = true; }
+        return XCB_MOD_MASK_2;
+    }
+    per = (int)r->keycodes_per_modifier;
+    map = xcb_get_modifier_mapping_keycodes(r);
+    if (per <= 0 || map == NULL) {
+        free(r);
+        if (guessed != NULL) { *guessed = true; }
+        return XCB_MOD_MASK_2;
+    }
+    for (i = 0; i < 8; i++) {
+        if (map[i * per] == nl) {
+            mask = 1u << i;
+            break;
+        }
+    }
+    free(r);
+    if (mask == 0u) {
+        if (guessed != NULL) { *guessed = true; }
+        return XCB_MOD_MASK_2;
+    }
+    return mask;
+}
+
+/* 注册快捷键的被动 grab。
+ *
+ * 每个键 × 每个修饰键变体都要单独 grab（X11 没有"忽略其它修饰键"的 grab）。
+ * 变体集：{}、{Lock}、{NumLock}、{Lock,NumLock} —— 四种覆盖 CapsLock 与
+ * NumLock 的开关组合。Shift/Ctrl 组合**故意不 grab**：`<Super><Shift>Left`
+ * 在契约里是别的语义（工作区移动），抢过来会让未来那条实现无处落脚。 */
+static void grab_wm_keys(ming_wm_t *wm)
+{
+    uint32_t variant[4];
+    size_t nvar = 0u;
+    bool nl_guessed = false;
+    int i;
+    size_t v;
+    int grabbed = 0;
+    int failed = 0;
+
+    g_numlock_mask = numlock_modifier_mask(wm->c, &nl_guessed);
+    if (nl_guessed) {
+        printf("[ming-wm] keybind: NumLock 修饰位查不到，按 Mod2(0x%02x) 处理\n",
+               (unsigned)g_numlock_mask);
+    }
+
+    variant[nvar++] = 0u;
+    variant[nvar++] = XCB_MOD_MASK_LOCK;
+    if (g_numlock_mask != XCB_MOD_MASK_LOCK) {
+        variant[nvar++] = g_numlock_mask;
+        variant[nvar++] = XCB_MOD_MASK_LOCK | g_numlock_mask;
+    }
+
+    for (i = 0; i < (int)MING_WMKEY_COUNT; i++) {
+        xcb_keycode_t kc = 0;
+
+        g_wmkey_keycode[i] = 0;
+        if (!keysym_to_keycode(wm->c, k_wmkeys[i].sym, &kc)) {
+            printf("[ming-wm] keybind %s (%s): 键盘映射里没有这个键符 —— 跳过\n",
+                   k_wmkeys[i].accel, k_wmkeys[i].action_id);
+            failed++;
+            continue;
+        }
+        g_wmkey_keycode[i] = kc;
+        for (v = 0u; v < nvar; v++) {
+            uint32_t mods = MING_KEY_SUPER | variant[v];
+            xcb_generic_error_t *err;
+
+            /* owner_events = false：事件直接报给我们（WM），而不是指针下的
+             * 窗口。这正是"WM 抢在应用之前处理快捷键"的语义。 */
+            err = xcb_request_check(wm->c,
+                    xcb_grab_key_checked(wm->c, 0, wm->root, (uint16_t)mods, kc,
+                                         XCB_GRAB_MODE_ASYNC,
+                                         XCB_GRAB_MODE_ASYNC));
+            if (err != NULL) {
+                /* BadAccess(10)：已被别的客户端 grab。这时快捷键**不会**生效，
+                 * 而用户只会觉得"这个系统快捷键没反应" —— 所以必须响亮地报。 */
+                printf("[ming-wm] keybind %s (%s): GRAB FAILED mods=0x%02x "
+                       "keycode=%u error=%u%s\n",
+                       k_wmkeys[i].accel, k_wmkeys[i].action_id,
+                       (unsigned)mods, (unsigned)kc, (unsigned)err->error_code,
+                       (err->error_code == 10u) ? " (BadAccess: 被其它客户端占用)"
+                                                : "");
+                free(err);
+                failed++;
+            } else {
+                grabbed++;
+            }
+        }
+    }
+    printf("[ming-wm] keybind: %d 个 grab 成功，%d 个失败（%d 个动作）\n",
+           grabbed, failed, (int)MING_WMKEY_COUNT);
+    fflush(stdout);
+}
+
+/* 合成一条 `_NET_WM_STATE` ClientMessage 交给既有处理器。
+ *
+ * 为什么不直接改 cl->maximized_v/h 再调 apply_maximized：那条路径还要处理
+ * 快照（maximized_saved_geom）、unmaximize 回滚、publish_wm_state、
+ * publish_allowed_actions、titlebar_redraw、全屏互斥。复制一份必然与
+ * handle_wm_state_request 漂移 —— 今晚已经踩过 7 次"两处逻辑不同步"的坑。
+ * 复用同一入口，行为天然一致。 */
+static void post_wm_state(ming_wm_t *wm, ming_client_t *cl,
+                          uint32_t action, xcb_atom_t a0, xcb_atom_t a1)
+{
+    xcb_client_message_event_t msg;
+
+    if (cl == NULL) {
+        return;
+    }
+    memset(&msg, 0, sizeof(msg));
+    msg.response_type = XCB_CLIENT_MESSAGE;
+    msg.format = 32u;
+    msg.window = cl->win;
+    msg.type = wm->atoms.v[MING_ATOM_NET_WM_STATE];
+    msg.data.data32[0] = action;    /* 0=remove 1=add 2=toggle（§2.6） */
+    msg.data.data32[1] = a0;
+    msg.data.data32[2] = a1;
+    msg.data.data32[3] = 2u;        /* source indication：pager/快捷键 */
+    handle_wm_state_request(wm, &msg);
+}
+
+/* 快捷键分派。cl 是聚焦窗口，可能为 NULL（无焦点）。 */
+static void wmkey_dispatch(ming_wm_t *wm, ming_client_t *cl,
+                           ming_wmkey_action_t action)
+{
+    xcb_atom_t maxv = wm->atoms.v[MING_ATOM_NET_WM_STATE_MAXIMIZED_VERT];
+    xcb_atom_t maxh = wm->atoms.v[MING_ATOM_NET_WM_STATE_MAXIMIZED_HORZ];
+
+    switch (action) {
+    case MING_WMKEY_SNAP_LEFT:
+        apply_snap(wm, cl, MING_SNAP_LEFT);
+        break;
+    case MING_WMKEY_SNAP_RIGHT:
+        apply_snap(wm, cl, MING_SNAP_RIGHT);
+        break;
+    case MING_WMKEY_MAXIMIZE:
+        /* 契约 :486 `window.maximize` = 最大化/还原。
+         *
+         * 吸附中的窗口先还原再最大化：否则 maximized_saved_geom 记的是
+         * 半屏几何，而 snap_zone 还停在 LEFT/RIGHT —— 再按一次还原会退成
+         * 半屏但状态位说"没吸附"，两边打架。先 apply_snap(NONE) 把
+         * 快照与状态位一起归零，最大化/还原就是干净的完整窗口语义。 */
+        if (cl->snap_zone != MING_SNAP_NONE) {
+            apply_snap(wm, cl, MING_SNAP_NONE);
+        }
+        post_wm_state(wm, cl, 2u, maxv, maxh);   /* TOGGLE */
+        break;
+    case MING_WMKEY_RESTORE:
+        /* 吸附 → 还原吸附；否则最大化中 → 取消最大化；都不是 → 无操作。 */
+        if (cl->snap_zone != MING_SNAP_NONE) {
+            apply_snap(wm, cl, MING_SNAP_NONE);
+        } else if (cl->maximized_v || cl->maximized_h) {
+            post_wm_state(wm, cl, 0u, maxv, maxh);   /* REMOVE */
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+/* KeyPress 入口。
+ *
+ * 更宽容的匹配：只要求"含 Super、且除 Super/Lock/NumLock 外没有别的修饰键"。
+ * 严格的 == Super 会在 CapsLock/NumLock 打开时失效 —— 那是用户侧无法理解的
+ * 失败（见 grab_wm_keys 的说明）。 */
+static void handle_key_press(ming_wm_t *wm, xcb_key_press_event_t *ev)
+{
+    uint32_t mods;
+    int i;
+    ming_client_t *cl;
+
+    if (ev->response_type != XCB_KEY_PRESS) {
+        return;
+    }
+    mods = (uint32_t)ev->state;
+    mods &= (uint32_t)~(XCB_MOD_MASK_LOCK | g_numlock_mask);
+    if ((mods & MING_KEY_SUPER) == 0u || (mods & ~MING_KEY_SUPER) != 0u) {
+        return;
+    }
+    for (i = 0; i < (int)MING_WMKEY_COUNT; i++) {
+        if (g_wmkey_keycode[i] == 0 || ev->detail != g_wmkey_keycode[i]) {
+            continue;
+        }
+        cl = find_client(wm, wm->active);
+        if (cl == NULL) {
+            printf("[ming-wm] keybind %s (%s): 无聚焦窗口，忽略\n",
+                   k_wmkeys[i].accel, k_wmkeys[i].action_id);
+            fflush(stdout);
+            return;
+        }
+        wmkey_dispatch(wm, cl, (ming_wmkey_action_t)i);
+        xcb_flush(wm->c);
+        printf("[ming-wm] keybind %s (%s) -> 0x%08x\n",
+               k_wmkeys[i].accel, k_wmkeys[i].action_id, cl->win);
+        fflush(stdout);
+        return;
+    }
+}
+
 int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
            bool minimal)
 {
@@ -3350,6 +3713,17 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
         xcb_flush(c);
     }
 
+    /* 契约 §快捷键表 :486-487：`window.snap_left/<Super>Left` 与
+     * `window.snap_right/<Super>Right` 是「是」级，必须真的能按。
+     * minimal 模式不 grab：契约 §4.1 D1 把它限定为"仅 map/raise/close"，
+     * 在降级路径上叠加吸附只会在最不该出问题的地方出新问题。 */
+    if (!wm.minimal) {
+        grab_wm_keys(&wm);
+    } else {
+        printf("[ming-wm] keybind: minimal 模式不注册快捷键（§4.1 D1）\n");
+        fflush(stdout);
+    }
+
     /* 主事件循环。
      * 空闲等待策略（CPU 预算）：无合成任务时 20ms 轮询（ping 精度足够）；
      * 有待合成 damage 时 2ms 轮询 + composite_poll 的 60fps 节流保证
@@ -3397,6 +3771,9 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
             continue;
         }
         switch (ev->response_type & ~0x80u) {
+        case XCB_KEY_PRESS:
+            handle_key_press(&wm, (xcb_key_press_event_t *)ev);
+            break;
         case XCB_MAP_REQUEST:
             handle_map_request(&wm, (xcb_map_request_event_t *)ev);
             break;
@@ -3490,9 +3867,10 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
                  * 指针永久锁在这个 frame 上（连点别的窗口都没反应）。
                  * 无论这次 release 是哪个键，都无条件释放（宁可早放，不可锁死）。 */
                 xcb_ungrab_pointer(wm.c, XCB_CURRENT_TIME);
-                printf("[ming-wm] drag end 0x%08x -> %dx%d+%d+%d\n", cl->win,
-                       cl->client_geom.w, cl->client_geom.h,
-                       cl->client_geom.x, cl->client_geom.y);
+                printf("[ming-wm] drag end 0x%08x -> %dx%d+%d+%d (pointer %d,%d)\n",
+                       cl->win, cl->client_geom.w, cl->client_geom.h,
+                       cl->client_geom.x, cl->client_geom.y,
+                       br->root_x, br->root_y);
                 fflush(stdout);
                 /* 松手后看指针落点是否在 workarea 的边缘带内 → 吸附。
                  *
@@ -3512,6 +3890,11 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
                     area = ming_strut_workarea(&wm.struts, &screen, mon);
                     zone = ming_snap_zone_at(br->root_x, br->root_y, area,
                                              ming_snap_default_edge());
+                    printf("[ming-wm] snap probe: pointer %d,%d workarea "
+                           "%dx%d+%d+%d edge=%d -> zone=%d\n",
+                           br->root_x, br->root_y, area.w, area.h,
+                           area.x, area.y, ming_snap_default_edge(), (int)zone);
+                    fflush(stdout);
                     if (zone == MING_SNAP_BOTTOM) {
                         /* 拖到底 = 还原（见 ming_snap_is_restore 的理由：
                          * 给小白一条不需要记快捷键的退路）。 */

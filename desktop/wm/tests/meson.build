@@ -180,3 +180,20 @@ ming_wm_snap_test = executable(
 )
 
 test('snap', ming_wm_snap_test, suite: 'wm', timeout: 60)
+
+# 键盘快捷键（窗口吸附）的接线不变量。为什么需要它：snap.c 的纯逻辑与
+# apply_snap() 都在，拖动吸附也在真 X 上验过，但整个 src/ 里一条键盘 grab
+# 都没有 —— `<Super>Left` 被原样发给应用。test-snap.c 覆盖不到这层（它直接
+# 喂 zone），所以单独一个目标只测"接线"。
+# 只读 wm.c 源码文本，不链接任何被测源文件，也不依赖 X server。
+ming_wm_keybind_test = executable(
+  'test-keybind',
+  files('test-keybind.c'),
+  dependencies: [cmocka_dep],
+  c_args: [
+    '-DMING_WM_SRC_DIR="' + meson.current_source_dir() + '/../src"',
+  ],
+  install: false,
+)
+
+test('keybind', ming_wm_keybind_test, suite: 'wm', timeout: 60)
