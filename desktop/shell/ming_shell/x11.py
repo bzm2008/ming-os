@@ -733,3 +733,41 @@ def send_showing_desktop(target):
         return False
     finally:
         lib.XCloseDisplay(display)
+
+def read_root_utf8_list(name):
+    """读 root 上一个 UTF8_STRING 列表属性 → (list[str], 说明)；失败 (None, 原因)。
+
+    `_NET_DESKTOP_NAMES` 是 UTF8_STRING 列表（各项以 NUL 分隔），不是 CARDINAL。
+    契约 `:176` 的默认名是 ["主","工作","娱乐","其他"]。
+    读不到时调用方必须退到「工作区 N」，**不能显示空串** ——
+    顶栏左区突然塌一块是最吓人的。
+    """
+    lib = _load_xlib()
+    if lib is None:
+        return None, "no libX11"
+    if not _load_xlib_props(lib):
+        return None, "libX11 缺少读属性所需的符号"
+    display = lib.XOpenDisplay(None)
+    if not display:
+        return None, "XOpenDisplay 失败"
+    try:
+        root = lib.XDefaultRootWindow(display)
+        if not root:
+            return None, "XDefaultRootWindow 返回 0"
+        fmt, values = _read_property(lib, display, root, name)
+        if fmt != 8 or not values:
+            return None, "root 上没有 %s（或类型不是 8 位）" % name
+        raw = values[0]
+        # `_read_property` 对 fmt==8 返回 [string_at(...)]，已经是一整块字节。
+        parts = [t for t in raw.split(b"\x00") if t]
+        if not parts:
+            return None, "%s 是空列表" % name
+        out = []
+        for t in parts:
+            try:
+                out.append(t.decode("utf-8"))
+            except UnicodeDecodeError:
+                out.append(t.decode("utf-8", "replace"))
+        return out, "%s = %d 项" % (name, len(out))
+    finally:
+        lib.XCloseDisplay(display)

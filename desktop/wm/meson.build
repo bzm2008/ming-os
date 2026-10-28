@@ -71,6 +71,13 @@ ming_wm_sources = files(
   # 对小白来说这是最关键的缺失：「拖到屏幕边缘自动半屏」是现代桌面的基本手势。
   # 与 wm.c 一起编进 ming-wm，同时被 tests/test-snap.c 单测。
   'src/snap.c',
+  # M7：窗口循环（Alt+Tab）与工作区切换的纯逻辑（无 xcb 连接）。
+  # 缺陷形态：契约 `:490`/`:491`/`:498` 把 window.cycle、window.cycle_reverse、
+  # workspace.switch.1..9 标为**「是」级**，但实现前全仓 `MING_KEYSYM_TAB` 0 处、
+  # `switch_workspace` 0 处 —— **而顶栏一直在显示「工作区 1」**（panel.py 硬编码）。
+  # 对小白来说这是最基础的缺失：开两个窗口就得用鼠标点，没法切工作区。
+  # 与 wm.c 一起编进 ming-wm，同时被 tests/test-cycle.c 单测。
+  'src/cycle.c',
 )
 
 ming_wm_deps = [xcb_dep, xcb_randr_dep, freetype_dep, fontconfig_dep]

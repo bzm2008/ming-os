@@ -197,3 +197,22 @@ ming_wm_keybind_test = executable(
 )
 
 test('keybind', ming_wm_keybind_test, suite: 'wm', timeout: 60)
+
+# 窗口循环（Alt+Tab）与工作区切换。
+# 缺陷形态：契约 `:490`/`:491`/`:498` 三条标「是」级，实现前全仓
+# `MING_KEYSYM_TAB` 0 处、`switch_workspace` 0 处 ——
+# **而顶栏一直在显示「工作区 1」**（panel.py 硬编码），是"界面对用户撒谎"的又一例。
+# 与 test-snap 同样只链接被测纯逻辑（cycle.c 里 0 处 xcb），
+# 外加 E 组读 wm.c 源码做接线断言（纯逻辑对但没接上，是本项目反复踩的坑）。
+ming_wm_cycle_test = executable(
+  'test-cycle',
+  files('test-cycle.c', '../src/cycle.c'),
+  include_directories: include_directories('../include'),
+  dependencies: [cmocka_dep],
+  c_args: [
+    '-DMING_WM_SRC_DIR="' + meson.current_source_dir() + '/../src"',
+  ],
+  install: false,
+)
+
+test('cycle', ming_wm_cycle_test, suite: 'wm', timeout: 60)

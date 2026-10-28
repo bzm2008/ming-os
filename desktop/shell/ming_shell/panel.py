@@ -44,7 +44,8 @@ from gi.repository import Gdk, GLib, Gtk   # noqa: E402
 from . import clock as clock_mod           # noqa: E402
 from . import status_collect as collect_mod  # noqa: E402
 from . import status_model as status_mod   # noqa: E402
-from . import topbar_model as topbar_mod   # noqa: E402
+from . import topbar_model as topbar_mod
+   # noqa: E402
 from . import x11 as x11_mod               # noqa: E402
 from .app import _log                      # noqa: E402
 
@@ -115,6 +116,10 @@ class TopBar:
         self._ampm_label = None
         self._date_label = None
         self._workspace_label = None
+        self._workspace_text = topbar_mod.workspace_text(None)
+        # 工作区名表（`_NET_DESKTOP_NAMES`）。只在首次成功时读一次，
+        # 之后缓存 —— 它只在 WM 改工作区数时才变，没必要每秒读。
+        self._desktop_names = None
         self._status_center_button = None
         self._user_button = None
         self._clock_timer = None
@@ -258,11 +263,15 @@ class TopBar:
     def _build_workspace_name(self, parent):
         """当前工作区名（契约 `:387` 默认左区的第二项）。
 
-        **M3 阶段是占位**：真值要读 `_NET_CURRENT_DESKTOP` +
-        `_NET_DESKTOP_NAMES`，而那是 WM 的独占属性 —— 读取放后续步骤
-        （见文件头 TODO），这里只保证"配置里写了就看得见"。
+        **M7 已接真值**：每秒随时钟读一次 `_NET_CURRENT_DESKTOP`（root 上的
+        CARDINAL），变了才更新 —— 没变就不碰 label，避免每秒重排。
+        `_NET_DESKTOP_NAMES` 读不到时退到「工作区 N」（见 topbar_model.workspace_text）。
         """
-        self._workspace_label = Gtk.Label(label="工作区 1")
+        # M7：不再写死「工作区 1」—— 真值读 `_NET_CURRENT_DESKTOP`。
+        # 初值用 workspace_text(None)：读不到时也显示「工作区 1」，
+        # 顶栏左区**永远**不能是空的（突然少一块最吓人）。
+        self._workspace_label = Gtk.Label(
+            label=topbar_mod.workspace_text(None))
         self._workspace_label.add_css_class("ming-topbar-workspace")
         self._workspace_label.set_tooltip_text(
             "当前工作区（工作区名与切换在后续步骤接入）")
@@ -857,6 +866,7 @@ class TopBar:
         if self._clock_timer is not None:
             return True
         self._refresh_clock()
+        self._refresh_workspace()
         self._clock_timer = GLib.timeout_add(clock_mod.TICK_MS, self._on_tick)
         return True
 
@@ -867,7 +877,32 @@ class TopBar:
 
     def _on_tick(self):
         self._refresh_clock()
+        self._refresh_workspace()
         return True                 # GLib.SOURCE_CONTINUE
+
+    def _refresh_workspace(self):
+        """读 `_NET_CURRENT_DESKTOP` 并更新工作区标签。**变了才更新。**
+
+        为什么挂在时钟的每秒 tick 上而不是订阅 PropertyNotify：
+          · PropertyNotify 要装 GdkX11 事件过滤器，与 GTK4 主循环抢事件源，
+            是本项目已经踩过的那类"看起来订阅了实际收不到"的坑；
+          · 一次 `read_root_cardinal` 就是打开连接 → 读一个 32 位属性 → 关连接，
+            开销与时钟本来就在做的 strftime 同一量级；
+          · 不更新时**完全不碰 label**，所以没有每秒重排。
+        """
+        if self._workspace_label is None:
+            return False
+        if self._desktop_names is None:
+            names, _ndetail = x11_mod.read_root_utf8_list("_NET_DESKTOP_NAMES")
+            if names:
+                self._desktop_names = names
+        value, _detail = x11_mod.read_root_cardinal("_NET_CURRENT_DESKTOP")
+        text = topbar_mod.workspace_text(value, self._desktop_names)
+        if text == self._workspace_text:
+            return False
+        self._workspace_text = text
+        self._workspace_label.set_label(text)
+        return True
 
     def _refresh_clock(self):
         """按 `topbar.clock_format` / `show_date` 刷新时钟。

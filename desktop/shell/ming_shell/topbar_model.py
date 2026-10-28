@@ -442,3 +442,56 @@ def _as_struct_time(now):
     if callable(timetuple):
         return now.timetuple()
     return time.localtime(float(now))
+
+
+# ---------------------------------------------------------------------------
+# 工作区名（M7）
+#
+# 契约 `:387`：左区第二项 `workspace-name` 显示**当前**工作区名。
+# 缺陷形态：`panel.py` 里写死 `Gtk.Label(label="工作区 1")`，注释自己写着
+# "M3 阶段是占位" —— 于是顶栏**永远**显示「工作区 1」，即用户切到第 3 个
+# 工作区，顶栏还在说「工作区 1」。这是"界面对用户撒谎"（C 角复核的同一类）。
+#
+# 真值来源：
+#   `_NET_CURRENT_DESKTOP`（root，CARDINAL，0 基）
+#   `_NET_DESKTOP_NAMES`（root，UTF8_STRING 列表，契约 `:176` 默认
+#                        ["主","工作","娱乐","其他"]）
+#
+# 这里只做**纯文本**计算，读 X 属性那步在 panel.py —— 这样能在 Mac 上单测。
+# ---------------------------------------------------------------------------
+
+# 契约 `:176` 的默认名。WM 没发 `_NET_DESKTOP_NAMES` 时退到这个。
+DEFAULT_DESKTOP_NAMES = ("主", "工作", "娱乐", "其他")
+
+
+def workspace_text(current, names=None):
+    """当前工作区 → 顶栏要显示的文字。
+
+    `current` 是 `_NET_CURRENT_DESKTOP` 的值（0 基），`None` 表示读不到。
+
+    **为什么要返回"工作区 N"而不是只用名字**：
+      · 小白看不出「主」「工作」是工作区，加上前缀才知道这是个切换器；
+      · WM 没发 names 时也得有东西显示，不能留空（顶栏突然少一块最吓人）。
+
+    越界/读不到时返回「工作区 1」而不是空串 —— 顶栏**必须**始终有内容，
+    宁可显示一个保守的默认值，也不要让左区突然塌一块。
+    """
+    idx = 0
+    if isinstance(current, bool) or not isinstance(current, int):
+        idx = 0
+    elif current < 0:
+        idx = 0
+    else:
+        idx = current
+
+    text = None
+    if names:
+        try:
+            if idx < len(names):
+                text = names[idx]
+        except TypeError:
+            text = None
+
+    if text:
+        return "%s（工作区 %d）" % (text, idx + 1)
+    return "工作区 %d" % (idx + 1)

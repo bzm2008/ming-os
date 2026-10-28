@@ -24,6 +24,8 @@
 #include <xcb/randr.h>
 
 #include "ming-wm.h"
+/* M7：窗口循环（Alt+Tab）与工作区切换的纯逻辑。见 cycle.h 的契约引用。 */
+#include "cycle.h"
 
 /* 契约 §7.5 规则 6：系统级豁免名单（按 WM_CLASS / 二进制名匹配）。 */
 static const char *const k_ping_exempt[] = {
@@ -290,8 +292,13 @@ static void publish_workarea(ming_wm_t *wm)
 /* 契约 §2.5/§2.6/§2.7/§2.9 */
 static void publish_desktop_props(ming_wm_t *wm)
 {
+    /* 契约 `:176`：`workspaces.names` 默认 `["主","工作","娱乐","其他"]`。
+     * **顺序必须逐字一致** —— 曾经是 `"主","娱乐","工作","其他"`（后两个反了），
+     * 而顶栏按 `_NET_CURRENT_DESKTOP` 索引取名字，于是：
+     * 切到第 2 个工作区，顶栏显示「娱乐」而契约说那里该叫「工作」。
+     * 用户看不出这是 bug，只会觉得"这名字怎么怪怪的"。 */
     static const char *const names[MING_DEFAULT_DESKTOPS] = {
-        "主", "娱乐", "工作", "其他"
+        "主", "工作", "娱乐", "其他"
     };
     uint32_t showing = wm->showing_desktop ? 1u : 0u;
     uint32_t geom[2];
@@ -3139,29 +3146,78 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
 #define MING_KEYSYM_RIGHT 0xff53u
 #define MING_KEYSYM_DOWN  0xff54u
 #define MING_KEYSYM_NUMLOCK 0xff7fu
+/* M7：契约 `:490`/`:491` window.cycle / window.cycle_reverse 用的 Tab。 */
+#define MING_KEYSYM_TAB   0xff09u
+/* 契约 `:498` workspace.switch.1..9 用的数字键（Latin-1 区，0x31 = '1'）。 */
+#define MING_KEYSYM_1     0x31u
+#define MING_KEYSYM_2     0x32u
+#define MING_KEYSYM_3     0x33u
+#define MING_KEYSYM_4     0x34u
+#define MING_KEYSYM_5     0x35u
+#define MING_KEYSYM_6     0x36u
+#define MING_KEYSYM_7     0x37u
+#define MING_KEYSYM_8     0x38u
+#define MING_KEYSYM_9     0x39u
 
 /* Super 键 = Mod4。这是 X11 桌面环境的通行约定，也是契约快捷键表的前提。 */
 #define MING_KEY_SUPER XCB_MOD_MASK_4
+/* Alt 键 = Mod1。契约 `:490` window.cycle 用的是 `<Alt>Tab` 而不是 Super ——
+ * 这是 Windows/大多数 Linux 桌面的通行约定，小白换过来不用学新键。 */
+#define MING_KEY_ALT   XCB_MOD_MASK_1
 
 typedef enum {
     MING_WMKEY_SNAP_LEFT = 0,
     MING_WMKEY_SNAP_RIGHT,
     MING_WMKEY_MAXIMIZE,      /* 契约 window.maximize：最大化/还原 */
     MING_WMKEY_RESTORE,       /* 未在契约表内，作为还原的对称键 */
+    MING_WMKEY_CYCLE,         /* 契约 `:490` window.cycle：Alt+Tab */
+    MING_WMKEY_CYCLE_REVERSE, /* 契约 `:491` window.cycle_reverse：Shift+Alt+Tab */
+    MING_WMKEY_WS_1,          /* 契约 `:498` workspace.switch.1 */
+    MING_WMKEY_WS_2,
+    MING_WMKEY_WS_3,
+    MING_WMKEY_WS_4,
+    MING_WMKEY_WS_5,
+    MING_WMKEY_WS_6,
+    MING_WMKEY_WS_7,
+    MING_WMKEY_WS_8,
+    MING_WMKEY_WS_9,
     MING_WMKEY_COUNT
 } ming_wmkey_action_t;
+
+/* 工作区动作 → 按键数字（1..9）；非工作区动作返回 0。 */
+#define MING_WMKEY_WS_FIRST MING_WMKEY_WS_1
+#define MING_WMKEY_WS_LAST  MING_WMKEY_WS_9
 
 typedef struct {
     xcb_keysym_t sym;
     const char *action_id;    /* 契约里的 action_id，日志/排障用 */
     const char *accel;        /* 人类可读加速器，日志用 */
+    /* ★ 每个键**自己的**基础修饰键。
+     *
+     * 原实现把 `MING_KEY_SUPER` 写死在 grab 循环里，加 Alt+Tab 时若不改成
+     * 逐项修饰键，Alt+Tab 会被 grab 成 Super+Tab —— 用户按 Alt+Tab 毫无反应，
+     * 而日志会照样说 "grab 成功"（因为它真的 grab 了 Super+Tab）。
+     * 这是"假成功"的典型形态，所以修饰键必须是**数据**而不是循环里的常量。 */
+    uint32_t mod;
 } ming_wmkey_t;
 
+/* Alt+Tab 的 Shift 变体单独一项：`mod` 里带上 SHIFT 即得 `<Shift><Alt>Tab`。 */
 static const ming_wmkey_t k_wmkeys[MING_WMKEY_COUNT] = {
-    { MING_KEYSYM_LEFT,  "window.snap_left",   "<Super>Left"  },
-    { MING_KEYSYM_RIGHT, "window.snap_right",  "<Super>Right" },
-    { MING_KEYSYM_UP,    "window.maximize",    "<Super>Up"    },
-    { MING_KEYSYM_DOWN,  "window.snap_restore", "<Super>Down" },
+    { MING_KEYSYM_LEFT,  "window.snap_left",    "<Super>Left",      MING_KEY_SUPER },
+    { MING_KEYSYM_RIGHT, "window.snap_right",   "<Super>Right",     MING_KEY_SUPER },
+    { MING_KEYSYM_UP,    "window.maximize",     "<Super>Up",        MING_KEY_SUPER },
+    { MING_KEYSYM_DOWN,  "window.snap_restore", "<Super>Down",      MING_KEY_SUPER },
+    { MING_KEYSYM_TAB,   "window.cycle",        "<Alt>Tab",         MING_KEY_ALT   },
+    { MING_KEYSYM_TAB,   "window.cycle_reverse", "<Shift><Alt>Tab", MING_KEY_ALT | XCB_MOD_MASK_SHIFT },
+    { MING_KEYSYM_1,     "workspace.switch.1",  "<Super>1",         MING_KEY_SUPER },
+    { MING_KEYSYM_2,     "workspace.switch.2",  "<Super>2",         MING_KEY_SUPER },
+    { MING_KEYSYM_3,     "workspace.switch.3",  "<Super>3",         MING_KEY_SUPER },
+    { MING_KEYSYM_4,     "workspace.switch.4",  "<Super>4",         MING_KEY_SUPER },
+    { MING_KEYSYM_5,     "workspace.switch.5",  "<Super>5",         MING_KEY_SUPER },
+    { MING_KEYSYM_6,     "workspace.switch.6",  "<Super>6",         MING_KEY_SUPER },
+    { MING_KEYSYM_7,     "workspace.switch.7",  "<Super>7",         MING_KEY_SUPER },
+    { MING_KEYSYM_8,     "workspace.switch.8",  "<Super>8",         MING_KEY_SUPER },
+    { MING_KEYSYM_9,     "workspace.switch.9",  "<Super>9",         MING_KEY_SUPER },
 };
 
 /* grab 成功后记下键码，KeyPress 时按 keycode 匹配（比每次都查键符映射快，
@@ -3412,7 +3468,10 @@ static void grab_wm_keys(ming_wm_t *wm)
         }
         g_wmkey_keycode[i] = kc;
         for (v = 0u; v < nvar; v++) {
-            uint32_t mods = MING_KEY_SUPER | variant[v];
+            /* ★ 用**表项自己的**基础修饰键，不能写死 Super。
+             * 写死的话 Alt+Tab 会被 grab 成 Super+Tab —— 用户按 Alt+Tab
+             * 毫无反应，而日志说 "grab 成功"。见 k_wmkeys 里 mod 字段的注释。 */
+            uint32_t mods = k_wmkeys[i].mod | variant[v];
             xcb_generic_error_t *err;
 
             /* owner_events = false：事件直接报给我们（WM），而不是指针下的
@@ -3518,6 +3577,167 @@ static void post_wm_state(ming_wm_t *wm, ming_client_t *cl,
     handle_wm_state_request(wm, &msg);
 }
 
+/* ------------------------------------------------------------------------- *
+ * M7：窗口循环（Alt+Tab）与工作区切换
+ *
+ * ## 为什么这两个功能要一起做
+ * 它们共享同一个前提：**"哪些窗口现在该被看见"**。
+ *   · Alt+Tab 只能切到"当前工作区里、已映射、非最小化"的窗口；
+ *   · 切工作区后，不在新工作区的窗口必须藏起来，且**不能再被 Alt+Tab 切到**。
+ * 分开做会出现"切了工作区但 Alt+Tab 还能切到别的区的窗口"这种半成品。
+ *
+ * ## 为什么窗口隐藏用 unmap 而不是复用 showing_desktop 的合成器跳过
+ * `showing_desktop` 是**临时**的（松手就回来），所以它选择"不 unmap、只让
+ * 合成器跳过绘制"来避免 2GB 机器上的纹理重建。
+ * 但工作区是**持久**的：被 unmap 的窗口不该接收点击、不该抢焦点、
+ * 不该出现在 _NET_CLIENT_LIST_STACKING 的可见部分。
+ * 合成器跳过绘制做不到这些 —— 窗口还在那儿，点下去照样命中。
+ * 所以这里用 unmap，并且用 `ignore_unmap_self` 标记成"自己触发的"，
+ * 避免被 `csd_note_flicker()` 误判成客户端抖动。
+ * ------------------------------------------------------------------------- */
+
+/* 这个窗口现在能不能被 Alt+Tab 切到。
+ *
+ * 排除项及理由：
+ *   · 不在当前工作区（sticky 除外）—— 切到看不见的窗口等于"按了没反应"；
+ *   · `mapped == false` —— 最小化/隐藏中的窗口；
+ *   · `hidden` —— 图标化；
+ *   · `showing_desktop_hidden` —— 显示桌面期间，切过去用户也看不见；
+ *   · `skip_taskbar` —— 工具窗口/面板类，不属于"用户眼里的窗口"。 */
+static bool cycle_eligible(const ming_wm_t *wm, const ming_client_t *cl)
+{
+    if (cl == NULL) {
+        return false;
+    }
+    if (!cl->mapped || cl->hidden || cl->showing_desktop_hidden) {
+        return false;
+    }
+    if (cl->skip_taskbar) {
+        return false;
+    }
+    return ming_workspace_should_show(cl->desktop, wm->current_desktop,
+                                      cl->sticky) != 0;
+}
+
+/* Alt+Tab / Shift+Alt+Tab：把焦点移到"下一个"可切窗口并 raise。
+ *
+ * 遍历顺序用 `wm->clients`（= manage 序 = `_NET_CLIENT_LIST` 序），
+ * 不用叠放序：叠放序每次 raise 都在变，用它会"按住 Alt 连按 Tab 时
+ * 在两个窗口之间来回跳"（当前窗口被 raise 到顶，下一个永远是同一个）。 */
+static void cycle_windows(ming_wm_t *wm, bool reverse)
+{
+    bool eligible[MING_WM_MAX_CLIENTS];
+    ming_client_t *ordered[MING_WM_MAX_CLIENTS];
+    ming_client_t *it;
+    size_t n = 0u;
+    int from = -1;
+    size_t pick;
+
+    for (it = wm->clients; it != NULL && n < MING_WM_MAX_CLIENTS; it = it->next) {
+        ordered[n] = it;
+        eligible[n] = cycle_eligible(wm, it);
+        if (it->win == wm->active) {
+            from = (int)n;
+        }
+        n++;
+    }
+
+    pick = ming_cycle_pick(eligible, n, from, reverse);
+    if (pick >= n) {
+        /* 没有可切的目标（0 个或 1 个窗口）—— 什么都不做，但要出声，
+         * 否则用户以为快捷键坏了。 */
+        printf("[ming-wm] cycle %s: 无可切换窗口（%zu 个受管，当前=%d）\n",
+               reverse ? "reverse" : "forward", n, from);
+        fflush(stdout);
+        return;
+    }
+    {
+        ming_client_t *target = ordered[pick];
+        raise_window(wm, target);
+        focus_window(wm, target);
+        printf("[ming-wm] cycle %s -> 0x%08x (index %zu/%zu)\n",
+               reverse ? "reverse" : "forward", target->win, pick, n);
+        fflush(stdout);
+    }
+}
+
+/* Super+N：切到工作区 N（0 基下标）。
+ *
+ * 顺序要求：**先藏旧区、再切下标、再显示新区**。
+ * 反过来的话，显示新区时 `current_desktop` 还是旧的，
+ * `_NET_WM_DESKTOP` 的读写会跟属性对不上（窗口被 map 到错误的工作区）。 */
+static void switch_workspace(ming_wm_t *wm, uint32_t target)
+{
+    ming_client_t *it;
+    uint32_t old;
+    int shown = 0;
+    int hid = 0;
+
+    if (target >= wm->ndesktops) {
+        /* 越界：不切，但记日志（不静默）。 */
+        printf("[ming-wm] workspace: 目标 %u 越界（共 %u 个）—— 忽略\n",
+               target, wm->ndesktops);
+        fflush(stdout);
+        return;
+    }
+    old = wm->current_desktop;
+    if (target == old) {
+        printf("[ming-wm] workspace: 已经在 %u，无动作\n", target);
+        fflush(stdout);
+        return;
+    }
+
+    /* 1) 藏掉旧区里不属于新区的窗口。sticky 的留着。 */
+    for (it = wm->clients; it != NULL; it = it->next) {
+        if (!ming_workspace_should_show(it->desktop, target, it->sticky)) {
+            if (it->mapped) {
+                /* 标记"这条 unmap 是我发的"，避免被 csd_note_flicker 误判。 */
+                it->ignore_unmap_self = true;
+                xcb_unmap_window(wm->c, it->frame != XCB_WINDOW_NONE
+                                            ? it->frame : it->win);
+                it->mapped = false;
+                hid++;
+            }
+        }
+    }
+
+    /* 2) 切下标 + 发属性（顶栏/外部工具都读它）。 */
+    wm->current_desktop = target;
+    publish_desktop_props(wm);
+
+    /* 3) 显示新区里的窗口（原来的 unmap 导致 mapped == false）。 */
+    for (it = wm->clients; it != NULL; it = it->next) {
+        if (ming_workspace_should_show(it->desktop, target, it->sticky)
+            && !it->mapped) {
+            xcb_map_window(wm->c, it->frame != XCB_WINDOW_NONE
+                                        ? it->frame : it->win);
+            it->mapped = true;
+            shown++;
+        }
+    }
+
+    /* 4) 焦点：当前聚焦窗口如果被藏了，把焦点交给新区的第一个窗口。
+     * 不交的话焦点还挂在已 unmap 的窗口上 —— 键盘输入会丢进虚空。 */
+    {
+        ming_client_t *cur = find_client(wm, wm->active);
+        if (cur == NULL || !cycle_eligible(wm, cur)) {
+            ming_client_t *first = NULL;
+            for (it = wm->clients; it != NULL; it = it->next) {
+                if (cycle_eligible(wm, it)) {
+                    first = it;
+                    break;
+                }
+            }
+            focus_window(wm, first);   /* NULL 也接受：表示"无焦点" */
+        }
+    }
+
+    printf("[ming-wm] workspace: %u -> %u（藏 %d / 显 %d）\n",
+           old, target, hid, shown);
+    fflush(stdout);
+    xcb_flush(wm->c);
+}
+
 /* 快捷键分派。cl 是聚焦窗口，可能为 NULL（无焦点）。 */
 static void wmkey_dispatch(ming_wm_t *wm, ming_client_t *cl,
                            ming_wmkey_action_t action)
@@ -3552,7 +3772,27 @@ static void wmkey_dispatch(ming_wm_t *wm, ming_client_t *cl,
             post_wm_state(wm, cl, 0u, maxv, maxh);   /* REMOVE */
         }
         break;
+    case MING_WMKEY_CYCLE:
+    case MING_WMKEY_CYCLE_REVERSE:
+        /* 契约 `:490`/`:491`。**不需要聚焦窗口** —— 桌面上一个窗口都没有焦点时
+         * 按 Alt+Tab 也应该切到第一个窗口（`cl` 为 NULL 是正常情况，
+         * 所以这两个分支必须在 `cl == NULL` 的提前 return 之前处理，见
+         * handle_key_press）。 */
+        cycle_windows(wm, action == MING_WMKEY_CYCLE_REVERSE);
+        break;
     default:
+        /* 契约 `:498` workspace.switch.1..9 —— 动作枚举是连续的一段。 */
+        if ((int)action >= (int)MING_WMKEY_WS_FIRST
+            && (int)action <= (int)MING_WMKEY_WS_LAST) {
+            uint32_t num = (uint32_t)((int)action - (int)MING_WMKEY_WS_FIRST) + 1u;
+            /* 契约 `:177` workspaces.wrap 默认 true；当前构建不读配置，
+             * 一律按默认值 true（与 `topbar.*` 那批键的处理口径一致 ——
+             * 读配置是后续步骤，不是本步）。 */
+            uint32_t target = ming_workspace_for_key(num, wm->ndesktops, true);
+            if (target != UINT32_MAX) {
+                switch_workspace(wm, target);
+            }
+        }
         break;
     }
 }
@@ -3606,24 +3846,42 @@ static void handle_key_press(ming_wm_t *wm, xcb_key_press_event_t *ev)
 
     mods = (uint32_t)ev->state;
     mods &= (uint32_t)~(XCB_MOD_MASK_LOCK | g_numlock_mask);
-    if ((mods & MING_KEY_SUPER) == 0u || (mods & ~MING_KEY_SUPER) != 0u) {
-        return;
-    }
+    /* ★ 不再要求"必须是 Super"。
+     *
+     * 原来是 `(mods & MING_KEY_SUPER) == 0u || (mods & ~MING_KEY_SUPER) != 0u`
+     * —— 除了 Super 一律 return。加 Alt+Tab 后这条会把 Alt+Tab 直接挡掉
+     * （grab 成功了，但分派这一步丢掉），表现为"按 Alt+Tab 没反应"。
+     *
+     * 现在改成**按表项逐个精确比对**：`mods` 必须恰好等于该项的基础修饰键。
+     * 这样 Super+Left 不会被 Alt+Left 误触发，反之亦然。 */
     for (i = 0; i < (int)MING_WMKEY_COUNT; i++) {
         if (g_wmkey_keycode[i] == 0 || ev->detail != g_wmkey_keycode[i]) {
             continue;
         }
+        if (mods != k_wmkeys[i].mod) {
+            continue;
+        }
         cl = find_client(wm, wm->active);
+        /* 窗口类动作（吸附/最大化/还原）需要聚焦窗口；循环与工作区不需要
+         * —— 桌面上没窗口时按 Alt+Tab 也应该能切到第一个窗口，
+         * Super+2 也应该能切工作区。 */
         if (cl == NULL) {
-            printf("[ming-wm] keybind %s (%s): 无聚焦窗口，忽略\n",
-                   k_wmkeys[i].accel, k_wmkeys[i].action_id);
-            fflush(stdout);
-            return;
+            bool needs_window = (i == (int)MING_WMKEY_SNAP_LEFT
+                                 || i == (int)MING_WMKEY_SNAP_RIGHT
+                                 || i == (int)MING_WMKEY_MAXIMIZE
+                                 || i == (int)MING_WMKEY_RESTORE);
+            if (needs_window) {
+                printf("[ming-wm] keybind %s (%s): 无聚焦窗口，忽略\n",
+                       k_wmkeys[i].accel, k_wmkeys[i].action_id);
+                fflush(stdout);
+                return;
+            }
         }
         wmkey_dispatch(wm, cl, (ming_wmkey_action_t)i);
         xcb_flush(wm->c);
-        printf("[ming-wm] keybind %s (%s) -> 0x%08x\n",
-               k_wmkeys[i].accel, k_wmkeys[i].action_id, cl->win);
+        printf("[ming-wm] keybind %s (%s) -> %s\n",
+               k_wmkeys[i].accel, k_wmkeys[i].action_id,
+               (cl != NULL) ? "ok" : "(无聚焦窗口)");
         fflush(stdout);
         return;
     }
