@@ -75,16 +75,60 @@ def pick_css_path(directory, gtk_module):
     return os.path.join(directory, name)
 
 
-def generate_if_missing(directory=None, generator=None):
-    """产物不存在时调一次 ming-tokens-gen。返回 (ok, detail)。
+def settings_path():
+    """`settings.json` 的默认路径（与 `ming_tokens.settings` 的解析顺序一致）。"""
+    base = os.environ.get("XDG_CONFIG_HOME")
+    if not base:
+        base = os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "ming", "settings.json")
 
-    不覆盖已有产物（契约 §5.9 规则 6/7：失败不覆盖、幂等）；生成器自己
-    也是原子写。找不到生成器只记 detail，由调用方决定是否降级。
+
+def tokens_are_stale(directory=None, settings=None):
+    """产物是否比 `settings.json` 旧 —— 即"改了主题/关怀模式但 CSS 没更新"。
+
+    为什么需要这个判据：`ming-tokens-gen` 把 dark / care / accent **烘焙进**
+    CSS 的 `:root`（见 `ming_tokens/gen.py` 的设计取舍 1），**不是**运行时切
+    `.ming-theme-dark` 类（外壳从未用过那些类）。所以 settings 一变就必须重新
+    生成 —— 否则用户改了「深色模式」永远看不到任何变化。
+
+    缺陷原形：本函数存在之前，`generate_if_missing()` 见到 `tokens.css` 和
+    `tokens-gtk414.css` 同时存在就直接 return True。于是**首次生成之后，主题
+    切换永久失效**，而调用方看到的是 `(True, "tokens already present")` ——
+    又一个"返回成功但什么都没做"。
+
+    返回 True 表示**需要重新生成**。判据只看 mtime，不做 settings 内容比对：
+      · 宁可多生成一次（生成是原子的、幂等的，代价 ~30ms），
+      · 也不要漏掉一次真的切换（用户改了设置却没反应，且没有任何日志）。
+    """
+    directory = directory or cache_dir()
+    settings = settings or settings_path()
+    try:
+        settings_mtime = os.path.getmtime(settings)
+    except OSError:
+        # 没有 settings.json ⇒ 一切走契约默认值，产物不会因它而陈旧。
+        # 缺产物的情况由下面的循环单独判（return True）。
+        settings_mtime = 0.0
+    newest = 0.0
+    for name in (TOKENS_CSS, TOKENS_GTK414_CSS, TOKENS_JSON):
+        try:
+            newest = max(newest, os.path.getmtime(os.path.join(directory, name)))
+        except OSError:
+            return True                      # 任一产物缺失 → 必须生成
+    return settings_mtime > newest
+
+
+def generate_if_missing(directory=None, generator=None):
+    """产物不存在**或已过期**时调一次 ming-tokens-gen。返回 (ok, detail)。
+
+    不覆盖**新于** settings 的产物（契约 §5.9 规则 6/7：失败不覆盖、幂等）；
+    生成器自己也是原子写。找不到生成器只记 detail，由调用方决定是否降级。
+
+    "已过期"见 `tokens_are_stale()` —— 这条是主题/关怀模式能否生效的前提。
     """
     directory = directory or cache_dir()
     css = os.path.join(directory, TOKENS_CSS)
     gtk414 = os.path.join(directory, TOKENS_GTK414_CSS)
-    if os.path.exists(css) and os.path.exists(gtk414):
+    if os.path.exists(css) and os.path.exists(gtk414) and not tokens_are_stale(directory):
         return True, "tokens already present in %s" % directory
     if generator is None:
         generator = shutil.which("ming-tokens-gen")
