@@ -78,6 +78,8 @@ ming_wm_sources = files(
   # 对小白来说这是最基础的缺失：开两个窗口就得用鼠标点，没法切工作区。
   # 与 wm.c 一起编进 ming-wm，同时被 tests/test-cycle.c 单测。
   'src/cycle.c',
+  # 裸 <Super> 轻点手势的纯逻辑（契约 `:467` launcher.toggle）。
+  'src/superkey.c',
 )
 
 ming_wm_deps = [xcb_dep, xcb_randr_dep, freetype_dep, fontconfig_dep]

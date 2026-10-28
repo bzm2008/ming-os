@@ -216,3 +216,18 @@ ming_wm_cycle_test = executable(
 )
 
 test('cycle', ming_wm_cycle_test, suite: 'wm', timeout: 60)
+
+# 裸 <Super> 轻点手势（契约 `:467` launcher.toggle）。superkey.c 里 0 处 xcb，
+# 同样只链接被测纯逻辑；C 组读 wm.c 源码做接线断言。
+ming_wm_superkey_test = executable(
+  'test-superkey',
+  files('test-superkey.c', '../src/superkey.c'),
+  include_directories: include_directories('../include'),
+  dependencies: [cmocka_dep],
+  c_args: [
+    '-DMING_WM_SRC_DIR="' + meson.current_source_dir() + '/../src"',
+  ],
+  install: false,
+)
+
+test('superkey', ming_wm_superkey_test, suite: 'wm', timeout: 60)

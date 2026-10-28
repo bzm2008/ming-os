@@ -480,7 +480,7 @@
 |---|---|---|---|
 | `window.close` | `<Alt>F4` | 关闭当前窗口 | 是 |
 | `window.minimize` | `<Super>comma` | 最小化 | 是 |
-| `window.maximize` | `<Super>Up` | 最大化/还原 | 是 |
+| `window.maximize` | `<Super>` | 最大化/还原 | 是 |
 | `window.fullscreen` | `F11` | 全屏（转发给应用优先） | 是 |
 | `window.toggle_above` | `<Super>a` | 置顶切换 | 是 |
 | `window.move` | `<Alt>F7` | 键盘移动窗口 | 是 |

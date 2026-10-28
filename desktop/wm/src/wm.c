@@ -26,6 +26,7 @@
 #include "ming-wm.h"
 /* M7：窗口循环（Alt+Tab）与工作区切换的纯逻辑。见 cycle.h 的契约引用。 */
 #include "cycle.h"
+#include "superkey.h"
 
 /* 契约 §7.5 规则 6：系统级豁免名单（按 WM_CLASS / 二进制名匹配）。 */
 static const char *const k_ping_exempt[] = {
@@ -3173,6 +3174,11 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
 #define MING_KEYSYM_D         0x0064u
 #define MING_KEYSYM_H         0x0068u
 #define MING_KEYSYM_L         0x006cu
+/* M7：契约 `:467` launcher.toggle 的**裸 <Super>**。
+ * X11 只有左右两个 Super 键符（没有"任意 Super"）—— 两个都要抓，
+ * 笔记本键盘常把 Super 映射在右侧。 */
+#define MING_KEYSYM_SUPER_L   0xffebu
+#define MING_KEYSYM_SUPER_R   0xffecu
 #define MING_KEYSYM_Q         0x0071u
 #define MING_KEYSYM_S         0x0073u
 
@@ -3346,6 +3352,23 @@ static const ming_wmkey_t k_wmkeys[MING_WMKEY_COUNT] = {
 /* grab 成功后记下键码，KeyPress 时按 keycode 匹配（比每次都查键符映射快，
  * 也避免键盘布局在运行中被切换后与 grab 时的键码对不上）。 */
 static xcb_keycode_t g_wmkey_keycode[MING_WMKEY_COUNT];
+
+/* M7：契约 `:467` launcher.toggle 的裸 <Super>。状态机见 superkey.c。 */
+static xcb_keycode_t g_super_keycode[2];
+static ming_superkey_t g_superkey;
+
+/* 这个 keycode 是不是左右 Super 之一（且真的映射到了）。
+ *
+ * **按 keycode 判而不是按键符**：KeyPress/KeyRelease 事件里只有 keycode，
+ * 现场查键符表要开一次往返；而且键盘布局在运行中切换后，grab 时记下的
+ * keycode 才是权威。 */
+static bool superkey_is_super_keycode(xcb_keycode_t kc)
+{
+    if (kc == 0) {
+        return false;
+    }
+    return kc == g_super_keycode[0] || kc == g_super_keycode[1];
+}
 
 /* ------------------------------------------------------------------------- *
  * XF86 媒体键（M7，契约 `:471-474` 的 shell.osd_* 四项）
@@ -3658,7 +3681,57 @@ static void grab_wm_keys(ming_wm_t *wm)
             }
         }
     }
-    printf("[ming-wm] keybind: %d 个 grab 成功，%d 个失败（%d 个动作）\n",
+    /* ---- 裸 <Super>（契约 `:467` launcher.toggle）----
+   *
+   * **必须单独处理，不能进上面的主表循环**，两个原因：
+   *   ① 表项一个 `sym` 只能表达一个键符，而 Super 有左右两个；
+   *   ② 语义不同：普通键位"按下即分派"，裸 Super 要"轻点并松开"才触发
+   *      （见 superkey.h 文件头）。
+   *
+   * 抓 `mods = 0 | 锁键变体`：这正是"单独按 Super、不碰任何修饰键"的组合。
+   * 副作用是 WM 会吃掉客户端的裸 Super 按下 —— 与 GNOME 一致，
+   * 因为裸 Super 在 Ming OS 里就是启动器键，没有别的语义。 */
+  {
+      static const uint32_t supers[2] = { MING_KEYSYM_SUPER_L, MING_KEYSYM_SUPER_R };
+      size_t si;
+
+      ming_superkey_reset(&g_superkey);
+      for (si = 0u; si < 2u; si++) {
+          xcb_keycode_t skc = 0;
+
+          g_super_keycode[si] = 0;
+          if (!keysym_to_keycode(wm->c, supers[si], &skc)) {
+              /* 右侧 Super 在不少键盘上不存在 —— 这**正常**，不报 failed。 */
+              printf("[ming-wm] keybind: 键符 0x%04x (Super_%s) 无对应键码 —— 跳过\n",
+                     (unsigned)supers[si], (si == 0u) ? "L" : "R");
+              continue;
+          }
+          g_super_keycode[si] = skc;
+          for (v = 0u; v < nvar; v++) {
+              xcb_generic_error_t *serr = xcb_request_check(wm->c,
+                      xcb_grab_key_checked(wm->c, 0, wm->root,
+                                           (uint16_t)variant[v], skc,
+                                           XCB_GRAB_MODE_ASYNC,
+                                           XCB_GRAB_MODE_ASYNC));
+              if (serr != NULL) {
+                  printf("[ming-wm] keybind launcher.toggle (<Super>): GRAB FAILED "
+                         "mods=0x%02x keycode=%u error=%u%s\n",
+                         (unsigned)variant[v], (unsigned)skc,
+                         (unsigned)serr->error_code,
+                         (serr->error_code == 10u)
+                             ? " (BadAccess: 被其它客户端占用)" : "");
+                  free(serr);
+                  failed++;
+              } else {
+                  grabbed++;
+              }
+          }
+      }
+      printf("[ming-wm] keybind: 裸 Super 键码 L=%u R=%u（轻点松开触发 launcher.toggle）\n",
+             (unsigned)g_super_keycode[0], (unsigned)g_super_keycode[1]);
+  }
+
+  printf("[ming-wm] keybind: %d 个 grab 成功，%d 个失败（%d 个动作）\n",
            grabbed, failed, (int)MING_WMKEY_COUNT);
     fflush(stdout);
 
@@ -4292,6 +4365,26 @@ static void handle_key_press(ming_wm_t *wm, xcb_key_press_event_t *ev)
         return;
     }
 
+    /* ---- 裸 <Super>（M7，契约 `:467` launcher.toggle）----
+     *
+     * **必须最先处理，而且必须 return**：
+     *   · 最先 —— 否则后面的 XF86 / 主表逻辑会把它当普通键；
+     *   · return —— 裸 Super 的"动作"发生在**松开**时（见 handle_key_release），
+     *     按下这一下不能分派任何东西。
+     *
+     * 这里**不看 mods**：用户按 Super 时 state 是 0，但某些输入法/远程桌面
+     * 会带上锁键位；键码相同就是同一个物理键，没必要因锁键拒绝。 */
+    if (superkey_is_super_keycode(ev->detail)) {
+        ming_superkey_press_super(&g_superkey, now_ms());
+        return;
+    }
+
+    /* **非** Super 的键按下 —— 如果 Super 正按着，说明这是组合键前缀
+     * （Super+D / Super+1 …）。把状态弄脏，松手时就不会弹启动器。
+     *
+     * 这一句是原缺陷的正面修复：没有它，每按一次 Super+D 都会先弹启动器。 */
+    (void)ming_superkey_press_other(&g_superkey);
+
     /* ---- XF86 媒体键（M7）----
      *
      * **必须放在 Super 判断之前**：这组键不带修饰键，而下面的逻辑
@@ -4385,6 +4478,52 @@ static void handle_key_press(ming_wm_t *wm, xcb_key_press_event_t *ev)
                (cl != NULL) ? "ok" : "(无聚焦窗口)");
         fflush(stdout);
         return;
+    }
+}
+
+/* ---- 裸 <Super> 松开（M7，契约 `:467` launcher.toggle）----
+ *
+ * 这是"轻点 Super 开启动器"的**唯一**触发点。
+ *
+ * 为什么必须有这个函数：`xcb_grab_key` 的被动 grab 是"按下即匹配"，
+ * 但裸 Super 的语义是"轻点**并松开**"。只处理按下的话，
+ * 用户按 <Super>d 时第一个 KeyPress 是单独一个 Super —— 于是每次组合键
+ * 都会先弹一次启动器。状态机（superkey.c）负责判断：
+ *   · 期间有没有按过别的键（组合前缀 → 不触发）
+ *   · 有没有按太久（长按 → 不触发）
+ *
+ * **不看 mods**：松开时 state 里通常还带着 Super 位，用 mods 比对会永远
+ * 匹配不上（这是这种手势最经典的坑）。 */
+static void handle_key_release(ming_wm_t *wm, xcb_key_release_event_t *ev)
+{
+    bool fire;
+
+    if (ev->response_type != XCB_KEY_RELEASE) {
+        return;
+    }
+    if (!superkey_is_super_keycode(ev->detail)) {
+        return;
+    }
+
+    fire = ming_superkey_release_super(&g_superkey, now_ms(),
+                                       MING_SUPERKEY_TAP_MS);
+    if (fire) {
+        /* 与按下路径一致：走同一张表、同一个分派函数 ——
+         * 这样"launcher.toggle" 的动作名/日志/接线只有**一处**真相。 */
+        ming_client_t *cl = find_client(wm, wm->active);
+
+        wmkey_dispatch(wm, cl, (ming_wmkey_action_t)MING_WMKEY_LAUNCHER_TOGGLE);
+        xcb_flush(wm->c);
+        printf("[ming-wm] keybind <Super> (launcher.toggle) -> 轻点松开，已分派\n");
+        fflush(stdout);
+    } else {
+        /* **不静默**：区分"组合前缀"和"按太久" —— 排障时这两者的处理
+         * 完全不同（前者正常，后者可能是输入法延迟上报）。 */
+        printf("[ming-wm] keybind <Super>: 松开但未触发（%s，slow=%u dirty=%u）\n",
+               ming_superkey_state_name(g_superkey.state),
+               (unsigned)g_superkey.reject_slow,
+               (unsigned)g_superkey.reject_dirty);
+        fflush(stdout);
     }
 }
 
@@ -4767,6 +4906,12 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
         switch (ev->response_type & ~0x80u) {
         case XCB_KEY_PRESS:
             handle_key_press(&wm, (xcb_key_press_event_t *)ev);
+            break;
+        case XCB_KEY_RELEASE:
+            /* 裸 <Super> 的触发点在**松开**（契约 `:467` launcher.toggle）。
+             * 只有按下分支的话，用户轻点 Super 什么都不会发生 ——
+             * 而那正是"这个快捷键看起来没实现"的形态。 */
+            handle_key_release(&wm, (xcb_key_release_event_t *)ev);
             break;
         case XCB_MAP_REQUEST:
             handle_map_request(&wm, (xcb_map_request_event_t *)ev);
