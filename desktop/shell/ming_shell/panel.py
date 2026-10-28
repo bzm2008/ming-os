@@ -32,6 +32,8 @@
 #   - 托盘：StatusNotifierItem 宿主（状态区现在是网络/音量/电池/电源四项）
 #   - 工作区/窗口标题：读 _NET_CURRENT_DESKTOP / _NET_ACTIVE_WINDOW（左区占位）
 #   - 网络/音量改用 D-Bus 信号推送（现在是最低频轮询，见 status_collect 文件头）
+import time
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -42,6 +44,7 @@ from gi.repository import Gdk, GLib, Gtk   # noqa: E402
 from . import clock as clock_mod           # noqa: E402
 from . import status_collect as collect_mod  # noqa: E402
 from . import status_model as status_mod   # noqa: E402
+from . import topbar_model as topbar_mod   # noqa: E402
 from . import x11 as x11_mod               # noqa: E402
 from .app import _log                      # noqa: E402
 
@@ -83,9 +86,17 @@ class TopBar:
     """顶栏窗口。由 app_gtk.py 创建并持有；不自己 run 主循环。"""
 
     def __init__(self, application, tokens=None, tokens_detail="",
-                 collector=None):
+                 collector=None, settings=None):
         self.tokens = tokens
         self.tokens_detail = tokens_detail
+        # 顶栏布局来源（契约 `topbar.*`）。可注入以便单测；None = 读真实文件。
+        # **只读一次**：顶栏是常驻表面，设置变更由 shell 重启或后续
+        # reload_settings() 触发 —— 每秒重读 settings.json 是浪费。
+        if settings is None:
+            from .oobe_launch import read_settings
+            settings = read_settings()
+        self.settings = settings if isinstance(settings, dict) else {}
+        self.layout = topbar_mod.resolve_layout(self.settings)
         # 采集器可注入（单测注入假 fs/假 runner/假 Session1 客户端）。
         self.collector = collector or collect_mod.default_collector()
         self.window = Gtk.ApplicationWindow(application=application)
@@ -99,6 +110,10 @@ class TopBar:
 
         self._clock_label = None
         self._ampm_label = None
+        self._date_label = None
+        self._workspace_label = None
+        self._status_center_button = None
+        self._user_button = None
         self._clock_timer = None
         self._last_text = None
         self._moved = False
@@ -144,14 +159,73 @@ class TopBar:
         return True
 
     def _build_content(self):
+        """按契约 `topbar.left_items` / `center_items` / `right_items` 建三段。
+
+        **顺序与内容全由 `topbar_model.resolve_layout()` 决定** —— 本方法只做
+        "组件名 → 控件"的映射，不再硬编码"左菜单中时钟右状态"。
+
+        三段恒存在（即使 center 为空）：center 带 `hexpand`，负责把 left 顶到
+        最左、right 顶到最右。删掉空段会让左区漂到中间。
+        """
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         box.set_hexpand(True)
         box.set_valign(Gtk.Align.FILL)
 
-        # 左：占位图标按钮（第 2 步接 Ming 菜单 / 应用抽屉）
         left = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         left.add_css_class("ming-topbar-left")
         left.set_valign(Gtk.Align.CENTER)
+        box.append(left)
+
+        center = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        center.set_hexpand(True)
+        center.set_halign(Gtk.Align.CENTER)
+        center.set_valign(Gtk.Align.CENTER)
+        box.append(center)
+
+        right = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        right.add_css_class("ming-topbar-right")
+        right.set_valign(Gtk.Align.CENTER)
+        box.append(right)
+
+        for zone, container in (("left", left),
+                                ("center", center),
+                                ("right", right)):
+            for name in self.layout.get(zone, ()):
+                self._build_item(name, container)
+
+        # 关机菜单按钮**不属于** `*_items` —— 契约 `:388` 的冻结组件名里没有
+        # `power`，而契约 §2.5 的六个会话动作必须可达。所以它恒在右区末尾：
+        # 这是"布局可配"与"动作恒可达"的折中，已在交付说明里写明。
+        self._build_power_menu(right)
+
+        self.window.set_child(box)
+
+    # -- 组件名 → 控件 -------------------------------------------------
+    def _build_item(self, name, parent):
+        """把一个组件名渲染进 `parent`。
+
+        未知名字直接跳过 —— `topbar_model.normalize_items` 已过滤过一遍，
+        这里是第二道防线（防止将来有人绕过 model 直接调本方法）。
+        """
+        builder = {
+            "launcher": self._build_launcher,
+            "workspace-name": self._build_workspace_name,
+            "clock": self._build_clock,
+            "network": self._build_network,
+            "volume": self._build_volume,
+            "battery": self._build_battery,
+            "status": self._build_status_center,
+            "user": self._build_user,
+            "spacer": self._build_spacer,
+            "separator": self._build_separator,
+        }.get(name)
+        if builder is None:
+            _log("topbar: no builder for %r (ignored)" % (name,), 0, 0)
+            return
+        builder(parent)
+
+    def _build_launcher(self, parent):
+        """Ming 菜单 / 应用抽屉入口。"""
         self._menu_button = Gtk.Button()
         self._menu_button.add_css_class("ming-topbar-button")
         self._menu_button.set_tooltip_text("Ming 菜单（M3 第 2 步接入）")
@@ -159,36 +233,88 @@ class TopBar:
         self._menu_button.set_child(
             Gtk.Image.new_from_icon_name("view-app-grid-symbolic"))
         # TODO(M3 第 2 步)：点击 → 应用抽屉（替代 assets/ming-app-drawer.py）。
-        left.append(self._menu_button)
-        box.append(left)
+        parent.append(self._menu_button)
 
-        # 中：时钟（真走，每秒更新，格式跟随 locale）
-        center = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        center.set_hexpand(True)
-        center.set_halign(Gtk.Align.CENTER)
-        center.set_valign(Gtk.Align.CENTER)
+    def _build_workspace_name(self, parent):
+        """当前工作区名（契约 `:387` 默认左区的第二项）。
+
+        **M3 阶段是占位**：真值要读 `_NET_CURRENT_DESKTOP` +
+        `_NET_DESKTOP_NAMES`，而那是 WM 的独占属性 —— 读取放后续步骤
+        （见文件头 TODO），这里只保证"配置里写了就看得见"。
+        """
+        self._workspace_label = Gtk.Label(label="工作区 1")
+        self._workspace_label.add_css_class("ming-topbar-workspace")
+        self._workspace_label.set_tooltip_text(
+            "当前工作区（工作区名与切换在后续步骤接入）")
+        parent.append(self._workspace_label)
+
+    def _build_clock(self, parent):
+        """时钟（真走，每秒更新；格式由 `topbar.clock_format` 决定）。"""
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        box.set_valign(Gtk.Align.CENTER)
         self._clock_label = Gtk.Label()
         self._clock_label.add_css_class("ming-topbar-clock")
-        center.append(self._clock_label)
+        box.append(self._clock_label)
         self._ampm_label = Gtk.Label()
         self._ampm_label.add_css_class("ming-topbar-clock-ampm")
-        center.append(self._ampm_label)
-        box.append(center)
+        box.append(self._ampm_label)
+        self._date_label = Gtk.Label()
+        self._date_label.add_css_class("ming-topbar-date")
+        box.append(self._date_label)
+        parent.append(box)
 
-        # 右：状态区（M3 第 3 步）—— 网络 / 音量 / 电池 + 关机菜单。
-        right = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
-        right.add_css_class("ming-topbar-right")
-        right.set_valign(Gtk.Align.CENTER)
+    def _build_network(self, parent):
         self._network_button, self._network_image, self._network_label = (
-            self._build_status_slot(right, "network", "网络状态"))
-        self._volume_button, self._volume_image, self._volume_label = (
-            self._build_status_slot(right, "volume", "音量"))
-        self._battery_button, self._battery_image, self._battery_label = (
-            self._build_status_slot(right, "battery", "电池"))
-        self._build_power_menu(right)
-        box.append(right)
+            self._build_status_slot(parent, "network", "网络状态"))
 
-        self.window.set_child(box)
+    def _build_volume(self, parent):
+        self._volume_button, self._volume_image, self._volume_label = (
+            self._build_status_slot(parent, "volume", "音量"))
+
+    def _build_battery(self, parent):
+        self._battery_button, self._battery_image, self._battery_label = (
+            self._build_status_slot(parent, "battery", "电池"))
+
+    def _build_status_center(self, parent):
+        """状态中心入口（契约 `:384`，通知数角标）。
+
+        M3 阶段是占位按钮：通知计数由 `notify_model` 提供，但它的宿主
+        （通知气泡）在后续步骤接入。**先给用户一个能点的东西，而不是
+        "配置里看着有、界面上没有"。**
+        """
+        button = Gtk.Button()
+        button.add_css_class("ming-topbar-button")
+        button.add_css_class("ming-status-center")
+        button.set_tooltip_text("状态中心（通知数角标在后续步骤接入）")
+        button.set_child(
+            Gtk.Image.new_from_icon_name("dialog-information-symbolic"))
+        button.connect("clicked", self._on_status_clicked)
+        parent.append(button)
+        self._status_center_button = button
+
+    def _build_user(self, parent):
+        """账户入口（契约 `:388` 冻结名里有，M3 阶段占位）。"""
+        button = Gtk.Button()
+        button.add_css_class("ming-topbar-button")
+        button.set_tooltip_text("账户（在后续步骤接入）")
+        button.set_child(
+            Gtk.Image.new_from_icon_name("avatar-default-symbolic"))
+        parent.append(button)
+        self._user_button = button
+
+    def _build_spacer(self, parent):
+        """弹性空白（契约 `:388`）—— 把后面的项推到另一端。"""
+        spacer = Gtk.Box()
+        spacer.set_hexpand(True)
+        parent.append(spacer)
+
+    def _build_separator(self, parent):
+        """竖向分隔线（契约 `:388`）。"""
+        line = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
+        line.add_css_class("ming-topbar-separator")
+        line.set_margin_top(4)
+        line.set_margin_bottom(4)
+        parent.append(line)
 
     # -- 状态区：槽位控件 ---------------------------------------------
     def _build_status_slot(self, parent, slot, tooltip):
@@ -495,7 +621,19 @@ class TopBar:
         return True
 
     def topbar_height(self):
-        """顶栏高度（来自令牌 size-topbar）。"""
+        """顶栏高度。
+
+        优先级：**`topbar.height`（契约 `:373`，用户可改，钳制 24–56）**
+        → 令牌 `size-topbar` → 兜底 32。
+
+        为什么设置优先于令牌：令牌是**主题产物**（跟随关怀倍率与预设），
+        而 `topbar.height` 是用户的显式选择 —— 契约 `:373` 标注它是
+        "px，未乘关怀倍率"，说明它就是要绕过令牌倍率的。用户在设置里
+        拖到 48 却被令牌压回 32 属于"改了不生效"。
+        """
+        configured = topbar_mod.topbar_height(self.settings)
+        if self.settings.get("topbar", {}).get("height") is not None:
+            return configured
         if self.tokens is None:
             return _FALLBACK_TOPBAR_HEIGHT
         return self.tokens.get_size("size-topbar", _FALLBACK_TOPBAR_HEIGHT)
@@ -549,12 +687,28 @@ class TopBar:
         return True                 # GLib.SOURCE_CONTINUE
 
     def _refresh_clock(self):
-        text, changed = clock_mod.tick_text(self._last_text)
+        """按 `topbar.clock_format` / `show_date` 刷新时钟。
+
+        **为什么不再调 `clock_mod.tick_text()`**：那个函数走 `%X`（跟随
+        locale），而契约 `:379` 给了显式枚举 `12h|24h|custom`。用户在设置里
+        选 24h 却被 locale 覆盖成 12h 是明显的 bug。格式判定全部交给
+        `topbar_model.clock_text()`（纯逻辑，38 条单测覆盖）。
+        """
+        now = time.localtime()
+        text, date = topbar_mod.clock_text(now, self.settings)
+        changed = text != self._last_text
         self._last_text = text
         if self._clock_label is not None:
             self._clock_label.set_text(text)
+            # show_clock=false 时整块不渲染（契约 `:378`）
+            self._clock_label.set_visible(bool(text))
         if self._ampm_label is not None:
-            self._ampm_label.set_text(clock_mod.ampm_marker())
+            marker = topbar_mod.ampm_marker(now, self.settings)
+            self._ampm_label.set_text(marker)
+            self._ampm_label.set_visible(bool(marker))
+        if self._date_label is not None:
+            self._date_label.set_text(date)
+            self._date_label.set_visible(bool(date))
         return changed
 
     def clock_text(self):
@@ -563,11 +717,18 @@ class TopBar:
 
     # -- 展示 ---------------------------------------------------------
     def present(self):
+        # 契约 `:371`：`topbar.enabled == false` → 整条不显示。
+        # **不是销毁**：销毁会让 Gtk.Application 在"最后一个窗口关闭"时退出，
+        # 整个外壳跟着死。只 present 之外的分支返回，窗口保持未映射。
+        if not topbar_mod.topbar_visible(self.settings):
+            _log("topbar: disabled by topbar.enabled=false", 0, 0)
+            return False
         self.window.present()
         if self.window.get_realized():
             self._place_at_origin()
         else:
             self.window.connect("realize", lambda _w: self._place_at_origin())
+        return True
 
     def _place_at_origin(self):
         """请求把顶栏放到屏幕左上角 (0,0)。
@@ -596,5 +757,24 @@ class TopBar:
         if not xid:
             return False
         # 只请求位置；宽高由 set_size_request 定死，不交给 WM 覆盖。
-        self._moved = x11_mod.send_moveresize(xid, 0, 0)
+        #
+        # 契约 `:372`：`topbar.position` ∈ {top, bottom}。`bottom` 时 y 取
+        # 「屏高 − 栏高」。**dock 的联动（契约要求 bottom 时 dock 改 left/right
+        # 并提示用户）本步未做** —— 那是 dock 侧的职责，见交付说明。
+        y = 0
+        if topbar_mod.topbar_position(self.settings) == "bottom":
+            _width, screen_h = self._screen_size()
+            y = max(0, screen_h - self.topbar_height())
+        self._moved = x11_mod.send_moveresize(xid, 0, y)
         return self._moved
+
+    def _screen_size(self):
+        """返回 `(宽, 高)`。取不到高度时用兜底 800（不当成 0，否则底栏贴顶）。"""
+        display = Gdk.Display.get_default()
+        if display is not None:
+            monitors = display.get_monitors()
+            if monitors is not None and monitors.get_n_items() > 0:
+                geometry = monitors.get_item(0).get_geometry()
+                if geometry.width > 0 and geometry.height > 0:
+                    return geometry.width, geometry.height
+        return self._screen_width(), 800
