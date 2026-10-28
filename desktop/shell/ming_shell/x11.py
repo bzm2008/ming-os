@@ -245,6 +245,127 @@ def raise_window(xid):
         lib.XCloseDisplay(display)
 
 
+def _load_xlib_move(lib):
+    """补上移动/读几何需要的两个函数原型（失败返回 False，不抛）。
+
+    ⚠ **必须声明 argtypes**：`XMoveResizeWindow` 的第一个参数是 `Display*`
+    （64 位指针）。不声明的话 ctypes 按默认 C int（32 位）传，指针被截断成
+    野指针 → **段错误而不是异常**。本文件里 `XChangeProperty` / `XCloseDisplay`
+    都踩过同一个坑（见 `write_cardinal_array` 的注释）。
+    """
+    try:
+        lib.XMoveResizeWindow.restype = ctypes.c_int
+        lib.XMoveResizeWindow.argtypes = [
+            ctypes.c_void_p,   # Display*
+            ctypes.c_ulong,    # Window
+            ctypes.c_int,      # x
+            ctypes.c_int,      # y
+            ctypes.c_uint,     # width
+            ctypes.c_uint,     # height
+        ]
+        lib.XGetGeometry.restype = ctypes.c_int
+        lib.XGetGeometry.argtypes = [
+            ctypes.c_void_p,                 # Display*
+            ctypes.c_ulong,                  # Drawable
+            ctypes.POINTER(ctypes.c_ulong),  # Window *root_return
+            ctypes.POINTER(ctypes.c_int),    # int *x_return
+            ctypes.POINTER(ctypes.c_int),    # int *y_return
+            ctypes.POINTER(ctypes.c_uint),   # unsigned int *width_return
+            ctypes.POINTER(ctypes.c_uint),   # unsigned int *height_return
+            ctypes.POINTER(ctypes.c_uint),   # unsigned int *border_width_return
+            ctypes.POINTER(ctypes.c_uint),   # unsigned int *depth_return
+        ]
+    except AttributeError:
+        return False
+    return True
+
+
+def move_resize(xid, x, y, width, height):
+    """用 `XMoveResizeWindow` 直接把窗口搬到 (x, y) 并改成 width×height。
+
+    **为什么不走 `surface.move_resize`**：GTK4 对**已映射**的 surface，
+    `move_resize` 会被 GTK 自己的布局/尺寸协商覆盖 —— 调用返回成功，
+    **窗口不动**。PM 在真 `ming-wm` 会话里实测到过这个静默失败
+    （dock 算出的 y=694 正确，但窗口仍在 y=0）。
+
+    `XMoveResizeWindow` 直接发 X11 请求，绕开 GTK 的协商。
+
+    返回 True 只表示 Xlib 接受了这次调用 —— **是否真的动了要用
+    `get_geometry()` 读回确认**（调用方有责任校验，不要拿 True 当"已到位"）。
+    """
+    if not xid:
+        return False
+    try:
+        x = int(x)
+        y = int(y)
+        width = int(width)
+        height = int(height)
+    except (TypeError, ValueError):
+        return False
+    if width <= 0 or height <= 0:
+        return False
+    lib = _load_xlib()
+    if lib is None or not _load_xlib_move(lib):
+        return False
+    display = lib.XOpenDisplay(None)
+    if not display:
+        return False
+    try:
+        lib.XMoveResizeWindow(display, xid, x, y, width, height)
+        lib.XFlush(display)
+        return True
+    except Exception:                       # noqa: BLE001 - 绝不让外壳崩
+        return False
+    finally:
+        try:
+            lib.XCloseDisplay(display)
+        except Exception:                   # noqa: BLE001
+            pass
+
+
+def get_geometry(xid):
+    """读回窗口**相对其父窗口**的真实几何 `(x, y, width, height)`。
+
+    失败（拿不到 xid / 没有 Xlib / 调用失败）返回 `None` —— 调用方必须把
+    `None` 当成"**无法确认**"而不是"没问题"。
+
+    对 override-redirect 的顶层窗口，父窗口就是 root，所以返回值即屏幕坐标。
+    受管窗口的父窗口是 WM 的 frame，此时返回值相对 frame —— 需要绝对坐标的
+    调用方应自己做坐标转换（或改用 `_NET_FRAME_EXTENTS` 补偿）。
+    """
+    if not xid:
+        return None
+    lib = _load_xlib()
+    if lib is None or not _load_xlib_move(lib):
+        return None
+    display = lib.XOpenDisplay(None)
+    if not display:
+        return None
+    try:
+        root = ctypes.c_ulong(0)
+        gx = ctypes.c_int(0)
+        gy = ctypes.c_int(0)
+        gw = ctypes.c_uint(0)
+        gh = ctypes.c_uint(0)
+        border = ctypes.c_uint(0)
+        depth = ctypes.c_uint(0)
+        ok = lib.XGetGeometry(
+            display, xid,
+            ctypes.byref(root), ctypes.byref(gx), ctypes.byref(gy),
+            ctypes.byref(gw), ctypes.byref(gh),
+            ctypes.byref(border), ctypes.byref(depth))
+        if not ok:
+            return None
+        return (int(gx.value), int(gy.value), int(gw.value), int(gh.value))
+    except Exception:                       # noqa: BLE001
+        return None
+    finally:
+        try:
+            lib.XCloseDisplay(display)
+        except Exception:                   # noqa: BLE001
+            pass
+
+
 def write_cardinal_array(xid, name, values):
     """把一组 32 位整数写成窗口的 CARDINAL 数组属性。返回 True 表示 Xlib 接受了。
 

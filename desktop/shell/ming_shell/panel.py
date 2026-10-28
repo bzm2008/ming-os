@@ -240,7 +240,7 @@ class TopBar:
             "separator": self._build_separator,
         }.get(name)
         if builder is None:
-            _log("topbar: no builder for %r (ignored)" % (name,), 0, 0)
+            _log("topbar: no builder for %r (ignored)" % (name,))
             return
         builder(parent)
 
@@ -878,7 +878,7 @@ class TopBar:
         # **不是销毁**：销毁会让 Gtk.Application 在"最后一个窗口关闭"时退出，
         # 整个外壳跟着死。只 present 之外的分支返回，窗口保持未映射。
         if not topbar_mod.topbar_visible(self.settings):
-            _log("topbar: disabled by topbar.enabled=false", 0, 0)
+            _log("topbar: disabled by topbar.enabled=false")
             return False
         self.window.present()
         if self.window.get_realized():
@@ -925,6 +925,21 @@ class TopBar:
             _width, screen_h = self._screen_size()
             y = max(0, screen_h - self.topbar_height())
         self._moved = x11_mod.send_moveresize(xid, 0, y)
+        if self._moved:
+            # ⚠ **必须读回校验**：`_NET_MOVERESIZE_WINDOW` 只是"请求"，
+            # WM 可以拒绝或延后。不校验的话 `_moved=True` 只代表"消息发出去了"，
+            # 而调用方会把它当成"已经到位" —— 这正是 dock 侧踩过的静默失败
+            # （PM 在真 ming-wm 会话里实测到 place() 返回 True 但窗口没动）。
+            #
+            # 注意：顶栏是**受管窗口**，`get_geometry()` 返回的是**相对 frame**
+            # 的坐标（通常是 (0,0) 或边框偏移），不能直接与屏幕坐标 (0, y) 比。
+            # 所以这里只校验"能读回几何"（证明窗口还活着且可查询），
+            # 真正的到位证据是调用方（验收脚本）用 `xwininfo` 读绝对坐标。
+            got = x11_mod.get_geometry(xid)
+            if got is None:
+                _log("topbar: moveresize 已发出但读不回几何，无法确认位置")
+        else:
+            _log("topbar: moveresize 失败，退回 WM 默认放置")
         # 位置定了就发 strut。**顺序**：先 moveresize 再写属性 ——
         # 反过来 WM 会按"新 strut + 旧几何"算一次 workarea，再被 ConfigureNotify
         # 纠正，用户能看到工作区跳一下。

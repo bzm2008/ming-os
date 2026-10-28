@@ -849,22 +849,58 @@ class Dock:
             return 0
 
     def place(self):
-        """把 dock 移到 geometry() 算出的位置。
+        """把 dock 移到 geometry() 算出的位置。**返回 True 只代表读回校验通过。**
 
-        OR 窗口不受 WM 管理，_NET_MOVERESIZE_WINDOW 会被忽略，所以 OR 路径下
-        走 surface.move_resize（GTK4 在 X11 上映射成 ConfigureWindow）；
-        受管退化路径才发 _NET_MOVERESIZE_WINDOW。
+        两条路径：
+          · OR 窗口 → `x11.move_resize()`（ctypes `XMoveResizeWindow`）
+          · 受管退化 → `_NET_MOVERESIZE_WINDOW`
+
+        **为什么不再用 `surface.move_resize`**：GTK4 对**已映射**的 surface，
+        该方法会被 GTK 自己的布局/尺寸协商覆盖 —— 调用返回成功，**窗口不动**。
+        PM 在真 `ming-wm` 会话里实测到过：`geometry()` 算出 `(0, 694, 1024, 74)`
+        完全正确，`place()` 返回 `True`，但 `xwininfo` 显示窗口仍在 `y=0`
+        （dock 渲染在屏幕顶部居中而不是底部）。**这是"报告成功但没生效"的
+        静默失败**，所以本方法现在**必须读回校验**。
+
+        失败语义（任一成立即返回 False，并记 warning）：
+          · Xlib 调用失败 / 拿不到 xid
+          · 调完 `get_geometry()` 读不回来（无法确认）
+          · 读回的 (x, y) 与目标不一致（窗口没动）
+
+        **宽度/高度不做严格相等校验**：GTK 会在 `size_request` 与实际分配之间
+        留 ±1~2px 的协商余量，拿它当失败会造成假警报。位置才是本方法的职责。
         """
         x, y, width, height = self.geometry()
-        surface = self.window.get_surface()
-        if self._override_redirect and surface is not None:
-            try:
-                surface.move_resize(x, y, width, height)
-                return True
-            except Exception as exc:         # noqa: BLE001
-                _log("warning: surface.move_resize 失败: %s" % exc)
+        if self._override_redirect and self._xid:
+            if not x11_mod.move_resize(self._xid, x, y, width, height):
+                _log("warning: dock place 失败（move_resize）xid=0x%08x 目标=(%d,%d)"
+                     % (self._xid, x, y))
+                return False
+            got = x11_mod.get_geometry(self._xid)
+            if got is None:
+                _log("warning: dock place 无法读回几何（xid=0x%08x），"
+                     "不能确认已到位" % self._xid)
+                return False
+            gx, gy = got[0], got[1]
+            # ±2px 容差：边框/GTK 协商会让位置差 1~2px，不算失败。
+            if abs(gx - x) > 2 or abs(gy - y) > 2:
+                _log("warning: dock place 报成功但未到位：目标 (%d,%d) "
+                     "实际 (%d,%d) xid=0x%08x"
+                     % (x, y, gx, gy, self._xid))
+                return False
+            return True
+
         if self._xid:
-            return x11_mod.send_moveresize(self._xid, x, y, width, height)
+            # 受管退化路径：只能**请求** WM 移动，读回的是相对 frame 的坐标，
+            # 不能直接与屏幕坐标比对 —— 所以只校验"消息发出去了"，
+            # 并在日志里写明这一层的证据强度。
+            sent = x11_mod.send_moveresize(self._xid, x, y, width, height)
+            if not sent:
+                _log("warning: dock place 失败（_NET_MOVERESIZE_WINDOW 未发出）"
+                     "xid=0x%08x" % self._xid)
+            return sent
+
+        _log("warning: dock place 失败：既没有 OR 也没有 xid")
         return False
 
     def _apply_strut(self):
