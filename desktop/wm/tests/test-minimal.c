@@ -459,8 +459,20 @@ static void test_wiring_minimal_flag_parsed_and_passed(void **state)
     assert_source_has("main.c", "\"--minimal\"");
     assert_source_has("main.c", "bool minimal = false;");
     assert_source_has("main.c", "wm_run(c, &atoms, replace, minimal)");
-    /* 合成器只在非 minimal 时初始化（D1"无合成"的接线点） */
-    assert_source_has("main.c", "if (ming_minimal_does(MING_MINIMAL_OP_COMPOSITE) && !minimal)");
+    /* 合成器只在非 minimal 时初始化（D1"无合成"的接线点）。
+     *
+     * ⚠️ 这条断言曾经钉的是一个 bug：原实现写
+     *     if (ming_minimal_does(MING_MINIMAL_OP_COMPOSITE) && !minimal)
+     * 而 ming_minimal_does(OP_COMPOSITE) 恒为 false（minimal 本来就不做合成，
+     * k_minimal_ops[COMPOSITE] = false）→ 整个条件恒假 → **合成器在任何
+     * 模式下都不初始化**，包括正常模式。表现是启动日志恒定打
+     * "minimal: compositor not initialized (D1)"，于是 P0-1（合成器画 OR
+     * 窗口）、_NET_SHOWING_DESKTOP、透明/backdrop 全部静默失效。
+     *
+     * 已在 commit 1c7d991 把实现改成 `if (!minimal)`，但这条断言没跟着改，
+     * 于是 test-minimal 从那天起一直是红的（此后再没人重跑完整 C 套件）。
+     * 现在断言**正确**的条件：非 minimal 才初始化合成器。 */
+    assert_source_has("main.c", "if (!minimal) {");
 }
 
 /* C2：`--replace` 真的被传进 wm_run 并参与接管决策。
