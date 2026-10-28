@@ -642,6 +642,69 @@ void ping_mark_replied(ming_ping_t *p);
 ming_ping_state_t ping_tick(ming_ping_t *p, uint64_t now_ms, bool wm_grab_active);
 
 /* ---------------------------------------------------------------------------
+ * snap.c —— 窗口吸附/平铺（纯逻辑，无 X 依赖）
+ *
+ * 背景：契约 config-schema.md 的快捷键表把 `window.snap_left/<Super>Left` 与
+ * `window.snap_right/<Super>Right` 标为**「是」级**（必须实现），但实现前
+ * `desktop/wm/src/` 里 grep `tile`/`snap` 全空 —— 一条都没有。
+ *
+ * 对小白来说这是**最关键的缺失**：「拖到屏幕边缘自动半屏」是现代桌面的
+ * 基本手势；不会这个的人会一直用"最大化/还原"两个按钮反复切。
+ *
+ * 与 interact.c / strut.c / showing-desktop.c 同一套做法：几何数学抽成纯函数，
+ * 真 X 层（wm.c）只负责"把算出来的矩形 configure 出去 + 发 EWMH 状态"。
+ * ------------------------------------------------------------------------- */
+
+typedef enum {
+    MING_SNAP_NONE = 0,     /* 不吸附（或从吸附状态还原） */
+    MING_SNAP_LEFT,         /* 左半屏 */
+    MING_SNAP_RIGHT,        /* 右半屏 */
+    MING_SNAP_TOP,          /* 整个 workarea（= 最大化语义） */
+    MING_SNAP_BOTTOM,       /* 还原到 base_w × base_h 居中 */
+    MING_SNAP_TOP_LEFT,
+    MING_SNAP_TOP_RIGHT,
+    MING_SNAP_BOTTOM_LEFT,
+    MING_SNAP_BOTTOM_RIGHT
+} ming_snap_zone_t;
+
+/* 指针位置 → 吸附区域。**角落优先于单边**（见 snap.c 文件头决定 ②）。
+ *
+ * px/py 是**根窗口坐标**（xcb_query_pointer 的 root_x/root_y）。
+ * workarea 必须是扣除顶栏与 dock strut 后的矩形（不是屏幕矩形）。
+ * edge_px 是触发边距（px）；<=0 时退化成"不触发边缘吸附，只留快捷键"。
+ * workarea 退化（w/h <= 0）时恒返回 MING_SNAP_NONE。 */
+ming_snap_zone_t ming_snap_zone_at(int32_t px, int32_t py, ming_rect_t workarea,
+                                   int32_t edge_px);
+
+/* 吸附区域 → 目标 **frame** 矩形（含装饰，调用方直接 configure frame）。
+ *
+ * 只有 MING_SNAP_BOTTOM 与 MING_SNAP_NONE 用到 base_w/base_h（还原落点），
+ * 其余区域的尺寸完全由 workarea 决定。base_w/base_h < 1 会被钳到 1。
+ * 奇数尺寸的对半分保证 left.w + right.w == workarea.w（见 snap.c 决定 ③）。 */
+ming_rect_t ming_snap_geometry(ming_snap_zone_t zone, ming_rect_t workarea,
+                               int32_t base_w, int32_t base_h);
+
+/* 该区域是否应被理解为"退出吸附/还原"而不是"吸附到下半屏"。 */
+bool ming_snap_is_restore(ming_snap_zone_t zone);
+
+/* 吸附后要发哪些 _NET_WM_STATE_MAXIMIZED_*（契约 §2.6，EWMH 兼容）。
+ * 左/右半屏只发 HORZ；TOP 两个都发；四角两个都不发。out_v/out_h 允许为 NULL。 */
+void ming_snap_wm_state(ming_snap_zone_t zone, bool *out_v, bool *out_h);
+
+/* 已吸附的窗口被拖动超过阈值时应解除吸附（防手抖误散）。 */
+bool ming_snap_should_break(ming_snap_zone_t current, int32_t moved_x,
+                            int32_t moved_y);
+
+/* 把 snap_edge 钳进 0–64（从 settings 读入时用）。 */
+int32_t ming_snap_clamp_edge(int32_t edge_px);
+
+/* workarea 是否还容得下四分之一屏（太小则角落吸附退化）。 */
+bool ming_snap_quarter_viable(ming_rect_t workarea);
+
+/* 默认触发边距。 */
+int32_t ming_snap_default_edge(void);
+
+/* ---------------------------------------------------------------------------
  * composite.c —— 合成器（WM + 合成同一进程，契约 §8.2 步骤 9 / §8.5 / ADR-03）
  * ------------------------------------------------------------------------- */
 /* 合成帧率上限（硬指标：空闲 CPU < 5%；无 damage 不重绘）。 */

@@ -153,3 +153,30 @@ ming_wm_showing_desktop_test = executable(
 )
 
 test('showing-desktop', ming_wm_showing_desktop_test, suite: 'wm', timeout: 60)
+
+# M7（契约「是」级功能）：窗口吸附/平铺的验收用例。
+# 缺陷形态：契约把 `window.snap_left/<Super>Left` 与 `snap_right/<Super>Right`
+# 标为**「是」级**（必须实现），但实现前 src/ 里 grep `tile`/`snap` 全空 ——
+# 一条都没有。对小白来说这是最关键的缺失：拖到屏幕边缘自动半屏是现代桌面的
+# 基本手势，不会这个的人会一直用"最大化/还原"两个按钮反复切。
+#   A 组：指针位置 → 吸附区域（四边、四角优先、边距边界、退化 workarea）
+#   B 组：吸附区域 → 目标几何（半屏/四分之一、奇数对半分不留缝、还原居中）
+#   C 组：语义与状态位（EWMH MAXIMIZED_*、BOTTOM=还原、拖动解除阈值）
+#   D 组：接线不变量（读 wm.c 源码文本）—— 抓"纯逻辑对但没接上"，
+#         这正是本项目反复出现的缺陷形态（strut 收集、ShowDesktop、B19 迁移、
+#         oobe 没 subdir）。没有 D 组，把 wm.c 里那行调用删掉 A/B/C 照样全绿。
+# 与 test-strut.c 一样**不** #include 任何 .c，只链接 snap.c；
+# snap.c 里 0 处 xcb 调用，链接 xcb 只为类型与常量。
+ming_wm_snap_test = executable(
+  'test-snap',
+  files('test-snap.c', '../src/snap.c'),
+  include_directories: include_directories('../include'),
+  dependencies: [xcb_dep, cmocka_dep],
+  c_args: [
+    # D 组用例要读 ../src/wm.c 与 ../meson.build 做接线断言。
+    '-DMING_WM_SRC_DIR="' + meson.current_source_dir() + '/../src"',
+  ],
+  install: false,
+)
+
+test('snap', ming_wm_snap_test, suite: 'wm', timeout: 60)

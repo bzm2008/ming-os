@@ -91,6 +91,22 @@ typedef struct ming_client {
     bool dragging;
     int32_t drag_dx;
     int32_t drag_dy;
+    /* M7：当前吸附区域（MING_SNAP_NONE = 未吸附）。
+     *
+     * 为什么必须单独存一份、不能靠 maximized_v/h 推断：
+     * 吸附与"用户主动最大化"在**拖动语义**上完全不同 ——
+     *   · 用户主动最大化：拖动被拒（ming_drag_allowed，见其注释：不让窗口
+     *     突然跳变，用户想移动就先还原）。
+     *   · 吸附的半屏：拖动必须**先还原再跟随指针**。否则用户没有任何办法
+     *     把吸附的窗口弄走 —— 这比"最大化拖不动"严重得多：最大化至少还有
+     *     还原按钮，半屏没有任何按钮。
+     * 两者都会同时置 maximized_* 位（契约 §2.6 要求发 EWMH 状态），
+     * 所以那两位区分不出来，必须单独记。 */
+    ming_snap_zone_t snap_zone;
+    /* 吸附前的 frame 几何快照。退出吸附时恢复到**这里**，而不是恢复到
+     * "居中"（ming_snap_geometry(NONE) 的默认落点）—— 用户吸附前把窗口
+     * 摆在哪是他自己的选择，不该被我们的默认值覆盖。 */
+    ming_rect_t snap_saved_geom;
     /* ICCCM 4.1.7：WM_PROTOCOLS 声明了 WM_TAKE_FOCUS → 焦点走 ClientMessage
      * 而不是强设 input focus。manage 时读一次（与 ping/delete 同样的模式）。 */
     bool take_focus_supported;
@@ -659,6 +675,12 @@ static void titlebar_close_rect(ming_client_t *cl, ming_rect_t *out);
 static bool send_wm_delete(ming_wm_t *wm, ming_client_t *cl, uint32_t timestamp);
 static void publish_wm_state(ming_wm_t *wm, ming_client_t *cl);
 static void publish_allowed_actions(ming_wm_t *wm, ming_client_t *cl);
+/* M7：吸附。drag_begin 要调它"先还原再拖"（见该函数注释），而 drag_begin
+ * 定义在 apply_snap 之前 —— 所以前置声明必须放在这里，不能放在
+ * apply_maximized 那一组（那组在 drag_begin 之后，会变成
+ * "static declaration follows non-static declaration" 编译错误）。 */
+static void apply_snap(ming_wm_t *wm, ming_client_t *cl, ming_snap_zone_t zone);
+static void wm_screen_rect(ming_wm_t *wm, ming_rect_t *out);
 /* P0：交互三件事（拖动 / raise / 焦点）在 manage 流程与事件循环里都要用。 */
 static const ming_rect_t *client_monitor(ming_wm_t *wm, ming_client_t *cl);
 static void focus_window(ming_wm_t *wm, ming_client_t *cl);
@@ -1543,7 +1565,16 @@ static void focus_window(ming_wm_t *wm, ming_client_t *cl)
 }
 
 /* 拖动状态的起点。返回 false = 该窗口不允许拖动（最大化/全屏，见
- * ming_drag_allowed 的选择说明：禁止拖动，而不是先取消最大化）。 */
+ * ming_drag_allowed 的选择说明：禁止拖动，而不是先取消最大化）。
+ *
+ * ── 吸附的窗口是例外：先还原，再拖 ──────────────────────────────────
+ * 见 ming_client_t.snap_zone 的注释。用户半屏吸附后想把它弄走，唯一的手势
+ * 就是拖标题栏；而半屏会置 maximized_h 位（契约 §2.6 要求），
+ * 使 ming_drag_allowed 返回 false → **窗口永远拖不动**。
+ * 最大化还有"还原"按钮兜底，半屏没有任何按钮，所以这里必须特判：
+ * 若 snap_zone != NONE，先 apply_snap(NONE) 恢复到吸附前的几何与尺寸，
+ * 再用**恢复后**的 frame 重算拖动偏移 —— 这样指针仍抓在标题栏上，
+ * 窗口尺寸变回原样后跟着指针走（与 Windows/GNOME 的手感一致）。 */
 static bool drag_begin(ming_wm_t *wm, ming_client_t *cl, int32_t pointer_root_x,
                        int32_t pointer_root_y)
 {
@@ -1551,6 +1582,10 @@ static bool drag_begin(ming_wm_t *wm, ming_client_t *cl, int32_t pointer_root_x,
 
     if (cl == NULL || cl->frame == XCB_WINDOW_NONE) {
         return false;       /* CSD 窗口没有我们画的标题栏，无从拖起 */
+    }
+    if (cl->snap_zone != MING_SNAP_NONE) {
+        apply_snap(wm, cl, MING_SNAP_NONE);
+        /* apply_snap 已把 client_geom 恢复成快照；frame 会在下面重新算。 */
     }
     if (!ming_drag_allowed(cl->maximized_v, cl->maximized_h, cl->fullscreen)) {
         printf("[ming-wm] drag refused 0x%08x (maximized=%d/%d fullscreen=%d)\n",
@@ -2388,6 +2423,159 @@ static void unmaximize(ming_wm_t *wm, ming_client_t *cl)
     client_update_monitor(wm, cl);
     printf("[ming-wm] unmaximize 0x%08x -> %dx%d+%d+%d\n", cl->win,
            cl->client_geom.w, cl->client_geom.h, cl->client_geom.x, cl->client_geom.y);
+    fflush(stdout);
+}
+
+/* -------------------------------------------------- 窗口吸附/平铺（M7 契约「是」） */
+
+/* 把窗口吸附到 zone（zone == MING_SNAP_NONE 表示还原）。
+ *
+ * 契约 docs/design/ming-desktop-config-schema.md 快捷键表：
+ *   `window.snap_left  <Super>Left  吸附左半屏  是`
+ *   `window.snap_right <Super>Right 吸附右半屏  是`
+ * 「是」= 必须实现。实现前 src/ 里 grep `tile`/`snap` 全空。
+ *
+ * ── 四个必须做对的地方（都吃过教训）────────────────────────────────
+ *
+ * ① **workarea，不是显示器矩形**。
+ *    与 apply_maximized 同一条理由：不扣 strut，左半屏会塞到顶栏底下。
+ *    这里调 ming_strut_workarea（与最大化、_NET_WORKAREA 同一个来源）。
+ *
+ * ② **快照只拍一次**。
+ *    从左半屏直接切到右半屏时，若每次都把"当前几何"当快照，快照会被
+ *    覆盖成半屏尺寸 —— 之后再还原，窗口就永久缩了一半。所以
+ *    snap_saved_geom 只在「从未吸附 → 首次吸附」时写。
+ *
+ * ③ **base 尺寸也用快照，不用当前几何**。
+ *    同上：MING_SNAP_BOTTOM（还原）与四分之一屏的兜底都要原始尺寸。
+ *
+ * ④ **EWMH 状态必须发**（契约 §2.6）。
+ *    否则 GTK 的 CSD 阴影、LibreOffice 的滚动条宽度、浏览器的响应式断点
+ *    都会按"普通窗口"排版 —— 用户看到的是"吸附了但内容没重排"。
+ *    具体发哪两位由 ming_snap_wm_state 决定（左/右只发 HORZ）。
+ *
+ * 用户主动最大化的窗口**拒绝吸附**（与 ming_drag_allowed 一致）：
+ * 两条几何状态机同时生效会让「还原」按钮恢复到一个谁也没预期的位置。 */
+static void apply_snap(ming_wm_t *wm, ming_client_t *cl, ming_snap_zone_t zone)
+{
+    const ming_rect_t *mon;
+    ming_rect_t screen;
+    ming_rect_t area;
+    ming_rect_t cur_frame;
+    ming_rect_t want;
+    uint32_t ff[4];
+    uint32_t cw[2];
+    bool st_v = false;
+    bool st_h = false;
+    bool was_snapped;
+
+    if (cl == NULL) {
+        return;
+    }
+    /* 全屏是独立的更强势状态（契约 §8.2/§8.3）：全屏期间不吸附，
+     * 也不改变几何 —— 否则会和全屏快照 saved_geom 互相打架。 */
+    if (cl->fullscreen) {
+        printf("[ming-wm] snap refused 0x%08x (fullscreen)\n", cl->win);
+        fflush(stdout);
+        return;
+    }
+
+    was_snapped = (cl->snap_zone != MING_SNAP_NONE);
+
+    /* 用户主动最大化（且不是我们吸附造成的）→ 拒绝。 */
+    if (!was_snapped && (cl->maximized_v || cl->maximized_h)
+        && zone != MING_SNAP_NONE) {
+        printf("[ming-wm] snap refused 0x%08x (maximized=%d/%d)\n",
+               cl->win, cl->maximized_h ? 1 : 0, cl->maximized_v ? 1 : 0);
+        fflush(stdout);
+        return;
+    }
+
+    /* workarea：显示器矩形扣掉相交 strut（与 apply_maximized 同一来源）。 */
+    wm_screen_rect(wm, &screen);
+    mon = client_monitor(wm, cl);
+    area = ming_strut_workarea(&wm->struts, &screen, mon);
+
+    cur_frame = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT,
+                                    MING_FRAME_RIGHT, MING_FRAME_TOP,
+                                    MING_FRAME_BOTTOM);
+
+    if (zone == MING_SNAP_NONE) {
+        if (!was_snapped) {
+            return;         /* 本来就没吸附，什么都不用做（幂等） */
+        }
+        /* 还原到吸附前的快照（见字段注释：不是"居中"）。 */
+        want = cl->snap_saved_geom;
+    } else {
+        /* 见 ②：快照只在首次吸附时写。 */
+        if (!was_snapped) {
+            cl->snap_saved_geom = cur_frame;
+        }
+        /* 四角在极小 workarea 上退化成半屏（避免算出比标题栏还窄的窗口）。 */
+        if ((zone == MING_SNAP_TOP_LEFT || zone == MING_SNAP_TOP_RIGHT
+             || zone == MING_SNAP_BOTTOM_LEFT || zone == MING_SNAP_BOTTOM_RIGHT)
+            && !ming_snap_quarter_viable(area)) {
+            zone = (zone == MING_SNAP_TOP_RIGHT || zone == MING_SNAP_BOTTOM_RIGHT)
+                   ? MING_SNAP_RIGHT : MING_SNAP_LEFT;
+        }
+        /* 见 ③：base 用快照（首次吸附时刚写好，等于原始几何）。 */
+        want = ming_snap_geometry(zone, area, cl->snap_saved_geom.w,
+                                  cl->snap_saved_geom.h);
+    }
+
+    /* frame → client 的逆向换算（geometry_frame_rect 的逆）。
+     * CSD 窗口没有 frame，client 就是顶层，直接用 want。 */
+    if (cl->frame != XCB_WINDOW_NONE) {
+        cl->client_geom.x = want.x + (int32_t)MING_FRAME_LEFT;
+        cl->client_geom.y = want.y + (int32_t)MING_FRAME_TOP;
+        cl->client_geom.w = want.w - (int32_t)(MING_FRAME_LEFT + MING_FRAME_RIGHT);
+        cl->client_geom.h = want.h - (int32_t)(MING_FRAME_TOP + MING_FRAME_BOTTOM);
+    } else {
+        cl->client_geom = want;
+    }
+    if (cl->client_geom.w < 1) { cl->client_geom.w = 1; }
+    if (cl->client_geom.h < 1) { cl->client_geom.h = 1; }
+
+    /* 契约 §2.6：状态位跟着几何一起变，否则应用排版与实际不符。 */
+    ming_snap_wm_state(zone, &st_v, &st_h);
+    cl->maximized_v = st_v;
+    cl->maximized_h = st_h;
+    cl->snap_zone = zone;
+
+    cl->geometry_settled = true;
+    cur_frame = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT,
+                                    MING_FRAME_RIGHT, MING_FRAME_TOP,
+                                    MING_FRAME_BOTTOM);
+    ff[0] = (uint32_t)cur_frame.x; ff[1] = (uint32_t)cur_frame.y;
+    ff[2] = (uint32_t)cur_frame.w; ff[3] = (uint32_t)cur_frame.h;
+    if (cl->frame != XCB_WINDOW_NONE) {
+        xcb_configure_window(wm->c, cl->frame,
+                             XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
+                             | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, ff);
+    }
+    cw[0] = (uint32_t)cl->client_geom.w;
+    cw[1] = (uint32_t)cl->client_geom.h;
+    xcb_configure_window(wm->c, cl->win,
+                         XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, cw);
+
+    if (cl->frame != XCB_WINDOW_NONE) {
+        ming_rect_t tr;
+
+        client_top_rect(cl, &tr);
+        composite_update_window(wm->c, cl->frame, &tr, cl->mapped, cl->fullscreen);
+        titlebar_redraw(wm, cl);        /* 最大化样式不同，要重画 */
+    }
+    client_update_monitor(wm, cl);
+    /* 状态位变了要重发 _NET_WM_STATE（契约 §3.0：内部状态是唯一真相，
+     * 属性单向派生 —— 不重发的话应用看不到 MAXIMIZED_HORZ，排版不重排）。 */
+    publish_wm_state(wm, cl);
+    xcb_flush(wm->c);
+
+    printf("[ming-wm] snap 0x%08x zone=%d -> frame %dx%d+%d+%d "
+           "(saved %dx%d+%d+%d)\n",
+           cl->win, (int)zone, cur_frame.w, cur_frame.h, cur_frame.x, cur_frame.y,
+           cl->snap_saved_geom.w, cl->snap_saved_geom.h,
+           cl->snap_saved_geom.x, cl->snap_saved_geom.y);
     fflush(stdout);
 }
 
@@ -3306,6 +3494,32 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
                        cl->client_geom.w, cl->client_geom.h,
                        cl->client_geom.x, cl->client_geom.y);
                 fflush(stdout);
+                /* 松手后看指针落点是否在 workarea 的边缘带内 → 吸附。
+                 *
+                 * 为什么判定放在**松手**而不是拖动过程中：拖动中每帧都吸附会让
+                 * 窗口在边缘来回跳（用户只是把窗口拖到边上想放那儿，并不想半屏）；
+                 * 松手才表达"我把它放在这儿"。这也是所有现代桌面的做法。
+                 *
+                 * 用 br->root_x/root_y（松开时的指针根坐标）而不是窗口位置 ——
+                 * 窗口可能被 ming_drag_target 钳在屏内，指针已经跑到屏外了。 */
+                {
+                    ming_rect_t screen;
+                    ming_rect_t area;
+                    const ming_rect_t *mon = client_monitor(&wm, cl);
+                    ming_snap_zone_t zone;
+
+                    wm_screen_rect(&wm, &screen);
+                    area = ming_strut_workarea(&wm.struts, &screen, mon);
+                    zone = ming_snap_zone_at(br->root_x, br->root_y, area,
+                                             ming_snap_default_edge());
+                    if (zone == MING_SNAP_BOTTOM) {
+                        /* 拖到底 = 还原（见 ming_snap_is_restore 的理由：
+                         * 给小白一条不需要记快捷键的退路）。 */
+                        apply_snap(&wm, cl, MING_SNAP_NONE);
+                    } else if (zone != MING_SNAP_NONE) {
+                        apply_snap(&wm, cl, zone);
+                    }
+                }
             }
             break;
         }

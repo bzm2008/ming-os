@@ -65,6 +65,12 @@ ming_wm_sources = files(
   # Unavailable。契约 §2.9 要求的效果是"合成器不绘制"（**不是** unmap）。
   # 与 wm.c 一起编进 ming-wm，同时被 tests/test-showing-desktop.c 单测。
   'src/showing-desktop.c',
+  # M7：窗口吸附/平铺的纯逻辑（无 xcb 连接）。
+  # 缺陷形态：契约把 `window.snap_left/<Super>Left` 与 `snap_right/<Super>Right`
+  # 标为**「是」级**（必须实现），但实现前 src/ 里 grep `tile`/`snap` 全空。
+  # 对小白来说这是最关键的缺失：「拖到屏幕边缘自动半屏」是现代桌面的基本手势。
+  # 与 wm.c 一起编进 ming-wm，同时被 tests/test-snap.c 单测。
+  'src/snap.c',
 )
 
 ming_wm_deps = [xcb_dep, xcb_randr_dep, freetype_dep, fontconfig_dep]
