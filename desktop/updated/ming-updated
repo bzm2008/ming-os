@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+# 职责：`ming-updated` 的进程入口。**真正的逻辑在 ming_updated.py / updated_model.py**，
+#       本文件只把包目录挂到 sys.path（支持"未安装、直接从源码树运行"）再调 main()。
+# 契约：docs/design/ming-desktop-config-schema.md §1.14（update.*）
+#       docs/build/desktop-build.md §3.1（路径映射）
+# 状态：M6 前置
+# 负责人：ming-updated（更新守护）
+#
+# 安装位置（由 meson.build 保证）：
+#   /usr/local/bin/ming-updated                  ← 本脚本
+#   /usr/local/lib/ming-os/ming_updated.py       ← 逻辑
+#   /usr/local/lib/ming-os/updated_model.py      ← 纯逻辑
+#
+# 与 desktop/oobe/ming-oobe、desktop/terminal/ming-term 用同一套相对偏移。
+# **不能用 sys.prefix**：系统 python 的 sys.prefix 是 /usr，
+# 而 meson 默认 prefix 是 /usr/local —— 装完会永远找不到包。
+import os
+import sys
+
+
+def _installed_pkg_dir():
+    """安装后的包目录（meson 的 <prefix>/lib/ming-os）。"""
+    here = os.path.dirname(os.path.realpath(__file__))
+    prefix = os.path.dirname(here)
+    return os.path.join(prefix, "lib", "ming-os")
+
+
+def _pkg_dir():
+    """返回 ming_updated.py 所在目录（安装态与源码树都适用）。"""
+    installed = _installed_pkg_dir()
+    if os.path.isfile(os.path.join(installed, "ming_updated.py")):
+        return installed
+    return os.path.dirname(os.path.realpath(__file__))
+
+
+def main(argv=None):
+    pkg = _pkg_dir()
+    if pkg not in sys.path:
+        sys.path.insert(0, pkg)
+    import ming_updated
+
+    return ming_updated.main(argv if argv is not None else sys.argv[1:])
+
+
+if __name__ == "__main__":
+    sys.exit(main())
