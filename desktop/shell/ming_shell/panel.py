@@ -626,21 +626,47 @@ class TopBar:
 
     # -- 令牌 ---------------------------------------------------------
     def _apply_tokens(self):
-        """把令牌样式表装到本窗口。tokens 为 None 时用 GTK 默认样式（不崩）。"""
+        """把令牌样式表装到本窗口。tokens 为 None 时用 GTK 默认样式（不崩）。
+
+        **热切换要能重复调**：`build_stylesheet()` 把尺寸令牌（font-size /
+        padding / radius / size-topbar）以**字面数字**注入 CSS —— 颜色走
+        CSS 变量能跟着全局 provider 换，**尺寸不能**。所以顶栏自己这份必须在
+        换令牌时重装。
+
+        重装走 `tokens.attach_window_css()`：它**先装载成功再摘旧的**，
+        所以换失败时旧样式还在（不会突然变成无样式）。
+        """
         if self.tokens is None:
             return False
-        from .tokens import build_stylesheet, load_css
+        from . import tokens as tokens_mod
         provider = Gtk.CssProvider()
+        ok, _detail = tokens_mod.attach_window_css(
+            "topbar", Gtk, Gdk, provider,
+            tokens_mod.build_stylesheet(self.tokens))
+        return ok
+
+    def rebuild_for_tokens(self, tokens):
+        """换令牌并重排（热切换入口）。
+
+        顺序：先换 tokens → 重装样式表 → 按新 `size-topbar` 重新 re-fit。
+        **不销毁窗口**（会闪、会丢状态），只改尺寸请求并发 strut。
+        失败时保留旧值 —— 换个主题失败不该让顶栏消失。
+        """
+        self.tokens = tokens
+        applied = False
         try:
-            load_css(provider, build_stylesheet(self.tokens))
-        except Exception:                       # noqa: BLE001 - GTK 抛 GLib.Error
-            return False
-        display = Gdk.Display.get_default()
-        if display is None:
-            return False
-        Gtk.StyleContext.add_provider_for_display(
-            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-        return True
+            applied = self._apply_tokens()
+        except Exception as exc:                    # noqa: BLE001
+            _log("topbar: 重装样式表失败 %s: %s（旧样式保留）"
+                 % (type(exc).__name__, exc))
+        # 高度可能变了（size-topbar）—— 重算并刷新 strut。
+        try:
+            self._fit_to_screen()
+            self._apply_strut()
+        except Exception as exc:                    # noqa: BLE001
+            _log("topbar: 重排失败 %s: %s（保持旧尺寸）"
+                 % (type(exc).__name__, exc))
+        return applied
 
     def topbar_height(self):
         """顶栏高度。

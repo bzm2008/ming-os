@@ -267,24 +267,31 @@ class Launcher:
         return self.tokens.get_size(name, fallback)
 
     def _apply_tokens(self):
-        """把启动器样式表装到 display。tokens 为 None 时用 GTK 默认样式（不崩）。"""
+        """把启动器样式表装到 display。tokens 为 None 时用 GTK 默认样式（不崩）。
+
+        **热切换要能重复调**：尺寸令牌是字面数字烘焙进 CSS 的，颜色才走变量。
+        重装走 `tokens.attach_window_css()` —— 先装载成功再摘旧的。
+        """
         if self.tokens is None:
             return False
+        from . import tokens as tokens_mod
         css = build_stylesheet(self.tokens)
         if not css:
+            _log("warning: 启动器样式表为空，保留旧样式")
             return False
-        provider = Gtk.CssProvider()
+        ok, _detail = tokens_mod.attach_window_css(
+            "launcher", Gtk, Gdk, Gtk.CssProvider(), css)
+        return ok
+
+    def rebuild_for_tokens(self, tokens):
+        """换令牌并重装样式表（热切换入口）。启动器是隐藏时也在的，重装不闪。"""
+        self.tokens = tokens
         try:
-            load_css(provider, css)
-        except Exception:                    # noqa: BLE001 - GTK 抛 GLib.Error
-            _log("warning: 启动器样式表加载失败，退回 GTK 默认样式")
+            return self._apply_tokens()
+        except Exception as exc:             # noqa: BLE001
+            _log("launcher: 重装样式表失败 %s: %s（旧样式保留）"
+                 % (type(exc).__name__, exc))
             return False
-        display = Gdk.Display.get_default()
-        if display is None:
-            return False
-        Gtk.StyleContext.add_provider_for_display(
-            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-        return True
 
     # -- 构建 ---------------------------------------------------------
     def build(self):

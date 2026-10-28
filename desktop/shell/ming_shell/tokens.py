@@ -262,6 +262,157 @@ LEDGER = SwapLedger()
 _ATTACHED = {"provider": None, "tokens": None}
 
 
+# -- 按组件键的 provider 生命周期 --------------------------------------
+#
+# 为什么需要这个（而不是只用上面的全局 LEDGER / _ATTACHED）：
+#   4 个表面（顶栏 / dock / 启动器 / 通知）各自有一份**自己的**样式表 ——
+#   `build_stylesheet(tokens)` 把尺寸令牌（font-size / padding / radius /
+#   size-topbar）以**字面数字**注入 CSS。颜色走 CSS 变量能跟着全局 provider
+#   热切换，**尺寸不能** —— 它烘焙在组件自己的 provider 里。
+#
+#   而 `add_provider_for_display()` 是**叠加**的：组件在构造时挂一次，
+#   热切换时再挂一次，就变成两份规则同时生效、样式互相覆盖、越来越慢。
+#   所以每个组件必须记住自己挂了哪个，换之前先摘。
+#
+#   键用字符串（组件名），值不持 GTK 对象以外的引用；摘除失败保留引用，
+#   避免下次把同一个对象摘两次。
+
+_WINDOW_PROVIDERS = {}
+_WINDOW_LEDGER = SwapLedger()
+
+
+def window_ledger():
+    """按组件键的 attach/detach 计数。给测试断言"没有泄漏"用。"""
+    return _WINDOW_LEDGER
+
+
+def window_provider(key):
+    """某个组件当前挂着的 provider（没挂则 None）。"""
+    entry = _WINDOW_PROVIDERS.get(key)
+    return entry.get("provider") if entry else None
+
+
+def attach_window_css(key, gtk_module, gdk_module, provider, css,
+                      priority=None):
+    """给**一个组件**换上它的样式表：先装载，成功后再摘旧的、挂新的。
+
+    **顺序不能反**（和 install() 同一条道理）：
+      先 `load_css()` —— 失败直接返回 False，此时旧 provider 仍在 display 上，
+      界面不会因为一次换主题失败而突然失去全部样式。
+
+    返回 (ok, detail)。失败必须让调用方知道 —— 不要吞掉。
+    """
+    ok, detail = load_css(provider, css)
+    if not ok:
+        _log("tokens[%s]: 样式表装载失败 %s（旧样式保留）" % (key, detail))
+        return False, detail
+
+    display = gdk_module.Display.get_default()
+    if display is None:
+        _log("tokens[%s]: 没有 GDK display，无法挂样式表" % (key,))
+        return False, "no display"
+
+    prior = window_provider(key)
+
+    # **顺序：先挂新的，再摘旧的**。
+    #
+    # 反过来（先摘后挂）在 GTK 4.4 上有一个真实后果，今晚实测出来的：
+    #   · 换**颜色**时窗口会重绘（背景属于窗口自己的 CSS 节点）；
+    #   · 换**字号**时 GtkLabel 的分配尺寸确实变了（实测 36px → 45px），
+    #     但**窗口不重绘** —— 像素级 100% 相同（`ImageChops.difference` 返回 None）。
+    # 先挂新的会先触发一次 style-invalidate，再摘旧的又触发一次，
+    # 保证子控件（不只是窗口自身）也被重新解析。
+    try:
+        gtk_module.StyleContext.add_provider_for_display(
+            display, provider,
+            priority if priority is not None
+            else gtk_module.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    except Exception as exc:                         # noqa: BLE001
+        _log("tokens[%s]: 挂新 provider 失败 %s: %s（旧样式保留）"
+             % (key, type(exc).__name__, exc))
+        return False, "attach failed: %s" % (exc,)
+
+    if prior is not None:
+        try:
+            gtk_module.StyleContext.remove_provider_for_display(display, prior)
+            _WINDOW_LEDGER.on_detach(True)
+        except Exception as exc:                     # noqa: BLE001
+            # 保留引用：摘不掉就别把它从账上划掉，否则下次会重复摘。
+            _WINDOW_LEDGER.on_detach(False)
+            _log("tokens[%s]: 摘旧 provider 失败 %s: %s" % (key, type(exc).__name__, exc))
+
+    _WINDOW_PROVIDERS[key] = {"provider": provider}
+    _WINDOW_LEDGER.on_attach()
+    return True, "attached"
+
+
+def detach_window_css(key, gtk_module, gdk_module):
+    """把某个组件的 provider 摘掉（组件销毁 / 窗口关闭时用）。
+
+    **销毁路径现在也没人调** —— 顶栏/dock 是整个 shell 生命周期内常驻的，
+    所以不摘不会泄漏；但一旦将来有"关掉再打开"的场景就会漏，先把口子留好。
+    """
+    prior = window_provider(key)
+    if prior is None:
+        return False
+    display = gdk_module.Display.get_default()
+    if display is None:
+        return False
+    try:
+        gtk_module.StyleContext.remove_provider_for_display(display, prior)
+        _WINDOW_LEDGER.on_detach(True)
+    except Exception as exc:                         # noqa: BLE001
+        _WINDOW_LEDGER.on_detach(False)
+        _log("tokens[%s]: 摘 provider 失败 %s: %s" % (key, type(exc).__name__, exc))
+        return False
+    _WINDOW_PROVIDERS.pop(key, None)
+    return True
+
+
+# -- 尺寸令牌：哪些变了要重排 ----------------------------------------
+#
+# 热切换时**不是所有令牌都要求组件重建**：
+#   · 颜色 → 走 CSS 变量，全局 provider 一换就生效，不用碰组件；
+#   · 尺寸 → 烘焙在组件自己的样式表 / set_size_request 里，必须重算。
+#
+# 这个函数是纯逻辑（只吃两个 Tokens 或 None），所以能在 Mac 上断言。
+
+#: 会改变**布局**（窗口高度 / 控件间距）的令牌 —— 变了就必须 re-fit。
+LAYOUT_TOKENS = (
+    "size-topbar",
+    "space-1", "space-2", "space-3", "space-4", "space-5",
+    "radius-sm", "radius-md", "radius-lg",
+    "border-width",
+    "font-size-caption", "font-size-body", "font-size-title",
+    "icon-size",
+)
+
+
+def size_tokens_changed(old_tokens, new_tokens):
+    """返回**变了的尺寸令牌** {name: (old, new)}；空 dict 表示不用重排。
+
+    任何一个 Tokens 是 None（令牌不可用 / 降级）时返回空 dict ——
+    没有基准可比，"变了"就无从谈起，交给调用方按"不重排"处理（保守）。
+    """
+    if old_tokens is None or new_tokens is None:
+        return {}
+    changed = {}
+    for name in LAYOUT_TOKENS:
+        try:
+            before = old_tokens.get_size(name, None)
+            after = new_tokens.get_size(name, None)
+        except Exception:                            # noqa: BLE001
+            continue
+        if before != after:
+            changed[name] = (before, after)
+    return changed
+
+
+def needs_relayout(old_tokens, new_tokens):
+    """尺寸令牌有没有变（布尔快捷方式）。"""
+    return bool(size_tokens_changed(old_tokens, new_tokens))
+
+
 def attached_provider():
     """当前挂在 display 上的 tokens provider（没挂则 None）。给测试用。"""
     return _ATTACHED.get("provider")

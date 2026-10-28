@@ -774,24 +774,46 @@ class Dock:
         return self.settings.get("position", "bottom")
 
     def _apply_tokens(self):
-        """把 dock 样式表装到 display。tokens 为 None 时用 GTK 默认样式（不崩）。"""
+        """把 dock 样式表装到 display。tokens 为 None 时用 GTK 默认样式（不崩）。
+
+        **热切换要能重复调**：`build_stylesheet()` 把尺寸令牌（icon-size /
+        padding / radius / font-size）以字面数字注入 CSS，颜色才走变量。
+        所以换令牌时必须重装 dock 自己这份。
+
+        重装走 `tokens.attach_window_css()`：先装载成功再摘旧的 ——
+        换失败时旧样式还在。
+        """
         if self.tokens is None:
             return False
+        from . import tokens as tokens_mod
         css = build_stylesheet(self.tokens)
         if not css:
+            _log("warning: dock 样式表为空，保留旧样式")
             return False
-        provider = Gtk.CssProvider()
+        ok, _detail = tokens_mod.attach_window_css(
+            "dock", Gtk, Gdk, Gtk.CssProvider(), css)
+        return ok
+
+    def rebuild_for_tokens(self, tokens):
+        """换令牌并重排（热切换入口）。
+
+        dock 的尺寸（icon-size / thickness）也是构造成时算的，所以
+        `size_request` 必须跟着重算，否则图标变大但窗口高度不变 → 裁切。
+        **不销毁窗口**，只改尺寸请求 + 重新定位。
+        """
+        self.tokens = tokens
+        applied = False
         try:
-            load_css(provider, css)
-        except Exception:                    # noqa: BLE001 - GTK 抛 GLib.Error
-            _log("warning: dock 样式表加载失败，退回 GTK 默认样式")
-            return False
-        display = Gdk.Display.get_default()
-        if display is None:
-            return False
-        Gtk.StyleContext.add_provider_for_display(
-            display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-        return True
+            applied = self._apply_tokens()
+        except Exception as exc:             # noqa: BLE001
+            _log("dock: 重装样式表失败 %s: %s（旧样式保留）"
+                 % (type(exc).__name__, exc))
+        try:
+            self._fit_to_screen()
+            self.place()
+        except Exception as exc:             # noqa: BLE001
+            _log("dock: 重排失败 %s: %s（保持旧尺寸）" % (type(exc).__name__, exc))
+        return applied
 
     # -- 内容 ---------------------------------------------------------
     def _on_close_request(self, _window):

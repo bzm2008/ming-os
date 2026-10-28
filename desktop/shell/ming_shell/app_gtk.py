@@ -304,17 +304,29 @@ class ShellApplication(Gtk.Application):
         return False
 
     def _propagate_tokens(self, tokens):
-        """把新 Tokens 推给缓存的组件；单个失败不影响其它。
+        """把新 Tokens 推给缓存的组件并让它们**真的重排**；单个失败不影响其它。
 
-        组件拿的是**值拷贝**（Tokens 是不可变的），所以没能拿到新的那些会
-        继续用旧值 —— 视觉上只有它们不变，不会崩。
+        **为什么不能只赋 `comp.tokens = tokens`**（上一版就是这么写的）：
+          颜色走 CSS 变量，全局 provider 一换就生效 —— 看起来"热切换成功了"。
+          但**尺寸令牌是字面数字烘焙进组件自己的样式表**的
+          （`font-size-caption` / `size-topbar` / `radius-*` / `padding`），
+          只换 `tokens` 属性不会重建那份 CSS。
+          ⇒ **关怀模式把字号 14px→18px，界面纹丝不动**，
+            用户以为功能坏了（和"界面撒谎"同一类问题）。
+
+        所以：有 `rebuild_for_tokens()` 的走它（重装样式表 + 重排尺寸），
+        没有的退回只赋属性（如通知气泡，它的尺寸不随令牌变）。
         """
         for attr in ("_topbar", "_dock", "_launcher", "_notifications"):
             comp = getattr(self, attr, None)
             if comp is None or not hasattr(comp, "tokens"):
                 continue
+            rebuild = getattr(comp, "rebuild_for_tokens", None)
             try:
-                comp.tokens = tokens
+                if callable(rebuild):
+                    rebuild(tokens)
+                else:
+                    comp.tokens = tokens
             except Exception as exc:             # noqa: BLE001
                 _log("theme: 推送 tokens 到 %s 失败: %s" % (attr, exc))
 
