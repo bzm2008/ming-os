@@ -31,6 +31,7 @@
 #include "session-read-aloud.h"  /* 读屏启停决策（契约 :271 care.read_aloud） */
 #include "session-ime.h"        /* 输入法框架 → 会话环境变量（契约 §1.2） */
 #include "session-settings.h" /* session-owned settings.json projection */
+#include "session-input.h"    /* XInput acceleration profile best-effort apply */
 #include "session-logind.h"
 #include "session-restore.h"      /* B20：session.json 的结构/崩溃判定/恢复计划（纯逻辑） */
 #include "session-probe-live.h"   /* B20/B23：X11 快照采集 + "桌面上是否已有 WM" */
@@ -3603,6 +3604,11 @@ int main(void)
     /* 契约 §1.2：输入法环境变量。**必须在这里**（拉起第一个组件之前），
      * 理由见 ime_apply_at_startup() 的注释 —— 这是 26.5.0 "中文打不了字"的修复点。 */
     ime_apply_at_startup();
+
+    /* Contract input.accel_profile: apply before child components. xinput is
+     * optional; absent/headless devices are logged and never block login. */
+    power_load_settings();
+    (void)ming_input_apply_accel(g_session_settings.accel_profile);
 
     /* 1. 建 session bus（§3 第 1 步）。容器/CI 无 dbus-daemon 时不致命：
      *    简化 IPC 承担方法面；真机由 systemd --user 提供 bus（M6 接 D-Bus）。 */

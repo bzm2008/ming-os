@@ -103,6 +103,7 @@ void ming_session_settings_default(ming_session_settings *out)
     memset(out, 0, sizeof(*out));
     snprintf(out->keymap, sizeof(out->keymap), "us");
     snprintf(out->keymap_toggle, sizeof(out->keymap_toggle), "grp:alt_shift_toggle");
+    snprintf(out->accel_profile, sizeof(out->accel_profile), "adaptive");
     out->repeat_delay = 500;
     out->repeat_rate = 25;
     out->tap_to_click = true;
@@ -127,6 +128,10 @@ void ming_session_settings_load_json(const char *text, ming_session_settings *ou
     (void)read_string(text, "input.keymap", out->keymap, sizeof(out->keymap));
     (void)read_string(text, "input.keymap_toggle", out->keymap_toggle,
                       sizeof(out->keymap_toggle));
+    char profile[16];
+    if (read_string(text, "input.accel_profile", profile, sizeof(profile)) &&
+        (strcmp(profile, "adaptive") == 0 || strcmp(profile, "flat") == 0))
+        snprintf(out->accel_profile, sizeof(out->accel_profile), "%s", profile);
     if (read_uint(text, "input.repeat_delay", &value)) {
         if (value < 100) value = 100;
         if (value > 2000) value = 2000;

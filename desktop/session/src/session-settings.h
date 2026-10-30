@@ -10,6 +10,7 @@
 typedef struct {
     char keymap[64];
     char keymap_toggle[128];
+    char accel_profile[16];
     unsigned repeat_delay;
     unsigned repeat_rate;
     bool tap_to_click;

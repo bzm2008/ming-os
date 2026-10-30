@@ -75,6 +75,7 @@ session_sources = files(
   # 显示安装命令全做对了，但装好 orca 打开开关什么都不会发生。
   'src/session-read-aloud.c',
   'src/session-settings.c',
+  'src/session-input.c',
 )
 
 session_cargs = []
@@ -165,6 +166,14 @@ if get_option('tests')
     install: false,
   )
   test('session-settings', test_session_settings, suite: 'session', timeout: 60)
+
+  test_session_input = executable(
+    'test-session-input',
+    files('tests/test-session-input.c', 'src/session-input.c', 'src/session-settings.c'),
+    include_directories: include_directories('src'),
+    install: false,
+  )
+  test('session-input', test_session_input, suite: 'session', timeout: 60)
 
   # 生命周期决策纯逻辑（de-ming-2650 的三条 P1）：
   #   缺陷 1 hibernate 后端顺序（logind → sysfs-disk → Failed）
