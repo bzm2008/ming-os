@@ -115,10 +115,23 @@ def tokens_are_stale(directory=None, settings=None):
     settings = settings or settings_path()
     try:
         settings_mtime = os.path.getmtime(settings)
-    except OSError:
-        # 没有 settings.json ⇒ 一切走契约默认值，产物不会因它而陈旧。
+    except FileNotFoundError:
+        # **只有**"文件不存在"才等于"一切走契约默认值"。
         # 缺产物的情况由下面的循环单独判（return True）。
         settings_mtime = 0.0
+    except OSError as exc:
+        # PermissionError / EIO / ELOOP … 都**不是**"没有 settings"。
+        #
+        # 缺陷原形（对抗性审计指出）：这里原本是 `except OSError`，于是
+        # settings.json 存在但读不了（EPERM）也被当成"没有 settings"
+        # ⇒ 返回"不陈旧" ⇒ **主题永远不更新，而且没有任何日志**。
+        # 这正是本项目反复出现的那个病（静默失败）。
+        #
+        # 取舍与 mtime 策略一致：**宁可多生成一次**（生成原子且幂等，~30ms），
+        # 也不要静默地永不更新 —— 所以这里返回"陈旧"。
+        _log("tokens_are_stale: 读 settings 失败（%s: %s）—— 保守判定为陈旧，"
+             "将重新生成一次" % (type(exc).__name__, exc))
+        return True
     newest = 0.0
     for name in (TOKENS_CSS, TOKENS_GTK414_CSS, TOKENS_JSON):
         try:
@@ -568,6 +581,12 @@ def load_css(provider, css):
     目标平台 Debian trixie 是 4.18（2 参数可用），但"能用"不代表"该硬写"。
 
     返回 (ok, detail)。**失败必须让调用方知道** —— 不要吞掉。
+
+    诊断：四级退化每一级的失败**都记进 `attempts`**，全失败时 detail 里带上
+    完整尝试记录（`load_from_string(AttributeError) → load_from_data(data,-1)(TypeError) → …`）。
+    缺陷原形（对抗性审计指出）：原先每级 `except: pass`，全失败只有一句笼统的
+    "所有 load 形式都失败：<最后一个异常>" —— 如果 GTK 换了 API 导致四级全挂，
+    **日志里看不出是哪四级、各自为什么失败**。
     """
     # 空 CSS：四种 load 形式**全都会成功**（装了个空样式表），于是本函数返回 True，
     # 调用方以为样式装上了 —— 但 provider 里什么都没有，界面静默退化成 GTK 默认样式。
@@ -575,32 +594,43 @@ def load_css(provider, css):
     # 典型触发：`build_stylesheet(None)` 返回 ""（tokens 没加载到时）。
     if not css or not str(css).strip():
         return False, "CSS 为空（provider 什么都没装）"
+
+    attempts = []                               # [(方法名, 失败原因)]
+
+    def _record(name, exc):
+        attempts.append("%s(%s)" % (name, type(exc).__name__))
+
+    def _fail_last(name, exc):
+        _record(name, exc)
+        _log("load_css: 四级退化全部失败 —— %s" % (" → ".join(attempts),))
+        return False, "所有 load 形式都失败：%s" % (" → ".join(attempts),)
+
     try:
         provider.load_from_string(str(css))
         return True, "load_from_string"
-    except (AttributeError, TypeError):
-        pass
+    except (AttributeError, TypeError) as exc:
+        _record("load_from_string", exc)
     except Exception as exc:                    # noqa: BLE001 - GLib.Error
-        return False, "load_from_string 失败：%s" % (exc,)
+        return _fail_last("load_from_string", exc)
     try:
         provider.load_from_data(str(css), -1)
         return True, "load_from_data(data, -1)"
-    except TypeError:
-        pass
+    except TypeError as exc:
+        _record("load_from_data(data,-1)", exc)
     except Exception as exc:                    # noqa: BLE001 - GLib.Error
-        return False, "load_from_data(data, -1) 失败：%s" % (exc,)
+        return _fail_last("load_from_data(data,-1)", exc)
     try:
         provider.load_from_data(str(css))
         return True, "load_from_data(data)"
-    except (TypeError, Exception):              # noqa: BLE001
-        pass
+    except Exception as exc:                    # noqa: BLE001
+        _record("load_from_data(data)", exc)
     # GTK 4.4 的绑定签名是 `load_from_data(self, data:list)` —— 它要的是
     # **字节值列表**（`Must be number, not str`），不是 str 也不是 bytes。
     try:
         provider.load_from_data(list(css.encode("utf-8")))
         return True, "load_from_data(list[byte])"
     except Exception as exc:                    # noqa: BLE001
-        return False, "所有 load 形式都失败：%s" % (exc,)
+        return _fail_last("load_from_data(list[byte])", exc)
 
 
 def build_stylesheet(tokens):
