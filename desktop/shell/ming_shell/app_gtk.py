@@ -37,6 +37,7 @@ gi.require_version("Gdk", "4.0")
 
 from gi.repository import Gdk, Gio, GLib, Gtk   # noqa: E402
 
+from . import components_model as components_mod  # noqa: E402
 from . import crash as crash_mod
 from . import osd_model as osd_model_mod       # noqa: E402
 from . import shell_model as shell_model_mod   # noqa: E402
@@ -462,7 +463,15 @@ class ShellApplication(Gtk.Application):
 
         没有 session bus（容器/CI/单测）时返回 False 并记一行日志 —— 这是
         **预期**情形，不是错误（见 app.py 顶部关于无总线的实测结论）。
+        
+        契约 `:431` components.notifications 开关：关闭后通知守护不导出，
+        notify-send 无处可去。
         """
+        settings = oobe_launch_mod.read_settings()
+        if not components_mod.notifications_enabled(settings):
+            _log("notifications: disabled by components.notifications=false")
+            self._notifications = None
+            return False
         from .notifications import NotificationDaemon
         daemon = NotificationDaemon(application=self, tokens=self._tokens)
         ok, detail = daemon.export()
@@ -515,7 +524,15 @@ class ShellApplication(Gtk.Application):
 
         失败不致命：dock 起不来时外壳照常运行（顶栏 + 通知仍然在），
         只记一行日志。所以这里把异常全接住，绝不往上抛。
+        
+        契约 `:433` components.dock 开关：关闭后 dock 不创建。
         """
+        settings = oobe_launch_mod.read_settings()
+        if not components_mod.dock_enabled(settings):
+            _log("dock: disabled by components.dock=false")
+            self._dock = None
+            self._state.dock_present = False
+            return False
         from .dock import Dock
         try:
             dock = Dock(self, tokens=self._tokens,
@@ -552,7 +569,15 @@ class ShellApplication(Gtk.Application):
         tests/mutation_check_launcher.py 把它改成恒 True 会让用例变红。
 
         失败不致命：外壳照常运行（顶栏 + dock + 通知仍然在），只记一行日志。
+        
+        契约 `:429` components.launcher 开关：关闭后 Win 键无响应（企业模式）。
         """
+        settings = oobe_launch_mod.read_settings()
+        if not components_mod.launcher_enabled(settings):
+            _log("launcher: disabled by components.launcher=false")
+            self._launcher = None
+            self._state.launcher_available = False
+            return False
         from .launcher import Launcher
         try:
             launcher = Launcher(
@@ -837,7 +862,15 @@ class ShellApplication(Gtk.Application):
         请求文件路径 `$XDG_RUNTIME_DIR/ming/osd-request`，内容一行：
             <action>\\n
         action ∈ {volume-up, volume-down, volume-mute, brightness-up, brightness-down}
+        
+        契约 `:430` components.osd 开关：关闭后 OSD 不显示。
         """
+        settings = oobe_launch_mod.read_settings()
+        if not components_mod.osd_enabled(settings):
+            _log("osd: disabled by components.osd=false")
+            self._osd = None
+            self._state.osd_available = False
+            return False
         try:
             from .osd import Osd
             self._osd = Osd(application=self, tokens=getattr(self, "_tokens", None))
