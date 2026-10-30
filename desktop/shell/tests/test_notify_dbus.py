@@ -683,6 +683,134 @@ class SettingsWiringTest(unittest.TestCase):
                                                   (), {}, -1, now=1000.0).id, 0)
 
 
+class Gtk44FlagCompatibilityTest(unittest.TestCase):
+    """GTK 4.4 / PyGObject 3.40.1 flag 兼容性：REPLACE_EXISTING 不存在时用 REPLACE。"""
+
+    def _install_fakes_with_flag_recording(self, flags_namespace):
+        """创建能记录 bus_own_name_on_connection 调用的 fake。"""
+        calls = []
+        connection = FakeObject(calls, "Connection",
+                               register_object=lambda *a, **k: 42,
+                               signal_subscribe=lambda *a, **k: 99,
+                               unregister_object=lambda *a: None)
+
+        glib = types.SimpleNamespace(
+            Variant=FakeVariant,
+            timeout_add=lambda ms, cb: 1,  # 返回假的 source id
+            source_remove=lambda sid: None,
+            IOCondition=types.SimpleNamespace(IN=1, HUP=2))
+
+        def record_bus_own_name(*args, **kwargs):
+            calls.append(("bus_own_name_on_connection", args, kwargs))
+            return 7
+
+        gio = types.SimpleNamespace(
+            BusType=types.SimpleNamespace(SESSION=1),
+            BusNameOwnerFlags=flags_namespace,
+            DBusNodeInfo=FakeNodeInfo,
+            ApplicationFlags=types.SimpleNamespace(FLAGS_NONE=0),
+            bus_get_sync=lambda *a, **k: connection,
+            bus_own_name_on_connection=record_bus_own_name,
+            bus_unown_name=lambda ident: calls.append(("bus_unown_name", (ident,), {})))
+
+        fake_gi = types.ModuleType("gi")
+        fake_gi.require_version = lambda *a: None
+        repo = types.ModuleType("gi.repository")
+        repo.Gtk = types.SimpleNamespace(
+            get_major_version=lambda: 4,
+            get_minor_version=lambda: 4)
+        repo.Gdk = types.SimpleNamespace(
+            Display=types.SimpleNamespace(
+                get_default=lambda: FakeObject(calls, "Display")))
+        repo.GLib = glib
+        repo.Gio = gio
+        fake_gi.repository = repo
+
+        saved = {}
+        for name in ("gi", "gi.repository", "ming_shell.notifications"):
+            saved[name] = sys.modules.pop(name, None)
+        package = sys.modules.get("ming_shell")
+        if package is not None:
+            saved["ming_shell.__attr__notifications"] = getattr(
+                package, "notifications", None)
+            if hasattr(package, "notifications"):
+                delattr(package, "notifications")
+        sys.modules["gi"] = fake_gi
+        sys.modules["gi.repository"] = repo
+
+        return calls, connection, saved
+
+    def test_export_with_replace_flag_when_replace_existing_missing(self):
+        """GTK 4.4 环境：BusNameOwnerFlags 只有 REPLACE，没有 REPLACE_EXISTING。"""
+        flags = types.SimpleNamespace(
+            NONE=0,
+            DO_NOT_QUEUE=4,
+            REPLACE=2,
+            ALLOW_REPLACEMENT=1)
+        calls, connection, saved = self._install_fakes_with_flag_recording(flags)
+        try:
+            from ming_shell import notifications as notif_mod
+            silence_logs(notif_mod)
+
+            daemon = notif_mod.NotificationDaemon()
+            ok, detail = daemon.export(connection=connection)
+
+            self.assertTrue(ok, "export 应该成功：%s" % detail)
+            own_calls = [c for c in calls if c[0] == "bus_own_name_on_connection"]
+            self.assertEqual(len(own_calls), 1)
+            # flags = DO_NOT_QUEUE | REPLACE = 4 | 2 = 6
+            self.assertEqual(own_calls[0][1][2], 6, "应使用 DO_NOT_QUEUE | REPLACE")
+
+            daemon.unexport()
+        finally:
+            restore_fakes(saved)
+
+    def test_export_with_replace_existing_flag_when_available(self):
+        """旧 PyGObject：REPLACE_EXISTING 存在时优先使用它。"""
+        flags = types.SimpleNamespace(
+            NONE=0,
+            DO_NOT_QUEUE=4,
+            REPLACE_EXISTING=2)
+        calls, connection, saved = self._install_fakes_with_flag_recording(flags)
+        try:
+            from ming_shell import notifications as notif_mod
+            silence_logs(notif_mod)
+
+            daemon = notif_mod.NotificationDaemon()
+            ok, detail = daemon.export(connection=connection)
+
+            self.assertTrue(ok, "export 应该成功：%s" % detail)
+            own_calls = [c for c in calls if c[0] == "bus_own_name_on_connection"]
+            self.assertEqual(len(own_calls), 1)
+            # flags = DO_NOT_QUEUE | REPLACE_EXISTING = 4 | 2 = 6
+            self.assertEqual(own_calls[0][1][2], 6, "应使用 DO_NOT_QUEUE | REPLACE_EXISTING")
+
+            daemon.unexport()
+        finally:
+            restore_fakes(saved)
+
+    def test_export_without_replace_flag_logs_warning(self):
+        """极端情况：REPLACE 和 REPLACE_EXISTING 都不存在（仅警告，不失败）。"""
+        flags = types.SimpleNamespace(DO_NOT_QUEUE=4)
+        calls, connection, saved = self._install_fakes_with_flag_recording(flags)
+        try:
+            from ming_shell import notifications as notif_mod
+            silence_logs(notif_mod)
+
+            daemon = notif_mod.NotificationDaemon()
+            ok, detail = daemon.export(connection=connection)
+
+            self.assertTrue(ok, "export 仍应成功（降级）：%s" % detail)
+            own_calls = [c for c in calls if c[0] == "bus_own_name_on_connection"]
+            self.assertEqual(len(own_calls), 1)
+            # flags = DO_NOT_QUEUE = 4（没有 REPLACE）
+            self.assertEqual(own_calls[0][1][2], 4, "应仅使用 DO_NOT_QUEUE")
+
+            daemon.unexport()
+        finally:
+            restore_fakes(saved)
+
+
 class ExportFailureTest(unittest.TestCase):
     """没有 session bus 时必须优雅失败（外壳照常起）。"""
 

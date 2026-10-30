@@ -74,6 +74,7 @@ class FakeConnection:
         self.peer_pid = peer_pid
         self.peer_uid = peer_uid
         self.calls = []
+        self.owner_calls = []
 
     def register_object(self, path, interface, method_call, get_property, *rest):
         self.registered.append((path, interface, method_call, get_property))
@@ -121,14 +122,15 @@ class FakeNodeInfo:
         return Node()
 
 
-def install_fakes(peer_pid=None, peer_uid=None):
+def install_fakes(peer_pid=None, peer_uid=None, bus_flags=None,
+                  bus_own_name=None):
     """装假 gi，返回 (connection, saved)。"""
     connection = FakeConnection(peer_pid=peer_pid, peer_uid=peer_uid)
 
     gio = types.SimpleNamespace(
         BusType=types.SimpleNamespace(SESSION=1),
-        BusNameOwnerFlags=types.SimpleNamespace(DO_NOT_QUEUE=4,
-                                                REPLACE_EXISTING=2),
+        BusNameOwnerFlags=bus_flags or types.SimpleNamespace(NONE=0, DO_NOT_QUEUE=4,
+                                                               REPLACE=2),
         DBusNodeInfo=FakeNodeInfo,
         DBusCallFlags=types.SimpleNamespace(NONE=0),
         # 只给 FLAGS_NONE（不给 DEFAULT_FLAGS）：与 GLib 2.68 的**真实**情况
@@ -137,7 +139,9 @@ def install_fakes(peer_pid=None, peer_uid=None):
         # 验证机上 AttributeError。
         ApplicationFlags=types.SimpleNamespace(FLAGS_NONE=0),
         bus_get_sync=lambda *a, **k: connection,
-        bus_own_name_on_connection=lambda *a, **k: 7,
+        bus_own_name_on_connection=(bus_own_name or
+                                    (lambda *a, **k: connection.owner_calls.append(
+                                        (a, k)) or 7)),
         bus_unown_name=lambda ident: None)
 
     glib = types.SimpleNamespace(
@@ -283,7 +287,54 @@ class ShellServiceTest(unittest.TestCase):
         self.assertEqual(self.service._name_owner, 7)
         self.assertTrue(self.service._exported)
 
-    def test_export_without_bus_returns_false(self):
+    def test_export_uses_replace_when_existing_alias_missing(self):
+        own = self.connection.owner_calls
+        self.assertEqual(len(own), 1)
+        self.assertEqual(own[0][0][2], 6)
+        self.assertEqual(self.service._name_owner, 7)
+        self.assertTrue(self.service._exported)
+
+    def test_export_without_replace_flag_still_owns_with_warning(self):
+        self.service.unexport()
+        restore_fakes(self.saved)
+        connection, saved = install_fakes(peer_pid=4242, peer_uid=1000,
+                                          bus_flags=types.SimpleNamespace(DO_NOT_QUEUE=4))
+        try:
+            import importlib
+            mod = importlib.import_module("ming_shell.shell_service")
+            messages = []
+            mod._log = messages.append
+            service = mod.ShellService(target=self.target, state=self.state,
+                                       connection=connection)
+            ok, detail = service.export()
+            self.assertTrue(ok, detail)
+            self.assertEqual(service._name_owner, 7)
+            self.assertTrue(any("REPLACE flag 不可用" in m for m in messages))
+            service.unexport()
+        finally:
+            restore_fakes(saved)
+            self.connection, self.saved = install_fakes(peer_pid=4242, peer_uid=1000)
+
+    def test_export_ownership_error_is_returned(self):
+        self.service.unexport()
+        restore_fakes(self.saved)
+        def fail_own(*args, **kwargs):
+            raise RuntimeError("ownership denied")
+        connection, saved = install_fakes(peer_pid=4242, peer_uid=1000,
+                                          bus_own_name=fail_own)
+        try:
+            import importlib
+            mod = importlib.import_module("ming_shell.shell_service")
+            service = mod.ShellService(target=self.target, state=self.state,
+                                       connection=connection)
+            ok, detail = service.export()
+            self.assertFalse(ok)
+            self.assertIn("cannot own", detail)
+            self.assertIn("ownership denied", detail)
+        finally:
+            restore_fakes(saved)
+            self.connection, self.saved = install_fakes(peer_pid=4242, peer_uid=1000)
+
         """没有 session bus 时必须优雅失败（外壳照常起）。"""
         self.mod.Gio.bus_get_sync = lambda *a, **k: (_ for _ in ()).throw(
             RuntimeError("no session bus"))

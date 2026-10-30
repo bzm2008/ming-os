@@ -44,6 +44,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk   # noqa: E402
 
 from . import notify_contract as contract      # noqa: E402
 from . import notify_model as model            # noqa: E402
+from .dbus_util import get_bus_name_owner_flags  # noqa: E402
 from . import x11 as x11_mod                   # noqa: E402
 
 # 通知气泡的尺寸（像素）。宽度固定，高度由内容决定但堆叠计算要用一个估值。
@@ -445,8 +446,10 @@ class NotificationDaemon:
         except Exception as exc:                 # noqa: BLE001
             return False, "register_object failed: %s" % exc
 
-        flags = (Gio.BusNameOwnerFlags.DO_NOT_QUEUE
-                 | Gio.BusNameOwnerFlags.REPLACE_EXISTING)
+        # GTK 4.4 / PyGObject 3.40.1 兼容：REPLACE_EXISTING 不存在，改用标准的 REPLACE
+        # GLib 标准 flags：ALLOW_REPLACEMENT, REPLACE, DO_NOT_QUEUE
+        # 契约要求：DO_NOT_QUEUE（冲突时退出而不排队）+ REPLACE（支持 --replace）
+        flags = get_bus_name_owner_flags(Gio, log_func=_log)
         try:
             self._name_owner = Gio.bus_own_name_on_connection(
                 self._connection, contract.BUS_NAME, flags, None, None)

@@ -35,6 +35,7 @@ from gi.repository import Gio, GLib            # noqa: E402
 
 from . import shell_contract as contract      # noqa: E402
 from . import shell_model as model            # noqa: E402
+from .dbus_util import get_bus_name_owner_flags  # noqa: E402
 
 # 契约 §0.2：data 的第一个参数是诊断字符串（UI 不显示）。
 # Gio 的 return_dbus_error 只带 (name, message) 两个参数，所以把 detail
@@ -159,8 +160,7 @@ class ShellService:
         except Exception as exc:                 # noqa: BLE001
             return False, "register_object failed: %s" % exc
 
-        flags = (Gio.BusNameOwnerFlags.DO_NOT_QUEUE
-                 | Gio.BusNameOwnerFlags.REPLACE_EXISTING)
+        flags = get_bus_name_owner_flags(Gio, log_func=_log)
         try:
             self._name_owner = Gio.bus_own_name_on_connection(
                 self._connection, contract.BUS_NAME, flags, None, None)
