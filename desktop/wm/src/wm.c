@@ -25,6 +25,7 @@
 
 #include "ming-wm.h"
 /* M7：窗口循环（Alt+Tab）与工作区切换的纯逻辑。见 cycle.h 的契约引用。 */
+#include "cm_selection.h"
 #include "cycle.h"
 #include "superkey.h"
 
@@ -145,6 +146,19 @@ typedef struct {
     xcb_connection_t *c;
     xcb_screen_t *screen;
     xcb_window_t root;
+    /* `_NET_WM_CM_S0` 选择区的 owner 窗口（合成器自己建的、长命的 InputOnly 窗口）。
+     *
+     * **不能是 `root`**：X 只在 owner 窗口销毁时才清掉选择所有权，而 root
+     * 永不销毁 ⇒ WM 一旦崩溃（SIGSEGV / SIGKILL / X 错误）没走到退出清理，
+     * 选择区就被一个永存的窗口占着，之后**再也没有工具能检测到合成器**，
+     * 应用会一直关着自己的半透明/阴影/自绘动画。这比"忘了申请"更难排查。
+     *
+     * 用自己的窗口后：进程死 → X 自动销毁该窗口 → 所有权自动释放 →
+     * 下一个合成器启动看到"无 owner"，走快路径直接拿到。
+     * picom / xcompmgr 都是这个做法。
+     *
+     * 0（XCB_WINDOW_NONE）表示还没建或已销毁。决策逻辑见 cm_selection.c。 */
+    xcb_window_t cm_owner;
     ming_atoms_t atoms;
     ming_client_t *clients;      /* 按 manage 顺序 = _NET_CLIENT_LIST 顺序 */
     size_t client_count;
@@ -182,6 +196,129 @@ typedef struct {
     bool minimal;
     uint32_t fullscreen_refcount;
 } ming_wm_t;
+
+/* ── `_NET_WM_CM_S0` 选择区：建窗口 / 申请 / 确认 / 释放 ────────────────────
+ *
+ * 见 cm_selection.h 的模块说明。要点：
+ *   · owner 是**合成器自己的长命窗口**，不是 root —— root 永不销毁，
+ *     WM 崩溃时所有权会永久卡死，之后谁也检测不到合成器；
+ *   · 申请之后**必须读回确认**（`GetSelectionOwner`），只凭"没有 X 错误"
+ *     不能判定成功 —— 本项目的已知病；
+ *   · 释放与申请对称，都用 `_checked` + `request_check`。
+ *
+ * 三个函数都**失败不致命**：拿不到只影响"外界能否检测到合成器"，
+ * 合成本身不受影响。所有失败都打印原因，不静默。 */
+
+/* 惰性创建 owner 窗口（只建一次）。返回窗口 id；失败返回 XCB_WINDOW_NONE。 */
+static xcb_window_t cm_ensure_owner_window(ming_wm_t *wm)
+{
+    if (wm->cm_owner != XCB_WINDOW_NONE) {
+        return wm->cm_owner;
+    }
+    xcb_window_t win = xcb_generate_id(wm->c);
+    uint32_t v = 1u;
+    /* InputOnly：选择区的 owner 不需要 InputOutput —— 它只当"我们还活着"的
+     * 标记。1x1 + 负坐标，不占视觉空间。窗口生命周期 = WM 进程生命周期，
+     * 于是进程死掉时 X 自动销毁它并清掉选择所有权。 */
+    xcb_create_window(wm->c, XCB_COPY_FROM_PARENT, win, wm->root, -1, -1, 1, 1, 0,
+                      XCB_WINDOW_CLASS_INPUT_ONLY, XCB_COPY_FROM_PARENT, 0u, &v);
+    wm->cm_owner = win;
+    return win;
+}
+
+/* 读当前 owner；出错（连接坏了）返回 XCB_WINDOW_NONE 并记日志。 */
+static xcb_window_t cm_read_owner(ming_wm_t *wm)
+{
+    xcb_get_selection_owner_reply_t *r = xcb_get_selection_owner_reply(
+        wm->c, xcb_get_selection_owner(wm->c, wm->atoms.v[MING_ATOM_NET_WM_CM_S0]),
+        NULL);
+    if (r == NULL) {
+        printf("[ming-wm] _NET_WM_CM_S0: 读回 owner 失败（连接异常）\n");
+        return XCB_WINDOW_NONE;
+    }
+    xcb_window_t owner = r->owner;
+    free(r);
+    return owner;
+}
+
+/* 申请（或抢占）选择所有权。返回 true 表示**读回确认过**已经拿到。 */
+static bool cm_selection_claim(ming_wm_t *wm, bool composite_active)
+{
+    xcb_window_t ours = XCB_WINDOW_NONE;
+    xcb_window_t current = cm_read_owner(wm);
+
+    /* 先用"我们的窗口"问一遍决策。此刻还没建窗口时先传 0 —— 决策会返回
+     * SKIP，但我们真正需要的是先判断"该不该申请"。
+     * 顺序：先决定要不要申请，再建窗口（避免在不活跃时白建一个窗口）。 */
+    ming_cm_action_t pre = ming_cm_decide(composite_active, current, 1u /*占位*/);
+    if (pre == MING_CM_ACTION_SKIP) {
+        printf("[ming-wm] _NET_WM_CM_S0: %s（composite_active=%d）—— 不申请\n",
+               ming_cm_action_name(pre), (int)composite_active);
+        return false;
+    }
+
+    ours = cm_ensure_owner_window(wm);
+    if (ours == XCB_WINDOW_NONE) {
+        printf("[ming-wm] _NET_WM_CM_S0: 建 owner 窗口失败 —— 跳过\n");
+        return false;
+    }
+
+    ming_cm_action_t action = ming_cm_decide(composite_active, current, ours);
+    if (action == MING_CM_ACTION_SKIP || action == MING_CM_ACTION_REUSE) {
+        printf("[ming-wm] _NET_WM_CM_S0: %s（owner=0x%08x ours=0x%08x）\n",
+               ming_cm_action_name(action), (unsigned)current, (unsigned)ours);
+        /* REUSE 也算"已经拿到了"。 */
+        return action == MING_CM_ACTION_REUSE;
+    }
+
+    /* CLAIM / TAKEOVER 都要发申请。TAKEOVER 时 current 是别人（可能是上一个
+     * 崩溃合成器的残留窗口，也可能是别的合成器）—— 本项目 --replace 的语义
+     * 就是顶替，这里一致。 */
+    xcb_void_cookie_t ck = xcb_set_selection_owner_checked(
+        wm->c, ours, wm->atoms.v[MING_ATOM_NET_WM_CM_S0], XCB_CURRENT_TIME);
+    xcb_generic_error_t *serr = xcb_request_check(wm->c, ck);
+    if (serr != NULL) {
+        printf("[ming-wm] _NET_WM_CM_S0 %s FAILED: X error code=%u（原 owner=0x%08x）\n",
+               ming_cm_action_name(action), (unsigned)serr->error_code,
+               (unsigned)current);
+        free(serr);
+        return false;
+    }
+
+    /* ⚠ 关键：没有 X 错误 ≠ 拿到了。必须再读一次。
+     * 被别的合成器占着时 set_selection_owner 可能"请求发出去但没成"。 */
+    xcb_window_t after = cm_read_owner(wm);
+    if (!ming_cm_claim_confirmed(after, ours)) {
+        printf("[ming-wm] _NET_WM_CM_S0 %s 未生效：没有 X 错误，但 owner 读回是 "
+               "0x%08x（期望 0x%08x）\n",
+               ming_cm_action_name(action), (unsigned)after, (unsigned)ours);
+        return false;
+    }
+    printf("[ming-wm] _NET_WM_CM_S0 %s ok (atom=%u owner=0x%08x 已读回确认)\n",
+           ming_cm_action_name(action),
+           (unsigned)wm->atoms.v[MING_ATOM_NET_WM_CM_S0], (unsigned)after);
+    return true;
+}
+
+/* 释放选择所有权并销毁 owner 窗口。与申请对称，同样用 _checked。 */
+static void cm_selection_release(ming_wm_t *wm)
+{
+    if (wm->cm_owner == XCB_WINDOW_NONE) {
+        return;
+    }
+    xcb_void_cookie_t ck = xcb_set_selection_owner_checked(
+        wm->c, XCB_WINDOW_NONE, wm->atoms.v[MING_ATOM_NET_WM_CM_S0],
+        XCB_CURRENT_TIME);
+    xcb_generic_error_t *err = xcb_request_check(wm->c, ck);
+    if (err != NULL) {
+        /* 释放失败不致命（窗口销毁时 X 也会清），但要可见。 */
+        printf("[ming-wm] _NET_WM_CM_S0 release FAILED: X error code=%u\n",
+               (unsigned)err->error_code);
+        free(err);
+    }
+    xcb_destroy_window(wm->c, wm->cm_owner);
+    wm->cm_owner = XCB_WINDOW_NONE;
+}
 
 /* 合成器顶层窗口的屏幕矩形（SSD=frame；CSD=客户端自身）。 */
 static void client_top_rect(const ming_client_t *cl, ming_rect_t *out)
@@ -4721,23 +4858,12 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
      * 画出黑块）。与契约 §4.1 D1「minimal = 无合成」一致。
      *
      * 失败不致命：拿不到只影响"外界能否检测到合成器"，合成本身不受影响。 */
-    if (composite_is_active()) {
-        /* 用 _checked + request_check 才能区分"发出去了"和"真的成了" ——
-         * 裸 xcb_set_selection_owner 静默失败时，日志会说 claimed 而
-         * xprop 恒为 not found（本项目已在此吃过一次亏）。 */
-        xcb_void_cookie_t sck =
-            xcb_set_selection_owner_checked(c, wm.root,
-                                            wm.atoms.v[MING_ATOM_NET_WM_CM_S0],
-                                            XCB_CURRENT_TIME);
-        xcb_generic_error_t *serr = xcb_request_check(c, sck);
-        if (serr != NULL) {
-            printf("[ming-wm] _NET_WM_CM_S0 claim FAILED: X error code=%u\n",
-                   (unsigned)serr->error_code);
-            free(serr);
-        } else {
-            printf("[ming-wm] _NET_WM_CM_S0 claimed (atom=%u owner=0x%08x)\n",
-                   (unsigned)wm.atoms.v[MING_ATOM_NET_WM_CM_S0],
-                   (unsigned)wm.root);
+    {
+        bool claimed = cm_selection_claim(&wm, composite_is_active());
+        if (!claimed) {
+            /* 不致命 —— 但必须留下痕迹，且**不能**说 claimed。 */
+            printf("[ming-wm] _NET_WM_CM_S0: 未持有（合成本身不受影响，"
+                   "但应用/截图工具会以为没有合成器）\n");
         }
         fflush(stdout);
         xcb_flush(c);
@@ -5238,15 +5364,18 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
      * minimal 模式同样要放（它也可能被 --replace 顶替）。 */
     xcb_set_selection_owner(c, XCB_WINDOW_NONE, wm.atoms.v[MING_ATOM_WM_S0],
                             XCB_CURRENT_TIME);
-    /* 同时释放 _NET_WM_CM_S0（若当初申请过）。**不释放的后果**：下一个
-     * 合成器启动时发现选择区已被一个**已退出的进程的 root 窗口**占着，
-     * 而 X 只在 owner 窗口销毁时才真正清掉所有权 —— ours 是 root 窗口，
-     * root 永远不销毁 ⇒ 所有权会**永久卡死**，之后再也没有工具能检测到
-     * 合成器。这比"忘了申请"更难排查。 */
-    if (composite_was_active) {
-        xcb_set_selection_owner(c, XCB_WINDOW_NONE,
-                                wm.atoms.v[MING_ATOM_NET_WM_CM_S0],
-                                XCB_CURRENT_TIME);
+    /* 同时释放 _NET_WM_CM_S0。
+     *
+     * 现在 owner 是 `wm.cm_owner`（我们自己建的窗口）而不是 root：
+     *   · 正常退出 → cm_selection_release() 主动放掉并销毁窗口；
+     *   · **崩溃**（SIGSEGV / SIGKILL / X 错误）→ 进程死了 X 自动销毁这个
+     *     窗口 → 所有权随之自动释放。这条是旧实现（owner=root，永不销毁）
+     *     做不到的 —— 那时一次崩溃就会让选择区**永久卡死**。
+     *
+     * `composite_was_active` 仍然保留：合成器没起来时我们根本没申请过，
+     * 什么都不用放。 */
+    if (composite_was_active || wm.cm_owner != XCB_WINDOW_NONE) {
+        cm_selection_release(&wm);
     }
     xcb_flush(c);
     return MING_WM_EXIT_OK;

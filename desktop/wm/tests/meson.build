@@ -231,3 +231,19 @@ ming_wm_superkey_test = executable(
 )
 
 test('superkey', ming_wm_superkey_test, suite: 'wm', timeout: 60)
+
+# `_NET_WM_CM_S0` 选择所有权申请决策（EWMH §「Compositing Manager」）。
+# cm_selection.c 里 0 处 xcb（参数全是整数），只链接被测纯逻辑；
+# D 组读 wm.c 源码做接线断言 —— 防的是"判断逻辑对但 wm.c 没用它"。
+ming_wm_cm_selection_test = executable(
+  'test-cm_selection',
+  files('test-cm_selection.c', '../src/cm_selection.c'),
+  include_directories: include_directories('../include'),
+  dependencies: [cmocka_dep],
+  c_args: [
+    '-DMING_WM_SRC_DIR="' + meson.current_source_dir() + '/../src"',
+  ],
+  install: false,
+)
+
+test('cm_selection', ming_wm_cm_selection_test, suite: 'wm', timeout: 60)
