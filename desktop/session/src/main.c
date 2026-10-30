@@ -30,7 +30,8 @@
 #include "session-power-events.h" /* 合盖/电源键/睡眠策略纯逻辑（B22；零 D-Bus 依赖） */
 #include "session-read-aloud.h"  /* 读屏启停决策（契约 :271 care.read_aloud） */
 #include "session-ime.h"        /* 输入法框架 → 会话环境变量（契约 §1.2） */
-#include "session-logind.h"       /* logind 的 D-Bus 适配层（B22；唯一碰 sd-bus 的地方） */
+#include "session-settings.h" /* session-owned settings.json projection */
+#include "session-logind.h"
 #include "session-restore.h"      /* B20：session.json 的结构/崩溃判定/恢复计划（纯逻辑） */
 #include "session-probe-live.h"   /* B20/B23：X11 快照采集 + "桌面上是否已有 WM" */
 
@@ -94,6 +95,7 @@ typedef struct {
 } ming_power_runtime;
 
 static ming_power_runtime g_power;
+static ming_session_settings g_session_settings;
 
 /* 契约 §0.5：会话内允许的 PID 集合（uid+pid 双条件的第一层之外的**第二层**）。
  * 内存集合是唯一真相；文件 $XDG_RUNTIME_DIR/ming/allowed-peers 是它的镜像
@@ -2290,13 +2292,18 @@ static void power_load_settings(void)
         snprintf(path, sizeof(path), "%s/.config/ming/settings.json", home);
         char *text = idle_read_file(path, MING_POWER_SETTINGS_MAX_BYTES);
         if (text != NULL) {
+            ming_session_settings_load_json(text, &g_session_settings);
             bool b = true;
             if (ming_idle_json_bool(text, "session.lock_on_suspend", &b))
                 lock_on_suspend = b;
             have_key = ming_power_json_str(text, "power.power_key", key,
                                            sizeof(key));
             free(text);
+        } else {
+            ming_session_settings_default(&g_session_settings);
         }
+    } else {
+        ming_session_settings_default(&g_session_settings);
     }
     g_power.lock_on_suspend = lock_on_suspend;
 
@@ -2310,13 +2317,25 @@ static void power_load_settings(void)
      * 的说明：宁可电源键不响应，也不误关机。 */
     g_power.key_action = ming_power_key_degrade(raw, /* shell_available */ false);
 
-    char detail[192];
+    char detail[384];
     snprintf(detail, sizeof(detail),
-             "power_key=%s raw=%s effective=%s lock_on_suspend=%s",
+             "power_key=%s raw=%s effective=%s lock_on_suspend=%s "
+             "lock_on_screen_off=%s lock_on_resume=%s confirm_logout=%s "
+             "confirm_shutdown=%s screen_lock_on_close=%s input_keymap=%s "
+             "repeat_delay=%u repeat_rate=%u tap_to_click=%s slow_keys=%s",
              have_key ? key : "(default)",
              ming_power_key_action_name(raw),
              ming_power_key_action_name(g_power.key_action),
-             g_power.lock_on_suspend ? "true" : "false");
+             g_power.lock_on_suspend ? "true" : "false",
+             g_session_settings.lock_on_screen_off ? "true" : "false",
+             g_session_settings.lock_on_resume ? "true" : "false",
+             g_session_settings.confirm_logout ? "true" : "false",
+             g_session_settings.confirm_shutdown ? "true" : "false",
+             g_session_settings.screen_lock_on_close ? "true" : "false",
+             g_session_settings.keymap, g_session_settings.repeat_delay,
+             g_session_settings.repeat_rate,
+             g_session_settings.tap_to_click ? "true" : "false",
+             g_session_settings.slow_keys ? "true" : "false");
     log_event("power-settings", "session", detail, 0, 0);
 }
 
