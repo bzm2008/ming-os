@@ -165,6 +165,15 @@ typedef struct {
     xcb_window_t active;
     uint32_t ndesktops;
     uint32_t current_desktop;
+    bool workspace_wrap;
+    bool snap_windows;
+    bool new_window_primary;
+    uint32_t snap_threshold;
+    char workspace_switch_animation[16];
+    bool keyboard_interaction_active;
+    bool keyboard_interaction_resize;
+    xcb_window_t keyboard_interaction_window;
+    ming_rect_t keyboard_interaction_saved;
     ming_rect_t monitor;         /* 主显示器 = monitors[0]（契约 ADR-04：workarea 仅主显示器） */
     ming_rect_t workarea;
     /* DE-MING-2650 P0：root 子树上**所有**窗口（含未 manage 的 OR 窗口）设的
@@ -196,6 +205,104 @@ typedef struct {
     bool minimal;
     uint32_t fullscreen_refcount;
 } ming_wm_t;
+
+static void wm_settings_load(ming_wm_t *wm)
+{
+    const char *home = getenv("HOME");
+    char path[1024];
+    FILE *f;
+    char *text;
+    long size;
+    size_t got;
+    size_t len;
+    const char *value;
+
+    if (wm == NULL) { return; }
+    wm->ndesktops = MING_DEFAULT_DESKTOPS;
+    wm->workspace_wrap = true;
+    wm->snap_windows = true;
+    wm->new_window_primary = false;
+    wm->snap_threshold = 16u;
+    memcpy(wm->workspace_switch_animation, "slide", sizeof("slide"));
+    if (home == NULL || strlen(home) + sizeof("/.config/ming/settings.json") >= sizeof(path)) {
+        printf("[ming-wm] settings: HOME/path unavailable; use contract defaults\n");
+        fflush(stdout);
+        return;
+    }
+    (void)snprintf(path, sizeof(path), "%s/.config/ming/settings.json", home);
+    f = fopen(path, "rb");
+    if (f == NULL) {
+        printf("[ming-wm] settings: cannot read %s (%s); use contract defaults\n",
+               path, strerror(errno));
+        fflush(stdout);
+        return;
+    }
+    if (fseek(f, 0, SEEK_END) != 0 || (size = ftell(f)) < 0
+        || size > 1024L * 1024L || fseek(f, 0, SEEK_SET) != 0) {
+        printf("[ming-wm] settings: invalid/unreadable %s; use contract defaults\n", path);
+        fclose(f);
+        fflush(stdout);
+        return;
+    }
+    text = malloc((size_t)size + 1u);
+    if (text == NULL) {
+        printf("[ming-wm] settings: out of memory reading %s; use contract defaults\n", path);
+        fclose(f);
+        fflush(stdout);
+        return;
+    }
+    got = fread(text, 1u, (size_t)size, f);
+    fclose(f);
+    if (got != (size_t)size) {
+        printf("[ming-wm] settings: short read %s; use contract defaults\n", path);
+        free(text);
+        fflush(stdout);
+        return;
+    }
+    text[got] = '\0';
+
+    wm->ndesktops = composite_config_uint_value(text, "workspaces.count", MING_DEFAULT_DESKTOPS);
+    if (wm->ndesktops < 1u || wm->ndesktops > 9u) {
+        printf("[ming-wm] settings: invalid workspaces.count=%u; using %u\n",
+               wm->ndesktops, MING_DEFAULT_DESKTOPS);
+        wm->ndesktops = MING_DEFAULT_DESKTOPS;
+    }
+    wm->workspace_wrap = composite_config_bool_value(text, "workspaces.wrap", true);
+    value = composite_config_string_value(text, "workspaces.default_for_new_window", &len);
+    if (value != NULL) {
+        if (len == 7u && memcmp(value, "primary", 7u) == 0) {
+            wm->new_window_primary = true;
+        } else if (len == 7u && memcmp(value, "current", 7u) == 0) {
+            wm->new_window_primary = false;
+        } else {
+            printf("[ming-wm] settings: invalid workspaces.default_for_new_window; use current\n");
+        }
+    }
+    wm->snap_windows = composite_config_bool_value(text, "desktop.snap_windows", true);
+    wm->snap_threshold = composite_config_uint_value(text, "desktop.snap_threshold", 16u);
+    if (wm->snap_threshold > 64u) {
+        printf("[ming-wm] settings: desktop.snap_threshold=%u outside 0..64; clamp to 64\n",
+               wm->snap_threshold);
+        wm->snap_threshold = 64u;
+    }
+    value = composite_config_string_value(text, "workspaces.switch_animation", &len);
+    if (value != NULL && len < sizeof(wm->workspace_switch_animation)) {
+        memcpy(wm->workspace_switch_animation, value, len);
+        wm->workspace_switch_animation[len] = '\0';
+        if (strcmp(wm->workspace_switch_animation, "slide") != 0
+            && strcmp(wm->workspace_switch_animation, "fade") != 0
+            && strcmp(wm->workspace_switch_animation, "none") != 0) {
+            printf("[ming-wm] settings: invalid workspaces.switch_animation; use slide\n");
+            memcpy(wm->workspace_switch_animation, "slide", sizeof("slide"));
+        }
+    }
+    printf("[ming-wm] settings: workspaces.count=%u wrap=%s snap=%s threshold=%u animation=%s\n",
+           wm->ndesktops, wm->workspace_wrap ? "true" : "false",
+           wm->snap_windows ? "true" : "false", wm->snap_threshold,
+           wm->workspace_switch_animation);
+    fflush(stdout);
+    free(text);
+}
 
 /* ── `_NET_WM_CM_S0` 选择区：建窗口 / 申请 / 确认 / 释放 ────────────────────
  *
@@ -414,10 +521,10 @@ static void publish_client_list(ming_wm_t *wm)
 /* 契约 §2.8：workarea 为 CARDINAL[4*N]，每工作区一份（本项目全局工作区，ADR-04）。 */
 static void publish_workarea(ming_wm_t *wm)
 {
-    uint32_t values[MING_DEFAULT_DESKTOPS * 4u];
+    uint32_t values[9u * 4u];
     uint32_t i;
 
-    for (i = 0u; i < wm->ndesktops && i < MING_DEFAULT_DESKTOPS; i++) {
+    for (i = 0u; i < wm->ndesktops && i < 9u; i++) {
         values[i * 4u + 0u] = (uint32_t)wm->workarea.x;
         values[i * 4u + 1u] = (uint32_t)wm->workarea.y;
         values[i * 4u + 2u] = (uint32_t)wm->workarea.w;
@@ -435,11 +542,24 @@ static void publish_desktop_props(ming_wm_t *wm)
      * 而顶栏按 `_NET_CURRENT_DESKTOP` 索引取名字，于是：
      * 切到第 2 个工作区，顶栏显示「娱乐」而契约说那里该叫「工作」。
      * 用户看不出这是 bug，只会觉得"这名字怎么怪怪的"。 */
-    static const char *const names[MING_DEFAULT_DESKTOPS] = {
+    static const char *const defaults[MING_DEFAULT_DESKTOPS] = {
         "主", "工作", "娱乐", "其他"
     };
+    static char generated[9u - MING_DEFAULT_DESKTOPS][24];
+    const char *names[9];
+    uint32_t i;
     uint32_t showing = wm->showing_desktop ? 1u : 0u;
     uint32_t geom[2];
+
+    for (i = 0u; i < wm->ndesktops && i < 9u; i++) {
+        if (i < MING_DEFAULT_DESKTOPS) {
+            names[i] = defaults[i];
+        } else {
+            (void)snprintf(generated[i - MING_DEFAULT_DESKTOPS],
+                           sizeof(generated[0]), "工作区 %u", i + 1u);
+            names[i] = generated[i - MING_DEFAULT_DESKTOPS];
+        }
+    }
 
     ewmh_set_cardinal(wm->c, wm->root, wm->atoms.v[MING_ATOM_NET_NUMBER_OF_DESKTOPS],
                       wm->ndesktops);
@@ -449,8 +569,7 @@ static void publish_desktop_props(ming_wm_t *wm)
      * 写成 STRING 会让面板把中文工作区名按 Latin-1 解码成乱码（P2-3）。 */
     ewmh_set_utf8_list(wm->c, wm->root, wm->atoms.v[MING_ATOM_NET_DESKTOP_NAMES],
                        wm->atoms.v[MING_ATOM_UTF8_STRING],
-                       names, wm->ndesktops < MING_DEFAULT_DESKTOPS
-                                  ? wm->ndesktops : MING_DEFAULT_DESKTOPS);
+                       names, wm->ndesktops);
     ewmh_set_cardinal(wm->c, wm->root, wm->atoms.v[MING_ATOM_NET_SHOWING_DESKTOP], showing);
     geom[0] = (uint32_t)wm->monitor.w;
     geom[1] = (uint32_t)wm->monitor.h;
@@ -1301,7 +1420,7 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now)
     }
     cl->client_geom.w = grep->width  > 1 ? grep->width  : 200;
     cl->client_geom.h = grep->height > 1 ? grep->height : 100;
-    cl->desktop = wm->current_desktop;
+    cl->desktop = wm->new_window_primary ? 0u : wm->current_desktop;
     free(grep);
 
     /* 契约 §5.4：map 前未设 _NET_WM_DESKTOP → 归属当前工作区并写入属性。 */
@@ -3301,6 +3420,8 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
  * 都是 ASCII / 标准功能键，不随键盘布局变。 */
 #define MING_KEYSYM_F4        0xffc1u
 #define MING_KEYSYM_F11       0xffc8u
+#define MING_KEYSYM_F7        0xffc4u
+#define MING_KEYSYM_F8        0xffc5u
 #define MING_KEYSYM_ESCAPE    0xff1bu
 #define MING_KEYSYM_SPACE     0x0020u
 #define MING_KEYSYM_COMMA     0x002cu
@@ -3347,6 +3468,8 @@ typedef enum {
     MING_WMKEY_MINIMIZE,       /* :486 window.minimize        <Super>comma  */
     MING_WMKEY_TOGGLE_ABOVE,   /* :488 window.toggle_above    <Super>a      */
     MING_WMKEY_FULLSCREEN,     /* :487 window.fullscreen      F11           */
+    MING_WMKEY_MOVE,            /* :486 window.move             Alt+F7         */
+    MING_WMKEY_RESIZE,          /* :487 window.resize           Alt+F8         */
     MING_WMKEY_CYCLE_SAME_APP, /* :492 window.cycle_same_app  <Alt>grave    */
 
     /* :501 workspace.move.1..9 —— 连续一段 */
@@ -3443,6 +3566,8 @@ static const ming_wmkey_t k_wmkeys[MING_WMKEY_COUNT] = {
     [MING_WMKEY_MINIMIZE]    = { MING_KEYSYM_COMMA, "window.minimize",     "<Super>comma",  MING_KEY_SUPER },
     [MING_WMKEY_TOGGLE_ABOVE]= { MING_KEYSYM_A,     "window.toggle_above", "<Super>a",      MING_KEY_SUPER },
     [MING_WMKEY_FULLSCREEN]  = { MING_KEYSYM_F11,   "window.fullscreen",   "F11",           0u },
+    [MING_WMKEY_MOVE]         = { MING_KEYSYM_F7,    "window.move",          "<Alt>F7",       MING_KEY_ALT },
+    [MING_WMKEY_RESIZE]       = { MING_KEYSYM_F8,    "window.resize",        "<Alt>F8",       MING_KEY_ALT },
     [MING_WMKEY_CYCLE_SAME_APP] = { MING_KEYSYM_GRAVE, "window.cycle_same_app", "<Alt>grave", MING_KEY_ALT },
 
     /* `:501` workspace.move.1..9。
@@ -4343,6 +4468,162 @@ static void cycle_same_app(ming_wm_t *wm, ming_client_t *cl)
     fflush(stdout);
 }
 
+static bool keysym_to_keycode(xcb_connection_t *c, xcb_keysym_t target,
+                              xcb_keycode_t *out);
+
+static void keyboard_interaction_configure(ming_wm_t *wm, ming_client_t *cl)
+{
+    ming_rect_t frame;
+    uint32_t fv[4];
+    uint32_t cv[4];
+
+    frame = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT, MING_FRAME_RIGHT,
+                                MING_FRAME_TOP, MING_FRAME_BOTTOM);
+    if (cl->frame != XCB_WINDOW_NONE) {
+        fv[0] = (uint32_t)frame.x;
+        fv[1] = (uint32_t)frame.y;
+        fv[2] = (uint32_t)frame.w;
+        fv[3] = (uint32_t)frame.h;
+        xcb_generic_error_t *err = xcb_request_check(
+            wm->c, xcb_configure_window_checked(wm->c, cl->frame,
+                XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
+                | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, fv));
+        if (err != NULL) {
+            printf("[ming-wm] keyboard geometry frame configure failed error=%u\n",
+                   (unsigned)err->error_code);
+            free(err);
+        }
+    }
+    if (cl->frame == XCB_WINDOW_NONE) {
+        cv[0] = (uint32_t)cl->client_geom.x;
+        cv[1] = (uint32_t)cl->client_geom.y;
+        cv[2] = (uint32_t)cl->client_geom.w;
+        cv[3] = (uint32_t)cl->client_geom.h;
+        xcb_generic_error_t *err = xcb_request_check(
+            wm->c, xcb_configure_window_checked(wm->c, cl->win,
+                XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
+                | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, cv));
+        if (err != NULL) {
+            printf("[ming-wm] keyboard geometry client configure failed error=%u\n",
+                   (unsigned)err->error_code);
+            free(err);
+        }
+    } else {
+        cv[0] = (uint32_t)cl->client_geom.w;
+        cv[1] = (uint32_t)cl->client_geom.h;
+        xcb_generic_error_t *err = xcb_request_check(
+            wm->c, xcb_configure_window_checked(wm->c, cl->win,
+                XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, cv));
+        if (err != NULL) {
+            printf("[ming-wm] keyboard geometry client configure failed error=%u\n",
+                   (unsigned)err->error_code);
+            free(err);
+        }
+    }
+    if (cl->frame != XCB_WINDOW_NONE) {
+        ming_rect_t tr;
+        client_top_rect(cl, &tr);
+        composite_update_window(wm->c, cl->frame, &tr, cl->mapped, cl->fullscreen);
+        titlebar_redraw(wm, cl);
+    }
+    client_update_monitor(wm, cl);
+    xcb_flush(wm->c);
+}
+
+static void keyboard_interaction_end(ming_wm_t *wm, ming_client_t *cl, bool cancel)
+{
+    if (cancel && cl != NULL) {
+        cl->client_geom = wm->keyboard_interaction_saved;
+        keyboard_interaction_configure(wm, cl);
+    }
+    wm->keyboard_interaction_active = false;
+    wm->keyboard_interaction_window = XCB_WINDOW_NONE;
+    xcb_ungrab_keyboard(wm->c, XCB_CURRENT_TIME);
+    xcb_flush(wm->c);
+    printf("[ming-wm] keyboard %s: %s\n",
+           wm->keyboard_interaction_resize ? "resize" : "move",
+           cancel ? "cancelled" : "finished");
+    fflush(stdout);
+}
+
+static void keyboard_interaction_begin(ming_wm_t *wm, ming_client_t *cl, bool resize)
+{
+    xcb_grab_keyboard_cookie_t ck;
+    xcb_grab_keyboard_reply_t *rep;
+
+    if (cl == NULL || wm->keyboard_interaction_active) { return; }
+    ck = xcb_grab_keyboard(wm->c, 0, wm->root, XCB_CURRENT_TIME,
+                           XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC);
+    rep = xcb_grab_keyboard_reply(wm->c, ck, NULL);
+    if (rep == NULL || rep->status != XCB_GRAB_STATUS_SUCCESS) {
+        printf("[ming-wm] keyboard %s: keyboard grab failed%s\n",
+               resize ? "resize" : "move", rep == NULL ? " (no reply)" : "");
+        if (rep != NULL) { free(rep); }
+        fflush(stdout);
+        return;
+    }
+    free(rep);
+    wm->keyboard_interaction_active = true;
+    wm->keyboard_interaction_resize = resize;
+    wm->keyboard_interaction_window = cl->win;
+    wm->keyboard_interaction_saved = cl->client_geom;
+    printf("[ming-wm] keyboard %s started for 0x%08x (arrows, Enter, Escape)\n",
+           resize ? "resize" : "move", cl->win);
+    fflush(stdout);
+}
+
+static bool keyboard_interaction_key(ming_wm_t *wm, xcb_key_press_event_t *ev)
+{
+    static const xcb_keysym_t arrows[4] = {
+        MING_KEYSYM_LEFT, MING_KEYSYM_RIGHT, MING_KEYSYM_UP, MING_KEYSYM_DOWN
+    };
+    xcb_keysym_t sym = 0u;
+    xcb_keycode_t kc;
+    size_t i;
+    ming_client_t *cl;
+    ming_rect_t want;
+
+    if (!wm->keyboard_interaction_active) { return false; }
+    if (keysym_to_keycode(wm->c, 0xff0du, &kc) && ev->detail == kc) {
+        keyboard_interaction_end(wm, find_client(wm, wm->keyboard_interaction_window), false);
+        return true;
+    }
+    if (keysym_to_keycode(wm->c, 0xff1bu, &kc) && ev->detail == kc) {
+        keyboard_interaction_end(wm, find_client(wm, wm->keyboard_interaction_window), true);
+        return true;
+    }
+    for (i = 0u; i < 4u; i++) {
+        if (keysym_to_keycode(wm->c, arrows[i], &kc) && ev->detail == kc) {
+            sym = arrows[i];
+            break;
+        }
+    }
+    cl = find_client(wm, wm->keyboard_interaction_window);
+    if (cl == NULL) {
+        keyboard_interaction_end(wm, NULL, false);
+        return true;
+    }
+    if (sym == 0u) { return true; }
+    want = cl->client_geom;
+    if (wm->keyboard_interaction_resize) {
+        if (sym == MING_KEYSYM_LEFT) { want.w -= 10; }
+        if (sym == MING_KEYSYM_RIGHT) { want.w += 10; }
+        if (sym == MING_KEYSYM_UP) { want.h -= 10; }
+        if (sym == MING_KEYSYM_DOWN) { want.h += 10; }
+        if (want.w < 80) { want.w = 80; }
+        if (want.h < 50) { want.h = 50; }
+    } else {
+        if (sym == MING_KEYSYM_LEFT) { want.x -= 10; }
+        if (sym == MING_KEYSYM_RIGHT) { want.x += 10; }
+        if (sym == MING_KEYSYM_UP) { want.y -= 10; }
+        if (sym == MING_KEYSYM_DOWN) { want.y += 10; }
+        want = geometry_clamp_to_screen(&want, client_monitor(wm, cl));
+    }
+    cl->client_geom = want;
+    keyboard_interaction_configure(wm, cl);
+    return true;
+}
+
 /* 快捷键分派。cl 是聚焦窗口，可能为 NULL（无焦点）。 */
 static void wmkey_dispatch(ming_wm_t *wm, ming_client_t *cl,
                            ming_wmkey_action_t action)
@@ -4402,6 +4683,12 @@ static void wmkey_dispatch(ming_wm_t *wm, ming_client_t *cl,
     case MING_WMKEY_FULLSCREEN:
         toggle_fullscreen(wm, cl);
         break;
+    case MING_WMKEY_MOVE:
+        keyboard_interaction_begin(wm, cl, false);
+        break;
+    case MING_WMKEY_RESIZE:
+        keyboard_interaction_begin(wm, cl, true);
+        break;
     case MING_WMKEY_CYCLE_SAME_APP:
         cycle_same_app(wm, cl);
         break;
@@ -4441,10 +4728,15 @@ static void wmkey_dispatch(ming_wm_t *wm, ming_client_t *cl,
         uint32_t n = wm->ndesktops;
         uint32_t cur = wm->current_desktop;
         if (n != 0u) {
-            uint32_t tgt = (action == MING_WMKEY_WS_NEXT)
-                           ? (cur + 1u) % n
-                           : (cur + n - 1u) % n;
-            switch_workspace(wm, tgt);
+            uint32_t tgt = cur;
+            if (action == MING_WMKEY_WS_NEXT) {
+                if (cur + 1u < n) { tgt = cur + 1u; }
+                else if (wm->workspace_wrap) { tgt = 0u; }
+            } else {
+                if (cur > 0u) { tgt = cur - 1u; }
+                else if (wm->workspace_wrap) { tgt = n - 1u; }
+            }
+            if (tgt != cur) { switch_workspace(wm, tgt); }
         }
         break;
     }
@@ -4468,7 +4760,7 @@ static void wmkey_dispatch(ming_wm_t *wm, ming_client_t *cl,
             /* 契约 `:177` workspaces.wrap 默认 true；当前构建不读配置，
              * 一律按默认值 true（与 `topbar.*` 那批键的处理口径一致 ——
              * 读配置是后续步骤，不是本步）。 */
-            uint32_t target = ming_workspace_for_key(num, wm->ndesktops, true);
+            uint32_t target = ming_workspace_for_key(num, wm->ndesktops, wm->workspace_wrap);
             if (target != UINT32_MAX) {
                 switch_workspace(wm, target);
             }
@@ -4478,7 +4770,7 @@ static void wmkey_dispatch(ming_wm_t *wm, ming_client_t *cl,
                  && (int)action <= (int)MING_WMKEY_WSMOVE_LAST) {
             uint32_t num = (uint32_t)((int)action
                                       - (int)MING_WMKEY_WSMOVE_FIRST) + 1u;
-            uint32_t target = ming_workspace_for_key(num, wm->ndesktops, true);
+            uint32_t target = ming_workspace_for_key(num, wm->ndesktops, wm->workspace_wrap);
             if (target != UINT32_MAX) {
                 move_client_to_workspace(wm, cl, target);
             }
@@ -4499,6 +4791,10 @@ static void handle_key_press(ming_wm_t *wm, xcb_key_press_event_t *ev)
     ming_client_t *cl;
 
     if (ev->response_type != XCB_KEY_PRESS) {
+        return;
+    }
+
+    if (keyboard_interaction_key(wm, ev)) {
         return;
     }
 
@@ -4589,7 +4885,9 @@ static void handle_key_press(ming_wm_t *wm, xcb_key_press_event_t *ev)
                                  || i == (int)MING_WMKEY_MINIMIZE
                                  || i == (int)MING_WMKEY_TOGGLE_ABOVE
                                  || i == (int)MING_WMKEY_FULLSCREEN
-                                 || i == (int)MING_WMKEY_CYCLE_SAME_APP);
+                                 || i == (int)MING_WMKEY_MOVE
+                                  || i == (int)MING_WMKEY_RESIZE
+                                  || i == (int)MING_WMKEY_CYCLE_SAME_APP);
             /* workspace.move.* 也必须有窗口可移（无窗口时 move 无意义）。 */
             if (!needs_window
                 && (int)(ming_wmkey_action_t)i >= (int)MING_WMKEY_WSMOVE_FIRST
@@ -4683,7 +4981,7 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
     wm.atoms = *atoms;
     wm.replace = replace;
     wm.minimal = minimal;
-    wm.ndesktops = MING_DEFAULT_DESKTOPS;
+    wm_settings_load(&wm);
     wm.current_desktop = 0u;
     wm.active = XCB_WINDOW_NONE;
     wm.fullscreen_refcount = 0u;
@@ -5153,19 +5451,22 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
 
                     wm_screen_rect(&wm, &screen);
                     area = ming_strut_workarea(&wm.struts, &screen, mon);
-                    zone = ming_snap_zone_at(br->root_x, br->root_y, area,
-                                             ming_snap_default_edge());
-                    printf("[ming-wm] snap probe: pointer %d,%d workarea "
-                           "%dx%d+%d+%d edge=%d -> zone=%d\n",
-                           br->root_x, br->root_y, area.w, area.h,
-                           area.x, area.y, ming_snap_default_edge(), (int)zone);
-                    fflush(stdout);
-                    if (zone == MING_SNAP_BOTTOM) {
-                        /* 拖到底 = 还原（见 ming_snap_is_restore 的理由：
-                         * 给小白一条不需要记快捷键的退路）。 */
-                        apply_snap(&wm, cl, MING_SNAP_NONE);
-                    } else if (zone != MING_SNAP_NONE) {
-                        apply_snap(&wm, cl, zone);
+                    if (!wm.snap_windows) {
+                        printf("[ming-wm] snap disabled by desktop.snap_windows=false\n");
+                        fflush(stdout);
+                    } else {
+                        zone = ming_snap_zone_at(br->root_x, br->root_y, area,
+                                                 (int32_t)wm.snap_threshold);
+                        printf("[ming-wm] snap probe: pointer %d,%d workarea "
+                               "%dx%d+%d+%d edge=%u -> zone=%d\n",
+                               br->root_x, br->root_y, area.w, area.h,
+                               area.x, area.y, wm.snap_threshold, (int)zone);
+                        fflush(stdout);
+                        if (zone == MING_SNAP_BOTTOM) {
+                            apply_snap(&wm, cl, MING_SNAP_NONE);
+                        } else if (zone != MING_SNAP_NONE) {
+                            apply_snap(&wm, cl, zone);
+                        }
                     }
                 }
             }

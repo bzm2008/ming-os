@@ -368,6 +368,18 @@ static void test_wiring_publish_after_switch(void **state)
     free(src);
 }
 
+static void test_wiring_workspace_settings_are_consumed(void **state)
+{
+    char *src = read_source("wm.c");
+    (void)state;
+    assert_non_null(src);
+    assert_non_null(strstr(src, "wm_settings_load(&wm)"));
+    assert_non_null(strstr(src, "composite_config_uint_value(text, \"workspaces.count\""));
+    assert_non_null(strstr(src, "composite_config_bool_value(text, \"workspaces.wrap\""));
+    assert_non_null(strstr(src, "ming_workspace_for_key(num, wm->ndesktops, wm->workspace_wrap)"));
+    free(src);
+}
+
 /* 契约 `:176` 的默认名**顺序**必须逐字一致。
  * 曾经是 `"主","娱乐","工作","其他"`（后两个反了）—— 而顶栏按
  * `_NET_CURRENT_DESKTOP` 索引取名字，于是切到第 2 个工作区顶栏显示「娱乐」，
@@ -378,7 +390,7 @@ static void test_wiring_desktop_names_order_matches_contract(void **state)
     const char *p;
     (void)state;
     assert_non_null(src);
-    p = strstr(src, "names[MING_DEFAULT_DESKTOPS]");
+    p = strstr(src, "defaults[MING_DEFAULT_DESKTOPS]");
     assert_non_null(p);
     /* 在数组初始化里，「主」必须在「工作」之前，「工作」必须在「娱乐」之前。 */
     {
@@ -434,6 +446,7 @@ int main(void)
         cmocka_unit_test(test_wiring_keypress_dispatches),
         cmocka_unit_test(test_wiring_workspace_toggles_visibility),
         cmocka_unit_test(test_wiring_publish_after_switch),
+        cmocka_unit_test(test_wiring_workspace_settings_are_consumed),
         cmocka_unit_test(test_wiring_desktop_names_order_matches_contract),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);

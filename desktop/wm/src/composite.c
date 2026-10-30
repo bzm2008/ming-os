@@ -347,6 +347,33 @@ bool composite_config_bool_value(const char *text, const char *dotkey,
     return default_value;
 }
 
+uint32_t composite_config_uint_value(const char *text, const char *dotkey,
+                                     uint32_t default_value)
+{
+    const char *p;
+    uint64_t value = 0u;
+
+    if (text == NULL || dotkey == NULL) {
+        return default_value;
+    }
+    p = json_descend(text, dotkey);
+    if (p == NULL || *p < '0' || *p > '9') {
+        return default_value;
+    }
+    while (*p >= '0' && *p <= '9') {
+        value = value * 10u + (uint64_t)(*p - '0');
+        if (value > UINT32_MAX) {
+            return default_value;
+        }
+        p++;
+    }
+    if (*p != ',' && *p != '}' && *p != ' ' && *p != '\t'
+        && *p != '\r' && *p != '\n') {
+        return default_value;
+    }
+    return (uint32_t)value;
+}
+
 /* 读 ~/.config/ming/settings.json：compositor.enabled（默认 true）+ 壁纸键。 */
 static void load_settings(bool *enabled, char *wallpaper, size_t wallpaper_cap,
                           char *fit, size_t fit_cap)

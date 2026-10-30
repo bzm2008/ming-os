@@ -752,6 +752,22 @@ static void test_comp_config_string(void **state)
     assert_null(composite_config_string_value(NULL, "a.b", &len));
 }
 
+static void test_comp_config_uint(void **state)
+{
+    (void)state;
+    assert_int_equal(composite_config_uint_value("{\"workspaces\":{\"count\":9}}",
+                                                "workspaces.count", 4u), 9u);
+    assert_int_equal(composite_config_uint_value("{\"workspaces.count\":1}",
+                                                "workspaces.count", 4u), 1u);
+    assert_int_equal(composite_config_uint_value("{\"workspaces.count\":0}",
+                                                "workspaces.count", 4u), 0u);
+    assert_int_equal(composite_config_uint_value("{\"workspaces.count\":-1}",
+                                                "workspaces.count", 4u), 4u);
+    assert_int_equal(composite_config_uint_value("{\"workspaces.count\":4294967296}",
+                                                "workspaces.count", 4u), 4u);
+    assert_int_equal(composite_config_uint_value("{}", "workspaces.count", 4u), 4u);
+}
+
 /* settings.json 布尔值提取（compositor.enabled，缺省 true） */
 static void test_comp_config_bool(void **state)
 {
@@ -809,6 +825,7 @@ int main(void)
         cmocka_unit_test(test_comp_wallpaper_path),
         cmocka_unit_test(test_comp_config_string),
         cmocka_unit_test(test_comp_config_bool),
+        cmocka_unit_test(test_comp_config_uint),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

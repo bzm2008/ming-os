@@ -190,6 +190,23 @@ static void test_keycode_is_looked_up(void **state)
     free(src);
 }
 
+static void test_move_resize_bindings_reach_interaction(void **state)
+{
+    char *src = wm_source();
+
+    (void)state;
+    assert_non_null(strstr(src, "MING_WMKEY_MOVE"));
+    assert_non_null(strstr(src, "MING_WMKEY_RESIZE"));
+    assert_non_null(strstr(src, "\"window.move\""));
+    assert_non_null(strstr(src, "\"window.resize\""));
+    assert_non_null(strstr(src, "keyboard_interaction_begin(wm, cl, false)"));
+    assert_non_null(strstr(src, "keyboard_interaction_begin(wm, cl, true)"));
+    assert_non_null(strstr(src, "keyboard_interaction_key(wm, ev)"));
+    assert_non_null(strstr(src, "xcb_grab_keyboard(wm->c"));
+    assert_non_null(strstr(src, "xcb_ungrab_keyboard(wm->c"));
+    free(src);
+}
+
 /* F. minimal 模式不得 grab 契约 §4.1 D1 把它限定为"仅 map/raise/close"。 */
 static void test_minimal_mode_skips_grabs(void **state)
 {
@@ -215,6 +232,7 @@ int main(void)
         cmocka_unit_test(test_dispatch_reaches_apply_snap),
         cmocka_unit_test(test_modifier_variants_are_grabbed),
         cmocka_unit_test(test_keycode_is_looked_up),
+        cmocka_unit_test(test_move_resize_bindings_reach_interaction),
         cmocka_unit_test(test_minimal_mode_skips_grabs),
     };
 

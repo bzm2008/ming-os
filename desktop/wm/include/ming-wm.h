@@ -779,6 +779,9 @@ const char *composite_config_string_value(const char *text, const char *dotkey,
                                           size_t *len);
 bool composite_config_bool_value(const char *text, const char *dotkey,
                                  bool default_value);
+/* settings.json 两层键的无符号整数值提取；缺失/非法时返回默认值。 */
+uint32_t composite_config_uint_value(const char *text, const char *dotkey,
+                                     uint32_t default_value);
 
 /* 输入：抓键/指针的辅助（M1 只做事件分发，不做 grab 策略）。
  * 契约 §7.5 规则 1：WM 持有 grab 期间 ping 计时器必须暂停。 */
