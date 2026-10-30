@@ -6,6 +6,17 @@ import subprocess
 import tempfile
 import unittest
 
+def _unlink_if_exists(path):
+    """Python 3.6 compatible _unlink_if_exists(Path).
+
+    Removes file at path; silently ignores FileNotFoundError.
+    Other OSError exceptions (permissions, I/O errors) are propagated.
+    """
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "assets" / "ming-ota-backup.sh"
@@ -463,7 +474,7 @@ class OtaModuleContracts(unittest.TestCase):
             self.assertEqual(help_check.returncode, 0, help_check.stderr)
             self.assertIn("doctor", help_check.stdout)
         finally:
-            cli_path.unlink(missing_ok=True)
+            _unlink_if_exists(cli_path)
 
 
 if __name__ == "__main__":

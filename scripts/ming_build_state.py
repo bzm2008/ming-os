@@ -10,6 +10,7 @@ import pathlib
 import re
 import tempfile
 import argparse
+from ming_argparse import add_required_subparsers
 import shutil
 import sys
 from datetime import datetime, timezone
@@ -398,7 +399,7 @@ def _add_metadata_arguments(parser: argparse.ArgumentParser) -> None:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    subparsers = parser.add_subparsers(dest="command", required=True)
+    subparsers = add_required_subparsers(parser, "command")
 
     init_parser = subparsers.add_parser("init")
     init_parser.add_argument("--state-dir", required=True)

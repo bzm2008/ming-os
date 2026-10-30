@@ -69,6 +69,20 @@ uint32_t ming_workspace_for_key(uint32_t num, uint32_t ndesktops, bool wrap)
     return num - 1u;
 }
 
+uint32_t ming_workspace_neighbor(uint32_t current, uint32_t count, bool next,
+                                 bool wrap)
+{
+    if (count == 0u || current >= count) {
+        return UINT32_MAX;
+    }
+    if (next) {
+        if (current + 1u < count) { return current + 1u; }
+        return wrap ? 0u : UINT32_MAX;
+    }
+    if (current > 0u) { return current - 1u; }
+    return wrap ? count - 1u : UINT32_MAX;
+}
+
 int ming_workspace_should_show(uint32_t cl_desktop, uint32_t current,
                                bool sticky)
 {

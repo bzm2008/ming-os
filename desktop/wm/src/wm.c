@@ -19,6 +19,7 @@
 /* M7：XF86 媒体键 → osd-request 文件（open/write/rename/unlink + errno）。 */
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 
 #include <xcb/xcb.h>
 #include <xcb/randr.h>
@@ -28,6 +29,7 @@
 #include "cm_selection.h"
 #include "cycle.h"
 #include "superkey.h"
+#include "wm-settings-state.h"
 
 /* 契约 §7.5 规则 6：系统级豁免名单（按 WM_CLASS / 二进制名匹配）。 */
 static const char *const k_ping_exempt[] = {
@@ -165,6 +167,8 @@ typedef struct {
     xcb_window_t active;
     uint32_t ndesktops;
     uint32_t current_desktop;
+    uint32_t restored_last_active;
+    char settings_path[1024];
     bool workspace_wrap;
     bool snap_windows;
     bool new_window_primary;
@@ -218,22 +222,38 @@ static void wm_settings_load(ming_wm_t *wm)
     const char *value;
 
     if (wm == NULL) { return; }
+    wm->restored_last_active = 0u;
+    wm->current_desktop = 0u;
     wm->ndesktops = MING_DEFAULT_DESKTOPS;
     wm->workspace_wrap = true;
+    if (!ming_settings_path(wm->settings_path, sizeof(wm->settings_path),
+                            getenv("XDG_CONFIG_HOME"), home)) {
+        wm->settings_path[0] = '\0';
+        printf("[ming-wm] settings: cannot resolve shared settings path; last_active=0\n");
+        fflush(stdout);
+    }
     wm->snap_windows = true;
     wm->new_window_primary = false;
     wm->snap_threshold = 16u;
     memcpy(wm->workspace_switch_animation, "slide", sizeof("slide"));
-    if (home == NULL || strlen(home) + sizeof("/.config/ming/settings.json") >= sizeof(path)) {
-        printf("[ming-wm] settings: HOME/path unavailable; use contract defaults\n");
+    if (wm->settings_path[0] == '\0') {
+        printf("[ming-wm] settings: shared path unavailable; use contract defaults\n");
         fflush(stdout);
         return;
     }
-    (void)snprintf(path, sizeof(path), "%s/.config/ming/settings.json", home);
+    (void)snprintf(path, sizeof(path), "%s", wm->settings_path);
     f = fopen(path, "rb");
     if (f == NULL) {
-        printf("[ming-wm] settings: cannot read %s (%s); use contract defaults\n",
-               path, strerror(errno));
+        int read_error = errno;
+        enum ming_settings_read_error kind = ming_settings_classify_read_errno(read_error);
+        if (kind == MING_SETTINGS_READ_MISSING) {
+            printf("[ming-wm] settings: file not found %s; use default last_active=0\n", path);
+        } else if (kind == MING_SETTINGS_READ_DENIED) {
+            printf("[ming-wm] settings: permission denied reading %s; use default last_active=0\n", path);
+        } else {
+            printf("[ming-wm] settings: cannot read %s (%s); use contract defaults\n",
+                   path, strerror(read_error));
+        }
         fflush(stdout);
         return;
     }
@@ -268,6 +288,18 @@ static void wm_settings_load(ming_wm_t *wm)
         wm->ndesktops = MING_DEFAULT_DESKTOPS;
     }
     wm->workspace_wrap = composite_config_bool_value(text, "workspaces.wrap", true);
+    if (strstr(text, "last_active") == NULL) {
+        printf("[ming-wm] settings: workspaces.last_active missing; use 0\n");
+    } else {
+        bool clamped = false;
+        uint32_t persisted = composite_config_uint_value(text, "workspaces.last_active", 0u);
+        wm->current_desktop = ming_last_active_clamp(persisted, wm->ndesktops, &clamped);
+        wm->restored_last_active = wm->current_desktop;
+        if (clamped) {
+            printf("[ming-wm] settings: workspaces.last_active=%u out of range; clamped to %u\n",
+                   persisted, wm->current_desktop);
+        }
+    }
     value = composite_config_string_value(text, "workspaces.default_for_new_window", &len);
     if (value != NULL) {
         if (len == 7u && memcmp(value, "primary", 7u) == 0) {
@@ -301,6 +333,104 @@ static void wm_settings_load(ming_wm_t *wm)
            wm->snap_windows ? "true" : "false", wm->snap_threshold,
            wm->workspace_switch_animation);
     fflush(stdout);
+    free(text);
+}
+
+static void wm_settings_save_last_active(ming_wm_t *wm)
+{
+    FILE *f;
+    char *text;
+    char *updated;
+    char tmp[1100];
+    long size;
+    size_t got;
+    int n;
+    struct stat st;
+    mode_t mode = 0600;
+
+    if (wm == NULL || wm->settings_path[0] == '\0'
+        || wm->current_desktop == wm->restored_last_active) {
+        return;
+    }
+    f = fopen(wm->settings_path, "rb");
+    if (f == NULL) {
+        printf("[ming-wm] settings: cannot open %s for last_active write (%s)\n",
+               wm->settings_path, strerror(errno));
+        fflush(stdout);
+        return;
+    }
+    if (fseek(f, 0, SEEK_END) != 0 || (size = ftell(f)) < 0
+        || size > 1024L * 1024L || fseek(f, 0, SEEK_SET) != 0) {
+        printf("[ming-wm] settings: cannot size %s for last_active write\n", wm->settings_path);
+        fclose(f);
+        fflush(stdout);
+        return;
+    }
+    text = malloc((size_t)size + 1u);
+    if (text == NULL) { fclose(f); return; }
+    got = fread(text, 1u, (size_t)size, f);
+    fclose(f);
+    if (got != (size_t)size) {
+        printf("[ming-wm] settings: short read %s; last_active not saved\n", wm->settings_path);
+        free(text);
+        fflush(stdout);
+        return;
+    }
+    text[got] = '\0';
+    updated = ming_settings_replace_last_active(text, wm->current_desktop);
+    if (updated == NULL) {
+        printf("[ming-wm] settings: cannot update workspaces.last_active JSON; not saved\n");
+        free(text);
+        fflush(stdout);
+        return;
+    }
+    if (stat(wm->settings_path, &st) == 0) { mode = st.st_mode & 0777; }
+    n = snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", wm->settings_path, (long)getpid());
+    if (n < 0 || (size_t)n >= sizeof(tmp)) {
+        printf("[ming-wm] settings: temp path too long; last_active not saved\n");
+        free(updated);
+        free(text);
+        fflush(stdout);
+        return;
+    }
+    f = fopen(tmp, "wb");
+    if (f == NULL) {
+        printf("[ming-wm] settings: cannot write temp %s (%s)\n", tmp, strerror(errno));
+        free(updated);
+        free(text);
+        fflush(stdout);
+        return;
+    }
+    (void)fchmod(fileno(f), mode);
+    if (fwrite(updated, 1u, strlen(updated), f) != strlen(updated)
+        || fflush(f) != 0 || fsync(fileno(f)) != 0) {
+        printf("[ming-wm] settings: write failed (%s)\n", strerror(errno));
+        fclose(f);
+        unlink(tmp);
+        free(updated);
+        free(text);
+        fflush(stdout);
+        return;
+    }
+    if (fclose(f) != 0) {
+        printf("[ming-wm] settings: close failed (%s)\n", strerror(errno));
+        unlink(tmp);
+        free(updated);
+        free(text);
+        fflush(stdout);
+        return;
+    }
+    if (rename(tmp, wm->settings_path) != 0) {
+        printf("[ming-wm] settings: atomic rename failed (%s)\n", strerror(errno));
+        unlink(tmp);
+        free(updated);
+        free(text);
+        fflush(stdout);
+        return;
+    }
+    printf("[ming-wm] settings: saved workspaces.last_active=%u\n", wm->current_desktop);
+    fflush(stdout);
+    free(updated);
     free(text);
 }
 
@@ -4727,17 +4857,9 @@ static void wmkey_dispatch(ming_wm_t *wm, ming_client_t *cl,
     case MING_WMKEY_WS_PREV: {
         uint32_t n = wm->ndesktops;
         uint32_t cur = wm->current_desktop;
-        if (n != 0u) {
-            uint32_t tgt = cur;
-            if (action == MING_WMKEY_WS_NEXT) {
-                if (cur + 1u < n) { tgt = cur + 1u; }
-                else if (wm->workspace_wrap) { tgt = 0u; }
-            } else {
-                if (cur > 0u) { tgt = cur - 1u; }
-                else if (wm->workspace_wrap) { tgt = n - 1u; }
-            }
-            if (tgt != cur) { switch_workspace(wm, tgt); }
-        }
+            uint32_t tgt = ming_workspace_neighbor(cur, n,
+                action == MING_WMKEY_WS_NEXT, wm->workspace_wrap);
+            if (tgt != UINT32_MAX && tgt != cur) { switch_workspace(wm, tgt); }
         break;
     }
     case MING_WMKEY_WS_MOVE_NEXT:
@@ -4757,9 +4879,7 @@ static void wmkey_dispatch(ming_wm_t *wm, ming_client_t *cl,
         if ((int)action >= (int)MING_WMKEY_WS_FIRST
             && (int)action <= (int)MING_WMKEY_WS_LAST) {
             uint32_t num = (uint32_t)((int)action - (int)MING_WMKEY_WS_FIRST) + 1u;
-            /* 契约 `:177` workspaces.wrap 默认 true；当前构建不读配置，
-             * 一律按默认值 true（与 `topbar.*` 那批键的处理口径一致 ——
-             * 读配置是后续步骤，不是本步）。 */
+            /* workspaces.wrap 已从 settings 读取；缺失时使用契约默认 true。 */
             uint32_t target = ming_workspace_for_key(num, wm->ndesktops, wm->workspace_wrap);
             if (target != UINT32_MAX) {
                 switch_workspace(wm, target);
@@ -4982,7 +5102,6 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
     wm.replace = replace;
     wm.minimal = minimal;
     wm_settings_load(&wm);
-    wm.current_desktop = 0u;
     wm.active = XCB_WINDOW_NONE;
     wm.fullscreen_refcount = 0u;
 
@@ -5678,6 +5797,7 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
     if (composite_was_active || wm.cm_owner != XCB_WINDOW_NONE) {
         cm_selection_release(&wm);
     }
+    wm_settings_save_last_active(&wm);
     xcb_flush(c);
     return MING_WM_EXIT_OK;
 }

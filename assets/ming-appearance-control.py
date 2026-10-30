@@ -2,6 +2,7 @@
 """Persist and apply Ming OS appearance preferences."""
 
 import argparse
+from ming_argparse import add_required_subparsers
 import json
 import os
 import pathlib
@@ -525,7 +526,7 @@ def apply_runtime(config, reload_dock=False):
 
 def parser():
     result = argparse.ArgumentParser()
-    sub = result.add_subparsers(dest="command", required=True)
+    sub = add_required_subparsers(result, "command")
     status = sub.add_parser("status")
     status.add_argument("--json", action="store_true")
     apply = sub.add_parser("apply")

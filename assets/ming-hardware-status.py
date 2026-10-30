@@ -2,6 +2,7 @@
 """Structured, user-facing hardware diagnostics for Ming OS."""
 
 import argparse
+from ming_argparse import add_required_subparsers
 import json
 import os
 import re
@@ -266,7 +267,7 @@ class HardwareStatus:
 
 def main(argv=None, service=None, stdout=None):
     parser = argparse.ArgumentParser(prog="ming-hardware-status")
-    subparsers = parser.add_subparsers(dest="action", required=True)
+    subparsers = add_required_subparsers(parser, "action")
     status = subparsers.add_parser("status")
     status.add_argument("--json", action="store_true")
     subparsers.add_parser("export")

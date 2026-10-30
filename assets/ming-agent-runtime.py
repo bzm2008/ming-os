@@ -14,6 +14,17 @@ import time
 import uuid
 from typing import Any
 
+def _unlink_if_exists(path):
+    """Python 3.6 compatible _unlink_if_exists(Path).
+
+    Removes file at path; silently ignores FileNotFoundError.
+    Other OSError exceptions (permissions, I/O errors) are propagated.
+    """
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
 
 PROTOCOL = "ming.agent.v1"
 SESSION_RE = __import__("re").compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
@@ -220,7 +231,7 @@ class AgentSessionManager:
         except Exception as exc:
             self._cleanup_processes(processes)
             try:
-                state_path.unlink(missing_ok=True)
+                _unlink_if_exists(state_path)
                 session_dir.rmdir()
             except OSError:
                 pass
@@ -262,7 +273,7 @@ class AgentSessionManager:
             for pid in state.get("pids", {}).values():
                 self._terminate(int(pid))
             session_dir = path.parent
-            path.unlink(missing_ok=True)
+            _unlink_if_exists(path)
             session_dir.rmdir()
             return _json_result(request_id, True, "stopped", "后台 agent 会话已停止。")
         except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:

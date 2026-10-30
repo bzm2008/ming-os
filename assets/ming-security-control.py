@@ -2,6 +2,7 @@
 """Privileged Ming OS security policy controller."""
 
 import argparse
+from ming_argparse import add_required_subparsers
 import json
 import os
 import pathlib
@@ -571,7 +572,7 @@ def quick_check(path=STATE_PATH, runner=run_command):
 
 def build_parser():
     parser = argparse.ArgumentParser(prog="ming-security-control")
-    sub = parser.add_subparsers(dest="action", required=True)
+    sub = add_required_subparsers(parser, "action")
     for action in ("status", "quick-check"):
         command = sub.add_parser(action)
         command.add_argument("--json", action="store_true")

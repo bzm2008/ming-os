@@ -2,6 +2,7 @@
 """Ming OS user-session device status and control backend."""
 
 import argparse
+from ming_argparse import add_required_subparsers
 import base64
 import hashlib
 import json
@@ -2095,7 +2096,7 @@ class DeviceController:
 
 def build_parser():
     parser = argparse.ArgumentParser(prog="ming-device-control")
-    subparsers = parser.add_subparsers(dest="action", required=True)
+    subparsers = add_required_subparsers(parser, "action")
     status = subparsers.add_parser("status")
     status.add_argument("--json", action="store_true")
     wifi_scan = subparsers.add_parser("wifi-scan")

@@ -1,4 +1,15 @@
 #!/usr/bin/env python3
+
+def _unlink_if_exists(path):
+    """Python 3.6 compatible _unlink_if_exists(Path).
+
+    Removes file at path; silently ignores FileNotFoundError.
+    Other OSError exceptions (permissions, I/O errors) are propagated.
+    """
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
 """Safe, on-demand Waydroid/Cage integration for Ming Toolbox.
 
 The module deliberately keeps Android separate from the Wine runtime.  It does
@@ -1075,7 +1086,7 @@ class AndroidRuntime:
                     if child == metadata_path:
                         raise
                     continue
-                child.unlink(missing_ok=True)
+                _unlink_if_exists(child)
             if package is not None and remove_launchers:
                 for launcher, label in zip(self._launcher_paths(package), ("Android 启动目标残留", "Android 桌面入口残留")):
                     try:
@@ -1386,7 +1397,7 @@ class AndroidRuntime:
     def _release_lock(self, lock_path, lock_fd=None):
         self._close_fd(lock_fd)
         try:
-            lock_path.unlink(missing_ok=True)
+            _unlink_if_exists(lock_path)
         except OSError:
             pass
 

@@ -47,6 +47,10 @@ size_t ming_cycle_pick(const bool *eligible, size_t n, int from, bool reverse);
  * 用户按 9 却到 4，属于"看起来成功了但做错事"。 */
 uint32_t ming_workspace_for_key(uint32_t num, uint32_t ndesktops, bool wrap);
 
+/* 邻接工作区切换；无效范围或 wrap=false 的边界返回 UINT32_MAX 表示不动作。 */
+uint32_t ming_workspace_neighbor(uint32_t current, uint32_t count, bool next,
+                                 bool wrap);
+
 /* 这个窗口该不该在当前工作区显示。
  *   · `sticky`（`_NET_WM_DESKTOP == 0xFFFFFFFF`）→ 所有工作区都显示；
  *   · 其余按 `cl_desktop == current` 判定。

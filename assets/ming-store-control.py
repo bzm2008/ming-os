@@ -39,6 +39,18 @@ PROTECTED_PACKAGES = {
 }
 
 
+def _unlink_if_exists(path):
+    """Python 3.6 compatible _unlink_if_exists(Path).
+
+    Removes file at path; silently ignores FileNotFoundError.
+    Other OSError exceptions (permissions, I/O errors) are propagated.
+    """
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
+
 def _load_core():
     candidates = (
         pathlib.Path(__file__).with_name("ming-store-core.py"),
@@ -448,7 +460,7 @@ class StoreControl:
             raise StoreControlError("integrity_failed", "星火软件包下载结果不是普通文件。", 9)
         returned_digest = str(downloaded.get("sha256") or "").lower() if isinstance(downloaded, dict) else ""
         if not isinstance(downloaded, dict) or not downloaded.get("ok") or returned_digest != digest:
-            destination.unlink(missing_ok=True)
+            _unlink_if_exists(destination)
             raise StoreControlError("integrity_failed", "星火软件包 SHA256 校验失败。", 9)
         actual_digest = hashlib.sha256()
         try:
@@ -456,10 +468,10 @@ class StoreControl:
                 for chunk in iter(lambda: stream.read(1024 * 1024), b""):
                     actual_digest.update(chunk)
         except OSError as exc:
-            destination.unlink(missing_ok=True)
+            _unlink_if_exists(destination)
             raise StoreControlError("integrity_failed", "星火软件包无法读取以完成校验。", 9) from exc
         if actual_digest.hexdigest() != digest:
-            destination.unlink(missing_ok=True)
+            _unlink_if_exists(destination)
             raise StoreControlError("integrity_failed", "星火软件包 SHA256 校验失败。", 9)
         self._journal(request, "verifying")
         rc, output, error = self._call((
@@ -509,7 +521,7 @@ class StoreControl:
                 or str(state.get("architecture") or "").strip().casefold() != signed_architecture):
             raise StoreControlError("readback_failed", "软件操作结束，但版本读回不一致。")
         try:
-            destination.unlink(missing_ok=True)
+            _unlink_if_exists(destination)
             artifact_dir.rmdir()
         except OSError:
             pass
@@ -561,7 +573,7 @@ class StoreControl:
         if (not state["installed"] or state["version"] != version
                 or str(state.get("architecture") or "").strip().casefold() != architecture):
             raise StoreControlError("readback_failed", "软件操作结束，但版本或架构读回不一致。")
-        destination.unlink(missing_ok=True)
+        _unlink_if_exists(destination)
         try:
             artifact_dir.rmdir()
         except OSError:
@@ -659,7 +671,7 @@ class StoreControl:
         try:
             yield
         finally:
-            claim.unlink(missing_ok=True)
+            _unlink_if_exists(claim)
 
     def _execute_request(self, uid, account, action, request_id):
         _claimed_path, request = self._load_request(uid, action, request_id)

@@ -9,6 +9,8 @@ import time
 import types
 import unittest
 
+from ast_compat import source_segment
+
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SETTINGS_PATH = ROOT / "assets" / "ming-settings.py"
@@ -25,7 +27,7 @@ def function_source(name, class_name=None):
                  if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name), None)
     if node is None:
         raise AssertionError("missing function: %s" % name)
-    return ast.get_source_segment(SETTINGS_SOURCE, node)
+    return source_segment(SETTINGS_SOURCE, node)
 
 
 def executable_function(name, namespace=None, class_name=None):
@@ -40,7 +42,7 @@ def generation_state_type():
     if node is None:
         raise AssertionError("missing class: GenerationState")
     namespace = {}
-    exec(ast.get_source_segment(SETTINGS_SOURCE, node), namespace)
+    exec(source_segment(SETTINGS_SOURCE, node), namespace)
     return namespace["GenerationState"]
 
 

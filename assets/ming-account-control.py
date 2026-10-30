@@ -2,6 +2,7 @@
 """Privileged Ming OS account password control."""
 
 import argparse
+from ming_argparse import add_required_subparsers
 import json
 import os
 import pathlib
@@ -334,7 +335,7 @@ def migrate_skipped(user, runner=run_command, marker_path=None, expected_uid=Non
 
 def build_parser():
     parser = argparse.ArgumentParser(prog="ming-account-control")
-    sub = parser.add_subparsers(dest="action", required=True)
+    sub = add_required_subparsers(parser, "action")
     for action in ("status", "set-password", "clear-password", "migrate-skipped"):
         command = sub.add_parser(action)
         command.add_argument("--user", required=True)

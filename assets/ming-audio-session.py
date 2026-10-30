@@ -8,6 +8,7 @@ muted, or has no usable playback profile.
 """
 
 import argparse
+from ming_argparse import add_required_subparsers
 import json
 import os
 from pathlib import Path
@@ -219,7 +220,7 @@ class AudioSession:
 
 def build_parser():
     parser = argparse.ArgumentParser(prog="ming-audio-session")
-    actions = parser.add_subparsers(dest="action", required=True)
+    actions = add_required_subparsers(parser, "action")
     for name in ("ensure", "status"):
         action = actions.add_parser(name)
         action.add_argument("--json", action="store_true", help="输出 JSON 状态")

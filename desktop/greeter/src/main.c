@@ -9,6 +9,7 @@
  */
 #include "greeter-ipc.h"
 #include "greeter-power.h"
+#include "greeter-auto-login.h"
 
 #include <adwaita.h>
 #include <glib.h>
@@ -19,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 /* ------------------------------------------------------------------ */
 /* 应用状态                                                             */
@@ -45,6 +47,7 @@ typedef struct {
     greetd_auth_type input_mode;  /* 当前在收集哪种输入 */
     bool authing;
     bool started;
+    bool auto_login;
 
     /* 电源请求态（关机/重启）。见 greeter-power.h 的状态机。 */
     greeter_power_state power_state;
@@ -244,8 +247,53 @@ static void drive_auth(greetd_response *resp)
     snprintf(resp->description, sizeof(resp->description), "%s", "auth loop limit");
 }
 
-static void do_login(void)
+static bool load_auto_login(void)
 {
+    const char *home = getenv("HOME");
+    char path[512];
+    struct stat st;
+    FILE *f;
+    char text[65536];
+    size_t n;
+    bool configured = false;
+    if (home == NULL || home[0] == '\0') {
+        fprintf(stderr, "ming-greeter: auto-login disabled: HOME unavailable\n");
+        return false;
+    }
+    snprintf(path, sizeof(path), "%s/.config/ming/settings.json", home);
+    if (stat(path, &st) != 0 || st.st_uid != 0) {
+        fprintf(stderr, "ming-greeter: auto-login disabled: settings not root-owned\n");
+        return false;
+    }
+    f = fopen(path, "rb");
+    if (f == NULL) {
+        fprintf(stderr, "ming-greeter: auto-login disabled: cannot read settings\n");
+        return false;
+    }
+    n = fread(text, 1, sizeof(text) - 1, f);
+    fclose(f);
+    text[n] = '\0';
+    const char *p = strstr(text, "\"auto_login\"");
+    if (p != NULL) {
+        p = strchr(p, ':');
+        if (p != NULL) {
+            p++;
+            while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+            configured = strncmp(p, "true", 4) == 0;
+        }
+    }
+    if (!configured)
+        return false;
+    greeter_auto_login_result result = greeter_auto_login_decide(true, st.st_uid,
+                                                                  g_default_user >= 0 ? 0 : (uid_t)-1);
+    if (result != GREETER_AUTO_LOGIN_ALLOWED) {
+        fprintf(stderr, "ming-greeter: auto-login disabled: policy denied (%d)\n", result);
+        return false;
+    }
+    fprintf(stderr, "ming-greeter: auto-login enabled for default user\n");
+    return true;
+}
+
     if (g_app.started)
         return;
 
@@ -257,7 +305,7 @@ static void do_login(void)
             return;
         }
         const char *password = current_input();
-        if (password == NULL || password[0] == '\0') {
+        if (!g_app.auto_login && (password == NULL || password[0] == '\0')) {
             set_message("请输入密码", true);
             return;
         }
@@ -739,6 +787,9 @@ static void on_activate(GtkApplication *app, gpointer user_data)
     }
     gtk_window_present(GTK_WINDOW(win));
     gtk_widget_grab_focus(GTK_WIDGET(g_app.password));
+    g_app.auto_login = load_auto_login();
+    if (g_app.auto_login)
+        do_login();
 }
 
 int main(int argc, char **argv)

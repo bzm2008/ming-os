@@ -3,6 +3,8 @@ import pathlib
 import textwrap
 import unittest
 
+from ast_compat import source_segment
+
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BASE = (ROOT / "modules" / "01_base.sh").read_text(encoding="utf-8")
@@ -15,14 +17,14 @@ def function_source(name):
         item for item in tree.body
         if isinstance(item, ast.FunctionDef) and item.name == name
     )
-    return ast.get_source_segment(SETTINGS, node)
+    return source_segment(SETTINGS, node)
 
 
 def method_source(class_name, name):
     tree = ast.parse(SETTINGS)
     cls = next(item for item in tree.body if isinstance(item, ast.ClassDef) and item.name == class_name)
     node = next(item for item in cls.body if isinstance(item, ast.FunctionDef) and item.name == name)
-    return ast.get_source_segment(SETTINGS, node)
+    return source_segment(SETTINGS, node)
 
 
 class PrivilegeBoundaryContracts(unittest.TestCase):

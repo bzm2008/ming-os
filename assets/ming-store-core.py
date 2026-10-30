@@ -24,6 +24,17 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
+def _unlink_if_exists(path):
+    """Python 3.6 compatible _unlink_if_exists(Path).
+
+    Removes file at path; silently ignores FileNotFoundError.
+    Other OSError exceptions (permissions, I/O errors) are propagated.
+    """
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
 try:
     import yaml
 except ImportError:  # AppStream YAML is optional on minimal installed systems.
@@ -2519,13 +2530,13 @@ class SecureDownloader:
                         completed = os.fstat(stream.fileno())
                 actual = digest.hexdigest()
                 if actual != expected:
-                    partial.unlink(missing_ok=True)
-                    destination.unlink(missing_ok=True)
+                    _unlink_if_exists(partial)
+                    _unlink_if_exists(destination)
                     raise IntegrityError("下载文件 SHA256 校验失败。")
                 current = partial.lstat()
                 if (not stat.S_ISREG(current.st_mode)
                         or (current.st_dev, current.st_ino) != (completed.st_dev, completed.st_ino)):
-                    partial.unlink(missing_ok=True)
+                    _unlink_if_exists(partial)
                     raise DownloadRejected("下载临时文件在校验期间被替换。")
                 os.replace(partial, destination)
                 return {
@@ -2535,8 +2546,8 @@ class SecureDownloader:
             except (IntegrityError, DownloadRejected):
                 if descriptor is not None:
                     os.close(descriptor)
-                partial.unlink(missing_ok=True)
-                destination.unlink(missing_ok=True)
+                _unlink_if_exists(partial)
+                _unlink_if_exists(destination)
                 raise
             except (OSError, TimeoutError) as exc:
                 if descriptor is not None:

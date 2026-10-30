@@ -1,4 +1,15 @@
 #!/usr/bin/env python3
+
+def _unlink_if_exists(path):
+    """Python 3.6 compatible _unlink_if_exists(Path).
+
+    Removes file at path; silently ignores FileNotFoundError.
+    Other OSError exceptions (permissions, I/O errors) are propagated.
+    """
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
 """Typed settings backend for Ming Settings.
 
 Only keys in SETTING_SPECS can reach system configuration commands. The UI never
@@ -386,7 +397,7 @@ class SettingsBackend:
     def _restore_file(path, snapshot):
         existed, content = snapshot
         if not existed:
-            path.unlink(missing_ok=True)
+            _unlink_if_exists(path)
             return
         path.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temporary = tempfile.mkstemp(prefix="restore-", dir=str(path.parent))

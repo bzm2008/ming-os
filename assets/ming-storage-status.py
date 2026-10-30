@@ -2,6 +2,7 @@
 """Read-only local disk and partition status for Ming Settings."""
 
 import argparse
+from ming_argparse import add_required_subparsers
 import json
 import subprocess
 import sys
@@ -89,7 +90,7 @@ def partition_snapshot(runner=run_command):
 
 def main(argv=None, stdout=None):
     parser = argparse.ArgumentParser(prog="ming-storage-status")
-    sub = parser.add_subparsers(dest="action", required=True)
+    sub = add_required_subparsers(parser, "action")
     partitions = sub.add_parser("partitions")
     partitions.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)

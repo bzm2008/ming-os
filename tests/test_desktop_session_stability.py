@@ -6,6 +6,17 @@ import tempfile
 import time
 import unittest
 
+def _unlink_if_exists(path):
+    """Python 3.6 compatible _unlink_if_exists(Path).
+
+    Removes file at path; silently ignores FileNotFoundError.
+    Other OSError exceptions (permissions, I/O errors) are propagated.
+    """
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DESKTOP = (ROOT / "modules" / "03_desktop.sh").read_text(encoding="utf-8")
@@ -326,7 +337,7 @@ class DesktopSessionStabilityContracts(unittest.TestCase):
                 )
 
             # (a) xfdesktop merely running while no desktop layer is ever mapped.
-            marker.unlink(missing_ok=True)
+            _unlink_if_exists(marker)
             result = run({"STUB_XFDESKTOP": "0", "STUB_PHONE": "1"})
             self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
             self.assertIn("no viewable desktop layer", result.stderr)

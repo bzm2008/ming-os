@@ -4,6 +4,17 @@ import pathlib
 import tempfile
 import unittest
 
+def _unlink_if_exists(path):
+    """Python 3.6 compatible _unlink_if_exists(Path).
+
+    Removes file at path; silently ignores FileNotFoundError.
+    Other OSError exceptions (permissions, I/O errors) are propagated.
+    """
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
@@ -314,7 +325,7 @@ class WineInstallerTests(unittest.TestCase):
                     target.write_bytes(b"MZ app")
                 if tuple(command)[:2] == ("wine", "uninstaller"):
                     target = pathlib.Path(env["WINEPREFIX"]) / "drive_c/Program Files/Sample/sample.exe"
-                    target.unlink(missing_ok=True)
+                    _unlink_if_exists(target)
                 return 0, "ok", ""
 
             installer = MODULE.WineInstaller(home=root / "home", runner=runner)

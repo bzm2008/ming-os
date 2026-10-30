@@ -28,7 +28,10 @@ static void test_component_table_size(void **state)
     const ming_component_spec *t = ming_component_table(&n);
     assert_non_null(t);
     assert_int_equal((int)n, (int)COMP_COUNT);
-    assert_int_equal(n, 12); /* 契约组件数：settings..startup_apps */
+    /* 当前 13 项：settings, wm, shell, store, updated, notifications,
+     * input-method, audio, power, read-aloud（care.read_aloud）, oobe,
+     * restore, startup-apps。read-aloud 是后续加入的可选组件。 */
+    assert_int_equal(n, 13);
 }
 
 static void test_component_lookup_by_name(void **state)

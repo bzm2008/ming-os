@@ -14,6 +14,7 @@ greeter_sources = files(
   'src/main.c',
   'src/greeter-ipc.c',
   'src/greeter-power.c',
+  'src/greeter-auto-login.c',
 )
 
 ming_greeter = executable(
@@ -57,6 +58,14 @@ test_greeter_power = executable(
 
 test('greeter-power-request', test_greeter_power,
      suite: 'greeter', timeout: 60)
+
+test_auto_login = executable(
+  'test-auto-login',
+  files('tests/test-auto-login.c', 'src/greeter-auto-login.c'),
+  include_directories: include_directories('src'),
+  install: false,
+)
+test('greeter-auto-login', test_auto_login, suite: 'greeter', timeout: 60)
 
 summary({
   'ming-greeter': 'M2: greetd-ipc client + GTK4/libadwaita login UI',

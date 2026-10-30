@@ -1,4 +1,15 @@
 #!/usr/bin/env python3
+
+def _unlink_if_exists(path):
+    """Python 3.6 compatible _unlink_if_exists(Path).
+
+    Removes file at path; silently ignores FileNotFoundError.
+    Other OSError exceptions (permissions, I/O errors) are propagated.
+    """
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
 """File and navigation model for Ming Files.
 
 The production factory requires Gio/GVfs.  ``LocalFileBackend`` exists so the
@@ -253,7 +264,7 @@ class LocalFileBackend:
             if target.is_dir():
                 shutil.rmtree(target, ignore_errors=True)
             else:
-                target.unlink(missing_ok=True)
+                _unlink_if_exists(target)
             raise
         return target.as_uri()
 

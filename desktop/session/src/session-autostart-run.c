@@ -219,7 +219,10 @@ static void scan_dir(autostart_slot *slots, size_t *count, const char *dir)
         if (*count >= AUTOSTART_MAX_ENTRIES)
             continue;
         autostart_slot *s = &slots[*count];
-        snprintf(s->name, sizeof(s->name), "%s", de->d_name);
+        size_t name_len = strlen(de->d_name);
+        /* The bound above makes this copy provably safe and preserves the
+         * reject-on-overlong policy instead of silently truncating names. */
+        memcpy(s->name, de->d_name, name_len + 1);
         snprintf(s->path, sizeof(s->path), "%s", path);
         s->used = true;
         (*count)++;

@@ -247,3 +247,16 @@ ming_wm_cm_selection_test = executable(
 )
 
 test('cm_selection', ming_wm_cm_selection_test, suite: 'wm', timeout: 60)
+
+ming_wm_last_active_test = executable(
+  'test-last-active',
+  files('test-last-active.c', '../src/wm-settings-state.c'),
+  include_directories: include_directories('../include'),
+  dependencies: [cmocka_dep],
+  c_args: [
+    '-DMING_WM_SRC_DIR="' + meson.current_source_dir() + '/../src"',
+  ],
+  install: false,
+)
+
+test('last-active', ming_wm_last_active_test, suite: 'wm', timeout: 60)

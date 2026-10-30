@@ -12,6 +12,17 @@ import types
 import unittest
 from unittest import mock
 
+def _unlink_if_exists(path):
+    """Python 3.6 compatible _unlink_if_exists(Path).
+
+    Removes file at path; silently ignores FileNotFoundError.
+    Other OSError exceptions (permissions, I/O errors) are propagated.
+    """
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 VERIFY_PATH = ROOT / "assets" / "ming-installer-verify.py"
@@ -629,7 +640,7 @@ class InstallerReceiptContracts(unittest.TestCase):
                 )
 
             write_receipt(receipt, target, create_attempt=False)
-            receipt.with_name("target-receipt-attempt.json").unlink(missing_ok=True)
+            _unlink_if_exists(receipt.with_name("target-receipt-attempt.json"))
             with self.assertRaisesRegex(verifier.TargetReceiptError, "target receipt attempt"):
                 verifier.read_target_receipt(
                     receipt,

@@ -8,6 +8,7 @@ the new mode is actually active.
 """
 
 import argparse
+from ming_argparse import add_required_subparsers
 import contextlib
 import json
 import os
@@ -664,7 +665,7 @@ def _emit(payload, stdout):
 
 def main(argv=None, controller=None, stdout=None):
     parser = JsonArgumentParser(prog="ming-display-control", add_help=False)
-    subcommands = parser.add_subparsers(dest="command", required=True)
+    subcommands = add_required_subparsers(parser, "command")
     status = subcommands.add_parser("status")
     status.add_argument("--json", action="store_true")
     software_status = subcommands.add_parser("software-status")

@@ -81,6 +81,7 @@ ming_wm_sources = files(
   # 裸 <Super> 轻点手势的纯逻辑（契约 `:467` launcher.toggle）。
   'src/superkey.c',
   'src/cm_selection.c',
+  'src/wm-settings-state.c',
 )
 
 ming_wm_deps = [xcb_dep, xcb_randr_dep, freetype_dep, fontconfig_dep]

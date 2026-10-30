@@ -775,7 +775,9 @@ static void test_comp_config_bool(void **state)
     assert_true(composite_config_bool_value("{\"compositor.enabled\": true}", "compositor.enabled", true));
     assert_false(composite_config_bool_value("{\"compositor.enabled\": false}", "compositor.enabled", true));
     /* 缺失键 / 缺文档 → default */
-    assert_true(composite_config_bool_value("{}", "compositor.enabled", true));
+    assert_true(composite_config_bool_value("{}", "workspaces.wrap", true));
+    assert_true(composite_config_bool_value("{\"workspaces.wrap\":true}", "workspaces.wrap", true));
+    assert_false(composite_config_bool_value("{\"workspaces.wrap\":false}", "workspaces.wrap", true));
     assert_false(composite_config_bool_value(NULL, "compositor.enabled", false));
     assert_true(composite_config_bool_value("{\"compositor.enabled\": false}", "other.key", true));
 }

@@ -281,7 +281,13 @@ static bool backlight_find(ming_idle_x11 *x, char *diag, size_t diag_len)
         if (cur < 0)
             continue;
 
-        snprintf(x->backlight_path, sizeof(x->backlight_path), "%s", brightness);
+        size_t brightness_len = strlen(brightness);
+        if (brightness_len >= sizeof(x->backlight_path)) {
+            snprintf(diag, diag_len,
+                     "backlight path too long; DIM unavailable (truncated candidate)");
+            continue;
+        }
+        memcpy(x->backlight_path, brightness, brightness_len + 1);
         x->backlight_max = max;
         x->backlight_saved = -1;   /* 尚未变暗 */
         (void)cur;

@@ -2,6 +2,7 @@
 """Fail-closed install-mode contract shared by the Ming Live installer."""
 
 import argparse
+from ming_argparse import add_required_subparsers
 import json
 import os
 import pathlib
@@ -260,7 +261,7 @@ def read_mode(path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="ming-install-mode")
-    subcommands = parser.add_subparsers(dest="command", required=True)
+    subcommands = add_required_subparsers(parser, "command")
     write = subcommands.add_parser("write")
     write.add_argument("mode", nargs="?", choices=sorted(MODES))
     write.add_argument("--mode", dest="mode_option", choices=sorted(MODES))

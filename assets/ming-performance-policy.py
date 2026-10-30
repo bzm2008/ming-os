@@ -9,6 +9,7 @@ desktop startup failure.
 
 
 import argparse
+from ming_argparse import add_required_subparsers
 import json
 import os
 import pathlib
@@ -339,7 +340,7 @@ def main(argv: "Sequence[str] | None" = None, *, service: "PerformancePolicy | N
 
     if invoked == "ming-interaction-boost":
         parser = argparse.ArgumentParser(prog=invoked)
-        sub = parser.add_subparsers(dest="action", required=True)
+        sub = add_required_subparsers(parser, "action")
         begin = sub.add_parser("begin")
         begin.add_argument("--pid", type=int, required=True)
         begin.add_argument("--starttime", required=True)
@@ -354,7 +355,7 @@ def main(argv: "Sequence[str] | None" = None, *, service: "PerformancePolicy | N
 
     if invoked == "ming-background-policy":
         parser = argparse.ArgumentParser(prog=invoked)
-        sub = parser.add_subparsers(dest="action", required=True)
+        sub = add_required_subparsers(parser, "action")
         apply = sub.add_parser("apply")
         apply.add_argument("--pid", type=int, required=True)
         apply.add_argument("--starttime", required=True)

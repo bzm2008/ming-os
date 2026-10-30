@@ -248,6 +248,17 @@ static void test_ws_key_nine_desktops(void **state)
     assert_int_equal(ming_workspace_for_key(9, 9u, true), 8u);
 }
 
+static void test_workspace_neighbor_wrap_boundaries(void **state)
+{
+    (void)state;
+    assert_int_equal(ming_workspace_neighbor(3u, 4u, true, true), 0u);
+    assert_int_equal(ming_workspace_neighbor(0u, 4u, false, true), 3u);
+    assert_int_equal(ming_workspace_neighbor(3u, 4u, true, false), UINT32_MAX);
+    assert_int_equal(ming_workspace_neighbor(0u, 4u, false, false), UINT32_MAX);
+    assert_int_equal(ming_workspace_neighbor(1u, 4u, true, false), 2u);
+    assert_int_equal(ming_workspace_neighbor(1u, 4u, false, false), 0u);
+}
+
 /* ------------------------------------------------------------------ *
  * D 组：ming_workspace_should_show —— 窗口该不该在当前工作区显示
  * ------------------------------------------------------------------ */
@@ -375,8 +386,10 @@ static void test_wiring_workspace_settings_are_consumed(void **state)
     assert_non_null(src);
     assert_non_null(strstr(src, "wm_settings_load(&wm)"));
     assert_non_null(strstr(src, "composite_config_uint_value(text, \"workspaces.count\""));
-    assert_non_null(strstr(src, "composite_config_bool_value(text, \"workspaces.wrap\""));
-    assert_non_null(strstr(src, "ming_workspace_for_key(num, wm->ndesktops, wm->workspace_wrap)"));
+    assert_non_null(strstr(src, "wm->workspace_wrap = true"));
+    assert_non_null(strstr(src, "composite_config_bool_value(text, \"workspaces.wrap\", true)"));
+    assert_non_null(strstr(src, "ming_workspace_neighbor(cur, n,"));
+    assert_non_null(strstr(src, "wm->workspace_wrap"));
     free(src);
 }
 
@@ -434,6 +447,7 @@ int main(void)
         cmocka_unit_test(test_ws_key_single_desktop),
         cmocka_unit_test(test_ws_key_zero_desktops),
         cmocka_unit_test(test_ws_key_nine_desktops),
+        cmocka_unit_test(test_workspace_neighbor_wrap_boundaries),
         /* D：可见性判定 */
         cmocka_unit_test(test_ws_show_same_desktop),
         cmocka_unit_test(test_ws_show_other_desktop),

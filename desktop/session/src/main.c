@@ -1227,7 +1227,7 @@ static int launch_component(ming_component comp)
             /* 契约 §0.5：进程已经不在 → 立刻从 allowed-peers 移除，
              * 不等下一次 waitpid(-1) 兜底（pid 会被内核复用）。 */
             peers_remove_pid(dead_pid, s->name);
-            char detail[224];
+            char detail[512];
             snprintf(detail, sizeof(detail), "process exited during probe: %s",
                      diag[0] ? diag : "no diag");
             log_event("died-during-probe", s->name, detail,

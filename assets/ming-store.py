@@ -18,6 +18,17 @@ import threading
 import time
 import urllib.parse
 
+def _unlink_if_exists(path):
+    """Python 3.6 compatible _unlink_if_exists(Path).
+
+    Removes file at path; silently ignores FileNotFoundError.
+    Other OSError exceptions (permissions, I/O errors) are propagated.
+    """
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
 
 def load_ui_tokens():
     """Load shared Ming Mint colors for the store's presentation layer."""
@@ -1119,7 +1130,7 @@ class StoreController:
                         os.fdopen(target_fd, "wb", closefd=True) as target_stream:
                     shutil.copyfileobj(source_stream, target_stream, 1024 * 1024)
             except Exception:
-                target.unlink(missing_ok=True)
+                _unlink_if_exists(target)
                 raise
         finally:
             os.close(source_fd)
@@ -1149,7 +1160,7 @@ class StoreController:
                 }
             return result
         finally:
-            staged.unlink(missing_ok=True)
+            _unlink_if_exists(staged)
 
     @staticmethod
     def authorization_command(action, request_id):

@@ -13,6 +13,17 @@ import subprocess
 import tempfile
 import time
 
+def _unlink_if_exists(path):
+    """Python 3.6 compatible _unlink_if_exists(Path).
+
+    Removes file at path; silently ignores FileNotFoundError.
+    Other OSError exceptions (permissions, I/O errors) are propagated.
+    """
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
 
 MAX_WINDOWS_PACKAGE_BYTES = 8 * 1024 * 1024 * 1024
 MAX_COMMAND_OUTPUT = 64 * 1024
@@ -631,7 +642,7 @@ class WineInstaller:
         finally:
             if descriptor >= 0:
                 os.close(descriptor)
-            temporary.unlink(missing_ok=True)
+            _unlink_if_exists(temporary)
 
     def _write_metadata_by_id(self, managed_id, payload):
         app_dir = self._ensure_private_directory(self.root / managed_id, create=False)

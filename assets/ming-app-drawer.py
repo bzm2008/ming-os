@@ -16,6 +16,17 @@ import sys
 import tempfile
 import threading
 
+def _unlink_if_exists(path):
+    """Python 3.6 compatible _unlink_if_exists(Path).
+
+    Removes file at path; silently ignores FileNotFoundError.
+    Other OSError exceptions (permissions, I/O errors) are propagated.
+    """
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
 
 def _load_ui_tokens():
     path = pathlib.Path(__file__).with_name("ming-ui-tokens.py")
@@ -395,7 +406,7 @@ def write_drawer_state(opened):
         if opened:
             DRAWER_STATE_PATH.write_text(str(os.getpid()) + "\n", encoding="ascii")
         else:
-            DRAWER_STATE_PATH.unlink(missing_ok=True)
+            _unlink_if_exists(DRAWER_STATE_PATH)
     except OSError:
         pass
 

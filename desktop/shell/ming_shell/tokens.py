@@ -305,9 +305,21 @@ def window_provider(key):
     return entry.get("provider") if entry else None
 
 
+def _can_remove_provider_for_display(gtk_module):
+    """检查当前 GTK 版本是否支持 remove_provider_for_display。
+
+    GTK 4.0-4.3 有此 API，GTK 4.4+ 移除了。
+    """
+    return hasattr(gtk_module.StyleContext, 'remove_provider_for_display')
+
+
 def attach_window_css(key, gtk_module, gdk_module, provider, css,
                       priority=None):
     """给**一个组件**换上它的样式表：先装载，成功后再摘旧的、挂新的。
+
+    **GTK 4.4 兼容策略**：
+      - GTK 4.0-4.3：可以摘除旧 provider，每次热切换创建新 provider
+      - GTK 4.4+：无法摘除，改为**复用已有 provider**，只重新加载 CSS
 
     **顺序不能反**（和 install() 同一条道理）：
       先 `load_css()` —— 失败直接返回 False，此时旧 provider 仍在 display 上，
@@ -315,18 +327,32 @@ def attach_window_css(key, gtk_module, gdk_module, provider, css,
 
     返回 (ok, detail)。失败必须让调用方知道 —— 不要吞掉。
     """
-    ok, detail = load_css(provider, css)
-    if not ok:
-        _log("tokens[%s]: 样式表装载失败 %s（旧样式保留）" % (key, detail))
-        return False, detail
-
     display = gdk_module.Display.get_default()
     if display is None:
         _log("tokens[%s]: 没有 GDK display，无法挂样式表" % (key,))
         return False, "no display"
 
     prior = window_provider(key)
+    can_remove = _can_remove_provider_for_display(gtk_module)
 
+    # GTK 4.4 策略：复用已有 provider（不累积）
+    if prior is not None and not can_remove:
+        # 已有 provider 且无法摘除 → 复用它，只重新加载 CSS
+        ok, detail = load_css(prior, css)
+        if not ok:
+            _log("tokens[%s]: 样式表装载失败 %s（旧样式保留）" % (key, detail))
+            return False, detail
+        # provider 已挂在 display 上，CSS 更新会自动生效
+        _log("tokens[%s]: GTK 4.4 复用已有 provider，CSS 已更新" % (key,))
+        return True, None
+
+    # GTK 4.0-4.3 或首次 attach：创建新 provider
+    ok, detail = load_css(provider, css)
+    if not ok:
+        _log("tokens[%s]: 样式表装载失败 %s（旧样式保留）" % (key, detail))
+        return False, detail
+
+    # 先挂新的，再摘旧的（顺序不能反，见注释）
     # **顺序：先挂新的，再摘旧的**。
     #
     # 反过来（先摘后挂）在 GTK 4.4 上有一个真实后果，今晚实测出来的：
@@ -345,14 +371,16 @@ def attach_window_css(key, gtk_module, gdk_module, provider, css,
              % (key, type(exc).__name__, exc))
         return False, "attach failed: %s" % (exc,)
 
-    if prior is not None:
+    # GTK 4.0-4.3：尝试摘除旧 provider
+    if prior is not None and can_remove:
         try:
             gtk_module.StyleContext.remove_provider_for_display(display, prior)
             _WINDOW_LEDGER.on_detach(True)
         except Exception as exc:                     # noqa: BLE001
             # 保留引用：摘不掉就别把它从账上划掉，否则下次会重复摘。
             _WINDOW_LEDGER.on_detach(False)
-            _log("tokens[%s]: 摘旧 provider 失败 %s: %s" % (key, type(exc).__name__, exc))
+            _log("tokens[%s]: 摘旧 provider 失败 %s: %s，保留引用"
+                 % (key, type(exc).__name__, exc))
 
     _WINDOW_PROVIDERS[key] = {"provider": provider}
     _WINDOW_LEDGER.on_attach()
@@ -368,6 +396,14 @@ def detach_window_css(key, gtk_module, gdk_module):
     prior = window_provider(key)
     if prior is None:
         return False
+
+    # GTK 4.4 下无法摘除，只清理账本
+    if not _can_remove_provider_for_display(gtk_module):
+        _WINDOW_PROVIDERS.pop(key, None)
+        _log("tokens[%s]: GTK 4.4 无法摘除 provider，仅清理引用" % (key,))
+        return True
+
+    # GTK 4.0-4.3：正常摘除
     display = gdk_module.Display.get_default()
     if display is None:
         return False
@@ -376,7 +412,8 @@ def detach_window_css(key, gtk_module, gdk_module):
         _WINDOW_LEDGER.on_detach(True)
     except Exception as exc:                         # noqa: BLE001
         _WINDOW_LEDGER.on_detach(False)
-        _log("tokens[%s]: 摘 provider 失败 %s: %s" % (key, type(exc).__name__, exc))
+        _log("tokens[%s]: 摘 provider 失败 %s: %s，保留引用"
+             % (key, type(exc).__name__, exc))
         return False
     _WINDOW_PROVIDERS.pop(key, None)
     return True
@@ -440,12 +477,19 @@ def detach(gtk_module, gdk_module):
     """把上一次 attach 的 provider 从 display 上摘掉。
 
     返回 True 表示"确实摘掉了一个"，False 表示本来就没挂着（不是错误）。
-    摘除失败（老 GTK 没这个 API / display 已消失）会记 failure 并**保留引用**，
-    以免下次 attach 时把同一对象摘两次。
+
+    GTK 4.4 策略：无法摘除时返回 False，caller 应复用已有 provider。
     """
     prev = _ATTACHED.get("provider")
     if prev is None:
         return False
+
+    # GTK 4.4 无法摘除，返回 False 让 caller 知道应该复用
+    if not _can_remove_provider_for_display(gtk_module):
+        _log("tokens: GTK 4.4 无法摘除 provider，需复用已有 provider")
+        return False
+
+    # GTK 4.0-4.3：正常摘除
     display = gdk_module.Display.get_default()
     if display is None:
         LEDGER.on_detach(False)
@@ -453,14 +497,14 @@ def detach(gtk_module, gdk_module):
         return False
     try:
         gtk_module.StyleContext.remove_provider_for_display(display, prev)
+        LEDGER.on_detach(True)
+        _ATTACHED["provider"] = None
+        return True
     except Exception as exc:                       # noqa: BLE001
         LEDGER.on_detach(False)
         _log("tokens: remove_provider_for_display 失败 %s: %s"
              % (type(exc).__name__, exc))
         return False
-    LEDGER.on_detach(True)
-    _ATTACHED["provider"] = None
-    return True
 
 
 def install(gtk_module, gdk_module, directory=None, generate=True):
@@ -468,6 +512,8 @@ def install(gtk_module, gdk_module, directory=None, generate=True):
 
     返回 (tokens, detail)：tokens 为 None 时 detail 说明原因，调用方应当
     **继续用 GTK 默认样式运行**（顶栏不能因为令牌缺失就不出现）。
+
+    GTK 4.4 策略：无法摘除旧 provider 时，复用它并重新加载 CSS。
     """
     directory = directory or cache_dir()
     if generate:
@@ -478,16 +524,33 @@ def install(gtk_module, gdk_module, directory=None, generate=True):
         _ATTACHED["tokens"] = None
         return None, "tokens stylesheet missing: %s" % css_path
 
+    display = gdk_module.Display.get_default()
+    if display is None:
+        return None, "no GDK display; cannot attach tokens provider"
+
+    # 尝试摘旧的
+    detached = detach(gtk_module, gdk_module)
+    existing_provider = _ATTACHED.get("provider")
+
+    if not detached and existing_provider is not None:
+        # GTK 4.4：无法摘除，复用已有 provider
+        try:
+            existing_provider.load_from_path(css_path)
+            _log("tokens: GTK 4.4 复用已有 provider，CSS 已更新")
+        except Exception as exc:                   # noqa: BLE001 - GTK 抛 GLib.Error
+            return None, "cannot reload CSS to existing provider: %s" % (exc,)
+        # provider 已挂在 display 上，不需要再 add
+        data = _load_json(os.path.join(directory, TOKENS_JSON)) or {}
+        tokens = Tokens(directory, css_path, data, uses_vars)
+        _ATTACHED["tokens"] = tokens
+        return tokens, "reused provider, loaded %s" % css_path
+
+    # GTK 4.0-4.3 或首次：创建新 provider
     provider = gtk_module.CssProvider()
     try:
         provider.load_from_path(css_path)
     except Exception as exc:                       # noqa: BLE001 - GTK 抛 GLib.Error
         return None, "cannot load %s: %s" % (css_path, exc)
-    display = gdk_module.Display.get_default()
-    if display is None:
-        return None, "no GDK display; cannot attach tokens provider"
-    # 先摘旧的：`add_provider_for_display` 是叠加的，不摘就会越切越厚。
-    detach(gtk_module, gdk_module)
     try:
         gtk_module.StyleContext.add_provider_for_display(
             display, provider, gtk_module.STYLE_PROVIDER_PRIORITY_APPLICATION)

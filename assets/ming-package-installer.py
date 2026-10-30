@@ -2,6 +2,7 @@
 """Safely inspect and install local Debian packages for Ming OS."""
 
 import argparse
+from ming_argparse import add_required_subparsers
 import configparser
 import contextlib
 import hashlib
@@ -16,6 +17,17 @@ import shutil
 import sys
 import tempfile
 from datetime import datetime
+
+def _unlink_if_exists(path):
+    """Python 3.6 compatible _unlink_if_exists(Path).
+
+    Removes file at path; silently ignores FileNotFoundError.
+    Other OSError exceptions (permissions, I/O errors) are propagated.
+    """
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
 
 try:
     import fcntl
@@ -552,14 +564,14 @@ class PackageInstaller:
                     for _source, proxy, content, _record in prepared:
                         self._atomic_bytes(proxy, content)
                     for stale in stale_paths:
-                        stale.unlink(missing_ok=True)
+                        _unlink_if_exists(stale)
                     self._atomic_bytes(self.proxy_manifest, manifest_bytes)
                     self._atomic_bytes(self.proxy_receipt_path(), receipt_bytes)
                 except (OSError, ValueError) as exc:
                     for target, content in snapshot.items():
                         try:
                             if content is None:
-                                target.unlink(missing_ok=True)
+                                _unlink_if_exists(target)
                             else:
                                 self._atomic_bytes(target, content)
                         except OSError:
@@ -763,7 +775,7 @@ class PackageInstaller:
 
 def build_parser():
     parser = argparse.ArgumentParser(prog="ming-package-installer")
-    actions = parser.add_subparsers(dest="action", required=True)
+    actions = add_required_subparsers(parser, "action")
     inspect = actions.add_parser("inspect")
     inspect.add_argument("file")
     inspect.add_argument("--json", action="store_true")

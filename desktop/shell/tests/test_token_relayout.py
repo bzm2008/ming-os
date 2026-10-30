@@ -279,6 +279,52 @@ class WindowProviderLifecycleTests(unittest.TestCase):
         self.assertEqual(tok.window_ledger().failures, 1)
         self.assertIsNot(tok.window_provider("t"), prior)
 
+    def test_gtk44_no_remove_provider_still_works(self):
+        """GTK 4.4 没有 remove_provider_for_display ⇒ 复用 provider，不累积。
+
+        模拟 GTK 4.4 环境：StyleContext 没有 remove_provider_for_display 属性。
+        热切换 5 次，每次都成功，净 provider 数保持为 1（不累积）。
+        """
+        providers = []
+
+        class FakeGtk44StyleContext:
+            # GTK 4.4: 没有 remove_provider_for_display 类方法
+            @staticmethod
+            def add_provider_for_display(display, provider, priority):
+                providers.append(provider)
+
+        class FakeGdk:
+            class Display:
+                @staticmethod
+                def get_default():
+                    return object()
+
+        class FakeGtk:
+            StyleContext = FakeGtk44StyleContext
+            CssProvider = FakeProvider  # Use the module-level FakeProvider
+            STYLE_PROVIDER_PRIORITY_APPLICATION = 1
+
+        gtk = FakeGtk()
+        gdk = FakeGdk()
+
+        # 首次 attach：创建并挂上 provider
+        ok, detail = tok.attach_window_css("dock", gtk, gdk,
+                                           FakeProvider(),
+                                           "body { color: blue; }")
+        self.assertTrue(ok, "首次 attach 应该成功")
+        self.assertEqual(len(providers), 1, "首次应该挂 1 个 provider")
+
+        # 后续 4 次热切换：GTK 4.4 下应该复用已有 provider，不再 add
+        for i in range(2, 6):
+            ok, detail = tok.attach_window_css("dock", gtk, gdk,
+                                               FakeProvider(),
+                                               "body { color: red; }")
+            self.assertTrue(ok, "第 %d 次热切换应该成功" % i)
+
+        # GTK 4.4 下复用 provider，净增量仍为 1（不累积）
+        self.assertEqual(len(providers), 1,
+                        "GTK 4.4 下复用 provider，5 次热切换后仍只有 1 个")
+
 
 if __name__ == "__main__":
     unittest.main()

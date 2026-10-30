@@ -2,6 +2,7 @@
 """Fail-closed state contract for Ming OS A/B system updates."""
 
 import argparse
+from ming_argparse import add_required_subparsers
 import datetime
 import json
 import os
@@ -387,7 +388,7 @@ def build_parser():
     parser = argparse.ArgumentParser(description="Ming OS A/B OTA contract")
     parser.add_argument("--layout", default=str(LAYOUT_PATH))
     parser.add_argument("--transaction", default=str(TRANSACTION_PATH))
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = add_required_subparsers(parser, "command")
     status = commands.add_parser("status")
     status.set_defaults(handler=command_status)
     begin = commands.add_parser("begin")
