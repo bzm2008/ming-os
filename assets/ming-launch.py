@@ -1127,7 +1127,16 @@ def _launch_feedback_window(request, workarea=None, animated=True):
     # GTK4 去掉了 WindowType.POPUP，也去掉了"声明非 RGBA / 保持置顶 /
     # 不接受焦点 / 设不透明度 / 移动 / 缩放 / 一次性显示"这一整组 GTK3 接口。
     # 等价做法：普通无边框窗口 + X11 override-redirect + XMoveResizeWindow。
-    window = Gtk.Window()
+    try:
+        window = Gtk.Window()
+    except RuntimeError as exc:
+        # Launching the application is independent from this optional feedback.
+        # PyGObject on the supported GTK4/Python 3.6 host raises this exact
+        # message when Gtk.Window() cannot initialize without a display.
+        if "couldn't be initialized" not in str(exc).lower():
+            raise
+        print("ming-launch: feedback unavailable: %s" % exc, file=sys.stderr)
+        return
     window.set_decorated(False)
     window.set_resizable(False)
     # 反馈窗口不该抢焦点（否则会从刚启动的应用那里夺走键盘）。

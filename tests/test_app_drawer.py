@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -526,11 +527,51 @@ class LaunchBrokerCoreTests(unittest.TestCase):
         broker = self.launch.LaunchBroker(
             spawn=lambda argv: events.append("spawn"),
             animate=lambda *_: events.append("animate"),
+            static_feedback=lambda *_: events.append("static-feedback"),
             now=lambda: 1.0,
             reduced_motion=lambda: True,
         )
         self.assertTrue(broker.launch(self.launch.LaunchRequest(("files",))))
-        self.assertEqual(["spawn"], events)
+        self.assertEqual(["spawn", "static-feedback"], events)
+
+    def test_headless_feedback_window_initialization_degrades_gracefully(self):
+        fake_gi = types.ModuleType("gi")
+        fake_repository = types.ModuleType("gi.repository")
+        fake_gi.require_version = lambda *_args: None
+        fake_gi.repository = fake_repository
+
+        class FakeGtk:
+            class Window:
+                def __init__(self):
+                    raise RuntimeError("Gtk couldn't be initialized")
+
+        fake_repository.Gdk = object()
+        fake_repository.GLib = object()
+        fake_repository.Gtk = FakeGtk
+        with mock.patch.dict(sys.modules, {"gi": fake_gi, "gi.repository": fake_repository}):
+            with mock.patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                self.assertIsNone(self.launch._launch_feedback_window(
+                    self.launch.LaunchRequest(("files",)), animated=False))
+        self.assertIn("feedback unavailable", stderr.getvalue())
+
+    def test_feedback_window_propagates_unrelated_runtime_error(self):
+        fake_gi = types.ModuleType("gi")
+        fake_repository = types.ModuleType("gi.repository")
+        fake_gi.require_version = lambda *_args: None
+        fake_gi.repository = fake_repository
+
+        class FakeGtk:
+            class Window:
+                def __init__(self):
+                    raise RuntimeError("backend failure")
+
+        fake_repository.Gdk = object()
+        fake_repository.GLib = object()
+        fake_repository.Gtk = FakeGtk
+        with mock.patch.dict(sys.modules, {"gi": fake_gi, "gi.repository": fake_repository}):
+            with self.assertRaisesRegex(RuntimeError, "backend failure"):
+                self.launch._launch_feedback_window(
+                    self.launch.LaunchRequest(("files",)), animated=False)
 
     def test_spawn_failure_is_reported_and_not_deduplicated(self):
         errors = []
