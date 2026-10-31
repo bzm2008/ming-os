@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include <stdarg.h>
 #include <stddef.h>
 #include <errno.h>
@@ -5,6 +6,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <cmocka.h>
 
@@ -63,6 +66,37 @@ static void test_read_errno_classification(void **state)
     assert_int_equal(ming_settings_classify_read_errno(EIO), MING_SETTINGS_READ_OTHER);
 }
 
+static void test_last_active_file_write_behavior(void **state)
+{
+    char dir[] = "/tmp/ming-last-active-XXXXXX";
+    char path[256];
+    FILE *f;
+    char buf[512];
+    size_t n;
+    int err = 0;
+    (void)state;
+    assert_non_null(mkdtemp(dir));
+    (void)snprintf(path, sizeof(path), "%s/settings.json", dir);
+    f = fopen(path, "wb");
+    assert_non_null(f);
+    assert_true(fputs("{\"workspaces\":{\"count\":4,\"last_active\":1},\"appearance\":{\"theme\":\"dark\"}}", f) >= 0);
+    assert_int_equal(fclose(f), 0);
+    assert_true(ming_settings_write_last_active(path, 2u, &err));
+    f = fopen(path, "rb");
+    assert_non_null(f);
+    n = fread(buf, 1u, sizeof(buf) - 1u, f);
+    fclose(f);
+    buf[n] = '\0';
+    assert_non_null(strstr(buf, "\"last_active\":2"));
+    assert_non_null(strstr(buf, "\"theme\":\"dark\""));
+    assert_true(ming_last_active_should_save(2u, 1u));
+    assert_false(ming_last_active_should_save(1u, 1u));
+    assert_false(ming_settings_write_last_active("/no/such/settings.json", 2u, &err));
+    assert_int_equal(err, ENOENT);
+    assert_int_equal(unlink(path), 0);
+    assert_int_equal(rmdir(dir), 0);
+}
+
 static char *read_source(const char *name)
 {
     char path[512];
@@ -84,14 +118,12 @@ static char *read_source(const char *name)
     return text;
 }
 
-static void test_wm_wiring_reads_and_writes(void **state)
+static void test_wm_wiring_smoke(void **state)
 {
     char *src = read_source("wm.c");
     (void)state;
     assert_non_null(strstr(src, "wm_settings_load(&wm)"));
-    assert_non_null(strstr(src, "workspaces.last_active"));
     assert_non_null(strstr(src, "wm_settings_save_last_active(&wm)"));
-    assert_non_null(strstr(src, "rename(tmp, wm->settings_path)"));
     free(src);
 }
 
@@ -102,7 +134,8 @@ int main(void)
         cmocka_unit_test(test_read_errno_classification),
         cmocka_unit_test(test_shared_settings_path),
         cmocka_unit_test(test_replace_last_active_preserves_settings),
-        cmocka_unit_test(test_wm_wiring_reads_and_writes),
+        cmocka_unit_test(test_last_active_file_write_behavior),
+        cmocka_unit_test(test_wm_wiring_smoke),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

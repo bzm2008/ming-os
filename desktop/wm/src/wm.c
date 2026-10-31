@@ -338,100 +338,21 @@ static void wm_settings_load(ming_wm_t *wm)
 
 static void wm_settings_save_last_active(ming_wm_t *wm)
 {
-    FILE *f;
-    char *text;
-    char *updated;
-    char tmp[1100];
-    long size;
-    size_t got;
-    int n;
-    struct stat st;
-    mode_t mode = 0600;
+    int error_number = 0;
 
     if (wm == NULL || wm->settings_path[0] == '\0'
-        || wm->current_desktop == wm->restored_last_active) {
+        || !ming_last_active_should_save(wm->current_desktop, wm->restored_last_active)) {
         return;
     }
-    f = fopen(wm->settings_path, "rb");
-    if (f == NULL) {
-        printf("[ming-wm] settings: cannot open %s for last_active write (%s)\n",
-               wm->settings_path, strerror(errno));
-        fflush(stdout);
-        return;
-    }
-    if (fseek(f, 0, SEEK_END) != 0 || (size = ftell(f)) < 0
-        || size > 1024L * 1024L || fseek(f, 0, SEEK_SET) != 0) {
-        printf("[ming-wm] settings: cannot size %s for last_active write\n", wm->settings_path);
-        fclose(f);
-        fflush(stdout);
-        return;
-    }
-    text = malloc((size_t)size + 1u);
-    if (text == NULL) { fclose(f); return; }
-    got = fread(text, 1u, (size_t)size, f);
-    fclose(f);
-    if (got != (size_t)size) {
-        printf("[ming-wm] settings: short read %s; last_active not saved\n", wm->settings_path);
-        free(text);
-        fflush(stdout);
-        return;
-    }
-    text[got] = '\0';
-    updated = ming_settings_replace_last_active(text, wm->current_desktop);
-    if (updated == NULL) {
-        printf("[ming-wm] settings: cannot update workspaces.last_active JSON; not saved\n");
-        free(text);
-        fflush(stdout);
-        return;
-    }
-    if (stat(wm->settings_path, &st) == 0) { mode = st.st_mode & 0777; }
-    n = snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", wm->settings_path, (long)getpid());
-    if (n < 0 || (size_t)n >= sizeof(tmp)) {
-        printf("[ming-wm] settings: temp path too long; last_active not saved\n");
-        free(updated);
-        free(text);
-        fflush(stdout);
-        return;
-    }
-    f = fopen(tmp, "wb");
-    if (f == NULL) {
-        printf("[ming-wm] settings: cannot write temp %s (%s)\n", tmp, strerror(errno));
-        free(updated);
-        free(text);
-        fflush(stdout);
-        return;
-    }
-    (void)fchmod(fileno(f), mode);
-    if (fwrite(updated, 1u, strlen(updated), f) != strlen(updated)
-        || fflush(f) != 0 || fsync(fileno(f)) != 0) {
-        printf("[ming-wm] settings: write failed (%s)\n", strerror(errno));
-        fclose(f);
-        unlink(tmp);
-        free(updated);
-        free(text);
-        fflush(stdout);
-        return;
-    }
-    if (fclose(f) != 0) {
-        printf("[ming-wm] settings: close failed (%s)\n", strerror(errno));
-        unlink(tmp);
-        free(updated);
-        free(text);
-        fflush(stdout);
-        return;
-    }
-    if (rename(tmp, wm->settings_path) != 0) {
-        printf("[ming-wm] settings: atomic rename failed (%s)\n", strerror(errno));
-        unlink(tmp);
-        free(updated);
-        free(text);
+    if (!ming_settings_write_last_active(wm->settings_path, wm->current_desktop,
+                                         &error_number)) {
+        printf("[ming-wm] settings: save workspaces.last_active=%u failed (%s)\n",
+               wm->current_desktop, strerror(error_number));
         fflush(stdout);
         return;
     }
     printf("[ming-wm] settings: saved workspaces.last_active=%u\n", wm->current_desktop);
     fflush(stdout);
-    free(updated);
-    free(text);
 }
 
 /* ── `_NET_WM_CM_S0` 选择区：建窗口 / 申请 / 确认 / 释放 ────────────────────

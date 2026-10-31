@@ -1,15 +1,26 @@
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "wm-settings-state.h"
 
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 enum ming_settings_read_error ming_settings_classify_read_errno(int error_number)
 {
     if (error_number == ENOENT) { return MING_SETTINGS_READ_MISSING; }
     if (error_number == EACCES) { return MING_SETTINGS_READ_DENIED; }
     return MING_SETTINGS_READ_OTHER;
+}
+
+bool ming_last_active_should_save(uint32_t current, uint32_t restored)
+{
+    return current != restored;
 }
 
 uint32_t ming_last_active_clamp(uint32_t value, uint32_t workspace_count,
@@ -75,6 +86,107 @@ static const char *object_end(const char *open)
         else if (*p == '}' && --depth == 0u) { return p; }
     }
     return NULL;
+}
+
+bool ming_settings_write_last_active(const char *path, uint32_t value,
+                                     int *error_number)
+{
+    FILE *f;
+    char *text;
+    char *updated;
+    char tmp[1200];
+    long size;
+    size_t got;
+    int n;
+    int saved_errno = 0;
+    struct stat st;
+    mode_t mode = 0600;
+
+    if (error_number != NULL) { *error_number = 0; }
+    if (path == NULL || path[0] == '\0') {
+        saved_errno = EINVAL;
+        goto fail;
+    }
+    f = fopen(path, "rb");
+    if (f == NULL) {
+        saved_errno = errno;
+        goto fail;
+    }
+    if (fseek(f, 0, SEEK_END) != 0 || (size = ftell(f)) < 0
+        || size > 1024L * 1024L || fseek(f, 0, SEEK_SET) != 0) {
+        saved_errno = errno != 0 ? errno : EINVAL;
+        fclose(f);
+        goto fail;
+    }
+    text = malloc((size_t)size + 1u);
+    if (text == NULL) {
+        saved_errno = ENOMEM;
+        fclose(f);
+        goto fail;
+    }
+    got = fread(text, 1u, (size_t)size, f);
+    if (got != (size_t)size) {
+        saved_errno = ferror(f) ? errno : EIO;
+        free(text);
+        fclose(f);
+        goto fail;
+    }
+    text[got] = '\0';
+    fclose(f);
+
+    updated = ming_settings_replace_last_active(text, value);
+    if (updated == NULL) {
+        saved_errno = EINVAL;
+        free(text);
+        goto fail;
+    }
+    if (stat(path, &st) == 0) { mode = st.st_mode & 0777; }
+    n = snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", path, (long)getpid());
+    if (n < 0 || (size_t)n >= sizeof(tmp)) {
+        saved_errno = ENAMETOOLONG;
+        free(updated);
+        free(text);
+        goto fail;
+    }
+    f = fopen(tmp, "wb");
+    if (f == NULL) {
+        saved_errno = errno;
+        free(updated);
+        free(text);
+        goto fail;
+    }
+    if (fchmod(fileno(f), mode) != 0
+        || fwrite(updated, 1u, strlen(updated), f) != strlen(updated)
+        || fflush(f) != 0 || fsync(fileno(f)) != 0) {
+        saved_errno = errno != 0 ? errno : EIO;
+        fclose(f);
+        unlink(tmp);
+        free(updated);
+        free(text);
+        goto fail;
+    }
+    if (fclose(f) != 0) {
+        saved_errno = errno;
+        unlink(tmp);
+        free(updated);
+        free(text);
+        goto fail;
+    }
+    if (rename(tmp, path) != 0) {
+        saved_errno = errno;
+        unlink(tmp);
+        free(updated);
+        free(text);
+        goto fail;
+    }
+    free(updated);
+    free(text);
+    return true;
+
+fail:
+    if (error_number != NULL) { *error_number = saved_errno; }
+    errno = saved_errno;
+    return false;
 }
 
 char *ming_settings_replace_last_active(const char *json, uint32_t value)
