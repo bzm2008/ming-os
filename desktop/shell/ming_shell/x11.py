@@ -183,10 +183,11 @@ def set_override_redirect(xid):
         attributes = XSetWindowAttributes()
         # 只把 override_redirect 置 1；其余字段由 mask 决定不参与。
         attributes.override_redirect = 1
-        result = lib.XChangeWindowAttributes(
-            display, xid, CW_OVERRIDE_REDIRECT, ctypes.byref(attributes))
-        lib.XFlush(display)
-        return result != 0
+        with _XErrorTrap(lib, display) as trap:
+            result = lib.XChangeWindowAttributes(
+                display, xid, CW_OVERRIDE_REDIRECT, ctypes.byref(attributes))
+            lib.XFlush(display)
+        return result != 0 and not trap.errors
     except Exception:                       # noqa: BLE001 - 绝不让外壳崩
         return False
     finally:
@@ -214,11 +215,12 @@ def set_window_type(xid, type_name=WINDOW_TYPE_NOTIFICATION):
         if not property_atom or not value_atom:
             return False
         value = ctypes.c_ulong(value_atom)
-        result = lib.XChangeProperty(
-            display, xid, property_atom, XA_ATOM, 32, PROP_MODE_REPLACE,
-            ctypes.byref(value), 1)
-        lib.XFlush(display)
-        return result != 0
+        with _XErrorTrap(lib, display) as trap:
+            result = lib.XChangeProperty(
+                display, xid, property_atom, XA_ATOM, 32, PROP_MODE_REPLACE,
+                ctypes.byref(value), 1)
+            lib.XFlush(display)
+        return result != 0 and not trap.errors
     except Exception:                       # noqa: BLE001
         return False
     finally:
@@ -236,9 +238,10 @@ def raise_window(xid):
     if not display:
         return False
     try:
-        lib.XRaiseWindow(display, xid)
-        lib.XFlush(display)
-        return True
+        with _XErrorTrap(lib, display) as trap:
+            lib.XRaiseWindow(display, xid)
+            lib.XFlush(display)
+        return not trap.errors
     except Exception:                       # noqa: BLE001
         return False
     finally:
@@ -280,6 +283,96 @@ def _load_xlib_move(lib):
     return True
 
 
+# --- X 错误陷阱 -------------------------------------------------------------
+# 为什么必须有：Xlib 的**默认**错误处理器收到任何协议错误（BadWindow /
+# BadDrawable …）都会打印 "X Error of failed request" 然后 `exit(1)`。
+# 本模块的函数拿调用方给的 xid 直发请求；窗口在"取 xid"与"发请求"之间
+# 被销毁（真实竞态），或者测试给了假 xid，**整个进程就被 Xlib 杀掉** ——
+# `except Exception` 拦不住，因为根本不是 Python 异常。
+# 实际症状：gate 在 Xvfb 下跑 shell 测试时进程以
+# `BadWindow (X_ConfigureWindow)` 退出（XMoveResizeWindow 对不存在的窗口）。
+#
+# 做法：请求前装一个临时处理器，结束时 `XSync` 把服务器的错误全部收回来，
+# 再恢复原处理器。错误只记录不退出；**只截本连接的错误**，别的连接
+# （例如 GDK 自己的）原样转交给先前的处理器，不吞别人的错。
+
+
+class XErrorEvent(ctypes.Structure):
+    """XErrorEvent（Xlib.h）。"""
+
+    _fields_ = [
+        ("type", ctypes.c_int),
+        ("display", ctypes.c_void_p),
+        ("resourceid", ctypes.c_ulong),
+        ("serial", ctypes.c_ulong),
+        ("error_code", ctypes.c_ubyte),
+        ("request_code", ctypes.c_ubyte),
+        ("minor_code", ctypes.c_ubyte),
+    ]
+
+
+X_ERROR_HANDLER = ctypes.CFUNCTYPE(
+    ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(XErrorEvent))
+
+
+class _XErrorTrap(object):
+    """`with _XErrorTrap(lib, display) as trap:` —— 退出时 `trap.errors` 为
+    本连接收到的 `(error_code, request_code, resourceid)` 列表。
+
+    缺 `XSetErrorHandler` / `XSync`（测试替身）时退化为空操作，`errors` 恒空。
+    """
+
+    def __init__(self, lib, display):
+        self.lib = lib
+        self.display = display
+        self.errors = []
+        self._previous = None
+        self._installed = False
+        self._callback = X_ERROR_HANDLER(self._handle)   # 必须持有引用防 GC
+
+    def _handle(self, display, event):
+        try:
+            if display == self.display:
+                ev = event.contents
+                self.errors.append(
+                    (int(ev.error_code), int(ev.request_code),
+                     int(ev.resourceid)))
+                return 0
+            if self._previous:
+                return X_ERROR_HANDLER(self._previous)(display, event)
+        except Exception:                   # noqa: BLE001 - 回调里绝不抛
+            pass
+        return 0
+
+    def __enter__(self):
+        try:
+            self.lib.XSetErrorHandler.restype = ctypes.c_void_p
+            self.lib.XSetErrorHandler.argtypes = [X_ERROR_HANDLER]
+            self.lib.XSync.restype = ctypes.c_int
+            self.lib.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            self._previous = self.lib.XSetErrorHandler(self._callback)
+            self._installed = True
+        except (AttributeError, TypeError, ctypes.ArgumentError):
+            self._installed = False
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if not self._installed:
+            return False
+        try:
+            # 把本连接上所有未决请求的错误收回来（仍在本处理器作用下）。
+            self.lib.XSync(self.display, 0)
+        except Exception:                   # noqa: BLE001
+            self.errors.append((-1, -1, 0))
+        finally:
+            try:
+                self.lib.XSetErrorHandler.argtypes = [ctypes.c_void_p]
+                self.lib.XSetErrorHandler(self._previous)
+            finally:
+                self.lib.XSetErrorHandler.argtypes = [X_ERROR_HANDLER]
+        return False
+
+
 def move_resize(xid, x, y, width, height):
     """用 `XMoveResizeWindow` 直接把窗口搬到 (x, y) 并改成 width×height。
 
@@ -311,9 +404,10 @@ def move_resize(xid, x, y, width, height):
     if not display:
         return False
     try:
-        lib.XMoveResizeWindow(display, xid, x, y, width, height)
-        lib.XFlush(display)
-        return True
+        with _XErrorTrap(lib, display) as trap:
+            lib.XMoveResizeWindow(display, xid, x, y, width, height)
+            lib.XFlush(display)
+        return not trap.errors              # BadWindow 等 → False，不再杀进程
     except Exception:                       # noqa: BLE001 - 绝不让外壳崩
         return False
     finally:
@@ -349,12 +443,13 @@ def get_geometry(xid):
         gh = ctypes.c_uint(0)
         border = ctypes.c_uint(0)
         depth = ctypes.c_uint(0)
-        ok = lib.XGetGeometry(
-            display, xid,
-            ctypes.byref(root), ctypes.byref(gx), ctypes.byref(gy),
-            ctypes.byref(gw), ctypes.byref(gh),
-            ctypes.byref(border), ctypes.byref(depth))
-        if not ok:
+        with _XErrorTrap(lib, display) as trap:
+            ok = lib.XGetGeometry(
+                display, xid,
+                ctypes.byref(root), ctypes.byref(gx), ctypes.byref(gy),
+                ctypes.byref(gw), ctypes.byref(gh),
+                ctypes.byref(border), ctypes.byref(depth))
+        if not ok or trap.errors:           # BadDrawable → None（"无法确认"）
             return None
         return (int(gx.value), int(gy.value), int(gw.value), int(gh.value))
     except Exception:                       # noqa: BLE001
@@ -415,11 +510,12 @@ def write_cardinal_array(xid, name, values):
         array = (ctypes.c_ulong * count)(*values)
         # format=32 时 Xlib 按 long 逐元素读；64 位机上每个 long 只低 32 位有效，
         # 所以上面统一 `& 0xFFFFFFFF`，与 `_read_property` 的读侧对称。
-        result = lib.XChangeProperty(
-            display, xid, atom, XA_CARDINAL, 32, PROP_MODE_REPLACE,
-            ctypes.byref(array), count)
-        lib.XFlush(display)
-        return bool(result)
+        with _XErrorTrap(lib, display) as trap:
+            result = lib.XChangeProperty(
+                display, xid, atom, XA_CARDINAL, 32, PROP_MODE_REPLACE,
+                ctypes.byref(array), count)
+            lib.XFlush(display)
+        return bool(result) and not trap.errors
     except Exception:                       # noqa: BLE001 - 绝不让外壳崩
         return False
     finally:
@@ -675,8 +771,9 @@ def read_cardinal_array(name, xid=None):
         target = xid if xid else lib.XDefaultRootWindow(display)
         if not target:
             return None
-        fmt, values = _read_property(lib, display, target, name, XA_CARDINAL)
-        if fmt != 32 or values is None:
+        with _XErrorTrap(lib, display) as trap:
+            fmt, values = _read_property(lib, display, target, name, XA_CARDINAL)
+        if trap.errors or fmt != 32 or values is None:
             return None
         return [int(v) for v in values]
     finally:

@@ -141,6 +141,216 @@ class X11MoveResizeTests(unittest.TestCase):
                              "%s 的 argtypes 不对 —— 会导致段错误" % fn.__name__)
 
 
+class _ErrorDeliveringLib(object):
+    """假 Xlib：`XSync` 时把排队的协议错误交给**当前**错误处理器。
+
+    复刻真实 Xlib 的关键行为：错误是异步的，请求当下不报，往返（XSync /
+    XCloseDisplay）时才回调处理器；没装处理器 → 默认处理器 `exit(1)`。
+    """
+
+    DISPLAY = 0xD15
+
+    def __init__(self, fail_requests=()):
+        self.fail_requests = set(fail_requests)
+        self.handler = None          # 当前装着的处理器（None = Xlib 默认 → 退出）
+        self.pending = []
+        self.calls = []
+        self.default_handler_fired = False
+        self._events = []            # 持有 XErrorEvent，防 GC
+
+    class _Fn(object):
+        def __init__(self, impl):
+            self.impl = impl
+            self.restype = None
+            self.argtypes = None
+
+        def __call__(self, *args):
+            return self.impl(*args)
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        impl = getattr(type(self), "_impl_" + name, None)
+        if impl is None:
+            fn = self._Fn(lambda *_a: 1)          # 只用来挂原型的函数（argtypes 等）
+        else:
+            fn = self._Fn(impl.__get__(self))
+        object.__setattr__(self, name, fn)
+        return fn
+
+    def _queue(self, request_code, xid):
+        if request_code in self.fail_requests:
+            self.pending.append((3, request_code, xid))   # 3 = BadWindow
+
+    def _impl_XOpenDisplay(self, _name):
+        return self.DISPLAY
+
+    def _impl_XCloseDisplay(self, _d):
+        self.calls.append("XCloseDisplay")
+        self._deliver()
+
+    def _impl_XFlush(self, _d):
+        self.calls.append("XFlush")
+
+    def _impl_XSync(self, _d, _discard):
+        self.calls.append("XSync")
+        self._deliver()
+        return 1
+
+    def _impl_XSetErrorHandler(self, handler):
+        import ctypes
+        self.calls.append("XSetErrorHandler")
+        previous = self.handler
+        if handler is None or isinstance(handler, int):
+            self.handler = None if not handler else handler
+        else:
+            self.handler = handler
+        if previous is None:
+            return None
+        return ctypes.cast(previous, ctypes.c_void_p).value
+
+    def _impl_XMoveResizeWindow(self, _d, xid, *_rest):
+        self.calls.append("XMoveResizeWindow")
+        self._queue(12, xid)                              # 12 = X_ConfigureWindow
+        return 1
+
+    def _impl_XRaiseWindow(self, _d, xid):
+        self.calls.append("XRaiseWindow")
+        self._queue(12, xid)
+        return 1
+
+    def _impl_XGetGeometry(self, _d, xid, *_rest):
+        self.calls.append("XGetGeometry")
+        # XGetGeometry 是同步请求：错误当场经处理器送达，返回 0
+        if 14 in self.fail_requests:
+            self.pending.append((9, 14, xid))             # 9 = BadDrawable
+            self._deliver()
+            return 0
+        return 1
+
+    def _deliver(self):
+        from ming_shell import x11 as _x11
+        import ctypes
+        while self.pending:
+            code, req, xid = self.pending.pop(0)
+            if self.handler is None:
+                self.default_handler_fired = True       # 真实环境此处进程已退出
+                continue
+            ev = _x11.XErrorEvent(type=0, display=self.DISPLAY, resourceid=xid,
+                                  serial=1, error_code=code, request_code=req,
+                                  minor_code=0)
+            self._events.append(ev)
+            handler = self.handler
+            if isinstance(handler, int):
+                handler = _x11.X_ERROR_HANDLER(handler)
+            handler(self.DISPLAY, ctypes.pointer(ev))
+
+
+class X11ErrorTrapTests(unittest.TestCase):
+    """对不存在的窗口发请求，必须**返回失败**，不能让 Xlib 默认处理器杀进程。
+
+    回归：gate 在 Xvfb 下跑 shell 测试时进程以 `BadWindow (X_ConfigureWindow)`
+    退出 —— `move_resize` 对假 xid 调 `XMoveResizeWindow`，没装错误处理器。
+    """
+
+    def _patch(self, lib):
+        from unittest import mock
+        return mock.patch.object(x11, "_load_xlib", return_value=lib)
+
+    def test_move_resize_bad_window_returns_false_without_default_handler(self):
+        lib = _ErrorDeliveringLib(fail_requests={12})
+        with self._patch(lib):
+            self.assertFalse(x11.move_resize(0x2A, 0, 0, 10, 10))
+        self.assertFalse(lib.default_handler_fired,
+                         "BadWindow 落到了 Xlib 默认处理器（真实环境 = 进程退出）")
+        self.assertIsNone(lib.handler, "错误处理器没有恢复")
+
+    def test_move_resize_syncs_before_closing_display(self):
+        """错误必须在**本处理器作用期内**收回：XSync 在恢复处理器与关连接之前。"""
+        lib = _ErrorDeliveringLib()
+        with self._patch(lib):
+            self.assertTrue(x11.move_resize(0x2A, 0, 0, 10, 10))
+        calls = lib.calls
+        self.assertLess(calls.index("XMoveResizeWindow"), calls.index("XSync"))
+        restore = len(calls) - 1 - calls[::-1].index("XSetErrorHandler")
+        self.assertLess(calls.index("XSync"), restore)
+        self.assertLess(restore, calls.index("XCloseDisplay"))
+
+    def test_get_geometry_bad_drawable_returns_none(self):
+        lib = _ErrorDeliveringLib(fail_requests={14})
+        with self._patch(lib):
+            self.assertIsNone(x11.get_geometry(0xDEADBEEF))
+        self.assertFalse(lib.default_handler_fired)
+        self.assertIsNone(lib.handler)
+
+    def test_raise_window_bad_window_returns_false(self):
+        lib = _ErrorDeliveringLib(fail_requests={12})
+        with self._patch(lib):
+            self.assertFalse(x11.raise_window(0x2A))
+        self.assertFalse(lib.default_handler_fired)
+
+    def test_trap_forwards_other_connections_errors_to_previous_handler(self):
+        """只截本连接的错误；别的连接（如 GDK 的）交还给原处理器。"""
+        import ctypes
+        seen = []
+
+        @x11.X_ERROR_HANDLER
+        def previous(display, event):
+            seen.append((display, event.contents.error_code))
+            return 0
+
+        class Lib(object):
+            pass
+
+        lib = Lib()
+        state = {"handler": previous}
+
+        def set_handler(h):
+            old = state["handler"]
+            state["handler"] = h
+            return ctypes.cast(old, ctypes.c_void_p).value if old else None
+
+        lib.XSetErrorHandler = _ErrorDeliveringLib._Fn(set_handler)
+        lib.XSync = _ErrorDeliveringLib._Fn(lambda *_a: 1)
+        trap = x11._XErrorTrap(lib, 0x1)
+        with trap:
+            ev = x11.XErrorEvent(display=0x2, error_code=3)
+            state["handler"](0x2, ctypes.pointer(ev))       # 别的连接
+            ev2 = x11.XErrorEvent(display=0x1, error_code=9)
+            state["handler"](0x1, ctypes.pointer(ev2))      # 本连接
+        self.assertEqual(seen, [(0x2, 3)])
+        self.assertEqual([e[0] for e in trap.errors], [9])
+
+    def test_trap_is_noop_on_lib_without_error_api(self):
+        class Bare(object):
+            pass
+        with x11._XErrorTrap(Bare(), 0x1) as trap:
+            pass
+        self.assertEqual(trap.errors, [])
+
+    def test_real_x_server_bad_xid_does_not_kill_process(self):
+        """真 X server（Linux + DISPLAY）：对假 xid 调三个函数，进程必须活着。
+
+        放子进程里跑 —— 回归时 Xlib 会 `exit(1)`，不能把整个测试进程带走。
+        """
+        import subprocess
+        if not os.environ.get("DISPLAY") or x11._load_xlib() is None:
+            self.skipTest("需要真实 X server（DISPLAY）与 libX11")
+        code = (
+            "import sys; sys.path.insert(0, %r)\n"
+            "from ming_shell import x11\n"
+            "print(x11.move_resize(0x2A, 0, 0, 10, 10),"
+            " x11.get_geometry(0xDEADBEEF), x11.raise_window(0x2A))\n"
+            "print('ALIVE')\n" % _PKG_ROOT)
+        proc = subprocess.run([sys.executable, "-c", code],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              universal_newlines=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("False None False", proc.stdout)
+        self.assertIn("ALIVE", proc.stdout)
+        self.assertNotIn("X Error of failed request", proc.stderr)
+
+
 class LogSignatureTests(unittest.TestCase):
     """`_log()` 只接受一个参数 —— 传多了是 TypeError（本 bug 已出现过 4 处）。"""
 
