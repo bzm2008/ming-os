@@ -784,6 +784,10 @@ class InstallerReceiptContracts(unittest.TestCase):
             result = verifier.verify_installed_from_receipt(
                 receipt,
                 mount_info_provider=lambda _path: expected,
+                storage_info_provider=lambda _source: {
+                    "partition_table": "gpt",
+                    "bios_boot_present": True,
+                },
                 lstat_func=receipt_stat(),
                 fstat_func=receipt_stat(),
             )

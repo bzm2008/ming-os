@@ -54,6 +54,10 @@ class DualBootGrubContracts(unittest.TestCase):
             "MING_OTHER_OS_OUT": str(out),
             "MING_OTHER_OS_LOG": str(out.with_suffix(".log")),
             "MING_OTHER_OS_UUID": uuid,
+            # Fixtures are plain directories, not a mounted ESP. Declare the
+            # filesystem a real ESP would have instead of letting findmnt
+            # report the host filesystem (overlay/ext4/apfs) for the tempdir.
+            "MING_OTHER_OS_FSTYPE": "vfat",
         }
         return subprocess.run(
             [sys.executable, str(DETECTOR)],

@@ -39,7 +39,11 @@ class AppDrawerCoreTests(unittest.TestCase):
         cls.drawer = load_script("ming_app_drawer", DRAWER_PATH)
 
     def test_module_imports_without_gi(self):
-        self.assertFalse(self.drawer.gtk_loaded())
+        # gtk_loaded() reads sys.modules; earlier tests in the same process may
+        # have imported gi, so isolate the check from discovery order.
+        with mock.patch.dict(sys.modules, {"gi": None}):
+            sys.modules.pop("gi")
+            self.assertFalse(self.drawer.gtk_loaded())
 
     def test_category_search_and_all_filtering(self):
         browser = FakeApp("Edge 浏览器", ("Network", "WebBrowser"), "上网")

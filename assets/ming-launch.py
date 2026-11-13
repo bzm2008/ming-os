@@ -1176,7 +1176,12 @@ def _launch_feedback_window(request, workarea=None, animated=True):
     panel.add_css_class("ming-launch-feedback")
     icon_name = "application-x-executable"
     if request.desktop_file:
-        entry = COMMON.parse_desktop_file(request.desktop_file)
+        # Feedback is optional: a stale or missing .desktop path must not abort
+        # the launch (the broker already guards its own parse the same way).
+        try:
+            entry = COMMON.parse_desktop_file(request.desktop_file)
+        except (OSError, ValueError):
+            entry = None
         if entry and entry.icon:
             icon_name = entry.icon
     # GTK4 没有 Gtk.IconSize：图标尺寸用 set_pixel_size() 指定。
