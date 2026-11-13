@@ -378,13 +378,15 @@ class TestDecideClick(unittest.TestCase):
         self.assertEqual(decision.action, dm.ACTION_NONE)
         self.assertEqual(decision.reason, "no-item")
 
-    def test_trash_item_launches_only_with_exec(self):
-        self.assertEqual(dm.decide_click(dm.trash_item()).action, dm.ACTION_NONE)
-        with_exec = dm.DockItem(dm.TRASH_KEY, region=dm.REGION_TRASH,
-                                exec_argv=["ming-files", "trash:///"])
-        decision = dm.decide_click(with_exec)
+    def test_trash_item_opens_trash(self):
+        # 回收站默认带启动约定（gio open trash://），点击即打开。
+        decision = dm.decide_click(dm.trash_item())
         self.assertEqual(decision.action, dm.ACTION_LAUNCH)
         self.assertEqual(decision.reason, "trash")
+        self.assertIn("trash://", decision.exec_argv)
+        # 没有启动命令的回收站项仍然什么都不做（不假装能打开）。
+        bare = dm.DockItem(dm.TRASH_KEY, region=dm.REGION_TRASH, exec_argv=[])
+        self.assertEqual(dm.decide_click(bare).action, dm.ACTION_NONE)
 
 
 # ---------------------------------------------------------------------------

@@ -29,7 +29,8 @@
 # 用户明确要求：老机器上放大动效卡。dock_model.DEFAULT_SETTINGS 的 zoom 默认
 # 已是 False（契约写 true，本实现刻意不同，见该文件 §1.4 注释）。本文件因此
 # **没有**任何 motion/hover 放大代码，也不读 zoom 键 —— 保留键是给设置页的。
-# 同理不做淡入淡出、不做 hover 动画：hover 只切 CSS 类（由 GTK 自己画）。
+# hover 只做一件事：背景色 100ms 淡入淡出（见 build_stylesheet）。
+# 不做位移、缩放、放大 —— 那些在 2GB 地板机上会卡。
 #
 # --- 为什么 _NET_ACTIVE_WINDOW 的发送器写在这里而不是 x11.py ---
 # x11.py 目前只有 set_override_redirect / set_window_type / raise_window /
@@ -68,6 +69,15 @@ NET_WM_STRUT_PARTIAL = "_NET_WM_STRUT_PARTIAL"
 WINDOW_TYPE_DOCK = "_NET_WM_WINDOW_TYPE_DOCK"
 
 DESKTOP_SUFFIX = ".desktop"
+
+# 右键菜单的动作 → 中文文案。顺序由 dock_model.menu_actions 决定，这里只负责显示。
+MENU_LABELS = {
+    model.MENU_PIN: "固定到 Dock",
+    model.MENU_UNPIN: "从 Dock 移除",
+    model.MENU_NEW_WINDOW: "新开窗口",
+    model.MENU_CLOSE_ALL: "关闭全部窗口",
+    model.MENU_OPEN_TRASH: "打开回收站",
+}
 # 契约 §2.3 的 app_id 是反向域名（os.ming.app.files），而 .desktop 文件名是
 # ming-files.desktop。两者之间的推导规则见 derive_app_id()。
 MING_DESKTOP_PREFIX = "ming-"
@@ -456,6 +466,67 @@ def send_active_window(xid, *, timestamp=0, source=x11_mod.SOURCE_PAGER,
                 pass
 
 
+NET_CLOSE_WINDOW = "_NET_CLOSE_WINDOW"
+
+
+def send_close_window(xid, *, timestamp=0, display=None, lib=None):
+    """请求 WM 关闭窗口 xid —— EWMH 的 _NET_CLOSE_WINDOW。
+
+    返回 True 表示消息已发出，不代表窗口已经关了。这是"关闭全部窗口"菜单
+    的执行器：对每个窗口发一次，由窗口管理器走正常的关闭流程（应用可以
+    弹"未保存"提示），而不是直接 XKillClient。
+    """
+    if not xid:
+        return False
+    own_display = display is None
+    if own_display:
+        lib = lib or _xlib()
+        if lib is None:
+            return False
+        try:
+            display = lib.XOpenDisplay(None)
+        except Exception:                    # noqa: BLE001
+            return False
+        if not display:
+            return False
+    try:
+        atom = _intern(display, lib, NET_CLOSE_WINDOW)
+        if not atom:
+            return False
+        root = lib.XDefaultRootWindow(display)
+        if not root:
+            return False
+        event = x11_mod.XEvent()
+        event.xclient.type = x11_mod.CLIENT_MESSAGE
+        event.xclient.serial = 0
+        event.xclient.send_event = 1
+        event.xclient.display = display
+        event.xclient.window = int(xid)
+        event.xclient.message_type = atom
+        event.xclient.format = 32
+        event.xclient.l0 = int(timestamp)
+        event.xclient.l1 = x11_mod.SOURCE_PAGER
+        event.xclient.l2 = 0
+        event.xclient.l3 = 0
+        event.xclient.l4 = 0
+        sent = lib.XSendEvent(
+            display, root, 0,
+            x11_mod.SUBSTRUCTURE_REDIRECT_MASK
+            | x11_mod.SUBSTRUCTURE_NOTIFY_MASK,
+            ctypes.byref(event))
+        lib.XFlush(display)
+        return bool(sent)
+    except Exception as exc:                 # noqa: BLE001
+        _log("warning: 发送 _NET_CLOSE_WINDOW 失败（xid=%s）: %s" % (xid, exc))
+        return False
+    finally:
+        if own_display:
+            try:
+                lib.XCloseDisplay(display)
+            except Exception:                # noqa: BLE001
+                pass
+
+
 def set_cardinal_array(display, lib, xid, name, values):
     """把一组 32 位整数写成窗口的 CARDINAL 数组属性（_NET_WM_STRUT_PARTIAL 用）。
 
@@ -566,6 +637,10 @@ def build_stylesheet(tokens):
     shadow = tokens.get_raw("shadow-dock", "none")
 
     radius = tokens.get_size("radius-lg", _FALLBACK_TOKEN["radius-lg"])
+    # 胶囊外形：窗口圆角用厚度的一半，视觉上就是一个完整的胶囊。
+    # 图标按钮仍用 radius-lg，两者分开，避免按钮被裁成半圆。
+    capsule = tokens.get_size("size-dock-item", 48) + 2 * tokens.get_size(
+        "space-3", 12)
     pad = tokens.get_size("space-1", 4)
     border_w = tokens.get_size("border-width", _FALLBACK_TOKEN["border-width"])
     caption = tokens.get_size("font-size-caption",
@@ -577,11 +652,12 @@ def build_stylesheet(tokens):
 /* ming-shell dock（M3 第 2 步）。**所有颜色都是令牌引用**：
  * >=GTK4.16 走 var(--ming-*)，4.14 走 @--ming-color-*（define-color）。
  * 尺寸来自 tokens.json（见 ming_shell/tokens.py:get_size）。
- * ⚠ 刻意没有 transition/animation：用户要求不做放大动效（见文件头）。 */
+ * 动效只保留一条：hover 时背景色 100ms 淡入淡出。
+ * 刻意没有位移、缩放、放大 —— 2GB 地板机上那些会卡（见文件头）。 */
 window.ming-dock {
   background-color: %(dock_bg)s;
   border: %(border_w)dpx solid %(border)s;
-  border-radius: %(radius)dpx;
+  border-radius: %(capsule)dpx;
   box-shadow: %(shadow)s;
 }
 .ming-dock-box {
@@ -600,6 +676,9 @@ button.ming-dock-item {
 /* 运行中 + 当前激活：用强调色的柔和底色，**不放大**（不动效） */
 button.ming-dock-item:hover {
   background-color: %(accent_soft)s;
+}
+button.ming-dock-item {
+  transition: background-color 100ms ease;
 }
 button.ming-dock-item.ming-dock-item-active {
   background-color: %(accent_soft)s;
@@ -648,6 +727,7 @@ button.ming-dock-item.ming-dock-item-invalid {
         "border": border,
         "border_w": border_w,
         "radius": radius,
+        "capsule": capsule,
         "pad": pad,
         "shadow": shadow,
         "accent": accent,
@@ -750,8 +830,33 @@ class Dock:
         self.window.connect("close-request", self._on_close_request)
 
         self._build_content()
+        self._install_actions()
         self._apply_tokens()
         self._fit_to_screen()
+
+    def _install_actions(self):
+        """注册右键菜单和"更多"列表用的动作。
+
+        PopoverMenu 的动作名是 "dock.xxx"，所以动作组的前缀必须是 "dock"。
+        动作挂在窗口上而不是应用上：dock 不是 ApplicationWindow，应用级动作
+        它收不到。
+        """
+        # 假 GTK（测试）没有 SimpleActionGroup：菜单动作注册不了，但其余
+        # 接线仍要能测。真 GTK 环境里这个分支不会走到。
+        factory = getattr(Gio, "SimpleActionGroup", None)
+        if factory is None:
+            return
+        group = factory()
+        for name in (model.MENU_PIN, model.MENU_UNPIN, model.MENU_NEW_WINDOW,
+                     model.MENU_CLOSE_ALL, model.MENU_OPEN_TRASH):
+            action = Gio.SimpleAction.new(name, None)
+            action.connect("activate", self._on_menu_action, name)
+            group.add_action(action)
+        folded = Gio.SimpleAction.new("open-folded",
+                                      GLib.VariantType.new("i"))
+        folded.connect("activate", self._on_open_folded)
+        group.add_action(folded)
+        self.window.insert_action_group("dock", group)
 
     # -- 令牌 ---------------------------------------------------------
     def _token(self, name):
@@ -839,15 +944,29 @@ class Dock:
             child = self.box.get_first_child()
 
     # -- 几何 ---------------------------------------------------------
-    def geometry(self):
-        """dock 窗口矩形 (x, y, width, height) —— 全部由模型算，本文件不算。"""
-        x, y, width, height = monitor_geometry()
-        thickness = model.dock_thickness(
+    def _thickness(self):
+        """胶囊的厚度（图标 + 内边距 + 边框），模型算。"""
+        return model.dock_thickness(
             self.icon_size(),
             padding=self._token("space-3"),
             border=self._token("border-width"))
+
+    def geometry(self):
+        """dock 窗口矩形 (x, y, width, height) —— 全部由模型算，本文件不算。
+
+        胶囊外形：窗口只占内容那么长，居中，离屏幕边缘留 space-3 的空隙。
+        内容长度按"当前项数"算；还没有项时（首次 place，刷新还没跑）按默认
+        固定项数估算，避免窗口先铺满再缩回来闪一下。
+        """
+        x, y, width, height = monitor_geometry()
+        thickness = self._thickness()
+        count = len(self._items) or len(model.default_pinned())
+        extent = model.dock_content_extent(
+            count, self.icon_size(), self._token("space-2"),
+            margin=self._token("space-3"))
         return model.dock_geometry(x, y, width, height, self.position(),
-                                   thickness)
+                                   thickness, inset=self._token("space-3"),
+                                   content_extent=extent)
 
     def _fit_to_screen(self):
         """按 geometry() 设窗口尺寸。返回 (x, y, w, h)。"""
@@ -935,12 +1054,16 @@ class Dock:
         """
         if not self._xid or self._display is None or self._lib is None:
             return False
-        _, _, width, height = self.geometry()
-        thickness = model.dock_thickness(
-            self.icon_size(),
-            padding=self._token("space-3"),
-            border=self._token("border-width"))
-        values = model.strut_values(self.position(), width, height, thickness)
+        gx, gy, gw, gh = self.geometry()
+        _, _, sw, sh = monitor_geometry()
+        # 胶囊只占一段：strut 的区间收窄到它实际占用的范围，最大化窗口
+        # 只需要让出这一段，而不是整条屏幕边。
+        if self.position() in ("left", "right"):
+            occupied = (gy, gy + gh - 1)
+        else:
+            occupied = (gx, gx + gw - 1)
+        values = model.strut_values(self.position(), sw, sh, self._thickness(),
+                                    occupied=occupied)
         return set_cardinal_array(
             self._display, self._lib, self._xid, NET_WM_STRUT_PARTIAL, values)
 
@@ -1111,6 +1234,8 @@ class Dock:
         button.set_tooltip_text(self._tooltip(item))
         button.set_child(self._build_item_content(item))
         button.connect("clicked", self._on_item_clicked, item)
+        self._attach_menu(button, item)
+        self._attach_drag(button, item)
         return button
 
     @staticmethod
@@ -1190,6 +1315,101 @@ class Dock:
             self._last_index[item.key] = decision.cycle_index
         return self.dispatch(decision)
 
+    # -- 右键菜单 -----------------------------------------------------
+    def _attach_menu(self, button, item):
+        """给图标挂右键菜单。菜单内容完全由 model.menu_actions 决定。
+
+        没有动作的项（"更多"折叠项）不挂菜单，避免弹出一个空菜单。
+        """
+        actions = model.menu_actions(item)
+        if not actions:
+            return
+        menu = Gio.Menu()
+        for action in actions:
+            menu.append(MENU_LABELS.get(action, action),
+                        "dock.%s" % action)
+        popover = Gtk.PopoverMenu.new_from_model(menu)
+        popover.set_parent(button)
+        popover.set_has_arrow(False)
+        button._dock_popover = popover
+        gesture = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
+        gesture.connect("pressed", self._on_right_click, item, popover)
+        button.add_controller(gesture)
+
+    def _on_right_click(self, _gesture, _n, x, y, item, popover):
+        """右键按下：弹出菜单，并把这次的目标记下来供动作回调读取。"""
+        self._menu_target = item
+        rect = Gdk.Rectangle()
+        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
+        popover.set_pointing_to(rect)
+        popover.popup()
+
+    def _on_menu_action(self, _action, _param, name):
+        """菜单动作分派。目标是弹出菜单时记下的那个图标。"""
+        item = getattr(self, "_menu_target", None)
+        if item is None:
+            return
+        if name == model.MENU_PIN:
+            self._pinned = model.pin_item(self._pinned, item)
+            self._persist_pinned()
+        elif name == model.MENU_UNPIN:
+            self._pinned = model.unpin_item(self._pinned, item.app_id)
+            self._persist_pinned()
+        elif name in (model.MENU_NEW_WINDOW, model.MENU_OPEN_TRASH):
+            launch_argv(item.exec_argv)
+            return
+        elif name == model.MENU_CLOSE_ALL:
+            for xid in list(item.xids):
+                send_close_window(xid, display=self._display, lib=self._lib)
+        self.refresh()
+
+    def _persist_pinned(self):
+        """把固定列表写回 settings.json 的 dock.pinned。
+
+        写失败只记日志，不打断交互：内存里的顺序已经改了，下次启动会
+        回到上次成功写入的状态，这是可以接受的降级。
+        """
+        try:
+            from . import settings as settings_mod
+            settings_mod.write_dock_pinned(self._pinned)
+        except Exception as exc:             # noqa: BLE001
+            _log("warning: 固定列表写回失败: %s" % exc)
+
+    # -- 拖动排序 -----------------------------------------------------
+    def _attach_drag(self, button, item):
+        """固定项可以拖动重排。运行区的图标没有固定顺序，不参与拖动。"""
+        if not item.pinned:
+            return
+        source = Gtk.DragSource()
+        source.set_actions(Gdk.DragAction.MOVE)
+        source.connect("prepare", self._on_drag_prepare, item)
+        button.add_controller(source)
+        # GObject 只在这里用到，不放模块顶部：测试用的假 gi 没有这个模块，
+        # 放顶部会让整份呈现层测试无法导入。真 GTK 环境里它一定存在；
+        # 假环境里拖动不可用，跳过即可，不影响其余接线。
+        try:
+            from gi.repository import GObject
+        except ImportError:
+            return
+        target = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
+        target.connect("drop", self._on_drop, item)
+        button.add_controller(target)
+
+    def _on_drag_prepare(self, _source, _x, _y, item):
+        """开始拖动：把 app_id 放进拖动数据。"""
+        return Gdk.ContentProvider.new_for_value(item.app_id)
+
+    def _on_drop(self, _target, value, _x, _y, item):
+        """放下：把被拖的固定项插到目标位置，写回并重绘。"""
+        moved = str(value or "")
+        if not moved or moved == item.app_id:
+            return False
+        self._pinned = model.reorder_pinned(self._pinned, moved, item.app_id)
+        self._persist_pinned()
+        self.refresh()
+        return True
+
+    # -- 点击 ---------------------------------------------------------
     def dispatch(self, decision):
         """按 ClickDecision.action 分派 —— **四路，不做任何额外判断**。
 
@@ -1204,6 +1424,9 @@ class Dock:
             return model.ACTION_NONE
         action = decision.action
         if action == model.ACTION_LAUNCH:
+            if decision.reason == "overflow":
+                self._popup_overflow(decision.item_key)
+                return action
             launch_argv(decision.exec_argv)
             return action
         if action in (model.ACTION_ACTIVATE, model.ACTION_CYCLE):
@@ -1214,6 +1437,40 @@ class Dock:
                                display=self._display, lib=self._lib)
             return action
         return model.ACTION_NONE
+
+    def _popup_overflow(self, key):
+        """弹出"更多"里被折叠的应用列表。点其中一项就按普通图标的规则处理。
+
+        没有被折叠的内容时不弹（空菜单比没有菜单更让人困惑）。
+        """
+        item = next((i for i in self._items if i.key == key and i.overflow), None)
+        if item is None or not item.folded:
+            return
+        menu = Gio.Menu()
+        for index, folded in enumerate(item.folded):
+            menu.append(folded.name or folded.app_id,
+                        "dock.open-folded(%d)" % index)
+        button = next((b for b, i in zip(self._buttons, self._items)
+                       if i.key == key), None)
+        if button is None:
+            return
+        popover = Gtk.PopoverMenu.new_from_model(menu)
+        popover.set_parent(button)
+        popover.set_has_arrow(False)
+        self._overflow_items = list(item.folded)
+        self._overflow_popover = popover
+        popover.popup()
+
+    def _on_open_folded(self, _action, param):
+        """"更多"列表里点了一项：按普通图标的点击规则处理。"""
+        index = param.get_int32() if param is not None else -1
+        folded = getattr(self, "_overflow_items", [])
+        if not 0 <= index < len(folded):
+            return
+        popover = getattr(self, "_overflow_popover", None)
+        if popover is not None:
+            popover.popdown()
+        self._on_item_clicked(None, folded[index])
 
     # -- PropertyNotify 订阅 ------------------------------------------
     def subscribe(self):

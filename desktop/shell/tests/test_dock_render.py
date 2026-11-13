@@ -202,6 +202,12 @@ def _install_fake_gi(calls):
                     return m
             return monitors.get_item(0) if monitors.get_n_items() else None
 
+    class Menu(Rec):
+        """Gio.Menu 替身：append 接受 (标签, 动作) 两个参数。"""
+
+        def append(self, label, action):
+            calls.append(("menu_append", (label, action)))
+
     class AppInfo:
         @staticmethod
         def create_from_commandline(commandline, name, flags):
@@ -217,14 +223,33 @@ def _install_fake_gi(calls):
     fake_gi = types.ModuleType("gi")
     fake_gi.require_version = lambda *a: calls.append(("require_version", a))
     repo = types.ModuleType("gi.repository")
+    class _Gesture(Rec):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+
+    class _Popover(Rec):
+        @staticmethod
+        def new_from_model(model):
+            calls.append(("popover_from_model", ()))
+            return _Popover()
+
     repo.Gtk = types.SimpleNamespace(
         Window=Window, Box=Rec, Button=Rec, Label=Label, Image=Image,
         Overlay=Rec, CssProvider=CssProvider, StyleContext=StyleContext,
+        PopoverMenu=_Popover, DragSource=Rec, DropTarget=Rec,
+        GestureClick=_Gesture,
         Orientation=types.SimpleNamespace(HORIZONTAL=0, VERTICAL=1),
         Align=types.SimpleNamespace(FILL=0, CENTER=1, START=2, END=3),
         STYLE_PROVIDER_PRIORITY_APPLICATION=600,
     )
-    repo.Gdk = types.SimpleNamespace(Display=Display)
+    repo.Gdk = types.SimpleNamespace(
+        Display=Display,
+        BUTTON_SECONDARY=3,
+        DragAction=types.SimpleNamespace(MOVE=1),
+        Rectangle=Rec,
+        ContentProvider=types.SimpleNamespace(
+            new_for_value=lambda v: ("content", v)),
+    )
     repo.GLib = types.SimpleNamespace(
         PRIORITY_DEFAULT=0,
         IOCondition=types.SimpleNamespace(IN=1, HUP=2),
@@ -236,6 +261,7 @@ def _install_fake_gi(calls):
     repo.Gio = types.SimpleNamespace(
         AppInfo=AppInfo,
         AppInfoCreateFlags=types.SimpleNamespace(NONE=0),
+        Menu=Menu,
     )
     fake_gi.repository = repo
 
@@ -465,13 +491,18 @@ class TestGeometry(DockRenderTest):
         dock = self.make_dock()
         x, y, width, height = dock.geometry()
         thickness = self.model.dock_thickness(48, padding=12, border=1)
+        # 胶囊外形：窗口只占内容那么长，居中，离底边留 space-3 的空隙。
+        # 还没有项时按默认固定项数估算内容长度。
+        extent = self.model.dock_content_extent(
+            len(self.model.default_pinned()), 48, 8, margin=12)
         expected = self.model.dock_geometry(0, 0, 1920, 1080, "bottom",
-                                            thickness)
+                                            thickness, inset=12,
+                                            content_extent=extent)
         self.assertEqual((x, y, width, height), expected)
-        # bottom → 贴底、铺满宽
-        self.assertEqual(width, 1920)
+        self.assertLess(width, 1920)          # 不再铺满整条边
         self.assertEqual(height, thickness)
-        self.assertEqual(y, 1080 - thickness)
+        self.assertEqual(x, (1920 - width) // 2)   # 水平居中
+        self.assertEqual(y, 1080 - thickness - 12)  # 离底边留空隙
 
     def test_icon_size_follows_settings_then_token(self):
         dock = self.make_dock(settings={"icon_size": 64})
@@ -905,11 +936,22 @@ class TestStylesheet(DockRenderTest):
         self.assertEqual(self.dock_mod.build_stylesheet(None), "")
 
     def test_stylesheet_has_no_zoom_animation(self):
-        """用户明确要求：不做 plank 那种鼠标划过放大（老机器卡）。"""
+        """不做 plank 那种鼠标划过放大（老机器卡）。
+
+        唯一允许的动效是背景色淡变：hover 高亮从"瞬间跳变"变成 100ms 过渡，
+        只改颜色、不改位置和尺寸，软件渲染下开销可以忽略。位移、缩放、
+        关键帧动画仍然禁止。
+        """
         css = self._strip_comments(self.dock_mod.build_stylesheet(self.tokens))
-        for banned in ("transition", "animation", "scale", "transform"):
+        for banned in ("animation", "scale", "transform"):
             self.assertNotIn(banned, css,
                              "dock 样式里不该有动效属性 %r" % banned)
+        # transition 只允许作用在 background-color 上。
+        import re as _re
+        for line in css.splitlines():
+            if "transition" in line:
+                self.assertIn("background-color", line,
+                              "只允许背景色过渡，不允许 %r" % line.strip())
 
     def test_no_motion_code_in_module(self):
         """呈现层不得有任何 hover 放大逻辑（zoom 键保留但本层不读）。"""

@@ -106,6 +106,17 @@ REGION_PINNED = "pinned"
 REGION_RUNNING = "running"
 REGION_TRASH = "trash"
 
+# 右键菜单动作（呈现层按这些字符串分派，不自己判断能不能做）。
+MENU_PIN = "pin"
+MENU_UNPIN = "unpin"
+MENU_NEW_WINDOW = "new-window"
+MENU_CLOSE_ALL = "close-all"
+MENU_OPEN_TRASH = "open-trash"
+
+# 回收站的启动约定：呈现层见到这个 argv 就用 Gio 打开 trash://，
+# 不依赖某个具体的文件管理器可执行文件是否存在。
+TRASH_EXEC = ("gio", "open", "trash://")
+
 # 回收站项的固定 key / 图标名（契约 §1.4 show_trash 默认 true）。
 TRASH_KEY = "os.ming.app.trash"
 TRASH_ICON = "user-trash-symbolic"
@@ -510,13 +521,14 @@ class DockItem:
 
     __slots__ = ("key", "app_id", "name", "icon", "count", "xids", "pinned",
                  "running", "active", "badge", "index", "first_seen", "region",
-                 "desktop_file", "invalid", "exec_argv", "indicator", "overflow")
+                 "desktop_file", "invalid", "exec_argv", "indicator", "overflow",
+                 "folded")
 
     def __init__(self, key, app_id="", name="", icon=PLACEHOLDER_ICON, count=0,
                  xids=None, pinned=False, running=False, active=False,
                  index=-1, first_seen=-1, region=REGION_RUNNING,
                  desktop_file="", invalid=False, exec_argv=None,
-                 indicator="none", overflow=False):
+                 indicator="none", overflow=False, folded=None):
         self.key = key
         self.app_id = app_id or key
         self.name = name
@@ -540,6 +552,8 @@ class DockItem:
         # "更多"折叠项标记：decide_click 见到它就走 LAUNCH（打开折叠列表），
         # **绝不**按窗口数循环 —— 它的 count 是"被折叠的应用数"，不是窗口数。
         self.overflow = bool(overflow)
+        # "更多"项携带被折叠的应用列表，呈现层点开时直接用，不用再算一遍。
+        self.folded = list(folded or [])
 
     @property
     def window_count(self):
@@ -846,6 +860,7 @@ def build_dock_items(pinned, windows, entries, active_xid=None, *,
                 index=len(items),
                 region=REGION_RUNNING,
                 overflow=True,
+                folded=folded,
             ))
 
     for position, item in enumerate(items):
@@ -872,7 +887,7 @@ def trash_item(index=-1):
         running=False,
         index=index,
         region=REGION_TRASH,
-        exec_argv=[],
+        exec_argv=list(TRASH_EXEC),
     )
 
 
@@ -1005,6 +1020,63 @@ def decide_click(item, active_xid=None, last_index=-1):
                          cycle_total=total, reason="multi-window")
 
 
+def menu_actions(item):
+    """右键菜单里该出现哪些动作，按显示顺序。
+
+    · 回收站：只有"打开回收站"。
+    · "更多"折叠项：没有菜单（它自己就是一个列表）。
+    · 普通项：固定/取消固定、新开窗口（有启动命令时）、关闭全部（有窗口时）。
+    · 失效的固定项（.desktop 丢了）：只留"取消固定"，不能再启动或关闭。
+    · launcher 不可取消固定（契约 §2.3）。
+    """
+    if item is None or item.overflow or item.key == OVERFLOW_KEY:
+        return []
+    if item.region == REGION_TRASH:
+        return [MENU_OPEN_TRASH]
+    actions = []
+    if item.pinned and item.app_id not in UNREMOVABLE_APP_IDS:
+        actions.append(MENU_UNPIN)
+    elif not item.pinned:
+        actions.append(MENU_PIN)
+    if not item.invalid and item.exec_argv:
+        actions.append(MENU_NEW_WINDOW)
+    if item.window_count > 0:
+        actions.append(MENU_CLOSE_ALL)
+    return actions
+
+
+def pin_item(pinned, item):
+    """把一个运行中的应用追加到固定列表末尾。已固定或没有 app_id 则原样返回。"""
+    pairs = list(normalize_pinned(pinned))
+    if item is None or not item.app_id or item.app_id in dict(pairs):
+        return pairs
+    return pairs + [(item.app_id, item.desktop_file or "")]
+
+
+def unpin_item(pinned, app_id):
+    """从固定列表移除一项。launcher 不可移除（契约 §2.3），返回原列表。"""
+    pairs = list(normalize_pinned(pinned))
+    if app_id in UNREMOVABLE_APP_IDS:
+        return pairs
+    return [pair for pair in pairs if pair[0] != app_id]
+
+
+def reorder_pinned(pinned, moved_id, target_id):
+    """把 moved_id 拖到 target_id 的位置上。
+
+    只重排固定项；moved 或 target 不在固定列表里时原样返回（运行区的图标
+    没有固定顺序，拖它没有意义）。
+    """
+    pairs = list(normalize_pinned(pinned))
+    ids = [pair[0] for pair in pairs]
+    if moved_id not in ids or target_id not in ids or moved_id == target_id:
+        return pairs
+    moved = pairs.pop(ids.index(moved_id))
+    ids = [pair[0] for pair in pairs]
+    pairs.insert(ids.index(target_id), moved)
+    return pairs
+
+
 def _index_of(xid, xids):
     """xid 在 xids 里的下标（找不到/为 0 → None）。"""
     if xid is None or not xids:
@@ -1131,14 +1203,33 @@ def layout_items(count, item_size, spacing, available, *, margin=0,
     return slots, used, overflow
 
 
+def dock_content_extent(count, item_size, spacing, *, margin=0):
+    """胶囊沿排布轴的长度：项数 × 槽宽 + 间距 + 两侧内边距。
+
+    count <= 0 时返回 0（没有内容就不占空间）。
+    """
+    count = int(count or 0)
+    if count <= 0:
+        return 0
+    item_size = max(1, int(item_size or 0))
+    spacing = max(0, int(spacing or 0))
+    margin = max(0, int(margin or 0))
+    return count * item_size + (count - 1) * spacing + 2 * margin
+
+
 def dock_geometry(screen_x, screen_y, screen_width, screen_height, position,
-                  thickness, *, inset=0):
+                  thickness, *, inset=0, content_extent=None):
     """dock 窗口在**主显示器**上的矩形 (x, y, width, height)。
 
     契约 §1.4 `dock.position` ∈ {bottom, left, right}（不支持 top：避免与顶栏冲突）。
     多显示器：调用方传入的必须是**主显示器**的 geometry（Gdk.Monitor.is_primary()），
     不是 root 窗口的宽高 —— root 可能横跨所有屏，用 root 会让 dock 跑到副屏上
     （顶栏 panel.py 的 _screen_width() 已有同样的教训）。
+
+    **胶囊外形**（2026-11-14 用户决定）：给了 `content_extent` 时，窗口只占内容
+    那么长，沿排布轴居中，并离屏幕边缘留 `inset` 的空隙 —— 不再铺满整条边。
+    不给时保持旧行为（铺满），这样旧调用方和旧测试不受影响。
+    内容比屏幕还长时钳到屏幕内（inset 让位），由 layout_items 负责压缩与溢出。
     """
     screen_width = max(1, int(screen_width or 1))
     screen_height = max(1, int(screen_height or 1))
@@ -1148,13 +1239,25 @@ def dock_geometry(screen_x, screen_y, screen_width, screen_height, position,
     inset = max(0, int(inset or 0))
     x, y = int(screen_x or 0), int(screen_y or 0)
 
+    if content_extent is None:
+        if position == "left":
+            return (x, y, thickness, screen_height)
+        if position == "right":
+            return (x + screen_width - thickness, y, thickness, screen_height)
+        return (x + inset, y + screen_height - thickness,
+                max(1, screen_width - 2 * inset), thickness)
+
+    extent = max(1, int(content_extent or 1))
     if position == "left":
-        return (x, y, thickness, screen_height)
+        span = min(extent, max(1, screen_height - 2 * inset))
+        return (x + inset, y + (screen_height - span) // 2, thickness, span)
     if position == "right":
-        return (x + screen_width - thickness, y, thickness, screen_height)
-    # bottom（默认）：贴底、铺满宽度；inset 是左右留白（不参与布局）。
-    return (x + inset, y + screen_height - thickness,
-            max(1, screen_width - 2 * inset), thickness)
+        span = min(extent, max(1, screen_height - 2 * inset))
+        return (x + screen_width - thickness - inset,
+                y + (screen_height - span) // 2, thickness, span)
+    span = min(extent, max(1, screen_width - 2 * inset))
+    return (x + (screen_width - span) // 2, y + screen_height - thickness - inset,
+            span, thickness)
 
 
 def dock_axis_extent(position, width, height):
@@ -1181,7 +1284,7 @@ def dock_thickness(icon_size, *, padding=None, border=1):
 
 
 def strut_values(position, screen_width, screen_height, thickness,
-                 *, monitor_x=0, monitor_y=0):
+                 *, monitor_x=0, monitor_y=0, occupied=None):
     """_NET_WM_STRUT_PARTIAL 的 12 个值（契约 §1.4 hide_mode 硬约束）。
 
     EWMH 顺序：left, right, top, bottom, left_start_y, left_end_y,
@@ -1191,6 +1294,9 @@ def strut_values(position, screen_width, screen_height, thickness,
     hide_mode 的硬约束由调用方保证（never → 常写；intellihide/autohide →
     隐藏时**必须清零**；全屏期间无论何种模式都清零）。所以本函数只负责
     "显示时的值"，清零用 `strut_values(..., thickness=0)` 得到全 0。
+
+    `occupied=(start, end)` 是胶囊实际占用的区间（屏幕坐标，含两端）。
+    给了它，最大化窗口只让出这一段而不是整条边；不给则占满整条边（旧行为）。
     """
     thickness = max(0, int(thickness or 0))
     screen_width = max(1, int(screen_width or 1))
@@ -1206,9 +1312,23 @@ def strut_values(position, screen_width, screen_height, thickness,
     else:
         bottom = thickness
 
-    # 起止区间用整个屏幕（v1 单显示器；多屏时由 wm 侧按 monitor 收窄）。
+    if occupied:
+        start = max(0, int(occupied[0]))
+        end = max(start, int(occupied[1]))
+    else:
+        start, end = 0, -1
+
+    def span(axis_end):
+        lo = start if occupied else 0
+        hi = end if occupied else axis_end
+        return max(0, min(lo, axis_end)), max(0, min(hi, axis_end))
+
+    ly0, ly1 = span(screen_height - 1)
+    ry0, ry1 = span(screen_height - 1)
+    tx0, tx1 = span(screen_width - 1)
+    bx0, bx1 = span(screen_width - 1)
     return (left, right, top, bottom,
-            0, screen_height - 1,      # left 的 y 区间
-            0, screen_height - 1,      # right 的 y 区间
-            0, screen_width - 1,       # top 的 x 区间
-            0, screen_width - 1)       # bottom 的 x 区间
+            ly0, ly1,                  # left 的 y 区间
+            ry0, ry1,                  # right 的 y 区间
+            tx0, tx1,                  # top 的 x 区间
+            bx0, bx1)                  # bottom 的 x 区间
