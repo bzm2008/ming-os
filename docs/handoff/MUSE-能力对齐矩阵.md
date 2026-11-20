@@ -17,10 +17,10 @@
 |---|---|---|---|---|
 | ARCH | 权限/凭据为独立服务，agent daemon 不能绕过（5） | `system/ming-sentinel` 独立进程，`os.ming.Sentinel1` | ◐ | 权限独立有；**凭据服务（authd/vault）没有** |
 | PERM | 审批服务、修改后放行、多级作用域、强类型载荷、审计（24） | `RequestPermission → (approved, modified_args)`；5 种作用域 `once/session/task/timed/forever`；`~/.config/ming/sentinel.db` | ◐ | `system/ming-sentinel/ming-sentinel:13,33,61` |
-| EXEC | 任务持久、任务/运行分离、活动到命令与路径（22） | `tasks` / `runs` / `activities` 三表 | ◐ | `apps/ming-agent/lib/tasks.mjs:7-21`；Lead 实测写入 tasks 6 行 / runs 6 行 / activities 递增 |
+| EXEC | 任务持久、任务/运行分离、活动到命令与路径（22） | `tasks` / `runs` / `activities` 三表 + `trigger_source/trigger_reason` 溯源 | ● | `apps/ming-agent/lib/tasks.mjs`；Lead 实测写入与状态，EXEC-004/005/006/007 均对齐（goals/调度器/子 agent 仍缺，见 §4） |
 | NODE | 设备注册 + 能力协商、服务端驱动 UI（5） | `mobile-server.py`：Bearer token、`register` + `capabilities`、`query_tasks` | ◐ | Lead 实测：错 token→401，未注册→`Invalid mobile request.`，注册→`registered` |
-| REL | iframe sandbox + MessagePort + **逐帧 frameSecret**（22） | `app-editor`：CSP `default-src 'none'` + `sandbox="allow-scripts"` + MessagePort | ◐ | `app-editor/preview-security.mjs:9,19`；**原实现无逐帧密钥、targetOrigin 为 `'*'`** |
-| CHAT | 四族流式事件、工具进度可见、压缩可见、seq/lane（11） | Pi 自身有流式输出与工具执行 | ◐ | **没有把事件契约暴露给前端** |
+| REL | iframe sandbox + MessagePort + **逐帧 frameSecret**（22） | `app-editor`：CSP `default-src 'none'` + `sandbox` + v2 逐帧密钥；子帧 shim `preview-client.mjs` | ● | 真 Electron 离屏自检：正例 `{"ok":true,"result":{"apiVersion":2,"mode":"preview"}}` exit 0；反例 `{"ok":false,"error":"Preview rejected a request without a frame secret."}` exit 1 |
+| CHAT | 四族流式事件、工具进度可见、压缩可见、seq/lane（11） | `os.ming.AI1.Stream` + `StreamDelta/StreamDone/StreamError`；浏览器侧边栏增量追加 | ◐ | 契约与消费端已落地；**seq/lane 幂等与压缩事件尚未做，Debian 真机未验** |
 | FS | 文件 API（stats/library/export/thumbnail/raw 通配）（3） | `assets/ming-files.py` + `ming-files-model.py`：枚举/搜索/复制/移动/取消/进度 | ◐ | 桌面级够用；无 HTTP API 形态 |
 | RPC | 414 方法 / 88 命名空间注册表（6） | D-Bus：`Chat`/`CheckQuota`/`GetStatus` + sentinel 2 方法 | ○ | 架构不同，不追求对齐 |
 
@@ -50,14 +50,16 @@
 
 ## 4. 差距与优先级
 
-**P0（安全/正确性，成本低）**
-1. **REL-004**：预览通道逐帧密钥 + `event.source`/`origin` 校验（原 `'*'` 无校验）
-2. **EXEC-007**：`activities` 加 `trigger_source` / `trigger_reason`（`runs.source` 已有，活动层缺）
+**P0（已全部完成，2026-11-21）**
+1. ~~REL-004：预览通道逐帧密钥 + `event.source`/`origin` 校验~~ ✅ 真 Electron 正反例均通过
+2. ~~EXEC-007：`activities` 加 `trigger_source` / `trigger_reason`~~ ✅ 幂等迁移 + 回填
 
-**P1（体验/产品，需产品范围决定）**
-3. CHAT-002/UIX-004：把"正在读取/搜索/生成"的工具进度暴露给侧边栏（`os.ming.AI1.Chat` 是一次性返回，不许假装流式）
-4. PERM-014：审批按操作类型渲染（文件写入/删除/命令/网络分别显示关键字段）
-5. PERM-023：审批与策略变更的审计事件
+**P1（进展，2026-11-21）**
+3. ~~CHAT-002：流式~~ ✅ `Stream` + 三信号 + 侧边栏增量渲染；仍缺 seq/lane 幂等与压缩事件
+4. ~~PERM-014：审批按类型渲染~~ ✅ 文件写入/删除/命令/网络分别显示关键字段
+5. ~~PERM-023：审计事件~~ ✅ audit 表 + `--audit` 查询
+6. ~~PERM-004：审批"稍后再说"~~ ✅ snoozed 表 + `--snoozed/--unsnooze`，到期后下次请求重问
+7. UIX-004 只做了轻量版（三态 + 人话错误），真流式之外的动词化工具进度未做
 6. CONN / CRED：若首版要接网盘/股票/邮箱，必须先有连接器与凭据服务；不做则写进非目标
 
 **P2（后置或不做）**

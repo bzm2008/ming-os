@@ -82,6 +82,18 @@
 - 复验（Lead，真网络）：同一提示现在返回 `我无法执行命令。`，**没有任何伪造数字**；`echo hi` 同样被正确拒绝
 - 注意：这是系统提示约束，不是硬保证；README 已如实写明这一点
 
+**预览/流式/审批的第三轮对齐（2026-11-21）**
+- 预览通道：v2 逐帧密钥 + `event.source`/`origin` 校验；子帧侧补了 `preview-client.mjs` 注入 shim。
+  **真 Electron 离屏自检已通过**：正例 `{"ok":true,"result":{"apiVersion":2,"mode":"preview"},"elapsedMs":802}` exit 0，
+  反例 `{"ok":false,"error":"Preview rejected a request without a frame secret."}` exit 1
+- Electron 二进制：npm 的策略跳过了 postinstall，用
+  `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ node node_modules/electron/install.js` 装好
+- AI 流式：`os.ming.AI1` 新增 `Stream(prompt,options)->stream_id` + `StreamDelta/StreamDone/StreamError`，
+  并发上限 4、终态只发一次、活跃流豁免空闲退出；浏览器侧边栏消费增量逐段追加
+- 审批：按操作类型渲染（写入/删除/命令/网络）；新增 audit 表 + `--audit`；新增 snooze +
+  `--snoozed/--unsnooze`，到期后下一次匹配请求重问
+- 验收：`pytest` system 43 passed / browser 20 passed / agent 41 passed；全仓 0 失败
+
 **构建门的功能性验证（Lead 做，不只编译）**
 - 我把 gate 里的 helper + 新 agent 门抽出来，用合成 rootfs 实跑：
   ① 正常合成 rootfs（4 个可执行文件由非 root 持有）→ 只报 4 条 uid 归属错误，其余全过；
@@ -136,8 +148,10 @@ $ PYTHONPATH="$PWD/tests" python -m pytest tests/ -q --import-mode=importlib
 **欠账**：`tests/test_ming_agent_bridge.py`、`test_ming_agent_runtime.py`、`test_ming_agent_service.py`、
 `test_ming_agent_store_bridge.py` 仍在测资产目录里的旧实现（现在都是 deprecated 但测试仍绿）。
 删除旧 `assets/ming-agent*.py` 时必须同步删除这四个测试文件。
-- Electron 依赖在构建机上的真实下载（macOS 宿主的 npm 会因 allowScripts 策略跳过 postinstall，
-  `install-system.sh` 已改为缺二进制时主动补装并支持 `ELECTRON_MIRROR` / `ELECTRON_CACHE`，但未在 Debian 跑过）
+- Electron 依赖在 **Debian 构建机**上的真实下载（macOS 宿主已用 npmmirror 装好并跑通离屏自检；
+  `install-system.sh` 已支持 `ELECTRON_MIRROR` / `ELECTRON_CACHE`，但未在 Debian 跑过）
+- `os.ming.AI1.Stream` 的**真实 D-Bus 信号投递**（macOS 无会话 D-Bus，测试用假 bus 覆盖）
+- Firefox 侧边栏消费真流式（需 Debian 上真 Firefox ESR + 会话 D-Bus）
 
 ### 0.3.4 待拍板
 
