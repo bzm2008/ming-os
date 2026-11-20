@@ -30,7 +30,7 @@ export function mobileDispatch({ store, sharedDirectory, approve = requestPermis
     }
     if (request.type === 'query_tasks') {
       if (request.filter !== undefined && !taskStatuses.includes(request.filter)) throw new Error('Invalid task filter.');
-      return { type: 'tasks', tasks: store.list(request.filter).map(({ title, ...task }) => task) };
+      return { type: 'tasks', tasks: store.list(request.filter).map(({ job_id, status, created_at }) => ({ job_id, status, created_at })) };
     }
     if (request.type !== 'execute' || request.command !== 'open_file') throw new Error('Unsupported mobile command.');
     if (!sharedDirectory) throw new Error('No mobile document directory configured.');

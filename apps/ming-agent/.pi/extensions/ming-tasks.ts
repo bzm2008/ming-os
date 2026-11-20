@@ -15,7 +15,8 @@ export default function (pi: ExtensionAPI) {
   pi.on('before_agent_start', (event) => { prompt = event.messageType === 'user' ? event.prompt : ''; });
   pi.on('agent_start', () => {
     if (active) return;
-    active = db().begin(prompt || 'Pi agent turn', replay ? 'rerun' : 'pi', replay?.jobId);
+    active = db().begin(prompt || 'Pi agent turn', replay ? 'rerun' : 'pi', replay?.jobId,
+      replay ? `Rerun requested for job_id ${replay.jobId}` : null);
     toolFailed = false;
     agentFailed = false;
   });
@@ -54,13 +55,13 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.registerTool({
-    name: 'list_tasks', label: 'List tasks', description: 'List up to 100 recent Ming tasks.',
+    name: 'list_tasks', label: 'List tasks', description: 'List up to 100 recent Ming tasks and their latest run triggers.',
     parameters: objectSchema({ filter: { type: 'string', enum: taskStatuses } }, []),
     async execute(_id, { filter }) { return toolResult(db().list(filter)); },
   });
 
   pi.registerTool({
-    name: 'get_task_status', label: 'Task status', description: 'Get task status and recent runs.',
+    name: 'get_task_status', label: 'Task status', description: 'Get task status, recent runs and their activity triggers.',
     parameters: objectSchema({ job_id: { type: 'string' } }),
     async execute(_id, { job_id: jobId }) {
       const task = db().status(jobId);

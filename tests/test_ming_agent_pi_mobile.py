@@ -85,6 +85,8 @@ def test_mobile_agent_checks_document_and_approval(tmp_path):
         assert.equal(commands[0][1].length, 1);
         const {tasks} = await dispatch({type: 'query_tasks', device_id: 'phone-123', filter: 'completed'});
         assert.equal(tasks.length, 1);
-        assert.equal(tasks[0].title, undefined);
+        assert.deepEqual(Object.keys(tasks[0]).sort(), ['created_at', 'job_id', 'status']);
+        const [activity] = store.status(tasks[0].job_id).runs[0].activities;
+        assert.equal(activity.trigger_source, 'manual');
         store.close();
     """, shared)

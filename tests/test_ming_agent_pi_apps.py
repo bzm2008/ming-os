@@ -35,11 +35,80 @@ def test_mini_app_storage_preview_and_protocol(tmp_path):
         assert.match(shellPage('test'), /sandbox="allow-scripts"/);
         assert.doesNotMatch(shellPage('test'), /allow-same-origin|allow-popups|allow-forms/);
         assert.match(appHeaders['Content-Security-Policy'], /default-src 'none'/);
-        assert.equal(hostReply({version: 2, id: 'abc', method: 'host.info'}), null);
-        assert.deepEqual(hostReply({version: 1, id: 'abc', method: 'host.info'}).result,
-          {mode: 'preview', apiVersion: 1});
-        assert.equal(hostReply({version: 1, id: 'abc', method: 'fs.read'}).error, 'Unsupported method');
+        const request = {version: 2, id: 'abc', method: 'host.info'};
+        assert.equal(hostReply(request), null);
+        assert.equal(hostReply(request, 'expected'), null);
+        assert.equal(hostReply({...request, version: 1, frameSecret: 'expected'}, 'expected'), null);
+        assert.equal(hostReply({...request, method: 'fs.read', frameSecret: 'expected'}, 'expected').error,
+          'Unsupported method');
     """, tmp_path)
+
+
+def test_preview_bridge_requires_secret_and_browser_frame_source():
+    node("""
+        import assert from 'node:assert/strict';
+        const warnings = [], errors = [], replies = [];
+        console.warn = (message) => warnings.push(message);
+        console.error = (message) => errors.push(message);
+        let hostPort, init;
+        const frame = new EventTarget();
+        const frameWindow = {postMessage(data, target, ports) {
+          assert.equal(target, '*');
+          assert.equal(ports.length, 1);
+          init = data;
+        }};
+        frame.contentWindow = frameWindow;
+        globalThis.window = new EventTarget();
+        globalThis.document = {querySelector: (selector) => selector === '#preview' ? frame : {textContent: 'preview'}};
+        globalThis.MessageChannel = class {
+          constructor() {
+            this.port1 = hostPort = {postMessage: (reply) => replies.push(reply), close() {this.closed = true;}};
+            this.port2 = {close() {}};
+          }
+        };
+        await import('./app-editor/preview-bridge.mjs?first');
+        frame.dispatchEvent(new Event('load'));
+        const {frameSecret} = init;
+        assert.equal(init.type, 'ming:init');
+        assert.equal(init.version, 2);
+        assert.match(frameSecret, /^[0-9a-f-]{36}$/);
+        const request = {version: 2, id: 'abc', method: 'host.info', frameSecret};
+        const send = (data, source = frameWindow, origin = 'null') => {
+          const event = new Event('message');
+          window.dispatchEvent(Object.assign(event, {data, source, origin}));
+        };
+        send({...request, frameSecret: undefined});
+        send({...request, frameSecret: 'wrong'});
+        send(request, {});
+        send(request, frameWindow, 'https://unrelated.example');
+        send({...request, version: 1});
+        hostPort.onmessage(new MessageEvent('message', {data: request}));
+        assert.deepEqual(replies, []);
+        assert.match(warnings[0], /rejected/);
+        for (let index = 0; index < 13; index += 1) send({...request, frameSecret: 'wrong'});
+        assert.equal(hostPort.closed, undefined);
+        send(request);
+        assert.deepEqual(replies, [{type: 'ming:response', version: 2, id: 'abc', frameSecret,
+          result: {mode: 'preview', apiVersion: 2}}]);
+        assert.equal(hostPort.closed, true);
+        send(request);
+        assert.equal(replies.length, 1);
+
+        await import('./app-editor/preview-bridge.mjs?second');
+        frame.dispatchEvent(new Event('load'));
+        assert.notEqual(init.frameSecret, frameSecret);
+        send(request);
+        frame.dispatchEvent(new Event('load'));
+        assert.equal(hostPort.closed, true);
+        send({...request, frameSecret: init.frameSecret});
+        assert.equal(replies.length, 1);
+
+        frameWindow.postMessage = () => { throw new Error('transfer failed'); };
+        await import('./app-editor/preview-bridge.mjs?failed');
+        frame.dispatchEvent(new Event('load'));
+        assert.equal(hostPort.closed, true);
+        assert.match(errors[0], /handoff failed/);
+    """)
 
 
 @pytest.mark.skipif(not (ROOT / "app-editor/node_modules/.bin/esbuild").exists(), reason="Editor dependencies not installed")

@@ -37,8 +37,9 @@ Ming Agent 不执行 Shell 或 Bash 命令，也不提供联网查询。云端�
 
 默认状态目录为 `${XDG_STATE_HOME:-$HOME/.local/state}/ming-agent`，可通过 `MING_AGENT_STATE_DIR` 指定一个自有 `0700` 目录。`tasks.sqlite3` 保存提示词、每次运行和工具参数、结果。较大的内容会截断。审计数据可能含用户文档或命令内容，请按本地私有数据处理。
 
-- `list_tasks(filter?)` 按状态列出最近 100 项任务。`get_task_status(job_id)` 返回任务和运行历史。
-- `rerun_task(job_id)` 在本轮结束后重发原提示词，沿用任务 ID 并创建新的运行。重跑使用当前会话上下文，仍需 Sentinel 审批。
+- `list_tasks(filter?)` 按状态列出最近 100 项任务及其最近一次运行的触发信息；`get_task_status(job_id)` 返回任务、最近 100 次运行及每次最近 20 条活动的触发信息。两者均提供 `trigger_source` 和可空的 `trigger_reason`。
+- 每条活动继承运行的触发信息：`manual`（含用户发起的手机请求）、`schedule`、`event` 或 `resume`。`schedule` 和 `event` 只定义审计类型，本轮不添加定时或事件入口。打开旧库时自动补列，只从已知旧来源回填类型，不补造原因。对应 Muse `EXEC-007`。
+- `rerun_task(job_id)` 在本轮结束后重发原提示词，沿用任务 ID 并创建标记为 `resume` 的新运行，原因包含来源 `job_id`。重跑使用当前会话上下文，仍需 Sentinel 审批。
 - 在 TUI 输入 `!printf 'ming-shell-check\n'`，应显示「我无法执行命令。」，退出码为 126。
 - 小程序创建、改写和打开编辑器由用户 D-Bus 上的 `os.ming.Sentinel1` 裁决。普通工作目录内的非隐藏文件读取不弹窗。审批失败、超时、取消或返回修改后的参数时，本客户端拒绝执行。对于较大的小程序写入，审批可显示目标、负载大小和 SHA-256 摘要。
 
@@ -108,7 +109,9 @@ npm --prefix app-editor start -- '<app_id>'
 
 Monaco 编辑区支持语法高亮和保存。右侧随编辑更新，点击「重启预览」可重新启动预览渲染进程。外部修改后的保存冲突会保留磁盘版本。小程序代码运行在独立预览视图的 `sandbox="allow-scripts"` iframe 内，预览会话限制网络请求、权限、导航和下载。对应 Muse `REL-003`。
 
-小程序从父页面收到 `{"type":"ming:init","version":1}` 时，可从 `event.ports[0]` 获取 `MessagePort`。发送 `{"version":1,"id":"request-1","method":"host.info"}` 会收到对应的 `ming:response`。预览宿主目前只开放版本和模式信息。
+预览协议 v2（Muse `REL-004`）：小程序从父页面收到 `{"type":"ming:init","version":2,"frameSecret":"…"}`，从 `event.ports[0]` 获取回包端口。用 `parent.postMessage({version: 2, frameSecret, id: 'request-1', method: 'host.info'}, event.origin)` 发请求；端口上的 `ming:response` 包含相同密钥与请求 ID。预览宿主只开放版本和模式信息。
+
+每次预览生成新的随机密钥。宿主逐条验证密钥、浏览器提供的 iframe 窗口来源，以及不透明来源 `"null"`。`MessagePort` 事件不携带发送窗口，所以端口只用于回包，不接收请求；v1 和校验失败的消息均丢弃并计入 20 条上限。交接异常和首次拒绝会写入预览控制台，达到上限或 iframe 再次加载即关闭通道。
 
 ## 回归和端到端验收
 
