@@ -249,3 +249,96 @@ def test_sidebar_request_stages_and_cancel():
 
 def test_sidebar_error_mapping():
     run_extension_suite("errors")
+
+
+def simulate_stream(host, scenario):
+    events = io.BytesIO()
+    bus = Mock()
+    callbacks = {}
+    glib = Mock(IO_IN=1, IO_HUP=2, IO_ERR=4)
+    glib.io_add_watch.return_value = 11
+    glib.timeout_add.return_value = 12
+    pending = []
+
+    def run():
+        while pending:
+            pending.pop(0)()
+
+    glib.MainLoop.return_value.run.side_effect = run
+
+    def subscribe(callback, *, signal_name, dbus_interface, bus_name, path):
+        assert (dbus_interface, bus_name, path) == (host.BUS_NAME, ":1.42", host.OBJECT_PATH)
+        callbacks[signal_name] = callback
+        return Mock()
+
+    def call(destination, path, interface, method, signature, args, reply, error, *, timeout):
+        assert timeout == 120
+        if method == "StartServiceByName":
+            assert args == (host.BUS_NAME, 0)
+            pending.append(lambda: reply(1))
+        elif method == "GetNameOwner":
+            assert args == (host.BUS_NAME,)
+            reply(":1.42")
+        else:
+            assert (destination, path, interface, signature, args) == (
+                ":1.42", host.OBJECT_PATH, host.BUS_NAME, "sa{sv}", ("总结", {"image_data_url": IMAGE}))
+            if method == "Stream":
+                assert list(callbacks) == ["StreamDelta", "StreamDone", "StreamError"]
+                if scenario == "fallback":
+                    error(Mock(get_dbus_name=lambda: "org.freedesktop.DBus.Error.UnknownMethod"))
+                elif scenario == "early_error":
+                    callbacks["StreamError"]("ours", "private details")
+                    reply("ours")
+                else:
+                    callbacks["StreamDelta"]("other", "foreign")
+                    callbacks["StreamDelta"]("ours", "第")
+                    reply("ours")
+                    callbacks["StreamDone"]("other")
+                    callbacks["StreamDelta"]("ours", "二")
+                    if scenario == "timeout":
+                        glib.timeout_add.call_args.args[1]()
+                    elif scenario == "cancel":
+                        glib.io_add_watch.call_args.args[-1](None, glib.IO_HUP)
+                    elif scenario == "network":
+                        callbacks["StreamError"]("ours", host.LEGACY_NETWORK_ERROR)
+                    else:
+                        callbacks["StreamDone"]("ours")
+                    callbacks["StreamDelta"]("ours", "late")
+                    callbacks["StreamDone"]("ours")
+            else:
+                assert method == "Chat" and scenario == "fallback"
+                reply("完整回答")
+
+    bus.add_signal_receiver.side_effect = subscribe
+    bus.call_async.side_effect = call
+    host.stream_request(bus, glib, 0, ("总结", {"image_data_url": IMAGE}),
+                        lambda event: host.write_message(events, event, ndjson=True))
+    assert glib.timeout_add.call_args.args[0] == 120_000
+    glib.MainLoop.return_value.run.assert_called_once()
+    glib.MainLoop.return_value.quit.assert_called_once()
+    assert [call.args[0] for call in glib.source_remove.call_args_list] == [11, 12]
+    return [json.loads(line) for line in events.getvalue().splitlines()]
+
+
+@pytest.mark.parametrize("scenario", ["done", "network", "timeout", "cancel", "early_error"])
+def test_native_stream_event_order(scenario):
+    host = load("browser_stream", HOST)
+    deltas = [{"type": "delta", "text": "第"}, {"type": "delta", "text": "二"}]
+    expected = {
+        "done": deltas + [{"type": "done"}],
+        "network": deltas + [host.error_event("network")],
+        "timeout": deltas + [host.error_event("network")],
+        "cancel": deltas,
+        "early_error": [host.error_event("request_failed")],
+    }
+    assert simulate_stream(host, scenario) == expected[scenario]
+
+
+def test_sidebar_appends_stream_deltas_and_completes():
+    run_extension_suite("streaming")
+
+
+def test_unknown_stream_method_falls_back_to_chat_and_sidebar_state():
+    host = load("browser_stream_fallback", HOST)
+    assert simulate_stream(host, "fallback") == [{"type": "fallback"}, {"type": "done", "answer": "完整回答"}]
+    run_extension_suite("fallback")

@@ -48,6 +48,7 @@ button:disabled { cursor: wait; opacity: .72; }
 #send, #apply { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 #send:hover:not(:disabled), #apply:hover:not(:disabled) { filter: brightness(.84); }
 #status:not(:empty) { padding: .5rem; border-inline-start: .22rem solid currentColor; overflow-wrap: anywhere; }
-#status[data-state="reading"], #status[data-state="thinking"], #status[data-state="arranging"] { color: var(--accent); }
+#status:is([data-state="reading"], [data-state="thinking"], [data-state="streaming"],
+  [data-state="fallback"], [data-state="arranging"]) { color: var(--accent); }
 #status[data-state="error"] { color: var(--error); }
 #status[data-state="success"] { color: var(--accent); }

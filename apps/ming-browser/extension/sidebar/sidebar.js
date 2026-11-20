@@ -13,6 +13,8 @@ const close = byId("close");
 const PHASE_TEXT = Object.freeze({
   reading: "正在读取页面…",
   thinking: "正在思考…",
+  streaming: "流式输出中…",
+  fallback: "正在思考…（一次性返回）",
   arranging: "正在整理结果…"
 });
 const ERROR_TEXT = Object.freeze({
@@ -46,6 +48,10 @@ function finishRequest() {
   activeRequest = undefined;
   const cancelHadFocus = document.activeElement === cancel;
   request?.port?.disconnect();
+  if (request?.draft) {
+    for (const item of request.draft) item.remove();
+    examples.hidden = conversation.children.length > 0;
+  }
   setBusy(false);
   if (cancelHadFocus) send.focus();
 }
@@ -90,9 +96,10 @@ function addMessage(role, text) {
   const label = document.createElement("strong");
   item.dataset.role = role;
   label.textContent = role === "user" ? "你" : "Ming AI";
-  item.append(label, document.createTextNode(text));
+  const body = document.createTextNode(text);
+  item.append(label, body);
   conversation.append(item);
-  if (conversation.children.length > 20) conversation.firstElementChild.remove();
+  return {item, body};
 }
 
 const ready = (async () => {
@@ -123,12 +130,22 @@ function arrangeResult(request, result, text) {
     if (activeRequest !== request) return;
     if (documentId !== result.documentId) {
       thread = [];
-      conversation.replaceChildren();
+      if (request.draft) {
+        while (conversation.firstElementChild !== request.draft[0]) conversation.firstElementChild.remove();
+      } else {
+        conversation.replaceChildren();
+      }
     }
     documentId = result.documentId;
     examples.hidden = true;
-    addMessage("user", text);
-    addMessage("assistant", result.answer);
+    if (request.draft) {
+      if (request.body.data !== result.answer) request.body.data = result.answer;
+      request.draft = undefined;
+    } else {
+      addMessage("user", text);
+      addMessage("assistant", result.answer);
+    }
+    while (conversation.children.length > 20) conversation.firstElementChild.remove();
     thread = [...thread, {role: "user", text}, {role: "assistant", text: result.answer}].slice(-4);
     if (question.value.trim() === text) question.value = "";
     if (result.suggestion) {
@@ -166,10 +183,22 @@ byId("chat").addEventListener("submit", async event => {
       request.port = undefined;
       if (activeRequest === request && !request.receivedResult) showError("service_unavailable");
     });
-    port.onMessage.addListener(({type, phase, result}) => {
+    port.onMessage.addListener(({type, phase, result, text: delta}) => {
       if (activeRequest !== request || request.receivedResult) return;
       if (type === "phase" && phase === "thinking") {
         setStatus(PHASE_TEXT.thinking, "thinking");
+      } else if (type === "phase" && phase === "fallback") {
+        setStatus(PHASE_TEXT.fallback, "fallback");
+      } else if (type === "delta" && typeof delta === "string" && delta) {
+        if (!request.draft) {
+          examples.hidden = true;
+          const user = addMessage("user", text);
+          const assistant = addMessage("assistant", "");
+          request.draft = [user.item, assistant.item];
+          request.body = assistant.body;
+          setStatus(PHASE_TEXT.streaming, "streaming");
+        }
+        request.body.appendData(delta);
       } else if (type === "result") {
         request.receivedResult = true;
         if (typeof result?.answer === "string") arrangeResult(request, result, text);

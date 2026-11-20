@@ -13,6 +13,7 @@ let tabId = 17;
 let authorized = true;
 let replaceDuringCapture = false;
 let nativeAnswer = {ok: true, answer: "总结"};
+let onNativeRequest;
 let page;
 let listener;
 let connect;
@@ -64,11 +65,20 @@ async function run() {
       getURL: () => sidebar,
       onMessage: {addListener: callback => { listener = callback; }},
       onConnect: {addListener: callback => { connect = callback; }},
-      sendNativeMessage: async (host, message) => {
+      connectNative: host => {
         assert.equal(host, "os.ming.browser");
-        requests.push(message);
         if (nativeAnswer instanceof Error) throw nativeAnswer;
-        return nativeAnswer;
+        return {onMessage: eventSlot(), onDisconnect: eventSlot(), disconnected: false,
+          disconnect() { this.disconnected = true; }, postMessage(message) {
+          assert.equal(message.type, "stream");
+          requests.push(message);
+          if (onNativeRequest) onNativeRequest(this);
+          else if (!nativeAnswer.ok) this.onMessage.emit({type: "error", error: nativeAnswer.error});
+          else {
+            this.onMessage.emit({type: "delta", text: nativeAnswer.answer});
+            this.onMessage.emit({type: "done"});
+          }
+        }};
       }
     },
     browserAction: {onClicked: {addListener() {}}},
@@ -98,12 +108,16 @@ async function run() {
   vm.runInNewContext(readFileSync(join(extension, "background.js"), "utf8"),
     {browser, navigator, Image: DecodedImage, document: {createElement: () => canvas}});
   const ask = {type: "ask", windowId: 2, tabId, question: "帮我总结文章"};
-  async function send(message) {
-    if (message.type === "fill") return listener(message, {url: sidebar});
+  function askPort() {
     const posted = [];
     const port = {name: "ming-ai-chat", sender: {url: sidebar}, onMessage: eventSlot(),
       onDisconnect: eventSlot(), postMessage: payload => posted.push(payload)};
     connect(port);
+    return {posted, port};
+  }
+  async function send(message) {
+    if (message.type === "fill") return listener(message, {url: sidebar});
+    const {posted, port} = askPort();
     await port.onMessage.emit(message);
     if (posted[0]?.type === "phase") assert.equal(posted[0].phase, "thinking");
     return posted.at(-1)?.result;
@@ -174,6 +188,29 @@ async function run() {
   port.onDisconnect.emit();
   await cancelled;
   assert.equal(requests.length, count);
+
+  const fallback = askPort();
+  onNativeRequest = native => {
+    native.onMessage.emit({type: "fallback"});
+    native.onMessage.emit({type: "done", answer: "完整回答"});
+    assert.equal(native.disconnected, true);
+  };
+  await fallback.port.onMessage.emit(ask);
+  assert.deepEqual(fallback.posted.map(event => event.phase ?? event.type), ["thinking", "fallback", "result"]);
+  assert.equal(fallback.posted.at(-1).result.answer, "完整回答");
+
+  const streaming = askPort();
+  let startNative;
+  const nativeStarted = new Promise(resolve => { startNative = resolve; });
+  onNativeRequest = startNative;
+  const processing = streaming.port.onMessage.emit(ask);
+  const native = await nativeStarted;
+  native.onMessage.emit({type: "delta", text: "第一段"});
+  streaming.port.onDisconnect.emit();
+  assert.equal(native.disconnected, true);
+  native.onMessage.emit({type: "delta", text: "迟到"});
+  await processing;
+  assert.deepEqual(streaming.posted.map(event => event.text ?? event.phase), ["thinking", "第一段"]);
 }
 
 async function setupSidebar() {
@@ -181,9 +218,16 @@ async function setupSidebar() {
   function makeElement(id) {
     return {
       value: "", textContent: "", hidden: false, dataset: {}, children: [],
+      get firstElementChild() { return this.children[0]; },
       addEventListener(type, listener) { handlers.set(`${id}:${type}`, listener); },
-      append(...items) { this.children.push(...items); },
-      replaceChildren() { this.children = []; },
+      append(...items) {
+        for (const item of items) {
+          item.parent = this;
+          this.children.push(item);
+        }
+      },
+      replaceChildren(...items) { this.children = []; this.append(...items); },
+      remove() { this.parent.children = this.parent.children.filter(item => item !== this); },
       focus() { this.focused = true; },
     };
   }
@@ -207,7 +251,9 @@ async function setupSidebar() {
         const port = {onMessage: eventSlot(), onDisconnect: eventSlot(), disconnected: false,
           disconnect() { this.disconnected = true; },
           postMessage(message) {
-            sidebarRequests.push({message, port, phase: () => port.onMessage.emit({type: "phase", phase: "thinking"}),
+            sidebarRequests.push({message, port,
+              phase: (phase = "thinking") => port.onMessage.emit({type: "phase", phase}),
+              delta: text => port.onMessage.emit({type: "delta", text}),
               resolve: result => port.onMessage.emit({type: "result", result})});
           }};
         return port;
@@ -218,7 +264,8 @@ async function setupSidebar() {
     },
     sidebarAction: {async close() { closes++; }},
   };
-  const sidebarDocument = {getElementById: id => elements[id], createElement: makeElement, createTextNode: String,
+  const sidebarDocument = {getElementById: id => elements[id], createElement: makeElement,
+    createTextNode: data => ({data, appendData(text) { this.data += text; }}),
     addEventListener: (type, handler) => handlers.set(`document:${type}`, handler)};
   const context = vm.createContext({browser: sidebarBrowser, document: sidebarDocument,
     requestAnimationFrame: callback => frames.push(callback)});
@@ -317,7 +364,55 @@ async function testErrorCopy() {
   assert.equal(new Set(cases.slice(0, 3).map(code => errors[code])).size, 3);
 }
 
-const suites = {extension: () => run().then(runSidebar), stages: testStagesAndCancel, errors: testErrorCopy};
+async function testStreamingSidebar() {
+  const {handlers, elements, sidebarRequests, frames, submit} = await setupSidebar();
+  elements.question.value = "总结一下";
+  await submit();
+  const request = sidebarRequests[0];
+  request.phase();
+  request.delta("第一段");
+  assert.equal(elements.status.dataset.state, "streaming");
+  const bubble = elements.conversation.children[1];
+  const body = bubble.children[1];
+  assert.equal(body.data, "第一段");
+  request.delta("、第二段");
+  assert.equal(body.data, "第一段、第二段");
+  assert.equal(elements.conversation.children[1].children[1], body);
+  request.resolve({answer: body.data, documentId: "doc"});
+  frames.shift()();
+  frames.shift()();
+  assert.equal(elements.status.dataset.state, "success");
+  assert.equal(elements.conversation.children.length, 2);
+  assert.equal(elements.conversation.children[1], bubble);
+
+  elements.question.value = "再总结";
+  await submit();
+  sidebarRequests[1].delta("未完成");
+  handlers.get("cancel:click")();
+  sidebarRequests[1].delta("迟到");
+  assert.equal(elements.status.dataset.state, "idle");
+  assert.equal(elements.conversation.children.length, 2);
+}
+
+async function testFallbackSidebar() {
+  const {elements, sidebarRequests, frames, statuses, submit} = await setupSidebar();
+  elements.question.value = "兼容旧服务";
+  await submit();
+  const request = sidebarRequests[0];
+  request.phase();
+  request.phase("fallback");
+  assert.equal(elements.status.dataset.state, "fallback");
+  assert.equal(elements.status.textContent, statuses.fallback);
+  assert.equal(elements.conversation.children.length, 0);
+  request.resolve({answer: "完整回答", documentId: "doc"});
+  frames.shift()();
+  frames.shift()();
+  assert.equal(elements.status.dataset.state, "success");
+  assert.equal(elements.conversation.children[1].children[1].data, "完整回答");
+}
+
+const suites = {extension: () => run().then(runSidebar), stages: testStagesAndCancel, errors: testErrorCopy,
+  streaming: testStreamingSidebar, fallback: testFallbackSidebar};
 suites[process.argv[3] || "extension"]().catch(error => {
   console.error(error);
   process.exitCode = 1;

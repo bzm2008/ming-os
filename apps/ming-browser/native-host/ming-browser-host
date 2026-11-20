@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 import json
+import signal
 import struct
 import sys
 
@@ -10,6 +11,14 @@ HEADER = struct.Struct("=I")
 MAX_REQUEST = 1024 * 1024
 MAX_IMAGE = 700_000
 LEGACY_NETWORK_ERROR = "网络不可用或 AI 服务暂不可达，请检查网络后重试"
+STREAM_TIMEOUT = 120
+MAX_ANSWER = 80_000
+DBUS_DAEMON = "org.freedesktop.DBus"
+ERROR_TEXT = {
+    "service_unavailable": "AI 服务还没启动，稍等一下再试",
+    "network": "网络好像断了，检查一下再试",
+    "request_failed": "这次没能得到回答，请再试一次。",
+}
 
 
 class ChatError(Exception):
@@ -34,11 +43,28 @@ def read_message(stream):
     return message
 
 
-def write_message(stream, response):
+def write_message(stream, response, *, ndjson=False):
     body = json.dumps(response, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
-    stream.write(HEADER.pack(len(body)))
-    stream.write(body)
+    stream.write(body + b"\n" if ndjson else HEADER.pack(len(body)) + body)
     stream.flush()
+
+
+def dbus_error_code(error):
+    name = error.get_dbus_name()
+    if name in {f"{DBUS_DAEMON}.Error.NoReply", f"{DBUS_DAEMON}.Error.Timeout",
+                f"{DBUS_DAEMON}.Error.TimedOut", "os.ming.AI1.Error.Network"}:
+        return "network"
+    if name == "os.ming.AI1.Error":
+        return stream_error_code(error.get_dbus_message())
+    return "service_unavailable"
+
+
+def stream_error_code(message):
+    return "network" if message == LEGACY_NETWORK_ERROR else "request_failed"
+
+
+def error_event(code):
+    return {"type": "error", "error": code, "message": ERROR_TEXT[code]}
 
 
 def chat(prompt, options):
@@ -51,27 +77,30 @@ def chat(prompt, options):
         service = dbus.SessionBus().get_object(BUS_NAME, OBJECT_PATH, introspect=False)
         return str(dbus.Interface(service, BUS_NAME).Chat(prompt, options, signature="sa{sv}", timeout=75))
     except dbus.DBusException as error:
-        name = error.get_dbus_name()
-        if name in {"org.freedesktop.DBus.Error.NoReply", "org.freedesktop.DBus.Error.Timeout",
-                    "org.freedesktop.DBus.Error.TimedOut", "os.ming.AI1.Error.Network"}:
-            raise ChatError("network") from error
-        if name == "os.ming.AI1.Error":
-            code = "network" if error.get_dbus_message() == LEGACY_NETWORK_ERROR else "request_failed"
-            raise ChatError(code) from error
-        raise ChatError("service_unavailable") from error
+        raise ChatError(dbus_error_code(error)) from error
 
 
-def handle(message, chat_call=chat):
+def request_args(message):
     prompt = message.get("prompt")
-    if message.get("type") != "chat" or not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 140_000:
-        return {"ok": False, "error": "AI 请求格式无效或内容过长。"}
+    if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 140_000:
+        raise ValueError("AI 请求格式无效或内容过长。")
     image = message.get("image")
     if image is not None and (not isinstance(image, str) or len(image) > MAX_IMAGE or
                               not image.startswith("data:image/jpeg;base64,")):
-        return {"ok": False, "error": "截图格式无效或超出大小限制。"}
+        raise ValueError("截图格式无效或超出大小限制。")
+    return (prompt.replace("\0", "\ufffd").encode("utf-8", "replace").decode("utf-8"),
+            {"image_data_url": image} if image is not None else {})
+
+
+def handle(message, chat_call=chat):
     try:
-        answer = chat_call(prompt.replace("\0", "\ufffd").encode("utf-8", "replace").decode("utf-8"),
-                           {"image_data_url": image} if image is not None else {})
+        if message.get("type") != "chat":
+            raise ValueError("AI 请求格式无效或内容过长。")
+        args = request_args(message)
+    except ValueError as error:
+        return {"ok": False, "error": str(error)}
+    try:
+        answer = chat_call(*args)
         return {"ok": True, "answer": answer[:20_000]}
     except ChatError as error:
         return {"ok": False, "error": str(error)}
@@ -79,15 +108,137 @@ def handle(message, chat_call=chat):
         return {"ok": False, "error": "request_failed"}
 
 
-def main():
+def stream_request(bus, glib, stdin_fd, args, emit):
+    loop = glib.MainLoop()
+    subscriptions = []
+    early = []
+    early_size = 0
+    answer_size = 0
+    stream_id = None
+    stopped = False
+    fallback = False
+
+    def finish(event=None):
+        nonlocal stopped
+        if not stopped:
+            stopped = True
+            if event is not None:
+                emit(event)
+            loop.quit()
+        return True
+
+    def receive(event_type, event_id, text=""):
+        nonlocal early_size, answer_size
+        if stopped or fallback:
+            return
+        if stream_id is None:
+            early_size += len(event_id) + len(text) + 64
+            if early_size > MAX_ANSWER:
+                finish(error_event("request_failed"))
+            else:
+                early.append((event_type, event_id, text))
+        elif event_id == stream_id:
+            if event_type == "delta":
+                answer_size += len(text)
+                if answer_size > MAX_ANSWER:
+                    finish(error_event("request_failed"))
+                elif text:
+                    emit({"type": "delta", "text": str(text)})
+            elif event_type == "done":
+                finish({"type": "done"})
+            else:
+                finish(error_event(stream_error_code(text)))
+
+    def stream_started(reply_id):
+        nonlocal stream_id
+        stream_id = reply_id
+        for event in early:
+            receive(*event)
+        early.clear()
+
+    def failed(error):
+        finish(error_event(dbus_error_code(error)))
+
+    def call(destination, path, interface, method, signature, arguments, reply, on_error=failed):
+        if not stopped:
+            bus.call_async(destination, path, interface, method, signature, arguments,
+                           reply, on_error, timeout=STREAM_TIMEOUT)
+
+    def connect_owner(owner):
+        def stream_failed(error):
+            nonlocal fallback
+            if error.get_dbus_name() != f"{DBUS_DAEMON}.Error.UnknownMethod":
+                failed(error)
+            elif not stopped:
+                fallback = True
+                early.clear()
+                emit({"type": "fallback"})
+                call(owner, OBJECT_PATH, BUS_NAME, "Chat", "sa{sv}", args,
+                     lambda answer: finish({"type": "done", "answer": str(answer)[:20_000]}))
+
+        for signal_name, event_type in (("StreamDelta", "delta"), ("StreamDone", "done"), ("StreamError", "error")):
+            subscriptions.append(bus.add_signal_receiver(
+                lambda *values, kind=event_type: receive(kind, *values), signal_name=signal_name,
+                dbus_interface=BUS_NAME, bus_name=owner, path=OBJECT_PATH))
+        call(owner, OBJECT_PATH, BUS_NAME, "Stream", "sa{sv}", args, stream_started, stream_failed)
+
+    def lookup_owner(*unused):
+        call(DBUS_DAEMON, "/org/freedesktop/DBus", DBUS_DAEMON, "GetNameOwner", "s", (BUS_NAME,), connect_owner)
+
+    stdin_watch = glib.io_add_watch(stdin_fd, glib.PRIORITY_HIGH, glib.IO_IN | glib.IO_HUP | glib.IO_ERR,
+                                    lambda *_: finish())
+    timeout = glib.timeout_add(STREAM_TIMEOUT * 1000, lambda: finish(error_event("network")))
+    try:
+        bus.call_on_disconnection(lambda _: finish(error_event("service_unavailable")))
+        call(DBUS_DAEMON, "/org/freedesktop/DBus", DBUS_DAEMON, "StartServiceByName", "su", (BUS_NAME, 0), lookup_owner)
+        if not stopped:
+            loop.run()
+    finally:
+        for subscription in subscriptions:
+            subscription.remove()
+        glib.source_remove(stdin_watch)
+        glib.source_remove(timeout)
+
+
+def stream(message, stdin_fd, emit):
+    try:
+        args = request_args(message)
+    except ValueError:
+        emit(error_event("request_failed"))
+        return
+    try:
+        import dbus
+        from dbus.mainloop.glib import DBusGMainLoop
+        from gi.repository import GLib
+
+        bus = dbus.SessionBus(private=True, mainloop=DBusGMainLoop())
+    except (ImportError, RuntimeError):
+        emit(error_event("service_unavailable"))
+        return
+    except dbus.DBusException as error:
+        emit(error_event(dbus_error_code(error)))
+        return
+    try:
+        stream_request(bus, GLib, stdin_fd, args, emit)
+    finally:
+        bus.close()
+
+
+def main(*, ndjson=False):
+    def emit(event):
+        write_message(sys.stdout.buffer, event, ndjson=ndjson)
+
     try:
         message = read_message(sys.stdin.buffer)
     except (ValueError, RecursionError):
-        write_message(sys.stdout.buffer, {"ok": False, "error": "无法读取浏览器消息。"})
+        emit({"ok": False, "error": "无法读取浏览器消息。"})
         return
-    if message is not None:
-        write_message(sys.stdout.buffer, handle(message))
+    if message is not None and message.get("type") == "stream":
+        stream(message, sys.stdin.buffer.fileno(), emit)
+    elif message is not None:
+        emit(handle(message))
 
 
 if __name__ == "__main__":
-    main()
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)
+    main(ndjson=sys.argv[1:] == ["--ndjson"])
