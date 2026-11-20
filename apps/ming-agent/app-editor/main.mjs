@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { editApp, readApp, validateCode } from '../lib/apps.mjs';
+import { injectPreviewShim } from './preview-client.mjs';
 import { appHeaders, appOrigin, appRoute, bridgeRoute, previewOrigin, shellPage, shellRoute } from './preview-security.mjs';
 
 const appId = process.argv.at(-1);
@@ -66,7 +67,12 @@ async function createWindow() {
   previewSession.protocol.handle('ming-preview', ({ url, method }) => {
     if (method === 'GET') {
       if (url === shellRoute(version)) return new Response(shellPage(version), { headers: shellHeaders });
-      if (url === appRoute(version)) return new Response(code, { headers: appHeaders });
+      if (url === appRoute(version)) {
+        let html = code;
+        try { html = injectPreviewShim(code); }
+        catch (error) { console.error('Ming preview: could not install the client shim.', error); }
+        return new Response(html, { headers: appHeaders });
+      }
       if (url === bridgeRoute) return new Response(bridge, { headers: jsHeaders });
       if (url === protocolRoute) return new Response(messageProtocol, { headers: jsHeaders });
     }

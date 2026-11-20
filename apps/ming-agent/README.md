@@ -109,7 +109,7 @@ npm --prefix app-editor start -- '<app_id>'
 
 Monaco 编辑区支持语法高亮和保存。右侧随编辑更新，点击「重启预览」可重新启动预览渲染进程。外部修改后的保存冲突会保留磁盘版本。小程序代码运行在独立预览视图的 `sandbox="allow-scripts"` iframe 内，预览会话限制网络请求、权限、导航和下载。对应 Muse `REL-003`。
 
-预览协议 v2（Muse `REL-004`）：小程序从父页面收到 `{"type":"ming:init","version":2,"frameSecret":"…"}`，从 `event.ports[0]` 获取回包端口。用 `parent.postMessage({version: 2, frameSecret, id: 'request-1', method: 'host.info'}, event.origin)` 发请求；端口上的 `ming:response` 包含相同密钥与请求 ID。预览宿主只开放版本和模式信息。
+预览协议 v2（Muse `REL-004`）：编辑器在预览响应里自动注入子帧脚本，不修改保存的应用 HTML。小程序可调用 `window.mingHost.info()` 或 `window.mingHost.request('host.info')`，获取 `{ mode: 'preview', apiVersion: 2 }`。宿主目前只提供模式和版本信息。注入脚本会等待来自父窗口的 `ming:init`，再通过窗口发送请求，并在专用端口上匹配回包的密钥和请求 ID。握手未完成或没有有效回包时，请求在 15 秒后拒绝，不阻塞页面显示。
 
 每次预览生成新的随机密钥。宿主逐条验证密钥、浏览器提供的 iframe 窗口来源，以及不透明来源 `"null"`。`MessagePort` 事件不携带发送窗口，所以端口只用于回包，不接收请求；v1 和校验失败的消息均丢弃并计入 20 条上限。交接异常和首次拒绝会写入预览控制台，达到上限或 iframe 再次加载即关闭通道。
 

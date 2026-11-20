@@ -111,6 +111,116 @@ def test_preview_bridge_requires_secret_and_browser_frame_source():
     """)
 
 
+def test_inject_preview_shim_preserves_document_structure():
+    node(r"""
+        import assert from 'node:assert/strict';
+        import { injectPreviewShim } from './app-editor/preview-client.mjs';
+        import { appHeaders } from './app-editor/preview-security.mjs';
+        const marker = '<script data-ming-preview-shim>';
+        const header = '<!doctype html>\n<HTML lang="en"><!-- <head> -->\n<HEAD data-label="a > b">';
+        for (const [html, prefix, suffix] of [
+          [header + '<title>App</title></HEAD>', header, '<title>App</title></HEAD>'],
+          ['<p>App</p>', '', '<p>App</p>'],
+          ['<script>const fake = "<head>";</script>', '', '<script>const fake = "<head>";</script>'],
+          ['<!doctype html>\n<body>App</body>', '<!doctype html>\n', '<body>App</body>'],
+          ['<!doctype html><body>App</body>', '<!doctype html>\n', '<body>App</body>'],
+          ['', '', ''],
+        ]) {
+          const injected = injectPreviewShim(html);
+          assert.ok(injected.startsWith(prefix + marker));
+          assert.ok(injected.endsWith('</script>' + suffix));
+          assert.equal(injected.split(marker).length, 2);
+          assert.equal(injectPreviewShim(injected), injected);
+          if (html.startsWith('<!doctype html>')) assert.equal(injected.split('\n', 1)[0], '<!doctype html>');
+        }
+        const csp = appHeaders['Content-Security-Policy'];
+        assert.match(csp, /(?:^|; )default-src 'none'(?:;|$)/);
+        assert.match(csp, /(?:^|; )script-src 'unsafe-inline'(?:;|$)/);
+        assert.match(csp, /(?:^|; )sandbox allow-scripts(?:;|$)/);
+        assert.doesNotMatch(csp, /script-src-elem|allow-same-origin/);
+    """)
+
+
+def test_preview_shim_authenticates_handshake_and_correlates_replies():
+    node(r"""
+        import assert from 'node:assert/strict';
+        import vm from 'node:vm';
+        import { injectPreviewShim } from './app-editor/preview-client.mjs';
+        import { hostReply } from './app-editor/preview-protocol.mjs';
+        const script = injectPreviewShim('').match(/<script[^>]*>([\s\S]+)<\/script>/)[1];
+        const messages = [], timers = new Map(), listeners = new Set();
+        const parent = {postMessage(data, origin) { messages.push([structuredClone(data), origin]); }};
+        const window = {parent, addEventListener(name, callback) { listeners.add(callback); },
+          removeEventListener(name, callback) { listeners.delete(callback); }};
+        vm.runInNewContext(script, {window, setTimeout(callback, delay) {
+          assert.equal(delay, 15000);
+          const id = Symbol();
+          timers.set(id, callback);
+          return id;
+        }, clearTimeout: (id) => timers.delete(id)});
+        const session = {type: 'ming:init', version: 2, frameSecret: 'expected'};
+        const port = {};
+        const deliver = (data, source = parent, ports = [port]) => {
+          for (const listener of listeners) listener({data, source, ports});
+        };
+        const beforeInit = window.mingHost.info();
+        const initTimeout = assert.rejects(beforeInit, /timed out/);
+        deliver({...session, frameSecret: 'wrong'}, {});
+        deliver({...session, frameSecret: ''});
+        deliver({...session, version: 1});
+        deliver(session, parent, []);
+        assert.equal(port.onmessage, undefined);
+        assert.deepEqual(messages, []);
+        timers.values().next().value();
+        await initTimeout;
+
+        const info = window.mingHost.info();
+        deliver(session);
+        const impostorPort = {};
+        deliver({...session, frameSecret: 'wrong'}, parent, [impostorPort]);
+        assert.equal(impostorPort.onmessage, undefined);
+        assert.equal(messages.length, 1);
+        const [[request, target]] = messages;
+        assert.equal(target, '*');
+        assert.match(request.id, /^[a-z0-9]{1,64}$/);
+        assert.deepEqual(request, {type: 'ming:request', version: 2, id: request.id,
+          frameSecret: 'expected', method: 'host.info', params: undefined});
+        const reply = hostReply(request, 'expected');
+        let settled = false;
+        info.then(() => { settled = true; });
+        port.onmessage({data: {...reply, frameSecret: 'wrong'}});
+        port.onmessage({data: {...reply, id: 'unknown'}});
+        port.onmessage({data: {...reply, version: 1}});
+        deliver(reply);
+        await Promise.resolve();
+        assert.equal(settled, false);
+        port.onmessage({data: reply});
+        assert.deepEqual(await info, {mode: 'preview', apiVersion: 2});
+        assert.equal(timers.size, 0);
+
+        const denied = window.mingHost.request('fs.read', {path: '/private'});
+        const [unsupported] = messages.at(-1);
+        assert.notEqual(unsupported.id, request.id);
+        assert.deepEqual(unsupported.params, {path: '/private'});
+        port.onmessage({data: hostReply(unsupported, 'expected')});
+        await assert.rejects(denied, /Unsupported method/);
+
+        const noReply = assert.rejects(window.mingHost.info(), /timed out/);
+        timers.values().next().value();
+        await noReply;
+        assert.equal(timers.size, 0);
+    """)
+
+
+def test_injected_preview_script_passes_node_check(tmp_path):
+    script = tmp_path / "preview-shim.js"
+    script.write_text(node(r"""
+        import { injectPreviewShim } from './app-editor/preview-client.mjs';
+        process.stdout.write(injectPreviewShim('').match(/<script[^>]*>([\s\S]+)<\/script>/)[1]);
+    """))
+    subprocess.run(["node", "--check", script], check=True)
+
+
 @pytest.mark.skipif(not (ROOT / "app-editor/node_modules/.bin/esbuild").exists(), reason="Editor dependencies not installed")
 def test_editor_build():
     subprocess.run(["npm", "run", "build"], cwd=ROOT / "app-editor", check=True, timeout=60)
