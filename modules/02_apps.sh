@@ -665,6 +665,9 @@ MINGFONTS
 install_firefox_esr() {
     apt install -y --no-install-recommends \
         firefox-esr \
+        firefox-esr-l10n-zh-cn \
+        python3-dbus \
+        python3-gi \
         ca-certificates \
         xdg-utils \
         desktop-file-utils || return 1
@@ -691,20 +694,12 @@ fi
 MINGFIREFOX
     chmod 0755 /usr/local/bin/ming-firefox
 
-    cat > /usr/share/applications/ming-firefox.desktop << 'MINGFIREFOXDESKTOP'
-[Desktop Entry]
-Type=Application
-Name=Firefox ESR
-Name[zh_CN]=Firefox ESR 浏览器
-Comment=Browse the web with Firefox ESR
-Exec=/usr/local/bin/ming-firefox %U
-Icon=firefox-esr
-Terminal=false
-Categories=Network;WebBrowser;
-MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
-StartupNotify=true
-StartupWMClass=Firefox-esr
-MINGFIREFOXDESKTOP
+    local browser_dir="/tmp/ming-build/apps/ming-browser"
+    local -a browser_args=(--image)
+    if [[ -f "${browser_dir}/ming-ai.signed.xpi" ]]; then
+        browser_args+=("${browser_dir}/ming-ai.signed.xpi")
+    fi
+    bash "${browser_dir}/install.sh" "${browser_args[@]}" || return 1
 
     mkdir -p "/home/${MING_USER}/.config"
     cat > "/home/${MING_USER}/.config/mimeapps.list" << 'MIMECFG'
@@ -720,74 +715,7 @@ MIMECFG
     update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/bin/firefox-esr 200 2>/dev/null || true
     update-alternatives --install /usr/bin/gnome-www-browser gnome-www-browser /usr/bin/firefox-esr 200 2>/dev/null || true
 
-    configure_firefox_policies
     deploy_browser_homepage
-}
-
-# ---- Firefox 适老化：policies.json（预装 uBlock Origin、屏蔽复杂菜单、锁定主页） ----
-configure_firefox_policies() {
-    # Debian firefox-esr 读取 /etc/firefox-esr/policies/policies.json 与
-    # /usr/lib/firefox-esr/distribution/policies.json，两处都写以确保生效。
-    local pol_dirs=(
-        "/etc/firefox-esr/policies"
-        "/usr/lib/firefox-esr/distribution"
-    )
-    for d in "${pol_dirs[@]}"; do
-        mkdir -p "${d}"
-        cat > "${d}/policies.json" << 'FXPOLICY'
-{
-  "policies": {
-    "ExtensionSettings": {
-      "uBlock0@raymondhill.net": {
-        "installation_mode": "force_installed",
-        "install_url": "https://addons.mozilla.org/firefox/downloads/latest/ublock-origin/latest.xpi"
-      }
-    },
-    "Homepage": {
-      "URL": "file:///usr/share/ming-os/homepage/index.html",
-      "Locked": false,
-      "StartPage": "homepage"
-    },
-    "OverrideFirstRunPage": "file:///usr/share/ming-os/homepage/index.html",
-    "OverridePostUpdatePage": "",
-    "DisableProfileImport": true,
-    "DisablePocket": true,
-    "DisableFirefoxAccounts": true,
-    "DisableTelemetry": true,
-    "DisableFirefoxStudies": true,
-    "DisableFeedbackCommands": true,
-    "DisableSetDesktopBackground": false,
-    "NoDefaultBookmarks": false,
-    "DontCheckDefaultBrowser": true,
-    "DisplayBookmarksToolbar": "always",
-    "PromptForDownloadLocation": false,
-    "Preferences": {
-      "browser.toolbars.bookmarks.visibility": "always",
-      "browser.uidensity": 0,
-      "layout.css.devPixelsPerPx": "1.25",
-      "font.minimum-size.zh-CN": 18,
-      "font.minimum-size.x-western": 16
-    },
-    "UserMessaging": {
-      "ExtensionRecommendations": false,
-      "FeatureRecommendations": false,
-      "SkipOnboarding": true,
-      "MoreFromMozilla": false
-    },
-    "FirefoxHome": {
-      "Search": true,
-      "TopSites": true,
-      "SponsoredTopSites": false,
-      "Highlights": false,
-      "Pocket": false,
-      "SponsoredPocket": false,
-      "Snippets": false
-    }
-  }
-}
-FXPOLICY
-    done
-    echo "[02_apps] Firefox policies.json 已部署（uBlock Origin + 适老化）。"
 }
 
 # ---- 极简本地导航主页（大字体、常用站点） ----

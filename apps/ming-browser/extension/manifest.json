@@ -1,0 +1,30 @@
+{
+  "manifest_version": 2,
+  "name": "Ming AI 侧边栏",
+  "version": "0.2.0",
+  "description": "在你选择的网页上提问，通过 Ming OS AI 服务分析内容。",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "ming-browser@ming-os",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": ["websiteContent", "websiteActivity", "personalCommunications"]
+      }
+    }
+  },
+  "permissions": ["activeTab", "nativeMessaging"],
+  "incognito": "not_allowed",
+  "icons": {"48": "icons/ming-browser.svg"},
+  "browser_action": {
+    "default_title": "授权当前页面并打开 Ming AI",
+    "default_icon": "icons/ming-browser.svg",
+    "default_area": "navbar"
+  },
+  "sidebar_action": {
+    "default_title": "Ming AI",
+    "default_panel": "sidebar/index.html",
+    "default_icon": "icons/ming-browser.svg",
+    "open_at_install": false
+  },
+  "background": {"scripts": ["background.js"], "persistent": false}
+}

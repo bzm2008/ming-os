@@ -1,0 +1,83 @@
+#!/usr/bin/python3
+import json
+import struct
+import sys
+
+
+BUS_NAME = "os.ming.AI1"
+OBJECT_PATH = "/os/ming/AI1"
+HEADER = struct.Struct("=I")
+MAX_REQUEST = 1024 * 1024
+MAX_IMAGE = 700_000
+
+
+def read_message(stream):
+    header = stream.read(HEADER.size)
+    if not header:
+        return None
+    if len(header) != HEADER.size:
+        raise ValueError("消息头不完整")
+    size, = HEADER.unpack(header)
+    if not 0 < size <= MAX_REQUEST:
+        raise ValueError("消息大小超出限制")
+    data = stream.read(size)
+    if len(data) != size:
+        raise ValueError("消息不完整")
+    message = json.loads(data.decode("utf-8"))
+    if not isinstance(message, dict):
+        raise ValueError("消息格式无效")
+    return message
+
+
+def write_message(stream, response):
+    body = json.dumps(response, ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+    stream.write(HEADER.pack(len(body)))
+    stream.write(body)
+    stream.flush()
+
+
+def chat(prompt, options):
+    import dbus
+
+    try:
+        service = dbus.SessionBus().get_object(BUS_NAME, OBJECT_PATH, introspect=False)
+        return str(dbus.Interface(service, BUS_NAME).Chat(prompt, options, signature="sa{sv}", timeout=75))
+    except dbus.DBusException as error:
+        name = error.get_dbus_name()
+        if name == "os.ming.AI1.Error":
+            raise RuntimeError(error.get_dbus_message()) from error
+        if name in {"org.freedesktop.DBus.Error.NoReply", "org.freedesktop.DBus.Error.Timeout"}:
+            raise RuntimeError("Ming AI 服务响应超时，请检查网络后重试。") from error
+        raise RuntimeError("Ming AI 服务不可用，请检查用户会话 D-Bus 服务。") from error
+
+
+def handle(message, chat_call=chat):
+    prompt = message.get("prompt")
+    if message.get("type") != "chat" or not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 140_000:
+        return {"ok": False, "error": "AI 请求格式无效或内容过长。"}
+    image = message.get("image")
+    if image is not None and (not isinstance(image, str) or len(image) > MAX_IMAGE or
+                              not image.startswith("data:image/jpeg;base64,")):
+        return {"ok": False, "error": "截图格式无效或超出大小限制。"}
+    try:
+        answer = chat_call(prompt.replace("\0", "\ufffd").encode("utf-8", "replace").decode("utf-8"),
+                           {"image_data_url": image} if image is not None else {})
+        return {"ok": True, "answer": answer[:20_000]}
+    except RuntimeError as error:
+        return {"ok": False, "error": str(error)[:500]}
+    except Exception:
+        return {"ok": False, "error": "Ming AI 本机服务调用失败。"}
+
+
+def main():
+    try:
+        message = read_message(sys.stdin.buffer)
+    except (ValueError, RecursionError):
+        write_message(sys.stdout.buffer, {"ok": False, "error": "无法读取浏览器消息。"})
+        return
+    if message is not None:
+        write_message(sys.stdout.buffer, handle(message))
+
+
+if __name__ == "__main__":
+    main()

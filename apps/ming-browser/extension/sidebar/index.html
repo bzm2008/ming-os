@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ming AI</title>
+  <link rel="stylesheet" href="sidebar.css">
+  <script defer src="sidebar.js"></script>
+</head>
+<body>
+  <header class="page-header">
+    <h1>网页助手 <span>Ming AI</span></h1>
+    <p>先打开网页，再点击 Firefox 工具栏上的「Ming AI」授权当前页。</p>
+  </header>
+  <section id="examples" aria-label="示例问题">
+    <button type="button" data-question="请用三句话总结这个网页。">总结网页</button>
+    <button type="button" data-question="请用简单的话解释这个网页最重要的内容。">解释重点</button>
+  </section>
+  <ol id="conversation" aria-label="对话" role="log"></ol>
+  <section id="suggestion" class="card" hidden aria-labelledby="suggestion-title">
+    <h2 id="suggestion-title">核对填写建议</h2>
+    <p id="proposal"></p>
+    <div class="actions">
+      <button id="apply" type="button">确认填写</button>
+      <button id="dismiss" type="button">取消</button>
+    </div>
+  </section>
+  <form id="chat" class="card">
+    <label class="question-label" for="question">你想了解什么？</label>
+    <textarea id="question" rows="3" maxlength="2000" required placeholder="输入关于当前网页的问题"></textarea>
+    <label class="option"><input type="checkbox" id="screenshot"> 附上当前网页的截图</label>
+    <label class="option"><input type="checkbox" id="fields"> 建议填写空白文本框</label>
+    <p id="privacy">发送后，问题和网页内容会交给 SiliconCloud（硅基流动）处理。截图前请确认页面里没有私人信息。</p>
+    <button id="send" type="submit" aria-describedby="privacy">发送问题</button>
+  </form>
+  <p id="status" role="status" aria-atomic="true"></p>
+</body>
+</html>
