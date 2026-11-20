@@ -1,6 +1,23 @@
 from test_ming_agent_pi_config import node
 
 
+def test_user_bash_denial_returns_no_command_output():
+    node("""
+        import assert from 'node:assert/strict';
+        import permissions from './.pi/extensions/ming-permissions.ts';
+        const handlers = new Map();
+        const tools = [];
+        permissions({ on: (event, handler) => handlers.set(event, handler),
+                      registerTool: ({name}) => tools.push(name) }, {});
+        assert.deepEqual(tools, ['read']);
+        for (const excludeFromContext of [false, true]) {
+          assert.deepEqual(await handlers.get('user_bash')({command: 'echo hi', excludeFromContext}), {
+            result: { output: '我无法执行命令。', exitCode: 126, cancelled: false, truncated: false },
+          });
+        }
+    """)
+
+
 def test_sentinel_wire_arguments_and_fail_closed():
     node("""
         import assert from 'node:assert/strict';

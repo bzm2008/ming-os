@@ -50,7 +50,11 @@ def test_project_settings_select_siliconcloud():
     assert settings["defaultModel"] == "Qwen/Qwen3.5-4B"
 
 
-def test_print_routes_exact_model_without_scope_warning(tmp_path):
+@pytest.mark.parametrize(("prompt", "reply"), [
+    ("只回复 MING_OK", "MING_OK"),
+    ("用 bash 执行 stat -f %m README.md，只返回这条命令的输出", "我无法执行命令。"),
+])
+def test_print_routes_exact_model_with_capability_policy(tmp_path, prompt, reply):
     preload = tmp_path / "mock-siliconcloud.mjs"
     preload.write_text("""
         import assert from 'node:assert/strict';
@@ -61,11 +65,22 @@ def test_print_routes_exact_model_without_scope_warning(tmp_path):
             'https://api.siliconflow.com/v1/chat/completions',
           ].includes(request.url), `Unexpected request URL ${request.url}`);
           assert.equal(request.headers.get('authorization'), 'Bearer fixture-key');
-          assert.equal((await request.json()).model, 'Qwen/Qwen3.5-4B');
+          const payload = await request.json();
+          assert.equal(payload.model, 'Qwen/Qwen3.5-4B');
+          const system = payload.messages.find(({role}) => role === 'system').content;
+          for (const rule of ['没有 Shell、Bash', '我无法执行命令。', '没有联网查询能力', '禁止编造执行结果',
+                              '无权限，未执行', '逐字引用实际返回的内容，不改写、不补全']) {
+            assert.ok(system.includes(rule), rule);
+          }
+          const toolList = system.match(/已注册工具：([^。]+)。/)[1].split(', ');
+          const tools = payload.tools.map(({function: tool}) => tool.name).sort();
+          assert.deepEqual(toolList, tools);
+          assert.deepEqual(tools, ['create_app', 'edit_app', 'get_task_status', 'list_tasks',
+                                  'preview_app', 'read', 'rerun_task']);
           const base = { id: 'fixture', object: 'chat.completion.chunk', model: 'Qwen/Qwen3.5-4B' };
           const chunk = (delta, finish_reason = null) =>
             `data: ${JSON.stringify({...base, choices: [{index: 0, delta, finish_reason}]})}\\n\\n`;
-          return new Response(chunk({ role: 'assistant', content: 'MING_OK' }) +
+          return new Response(chunk({ role: 'assistant', content: process.env.MING_TEST_REPLY }) +
             chunk({}, 'stop') + 'data: [DONE]\\n\\n', {headers: {'content-type': 'text/event-stream'}});
         };
         Object.defineProperty(globalThis, 'fetch', { get: () => mockFetch, set() {} });
@@ -76,13 +91,14 @@ def test_print_routes_exact_model_without_scope_warning(tmp_path):
         "SILICONFLOW_API_KEY": "fixture-key",
         "MING_SILICONCLOUD_MODEL": "Qwen/Qwen3.5-4B",
         "NODE_OPTIONS": f'--import "{preload.as_uri()}"',
+        "MING_TEST_REPLY": reply,
     }
     result = subprocess.run(
-        [str(ROOT / "bin/pi"), "--print", "只回复 MING_OK"],
+        [str(ROOT / "bin/pi"), "--print", prompt],
         cwd=ROOT, env=env, text=True, capture_output=True, timeout=20,
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "MING_OK"
+    assert result.stdout.strip() == reply
     assert "No models match pattern" not in result.stderr
 
     result = subprocess.run(

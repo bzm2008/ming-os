@@ -27,13 +27,19 @@ npm install
 
 手机通道需要 Python 3.11+。完整桌面验收需要运行 Debian 13 / Ming OS 的普通用户会话、用户 D-Bus、Ming Sentinel 和 Electron 图形环境。使用小程序编辑器前运行 `npm --prefix app-editor install` 和 `npm --prefix app-editor run build`。
 
+## 能力边界与已知限制
+
+Ming Agent 不执行 Shell 或 Bash 命令，也不提供联网查询。云端模型连接仅用于对话推理。小程序写入、打开编辑器和手机文档打开等受控操作需要 Sentinel 审批；普通工作目录内的非隐藏文件可只读访问。
+
+终端里的 `!` / `!!` 命令会由程序直接拒绝。对话中的命令请求应回答「我无法执行命令。」系统提示禁止编造执行结果或未经查证的实时数据，要求如实报告工具未执行、无权限或失败，并逐字引用 `read` 的返回。自然语言回复仍由模型生成，不能把系统提示当作模型永不出错的保证。
+
 ## 任务和审批
 
 默认状态目录为 `${XDG_STATE_HOME:-$HOME/.local/state}/ming-agent`，可通过 `MING_AGENT_STATE_DIR` 指定一个自有 `0700` 目录。`tasks.sqlite3` 保存提示词、每次运行和工具参数、结果。较大的内容会截断。审计数据可能含用户文档或命令内容，请按本地私有数据处理。
 
 - `list_tasks(filter?)` 按状态列出最近 100 项任务。`get_task_status(job_id)` 返回任务和运行历史。
 - `rerun_task(job_id)` 在本轮结束后重发原提示词，沿用任务 ID 并创建新的运行。重跑使用当前会话上下文，仍需 Sentinel 审批。
-- 在 TUI 输入 `!printf 'ming-shell-check\n'`，应显示 Shell 已禁用，退出码为 126。
+- 在 TUI 输入 `!printf 'ming-shell-check\n'`，应显示「我无法执行命令。」，退出码为 126。
 - 小程序创建、改写和打开编辑器由用户 D-Bus 上的 `os.ming.Sentinel1` 裁决。普通工作目录内的非隐藏文件读取不弹窗。审批失败、超时、取消或返回修改后的参数时，本客户端拒绝执行。对于较大的小程序写入，审批可显示目标、负载大小和 SHA-256 摘要。
 
 现有 Sentinel 的安装依赖和授权范围见 `../../system/README.md`。审批约束 Ming Agent 的工具路径。对应 Muse `PERM-001` 和 `PERM-007`。

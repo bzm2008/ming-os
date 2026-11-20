@@ -8,6 +8,7 @@ import { modelsConfig, siliconcloudKey } from '../lib/siliconcloud.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const cli = join(root, 'node_modules', '.bin', 'pi');
 const extensionPath = join(root, '.pi', 'extensions', 'ming-agent.ts');
+const systemPromptPath = join(root, '.pi', 'system-prompt.md');
 
 async function checkExtension(agentDir) {
   const { DefaultResourceLoader, SettingsManager } = await import('@earendil-works/pi-coding-agent');
@@ -23,8 +24,9 @@ async function checkExtension(agentDir) {
   const expected = ['create_app', 'edit_app', 'get_task_status', 'list_tasks', 'preview_app', 'read', 'rerun_task'];
   const actual = [...(extension?.tools.keys() ?? [])].sort();
   const denyShell = extension?.handlers.get('user_bash')?.[0];
+  const refusal = (await denyShell?.())?.result;
   if (extensions.length !== 1 || JSON.stringify(actual) !== JSON.stringify(expected) ||
-      !denyShell || (await denyShell())?.result?.exitCode !== 126) {
+      refusal?.exitCode !== 126 || refusal.output !== '我无法执行命令。' || refusal.cancelled || refusal.truncated) {
     throw new Error('Ming extension must load with its restricted tool set and shell disabled.');
   }
   return actual;
@@ -80,12 +82,15 @@ try {
     if (!key) {
       throw new Error('SiliconCloud key unavailable. Check Baiwork or set SILICONFLOW_API_KEY.');
     }
-    await checkExtension(agentDir);
+    const tools = await checkExtension(agentDir);
+    const policy = readFileSync(systemPromptPath, 'utf8').trim();
+    if (!policy) throw new Error('Ming Agent system prompt is empty.');
+    const systemPrompt = `${policy}\n\n已注册工具：${tools.join(', ')}。`;
     piEnv.SILICONFLOW_API_KEY = key;
     run(['--offline', '--no-approve', '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates',
       '--no-context-files', '--no-builtin-tools', '--no-session', '--provider', provider,
       '--model', modelId, '--models', `${provider}/${modelId}`,
-      '-e', extensionPath, ...cliOptions, '--', ...args]);
+      '--system-prompt', systemPrompt, '-e', extensionPath, ...cliOptions, '--', ...args]);
   }
 } catch (error) {
   console.error(error.message);

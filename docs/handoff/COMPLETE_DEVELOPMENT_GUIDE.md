@@ -72,6 +72,16 @@
   并新增「退役入口不得存在」的反向检查
 - 证据：`pytest`（10 个相关测试文件）→ **42 passed, 0 skipped**（原「1 失败 2 跳过」已消失）
 
+**能力边界与"不许编造"（Lead 验收发现的缺陷，已修并复验）**
+- 缺陷：shell 被禁用时模型会**编造命令输出**。实测 `stat -f %m README.md`：真实值 1795213349，
+  修复前模型返回 `1144775` 并编了个「六进制文件大小」的解释
+- 根因：launcher 传 `--no-builtin-tools`，普通对话里模型根本不知道 shell 不可用；
+  TUI 的 `!`/`!!` 才走拒绝处理器（exit 126）
+- 修法：`.pi/system-prompt.md` 注入能力边界与禁止编造条款；测试直接拦截 Pi 发出的 HTTP 请求，
+  断言 6 条规则在 system 消息里、且提示里的工具清单与 `payload.tools` 完全一致
+- 复验（Lead，真网络）：同一提示现在返回 `我无法执行命令。`，**没有任何伪造数字**；`echo hi` 同样被正确拒绝
+- 注意：这是系统提示约束，不是硬保证；README 已如实写明这一点
+
 **构建门的功能性验证（Lead 做，不只编译）**
 - 我把 gate 里的 helper + 新 agent 门抽出来，用合成 rootfs 实跑：
   ① 正常合成 rootfs（4 个可执行文件由非 root 持有）→ 只报 4 条 uid 归属错误，其余全过；
@@ -137,6 +147,9 @@ $ PYTHONPATH="$PWD/tests" python -m pytest tests/ -q --import-mode=importlib
 3. **构建机网络**：Pi 依赖要 `npm`、Electron 要下载二进制（腾讯云在广州，GitHub 直连会超时），
    需要用 `ELECTRON_MIRROR` / `npm_config_registry` 指到国内镜像或预置离线缓存。
 4. **旧 Agent 的 Python 源码删除时点**：当前口径是「首次 ISO 真机验收通过后删除」，不写死日历日期。
+5. **默认模型是否从 `Qwen/Qwen3.5-4B` 换掉**：4B 已实测出现过"编造命令输出"。
+   会话建议先对照 `Qwen/Qwen3.5-9B`（云端切换、不需要 4GB 客户机本地加载），但**未核实**该账号的
+   工具调用支持、延迟与单价，本轮**没有改默认模型**。可用 `MING_SILICONCLOUD_MODEL=...` 临时试。
 
 ### 0.3.5 Lead 已代决（可被推翻）
 

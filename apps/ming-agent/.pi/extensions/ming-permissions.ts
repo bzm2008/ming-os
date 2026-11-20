@@ -20,6 +20,6 @@ export default function (pi: ExtensionAPI, gate: ReturnType<typeof permissionGat
   } });
 
   pi.on('user_bash', () => ({ result: {
-    output: 'Shell commands are disabled in Ming Agent.', exitCode: 126, cancelled: false, truncated: false,
+    output: '我无法执行命令。', exitCode: 126, cancelled: false, truncated: false,
   } }));
 }
