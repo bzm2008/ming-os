@@ -268,10 +268,22 @@ class BuildScriptContractTests(unittest.TestCase):
             '"${script_root_physical}"|"${script_root_physical}"/*',
             guard,
         )
-        self.assertIn(
-            'if ! link="$(find -P "${source_root}" -type l -print -quit)"; then',
-            guard,
+        scan = re.search(
+            r'if\s+!\s+link="\$\(\s*find\s+-P\s+"\$\{source_root\}"\s+'
+            r'\\\(\s*(?P<pruned_paths>.*?)\s*\\\)\s+-prune\s+-o\s+'
+            r'-type\s+l\s+-print\s+-quit\s*\)";\s*then\b(?P<on_error>.*?)\bfi\b',
+            guard.replace("\\\n", " "),
+            re.DOTALL,
         )
+        self.assertIsNotNone(scan, "expected a guarded physical symlink scan with pruning")
+        self.assertRegex(scan.group("on_error"), r"(?m)^\s*return\s+1\s*$")
+        pruned_paths = [
+            shlex.split(expression)
+            for expression in re.split(r"\s+-o\s+", scan.group("pruned_paths"))
+        ]
+        for path in ("node_modules", "app-editor/node_modules", "app-editor/dist"):
+            with self.subTest(path=path):
+                self.assertIn(["-path", f"${{SCRIPT_DIR}}/apps/ming-agent/{path}"], pruned_paths)
         self.assertNotIn("done < <(find -P", guard)
 
     def test_source_symlink_guard_rejects_a_parent_link_in_the_entry_path(self):

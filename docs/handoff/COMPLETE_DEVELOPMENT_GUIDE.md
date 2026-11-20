@@ -109,6 +109,23 @@
 - Firefox ESR 真实加载本扩展、侧边栏显示、浏览器→Native Messaging→`os.ming.AI1` 端到端
 - Electron 界面可视验收、渲染进程隔离端到端
 - 4GB 内存 + 机械盘的手感与底线机验收（老打印机、老核显）
+
+### 0.3.6 回归证据（2026-11-21 01:4x，Lead 实跑）
+
+```
+$ PYTHONPATH="$PWD/tests" python -m pytest tests/ -q --import-mode=importlib
+1825 passed, 127 skipped, 4664 subtests passed in 27.49s
+```
+
+全仓 0 失败。中途发现并修掉一处合并回归：构建脚本的 symlink 守卫为了跳过
+`node_modules/**`（那里 `.bin/*` 全是符号链接）加了 prune，而
+`tests/test_build_script_contracts.py` 原来把整行 find 写死了 → 已改成断言意图
+（仍要求 `find -P` + `-type l -print -quit` + 失败 `return 1`，并新增 prune 路径必须覆盖
+`node_modules` / `app-editor/node_modules` / `app-editor/dist`）。
+
+**欠账**：`tests/test_ming_agent_bridge.py`、`test_ming_agent_runtime.py`、`test_ming_agent_service.py`、
+`test_ming_agent_store_bridge.py` 仍在测资产目录里的旧实现（现在都是 deprecated 但测试仍绿）。
+删除旧 `assets/ming-agent*.py` 时必须同步删除这四个测试文件。
 - Electron 依赖在构建机上的真实下载（macOS 宿主的 npm 会因 allowScripts 策略跳过 postinstall，
   `install-system.sh` 已改为缺二进制时主动补装并支持 `ELECTRON_MIRROR` / `ELECTRON_CACHE`，但未在 Debian 跑过）
 
