@@ -281,6 +281,10 @@ assert_source_tree_has_no_symlinks() {
         "${CONFIG_DIR}"
         "${SCRIPT_DIR}/assets"
         "${SCRIPT_DIR}/scripts"
+        "${SCRIPT_DIR}/apps/ming-browser"
+        "${SCRIPT_DIR}/apps/ming-agent"
+        "${SCRIPT_DIR}/system/ming-ai"
+        "${SCRIPT_DIR}/system/ming-sentinel"
     )
     local -a build_scripts=(
         "${SCRIPT_DIR}/build_onion_os.sh"
@@ -317,7 +321,11 @@ assert_source_tree_has_no_symlinks() {
                 return 1
                 ;;
         esac
-        if ! link="$(find -P "${source_root}" -type l -print -quit)"; then
+        if ! link="$(find -P "${source_root}" \( \
+            -path "${SCRIPT_DIR}/apps/ming-agent/node_modules" -o \
+            -path "${SCRIPT_DIR}/apps/ming-agent/app-editor/node_modules" -o \
+            -path "${SCRIPT_DIR}/apps/ming-agent/app-editor/dist" -o \
+            -path "${SCRIPT_DIR}/apps/ming-agent/.venv-mobile" \) -prune -o -type l -print -quit)"; then
             log_error "cannot scan build source root for symlinks: ${source_root}"
             return 1
         fi
@@ -364,7 +372,13 @@ build_inputs_sha256() {
         return 1
     fi
     if ! find "${MODULES_DIR}" "${CONFIG_DIR}" "${SCRIPT_DIR}/assets" \
-        -type d \( -name __pycache__ -o -name .pytest_cache \) -prune -o \
+        "${SCRIPT_DIR}/apps/ming-browser" "${SCRIPT_DIR}/apps/ming-agent" "${SCRIPT_DIR}/system/ming-ai" \
+        "${SCRIPT_DIR}/system/ming-sentinel" \
+        \( -name __pycache__ -o -name .pytest_cache -o \
+        -path "${SCRIPT_DIR}/apps/ming-agent/node_modules" -o \
+        -path "${SCRIPT_DIR}/apps/ming-agent/app-editor/node_modules" -o \
+        -path "${SCRIPT_DIR}/apps/ming-agent/app-editor/dist" -o \
+        -path "${SCRIPT_DIR}/apps/ming-agent/.venv-mobile" \) -prune -o \
         -type f ! -name '*.pyc' ! -name '*.pyo' \
         -print0 | LC_ALL=C sort -z > "${input_list}"; then
         cleanup_build_input_hash
@@ -1089,6 +1103,19 @@ prepare_chroot_scripts() {
             --exclude='__pycache__/' --exclude='.pytest_cache/' --exclude='*.pyc' --exclude='*.pyo' \
             "${SCRIPT_DIR}/assets/" "${CHROOT_DIR}/tmp/ming-build/assets/"
     fi
+    local browser_input
+    for browser_input in apps/ming-browser system/ming-ai system/ming-sentinel; do
+        mkdir -p "${CHROOT_DIR}/tmp/ming-build/${browser_input}" || return 1
+        rsync -a --delete \
+            --exclude='__pycache__/' --exclude='.pytest_cache/' --exclude='*.pyc' --exclude='*.pyo' \
+            "${SCRIPT_DIR}/${browser_input}/" "${CHROOT_DIR}/tmp/ming-build/${browser_input}/" || return 1
+    done
+    mkdir -p "${CHROOT_DIR}/tmp/ming-build/apps/ming-agent" || return 1
+    rsync -a --delete --delete-excluded \
+        --exclude='/node_modules/' --exclude='/app-editor/node_modules/' \
+        --exclude='/app-editor/dist/' --exclude='/.venv-mobile/' \
+        --exclude='__pycache__/' --exclude='.pytest_cache/' --exclude='*.pyc' --exclude='*.pyo' \
+        "${SCRIPT_DIR}/apps/ming-agent/" "${CHROOT_DIR}/tmp/ming-build/apps/ming-agent/" || return 1
     if [[ -n "${MING_OTA_RELEASE_PUBLIC_KEY_SOURCE}" ]]; then
         if [[ ! -s "${MING_OTA_RELEASE_PUBLIC_KEY_SOURCE}" ||
               -L "${MING_OTA_RELEASE_PUBLIC_KEY_SOURCE}" ]]; then
@@ -1181,6 +1208,7 @@ run_modules() {
         "05_security_tools.sh"
         "06_ota_update.sh"
         "08_settings_hub.sh"
+        "09_ai_services.sh"
         "07_finalize.sh"
     )
     for mod in "${modules[@]}"; do
@@ -2350,6 +2378,7 @@ PY
 validate_r4_compatibility() {
     log_info "Validating Ming OS r4 legacy hardware and Settings Hub integration..."
     validate_required_desktop_runtime || return 1
+    python3 "${SCRIPT_DIR}/apps/ming-browser/verify-image.py" "${CHROOT_DIR}" || return 1
     MING_BUILD_PROFILE="${MING_BUILD_PROFILE}" python3 - "${CHROOT_DIR}" <<'PY'
 from pathlib import Path
 import os
@@ -2913,32 +2942,57 @@ require_file(
     "usr/local/lib/ming-os/ming-store-core.py", "WineOfficialProvider")
 store_control = require_file(
     "usr/local/sbin/ming-store-control", "REQUEST_ID")
-agent_runtime = require_file(
-    "usr/local/bin/ming-agent-runtime", "AgentSessionManager")
-if "foreground_display_rejected" not in agent_runtime:
-    errors.append("ming-agent-runtime must reject foreground display reuse")
-if "-nolisten" not in agent_runtime or "Xvfb" not in agent_runtime:
-    errors.append("ming-agent-runtime must isolate Xvfb sessions")
-agent_bridge = require_file(
-    "usr/local/bin/ming-agent-bridge", "ming.agent.v1")
-if "socket" in agent_bridge or "http.server" in agent_bridge:
-    errors.append("ming-agent-bridge must not open a network listener")
-agent_capabilities = require_file(
-    "usr/lib/ming-os/agent/agent-capabilities.json", "ming.agent.v1")
-agent_core = require_file(
-    "usr/local/lib/ming-os/ming-agent-core.py", "ForegroundGrantManager")
-agent_cli = require_file(
-    "usr/local/bin/ming-agent", "capabilities")
-if "arbitrary_shell" not in agent_cli or "foreground" not in agent_cli:
-    errors.append("ming-agent CLI must expose controlled foreground and shell-free capabilities")
-agent_service = require_file(
-    "usr/local/bin/ming-agent-service", "org.mingos.Agent1")
-if "FOREGROUND_ASSIST = False" not in agent_service:
-    errors.append("ming-agent-service must keep foreground assist disabled")
-agent_service_unit = require_file(
-    "usr/lib/systemd/user/ming-agent.service", "org.mingos.Agent1")
-if "WantedBy=" in agent_service_unit:
-    errors.append("ming-agent.service must not be enabled by the base image")
+agent_dir = "usr/local/lib/ming-os/ming-agent"
+agent_entry = "usr/local/bin/ming-agent"
+for executable in [agent_entry, f"{agent_dir}/bin/node", f"{agent_dir}/node_modules/.bin/pi",
+                   f"{agent_dir}/app-editor/node_modules/electron/dist/electron"]:
+    path, info = _rootfs_lstat(executable)
+    if (info is None or not stat.S_ISREG(info.st_mode) or not info.st_size
+            or not info.st_mode & 0o111 or info.st_mode & 0o022 or info.st_uid != 0):
+        errors.append(f"missing or unsafe Ming Agent executable: {executable}")
+if rootfs_resolved_path(agent_entry) != root / agent_dir / "bin/pi":
+    errors.append("ming-agent must resolve to the Pi launcher")
+try:
+    pi_package = json.loads(require_file(f"{agent_dir}/node_modules/@earendil-works/pi-coding-agent/package.json"))
+    pi_settings = json.loads(require_file(f"{agent_dir}/.pi/settings.json"))
+    if pi_package.get("name") != "@earendil-works/pi-coding-agent" or pi_package.get("version") != "1.6.0":
+        errors.append("Ming Agent requires Pi 1.6.0")
+    if (pi_settings.get("defaultProvider") != "ming-siliconcloud"
+            or pi_settings.get("defaultModel") != "Qwen/Qwen3.5-4B"
+            or pi_settings.get("shellPath") != "/usr/bin/false"):
+        errors.append("Ming Agent provider, default model or shell settings are invalid")
+except (ValueError, AttributeError) as error:
+    errors.append(f"invalid Pi package or settings: {error}")
+agent_launcher = require_file(f"{agent_dir}/bin/launch.mjs", "--no-builtin-tools")
+for marker in ["--no-approve", "--no-extensions", "--no-mcp", "await checkExtension(agentDir)"]:
+    if marker not in agent_launcher:
+        errors.append(f"Ming Agent launcher missing {marker}")
+require_file(f"{agent_dir}/.pi/extensions/ming-agent.ts", "permissions(pi, gate)")
+require_file(f"{agent_dir}/.pi/extensions/ming-permissions.ts", "exitCode: 126")
+require_file(f"{agent_dir}/lib/permissions.mjs", "os.ming.Sentinel1")
+require_file(f"{agent_dir}/app-editor/preview-security.mjs", 'sandbox="allow-scripts"')
+require_file(f"{agent_dir}/app-editor/dist/editor-ui.js")
+require_file(f"{agent_dir}/app-editor/dist/editor.worker.js")
+for retired in ["usr/local/bin/ming-agent-runtime", "usr/local/bin/ming-agent-bridge",
+                "usr/local/bin/ming-agent-core.py", "usr/local/lib/ming-os/ming-agent-core.py",
+                "usr/local/bin/ming-agent-service", "usr/lib/ming-os/agent/agent-capabilities.json",
+                "usr/lib/systemd/user/ming-agent.service",
+                "usr/lib/systemd/user/default.target.wants/ming-agent.service",
+                "etc/systemd/user/default.target.wants/ming-agent.service"]:
+    if os.path.lexists(root / retired):
+        errors.append(f"legacy Ming Agent entry is present: {retired}")
+ai_service = require_file("usr/local/lib/ming-os/ming-ai", "os.ming.AI1")
+sentinel_service = require_file("usr/local/lib/ming-os/ming-sentinel", "os.ming.Sentinel1")
+if "RequestPermission" not in sentinel_service or "SetPolicy" not in sentinel_service:
+    errors.append("ming-sentinel must expose RequestPermission and SetPolicy")
+ai_user_unit = require_file("usr/lib/systemd/user/ming-ai.service", "BusName=os.ming.AI1")
+sentinel_user_unit = require_file("usr/lib/systemd/user/ming-sentinel.service", "BusName=os.ming.Sentinel1")
+for unit_name, unit_text in (("ming-ai.service", ai_user_unit),
+                             ("ming-sentinel.service", sentinel_user_unit)):
+    if "WantedBy=" in unit_text:
+        errors.append(f"{unit_name} must not be enabled by the base image")
+require_file("usr/share/dbus-1/services/os.ming.AI1.service", "Name=os.ming.AI1")
+require_file("usr/share/dbus-1/services/os.ming.Sentinel1.service", "Name=os.ming.Sentinel1")
 android_runtime = require_file(
     "usr/local/bin/ming-android-runtime", "class AndroidRuntime")
 validate_generated_executable("usr/local/bin/ming-android-runtime", "python")
