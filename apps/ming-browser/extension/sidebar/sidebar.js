@@ -8,21 +8,62 @@ const question = byId("question");
 const screenshot = byId("screenshot");
 const fields = byId("fields");
 const send = byId("send");
+const cancel = byId("cancel");
+const close = byId("close");
+const PHASE_TEXT = Object.freeze({
+  reading: "正在读取页面…",
+  thinking: "正在思考…",
+  arranging: "正在整理结果…"
+});
+const ERROR_TEXT = Object.freeze({
+  service_unavailable: "AI 服务还没启动，稍等一下再试",
+  network: "网络好像断了，检查一下再试",
+  page_unreadable: "这个页面不让读，换个网页试试",
+  page_changed: "网页已切换，请重新提问。",
+  screenshot: "截图失败。请重试，或去掉截图再发送。",
+  request_failed: "这次没能得到回答，请再试一次。"
+});
 let windowId;
 let tabId;
 let generation = 0;
 let thread = [];
 let documentId;
 let pending;
+let activeRequest;
 
-function setStatus(text = "", state = "") {
+function setStatus(text = "", state = "idle") {
   statusText.dataset.state = state;
   statusText.textContent = text;
 }
 
 function setBusy(busy) {
   send.disabled = busy;
-  send.textContent = busy ? "正在发送…" : "发送问题";
+  cancel.hidden = !busy;
+}
+
+function finishRequest() {
+  const request = activeRequest;
+  activeRequest = undefined;
+  const cancelHadFocus = document.activeElement === cancel;
+  request?.port?.disconnect();
+  setBusy(false);
+  if (cancelHadFocus) send.focus();
+}
+
+function showError(code) {
+  finishRequest();
+  setStatus(Object.hasOwn(ERROR_TEXT, code) ? ERROR_TEXT[code] : ERROR_TEXT.request_failed, "error");
+}
+
+function cancelRequest() {
+  if (!activeRequest) return;
+  finishRequest();
+  setStatus("已取消请求。");
+}
+
+function closeSidebar() {
+  browser.sidebarAction.close().catch(() => close.focus());
+  cancelRequest();
 }
 
 function clearSuggestion() {
@@ -33,6 +74,7 @@ function clearSuggestion() {
 
 function reset() {
   generation++;
+  finishRequest();
   documentId = undefined;
   thread = [];
   conversation.replaceChildren();
@@ -40,7 +82,6 @@ function reset() {
   question.value = "";
   screenshot.checked = fields.checked = false;
   clearSuggestion();
-  setBusy(false);
   setStatus();
 }
 
@@ -76,27 +117,10 @@ examples.addEventListener("click", event => {
   question.focus();
 });
 
-byId("chat").addEventListener("submit", async event => {
-  event.preventDefault();
-  const text = question.value.trim();
-  if (!text || send.disabled) return;
-  setBusy(true);
-  clearSuggestion();
-  setStatus("正在分析网页，请稍候。", "pending");
-  const requestGeneration = generation;
-  const requestedTab = tabId;
-  const message = {type: "ask", question: text, includeScreenshot: screenshot.checked,
-    includeFields: fields.checked, history: thread, documentId};
-  screenshot.checked = fields.checked = false;
-  try {
-    await ready;
-    if (requestGeneration !== generation) return;
-    const result = await browser.runtime.sendMessage({...message, windowId, tabId: requestedTab ?? tabId});
-    if (requestGeneration !== generation) return;
-    if (result.error) {
-      setStatus(result.error, "error");
-      return;
-    }
+function arrangeResult(request, result, text) {
+  setStatus(PHASE_TEXT.arranging, "arranging");
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (activeRequest !== request) return;
     if (documentId !== result.documentId) {
       thread = [];
       conversation.replaceChildren();
@@ -113,12 +137,55 @@ byId("chat").addEventListener("submit", async event => {
       byId("proposal").textContent = `字段：${label}\n建议内容：${value}`;
       byId("suggestion").hidden = false;
     }
+    finishRequest();
     setStatus("回答已就绪。", "success");
+  }));
+}
+
+byId("chat").addEventListener("submit", async event => {
+  event.preventDefault();
+  const text = question.value.trim();
+  if (!text || activeRequest) return;
+  const request = {};
+  activeRequest = request;
+  const sendHadFocus = document.activeElement === send;
+  setBusy(true);
+  if (sendHadFocus) cancel.focus();
+  clearSuggestion();
+  setStatus(PHASE_TEXT.reading, "reading");
+  const requestedTab = tabId;
+  const message = {type: "ask", question: text, includeScreenshot: screenshot.checked,
+    includeFields: fields.checked, history: thread, documentId};
+  screenshot.checked = fields.checked = false;
+  try {
+    await ready;
+    if (activeRequest !== request) return;
+    const port = browser.runtime.connect({name: "ming-ai-chat"});
+    request.port = port;
+    port.onDisconnect.addListener(() => {
+      request.port = undefined;
+      if (activeRequest === request && !request.receivedResult) showError("service_unavailable");
+    });
+    port.onMessage.addListener(({type, phase, result}) => {
+      if (activeRequest !== request || request.receivedResult) return;
+      if (type === "phase" && phase === "thinking") {
+        setStatus(PHASE_TEXT.thinking, "thinking");
+      } else if (type === "result") {
+        request.receivedResult = true;
+        if (typeof result?.answer === "string") arrangeResult(request, result, text);
+        else showError(result?.error);
+      }
+    });
+    port.postMessage({...message, windowId, tabId: requestedTab ?? tabId});
   } catch {
-    if (requestGeneration === generation) setStatus("Ming AI 请求失败，请重试。", "error");
-  } finally {
-    if (requestGeneration === generation) setBusy(false);
+    if (activeRequest === request) showError("service_unavailable");
   }
+});
+
+cancel.addEventListener("click", cancelRequest);
+close.addEventListener("click", closeSidebar);
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !event.isComposing && !event.defaultPrevented) closeSidebar();
 });
 
 byId("dismiss").addEventListener("click", () => {

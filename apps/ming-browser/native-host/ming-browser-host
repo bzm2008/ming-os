@@ -9,6 +9,11 @@ OBJECT_PATH = "/os/ming/AI1"
 HEADER = struct.Struct("=I")
 MAX_REQUEST = 1024 * 1024
 MAX_IMAGE = 700_000
+LEGACY_NETWORK_ERROR = "网络不可用或 AI 服务暂不可达，请检查网络后重试"
+
+
+class ChatError(Exception):
+    pass
 
 
 def read_message(stream):
@@ -37,18 +42,23 @@ def write_message(stream, response):
 
 
 def chat(prompt, options):
-    import dbus
+    try:
+        import dbus
+    except ImportError as error:
+        raise ChatError("service_unavailable") from error
 
     try:
         service = dbus.SessionBus().get_object(BUS_NAME, OBJECT_PATH, introspect=False)
         return str(dbus.Interface(service, BUS_NAME).Chat(prompt, options, signature="sa{sv}", timeout=75))
     except dbus.DBusException as error:
         name = error.get_dbus_name()
+        if name in {"org.freedesktop.DBus.Error.NoReply", "org.freedesktop.DBus.Error.Timeout",
+                    "org.freedesktop.DBus.Error.TimedOut", "os.ming.AI1.Error.Network"}:
+            raise ChatError("network") from error
         if name == "os.ming.AI1.Error":
-            raise RuntimeError(error.get_dbus_message()) from error
-        if name in {"org.freedesktop.DBus.Error.NoReply", "org.freedesktop.DBus.Error.Timeout"}:
-            raise RuntimeError("Ming AI 服务响应超时，请检查网络后重试。") from error
-        raise RuntimeError("Ming AI 服务不可用，请检查用户会话 D-Bus 服务。") from error
+            code = "network" if error.get_dbus_message() == LEGACY_NETWORK_ERROR else "request_failed"
+            raise ChatError(code) from error
+        raise ChatError("service_unavailable") from error
 
 
 def handle(message, chat_call=chat):
@@ -63,10 +73,10 @@ def handle(message, chat_call=chat):
         answer = chat_call(prompt.replace("\0", "\ufffd").encode("utf-8", "replace").decode("utf-8"),
                            {"image_data_url": image} if image is not None else {})
         return {"ok": True, "answer": answer[:20_000]}
-    except RuntimeError as error:
-        return {"ok": False, "error": str(error)[:500]}
+    except ChatError as error:
+        return {"ok": False, "error": str(error)}
     except Exception:
-        return {"ok": False, "error": "Ming AI 本机服务调用失败。"}
+        return {"ok": False, "error": "request_failed"}
 
 
 def main():

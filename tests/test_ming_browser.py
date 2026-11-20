@@ -63,19 +63,30 @@ def test_native_process_rejects_invalid_frames(payload):
     assert json.loads(result.stdout[4:])["ok"] is False
 
 
-def test_dbus_call_uses_session_endpoint_and_preserves_offline_error(monkeypatch):
+def test_dbus_call_uses_session_endpoint_and_maps_failures(monkeypatch):
     host = load("browser_dbus", HOST)
 
     class DBusError(Exception):
+        def __init__(self, name, detail="private diagnostic detail"):
+            self.name = name
+            self.detail = detail
+
         def get_dbus_name(self):
-            return "os.ming.AI1.Error"
+            return self.name
 
         def get_dbus_message(self):
-            return "网络不可用或 AI 服务暂不可达，请检查网络后重试"
+            return self.detail
 
     session = Mock()
     interface = Mock()
-    interface.Chat.side_effect = ["图片说明", DBusError()]
+    failures = [
+        (DBusError("org.freedesktop.DBus.Error.ServiceUnknown"), "service_unavailable"),
+        (DBusError("org.freedesktop.DBus.Error.NoReply"), "network"),
+        (DBusError("org.freedesktop.DBus.Error.Timeout"), "network"),
+        (DBusError("os.ming.AI1.Error", "网络不可用或 AI 服务暂不可达，请检查网络后重试"), "network"),
+        (DBusError("os.ming.AI1.Error"), "request_failed"),
+    ]
+    interface.Chat.side_effect = ["图片说明"] + [error for error, code in failures]
     dbus = SimpleNamespace(SessionBus=Mock(return_value=session), Interface=Mock(return_value=interface),
                            DBusException=DBusError)
     monkeypatch.setitem(sys.modules, "dbus", dbus)
@@ -83,7 +94,8 @@ def test_dbus_call_uses_session_endpoint_and_preserves_offline_error(monkeypatch
     session.get_object.assert_called_once_with("os.ming.AI1", "/os/ming/AI1", introspect=False)
     dbus.Interface.assert_called_once_with(session.get_object.return_value, "os.ming.AI1")
     interface.Chat.assert_called_once_with("截图", {"image_data_url": IMAGE}, signature="sa{sv}", timeout=75)
-    assert host.handle({"type": "chat", "prompt": "请总结"}) == {"ok": False, "error": DBusError().get_dbus_message()}
+    for error, code in failures:
+        assert host.handle({"type": "chat", "prompt": "请总结"}) == {"ok": False, "error": code}
 
 
 def test_system_ai_forwards_optional_jpeg_to_vision_model(tmp_path, monkeypatch):
@@ -222,4 +234,18 @@ def test_extension_behaviors():
     assert manifest["incognito"] == "not_allowed"
     node = shutil.which("node") or pytest.skip("Node.js is required for browser script tests")
     subprocess.run([node, "--check", BROWSER / "extension/sidebar/sidebar.js"], check=True, timeout=10)
-    subprocess.run([node, ROOT / "tests/ming_browser_extension.cjs", BROWSER / "extension"], check=True, timeout=10)
+    run_extension_suite("extension")
+
+
+def run_extension_suite(suite):
+    node = shutil.which("node") or pytest.skip("Node.js is required for browser script tests")
+    subprocess.run([node, ROOT / "tests/ming_browser_extension.cjs", BROWSER / "extension", suite],
+                   check=True, timeout=10)
+
+
+def test_sidebar_request_stages_and_cancel():
+    run_extension_suite("stages")
+
+
+def test_sidebar_error_mapping():
+    run_extension_suite("errors")

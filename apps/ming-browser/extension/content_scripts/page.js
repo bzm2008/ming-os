@@ -26,7 +26,6 @@
     collect(includeFields) {
       const url = new URL(location.href);
       if (!['http:', 'https:'].includes(url.protocol)) return null;
-      url.search = url.hash = url.username = url.password = "";
       const main = document.querySelector("main, [role=main], article") || document.body;
       const fields = [];
       if (includeFields) {
@@ -42,7 +41,6 @@
         documentId,
         id: snapshot.id,
         title: document.title.slice(0, 300),
-        url: url.href.slice(0, 2000),
         description: (document.querySelector('meta[name="description"], meta[property="og:description"]')
           ?.content || "").slice(0, 1500),
         text: (main?.innerText || "").trim().slice(0, 14000),

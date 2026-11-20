@@ -9,7 +9,10 @@
 </head>
 <body>
   <header class="page-header">
-    <h1>网页助手 <span>Ming AI</span></h1>
+    <div class="heading">
+      <h1>网页助手 <span>Ming AI</span></h1>
+      <button id="close" type="button" aria-label="关闭侧边栏">关闭</button>
+    </div>
     <p>先打开网页，再点击 Firefox 工具栏上的「Ming AI」授权当前页。</p>
   </header>
   <section id="examples" aria-label="示例问题">
@@ -31,8 +34,11 @@
     <label class="option"><input type="checkbox" id="screenshot"> 附上当前网页的截图</label>
     <label class="option"><input type="checkbox" id="fields"> 建议填写空白文本框</label>
     <p id="privacy">发送后，问题和网页内容会交给 SiliconCloud（硅基流动）处理。截图前请确认页面里没有私人信息。</p>
-    <button id="send" type="submit" aria-describedby="privacy">发送问题</button>
+    <div class="request-actions">
+      <button id="send" type="submit" aria-describedby="privacy">发送问题</button>
+      <button id="cancel" type="button" aria-label="取消请求" hidden>取消</button>
+    </div>
+    <p id="status" role="status" aria-atomic="true" data-state="idle"></p>
   </form>
-  <p id="status" role="status" aria-atomic="true"></p>
 </body>
 </html>

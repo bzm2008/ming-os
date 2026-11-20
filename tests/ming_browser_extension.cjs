@@ -15,6 +15,12 @@ let replaceDuringCapture = false;
 let nativeAnswer = {ok: true, answer: "总结"};
 let page;
 let listener;
+let connect;
+
+function eventSlot() {
+  let listener;
+  return {addListener(callback) { listener = callback; }, emit(...args) { return listener?.(...args); }};
+}
 
 class Input {
   constructor(type, name, value = "") {
@@ -57,9 +63,11 @@ async function run() {
     runtime: {
       getURL: () => sidebar,
       onMessage: {addListener: callback => { listener = callback; }},
+      onConnect: {addListener: callback => { connect = callback; }},
       sendNativeMessage: async (host, message) => {
         assert.equal(host, "os.ming.browser");
         requests.push(message);
+        if (nativeAnswer instanceof Error) throw nativeAnswer;
         return nativeAnswer;
       }
     },
@@ -90,21 +98,33 @@ async function run() {
   vm.runInNewContext(readFileSync(join(extension, "background.js"), "utf8"),
     {browser, navigator, Image: DecodedImage, document: {createElement: () => canvas}});
   const ask = {type: "ask", windowId: 2, tabId, question: "帮我总结文章"};
-  const send = message => listener(message, {url: sidebar});
-  assert.equal(listener(ask, {url: "https://example.com/"}), undefined);
+  async function send(message) {
+    if (message.type === "fill") return listener(message, {url: sidebar});
+    const posted = [];
+    const port = {name: "ming-ai-chat", sender: {url: sidebar}, onMessage: eventSlot(),
+      onDisconnect: eventSlot(), postMessage: payload => posted.push(payload)};
+    connect(port);
+    await port.onMessage.emit(message);
+    if (posted[0]?.type === "phase") assert.equal(posted[0].phase, "thinking");
+    return posted.at(-1)?.result;
+  }
+  const foreignPort = {name: "ming-ai-chat", sender: {url: "https://example.com/"}, onMessage: eventSlot()};
+  connect(foreignPort);
+  assert.equal(foreignPort.onMessage.emit(ask), undefined);
 
   navigator.onLine = false;
-  assert.match((await send(ask)).error, /离线/);
+  assert.equal((await send(ask)).error, "network");
   navigator.onLine = true;
   authorized = false;
-  assert.match((await send(ask)).error, /授权/);
+  assert.equal((await send(ask)).error, "page_unreadable");
   authorized = true;
   assert.equal(requests.length, 0);
 
   const first = await send(ask);
   assert.equal(first.answer, "总结");
   const context = JSON.parse(requests[0].prompt.split("\n")[1]);
-  assert.equal(context.page.url, "https://example.com/article");
+  assert.equal(Object.hasOwn(context.page, "url"), false);
+  assert.doesNotMatch(requests[0].prompt, /example\.com/);
   assert.equal(context.page.description, "文章摘要");
   assert.equal(context.page.title, "文章标题");
   assert.equal(context.page.text, "文章正文");
@@ -135,13 +155,28 @@ async function run() {
   assert.equal((await send(confirmation)).ok, undefined);
 
   replaceDuringCapture = true;
-  assert.match((await send({...ask, includeScreenshot: true})).error, /切换/);
+  assert.equal((await send({...ask, includeScreenshot: true})).error, "page_changed");
   assert.equal(requests.length, 2);
   assert.match((await send(confirmation)).error, /变化/);
   assert.equal(page.field.value, "");
+  nativeAnswer = new Error("native host exited");
+  assert.equal((await send(ask)).error, "service_unavailable");
+  nativeAnswer = {ok: false, error: "network"};
+  assert.equal((await send(ask)).error, "network");
+  nativeAnswer = {ok: false, error: "private traceback"};
+  assert.equal((await send(ask)).error, "request_failed");
+
+  const port = {name: "ming-ai-chat", sender: {url: sidebar}, onMessage: eventSlot(),
+    onDisconnect: eventSlot(), postMessage: () => assert.fail("Cancelled requests must not publish")};
+  const count = requests.length;
+  connect(port);
+  const cancelled = port.onMessage.emit(ask);
+  port.onDisconnect.emit();
+  await cancelled;
+  assert.equal(requests.length, count);
 }
 
-async function runSidebar() {
+async function setupSidebar() {
   const handlers = new Map();
   function makeElement(id) {
     return {
@@ -153,10 +188,12 @@ async function runSidebar() {
     };
   }
   const ids = ["conversation", "examples", "status", "question", "screenshot", "fields", "send", "chat",
-    "suggestion", "proposal", "dismiss", "apply"];
+    "suggestion", "proposal", "dismiss", "apply", "cancel", "close"];
   const elements = Object.fromEntries(ids.map(id => [id, makeElement(id)]));
   const sidebarRequests = [];
   let activate;
+  const frames = [];
+  let closes = 0;
   const sidebarBrowser = {
     windows: {getCurrent: async () => ({id: 2})},
     tabs: {
@@ -165,17 +202,36 @@ async function runSidebar() {
       onUpdated: {addListener() {}},
     },
     runtime: {
+      connect({name}) {
+        assert.equal(name, "ming-ai-chat");
+        const port = {onMessage: eventSlot(), onDisconnect: eventSlot(), disconnected: false,
+          disconnect() { this.disconnected = true; },
+          postMessage(message) {
+            sidebarRequests.push({message, port, phase: () => port.onMessage.emit({type: "phase", phase: "thinking"}),
+              resolve: result => port.onMessage.emit({type: "result", result})});
+          }};
+        return port;
+      },
       sendMessage(message) {
         return new Promise(resolve => sidebarRequests.push({message, resolve}));
       },
     },
+    sidebarAction: {async close() { closes++; }},
   };
-  const sidebarDocument = {getElementById: id => elements[id], createElement: makeElement, createTextNode: String};
-  vm.runInNewContext(readFileSync(join(extension, "sidebar/sidebar.js"), "utf8"),
-    {browser: sidebarBrowser, document: sidebarDocument});
+  const sidebarDocument = {getElementById: id => elements[id], createElement: makeElement, createTextNode: String,
+    addEventListener: (type, handler) => handlers.set(`document:${type}`, handler)};
+  const context = vm.createContext({browser: sidebarBrowser, document: sidebarDocument,
+    requestAnimationFrame: callback => frames.push(callback)});
+  vm.runInContext(readFileSync(join(extension, "sidebar/sidebar.js"), "utf8"), context);
   const tick = () => new Promise(resolve => setImmediate(resolve));
   await tick();
+  return {handlers, elements, sidebarRequests, activate, frames, closes: () => closes,
+    statuses: vm.runInContext("PHASE_TEXT", context), errors: vm.runInContext("ERROR_TEXT", context),
+    submit: () => handlers.get("chat:submit")({preventDefault() {}})};
+}
 
+async function runSidebar() {
+  const {handlers, elements, sidebarRequests, activate, submit, frames} = await setupSidebar();
   const example = {dataset: {question: "请总结。"}};
   handlers.get("examples:click")({target: {closest: () => example}});
   assert.equal(elements.question.value, "请总结。");
@@ -183,25 +239,22 @@ async function runSidebar() {
   assert.equal(sidebarRequests.length, 0);
   elements.screenshot.checked = true;
   elements.fields.checked = true;
-  const submit = () => handlers.get("chat:submit")({preventDefault() {}});
-  const first = submit();
-  await tick();
+  await submit();
   assert.equal(elements.send.disabled, true);
   assert.equal(elements.screenshot.checked, false);
   assert.equal(sidebarRequests[0].message.includeScreenshot, true);
   activate({windowId: 2, tabId: 18});
   elements.question.value = "新页面重点是什么？";
-  const second = submit();
-  await tick();
+  await submit();
   sidebarRequests[0].resolve({answer: "旧页面答案", documentId: "old"});
-  await first;
   assert.equal(elements.send.disabled, true);
   assert.equal(elements.conversation.children.length, 0);
   assert.equal(sidebarRequests[1].message.tabId, 18);
   assert.equal(sidebarRequests[1].message.includeScreenshot, false);
   sidebarRequests[1].resolve({answer: "说明", documentId: "new", id: "token", tabId: 18,
     suggestion: {index: 0, label: "主题", value: "海洋"}});
-  await second;
+  frames.shift()();
+  frames.shift()();
   assert.equal(elements.send.disabled, false);
   assert.equal(elements.suggestion.hidden, false);
   assert.match(elements.proposal.textContent, /海洋/);
@@ -210,16 +263,62 @@ async function runSidebar() {
   sidebarRequests[2].resolve({ok: true});
   await confirm;
   assert.match(elements.status.textContent, /已填写/);
-  elements.question.value = "再次发送";
-  const offline = submit();
-  await tick();
-  sidebarRequests[3].resolve({error: "当前处于离线状态"});
-  await offline;
-  assert.equal(elements.status.dataset.state, "error");
-  assert.equal(elements.question.value, "再次发送");
 }
 
-run().then(runSidebar).catch(error => {
+async function testStagesAndCancel() {
+  const {handlers, elements, sidebarRequests, frames, closes, statuses, submit} = await setupSidebar();
+  const assertPhase = phase => {
+    assert.equal(elements.status.dataset.state, phase);
+    assert.equal(elements.status.textContent, statuses[phase]);
+  };
+  elements.question.value = "请总结";
+  await submit();
+  assertPhase("reading");
+  sidebarRequests[0].phase();
+  assertPhase("thinking");
+  sidebarRequests[0].resolve({answer: "总结", documentId: "doc"});
+  assertPhase("arranging");
+  frames.shift()();
+  assertPhase("arranging");
+  frames.shift()();
+  assert.equal(elements.status.dataset.state, "success");
+  assert.equal(elements.conversation.children.length, 2);
+  elements.question.value = "取消这条";
+  await submit();
+  sidebarRequests[1].phase();
+  handlers.get("cancel:click")();
+  assert.equal(elements.status.dataset.state, "idle");
+  assert.equal(elements.send.disabled, false);
+  assert.equal(elements.cancel.hidden, true);
+  assert.equal(elements.question.value, "取消这条");
+  assert.equal(sidebarRequests[1].port.disconnected, true);
+  sidebarRequests[1].resolve({answer: "迟到的回复", documentId: "doc"});
+  assert.equal(elements.conversation.children.length, 2);
+  await submit();
+  handlers.get("document:keydown")({key: "Escape", isComposing: true});
+  assert.equal(closes(), 0);
+  handlers.get("document:keydown")({key: "Escape"});
+  assert.equal(closes(), 1);
+  assert.equal(elements.status.dataset.state, "idle");
+}
+
+async function testErrorCopy() {
+  const {elements, sidebarRequests, errors, submit} = await setupSidebar();
+  const cases = ["service_unavailable", "network", "page_unreadable", "raw-traceback"];
+  for (const [index, code] of cases.entries()) {
+    elements.question.value = "再次发送";
+    await submit();
+    sidebarRequests[index].resolve({error: code});
+    assert.equal(elements.status.dataset.state, "error");
+    assert.equal(elements.status.textContent, errors[code] ?? errors.request_failed);
+    assert.notEqual(elements.status.textContent, code);
+    assert.equal(elements.question.value, "再次发送");
+  }
+  assert.equal(new Set(cases.slice(0, 3).map(code => errors[code])).size, 3);
+}
+
+const suites = {extension: () => run().then(runSidebar), stages: testStagesAndCancel, errors: testErrorCopy};
+suites[process.argv[3] || "extension"]().catch(error => {
   console.error(error);
   process.exitCode = 1;
 });

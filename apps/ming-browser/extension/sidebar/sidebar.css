@@ -16,13 +16,15 @@
 [hidden] { display: none !important; }
 body { margin: 0 auto; max-inline-size: 42rem; padding: clamp(.65rem, 4vw, 1.1rem); background: var(--canvas); color: var(--ink); }
 .page-header { padding-block: .2rem .75rem; border-block-start: .22rem solid var(--accent); }
+.heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; }
 h1, h2, p, ol { margin: 0; }
 h1 { margin-block: .38rem .36rem; font-size: 1.48rem; line-height: 1.25; }
 h1 span { display: inline-block; font-size: .9rem; color: var(--accent); }
 h2 { font-size: 1.1rem; }
 .page-header p, #privacy { color: var(--muted); }
-#privacy { font-size: .94rem; }
 .actions, #examples { display: flex; flex-wrap: wrap; gap: .45rem; }
+.request-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
+#send { flex: 1 0 auto; }
 #conversation { list-style: none; padding: 0; display: grid; gap: .5rem; }
 #conversation:not(:empty), #examples, #suggestion { margin-block-end: .75rem; }
 .card, li { padding: .66rem; background: var(--card); border-radius: .58rem; border: 1px solid var(--border); }
@@ -45,6 +47,7 @@ button:disabled { cursor: wait; opacity: .72; }
 .option input { flex: none; inline-size: 1.1rem; block-size: 1.1rem; margin: 0; accent-color: var(--accent); }
 #send, #apply { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 #send:hover:not(:disabled), #apply:hover:not(:disabled) { filter: brightness(.84); }
-#status:not(:empty) { margin-block-start: .6rem; padding: .5rem; border-inline-start: .22rem solid currentColor; overflow-wrap: anywhere; }
+#status:not(:empty) { padding: .5rem; border-inline-start: .22rem solid currentColor; overflow-wrap: anywhere; }
+#status[data-state="reading"], #status[data-state="thinking"], #status[data-state="arranging"] { color: var(--accent); }
 #status[data-state="error"] { color: var(--error); }
 #status[data-state="success"] { color: var(--accent); }
