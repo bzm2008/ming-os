@@ -58,16 +58,37 @@ applications, and stop for user approval when policy says `ask`.
   `once`, `session`, `task`, `timed`, `forever`; actions are `allow`, `deny`,
   `ask`. `*` can be used as an operation wildcard.
 
-Policy database: `~/.config/ming/sentinel.db`. Timed policies currently last
-one hour. Session/task policies are in-memory; task grants currently have no
-task lifecycle/reset D-Bus method. The basic GTK/zenity prompt currently offers
-allow-once or deny and does not provide an interactive argument editor; the
-service API supports modified arguments for callers and tests.
+GTK4 shows an operation-specific summary when the request supplies these fields.
+
+| Operation | Payload fields |
+| --- | --- |
+| `file.write` | `path`, `content` (UTF-8 text or bytes), or supplied `bytes` and `sha256` metadata |
+| `file.delete` | `path`, `is_directory` (`is_dir` also accepted), optional `entry_count` |
+| `bash.exec` and `command.*` | `command`, `cwd` |
+| `net.*` | `domain` (or `host`), `sni`, `has_body` (or `body` to infer presence) |
+
+Known operations expose the JSON editor under **高级 · 编辑审批参数**. Other
+operations open the editor directly. Approved edits return the complete edited
+object in `modified_args`. Approval without changes returns an empty dictionary.
+Zenity supports allow-once and deny. The file summaries use request metadata
+and do not inspect the target filesystem.
+
+Policies and audit events share `~/.config/ming/sentinel.db`. Timed policies
+currently last one hour. Session and task policies are in-memory. Task grants
+currently have no task lifecycle or reset D-Bus method.
+
+Use `/usr/local/lib/ming-os/ming-sentinel --audit --limit 20` to read recent
+events as JSON, newest first. The default limit is 50. Each event includes a
+Unix timestamp, operation, decision, scope, sender UID when available, and a
+SHA-256 digest of the details. Modified decisions hash the original and edited
+arguments together. The CLI opens SQLite read-only and returns an empty array
+before the first audit is recorded.
 
 ## Tests
 
 The focused tests mock the SiliconCloud request and exercise key resolution,
-policy decisions, modified arguments, and declared D-Bus signatures. They do
+policy decisions, typed approval fields, modified arguments, audit querying, and
+declared D-Bus signatures. They do
 not require credentials or a running session bus. Reproduce with:
 
 ```sh

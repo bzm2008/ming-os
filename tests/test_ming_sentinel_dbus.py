@@ -1,6 +1,13 @@
 import importlib.machinery
 import importlib.util
+import hashlib
+import json
+import sqlite3
+import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 LOADER = importlib.machinery.SourceFileLoader("ming_sentinel", str(ROOT / "system/ming-sentinel/ming-sentinel"))
@@ -30,3 +37,86 @@ def test_dbus_contract_is_declared():
     source = (ROOT / "system/ming-sentinel/ming-sentinel").read_text()
     assert 'in_signature="sa{sv}"' in source
     assert 'out_signature="ba{sv}"' in source
+
+
+@pytest.mark.parametrize(("operation", "payload", "expected"), [
+    ("file.write", {"path": "/doc", "content": "明"},
+     {"目标路径": "/doc", "内容字节数": "3", "SHA-256 前 16 位": hashlib.sha256("明".encode()).hexdigest()[:16]}),
+    ("file.write.binary", {"content": b"\x00\xff"},
+     {"目标路径": "未提供", "内容字节数": "2", "SHA-256 前 16 位": hashlib.sha256(b"\x00\xff").hexdigest()[:16]}),
+    ("file.write", {"bytes": 0, "sha256": "AB" * 32},
+     {"目标路径": "未提供", "内容字节数": "0", "SHA-256 前 16 位": "ab" * 8}),
+    ("file.delete.recursive", {"path": "/folder", "is_directory": True, "entry_count": 3},
+     {"目标路径": "/folder", "是否目录": "是", "条目数": "3"}),
+    ("file.delete", {"path": "/doc", "is_directory": False},
+     {"目标路径": "/doc", "是否目录": "否", "条目数": "未提供"}),
+    ("bash.exec", {"command": "printf '%s\\n' '一 二'", "cwd": "/work"},
+     {"命令原文": "printf '%s\\n' '一 二'", "工作目录 (cwd)": "/work"}),
+    ("command.run", {"command": "echo ok"}, {"命令原文": "echo ok", "工作目录 (cwd)": "未提供"}),
+    ("net.request", {"domain": "example.com", "sni": "example.net", "body": b"payload"},
+     {"域名": "example.com", "SNI": "example.net", "是否含请求体": "是"}),
+    ("net.request", {"has_body": False}, {"域名": "未提供", "SNI": "未提供", "是否含请求体": "否"}),
+    ("net.request", {}, {"域名": "未提供", "SNI": "未提供", "是否含请求体": "未提供"}),
+    ("file.write", {"path": [], "bytes": -1, "sha256": {}},
+     {"目标路径": "未提供", "内容字节数": "未提供", "SHA-256 前 16 位": "未提供"}),
+    ("app.custom", {"path": "/doc"}, {}),
+])
+def test_approval_fields(operation, payload, expected):
+    assert dict(SENTINEL.approval_fields(operation, payload)) == expected
+
+
+def test_audit_policy_changes_and_approval_decisions(tmp_path):
+    db_path = tmp_path / "sentinel.db"
+    service = SENTINEL.Sentinel(db_path, approver=lambda operation, details: ("deny", None))
+    assert service.set_policy("forever", "file.write", "allow", actor="uid=1000")
+    assert service.request("file.write", {"content": b"secret bytes"}) == (True, {})
+    assert service.request("file.delete", {"path": "/private"}) == (False, {})
+    rows = SENTINEL.read_audit(db_path, 3)
+    assert len(rows) == 3
+    assert set(rows[0]) == {"ts", "operation", "decision", "scope", "actor", "details_digest"}
+    assert [(row["operation"], row["decision"], row["scope"], row["actor"]) for row in rows] == [
+        ("file.delete", "deny", "unknown", "unknown"),
+        ("file.write", "allow", "forever", "unknown"),
+        ("file.write", "policy_change", "forever", "uid=1000"),
+    ]
+    assert rows[0]["details_digest"] == hashlib.sha256(b'{"path":"/private"}').hexdigest()
+    assert rows[0]["ts"] > 0
+    assert b"secret bytes" not in db_path.read_bytes()
+    assert b"/private" not in db_path.read_bytes()
+
+
+def test_audit_tracks_modified_arguments_and_keeps_exact_result(tmp_path):
+    db_path = tmp_path / "sentinel.db"
+    edited = {"path": "/approved", "options": [True, {"mode": 2}]}
+    service = SENTINEL.Sentinel(db_path, approver=lambda operation, details: ("timed", edited))
+    assert service.request("file.write", {"path": "/original"}) == (True, edited)
+    assert service.request("file.write", {"path": "/approved"}) == (True, {})
+    rows = SENTINEL.read_audit(db_path, 10)
+    assert [(row["decision"], row["scope"]) for row in rows] == [("allow", "timed"), ("modified", "timed")]
+
+
+def test_audit_cli_limits_rows_and_leaves_legacy_database_untouched(tmp_path):
+    db_path = tmp_path / ".config/ming/sentinel.db"
+
+    def query():
+        result = subprocess.run(
+            [sys.executable, LOADER.path, "--audit", "--limit", "1"],
+            env={"HOME": str(tmp_path)}, check=True, capture_output=True, text=True,
+        )
+        return json.loads(result.stdout)
+
+    assert query() == []
+    assert not db_path.exists()
+    db_path.parent.mkdir(parents=True)
+    with sqlite3.connect(db_path) as database:
+        database.execute("CREATE TABLE policies (scope TEXT NOT NULL, operation TEXT NOT NULL, action TEXT NOT NULL, expires REAL, PRIMARY KEY(scope, operation))")
+        database.execute("INSERT INTO policies VALUES ('forever', 'file.delete', 'deny', NULL)")
+    original = db_path.read_bytes()
+    assert query() == []
+    assert db_path.read_bytes() == original
+    service = SENTINEL.Sentinel(db_path)
+    assert service.set_policy("once", "file.write", "allow")
+    assert service.request("file.delete", {}) == (False, {})
+    rows = query()
+    assert rows == SENTINEL.read_audit(db_path, 1)
+    assert len(rows) == 1 and rows[0]["decision"] == "deny"

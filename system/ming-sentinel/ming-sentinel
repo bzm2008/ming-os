@@ -1,17 +1,103 @@
 #!/usr/bin/env python3
 """Independent permission broker for the Ming user session."""
 
+import argparse
+import hashlib
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import time
+from contextlib import closing
+from pathlib import Path
 
 BUS_NAME = "os.ming.Sentinel1"
 OBJECT_PATH = "/os/ming/Sentinel1"
 INTERFACE = BUS_NAME
 SCOPES = {"once", "session", "task", "timed", "forever"}
 POLICY_DB = os.path.expanduser("~/.config/ming/sentinel.db")
+UNKNOWN_FIELD = "未提供"
+
+
+def approval_fields(operation, details):
+    def text(name):
+        value = details.get(name)
+        return value if isinstance(value, str) and value else UNKNOWN_FIELD
+
+    def count(name):
+        value = details.get(name)
+        return str(value) if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else UNKNOWN_FIELD
+
+    def flag(value):
+        return ("是" if value else "否") if isinstance(value, int) and value in (0, 1) else UNKNOWN_FIELD
+
+    if operation == "file.write" or operation.startswith("file.write."):
+        content = details.get("content")
+        if isinstance(content, str):
+            content = content.encode("utf-8", errors="surrogatepass")
+        if isinstance(content, bytes):
+            size, digest = str(len(content)), hashlib.sha256(content).hexdigest()[:16]
+        else:
+            size = count("bytes")
+            digest = text("sha256")
+            digest = digest[:16].lower() if re.fullmatch(r"[0-9a-fA-F]{64}", digest) else UNKNOWN_FIELD
+        return [("目标路径", text("path")), ("内容字节数", size), ("SHA-256 前 16 位", digest)]
+    if operation == "file.delete" or operation.startswith("file.delete."):
+        return [("目标路径", text("path")), ("是否目录", flag(details.get("is_directory", details.get("is_dir")))),
+                ("条目数", count("entry_count"))]
+    if operation == "bash.exec" or operation.startswith(("bash.exec.", "command.")):
+        return [("命令原文", text("command")), ("工作目录 (cwd)", text("cwd"))]
+    if operation.startswith("net."):
+        has_body = details.get("has_body")
+        if has_body is None and "body" in details:
+            has_body = bool(details["body"])
+        return [("域名", text("domain") if "domain" in details else text("host")),
+                ("SNI", text("sni")), ("是否含请求体", flag(has_body))]
+    return []
+
+
+def json_fallback(value):
+    if isinstance(value, bytes):
+        return list(value)
+    return {"type": type(value).__name__}
+
+
+def canonical_json(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), default=json_fallback)
+
+
+def validate_edited_value(value):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            validate_edited_value(key)
+            validate_edited_value(item)
+    elif isinstance(value, list):
+        for item in value:
+            validate_edited_value(item)
+    elif isinstance(value, str):
+        value.encode("utf-8")
+        if "\0" in value:
+            raise ValueError("字符串不能含 NUL")
+    elif type(value) is int and not -(2**63) <= value < 2**63:
+        raise ValueError("整数超出 64 位范围")
+    elif value is None:
+        raise ValueError("D-Bus 参数不支持 null")
+
+
+def read_audit(db_path, limit):
+    if not Path(db_path).is_file():
+        return []
+    uri = Path(db_path).resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as database:
+        database.row_factory = sqlite3.Row
+        if not database.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit'").fetchone():
+            return []
+        rows = database.execute(
+            "SELECT ts, operation, decision, scope, actor, details_digest FROM audit ORDER BY rowid DESC LIMIT ?",
+            (limit,),
+        )
+        return [dict(row) for row in rows]
 
 
 class Sentinel:
@@ -22,49 +108,73 @@ class Sentinel:
         self.session = {}
         self.task = {}
         os.makedirs(os.path.dirname(os.path.abspath(self.db_path)), mode=0o700, exist_ok=True)
-        with self._db() as database:
+        with closing(self._db()) as database, database:
             database.execute("CREATE TABLE IF NOT EXISTS policies (scope TEXT NOT NULL, operation TEXT NOT NULL, action TEXT NOT NULL, expires REAL, PRIMARY KEY(scope, operation))")
+            database.execute("""CREATE TABLE IF NOT EXISTS audit (
+                id INTEGER PRIMARY KEY, ts REAL NOT NULL, operation TEXT NOT NULL,
+                decision TEXT NOT NULL, scope TEXT NOT NULL, actor TEXT NOT NULL, details_digest TEXT NOT NULL
+            )""")
 
     def _db(self):
         database = sqlite3.connect(self.db_path)
         database.execute("PRAGMA busy_timeout=3000")
         return database
 
-    def set_policy(self, scope, operation, action):
-        if scope not in SCOPES or action not in {"allow", "deny", "ask"} or not operation:
-            return False
-        if scope in {"once", "session", "task"}:
-            target = {"once": self.once, "session": self.session, "task": self.task}[scope]
-            target[operation] = action
-            return True
+    @staticmethod
+    def _store_policy(database, scope, operation, action):
         expires = time.time() + 3600 if scope == "timed" else None
-        with self._db() as database:
-            database.execute("INSERT OR REPLACE INTO policies VALUES (?, ?, ?, ?)", (scope, operation, action, expires))
-        return True
+        database.execute("INSERT OR REPLACE INTO policies VALUES (?, ?, ?, ?)", (scope, operation, action, expires))
+
+    @staticmethod
+    def _audit(database, operation, decision, scope, actor, details):
+        encoded = canonical_json(details).encode()
+        digest = hashlib.sha256(encoded).hexdigest()
+        database.execute(
+            "INSERT INTO audit (ts, operation, decision, scope, actor, details_digest) VALUES (?, ?, ?, ?, ?, ?)",
+            (time.time(), operation, decision, scope, actor, digest),
+        )
+
+    def set_policy(self, scope, operation, action, actor="unknown"):
+        valid = scope in SCOPES and action in {"allow", "deny", "ask"} and bool(operation)
+        with closing(self._db()) as database, database:
+            if valid and scope in {"timed", "forever"}:
+                self._store_policy(database, scope, operation, action)
+            self._audit(database, operation, "policy_change" if valid else "deny",
+                        scope if scope in SCOPES else "unknown", actor, {"action": action})
+        if valid and scope in {"once", "session", "task"}:
+            {"once": self.once, "session": self.session, "task": self.task}[scope][operation] = action
+        return valid
 
     def _policy(self, operation):
-        for cache in (self.once, self.task, self.session):
+        for scope, cache in (("once", self.once), ("task", self.task), ("session", self.session)):
             if operation in cache:
                 action = cache[operation]
                 if cache is self.once:
                     del cache[operation]
-                return action
-        with self._db() as database:
+                return action, scope
+        with closing(self._db()) as database:
             rows = database.execute("SELECT scope, action, expires FROM policies WHERE operation=? OR operation='*'", (operation,)).fetchall()
         for scope in ("forever", "timed"):
             for row_scope, action, expires in rows:
                 if row_scope == scope and (expires is None or expires > time.time()):
-                    return action
-        return "ask"
+                    return action, scope
+        return "ask", "unknown"
 
     @staticmethod
     def _show_dialog(operation, details):
+        fields = approval_fields(operation, details)
+        original = json.dumps(details, ensure_ascii=False, indent=2, default=json_fallback)
+        original_values = json.loads(original)
         try:
             import gi
             gi.require_version("Gtk", "4.0")
-            from gi.repository import Gtk
+            from gi.repository import Gio, GLib, Gtk
 
-            application = Gtk.Application(application_id="os.ming.SentinelApproval")
+            if not Gtk.init_check():
+                raise RuntimeError("GTK display unavailable")
+
+            application = Gtk.Application(application_id="os.ming.SentinelApproval",
+                                          flags=Gio.ApplicationFlags.NON_UNIQUE)
             result = {"choice": "deny"}
 
             def activate(app):
@@ -76,14 +186,34 @@ class Sentinel:
                 content.set_margin_start(18)
                 content.set_margin_end(18)
                 content.append(Gtk.Label(label=operation, xalign=0, wrap=True))
-                content.append(Gtk.Label(label="审批参数（可修改）", xalign=0))
+                labels = []
+                if fields:
+                    summary = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                    for name, value in fields:
+                        summary.append(Gtk.Label(label=name, xalign=0))
+                        label = Gtk.Label(label=value, xalign=0, wrap=True, selectable=True)
+                        summary.append(label)
+                        labels.append(label)
+                    summary_scroll = Gtk.ScrolledWindow()
+                    summary_scroll.set_min_content_height(140)
+                    summary_scroll.set_vexpand(True)
+                    summary_scroll.set_child(summary)
+                    content.append(summary_scroll)
                 editor = Gtk.TextView()
                 editor.set_monospace(True)
-                editor.get_buffer().set_text(json.dumps(details, ensure_ascii=False, indent=2))
+                buffer = editor.get_buffer()
+                buffer.set_text(original)
                 editor_scroll = Gtk.ScrolledWindow()
+                editor_scroll.set_min_content_height(100)
                 editor_scroll.set_vexpand(True)
                 editor_scroll.set_child(editor)
-                content.append(editor_scroll)
+                if fields:
+                    advanced = Gtk.Expander(label="高级 · 编辑审批参数")
+                    advanced.set_child(editor_scroll)
+                    content.append(advanced)
+                else:
+                    content.append(Gtk.Label(label="审批参数（可修改）", xalign=0))
+                    content.append(editor_scroll)
                 content.append(Gtk.Label(label="授权范围", xalign=0))
                 scope_names = ["仅本次", "当前会话", "当前任务", "限时一小时", "永久"]
                 scopes = ["once", "session", "task", "timed", "forever"]
@@ -96,19 +226,38 @@ class Sentinel:
                 allow = Gtk.Button(label="允许")
                 deny.connect("clicked", lambda _button: (result.update(choice="deny"), window.close(), app.quit()))
 
-                def approve(_button):
-                    start, end = editor.get_buffer().get_bounds()
+                def edited_arguments():
+                    start, end = buffer.get_bounds()
+                    edited = json.loads(buffer.get_text(start, end, True))
+                    if not isinstance(edited, dict):
+                        raise ValueError("参数必须是 JSON 对象")
+                    validate_edited_value(edited)
+                    for key, value in edited.items():
+                        if key in details and canonical_json(value) == canonical_json(original_values[key]):
+                            edited[key] = details[key]
+                    return edited
+
+                def refresh_summary(_buffer):
                     try:
-                        approved_args = json.loads(editor.get_buffer().get_text(start, end, True))
-                        if not isinstance(approved_args, dict):
-                            raise ValueError("参数必须是 JSON 对象")
-                    except (json.JSONDecodeError, ValueError) as error:
+                        edited = edited_arguments()
+                    except (ValueError, RecursionError) as error:
                         status.set_text("参数格式无效：" + str(error))
+                        allow.set_sensitive(False)
                         return
-                    result.update(choice=scopes[scope_picker.get_selected()], args=approved_args)
+                    for label, (_, value) in zip(labels, approval_fields(operation, edited)):
+                        label.set_text(value)
+                    status.set_text("")
+                    allow.set_sensitive(True)
+
+                def approve(_button):
+                    approved_args = edited_arguments()
+                    unchanged = canonical_json(approved_args) == canonical_json(original_values)
+                    result.update(choice=scopes[scope_picker.get_selected()], args=None if unchanged else approved_args)
                     window.close()
                     app.quit()
 
+                buffer.connect("changed", refresh_summary)
+                refresh_summary(buffer)
                 allow.connect("clicked", approve)
                 actions.append(deny)
                 actions.append(allow)
@@ -117,46 +266,54 @@ class Sentinel:
                 window.present()
 
             application.connect("activate", activate)
-            application.run(None)
-            return result["choice"], result.get("args", {})
+
+            def dismiss():
+                application.quit()
+                return GLib.SOURCE_CONTINUE
+
+            timeout = GLib.timeout_add_seconds(110, dismiss)
+            try:
+                if application.run([]) == 0:
+                    return result["choice"], result.get("args")
+            finally:
+                GLib.source_remove(timeout)
         except (ImportError, ValueError, RuntimeError):
             pass
         try:
-            summary = json.dumps(details, ensure_ascii=False, indent=2)[:3000]
+            summary = "\n\n".join(f"{label}\n{value}" for label, value in fields) if fields else original[:3000]
             result = subprocess.run(["zenity", "--question", "--title=Ming 权限审批",
                                      "--text=" + operation + "\n\n" + summary,
-                                     "--ok-label=允许一次", "--cancel-label=拒绝"],
+                                     "--no-markup", "--ok-label=允许一次", "--cancel-label=拒绝"],
                                     timeout=120, check=False)
-            return ("once", {}) if result.returncode == 0 else ("deny", {})
-        except (OSError, subprocess.TimeoutExpired):
-            return "deny", {}
+            return ("once", None) if result.returncode == 0 else ("deny", None)
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            return "deny", None
 
-    def request(self, operation, details):
-        if not operation:
-            return False, {}
-        action = self._policy(operation)
-        modified = {}
-        if action == "allow":
-            return True, modified
-        if action == "deny":
-            return False, modified
-        scope, modified = self.approver(operation, dict(details))
-        if scope == "deny":
-            return False, {}
-        if scope not in SCOPES:
-            return False, {}
-        if scope == "session":
-            self.session[operation] = "allow"
-        elif scope == "task":
-            self.task[operation] = "allow"
-        elif scope == "once":
-            pass
-        elif scope in {"timed", "forever"}:
-            self.set_policy(scope, operation, "allow")
-        return True, modified if isinstance(modified, dict) else {}
+    def request(self, operation, details, actor="unknown"):
+        decision, scope = self._policy(operation) if operation else ("deny", "unknown")
+        prompted = decision == "ask"
+        modified = None
+        audit_details = details
+        if prompted:
+            chosen_scope, modified = self.approver(operation, dict(details))
+            if chosen_scope in SCOPES:
+                scope = chosen_scope
+                decision = "allow"
+                if isinstance(modified, dict) and canonical_json(modified) != canonical_json(details):
+                    decision = "modified"
+                    audit_details = {"requested": details, "approved": modified}
+            else:
+                decision, modified = "deny", None
+        with closing(self._db()) as database, database:
+            if prompted and decision != "deny" and scope in {"timed", "forever"}:
+                self._store_policy(database, scope, operation, "allow")
+            self._audit(database, operation, decision, scope, actor, audit_details)
+        if prompted and decision != "deny" and scope in {"session", "task"}:
+            {"session": self.session, "task": self.task}[scope][operation] = "allow"
+        return decision != "deny", modified if isinstance(modified, dict) else {}
 
 
-def main():
+def run_service():
     import dbus
     import dbus.service
     from dbus.mainloop.glib import DBusGMainLoop
@@ -167,16 +324,35 @@ def main():
     class SentinelObject(dbus.service.Object):
         def __init__(self, bus, core):
             super().__init__(bus, OBJECT_PATH)
+            self.bus = bus
             self.core = core
 
-        @dbus.service.method(INTERFACE, in_signature="sa{sv}", out_signature="ba{sv}")
-        def RequestPermission(self, operation, details):
-            approved, args = self.core.request(operation, dict(details))
-            return approved, args
+        def _actor(self, sender):
+            if sender:
+                try:
+                    return f"uid={self.bus.get_unix_user(sender)}"
+                except dbus.DBusException:
+                    pass
+            return "unknown"
 
-        @dbus.service.method(INTERFACE, in_signature="sss", out_signature="b")
-        def SetPolicy(self, scope, operation, action):
-            return self.core.set_policy(scope, operation, action)
+        @dbus.service.method(INTERFACE, in_signature="sa{sv}", out_signature="ba{sv}",
+                             sender_keyword="sender", byte_arrays=True)
+        def RequestPermission(self, operation, details, sender=None):
+            approved, args = self.core.request(operation, dict(details), actor=self._actor(sender))
+            return approved, wire_value(args)
+
+        @dbus.service.method(INTERFACE, in_signature="sss", out_signature="b", sender_keyword="sender")
+        def SetPolicy(self, scope, operation, action, sender=None):
+            return self.core.set_policy(scope, operation, action, actor=self._actor(sender))
+
+    def wire_value(value):
+        if type(value) is dict:
+            return dbus.Dictionary({key: wire_value(item) for key, item in value.items()}, signature="sv")
+        if type(value) is list:
+            return dbus.Array([wire_value(item) for item in value], signature="v")
+        if type(value) is int:
+            return dbus.Int64(value)
+        return value
 
     bus = dbus.SessionBus()
     name = dbus.service.BusName(BUS_NAME, bus=bus)
@@ -185,6 +361,23 @@ def main():
         GLib.MainLoop().run()
     finally:
         del name
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--audit", action="store_true", help="read recent audit records as JSON")
+    parser.add_argument("--limit", type=int, help="maximum audit records (default: 50)")
+    args = parser.parse_args()
+    if args.limit is not None and (not args.audit or not 1 <= args.limit <= 1000):
+        parser.error("--limit requires --audit and a value between 1 and 1000")
+    if not args.audit:
+        run_service()
+        return
+    try:
+        rows = read_audit(POLICY_DB, args.limit or 50)
+    except sqlite3.Error as error:
+        parser.exit(1, f"ming-sentinel: cannot read audit database: {error}\n")
+    print(json.dumps(rows, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
