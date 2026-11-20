@@ -23,10 +23,16 @@ CLI = load("ming_agent_cli", ROOT / "assets" / "ming-agent.py")
 
 
 class MingAgentCliContracts(unittest.TestCase):
-    def test_cli_and_shared_core_are_deployed_by_desktop_module(self):
-        self.assertIn("ming-agent-core.py", DESKTOP)
-        self.assertIn("install -m 0755 \"${asset_dir}/ming-agent.py\" /usr/local/bin/ming-agent", DESKTOP)
-        self.assertIn('"${lib_dir}/ming-agent-core.py"', DESKTOP)
+    def test_pi_replaces_legacy_cli_in_desktop_image(self):
+        self.assertIn("bash /tmp/ming-build/apps/ming-agent/bin/install-system.sh || return 1", DESKTOP)
+        for name in ("ming-agent.py", "ming-agent-core.py", "ming-agent-runtime.py", "ming-agent-bridge.py"):
+            self.assertNotIn(name, DESKTOP)
+        installer = (ROOT / "apps/ming-agent/bin/install-system.sh").read_text()
+        self.assertIn('ln -sfn -- "${destination}/bin/pi" /usr/local/bin/ming-agent', installer)
+        self.assertIn("./bin/pi --check", installer)
+        settings_module = (ROOT / "modules/08_settings_hub.sh").read_text()
+        self.assertIn("rm -f /usr/local/bin/ming-agent-service /usr/lib/systemd/user/ming-agent.service", settings_module)
+        self.assertNotIn("assets/ming-agent-service.py", settings_module)
 
     def test_capabilities_expose_unified_v1_surface(self):
         result = CLI.dispatch(["capabilities"])

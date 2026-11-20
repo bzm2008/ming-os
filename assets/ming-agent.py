@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unified JSON CLI for the Ming OS Agent integration."""
+"""Deprecated 2026-11-21. Legacy JSON CLI, removed from the Pi-based image."""
 
 
 import argparse

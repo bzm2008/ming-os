@@ -1,5 +1,6 @@
 {
   "protocol": "ming.agent.v1",
+  "deprecated_since": "2026-11-21",
   "runtime": "ming-agent-bridge",
   "mode": "isolated-session-with-explicit-foreground-grant",
   "foreground_assist": false,

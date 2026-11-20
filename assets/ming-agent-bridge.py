@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Versioned local JSON bridge for isolated Ming agent sessions."""
+"""Deprecated 2026-11-21. Legacy JSON bridge, removed from the Pi-based image."""
 
 
 import argparse

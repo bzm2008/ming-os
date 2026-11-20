@@ -1,0 +1,113 @@
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[1] / "apps" / "ming-agent"
+
+
+def node(source, *args):
+    return subprocess.run(
+        ["node", "--input-type=module", "-e", source, *map(str, args)],
+        cwd=ROOT, check=True, text=True, capture_output=True,
+    ).stdout
+
+
+@pytest.mark.parametrize("value", ["test-only", {"key": "test-only"}, {"api_key": "test-only"}])
+def test_siliconcloud_configuration_and_runtime_key(tmp_path, value):
+    config = tmp_path / ".baiwork" / "config.json"
+    config.parent.mkdir()
+    config.write_text(json.dumps({"siliconflow": value}))
+    models = json.loads(node("""
+        import {siliconcloudKey, modelsConfig} from './lib/siliconcloud.mjs';
+        import assert from 'node:assert/strict';
+        import {readFileSync} from 'node:fs';
+        assert.equal(siliconcloudKey(process.argv[1], {}), 'test-only');
+        assert.equal(siliconcloudKey(process.argv[1], {SILICONFLOW_API_KEY: 'override'}), 'override');
+        const settings = JSON.parse(readFileSync('.pi/settings.json', 'utf8'));
+        assert.throws(() => modelsConfig(settings, '!key', {base_url: 'https://example.org/v1'}));
+        assert.throws(() => modelsConfig({...settings, defaultProvider: 'wrong-provider'}, '!key', {}),
+          /requires the ming-siliconcloud provider/);
+        assert.throws(() => modelsConfig({...settings, defaultModel: 'Qwen/*'}, '!key', {}),
+          /requires an exact SiliconCloud model ID/);
+        process.stdout.write(JSON.stringify(modelsConfig(settings, '!key', {})));
+    """, tmp_path))
+    assert models == {"providers": {"ming-siliconcloud": {
+        "baseUrl": "https://api.siliconflow.cn/v1",
+        "api": "openai-completions",
+        "apiKey": "!key",
+        "models": [{"id": "Qwen/Qwen3.5-4B", "name": "Qwen/Qwen3.5-4B", "input": ["text"]}],
+    }}}
+
+
+def test_project_settings_select_siliconcloud():
+    settings = json.loads((ROOT / ".pi/settings.json").read_text())
+    assert settings["defaultProvider"] == "ming-siliconcloud"
+    assert settings["defaultModel"] == "Qwen/Qwen3.5-4B"
+
+
+def test_print_routes_exact_model_without_scope_warning(tmp_path):
+    preload = tmp_path / "mock-siliconcloud.mjs"
+    preload.write_text("""
+        import assert from 'node:assert/strict';
+        const mockFetch = async (input, init) => {
+          const request = new Request(input, init);
+          assert.ok([
+            'https://api.siliconflow.cn/v1/chat/completions',
+            'https://api.siliconflow.com/v1/chat/completions',
+          ].includes(request.url), `Unexpected request URL ${request.url}`);
+          assert.equal(request.headers.get('authorization'), 'Bearer fixture-key');
+          assert.equal((await request.json()).model, 'Qwen/Qwen3.5-4B');
+          const base = { id: 'fixture', object: 'chat.completion.chunk', model: 'Qwen/Qwen3.5-4B' };
+          const chunk = (delta, finish_reason = null) =>
+            `data: ${JSON.stringify({...base, choices: [{index: 0, delta, finish_reason}]})}\\n\\n`;
+          return new Response(chunk({ role: 'assistant', content: 'MING_OK' }) +
+            chunk({}, 'stop') + 'data: [DONE]\\n\\n', {headers: {'content-type': 'text/event-stream'}});
+        };
+        Object.defineProperty(globalThis, 'fetch', { get: () => mockFetch, set() {} });
+    """)
+    env = {
+        **os.environ,
+        "MING_AGENT_STATE_DIR": str(tmp_path / "state"),
+        "SILICONFLOW_API_KEY": "fixture-key",
+        "MING_SILICONCLOUD_MODEL": "Qwen/Qwen3.5-4B",
+        "NODE_OPTIONS": f'--import "{preload.as_uri()}"',
+    }
+    result = subprocess.run(
+        [str(ROOT / "bin/pi"), "--print", "只回复 MING_OK"],
+        cwd=ROOT, env=env, text=True, capture_output=True, timeout=20,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "MING_OK"
+    assert "No models match pattern" not in result.stderr
+
+    result = subprocess.run(
+        [str(ROOT / "bin/pi"), "--check"],
+        cwd=ROOT, env={**env, "MING_SILICONCLOUD_MODEL": "Qwen/*"},
+        text=True, capture_output=True, timeout=20,
+    )
+    assert result.returncode != 0
+    assert "requires an exact SiliconCloud model ID" in result.stderr
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Baiwork Keychain is macOS-specific")
+def test_siliconcloud_keychain_reference(tmp_path):
+    config = tmp_path / ".baiwork" / "config.json"
+    config.parent.mkdir()
+    config.write_text(json.dumps({"siliconflow": {"key_ref": "siliconflow"}}))
+    node("""
+        import assert from 'node:assert/strict';
+        import {siliconcloudKey} from './lib/siliconcloud.mjs';
+        const home = process.argv[1];
+        const lookup = (command, args) => {
+            assert.equal(command, '/usr/bin/security');
+            assert.deepEqual(args, ['find-generic-password', '-s', 'bai-work', '-a', 'siliconflow', '-w']);
+            return 'fixture-key\\n';
+        };
+        assert.equal(siliconcloudKey(home, {}, lookup), 'fixture-key');
+        assert.equal(siliconcloudKey(home, {}, () => { throw new Error('Keychain unavailable'); }), '');
+    """, tmp_path)

@@ -1,0 +1,114 @@
+# Ming Agent
+
+基于 Pi `1.6.0` 的 Ming OS 个人助理。Pi 扩展管理本地任务、工具审批、手机请求和小程序。模型请求使用 SiliconCloud。
+
+## 安装和启动
+
+基础对话需要 Node.js 22.19+、npm 和可访问的 SiliconCloud API。
+
+```bash
+cd ~/ming-os/apps/ming-agent
+npm install
+./bin/pi --version
+./bin/pi --check
+```
+
+`bin/pi` 启动本目录安装的 Pi 并加载 Ming 扩展。`.pi/settings.json` 选定默认模型 `Qwen/Qwen3.5-4B`。`MING_SILICONCLOUD_MODEL` 可指定当前账户有权限使用且支持工具调用的模型。启动器只接受 SiliconCloud 官方 HTTPS API 域名。
+
+启动时读取 `~/.baiwork/config.json` 的 `siliconflow.api_key`、`siliconflow.key` 或字符串值。macOS 上的 Baiwork `siliconflow.key_ref` 通过 `bai-work` Keychain 服务解析。也可由环境提供 `SILICONFLOW_API_KEY`。Pi 子进程从环境读取密钥，启动时生成的 `models.json` 只保存变量引用。
+
+```bash
+./bin/pi --print '只回复 MING_OK'
+```
+
+`--check` 无需密钥，使用 Pi 加载器验证 Ming 扩展、工具清单和终端命令拒绝。看到 `MING_OK` 即表示基础对话通过。运行 `./bin/pi` 可进入交互对话。
+
+启动器用完整的 `provider/model` 引用限定可选模型，例如 `ming-siliconcloud/Qwen/Qwen3.5-4B`。`--check` 和对话启动都会核对 Pi 实际加载的 provider、模型 ID、API 类型和地址。`MING_SILICONCLOUD_MODEL` 需要填写完整的 SiliconCloud 模型 ID。
+
+手机通道需要 Python 3.11+。完整桌面验收需要运行 Debian 13 / Ming OS 的普通用户会话、用户 D-Bus、Ming Sentinel 和 Electron 图形环境。使用小程序编辑器前运行 `npm --prefix app-editor install` 和 `npm --prefix app-editor run build`。
+
+## 任务和审批
+
+默认状态目录为 `${XDG_STATE_HOME:-$HOME/.local/state}/ming-agent`，可通过 `MING_AGENT_STATE_DIR` 指定一个自有 `0700` 目录。`tasks.sqlite3` 保存提示词、每次运行和工具参数、结果。较大的内容会截断。审计数据可能含用户文档或命令内容，请按本地私有数据处理。
+
+- `list_tasks(filter?)` 按状态列出最近 100 项任务。`get_task_status(job_id)` 返回任务和运行历史。
+- `rerun_task(job_id)` 在本轮结束后重发原提示词，沿用任务 ID 并创建新的运行。重跑使用当前会话上下文，仍需 Sentinel 审批。
+- 在 TUI 输入 `!printf 'ming-shell-check\n'`，应显示 Shell 已禁用，退出码为 126。
+- 小程序创建、改写和打开编辑器由用户 D-Bus 上的 `os.ming.Sentinel1` 裁决。普通工作目录内的非隐藏文件读取不弹窗。审批失败、超时、取消或返回修改后的参数时，本客户端拒绝执行。对于较大的小程序写入，审批可显示目标、负载大小和 SHA-256 摘要。
+
+现有 Sentinel 的安装依赖和授权范围见 `../../system/README.md`。审批约束 Ming Agent 的工具路径。对应 Muse `PERM-001` 和 `PERM-007`。
+
+## 镜像迁移
+
+镜像将 `/usr/local/bin/ming-agent` 指向 `/usr/local/lib/ming-os/ming-agent/bin/pi`。构建在目标 Linux 根文件系统安装 Node 22、Pi、编辑器和 WebSocket 依赖，并在交付前加载扩展自检。日常使用需以自己的桌面用户运行 `ming-agent`。
+
+- 自 2026-11-21 起废弃旧的 Python CLI、核心、runtime、bridge、D-Bus facade 和能力清单。它们从 Pi 镜像切换版本移除。仓库中的旧源码在首次 ISO 真机验收通过后删除。
+- `org.mingos.Agent1` 和 `ming.agent.v1` 客户端需迁移。`ForegroundGrantManager`、隔离 Xvfb、截图、窗口输入和前台授予均随旧协议退役。Pi 通过 Sentinel 逐次审批具体的编辑器或文档打开操作，前台自动操控保持禁用。
+- 旧通用文件写入、设置、设备、商店及电源 JSON 入口退役。Pi 提供工作目录内受限读取、任务历史、小程序工具和可选的手机共享目录打开。内置工具与 `!`/`!!` 命令均禁用 shell。
+
+### 构建下载源和离线缓存
+
+构建机可通过环境变量指定 npm 仓库和 Electron 下载镜像。若透过 `sudo` 启动构建，将变量作为 `env` 参数传入。
+
+```bash
+sudo env npm_config_registry=https://registry.npmmirror.com/ \
+    ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ \
+    ./build_onion_os.sh --profile release
+```
+
+`bin/install-system.sh` 会在安装 npm 依赖后检查 `dist/electron` 和 `path.txt`。缺失时显式运行 Electron 安装器，仍缺失或安装报错时立即中止构建。
+
+要复用预置的 Electron 离线缓存，将 `ELECTRON_CACHE=/var/cache/ming-electron` 一并传给 `sudo env`。该路径必须在目标 chroot 内可访问，构建账号 `nobody` 需要能读取缓存并遍历其目录。如果希望缓存未命中时下载并写回，目录还需要可写。使用相同 `ELECTRON_MIRROR` 和目标 Linux 架构提前下载并保留 Electron 45.4.1 安装器生成的完整缓存目录结构。仅提供 Electron 缓存时，Node 和 npm 包仍需从配置的 npm 仓库获取。
+
+## 手机通道
+
+通道默认关闭。指定一个专用文档目录后，手机可请求打开目录内的普通文本、Markdown、PDF、PNG 或 JPEG 文件。每次打开请求由 Sentinel 裁决。
+
+终端一启动桌面会话。先将测试文档放在文档目录中。
+
+```bash
+cd ~/ming-os/apps/ming-agent
+mkdir -p "$HOME/MingMobileShare"
+MING_AGENT_MOBILE=1 MING_AGENT_MOBILE_ROOT="$HOME/MingMobileShare" ./bin/pi
+```
+
+终端二启动 WebSocket 网关。
+
+```bash
+python3 -m venv .venv-mobile
+. .venv-mobile/bin/activate
+python -m pip install -r requirements.txt
+export MING_AGENT_MOBILE_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+python mobile-server.py
+```
+
+测试客户端通过私有方式取得同一个 `MING_AGENT_MOBILE_TOKEN` 后，运行 `websocat -H "Authorization: Bearer $MING_AGENT_MOBILE_TOKEN" ws://127.0.0.1:8765/`。逐行发送请求。
+
+```jsonl
+{"type":"register","device_id":"phone-123","capabilities":["view_tasks","send_command"]}
+{"type":"query_tasks","filter":"running"}
+{"type":"execute","command":"open_file","args":{"path":"doc.txt"}}
+```
+
+实际手机连接使用经过认证的加密隧道转发回环端口。网关监听 `127.0.0.1`，通过状态目录中的 Unix socket 转发到 Pi。任务查询只返回 ID、状态和时间，`execute` 只接受 `open_file`。设备 ID 和能力属于单次连接。当前实现覆盖 `NODE-001` 的设备注册、能力和请求结果交换，调用方向为手机到 Ming 桌面。若 Pi 被强制终止后留下 `mobile.sock`，确认旧会话已经退出再删除该 socket。
+
+## 小程序编辑器
+
+向 Pi 请求调用 `create_app`，传入 `name: hello-world` 和 `template: basic`。工具返回 `app_id`，生成的 `index.html` 包含 HTML、CSS 和 JavaScript。`edit_app(app_id, code)` 接受完整 HTML。`preview_app(app_id)` 启动 Electron 编辑器。也可以本地打开已有小程序。
+
+```bash
+npm --prefix app-editor start -- '<app_id>'
+```
+
+Monaco 编辑区支持语法高亮和保存。右侧随编辑更新，点击「重启预览」可重新启动预览渲染进程。外部修改后的保存冲突会保留磁盘版本。小程序代码运行在独立预览视图的 `sandbox="allow-scripts"` iframe 内，预览会话限制网络请求、权限、导航和下载。对应 Muse `REL-003`。
+
+小程序从父页面收到 `{"type":"ming:init","version":1}` 时，可从 `event.ports[0]` 获取 `MessagePort`。发送 `{"version":1,"id":"request-1","method":"host.info"}` 会收到对应的 `ming:response`。预览宿主目前只开放版本和模式信息。
+
+## 回归和端到端验收
+
+```bash
+cd ~/ming-os
+python3 -m pytest tests/test_ming_agent_pi_*.py -v
+```
+
+测试覆盖配置和密钥解析、SQLite 审计与重跑、Sentinel 请求与拒绝、手机协议与路径限制、小程序存储和消息协议。安装 Node 依赖后也会检查 Pi 版本和编辑器构建。在桌面会话验证实时 SiliconCloud 对话、Sentinel 弹窗、`websocat` 往返和 Electron 预览。可以用包含 `while (true) {}` 的小程序预览检查编辑区是否仍能保存和重启预览。

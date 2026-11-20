@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Optional per-user D-Bus facade for the Ming DSH agent bridge."""
+"""Deprecated 2026-11-21. Legacy D-Bus facade, removed from the Pi-based image."""
 
 
 import importlib.util

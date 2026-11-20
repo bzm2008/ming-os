@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Shared policy and tools for the Ming OS Agent CLI.
 
+Deprecated 2026-11-21. Removed from the Pi-based image.
+
 This module intentionally exposes typed, allowlisted operations.  It never
 accepts a shell fragment and it keeps foreground control behind an explicit
 per-login grant.

@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+entry=$(realpath "$0")
+bin_dir=$(dirname "$entry")
+if [ -x "$bin_dir/node" ]; then
+    exec "$bin_dir/node" "$bin_dir/launch.mjs" "$@"
+fi
+exec node "$bin_dir/launch.mjs" "$@"

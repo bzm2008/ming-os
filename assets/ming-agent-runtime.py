@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manage isolated per-user X11 sessions for Ming's local agent bridge."""
+"""Deprecated 2026-11-21. Legacy X11 runtime, removed from the Pi-based image."""
 
 
 import argparse
