@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import sqlite3
@@ -67,6 +68,17 @@ def canonical_json(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), default=json_fallback)
 
 
+def snooze_seconds(details):
+    seconds = details.get("snooze_seconds")
+    if isinstance(seconds, int) and not isinstance(seconds, bool) and 0 < seconds < 2**62:
+        return seconds
+    return None
+
+
+def snooze_is_active(until, now):
+    return until is not None and now < until
+
+
 def validate_edited_value(value):
     if isinstance(value, dict):
         for key, item in value.items():
@@ -100,6 +112,31 @@ def read_audit(db_path, limit):
         return [dict(row) for row in rows]
 
 
+def list_snoozed(db_path):
+    if not Path(db_path).is_file():
+        return []
+    uri = Path(db_path).resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as database:
+        database.row_factory = sqlite3.Row
+        if not database.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='snoozed'").fetchone():
+            return []
+        rows = database.execute(
+            "SELECT id, operation, args_digest, snoozed_until, created_at FROM snoozed "
+            "WHERE snoozed_until > ? ORDER BY snoozed_until, id", (time.time(),),
+        )
+        return [dict(row) for row in rows]
+
+
+def unsnooze(db_path, entry_id):
+    if not Path(db_path).is_file():
+        return False
+    uri = Path(db_path).resolve().as_uri() + "?mode=rw"
+    with closing(sqlite3.connect(uri, uri=True)) as database, database:
+        if not database.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='snoozed'").fetchone():
+            return False
+        return database.execute("DELETE FROM snoozed WHERE id = ?", (entry_id,)).rowcount == 1
+
+
 class Sentinel:
     def __init__(self, db_path=None, approver=None):
         self.db_path = db_path or POLICY_DB
@@ -113,6 +150,10 @@ class Sentinel:
             database.execute("""CREATE TABLE IF NOT EXISTS audit (
                 id INTEGER PRIMARY KEY, ts REAL NOT NULL, operation TEXT NOT NULL,
                 decision TEXT NOT NULL, scope TEXT NOT NULL, actor TEXT NOT NULL, details_digest TEXT NOT NULL
+            )""")
+            database.execute("""CREATE TABLE IF NOT EXISTS snoozed (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, operation TEXT NOT NULL, args_digest TEXT NOT NULL,
+                snoozed_until INTEGER NOT NULL, created_at REAL NOT NULL, UNIQUE(operation, args_digest)
             )""")
 
     def _db(self):
@@ -163,6 +204,7 @@ class Sentinel:
     @staticmethod
     def _show_dialog(operation, details):
         fields = approval_fields(operation, details)
+        can_snooze = snooze_seconds(details) is not None
         original = json.dumps(details, ensure_ascii=False, indent=2, default=json_fallback)
         original_values = json.loads(original)
         try:
@@ -260,6 +302,16 @@ class Sentinel:
                 refresh_summary(buffer)
                 allow.connect("clicked", approve)
                 actions.append(deny)
+                if can_snooze:
+                    later = Gtk.Button(label="稍后再问")
+
+                    def postpone(_button):
+                        result.update(choice="snooze")
+                        window.close()
+                        app.quit()
+
+                    later.connect("clicked", postpone)
+                    actions.append(later)
                 actions.append(allow)
                 content.append(actions)
                 window.set_child(content)
@@ -281,21 +333,52 @@ class Sentinel:
             pass
         try:
             summary = "\n\n".join(f"{label}\n{value}" for label, value in fields) if fields else original[:3000]
-            result = subprocess.run(["zenity", "--question", "--title=Ming 权限审批",
-                                     "--text=" + operation + "\n\n" + summary,
-                                     "--no-markup", "--ok-label=允许一次", "--cancel-label=拒绝"],
-                                    timeout=120, check=False)
+            command = ["zenity", "--question", "--title=Ming 权限审批",
+                       "--text=" + operation + "\n\n" + summary,
+                       "--no-markup", "--ok-label=允许一次", "--cancel-label=拒绝"]
+            if can_snooze:
+                command.append("--extra-button=稍后再问")
+            result = subprocess.run(command, timeout=120, check=False, capture_output=True, text=True)
+            if can_snooze and result.stdout.strip() == "稍后再问":
+                return "snooze", None
             return ("once", None) if result.returncode == 0 else ("deny", None)
         except (OSError, ValueError, subprocess.TimeoutExpired):
             return "deny", None
 
     def request(self, operation, details, actor="unknown"):
+        seconds = snooze_seconds(details)
+        arguments = {key: value for key, value in details.items() if key != "snooze_seconds"}
+        args_digest = hashlib.sha256(canonical_json(arguments).encode()).hexdigest()
+        with closing(self._db()) as database, database:
+            row = database.execute(
+                "SELECT snoozed_until FROM snoozed WHERE operation = ? AND args_digest = ?",
+                (operation, args_digest),
+            ).fetchone()
+            if row:
+                until, = row
+                if snooze_is_active(until, time.time()):
+                    self._audit(database, operation, "snooze", "once", actor, details)
+                    return False, {"snoozed_until": until}
+                database.execute("DELETE FROM snoozed WHERE operation = ? AND args_digest = ? AND snoozed_until = ?",
+                                 (operation, args_digest, until))
         decision, scope = self._policy(operation) if operation else ("deny", "unknown")
         prompted = decision == "ask"
         modified = None
         audit_details = details
         if prompted:
             chosen_scope, modified = self.approver(operation, dict(details))
+            if chosen_scope == "snooze" and seconds is not None:
+                created = time.time()
+                until = math.ceil(created) + seconds
+                with closing(self._db()) as database, database:
+                    database.execute(
+                        "INSERT INTO snoozed (operation, args_digest, snoozed_until, created_at) VALUES (?, ?, ?, ?) "
+                        "ON CONFLICT(operation, args_digest) DO UPDATE SET "
+                        "snoozed_until = excluded.snoozed_until, created_at = excluded.created_at",
+                        (operation, args_digest, until, created),
+                    )
+                    self._audit(database, operation, "snooze", "once", actor, details)
+                return False, {"snoozed_until": until}
             if chosen_scope in SCOPES:
                 scope = chosen_scope
                 decision = "allow"
@@ -338,7 +421,10 @@ def run_service():
         @dbus.service.method(INTERFACE, in_signature="sa{sv}", out_signature="ba{sv}",
                              sender_keyword="sender", byte_arrays=True)
         def RequestPermission(self, operation, details, sender=None):
-            approved, args = self.core.request(operation, dict(details), actor=self._actor(sender))
+            details = dict(details)
+            if isinstance(details.get("snooze_seconds"), dbus.Boolean):
+                details["snooze_seconds"] = bool(details["snooze_seconds"])
+            approved, args = self.core.request(operation, details, actor=self._actor(sender))
             return approved, wire_value(args)
 
         @dbus.service.method(INTERFACE, in_signature="sss", out_signature="b", sender_keyword="sender")
@@ -365,18 +451,27 @@ def run_service():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--audit", action="store_true", help="read recent audit records as JSON")
+    command = parser.add_mutually_exclusive_group()
+    command.add_argument("--audit", action="store_true", help="read recent audit records as JSON")
+    command.add_argument("--snoozed", action="store_true", help="list active snoozes as JSON")
+    command.add_argument("--unsnooze", type=int, metavar="ID", help="remove a snooze by ID")
     parser.add_argument("--limit", type=int, help="maximum audit records (default: 50)")
     args = parser.parse_args()
     if args.limit is not None and (not args.audit or not 1 <= args.limit <= 1000):
         parser.error("--limit requires --audit and a value between 1 and 1000")
-    if not args.audit:
+    if args.unsnooze is not None and not 1 <= args.unsnooze < 2**63:
+        parser.error("--unsnooze requires a positive SQLite record ID")
+    if not (args.audit or args.snoozed or args.unsnooze is not None):
         run_service()
         return
     try:
-        rows = read_audit(POLICY_DB, args.limit or 50)
+        if args.unsnooze is not None:
+            if not unsnooze(POLICY_DB, args.unsnooze):
+                parser.exit(1, "ming-sentinel: snooze ID not found\n")
+            return
+        rows = list_snoozed(POLICY_DB) if args.snoozed else read_audit(POLICY_DB, args.limit or 50)
     except sqlite3.Error as error:
-        parser.exit(1, f"ming-sentinel: cannot read audit database: {error}\n")
+        parser.exit(1, f"ming-sentinel: cannot access policy database: {error}\n")
     print(json.dumps(rows, ensure_ascii=False, indent=2))
 
 

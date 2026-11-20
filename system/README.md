@@ -22,6 +22,18 @@ it does not start or host local models.
   limit with `MING_AI_QUOTA_LIMIT`, where `0` means unlimited. The counter resets
   when the service exits.
 - `GetStatus() -> (connected: b, error_message: s)` reports the last API result.
+- `Stream(prompt: s, options: a{sv}) -> stream_id: s` uses the same options
+  and returns a UUID as a hex string without waiting for HTTP. Content arrives
+  through `StreamDelta(stream_id: s, delta: s)`. Each returned ID receives
+  exactly one `StreamDone(stream_id: s)` or `StreamError(stream_id: s, message: s)`.
+
+Subscribe to the signals before calling `Stream` to avoid missing the first
+chunk. A missing or unresolved key sends `StreamError` before the method
+returns. Correlate any signals received before the reply by `stream_id`.
+Up to four streams can run concurrently. A call over the limit raises a
+D-Bus method error. Network failures, HTTP responses other than 200, and
+malformed or interrupted SSE streams produce a user-readable `StreamError`.
+`Chat` still returns a single response string.
 
 ### API key
 
@@ -40,9 +52,11 @@ key enrollment/writer in this repository; the account owner or the trusted
 provisioning operator must supply it. Never put the key in the image or commit
 it to this repository.
 
-The 5-minute idle timeout is implemented by `MingAI.idle()` and the GLib timer
-in `system/ming-ai/ming-ai`; API calls update the idle timestamp. The process
-does not retain a model, so it can exit between requests on 4 GB systems.
+Both methods use the same key lookup and share the local call quota. Stream
+workers read SSE with `urllib` and `readline()` and dispatch chunks as they
+arrive. `MingAI.idle()` and the GLib timer in `system/ming-ai/ming-ai` implement
+the 5-minute idle timeout. Active streams keep the service running. The idle
+countdown resumes once the last stream finishes.
 
 ## ming-sentinel
 
@@ -77,6 +91,17 @@ Policies and audit events share `~/.config/ming/sentinel.db`. Timed policies
 currently last one hour. Session and task policies are in-memory. Task grants
 currently have no task lifecycle or reset D-Bus method.
 
+Set `snooze_seconds` to a positive integer in `RequestPermission` details to
+offer **稍后再问**. Selecting it returns
+`(false, {"snoozed_until": <Unix epoch seconds>})` and writes a `snooze` audit
+event. Until that time, matching requests return the same deadline without
+opening the dialog. Matching uses the operation and a digest of the arguments
+excluding `snooze_seconds`. On the next matching request after expiry, Sentinel
+applies the current policy and prompts again if it requires approval.
+Expiry is checked on request. List active entries with
+`/usr/local/lib/ming-os/ming-sentinel --snoozed` and remove an entry by ID with
+`/usr/local/lib/ming-os/ming-sentinel --unsnooze ID`.
+
 Use `/usr/local/lib/ming-os/ming-sentinel --audit --limit 20` to read recent
 events as JSON, newest first. The default limit is 50. Each event includes a
 Unix timestamp, operation, decision, scope, sender UID when available, and a
@@ -86,10 +111,9 @@ before the first audit is recorded.
 
 ## Tests
 
-The focused tests mock the SiliconCloud request and exercise key resolution,
-policy decisions, typed approval fields, modified arguments, audit querying, and
-declared D-Bus signatures. They do
-not require credentials or a running session bus. Reproduce with:
+The focused tests mock SiliconCloud requests and cover stream signals, `Chat`
+compatibility, key resolution, approval fields, audit querying, and snooze
+expiry and revocation. They run without credentials or a session bus.
 
 ```sh
 python3 -m venv /tmp/ming-os-test-venv

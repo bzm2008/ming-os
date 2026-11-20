@@ -120,3 +120,67 @@ def test_audit_cli_limits_rows_and_leaves_legacy_database_untouched(tmp_path):
     rows = query()
     assert rows == SENTINEL.read_audit(db_path, 1)
     assert len(rows) == 1 and rows[0]["decision"] == "deny"
+
+
+@pytest.mark.parametrize(("until", "now", "active"), [(None, 100, False), (120, 119.9, True), (120, 120, False)])
+def test_snooze_expiration(until, now, active):
+    assert SENTINEL.snooze_is_active(until, now) is active
+
+
+def test_snooze_persists_and_prompts_again_on_expiry(tmp_path, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(SENTINEL.time, "time", lambda: clock[0])
+    db_path = tmp_path / "sentinel.db"
+    calls = []
+
+    def approver(operation, details):
+        calls.append((operation, details))
+        return ("snooze" if len(calls) == 1 else "once"), None
+
+    details = {"path": "/private", "snooze_seconds": 20}
+    service = SENTINEL.Sentinel(db_path, approver=approver)
+    assert service.request("file.write", details, actor="uid=1000") == (False, {"snoozed_until": 120})
+    row, = SENTINEL.list_snoozed(db_path)
+    assert row == {"id": row["id"], "operation": "file.write",
+                   "args_digest": hashlib.sha256(b'{"path":"/private"}').hexdigest(),
+                   "snoozed_until": 120, "created_at": 100.0}
+    service = SENTINEL.Sentinel(db_path, approver=approver)
+    assert service.request("file.write", {"path": "/private", "snooze_seconds": 30}) == (False, {"snoozed_until": 120})
+    assert len(calls) == 1
+    assert service.request("file.write", {"path": "/another"}) == (True, {})
+    assert len(calls) == 2
+    clock[0] = 120
+    assert SENTINEL.list_snoozed(db_path) == []
+    assert service.request("file.write", details) == (True, {})
+    assert calls[-1] == ("file.write", details) and len(calls) == 3
+    assert not SENTINEL.unsnooze(db_path, row["id"])
+    audit = SENTINEL.read_audit(db_path, 10)
+    assert [event["decision"] for event in audit] == ["allow", "allow", "snooze", "snooze"]
+    assert audit[-1]["actor"] == "uid=1000"
+    assert b"/private" not in db_path.read_bytes()
+
+
+def test_snooze_cli_lists_and_revokes(tmp_path):
+    db_path = tmp_path / ".config/ming/sentinel.db"
+
+    def cli(*args):
+        return subprocess.run([sys.executable, LOADER.path, *args], env={"HOME": str(tmp_path)},
+                              capture_output=True, text=True)
+
+    assert json.loads(cli("--snoozed").stdout) == []
+    assert not db_path.exists()
+    service = SENTINEL.Sentinel(db_path, approver=lambda operation, details: ("snooze", None))
+    assert service.request("file.write", {"snooze_seconds": 60})[0] is False
+    event, = json.loads(cli("--snoozed").stdout)
+    assert cli("--unsnooze", str(event["id"])).returncode == 0
+    assert json.loads(cli("--snoozed").stdout) == []
+    assert cli("--unsnooze", str(event["id"])).returncode == 1
+    assert SENTINEL.read_audit(db_path, 1)[0]["decision"] == "snooze"
+
+
+@pytest.mark.parametrize("details", [{}, {"snooze_seconds": 0}, {"snooze_seconds": True}, {"snooze_seconds": "30"}])
+def test_snooze_requires_a_positive_integer_duration(tmp_path, details):
+    db_path = tmp_path / "sentinel.db"
+    service = SENTINEL.Sentinel(db_path, approver=lambda operation, details: ("snooze", None))
+    assert service.request("file.write", details) == (False, {})
+    assert SENTINEL.list_snoozed(db_path) == []
