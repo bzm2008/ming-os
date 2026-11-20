@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Independent permission broker for the Ming user session."""
+
+import json
+import os
+import sqlite3
+import subprocess
+import time
+
+BUS_NAME = "os.ming.Sentinel1"
+OBJECT_PATH = "/os/ming/Sentinel1"
+INTERFACE = BUS_NAME
+SCOPES = {"once", "session", "task", "timed", "forever"}
+POLICY_DB = os.path.expanduser("~/.config/ming/sentinel.db")
+
+
+class Sentinel:
+    def __init__(self, db_path=None, approver=None):
+        self.db_path = db_path or POLICY_DB
+        self.approver = approver or self._show_dialog
+        self.once = {}
+        self.session = {}
+        self.task = {}
+        os.makedirs(os.path.dirname(os.path.abspath(self.db_path)), mode=0o700, exist_ok=True)
+        with self._db() as database:
+            database.execute("CREATE TABLE IF NOT EXISTS policies (scope TEXT NOT NULL, operation TEXT NOT NULL, action TEXT NOT NULL, expires REAL, PRIMARY KEY(scope, operation))")
+
+    def _db(self):
+        database = sqlite3.connect(self.db_path)
+        database.execute("PRAGMA busy_timeout=3000")
+        return database
+
+    def set_policy(self, scope, operation, action):
+        if scope not in SCOPES or action not in {"allow", "deny", "ask"} or not operation:
+            return False
+        if scope in {"once", "session", "task"}:
+            target = {"once": self.once, "session": self.session, "task": self.task}[scope]
+            target[operation] = action
+            return True
+        expires = time.time() + 3600 if scope == "timed" else None
+        with self._db() as database:
+            database.execute("INSERT OR REPLACE INTO policies VALUES (?, ?, ?, ?)", (scope, operation, action, expires))
+        return True
+
+    def _policy(self, operation):
+        for cache in (self.once, self.task, self.session):
+            if operation in cache:
+                action = cache[operation]
+                if cache is self.once:
+                    del cache[operation]
+                return action
+        with self._db() as database:
+            rows = database.execute("SELECT scope, action, expires FROM policies WHERE operation=? OR operation='*'", (operation,)).fetchall()
+        for scope in ("forever", "timed"):
+            for row_scope, action, expires in rows:
+                if row_scope == scope and (expires is None or expires > time.time()):
+                    return action
+        return "ask"
+
+    @staticmethod
+    def _show_dialog(operation, details):
+        try:
+            import gi
+            gi.require_version("Gtk", "4.0")
+            from gi.repository import Gtk
+
+            application = Gtk.Application(application_id="os.ming.SentinelApproval")
+            result = {"choice": "deny"}
+
+            def activate(app):
+                window = Gtk.Window(title="Ming 权限审批", application=app, modal=True)
+                window.set_default_size(520, 420)
+                content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+                content.set_margin_top(18)
+                content.set_margin_bottom(18)
+                content.set_margin_start(18)
+                content.set_margin_end(18)
+                content.append(Gtk.Label(label=operation, xalign=0, wrap=True))
+                content.append(Gtk.Label(label="审批参数（可修改）", xalign=0))
+                editor = Gtk.TextView()
+                editor.set_monospace(True)
+                editor.get_buffer().set_text(json.dumps(details, ensure_ascii=False, indent=2))
+                editor_scroll = Gtk.ScrolledWindow()
+                editor_scroll.set_vexpand(True)
+                editor_scroll.set_child(editor)
+                content.append(editor_scroll)
+                content.append(Gtk.Label(label="授权范围", xalign=0))
+                scope_names = ["仅本次", "当前会话", "当前任务", "限时一小时", "永久"]
+                scopes = ["once", "session", "task", "timed", "forever"]
+                scope_picker = Gtk.DropDown.new_from_strings(scope_names)
+                content.append(scope_picker)
+                status = Gtk.Label(label="", xalign=0, wrap=True)
+                content.append(status)
+                actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                deny = Gtk.Button(label="拒绝")
+                allow = Gtk.Button(label="允许")
+                deny.connect("clicked", lambda _button: (result.update(choice="deny"), window.close(), app.quit()))
+
+                def approve(_button):
+                    start, end = editor.get_buffer().get_bounds()
+                    try:
+                        approved_args = json.loads(editor.get_buffer().get_text(start, end, True))
+                        if not isinstance(approved_args, dict):
+                            raise ValueError("参数必须是 JSON 对象")
+                    except (json.JSONDecodeError, ValueError) as error:
+                        status.set_text("参数格式无效：" + str(error))
+                        return
+                    result.update(choice=scopes[scope_picker.get_selected()], args=approved_args)
+                    window.close()
+                    app.quit()
+
+                allow.connect("clicked", approve)
+                actions.append(deny)
+                actions.append(allow)
+                content.append(actions)
+                window.set_child(content)
+                window.present()
+
+            application.connect("activate", activate)
+            application.run(None)
+            return result["choice"], result.get("args", {})
+        except (ImportError, ValueError, RuntimeError):
+            pass
+        try:
+            summary = json.dumps(details, ensure_ascii=False, indent=2)[:3000]
+            result = subprocess.run(["zenity", "--question", "--title=Ming 权限审批",
+                                     "--text=" + operation + "\n\n" + summary,
+                                     "--ok-label=允许一次", "--cancel-label=拒绝"],
+                                    timeout=120, check=False)
+            return ("once", {}) if result.returncode == 0 else ("deny", {})
+        except (OSError, subprocess.TimeoutExpired):
+            return "deny", {}
+
+    def request(self, operation, details):
+        if not operation:
+            return False, {}
+        action = self._policy(operation)
+        modified = {}
+        if action == "allow":
+            return True, modified
+        if action == "deny":
+            return False, modified
+        scope, modified = self.approver(operation, dict(details))
+        if scope == "deny":
+            return False, {}
+        if scope not in SCOPES:
+            return False, {}
+        if scope == "session":
+            self.session[operation] = "allow"
+        elif scope == "task":
+            self.task[operation] = "allow"
+        elif scope == "once":
+            pass
+        elif scope in {"timed", "forever"}:
+            self.set_policy(scope, operation, "allow")
+        return True, modified if isinstance(modified, dict) else {}
+
+
+def main():
+    import dbus
+    import dbus.service
+    from dbus.mainloop.glib import DBusGMainLoop
+    from gi.repository import GLib
+
+    DBusGMainLoop(set_as_default=True)
+
+    class SentinelObject(dbus.service.Object):
+        def __init__(self, bus, core):
+            super().__init__(bus, OBJECT_PATH)
+            self.core = core
+
+        @dbus.service.method(INTERFACE, in_signature="sa{sv}", out_signature="ba{sv}")
+        def RequestPermission(self, operation, details):
+            approved, args = self.core.request(operation, dict(details))
+            return approved, args
+
+        @dbus.service.method(INTERFACE, in_signature="sss", out_signature="b")
+        def SetPolicy(self, scope, operation, action):
+            return self.core.set_policy(scope, operation, action)
+
+    bus = dbus.SessionBus()
+    name = dbus.service.BusName(BUS_NAME, bus=bus)
+    SentinelObject(bus, Sentinel())
+    try:
+        GLib.MainLoop().run()
+    finally:
+        del name
+
+
+if __name__ == "__main__":
+    main()

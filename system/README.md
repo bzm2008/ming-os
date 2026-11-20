@@ -1,0 +1,81 @@
+# Ming OS system services
+
+`modules/09_ai_services.sh` installs both services into the image. They run as
+the logged-in user through the session D-Bus and never as root. The module
+installs executables in `/usr/local/lib/ming-os/`, D-Bus activation files in
+`/usr/share/dbus-1/services/`, and user units in `/usr/lib/systemd/user/`.
+Neither unit has `WantedBy=` and neither is enabled at boot. A D-Bus name
+request activates its matching user unit (`SystemdService=`).
+
+## ming-ai
+
+Purpose: route online chat and optional JPEG image prompts through SiliconCloud;
+it does not start or host local models.
+
+- Bus name and interface: `os.ming.AI1`
+- Object path: `/os/ming/AI1`
+- `Chat(prompt: s, options: a{sv}) -> response: s`; options include `model`
+  (default `Qwen/Qwen3.5-4B`), `max_tokens` (1024), `temperature` (0.7), and
+  optional `image_data_url` (base64 JPEG; image model defaults to
+  `Qwen/Qwen3-VL-8B-Instruct`).
+- `CheckQuota() -> (remaining: i, limit: i)`; configure the process-local call
+  limit with `MING_AI_QUOTA_LIMIT`, where `0` means unlimited. The counter resets
+  when the service exits.
+- `GetStatus() -> (connected: b, error_message: s)` reports the last API result.
+
+### API key
+
+Key lookup order is `MING_SILICONFLOW_KEY` in the service environment,
+`~/.config/ming/secrets.env` (`MING_SILICONFLOW_KEY=...`, file mode `0600`),
+then `siliconflow.key` in `~/.baiwork/config.json`. The existing config schema is
+not modified. If it contains `siliconflow.key_ref` but no earlier source resolves
+the key, `Chat` returns an actionable error rather than issuing an empty or
+unauthorized request.
+
+The target machine's account provisioning or secret-enrollment step must write
+the key to the user's `~/.config/ming/secrets.env` with mode `0600`, or provide
+`MING_SILICONFLOW_KEY` in the user service manager environment. The image build
+does not have the secret and does not write it. Currently there is no automatic
+key enrollment/writer in this repository; the account owner or the trusted
+provisioning operator must supply it. Never put the key in the image or commit
+it to this repository.
+
+The 5-minute idle timeout is implemented by `MingAI.idle()` and the GLib timer
+in `system/ming-ai/ming-ai`; API calls update the idle timestamp. The process
+does not retain a model, so it can exit between requests on 4 GB systems.
+
+## ming-sentinel
+
+Purpose: make permission decisions in a service process separate from requesting
+applications, and stop for user approval when policy says `ask`.
+
+- Bus name and interface: `os.ming.Sentinel1`
+- Object path: `/os/ming/Sentinel1`
+- `RequestPermission(operation: s, details: a{sv}) -> (approved: b,
+  modified_args: a{sv})`; the GTK4 dialog is used first, with zenity fallback.
+  Unavailable, closed, or timed-out prompts deny by default.
+- `SetPolicy(scope: s, operation: s, action: s) -> success: b`; scopes are
+  `once`, `session`, `task`, `timed`, `forever`; actions are `allow`, `deny`,
+  `ask`. `*` can be used as an operation wildcard.
+
+Policy database: `~/.config/ming/sentinel.db`. Timed policies currently last
+one hour. Session/task policies are in-memory; task grants currently have no
+task lifecycle/reset D-Bus method. The basic GTK/zenity prompt currently offers
+allow-once or deny and does not provide an interactive argument editor; the
+service API supports modified arguments for callers and tests.
+
+## Tests
+
+The focused tests mock the SiliconCloud request and exercise key resolution,
+policy decisions, modified arguments, and declared D-Bus signatures. They do
+not require credentials or a running session bus. Reproduce with:
+
+```sh
+python3 -m venv /tmp/ming-os-test-venv
+/tmp/ming-os-test-venv/bin/python -m pip install pytest
+/tmp/ming-os-test-venv/bin/python -m pytest tests/test_ming_ai_dbus.py tests/test_ming_sentinel_dbus.py -v
+```
+
+Actual D-Bus activation and GTK display behavior still require Debian 13, the
+`python3-dbus` package, GTK4 introspection bindings, zenity fallback, and an
+active graphical user session.

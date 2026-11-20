@@ -1,0 +1,9 @@
+[Unit]
+Description=Ming AI SiliconCloud D-Bus service
+
+[Service]
+Type=dbus
+BusName=os.ming.AI1
+ExecStart=/usr/local/lib/ming-os/ming-ai
+Restart=no
+
