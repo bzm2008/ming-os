@@ -1,12 +1,18 @@
 import { app, BrowserWindow, dialog, ipcMain, protocol, session, WebContentsView } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { editApp, readApp, validateCode } from '../lib/apps.mjs';
 import { injectPreviewShim } from './preview-client.mjs';
+import { previewProtocolVersion } from './preview-protocol.mjs';
 import { appHeaders, appOrigin, appRoute, bridgeRoute, previewOrigin, shellPage, shellRoute } from './preview-security.mjs';
 
 const appId = process.argv.at(-1);
+const selfTestIndex = process.argv.indexOf('--self-test-preview', 1);
+const selfTest = selfTestIndex !== -1;
+const selfTestStarted = selfTest ? performance.now() : undefined;
 const editorOrigin = 'ming-editor://ui';
 const editorUrl = `${editorOrigin}/index.html`;
 const protocolRoute = `${previewOrigin}/preview-protocol.mjs`;
@@ -17,6 +23,20 @@ const shellHeaders = {
   ...appHeaders,
   'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-src ${appOrigin}; base-uri 'none'; form-action 'none'`,
 };
+
+let testTimeout;
+if (selfTest) {
+  testTimeout = setTimeout(() => finishSelfTest({ ok: false, error: 'Preview self-test exceeded 30 seconds.' }), 30_000);
+  app.disableHardwareAcceleration();
+  app.commandLine.appendSwitch('disable-background-networking');
+  if (process.platform === 'darwin') app.setActivationPolicy('accessory');
+}
+
+function finishSelfTest(report) {
+  clearTimeout(testTimeout);
+  writeSync(process.stdout.fd, `${JSON.stringify(report)}\n`);
+  app.exit(report.ok ? 0 : 1);
+}
 
 protocol.registerSchemesAsPrivileged(['ming-editor', 'ming-preview'].map((scheme) => ({
   scheme, privileges: { standard: true, secure: true, supportFetchAPI: true },
@@ -48,6 +68,9 @@ async function createWindow() {
   const previewSession = session.fromPartition(`ming-preview-${randomUUID()}`);
   const editorSession = session.fromPartition(`ming-editor-${randomUUID()}`);
   editorSession.protocol.handle('ming-editor', editorAsset);
+  if (selfTest) editorSession.webRequest.onBeforeRequest(({ url }, callback) => {
+    callback({ cancel: !url.startsWith(`${editorOrigin}/`) });
+  });
   await previewSession.setProxy({ mode: 'fixed_servers', proxyRules: 'http://127.0.0.1:9', proxyBypassRules: '<-loopback>' });
   const bridge = readFileSync(new URL('./preview-bridge.mjs', import.meta.url), 'utf8');
   const messageProtocol = readFileSync(new URL('./preview-protocol.mjs', import.meta.url), 'utf8');
@@ -80,6 +103,7 @@ async function createWindow() {
   });
 
   const window = new BrowserWindow({ width: 1280, height: 820, minWidth: 720, minHeight: 460, backgroundColor: '#131b1d',
+    ...(selfTest ? { show: false, focusable: false } : {}),
     webPreferences: { ...webPreferences, session: editorSession, preload: fileURLToPath(new URL('./preload.cjs', import.meta.url)) } });
   window.removeMenu();
   browserGuards(window.webContents);
@@ -159,16 +183,49 @@ async function createWindow() {
 
   window.on('resize', layout);
   window.on('close', () => removePreview(true));
-  return window.loadURL(editorUrl);
+  if (!selfTest) await window.loadURL(editorUrl);
+  return { showPreview, getAppFrame: () => preview?.webContents.mainFrame.frames.find((frame) => frame.url === appRoute(version)),
+    getPreviewContents: () => preview?.webContents };
+}
+
+async function runPreviewSelfTest() {
+  const directory = process.argv[selfTestIndex + 1];
+  if (!directory || directory.startsWith('--')) throw new Error('Usage: --self-test-preview <app directory> [--invalid-preview-secret]');
+  const path = join(directory, 'index.html');
+  if (!(await stat(path)).isFile()) throw new Error('Preview self-test requires a regular index.html file.');
+  const source = await readFile(path, 'utf8');
+  const { showPreview, getAppFrame, getPreviewContents } = await createWindow();
+  if (!await showPreview(source)) throw new Error('Could not load the preview webContents.');
+  const frame = getAppFrame();
+  if (!frame) throw new Error('Could not find the sandboxed preview iframe.');
+  const result = await frame.executeJavaScript('window.mingHost.info()');
+  if (result?.mode !== 'preview' || result.apiVersion !== previewProtocolVersion) {
+    throw new Error('Preview returned an unexpected host.info result.');
+  }
+  if (process.argv.includes('--invalid-preview-secret', selfTestIndex + 2)) {
+    const contents = getPreviewContents();
+    const rejection = new Promise((resolve) => {
+      contents.on('console-message', ({ sourceId, message }) => {
+        if (sourceId === bridgeRoute && message === 'Ming preview: rejected an unauthenticated or invalid v2 message.') resolve();
+      });
+    });
+    await frame.executeJavaScript(`window.parent.postMessage({ type: 'ming:request',
+      version: ${previewProtocolVersion}, id: 'missing-secret', method: 'host.info' }, '*')`);
+    await rejection;
+    return { ok: false, error: 'Preview rejected a request without a frame secret.' };
+  }
+  return { ok: true, result, elapsedMs: Math.round(performance.now() - selfTestStarted) };
 }
 
 app.whenReady().then(() => {
   if (process.getuid() === 0 || process.env.ELECTRON_DISABLE_SANDBOX || app.commandLine.hasSwitch('no-sandbox')) {
     throw new Error('Run the editor as a regular user with the Electron sandbox enabled.');
   }
+  if (selfTest) return runPreviewSelfTest().then(finishSelfTest);
   readApp(appId);
   return createWindow();
 }).catch((error) => {
+  if (selfTest) return finishSelfTest({ ok: false, error: error.message });
   dialog.showErrorBox('Ming App Editor', error.message);
   app.quit();
 });

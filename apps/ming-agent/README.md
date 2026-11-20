@@ -113,6 +113,16 @@ Monaco 编辑区支持语法高亮和保存。右侧随编辑更新，点击「�
 
 每次预览生成新的随机密钥。宿主逐条验证密钥、浏览器提供的 iframe 窗口来源，以及不透明来源 `"null"`。`MessagePort` 事件不携带发送窗口，所以端口只用于回包，不接收请求；v1 和校验失败的消息均丢弃并计入 20 条上限。交接异常和首次拒绝会写入预览控制台，达到上限或 iframe 再次加载即关闭通道。
 
+在能启动 Electron 的普通用户桌面会话里，可关闭窗口显示、用同一预览路径验证握手。自检读取指定目录的 `index.html`，不访问外网，向标准输出写一行 JSON；正例退出 `0`，无密钥反例和 30 秒超时退出 `1`。以下用内置模板作为测试输入，也可替换成现有小程序目录：
+
+```bash
+cd ~/ming-os/apps/ming-agent/app-editor
+fixture=$(mktemp -d)
+cp ../lib/basic.html "$fixture/index.html"
+env -u ELECTRON_RUN_AS_NODE ./node_modules/.bin/electron . --self-test-preview "$fixture"
+env -u ELECTRON_RUN_AS_NODE ./node_modules/.bin/electron . --self-test-preview "$fixture" --invalid-preview-secret
+```
+
 ## 回归和端到端验收
 
 ```bash
