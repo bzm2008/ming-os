@@ -30,6 +30,8 @@ IMAGE="${TC_IMAGE:-img-9t9i177z}"            # Debian 13.7 64位
 VPC="${TC_VPC:-vpc-mvzvwb9f}"
 SUBNET="${TC_SUBNET:-subnet-5p2gqhlq}"
 SG="${TC_SG:-sg-hk14eurn}"
+BANDWIDTH="${TC_BANDWIDTH:-20}"                    # 公网上行 Mbps
+BANDWIDTH_CHARGE="${TC_BANDWIDTH_CHARGE:-TRAFFIC_POSTPAID_BY_HOUR}"  # 或 BANDWIDTH_POSTPAID_BY_HOUR（固定带宽）
 PROFILE="${MING_BUILD_PROFILE:-fast-test}"
 SKIP_XIAHAI="${MING_SKIP_XIAHAI:-1}"
 TIMEOUT="${BUILD_TIMEOUT:-14400}"
@@ -94,9 +96,9 @@ fi
 
 # ---------- 1. 创建计算环境 ----------
 log "创建计算环境：${INSTANCE} @ ${ZONE}"
-ENV_BODY="$(python3 - "${INSTANCE}" "${IMAGE}" "${VPC}" "${SUBNET}" "${SG}" <<'PY'
+ENV_BODY="$(python3 - "${INSTANCE}" "${IMAGE}" "${VPC}" "${SUBNET}" "${SG}" "${BANDWIDTH}" "${BANDWIDTH_CHARGE}" <<'PY'
 import json, secrets, sys
-instance, image, vpc, subnet, sg = sys.argv[1:6]
+instance, image, vpc, subnet, sg, bandwidth, bandwidth_charge = sys.argv[1:8]
 password = 'Mg' + secrets.token_urlsafe(18).replace('-', '').replace('_', '')[:16] + '9!'
 print(json.dumps({
     "ComputeEnv": {
@@ -110,8 +112,8 @@ print(json.dumps({
             "InstanceChargeType": "POSTPAID_BY_HOUR",
             "SystemDisk": {"DiskType": "CLOUD_PREMIUM", "DiskSize": 100},
             "VirtualPrivateCloud": {"VpcId": vpc, "SubnetId": subnet},
-            "InternetAccessible": {"InternetChargeType": "TRAFFIC_POSTPAID_BY_HOUR",
-                                   "InternetMaxBandwidthOut": 20, "PublicIpAssigned": True},
+            "InternetAccessible": {"InternetChargeType": bandwidth_charge,
+                                   "InternetMaxBandwidthOut": int(bandwidth), "PublicIpAssigned": True},
             "LoginSettings": {"Password": password},
             "SecurityGroupIds": [sg],
         },
@@ -166,11 +168,13 @@ cat >> "${INNER}" <<INNER_EOF
 cd ming-os || exit 90
 git log --oneline -1
 date -u
-timeout $((TIMEOUT - 600)) bash build_onion_os.sh --profile ${PROFILE} 2>&1 | tee /var/tmp/build.log | tail -n 400
+timeout $((TIMEOUT - 600)) bash build_onion_os.sh --profile ${PROFILE} 2>&1 | tee /var/tmp/build.log
 rc=\${PIPESTATUS[0]}
 echo "BUILD_EXIT=\${rc}"
 date -u
 ls -la /var/tmp/ming-os-build/output/${PROFILE} 2>/dev/null
+echo "=== tail of build log ==="
+tail -n 120 /var/tmp/build.log 2>/dev/null
 exit \$rc
 INNER_EOF
 

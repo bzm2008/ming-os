@@ -40,6 +40,7 @@ MING_GIT_URL=https://gitee.com/owner/ming-os.git ./scripts/...   # 公开仓库�
 | `TC_INSTANCE` | `SA9.LARGE8` | 4C8G；换机型见 §4 |
 | `TC_IMAGE` | `img-9t9i177z` | Debian 13.7 64位 |
 | `TC_VPC` / `TC_SUBNET` / `TC_SG` | 本账号默认值 | 换账号必须改 |
+| `TC_BANDWIDTH` / `TC_BANDWIDTH_CHARGE` | `20` / `TRAFFIC_POSTPAID_BY_HOUR` | 公网上行 Mbps 与计费方式；流量 **0.80 元/GB** 往往比机器费贵，经常跑建议 `BANDWIDTH_POSTPAID_BY_HOUR`（固定带宽） |
 | `MING_BUILD_PROFILE` | `fast-test` | `release` 需要 §5 的输入件 |
 | `BUILD_TIMEOUT` | `14400` | 任务超时（秒） |
 | `KEEP_ENV` | `0` | 保留环境 |
@@ -82,7 +83,7 @@ tccli batch DescribeAvailableCvmInstanceTypes --region ap-guangzhou \
   --Filters '[{"Name":"zone","Values":["ap-guangzhou-5"]}]'
 ```
 
-- 默认 `SA9.LARGE8`（4C8G，约 **0.35 元/小时**）
+- 默认 `SA9.LARGE8`（4C8G，**实测 0.60 元/小时** + 100G 云盘 + 流量 0.80 元/GB）
 - 文档建议 8C32G 起步（更快的 squashfs/modules）：`SA9.2XLARGE32` / `S9.2XLARGE32`
 - ⚠️ 列表里出现不代表能建（C6 就是反例），换机型先用 `DescribeComputeEnvActivities` 看
   `StateReason`，别反复试
@@ -113,3 +114,19 @@ Batch 不像 OTA 那样自带 COS 上传，**产物默认随节点删除**。要
 2. 或者 `KEEP_ENV=1` 保留环境，构建完手动 `scp`（需要登录密码/密钥，脚本没暴露）
 
 > 这条是当前模板最大的缺口：产物拿不出来。下一步应该补 COS 上传。
+
+## 8. 日志怎么看（2026-11-21 修正）
+
+早期版本构建命令接了 `| tail -n 400`，导致**构建途中 `DescribeTaskLogs` 看不到任何进度**
+（tail 会缓冲到 EOF）。现在改为 `tee /var/tmp/build.log` 流式输出，构建中即可拉日志：
+
+```bash
+tccli batch DescribeTaskLogs --region ap-guangzhou --JobId <job> --TaskName build --output json   | python3 -c "
+import json,sys,base64
+d=json.load(sys.stdin)
+for it in d.get('TaskInstanceLogSet',[]):
+    v=it.get('StdoutLog') or ''
+    if v.startswith('data:'): v=base64.b64decode(v.split(',',1)[1]).decode('utf-8','replace')
+    print(v[-2000:])
+"
+```
