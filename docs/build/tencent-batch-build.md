@@ -44,6 +44,9 @@ MING_GIT_URL=https://gitee.com/owner/ming-os.git ./scripts/...   # 公开仓库�
 | `MING_BUILD_PROFILE` | `fast-test` | `release` 需要 §5 的输入件 |
 | `BUILD_TIMEOUT` | `14400` | 任务超时（秒） |
 | `KEEP_ENV` | `0` | 保留环境 |
+| `COS_BUCKET` | 空 | 填桶名则构建产物用**限时预签名 PUT** 直传 COS（节点不接触密钥） |
+| `COS_PREFIX` | `ming-os` | COS 对象前缀 |
+| `FETCH_ARTIFACTS` | `1` | 构建完用 `expect`+`scp` 把产物拉回 `state/artifacts/<job>/` |
 | `GITEE_TOKEN` / `GITEE_REPO` | 读 `~/.config/gitee/credentials.yml` / `bai-sca/ming-os` | 私有仓库认证 |
 
 ## 2. 源码怎么进构建机（Gitee 镜像）
@@ -105,6 +108,30 @@ tccli batch DescribeAvailableCvmInstanceTypes --region ap-guangzhou \
   tccli batch DescribeJobs --region ap-guangzhou --Limit 5
   ```
 
+## 6.5 COS 上传（2026-11-21 实测状态：**被账户侧挡住**）
+
+代码路径已写好（`COS_BUCKET=<桶名>` 即生效），但**本账号建桶被拒**：
+
+```
+$ python3 cos 建桶 (PUT /)        -> 403 AccessDenied（ap-guangzhou / ap-shanghai / ap-beijing 全一样）
+$ GET https://cos.ap-guangzhou.myqcloud.com/  -> 200，<Buckets/> 为空
+$ tccli cos create_bucket ...
+Error: Access Denied.
+```
+
+账户侧已排除：余额 936 元、`OweAmount 0`、`IsCreditLimited false`、CAM 无子用户、密钥是 root。
+**结论：对象存储服务尚未开通**，需要在控制台「对象存储 COS」点一次开通（免费开通、按量计费），
+API 无法代替。开通后：
+
+```bash
+COS_BUCKET=ming-os-build-<APPID> ./scripts/tencent-batch-build.sh
+# 产物会以限时预签名 URL 直传，脚本最后打印对象地址
+```
+
+实现要点（避免把密钥带到云上）：
+- URL 在**本地**用 `tccli cos signurl --method PUT --expired 21600` 生成，只把 URL 传进任务
+- 节点用 `curl -T` 上传，URL 过期即失效；不落盘任何 SecretId/SecretKey
+
 ## 7. 产物在哪
 
 构建机内路径：`/var/tmp/ming-os-build/output/<profile>/`（ISO + sha256 + 构建元数据）。
@@ -113,7 +140,28 @@ Batch 不像 OTA 那样自带 COS 上传，**产物默认随节点删除**。要
 1. 在脚本的 inner 段加一段 `coscli cp`/`tccli` 上传到 COS（需要桶与密钥）
 2. 或者 `KEEP_ENV=1` 保留环境，构建完手动 `scp`（需要登录密码/密钥，脚本没暴露）
 
-> 这条是当前模板最大的缺口：产物拿不出来。下一步应该补 COS 上传。
+脚本默认 `FETCH_ARTIFACTS=1`：构建结束后用 `expect` + `scp`（root 密码由脚本现场生成、
+只存在临时目录）把 `output/<profile>/` 拉回 `state/artifacts/<job-id>/`。
+`expect` 缺失时会跳过并提示。
+
+## 7.5 构建途中怎么盯（比日志更好用）
+
+节点公网 IP 已知（脚本会打印），root 密码在临时目录里。直接 SSH 进节点看：
+
+```bash
+PASS=$(python3 -c "import json;print(json.load(open('/tmp/batch-env4.json'))['ComputeEnv']['EnvData']['LoginSettings']['Password'])")
+expect -f /dev/stdin 1.2.3.4 "$PASS" 'tail -n 20 /var/tmp/build.log' <<'EXP'
+set timeout 120
+set ip [lindex $argv 0]; set pass [lindex $argv 1]; set cmd [lindex $argv 2]
+spawn ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "root@$ip" $cmd
+expect { -re "(?i)password:" { send "$pass\r"; exp_continue } eof }
+catch wait result
+exit [lindex $result 3]
+EXP
+```
+
+2026-11-21 实测：`job-j08p8b7x` 跑到 modules 阶段时日志显示正在下载 `firefox-esr`（79.7 MB），
+说明 debootstrap 已通过、模块在正常安装。
 
 ## 8. 日志怎么看（2026-11-21 修正）
 

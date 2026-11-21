@@ -39,6 +39,10 @@ KEEP_ENV="${KEEP_ENV:-0}"
 GITEE_REPO="${GITEE_REPO:-bai-sca/ming-os}"
 MING_GIT_URL="${MING_GIT_URL:-}"
 STATE_DIR="${STATE_DIR:-$(cd -- "$(dirname -- "$0")/.." && pwd)/state}"
+COS_BUCKET="${COS_BUCKET:-}"              # 例：ming-os-build-100048583422；留空则不走 COS
+COS_PREFIX="${COS_PREFIX:-ming-os}"
+FETCH_ARTIFACTS="${FETCH_ARTIFACTS:-1}"   # 1 = 构建完用 scp 把产物拉回本地（需要 expect）
+ARTIFACT_DIR="${ARTIFACT_DIR:-${STATE_DIR}/artifacts}"
 LOG_FILE="${STATE_DIR}/batch-build-$(date +%Y%m%d-%H%M%S).log"
 
 die() { echo "[ERROR] $*" >&2; exit 1; }
@@ -96,10 +100,11 @@ fi
 
 # ---------- 1. 创建计算环境 ----------
 log "创建计算环境：${INSTANCE} @ ${ZONE}"
-ENV_BODY="$(python3 - "${INSTANCE}" "${IMAGE}" "${VPC}" "${SUBNET}" "${SG}" "${BANDWIDTH}" "${BANDWIDTH_CHARGE}" <<'PY'
+ENV_BODY="$(python3 - "${INSTANCE}" "${IMAGE}" "${VPC}" "${SUBNET}" "${SG}" "${BANDWIDTH}" "${BANDWIDTH_CHARGE}" "${WORK_DIR}/root-pass" <<'PY'
 import json, secrets, sys
 instance, image, vpc, subnet, sg, bandwidth, bandwidth_charge = sys.argv[1:8]
 password = 'Mg' + secrets.token_urlsafe(18).replace('-', '').replace('_', '')[:16] + '9!'
+open(sys.argv[8], 'w').write(password)
 print(json.dumps({
     "ComputeEnv": {
         "EnvName": "ming-os-build-" + secrets.token_hex(3),
@@ -141,6 +146,14 @@ print(n.get('ComputeNodeState',''))" )"
 done
 [[ "${STATE}" == "RUNNING" ]] || die "节点 10 分钟内未就绪：${STATE}"
 
+NODE_IP="$(tccli batch DescribeComputeEnv --region "${REGION}" --EnvId "${ENV_ID}" --output json \
+  | python3 -c "
+import json,sys
+d=json.load(sys.stdin); n=(d.get('ComputeNodeSet') or [{}])[0]
+print((n.get('PublicIpAddresses') or [''])[0])")"
+[[ -n "${NODE_IP}" ]] || die "拿不到节点公网 IP"
+log "节点公网 IP：${NODE_IP}"
+
 # ---------- 2. 提交构建任务 ----------
 INNER="${WORK_DIR}/inner.sh"
 cat > "${INNER}" <<INNER_EOF
@@ -177,6 +190,36 @@ echo "=== tail of build log ==="
 tail -n 120 /var/tmp/build.log 2>/dev/null
 exit \$rc
 INNER_EOF
+
+COS_ISO_URL=""
+if [[ -n "${COS_BUCKET}" ]]; then
+  STAMP="$(date +%Y%m%d-%H%M%S)"
+  PRESIGN() {
+    tccli cos signurl --bucket "${COS_BUCKET}" --cos_key "$1" --method PUT --expired 21600 \
+      --region "${REGION}" 2>/dev/null | tail -n 1
+  }
+  COS_ISO_URL="$(PRESIGN "${COS_PREFIX}/${PROFILE}/${STAMP}.iso")"
+  COS_SHA_URL="$(PRESIGN "${COS_PREFIX}/${PROFILE}/${STAMP}.iso.sha256")"
+  COS_META_URL="$(PRESIGN "${COS_PREFIX}/${PROFILE}/${STAMP}.build.json")"
+  { echo "COS_ISO_URL='${COS_ISO_URL}'"; echo "COS_SHA_URL='${COS_SHA_URL}'"; echo "COS_META_URL='${COS_META_URL}'";
+    cat <<'COS_UP'
+if [[ -n "${COS_ISO_URL}" ]]; then
+  out_dir="/var/tmp/ming-os-build/output/${PROFILE}"
+  iso="$(ls -1 "${out_dir}"/*.iso 2>/dev/null | head -1)"
+  if [[ -n "${iso}" ]]; then
+    curl -sS -f -X PUT -T "${iso}" "${COS_ISO_URL}" && echo "COS_ISO_OK"
+    sha="$(ls -1 "${out_dir}"/*.sha256 2>/dev/null | head -1)"
+    [[ -n "${sha}" ]] && curl -sS -f -X PUT -T "${sha}" "${COS_SHA_URL}" && echo "COS_SHA_OK"
+    meta="$(ls -1 "${out_dir}"/*.json 2>/dev/null | head -1)"
+    [[ -n "${meta}" ]] && curl -sS -f -X PUT -T "${meta}" "${COS_META_URL}" && echo "COS_META_OK"
+  else
+    echo "COS_SKIP=no_iso"
+  fi
+fi
+COS_UP
+  } >> "${INNER}"
+  log "COS 预签名已生成（桶 ${COS_BUCKET}，前缀 ${COS_PREFIX}/${PROFILE}）"
+fi
 
 B64="$(base64 < "${INNER}" | tr -d '\n')"
 OUTER="printf '%s' '${B64}' | base64 -d > /tmp/run-build.sh
@@ -235,4 +278,36 @@ for item in d.get('TaskInstanceLogSet', []):
 " | tee "${LOG_FILE}"
 
 log "最终状态：${STATE}；日志：${LOG_FILE}"
+
+if [[ -n "${COS_ISO_URL}" ]]; then
+  log "COS 上传地址：${COS_ISO_URL%%\?*}"
+fi
+
+if [[ "${FETCH_ARTIFACTS}" == "1" ]]; then
+  if ! command -v expect >/dev/null; then
+    log "缺少 expect，跳过产物回传（macOS 自带；Debian: apt install expect）"
+  else
+    mkdir -p "${ARTIFACT_DIR}/${JOB_ID}"
+    log "开始回传 /var/tmp/ming-os-build/output/${PROFILE} → ${ARTIFACT_DIR}/${JOB_ID}"
+    ROOT_PASS="$(cat "${WORK_DIR}/root-pass" 2>/dev/null || true)"
+    expect -f - "${NODE_IP}" "${ROOT_PASS}" "/var/tmp/ming-os-build/output/${PROFILE}" "${ARTIFACT_DIR}/${JOB_ID}" <<'EXPECT_EOF'
+set timeout 7200
+set ip [lindex $argv 0]
+set pass [lindex $argv 1]
+set remote [lindex $argv 2]
+set local [lindex $argv 3]
+spawn scp -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -r "root@$ip:$remote/." "$local/"
+expect {
+  -re "(?i)password:" { send "$pass\r"; exp_continue }
+  "Permission denied" { exit 2 }
+  eof
+}
+catch wait result
+exit [lindex $result 3]
+EXPECT_EOF
+    log "产物已在 ${ARTIFACT_DIR}/${JOB_ID}："
+    ls -la "${ARTIFACT_DIR}/${JOB_ID}" 2>/dev/null || true
+  fi
+fi
+
 [[ "${STATE}" == "SUCCEEDED" ]] || exit 1
