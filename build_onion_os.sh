@@ -2981,6 +2981,9 @@ for retired in ["usr/local/bin/ming-agent-runtime", "usr/local/bin/ming-agent-br
                 "etc/systemd/user/default.target.wants/ming-agent.service"]:
     if os.path.lexists(root / retired):
         errors.append(f"legacy Ming Agent entry is present: {retired}")
+# 14 个随镜像发布的脚本都 from ming_argparse import ...，缺它整套设备/音频/Ota CLI 直接崩
+require_file("usr/local/bin/ming_argparse.py", "add_required_subparsers")
+require_file("usr/local/lib/ming-os/ming_argparse.py", "add_required_subparsers")
 ai_service = require_file("usr/local/lib/ming-os/ming-ai", "os.ming.AI1")
 sentinel_service = require_file("usr/local/lib/ming-os/ming-sentinel", "os.ming.Sentinel1")
 if "RequestPermission" not in sentinel_service or "SetPolicy" not in sentinel_service:
