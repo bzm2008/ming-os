@@ -45,3 +45,7 @@ __pycache__/
 .DS_Store
 Thumbs.db
 *.swp
+
+# 构建产物（ISO 2.35GB，勿入库）
+state/artifacts/
+state/batch-build-*.log
