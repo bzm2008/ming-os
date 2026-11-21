@@ -24,16 +24,31 @@ it does not start or host local models.
 - `GetStatus() -> (connected: b, error_message: s)` reports the last API result.
 - `Stream(prompt: s, options: a{sv}) -> stream_id: s` uses the same options
   and returns a UUID as a hex string without waiting for HTTP. Content arrives
-  through `StreamDelta(stream_id: s, delta: s)`. Each returned ID receives
-  exactly one `StreamDone(stream_id: s)` or `StreamError(stream_id: s, message: s)`.
+  through `StreamDelta(stream_id: s, seq: u, delta: s)`. Each returned ID receives
+  exactly one terminal signal, `StreamDone(stream_id: s, delta_count: u, char_count: u)`
+  or `StreamError(stream_id: s, code: s, message: s)`.
 
 Subscribe to the signals before calling `Stream` to avoid missing the first
 chunk. A missing or unresolved key sends `StreamError` before the method
 returns. Correlate any signals received before the reply by `stream_id`.
-Up to four streams can run concurrently. A call over the limit raises a
-D-Bus method error. Network failures, HTTP responses other than 200, and
-malformed or interrupted SSE streams produce a user-readable `StreamError`.
-`Chat` still returns a single response string.
+Sequence numbers start at 1 for each stream and increase by 1 for every delta.
+If a stream is interrupted, the deltas already sent retain their sequence
+numbers. On success, `delta_count` is the number of deltas and `char_count`
+is the total number of Unicode code points in their text. Up to four streams
+can run concurrently. A call over the limit raises a `code:quota:` D-Bus method error.
+
+`Chat` still returns a single response string or raises a D-Bus error. Its
+error message begins with `code:<enum>: ` followed by a human-readable message.
+`StreamError` carries the code and human-readable message in separate fields.
+
+| Code | Trigger |
+| --- | --- |
+| `offline` | Network unavailable, DNS failure, connection refused, or connection reset |
+| `timeout` | Network timeout during connection or reading, or HTTP 408 |
+| `auth` | HTTP 401 or 403, or missing or unresolved API credentials |
+| `quota` | HTTP 429, local quota exhausted, or four streams already active |
+| `server` | HTTP 5xx, unexpected non-200 responses outside 4xx, invalid response format, or SSE ending without a completion marker |
+| `bad_request` | Empty prompt, invalid options, or other HTTP 4xx |
 
 ### API key
 

@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import queue
+import socket
 import threading
 import urllib.error
 import uuid
@@ -59,10 +60,8 @@ def test_chat_reports_offline_and_quota(tmp_path):
     config.write_text('{"siliconflow":"key"}')
     service = AI.MingAI(str(config), quota_limit=1,
                         opener=lambda *args, **kwargs: (_ for _ in ()).throw(OSError("offline")))
-    try:
+    with pytest.raises(RuntimeError, match=r"^code:offline: .*网络不可用"):
         service.chat("hello", {})
-    except RuntimeError as error:
-        assert "网络不可用" in str(error)
     assert service.status()[0] is False
 
 
@@ -124,9 +123,9 @@ def test_stream_dbus_contract():
     functions = {method.name: method for method in ast.walk(source) if isinstance(method, ast.FunctionDef)}
     for name, decorator, signatures in [
         ("Stream", "method", {"in_signature": "sa{sv}", "out_signature": "s"}),
-        ("StreamDelta", "signal", {"signature": "ss"}),
-        ("StreamDone", "signal", {"signature": "s"}),
-        ("StreamError", "signal", {"signature": "ss"}),
+        ("StreamDelta", "signal", {"signature": "sus"}),
+        ("StreamDone", "signal", {"signature": "suu"}),
+        ("StreamError", "signal", {"signature": "sss"}),
     ]:
         declaration, = functions[name].decorator_list
         assert declaration.func.attr == decorator
@@ -149,7 +148,7 @@ def test_stream_returns_before_io_and_preserves_chat(monkeypatch):
             return StreamResponse(
                 b': heartbeat\r\n\r\ndata: {"choices":[{"delta":{"role":"assistant"}}]}\r\n\r\n'
                 b'data: {"choices":[{"delta":{"content":"one"}}]}\n\n'
-                b'data: {"choices":[\ndata: {"delta":{"content":" two"}}]}\n\n'
+                b'data: {"choices":[\ndata: {"delta":{"content":" \\u660e\\ud83c\\udf19"}}]}\n\n'
                 b'data: {"choices":[]}\n\ndata: [DONE]\n\ndata: [DONE]\n\n'
             )
         assert "stream" not in payload
@@ -167,7 +166,8 @@ def test_stream_returns_before_io_and_preserves_chat(monkeypatch):
     finally:
         release.set()
     assert [signals.get(timeout=3) for _index in range(3)] == [
-        ("StreamDelta", stream_id, "one"), ("StreamDelta", stream_id, " two"), ("StreamDone", stream_id),
+        ("StreamDelta", stream_id, 1, "one"), ("StreamDelta", stream_id, 2, " 明🌙"),
+        ("StreamDone", stream_id, 2, 6),
     ]
     assert signals.empty()
     assert service.quota() == (0, 2)
@@ -194,7 +194,7 @@ def test_stream_limit(monkeypatch):
             service.stream("overflow", {}, emit)
     finally:
         release.set()
-    assert {signals.get(timeout=3) for _index in ids} == {("StreamDone", stream_id) for stream_id in ids}
+    assert {signals.get(timeout=3) for _index in ids} == {("StreamDone", stream_id, 0, 0) for stream_id in ids}
     assert signals.empty()
 
 
@@ -202,17 +202,22 @@ def test_missing_stream_key_emits_before_reply(tmp_path):
     events = []
     service = AI.MingAI(tmp_path / "missing.json", opener=lambda *args, **kwargs: pytest.fail("unexpected HTTP"))
     stream_id = service.stream("hello", {}, lambda *event: events.append(event))
-    assert events == [("StreamError", stream_id, "未找到 SiliconCloud API 密钥")]
+    assert events == [("StreamError", stream_id, "auth", "未找到 SiliconCloud API 密钥")]
 
 
-@pytest.mark.parametrize(("failure", "message"), [
-    (OSError("offline"), "网络不可用"),
-    (urllib.error.HTTPError("https://example.invalid", 429, "rate limited", None, None), "HTTP 429"),
-    (202, "HTTP 202"),
-    (b"data: {bad}\n\n", "格式无效"),
-    (b'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n', "传输中断"),
+@pytest.mark.parametrize(("failure", "code", "message"), [
+    (urllib.error.URLError(socket.gaierror("dns")), "offline", "网络不可用"),
+    (urllib.error.URLError(ConnectionRefusedError()), "offline", "网络不可用"),
+    (urllib.error.URLError(TimeoutError()), "timeout", "超时"),
+    (401, "auth", "HTTP 401"),
+    (403, "auth", "HTTP 403"),
+    (urllib.error.HTTPError("https://example.invalid", 429, "rate limited", None, None), "quota", "HTTP 429"),
+    (422, "bad_request", "HTTP 422"),
+    (202, "server", "HTTP 202"),
+    (503, "server", "HTTP 503"),
+    (b"data: {bad}\n\n", "server", "格式无效"),
 ])
-def test_stream_failure_has_exactly_one_terminal_signal(monkeypatch, failure, message):
+def test_stream_failure_has_exactly_one_terminal_signal(monkeypatch, failure, code, message):
     monkeypatch.setenv("MING_SILICONFLOW_KEY", "mock-key")
     signals = queue.Queue()
 
@@ -227,10 +232,92 @@ def test_stream_failure_has_exactly_one_terminal_signal(monkeypatch, failure, me
     service = AI.MingAI(quota_limit=1, opener=opener)
     stream_id = service.stream("hello", {}, lambda *event: signals.put(event))
     event = signals.get(timeout=3)
-    if isinstance(failure, bytes) and b"partial" in failure:
-        assert event == ("StreamDelta", stream_id, "partial")
-        event = signals.get(timeout=3)
-    assert event[:2] == ("StreamError", stream_id)
-    assert message in event[2]
+    assert event[:3] == ("StreamError", stream_id, code)
+    assert message in event[3]
     assert signals.empty()
     assert service.quota() == (1, 1)
+
+
+def test_stream_validates_prompt_and_local_quota(monkeypatch):
+    monkeypatch.setenv("MING_SILICONFLOW_KEY", "mock-key")
+    service = AI.MingAI(quota_limit=1, opener=lambda *args, **kwargs: Response())
+    assert service.chat("hello", {}) == "mock reply"
+    events = []
+
+    for prompt, code, error_type in [(" ", "bad_request", ValueError), ("hello", "quota", RuntimeError)]:
+        stream_id = service.stream(prompt, {}, lambda *event: events.append(event))
+        event, = events
+        assert event[:3] == ("StreamError", stream_id, code)
+        assert event[3]
+        events.clear()
+        with pytest.raises(error_type, match=rf"^code:{code}: "):
+            service.chat(prompt, {})
+
+
+def sse_delta(text):
+    return ("data: " + json.dumps({"choices": [{"delta": {"content": text}}]}) + "\n\n").encode()
+
+
+def test_concurrent_streams_keep_independent_counts(monkeypatch):
+    monkeypatch.setenv("MING_SILICONFLOW_KEY", "mock-key")
+    barrier = threading.Barrier(2)
+    signals = queue.Queue()
+    deltas = {"first": ["甲", "乙"], "second": ["🌙ab"]}
+
+    def opener(request, timeout):
+        prompt = json.loads(request.data)["messages"][0]["content"]
+        barrier.wait(timeout=3)
+        return StreamResponse(b"".join(map(sse_delta, deltas[prompt])) + b"data: [DONE]\n\n")
+
+    service = AI.MingAI(opener=opener)
+    streams = {prompt: service.stream(prompt, {}, lambda *event: signals.put(event)) for prompt in deltas}
+    events = [signals.get(timeout=3) for _index in range(5)]
+    for prompt, stream_id in streams.items():
+        parts = deltas[prompt]
+        expected = [("StreamDelta", stream_id, seq, part) for seq, part in enumerate(parts, 1)]
+        expected.append(("StreamDone", stream_id, len(parts), sum(map(len, parts))))
+        assert [event for event in events if event[1] == stream_id] == expected
+    assert signals.empty()
+
+
+@pytest.mark.parametrize(("read_failure", "code"), [
+    (None, "server"), (TimeoutError("read timed out"), "timeout"),
+    (ConnectionResetError("disconnected"), "offline"),
+])
+def test_interrupted_stream_keeps_sequence_and_next_stream_restarts(monkeypatch, read_failure, code):
+    monkeypatch.setenv("MING_SILICONFLOW_KEY", "mock-key")
+    signals = queue.Queue()
+
+    class InterruptedResponse(StreamResponse):
+        def readline(self, size):
+            line = super().readline(size)
+            if not line and read_failure is not None:
+                raise read_failure
+            return line
+
+    responses = iter([
+        InterruptedResponse(sse_delta("one") + sse_delta("two")),
+        StreamResponse(sse_delta("new") + b"data: [DONE]\n\n"),
+    ])
+    service = AI.MingAI(opener=lambda request, timeout: next(responses))
+    first_id = service.stream("first", {}, lambda *event: signals.put(event))
+    assert signals.get(timeout=3) == ("StreamDelta", first_id, 1, "one")
+    assert signals.get(timeout=3) == ("StreamDelta", first_id, 2, "two")
+    assert signals.get(timeout=3)[:3] == ("StreamError", first_id, code)
+    second_id = service.stream("second", {}, lambda *event: signals.put(event))
+    assert second_id != first_id
+    assert signals.get(timeout=3) == ("StreamDelta", second_id, 1, "new")
+    assert signals.get(timeout=3) == ("StreamDone", second_id, 1, 3)
+    assert signals.empty()
+
+
+def test_chat_http_auth_error_keeps_exception_shape(monkeypatch):
+    monkeypatch.setenv("MING_SILICONFLOW_KEY", "mock-key")
+
+    def opener(request, timeout):
+        raise urllib.error.HTTPError("https://example.invalid", 403, "forbidden", None, None)
+
+    service = AI.MingAI(opener=opener)
+    with pytest.raises(RuntimeError, match=r"^code:auth: .*HTTP 403"):
+        service.chat("hello", {})
+    assert service.status() == (False, "SiliconCloud 请求失败（HTTP 403）")

@@ -3,6 +3,7 @@
 
 import base64
 import binascii
+import errno
 import http.client
 import json
 import os
@@ -21,7 +22,56 @@ DEFAULT_VISION_MODEL = "Qwen/Qwen3-VL-8B-Instruct"
 IMAGE_PREFIX = "data:image/jpeg;base64,"
 MAX_STREAMS = 4
 MAX_SSE_EVENT = 1024 * 1024
+MAX_UINT32 = 2**32 - 1
 NETWORK_ERROR = "网络不可用或 AI 服务暂不可达，请检查网络后重试"
+
+
+class AIError(RuntimeError):
+    def __init__(self, code, message):
+        super().__init__(f"code:{code}: {message}")
+        self.code = code
+        self.message = message
+
+
+class AIInputError(ValueError):
+    code = "bad_request"
+
+    def __init__(self, message):
+        super().__init__(f"code:{self.code}: {message}")
+        self.message = message
+
+
+def check_http_status(status):
+    if status == 200:
+        return
+    if status in (401, 403):
+        code = "auth"
+    elif status == 429:
+        code = "quota"
+    elif status == 408:
+        code = "timeout"
+    elif 400 <= status < 500:
+        code = "bad_request"
+    else:
+        code = "server"
+    raise AIError(code, f"SiliconCloud 请求失败（HTTP {status}）")
+
+
+def response_error(error):
+    if isinstance(error, AIError):
+        return error
+    if isinstance(error, urllib.error.HTTPError):
+        error.close()
+        try:
+            check_http_status(error.code)
+        except AIError as failure:
+            return failure
+    reason = error.reason if isinstance(error, urllib.error.URLError) else error
+    if isinstance(reason, TimeoutError) or getattr(reason, "errno", None) == errno.ETIMEDOUT:
+        return AIError("timeout", "SiliconCloud 响应超时，请重试")
+    if isinstance(reason, OSError) or isinstance(error, urllib.error.URLError):
+        return AIError("offline", NETWORK_ERROR)
+    return AIError("server", "SiliconCloud 响应格式无效或传输中断，请重试")
 
 
 def stream_deltas(response):
@@ -125,19 +175,25 @@ class MingAI:
             message = str(error) if isinstance(error, RuntimeError) else "无法读取 SiliconCloud 密钥配置"
             with self._lock:
                 self._connected, self._error = False, message
-            raise RuntimeError(message) from error
+            raise AIError("auth", message) from error
         return key
 
     def _check_quota(self):
         if self.quota_limit > 0 and self._used + self._active_chats + self._active_streams >= self.quota_limit:
-            raise RuntimeError("已达到本地配置的 AI 使用配额")
+            raise AIError("quota", "已达到本地配置的 AI 使用配额")
 
     @staticmethod
     def _validate_prompt(prompt):
         if not isinstance(prompt, str) or not prompt.strip():
-            raise ValueError("prompt 不能为空")
+            raise AIInputError("prompt 不能为空")
 
     def _request(self, prompt, options, key, streaming=False):
+        try:
+            return self._build_request(prompt, options, key, streaming)
+        except (ValueError, TypeError, OverflowError) as error:
+            raise AIInputError(str(error)) from error
+
+    def _build_request(self, prompt, options, key, streaming):
         options = options or {}
         content = prompt
         default_model = DEFAULT_MODEL
@@ -174,16 +230,19 @@ class MingAI:
         message = None
         try:
             request = self._request(prompt, options, key)
-            message = NETWORK_ERROR
-            with self.opener(request, timeout=60) as response:
-                result = json.loads(response.read())
-            answer = result["choices"][0]["message"]["content"]
+            try:
+                with self.opener(request, timeout=60) as response:
+                    check_http_status(getattr(response, "status", 200))
+                    result = json.loads(response.read())
+                answer = result["choices"][0]["message"]["content"]
+            except (OSError, http.client.HTTPException, ValueError, KeyError, IndexError, TypeError, AIError) as error:
+                failure = response_error(error)
+                message = failure.message
+                if failure is error:
+                    raise
+                raise failure from error
             message = ""
             return str(answer)
-        except (OSError, json.JSONDecodeError, KeyError, IndexError, TypeError) as error:
-            if message is None:
-                raise
-            raise RuntimeError(message) from error
         finally:
             with self._lock:
                 self._active_chats -= 1
@@ -199,57 +258,55 @@ class MingAI:
         with self._lock:
             self._last_activity = time.monotonic()
             if self._active_streams >= MAX_STREAMS:
-                raise RuntimeError("AI 流式请求已达 4 条，请稍后重试")
+                raise AIError("quota", "AI 流式请求已达 4 条，请稍后重试")
         try:
             self._validate_prompt(prompt)
             key = self._require_key()
             request = self._request(prompt, options, key, streaming=True)
             with self._lock:
                 if self._active_streams >= MAX_STREAMS:
-                    raise RuntimeError("AI 流式请求已达 4 条，请稍后重试")
+                    raise AIError("quota", "AI 流式请求已达 4 条，请稍后重试")
                 self._check_quota()
                 self._active_streams += 1
-        except (RuntimeError, ValueError, TypeError, OverflowError) as error:
-            emit("StreamError", stream_id, str(error))
+        except (AIError, AIInputError) as error:
+            emit("StreamError", stream_id, error.code, error.message)
             return stream_id
         try:
             threading.Thread(target=self._run_stream, args=(request, stream_id, emit), daemon=True).start()
         except RuntimeError:
-            self._finish_stream(stream_id, emit, "无法启动 AI 流式请求，请重试")
+            self._finish_stream(stream_id, emit, AIError("server", "无法启动 AI 流式请求，请重试"), 0, 0)
         return stream_id
 
     def _run_stream(self, request, stream_id, emit):
-        message = ""
+        failure = None
+        delta_count = 0
+        char_count = 0
         try:
             with self.opener(request, timeout=60) as response:
-                status = response.status
-                if status != 200:
-                    message = f"SiliconCloud 请求失败（HTTP {status}）"
-                else:
-                    for delta in stream_deltas(response):
-                        emit("StreamDelta", stream_id, delta)
-        except urllib.error.HTTPError as error:
-            message = f"SiliconCloud 请求失败（HTTP {error.code}）"
-            error.close()
-        except (OSError, http.client.HTTPException):
-            message = NETWORK_ERROR
-        except ValueError:
-            message = "SiliconCloud 流式响应格式无效或传输中断，请重试"
-        except Exception:
-            message = "AI 流式请求失败，请重试"
+                check_http_status(response.status)
+                for delta in stream_deltas(response):
+                    seq = delta_count + 1
+                    next_char_count = char_count + len(delta)
+                    if seq > MAX_UINT32 or next_char_count > MAX_UINT32:
+                        raise AIError("server", "AI 流式响应超出统计上限")
+                    emit("StreamDelta", stream_id, seq, delta)
+                    delta_count, char_count = seq, next_char_count
+        except Exception as error:
+            failure = response_error(error)
         finally:
-            self._finish_stream(stream_id, emit, message)
+            self._finish_stream(stream_id, emit, failure, delta_count, char_count)
 
-    def _finish_stream(self, stream_id, emit, message):
+    def _finish_stream(self, stream_id, emit, failure, delta_count, char_count):
         with self._lock:
             self._active_streams -= 1
             self._last_activity = time.monotonic()
-            self._connected, self._error = not message, message
-            self._used += int(not message)
-        if message:
-            emit("StreamError", stream_id, message)
+            self._connected = failure is None
+            self._error = failure.message if failure else ""
+            self._used += int(failure is None)
+        if failure:
+            emit("StreamError", stream_id, failure.code, failure.message)
         else:
-            emit("StreamDone", stream_id)
+            emit("StreamDone", stream_id, delta_count, char_count)
 
     def quota(self):
         with self._lock:
@@ -297,10 +354,13 @@ def main():
                 signal(*args)
                 return
             delivered = threading.Event()
+            failures = []
 
             def send():
                 try:
                     signal(*args)
+                except Exception as error:
+                    failures.append(error)
                 finally:
                     delivered.set()
                 return GLib.SOURCE_REMOVE
@@ -308,17 +368,19 @@ def main():
             # Wait for dispatch before reading again to bound the GLib queue per stream.
             GLib.idle_add(send)
             delivered.wait()
+            if failures:
+                raise failures[0]
 
-        @dbus.service.signal(INTERFACE, signature="ss")
-        def StreamDelta(self, stream_id, delta):
+        @dbus.service.signal(INTERFACE, signature="sus")
+        def StreamDelta(self, stream_id, seq, delta):
             pass
 
-        @dbus.service.signal(INTERFACE, signature="s")
-        def StreamDone(self, stream_id):
+        @dbus.service.signal(INTERFACE, signature="suu")
+        def StreamDone(self, stream_id, delta_count, char_count):
             pass
 
-        @dbus.service.signal(INTERFACE, signature="ss")
-        def StreamError(self, stream_id, message):
+        @dbus.service.signal(INTERFACE, signature="sss")
+        def StreamError(self, stream_id, code, message):
             pass
 
         @dbus.service.method(INTERFACE, out_signature="ii")
