@@ -811,7 +811,7 @@ install_build_deps() {
             apt-get "${apt_options[@]}" install -y --no-install-recommends \
             debootstrap squashfs-tools xorriso isolinux syslinux-common \
             grub-pc-bin grub-efi-amd64-bin grub-efi-ia32-bin grub-efi-amd64-signed shim-signed \
-            mtools dosfstools file rsync python3-yaml debian-archive-keyring; then
+            mtools dosfstools file rsync python3-yaml debian-archive-keyring gnupg; then
             if [[ "${apt_ok}" -eq 0 ]]; then
                 log_error "apt 依赖安装失败且缓存不可用"
                 exit 1

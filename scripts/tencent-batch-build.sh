@@ -204,7 +204,7 @@ export npm_config_registry="${npm_config_registry:-https://registry.npmmirror.co
 export MING_DEBIAN_MIRROR="${MING_DEBIAN_MIRROR:-http://mirrors.tencentyun.com/debian/}"
 export MING_DEBIAN_SECURITY_MIRROR="${MING_DEBIAN_SECURITY_MIRROR:-http://mirrors.tencentyun.com/debian-security}"
 apt-get update -qq
-apt-get install -y -qq git openssh-client ca-certificates curl
+apt-get install -y -qq git openssh-client ca-certificates curl gnupg
 mkdir -p /root/.ssh && chmod 700 /root/.ssh
 INNER_EOF
 if [[ -n "${MING_GIT_URL}" ]]; then
