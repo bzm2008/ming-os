@@ -20,7 +20,7 @@
 | EXEC | 任务持久、任务/运行分离、活动到命令与路径（22） | `tasks` / `runs` / `activities` 三表 + `trigger_source/trigger_reason` 溯源 | ● | `apps/ming-agent/lib/tasks.mjs`；Lead 实测写入与状态，EXEC-004/005/006/007 均对齐（goals/调度器/子 agent 仍缺，见 §4） |
 | NODE | 设备注册 + 能力协商、服务端驱动 UI（5） | `mobile-server.py`：Bearer token、`register` + `capabilities`、`query_tasks` | ◐ | Lead 实测：错 token→401，未注册→`Invalid mobile request.`，注册→`registered` |
 | REL | iframe sandbox + MessagePort + **逐帧 frameSecret**（22） | `app-editor`：CSP `default-src 'none'` + `sandbox` + v2 逐帧密钥；子帧 shim `preview-client.mjs` | ● | 真 Electron 离屏自检：正例 `{"ok":true,"result":{"apiVersion":2,"mode":"preview"}}` exit 0；反例 `{"ok":false,"error":"Preview rejected a request without a frame secret."}` exit 1 |
-| CHAT | 四族流式事件、工具进度可见、压缩可见、seq/lane（11） | `os.ming.AI1.Stream` + `StreamDelta/StreamDone/StreamError`；浏览器侧边栏增量追加 | ◐ | 契约与消费端已落地；**seq/lane 幂等与压缩事件尚未做，Debian 真机未验** |
+| CHAT | 四族流式事件、工具进度可见、压缩可见、seq/lane（11） | `Stream` + 三信号；增量带 seq、`StreamDone` 带统计、错误六类编码；浏览器按 seq 去重/补序，缺号降级为「部分结果」 | ◐ | seq 幂等**已做**；仍缺 lane 并行与上下文压缩事件；Debian 真机未验 |
 | FS | 文件 API（stats/library/export/thumbnail/raw 通配）（3） | `assets/ming-files.py` + `ming-files-model.py`：枚举/搜索/复制/移动/取消/进度 | ◐ | 桌面级够用；无 HTTP API 形态 |
 | RPC | 414 方法 / 88 命名空间注册表（6） | D-Bus：`Chat`/`CheckQuota`/`GetStatus` + sentinel 2 方法 | ○ | 架构不同，不追求对齐 |
 

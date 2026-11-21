@@ -82,6 +82,12 @@
 - 复验（Lead，真网络）：同一提示现在返回 `我无法执行命令。`，**没有任何伪造数字**；`echo hi` 同样被正确拒绝
 - 注意：这是系统提示约束，不是硬保证；README 已如实写明这一点
 
+**4GB 底线的实测数据（2026-11-21，arm64 Mac 8GiB，非目标机）**
+- Pi 子进程峰值 RSS：空闲 138.2 MiB / 一次模拟流式对话 136.8 MiB
+- Node 启动器峰值：171.6 / 146.0 MiB（两个进程峰值不一定同时出现，不能相加）
+- 编辑器启动前做内存预算：可用 <600 MiB 直接拒绝并给中文提示（Linux 读 /proc/meminfo）
+- 结论：**4GiB + 机械盘不建议 Pi、浏览器、编辑器三者同时开**；Electron 启动后 RSS 未测
+
 **预览/流式/审批的第三轮对齐（2026-11-21）**
 - 预览通道：v2 逐帧密钥 + `event.source`/`origin` 校验；子帧侧补了 `preview-client.mjs` 注入 shim。
   **真 Electron 离屏自检已通过**：正例 `{"ok":true,"result":{"apiVersion":2,"mode":"preview"},"elapsedMs":802}` exit 0，
