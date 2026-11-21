@@ -300,7 +300,7 @@ while :; do
   STATE="$(tccli batch DescribeJob --region "${REGION}" --JobId "${JOB_ID}" --output json \
     | python3 -c "import json,sys;print(json.load(sys.stdin).get('JobState',''))")"
   case "${STATE}" in
-    SUCCEEDED|FAILED|PARTIAL_FAILED|FAILED_INTERRUPTED) break ;;
+    SUCCEED|SUCCEEDED|FAILED|PARTIAL_FAILED|FAILED_INTERRUPTED) break ;;
   esac
   sleep 60
 done
@@ -321,7 +321,8 @@ for item in d.get('TaskInstanceLogSet', []):
 
 log "最终状态：${STATE}；日志：${LOG_FILE}"
 
-if [[ "${STATE}" != "SUCCEEDED" && "${KEEP_ENV_ON_FAILURE}" == "1" ]]; then
+case "${STATE}" in SUCCEED|SUCCEEDED) ;; *) KEEP_ENV=1 ;; esac
+if [[ "${STATE}" != "SUCCEED" && "${STATE}" != "SUCCEEDED" && "${KEEP_ENV_ON_FAILURE}" == "1" ]]; then
   KEEP_ENV=1
   log "构建未成功：保留环境以便排查（KEEP_ENV_ON_FAILURE=1）"
   log "  节点：root@${NODE_IP}   密码：${WORK_DIR}/root-pass"
@@ -375,4 +376,4 @@ EXPECT_LOG
   fi
 fi
 
-[[ "${STATE}" == "SUCCEEDED" ]] || exit 1
+case "${STATE}" in SUCCEED|SUCCEEDED) ;; *) exit 1 ;; esac
