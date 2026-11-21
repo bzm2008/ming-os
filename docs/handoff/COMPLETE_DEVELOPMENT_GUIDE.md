@@ -444,9 +444,11 @@ CREATE TABLE activities (
 ### 4.1 构建与测试 [实测，2026-11-20]
 
 **腾讯云 Batch**：
-- 可用于构建，探针作业在 Debian 13 上跑通
-- 建议 8 核 32GB 起步
-- 从广州直接 clone GitHub 超时，需要 Gitee 镜像或 COS
+- 一键脚本：`./scripts/tencent-batch-build.sh`（2026-11-21 新增，文档 `docs/build/tencent-batch-build.md`）
+- 默认 `SA9.LARGE8`（4C8G，约 0.35 元/小时）/ `ap-guangzhou-5` / Debian 13.7 公共镜像，用完即删环境
+- 源码走 Gitee 镜像（`bai-sca/ming-os`，私有 + 临时只读部署密钥；克隆秒级）
+- 建议 8 核 32GB 起步（`SA9.2XLARGE32`）
+- **已知缺口**：产物默认随节点删除，尚未接 COS 上传；release 档缺 Xiahai .deb 与官方目录签名三件套
 
 **测试方案**：
 - 腾讯云测试机有 KVM
