@@ -1,22 +1,31 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stateDirectory } from './state.mjs';
 
 const slug = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
-const appId = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const appId = /^([a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const maxSize = 256 * 1024;
 const revision = (code) => createHash('sha256').update(code).digest('hex');
 
+function isPrivateDirectory(info) {
+  return info?.isDirectory() && info.uid === process.getuid() && !(info.mode & 0o077);
+}
+
+function requirePrivateDirectory(path) {
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  if (info && !isPrivateDirectory(info)) {
+    throw new Error('App storage must use private, owned directories.');
+  }
+  return info;
+}
+
 function appDirectory(id) {
   if (typeof id !== 'string' || !appId.test(id)) throw new Error('Invalid app ID.');
-  const directory = join(stateDirectory(), 'apps', id);
-  for (const path of [join(directory, '..'), directory]) {
-    const info = lstatSync(path, { throwIfNoEntry: false });
-    if (info && (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o077))) {
-      throw new Error('App storage must use private, owned directories.');
-    }
-  }
+  const root = join(stateDirectory(), 'apps');
+  requirePrivateDirectory(root);
+  const directory = join(root, id);
+  requirePrivateDirectory(directory);
   return directory;
 }
 
@@ -49,17 +58,38 @@ export function readApp(id) {
   } finally { closeSync(file); }
 }
 
-export function editApp(id, code, expectedRevision) {
-  validateCode(code);
-  const directory = appDirectory(id);
+export function listApps() {
+  const root = join(stateDirectory(), 'apps');
+  if (!requirePrivateDirectory(root)) return [];
+  const apps = [];
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const match = appId.exec(entry.name);
+    if (!match || !entry.isDirectory()) continue;
+    const directory = join(root, entry.name);
+    if (!isPrivateDirectory(lstatSync(directory, { throwIfNoEntry: false }))) continue;
+    const info = lstatSync(join(directory, 'index.html'), { throwIfNoEntry: false });
+    if (!info?.isFile() || info.size > maxSize) continue;
+    apps.push({ app_id: entry.name, name: match[1], size_bytes: info.size, modified_at: info.mtime.toISOString() });
+  }
+  return apps.sort((first, second) => second.modified_at.localeCompare(first.modified_at) || first.app_id.localeCompare(second.app_id));
+}
+
+function withWriteLock(directory, action) {
   const lock = join(directory, '.write-lock');
   let locked;
   try { locked = openSync(lock, 'wx', 0o600); }
   catch (error) {
-    if (error.code === 'EEXIST') throw new Error('App is being saved by another process.');
+    if (error.code === 'EEXIST') throw new Error('Another process is modifying the app.');
     throw error;
   }
-  try {
+  try { return action(); }
+  finally { closeSync(locked); rmSync(lock, { force: true }); }
+}
+
+export function editApp(id, code, expectedRevision) {
+  validateCode(code);
+  const directory = appDirectory(id);
+  return withWriteLock(directory, () => {
     const current = readApp(id);
     if (expectedRevision !== undefined && current.revision !== expectedRevision) {
       throw new Error('App changed on disk. Reopen the editor before saving.');
@@ -70,5 +100,15 @@ export function editApp(id, code, expectedRevision) {
       renameSync(temp, join(directory, 'index.html'));
     } finally { rmSync(temp, { force: true }); }
     return { revision: revision(code) };
-  } finally { closeSync(locked); rmSync(lock, { force: true }); }
+  });
+}
+
+export function deleteApp(id) {
+  const directory = appDirectory(id);
+  return withWriteLock(directory, () => {
+    const pendingDeletion = join(directory, '..', `.deleting-${randomUUID()}`);
+    renameSync(directory, pendingDeletion);
+    rmSync(pendingDeletion, { recursive: true });
+    return { app_id: id, deleted: true };
+  });
 }

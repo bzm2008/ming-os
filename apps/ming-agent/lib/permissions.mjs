@@ -4,7 +4,7 @@ import { isDeepStrictEqual, promisify } from 'node:util';
 
 const execute = promisify(execFile);
 const sentinel = 'os.ming.Sentinel1';
-const operations = new Set(['bash', 'write', 'edit', 'write_file', 'delete_file', 'open_file', 'create_app', 'edit_app', 'preview_app']);
+const operations = new Set(['bash', 'write', 'edit', 'write_file', 'delete_file', 'open_file', 'create_app', 'delete_app', 'edit_app', 'preview_app']);
 
 export async function requestPermission(operation, input, cwd, signal, run = execute) {
   try {

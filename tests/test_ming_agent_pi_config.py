@@ -75,7 +75,7 @@ def test_print_routes_exact_model_with_capability_policy(tmp_path, prompt, reply
           const toolList = system.match(/已注册工具：([^。]+)。/)[1].split(', ');
           const tools = payload.tools.map(({function: tool}) => tool.name).sort();
           assert.deepEqual(toolList, tools);
-          assert.deepEqual(tools, ['create_app', 'edit_app', 'get_task_status', 'list_tasks',
+          assert.deepEqual(tools, ['create_app', 'delete_app', 'edit_app', 'get_task_status', 'list_apps', 'list_tasks',
                                   'preview_app', 'read', 'rerun_task']);
           const base = { id: 'fixture', object: 'chat.completion.chunk', model: 'Qwen/Qwen3.5-4B' };
           const chunk = (delta, finish_reason = null) =>

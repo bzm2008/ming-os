@@ -44,6 +44,74 @@ def test_mini_app_storage_preview_and_protocol(tmp_path):
     """, tmp_path)
 
 
+def test_list_and_delete_mini_apps_require_exact_sentinel_approval(tmp_path):
+    node("""
+        import assert from 'node:assert/strict';
+        import apps from './.pi/extensions/ming-apps.ts';
+        import { createApp } from './lib/apps.mjs';
+        import { permissionGate } from './lib/permissions.mjs';
+        import { existsSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+        import { join } from 'node:path';
+        process.env.MING_AGENT_STATE_DIR = process.argv[1];
+        const root = join(process.argv[1], 'apps');
+        const tools = new Map(), requests = [];
+        let approved = false;
+        const gate = permissionGate(async (operation, input) => { requests.push([operation, input]); return approved; });
+        apps({registerTool: (tool) => tools.set(tool.name, tool)}, gate);
+        const list = async () => (await tools.get('list_apps').execute()).details;
+        const remove = async (input) => tools.get('delete_app').execute('delete', input);
+        const ask = async (input) => gate.before({toolName: 'delete_app', toolCallId: 'delete', input}, {cwd: root});
+        assert.deepEqual(await list(), []);
+        const {app_id: appId} = createApp('hello-world', 'basic');
+        const path = join(root, appId, 'index.html');
+        const info = statSync(path);
+        const outside = join(process.argv[1], 'outside.txt');
+        writeFileSync(outside, 'keep');
+        symlinkSync(outside, join(root, appId, 'linked-outside'));
+        const invalidStorage = 'other-' + appId.slice(-36);
+        symlinkSync(process.argv[1], join(root, invalidStorage));
+        assert.deepEqual(await list(), [{app_id: appId, name: 'hello-world', size_bytes: info.size,
+          modified_at: info.mtime.toISOString()}]);
+        assert.deepEqual(requests, []);
+
+        const input = {app_id: appId};
+        assert.deepEqual(await ask(input), {block: true, reason: 'Sentinel did not approve this action.'});
+        await assert.rejects(remove(input), /Sentinel approval required/);
+        assert.equal(existsSync(path), true);
+        approved = true;
+        const traversal = {app_id: '../' + appId};
+        await ask(traversal);
+        await assert.rejects(remove(traversal), /Invalid app ID/);
+        const linked = {app_id: invalidStorage};
+        await ask(linked);
+        await assert.rejects(remove(linked), /private, owned directories/);
+        assert.equal(existsSync(path), true);
+
+        assert.equal(await ask(input), undefined);
+        assert.deepEqual((await remove(input)).details, {app_id: appId, deleted: true});
+        assert.deepEqual(await list(), []);
+        assert.deepEqual(readdirSync(root), [invalidStorage]);
+        assert.equal(existsSync(outside), true);
+        await assert.rejects(remove(input), /Sentinel approval required/);
+        assert.deepEqual(requests.map(([operation]) => operation), Array(4).fill('delete_app'));
+    """, tmp_path)
+
+
+@pytest.mark.parametrize(("available_bytes", "allow_editor"), [
+    (4 * 1024**3, True),
+    (600 * 1024**2, True),
+    (600 * 1024**2 - 1, False),
+])
+def test_editor_memory_budget(available_bytes, allow_editor):
+    node("""
+        import assert from 'node:assert/strict';
+        import { memory_budget } from './lib/memory.mjs';
+        const allowEditor = process.argv[2] === 'True';
+        assert.deepEqual(memory_budget(Number(process.argv[1])), {allowEditor,
+          reason: allowEditor ? '' : '内存不足，先关掉其他程序，再打开小程序编辑器。'});
+    """, available_bytes, allow_editor)
+
+
 def test_preview_bridge_requires_secret_and_browser_frame_source():
     node("""
         import assert from 'node:assert/strict';

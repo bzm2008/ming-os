@@ -5,7 +5,7 @@
   "main": "main.mjs",
   "scripts": {
     "build": "esbuild editor-ui.js --bundle --format=esm --outdir=dist --loader:.ttf=file && esbuild node_modules/monaco-editor/esm/vs/editor/editor.worker.js --bundle --format=esm --outfile=dist/editor.worker.js",
-    "start": "electron ."
+    "start": "node start.mjs"
   },
   "dependencies": {
     "electron": "45.4.1",

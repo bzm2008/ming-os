@@ -21,7 +21,7 @@ async function checkExtension(agentDir) {
   const { extensions, errors } = loader.getExtensions();
   if (errors.length) throw new Error(errors.map(({ error }) => error).join('\n'));
   const extension = extensions.find(({ resolvedPath }) => resolvedPath === extensionPath);
-  const expected = ['create_app', 'edit_app', 'get_task_status', 'list_tasks', 'preview_app', 'read', 'rerun_task'];
+  const expected = ['create_app', 'delete_app', 'edit_app', 'get_task_status', 'list_apps', 'list_tasks', 'preview_app', 'read', 'rerun_task'];
   const actual = [...(extension?.tools.keys() ?? [])].sort();
   const denyShell = extension?.handlers.get('user_bash')?.[0];
   const refusal = (await denyShell?.())?.result;

@@ -101,7 +101,7 @@ python mobile-server.py
 
 ## 小程序编辑器
 
-向 Pi 请求调用 `create_app`，传入 `name: hello-world` 和 `template: basic`。工具返回 `app_id`，生成的 `index.html` 包含 HTML、CSS 和 JavaScript。`edit_app(app_id, code)` 接受完整 HTML。`preview_app(app_id)` 启动 Electron 编辑器。也可以本地打开已有小程序。
+向 Pi 请求调用 `create_app`，传入 `name: hello-world` 和 `template: basic`。工具返回 `app_id`，生成的 `index.html` 包含 HTML、CSS 和 JavaScript。`list_apps()` 无需审批，返回应用 ID、名称、HTML 字节数 `size_bytes` 和 UTC 修改时间 `modified_at`。`edit_app(app_id, code)` 接受完整 HTML。`delete_app(app_id)` 需要 Sentinel 审批，会永久删除该应用目录；拒绝则不删除。`preview_app(app_id)` 启动 Electron 编辑器。也可以本地打开已有小程序。
 
 ```bash
 npm --prefix app-editor start -- '<app_id>'
@@ -122,6 +122,20 @@ cp ../lib/basic.html "$fixture/index.html"
 env -u ELECTRON_RUN_AS_NODE ./node_modules/.bin/electron . --self-test-preview "$fixture"
 env -u ELECTRON_RUN_AS_NODE ./node_modules/.bin/electron . --self-test-preview "$fixture" --invalid-preview-secret
 ```
+
+## 4 GiB 内存底线
+
+`preview_app` 和 `npm --prefix app-editor start` 都在拉起 Electron 前检查内存；Linux 优先读取 `/proc/meminfo` 的 `MemAvailable`，macOS 使用 Node 的 `os.freemem()`。低于 **600 MiB**（629,145,600 字节）时提示「内存不足，先关掉其他程序，再打开小程序编辑器。」这只限制打开编辑器；Pi 对话和无需编辑器的小程序管理仍可用。阈值是启动保护，不是并发容量保证。
+
+Round 11 实测环境：macOS 27.0、arm64、8 GiB RAM、Node 26.9.0、Pi 1.6.0。用 Node `process.resourceUsage().maxRSS` 记录各进程的峰值 RSS；启动器和 Pi 是两个进程，峰值未必同一时刻出现，不能相加当作同时占用。
+
+| 场景 | Pi 子进程峰值 | Node 启动器峰值 | 结果 |
+| --- | ---: | ---: | --- |
+| `./bin/pi` 在伪终端空闲约 4 秒 | 141,472 KiB（138.2 MiB） | 175,760 KiB（171.6 MiB） | TUI 已加载，正常退出；未发请求 |
+| `./bin/pi --print '只回复 MING_OK'`，本地模拟一次流式模型响应 | 140,096 KiB（136.8 MiB） | 149,536 KiB（146.0 MiB） | 真实 Pi 进程输出 `MING_OK`；未调用云端 |
+| Electron 编辑器启动后 | 未测得 | 不适用 | 正常入口实际在低内存时拒绝；直接启动 Electron 连 `--version` 都以 `SIGABRT` 中止，未进入编辑器 |
+
+本次会话无法读取 SiliconCloud 密钥，实际云端对话的峰值未测得。**不建议在 4 GiB + 机械硬盘上同时开 Pi、浏览器和编辑器**：没有这三者的并发实测，600 MiB 门槛也不能证明不会换页。默认只开 Pi 和必要的浏览器标签；要编辑小程序时，先关闭浏览器或其他占内存的应用，编辑完成后关闭编辑器。发布前应在 4 GiB Linux 机械硬盘真机复测三者的同时占用、换页和交互响应。
 
 ## 回归和端到端验收
 
