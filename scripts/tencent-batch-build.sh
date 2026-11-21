@@ -36,6 +36,7 @@ PROFILE="${MING_BUILD_PROFILE:-fast-test}"
 SKIP_XIAHAI="${MING_SKIP_XIAHAI:-1}"
 TIMEOUT="${BUILD_TIMEOUT:-14400}"
 KEEP_ENV="${KEEP_ENV:-0}"
+KEEP_ENV_ON_FAILURE="${KEEP_ENV_ON_FAILURE:-1}"
 GITEE_REPO="${GITEE_REPO:-bai-sca/ming-os}"
 MING_GIT_URL="${MING_GIT_URL:-}"
 STATE_DIR="${STATE_DIR:-$(cd -- "$(dirname -- "$0")/.." && pwd)/state}"
@@ -295,6 +296,14 @@ for item in d.get('TaskInstanceLogSet', []):
 
 log "最终状态：${STATE}；日志：${LOG_FILE}"
 
+if [[ "${STATE}" != "SUCCEEDED" && "${KEEP_ENV_ON_FAILURE}" == "1" ]]; then
+  KEEP_ENV=1
+  log "构建未成功：保留环境以便排查（KEEP_ENV_ON_FAILURE=1）"
+  log "  节点：root@${NODE_IP}   密码：${WORK_DIR}/root-pass"
+  log "  查日志：ssh root@${NODE_IP} 'tail -n 200 /var/tmp/build.log'"
+  log "  清理：tccli batch DeleteComputeEnv --region ${REGION} --EnvId ${ENV_ID}"
+fi
+
 if [[ -n "${COS_ISO_URL}" ]]; then
   log "COS 上传地址：${COS_ISO_URL%%\?*}"
 fi
@@ -321,6 +330,21 @@ expect {
 catch wait result
 exit [lindex $result 3]
 EXPECT_EOF
+    ROOT_PASS="$(cat "${WORK_DIR}/root-pass" 2>/dev/null || true)"
+    expect -f - "${NODE_IP}" "${ROOT_PASS}" "/var/tmp/build.log" "${ARTIFACT_DIR}/${JOB_ID}/build.log" <<'EXPECT_LOG' || true
+set timeout 600
+set ip [lindex $argv 0]
+set pass [lindex $argv 1]
+set remote [lindex $argv 2]
+set local [lindex $argv 3]
+spawn scp -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "root@$ip:$remote" "$local"
+expect {
+  -re "(?i)password:" { send "$pass\r"; exp_continue }
+  eof
+}
+catch wait result
+exit [lindex $result 3]
+EXPECT_LOG
     log "产物已在 ${ARTIFACT_DIR}/${JOB_ID}："
     ls -la "${ARTIFACT_DIR}/${JOB_ID}" 2>/dev/null || true
   fi
