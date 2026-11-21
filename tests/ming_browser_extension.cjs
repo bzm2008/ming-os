@@ -46,7 +46,7 @@ function newPage() {
   const field = new Input("text", "查询主题");
   const password = new Input("password", "password");
   const filled = new Input("text", "姓名", "Alice");
-  const location = {href: "https://example.com/article?secret=token#private"};
+  const location = {protocol: "https:", href: "https://example.com/article?secret=token#private"};
   const document = {
     title: "文章标题",
     body: {innerText: "文章正文"},
@@ -54,11 +54,14 @@ function newPage() {
     querySelectorAll: () => [field, password, filled]
   };
   return vm.createContext({field, password, filled, document, location, URL, crypto: webcrypto, Event,
+    getSelection: () => ({toString: () => selectedText}),
     HTMLInputElement: Input, HTMLTextAreaElement: class extends Input {},
     getComputedStyle: () => ({visibility: "visible"})});
 }
 
-async function run() {
+let selectedText = "";
+
+async function setupBackground(timers = {setTimeout, clearTimeout}) {
   page = newPage();
   const browser = {
     runtime: {
@@ -73,10 +76,10 @@ async function run() {
           assert.equal(message.type, "stream");
           requests.push(message);
           if (onNativeRequest) onNativeRequest(this);
-          else if (!nativeAnswer.ok) this.onMessage.emit({type: "error", error: nativeAnswer.error});
+          else if (!nativeAnswer.ok) this.onMessage.emit({type: "error", code: nativeAnswer.error});
           else {
-            this.onMessage.emit({type: "delta", text: nativeAnswer.answer});
-            this.onMessage.emit({type: "done"});
+            this.onMessage.emit({type: "delta", seq: 1, text: nativeAnswer.answer});
+            this.onMessage.emit({type: "done", delta_count: 1, char_count: Array.from(nativeAnswer.answer).length});
           }
         }};
       }
@@ -106,7 +109,7 @@ async function run() {
   const navigator = {onLine: true};
   const canvas = {getContext: () => ({drawImage() {}}), toDataURL: () => imageData};
   vm.runInNewContext(readFileSync(join(extension, "background.js"), "utf8"),
-    {browser, navigator, Image: DecodedImage, document: {createElement: () => canvas}});
+    {browser, navigator, Image: DecodedImage, document: {createElement: () => canvas}, ...timers});
   const ask = {type: "ask", windowId: 2, tabId, question: "帮我总结文章"};
   function askPort() {
     const posted = [];
@@ -122,12 +125,17 @@ async function run() {
     if (posted[0]?.type === "phase") assert.equal(posted[0].phase, "thinking");
     return posted.at(-1)?.result;
   }
+  return {ask, askPort, send, navigator, canvas};
+}
+
+async function run() {
+  const {ask, askPort, send, navigator, canvas} = await setupBackground();
   const foreignPort = {name: "ming-ai-chat", sender: {url: "https://example.com/"}, onMessage: eventSlot()};
   connect(foreignPort);
   assert.equal(foreignPort.onMessage.emit(ask), undefined);
 
   navigator.onLine = false;
-  assert.equal((await send(ask)).error, "network");
+  assert.equal((await send(ask)).error, "offline");
   navigator.onLine = true;
   authorized = false;
   assert.equal((await send(ask)).error, "page_unreadable");
@@ -175,10 +183,10 @@ async function run() {
   assert.equal(page.field.value, "");
   nativeAnswer = new Error("native host exited");
   assert.equal((await send(ask)).error, "service_unavailable");
-  nativeAnswer = {ok: false, error: "network"};
-  assert.equal((await send(ask)).error, "network");
+  nativeAnswer = {ok: false, error: "offline"};
+  assert.equal((await send(ask)).error, "offline");
   nativeAnswer = {ok: false, error: "private traceback"};
-  assert.equal((await send(ask)).error, "request_failed");
+  assert.equal((await send(ask)).error, "server");
 
   const port = {name: "ming-ai-chat", sender: {url: sidebar}, onMessage: eventSlot(),
     onDisconnect: eventSlot(), postMessage: () => assert.fail("Cancelled requests must not publish")};
@@ -205,10 +213,10 @@ async function run() {
   onNativeRequest = startNative;
   const processing = streaming.port.onMessage.emit(ask);
   const native = await nativeStarted;
-  native.onMessage.emit({type: "delta", text: "第一段"});
+  native.onMessage.emit({type: "delta", seq: 1, text: "第一段"});
   streaming.port.onDisconnect.emit();
   assert.equal(native.disconnected, true);
-  native.onMessage.emit({type: "delta", text: "迟到"});
+  native.onMessage.emit({type: "delta", seq: 2, text: "迟到"});
   await processing;
   assert.deepEqual(streaming.posted.map(event => event.text ?? event.phase), ["thinking", "第一段"]);
 }
@@ -232,7 +240,8 @@ async function setupSidebar() {
     };
   }
   const ids = ["conversation", "examples", "status", "question", "screenshot", "fields", "send", "chat",
-    "suggestion", "proposal", "dismiss", "apply", "cancel", "close"];
+    "suggestion", "proposal", "dismiss", "apply", "cancel", "close", "read-selection", "clear-selection",
+    "selection-preview", "selection-text", "selection-truncated"];
   const elements = Object.fromEntries(ids.map(id => [id, makeElement(id)]));
   const sidebarRequests = [];
   let activate;
@@ -351,17 +360,125 @@ async function testStagesAndCancel() {
 
 async function testErrorCopy() {
   const {elements, sidebarRequests, errors, submit} = await setupSidebar();
-  const cases = ["service_unavailable", "network", "page_unreadable", "raw-traceback"];
+  const copy = {offline: "网络好像断了，检查一下再试", timeout: "等太久了，重试一下",
+    auth: "AI 服务没登录或密钥失效，需要重新配置", quota: "这个月的额度用完了",
+    server: "AI 服务暂时出问题，稍后再试", bad_request: "这次请求发错了，换个说法试试"};
+  const cases = ["service_unavailable", "page_unreadable", ...Object.keys(copy), "raw-traceback"];
   for (const [index, code] of cases.entries()) {
     elements.question.value = "再次发送";
     await submit();
     sidebarRequests[index].resolve({error: code});
     assert.equal(elements.status.dataset.state, "error");
     assert.equal(elements.status.textContent, errors[code] ?? errors.request_failed);
+    if (code in copy) assert.equal(errors[code], copy[code]);
     assert.notEqual(elements.status.textContent, code);
     assert.equal(elements.question.value, "再次发送");
   }
   assert.equal(new Set(cases.slice(0, 3).map(code => errors[code])).size, 3);
+}
+
+async function testSequence(scenario) {
+  let scheduled;
+  const {ask, askPort} = await setupBackground({setTimeout(callback, delay) {
+    assert.equal(delay, 5000);
+    scheduled = callback;
+    return callback;
+  }, clearTimeout(callback) { if (callback === scheduled) scheduled = undefined; }});
+  let native;
+  let markStarted;
+  const started = new Promise(resolve => { markStarted = resolve; });
+  onNativeRequest = port => { native = port; markStarted(); };
+  const {port, posted} = askPort();
+  const processing = port.onMessage.emit(ask);
+  await started;
+  const delta = (seq, text) => native.onMessage.emit({type: "delta", seq, text});
+  const done = (delta_count, char_count) => native.onMessage.emit({type: "done", delta_count, char_count});
+  const shown = () => posted.filter(event => event.type === "delta").map(event => event.text).join("");
+  delta(1, "甲");
+  if (scenario === "duplicate") {
+    delta(1, "重复");
+    delta(2, "乙");
+    done(2, 2);
+  } else if (scenario === "reorder") {
+    delta(3, "🀄");
+    const originalTimer = scheduled;
+    delta(3, "重复");
+    assert.equal(scheduled, originalTimer);
+    done(3, 3);
+    native.onDisconnect.emit();
+    assert.equal(shown(), "甲");
+    delta(2, "乙");
+  } else if (scenario === "window") {
+    for (let seq = 3; seq <= 11; seq++) delta(seq, "未补齐");
+  } else if (scenario === "large_gap") {
+    delta(6, "跨过四个缺号");
+  } else if (scenario === "stats") {
+    done(1, 7);
+  } else {
+    done(2, 2);
+    native.onDisconnect.emit();
+    assert.equal(native.disconnected, false);
+    assert.equal(shown(), "甲");
+    scheduled();
+  }
+  assert.equal(native.disconnected, true);
+  await processing;
+  assert.equal(scheduled, undefined);
+  const result = posted.at(-1).result;
+  const complete = ["duplicate", "reorder"].includes(scenario);
+  assert.equal(result.answer, complete ? (scenario === "reorder" ? "甲乙🀄" : "甲乙") : "甲");
+  assert.equal(shown(), result.answer);
+  assert.equal(Boolean(result.partial), !complete);
+  if (!complete) {
+    const {elements, sidebarRequests, frames, submit} = await setupSidebar();
+    elements.question.value = "测试缺号";
+    await submit();
+    sidebarRequests[0].delta("甲");
+    sidebarRequests[0].resolve(result);
+    frames.shift()();
+    frames.shift()();
+    assert.equal(elements.status.dataset.state, "partial");
+    assert.match(elements.conversation.children[1].children[0].textContent, /部分结果/);
+    assert.equal(elements.conversation.children[1].children[1].data, "甲");
+  }
+}
+
+async function testSelection() {
+  const {ask, send} = await setupBackground();
+  const previewRequest = {type: "read-selection", windowId: ask.windowId, tabId: ask.tabId};
+  selectedText = "甲".repeat(1999) + "🀄不发送";
+  assert.equal(listener(previewRequest, {url: "https://example.org/"}), undefined);
+  const selected = await listener(previewRequest, {url: sidebar});
+  assert.equal(requests.length, 0);
+  assert.equal(selected.truncated, true);
+  assert.equal(Array.from(selected.text).length, 2000);
+  assert.equal(selected.text.endsWith("🀄"), true);
+  assert.deepEqual(Object.keys(selected).sort(), ["id", "text", "truncated"]);
+  const {handlers, elements, sidebarRequests, frames, submit} = await setupSidebar();
+  const reading = handlers.get("read-selection:click")();
+  await Promise.resolve();
+  assert.equal(sidebarRequests[0].message.type, "read-selection");
+  sidebarRequests[0].resolve(selected);
+  await reading;
+  assert.equal(elements["selection-text"].textContent, selected.text);
+  assert.equal(elements["selection-truncated"].hidden, false);
+  assert.equal(elements.question.focused, true);
+  assert.equal(elements.screenshot.disabled, true);
+  elements.question.value = "这是什么意思？";
+  await submit();
+  const message = sidebarRequests[1].message;
+  assert.equal(message.selection.text, selected.text);
+  const answer = await send({...message, includeScreenshot: true, includeFields: true, history: [{text: "私密"}]});
+  const payload = JSON.parse(requests[0].prompt.split("\n")[1]);
+  assert.deepEqual(payload, {question: "这是什么意思？", selection: selected.text});
+  assert.equal(requests[0].image, undefined);
+  sidebarRequests[1].resolve(answer);
+  frames.shift()();
+  frames.shift()();
+  assert.equal(elements["selection-preview"].hidden, true);
+  page = newPage();
+  assert.equal((await send(message)).error, "page_changed");
+  assert.equal(requests.length, 1);
 }
 
 async function testStreamingSidebar() {
@@ -412,7 +529,10 @@ async function testFallbackSidebar() {
 }
 
 const suites = {extension: () => run().then(runSidebar), stages: testStagesAndCancel, errors: testErrorCopy,
-  streaming: testStreamingSidebar, fallback: testFallbackSidebar};
+  streaming: testStreamingSidebar, fallback: testFallbackSidebar, selection: testSelection,
+  duplicate: () => testSequence("duplicate"), reorder: () => testSequence("reorder"),
+  gap: () => testSequence("gap"), large_gap: () => testSequence("large_gap"),
+  window: () => testSequence("window"), stats: () => testSequence("stats")};
 suites[process.argv[3] || "extension"]().catch(error => {
   console.error(error);
   process.exitCode = 1;

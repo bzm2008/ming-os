@@ -286,25 +286,31 @@ def simulate_stream(host, scenario):
                 assert list(callbacks) == ["StreamDelta", "StreamDone", "StreamError"]
                 if scenario == "fallback":
                     error(Mock(get_dbus_name=lambda: "org.freedesktop.DBus.Error.UnknownMethod"))
-                elif scenario == "early_error":
-                    callbacks["StreamError"]("ours", "private details")
+                elif scenario.startswith("error:"):
+                    callbacks["StreamError"]("ours", scenario.split(":", 1)[1], "private details")
                     reply("ours")
                 else:
-                    callbacks["StreamDelta"]("other", "foreign")
-                    callbacks["StreamDelta"]("ours", "第")
+                    callbacks["StreamDelta"]("other", 1, "foreign")
+                    if scenario == "legacy":
+                        callbacks["StreamDelta"]("ours", "第")
+                        reply("ours")
+                        callbacks["StreamDelta"]("ours", "二")
+                        callbacks["StreamDone"]("ours")
+                        return
+                    callbacks["StreamDelta"]("ours", 2, "二")
                     reply("ours")
-                    callbacks["StreamDone"]("other")
-                    callbacks["StreamDelta"]("ours", "二")
+                    callbacks["StreamDone"]("other", 1, 7)
+                    callbacks["StreamDelta"]("ours", 1, "第")
                     if scenario == "timeout":
                         glib.timeout_add.call_args.args[1]()
                     elif scenario == "cancel":
                         glib.io_add_watch.call_args.args[-1](None, glib.IO_HUP)
-                    elif scenario == "network":
-                        callbacks["StreamError"]("ours", host.LEGACY_NETWORK_ERROR)
+                    elif scenario == "offline":
+                        callbacks["StreamError"]("ours", "offline", "private details")
                     else:
-                        callbacks["StreamDone"]("ours")
-                    callbacks["StreamDelta"]("ours", "late")
-                    callbacks["StreamDone"]("ours")
+                        callbacks["StreamDone"]("ours", 2, 2)
+                    callbacks["StreamDelta"]("ours", 3, "late")
+                    callbacks["StreamDone"]("ours", 3, 6)
             else:
                 assert method == "Chat" and scenario == "fallback"
                 reply("完整回答")
@@ -320,18 +326,38 @@ def simulate_stream(host, scenario):
     return [json.loads(line) for line in events.getvalue().splitlines()]
 
 
-@pytest.mark.parametrize("scenario", ["done", "network", "timeout", "cancel", "early_error"])
+@pytest.mark.parametrize("scenario", ["done", "offline", "timeout", "cancel", "legacy"])
 def test_native_stream_event_order(scenario):
     host = load("browser_stream", HOST)
-    deltas = [{"type": "delta", "text": "第"}, {"type": "delta", "text": "二"}]
+    deltas = [{"type": "delta", "seq": 2, "text": "二"}, {"type": "delta", "seq": 1, "text": "第"}]
+    done = {"type": "done", "delta_count": 2, "char_count": 2}
     expected = {
-        "done": deltas + [{"type": "done"}],
-        "network": deltas + [host.error_event("network")],
-        "timeout": deltas + [host.error_event("network")],
+        "done": deltas + [done],
+        "offline": deltas + [host.error_event("offline")],
+        "timeout": deltas + [host.error_event("timeout")],
         "cancel": deltas,
-        "early_error": [host.error_event("request_failed")],
+        "legacy": deltas[::-1] + [done],
     }
     assert simulate_stream(host, scenario) == expected[scenario]
+
+
+@pytest.mark.parametrize("code", ["offline", "timeout", "auth", "quota", "server", "bad_request"])
+def test_native_stream_error_uses_code_and_hides_diagnostics(code):
+    host = load("browser_stream_error", HOST)
+    assert simulate_stream(host, f"error:{code}") == [
+        {"type": "error", "code": code, "message": host.ERROR_TEXT[code]}
+    ]
+    error = Mock(get_dbus_name=lambda: "os.ming.AI1.Error", get_dbus_message=lambda: f"code:{code}: private")
+    assert host.stream_dbus_error_code(error) == code
+
+
+@pytest.mark.parametrize("scenario", ["duplicate", "reorder", "gap", "large_gap", "window", "stats"])
+def test_extension_stream_sequence(scenario):
+    run_extension_suite(scenario)
+
+
+def test_extension_selection_preview_truncation_and_explicit_send():
+    run_extension_suite("selection")
 
 
 def test_sidebar_appends_stream_deltas_and_completes():

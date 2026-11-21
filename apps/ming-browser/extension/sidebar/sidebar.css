@@ -29,6 +29,9 @@ h2 { font-size: 1.1rem; }
 #conversation:not(:empty), #examples, #suggestion { margin-block-end: .75rem; }
 .card, li { padding: .66rem; background: var(--card); border-radius: .58rem; border: 1px solid var(--border); }
 li, #proposal { white-space: pre-wrap; overflow-wrap: anywhere; }
+#selection-text { max-block-size: 8rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+#selection-preview { display: grid; gap: .35rem; min-inline-size: 0; }
+#selection-truncated { color: var(--muted); }
 li strong { display: block; margin-block-end: .19rem; color: var(--accent); }
 li[data-role="user"], #suggestion { background: var(--tint); }
 #proposal { margin-block: .45rem .6rem; }
@@ -50,5 +53,5 @@ button:disabled { cursor: wait; opacity: .72; }
 #status:not(:empty) { padding: .5rem; border-inline-start: .22rem solid currentColor; overflow-wrap: anywhere; }
 #status:is([data-state="reading"], [data-state="thinking"], [data-state="streaming"],
   [data-state="fallback"], [data-state="arranging"]) { color: var(--accent); }
-#status[data-state="error"] { color: var(--error); }
+#status:is([data-state="error"], [data-state="partial"]) { color: var(--error); }
 #status[data-state="success"] { color: var(--accent); }

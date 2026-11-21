@@ -6,6 +6,7 @@
   const newId = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
   const documentId = newId();
   let snapshot;
+  let selectionSnapshot;
 
   function editable(element) {
     return element.isConnected && !element.matches(":disabled, [readonly]") &&
@@ -23,6 +24,27 @@
   }
 
   globalThis.mingPage = {
+    selection() {
+      selectionSnapshot = undefined;
+      if (!["http:", "https:"].includes(location.protocol)) return null;
+      const selected = globalThis.getSelection()?.toString().trim() || "";
+      let text = "";
+      let length = 0;
+      for (const character of selected) {
+        if (length === 2000) break;
+        text += character;
+        length++;
+      }
+      if (!text) return {text};
+      const id = newId();
+      selectionSnapshot = {id, href: location.href};
+      return {id, text, truncated: text.length < selected.length};
+    },
+
+    matchesSelection(id) {
+      return Boolean(selectionSnapshot?.id === id && selectionSnapshot.href === location.href);
+    },
+
     collect(includeFields) {
       const url = new URL(location.href);
       if (!['http:', 'https:'].includes(url.protocol)) return null;

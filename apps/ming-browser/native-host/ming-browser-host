@@ -16,8 +16,12 @@ MAX_ANSWER = 80_000
 DBUS_DAEMON = "org.freedesktop.DBus"
 ERROR_TEXT = {
     "service_unavailable": "AI 服务还没启动，稍等一下再试",
-    "network": "网络好像断了，检查一下再试",
-    "request_failed": "这次没能得到回答，请再试一次。",
+    "offline": "网络好像断了，检查一下再试",
+    "timeout": "等太久了，重试一下",
+    "auth": "AI 服务没登录或密钥失效，需要重新配置",
+    "quota": "这个月的额度用完了",
+    "server": "AI 服务暂时出问题，稍后再试",
+    "bad_request": "这次请求发错了，换个说法试试",
 }
 
 
@@ -64,7 +68,21 @@ def stream_error_code(message):
 
 
 def error_event(code):
-    return {"type": "error", "error": code, "message": ERROR_TEXT[code]}
+    code = code if code in ERROR_TEXT else "server"
+    return {"type": "error", "code": code, "message": ERROR_TEXT[code]}
+
+
+def stream_dbus_error_code(error):
+    name = error.get_dbus_name()
+    if name in {f"{DBUS_DAEMON}.Error.NoReply", f"{DBUS_DAEMON}.Error.Timeout", f"{DBUS_DAEMON}.Error.TimedOut"}:
+        return "timeout"
+    if name == "os.ming.AI1.Error":
+        message = error.get_dbus_message()
+        prefix, _, remainder = message.partition(":")
+        code, separator, _ = remainder.partition(":")
+        if prefix == "code" and separator and code in ERROR_TEXT and code != "service_unavailable":
+            return code
+    return {"network": "offline", "request_failed": "server"}.get(dbus_error_code(error), "service_unavailable")
 
 
 def chat(prompt, options):
@@ -113,7 +131,8 @@ def stream_request(bus, glib, stdin_fd, args, emit):
     subscriptions = []
     early = []
     early_size = 0
-    answer_size = 0
+    legacy_count = 0
+    legacy_chars = 0
     stream_id = None
     stopped = False
     fallback = False
@@ -127,27 +146,35 @@ def stream_request(bus, glib, stdin_fd, args, emit):
             loop.quit()
         return True
 
-    def receive(event_type, event_id, text=""):
-        nonlocal early_size, answer_size
+    def receive(event_type, event_id, *values):
+        nonlocal early_size, legacy_count, legacy_chars
         if stopped or fallback:
             return
         if stream_id is None:
-            early_size += len(event_id) + len(text) + 64
+            early_size += len(event_id) + sum(len(value) for value in values if isinstance(value, str)) + 64
             if early_size > MAX_ANSWER:
-                finish(error_event("request_failed"))
+                finish(error_event("server"))
             else:
-                early.append((event_type, event_id, text))
+                early.append((event_type, event_id, *values))
         elif event_id == stream_id:
             if event_type == "delta":
-                answer_size += len(text)
-                if answer_size > MAX_ANSWER:
-                    finish(error_event("request_failed"))
-                elif text:
-                    emit({"type": "delta", "text": str(text)})
+                if len(values) == 1:
+                    text, = values
+                    legacy_count += 1
+                    legacy_chars += len(text)
+                    seq = legacy_count
+                else:
+                    seq, text = values
+                if len(text) > MAX_ANSWER:
+                    finish(error_event("server"))
+                else:
+                    emit({"type": "delta", "seq": int(seq), "text": str(text)})
             elif event_type == "done":
-                finish({"type": "done"})
+                delta_count, char_count = values or (legacy_count, legacy_chars)
+                finish({"type": "done", "delta_count": int(delta_count), "char_count": int(char_count)})
             else:
-                finish(error_event(stream_error_code(text)))
+                code = values[0] if len(values) == 2 else "offline" if values[0] == LEGACY_NETWORK_ERROR else "server"
+                finish(error_event(code))
 
     def stream_started(reply_id):
         nonlocal stream_id
@@ -157,7 +184,7 @@ def stream_request(bus, glib, stdin_fd, args, emit):
         early.clear()
 
     def failed(error):
-        finish(error_event(dbus_error_code(error)))
+        finish(error_event(stream_dbus_error_code(error)))
 
     def call(destination, path, interface, method, signature, arguments, reply, on_error=failed):
         if not stopped:
@@ -187,7 +214,7 @@ def stream_request(bus, glib, stdin_fd, args, emit):
 
     stdin_watch = glib.io_add_watch(stdin_fd, glib.PRIORITY_HIGH, glib.IO_IN | glib.IO_HUP | glib.IO_ERR,
                                     lambda *_: finish())
-    timeout = glib.timeout_add(STREAM_TIMEOUT * 1000, lambda: finish(error_event("network")))
+    timeout = glib.timeout_add(STREAM_TIMEOUT * 1000, lambda: finish(error_event("timeout")))
     try:
         bus.call_on_disconnection(lambda _: finish(error_event("service_unavailable")))
         call(DBUS_DAEMON, "/org/freedesktop/DBus", DBUS_DAEMON, "StartServiceByName", "su", (BUS_NAME, 0), lookup_owner)
@@ -204,7 +231,7 @@ def stream(message, stdin_fd, emit):
     try:
         args = request_args(message)
     except ValueError:
-        emit(error_event("request_failed"))
+        emit(error_event("bad_request"))
         return
     try:
         import dbus
@@ -216,7 +243,7 @@ def stream(message, stdin_fd, emit):
         emit(error_event("service_unavailable"))
         return
     except dbus.DBusException as error:
-        emit(error_event(dbus_error_code(error)))
+        emit(error_event(stream_dbus_error_code(error)))
         return
     try:
         stream_request(bus, GLib, stdin_fd, args, emit)
