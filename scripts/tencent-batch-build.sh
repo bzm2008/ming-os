@@ -87,9 +87,18 @@ PY
   [[ -n "${GITEE_TOKEN}" ]] || die "私有仓库需要 GITEE_TOKEN，或改用公开仓库：MING_GIT_URL=https://gitee.com/<owner>/<repo>.git"
   KEY_FILE="${WORK_DIR}/deploy_key"
   ssh-keygen -t ed25519 -N '' -C 'ming-batch-build' -f "${KEY_FILE}" >/dev/null
+  python3 - "${GITEE_TOKEN}" "${KEY_FILE}.pub" > "${WORK_DIR}/deploy-key.json" <<'PYKEY'
+import json, sys
+print(json.dumps({
+    "access_token": sys.argv[1],
+    "title": "ming-batch-build-temp",
+    "key": open(sys.argv[2]).read(),
+    "read_only": True,
+}))
+PYKEY
   KEY_ID="$(curl -s -m 30 -X POST "https://gitee.com/api/v5/repos/${GITEE_REPO}/keys" \
     -H "Content-Type: application/json" \
-    -d "$(python3 -c "import json,sys;print(json.dumps({'access_token':sys.argv[1],'title':'ming-batch-build-temp','key':open(sys.argv[2]).read(),'read_only':True}))" "${GITEE_TOKEN}" "${KEY_FILE}.pub")" \
+    -d @"${WORK_DIR}/deploy-key.json" \
     | python3 -c "import json,sys;d=json.load(sys.stdin);print(d.get('id',''))")"
   [[ -n "${KEY_ID}" ]] || die "注册部署密钥失败"
   GIT_URL="git@gitee.com:${GITEE_REPO}.git"
