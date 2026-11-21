@@ -37,6 +37,7 @@ SKIP_XIAHAI="${MING_SKIP_XIAHAI:-1}"
 TIMEOUT="${BUILD_TIMEOUT:-14400}"
 KEEP_ENV="${KEEP_ENV:-0}"
 KEEP_ENV_ON_FAILURE="${KEEP_ENV_ON_FAILURE:-1}"
+MIRROR_SYNC="${MIRROR_SYNC:-1}"        # 1 = 构建前把本地 HEAD 快照推到 Gitee 镜像
 GITEE_REPO="${GITEE_REPO:-bai-sca/ming-os}"
 MING_GIT_URL="${MING_GIT_URL:-}"
 STATE_DIR="${STATE_DIR:-$(cd -- "$(dirname -- "$0")/.." && pwd)/state}"
@@ -106,6 +107,30 @@ PYKEY
   log "部署密钥已注册：${KEY_ID}"
 else
   GIT_URL="${MING_GIT_URL}"
+fi
+
+# ---------- 0.5 同步 Gitee 镜像（关键：否则构建用的是旧快照） ----------
+REPO_ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+LOCAL_SHA="$(git -C "${REPO_ROOT}" rev-parse --short HEAD)"
+if [[ "${MIRROR_SYNC}" == "1" && -z "${MING_GIT_URL}" ]]; then
+  log "同步 Gitee 镜像到本地 HEAD ${LOCAL_SHA}"
+  SNAP="${WORK_DIR}/snapshot"
+  mkdir -p "${SNAP}"
+  git -C "${REPO_ROOT}" archive HEAD | tar -x -C "${SNAP}"
+  git -C "${SNAP}" init -q -b master
+  git -C "${SNAP}" add -A
+  git -C "${SNAP}" -c user.name=mirror -c user.email=mirror@local commit -qm "mirror of ming-os@${LOCAL_SHA}"
+  HELPER="${WORK_DIR}/git-cred.sh"
+  printf '#!/bin/sh\n[ "$1" = get ] || exit 0\necho username=bai-sca\necho "password=%s"\n' "${GITEE_TOKEN}" > "${HELPER}"
+  chmod 700 "${HELPER}"
+  if git -C "${SNAP}" -c credential.helper="${HELPER}" push -q -f \
+      "https://gitee.com/${GITEE_REPO}.git" master; then
+    REMOTE_SHA="$(GIT_TERMINAL_PROMPT=0 git -c credential.helper="${HELPER}" ls-remote \
+      "https://gitee.com/${GITEE_REPO}.git" master | cut -f1)"
+    log "镜像已同步：${GITEE_REPO} → ${REMOTE_SHA:0:12}（本地 HEAD ${LOCAL_SHA}）"
+  else
+    die "Gitee 镜像同步失败（检查 GITEE_TOKEN 权限）"
+  fi
 fi
 
 # ---------- 1. 创建计算环境 ----------
