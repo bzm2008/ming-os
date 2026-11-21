@@ -161,6 +161,9 @@ set -x
 export DEBIAN_FRONTEND=noninteractive
 export MING_BUILD_PROFILE=${PROFILE}
 export MING_SKIP_XIAHAI=${SKIP_XIAHAI}
+# 国内构建机默认走镜像；要改回官方源就显式覆盖这两个变量
+export ELECTRON_MIRROR="${ELECTRON_MIRROR:-https://npmmirror.com/mirrors/electron/}"
+export npm_config_registry="${npm_config_registry:-https://registry.npmmirror.com}"
 apt-get update -qq
 apt-get install -y -qq git openssh-client ca-certificates curl
 mkdir -p /root/.ssh && chmod 700 /root/.ssh

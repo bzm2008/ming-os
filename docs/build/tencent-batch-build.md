@@ -108,7 +108,7 @@ tccli batch DescribeAvailableCvmInstanceTypes --region ap-guangzhou \
   tccli batch DescribeJobs --region ap-guangzhou --Limit 5
   ```
 
-## 6.5 COS 上传（2026-11-21 实测状态：**被账户侧挡住**）
+## 6.5 COS 上传（2026-11-21 实测：**本账号无法开通，已放弃**）
 
 代码路径已写好（`COS_BUCKET=<桶名>` 即生效），但**本账号建桶被拒**：
 
@@ -119,9 +119,9 @@ $ tccli cos create_bucket ...
 Error: Access Denied.
 ```
 
-账户侧已排除：余额 936 元、`OweAmount 0`、`IsCreditLimited false`、CAM 无子用户、密钥是 root。
-**结论：对象存储服务尚未开通**，需要在控制台「对象存储 COS」点一次开通（免费开通、按量计费），
-API 无法代替。开通后：
+账户侧已排除：余额 936 元、`OweAmount 0`、`IsCreditLimited false`、CAM 无子用户/协作者、密钥是 root。
+**结论：对象存储服务在账号维度未开通；用户侧同样无法开通**（2026-11-21 确认），
+COS 不再是本项目产物回传的可行路径。`COS_BUCKET` 代码保留，将来账号能开通时直接可用：
 
 ```bash
 COS_BUCKET=ming-os-build-<APPID> ./scripts/tencent-batch-build.sh
@@ -140,9 +140,17 @@ Batch 不像 OTA 那样自带 COS 上传，**产物默认随节点删除**。要
 1. 在脚本的 inner 段加一段 `coscli cp`/`tccli` 上传到 COS（需要桶与密钥）
 2. 或者 `KEEP_ENV=1` 保留环境，构建完手动 `scp`（需要登录密码/密钥，脚本没暴露）
 
-脚本默认 `FETCH_ARTIFACTS=1`：构建结束后用 `expect` + `scp`（root 密码由脚本现场生成、
-只存在临时目录）把 `output/<profile>/` 拉回 `state/artifacts/<job-id>/`。
-`expect` 缺失时会跳过并提示。
+**产物回传以 scp 为主路径**（COS 不可用）：`FETCH_ARTIFACTS=1` 时构建结束用 `expect` + `scp`
+（root 密码由脚本现场生成、只存在临时目录）把 `output/<profile>/` 拉回 `state/artifacts/<job-id>/`。
+`expect` 缺失会跳过并提示。3 GB 的 ISO 经 20 Mbps 出口约需 20–30 分钟。
+
+也可以把节点当临时下载源（构建期间端口 22/80/8080 对公网可达）：
+
+```bash
+ssh root@<node-ip>            # 密码在脚本临时目录里
+cd /var/tmp/ming-os-build/output/fast-test && python3 -m http.server 8080
+curl -O http://<node-ip>:8080/<iso>
+```
 
 ## 7.5 构建途中怎么盯（比日志更好用）
 
@@ -162,6 +170,18 @@ EXP
 
 2026-11-21 实测：`job-j08p8b7x` 跑到 modules 阶段时日志显示正在下载 `firefox-esr`（79.7 MB），
 说明 debootstrap 已通过、模块在正常安装。
+
+## 7.8 国内网络：默认镜像（2026-11-21 实测）
+
+`03_desktop` 里的 `apps/ming-agent/bin/install-system.sh` 会 `npm install` 并下载 Electron 二进制。
+**直连 GitHub（185.199.109.133）实测拖了 8 分钟以上**，所以构建脚本默认导出：
+
+```bash
+ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/
+npm_config_registry=https://registry.npmmirror.com
+```
+
+要改用官方源就显式覆盖这两个变量（例如 `ELECTRON_MIRROR= npm_config_registry=https://registry.npmjs.org ./scripts/...`）。
 
 ## 8. 日志怎么看（2026-11-21 修正）
 
