@@ -82,14 +82,20 @@ internal class MingImClient(
                 throw cancelled
             } catch (_: ScaLoginExpired) {
                 if (!closedByUser && current == generation) listener.onLoginExpired()
-            } catch (_: Exception) {
-                if (!closedByUser && current == generation) scheduleReconnect()
+            } catch (error: Exception) {
+                if (!closedByUser && current == generation) {
+                    listener.onError(error.message ?: "连接暂时不可用，正在重试")
+                    scheduleReconnect()
+                }
             }
         }
     }
 
     private fun openSocket(access: ImAccess, current: Int) {
-        val url = access.hub.resolve("/ws")!!.newBuilder().addQueryParameter("session", sessionId).build()
+        val url = access.hub.resolve("/ws")!!.newBuilder()
+            .addQueryParameter("session", sessionId)
+            .addQueryParameter("token", access.token)
+            .build()
         val request = Request.Builder().url(url).header("Authorization", "Bearer ${access.token}").build()
         access.expiresAt?.let { main.postDelayed(renew, (it - SystemClock.elapsedRealtime() - 30_000).coerceAtLeast(1000)) }
         socket = http.newWebSocket(request, object : WebSocketListener() {
@@ -165,6 +171,7 @@ internal class MingImClient(
         val value = JSONObject().put("type", "stop").put("client_msg_id", UUID.randomUUID().toString())
         activeRunId?.let { value.put("run_id", it) }
         if (socket?.send(value.toString()) != true) listener.onError("停止请求尚未送达")
+        else listener.onRunState(activeRunId, true, "已发送停止请求…")
     }
 
     private fun handle(value: JSONObject, access: ImAccess, current: Int) {

@@ -49,8 +49,18 @@ export class ImRelayStore {
     this.db.prepare('INSERT OR IGNORE INTO mappings(user_id,remote_id,local_id) VALUES(?,?,?)').run(userId, remote, local);
     return this.db.prepare('SELECT * FROM mappings WHERE user_id=? AND remote_id=?').get(userId, remote);
   }
-  claim(userId, sessions) {
+  claim(userId, sessions, {mainSessionId} = {}) {
     // A local session is assigned once, so switching SCA accounts cannot publish another account's history.
+    if (mainSessionId && desktopId.test(mainSessionId) && sessions.some(session => session.id === mainSessionId)) {
+      const mainMapping = this.db.prepare('SELECT 1 FROM mappings WHERE user_id=? AND remote_id=?').get(userId, 'main');
+      const localMapping = this.db.prepare('SELECT user_id,remote_id FROM mappings WHERE local_id=?').get(mainSessionId);
+      if (!mainMapping && localMapping?.user_id === userId) {
+        // Upgrade the existing desktop main mapping without resetting its history cursor.
+        this.db.prepare('UPDATE mappings SET remote_id=? WHERE user_id=? AND local_id=?').run('main', userId, mainSessionId);
+      } else if (!mainMapping && !localMapping) {
+        this.bind(userId, 'main', mainSessionId);
+      }
+    }
     for (const session of sessions) {
       if (!this.db.prepare('SELECT 1 FROM mappings WHERE local_id=?').get(session.id)) this.bind(userId, session.id, session.id);
     }
@@ -65,9 +75,9 @@ export class ImRelayStore {
 export class DesktopImRelay extends EventEmitter {
   constructor(controller, {store = new ImRelayStore(), ticket = getImSession, fetch = globalThis.fetch,
     workspaceSnapshot = () => ({feed: {editions: [], preferences: {prompt: ''}}, ideas: [], resources: []}),
-    workspaceAction, account = getAccount, onIdentity = async () => {}, interval = 1500} = {}) {
+    workspaceAction, account = getAccount, onIdentity = async () => {}, mainSessionId, interval = 1500} = {}) {
     super();
-    Object.assign(this, {controller, store, ticket, fetch, workspaceSnapshot, workspaceAction, account, onIdentity, interval});
+    Object.assign(this, {controller, store, ticket, fetch, workspaceSnapshot, workspaceAction, account, onIdentity, mainSessionId, interval});
     this.acks = [];
     this.closed = false;
     this.epoch = 0;
@@ -108,9 +118,11 @@ export class DesktopImRelay extends EventEmitter {
         if (!current()) return;
       }
       const {userId} = this.session;
-      this.store.claim(userId, this.controller.listSessions());
+      const mainSessionId = this.mainSessionId?.();
+      const localSessions = this.controller.listSessions();
+      this.store.claim(userId, localSessions, {mainSessionId});
       const mappings = this.store.owned(userId);
-      const allSessions = new Map(this.controller.listSessions().map(item => [item.id, item]));
+      const allSessions = new Map(localSessions.map(item => [item.id, item]));
       const published = mappings.filter(item => allSessions.has(item.local_id));
       const start = (this.sessionOffset || 0) % Math.max(published.length, 1);
       const batch = published.slice(start, start + 500);

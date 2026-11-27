@@ -89,13 +89,14 @@ test('微信扫码绑定触发真实 Pi，并经 Worker 同步到同账户的 We
     await relay.tick();
     const api = (path, token) => mf.dispatchFetch('https://im.test' + path, {headers: {Authorization: 'Bearer ' + token}});
     const {sessions} = await (await api('/api/sessions', webTicket)).json();
-    assert.equal(sessions.length, 1);
-    const history = await (await api('/api/history?session=' + sessions[0].id, webTicket)).json();
+    assert.deepEqual(sessions.map(session => session.id), ['main', sessions.find(session => session.id !== 'main').id]);
+    const active = sessions.find(session => session.id !== 'main');
+    const history = await (await api('/api/history?session=' + active.id, webTicket)).json();
     const events = history.messages.map(message => message.body.event);
     assert.deepEqual(events.map(event => event.kind), ['user', 'text', 'text', 'end']);
     assert.equal(events[0].text, '请帮我做一个记账本');
     assert.equal(events.filter(event => event.kind === 'text').map(event => event.text).join(''), sent[0].item_list[0].text_item.text);
-    assert.deepEqual((await (await api('/api/sessions', otherTicket)).json()).sessions, []);
+    assert.deepEqual((await (await api('/api/sessions', otherTicket)).json()).sessions.map(session => session.id), ['main']);
     await runtime.drainWechat();
     assert.equal(sent.length, 1);
   } finally {

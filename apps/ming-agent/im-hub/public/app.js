@@ -2,20 +2,22 @@ import { conversationRows, executionSteps, activeRun } from './conversation-stat
 import { mountPet } from './pet.mjs';
 import { clientErrorMessage } from './error-utils.mjs';
 
+const MAIN_SESSION_ID = 'main';
+const MAIN_SESSION_TITLE = '与铭荼的对话';
 const $ = id => document.getElementById(id);
 const shell = $('shell');
 const pet = mountPet($('pet-slot'), {onLocate: ({taskId}) => {
   const target = [...document.querySelectorAll('.event')].find(item => item.dataset.taskId === taskId);
   target?.scrollIntoView({block: 'nearest', behavior: 'smooth'});
 }});
-const pageLabels = {chat: '与铭荼的对话', feed: '动态', ideas: '点子', goals: '目标', resources: '资源库'};
+const pageLabels = {chat: MAIN_SESSION_TITLE, feed: '动态', ideas: '点子', goals: '目标', resources: '资源库'};
 const scaOrigin = 'https://sca-hub.cn';
 const deviceEndpoint = scaOrigin + '/api/ming-agent/auth/device';
 const modelEndpoint = scaOrigin + '/api/dev-api/software-auto/v1';
 const androidDownloadUrl = document.querySelector('meta[name="ming-android-download"]')?.content || '/downloads/ming-assistant.apk';
 let accountId;
-let knownSessions = [];
-let activeSession;
+let knownSessions = [{id: MAIN_SESSION_ID, title: MAIN_SESSION_TITLE}];
+let activeSession = MAIN_SESSION_ID;
 let messagesBySession = {};
 let seqBySession = {};
 let outbox = {};
@@ -54,10 +56,25 @@ function readJson(key, fallback) {
 function writeJson(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Offline caches are optional. */ }
 }
+function setLargeFont(large) {
+  document.documentElement.classList.toggle('large-font', large);
+  const toggle = $('font-toggle');
+  if (toggle) toggle.setAttribute('aria-pressed', String(large));
+  try { localStorage.setItem('ming.im.largeFont', String(large)); } catch { /* Ignore storage failures. */ }
+}
+function normalizeSessions(list) {
+  const items = Array.isArray(list) ? list.filter(item => item && typeof item.id === 'string') : [];
+  const mainEntry = items.find(item => item.id === MAIN_SESSION_ID);
+  const rawTitle = typeof mainEntry?.title === 'string' ? mainEntry.title.trim() : '';
+  const mainTitle = !rawTitle || ['新的对话', '新会话', '主会话', '主对话'].includes(rawTitle) ? MAIN_SESSION_TITLE : rawTitle;
+  const mainSession = {...mainEntry, id: MAIN_SESSION_ID, title: mainTitle};
+  const others = items.filter(item => item.id !== MAIN_SESSION_ID);
+  return [mainSession, ...others];
+}
 function cacheKey() { return `ming.im.user.${encodeURIComponent(accountId)}`; }
 function persist() {
   if (!accountId) return;
-  writeJson(cacheKey(), {sessions: knownSessions, activeSession, messages: messagesBySession, sequences: seqBySession, outbox, workspace});
+  writeJson(cacheKey(), {sessions: knownSessions, activeSession: activeSession || MAIN_SESSION_ID, messages: messagesBySession, sequences: seqBySession, outbox, workspace, selectedModel});
 }
 function restoreAccount(id) {
   if (accountId === id) return;
@@ -69,19 +86,20 @@ function restoreAccount(id) {
   accountEpoch++;
   accountId = id;
   const saved = readJson(cacheKey(), {});
-  knownSessions = Array.isArray(saved.sessions) ? saved.sessions : [];
-  activeSession = saved.activeSession;
+  knownSessions = normalizeSessions(saved.sessions);
+  activeSession = MAIN_SESSION_ID;
   messagesBySession = saved.messages && typeof saved.messages === 'object' ? saved.messages : {};
   seqBySession = saved.sequences && typeof saved.sequences === 'object' ? saved.sequences : {};
   outbox = saved.outbox && typeof saved.outbox === 'object' ? saved.outbox : {};
   workspace = saved.workspace && typeof saved.workspace === 'object' ? saved.workspace : {};
+  if (typeof saved.selectedModel === 'string' && saved.selectedModel) selectedModel = saved.selectedModel;
   notice = '';
   currentWorkspaceActionId = undefined;
   renderMessages();
   render();
 }
-function sessionMessages(id = activeSession) { return messagesBySession[id] ||= []; }
-function pendingMessages(id = activeSession) { return outbox[id] ||= []; }
+function sessionMessages(id = activeSession || MAIN_SESSION_ID) { return messagesBySession[id] ||= []; }
+function pendingMessages(id = activeSession || MAIN_SESSION_ID) { return outbox[id] ||= []; }
 function node(tag, className, text) {
   const result = document.createElement(tag);
   if (className) result.className = className;
@@ -102,18 +120,17 @@ function setConnectionState(text, online = false) {
   $('connection-label').textContent = text;
   $('connection-dot').dataset.online = String(online);
   $('view-state').textContent = text;
-  $('connection-card').replaceChildren(node('strong', '', text), node('p', '', online ? relayOnline ? '桌面主机在线，消息将由铭荼继续处理。' : '桌面主机离线，消息会保留并等待主机连接。' : '登录 SCA 账户后自动连接个人工作区。'));
+  $('connection-card').replaceChildren(
+    node('strong', '', text),
+    node('p', '', online
+      ? (relayOnline ? '桌面主机在线，主对话 main 与各端实时同步。' : '已连接云端工作区，桌面主机上线后继续执行。')
+      : '登录 SCA 账户后自动连接跨端主对话 main。')
+  );
   updateComposer();
 }
 
-function drawAccount(status = '') {
-  $('account-summary').hidden = !scaToken || !accountId;
-  $('model-menu').hidden = !scaToken || !accountId;
-  $('account-status').hidden = !status;
-  $('account-status').textContent = status;
-  const models = accountMetadata?.models ?? [{id: 'auto', name: 'Auto'}];
-  const picker = $('model-select');
-  if (!models.some(model => model.id === selectedModel && model.available !== false)) selectedModel = 'auto';
+function populateModelSelect(picker, models) {
+  if (!picker) return;
   picker.replaceChildren(...models.map(model => {
     const option = node('option', '', model.name + (model.available === false ? ' · 暂不可用' : ''));
     option.value = model.id;
@@ -121,6 +138,23 @@ function drawAccount(status = '') {
     return option;
   }));
   picker.value = selectedModel;
+  picker.disabled = !scaToken || !accountId;
+}
+
+function drawAccount(status = '') {
+  const loggedIn = Boolean(scaToken && accountId);
+  $('account-summary').hidden = !loggedIn;
+  $('model-menu').hidden = false;
+  $('account-status').hidden = !status;
+  $('account-status').textContent = status;
+  if (loggedIn) {
+    $('settings').hidden = false;
+    $('connection-toggle').setAttribute('aria-expanded', 'true');
+  }
+  const models = accountMetadata?.models ?? [{id: 'auto', name: 'Auto'}];
+  if (!models.some(model => model.id === selectedModel && model.available !== false)) selectedModel = 'auto';
+  populateModelSelect($('model-select'), models);
+  populateModelSelect($('settings-model-select'), models);
   const usage = accountMetadata?.usage ?? {};
   const paid = usage.mode === 'paid';
   const quota = usage.quota ?? usage;
@@ -128,8 +162,10 @@ function drawAccount(status = '') {
   const limit = paid ? numberValue(quota.budget_rmb, quota.limit) : numberValue(quota.monthly_limit, quota.limit);
   const remaining = paid ? numberValue(quota.remaining_rmb, quota.remaining) : numberValue(quota.monthly_remaining, quota.remaining);
   const money = new Intl.NumberFormat('zh-CN', {style: 'currency', currency: 'CNY', maximumFractionDigits: 4});
+  const planName = (usage.tier ?? usage.plan)?.name || (accountMetadata ? (paid ? '付费套餐' : '基础套餐') : '读取中…');
   const data = [
-    ['当前套餐', (usage.tier ?? usage.plan)?.name],
+    ['主站账户', accountId || '未登录'],
+    ['当前套餐', planName],
     ['已用额度', paid ? quota.used_rmb : quota.monthly_used],
     ['可用额度', paid ? quota.remaining_rmb : quota.monthly_remaining],
     ['月度额度', paid ? quota.budget_rmb : quota.monthly_limit],
@@ -137,7 +173,7 @@ function drawAccount(status = '') {
   ];
   $('account-usage').replaceChildren(...data.flatMap(([label, value], index) => {
     if (typeof value !== 'string' && !Number.isFinite(value)) return [];
-    const display = paid && index >= 1 && index <= 3 ? money.format(value) : String(value);
+    const display = paid && index >= 2 && index <= 4 && Number.isFinite(value) ? money.format(value) : String(value);
     return [node('dt', '', label), node('dd', '', display)];
   }));
   const meter = $('usage-meter');
@@ -145,20 +181,22 @@ function drawAccount(status = '') {
   const bar = $('usage-meter-bar');
   const meterValue = $('usage-meter-value');
   const hasMeter = Number.isFinite(used) && Number.isFinite(limit) && limit > 0;
-  meter.hidden = !hasMeter;
+  meter.hidden = !loggedIn;
   if (hasMeter) {
     const ratio = Math.min(1, Math.max(0, used / limit));
     const percent = Math.round(ratio * 100);
     $('usage-meter-label').textContent = paid ? '本期额度用量' : '本月用量';
-    meterValue.textContent = paid ? `${money.format(used)} / ${money.format(limit)}` : `${used} / ${limit}`;
+    meterValue.textContent = paid ? `${money.format(used)} / ${money.format(limit)} (${percent}%)` : `${used} / ${limit} (${percent}%)`;
     bar.style.width = `${percent}%`;
     track.dataset.state = 'ready';
     track.setAttribute('aria-valuenow', String(percent));
     track.setAttribute('aria-valuetext', `${percent}%`);
   } else {
+    $('usage-meter-label').textContent = '套餐用量';
+    bar.style.width = '0%';
     track.dataset.state = 'unknown';
     track.setAttribute('aria-valuenow', '0');
-    meterValue.textContent = Number.isFinite(remaining) ? `剩余 ${remaining}` : '';
+    meterValue.textContent = Number.isFinite(remaining) ? `剩余 ${paid ? money.format(remaining) : remaining}` : (accountMetadata ? '无固定上限' : '等待同步');
   }
   const download = $('android-download');
   if (download) download.href = androidDownloadUrl;
@@ -230,12 +268,13 @@ function setPetState(phase, status, caption, event = {}) {
 }
 function connected() { return socket?.readyState === WebSocket.OPEN; }
 function updateComposer() {
-  $('send-button').disabled = !$('body').value.trim() || !scaToken || !accountId || !activeSession ||
-    knownSessions.find(item => item.id === activeSession)?.hostAvailable === false;
-  $('stop-button').hidden = !activeRun(sessionMessages()) && !pendingMessages().length;
+  const session = activeSession || MAIN_SESSION_ID;
+  const hostUnavailable = knownSessions.find(item => item.id === session)?.hostAvailable === false;
+  $('send-button').disabled = !$('body').value.trim() || !scaToken || !accountId || !session || hostUnavailable;
+  $('stop-button').hidden = !activeRun(sessionMessages(session)) && !pendingMessages(session).length;
   const mic = $('mic-button');
   const recording = speech?.recorder?.state === 'recording';
-  mic.disabled = !scaToken || !activeSession || Boolean(speech && !recording);
+  mic.disabled = !scaToken || !session || Boolean(speech && !recording);
   mic.setAttribute('aria-pressed', String(recording));
   mic.setAttribute('aria-label', recording ? '结束录音' : '开始语音输入');
   mic.textContent = recording ? '■' : '🎙';
@@ -262,7 +301,7 @@ async function recordSpeech() {
   }
   if (speech || !scaToken || !activeSession) return;
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-    setNotice('当前浏览器无法使用麦克风。');
+    setNotice('当前浏览器无法使用麦克风。', true);
     return;
   }
   const recording = {abort: new AbortController(), chunks: [], sessionId: activeSession};
@@ -284,7 +323,7 @@ async function recordSpeech() {
   } catch (error) {
     if (speech !== recording) return;
     cancelSpeech();
-    setNotice(error.name === 'NotAllowedError' ? '请允许网页访问麦克风。' : '无法开始录音。');
+    setNotice(error.name === 'NotAllowedError' ? '请允许网页访问麦克风。' : '无法开始录音。', true);
   }
 }
 
@@ -313,15 +352,28 @@ async function transcribeSpeech(recording) {
     if (page === 'chat') composer.focus();
     setNotice('');
   } catch (error) {
-    if (speech === recording && token === scaToken) setNotice(clientErrorMessage(error, '语音转写暂时不可用，请重试。'));
+    if (speech === recording && token === scaToken) setNotice(clientErrorMessage(error, '语音转写暂时不可用，请重试。'), true);
   } finally {
     if (speech === recording) { speech = undefined; updateComposer(); }
   }
 }
-function setNotice(text) {
+function setNotice(text, isError = false) {
   notice = text;
-  $('workspace-notice').textContent = text;
-  $('workspace-notice').hidden = !text;
+  const bar = $('workspace-notice');
+  bar.textContent = text;
+  bar.hidden = !text;
+  if (isError) bar.dataset.kind = 'error';
+  else delete bar.dataset.kind;
+}
+
+function clearSavedScaToken() {
+  try { sessionStorage.removeItem('ming.im.sca'); } catch { /* Storage may be unavailable. */ }
+  try { localStorage.removeItem('ming.im.sca'); } catch { /* Storage may be unavailable. */ }
+}
+
+function saveScaToken(token) {
+  try { sessionStorage.setItem('ming.im.sca', token); } catch { /* Ignore */ }
+  try { localStorage.setItem('ming.im.sca', token); } catch { /* Ignore */ }
 }
 
 async function exchangeScaToken() {
@@ -337,7 +389,7 @@ async function exchangeScaToken() {
     if (response.status === 401 || response.status === 403 && response.headers?.get('www-authenticate')?.includes('invalid_token')) {
       scaToken = hubToken = undefined;
       hubTokenExpiresAt = 0;
-      try { sessionStorage.removeItem('ming.im.sca'); } catch { /* Storage may be unavailable. */ }
+      clearSavedScaToken();
       $('login').hidden = false;
       $('logout').hidden = true;
       $('settings').hidden = false;
@@ -361,7 +413,9 @@ async function exchangeScaToken() {
   hubTokenExpiresAt = Date.now() + Math.max(1, Number(value.expiresIn) || 300) * 1000;
   $('login').hidden = true;
   $('logout').hidden = false;
-  $('login-note').textContent = value.user?.username ? `已登录 ${value.user.username}` : '已登录 SCA 账户';
+  $('settings').hidden = false;
+  $('connection-toggle').setAttribute('aria-expanded', 'true');
+  $('login-note').textContent = value.user?.username ? `已登录 ${value.user.username} · 共用主对话 main` : '已登录 SCA 账户 · 共用主对话 main';
   drawAccount();
   void refreshAccount();
 }
@@ -402,14 +456,17 @@ async function pollDeviceLogin() {
     if (device !== loginDevice) return;
     if (result.status === 'approved' && typeof result.token === 'string') {
       scaToken = result.token;
-      try { sessionStorage.setItem('ming.im.sca', scaToken); } catch { /* Current-page login still works. */ }
+      saveScaToken(scaToken);
       cancelDeviceLogin();
+      activeSession = MAIN_SESSION_ID;
       await connect();
       return;
     }
     if (['expired', 'denied'].includes(result.status)) {
       cancelDeviceLogin();
+      const reason = result.status === 'expired' ? 'SCA 授权已过期，请重新点击登录。' : 'SCA 授权已拒绝。';
       setConnectionState(result.status === 'expired' ? 'SCA 授权已过期' : 'SCA 授权已拒绝');
+      setNotice(reason, true);
       return;
     }
   } catch { $('login-note').textContent = '正在等待 SCA 授权响应…'; }
@@ -428,9 +485,13 @@ async function startDeviceLogin() {
     $('login-code').textContent = value.userCode || '';
     $('login-pending').hidden = false;
     $('login').hidden = true;
-    $('login-note').textContent = '授权完成后会自动连接。';
+    $('login-note').textContent = '授权完成后会自动连接主对话 main。';
     loginPollTimer = setTimeout(pollDeviceLogin, Math.max(1, value.interval || 3) * 1000);
-  } catch (error) { $('login-note').textContent = clientErrorMessage(error, '暂时无法开始 SCA 授权，请稍后重试。'); }
+  } catch (error) {
+    const msg = clientErrorMessage(error, '暂时无法开始 SCA 授权，请稍后重试。');
+    $('login-note').textContent = msg;
+    setNotice(msg, true);
+  }
   finally { $('login').disabled = false; }
 }
 
@@ -438,12 +499,13 @@ function renderSessions() {
   const list = $('sessions');
   list.replaceChildren();
   $('open-archive').hidden = !accountId;
-  if (!knownSessions.length) list.append(node('p', 'session-empty', accountId ? '点击新建对话开始' : '登录后显示你的会话'));
+  knownSessions = normalizeSessions(knownSessions);
   for (const item of knownSessions) {
     const row = button('', () => selectSession(item.id), 'session-row');
-    if (item.id === activeSession) row.setAttribute('aria-current', 'page');
+    if (item.id === activeSession && page === 'chat') row.setAttribute('aria-current', 'page');
     row.title = item.title;
     row.append(node('span', '', item.title));
+    if (item.id === MAIN_SESSION_ID) row.append(node('span', 'session-badge', '主对话'));
     list.append(row);
   }
 }
@@ -466,10 +528,15 @@ async function loadArchive(sessionId, cursor = 0) {
     const messages = $('archive-messages');
     if (!cursor) messages.replaceChildren();
     for (const item of rows) {
-      const article = node('article');
+      const article = node('article', 'message');
+      article.dataset.sender = item.role;
+      const avatar = item.role === 'user' ? node('span', 'message-avatar', '我') : node('img', 'message-avatar');
+      if (item.role !== 'user') { avatar.src = '/assets/ming-tea-idle.webp'; avatar.alt = '铭荼'; }
       const meta = node('div', 'message-meta');
       meta.append(node('strong', '', item.role === 'user' ? '我' : '铭荼'), node('time', '', formatTime(item.at, true)));
-      article.append(meta, node('div', 'message-body', item.text));
+      const main = node('div', 'message-main');
+      main.append(meta, node('div', 'message-body', item.text));
+      article.append(avatar, main);
       messages.append(article);
     }
     archiveSession = sessionId;
@@ -495,11 +562,13 @@ function renderMessages() {
     const article = node('article', 'message');
     article.dataset.sender = item.role;
     const avatar = item.role === 'user' ? node('span', 'message-avatar', '我') : node('img', 'message-avatar');
-    if (item.role !== 'user') { avatar.src = '/assets/ming-tea-idle.webp'; avatar.alt = ''; }
+    if (item.role !== 'user') { avatar.src = '/assets/ming-tea-idle.webp'; avatar.alt = '铭荼'; }
     const main = node('div', 'message-main');
     const meta = node('div', 'message-meta');
-    meta.append(node('strong', '', item.role === 'user' ? '我' : '铭荼'), node('time', '', formatTime(item.at)));
-    if (item.pending) meta.append(node('span', 'message-delivery', connected() ? '正在发送' : '等待连接后发送'));
+    meta.append(node('strong', '', item.role === 'user' ? '我' : '铭荼'));
+    const timeText = formatTime(item.at);
+    if (timeText) meta.append(node('time', '', timeText));
+    if (item.pending) meta.append(node('span', 'message-delivery', connected() ? '正在发送…' : '等待连接后发送'));
     if (item.messageId && accountId && item.runId !== running) {
       meta.append(button('存入资源库', () => void workspaceAction('resource.save', {sessionId: activeSession, messageId: item.messageId}), 'message-action'));
     }
@@ -558,13 +627,14 @@ function mergeWorkspaceActions(items) {
   const current = records.get(currentWorkspaceActionId);
   if (current) {
     const label = workspaceActionLabels[current.action] || '工作区操作';
-    const message = current.status === 'failed' ? `${label}失败，${current.error || '请稍后重试。'}` : current.status === 'completed' ?
+    const isError = current.status === 'failed';
+    const message = isError ? `${label}失败，${current.error || '请稍后重试。'}` : current.status === 'completed' ?
       current.action === 'feed.generate' ? '桌面已接收编写请求。' : `${label}已完成。` : `${label}已排队，${relayOnline ? '正在等待桌面处理。' : '桌面主机连接后会继续处理。'}`;
-    setNotice(message);
+    setNotice(message, isError);
   }
 }
 async function workspaceAction(action, payload) {
-  if (!accountId) { $('settings').hidden = false; setNotice('请先登录 SCA 账户。'); return; }
+  if (!accountId) { $('settings').hidden = false; setNotice('请先登录 SCA 账户。', true); return; }
   const id = crypto.randomUUID();
   const epoch = accountEpoch;
   currentWorkspaceActionId = id;
@@ -576,7 +646,7 @@ async function workspaceAction(action, payload) {
     persist();
     if (page !== 'chat') renderPage();
     void refreshWorkspace();
-  } catch (error) { if (epoch === accountEpoch) setNotice(`提交状态暂未确认，${clientErrorMessage(error)}`); }
+  } catch (error) { if (epoch === accountEpoch) setNotice(`提交状态暂未确认，${clientErrorMessage(error)}`, true); }
 }
 function renderWorkspaceActions(parent) {
   const items = workspace.actions || [];
@@ -613,7 +683,7 @@ function renderFeed(parent) {
   const generating = queuedGeneration || (feed.editions || []).some(item => item.status === 'writing');
   const generate = button(queuedGeneration ? '已排队，等待编写…' : generating ? '正在编写新版…' : '写一份新版次', () => {
     if (prompt.value.trim() !== (preferences.prompt || '').trim()) {
-      setNotice('先保存这次修改的主题，再生成新版次。');
+      setNotice('先保存这次修改的主题，再生成新版次。', true);
       prompt.focus();
       return;
     }
@@ -711,11 +781,12 @@ function renderCollection(parent) {
   }
 }
 function renderPage() {
-  document.querySelectorAll('[data-page]').forEach(item => {
+  document.querySelectorAll('.nav [data-page]').forEach(item => {
     if (item.dataset.page === page) item.setAttribute('aria-current', 'page');
     else item.removeAttribute('aria-current');
   });
-  $('view-title').textContent = page === 'chat' ? knownSessions.find(item => item.id === activeSession)?.title || pageLabels.chat : pageLabels[page];
+  const sessionTitle = knownSessions.find(item => item.id === activeSession)?.title || pageLabels.chat;
+  $('view-title').textContent = page === 'chat' ? (activeSession === MAIN_SESSION_ID ? `${sessionTitle} (main)` : sessionTitle) : pageLabels[page];
   $('chat-view').hidden = page !== 'chat';
   $('composer-wrap').hidden = page !== 'chat';
   $('page-view').hidden = page === 'chat';
@@ -748,14 +819,18 @@ function appendMessage(value, sessionId) {
   list.sort((left, right) => left.seq - right.seq);
   seqBySession[sessionId] = Math.max(Number(seqBySession[sessionId]) || 0, seq);
   if (value.client_msg_id) outbox[sessionId] = pendingMessages(sessionId).filter(item => item.client_msg_id !== value.client_msg_id);
+  const eventClientId = value.body?.event?.clientMsgId || value.body?.event?.client_msg_id;
+  if (eventClientId) outbox[sessionId] = pendingMessages(sessionId).filter(item => item.client_msg_id !== eventClientId);
   persist();
   if (sessionId === activeSession) { renderMessages(); renderEvents(); }
 }
 async function refreshSessions() {
   const value = await hubRequest('/api/sessions');
-  knownSessions = Array.isArray(value.sessions) ? value.sessions : [];
+  knownSessions = normalizeSessions(value.sessions);
   relayOnline = value.relayOnline === true;
-  if (!knownSessions.some(item => item.id === activeSession)) activeSession = knownSessions[0]?.id;
+  if (!activeSession || !knownSessions.some(item => item.id === activeSession)) {
+    activeSession = MAIN_SESSION_ID;
+  }
   persist();
   renderSessions();
   updateComposer();
@@ -773,7 +848,7 @@ async function refreshWorkspace() {
     mergeWorkspaceActions([...previousActions, ...(value.actions || [])]);
     persist();
     if (page !== 'chat') renderPage();
-  } catch (error) { if (page !== 'chat') setNotice(clientErrorMessage(error, '暂时无法读取工作区，请稍后重试。')); }
+  } catch (error) { if (page !== 'chat') setNotice(clientErrorMessage(error, '暂时无法读取工作区，请稍后重试。'), true); }
   finally { workspaceBusy = false; }
 }
 async function loadHistory(sessionId, epoch) {
@@ -795,8 +870,16 @@ function scheduleReconnect() {
 }
 function sendPending() {
   if (!connected()) return;
-  for (const item of pendingMessages()) socket.send(JSON.stringify({type: 'msg', kind: 'text', client_msg_id: item.client_msg_id,
-    body: item.body, ...(item.model_id && {model_id: item.model_id})}));
+  for (const item of pendingMessages()) {
+    const modelId = item.model_id && item.model_id !== 'auto' ? item.model_id : undefined;
+    socket.send(JSON.stringify({
+      type: 'msg',
+      kind: 'text',
+      client_msg_id: item.client_msg_id,
+      body: item.body,
+      ...(modelId ? {model_id: modelId} : {}),
+    }));
+  }
 }
 async function connect() {
   const epoch = ++connectionEpoch;
@@ -805,17 +888,15 @@ async function connect() {
   const previous = socket;
   socket = undefined;
   previous?.close();
-  setConnectionState('正在连接');
+  setConnectionState('正在连接…');
   try {
     const target = await ensureHubTicket();
     if (epoch !== connectionEpoch) return;
     await refreshSessions();
     if (epoch !== connectionEpoch) return;
-    if (!activeSession) {
-      const created = await hubRequest('/api/sessions', {method: 'POST', body: JSON.stringify({title: '新的对话'})});
-      if (epoch !== connectionEpoch) return;
-      knownSessions.unshift(created); activeSession = created.id; persist();
-    }
+    activeSession ||= MAIN_SESSION_ID;
+    knownSessions = normalizeSessions(knownSessions);
+    persist();
     render();
     await loadHistory(activeSession, epoch);
     if (epoch !== connectionEpoch) return;
@@ -837,6 +918,8 @@ async function connect() {
         reconnectAttempt = 0;
         relayOnline = value.relay_online === true;
         setConnectionState(relayOnline ? '桌面主机已连接' : '工作区已连接 · 等待桌面主机', true);
+        if (notice && /连接|重连|断开|中断/u.test(notice)) setNotice('');
+        void loadHistory(sessionId, epoch);
         sendPending();
         ticketTimer = setTimeout(() => { hubTokenExpiresAt = 0; void connect(); }, Math.max(1000, hubTokenExpiresAt - Date.now() - 15000));
         void refreshWorkspace();
@@ -844,7 +927,7 @@ async function connect() {
         appendMessage(value.type === 'runtime' ? {...value, kind: 'runtime', body: {event: value.event}} : value, value.session_id || sessionId);
         if (Number.isSafeInteger(value.seq)) connection.send(JSON.stringify({type: 'ack', last_seq: value.seq}));
       } else if (value.type === 'sessions') {
-        knownSessions = Array.isArray(value.items) ? value.items : knownSessions;
+        knownSessions = normalizeSessions(value.items);
         persist(); renderSessions(); renderPage(); updateComposer();
       } else if (value.type === 'workspace') void refreshWorkspace();
       else if (value.type === 'workspace_action') {
@@ -870,48 +953,70 @@ async function connect() {
           persist();
           renderMessages();
         }
-        setNotice(value.message || '工作区操作失败。');
+        setNotice(value.message || '工作区操作失败。', true);
         if (value.code === 'unauthorized') { hubTokenExpiresAt = 0; connection.close(); }
       }
     };
-    connection.onclose = () => {
+    connection.onclose = event => {
       if (epoch !== connectionEpoch) return;
       socket = undefined;
-      setConnectionState('连接已断开，正在重连');
+      if (event?.code === 4401) hubTokenExpiresAt = 0;
+      setConnectionState('连接已断开，正在重连…');
+      setNotice('连接已断开，正在自动重连并恢复历史消息…', true);
       scheduleReconnect();
     };
-    connection.onerror = () => { if (epoch === connectionEpoch) setConnectionState('连接中断，正在重试'); };
+    connection.onerror = () => {
+      if (epoch === connectionEpoch) setConnectionState('连接中断，正在重试…');
+    };
   } catch (error) {
     if (epoch !== connectionEpoch) return;
-    setConnectionState(clientErrorMessage(error, '暂时无法连接桌面工作区。'));
-    if (!scaToken) $('settings').hidden = false;
+    const msg = clientErrorMessage(error, '暂时无法连接桌面工作区。');
+    setConnectionState(msg);
+    setNotice(msg, true);
+    $('settings').hidden = false;
+    $('connection-toggle').setAttribute('aria-expanded', 'true');
     scheduleReconnect();
   }
 }
 function closeMobilePanels() {
   shell.classList.remove('show-sidebar', 'show-inspector');
   $('mobile-shade').hidden = true;
-  $('inspector-toggle').setAttribute('aria-expanded', String(window.matchMedia('(min-width:1051px)').matches && !shell.classList.contains('hide-inspector')));
+  $('inspector-toggle').setAttribute('aria-expanded', String(window.matchMedia('(min-width:1081px)').matches && !shell.classList.contains('hide-inspector')));
+}
+function openSettingsDrawer() {
+  $('settings').hidden = false;
+  $('connection-toggle').setAttribute('aria-expanded', 'true');
+  if (window.matchMedia('(max-width:760px)').matches) {
+    shell.classList.remove('show-inspector');
+    shell.classList.add('show-sidebar');
+    $('mobile-shade').hidden = false;
+    $('menu-toggle').setAttribute('aria-expanded', 'true');
+  } else {
+    shell.classList.remove('hide-sidebar');
+    $('menu-toggle').setAttribute('aria-expanded', 'true');
+  }
+  $('settings').scrollIntoView({block: 'nearest', behavior: 'smooth'});
 }
 function selectSession(id) {
+  const targetId = id || MAIN_SESSION_ID;
   page = 'chat';
-  if (id === activeSession) { renderPage(); closeMobilePanels(); return; }
+  if (targetId === activeSession) { renderPage(); closeMobilePanels(); return; }
   cancelSpeech();
-  activeSession = id;
+  activeSession = targetId;
   persist(); render(); closeMobilePanels();
-  setNotice(knownSessions.find(item => item.id === id)?.hostAvailable === false ? '此会话保存在另一台桌面。原主机连接后可以续聊。' : '');
+  setNotice(knownSessions.find(item => item.id === targetId)?.hostAvailable === false ? '此会话保存在另一台桌面。原主机连接后可以续聊。' : '');
   if (scaToken) void connect();
 }
 async function createSession() {
-  if (!accountId) { $('settings').hidden = false; setNotice('请先使用 SCA 账户登录。'); return; }
+  if (!accountId) { openSettingsDrawer(); setNotice('请先使用 SCA 账户登录。', true); return; }
   if (creating) return;
   creating = true;
   try {
     const created = await hubRequest('/api/sessions', {method: 'POST', body: JSON.stringify({title: '新的对话'})});
-    knownSessions.unshift(created);
+    knownSessions = normalizeSessions([created, ...knownSessions]);
     selectSession(created.id);
     $('body').focus();
-  } catch (error) { setNotice(clientErrorMessage(error, '暂时无法创建对话，请稍后重试。')); }
+  } catch (error) { setNotice(clientErrorMessage(error, '暂时无法创建对话，请稍后重试。'), true); }
   finally { creating = false; }
 }
 function logout() {
@@ -923,40 +1028,58 @@ function logout() {
   clearTimeout(reconnectTimer); clearTimeout(ticketTimer);
   cancelDeviceLogin();
   socket?.close(); socket = undefined;
-  scaToken = hubEndpoint = hubToken = accountId = activeSession = undefined;
+  scaToken = hubEndpoint = hubToken = accountId = undefined;
+  activeSession = MAIN_SESSION_ID;
   hubTokenExpiresAt = 0;
   accountMetadata = undefined;
   selectedModel = 'auto';
   drawAccount();
-  knownSessions = []; messagesBySession = {}; seqBySession = {}; outbox = {}; workspace = {};
+  knownSessions = [{id: MAIN_SESSION_ID, title: MAIN_SESSION_TITLE}];
+  messagesBySession = {}; seqBySession = {}; outbox = {}; workspace = {};
   page = 'chat';
   currentWorkspaceActionId = undefined;
   $('page-view').replaceChildren();
-  try { sessionStorage.removeItem('ming.im.sca'); } catch { /* Storage may be unavailable. */ }
+  clearSavedScaToken();
   $('logout').hidden = true;
   $('login').hidden = false;
-  $('login-note').textContent = '授权后会自动连接个人 IM 工作区。';
+  $('settings').hidden = false;
+  $('connection-toggle').setAttribute('aria-expanded', 'true');
+  $('login-note').textContent = '授权后自动连接主对话 main。';
   $('body').value = '';
   setNotice(''); render(); setConnectionState('已退出 SCA 账户');
 }
 
-document.querySelectorAll('[data-page]').forEach(item => item.addEventListener('click', () => {
+function handleModelChange(value) {
+  selectedModel = value || 'auto';
+  if ($('model-select').value !== selectedModel) $('model-select').value = selectedModel;
+  if ($('settings-model-select').value !== selectedModel) $('settings-model-select').value = selectedModel;
+  persist();
+}
+
+document.querySelectorAll('.nav [data-page]').forEach(item => item.addEventListener('click', () => {
   page = item.dataset.page;
+  if (page === 'chat' && activeSession !== MAIN_SESSION_ID) {
+    selectSession(MAIN_SESSION_ID);
+    return;
+  }
   renderPage(); closeMobilePanels();
   if (page !== 'chat') void refreshWorkspace();
 }));
+$('focus-main-chat')?.addEventListener('click', () => {
+  selectSession(MAIN_SESSION_ID);
+});
 $('new-chat').addEventListener('click', () => void createSession());
 $('open-archive').addEventListener('click', () => {
   if (!scaToken || !accountId) {
-    $('settings').hidden = false;
-    setNotice('请先使用 SCA 账户登录。');
+    openSettingsDrawer();
+    setNotice('请先使用 SCA 账户登录。', true);
     return;
   }
-  $('archive-id').value = 'main';
+  $('archive-id').value = MAIN_SESSION_ID;
   $('archive-messages').replaceChildren();
   $('archive-more').hidden = true;
   $('archive-dialog').showModal();
-  void loadArchive('main');
+  void loadArchive(MAIN_SESSION_ID);
 });
 $('archive-form').addEventListener('submit', event => {
   event.preventDefault();
@@ -968,33 +1091,45 @@ $('open-login').addEventListener('click', () => { if (loginDevice?.verificationU
 $('cancel-login').addEventListener('click', cancelDeviceLogin);
 $('logout').addEventListener('click', logout);
 $('refresh-account').addEventListener('click', () => void refreshAccount());
-$('model-select').addEventListener('change', event => { selectedModel = event.currentTarget.value; });
+$('reconnect-button')?.addEventListener('click', () => {
+  if (!scaToken) { void startDeviceLogin(); return; }
+  reconnectAttempt = 0;
+  void connect();
+});
+$('model-select').addEventListener('change', event => handleModelChange(event.currentTarget.value));
+$('settings-model-select')?.addEventListener('change', event => handleModelChange(event.currentTarget.value));
 $('connection-toggle').addEventListener('click', () => {
   $('settings').hidden = !$('settings').hidden;
   $('connection-toggle').setAttribute('aria-expanded', String(!$('settings').hidden));
 });
+$('settings-shortcut')?.addEventListener('click', openSettingsDrawer);
+$('font-toggle')?.addEventListener('click', () => {
+  setLargeFont(!document.documentElement.classList.contains('large-font'));
+});
 $('menu-toggle').addEventListener('click', () => {
-  if (window.matchMedia('(min-width:701px)').matches) {
+  if (window.matchMedia('(min-width:761px)').matches) {
     shell.classList.toggle('hide-sidebar');
     $('menu-toggle').setAttribute('aria-expanded', String(!shell.classList.contains('hide-sidebar')));
     return;
   }
+  shell.classList.remove('show-inspector');
   shell.classList.toggle('show-sidebar');
   $('mobile-shade').hidden = !shell.classList.contains('show-sidebar');
   $('menu-toggle').setAttribute('aria-expanded', String(shell.classList.contains('show-sidebar')));
 });
 $('inspector-toggle').addEventListener('click', () => {
-  if (window.matchMedia('(min-width:1051px)').matches) {
+  if (window.matchMedia('(min-width:1081px)').matches) {
     shell.classList.toggle('hide-inspector');
     $('inspector-toggle').setAttribute('aria-expanded', String(!shell.classList.contains('hide-inspector')));
     return;
   }
+  shell.classList.remove('show-sidebar');
   shell.classList.toggle('show-inspector');
   $('mobile-shade').hidden = !shell.classList.contains('show-inspector');
   $('inspector-toggle').setAttribute('aria-expanded', String(shell.classList.contains('show-inspector')));
 });
 $('inspector-close').addEventListener('click', () => {
-  if (window.matchMedia('(min-width:1051px)').matches) shell.classList.add('hide-inspector');
+  if (window.matchMedia('(min-width:1081px)').matches) shell.classList.add('hide-inspector');
   closeMobilePanels();
 });
 $('mobile-shade').addEventListener('click', closeMobilePanels);
@@ -1004,15 +1139,32 @@ $('send').addEventListener('submit', event => {
   event.preventDefault();
   const text = $('body').value.trim();
   if (!text || $('send-button').disabled) return;
-  pendingMessages().push({client_msg_id: crypto.randomUUID(), body: text, model_id: selectedModel, created_at: Date.now()});
+  const item = {
+    client_msg_id: crypto.randomUUID(),
+    body: text,
+    ...(selectedModel && selectedModel !== 'auto' ? {model_id: selectedModel} : {}),
+    created_at: Date.now(),
+  };
+  pendingMessages().push(item);
   persist(); sendPending(); renderMessages();
   setPetState('thinking', relayOnline ? '正在处理' : '等待桌面主机', '消息已经保留在当前会话中。');
   $('body').value = ''; updateComposer();
 });
 $('stop-button').addEventListener('click', () => {
-  if (!connected()) { setNotice('连接恢复后可以停止桌面上的运行。'); return; }
-  socket.send(JSON.stringify({type: 'stop', client_msg_id: crypto.randomUUID(), run_id: activeRun(sessionMessages()) || undefined}));
-  setNotice('已请求停止，正在等待桌面确认。');
+  const runId = activeRun(sessionMessages());
+  if (!connected()) {
+    if (pendingMessages().length && !runId) {
+      pendingMessages().length = 0;
+      persist();
+      renderMessages();
+      setNotice('已取消待发送消息。');
+      return;
+    }
+    setNotice('当前未连接，连接恢复后可停止桌面上的运行。', true);
+    return;
+  }
+  socket.send(JSON.stringify({type: 'stop', client_msg_id: crypto.randomUUID(), ...(runId ? {run_id: runId} : {})}));
+  setNotice('已请求停止生成，正在等待桌面确认。');
 });
 $('body').addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); $('send').requestSubmit(); }
@@ -1033,7 +1185,9 @@ refreshTimer = setInterval(() => {
 }, 5000);
 window.addEventListener('pagehide', persist);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+try { setLargeFont(localStorage.getItem('ming.im.largeFont') === 'true'); } catch { /* Ignore */ }
+drawAccount();
 render(); setConnectionState('未连接');
 void prepareAndroidDownload();
-try { scaToken = sessionStorage.getItem('ming.im.sca') || undefined; } catch { /* Login can stay in memory. */ }
+try { scaToken = sessionStorage.getItem('ming.im.sca') || localStorage.getItem('ming.im.sca') || undefined; } catch { /* Login can stay in memory. */ }
 if (scaToken) void connect();

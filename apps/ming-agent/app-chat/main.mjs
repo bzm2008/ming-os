@@ -53,6 +53,7 @@ const watchFeed = () => feed.on('changed', detail => notify('ming-chat:workspace
 watchFeed();
 let feedUserId;
 const relay = new DesktopImRelay(controller, {
+  mainSessionId: () => workspace.mainId(),
   async onIdentity(userId) {
     if (feedUserId === userId) return;
     if (feedUserId) connectors?.invalidateImProviders();

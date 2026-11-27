@@ -69,7 +69,7 @@ export class WorkspaceDO extends DurableObject {
 
   sessions() {
     const host = this.get('relay_host');
-    return this.ctx.storage.sql.exec('SELECT * FROM sessions ORDER BY updated_at DESC,id').toArray()
+    return this.ctx.storage.sql.exec("SELECT * FROM sessions ORDER BY CASE WHEN id='main' THEN 0 ELSE 1 END, updated_at DESC,id").toArray()
       .map(row => ({id: row.id, title: row.title, updatedAt: new Date(row.updated_at).toISOString(),
         hostAvailable: !row.host_id || !host || row.host_id === host}));
   }
@@ -79,13 +79,18 @@ export class WorkspaceDO extends DurableObject {
     this.ctx.storage.sql.exec('INSERT OR IGNORE INTO sessions VALUES(?,?,?,?)', sessionId, bounded(title), Date.now(), hostId);
   }
 
+  ensureMain() { this.ensureSession('main', '主对话'); }
+
   async fetch(request) {
     try {
       const url = new URL(request.url);
       const sessionId = url.searchParams.get('session');
       if (url.pathname === '/ws') return this.openSocket(request, sessionId);
       if (url.pathname === '/api/sessions') {
-        if (request.method === 'GET') return Response.json({sessions: this.sessions(), relayOnline: this.online()});
+        if (request.method === 'GET') {
+          this.ensureMain();
+          return Response.json({sessions: this.sessions(), relayOnline: this.online()});
+        }
         if (request.method === 'POST') {
           const input = await bodyJson(request, 1024);
           const id = crypto.randomUUID();
@@ -96,6 +101,7 @@ export class WorkspaceDO extends DurableObject {
       }
       if (url.pathname === '/api/history' && request.method === 'GET') {
         if (!validId(sessionId)) throw new Error('invalid_session');
+        if (sessionId === 'main') this.ensureMain();
         const after = Number(url.searchParams.get('after') || 0);
         const limit = Number(url.searchParams.get('limit') || 100);
         if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error('invalid_input');
@@ -135,7 +141,8 @@ export class WorkspaceDO extends DurableObject {
   }
 
   openSocket(request, sessionId) {
-    this.ensureSession(sessionId);
+    if (sessionId === 'main') this.ensureMain();
+    else this.ensureSession(sessionId);
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({sessionId, authenticated: false,

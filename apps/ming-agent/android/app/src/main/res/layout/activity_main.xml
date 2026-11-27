@@ -3,41 +3,84 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="16dp"
-    android:background="#ffffff">
-
-    <TextView
-        android:id="@+id/title"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="铭荼"
-        android:textColor="#1f2924"
-        android:textSize="22sp"
-        android:textStyle="bold" />
-
-    <TextView
-        android:id="@+id/status"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingTop="4dp"
-        android:text="未连接"
-        android:textColor="#68756e"
-        android:textSize="13sp" />
+    android:padding="12dp"
+    android:background="#f5f6f8">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal">
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingBottom="6dp">
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+            <TextView
+                android:id="@+id/title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="铭荼 · 主对话 (main)"
+                android:textColor="#21252b"
+                android:textSize="19sp"
+                android:textStyle="bold" />
+            <TextView
+                android:id="@+id/status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="2dp"
+                android:text="未连接"
+                android:textColor="#68707a"
+                android:textSize="13sp" />
+        </LinearLayout>
+        <Button
+            android:id="@+id/fontToggle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="44dp"
+            android:minHeight="40dp"
+            android:text="Aa"
+            android:textAllCaps="false" />
+        <Button
+            android:id="@+id/settingsToggle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="40dp"
+            android:text="设置"
+            android:textAllCaps="false" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingBottom="6dp">
         <Button
             android:id="@+id/login"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="登录 SCA" />
+            android:minHeight="40dp"
+            android:text="登录 SCA"
+            android:textAllCaps="false" />
+        <Button
+            android:id="@+id/reconnect"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minHeight="40dp"
+            android:text="重新连接"
+            android:textAllCaps="false"
+            android:visibility="gone" />
         <Button
             android:id="@+id/logout"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:minHeight="40dp"
             android:text="退出账户"
+            android:textAllCaps="false"
             android:visibility="gone" />
     </LinearLayout>
 
@@ -45,9 +88,10 @@
         android:id="@+id/accountPanel"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:background="#ffffff"
         android:orientation="vertical"
-        android:paddingTop="4dp"
-        android:paddingBottom="8dp">
+        android:padding="10dp"
+        android:layout_marginBottom="8dp">
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -58,15 +102,17 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="登录后查看主站套餐与用量"
-                android:textColor="#68756e"
-                android:textSize="13sp" />
+                android:text="登录后查看主站账户、套餐与用量"
+                android:textColor="#21252b"
+                android:textSize="13sp"
+                android:textStyle="bold" />
             <Button
                 android:id="@+id/refreshUsage"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:minHeight="40dp"
-                android:text="刷新用量"
+                android:minHeight="38dp"
+                android:text="刷新套餐"
+                android:textAllCaps="false"
                 android:visibility="gone" />
         </LinearLayout>
         <ProgressBar
@@ -74,32 +120,52 @@
             style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="match_parent"
             android:layout_height="8dp"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="6dp"
             android:indeterminate="false"
             android:max="100"
             android:progress="0"
+            android:progressTint="#365d50"
             android:visibility="gone" />
         <TextView
             android:id="@+id/usageCaption"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:paddingTop="3dp"
-            android:textColor="#68756e"
+            android:paddingTop="4dp"
+            android:textColor="#68707a"
             android:textSize="12sp"
             android:visibility="gone" />
-        <Button
-            android:id="@+id/selectModel"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:minHeight="40dp"
-            android:text="选择当前会话模型"
-            android:visibility="gone" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingTop="4dp">
+            <Button
+                android:id="@+id/selectModel"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:minHeight="40dp"
+                android:text="模型：Auto"
+                android:textAllCaps="false" />
+            <Button
+                android:id="@+id/mainSessionBtn"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="40dp"
+                android:text="主对话 main"
+                android:textAllCaps="false" />
+        </LinearLayout>
     </LinearLayout>
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal">
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingBottom="4dp">
         <Button
             android:id="@+id/sessions"
             android:layout_width="0dp"
@@ -107,19 +173,24 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textAllCaps="false"
-            android:text="切换会话" />
+            android:minHeight="40dp"
+            android:text="与铭荼的对话 (main)"
+            android:textAllCaps="false" />
         <Button
             android:id="@+id/newSession"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="新对话" />
+            android:minHeight="40dp"
+            android:text="新对话"
+            android:textAllCaps="false" />
         <Button
             android:id="@+id/stop"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:enabled="false"
-            android:text="停止生成" />
+            android:minHeight="40dp"
+            android:text="停止生成"
+            android:textAllCaps="false" />
     </LinearLayout>
 
     <TextView
@@ -127,9 +198,10 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:accessibilityLiveRegion="polite"
-        android:paddingTop="4dp"
-        android:paddingBottom="4dp"
-        android:textColor="#68756e"
+        android:background="#eef3f0"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="6dp"
+        android:textColor="#365d50"
         android:textSize="13sp"
         android:visibility="gone" />
 
@@ -144,7 +216,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:paddingVertical="12dp" />
+            android:paddingVertical="10dp" />
     </ScrollView>
 
     <TextView
@@ -152,15 +224,20 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:accessibilityLiveRegion="polite"
-        android:paddingBottom="4dp"
-        android:textColor="#9c3838"
+        android:background="#fdf2f1"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="6dp"
+        android:textColor="#a3433d"
         android:textSize="13sp"
         android:visibility="gone" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal">
+        android:background="#ffffff"
+        android:gravity="bottom"
+        android:orientation="horizontal"
+        android:padding="6dp">
         <EditText
             android:id="@+id/message"
             android:layout_width="0dp"
@@ -168,11 +245,15 @@
             android:layout_weight="1"
             android:hint="给铭荼发消息"
             android:inputType="textCapSentences|textMultiLine"
-            android:maxLines="4" />
+            android:maxLines="4"
+            android:textColor="#21252b"
+            android:textColorHint="#68707a" />
         <Button
             android:id="@+id/send"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="发送" />
+            android:minHeight="42dp"
+            android:text="发送"
+            android:textAllCaps="false" />
     </LinearLayout>
 </LinearLayout>

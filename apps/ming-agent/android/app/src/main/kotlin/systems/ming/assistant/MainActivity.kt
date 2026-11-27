@@ -2,9 +2,13 @@ package systems.ming.assistant
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -12,9 +16,9 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
@@ -33,6 +37,19 @@ import java.text.NumberFormat
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
+    companion object {
+        private const val MAIN_SESSION_ID = "main"
+        private const val MAIN_SESSION_TITLE = "与铭荼的对话"
+    }
+
+    private data class BubbleRow(
+        val container: LinearLayout,
+        val senderView: TextView,
+        val bodyView: TextView,
+        val sender: String
+    )
+
+    private lateinit var titleView: TextView
     private lateinit var status: TextView
     private lateinit var runStatus: TextView
     private lateinit var sendError: TextView
@@ -43,8 +60,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var sessions: Button
     private lateinit var send: Button
     private lateinit var login: Button
+    private lateinit var reconnect: Button
     private lateinit var logout: Button
     private lateinit var newSession: Button
+    private lateinit var fontToggle: Button
+    private lateinit var settingsToggle: Button
+    private lateinit var mainSessionBtn: Button
     private lateinit var accountPanel: LinearLayout
     private lateinit var accountSummary: TextView
     private lateinit var usageProgress: ProgressBar
@@ -66,7 +87,8 @@ class MainActivity : AppCompatActivity() {
     private var modelCatalog: List<ScaModel> = listOf(ScaModel("auto", "Auto", true))
     private var currentModelId = "auto"
     private var client: MingImClient? = null
-    private val rows = mutableMapOf<String, TextView>()
+    private var largeFont = false
+    private val rows = mutableMapOf<String, BubbleRow>()
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -80,6 +102,7 @@ class MainActivity : AppCompatActivity() {
             view.updatePadding(padding + safe.left, padding + safe.top, padding + safe.right, padding + safe.bottom)
             insets
         }
+        titleView = findViewById(R.id.title)
         status = findViewById(R.id.status)
         runStatus = findViewById(R.id.runStatus)
         sendError = findViewById(R.id.sendError)
@@ -90,8 +113,12 @@ class MainActivity : AppCompatActivity() {
         sessions = findViewById(R.id.sessions)
         send = findViewById(R.id.send)
         login = findViewById(R.id.login)
+        reconnect = findViewById(R.id.reconnect)
         logout = findViewById(R.id.logout)
         newSession = findViewById(R.id.newSession)
+        fontToggle = findViewById(R.id.fontToggle)
+        settingsToggle = findViewById(R.id.settingsToggle)
+        mainSessionBtn = findViewById(R.id.mainSessionBtn)
         accountPanel = findViewById(R.id.accountPanel)
         accountSummary = findViewById(R.id.accountSummary)
         usageProgress = findViewById(R.id.usageProgress)
@@ -99,8 +126,31 @@ class MainActivity : AppCompatActivity() {
         refreshUsage = findViewById(R.id.refreshUsage)
         selectModel = findViewById(R.id.selectModel)
         tokenStore = ScaTokenStore(this)
+
+        largeFont = prefs.getBoolean("large_font", false)
+        applyFontSize()
+
+        accountPanel.background = roundedBox(0xffffffff.toInt(), 0xffe2e5ea.toInt(), 10f)
+        runStatus.background = roundedBox(0xffeef3f0.toInt(), 0xffcdded5.toInt(), 8f)
+        sendError.background = roundedBox(0xfffdf2f1.toInt(), 0xffefd0cd.toInt(), 8f)
+
         login.setOnClickListener { if (bearer == null) startDeviceLogin() else retryWorkspace() }
+        reconnect.setOnClickListener {
+            sendError.visibility = View.GONE
+            if (client != null) client?.connect() else retryWorkspace()
+        }
         logout.setOnClickListener { clearAccount("已退出 SCA 账户") }
+        fontToggle.setOnClickListener {
+            largeFont = !largeFont
+            prefs.edit().putBoolean("large_font", largeFont).apply()
+            applyFontSize()
+        }
+        settingsToggle.setOnClickListener { showSettingsDialog() }
+        mainSessionBtn.setOnClickListener {
+            if (client?.sessionId != MAIN_SESSION_ID) {
+                openSession(MingSession(MAIN_SESSION_ID, MAIN_SESSION_TITLE))
+            }
+        }
         send.setOnClickListener {
             val value = message.text.toString()
             val id = client?.sendText(value, currentModelId)
@@ -118,16 +168,121 @@ class MainActivity : AppCompatActivity() {
         selectModel.setOnClickListener { chooseModel() }
         updateControls()
         runAccountJob {
-            bearer = withContext(Dispatchers.IO) { tokenStore.read() }?.takeIf(MingScaClient::isBearer)
+            val savedToken = try {
+                withContext(Dispatchers.IO) { tokenStore.read() }
+            } catch (_: Exception) {
+                withContext(Dispatchers.IO + NonCancellable) { tokenStore.clear() }
+                null
+            }
+            bearer = savedToken?.takeIf(MingScaClient::isBearer)
             if (bearer != null) loadWorkspace()
             else {
                 legacy = MingScaClient.legacyAccess(prefs.getString("hub_url", "").orEmpty(), prefs.getString("access_token", "").orEmpty())
                 if (legacy != null) {
-                    val id = prefs.getString("session_id", "main")?.takeIf(imId::matches) ?: "main"
-                    openSession(MingSession(id, "切换会话"))
-                } else status.text = "登录 SCA 后自动连接桌面主机"
+                    val id = prefs.getString("session_id", MAIN_SESSION_ID)?.takeIf(imId::matches) ?: MAIN_SESSION_ID
+                    openSession(MingSession(id, if (id == MAIN_SESSION_ID) MAIN_SESSION_TITLE else "切换会话"))
+                } else status.text = "登录 SCA 后自动连接桌面主机与主对话 main"
             }
         }
+    }
+
+    private fun dp(value: Float): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, resources.displayMetrics).toInt()
+
+    private fun roundedBox(fillColor: Int, strokeColor: Int, radiusDp: Float): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(radiusDp).toFloat()
+            setColor(fillColor)
+            setStroke(dp(1f).coerceAtLeast(1), strokeColor)
+        }
+
+    private fun applyFontSize() {
+        val titleSize = if (largeFont) 21f else 19f
+        val statusSize = if (largeFont) 15f else 13f
+        val captionSize = if (largeFont) 14f else 12f
+        val bodySize = if (largeFont) 18f else 16f
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, titleSize)
+        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, statusSize)
+        accountSummary.setTextSize(TypedValue.COMPLEX_UNIT_SP, statusSize)
+        usageCaption.setTextSize(TypedValue.COMPLEX_UNIT_SP, captionSize)
+        runStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, statusSize)
+        sendError.setTextSize(TypedValue.COMPLEX_UNIT_SP, statusSize)
+        message.setTextSize(TypedValue.COMPLEX_UNIT_SP, bodySize)
+        fontToggle.text = if (largeFont) "Aa✓" else "Aa"
+        for (row in rows.values) {
+            row.senderView.setTextSize(TypedValue.COMPLEX_UNIT_SP, captionSize)
+            row.bodyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, bodySize)
+        }
+    }
+
+    private fun showSettingsDialog() {
+        val account = workspace
+        val accountLine = when {
+            account != null -> "主站账户：${account.username.ifBlank { account.userId }} (${account.userId})"
+            legacy != null -> "连接模式：兼容票据连接"
+            else -> "主站账户：尚未登录"
+        }
+        val sessionLine = "当前会话：${client?.sessionId ?: MAIN_SESSION_ID}"
+        val modelName = modelCatalog.firstOrNull { it.id == currentModelId }?.name ?: currentModelId
+        val modelLine = "当前模型：$modelName"
+        val planLine = currentUsage?.let { usage ->
+            val quotaText = if (usage.used != null && usage.limit != null && usage.limit > 0) {
+                val pct = ((usage.used / usage.limit) * 100).toInt().coerceIn(0, 100)
+                if (usage.paid) "${money(usage.used)} / ${money(usage.limit)} ($pct%)"
+                else "${count(usage.used)} / ${count(usage.limit)} 次 ($pct%)"
+            } else {
+                usage.remaining?.let { if (usage.paid) "剩余 ${money(it)}" else "剩余 ${count(it)} 次" } ?: "已同步"
+            }
+            "套餐与用量：${usage.planName} · $quotaText"
+        } ?: "套餐与用量：${if (bearer != null) "点击刷新获取最新额度" else "登录后可查看"}"
+        val fontLine = "字号模式：${if (largeFont) "大字号" else "标准字号"}"
+
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        if (bearer == null && legacy == null) {
+            actions.add("使用 SCA 账户登录" to { startDeviceLogin() })
+        } else {
+            actions.add("切换到主对话 (main)" to { openSession(MingSession(MAIN_SESSION_ID, MAIN_SESSION_TITLE)) })
+            actions.add("切换对话模型 ($modelName)" to { chooseModel() })
+            if (bearer != null) actions.add("刷新主站套餐与用量" to { refreshAccountUsage() })
+            actions.add("重新连接会话" to { if (client != null) client?.connect() else retryWorkspace() })
+        }
+        actions.add((if (largeFont) "切换为标准字号" else "切换为大字号") to {
+            largeFont = !largeFont
+            prefs.edit().putBoolean("large_font", largeFont).apply()
+            applyFontSize()
+        })
+        if (bearer != null || legacy != null) {
+            actions.add("退出当前账户" to { clearAccount("已退出 SCA 账户") })
+        }
+
+        val summary = "$accountLine\n$sessionLine\n$modelLine\n$planLine\n$fontLine"
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20f), dp(12f), dp(20f), dp(4f))
+            addView(TextView(this@MainActivity).apply {
+                text = summary
+                setTextColor(0xff21252b.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (largeFont) 16f else 14f)
+                setPadding(0, 0, 0, dp(10f))
+            })
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("账户与设置")
+            .setView(container)
+            .setNegativeButton("关闭", null)
+            .create()
+        for ((label, action) in actions) {
+            container.addView(Button(this).apply {
+                text = label
+                isAllCaps = false
+                setOnClickListener {
+                    dialog.dismiss()
+                    action()
+                }
+            })
+        }
+        dialog.show()
     }
 
     private fun runAccountJob(action: suspend () -> Unit) {
@@ -142,9 +297,13 @@ class MainActivity : AppCompatActivity() {
             } catch (expired: ScaLoginExpired) {
                 resetAccount(expired.message.orEmpty())
             } catch (error: IOException) {
-                status.text = error.message ?: "暂时无法连接 SCA"
+                val msg = error.message ?: "暂时无法连接 SCA"
+                status.text = msg
+                showErrorBanner(msg)
             } catch (_: Exception) {
-                status.text = "无法读取 SCA 登录状态，请重新授权"
+                val msg = "无法读取 SCA 登录状态，请重新授权"
+                status.text = msg
+                showErrorBanner(msg)
             } finally {
                 login.isEnabled = true
                 logout.isEnabled = true
@@ -155,6 +314,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun startDeviceLogin() = runAccountJob {
         status.text = "正在向 SCA 申请设备授权"
+        sendError.visibility = View.GONE
         val device = sca.startDeviceLogin()
         status.text = "等待 SCA 授权"
         val dialog = AlertDialog.Builder(this)
@@ -197,6 +357,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             status.text = "SCA 授权码已过期，请重新登录"
+            showErrorBanner("SCA 授权码已过期，请重新登录")
         } finally {
             dialog.dismiss()
             if (bearer == null && status.text == "等待 SCA 授权") status.text = "已退出设备授权"
@@ -205,15 +366,28 @@ class MainActivity : AppCompatActivity() {
 
     private fun retryWorkspace() = runAccountJob { loadWorkspace() }
 
+    private fun normalizeSessions(items: List<MingSession>): List<MingSession> {
+        val mainEntry = items.firstOrNull { it.id == MAIN_SESSION_ID }
+        val mainTitle = mainEntry?.title?.trim()?.takeUnless {
+            it.isBlank() || it == "新的对话" || it == "新会话" || it == "主会话" || it == "主对话"
+        } ?: MAIN_SESSION_TITLE
+        val mainSession = MingSession(MAIN_SESSION_ID, mainTitle)
+        return listOf(mainSession) + items.filter { it.id != MAIN_SESSION_ID }
+    }
+
     private suspend fun loadWorkspace() {
-        status.text = "正在查找 SCA 工作区"
+        status.text = "正在连接 SCA 工作区…"
+        sendError.visibility = View.GONE
+        val items = try {
+            normalizeSessions(withHubAccess(sca::sessions))
+        } catch (expired: ScaLoginExpired) {
+            throw expired
+        } catch (_: Exception) {
+            listOf(MingSession(MAIN_SESSION_ID, MAIN_SESSION_TITLE))
+        }
         refreshAccountUsage()
-        val items = withHubAccess(sca::sessions)
-        val account = workspace ?: return
-        val last = prefs.getString("session_${account.userId}", null)
-        val selected = items.firstOrNull { it.id == last } ?: items.firstOrNull()
-        if (selected != null) openSession(selected)
-        else status.text = "已登录 ${account.username.ifBlank { "SCA" }}，可以新建会话"
+        val mainSession = items.firstOrNull { it.id == MAIN_SESSION_ID } ?: MingSession(MAIN_SESSION_ID, MAIN_SESSION_TITLE)
+        openSession(mainSession)
     }
 
     private suspend fun getAccess(): ImAccess = ticketLock.withLock {
@@ -230,11 +404,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun selectSession() = runSessionsJob {
-        val items = withHubAccess(sca::sessions)
-        if (items.isEmpty()) { status.text = "暂无会话，可以新建会话"; return@runSessionsJob }
+        val items = normalizeSessions(withHubAccess(sca::sessions))
         val epoch = accountChange
+        val labels = items.map { if (it.id == MAIN_SESSION_ID) "${it.title} (主对话 main)" else it.title }.toTypedArray()
         AlertDialog.Builder(this).setTitle("切换会话")
-            .setItems(items.map { it.title }.toTypedArray()) { _, index ->
+            .setItems(labels) { _, index ->
                 if (epoch == accountChange) openSession(items[index])
             }.show()
     }
@@ -263,30 +437,65 @@ class MainActivity : AppCompatActivity() {
             try { action() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (expired: ScaLoginExpired) { clearAccount(expired.message.orEmpty()) }
-            catch (error: IOException) { status.text = error.message ?: "会话操作失败" }
-            catch (_: Exception) { status.text = "会话数据格式无效" }
+            catch (error: IOException) {
+                val msg = error.message ?: "会话操作失败"
+                status.text = msg
+                showErrorBanner(msg)
+            }
+            catch (_: Exception) {
+                status.text = "会话数据格式无效"
+                showErrorBanner("会话数据格式无效")
+            }
+        }
+    }
+
+    private fun showErrorBanner(text: String) {
+        if (text.isBlank()) {
+            sendError.visibility = View.GONE
+        } else {
+            sendError.text = text
+            sendError.visibility = View.VISIBLE
         }
     }
 
     private fun openSession(session: MingSession) {
         clearTranscript()
-        sessions.text = session.title
+        val displayTitle = if (session.id == MAIN_SESSION_ID) "${session.title} (main)" else session.title
+        sessions.text = displayTitle
+        titleView.text = if (session.id == MAIN_SESSION_ID) "铭荼 · 主对话 (main)" else "铭荼 · ${session.title}"
         val account = workspace
-        prefs.edit().putString(if (account == null) "session_id" else "session_${account.userId}", session.id).apply()
-        currentModelId = if (account == null) "auto" else
-            prefs.getString(modelPreferenceKey(account.userId, session.id), "auto") ?: "auto"
+        val userKey = account?.userId
+        prefs.edit().putString(if (userKey == null) "session_id" else "session_$userKey", session.id).apply()
+        currentModelId = prefs.getString(modelPreferenceKey(userKey, session.id), "auto") ?: "auto"
         client = MingImClient(session.id, ::getAccess, ::invalidateTicket, object : MingImClient.Listener {
-            override fun onState(state: String) { status.text = state }
-            override fun onError(message: String) { status.text = message }
+            override fun onState(state: String) {
+                status.text = state
+                if (state == "桌面已连接" || state == "等待桌面上线") {
+                    if (workspace != null && accountSummary.text.toString().let { !it.startsWith("账户 ") && it != "正在读取主站套餐…" }) {
+                        val currentUsageVal = currentUsage
+                        if (currentUsageVal != null) renderUsage(currentUsageVal)
+                        else accountSummary.text = "${accountPrefix()}${accountSummary.text}"
+                    }
+                    if (sendError.text.toString().contains("连接") || sendError.text.toString().contains("重连")) {
+                        sendError.visibility = View.GONE
+                    }
+                }
+            }
+            override fun onError(message: String) {
+                status.text = message
+                showErrorBanner(message)
+            }
             override fun onMessageRejected(id: String, text: String, reason: String) {
-                sendError.text = reason
-                sendError.visibility = View.VISIBLE
+                showErrorBanner(reason)
                 val row = rows.remove(id)
                 if (message.text.isEmpty()) {
-                    row?.let { transcript.removeView(it) }
+                    row?.let { transcript.removeView(it.container) }
                     message.setText(text)
                     message.setSelection(message.length())
-                } else row?.text = "我（发送失败）：$text"
+                } else if (row != null) {
+                    row.senderView.text = "我 · 发送失败"
+                    row.bodyView.text = "我（发送失败）：$text"
+                }
             }
             override fun onMessage(message: MingMessage) { showMessage(message) }
             override fun onLoginExpired() { clearAccount("SCA 登录已过期，请重新授权") }
@@ -330,17 +539,26 @@ class MainActivity : AppCompatActivity() {
         workspace = null
         legacy = null
         clearTranscript()
+        titleView.text = "铭荼 · 主对话 (main)"
+        accountSummary.text = "登录后查看主站账户、套餐与用量"
+        usageProgress.visibility = View.GONE
+        usageCaption.visibility = View.GONE
         updateControls()
         prefs.edit().remove("access_token").remove("hub_url").apply()
         withContext(Dispatchers.IO + NonCancellable) { tokenStore.clear() }
         status.text = label
     }
 
+    private fun accountPrefix(): String {
+        val user = workspace?.username?.takeIf { it.isNotBlank() } ?: workspace?.userId
+        return if (user != null) "账户 $user · " else ""
+    }
+
     private fun refreshAccountUsage() {
         val token = bearer ?: return
         usageJob?.cancel()
         val epoch = accountChange
-        accountSummary.text = "正在读取主站套餐"
+        accountSummary.text = "${accountPrefix()}正在读取主站套餐…"
         refreshUsage.isEnabled = false
         usageJob = lifecycleScope.launch {
             try {
@@ -365,10 +583,12 @@ class MainActivity : AppCompatActivity() {
                 throw cancelled
             } catch (_: Exception) {
                 if (epoch == accountChange) {
-                    accountSummary.text = currentUsage?.let { "${it.planName} · 用量暂不可用" }
-                        ?: "主站套餐用量暂不可用"
-                    usageCaption.visibility = View.GONE
-                    usageProgress.visibility = View.GONE
+                    accountSummary.text = currentUsage?.let { "${accountPrefix()}${it.planName} · 用量暂不可用" }
+                        ?: "${accountPrefix()}主站套餐用量暂不可用"
+                    usageProgress.progress = 0
+                    usageProgress.visibility = View.VISIBLE
+                    usageCaption.text = "点击「刷新套餐」重试获取最新额度"
+                    usageCaption.visibility = View.VISIBLE
                 }
             } finally {
                 if (epoch == accountChange) {
@@ -379,7 +599,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderUsage(usage: ScaUsage) {
-        accountSummary.text = usage.planName
+        accountSummary.text = "${accountPrefix()}${usage.planName}"
         val used = usage.used
         val limit = usage.limit
         if (used != null && limit != null && limit > 0) {
@@ -393,10 +613,11 @@ class MainActivity : AppCompatActivity() {
                 "本月已用 ${count(used)} / ${count(limit)} 次 · 剩余 ${count(usage.remaining ?: (limit - used).coerceAtLeast(0.0))} 次"
             }
         } else {
-            usageProgress.visibility = View.GONE
+            usageProgress.progress = 0
+            usageProgress.visibility = View.VISIBLE
             usageCaption.text = usage.remaining?.let {
                 if (usage.paid) "剩余 ${money(it)}" else "本月剩余 ${count(it)} 次"
-            } ?: "主站未返回可展示的额度"
+            } ?: "主站未返回可展示的额度上限"
         }
         usage.autoFreeRemaining?.let { usageCaption.append(" · Auto 免费 ${it} 次") }
         usageCaption.visibility = View.VISIBLE
@@ -410,10 +631,8 @@ class MainActivity : AppCompatActivity() {
             .setSingleChoiceItems(available.map { it.name }.toTypedArray(), selectedIndex) { dialog, index ->
                 currentModelId = available[index].id
                 val account = workspace
-                val sessionId = client?.sessionId
-                if (account != null && sessionId != null) {
-                    prefs.edit().putString(modelPreferenceKey(account.userId, sessionId), currentModelId).apply()
-                }
+                val sessionId = client?.sessionId ?: MAIN_SESSION_ID
+                prefs.edit().putString(modelPreferenceKey(account?.userId, sessionId), currentModelId).apply()
                 updateModelButton()
                 dialog.dismiss()
             }
@@ -421,13 +640,17 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun modelPreferenceKey(userId: String, sessionId: String) = "model_${userId}_$sessionId"
+    private fun modelPreferenceKey(userId: String?, sessionId: String) =
+        if (userId.isNullOrBlank()) "model_default_$sessionId" else "model_${userId}_$sessionId"
 
     private fun updateModelButton() {
         val model = modelCatalog.firstOrNull { it.id == currentModelId }
         selectModel.text = "模型：${model?.name ?: "Auto"}"
-        selectModel.visibility = if (bearer != null && client != null) View.VISIBLE else View.GONE
-        selectModel.isEnabled = modelCatalog.any { it.available }
+        val loggedIn = bearer != null || legacy != null
+        selectModel.visibility = if (loggedIn) View.VISIBLE else View.GONE
+        selectModel.isEnabled = loggedIn && modelCatalog.any { it.available }
+        mainSessionBtn.visibility = if (loggedIn) View.VISIBLE else View.GONE
+        mainSessionBtn.isEnabled = loggedIn && client?.sessionId != MAIN_SESSION_ID
     }
 
     private fun money(value: Double): String = NumberFormat.getCurrencyInstance(Locale.CHINA).format(value)
@@ -439,11 +662,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateControls() {
-        val authorized = workspace != null || legacy != null
-        login.visibility = if (authorized && (client != null || bearer == null)) View.GONE else View.VISIBLE
-        login.text = if (bearer == null) "登录 SCA" else "重新连接"
+        val authorized = workspace != null || legacy != null || bearer != null
+        login.visibility = if (bearer == null && legacy == null) View.VISIBLE else View.GONE
+        login.text = "登录 SCA"
+        reconnect.visibility = if (bearer != null || legacy != null) View.VISIBLE else View.GONE
         logout.visibility = if (bearer != null || legacy != null) View.VISIBLE else View.GONE
-        accountPanel.visibility = if (bearer != null) View.VISIBLE else View.GONE
+        accountPanel.visibility = if (bearer != null || legacy != null) View.VISIBLE else View.GONE
         refreshUsage.visibility = if (bearer != null) View.VISIBLE else View.GONE
         refreshUsage.isEnabled = bearer != null && usageJob?.isActive != true
         updateModelButton()
@@ -453,16 +677,52 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showMessage(message: MingMessage) {
+        val isUser = message.sender == "user"
+        val senderLabel = if (isUser) "我" else "铭荼"
+        val captionSize = if (largeFont) 14f else 12f
+        val bodySize = if (largeFont) 18f else 16f
         val row = rows.getOrPut(message.id) {
-            TextView(this).apply {
-                setTextColor(0xff1f2924.toInt())
-                textSize = 16f
-                setPadding(0, 10, 0, 10)
-                transcript.addView(this)
+            val wrapper = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = if (isUser) Gravity.END else Gravity.START
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = dp(4f)
+                    bottomMargin = dp(6f)
+                    if (isUser) marginStart = dp(44f) else marginEnd = dp(44f)
+                }
             }
+            val meta = TextView(this).apply {
+                text = senderLabel
+                setTextColor(0xff68707a.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, captionSize)
+                setPadding(dp(4f), 0, dp(4f), dp(2f))
+            }
+            val bubble = TextView(this).apply {
+                setTextColor(0xff21252b.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, bodySize)
+                setLineSpacing(dp(2f).toFloat(), 1.15f)
+                setPadding(dp(13f), dp(9f), dp(13f), dp(9f))
+                background = if (isUser) {
+                    roundedBox(0xffe7f1ec.toInt(), 0xffcdded5.toInt(), 12f)
+                } else {
+                    roundedBox(0xffffffff.toInt(), 0xffe2e5ea.toInt(), 12f)
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+                typeface = Typeface.DEFAULT
+            }
+            wrapper.addView(meta)
+            wrapper.addView(bubble)
+            transcript.addView(wrapper)
+            BubbleRow(wrapper, meta, bubble, message.sender)
         }
-        val sender = if (message.sender == "user") "我" else "铭荼"
-        row.text = "$sender：${message.text}"
+        row.senderView.text = senderLabel
+        row.bodyView.text = "$senderLabel：${message.text}"
         scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
     }
 

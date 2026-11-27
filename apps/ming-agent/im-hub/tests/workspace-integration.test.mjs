@@ -69,7 +69,8 @@ test('SCA workspace queues once, relays runtime to the right session, persists F
   assert.equal((await api(`/api/im/bind/${binding.id}`, other)).status, 404);
   assert.equal((await (await api(`/api/im/bind/${binding.id}/cancel`, user, {})).json()).status, 'cancelled');
   const second = await (await api('/api/sessions', user, {title: '另一个会话'})).json();
-  assert.equal((await (await api('/api/sessions', other)).json()).sessions.length, 0);
+  const otherSessions = (await (await api('/api/sessions', other)).json()).sessions;
+  assert.deepEqual(otherSessions.map(item => item.id), ['main']);
   const socketResponse = await mf.dispatchFetch(`https://im.test/ws?session=${created.id}&token=${user}`, {headers: {Upgrade: 'websocket'}});
   const socket = socketResponse.webSocket;
   socket.accept();
@@ -119,6 +120,22 @@ test('SCA workspace queues once, relays runtime to the right session, persists F
   socket.close();
 });
 
+test('each account receives a stable main conversation before creating optional sessions', async t => {
+  const mf = await createWorkspace(t);
+  const user = await ticket('main-user');
+  const other = await ticket('other-main-user');
+  const api = (token, path = '/api/sessions') => mf.dispatchFetch(`https://im.test${path}`, {
+    headers: {Authorization: `Bearer ${token}`},
+  });
+  assert.notEqual((await api(user, '/api/history?session=main')).status, 404);
+  const first = await (await api(user)).json();
+  const second = await (await api(user)).json();
+  const isolated = await (await api(other)).json();
+  assert.equal(first.sessions[0].id, 'main');
+  assert.equal(second.sessions[0].id, 'main');
+  assert.equal(isolated.sessions[0].id, 'main');
+});
+
 test('offline host history remains paginated and a replacement host cannot receive its new commands', {timeout: 40_000}, async t => {
   const mf = await createWorkspace(t);
   const user = await ticket('host-switch');
@@ -140,7 +157,8 @@ test('offline host history remains paginated and a replacement host cannot recei
   assert.equal((await sync('new-host')).status, 409);
   await delay(25_100);
   assert.equal((await sync('new-host')).status, 200);
-  assert.equal((await (await api('/api/sessions', user)).json()).sessions[0].hostAvailable, false);
+  const available = (await (await api('/api/sessions', user)).json()).sessions.find(item => item.id === session);
+  assert.equal(available.hostAvailable, false);
   const response = await mf.dispatchFetch(`https://im.test/ws?session=${session}&token=${user}`, {headers: {Upgrade: 'websocket'}});
   const socket = response.webSocket;
   socket.accept();
@@ -252,7 +270,7 @@ test('the Hub round-trips remote chat and reading actions through DesktopImRelay
   const firstClient = await open(first.id);
   relay = startRelay();
   const status = await firstClient.next('sessions');
-  assert.equal(status.items[0].title, '家庭记账');
+  assert.equal(status.items.find(item => item.id === first.id).title, '家庭记账');
   assert.equal((await api('/api/sessions')).relayOnline, true);
   const second = await api('/api/sessions', {title: '隔离会话'});
   const secondClient = await open(second.id);

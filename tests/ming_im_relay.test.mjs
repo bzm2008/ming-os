@@ -72,6 +72,39 @@ test('会话归属、事件游标和已完成命令在重启后保留', async t 
   assert.equal(calls.length, 1);
 });
 
+test('把桌面主会话映射为跨渠道固定 main，并将远程命令路由回该本地会话', async t => {
+  const localMainId = crypto.randomUUID();
+  const {relay, store, controller, calls} = await fixture(t, {mainSessionId: () => localMainId});
+  const session = {id: localMainId, title: '主会话'};
+  controller.listSessions = () => [session];
+  let published;
+  relay.fetch = async (_url, request) => {
+    published = JSON.parse(request.body).sessions;
+    return Response.json({commands: []});
+  };
+  await relay.tick();
+  assert.equal(published[0].id, 'main');
+  assert.equal(store.owned('u1').find(item => item.remote_id === 'main').local_id, localMainId);
+  await relay.execute('u1', {id: 'main-message', kind: 'send', sessionId: 'main', text: 'hello'});
+  assert.equal(calls[0][0], localMainId);
+});
+
+test('升级旧桌面主会话映射时保留同步游标且不改变账户归属', async t => {
+  const {store} = await fixture(t);
+  const localMainId = crypto.randomUUID();
+  const session = {id: localMainId, title: '旧主会话'};
+  store.claim('u1', [session]);
+  store.cursor('u1', localMainId, 42);
+
+  store.claim('u1', [session], {mainSessionId: localMainId});
+  const migrated = store.owned('u1').find(item => item.local_id === localMainId);
+  assert.equal(migrated.remote_id, 'main');
+  assert.equal(migrated.cursor, 42);
+
+  store.claim('u2', [session], {mainSessionId: localMainId});
+  assert.equal(store.owned('u2').length, 0);
+});
+
 test('操作结果不明确时保留失败状态，避免自动重复生成', async t => {
   let generated = 0;
   const {relay, store} = await fixture(t, {workspaceAction: () => { generated++; }});
