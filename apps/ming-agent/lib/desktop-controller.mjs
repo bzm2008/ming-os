@@ -57,7 +57,8 @@ export class DesktopController extends EventEmitter {
       CREATE TABLE IF NOT EXISTS desktop_runs (
         id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id),
         kind TEXT NOT NULL, text TEXT NOT NULL, title TEXT NOT NULL, source TEXT,
-        dispatch_id TEXT UNIQUE, message_id TEXT, status TEXT NOT NULL, queued INTEGER NOT NULL DEFAULT 0
+        dispatch_id TEXT UNIQUE, message_id TEXT, status TEXT NOT NULL, queued INTEGER NOT NULL DEFAULT 0,
+        reply_to_target TEXT
       );
       CREATE INDEX IF NOT EXISTS desktop_runs_status ON desktop_runs(status);
       CREATE TABLE IF NOT EXISTS notes (
@@ -67,6 +68,9 @@ export class DesktopController extends EventEmitter {
     this.#db.exec("CREATE TABLE IF NOT EXISTS session_models (session_id TEXT PRIMARY KEY REFERENCES sessions(id), model_id TEXT NOT NULL)");
     if (!this.#db.prepare('PRAGMA table_info(desktop_runs)').all().some(column => column.name === 'model_id')) {
       this.#db.exec("ALTER TABLE desktop_runs ADD COLUMN model_id TEXT NOT NULL DEFAULT 'auto'");
+    }
+    if (!this.#db.prepare('PRAGMA table_info(desktop_runs)').all().some(column => column.name === 'reply_to_target')) {
+      this.#db.exec('ALTER TABLE desktop_runs ADD COLUMN reply_to_target TEXT');
     }
     this.#transaction(() => this.#recover());
     queueMicrotask(() => this.#drain());
@@ -315,15 +319,17 @@ export class DesktopController extends EventEmitter {
     if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 65_536) throw new Error('请输入有效的消息。');
   }
 
-  #enqueue(sessionId, kind, text, {title, source, dispatchId, modelId} = {}) {
+  #enqueue(sessionId, kind, text, {title, source, dispatchId, modelId, replyToTarget} = {}) {
     const session = this.#session(sessionId);
+    const replyTarget = replyToTarget ? JSON.stringify(replyToTarget) : null;
     const events = [];
     const row = this.#transaction(() => {
       if (dispatchId) {
         const existing = this.#db.prepare('SELECT * FROM desktop_runs WHERE dispatch_id=?').get(dispatchId);
         if (existing) {
           if (existing.session_id !== sessionId) throw new Error('任务标识已用于其他会话。');
-          if (existing.kind !== kind || existing.text !== text || modelId !== undefined && existing.model_id !== modelId) {
+          if (existing.kind !== kind || existing.text !== text || existing.reply_to_target !== replyTarget ||
+              modelId !== undefined && existing.model_id !== modelId) {
             throw new Error('任务标识已用于不同内容。');
           }
           return existing;
@@ -334,15 +340,19 @@ export class DesktopController extends EventEmitter {
       let messageId = null;
       if (kind === 'prompt') {
         if (session.title === '新会话') this.#db.prepare('UPDATE sessions SET title=? WHERE id=?').run(this.#title(text), sessionId);
-        const user = this.#insert(sessionId, id, {kind: 'user', text, ...(dispatchId ? {clientMsgId: dispatchId.split(':').at(-1)} : {}), ...(active ? {status: 'queued'} : {})});
+        const visibleText = replyToTarget
+          ? `引用动态（${replyToTarget.unitId}）\n${replyToTarget.text.trim()}\n\n${text}` : text;
+        const user = this.#insert(sessionId, id, {kind: 'user', text: visibleText,
+          ...(replyToTarget ? {replyToTarget} : {}),
+          ...(dispatchId ? {clientMsgId: dispatchId.split(':').at(-1)} : {}), ...(active ? {status: 'queued'} : {})});
         messageId = user.messageId;
         events.push(user);
       }
       const run = {id, session_id: sessionId, kind, text, title: title ?? '', source: source ? JSON.stringify(source) : null,
-        dispatch_id: dispatchId ?? null, message_id: messageId, status: 'queued', queued: Number(active)};
-      this.#db.prepare('INSERT INTO desktop_runs (id,session_id,kind,text,title,source,dispatch_id,message_id,status,queued,model_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+        dispatch_id: dispatchId ?? null, message_id: messageId, status: 'queued', queued: Number(active), reply_to_target: replyTarget};
+      this.#db.prepare('INSERT INTO desktop_runs (id,session_id,kind,text,title,source,dispatch_id,message_id,status,queued,model_id,reply_to_target) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
         run.id, run.session_id, run.kind, run.text, run.title, run.source, run.dispatch_id, run.message_id, run.status, run.queued,
-        modelId ?? this.getSessionModel(sessionId));
+        modelId ?? this.getSessionModel(sessionId), run.reply_to_target);
       if (kind === 'goal' || active) events.push(this.#insert(sessionId, id, this.#taskEvent(run, 'queued')));
       return run;
     });
@@ -422,10 +432,10 @@ export class DesktopController extends EventEmitter {
       if (!replyToTarget || replyToTarget.type !== 'feed_unit' || typeof replyToTarget.unitId !== 'string' ||
           !/^[A-Za-z0-9_-]{1,160}$/u.test(replyToTarget.unitId) || typeof replyToTarget.text !== 'string' ||
           !replyToTarget.text.trim() || replyToTarget.text.length > 1000) throw new Error('动态引用无效。');
-      text = `引用动态（${replyToTarget.unitId}）\n${replyToTarget.text.trim()}\n\n${text}`;
-      this.#validateText(text);
+      const envelope = `MING_USER_MESSAGE_V1\n${JSON.stringify({text, reply_to_target: replyToTarget})}`;
+      if (Buffer.byteLength(envelope) > 65_536) throw new Error('动态引用或消息内容过长。');
     }
-    const run = this.#enqueue(sessionId, 'prompt', text, {title: this.#title(text), dispatchId, modelId});
+    const run = this.#enqueue(sessionId, 'prompt', text, {title: this.#title(text), dispatchId, modelId, replyToTarget});
     return {runId: run.id};
   }
 
@@ -435,7 +445,7 @@ export class DesktopController extends EventEmitter {
     const kind = typeof source === 'object' && source ? source.type ?? source.kind : source;
     if (dispatchId != null && (typeof dispatchId !== 'string' || dispatchId.length > 300 || !dispatchId)) throw new Error('任务标识无效。');
     const normalize = (value) => typeof value === 'string' ? value.slice(0, 300) : undefined;
-    const safeSource = {type: ['manual', 'schedule', 'event'].includes(kind) ? kind : 'manual',
+    const safeSource = {type: ['manual', 'schedule', 'event', 'resume'].includes(kind) ? kind : 'manual',
       id: normalize(source?.id ?? source?.goalId), reason: normalize(source?.reason)};
     const {id} = this.#enqueue(sessionId, 'goal', prompt, {title: this.#title(title ?? prompt), source: safeSource, dispatchId});
     const onAbort = () => { if (!this.#isClosing) this.stop(sessionId, id); };
@@ -506,7 +516,8 @@ export class DesktopController extends EventEmitter {
         }
       });
       try {
-        send({type: 'prompt', text, context: typeof context === 'string' ? context.slice(0, 24_000) : '',
+        send({type: 'prompt', text, ...(run.reply_to_target ? {replyToTarget: JSON.parse(run.reply_to_target)} : {}),
+          context: typeof context === 'string' ? context.slice(0, 24_000) : '',
           messageId: run.message_id});
         const [code] = await once(child, 'close');
         await incoming;

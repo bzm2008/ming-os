@@ -252,7 +252,7 @@ handle('workspace', async (action, payload = {}) => {
   }
   const result = await workspaceActions.get(action)(payload);
   if (!workspaceReads.has(action) && action !== 'reaction.set') {
-    workspace.emit('changed', action.startsWith('memory.') && typeof payload.sessionId === 'string' ?
+    workspace.notifyChanged(action.startsWith('memory.') && typeof payload.sessionId === 'string' ?
       { scope: 'memory', sessionId: payload.sessionId } : undefined);
   }
   if (['goal.save', 'goal.status', 'goal.run', 'idea.accept'].includes(action)) tickWorkspace();

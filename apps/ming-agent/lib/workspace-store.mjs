@@ -8,11 +8,12 @@ import { desktopDirectory, desktopId } from './state.mjs';
 
 const day = 86_400_000;
 const cadencePeriod = { daily: day, weekly: 7 * day };
-const repeatPeriods = { none: 0, ...cadencePeriod };
+const repeatPeriods = { none: 0, daily: day, weekly: 7 * day };
 const events = new Set(['text', 'artifact', 'approval', 'end', 'note', 'task', 'tool']);
 const pendingStatuses = new Set(['waiting', 'running', 'queued']);
 const terminalStatuses = new Set(['completed', 'failed', 'stopped']);
-const ideaGenerator = 'local-progress-v1';
+const ideaGenerator = 'local-progress-v2';
+const defaultGoalRunTimeoutMs = 30 * 60 * 1000;
 const schema = `
   CREATE TABLE IF NOT EXISTS workspace_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS side_threads (
@@ -47,7 +48,7 @@ const schema = `
     id TEXT PRIMARY KEY, title TEXT NOT NULL, condition TEXT NOT NULL,
     dueAt TEXT, repeat TEXT NOT NULL, status TEXT NOT NULL,
     sourceSessionId TEXT, sourceMessageId TEXT, updatedAt TEXT NOT NULL,
-    lastRunId TEXT
+    lastRunId TEXT, systemOwned INTEGER NOT NULL DEFAULT 0 CHECK(systemOwned IN (0, 1))
   );
   CREATE INDEX IF NOT EXISTS workspace_goals_due ON workspace_goals(status, dueAt);
   CREATE TABLE IF NOT EXISTS workspace_goal_runs (
@@ -83,35 +84,42 @@ function ideaKey(title, summary) {
 }
 
 function migrateWorkspace(db, version) {
-  if (version > 2) throw new Error('此工作区由更新版本的 Ming 助手创建。');
+  if (version > 3) throw new Error('此工作区由更新版本的 Ming 助手创建。');
   db.exec(schema);
-  if (version === 2) return;
-  db.exec(`
-    ALTER TABLE workspace_ideas ADD COLUMN sourceActivityId TEXT;
-    ALTER TABLE workspace_ideas ADD COLUMN dedupKey TEXT;
-    ALTER TABLE workspace_ideas ADD COLUMN generator TEXT;
-    ALTER TABLE workspace_ideas ADD COLUMN goalId TEXT;
-    ALTER TABLE workspace_ideas ADD COLUMN acceptedMode TEXT;
-    ALTER TABLE workspace_ideas ADD COLUMN expiresAt TEXT;
-    ALTER TABLE workspace_resources ADD COLUMN removedAt TEXT;
-    ALTER TABLE workspace_resources ADD COLUMN snapshotCapturedAt TEXT;
-    UPDATE workspace_resources SET snapshotCapturedAt=updatedAt WHERE snapshotCapturedAt IS NULL;
-    UPDATE workspace_ideas SET sourceActivityId=(
-      SELECT id FROM workspace_activities
-      WHERE sourceSessionId=workspace_ideas.sourceSessionId AND sourceMessageId=workspace_ideas.sourceMessageId
-        AND kind='text' LIMIT 1
-    );
-    CREATE INDEX workspace_ideas_dedup ON workspace_ideas(dedupKey);
-    INSERT OR IGNORE INTO workspace_activity_baseline
-    SELECT sourceSessionId,MAX(CAST(substr(sourceMessageId,length(sourceSessionId)+2) AS INTEGER))
-      FROM workspace_activities WHERE sourceSessionId IS NOT NULL AND sourceMessageId LIKE sourceSessionId || ':%'
-      GROUP BY sourceSessionId;
-    PRAGMA user_version=2;
-  `);
-  const update = db.prepare('UPDATE workspace_ideas SET dedupKey=? WHERE id=?');
-  for (const row of db.prepare('SELECT id,title,summary FROM workspace_ideas').all()) {
-    update.run(ideaKey(row.title, row.summary), row.id);
+  if (version < 2) {
+    db.exec(`
+      ALTER TABLE workspace_ideas ADD COLUMN sourceActivityId TEXT;
+      ALTER TABLE workspace_ideas ADD COLUMN dedupKey TEXT;
+      ALTER TABLE workspace_ideas ADD COLUMN generator TEXT;
+      ALTER TABLE workspace_ideas ADD COLUMN goalId TEXT;
+      ALTER TABLE workspace_ideas ADD COLUMN acceptedMode TEXT;
+      ALTER TABLE workspace_ideas ADD COLUMN expiresAt TEXT;
+      ALTER TABLE workspace_resources ADD COLUMN removedAt TEXT;
+      ALTER TABLE workspace_resources ADD COLUMN snapshotCapturedAt TEXT;
+      UPDATE workspace_resources SET snapshotCapturedAt=updatedAt WHERE snapshotCapturedAt IS NULL;
+      UPDATE workspace_ideas SET sourceActivityId=(
+        SELECT id FROM workspace_activities
+        WHERE sourceSessionId=workspace_ideas.sourceSessionId AND sourceMessageId=workspace_ideas.sourceMessageId
+          AND kind='text' LIMIT 1
+      );
+      CREATE INDEX workspace_ideas_dedup ON workspace_ideas(dedupKey);
+      INSERT OR IGNORE INTO workspace_activity_baseline
+      SELECT sourceSessionId,MAX(CAST(substr(sourceMessageId,length(sourceSessionId)+2) AS INTEGER))
+        FROM workspace_activities WHERE sourceSessionId IS NOT NULL AND sourceMessageId LIKE sourceSessionId || ':%'
+        GROUP BY sourceSessionId;
+    `);
+    const update = db.prepare('UPDATE workspace_ideas SET dedupKey=? WHERE id=?');
+    for (const row of db.prepare('SELECT id,title,summary FROM workspace_ideas').all()) {
+      update.run(ideaKey(row.title, row.summary), row.id);
+    }
   }
+  if (version < 3) {
+    const columns = new Set(db.prepare('PRAGMA table_info(workspace_goals)').all().map(column => column.name));
+    if (!columns.has('systemOwned')) {
+      db.exec('ALTER TABLE workspace_goals ADD COLUMN systemOwned INTEGER NOT NULL DEFAULT 0 CHECK(systemOwned IN (0, 1))');
+    }
+  }
+  db.exec('PRAGMA user_version=3');
 }
 
 function anchor(sessionId, value) {
@@ -150,12 +158,21 @@ function suggestion(result) {
   if (!progress) return null;
   const rationale = '基于已完成的处理结果：' + progress;
   if (/待办|待处理|下一步|跟进|尚未/u.test(progress)) {
-    return { title: '核对后续行动', summary: '从「' + progress + '」提取未完成事项，标出优先级。', rationale };
+    return { title: '核对后续行动', summary: '围绕「' + progress + '」更新待办清单，标明优先级和完成条件。', rationale };
   }
   if (/比较|方案|建议|选择|优缺点/u.test(progress)) {
-    return { title: '记录方案取舍', summary: '根据「' + progress + '」整理决策依据和待验证的假设。', rationale };
+    return { title: '记录方案取舍', summary: '为「' + progress + '」整理决策依据和待验证的假设。', rationale };
   }
-  return { title: '整理进展交接', summary: '将「' + progress + '」整理成已完成事项、依据和后续行动。', rationale };
+  if (/《[^》]+》|文档|报告|访谈记录|项目资料/u.test(progress)) {
+    return { title: '归档项目资料', summary: '将「' + progress + '」归档并提炼可复用结论。', rationale };
+  }
+  if (/\d{1,2}\s*月|预算|账本|收入|支出|费用|金额/u.test(progress)) {
+    return { title: '复核周期数据', summary: '按「' + progress + '」列出数据来源、差异和下次核对日期。', rationale };
+  }
+  if (/测试|验证|错误|失败|修复|构建/u.test(progress)) {
+    return { title: '补充验证步骤', summary: '针对「' + progress + '」补一条可复现的验证步骤与结果。', rationale };
+  }
+  return { title: '整理进展交接', summary: '把「' + progress + '」整理为已完成事项、依据和后续行动。', rationale };
 }
 
 export class WorkspaceStore extends EventEmitter {
@@ -168,14 +185,19 @@ export class WorkspaceStore extends EventEmitter {
   #closed = false;
   #closing;
   #dataVersion;
+  #goalRunTimeoutMs;
   #repairCursor = '';
   #stop = new AbortController();
 
-  constructor(controller, { directory = desktopDirectory('desktop'), clock = Date.now, listApps = localApps } = {}) {
+  constructor(controller, { directory = desktopDirectory('desktop'), clock = Date.now, listApps = localApps,
+    goalRunTimeoutMs = defaultGoalRunTimeoutMs } = {}) {
     super();
     this.#controller = controller;
     this.#clock = clock;
     this.#listApps = listApps;
+    if (!Number.isSafeInteger(goalRunTimeoutMs) || goalRunTimeoutMs < 1) throw new Error('目标运行时限无效。');
+    if (goalRunTimeoutMs > 86_400_000) throw new Error('目标运行时限不能超过 24 小时。');
+    this.#goalRunTimeoutMs = goalRunTimeoutMs;
     const path = join(directory, 'workspace.sqlite3');
     try { closeSync(openSync(path, 'wx', 0o600)); }
     catch (error) { if (error.code !== 'EEXIST') throw error; }
@@ -197,7 +219,7 @@ export class WorkspaceStore extends EventEmitter {
     this.#dataVersion = this.#db.prepare('PRAGMA data_version').get().data_version;
     this.#onEvent = event => {
       try {
-        if (this.recordEvent(event)) this.emit('changed');
+        if (this.recordEvent(event)) this.notifyChanged();
       } catch (error) {
         console.error('无法记录工作区活动。', error.code || error.name);
       }
@@ -226,6 +248,17 @@ export class WorkspaceStore extends EventEmitter {
   #setSetting(key, value) {
     this.#db.prepare('INSERT INTO workspace_settings VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
       .run(key, value);
+  }
+
+  notifyChanged(detail) {
+    const revision = this.#transaction(() => {
+      const next = Number(this.#setting('revision') || 0) + 1;
+      this.#setSetting('revision', String(next));
+      return next;
+    });
+    const metadata = detail && typeof detail === 'object' && !Array.isArray(detail) ? detail : {};
+    this.emit('changed', { ...metadata, revision });
+    return revision;
   }
 
   #message(sessionId, messageId) {
@@ -394,9 +427,9 @@ export class WorkspaceStore extends EventEmitter {
     if (!period) return;
     const now = this.#clock();
     if (now - Number(this.#setting('last-ideas') || '-Infinity') < period) return;
-    this.#transaction(() => {
-      if (now - Number(this.#setting('last-ideas') || '-Infinity') < period) return;
-      this.#expireIdeas();
+    const changed = this.#transaction(() => {
+      let didChange = this.#expireIdeas();
+      if (now - Number(this.#setting('last-ideas') || '-Infinity') < period) return didChange;
       const progress = this.#db.prepare(`SELECT id, summary, sourceSessionId, sourceMessageId
         FROM workspace_activities AS entry
         WHERE kind='text' AND status='completed' AND length(trim(summary)) > 0
@@ -420,18 +453,24 @@ export class WorkspaceStore extends EventEmitter {
             this.#now(), row.id, dedupKey, ideaGenerator, new Date(now + 4 * period).toISOString());
         if (++created === 3) break;
       }
-      if (created) this.#setSetting('last-ideas', String(now));
+      if (created) {
+        this.#setSetting('last-ideas', String(now));
+        didChange = true;
+      }
+      return didChange;
     });
+    if (changed) this.notifyChanged();
   }
 
   #expireIdeas() {
-    this.#db.prepare("UPDATE workspace_ideas SET status='expired' WHERE status='available' AND expiresAt<=?").run(this.#now());
+    return this.#db.prepare("UPDATE workspace_ideas SET status='expired' WHERE status='available' AND expiresAt<=?")
+      .run(this.#now()).changes > 0;
   }
 
   ideas({ includeArchived = false } = {}) {
-    this.#expireIdeas();
+    if (this.#expireIdeas()) this.notifyChanged();
     return this.#db.prepare(`SELECT id,title,summary,rationale,status,sourceSessionId,sourceMessageId,updatedAt,
-      sourceActivityId,generator,goalId,acceptedMode,expiresAt FROM workspace_ideas
+      sourceActivityId,dedupKey,generator,goalId,acceptedMode,expiresAt FROM workspace_ideas
       WHERE ? OR status='available' ORDER BY updatedAt DESC,rowid DESC LIMIT 100`)
       .all(includeArchived === true ? 1 : 0).map(row => ({ ...row }));
   }
@@ -477,6 +516,7 @@ export class WorkspaceStore extends EventEmitter {
   #saveGoal({ id, title, condition, dueAt, repeat = 'none', sourceSessionId, sourceMessageId }) {
     const current = id && this.#db.prepare('SELECT * FROM workspace_goals WHERE id=?').get(id);
     if (id && !current) throw new Error('目标不存在。');
+    if (current?.systemOwned) throw new Error('系统目标受保护，无法修改。');
     if (!Object.hasOwn(repeatPeriods, repeat)) throw new Error('重复规则无效。');
     const label = expectText(title, 160);
     const goalCondition = expectText(condition, 4000);
@@ -490,8 +530,8 @@ export class WorkspaceStore extends EventEmitter {
     else if (sourceSession) this.#controller.openSession(sourceSession);
     const row = { id: id || randomUUID(), title: label, dueAt: date };
     const originalStatus = current?.status;
-    this.#db.prepare(`INSERT INTO workspace_goals (id,title,condition,dueAt,repeat,status,sourceSessionId,sourceMessageId,updatedAt)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE
+    this.#db.prepare(`INSERT INTO workspace_goals (id,title,condition,dueAt,repeat,status,sourceSessionId,sourceMessageId,updatedAt,systemOwned)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0) ON CONFLICT(id) DO UPDATE
       SET title=excluded.title,condition=excluded.condition,dueAt=excluded.dueAt,repeat=excluded.repeat,
       status=excluded.status,sourceSessionId=excluded.sourceSessionId,sourceMessageId=excluded.sourceMessageId,updatedAt=excluded.updatedAt`)
       .run(row.id, label, goalCondition, date, repeat, originalStatus === 'paused' || originalStatus === 'running'
@@ -506,6 +546,9 @@ export class WorkspaceStore extends EventEmitter {
     const next = Object.hasOwn({ completed: true, paused: true, active: true, complete: true }, status)
       ? (status === 'complete' ? 'completed' : status) : null;
     if (!next) throw new Error('目标状态无效。');
+    if (this.#db.prepare('SELECT systemOwned FROM workspace_goals WHERE id=?').get(id)?.systemOwned) {
+      throw new Error('系统目标受保护，无法修改状态。');
+    }
     const result = this.#db.prepare('UPDATE workspace_goals SET status=?, updatedAt=? WHERE id=?')
       .run(next, this.#now(), id);
     if (!result.changes) throw new Error('目标不存在。');
@@ -514,6 +557,9 @@ export class WorkspaceStore extends EventEmitter {
 
   queueGoal({ id }) {
     const now = this.#now();
+    if (this.#db.prepare('SELECT systemOwned FROM workspace_goals WHERE id=?').get(id)?.systemOwned) {
+      throw new Error('系统目标受保护，无法重新排队。');
+    }
     if (!this.#db.prepare("UPDATE workspace_goals SET dueAt=?, status='active', updatedAt=? WHERE id=? AND status!='running'")
       .run(now, now, id).changes) throw new Error('目标不存在或正在执行。');
     return { id, dueAt: now };
@@ -644,7 +690,7 @@ export class WorkspaceStore extends EventEmitter {
   }
 
   activities({ query = '', status = null, kind = null, limit = 120 } = {}) {
-    if (!this.#stop.signal.aborted) this.#reconcileActivities();
+    if (!this.#stop.signal.aborted && this.#reconcileActivities()) this.notifyChanged();
     const needle = searchable(excerpt(typeof query === 'string' ? query : '', 200));
     const count = Number.isInteger(limit) ? Math.max(1, Math.min(limit, 120)) : 120;
     const rows = this.#db.prepare(`SELECT id,title,summary,status,kind,runId,sourceSessionId,sourceMessageId,updatedAt
@@ -691,7 +737,7 @@ export class WorkspaceStore extends EventEmitter {
 
   goals() {
     return this.#db.prepare(`SELECT *, condition AS summary FROM workspace_goals
-      ORDER BY updatedAt DESC,rowid DESC LIMIT 200`).all().map(row => ({ ...row }));
+      ORDER BY updatedAt DESC,rowid DESC LIMIT 200`).all().map(row => ({ ...row, systemOwned: Boolean(row.systemOwned) }));
   }
 
   home() {
@@ -705,7 +751,7 @@ export class WorkspaceStore extends EventEmitter {
       sourceSessionId: goal.sourceSessionId, sourceMessageId: goal.sourceMessageId, dueAt: goal.dueAt, updatedAt: goal.updatedAt,
     })));
     return {
-      mainId, history: this.history(), activities, goals, ideas, resources: this.resources(),
+      mainId, revision: Number(this.#setting('revision') || 0), history: this.history(), activities, goals, ideas, resources: this.resources(),
       prefs: { cadence: this.#setting('cadence') || 'daily' },
       sides: this.sides(mainId),
     };
@@ -749,12 +795,12 @@ export class WorkspaceStore extends EventEmitter {
   async #runDueGoals() {
     const active = this.#db.prepare("SELECT id,goalId,ownerPid FROM workspace_goal_runs WHERE status='running'").get();
     if (active && !ownerAlive(active.ownerPid)) this.#finishRun(active, 'failed');
-    if (this.#reconcileActivities()) this.emit('changed');
+    if (this.#reconcileActivities()) this.notifyChanged();
     this.#batchIdeas();
     const observedVersion = this.#db.prepare('PRAGMA data_version').get().data_version;
     if (observedVersion !== this.#dataVersion) {
       this.#dataVersion = observedVersion;
-      this.emit('changed');
+      this.notifyChanged();
     }
     this.mainId();
     let count = 0;
@@ -762,20 +808,32 @@ export class WorkspaceStore extends EventEmitter {
       if (typeof this.#controller.canDispatchGoal === 'function' && !this.#controller.canDispatchGoal()) break;
       const run = this.#claim();
       if (!run) break;
-      this.emit('changed');
+      this.notifyChanged();
+      const timeout = new AbortController();
+      const signal = AbortSignal.any([this.#stop.signal, timeout.signal]);
+      let resolveAbort;
+      const abortResult = new Promise(resolve => { resolveAbort = resolve; });
+      signal.addEventListener('abort', () => resolveAbort({
+        status: timeout.signal.aborted ? 'timed_out' : 'stopped',
+      }), { once: true });
+      const timer = setTimeout(() => timeout.abort(), this.#goalRunTimeoutMs);
       try {
-        const result = await this.#controller.dispatchGoal(run.sessionId, run.goal.condition, {
+        const dispatched = this.#controller.dispatchGoal(run.sessionId, run.goal.condition, {
           title: run.goal.title,
           source: { type: 'schedule', id: run.goalId, reason: '执行工作区目标' },
           dispatchId: run.id,
-          signal: this.#stop.signal,
+          signal,
         });
-        this.#finishRun(run, result?.status === 'completed' ? 'completed' : result?.status === 'stopped' ? 'stopped' : 'failed',
-          result?.runId || null);
+        const outcome = await Promise.race([dispatched.then(result => ({ result })), abortResult]);
+        this.#finishRun(run, outcome.status ?? (outcome.result?.status === 'completed' ? 'completed' :
+          outcome.result?.status === 'stopped' ? 'stopped' : 'failed'),
+          outcome.result?.runId || null);
       } catch {
-        this.#finishRun(run, this.#stop.signal.aborted ? 'stopped' : 'failed');
+        this.#finishRun(run, this.#stop.signal.aborted ? 'stopped' : timeout.signal.aborted ? 'timed_out' : 'failed');
+      } finally {
+        clearTimeout(timer);
       }
-      this.emit('changed');
+      this.notifyChanged();
       count++;
     }
     return count;

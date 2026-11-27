@@ -30,21 +30,24 @@ export class ScaError extends Error {
   }
 }
 
-const nativeRuntime = process.env.XDG_RUNTIME_DIR ||
-  (process.platform === 'darwin' ? join(homedir(),'Library','Caches','MingTea','run') : undefined);
+function nativeRuntime() {
+  return process.env.XDG_RUNTIME_DIR ||
+    (process.platform === 'darwin' ? join(homedir(),'Library','Caches','MingTea','run') : undefined);
+}
 
 async function activateBroker() {
+  const runtimeDir = nativeRuntime();
   if (process.platform === 'darwin') {
-    await mkdir(nativeRuntime, {recursive: true, mode: 0o700});
-    await verifyPath(nativeRuntime, 'isDirectory', 0o700);
+    await mkdir(runtimeDir, {recursive: true, mode: 0o700});
+    await verifyPath(runtimeDir, 'isDirectory', 0o700);
     const python = process.env.MING_SCA_PYTHON || 'python3';
     const child = spawn(python,[fileURLToPath(new URL('../bin/sca-service.py',import.meta.url))], {
-      detached: true, stdio: 'ignore', env: {...process.env, XDG_RUNTIME_DIR:nativeRuntime},
+      detached: true, stdio: 'ignore', env: {...process.env, XDG_RUNTIME_DIR:runtimeDir},
     });
     await new Promise((resolve,reject) => { child.once('spawn',resolve); child.once('error',reject); });
     child.unref();
     for (let attempt=0; attempt<40; attempt++) {
-      try { await verifyPath(join(nativeRuntime,'ming-ai','sca.sock'),'isSocket',0o600); return; }
+      try { await verifyPath(join(runtimeDir,'ming-ai','sca.sock'),'isSocket',0o600); return; }
       catch { await new Promise(resolve => setTimeout(resolve,75)); }
     }
     throw new ScaError('broker_unavailable');
@@ -71,14 +74,15 @@ async function openSocket(path, signal) {
   });
 }
 
-export function createBrokerConnection({ runtimeDir = nativeRuntime, activate = activateBroker } = {}) {
+export function createBrokerConnection({ runtimeDir: configuredRuntimeDir, activate = activateBroker } = {}) {
   let activation;
   return async function connect(signal) {
     try {
+      const runtimeDir = configuredRuntimeDir ?? nativeRuntime();
       if (!runtimeDir || !isAbsolute(runtimeDir)) throw new ScaError('broker_unavailable');
       const directory = join(runtimeDir, 'ming-ai');
       const path = join(directory, 'sca.sock');
-      if (process.platform === 'darwin' && runtimeDir === nativeRuntime) await mkdir(runtimeDir, {recursive: true, mode: 0o700});
+      if (process.platform === 'darwin' && runtimeDir === nativeRuntime()) await mkdir(runtimeDir, {recursive: true, mode: 0o700});
       await verifyPath(runtimeDir, 'isDirectory', 0o700);
       const open = async () => {
         await verifyPath(directory, 'isDirectory', 0o700);

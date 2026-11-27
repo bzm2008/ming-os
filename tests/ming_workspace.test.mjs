@@ -116,6 +116,89 @@ test('ideas only batch once per cadence with new allowed progress and survive di
   await store.close();
 });
 
+test('ideas use concrete entities and rotate deterministic templates without duplicate keys', async () => {
+  const { controller, open } = fixture();
+  const store = open();
+  const sessionId = store.mainId();
+  controller.event(sessionId, { seq: 1, kind: 'user', runId: 'ideas', text: '家庭账本目标' });
+  controller.event(sessionId, { seq: 2, kind: 'text', runId: 'ideas', text: '目标「家庭账本」已完成，下一步核对 11 月餐饮支出。' });
+  controller.event(sessionId, { seq: 3, kind: 'end', runId: 'ideas', status: 'completed' });
+  const [idea] = store.home().ideas;
+  assert.ok(idea.summary.includes('家庭账本'));
+  assert.ok(idea.summary.includes('11 月'));
+  assert.ok(idea.dedupKey);
+  assert.equal(idea.generator, 'local-progress-v2');
+  controller.event(sessionId, { seq: 4, kind: 'text', runId: 'ideas-2', text: '目标「家庭账本」已完成，下一步核对 11 月餐饮支出。' });
+  controller.event(sessionId, { seq: 5, kind: 'end', runId: 'ideas-2', status: 'completed' });
+  assert.equal(store.home().ideas.length, 1);
+  await store.close();
+});
+
+test('ideas cover six deterministic templates and keep their concrete source context', async () => {
+  const { controller, open, advance } = fixture();
+  const store = open();
+  const sessionId = store.mainId();
+  const cases = [
+    ['核对后续行动', '目标「家庭账本」还有待办：核对餐饮分类。'],
+    ['记录方案取舍', '《出差预算》比较了经济与灵活方案。'],
+    ['归档项目资料', '《项目复盘.md》已整理三位客户访谈记录。'],
+    ['复核周期数据', '11 月家庭账本收入 12000 元、支出 8200 元。'],
+    ['补充验证步骤', 'ming-os Android 构建验证通过，需检查测试覆盖。'],
+    ['整理进展交接', '任务面板已完成 CSV 导出。'],
+  ];
+  let seq = 0;
+  const actual = [];
+  for (const [title, summary] of cases) {
+    if (seq) advance(86_400_001);
+    const runId = 'template-' + seq;
+    controller.event(sessionId, { seq: ++seq, kind: 'text', runId, text: summary });
+    controller.event(sessionId, { seq: ++seq, kind: 'end', runId, status: 'completed' });
+    const generated = store.home().ideas.find(idea => idea.summary.includes(summary));
+    assert.ok(generated, summary);
+    assert.equal(generated.title, title);
+    assert.equal(generated.generator, 'local-progress-v2');
+    assert.ok(generated.dedupKey);
+    actual.push(generated.dedupKey);
+  }
+  assert.equal(new Set(actual).size, cases.length);
+  await store.close();
+});
+
+test('system-owned goals cannot be paused or edited by ordinary workspace actions', async () => {
+  const { directory, open } = fixture();
+  const store = open();
+  const goal = store.saveGoal({ title: '设备维护', condition: '检查同步服务' });
+  const db = new DatabaseSync(join(directory, 'workspace.sqlite3'));
+  db.prepare('UPDATE workspace_goals SET systemOwned=1 WHERE id=?').run(goal.id);
+  db.close();
+  assert.throws(() => store.goalStatus({ id: goal.id, status: 'paused' }), /系统目标/u);
+  assert.throws(() => store.queueGoal({ id: goal.id }), /系统目标/u);
+  assert.throws(() => store.saveGoal({ id: goal.id, title: '改写', condition: '改写内容' }), /系统目标/u);
+  assert.equal(store.goals().find(row => row.id === goal.id).systemOwned, true);
+  await store.close();
+});
+
+test('a running goal records a timeout terminal state when its execution exceeds the deadline', async () => {
+  const { directory, controller, open, now } = fixture({ goalRunTimeoutMs: 1 });
+  const store = open();
+  const goal = store.saveGoal({ title: '慢速同步', condition: '完成同步', dueAt: new Date(now()).toISOString() });
+  let aborted = false;
+  controller.dispatchGoal = async (_, prompt, { signal }) => {
+    signal.addEventListener('abort', () => { aborted = true; }, { once: true });
+    return new Promise(() => {});
+  };
+  await store.tick();
+  const db = new DatabaseSync(join(directory, 'workspace.sqlite3'), { readOnly: true });
+  const run = db.prepare('SELECT status,finishedAt FROM workspace_goal_runs WHERE goalId=?').get(goal.id);
+  db.close();
+  assert.equal(aborted, true);
+  assert.equal(run.status, 'timed_out');
+  assert.ok(run.finishedAt);
+  assert.equal(store.goals().find(row => row.id === goal.id).status, 'failed');
+  assert.equal(store.activities({ kind: 'goal' }).find(row => row.title === '慢速同步').status, 'timed_out');
+  await store.close();
+});
+
 test('ideas retain their decision source, deduplicate recurring progress, and dispatch only on explicit execution', async () => {
   const { controller, open, advance } = fixture();
   const store = open();
@@ -152,6 +235,22 @@ test('ideas retain their decision source, deduplicate recurring progress, and di
   assert.equal(store.home().ideas.length, 0);
   assert.equal(store.ideas({ includeArchived: true }).find(row => row.id === expiring.id).status, 'expired');
   await store.close();
+});
+
+test('workspace revision advances with change notices, persists and is included in home snapshots', async () => {
+  const { directory, open } = fixture();
+  const store = open();
+  const first = store.home().revision;
+  let notice;
+  store.on('changed', detail => { notice = detail; });
+  store.notifyChanged({ scope: 'test' });
+  assert.equal(notice.revision, first + 1);
+  assert.equal(notice.scope, 'test');
+  assert.equal(store.home().revision, first + 1);
+  await store.close();
+  const reopened = open();
+  assert.equal(reopened.home().revision, first + 1);
+  await reopened.close();
 });
 
 test('activity capture is replay safe and exposes searchable run and source links', async () => {
@@ -287,7 +386,13 @@ test('workspace upgrades a version-zero database and rejects unsupported future 
   assert.equal(upgraded.home().prefs.cadence, 'weekly');
   await upgraded.close();
   db = new DatabaseSync(path);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 2);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+  db.exec('ALTER TABLE workspace_goals DROP COLUMN systemOwned; PRAGMA user_version=2');
+  db.close();
+  const fromVersionTwo = open();
+  await fromVersionTwo.close();
+  db = new DatabaseSync(path);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
   db.exec('PRAGMA user_version=999');
   db.close();
   assert.throws(open, /更新版本/);

@@ -18,7 +18,7 @@ export default function (pi: ExtensionAPI) {
   pi.on('before_agent_start', (event) => { prompt = event.messageType === 'user' ? event.prompt : ''; });
   pi.on('agent_start', () => {
     if (active) return;
-    const trigger = desktopSource?.type === 'schedule' || desktopSource?.type === 'event' ? desktopSource.type : 'pi';
+    const trigger = ['schedule', 'event', 'resume'].includes(desktopSource?.type) ? desktopSource.type : 'pi';
     const reason = desktopSource ? [desktopSource.id && `goal=${desktopSource.id}`, desktopSource.reason].filter(Boolean).join(' ') : '';
     active = db().begin(prompt || 'Pi agent turn', replay ? 'rerun' : trigger, replay?.jobId,
       replay ? `Rerun requested for job_id ${replay.jobId}` : reason || null,

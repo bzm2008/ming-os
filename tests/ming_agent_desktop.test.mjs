@@ -236,6 +236,13 @@ test('桌面会话在进程间恢复模型上下文和事件序号，并保留�
     const goalAudit = new DatabaseSync(join(state, 'tasks.sqlite3'), {readOnly: true});
     assert.deepEqual({...goalAudit.prepare('SELECT source, trigger_source, trigger_reason FROM runs WHERE run_id=?').get(goal.runId)},
       {source: 'schedule', trigger_source: 'schedule', trigger_reason: 'goal=goal-1'});
+    const resumed = await controller.dispatchGoal(timeline.id, 'resume scheduled work', {
+      title: '恢复计划', source: { type: 'resume', id: 'goal-2' }, dispatchId: 'goal-2#resume',
+    });
+    const resumeEvent = controller.openSession(timeline.id).events.find(event => event.runId === resumed.runId && event.kind === 'task');
+    assert.equal(resumeEvent.source.type, 'resume');
+    assert.deepEqual({...goalAudit.prepare('SELECT source, trigger_source, trigger_reason FROM runs WHERE run_id=?').get(resumed.runId)},
+      {source: 'resume', trigger_source: 'resume', trigger_reason: 'goal=goal-2'});
     goalAudit.close();
 
     const restarting = controller.send(id, 'stop after first chunk');
@@ -280,6 +287,64 @@ test('桌面会话在进程间恢复模型上下文和事件序号，并保留�
     await rm(state, {recursive: true, force: true});
     await rm(runtime, {recursive: true, force: true});
   }
+});
+
+test('动态引用结构化持久化并以可解析边界传给 Pi', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'ming-desktop-reference-'));
+  const runtime = await mkdtemp('/tmp/ming-desktop-reference-');
+  const previousState = process.env.MING_AGENT_STATE_DIR;
+  const previousRuntime = process.env.XDG_RUNTIME_DIR;
+  process.env.MING_AGENT_STATE_DIR = state;
+  process.env.XDG_RUNTIME_DIR = runtime;
+  const socketPath = join(runtime, 'ming-ai', 'sca.sock');
+  await mkdir(join(runtime, 'ming-ai'), { mode: 0o700 });
+  const received = [];
+  const server = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const last = payload.messages.findLast((message) => message.role === 'user');
+    received.push(typeof last.content === 'string' ? last.content : last.content
+      .filter((part) => part.type === 'text').map((part) => part.text).join(''));
+    const chunk = (delta, finish_reason = null) => 'data: ' + JSON.stringify({ id: 'fixture',
+      object: 'chat.completion.chunk', model: payload.model,
+      choices: [{ index: 0, delta, finish_reason }] }) + '\n\n';
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.end(chunk({ role: 'assistant', content: '我会结合这条动态继续处理。' }) +
+      chunk({}, 'stop') + 'data: [DONE]\n\n');
+  });
+  server.listen(socketPath);
+  await once(server, 'listening');
+  await chmod(socketPath, 0o600);
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    if (previousState === undefined) delete process.env.MING_AGENT_STATE_DIR;
+    else process.env.MING_AGENT_STATE_DIR = previousState;
+    if (previousRuntime === undefined) delete process.env.XDG_RUNTIME_DIR;
+    else process.env.XDG_RUNTIME_DIR = previousRuntime;
+    await rm(state, { recursive: true, force: true });
+    await rm(runtime, { recursive: true, force: true });
+  });
+
+  const { DesktopController } = await import(controllerUrl);
+  const controller = new DesktopController();
+  t.after(() => controller.close());
+  const sessionId = controller.createSession().id;
+  const target = { type: 'feed_unit', unitId: 'feed-123', text: '周预算建议为 300 元。' };
+  const events = await sendAndSettle(controller, sessionId, '请按这条动态更新预算。', { replyToTarget: target });
+
+  assert.deepEqual(events[0].replyToTarget, target);
+  assert.match(events[0].text, /引用动态（feed-123）/);
+  const history = new DatabaseSync(join(state, 'desktop', 'events.sqlite3'), { readOnly: true });
+  const stored = history.prepare('SELECT text,reply_to_target FROM desktop_runs WHERE id=?').get(events[0].runId);
+  assert.equal(stored.text, '请按这条动态更新预算。');
+  assert.deepEqual(JSON.parse(stored.reply_to_target), target);
+  history.close();
+
+  const wire = received.at(-1);
+  assert.match(wire, /^MING_USER_MESSAGE_V1\n/u);
+  const envelope = JSON.parse(wire.slice('MING_USER_MESSAGE_V1\n'.length));
+  assert.deepEqual(envelope, { text: '请按这条动态更新预算。', reply_to_target: target });
 });
 
 test('受限读取识别同一私有目录的路径别名，并拒绝范围外的文件', async () => {
@@ -438,7 +503,7 @@ async function launchWorker(state, preload, text) {
   }
 }
 
-async function sendAndSettle(controller, sessionId, text) {
+async function sendAndSettle(controller, sessionId, text, options = {}) {
   const events = [];
   const done = Promise.withResolvers();
   const listener = (event) => {
@@ -449,7 +514,7 @@ async function sendAndSettle(controller, sessionId, text) {
   controller.on('event', listener);
   const timeout = setTimeout(() => done.reject(new Error('Pi run did not settle')), 10_000);
   try {
-    const {runId} = await controller.send(sessionId, text);
+    const {runId} = await controller.send(sessionId, text, options);
     await done.promise;
     assert.ok(events.every((event) => event.runId === runId));
     assert.equal(events.at(-1).status, 'completed', JSON.stringify(events));

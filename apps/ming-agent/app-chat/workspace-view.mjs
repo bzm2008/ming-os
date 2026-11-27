@@ -10,7 +10,7 @@ export const destinations = {
 export const workspaceStatuses = {
   active: '进行中', paused: '已暂停', completed: '已完成', queued: '排队中',
   running: '正在处理', waiting: '等待授权', approval: '等待授权', pending: '待处理',
-  scheduled: '已计划', failed: '失败', denied: '已拒绝', timeout: '已超时', stopped: '已停止',
+  scheduled: '已计划', failed: '失败', denied: '已拒绝', timeout: '已超时', timed_out: '执行超时', stopped: '已停止',
   accepted: '已采纳', dismissed: '已忽略', saved: '已保存', allowed: '已允许',
   available: '可采纳', expired: '已过期', pinned: '已置顶',
 };
