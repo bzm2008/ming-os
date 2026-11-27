@@ -2,9 +2,11 @@
 set -euo pipefail
 
 echo "[09_ai_services] Installing on-demand Ming D-Bus services"
-system_dir="/tmp/ming-build/system"
+system_dir="${1:-/tmp/ming-build/system}"
 
-apt-get install -y python3-dbus
+# GNOME Keyring provides the desktop session's D-Bus-activated Secret Service.
+apt-get install -y python3-dbus python3-aiohttp python3-gi gir1.2-gtk-4.0 \
+    libglib2.0-bin libsecret-tools gnome-keyring
 
 install -d -m 0755 \
     /usr/local/lib/ming-os \
@@ -12,6 +14,7 @@ install -d -m 0755 \
     /usr/lib/systemd/user
 
 install -m 0755 "${system_dir}/ming-ai/ming-ai" /usr/local/lib/ming-os/ming-ai
+install -m 0644 "${system_dir}/ming-ai/ming_sca.py" /usr/local/lib/ming-os/ming_sca.py
 install -m 0644 "${system_dir}/ming-ai/ming-ai.service" /usr/lib/systemd/user/ming-ai.service
 install -m 0644 "${system_dir}/ming-ai/os.ming.AI1.service" /usr/share/dbus-1/services/os.ming.AI1.service
 

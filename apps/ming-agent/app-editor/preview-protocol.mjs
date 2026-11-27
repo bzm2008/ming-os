@@ -1,4 +1,5 @@
 export const previewProtocolVersion = 2;
+export const maxPreviewDataBytes = 64 * 1024;
 
 export function hostReply(request, frameSecret) {
   if (typeof frameSecret !== 'string' || !frameSecret || request?.frameSecret !== frameSecret ||

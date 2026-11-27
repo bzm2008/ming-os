@@ -362,6 +362,16 @@ CREATE TABLE activities (
 
 **50 个软件清单**：
 
+商店侧栏的「精选 50 款」支持离线浏览、按分类筛选和按中英文名称搜索。清单由
+`assets/ming-store-catalog/featured.json` 提供；可用 `ming-store --featured` 导出 JSON，
+或用 `ming-store --featured --search 微信` 筛选条目及其已配置的来源引用。
+有来源的条目在详情中检查本机目录和安装状态；APT 安装取决于当前仓库的可用版本，
+厂商与 Wine 入口按各自的安装说明执行。未接入来源的条目仅供浏览，Wine 入口不代表已通过兼容性测试。
+
+- **覆盖**：原有静态 Provider 覆盖清单中的 13 款；现有 23 款配置了静态来源，Telegram 另按本机 Debian AppStream 目录匹配。其余 26 款只列入精选清单，尚未上架。
+- **新增来源**：Debian APT 增补 Firefox ESR、Git、MPV、7-Zip 命令行版、Steam；厂商目录增补 Chrome、Edge、VS Code、DBeaver、Obsidian、Zoom 的官网及本地 DEB 入口。厂商软件不会由商店自动下载。
+- **Wine 验收**：可筛选「Wine 兼容入口」。微信和 QQ 目前走通用 Wine、使用用户自备安装包；没有配置 deepin-wine。安装器为每个应用分配独立前缀，但没有微信或 QQ 的实机安装、启动及登录记录，暂不标记为「已测试的 Windows 程序」。
+
 | 类别 | 软件（8+10+5+8+7+8+2+2 = 50） |
 |---|---|
 | **社交（8）** | 微信、QQ、钉钉、企业微信、飞书、腾讯会议、Zoom、Telegram |

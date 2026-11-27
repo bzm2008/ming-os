@@ -19,6 +19,12 @@ INTERFACE = BUS_NAME
 SCOPES = {"once", "session", "task", "timed", "forever"}
 POLICY_DB = os.path.expanduser("~/.config/ming/sentinel.db")
 UNKNOWN_FIELD = "未提供"
+APP_OPERATIONS = {
+    "create_app": ("创建小程序", "name", "小程序名称"),
+    "edit_app": ("修改小程序", "app_id", "小程序 ID"),
+    "delete_app": ("删除小程序", "app_id", "小程序 ID"),
+    "preview_app": ("打开小程序", "app_id", "小程序 ID"),
+}
 
 
 def approval_fields(operation, details):
@@ -33,6 +39,16 @@ def approval_fields(operation, details):
     def flag(value):
         return ("是" if value else "否") if isinstance(value, int) and value in (0, 1) else UNKNOWN_FIELD
 
+    if operation in APP_OPERATIONS:
+        _, key, label = APP_OPERATIONS[operation]
+        args = details.get("args")
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except (ValueError, RecursionError):
+                args = None
+        value = args.get(key) if isinstance(args, dict) else details.get(key)
+        return [(label, value if isinstance(value, str) and value else UNKNOWN_FIELD)]
     if operation == "file.write" or operation.startswith("file.write."):
         content = details.get("content")
         if isinstance(content, str):
@@ -204,6 +220,7 @@ class Sentinel:
     @staticmethod
     def _show_dialog(operation, details):
         fields = approval_fields(operation, details)
+        title = APP_OPERATIONS[operation][0] if operation in APP_OPERATIONS else operation
         can_snooze = snooze_seconds(details) is not None
         original = json.dumps(details, ensure_ascii=False, indent=2, default=json_fallback)
         original_values = json.loads(original)
@@ -227,7 +244,7 @@ class Sentinel:
                 content.set_margin_bottom(18)
                 content.set_margin_start(18)
                 content.set_margin_end(18)
-                content.append(Gtk.Label(label=operation, xalign=0, wrap=True))
+                content.append(Gtk.Label(label=title, xalign=0, wrap=True))
                 labels = []
                 if fields:
                     summary = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -320,6 +337,7 @@ class Sentinel:
             application.connect("activate", activate)
 
             def dismiss():
+                result['choice'] = 'timeout'
                 application.quit()
                 return GLib.SOURCE_CONTINUE
 
@@ -334,7 +352,7 @@ class Sentinel:
         try:
             summary = "\n\n".join(f"{label}\n{value}" for label, value in fields) if fields else original[:3000]
             command = ["zenity", "--question", "--title=Ming 权限审批",
-                       "--text=" + operation + "\n\n" + summary,
+                       "--text=" + title + "\n\n" + summary,
                        "--no-markup", "--ok-label=允许一次", "--cancel-label=拒绝"]
             if can_snooze:
                 command.append("--extra-button=稍后再问")
@@ -342,7 +360,9 @@ class Sentinel:
             if can_snooze and result.stdout.strip() == "稍后再问":
                 return "snooze", None
             return ("once", None) if result.returncode == 0 else ("deny", None)
-        except (OSError, ValueError, subprocess.TimeoutExpired):
+        except subprocess.TimeoutExpired:
+            return 'timeout', None
+        except (OSError, ValueError):
             return "deny", None
 
     def request(self, operation, details, actor="unknown"):
@@ -393,6 +413,8 @@ class Sentinel:
             self._audit(database, operation, decision, scope, actor, audit_details)
         if prompted and decision != "deny" and scope in {"session", "task"}:
             {"session": self.session, "task": self.task}[scope][operation] = "allow"
+        if prompted and chosen_scope == 'timeout':
+            return False, {'status': 'timeout'}
         return decision != "deny", modified if isinstance(modified, dict) else {}
 
 

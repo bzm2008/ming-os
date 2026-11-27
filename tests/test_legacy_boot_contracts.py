@@ -53,14 +53,16 @@ class LegacyBootContractTests(unittest.TestCase):
             "LABEL radeon-gcn",
             "LABEL surface",
             "LABEL mac",
-            "MENU LABEL 启动/安装 Ming OS",
-            "MENU LABEL 安全显卡模式",
-            "MENU LABEL Radeon 传统显卡模式",
-            "MENU LABEL Radeon GCN 尝试模式",
-            "MENU LABEL Surface Pro 兼容模式",
-            "MENU LABEL Mac EFI / MacBook 兼容模式",
+            "MENU LABEL Boot / Install Ming OS",
+            "MENU LABEL Safe Graphics Mode",
+            "MENU LABEL Radeon Legacy Graphics Mode",
+            "MENU LABEL Radeon GCN Compatibility Mode",
+            "MENU LABEL Surface Pro Compatibility Mode",
+            "MENU LABEL Mac EFI / MacBook Compatibility Mode",
         ):
             self.assertIn(marker, isolinux)
+        self.assertIn("MENU TITLE Ming OS Boot Menu", isolinux)
+        self.assertNotRegex(isolinux, r"[^\x00-\x7f]")
         self.assertIn("nomodeset", isolinux)
         self.assertIn("acpi_osi=Darwin", isolinux)
 

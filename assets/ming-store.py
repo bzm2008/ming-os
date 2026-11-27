@@ -60,9 +60,10 @@ TOKENS = load_ui_tokens()
 
 APP_NAME = "Ming 应用商店"
 APP_ID = "cn.sca.ming.Store"
-NAVIGATION = ("home", "categories", "installed", "updates", "failures")
+NAVIGATION = ("home", "featured", "categories", "installed", "updates", "failures")
 NAVIGATION_LABELS = {
     "home": "首页",
+    "featured": "精选 50 款",
     "categories": "分类",
     "installed": "已安装",
     "updates": "更新",
@@ -82,6 +83,7 @@ SECTION_PROVIDERS = {
 }
 OFFICIAL_LINK_HOSTS = {
     "github.com", "linux.weixin.qq.com", "linux.wps.cn", "im.qq.com", "www.dingtalk.com",
+    "www.google.com", "www.microsoft.com", "code.visualstudio.com", "dbeaver.io", "obsidian.md", "zoom.us",
 }
 # Keep remote catalog data from selecting arbitrary or missing icon names.  The
 # aliases below are names shipped by the standard Debian icon themes; unknown
@@ -626,6 +628,39 @@ class StoreController:
         if source_id is not None and source_id not in self.core.ALLOWED_PROVIDERS:
             raise ValueError("软件来源无效。")
         return self.catalog.search(str(query or "").strip(), source_id=source_id)
+
+    def featured_apps(self, query="", category=None, wine_only=False):
+        terms = str(query or "").casefold().split()
+        result = []
+        for entry in self.core.load_featured_catalog():
+            if category is not None and entry["category"] != category:
+                continue
+            if wine_only and not any(source_id == "wine-official" for source_id, _app_id in entry["sources"]):
+                continue
+            search_text = " ".join((entry["name"], entry["category"], *entry["aliases"],
+                                    *(app_id for _source_id, app_id in entry["sources"]))).casefold()
+            if all(term in search_text for term in terms):
+                result.append(entry)
+        return result
+
+    def featured_variants(self, entry):
+        variants = []
+        for source_id, app_id in entry["sources"]:
+            variant = {"source_id": source_id, "app_id": app_id, "item": None}
+            try:
+                provider = self.catalog.registry.get(source_id)
+                item = provider.get(app_id)
+                state = provider.installed_state(app_id)
+                if source_id == "debian-apt" and not state.get("installed"):
+                    resolved = provider.resolve(app_id)
+                    item["resolved_version"] = resolved["resolved_version"]
+                variant["item"] = {**item, "_installed_state": state}
+            except KeyError:
+                variant["reason"] = "当前来源目录没有此软件。"
+            except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as exc:
+                variant["reason"] = str(exc) or "来源暂不可用。"
+            variants.append(variant)
+        return variants
 
     @staticmethod
     def providers_for_section(section):
@@ -1204,6 +1239,16 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     search = Gtk.SearchEntry(placeholder_text="搜索软件")
     search.set_text(initial_query)
     source = Gtk.DropDown.new_from_strings(list(source_labels_for_section("official")))
+    try:
+        featured_categories = tuple(dict.fromkeys(
+            entry["category"] for entry in controller.featured_apps()))
+    except controller.core.InvalidCatalog:
+        featured_categories = ()
+    featured_category = Gtk.DropDown.new_from_strings(["全部分类", *featured_categories, "Wine 兼容入口"])
+    featured_category.set_visible(False)
+    featured_back = Gtk.Button(icon_name="go-previous-symbolic")
+    featured_back.set_tooltip_text("返回精选清单")
+    featured_back.set_visible(False)
     section_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
     section_box.add_css_class("ming-store-section-toggle")
     section_official = Gtk.Label(label=STORE_SECTION_LABELS["official"])
@@ -1216,9 +1261,11 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     for margin in ("start", "end", "top", "bottom"):
         getattr(controls, "set_margin_" + margin)(8 if margin in ("top", "bottom") else 12)
     search.set_hexpand(True)
+    controls.append(featured_back)
     controls.append(section_box)
     controls.append(search)
     controls.append(source)
+    controls.append(featured_category)
     controls.append(refresh_catalog)
 
     split = Adw.OverlaySplitView()
@@ -1412,6 +1459,10 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         if controller.live_mode():
             button.set_sensitive(False)
             button.set_tooltip_text("Live 模式只能浏览，请先安装系统并完成账户设置。")
+        elif action == "remove" and item.get("protected"):
+            button.set_sensitive(False)
+            button.set_label("系统组件")
+            button.set_tooltip_text("此软件由系统管理，不能卸载。")
         elif (not item.get("enabled", True)
               and item.get("installation_mode") != "user-provided"):
             button.set_sensitive(False)
@@ -1496,7 +1547,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         if item.get("installation_note"):
             add_message("安装说明", str(item["installation_note"]))
 
-    def add_software_row(item, forced_action=None):
+    def add_software_row(item, forced_action=None, open_detail=None):
         source_name = SOURCES.get(item.get("source_id"), item.get("source_id", ""))
         version = item.get("available_version") or item.get("installed_version") or item.get("version") or ""
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -1530,7 +1581,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         summary_label.add_css_class("ming-store-card-summary")
         card.append(summary_label)
         meta = Gtk.Label(
-            label="%s · %s · %s" % (
+            label=item.get("featured_label") or "%s · %s · %s" % (
                 item.get("package_name", item.get("app_id", "")),
                 version or "待解析", source_name,
             ), xalign=0,
@@ -1550,7 +1601,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         card._status_label = status_label
         detail = Gtk.Button(icon_name="go-next-symbolic", valign=Gtk.Align.CENTER)
         detail.set_tooltip_text("查看软件详情与来源")
-        detail.connect("clicked", lambda _button: build_detail(item))
+        detail.connect("clicked", lambda _button: open_detail() if open_detail else build_detail(item))
         action_box.append(detail)
         if item.get("app_id") and item.get("source_id"):
             action_button(card, item, forced_action=forced_action)
@@ -1685,6 +1736,59 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             GLib.idle_add(apply_refresh)
 
         threading.Thread(target=worker, name="ming-store-home-loader", daemon=True).start()
+
+    def show_featured_detail(entry):
+        featured_back.set_visible(True)
+        if not entry["sources"]:
+            page_generation["value"] += 1
+            clear_results()
+            add_message(entry["name"], "尚未接入可用的商店来源。", tone="empty")
+            return
+
+        def render_variants(variants):
+            add_message(entry["name"], entry["category"])
+            for variant in variants:
+                source_name = SOURCES[variant["source_id"]]
+                item = variant["item"]
+                if item is None:
+                    add_message(source_name, variant["reason"], tone="warning")
+                    continue
+                state = item["_installed_state"]
+                version = state.get("version") if state.get("installed") else item.get("resolved_version")
+                details = [source_name]
+                if version:
+                    details.append(("已安装 " if state.get("installed") else "可用版本 ") + version)
+                if variant["source_id"] == "wine-official":
+                    details.append("Windows 兼容入口，非兼容性认证")
+                if item.get("installation_note"):
+                    details.append(item["installation_note"])
+                row = add_message(item["name"], " · ".join(details))
+                action_button(row, item)
+
+        load_page_async(lambda: controller.featured_variants(entry), render_variants,
+                        entry["name"], "尚未接入可用的商店来源。")
+
+    def show_featured():
+        featured_back.set_visible(False)
+        page_generation["value"] += 1
+        clear_results()
+        selected = featured_category.get_selected()
+        category = featured_categories[selected - 1] if 0 < selected <= len(featured_categories) else None
+        try:
+            entries = controller.featured_apps(search.get_text(), category,
+                                               wine_only=selected == len(featured_categories) + 1)
+        except controller.core.InvalidCatalog as exc:
+            add_message("精选目录暂不可用", str(exc), tone="error")
+            return
+        if not entries:
+            add_message("没有匹配的软件", "试试其他名称或分类。", tone="empty")
+        for entry in entries:
+            status = "已有来源入口" if entry["sources"] else "尚未上架"
+            add_software_row(
+                {"name": entry["name"], "summary": " / ".join(entry["aliases"]) or entry["category"],
+                 "featured_label": " · ".join((entry["category"], status))},
+                open_detail=lambda selected_entry=entry: show_featured_detail(selected_entry),
+            )
 
     def show_categories():
         page_generation["value"] += 1
@@ -1852,8 +1956,15 @@ def _build_window(application, controller, initial_query="", local_deb=None):
 
     def show_page(name):
         current_page["name"] = name
+        is_featured = name == "featured"
+        featured_category.set_visible(is_featured)
+        featured_back.set_visible(False)
+        section_box.set_visible(not is_featured)
+        source.set_visible(not is_featured)
+        refresh_catalog.set_visible(not is_featured)
         {
             "home": show_home,
+            "featured": show_featured,
             "categories": show_categories,
             "installed": show_installed,
             "updates": show_updates,
@@ -1867,10 +1978,19 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             show_page(getattr(row, "page_name", "home"))
 
     sidebar.connect("row-selected", on_navigation)
-    search.connect("search-changed", lambda *_args: show_home() if current_page["name"] == "home" else None)
+    def on_search_changed(*_args):
+        if current_page["name"] == "featured":
+            show_featured()
+        elif current_page["name"] == "home":
+            show_home()
+
+    search.connect("search-changed", on_search_changed)
+    featured_category.connect("notify::selected", lambda *_args: show_featured())
+    featured_back.connect("clicked", lambda _button: show_featured())
     source.connect("notify::selected", lambda *_args: show_home() if current_page["name"] == "home" else None)
     def refresh_current_catalog(_button):
         refresh_catalog.set_sensitive(False)
+        generation = page_generation["value"]
         def worker():
             error = None
             try:
@@ -1880,6 +2000,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
 
             def finish():
                 refresh_catalog.set_sensitive(True)
+                if generation != page_generation["value"]:
+                    return False
                 if error:
                     clear_results()
                     add_message("来源暂不可用", error, tone="error")
@@ -1959,10 +2081,18 @@ def run_gui(initial_query="", local_deb=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=APP_NAME)
     parser.add_argument("--search", default="")
+    parser.add_argument("--featured", action="store_true", help="输出精选软件清单（JSON）")
     parser.add_argument("--inspect-deb")
     parser.add_argument("--local-deb")
     parser.add_argument("--status", action="store_true")
     args = parser.parse_args(argv)
+    if args.featured:
+        try:
+            print(json.dumps(StoreController().featured_apps(args.search), ensure_ascii=False, indent=2))
+        except (OSError, RuntimeError, ValueError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        return 0
     if args.status:
         print(json.dumps(gtk_dependency_status(), ensure_ascii=False))
         return 0

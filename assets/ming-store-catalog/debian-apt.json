@@ -8,6 +8,48 @@
   },
   "applications": [
     {
+      "app_id": "firefox-esr",
+      "name": "Firefox ESR",
+      "package_name": "firefox-esr",
+      "version": "candidate",
+      "architectures": ["amd64"],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "MPL-2.0",
+      "categories": ["浏览器"],
+      "desktop_ids": ["firefox-esr.desktop"],
+      "identity": {"type": "apt-repository-signature", "required": true},
+      "enabled": true,
+      "protected": true
+    },
+    {
+      "app_id": "git", "name": "Git", "package_name": "git",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "GPL-2.0-only", "categories": ["开发"], "desktop_ids": [],
+      "summary": "分布式版本控制命令行工具。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "mpv", "name": "MPV", "package_name": "mpv",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "GPL-2.0-or-later", "categories": ["影音"], "desktop_ids": ["mpv.desktop"],
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "7zip", "name": "7-Zip（命令行）", "package_name": "7zip",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看 Debian 软件包许可说明", "categories": ["工具"], "desktop_ids": [],
+      "summary": "用于压缩和解压归档文件的命令行工具。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "steam-installer", "name": "Steam", "package_name": "steam-installer",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Steam 客户端适用 Valve 许可协议", "categories": ["游戏"], "desktop_ids": ["steam.desktop"],
+      "installation_note": "取决于系统 APT 源及依赖；首次启动还需联网下载 Steam 客户端。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
       "app_id": "vlc",
       "name": "VLC 媒体播放器",
       "package_name": "vlc",

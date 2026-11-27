@@ -1,0 +1,188 @@
+package systems.ming.assistant
+
+import android.os.SystemClock
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+private val json = "application/json".toMediaType()
+internal val imId = Regex("[A-Za-z0-9_-]{1,160}")
+
+internal data class ImAccess(val hub: HttpUrl, val token: String, val expiresAt: Long? = null)
+
+internal data class ScaWorkspace(
+    val access: ImAccess,
+    val userId: String,
+    val username: String
+)
+
+internal data class ScaUsage(
+    val planName: String,
+    val used: Double?,
+    val limit: Double?,
+    val remaining: Double?,
+    val currency: String?,
+    val autoFreeRemaining: Long?,
+    val paid: Boolean
+)
+
+internal data class ScaModel(val id: String, val name: String, val available: Boolean)
+
+internal data class ScaDevice(
+    val code: String,
+    val userCode: String,
+    val verification: HttpUrl,
+    val interval: Long,
+    val expiresAt: Long
+)
+
+internal class ScaLoginExpired : IOException("SCA 登录已过期，请重新授权。")
+internal class ImTicketRejected : IOException("IM 票据已失效，请重新连接。")
+
+internal class MingScaClient(private val origin: HttpUrl = "https://sca-hub.cn/".toHttpUrl()) {
+    private val http = OkHttpClient.Builder()
+        .callTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .build()
+
+    suspend fun startDeviceLogin(): ScaDevice {
+        val result = request(sca("device"), "暂时无法开始 SCA 授权。", post = true)
+        val code = result.getString("deviceCode").also { require(imId.matches(it)) }
+        val verification = result.getString("verificationUrl").toHttpUrl()
+        require(verification.scheme == origin.scheme && verification.host == origin.host &&
+            verification.port == origin.port && verification.username.isEmpty() && verification.password.isEmpty())
+        return ScaDevice(code, result.getString("userCode"), verification,
+            result.optLong("interval", 3).coerceIn(2, 30) * 1000,
+            SystemClock.elapsedRealtime() + result.optLong("expiresIn", 600).coerceIn(1, 600) * 1000)
+    }
+
+    suspend fun pollDevice(device: ScaDevice): JSONObject =
+        request(sca("device", device.code), "正在等待 SCA 授权响应。")
+
+    suspend fun exchange(bearer: String): ScaWorkspace {
+        val result = request(sca("im", "session"), "SCA 暂时无法连接个人 IM 工作区。", bearer, post = true, scaBearer = true)
+        val target = result.getString("hubUrl").toHttpUrl()
+        require(isImOrigin(target) && target.encodedPath == "/")
+        val token = result.getString("token").also { require(isBearer(it)) }
+        val user = result.getJSONObject("user")
+        val id = user.getString("id").also { require(imId.matches(it)) }
+        val expiresIn = result.getLong("expiresIn").also { require(it in 1..300) }
+        val expiresAt = SystemClock.elapsedRealtime() + expiresIn * 1000
+        return ScaWorkspace(ImAccess(target, token, expiresAt), id, user.optString("username"))
+    }
+
+    suspend fun sessions(access: ImAccess): List<MingSession> {
+        val value = request(access.hub.resolve("/api/sessions")!!, "会话列表读取失败。", access.token)
+        val items = value.getJSONArray("sessions")
+        return (0 until items.length()).map { index ->
+            val item = items.getJSONObject(index)
+            MingSession(item.getString("id").also { require(imId.matches(it)) }, item.optString("title", "新的对话"))
+        }
+    }
+
+    suspend fun createSession(access: ImAccess): MingSession {
+        val item = request(access.hub.resolve("/api/sessions")!!, "暂时无法新建会话。", access.token, post = true)
+        return MingSession(item.getString("id").also { require(imId.matches(it)) }, item.optString("title", "新的对话"))
+    }
+
+    suspend fun usage(bearer: String): ScaUsage {
+        val url = origin.newBuilder().addPathSegments("api/dev-api/software-auto/v1/usage").build()
+        val value = request(url, "暂时无法读取主站套餐用量。", bearer, scaBearer = true)
+        val paid = value.optString("mode") == "paid"
+        val quota = if (paid) value.optJSONObject("quota") else value.optJSONObject("quota") ?: value
+        val plan = if (paid) value.optJSONObject("tier") else value.optJSONObject("plan")
+        val autoFree = value.optJSONObject("auto_free")
+        return ScaUsage(
+            planName = plan?.optString("name")?.takeIf(String::isNotBlank)
+                ?: plan?.optString("key")?.takeIf(String::isNotBlank)
+                ?: if (paid) "付费套餐" else "免费套餐",
+            used = quota?.firstFinite("used_rmb", "monthly_used", "used"),
+            limit = quota?.firstFinite("budget_rmb", "monthly_limit", "limit"),
+            remaining = quota?.firstFinite("remaining_rmb", "monthly_remaining", "remaining"),
+            currency = if (paid) "CNY" else null,
+            autoFreeRemaining = autoFree?.optLong("remaining")?.takeIf { autoFree.has("remaining") },
+            paid = paid
+        )
+    }
+
+    suspend fun models(bearer: String): List<ScaModel> {
+        val url = origin.newBuilder().addPathSegments("api/dev-api/software-auto/v1/models").build()
+        val value = request(url, "暂时无法读取主站模型列表。", bearer, scaBearer = true)
+        val data = value.optJSONArray("data") ?: throw IOException("主站模型列表格式无效。")
+        val models = (0 until data.length()).mapNotNull { index ->
+            val item = data.optJSONObject(index) ?: return@mapNotNull null
+            val id = item.optString("id").takeIf { it.isNotBlank() && it.length <= 256 } ?: return@mapNotNull null
+            ScaModel(id, item.optString("display_name").takeIf { it.isNotBlank() } ?: id,
+                item.optBoolean("available", true))
+        }.take(100)
+        return if (models.any { it.id == "auto" }) models else listOf(ScaModel("auto", "Auto", true)) + models
+    }
+
+    private fun sca(vararg path: String): HttpUrl = origin.newBuilder().addPathSegments("api/ming-agent/auth").apply {
+        path.forEach { addPathSegment(it) }
+    }.build()
+
+    private suspend fun request(url: HttpUrl, errorText: String, bearer: String? = null,
+                                post: Boolean = false, scaBearer: Boolean = false): JSONObject =
+        suspendCancellableCoroutine { result ->
+            val request = Request.Builder().url(url).header("Cache-Control", "no-store").apply {
+                bearer?.let { header("Authorization", "Bearer $it") }
+                if (post) post("{}".toRequestBody(json))
+            }.build()
+            val call = http.newCall(request)
+            result.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, error: IOException) = result.resumeWithException(IOException(errorText))
+
+                override fun onResponse(call: Call, response: Response) {
+                    val value = try {
+                        response.use {
+                            if (bearer != null && (it.code == 401 || it.code == 403)) {
+                                if (scaBearer) throw ScaLoginExpired()
+                                throw ImTicketRejected()
+                            }
+                            if (!it.isSuccessful) throw IOException(errorText)
+                            JSONObject(it.body?.string() ?: throw IOException(errorText))
+                        }
+                    } catch (failure: IOException) {
+                        result.resumeWithException(failure)
+                        return
+                    } catch (_: Exception) {
+                        result.resumeWithException(IOException(errorText))
+                        return
+                    }
+                    result.resume(value)
+                }
+            })
+        }
+
+    companion object {
+        private fun JSONObject.firstFinite(vararg keys: String): Double? = keys.firstNotNullOfOrNull { key ->
+            if (!has(key) || isNull(key)) return@firstNotNullOfOrNull null
+            optDouble(key).takeIf(Double::isFinite)
+        }
+
+        fun isBearer(value: String): Boolean = value.length in 1..8192 && value.all { it.code in 33..126 }
+
+        private fun isImOrigin(url: HttpUrl): Boolean = url.scheme == "https" &&
+            url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null
+
+        fun legacyAccess(url: String, token: String): ImAccess? {
+            val target = url.toHttpUrlOrNull() ?: return null
+            return if (isImOrigin(target) && isBearer(token)) ImAccess(target, token) else null
+        }
+    }
+}

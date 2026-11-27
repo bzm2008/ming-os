@@ -29,6 +29,7 @@ set -uo pipefail
 readonly REQUIRED_DESKTOP_RUNTIME_PACKAGES=(
     python3-gi
     gir1.2-gtk-4.0
+    gir1.2-gstreamer-1.0
     gir1.2-adw-1
     libadwaita-1-0
     gvfs
@@ -40,6 +41,12 @@ readonly REQUIRED_DESKTOP_RUNTIME_PACKAGES=(
     pipewire
     pipewire-pulse
     pipewire-alsa
+    gstreamer1.0-pipewire
+    xdg-desktop-portal
+    gstreamer1.0-plugins-base
+    gstreamer1.0-plugins-good
+    ffmpeg
+    python3-mlt
     wireplumber
     pulseaudio-utils
     alsa-utils
@@ -84,6 +91,21 @@ run_optional_step() {
         echo "[WARN] [02_apps] optional step failed: ${step}" >&2
     fi
     return 0
+}
+
+install_ming_recorder() {
+    local source=/tmp/ming-build/apps/ming-recorder
+    local target=/usr/local/lib/ming-os/ming-recorder
+    [[ -s "${source}/main.py" && -s "${source}/lib/capture.py" ]] || {
+        echo "[ERROR] Ming Recorder source is incomplete: ${source}" >&2
+        return 1
+    }
+    install -d -m 0755 "${target}/lib" /usr/local/share/applications || return 1
+    install -m 0644 "${source}/main.py" "${source}/style.css" "${target}/" || return 1
+    install -m 0644 "${source}/lib/"*.py "${target}/lib/" || return 1
+    install -m 0644 "${source}/ming-recorder.desktop" \
+        /usr/local/share/applications/ming-recorder.desktop || return 1
+    update-desktop-database /usr/local/share/applications >/dev/null 2>&1 || true
 }
 
 # ======================== 桌面环境 ========================
@@ -2104,6 +2126,7 @@ main() {
     run_required_step install_xfce_desktop || return 1
     run_required_step install_fonts || return 1
     run_required_step install_required_desktop_runtime || return 1
+    run_required_step install_ming_recorder || return 1
     run_required_step configure_pipewire_audio || return 1
     run_required_step enable_bluetooth_after_runtime || return 1
     run_required_step install_fcitx5 || return 1

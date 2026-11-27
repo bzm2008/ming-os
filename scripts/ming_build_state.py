@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Atomic checkpoint state for resumable Ming OS image builds."""
 
-from __future__ import annotations
-
 import hashlib
 import json
 import os
@@ -14,7 +12,7 @@ from ming_argparse import add_required_subparsers
 import shutil
 import sys
 from datetime import datetime, timezone
-from typing import Any, Mapping
+from typing import Any, Dict, List, Mapping, Optional, Union
 
 
 STAGES = (
@@ -59,7 +57,7 @@ class StateError(RuntimeError):
 
 
 class StateMismatch(StateError):
-    def __init__(self, changed_fields: list[str]):
+    def __init__(self, changed_fields: List[str]):
         self.changed_fields = changed_fields
         super().__init__(
             "build inputs changed: " + ", ".join(changed_fields)
@@ -81,7 +79,7 @@ def _canonical_bytes(payload: Mapping[str, Any]) -> bytes:
     ).encode("ascii")
 
 
-def make_metadata(**values: str) -> dict[str, str]:
+def make_metadata(**values: str) -> Dict[str, str]:
     missing = [field for field in METADATA_FIELDS if not values.get(field)]
     if missing:
         raise StateError("missing metadata fields: " + ", ".join(missing))
@@ -93,11 +91,11 @@ def make_metadata(**values: str) -> dict[str, str]:
     return metadata
 
 
-def _state_path(state_dir: os.PathLike[str] | str, name: str) -> pathlib.Path:
+def _state_path(state_dir: Union[os.PathLike, str], name: str) -> pathlib.Path:
     return pathlib.Path(state_dir) / name
 
 
-def _read_json(path: pathlib.Path) -> dict[str, Any]:
+def _read_json(path: pathlib.Path) -> Dict[str, Any]:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
@@ -139,18 +137,18 @@ def _write_json_atomic(path: pathlib.Path, payload: Mapping[str, Any]) -> None:
 
 
 def initialize(
-    state_dir: os.PathLike[str] | str,
+    state_dir: Union[os.PathLike, str],
     metadata: Mapping[str, str],
     *,
     build_id: str,
     build_time_utc: str,
-) -> dict[str, Any]:
+) -> Dict[str, Any]:
     root = pathlib.Path(state_dir)
     root.mkdir(parents=True, exist_ok=True)
     path = root / "build.json"
     if path.exists():
         raise StateError(f"build state already exists: {path}")
-    payload: dict[str, Any] = {
+    payload: Dict[str, Any] = {
         "schema_version": 1,
         **dict(metadata),
         "build_id": build_id,
@@ -163,9 +161,9 @@ def initialize(
 
 
 def validate(
-    state_dir: os.PathLike[str] | str,
+    state_dir: Union[os.PathLike, str],
     expected_metadata: Mapping[str, str],
-) -> dict[str, Any]:
+) -> Dict[str, Any]:
     payload = _read_json(_state_path(state_dir, "build.json"))
     if payload.get("schema_version") != 1:
         raise StateError("unsupported build state schema")
@@ -188,21 +186,21 @@ def _validate_stage(stage: str) -> None:
         raise StateError(f"unknown build stage: {stage}")
 
 
-def _stage_path(state_dir: os.PathLike[str] | str, stage: str) -> pathlib.Path:
+def _stage_path(state_dir: Union[os.PathLike, str], stage: str) -> pathlib.Path:
     _validate_stage(stage)
     return _state_path(state_dir, f"{stage}.json")
 
 
 def mark_started(
-    state_dir: os.PathLike[str] | str,
+    state_dir: Union[os.PathLike, str],
     stage: str,
     *,
     input_hash: str,
-    now: str | None = None,
-    pid: int | None = None,
-) -> dict[str, Any]:
+    now: Optional[str] = None,
+    pid: Optional[int] = None,
+) -> Dict[str, Any]:
     timestamp = now or _utc_now()
-    payload: dict[str, Any] = {
+    payload: Dict[str, Any] = {
         "stage": stage,
         "status": "running",
         "input_hash": input_hash,
@@ -225,13 +223,13 @@ def _duration_seconds(started_at: str, completed_at: str) -> int:
 
 
 def mark_completed(
-    state_dir: os.PathLike[str] | str,
+    state_dir: Union[os.PathLike, str],
     stage: str,
     *,
     input_hash: str,
-    now: str | None = None,
-    artifacts: list[os.PathLike[str] | str] | None = None,
-) -> dict[str, Any]:
+    now: Optional[str] = None,
+    artifacts: Optional[List[Union[os.PathLike, str]]] = None,
+) -> Dict[str, Any]:
     timestamp = now or _utc_now()
     path = _stage_path(state_dir, stage)
     existing = _read_json(path) if path.exists() else {}
@@ -251,7 +249,7 @@ def mark_completed(
             "sha256": digest,
         })
     started_at = str(existing.get("started_at") or timestamp)
-    payload: dict[str, Any] = {
+    payload: Dict[str, Any] = {
         "stage": stage,
         "status": "completed",
         "input_hash": input_hash,
@@ -285,7 +283,7 @@ def artifacts_valid(payload: Mapping[str, Any]) -> bool:
 
 
 def is_complete(
-    state_dir: os.PathLike[str] | str,
+    state_dir: Union[os.PathLike, str],
     stage: str,
     input_hash: str,
 ) -> bool:
@@ -331,19 +329,19 @@ def redact_command(command: str) -> str:
 
 
 def mark_failed(
-    state_dir: os.PathLike[str] | str,
+    state_dir: Union[os.PathLike, str],
     stage: str,
     *,
     input_hash: str,
     exit_code: int,
     command: str,
     line: int,
-    now: str | None = None,
-) -> dict[str, Any]:
+    now: Optional[str] = None,
+) -> Dict[str, Any]:
     timestamp = now or _utc_now()
     stage_path = _stage_path(state_dir, stage)
     existing = _read_json(stage_path) if stage_path.exists() else {}
-    payload: dict[str, Any] = {
+    payload: Dict[str, Any] = {
         "stage": stage,
         "status": "failed",
         "input_hash": input_hash,
@@ -361,12 +359,12 @@ def mark_failed(
 
 
 def invalidate_from(
-    state_dir: os.PathLike[str] | str,
+    state_dir: Union[os.PathLike, str],
     stage: str,
-) -> list[str]:
+) -> List[str]:
     _validate_stage(stage)
     start = STAGES.index(stage)
-    removed: list[str] = []
+    removed: List[str] = []
     for candidate in STAGES[start:]:
         path = _stage_path(state_dir, candidate)
         if path.exists():
@@ -378,7 +376,7 @@ def invalidate_from(
     return removed
 
 
-def _metadata_from_args(args: argparse.Namespace) -> dict[str, str]:
+def _metadata_from_args(args: argparse.Namespace) -> Dict[str, str]:
     return make_metadata(**{
         field: getattr(args, field)
         for field in (*METADATA_FIELDS, *OPTIONAL_METADATA_FIELDS)
@@ -459,7 +457,7 @@ def _safe_cli_state_dir(value: str) -> pathlib.Path:
     return resolved
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: Optional[List[str]] = None) -> int:
     args = _build_parser().parse_args(argv)
     if args.command == "init":
         if args.resume and args.fresh:

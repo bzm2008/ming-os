@@ -27,9 +27,40 @@ npm install
 
 手机通道需要 Python 3.11+。完整桌面验收需要运行 Debian 13 / Ming OS 的普通用户会话、用户 D-Bus、Ming Sentinel 和 Electron 图形环境。使用小程序编辑器前运行 `npm --prefix app-editor install` 和 `npm --prefix app-editor run build`。
 
+## Ming 助手
+
+在 Ming OS 的普通用户桌面会话中，从应用菜单打开「Ming 助手」（Ming Assistant），或在终端运行 `ming-assistant`。点击侧栏的「SCA 账户」，按窗口提示在浏览器完成设备授权。返回助手后，点击「新建对话」，输入消息并发送。账户和对话通过当前用户会话的 `os.ming.AI1` 服务访问。继续使用终端版时运行 `ming-agent`。
+
+工作区定时目标由用户级 `ming-agent-workspace-tick.timer` 驱动。用户登录后，定时器通过随应用安装的 Node 运行一次 `lib/workspace-tick.mjs`。首次执行约在用户管理器启动一分钟后，后续每次在上次执行结束一分钟后触发，systemd 可在 30 秒窗口内合并唤醒。这个服务以登录用户身份运行，无需打开桌面助手窗口。镜像通过用户级 `timers.target` 链接预启用定时器，安装时仅写入文件。
+
+```bash
+systemctl --user status ming-agent-workspace-tick.timer
+journalctl --user -u ming-agent-workspace-tick.service
+```
+
+在 Debian 13 / Ming OS 上从源码启动桌面助手时，在 `apps/ming-agent` 执行：
+
+```bash
+npm install
+npm --prefix app-editor install
+npm --prefix app-chat start
+```
+
+`app-chat` 以原生 ESM 加载 `main.mjs` 和页面资源，直接使用 `app-editor` 安装的 Electron。使用小程序编辑器时还需要运行 `npm --prefix app-editor run build` 生成 Monaco 资源。
+
+## 桌面连接器与 MCP
+
+在「设置 → 连接与账户」添加账号和授权方法。飞书文档提供正文读取与空白文档创建。创建前核对预览中的账号、标题和目录。GitHub 与 Gitee 可查询公开仓库和议题，GitHub 账号也可以按方法授权。
+
+飞书机器人在桌面显示收件和回复草稿。要接收飞书事件，可用 `node bin/connector.mjs serve-feishu 8787` 启动本机回环回调，再经 HTTPS 反向代理转发官方事件至 `/feishu/BOT_ID`。回复默认由用户确认。授权私聊可选择自动回复。草稿生成需要该桌面用户已登录 SCA。
+
+MCP 接受 HTTPS Streamable HTTP 服务，也接受本机回环 HTTP 服务。服务启用后，点击「发现工具」，选择工具、输入 JSON 参数并核对预览，再确认调用。调用记录可在「最近调用」查看，返回的文本可放入对话草稿。若请求中断且执行结果未知，可在调用记录和服务器端核对结果。
+
+需要 Bearer 令牌的 MCP 服务使用系统密钥环引用。在安装目录运行 `node bin/connector.mjs secret-store mcp REFERENCE`，通过私有输入管道提供 `{"token":"…"}`，随后在桌面填入相同的引用名称。
+
 ## 能力边界与已知限制
 
-Ming Agent 不执行 Shell 或 Bash 命令，也不提供联网查询。云端模型连接仅用于对话推理。小程序写入、打开编辑器和手机文档打开等受控操作需要 Sentinel 审批；普通工作目录内的非隐藏文件可只读访问。
+Pi 对话使用受限的本地工具，Shell 和 Bash 入口保持禁用。连接器联网操作从桌面设置或连接器命令行发起。小程序写入、打开编辑器和手机文档打开等受控操作需要 Sentinel 审批；普通工作目录内的非隐藏文件可只读访问。
 
 终端里的 `!` / `!!` 命令会由程序直接拒绝。对话中的命令请求应回答「我无法执行命令。」系统提示禁止编造执行结果或未经查证的实时数据，要求如实报告工具未执行、无权限或失败，并逐字引用 `read` 的返回。自然语言回复仍由模型生成，不能把系统提示当作模型永不出错的保证。
 
@@ -47,7 +78,7 @@ Ming Agent 不执行 Shell 或 Bash 命令，也不提供联网查询。云端�
 
 ## 镜像迁移
 
-镜像将 `/usr/local/bin/ming-agent` 指向 `/usr/local/lib/ming-os/ming-agent/bin/pi`。构建在目标 Linux 根文件系统安装 Node 22、Pi、编辑器和 WebSocket 依赖，并在交付前加载扩展自检。日常使用需以自己的桌面用户运行 `ming-agent`。
+镜像将 `/usr/local/bin/ming-agent` 指向 `/usr/local/lib/ming-os/ming-agent/bin/pi`。桌面菜单调用 `/usr/local/bin/ming-assistant`，后者用共享 Electron 启动 `/usr/local/lib/ming-os/ming-agent/app-chat/main.mjs`。构建在目标 Linux 根文件系统安装 Node 22、Pi、编辑器和 WebSocket 依赖，并加载 Pi 扩展自检。
 
 - 自 2026-11-21 起废弃旧的 Python CLI、核心、runtime、bridge、D-Bus facade 和能力清单。它们从 Pi 镜像切换版本移除。仓库中的旧源码在首次 ISO 真机验收通过后删除。
 - `org.mingos.Agent1` 和 `ming.agent.v1` 客户端需迁移。`ForegroundGrantManager`、隔离 Xvfb、截图、窗口输入和前台授予均随旧协议退役。Pi 通过 Sentinel 逐次审批具体的编辑器或文档打开操作，前台自动操控保持禁用。
@@ -64,6 +95,8 @@ sudo env npm_config_registry=https://registry.npmmirror.com/ \
 ```
 
 `bin/install-system.sh` 会在安装 npm 依赖后检查 `dist/electron` 和 `path.txt`。缺失时显式运行 Electron 安装器，仍缺失或安装报错时立即中止构建。
+
+可运行 `bash apps/ming-agent/bin/install-system.sh --check-sources` 检查桌面入口、预加载脚本、页面资源和工作区定时入口。构建会将这些运行时文件计入源输入哈希，随镜像保留 `workspace-view.mjs`、`reactions.mjs`、`pet.mjs` 和源码中已有的附加样式及 `assets/ming-tea-*.webp`。助手与编辑器共享同一份 Electron。编辑器构建完成后移除开发依赖，桌面助手的测试和本地生成目录也会被排除。
 
 要复用预置的 Electron 离线缓存，将 `ELECTRON_CACHE=/var/cache/ming-electron` 一并传给 `sudo env`。该路径必须在目标 chroot 内可访问，构建账号 `nobody` 需要能读取缓存并遍历其目录。如果希望缓存未命中时下载并写回，目录还需要可写。使用相同 `ELECTRON_MIRROR` 和目标 Linux 架构提前下载并保留 Electron 45.4.1 安装器生成的完整缓存目录结构。仅提供 Electron 缓存时，Node 和 npm 包仍需从配置的 npm 仓库获取。
 
@@ -144,4 +177,4 @@ cd ~/ming-os
 python3 -m pytest tests/test_ming_agent_pi_*.py -v
 ```
 
-测试覆盖配置和密钥解析、SQLite 审计与重跑、Sentinel 请求与拒绝、手机协议与路径限制、小程序存储和消息协议。安装 Node 依赖后也会检查 Pi 版本和编辑器构建。在桌面会话验证实时 SiliconCloud 对话、Sentinel 弹窗、`websocat` 往返和 Electron 预览。可以用包含 `while (true) {}` 的小程序预览检查编辑区是否仍能保存和重启预览。
+测试覆盖配置和密钥解析、SQLite 审计与重跑、Sentinel 请求与拒绝、手机协议与路径限制、小程序存储和消息协议。安装回归会在临时目录检查源码预检、构建输入哈希、镜像文件、桌面菜单、共享 Electron 启动路径、Pi 入口和用户定时器。安装 Node 依赖后也会检查 Pi 版本和编辑器构建。在桌面会话验证菜单启动、设备授权、实时 SiliconCloud 对话、Sentinel 弹窗、`websocat` 往返和 Electron 预览。可以用包含 `while (true) {}` 的小程序预览检查编辑区是否仍能保存和重启预览。

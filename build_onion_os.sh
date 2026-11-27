@@ -282,6 +282,7 @@ assert_source_tree_has_no_symlinks() {
         "${SCRIPT_DIR}/assets"
         "${SCRIPT_DIR}/scripts"
         "${SCRIPT_DIR}/apps/ming-browser"
+        "${SCRIPT_DIR}/apps/ming-recorder"
         "${SCRIPT_DIR}/apps/ming-agent"
         "${SCRIPT_DIR}/system/ming-ai"
         "${SCRIPT_DIR}/system/ming-sentinel"
@@ -325,6 +326,10 @@ assert_source_tree_has_no_symlinks() {
             -path "${SCRIPT_DIR}/apps/ming-agent/node_modules" -o \
             -path "${SCRIPT_DIR}/apps/ming-agent/app-editor/node_modules" -o \
             -path "${SCRIPT_DIR}/apps/ming-agent/app-editor/dist" -o \
+            \( -path "${SCRIPT_DIR}/apps/ming-agent/app-chat/*" \( \
+                -name node_modules -o -name dist -o -name test -o -name tests -o \
+                -name coverage -o -name .claude -o -name '*.test.*' -o -name '*.spec.*' -o \
+                -name __pycache__ -o -name .pytest_cache -o -name '*.pyc' -o -name '*.pyo' \) \) -o \
             -path "${SCRIPT_DIR}/apps/ming-agent/.venv-mobile" \) -prune -o -type l -print -quit)"; then
             log_error "cannot scan build source root for symlinks: ${source_root}"
             return 1
@@ -372,12 +377,15 @@ build_inputs_sha256() {
         return 1
     fi
     if ! find "${MODULES_DIR}" "${CONFIG_DIR}" "${SCRIPT_DIR}/assets" \
-        "${SCRIPT_DIR}/apps/ming-browser" "${SCRIPT_DIR}/apps/ming-agent" "${SCRIPT_DIR}/system/ming-ai" \
+        "${SCRIPT_DIR}/apps/ming-browser" "${SCRIPT_DIR}/apps/ming-recorder" "${SCRIPT_DIR}/apps/ming-agent" "${SCRIPT_DIR}/system/ming-ai" \
         "${SCRIPT_DIR}/system/ming-sentinel" \
         \( -name __pycache__ -o -name .pytest_cache -o \
         -path "${SCRIPT_DIR}/apps/ming-agent/node_modules" -o \
         -path "${SCRIPT_DIR}/apps/ming-agent/app-editor/node_modules" -o \
         -path "${SCRIPT_DIR}/apps/ming-agent/app-editor/dist" -o \
+        \( -path "${SCRIPT_DIR}/apps/ming-agent/app-chat/*" \( \
+            -name node_modules -o -name dist -o -name test -o -name tests -o \
+            -name coverage -o -name .claude -o -name '*.test.*' -o -name '*.spec.*' \) \) -o \
         -path "${SCRIPT_DIR}/apps/ming-agent/.venv-mobile" \) -prune -o \
         -type f ! -name '*.pyc' ! -name '*.pyo' \
         -print0 | LC_ALL=C sort -z > "${input_list}"; then
@@ -1027,6 +1035,7 @@ settle_chroot_dpkg() {
 prepare_chroot_scripts() {
     log_info "准备 chroot 内执行环境"
     assert_source_tree_has_no_symlinks || return 1
+    bash "${SCRIPT_DIR}/apps/ming-agent/bin/install-system.sh" --check-sources || return 1
     if [[ ! -s "${SCRIPT_DIR}/assets/wallpaper-ming-2640-abstract.png" ]]; then
         log_error "missing required build asset: assets/wallpaper-ming-2640-abstract.png"
         return 1
@@ -1104,7 +1113,7 @@ prepare_chroot_scripts() {
             "${SCRIPT_DIR}/assets/" "${CHROOT_DIR}/tmp/ming-build/assets/"
     fi
     local browser_input
-    for browser_input in apps/ming-browser system/ming-ai system/ming-sentinel; do
+    for browser_input in apps/ming-browser apps/ming-recorder system/ming-ai system/ming-sentinel; do
         mkdir -p "${CHROOT_DIR}/tmp/ming-build/${browser_input}" || return 1
         rsync -a --delete \
             --exclude='__pycache__/' --exclude='.pytest_cache/' --exclude='*.pyc' --exclude='*.pyo' \
@@ -1114,6 +1123,13 @@ prepare_chroot_scripts() {
     rsync -a --delete --delete-excluded \
         --exclude='/node_modules/' --exclude='/app-editor/node_modules/' \
         --exclude='/app-editor/dist/' --exclude='/.venv-mobile/' \
+        --exclude='/app-chat/node_modules' --exclude='/app-chat/**/node_modules' \
+        --exclude='/app-chat/dist' --exclude='/app-chat/**/dist' \
+        --exclude='/app-chat/test' --exclude='/app-chat/**/test' \
+        --exclude='/app-chat/tests' --exclude='/app-chat/**/tests' \
+        --exclude='/app-chat/coverage' --exclude='/app-chat/**/coverage' \
+        --exclude='/app-chat/.claude' --exclude='/app-chat/**/.claude' \
+        --exclude='/app-chat/**.test.*' --exclude='/app-chat/**.spec.*' \
         --exclude='__pycache__/' --exclude='.pytest_cache/' --exclude='*.pyc' --exclude='*.pyo' \
         "${SCRIPT_DIR}/apps/ming-agent/" "${CHROOT_DIR}/tmp/ming-build/apps/ming-agent/" || return 1
     if [[ -n "${MING_OTA_RELEASE_PUBLIC_KEY_SOURCE}" ]]; then
@@ -2108,12 +2124,12 @@ validate_isolinux_fallback() {
         return 1
     fi
     for marker in \
-        'LABEL ming' 'MENU LABEL 启动/安装 Ming OS' \
-        'LABEL safe' 'MENU LABEL 安全显卡模式' \
-        'LABEL radeon' 'MENU LABEL Radeon 传统显卡模式' \
-        'LABEL radeon-gcn' 'MENU LABEL Radeon GCN 尝试模式' \
-        'LABEL surface' 'MENU LABEL Surface Pro 兼容模式' \
-        'LABEL mac' 'MENU LABEL Mac EFI / MacBook 兼容模式'; do
+        'LABEL ming' 'MENU LABEL Boot / Install Ming OS' \
+        'LABEL safe' 'MENU LABEL Safe Graphics Mode' \
+        'LABEL radeon' 'MENU LABEL Radeon Legacy Graphics Mode' \
+        'LABEL radeon-gcn' 'MENU LABEL Radeon GCN Compatibility Mode' \
+        'LABEL surface' 'MENU LABEL Surface Pro Compatibility Mode' \
+        'LABEL mac' 'MENU LABEL Mac EFI / MacBook Compatibility Mode'; do
         if ! grep -Fq "${marker}" "${cfg}"; then
             log_error "isolinux fallback missing compatibility marker: ${marker}"
             return 1
@@ -2944,7 +2960,8 @@ store_control = require_file(
     "usr/local/sbin/ming-store-control", "REQUEST_ID")
 agent_dir = "usr/local/lib/ming-os/ming-agent"
 agent_entry = "usr/local/bin/ming-agent"
-for executable in [agent_entry, f"{agent_dir}/bin/node", f"{agent_dir}/node_modules/.bin/pi",
+assistant_entry = "usr/local/bin/ming-assistant"
+for executable in [agent_entry, assistant_entry, f"{agent_dir}/bin/node", f"{agent_dir}/node_modules/.bin/pi",
                    f"{agent_dir}/app-editor/node_modules/electron/dist/electron"]:
     path, info = _rootfs_lstat(executable)
     if (info is None or not stat.S_ISREG(info.st_mode) or not info.st_size
@@ -2973,6 +2990,65 @@ require_file(f"{agent_dir}/lib/permissions.mjs", "os.ming.Sentinel1")
 require_file(f"{agent_dir}/app-editor/preview-security.mjs", 'sandbox="allow-scripts"')
 require_file(f"{agent_dir}/app-editor/dist/editor-ui.js")
 require_file(f"{agent_dir}/app-editor/dist/editor.worker.js")
+assistant_launcher = require_file(assistant_entry, 'exec "${electron}" "${main}"')
+for marker in [f"readonly agent=/{agent_dir}", 'readonly main="${agent}/app-chat/main.mjs"',
+               'readonly electron="${agent}/app-editor/node_modules/electron/dist/electron"']:
+    if marker not in assistant_launcher.splitlines():
+        errors.append(f"Ming Assistant launcher missing {marker}")
+assistant_desktop = require_file("usr/share/applications/ming-assistant.desktop")
+for desktop_field in ("Type=Application", "Name=Ming 助手", f"Exec=/{assistant_entry}",
+                      f"TryExec=/{assistant_entry}", "Icon=ming-assistant", "Terminal=false"):
+    if desktop_field not in assistant_desktop.splitlines():
+        errors.append(f"Ming Assistant desktop entry missing {desktop_field}")
+for chat_file in ["main.mjs", "preload.cjs", "index.html", "styles.css", "app.js",
+                  "conversation.mjs", "shell-security.mjs", "workspace-view.mjs",
+                  "reactions.mjs", "reactions.css", "pet.mjs", "pet.css", "settings.mjs", "settings.css", "dom.mjs"]:
+    require_file(f"{agent_dir}/app-chat/{chat_file}")
+require_file("usr/share/icons/hicolor/512x512/apps/ming-assistant.png")
+require_file(f"{agent_dir}/app-chat/assets/ming-tea-icon.png")
+for connector_file in ["bin/connector.mjs", "lib/connector-mcp.mjs", "lib/connector-link.mjs", "lib/connector-feishu-link.mjs"]:
+    require_file(f"{agent_dir}/{connector_file}")
+chat_root = root / agent_dir / "app-chat"
+for artifact in chat_root.rglob("*"):
+    if (artifact.name in {"node_modules", "dist", "test", "tests", "coverage", ".claude",
+                          "__pycache__", ".pytest_cache"}
+            or ".test." in artifact.name or ".spec." in artifact.name
+            or artifact.suffix in {".pyc", ".pyo"}):
+        errors.append(f"local Ming Assistant artifact shipped: app-chat/{artifact.relative_to(chat_root)}")
+editor_modules = root / agent_dir / "app-editor/node_modules"
+if (os.path.lexists(editor_modules / "esbuild") or os.path.lexists(editor_modules / ".bin/esbuild")
+        or any(editor_modules.glob("@esbuild/*"))):
+    errors.append("Ming Assistant editor build dependency shipped: esbuild")
+
+from configparser import ConfigParser, Error as ConfigParserError
+
+workspace_tick = f"{agent_dir}/lib/workspace-tick.mjs"
+require_file(workspace_tick)
+require_file(f"{agent_dir}/lib/workspace-store.mjs")
+tick_unit = "ming-agent-workspace-tick"
+tick_dir = "usr/lib/systemd/user"
+for suffix, expected in (
+    ("service", {"Service": {"Type": "oneshot",
+                             "ExecStart": f"/{agent_dir}/bin/node /{workspace_tick}"}}),
+    ("timer", {"Timer": {"OnStartupSec": "1min", "OnUnitInactiveSec": "1min",
+                         "AccuracySec": "30s"},
+               "Install": {"WantedBy": "timers.target"}}),
+):
+    unit_name = f"{tick_unit}.{suffix}"
+    unit = ConfigParser(interpolation=None)
+    unit.optionxform = str
+    try:
+        unit.read_string(require_file(f"{tick_dir}/{unit_name}"))
+        for section, options in expected.items():
+            if not unit.has_section(section) or dict(unit[section]) != options:
+                errors.append(f"{unit_name} requires {section} settings {options}")
+    except ConfigParserError as error:
+        errors.append(f"invalid {unit_name}: {error}")
+tick_timer = f"{tick_unit}.timer"
+tick_wants = f"etc/systemd/user/timers.target.wants/{tick_timer}"
+if (not (root / tick_wants).is_symlink()
+        or rootfs_resolved_path(tick_wants) != root / tick_dir / tick_timer):
+    errors.append(f"{tick_timer} must be enabled under the global user timers.target")
 for retired in ["usr/local/bin/ming-agent-runtime", "usr/local/bin/ming-agent-bridge",
                 "usr/local/bin/ming-agent-core.py", "usr/local/lib/ming-os/ming-agent-core.py",
                 "usr/local/bin/ming-agent-service", "usr/lib/ming-os/agent/agent-capabilities.json",
@@ -2985,6 +3061,7 @@ for retired in ["usr/local/bin/ming-agent-runtime", "usr/local/bin/ming-agent-br
 require_file("usr/local/bin/ming_argparse.py", "add_required_subparsers")
 require_file("usr/local/lib/ming-os/ming_argparse.py", "add_required_subparsers")
 ai_service = require_file("usr/local/lib/ming-os/ming-ai", "os.ming.AI1")
+require_file("usr/local/lib/ming-os/ming_sca.py")
 sentinel_service = require_file("usr/local/lib/ming-os/ming-sentinel", "os.ming.Sentinel1")
 if "RequestPermission" not in sentinel_service or "SetPolicy" not in sentinel_service:
     errors.append("ming-sentinel must expose RequestPermission and SetPolicy")
@@ -3044,6 +3121,7 @@ for source_id in ["ming-official", "debian-apt", "vendor-official", "wine-offici
         errors.append(f"Ming Store catalog schema mismatch: {source_id}")
     if source_id == "wine-official" and catalog.get("source", {}).get("trust") != "minisign":
         errors.append("Wine manifest must declare Minisign trust")
+require_file("usr/share/ming-os/store/catalog/featured.json", "ming.store.featured.v1")
 official_catalog_path = root / "usr/share/ming-os/store/catalog/ming-official.json"
 official_signature_path = root / "usr/share/ming-os/store/catalog/ming-official.json.minisig"
 official_public_key_path = root / "etc/ming-os/store/ming-official-catalog.minisign.pub"
@@ -4361,40 +4439,40 @@ DEFAULT ming
 PROMPT 0
 TIMEOUT 10
 ONTIMEOUT ming
-MENU TITLE Ming OS 启动菜单
+MENU TITLE Ming OS Boot Menu
 
 LABEL ming
-  MENU LABEL 启动/安装 Ming OS
+  MENU LABEL Boot / Install Ming OS
   KERNEL /live/vmlinuz
   INITRD /live/initrd
   APPEND boot=live rootdelay=10 live-media-path=/live union=overlay components live-config username=user user-fullname=Ming_OS_User hostname=ming-os locales=zh_CN.UTF-8 timezone=Asia/Shanghai keyboard-layouts=us quiet loglevel=3 systemd.show_status=false nowatchdog zswap.enabled=1 ming.installer=1
 
 LABEL safe
-  MENU LABEL 安全显卡模式
+  MENU LABEL Safe Graphics Mode
   KERNEL /live/vmlinuz
   INITRD /live/initrd
   APPEND boot=live rootdelay=10 live-media-path=/live union=overlay components live-config username=user user-fullname=Ming_OS_User hostname=ming-os locales=zh_CN.UTF-8 timezone=Asia/Shanghai keyboard-layouts=us quiet loglevel=3 systemd.show_status=false nowatchdog zswap.enabled=1 ming.installer=1 nomodeset vga=791
 
 LABEL radeon
-  MENU LABEL Radeon 传统显卡模式
+  MENU LABEL Radeon Legacy Graphics Mode
   KERNEL /live/vmlinuz
   INITRD /live/initrd
   APPEND boot=live rootdelay=10 live-media-path=/live union=overlay components live-config username=user user-fullname=Ming_OS_User hostname=ming-os locales=zh_CN.UTF-8 timezone=Asia/Shanghai keyboard-layouts=us quiet loglevel=3 systemd.show_status=false nowatchdog zswap.enabled=1 ming.installer=1 radeon.modeset=1 amdgpu.modeset=0
 
 LABEL radeon-gcn
-  MENU LABEL Radeon GCN 尝试模式
+  MENU LABEL Radeon GCN Compatibility Mode
   KERNEL /live/vmlinuz
   INITRD /live/initrd
   APPEND boot=live rootdelay=10 live-media-path=/live union=overlay components live-config username=user user-fullname=Ming_OS_User hostname=ming-os locales=zh_CN.UTF-8 timezone=Asia/Shanghai keyboard-layouts=us quiet loglevel=3 systemd.show_status=false nowatchdog zswap.enabled=1 ming.installer=1 amdgpu.si_support=1 radeon.si_support=0 amdgpu.cik_support=1 radeon.cik_support=0
 
 LABEL surface
-  MENU LABEL Surface Pro 兼容模式
+  MENU LABEL Surface Pro Compatibility Mode
   KERNEL /live/vmlinuz
   INITRD /live/initrd
   APPEND boot=live rootdelay=10 live-media-path=/live union=overlay components live-config username=user user-fullname=Ming_OS_User hostname=ming-os locales=zh_CN.UTF-8 timezone=Asia/Shanghai keyboard-layouts=us quiet loglevel=3 systemd.show_status=false nowatchdog zswap.enabled=1 ming.installer=1 i8042.noloop i8042.nomux i8042.nopnp i8042.reset intel_idle.max_cstate=1 acpi_mask_gpe=0x6e
 
 LABEL mac
-  MENU LABEL Mac EFI / MacBook 兼容模式
+  MENU LABEL Mac EFI / MacBook Compatibility Mode
   KERNEL /live/vmlinuz
   INITRD /live/initrd
   APPEND boot=live rootdelay=10 live-media-path=/live union=overlay components live-config username=user user-fullname=Ming_OS_User hostname=ming-os locales=zh_CN.UTF-8 timezone=Asia/Shanghai keyboard-layouts=us quiet loglevel=3 systemd.show_status=false nowatchdog zswap.enabled=1 ming.installer=1 acpi_osi=Darwin reboot=pci

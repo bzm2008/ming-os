@@ -24,7 +24,7 @@ CLI = load("ming_agent_cli", ROOT / "assets" / "ming-agent.py")
 
 class MingAgentCliContracts(unittest.TestCase):
     def test_pi_replaces_legacy_cli_in_desktop_image(self):
-        self.assertIn("bash /tmp/ming-build/apps/ming-agent/bin/install-system.sh || return 1", DESKTOP)
+        self.assertIn("bash /tmp/ming-build/apps/ming-agent/bin/install-system.sh --image || return 1", DESKTOP)
         for name in ("ming-agent.py", "ming-agent-core.py", "ming-agent-runtime.py", "ming-agent-bridge.py"):
             self.assertNotIn(name, DESKTOP)
         installer = (ROOT / "apps/ming-agent/bin/install-system.sh").read_text()

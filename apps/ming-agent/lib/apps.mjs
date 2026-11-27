@@ -1,12 +1,27 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { checkEditorAssets, editorDirectory, managedLaunchFlag, resolveEditorElectron, waitForEditor } from '../app-editor/launch.mjs';
+import { maxPreviewDataBytes } from '../app-editor/preview-protocol.mjs';
+import { availableMemory, memory_budget } from './memory.mjs';
 import { stateDirectory } from './state.mjs';
 
 const slug = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 const appId = /^([a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const maxSize = 256 * 1024;
 const revision = (code) => createHash('sha256').update(code).digest('hex');
+
+export function appApprovalSummary(operation, input) {
+  if (operation === 'create_app' && typeof input?.name === 'string' && slug.test(input.name)) {
+    return `小程序名称：${input.name}`;
+  }
+  if (['edit_app', 'delete_app', 'preview_app'].includes(operation) &&
+      typeof input?.app_id === 'string' && appId.test(input.app_id)) {
+    return `小程序 ID：${input.app_id}`;
+  }
+  return undefined;
+}
 
 function isPrivateDirectory(info) {
   return info?.isDirectory() && info.uid === process.getuid() && !(info.mode & 0o077);
@@ -86,6 +101,14 @@ function withWriteLock(directory, action) {
   finally { closeSync(locked); rmSync(lock, { force: true }); }
 }
 
+function replaceAppFile(directory, filename, data) {
+  const temp = join(directory, `.${randomUUID()}.tmp`);
+  try {
+    writeFileSync(temp, data, { flag: 'wx', mode: 0o600 });
+    renameSync(temp, join(directory, filename));
+  } finally { rmSync(temp, { force: true }); }
+}
+
 export function editApp(id, code, expectedRevision) {
   validateCode(code);
   const directory = appDirectory(id);
@@ -94,11 +117,7 @@ export function editApp(id, code, expectedRevision) {
     if (expectedRevision !== undefined && current.revision !== expectedRevision) {
       throw new Error('App changed on disk. Reopen the editor before saving.');
     }
-    const temp = join(directory, `.${randomUUID()}.tmp`);
-    try {
-      writeFileSync(temp, code, { flag: 'wx', mode: 0o600 });
-      renameSync(temp, join(directory, 'index.html'));
-    } finally { rmSync(temp, { force: true }); }
+    replaceAppFile(directory, 'index.html', code);
     return { revision: revision(code) };
   });
 }
@@ -111,4 +130,54 @@ export function deleteApp(id) {
     rmSync(pendingDeletion, { recursive: true });
     return { app_id: id, deleted: true };
   });
+}
+
+export function readAppData(id) {
+  const directory = appDirectory(id);
+  if (!requirePrivateDirectory(directory)) throw new Error('App does not exist.');
+  let file;
+  try {
+    file = openSync(join(directory, 'preview-data.json'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+  try {
+    const info = fstatSync(file);
+    if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid() || (info.mode & 0o077) ||
+        info.size > maxPreviewDataBytes) {
+      throw new Error('Invalid app preview data.');
+    }
+    return readFileSync(file, 'utf8');
+  } finally { closeSync(file); }
+}
+
+export function writeAppData(id, data) {
+  if (typeof data !== 'string' || Buffer.byteLength(data) > maxPreviewDataBytes) {
+    throw new Error('App preview data must be JSON up to 64 KiB.');
+  }
+  try { JSON.parse(data); } catch { throw new Error('Invalid JSON for app preview data.'); }
+  const directory = appDirectory(id);
+  return withWriteLock(directory, () => {
+    readApp(id);
+    replaceAppFile(directory, 'preview-data.json', data);
+    return true;
+  });
+}
+
+export async function openAppEditor(id, signal) {
+  readApp(id);
+  const budget = memory_budget(availableMemory());
+  if (!budget.allowEditor) throw new Error(budget.reason);
+  checkEditorAssets();
+  const binary = resolveEditorElectron();
+  const env = { ...process.env, MING_AGENT_STATE_DIR: stateDirectory() };
+  for (const variable of ['SILICONFLOW_API_KEY', 'MING_SCA_SESSION_KEY', 'MING_AGENT_MOBILE_TOKEN',
+    'ELECTRON_RUN_AS_NODE', 'ELECTRON_DISABLE_SANDBOX', 'NODE_OPTIONS']) delete env[variable];
+  signal?.throwIfAborted();
+  const child = spawn(binary, [editorDirectory, managedLaunchFlag, id], {
+    env, cwd: editorDirectory, stdio: ['ignore', 'ignore', 'ignore', 'pipe'], detached: true,
+  });
+  await waitForEditor(child, id, signal);
+  return { app_id: id, editor_started: true };
 }

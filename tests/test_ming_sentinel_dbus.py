@@ -33,6 +33,18 @@ def test_deny_by_default_when_prompt_is_unavailable(tmp_path):
     assert service.request("file.delete", {"path": "/important"}) == (False, {})
 
 
+def test_approval_timeout_is_distinct_from_denial(tmp_path, monkeypatch):
+    service = SENTINEL.Sentinel(str(tmp_path / "sentinel.db"))
+
+    def time_out(*args, **kwargs):
+        raise subprocess.TimeoutExpired(args[0], kwargs["timeout"])
+
+    monkeypatch.setitem(sys.modules, "gi", None)
+    monkeypatch.setattr(SENTINEL.subprocess, "run", time_out)
+    assert service.request("create_app", {"name": "demo"}) == (False, {"status": "timeout"})
+    assert SENTINEL.read_audit(tmp_path / "sentinel.db", 1)[0]["decision"] == "deny"
+
+
 def test_dbus_contract_is_declared():
     source = (ROOT / "system/ming-sentinel/ming-sentinel").read_text()
     assert 'in_signature="sa{sv}"' in source
@@ -57,6 +69,9 @@ def test_dbus_contract_is_declared():
      {"域名": "example.com", "SNI": "example.net", "是否含请求体": "是"}),
     ("net.request", {"has_body": False}, {"域名": "未提供", "SNI": "未提供", "是否含请求体": "否"}),
     ("net.request", {}, {"域名": "未提供", "SNI": "未提供", "是否含请求体": "未提供"}),
+    ("create_app", {"args": '{"name":"家庭记账本","template":"basic"}'}, {"小程序名称": "家庭记账本"}),
+    ("edit_app", {"args": '{"app_id":"family-ledger-1","bytes":2000}'}, {"小程序 ID": "family-ledger-1"}),
+    ("preview_app", {"args": "{"}, {"小程序 ID": "未提供"}),
     ("file.write", {"path": [], "bytes": -1, "sha256": {}},
      {"目标路径": "未提供", "内容字节数": "未提供", "SHA-256 前 16 位": "未提供"}),
     ("app.custom", {"path": "/doc"}, {}),

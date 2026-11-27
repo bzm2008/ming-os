@@ -1,0 +1,47 @@
+# Ming IM Hub
+
+Cloudflare Worker 中转网页端、安卓端和桌面 IM 绑定的文本会话协议。
+
+## 协议
+
+网页或客户端先通过 SCA 设备登录取得账户令牌，再调用 `POST /api/ming-agent/auth/im/session` 兑换 5 分钟的 IM 专用票据。兑换响应包含由 SCA 配置的 `hubUrl`，客户端无需填写 Worker 地址或密钥。Worker 只接受该短期票据，Durable Object 命名空间由 SCA 用户 ID 和会话名共同确定。
+
+取得短期票据后，连接 `wss://<worker>/ws?session=<session>&token=<ticket>` 并发送 `hello`。
+
+```json
+{"type":"hello","token":"…","since_seq":0}
+```
+
+服务端发送 `welcome`、`presence` 和带 `seq` 的 `msg`。文本消息使用幂等的 `client_msg_id`。
+
+```json
+{"type":"msg","kind":"text","client_msg_id":"uuid","body":"你好"}
+```
+
+断线后使用上次收到的 `seq` 重新发送 `hello`，服务端会补发缺失消息。历史可以通过 `GET /api/history?session=<id>&after=<seq>&limit=200` 查询，HTTP 请求使用 `Authorization: Bearer <token>`。
+
+升级前由旧版 ConversationDO 保存的文字可通过 `GET /api/history/archive?session=<id>&after=<seq>&limit=100` 按原会话 ID 分页读取。版次升级前后的序号各自独立，登录账户只能读取自己的旧记录。共享兼容令牌下的历史仍使用原共享令牌访问。
+
+## IM 绑定
+
+`POST /api/im/bind/start` 接收 `wechat`、`wecom`、`qq` 或 `feishu`。真实平台 provider 没有配置时返回 `503 provider_unavailable`。设置 `MOCK_BINDINGS=true` 只用于隔离测试，会返回带明显测试标记的二维码和账号信息。
+
+桌面登录 SCA 后，在「设置 → IM 助手 → 微信」可以用腾讯 iLink 扫码绑定。微信私聊由在线桌面的 Pi 处理，并经 Hub 同步到同账号的网页端和 Android。微信授权保存在桌面系统密钥环。旧版 Worker 模拟绑定可以通过显式测试地址继续使用。
+
+## 本地验证
+
+```bash
+npm test
+npx wrangler deploy --dry-run
+```
+
+生产部署需在 SCA 配置 `MING_IM_HUB_URL` 与 `MING_IM_SESSION_SECRET`，并在 Worker 配置相同值的 `IM_HUB_SIGNING_SECRET`。`MING_IM_SESSION_SECRET` 应使用随机高熵密钥。`IM_HUB_TOKEN` 用于旧版隔离客户端兼容入口，新客户端使用 SCA 短期票据。
+
+网页和桌面语音输入使用主站的 `POST /api/ming-agent/auth/speech/transcribe`。主站需要配置 `MING_SPEECH_API_KEY`，也可通过 `MING_SPEECH_ENDPOINT` 指向已配置的 HTTPS 音频转写服务。默认模型是 `XingChenAGI/XingChenGSR-V1.0`。桌面通过系统服务调用，网页使用当前 SCA 登录态。音频直接提交给主站，转写结果先进入输入框。
+生产主站源站位于首尔腾讯云。Worker 使用 Smart Placement，Durable Object 首次创建时提示部署到亚太东北区（首尔）。Cloudflare Worker 仍在边缘接入客户端，主站业务继续由 SCA 源站提供。本地 `wrangler deploy --dry-run` 用于检查配置，不会发布变更。
+
+## Web 账户与 Android 下载入口
+
+网页使用 SCA 设备授权登录，随后从 `software-auto/v1` 实时读取可选模型与账户用量。账户设置里的用量条按免费层月度次数或付费层人民币额度计算。远程对话入口回到当前 Hub 会话。
+
+Android 下载入口固定使用同源 `/downloads/ming-assistant.apk`。只有该路径返回 APK MIME 类型时页面才会显示可点击下载链接。发布签名版 APK 时，将产物放入 `public/downloads/ming-assistant.apk` 后再部署 Worker。当前仓库尚未包含可发布 APK，页面会显示「Android 安装包尚未发布」。

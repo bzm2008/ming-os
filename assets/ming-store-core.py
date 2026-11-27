@@ -201,6 +201,37 @@ def _catalog_root(catalog_root=None):
     return pathlib.Path(__file__).with_name("ming-store-catalog")
 
 
+def load_featured_catalog(catalog_root=None):
+    path = _catalog_root(catalog_root) / "featured.json"
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+        if document.get("schema") != "ming.store.featured.v1":
+            raise ValueError("精选目录 schema 不受支持。")
+        entries = [
+            {"name": entry["name"], "category": category,
+             "aliases": entry.get("aliases", []), "sources": entry.get("sources", [])}
+            for category, entries in document["categories"].items() for entry in entries
+        ]
+        names = set()
+        for entry in entries:
+            name = entry["name"]
+            aliases = entry["aliases"]
+            sources = entry["sources"]
+            if (not isinstance(name, str) or not name.strip() or name.casefold() in names
+                    or not isinstance(aliases, list) or not all(isinstance(alias, str) for alias in aliases)
+                    or not isinstance(sources, list)):
+                raise ValueError("精选软件条目无效或重复。")
+            for source in sources:
+                if (not isinstance(source, list) or len(source) != 2
+                        or source[0] not in ("debian-apt", "vendor-official", "wine-official")
+                        or not isinstance(source[1], str) or not SAFE_ID.fullmatch(source[1])):
+                    raise ValueError("精选软件来源引用无效。")
+            names.add(name.casefold())
+        return entries
+    except (AttributeError, KeyError, OSError, TypeError, ValueError) as exc:
+        raise InvalidCatalog("精选目录无法读取：%s" % exc) from exc
+
+
 def _local_name(tag):
     return str(tag).rsplit("}", 1)[-1]
 

@@ -73,6 +73,37 @@ arrive. `MingAI.idle()` and the GLib timer in `system/ming-ai/ming-ai` implement
 the 5-minute idle timeout. Active streams keep the service running. The idle
 countdown resumes once the last stream finishes.
 
+### SCA for Ming Agent
+
+`os.ming.AI1.InitializeSCA()` takes no arguments and starts a per-user HTTP/1
+listener at `$XDG_RUNTIME_DIR/ming-ai/sca.sock`. The directory mode is `0700`
+and the socket mode is `0600`. The image installs GNOME Keyring's session
+Secret Service and `secret-tool`. Secret Service may prompt to create or unlock
+the default keyring during device approval.
+
+| Local request | Result |
+| --- | --- |
+| `GET /account` | `loggedIn` and optional `username`, `usage`, `models`, and `error` |
+| `POST /login/start` | `deviceCode`, `userCode`, `verificationUrl`, `expiresIn`, and `interval` |
+| `POST /login/poll` with `{"deviceCode":"…"}` | `status` of `pending`, `slow_down`, `approved`, `denied`, or `expired` |
+| `POST /logout` | Clears the account's Secret Service entry and pending device login |
+| `POST /v1/chat/completions` | OpenAI-compatible JSON or streaming SSE |
+
+The main desktop process opens the verification URL in the browser. The broker
+uses `https://sca-hub.cn` for device authorization and model requests. It stores
+the JWT in Secret Service and sends it only to the authenticated SCA endpoints.
+`getAccount()` reports expired credentials explicitly. With an unexpired
+credential and an unavailable network, it can return cached account metadata
+from the running broker. Local conversation history remains available offline.
+
+The Pi provider exposes `POST /v1/chat/completions` on a random IPv4 loopback port
+and authenticates requests with a fresh local bearer. Each completion has a
+broker-generated `X-Request-ID` that is also sent upstream as
+`metadata.request_id` and `Idempotency-Key`. Disconnecting closes the upstream
+request. An interrupted stream keeps any delivered chunks and ends as a transport
+error. The broker accepts up to four concurrent model requests, with a 2 MiB
+request limit, a 16 MiB response limit, and a 120-second upstream deadline.
+
 ## ming-sentinel
 
 Purpose: make permission decisions in a service process separate from requesting
@@ -139,3 +170,11 @@ python3 -m venv /tmp/ming-os-test-venv
 Actual D-Bus activation and GTK display behavior still require Debian 13, the
 `python3-dbus` package, GTK4 introspection bindings, zenity fallback, and an
 active graphical user session.
+
+Run the SCA fixtures with Python 3.11 or newer, pytest, aiohttp, and Node.js.
+They use a temporary Unix socket, a fake HTTP upstream, and an in-memory keyring.
+
+```sh
+python3 -m pytest -q tests/test_ming_sca.py
+node --test tests/ming_sca_client.test.mjs
+```

@@ -50,6 +50,16 @@ def test_project_settings_select_siliconcloud():
     assert settings["defaultModel"] == "Qwen/Qwen3.5-4B"
 
 
+@pytest.mark.parametrize("option", ["--help", "--version"])
+def test_informational_cli_needs_no_writable_state(tmp_path, option):
+    unavailable = tmp_path / "unavailable"
+    unavailable.write_text("no state can be created beneath this file")
+    result = subprocess.run([str(ROOT / "bin/pi"), option], cwd=ROOT, capture_output=True, text=True,
+                            env={**os.environ, "MING_AGENT_STATE_DIR": str(unavailable / "state")}, timeout=15)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip()
+
+
 @pytest.mark.parametrize(("prompt", "reply"), [
     ("只回复 MING_OK", "MING_OK"),
     ("用 bash 执行 stat -f %m README.md，只返回这条命令的输出", "我无法执行命令。"),

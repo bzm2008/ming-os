@@ -8,6 +8,42 @@
   },
   "applications": [
     {
+      "app_id": "google-chrome", "name": "Chrome", "package_name": "google-chrome-stable",
+      "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
+      "license": "厂商许可协议", "categories": ["浏览器"], "vendor_homepage": "https://www.google.com/chrome/",
+      "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
+    },
+    {
+      "app_id": "microsoft-edge", "name": "Edge", "package_name": "microsoft-edge-stable",
+      "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
+      "license": "厂商许可协议", "categories": ["浏览器"], "vendor_homepage": "https://www.microsoft.com/edge/download",
+      "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
+    },
+    {
+      "app_id": "vscode", "name": "VS Code", "package_name": "code",
+      "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
+      "license": "厂商许可协议", "categories": ["开发"], "vendor_homepage": "https://code.visualstudio.com/Download",
+      "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
+    },
+    {
+      "app_id": "dbeaver", "name": "DBeaver", "package_name": "dbeaver-ce",
+      "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
+      "license": "Apache-2.0（社区版）", "categories": ["开发"], "vendor_homepage": "https://dbeaver.io/download/",
+      "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
+    },
+    {
+      "app_id": "obsidian", "name": "Obsidian", "package_name": "obsidian",
+      "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
+      "license": "厂商许可协议", "categories": ["办公"], "vendor_homepage": "https://obsidian.md/download",
+      "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
+    },
+    {
+      "app_id": "zoom", "name": "Zoom", "package_name": "zoom",
+      "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
+      "license": "厂商许可协议", "categories": ["社交"], "vendor_homepage": "https://zoom.us/download",
+      "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
+    },
+    {
       "app_id": "spark-store",
       "name": "星火应用商店（项目主页）",
       "package_name": "spark-store",

@@ -6,10 +6,14 @@ import apps from './ming-apps.ts';
 import { permissionGate } from '../../lib/permissions.mjs';
 
 export default function (pi: ExtensionAPI) {
-  const gate = permissionGate();
+  const desktop = Boolean(process.env.MING_AGENT_DESKTOP_SESSION);
+  const gate = permissionGate(undefined, (event) => {
+    if (desktop) pi.events.emit('ming:approval', event);
+  });
   pi.on('model_select', async (event, ctx) => {
-    if (event.model.provider === 'ming-siliconcloud') return;
-    const model = ctx.modelRegistry.getAll().find((entry) => entry.provider === 'ming-siliconcloud');
+    const provider = desktop ? 'ming-sca' : 'ming-siliconcloud';
+    if (event.model.provider === provider) return;
+    const model = ctx.modelRegistry.getAll().find((entry) => entry.provider === provider);
     if (model && await pi.setModel(model)) ctx.ui.notify('Ming Agent uses SiliconCloud.', 'warning');
   });
   tasks(pi);

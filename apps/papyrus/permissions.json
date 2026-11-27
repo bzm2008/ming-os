@@ -1,0 +1,7 @@
+{
+  "application": "papyrus-pdf",
+  "session_bus_calls": [
+    {"interface": "os.ming.Sentinel1", "method": "RequestPermission", "operation": "file.read"},
+    {"interface": "os.ming.AI1", "method": "Chat", "requires_user_confirmation": true}
+  ]
+}

@@ -12,7 +12,17 @@ const reset = document.querySelector('#reset');
 const status = document.querySelector('#status');
 const previewStatus = document.querySelector('#preview-status');
 const host = window.mingEditor;
-const report = (error) => { status.textContent = error.message || '操作失败'; };
+const report = (error) => {
+  let message = error.message || '操作失败';
+  if (error.code === 'VALIDATION_ERROR') {
+    message = `代码错误：${message}`;
+  } else if (error.code === 'ECONNRESET' || error.code === 'ETIMEDOUT') {
+    message = '网络中断，请重试';
+  } else if (error.code === 'EACCES') {
+    message = '权限被拒绝';
+  }
+  status.textContent = message;
+};
 const reportPreview = (live) => {
   previewStatus.dataset.state = live ? 'live' : 'stopped';
   previewStatus.textContent = live ? '运行中' : '已暂停';

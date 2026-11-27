@@ -1,0 +1,71 @@
+{
+  "schema": "ming.store.featured.v1",
+  "categories": {
+    "社交": [
+      {"name": "微信", "aliases": ["WeChat"], "sources": [["vendor-official", "wechat"], ["wine-official", "wechat-wine"]]},
+      {"name": "QQ", "sources": [["vendor-official", "qq"], ["wine-official", "qq-wine"]]},
+      {"name": "钉钉", "aliases": ["DingTalk"], "sources": [["vendor-official", "dingtalk"], ["wine-official", "dingtalk-wine"]]},
+      {"name": "企业微信", "aliases": ["WeCom"]},
+      {"name": "飞书", "aliases": ["Feishu", "Lark"]},
+      {"name": "腾讯会议", "aliases": ["VooV Meeting"]},
+      {"name": "Zoom", "sources": [["vendor-official", "zoom"]]},
+      {"name": "Telegram", "sources": [["debian-apt", "telegram-desktop"]]}
+    ],
+    "办公": [
+      {"name": "WPS Office", "sources": [["vendor-official", "wps"], ["wine-official", "wps-wine"]]},
+      {"name": "LibreOffice", "sources": [["debian-apt", "libreoffice"]]},
+      {"name": "福昕阅读器", "aliases": ["Foxit Reader"]},
+      {"name": "网易有道词典", "aliases": ["Youdao"]},
+      {"name": "钉钉文档"},
+      {"name": "石墨文档", "aliases": ["Shimo"]},
+      {"name": "腾讯文档", "aliases": ["Tencent Docs"]},
+      {"name": "金山词霸", "aliases": ["iCIBA"]},
+      {"name": "Typora"},
+      {"name": "Obsidian", "sources": [["vendor-official", "obsidian"]]}
+    ],
+    "浏览器": [
+      {"name": "Chrome", "aliases": ["谷歌浏览器", "Google Chrome"], "sources": [["vendor-official", "google-chrome"]]},
+      {"name": "Edge", "aliases": ["Microsoft Edge"], "sources": [["vendor-official", "microsoft-edge"]]},
+      {"name": "Firefox", "aliases": ["火狐", "Firefox ESR"], "sources": [["debian-apt", "firefox-esr"]]},
+      {"name": "360 安全浏览器"},
+      {"name": "QQ 浏览器"}
+    ],
+    "开发": [
+      {"name": "VS Code", "aliases": ["Visual Studio Code", "VSCode"], "sources": [["vendor-official", "vscode"]]},
+      {"name": "JetBrains Toolbox"},
+      {"name": "Xshell"},
+      {"name": "Navicat"},
+      {"name": "DBeaver", "sources": [["vendor-official", "dbeaver"]]},
+      {"name": "Postman"},
+      {"name": "Git", "sources": [["debian-apt", "git"]]},
+      {"name": "Docker Desktop"}
+    ],
+    "影音": [
+      {"name": "网易云音乐", "aliases": ["NetEase Cloud Music"]},
+      {"name": "QQ 音乐"},
+      {"name": "爱奇艺", "aliases": ["iQIYI"]},
+      {"name": "腾讯视频", "aliases": ["WeTV"]},
+      {"name": "哔哩哔哩", "aliases": ["Bilibili", "B站"]},
+      {"name": "VLC", "sources": [["debian-apt", "vlc"]]},
+      {"name": "MPV", "sources": [["debian-apt", "mpv"]]}
+    ],
+    "工具": [
+      {"name": "百度网盘", "aliases": ["Baidu Netdisk"]},
+      {"name": "迅雷", "aliases": ["Xunlei"]},
+      {"name": "7-Zip", "aliases": ["7zip"], "sources": [["debian-apt", "7zip"], ["wine-official", "7zip-wine"]]},
+      {"name": "Everything"},
+      {"name": "Notepad++", "aliases": ["Notepad Plus Plus"], "sources": [["wine-official", "notepad-plus-plus-wine"]]},
+      {"name": "Flameshot", "aliases": ["截图"], "sources": [["debian-apt", "flameshot"]]},
+      {"name": "FileZilla", "sources": [["debian-apt", "filezilla"]]},
+      {"name": "Remmina", "aliases": ["远程桌面"], "sources": [["debian-apt", "remmina"]]}
+    ],
+    "游戏": [
+      {"name": "Steam", "sources": [["debian-apt", "steam-installer"]]},
+      {"name": "WeGame"}
+    ],
+    "设计": [
+      {"name": "GIMP", "sources": [["debian-apt", "gimp"]]},
+      {"name": "Inkscape", "sources": [["debian-apt", "inkscape"]]}
+    ]
+  }
+}

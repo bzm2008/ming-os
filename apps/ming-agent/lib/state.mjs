@@ -12,3 +12,23 @@ export function stateDirectory() {
   }
   return directory;
 }
+
+export const desktopId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+export function desktopDirectory(name, sessionId) {
+  if (!['desktop', 'workspace'].includes(name)) throw new Error('Invalid desktop state directory.');
+  if (sessionId !== undefined && (name !== 'workspace' || typeof sessionId !== 'string' || !desktopId.test(sessionId))) {
+    throw new Error('Invalid desktop workspace scope.');
+  }
+  const root = privateDirectory(join(stateDirectory(), name));
+  return sessionId ? privateDirectory(join(root, sessionId)) : root;
+}
+
+function privateDirectory(directory) {
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const info = lstatSync(directory);
+  if (!info.isDirectory() || info.uid !== process.getuid() || (info.mode & 0o077)) {
+    throw new Error('Ming Agent desktop directories must be private (0700).');
+  }
+  return directory;
+}

@@ -70,9 +70,9 @@ class GrubThemeContractTests(unittest.TestCase):
         self.assertEqual(6, generated.count("\nLABEL "))
         self.assertIn("\nLABEL ming", generated)
         for marker in (
-            "MENU LABEL 启动/安装 Ming OS",
+            "MENU LABEL Boot / Install Ming OS",
             "LABEL safe",
-            "MENU LABEL 安全显卡模式",
+            "MENU LABEL Safe Graphics Mode",
             "LABEL radeon",
             "LABEL radeon-gcn",
             "LABEL surface",

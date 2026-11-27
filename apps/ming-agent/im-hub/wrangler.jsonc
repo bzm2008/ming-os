@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "ming-im-hub",
+  "main": "src/index.mjs",
+  "compatibility_date": "2026-11-26",
+  "placement": { "mode": "smart" },
+  "durable_objects": {
+    "bindings": [
+      { "name": "CONV", "class_name": "ConversationDO" },
+      { "name": "BINDING", "class_name": "BindingDO" },
+      { "name": "WORKSPACE", "class_name": "WorkspaceDO" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["ConversationDO", "BindingDO"] },
+    { "tag": "v2", "new_sqlite_classes": ["WorkspaceDO"] }
+  ],
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  "observability": { "enabled": true, "head_sampling_rate": 1 }
+}

@@ -57,6 +57,8 @@ export class TaskStore {
       for (const [source, triggerSource] of triggerSources) backfill.run(triggerSource, source);
     }
     if (!runColumns.includes('trigger_reason')) this.database.exec('ALTER TABLE runs ADD COLUMN trigger_reason TEXT');
+    if (!runColumns.includes('session_id')) this.database.exec('ALTER TABLE runs ADD COLUMN session_id TEXT');
+    if (!runColumns.includes('parent_run_id')) this.database.exec('ALTER TABLE runs ADD COLUMN parent_run_id TEXT REFERENCES runs(run_id)');
 
     const activityColumns = this.database.prepare('PRAGMA table_info(activities)').all().map(({ name }) => name);
     if (!activityColumns.includes('trigger_source')) {
@@ -88,7 +90,7 @@ export class TaskStore {
     }
   }
 
-  begin(prompt, source, jobId = null, triggerReason = null) {
+  begin(prompt, source, jobId = null, triggerReason = null, desktop = {}) {
     const triggerSource = triggerSources.get(source);
     if (!triggerSource) throw new Error('Unknown task trigger source.');
     return this.transaction(() => {
@@ -99,9 +101,10 @@ export class TaskStore {
       }
       const update = this.database.prepare("UPDATE tasks SET status='running' WHERE job_id=? AND status!='running'").run(jobId);
       if (!update.changes) throw new Error('Task is already running or does not exist.');
-      const runId = randomUUID();
-      this.database.prepare(`INSERT INTO runs(run_id, job_id, owner_pid, status, source, trigger_source, trigger_reason)
-        VALUES (?, ?, ?, 'running', ?, ?, ?)`).run(runId, jobId, process.pid, source, triggerSource, triggerReason);
+      const runId = desktop.runId ?? randomUUID();
+      this.database.prepare(`INSERT INTO runs(run_id, job_id, owner_pid, status, source, trigger_source, trigger_reason, session_id, parent_run_id)
+        VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?)`).run(runId, jobId, process.pid, source, triggerSource, triggerReason,
+        desktop.sessionId ?? null, desktop.parentRunId ?? null);
       return { jobId, runId };
     });
   }
@@ -129,22 +132,25 @@ export class TaskStore {
     this.database.prepare('UPDATE activities SET result=? WHERE activity_id=?').run(encode(result), activityId);
   }
 
-  list(status = null) {
+  list(status = null, sessionId = null) {
     return this.database.prepare(`SELECT tasks.job_id, tasks.title, tasks.status, tasks.created_at,
         runs.trigger_source, runs.trigger_reason FROM tasks
-      LEFT JOIN runs ON runs.rowid=(SELECT rowid FROM runs WHERE job_id=tasks.job_id ORDER BY rowid DESC LIMIT 1)
-      WHERE (? IS NULL OR tasks.status=?) ORDER BY tasks.rowid DESC LIMIT 100`).all(status, status);
+      LEFT JOIN runs ON runs.rowid=(SELECT rowid FROM runs WHERE job_id=tasks.job_id
+        AND (? IS NULL OR session_id=?) ORDER BY rowid DESC LIMIT 1)
+      WHERE (? IS NULL OR runs.rowid IS NOT NULL) AND (? IS NULL OR tasks.status=?)
+      ORDER BY tasks.rowid DESC LIMIT 100`).all(sessionId, sessionId, sessionId, status, status);
   }
 
   task(jobId) {
     return this.database.prepare('SELECT * FROM tasks WHERE job_id=?').get(jobId);
   }
 
-  status(jobId) {
+  status(jobId, sessionId = null) {
     const task = this.task(jobId);
     if (!task) return null;
     const runs = this.database.prepare(`SELECT run_id, started_at, finished_at, status, source, trigger_source, trigger_reason FROM runs
-      WHERE job_id=? ORDER BY rowid DESC LIMIT 100`).all(jobId);
+      WHERE job_id=? AND (? IS NULL OR session_id=?) ORDER BY rowid DESC LIMIT 100`).all(jobId, sessionId, sessionId);
+    if (sessionId !== null && !runs.length) return null;
     const activities = this.database.prepare(`SELECT activity_id, tool, executed_at, trigger_source, trigger_reason
       FROM activities WHERE run_id=? ORDER BY activity_id DESC LIMIT 20`);
     return { ...task, runs: runs.map((run) => ({ ...run, activities: activities.all(run.run_id) })) };

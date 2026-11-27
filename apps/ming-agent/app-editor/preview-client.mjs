@@ -48,7 +48,15 @@ function installPreviewClient(version) {
   }
 
   window.addEventListener('message', init);
-  window.mingHost = Object.freeze({ request, info: () => request('host.info') });
+  const storage = Object.freeze({
+    async get() {
+      return JSON.parse(await request('storage.get'));
+    },
+    async set(value) {
+      return request('storage.set', JSON.stringify(value));
+    },
+  });
+  window.mingHost = Object.freeze({ request, info: () => request('host.info'), storage });
 }
 
 const shim = `<script data-ming-preview-shim>(${installPreviewClient.toString()})(${previewProtocolVersion});</script>`;

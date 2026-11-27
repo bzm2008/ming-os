@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""On-demand SiliconCloud chat service for the Ming user session."""
+"""On-demand AI service for the Ming user session."""
 
 import base64
 import binascii
@@ -332,7 +332,22 @@ def main():
     class AIObject(dbus.service.Object):
         def __init__(self, bus, core):
             super().__init__(bus, OBJECT_PATH)
+            self.bus = bus
             self.core = core
+            self.sca = None
+
+        @dbus.service.method(INTERFACE, in_signature="", out_signature="", sender_keyword="sender")
+        def InitializeSCA(self, sender=None):
+            try:
+                if not sender or self.bus.get_unix_user(sender) != os.getuid():
+                    raise PermissionError
+                if self.sca is None:
+                    from ming_sca import ScaService
+                    self.sca = ScaService()
+                self.sca.initialize()
+            except Exception:
+                raise dbus.exceptions.DBusException(
+                    "SCA local service is unavailable.", name="os.ming.AI1.Error") from None
 
         @dbus.service.method(INTERFACE, in_signature="sa{sv}", out_signature="s")
         def Chat(self, prompt, options):
@@ -394,11 +409,16 @@ def main():
     bus = dbus.SessionBus()
     name = dbus.service.BusName(BUS_NAME, bus=bus)
     core = MingAI()
-    AIObject(bus, core)
+    service = AIObject(bus, core)
     loop = GLib.MainLoop()
+
     def check_idle():
         if core.idle():
-            loop.quit()
+            try:
+                if service.sca is None or service.sca.stop_if_idle():
+                    loop.quit()
+            except TimeoutError:
+                pass
         return GLib.SOURCE_CONTINUE
 
     timer = GLib.timeout_add_seconds(30, check_idle)
@@ -406,6 +426,8 @@ def main():
         loop.run()
     finally:
         GLib.source_remove(timer)
+        if service.sca is not None:
+            service.sca.close()
         del name
 
 

@@ -107,8 +107,10 @@ def test_editor_memory_budget(available_bytes, allow_editor):
         import assert from 'node:assert/strict';
         import { memory_budget } from './lib/memory.mjs';
         const allowEditor = process.argv[2] === 'True';
-        assert.deepEqual(memory_budget(Number(process.argv[1])), {allowEditor,
-          reason: allowEditor ? '' : '内存不足，先关掉其他程序，再打开小程序编辑器。'});
+        const result = memory_budget(Number(process.argv[1]));
+        assert.equal(result.allowEditor, allowEditor);
+        if (allowEditor) assert.equal(result.reason, '');
+        else assert.match(result.reason, /600 MiB.*599 MiB/);
     """, available_bytes, allow_editor)
 
 

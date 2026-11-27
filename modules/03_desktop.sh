@@ -338,6 +338,10 @@ install_ming_shell_components() {
         echo "ERROR: missing Spark public provider configuration" >&2
         return 1
     fi
+    if [[ ! -s "${asset_dir}/ming-store-catalog/featured.json" ]]; then
+        echo "ERROR: missing Ming Store featured catalog" >&2
+        return 1
+    fi
     if jq -e '.applications | length > 0' \
         "${asset_dir}/ming-store-catalog/ming-official.json" >/dev/null 2>&1; then
         for official_asset in \
@@ -10756,7 +10760,7 @@ main() {
     setup_wallpaper || return 1
     configure_ming_shell
     install_ming_shell_components
-    bash /tmp/ming-build/apps/ming-agent/bin/install-system.sh || return 1
+    bash /tmp/ming-build/apps/ming-agent/bin/install-system.sh --image || return 1
     install_ming_settings
     cleanup_retired_ming_entries
     hide_trimmed_xfce_entries

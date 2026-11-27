@@ -1,0 +1,13 @@
+.recorder-root { background: #f5f7f6; color: #222925; }
+.toolbar { padding: 12px 16px; background: #fff; border-bottom: 1px solid #dce3df; }
+.brand { font-weight: 700; color: #247750; margin-right: 8px; }
+.toolbar button { min-height: 34px; padding: 0 12px; }
+.preview-area { padding: 14px 18px; background: #e8eeea; }
+.preview-area > box > label:first-child, .timeline-area > box > label:first-child { font-size: 11px; font-weight: 700; color: #68756e; }
+.preview-picture { background: #17211b; border: 1px solid #cad5ce; }
+.record-indicator { color: #c93636; font-size: 12px; font-weight: 700; }
+.timeline-area { padding: 14px 18px; background: #fff; }
+.clip-list { background: #f5f7f6; }
+.clip-list row { border-bottom: 1px solid #e1e7e3; }
+.clip-list row:selected { background: #d9efe2; color: #173c29; }
+.statusbar { padding: 9px 16px; border-top: 1px solid #dce3df; background: #fff; color: #59655e; font-size: 12px; }

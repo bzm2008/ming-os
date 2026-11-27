@@ -30,6 +30,11 @@ class MingStoreDeploymentContracts(unittest.TestCase):
         self.assertIn("/run/ming-store-control", DESKTOP)
         self.assertIn("install -d -o root -g root -m 0700", DESKTOP)
 
+    def test_featured_catalog_is_copied_and_checked_in_the_image(self):
+        self.assertIn('/ming-store-catalog/*.json', DESKTOP)
+        self.assertIn('/ming-store-catalog/featured.json', DESKTOP)
+        self.assertIn('require_file("usr/share/ming-os/store/catalog/featured.json"', BUILD)
+
     def test_spark_signature_runtime_requires_gpgv(self):
         self.assertIn("gpgv", APPS)
         self.assertIn("gpgv", BUILD)

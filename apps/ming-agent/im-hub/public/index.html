@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light dark">
+  <meta name="ming-android-download" content="/downloads/ming-assistant.apk">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <title>铭荼 · 个人助理</title>
+  <style>
+    :root{font:15px/1.55 Inter,system-ui,"PingFang SC","Microsoft YaHei",sans-serif;color-scheme:light dark;--page:#f5f6f7;--panel:#fff;--soft:#f0f2f4;--ink:#24272d;--muted:#707782;--line:#e2e5e9;--accent:#426758;--accent-soft:#edf4f0;--danger:#aa4d47;--shadow:0 10px 28px #18252b0b}
+    @media(prefers-color-scheme:dark){:root{--page:#1b1d21;--panel:#25282d;--soft:#30343a;--ink:#f1f2f4;--muted:#a8afb8;--line:#3b4048;--accent:#9bc4ad;--accent-soft:#2c3a33;--danger:#f1a29b;--shadow:0 10px 28px #0003}}
+    *{box-sizing:border-box}body{margin:0;height:100dvh;overflow:hidden;background:var(--panel);color:var(--ink)}button,input,textarea{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #729b87;outline-offset:2px}[hidden]{display:none!important}
+    .shell{height:100%;display:grid;grid-template-columns:var(--sidebar-width,250px) minmax(0,1fr) var(--inspector-width,290px);background:var(--page)}
+    .sidebar,.inspector{min-height:0;background:var(--page);display:flex;flex-direction:column}.sidebar{border-right:1px solid var(--line);padding:20px 14px 12px}.inspector{border-left:1px solid var(--line);padding:0 14px 14px}
+    .brand{display:flex;align-items:center;gap:11px;padding:3px 7px 18px}.brand-mark{width:38px;height:38px;display:grid;place-items:center;background:#e6eee9;color:#365446;border-radius:12px;font:700 21px/1 "Songti SC",serif}.brand-title{font-weight:700}.brand-sub{display:block;color:var(--muted);font-size:11px;line-height:1.25}
+    .nav{display:grid;gap:3px}.nav button,.session-row,.new-chat{width:100%;display:flex;align-items:center;gap:10px;border:1px solid transparent;border-radius:7px;background:transparent;text-align:left;padding:9px 10px;color:var(--muted)}.nav button:hover,.session-row:hover,.new-chat:hover{background:var(--soft);color:var(--ink)}.nav button[aria-current],.session-row[aria-current]{background:var(--accent-soft);color:var(--accent);font-weight:650}.nav-icon{width:20px;text-align:center;font-size:17px}.section-label{margin:22px 9px 6px;color:var(--muted);font-size:11px;font-weight:650;letter-spacing:.02em}.new-chat{color:var(--accent);font-weight:650}.sessions{display:grid;gap:2px;overflow:auto;min-height:0}.session-row{justify-content:space-between;padding-block:8px;font-size:13px}.session-row span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.session-empty{padding:8px 9px;color:var(--muted);font-size:12px}.sidebar-bottom{margin-top:auto;border-top:1px solid var(--line);padding-top:12px}.connection-toggle{width:100%;display:flex;align-items:center;justify-content:space-between;border:0;background:none;border-radius:7px;padding:9px;color:var(--muted);text-align:left}.connection-toggle:hover{background:var(--soft)}.connection-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#aeb4ba;margin-right:8px}.connection-dot[data-online="true"]{background:#3e9870}.settings{display:grid;gap:7px;padding:6px}.settings input{width:100%;min-width:0;border:1px solid var(--line);border-radius:6px;background:var(--panel);padding:8px;font-size:12px}.settings-actions{display:flex;gap:6px}.small-button{border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:6px 9px;font-size:12px}
+    .workspace{min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--panel)}.topbar{height:62px;flex:none;display:flex;align-items:center;gap:12px;padding:0 22px;border-bottom:1px solid var(--line)}.topbar h1{font-size:15px;margin:0;font-weight:680}.topbar small{display:block;color:var(--muted);font-size:11px}.top-actions{margin-left:auto;display:flex;gap:6px}.icon-button{width:34px;height:34px;display:grid;place-items:center;border:1px solid transparent;background:transparent;border-radius:6px;color:var(--muted);font-size:18px}.icon-button:hover{background:var(--soft);color:var(--ink)}
+    .mobile-menu{display:grid}.chat-scroll{flex:1;min-height:0;overflow:auto;padding:28px 24px 18px}.chat-content{width:min(740px,100%);margin:auto}.welcome{padding:8vh 12px 26px;text-align:center}.welcome-art{width:86px;height:86px;margin:0 auto 17px;display:grid;place-items:center;border-radius:28px;background:#edf3ef;color:#436556;font:700 42px/1 "Songti SC",serif}.welcome h2{font-size:25px;margin:0 0 7px}.welcome p{margin:0 auto;color:var(--muted);max-width:480px}.quick-prompts{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:24px auto;max-width:570px}.quick-prompts button{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:8px 13px;color:var(--muted);font-size:13px}.quick-prompts button:hover{border-color:var(--accent);color:var(--accent)}
+    .messages{display:grid;gap:18px;padding-bottom:18px}.message{display:grid;grid-template-columns:30px minmax(0,1fr);gap:10px;align-items:start}.message-avatar{width:28px;height:28px;display:grid;place-items:center;border-radius:9px;background:var(--soft);color:var(--accent);font-size:12px;font-weight:700}.message[data-sender="user"] .message-avatar{background:#e8edf3;color:#52657b}.message-main{min-width:0}.message-meta{display:flex;align-items:center;gap:8px;margin:0 0 4px;color:var(--muted);font-size:11px}.message-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}.message-body p{margin:0 0 8px}.message-seq{margin-left:auto;font:10px ui-monospace,monospace;color:#9aa0a8}.empty-messages{padding:14px;color:var(--muted);text-align:center;font-size:13px}.composer-wrap{flex:none;padding:10px 20px max(16px,env(safe-area-inset-bottom));border-top:1px solid var(--line)}.composer{width:min(740px,100%);margin:auto;border:1px solid var(--line);border-radius:10px;background:var(--panel);box-shadow:var(--shadow);padding:10px}.composer textarea{width:100%;min-height:58px;max-height:180px;resize:vertical;border:0;background:transparent;outline:0;padding:4px}.composer-footer{display:flex;align-items:center;gap:8px;padding-top:6px}.composer-hint{margin-right:auto;color:var(--muted);font-size:11px}.send{display:flex;align-items:center;gap:7px;background:var(--accent);color:#fff;border:0;border-radius:6px;padding:7px 12px;font-size:13px;font-weight:650}.send:disabled{opacity:.5;cursor:default}
+    .page-view{flex:1;min-height:0;overflow:auto;padding:34px 30px}.page-inner{width:min(800px,100%);margin:auto}.page-title{margin:0 0 5px;font-size:22px}.page-caption{margin:0;color:var(--muted)}.empty-state{margin-top:35px;border-top:1px solid var(--line);padding:26px 0;color:var(--muted)}.empty-icon{font-size:23px;color:var(--accent);margin-bottom:8px}.empty-state strong{display:block;color:var(--ink);font-size:14px;margin-bottom:4px}.empty-state p{margin:0;max-width:540px;font-size:13px}
+    .inspector-head{height:62px;flex:none;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);font-size:14px;font-weight:680}.pet-card{--text:var(--ink);--surface:var(--panel);--tint:var(--soft);margin:15px 0 18px;padding:14px;border:1px solid var(--line);border-radius:8px;background:var(--panel);text-align:center}.pet-picture{position:relative;width:96px;height:96px;display:grid;place-items:center;margin:2px auto 10px;border-radius:50%;background:#eaf1ed;color:#486859;font:700 42px/1 "Songti SC",serif}.pet-picture::before{content:"";position:absolute;inset:13px 18px 9px;border-radius:48% 48% 44% 44%;background:#fff;box-shadow:0 2px 5px #22352b20}.pet-picture::after{content:"•  •";position:relative;z-index:1;margin-top:-6px;white-space:pre;color:#485049;font:700 15px/1 system-ui}.pet-status{font-size:13px;font-weight:650}.pet-caption{margin:2px 0 0;color:var(--muted);font-size:11px}.inspector-section{border-top:1px solid var(--line);padding:13px 0}.inspector-section h3{font-size:12px;margin:0 0 9px}.event-list{display:grid;gap:10px;max-height:42vh;overflow:auto}.event{display:grid;grid-template-columns:9px 1fr;gap:9px;font-size:12px}.event-mark{width:8px;height:8px;border:2px solid #83a391;border-radius:50%;margin-top:5px}.event[data-kind="error"] .event-mark{border-color:var(--danger)}.event-title{font-weight:600;overflow-wrap:anywhere}.event-meta{color:var(--muted);font-size:10px}.connection-card{padding:10px;border-radius:7px;background:var(--soft);font-size:12px;color:var(--muted)}.connection-card strong{color:var(--ink)}
+    @media(max-width:1050px){.shell{--sidebar-width:225px;--inspector-width:0px;grid-template-columns:var(--sidebar-width) minmax(0,1fr) var(--inspector-width)}.inspector{display:none}.shell.show-inspector{--inspector-width:270px}.shell.show-inspector .inspector{display:flex}.inspector-button{display:grid!important}}
+    @media(min-width:1051px){.inspector-button{display:grid!important}}
+    @media(max-width:700px){.shell{display:block}.sidebar{position:fixed;z-index:5;inset:0 auto 0 0;width:min(84vw,285px);transform:translateX(-102%);transition:transform .18s ease;box-shadow:var(--shadow)}.shell.show-sidebar .sidebar{transform:none}.workspace{height:100dvh}.mobile-menu{display:grid}.topbar{height:56px;padding:0 12px}.chat-scroll{padding:16px 14px}.welcome{padding-top:9vh}.welcome h2{font-size:22px}.composer-wrap{padding:8px 10px max(10px,env(safe-area-inset-bottom))}.page-view{padding:24px 17px}.inspector{display:none!important}.shell.show-inspector .inspector{position:fixed;display:flex!important;z-index:6;inset:0 0 0 auto;width:min(86vw,320px);box-shadow:var(--shadow)}.inspector-button{display:grid!important}.inspector-close{display:grid}.mobile-shade{position:fixed;z-index:4;inset:0;border:0;background:#10151577}.shell.show-sidebar .mobile-shade,.shell.show-inspector .mobile-shade{display:block}}
+    .model-menu{min-width:0;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}.model-menu select{font:inherit;color:var(--ink);max-width:min(28vw,180px);padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}.model-menu select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.account-summary{display:grid;gap:9px}.account-summary dl{display:grid;grid-template-columns:1fr auto;gap:4px 12px;margin:0;font-size:12px}.account-summary dd{margin:0;text-align:right}.account-summary dt{color:var(--muted)}.account-summary .small-button{justify-self:start}.usage-meter{display:grid;gap:4px}.usage-meter-head{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font-size:11px}.usage-meter-head strong{color:var(--ink);font-weight:650}.usage-track{height:7px;overflow:hidden;border-radius:999px;background:var(--soft);border:1px solid var(--line)}.usage-track span{display:block;height:100%;min-width:0;border-radius:inherit;background:var(--accent);transition:width .25s ease}.usage-track[data-state="unknown"] span{width:0}.account-links{display:grid;gap:5px;border-top:1px solid var(--line);padding-top:8px}.account-links a,.account-links button{display:flex;align-items:center;gap:6px;padding:6px 0;border:0;background:none;color:var(--accent);font-size:12px;text-align:left;text-decoration:none}.account-links a:hover,.account-links button:hover{text-decoration:underline}.account-links small{display:block;color:var(--muted);font-size:10px;line-height:1.4}
+    @media(max-width:500px){.composer-hint{display:none}}
+    @media(max-width:400px){.quick-prompts{display:grid}.quick-prompts button{border-radius:7px}}
+    .pet-picture{position:relative;width:118px;height:118px;display:block;object-fit:contain;margin:0 auto 10px;border-radius:50%;background:var(--soft)}.pet-picture::before,.pet-picture::after{display:none}
+
+    .workspace-notice{margin:0;padding:10px 22px;border-bottom:1px solid var(--line);background:var(--soft);font-size:12px;color:var(--muted);overflow-wrap:anywhere}.feed-preferences{display:grid;gap:10px;margin:24px 0 28px;padding:18px;border:1px solid var(--line);border-radius:12px;background:var(--page)}.feed-preferences label{font-size:13px;font-weight:650}.feed-preferences textarea{width:100%;resize:vertical;min-height:85px;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:10px;font-size:14px;line-height:1.6}.card-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}.small-button:disabled{opacity:.55;cursor:default}.feed-edition{margin-top:30px}.edition-heading{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px}.edition-heading h3{margin:0;font-size:17px}.edition-heading time,.unit-read-state{color:var(--muted);font-size:11px}.feed-unit,.collection-card{border:1px solid var(--line);border-radius:12px;padding:18px;margin:12px 0;background:var(--panel)}.feed-unit summary{cursor:pointer;list-style:none}.feed-unit summary::-webkit-details-marker{display:none}.feed-unit summary h4{font-size:16px;line-height:1.5;margin:0 0 8px}.feed-unit summary p,.collection-card p{margin:0 0 8px;color:var(--muted);font-size:13px;line-height:1.7}.feed-content{margin-top:16px;padding-top:14px;border-top:1px solid var(--line);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;font-size:14px}.unit-reactions{margin-top:14px}.unit-reactions [aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}.feed-unit[data-read="true"] .unit-read-state{opacity:.7}.error-text{color:var(--danger);font-size:13px;white-space:pre-wrap}.event-detail{font-size:11px;line-height:1.5;margin:4px 0;color:var(--muted)}.message-delivery{color:var(--muted);font-size:10px}.collection-card h3{font-size:16px;margin:0 0 8px}.collection-card time{display:block;margin-bottom:10px}.brand-mark,.welcome-art{object-fit:contain;background:transparent}.message-avatar{object-fit:contain}.stop-button{border:1px solid var(--line);border-radius:6px;background:var(--panel);padding:6px 10px;font-size:12px}.stop-button:hover{border-color:var(--danger);color:var(--danger)}
+    .workspace-actions{margin:20px 0;padding:14px 0;border-block:1px solid var(--line)}.workspace-actions h3{margin:0 0 10px;font-size:13px}.workspace-action{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 14px;font-size:12px;padding:6px 0}.workspace-action strong{font-weight:500}.workspace-action span{color:var(--muted)}.workspace-action p{flex-basis:100%;margin:0}.workspace-action[data-status="failed"] span{color:var(--danger)}
+    @media(min-width:701px){.shell.hide-sidebar{--sidebar-width:0px}.shell.hide-sidebar .sidebar{display:none}.shell.hide-inspector{--inspector-width:0px}.shell.hide-inspector .inspector{display:none}}
+    @media(max-width:700px){.feed-preferences,.feed-unit,.collection-card{padding:14px}.workspace-notice{padding:8px 14px}.edition-heading{display:block}.edition-heading time{display:block;margin-top:4px}}
+    @media(min-width:701px){.sidebar{grid-column:1}.workspace{grid-column:2}.inspector{grid-column:3}.sidebar,.workspace,.inspector{grid-row:1}}
+    @media(max-width:700px){.sidebar{visibility:hidden}.shell.show-sidebar .sidebar{visibility:visible}}
+    .message-action{border:0;background:transparent;color:var(--muted);font-size:11px;padding:2px 4px}.message-action:hover{color:var(--accent);text-decoration:underline}
+    .archive-dialog{width:min(620px,calc(100% - 24px));max-height:calc(100dvh - 32px);padding:20px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink)}
+    .archive-dialog::backdrop{background:#10151577}
+    .archive-dialog header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+    .archive-dialog h2{margin:0;font-size:17px}
+    .archive-form{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:14px 0}
+    .archive-form input{width:min(220px,100%);padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel)}
+    .archive-dialog .message-meta{margin-top:12px}
+  </style>
+</head>
+<body>
+  <div class="shell" id="shell">
+    <aside class="sidebar" aria-label="铭荼导航">
+      <div class="brand"><img class="brand-mark" src="/assets/ming-tea-idle.webp" alt=""><div><span class="brand-title">铭荼</span><span class="brand-sub">个人助理</span></div></div>
+      <nav class="nav" aria-label="工作区">
+        <button data-page="chat" aria-current="page"><span class="nav-icon">◇</span>对话</button>
+        <button data-page="feed"><span class="nav-icon">▤</span>动态</button>
+        <button data-page="ideas"><span class="nav-icon">✧</span>点子</button>
+        <button data-page="goals"><span class="nav-icon">◎</span>目标</button>
+        <button data-page="resources"><span class="nav-icon">▧</span>资源库</button>
+      </nav>
+      <div class="section-label">最近会话</div>
+      <button class="new-chat" id="new-chat"><span class="nav-icon">＋</span>新建对话</button>
+      <div class="sessions" id="sessions" aria-label="会话列表"></div>
+      <button class="session-row" id="open-archive" type="button" hidden>旧版会话</button>
+      <div class="sidebar-bottom">
+        <button class="connection-toggle" id="connection-toggle" aria-expanded="false"><span><i class="connection-dot" id="connection-dot"></i><span id="connection-label">未连接</span></span><span>⚙</span></button>
+        <div class="settings" id="settings" hidden>
+          <button class="small-button" id="login">使用 SCA 账户登录</button>
+          <div id="login-pending" hidden><span class="brand-sub">在 SCA 授权页确认这台设备</span><div class="login-code" id="login-code"></div><div class="settings-actions"><button class="small-button" id="open-login">打开授权页</button><button class="small-button" id="cancel-login">取消</button></div></div>
+          <button class="small-button" id="logout" hidden>退出 SCA 账户</button>
+          <span class="brand-sub" id="login-note">授权后会自动连接个人 IM 工作区。</span>
+          <div class="account-summary" id="account-summary" hidden>
+            <dl id="account-usage"></dl>
+            <div class="usage-meter" id="usage-meter" hidden aria-label="套餐用量">
+              <div class="usage-meter-head"><span id="usage-meter-label">本期用量</span><strong id="usage-meter-value"></strong></div>
+              <div class="usage-track" id="usage-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="usage-meter-bar"></span></div>
+            </div>
+            <span class="brand-sub" id="account-status" role="status" hidden></span>
+            <button class="small-button" id="refresh-account" type="button">刷新套餐与模型</button>
+            <div class="account-links" aria-label="铭荼应用入口">
+              <button type="button" data-page="chat">↗ 打开远程对话</button>
+              <a id="android-download" href="/downloads/ming-assistant.apk" download hidden>▣ 下载 Android 应用</a>
+              <small id="android-download-status" role="status">正在检查 Android 安装包…</small>
+              <small>桌面、网页和 Android 共用 SCA 账户与会话。</small>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+    <main class="workspace">
+      <header class="topbar"><button class="icon-button mobile-menu" id="menu-toggle" aria-label="切换会话侧栏" aria-expanded="true">☰</button><div><h1 id="view-title">与铭荼的对话</h1><small id="view-state">准备连接</small></div><div class="top-actions"><button class="icon-button inspector-button" id="inspector-toggle" aria-label="查看执行动态" aria-expanded="false" title="执行动态">≋</button></div></header>
+      <p class="workspace-notice" id="workspace-notice" role="status" hidden></p>
+      <section class="chat-scroll" id="chat-view" tabindex="0" aria-label="对话内容"><div class="chat-content">
+        <section class="welcome" id="welcome"><img class="welcome-art" src="/assets/ming-tea-idle.webp" alt=""><h2>今天想做点什么？</h2><p>对话会保存在当前会话中。你可以随时切换会话，继续之前的工作。</p><div class="quick-prompts"><button data-prompt="帮我做一个家庭记账小程序，支持记录收支和查看每月结余。">做一个家庭记账小程序</button><button data-prompt="帮我整理一下最近的任务和待办。">整理待办</button><button data-prompt="给我一些适合本周尝试的小点子。">想一个新点子</button></div></section>
+        <div class="messages" id="messages" aria-live="polite" aria-relevant="additions text"></div>
+      </div></section>
+      <section class="page-view" id="page-view" hidden></section>
+      <div class="composer-wrap" id="composer-wrap"><form class="composer" id="send"><textarea id="body" rows="2" maxlength="16000" placeholder="给铭荼发消息…" aria-label="给铭荼发消息"></textarea><div class="composer-footer"><label class="model-menu" id="model-menu" hidden>模型<select id="model-select"></select></label><span class="composer-hint">Enter 发送 · Shift + Enter 换行</span><button class="icon-button" id="mic-button" type="button" aria-label="开始语音输入" aria-pressed="false" title="语音输入" disabled>🎙</button><button class="stop-button" id="stop-button" type="button" hidden>停止</button><button class="send" id="send-button" type="submit" disabled>发送 <span aria-hidden="true">↑</span></button></div></form></div>
+    </main>
+    <aside class="inspector" id="inspector" aria-label="执行动态"><div class="inspector-head"><span>执行动态</span><button class="icon-button inspector-close" id="inspector-close" aria-label="关闭动态">×</button></div><div class="pet-card"><div id="pet-slot"></div><p class="pet-caption" id="pet-caption">消息和任务状态会显示在这里</p></div><section class="inspector-section"><h3>最近活动</h3><div class="event-list" id="event-list"></div><div class="empty-state" id="event-empty" style="margin:0;padding:8px 0;border:0"><p>运行时会在这里显示工具、审批和成果。</p></div></section><section class="inspector-section"><h3>连接状态</h3><div class="connection-card" id="connection-card"><strong>尚未连接</strong><br>登录后可在桌面与网页端访问同一会话。</div></section></aside>
+    <button class="mobile-shade" id="mobile-shade" hidden aria-label="关闭侧栏"></button>
+  </div>
+  <dialog id="archive-dialog" class="archive-dialog" aria-labelledby="archive-title">
+    <header><h2 id="archive-title">旧版会话</h2><form method="dialog"><button class="icon-button" aria-label="关闭旧版会话">×</button></form></header>
+    <form id="archive-form" class="archive-form">
+      <label for="archive-id">会话 ID</label>
+      <input id="archive-id" value="main" required maxlength="160" pattern="[A-Za-z0-9_\-]+" spellcheck="false">
+      <button id="archive-search" class="small-button" type="submit">查看记录</button>
+    </form>
+    <p id="archive-status" class="page-caption" role="status"></p>
+    <div id="archive-messages"></div>
+    <button id="archive-more" class="small-button" type="button" hidden>加载后续记录</button>
+  </dialog>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

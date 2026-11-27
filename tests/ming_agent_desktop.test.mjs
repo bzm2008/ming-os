@@ -1,0 +1,461 @@
+import assert from 'node:assert/strict';
+import { chmod, mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'node:http';
+import test from 'node:test';
+
+const controllerUrl = new URL('../apps/ming-agent/lib/desktop-controller.mjs', import.meta.url);
+
+test('桌面会话在进程间恢复模型上下文和事件序号，并保留任务关联', async () => {
+  await stat(controllerUrl).catch(() => assert.fail('Desktop controller entry point is missing'));
+  const { DesktopController } = await import(controllerUrl);
+  const state = await mkdtemp(join(tmpdir(), 'ming-desktop-test-'));
+  const runtime = await mkdtemp('/tmp/ming-desktop-test-');
+  const previousState = process.env.MING_AGENT_STATE_DIR;
+  const previousRuntime = process.env.XDG_RUNTIME_DIR;
+  process.env.MING_AGENT_STATE_DIR = state;
+  process.env.XDG_RUNTIME_DIR = runtime;
+  const path = join(runtime, 'ming-ai', 'sca.sock');
+  const errors = [];
+  let rerunJob;
+  let replayRequested = false;
+  const delegated = new Set();
+  let childCancels = 0;
+  let stopChildWasStarted = false;
+  let contextUserId;
+  let reacted = false;
+  let expectedModel = 'auto';
+  const server = createServer(async (request, response) => {
+    try {
+      assert.equal(request.url, '/v1/chat/completions');
+      assert.equal(request.headers.authorization, undefined);
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      const {model, messages, tools} = JSON.parse(Buffer.concat(chunks));
+      assert.equal(model, expectedModel);
+      const toolNames = tools.map(({function: tool}) => tool.name).sort();
+      const child = toolNames.length === 1 && toolNames[0] === 'read';
+      const system = messages.find(({role}) => role === 'system').content;
+      assert.match(system, child ? /只读子任务代理/ : /我无法执行命令。/);
+      if (!child) assert.deepEqual(toolNames, [
+        'create_app', 'delete_app', 'delegate_task', 'edit_app', 'get_task_status', 'list_apps', 'list_tasks', 'preview_app', 'read',
+        ...(tools.some(({function: tool}) => tool.name === 'react_to_message') ? ['react_to_message'] : []), 'rerun_task',
+      ].sort());
+      const user = messages.filter(({role}) => role === 'user').map(({content}) =>
+        typeof content === 'string' ? content : content.filter(({type}) => type === 'text').map(({text}) => text).join(''));
+      const last = user.at(-1);
+      if (last === 'context demonstration') {
+        assert.ok(system.includes('PRIVATE-SIDE-CONTEXT'));
+        assert.ok(system.includes(contextUserId));
+        assert.ok(!user.some((entry) => entry.includes('PRIVATE-SIDE-CONTEXT')));
+      } else assert.ok(!system.includes('PRIVATE-SIDE-CONTEXT'));
+      if (child) {
+        assert.equal(user.length, 1);
+        assert.ok(['isolated child prompt', 'isolated stop child'].includes(last));
+      }
+      const requestReaction = last === 'context demonstration' && !reacted;
+      if (requestReaction) reacted = true;
+      const readResult = messages.find(({role}) => role === 'tool');
+      const childReads = child && last !== 'isolated stop child' && !readResult;
+      if (child && readResult) assert.match(JSON.stringify(readResult), /scope-fixture-contents/);
+      const stop = last === 'stop after first chunk';
+      const replay = last === 'first desktop input' && replayRequested;
+      const requestRerun = last === 'rerun first task' && !replayRequested;
+      if (requestRerun) replayRequested = true;
+      const parentDelegates = ['delegate once', 'delegate and stop'].includes(last);
+      const requestChild = parentDelegates && !delegated.has(last);
+      if (requestChild) delegated.add(last);
+      const slowChild = child && last === 'isolated stop child';
+      if (slowChild) { stopChildWasStarted = true; response.once('close', () => { childCancels++; }); }
+      const answer = child ? 'PRIVATE-CHILD-RESULT' : parentDelegates ? 'PARENT-USED-RESULT' :
+        replay ? 'REPLAYED' : user.length === 1 ? 'FIRST' : 'RESTORED';
+      if (user.length > 1) assert.ok(JSON.stringify(messages).includes('FIRST'));
+      const chunk = (delta, finish_reason = null) => 'data: ' + JSON.stringify({id: 'fixture', object: 'chat.completion.chunk', model,
+        choices: [{index: 0, delta, finish_reason}]}) + '\n\n';
+      response.writeHead(200, {'content-type': 'text/event-stream'});
+      if (requestReaction || childReads) {
+        const name = requestReaction ? 'react_to_message' : 'read';
+        const args = requestReaction ? {messageId: contextUserId, emoji: '👍'} : {path: 'fixture.txt'};
+        response.write(chunk({role: 'assistant', tool_calls: [{index: 0, id: 'scope-fixture-call', type: 'function',
+          function: {name, arguments: JSON.stringify(args)}}]}));
+      } else if (requestChild) {
+        response.write(chunk({role: 'assistant', tool_calls: [{index: 0, id: 'delegate-fixture-call', type: 'function',
+          function: {name: 'delegate_task', arguments: JSON.stringify({title: 'Check sources',
+            prompt: last === 'delegate once' ? 'isolated child prompt' : 'isolated stop child'})}}]}));
+      } else if (requestRerun) {
+        response.write(chunk({role: 'assistant', tool_calls: [{index: 0, id: 'rerun-fixture-call', type: 'function',
+          function: {name: 'rerun_task', arguments: JSON.stringify({job_id: rerunJob})}}]}));
+      } else {
+        if (parentDelegates) assert.ok(JSON.stringify(messages).includes('PRIVATE-CHILD-RESULT'));
+        response.write(chunk({role: 'assistant', content: stop ? 'PARTIAL' : answer}));
+      }
+      if (!stop && !slowChild) response.end(chunk({}, requestRerun || requestChild || requestReaction || childReads ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n');
+    } catch (error) {
+      errors.push(error);
+      response.destroy();
+    }
+  });
+  let controller;
+  try {
+    await mkdir(join(runtime, 'ming-ai'), {mode: 0o700});
+    server.listen(path);
+    await once(server, 'listening');
+    await chmod(path, 0o600);
+    controller = new DesktopController();
+    const { id } = controller.createSession();
+    const first = await sendAndSettle(controller, id, 'first desktop input');
+    assert.deepEqual(first.map(({kind}) => kind), ['user', 'text', 'end']);
+    assert.equal(first[1].text, 'FIRST');
+    assert.equal(controller.getSessionModel(id), 'auto');
+    controller.setSessionModel(id, 'fixture-model');
+    expectedModel = 'fixture-model';
+    await controller.close();
+
+    controller = new DesktopController();
+    assert.equal(controller.getSessionModel(id), 'fixture-model');
+    assert.equal(controller.listSessions()[0].title, 'first desktop input');
+    assert.deepEqual(controller.openSession(id), {sessionId: id, events: first, activeRunId: null});
+    const second = await sendAndSettle(controller, id, 'second desktop input');
+    assert.equal(second[1].text, 'RESTORED');
+    assert.equal(second[2].status, 'completed');
+    controller.setSessionModel(id, 'auto');
+    expectedModel = 'auto';
+    assert.deepEqual(controller.openSession(id).events.map(({seq}) => seq), [1, 2, 3, 4, 5, 6]);
+    const audit = new DatabaseSync(join(state, 'tasks.sqlite3'), {readOnly: true});
+    assert.deepEqual(audit.prepare('SELECT run_id, session_id FROM runs ORDER BY rowid').all()
+      .map(({run_id, session_id}) => [run_id, session_id]), [[first[0].runId, id], [second[0].runId, id]]);
+    rerunJob = audit.prepare('SELECT job_id FROM runs WHERE run_id=?').get(first[0].runId).job_id;
+    audit.close();
+    const rerun = await sendAndSettle(controller, id, 'rerun first task');
+    assert.ok(rerun.some(({text}) => text === 'REPLAYED'), JSON.stringify(rerun));
+    const runId = rerun[0].runId;
+    assert.equal(rerun.filter(({kind}) => kind === 'end').length, 1);
+    assert.equal(controller.getDetail(id, runId, 'rerun-fixture-call'), JSON.stringify({job_id: rerunJob, queued: true}));
+    assert.equal(controller.getDetail(controller.createSession().id, runId, 'rerun-fixture-call'), '');
+    const replayAudit = new DatabaseSync(join(state, 'tasks.sqlite3'), {readOnly: true});
+    const replay = replayAudit.prepare("SELECT * FROM runs WHERE source='rerun'").get();
+    replayAudit.close();
+    assert.equal(replay.session_id, id);
+    assert.equal(replay.parent_run_id, runId);
+    assert.notEqual(replay.run_id, runId);
+    const firstMessage = controller.getMessage(id, first[1].messageId);
+    assert.deepEqual(firstMessage, {role: 'assistant', text: 'FIRST', runId: first[1].runId, seq: 2});
+    const side = controller.createSession({title: 'Side'});
+    const note = controller.appendNote(side.id, firstMessage.text, {sessionId: id, messageId: first[1].messageId});
+    assert.deepEqual(controller.appendNote(side.id, firstMessage.text, {sessionId: id, messageId: first[1].messageId}), note);
+    assert.equal(note.messageId, `${side.id}:1`);
+    contextUserId = `${side.id}:2`;
+    controller.setContextProvider(async (sessionId) => sessionId === side.id ? 'PRIVATE-SIDE-CONTEXT' : '');
+    const reactions = [];
+    controller.setReactionHandler((sessionId, event) => reactions.push([sessionId, event.messageId, event.emoji, event.present]));
+    const contextual = await sendAndSettle(controller, side.id, 'context demonstration');
+    assert.equal(contextual[0].messageId, contextUserId);
+    assert.ok(!JSON.stringify(controller.openSession(side.id)).includes('PRIVATE-SIDE-CONTEXT'));
+    assert.deepEqual(reactions, [[side.id, contextUserId, '👍', true]]);
+    await writeFile(join(state, 'workspace', id, 'fixture.txt'), 'scope-fixture-contents');
+
+    const delegatedRun = await sendAndSettle(controller, id, 'delegate once');
+    const childTasks = delegatedRun.filter(({kind, taskGroup}) => kind === 'task' && taskGroup === 'child');
+    assert.deepEqual(childTasks.map(({status}) => status), ['running', 'completed']);
+    assert.ok(childTasks.every(({title, parentTaskId}) => title === 'Check sources' && parentTaskId === delegatedRun[0].runId));
+    assert.ok(delegatedRun.some(({text}) => text === 'PARENT-USED-RESULT'));
+    assert.match(controller.getDetail(id, delegatedRun[0].runId, 'delegate-fixture-call'), /PRIVATE-CHILD-RESULT/);
+    const childAudit = new DatabaseSync(join(state, 'tasks.sqlite3'), {readOnly: true});
+    const child = childAudit.prepare('SELECT session_id, parent_run_id, status FROM runs WHERE run_id=?').get(childTasks[0].taskId);
+    childAudit.close();
+    assert.deepEqual({...child}, {session_id: id, parent_run_id: delegatedRun[0].runId, status: 'completed'});
+    const commands = [];
+    const onCommand = (event) => commands.push(event);
+    controller.on('event', onCommand);
+    const refused = once(controller, 'event', {signal: AbortSignal.timeout(5000)});
+    await controller.send(id, '!printf forbidden');
+    await refused;
+    assert.deepEqual(commands.map(({kind, text}) => [kind, text]), [
+      ['user', '!printf forbidden'], ['text', '我无法执行命令。'], ['end', undefined],
+    ]);
+    controller.off('event', onCommand);
+    assert.equal(controller.stop(id), false);
+
+    const childDone = Promise.withResolvers();
+    const stopChild = (event) => { if (event.sessionId === id && event.kind === 'end') childDone.resolve(event); };
+    controller.on('event', stopChild);
+    const cascade = controller.send(id, 'delegate and stop');
+    await waitFor(() => stopChildWasStarted);
+    assert.equal(controller.stop(id, cascade.runId), true);
+    try {
+      const timeout = AbortSignal.timeout(10_000);
+      const end = await Promise.race([childDone.promise, once(timeout, 'abort').then(() => { throw new Error('Child run did not settle'); })]);
+      assert.equal(end.status, 'stopped');
+    } finally {
+      controller.off('event', stopChild);
+    }
+    await waitFor(() => childCancels === 1);
+    const stoppedChild = controller.openSession(id).events.filter(({runId, taskGroup}) => runId === cascade.runId && taskGroup === 'child');
+    assert.deepEqual(stoppedChild.map(({status}) => status), ['running', 'stopped']);
+
+    const events = [];
+    const done = Promise.withResolvers();
+    controller.on('event', (event) => {
+      events.push(event);
+      if (event.text === 'PARTIAL') assert.equal(controller.stop(id), true);
+      if (event.kind === 'end') done.resolve();
+    });
+    const timer = setTimeout(() => done.reject(new Error('Cancelled run did not settle')), 10_000);
+    try {
+      const {runId} = controller.send(id, 'stop after first chunk');
+      assert.equal(controller.openSession(id).activeRunId, runId);
+      const next = controller.createSession();
+      const queued = controller.send(next.id, 'queued other session');
+      assert.deepEqual(controller.openSession(next.id).queuedRunIds, [queued.runId]);
+      await done.promise;
+      assert.deepEqual(events.filter((event) => event.sessionId === id).map(({kind, status}) => [kind, status]), [
+        ['user', undefined], ['text', undefined], ['end', 'stopped'],
+      ]);
+      assert.equal(controller.openSession(id).activeRunId, null);
+      const recovered = controller.openSession(next.id);
+      assert.equal(recovered.events[0].messageId, `${next.id}:1`);
+      await waitFor(() => controller.openSession(next.id).events.some(({kind, status}) => kind === 'end' && status === 'completed'));
+      assert.deepEqual(errors, []);
+    } finally {
+      clearTimeout(timer);
+    }
+    const timeline = controller.createSession({title: 'Schedule'});
+    const metadata = {title: 'Daily review', source: {type: 'schedule', id: 'goal-1'}, dispatchId: 'goal-1#1'};
+    const goal = await controller.dispatchGoal(timeline.id, 'review scheduled work', metadata);
+    assert.equal(goal.status, 'completed');
+    assert.deepEqual(await controller.dispatchGoal(timeline.id, 'review scheduled work', metadata), goal);
+    const goalEvents = controller.openSession(timeline.id).events;
+    assert.deepEqual(goalEvents.filter(({kind}) => kind === 'task').map(({status}) => status), ['queued', 'running', 'completed']);
+    assert.ok(goalEvents.every(({kind}) => kind !== 'user'));
+    assert.deepEqual(goalEvents[0].source, {type: 'schedule', id: 'goal-1'});
+    const goalAudit = new DatabaseSync(join(state, 'tasks.sqlite3'), {readOnly: true});
+    assert.deepEqual({...goalAudit.prepare('SELECT source, trigger_source, trigger_reason FROM runs WHERE run_id=?').get(goal.runId)},
+      {source: 'schedule', trigger_source: 'schedule', trigger_reason: 'goal=goal-1'});
+    goalAudit.close();
+
+    const restarting = controller.send(id, 'stop after first chunk');
+    const acrossRestart = controller.createSession();
+    const pendingRun = controller.send(acrossRestart.id, 'restart preserves this queued prompt');
+    assert.deepEqual(controller.openSession(acrossRestart.id).queuedRunIds, [pendingRun.runId]);
+    await controller.close();
+    controller = new DesktopController();
+    assert.equal(controller.openSession(id).events.findLast(({runId, kind}) => runId === restarting.runId && kind === 'end').status, 'stopped');
+    await waitFor(() => controller.openSession(acrossRestart.id).events.some(({runId, kind, status}) =>
+      runId === pendingRun.runId && kind === 'end' && status === 'completed'));
+
+    await controller.close();
+    const crash = spawn(process.execPath, ['--input-type=module', '-e', `
+      import { DesktopController } from ${JSON.stringify(controllerUrl.href)};
+      const controller = new DesktopController();
+      const crashed = controller.createSession({title: 'Interrupted process'});
+      const waiting = controller.createSession({title: 'Durable pending'});
+      const ambiguous = controller.send(crashed.id, 'interrupted operation');
+      const durable = controller.send(waiting.id, 'continue queued safely');
+      console.log(JSON.stringify({crashed, waiting, ambiguous, durable}));
+      process.exit(0);
+    `], {env: {...process.env}, stdio: ['ignore', 'pipe', 'ignore']});
+    let ids = '';
+    crash.stdout.setEncoding('utf8').on('data', (chunk) => { ids += chunk; });
+    assert.equal((await once(crash, 'close'))[0], 0);
+    const {crashed, waiting, ambiguous, durable} = JSON.parse(ids);
+    controller = new DesktopController();
+    const finished = controller.openSession(crashed.id).events.find((event) => event.kind === 'end');
+    assert.equal(finished.runId, ambiguous.runId);
+    assert.equal(finished.status, 'failed');
+    await waitFor(() => controller.openSession(waiting.id).events.some(({runId, kind, status}) =>
+      runId === durable.runId && kind === 'end' && status === 'completed'));
+  } finally {
+    await controller?.close();
+    server.closeAllConnections();
+    if (server.listening) await new Promise((resolve) => server.close(resolve));
+    if (previousState === undefined) delete process.env.MING_AGENT_STATE_DIR;
+    else process.env.MING_AGENT_STATE_DIR = previousState;
+    if (previousRuntime === undefined) delete process.env.XDG_RUNTIME_DIR;
+    else process.env.XDG_RUNTIME_DIR = previousRuntime;
+    await rm(state, {recursive: true, force: true});
+    await rm(runtime, {recursive: true, force: true});
+  }
+});
+
+test('受限读取识别同一私有目录的路径别名，并拒绝范围外的文件', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'ming-scope-'));
+  try {
+    const root = join(directory, 'root');
+    await mkdir(root);
+    await writeFile(join(root, 'fixture.txt'), 'fixture contents');
+    await writeFile(join(directory, 'foreign.txt'), 'outside contents');
+    const alias = join(directory, 'alias');
+    await symlink(root, alias);
+    const {restrictedRead} = await import('../apps/ming-agent/.pi/extensions/ming-permissions.ts');
+    const read = restrictedRead(alias);
+    const result = await read.execute('ok', {path: 'fixture.txt'});
+    assert.match(result.content[0].text, /fixture contents/);
+    await assert.rejects(read.execute('scope', {path: '../foreign.txt'}), /inside the working directory/);
+  } finally {
+    await rm(directory, {recursive: true, force: true});
+  }
+});
+
+async function waitFor(check) {
+  const deadline = performance.now() + 10_000;
+  while (!check()) {
+    if (performance.now() >= deadline) throw new Error('Timed out waiting for desktop activity');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+test('真实 Pi 工具流保留调用身份并使用 Sentinel 审批结果', async () => {
+  const state = await mkdtemp(join(tmpdir(), 'ming-desktop-worker-'));
+  try {
+    const preload = join(state, 'mock.mjs');
+    await writeFile(preload, `
+      import assert from 'node:assert/strict';
+      import { syncBuiltinESMExports, createRequire } from 'node:module';
+      const cp = createRequire(import.meta.url)('node:child_process');
+      cp.execFile = (binary, args, options, callback) => {
+        assert.equal(binary, '/usr/bin/busctl');
+        assert.equal(args[7], 'RequestPermission');
+        assert.equal(args[9], 'create_app');
+        assert.equal(options.env.MING_SCA_SESSION_KEY, undefined);
+        setImmediate(() => callback(null, {stdout: JSON.stringify({type: 'ba{sv}', data: [true, {}]})}));
+      };
+      syncBuiltinESMExports();
+      let turn = 0;
+      globalThis.fetch = async (input, init) => {
+        const request = new Request(input, init);
+        assert.equal(new URL(request.url).hostname, '127.0.0.1');
+        const payload = await request.json();
+        if (++turn === 2) assert.ok(JSON.stringify(payload.messages).includes('fixture-app-'));
+        const chunk = (delta, finish_reason = null) => 'data: ' + JSON.stringify({id: 'fixture', object: 'chat.completion.chunk',
+          model: 'auto', choices: [{index: 0, delta, finish_reason}]}) + '\\n\\n';
+        const response = turn === 1 ? chunk({role: 'assistant', tool_calls: [{index: 0, id: 'fixture-call', type: 'function',
+          function: {name: 'create_app', arguments: JSON.stringify({name: 'fixture-app', template: 'basic'})}}]}) +
+          chunk({}, 'tool_calls') : chunk({role: 'assistant', content: 'CREATED'}) + chunk({}, 'stop');
+        return new Response(response + 'data: [DONE]\\n\\n', {headers: {'content-type': 'text/event-stream'}});
+      };
+    `);
+    const events = await launchWorker(state, preload, 'create a mini app');
+    const tool = events.filter(({kind}) => kind === 'tool' || kind === 'approval' || kind === 'artifact');
+    assert.deepEqual(tool.map(({kind, status}) => [kind, status]), [
+      ['tool', 'running'], ['approval', 'waiting'], ['approval', 'allowed'], ['tool', 'completed'], ['artifact', 'completed'],
+    ]);
+    assert.ok(tool.every(({toolCallId, toolName}) => toolCallId === 'fixture-call' && toolName === 'create_app'));
+    assert.deepEqual(tool.filter(({kind}) => kind === 'approval').map(({detail}) => detail),
+      ['小程序名称：fixture-app', '小程序名称：fixture-app']);
+    assert.match(tool.at(-1).appId, /^fixture-app-/);
+    assert.ok((await stat(join(state, 'apps', tool.at(-1).appId, 'index.html'))).isFile());
+    assert.equal(events.at(-1).status, 'completed');
+  } finally {
+    await rm(state, {recursive: true, force: true});
+  }
+});
+
+test('桌面打开小程序请求将 Sentinel 超时传给界面和审计', async () => {
+  const state = await mkdtemp(join(tmpdir(), 'ming-desktop-open-'));
+  try {
+    const preload = join(state, 'sentinel-timeout.mjs');
+    await writeFile(preload, `
+      import assert from 'node:assert/strict';
+      import { syncBuiltinESMExports, createRequire } from 'node:module';
+      const cp = createRequire(import.meta.url)('node:child_process');
+      cp.execFile = (binary, args, _options, callback) => {
+        assert.equal(binary, '/usr/bin/busctl');
+        assert.equal(args[9], 'preview_app');
+        setImmediate(() => callback(null, {stdout: JSON.stringify({type: 'ba{sv}', data: [false, {status: {type: 's', data: 'timeout'}}]})}));
+      };
+      syncBuiltinESMExports();
+    `);
+    const appsUrl = new URL('../apps/ming-agent/lib/apps.mjs', import.meta.url).href;
+    const source = `
+      import assert from 'node:assert/strict';
+      import { DatabaseSync } from 'node:sqlite';
+      import { join } from 'node:path';
+      import { DesktopController } from ${JSON.stringify(controllerUrl.href)};
+      import { createApp } from ${JSON.stringify(appsUrl)};
+      const controller = new DesktopController();
+      const { id } = controller.createSession();
+      const { app_id: appId } = createApp('fixture-app', 'basic');
+      const settled = Promise.withResolvers();
+      controller.on('event', (event) => { if (event.kind === 'end') settled.resolve(); });
+      const { runId } = controller.openApp(id, appId);
+      await settled.promise;
+      const {events, activeRunId} = controller.openSession(id);
+      assert.equal(activeRunId, null);
+      assert.deepEqual(events.map(({kind, status}) => [kind, status]), [
+        ['tool', 'running'], ['approval', 'waiting'], ['approval', 'timeout'], ['tool', 'failed'], ['end', 'failed'],
+      ]);
+      assert.deepEqual(events.filter(({kind}) => kind === 'approval').map(({detail}) => detail),
+        [\`小程序 ID：\${appId}\`, \`小程序 ID：\${appId}\`]);
+      assert.equal(controller.getDetail(id, runId, events[0].toolCallId), '权限审批超时。');
+      const audit = new DatabaseSync(join(process.env.MING_AGENT_STATE_DIR, 'tasks.sqlite3'), {readOnly: true});
+      const run = audit.prepare('SELECT session_id, status FROM runs WHERE run_id=?').get(runId);
+      audit.close();
+      assert.equal(run.session_id, id);
+      assert.equal(run.status, 'failed');
+      await controller.close();
+    `;
+    const child = spawn(process.execPath, ['--import', preload, '--input-type=module', '-e', source], {
+      env: {...process.env, MING_AGENT_STATE_DIR: state}, stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    let diagnostics = '';
+    child.stderr.setEncoding('utf8').on('data', (chunk) => { diagnostics += chunk; });
+    const timer = setTimeout(() => child.kill('SIGKILL'), 10_000);
+    try {
+      const [code] = await once(child, 'close');
+      assert.equal(code, 0, diagnostics);
+    } finally {
+      clearTimeout(timer);
+    }
+  } finally {
+    await rm(state, {recursive: true, force: true});
+  }
+});
+
+async function launchWorker(state, preload, text) {
+  const launcher = fileURLToPath(new URL('../apps/ming-agent/bin/pi', import.meta.url));
+  const env = {...process.env, MING_AGENT_STATE_DIR: state, NODE_OPTIONS: `--import=${preload}`,
+    MING_SCA_SESSION_URL: 'http://127.0.0.1:11111/v1', MING_SCA_SESSION_KEY: 'fixture-only',
+    MING_AGENT_DESKTOP_SESSION: '11111111-1111-1111-1111-111111111111',
+    MING_AGENT_DESKTOP_RUN: '22222222-2222-2222-2222-222222222222'};
+  const child = spawn(launcher, ['--desktop-worker'], {env});
+  let output = '';
+  let diagnostics = '';
+  child.stdout.setEncoding('utf8').on('data', (chunk) => { output += chunk; });
+  child.stderr.setEncoding('utf8').on('data', (chunk) => { diagnostics += chunk; });
+  child.stdin.write(`${JSON.stringify({type: 'prompt', text})}\n`);
+  const timer = setTimeout(() => child.kill('SIGKILL'), 10_000);
+  try {
+    const [code] = await once(child, 'close');
+    assert.equal(code, 0, diagnostics || output);
+    return output.trim().split('\n').map((line) => JSON.parse(line));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function sendAndSettle(controller, sessionId, text) {
+  const events = [];
+  const done = Promise.withResolvers();
+  const listener = (event) => {
+    if (event.sessionId !== sessionId) return;
+    events.push(event);
+    if (event.kind === 'end') done.resolve();
+  };
+  controller.on('event', listener);
+  const timeout = setTimeout(() => done.reject(new Error('Pi run did not settle')), 10_000);
+  try {
+    const {runId} = await controller.send(sessionId, text);
+    await done.promise;
+    assert.ok(events.every((event) => event.runId === runId));
+    assert.equal(events.at(-1).status, 'completed', JSON.stringify(events));
+    return events;
+  } finally {
+    clearTimeout(timeout);
+    controller.off('event', listener);
+  }
+}

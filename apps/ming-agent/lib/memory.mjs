@@ -5,7 +5,12 @@ const editorMinimumBytes = 600 * 1024 * 1024;
 
 export function memory_budget(availableBytes) {
   const allowEditor = Number.isFinite(availableBytes) && availableBytes >= editorMinimumBytes;
-  return { allowEditor, reason: allowEditor ? '' : '内存不足，先关掉其他程序，再打开小程序编辑器。' };
+  const mbAvailable = Math.floor(availableBytes / 1024 / 1024);
+  const mbNeeded = Math.floor(editorMinimumBytes / 1024 / 1024);
+  const reason = allowEditor ? '' :
+    `小程序编辑器需要 ${mbNeeded} MiB 可用内存，当前只有 ${mbAvailable} MiB。\n` +
+    `建议：关闭浏览器标签页、其他应用，或重启系统释放内存。`;
+  return { allowEditor, reason };
 }
 
 export function availableMemory() {
