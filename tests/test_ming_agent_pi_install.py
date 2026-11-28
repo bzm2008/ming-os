@@ -22,6 +22,9 @@ OPTIONAL_CHAT_FILES = ("assets/ming-tea-idle.webp",)
 CHAT_ARTIFACTS = ("node_modules", "dist", "test", "tests", "coverage")
 WORKSPACE_TICK = "lib/workspace-tick.mjs"
 WORKSPACE_STORE = "lib/workspace-store.mjs"
+SCA_ACCOUNT = "lib/sca-account.mjs"
+FEED_RUNTIME = "lib/feed-runtime.mjs"
+SEARCH_TOOL = ".pi/extensions/ming-search.ts"
 TICK_UNIT = "ming-agent-workspace-tick"
 BUILD = (ROOT.parents[1] / "build_onion_os.sh").read_text()
 
@@ -35,10 +38,16 @@ def assistant_installer(tmp_path):
     for name in ("bin", "lib", ".pi", "app-editor", "app-chat"):
         (source / name).mkdir(parents=True)
     for name in ("package.json", "mobile-server.py", "bin/pi", "app-editor/package.json",
-                 WORKSPACE_TICK, WORKSPACE_STORE):
-        (source / name).write_text("fixture\n")
+                 WORKSPACE_TICK, WORKSPACE_STORE, SCA_ACCOUNT, FEED_RUNTIME, SEARCH_TOOL):
+        fixture = source / name
+        fixture.parent.mkdir(parents=True, exist_ok=True)
+        fixture.write_text("fixture\n")
     (source / "app-chat/assets").mkdir()
-    for connector_file in ("bin/connector.mjs", "lib/connector-catalog.mjs", "lib/connector-mcp.mjs", "lib/connector-mcp-oauth.mjs", "lib/connector-link.mjs", "lib/connector-feishu-link.mjs", "lib/im-binding.mjs"):
+    for connector_file in (
+        "bin/connector.mjs", "lib/connector-catalog.mjs", "lib/connector-mcp.mjs",
+        "lib/connector-mcp-oauth.mjs", "lib/connector-link.mjs", "lib/connector-feishu-link.mjs",
+        "lib/im-binding.mjs", "lib/wechat-binding.mjs", "lib/wechat-ilink.mjs",
+    ):
         (source / connector_file).write_text("connector fixture\n")
     for name in (*CHAT_FILES, *OPTIONAL_CHAT_FILES, ICON, "package.json"):
         (source / "app-chat" / name).write_text(f"fixture for {name}\n")
@@ -131,7 +140,8 @@ def test_image_desktop_installer_leaves_service_installation_to_module_09(assist
     assert not (rootfs / "usr/local/lib/ming-os/ming-sentinel").exists()
 
 
-@pytest.mark.parametrize("missing", (WORKSPACE_TICK, WORKSPACE_STORE, "app-chat/reactions.mjs", "app-chat/pet.mjs", "app-chat/" + ICON))
+@pytest.mark.parametrize("missing", (WORKSPACE_TICK, WORKSPACE_STORE, SCA_ACCOUNT, FEED_RUNTIME, SEARCH_TOOL,
+                                      "app-chat/reactions.mjs", "app-chat/pet.mjs", "app-chat/" + ICON))
 def test_installer_preflight_rejects_missing_runtime_before_install(assistant_installer, missing):
     rootfs, source, run = assistant_installer
     assert run("--check-sources").returncode == 0

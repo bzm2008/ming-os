@@ -8,7 +8,7 @@ readonly tick_unit=ming-agent-workspace-tick
 
 check_sources() {
     local file
-    for file in package.json lib/workspace-tick.mjs lib/workspace-store.mjs lib/connector-catalog.mjs lib/connector-mcp.mjs lib/connector-mcp-oauth.mjs lib/connector-link.mjs lib/connector-feishu-link.mjs lib/im-binding.mjs lib/wechat-binding.mjs lib/wechat-ilink.mjs bin/connector.mjs \
+    for file in package.json lib/workspace-tick.mjs lib/workspace-store.mjs lib/sca-account.mjs lib/feed-runtime.mjs lib/connector-catalog.mjs lib/connector-mcp.mjs lib/connector-mcp-oauth.mjs lib/connector-link.mjs lib/connector-feishu-link.mjs lib/im-binding.mjs lib/wechat-binding.mjs lib/wechat-ilink.mjs bin/connector.mjs .pi/extensions/ming-search.ts \
         app-chat/assets/ming-tea-icon.png app-chat/{main.mjs,preload.cjs,index.html,styles.css,app.js,conversation.mjs,shell-security.mjs,workspace-view.mjs,settings.mjs,settings.css,dom.mjs,reactions.mjs,reactions.css,pet.mjs,pet.css}; do
         if [[ ! -f "${source_dir}/${file}" || ! -r "${source_dir}/${file}" ||
               ! -s "${source_dir}/${file}" || -L "${source_dir}/${file}" ]]; then

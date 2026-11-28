@@ -98,6 +98,16 @@ sudo env npm_config_registry=https://registry.npmmirror.com/ \
 
 可运行 `bash apps/ming-agent/bin/install-system.sh --check-sources` 检查桌面入口、预加载脚本、页面资源和工作区定时入口。构建会将这些运行时文件计入源输入哈希，随镜像保留 `workspace-view.mjs`、`reactions.mjs`、`pet.mjs` 和源码中已有的附加样式及 `assets/ming-tea-*.webp`。助手与编辑器共享同一份 Electron。编辑器构建完成后移除开发依赖，桌面助手的测试和本地生成目录也会被排除。
 
+## 铭荼客户端预览包
+
+先在本目录安装依赖，再在 `app-editor` 安装依赖并运行 `npm run build`。在 macOS arm64 上执行 `bin/package-macos.sh VERSION /absolute/path/Ming-Tea.dmg`。脚本打包 Node、Electron 和 SCA broker 所需的 Python，默认使用本地临时签名供试装。正式发布需要 Developer ID 签名及 Apple 公证。设置 `MING_TEA_UPDATE_MANIFEST_URL` 和 `MING_TEA_UPDATE_PUBLIC_KEY_FILE` 可把 Gitee 清单地址及 Ed25519 公钥固化进 Mac 包。
+
+`bin/package-linux.sh desktop VERSION ARCHIVES /absolute/path/Ming-Tea.deb` 构建 Ming OS amd64 桌面包，安装时校验 `/etc/os-release`。将 `desktop` 换成 `hosted` 可构建独立无界面包。归档目录应含 Node v22.19.0 Linux x64 的 tar.xz、Electron v45.4.1 Linux x64 的 zip，以及其官方校验文件，分别命名为 `node-SHASUMS256.txt` 和 `electron-SHASUMS256.txt`。脚本会核对归档 SHA-256。
+
+正式发布时，用 `bin/create-release-manifest.mjs spec.json latest.json` 对成品生成 SHA-256，并以 `MING_TEA_RELEASE_SIGNING_KEY_FILE` 指向的 Ed25519 私钥签名。规格包含 `version`、`notes` 和 `platforms`，每个目标填写本地 `file` 与正式 HTTPS 下载 `url`。Gitee 保存 `latest.json`，Scallion 使用同一份清单为网站提供各端下载。预览包不应登记到公开下载清单。
+
+官方 VPS 包的 systemd 服务需要受邀账户的 SCA 凭据、服务器签发的主机登记票据及已登记的主机 ID。将账户凭据 JSON 写入 `/etc/ming-tea/hosted-sca.json`、票据写入 `/etc/ming-tea/host-proof`，并在 `/etc/ming-tea/hosted.conf` 设置 `MING_TEA_OFFICIAL_HOST_ID`，文件由部署端保存。服务使用专属运行用户和状态目录，模型只获得联网搜索。真实供应商接入后，由开通控制面发放、更新和撤销这些凭据。
+
 要复用预置的 Electron 离线缓存，将 `ELECTRON_CACHE=/var/cache/ming-electron` 一并传给 `sudo env`。该路径必须在目标 chroot 内可访问，构建账号 `nobody` 需要能读取缓存并遍历其目录。如果希望缓存未命中时下载并写回，目录还需要可写。使用相同 `ELECTRON_MIRROR` 和目标 Linux 架构提前下载并保留 Electron 45.4.1 安装器生成的完整缓存目录结构。仅提供 Electron 缓存时，Node 和 npm 包仍需从配置的 npm 仓库获取。
 
 ## 手机通道

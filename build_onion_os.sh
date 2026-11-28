@@ -2985,8 +2985,11 @@ for marker in ["--no-approve", "--no-extensions", "--no-mcp", "await checkExtens
     if marker not in agent_launcher:
         errors.append(f"Ming Agent launcher missing {marker}")
 require_file(f"{agent_dir}/.pi/extensions/ming-agent.ts", "permissions(pi, gate)")
+require_file(f"{agent_dir}/.pi/extensions/ming-search.ts", "name: 'search_web'")
 require_file(f"{agent_dir}/.pi/extensions/ming-permissions.ts", "exitCode: 126")
 require_file(f"{agent_dir}/lib/permissions.mjs", "os.ming.Sentinel1")
+require_file(f"{agent_dir}/lib/sca-account.mjs", "async searchWeb")
+require_file(f"{agent_dir}/lib/feed-runtime.mjs", "requestsCurrentNews")
 require_file(f"{agent_dir}/app-editor/preview-security.mjs", 'sandbox="allow-scripts"')
 require_file(f"{agent_dir}/app-editor/dist/editor-ui.js")
 require_file(f"{agent_dir}/app-editor/dist/editor.worker.js")

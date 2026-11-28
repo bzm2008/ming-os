@@ -1,0 +1,95 @@
+import { platform as nodePlatform, arch as nodeArch } from 'node:process';
+import { releaseAsset, verifyReleaseManifest } from '../lib/release-manifest.mjs';
+
+const DEFAULT_TIMEOUT_MS = 8_000;
+
+function targetKey(platform, arch) {
+  const normalizedPlatform = String(platform || '').toLowerCase();
+  const normalizedArch = ['arm64', 'aarch64'].includes(String(arch || '').toLowerCase()) ? 'aarch64' : 'x86_64';
+  if (normalizedPlatform === 'win32' || normalizedPlatform === 'windows') return `windows-${normalizedArch}`;
+  if (normalizedPlatform === 'darwin' || normalizedPlatform === 'macos' || normalizedPlatform === 'mac') return `darwin-${normalizedArch}`;
+  if (normalizedPlatform === 'linux') return `linux-${normalizedArch}`;
+  return null;
+}
+
+function versionParts(value) {
+  const match = String(value || '').trim().replace(/^v/i, '').match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-+].*)?$/);
+  return match ? [Number(match[1]), Number(match[2] || 0), Number(match[3] || 0)] : null;
+}
+
+function compareVersions(left, right) {
+  const a = versionParts(left);
+  const b = versionParts(right);
+  if (!a || !b) return null;
+  for (let index = 0; index < a.length; index += 1) {
+    if (a[index] !== b[index]) return a[index] > b[index] ? 1 : -1;
+  }
+  return 0;
+}
+
+function manifestUrlFromEnv(env = process.env) {
+  return String(env.MING_TEA_UPDATE_MANIFEST_URL || env.MING_TEA_GITEE_UPDATE_URL || '').trim();
+}
+
+function validateUrl(value) {
+  const parsed = new URL(value);
+  if (parsed.protocol === 'https:') return parsed;
+  if (parsed.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(parsed.hostname)) return parsed;
+  throw new Error('更新清单必须使用 HTTPS。');
+}
+
+export async function checkMingUpdate({
+  env = process.env,
+  currentVersion = '0.0.0',
+  platform = nodePlatform,
+  arch = nodeArch,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  fetchImpl = globalThis.fetch,
+} = {}) {
+  const manifestUrl = manifestUrlFromEnv(env);
+  if (!manifestUrl) return { status: 'not_configured', currentVersion, target: targetKey(platform, arch) };
+  if (!env.MING_TEA_UPDATE_PUBLIC_KEY) return { status: 'invalid_config', currentVersion, target: targetKey(platform, arch),
+    error: '未配置可信的铭荼发布公钥。' };
+  if (typeof fetchImpl !== 'function') return { status: 'unavailable', currentVersion, target: targetKey(platform, arch), error: '当前运行时没有网络请求能力。' };
+
+  let url;
+  try {
+    url = validateUrl(manifestUrl);
+  } catch (error) {
+    return { status: 'invalid_config', currentVersion, target: targetKey(platform, arch), error: error.message };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(500, Number(timeoutMs) || DEFAULT_TIMEOUT_MS));
+  try {
+    const response = await fetchImpl(url, { headers: { accept: 'application/json' }, signal: controller.signal });
+    if (!response.ok) return { status: 'unavailable', currentVersion, target: targetKey(platform, arch), error: `更新清单返回 HTTP ${response.status}。` };
+    const manifest = await response.json();
+    if (!verifyReleaseManifest(manifest, env.MING_TEA_UPDATE_PUBLIC_KEY)) return {
+      status: 'invalid_manifest', currentVersion, target: targetKey(platform, arch), error: '更新清单签名无效。',
+    };
+    const latestVersion = String(manifest?.version || '').trim();
+    const comparison = compareVersions(latestVersion, currentVersion);
+    if (!latestVersion || comparison === null) return { status: 'invalid_manifest', currentVersion, target: targetKey(platform, arch), error: '更新清单缺少有效版本号。' };
+    const target = targetKey(platform, arch);
+    const asset = target ? releaseAsset(manifest?.platforms?.[target]) : null;
+    if (!asset) return { status: 'unsupported_target', currentVersion, latestVersion, target };
+    return {
+      status: comparison > 0 ? 'update_available' : 'up_to_date',
+      currentVersion,
+      latestVersion,
+      target,
+      notes: typeof manifest.notes === 'string' ? manifest.notes : '',
+      publishedAt: typeof manifest.pub_date === 'string' ? manifest.pub_date : '',
+      url: asset.url,
+      sha256: asset.sha256,
+      size: asset.size,
+    };
+  } catch (error) {
+    return { status: 'unavailable', currentVersion, target: targetKey(platform, arch), error: error?.name === 'AbortError' ? '检查更新超时。' : '无法读取更新清单。' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export { compareVersions, manifestUrlFromEnv, targetKey };

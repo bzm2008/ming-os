@@ -26,7 +26,7 @@ function boundedWorkspace(workspace) {
 }
 
 export class ImRelayStore {
-  constructor({directory = desktopDirectory('desktop')} = {}) {
+  constructor({directory = desktopDirectory('desktop'), hostId = randomUUID()} = {}) {
     const path = join(directory, 'im-relay.sqlite3');
     try { closeSync(openSync(path, 'wx', 0o600)); }
     catch (error) { if (error.code !== 'EEXIST') throw error; }
@@ -39,7 +39,7 @@ export class ImRelayStore {
         local_id TEXT NOT NULL UNIQUE,cursor INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user_id,remote_id));
       CREATE TABLE IF NOT EXISTS commands (user_id TEXT NOT NULL,id TEXT NOT NULL,
         status TEXT NOT NULL,error TEXT,PRIMARY KEY(user_id,id));`);
-    this.db.prepare('INSERT OR IGNORE INTO metadata VALUES(?,?)').run('host_id', randomUUID());
+    this.db.prepare('INSERT OR IGNORE INTO metadata VALUES(?,?)').run('host_id', hostId);
   }
   get(key) { return this.db.prepare('SELECT value FROM metadata WHERE key=?').get(key)?.value; }
   set(key, value) { this.db.prepare('INSERT INTO metadata VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, value); }
@@ -183,6 +183,7 @@ export class DesktopImRelay extends EventEmitter {
 
   async execute(userId, command) {
     if (!remoteId.test(command.id || '')) throw new Error('远程消息标识无效。');
+    if (command.hostId !== undefined && command.hostId !== this.store.hostId) throw new Error('远程任务的运行主机不符。');
     const prior = this.store.command(userId, command.id);
     if (prior?.status === 'done') return {id: command.id, ...(prior.error ? {error: prior.error} : {})};
     this.store.begin(userId, command.id);

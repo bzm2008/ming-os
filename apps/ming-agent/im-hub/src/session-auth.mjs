@@ -32,7 +32,9 @@ export async function verifyImSessionToken(token, secret, nowSeconds = Math.floo
         typeof claims.sub !== 'string' || !/^[A-Za-z0-9_-]{1,160}$/u.test(claims.sub) ||
         !Number.isSafeInteger(claims.exp) || claims.exp <= nowSeconds ||
         !Number.isSafeInteger(claims.iat) || claims.iat > nowSeconds + 30 ||
-        claims.exp - claims.iat > 300) return null;
+        claims.exp - claims.iat > 300 ||
+        claims.host_id !== undefined && (claims.scope !== 'im:relay' || typeof claims.host_id !== 'string' ||
+          !/^[A-Za-z0-9_-]{1,160}$/u.test(claims.host_id))) return null;
     const key = await cryptoProvider.subtle.importKey(
       'raw', new TextEncoder().encode(secret), {name: 'HMAC', hash: 'SHA-256'}, false, ['verify'],
     );
@@ -40,7 +42,8 @@ export async function verifyImSessionToken(token, secret, nowSeconds = Math.floo
     const valid = await cryptoProvider.subtle.verify(
       'HMAC', key, signature, new TextEncoder().encode(`${parts[0]}.${parts[1]}`),
     );
-    return valid ? {userId: claims.sub, scope: claims.scope, expiresAt: claims.exp} : null;
+    return valid ? {userId: claims.sub, scope: claims.scope, expiresAt: claims.exp,
+      ...(claims.host_id !== undefined && {hostId: claims.host_id})} : null;
   } catch {
     return null;
   }

@@ -10,7 +10,7 @@ const durableObject = (namespace, name) => namespace.getByName(name, seoulPlacem
 async function principal(request, env) {
   const token = requestToken(request);
   const ticket = await verifyImSessionToken(token, env.IM_HUB_SIGNING_SECRET);
-  if (ticket && ticket.userId !== 'legacy') return {userId: ticket.userId, token, scope: ticket.scope, expiresAt: ticket.expiresAt};
+  if (ticket && ticket.userId !== 'legacy') return {...ticket, token};
   const expected = env.IM_HUB_TOKEN || (env.MOCK_BINDINGS === 'true' ? 'dev' : '');
   return Boolean(expected) && constantTimeEqual(token, expected) ? {userId: 'legacy', token} : null;
 }
@@ -34,7 +34,7 @@ export default {
       // The archive retains its original sequence space and authenticated account.
       return durableObject(env.CONV, conversationName(identity.userId, session)).fetch(url.href);
     }
-    const workspacePaths = new Set(['/ws', '/api/sessions', '/api/history', '/api/workspace', '/api/workspace/action', '/api/relay/sync']);
+    const workspacePaths = new Set(['/ws', '/api/sessions', '/api/hosts', '/api/history', '/api/workspace', '/api/workspace/action', '/api/relay/sync']);
     if (workspacePaths.has(url.pathname)) {
       if (url.pathname === '/api/relay/sync' && identity.scope !== 'im:relay') {
         return jsonError(403, 'forbidden', '当前会话无法连接桌面执行服务。');
@@ -43,6 +43,8 @@ export default {
       headers.set('x-ming-authenticated-user', identity.userId);
       headers.set('x-ming-role', identity.scope === 'im:relay' ? 'relay' : 'user');
       headers.set('x-ming-expires-at', String(identity.expiresAt || 0));
+      headers.delete('x-ming-official-host');
+      if (identity.hostId) headers.set('x-ming-official-host', identity.hostId);
       return durableObject(env.WORKSPACE, `user:${identity.userId}`).fetch(new Request(request, {headers}));
     }
     if (url.pathname === '/api/im/bind/start' && request.method === 'POST') return startBinding(request, env, identity.userId);

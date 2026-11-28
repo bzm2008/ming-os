@@ -50,6 +50,36 @@ def test_project_settings_select_siliconcloud():
     assert settings["defaultModel"] == "Qwen/Qwen3.5-4B"
 
 
+def test_search_web_tool_forwards_a_cancellable_request_and_surfaces_plain_errors():
+    node("""
+        import assert from 'node:assert/strict';
+        import registerSearchWeb from './.pi/extensions/ming-search.ts';
+        const tools = new Map();
+        const calls = [];
+        registerSearchWeb({registerTool: tool => tools.set(tool.name, tool)}, async (input, {signal}) => {
+          calls.push({input, signal});
+          return {answer: 'A fixture result.', topic: input.topic, depth: input.depth, results: []};
+        });
+        const tool = tools.get('search_web');
+        assert.ok(tool);
+        assert.deepEqual(tool.parameters.required, ['query', 'topic', 'depth']);
+        assert.deepEqual(tool.parameters.properties.topic.enum, ['news']);
+        assert.deepEqual(tool.parameters.properties.depth.enum, ['ultra-fast', 'fast', 'basic', 'advanced']);
+        const controller = new AbortController();
+        const input = {query: 'latest AI news', topic: 'news', depth: 'advanced'};
+        const result = await tool.execute('search-1', input, controller.signal);
+        assert.deepEqual(calls, [{input, signal: controller.signal}]);
+        assert.deepEqual(result.details, {answer: 'A fixture result.', topic: 'news', depth: 'advanced', results: []});
+        assert.equal(result.content[0].text, JSON.stringify(result.details));
+
+        const failingTools = new Map();
+        registerSearchWeb({registerTool: tool => failingTools.set(tool.name, tool)}, async () => {
+          throw new Error('请先登录 SCA 账户。');
+        });
+        await assert.rejects(failingTools.get('search_web').execute('search-2', input), /请先登录 SCA 账户/);
+    """)
+
+
 @pytest.mark.parametrize("option", ["--help", "--version"])
 def test_informational_cli_needs_no_writable_state(tmp_path, option):
     unavailable = tmp_path / "unavailable"
@@ -78,7 +108,7 @@ def test_print_routes_exact_model_with_capability_policy(tmp_path, prompt, reply
           const payload = await request.json();
           assert.equal(payload.model, 'Qwen/Qwen3.5-4B');
           const system = payload.messages.find(({role}) => role === 'system').content;
-          for (const rule of ['没有 Shell、Bash', '我无法执行命令。', '没有联网查询能力', '禁止编造执行结果',
+          for (const rule of ['没有 Shell、Bash', '我无法执行命令。', '仅在用户询问最新、近期事实、时事或新闻更新时调用', '禁止编造执行结果',
                               '无权限，未执行', '逐字引用实际返回的内容，不改写、不补全']) {
             assert.ok(system.includes(rule), rule);
           }
@@ -86,7 +116,7 @@ def test_print_routes_exact_model_with_capability_policy(tmp_path, prompt, reply
           const tools = payload.tools.map(({function: tool}) => tool.name).sort();
           assert.deepEqual(toolList, tools);
           assert.deepEqual(tools, ['create_app', 'delete_app', 'edit_app', 'get_task_status', 'list_apps', 'list_tasks',
-                                  'preview_app', 'read', 'rerun_task']);
+                                  'preview_app', 'read', 'rerun_task', 'search_web']);
           const base = { id: 'fixture', object: 'chat.completion.chunk', model: 'Qwen/Qwen3.5-4B' };
           const chunk = (delta, finish_reason = null) =>
             `data: ${JSON.stringify({...base, choices: [{index: 0, delta, finish_reason}]})}\\n\\n`;

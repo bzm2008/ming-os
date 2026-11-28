@@ -14,7 +14,7 @@ import { TaskStore } from './tasks.mjs';
 const launcher = fileURLToPath(new URL('../bin/pi', import.meta.url));
 const terminalStatuses = ['completed', 'failed', 'stopped'];
 const tools = new Set(['create_app', 'delete_app', 'delegate_task', 'edit_app', 'get_task_status', 'list_apps', 'list_tasks',
-  'preview_app', 'read', 'react_to_message', 'rerun_task']);
+  'preview_app', 'read', 'react_to_message', 'rerun_task', 'search_web']);
 const toolCallPattern = /^[a-zA-Z0-9_.|:-]{1,512}$/;
 
 export class DesktopController extends EventEmitter {

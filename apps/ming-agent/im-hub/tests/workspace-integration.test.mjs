@@ -154,7 +154,7 @@ test('offline host history remains paginated and a replacement host cannot recei
   const second = await (await api(`/api/history?session=${session}&after=${first.next_seq}`, user)).json();
   assert.equal(second.has_more, false);
   assert.deepEqual([...first.messages, ...second.messages].map(value => value.body.event), events);
-  assert.equal((await sync('new-host')).status, 409);
+  assert.equal((await sync('new-host')).status, 200);
   await delay(25_100);
   assert.equal((await sync('new-host')).status, 200);
   const available = (await (await api('/api/sessions', user)).json()).sessions.find(item => item.id === session);
@@ -176,11 +176,132 @@ test('offline host history remains paginated and a replacement host cannot recei
   assert.deepEqual((await (await api(`/api/history?session=${session}&after=${second.next_seq}`, user)).json()).messages, []);
 });
 
+test('simultaneous relays receive commands and events only for their owned sessions', async t => {
+  const mf = await createWorkspace(t);
+  const user = await ticket('multi-host');
+  const relay = await ticket('multi-host', 'im:relay');
+  const api = (path, token = user, body) => mf.dispatchFetch(`https://im.test${path}`, {method: body ? 'POST' : 'GET',
+    headers: {Authorization: `Bearer ${token}`, 'content-type': 'application/json'}, ...(body ? {body: JSON.stringify(body)} : {})});
+  const sync = (hostId, sessions = [], events = [], acks = []) => api('/api/relay/sync', relay, {hostId, sessions, events, acks});
+  const sessions = await Promise.all(['desktop-a', 'desktop-b', 'legacy-session'].map(async (title) =>
+    (await api('/api/sessions', user, {title})).json()));
+  const [sessionA, sessionB, legacySession] = sessions;
+
+  assert.equal((await sync('desktop-a', [{id: sessionA.id, title: '桌面 A'}])).status, 200);
+  assert.equal((await sync('desktop-b', [{id: sessionB.id, title: '桌面 B'}])).status, 200);
+  assert.equal((await (await api('/api/sessions')).json()).relayOnline, true);
+
+  const connect = async sessionId => {
+    const response = await mf.dispatchFetch(`https://im.test/ws?session=${sessionId}&token=${user}`, {headers: {Upgrade: 'websocket'}});
+    const socket = response.webSocket;
+    socket.accept();
+    const next = receiver(socket);
+    socket.send(JSON.stringify({type: 'hello', token: user, since_seq: 0}));
+    await next('welcome');
+    return {socket, next};
+  };
+  const clientA = await connect(sessionA.id);
+  const clientB = await connect(sessionB.id);
+  const legacyClient = await connect(legacySession.id);
+  t.after(() => { clientA.socket.close(); clientB.socket.close(); legacyClient.socket.close(); });
+
+  const send = async (client, id, body) => {
+    client.socket.send(JSON.stringify({type: 'msg', kind: 'text', client_msg_id: id, body}));
+    await client.next('msg');
+  };
+  await send(clientA, 'desktop-a-command', '给桌面 A 的消息');
+  await send(clientB, 'desktop-b-command', '给桌面 B 的消息');
+  await send(legacyClient, 'legacy-command', '旧会话消息');
+
+  const commandsA = await (await sync('desktop-a')).json();
+  assert.deepEqual(commandsA.commands.map(command => command.id).sort(), ['desktop-a-command', 'legacy-command']);
+  const commandsB = await (await sync('desktop-b', [], [], [{id: 'desktop-a-command'}])).json();
+  assert.deepEqual(commandsB.commands.map(command => command.id), ['desktop-b-command']);
+  const retriedA = await (await sync('desktop-a')).json();
+  assert.deepEqual(retriedA.commands.map(command => command.id).sort(), ['desktop-a-command', 'legacy-command']);
+
+  const eventA = {sessionId: sessionA.id, runId: 'run-a', seq: 1, kind: 'text', text: '桌面 A 的响应'};
+  const eventB = {sessionId: sessionB.id, runId: 'run-b', seq: 1, kind: 'text', text: '桌面 B 的响应'};
+  assert.equal((await sync('desktop-a', [], [eventA])).status, 200);
+  assert.equal((await sync('desktop-b', [], [eventB])).status, 200);
+  assert.equal((await sync('desktop-b', [], [{...eventA, seq: 2, text: '越权响应'}])).status, 400);
+
+  const historyA = await (await api(`/api/history?session=${sessionA.id}`)).json();
+  const historyB = await (await api(`/api/history?session=${sessionB.id}`)).json();
+  const historyLegacy = await (await api(`/api/history?session=${legacySession.id}`)).json();
+  assert.deepEqual(historyA.messages.filter(message => message.kind === 'runtime').map(message => message.body.event.text), ['桌面 A 的响应']);
+  assert.deepEqual(historyB.messages.filter(message => message.kind === 'runtime').map(message => message.body.event.text), ['桌面 B 的响应']);
+  assert.deepEqual(historyLegacy.messages.map(message => message.body.text), ['旧会话消息']);
+});
+
+test('main conversation keeps its history when the selected host changes and pins commands and stops to their hosts', async t => {
+  const mf = await createWorkspace(t);
+  const user = await ticket('multihost-main');
+  const other = await ticket('other-main');
+  const desktop = await ticket('multihost-main', 'im:relay');
+  const official = await ticket('multihost-main', 'im:relay', 'official-a');
+  const api = (path, token = user, method = 'GET', body) => mf.dispatchFetch(`https://im.test${path}`, {method,
+    headers: {Authorization: `Bearer ${token}`, 'content-type': 'application/json'}, ...(body && {body: JSON.stringify(body)})});
+  const sync = (token, hostId, events = [], acks = []) =>
+    api('/api/relay/sync', token, 'POST', {hostId, events, acks, sessions: []});
+  assert.equal((await sync(official, 'wrong-host')).status, 403);
+  assert.equal((await sync(official, 'official-a')).status, 200);
+  assert.equal((await sync(desktop, 'official-a')).status, 403);
+  assert.equal((await (await api('/api/hosts')).json()).defaultHostId, null);
+  assert.equal((await sync(desktop, 'desktop-a')).status, 200);
+  const hostList = await (await api('/api/hosts')).json();
+  assert.equal(hostList.defaultHostId, 'desktop-a');
+  assert.deepEqual(hostList.hosts.map(({id, kind, online}) => [id, kind, online]),
+    [['desktop-a', 'desktop', true], ['official-a', 'official-vps', true]]);
+  assert.deepEqual(await (await api('/api/hosts', other)).json(), {defaultHostId: null, hosts: []});
+  assert.equal((await api('/api/hosts', other, 'PUT', {hostId: 'official-a'})).status, 404);
+  assert.equal((await api('/api/hosts', desktop, 'PUT', {hostId: 'official-a'})).status, 403);
+
+  const opened = await mf.dispatchFetch(`https://im.test/ws?session=main&token=${user}`, {headers: {Upgrade: 'websocket'}});
+  const socket = opened.webSocket;
+  socket.accept();
+  t.after(() => socket.close());
+  const next = receiver(socket);
+  socket.send(JSON.stringify({type: 'hello', token: user}));
+  assert.equal((await next('welcome')).defaultHostId, 'desktop-a');
+  const send = async (id, body) => {
+    socket.send(JSON.stringify({type: 'msg', kind: 'text', client_msg_id: id, body}));
+    assert.equal((await next('msg')).client_msg_id, id);
+  };
+  await send('first', '给桌面');
+  assert.equal((await api('/api/hosts', user, 'PUT', {hostId: 'official-a'})).status, 200);
+  await send('second', '给 VPS');
+  assert.deepEqual((await (await sync(desktop, 'desktop-a')).json()).commands.map(({id, hostId}) => [id, hostId]), [['first', 'desktop-a']]);
+  assert.deepEqual((await (await sync(official, 'official-a', [], [{id: 'first'}])).json()).commands.map(({id, hostId}) => [id, hostId]),
+    [['second', 'official-a']]);
+  const desktopEvent = {sessionId: 'main', runId: 'desktop-run', seq: 1, kind: 'text', text: '桌面响应'};
+  const officialEvent = {...desktopEvent, runId: 'official-run', text: 'VPS 响应'};
+  await sync(desktop, 'desktop-a', [desktopEvent], [{id: 'first'}]);
+  assert.equal((await next('runtime')).event.hostId, 'desktop-a');
+  assert.equal((await sync(official, 'official-a', [{...desktopEvent, seq: 2}])).status, 400);
+  await sync(official, 'official-a', [officialEvent], [{id: 'second'}]);
+  await sync(official, 'official-a', [officialEvent]);
+  assert.equal((await next('runtime')).event.hostId, 'official-a');
+  socket.send(JSON.stringify({type: 'stop', client_msg_id: 'stop-desktop', run_id: 'desktop-run'}));
+  const barrier = await api('/api/hosts');
+  assert.equal(barrier.status, 200);
+  assert.deepEqual((await (await sync(official, 'official-a')).json()).commands, []);
+  const stops = [];
+  for (let attempt = 0; attempt < 10 && !stops.length; attempt++) {
+    stops.push(...(await (await sync(desktop, 'desktop-a')).json()).commands);
+    if (!stops.length) await delay(20);
+  }
+  assert.deepEqual(stops.map(({id, runId, hostId}) => [id, runId, hostId]), [['stop-desktop', 'desktop-run', 'desktop-a']]);
+  const history = await (await api('/api/history?session=main')).json();
+  assert.deepEqual(history.messages.map(row => row.body.text ?? row.body.event.text), ['给桌面', '给 VPS', '桌面响应', 'VPS 响应']);
+});
+
 test('the Hub round-trips remote chat and reading actions through DesktopImRelay and Pi', {timeout: 40_000}, async t => {
   const mf = await createWorkspace(t);
   const root = await mkdtemp('/tmp/ming-im-e2e-');
   const sca = join(root, 'ming-ai');
   const chatRequests = [];
+  const chatTools = [];
   let discontinued = false;
   let feedRequests = 0;
   const broker = createServer(async (request, response) => {
@@ -195,6 +316,7 @@ test('the Hub round-trips remote chat and reading actions through DesktopImRelay
     }
     const prompts = payload.messages.filter(item => item.role === 'user').map(item => typeof item.content === 'string' ? item.content : item.content.map(part => part.text).join(''));
     chatRequests.push(prompts);
+    chatTools.push((payload.tools || []).map(tool => tool.function.name));
     const prompt = prompts.at(-1);
     const model = payload.model;
     const chunk = (delta, reason = null) => 'data: ' + JSON.stringify({id: 'fixture', object: 'chat.completion.chunk', model,
@@ -211,7 +333,8 @@ test('the Hub round-trips remote chat and reading actions through DesktopImRelay
     else response.end(chunk({}, 'stop') + 'data: [DONE]\n\n');
   });
   let controller, relay, feed;
-  const previous = {MING_AGENT_STATE_DIR: process.env.MING_AGENT_STATE_DIR, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR};
+  const previous = {MING_AGENT_STATE_DIR: process.env.MING_AGENT_STATE_DIR, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
+    MING_AGENT_HOSTED: process.env.MING_AGENT_HOSTED};
   t.after(async () => {
     await relay?.close();
     await controller?.close();
@@ -225,7 +348,7 @@ test('the Hub round-trips remote chat and reading actions through DesktopImRelay
   });
   process.env.MING_AGENT_STATE_DIR = join(root, 'state');
   process.env.XDG_RUNTIME_DIR = root;
-  const [{DesktopController}, {createFeedRuntime}, {DesktopImRelay}] = await Promise.all([
+  const [{DesktopController}, {createFeedRuntime}, {DesktopImRelay, ImRelayStore}] = await Promise.all([
     import('../../lib/desktop-controller.mjs'), import('../../lib/feed-runtime.mjs'), import('../../lib/im-relay.mjs'),
   ]);
   await mkdir(sca, {mode: 0o700});
@@ -343,4 +466,31 @@ test('the Hub round-trips remote chat and reading actions through DesktopImRelay
   assert.equal(feedRequests, 1);
   resumed.socket.close();
   secondClient.socket.close();
+
+  await relay.close();
+  await controller.close();
+  process.env.MING_AGENT_STATE_DIR = join(root, 'hosted-state');
+  process.env.MING_AGENT_HOSTED = '1';
+  controller = new DesktopController();
+  const hostedId = controller.createSession({title: '主对话'}).id;
+  const officialHost = 'hosted-fixture';
+  const hostedTicket = await ticket('round-trip', 'im:relay', officialHost);
+  relay = new DesktopImRelay(controller, {
+    store: new ImRelayStore({hostId: officialHost}), mainSessionId: () => hostedId, interval: 25,
+    ticket: async () => ({hubUrl: 'https://im.test', token: hostedTicket, userId: 'round-trip', expiresIn: 300}),
+    fetch: (url, init) => mf.dispatchFetch(url.href, init),
+  });
+  const ready = once(relay, 'status');
+  relay.start();
+  assert.equal((await ready)[0].online, true);
+  const select = await mf.dispatchFetch('https://im.test/api/hosts', {method: 'PUT',
+    headers: {Authorization: `Bearer ${user}`, 'content-type': 'application/json'}, body: JSON.stringify({hostId: officialHost})});
+  assert.equal(select.status, 200);
+  const hosted = await open('main');
+  t.after(() => hosted.socket.close());
+  chat(hosted, 'hosted-prompt', '托管对话');
+  const hostedResult = await run(hosted, 'main');
+  assert.equal(hostedResult.events.at(-1).status, 'completed', JSON.stringify(hostedResult.events));
+  assert.ok(hostedResult.events.every(event => event.hostId === officialHost));
+  assert.deepEqual(chatTools.at(-1), ['search_web']);
 });

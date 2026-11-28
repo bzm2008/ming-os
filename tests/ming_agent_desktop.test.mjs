@@ -44,7 +44,7 @@ test('桌面会话在进程间恢复模型上下文和事件序号，并保留�
       assert.match(system, child ? /只读子任务代理/ : /我无法执行命令。/);
       if (!child) assert.deepEqual(toolNames, [
         'create_app', 'delete_app', 'delegate_task', 'edit_app', 'get_task_status', 'list_apps', 'list_tasks', 'preview_app', 'read',
-        ...(tools.some(({function: tool}) => tool.name === 'react_to_message') ? ['react_to_message'] : []), 'rerun_task',
+        ...(tools.some(({function: tool}) => tool.name === 'react_to_message') ? ['react_to_message'] : []), 'rerun_task', 'search_web',
       ].sort());
       const user = messages.filter(({role}) => role === 'user').map(({content}) =>
         typeof content === 'string' ? content : content.filter(({type}) => type === 'text').map(({text}) => text).join(''));

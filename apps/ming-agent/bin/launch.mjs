@@ -10,7 +10,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const cli = join(root, 'node_modules', '.bin', 'pi');
 const extensionPath = join(root, '.pi', 'extensions', 'ming-agent.ts');
 const systemPromptPath = join(root, '.pi', 'system-prompt.md');
-const expected = ['create_app', 'delete_app', 'edit_app', 'get_task_status', 'list_apps', 'list_tasks', 'preview_app', 'read', 'rerun_task'];
+const expected = ['create_app', 'delete_app', 'edit_app', 'get_task_status', 'list_apps', 'list_tasks', 'preview_app', 'read', 'rerun_task', 'search_web'];
 
 function systemPrompt(tools) {
   const policy = readFileSync(systemPromptPath, 'utf8').trim();
@@ -120,7 +120,13 @@ try {
     const agentDir = mkdtempSync(join(stateDirectory(), 'pi-desktop-'));
     try {
       const { runDesktopWorker } = await import('../lib/desktop-worker.mjs');
-      await runDesktopWorker({ agentDir, extensionPath, tools: expected, systemPrompt });
+      const hosted = process.env.MING_AGENT_HOSTED === '1';
+      await runDesktopWorker({
+        agentDir, hosted,
+        extensionPath: hosted ? join(root, '.pi', 'extensions', 'ming-search.ts') : extensionPath,
+        tools: hosted ? ['search_web'] : expected,
+        systemPrompt: hosted ? () => '你是铭荼的官方托管助理。请回答主对话，必要时使用 search_web，并注明来源。' : systemPrompt,
+      });
     } finally {
       rmSync(agentDir, { recursive: true, force: true });
     }

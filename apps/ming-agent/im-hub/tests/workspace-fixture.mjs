@@ -5,10 +5,11 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 const require = createRequire(import.meta.url);
 const {build} = require('esbuild');
 const secret = 'isolated-workspace-fixture-secret';
-export async function ticket(user, scope = 'im:connect') {
+export async function ticket(user, scope = 'im:connect', hostId) {
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
   const now = Math.floor(Date.now() / 1000);
-  const payload = encode({iss: 'sca-hub', aud: 'ming-im-hub', sub: user, scope, iat: now, exp: now + 300});
+  const payload = encode({iss: 'sca-hub', aud: 'ming-im-hub', sub: user, scope, iat: now, exp: now + 300,
+    ...(hostId && {host_id: hostId})});
   const input = `${encode({alg: 'HS256', typ: 'JWT'})}.${payload}`;
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), {name: 'HMAC', hash: 'SHA-256'}, false, ['sign']);
   return `${input}.${Buffer.from(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(input))).toString('base64url')}`;

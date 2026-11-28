@@ -78,6 +78,57 @@ test('explicit refresh bypasses the account metadata cache', async t => {
   });
 });
 
+test('web search sends a bounded request and returns only validated source fields', async t => {
+  let payload;
+  const privateToken = 'private-fixture-token';
+  const { connect, activated } = await fixture(t, async (req, res) => {
+    assert.equal(req.method, 'POST');
+    assert.equal(req.url, '/search');
+    assert.equal(req.headers.authorization, undefined);
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({answer: 'Fixture research summary.', topic: 'news', depth: 'deep',
+      accountToken: privateToken, results: [{title: 'Fixture story', url: 'https://news.example.test/story',
+        content: 'A recent development.', published: '2026-11-28T08:00:00Z', score: 0.93,
+        accountToken: privateToken, internal: 'omit'}]}));
+  });
+  const account = createScaAccount({connect});
+  await assert.rejects(account.searchWeb({query: '', topic: 'news', depth: 'deep'}),
+    error => error.code === 'bad_request');
+  assert.equal(activated(), 0);
+  const result = await account.searchWeb({query: '  AI news  ', topic: 'news', depth: 'deep'});
+  assert.deepEqual(payload, {query: 'AI news', topic: 'news', depth: 'deep'});
+  assert.deepEqual(result, {answer: 'Fixture research summary.', topic: 'news', depth: 'deep',
+    results: [{title: 'Fixture story', url: 'https://news.example.test/story', content: 'A recent development.',
+      published: '2026-11-28T08:00:00Z', score: 0.93}]});
+  assert.equal(JSON.stringify(result).includes(privateToken), false);
+});
+
+test('web search rejects unsafe URLs and malformed results from the broker', async t => {
+  const {connect} = await fixture(t, (_req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({topic: 'news', depth: 'deep', results: [{title: 'Unsafe', url: 'javascript:alert(1)',
+      content: 'fixture', published: null, score: 1}]}));
+  });
+  await assert.rejects(createScaAccount({connect}).searchWeb({query: 'AI news', topic: 'news', depth: 'deep'}),
+    error => error.code === 'server');
+});
+
+test('web search validates topic, depth, controls and lengths without opening the broker', async () => {
+  let connects = 0;
+  const account = createScaAccount({connect: async () => { connects++; throw new Error('unexpected connection'); }});
+  for (const input of [
+    {query: 'ok', topic: '', depth: 'deep'},
+    {query: 'ok', topic: 'news', depth: 'deep\nunsafe'},
+    {query: 'x'.repeat(2001), topic: 'news', depth: 'deep'},
+  ]) {
+    await assert.rejects(account.searchWeb(input), error => error.code === 'bad_request');
+  }
+  assert.equal(connects, 0);
+});
+
 test('provider authenticates one path, relays JSON and exposes early Chinese SSE', { timeout: 4000 }, async t => {
   let hit = 0;
   let payload;

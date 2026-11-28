@@ -15,7 +15,7 @@ const operationStates = {
   unknown: '结果未确认，请到服务端核对', expired: '预览已过期', revoked: '已撤销',
 };
 const riskLabels = { low: '低风险', medium: '中风险', high: '高风险' };
-const tabs = [['memory', '记忆'], ['connections', '连接与账户'], ['im', 'IM 助手']];
+const tabs = [['memory', '记忆'], ['connections', '连接与账户'], ['im', 'IM 助手'], ['updates', '检查更新']];
 
 function field(label, control, hint) {
   const node = element('label', 'settings-field');
@@ -150,7 +150,7 @@ export function mountSettings({ api, getSessionId, openAccount, useExternalText 
     panel.setAttribute('aria-busy', 'true');
     let content;
     try {
-      content = tab === 'memory' ? await memoryPanel() : tab === 'im' ? await imPanel() : await connectionsPanel();
+      content = tab === 'memory' ? await memoryPanel() : tab === 'im' ? await imPanel() : tab === 'updates' ? await updatesPanel() : await connectionsPanel();
     } catch (error) {
       content = element('p', 'settings-empty', '无法读取设置。' + messageOf(error));
     }
@@ -254,6 +254,34 @@ export function mountSettings({ api, getSessionId, openAccount, useExternalText 
     );
     root.append(local, await memoryList(sessionId));
     return root;
+  }
+
+  async function updatesPanel() {
+    const root = element('div', 'settings-page');
+    root.append(element('h3', '', '铭荼更新'), element('p', 'settings-description', '更新清单由 Gitee 发布渠道提供，客户端只读取清单并校验当前平台是否有安装包。'));
+    const output = element('div', 'settings-section');
+    output.append(element('p', 'settings-empty', '点击检查更新读取当前版本与发布清单。'));
+    const check = button('dialog-action primary', '检查更新', async () => {
+      const result = await run(check, () => api.checkUpdate());
+      if (!result) return;
+      output.replaceChildren(
+        element('h4', '', result.status === 'update_available' ? `发现新版本 v${result.latestVersion}` : result.status === 'up_to_date' ? `当前已是 v${result.currentVersion}` : '更新暂不可用'),
+        element('p', 'settings-description', updateMessage(result)),
+      );
+      if (result.status === 'update_available' && result.url) {
+        output.append(button('text-button', '打开下载地址', () => { void api.openExternal(result.url); }));
+      }
+    });
+    root.append(output, check);
+    return root;
+  }
+
+  function updateMessage(result) {
+    if (result.status === 'update_available') return [result.target ? `目标 ${result.target}` : '', result.notes, result.publishedAt ? `发布时间 ${result.publishedAt}` : ''].filter(Boolean).join(' · ');
+    if (result.status === 'up_to_date') return '当前安装版本已经是最新版本。';
+    if (result.status === 'not_configured') return '尚未配置 Gitee 更新清单地址。';
+    if (result.status === 'unsupported_target') return `当前平台没有可用的 ${result.target || '目标'} 安装包。`;
+    return result.error || '更新清单暂时不可用。';
   }
 
   async function memoryList(sessionId) {

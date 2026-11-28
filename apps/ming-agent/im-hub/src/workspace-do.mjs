@@ -40,7 +40,30 @@ export class WorkspaceDO extends DurableObject {
       CREATE TABLE IF NOT EXISTS event_keys (id TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS command_results (id TEXT PRIMARY KEY, error TEXT);
+      CREATE TABLE IF NOT EXISTS relay_hosts (host_id TEXT PRIMARY KEY, seen_at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS relay_hosts_seen_at ON relay_hosts(seen_at);
+      CREATE TABLE IF NOT EXISTS official_hosts (host_id TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS command_hosts (command_id TEXT PRIMARY KEY, host_id TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS main_run_hosts (run_id TEXT PRIMARY KEY, host_id TEXT NOT NULL);
     `);
+    const legacyHost = this.get('relay_host');
+    const legacySeen = this.get('relay_seen', 0);
+    if (validId(legacyHost) && Number.isFinite(legacySeen) && legacySeen > 0) {
+      ctx.storage.sql.exec(`INSERT INTO relay_hosts(host_id,seen_at) VALUES(?,?)
+        ON CONFLICT(host_id) DO UPDATE SET seen_at=MAX(relay_hosts.seen_at,excluded.seen_at)`, legacyHost, legacySeen);
+    }
+    if (!this.get('multi_host_migration_complete')) {
+      ctx.storage.transactionSync(() => {
+        const owner = ctx.storage.sql.exec("SELECT host_id FROM sessions WHERE id='main'").toArray()[0]?.host_id;
+        if (owner) {
+          ctx.storage.sql.exec(`INSERT OR IGNORE INTO command_hosts SELECT id,? FROM commands WHERE session_id='main'`, owner);
+          ctx.storage.sql.exec(`INSERT OR IGNORE INTO main_run_hosts
+            SELECT json_extract(body,'$.event.runId'),? FROM messages
+            WHERE session_id='main' AND kind='runtime' AND json_type(body,'$.event.runId')='text'`, owner);
+        }
+        this.put('multi_host_migration_complete', true);
+      });
+    }
   }
 
   get(key, fallback = null) {
@@ -52,7 +75,72 @@ export class WorkspaceDO extends DurableObject {
     this.ctx.storage.sql.exec('INSERT INTO metadata VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', key, JSON.stringify(value));
   }
 
-  online() { return Date.now() - this.get('relay_seen', 0) < onlineWindow; }
+  online() {
+    return this.ctx.storage.sql.exec('SELECT 1 FROM relay_hosts WHERE seen_at>? LIMIT 1', Date.now() - onlineWindow).toArray().length > 0;
+  }
+
+  hostOnline(hostId) {
+    if (!hostId) return false;
+    const row = this.ctx.storage.sql.exec('SELECT seen_at FROM relay_hosts WHERE host_id=?', hostId).toArray()[0];
+    return Boolean(row && Date.now() - row.seen_at < onlineWindow);
+  }
+
+  defaultHost() {
+    const selected = this.get('default_host');
+    if (selected) return selected;
+    const legacy = this.ctx.storage.sql.exec("SELECT host_id FROM sessions WHERE id='main'").one().host_id;
+    if (legacy) return legacy;
+    return this.ctx.storage.sql.exec(`SELECT relay_hosts.host_id FROM relay_hosts
+      LEFT JOIN official_hosts USING (host_id) WHERE official_hosts.host_id IS NULL
+      ORDER BY relay_hosts.rowid LIMIT 1`).toArray()[0]?.host_id ?? null;
+  }
+
+  hosts() {
+    const defaultHostId = this.defaultHost();
+    const hosts = this.ctx.storage.sql.exec(`SELECT relay_hosts.host_id, relay_hosts.seen_at,
+      official_hosts.host_id IS NOT NULL AS official FROM relay_hosts LEFT JOIN official_hosts USING (host_id)
+      ORDER BY official, relay_hosts.rowid`).toArray().map(row => ({
+      id: row.host_id, kind: row.official ? 'official-vps' : 'desktop',
+      online: Date.now() - row.seen_at < onlineWindow,
+      lastSeenAt: new Date(row.seen_at).toISOString(),
+    }));
+    return {defaultHostId, hosts};
+  }
+
+  sharedResources(defaultHost, primary) {
+    const index = new Map();
+    const include = (host, resources) => {
+      for (const item of resources || []) {
+        if (validId(item?.id) && !index.has(item.id)) index.set(item.id, {...item, hostId: host});
+      }
+    };
+    include(defaultHost, primary);
+    const otherHosts = this.ctx.storage.sql.exec('SELECT host_id FROM relay_hosts WHERE host_id IS NOT ? ORDER BY seen_at DESC LIMIT 15', defaultHost);
+    for (const {host_id: host} of otherHosts) include(host, this.get('workspace_host:' + host)?.resources);
+    return [...index.values()].sort((a, b) =>
+      Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))).slice(0, 100);
+  }
+
+  workspace(defaultHost) {
+    const legacyHost = this.get('workspace_legacy_host') ?? this.get('relay_host');
+    const empty = {feed: {editions: [], preferences: {prompt: ''}}, ideas: [], resources: [], goals: []};
+    const own = this.get('workspace_host:' + defaultHost, defaultHost === legacyHost || !defaultHost ? this.get('workspace', empty) : empty);
+    return {...own, resources: this.sharedResources(defaultHost, own.resources),
+      actions: this.actionHistory(), relayOnline: this.hostOnline(defaultHost)};
+  }
+
+  workspaceActionHost(action, payload) {
+    const host = this.defaultHost();
+    if (action === 'resource.pin') return this.workspace(host).resources.find(item => item.id === payload.id)?.hostId ?? host;
+    if (action === 'resource.save' && validId(payload.sessionId) && validId(payload.messageId)) {
+      const source = this.ctx.storage.sql.exec(`SELECT json_extract(body,'$.event.hostId') AS host_id
+        FROM messages WHERE session_id=? AND kind='runtime' AND json_extract(body,'$.event.messageId')=?
+        ORDER BY seq DESC LIMIT 1`, payload.sessionId, payload.messageId).toArray()[0];
+      return source?.host_id ?? this.ctx.storage.sql.exec('SELECT host_id FROM sessions WHERE id=?', payload.sessionId)
+        .toArray()[0]?.host_id ?? host;
+    }
+    return host;
+  }
 
   actionStatus(row) {
     const {action, payload} = JSON.parse(row.payload);
@@ -68,10 +156,13 @@ export class WorkspaceDO extends DurableObject {
   }
 
   sessions() {
-    const host = this.get('relay_host');
+    this.ensureMain();
+    const defaultHost = this.defaultHost();
+    const online = this.online();
     return this.ctx.storage.sql.exec("SELECT * FROM sessions ORDER BY CASE WHEN id='main' THEN 0 ELSE 1 END, updated_at DESC,id").toArray()
       .map(row => ({id: row.id, title: row.title, updatedAt: new Date(row.updated_at).toISOString(),
-        hostAvailable: !row.host_id || !host || row.host_id === host}));
+        hostAvailable: row.id === 'main' ? Boolean(defaultHost && this.hostOnline(defaultHost)) :
+          !row.host_id || !online || this.hostOnline(row.host_id)}));
   }
 
   ensureSession(sessionId, title = '新的对话', hostId = null) {
@@ -86,10 +177,28 @@ export class WorkspaceDO extends DurableObject {
       const url = new URL(request.url);
       const sessionId = url.searchParams.get('session');
       if (url.pathname === '/ws') return this.openSocket(request, sessionId);
+      if (url.pathname === '/api/hosts') {
+        this.ensureMain();
+        if (request.method === 'GET') return Response.json(this.hosts(), {headers: {'Cache-Control': 'no-store'}});
+        if (request.method === 'PUT') {
+          if (request.headers.get('x-ming-role') === 'relay') return Response.json({error: 'forbidden'}, {status: 403});
+          const {hostId} = await bodyJson(request, 1024);
+          if (!validId(hostId)) throw new Error('invalid_input');
+          if (!this.ctx.storage.sql.exec('SELECT 1 FROM relay_hosts WHERE host_id=?', hostId).toArray().length) {
+            return Response.json({error: 'host_not_found'}, {status: 404});
+          }
+          this.put('default_host', hostId);
+          const hosts = this.hosts();
+          this.broadcast({type: 'hosts', ...hosts});
+          this.broadcast({type: 'sessions', items: this.sessions()});
+          this.broadcast({type: 'workspace'});
+          return Response.json(hosts, {headers: {'Cache-Control': 'no-store'}});
+        }
+      }
       if (url.pathname === '/api/sessions') {
         if (request.method === 'GET') {
           this.ensureMain();
-          return Response.json({sessions: this.sessions(), relayOnline: this.online()});
+          return Response.json({sessions: this.sessions(), relayOnline: this.hostOnline(this.defaultHost())});
         }
         if (request.method === 'POST') {
           const input = await bodyJson(request, 1024);
@@ -116,15 +225,18 @@ export class WorkspaceDO extends DurableObject {
         return Response.json({messages, next_seq: messages.at(-1)?.seq ?? after, has_more: hasMore});
       }
       if (url.pathname === '/api/workspace' && request.method === 'GET') {
-        return Response.json({...this.get('workspace', {feed: {editions: [], preferences: {prompt: ''}}, ideas: [], resources: [], goals: []}),
-          actions: this.actionHistory(), relayOnline: this.online()});
+        this.ensureMain();
+        return Response.json(this.workspace(this.defaultHost()));
       }
       if (url.pathname === '/api/workspace/action' && request.method === 'POST') {
         const value = await bodyJson(request, 16 * 1024);
         if (!actions.has(value.action) || !value.payload || typeof value.payload !== 'object' || Array.isArray(value.payload)) throw new Error('invalid_input');
         const commandId = value.client_msg_id || value.id || crypto.randomUUID();
         if (!validId(commandId)) throw new Error('invalid_input');
-        this.enqueue(commandId, null, 'workspace', {action: value.action, payload: value.payload});
+        this.ensureMain();
+        const hostId = this.workspaceActionHost(value.action, value.payload);
+        this.ctx.storage.transactionSync(() =>
+          this.enqueue(commandId, null, 'workspace', {action: value.action, payload: value.payload}, hostId));
         const action = this.actionHistory().find(item => item.id === commandId) || {id: commandId, status: 'queued'};
         this.broadcast({type: 'workspace_action', ...action});
         return Response.json(action, {status: 202});
@@ -132,7 +244,7 @@ export class WorkspaceDO extends DurableObject {
       if (url.pathname === '/api/relay/sync' && request.method === 'POST') {
         if (request.headers.get('x-ming-role') !== 'relay') return Response.json({error: 'forbidden'}, {status: 403});
         const value = await bodyJson(request);
-        return this.sync(value);
+        return this.sync(value, request.headers.get('x-ming-official-host'));
       }
       return Response.json({error: 'not_found'}, {status: 404});
     } catch (error) {
@@ -165,7 +277,10 @@ export class WorkspaceDO extends DurableObject {
         const hello = validateHello(value);
         socket.serializeAttachment({...attachment, authenticated: true});
         const last = this.ctx.storage.sql.exec('SELECT COALESCE(MAX(seq),0) AS seq FROM messages WHERE session_id=?', attachment.sessionId).one().seq;
-        socket.send(JSON.stringify({type: 'welcome', last_seq: last, relay_online: this.online()}));
+        const selected = attachment.sessionId === 'main' ? this.defaultHost() : null;
+        socket.send(JSON.stringify({type: 'welcome', last_seq: last, relay_online: attachment.sessionId === 'main' ?
+          this.hostOnline(selected) : this.online(),
+          ...(attachment.sessionId === 'main' ? this.hosts() : {})}));
         const rows = this.ctx.storage.sql.exec('SELECT * FROM messages WHERE session_id=? AND seq>? ORDER BY seq LIMIT 200', attachment.sessionId, hello.sinceSeq).toArray();
         for (const row of rows) this.deliver(socket, row);
         return;
@@ -173,8 +288,10 @@ export class WorkspaceDO extends DurableObject {
       if (value.type === 'ack') return;
       if (value.type === 'stop') {
         if (!validId(value.client_msg_id) || value.run_id !== undefined && !validId(value.run_id)) throw new Error('invalid_input');
-        if (this.rejectWrongHost(socket, attachment.sessionId, value.client_msg_id)) return;
-        this.enqueue(value.client_msg_id, attachment.sessionId, 'stop', {runId: value.run_id});
+        const hostId = attachment.sessionId === 'main' ? this.stopHost(value.run_id) : null;
+        if (this.rejectWrongHost(socket, attachment.sessionId, value.client_msg_id, hostId)) return;
+        this.ctx.storage.transactionSync(() =>
+          this.enqueue(value.client_msg_id, attachment.sessionId, 'stop', {runId: value.run_id}, hostId));
         return;
       }
       const message = validateMessage(value);
@@ -185,10 +302,11 @@ export class WorkspaceDO extends DurableObject {
         this.deliver(socket, existing);
         return;
       }
-      if (this.rejectWrongHost(socket, attachment.sessionId, message.clientMsgId)) return;
+      const hostId = attachment.sessionId === 'main' ? this.defaultHost() : null;
+      if (this.rejectWrongHost(socket, attachment.sessionId, message.clientMsgId, hostId)) return;
       this.ctx.storage.transactionSync(() => {
         this.insertMessage(attachment.sessionId, 'user', 'text', payload, message.clientMsgId);
-        this.enqueue(message.clientMsgId, attachment.sessionId, 'send', payload);
+        this.enqueue(message.clientMsgId, attachment.sessionId, 'send', payload, hostId);
         this.ctx.storage.sql.exec("UPDATE sessions SET title=CASE WHEN title IN ('新的对话','新会话') THEN ? ELSE title END, updated_at=? WHERE id=?",
           message.body.replace(/\s+/gu, ' ').slice(0, 64), Date.now(), attachment.sessionId);
       });
@@ -200,19 +318,31 @@ export class WorkspaceDO extends DurableObject {
     }
   }
 
-  rejectWrongHost(socket, sessionId, clientMsgId) {
-    const host = this.get('relay_host');
+  stopHost(runId) {
+    if (runId) {
+      const run = this.ctx.storage.sql.exec('SELECT host_id FROM main_run_hosts WHERE run_id=?', runId).toArray()[0];
+      if (run) return run.host_id;
+    }
+    const latest = this.ctx.storage.sql.exec(`SELECT host_id FROM commands JOIN command_hosts ON command_id=id
+      WHERE session_id='main' AND kind='send' ORDER BY created_at DESC,commands.rowid DESC LIMIT 1`).toArray()[0];
+    return latest?.host_id ?? this.defaultHost();
+  }
+
+  rejectWrongHost(socket, sessionId, clientMsgId, hostId) {
     const {host_id: assignedHost} = this.ctx.storage.sql.exec('SELECT host_id FROM sessions WHERE id=?', sessionId).one();
-    if (!host || !assignedHost || host === assignedHost) return false;
+    if (sessionId === 'main' ? this.hostOnline(hostId) :
+      !assignedHost || !this.online() || this.hostOnline(assignedHost)) return false;
     socket.send(JSON.stringify({type: 'error', code: 'host_unavailable', client_msg_id: clientMsgId,
-      message: '此会话保存在另一台桌面。原主机连接后可以续聊。'}));
+      message: sessionId === 'main' ? '运行主机离线。请连接该主机，或选择另一台在线主机后发送。' :
+        '此会话保存在另一台桌面。原主机连接后可以续聊。'}));
     return true;
   }
 
-  enqueue(id, sessionId, kind, payload) {
+  enqueue(id, sessionId, kind, payload, hostId) {
     const existing = this.ctx.storage.sql.exec('SELECT * FROM commands WHERE id=?', id).toArray()[0];
     if (existing && (existing.session_id !== sessionId || existing.kind !== kind || existing.payload !== JSON.stringify(payload))) throw new Error('invalid_input');
     this.ctx.storage.sql.exec('INSERT OR IGNORE INTO commands(id,session_id,kind,payload,created_at) VALUES(?,?,?,?,?)', id, sessionId, kind, JSON.stringify(payload), Date.now());
+    if (hostId && !existing) this.ctx.storage.sql.exec('INSERT INTO command_hosts VALUES(?,?)', id, hostId);
   }
 
   insertMessage(sessionId, senderKind, kind, body, clientId = null) {
@@ -222,22 +352,31 @@ export class WorkspaceDO extends DurableObject {
     return this.ctx.storage.sql.exec('SELECT * FROM messages WHERE msg_id=?', msgId).one();
   }
 
-  sync(value) {
+  sync(value, officialHost) {
     if (!validId(value.hostId) || !Array.isArray(value.events) || value.events.length > 200 || !Array.isArray(value.acks) || value.acks.length > 100) throw new Error('invalid_input');
+    if (officialHost && officialHost !== value.hostId || !officialHost &&
+      this.ctx.storage.sql.exec('SELECT 1 FROM official_hosts WHERE host_id=?', value.hostId).toArray().length) {
+      return Response.json({error: 'forbidden'}, {status: 403});
+    }
     const sessions = validateRelayEnvelope({type: 'sessions', items: value.sessions}).items;
     const events = value.events.map(event => validateRelayEnvelope({type: 'event', event}).event);
-    const host = this.get('relay_host');
+    if (officialHost && (sessions.some(item => item.id !== 'main') || events.some(event => event.sessionId !== 'main'))) {
+      return Response.json({error: 'forbidden'}, {status: 403});
+    }
     const wasOnline = this.online();
-    if (host && host !== value.hostId && wasOnline) return Response.json({error: 'host_busy'}, {status: 409});
     const previousSessions = JSON.stringify(this.sessions());
+    const previousHosts = this.hosts();
+    const syncTime = Date.now();
     let workspaceChanged = false;
     const rows = [];
     const actionResults = [];
     let commands;
     this.ctx.storage.transactionSync(() => {
-      this.put('relay_host', value.hostId);
-      this.put('relay_seen', Date.now());
+      if (officialHost) this.ctx.storage.sql.exec('INSERT OR IGNORE INTO official_hosts VALUES(?)', officialHost);
+      this.ctx.storage.sql.exec(`INSERT INTO relay_hosts(host_id,seen_at) VALUES(?,?)
+        ON CONFLICT(host_id) DO UPDATE SET seen_at=excluded.seen_at`, value.hostId, syncTime);
       for (const item of sessions) {
+        if (item.id === 'main') continue;
         const existing = this.ctx.storage.sql.exec('SELECT host_id FROM sessions WHERE id=?', item.id).toArray()[0];
         if (existing?.host_id && existing.host_id !== value.hostId) continue;
         this.ensureSession(item.id, item.title, value.hostId);
@@ -245,12 +384,22 @@ export class WorkspaceDO extends DurableObject {
       }
       for (const event of events) {
         const session = this.ctx.storage.sql.exec('SELECT host_id FROM sessions WHERE id=?', event.sessionId).toArray()[0];
-        if (!session || session.host_id && session.host_id !== value.hostId) throw new Error('invalid_input');
+        if (event.sessionId === 'main') {
+          const existing = this.ctx.storage.sql.exec('SELECT host_id FROM main_run_hosts WHERE run_id=?', event.runId).toArray()[0];
+          const target = event.kind === 'user' && validId(event.clientMsgId) ?
+            this.ctx.storage.sql.exec('SELECT host_id FROM command_hosts WHERE command_id=?', event.clientMsgId).toArray()[0] : null;
+          if (existing && existing.host_id !== value.hostId || target && target.host_id !== value.hostId) throw new Error('invalid_input');
+          this.ctx.storage.sql.exec('INSERT OR IGNORE INTO main_run_hosts VALUES(?,?)', event.runId, value.hostId);
+        } else {
+          if (!session || session.host_id && session.host_id !== value.hostId) throw new Error('invalid_input');
+          if (!session.host_id) this.ctx.storage.sql.exec('UPDATE sessions SET host_id=? WHERE id=? AND host_id IS NULL', value.hostId, event.sessionId);
+        }
         const key = `${value.hostId}:${event.sessionId}:${event.seq}`;
         if (this.ctx.storage.sql.exec('SELECT 1 FROM event_keys WHERE id=?', key).toArray().length) continue;
         this.ctx.storage.sql.exec('INSERT INTO event_keys VALUES(?)', key);
         if (event.kind === 'user' && validId(event.clientMsgId) && this.ctx.storage.sql.exec('SELECT 1 FROM messages WHERE client_msg_id=?', event.clientMsgId).toArray().length) continue;
-        const row = this.insertMessage(event.sessionId, event.kind === 'user' ? 'user' : 'assistant', 'runtime', {event});
+        const publicEvent = event.sessionId === 'main' ? {...event, hostId: value.hostId} : event;
+        const row = this.insertMessage(event.sessionId, event.kind === 'user' ? 'user' : 'assistant', 'runtime', {event: publicEvent});
         rows.push(row);
         this.ctx.storage.sql.exec('UPDATE sessions SET updated_at=? WHERE id=?', Date.now(), event.sessionId);
       }
@@ -258,7 +407,16 @@ export class WorkspaceDO extends DurableObject {
         if (!validId(ack.id)) throw new Error('invalid_input');
         const command = this.ctx.storage.sql.exec('SELECT * FROM commands WHERE id=? AND done=0', ack.id).toArray()[0];
         if (!command) continue;
-        if (command.session_id && this.ctx.storage.sql.exec('SELECT host_id FROM sessions WHERE id=?', command.session_id).one().host_id !== value.hostId) continue;
+        const pinned = this.ctx.storage.sql.exec('SELECT host_id FROM command_hosts WHERE command_id=?', ack.id).toArray()[0]?.host_id;
+        if (pinned) {
+          if (pinned !== value.hostId) continue;
+        } else if (command.session_id === 'main' || command.session_id === null) {
+          continue;
+        } else {
+          const session = this.ctx.storage.sql.exec('SELECT host_id FROM sessions WHERE id=?', command.session_id).toArray()[0];
+          if (!session || session.host_id && session.host_id !== value.hostId) continue;
+          if (!session.host_id) this.ctx.storage.sql.exec('UPDATE sessions SET host_id=? WHERE id=? AND host_id IS NULL', value.hostId, command.session_id);
+        }
         this.ctx.storage.sql.exec('UPDATE commands SET done=1 WHERE id=?', ack.id);
         const error = ack.error ? String(ack.error).slice(0, 500) : null;
         this.ctx.storage.sql.exec('INSERT OR REPLACE INTO command_results VALUES(?,?)', ack.id, error);
@@ -268,25 +426,44 @@ export class WorkspaceDO extends DurableObject {
       if (value.workspace) {
         if (!value.workspace.feed || !Array.isArray(value.workspace.feed.editions) || !Array.isArray(value.workspace.ideas) ||
             !Array.isArray(value.workspace.resources) || value.workspace.goals !== undefined && !Array.isArray(value.workspace.goals)) throw new Error('invalid_input');
-        if (JSON.stringify(value.workspace) !== JSON.stringify(this.get('workspace'))) {
-          this.put('workspace', value.workspace);
+        const key = 'workspace_host:' + value.hostId;
+        if (JSON.stringify(value.workspace) !== JSON.stringify(this.get(key))) {
+          this.put(key, value.workspace);
           workspaceChanged = true;
         }
       }
-      commands = this.ctx.storage.sql.exec(`SELECT commands.* FROM commands LEFT JOIN sessions ON commands.session_id=sessions.id
-        WHERE done=0 AND (commands.session_id IS NULL OR sessions.host_id IS NULL OR sessions.host_id=?)
-        ORDER BY commands.created_at,commands.rowid LIMIT 32`, value.hostId).toArray();
-      // Claim queued conversations before returning commands to a host. A lost reply can be retried on that host.
-      for (const command of commands) if (command.session_id) this.ctx.storage.sql.exec(
-        'UPDATE sessions SET host_id=? WHERE id=? AND host_id IS NULL', value.hostId, command.session_id);
+      const defaultHost = this.defaultHost();
+      if (defaultHost && this.get('workspace') && !this.get('workspace_legacy_host')) this.put('workspace_legacy_host', defaultHost);
+      commands = this.ctx.storage.sql.exec(`SELECT commands.*, command_hosts.host_id AS pinned_host FROM commands
+        LEFT JOIN sessions ON commands.session_id=sessions.id
+        LEFT JOIN command_hosts ON command_hosts.command_id=commands.id
+        WHERE done=0 AND (
+          command_hosts.host_id=? OR (command_hosts.host_id IS NULL AND (
+            (?=0 AND commands.session_id IS NOT NULL AND commands.session_id!='main' AND (sessions.host_id IS NULL OR sessions.host_id=?)) OR
+            ((commands.session_id='main' OR commands.session_id IS NULL) AND ?=?)
+          ))
+        ) ORDER BY commands.created_at,commands.rowid LIMIT 32`, value.hostId, Number(Boolean(officialHost)),
+      value.hostId, value.hostId, defaultHost).toArray();
+      for (const command of commands) {
+        if (command.pinned_host) continue;
+        if (command.session_id === 'main' || command.session_id === null) {
+          this.ctx.storage.sql.exec('INSERT INTO command_hosts VALUES(?,?)', command.id, value.hostId);
+        } else {
+          this.ctx.storage.sql.exec('UPDATE sessions SET host_id=? WHERE id=? AND host_id IS NULL', value.hostId, command.session_id);
+        }
+      }
     });
     for (const row of rows) this.broadcastRow(row);
     for (const action of actionResults) this.broadcast({type: 'workspace_action', ...action});
     if (!wasOnline) this.broadcast({type: 'presence', role: 'relay', state: 'online'});
     const currentSessions = this.sessions();
     if (JSON.stringify(currentSessions) !== previousSessions) this.broadcast({type: 'sessions', items: currentSessions});
+    const hosts = this.hosts();
+    const presence = value => JSON.stringify([value.defaultHostId, value.hosts.map(({id, kind, online}) => [id, kind, online])]);
+    if (presence(hosts) !== presence(previousHosts)) this.broadcast({type: 'hosts', ...hosts});
     if (workspaceChanged) this.broadcast({type: 'workspace'});
-    return Response.json({commands: commands.map(row => ({id: row.id, sessionId: row.session_id, kind: row.kind, ...JSON.parse(row.payload)}))});
+    return Response.json({commands: commands.map(row => ({id: row.id, sessionId: row.session_id, kind: row.kind,
+      ...JSON.parse(row.payload), ...((row.pinned_host || row.session_id === 'main') && {hostId: value.hostId})}))});
   }
 
   publicMessage(row) {

@@ -22,7 +22,7 @@ function serializedUserMessage(text, replyToTarget) {
   return Buffer.byteLength(envelope) <= 65_536 ? envelope : null;
 }
 
-export async function runDesktopWorker({ agentDir, extensionPath, systemPrompt, tools }) {
+export async function runDesktopWorker({ agentDir, extensionPath, systemPrompt, tools, hosted = false }) {
   const sessionId = process.env.MING_AGENT_DESKTOP_SESSION;
   const runId = process.env.MING_AGENT_DESKTOP_RUN;
   if (!desktopId.test(sessionId) || !desktopId.test(runId) || process.argv.length !== 3) {
@@ -66,14 +66,15 @@ export async function runDesktopWorker({ agentDir, extensionPath, systemPrompt, 
   let delegated = 0;
   let runningChild;
   let parentAbort = false;
-  const desktopTools = [...tools, 'delegate_task', 'react_to_message'].sort();
+  const desktopTools = hosted ? tools : [...tools, 'delegate_task', 'react_to_message'].sort();
   const restrictedResources = { noExtensions: true, disabledBuiltinExtensions: ['mcp'], noContextFiles: true,
     noPromptTemplates: true, noSkills: true, noThemes: true };
   const runtimeExtension = (pi) => {
-    reaction(pi);
     pi.on('before_agent_start', (event) => {
       if (trustedContext) return {systemPrompt: `${event.systemPrompt}\n\n${trustedContext}`};
     });
+    if (hosted) return;
+    reaction(pi);
     pi.registerTool({name: 'delegate_task', label: '委托子任务', executionMode: 'sequential',
       description: 'Delegate one named read-only research or reasoning task. Give only the needed context. Wait for the child result, then continue your own work. The child cannot make changes or delegate again.',
       parameters: objectSchema({title: {type: 'string', maxLength: 64}, prompt: {type: 'string', maxLength: 8000}}),

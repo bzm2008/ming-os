@@ -81,6 +81,102 @@ async def document(client, method, path, **kwargs):
         return response.status, await response.json()
 
 
+def test_search_uses_keyring_session_and_projects_only_public_source_fields(caplog):
+    async def run():
+        account_token = token(time.time() + 3600)
+        requests = []
+        request_body = {"query": "AI news", "topic": "news", "depth": "deep"}
+        source = {"title": "Fixture article", "url": "https://news.example.test/story",
+                  "content": "A recent development.", "published": "2026-11-28T08:00:00Z", "score": 0.93,
+                  "accountToken": account_token, "private": "omit"}
+
+        async def upstream(req):
+            requests.append((req.method, req.path))
+            assert req.method == "POST"
+            assert req.path == "/api/ai-assistant/search"
+            assert req.headers["Authorization"] == f"Bearer {account_token}"
+            assert await req.json() == request_body
+            return web.json_response({"answer": "A useful summary.", "results": [source],
+                                      "topic": "news", "depth": "deep", "accountToken": account_token})
+
+        async with fixture(upstream) as (_broker, client, keyring):
+            status, unauthenticated = await document(client, "POST", "/search", json=request_body)
+            assert status == 401 and unauthenticated["error"]["code"] == "auth"
+            assert requests == []
+            keyring.entry = {"token": account_token, "username": "fixture"}
+            async with client.post("/search", json=request_body) as response:
+                assert response.status == 200
+                assert response.headers["Cache-Control"] == "no-store"
+                result = await response.json()
+            assert result == {"answer": "A useful summary.", "topic": "news", "depth": "deep",
+                              "results": [{key: source[key] for key in ("title", "url", "content", "published", "score")}]}
+            assert account_token not in json.dumps(result)
+            assert requests == [("POST", "/api/ai-assistant/search")]
+        assert account_token not in caplog.text
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("body", [
+    {},
+    {"query": "  ", "topic": "news", "depth": "deep"},
+    {"query": "x" * 2001, "topic": "news", "depth": "deep"},
+    {"query": "recent news", "topic": "", "depth": "deep"},
+    {"query": "recent news", "topic": "news", "depth": "d\neep"},
+    {"query": "recent news", "topic": "news", "depth": "deep", "token": "private"},
+])
+def test_search_rejects_invalid_requests_before_upstream(body):
+    async def run():
+        async def unused(_req):
+            raise AssertionError("invalid search request reached upstream")
+
+        async with fixture(unused) as (_broker, client, keyring):
+            keyring.entry = {"token": token(time.time() + 3600)}
+            status, result = await document(client, "POST", "/search", json=body)
+            assert status == 400
+            assert result["error"]["code"] == "bad_request"
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(("upstream_status", "expected_code"), [(401, "expired"), (429, "quota")])
+def test_search_reports_upstream_auth_and_quota_errors_without_credentials(upstream_status, expected_code, caplog):
+    async def run():
+        account_token = token(time.time() + 3600)
+
+        async def upstream(req):
+            assert req.headers["Authorization"] == f"Bearer {account_token}"
+            return web.json_response({"error": account_token}, status=upstream_status)
+
+        async with fixture(upstream) as (_broker, client, keyring):
+            keyring.entry = {"token": account_token}
+            status, result = await document(client, "POST", "/search",
+                                            json={"query": "AI news", "topic": "news", "depth": "deep"})
+            assert status == upstream_status
+            assert result["error"]["code"] == expected_code
+            assert account_token not in json.dumps(result)
+        assert account_token not in caplog.text
+
+    asyncio.run(run())
+
+
+def test_search_rejects_malformed_upstream_results():
+    async def run():
+        async def upstream(_req):
+            return web.json_response({"results": [{"title": "Unsafe", "url": "javascript:alert(1)",
+                                                   "content": "fixture", "published": None, "score": 1}],
+                                      "topic": "news", "depth": "deep"})
+
+        async with fixture(upstream) as (_broker, client, keyring):
+            keyring.entry = {"token": token(time.time() + 3600)}
+            status, result = await document(client, "POST", "/search",
+                                            json={"query": "AI news", "topic": "news", "depth": "deep"})
+            assert status == 502
+            assert result["error"]["code"] == "server"
+
+    asyncio.run(run())
+
+
 def test_speech_transcription_uses_the_keyring_session():
     async def run():
         account_token = token(time.time() + 3600)

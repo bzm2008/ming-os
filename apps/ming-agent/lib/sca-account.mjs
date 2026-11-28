@@ -121,8 +121,9 @@ export function brokerHttpRequest(socket, { method, path, body, signal, contentT
   });
 }
 
-async function requestJson(connect, method, path, payload, timeout, contentType) {
-  const signal = AbortSignal.timeout(timeout);
+async function requestJson(connect, method, path, payload, timeout, contentType, externalSignal) {
+  const timeoutSignal = AbortSignal.timeout(timeout);
+  const signal = externalSignal ? AbortSignal.any([externalSignal, timeoutSignal]) : timeoutSignal;
   const socket = await connect(signal);
   try {
     const body = Buffer.isBuffer(payload) ? payload : payload ? Buffer.from(JSON.stringify(payload)) : undefined;
@@ -219,6 +220,28 @@ export function createScaAccount({ connect = connectBroker } = {}) {
     async logout() {
       await requestJson(connect, 'POST', '/logout', undefined, 62000);
     },
+    async searchWeb({query, topic, depth}, {signal} = {}) {
+      if (!text(query, 2000) || !query.trim() || !text(topic, 80) || !topic.trim() ||
+          !text(depth, 32) || !depth.trim()) throw new ScaError('bad_request');
+      const value = await requestJson(connect, 'POST', '/search',
+        {query: query.trim(), topic: topic.trim(), depth: depth.trim()}, 50_000, undefined, signal);
+      if (!Array.isArray(value.results) || value.results.length > 10 ||
+          !text(value.topic, 80) || !text(value.depth, 32)) throw new ScaError('server');
+      const results = value.results.map(item => {
+        if (!text(item?.title, 300) || !text(item?.content, 6000)) throw new ScaError('server');
+        let url;
+        try { url = new URL(item.url); } catch { throw new ScaError('server'); }
+        if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new ScaError('server');
+        if (item.published !== null && item.published !== undefined && !text(item.published, 80)) {
+          throw new ScaError('server');
+        }
+        if (item.score !== null && item.score !== undefined && !Number.isFinite(item.score)) throw new ScaError('server');
+        return {title: item.title, url: url.href, content: item.content,
+          published: item.published ?? null, score: item.score ?? null};
+      });
+      if (value.answer !== undefined && value.answer !== null && !text(value.answer, 20_000)) throw new ScaError('server');
+      return {topic: value.topic, depth: value.depth, ...(value.answer ? {answer: value.answer} : {}), results};
+    },
     async transcribeSpeech(audioBase64, mimeType) {
       const type = typeof mimeType === 'string' ? mimeType.split(';', 1)[0].trim().toLowerCase() : '';
       if (!['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/wav'].includes(type) ||
@@ -242,4 +265,4 @@ export async function getImSession({connect = connectBroker} = {}) {
   return value;
 }
 
-export const { getAccount, startLogin, pollLogin, logout, transcribeSpeech } = createScaAccount();
+export const { getAccount, startLogin, pollLogin, logout, searchWeb, transcribeSpeech } = createScaAccount();

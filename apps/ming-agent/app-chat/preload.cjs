@@ -27,6 +27,8 @@ contextBridge.exposeInMainWorld('mingChat', {
   pollLogin: () => ipcRenderer.invoke('ming-chat:login-poll'),
   logout: () => ipcRenderer.invoke('ming-chat:logout'),
   transcribe: (audioBase64, mimeType) => ipcRenderer.invoke('ming-chat:speech-transcribe', { audioBase64, mimeType }),
+  checkUpdate: () => ipcRenderer.invoke('ming-chat:update-check'),
+  openExternal: url => ipcRenderer.invoke('ming-chat:open-external', url),
   onEvent: callback => {
     const listener = (_event, value) => callback(value);
     ipcRenderer.on('ming-chat:event', listener);

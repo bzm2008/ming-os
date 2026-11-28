@@ -15,6 +15,7 @@ import { createConnectorRuntime } from '../lib/connector-runtime.mjs';
 import { getAccount, getImSession, startLogin, pollLogin, logout, transcribeSpeech } from '../lib/sca-account.mjs';
 import { normalizeVerification } from './shell-security.mjs';
 import { LibraryFiles } from '../lib/library-files.mjs';
+import { checkMingUpdate } from './ming-update.mjs';
 
 const origin = 'ming-chat://ui';
 const pageUrl = origin + '/index.html';
@@ -380,6 +381,12 @@ handle('speech-transcribe', async ({audioBase64, mimeType} = {}) => {
   const result = await transcribeSpeech(audioBase64, mimeType);
   if (epoch !== loginEpoch) throw new Error('SCA 登录已切换，请重新录音。');
   return result;
+});
+handle('update-check', () => checkMingUpdate({ currentVersion: app.getVersion() }));
+handle('open-external', value => {
+  const url = new URL(boundedText(value, 2048, '外部地址无效。'));
+  if (url.protocol !== 'https:') throw new Error('只允许打开 HTTPS 地址。');
+  return shell.openExternal(url.toString());
 });
 
 controller.on('event', event => notify('ming-chat:event', event));

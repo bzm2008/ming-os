@@ -113,9 +113,46 @@ test('SCA generator sends the persistent topic through the broker and decodes sp
   });
   const result = await generateFeedEdition({prompt: '家庭记账', recentTitles: ['上期内容']}, {connect});
   assert.deepEqual(result, edition);
+  assert.equal(requests.length, 1);
   assert.equal(requests[0].path, '/v1/chat/completions');
   assert.equal(requests[0].body.model, 'auto');
   assert.equal(requests[0].body.stream, false);
   assert.deepEqual(JSON.parse(requests[0].body.messages[1].content), {coveragePrompt: '家庭记账', recentEditionTitles: ['上期内容']});
   assert.match(requests[0].body.messages[0].content, /不要捏造实时新闻/);
+});
+
+test('current-news feed prompts search first and pass source URLs and dates into generation context', async t => {
+  const requests = [];
+  const search = {answer: 'Recent AI reporting summary.', topic: 'news', depth: 'advanced', results: [
+    {title: 'Fixture AI report', url: 'https://news.example.test/ai', content: 'A reported development.',
+      published: '2026-11-28T08:00:00Z', score: 0.92},
+  ]};
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    requests.push({path: req.url, body});
+    const response = req.url === '/search' ? search : {choices: [{message: {content: JSON.stringify(edition)}}]};
+    res.writeHead(200, {'content-type': 'application/json'});
+    res.end(JSON.stringify(response));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const connect = () => new Promise((resolve, reject) => {
+    const socket = net.createConnection({host: '127.0.0.1', port: server.address().port});
+    socket.once('connect', () => resolve(socket));
+    socket.once('error', reject);
+  });
+  const result = await generateFeedEdition({prompt: '最新 AI 新闻', recentTitles: ['上期内容']}, {connect});
+  assert.deepEqual(result, edition);
+  assert.deepEqual(requests.map(({path}) => path), ['/search', '/v1/chat/completions']);
+  assert.deepEqual(requests[0].body, {query: '最新 AI 新闻', topic: 'news', depth: 'advanced'});
+  assert.deepEqual(JSON.parse(requests[1].body.messages[1].content), {
+    coveragePrompt: '最新 AI 新闻', recentEditionTitles: ['上期内容'],
+    research: {answer: 'Recent AI reporting summary.', results: [
+      {title: 'Fixture AI report', url: 'https://news.example.test/ai', content: 'A reported development.',
+        published: '2026-11-28T08:00:00Z'},
+    ]},
+  });
+  assert.match(requests[1].body.messages[0].content, /来源 URL 和发布时间/);
 });

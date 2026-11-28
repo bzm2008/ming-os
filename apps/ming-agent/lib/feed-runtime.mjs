@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { FeedStore } from './feed-store.mjs';
-import { brokerHttpRequest, connectBroker, ScaError } from './sca-account.mjs';
+import { brokerHttpRequest, connectBroker, createScaAccount, ScaError } from './sca-account.mjs';
 
 const systemPrompt = [
   '你为用户编写个性化阅读版次，按用户长期覆盖主题提供 3 到 4 张有实际阅读价值的内容卡片。',
@@ -11,14 +11,35 @@ const systemPrompt = [
   '使用简体中文，每张正文约 150 到 350 字。',
 ].join('\n');
 
-export async function generateFeedEdition({prompt, recentTitles = [], signal}, {connect = connectBroker} = {}) {
+const newsSystemPrompt = [
+  '你为用户编写个性化阅读版次，按用户长期覆盖主题提供 3 到 4 张有实际阅读价值的内容卡片。',
+  '当前请求附有实时检索结果。优先使用这些资料说明近期新闻，并在相关卡片中给出来源 URL 和发布时间。',
+  '不要把检索摘要当作来源，不要捏造来源、发布日期、引文或研究数据。材料不足时明确说明范围。',
+  '每张卡片应有具体解释、背景或影响。只返回严格 JSON，不使用代码围栏。结构为 {"title":"本版标题","units":[{"title":"标题","summary":"一句摘要","content":"正文"}]}。',
+  '使用简体中文，每张正文约 150 到 350 字。',
+].join('\n');
+
+export function requestsCurrentNews(prompt) {
+  return typeof prompt === 'string' && /最新|近期|最近|当前|实时|时事|current|recent|latest|breaking|news\s+(?:updates?|brief|digest|today)|current\s+events/iu.test(prompt);
+}
+
+export async function generateFeedEdition({prompt, recentTitles = [], signal}, {connect = connectBroker, search} = {}) {
   const timeout = AbortSignal.timeout(130_000);
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const currentNews = requestsCurrentNews(prompt);
+  const searchWeb = search ?? createScaAccount({connect}).searchWeb;
+  let research;
+  if (currentNews) {
+    research = await searchWeb({query: prompt, topic: 'news', depth: 'advanced'}, {signal: requestSignal});
+  }
   const socket = await connect(requestSignal);
   try {
+    const userContext = {coveragePrompt: prompt, recentEditionTitles: recentTitles.slice(0, 8),
+      ...(research ? {research: {answer: research.answer, results: research.results.map(({title, url, content, published}) =>
+        ({title, url, content, published}))}} : {})};
     const payload = Buffer.from(JSON.stringify({model: 'auto', stream: false, max_tokens: 3200, messages: [
-      {role: 'system', content: systemPrompt},
-      {role: 'user', content: JSON.stringify({coveragePrompt: prompt, recentEditionTitles: recentTitles.slice(0, 8)})},
+      {role: 'system', content: currentNews ? newsSystemPrompt : systemPrompt},
+      {role: 'user', content: JSON.stringify(userContext)},
     ]}));
     const response = await brokerHttpRequest(socket, {method: 'POST', path: '/v1/chat/completions', body: payload, signal: requestSignal});
     const chunks = [];

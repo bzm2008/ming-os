@@ -8,6 +8,7 @@ import sys
 import fcntl
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import re
@@ -35,10 +36,14 @@ INVALID_BEARER = re.compile(r'''Bearer[ \t]+error[ \t]*=[ \t]*(?:"invalid_token"
 MAX_REQUEST = 2 * 1024 * 1024
 MAX_RESPONSE = 16 * 1024 * 1024
 MAX_ACCOUNT = 256 * 1024
+MAX_SEARCH_REQUEST = 16 * 1024
+MAX_SEARCH_RESPONSE = 2 * 1024 * 1024
+MAX_SEARCH_RESULTS = 10
 MAX_CONNECTIONS = 16
 MAX_MODELS = 4
 IDLE_SECONDS = 300
 LOGIN_TIMEOUT = 8
+SEARCH_TIMEOUT = 45
 CHAT_TIMEOUT = 120
 ACCOUNT_KEYRING_WAIT = 1.5
 MESSAGES = {
@@ -213,6 +218,58 @@ def verification_url(value):
     raise BrokerError("server", 502)
 
 
+def search_url(value):
+    try:
+        url = urlsplit(value or "")
+        if (display_text(value, 2048) and url.scheme in {"http", "https"} and url.hostname
+                and not url.username and not url.password and "\\" not in value):
+            return value
+    except (ValueError, TypeError, AttributeError):
+        pass
+    raise BrokerError("server", 502)
+
+
+def search_content(value, limit):
+    if not isinstance(value, str) or not value or len(value) > limit:
+        return None
+    if any(ord(character) < 32 and character not in "\r\n\t" for character in value) or "\x7f" in value:
+        return None
+    content = " ".join(value.split())
+    return content or None
+
+
+def public_search(value, request):
+    if not isinstance(value.get("results"), list):
+        raise BrokerError("server", 502)
+    projected = []
+    for entry in value["results"][:MAX_SEARCH_RESULTS]:
+        if not isinstance(entry, dict):
+            raise BrokerError("server", 502)
+        title = display_text(entry.get("title"), 300)
+        content = search_content(entry.get("content"), 6000)
+        published = entry.get("published")
+        score = entry.get("score")
+        if (not title or not content or (published is not None and not display_text(published, 80))
+                or (score is not None and (isinstance(score, bool) or not isinstance(score, (int, float))
+                                           or not math.isfinite(score) or abs(score) >= 1e15))):
+            raise BrokerError("server", 502)
+        projected.append({"title": title, "url": search_url(entry.get("url")), "content": content,
+                          "published": published, "score": score})
+    result = {"topic": request["topic"], "depth": request["depth"], "results": projected}
+    for field, limit in (("topic", 80), ("depth", 32)):
+        if field in value:
+            text = display_text(value[field], limit)
+            if not text:
+                raise BrokerError("server", 502)
+            result[field] = text
+    if value.get("answer") is not None:
+        answer = search_content(value["answer"], 20_000)
+        if not answer:
+            raise BrokerError("server", 502)
+        result["answer"] = answer
+    return result
+
+
 async def load_body(stream, limit):
     body = bytearray()
     async for chunk in stream.iter_chunked(16384):
@@ -291,10 +348,11 @@ class LocalServer(web.Server):
 
 
 class ScaBroker:
-    def __init__(self, runtime_dir, *, keyring=None, request_upstream=None):
+    def __init__(self, runtime_dir, *, keyring=None, request_upstream=None, host_proof=None):
         self.runtime_dir = Path(runtime_dir)
         self.path = self.runtime_dir / "ming-ai" / "sca.sock"
         self.keyring = keyring if keyring is not None else (MacKeyring() if sys.platform == "darwin" else SecretTool())
+        self.host_proof = host_proof
         self.request_upstream = request_upstream if request_upstream is not None else (
             lambda client, method, path, **options: client.request(method, ORIGIN + path, **options))
         self.last_activity = time.monotonic()
@@ -394,6 +452,7 @@ class ScaBroker:
             ("POST", "/logout"): self.logout,
             ("POST", "/im/session"): self.im_session,
             ("POST", "/speech/transcribe"): self.speech,
+            ("POST", "/search"): self.search,
             ("POST", "/v1/chat/completions"): self.chat,
         }
         handler = routes.get((request.method, request.raw_path))
@@ -562,10 +621,39 @@ class ScaBroker:
             raise BrokerError("server", 502)
         return web.json_response({"text": text.strip(), "model": SPEECH_MODEL}, headers={"Cache-Control": "no-store"})
 
+    async def search(self, request):
+        try:
+            async with asyncio.timeout(8):
+                value = await load_json(request.content, MAX_SEARCH_REQUEST)
+            if set(value) != {"query", "topic", "depth"}:
+                raise ValueError
+            search_request = {}
+            for field, limit in (("query", 2000), ("topic", 80), ("depth", 32)):
+                text = value.get(field)
+                if not isinstance(text, str) or not text.strip() or not display_text(text, limit):
+                    raise ValueError
+                search_request[field] = text.strip()
+        except (ValueError, RecursionError) as error:
+            raise BrokerError("bad_request", 400) from error
+
+        token, _ = await self.credentials()
+        self.metadata_until = 0
+        async with self.upstream("POST", "/api/ai-assistant/search", token=token, payload=search_request,
+                                 timeout=SEARCH_TIMEOUT) as response:
+            await self.check_status(response, token)
+            try:
+                result = await load_json(response.content, MAX_SEARCH_RESPONSE)
+            except (ValueError, BrokerError) as error:
+                raise BrokerError("server", 502) from error
+        return web.json_response(public_search(result, search_request), headers={"Cache-Control": "no-store"})
+
     async def im_session(self, _request):
         token, _ = await self.credentials()
+        payload = {"role": "relay"}
+        if self.host_proof:
+            payload["hostProof"] = self.host_proof
         async with self.upstream("POST", "/api/ming-agent/auth/im/session", token=token,
-                                 payload={"role": "relay"}) as response:
+                                 payload=payload) as response:
             await self.check_status(response, token)
             value = await load_json(response.content, MAX_ACCOUNT)
         url = urlsplit(str(value.get("hubUrl", "")))

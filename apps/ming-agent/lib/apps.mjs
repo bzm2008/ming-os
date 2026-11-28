@@ -170,12 +170,13 @@ export async function openAppEditor(id, signal) {
   const budget = memory_budget(availableMemory());
   if (!budget.allowEditor) throw new Error(budget.reason);
   checkEditorAssets();
-  const binary = resolveEditorElectron();
+  const bundled = process.env.MING_AGENT_BUNDLED_ELECTRON;
+  const binary = bundled || resolveEditorElectron();
   const env = { ...process.env, MING_AGENT_STATE_DIR: stateDirectory() };
   for (const variable of ['SILICONFLOW_API_KEY', 'MING_SCA_SESSION_KEY', 'MING_AGENT_MOBILE_TOKEN',
     'ELECTRON_RUN_AS_NODE', 'ELECTRON_DISABLE_SANDBOX', 'NODE_OPTIONS']) delete env[variable];
   signal?.throwIfAborted();
-  const child = spawn(binary, [editorDirectory, managedLaunchFlag, id], {
+  const child = spawn(binary, [...(bundled ? [] : [editorDirectory]), managedLaunchFlag, id], {
     env, cwd: editorDirectory, stdio: ['ignore', 'ignore', 'ignore', 'pipe'], detached: true,
   });
   await waitForEditor(child, id, signal);

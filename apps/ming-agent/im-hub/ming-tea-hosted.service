@@ -1,0 +1,30 @@
+[Unit]
+Description=Ming Tea official hosted relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=ming-tea-hosted
+StateDirectoryMode=0700
+RuntimeDirectory=ming-tea-hosted
+RuntimeDirectoryMode=0700
+Environment=MING_AGENT_STATE_DIR=/var/lib/ming-tea-hosted/data
+Environment=XDG_RUNTIME_DIR=/run/ming-tea-hosted
+EnvironmentFile=/etc/ming-tea/hosted.conf
+LoadCredential=sca.json:/etc/ming-tea/hosted-sca.json
+LoadCredential=host-proof:/etc/ming-tea/host-proof
+ExecStart=/usr/bin/python3 /usr/lib/ming-tea-hosted/bin/sca-service.py --hosted
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=20s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+MemoryMax=800M
+CPUQuota=100%
+
+[Install]
+WantedBy=multi-user.target
