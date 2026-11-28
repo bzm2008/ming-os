@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import test from 'node:test';
-import { checkMingUpdate, compareVersions, targetKey } from '../ming-update.mjs';
+import { checkMingUpdate, compareVersions, targetKey, manifestUrlFromEnv, DEFAULT_MANIFEST_URL } from '../ming-update.mjs';
 import { signReleaseManifest } from '../../lib/release-manifest.mjs';
 
 const keys = generateKeyPairSync('ed25519', {privateKeyEncoding: {type: 'pkcs8', format: 'pem'},
@@ -24,9 +24,14 @@ test('版本比较与平台映射稳定', () => {
   assert.equal(targetKey('darwin', 'arm64'), 'darwin-aarch64');
 });
 
-test('未配置 Gitee 清单时返回明确状态', async () => {
+test('默认检查清单来自 Scallion 更新服务器，允许显式覆盖', () => {
+  assert.equal(manifestUrlFromEnv({}), DEFAULT_MANIFEST_URL);
+  assert.equal(manifestUrlFromEnv({MING_TEA_UPDATE_MANIFEST_URL: 'https://example.test/update'}), 'https://example.test/update');
+});
+
+test('未配置可信公钥时不会下载或信任更新清单', async () => {
   assert.deepEqual(await checkMingUpdate({ env: {}, currentVersion: '1.0.0', platform: 'plan9' }), {
-    status: 'not_configured', currentVersion: '1.0.0', target: null,
+    status: 'invalid_config', currentVersion: '1.0.0', target: null, error: '未配置可信的铭荼发布公钥。',
   });
 });
 

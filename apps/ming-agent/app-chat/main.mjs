@@ -16,6 +16,8 @@ import { getAccount, getImSession, startLogin, pollLogin, logout, transcribeSpee
 import { normalizeVerification } from './shell-security.mjs';
 import { LibraryFiles } from '../lib/library-files.mjs';
 import { checkMingUpdate } from './ming-update.mjs';
+import { desktopRouting, normalizeHosts, hostIdPattern } from './workspace-view.mjs';
+import { RemoteMain } from './remote-main.mjs';
 
 const origin = 'ming-chat://ui';
 const pageUrl = origin + '/index.html';
@@ -29,6 +31,7 @@ const assets = new Map([
   ['/settings.css', 'text/css'],
   ['/conversation.mjs', 'text/javascript'],
   ['/workspace-view.mjs', 'text/javascript'],
+  ['/remote-main-view.mjs', 'text/javascript'],
   ['/reactions.mjs', 'text/javascript'],
   ['/reactions.css', 'text/css'],
   ['/pet.mjs', 'text/javascript'],
@@ -81,7 +84,53 @@ const relay = new DesktopImRelay(controller, {
     return result;
   },
 });
-relay.on('status', status => notify('ming-chat:relay-status', status));
+let relayStatus;
+let hostCache = null;
+let hostRevision = 0;
+relay.on('status', status => {
+  const changed = relayStatus?.online !== status.online;
+  relayStatus = status;
+  if (changed) notify('ming-chat:relay-status', {online: status.online === true});
+});
+
+// Reads the account's host routing with the relay's existing short-lived SCA ticket (im:relay may GET, never PUT).
+async function readHosts() {
+  const revision = hostRevision;
+  const selfHostId = relay.store.hostId;
+  if (!relay.verifiedOwner() && relayStatus?.online !== false) await relay.tick();
+  const current = relay.verifiedOwner() ? relay.session : undefined;
+  const cached = hostCache && (!current || hostCache.userId === current.userId) ? hostCache : null;
+  const fallback = status => ({status, selfHostId, defaultHostId: cached?.defaultHostId ?? null, hosts: cached?.hosts ?? [], cached: Boolean(cached)});
+  if (!current) return fallback(relayStatus ? 'offline' : 'connecting');
+  const hub = new URL(current.hubUrl);
+  let response;
+  try {
+    response = await fetch(new URL('/api/hosts', hub), {headers: {Authorization: `Bearer ${current.token}`, accept: 'application/json'},
+      cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(8000)});
+  } catch {
+    return fallback('offline');
+  }
+  const value = await response.json().catch(() => ({}));
+  if (revision !== hostRevision) {
+    return {status: 'connecting', selfHostId, defaultHostId: hostCache?.defaultHostId ?? null, hosts: hostCache?.hosts ?? []};
+  }
+  if (relay.session?.userId !== current.userId) return fallback('connecting');
+  if (response.status === 404 && value?.error === 'not_found') {
+    hostCache = null;
+    return {status: 'unsupported', selfHostId, defaultHostId: null, hosts: []};
+  }
+  if (!response.ok) {
+    if (response.status === 401) relay.invalidate();
+    return fallback('offline');
+  }
+  const previousHosts = hostCache;
+  hostCache = {userId: current.userId, ...normalizeHosts(value)};
+  if (previousHosts && (previousHosts.userId !== hostCache.userId || previousHosts.defaultHostId !== hostCache.defaultHostId)) {
+    remoteMain.close({ silent: false });
+  }
+  return {status: 'ok', selfHostId, defaultHostId: hostCache.defaultHostId, hosts: hostCache.hosts,
+    ...(hub.protocol === 'https:' ? {switchUrl: hub.origin + '/'} : {})};
+}
 let connectors;
 let signingOut = false;
 try {
@@ -155,8 +204,43 @@ function handle(channel, fn) {
 handle('list', () => controller.listSessions());
 handle('create', () => controller.createSession());
 handle('open', sessionId => controller.openSession(id(sessionId)));
-handle('send', (sessionId, text, options = {}) => controller.send(id(sessionId), boundedText(text, 40_000, '请输入 40000 字符以内的消息。'), options));
+handle('send', async (sessionId, text, options = {}) => {
+  const session = id(sessionId);
+  const message = boundedText(text, 40_000, '请输入 40000 字符以内的消息。');
+  if (session === workspace.mainId() && hostCache) {
+    const epoch = loginEpoch;
+    const route = desktopRouting(await readHosts());
+    if (epoch !== loginEpoch) throw new Error('SCA 登录已切换，请重试。');
+    if (!route.canSend) throw new Error(route.text);
+  }
+  return controller.send(session, message, options);
+});
 handle('stop', sessionId => controller.stop(id(sessionId)));
+
+// 远程主对话：仅当云端记录的运行主机不是本机时开放；im:connect 票据只在 RemoteMain 内使用。
+const remoteMain = new RemoteMain({
+  getSession: () => getImSession({ role: 'connect' }),
+  expectUser: () => hostCache?.userId ?? relay.verifiedOwner(),
+  accountEpoch: () => loginEpoch,
+  emit: value => notify('ming-chat:remote-main', value),
+});
+function remoteSelected() {
+  const route = hostCache && !signingOut ? desktopRouting({ status: 'ok', selfHostId: relay.store.hostId, ...hostCache }) : null;
+  return route?.state === 'remote';
+}
+handle('remote-main-open', () => {
+  if (!remoteSelected()) throw new Error('主对话当前在本机运行，无需远程连接。');
+  return remoteMain.open();
+});
+handle('remote-main-close', () => { remoteMain.close(); return true; });
+handle('remote-main-send', text => {
+  if (!remoteSelected()) throw new Error('运行主机已变更，请刷新后重试。');
+  return remoteMain.send(boundedText(text, 16_000, '请输入 16000 字符以内的消息。'));
+});
+handle('remote-main-stop', runId => {
+  if (!remoteSelected()) throw new Error('运行主机已变更，请刷新后重试。');
+  return remoteMain.stop(runId === undefined || runId === null ? undefined : id(runId));
+});
 handle('artifact', (sessionId, appId) => controller.openApp(id(sessionId), id(appId)));
 handle('detail', (sessionId, runId, toolCallId) => controller.getDetail(id(sessionId), id(runId), id(toolCallId)));
 
@@ -362,14 +446,17 @@ handle('login-poll', async () => {
   }
   const result = await pollLogin(current.deviceCode);
   if (login === current && !['pending', 'slow_down'].includes(result?.status)) login = undefined;
-  if (result.status === 'approved') { relay.invalidate(); connectors?.invalidateImProviders(); void relay.tick(); }
+  if (result.status === 'approved') { remoteMain.close({ silent: false }); relay.invalidate(); connectors?.invalidateImProviders(); void relay.tick(); }
   return { status: displayValue(result?.status) };
 });
 handle('logout', async () => {
   loginEpoch++;
   login = undefined;
   signingOut = true;
+  remoteMain.close({ silent: false });
   relay.invalidate();
+  hostCache = null;
+  hostRevision++;
   connectors?.invalidateImProviders();
   try { await logout(); }
   finally { relay.invalidate(); signingOut = false; }
@@ -381,6 +468,46 @@ handle('speech-transcribe', async ({audioBase64, mimeType} = {}) => {
   const result = await transcribeSpeech(audioBase64, mimeType);
   if (epoch !== loginEpoch) throw new Error('SCA 登录已切换，请重新录音。');
   return result;
+});
+handle('hosts', () => readHosts());
+// Switches the account's default host. The im:relay ticket stays read-only (GET /api/hosts);
+// this mutating call uses a separate short-lived im:connect ticket obtained from the broker,
+// so the credential still never leaves the main process.
+handle('select-host', async hostId => {
+  if (typeof hostId !== 'string' || !hostIdPattern.test(hostId)) throw new Error('无效的主机 ID。');
+  const current = hostCache;
+  if (signingOut || !current?.hosts.some(host => host.id === hostId)) throw new Error('请刷新运行主机后重试。');
+  const epoch = loginEpoch;
+  const session = await getImSession({ role: 'connect' });
+  if (epoch !== loginEpoch || session.userId !== current.userId) throw new Error('SCA 登录已切换，请重试。');
+  const hub = new URL(session.hubUrl);
+  if (hub.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1|\[::1\])$/u.test(hub.hostname)) {
+    throw new Error('主机服务地址不受信任。');
+  }
+  let response;
+  try {
+    response = await fetch(new URL('/api/hosts', hub), {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${session.token}`, 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ hostId }),
+      cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10000),
+    });
+  } catch {
+    throw new Error('无法连接主机服务。');
+  }
+  const body = await response.json().catch(() => ({}));
+  if (epoch !== loginEpoch) throw new Error('SCA 登录已切换，请重试。');
+  if (!response.ok) {
+    if (response.status === 401) relay.invalidate();
+    throw new Error(typeof body?.message === 'string' && body.message ? body.message : `切换主机失败（${response.status}）。`);
+  }
+  const hosts = normalizeHosts(body);
+  if (hosts.defaultHostId !== hostId) throw new Error('服务器未确认选择的运行主机，请刷新后重试。');
+  hostRevision++;
+  if (hostCache?.userId !== session.userId || hostCache?.defaultHostId !== hosts.defaultHostId) remoteMain.close({ silent: false });
+  hostCache = {userId: session.userId, ...hosts};
+  return {status: 'ok', selfHostId: relay.store.hostId, ...hosts,
+    ...(hub.protocol === 'https:' ? {switchUrl: hub.origin + '/'} : {})};
 });
 handle('update-check', () => checkMingUpdate({ currentVersion: app.getVersion() }));
 handle('open-external', value => {
@@ -416,7 +543,7 @@ async function createWindow() {
 
   const chatWindow = new BrowserWindow({
     width: 1160, height: 820, minWidth: 360, minHeight: 420,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#17181c' : '#ffffff',
+    backgroundColor: '#ffffff',
     title: '铭荼 · Ming Tea',
     icon: fileURLToPath(new URL('./assets/ming-tea-icon.png', import.meta.url)),
     webPreferences: {
@@ -431,11 +558,12 @@ async function createWindow() {
   for (const kind of ['will-redirect', 'will-navigate', 'will-frame-navigate', 'will-attach-webview']) {
     contents.on(kind, event => event.preventDefault());
   }
-  chatWindow.on('closed', () => { if (window === chatWindow) window = undefined; });
+  chatWindow.on('closed', () => { if (window === chatWindow) { window = undefined; remoteMain.close(); } });
   await chatWindow.loadURL(pageUrl);
 }
 
 app.whenReady().then(async () => {
+  nativeTheme.themeSource = 'light';
   if (process.platform === 'darwin') app.dock?.setIcon(fileURLToPath(new URL('./assets/ming-tea-icon.png', import.meta.url)));
   await createWindow();
   tickWorkspace();
@@ -463,6 +591,7 @@ app.on('before-quit', event => {
   feishuLink?.close();
   event.preventDefault();
   clearInterval(workspaceTimer);
+  remoteMain.close();
   Promise.allSettled([Promise.resolve().then(() => connectors?.close()), relay.close(), feed.close()])
     .then(async results => {
       for (const result of results) if (result.status === 'rejected') console.error(result.reason);

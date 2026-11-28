@@ -257,8 +257,10 @@ export function createScaAccount({ connect = connectBroker } = {}) {
 }
 
 // This ticket is consumed only in the desktop main process. The SCA credential stays in the broker.
-export async function getImSession({connect = connectBroker} = {}) {
-  const value = await requestJson(connect, 'POST', '/im/session', undefined, 12000);
+export async function getImSession({connect = connectBroker, role = 'relay'} = {}) {
+  if (role !== 'relay' && role !== 'connect') throw new ScaError('bad_request');
+  const path = role === 'connect' ? '/im/connect-session' : '/im/session';
+  const value = await requestJson(connect, 'POST', path, undefined, 12000);
   if (typeof value.hubUrl !== 'string' || typeof value.token !== 'string' ||
       typeof value.userId !== 'string' || !Number.isInteger(value.expiresIn) ||
       value.expiresIn < 1 || value.expiresIn > 300) throw new ScaError('server');

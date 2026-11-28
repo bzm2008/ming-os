@@ -104,6 +104,14 @@ sudo env npm_config_registry=https://registry.npmmirror.com/ \
 
 `bin/package-linux.sh desktop VERSION ARCHIVES /absolute/path/Ming-Tea.deb` 构建 Ming OS amd64 桌面包，安装时校验 `/etc/os-release`。将 `desktop` 换成 `hosted` 可构建独立无界面包。归档目录应含 Node v22.19.0 Linux x64 的 tar.xz、Electron v45.4.1 Linux x64 的 zip，以及其官方校验文件，分别命名为 `node-SHASUMS256.txt` 和 `electron-SHASUMS256.txt`。脚本会核对归档 SHA-256。
 
+Windows x86_64 桌面分发目录必须在 Windows 主机上构建。先准备 Electron v45.4.1 `electron-v45.4.1-win32-x64.zip` 和 Node v22.19.0 `node-v22.19.0-win-x64.zip`，并将官方 `electron-SHASUMS256.txt`、`node-SHASUMS256.txt` 放在同一归档目录。在本仓库目录已安装项目依赖并构建 `app-editor/dist` 后，运行：
+
+```powershell
+.\apps\ming-agent\bin\package-windows.ps1 1.2.3 C:\runtime-archives C:\release\Ming-Tea-1.2.3
+```
+
+脚本会验证版本、归档名和 SHA-256，调用 Windows `npm.cmd` 安装 x64 依赖，并输出包含 Node、Electron 和启动器的 `Ming Tea` 可分发目录。输出路径必须尚不存在。脚本不会在 macOS 上生成或模拟 Windows 包。
+
 正式发布时，用 `bin/create-release-manifest.mjs spec.json latest.json` 对成品生成 SHA-256，并以 `MING_TEA_RELEASE_SIGNING_KEY_FILE` 指向的 Ed25519 私钥签名。规格包含 `version`、`notes` 和 `platforms`，每个目标填写本地 `file` 与正式 HTTPS 下载 `url`。Gitee 保存 `latest.json`，Scallion 使用同一份清单为网站提供各端下载。预览包不应登记到公开下载清单。
 
 官方 VPS 包的 systemd 服务需要受邀账户的 SCA 凭据、服务器签发的主机登记票据及已登记的主机 ID。将账户凭据 JSON 写入 `/etc/ming-tea/hosted-sca.json`、票据写入 `/etc/ming-tea/host-proof`，并在 `/etc/ming-tea/hosted.conf` 设置 `MING_TEA_OFFICIAL_HOST_ID`，文件由部署端保存。服务使用专属运行用户和状态目录，模型只获得联网搜索。真实供应商接入后，由开通控制面发放、更新和撤销这些凭据。

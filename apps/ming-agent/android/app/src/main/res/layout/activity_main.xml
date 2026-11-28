@@ -35,20 +35,33 @@
                 android:text="未连接"
                 android:textColor="#68707a"
                 android:textSize="13sp" />
+            <TextView
+                android:id="@+id/hostStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:accessibilityLiveRegion="polite"
+                android:background="?android:attr/selectableItemBackground"
+                android:contentDescription="运行主机，点击选择"
+                android:minHeight="32dp"
+                android:gravity="center_vertical"
+                android:text="正在读取运行主机…"
+                android:textColor="#4b6b5d"
+                android:textSize="12sp"
+                android:visibility="gone" />
         </LinearLayout>
         <Button
             android:id="@+id/fontToggle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:minWidth="44dp"
-            android:minHeight="40dp"
+            android:minHeight="44dp"
             android:text="Aa"
             android:textAllCaps="false" />
         <Button
             android:id="@+id/settingsToggle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:minHeight="40dp"
+            android:minHeight="44dp"
             android:text="设置"
             android:textAllCaps="false" />
     </LinearLayout>
@@ -63,14 +76,14 @@
             android:id="@+id/login"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:minHeight="40dp"
+            android:minHeight="44dp"
             android:text="登录 SCA"
             android:textAllCaps="false" />
         <Button
             android:id="@+id/reconnect"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:minHeight="40dp"
+            android:minHeight="44dp"
             android:text="重新连接"
             android:textAllCaps="false"
             android:visibility="gone" />
@@ -78,7 +91,7 @@
             android:id="@+id/logout"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:minHeight="40dp"
+            android:minHeight="44dp"
             android:text="退出账户"
             android:textAllCaps="false"
             android:visibility="gone" />
@@ -110,7 +123,7 @@
                 android:id="@+id/refreshUsage"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:minHeight="38dp"
+                android:minHeight="44dp"
                 android:text="刷新套餐"
                 android:textAllCaps="false"
                 android:visibility="gone" />
@@ -147,14 +160,14 @@
                 android:layout_weight="1"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:minHeight="40dp"
+                android:minHeight="44dp"
                 android:text="模型：Auto"
                 android:textAllCaps="false" />
             <Button
                 android:id="@+id/mainSessionBtn"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:minHeight="40dp"
+                android:minHeight="44dp"
                 android:text="主对话 main"
                 android:textAllCaps="false" />
         </LinearLayout>
@@ -173,14 +186,14 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:minHeight="40dp"
+            android:minHeight="44dp"
             android:text="与铭荼的对话 (main)"
             android:textAllCaps="false" />
         <Button
             android:id="@+id/newSession"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:minHeight="40dp"
+            android:minHeight="44dp"
             android:text="新对话"
             android:textAllCaps="false" />
         <Button
@@ -188,7 +201,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:enabled="false"
-            android:minHeight="40dp"
+            android:minHeight="44dp"
             android:text="停止生成"
             android:textAllCaps="false" />
     </LinearLayout>
@@ -252,7 +265,7 @@
             android:id="@+id/send"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:minHeight="42dp"
+            android:minHeight="44dp"
             android:text="发送"
             android:textAllCaps="false" />
     </LinearLayout>

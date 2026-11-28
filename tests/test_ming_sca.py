@@ -202,7 +202,8 @@ def test_speech_transcription_uses_the_keyring_session():
     asyncio.run(run())
 
 
-def test_im_session_exchanges_keyring_login_for_short_lived_relay_ticket(caplog):
+@pytest.mark.parametrize("role, local_path", [("relay", "/im/session"), ("connect", "/im/connect-session")])
+def test_im_session_exchanges_keyring_login_for_short_lived_ticket(caplog, role, local_path):
     async def run():
         account_token = token(time.time() + 3600)
         relay_ticket = "isolated-short-lived-relay-ticket"
@@ -213,7 +214,7 @@ def test_im_session_exchanges_keyring_login_for_short_lived_relay_ticket(caplog)
             assert req.method == "POST"
             assert req.path == "/api/ming-agent/auth/im/session"
             assert req.headers["Authorization"] == f"Bearer {account_token}"
-            assert await req.json() == {"role": "relay"}
+            assert await req.json() == {"role": role}
             return web.json_response({
                 "hubUrl": "https://im.example.test", "token": relay_ticket, "expiresIn": 300,
                 "user": {"id": 42, "username": "fixture", "email": "private@example.invalid"},
@@ -222,7 +223,7 @@ def test_im_session_exchanges_keyring_login_for_short_lived_relay_ticket(caplog)
 
         async with fixture(upstream) as (_broker, client, keyring):
             keyring.entry = {"token": account_token, "username": "fixture"}
-            async with client.post("/im/session") as response:
+            async with client.post(local_path) as response:
                 assert response.status == 200
                 assert response.headers["Cache-Control"] == "no-store"
                 result = await response.json()

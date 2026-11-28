@@ -451,6 +451,7 @@ class ScaBroker:
             ("POST", "/login/poll"): self.poll_login,
             ("POST", "/logout"): self.logout,
             ("POST", "/im/session"): self.im_session,
+            ("POST", "/im/connect-session"): self.im_session,
             ("POST", "/speech/transcribe"): self.speech,
             ("POST", "/search"): self.search,
             ("POST", "/v1/chat/completions"): self.chat,
@@ -647,10 +648,11 @@ class ScaBroker:
                 raise BrokerError("server", 502) from error
         return web.json_response(public_search(result, search_request), headers={"Cache-Control": "no-store"})
 
-    async def im_session(self, _request):
+    async def im_session(self, request):
         token, _ = await self.credentials()
-        payload = {"role": "relay"}
-        if self.host_proof:
+        role = "connect" if request.raw_path == "/im/connect-session" else "relay"
+        payload = {"role": role}
+        if self.host_proof and role == "relay":
             payload["hostProof"] = self.host_proof
         async with self.upstream("POST", "/api/ming-agent/auth/im/session", token=token,
                                  payload=payload) as response:

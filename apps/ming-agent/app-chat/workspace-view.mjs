@@ -196,3 +196,44 @@ export class MemoryMarks {
     if (ids && token === watcher.token && this.#watchers.has(watcher)) watcher.show(ids.has(watcher.messageId));
   }
 }
+
+export const hostIdPattern = /^[A-Za-z0-9_-]{1,160}$/u;
+
+// Mirrors the Worker's GET /api/hosts payload: {defaultHostId, hosts: [{id, kind, online, lastSeenAt}]}.
+export function normalizeHosts(value) {
+  const hosts = Array.isArray(value?.hosts) ? value.hosts.filter(item => hostIdPattern.test(item?.id || '')).slice(0, 50)
+    .map(item => ({id: item.id, kind: item.kind === 'official-vps' ? 'official-vps' : 'desktop', online: item.online === true,
+      lastSeenAt: typeof item.lastSeenAt === 'string' ? item.lastSeenAt : ''})) : [];
+  return {defaultHostId: hostIdPattern.test(value?.defaultHostId || '') ? value.defaultHostId : null, hosts};
+}
+
+export function hostLabel(host, selfHostId) {
+  if (!host) return '未登记主机';
+  if (host.kind === 'official-vps') return '官方 VPS';
+  return host.id === selfHostId ? '本机' : '桌面 ' + host.id.slice(0, 6);
+}
+
+// The desktop main conversation always executes on this machine, so it may only send when this
+// machine is (or is last known to be) the account's default host. Anything else would run on the wrong host.
+export function desktopRouting(snapshot = {}) {
+  const {status = 'unknown', selfHostId = null} = snapshot;
+  const {defaultHostId, hosts} = normalizeHosts(snapshot);
+  const remote = defaultHostId && defaultHostId !== selfHostId ? hosts.find(item => item.id === defaultHostId) ?? {id: defaultHostId, kind: 'desktop'} : null;
+  if (status === 'ok') {
+    if (remote) {
+      return {state: 'remote', canSend: false, tone: 'warn',
+        text: `主对话当前由${hostLabel(remote, selfHostId)}运行（${remote.online ? '在线' : '离线'}）。本窗口会连接远程主对话，本机运行已暂停。`};
+    }
+    const self = hosts.find(item => item.id === selfHostId);
+    return {state: 'local', canSend: true, tone: self?.online ? 'ok' : 'muted',
+      text: self?.online ? '本机是主对话运行主机 · 云端在线' : defaultHostId ? '本机是主对话运行主机 · 等待云端确认在线' : '尚未选定运行主机，本机发送会在这台电脑执行'};
+  }
+  if (status === 'unsupported') return {state: 'local', canSend: true, tone: 'muted', text: '云端服务未提供主机列表（旧版），主对话在本机执行。'};
+  if (status === 'signed_out') return {state: 'local', canSend: true, tone: 'muted', text: '未登录 SCA：主对话仅在本机运行，不跨端同步。'};
+  if (remote) {
+    return {state: 'remote', canSend: false, tone: 'warn',
+      text: `云端暂时不可达。上次记录的运行主机是${hostLabel(remote, selfHostId)}，为避免在错误主机执行，本窗口暂时停止发送。`};
+  }
+  if (status === 'offline') return {state: 'local', canSend: true, tone: 'muted', text: '云端暂时不可达：主对话在本机执行，恢复连接后同步。'};
+  return {state: 'unknown', canSend: false, tone: 'muted', text: '正在连接云端并确认运行主机…'};
+}

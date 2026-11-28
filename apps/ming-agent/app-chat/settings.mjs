@@ -258,7 +258,7 @@ export function mountSettings({ api, getSessionId, openAccount, useExternalText 
 
   async function updatesPanel() {
     const root = element('div', 'settings-page');
-    root.append(element('h3', '', '铭荼更新'), element('p', 'settings-description', '更新清单由 Gitee 发布渠道提供，客户端只读取清单并校验当前平台是否有安装包。'));
+    root.append(element('h3', '', '铭荼更新'), element('p', 'settings-description', '通过 Scallion 更新服务器检查版本，并校验安装包签名与 SHA-256。'));
     const output = element('div', 'settings-section');
     output.append(element('p', 'settings-empty', '点击检查更新读取当前版本与发布清单。'));
     const check = button('dialog-action primary', '检查更新', async () => {
@@ -279,7 +279,7 @@ export function mountSettings({ api, getSessionId, openAccount, useExternalText 
   function updateMessage(result) {
     if (result.status === 'update_available') return [result.target ? `目标 ${result.target}` : '', result.notes, result.publishedAt ? `发布时间 ${result.publishedAt}` : ''].filter(Boolean).join(' · ');
     if (result.status === 'up_to_date') return '当前安装版本已经是最新版本。';
-    if (result.status === 'not_configured') return '尚未配置 Gitee 更新清单地址。';
+    if (result.status === 'not_configured') return '尚未配置更新清单地址。';
     if (result.status === 'unsupported_target') return `当前平台没有可用的 ${result.target || '目标'} 安装包。`;
     return result.error || '更新清单暂时不可用。';
   }

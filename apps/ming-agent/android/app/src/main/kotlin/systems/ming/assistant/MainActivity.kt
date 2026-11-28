@@ -1,5 +1,6 @@
 package systems.ming.assistant
 
+import android.animation.ValueAnimator
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Typeface
@@ -32,6 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.IOException
 import java.text.NumberFormat
 import java.util.Locale
@@ -51,6 +53,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var titleView: TextView
     private lateinit var status: TextView
+    private lateinit var hostStatus: TextView
     private lateinit var runStatus: TextView
     private lateinit var sendError: TextView
     private lateinit var transcript: LinearLayout
@@ -75,6 +78,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tokenStore: ScaTokenStore
     private val prefs by lazy { getSharedPreferences("ming", MODE_PRIVATE) }
     private val sca = MingScaClient()
+    private val updates = MingUpdateChecker()
+    private var hostState = MingHostState()
+    private var hostsJob: Job? = null
+    private var updateJob: Job? = null
     private val ticketLock = Mutex()
     private var bearer: String? = null
     private var workspace: ScaWorkspace? = null
@@ -104,6 +111,8 @@ class MainActivity : AppCompatActivity() {
         }
         titleView = findViewById(R.id.title)
         status = findViewById(R.id.status)
+        hostStatus = findViewById(R.id.hostStatus)
+        hostStatus.setOnClickListener { chooseHost() }
         runStatus = findViewById(R.id.runStatus)
         sendError = findViewById(R.id.sendError)
         transcript = findViewById(R.id.transcript)
@@ -153,6 +162,10 @@ class MainActivity : AppCompatActivity() {
         }
         send.setOnClickListener {
             val value = message.text.toString()
+            if (client?.sessionId == MAIN_SESSION_ID && !hostState.canSendMain) {
+                showErrorBanner(hostState.summary())
+                return@setOnClickListener
+            }
             val id = client?.sendText(value, currentModelId)
             if (id != null) {
                 showRunStatus("")
@@ -204,6 +217,7 @@ class MainActivity : AppCompatActivity() {
         val bodySize = if (largeFont) 18f else 16f
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, titleSize)
         status.setTextSize(TypedValue.COMPLEX_UNIT_SP, statusSize)
+        hostStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, captionSize)
         accountSummary.setTextSize(TypedValue.COMPLEX_UNIT_SP, statusSize)
         usageCaption.setTextSize(TypedValue.COMPLEX_UNIT_SP, captionSize)
         runStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, statusSize)
@@ -237,6 +251,7 @@ class MainActivity : AppCompatActivity() {
             "套餐与用量：${usage.planName} · $quotaText"
         } ?: "套餐与用量：${if (bearer != null) "点击刷新获取最新额度" else "登录后可查看"}"
         val fontLine = "字号模式：${if (largeFont) "大字号" else "标准字号"}"
+        val hostLine = hostState.summary()
 
         val actions = mutableListOf<Pair<String, () -> Unit>>()
         if (bearer == null && legacy == null) {
@@ -245,6 +260,7 @@ class MainActivity : AppCompatActivity() {
             actions.add("切换到主对话 (main)" to { openSession(MingSession(MAIN_SESSION_ID, MAIN_SESSION_TITLE)) })
             actions.add("切换对话模型 ($modelName)" to { chooseModel() })
             if (bearer != null) actions.add("刷新主站套餐与用量" to { refreshAccountUsage() })
+            actions.add("选择运行主机" to { chooseHost() })
             actions.add("重新连接会话" to { if (client != null) client?.connect() else retryWorkspace() })
         }
         actions.add((if (largeFont) "切换为标准字号" else "切换为大字号") to {
@@ -252,11 +268,12 @@ class MainActivity : AppCompatActivity() {
             prefs.edit().putBoolean("large_font", largeFont).apply()
             applyFontSize()
         })
+        actions.add("检查铭荼更新（版本 ${BuildConfig.VERSION_NAME}）" to { checkUpdate() })
         if (bearer != null || legacy != null) {
             actions.add("退出当前账户" to { clearAccount("已退出 SCA 账户") })
         }
 
-        val summary = "$accountLine\n$sessionLine\n$modelLine\n$planLine\n$fontLine"
+        val summary = "$accountLine\n$sessionLine\n$hostLine\n$modelLine\n$planLine\n$fontLine"
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20f), dp(12f), dp(20f), dp(4f))
@@ -470,7 +487,8 @@ class MainActivity : AppCompatActivity() {
         client = MingImClient(session.id, ::getAccess, ::invalidateTicket, object : MingImClient.Listener {
             override fun onState(state: String) {
                 status.text = state
-                if (state == "桌面已连接" || state == "等待桌面上线") {
+                if (state == MingImClient.ONLINE || state == MingImClient.WAITING) {
+                    if (session.id == MAIN_SESSION_ID && hostState.availability != HostAvailability.UNSUPPORTED) refreshHosts()
                     if (workspace != null && accountSummary.text.toString().let { !it.startsWith("账户 ") && it != "正在读取主站套餐…" }) {
                         val currentUsageVal = currentUsage
                         if (currentUsageVal != null) renderUsage(currentUsageVal)
@@ -494,10 +512,13 @@ class MainActivity : AppCompatActivity() {
                     message.setSelection(message.length())
                 } else if (row != null) {
                     row.senderView.text = "我 · 发送失败"
-                    row.bodyView.text = "我（发送失败）：$text"
+                    row.bodyView.text = text
                 }
+                if (session.id == MAIN_SESSION_ID) refreshHosts()
             }
             override fun onMessage(message: MingMessage) { showMessage(message) }
+            override fun onHosts(value: JSONObject) { applyHosts(MingHostState.parse(value)) }
+            override fun onPresence() { if (hostState.availability != HostAvailability.UNSUPPORTED) refreshHosts() }
             override fun onLoginExpired() { clearAccount("SCA 登录已过期，请重新授权") }
             override fun onRunState(runId: String?, running: Boolean, label: String) {
                 stop.isEnabled = running
@@ -505,7 +526,9 @@ class MainActivity : AppCompatActivity() {
             }
         })
         updateControls()
+        renderHosts()
         client?.connect()
+        if (session.id == MAIN_SESSION_ID) refreshHosts()
     }
 
     private fun clearTranscript() {
@@ -533,6 +556,9 @@ class MainActivity : AppCompatActivity() {
         usageJob?.cancel()
         usageJob = null
         currentUsage = null
+        hostsJob?.cancel()
+        hostState = MingHostState()
+        renderHosts()
         modelCatalog = listOf(ScaModel("auto", "Auto", true))
         currentModelId = "auto"
         bearer = null
@@ -722,11 +748,131 @@ class MainActivity : AppCompatActivity() {
             BubbleRow(wrapper, meta, bubble, message.sender)
         }
         row.senderView.text = senderLabel
-        row.bodyView.text = "$senderLabel：${message.text}"
+        row.bodyView.text = message.text
+        row.bodyView.contentDescription = "$senderLabel：${message.text}"
+        // Respect the system "remove animations" setting.
+        scroll.isSmoothScrollingEnabled = ValueAnimator.areAnimatorsEnabled()
         scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
     }
 
+    private fun applyHosts(next: MingHostState) {
+        hostState = next
+        renderHosts()
+    }
+
+    private fun renderHosts() {
+        val loggedIn = bearer != null || legacy != null
+        hostStatus.visibility = if (loggedIn && client?.sessionId == MAIN_SESSION_ID) View.VISIBLE else View.GONE
+        hostStatus.text = "${hostState.summary()}  ›"
+        val warn = hostState.availability == HostAvailability.OK && !hostState.canSendMain
+        hostStatus.setTextColor(if (warn) 0xff8f5818.toInt() else 0xff4b6b5d.toInt())
+    }
+
+    private fun refreshHosts() {
+        if (bearer == null && legacy == null) return
+        if (hostsJob?.isActive == true) return
+        val epoch = accountChange
+        hostsJob = lifecycleScope.launch {
+            try {
+                val next = withHubAccess(sca::hosts)
+                if (epoch == accountChange) applyHosts(next)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: HostsUnsupported) {
+                if (epoch == accountChange) applyHosts(MingHostState(HostAvailability.UNSUPPORTED))
+            } catch (_: ScaLoginExpired) {
+                // The account flow reports expiry; keep the last known routing.
+            } catch (_: Exception) {
+                if (epoch == accountChange) applyHosts(hostState.withAvailability(HostAvailability.OFFLINE))
+            }
+        }
+    }
+
+    private fun chooseHost() {
+        if (bearer == null && legacy == null) {
+            showErrorBanner("请先登录 SCA 账户")
+            return
+        }
+        runSessionsJob {
+            val epoch = accountChange
+            val current = try { withHubAccess(sca::hosts) } catch (_: HostsUnsupported) {
+                applyHosts(MingHostState(HostAvailability.UNSUPPORTED))
+                showErrorBanner(hostState.summary())
+                return@runSessionsJob
+            }
+            if (epoch != accountChange) return@runSessionsJob
+            applyHosts(current)
+            if (current.hosts.isEmpty()) {
+                showErrorBanner(current.summary())
+                return@runSessionsJob
+            }
+            val labels = current.hosts.map { host ->
+                "${current.label(host)} · ${if (host.official) "官方云主机" else "桌面电脑"} · ${if (host.online) "在线" else "离线"}"
+            }.toTypedArray()
+            val selected = current.hosts.indexOfFirst { it.id == current.defaultHostId }
+            AlertDialog.Builder(this).setTitle("主对话运行主机")
+                .setSingleChoiceItems(labels, selected) { dialog, index ->
+                    dialog.dismiss()
+                    val target = current.hosts[index]
+                    if (target.id != current.defaultHostId && epoch == accountChange) switchHost(target.id)
+                }
+                .setNegativeButton("取消", null)
+                .show()
+        }
+    }
+
+    private fun switchHost(hostId: String) = runSessionsJob {
+        val epoch = accountChange
+        hostStatus.text = "正在切换运行主机…"
+        val next = try {
+            withHubAccess { sca.selectHost(it, hostId) }
+        } catch (_: HostNotFound) {
+            showErrorBanner("这台主机尚未登记，列表已刷新")
+            refreshHosts()
+            return@runSessionsJob
+        } catch (_: HostsUnsupported) {
+            applyHosts(MingHostState(HostAvailability.UNSUPPORTED))
+            showErrorBanner(hostState.summary())
+            return@runSessionsJob
+        } catch (error: IOException) {
+            renderHosts()
+            throw error
+        }
+        if (epoch != accountChange) return@runSessionsJob
+        applyHosts(next)
+        val chosen = next.defaultHost
+        if (chosen?.id == hostId) {
+            sendError.visibility = View.GONE
+            showRunStatus("主对话已改由 ${next.label(chosen)} 运行")
+        } else showErrorBanner("运行主机未按预期更新，请刷新后重试")
+    }
+
+    private fun checkUpdate() {
+        if (updateJob?.isActive == true) return
+        showRunStatus("正在检查 Scallion 更新服务器…")
+        updateJob = lifecycleScope.launch {
+            val result = updates.check(BuildConfig.VERSION_NAME)
+            showRunStatus("")
+            val builder = AlertDialog.Builder(this@MainActivity)
+                .setTitle(if (result.verified) "铭荼更新 · 已验签" else "铭荼更新")
+                .setMessage(result.message)
+                .setNegativeButton("关闭", null)
+            result.actionUrl?.let { url ->
+                builder.setPositiveButton(if (result.verified) "在浏览器下载" else "查看官网") { _, _ ->
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url.toString())))
+                    } catch (_: ActivityNotFoundException) {
+                        showErrorBanner("设备上没有可打开下载地址的浏览器")
+                    }
+                }
+            }
+            builder.show()
+        }
+    }
+
     override fun onDestroy() {
+        updateJob?.cancel()
+        hostsJob?.cancel()
         client?.close()
         usageJob?.cancel()
         super.onDestroy()

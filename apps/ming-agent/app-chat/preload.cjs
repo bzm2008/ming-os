@@ -28,7 +28,25 @@ contextBridge.exposeInMainWorld('mingChat', {
   logout: () => ipcRenderer.invoke('ming-chat:logout'),
   transcribe: (audioBase64, mimeType) => ipcRenderer.invoke('ming-chat:speech-transcribe', { audioBase64, mimeType }),
   checkUpdate: () => ipcRenderer.invoke('ming-chat:update-check'),
-  openExternal: url => ipcRenderer.invoke('ming-chat:open-external', url),
+  hosts: () => ipcRenderer.invoke('ming-chat:hosts'),
+  selectHost: hostId => ipcRenderer.invoke('ming-chat:select-host', hostId),
+  onRelayStatus: callback => {
+    const listener = (_event, value) => callback(value);
+    ipcRenderer.on('ming-chat:relay-status', listener);
+    return () => ipcRenderer.removeListener('ming-chat:relay-status', listener);
+  },
+  remoteMain: {
+    open: () => ipcRenderer.invoke('ming-chat:remote-main-open'),
+    close: () => ipcRenderer.invoke('ming-chat:remote-main-close'),
+    send: text => ipcRenderer.invoke('ming-chat:remote-main-send', text),
+    stop: runId => ipcRenderer.invoke('ming-chat:remote-main-stop', runId),
+    onUpdate: callback => {
+      const listener = (_event, value) => callback(value);
+      ipcRenderer.on('ming-chat:remote-main', listener);
+      return () => ipcRenderer.removeListener('ming-chat:remote-main', listener);
+    },
+  },
+  openExternal: url =>ipcRenderer.invoke('ming-chat:open-external', url),
   onEvent: callback => {
     const listener = (_event, value) => callback(value);
     ipcRenderer.on('ming-chat:event', listener);

@@ -39,13 +39,14 @@ dependencies='python3 (>= 3.11), python3-aiohttp'
 if [[ $mode = desktop ]]; then
     dependencies="$dependencies, libgtk-3-0t64, libnss3, libasound2t64, libgbm1, libxss1, xdg-utils"
     for dir in app-chat app-editor; do
-        git -C "$repo" ls-files -z -- "apps/ming-agent/$dir" |
         while IFS= read -r -d '' path; do
             case "$path" in */test/*|*/tests/*|*.md|*/package-lock.json) continue ;; esac
-            relative=${path#apps/ming-agent/}
+            relative=${path#"$source"/}
             mkdir -p "$agent/$(dirname -- "$relative")"
-            cp -p "$repo/$path" "$agent/$relative"
-        done
+            cp -p "$path" "$agent/$relative"
+        done < <(find "$source/$dir" \
+            -type d \( -name node_modules -o -name test -o -name tests \) -prune -o \
+            -type f ! -name '*.md' ! -name package-lock.json -print0)
     done
     cp -p "$source/app-chat/ming-update.mjs" "$agent/app-chat/"
     cp -R "$source/app-editor/dist" "$agent/app-editor/"

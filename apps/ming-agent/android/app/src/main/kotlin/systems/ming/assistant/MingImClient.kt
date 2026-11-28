@@ -46,6 +46,9 @@ internal class MingImClient(
         fun onLoginExpired()
         fun onMessageRejected(id: String, text: String, reason: String)
         fun onRunState(runId: String?, running: Boolean, label: String) {}
+        /** Main-session welcome and `hosts` broadcasts carry {defaultHostId, hosts}. */
+        fun onHosts(value: JSONObject) {}
+        fun onPresence() {}
     }
 
     private val http = OkHttpClient.Builder().followRedirects(false).build()
@@ -62,6 +65,11 @@ internal class MingImClient(
     private var reconnectDelay = 500L
     private var lastSeq = 0L
     private var activeRunId: String? = null
+    companion object {
+        const val ONLINE = "运行主机在线"
+        const val WAITING = "已连接云端 · 等待运行主机"
+    }
+
     private val reconnect = Runnable { if (!closedByUser) connect() }
     private val renew = Runnable { if (!closedByUser) connect() }
 
@@ -182,11 +190,16 @@ internal class MingImClient(
                 recovering = true
                 buffered.clear()
                 fetchHistory(lastSeq, access, current)
-                listener.onState(if (value.optBoolean("relay_online")) "桌面已连接" else "等待桌面上线")
+                if (value.has("hosts")) listener.onHosts(value)
+                listener.onState(if (value.optBoolean("relay_online")) ONLINE else WAITING)
                 flushPending()
             }
             "msg", "runtime" -> if (recovering) buffered.add(value) else acceptMessage(value)
-            "presence" -> listener.onState(if (value.optString("state") == "online") "桌面已连接" else "等待桌面上线")
+            "presence" -> {
+                listener.onState(if (value.optString("state") == "online") ONLINE else WAITING)
+                listener.onPresence()
+            }
+            "hosts" -> listener.onHosts(value)
             "error" -> {
                 val reason = value.optString("message", "服务端错误")
                 val id = value.optString("client_msg_id")

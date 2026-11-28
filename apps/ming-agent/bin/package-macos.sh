@@ -20,12 +20,19 @@ resources="$app/Contents/Resources"
 source="$resources/app"
 mkdir -p "$source"
 
-git -C "$repo" ls-files -z -- apps/ming-agent/lib apps/ming-agent/.pi +    apps/ming-agent/app-chat apps/ming-agent/app-editor system/ming-ai/ming_sca.py |
 while IFS= read -r -d '' file; do
-    case "$file" in */test/*|*/tests/*|*.md|*/package-lock.json) continue ;; esac
-    mkdir -p "$source/$(dirname -- "$file")"
-    cp -p "$repo/$file" "$source/$file"
-done
+    relative=${file#"$repo"/}
+    case "$relative" in */test/*|*/tests/*|*.md|*/package-lock.json) continue ;; esac
+    mkdir -p "$source/$(dirname -- "$relative")"
+    cp -p "$file" "$source/$relative"
+done < <(find "$agent/lib" "$agent/.pi" "$agent/app-chat" "$agent/app-editor" \
+    -type d \( -name node_modules -o -name test -o -name tests \) -prune -o \
+    -type f ! -name '*.md' ! -name package-lock.json -print0)
+while IFS= read -r -d '' file; do
+    relative=${file#"$repo"/}
+    mkdir -p "$source/$(dirname -- "$relative")"
+    cp -p "$file" "$source/$relative"
+done < <(find "$repo/system/ming-ai" -maxdepth 1 -type f -name ming_sca.py -print0)
 bundle="$source/apps/ming-agent"
 cp -p "$agent/app-chat/ming-update.mjs" "$bundle/app-chat/"
 cp -p "$agent/lib/release-manifest.mjs" "$bundle/lib/"
@@ -59,12 +66,11 @@ chmod 755 "$resources/sca-python"
 
 printf '{"name":"ming-tea","productName":"Ming Tea","version":"%s","type":"module","main":"entry.mjs"}\n' "$version" > "$source/package.json"
 if [[ -n ${MING_TEA_UPDATE_PUBLIC_KEY_FILE:-} ]]; then
-    [[ -n ${MING_TEA_UPDATE_MANIFEST_URL:-} ]]
     node --input-type=module -e "import {createPublicKey} from 'node:crypto'; import {readFileSync} from 'node:fs';
       const key = createPublicKey(readFileSync(process.argv[1]));
       if (key.asymmetricKeyType !== 'ed25519') throw new Error('Expected Ed25519 release public key.');
       process.stdout.write(key.export({type: 'spki', format: 'pem'}));" "$MING_TEA_UPDATE_PUBLIC_KEY_FILE" > "$source/release-public.pem"
-    printf '%s\n' "$MING_TEA_UPDATE_MANIFEST_URL" > "$source/release-url"
+    printf '%s\n' "${MING_TEA_UPDATE_MANIFEST_URL:-https://sca-hub.cn/api/ming-tea/update}" > "$source/release-url"
 fi
 cat > "$source/entry.mjs" <<'ENTRY'
 import { existsSync, readFileSync } from 'node:fs';

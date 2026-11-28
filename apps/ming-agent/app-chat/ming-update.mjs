@@ -2,6 +2,7 @@ import { platform as nodePlatform, arch as nodeArch } from 'node:process';
 import { releaseAsset, verifyReleaseManifest } from '../lib/release-manifest.mjs';
 
 const DEFAULT_TIMEOUT_MS = 8_000;
+const DEFAULT_MANIFEST_URL = 'https://sca-hub.cn/api/ming-tea/update';
 
 function targetKey(platform, arch) {
   const normalizedPlatform = String(platform || '').toLowerCase();
@@ -28,7 +29,7 @@ function compareVersions(left, right) {
 }
 
 function manifestUrlFromEnv(env = process.env) {
-  return String(env.MING_TEA_UPDATE_MANIFEST_URL || env.MING_TEA_GITEE_UPDATE_URL || '').trim();
+  return String(env.MING_TEA_UPDATE_MANIFEST_URL || DEFAULT_MANIFEST_URL).trim();
 }
 
 function validateUrl(value) {
@@ -92,4 +93,4 @@ export async function checkMingUpdate({
   }
 }
 
-export { compareVersions, manifestUrlFromEnv, targetKey };
+export { compareVersions, manifestUrlFromEnv, targetKey, DEFAULT_MANIFEST_URL };

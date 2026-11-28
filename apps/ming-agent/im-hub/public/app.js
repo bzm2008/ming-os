@@ -1,19 +1,24 @@
 import { conversationRows, executionSteps, activeRun } from './conversation-state.mjs';
 import { mountPet } from './pet.mjs';
 import { clientErrorMessage } from './error-utils.mjs';
+import { normalizeHosts, hostLabel, routingSummary, hostsFailure, verifyManifest, manifestSummary } from './hosts-state.mjs';
 
 const MAIN_SESSION_ID = 'main';
 const MAIN_SESSION_TITLE = '与铭荼的对话';
 const $ = id => document.getElementById(id);
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+const scrollBehavior = () => reducedMotion.matches ? 'auto' : 'smooth';
 const shell = $('shell');
 const pet = mountPet($('pet-slot'), {onLocate: ({taskId}) => {
   const target = [...document.querySelectorAll('.event')].find(item => item.dataset.taskId === taskId);
-  target?.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+  target?.scrollIntoView({block: 'nearest', behavior: scrollBehavior()});
 }});
 const pageLabels = {chat: MAIN_SESSION_TITLE, feed: '动态', ideas: '点子', goals: '目标', resources: '资源库'};
 const scaOrigin = 'https://sca-hub.cn';
 const deviceEndpoint = scaOrigin + '/api/ming-agent/auth/device';
 const modelEndpoint = scaOrigin + '/api/dev-api/software-auto/v1';
+const updateManifestUrl = 'https://sca-hub.cn/api/ming-tea/update';
+const releasePublicKey = document.querySelector('meta[name="ming-release-public-key"]')?.content || '';
 const androidDownloadUrl = document.querySelector('meta[name="ming-android-download"]')?.content || '/downloads/ming-assistant.apk';
 let accountId;
 let knownSessions = [{id: MAIN_SESSION_ID, title: MAIN_SESSION_TITLE}];
@@ -49,6 +54,10 @@ let selectedModel = 'auto';
 let archiveRequest;
 let archiveSession;
 let archiveCursor = 0;
+let hostState = {state: 'unknown', defaultHostId: null, hosts: []};
+let hostRequest = 0;
+let hostSwitching = false;
+let updateChecking = false;
 
 function readJson(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
@@ -95,6 +104,9 @@ function restoreAccount(id) {
   if (typeof saved.selectedModel === 'string' && saved.selectedModel) selectedModel = saved.selectedModel;
   notice = '';
   currentWorkspaceActionId = undefined;
+  hostState = {state: 'unknown', defaultHostId: null, hosts: []};
+  hostRequest++;
+  renderHosts();
   renderMessages();
   render();
 }
@@ -123,10 +135,148 @@ function setConnectionState(text, online = false) {
   $('connection-card').replaceChildren(
     node('strong', '', text),
     node('p', '', online
-      ? (relayOnline ? '桌面主机在线，主对话 main 与各端实时同步。' : '已连接云端工作区，桌面主机上线后继续执行。')
+      ? routingSummary(hostState).text
       : '登录 SCA 账户后自动连接跨端主对话 main。')
   );
   updateComposer();
+}
+function onlineLabel() {
+  if (hostState.state === 'ok') {
+    const host = hostState.hosts.find(item => item.id === hostState.defaultHostId);
+    if (host) return host.online ? `${hostLabel(host, hostState.hosts)} 在线` : `已连接云端 · ${hostLabel(host, hostState.hosts)} 离线`;
+    return '已连接云端 · 未选择运行主机';
+  }
+  return relayOnline ? '运行主机在线' : '已连接云端 · 等待运行主机';
+}
+
+function applyHosts(value, state = 'ok') {
+  hostState = {state, ...normalizeHosts(value)};
+  renderHosts();
+  if (connected()) setConnectionState(onlineLabel(), true);
+  else updateComposer();
+}
+async function refreshHosts() {
+  if (!scaToken || !accountId) return;
+  const request = ++hostRequest;
+  const epoch = accountEpoch;
+  try {
+    const target = await ensureHubTicket();
+    const response = await fetch(new URL('/api/hosts', target.endpoint), {
+      headers: {Authorization: `Bearer ${target.token}`}, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10_000),
+    });
+    const value = await response.json().catch(() => ({}));
+    if (request !== hostRequest || epoch !== accountEpoch) return;
+    if (response.ok) { applyHosts(value); return; }
+    if (response.status === 401) hubTokenExpiresAt = 0;
+    const failure = hostsFailure(response.status, value);
+    hostState = {...hostState, state: failure.state === 'ok' ? hostState.state : failure.state};
+    renderHosts(failure.message);
+  } catch {
+    if (request !== hostRequest || epoch !== accountEpoch) return;
+    hostState = {...hostState, state: 'offline'};
+    renderHosts();
+  }
+  if (connected()) setConnectionState(onlineLabel(), true);
+}
+async function switchHost(hostId) {
+  if (hostSwitching || hostId === hostState.defaultHostId) return;
+  hostSwitching = true;
+  renderHosts('正在切换运行主机…');
+  const epoch = accountEpoch;
+  try {
+    const target = await ensureHubTicket();
+    const response = await fetch(new URL('/api/hosts', target.endpoint), {
+      method: 'PUT', body: JSON.stringify({hostId}),
+      headers: {Authorization: `Bearer ${target.token}`, 'content-type': 'application/json'},
+      cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10_000),
+    });
+    const value = await response.json().catch(() => ({}));
+    if (epoch !== accountEpoch) return;
+    hostSwitching = false;
+    if (response.ok) {
+      applyHosts(value);
+      const host = hostState.hosts.find(item => item.id === hostState.defaultHostId);
+      setNotice(host?.id === hostId ? `主对话已改由 ${hostLabel(host, hostState.hosts)} 运行。` : '运行主机未按预期更新，请刷新后重试。', host?.id !== hostId);
+      void refreshSessions().catch(() => {});
+      return;
+    }
+    const failure = hostsFailure(response.status, value);
+    if (failure.state !== 'ok') hostState = {...hostState, state: failure.state};
+    renderHosts(failure.message);
+    setNotice(failure.message, true);
+    if (response.status === 404 && value?.error === 'host_not_found') void refreshHosts();
+  } catch {
+    if (epoch !== accountEpoch) return;
+    hostSwitching = false;
+    renderHosts('切换失败：无法连接云端工作区，运行主机未改变。');
+  }
+}
+function renderHosts(message = '') {
+  const summary = routingSummary(hostState);
+  const chip = $('host-chip');
+  chip.hidden = !accountId;
+  chip.dataset.tone = summary.tone;
+  $('host-chip-label').textContent = hostState.state === 'ok'
+    ? (hostState.hosts.find(item => item.id === hostState.defaultHostId) ? onlineLabel().replace(/^已连接云端 · /u, '') : '未选择主机')
+    : hostState.state === 'unsupported' ? '旧版服务' : hostState.state === 'offline' ? '主机状态未知' : '读取主机…';
+  $('host-summary').textContent = message || summary.text;
+  const list = $('host-list');
+  list.replaceChildren();
+  const selectable = hostState.state === 'ok';
+  for (const host of hostState.hosts) {
+    const row = node('label', 'host-row');
+    const input = node('input');
+    input.type = 'radio';
+    input.name = 'ming-host';
+    input.value = host.id;
+    input.checked = host.id === hostState.defaultHostId;
+    input.disabled = !selectable || hostSwitching;
+    input.addEventListener('change', () => { if (input.checked) void switchHost(host.id); });
+    const text = node('span', 'host-text');
+    text.append(node('strong', '', hostLabel(host, hostState.hosts)),
+      node('small', '', `${host.kind === 'official-vps' ? '官方云主机' : '桌面电脑'} · ${host.online ? '在线' : '离线'}${host.lastSeenAt ? ' · 最近 ' + formatTime(host.lastSeenAt, true) : ''}`));
+    const dot = node('i', 'connection-dot');
+    dot.dataset.online = String(host.online);
+    row.append(input, text, dot);
+    list.append(row);
+  }
+  $('refresh-hosts').disabled = hostSwitching || !accountId;
+}
+
+async function checkUpdate() {
+  if (updateChecking) return;
+  updateChecking = true;
+  const status = $('update-status');
+  const assets = $('update-assets');
+  $('check-update').disabled = true;
+  status.textContent = '正在连接 Scallion 更新服务器…';
+  assets.replaceChildren();
+  try {
+    const response = await fetch(updateManifestUrl, {headers: {accept: 'application/json'}, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10_000)});
+    if (response.status === 404) {
+      status.textContent = '服务器尚未发布更新清单。';
+      return;
+    }
+    if (!response.ok) throw new Error(`更新服务器返回 HTTP ${response.status}。`);
+    const manifest = await response.json();
+    const summary = manifestSummary(manifest, await verifyManifest(manifest, releasePublicKey));
+    status.textContent = summary.text;
+    for (const asset of summary.assets) {
+      const item = node('li');
+      const link = node('a', '', `${asset.label} 安装包`);
+      link.href = asset.url;
+      link.rel = 'noopener noreferrer';
+      link.target = '_blank';
+      item.append(link, node('small', 'update-hash', `SHA-256 ${asset.sha256}`));
+      assets.append(item);
+    }
+    if (summary.notes) assets.append(node('li', 'update-notes', summary.notes));
+  } catch (error) {
+    status.textContent = error instanceof SyntaxError ? '更新清单格式无效。' : error instanceof TypeError ? '无法直接读取 Scallion 更新服务器（网络中断或未允许跨域访问）。' : clientErrorMessage(error, '暂时无法检查更新。');
+  } finally {
+    updateChecking = false;
+    $('check-update').disabled = false;
+  }
 }
 
 function populateModelSelect(picker, models) {
@@ -269,7 +419,8 @@ function setPetState(phase, status, caption, event = {}) {
 function connected() { return socket?.readyState === WebSocket.OPEN; }
 function updateComposer() {
   const session = activeSession || MAIN_SESSION_ID;
-  const hostUnavailable = knownSessions.find(item => item.id === session)?.hostAvailable === false;
+  const hostUnavailable = knownSessions.find(item => item.id === session)?.hostAvailable === false ||
+    session === MAIN_SESSION_ID && hostState.state === 'ok' && !routingSummary(hostState).canSend;
   $('send-button').disabled = !$('body').value.trim() || !scaToken || !accountId || !session || hostUnavailable;
   $('stop-button').hidden = !activeRun(sessionMessages(session)) && !pendingMessages(session).length;
   const mic = $('mic-button');
@@ -894,6 +1045,7 @@ async function connect() {
     if (epoch !== connectionEpoch) return;
     await refreshSessions();
     if (epoch !== connectionEpoch) return;
+    void refreshHosts();
     activeSession ||= MAIN_SESSION_ID;
     knownSessions = normalizeSessions(knownSessions);
     persist();
@@ -917,7 +1069,8 @@ async function connect() {
       if (value.type === 'welcome') {
         reconnectAttempt = 0;
         relayOnline = value.relay_online === true;
-        setConnectionState(relayOnline ? '桌面主机已连接' : '工作区已连接 · 等待桌面主机', true);
+        if (Array.isArray(value.hosts)) applyHosts(value);
+        setConnectionState(onlineLabel(), true);
         if (notice && /连接|重连|断开|中断/u.test(notice)) setNotice('');
         void loadHistory(sessionId, epoch);
         sendPending();
@@ -929,7 +1082,8 @@ async function connect() {
       } else if (value.type === 'sessions') {
         knownSessions = normalizeSessions(value.items);
         persist(); renderSessions(); renderPage(); updateComposer();
-      } else if (value.type === 'workspace') void refreshWorkspace();
+      } else if (value.type === 'hosts') applyHosts(value);
+      else if (value.type === 'workspace') void refreshWorkspace();
       else if (value.type === 'workspace_action') {
         mergeWorkspaceActions([value]);
         persist();
@@ -938,11 +1092,13 @@ async function connect() {
       }
       else if (value.type === 'presence' && value.role === 'relay') {
         relayOnline = value.state === 'online';
-        setConnectionState(relayOnline ? '桌面主机已连接' : '等待桌面主机连接', true);
+        if (sessionId === MAIN_SESSION_ID || hostState.state === 'ok') void refreshHosts();
+        setConnectionState(onlineLabel(), true);
       } else if (value.type === 'error') {
         if (value.code === 'host_unavailable') {
           const session = knownSessions.find(item => item.id === sessionId);
           if (session) session.hostAvailable = false;
+          if (sessionId === MAIN_SESSION_ID) void refreshHosts();
           const pending = pendingMessages(sessionId);
           const rejected = pending.findIndex(item => item.client_msg_id === value.client_msg_id);
           if (rejected >= 0) {
@@ -995,7 +1151,7 @@ function openSettingsDrawer() {
     shell.classList.remove('hide-sidebar');
     $('menu-toggle').setAttribute('aria-expanded', 'true');
   }
-  $('settings').scrollIntoView({block: 'nearest', behavior: 'smooth'});
+  $('settings').scrollIntoView({block: 'nearest', behavior: scrollBehavior()});
 }
 function selectSession(id) {
   const targetId = id || MAIN_SESSION_ID;
@@ -1033,6 +1189,10 @@ function logout() {
   hubTokenExpiresAt = 0;
   accountMetadata = undefined;
   selectedModel = 'auto';
+  hostState = {state: 'unknown', defaultHostId: null, hosts: []};
+  hostRequest++;
+  hostSwitching = false;
+  renderHosts();
   drawAccount();
   knownSessions = [{id: MAIN_SESSION_ID, title: MAIN_SESSION_TITLE}];
   messagesBySession = {}; seqBySession = {}; outbox = {}; workspace = {};
@@ -1091,6 +1251,9 @@ $('open-login').addEventListener('click', () => { if (loginDevice?.verificationU
 $('cancel-login').addEventListener('click', cancelDeviceLogin);
 $('logout').addEventListener('click', logout);
 $('refresh-account').addEventListener('click', () => void refreshAccount());
+$('refresh-hosts').addEventListener('click', () => void refreshHosts());
+$('host-chip').addEventListener('click', openSettingsDrawer);
+$('check-update').addEventListener('click', () => void checkUpdate());
 $('reconnect-button')?.addEventListener('click', () => {
   if (!scaToken) { void startDeviceLogin(); return; }
   reconnectAttempt = 0;
@@ -1147,7 +1310,7 @@ $('send').addEventListener('submit', event => {
   };
   pendingMessages().push(item);
   persist(); sendPending(); renderMessages();
-  setPetState('thinking', relayOnline ? '正在处理' : '等待桌面主机', '消息已经保留在当前会话中。');
+  setPetState('thinking', relayOnline ? '正在处理' : '等待运行主机', '消息已经保留在当前会话中。');
   $('body').value = ''; updateComposer();
 });
 $('stop-button').addEventListener('click', () => {
@@ -1177,6 +1340,7 @@ refreshTimer = setInterval(() => {
     void refreshWorkspace();
     if (connected()) {
       const current = activeSession;
+      if (hostState.state !== 'unsupported') void refreshHosts();
       void refreshSessions().then(() => {
         if (current !== activeSession) void connect();
       }).catch(() => {});
@@ -1187,6 +1351,7 @@ window.addEventListener('pagehide', persist);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 try { setLargeFont(localStorage.getItem('ming.im.largeFont') === 'true'); } catch { /* Ignore */ }
 drawAccount();
+renderHosts();
 render(); setConnectionState('未连接');
 void prepareAndroidDownload();
 try { scaToken = sessionStorage.getItem('ming.im.sca') || localStorage.getItem('ming.im.sca') || undefined; } catch { /* Login can stay in memory. */ }

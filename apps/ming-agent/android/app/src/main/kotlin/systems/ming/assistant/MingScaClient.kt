@@ -51,6 +51,8 @@ internal data class ScaDevice(
 
 internal class ScaLoginExpired : IOException("SCA 登录已过期，请重新授权。")
 internal class ImTicketRejected : IOException("IM 票据已失效，请重新连接。")
+internal class HostsUnsupported : IOException("云端服务暂不支持运行主机列表。")
+internal class HostNotFound : IOException("这台主机尚未登记，列表已刷新。")
 
 internal class MingScaClient(private val origin: HttpUrl = "https://sca-hub.cn/".toHttpUrl()) {
     private val http = OkHttpClient.Builder()
@@ -97,6 +99,49 @@ internal class MingScaClient(private val origin: HttpUrl = "https://sca-hub.cn/"
         val item = request(access.hub.resolve("/api/sessions")!!, "暂时无法新建会话。", access.token, post = true)
         return MingSession(item.getString("id").also { require(imId.matches(it)) }, item.optString("title", "新的对话"))
     }
+
+    suspend fun hosts(access: ImAccess): MingHostState = MingHostState.parse(hostRequest(access, null))
+
+    suspend fun selectHost(access: ImAccess, hostId: String): MingHostState {
+        require(imId.matches(hostId))
+        return MingHostState.parse(hostRequest(access, hostId))
+    }
+
+    /** GET or PUT /api/hosts with the short-lived IM ticket. Legacy Workers answer 404 not_found. */
+    private suspend fun hostRequest(access: ImAccess, hostId: String?): JSONObject =
+        suspendCancellableCoroutine { result ->
+            val url = access.hub.resolve("/api/hosts")!!
+            val request = Request.Builder().url(url).header("Cache-Control", "no-store")
+                .header("Authorization", "Bearer ${access.token}").apply {
+                    if (hostId != null) put(JSONObject().put("hostId", hostId).toString().toRequestBody(json))
+                }.build()
+            val call = http.newCall(request)
+            result.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, error: IOException) =
+                    result.resumeWithException(IOException("暂时无法读取运行主机。"))
+
+                override fun onResponse(call: Call, response: Response) {
+                    val outcome = try {
+                        response.use {
+                            val body = try { JSONObject(it.body?.string().orEmpty()) } catch (_: Exception) { JSONObject() }
+                            when {
+                                it.code == 401 -> throw ImTicketRejected()
+                                it.code == 403 -> throw IOException("当前票据无权切换运行主机。")
+                                it.code == 404 && body.optString("error") == "host_not_found" -> throw HostNotFound()
+                                it.code == 404 || it.code == 405 -> throw HostsUnsupported()
+                                !it.isSuccessful -> throw IOException("暂时无法读取运行主机。")
+                                else -> body
+                            }
+                        }
+                    } catch (failure: IOException) {
+                        result.resumeWithException(failure)
+                        return
+                    }
+                    result.resume(outcome)
+                }
+            })
+        }
 
     suspend fun usage(bearer: String): ScaUsage {
         val url = origin.newBuilder().addPathSegments("api/dev-api/software-auto/v1/usage").build()

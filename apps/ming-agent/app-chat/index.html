@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="color-scheme" content="light dark">
+  <meta name="color-scheme" content="light">
   <title>铭荼 · Ming Tea</title>
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="./pet.css">
@@ -51,6 +51,7 @@
           <span id="session-status" class="session-status"><i aria-hidden="true"></i><span>正在载入</span></span>
         </div>
         <div class="view-controls">
+          <button class="host-chip" id="host-chip" type="button" data-tone="muted" aria-label="运行主机状态，打开账户查看主机"><i aria-hidden="true"></i><span id="host-chip-label">连接中</span></button>
           <button class="icon-button inspector-toggle" id="inspector-toggle" type="button" aria-label="打开活动边栏" aria-expanded="false" aria-controls="inspector"><span class="layout-icon" aria-hidden="true"></span></button>
           <button class="icon-button font-button" id="font-button" type="button" aria-label="大字号" aria-pressed="false" title="切换大字号">Aa</button>
         </div>
@@ -103,6 +104,7 @@
 
       <div class="composer-area">
         <div class="composer-column">
+          <p id="host-route" class="host-route" role="status" data-tone="muted" hidden></p>
           <p id="notice" class="notice" role="status" hidden></p>
           <form id="composer" class="composer">
             <div id="feed-quote" class="feed-quote" hidden></div>
