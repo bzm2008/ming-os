@@ -100,7 +100,7 @@ sudo env npm_config_registry=https://registry.npmmirror.com/ \
 
 ## 铭荼客户端预览包
 
-先在本目录安装依赖，再在 `app-editor` 安装依赖并运行 `npm run build`。在 macOS arm64 上执行 `bin/package-macos.sh VERSION /absolute/path/Ming-Tea.dmg`。脚本打包 Node、Electron 和 SCA broker 所需的 Python，默认使用本地临时签名供试装。正式发布需要 Developer ID 签名及 Apple 公证。设置 `MING_TEA_UPDATE_MANIFEST_URL` 和 `MING_TEA_UPDATE_PUBLIC_KEY_FILE` 可把 Gitee 清单地址及 Ed25519 公钥固化进 Mac 包。
+先在本目录安装依赖，再在 `app-editor` 安装依赖并运行 `npm run build`。在 macOS arm64 上执行 `bin/package-macos.sh VERSION /absolute/path/Ming-Tea.dmg`。脚本打包 Node、Electron 和 SCA broker 所需的 Python，默认使用本地临时签名供试装。正式发布需要 Developer ID 签名及 Apple 公证。设置 `MING_TEA_UPDATE_MANIFEST_URL` 和 `MING_TEA_UPDATE_PUBLIC_KEY_FILE` 可把更新清单地址及 Ed25519 公钥固化进桌面包。默认清单地址为 `https://sca-hub.cn/api/ming-tea/update`，三个桌面平台共用 `bin/write-update-config.mjs` 写入配置。
 
 `bin/package-linux.sh desktop VERSION ARCHIVES /absolute/path/Ming-Tea.deb` 构建 Ming OS amd64 桌面包，安装时校验 `/etc/os-release`。将 `desktop` 换成 `hosted` 可构建独立无界面包。归档目录应含 Node v22.19.0 Linux x64 的 tar.xz、Electron v45.4.1 Linux x64 的 zip，以及其官方校验文件，分别命名为 `node-SHASUMS256.txt` 和 `electron-SHASUMS256.txt`。脚本会核对归档 SHA-256。
 
@@ -112,7 +112,7 @@ Windows x86_64 桌面分发目录必须在 Windows 主机上构建。先准备 E
 
 脚本会验证版本、归档名和 SHA-256，调用 Windows `npm.cmd` 安装 x64 依赖，并输出包含 Node、Electron 和启动器的 `Ming Tea` 可分发目录。输出路径必须尚不存在。脚本不会在 macOS 上生成或模拟 Windows 包。
 
-正式发布时，用 `bin/create-release-manifest.mjs spec.json latest.json` 对成品生成 SHA-256，并以 `MING_TEA_RELEASE_SIGNING_KEY_FILE` 指向的 Ed25519 私钥签名。规格包含 `version`、`notes` 和 `platforms`，每个目标填写本地 `file` 与正式 HTTPS 下载 `url`。Gitee 保存 `latest.json`，Scallion 使用同一份清单为网站提供各端下载。预览包不应登记到公开下载清单。
+正式发布时，用 `bin/create-release-manifest.mjs spec.json latest.json` 对成品生成 SHA-256，并以 `MING_TEA_RELEASE_SIGNING_KEY_FILE` 指向的 Ed25519 私钥签名。规格包含 `version`、`notes` 和 `platforms`，每个目标填写本地 `file` 与正式 HTTPS 下载 `url`。Scallion 生产服务器保存 `latest.json`，更新接口与网站下载入口使用同一份签名清单。当前客户端检查更新后打开下载地址，由用户手动安装。预览包不应登记到公开下载清单。
 
 官方 VPS 包的 systemd 服务需要受邀账户的 SCA 凭据、服务器签发的主机登记票据及已登记的主机 ID。将账户凭据 JSON 写入 `/etc/ming-tea/hosted-sca.json`、票据写入 `/etc/ming-tea/host-proof`，并在 `/etc/ming-tea/hosted.conf` 设置 `MING_TEA_OFFICIAL_HOST_ID`，文件由部署端保存。服务使用专属运行用户和状态目录，模型只获得联网搜索。真实供应商接入后，由开通控制面发放、更新和撤销这些凭据。
 
