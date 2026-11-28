@@ -1,7 +1,58 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { RemoteMainState, remoteActiveRun, remoteRows } from '../remote-main-view.mjs';
-import { RemoteMain } from '../remote-main.mjs';
+import { RemoteMain, trustedHub } from '../remote-main.mjs';
+
+test('remote main accepts only a credential-free HTTPS origin or loopback HTTP origin', () => {
+  for (const origin of ['https://hub.test', 'http://localhost:8787', 'http://127.0.0.1:8787', 'http://[::1]:8787']) {
+    assert.equal(trustedHub(origin).origin, new URL(origin).origin);
+  }
+  for (const origin of ['http://hub.test', 'ftp://localhost', 'file://localhost', 'https://user:secret@hub.test',
+    'https://hub.test/api', 'https://hub.test?token=value', 'https://hub.test#value']) {
+    assert.throws(() => trustedHub(origin));
+  }
+});
+
+test('a missing welcome times out and an obsolete socket cannot make the new connection ready', async () => {
+  const sockets = [];
+  const timers = new Map();
+  class FakeSocket {
+    readyState = 1;
+    sent = [];
+    constructor() { sockets.push(this); }
+    send(value) { this.sent.push(JSON.parse(value)); }
+    close() { this.readyState = 3; this.onclose?.({code: 1006}); }
+    message(value) { this.onmessage?.({data: JSON.stringify(value)}); }
+  }
+  const remote = new RemoteMain({
+    getSession: async () => ({userId: 'u1', token: 'ticket', hubUrl: 'https://hub.test', expiresIn: 300}),
+    fetch: async () => ({ok: true, json: async () => ({messages: [], has_more: false, next_seq: 0})}),
+    WebSocket: FakeSocket,
+    setTimer: (callback, milliseconds) => {
+      const handle = {};
+      timers.set(handle, {callback, milliseconds});
+      return handle;
+    },
+    clearTimer: handle => timers.delete(handle),
+  });
+  remote.open();
+  await new Promise(resolve => setImmediate(resolve));
+  const handshake = [...timers.values()].find(timer => timer.milliseconds === 10_000);
+  assert.ok(handshake);
+  handshake.callback();
+  assert.equal(remote.snapshot().state, 'reconnecting');
+  sockets[0].message({type: 'welcome', relay_online: true});
+  assert.equal(remote.snapshot().state, 'reconnecting');
+  [...timers.values()].find(timer => timer.milliseconds === 1000).callback();
+  await new Promise(resolve => setImmediate(resolve));
+  sockets[1].message({type: 'welcome', relay_online: true});
+  assert.equal(remote.snapshot().state, 'ready');
+  assert.ok(![...timers.values()].some(timer => timer.milliseconds === 10_000));
+  assert.throws(() => remote.send('hello', {modelId: 'bad\nmodel'}), /模型标识/u);
+  assert.throws(() => remote.send('hello', {modelId: ''}), /模型标识/u);
+  remote.close();
+  assert.equal(timers.size, 0);
+});
 
 test('remote history and live runtime records project into deduplicated chat rows', () => {
   const records = [
@@ -69,7 +120,10 @@ test('remote main loads history before subscribing and resends pending text afte
     WebSocket: FakeSocket,
     emit: value => emitted.push(value),
     setTimer: fn => { timers.push(fn); return fn; },
-    clearTimer: () => {},
+    clearTimer: timer => {
+      const index = timers.indexOf(timer);
+      if (index !== -1) timers.splice(index, 1);
+    },
   });
 
   const first = remote.open();
@@ -82,7 +136,7 @@ test('remote main loads history before subscribing and resends pending text afte
   assert.equal(remote.snapshot().state, 'ready');
   assert.deepEqual(sockets[0].sent[0], {type: 'hello', token: 'ticket', since_seq: 1});
 
-  const {clientMsgId} = remote.send('断线前的消息');
+  const {clientMsgId} = remote.send('断线前的消息', {modelId: 'qa/original-model'});
   assert.equal(remote.snapshot().pending[0].clientMsgId, clientMsgId);
   sockets[0].close();
   assert.equal(remote.snapshot().state, 'reconnecting');
@@ -91,7 +145,8 @@ test('remote main loads history before subscribing and resends pending text afte
   assert.equal(sockets.length, 2);
   sockets[1].open();
   sockets[1].message({type: 'welcome', relay_online: true});
-  assert.deepEqual(sockets[1].sent.at(-1), {type: 'msg', kind: 'text', client_msg_id: clientMsgId, body: '断线前的消息'});
+  assert.deepEqual(sockets[1].sent.at(-1), {type: 'msg', kind: 'text', client_msg_id: clientMsgId,
+    body: '断线前的消息', model_id: 'qa/original-model'});
   assert.equal(remote.snapshot().pending[0].clientMsgId, clientMsgId);
 });
 

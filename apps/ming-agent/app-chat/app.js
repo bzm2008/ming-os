@@ -510,7 +510,7 @@ async function sendMessage() {
   paintChat();
   try {
     const result = isRemoteMain()
-      ? await api.remoteMain.send(text)
+      ? await api.remoteMain.send(text, {modelId: selectedModel})
       : await api.send(id, text, feedQuote ? { replyToTarget: feedQuote } : {});
     if (result === false) throw new Error('服务拒绝了发送请求。');
     feedQuote = null;

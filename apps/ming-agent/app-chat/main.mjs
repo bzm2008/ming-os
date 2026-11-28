@@ -233,9 +233,9 @@ handle('remote-main-open', () => {
   return remoteMain.open();
 });
 handle('remote-main-close', () => { remoteMain.close(); return true; });
-handle('remote-main-send', text => {
+handle('remote-main-send', (text, options) => {
   if (!remoteSelected()) throw new Error('运行主机已变更，请刷新后重试。');
-  return remoteMain.send(boundedText(text, 16_000, '请输入 16000 字符以内的消息。'));
+  return remoteMain.send(boundedText(text, 16_000, '请输入 16000 字符以内的消息。'), options);
 });
 handle('remote-main-stop', runId => {
   if (!remoteSelected()) throw new Error('运行主机已变更，请刷新后重试。');

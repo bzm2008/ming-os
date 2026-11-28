@@ -4,12 +4,15 @@ import { randomUUID } from 'node:crypto';
 
 const MAX_RECORDS = 5000;
 const MAX_BODY = 16_000;
+const HANDSHAKE_TIMEOUT_MS = 10_000;
 const idPattern = /^[A-Za-z0-9_-]{1,160}$/u;
 const eventFields = ['kind', 'runId', 'text', 'status', 'toolName', 'title', 'messageId', 'toolCallId', 'taskId', 'clientMsgId'];
 
 export function trustedHub(value) {
   const hub = new URL(value);
-  if (hub.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1|\[::1\])$/u.test(hub.hostname)) {
+  const loopback = hub.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(hub.hostname);
+  if (hub.protocol !== 'https:' && !loopback || hub.username || hub.password ||
+      hub.search || hub.hash || hub.pathname !== '/') {
     throw new Error('主机服务地址不受信任。');
   }
   return hub;
@@ -45,6 +48,7 @@ export class RemoteMain {
   #socket;
   #timer;
   #ticketTimer;
+  #handshakeTimer;
   #attempt = 0;
   #userId;
   #lastSeq = 0;
@@ -68,7 +72,7 @@ export class RemoteMain {
 
   snapshot(extra = {}) {
     return {generation: this.generation, state: this.state, message: this.message, hostOnline: this.hostOnline,
-      pending: [...this.#pending].map(([clientMsgId, text]) => ({clientMsgId, text})), ...extra};
+      pending: [...this.#pending].map(([clientMsgId, message]) => ({clientMsgId, text: message.text})), ...extra};
   }
 
   open() {
@@ -96,12 +100,15 @@ export class RemoteMain {
     if (wasActive && !silent) this.emitter(this.snapshot({closed: true, records: []}));
   }
 
-  send(text) {
+  send(text, {modelId} = {}) {
     if (typeof text !== 'string' || !text.trim() || text.length > MAX_BODY) throw new Error('请输入 16000 字符以内的消息。');
+    if (modelId !== undefined && (typeof modelId !== 'string' || !modelId.trim() || modelId.length > 256 ||
+        /[\x00-\x1f\x7f]/u.test(modelId))) throw new Error('模型标识无效。');
     if (!this.active || this.state !== 'ready' || this.#socket?.readyState !== 1) throw new Error('远程主对话尚未连接，请稍后再试。');
     const clientMsgId = randomUUID().replaceAll('-', '');
-    this.#pending.set(clientMsgId, text);
-    this.#socket.send(JSON.stringify({type: 'msg', kind: 'text', client_msg_id: clientMsgId, body: text}));
+    const message = {text, ...(modelId !== undefined && {modelId})};
+    this.#pending.set(clientMsgId, message);
+    this.#sendMessage(this.#socket, clientMsgId, message);
     this.#emit();
     return {clientMsgId};
   }
@@ -114,6 +121,11 @@ export class RemoteMain {
   }
 
   #emit(extra = {}) { if (this.active) this.emitter(this.snapshot(extra)); }
+
+  #sendMessage(socket, clientMsgId, {text, modelId}) {
+    socket.send(JSON.stringify({type: 'msg', kind: 'text', client_msg_id: clientMsgId, body: text,
+      ...(modelId !== undefined && {model_id: modelId})}));
+  }
 
   #setState(state, message = '') {
     this.state = state;
@@ -131,6 +143,7 @@ export class RemoteMain {
   #teardown() {
     this.clearTimer(this.#timer);
     this.clearTimer(this.#ticketTimer);
+    this.clearTimer(this.#handshakeTimer);
     const socket = this.#socket;
     this.#socket = undefined;
     try { socket?.close(); } catch {}
@@ -228,6 +241,11 @@ export class RemoteMain {
     try { socket = new this.WebSocketImpl(url.toString()); }
     catch { return this.#retry(epoch, '无法连接远程主对话，正在重试…'); }
     this.#socket = socket;
+    this.#handshakeTimer = this.setTimer(() => {
+      if (epoch === this.#epoch && socket === this.#socket && this.active) {
+        this.#retry(epoch, '远程主对话连接超时，正在重试…');
+      }
+    }, HANDSHAKE_TIMEOUT_MS);
     const token = this.#token;
     socket.onopen = () => {
       if (epoch !== this.#epoch) { try { socket.close(); } catch {} return; }
@@ -248,12 +266,12 @@ export class RemoteMain {
 
   #receive(epoch, socket, value) {
     if (value?.type === 'welcome') {
+      this.clearTimer(this.#handshakeTimer);
+      this.#handshakeTimer = undefined;
       this.#attempt = 0;
       this.hostOnline = value.relay_online === true;
       this.#setState('ready', this.hostOnline ? '' : '运行主机当前离线，发送会被云端拒绝。');
-      for (const [clientMsgId, text] of this.#pending) {
-        socket.send(JSON.stringify({type: 'msg', kind: 'text', client_msg_id: clientMsgId, body: text}));
-      }
+      for (const [clientMsgId, message] of this.#pending) this.#sendMessage(socket, clientMsgId, message);
       const refreshIn = Math.max(1000, this.#expiresAt - this.now() - 15_000);
       this.#ticketTimer = this.setTimer(() => { if (epoch === this.#epoch && this.active) void this.#connect(); }, refreshIn);
       void this.#history(epoch).catch(() => {});
@@ -268,10 +286,10 @@ export class RemoteMain {
       this.#emit({hosts: true});
     } else if (value?.type === 'error') {
       const notice = typeof value.message === 'string' ? value.message.slice(0, 300) : '远程主对话请求失败。';
-      const text = this.#pending.get(value.client_msg_id);
-      if (text !== undefined) this.#pending.delete(value.client_msg_id);
+      const pending = this.#pending.get(value.client_msg_id);
+      if (pending !== undefined) this.#pending.delete(value.client_msg_id);
       if (value.code === 'host_unavailable') this.hostOnline = false;
-      this.#emit({notice, ...(text !== undefined ? {rejected: {clientMsgId: value.client_msg_id, text}} : {}),
+      this.#emit({notice, ...(pending !== undefined ? {rejected: {clientMsgId: value.client_msg_id, text: pending.text}} : {}),
         ...(value.code === 'host_unavailable' ? {hosts: true} : {})});
       if (value.code === 'unauthorized') { try { socket.close(); } catch {} }
     }

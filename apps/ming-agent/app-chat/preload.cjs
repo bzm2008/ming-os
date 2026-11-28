@@ -38,7 +38,7 @@ contextBridge.exposeInMainWorld('mingChat', {
   remoteMain: {
     open: () => ipcRenderer.invoke('ming-chat:remote-main-open'),
     close: () => ipcRenderer.invoke('ming-chat:remote-main-close'),
-    send: text => ipcRenderer.invoke('ming-chat:remote-main-send', text),
+    send: (text, options) => ipcRenderer.invoke('ming-chat:remote-main-send', text, options),
     stop: runId => ipcRenderer.invoke('ming-chat:remote-main-stop', runId),
     onUpdate: callback => {
       const listener = (_event, value) => callback(value);
