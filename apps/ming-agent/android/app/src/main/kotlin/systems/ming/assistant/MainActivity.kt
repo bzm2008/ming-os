@@ -260,7 +260,7 @@ class MainActivity : AppCompatActivity() {
             actions.add("切换到主对话 (main)" to { openSession(MingSession(MAIN_SESSION_ID, MAIN_SESSION_TITLE)) })
             actions.add("切换对话模型 ($modelName)" to { chooseModel() })
             if (bearer != null) actions.add("刷新主站套餐与用量" to { refreshAccountUsage() })
-            actions.add("选择运行主机" to { chooseHost() })
+            actions.add("选择桌面电脑" to { chooseHost() })
             actions.add("重新连接会话" to { if (client != null) client?.connect() else retryWorkspace() })
         }
         actions.add((if (largeFont) "切换为标准字号" else "切换为大字号") to {
@@ -484,6 +484,7 @@ class MainActivity : AppCompatActivity() {
         val userKey = account?.userId
         prefs.edit().putString(if (userKey == null) "session_id" else "session_$userKey", session.id).apply()
         currentModelId = prefs.getString(modelPreferenceKey(userKey, session.id), "auto") ?: "auto"
+        currentUsage?.let { currentModelId = defaultModelId(modelCatalog, currentModelId, !it.paid) }
         client = MingImClient(session.id, ::getAccess, ::invalidateTicket, object : MingImClient.Listener {
             override fun onState(state: String) {
                 status.text = state
@@ -600,7 +601,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (epoch != accountChange) return@launch
                 modelCatalog = models
-                if (modelCatalog.none { it.id == currentModelId && it.available }) currentModelId = "auto"
+                currentModelId = defaultModelId(modelCatalog, currentModelId, !usage.paid)
                 updateModelButton()
                 renderUsage(usage)
             } catch (expired: ScaLoginExpired) {
@@ -802,18 +803,22 @@ class MainActivity : AppCompatActivity() {
             }
             if (epoch != accountChange) return@runSessionsJob
             applyHosts(current)
-            if (current.hosts.isEmpty()) {
-                showErrorBanner(current.summary())
-                return@runSessionsJob
-            }
-            val labels = current.hosts.map { host ->
-                "${current.label(host)} · ${if (host.official) "官方云主机" else "桌面电脑"} · ${if (host.online) "在线" else "离线"}"
-            }.toTypedArray()
-            val selected = current.hosts.indexOfFirst { it.id == current.defaultHostId }
-            AlertDialog.Builder(this).setTitle("主对话运行主机")
+            val desktops = current.desktops
+            if (desktops.isEmpty()) showErrorBanner(current.summary())
+            val labels = (desktops.map { host ->
+                "${current.label(host)} · 桌面电脑 · ${if (host.online) "在线" else "离线"}"
+            } + MingHostState.CLOUD_HOST_PLACEHOLDER).toTypedArray()
+            val selected = desktops.indexOfFirst { it.id == current.defaultHostId }
+            AlertDialog.Builder(this).setTitle("连接桌面电脑")
                 .setSingleChoiceItems(labels, selected) { dialog, index ->
+                    // The cloud placeholder has no real host id, so it never sends a selection request.
+                    val target = desktops.getOrNull(index)
+                    if (target == null) {
+                        (dialog as? AlertDialog)?.listView?.setItemChecked(index, false)
+                        if (selected >= 0) (dialog as? AlertDialog)?.listView?.setItemChecked(selected, true)
+                        return@setSingleChoiceItems
+                    }
                     dialog.dismiss()
-                    val target = current.hosts[index]
                     if (target.id != current.defaultHostId && epoch == accountChange) switchHost(target.id)
                 }
                 .setNegativeButton("取消", null)
@@ -843,7 +848,7 @@ class MainActivity : AppCompatActivity() {
         val chosen = next.defaultHost
         if (chosen?.id == hostId) {
             sendError.visibility = View.GONE
-            showRunStatus("主对话已改由 ${next.label(chosen)} 运行")
+            showRunStatus("已连接 ${next.label(chosen)}")
         } else showErrorBanner("运行主机未按预期更新，请刷新后重试")
     }
 

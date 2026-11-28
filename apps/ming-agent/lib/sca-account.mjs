@@ -183,8 +183,20 @@ function publicAccount(value) {
       ...(typeof item.available === 'boolean' ? { available: item.available } : {}),
       ...(Number.isSafeInteger(item.contextTokens) && item.contextTokens > 0 ? { contextTokens: item.contextTokens } : {}),
     }));
+    if (result.plan?.key === 'free') {
+      result.models = result.models.map(model => model.id === 'auto' ? {...model, id: 'free', name: 'Free'} : model);
+    }
   }
   return result;
+}
+
+export function accountModelId(account, requested = 'auto') {
+  const models = account?.models ?? [];
+  if (account?.loggedIn && models.some(model => model.id === 'free') &&
+      (account.plan?.key === 'free' || requested === 'auto')) return 'free';
+  if (requested === 'free' && !models.some(model => model.id === 'free') &&
+      models.some(model => model.id === 'auto')) return 'auto';
+  return requested;
 }
 
 export function createScaAccount({ connect = connectBroker } = {}) {

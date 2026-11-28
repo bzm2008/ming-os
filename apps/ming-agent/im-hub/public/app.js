@@ -1,7 +1,8 @@
 import { conversationRows, executionSteps, activeRun } from './conversation-state.mjs';
 import { mountPet } from './pet.mjs';
 import { clientErrorMessage } from './error-utils.mjs';
-import { normalizeHosts, hostLabel, routingSummary, hostsFailure, verifyManifest, manifestSummary } from './hosts-state.mjs';
+import { normalizeHosts, hostLabel, routingSummary, hostsFailure, verifyManifest, manifestSummary, desktopHosts, cloudHostPlaceholder,
+  defaultModelId } from './hosts-state.mjs';
 
 const MAIN_SESSION_ID = 'main';
 const MAIN_SESSION_TITLE = '与铭荼的对话';
@@ -142,9 +143,9 @@ function setConnectionState(text, online = false) {
 }
 function onlineLabel() {
   if (hostState.state === 'ok') {
-    const host = hostState.hosts.find(item => item.id === hostState.defaultHostId);
+    const host = desktopHosts(hostState.hosts).find(item => item.id === hostState.defaultHostId);
     if (host) return host.online ? `${hostLabel(host, hostState.hosts)} 在线` : `已连接云端 · ${hostLabel(host, hostState.hosts)} 离线`;
-    return '已连接云端 · 未选择运行主机';
+    return '已连接云端 · 未选择桌面电脑';
   }
   return relayOnline ? '运行主机在线' : '已连接云端 · 等待运行主机';
 }
@@ -179,7 +180,7 @@ async function refreshHosts() {
   if (connected()) setConnectionState(onlineLabel(), true);
 }
 async function switchHost(hostId) {
-  if (hostSwitching || hostId === hostState.defaultHostId) return;
+  if (hostSwitching || hostId === hostState.defaultHostId || !desktopHosts(hostState.hosts).some(item => item.id === hostId)) return;
   hostSwitching = true;
   renderHosts('正在切换运行主机…');
   const epoch = accountEpoch;
@@ -217,13 +218,13 @@ function renderHosts(message = '') {
   chip.hidden = !accountId;
   chip.dataset.tone = summary.tone;
   $('host-chip-label').textContent = hostState.state === 'ok'
-    ? (hostState.hosts.find(item => item.id === hostState.defaultHostId) ? onlineLabel().replace(/^已连接云端 · /u, '') : '未选择主机')
+    ? (desktopHosts(hostState.hosts).some(item => item.id === hostState.defaultHostId) ? onlineLabel().replace(/^已连接云端 · /u, '') : '未选择电脑')
     : hostState.state === 'unsupported' ? '旧版服务' : hostState.state === 'offline' ? '主机状态未知' : '读取主机…';
   $('host-summary').textContent = message || summary.text;
   const list = $('host-list');
   list.replaceChildren();
   const selectable = hostState.state === 'ok';
-  for (const host of hostState.hosts) {
+  for (const host of desktopHosts(hostState.hosts)) {
     const row = node('label', 'host-row');
     const input = node('input');
     input.type = 'radio';
@@ -234,11 +235,23 @@ function renderHosts(message = '') {
     input.addEventListener('change', () => { if (input.checked) void switchHost(host.id); });
     const text = node('span', 'host-text');
     text.append(node('strong', '', hostLabel(host, hostState.hosts)),
-      node('small', '', `${host.kind === 'official-vps' ? '官方云主机' : '桌面电脑'} · ${host.online ? '在线' : '离线'}${host.lastSeenAt ? ' · 最近 ' + formatTime(host.lastSeenAt, true) : ''}`));
+      node('small', '', `桌面电脑 · ${host.online ? '在线' : '离线'}${host.lastSeenAt ? ' · 最近 ' + formatTime(host.lastSeenAt, true) : ''}`));
     const dot = node('i', 'connection-dot');
     dot.dataset.online = String(host.online);
     row.append(input, text, dot);
     list.append(row);
+  }
+  if (accountId) {
+    const cloud = node('label', 'host-row');
+    cloud.setAttribute('aria-disabled', 'true');
+    const input = node('input');
+    input.type = 'radio';
+    input.name = 'ming-host';
+    input.disabled = true;
+    const text = node('span', 'host-text');
+    text.append(node('strong', '', cloudHostPlaceholder), node('small', '', '暂未开放'));
+    cloud.append(input, text);
+    list.append(cloud);
   }
   $('refresh-hosts').disabled = hostSwitching || !accountId;
 }
@@ -302,7 +315,8 @@ function drawAccount(status = '') {
     $('connection-toggle').setAttribute('aria-expanded', 'true');
   }
   const models = accountMetadata?.models ?? [{id: 'auto', name: 'Auto'}];
-  if (!models.some(model => model.id === selectedModel && model.available !== false)) selectedModel = 'auto';
+  const planKey = (accountMetadata?.usage?.plan ?? accountMetadata?.usage?.tier)?.key;
+  selectedModel = defaultModelId(models, selectedModel, planKey);
   populateModelSelect($('model-select'), models);
   populateModelSelect($('settings-model-select'), models);
   const usage = accountMetadata?.usage ?? {};
@@ -400,7 +414,7 @@ async function refreshAccount() {
     if (!active()) return;
     const models = catalog.data.slice(0, 100).filter(model => typeof model?.id === 'string' && model.id.length <= 256)
       .map(model => ({id: model.id, name: String(model.display_name || model.id).slice(0, 256), available: model.available !== false}));
-    if (!models.some(model => model.id === 'auto')) models.unshift({id: 'auto', name: 'Auto'});
+    if (!models.length) models.push({id: 'auto', name: 'Auto'});
     accountMetadata = {models, usage};
     drawAccount();
   } catch {

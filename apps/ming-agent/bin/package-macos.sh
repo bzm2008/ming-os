@@ -34,6 +34,8 @@ while IFS= read -r -d '' file; do
     cp -p "$file" "$source/$relative"
 done < <(find "$repo/system/ming-ai" -maxdepth 1 -type f -name ming_sca.py -print0)
 bundle="$source/apps/ming-agent"
+mkdir -p "$bundle/.pi"
+cp -p "$agent/.pi/system-prompt.md" "$bundle/.pi/"
 cp -p "$agent/app-chat/ming-update.mjs" "$bundle/app-chat/"
 cp -p "$agent/lib/release-manifest.mjs" "$bundle/lib/"
 mkdir "$bundle/bin"

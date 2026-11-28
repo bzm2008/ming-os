@@ -5,8 +5,17 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createBrokerConnection, createScaAccount } from '../apps/ming-agent/lib/sca-account.mjs';
+import { accountModelId, createBrokerConnection, createScaAccount } from '../apps/ming-agent/lib/sca-account.mjs';
 import { startScaProvider } from '../apps/ming-agent/lib/sca-provider.mjs';
+
+test('free accounts migrate a stored Auto selection to the Free model', () => {
+  const free = {loggedIn: true, plan: {key: 'free'}, models: [{id: 'free', available: true}]};
+  assert.equal(accountModelId(free, 'auto'), 'free');
+  assert.equal(accountModelId(free, 'free'), 'free');
+  const paid = {loggedIn: true, plan: {key: 'plus'}, models: [{id: 'auto'}, {id: 'glm-5.3'}]};
+  assert.equal(accountModelId(paid, 'glm-5.3'), 'glm-5.3');
+  assert.equal(accountModelId(paid, 'free'), 'auto');
+});
 
 async function fixture(t, handler) {
   const runtimeDir = await mkdtemp(join(tmpdir(), 'sca-'));

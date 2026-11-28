@@ -12,12 +12,11 @@ import { attachWorkspace } from '../lib/workspace-runtime.mjs';
 import { createFeishuLink } from '../lib/connector-feishu-link.mjs';
 import { createConnectorLinks } from '../lib/connector-link.mjs';
 import { createConnectorRuntime } from '../lib/connector-runtime.mjs';
-import { getAccount, getImSession, startLogin, pollLogin, logout, transcribeSpeech } from '../lib/sca-account.mjs';
+import { accountModelId, getAccount, getImSession, startLogin, pollLogin, logout, transcribeSpeech } from '../lib/sca-account.mjs';
 import { normalizeVerification } from './shell-security.mjs';
 import { LibraryFiles } from '../lib/library-files.mjs';
 import { checkMingUpdate } from './ming-update.mjs';
-import { desktopRouting, normalizeHosts, hostIdPattern } from './workspace-view.mjs';
-import { RemoteMain } from './remote-main.mjs';
+import { normalizeHosts, hostIdPattern } from './workspace-view.mjs';
 
 const origin = 'ming-chat://ui';
 const pageUrl = origin + '/index.html';
@@ -123,11 +122,7 @@ async function readHosts() {
     if (response.status === 401) relay.invalidate();
     return fallback('offline');
   }
-  const previousHosts = hostCache;
   hostCache = {userId: current.userId, ...normalizeHosts(value)};
-  if (previousHosts && (previousHosts.userId !== hostCache.userId || previousHosts.defaultHostId !== hostCache.defaultHostId)) {
-    remoteMain.close({ silent: false });
-  }
   return {status: 'ok', selfHostId, defaultHostId: hostCache.defaultHostId, hosts: hostCache.hosts,
     ...(hub.protocol === 'https:' ? {switchUrl: hub.origin + '/'} : {})};
 }
@@ -204,43 +199,13 @@ function handle(channel, fn) {
 handle('list', () => controller.listSessions());
 handle('create', () => controller.createSession());
 handle('open', sessionId => controller.openSession(id(sessionId)));
-handle('send', async (sessionId, text, options = {}) => {
+handle('send', (sessionId, text, options = {}) => {
   const session = id(sessionId);
   const message = boundedText(text, 40_000, '请输入 40000 字符以内的消息。');
-  if (session === workspace.mainId() && hostCache) {
-    const epoch = loginEpoch;
-    const route = desktopRouting(await readHosts());
-    if (epoch !== loginEpoch) throw new Error('SCA 登录已切换，请重试。');
-    if (!route.canSend) throw new Error(route.text);
-  }
   return controller.send(session, message, options);
 });
 handle('stop', sessionId => controller.stop(id(sessionId)));
 
-// 远程主对话：仅当云端记录的运行主机不是本机时开放；im:connect 票据只在 RemoteMain 内使用。
-const remoteMain = new RemoteMain({
-  getSession: () => getImSession({ role: 'connect' }),
-  expectUser: () => hostCache?.userId ?? relay.verifiedOwner(),
-  accountEpoch: () => loginEpoch,
-  emit: value => notify('ming-chat:remote-main', value),
-});
-function remoteSelected() {
-  const route = hostCache && !signingOut ? desktopRouting({ status: 'ok', selfHostId: relay.store.hostId, ...hostCache }) : null;
-  return route?.state === 'remote';
-}
-handle('remote-main-open', () => {
-  if (!remoteSelected()) throw new Error('主对话当前在本机运行，无需远程连接。');
-  return remoteMain.open();
-});
-handle('remote-main-close', () => { remoteMain.close(); return true; });
-handle('remote-main-send', (text, options) => {
-  if (!remoteSelected()) throw new Error('运行主机已变更，请刷新后重试。');
-  return remoteMain.send(boundedText(text, 16_000, '请输入 16000 字符以内的消息。'), options);
-});
-handle('remote-main-stop', runId => {
-  if (!remoteSelected()) throw new Error('运行主机已变更，请刷新后重试。');
-  return remoteMain.stop(runId === undefined || runId === null ? undefined : id(runId));
-});
 handle('artifact', (sessionId, appId) => controller.openApp(id(sessionId), id(appId)));
 handle('detail', (sessionId, runId, toolCallId) => controller.getDetail(id(sessionId), id(runId), id(toolCallId)));
 
@@ -412,7 +377,13 @@ handle('connector', async (action, payload = {}) => {
 });
 
 handle('account', async options => publicAccount(await getAccount({refresh: options?.refresh === true})));
-handle('model-get', sessionId => ({modelId: controller.getSessionModel(id(sessionId))}));
+handle('model-get', async sessionId => {
+  const session = id(sessionId);
+  const previous = controller.getSessionModel(session);
+  const modelId = accountModelId(await getAccount(), previous);
+  if (modelId !== previous) controller.setSessionModel(session, modelId);
+  return {modelId};
+});
 handle('model-set', async (sessionId, modelId) => {
   const account = await getAccount();
   if (!account.loggedIn) throw new Error('请先登录 SCA 账户。');
@@ -446,14 +417,13 @@ handle('login-poll', async () => {
   }
   const result = await pollLogin(current.deviceCode);
   if (login === current && !['pending', 'slow_down'].includes(result?.status)) login = undefined;
-  if (result.status === 'approved') { remoteMain.close({ silent: false }); relay.invalidate(); connectors?.invalidateImProviders(); void relay.tick(); }
+  if (result.status === 'approved') { relay.invalidate(); connectors?.invalidateImProviders(); void relay.tick(); }
   return { status: displayValue(result?.status) };
 });
 handle('logout', async () => {
   loginEpoch++;
   login = undefined;
   signingOut = true;
-  remoteMain.close({ silent: false });
   relay.invalidate();
   hostCache = null;
   hostRevision++;
@@ -504,7 +474,6 @@ handle('select-host', async hostId => {
   const hosts = normalizeHosts(body);
   if (hosts.defaultHostId !== hostId) throw new Error('服务器未确认选择的运行主机，请刷新后重试。');
   hostRevision++;
-  if (hostCache?.userId !== session.userId || hostCache?.defaultHostId !== hosts.defaultHostId) remoteMain.close({ silent: false });
   hostCache = {userId: session.userId, ...hosts};
   return {status: 'ok', selfHostId: relay.store.hostId, ...hosts,
     ...(hub.protocol === 'https:' ? {switchUrl: hub.origin + '/'} : {})};
@@ -558,7 +527,7 @@ async function createWindow() {
   for (const kind of ['will-redirect', 'will-navigate', 'will-frame-navigate', 'will-attach-webview']) {
     contents.on(kind, event => event.preventDefault());
   }
-  chatWindow.on('closed', () => { if (window === chatWindow) { window = undefined; remoteMain.close(); } });
+  chatWindow.on('closed', () => { if (window === chatWindow) { window = undefined; } });
   await chatWindow.loadURL(pageUrl);
 }
 
@@ -591,7 +560,6 @@ app.on('before-quit', event => {
   feishuLink?.close();
   event.preventDefault();
   clearInterval(workspaceTimer);
-  remoteMain.close();
   Promise.allSettled([Promise.resolve().then(() => connectors?.close()), relay.close(), feed.close()])
     .then(async results => {
       for (const result of results) if (result.status === 'rejected') console.error(result.reason);

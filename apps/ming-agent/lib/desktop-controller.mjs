@@ -10,6 +10,7 @@ import { appApprovalSummary, openAppEditor, readApp } from './apps.mjs';
 import { permissionDecision } from './permissions.mjs';
 import { desktopDirectory, desktopId } from './state.mjs';
 import { TaskStore } from './tasks.mjs';
+import { desktopFailureMessage } from './desktop-errors.mjs';
 
 const launcher = fileURLToPath(new URL('../bin/pi', import.meta.url));
 const terminalStatuses = ['completed', 'failed', 'stopped'];
@@ -521,13 +522,13 @@ export class DesktopController extends EventEmitter {
           messageId: run.message_id});
         const [code] = await once(child, 'close');
         await incoming;
-        if (code !== 0) state = undefined;
+        if (code !== 0 && !state) state = {status: 'failed', detail: '本地 Pi 启动失败，请检查安装文件后重试。'};
       } finally {
         output.close();
         signal.removeEventListener('abort', stop);
       }
-    } catch {
-      state = undefined;
+    } catch (error) {
+      state = {status: 'failed', detail: desktopFailureMessage(error)};
     } finally {
       clearTimeout(killTimer);
       try { await provider?.close(); } catch { /* The child has already exited. */ }
@@ -536,7 +537,7 @@ export class DesktopController extends EventEmitter {
         this.#record(run, {...task, taskId: id, status: signal.aborted ? 'stopped' : 'failed'});
       }
       this.#finish(run, signal.aborted ? 'stopped' : status,
-        signal.aborted ? undefined : state?.detail ?? (status === 'failed' ? 'Ming 助手无法完成此请求。' : undefined));
+        signal.aborted ? undefined : state?.detail ?? (status === 'failed' ? desktopFailureMessage() : undefined));
     }
   }
 

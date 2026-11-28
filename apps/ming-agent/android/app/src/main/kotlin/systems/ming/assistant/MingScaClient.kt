@@ -173,7 +173,7 @@ internal class MingScaClient(private val origin: HttpUrl = "https://sca-hub.cn/"
             ScaModel(id, item.optString("display_name").takeIf { it.isNotBlank() } ?: id,
                 item.optBoolean("available", true))
         }.take(100)
-        return if (models.any { it.id == "auto" }) models else listOf(ScaModel("auto", "Auto", true)) + models
+        return models
     }
 
     private fun sca(vararg path: String): HttpUrl = origin.newBuilder().addPathSegments("api/ming-agent/auth").apply {

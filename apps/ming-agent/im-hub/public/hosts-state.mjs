@@ -21,16 +21,35 @@ export function hostLabel(host, hosts = []) {
   return `桌面 ${host.id.slice(0, 6)}`;
 }
 
+// Only the user's own registered desktops are selectable. Cloud hosts have no supply yet, so the web/phone
+// settings show a disabled "coming soon" placeholder and never send a request for one.
+export function desktopHosts(hosts = []) { return hosts.filter(item => item.kind === 'desktop'); }
+export const cloudHostPlaceholder = '云主机，敬请期待';
+
 // state: ok | unsupported | offline | unknown. Text never claims online without the Worker saying so.
 export function routingSummary({state = 'unknown', defaultHostId = null, hosts = []} = {}) {
   if (state === 'unsupported') return {tone: 'muted', canSend: true, text: '云端服务未提供主机列表（旧版），由桌面主机自动接收。'};
   if (state === 'offline') return {tone: 'muted', canSend: true, text: '离线：主机状态未确认，消息会在连接恢复后发送。'};
   if (state !== 'ok') return {tone: 'muted', canSend: true, text: '正在读取运行主机…'};
-  const host = hosts.find(item => item.id === defaultHostId);
-  if (!host) return {tone: 'warn', canSend: false, text: hosts.length ? '尚未选择运行主机，请从已登记主机中选择。' : '还没有登记的运行主机。请在桌面登录同一 SCA 账户。'};
+  const desktops = desktopHosts(hosts);
+  const host = desktops.find(item => item.id === defaultHostId);
+  if (!host) {
+    const cloud = hosts.some(item => item.id === defaultHostId && item.kind !== 'desktop') ? '云主机暂未开放。' : '';
+    return {tone: 'warn', canSend: false, text: cloud + (desktops.length ? '请在设置里选择要连接的桌面电脑。' : '还没有登记的桌面电脑。请在桌面登录同一 SCA 账户。')};
+  }
   return host.online
-    ? {tone: 'ok', canSend: true, text: `${hostLabel(host, hosts)} 在线 · 主对话由它运行`}
-    : {tone: 'warn', canSend: false, text: `${hostLabel(host, hosts)} 离线。请连接该主机，或选择另一台在线主机。`};
+    ? {tone: 'ok', canSend: true, text: `已连接${hostLabel(host, hosts)} · 在线`}
+    : {tone: 'warn', canSend: false, text: `${hostLabel(host, hosts)} 离线。请打开该电脑，或在设置里选择另一台在线电脑。`};
+}
+
+// Picks the conversation model from the backend catalog. Free plans default to the free model instead of
+// auto; paid plans keep auto and any explicit available choice. A legacy auto-only catalog stays on auto.
+export function defaultModelId(models = [], current = '', planKey = '') {
+  const ids = models.filter(item => typeof item?.id === 'string' && item.available !== false).map(item => item.id);
+  const free = planKey === 'free';
+  if (ids.includes(current) && !(free && current === 'auto' && ids.includes('free'))) return current;
+  if ((free || !ids.includes('auto')) && ids.includes('free')) return 'free';
+  return ids.includes('auto') ? 'auto' : ids[0] ?? 'auto';
 }
 
 export function hostsFailure(status, body) {

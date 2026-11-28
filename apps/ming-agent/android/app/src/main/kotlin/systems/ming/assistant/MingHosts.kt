@@ -13,7 +13,10 @@ internal data class MingHostState(
     val defaultHostId: String? = null,
     val hosts: List<MingHost> = emptyList()
 ) {
-    val defaultHost: MingHost? get() = hosts.firstOrNull { it.id == defaultHostId }
+    /** Only the user's own registered desktops are selectable; cloud hosts have no supply yet. */
+    val desktops: List<MingHost> get() = hosts.filter { !it.official }
+
+    val defaultHost: MingHost? get() = desktops.firstOrNull { it.id == defaultHostId }
 
     /** Offline/legacy states keep the existing queue-and-retry behaviour; the Worker rejects wrong-host sends. */
     val canSendMain: Boolean get() = availability != HostAvailability.OK || defaultHost?.online == true
@@ -28,13 +31,15 @@ internal data class MingHostState(
         HostAvailability.UNSUPPORTED -> "云端服务未提供主机列表（旧版），由桌面主机自动接收"
         HostAvailability.OFFLINE -> "运行主机状态未确认，消息会在连接恢复后发送"
         HostAvailability.OK -> defaultHost?.let {
-            if (it.online) "运行主机：${label(it)} · 在线" else "运行主机：${label(it)} · 离线，请连接该主机或选择其他在线主机"
-        } ?: if (hosts.isEmpty()) "还没有登记的运行主机，请在桌面登录同一 SCA 账户" else "尚未选择运行主机"
+            if (it.online) "已连接${label(it)} · 在线" else "${label(it)} 离线，请打开该电脑或在设置里选择另一台"
+        } ?: if (desktops.isEmpty()) "还没有登记的桌面电脑，请在桌面登录同一 SCA 账户" else "请在设置里选择要连接的桌面电脑"
     }
 
     fun withAvailability(next: HostAvailability) = copy(availability = next)
 
     companion object {
+        const val CLOUD_HOST_PLACEHOLDER = "云主机，敬请期待"
+
         fun parse(value: JSONObject): MingHostState {
             val items = value.optJSONArray("hosts")
             val hosts = (0 until (items?.length() ?: 0)).mapNotNull { index ->
@@ -48,4 +53,15 @@ internal data class MingHostState(
             return MingHostState(HostAvailability.OK, defaultHostId, hosts)
         }
     }
+}
+
+/**
+ * Picks the conversation model from the backend catalog. Free plans default to the free model instead of auto;
+ * paid plans keep auto and any explicit available choice. A legacy auto-only catalog stays on auto.
+ */
+internal fun defaultModelId(models: List<ScaModel>, current: String, freePlan: Boolean): String {
+    val ids = models.filter { it.available }.map { it.id }
+    if (current in ids && !(freePlan && current == "auto" && "free" in ids)) return current
+    if ((freePlan || "auto" !in ids) && "free" in ids) return "free"
+    return if ("auto" in ids) "auto" else ids.firstOrNull() ?: "auto"
 }

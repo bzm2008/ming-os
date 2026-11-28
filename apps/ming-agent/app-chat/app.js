@@ -1,12 +1,11 @@
 import { Conversation, shortToolName } from './conversation.mjs';
 import { destinations, workspaceStatuses, splitActivities, searchHistory, messageId, currentTimeText, localDateInput,
   activityReason, ideaFlow, ideaSteps, resourceOrigin, filterLibraryEntries, feedReplyTarget, usageProgress, MemoryMarks,
-  desktopRouting, hostLabel } from './workspace-view.mjs';
+  desktopRouting, defaultModelId } from './workspace-view.mjs';
 import { mountPet } from './pet.mjs';
 import { mountReactions } from './reactions.mjs';
 import { element, putText, button, messageOf, setNotice } from './dom.mjs';
 import { mountSettings } from './settings.mjs';
-import { RemoteMainState } from './remote-main-view.mjs';
 
 const api = window.mingChat ?? window.ming;
 const byId = id => document.getElementById(id);
@@ -95,7 +94,6 @@ let feedRequest = 0;
 let hostSnapshot = { status: 'unknown', hosts: [] };
 let hostRequest = 0;
 const memoryMarks = new MemoryMarks(sessionId => api.workspace('memory.sources', { sessionId }));
-const remoteMainState = new RemoteMainState();
 
 function current() {
   return conversations.get(activeId);
@@ -243,11 +241,6 @@ function saveDraft() {
 
 async function selectSession(id, { focus = false } = {}) {
   const generation = ++selection;
-  const wasRemoteMain = activeId === home.mainId && id !== home.mainId;
-  if (wasRemoteMain) {
-    api.remoteMain?.close();
-    remoteMainState.clear();
-  }
   saveDraft();
   if (activeId && destination === 'chat' && !ui.scroll.hidden) scrollPositions.set(activeId, ui.scroll.scrollTop);
   activeId = id;
@@ -265,21 +258,14 @@ async function selectSession(id, { focus = false } = {}) {
   paintChat();
   try {
     if (id) {
-      const remote = id === home.mainId && routing().state === 'remote' && api.remoteMain;
       const [snapshot, model] = await Promise.all([
-        remote ? Promise.resolve(null) : api.openSession(id),
+        api.openSession(id),
         api?.getModel ? api.getModel(id) : {modelId:'auto'},
       ]);
       if (generation !== selection) return;
-      selectedModel = model.modelId;
-      paintModelPicker();
+      adoptModel(id, model.modelId);
       if (generation !== selection) return;
       if (snapshot) conversationFor(id).restore(snapshot);
-      if (remote) {
-        remoteMainState.clear();
-        const remoteSnapshot = await api.remoteMain.open();
-        remoteMainState.apply({...remoteSnapshot, reset: true});
-      }
       if (id !== home.mainId && api.workspace) {
         void api.workspace('side.list', { sessionId: id }).then(result => {
           if (generation !== selection) return;
@@ -312,11 +298,9 @@ async function selectSession(id, { focus = false } = {}) {
 
 function updateComposer() {
   const pending = pendingSends.has(activeId);
-  const remote = isRemoteMain();
-  const running = remote ? Boolean(remoteMainState.activeRun() || pending) : Boolean(current()?.activeRunId);
+  const running = Boolean(current()?.activeRunId);
   ui.message.disabled = !api || (loading && !activeId);
-  const blocked = remote ? !remoteMainState.canSend() : mainBlocked();
-  ui.send.disabled = !api || !activeId || loading || Boolean(loadError) || pending || !ui.message.value.trim() || blocked;
+  ui.send.disabled = !api || !activeId || loading || Boolean(loadError) || pending || !ui.message.value.trim();
   ui.stop.hidden = !running;
   ui.stop.disabled = pendingStops.has(activeId);
 }
@@ -392,26 +376,6 @@ async function toggleRecording() {
 }
 
 function routing() { return desktopRouting(hostSnapshot); }
-function mainBlocked() { return Boolean(activeId) && activeId === home.mainId && !routing().canSend; }
-function isRemoteMain() { return Boolean(activeId && activeId === home.mainId && routing().state === 'remote' && api?.remoteMain); }
-
-function syncRemoteMain() {
-  if (isRemoteMain()) {
-    void api.remoteMain.open().then(snapshot => {
-      if (isRemoteMain() && snapshot) {
-        remoteMainState.apply(snapshot);
-        scheduleChatPaint();
-      }
-    }).catch(error => {
-      if (activeId === home.mainId) setNotice(ui.notice, messageOf(error), true);
-    });
-    return;
-  }
-  if (remoteMainState.generation >= 0) {
-    api?.remoteMain?.close();
-    remoteMainState.clear();
-  }
-}
 
 async function refreshHosts() {
   const request = ++hostRequest;
@@ -424,12 +388,10 @@ async function refreshHosts() {
   }
   if (request !== hostRequest) return;
   hostSnapshot = next ?? { status: 'offline', hosts: [] };
-  syncRemoteMain();
   paintHosts();
 }
 
 function paintHosts() {
-  syncRemoteMain();
   paintRoute();
   if (ui.account.open) paintAccount();
 }
@@ -443,56 +405,30 @@ function paintRoute() {
   putText(line, route.text);
   const chip = byId('host-chip');
   chip.dataset.tone = route.tone;
-  const defaultHost = hostSnapshot.hosts?.find(item => item.id === hostSnapshot.defaultHostId);
-  putText(byId('host-chip-label'), route.state === 'remote' ? hostLabel(defaultHost ?? { id: hostSnapshot.defaultHostId || '', kind: 'desktop' }, hostSnapshot.selfHostId) + ' 运行' :
-    hostSnapshot.status === 'ok' ? '本机运行' : hostSnapshot.status === 'signed_out' ? '仅本机' : hostSnapshot.status === 'unsupported' ? '旧版服务' :
-      hostSnapshot.status === 'offline' ? '云端离线' : '连接中');
+  putText(byId('host-chip-label'), hostSnapshot.status === 'ok' ? '本机运行' : hostSnapshot.status === 'signed_out' ? '仅本机' :
+    hostSnapshot.status === 'unsupported' ? '旧版服务' : hostSnapshot.status === 'offline' ? '云端离线' : '连接中');
   chip.title = route.text;
   updateComposer();
 }
 
+// The desktop card only reports local Pi execution and remote access; choosing a remote host belongs to web/phone settings.
 function hostSection() {
   const section = element('section', 'account-hosts');
   section.append(element('strong', '', '运行主机'));
-  section.append(element('p', 'settings-hint', routing().text));
+  const self = hostSnapshot.status === 'ok' ? hostSnapshot.hosts?.find(item => item.id === hostSnapshot.selfHostId) : null;
+  const row = element('li', 'host-row');
+  row.dataset.default = 'true';
+  const dot = element('i', 'host-dot');
+  dot.dataset.online = String(Boolean(self?.online));
+  dot.setAttribute('aria-hidden', 'true');
+  row.append(dot, element('span', '', '本机运行 Pi · 桌面电脑'),
+    element('small', '', hostSnapshot.status === 'ok' ? (self?.online ? '远程接入在线' : '远程接入未确认') : '未开启远程接入'));
   const list = element('ul', 'host-list');
-  const canSelect = hostSnapshot.status === 'ok' && api?.selectHost;
-  for (const host of hostSnapshot.hosts ?? []) {
-    const row = element('li', 'host-row');
-    const isDefault = host.id === hostSnapshot.defaultHostId;
-    row.dataset.default = String(isDefault);
-    const dot = element('i', 'host-dot');
-    dot.dataset.online = String(host.online);
-    dot.setAttribute('aria-hidden', 'true');
-    row.append(dot, element('span', '', hostLabel(host, hostSnapshot.selfHostId) + (host.kind === 'official-vps' ? ' · 官方云主机' : ' · 桌面电脑')),
-      element('small', '', (host.online ? '在线' : '离线') + (isDefault ? ' · 默认' : '')));
-    if (canSelect && !isDefault) {
-      const btn = button('dialog-action host-select', '设为默认', async () => {
-        btn.disabled = true;
-        btn.textContent = '切换中…';
-        try {
-          const result = await api.selectHost(host.id);
-          hostSnapshot = result ?? { ...hostSnapshot, status: 'offline' };
-          paintHosts();
-        } catch (error) {
-          setNotice(ui.accountStatus, '切换主机失败：' + messageOf(error), true);
-          btn.disabled = false;
-          btn.textContent = '设为默认';
-        }
-      });
-      row.append(btn);
-    }
-    list.append(row);
-  }
-  if (list.children.length) section.append(list);
-  else if (hostSnapshot.status === 'ok') section.append(element('p', 'settings-hint', '这个账户还没有登记的主机；本机同步一次后会出现在这里。'));
+  list.append(row);
+  section.append(element('p', 'settings-hint', routing().text), list,
+    element('p', 'settings-hint', '要从网页或手机连接这台电脑，请在网页或手机的设置里选择它。'));
   const actions = element('div', 'account-actions');
-  actions.append(button('dialog-action', '刷新主机', () => void refreshHosts()));
-  if (hostSnapshot.switchUrl && (!canSelect || routing().state === 'remote')) {
-    actions.append(button('dialog-action', '打开远程主对话', () => {
-      void api.openExternal(hostSnapshot.switchUrl).catch(error => setNotice(ui.accountStatus, messageOf(error), true));
-    }));
-  }
+  actions.append(button('dialog-action', '刷新状态', () => void refreshHosts()));
   section.append(actions);
   return section;
 }
@@ -500,7 +436,6 @@ function hostSection() {
 async function sendMessage() {
   const text = ui.message.value.trim();
   if (!api || !text || loading || pendingSends.has(activeId)) return;
-  if (!isRemoteMain() && mainBlocked()) { setNotice(ui.notice, routing().text, true); return; }
   const id = activeId;
   if (!id || id !== activeId || loadError) return;
   pendingSends.add(id);
@@ -509,9 +444,7 @@ async function sendMessage() {
   setNotice(ui.notice);
   paintChat();
   try {
-    const result = isRemoteMain()
-      ? await api.remoteMain.send(text, {modelId: selectedModel})
-      : await api.send(id, text, feedQuote ? { replyToTarget: feedQuote } : {});
+    const result = await api.send(id, text, feedQuote ? { replyToTarget: feedQuote } : {});
     if (result === false) throw new Error('服务拒绝了发送请求。');
     feedQuote = null;
     paintFeedQuote();
@@ -536,9 +469,7 @@ async function stopRun() {
   setNotice(ui.notice);
   updateComposer();
   try {
-    const result = isRemoteMain()
-      ? await api.remoteMain.stop(remoteMainState.activeRun() ?? undefined)
-      : await api.stop(id);
+    const result = await api.stop(id);
     if (result === false && activeId === id) {
       await selectSession(id);
     }
@@ -610,18 +541,6 @@ function messageNode(item) {
       reaction?.destroy();
       remember?.destroy();
     },
-  };
-}
-
-function remoteItem(row) {
-  return {
-    kind: row.role === 'user' ? 'user' : row.role === 'assistant' ? 'text' : 'note',
-    sessionId: activeId,
-    seq: row.id,
-    text: row.text,
-    status: row.pending ? 'queued' : undefined,
-    runId: row.runId,
-    remote: true,
   };
 }
 
@@ -807,33 +726,25 @@ function returnedNode(item) {
 const messageRenderers = { user: messageNode, text: messageNode, artifact: artifactNode, note: returnedNode };
 
 function paintChat() {
-  const remote = isRemoteMain();
   const conversation = current();
-  const items = remote ? remoteMainState.rows().map(remoteItem) : conversation?.items ?? [];
-  const pending = pendingSends.has(activeId) || (remote && remoteMainState.pending.length > 0);
-  const running = remote ? Boolean(remoteMainState.activeRun() || pending) : Boolean(conversation?.activeRunId || pending);
-  const waiting = remote
-    ? remoteMainState.records.some(item => item.event?.kind === 'approval' && item.event.status === 'waiting')
-    : running && items.some(item => item.kind === 'approval' && conversation.displayStatus(item) === 'waiting');
-  const remoteState = remote ? remoteMainState.state : 'idle';
-  const remoteLoading = remote && ['connecting', 'reconnecting'].includes(remoteState);
-  const error = Boolean(!api || loadError || conversation?.lastEnd?.status === 'failed' || remote && ['error', 'unsupported'].includes(remoteState));
+  const items = conversation?.items ?? [];
+  const pending = pendingSends.has(activeId);
+  const running = Boolean(conversation?.activeRunId || pending);
+  const waiting = running && items.some(item => item.kind === 'approval' && conversation.displayStatus(item) === 'waiting');
+  const error = Boolean(!api || loadError || conversation?.lastEnd?.status === 'failed');
   const tail = ui.scroll.scrollHeight - ui.scroll.scrollTop - ui.scroll.clientHeight < 65;
   const title = activeId === home.mainId ? '与铭荼的对话' : sessions.get(activeId)?.title || '对话';
   putText(ui.title, destination === 'chat' ? title : destinations[destination].title);
-  const state = loading || remoteLoading ? 'loading' : waiting ? 'waiting' : running ? 'running' : error ? 'error' : 'ready';
+  const state = loading ? 'loading' : waiting ? 'waiting' : running ? 'running' : error ? 'error' : 'ready';
   ui.sessionStatus.dataset.state = state;
-  const labels = { loading: remoteLoading ? '连接远程主对话' : '正在载入', waiting: '等待系统授权', running: '正在处理', error: api ? '需要处理' : '桌面服务未连接', ready: '可以开始' };
+  const labels = { loading: '正在载入', waiting: '等待系统授权', running: '正在处理', error: api ? '需要处理' : '桌面服务未连接', ready: '可以开始' };
   putText(ui.sessionStatus.lastElementChild, labels[state]);
   putText(ui.live, labels[state] === '可以开始' ? '' : labels[state]);
-  if (remote && remoteMainState.message && ['error', 'unsupported', 'reconnecting'].includes(remoteState)) {
-    setNotice(ui.notice, remoteMainState.message, ['error', 'unsupported'].includes(remoteState));
-  }
   if (conversation?.lastEnd?.status && conversation.lastEnd.status !== 'completed' && !running && !ui.notice.textContent) {
     const note = conversation.lastEnd.text || detailPreview(conversation.lastEnd) || turnMessages[conversation.lastEnd.status];
     if (note) setNotice(ui.notice, note, conversation.lastEnd.status === 'failed');
   }
-  ui.welcome.hidden = items.length > 0 || running || remoteLoading || (loading && Boolean(activeId));
+  ui.welcome.hidden = items.length > 0 || running || (loading && Boolean(activeId));
   ui.working.hidden = !running || waiting;
   paintRoute();
 
@@ -848,7 +759,7 @@ function paintChat() {
       rendered.set(item.seq, row);
     }
     keep.add(item.seq);
-    row.update(item, remote ? (item.status ?? 'unknown') : conversation.displayStatus(item));
+    row.update(item, conversation.displayStatus(item));
     if (ui.transcript.children[index] !== row.node) {
       ui.transcript.insertBefore(row.node, ui.transcript.children[index] ?? null);
     }
@@ -882,21 +793,24 @@ function receiveEvent(event) {
   if (event.kind === 'end') void loadAccount();
 }
 
-function receiveRemoteUpdate(value) {
-  if (!remoteMainState.apply(value)) return;
-  if (value?.notice && activeId === home.mainId) {
-    setNotice(ui.notice, value.notice, value.rejected ? true : false);
-  }
-  if (activeId === home.mainId) scheduleChatPaint();
-}
-
 const accountErrors = { broker_unavailable: 'SCA 本地服务不可用。', keyring: '无法访问系统密钥环。', expired: '登录已过期，请重新登录。', offline: '暂时无法连接 SCA。', timeout: 'SCA 响应超时。', denied: 'SCA 拒绝了此请求。', quota: 'SCA 额度或频率已达上限。', auth: '请重新登录。', server: 'SCA 请求失败。' };
 const usageLabels = { balance: '余额', availableBalance: '可用余额', currency: '货币', remaining: '剩余', used: '已用', limit: '上限', total: '总额', resetAt: '重置时间' };
+
+function modelCatalog() { return account?.models?.length ? account.models : [{id: 'auto', name: 'Auto'}]; }
+
+// Shows the catalog default (free for free plans) instead of a stale unavailable id, and stores it for the session.
+function adoptModel(sessionId, modelId) {
+  selectedModel = account?.loggedIn ? defaultModelId(modelCatalog(), modelId, account.plan?.key) : modelId;
+  if (sessionId && selectedModel !== modelId && api?.setModel) {
+    void api.setModel(sessionId, selectedModel).catch(() => {});
+  }
+  paintModelPicker();
+}
 
 function modelControl(label) {
   const select = element('select', 'model-select');
   select.setAttribute('aria-label', label);
-  const models = account?.models?.length ? account.models : [{id: 'auto', name: 'Auto'}];
+  const models = modelCatalog();
   for (const item of models) {
     const model = typeof item === 'string' ? {id: item, name: item} : item;
     const option = element('option', '', model.name + (model.available === false ? ' · 暂不可用' : ''));
@@ -940,7 +854,8 @@ async function loadModel() {
   if (sessionId && api?.getModel) {
     const model = await api.getModel(sessionId);
     if (activeId !== sessionId) return;
-    selectedModel = model.modelId;
+    adoptModel(sessionId, model.modelId);
+    return;
   }
   paintModelPicker();
 }
@@ -1197,7 +1112,6 @@ async function start() {
     return;
   }
   api.onEvent(receiveEvent);
-  api.remoteMain?.onUpdate(receiveRemoteUpdate);
   api.onRelayStatus?.(() => void refreshHosts());
   setInterval(() => { if (!document.hidden) void refreshHosts(); }, 15_000);
   byId('host-chip').addEventListener('click', () => ui.accountButton.click());

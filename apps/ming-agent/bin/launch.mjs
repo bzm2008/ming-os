@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { stateDirectory } from '../lib/state.mjs';
 import { modelsConfig, siliconcloudKey } from '../lib/siliconcloud.mjs';
+import { desktopFailureMessage } from '../lib/desktop-errors.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const cli = join(root, 'node_modules', '.bin', 'pi');
@@ -134,6 +135,8 @@ try {
     await runTerminal();
   }
 } catch (error) {
-  console.error(error.message);
+  if (process.argv[2] === '--desktop-worker') {
+    console.log(JSON.stringify({kind: 'end', status: 'failed', detail: desktopFailureMessage(error)}));
+  } else console.error(error.message);
   process.exitCode = 1;
 }

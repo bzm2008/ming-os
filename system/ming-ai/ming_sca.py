@@ -783,6 +783,9 @@ class ScaBroker:
                 raise BrokerError("bad_request", 400) from error
 
             token, _ = await self.credentials()
+            cached = self.metadata[1] if self.metadata and self.metadata[0] == token else {}
+            if payload["model"] == "auto" and cached.get("plan", {}).get("key") == "free":
+                payload["model"] = "free"
             stream = payload.get("stream", False)
             self.metadata_until = 0
             headers = {"X-Request-ID": request_id, "Cache-Control": "no-store"}

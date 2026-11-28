@@ -213,27 +213,26 @@ export function hostLabel(host, selfHostId) {
   return host.id === selfHostId ? '本机' : '桌面 ' + host.id.slice(0, 6);
 }
 
-// The desktop main conversation always executes on this machine, so it may only send when this
-// machine is (or is last known to be) the account's default host. Anything else would run on the wrong host.
+// Desktop main conversations always run Pi on this machine. The account's defaultHostId only targets
+// web/phone clients, so it never changes where desktop sends, history or the sidebar come from.
 export function desktopRouting(snapshot = {}) {
   const {status = 'unknown', selfHostId = null} = snapshot;
-  const {defaultHostId, hosts} = normalizeHosts(snapshot);
-  const remote = defaultHostId && defaultHostId !== selfHostId ? hosts.find(item => item.id === defaultHostId) ?? {id: defaultHostId, kind: 'desktop'} : null;
-  if (status === 'ok') {
-    if (remote) {
-      return {state: 'remote', canSend: false, tone: 'warn',
-        text: `主对话当前由${hostLabel(remote, selfHostId)}运行（${remote.online ? '在线' : '离线'}）。本窗口会连接远程主对话，本机运行已暂停。`};
-    }
-    const self = hosts.find(item => item.id === selfHostId);
-    return {state: 'local', canSend: true, tone: self?.online ? 'ok' : 'muted',
-      text: self?.online ? '本机是主对话运行主机 · 云端在线' : defaultHostId ? '本机是主对话运行主机 · 等待云端确认在线' : '尚未选定运行主机，本机发送会在这台电脑执行'};
-  }
-  if (status === 'unsupported') return {state: 'local', canSend: true, tone: 'muted', text: '云端服务未提供主机列表（旧版），主对话在本机执行。'};
-  if (status === 'signed_out') return {state: 'local', canSend: true, tone: 'muted', text: '未登录 SCA：主对话仅在本机运行，不跨端同步。'};
-  if (remote) {
-    return {state: 'remote', canSend: false, tone: 'warn',
-      text: `云端暂时不可达。上次记录的运行主机是${hostLabel(remote, selfHostId)}，为避免在错误主机执行，本窗口暂时停止发送。`};
-  }
-  if (status === 'offline') return {state: 'local', canSend: true, tone: 'muted', text: '云端暂时不可达：主对话在本机执行，恢复连接后同步。'};
-  return {state: 'unknown', canSend: false, tone: 'muted', text: '正在连接云端并确认运行主机…'};
+  const self = normalizeHosts(snapshot).hosts.find(item => item.id === selfHostId);
+  const local = (tone, text) => ({state: 'local', canSend: true, tone, text: '本机运行 Pi · ' + text});
+  if (status === 'ok') return self?.online ? local('ok', '已接入云端，网页和手机可远程连接') : local('muted', '等待云端确认远程接入');
+  if (status === 'signed_out') return local('muted', '未登录 SCA，不提供远程接入');
+  if (status === 'unsupported') return local('muted', '云端服务暂不支持远程接入');
+  if (status === 'offline') return local('muted', '云端暂时不可达，恢复后同步');
+  return local('muted', '正在连接云端…');
+}
+
+// Picks the conversation model from the backend catalog. Free plans default to the free model instead of
+// auto; paid plans keep auto and any explicit available choice. A legacy auto-only catalog stays on auto.
+export function defaultModelId(models = [], current = '', planKey = '') {
+  const ids = models.map(item => typeof item === 'string' ? {id: item} : item)
+    .filter(item => typeof item?.id === 'string' && item.available !== false).map(item => item.id);
+  const free = planKey === 'free';
+  if (ids.includes(current) && !(free && current === 'auto' && ids.includes('free'))) return current;
+  if ((free || !ids.includes('auto')) && ids.includes('free')) return 'free';
+  return ids.includes('auto') ? 'auto' : ids[0] ?? 'auto';
 }

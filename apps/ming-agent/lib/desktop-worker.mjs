@@ -8,6 +8,7 @@ import { desktopDirectory, desktopId } from './state.mjs';
 import { TaskStore, objectSchema, toolResult } from './tasks.mjs';
 import { restrictedRead } from '../.pi/extensions/ming-permissions.ts';
 import reaction from '../.pi/extensions/ming-reactions.ts';
+import { desktopFailureMessage } from './desktop-errors.mjs';
 
 const provider = 'ming-sca';
 const api = 'openai-completions';
@@ -185,7 +186,7 @@ export async function runDesktopWorker({ agentDir, extensionPath, systemPrompt, 
       }
     } else if (event.type === 'agent_end') {
       const reply = event.messages.findLast((message) => message.role === 'assistant');
-      if (reply?.stopReason === 'error') modelError = true;
+      if (reply?.stopReason === 'error') modelError = desktopFailureMessage(reply.errorMessage);
     }
   });
 
@@ -212,10 +213,10 @@ export async function runDesktopWorker({ agentDir, extensionPath, systemPrompt, 
           await session.prompt(promptText, { source: 'rpc', expandPromptTemplates: false });
           await session.waitForIdle();
           output({ kind: 'end', status: aborting ? 'stopped' : failed || modelError ? 'failed' : 'completed',
-            ...(modelError && !aborting ? { detail: '模型请求中断，响应可能未完成。' } : {}) });
-        } catch {
+            ...(modelError && !aborting ? { detail: modelError } : {}) });
+        } catch (error) {
           output({ kind: 'end', status: aborting ? 'stopped' : 'failed',
-            ...(!aborting ? { detail: 'Ming 助手无法完成此请求。' } : {}) });
+            ...(!aborting ? { detail: desktopFailureMessage(error) } : {}) });
         } finally {
           input.removeListener('close', abort);
           input.close();

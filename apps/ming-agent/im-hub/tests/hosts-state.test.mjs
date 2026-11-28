@@ -21,7 +21,9 @@ test('routing never reports online or allows sending to an offline default host'
   assert.deepEqual(routingSummary({state: 'ok', defaultHostId: desktop.id, hosts: [desktop, vps]}).canSend, true);
   const offline = routingSummary({state: 'ok', defaultHostId: vps.id, hosts: [desktop, vps]});
   assert.equal(offline.canSend, false);
-  assert.match(offline.text, /离线/u);
+  assert.match(offline.text, /暂未开放/u);
+  const offlineDesktop = {...desktop, online: false};
+  assert.match(routingSummary({state: 'ok', defaultHostId: desktop.id, hosts: [offlineDesktop]}).text, /离线/u);
   assert.equal(routingSummary({state: 'ok', defaultHostId: null, hosts: []}).canSend, false);
   assert.doesNotMatch(routingSummary({state: 'offline'}).text, /在线/u);
   assert.match(routingSummary({state: 'unsupported'}).text, /旧版/u);
