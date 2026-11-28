@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -16,6 +18,15 @@ android {
         // Ed25519 release public key as single-line base64 SPKI (-PmingReleasePublicKey=...). Empty: never claims "verified".
         val releaseKey = (project.findProperty("mingReleasePublicKey") as String?).orEmpty().filter { it.isLetterOrDigit() || it in "+/=" }
         buildConfigField("String", "MING_RELEASE_PUBLIC_KEY", "\"$releaseKey\"")
+        val updateUrl = (project.findProperty("mingUpdateManifestUrl") as String?)
+            ?: System.getenv("MING_TEA_UPDATE_MANIFEST_URL")
+            ?: "https://sca-hub.cn/api/ming-tea/update"
+        val updateUri = URI(updateUrl)
+        require(updateUri.scheme == "https" && updateUri.host != null && updateUri.userInfo == null && updateUri.fragment == null) {
+            "Update manifest must use a credential-free HTTPS URL"
+        }
+        val escapedUpdateUrl = updateUrl.replace("\\", "\\\\").replace("\"", "\\\"")
+        buildConfigField("String", "MING_UPDATE_MANIFEST_URL", "\"$escapedUpdateUrl\"")
     }
 
     buildFeatures { buildConfig = true }
@@ -34,4 +45,6 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

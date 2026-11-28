@@ -149,6 +149,80 @@ export function usageProgress(usage = {}) {
   return { percent, label: '已用 ' + format(used) + ' / ' + format(limit), state: percent >= 100 ? 'full' : 'normal' };
 }
 
+export function modelOptionLabel(model = {}) {
+  const parts = [model.name || model.id];
+  if (model.billingMode) parts.push(model.billingMode);
+  const price = (value, currency = model.currency) => {
+    if (!Number.isFinite(value)) return '';
+    const amount = new Intl.NumberFormat('zh-CN', {maximumSignificantDigits: 17}).format(value);
+    return currency === 'CNY' ? '¥' + amount : [amount, currency].filter(Boolean).join(' ');
+  };
+  const perMillion = model.paygInputPer1m != null || model.inputRmbPer1m != null ||
+    model.paygOutputPer1m != null || model.outputRmbPer1m != null;
+  const tokenPrice = (label, payg, rmb, generic) => {
+    const amount = payg != null ? price(payg) : rmb != null ? price(rmb, 'CNY') : price(generic);
+    if (!amount) return '';
+    const unit = payg != null || rmb != null ? '每百万 tokens' : '计费单位未提供';
+    return label + ' ' + amount + (model.priceBasis || model.billingUnit || !perMillion ? '' : ' / ' + unit);
+  };
+  const tokens = [
+    tokenPrice('输入', model.paygInputPer1m, model.inputRmbPer1m, model.inputPrice),
+    tokenPrice('输出', model.paygOutputPer1m, model.outputRmbPer1m, model.outputPrice),
+  ].filter(Boolean);
+  if (tokens.length) parts.push(tokens.join(' / '));
+  const call = model.paygCallPrice != null ? price(model.paygCallPrice, 'CNY') : price(model.callPrice);
+  if (call) parts.push('调用 ' + call + (model.paygCallPrice != null ? ' / 次' : ''));
+  if (model.billingHint) parts.push(model.billingHint);
+  if (model.priceBasis) parts.push(model.priceBasis);
+  if (model.billingUnit && model.billingUnit !== model.priceBasis) parts.push(model.billingUnit);
+  if (((tokens.length && !perMillion) || (call && model.paygCallPrice == null)) && !model.priceBasis && !model.billingUnit) parts.push('计费单位未提供');
+  if (model.requiresTier) parts.push(`需 ${model.requiresTier}`);
+  if (model.available === false) parts.push(model.unavailableReason || '暂不可用');
+  return parts.join(' · ');
+}
+
+export function modelOptionPresentation(value = {}) {
+  const model = typeof value === 'string' ? {id: value, name: value} : value;
+  const name = model.name || model.id || '';
+  const accessibleLabel = modelOptionLabel(model);
+  return {
+    name,
+    subtitle: accessibleLabel.slice(String(name).length).replace(/^ · /u, ''),
+    accessibleLabel,
+  };
+}
+
+export function agentSections(items = [], currentAgentId = null) {
+  const list = Array.isArray(items) ? items : [];
+  const focus = typeof currentAgentId === 'string' ? currentAgentId.trim() : '';
+  const main = [];
+  const byAgent = new Map();
+  for (const item of list) {
+    const agentId = String(item?.agentId ?? '').trim();
+    const depth = Number(item?.agentDepth);
+    if (agentId && Number.isFinite(depth) && depth > 0) {
+      if (!byAgent.has(agentId)) byAgent.set(agentId, []);
+      byAgent.get(agentId).push(item);
+    } else {
+      main.push(item);
+    }
+  }
+  const sections = [];
+  if (main.length) sections.push({kind: 'main', subagentNumber: null, items: main});
+  [...byAgent.entries()].forEach(([agentId, group], index) => sections.push({kind: 'subagent', subagentNumber: index + 1,
+    agentId, agentDepth: Number(group[0]?.agentDepth), items: group}));
+  return focus ? sections.filter(section => (section.agentId ?? 'main') === focus) : sections;
+}
+
+export function modelBalanceNotice(account) {
+  const usage = account?.usage;
+  if (!account?.loggedIn) return '';
+  const balance = usage?.availableBalance ?? usage?.balance;
+  if (Number.isFinite(balance) && balance <= 0) return '按量余额不足，请前往 SCA 主站充值后再试。';
+  if (Number.isFinite(usage?.remaining) && usage.remaining <= 0) return '当前额度已用完，请在 SCA 主站查看用量和重置时间，或切换可用模型。';
+  return '';
+}
+
 export class MemoryMarks {
   #load;
   #known = new Map();

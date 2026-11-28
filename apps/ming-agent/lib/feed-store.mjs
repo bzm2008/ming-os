@@ -5,7 +5,9 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { desktopDirectory, desktopId } from './state.mjs';
 
-const reactions = new Set(['love']);
+const reactions = new Set(['like', 'love', 'dislike']);
+const origins = new Set(['generated', 'idea']);
+const attachmentKinds = new Set(['none', 'hero_image', 'carousel', 'social_embed']);
 
 function requiredText(value, limit, label) {
   if (typeof value !== 'string' || !value.trim() || value.includes('\0') || value.length > limit) {
@@ -14,16 +16,79 @@ function requiredText(value, limit, label) {
   return value.trim();
 }
 
+function secureUrl(value) {
+  if (typeof value !== 'string') throw new Error('模型返回的动态附件地址无效。');
+  let url;
+  try { url = new URL(value); } catch { throw new Error('模型返回的动态附件地址无效。'); }
+  if (url.protocol !== 'https:' || url.username || url.password) throw new Error('模型返回的动态附件地址无效。');
+  return url.href;
+}
+
+function normalizeAttachment(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !attachmentKinds.has(value.kind)) {
+    throw new Error('模型返回的动态附件类型无效。');
+  }
+  if (value.kind === 'none') return {kind: 'none'};
+  if (value.kind === 'hero_image') {
+    return {kind: value.kind, heroImageUrl: secureUrl(value.heroImageUrl),
+      ...(value.videoUrl ? {videoUrl: secureUrl(value.videoUrl)} : {}),
+      ...(Number.isFinite(value.aspectRatio) && value.aspectRatio > 0 && value.aspectRatio < 10 ?
+        {aspectRatio: value.aspectRatio} : {})};
+  }
+  if (value.kind === 'carousel') {
+    const items = Array.isArray(value.mediaItems) ? value.mediaItems :
+      Array.isArray(value.imageUrls) ? value.imageUrls.map(url => ({kind: 'image', url})) : [];
+    if (items.length < 2 || items.length > 10) throw new Error('模型返回的动态轮播附件数量无效。');
+    return {kind: value.kind, mediaItems: items.map(item => {
+      if (!item || typeof item !== 'object' || !['image', 'video'].includes(item.kind)) {
+        throw new Error('模型返回的动态轮播附件无效。');
+      }
+      return {kind: item.kind, url: secureUrl(item.url)};
+    })};
+  }
+  return {kind: value.kind, socialEmbedUrl: secureUrl(value.socialEmbedUrl),
+    ...(value.thumbnailUrl ? {thumbnailUrl: secureUrl(value.thumbnailUrl)} : {})};
+}
+
 export function validateGeneratedEdition(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !Array.isArray(value.units) ||
       value.units.length < 1 || value.units.length > 8) throw new Error('模型返回的动态版次格式无效。');
   return {
     title: requiredText(value.title, 200, '模型返回的动态版次缺少标题。'),
-    units: value.units.map(unit => ({
-      title: requiredText(unit?.title, 200, '模型返回的内容卡片缺少标题。'),
-      summary: requiredText(unit?.summary, 1000, '模型返回的内容卡片缺少摘要。'),
-      content: requiredText(unit?.content, 20_000, '模型返回的内容卡片缺少正文。'),
-    })),
+    units: value.units.map(unit => {
+      const content = requiredText(unit?.content ?? unit?.bodyMd, 20_000, '模型返回的内容卡片缺少正文。');
+      const origin = origins.has(unit?.origin) ? unit.origin : 'generated';
+      const ideaAction = unit?.ideaAction;
+      if (ideaAction !== undefined && (origin !== 'idea' || typeof ideaAction !== 'object' ||
+          !ideaAction || Array.isArray(ideaAction) || typeof ideaAction.ideaId !== 'string' ||
+          !ideaAction.ideaId.trim() || !['built', 'available'].includes(ideaAction.state))) {
+        throw new Error('模型返回的动态点子状态无效。');
+      }
+      const stats = unit?.stats ?? [];
+      if (!Array.isArray(stats) || stats.length > 20) throw new Error('模型返回的动态指标无效。');
+      const normalizedStats = stats.map(item => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('模型返回的动态指标无效。');
+        return {label: requiredText(item.label, 80, '模型返回的动态指标无效。'),
+          value: String(item.value ?? '').slice(0, 120)};
+      });
+      const attachment = normalizeAttachment(unit?.attachment ?? {kind: 'none'});
+      return {
+        title: requiredText(unit?.title, 200, '模型返回的内容卡片缺少标题。'),
+        summary: requiredText(unit?.summary ?? content.slice(0, 240), 1000, '模型返回的内容卡片缺少摘要。'),
+        content,
+        kicker: typeof unit?.kicker === 'string' ? unit.kicker.slice(0, 100) : '',
+        bodyMd: typeof unit?.bodyMd === 'string' ? unit.bodyMd.slice(0, 20_000) : content,
+        whyDidISeeThis: typeof unit?.whyDidISeeThis === 'string' ? unit.whyDidISeeThis.slice(0, 1000) : null,
+        emoji: typeof unit?.emoji === 'string' ? unit.emoji.slice(0, 32) : null,
+        category: typeof unit?.category === 'string' ? unit.category.slice(0, 100) : '',
+        connectorAttribution: typeof unit?.connectorAttribution === 'string' ? unit.connectorAttribution.slice(0, 160) : null,
+        isReflective: unit?.isReflective === true,
+        stats: normalizedStats,
+        attachment,
+        origin,
+        ideaAction: ideaAction ? {ideaId: ideaAction.ideaId.slice(0, 200), state: ideaAction.state} : null,
+      };
+    }),
   };
 }
 
@@ -67,8 +132,28 @@ export class FeedStore extends EventEmitter {
         title TEXT NOT NULL, summary TEXT NOT NULL, content TEXT NOT NULL, read_at TEXT, reaction TEXT,
         saved INTEGER NOT NULL DEFAULT 0 CHECK(saved IN (0,1)), UNIQUE(edition_id,position)
       );`);
-    this.#db.exec(`UPDATE feed_units SET reaction=CASE WHEN reaction IN ('❤️','❤') THEN 'love' ELSE NULL END
-      WHERE reaction IS NOT NULL AND reaction != 'love';`);
+    const existingColumns = new Set(this.#db.prepare('PRAGMA table_info(feed_units)').all().map(column => column.name));
+    const addedColumns = [
+      ['kicker', "TEXT NOT NULL DEFAULT ''"], ['body_md', "TEXT NOT NULL DEFAULT ''"],
+      ['why_did_i_see_this', 'TEXT'], ['emoji', 'TEXT'], ['category', "TEXT NOT NULL DEFAULT ''"],
+      ['connector_attribution', 'TEXT'], ['is_reflective', 'INTEGER NOT NULL DEFAULT 0'],
+      ['stats_json', "TEXT NOT NULL DEFAULT '[]'"], ['attachment_json', "TEXT NOT NULL DEFAULT '{\"kind\":\"none\"}'"],
+      ['origin', "TEXT NOT NULL DEFAULT 'generated'"], ['idea_action_json', 'TEXT'],
+    ];
+    for (const [name, definition] of addedColumns) {
+      if (!existingColumns.has(name)) this.#db.exec(`ALTER TABLE feed_units ADD COLUMN ${name} ${definition}`);
+    }
+    this.#db.exec(`CREATE TABLE IF NOT EXISTS feed_unit_seen (
+        unit_id TEXT NOT NULL REFERENCES feed_units(id) ON DELETE CASCADE, seen_at_ms INTEGER NOT NULL,
+        timespent_ms INTEGER NOT NULL, PRIMARY KEY(unit_id,seen_at_ms)
+      );
+      CREATE TABLE IF NOT EXISTS feed_unit_taps (
+        id TEXT PRIMARY KEY, unit_id TEXT NOT NULL REFERENCES feed_units(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL, created_at TEXT NOT NULL
+      );
+      UPDATE feed_units SET reaction=CASE WHEN reaction IN ('❤️','❤') THEN 'love' ELSE NULL END
+        WHERE reaction IS NOT NULL AND reaction NOT IN ('like','love','dislike');
+      UPDATE feed_units SET body_md=content WHERE body_md='';`);
     this.#db.prepare('INSERT OR IGNORE INTO feed_preferences VALUES(1,?,?,?)').run('', randomUUID(), this.#now());
     for (const row of this.#db.prepare("SELECT id,owner_pid FROM feed_editions WHERE status='writing'").all()) {
       if (!alive(row.owner_pid)) this.fail(row.id, '上次写作已中断，可以重新生成一版。');
@@ -106,9 +191,21 @@ export class FeedStore extends EventEmitter {
 
   #view(row) {
     if (!row) throw new Error('找不到这份动态版次。');
-    const units = this.#db.prepare(`SELECT id,title,summary,content,read_at AS readAt,reaction,saved
+    const units = this.#db.prepare(`SELECT id,title,summary,content,read_at AS readAt,reaction,saved,
+        kicker,body_md AS bodyMd,why_did_i_see_this AS whyDidISeeThis,emoji,category,
+        connector_attribution AS connectorAttribution,is_reflective AS isReflective,
+        stats_json AS statsJson,attachment_json AS attachmentJson,origin,idea_action_json AS ideaActionJson,
+        (SELECT MAX(seen_at_ms) FROM feed_unit_seen WHERE unit_id=feed_units.id) AS seenAtMs,
+        COALESCE((SELECT SUM(timespent_ms) FROM feed_unit_seen WHERE unit_id=feed_units.id),0) AS timespentMs,
+        (SELECT COUNT(*) FROM feed_unit_taps WHERE unit_id=feed_units.id) AS tapCount
       FROM feed_units WHERE edition_id=? ORDER BY position`).all(row.id).map(unit => ({
-      ...unit, saved: Boolean(unit.saved), origin: 'generated', promptId: row.prompt_id,
+      id: unit.id, title: unit.title, summary: unit.summary, content: unit.content, readAt: unit.readAt,
+      reaction: unit.reaction, saved: Boolean(unit.saved), kicker: unit.kicker, bodyMd: unit.bodyMd,
+      whyDidISeeThis: unit.whyDidISeeThis, emoji: unit.emoji, category: unit.category,
+      connectorAttribution: unit.connectorAttribution, isReflective: Boolean(unit.isReflective),
+      stats: JSON.parse(unit.statsJson), attachment: JSON.parse(unit.attachmentJson), origin: unit.origin,
+      ...(unit.ideaActionJson ? {ideaAction: JSON.parse(unit.ideaActionJson)} : {}),
+      seenAtMs: unit.seenAtMs, timespentMs: unit.timespentMs, tapCount: unit.tapCount, promptId: row.prompt_id,
     }));
     return {id: row.id, title: row.title, prompt: row.prompt, promptId: row.prompt_id, status: row.status,
       localDate: row.local_date, createdAt: row.created_at, updatedAt: row.updated_at, units,
@@ -174,8 +271,13 @@ export class FeedStore extends EventEmitter {
     this.#transaction(() => {
       const edition = this.getEdition(editionId);
       if (edition.status !== 'writing') throw new Error('这份版次已结束写作。');
-      const insert = this.#db.prepare('INSERT INTO feed_units(id,edition_id,position,title,summary,content) VALUES(?,?,?,?,?,?)');
-      generated.units.forEach((unit, position) => insert.run(randomUUID(), editionId, position, unit.title, unit.summary, unit.content));
+      const insert = this.#db.prepare(`INSERT INTO feed_units(id,edition_id,position,title,summary,content,kicker,body_md,
+        why_did_i_see_this,emoji,category,connector_attribution,is_reflective,stats_json,attachment_json,origin,idea_action_json)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+      generated.units.forEach((unit, position) => insert.run(randomUUID(), editionId, position, unit.title, unit.summary,
+        unit.content, unit.kicker, unit.bodyMd, unit.whyDidISeeThis, unit.emoji, unit.category, unit.connectorAttribution,
+        Number(unit.isReflective), JSON.stringify(unit.stats), JSON.stringify(unit.attachment), unit.origin,
+        unit.ideaAction ? JSON.stringify(unit.ideaAction) : null));
       this.#db.prepare("UPDATE feed_editions SET title=?,status='completed',error=NULL,updated_at=? WHERE id=?")
         .run(generated.title, this.#now(), editionId);
     });
@@ -213,6 +315,37 @@ export class FeedStore extends EventEmitter {
     if (saved !== undefined) this.#db.prepare('UPDATE feed_units SET saved=? WHERE id=? AND edition_id=?').run(Number(saved), unitId, editionId);
     this.emit('changed');
     return this.getEdition(editionId);
+  }
+
+  recordSeen({views}) {
+    if (!Array.isArray(views) || views.length < 1 || views.length > 100) throw new Error('动态曝光数据无效。');
+    const insert = this.#db.prepare('INSERT OR IGNORE INTO feed_unit_seen(unit_id,seen_at_ms,timespent_ms) VALUES(?,?,?)');
+    this.#transaction(() => {
+      for (const view of views) {
+        if (!view || typeof view !== 'object' || Array.isArray(view) || !desktopId.test(view.unitId) ||
+            !Number.isSafeInteger(view.seenAtMs) || view.seenAtMs < 0 || !Number.isSafeInteger(view.timespentMs) ||
+            view.timespentMs < 0 || view.timespentMs > 86_400_000) throw new Error('动态曝光数据无效。');
+        if (!this.#db.prepare('SELECT 1 FROM feed_units WHERE id=?').get(view.unitId)) throw new Error('找不到这条动态内容。');
+        insert.run(view.unitId, view.seenAtMs, view.timespentMs);
+      }
+    });
+    this.emit('changed');
+    return true;
+  }
+
+  recordTap({unitId, kind}) {
+    if (typeof unitId !== 'string' || !desktopId.test(unitId) || typeof kind !== 'string' || !kind.trim() || kind.length > 100) {
+      throw new Error('动态点击数据无效。');
+    }
+    this.#unitForEvent(unitId);
+    this.#db.prepare('INSERT INTO feed_unit_taps(id,unit_id,kind,created_at) VALUES(?,?,?,?)')
+      .run(randomUUID(), unitId, kind.trim(), this.#now());
+    this.emit('changed');
+    return true;
+  }
+
+  #unitForEvent(unitId) {
+    if (!this.#db.prepare('SELECT 1 FROM feed_units WHERE id=?').get(unitId)) throw new Error('找不到这条动态内容。');
   }
 
   close() {

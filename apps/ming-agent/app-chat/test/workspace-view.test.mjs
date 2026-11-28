@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { destinations, messageId, searchHistory, splitActivities, usageProgress } from '../workspace-view.mjs';
+import { destinations, messageId, searchHistory, splitActivities, usageProgress, modelOptionLabel, modelOptionPresentation, modelBalanceNotice, agentSections } from '../workspace-view.mjs';
 import { Conversation } from '../conversation.mjs';
 
 test('places approval, running and scheduled items in one queue each', () => {
@@ -88,4 +88,76 @@ test('usage progress handles count and currency quotas and clamps the meter', ()
   assert.deepEqual(usageProgress({ used: 3, limit: 8 }), { percent: 38, label: '已用 3 次 / 8 次', state: 'normal' });
   assert.deepEqual(usageProgress({ used: 12, limit: 10, currency: 'CNY' }), { percent: 100, label: '已用 ¥12.00 / ¥10.00', state: 'full' });
   assert.deepEqual(usageProgress({ used: 2 }), { percent: null, label: '用量上限暂不可用', state: 'unknown' });
+});
+
+test('model options show pay-as-you-go price metadata and preserve unavailable state', () => {
+  assert.equal(modelOptionLabel({
+    id: 'glm-5.3', name: 'GLM 5.3', billingMode: '按量', currency: 'CNY',
+    paygInputPer1m: 0.4, paygOutputPer1m: 1.2, priceBasis: '每百万 tokens', requiresTier: 'pro',
+    available: false,
+  }), 'GLM 5.3 · 按量 · 输入 ¥0.4 / 输出 ¥1.2 · 每百万 tokens · 需 pro · 暂不可用');
+  assert.equal(modelOptionLabel({id: 'free', name: 'Free', billingMode: '免费'}), 'Free · 免费');
+  assert.match(modelOptionLabel({id: 'call', name: 'Call', billingHint: '按次计费', callPrice: 0.02, currency: 'CNY'}), /调用 ¥0.02 · 按次计费/);
+});
+
+test('model picker presents a separate price subtitle and accessible name', () => {
+  assert.deepEqual(modelOptionPresentation({
+    id: 'glm-5.3', name: 'GLM 5.3', billingMode: 'payg', currency: 'CNY',
+    paygInputPer1m: 0.4, paygOutputPer1m: 1.2, priceBasis: '每百万 tokens',
+  }), {
+    name: 'GLM 5.3',
+    subtitle: 'payg · 输入 ¥0.4 / 输出 ¥1.2 · 每百万 tokens',
+    accessibleLabel: 'GLM 5.3 · payg · 输入 ¥0.4 / 输出 ¥1.2 · 每百万 tokens',
+  });
+  assert.deepEqual(modelOptionPresentation('legacy-model'), {
+    name: 'legacy-model', subtitle: '', accessibleLabel: 'legacy-model',
+  });
+});
+
+test('zero pay-as-you-go balance gives a recharge hint and free plans keep catalog choices', () => {
+  assert.equal(modelBalanceNotice({loggedIn: true, usage: {currency: 'CNY', balance: 0}}), '按量余额不足，请前往 SCA 主站充值后再试。');
+  assert.equal(modelBalanceNotice({loggedIn: true, usage: {currency: 'CNY', balance: 0.01}}), '');
+});
+
+test('agent sections keep main first and number subagents by first appearance', () => {
+  const sections = agentSections([
+    {kind: 'user', text: '问题'},
+    {kind: 'tool', agentId: 'worker-b', agentDepth: 1},
+    {kind: 'tool', agentId: 'worker-a', agentDepth: 2},
+    {kind: 'text', agentDepth: 0},
+    {kind: 'approval', agentId: 'worker-b', agentDepth: 1},
+  ]);
+  assert.deepEqual(sections.map(section => [section.kind, section.subagentNumber, section.items.length]), [
+    ['main', null, 2], ['subagent', 1, 2], ['subagent', 2, 1],
+  ]);
+});
+
+test('agent sections keep missing depth and missing agent identity in MAIN', () => {
+  const noDepth = {kind: 'tool', agentId: 'worker-a'};
+  const noId = {kind: 'tool', agentDepth: 1};
+  const zeroDepth = {kind: 'text', agentId: 'worker-a', agentDepth: 0};
+  const invalidDepth = {kind: 'tool', agentId: 'worker-a', agentDepth: 'unknown'};
+  const subagent = {kind: 'approval', agentId: 'worker-a', agentDepth: 1};
+  const sections = agentSections([noDepth, noId, zeroDepth, invalidDepth, subagent]);
+
+  assert.deepEqual(sections.map(section => [section.kind, section.subagentNumber, section.items]), [
+    ['main', null, [noDepth, noId, zeroDepth, invalidDepth]],
+    ['subagent', 1, [subagent]],
+  ]);
+});
+
+test('agent sections can focus one subagent while preserving its flat transcript', () => {
+  const main = {kind: 'text', text: '根代理'};
+  const first = {kind: 'tool', agentId: 'worker-a', agentDepth: 1, parentAgentId: 'root'};
+  const nested = {kind: 'tool', agentId: 'worker-b', agentDepth: 2, parentAgentId: 'worker-a'};
+  assert.deepEqual(agentSections([main, first, nested], 'worker-b'), [
+    {kind: 'subagent', subagentNumber: 2, agentId: 'worker-b', agentDepth: 2, items: [nested]},
+  ]);
+});
+
+test('prices keep actual scale, currency and billing unit for generic and named fields', () => {
+  assert.match(modelOptionLabel({id: 'tiny', currency: 'USD', inputPrice: 0.0000004, billingUnit: '每千 tokens'}), /输入 0.0000004 USD · 每千 tokens/);
+  assert.match(modelOptionLabel({id: 'legacy', inputPrice: 3}), /输入 3 · 计费单位未提供/);
+  assert.match(modelOptionLabel({id: 'named', inputRmbPer1m: 0}), /输入 ¥0 \/ 每百万 tokens/);
+  assert.match(modelOptionLabel({id: 'per-call', paygCallPrice: 0.03}), /调用 ¥0.03 \/ 次/);
 });

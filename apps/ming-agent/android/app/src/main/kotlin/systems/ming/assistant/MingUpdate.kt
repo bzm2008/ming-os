@@ -25,7 +25,7 @@ internal data class MingUpdateResult(
 
 /** Reads the Scallion release manifest. Only a manifest that passes Ed25519 verification is described as signed. */
 internal class MingUpdateChecker(
-    private val manifestUrl: HttpUrl = "https://sca-hub.cn/api/ming-tea/update".toHttpUrl(),
+    private val manifestUrl: HttpUrl = BuildConfig.MING_UPDATE_MANIFEST_URL.toHttpUrl(),
     private val publicKey: String = BuildConfig.MING_RELEASE_PUBLIC_KEY
 ) {
     private val http = OkHttpClient.Builder().callTimeout(12, TimeUnit.SECONDS).followRedirects(false).build()

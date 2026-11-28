@@ -6,7 +6,7 @@ const MAX_RECORDS = 5000;
 const MAX_BODY = 16_000;
 const HANDSHAKE_TIMEOUT_MS = 10_000;
 const idPattern = /^[A-Za-z0-9_-]{1,160}$/u;
-const eventFields = ['kind', 'runId', 'text', 'status', 'toolName', 'title', 'messageId', 'toolCallId', 'taskId', 'clientMsgId'];
+const eventFields = ['kind', 'runId', 'text', 'status', 'toolName', 'title', 'messageId', 'toolCallId', 'taskId', 'clientMsgId', 'agentId', 'parentAgentId', 'purposeSummary'];
 
 export function trustedHub(value) {
   const hub = new URL(value);
@@ -35,6 +35,7 @@ export function publicRecord(value) {
       const field = name === 'clientMsgId' ? source.clientMsgId ?? source.client_msg_id : source[name];
       if (typeof field === 'string') event[name] = clip(field, name === 'text' ? 40_000 : 512);
     }
+    if (Number.isSafeInteger(source.agentDepth) && source.agentDepth >= 0) event.agentDepth = source.agentDepth;
     if (!event.kind) return null;
     record.event = event;
   } else if (typeof value.body?.text === 'string') {

@@ -39,7 +39,7 @@ test('桌面会话在进程间恢复模型上下文和事件序号，并保留�
       const {model, messages, tools} = JSON.parse(Buffer.concat(chunks));
       assert.equal(model, expectedModel);
       const toolNames = tools.map(({function: tool}) => tool.name).sort();
-      const child = toolNames.length === 1 && toolNames[0] === 'read';
+      const child = !toolNames.includes('create_app');
       const system = messages.find(({role}) => role === 'system').content;
       assert.match(system, child ? /只读子任务代理/ : /我无法执行命令。/);
       if (!child) assert.deepEqual(toolNames, [
@@ -57,6 +57,7 @@ test('桌面会话在进程间恢复模型上下文和事件序号，并保留�
       if (child) {
         assert.equal(user.length, 1);
         assert.ok(['isolated child prompt', 'isolated stop child'].includes(last));
+        assert.deepEqual(toolNames, ['delegate_task', 'read']);
       }
       const requestReaction = last === 'context demonstration' && !reacted;
       if (requestReaction) reacted = true;
@@ -478,6 +479,95 @@ test('桌面打开小程序请求将 Sentinel 超时传给界面和审计', asyn
     }
   } finally {
     await rm(state, {recursive: true, force: true});
+  }
+});
+
+test('只读子代理可有限嵌套并关联父任务和委派调用', async () => {
+  const state = await mkdtemp(join(tmpdir(), 'ming-desktop-nested-agents-'));
+  const runtime = await mkdtemp('/tmp/ming-desktop-nested-agents-');
+  const previousState = process.env.MING_AGENT_STATE_DIR;
+  const previousRuntime = process.env.XDG_RUNTIME_DIR;
+  process.env.MING_AGENT_STATE_DIR = state;
+  process.env.XDG_RUNTIME_DIR = runtime;
+  const socketPath = join(runtime, 'ming-ai', 'sca.sock');
+  await mkdir(join(runtime, 'ming-ai'), {mode: 0o700});
+  let controller;
+  const server = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const names = payload.tools.map(({function: tool}) => tool.name).sort();
+    const messages = payload.messages;
+    const lastUser = messages.filter(({role}) => role === 'user').at(-1)?.content;
+    const lastText = typeof lastUser === 'string' ? lastUser : lastUser?.filter?.(({type}) => type === 'text').map(({text}) => text).join('');
+    const hasToolResult = messages.some(({role}) => role === 'tool');
+    const isRoot = names.includes('create_app');
+    const isGrandchild = !isRoot && lastText === 'grandchild research';
+    const isChild = !isRoot && !isGrandchild;
+    if (isRoot && !names.includes('delegate_task')) return response.destroy();
+    if (isChild && JSON.stringify(names) !== JSON.stringify(['delegate_task', 'read'])) return response.destroy();
+    if (isGrandchild) assert.deepEqual(names, ['read']);
+    const frame = (delta, finish_reason = null) => 'data: ' + JSON.stringify({id: 'nested-fixture',
+      object: 'chat.completion.chunk', model: payload.model, choices: [{index: 0, delta, finish_reason}]}) + '\n\n';
+    response.writeHead(200, {'content-type': 'text/event-stream'});
+    if (isRoot && !hasToolResult) {
+      response.end(frame({role: 'assistant', tool_calls: [{index: 0, id: 'same-pi-call-id', type: 'function',
+        function: {name: 'delegate_task', arguments: JSON.stringify({title: 'Research', prompt: 'nested child research'})}}]}) +
+        frame({}, 'tool_calls') + 'data: [DONE]\n\n');
+    } else if (isChild && !hasToolResult) {
+      response.end(frame({role: 'assistant', tool_calls: [{index: 0, id: 'same-pi-call-id', type: 'function',
+        function: {name: 'delegate_task', arguments: JSON.stringify({title: 'Verify', prompt: 'grandchild research'})}}]}) +
+        frame({}, 'tool_calls') + 'data: [DONE]\n\n');
+    } else {
+      const result = isGrandchild ? 'DEEP RESULT' : isChild ? 'CHILD RESULT' : 'ROOT RESULT';
+      response.end(frame({role: 'assistant', content: result}) + frame({}, 'stop') + 'data: [DONE]\n\n');
+    }
+  });
+  server.listen(socketPath);
+  await once(server, 'listening');
+  await chmod(socketPath, 0o600);
+  try {
+    controller = new (await import(controllerUrl)).DesktopController();
+    const sessionId = controller.createSession().id;
+    const events = await sendAndSettle(controller, sessionId, 'nested root research');
+    assert.equal(events.at(-1).status, 'completed', JSON.stringify(events));
+    assert.ok(events.some(({kind, text}) => kind === 'text' && text === 'ROOT RESULT'));
+    const tasks = events.filter(({kind, taskGroup}) => kind === 'task' && taskGroup === 'child');
+    const running = tasks.filter(({status}) => status === 'running');
+    assert.equal(running.length, 2);
+    const [child, grandchild] = running;
+    assert.equal(child.agentDepth, 1);
+    assert.equal(child.parentTaskId, events[0].runId);
+    assert.equal(child.parentAgentId, events[0].runId);
+    assert.equal(grandchild.agentDepth, 2);
+    assert.equal(grandchild.parentTaskId, child.taskId);
+    assert.equal(grandchild.parentAgentId, child.taskId);
+    const tools = events.filter(({kind, toolName, status}) => kind === 'tool' && toolName === 'delegate_task' && status === 'completed');
+    assert.equal(tools.length, 2);
+    tools.sort((left, right) => left.agentDepth - right.agentDepth);
+    assert.notEqual(tools[0].toolCallId, tools[1].toolCallId);
+    assert.equal(tools[0].toolCallId, 'same-pi-call-id');
+    assert.ok(tools[1].toolCallId.startsWith(`${child.taskId}:`));
+    assert.match(controller.getDetail(sessionId, events[0].runId, tools[0].toolCallId), /CHILD RESULT/);
+    assert.match(controller.getDetail(sessionId, events[0].runId, tools[1].toolCallId), /DEEP RESULT/);
+    const audit = new DatabaseSync(join(state, 'tasks.sqlite3'), {readOnly: true});
+    const columns = audit.prepare('PRAGMA table_info(runs)').all().map(({name}) => name);
+    assert.ok(columns.includes('parent_tool_call_id'));
+    const childRun = audit.prepare('SELECT parent_run_id, parent_tool_call_id FROM runs WHERE run_id=?').get(child.taskId);
+    const grandchildRun = audit.prepare('SELECT parent_run_id, parent_tool_call_id FROM runs WHERE run_id=?').get(grandchild.taskId);
+    audit.close();
+    assert.deepEqual({...childRun}, {parent_run_id: events[0].runId, parent_tool_call_id: 'same-pi-call-id'});
+    assert.deepEqual({...grandchildRun}, {parent_run_id: child.taskId, parent_tool_call_id: 'same-pi-call-id'});
+  } finally {
+    await controller?.close();
+    server.closeAllConnections();
+    if (server.listening) await new Promise((resolve) => server.close(resolve));
+    if (previousState === undefined) delete process.env.MING_AGENT_STATE_DIR;
+    else process.env.MING_AGENT_STATE_DIR = previousState;
+    if (previousRuntime === undefined) delete process.env.XDG_RUNTIME_DIR;
+    else process.env.XDG_RUNTIME_DIR = previousRuntime;
+    await rm(state, {recursive: true, force: true});
+    await rm(runtime, {recursive: true, force: true});
   }
 });
 

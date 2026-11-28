@@ -67,24 +67,12 @@ chmod 755 "$resources/sca-python"
 "$resources/sca-python" -c 'import aiohttp'
 
 printf '{"name":"ming-tea","productName":"Ming Tea","version":"%s","type":"module","main":"entry.mjs"}\n' "$version" > "$source/package.json"
-if [[ -n ${MING_TEA_UPDATE_PUBLIC_KEY_FILE:-} ]]; then
-    node --input-type=module -e "import {createPublicKey} from 'node:crypto'; import {readFileSync} from 'node:fs';
-      const key = createPublicKey(readFileSync(process.argv[1]));
-      if (key.asymmetricKeyType !== 'ed25519') throw new Error('Expected Ed25519 release public key.');
-      process.stdout.write(key.export({type: 'spki', format: 'pem'}));" "$MING_TEA_UPDATE_PUBLIC_KEY_FILE" > "$source/release-public.pem"
-    printf '%s\n' "${MING_TEA_UPDATE_MANIFEST_URL:-https://sca-hub.cn/api/ming-tea/update}" > "$source/release-url"
-fi
+node "$agent/bin/write-update-config.mjs" "$bundle/app-chat"
 cat > "$source/entry.mjs" <<'ENTRY'
-import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 process.env.MING_AGENT_BUNDLED_ELECTRON = process.execPath;
 process.env.MING_SCA_PYTHON = join(process.resourcesPath, 'sca-python');
-const releaseKey = new URL('./release-public.pem', import.meta.url);
-if (existsSync(releaseKey)) {
-  process.env.MING_TEA_UPDATE_PUBLIC_KEY = readFileSync(releaseKey, 'utf8');
-  process.env.MING_TEA_UPDATE_MANIFEST_URL = readFileSync(new URL('./release-url', import.meta.url), 'utf8').trim();
-}
 if (process.argv.at(-2) === '--ming-editor-managed' || process.argv.includes('--self-test-preview')) {
   await import('./apps/ming-agent/app-editor/main.mjs');
 } else {

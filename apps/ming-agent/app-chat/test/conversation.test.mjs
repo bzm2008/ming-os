@@ -98,3 +98,14 @@ test('a cancelled queued turn leaves the running turn and its outcome intact', (
   assert.equal(conversation.lastEnd, null);
   assert.equal(conversation.displayStatus(queued), 'stopped');
 });
+
+test('a child task updates in place as its tool runs and finishes', () => {
+  const conversation = new Conversation('one');
+  const task = {taskId: 'child', agentId: 'child', agentDepth: 1, title: '检查报价', taskGroup: 'child'};
+  conversation.apply(event(1, 'task', {...task, status: 'running'}));
+  conversation.apply(event(2, 'tool', {toolCallId: 'read', agentId: 'child', agentDepth: 1, status: 'completed'}));
+  conversation.apply(event(3, 'task', {...task, status: 'completed'}));
+  assert.deepEqual(conversation.items.map(item => [item.seq, item.kind, item.status]), [
+    [1, 'task', 'completed'], [2, 'tool', 'completed'],
+  ]);
+});

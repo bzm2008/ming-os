@@ -1,7 +1,7 @@
 import { Conversation, shortToolName } from './conversation.mjs';
 import { destinations, workspaceStatuses, splitActivities, searchHistory, messageId, currentTimeText, localDateInput,
   activityReason, ideaFlow, ideaSteps, resourceOrigin, filterLibraryEntries, feedReplyTarget, usageProgress, MemoryMarks,
-  desktopRouting, defaultModelId } from './workspace-view.mjs';
+  desktopRouting, defaultModelId, modelOptionPresentation, modelBalanceNotice, agentSections } from './workspace-view.mjs';
 import { mountPet } from './pet.mjs';
 import { mountReactions } from './reactions.mjs';
 import { element, putText, button, messageOf, setNotice } from './dom.mjs';
@@ -31,6 +31,8 @@ const drafts = new Map();
 const pendingSends = new Set();
 const pendingStops = new Set();
 const rendered = new Map();
+const sectionRows = new Map();
+let focusedSection = null;
 const narrow = matchMedia('(max-width: 760px)');
 const foldInspector = matchMedia('(max-width: 1060px)');
 const historySearch = byId('history-search');
@@ -248,6 +250,8 @@ async function selectSession(id, { focus = false } = {}) {
   loadError = '';
   for (const row of rendered.values()) row.destroy?.();
   rendered.clear();
+  sectionRows.clear();
+  focusedSection = null;
   ui.transcript.replaceChildren();
   ui.message.value = drafts.get(id) ?? '';
   setNotice(ui.notice);
@@ -613,24 +617,22 @@ function activityNode(item) {
   node.append(summary);
   const body = element(approval ? 'p' : 'div', approval ? 'approval-explainer' : 'detail-content');
   node.append(body);
-  let detailsLoaded = false;
-  let busy = false;
   let shown = item;
+  let loadedStatus;
+  let request = 0;
 
   async function loadDetails() {
-    if (detailsLoaded || busy || !shown.toolCallId) return;
-    busy = true;
-    const status = shown.status;
-    const pre = element('pre', '', detailPreview(shown) || '正在读取详情…');
-    body.replaceChildren(pre);
+    if (!node.open || !shown.toolCallId || loadedStatus === shown.status) return;
+    loadedStatus = shown.status;
+    const revision = ++request;
+    renderActivityDetail(body, shown, '', '正在读取详情…');
     try {
       const detail = await api.getDetail(shown.sessionId, shown.runId, shown.toolCallId);
-      putText(pre, detail || detailPreview(shown) || '没有更多详情。');
-      detailsLoaded = status === shown.status && !['running', 'waiting'].includes(status);
+      if (revision === request) renderActivityDetail(body, shown, detail);
     } catch {
-      putText(pre, detailPreview(shown) || '无法读取详情。收起后重新展开可重试。');
-    } finally {
-      busy = false;
+      if (revision !== request) return;
+      renderActivityDetail(body, shown, '', '无法读取详情。收起后重新展开可重试。');
+      loadedStatus = undefined;
     }
   }
 
@@ -648,13 +650,45 @@ function activityNode(item) {
         const explanation = [detailPreview(next), status === 'waiting' ? '请在系统授权窗口确认。' : ''].filter(Boolean).join(' ');
         putText(body, explanation);
         body.hidden = !explanation;
-      } else if (!busy && !detailsLoaded) {
-        const pre = body.firstElementChild ?? element('pre');
-        if (!pre.parentElement) body.append(pre);
-        putText(pre, detailPreview(next) || '展开查看此操作的详情。');
+      } else if (node.open) {
+        if (next.toolCallId) void loadDetails();
+        else renderActivityDetail(body, next, '');
       }
     },
   };
+}
+
+function taskNode() {
+  const node = element('article', 'activity task-activity');
+  const summary = element('div', 'activity-summary');
+  const icon = element('span', 'activity-icon', '✦');
+  icon.setAttribute('aria-hidden', 'true');
+  const title = element('span', 'activity-title');
+  const badge = element('span', 'activity-badge');
+  summary.append(icon, title, badge);
+  node.append(summary);
+  return {
+    node,
+    update(next, status) {
+      node.dataset.status = status;
+      putText(title, next.purposeSummary || next.title || '任务');
+      putText(badge, statusText[status] || statusText.unknown);
+    },
+  };
+}
+
+function renderActivityDetail(body, item, result, placeholder = '暂无工具结果。') {
+  const input = item.input ?? item.args ?? item.arguments;
+  const sections = [];
+  if (input != null) sections.push(['输入', typeof input === 'string' ? input : JSON.stringify(input, null, 2)]);
+  if (detailPreview(item)) sections.push(['详情', detailPreview(item)]);
+  if (result) sections.push([['failed', 'denied', 'timeout'].includes(item.status) ? '失败' : '结果', result]);
+  body.replaceChildren(...sections.map(([label, text]) => {
+    const section = element('section', 'activity-detail-section');
+    section.append(element('strong', '', label), element('pre', '', text));
+    return section;
+  }));
+  if (!result) body.append(element('p', '', placeholder));
 }
 
 function cleanupRows(rows) {
@@ -723,7 +757,83 @@ function returnedNode(item) {
   return { node, update: next => putText(text, next.text ?? '') };
 }
 
-const messageRenderers = { user: messageNode, text: messageNode, artifact: artifactNode, note: returnedNode };
+const messageRenderers = { user: messageNode, text: messageNode, tool: activityNode, approval: activityNode, task: taskNode, artifact: artifactNode, note: returnedNode };
+
+function placeNodes(parent, nodes) {
+  nodes.forEach((node, index) => {
+    if (parent.children[index] !== node) parent.insertBefore(node, parent.children[index] ?? null);
+  });
+  while (parent.children.length > nodes.length) parent.lastElementChild.remove();
+}
+
+function agentSectionNode(section, key) {
+  const node = element('details', 'agent-section');
+  node.dataset.kind = section.kind;
+  node.open = section.kind === 'main';
+  const summary = element('summary', 'agent-section-summary');
+  const label = section.kind === 'main' ? 'MAIN' : 'SUBAGENT ' + String(section.subagentNumber).padStart(2, '0');
+  const title = element('span', 'agent-section-title');
+  const count = element('span', 'agent-section-count');
+  summary.append(element('span', 'agent-section-heading', label), title, count);
+  const content = element('div', 'agent-section-items');
+  node.append(summary);
+  let focusButton;
+  if (section.kind === 'subagent') {
+    focusButton = button('text-button agent-focus', '只看此代理', () => {
+      focusedSection = focusedSection === key ? null : key;
+      paintChat();
+      focusButton.focus({preventScroll: true});
+    });
+    node.append(focusButton);
+  }
+  node.append(content);
+  return {node, content, title, count, focusButton};
+}
+
+function paintTranscript(items) {
+  const turns = new Map();
+  for (const item of items) {
+    if (!turns.has(item.runId)) turns.set(item.runId, []);
+    turns.get(item.runId).push(item);
+  }
+  const order = [];
+  const activeSections = new Set();
+  for (const [runId, turn] of turns) {
+    const sections = agentSections(turn);
+    if (!sections.some(section => section.kind === 'subagent')) {
+      for (const item of turn) {
+        const {node} = rendered.get(item.seq);
+        node.hidden = focusedSection !== null;
+        order.push(node);
+      }
+      continue;
+    }
+    for (const section of sections) {
+      const key = JSON.stringify([runId, section.kind, section.agentId]);
+      let row = sectionRows.get(key);
+      if (!row) {
+        row = agentSectionNode(section, key);
+        sectionRows.set(key, row);
+      }
+      activeSections.add(key);
+      row.node.hidden = focusedSection !== null && focusedSection !== key;
+      const task = section.items.find(item => item.kind === 'task');
+      putText(row.title, task?.purposeSummary || task?.title || '');
+      putText(row.count, section.items.length + ' 项');
+      if (row.focusButton) putText(row.focusButton, focusedSection === key ? '返回完整对话' : '只看此代理');
+      placeNodes(row.content, section.items.map(item => {
+        const {node} = rendered.get(item.seq);
+        node.hidden = false;
+        return node;
+      }));
+      order.push(row.node);
+    }
+  }
+  for (const key of sectionRows.keys()) {
+    if (!activeSections.has(key)) sectionRows.delete(key);
+  }
+  placeNodes(ui.transcript, order);
+}
 
 function paintChat() {
   const conversation = current();
@@ -748,11 +858,13 @@ function paintChat() {
   ui.working.hidden = !running || waiting;
   paintRoute();
 
-  let index = 0;
-  const keep = new Set();
-  for (const item of items) {
+  const visibleItems = items.filter(item => {
     const build = messageRenderers[item.kind];
-    if (!build || (item.kind === 'text' && !item.text)) continue;
+    return build && !(item.kind === 'text' && !item.text);
+  });
+  const keep = new Set();
+  for (const item of visibleItems) {
+    const build = messageRenderers[item.kind];
     let row = rendered.get(item.seq);
     if (!row) {
       row = build(item);
@@ -760,10 +872,6 @@ function paintChat() {
     }
     keep.add(item.seq);
     row.update(item, conversation.displayStatus(item));
-    if (ui.transcript.children[index] !== row.node) {
-      ui.transcript.insertBefore(row.node, ui.transcript.children[index] ?? null);
-    }
-    index++;
   }
   for (const [seq, row] of rendered) {
     if (keep.has(seq)) continue;
@@ -771,6 +879,7 @@ function paintChat() {
     row.destroy?.();
     rendered.delete(seq);
   }
+  paintTranscript(visibleItems);
   if (!ui.scroll.hidden && (scrollForced || (tail && scrollMode === 'tail'))) ui.scroll.scrollTop = ui.scroll.scrollHeight;
   scrollForced = false;
   if (linkedMessage) focusLinkedMessage();
@@ -793,7 +902,7 @@ function receiveEvent(event) {
   if (event.kind === 'end') void loadAccount();
 }
 
-const accountErrors = { broker_unavailable: 'SCA 本地服务不可用。', keyring: '无法访问系统密钥环。', expired: '登录已过期，请重新登录。', offline: '暂时无法连接 SCA。', timeout: 'SCA 响应超时。', denied: 'SCA 拒绝了此请求。', quota: 'SCA 额度或频率已达上限。', auth: '请重新登录。', server: 'SCA 请求失败。' };
+const accountErrors = { broker_unavailable: 'SCA 本地服务不可用。', keyring: '无法访问系统密钥环。', expired: '登录已过期，请重新登录。', offline: '暂时无法连接 SCA。', timeout: 'SCA 响应超时。', denied: '当前账户无权执行此操作，请检查套餐权限或联系管理员。', quota: '按量付费额度或请求频率已达上限，请检查主站账户用量后重试。', credit_balance_empty: '按量余额为 0，请前往 SCA 主站充值，或切换到 Free 模型。', conflict: '请求状态已变化，请刷新后重试。', software_tools_unavailable: '当前套餐暂时没有可用的工具调用模型，请更换模型或稍后重试。', auth: '请重新登录。', server: 'SCA 服务暂时无法完成请求，请稍后重试。' };
 const usageLabels = { balance: '余额', availableBalance: '可用余额', currency: '货币', remaining: '剩余', used: '已用', limit: '上限', total: '总额', resetAt: '重置时间' };
 
 function modelCatalog() { return account?.models?.length ? account.models : [{id: 'auto', name: 'Auto'}]; }
@@ -807,40 +916,70 @@ function adoptModel(sessionId, modelId) {
   paintModelPicker();
 }
 
+let modelControlId = 0;
+
 function modelControl(label) {
-  const select = element('select', 'model-select');
-  select.setAttribute('aria-label', label);
-  const models = modelCatalog();
-  for (const item of models) {
-    const model = typeof item === 'string' ? {id: item, name: item} : item;
-    const option = element('option', '', model.name + (model.available === false ? ' · 暂不可用' : ''));
-    option.value = model.id;
-    option.disabled = model.available === false;
-    select.append(option);
+  const control = element('details', 'model-choice');
+  const modelList = modelCatalog().map(item => typeof item === 'string' ? {id: item, name: item} : item);
+  if (!modelList.some(model => model.id === selectedModel)) {
+    modelList.push({id: selectedModel, name: selectedModel, available: false});
   }
-  if (!models.some(item => (typeof item === 'string' ? item : item.id) === selectedModel)) {
-    const unavailable = element('option', '', selectedModel + ' · 暂不可用');
-    unavailable.value = selectedModel;
-    unavailable.disabled = true;
-    select.append(unavailable);
+  const selected = modelList.find(model => model.id === selectedModel) ?? modelList[0];
+  const presentation = modelOptionPresentation(selected);
+  const summary = element('summary', 'model-choice-trigger');
+  summary.setAttribute('aria-label', label + ': ' + presentation.accessibleLabel);
+  summary.append(element('span', 'model-choice-name', presentation.name));
+  if (presentation.subtitle) summary.append(element('small', 'model-choice-subtitle', presentation.subtitle));
+  control.append(summary);
+
+  const choices = element('fieldset', 'model-choice-list');
+  choices.append(element('legend', 'visually-hidden', label));
+  const groupName = 'model-choice-' + (++modelControlId);
+  const disabled = !account?.loggedIn || !api?.setModel;
+  control.toggleAttribute('data-disabled', disabled);
+  for (const model of modelList) {
+    const item = modelOptionPresentation(model);
+    const row = element('label', 'model-choice-option');
+    const radio = element('input');
+    radio.type = 'radio';
+    radio.name = groupName;
+    radio.value = model.id;
+    radio.checked = model.id === selectedModel;
+    radio.disabled = disabled || model.available === false;
+    const copy = element('span', 'model-choice-copy');
+    copy.append(element('span', 'model-choice-name', item.name));
+    if (item.subtitle) copy.append(element('small', 'model-choice-subtitle', item.subtitle));
+    row.append(radio, copy);
+    choices.append(row);
+    radio.addEventListener('change', () => {
+      if (radio.checked) void selectModel(model.id, control);
+    });
   }
-  select.value = selectedModel;
-  select.disabled = !account?.loggedIn || !api?.setModel;
-  select.addEventListener('change', async () => {
-    select.disabled = true;
-    try {
-      const sessionId = activeId;
-      const response = await api.setModel(sessionId, select.value);
-      if (activeId !== sessionId) return;
-      selectedModel = response.modelId;
-      paintModelPicker();
-      if (ui.account.open) paintAccount();
-    } catch (error) {
-      select.value = selectedModel;
-      setNotice(ui.account.open ? ui.accountStatus : ui.notice, messageOf(error), true);
-    } finally { select.disabled = !account?.loggedIn; }
+  control.append(choices);
+  control.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    control.open = false;
+    summary.focus();
   });
-  return select;
+  return control;
+}
+
+async function selectModel(modelId, sourceControl) {
+  sourceControl.querySelectorAll('input[type="radio"]').forEach(radio => { radio.disabled = true; });
+  try {
+    const sessionId = activeId;
+    const response = await api.setModel(sessionId, modelId);
+    if (activeId !== sessionId) return;
+    selectedModel = response.modelId;
+    paintModelPicker();
+    if (ui.account.open) paintAccount();
+  } catch (error) {
+    setNotice(ui.account.open ? ui.accountStatus : ui.notice, messageOf(error), true);
+    sourceControl.open = false;
+    paintModelPicker();
+    if (ui.account.open) paintAccount();
+  }
 }
 
 function paintModelPicker() {
@@ -925,8 +1064,10 @@ function paintAccount() {
     if (account.autoFree && Number.isFinite(account.autoFree.remaining)) {
       fragment.append(element('p', 'settings-hint', 'Auto 免费调用剩余 ' + account.autoFree.remaining + ' 次'));
     }
-    const modelField = element('label', 'account-model');
+    const modelField = element('section', 'account-model');
     modelField.append(element('strong', '', '当前对话模型'), modelControl('账户模型选择'));
+    const balanceNotice = modelBalanceNotice(account);
+    if (balanceNotice) modelField.append(element('p', 'account-balance-notice', balanceNotice));
     fragment.append(modelField);
     fragment.append(hostSection());
     const actions = element('div', 'account-actions');
@@ -1218,6 +1359,12 @@ function focusLinkedMessage() {
   if (loading || ui.scroll.hidden) return;
   const row = [...rendered.values()].find(entry => entry.node.dataset.messageId === linkedMessage);
   if (row) {
+    if (focusedSection !== null) {
+      focusedSection = null;
+      paintTranscript(current().items.filter(item => rendered.has(item.seq)));
+    }
+    const section = row.node.closest('details.agent-section');
+    if (section) section.open = true;
     row.node.scrollIntoView({ block: 'center' });
     row.node.focus({ preventScroll: true });
   }

@@ -55,6 +55,7 @@ MESSAGES = {
     "expired": "SCA 登录已过期，请重新登录。",
     "denied": "SCA 拒绝了此请求。",
     "quota": "SCA 额度或频率已达上限。",
+    "credit_balance_empty": "按量余额为 0，请先充值或选择 Free 模型。",
     "conflict": "SCA 已处理过此请求。",
     "offline": "暂时无法连接 SCA。",
     "software_tools_unavailable": "当前 SCA 套餐暂无可用的工具调用模型，请稍后重试或选择其他模型。",
@@ -304,6 +305,15 @@ def public_models(value):
     entries = value.get("data")
     if not isinstance(entries, list):
         raise ValueError("invalid models")
+
+    def valid_price(entry, key):
+        price = entry.get(key)
+        if isinstance(price, bool) or not isinstance(price, (int, float)):
+            return None
+        if not math.isfinite(price) or price < 0 or price >= 1e12:
+            return None
+        return price
+
     models = []
     for entry in entries[:100]:
         model_id = display_text(entry.get("id"), 256) if isinstance(entry, dict) else None
@@ -314,6 +324,38 @@ def public_models(value):
             tokens = entry.get("context_tokens")
             if type(tokens) is int and 0 < tokens < 100_000_000:
                 model["contextTokens"] = tokens
+            currency = display_text(entry.get("currency"), 8)
+            if currency:
+                model["currency"] = currency
+            billing_mode = display_text(entry.get("billing_mode"), 24)
+            if billing_mode:
+                model["billingMode"] = billing_mode
+            billing_unit = display_text(entry.get("billing_unit"), 64)
+            if billing_unit:
+                model["billingUnit"] = billing_unit
+            billing_hint = display_text(entry.get("billing_hint"), 160)
+            if billing_hint:
+                model["billingHint"] = billing_hint
+            price_basis = display_text(entry.get("price_basis"), 64)
+            if price_basis:
+                model["priceBasis"] = price_basis
+            required_tier = display_text(entry.get("requires_tier"), 32)
+            if required_tier:
+                model["requiresTier"] = required_tier
+            for source, target in (("payg_input_per_1m", "paygInputPer1m"),
+                                   ("payg_output_per_1m", "paygOutputPer1m"),
+                                   ("input_rmb_per_1m", "inputRmbPer1m"),
+                                   ("output_rmb_per_1m", "outputRmbPer1m"),
+                                   ("input_price", "inputPrice"),
+                                   ("output_price", "outputPrice"),
+                                   ("call_rmb", "paygCallPrice"),
+                                   ("call_price", "callPrice")):
+                price = valid_price(entry, source)
+                if price is not None:
+                    model[target] = price
+            unavailable_reason = display_text(entry.get("unavailable_reason"), 256)
+            if unavailable_reason:
+                model["unavailableReason"] = unavailable_reason
             models.append(model)
     return models
 
@@ -510,6 +552,16 @@ class ScaBroker:
             raise BrokerError("expired", 401)
         if status in (403, 409, 429):
             raise BrokerError({403: "denied", 409: "conflict", 429: "quota"}[status], status)
+        if status == 402 and response.content_type == "application/json":
+            try:
+                payload = await load_json(response.content, MAX_ACCOUNT)
+                error = payload.get("error") if isinstance(payload, dict) else None
+                if isinstance(error, dict) and error.get("code") == "credit_balance_empty":
+                    raise BrokerError("credit_balance_empty", 402)
+            except ValueError:
+                pass
+            except BrokerError:
+                raise
         if status in (408, 504):
             raise BrokerError("timeout", 504)
         if status == 503 and response.content_type == "application/json":
@@ -784,7 +836,8 @@ class ScaBroker:
 
             token, _ = await self.credentials()
             cached = self.metadata[1] if self.metadata and self.metadata[0] == token else {}
-            if payload["model"] == "auto" and cached.get("plan", {}).get("key") == "free":
+            if (payload["model"] == "auto" and cached.get("plan", {}).get("key") == "free"
+                    and any(model.get("id") == "free" for model in cached.get("models", []))):
                 payload["model"] = "free"
             stream = payload.get("stream", False)
             self.metadata_until = 0
@@ -819,22 +872,30 @@ class ScaBroker:
         transport = request.transport
         await response.prepare(request)
         size = 0
-        data_lines = 0
-        done_line = False
+        # 2026-11-28 修：原来把每个 TCP chunk 当成「一整行」来判断流结束，
+        # 但真实分块并不对齐行边界（一帧可能被切成多块，多帧也可能挤在一块），
+        # 而服务端也不会在 `data: [DONE]` 之后再单独送一个空行块 ——
+        # 结果 complete 永远是 False，每个正常结束的流都被当成截断并 abort，
+        # 客户端看到的是连接被重置，而不是干净的 EOF。
+        # 正确做法：跨 chunk 累积，按 \n 切行后再判定 `data: [DONE]`。
+        buffer = b""
         complete = False
         try:
             async for raw in upstream.content:
                 size += len(raw)
                 if size > MAX_RESPONSE:
                     break
-                line = raw.rstrip(b"\r\n")
-                if not line:
-                    complete |= data_lines == 1 and done_line
-                    data_lines = 0
-                elif line.startswith(b"data:"):
-                    data_lines += 1
-                    done_line = line[5:].removeprefix(b" ") == b"[DONE]"
                 await response.write(raw)
+                buffer += raw
+                while b"\n" in buffer:
+                    line, buffer = buffer.split(b"\n", 1)
+                    if line.rstrip(b"\r").strip() == b"data: [DONE]":
+                        complete = True
+                # 只在极端情况下兜底，避免没有换行的垃圾流把内存撑大
+                if len(buffer) > 1024 * 1024:
+                    buffer = b""
+            if buffer.rstrip(b"\r").strip() == b"data: [DONE]":
+                complete = True
             if complete:
                 await response.write_eof()
                 return response

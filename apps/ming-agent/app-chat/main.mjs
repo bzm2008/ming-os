@@ -179,6 +179,19 @@ function publicAccount(account) {
     typeof model?.id === 'string' && typeof model?.name === 'string').map(model => ({
       id: model.id, name: model.name, available: model.available !== false,
       ...(Number.isSafeInteger(model.contextTokens) ? {contextTokens: model.contextTokens} : {}),
+      ...(typeof model.billingMode === 'string' ? {billingMode: model.billingMode} : {}),
+      ...(typeof model.billingHint === 'string' ? {billingHint: model.billingHint} : {}),
+      ...(typeof model.billingUnit === 'string' ? {billingUnit: model.billingUnit} : {}),
+      ...(typeof model.currency === 'string' ? {currency: model.currency} : {}),
+      ...(typeof model.priceBasis === 'string' ? {priceBasis: model.priceBasis} : {}),
+      ...(typeof model.requiresTier === 'string' ? {requiresTier: model.requiresTier} : {}),
+      ...Object.fromEntries(['paygInputPer1m', 'paygOutputPer1m', 'inputRmbPer1m', 'outputRmbPer1m', 'paygCallPrice', 'callPrice']
+        .filter(key => Number.isFinite(model[key]) && model[key] >= 0 && model[key] < 1e12)
+        .map(key => [key, model[key]])),
+      ...Object.fromEntries(['inputPrice', 'outputPrice', 'callPrice']
+        .filter(key => Number.isFinite(model[key]) && model[key] >= 0 && model[key] < 1e12)
+        .map(key => [key, model[key]])),
+      ...(typeof model.unavailableReason === 'string' ? {unavailableReason: model.unavailableReason} : {}),
     })) : [];
   return {loggedIn: account.loggedIn === true, username: displayValue(account.username),
     usage: account.usage, plan: account.plan, autoFree: account.autoFree, models,
@@ -239,6 +252,8 @@ const workspaceActions = new Map([
   ['feed.generate', () => feed.startGeneration()],
   ['feed.read', payload => feed.markRead(payload)],
   ['feed.react', payload => feed.react(payload)],
+  ['feed.seen', payload => feed.recordSeen(payload)],
+  ['feed.tap', payload => feed.recordTap(payload)],
   ['home', () => workspace.home()],
   ['history.search', ({ query }) => workspace.history(query)],
   ['side.list', ({ sessionId }) => workspace.sides(id(sessionId))],

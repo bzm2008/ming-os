@@ -286,6 +286,7 @@ export function mountReactions(el, { sessionId, messageId, role, api }) {
     let active = categories[0][0];
     let results = [];
     let opened = false;
+    let opener;
     let pickerEvents;
     let positionFrame = 0;
     let holdTimer;
@@ -327,7 +328,7 @@ export function mountReactions(el, { sessionId, messageId, role, api }) {
     }
 
     function positionPicker() {
-      const rect = more.getBoundingClientRect();
+      const rect = opener.getBoundingClientRect();
       const padding = 8;
       const top = rect.bottom + panel.offsetHeight + padding <= window.innerHeight ? rect.bottom + 6 : rect.top - panel.offsetHeight - 6;
       panel.style.top = `${Math.max(padding, top)}px`;
@@ -343,23 +344,24 @@ export function mountReactions(el, { sessionId, messageId, role, api }) {
       if (!opened) return;
       opened = false;
       pickerEvents.abort();
-      more.setAttribute('aria-expanded', 'false');
+      opener.setAttribute('aria-expanded', 'false');
       panel.hidePopover();
-      if (focus) more.focus({ preventScroll: true });
+      if (focus) opener.focus({ preventScroll: true });
     }
 
-    function openPicker() {
+    function openPicker(source) {
+      opener = source;
       opened = true;
       pickerEvents = new window.AbortController();
       const { signal } = pickerEvents;
-      more.setAttribute('aria-expanded', 'true');
+      opener.setAttribute('aria-expanded', 'true');
       search.value = '';
       renderPicker();
       panel.showPopover();
       positionPicker();
       search.focus({ preventScroll: true });
       document.addEventListener('pointerdown', event => {
-        if (!panel.contains(event.target) && event.target !== more) closePicker();
+        if (!panel.contains(event.target) && !opener.contains(event.target)) closePicker();
       }, { capture: true, signal });
       window.addEventListener('scroll', reposition, { capture: true, passive: true, signal });
       window.addEventListener('resize', reposition, { passive: true, signal });
@@ -380,9 +382,14 @@ export function mountReactions(el, { sessionId, messageId, role, api }) {
     more.setAttribute('aria-haspopup', 'dialog');
     more.setAttribute('aria-controls', panel.id);
     more.setAttribute('aria-expanded', 'false');
-    more.onclick = () => { if (opened) closePicker(true); else openPicker(); };
+    more.onclick = () => { if (opened) closePicker(true); else openPicker(more); };
     bar.append(more);
-    root.append(bar, panel);
+    const respond = button('text-button', '回应', '用表情回应铭荼');
+    respond.setAttribute('aria-haspopup', 'dialog');
+    respond.setAttribute('aria-controls', panel.id);
+    respond.setAttribute('aria-expanded', 'false');
+    respond.onclick = () => { if (opened) closePicker(true); else openPicker(respond); };
+    root.append(respond, bar, panel);
 
     on(search, 'input', () => { renderPicker(); reposition(); });
     on(panel, 'keydown', event => {

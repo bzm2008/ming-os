@@ -279,6 +279,7 @@ export function mountSettings({ api, getSessionId, openAccount, useExternalText 
   function updateMessage(result) {
     if (result.status === 'update_available') return [result.target ? `目标 ${result.target}` : '', result.notes, result.publishedAt ? `发布时间 ${result.publishedAt}` : ''].filter(Boolean).join(' · ');
     if (result.status === 'up_to_date') return '当前安装版本已经是最新版本。';
+    if (result.status === 'not_published') return result.error || '生产服务器尚未发布更新清单。';
     if (result.status === 'not_configured') return '尚未配置更新清单地址。';
     if (result.status === 'unsupported_target') return `当前平台没有可用的 ${result.target || '目标'} 安装包。`;
     return result.error || '更新清单暂时不可用。';

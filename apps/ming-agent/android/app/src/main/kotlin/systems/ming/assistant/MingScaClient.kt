@@ -39,7 +39,23 @@ internal data class ScaUsage(
     val paid: Boolean
 )
 
-internal data class ScaModel(val id: String, val name: String, val available: Boolean)
+internal data class ScaModel(
+    val id: String,
+    val name: String,
+    val available: Boolean,
+    val billingMode: String? = null,
+    val billingHint: String? = null,
+    val currency: String? = null,
+    val priceBasis: String? = null,
+    val requiresTier: String? = null,
+    val paygInputPer1m: Double? = null,
+    val paygOutputPer1m: Double? = null,
+    val inputPrice: Double? = null,
+    val outputPrice: Double? = null,
+    val callPrice: Double? = null,
+    val paygCallPrice: Double? = null,
+    val billingUnit: String? = null
+)
 
 internal data class ScaDevice(
     val code: String,
@@ -50,6 +66,11 @@ internal data class ScaDevice(
 )
 
 internal class ScaLoginExpired : IOException("SCA 登录已过期，请重新授权。")
+internal class ScaRequestDenied : IOException("当前账户无权执行此操作，请检查套餐权限或联系管理员。")
+internal class ScaQuotaExceeded : IOException("按量付费额度或请求频率已达上限，请检查主站账户用量后重试。")
+internal class ScaCreditBalanceEmpty : IOException("按量余额不足，请到主站充值，或切换到 Free 模型后重试。")
+internal class ScaRequestConflict : IOException("请求状态已变化，请刷新后重试。")
+internal class ScaToolsUnavailable : IOException("当前套餐暂时没有可用的工具调用模型，请更换模型或稍后重试。")
 internal class ImTicketRejected : IOException("IM 票据已失效，请重新连接。")
 internal class HostsUnsupported : IOException("云端服务暂不支持运行主机列表。")
 internal class HostNotFound : IOException("这台主机尚未登记，列表已刷新。")
@@ -167,12 +188,7 @@ internal class MingScaClient(private val origin: HttpUrl = "https://sca-hub.cn/"
         val url = origin.newBuilder().addPathSegments("api/dev-api/software-auto/v1/models").build()
         val value = request(url, "暂时无法读取主站模型列表。", bearer, scaBearer = true)
         val data = value.optJSONArray("data") ?: throw IOException("主站模型列表格式无效。")
-        val models = (0 until data.length()).mapNotNull { index ->
-            val item = data.optJSONObject(index) ?: return@mapNotNull null
-            val id = item.optString("id").takeIf { it.isNotBlank() && it.length <= 256 } ?: return@mapNotNull null
-            ScaModel(id, item.optString("display_name").takeIf { it.isNotBlank() } ?: id,
-                item.optBoolean("available", true))
-        }.take(100)
+        val models = (0 until data.length()).mapNotNull { index -> parseModel(data.optJSONObject(index)) }.take(100)
         return models
     }
 
@@ -195,12 +211,13 @@ internal class MingScaClient(private val origin: HttpUrl = "https://sca-hub.cn/"
                 override fun onResponse(call: Call, response: Response) {
                     val value = try {
                         response.use {
-                            if (bearer != null && (it.code == 401 || it.code == 403)) {
-                                if (scaBearer) throw ScaLoginExpired()
-                                throw ImTicketRejected()
+                            val body = it.body?.string().orEmpty()
+                            val errorCode = try { JSONObject(body).optJSONObject("error")?.optString("code") } catch (_: Exception) { null }
+                            if (bearer != null) {
+                                mapScaHttpError(it.code, errorCode, scaBearer)?.let { failure -> throw failure }
                             }
                             if (!it.isSuccessful) throw IOException(errorText)
-                            JSONObject(it.body?.string() ?: throw IOException(errorText))
+                            JSONObject(body.ifEmpty { throw IOException(errorText) })
                         }
                     } catch (failure: IOException) {
                         result.resumeWithException(failure)
@@ -215,6 +232,46 @@ internal class MingScaClient(private val origin: HttpUrl = "https://sca-hub.cn/"
         }
 
     companion object {
+        internal fun mapScaHttpError(status: Int, errorCode: String?, scaBearer: Boolean): IOException? {
+            if (!scaBearer) return if (status == 401 || status == 403) ImTicketRejected() else null
+            return when {
+                status == 401 || errorCode == "expired" -> ScaLoginExpired()
+                status == 403 || errorCode == "denied" -> ScaRequestDenied()
+                status == 402 || errorCode == "credit_balance_empty" -> ScaCreditBalanceEmpty()
+                status == 409 || errorCode == "conflict" -> ScaRequestConflict()
+                status == 429 || errorCode == "quota" -> ScaQuotaExceeded()
+                errorCode == "software_tools_unavailable" -> ScaToolsUnavailable()
+                else -> null
+            }
+        }
+
+        internal fun parseModel(item: JSONObject?): ScaModel? {
+            item ?: return null
+            val id = item.optString("id").takeIf { it.isNotBlank() && it.length <= 256 } ?: return null
+            fun text(key: String, limit: Int): String? = item.optString(key).takeIf {
+                it.isNotBlank() && it.length <= limit && it.none(Char::isISOControl)
+            }
+            fun price(key: String): Double? = if (!item.has(key) || item.isNull(key)) null
+                else item.optDouble(key).takeIf { it.isFinite() && it >= 0 && it < 1e12 }
+            return ScaModel(
+                id = id,
+                name = text("display_name", 256) ?: id,
+                available = !item.has("available") || item.optBoolean("available", true),
+                billingMode = text("billing_mode", 24),
+                billingHint = text("billing_hint", 160),
+                currency = text("currency", 8),
+                priceBasis = text("price_basis", 64),
+                billingUnit = text("billing_unit", 64),
+                inputPrice = price("input_price"),
+                outputPrice = price("output_price"),
+                callPrice = price("call_price"),
+                paygCallPrice = price("call_rmb"),
+                requiresTier = text("requires_tier", 32),
+                paygInputPer1m = price("payg_input_per_1m"),
+                paygOutputPer1m = price("payg_output_per_1m")
+            )
+        }
+
         private fun JSONObject.firstFinite(vararg keys: String): Double? = keys.firstNotNullOfOrNull { key ->
             if (!has(key) || isNull(key)) return@firstNotNullOfOrNull null
             optDouble(key).takeIf(Double::isFinite)

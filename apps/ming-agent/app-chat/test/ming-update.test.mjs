@@ -6,7 +6,7 @@ import { signReleaseManifest } from '../../lib/release-manifest.mjs';
 
 const keys = generateKeyPairSync('ed25519', {privateKeyEncoding: {type: 'pkcs8', format: 'pem'},
   publicKeyEncoding: {type: 'spki', format: 'pem'}});
-const env = {MING_TEA_UPDATE_MANIFEST_URL: 'https://gitee.com/example/ming-tea/raw/main/latest.json',
+const env = {MING_TEA_UPDATE_MANIFEST_URL: DEFAULT_MANIFEST_URL,
   MING_TEA_UPDATE_PUBLIC_KEY: keys.publicKey};
 const sha256 = 'a'.repeat(64);
 const manifest = signReleaseManifest({
@@ -26,13 +26,37 @@ test('版本比较与平台映射稳定', () => {
 
 test('默认检查清单来自 Scallion 更新服务器，允许显式覆盖', () => {
   assert.equal(manifestUrlFromEnv({}), DEFAULT_MANIFEST_URL);
+  assert.match(DEFAULT_MANIFEST_URL, /^https:\/\/sca-hub\.cn\//u);
   assert.equal(manifestUrlFromEnv({MING_TEA_UPDATE_MANIFEST_URL: 'https://example.test/update'}), 'https://example.test/update');
 });
 
+test('生产服务器尚未发布清单时返回明确状态', async () => {
+  const result = await checkMingUpdate({
+    env,
+    currentVersion: '1.0.0', platform: 'darwin', arch: 'arm64',
+    fetchImpl: async () => ({
+      ok: false,
+      status: 404,
+      async json() { return {error: {code: 'ming_tea_release_not_published', message: '生产服务器尚未发布更新清单。'}}; },
+    }),
+  });
+  assert.equal(result.status, 'not_published');
+  assert.equal(result.error, '生产服务器尚未发布更新清单。');
+});
+
 test('未配置可信公钥时不会下载或信任更新清单', async () => {
-  assert.deepEqual(await checkMingUpdate({ env: {}, currentVersion: '1.0.0', platform: 'plan9' }), {
+  assert.deepEqual(await checkMingUpdate({ env: {}, currentVersion: '1.0.0', platform: 'plan9',
+    fetchImpl: async () => ({ok: true}) }), {
     status: 'invalid_config', currentVersion: '1.0.0', target: null, error: '未配置可信的铭荼发布公钥。',
   });
+});
+
+test('缺少公钥仍可识别服务器尚未发布清单', async () => {
+  const result = await checkMingUpdate({env: {}, currentVersion: '1.0.0',
+    fetchImpl: async () => ({ok: false, status: 404,
+      json: async () => ({error: {code: 'ming_tea_release_not_published'}})})});
+  assert.equal(result.status, 'not_published');
+  assert.equal(result.url, undefined);
 });
 
 test('读取清单并返回当前平台更新地址', async () => {

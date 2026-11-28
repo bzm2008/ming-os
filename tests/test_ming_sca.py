@@ -17,7 +17,7 @@ from aiohttp import web
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "system/ming-ai"))
 try:
-    from ming_sca import DEVICE, MODEL_API, BrokerError, ScaBroker, ScaService
+    from ming_sca import DEVICE, MODEL_API, BrokerError, ScaBroker, ScaService, public_models
 finally:
     sys.path.pop(0)
 
@@ -32,6 +32,33 @@ TOOLS = ("data: " + json.dumps({"choices": [{"index": 0, "delta": {
 def token(expiry):
     claims = base64.urlsafe_b64encode(json.dumps({"exp": expiry}).encode()).decode().rstrip("=")
     return f"eyJhbGciOiJIUzI1NiJ9.{claims}.fixture-signature"
+
+
+def test_public_models_preserves_billing_metadata_without_private_fields():
+    value = {"data": [{
+        "id": "glm-5.3", "display_name": "GLM 5.3", "available": True,
+        "context_tokens": 131072, "currency": "CNY",
+        "billing_mode": "credit", "billing_unit": "per_1m_tokens",
+        "price_basis": "per 1M tokens", "requires_tier": None,
+        "input_price": 0.004, "output_price": 0.016, "call_price": None,
+        "payg_input_per_1m": 0.004, "payg_output_per_1m": 0.016,
+        "last_error": "temporarily unavailable", "secret": "drop",
+    }]}
+    assert public_models(value) == [{
+        "id": "glm-5.3", "name": "GLM 5.3", "available": True,
+        "contextTokens": 131072, "currency": "CNY",
+        "billingMode": "credit", "billingUnit": "per_1m_tokens",
+        "priceBasis": "per 1M tokens", "paygInputPer1m": 0.004,
+        "paygOutputPer1m": 0.016, "inputPrice": 0.004, "outputPrice": 0.016,
+    }]
+
+
+def test_public_models_rejects_invalid_direct_prices_and_private_fields():
+    value = {"data": [{
+        "id": "glm-5.3", "input_price": True, "output_price": float("inf"),
+        "call_price": -1, "last_error": "line\nwith control", "secret": "drop",
+    }]}
+    assert public_models(value) == [{"id": "glm-5.3", "name": "glm-5.3"}]
 
 
 class Keyring:
@@ -389,6 +416,8 @@ def test_only_token_rejection_expires_session(rejection):
                                          headers={"WWW-Authenticate": 'Bearer error="insufficient_scope"'})
             if mode == "tools":
                 return web.json_response({"error": {"code": "software_tools_unavailable"}}, status=503)
+            if mode == "credit":
+                return web.json_response({"error": {"code": "credit_balance_empty"}}, status=402)
             return web.json_response({"error": "登录已过期，请重新登录"}, status=rejection[0], headers=rejection[1])
 
         async with fixture(upstream) as (broker, client, keyring):
@@ -403,6 +432,11 @@ def test_only_token_rejection_expires_session(rejection):
             status, unsupported = await document(client, "POST", chat, json=body)
             assert status == 503 and unsupported["error"]["code"] == "software_tools_unavailable"
             assert "工具调用" in unsupported["error"]["message"]
+            assert broker.rejected_token is None
+            mode = "credit"
+            status, empty = await document(client, "POST", chat, json=body)
+            assert status == 402 and empty["error"]["code"] == "credit_balance_empty"
+            assert "按量余额" in empty["error"]["message"]
             assert broker.rejected_token is None
             mode = "invalid"
             status, expired = await document(client, "POST", chat, json=body)
@@ -448,6 +482,8 @@ def test_structured_stream_interruption_cancellation_and_redirect(caplog):
             if mode == "success":
                 await release.wait()
                 await response.write(TOOLS + b"data: [DONE]\n\n")
+            if mode == "done-without-final-newline":
+                await response.write(TOOLS + b"data: [DONE]")
             if mode == "cancel":
                 try:
                     await asyncio.Future()
@@ -465,6 +501,10 @@ def test_structured_stream_interruption_cancellation_and_redirect(caplog):
                 release.set()
                 assert await response.read() == TOOLS + b"data: [DONE]\n\n"
                 assert response.headers["x-request-id"] == ids[0]
+            mode = "done-without-final-newline"
+            async with client.post("/v1/chat/completions", json=body) as response:
+                assert await response.content.readexactly(len(FIRST)) == FIRST
+                assert await response.read() == TOOLS + b"data: [DONE]"
             mode = "interrupt"
             async with client.post("/v1/chat/completions", json=body) as response:
                 assert await response.content.readexactly(len(FIRST)) == FIRST
@@ -483,7 +523,7 @@ def test_structured_stream_interruption_cancellation_and_redirect(caplog):
             mode = "json"
             status, reply = await document(client, "POST", "/v1/chat/completions", json={**body, "stream": False})
             assert status == 200 and reply["choices"][0]["message"]["tool_calls"] == [TOOL]
-            assert len(set(ids)) == len(ids) == 6
+            assert len(set(ids)) == len(ids) == 7
         assert jwt not in caplog.text
     asyncio.run(run())
 

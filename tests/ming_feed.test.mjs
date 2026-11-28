@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, statSync } from 'node:fs';
+import { chmodSync, mkdtempSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
 import net from 'node:net';
 import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { createFeedRuntime, generateFeedEdition } from '../apps/ming-agent/lib/feed-runtime.mjs';
 
 const edition = {title: '家庭收支阅读', units: [
@@ -34,6 +35,67 @@ test('feed persists prompt, editions and unit reading/reactions independently of
   assert.equal(snapshot.editions[0].units[0].saved, true);
   assert.throws(() => runtime.react({editionId: generated.id, unitId, reaction: '👍'}), /动态反应无效/);
   assert.throws(() => runtime.react({editionId: 'missing', unitId, reaction: 'love'}), /找不到/);
+  await runtime.close();
+});
+
+test('feed keeps Muse card metadata, supports three reactions and records exposure signals', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'ming-feed-'));
+  const runtime = createFeedRuntime({directory, generate: async () => ({title: '今日版次', units: [{
+    title: '金融新闻', summary: '一条有来源的内容。', content: '正文内容。', kicker: '今日精选',
+    bodyMd: '**正文内容。**', whyDidISeeThis: '你最近关注金融。', attachment: {kind: 'hero_image', heroImageUrl: 'https://example.test/a.png'},
+    category: '金融', connectorAttribution: '联网搜索', isReflective: true, stats: [{label: '来源', value: 2}],
+    origin: 'idea', ideaAction: {ideaId: 'idea-1', state: 'available'},
+  }]})});
+  runtime.setPrompt({prompt: '金融动态'});
+  const generated = await runtime.generate();
+  const unit = generated.units[0];
+  assert.equal(unit.kicker, '今日精选');
+  assert.equal(unit.bodyMd, '**正文内容。**');
+  assert.equal(unit.whyDidISeeThis, '你最近关注金融。');
+  assert.deepEqual(unit.attachment, {kind: 'hero_image', heroImageUrl: 'https://example.test/a.png'});
+  assert.equal(unit.origin, 'idea');
+  assert.deepEqual(unit.ideaAction, {ideaId: 'idea-1', state: 'available'});
+  assert.deepEqual(unit.stats, [{label: '来源', value: '2'}]);
+  runtime.react({editionId: generated.id, unitId: unit.id, reaction: 'like'});
+  runtime.react({editionId: generated.id, unitId: unit.id, reaction: 'dislike'});
+  runtime.react({editionId: generated.id, unitId: unit.id, reaction: null});
+  runtime.recordSeen({views: [{unitId: unit.id, timespentMs: 1800, seenAtMs: 1000}]});
+  runtime.recordTap({unitId: unit.id, kind: 'attachment'});
+  const snapshot = runtime.snapshot();
+  assert.equal(snapshot.editions[0].units[0].reaction, null);
+  assert.equal(snapshot.editions[0].units[0].seenAtMs, 1000);
+  assert.equal(snapshot.editions[0].units[0].tapCount, 1);
+  assert.equal(snapshot.editions[0].units[0].stats[0].value, '2');
+  await runtime.close();
+});
+
+test('feed migrates existing six-field unit rows without losing their content or saved state', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'ming-feed-'));
+  const database = new DatabaseSync(join(directory, 'feed.sqlite3'));
+  database.exec(`CREATE TABLE feed_editions (
+      id TEXT PRIMARY KEY, title TEXT NOT NULL, prompt TEXT NOT NULL, prompt_id TEXT NOT NULL,
+      status TEXT NOT NULL, error TEXT, local_date TEXT NOT NULL, created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL, owner_pid INTEGER NOT NULL
+    );
+    CREATE TABLE feed_units (
+      id TEXT PRIMARY KEY, edition_id TEXT NOT NULL, position INTEGER NOT NULL,
+      title TEXT NOT NULL, summary TEXT NOT NULL, content TEXT NOT NULL, read_at TEXT, reaction TEXT,
+      saved INTEGER NOT NULL DEFAULT 0, UNIQUE(edition_id,position)
+    );
+    INSERT INTO feed_editions VALUES('10000000-0000-4000-8000-000000000001','旧版','旧主题','legacy-prompt','completed',NULL,
+      '2026-11-28','2026-11-28T00:00:00.000Z','2026-11-28T00:00:00.000Z',1);
+    INSERT INTO feed_units VALUES('20000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000001',
+      0,'旧卡片','旧摘要','旧正文',NULL,'❤️',1);`);
+  database.close();
+  chmodSync(join(directory, 'feed.sqlite3'), 0o600);
+  const runtime = createFeedRuntime({directory, generate: async () => edition});
+  const unit = runtime.getEdition('10000000-0000-4000-8000-000000000001').units[0];
+  assert.equal(unit.content, '旧正文');
+  assert.equal(unit.bodyMd, '旧正文');
+  assert.equal(unit.reaction, 'love');
+  assert.equal(unit.saved, true);
+  assert.equal(unit.origin, 'generated');
+  assert.deepEqual(unit.attachment, {kind: 'none'});
   await runtime.close();
 });
 

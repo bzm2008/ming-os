@@ -119,10 +119,11 @@ export class Conversation {
       return;
     }
 
-    const callKey = event.toolCallId && JSON.stringify([event.runId, event.kind, event.toolCallId]);
+    const activityId = event.kind === 'task' ? event.taskId : event.toolCallId;
+    const callKey = activityId && JSON.stringify([event.runId, event.kind, activityId]);
     const call = callKey && this.calls.get(callKey);
     if (call) {
-      for (const name of ['toolName', 'text', 'status', 'detail']) {
+      for (const name of ['title', 'purposeSummary', 'toolName', 'text', 'status', 'detail']) {
         if (event[name] != null) call[name] = event[name];
       }
       return;

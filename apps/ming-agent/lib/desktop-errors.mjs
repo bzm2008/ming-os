@@ -7,6 +7,7 @@ export function desktopFailureMessage(error) {
   if (['EACCES', 'EROFS'].includes(code)) return '铭荼无法访问本地运行目录，请检查目录权限。';
   if (/software_tools_unavailable/iu.test(text)) return '当前免费模型暂不支持工具调用，请稍后重试。';
   if (/401|unauthorized|登录已过期|请先登录/iu.test(text)) return 'SCA 登录已失效，请重新登录后发送。';
+  if (/credit_balance_empty|按量余额.*(?:0|零)|402/iu.test(text)) return '按量余额为 0，请先充值或选择 Free 模型。';
   if (/429|quota|额度|rate.?limit/iu.test(text)) return '当前模型额度或请求频率已达上限，请稍后重试。';
   if (/403|forbidden|拒绝/iu.test(text)) return 'SCA 拒绝了模型请求，请检查账户和模型权限。';
   if (/timeout|timed.?out|超时/iu.test(text)) return '模型请求超时，请稍后重试。';

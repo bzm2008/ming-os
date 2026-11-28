@@ -59,6 +59,7 @@ export class TaskStore {
     if (!runColumns.includes('trigger_reason')) this.database.exec('ALTER TABLE runs ADD COLUMN trigger_reason TEXT');
     if (!runColumns.includes('session_id')) this.database.exec('ALTER TABLE runs ADD COLUMN session_id TEXT');
     if (!runColumns.includes('parent_run_id')) this.database.exec('ALTER TABLE runs ADD COLUMN parent_run_id TEXT REFERENCES runs(run_id)');
+    if (!runColumns.includes('parent_tool_call_id')) this.database.exec('ALTER TABLE runs ADD COLUMN parent_tool_call_id TEXT');
 
     const activityColumns = this.database.prepare('PRAGMA table_info(activities)').all().map(({ name }) => name);
     if (!activityColumns.includes('trigger_source')) {
@@ -102,9 +103,10 @@ export class TaskStore {
       const update = this.database.prepare("UPDATE tasks SET status='running' WHERE job_id=? AND status!='running'").run(jobId);
       if (!update.changes) throw new Error('Task is already running or does not exist.');
       const runId = desktop.runId ?? randomUUID();
-      this.database.prepare(`INSERT INTO runs(run_id, job_id, owner_pid, status, source, trigger_source, trigger_reason, session_id, parent_run_id)
-        VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?)`).run(runId, jobId, process.pid, source, triggerSource, triggerReason,
-        desktop.sessionId ?? null, desktop.parentRunId ?? null);
+      this.database.prepare(`INSERT INTO runs(run_id, job_id, owner_pid, status, source, trigger_source, trigger_reason,
+        session_id, parent_run_id, parent_tool_call_id) VALUES (?, ?, ?, 'running', ?, ?, ?, ?, ?, ?)`).run(runId, jobId,
+        process.pid, source, triggerSource, triggerReason, desktop.sessionId ?? null, desktop.parentRunId ?? null,
+        desktop.parentToolCallId ?? null);
       return { jobId, runId };
     });
   }

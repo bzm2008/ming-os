@@ -104,6 +104,8 @@ try {
     $npm = Get-Command npm.cmd -ErrorAction SilentlyContinue
     if (-not $npm) { throw 'npm.cmd is required on the Windows packaging host.' }
     $agentBundle = Join-Path $bundle 'apps/ming-agent'
+    & $nodeExecutable (Join-Path $agentDirectory 'bin/write-update-config.mjs') (Join-Path $agentBundle 'app-chat')
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to write the release update configuration.' }
     Push-Location $agentBundle
     try { & $npm.Source ci --omit=dev --ignore-scripts --no-audit --no-fund; if ($LASTEXITCODE -ne 0) { throw 'npm ci failed for ming-agent dependencies.' } }
     finally { Pop-Location }

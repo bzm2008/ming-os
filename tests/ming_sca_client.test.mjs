@@ -5,16 +5,76 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { accountModelId, createBrokerConnection, createScaAccount } from '../apps/ming-agent/lib/sca-account.mjs';
+import { accountModelId, createBrokerConnection, createScaAccount, ScaError } from '../apps/ming-agent/lib/sca-account.mjs';
 import { startScaProvider } from '../apps/ming-agent/lib/sca-provider.mjs';
 
 test('free accounts migrate a stored Auto selection to the Free model', () => {
   const free = {loggedIn: true, plan: {key: 'free'}, models: [{id: 'free', available: true}]};
   assert.equal(accountModelId(free, 'auto'), 'free');
   assert.equal(accountModelId(free, 'free'), 'free');
+  free.models.push({id: 'glm-5.3', billingMode: 'payg', available: true});
+  assert.equal(accountModelId(free, 'glm-5.3'), 'glm-5.3');
   const paid = {loggedIn: true, plan: {key: 'plus'}, models: [{id: 'auto'}, {id: 'glm-5.3'}]};
   assert.equal(accountModelId(paid, 'glm-5.3'), 'glm-5.3');
   assert.equal(accountModelId(paid, 'free'), 'auto');
+});
+
+test('account model catalog keeps pay-as-you-go metadata for free users', { timeout: 4000 }, async t => {
+  const { connect } = await fixture(t, (_req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({
+      loggedIn: true,
+      plan: {key: 'free'},
+      models: [{
+        id: 'glm-5.3', name: 'GLM 5.3', available: true,
+        billingMode: 'payg', billingHint: '按量付费，按实际用量扣费', currency: 'CNY',
+        priceBasis: 'per 1M tokens',
+        inputPrice: 0.004, outputPrice: 0.016, callPrice: 0.02,
+        lastError: '当前模型暂不可用',
+        paygInputPer1m: 0.004, paygOutputPer1m: 0.016,
+      }],
+    }));
+  });
+  const models = (await createScaAccount({connect}).getAccount()).models;
+  assert.deepEqual(models, [{
+    id: 'glm-5.3', name: 'GLM 5.3', available: true,
+    billingMode: 'payg', billingHint: '按量付费，按实际用量扣费', currency: 'CNY',
+    priceBasis: 'per 1M tokens',
+    inputPrice: 0.004, outputPrice: 0.016, callPrice: 0.02,
+    paygInputPer1m: 0.004, paygOutputPer1m: 0.016,
+  }]);
+});
+
+test('SCA exposes actionable messages for quota, permission, conflict, and tool-model errors', () => {
+  const expected = new Map([
+    ['quota', '按量付费额度或请求频率已达上限'],
+    ['denied', '当前账户无权执行此操作'],
+    ['conflict', '请求状态已变化'],
+    ['software_tools_unavailable', '更换模型或稍后重试'],
+  ]);
+  for (const [code, message] of expected) assert.match(new ScaError(code).message, new RegExp(message));
+});
+
+test('SCA broker error responses preserve their public error codes', async t => {
+  const cases = [
+    [402, 'credit_balance_empty'],
+    [429, 'quota'],
+    [403, 'denied'],
+    [409, 'conflict'],
+    [503, 'software_tools_unavailable'],
+  ];
+  let index = 0;
+  const {connect} = await fixture(t, (_req, res) => {
+    const [status, code] = cases[index++];
+    res.writeHead(status, {'Content-Type': 'application/json'});
+    res.end(JSON.stringify({error: {code, message: 'upstream detail'}}));
+  });
+  const account = createScaAccount({connect});
+  for (const [, upstreamCode] of cases) {
+    await assert.rejects(account.searchWeb({query: 'news', topic: 'news', depth: 'deep'}),
+      error => error.code === upstreamCode && error.message !== 'upstream detail');
+  }
+  assert.match(new ScaError('credit_balance_empty').message, /充值.*Free/u);
 });
 
 async function fixture(t, handler) {

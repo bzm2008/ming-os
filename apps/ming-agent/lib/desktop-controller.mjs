@@ -18,6 +18,14 @@ const tools = new Set(['create_app', 'delete_app', 'delegate_task', 'edit_app', 
   'preview_app', 'read', 'react_to_message', 'rerun_task', 'search_web']);
 const toolCallPattern = /^[a-zA-Z0-9_.|:-]{1,512}$/;
 
+function agentFields(agentId, agentDepth, parentAgentId) {
+  const fields = {};
+  if (typeof agentId === 'string' && desktopId.test(agentId)) fields.agentId = agentId;
+  if (Number.isSafeInteger(agentDepth) && agentDepth >= 0) fields.agentDepth = agentDepth;
+  if (typeof parentAgentId === 'string' && desktopId.test(parentAgentId)) fields.parentAgentId = parentAgentId;
+  return fields;
+}
+
 export class DesktopController extends EventEmitter {
   #db;
   #active;
@@ -548,17 +556,28 @@ export class DesktopController extends EventEmitter {
     }
     if (event.kind === 'task' && desktopId.test(event.taskId) && typeof event.title === 'string' &&
         ['running', ...terminalStatuses].includes(event.status)) {
-      const task = {kind: 'task', taskGroup: 'child', taskId: event.taskId, parentTaskId: run.id,
-        title: this.#title(event.title), status: event.status};
+      const parentAgentId = typeof event.parentAgentId === 'string' && desktopId.test(event.parentAgentId)
+        ? event.parentAgentId : run.id;
+      const parent = parentAgentId === run.id ? null : run.children.get(parentAgentId);
+      const agentDepth = Number.isSafeInteger(event.agentDepth) ? event.agentDepth : (parent?.agentDepth ?? 0) + 1;
+      if ((parentAgentId !== run.id && !parent) || agentDepth < 1 || agentDepth > 2 ||
+          typeof event.parentToolCallId !== 'string' || !toolCallPattern.test(event.parentToolCallId)) return;
+      const task = {kind: 'task', taskGroup: 'child', taskId: event.taskId, parentTaskId: parentAgentId,
+        title: this.#title(event.title), status: event.status,
+        agentId: typeof event.agentId === 'string' && desktopId.test(event.agentId) ? event.agentId : event.taskId,
+        agentDepth, parentAgentId, parentToolCallId: event.parentToolCallId,
+        purposeSummary: typeof event.purposeSummary === 'string' ? this.#title(event.purposeSummary) : this.#title(event.title)};
       if (event.status === 'running') run.children.set(event.taskId, task);
       else run.children.delete(event.taskId);
       this.#record(run, task);
       return;
     }
-    const {kind, toolCallId, toolName, status, appId, result, detail} = event;
+    const {kind, toolCallId, toolName, status, appId, result, detail, agentId, agentDepth, parentAgentId} = event;
     if (!tools.has(toolName) || typeof toolCallId !== 'string' || !toolCallPattern.test(toolCallId)) return;
+    if (agentId && agentId !== run.id && !run.children.has(agentId)) return;
     if (kind === 'tool' && ['running', 'completed', 'failed'].includes(status)) {
-      this.#record(run, {kind, toolCallId, toolName, status}, result);
+      this.#record(run, {kind, toolCallId, toolName, status,
+        ...agentFields(agentId ?? run.id, agentDepth ?? 0, parentAgentId ?? (agentId === run.id ? null : run.id))}, result);
     } else if (kind === 'approval' && ['waiting', 'allowed', 'denied', 'timeout'].includes(status)) {
       this.#record(run, {kind, toolCallId, toolName, status, ...(typeof detail === 'string' ? {detail: detail.slice(0, 120)} : {})});
     } else if (kind === 'artifact' && typeof appId === 'string') {

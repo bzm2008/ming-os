@@ -11,7 +11,7 @@ const exec = promisify(execFile);
 const devicePattern = /^[A-Za-z0-9_-]{1,128}$/;
 const publicErrors = new Set([
   'auth', 'bad_request', 'broker_unavailable', 'busy', 'conflict', 'denied', 'expired',
-  'software_tools_unavailable', 'keyring', 'not_found', 'offline', 'quota', 'server', 'timeout', 'too_large',
+  'software_tools_unavailable', 'keyring', 'not_found', 'offline', 'quota', 'credit_balance_empty', 'server', 'timeout', 'too_large',
 ]);
 
 export class ScaError extends Error {
@@ -23,8 +23,16 @@ export class ScaError extends Error {
       expired: 'SCA 登录已过期，请重新登录。',
       offline: '暂时无法连接 SCA。',
       timeout: 'SCA 响应超时。',
-      denied: 'SCA 拒绝了此请求。',
-      quota: 'SCA 额度或频率已达上限。',
+      denied: '当前账户无权执行此操作，请检查套餐权限或联系管理员。',
+      quota: '按量付费额度或请求频率已达上限，请检查主站账户用量后重试。',
+      credit_balance_empty: '按量余额为 0，请先充值或选择 Free 模型。',
+      conflict: '请求状态已变化，请刷新后重试。',
+      software_tools_unavailable: '当前套餐暂时没有可用的工具调用模型，请更换模型或稍后重试。',
+      not_found: '请求的 SCA 资源不存在。',
+      busy: 'SCA 服务正忙，请稍后重试。',
+      bad_request: 'SCA 请求格式无效。',
+      too_large: '请求内容超出 SCA 大小限制。',
+      server: 'SCA 服务暂时无法完成请求，请稍后重试。',
     }[code] ?? 'SCA 请求失败。');
     this.code = code;
   }
@@ -137,7 +145,8 @@ async function requestJson(connect, method, path, payload, timeout, contentType,
     }
     const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     if (response.statusCode !== 200) {
-      throw new ScaError(publicErrors.has(value?.error?.code) ? value.error.code : 'server');
+      const errorCode = value?.error?.code;
+      throw new ScaError(publicErrors.has(errorCode) ? errorCode : 'server');
     }
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ScaError('server');
     return value;
@@ -182,8 +191,18 @@ function publicAccount(value) {
       id: item.id, name: text(item.name) ? item.name : item.id,
       ...(typeof item.available === 'boolean' ? { available: item.available } : {}),
       ...(Number.isSafeInteger(item.contextTokens) && item.contextTokens > 0 ? { contextTokens: item.contextTokens } : {}),
+      ...(text(item.billingMode, 24) ? { billingMode: item.billingMode } : {}),
+      ...(text(item.billingUnit, 64) ? { billingUnit: item.billingUnit } : {}),
+      ...(text(item.billingHint, 160) ? { billingHint: item.billingHint } : {}),
+      ...(text(item.currency, 8) ? { currency: item.currency } : {}),
+      ...(text(item.priceBasis, 64) ? { priceBasis: item.priceBasis } : {}),
+      ...(text(item.requiresTier, 32) ? { requiresTier: item.requiresTier } : {}),
+      ...(['paygInputPer1m', 'paygOutputPer1m', 'inputRmbPer1m', 'outputRmbPer1m', 'inputPrice', 'outputPrice', 'paygCallPrice', 'callPrice']
+        .filter(key => Number.isFinite(item[key]) && item[key] >= 0 && item[key] < 1e12)
+        .map(key => [key, item[key]]).reduce((fields, [key, value]) => ({ ...fields, [key]: value }), {})),
+      ...(text(item.unavailableReason, 256) ? { unavailableReason: item.unavailableReason } : {}),
     }));
-    if (result.plan?.key === 'free') {
+    if (result.plan?.key === 'free' && result.models.length === 1 && result.models[0].id === 'auto') {
       result.models = result.models.map(model => model.id === 'auto' ? {...model, id: 'free', name: 'Free'} : model);
     }
   }
@@ -192,8 +211,7 @@ function publicAccount(value) {
 
 export function accountModelId(account, requested = 'auto') {
   const models = account?.models ?? [];
-  if (account?.loggedIn && models.some(model => model.id === 'free') &&
-      (account.plan?.key === 'free' || requested === 'auto')) return 'free';
+  if (account?.loggedIn && requested === 'auto' && models.some(model => model.id === 'free')) return 'free';
   if (requested === 'free' && !models.some(model => model.id === 'free') &&
       models.some(model => model.id === 'auto')) return 'auto';
   return requested;

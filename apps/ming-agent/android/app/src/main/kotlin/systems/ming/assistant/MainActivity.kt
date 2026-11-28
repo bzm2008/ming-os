@@ -8,10 +8,14 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.RelativeSizeSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -647,16 +651,42 @@ class MainActivity : AppCompatActivity() {
             } ?: "主站未返回可展示的额度上限"
         }
         usage.autoFreeRemaining?.let { usageCaption.append(" · Auto 免费 ${it} 次") }
+        if (usage.remaining != null && usage.remaining <= 0.0) {
+            usageCaption.append("\n当前额度已用完，请前往 SCA 主站查看用量和重置时间，或切换可用模型。")
+        }
         usageCaption.visibility = View.VISIBLE
     }
 
     private fun chooseModel() {
-        val available = modelCatalog.filter { it.available }
-        val selectedIndex = available.indexOfFirst { it.id == currentModelId }.coerceAtLeast(0)
+        val selectedIndex = modelCatalog.indexOfFirst { it.id == currentModelId }.coerceAtLeast(0)
+        val adapter = object : ArrayAdapter<ScaModel>(this, android.R.layout.simple_list_item_single_choice, modelCatalog) {
+            override fun isEnabled(position: Int): Boolean = getItem(position)?.available == true
+
+            override fun getView(position: Int, convertView: View?, parent: android.view.ViewGroup): View {
+                val view = super.getView(position, convertView, parent)
+                val model = getItem(position) ?: return view
+                (view as? TextView)?.apply {
+                    val subtitle = modelPriceSubtitle(model)
+                    isSingleLine = false
+                    ellipsize = null
+                    layoutParams = layoutParams.apply { height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT }
+                    minimumHeight = (52 * resources.displayMetrics.density).toInt()
+                    val inset = (8 * resources.displayMetrics.density).toInt()
+                    setPadding(paddingLeft, inset, paddingRight, inset)
+                    text = if (subtitle.isEmpty()) model.name else SpannableString(model.name + "\n" + subtitle).apply {
+                        setSpan(RelativeSizeSpan(0.82f), model.name.length + 1, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                    alpha = if (model.available) 1f else 0.48f
+                }
+                return view
+            }
+        }
         AlertDialog.Builder(this)
             .setTitle("当前会话模型")
-            .setSingleChoiceItems(available.map { it.name }.toTypedArray(), selectedIndex) { dialog, index ->
-                currentModelId = available[index].id
+            .setSingleChoiceItems(adapter, selectedIndex) { dialog, index ->
+                val model = modelCatalog[index]
+                if (!model.available) return@setSingleChoiceItems
+                currentModelId = model.id
                 val account = workspace
                 val sessionId = client?.sessionId ?: MAIN_SESSION_ID
                 prefs.edit().putString(modelPreferenceKey(account?.userId, sessionId), currentModelId).apply()
@@ -883,3 +913,33 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 }
+
+internal fun modelPriceSubtitle(model: ScaModel): String = buildList {
+    model.billingMode?.let(::add)
+    fun price(value: Double, currency: String?): String {
+        val number = java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
+        return when (currency) {
+            "CNY" -> "¥$number"
+            null -> number
+            else -> "$number $currency"
+        }
+    }
+    val unit = listOfNotNull(model.priceBasis, model.billingUnit).distinct().joinToString(" · ")
+    val rates = listOfNotNull(
+        (model.paygInputPer1m ?: model.inputPrice)?.let {
+            val basis = if (unit.isNotEmpty()) "" else if (model.paygInputPer1m != null) " / 每百万 tokens" else "（计费单位未提供）"
+            "输入 ${price(it, model.currency)}$basis"
+        },
+        (model.paygOutputPer1m ?: model.outputPrice)?.let {
+            val basis = if (unit.isNotEmpty()) "" else if (model.paygOutputPer1m != null) " / 每百万 tokens" else "（计费单位未提供）"
+            "输出 ${price(it, model.currency)}$basis"
+        }
+    )
+    if (rates.isNotEmpty()) add(rates.joinToString(" / "))
+    if (model.paygCallPrice != null) add("调用 ${price(model.paygCallPrice, "CNY")} / 次")
+    else model.callPrice?.let { add("调用 ${price(it, model.currency)}" + if (unit.isEmpty()) "（计费单位未提供）" else "") }
+    if (unit.isNotEmpty()) add(unit)
+    model.billingHint?.let(::add)
+    model.requiresTier?.let { add("需 $it") }
+    if (!model.available) add("暂不可用")
+}.joinToString(" · ")

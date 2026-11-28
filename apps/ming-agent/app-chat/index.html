@@ -111,7 +111,7 @@
             <textarea id="message" rows="2" maxlength="40000" aria-label="给铭荼发消息" placeholder="给铭荼发消息…" autocomplete="off"></textarea>
             <div class="composer-footer">
               <button class="icon-button mic-button" id="mic-button" type="button" aria-label="录音转文字" title="录音转文字"><span aria-hidden="true">♩</span></button>
-              <label class="model-picker"><span>模型</span><select id="model-picker" aria-label="当前对话模型"><option value="auto">Auto</option></select></label>
+              <div class="model-picker"><span>模型</span><details id="model-picker" class="model-choice"><summary class="model-choice-trigger" aria-label="当前对话模型: Auto"><span class="model-choice-name">Auto</span></summary></details></div>
               <button class="stop-button" id="stop-button" type="button" hidden><span aria-hidden="true">■</span> 停止</button>
               <button class="send-button" id="send-button" type="submit" aria-label="发送消息" disabled><span>发送</span><span aria-hidden="true">↑</span></button>
             </div>

@@ -65,53 +65,82 @@ export async function runDesktopWorker({ agentDir, extensionPath, systemPrompt, 
   const output = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
   let trustedContext = '';
   let delegated = 0;
-  let runningChild;
+  const runningChildren = new Set();
   let parentAbort = false;
   const desktopTools = hosted ? tools : [...tools, 'delegate_task', 'react_to_message'].sort();
   const restrictedResources = { noExtensions: true, disabledBuiltinExtensions: ['mcp'], noContextFiles: true,
     noPromptTemplates: true, noSkills: true, noThemes: true };
-  const runtimeExtension = (pi) => {
+  const runtimeExtension = (pi, agent = {id: runId, depth: 0, parentId: null, parentToolCallId: null}) => {
+    let runningChild;
     pi.on('before_agent_start', (event) => {
-      if (trustedContext) return {systemPrompt: `${event.systemPrompt}\n\n${trustedContext}`};
+      if (agent.depth === 0 && trustedContext) return {systemPrompt: `${event.systemPrompt}\n\n${trustedContext}`};
     });
     if (hosted) return;
-    reaction(pi);
+    if (agent.depth === 0) reaction(pi);
+    if (agent.depth >= 2) return;
     pi.registerTool({name: 'delegate_task', label: '委托子任务', executionMode: 'sequential',
-      description: 'Delegate one named read-only research or reasoning task. Give only the needed context. Wait for the child result, then continue your own work. The child cannot make changes or delegate again.',
+      description: agent.depth === 0
+        ? 'Delegate one read-only research or reasoning task. A subagent may delegate one bounded read-only verification task. Wait for results before responding.'
+        : 'Delegate one bounded read-only verification task. The subagent cannot make changes or delegate again.',
       parameters: objectSchema({title: {type: 'string', maxLength: 64}, prompt: {type: 'string', maxLength: 8000}}),
-      async execute(_id, {title, prompt}, signal) {
+      async execute(parentToolCallId, {title, prompt}, signal) {
         signal?.throwIfAborted();
-        if (parentAbort || runningChild || delegated >= 4 || !title.trim() || !prompt.trim()) throw new Error('当前无法委托更多子任务。');
+        if (parentAbort || runningChild || delegated >= 4 || agent.depth >= 2 || !title.trim() || !prompt.trim()) {
+          throw new Error('当前无法委托更多子任务。');
+        }
         delegated++;
         const childId = randomUUID();
+        const depth = agent.depth + 1;
         const store = new TaskStore();
         let audited = false;
         let unsubscribe;
         let status = 'failed';
-        const abortChild = () => { void runningChild?.abort(); };
+        let child;
+        const abortChild = () => { void child?.abort(); };
         signal?.addEventListener('abort', abortChild, {once: true});
         try {
-          store.begin(prompt, 'event', null, `委托子任务 ${title}`, {sessionId, runId: childId, parentRunId: runId});
+          store.begin(prompt, 'event', null, `委托子任务 ${title}`, {sessionId, runId: childId,
+            parentRunId: agent.id, parentToolCallId});
           audited = true;
-          output({kind: 'task', taskId: childId, title, status: 'running'});
+          output({kind: 'task', taskId: childId, title, status: 'running', agentId: childId,
+            agentDepth: depth, parentAgentId: agent.id,
+            parentToolCallId: agent.depth > 0 ? `${agent.id}:${parentToolCallId}` : parentToolCallId,
+            purposeSummary: title});
           const loader = new DefaultResourceLoader({cwd, agentDir, settingsManager, ...restrictedResources,
-            systemPrompt: '你是铭助手的只读子任务代理。只处理明确委托的任务，返回简短结果和可验证依据。你不能执行命令、访问网络、写入文件、继承审批或与其他助理会话交互。'});
+            systemPrompt: '你是铭助手的只读子任务代理。只处理明确委托的任务，返回简短结果和可验证依据。你不能执行命令、访问网络、写入文件、继承审批或与其他助理会话交互。',
+            extensionFactories: [(childPi) => runtimeExtension(childPi, {id: childId, depth, parentId: agent.id,
+              parentToolCallId})]});
           await loader.reload();
-          const {session: child} = await createAgentSession({cwd, agentDir, settingsManager, modelRuntime, model,
+          const childTools = depth < 2 ? ['delegate_task', 'read'] : ['read'];
+          const sessionResult = await createAgentSession({cwd, agentDir, settingsManager, modelRuntime, model,
             resourceLoader: loader, sessionManager: SessionManager.inMemory(cwd), noTools: 'builtin',
-            tools: ['read'], customTools: [restrictedRead(cwd)], thinkingLevel: 'off'});
+            tools: childTools, customTools: [restrictedRead(cwd)], thinkingLevel: 'off'});
+          child = sessionResult.session;
           runningChild = child;
+          await child.bindExtensions({mode: 'json'});
+          if (JSON.stringify(child.getActiveToolNames().sort()) !== JSON.stringify(childTools)) {
+            child.dispose();
+            throw new Error('Unexpected tools loaded in the restricted subagent.');
+          }
+          runningChildren.add(child);
           const activities = new Map();
           let toolFailed = false;
           unsubscribe = child.subscribe((event) => {
             if (event.type === 'tool_execution_start') {
               activities.set(event.toolCallId, store.record(childId, event.toolName, event.args));
+              output({kind: 'tool', toolCallId: `${childId}:${event.toolCallId}`, toolName: event.toolName, status: 'running',
+                agentId: childId, agentDepth: depth, parentAgentId: agent.id});
             } else if (event.type === 'tool_execution_end') {
               store.result(activities.get(event.toolCallId), {content: event.result?.content, isError: event.isError});
               toolFailed ||= Boolean(event.isError);
+              const resultText = Array.isArray(event.result?.content)
+                ? event.result.content.filter((entry) => entry.type === 'text').map((entry) => entry.text).join('\n')
+                : '';
+              output({kind: 'tool', toolCallId: `${childId}:${event.toolCallId}`, toolName: event.toolName,
+                status: event.isError ? 'failed' : 'completed', result: resultText.slice(0, 65_536),
+                agentId: childId, agentDepth: depth, parentAgentId: agent.id});
             }
           });
-          await child.bindExtensions({mode: 'json'});
           signal?.throwIfAborted();
           if (parentAbort) throw new Error('子任务已停止。');
           await child.prompt(prompt, {source: 'rpc', expandPromptTemplates: false});
@@ -126,12 +155,18 @@ export async function runDesktopWorker({ agentDir, extensionPath, systemPrompt, 
         } finally {
           signal?.removeEventListener('abort', abortChild);
           unsubscribe?.();
-          runningChild?.dispose();
+          if (child) {
+            runningChildren.delete(child);
+            child.dispose();
+          }
           runningChild = undefined;
           if (parentAbort || signal?.aborted) status = 'stopped';
           try { if (audited) store.finish(childId, status !== 'completed'); }
           finally { store.close(); }
-          output({kind: 'task', taskId: childId, title, status});
+          output({kind: 'task', taskId: childId, title, status, agentId: childId, agentDepth: depth,
+            parentAgentId: agent.id,
+            parentToolCallId: agent.depth > 0 ? `${agent.id}:${parentToolCallId}` : parentToolCallId,
+            purposeSummary: title});
         }
       },
     });
@@ -160,7 +195,7 @@ export async function runDesktopWorker({ agentDir, extensionPath, systemPrompt, 
   const abort = () => {
     aborting = true;
     parentAbort = true;
-    void runningChild?.abort();
+    for (const child of runningChildren) void child.abort();
     void session.abort();
   };
   const stopSignals = ['SIGTERM', 'SIGHUP', 'SIGINT'];

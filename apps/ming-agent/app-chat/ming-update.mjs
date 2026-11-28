@@ -1,8 +1,17 @@
 import { platform as nodePlatform, arch as nodeArch } from 'node:process';
+import { readFileSync } from 'node:fs';
 import { releaseAsset, verifyReleaseManifest } from '../lib/release-manifest.mjs';
 
 const DEFAULT_TIMEOUT_MS = 8_000;
 const DEFAULT_MANIFEST_URL = 'https://sca-hub.cn/api/ming-tea/update';
+
+function bundledValue(fileName) {
+  try {
+    return readFileSync(new URL(`./${fileName}`, import.meta.url), 'utf8').trim();
+  } catch {
+    return '';
+  }
+}
 
 function targetKey(platform, arch) {
   const normalizedPlatform = String(platform || '').toLowerCase();
@@ -29,7 +38,11 @@ function compareVersions(left, right) {
 }
 
 function manifestUrlFromEnv(env = process.env) {
-  return String(env.MING_TEA_UPDATE_MANIFEST_URL || DEFAULT_MANIFEST_URL).trim();
+  return String(env.MING_TEA_UPDATE_MANIFEST_URL || bundledValue('release-url') || DEFAULT_MANIFEST_URL).trim();
+}
+
+function publicKeyFromEnv(env = process.env) {
+  return String(env.MING_TEA_UPDATE_PUBLIC_KEY || bundledValue('release-public.pem')).trim();
 }
 
 function validateUrl(value) {
@@ -49,8 +62,7 @@ export async function checkMingUpdate({
 } = {}) {
   const manifestUrl = manifestUrlFromEnv(env);
   if (!manifestUrl) return { status: 'not_configured', currentVersion, target: targetKey(platform, arch) };
-  if (!env.MING_TEA_UPDATE_PUBLIC_KEY) return { status: 'invalid_config', currentVersion, target: targetKey(platform, arch),
-    error: '未配置可信的铭荼发布公钥。' };
+  const publicKey = publicKeyFromEnv(env);
   if (typeof fetchImpl !== 'function') return { status: 'unavailable', currentVersion, target: targetKey(platform, arch), error: '当前运行时没有网络请求能力。' };
 
   let url;
@@ -64,9 +76,21 @@ export async function checkMingUpdate({
   const timer = setTimeout(() => controller.abort(), Math.max(500, Number(timeoutMs) || DEFAULT_TIMEOUT_MS));
   try {
     const response = await fetchImpl(url, { headers: { accept: 'application/json' }, signal: controller.signal });
-    if (!response.ok) return { status: 'unavailable', currentVersion, target: targetKey(platform, arch), error: `更新清单返回 HTTP ${response.status}。` };
+    if (!response.ok) {
+      const detail = await response.json().catch(() => ({}));
+      if (response.status === 404 && detail?.error?.code === 'ming_tea_release_not_published') {
+        return { status: 'not_published', currentVersion, target: targetKey(platform, arch),
+          error: detail.error.message || '生产服务器尚未发布更新清单。' };
+      }
+      return { status: 'unavailable', currentVersion, target: targetKey(platform, arch), error: `更新清单返回 HTTP ${response.status}。` };
+    }
+    if (!publicKey) {
+      await response.body?.cancel();
+      return { status: 'invalid_config', currentVersion, target: targetKey(platform, arch),
+        error: '未配置可信的铭荼发布公钥。' };
+    }
     const manifest = await response.json();
-    if (!verifyReleaseManifest(manifest, env.MING_TEA_UPDATE_PUBLIC_KEY)) return {
+    if (!verifyReleaseManifest(manifest, publicKey)) return {
       status: 'invalid_manifest', currentVersion, target: targetKey(platform, arch), error: '更新清单签名无效。',
     };
     const latestVersion = String(manifest?.version || '').trim();
@@ -93,4 +117,4 @@ export async function checkMingUpdate({
   }
 }
 
-export { compareVersions, manifestUrlFromEnv, targetKey, DEFAULT_MANIFEST_URL };
+export { compareVersions, manifestUrlFromEnv, publicKeyFromEnv, targetKey, DEFAULT_MANIFEST_URL };

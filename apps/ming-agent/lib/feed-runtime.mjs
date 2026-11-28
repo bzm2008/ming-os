@@ -7,7 +7,7 @@ const systemPrompt = [
   '每张卡片应有具体解释、例子或可验证的知识，避免写功能介绍和任务活动流水。',
   '当前请求不提供实时检索结果。请编写常青知识、方法或明确标注为设想的思考。',
   '不要捏造实时新闻、发布日期、引文、研究数据、作者或来源链接。涉及不确定事实要说明时间或条件。',
-  '只返回严格 JSON，不使用代码围栏。结构为 {"title":"本版标题","units":[{"title":"标题","summary":"一句摘要","content":"正文"}]}。',
+  '只返回严格 JSON，不使用代码围栏。结构为 {"title":"本版标题","units":[{"title":"标题","summary":"一句摘要","content":"正文","kicker":"可选眉题","bodyMd":"可选 Markdown 正文","whyDidISeeThis":"可选推荐原因","emoji":"可选表情","category":"可选分类","connectorAttribution":"有检索来源时标注","isReflective":false,"stats":[{"label":"来源","value":"2"}],"attachment":{"kind":"none"},"origin":"generated"}]}。',
   '使用简体中文，每张正文约 150 到 350 字。',
 ].join('\n');
 
@@ -15,7 +15,7 @@ const newsSystemPrompt = [
   '你为用户编写个性化阅读版次，按用户长期覆盖主题提供 3 到 4 张有实际阅读价值的内容卡片。',
   '当前请求附有实时检索结果。优先使用这些资料说明近期新闻，并在相关卡片中给出来源 URL 和发布时间。',
   '不要把检索摘要当作来源，不要捏造来源、发布日期、引文或研究数据。材料不足时明确说明范围。',
-  '每张卡片应有具体解释、背景或影响。只返回严格 JSON，不使用代码围栏。结构为 {"title":"本版标题","units":[{"title":"标题","summary":"一句摘要","content":"正文"}]}。',
+  '每张卡片应有具体解释、背景或影响。只返回严格 JSON，不使用代码围栏。结构为 {"title":"本版标题","units":[{"title":"标题","summary":"一句摘要","content":"正文","kicker":"可选眉题","bodyMd":"可选 Markdown 正文","whyDidISeeThis":"可选推荐原因","emoji":"可选表情","category":"可选分类","connectorAttribution":"联网搜索","isReflective":false,"stats":[{"label":"来源","value":"2"}],"attachment":{"kind":"none"},"origin":"generated"}]}。',
   '使用简体中文，每张正文约 150 到 350 字。',
 ].join('\n');
 
@@ -78,7 +78,7 @@ export function createFeedRuntime({generate = generateFeedEdition, ...storeOptio
   let currentAbort;
   let closed = false;
   store.on('changed', () => runtime.emit('changed', {scope: 'feed'}));
-  for (const method of ['preferences', 'setPrompt', 'list', 'snapshot', 'markRead', 'react']) {
+  for (const method of ['preferences', 'setPrompt', 'list', 'snapshot', 'getEdition', 'markRead', 'react', 'recordSeen', 'recordTap']) {
     runtime[method] = (...args) => store[method](...args);
   }
   runtime.startGeneration = () => {

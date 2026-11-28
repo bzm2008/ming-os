@@ -49,6 +49,7 @@ if [[ $mode = desktop ]]; then
             -type f ! -name '*.md' ! -name package-lock.json -print0)
     done
     cp -p "$source/app-chat/ming-update.mjs" "$agent/app-chat/"
+    node "$source/bin/write-update-config.mjs" "$agent/app-chat"
     cp -R "$source/app-editor/dist" "$agent/app-editor/"
     node --input-type=module -e "import fs from 'node:fs'; const [p,v] = process.argv.slice(1);
       const d = JSON.parse(fs.readFileSync(p)); fs.writeFileSync(p, JSON.stringify({...d, productName: 'Ming Tea', version: v}));" \
