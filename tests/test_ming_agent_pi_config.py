@@ -63,7 +63,8 @@ def test_search_web_tool_forwards_a_cancellable_request_and_surfaces_plain_error
         const tool = tools.get('search_web');
         assert.ok(tool);
         assert.deepEqual(tool.parameters.required, ['query', 'topic', 'depth']);
-        assert.deepEqual(tool.parameters.properties.topic.enum, ['news']);
+        assert.deepEqual(tool.parameters.properties.topic.enum, ['general', 'news', 'finance']);
+        assert.equal(tool.parameters.properties.query.maxLength, 500);
         assert.deepEqual(tool.parameters.properties.depth.enum, ['ultra-fast', 'fast', 'basic', 'advanced']);
         const controller = new AbortController();
         const input = {query: 'latest AI news', topic: 'news', depth: 'advanced'};
@@ -84,8 +85,10 @@ def test_search_web_tool_forwards_a_cancellable_request_and_surfaces_plain_error
 def test_informational_cli_needs_no_writable_state(tmp_path, option):
     unavailable = tmp_path / "unavailable"
     unavailable.write_text("no state can be created beneath this file")
-    result = subprocess.run([str(ROOT / "bin/pi"), option], cwd=ROOT, capture_output=True, text=True,
-                            env={**os.environ, "MING_AGENT_STATE_DIR": str(unavailable / "state")}, timeout=15)
+    result = subprocess.run(
+        [str(ROOT / "bin/pi"), option], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        universal_newlines=True, env={**os.environ, "MING_AGENT_STATE_DIR": str(unavailable / "state")}, timeout=15,
+    )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip()
 
