@@ -5,6 +5,7 @@ const labels = {
   waiting: '等待确认',
   completed: '已完成',
   failed: '处理失败',
+  acknowledged: '已收到回复',
 };
 const taskPresentations = [
   { kind: 'image', match: /image|imagegen|illustrat|draw|paint|图像|图片|绘图|画/u, prop: '🎨', action: '正在画画' },
@@ -13,7 +14,7 @@ const taskPresentations = [
   { kind: 'research', match: /search|browse|fetch|research|搜索|浏览|检索/u, prop: '🔎', action: '正在查找资料' },
   { kind: 'code', match: /code|app|file|shell|terminal|ming_create|edit_app|代码|应用|文件/u, prop: '🛠️', action: '正在制作' },
 ];
-const moods = { idle: '🙂', thinking: '🤔', working: '😊', waiting: '🙋', completed: '🥳', failed: '😟' };
+const moods = { idle: '🙂', thinking: '🤔', working: '😊', waiting: '🙋', completed: '🥳', failed: '😟', acknowledged: '😊' };
 const stylesheet = new URL('./pet.css', import.meta.url).href;
 let nextPetId = 0;
 
@@ -81,8 +82,13 @@ export function mountPet(el, { state = 'idle', onLocate } = {}) {
   let destroyed = false;
 
   function refreshMotion() {
-    root.dataset.motion = presented && !document.hidden && !collapsed && !staticMode &&
-      !current.static && !reducedMotion?.matches ? 'on' : 'off';
+    const moving = presented && !document.hidden && !collapsed && !staticMode &&
+      !current.static && !reducedMotion?.matches;
+    root.dataset.motion = moving ? 'on' : 'off';
+    const action = current.action || 'idle';
+    const suffix = moving ? '.gif' : '-still.png';
+    const src = new URL('./assets/ming-tea-' + action + suffix, import.meta.url).href;
+    if (image.src !== src) image.src = src;
   }
 
   function update(next) {
@@ -93,11 +99,12 @@ export function mountPet(el, { state = 'idle', onLocate } = {}) {
     const toolName = String(value.toolName ?? '');
     const taskKind = value.taskKind ?? taskPresentations.find(item => item.match.test(toolName))?.kind ?? '';
     const presentation = taskPresentations.find(item => item.kind === taskKind);
-    current = { phase, taskId: value.taskId, taskKind, static: value.static === true };
+    const animation = ['thinking', 'working'].includes(phase) && ['image', 'video', 'research'].includes(taskKind)
+      ? taskKind : phase;
+    current = { phase, taskId: value.taskId, taskKind, action: animation, static: value.static === true };
     if (root.dataset.state !== phase) {
       root.dataset.state = phase;
-      image.src = new URL('./assets/ming-tea-' + phase + '.webp', import.meta.url).href;
-      penguin.hidden = phase !== 'completed';
+      penguin.hidden = true;
     }
     root.dataset.task = taskKind || 'general';
     root.dataset.mood = phase;

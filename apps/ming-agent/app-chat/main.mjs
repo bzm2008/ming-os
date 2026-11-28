@@ -39,6 +39,11 @@ const assets = new Map([
   ...['github','feishu','gitee'].map(provider => ['/assets/connector-' + provider + '.png', 'image/png']),
   ...['idle', 'thinking', 'working', 'waiting', 'completed', 'failed']
     .map(phase => ['/assets/ming-tea-' + phase + '.webp', 'image/webp']),
+  ...['idle', 'thinking', 'working', 'waiting', 'completed', 'failed', 'acknowledged', 'image', 'video', 'research']
+    .flatMap(action => [
+      ['/assets/ming-tea-' + action + '.gif', 'image/gif'],
+      ['/assets/ming-tea-' + action + '-still.png', 'image/png'],
+    ]),
 ]);
 const assetHeaders = {
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",

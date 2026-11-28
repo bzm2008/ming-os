@@ -1,4 +1,4 @@
-const CACHE = 'ming-im-hub-v7';
+const CACHE = 'ming-im-hub-v8';
 const CORE = ['/', '/app.js', '/conversation-state.mjs', '/error-utils.mjs', '/hosts-state.mjs', '/pet.mjs', '/pet.css', '/manifest.webmanifest'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(CORE)).then(() => self.skipWaiting()));

@@ -766,7 +766,9 @@ function renderEvents() {
   }
   const latest = steps[0];
   if (latest) {
-    const phase = latest.kind === 'approval' && latest.status === 'waiting' ? 'waiting' : latest.status === 'failed' ? 'failed' : latest.status === 'completed' ? 'completed' : latest.status === 'running' ? 'working' : 'idle';
+    const phase = latest.kind === 'approval' && latest.status === 'waiting' ? 'waiting' :
+      latest.kind === 'approval' && ['allowed', 'denied'].includes(latest.status) ? 'acknowledged' :
+        latest.status === 'failed' ? 'failed' : latest.status === 'completed' ? 'completed' : latest.status === 'running' ? 'working' : 'idle';
     setPetState(phase, statusLabels[latest.status] || '可以继续', latest.title || latest.toolName || (latest.kind === 'end' ? '本轮处理已结束' : '执行状态已同步'), latest);
   } else setPetState('idle', '可以开始', '消息和任务状态会显示在这里');
 }

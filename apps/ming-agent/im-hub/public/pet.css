@@ -212,18 +212,6 @@
 .ming-pet button.ming-pet__locate { color: var(--accent, #1e6451); }
 
 @media (prefers-reduced-motion: no-preference) {
-  .ming-pet[data-motion="on"][data-state="thinking"] .ming-pet__image {
-    animation: ming-pet-think 1.8s ease-in-out 2;
-  }
-
-  .ming-pet[data-motion="on"][data-state="working"] .ming-pet__image {
-    animation: ming-pet-work 1.5s ease-in-out 3;
-  }
-
-  .ming-pet[data-motion="on"][data-state="completed"] .ming-pet__image {
-    animation: ming-pet-done .55s ease-in-out;
-  }
-
   .ming-pet[data-motion="on"][data-task="image"] .ming-pet__prop,
   .ming-pet[data-motion="on"][data-task="video"] .ming-pet__prop {
     animation: ming-pet-prop 1.3s ease-in-out 3;
@@ -234,8 +222,5 @@
   }
 }
 
-@keyframes ming-pet-think { 50% { transform: rotate(-2deg); } }
-@keyframes ming-pet-work { 50% { transform: translateY(-3px); } }
-@keyframes ming-pet-done { 45% { transform: translateY(-5px) rotate(-2deg); } }
 @keyframes ming-pet-prop { 50% { transform: translateY(-3px) rotate(-7deg); } }
 @keyframes ming-pet-worry { 50% { transform: translateX(-2px); } }

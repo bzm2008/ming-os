@@ -39,7 +39,7 @@ function fixture() {
   return { document, host, control };
 }
 
-test('all six states render distinct labels and load a packaged WebP pose', async () => {
+test('pet states load their animated assets and a static first frame when motion is disabled', async () => {
   const { host, control } = fixture();
   const pet = mountPet(host);
   const labels = new Set();
@@ -49,9 +49,9 @@ test('all six states render distinct labels and load a packaged WebP pose', asyn
     assert.equal(control('status').getAttribute('role'), 'status');
     labels.add(control('status').textContent);
     const imageUrl = control('image').src;
-    assert.equal(imageUrl, new URL('../assets/ming-tea-' + phase + '.webp', import.meta.url).href);
+    assert.equal(imageUrl, new URL('../assets/ming-tea-' + phase + '.gif', import.meta.url).href);
     const image = await readFile(new URL(imageUrl));
-    assert.equal(image.toString('ascii', 8, 12), 'WEBP');
+    assert.equal(image.toString('ascii', 0, 3), 'GIF');
   }
   assert.equal(labels.size, 6);
   pet.update('unknown');
@@ -74,9 +74,11 @@ test('collapse keeps the current status and motion controls respect visibility',
   assert.equal(control('art').hidden, false);
   control('static').dispatchEvent(new Event('click'));
   assert.equal(root.dataset.motion, 'off');
+  assert.match(control('image').src, /ming-tea-waiting-still\.png$/u);
   assert.equal(control('static').getAttribute('aria-pressed'), 'true');
   control('static').dispatchEvent(new Event('click'));
   assert.equal(root.dataset.motion, 'on');
+  assert.match(control('image').src, /ming-tea-waiting\.gif$/u);
   document.hidden = true;
   document.dispatchEvent(new Event('visibilitychange'));
   assert.equal(root.dataset.motion, 'off');
@@ -110,7 +112,7 @@ test('locate uses the current task and a supplied callback takes precedence', ()
   second.update({phase: 'completed', taskId: 'fourth', static: true});
   art.dispatchEvent(new Event('click'));
   assert.deepEqual(located, {taskId: 'fourth', state: 'completed'});
-  assert.equal(control('penguin').hidden, false);
+  assert.equal(control('penguin').hidden, true);
   assert.equal(host.children[0].dataset.motion, 'off');
   second.update('working');
   assert.equal(control('penguin').hidden, true);
@@ -125,6 +127,7 @@ test('tool activity selects a task prop and phase-specific expression', () => {
   const root = host.children[0];
   assert.equal(root.dataset.task, 'image');
   assert.equal(root.dataset.mood, 'working');
+  assert.match(control('image').src, /ming-tea-image\.gif$/u);
   assert.equal(control('prop').textContent, '🎨');
   assert.match(control('status').textContent, /正在画画/u);
   assert.equal(control('expression').textContent, '😊');
@@ -136,5 +139,11 @@ test('tool activity selects a task prop and phase-specific expression', () => {
   assert.equal(pet.update({ phase: 'failed', taskKind: 'notification' }), undefined);
   assert.equal(root.dataset.mood, 'failed');
   assert.equal(control('expression').textContent, '😟');
+  pet.update({phase: 'working', toolName: 'search_web'});
+  assert.match(control('image').src, /ming-tea-research\.gif$/u);
+  pet.update({phase: 'working', taskKind: 'video'});
+  assert.match(control('image').src, /ming-tea-video\.gif$/u);
+  pet.update('acknowledged');
+  assert.match(control('image').src, /ming-tea-acknowledged\.gif$/u);
   pet.destroy();
 });

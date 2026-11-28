@@ -2011,8 +2011,11 @@ function paintInspector() {
   const state = waiting ? 'waiting' : liveRun ? 'running' :
     visible?.lastEnd?.status === 'completed' ? 'completed' : visible?.lastEnd?.status === 'failed' ? 'failed' : 'idle';
   const currentTool = [...activity].reverse().find(item => item.kind === 'tool');
+  const latestActivity = activity.at(-1);
+  const acknowledged = liveRun && latestActivity?.kind === 'approval' &&
+    ['allowed', 'denied'].includes(visible.displayStatus(latestActivity));
   const petState = {
-    phase: liveRun && !activity.length ? 'thinking' : state,
+    phase: acknowledged ? 'acknowledged' : liveRun && !activity.length ? 'thinking' : state,
     taskId: activity.length ? inspectedRun : undefined,
     toolName: currentTool?.toolName,
   };
