@@ -2,12 +2,23 @@
 set -euo pipefail
 
 if [[ $(uname -s) != Darwin || $(uname -m) != arm64 || $# != 2 ]]; then
-    printf 'Usage on macOS arm64: %s VERSION /absolute/output.dmg\n' "$0" >&2
+    printf 'Usage on macOS arm64: %s VERSION /absolute/output.{dmg,pkg}\n' "$0" >&2
     exit 2
 fi
 version=$1
 output=$2
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $output = /* && ! -e $output ]]
+case "$output" in
+    *.dmg) ;;
+    *.pkg)
+        if [[ ${MING_TEA_MAC_UNSIGNED_PKG_PREVIEW:-0} != 1 &&
+              ( -z ${MING_TEA_MAC_SIGN_IDENTITY:-} || ${MING_TEA_MAC_SIGN_IDENTITY} = - ||
+                -z ${MING_TEA_MAC_INSTALLER_SIGN_IDENTITY:-} ) ]]; then
+            printf 'A release PKG requires both app and installer signing identities.\n' >&2
+            exit 2
+        fi ;;
+    *) printf 'Output must end in .dmg or .pkg.\n' >&2; exit 2 ;;
+esac
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.." && pwd)
 agent="$repo/apps/ming-agent"
@@ -85,5 +96,35 @@ ENTRY
     -c "Set :CFBundleShortVersionString $version" -c "Set :CFBundleVersion $version" "$app/Contents/Info.plist"
 codesign --force --deep --sign "${MING_TEA_MAC_SIGN_IDENTITY:--}" "$app"
 codesign --verify --deep --strict "$app"
-ln -s /Applications "$stage/image/Applications"
-hdiutil create -srcfolder "$stage/image" -volname 'Ming Tea' -format UDZO "$output"
+if [[ $output == *.pkg ]]; then
+    components="$stage/components.plist"
+    cat > "$components" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <array>
+    <dict>
+      <key>RootRelativeBundlePath</key>
+      <string>Ming Tea.app</string>
+      <key>BundleHasStrictIdentifier</key>
+      <true/>
+      <key>BundleIsRelocatable</key>
+      <false/>
+      <key>BundleIsVersionChecked</key>
+      <true/>
+      <key>BundleOverwriteAction</key>
+      <string>upgrade</string>
+    </dict>
+  </array>
+</plist>
+PLIST
+    package_args=(--root "$stage/image" --component-plist "$components" --install-location /Applications
+        --identifier systems.ming.tea.installer --version "$version")
+    if [[ -n ${MING_TEA_MAC_INSTALLER_SIGN_IDENTITY:-} ]]; then
+        package_args+=(--sign "$MING_TEA_MAC_INSTALLER_SIGN_IDENTITY")
+    fi
+    pkgbuild "${package_args[@]}" "$output"
+else
+    ln -s /Applications "$stage/image/Applications"
+    hdiutil create -srcfolder "$stage/image" -volname 'Ming Tea' -format UDZO "$output"
+fi

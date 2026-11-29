@@ -114,6 +114,10 @@ Windows x86_64 桌面分发目录必须在 Windows 主机上构建。先准备 E
 
 正式发布时，用 `bin/create-release-manifest.mjs spec.json latest.json` 对成品生成 SHA-256，并以 `MING_TEA_RELEASE_SIGNING_KEY_FILE` 指向的 Ed25519 私钥签名。规格包含 `version`、`notes` 和 `platforms`，每个目标填写本地 `file` 与正式 HTTPS 下载 `url`。Scallion 生产服务器保存 `latest.json`，更新接口与网站下载入口使用同一份签名清单。清单里的资产 URL 应指向直接返回文件的 HTTPS 地址，并以对应的安装包扩展名结尾。桌面和 Android 客户端在打开系统安装流程前会校验文件大小和 SHA-256。预览包不应登记到公开下载清单。
 
+macOS 更新可分发 `.pkg`。把 `package-macos.sh` 输出后缀设为 `.pkg`，设置 `MING_TEA_MAC_SIGN_IDENTITY` 和 `MING_TEA_MAC_INSTALLER_SIGN_IDENTITY`。安装器在用户确认后升级 `/Applications/Ming Tea.app`。仅做本地包结构检查时可设置 `MING_TEA_MAC_UNSIGNED_PKG_PREVIEW=1`。正式发行包仍需 Apple 公证。
+
+Android 正式 APK 使用已有的发行密钥。构建进程从 `MING_TEA_ANDROID_KEYSTORE`、`MING_TEA_ANDROID_STORE_PASSWORD`、`MING_TEA_ANDROID_KEY_ALIAS` 和 `MING_TEA_ANDROID_KEY_PASSWORD` 读取签名配置。运行 `:app:assembleRelease` 时用 `-PmingVersionName` 和 `-PmingVersionCode` 指定发行版本和递增版本号，并用 `-PmingReleasePublicKey` 配置更新验签公钥。
+
 官方 VPS 包的 systemd 服务需要受邀账户的 SCA 凭据、服务器签发的主机登记票据及已登记的主机 ID。将账户凭据 JSON 写入 `/etc/ming-tea/hosted-sca.json`、票据写入 `/etc/ming-tea/host-proof`，并在 `/etc/ming-tea/hosted.conf` 设置 `MING_TEA_OFFICIAL_HOST_ID`，文件由部署端保存。服务使用专属运行用户和状态目录，模型只获得联网搜索。真实供应商接入后，由开通控制面发放、更新和撤销这些凭据。
 
 要复用预置的 Electron 离线缓存，将 `ELECTRON_CACHE=/var/cache/ming-electron` 一并传给 `sudo env`。该路径必须在目标 chroot 内可访问，构建账号 `nobody` 需要能读取缓存并遍历其目录。如果希望缓存未命中时下载并写回，目录还需要可写。使用相同 `ELECTRON_MIRROR` 和目标 Linux 架构提前下载并保留 Electron 45.4.1 安装器生成的完整缓存目录结构。仅提供 Electron 缓存时，Node 和 npm 包仍需从配置的 npm 仓库获取。

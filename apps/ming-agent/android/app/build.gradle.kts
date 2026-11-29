@@ -5,6 +5,14 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val releaseSigning = listOf("MING_TEA_ANDROID_KEYSTORE", "MING_TEA_ANDROID_STORE_PASSWORD",
+    "MING_TEA_ANDROID_KEY_ALIAS", "MING_TEA_ANDROID_KEY_PASSWORD").associateWith {
+    providers.environmentVariable(it).orNull?.takeIf(String::isNotBlank)
+}
+require(releaseSigning.values.all { it == null } || releaseSigning.values.all { it != null }) {
+    "Configure all four Ming Tea Android release signing variables."
+}
+
 android {
     namespace = "systems.ming.assistant"
     compileSdk = 35
@@ -30,6 +38,16 @@ android {
     }
 
     buildFeatures { buildConfig = true }
+
+    if (releaseSigning.values.all { it != null }) {
+        val distributionKey = signingConfigs.create("distribution") {
+            storeFile = file(releaseSigning.getValue("MING_TEA_ANDROID_KEYSTORE")!!)
+            storePassword = releaseSigning.getValue("MING_TEA_ANDROID_STORE_PASSWORD")
+            keyAlias = releaseSigning.getValue("MING_TEA_ANDROID_KEY_ALIAS")
+            keyPassword = releaseSigning.getValue("MING_TEA_ANDROID_KEY_PASSWORD")
+        }
+        buildTypes.named("release") { signingConfig = distributionKey }
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
