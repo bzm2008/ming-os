@@ -15,7 +15,7 @@ import { createConnectorRuntime } from '../lib/connector-runtime.mjs';
 import { accountModelId, getAccount, getImSession, startLogin, pollLogin, logout, transcribeSpeech } from '../lib/sca-account.mjs';
 import { normalizeVerification } from './shell-security.mjs';
 import { LibraryFiles } from '../lib/library-files.mjs';
-import { checkMingUpdate } from './ming-update.mjs';
+import { checkMingUpdate, downloadMingUpdate } from './ming-update.mjs';
 import { normalizeHosts, hostIdPattern } from './workspace-view.mjs';
 
 const origin = 'ming-chat://ui';
@@ -499,6 +499,25 @@ handle('select-host', async hostId => {
     ...(hub.protocol === 'https:' ? {switchUrl: hub.origin + '/'} : {})};
 });
 handle('update-check', () => checkMingUpdate({ currentVersion: app.getVersion() }));
+let updateDownload;
+handle('update-download', expectedVersion => {
+  if (updateDownload) throw new Error('已有更新正在下载。');
+  updateDownload = (async () => {
+    // Revalidate the manifest in the main process. The renderer supplies only the version it displayed.
+    const update = await checkMingUpdate({currentVersion: app.getVersion()});
+    if (update.status !== 'update_available' || update.latestVersion !== expectedVersion) {
+      throw new Error('更新状态已变化，请重新检查。');
+    }
+    const file = await downloadMingUpdate(update, app.getPath('temp'));
+    const error = await shell.openPath(file);
+    if (error) {
+      shell.showItemInFolder(file);
+      return {opened: false};
+    }
+    return {opened: true};
+  })().finally(() => { updateDownload = undefined; });
+  return updateDownload;
+});
 handle('open-external', value => {
   const url = new URL(boundedText(value, 2048, '外部地址无效。'));
   if (url.protocol !== 'https:') throw new Error('只允许打开 HTTPS 地址。');

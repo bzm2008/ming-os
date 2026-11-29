@@ -258,7 +258,7 @@ export function mountSettings({ api, getSessionId, openAccount, useExternalText 
 
   async function updatesPanel() {
     const root = element('div', 'settings-page');
-    root.append(element('h3', '', '铭荼更新'), element('p', 'settings-description', '通过 Scallion 更新服务器检查版本，并校验安装包签名与 SHA-256。'));
+    root.append(element('h3', '', '铭荼更新'), element('p', 'settings-description', '从 Scallion 检查签名清单，下载并校验安装包后交给系统打开。'));
     const output = element('div', 'settings-section');
     output.append(element('p', 'settings-empty', '点击检查更新读取当前版本与发布清单。'));
     const check = button('dialog-action primary', '检查更新', async () => {
@@ -269,7 +269,13 @@ export function mountSettings({ api, getSessionId, openAccount, useExternalText 
         element('p', 'settings-description', updateMessage(result)),
       );
       if (result.status === 'update_available' && result.url) {
-        output.append(button('text-button', '打开下载地址', () => { void api.openExternal(result.url); }));
+        const download = button('dialog-action primary', '下载并打开安装包', async () => {
+          const outcome = await run(download, () => api.downloadUpdate(result.latestVersion));
+          if (outcome) output.append(element('p', 'settings-description', outcome.opened
+            ? '安装包已校验并打开，请按系统提示完成安装。'
+            : '安装包已校验，已在文件管理器中显示。'));
+        });
+        output.append(download);
       }
     });
     root.append(output, check);

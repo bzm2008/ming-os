@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
-import { generateKeyPairSync } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
-import { checkMingUpdate, compareVersions, targetKey, manifestUrlFromEnv, DEFAULT_MANIFEST_URL } from '../ming-update.mjs';
+import { checkMingUpdate, compareVersions, downloadMingUpdate, targetKey, manifestUrlFromEnv, DEFAULT_MANIFEST_URL } from '../ming-update.mjs';
 import { signReleaseManifest } from '../../lib/release-manifest.mjs';
 
 const keys = generateKeyPairSync('ed25519', {privateKeyEncoding: {type: 'pkcs8', format: 'pem'},
@@ -9,6 +12,24 @@ const keys = generateKeyPairSync('ed25519', {privateKeyEncoding: {type: 'pkcs8',
 const env = {MING_TEA_UPDATE_MANIFEST_URL: DEFAULT_MANIFEST_URL,
   MING_TEA_UPDATE_PUBLIC_KEY: keys.publicKey};
 const sha256 = 'a'.repeat(64);
+
+test('download returns only verified packages and removes a corrupt or oversized download', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'ming-update-test-'));
+  t.after(() => rm(directory, {recursive: true, force: true}));
+  const bytes = Buffer.from('signed package fixture');
+  const update = {status: 'update_available', target: 'darwin-aarch64', url: 'https://sca-hub.cn/download/fixture.dmg',
+    size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex')};
+  const before = await readdir(directory);
+  for (const bad of [Buffer.alloc(bytes.length), Buffer.alloc(bytes.length + 1), Buffer.alloc(bytes.length - 1)]) {
+    await assert.rejects(downloadMingUpdate(update, directory, {fetchImpl: async () => new Response(bad)}), /清单/u);
+    assert.deepEqual(await readdir(directory), before);
+  }
+  const file = await downloadMingUpdate(update, directory, {fetchImpl: async (_url, options) => {
+    assert.equal(options.redirect, 'error');
+    return new Response(bytes);
+  }});
+  assert.deepEqual(await readFile(file), bytes);
+});
 const manifest = signReleaseManifest({
   version: '1.2.0',
   notes: '修复会话恢复',

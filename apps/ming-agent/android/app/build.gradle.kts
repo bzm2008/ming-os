@@ -13,8 +13,8 @@ android {
         applicationId = "systems.ming.assistant"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = providers.gradleProperty("mingVersionCode").orNull?.toInt() ?: 1
+        versionName = providers.gradleProperty("mingVersionName").orNull ?: "0.1.0"
         // Ed25519 release public key as single-line base64 SPKI (-PmingReleasePublicKey=...). Empty: never claims "verified".
         val releaseKey = (project.findProperty("mingReleasePublicKey") as String?).orEmpty().filter { it.isLetterOrDigit() || it in "+/=" }
         buildConfigField("String", "MING_RELEASE_PUBLIC_KEY", "\"$releaseKey\"")

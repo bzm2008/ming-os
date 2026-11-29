@@ -112,7 +112,7 @@ Windows x86_64 桌面分发目录必须在 Windows 主机上构建。先准备 E
 
 脚本会验证版本、归档名和 SHA-256，调用 Windows `npm.cmd` 安装 x64 依赖，并输出包含 Node、Electron 和启动器的 `Ming Tea` 可分发目录。输出路径必须尚不存在。脚本不会在 macOS 上生成或模拟 Windows 包。
 
-正式发布时，用 `bin/create-release-manifest.mjs spec.json latest.json` 对成品生成 SHA-256，并以 `MING_TEA_RELEASE_SIGNING_KEY_FILE` 指向的 Ed25519 私钥签名。规格包含 `version`、`notes` 和 `platforms`，每个目标填写本地 `file` 与正式 HTTPS 下载 `url`。Scallion 生产服务器保存 `latest.json`，更新接口与网站下载入口使用同一份签名清单。当前客户端检查更新后打开下载地址，由用户手动安装。预览包不应登记到公开下载清单。
+正式发布时，用 `bin/create-release-manifest.mjs spec.json latest.json` 对成品生成 SHA-256，并以 `MING_TEA_RELEASE_SIGNING_KEY_FILE` 指向的 Ed25519 私钥签名。规格包含 `version`、`notes` 和 `platforms`，每个目标填写本地 `file` 与正式 HTTPS 下载 `url`。Scallion 生产服务器保存 `latest.json`，更新接口与网站下载入口使用同一份签名清单。清单里的资产 URL 应指向直接返回文件的 HTTPS 地址，并以对应的安装包扩展名结尾。桌面和 Android 客户端在打开系统安装流程前会校验文件大小和 SHA-256。预览包不应登记到公开下载清单。
 
 官方 VPS 包的 systemd 服务需要受邀账户的 SCA 凭据、服务器签发的主机登记票据及已登记的主机 ID。将账户凭据 JSON 写入 `/etc/ming-tea/hosted-sca.json`、票据写入 `/etc/ming-tea/host-proof`，并在 `/etc/ming-tea/hosted.conf` 设置 `MING_TEA_OFFICIAL_HOST_ID`，文件由部署端保存。服务使用专属运行用户和状态目录，模型只获得联网搜索。真实供应商接入后，由开通控制面发放、更新和撤销这些凭据。
 

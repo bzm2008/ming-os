@@ -893,7 +893,33 @@ class MainActivity : AppCompatActivity() {
                 .setMessage(result.message)
                 .setNegativeButton("关闭", null)
             result.actionUrl?.let { url ->
-                builder.setPositiveButton(if (result.verified) "在浏览器下载" else "查看官网") { _, _ ->
+                builder.setPositiveButton(if (result.verified) "下载并安装" else "查看官网") { _, _ ->
+                    if (result.verified) {
+                        showRunStatus("正在下载并校验更新…")
+                        updateJob = lifecycleScope.launch {
+                            try {
+                                val apk = updates.download(result, java.io.File(cacheDir, "updates"))
+                                val info = packageManager.getPackageArchiveInfo(apk.path, 0)
+                                if (info?.packageName != packageName) {
+                                    apk.delete()
+                                    throw java.io.IOException("安装包不属于铭荼")
+                                }
+                                val contentUri = androidx.core.content.FileProvider.getUriForFile(
+                                    this@MainActivity, "$packageName.updates", apk)
+                                startActivity(Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(contentUri, "application/vnd.android.package-archive")
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                })
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                showErrorBanner(error.message ?: "无法打开更新安装包")
+                            } finally {
+                                showRunStatus("")
+                            }
+                        }
+                        return@setPositiveButton
+                    }
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url.toString())))
                     } catch (_: ActivityNotFoundException) {

@@ -1,5 +1,11 @@
 import { platform as nodePlatform, arch as nodeArch } from 'node:process';
 import { readFileSync } from 'node:fs';
+import { createWriteStream } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { releaseAsset, verifyReleaseManifest } from '../lib/release-manifest.mjs';
 
 const DEFAULT_TIMEOUT_MS = 8_000;
@@ -114,6 +120,52 @@ export async function checkMingUpdate({
     return { status: 'unavailable', currentVersion, target: targetKey(platform, arch), error: error?.name === 'AbortError' ? '检查更新超时。' : '无法读取更新清单。' };
   } finally {
     clearTimeout(timer);
+  }
+}
+
+const packageExtensions = {
+  'darwin-aarch64': ['.dmg', '.pkg'],
+  'darwin-x86_64': ['.dmg', '.pkg'],
+  'linux-x86_64': ['.deb'],
+  'windows-x86_64': ['.msi', '.exe', '.zip'],
+};
+
+export async function downloadMingUpdate(update, directory, {fetchImpl = globalThis.fetch} = {}) {
+  const asset = releaseAsset(update);
+  if (update?.status !== 'update_available' || !asset) throw new Error('没有已验签的可用更新。');
+  const pathname = new URL(asset.url).pathname.toLowerCase();
+  const extension = packageExtensions[update.target]?.find(value => pathname.endsWith(value));
+  if (!extension) throw new Error('当前平台的更新包格式不受支持。');
+
+  const staging = await mkdtemp(join(directory, 'ming-update-'));
+  const file = join(staging, 'Ming-Tea' + extension);
+  const signal = AbortSignal.timeout(15 * 60_000);
+  try {
+    const response = await fetchImpl(asset.url, {redirect: 'error', signal,
+      headers: {'accept-encoding': 'identity'}});
+    if (!response.ok || !response.body) {
+      await response.body?.cancel();
+      throw new Error(`更新包下载失败（HTTP ${response.status}）。`);
+    }
+    const hash = createHash('sha256');
+    let received = 0;
+    const verifyChunk = new Transform({
+      transform(chunk, _encoding, callback) {
+        received += chunk.length;
+        if (received > asset.size) return callback(new Error('更新包大小与签名清单不符。'));
+        hash.update(chunk);
+        callback(null, chunk);
+      },
+    });
+    await pipeline(Readable.fromWeb(response.body), verifyChunk,
+      createWriteStream(file, {flags: 'wx', mode: 0o600}), {signal});
+    if (received !== asset.size || hash.digest('hex') !== asset.sha256) {
+      throw new Error('更新包大小或 SHA-256 与签名清单不符。');
+    }
+    return file;
+  } catch (error) {
+    await rm(staging, {recursive: true, force: true});
+    throw error;
   }
 }
 

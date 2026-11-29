@@ -1,6 +1,8 @@
 package systems.ming.assistant
 
 import android.util.Base64
+import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
@@ -12,6 +14,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.math.BigDecimal
 import java.security.KeyFactory
+import java.security.MessageDigest
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import java.util.concurrent.TimeUnit
@@ -20,7 +23,8 @@ internal data class MingUpdateResult(
     val message: String,
     val actionUrl: HttpUrl? = null,
     val sha256: String? = null,
-    val verified: Boolean = false
+    val verified: Boolean = false,
+    val size: Long? = null
 )
 
 /** Reads the Scallion release manifest. Only a manifest that passes Ed25519 verification is described as signed. */
@@ -29,6 +33,44 @@ internal class MingUpdateChecker(
     private val publicKey: String = BuildConfig.MING_RELEASE_PUBLIC_KEY
 ) {
     private val http = OkHttpClient.Builder().callTimeout(12, TimeUnit.SECONDS).followRedirects(false).build()
+    private val downloadHttp = http.newBuilder().callTimeout(10, TimeUnit.MINUTES).build()
+
+    suspend fun download(update: MingUpdateResult, directory: File): File = withContext(Dispatchers.IO) {
+        val url = update.actionUrl
+        val expectedSize = update.size ?: 0
+        require(update.verified && url != null && expectedSize > 0 && update.sha256 != null)
+        if (!directory.isDirectory && !directory.mkdirs()) throw IOException("无法创建更新目录")
+        val file = File.createTempFile("ming-tea-", ".apk", directory)
+        var valid = false
+        try {
+            val hash = MessageDigest.getInstance("SHA-256")
+            var received = 0L
+            val request = Request.Builder().url(url).header("Accept-Encoding", "identity").build()
+            downloadHttp.newCall(request).execute().use { response ->
+                val body = response.body
+                if (!response.isSuccessful || body == null) throw IOException("更新包下载失败")
+                body.byteStream().use { input ->
+                    file.outputStream().use { output ->
+                        val bytes = ByteArray(64 * 1024)
+                        while (true) {
+                            val count = input.read(bytes)
+                            if (count == -1) break
+                            received += count
+                            if (received > expectedSize) throw IOException("更新包大小与签名清单不符")
+                            hash.update(bytes, 0, count)
+                            output.write(bytes, 0, count)
+                        }
+                    }
+                }
+            }
+            val digest = hash.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            if (received != expectedSize || digest != update.sha256) throw IOException("更新包校验失败")
+            valid = true
+            file
+        } finally {
+            if (!valid) file.delete()
+        }
+    }
 
     suspend fun check(currentVersion: String): MingUpdateResult = withContext(Dispatchers.IO) {
         val manifest = try {
@@ -62,8 +104,8 @@ internal class MingUpdateChecker(
             asset == null -> MingUpdateResult("服务器最新版本 $latest 暂无 Android 安装包 · $note", verified = verified)
             !verified -> MingUpdateResult("服务器报告版本 $latest · $note\n请通过铭荼官网查看已发布的安装包",
                 "https://sca-hub.cn/ming-tea".toHttpUrl())
-            else -> MingUpdateResult("发现新版本 $latest（当前 $currentVersion）· $note\n下载后请核对 SHA-256：${asset.second}",
-                asset.first, asset.second, verified)
+            else -> MingUpdateResult("发现新版本 $latest（当前 $currentVersion）· $note\n下载后将自动校验安装包。",
+                asset.first, asset.second, verified, manifest.getJSONObject("platforms").getJSONObject("android-aarch64").getLong("size"))
         }
     }
 
