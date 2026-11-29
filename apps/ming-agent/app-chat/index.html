@@ -40,6 +40,7 @@
           <span class="chevron" aria-hidden="true">›</span>
         </button>
         <button class="icon-button settings-button" id="settings-button" type="button" aria-haspopup="dialog" aria-label="设置：记忆与连接" title="记忆与连接"><span class="gear-icon" aria-hidden="true"></span></button>
+        <button class="report-problem-button" id="report-problem-button" type="button">⚑ 报告问题</button>
       </div>
     </aside>
 
@@ -172,6 +173,16 @@
     <header><h2 id="resource-dialog-title">资源</h2><button class="icon-button" id="resource-close" type="button" aria-label="关闭资源详情">×</button></header>
     <div class="resource-detail" id="resource-detail"></div>
     <p class="dialog-status" id="resource-status" role="status" hidden></p>
+  </dialog>
+  <dialog class="account-dialog report-dialog" id="report-dialog" aria-labelledby="report-title">
+    <header><h2 id="report-title">报告问题</h2><button class="icon-button" id="report-close" type="button" aria-label="关闭报告问题">×</button></header>
+    <form id="report-form">
+      <label for="report-description">请描述遇到的问题</label>
+      <textarea id="report-description" rows="6" maxlength="2000" required placeholder="发生了什么？你预期看到什么？"></textarea>
+      <small>提交时会附带应用版本和平台。</small>
+      <p class="dialog-status" id="report-status" role="status" hidden></p>
+      <button class="dialog-action primary" id="report-submit" type="submit">提交问题</button>
+    </form>
   </dialog>
   <span id="live" class="visually-hidden" role="status" aria-live="polite"></span>
 </body>

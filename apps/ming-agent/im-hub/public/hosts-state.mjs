@@ -118,3 +118,10 @@ export function manifestSummary(manifest, verification) {
       `服务器报告最新版本 ${version}。浏览器未能验签（${verification === 'no_key' ? '网页未配置发布公钥' : '浏览器不支持 Ed25519'}），不提供下载链接，请在桌面端检查更新。`;
   return {status, version, text, assets, notes: status === 'verified' && typeof manifest.notes === 'string' ? manifest.notes.slice(0, 2000) : ''};
 }
+
+export async function verifiedDesktopRelease(manifest, publicKey) {
+  const result = manifestSummary(manifest, await verifyManifest(manifest, publicKey));
+  const targets = new Set(result.assets.map(asset => asset.target));
+  const desktopTargets = ['windows-x86_64', 'darwin-aarch64', 'linux-x86_64'];
+  return result.status === 'verified' && desktopTargets.every(target => targets.has(target)) ? result : null;
+}

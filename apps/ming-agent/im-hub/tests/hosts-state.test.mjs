@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, webcrypto } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { hostLabel, hostsFailure, manifestSummary, normalizeHosts, routingSummary, verifyManifest } from '../public/hosts-state.mjs';
+import { hostLabel, hostsFailure, manifestSummary, normalizeHosts, routingSummary, verifyManifest, verifiedDesktopRelease } from '../public/hosts-state.mjs';
 import { signReleaseManifest } from '../../lib/release-manifest.mjs';
 
 const desktop = {id: 'desk-123456789', kind: 'desktop', online: true, lastSeenAt: '2026-11-28T00:00:00.000Z'};
@@ -63,4 +63,19 @@ test('every element id used by the web client exists in index.html', async () =>
   assert.match(script, /'https:\/\/sca-hub\.cn\/api\/ming-tea\/update'/u);
   assert.doesNotMatch(script + html, /gitee/iu);
   assert.match(html, /prefers-reduced-motion:reduce/u);
+  assert.match(html, /id="update-panel"[^>]*\bhidden\b/u);
+});
+
+test('the web release entry requires a signed manifest covering the three desktop previews', async () => {
+  const {privateKey, publicKey} = generateKeyPairSync('ed25519', {
+    privateKeyEncoding: {type: 'pkcs8', format: 'pem'}, publicKeyEncoding: {type: 'spki', format: 'pem'},
+  });
+  const asset = {url: 'https://sca-hub.cn/downloads/ming-tea/setup.zip', sha256: 'a'.repeat(64), size: 10};
+  const platforms = {'windows-x86_64': asset, 'darwin-aarch64': asset, 'linux-x86_64': asset};
+  const manifest = signReleaseManifest({version: '1.2.0', platforms}, privateKey);
+  assert.equal((await verifiedDesktopRelease(manifest, publicKey)).assets.length, 3);
+  assert.equal(await verifiedDesktopRelease({...manifest, version: '1.2.1'}, publicKey), null);
+  assert.equal(await verifiedDesktopRelease(manifest, ''), null);
+  const incomplete = signReleaseManifest({version: '1.2.0', platforms: {'windows-x86_64': asset}}, privateKey);
+  assert.equal(await verifiedDesktopRelease(incomplete, publicKey), null);
 });

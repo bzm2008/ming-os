@@ -7,6 +7,32 @@ import org.json.JSONObject
 
 class MingScaClientTest {
     @Test
+    fun updaterAcceptsOrderedManifestSourcesAndLegacySingleUrl() {
+        assertEquals(
+            listOf("https://gitee.example/latest.json", "https://sca.example/update"),
+            MingUpdateChecker.parseManifestUrls(
+                "https://gitee.example/latest.json, https://sca.example/update, https://gitee.example/latest.json",
+                "https://legacy.example/update"
+            ).map { it.toString().trimEnd('/') }
+        )
+        assertEquals(
+            listOf("https://legacy.example/update"),
+            MingUpdateChecker.parseManifestUrls("", "https://legacy.example/update").map { it.toString().trimEnd('/') }
+        )
+    }
+
+    @Test
+    fun updaterRejectsNonHttpsAndCredentialBearingManifestSources() {
+        assertEquals(
+            listOf("https://good.example/update"),
+            MingUpdateChecker.parseManifestUrls(
+                "http://insecure.example/update,https://user:secret@bad.example/update,https://bad.example/update#fragment,https://good.example/update",
+                ""
+            ).map { it.toString().trimEnd('/') }
+        )
+    }
+
+    @Test
     fun scaErrorsKeepAuthenticationAndBillingOutcomesDistinct() {
         assertEquals(ScaLoginExpired::class.java, MingScaClient.mapScaHttpError(401, "expired", true)?.javaClass)
         assertEquals(ScaRequestDenied::class.java, MingScaClient.mapScaHttpError(403, "denied", true)?.javaClass)

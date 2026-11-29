@@ -3,6 +3,7 @@
   "name": "ming-im-hub",
   "main": "src/index.mjs",
   "compatibility_date": "2026-11-26",
+  "vars": { "SCA_FEEDBACK_ENABLED": "true" },
   "placement": { "mode": "smart" },
   "durable_objects": {
     "bindings": [

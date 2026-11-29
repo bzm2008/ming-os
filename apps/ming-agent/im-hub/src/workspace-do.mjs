@@ -12,7 +12,7 @@ function bounded(value, limit = 160) {
   return value.trim();
 }
 
-async function bodyJson(request, maxBytes = 2 * 1024 * 1024) {
+export async function bodyJson(request, maxBytes = 2 * 1024 * 1024) {
   let size = 0;
   const chunks = [];
   for await (const chunk of request.body || []) {
@@ -45,6 +45,9 @@ export class WorkspaceDO extends DurableObject {
       CREATE TABLE IF NOT EXISTS official_hosts (host_id TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS command_hosts (command_id TEXT PRIMARY KEY, host_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS main_run_hosts (run_id TEXT PRIMARY KEY, host_id TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS problem_reports (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, description TEXT NOT NULL,
+        platform TEXT NOT NULL, app_version TEXT NOT NULL, session_id TEXT, diagnostics TEXT NOT NULL, created_at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS problem_reports_user_created ON problem_reports(user_id,created_at DESC);
     `);
     const legacyHost = this.get('relay_host');
     const legacySeen = this.get('relay_seen', 0);
@@ -227,6 +230,26 @@ export class WorkspaceDO extends DurableObject {
       if (url.pathname === '/api/workspace' && request.method === 'GET') {
         this.ensureMain();
         return Response.json(this.workspace(this.defaultHost()));
+      }
+      if (url.pathname === '/api/feedback' && request.method === 'POST') {
+        const value = await bodyJson(request, 12 * 1024);
+        if (typeof value.description !== 'string' || !value.description.trim() || value.description.length > 4000 ||
+            typeof value.platform !== 'string' || !['windows', 'darwin', 'linux', 'web', 'android'].includes(value.platform) ||
+            typeof value.appVersion !== 'string' || value.appVersion.length > 80 ||
+            value.sessionId !== undefined && value.sessionId !== null && !validId(value.sessionId) ||
+            value.diagnostics !== undefined && (!value.diagnostics || typeof value.diagnostics !== 'object' || Array.isArray(value.diagnostics))) {
+          throw new Error('invalid_input');
+        }
+        const allowedDiagnosticKeys = new Set(['hostOnline', 'appVersion', 'screen', 'locale', 'osVersion']);
+        const diagnostics = Object.fromEntries(Object.entries(value.diagnostics || {}).filter(([key, item]) =>
+          allowedDiagnosticKeys.has(key) && (typeof item === 'string' && item.length <= 120 || typeof item === 'boolean')));
+        const id = crypto.randomUUID();
+        const createdAt = Date.now();
+        const userId = request.headers.get('x-ming-authenticated-user');
+        if (!userId || userId === 'legacy') return Response.json({error: 'unauthorized'}, {status: 401});
+        this.ctx.storage.sql.exec('INSERT INTO problem_reports VALUES(?,?,?,?,?,?,?,?)', id, userId, value.description.trim(),
+          value.platform, value.appVersion, value.sessionId || null, JSON.stringify(diagnostics), createdAt);
+        return Response.json({id, createdAt}, {status: 201, headers: {'Cache-Control': 'no-store'}});
       }
       if (url.pathname === '/api/workspace/action' && request.method === 'POST') {
         const value = await bodyJson(request, 16 * 1024);

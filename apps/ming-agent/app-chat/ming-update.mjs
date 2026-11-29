@@ -10,6 +10,7 @@ import { releaseAsset, verifyReleaseManifest } from '../lib/release-manifest.mjs
 
 const DEFAULT_TIMEOUT_MS = 8_000;
 const DEFAULT_MANIFEST_URL = 'https://sca-hub.cn/api/ming-tea/update';
+const DEFAULT_MIRROR_MANIFEST_URL = 'https://gitee.com/bai-sca/ming-tea-updates/raw/main/latest.json';
 
 function bundledValue(fileName) {
   try {
@@ -44,7 +45,23 @@ function compareVersions(left, right) {
 }
 
 function manifestUrlFromEnv(env = process.env) {
-  return String(env.MING_TEA_UPDATE_MANIFEST_URL || bundledValue('release-url') || DEFAULT_MANIFEST_URL).trim();
+  return manifestUrlsFromEnv(env)[0] || '';
+}
+
+function manifestUrlsFromEnv(env = process.env) {
+  const configured = String(env.MING_TEA_UPDATE_URLS || bundledValue('release-urls.json') || '').trim();
+  const legacy = String(env.MING_TEA_UPDATE_MANIFEST_URL || bundledValue('release-url') || '').trim();
+  let configuredUrls = [];
+  if (configured) {
+    try {
+      const parsed = JSON.parse(configured);
+      if (Array.isArray(parsed)) configuredUrls = parsed.map(value => String(value).trim()).filter(Boolean);
+    } catch {}
+    if (!configuredUrls.length) configuredUrls = configured.split(',').map(value => value.trim()).filter(Boolean);
+  }
+  const urls = configuredUrls.length ? configuredUrls : legacy ? [legacy] :
+    [DEFAULT_MIRROR_MANIFEST_URL, DEFAULT_MANIFEST_URL].filter(Boolean);
+  return [...new Set(urls)];
 }
 
 function publicKeyFromEnv(env = process.env) {
@@ -66,61 +83,59 @@ export async function checkMingUpdate({
   timeoutMs = DEFAULT_TIMEOUT_MS,
   fetchImpl = globalThis.fetch,
 } = {}) {
-  const manifestUrl = manifestUrlFromEnv(env);
-  if (!manifestUrl) return { status: 'not_configured', currentVersion, target: targetKey(platform, arch) };
+  const manifestUrls = manifestUrlsFromEnv(env);
+  if (!manifestUrls.length) return { status: 'not_configured', currentVersion, target: targetKey(platform, arch) };
   const publicKey = publicKeyFromEnv(env);
   if (typeof fetchImpl !== 'function') return { status: 'unavailable', currentVersion, target: targetKey(platform, arch), error: '当前运行时没有网络请求能力。' };
-
-  let url;
-  try {
-    url = validateUrl(manifestUrl);
-  } catch (error) {
-    return { status: 'invalid_config', currentVersion, target: targetKey(platform, arch), error: error.message };
-  }
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(500, Number(timeoutMs) || DEFAULT_TIMEOUT_MS));
-  try {
-    const response = await fetchImpl(url, { headers: { accept: 'application/json' }, signal: controller.signal });
-    if (!response.ok) {
-      const detail = await response.json().catch(() => ({}));
-      if (response.status === 404 && detail?.error?.code === 'ming_tea_release_not_published') {
-        return { status: 'not_published', currentVersion, target: targetKey(platform, arch),
-          error: detail.error.message || '生产服务器尚未发布更新清单。' };
+  const failures = [];
+  const failureKinds = [];
+  let notPublishedCount = 0;
+  for (const manifestUrl of manifestUrls) {
+    let url;
+    try { url = validateUrl(manifestUrl); }
+    catch (error) { failures.push(`${manifestUrl}：${error.message}`); failureKinds.push('invalid_config'); continue; }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.max(500, Number(timeoutMs) || DEFAULT_TIMEOUT_MS));
+    try {
+      const response = await fetchImpl(url, { headers: { accept: 'application/json' }, signal: controller.signal });
+      if (!response.ok) {
+        const detail = await response.json().catch(() => ({}));
+        const notPublished = response.status === 404 && detail?.error?.code === 'ming_tea_release_not_published';
+        if (notPublished) notPublishedCount += 1;
+        failures.push(`${url.host}：${notPublished ? '尚未发布更新清单' : `HTTP ${response.status}`}`);
+        failureKinds.push(notPublished ? 'not_published' : 'unavailable');
+        continue;
       }
-      return { status: 'unavailable', currentVersion, target: targetKey(platform, arch), error: `更新清单返回 HTTP ${response.status}。` };
-    }
-    if (!publicKey) {
-      await response.body?.cancel();
-      return { status: 'invalid_config', currentVersion, target: targetKey(platform, arch),
-        error: '未配置可信的铭荼发布公钥。' };
-    }
-    const manifest = await response.json();
-    if (!verifyReleaseManifest(manifest, publicKey)) return {
-      status: 'invalid_manifest', currentVersion, target: targetKey(platform, arch), error: '更新清单签名无效。',
-    };
-    const latestVersion = String(manifest?.version || '').trim();
-    const comparison = compareVersions(latestVersion, currentVersion);
-    if (!latestVersion || comparison === null) return { status: 'invalid_manifest', currentVersion, target: targetKey(platform, arch), error: '更新清单缺少有效版本号。' };
-    const target = targetKey(platform, arch);
-    const asset = target ? releaseAsset(manifest?.platforms?.[target]) : null;
-    if (!asset) return { status: 'unsupported_target', currentVersion, latestVersion, target };
-    return {
-      status: comparison > 0 ? 'update_available' : 'up_to_date',
-      currentVersion,
-      latestVersion,
-      target,
-      notes: typeof manifest.notes === 'string' ? manifest.notes : '',
-      publishedAt: typeof manifest.pub_date === 'string' ? manifest.pub_date : '',
-      url: asset.url,
-      sha256: asset.sha256,
-      size: asset.size,
-    };
-  } catch (error) {
-    return { status: 'unavailable', currentVersion, target: targetKey(platform, arch), error: error?.name === 'AbortError' ? '检查更新超时。' : '无法读取更新清单。' };
-  } finally {
-    clearTimeout(timer);
+      if (!publicKey) {
+        await response.body?.cancel();
+        return { status: 'invalid_config', currentVersion, target: targetKey(platform, arch), error: '未配置可信的铭荼发布公钥。' };
+      }
+      const manifest = await response.json();
+      if (!verifyReleaseManifest(manifest, publicKey)) { failures.push(`${url.host}：更新清单签名无效`); failureKinds.push('invalid_manifest'); continue; }
+      const latestVersion = String(manifest?.version || '').trim();
+      const comparison = compareVersions(latestVersion, currentVersion);
+      if (!latestVersion || comparison === null) { failures.push(`${url.host}：清单缺少有效版本号`); failureKinds.push('invalid_manifest'); continue; }
+      const target = targetKey(platform, arch);
+      const asset = target ? releaseAsset(manifest?.platforms?.[target]) : null;
+      if (!asset) { failures.push(`${url.host}：清单未包含 ${target || '当前'} 平台`); failureKinds.push('unsupported_target'); continue; }
+      return {
+        status: comparison > 0 ? 'update_available' : 'up_to_date', currentVersion, latestVersion, target,
+        notes: typeof manifest.notes === 'string' ? manifest.notes : '',
+        publishedAt: typeof manifest.pub_date === 'string' ? manifest.pub_date : '',
+        url: asset.url, sha256: asset.sha256, size: asset.size, sourceUrl: url.href,
+        fallbackUsed: manifestUrls.indexOf(manifestUrl) > 0,
+      };
+    } catch (error) {
+      failures.push(`${url.host}：${error?.name === 'AbortError' ? '检查更新超时' : '无法读取更新清单'}`);
+      failureKinds.push('unavailable');
+    } finally { clearTimeout(timer); }
   }
+  if (notPublishedCount === manifestUrls.length) return { status: 'not_published', currentVersion, target: targetKey(platform, arch),
+    error: '生产服务器尚未发布更新清单。' };
+  if (failureKinds.length === 1 && ['invalid_manifest', 'unsupported_target'].includes(failureKinds[0]))
+    return { status: failureKinds[0], currentVersion, target: targetKey(platform, arch), error: failures[0] };
+  return { status: 'unavailable', currentVersion, target: targetKey(platform, arch),
+    error: `所有更新来源均不可用。${failures.join('；')}` };
 }
 
 const packageExtensions = {
@@ -169,4 +184,5 @@ export async function downloadMingUpdate(update, directory, {fetchImpl = globalT
   }
 }
 
-export { compareVersions, manifestUrlFromEnv, publicKeyFromEnv, targetKey, DEFAULT_MANIFEST_URL };
+export { compareVersions, manifestUrlFromEnv, manifestUrlsFromEnv, publicKeyFromEnv, targetKey,
+  DEFAULT_MANIFEST_URL, DEFAULT_MIRROR_MANIFEST_URL };

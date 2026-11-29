@@ -26,15 +26,20 @@ android {
         // Ed25519 release public key as single-line base64 SPKI (-PmingReleasePublicKey=...). Empty: never claims "verified".
         val releaseKey = (project.findProperty("mingReleasePublicKey") as String?).orEmpty().filter { it.isLetterOrDigit() || it in "+/=" }
         buildConfigField("String", "MING_RELEASE_PUBLIC_KEY", "\"$releaseKey\"")
-        val updateUrl = (project.findProperty("mingUpdateManifestUrl") as String?)
+        val legacyUpdateUrl = (project.findProperty("mingUpdateManifestUrl") as String?)
             ?: System.getenv("MING_TEA_UPDATE_MANIFEST_URL")
-            ?: "https://sca-hub.cn/api/ming-tea/update"
-        val updateUri = URI(updateUrl)
-        require(updateUri.scheme == "https" && updateUri.host != null && updateUri.userInfo == null && updateUri.fragment == null) {
-            "Update manifest must use a credential-free HTTPS URL"
-        }
-        val escapedUpdateUrl = updateUrl.replace("\\", "\\\\").replace("\"", "\\\"")
-        buildConfigField("String", "MING_UPDATE_MANIFEST_URL", "\"$escapedUpdateUrl\"")
+        val updateUrlsRaw = (project.findProperty("mingUpdateManifestUrls") as String?)
+            ?: System.getenv("MING_TEA_UPDATE_URLS")
+            ?: legacyUpdateUrl
+            ?: "https://gitee.com/bai-sca/ming-tea-updates/raw/main/latest.json,https://sca-hub.cn/api/ming-tea/update"
+        val updateUrls = updateUrlsRaw.split(',').map(String::trim).filter(String::isNotEmpty).distinct()
+        require(updateUrls.isNotEmpty() && updateUrls.all { value ->
+            val updateUri = URI(value)
+            updateUri.scheme == "https" && updateUri.host != null && updateUri.userInfo == null && updateUri.fragment == null
+        }) { "Update manifest URLs must be credential-free HTTPS URLs" }
+        val escapedUpdateUrls = updateUrls.joinToString(",") { it.replace("\\", "\\\\").replace("\"", "\\\"") }
+        buildConfigField("String", "MING_UPDATE_MANIFEST_URLS", "\"$escapedUpdateUrls\"")
+        buildConfigField("String", "MING_UPDATE_MANIFEST_URL", "\"${updateUrls.first()}\"")
     }
 
     buildFeatures { buildConfig = true }

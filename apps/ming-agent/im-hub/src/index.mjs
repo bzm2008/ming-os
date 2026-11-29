@@ -1,6 +1,6 @@
 import { ConversationDO } from './conversation-do.mjs';
 import { BindingDO } from './binding-do.mjs';
-import { WorkspaceDO } from './workspace-do.mjs';
+import { WorkspaceDO, bodyJson } from './workspace-do.mjs';
 import { constantTimeEqual, requestToken, validId } from './protocol.mjs';
 import { conversationName, verifyImSessionToken } from './session-auth.mjs';
 
@@ -34,8 +34,34 @@ export default {
       // The archive retains its original sequence space and authenticated account.
       return durableObject(env.CONV, conversationName(identity.userId, session)).fetch(url.href);
     }
-    const workspacePaths = new Set(['/ws', '/api/sessions', '/api/hosts', '/api/history', '/api/workspace', '/api/workspace/action', '/api/relay/sync']);
+    if (url.pathname === '/api/feedback' && request.method === 'POST' && env.SCA_FEEDBACK_ENABLED === 'true') {
+      if (identity.scope !== 'im:connect') return jsonError(403, 'forbidden', '问题反馈需要用户会话。');
+      let value;
+      try { value = await bodyJson(request, 16 * 1024); }
+      catch (error) { return jsonError(error.message === 'too_large' ? 413 : 400, 'invalid_input', '反馈格式无效或内容过长。'); }
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return jsonError(400, 'invalid_input', '反馈格式无效。');
+      const {description, platform, appVersion} = value;
+      try {
+        const response = await fetch('https://sca-hub.cn/api/ming-agent/auth/im/feedback', {
+          method: 'POST', body: JSON.stringify({description, platform, appVersion}),
+          redirect: 'manual', signal: AbortSignal.timeout(8000),
+          headers: {Authorization: `Bearer ${identity.token}`, 'content-type': 'application/json'},
+        });
+        if (response.status >= 300 && response.status < 400) {
+          await response.body?.cancel();
+          return jsonError(503, 'feedback_unavailable', '反馈暂时无法保存，请稍后重试。');
+        }
+        return response;
+      } catch (error) {
+        console.warn('SCA feedback request failed', {name: error.name});
+        return jsonError(503, 'feedback_unavailable', '反馈暂时无法保存，请稍后重试。');
+      }
+    }
+    const workspacePaths = new Set(['/ws', '/api/sessions', '/api/hosts', '/api/history', '/api/workspace', '/api/workspace/action', '/api/relay/sync', '/api/feedback']);
     if (workspacePaths.has(url.pathname)) {
+      if (url.pathname === '/api/feedback' && identity.scope !== 'im:connect') {
+        return jsonError(403, 'forbidden', '问题反馈需要用户会话。');
+      }
       if (url.pathname === '/api/relay/sync' && identity.scope !== 'im:relay') {
         return jsonError(403, 'forbidden', '当前会话无法连接桌面执行服务。');
       }

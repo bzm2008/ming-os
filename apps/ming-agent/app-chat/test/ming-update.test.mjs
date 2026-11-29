@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { checkMingUpdate, compareVersions, downloadMingUpdate, targetKey, manifestUrlFromEnv, DEFAULT_MANIFEST_URL } from '../ming-update.mjs';
+import { checkMingUpdate, compareVersions, downloadMingUpdate, targetKey, manifestUrlFromEnv, manifestUrlsFromEnv, DEFAULT_MANIFEST_URL, DEFAULT_MIRROR_MANIFEST_URL } from '../ming-update.mjs';
 import { signReleaseManifest } from '../../lib/release-manifest.mjs';
 
 const keys = generateKeyPairSync('ed25519', {privateKeyEncoding: {type: 'pkcs8', format: 'pem'},
@@ -45,10 +45,52 @@ test('版本比较与平台映射稳定', () => {
   assert.equal(targetKey('darwin', 'arm64'), 'darwin-aarch64');
 });
 
-test('默认检查清单来自 Scallion 更新服务器，允许显式覆盖', () => {
-  assert.equal(manifestUrlFromEnv({}), DEFAULT_MANIFEST_URL);
+test('默认检查清单优先来自 Gitee，主站作为回退，允许显式覆盖', () => {
+  assert.equal(manifestUrlFromEnv({}), DEFAULT_MIRROR_MANIFEST_URL);
+  assert.deepEqual(manifestUrlsFromEnv({}), [DEFAULT_MIRROR_MANIFEST_URL, DEFAULT_MANIFEST_URL]);
   assert.match(DEFAULT_MANIFEST_URL, /^https:\/\/sca-hub\.cn\//u);
   assert.equal(manifestUrlFromEnv({MING_TEA_UPDATE_MANIFEST_URL: 'https://example.test/update'}), 'https://example.test/update');
+  assert.deepEqual(manifestUrlsFromEnv({MING_TEA_UPDATE_URLS: 'https://a.test/latest.json, https://b.test/latest.json'}), ['https://a.test/latest.json', 'https://b.test/latest.json']);
+});
+
+test('Gitee 不可达时回退主站并标记实际来源', async () => {
+  const calls = [];
+  const result = await checkMingUpdate({
+    env: {MING_TEA_UPDATE_URLS: 'https://gitee.test/latest.json,https://sca.test/update', MING_TEA_UPDATE_PUBLIC_KEY: keys.publicKey},
+    currentVersion: '1.0.0', platform: 'darwin', arch: 'arm64',
+    fetchImpl: async url => {
+      calls.push(url.href);
+      if (calls.length === 1) throw new TypeError('network down');
+      return {ok: true, json: async () => manifest};
+    },
+  });
+  assert.equal(result.status, 'update_available');
+  assert.equal(result.sourceUrl, 'https://sca.test/update');
+  assert.equal(result.fallbackUsed, true);
+  assert.deepEqual(calls, ['https://gitee.test/latest.json', 'https://sca.test/update']);
+});
+
+test('Gitee 签名无效时回退主站', async () => {
+  let calls = 0;
+  const result = await checkMingUpdate({
+    env: {MING_TEA_UPDATE_URLS: 'https://gitee.test/latest.json,https://sca.test/update', MING_TEA_UPDATE_PUBLIC_KEY: keys.publicKey},
+    currentVersion: '1.0.0', platform: 'darwin', arch: 'arm64',
+    fetchImpl: async () => ({ok: true, json: async () => calls++ === 0 ? {...manifest, manifest_signature: 'b'.repeat(86)} : manifest}),
+  });
+  assert.equal(result.status, 'update_available');
+  assert.equal(result.sourceUrl, 'https://sca.test/update');
+  assert.equal(result.fallbackUsed, true);
+});
+
+test('所有来源失败时返回聚合错误', async () => {
+  const result = await checkMingUpdate({
+    env: {MING_TEA_UPDATE_URLS: 'https://gitee.test/latest.json,https://sca.test/update', MING_TEA_UPDATE_PUBLIC_KEY: keys.publicKey},
+    currentVersion: '1.0.0', platform: 'darwin', arch: 'arm64',
+    fetchImpl: async () => ({ok: false, status: 503, json: async () => ({})}),
+  });
+  assert.equal(result.status, 'unavailable');
+  assert.match(result.error, /gitee\.test/u);
+  assert.match(result.error, /sca\.test/u);
 });
 
 test('生产服务器尚未发布清单时返回明确状态', async () => {

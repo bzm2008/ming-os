@@ -24,12 +24,14 @@ internal data class MingUpdateResult(
     val actionUrl: HttpUrl? = null,
     val sha256: String? = null,
     val verified: Boolean = false,
-    val size: Long? = null
+    val size: Long? = null,
+    val sourceUrl: HttpUrl? = null,
+    val fallbackUsed: Boolean = false
 )
 
 /** Reads the Scallion release manifest. Only a manifest that passes Ed25519 verification is described as signed. */
 internal class MingUpdateChecker(
-    private val manifestUrl: HttpUrl = BuildConfig.MING_UPDATE_MANIFEST_URL.toHttpUrl(),
+    private val manifestUrls: List<HttpUrl> = parseManifestUrls(BuildConfig.MING_UPDATE_MANIFEST_URLS, BuildConfig.MING_UPDATE_MANIFEST_URL),
     private val publicKey: String = BuildConfig.MING_RELEASE_PUBLIC_KEY
 ) {
     private val http = OkHttpClient.Builder().callTimeout(12, TimeUnit.SECONDS).followRedirects(false).build()
@@ -73,40 +75,52 @@ internal class MingUpdateChecker(
     }
 
     suspend fun check(currentVersion: String): MingUpdateResult = withContext(Dispatchers.IO) {
-        val manifest = try {
-            http.newCall(Request.Builder().url(manifestUrl).header("Accept", "application/json")
-                .header("Cache-Control", "no-store").build()).execute().use { response ->
-                if (response.code == 404) return@withContext MingUpdateResult("服务器尚未发布更新清单")
-                if (!response.isSuccessful) return@withContext MingUpdateResult("更新服务器返回 HTTP ${response.code}")
-                val raw = response.body?.string().orEmpty()
-                if (raw.length > 256 * 1024) return@withContext MingUpdateResult("更新清单过大，已忽略")
-                JSONObject(raw)
+        if (manifestUrls.isEmpty()) return@withContext MingUpdateResult("未配置更新清单地址")
+        val failures = mutableListOf<String>()
+        var notPublished = 0
+        for ((index, manifestUrl) in manifestUrls.withIndex()) {
+            try {
+                val response = http.newCall(Request.Builder().url(manifestUrl).header("Accept", "application/json")
+                    .header("Cache-Control", "no-store").build()).execute()
+                response.use {
+                    if (it.code == 404) { notPublished++; failures += "${manifestUrl.host}: 尚未发布更新清单"; return@use }
+                    if (!it.isSuccessful) { failures += "${manifestUrl.host}: HTTP ${it.code}"; return@use }
+                    val raw = it.body?.string().orEmpty()
+                    if (raw.length > 256 * 1024) { failures += "${manifestUrl.host}: 更新清单过大"; return@use }
+                    val manifest = try { JSONObject(raw) } catch (_: org.json.JSONException) {
+                        failures += "${manifestUrl.host}: 更新清单格式无效"; return@use
+                    }
+                    val verification = verify(manifest)
+                    if (verification == Verification.INVALID) { failures += "${manifestUrl.host}: 更新清单签名无效"; return@use }
+                    val latest = manifest.optString("version")
+                    val comparison = compareVersions(latest, currentVersion)
+                    if (comparison == null) { failures += "${manifestUrl.host}: 清单缺少有效版本号"; return@use }
+                    val verified = verification == Verification.VERIFIED
+                    val platform = manifest.optJSONObject("platforms")?.optJSONObject("android-aarch64")
+                    val asset = platform?.let(::asset)
+                    if (asset == null) { failures += "${manifestUrl.host}: 暂无 Android 安装包"; return@use }
+                    val note = when (verification) {
+                        Verification.VERIFIED -> "清单 Ed25519 签名已验证"
+                        Verification.NO_KEY -> "未验签：此安装包未内置发布公钥"
+                        else -> "未验签：此系统不支持 Ed25519 校验"
+                    }
+                    val sourceNote = " · 来源 ${manifestUrl.host}" + if (index > 0) "（已从备用来源恢复）" else ""
+                    val base = if (comparison <= 0) "已是最新版本（当前 $currentVersion，服务器 $latest）" else "发现新版本 $latest（当前 $currentVersion）"
+                    val message = when {
+                        comparison <= 0 -> "$base · $note$sourceNote"
+                        !verified -> "服务器报告版本 $latest · $note$sourceNote\n请通过铭荼官网查看已发布的安装包"
+                        else -> "$base · $note$sourceNote\n下载后将自动校验安装包。"
+                    }
+                    val action = if (comparison > 0 && verified) asset.first else if (comparison > 0) "https://sca-hub.cn/ming-tea".toHttpUrl() else null
+                    return@withContext MingUpdateResult(message, action, asset.second, verified,
+                        platform.optLong("size"), manifestUrl, index > 0)
+                }
+            } catch (_: java.io.IOException) {
+                failures += "${manifestUrl.host}: 无法连接"
             }
-        } catch (_: java.io.IOException) {
-            return@withContext MingUpdateResult("无法连接 Scallion 更新服务器")
-        } catch (_: org.json.JSONException) {
-            return@withContext MingUpdateResult("更新清单格式无效")
         }
-        val verification = verify(manifest)
-        if (verification == Verification.INVALID) return@withContext MingUpdateResult("更新清单签名无效，已忽略其中的下载地址")
-        val latest = manifest.optString("version")
-        val comparison = compareVersions(latest, currentVersion)
-            ?: return@withContext MingUpdateResult("更新清单缺少有效版本号")
-        val verified = verification == Verification.VERIFIED
-        val asset = manifest.optJSONObject("platforms")?.optJSONObject("android-aarch64")?.let(::asset)
-        val note = when (verification) {
-            Verification.VERIFIED -> "清单 Ed25519 签名已验证"
-            Verification.NO_KEY -> "未验签：此安装包未内置发布公钥"
-            else -> "未验签：此系统不支持 Ed25519 校验"
-        }
-        when {
-            comparison <= 0 -> MingUpdateResult("已是最新版本（当前 $currentVersion，服务器 $latest）· $note", verified = verified)
-            asset == null -> MingUpdateResult("服务器最新版本 $latest 暂无 Android 安装包 · $note", verified = verified)
-            !verified -> MingUpdateResult("服务器报告版本 $latest · $note\n请通过铭荼官网查看已发布的安装包",
-                "https://sca-hub.cn/ming-tea".toHttpUrl())
-            else -> MingUpdateResult("发现新版本 $latest（当前 $currentVersion）· $note\n下载后将自动校验安装包。",
-                asset.first, asset.second, verified, manifest.getJSONObject("platforms").getJSONObject("android-aarch64").getLong("size"))
-        }
+        if (notPublished == manifestUrls.size) return@withContext MingUpdateResult("生产服务器尚未发布更新清单")
+        MingUpdateResult("所有更新来源均不可用：${failures.joinToString("；")}")
     }
 
     private enum class Verification { VERIFIED, INVALID, NO_KEY, UNSUPPORTED }
@@ -134,6 +148,10 @@ internal class MingUpdateChecker(
     }
 
     companion object {
+        fun parseManifestUrls(raw: String, legacy: String): List<HttpUrl> = (raw.split(',').map(String::trim).filter(String::isNotEmpty).ifEmpty {
+            listOf(legacy.trim()).filter(String::isNotEmpty)
+        }).mapNotNull { it.toHttpUrlOrNull()?.takeIf { url -> url.scheme == "https" && url.username.isEmpty() && url.password.isEmpty() && url.fragment == null } }.distinct()
+
         fun asset(value: JSONObject): Pair<HttpUrl, String>? {
             val url = value.optString("url").toHttpUrlOrNull() ?: return null
             val sha = value.optString("sha256")

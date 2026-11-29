@@ -55,6 +55,10 @@ test('renderer wiring: ids exist, desktop never switches hosts or opens remote m
   assert.deepEqual(used.filter(id => !ids.has(id) && !dynamic.has(id)), []);
   assert.match(preload, /hosts: \(\) => ipcRenderer\.invoke\('ming-chat:hosts'\)/u);
   assert.match(preload, /ming-chat:relay-status/u);
+  assert.match(html, /id="report-problem-button"/u);
+  assert.match(html, /id="report-form"/u);
+  assert.match(script, /api\.reportProblem\(\{description\}\)/u);
+  assert.match(preload, /reportProblem: payload => ipcRenderer\.invoke\('ming-chat:report-problem', payload\)/u);
   // The desktop renderer must not change the account default host or route the main chat remotely.
   assert.doesNotMatch(script, /selectHost|remoteMain|设为默认/u);
   assert.match(css, /prefers-reduced-motion: reduce/u);

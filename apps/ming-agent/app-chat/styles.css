@@ -54,6 +54,12 @@ button:focus-visible, summary:focus-visible, .chat-scroll:focus-visible, textare
 .history-icon { flex: none; width: .8rem; height: .64rem; border: 1px solid var(--subtle); border-radius: .18rem; position: relative; }
 .history-icon::after { content: ""; position: absolute; width: .19rem; height: .19rem; left: .14rem; bottom: -.13rem; transform: rotate(45deg); background: var(--shell); border-inline-end: 1px solid var(--subtle); border-block-end: 1px solid var(--subtle); }
 .sidebar-footer { margin-top: .45rem; padding-top: .6rem; border-top: 1px solid var(--line); }
+.report-problem-button { display: block; width: 100%; margin-top: .55rem; padding: .48rem .6rem; border: 1px solid #d9b9a4; border-radius: .55rem; background: #fff8f2; color: #804b2d; text-align: left; font: inherit; font-size: .8rem; font-weight: 650; }
+.report-problem-button:hover { background: #fff0e5; }
+.report-dialog form { display: grid; gap: .65rem; margin-top: .8rem; }
+.report-dialog label { display: grid; gap: .35rem; color: var(--muted); font-size: .8rem; }
+.report-dialog textarea { width: 100%; resize: vertical; min-height: 8rem; border: 1px solid var(--line-strong); border-radius: .55rem; background: var(--panel); padding: .65rem; font: inherit; line-height: 1.55; }
+.report-dialog small { color: var(--muted); font-size: .74rem; }
 .account-button { display: grid; grid-template-columns: 2rem minmax(0, 1fr) auto; width: 100%; gap: .5rem; align-items: center; text-align: left; padding: .42rem .36rem; background: none; border: 0; border-radius: .55rem; }
 .account-button:hover { background: var(--tint); }
 .account-button strong, .account-button small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

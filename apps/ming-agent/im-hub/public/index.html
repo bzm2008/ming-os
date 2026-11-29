@@ -41,7 +41,7 @@
     .archive-dialog .message-meta{margin-top:10px}
     .top-chip[data-tone="ok"] .connection-dot{background:#3b8c66}.top-chip[data-tone="warn"]{border-color:#e7cfa6;background:#fdf7ec;color:var(--warn)}.top-chip[data-tone="warn"] .connection-dot{background:#c98a2c}
     .host-panel{display:grid;gap:6px;padding-top:8px;border-top:1px solid var(--line)}.host-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:.8rem}.host-list{display:grid;gap:4px}.host-row{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--page);font-size:.78rem;cursor:pointer}.host-row:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}.host-row:has(input:disabled){cursor:default}.host-row input{accent-color:var(--accent);margin:0}.host-text{display:grid;min-width:0}.host-text strong{font-weight:620;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.host-text small{color:var(--muted);font-size:.7rem}.host-row .connection-dot{margin:0}
-    .update-panel{display:grid;gap:4px}.update-panel ul{margin:0;padding:0;list-style:none;display:grid;gap:4px}.update-panel li{display:grid;font-size:.76rem}.update-hash{font:500 .64rem/1.4 ui-monospace,monospace;color:var(--muted);overflow-wrap:anywhere}.update-notes{color:var(--muted);white-space:pre-wrap}
+    .update-panel{display:grid;gap:4px}.update-panel ul{margin:0;padding:0;list-style:none;display:grid;gap:4px}.update-panel li{display:grid;font-size:.76rem}.update-hash{font:500 .64rem/1.4 ui-monospace,monospace;color:var(--muted);overflow-wrap:anywhere}.update-notes{color:var(--muted);white-space:pre-wrap}.report-problem{width:100%;margin-top:10px;padding:9px 10px;border:1px solid #d9b9a4;border-radius:8px;background:#fff8f2;color:#804b2d;text-align:left;font-weight:650}.report-problem:hover{background:#fff0e5}.problem-form{display:grid;gap:9px;margin-top:12px}.problem-form textarea{width:100%;resize:vertical;border:1px solid var(--line-strong);border-radius:8px;padding:10px;background:var(--panel);line-height:1.5}.problem-form small{color:var(--muted);font-size:.78rem}.problem-form p{min-height:1.3em;margin:0;color:var(--muted);font-size:.82rem}.problem-form p[data-error="true"]{color:var(--danger)}
     @media(pointer:coarse){.nav button,.session-row,.new-chat,.small-button,.icon-button,.top-chip,.send,.stop-button,.connection-toggle,.host-row{min-height:44px}.model-menu select,.account-field select{min-height:40px}}
     @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
     @media(min-width:761px){.sidebar{grid-column:1}.workspace{grid-column:2}.inspector{grid-column:3}.sidebar,.workspace,.inspector{grid-row:1}.shell.hide-sidebar{--sidebar-width:0px}.shell.hide-sidebar .sidebar{display:none}.shell.hide-inspector{--inspector-width:0px}.shell.hide-inspector .inspector{display:none}}
@@ -66,6 +66,7 @@
       <div class="sessions" id="sessions" aria-label="会话列表"></div>
       <button class="new-chat" id="new-chat" type="button"><span class="nav-icon">＋</span>新建独立对话</button>
       <button class="session-row" id="open-archive" type="button" hidden><span>旧版历史记录</span><span class="session-badge">归档</span></button>
+      <button class="report-problem" id="report-problem-open" type="button"><span aria-hidden="true">⚑</span> 报告问题</button>
       <div class="sidebar-bottom">
         <button class="connection-toggle" id="connection-toggle" type="button" aria-expanded="true"><span><i class="connection-dot" id="connection-dot"></i><span id="connection-label">未连接</span></span><span>账户与设置 ⚙</span></button>
         <div class="settings" id="settings">
@@ -95,7 +96,7 @@
               <a id="android-download" href="/downloads/ming-assistant.apk" download hidden>▣ 下载 Android 应用</a>
               <small id="android-download-status" role="status">正在检查 Android 安装包…</small>
               <small>桌面、网页和 Android 共用 SCA 账户与主对话 main。</small>
-              <div class="update-panel"><button type="button" id="check-update">⟳ 检查铭荼更新</button><small id="update-status" role="status">直接读取 Scallion 更新服务器的签名清单。</small><ul id="update-assets"></ul></div>
+              <div class="update-panel" id="update-panel" hidden><button type="button" id="check-update">⟳ 检查铭荼更新</button><small id="update-status" role="status"></small><ul id="update-assets"></ul></div>
             </div>
           </div>
         </div>
@@ -133,6 +134,16 @@
     <p id="archive-status" class="page-caption" role="status"></p>
     <div id="archive-messages"></div>
     <button id="archive-more" class="small-button" type="button" hidden>加载后续记录</button>
+  </dialog>
+  <dialog id="problem-dialog" class="archive-dialog" aria-labelledby="problem-title">
+    <header><h2 id="problem-title">报告问题</h2><button class="icon-button" id="problem-close" type="button" aria-label="关闭">×</button></header>
+    <form id="problem-form" class="problem-form">
+      <label for="problem-description">请描述遇到的问题</label>
+      <textarea id="problem-description" required maxlength="2000" rows="6" placeholder="发生了什么？你预期看到什么？"></textarea>
+      <small>提交时会附带应用版本和平台。</small>
+      <p id="problem-status" role="status"></p>
+      <button class="small-button primary" id="problem-submit" type="submit">提交问题</button>
+    </form>
   </dialog>
   <script type="module" src="/app.js"></script>
 </body>

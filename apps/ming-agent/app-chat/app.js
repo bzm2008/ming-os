@@ -1209,6 +1209,37 @@ ui.accountButton.addEventListener('click', () => {
   if (!login) void loadAccount();
 });
 byId('account-close').addEventListener('click', () => ui.account.close());
+const reportDialog = byId('report-dialog');
+const reportForm = byId('report-form');
+const reportDescription = byId('report-description');
+const reportStatus = byId('report-status');
+const reportSubmit = byId('report-submit');
+byId('report-problem-button')?.addEventListener('click', () => {
+  setNotice(reportStatus);
+  reportDialog.showModal();
+  reportDescription.focus();
+});
+byId('report-close')?.addEventListener('click', () => reportDialog.close());
+reportForm?.addEventListener('submit', async event => {
+  event.preventDefault();
+  const description = reportDescription.value.trim();
+  if (!description) {
+    setNotice(reportStatus, '请先描述遇到的问题。', true);
+    reportDescription.focus();
+    return;
+  }
+  reportSubmit.disabled = true;
+  setNotice(reportStatus, '正在提交…');
+  try {
+    const result = await api.reportProblem({description});
+    setNotice(reportStatus, `问题已提交，反馈编号 ${result.id}。`);
+    reportDescription.value = '';
+  } catch (error) {
+    setNotice(reportStatus, messageOf(error), true);
+  } finally {
+    reportSubmit.disabled = false;
+  }
+});
 if (api) settings = mountSettings({
   api, getSessionId: () => activeId ?? home.mainId, openAccount: () => ui.accountButton.click(),
   useExternalText(source, text) {

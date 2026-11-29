@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('mingChat', {
   transcribe: (audioBase64, mimeType) => ipcRenderer.invoke('ming-chat:speech-transcribe', { audioBase64, mimeType }),
   checkUpdate: () => ipcRenderer.invoke('ming-chat:update-check'),
   downloadUpdate: version => ipcRenderer.invoke('ming-chat:update-download', version),
+  reportProblem: payload => ipcRenderer.invoke('ming-chat:report-problem', payload),
   hosts: () => ipcRenderer.invoke('ming-chat:hosts'),
   selectHost: hostId => ipcRenderer.invoke('ming-chat:select-host', hostId),
   onRelayStatus: callback => {

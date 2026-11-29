@@ -1,7 +1,7 @@
 import { conversationRows, executionSteps, activeRun } from './conversation-state.mjs';
 import { mountPet } from './pet.mjs';
 import { clientErrorMessage } from './error-utils.mjs';
-import { normalizeHosts, hostLabel, routingSummary, hostsFailure, verifyManifest, manifestSummary, desktopHosts, cloudHostPlaceholder,
+import { normalizeHosts, hostLabel, routingSummary, hostsFailure, verifiedDesktopRelease, desktopHosts, cloudHostPlaceholder,
   defaultModelId } from './hosts-state.mjs';
 
 const MAIN_SESSION_ID = 'main';
@@ -256,9 +256,10 @@ function renderHosts(message = '') {
   $('refresh-hosts').disabled = hostSwitching || !accountId;
 }
 
-async function checkUpdate() {
-  if (updateChecking) return;
+async function checkUpdate({showDownloads = false} = {}) {
+  if (!releasePublicKey || updateChecking) return;
   updateChecking = true;
+  const panel = $('update-panel');
   const status = $('update-status');
   const assets = $('update-assets');
   $('check-update').disabled = true;
@@ -267,13 +268,15 @@ async function checkUpdate() {
   try {
     const response = await fetch(updateManifestUrl, {headers: {accept: 'application/json'}, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10_000)});
     if (response.status === 404) {
-      status.textContent = '服务器尚未发布更新清单。';
+      panel.hidden = true;
       return;
     }
     if (!response.ok) throw new Error(`更新服务器返回 HTTP ${response.status}。`);
-    const manifest = await response.json();
-    const summary = manifestSummary(manifest, await verifyManifest(manifest, releasePublicKey));
+    const summary = await verifiedDesktopRelease(await response.json(), releasePublicKey);
+    panel.hidden = !summary;
+    if (!summary) return;
     status.textContent = summary.text;
+    if (!showDownloads) return;
     for (const asset of summary.assets) {
       const item = node('li');
       const link = node('a', '', `${asset.label} 安装包`);
@@ -1158,6 +1161,7 @@ function closeMobilePanels() {
 function openSettingsDrawer() {
   $('settings').hidden = false;
   $('connection-toggle').setAttribute('aria-expanded', 'true');
+  void checkUpdate();
   if (window.matchMedia('(max-width:760px)').matches) {
     shell.classList.remove('show-inspector');
     shell.classList.add('show-sidebar');
@@ -1269,7 +1273,36 @@ $('logout').addEventListener('click', logout);
 $('refresh-account').addEventListener('click', () => void refreshAccount());
 $('refresh-hosts').addEventListener('click', () => void refreshHosts());
 $('host-chip').addEventListener('click', openSettingsDrawer);
-$('check-update').addEventListener('click', () => void checkUpdate());
+$('check-update').addEventListener('click', () => void checkUpdate({showDownloads: true}));
+$('report-problem-open').addEventListener('click', () => {
+  $('problem-status').textContent = '';
+  $('problem-status').dataset.error = 'false';
+  $('problem-dialog').showModal();
+  $('problem-description').focus();
+});
+$('problem-close').addEventListener('click', () => $('problem-dialog').close());
+$('problem-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const description = $('problem-description').value.trim();
+  if (!description || description.length > 2000) return;
+  const submit = $('problem-submit');
+  const status = $('problem-status');
+  submit.disabled = true;
+  status.textContent = '正在提交…';
+  status.dataset.error = 'false';
+  try {
+    const result = await hubRequest('/api/feedback', {method: 'POST', body: JSON.stringify({
+      description, platform: 'web', appVersion: 'web',
+    })});
+    status.textContent = `已提交，反馈编号 ${result.id}。`;
+    $('problem-description').value = '';
+  } catch (error) {
+    status.textContent = clientErrorMessage(error, '提交失败，请检查连接后重试。');
+    status.dataset.error = 'true';
+  } finally {
+    submit.disabled = false;
+  }
+});
 $('reconnect-button')?.addEventListener('click', () => {
   if (!scaToken) { void startDeviceLogin(); return; }
   reconnectAttempt = 0;
@@ -1280,6 +1313,7 @@ $('settings-model-select')?.addEventListener('change', event => handleModelChang
 $('connection-toggle').addEventListener('click', () => {
   $('settings').hidden = !$('settings').hidden;
   $('connection-toggle').setAttribute('aria-expanded', String(!$('settings').hidden));
+  if (!$('settings').hidden) void checkUpdate();
 });
 $('settings-shortcut')?.addEventListener('click', openSettingsDrawer);
 $('font-toggle')?.addEventListener('click', () => {

@@ -136,6 +136,58 @@ test('each account receives a stable main conversation before creating optional 
   assert.equal(isolated.sessions[0].id, 'main');
 });
 
+test('problem reports require an SCA account, validate inputs, and stay isolated per account', async t => {
+  const mf = await createWorkspace(t);
+  const user = await ticket('feedback-user');
+  const other = await ticket('feedback-other');
+  const relay = await ticket('feedback-user', 'im:relay');
+  const legacy = await ticket('legacy');
+  const api = (token, body) => mf.dispatchFetch('https://im.test/api/feedback', {
+    method: 'POST', headers: {Authorization: `Bearer ${token}`, 'content-type': 'application/json'},
+    body: JSON.stringify(body),
+  });
+  const submitted = await api(user, {
+    description: '点击检查更新后没有反应。', platform: 'darwin', appVersion: '1.2.3', sessionId: 'main',
+    diagnostics: {hostOnline: true, osVersion: 'macOS 15', secret: 'must not be stored'},
+  });
+  assert.equal(submitted.status, 201);
+  const accepted = await submitted.json();
+  assert.match(accepted.id, /^[0-9a-f-]{36}$/u);
+  assert.equal(Number.isFinite(accepted.createdAt), true);
+
+  assert.equal((await api(relay, {description: 'relay 不应提交', platform: 'web', appVersion: '1'})).status, 403);
+  assert.equal((await api(other, {description: '', platform: 'web', appVersion: '1'})).status, 400);
+  assert.equal((await api(user, {description: 'x'.repeat(4001), platform: 'web', appVersion: '1'})).status, 400);
+  assert.equal((await api(user, {description: '问题', platform: 'plan9', appVersion: '1'})).status, 400);
+  assert.equal((await api(user, {description: '问题', platform: 'web', appVersion: '1', sessionId: 'bad id'})).status, 400);
+  assert.equal((await api(legacy, {description: '问题', platform: 'web', appVersion: '1'})).status, 401);
+  assert.equal((await mf.dispatchFetch('https://im.test/api/feedback', {method: 'POST',
+    headers: {'content-type': 'application/json'}, body: JSON.stringify({description: '匿名'})})).status, 401);
+});
+
+test('production feedback only forwards authenticated reports and returns the SCA receipt', async t => {
+  const user = await ticket('123');
+  const relay = await ticket('123', 'im:relay');
+  const received = [];
+  const mf = await createWorkspace(t, {feedbackService: async request => {
+    received.push({url: request.url, authenticated: request.headers.get('Authorization') === `Bearer ${user}`,
+      body: await request.json()});
+    return Response.json({id: '25'}, {status: 201});
+  }});
+  const send = (token, description) => mf.dispatchFetch('https://im.test/api/feedback', {
+    method: 'POST', headers: {Authorization: `Bearer ${token}`, 'content-type': 'application/json'},
+    body: JSON.stringify({description, platform: 'web', appVersion: 'web', sessionId: 'private-session'}),
+  });
+  assert.equal((await send('anonymous', 'test')).status, 401);
+  assert.equal((await send(relay, 'test')).status, 403);
+  assert.equal((await send(user, 'x'.repeat(17 * 1024))).status, 413);
+  const result = await send(user, '无法打开设置');
+  assert.equal(result.status, 201, JSON.stringify(received));
+  assert.deepEqual(await result.json(), {id: '25'});
+  assert.deepEqual(received, [{url: 'https://sca-hub.cn/api/ming-agent/auth/im/feedback', authenticated: true,
+    body: {description: '无法打开设置', platform: 'web', appVersion: 'web'}}]);
+});
+
 test('offline host history remains paginated and a replacement host cannot receive its new commands', {timeout: 40_000}, async t => {
   const mf = await createWorkspace(t);
   const user = await ticket('host-switch');

@@ -397,6 +397,24 @@ handle('connector', async (action, payload = {}) => {
 });
 
 handle('account', async options => publicAccount(await getAccount({refresh: options?.refresh === true})));
+handle('report-problem', async payload => {
+  const description = typeof payload?.description === 'string' ? payload.description.trim() : '';
+  if (!description || description.length > 2000) {
+    throw new Error('请输入不超过 2000 字的问题描述。');
+  }
+  const session = await getImSession({role: 'connect'});
+  const hub = new URL(session.hubUrl);
+  if (hub.protocol !== 'https:' && !(hub.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(hub.hostname)) ||
+      hub.username || hub.password || hub.search || hub.hash) throw new Error('SCA 返回的工作区地址无效。');
+  const response = await fetch(new URL('/api/feedback', hub), {
+    method: 'POST', headers: {Authorization: `Bearer ${session.token}`, 'content-type': 'application/json', accept: 'application/json'},
+    body: JSON.stringify({description, platform: process.platform, appVersion: app.getVersion()}),
+    cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(12000),
+  });
+  const value = await response.json().catch(() => ({}));
+  if (!response.ok || typeof value.id !== 'string') throw new Error(response.status === 401 ? 'SCA 登录已过期，请重新登录后提交。' : '问题提交失败，请检查连接后重试。');
+  return {id: value.id, createdAt: value.createdAt};
+});
 handle('model-get', async sessionId => {
   const session = id(sessionId);
   const previous = controller.getSessionModel(session);

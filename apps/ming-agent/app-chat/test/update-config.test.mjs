@@ -5,10 +5,11 @@ import { mkdtemp, mkdir, readFile, writeFile, copyFile, rm } from 'node:fs/promi
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
-import { productionManifestUrl, writeUpdateConfig } from '../../bin/write-update-config.mjs';
+import { giteeManifestUrl, productionManifestUrl, writeUpdateConfig } from '../../bin/write-update-config.mjs';
 import { signReleaseManifest } from '../../lib/release-manifest.mjs';
 
 test('packaged desktop updater reads the bundled server URL and verifies its bundled public key', async t => {
+  assert.equal(giteeManifestUrl, 'https://gitee.com/bai-sca/ming-tea-updates/raw/main/latest.json');
   const root = await mkdtemp(join(tmpdir(), 'ming-update-config-'));
   t.after(() => rm(root, {recursive: true, force: true}));
   const app = join(root, 'app-chat');
@@ -20,7 +21,8 @@ test('packaged desktop updater reads the bundled server URL and verifies its bun
   const keyFile = join(root, 'public.pem');
   await writeFile(keyFile, keys.publicKey);
   await writeUpdateConfig(app, {MING_TEA_UPDATE_PUBLIC_KEY_FILE: keyFile});
-  assert.equal((await readFile(join(app, 'release-url'), 'utf8')).trim(), productionManifestUrl);
+  assert.equal((await readFile(join(app, 'release-url'), 'utf8')).trim(), giteeManifestUrl);
+  assert.deepEqual(JSON.parse(await readFile(join(app, 'release-urls.json'), 'utf8')), [giteeManifestUrl, productionManifestUrl]);
   await copyFile(new URL('../ming-update.mjs', import.meta.url), join(app, 'ming-update.mjs'));
   await copyFile(new URL('../../lib/release-manifest.mjs', import.meta.url), join(root, 'lib', 'release-manifest.mjs'));
   const {checkMingUpdate} = await import(pathToFileURL(join(app, 'ming-update.mjs')));
@@ -29,7 +31,7 @@ test('packaged desktop updater reads the bundled server URL and verifies its bun
   }}, keys.privateKey);
   const result = await checkMingUpdate({env: {}, currentVersion: '1.0.0', platform: 'darwin', arch: 'arm64',
     fetchImpl: async url => {
-      assert.equal(url.href, productionManifestUrl);
+      assert.equal(url.href, giteeManifestUrl);
       return {ok: true, json: async () => manifest};
     }});
   assert.equal(result.status, 'update_available');
@@ -46,4 +48,12 @@ test('packaging rejects insecure update URLs and non-Ed25519 keys', async t => {
   const keyFile = join(root, 'public.pem');
   await writeFile(keyFile, keys.publicKey);
   await assert.rejects(writeUpdateConfig(join(root, 'app-chat'), {MING_TEA_UPDATE_PUBLIC_KEY_FILE: keyFile}), /Ed25519/u);
+});
+
+test('packaging accepts an explicit ordered mirror list', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'ming-update-config-list-'));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const app = join(root, 'app-chat');
+  await writeUpdateConfig(app, {MING_TEA_UPDATE_URLS: JSON.stringify(['https://mirror.test/latest.json', 'https://sca.test/update'])});
+  assert.deepEqual(JSON.parse(await readFile(join(app, 'release-urls.json'), 'utf8')), ['https://mirror.test/latest.json', 'https://sca.test/update']);
 });

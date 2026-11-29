@@ -100,7 +100,7 @@ sudo env npm_config_registry=https://registry.npmmirror.com/ \
 
 ## 铭荼客户端预览包
 
-先在本目录安装依赖，再在 `app-editor` 安装依赖并运行 `npm run build`。在 macOS arm64 上执行 `bin/package-macos.sh VERSION /absolute/path/Ming-Tea.dmg`。脚本打包 Node、Electron 和 SCA broker 所需的 Python，默认使用本地临时签名供试装。正式发布需要 Developer ID 签名及 Apple 公证。设置 `MING_TEA_UPDATE_MANIFEST_URL` 和 `MING_TEA_UPDATE_PUBLIC_KEY_FILE` 可把更新清单地址及 Ed25519 公钥固化进桌面包。默认清单地址为 `https://sca-hub.cn/api/ming-tea/update`，三个桌面平台共用 `bin/write-update-config.mjs` 写入配置。
+先在本目录安装依赖，再在 `app-editor` 安装依赖并运行 `npm run build`。在 macOS arm64 上执行 `bin/package-macos.sh VERSION /absolute/path/Ming-Tea.dmg`。脚本打包 Node、Electron 和 SCA broker 所需的 Python，默认使用本地临时签名供试装。正式发布需要 Developer ID 签名及 Apple 公证。设置 `MING_TEA_UPDATE_MANIFEST_URL` 和 `MING_TEA_UPDATE_PUBLIC_KEY_FILE` 可把更新清单地址及 Ed25519 公钥固化进桌面包。三个桌面平台共用 `bin/write-update-config.mjs` 写入更新源和验签公钥。
 
 `bin/package-linux.sh desktop VERSION ARCHIVES /absolute/path/Ming-Tea.deb` 构建 Ming OS amd64 桌面包，安装时校验 `/etc/os-release`。将 `desktop` 换成 `hosted` 可构建独立无界面包。归档目录应含 Node v22.19.0 Linux x64 的 tar.xz、Electron v45.4.1 Linux x64 的 zip，以及其官方校验文件，分别命名为 `node-SHASUMS256.txt` 和 `electron-SHASUMS256.txt`。脚本会核对归档 SHA-256。
 
@@ -112,7 +112,7 @@ Windows x86_64 桌面分发目录必须在 Windows 主机上构建。先准备 E
 
 脚本会验证版本、归档名和 SHA-256，调用 Windows `npm.cmd` 安装 x64 依赖，并输出包含 Node、Electron 和启动器的 `Ming Tea` 可分发目录。输出路径必须尚不存在。脚本不会在 macOS 上生成或模拟 Windows 包。
 
-正式发布时，用 `bin/create-release-manifest.mjs spec.json latest.json` 对成品生成 SHA-256，并以 `MING_TEA_RELEASE_SIGNING_KEY_FILE` 指向的 Ed25519 私钥签名。规格包含 `version`、`notes` 和 `platforms`，每个目标填写本地 `file` 与正式 HTTPS 下载 `url`。Scallion 生产服务器保存 `latest.json`，更新接口与网站下载入口使用同一份签名清单。清单里的资产 URL 应指向直接返回文件的 HTTPS 地址，并以对应的安装包扩展名结尾。桌面和 Android 客户端在打开系统安装流程前会校验文件大小和 SHA-256。预览包不应登记到公开下载清单。
+正式发布时，用 `bin/create-release-manifest.mjs spec.json latest.json` 对成品生成 SHA-256，并以 `MING_TEA_RELEASE_SIGNING_KEY_FILE` 指向的 Ed25519 私钥签名。规格包含 `version`、`notes` 和 `platforms`，每个目标填写本地 `file` 与正式 HTTPS 下载 `url`。默认更新顺序为 Gitee `https://gitee.com/bai-sca/ming-tea-updates/raw/main/latest.json`，然后 Scallion `https://sca-hub.cn/api/ming-tea/update`。三个桌面打包脚本通过 `bin/write-update-config.mjs` 将顺序写入 `release-urls.json`，Android 构建也使用同一顺序。可在打包时设置逗号分隔的 `MING_TEA_UPDATE_URLS` 覆盖地址列表，旧的 `MING_TEA_UPDATE_MANIFEST_URL` 仍可设置单地址。每个来源都必须提供同一发布公钥签名的清单。清单缺失、不可达、签名错误或不含当前平台时客户端继续尝试下一来源，并在设置页显示命中的来源。清单里的资产 URL 应指向直接返回文件的 HTTPS 地址，并以对应的安装包扩展名结尾。桌面和 Android 客户端在打开系统安装流程前会校验文件大小和 SHA-256。通过验收并签名的公开预览包可以登记到公开下载清单。
 
 macOS 更新可分发 `.pkg`。把 `package-macos.sh` 输出后缀设为 `.pkg`，设置 `MING_TEA_MAC_SIGN_IDENTITY` 和 `MING_TEA_MAC_INSTALLER_SIGN_IDENTITY`。安装器在用户确认后升级 `/Applications/Ming Tea.app`。仅做本地包结构检查时可设置 `MING_TEA_MAC_UNSIGNED_PKG_PREVIEW=1`。正式发行包仍需 Apple 公证。
 

@@ -37,6 +37,8 @@ npx wrangler deploy --dry-run
 
 生产部署需在 SCA 配置 `MING_IM_HUB_URL` 与 `MING_IM_SESSION_SECRET`，并在 Worker 配置相同值的 `IM_HUB_SIGNING_SECRET`。`MING_IM_SESSION_SECRET` 应使用随机高熵密钥。`IM_HUB_TOKEN` 用于旧版隔离客户端兼容入口，新客户端使用 SCA 短期票据。
 
+网页更新发布时，将正式 Ed25519 发布公钥的 SPKI Base64 填入静态部署产物 `index.html` 的 `ming-release-public-key` meta 标签。设置页会在主站发布清单验签通过且包含 Windows、macOS、Ming OS 三个平台的有效安装包时显示「检查铭荼更新」。
+
 网页和桌面语音输入使用主站的 `POST /api/ming-agent/auth/speech/transcribe`。主站需要配置 `MING_SPEECH_API_KEY`，也可通过 `MING_SPEECH_ENDPOINT` 指向已配置的 HTTPS 音频转写服务。默认模型是 `XingChenAGI/XingChenGSR-V1.0`。桌面通过系统服务调用，网页使用当前 SCA 登录态。音频直接提交给主站，转写结果先进入输入框。
 生产主站源站位于首尔腾讯云。Worker 使用 Smart Placement，Durable Object 首次创建时提示部署到亚太东北区（首尔）。Cloudflare Worker 仍在边缘接入客户端，主站业务继续由 SCA 源站提供。本地 `wrangler deploy --dry-run` 用于检查配置，不会发布变更。
 
