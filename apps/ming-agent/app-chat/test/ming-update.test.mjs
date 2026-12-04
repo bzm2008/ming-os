@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { checkMingUpdate, compareVersions, downloadMingUpdate, targetKey, manifestUrlFromEnv, manifestUrlsFromEnv, DEFAULT_MANIFEST_URL, DEFAULT_MIRROR_MANIFEST_URL } from '../ming-update.mjs';
+import { checkMingUpdate, compareVersions, downloadMingUpdate, installerArguments, linuxInstallerCommand, targetKey, manifestUrlFromEnv, manifestUrlsFromEnv, DEFAULT_MANIFEST_URL, DEFAULT_MIRROR_MANIFEST_URL } from '../ming-update.mjs';
 import { signReleaseManifest } from '../../lib/release-manifest.mjs';
 
 const keys = generateKeyPairSync('ed25519', {privateKeyEncoding: {type: 'pkcs8', format: 'pem'},
@@ -12,6 +12,19 @@ const keys = generateKeyPairSync('ed25519', {privateKeyEncoding: {type: 'pkcs8',
 const env = {MING_TEA_UPDATE_MANIFEST_URL: DEFAULT_MANIFEST_URL,
   MING_TEA_UPDATE_PUBLIC_KEY: keys.publicKey};
 const sha256 = 'a'.repeat(64);
+
+test('Windows installer handoff waits for the current Ming process before replacing files', () => {
+  assert.deepEqual(installerArguments('windows-x86_64', 4321), ['/WAITPID=4321']);
+  assert.deepEqual(installerArguments('darwin-aarch64', 4321), []);
+});
+
+test('Ming OS installs the verified local DEB through interactive polkit authorization', () => {
+  assert.deepEqual(linuxInstallerCommand('linux-x86_64', '/tmp/ming update.deb'), {
+    command: '/usr/bin/pkexec',
+    args: ['/usr/bin/apt-get', 'install', '--yes', '--', '/tmp/ming update.deb'],
+  });
+  assert.equal(linuxInstallerCommand('darwin-aarch64', '/tmp/Ming Tea.pkg'), null);
+});
 
 test('download returns only verified packages and removes a corrupt or oversized download', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'ming-update-test-'));
@@ -42,6 +55,23 @@ test('Windows OTA accepts an installer executable and rejects a ZIP that only op
   assert.deepEqual(await readFile(file), bytes);
   await assert.rejects(downloadMingUpdate({...installer, url: installer.url.replace('.exe', '.zip')}, directory),
     /更新包格式不受支持/u);
+});
+
+test('Windows, macOS arm64 and Ming OS amd64 each accept only their installer format', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'ming-update-three-platforms-'));
+  t.after(() => rm(directory, {recursive: true, force: true}));
+  const cases = [
+    ['windows-x86_64', 'Ming-Tea-setup.exe'],
+    ['darwin-aarch64', 'Ming-Tea.pkg'],
+    ['linux-x86_64', 'ming-tea.deb'],
+  ];
+  for (const [target, name] of cases) {
+    const bytes = Buffer.from(`verified-${target}`);
+    const update = {status: 'update_available', target, url: `https://sca-hub.cn/downloads/ming-tea/${name}`,
+      size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex')};
+    const file = await downloadMingUpdate(update, directory, {fetchImpl: async () => new Response(bytes)});
+    assert.deepEqual(await readFile(file), bytes);
+  }
 });
 const manifest = signReleaseManifest({
   version: '1.2.0',

@@ -160,6 +160,16 @@ const packageExtensions = {
   'windows-x86_64': ['.msi', '.exe'],
 };
 
+export function installerArguments(target, processId) {
+  if (target !== 'windows-x86_64' || !Number.isSafeInteger(processId) || processId <= 0) return [];
+  return [`/WAITPID=${processId}`];
+}
+
+export function linuxInstallerCommand(target, file) {
+  if (target !== 'linux-x86_64' || typeof file !== 'string' || !file) return null;
+  return {command: '/usr/bin/pkexec', args: ['/usr/bin/apt-get', 'install', '--yes', '--', file]};
+}
+
 export async function downloadMingUpdate(update, directory, {fetchImpl = globalThis.fetch} = {}) {
   const asset = releaseAsset(update);
   if (update?.status !== 'update_available' || !asset) throw new Error('没有已验签的可用更新。');

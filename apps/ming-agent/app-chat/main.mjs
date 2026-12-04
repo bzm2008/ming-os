@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, protocol, session, shell } from 'electron';
+import { spawn } from 'node:child_process';
 import { lstat, readFile } from 'node:fs/promises';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,7 +16,7 @@ import { createConnectorRuntime } from '../lib/connector-runtime.mjs';
 import { accountModelId, getAccount, getImSession, startLogin, pollLogin, logout, transcribeSpeech } from '../lib/sca-account.mjs';
 import { normalizeVerification } from './shell-security.mjs';
 import { LibraryFiles } from '../lib/library-files.mjs';
-import { checkMingUpdate, downloadMingUpdate } from './ming-update.mjs';
+import { checkMingUpdate, downloadMingUpdate, installerArguments, linuxInstallerCommand } from './ming-update.mjs';
 import { normalizeHosts, hostIdPattern } from './workspace-view.mjs';
 
 const origin = 'ming-chat://ui';
@@ -527,12 +528,38 @@ handle('update-download', expectedVersion => {
       throw new Error('更新状态已变化，请重新检查。');
     }
     const file = await downloadMingUpdate(update, app.getPath('temp'));
+    if (update.target === 'windows-x86_64') {
+      const installer = spawn(file, installerArguments(update.target, process.pid), {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      await new Promise((resolve, reject) => {
+        installer.once('spawn', resolve);
+        installer.once('error', reject);
+      });
+      installer.unref();
+      app.quit();
+      return {opened: true, handedOff: true};
+    }
+    const linuxInstall = linuxInstallerCommand(update.target, file);
+    if (linuxInstall) {
+      const installer = spawn(linuxInstall.command, linuxInstall.args, {stdio: 'ignore'});
+      const exitCode = await new Promise((resolve, reject) => {
+        installer.once('error', reject);
+        installer.once('exit', code => resolve(code));
+      });
+      if (exitCode !== 0) throw new Error(`安装程序退出（${exitCode ?? '未知'}）。`);
+      app.quit();
+      return {opened: true, handedOff: true};
+    }
     const error = await shell.openPath(file);
     if (error) {
       shell.showItemInFolder(file);
       return {opened: false};
     }
-    return {opened: true};
+    app.quit();
+    return {opened: true, handedOff: true};
   })().finally(() => { updateDownload = undefined; });
   return updateDownload;
 });
