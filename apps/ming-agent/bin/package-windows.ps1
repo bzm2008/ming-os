@@ -168,7 +168,7 @@ await import('./apps/ming-agent/app-chat/main.mjs');
     Move-Item -LiteralPath $bundle -Destination $outputPath
     $archiveOutput = Join-Path (Split-Path -Parent $outputPath) ("Ming-Tea-" + $Version + "-windows-x86_64.zip")
     Compress-Archive -LiteralPath $outputPath -DestinationPath $archiveOutput -CompressionLevel Optimal
-    $installerStage = Join-Path ([System.IO.Path]::GetTempPath()) ('ming-tea-installer-' + [guid]::NewGuid().ToString('N'))
+    $installerStage = Join-Path $env:RUNNER_TEMP ('mt-' + [guid]::NewGuid().ToString('N'))
     try {
         New-Item -ItemType Directory -Path (Join-Path $installerStage 'Ming Tea') -Force | Out-Null
         Get-ChildItem -LiteralPath $outputPath -Force | Copy-Item -Destination (Join-Path $installerStage 'Ming Tea') -Recurse -Force
