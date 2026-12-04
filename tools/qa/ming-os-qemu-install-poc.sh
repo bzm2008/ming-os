@@ -152,9 +152,10 @@ wait_for_screen_text boot-menu 'Try Ming' 90 1 || {
   exit 1
 }
 
-# The ISO menu has a short automatic-boot countdown. Select the installer
-# immediately after it is detected so slow polling cannot consume the countdown.
-send_monitor_keys down
+# The normal installer entry boots to a black display under QEMU's emulated
+# VGA device. Ming OS provides a safe-graphics entry for virtualized displays.
+# Select it before the ISO menu's short automatic-boot countdown expires.
+send_monitor_keys down down
 sleep 1
 capture boot-menu-selected
 send_monitor_keys ret
