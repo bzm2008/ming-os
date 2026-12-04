@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+iso_path=${1:?ISO path is required}
+disk_path=${2:?qcow2 path is required}
+evidence_dir=${3:?evidence directory is required}
+
+mkdir -p "$evidence_dir"
+
+require_command() {
+  command -v "$1" >/dev/null 2>&1 || {
+    echo "missing command: $1" >&2
+    exit 2
+  }
+}
+
+for command in qemu-system-x86_64 qemu-img Xvfb xdotool wmctrl import tesseract; do
+  require_command "$command"
+done
+
+qemu-img create -f qcow2 "$disk_path" 36G >"$evidence_dir/qemu-img-create.log"
+
+display_number=${DISPLAY_NUMBER:-99}
+display=":${display_number}"
+export DISPLAY="$display"
+Xvfb "$display" -screen 0 1280x800x24 -ac >"$evidence_dir/xvfb.log" 2>&1 &
+xvfb_pid=$!
+
+qmp_socket="$evidence_dir/qmp.sock"
+serial_log="$evidence_dir/serial-install.log"
+qemu_log="$evidence_dir/qemu-install.log"
+
+cleanup() {
+  set +e
+  if [[ -n "${qemu_pid:-}" ]] && kill -0 "$qemu_pid" 2>/dev/null; then
+    kill "$qemu_pid" 2>/dev/null || true
+    wait "$qemu_pid" 2>/dev/null || true
+  fi
+  if [[ -n "${xvfb_pid:-}" ]] && kill -0 "$xvfb_pid" 2>/dev/null; then
+    kill "$xvfb_pid" 2>/dev/null || true
+    wait "$xvfb_pid" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
+
+qemu-system-x86_64 \
+  -name MingOS-QEMU-OTA-PoC \
+  -machine q35,accel=tcg \
+  -m 4096 \
+  -smp 4 \
+  -cpu max \
+  -drive "file=${disk_path},format=qcow2,if=virtio" \
+  -cdrom "$iso_path" \
+  -boot order=d \
+  -vga virtio \
+  -display gtk,zoom-to-fit=on \
+  -nic user,model=e1000 \
+  -monitor "unix:${qmp_socket},server=on,wait=off" \
+  -serial "file:${serial_log}" \
+  -no-reboot \
+  >"$qemu_log" 2>&1 &
+qemu_pid=$!
+
+wait_for_qemu_window() {
+  local deadline=$((SECONDS + ${1:-120}))
+  while (( SECONDS < deadline )); do
+    local window
+    window=$(wmctrl -lx 2>/dev/null | awk 'tolower($0) ~ /mingos|qemu/ {print $1; exit}')
+    if [[ -n "$window" ]]; then
+      printf '%s\n' "$window"
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+capture() {
+  local name=$1
+  import -window root "$evidence_dir/${name}.png" 2>"$evidence_dir/${name}.import.log" || true
+  wmctrl -lx >"$evidence_dir/${name}.windows.txt" 2>&1 || true
+}
+
+qemu_window=$(wait_for_qemu_window 180) || {
+  capture qemu-window-timeout
+  echo "QEMU window did not appear" >&2
+  exit 1
+}
+
+wait_for_screen_text() {
+  local name=$1
+  local pattern=$2
+  local timeout_seconds=$3
+  local deadline=$((SECONDS + timeout_seconds))
+  while (( SECONDS < deadline )); do
+    capture "$name"
+    tesseract "$evidence_dir/${name}.png" stdout -l chi_sim+eng 2>/dev/null \
+      >"$evidence_dir/${name}.ocr.txt" || true
+    if grep -Eiq "$pattern" "$evidence_dir/${name}.ocr.txt"; then
+      return 0
+    fi
+    sleep 10
+  done
+  return 1
+}
+
+wait_for_screen_text install-mode '选择安装模式|安装方式|install mode' 240 || {
+  echo "Ming OS installer mode chooser text was not detected" >&2
+  exit 1
+}
+xdotool windowactivate --sync "$qemu_window"
+xdotool key --clearmodifiers Return
+sleep 45
+capture partition-page
+
+# The Ming installer presents a mode chooser first. Its default is the whole-disk
+# A/B installation mode, and Enter is the documented keyboard action for it.
+# Calamares shows the partition and summary pages in order. The live launcher
+# selects the blank-disk A/B card. Advance once to review the summary, then once
+# to start installation. During installation the script only captures evidence.
+xdotool windowactivate --sync "$qemu_window"
+xdotool key --clearmodifiers Return
+sleep 30
+capture summary-page
+xdotool key --clearmodifiers Return
+
+for attempt in $(seq 1 60); do
+  capture "install-${attempt}"
+  tesseract "$evidence_dir/install-${attempt}.png" stdout -l chi_sim+eng 2>/dev/null \
+    >"$evidence_dir/install-${attempt}.ocr.txt" || true
+  if grep -Eiq '安装完成|安装完毕|installation has finished|finished installing' \
+    "$evidence_dir/install-${attempt}.ocr.txt"; then
+    break
+  fi
+  if ! kill -0 "$qemu_pid" 2>/dev/null; then
+    break
+  fi
+  sleep 60
+done
+
+capture install-finished
+
+if kill -0 "$qemu_pid" 2>/dev/null; then
+  kill "$qemu_pid" 2>/dev/null || true
+  wait "$qemu_pid" 2>/dev/null || true
+fi
+
+# Boot the installed disk without the ISO. This is a separate QEMU process so
+# a successful Live session cannot be mistaken for an installed-system boot.
+rm -f "$qmp_socket"
+qemu-system-x86_64 \
+  -name MingOS-QEMU-OTA-PoC-installed \
+  -machine q35,accel=tcg \
+  -m 4096 \
+  -smp 4 \
+  -cpu max \
+  -drive "file=${disk_path},format=qcow2,if=virtio" \
+  -boot order=c \
+  -vga virtio \
+  -display gtk,zoom-to-fit=on \
+  -nic user,model=e1000 \
+  -monitor "unix=${qmp_socket},server=on,wait=off" \
+  -serial "file=${evidence_dir}/serial-installed.log" \
+  -no-reboot \
+  >"$evidence_dir/qemu-installed.log" 2>&1 &
+installed_qemu_pid=$!
+qemu_pid=$installed_qemu_pid
+
+installed_window=$(wait_for_qemu_window 180) || {
+  capture installed-window-timeout
+  echo "installed-system QEMU window did not appear" >&2
+  exit 1
+}
+xdotool windowactivate --sync "$installed_window"
+sleep 45
+capture installed-boot
+
+if kill -0 "$installed_qemu_pid" 2>/dev/null; then
+  kill "$installed_qemu_pid" 2>/dev/null || true
+  wait "$installed_qemu_pid" 2>/dev/null || true
+fi
+
+qemu-img info "$disk_path" >"$evidence_dir/installed-disk-qemu-img.txt"
+printf '%s\n' '{"status":"captured-for-manual-review","claim":"QEMU booted the installed disk without attaching the ISO","evidence":"screenshots, window lists, serial logs, qemu image metadata"}' \
+  >"$evidence_dir/install-poc-result.json"
