@@ -86,8 +86,18 @@ async function cdp(url, method, params = {}, closing = false) {
   }
 }
 
-const evaluate = (desktop, expression) => cdp(desktop.debuggerUrl, 'Runtime.evaluate',
-  {expression, awaitPromise: true, returnByValue: true});
+const evaluate = (desktop, expression) => cdp(desktop.debuggerUrl, 'Runtime.evaluate', {
+  expression: `(async () => {
+    const deadline = Date.now() + 20_000;
+    while (!window.mingChat && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    if (!window.mingChat) throw new Error('Ming Tea preload API did not initialize');
+    return await (${expression});
+  })()`,
+  awaitPromise: true,
+  returnByValue: true,
+});
 
 async function closeDesktop(desktop) {
   const {webSocketDebuggerUrl} = await (await fetch('http://127.0.0.1:' + desktop.port + '/json/version')).json();
