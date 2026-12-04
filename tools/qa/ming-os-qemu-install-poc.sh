@@ -89,6 +89,26 @@ capture() {
   wmctrl -lx >"$evidence_dir/${name}.windows.txt" 2>&1 || true
 }
 
+send_monitor_keys() {
+  python3 - "$qmp_socket" "$@" <<'PYKEYS'
+import socket
+import sys
+import time
+
+monitor_path, *keys = sys.argv[1:]
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as monitor:
+    monitor.connect(monitor_path)
+    monitor.settimeout(1)
+    try:
+        monitor.recv(4096)
+    except TimeoutError:
+        pass
+    for key in keys:
+        monitor.sendall(f"sendkey {key}\n".encode())
+        time.sleep(0.5)
+PYKEYS
+}
+
 qemu_window=$(wait_for_qemu_window 180) || {
   capture qemu-window-timeout
   echo "QEMU window did not appear" >&2
@@ -121,15 +141,13 @@ wait_for_screen_text boot-menu 'Try Ming' 90 || {
   echo "Ming OS ISO boot menu text was not detected" >&2
   exit 1
 }
-xdotool windowfocus --sync "$qemu_window"
-xdotool key --clearmodifiers Down Return
+send_monitor_keys down ret
 
 wait_for_screen_text install-mode '选择安装模式|安装方式|install mode' 240 || {
   echo "Ming OS installer mode chooser text was not detected" >&2
   exit 1
 }
-xdotool windowfocus --sync "$qemu_window"
-xdotool key --clearmodifiers Return
+send_monitor_keys ret
 sleep 45
 capture partition-page
 
@@ -138,8 +156,7 @@ capture partition-page
 # Calamares shows the partition and summary pages in order. The live launcher
 # selects the blank-disk A/B card. Advance once to review the summary, then once
 # to start installation. During installation the script only captures evidence.
-xdotool windowfocus --sync "$qemu_window"
-xdotool key --clearmodifiers Return
+send_monitor_keys ret
 sleep 30
 capture summary-page
 xdotool key --clearmodifiers Return
@@ -191,7 +208,6 @@ installed_window=$(wait_for_qemu_window 180) || {
   echo "installed-system QEMU window did not appear" >&2
   exit 1
 }
-xdotool windowfocus --sync "$installed_window"
 sleep 45
 capture installed-boot
 
