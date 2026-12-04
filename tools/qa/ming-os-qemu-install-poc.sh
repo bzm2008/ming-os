@@ -52,7 +52,7 @@ qemu-system-x86_64 \
   -drive "file=${disk_path},format=qcow2,if=virtio" \
   -cdrom "$iso_path" \
   -boot order=d \
-  -vga virtio \
+  -vga std \
   -display gtk,zoom-to-fit=on \
   -nic user,model=e1000 \
   -monitor "unix:${qmp_socket},server=on,wait=off" \
@@ -100,11 +100,16 @@ wait_for_screen_text() {
   local pattern=$2
   local timeout_seconds=$3
   local deadline=$((SECONDS + timeout_seconds))
+  local attempt=0
   while (( SECONDS < deadline )); do
-    capture "$name"
-    tesseract "$evidence_dir/${name}.png" stdout -l chi_sim+eng 2>/dev/null \
-      >"$evidence_dir/${name}.ocr.txt" || true
-    if grep -Eiq "$pattern" "$evidence_dir/${name}.ocr.txt"; then
+    attempt=$((attempt + 1))
+    local capture_name="${name}-${attempt}"
+    capture "$capture_name"
+    tesseract "$evidence_dir/${capture_name}.png" stdout -l chi_sim+eng 2>/dev/null \
+      >"$evidence_dir/${capture_name}.ocr.txt" || true
+    if grep -Eiq "$pattern" "$evidence_dir/${capture_name}.ocr.txt"; then
+      cp "$evidence_dir/${capture_name}.png" "$evidence_dir/${name}.png"
+      cp "$evidence_dir/${capture_name}.ocr.txt" "$evidence_dir/${name}.ocr.txt"
       return 0
     fi
     sleep 10
@@ -164,7 +169,7 @@ qemu-system-x86_64 \
   -cpu max \
   -drive "file=${disk_path},format=qcow2,if=virtio" \
   -boot order=c \
-  -vga virtio \
+  -vga std \
   -display gtk,zoom-to-fit=on \
   -nic user,model=e1000 \
   -monitor "unix=${qmp_socket},server=on,wait=off" \
