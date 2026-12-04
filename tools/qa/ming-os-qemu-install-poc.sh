@@ -165,17 +165,20 @@ wait_for_screen_text welcome-network '连接到网络' 30 1 || {
   echo "Ming OS first-run network step was not detected" >&2
   exit 1
 }
+xdotool windowactivate --sync "$qemu_window" 2>/dev/null || true
 xdotool mousemove --window "$qemu_window" 320 280 click 1
 wait_for_screen_text welcome-finished '一切就绪' 30 1 || {
   echo "Ming OS first-run completion step was not detected" >&2
   exit 1
 }
+xdotool windowactivate --sync "$qemu_window" 2>/dev/null || true
 xdotool mousemove --window "$qemu_window" 320 275 click 1
 sleep 20
 capture live-desktop-ready
 xdotool windowactivate --sync "$qemu_window" 2>/dev/null || true
 xdotool mousemove --window "$qemu_window" 35 95 click 1
 sleep 2
+xdotool windowactivate --sync "$qemu_window" 2>/dev/null || true
 xdotool mousemove --window "$qemu_window" 35 95 click 1
 sleep 2
 
