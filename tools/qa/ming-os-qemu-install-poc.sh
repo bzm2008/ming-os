@@ -90,22 +90,31 @@ capture() {
 }
 
 send_monitor_keys() {
-  python3 - "$qmp_socket" "$@" <<'PYKEYS'
+  python3 - "$qmp_socket" "$evidence_dir/monitor-keys.log" "$@" <<'PYKEYS'
 import socket
 import sys
-import time
 
-monitor_path, *keys = sys.argv[1:]
+monitor_path, log_path, *keys = sys.argv[1:]
 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as monitor:
     monitor.connect(monitor_path)
-    monitor.settimeout(1)
-    try:
-        monitor.recv(4096)
-    except TimeoutError:
-        pass
+    monitor.settimeout(5)
+
+    def read_prompt():
+        response = bytearray()
+        while b"(qemu) " not in response:
+            chunk = monitor.recv(4096)
+            if not chunk:
+                break
+            response.extend(chunk)
+        return bytes(response)
+
+    responses = [read_prompt()]
     for key in keys:
         monitor.sendall(f"sendkey {key}\n".encode())
-        time.sleep(0.5)
+        responses.append(read_prompt())
+
+with open(log_path, "ab") as evidence:
+    evidence.write(b"\n".join(responses) + b"\n")
 PYKEYS
 }
 
