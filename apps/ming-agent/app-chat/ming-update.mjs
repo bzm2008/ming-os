@@ -75,6 +75,11 @@ function validateUrl(value) {
   throw new Error('更新清单必须使用 HTTPS。');
 }
 
+function supportedPackage(target, url) {
+  const pathname = new URL(url).pathname.toLowerCase();
+  return packageExtensions[target]?.some(extension => pathname.endsWith(extension)) === true;
+}
+
 export async function checkMingUpdate({
   env = process.env,
   currentVersion = '0.0.0',
@@ -119,6 +124,11 @@ export async function checkMingUpdate({
       const target = targetKey(platform, arch);
       const asset = target ? releaseAsset(manifest?.platforms?.[target]) : null;
       if (!asset) { failures.push(`${url.host}：清单未包含 ${target || '当前'} 平台`); failureKinds.push('unsupported_target'); continue; }
+      if (!supportedPackage(target, asset.url)) {
+        failures.push(`${url.host}：${target} 更新包必须是可执行安装器`);
+        failureKinds.push('unsupported_target');
+        continue;
+      }
       const result = {
         status: comparison > 0 ? 'update_available' : 'up_to_date', currentVersion, latestVersion, target,
         notes: typeof manifest.notes === 'string' ? manifest.notes : '',
@@ -146,7 +156,8 @@ const packageExtensions = {
   'darwin-aarch64': ['.dmg', '.pkg'],
   'darwin-x86_64': ['.dmg', '.pkg'],
   'linux-x86_64': ['.deb'],
-  'windows-x86_64': ['.msi', '.exe', '.zip'],
+  // Windows updates must be an installer so the downloaded artifact can replace the active install.
+  'windows-x86_64': ['.msi', '.exe'],
 };
 
 export async function downloadMingUpdate(update, directory, {fetchImpl = globalThis.fetch} = {}) {

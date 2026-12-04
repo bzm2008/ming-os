@@ -30,6 +30,19 @@ test('download returns only verified packages and removes a corrupt or oversized
   }});
   assert.deepEqual(await readFile(file), bytes);
 });
+
+test('Windows OTA accepts an installer executable and rejects a ZIP that only opens Explorer', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'ming-update-windows-'));
+  t.after(() => rm(directory, {recursive: true, force: true}));
+  const bytes = Buffer.from('NSIS installer fixture');
+  const installer = {status: 'update_available', target: 'windows-x86_64',
+    url: 'https://sca-hub.cn/downloads/ming-tea/Ming-Tea-setup.exe', size: bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex')};
+  const file = await downloadMingUpdate(installer, directory, {fetchImpl: async () => new Response(bytes)});
+  assert.deepEqual(await readFile(file), bytes);
+  await assert.rejects(downloadMingUpdate({...installer, url: installer.url.replace('.exe', '.zip')}, directory),
+    /更新包格式不受支持/u);
+});
 const manifest = signReleaseManifest({
   version: '1.2.0',
   notes: '修复会话恢复',
@@ -163,6 +176,18 @@ test('清单没有当前平台时不伪造下载地址', async () => {
     currentVersion: '1.0.0', platform: 'linux', arch: 'x64',
     fetchImpl: async () => ({ ok: true, async json() { return manifest; } }),
   });
+  assert.equal(result.status, 'unsupported_target');
+  assert.equal(result.url, undefined);
+});
+
+test('Windows OTA 不把 ZIP 当作可执行安装更新', async () => {
+  const windowsManifest = signReleaseManifest({
+    version: '1.3.0',
+    platforms: {'windows-x86_64': {url: 'https://sca-hub.cn/downloads/ming-tea/ming-tea.zip',
+      size: 42, sha256}},
+  }, keys.privateKey);
+  const result = await checkMingUpdate({env, currentVersion: '1.2.0', platform: 'win32', arch: 'x64',
+    fetchImpl: async () => Response.json(windowsManifest)});
   assert.equal(result.status, 'unsupported_target');
   assert.equal(result.url, undefined);
 });
