@@ -159,7 +159,7 @@ capture partition-page
 send_monitor_keys ret
 sleep 30
 capture summary-page
-xdotool key --clearmodifiers Return
+send_monitor_keys ret
 
 for attempt in $(seq 1 60); do
   capture "install-${attempt}"
