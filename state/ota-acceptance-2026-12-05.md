@@ -8,8 +8,8 @@ Acceptance requires the installed 26.4.2 desktop client on Windows x64, macOS ar
 
 | Platform | Result | Evidence |
 | --- | --- | --- |
-| Windows x64 | Passed in GitHub Actions. Native 26.4.2 and 26.4.3 installers were built, then discovery, signed download, replacement, relaunch, and session retention ran on a Windows x64 hosted runner. | Run `47387979488`, artifact `ming-tea-windows-ota-qa`, commit `ea89ab9`. The previous successful run `47379175779` also contains the same complete flow before preload readiness was hardened. |
-| macOS arm64 | Passed in GitHub Actions on native arm64. Discovery returned 26.4.2 → 26.4.3. Downloaded package SHA-256 and byte count match the signed manifest. Installer replaced the app, 26.4.3 launched, and the previous session ID remained available. | Run `47385118720`, artifact `ming-tea-macos-arm64-ota-qa`, commit `b7017f4`. `macos-ota-result.json` records `status: passed`, `discovery.status: update_available`, matching SHA-256 and size, and retained session ID. |
+| Windows x64 | Passed in GitHub Actions. Native 26.4.2 and 26.4.3 installers were built, then discovery, signed download, replacement, relaunch, and session retention ran on a Windows x64 hosted runner. The latest run's verifier step and evidence upload both succeeded. | Run `47408662663`, artifact `ming-tea-windows-ota-qa` (501,990,020 bytes), commit `234072b`. Earlier successful runs `47387979488` and `47379175779` also contain the complete flow. |
+| macOS arm64 | Passed in GitHub Actions on native arm64. The downloaded result JSON records `status: passed`, discovery `26.4.2 → 26.4.3`, a downloaded package SHA-256 and size matching the signed manifest, replacement, new-version launch, and retention of the previous session ID. | Run `47408662431`, artifact `ming-tea-macos-arm64-ota-qa`, commit `234072b`. Result hash `cc61d9d877cab4f7890f3358feace1620dfb6b71d1006d9ca7d2ce86be14648b`, size `222779780`, retained session `9a2ee2f6-e966-48fd-9f54-b0477156409d`. |
 | Ming OS amd64 | Not accepted. No installed Ming OS target machine is available. The Tencent Cloud CVM and Lighthouse inventory is empty across the queried regions. NAS is x86_64 with KVM but the current account cannot access `/dev/kvm` and has no noninteractive sudo. The authenticated Tencent Cloud production host has no `/dev/kvm`, so it cannot host the real OS install verification. | No end-to-end artifact exists. ISO structure and previous Live boot checks are not counted as OTA acceptance. |
 
 ## Current production release state
@@ -18,7 +18,7 @@ The live SCA tier endpoint reports `published: true`, version `26.4.2-preview`, 
 
 A fresh check on 2026-12-05 returned the same `26.4.2-preview` manifest from both SCA and Gitee. The Windows asset is still a ZIP, and the Ming OS asset is still the older 203,472,636-byte package. No production asset or manifest changed during this check.
 
-The current PR rerun provides fresh hosted-runner evidence for the first two rows: Windows run `47404574909` passed in 12m50s, and macOS arm64 run `47404574883` passed in 4m26s. The macOS run was manually rerun after a prior queue cancellation with no executed steps. Both fresh runs completed their full acceptance verifiers.
+The most recent run pair is Windows `47408662663` and macOS arm64 `47408662431`, both on commit `234072b`. GitHub reports both jobs successful, and the Windows verifier and artifact-upload steps completed successfully. The macOS result artifact was downloaded and independently inspected. Its JSON records the full pass result. The Windows artifact is approximately 502 MB and has not been downloaded and independently parsed in this turn. Earlier PR reruns `47404574909` and `47404574883` also completed their verifiers.
 
 - The live Windows asset is a `.zip`. The current updater only accepts `.exe` or `.msi` for Windows, so the published Windows package cannot perform the required in-place OTA.
 - The currently published Ming OS `.deb` has SHA-256 `3d95d246007edbaf53afe3f8dffd9d4e8a0dd111fae47f668c095d6ebc83c251`. Inspection of its `data.tar.gz` found `release-url` and `release-urls.json`, but no `release-public.pem`, which `ming-update.mjs` needs to verify an update manifest. This old published package must be rebuilt with the trusted update key before it can discover OTA updates.
@@ -39,6 +39,14 @@ Tencent Cloud documents a Linux ISO installation route for CVM. ISO cannot be us
 The smallest listed x86_64 CVM shape in Seoul is `S2.SMALL2` with 1 vCPU and 2 GiB RAM. Tencent Cloud's public image catalog does not contain a Ming OS image, so creating that instance still requires importing and installing the ISO and incurs cloud charges.
 
 The current CVM inquiry returned an instance price of `0.25` per hour, a 50 GiB `CLOUD_PREMIUM` disk inquiry returned `0.03` per hour, and public bandwidth was quoted separately at `0.8` per GB. These are inquiry results for planning, not a created resource. Exact billing must be re-queried immediately before provisioning.
+
+## Fresh service and host checks — 2026-12-05
+
+GitHub Actions is available for this repository. The hosted Windows x64 and macOS arm64 jobs completed the OTA verifier, and their evidence artifacts remain available. GitHub currently reports zero self-hosted runners, so it cannot run the Ming OS installed-target workflow without a new runner.
+
+Tencent Cloud CLI is authenticated and responds in Seoul. A fresh inventory returned zero CVM instances, zero Lighthouse instances, zero VPCs, and zero private images. The public image catalog contains Ubuntu x86_64 images but no Ming OS image. A fresh inquiry for a temporary `S5.LARGE8` CVM in `ap-seoul-1` returned `1.04` per hour before the account discount and `0.82` per hour at the quoted discount, with bandwidth quoted separately. No cloud resource was created.
+
+NAS contained a stale QEMU TCG process from an earlier attempt. Its serial log showed that it had only completed a dpkg replacement test and later hit a guest kernel panic. The process was stopped on 2026-12-05; its temporary directory and logs were retained for forensic reference. It is not Ming OS OTA acceptance evidence.
 
 ## Rebuilt Ming OS package preparation
 
