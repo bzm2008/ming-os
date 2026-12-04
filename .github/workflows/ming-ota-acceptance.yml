@@ -3,7 +3,7 @@ name: Ming Tea Windows OTA acceptance
 on:
   workflow_dispatch:
   push:
-    branches: ['qa/ming-tea-ota-*']
+    branches: ['feat/de-ming-2650']
 
 permissions:
   contents: read
