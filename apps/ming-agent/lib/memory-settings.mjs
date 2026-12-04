@@ -3,6 +3,7 @@ import { closeSync, lstatSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { desktopId, stateDirectory } from './state.mjs';
+import { isPrivateFile } from './private-path.mjs';
 
 const defaults = Object.freeze({memoryEnabled: true, memoryBudget: 2400});
 const maximumBudget = 8000;
@@ -55,7 +56,7 @@ export class MemorySettings {
     try { closeSync(openSync(path, 'wx', 0o600)); }
     catch (error) { if (error.code !== 'EEXIST') throw error; }
     const info = lstatSync(path);
-    if (!info.isFile() || info.uid !== process.getuid() || info.mode & 0o077 || info.nlink !== 1) {
+    if (!isPrivateFile(info, {singleLink: true})) {
       throw new Error('记忆数据库必须是当前用户的私有文件。');
     }
     this.#db = new DatabaseSync(path);

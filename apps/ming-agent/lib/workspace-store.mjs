@@ -5,6 +5,7 @@ import { basename, isAbsolute, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { listApps as localApps } from './apps.mjs';
 import { desktopDirectory, desktopId } from './state.mjs';
+import { isPrivateFile } from './private-path.mjs';
 
 const day = 86_400_000;
 const cadencePeriod = { daily: day, weekly: 7 * day };
@@ -202,7 +203,7 @@ export class WorkspaceStore extends EventEmitter {
     try { closeSync(openSync(path, 'wx', 0o600)); }
     catch (error) { if (error.code !== 'EEXIST') throw error; }
     const info = lstatSync(path);
-    if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid() || (info.mode & 0o077)) {
+    if (!isPrivateFile(info, {singleLink: true})) {
       throw new Error('工作区数据库必须由当前用户独占。');
     }
     this.#db = new DatabaseSync(path);

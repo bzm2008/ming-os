@@ -9,10 +9,12 @@ import { fileURLToPath } from 'node:url';
 import { appApprovalSummary, openAppEditor, readApp } from './apps.mjs';
 import { permissionDecision } from './permissions.mjs';
 import { desktopDirectory, desktopId } from './state.mjs';
+import { isPrivateFile } from './private-path.mjs';
 import { TaskStore } from './tasks.mjs';
 import { desktopFailureMessage } from './desktop-errors.mjs';
 
 const launcher = fileURLToPath(new URL('../bin/pi', import.meta.url));
+const windowsLauncher = fileURLToPath(new URL('../bin/launch.mjs', import.meta.url));
 const terminalStatuses = ['completed', 'failed', 'stopped'];
 const tools = new Set(['create_app', 'delete_app', 'delegate_task', 'edit_app', 'get_task_status', 'list_apps', 'list_tasks',
   'preview_app', 'read', 'react_to_message', 'rerun_task', 'search_web']);
@@ -41,7 +43,7 @@ export class DesktopController extends EventEmitter {
     try { closeSync(openSync(path, 'wx', 0o600)); }
     catch (error) { if (error.code !== 'EEXIST') throw error; }
     const info = lstatSync(path);
-    if (!info.isFile() || info.uid !== process.getuid() || info.mode & 0o077) {
+    if (!isPrivateFile(info)) {
       throw new Error('Desktop history must be private.');
     }
     this.#db = new DatabaseSync(path);
@@ -496,7 +498,9 @@ export class DesktopController extends EventEmitter {
       else delete env.MING_AGENT_DESKTOP_SOURCE;
       for (const key of ['SILICONFLOW_API_KEY', 'MING_AGENT_MOBILE', 'MING_AGENT_MOBILE_TOKEN',
         'ELECTRON_RUN_AS_NODE', 'ELECTRON_DISABLE_SANDBOX']) delete env[key];
-      const child = spawn(launcher, ['--desktop-worker'], {cwd: desktopDirectory('workspace', run.sessionId), env,
+      const command = process.platform === 'win32' ? (process.env.MING_AGENT_BUNDLED_NODE || process.execPath) : launcher;
+      const commandArgs = process.platform === 'win32' ? [windowsLauncher, '--desktop-worker'] : ['--desktop-worker'];
+      const child = spawn(command, commandArgs, {cwd: desktopDirectory('workspace', run.sessionId), env,
         stdio: ['pipe', 'pipe', 'ignore']});
       child.stdin.on('error', () => {});
       const output = createInterface({input: child.stdout, crlfDelay: Infinity});

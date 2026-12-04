@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { desktopDirectory, desktopId } from './state.mjs';
+import { isPrivateDirectory, isPrivateFile } from './private-path.mjs';
 
 const reactions = new Set(['like', 'love', 'dislike']);
 const origins = new Set(['generated', 'idea']);
@@ -106,14 +107,14 @@ export class FeedStore extends EventEmitter {
     super();
     this.#clock = clock;
     const directoryInfo = lstatSync(directory);
-    if (!directoryInfo.isDirectory() || directoryInfo.uid !== process.getuid() || (directoryInfo.mode & 0o077)) {
+    if (!isPrivateDirectory(directoryInfo)) {
       throw new Error('动态目录必须由当前用户独占。');
     }
     const path = join(directory, 'feed.sqlite3');
     try { closeSync(openSync(path, 'wx', 0o600)); }
     catch (error) { if (error.code !== 'EEXIST') throw error; }
     const info = lstatSync(path);
-    if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid() || (info.mode & 0o077)) {
+    if (!isPrivateFile(info, {singleLink: true})) {
       throw new Error('动态数据库必须由当前用户独占。');
     }
     this.#db = new DatabaseSync(path);

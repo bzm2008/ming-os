@@ -1,6 +1,7 @@
 import { copyFile, lstat, mkdir, readdir, rename, rm } from 'node:fs/promises';
 import { basename, extname, join, relative, resolve, sep } from 'node:path';
 import { desktopDirectory } from './state.mjs';
+import { isPrivateDirectory } from './private-path.mjs';
 
 const folders = ['your_files', 'artifacts', 'podcasts', 'avatars', 'configuration', 'diagnostic', 'symbol'];
 const mediaExtensions = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.mp4', '.mov', '.webm']);
@@ -17,7 +18,7 @@ export class LibraryFiles {
     await mkdir(this.#root, { recursive: true, mode: 0o700 });
     const verifyPrivate = async path => {
       const info = await lstat(path);
-      if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid() || (info.mode & 0o077)) {
+      if (info.isSymbolicLink() || !isPrivateDirectory(info)) {
         throw new Error('资源库目录必须由当前用户独占并设为 0700。');
       }
     };

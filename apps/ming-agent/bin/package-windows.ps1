@@ -29,6 +29,8 @@ $outputPath = [System.IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $outputPath) {
     throw "Output path already exists: $outputPath"
 }
+$nsis = Get-Command makensis.exe -ErrorAction SilentlyContinue
+if (-not $nsis) { throw 'makensis.exe is required to produce the native Windows OTA installer.' }
 
 $nodeArchiveName = 'node-v22.19.0-win-x64.zip'
 $electronArchiveName = 'electron-v45.4.1-win32-x64.zip'
@@ -134,12 +136,16 @@ try {
 @echo off
 setlocal
 set "MING_AGENT_BUNDLED_ELECTRON=%~dp0apps\ming-agent\app-editor\node_modules\electron\dist\electron.exe"
+set "MING_AGENT_BUNDLED_NODE=%~dp0apps\ming-agent\bin\node.exe"
 "%MING_AGENT_BUNDLED_ELECTRON%" "%~dp0apps\ming-agent\app-chat" %*
 '@
     Set-Content -LiteralPath (Join-Path $bundle 'Ming Tea.cmd') -Value $launcher -Encoding ascii
 
+    Copy-Item -LiteralPath (Join-Path $agentDirectory 'bin/launch.mjs') -Destination (Join-Path $bundle 'apps/ming-agent/bin/launch.mjs')
     $entry = @'
+import { join } from 'node:path';
 process.env.MING_AGENT_BUNDLED_ELECTRON = process.execPath;
+process.env.MING_AGENT_BUNDLED_NODE = join(process.resourcesPath, 'app', 'apps', 'ming-agent', 'bin', 'node.exe');
 await import('./apps/ming-agent/app-chat/main.mjs');
 '@
     [System.IO.File]::WriteAllText((Join-Path $bundle 'entry.mjs'), $entry, [System.Text.UTF8Encoding]::new($false))
@@ -151,7 +157,25 @@ await import('./apps/ming-agent/app-chat/main.mjs');
 
     New-Item -ItemType Directory -Path (Split-Path -Parent $outputPath) -Force | Out-Null
     Move-Item -LiteralPath $bundle -Destination $outputPath
+    $archiveOutput = Join-Path (Split-Path -Parent $outputPath) ("Ming-Tea-" + $Version + "-windows-x86_64.zip")
+    Compress-Archive -LiteralPath $outputPath -DestinationPath $archiveOutput -CompressionLevel Optimal
+    $installerStage = Join-Path ([System.IO.Path]::GetTempPath()) ('ming-tea-installer-' + [guid]::NewGuid().ToString('N'))
+    try {
+        New-Item -ItemType Directory -Path (Join-Path $installerStage 'Ming Tea') -Force | Out-Null
+        Get-ChildItem -LiteralPath $outputPath -Force | Copy-Item -Destination (Join-Path $installerStage 'Ming Tea') -Recurse -Force
+        Copy-Item -LiteralPath (Join-Path $scriptDirectory 'ming-tea-installer.nsi') -Destination $installerStage
+        $installerOutput = Join-Path (Split-Path -Parent $outputPath) ("Ming-Tea-" + $Version + "-windows-x86_64-setup.exe")
+        Push-Location $installerStage
+        try {
+            & $nsis.Source ("-DOUT=" + $installerOutput) (Join-Path $installerStage 'ming-tea-installer.nsi')
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $installerOutput -PathType Leaf)) { throw 'NSIS failed to produce the Windows OTA installer.' }
+        } finally { Pop-Location }
+    } finally {
+        if (Test-Path -LiteralPath $installerStage) { Remove-Item -LiteralPath $installerStage -Recurse -Force }
+    }
     Write-Output "Created Windows x86_64 distributable at $outputPath"
+    Write-Output "Created Windows OTA archive at $archiveOutput"
+    Write-Output "Created Windows OTA installer at $installerOutput"
 }
 finally {
     if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }

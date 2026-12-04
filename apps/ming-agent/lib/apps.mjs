@@ -6,6 +6,7 @@ import { checkEditorAssets, editorDirectory, managedLaunchFlag, resolveEditorEle
 import { maxPreviewDataBytes } from '../app-editor/preview-protocol.mjs';
 import { availableMemory, memory_budget } from './memory.mjs';
 import { stateDirectory } from './state.mjs';
+import { isPrivateDirectory as checkPrivateDirectory, isPrivateFile } from './private-path.mjs';
 
 const slug = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 const appId = /^([a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?)-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -24,7 +25,7 @@ export function appApprovalSummary(operation, input) {
 }
 
 function isPrivateDirectory(info) {
-  return info?.isDirectory() && info.uid === process.getuid() && !(info.mode & 0o077);
+  return checkPrivateDirectory(info);
 }
 
 function requirePrivateDirectory(path) {
@@ -144,7 +145,7 @@ export function readAppData(id) {
   }
   try {
     const info = fstatSync(file);
-    if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid() || (info.mode & 0o077) ||
+    if (!isPrivateFile(info, {singleLink: true}) ||
         info.size > maxPreviewDataBytes) {
       throw new Error('Invalid app preview data.');
     }

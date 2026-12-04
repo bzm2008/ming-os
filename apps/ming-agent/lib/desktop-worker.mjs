@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { createAgentSession, createAgentSessionFromServices, createAgentSessionServices, createEventBus, DefaultResourceLoader,
   ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import { desktopDirectory, desktopId } from './state.mjs';
+import { isPrivateFile } from './private-path.mjs';
 import { TaskStore, objectSchema, toolResult } from './tasks.mjs';
 import { restrictedRead } from '../.pi/extensions/ming-permissions.ts';
 import reaction from '../.pi/extensions/ming-reactions.ts';
@@ -40,7 +41,7 @@ export async function runDesktopWorker({ agentDir, extensionPath, systemPrompt, 
   const directory = desktopDirectory('desktop');
   const filename = join(directory, `${sessionId}.jsonl`);
   const info = lstatSync(filename, { throwIfNoEntry: false });
-  if (info && (!info.isFile() || info.uid !== process.getuid() || info.mode & 0o077)) {
+  if (info && !isPrivateFile(info)) {
     throw new Error('Desktop session file must be private.');
   }
 

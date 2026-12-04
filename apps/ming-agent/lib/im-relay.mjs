@@ -4,6 +4,7 @@ import { closeSync, openSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { desktopDirectory, desktopId } from './state.mjs';
+import { isPrivateFile } from './private-path.mjs';
 import { getAccount, getImSession } from './sca-account.mjs';
 
 const remoteId = /^[A-Za-z0-9_-]{1,160}$/u;
@@ -31,7 +32,7 @@ export class ImRelayStore {
     try { closeSync(openSync(path, 'wx', 0o600)); }
     catch (error) { if (error.code !== 'EEXIST') throw error; }
     const stat = lstatSync(path);
-    if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid() || (stat.mode & 0o077)) throw new Error('远程会话存储权限无效。');
+    if (!isPrivateFile(stat, {singleLink: true})) throw new Error('远程会话存储权限无效。');
     this.db = new DatabaseSync(path);
     this.db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);

@@ -2,6 +2,7 @@ import { closeSync, lstatSync, mkdirSync, openSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { stateDirectory as defaultStateDirectory } from './state.mjs';
+import { isPrivateDirectory, isPrivateFile } from './private-path.mjs';
 
 const sessionPattern = /^[\w.-]{1,128}$/;
 const operationPattern = /^[\w.:-]{1,256}$/;
@@ -58,16 +59,15 @@ export class ReactionStore {
     this.#resolveMessage = resolveMessage;
     const directory = resolve(stateDirectory);
     mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const owner = process.getuid();
     const dir = lstatSync(directory);
-    if (!dir.isDirectory() || dir.uid !== owner || (dir.mode & 0o077)) {
+    if (!isPrivateDirectory(dir)) {
       throw new Error('Reaction state directory must be private.');
     }
     const path = join(directory, 'reactions.sqlite3');
     try { closeSync(openSync(path, 'wx', 0o600)); }
     catch (error) { if (error.code !== 'EEXIST') throw error; }
     const file = lstatSync(path);
-    if (!file.isFile() || file.uid !== owner || (file.mode & 0o077) || file.nlink !== 1) {
+    if (!isPrivateFile(file, {singleLink: true})) {
       throw new Error('Reaction database must be private.');
     }
     this.#db = new DatabaseSync(path);

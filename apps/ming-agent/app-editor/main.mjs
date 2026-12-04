@@ -289,7 +289,7 @@ async function runPreviewSelfTest() {
 }
 
 app.whenReady().then(() => {
-  if (process.getuid() === 0 || process.env.ELECTRON_DISABLE_SANDBOX || app.commandLine.hasSwitch('no-sandbox')) {
+  if (process.getuid?.() === 0 || process.env.ELECTRON_DISABLE_SANDBOX || app.commandLine.hasSwitch('no-sandbox')) {
     throw new Error('Run the editor as a regular user with the Electron sandbox enabled.');
   }
   if (selfTest) return runPreviewSelfTest().then(finishSelfTest);

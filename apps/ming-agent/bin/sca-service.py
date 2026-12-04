@@ -10,7 +10,7 @@ import sys
 root = Path(__file__).resolve()
 development = root.parents[3] / "system" / "ming-ai"
 bundled = root.parents[1] / "python"
-for location in (development, bundled, root.parents[2]):
+for location in (development, bundled, root.parent, root.parents[2]):
     if (location / "ming_sca.py").is_file():
         sys.path.insert(0, str(location))
         break
@@ -47,7 +47,10 @@ async def serve(hosted=False):
     await broker.start()
     stop = asyncio.Event()
     for value in (signal.SIGTERM, signal.SIGINT):
-        asyncio.get_running_loop().add_signal_handler(value, stop.set)
+        try:
+            asyncio.get_running_loop().add_signal_handler(value, stop.set)
+        except (NotImplementedError, RuntimeError):
+            pass
     try:
         if hosted:
             node = root.with_name("node")

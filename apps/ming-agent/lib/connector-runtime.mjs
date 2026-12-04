@@ -4,6 +4,7 @@ import { closeSync, lstatSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { stateDirectory } from './state.mjs';
+import { isPrivateFile } from './private-path.mjs';
 import { connectorError, createFeishuReader, documentInput, externalId, feishuReadMethod,
   normalizeFeishuMessage, verifyFeishuEvent } from './connector-feishu.mjs';
 import { clearConnectorSecret, resolveConnectorSecret, storeConnectorSecret, secretKey } from './connector-secrets.mjs';
@@ -52,7 +53,7 @@ function openDatabase(path) {
   try { closeSync(openSync(path, 'wx', 0o600)); }
   catch (error) { if (error.code !== 'EEXIST') throw error; }
   const info = lstatSync(path);
-  if (!info.isFile() || info.uid !== process.getuid() || (info.mode & 0o077)) {
+  if (!isPrivateFile(info)) {
     throw connectorError('storage_unavailable', '连接器数据库必须为当前用户的私有文件。');
   }
   const db = new DatabaseSync(path);

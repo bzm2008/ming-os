@@ -19,3 +19,11 @@ def test_windows_packaging_script_emits_distributable_launcher():
     assert "Ming Tea.cmd" in source
     assert "MING_AGENT_BUNDLED_ELECTRON" in source
     assert "Created Windows x86_64 distributable" in source
+
+
+def test_windows_packaging_script_requires_a_native_installer_and_ota_archive():
+    source = SCRIPT.read_text(encoding="utf-8")
+    assert "makensis.exe" in source
+    assert "windows-x86_64-setup.exe" in source
+    assert "windows-x86_64.zip" in source
+    assert 'MING_AGENT_BUNDLED_NODE=%~dp0apps\\ming-agent\\bin\\node.exe' in source
