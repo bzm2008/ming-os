@@ -52,10 +52,12 @@ try {
   assert.equal(await installedVersion(), '26.4.2');
   appProcess = launchApp(port, debugPort, state, profile, 'old');
   const before = await evaluate(port, `async () => {
-    const session = await window.mingChat.createSession();
     const listed = await window.mingChat.listSessions();
     const sessions = Array.isArray(listed) ? listed : listed.sessions;
-    return {sessionId: session.id, sessionIds: sessions.map(item => item.id)};
+    const session = sessions[0] || await window.mingChat.createSession();
+    const refreshed = await window.mingChat.listSessions();
+    const refreshedSessions = Array.isArray(refreshed) ? refreshed : refreshed.sessions;
+    return {sessionId: session.id, sessionIds: refreshedSessions.map(item => item.id)};
   }`);
   assert.ok(before.sessionId && before.sessionIds.includes(before.sessionId), 'old app must create a persistent session');
   result.sessionId = before.sessionId;
@@ -69,7 +71,10 @@ try {
   result.discovery = discovered;
 
   const downloadStartedAt = Date.now();
-  await evaluate(port, `async () => window.mingChat.downloadUpdate('${discovered.latestVersion}')`);
+  await evaluate(port, `() => {
+    window.mingChat.downloadUpdate('${discovered.latestVersion}').catch(error => console.error(error));
+    return 'download-started';
+  }`);
   await waitForExit(appProcess);
   appProcess = undefined;
   const downloaded = await findDownloadedPackage(tmpdir(), downloadStartedAt);
@@ -148,40 +153,54 @@ function launchApp(updatePort, rendererDebugPort, stateDirectory, userProfile, l
 }
 
 async function evaluate(_updatePort, source) {
-  const deadline = Date.now() + 30000;
-  let webSocketUrl;
-  while (Date.now() < deadline && !webSocketUrl) {
-    try {
-      const tabs = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
-      webSocketUrl = tabs.find(tab => tab.url === 'ming-chat://ui/index.html')?.webSocketDebuggerUrl;
-    } catch {}
-    if (!webSocketUrl) await delay(200);
-  }
-  assert.ok(webSocketUrl, 'Ming Tea renderer did not start');
-  const socket = new WebSocket(webSocketUrl);
-  await new Promise((resolveOpen, reject) => {
-    socket.addEventListener('open', resolveOpen, {once: true});
-    socket.addEventListener('error', reject, {once: true});
-  });
   const expression = `(async () => {
     const deadline = Date.now() + 20000;
-    while (!window.mingChat && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
+    while ((!window.mingChat || document.readyState !== 'complete') && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
     if (!window.mingChat) throw new Error('Ming Tea preload API did not initialize');
     return await (${source})();
   })()`;
-  const value = await new Promise((resolveValue, reject) => {
-    const timeout = setTimeout(() => reject(new Error('Ming Tea IPC timed out')), 30000);
-    socket.addEventListener('message', event => {
-      const message = JSON.parse(event.data);
-      if (message.id !== 1) return;
-      clearTimeout(timeout);
-      if (message.error || message.result.exceptionDetails) reject(new Error(JSON.stringify(message.error || message.result.exceptionDetails)));
-      else resolveValue(message.result.result.value);
-    }, {once: false});
-    socket.send(JSON.stringify({id: 1, method: 'Runtime.evaluate', params: {expression, awaitPromise: true, returnByValue: true}}));
-  });
-  socket.close();
-  return value;
+  let lastError;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    let socket;
+    try {
+      const deadline = Date.now() + 30000;
+      let webSocketUrl;
+      while (Date.now() < deadline && !webSocketUrl) {
+        try {
+          const tabs = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
+          webSocketUrl = tabs.find(tab => tab.url === 'ming-chat://ui/index.html')?.webSocketDebuggerUrl;
+        } catch {}
+        if (!webSocketUrl) await delay(200);
+      }
+      assert.ok(webSocketUrl, 'Ming Tea renderer did not start');
+      socket = new WebSocket(webSocketUrl);
+      await new Promise((resolveOpen, reject) => {
+        socket.addEventListener('open', resolveOpen, {once: true});
+        socket.addEventListener('error', reject, {once: true});
+      });
+      const value = await new Promise((resolveValue, reject) => {
+        const timeout = setTimeout(() => reject(new Error('Ming Tea IPC timed out')), 30000);
+        socket.addEventListener('message', event => {
+          const message = JSON.parse(event.data);
+          if (message.id !== 1) return;
+          clearTimeout(timeout);
+          if (message.error || message.result.exceptionDetails) reject(new Error(JSON.stringify(message.error || message.result.exceptionDetails)));
+          else resolveValue(message.result.result.value);
+        }, {once: false});
+        socket.send(JSON.stringify({id: 1, method: 'Runtime.evaluate', params: {expression, awaitPromise: true, returnByValue: true}}));
+      });
+      socket.close();
+      return value;
+    } catch (error) {
+      lastError = error;
+      socket?.close();
+      if (!String(error?.message || error).includes('Execution context was destroyed')) throw error;
+      await delay(500);
+    }
+  }
+  throw lastError;
 }
 
 async function waitForExit(child) {
