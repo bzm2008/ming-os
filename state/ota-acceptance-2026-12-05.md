@@ -38,6 +38,8 @@ Using the production public key, the current branch built `26.4.3` as `/Users/ma
 
 With that embedded key, the current client verified the live SCA manifest and accepted the `linux-x86_64` `.deb` asset. This proves manifest verification and target selection. It does not prove installation, relaunch, or session retention on Ming OS.
 
+A fresh local archive inspection of the rebuilt 26.4.3 package confirmed the embedded Ed25519 public key and the ordered HTTPS sources `Gitee → SCA`. Its SHA-256 remains `64600af29c29b2def98fd6fa432654a6da2ec728043249c0740a30371df09851`. macOS has no `dpkg-deb`, so this inspection used the Debian `ar` container and `data.tar.gz` directly. This remains package evidence, not installed-target evidence.
+
 ## Code changes and checks
 
 - `b7017f4 test: clean up macOS OTA verifier processes` ensures the macOS acceptance verifier shuts down Electron child processes after recording success.
