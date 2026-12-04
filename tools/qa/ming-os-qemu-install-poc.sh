@@ -160,7 +160,22 @@ wait_for_screen_text live-desktop '欢迎使用 Ming OS|开始设置' 240 2 || {
   exit 1
 }
 capture live-desktop
+send_monitor_keys ret
+wait_for_screen_text welcome-network '连接到网络' 30 1 || {
+  echo "Ming OS first-run network step was not detected" >&2
+  exit 1
+}
+send_monitor_keys tab ret
+wait_for_screen_text welcome-finished '一切就绪' 30 1 || {
+  echo "Ming OS first-run completion step was not detected" >&2
+  exit 1
+}
+send_monitor_keys ret
+sleep 20
+capture live-desktop-ready
 xdotool windowactivate --sync "$qemu_window" 2>/dev/null || true
+xdotool mousemove --window "$qemu_window" 35 120 click 1
+sleep 2
 xdotool mousemove --window "$qemu_window" 35 120 click 1
 sleep 2
 
