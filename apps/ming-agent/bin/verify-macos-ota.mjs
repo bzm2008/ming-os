@@ -50,7 +50,7 @@ try {
   await mkdir(evidence, {recursive: true});
   await install(oldPackage);
   assert.equal(await installedVersion(), '26.4.2');
-  appProcess = launchApp(port, debugPort, state, profile);
+  appProcess = launchApp(port, debugPort, state, profile, 'old');
   const before = await evaluate(port, `async () => {
     const session = await window.mingChat.createSession();
     const listed = await window.mingChat.listSessions();
@@ -81,7 +81,7 @@ try {
 
   await install(downloaded);
   assert.equal(await installedVersion(), '26.4.3');
-  appProcess = launchApp(port, debugPort, state, profile);
+  appProcess = launchApp(port, debugPort, state, profile, 'new');
   const after = await evaluate(port, `async () => {
     const listed = await window.mingChat.listSessions();
     const sessions = Array.isArray(listed) ? listed : listed.sessions;
@@ -127,7 +127,8 @@ async function installedVersion() {
   return version.stdout.trim();
 }
 
-function launchApp(updatePort, rendererDebugPort, stateDirectory, userProfile) {
+function launchApp(updatePort, rendererDebugPort, stateDirectory, userProfile, label) {
+  const log = createWriteStream(join(evidence, `app-${label}.log`), {flags: 'a'});
   const child = spawn(appExecutable, [
     `--remote-debugging-port=${rendererDebugPort}`,
     `--user-data-dir=${userProfile}`,
@@ -138,8 +139,11 @@ function launchApp(updatePort, rendererDebugPort, stateDirectory, userProfile) {
       MING_AGENT_STATE_DIR: stateDirectory,
       MING_TEA_UPDATE_URLS: JSON.stringify([`https://127.0.0.1:${updatePort}/latest.json`]),
     },
-    stdio: 'ignore',
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
+  child.stdout.pipe(log);
+  child.stderr.pipe(log);
+  child.once('exit', () => log.end());
   return child;
 }
 
@@ -159,7 +163,12 @@ async function evaluate(_updatePort, source) {
     socket.addEventListener('open', resolveOpen, {once: true});
     socket.addEventListener('error', reject, {once: true});
   });
-  const expression = `(${source})()`;
+  const expression = `(async () => {
+    const deadline = Date.now() + 20000;
+    while (!window.mingChat && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
+    if (!window.mingChat) throw new Error('Ming Tea preload API did not initialize');
+    return await (${source})();
+  })()`;
   const value = await new Promise((resolveValue, reject) => {
     const timeout = setTimeout(() => reject(new Error('Ming Tea IPC timed out')), 30000);
     socket.addEventListener('message', event => {
