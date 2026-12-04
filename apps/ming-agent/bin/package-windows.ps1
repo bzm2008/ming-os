@@ -96,6 +96,7 @@ try {
         }
     }
 
+    New-Item -ItemType Directory -Path (Join-Path $bundle 'apps/ming-agent/bin') -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $agentDirectory '.pi/system-prompt.md') -Destination (Join-Path $bundle 'apps/ming-agent/.pi/system-prompt.md')
     foreach ($file in @('package.json', 'package-lock.json')) {
         Copy-Item -LiteralPath (Join-Path $agentDirectory $file) -Destination (Join-Path $bundle "apps/ming-agent/$file")
