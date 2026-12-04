@@ -175,8 +175,13 @@ wait_for_screen_text welcome-finished '一切就绪' 30 1 || {
 send_monitor_keys tab ret
 sleep 20
 capture live-desktop-ready
-xdotool windowactivate --sync "$qemu_window" 2>/dev/null || true
-xdotool mousemove --sync 35 132
+{
+  xdotool getwindowgeometry --shell "$qemu_window"
+  xdotool getmouselocation --shell
+  xdotool windowfocus --sync "$qemu_window"
+  xdotool mousemove --sync --window "$qemu_window" 35 70
+  xdotool getmouselocation --shell
+} >"$evidence_dir/installer-click-input.log" 2>&1
 xdotool click --repeat 2 --delay 250 1
 capture installer-launch-clicked
 sleep 2
