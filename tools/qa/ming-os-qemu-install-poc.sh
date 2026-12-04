@@ -128,6 +128,7 @@ wait_for_screen_text() {
   local name=$1
   local pattern=$2
   local timeout_seconds=$3
+  local interval_seconds=${4:-2}
   local deadline=$((SECONDS + timeout_seconds))
   local attempt=0
   while (( SECONDS < deadline )); do
@@ -141,16 +142,22 @@ wait_for_screen_text() {
       cp "$evidence_dir/${capture_name}.ocr.txt" "$evidence_dir/${name}.ocr.txt"
       return 0
     fi
-    sleep 10
+    sleep "$interval_seconds"
   done
   return 1
 }
 
-wait_for_screen_text boot-menu 'Try Ming' 90 || {
+wait_for_screen_text boot-menu 'Try Ming' 90 1 || {
   echo "Ming OS ISO boot menu text was not detected" >&2
   exit 1
 }
-send_monitor_keys down ret
+
+# The ISO menu has a short automatic-boot countdown. Select the installer
+# immediately after it is detected so slow polling cannot consume the countdown.
+send_monitor_keys down
+sleep 1
+capture boot-menu-selected
+send_monitor_keys ret
 
 wait_for_screen_text install-mode '选择安装模式|安装方式|install mode' 240 || {
   echo "Ming OS installer mode chooser text was not detected" >&2
