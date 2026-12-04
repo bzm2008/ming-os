@@ -152,13 +152,17 @@ wait_for_screen_text boot-menu 'Try Ming' 90 1 || {
   exit 1
 }
 
-# The normal installer entry boots to a black display under QEMU's emulated
-# VGA device. Ming OS provides a safe-graphics entry for virtualized displays.
-# Select it before the ISO menu's short automatic-boot countdown expires.
-send_monitor_keys down down
-sleep 1
-capture boot-menu-selected
-send_monitor_keys ret
+# The direct installer entries render a black display under QEMU's emulated
+# VGA device. Let the default Live Mode boot, then use Ming's real desktop
+# installer icon. This follows the same supported path as a user clicking it.
+wait_for_screen_text live-desktop '欢迎使用 Ming OS|开始设置' 240 2 || {
+  echo "Ming OS Live desktop was not detected" >&2
+  exit 1
+}
+capture live-desktop
+xdotool windowactivate --sync "$qemu_window" 2>/dev/null || true
+xdotool mousemove --window "$qemu_window" 35 120 click 1
+sleep 2
 
 wait_for_screen_text install-mode '选择安装模式|安装方式|install mode' 240 || {
   echo "Ming OS installer mode chooser text was not detected" >&2
