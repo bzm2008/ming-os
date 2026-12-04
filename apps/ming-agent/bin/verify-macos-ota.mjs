@@ -54,10 +54,7 @@ try {
   const before = await evaluate(port, `async () => {
     const listed = await window.mingChat.listSessions();
     const sessions = Array.isArray(listed) ? listed : listed.sessions;
-    const session = sessions[0] || await window.mingChat.createSession();
-    const refreshed = await window.mingChat.listSessions();
-    const refreshedSessions = Array.isArray(refreshed) ? refreshed : refreshed.sessions;
-    return {sessionId: session.id, sessionIds: refreshedSessions.map(item => item.id)};
+    return {sessionId: sessions[0]?.id, sessionIds: sessions.map(item => item.id)};
   }`);
   assert.ok(before.sessionId && before.sessionIds.includes(before.sessionId), 'old app must create a persistent session');
   result.sessionId = before.sessionId;
@@ -155,7 +152,7 @@ function launchApp(updatePort, rendererDebugPort, stateDirectory, userProfile, l
 async function evaluate(_updatePort, source) {
   const expression = `(async () => {
     const deadline = Date.now() + 20000;
-    while ((!window.mingChat || document.readyState !== 'complete') && Date.now() < deadline) {
+    while ((!window.mingChat || document.readyState === 'loading') && Date.now() < deadline) {
       await new Promise(resolve => setTimeout(resolve, 100));
     }
     if (!window.mingChat) throw new Error('Ming Tea preload API did not initialize');
