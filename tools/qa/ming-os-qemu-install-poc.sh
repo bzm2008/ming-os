@@ -179,8 +179,9 @@ capture live-desktop-ready
   xdotool getwindowgeometry --shell "$qemu_window"
   xdotool getmouselocation --shell
   xdotool windowfocus --sync "$qemu_window"
-  xdotool mousemove --sync --window "$qemu_window" 35 70
+  xdotool mousemove --sync 35 132
   xdotool getmouselocation --shell
+  xdotool getactivewindow
 } >"$evidence_dir/installer-click-input.log" 2>&1
 xdotool click --repeat 2 --delay 250 1
 capture installer-launch-clicked
