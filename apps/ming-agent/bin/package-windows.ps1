@@ -115,7 +115,14 @@ try {
 
     $editorBundle = Join-Path $agentBundle 'app-editor'
     Push-Location $editorBundle
-    try { & $npm.Source ci --omit=dev --ignore-scripts --no-audit --no-fund; if ($LASTEXITCODE -ne 0) { throw 'npm ci failed for editor dependencies.' } }
+    try {
+        if (Test-Path -LiteralPath (Join-Path $editorBundle 'package-lock.json') -PathType Leaf) {
+            & $npm.Source ci --omit=dev --ignore-scripts --no-audit --no-fund
+        } else {
+            & $npm.Source install --omit=dev --ignore-scripts --no-audit --no-fund --package-lock=false
+        }
+        if ($LASTEXITCODE -ne 0) { throw 'npm dependency installation failed for editor dependencies.' }
+    }
     finally { Pop-Location }
 
     $electron = Join-Path $editorBundle 'node_modules/electron'
