@@ -54,7 +54,10 @@ try {
   const before = await evaluate(port, `async () => {
     const listed = await window.mingChat.listSessions();
     const sessions = Array.isArray(listed) ? listed : listed.sessions;
-    return {sessionId: sessions[0]?.id, sessionIds: sessions.map(item => item.id)};
+    const session = sessions[0] || await window.mingChat.createSession();
+    const refreshed = await window.mingChat.listSessions();
+    const refreshedSessions = Array.isArray(refreshed) ? refreshed : refreshed.sessions;
+    return {sessionId: session.id, sessionIds: refreshedSessions.map(item => item.id)};
   }`);
   assert.ok(before.sessionId && before.sessionIds.includes(before.sessionId), 'old app must create a persistent session');
   result.sessionId = before.sessionId;
