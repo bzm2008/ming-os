@@ -135,10 +135,11 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $editorBundle 'dist/editor-ui.js') -PathType Leaf)) {
         throw 'Editor assets are missing. Build app-editor on Windows before packaging.'
     }
-    $chatManifest = Get-Content -LiteralPath (Join-Path $agentBundle 'app-chat/package.json') -Raw | ConvertFrom-Json
-    $chatManifest.productName = 'Ming Tea'
-    $chatManifest.version = $Version
-    [System.IO.File]::WriteAllText((Join-Path $agentBundle 'app-chat/package.json'), ($chatManifest | ConvertTo-Json -Depth 20), [System.Text.UTF8Encoding]::new($false))
+    $chatManifestPath = Join-Path $agentBundle 'app-chat/package.json'
+    $chatManifest = Get-Content -LiteralPath $chatManifestPath -Raw | ConvertFrom-Json -AsHashtable
+    $chatManifest['productName'] = 'Ming Tea'
+    $chatManifest['version'] = $Version
+    [System.IO.File]::WriteAllText($chatManifestPath, ($chatManifest | ConvertTo-Json -Depth 20), [System.Text.UTF8Encoding]::new($false))
 
     $launcher = @'
 @echo off
