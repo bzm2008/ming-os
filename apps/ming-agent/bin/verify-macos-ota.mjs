@@ -107,7 +107,7 @@ try {
   await writeFile(join(evidence, 'macos-ota-result.json'), JSON.stringify(result, null, 2) + '\n');
   throw error;
 } finally {
-  appProcess?.kill('SIGTERM');
+  await stopApp(appProcess);
   server.close();
 }
 
@@ -209,6 +209,16 @@ async function waitForExit(child) {
     new Promise(resolveExit => child.once('exit', resolveExit)),
     delay(30000).then(() => { throw new Error('Ming Tea did not exit after opening the update installer'); }),
   ]);
+}
+
+async function stopApp(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+  await Promise.race([
+    new Promise(resolveExit => child.once('exit', resolveExit)),
+    delay(5000),
+  ]);
+  if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
 }
 
 async function findDownloadedPackage(root, notBefore) {
