@@ -65,7 +65,15 @@ wait_for_qemu_window() {
   local deadline=$((SECONDS + ${1:-120}))
   while (( SECONDS < deadline )); do
     local window
-    window=$(wmctrl -lx 2>/dev/null | awk 'tolower($0) ~ /mingos|qemu/ {print $1; exit}')
+    # GitHub's Xvfb runner does not provide a window manager, so wmctrl may
+    # have no _NET_CLIENT_LIST even while the GTK QEMU window is visible.
+    window=$(xdotool search --onlyvisible --name 'MingOS-QEMU-OTA-PoC' 2>/dev/null | head -n 1 || true)
+    if [[ -z "$window" ]]; then
+      window=$(xdotool search --onlyvisible --class 'qemu-system-x86_64' 2>/dev/null | head -n 1 || true)
+    fi
+    if [[ -z "$window" ]]; then
+      window=$(wmctrl -lx 2>/dev/null | awk 'tolower($0) ~ /mingos|qemu/ {print $1; exit}' || true)
+    fi
     if [[ -n "$window" ]]; then
       printf '%s\n' "$window"
       return 0
