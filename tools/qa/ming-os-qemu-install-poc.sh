@@ -176,10 +176,9 @@ send_monitor_keys tab ret
 sleep 20
 capture live-desktop-ready
 xdotool windowactivate --sync "$qemu_window" 2>/dev/null || true
-xdotool mousemove --window "$qemu_window" 35 95 click 1
-sleep 2
-xdotool windowactivate --sync "$qemu_window" 2>/dev/null || true
-xdotool mousemove --window "$qemu_window" 35 95 click 1
+xdotool mousemove --sync 35 132
+xdotool click --repeat 2 --delay 250 1
+capture installer-launch-clicked
 sleep 2
 
 wait_for_screen_text install-mode '选择安装模式|安装方式|install mode' 240 || {
