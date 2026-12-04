@@ -19,6 +19,16 @@ for (const [target, entry] of Object.entries(spec.platforms)) {
   }
   const asset = await stat(entry.file);
   if (!asset.isFile()) throw new Error(`Expected a file for ${target}.`);
+  const extension = new URL(entry.url).pathname.toLowerCase().match(/\.[a-z0-9]+$/u)?.[0] || '';
+  const allowedExtensions = {
+    'windows-x86_64': ['.exe', '.msi'],
+    'darwin-aarch64': ['.dmg', '.pkg'],
+    'linux-x86_64': ['.deb'],
+    'android-aarch64': ['.apk'],
+  }[target];
+  if (!allowedExtensions.includes(extension)) {
+    throw new Error(`${target === 'windows-x86_64' ? 'Windows OTA 资产必须是 .exe 或 .msi' : `${target} 资产格式不受支持`}: ${entry.url}`);
+  }
   const digest = createHash('sha256');
   for await (const chunk of createReadStream(entry.file)) digest.update(chunk);
   const validated = releaseAsset({url: entry.url, size: asset.size, sha256: digest.digest('hex')});
