@@ -165,7 +165,7 @@ wait_for_screen_text welcome-network '连接到网络' 30 1 || {
   echo "Ming OS first-run network step was not detected" >&2
   exit 1
 }
-send_monitor_keys tab ret
+xdotool mousemove --window "$qemu_window" 320 280 click 1
 wait_for_screen_text welcome-finished '一切就绪' 30 1 || {
   echo "Ming OS first-run completion step was not detected" >&2
   exit 1
