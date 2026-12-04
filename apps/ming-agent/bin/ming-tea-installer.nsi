@@ -32,7 +32,9 @@ Section "Ming Tea"
   CreateShortCut "$SMPROGRAMS\Ming Tea\Ming Tea.lnk" "$INSTDIR\Ming Tea.cmd"
   CreateShortCut "$DESKTOP\Ming Tea.lnk" "$INSTDIR\Ming Tea.cmd"
   WriteUninstaller "$INSTDIR\Uninstall Ming Tea.exe"
-  ExecShell "" "$INSTDIR\Ming Tea.cmd"
+  ${IfNot} ${Silent}
+    ExecShell "" "$INSTDIR\Ming Tea.cmd"
+  ${EndIf}
 SectionEnd
 
 Section "Uninstall"

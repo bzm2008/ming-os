@@ -1,0 +1,79 @@
+name: Ming Tea Windows OTA acceptance
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['qa/ming-tea-ota-*']
+
+permissions:
+  contents: read
+
+jobs:
+  windows-ota:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.19.0'
+      - name: Prepare build tools and verified runtime inputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS'
+          if (!(Test-Path (Join-Path $nsis 'makensis.exe'))) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Could not install NSIS.' }
+          }
+          $nsis >> $env:GITHUB_PATH
+          New-Item -ItemType Directory -Path qa-ota/archives, qa-ota/evidence | Out-Null
+          $nodeBase = 'https://nodejs.org/dist/v22.19.0'
+          $electronBase = 'https://github.com/electron/electron/releases/download/v45.4.1'
+          curl.exe --fail --silent --show-error --location --retry 3 "$nodeBase/node-v22.19.0-win-x64.zip" -o qa-ota/archives/node-v22.19.0-win-x64.zip
+          if ($LASTEXITCODE -ne 0) { throw 'Node archive download failed.' }
+          curl.exe --fail --silent --show-error --location --retry 3 "$nodeBase/SHASUMS256.txt" -o qa-ota/archives/node-SHASUMS256.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Node checksums download failed.' }
+          curl.exe --fail --silent --show-error --location --retry 3 "$electronBase/electron-v45.4.1-win32-x64.zip" -o qa-ota/archives/electron-v45.4.1-win32-x64.zip
+          if ($LASTEXITCODE -ne 0) { throw 'Electron archive download failed.' }
+          curl.exe --fail --silent --show-error --location --retry 3 "$electronBase/SHASUMS256.txt" -o qa-ota/archives/electron-SHASUMS256.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Electron checksums download failed.' }
+      - name: Generate isolated QA signing and HTTPS keys
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl genpkey -algorithm ED25519 -out qa-ota/signing-key.pem
+          openssl pkey -in qa-ota/signing-key.pem -pubout -out qa-ota/signing-public.pem
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=127.0.0.1' \
+            -addext 'subjectAltName=IP:127.0.0.1' -keyout qa-ota/tls-key.pem -out qa-ota/tls-cert.pem
+      - name: Build both native installers
+        shell: pwsh
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:MING_TEA_UPDATE_PUBLIC_KEY_FILE = (Resolve-Path qa-ota/signing-public.pem).Path
+          npm ci --prefix apps/ming-agent/app-editor --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Editor dependencies failed to install.' }
+          npm run --prefix apps/ming-agent/app-editor build
+          if ($LASTEXITCODE -ne 0) { throw 'Editor build failed.' }
+          foreach ($version in @('26.4.2', '26.4.3')) {
+            ./apps/ming-agent/bin/package-windows.ps1 $version qa-ota/archives "qa-ota/packages/$version/Ming Tea"
+          }
+      - name: Check update, install and reopen the old session
+        shell: pwsh
+        run: |
+          $env:NODE_EXTRA_CA_CERTS = (Resolve-Path qa-ota/tls-cert.pem).Path
+          node apps/ming-agent/bin/verify-windows-ota.mjs qa-ota
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming-tea-windows-ota-qa
+          path: |
+            qa-ota/evidence
+            qa-ota/packages/*/*-setup.exe
+          if-no-files-found: error
+          retention-days: 7
