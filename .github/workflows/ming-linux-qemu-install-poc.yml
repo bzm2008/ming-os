@@ -25,7 +25,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            imagemagick qemu-system-x86 qemu-utils tesseract-ocr tesseract-ocr-chi-sim \
+            imagemagick qemu-system-gui qemu-system-x86 qemu-utils tesseract-ocr tesseract-ocr-chi-sim \
             wmctrl xdotool xvfb
 
       - name: Download and verify public Ming OS amd64 ISO
