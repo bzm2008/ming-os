@@ -32,6 +32,8 @@ This workflow has not run. Its existence is preparation only and does not change
 
 On 2026-12-05, Tencent Cloud CLI reported both Seoul zones (`ap-seoul-1` and `ap-seoul-2`) as available. The account has no CVM or Lighthouse instances in the queried regions. The smallest listed x86_64 CVM shape in Seoul is `S2.SMALL2` with 1 vCPU and 2 GiB RAM. Tencent Cloud's public image catalog does not contain a Ming OS image, so creating that instance would still require a separate installation or image-import path and would incur cloud charges.
 
+The current CVM inquiry returned an instance price of `0.25` per hour, a 50 GiB `CLOUD_PREMIUM` disk inquiry returned `0.03` per hour, and public bandwidth was quoted separately at `0.8` per GB. These are inquiry results for planning, not a created resource.
+
 ## Rebuilt Ming OS package preparation
 
 Using the production public key, the current branch built `26.4.3` as `/Users/mac/ming-os/state/ota-validation/26.4.3/Ming-Tea-ming-os-amd64-26.4.3.deb`. The package contains `release-public.pem` and the ordered update sources `Gitee → SCA`. The package SHA-256 is `64600af29c29b2def98fd6fa432654a6da2ec728043249c0740a30371df09851`.
