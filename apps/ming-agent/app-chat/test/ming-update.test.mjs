@@ -82,6 +82,28 @@ test('Gitee 签名无效时回退主站', async () => {
   assert.equal(result.fallbackUsed, true);
 });
 
+test('主源清单停在当前版本时仍可发现主站的新版本', async () => {
+  const newer = signReleaseManifest({...manifest, version: '1.3.0'}, keys.privateKey);
+  const result = await checkMingUpdate({
+    env: {MING_TEA_UPDATE_PUBLIC_KEY: keys.publicKey}, currentVersion: '1.2.0', platform: 'darwin', arch: 'arm64',
+    fetchImpl: async url => Response.json(url.href === DEFAULT_MIRROR_MANIFEST_URL ? manifest : newer),
+  });
+  assert.equal(result.status, 'update_available');
+  assert.equal(result.latestVersion, '1.3.0');
+  assert.equal(result.sourceUrl, DEFAULT_MANIFEST_URL);
+  assert.equal(result.fallbackUsed, true);
+});
+
+test('主站不可达时保留主源已验证的当前版本结果', async () => {
+  const result = await checkMingUpdate({
+    env: {MING_TEA_UPDATE_PUBLIC_KEY: keys.publicKey}, currentVersion: '1.2.0', platform: 'darwin', arch: 'arm64',
+    fetchImpl: async url => url.href === DEFAULT_MIRROR_MANIFEST_URL ? Response.json(manifest) : new Response(null, {status: 503}),
+  });
+  assert.equal(result.status, 'up_to_date');
+  assert.equal(result.sourceUrl, DEFAULT_MIRROR_MANIFEST_URL);
+  assert.equal(result.fallbackUsed, false);
+});
+
 test('所有来源失败时返回聚合错误', async () => {
   const result = await checkMingUpdate({
     env: {MING_TEA_UPDATE_URLS: 'https://gitee.test/latest.json,https://sca.test/update', MING_TEA_UPDATE_PUBLIC_KEY: keys.publicKey},

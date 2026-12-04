@@ -36,8 +36,16 @@ test('packaged desktop updater reads the bundled server URL and verifies its bun
     }});
   assert.equal(result.status, 'update_available');
   assert.equal(result.sha256, 'a'.repeat(64));
-  await writeUpdateConfig(app, {});
-  await assert.rejects(readFile(join(app, 'release-public.pem')), {code: 'ENOENT'});
+  await assert.rejects(writeUpdateConfig(app, {}), /MING_TEA_UPDATE_PUBLIC_KEY_FILE/u);
+  assert.equal(await readFile(join(app, 'release-public.pem'), 'utf8'), keys.publicKey);
+});
+
+test('packaging without a trust key fails before writing any update configuration', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'ming-update-no-key-'));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const app = join(root, 'app-chat');
+  await assert.rejects(writeUpdateConfig(app, {}), /MING_TEA_UPDATE_PUBLIC_KEY_FILE/u);
+  await assert.rejects(readFile(join(app, 'release-urls.json')), {code: 'ENOENT'});
 });
 
 test('packaging rejects insecure update URLs and non-Ed25519 keys', async t => {
@@ -54,6 +62,10 @@ test('packaging accepts an explicit ordered mirror list', async t => {
   const root = await mkdtemp(join(tmpdir(), 'ming-update-config-list-'));
   t.after(() => rm(root, {recursive: true, force: true}));
   const app = join(root, 'app-chat');
-  await writeUpdateConfig(app, {MING_TEA_UPDATE_URLS: JSON.stringify(['https://mirror.test/latest.json', 'https://sca.test/update'])});
+  const keys = generateKeyPairSync('ed25519', {publicKeyEncoding: {type: 'spki', format: 'pem'}});
+  const keyFile = join(root, 'public.pem');
+  await writeFile(keyFile, keys.publicKey);
+  await writeUpdateConfig(app, {MING_TEA_UPDATE_PUBLIC_KEY_FILE: keyFile,
+    MING_TEA_UPDATE_URLS: JSON.stringify(['https://mirror.test/latest.json', 'https://sca.test/update'])});
   assert.deepEqual(JSON.parse(await readFile(join(app, 'release-urls.json'), 'utf8')), ['https://mirror.test/latest.json', 'https://sca.test/update']);
 });

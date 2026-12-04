@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createPublicKey } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -24,18 +24,15 @@ export async function writeUpdateConfig(directory, env = process.env) {
   const urls = [...new Set(configuredUrls(env))].map(value => new URL(value));
   if (!urls.length || urls.some(url => url.protocol !== 'https:' || url.username || url.password || url.hash))
     throw new Error('Release update URLs must be credential-free HTTPS URLs.');
-  let publicKey = '';
-  if (env.MING_TEA_UPDATE_PUBLIC_KEY_FILE) {
-    const key = createPublicKey(await readFile(env.MING_TEA_UPDATE_PUBLIC_KEY_FILE));
-    if (key.asymmetricKeyType !== 'ed25519') throw new Error('Expected an Ed25519 release public key.');
-    publicKey = key.export({type: 'spki', format: 'pem'});
-  }
+  const keyFile = env.MING_TEA_UPDATE_PUBLIC_KEY_FILE;
+  if (!keyFile) throw new Error('MING_TEA_UPDATE_PUBLIC_KEY_FILE is required to package desktop updates.');
+  const key = createPublicKey(await readFile(keyFile));
+  if (key.asymmetricKeyType !== 'ed25519') throw new Error('Expected an Ed25519 release public key.');
+  const publicKey = key.export({type: 'spki', format: 'pem'});
   await mkdir(directory, {recursive: true});
   await writeFile(join(directory, 'release-url'), urls[0].href + '\n');
   await writeFile(join(directory, 'release-urls.json'), JSON.stringify(urls.map(url => url.href)) + '\n');
-  const keyPath = join(directory, 'release-public.pem');
-  if (publicKey) await writeFile(keyPath, publicKey);
-  else await rm(keyPath, {force: true});
+  await writeFile(join(directory, 'release-public.pem'), publicKey);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

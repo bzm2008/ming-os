@@ -90,6 +90,7 @@ export async function checkMingUpdate({
   const failures = [];
   const failureKinds = [];
   let notPublishedCount = 0;
+  let upToDate;
   for (const manifestUrl of manifestUrls) {
     let url;
     try { url = validateUrl(manifestUrl); }
@@ -118,18 +119,21 @@ export async function checkMingUpdate({
       const target = targetKey(platform, arch);
       const asset = target ? releaseAsset(manifest?.platforms?.[target]) : null;
       if (!asset) { failures.push(`${url.host}：清单未包含 ${target || '当前'} 平台`); failureKinds.push('unsupported_target'); continue; }
-      return {
+      const result = {
         status: comparison > 0 ? 'update_available' : 'up_to_date', currentVersion, latestVersion, target,
         notes: typeof manifest.notes === 'string' ? manifest.notes : '',
         publishedAt: typeof manifest.pub_date === 'string' ? manifest.pub_date : '',
         url: asset.url, sha256: asset.sha256, size: asset.size, sourceUrl: url.href,
         fallbackUsed: manifestUrls.indexOf(manifestUrl) > 0,
       };
+      if (comparison > 0) return result;
+      upToDate ??= result;
     } catch (error) {
       failures.push(`${url.host}：${error?.name === 'AbortError' ? '检查更新超时' : '无法读取更新清单'}`);
       failureKinds.push('unavailable');
     } finally { clearTimeout(timer); }
   }
+  if (upToDate) return upToDate;
   if (notPublishedCount === manifestUrls.length) return { status: 'not_published', currentVersion, target: targetKey(platform, arch),
     error: '生产服务器尚未发布更新清单。' };
   if (failureKinds.length === 1 && ['invalid_manifest', 'unsupported_target'].includes(failureKinds[0]))

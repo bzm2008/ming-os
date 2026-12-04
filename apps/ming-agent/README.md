@@ -100,7 +100,7 @@ sudo env npm_config_registry=https://registry.npmmirror.com/ \
 
 ## 铭荼客户端预览包
 
-先在本目录安装依赖，再在 `app-editor` 安装依赖并运行 `npm run build`。在 macOS arm64 上执行 `bin/package-macos.sh VERSION /absolute/path/Ming-Tea.dmg`。脚本打包 Node、Electron 和 SCA broker 所需的 Python，默认使用本地临时签名供试装。正式发布需要 Developer ID 签名及 Apple 公证。设置 `MING_TEA_UPDATE_MANIFEST_URL` 和 `MING_TEA_UPDATE_PUBLIC_KEY_FILE` 可把更新清单地址及 Ed25519 公钥固化进桌面包。三个桌面平台共用 `bin/write-update-config.mjs` 写入更新源和验签公钥。
+先在本目录安装依赖，再在 `app-editor` 安装依赖并运行 `npm run build`。在 macOS arm64 上执行 `bin/package-macos.sh VERSION /absolute/path/Ming-Tea.dmg`。脚本打包 Node、Electron 和 SCA broker 所需的 Python，默认使用本地临时签名供试装。正式发布需要 Developer ID 签名及 Apple 公证。三个桌面平台构建前均须设置 `MING_TEA_UPDATE_PUBLIC_KEY_FILE`，指向与清单签名配对的 Ed25519 公钥。共用的 `bin/write-update-config.mjs` 会把更新源和公钥写入成品。已安装且缺少公钥的旧预览版须先手动安装带公钥的构建。
 
 `bin/package-linux.sh desktop VERSION ARCHIVES /absolute/path/Ming-Tea.deb` 构建 Ming OS amd64 桌面包，安装时校验 `/etc/os-release`。将 `desktop` 换成 `hosted` 可构建独立无界面包。归档目录应含 Node v22.19.0 Linux x64 的 tar.xz、Electron v45.4.1 Linux x64 的 zip，以及其官方校验文件，分别命名为 `node-SHASUMS256.txt` 和 `electron-SHASUMS256.txt`。脚本会核对归档 SHA-256。
 
