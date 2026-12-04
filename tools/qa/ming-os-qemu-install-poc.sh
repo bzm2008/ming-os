@@ -117,7 +117,7 @@ wait_for_screen_text() {
   return 1
 }
 
-wait_for_screen_text boot-menu 'Try Ming OS|Install Ming OS' 90 || {
+wait_for_screen_text boot-menu 'Try Ming' 90 || {
   echo "Ming OS ISO boot menu text was not detected" >&2
   exit 1
 }
