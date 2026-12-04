@@ -28,7 +28,7 @@
 - Consumes `package-macos.sh`, `create-release-manifest.mjs`, `ming-update.mjs`, and the Electron IPC methods `checkUpdate`, `listSessions`.
 - Produces an uploaded evidence directory with discovery, signature, download hash, installer, launch, and session-retention records.
 
-- [ ] Build isolated 26.4.2 and 26.4.3 `.pkg` files on `macos-14`.
+- [ ] Build isolated 26.4.2 and 26.4.3 `.pkg` files on the native `macos-15` arm64 runner.
 - [ ] Start an HTTPS test source and publish a signed 26.4.3 manifest.
 - [ ] Install 26.4.2, create a session, assert `update_available`, download and verify the package, install 26.4.3, relaunch, and assert the session ID remains.
 - [ ] Upload logs, manifest, public key, package hash, and final result as an artifact.

@@ -35,6 +35,8 @@ jobs:
           mkdir -p qa-ota-macos/{archives,packages,evidence}
           npm ci --prefix apps/ming-agent --no-audit --no-fund
           npm ci --prefix apps/ming-agent/app-editor --no-audit --no-fund
+          node apps/ming-agent/app-editor/node_modules/electron/install.js
+          test -x apps/ming-agent/app-editor/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron
           npm run --prefix apps/ming-agent/app-editor build
           if ! command -v uv >/dev/null 2>&1; then brew install uv; fi
 
