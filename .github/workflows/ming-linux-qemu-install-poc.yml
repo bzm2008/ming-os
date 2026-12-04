@@ -2,6 +2,11 @@ name: Ming OS Linux QEMU install PoC
 
 on:
   workflow_dispatch:
+  push:
+    branches: ['feat/de-ming-2650']
+    paths:
+      - '.github/workflows/ming-linux-qemu-install-poc.yml'
+      - 'tools/qa/ming-os-qemu-install-poc.sh'
 
 permissions:
   contents: read
