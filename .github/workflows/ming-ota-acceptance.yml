@@ -74,8 +74,6 @@ jobs:
         if: always()
         with:
           name: ming-tea-windows-ota-qa
-          path: |
-            qa-ota/evidence
-            qa-ota/packages/*/*-setup.exe
+          path: qa-ota/evidence
           if-no-files-found: warn
           retention-days: 7
