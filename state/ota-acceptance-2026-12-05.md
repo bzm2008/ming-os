@@ -32,9 +32,13 @@ This workflow has not run. Its existence is preparation only and does not change
 
 ## Tencent Cloud resource check
 
-On 2026-12-05, Tencent Cloud CLI reported both Seoul zones (`ap-seoul-1` and `ap-seoul-2`) as available. The account has no CVM or Lighthouse instances in the queried regions. The smallest listed x86_64 CVM shape in Seoul is `S2.SMALL2` with 1 vCPU and 2 GiB RAM. Tencent Cloud's public image catalog does not contain a Ming OS image, so creating that instance would still require a separate installation or image-import path and would incur cloud charges.
+On 2026-12-05, Tencent Cloud CLI reported both Seoul zones (`ap-seoul-1` and `ap-seoul-2`) as available. A fresh query confirmed there are no CVM instances, Lighthouse instances, VPCs, or private images in Seoul. The repository also has zero registered GitHub self-hosted runners. GitHub-hosted Windows and macOS runners remain available and have completed the two desktop acceptance jobs.
 
-The current CVM inquiry returned an instance price of `0.25` per hour, a 50 GiB `CLOUD_PREMIUM` disk inquiry returned `0.03` per hour, and public bandwidth was quoted separately at `0.8` per GB. These are inquiry results for planning, not a created resource.
+Tencent Cloud provides a documented Linux ISO import workflow for CVM. The CVM API also accepts `Other Linux` images with `x86_64` architecture, and `DescribeInstanceVncUrl` can provide a VNC console URL after an instance exists. This gives a viable route to boot the local Ming OS ISO, install it on a temporary CVM, and run the installed-target OTA verifier. The route requires temporary COS storage and a paid CVM, so no resources have been created pending explicit authorization. API inventory showed no existing Ming OS private image to reuse.
+
+The smallest listed x86_64 CVM shape in Seoul is `S2.SMALL2` with 1 vCPU and 2 GiB RAM. Tencent Cloud's public image catalog does not contain a Ming OS image, so creating that instance still requires importing and installing the ISO and incurs cloud charges.
+
+The current CVM inquiry returned an instance price of `0.25` per hour, a 50 GiB `CLOUD_PREMIUM` disk inquiry returned `0.03` per hour, and public bandwidth was quoted separately at `0.8` per GB. These are inquiry results for planning, not a created resource. Exact billing must be re-queried immediately before provisioning.
 
 ## Rebuilt Ming OS package preparation
 
