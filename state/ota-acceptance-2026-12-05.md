@@ -18,6 +18,8 @@ The live SCA tier endpoint reports `published: true`, version `26.4.2-preview`, 
 
 A fresh check on 2026-12-05 returned the same `26.4.2-preview` manifest from both SCA and Gitee. The Windows asset is still a ZIP, and the Ming OS asset is still the older 203,472,636-byte package. No production asset or manifest changed during this check.
 
+The current PR rerun provides fresh hosted-runner evidence for the first two rows: Windows run `47404574909` passed in 12m50s, and macOS arm64 run `47404574883` passed in 4m26s. The macOS run was manually rerun after a prior queue cancellation with no executed steps. Both fresh runs completed their full acceptance verifiers.
+
 - The live Windows asset is a `.zip`. The current updater only accepts `.exe` or `.msi` for Windows, so the published Windows package cannot perform the required in-place OTA.
 - The currently published Ming OS `.deb` has SHA-256 `3d95d246007edbaf53afe3f8dffd9d4e8a0dd111fae47f668c095d6ebc83c251`. Inspection of its `data.tar.gz` found `release-url` and `release-urls.json`, but no `release-public.pem`, which `ming-update.mjs` needs to verify an update manifest. This old published package must be rebuilt with the trusted update key before it can discover OTA updates.
 - The production public key at `/etc/scallion/ming-tea-update-public.pem` verifies the live manifest. The earlier local comparison used the unrelated Minisign catalog keys and was not evidence about the Ming Tea Ed25519 update key.
