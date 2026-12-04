@@ -106,6 +106,9 @@ try {
     MING_AGENT_BUNDLED_NODE: join(agent, 'bin', 'node.exe'), MING_AGENT_BUNDLED_ELECTRON: electron};
   const spec = join(root, 'spec.json');
   const latest = join(root, 'latest.json');
+  const keyAcl = start('icacls.exe', [join(root, 'signing-key.pem'), '/inheritance:r', '/grant:r',
+    process.env.USERNAME + ':(R)'], {stdio: 'inherit'});
+  await keyAcl.ended;
   await writeFile(spec, JSON.stringify({version: newVersion, platforms: {'windows-x86_64': {
     file: installer(newVersion), url: base + '/Ming-Tea-setup.exe',
   }}}));

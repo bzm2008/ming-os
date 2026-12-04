@@ -39,7 +39,9 @@ for (const [target, entry] of Object.entries(spec.platforms)) {
 const key = await open(process.env.MING_TEA_RELEASE_SIGNING_KEY_FILE, 'r');
 try {
   const info = await key.stat();
-  if (!info.isFile() || info.mode & 0o077) throw new Error('Release signing key must be a private regular file.');
+  if (!info.isFile() || (process.platform !== 'win32' && info.mode & 0o077)) {
+    throw new Error('Release signing key must be a private regular file.');
+  }
   const manifest = signReleaseManifest({version: spec.version, pub_date: new Date().toISOString(),
     notes: typeof spec.notes === 'string' ? spec.notes : '', platforms}, await key.readFile());
   await writeFile(outputPath, JSON.stringify(manifest, null, 2) + '\n', {flag: 'wx'});
