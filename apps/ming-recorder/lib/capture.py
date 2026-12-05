@@ -1,6 +1,7 @@
 import re
 import subprocess
 import threading
+import time
 from uuid import uuid4
 
 import gi
@@ -10,6 +11,8 @@ from gi.repository import GLib, Gst
 
 from .encoder import Encoder, OutputFile, has_audio_stream, video_stats
 from .portal import CaptureCancelled, PortalUnavailable, ScreenCast, explicit_x11
+
+from .profiles import capture_pipeline, get_profile, preview_timestamp_allowed
 
 Gst.init(None)
 
@@ -22,7 +25,8 @@ class AudioUnavailable(RuntimeError):
 
 
 class Capture:
-    def __init__(self, destination, on_error, *, audio='none', audio_device=None, allow_x11_fallback=False):
+    def __init__(self, destination, on_error, *, audio='none', audio_device=None, allow_x11_fallback=False,
+                 quality='standard'):
         if audio not in AUDIO_MODES:
             raise ValueError('Unsupported recording audio mode.')
         if audio_device is not None and (audio == 'none' or not isinstance(audio_device, str)
@@ -30,6 +34,7 @@ class Capture:
             raise ValueError('Invalid recording audio device.')
         self.destination = destination
         self.on_error = on_error
+        self.profile = get_profile(quality)
         self.audio = audio
         self.audio_device = audio_device
         self.allow_x11_fallback = allow_x11_fallback
@@ -105,20 +110,28 @@ class Capture:
                 self.cancel_event.set()
             self.stop_event.set()
 
-    @staticmethod
-    def pipeline_description(source, audio, fd):
-        return (
-            source + 'videoconvertscale ! videorate ! '
-            'video/x-raw,format=I420,framerate=30/1,width=(int)[2,1920],height=(int)[2,1080] ! '
-            'tee name=capture '
-            'capture. ! queue max-size-time=250000000 max-size-bytes=8388608 '
-            'max-size-buffers=3 leaky=downstream ! mux. '
-            'capture. ! queue leaky=downstream max-size-buffers=1 max-size-bytes=4194304 '
-            'max-size-time=150000000 ! videorate drop-only=true ! video/x-raw,framerate=10/1 ! '
-            'videoconvertscale ! video/x-raw,format=RGBA,width=480,height=270 '
-            '! appsink name=preview_sink max-buffers=1 drop=true sync=false wait-on-eos=false '
-            + audio + 'matroskamux name=mux streamable=true ! fdsink fd=' + str(fd) + ' sync=false'
-        )
+    pipeline_description = staticmethod(capture_pipeline)
+
+    def _configure_preview(self, pipeline):
+        if not self.profile.drop_only:
+            return
+        # Throttle before conversion without imposing preview caps on the
+        # shared source/recording branch. Tee and queues still retain PTS.
+        gate = pipeline.get_by_name('preview_gate')
+        previous = None
+
+        def limit_frame(_pad, info):
+            nonlocal previous
+            buffer = info.get_buffer()
+            timestamp = buffer.pts if buffer is not None else Gst.CLOCK_TIME_NONE
+            if timestamp == Gst.CLOCK_TIME_NONE:
+                timestamp = time.monotonic_ns()
+            if not preview_timestamp_allowed(previous, timestamp, self.profile.preview_fps):
+                return Gst.PadProbeReturn.DROP
+            previous = timestamp
+            return Gst.PadProbeReturn.OK
+
+        gate.get_static_pad('sink').add_probe(Gst.PadProbeType.BUFFER, limit_frame)
 
     def _change_pause(self, pipeline):
         with self.lock:
@@ -180,10 +193,11 @@ class Capture:
             if self.cancel_event.is_set():
                 raise CaptureCancelled()
             audio = self.audio_description()
-            encoder = Encoder(output.path, audio=bool(audio))
+            encoder = Encoder(output.path, audio=bool(audio), variable_rate=self.profile.drop_only)
             pipeline = Gst.parse_launch(
-                self.pipeline_description(source, audio, encoder.process.stdin.fileno())
+                self.pipeline_description(source, audio, encoder.process.stdin.fileno(), self.profile.key)
             )
+            self._configure_preview(pipeline)
             with self.lock:
                 self.pipeline = pipeline
                 self.bus = pipeline.get_bus()
@@ -296,6 +310,7 @@ class Capture:
         sample = sink.emit('try-pull-sample', 0)
         if sample:
             buffer = sample.get_buffer()
-            if buffer.get_size() == 480 * 270 * 4:
+            width, height = self.profile.preview_size
+            if buffer.get_size() == width * height * 4:
                 return GLib.Bytes.new(buffer.extract_dup(0, buffer.get_size()))
         return None
