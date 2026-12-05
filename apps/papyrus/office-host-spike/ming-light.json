@@ -1,0 +1,40 @@
+{
+  "name": "铭系统浅绿",
+  "l10n": {
+    "zh": "铭系统浅绿",
+    "zh-CN": "铭系统浅绿"
+  },
+  "id": "theme-ming-mint",
+  "type": "light",
+  "colors": {
+    "background-normal": "#FFFFFF",
+    "background-toolbar": "#F7F8F7",
+    "background-toolbar-additional": "#F0F2F0",
+    "highlight-button-hover": "#EAF4ED",
+    "highlight-button-pressed": "#DEEEE3",
+    "highlight-button-pressed-hover": "#D5E8DC",
+    "background-tab-underline": "#347757",
+    "highlight-toolbar-tab-underline": "#347757",
+    "border-control-focus": "#397D5B",
+    "border-button-pressed-focus": "#397D5B",
+    "toolbar-header-document": "#EEF0EE",
+    "text-toolbar-header-on-background-document": "#315543",
+    "toolbar-header-spreadsheet": "#EEF0EE",
+    "text-toolbar-header-on-background-spreadsheet": "#315543",
+    "toolbar-header-presentation": "#EEF0EE",
+    "text-toolbar-header-on-background-presentation": "#315543",
+    "toolbar-header-pdf": "#EEF0EE",
+    "text-toolbar-header-on-background-pdf": "#315543",
+    "text-toolbar-header": "#29352E",
+    "icon-toolbar-header": "#29352E",
+    "highlight-header-button-hover": "#E2EEE5",
+    "highlight-header-button-pressed": "#D6E9DD",
+    "toolbar-preferred-tab-style": "line",
+    "highlight-header-tab-underline-document": "#347757",
+    "highlight-header-tab-underline-spreadsheet": "#347757",
+    "highlight-header-tab-underline-presentation": "#347757",
+    "highlight-header-tab-underline-pdf": "#347757",
+    "button-header-normal-icon-offset-x": "0px",
+    "button-header-active-icon-offset-x": "0px"
+  }
+}

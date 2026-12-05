@@ -1591,6 +1591,24 @@ class MingSettings(Adw.ApplicationWindow):
         grp = Adw.PreferencesGroup(title="当前账户", description="用户名：%s" % USER)
         box.append(grp)
 
+        sca = Adw.PreferencesGroup(title="Scallion 账户",
+                                   description="登录一次即可在支持的 Ming 应用中使用 Scallion AI。")
+        manager = "/usr/bin/papyrus-sca-account"
+        manage = Gtk.Button(label="管理 Scallion 登录")
+        if os.path.isfile(manager) and os.access(manager, os.X_OK):
+            def open_sca_account(_button):
+                try:
+                    Gio.Subprocess.new([manager], Gio.SubprocessFlags.NONE)
+                except GLib.Error:
+                    self.toast("无法打开 Scallion 登录窗口。")
+            manage.connect("clicked", open_sca_account)
+            subtitle = "使用系统密钥环；不影响本机登录密码。"
+        else:
+            manage.set_sensitive(False)
+            subtitle = "安装 Papyrus 工作台试验包后，即可从这里管理登录。"
+        sca.add(self.button_row("Scallion 主站", subtitle, manage))
+        box.append(sca)
+
         pw_grp = Adw.PreferencesGroup(title="重设登录密码",
                                       description="留空可保持免密自动登录。设置后开机仍自动进入桌面，密码仅用于授权操作。")
         self.pw1 = Adw.PasswordEntryRow(title="新密码")

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self' http://127.0.0.1:*; form-action 'none'">
+<title>文档智能助手</title><link rel="stylesheet" href="panel.css">
+<script src="host-guard.js"></script><script defer src="plugins.js"></script><script type="module" src="chat.mjs"></script>
+</head><body>
+<header><img class="mark" src="entry.png" width="34" height="34" alt=""><div><strong>文档助手</strong><p>编辑器内操作</p></div><button type="button" id="hide" class="close" aria-label="收起文档助手" title="收起文档助手">收起</button></header>
+<main>
+  <div id="provider" class="provider">正在连接编辑器…</div>
+  <div id="guide" class="intro"><h1>对话修改当前文档</h1><p id="target-help">选择编辑目标，描述要求，再确认写入。</p></div>
+  <label for="prompt">你想怎么改？</label>
+  <textarea id="prompt" rows="2" maxlength="1000" spellcheck="false" placeholder="比如：把选中的句子改得更简洁"></textarea>
+  <label id="share-wrap" class="share" hidden><input id="share" type="checkbox">发送选中文字供模型改写</label>
+  <div class="actions"><button id="example" disabled>填入示例</button><button id="send" disabled>生成建议</button></div>
+  <p id="status" role="status">等待编辑器连接。</p>
+  <label for="result">建议与目标</label>
+  <textarea id="result" rows="3" readonly spellcheck="false" placeholder="确认前不会修改文档。"></textarea>
+  <button id="apply" class="primary" disabled>确认写入文档</button>
+</main></body></html>

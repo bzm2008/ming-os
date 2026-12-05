@@ -1,10 +1,14 @@
-# Papyrus PDF 编辑器
+# Papyrus
+
+新工作台（文字、演示、表格、PDF、历史与对话）见 [WORKBENCH.md](WORKBENCH.md)。以下是保留的 PDF 阅读与批注助手。
+
+## PDF 编辑器
 
 原型使用两个窗口：Okular 负责阅读和手动编辑，Papyrus 文档助手负责提取文字和 AI 审阅。它不占用旧智能体的 `papyrus.desktop`，也不修改系统默认 PDF 应用。
 
 ## 在 Ming OS 上运行
 
-在 Debian 13 图形会话中安装依赖，使用普通用户运行。需要 Ming Sentinel 的会话 D-Bus 服务；只有生成摘要和批注需要配置 Ming AI。
+在 Debian 13 图形会话中安装依赖，使用普通用户运行。需要 Ming Sentinel 的会话 D-Bus 服务；只有生成摘要和批注需要在 Ming 设置登录 Scallion。
 
 ```sh
 sudo apt install okular python3-pyqt5 python3-pypdf python3-dbus

@@ -28,17 +28,16 @@ class BusTests(unittest.TestCase):
         service.assert_called_with('os.ming.Sentinel1')
 
     def test_chat_uses_service_contract(self):
-        service = Mock()
-        service.return_value.Chat.return_value = ' 摘要 '
+        service = Mock(return_value={"choices": [{"message": {"content": " 摘要 "}}]})
         ai = load('ai-integration')
-        self.assertEqual(ai.ask_ai('合同内容', connect=service), '摘要')
-        service.assert_called_once_with('os.ming.AI1')
-        args, kwargs = service.return_value.Chat.call_args
-        self.assertIn('合同内容', args[0])
-        self.assertEqual(({}, 'sa{sv}'), (args[1], kwargs['signature']))
+        self.assertEqual(ai.ask_ai('合同内容', transport=service), '摘要')
+        method, route, payload = service.call_args.args
+        self.assertEqual((method, route, payload["model"]), ("POST", "/v1/chat/completions", "auto"))
+        self.assertIn("合同内容", payload["messages"][0]["content"])
         with self.assertRaises(ValueError):
-            ai.ask_ai(' ', connect=service)
+            ai.ask_ai(" ", transport=service)
         self.assertEqual(service.call_count, 1)
+
 
 
 @unittest.skipUnless(importlib.util.find_spec('pypdf'), 'install python3-pypdf for PDF round-trip tests')
