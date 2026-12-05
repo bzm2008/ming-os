@@ -2024,6 +2024,22 @@ if errors:
         print(f"CALAMARES_CONFIG_ERROR: {error}", file=sys.stderr)
     sys.exit(1)
 PY
+    # Check the actual deployed receipt job and verifier in isolated Python.
+    # The real Calamares bridge supplies libcalamares at runtime; this probe
+    # imports the job without invoking it or touching a disk.
+    if ! chroot_exec /usr/bin/python3 -I -c '
+import runpy
+import sys
+import types
+
+sys.modules["libcalamares"] = types.ModuleType("libcalamares")
+job = runpy.run_path("/usr/lib/x86_64-linux-gnu/calamares/modules/ming-installer-target-receipt/main.py")
+assert callable(job["run"])
+assert callable(job["VERIFIER"].capture_target_receipt)
+'; then
+        log_error "Calamares target receipt job could not load in isolated Python"
+        return 1
+    fi
     log_info "Calamares installer configuration validation passed"
 }
 

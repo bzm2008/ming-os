@@ -1300,6 +1300,31 @@ class InstallerReceiptContracts(unittest.TestCase):
         self.assertNotIn("mountPoint: /run", mount_conf)
         self.assertNotIn("device: /run", mount_conf)
 
+    def test_generated_receipt_job_loads_real_verifier_in_isolated_python(self):
+        desktop = DESKTOP_MODULE.read_text(encoding="utf-8")
+        source = desktop.split(
+            "cat > \"${receipt_module}/main.py\" << 'TARGETRECEIPTPY'\n", 1
+        )[1].split("\nTARGETRECEIPTPY", 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            job = write(
+                pathlib.Path(directory), "main.py",
+                source.replace('pathlib.Path("/usr/local/sbin/ming-installer-verify")',
+                               'pathlib.Path({!r})'.format(str(VERIFY_PATH))),
+            )
+            proof = (
+                "import runpy, sys, types; "
+                "sys.modules['libcalamares'] = types.ModuleType('libcalamares'); "
+                "job = runpy.run_path(sys.argv[1]); "
+                "assert callable(job['run']); "
+                "assert callable(job['VERIFIER'].capture_target_receipt); "
+                "assert 'ming_argparse' not in sys.modules"
+            )
+            loaded = subprocess.run(
+                [sys.executable, "-I", "-c", proof, str(job)], stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, universal_newlines=True, timeout=15,
+            )
+            self.assertEqual(0, loaded.returncode, loaded.stderr)
+
     def test_generated_receipt_job_executes_globalstorage_success_and_error_contracts(self):
         desktop = DESKTOP_MODULE.read_text(encoding="utf-8")
         job_source = desktop.split(
