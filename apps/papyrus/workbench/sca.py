@@ -37,6 +37,50 @@ def private(path, mode, test):
         raise WorkbenchError("Scallion 本地服务权限不正确。")
 
 
+def desktop_ai_target():
+    return "本机模型" if "PAPYRUS_LOCAL_MODEL_PORT" in os.environ else "Scallion"
+
+
+def desktop_ai_request(method, route, payload, timeout=110):
+    """Text-only preview transport for explicitly opted-in Papyrus processes."""
+    if desktop_ai_target() == "Scallion":
+        return request(method, route, payload, timeout)
+    port = os.environ["PAPYRUS_LOCAL_MODEL_PORT"]
+    model = os.environ.get("PAPYRUS_LOCAL_MODEL_NAME", "local-qwen")
+    if (not port.isascii() or not port.isdecimal() or len(port) > 5
+            or not 1 <= int(port) <= 65535 or not model.strip() or len(model) > 128):
+        raise WorkbenchError("Papyrus 本机模型端口或名称无效，未发送。")
+    if method != "POST" or route != "/v1/chat/completions":
+        raise WorkbenchError("本机模型验收模式只支持文字对话。")
+    messages = payload.get("messages")
+    if (not isinstance(messages, list) or not messages or
+            any(not isinstance(m, dict) or not isinstance(m.get("content"), str) for m in messages)):
+        raise WorkbenchError("本机模型验收模式只支持文字对话。")
+    # Fixed loopback and path; HTTPConnection neither follows redirects nor applies proxy env.
+    # Do not send a Scallion or SiliconCloud token and do not fall back to cloud on failure.
+    conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=timeout)
+    data = {**payload, "model": model, "stream": False, "max_tokens": min(payload.get("max_tokens", 1024), 1024)}
+    try:
+        conn.request(method, route, body=json.dumps(data, ensure_ascii=False).encode("utf-8"),
+                     headers={"Content-Type": "application/json"})
+        reply = conn.getresponse()
+        if reply.status != 200:
+            raise WorkbenchError(f"本机模型未完成请求（HTTP {reply.status}），请检查服务和模型配置。")
+        raw = reply.read(524289)
+        if len(raw) > 524288:
+            raise WorkbenchError("本机模型响应过大。")
+        result = json.loads(raw)
+        if not isinstance(result, dict):
+            raise WorkbenchError("本机模型响应格式不正确。")
+        return result
+    except WorkbenchError:
+        raise
+    except (OSError, http.client.HTTPException, ValueError) as error:
+        raise WorkbenchError("本机模型未返回有效响应；请检查服务，没有改用云端。") from error
+    finally:
+        conn.close()
+
+
 def request(method, route, payload=None, timeout=110):
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     if not runtime:
@@ -105,7 +149,7 @@ def explicit_propose(text):
     return not question_only(text) and bool(re.search(r"改|增|加|删|调整|替换|更新|润色|合并|重写|\b(?:edit|revise|update|replace|add|remove)\b", text, re.I))
 
 
-def decide(text, context=None, history=(), transport=request):
+def decide(text, context=None, history=(), transport=desktop_ai_request):
     text = check_string(text.strip(), 6000, nonempty=True)
     messages = [{"role": "system", "content": SYSTEM}]
     for role, line in list(history)[-8:]:

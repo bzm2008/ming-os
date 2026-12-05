@@ -61,3 +61,6 @@ Excel 仅允许程序按指定列生成 SUM；模型给出的公式文本按文�
 ### Ming OS 系统更新交付
 
 从同一源码生成版本化 Debian 包及本地 APT 交付候选，不加入应用自更新器。见 [Papyrus 随 Ming OS 更新](SYSTEM-OTA.md)；本地候选不是已经签名或发布的系统更新。
+
+### 本机模型验收
+请参阅 [若蘅与 Papyrus 本机验收](../../docs/ruoheng-papyrus-local-qa.md)。本机测试失败不会自动改用云端；正式 Scallion 登录和创作工作室对话保持原路径。

@@ -3,6 +3,7 @@
 (() => {
   const el = id => document.getElementById(id);
   const preview = el("citation-preview");
+  const tea = el("citation-open-tea");
   const review = el("citation-review");
   const source = el("citation-source");
   const quote = el("citation-quote");
@@ -66,6 +67,23 @@
     }
   });
 
+  tea?.addEventListener("click", async () => {
+    if (tea.disabled) return;
+    tea.disabled = true;
+    const attempt = generation;
+    try {
+      await ready;
+      const reply = await browser.runtime.sendMessage({type: "open-ming-tea", windowId});
+      if (attempt !== generation) return;
+      status.textContent = reply?.ok ? "已请求打开铭荼。没有发送网页内容；可手动粘贴已复制的引用。" :
+        reply?.error === "not_installed" ? "未找到已安装的铭荼。可先复制或导出引用。" :
+          "暂时打不开铭荼。可先复制或导出引用。";
+    } catch {
+      if (attempt === generation) status.textContent = "暂时打不开铭荼。";
+    } finally {
+      tea.disabled = false;
+    }
+  });
   copy.addEventListener("click", async () => {
     if (!record) return;
     const attempt = generation;

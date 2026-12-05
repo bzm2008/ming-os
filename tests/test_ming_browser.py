@@ -409,3 +409,19 @@ def test_unknown_stream_method_falls_back_to_chat_and_sidebar_state():
     host = load("browser_stream_fallback", HOST)
     assert simulate_stream(host, "fallback") == [{"type": "fallback"}, {"type": "done", "answer": "完整回答"}]
     run_extension_suite("fallback")
+
+
+def test_open_ming_tea_is_fixed_and_does_not_accept_page_content(monkeypatch):
+    host = load("browser_open_tea", HOST)
+    launch = Mock()
+    monkeypatch.setattr(host.os.path, "isfile", lambda path: path == "/usr/local/bin/ming-assistant")
+    monkeypatch.setattr(host.os, "access", lambda path, mode: mode == os.X_OK)
+    assert host.open_ming_tea({"type": "open-ming-tea", "text": "网页内容"}, launch)["error"] == "bad_request"
+    launch.assert_not_called()
+    assert host.open_ming_tea({"type": "open-ming-tea"}, launch) == {"ok": True}
+    assert launch.call_args.args == (["/usr/local/bin/ming-assistant"],)
+    assert launch.call_args.kwargs["start_new_session"] is True
+    launch.side_effect = OSError
+    assert host.open_ming_tea({"type": "open-ming-tea"}, launch)["error"] == "launch_failed"
+    monkeypatch.setattr(host.os.path, "isfile", lambda path: False)
+    assert host.open_ming_tea({"type": "open-ming-tea"}, launch)["error"] == "not_installed"

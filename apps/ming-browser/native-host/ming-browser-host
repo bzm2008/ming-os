@@ -7,6 +7,7 @@ import signal
 import socket
 import stat
 import struct
+import subprocess
 import sys
 import unicodedata
 from urllib.parse import urlsplit
@@ -29,6 +30,8 @@ ERROR_TEXT = {
     "quota": "这个月的额度用完了",
     "server": "AI 服务暂时出问题，稍后再试",
     "bad_request": "这次请求发错了，换个说法试试",
+    "local_text_only": "本机测试模型只支持文字，请取消附加截图",
+    "local_config": "本机测试模型的端口或名称无效",
 }
 
 
@@ -344,6 +347,22 @@ def handle_search(message, service=sca_search):
         return {"ok": False, "error": "service_unavailable"}
 
 
+
+def open_ming_tea(message, launch=subprocess.Popen):
+    if message != {"type": "open-ming-tea"}:
+        return {"ok": False, "error": "bad_request"}
+    # Only installed desktop entries; no data, custom arguments, shell, or PATH lookup.
+    for launcher in ("/usr/local/bin/ming-assistant", "/usr/bin/ming-tea"):
+        if os.path.isfile(launcher) and os.access(launcher, os.X_OK):
+            try:
+                launch([launcher], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, start_new_session=True)
+                return {"ok": True}
+            except OSError:
+                return {"ok": False, "error": "launch_failed"}
+    return {"ok": False, "error": "not_installed"}
+
+
 def main(*, ndjson=False):
     def emit(event):
         write_message(sys.stdout.buffer, event, ndjson=ndjson)
@@ -357,6 +376,8 @@ def main(*, ndjson=False):
         stream(message, sys.stdin.buffer.fileno(), emit)
     elif message is not None and message.get("type") == "search":
         emit(handle_search(message))
+    elif message is not None and message.get("type") == "open-ming-tea":
+        emit(open_ming_tea(message))
     elif message is not None:
         emit(handle(message))
 
