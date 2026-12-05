@@ -49,3 +49,12 @@ Thumbs.db
 # 构建产物（ISO 2.35GB，勿入库）
 state/artifacts/
 state/batch-build-*.log
+
+# 本地构建产物（体积大，不进仓库）
+state/releases/
+state/ota-validation/
+state/batch-probe-*.txt
+.wrangler/
+apps/ming-agent/im-hub/.wrangler/
+state/release-*-preview/
+state/release-inputs/
