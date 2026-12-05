@@ -87,6 +87,8 @@ def create_installed_root(root, uuid="790ec0ef-1111-2222-3333-444444444444"):
         "usr/bin/xfwm4",
         "usr/local/bin/ming-phone-desktop",
         "usr/local/bin/ming-session-healthcheck",
+        "usr/local/bin/ming-taskbar",
+        "usr/local/bin/ming-taskbar-watchdog",
     ):
         write(root, relative, "#!/bin/sh\nexit 0\n", executable=True)
     write(root, "usr/share/xsessions/xfce.desktop", "[Desktop Entry]\nName=Xfce\n")
