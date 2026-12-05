@@ -1,0 +1,22 @@
+{
+  "version": "26.4.2-preview",
+  "notes": "铭荼预览版，含 OTA 双源与问题反馈入口。macOS 为未签名预览包，Windows 包已完成结构校验。",
+  "platforms": {
+    "windows-x86_64": {
+      "file": "/Users/mac/ming-os/state/releases/26.4.2-preview/Ming-Tea-windows-x64-26.4.2-preview.zip",
+      "url": "https://sca-hub.cn/downloads/ming-tea/Ming-Tea-windows-x64-26.4.2-preview.zip"
+    },
+    "darwin-aarch64": {
+      "file": "/Users/mac/ming-os/state/releases/26.4.2-preview/Ming-Tea-macos-arm64-26.4.2-preview.dmg",
+      "url": "https://sca-hub.cn/downloads/ming-tea/Ming-Tea-macos-arm64-26.4.2-preview.dmg"
+    },
+    "linux-x86_64": {
+      "file": "/Users/mac/ming-os/state/releases/26.4.2-preview/Ming-Tea-ming-os-amd64-26.4.2-preview.deb",
+      "url": "https://sca-hub.cn/downloads/ming-tea/Ming-Tea-ming-os-amd64-26.4.2-preview.deb"
+    },
+    "android-aarch64": {
+      "file": "/Users/mac/ming-os/state/releases/26.4.2-preview/Ming-Tea-android-arm64-26.4.2-preview.apk",
+      "url": "https://sca-hub.cn/downloads/ming-tea/Ming-Tea-android-arm64-26.4.2-preview.apk"
+    }
+  }
+}
