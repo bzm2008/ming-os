@@ -64,6 +64,62 @@ test('every element id used by the web client exists in index.html', async () =>
   assert.doesNotMatch(script + html, /gitee/iu);
   assert.match(html, /prefers-reduced-motion:reduce/u);
   assert.match(html, /id="update-panel"[^>]*\bhidden\b/u);
+  const htmlIds = [...html.matchAll(/\bid="([^"]+)"/gu)].map(([, id]) => id);
+  assert.equal(new Set(htmlIds).size, htmlIds.length, 'HTML element IDs must be unique');
+});
+
+test('the shared pet remains available in a compact dock when the inspector is collapsed', async () => {
+  const [html, script, pet, css] = await Promise.all([
+    readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
+    readFile(new URL('../public/app.js', import.meta.url), 'utf8'),
+    readFile(new URL('../public/pet.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../public/pet.css', import.meta.url), 'utf8'),
+  ]);
+  assert.match(html, /id="pet-dock-slot"[^>]*hidden/u);
+  assert.match(script, /pet\.moveTo\(\$\('pet-dock-slot'\),\s*\{\s*compact:\s*true\s*\}\)/u);
+  assert.match(script, /pet\.moveTo\(\$\('pet-slot'\),\s*\{\s*compact:\s*false\s*\}\)/u);
+  assert.match(pet, /moveTo\(container,\s*\{ compact = false \} = \{\}\)/u);
+  assert.match(pet, /data-compact/u);
+  assert.match(pet, /art\.disabled = !current\.taskId && root\.dataset\.compact !== 'true'/u);
+  assert.match(pet, /art\.disabled = !current\.taskId && !compact/u);
+  assert.match(pet, /onOpenInspector/u);
+  assert.match(script, /function syncPetDock\(\)/u);
+  assert.match(script, /function setInspector\(open\)/u);
+  assert.match(css, /\.ming-pet\[data-compact="true"\]/u);
+});
+
+test('the web workspace exposes compact account controls, attachments, starter prompts, and collapsible feed guidance', async () => {
+  const [html, script] = await Promise.all([
+    readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
+    readFile(new URL('../public/app.js', import.meta.url), 'utf8'),
+  ]);
+  assert.match(html, /id="report-problem-open"[\s\S]*?class="sidebar-account-actions"[\s\S]*?id="connection-toggle"[\s\S]*?id="settings-shortcut"/u);
+  assert.match(html, /id="attachment-input"[^>]*type="file"/u);
+  assert.match(html, /id="attachment-button"/u);
+  assert.match(html, /id="mic-button"[\s\S]*?id="send-button"/u);
+  assert.match(script, /attachment-input/u);
+  assert.match(script, /附件最多/u);
+  assert.match(script, /feed-guidance/u);
+  assert.match(script, /盯一只股票/u);
+  assert.match(script, /整理邮箱/u);
+  assert.match(script, /目标示例/u);
+  assert.match(html, /sidebar[^\n]*transition/u);
+  assert.match(html, /nav button[^\n]*transition/u);
+});
+
+test('workspace collections distinguish ideas, goals, and saved resources while retaining action endpoints', async () => {
+  const [script, html] = await Promise.all([
+    readFile(new URL('../public/app.js', import.meta.url), 'utf8'),
+    readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
+  ]);
+  assert.match(script, /setAttribute\('data-collection'/u);
+  assert.match(script, /setAttribute\('data-kind'/u);
+  assert.match(script, /idea\.accept/u);
+  assert.match(script, /resource\.pin/u);
+  assert.match(script, /\/api\/workspace\/action/u);
+  assert.match(html, /\.collection-card\[data-collection="ideas"\]/u);
+  assert.match(html, /\.collection-card\[data-collection="goals"\]/u);
+  assert.match(html, /\.collection-card\[data-collection="resources"\]/u);
 });
 
 test('the web release entry requires a signed manifest covering the three desktop previews', async () => {

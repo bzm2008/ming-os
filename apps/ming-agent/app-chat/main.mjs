@@ -266,6 +266,10 @@ const workspaceActions = new Map([
   ['side.open', payload => workspace.openSide(payload)],
   ['side.return', payload => workspace.returnSide(payload)],
   ['goal.save', payload => workspace.saveGoal(payload)],
+  ['goal.propose', payload => workspace.proposeGoal(payload)],
+  ['goal.confirm', payload => workspace.confirmGoal(payload)],
+  ['goal.dismiss', payload => workspace.dismissGoal(payload)],
+  ['goal.step', payload => workspace.updateGoalStep(payload)],
   ['goal.status', payload => workspace.goalStatus(payload)],
   ['goal.run', payload => workspace.queueGoal(payload)],
   ['activity.list', payload => workspace.activities(payload)],
@@ -304,10 +308,10 @@ const workspaceActions = new Map([
     if (error) throw new Error('无法打开资源库文件。');
     return true;
   }],
-  ['library.import', async () => {
+  ['library.import', async ({section = 'your_files'} = {}) => {
     const selected = await dialog.showOpenDialog(window, { properties: ['openFile', 'multiSelections'] });
     if (selected.canceled || !selected.filePaths.length) return null;
-    return library.importFiles({ sourcePaths: selected.filePaths, section: 'your_files' });
+    return library.importFiles({ sourcePaths: selected.filePaths, section });
   }],
   ['library.rename', payload => library.rename(payload)],
   ['library.remove', payload => library.remove(payload)],
@@ -326,7 +330,7 @@ handle('workspace', async (action, payload = {}) => {
     workspace.notifyChanged(action.startsWith('memory.') && typeof payload.sessionId === 'string' ?
       { scope: 'memory', sessionId: payload.sessionId } : undefined);
   }
-  if (['goal.save', 'goal.status', 'goal.run', 'idea.accept'].includes(action)) tickWorkspace();
+  if (['goal.save', 'goal.confirm', 'goal.status', 'goal.run', 'idea.accept'].includes(action)) tickWorkspace();
   return result;
 });
 

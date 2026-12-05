@@ -101,7 +101,7 @@
         android:id="@+id/accountPanel"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#ffffff"
+        android:background="@drawable/panel_surface"
         android:orientation="vertical"
         android:padding="10dp"
         android:layout_marginBottom="8dp">
@@ -211,11 +211,63 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:accessibilityLiveRegion="polite"
-        android:background="#eef3f0"
+        android:background="@drawable/status_surface"
         android:paddingHorizontal="10dp"
         android:paddingVertical="6dp"
         android:textColor="#365d50"
         android:textSize="13sp"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/petDock"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginTop="4dp"
+        android:layout_marginBottom="4dp"
+        android:background="@drawable/panel_surface"
+        android:clickable="true"
+        android:contentDescription="打开铭荼活动与伙伴状态"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:minHeight="48dp"
+        android:orientation="horizontal"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="5dp"
+        android:visibility="gone">
+        <ImageView
+            android:id="@+id/petDockImage"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:contentDescription=""
+            android:scaleType="fitCenter" />
+        <TextView
+            android:id="@+id/petDockStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="可以开始"
+            android:textColor="#46504c"
+            android:textSize="13sp" />
+        <ImageView
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:layout_marginStart="4dp"
+            android:contentDescription=""
+            android:src="@android:drawable/arrow_down_float"
+            android:tint="#758078" />
+    </LinearLayout>
+
+    <Button
+        android:id="@+id/workspaceOpen"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal"
+        android:minHeight="44dp"
+        android:text="资讯 · 点子 · 目标 · 资源库"
+        android:textAllCaps="false"
         android:visibility="gone" />
 
     <ScrollView
@@ -237,7 +289,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:accessibilityLiveRegion="polite"
-        android:background="#fdf2f1"
+        android:background="@drawable/error_surface"
         android:paddingHorizontal="10dp"
         android:paddingVertical="6dp"
         android:textColor="#a3433d"
@@ -245,9 +297,10 @@
         android:visibility="gone" />
 
     <LinearLayout
+        android:id="@+id/composerContainer"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#ffffff"
+        android:background="@drawable/composer_surface"
         android:gravity="bottom"
         android:orientation="horizontal"
         android:padding="6dp">

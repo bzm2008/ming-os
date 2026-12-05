@@ -12,6 +12,8 @@ export function attachWorkspace(controller) {
     resolveMessage: (sessionId, messageId) => controller.getMessage(sessionId, messageId),
     hasSession: sessionId => controller.listSessions().some(({id}) => id === sessionId),
   });
+  controller.setGoalProposalHandler(({sessionId, messageId, title, condition, repeat, steps}) =>
+    workspace.proposeGoal({sourceSessionId: sessionId, sourceMessageId: messageId, title, condition, repeat, steps}));
   const setReaction = (payload, actor) => {
     const snapshot = reactions.set({ ...payload, actor });
     workspace.emit('changed', { sessionId: payload.sessionId, messageId: payload.messageId });
@@ -38,8 +40,8 @@ export function attachWorkspace(controller) {
         ideas: workspace.ideas().filter(owned).slice(0, 50),
         resources: workspace.resources().filter(owned).slice(0, 50),
         goals: workspace.goals().filter(owned).slice(0, 50)
-          .map(({id, title, summary, status, dueAt, sourceSessionId, updatedAt}) =>
-            ({id, title, summary: summary.slice(0, 280), status, dueAt, sourceSessionId, updatedAt})),
+          .map(({id, title, summary, status, dueAt, sourceSessionId, sourceMessageId, updatedAt, steps}) =>
+            ({id, title, summary: summary.slice(0, 280), status, dueAt, sourceSessionId, sourceMessageId, updatedAt, steps})),
       };
     },
     remoteAction(action, payload, {ownedLocalIds}) {
@@ -56,6 +58,18 @@ export function attachWorkspace(controller) {
         const {sessionId, messageId} = payload;
         if (!ownedLocalIds.has(sessionId)) throw new Error('此账户找不到这条会话。');
         result = workspace.saveResource({sessionId, messageId});
+      } else if (action.startsWith('goal.')) {
+        if (action === 'goal.propose') {
+          if (!ownedLocalIds.has(payload.sourceSessionId)) throw new Error('此账户找不到这条会话。');
+          result = workspace.proposeGoal(payload);
+        } else {
+          const goal = workspace.goals().find(item => item.id === payload.id);
+          if (!ownedLocalIds.has(goal?.sourceSessionId)) throw new Error('此账户找不到这项目标。');
+          if (action === 'goal.confirm') result = workspace.confirmGoal(payload);
+          else if (action === 'goal.dismiss') result = workspace.dismissGoal(payload);
+          else if (action === 'goal.step') result = workspace.updateGoalStep(payload);
+          else throw new Error('工作区操作无效。');
+        }
       } else throw new Error('工作区操作无效。');
       workspace.emit('changed');
       return result;

@@ -20,6 +20,18 @@ test('library presets expose the same file through directory and media views', a
   assert.equal((await library.list({ section: 'search', query: 'ARTIFACTS COVER' })).entries[0].name, 'cover.png');
 });
 
+test('library separates image and video assets while keeping a combined media view', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'ming-library-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const library = await new LibraryFiles({ root }).initialize();
+  await writeFile(join(root, 'artifacts', 'cover.png'), 'image');
+  await writeFile(join(root, 'artifacts', 'demo.mp4'), 'video');
+  await writeFile(join(root, 'artifacts', 'notes.txt'), 'document');
+  assert.deepEqual((await library.list({ section: 'images' })).entries.map(item => item.name), ['cover.png']);
+  assert.deepEqual((await library.list({ section: 'videos' })).entries.map(item => item.name), ['demo.mp4']);
+  assert.equal((await library.list({ section: 'media' })).total, 2);
+});
+
 test('library rename and delete stay inside the selected directory and reject collisions', async t => {
   const root = await mkdtemp(join(tmpdir(), 'ming-library-'));
   t.after(() => rm(root, { recursive: true, force: true }));

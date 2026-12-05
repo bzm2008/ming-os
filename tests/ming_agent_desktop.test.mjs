@@ -43,7 +43,7 @@ test('桌面会话在进程间恢复模型上下文和事件序号，并保留�
       const system = messages.find(({role}) => role === 'system').content;
       assert.match(system, child ? /只读子任务代理/ : /我无法执行命令。/);
       if (!child) assert.deepEqual(toolNames, [
-        'create_app', 'delete_app', 'delegate_task', 'edit_app', 'get_task_status', 'list_apps', 'list_tasks', 'preview_app', 'read',
+        'create_app', 'delete_app', 'delegate_task', 'edit_app', 'get_task_status', 'list_apps', 'list_tasks', 'preview_app', 'propose_goal', 'read',
         ...(tools.some(({function: tool}) => tool.name === 'react_to_message') ? ['react_to_message'] : []), 'rerun_task', 'search_web',
       ].sort());
       const user = messages.filter(({role}) => role === 'user').map(({content}) =>
@@ -335,7 +335,7 @@ test('动态引用结构化持久化并以可解析边界传给 Pi', async (t) =
   const events = await sendAndSettle(controller, sessionId, '请按这条动态更新预算。', { replyToTarget: target });
 
   assert.deepEqual(events[0].replyToTarget, target);
-  assert.match(events[0].text, /引用动态（feed-123）/);
+  assert.match(events[0].text, /引用资讯（feed-123）/);
   const history = new DatabaseSync(join(state, 'desktop', 'events.sqlite3'), { readOnly: true });
   const stored = history.prepare('SELECT text,reply_to_target FROM desktop_runs WHERE id=?').get(events[0].runId);
   assert.equal(stored.text, '请按这条动态更新预算。');
@@ -415,9 +415,113 @@ test('真实 Pi 工具流保留调用身份并使用 Sentinel 审批结果', asy
       ['小程序名称：fixture-app', '小程序名称：fixture-app']);
     assert.match(tool.at(-1).appId, /^fixture-app-/);
     assert.ok((await stat(join(state, 'apps', tool.at(-1).appId, 'index.html'))).isFile());
-    assert.equal(events.at(-1).status, 'completed');
+    assert.equal(events.at(-1).status, 'completed', JSON.stringify(events));
   } finally {
     await rm(state, {recursive: true, force: true});
+  }
+});
+
+test('Pi 可以在对话中创建待确认目标提案', async () => {
+  const state = await mkdtemp(join(tmpdir(), 'ming-goal-proposal-'));
+  try {
+    const preload = join(state, 'goal-proposal.mjs');
+    await writeFile(preload, `
+      let turn = 0;
+      globalThis.fetch = async (input, init) => {
+        const request = new Request(input, init);
+        const payload = await request.json();
+        const chunk = (delta, finish_reason = null) => 'data: ' + JSON.stringify({id: 'goal-fixture', object: 'chat.completion.chunk',
+          model: 'auto', choices: [{index: 0, delta, finish_reason}]}) + '\\n\\n';
+        if (++turn === 1) return new Response(chunk({role: 'assistant', tool_calls: [{index: 0, id: 'goal-call', type: 'function',
+          function: {name: 'propose_goal', arguments: JSON.stringify({title: '每周整理家庭账目', condition: '持续记录收支并每周复核',
+            steps: ['记录日常收支', '每周检查分类'], repeat: 'weekly'})}}]}) + chunk({}, 'tool_calls') + 'data: [DONE]\\n\\n',
+          {headers: {'content-type': 'text/event-stream'}});
+        if (!JSON.stringify(payload.messages).includes('目标提案已保存')) throw new Error('Pi did not receive the saved proposal result.');
+        return new Response(chunk({role: 'assistant', content: '目标提案已保存，等待你确认。'}) + chunk({}, 'stop') + 'data: [DONE]\\n\\n',
+          {headers: {'content-type': 'text/event-stream'}});
+      };
+    `);
+    let proposalRequest;
+    const events = await launchWorker(state, preload, '帮我长期跟踪家庭收支', {
+      messageId: '11111111-1111-1111-1111-111111111111:1',
+      onEvent(event, child) {
+        if (event.kind !== 'goal-proposal-request') return;
+        proposalRequest = event;
+        child.stdin.write(`${JSON.stringify({type: 'goal-proposal-result', requestId: event.requestId,
+          goal: {id: 'saved-goal', title: event.title, status: 'proposed', message: '目标提案已保存，等待用户确认。'}})}\n`);
+      },
+    });
+    assert.equal(proposalRequest?.toolCallId, 'goal-call');
+    assert.equal(proposalRequest?.title, '每周整理家庭账目');
+    assert.equal(proposalRequest?.repeat, 'weekly');
+    assert.ok(events.some(event => event.kind === 'tool' && event.toolName === 'propose_goal' && event.status === 'completed'));
+    assert.equal(events.at(-1).status, 'completed', JSON.stringify(events));
+  } finally {
+    await rm(state, {recursive: true, force: true});
+  }
+});
+
+test('目标提案经工作区主进程持久化，并保持待确认状态', async () => {
+  const state = await mkdtemp(join(tmpdir(), 'ming-goal-persist-'));
+  const runtime = await mkdtemp('/tmp/ming-goal-persist-');
+  const previousState = process.env.MING_AGENT_STATE_DIR;
+  const previousRuntime = process.env.XDG_RUNTIME_DIR;
+  process.env.MING_AGENT_STATE_DIR = state;
+  process.env.XDG_RUNTIME_DIR = runtime;
+  const socketPath = join(runtime, 'ming-ai', 'sca.sock');
+  await mkdir(join(runtime, 'ming-ai'), {mode: 0o700});
+  let controller;
+  let attached;
+  const server = createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const names = payload.tools.map(({function: tool}) => tool.name);
+    const hasResult = payload.messages.some(message => message.role === 'tool');
+    assert.ok(names.includes('propose_goal'));
+    const frame = (delta, finish_reason = null) => 'data: ' + JSON.stringify({id: 'goal-persist', object: 'chat.completion.chunk',
+      model: payload.model, choices: [{index: 0, delta, finish_reason}]}) + '\n\n';
+    response.writeHead(200, {'content-type': 'text/event-stream'});
+    if (!hasResult) response.end(frame({role: 'assistant', tool_calls: [{index: 0, id: 'save-goal', type: 'function',
+      function: {name: 'propose_goal', arguments: JSON.stringify({title: '整理家庭账目', condition: '每周记录和复核收支',
+        repeat: 'weekly', steps: ['记录收支', '复核分类']})}}]}) + frame({}, 'tool_calls') + 'data: [DONE]\n\n');
+    else {
+      assert.match(JSON.stringify(payload.messages), /目标提案已保存/u);
+      response.end(frame({role: 'assistant', content: '我已整理目标提案，请确认后开始追踪。'}) + frame({}, 'stop') + 'data: [DONE]\n\n');
+    }
+  });
+  server.listen(socketPath);
+  await once(server, 'listening');
+  await chmod(socketPath, 0o600);
+  try {
+    const {DesktopController} = await import(controllerUrl);
+    const {attachWorkspace} = await import('../apps/ming-agent/lib/workspace-runtime.mjs');
+    controller = new DesktopController();
+    attached = attachWorkspace(controller);
+    const sessionId = controller.createSession().id;
+    const events = await sendAndSettle(controller, sessionId, '帮我长期跟踪家庭收支');
+    const proposalEvent = events.find(event => event.kind === 'goal-proposal');
+    assert.ok(proposalEvent);
+    const snapshot = attached.workspace.home();
+    assert.equal(snapshot.goals.length, 1);
+    assert.equal(snapshot.goals[0].status, 'proposed');
+    assert.equal(snapshot.goals[0].sourceSessionId, sessionId);
+    assert.equal(snapshot.goals[0].sourceMessageId, events.find(event => event.kind === 'user').messageId);
+    assert.equal(attached.workspace.confirmGoal({id: snapshot.goals[0].id}).status, 'active');
+    await attached.close();
+    attached = undefined;
+    controller = undefined;
+  } finally {
+    await attached?.close();
+    await controller?.close();
+    server.closeAllConnections();
+    if (server.listening) await new Promise(resolve => server.close(resolve));
+    if (previousState === undefined) delete process.env.MING_AGENT_STATE_DIR;
+    else process.env.MING_AGENT_STATE_DIR = previousState;
+    if (previousRuntime === undefined) delete process.env.XDG_RUNTIME_DIR;
+    else process.env.XDG_RUNTIME_DIR = previousRuntime;
+    await rm(state, {recursive: true, force: true});
+    await rm(runtime, {recursive: true, force: true});
   }
 });
 
@@ -571,7 +675,7 @@ test('只读子代理可有限嵌套并关联父任务和委派调用', async ()
   }
 });
 
-async function launchWorker(state, preload, text) {
+async function launchWorker(state, preload, text, {messageId, onEvent} = {}) {
   const launcher = fileURLToPath(new URL('../apps/ming-agent/bin/pi', import.meta.url));
   const env = {...process.env, MING_AGENT_STATE_DIR: state, NODE_OPTIONS: `--import=${preload}`,
     MING_SCA_SESSION_URL: 'http://127.0.0.1:11111/v1', MING_SCA_SESSION_KEY: 'fixture-only',
@@ -580,9 +684,19 @@ async function launchWorker(state, preload, text) {
   const child = spawn(launcher, ['--desktop-worker'], {env});
   let output = '';
   let diagnostics = '';
-  child.stdout.setEncoding('utf8').on('data', (chunk) => { output += chunk; });
+  let unread = '';
+  child.stdout.setEncoding('utf8').on('data', (chunk) => {
+    output += chunk;
+    unread += chunk;
+    const lines = unread.split('\n');
+    unread = lines.pop();
+    for (const line of lines) {
+      if (!line || !onEvent) continue;
+      try { onEvent(JSON.parse(line), child); } catch { /* Keep worker diagnostics in the final assertion. */ }
+    }
+  });
   child.stderr.setEncoding('utf8').on('data', (chunk) => { diagnostics += chunk; });
-  child.stdin.write(`${JSON.stringify({type: 'prompt', text})}\n`);
+  child.stdin.write(`${JSON.stringify({type: 'prompt', text, ...(messageId ? {messageId} : {})})}\n`);
   const timer = setTimeout(() => child.kill('SIGKILL'), 10_000);
   try {
     const [code] = await once(child, 'close');

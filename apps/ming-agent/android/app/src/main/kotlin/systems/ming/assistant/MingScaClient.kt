@@ -15,6 +15,7 @@ import okhttp3.Response
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -128,6 +129,24 @@ internal class MingScaClient(private val origin: HttpUrl = "https://sca-hub.cn/"
         return MingHostState.parse(hostRequest(access, hostId))
     }
 
+    suspend fun workspace(access: ImAccess): WorkspaceSnapshot =
+        WorkspaceSnapshot.fromJson(workspaceRequest(access, "GET", null))
+
+    suspend fun workspaceAction(
+        access: ImAccess,
+        action: String,
+        payload: JSONObject,
+        requestId: String = "workspace-${UUID.randomUUID()}"
+    ): WorkspaceActionState {
+        val value = workspaceRequest(access, "POST", WorkspaceActionRequest.toJson(action, payload, requestId))
+        return WorkspaceActionState(
+            id = value.optString("id", requestId),
+            action = value.optString("action", action),
+            status = value.optString("status", "queued"),
+            error = value.optString("error")
+        )
+    }
+
     /** GET or PUT /api/hosts with the short-lived IM ticket. Legacy Workers answer 404 not_found. */
     private suspend fun hostRequest(access: ImAccess, hostId: String?): JSONObject =
         suspendCancellableCoroutine { result ->
@@ -153,6 +172,41 @@ internal class MingScaClient(private val origin: HttpUrl = "https://sca-hub.cn/"
                                 it.code == 404 || it.code == 405 -> throw HostsUnsupported()
                                 !it.isSuccessful -> throw IOException("暂时无法读取运行主机。")
                                 else -> body
+                            }
+                        }
+                    } catch (failure: IOException) {
+                        result.resumeWithException(failure)
+                        return
+                    }
+                    result.resume(outcome)
+                }
+            })
+        }
+
+    private suspend fun workspaceRequest(access: ImAccess, method: String, body: JSONObject?): JSONObject =
+        suspendCancellableCoroutine { result ->
+            val url = access.hub.resolve("/api/workspace")!!
+            val request = Request.Builder().url(
+                if (method == "GET") url else access.hub.resolve("/api/workspace/action")!!
+            ).header("Cache-Control", "no-store")
+                .header("Authorization", "Bearer ${access.token}")
+                .method(method, body?.toString()?.toRequestBody(json))
+                .build()
+            val call = http.newCall(request)
+            result.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, error: IOException) =
+                    result.resumeWithException(IOException("工作区暂时无法读取。"))
+
+                override fun onResponse(call: Call, response: Response) {
+                    val outcome = try {
+                        response.use {
+                            val value = try { JSONObject(it.body?.string().orEmpty()) } catch (_: Exception) { JSONObject() }
+                            when {
+                                it.code == 401 -> throw ImTicketRejected()
+                                it.code == 403 -> throw IOException("当前票据无权访问工作区。")
+                                !it.isSuccessful -> throw IOException(value.optString("message", "工作区操作失败。"))
+                                else -> value
                             }
                         }
                     } catch (failure: IOException) {

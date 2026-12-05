@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { mountPet } from '../pet.mjs';
+import { mountPet, mountPetDock } from '../pet.mjs';
 
 function fixture() {
   const document = Object.assign(new EventTarget(), {
@@ -26,6 +26,11 @@ function fixture() {
     append(...children) {
       this.children.push(...children);
       for (const child of children) child.parent = this;
+    }
+    replaceChildren(...children) {
+      for (const child of this.children) child.parent = undefined;
+      this.children = [];
+      this.append(...children);
     }
     remove() {
       this.parent.children = this.parent.children.filter(child => child !== this);
@@ -146,4 +151,34 @@ test('tool activity selects a task prop and phase-specific expression', () => {
   pet.update('acknowledged');
   assert.match(control('image').src, /ming-tea-acknowledged\.gif$/u);
   pet.destroy();
+});
+
+test('pet shows a disconnected state instead of falling back to idle', () => {
+  const { host, control } = fixture();
+  const pet = mountPet(host);
+  pet.update('offline');
+  assert.equal(host.children[0].dataset.state, 'offline');
+  assert.equal(control('status').textContent, '连接中断');
+  assert.match(control('image').src, /ming-tea-failed\.gif$/u);
+  pet.destroy();
+});
+
+test('pet dock reflects live task state and opens the activity inspector', () => {
+  const { host, control } = fixture();
+  let opened = 0;
+  const dock = mountPetDock(host, {onOpenInspector: () => { opened++; }});
+  const button = host.children[0];
+  assert.equal(button.getAttribute('aria-expanded'), 'false');
+  dock.update({phase: 'working', taskKind: 'image', title: '正在制作海报', statusText: '查看当前执行步骤'});
+  assert.equal(button.dataset.phase, 'working');
+  assert.equal(button.children[0].src, new URL('../assets/ming-tea-image.gif', import.meta.url).href);
+  assert.equal(button.children[1].children[0].textContent, '正在制作海报');
+  button.dispatchEvent(new Event('click'));
+  assert.equal(opened, 1);
+  dock.setExpanded(true);
+  assert.equal(button.getAttribute('aria-expanded'), 'true');
+  dock.update({phase: 'failed', title: '任务失败', statusText: '可以查看失败原因'});
+  assert.equal(button.dataset.phase, 'failed');
+  dock.destroy();
+  assert.equal(host.children.length, 0);
 });

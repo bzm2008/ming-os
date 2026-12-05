@@ -18,16 +18,31 @@ function requiredText(value, limit, label) {
 }
 
 function secureUrl(value) {
-  if (typeof value !== 'string') throw new Error('模型返回的动态附件地址无效。');
+  if (typeof value !== 'string') throw new Error('模型返回的资讯附件地址无效。');
   let url;
-  try { url = new URL(value); } catch { throw new Error('模型返回的动态附件地址无效。'); }
-  if (url.protocol !== 'https:' || url.username || url.password) throw new Error('模型返回的动态附件地址无效。');
+  try { url = new URL(value); } catch { throw new Error('模型返回的资讯附件地址无效。'); }
+  if (url.protocol !== 'https:' || url.username || url.password) throw new Error('模型返回的资讯附件地址无效。');
   return url.href;
+}
+
+function normalizeSources(value) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 8) throw new Error('模型返回的资讯来源数量无效。');
+  return value.map(source => {
+    if (!source || typeof source !== 'object' || Array.isArray(source)) throw new Error('模型返回的资讯来源无效。');
+    const publishedAt = source.publishedAt;
+    if (publishedAt !== undefined && (typeof publishedAt !== 'string' || publishedAt.length > 80 ||
+        !Number.isFinite(Date.parse(publishedAt)))) throw new Error('模型返回的资讯来源时间无效。');
+    let url;
+    try { url = secureUrl(source.url); } catch { throw new Error('模型返回的资讯来源地址无效。'); }
+    return {title: requiredText(source.title, 240, '模型返回的资讯来源缺少标题。'), url,
+      ...(publishedAt ? {publishedAt} : {})};
+  });
 }
 
 function normalizeAttachment(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !attachmentKinds.has(value.kind)) {
-    throw new Error('模型返回的动态附件类型无效。');
+    throw new Error('模型返回的资讯附件类型无效。');
   }
   if (value.kind === 'none') return {kind: 'none'};
   if (value.kind === 'hero_image') {
@@ -39,10 +54,10 @@ function normalizeAttachment(value) {
   if (value.kind === 'carousel') {
     const items = Array.isArray(value.mediaItems) ? value.mediaItems :
       Array.isArray(value.imageUrls) ? value.imageUrls.map(url => ({kind: 'image', url})) : [];
-    if (items.length < 2 || items.length > 10) throw new Error('模型返回的动态轮播附件数量无效。');
+    if (items.length < 2 || items.length > 10) throw new Error('模型返回的资讯轮播附件数量无效。');
     return {kind: value.kind, mediaItems: items.map(item => {
       if (!item || typeof item !== 'object' || !['image', 'video'].includes(item.kind)) {
-        throw new Error('模型返回的动态轮播附件无效。');
+        throw new Error('模型返回的资讯轮播附件无效。');
       }
       return {kind: item.kind, url: secureUrl(item.url)};
     })};
@@ -53,9 +68,9 @@ function normalizeAttachment(value) {
 
 export function validateGeneratedEdition(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !Array.isArray(value.units) ||
-      value.units.length < 1 || value.units.length > 8) throw new Error('模型返回的动态版次格式无效。');
+      value.units.length < 1 || value.units.length > 8) throw new Error('模型返回的资讯版次格式无效。');
   return {
-    title: requiredText(value.title, 200, '模型返回的动态版次缺少标题。'),
+    title: requiredText(value.title, 200, '模型返回的资讯版次缺少标题。'),
     units: value.units.map(unit => {
       const content = requiredText(unit?.content ?? unit?.bodyMd, 20_000, '模型返回的内容卡片缺少正文。');
       const origin = origins.has(unit?.origin) ? unit.origin : 'generated';
@@ -63,13 +78,13 @@ export function validateGeneratedEdition(value) {
       if (ideaAction !== undefined && (origin !== 'idea' || typeof ideaAction !== 'object' ||
           !ideaAction || Array.isArray(ideaAction) || typeof ideaAction.ideaId !== 'string' ||
           !ideaAction.ideaId.trim() || !['built', 'available'].includes(ideaAction.state))) {
-        throw new Error('模型返回的动态点子状态无效。');
+        throw new Error('模型返回的资讯点子状态无效。');
       }
       const stats = unit?.stats ?? [];
-      if (!Array.isArray(stats) || stats.length > 20) throw new Error('模型返回的动态指标无效。');
+      if (!Array.isArray(stats) || stats.length > 20) throw new Error('模型返回的资讯指标无效。');
       const normalizedStats = stats.map(item => {
-        if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('模型返回的动态指标无效。');
-        return {label: requiredText(item.label, 80, '模型返回的动态指标无效。'),
+        if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('模型返回的资讯指标无效。');
+        return {label: requiredText(item.label, 80, '模型返回的资讯指标无效。'),
           value: String(item.value ?? '').slice(0, 120)};
       });
       const attachment = normalizeAttachment(unit?.attachment ?? {kind: 'none'});
@@ -85,6 +100,7 @@ export function validateGeneratedEdition(value) {
         connectorAttribution: typeof unit?.connectorAttribution === 'string' ? unit.connectorAttribution.slice(0, 160) : null,
         isReflective: unit?.isReflective === true,
         stats: normalizedStats,
+        sources: normalizeSources(unit?.sources),
         attachment,
         origin,
         ideaAction: ideaAction ? {ideaId: ideaAction.ideaId.slice(0, 200), state: ideaAction.state} : null,
@@ -108,14 +124,14 @@ export class FeedStore extends EventEmitter {
     this.#clock = clock;
     const directoryInfo = lstatSync(directory);
     if (!isPrivateDirectory(directoryInfo)) {
-      throw new Error('动态目录必须由当前用户独占。');
+      throw new Error('资讯目录必须由当前用户独占。');
     }
     const path = join(directory, 'feed.sqlite3');
     try { closeSync(openSync(path, 'wx', 0o600)); }
     catch (error) { if (error.code !== 'EEXIST') throw error; }
     const info = lstatSync(path);
     if (!isPrivateFile(info, {singleLink: true})) {
-      throw new Error('动态数据库必须由当前用户独占。');
+      throw new Error('资讯数据库必须由当前用户独占。');
     }
     this.#db = new DatabaseSync(path);
     this.#db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
@@ -140,6 +156,7 @@ export class FeedStore extends EventEmitter {
       ['connector_attribution', 'TEXT'], ['is_reflective', 'INTEGER NOT NULL DEFAULT 0'],
       ['stats_json', "TEXT NOT NULL DEFAULT '[]'"], ['attachment_json', "TEXT NOT NULL DEFAULT '{\"kind\":\"none\"}'"],
       ['origin', "TEXT NOT NULL DEFAULT 'generated'"], ['idea_action_json', 'TEXT'],
+      ['sources_json', "TEXT NOT NULL DEFAULT '[]'"],
     ];
     for (const [name, definition] of addedColumns) {
       if (!existingColumns.has(name)) this.#db.exec(`ALTER TABLE feed_units ADD COLUMN ${name} ${definition}`);
@@ -181,7 +198,7 @@ export class FeedStore extends EventEmitter {
   }
 
   setPrompt({prompt}) {
-    const normalized = requiredText(prompt, 2000, '请填写 2000 字符以内的动态主题。');
+    const normalized = requiredText(prompt, 2000, '请填写 2000 字符以内的资讯主题。');
     if (this.preferences().prompt !== normalized) {
       this.#db.prepare('UPDATE feed_preferences SET prompt=?,prompt_id=?,updated_at=? WHERE id=1')
         .run(normalized, randomUUID(), this.#now());
@@ -191,11 +208,12 @@ export class FeedStore extends EventEmitter {
   }
 
   #view(row) {
-    if (!row) throw new Error('找不到这份动态版次。');
+    if (!row) throw new Error('找不到这份资讯版次。');
     const units = this.#db.prepare(`SELECT id,title,summary,content,read_at AS readAt,reaction,saved,
         kicker,body_md AS bodyMd,why_did_i_see_this AS whyDidISeeThis,emoji,category,
         connector_attribution AS connectorAttribution,is_reflective AS isReflective,
         stats_json AS statsJson,attachment_json AS attachmentJson,origin,idea_action_json AS ideaActionJson,
+        sources_json AS sourcesJson,
         (SELECT MAX(seen_at_ms) FROM feed_unit_seen WHERE unit_id=feed_units.id) AS seenAtMs,
         COALESCE((SELECT SUM(timespent_ms) FROM feed_unit_seen WHERE unit_id=feed_units.id),0) AS timespentMs,
         (SELECT COUNT(*) FROM feed_unit_taps WHERE unit_id=feed_units.id) AS tapCount
@@ -205,6 +223,7 @@ export class FeedStore extends EventEmitter {
       whyDidISeeThis: unit.whyDidISeeThis, emoji: unit.emoji, category: unit.category,
       connectorAttribution: unit.connectorAttribution, isReflective: Boolean(unit.isReflective),
       stats: JSON.parse(unit.statsJson), attachment: JSON.parse(unit.attachmentJson), origin: unit.origin,
+      sources: JSON.parse(unit.sourcesJson),
       ...(unit.ideaActionJson ? {ideaAction: JSON.parse(unit.ideaActionJson)} : {}),
       seenAtMs: unit.seenAtMs, timespentMs: unit.timespentMs, tapCount: unit.tapCount, promptId: row.prompt_id,
     }));
@@ -214,7 +233,7 @@ export class FeedStore extends EventEmitter {
   }
 
   getEdition(editionId) {
-    if (typeof editionId !== 'string' || !desktopId.test(editionId)) throw new Error('找不到这份动态版次。');
+    if (typeof editionId !== 'string' || !desktopId.test(editionId)) throw new Error('找不到这份资讯版次。');
     return this.#view(this.#db.prepare('SELECT * FROM feed_editions WHERE id=?').get(editionId));
   }
 
@@ -223,10 +242,10 @@ export class FeedStore extends EventEmitter {
     let cursorDate = null;
     let cursorRow = Number.MAX_SAFE_INTEGER;
     if (before !== undefined && before !== null) {
-      if (typeof before !== 'string') throw new Error('动态分页时间无效。');
+      if (typeof before !== 'string') throw new Error('资讯分页时间无效。');
       const [date, row] = before.split('|');
       if (!Number.isFinite(Date.parse(date)) || row !== undefined && (!/^[1-9]\d*$/u.test(row) || !Number.isSafeInteger(Number(row)))) {
-        throw new Error('动态分页时间无效。');
+        throw new Error('资讯分页时间无效。');
       }
       cursorDate = date;
       if (row !== undefined) cursorRow = Number(row);
@@ -237,6 +256,11 @@ export class FeedStore extends EventEmitter {
     const hasMore = editions.length > count;
     return {editions: editions.slice(0, count).map(row => this.#view(row)), hasMore,
       nextBefore: hasMore ? editions[count - 1].created_at + '|' + editions[count - 1].cursor_row : null};
+  }
+
+  hasEditionForDate(date) {
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(date)) throw new Error('资讯日期无效。');
+    return Boolean(this.#db.prepare('SELECT 1 FROM feed_editions WHERE local_date=? LIMIT 1').get(date));
   }
 
   snapshot(options) {
@@ -273,12 +297,12 @@ export class FeedStore extends EventEmitter {
       const edition = this.getEdition(editionId);
       if (edition.status !== 'writing') throw new Error('这份版次已结束写作。');
       const insert = this.#db.prepare(`INSERT INTO feed_units(id,edition_id,position,title,summary,content,kicker,body_md,
-        why_did_i_see_this,emoji,category,connector_attribution,is_reflective,stats_json,attachment_json,origin,idea_action_json)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+        why_did_i_see_this,emoji,category,connector_attribution,is_reflective,stats_json,attachment_json,origin,idea_action_json,sources_json)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
       generated.units.forEach((unit, position) => insert.run(randomUUID(), editionId, position, unit.title, unit.summary,
         unit.content, unit.kicker, unit.bodyMd, unit.whyDidISeeThis, unit.emoji, unit.category, unit.connectorAttribution,
         Number(unit.isReflective), JSON.stringify(unit.stats), JSON.stringify(unit.attachment), unit.origin,
-        unit.ideaAction ? JSON.stringify(unit.ideaAction) : null));
+        unit.ideaAction ? JSON.stringify(unit.ideaAction) : null, JSON.stringify(unit.sources)));
       this.#db.prepare("UPDATE feed_editions SET title=?,status='completed',error=NULL,updated_at=? WHERE id=?")
         .run(generated.title, this.#now(), editionId);
     });
@@ -296,7 +320,7 @@ export class FeedStore extends EventEmitter {
   #unit(editionId, unitId) {
     if (typeof editionId !== 'string' || !desktopId.test(editionId) || typeof unitId !== 'string' || !desktopId.test(unitId) ||
         !this.#db.prepare('SELECT 1 FROM feed_units WHERE id=? AND edition_id=?').get(unitId, editionId)) {
-      throw new Error('找不到这条动态内容。');
+      throw new Error('找不到这条资讯内容。');
     }
   }
 
@@ -309,8 +333,8 @@ export class FeedStore extends EventEmitter {
 
   react({editionId, unitId, reaction, saved}) {
     this.#unit(editionId, unitId);
-    if (reaction !== undefined && reaction !== null && !reactions.has(reaction)) throw new Error('动态反应无效。');
-    if (saved !== undefined && typeof saved !== 'boolean') throw new Error('动态收藏状态无效。');
+    if (reaction !== undefined && reaction !== null && !reactions.has(reaction)) throw new Error('资讯反应无效。');
+    if (saved !== undefined && typeof saved !== 'boolean') throw new Error('资讯收藏状态无效。');
     if (reaction === undefined && saved === undefined) throw new Error('请选择反应或收藏状态。');
     if (reaction !== undefined) this.#db.prepare('UPDATE feed_units SET reaction=? WHERE id=? AND edition_id=?').run(reaction, unitId, editionId);
     if (saved !== undefined) this.#db.prepare('UPDATE feed_units SET saved=? WHERE id=? AND edition_id=?').run(Number(saved), unitId, editionId);
@@ -319,14 +343,14 @@ export class FeedStore extends EventEmitter {
   }
 
   recordSeen({views}) {
-    if (!Array.isArray(views) || views.length < 1 || views.length > 100) throw new Error('动态曝光数据无效。');
+    if (!Array.isArray(views) || views.length < 1 || views.length > 100) throw new Error('资讯曝光数据无效。');
     const insert = this.#db.prepare('INSERT OR IGNORE INTO feed_unit_seen(unit_id,seen_at_ms,timespent_ms) VALUES(?,?,?)');
     this.#transaction(() => {
       for (const view of views) {
         if (!view || typeof view !== 'object' || Array.isArray(view) || !desktopId.test(view.unitId) ||
             !Number.isSafeInteger(view.seenAtMs) || view.seenAtMs < 0 || !Number.isSafeInteger(view.timespentMs) ||
-            view.timespentMs < 0 || view.timespentMs > 86_400_000) throw new Error('动态曝光数据无效。');
-        if (!this.#db.prepare('SELECT 1 FROM feed_units WHERE id=?').get(view.unitId)) throw new Error('找不到这条动态内容。');
+            view.timespentMs < 0 || view.timespentMs > 86_400_000) throw new Error('资讯曝光数据无效。');
+        if (!this.#db.prepare('SELECT 1 FROM feed_units WHERE id=?').get(view.unitId)) throw new Error('找不到这条资讯内容。');
         insert.run(view.unitId, view.seenAtMs, view.timespentMs);
       }
     });
@@ -336,7 +360,7 @@ export class FeedStore extends EventEmitter {
 
   recordTap({unitId, kind}) {
     if (typeof unitId !== 'string' || !desktopId.test(unitId) || typeof kind !== 'string' || !kind.trim() || kind.length > 100) {
-      throw new Error('动态点击数据无效。');
+      throw new Error('资讯点击数据无效。');
     }
     this.#unitForEvent(unitId);
     this.#db.prepare('INSERT INTO feed_unit_taps(id,unit_id,kind,created_at) VALUES(?,?,?,?)')
@@ -346,7 +370,7 @@ export class FeedStore extends EventEmitter {
   }
 
   #unitForEvent(unitId) {
-    if (!this.#db.prepare('SELECT 1 FROM feed_units WHERE id=?').get(unitId)) throw new Error('找不到这条动态内容。');
+    if (!this.#db.prepare('SELECT 1 FROM feed_units WHERE id=?').get(unitId)) throw new Error('找不到这条资讯内容。');
   }
 
   close() {

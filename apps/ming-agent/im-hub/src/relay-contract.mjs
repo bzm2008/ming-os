@@ -44,8 +44,23 @@ export function validateFeedEdition(value) {
       if (!unit || !idPattern.test(unit.id || '') || typeof unit.title !== 'string' || !unit.title.trim() ||
           unit.title.length > 200 || typeof unit.summary !== 'string' || unit.summary.length > 1000 ||
           typeof unit.content !== 'string' || unit.content.length > 30_000) throw new Error('invalid_feed');
+      const sources = unit.sources ?? [];
+      if (!Array.isArray(sources) || sources.length > 8) throw new Error('invalid_feed');
+      const normalizedSources = sources.map(source => {
+        if (!source || typeof source !== 'object' || Array.isArray(source) ||
+            typeof source.title !== 'string' || !source.title.trim() || source.title.length > 240 ||
+            typeof source.url !== 'string' || source.url.length > 2048) throw new Error('invalid_feed');
+        let url;
+        try { url = new URL(source.url); } catch { throw new Error('invalid_feed'); }
+        if (url.protocol !== 'https:' || url.username || url.password || source.publishedAt !== undefined &&
+            (typeof source.publishedAt !== 'string' || source.publishedAt.length > 80 ||
+              !Number.isFinite(Date.parse(source.publishedAt)))) throw new Error('invalid_feed');
+        return {title: source.title.trim(), url: url.href,
+          ...(source.publishedAt ? {publishedAt: source.publishedAt} : {})};
+      });
       return {id: unit.id, title: unit.title, summary: unit.summary, content: unit.content,
-        ...(typeof unit.publishedAt === 'string' ? {publishedAt: unit.publishedAt} : {})};
+        ...(typeof unit.publishedAt === 'string' ? {publishedAt: unit.publishedAt} : {}),
+        sources: normalizedSources};
     }),
   };
 }

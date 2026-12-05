@@ -17,7 +17,7 @@ const launcher = fileURLToPath(new URL('../bin/pi', import.meta.url));
 const windowsLauncher = fileURLToPath(new URL('../bin/launch.mjs', import.meta.url));
 const terminalStatuses = ['completed', 'failed', 'stopped'];
 const tools = new Set(['create_app', 'delete_app', 'delegate_task', 'edit_app', 'get_task_status', 'list_apps', 'list_tasks',
-  'preview_app', 'read', 'react_to_message', 'rerun_task', 'search_web']);
+  'preview_app', 'propose_goal', 'read', 'react_to_message', 'rerun_task', 'search_web']);
 const toolCallPattern = /^[a-zA-Z0-9_.|:-]{1,512}$/;
 
 function agentFields(agentId, agentDepth, parentAgentId) {
@@ -35,6 +35,7 @@ export class DesktopController extends EventEmitter {
   #closing;
   #contextProvider = async () => '';
   #reactionHandler;
+  #goalProposalHandler;
   #retry;
 
   constructor() {
@@ -121,6 +122,11 @@ export class DesktopController extends EventEmitter {
   setReactionHandler(handler) {
     if (typeof handler !== 'function') throw new TypeError('Expected a reaction handler.');
     this.#reactionHandler = handler;
+  }
+
+  setGoalProposalHandler(handler) {
+    if (typeof handler !== 'function') throw new TypeError('Expected a goal proposal handler.');
+    this.#goalProposalHandler = handler;
   }
 
   canDispatchGoal() {
@@ -352,7 +358,7 @@ export class DesktopController extends EventEmitter {
       if (kind === 'prompt') {
         if (session.title === '新会话') this.#db.prepare('UPDATE sessions SET title=? WHERE id=?').run(this.#title(text), sessionId);
         const visibleText = replyToTarget
-          ? `引用动态（${replyToTarget.unitId}）\n${replyToTarget.text.trim()}\n\n${text}` : text;
+          ? `引用资讯（${replyToTarget.unitId}）\n${replyToTarget.text.trim()}\n\n${text}` : text;
         const user = this.#insert(sessionId, id, {kind: 'user', text: visibleText,
           ...(replyToTarget ? {replyToTarget} : {}),
           ...(dispatchId ? {clientMsgId: dispatchId.split(':').at(-1)} : {}), ...(active ? {status: 'queued'} : {})});
@@ -442,9 +448,9 @@ export class DesktopController extends EventEmitter {
     if (replyToTarget !== undefined) {
       if (!replyToTarget || replyToTarget.type !== 'feed_unit' || typeof replyToTarget.unitId !== 'string' ||
           !/^[A-Za-z0-9_-]{1,160}$/u.test(replyToTarget.unitId) || typeof replyToTarget.text !== 'string' ||
-          !replyToTarget.text.trim() || replyToTarget.text.length > 1000) throw new Error('动态引用无效。');
+          !replyToTarget.text.trim() || replyToTarget.text.length > 1000) throw new Error('资讯引用无效。');
       const envelope = `MING_USER_MESSAGE_V1\n${JSON.stringify({text, reply_to_target: replyToTarget})}`;
-      if (Buffer.byteLength(envelope) > 65_536) throw new Error('动态引用或消息内容过长。');
+      if (Buffer.byteLength(envelope) > 65_536) throw new Error('资讯引用或消息内容过长。');
     }
     const run = this.#enqueue(sessionId, 'prompt', text, {title: this.#title(text), dispatchId, modelId, replyToTarget});
     return {runId: run.id};
@@ -522,7 +528,9 @@ export class DesktopController extends EventEmitter {
               incoming = incoming.then(async () => {
                 try { await this.#reactionHandler?.(run.sessionId, event); } catch { /* Invalid or stale target. */ }
               });
-            } else this.#handleWorkerEvent(run, event);
+            } else if (event.kind === 'goal-proposal-request') {
+              incoming = incoming.then(() => this.#handleWorkerEvent(run, event, send));
+            } else this.#handleWorkerEvent(run, event, send);
           }
         } catch {
           child.kill('SIGKILL');
@@ -553,7 +561,23 @@ export class DesktopController extends EventEmitter {
     }
   }
 
-  #handleWorkerEvent(run, event) {
+  #handleWorkerEvent(run, event, send) {
+    if (event.kind === 'goal-proposal-request' && typeof event.requestId === 'string' && desktopId.test(event.requestId)) {
+      return Promise.resolve().then(async () => {
+        try {
+          if (!this.#goalProposalHandler || !run.message_id) throw new Error('无法保存目标提案。');
+          const goal = await this.#goalProposalHandler({sessionId: run.sessionId, messageId: run.message_id,
+            title: event.title, condition: event.condition, repeat: event.repeat, steps: event.steps});
+          this.#record(run, {kind: 'goal-proposal', goalId: goal.id, title: goal.title, condition: goal.condition,
+            repeat: goal.repeat, steps: goal.steps, status: goal.status});
+          send({type: 'goal-proposal-result', requestId: event.requestId,
+            goal: {id: goal.id, title: goal.title, status: goal.status, message: '目标提案已保存，等待用户确认。'}});
+        } catch (error) {
+          send({type: 'goal-proposal-result', requestId: event.requestId,
+            error: String(error?.message || '无法保存目标提案。').slice(0, 300)});
+        }
+      });
+    }
     if (event.kind === 'text' && typeof event.text === 'string') {
       this.#record(run, {kind: 'text', text: event.text});
       return;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { RemoteMainState, remoteActiveRun, remoteRows } from '../remote-main-view.mjs';
-import { RemoteMain, trustedHub } from '../remote-main.mjs';
+import { RemoteMain, publicRecord, trustedHub } from '../remote-main.mjs';
 
 test('remote main accepts only a credential-free HTTPS origin or loopback HTTP origin', () => {
   for (const origin of ['https://hub.test', 'http://localhost:8787', 'http://127.0.0.1:8787', 'http://[::1]:8787']) {
@@ -84,6 +84,22 @@ test('approval outcome updates the transcript with allowed, rejected and expired
   ];
   const rows = remoteRows(records).filter(row => row.role === 'system');
   assert.deepEqual(rows.map(row => row.text), ['已拒绝：ming_create_app', '授权已超时：ming_edit_app', '已允许：ming_create_app']);
+});
+
+test('goal proposals are retained as typed cards in the remote transcript', () => {
+  const [row] = remoteRows([{seq: 12, event: {kind: 'goal-proposal', goalId: 'goal-1', title: '账目复核',
+    condition: '每周复核收支', repeat: 'weekly', status: 'proposed', steps: [{id: 's1', title: '记录收支'}]}}]);
+  assert.equal(row.goalProposal.id, 'goal-1');
+  assert.equal(row.goalProposal.status, 'proposed');
+  assert.equal(row.goalProposal.steps[0].title, '记录收支');
+});
+
+test('remote host projection keeps bounded goal proposal fields', () => {
+  const record = publicRecord({seq: 3, kind: 'runtime', session_id: 'main', body: {event: {kind: 'goal-proposal',
+    goalId: 'goal-2', title: '家庭账目', condition: '每周复核', repeat: 'weekly', status: 'proposed',
+    steps: [{id: 'step-1', title: '核对收支', status: 'pending'}], secret: 'never forward'}}});
+  assert.deepEqual(record.event, {kind: 'goal-proposal', title: '家庭账目', status: 'proposed', goalId: 'goal-2',
+    condition: '每周复核', repeat: 'weekly', steps: [{id: 'step-1', title: '核对收支', status: 'pending'}]});
 });
 
 test('remote state ignores duplicate sequences and stale generations', () => {

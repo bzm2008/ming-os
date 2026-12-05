@@ -10,7 +10,7 @@ import { isPrivateFile } from './private-path.mjs';
 const day = 86_400_000;
 const cadencePeriod = { daily: day, weekly: 7 * day };
 const repeatPeriods = { none: 0, daily: day, weekly: 7 * day };
-const events = new Set(['text', 'artifact', 'approval', 'end', 'note', 'task', 'tool']);
+const events = new Set(['text', 'artifact', 'approval', 'end', 'note', 'task', 'tool', 'goal-proposal']);
 const pendingStatuses = new Set(['waiting', 'running', 'queued']);
 const terminalStatuses = new Set(['completed', 'failed', 'stopped']);
 const ideaGenerator = 'local-progress-v2';
@@ -49,7 +49,8 @@ const schema = `
     id TEXT PRIMARY KEY, title TEXT NOT NULL, condition TEXT NOT NULL,
     dueAt TEXT, repeat TEXT NOT NULL, status TEXT NOT NULL,
     sourceSessionId TEXT, sourceMessageId TEXT, updatedAt TEXT NOT NULL,
-    lastRunId TEXT, systemOwned INTEGER NOT NULL DEFAULT 0 CHECK(systemOwned IN (0, 1))
+    lastRunId TEXT, systemOwned INTEGER NOT NULL DEFAULT 0 CHECK(systemOwned IN (0, 1)),
+    steps_json TEXT NOT NULL DEFAULT '[]'
   );
   CREATE INDEX IF NOT EXISTS workspace_goals_due ON workspace_goals(status, dueAt);
   CREATE TABLE IF NOT EXISTS workspace_goal_runs (
@@ -85,7 +86,7 @@ function ideaKey(title, summary) {
 }
 
 function migrateWorkspace(db, version) {
-  if (version > 3) throw new Error('此工作区由更新版本的 Ming 助手创建。');
+  if (version > 4) throw new Error('此工作区由更新版本的 Ming 助手创建。');
   db.exec(schema);
   if (version < 2) {
     db.exec(`
@@ -120,7 +121,10 @@ function migrateWorkspace(db, version) {
       db.exec('ALTER TABLE workspace_goals ADD COLUMN systemOwned INTEGER NOT NULL DEFAULT 0 CHECK(systemOwned IN (0, 1))');
     }
   }
-  db.exec('PRAGMA user_version=3');
+  if (version < 4 && !new Set(db.prepare('PRAGMA table_info(workspace_goals)').all().map(column => column.name)).has('steps_json')) {
+    db.exec("ALTER TABLE workspace_goals ADD COLUMN steps_json TEXT NOT NULL DEFAULT '[]'");
+  }
+  db.exec('PRAGMA user_version=4');
 }
 
 function anchor(sessionId, value) {
@@ -375,6 +379,14 @@ export class WorkspaceStore extends EventEmitter {
         const app = this.#listApps().find(item => item.app_id === event.appId);
         if (app) this.#saveApp(app, sessionId, id);
       }
+      if (kind === 'goal-proposal') {
+        this.#db.prepare(`INSERT OR IGNORE INTO workspace_activities
+          (id,title,summary,status,kind,runId,sourceSessionId,sourceMessageId,updatedAt)
+          VALUES (?,?,?,?,?,?,?,?,?)`)
+          .run(sessionId + ':goal-proposal:' + event.goalId, excerpt(event.title, 160), excerpt(event.condition, 200),
+            'proposed', 'goal', runId || null, sessionId, id, now);
+        return true;
+      }
       if (kind === 'text') {
         // Streaming deltas can be numerous. Store one growing excerpt for each reply run.
         const activityId = runId ? sessionId + ':reply:' + runId : id;
@@ -512,6 +524,73 @@ export class WorkspaceStore extends EventEmitter {
 
   saveGoal(payload) {
     return this.#transaction(() => this.#saveGoal(payload));
+  }
+
+  proposeGoal({id, title, condition, dueAt, repeat = 'none', steps = [], sourceSessionId, sourceMessageId}) {
+    if (!Array.isArray(steps) || steps.length > 12) throw new Error('目标步骤最多 12 项。');
+    if (!Object.hasOwn(repeatPeriods, repeat)) throw new Error('重复规则无效。');
+    const current = id && this.#db.prepare('SELECT status,systemOwned FROM workspace_goals WHERE id=?').get(id);
+    if (id && !current) throw new Error('目标不存在。');
+    if (current?.systemOwned) throw new Error('系统目标受保护，无法修改。');
+    if (current && current.status !== 'proposed') throw new Error('已确认的目标不能改回提案。');
+    const label = expectText(title, 160);
+    const goalCondition = expectText(condition, 4000);
+    let parsed = dueAt === null || dueAt === undefined || dueAt === '' ? null : Date.parse(dueAt);
+    if (parsed !== null && !Number.isFinite(parsed)) throw new Error('定时时间无效。');
+    if (parsed === null && repeat !== 'none') parsed = this.#clock() + repeatPeriods[repeat];
+    const date = parsed === null ? null : new Date(parsed).toISOString();
+    const sourceSession = sourceSessionId || null;
+    const sourceMessage = sourceMessageId ? anchor(sourceSession, sourceMessageId) : null;
+    if (sourceMessage) this.#message(sourceSession, sourceMessage);
+    else if (sourceSession) this.#controller.openSession(sourceSession);
+    const normalizedSteps = steps.map((step, index) => ({id: randomUUID(), title: expectText(step, 160),
+      position: index, status: 'pending', updatedAt: this.#now()}));
+    const goalId = id || randomUUID();
+    this.#db.prepare(`INSERT INTO workspace_goals
+      (id,title,condition,dueAt,repeat,status,sourceSessionId,sourceMessageId,updatedAt,steps_json)
+      VALUES (?,?,?,?,?,'proposed',?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+      title=excluded.title,condition=excluded.condition,dueAt=excluded.dueAt,repeat=excluded.repeat,
+      sourceSessionId=excluded.sourceSessionId,sourceMessageId=excluded.sourceMessageId,
+      updatedAt=excluded.updatedAt,steps_json=excluded.steps_json`)
+      .run(goalId, label, goalCondition, date, repeat, sourceSession, sourceMessage, this.#now(), JSON.stringify(normalizedSteps));
+    this.notifyChanged();
+    return this.goals().find(goal => goal.id === goalId);
+  }
+
+  confirmGoal({id}) {
+    const changed = this.#db.prepare("UPDATE workspace_goals SET status='active',updatedAt=? WHERE id=? AND status='proposed'")
+      .run(this.#now(), id).changes;
+    if (!changed) throw new Error('目标提案不存在或已经处理。');
+    this.notifyChanged();
+    return this.goals().find(goal => goal.id === id);
+  }
+
+  dismissGoal({id}) {
+    const changed = this.#db.prepare("UPDATE workspace_goals SET status='cancelled',updatedAt=? WHERE id=? AND status='proposed'")
+      .run(this.#now(), id).changes;
+    if (!changed) throw new Error('目标提案不存在或已经处理。');
+    this.notifyChanged();
+    return {id, status: 'cancelled'};
+  }
+
+  updateGoalStep({id, stepId, status}) {
+    if (!['pending', 'completed'].includes(status)) throw new Error('目标步骤状态无效。');
+    const result = this.#transaction(() => {
+      const goal = this.#db.prepare('SELECT status,steps_json FROM workspace_goals WHERE id=?').get(id);
+      if (!goal || !['active', 'paused'].includes(goal.status)) throw new Error('请先确认目标，再更新步骤。');
+      const steps = JSON.parse(goal.steps_json || '[]');
+      const target = steps.find(step => step.id === stepId);
+      if (!target) throw new Error('目标步骤不存在。');
+      target.status = status;
+      target.updatedAt = this.#now();
+      const complete = steps.length > 0 && steps.every(step => step.status === 'completed');
+      const nextGoalStatus = complete ? 'completed' : goal.status;
+      this.#db.prepare('UPDATE workspace_goals SET steps_json=?,status=?,updatedAt=? WHERE id=?')
+        .run(JSON.stringify(steps), nextGoalStatus, this.#now(), id);
+      return {id, stepId, status, goalStatus: nextGoalStatus, steps};
+    });
+    this.notifyChanged();
+    return result;
   }
 
   #saveGoal({ id, title, condition, dueAt, repeat = 'none', sourceSessionId, sourceMessageId }) {
@@ -738,7 +817,8 @@ export class WorkspaceStore extends EventEmitter {
 
   goals() {
     return this.#db.prepare(`SELECT *, condition AS summary FROM workspace_goals
-      ORDER BY updatedAt DESC,rowid DESC LIMIT 200`).all().map(row => ({ ...row, systemOwned: Boolean(row.systemOwned) }));
+      ORDER BY updatedAt DESC,rowid DESC LIMIT 200`).all().map(row => ({ ...row,
+      systemOwned: Boolean(row.systemOwned), steps: JSON.parse(row.steps_json || '[]') }));
   }
 
   home() {

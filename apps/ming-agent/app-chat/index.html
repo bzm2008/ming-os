@@ -21,7 +21,7 @@
       </div>
       <nav class="destinations" aria-label="工作区">
         <button type="button" data-destination="chat" aria-current="page"><span class="nav-symbol" aria-hidden="true">◇</span>对话</button>
-        <button type="button" data-destination="feed"><span class="nav-symbol" aria-hidden="true">▤</span>动态</button>
+        <button type="button" data-destination="feed"><span class="nav-symbol" aria-hidden="true">▤</span>资讯</button>
         <button type="button" data-destination="activities"><span class="nav-symbol" aria-hidden="true">≋</span>活动记录</button>
         <button type="button" data-destination="ideas"><span class="nav-symbol" aria-hidden="true">✧</span>点子</button>
         <button type="button" data-destination="goals"><span class="nav-symbol" aria-hidden="true">◎</span>目标</button>
@@ -34,13 +34,15 @@
         <div id="history-list" class="history-list"></div>
       </section>
       <div class="sidebar-footer">
-        <button class="account-button" id="account-button" type="button" aria-haspopup="dialog">
-          <span class="account-mark" aria-hidden="true"><i></i></span>
-          <span><strong id="account-label">SCA 账户</strong><small id="account-caption">账户与可用模型</small></span>
-          <span class="chevron" aria-hidden="true">›</span>
-        </button>
-        <button class="icon-button settings-button" id="settings-button" type="button" aria-haspopup="dialog" aria-label="设置：记忆与连接" title="记忆与连接"><span class="gear-icon" aria-hidden="true"></span></button>
         <button class="report-problem-button" id="report-problem-button" type="button">⚑ 报告问题</button>
+        <div class="sidebar-account-row">
+          <button class="account-button" id="account-button" type="button" aria-haspopup="dialog">
+            <span class="account-mark" aria-hidden="true"><i></i></span>
+            <span><strong id="account-label">SCA 账户</strong><small id="account-caption">账户与可用模型</small></span>
+            <span class="chevron" aria-hidden="true">›</span>
+          </button>
+          <button class="icon-button settings-button" id="settings-button" type="button" aria-haspopup="dialog" aria-label="设置：记忆与连接" title="记忆与连接"><span class="gear-icon" aria-hidden="true"></span></button>
+        </div>
       </div>
     </aside>
 
@@ -57,6 +59,8 @@
           <button class="icon-button font-button" id="font-button" type="button" aria-label="大字号" aria-pressed="false" title="切换大字号">Aa</button>
         </div>
       </header>
+
+      <div class="pet-dock" id="pet-dock" hidden></div>
 
       <div id="content-page" class="content-page" hidden></div>
       <div class="chat-scroll" id="chat-scroll" tabindex="0" aria-label="对话内容">
@@ -90,7 +94,7 @@
               </button>
             </div>
             <div class="welcome-guide" aria-label="铭荼怎么工作">
-              <button class="guide-tile" type="button" data-guide="feed"><span class="guide-symbol" aria-hidden="true">▤</span><strong>动态</strong><small>按你关注的主题整理成版次内容，读过的动态会保留已读状态。</small></button>
+              <button class="guide-tile" type="button" data-guide="feed"><span class="guide-symbol" aria-hidden="true">▤</span><strong>资讯</strong><small>按你关注的主题整理成版次内容，读过的资讯会保留已读状态。</small></button>
               <button class="guide-tile" type="button" data-guide="activities"><span class="guide-symbol" aria-hidden="true">≋</span><strong>活动记录</strong><small>查看铭荼正在执行、已经完成或需要你授权的步骤。</small></button>
               <button class="guide-tile" type="button" data-guide="ideas"><span class="guide-symbol" aria-hidden="true">✧</span><strong>点子</strong><small>采纳一个点子，铭荼去执行，成果存进资源库。</small></button>
               <button class="guide-tile" type="button" data-guide="resources"><span class="guide-symbol" aria-hidden="true">▤</span><strong>资源库</strong><small>小程序、文件和对话成果都在这里，来源删了也留有快照。</small></button>
@@ -109,10 +113,13 @@
           <p id="notice" class="notice" role="status" hidden></p>
           <form id="composer" class="composer">
             <div id="feed-quote" class="feed-quote" hidden></div>
+            <div class="composer-attachments" id="composer-attachments" aria-label="已添加附件" hidden></div>
             <textarea id="message" rows="2" maxlength="40000" aria-label="给铭荼发消息" placeholder="给铭荼发消息…" autocomplete="off"></textarea>
             <div class="composer-footer">
-              <button class="icon-button mic-button" id="mic-button" type="button" aria-label="录音转文字" title="录音转文字"><span aria-hidden="true">♩</span></button>
+              <button class="icon-button attach-button" id="attach-button" type="button" aria-label="添加附件" title="添加文本附件"><span aria-hidden="true">+</span></button>
+              <input id="attachment-input" type="file" accept="text/*,.md,.markdown,.csv,.json,.yaml,.yml,.xml,.log,.html,.css,.js,.mjs,.ts,.tsx,.jsx,.py,.sh,.toml,.ini" multiple hidden>
               <div class="model-picker"><span>模型</span><details id="model-picker" class="model-choice"><summary class="model-choice-trigger" aria-label="当前对话模型: Auto"><span class="model-choice-name">Auto</span></summary></details></div>
+              <button class="icon-button mic-button" id="mic-button" type="button" aria-label="录音转文字" title="录音转文字"><span aria-hidden="true">♩</span></button>
               <button class="stop-button" id="stop-button" type="button" hidden><span aria-hidden="true">■</span> 停止</button>
               <button class="send-button" id="send-button" type="submit" aria-label="发送消息" disabled><span>发送</span><span aria-hidden="true">↑</span></button>
             </div>
@@ -150,6 +157,7 @@
     <form id="goal-form">
       <label>目标名称<input name="title" required maxlength="120" placeholder="例如：每周整理一次家庭支出"></label>
       <label>要做什么<textarea name="condition" rows="3" required maxlength="4000" placeholder="说明执行条件或想要的结果"></textarea></label>
+      <label>追踪步骤<textarea name="steps" rows="3" maxlength="2000" placeholder="每行一项，例如：\n收集本周账单\n核对预算并记录差异"></textarea></label>
       <label>计划时间<input name="dueAt" type="datetime-local"></label>
       <label>重复<select name="repeat"><option value="none">不重复</option><option value="daily">每天</option><option value="weekly">每周</option></select></label>
       <p id="goal-status" class="notice" role="status" hidden></p>

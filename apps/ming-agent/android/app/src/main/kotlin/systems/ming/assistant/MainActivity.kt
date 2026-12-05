@@ -11,16 +11,19 @@ import android.os.SystemClock
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.RelativeSizeSpan
+import android.text.util.Linkify
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.ArrayAdapter
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -59,6 +62,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var hostStatus: TextView
     private lateinit var runStatus: TextView
+    private lateinit var petDock: View
+    private lateinit var petDockImage: ImageView
+    private lateinit var petDockStatus: TextView
+    private lateinit var workspaceOpen: Button
     private lateinit var sendError: TextView
     private lateinit var transcript: LinearLayout
     private lateinit var scroll: ScrollView
@@ -86,6 +93,7 @@ class MainActivity : AppCompatActivity() {
     private var hostState = MingHostState()
     private var hostsJob: Job? = null
     private var updateJob: Job? = null
+    private var workspaceJob: Job? = null
     private val ticketLock = Mutex()
     private var bearer: String? = null
     private var workspace: ScaWorkspace? = null
@@ -97,6 +105,8 @@ class MainActivity : AppCompatActivity() {
     private var currentUsage: ScaUsage? = null
     private var modelCatalog: List<ScaModel> = listOf(ScaModel("auto", "Auto", true))
     private var currentModelId = "auto"
+    private var currentPetPhase = PetPhase.IDLE
+    private var currentPetStatus = "可以开始"
     private var client: MingImClient? = null
     private var largeFont = false
     private val rows = mutableMapOf<String, BubbleRow>()
@@ -118,6 +128,12 @@ class MainActivity : AppCompatActivity() {
         hostStatus = findViewById(R.id.hostStatus)
         hostStatus.setOnClickListener { chooseHost() }
         runStatus = findViewById(R.id.runStatus)
+        petDock = findViewById(R.id.petDock)
+        petDockImage = findViewById(R.id.petDockImage)
+        petDockStatus = findViewById(R.id.petDockStatus)
+        petDock.setOnClickListener { showPetStatusDialog() }
+        workspaceOpen = findViewById(R.id.workspaceOpen)
+        workspaceOpen.setOnClickListener { showWorkspaceDialog() }
         sendError = findViewById(R.id.sendError)
         transcript = findViewById(R.id.transcript)
         scroll = findViewById(R.id.transcriptScroll)
@@ -142,6 +158,8 @@ class MainActivity : AppCompatActivity() {
 
         largeFont = prefs.getBoolean("large_font", false)
         applyFontSize()
+        updatePetStatus("可以开始")
+        workspaceOpen.visibility = View.VISIBLE
 
         accountPanel.background = roundedBox(0xffffffff.toInt(), 0xffe2e5ea.toInt(), 10f)
         runStatus.background = roundedBox(0xffeef3f0.toInt(), 0xffcdded5.toInt(), 8f)
@@ -225,6 +243,7 @@ class MainActivity : AppCompatActivity() {
         accountSummary.setTextSize(TypedValue.COMPLEX_UNIT_SP, statusSize)
         usageCaption.setTextSize(TypedValue.COMPLEX_UNIT_SP, captionSize)
         runStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, statusSize)
+        petDockStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, statusSize)
         sendError.setTextSize(TypedValue.COMPLEX_UNIT_SP, statusSize)
         message.setTextSize(TypedValue.COMPLEX_UNIT_SP, bodySize)
         fontToggle.text = if (largeFont) "Aa✓" else "Aa"
@@ -335,9 +354,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun startDeviceLogin() = runAccountJob {
         status.text = "正在向 SCA 申请设备授权"
+        updatePetStatus(status.text.toString())
         sendError.visibility = View.GONE
         val device = sca.startDeviceLogin()
         status.text = "等待 SCA 授权"
+        updatePetStatus(status.text.toString())
         val dialog = AlertDialog.Builder(this)
             .setTitle("登录 SCA")
             .setMessage("授权码 ${device.userCode}\n请在浏览器登录并确认设备授权。")
@@ -364,6 +385,7 @@ class MainActivity : AppCompatActivity() {
                         legacy = null
                         clearTranscript()
                         bearer = token
+                        updatePetStatus("SCA 授权成功")
                         prefs.edit().remove("access_token").remove("hub_url").apply()
                         try {
                             withContext(Dispatchers.IO + NonCancellable) { tokenStore.write(token) }
@@ -398,6 +420,7 @@ class MainActivity : AppCompatActivity() {
 
     private suspend fun loadWorkspace() {
         status.text = "正在连接 SCA 工作区…"
+        updatePetStatus(status.text.toString())
         sendError.visibility = View.GONE
         val items = try {
             normalizeSessions(withHubAccess(sca::sessions))
@@ -476,6 +499,290 @@ class MainActivity : AppCompatActivity() {
         } else {
             sendError.text = text
             sendError.visibility = View.VISIBLE
+            updatePetStatus(text)
+        }
+    }
+
+    private fun updatePetStatus(label: String) {
+        currentPetStatus = label.ifBlank { "可以开始" }
+        currentPetPhase = petPhaseForStatus(currentPetStatus)
+        petDockStatus.text = currentPetStatus
+        petDockImage.setImageResource(when (currentPetPhase) {
+            PetPhase.IDLE, PetPhase.OFFLINE -> R.drawable.ming_pet_idle
+            PetPhase.THINKING -> R.drawable.ming_pet_thinking
+            PetPhase.WORKING -> R.drawable.ming_pet_working
+            PetPhase.WAITING -> R.drawable.ming_pet_waiting
+            PetPhase.COMPLETED -> R.drawable.ming_pet_completed
+            PetPhase.FAILED -> R.drawable.ming_pet_failed
+        })
+        petDock.contentDescription = "铭荼状态：$currentPetStatus。打开活动与主机状态"
+        petDock.visibility = View.VISIBLE
+    }
+
+    private fun showPetStatusDialog() {
+        val session = client?.sessionId ?: MAIN_SESSION_ID
+        val activity = when {
+            sendError.visibility == View.VISIBLE -> "问题：${sendError.text}"
+            runStatus.visibility == View.VISIBLE -> "当前活动：${runStatus.text}"
+            else -> "当前活动：${status.text}"
+        }
+        val host = if (hostState.availability == HostAvailability.UNSUPPORTED) {
+            "运行主机：此连接方式暂不提供主机状态"
+        } else {
+            "运行主机：${hostState.summary()}"
+        }
+        val account = workspace?.let { "SCA 账户：${it.username.ifBlank { it.userId }}" }
+            ?: if (legacy != null) "账户：兼容连接" else "SCA 账户：未登录"
+        val details = "$account\n会话：$session\n$host\n$activity"
+        AlertDialog.Builder(this)
+            .setTitle("铭荼 · $currentPetStatus")
+            .setMessage(details)
+            .setPositiveButton(if (bearer == null && legacy == null) "登录 SCA" else "查看设置") { _, _ ->
+                if (bearer == null && legacy == null) startDeviceLogin() else showSettingsDialog()
+            }
+            .setNegativeButton("关闭", null)
+            .show()
+    }
+
+    private fun showWorkspaceDialog() {
+        if (bearer == null && legacy == null) {
+            showErrorBanner("请先登录 SCA 账户，再查看资讯、点子、目标和资源库")
+            startDeviceLogin()
+            return
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16f), dp(8f), dp(16f), dp(12f))
+        }
+        val statusLine = TextView(this).apply {
+            setTextColor(0xff68707a.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (largeFont) 16f else 13f)
+            setPadding(0, 0, 0, dp(8f))
+        }
+        content.addView(statusLine)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(list)
+        val scroll = ScrollView(this).apply { addView(content) }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("个人工作区")
+            .setView(scroll)
+            .setPositiveButton("刷新", null)
+            .setNegativeButton("关闭", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.94f).toInt(),
+                (resources.displayMetrics.heightPixels * 0.82f).toInt())
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                loadWorkspaceSnapshot(dialog, statusLine, list)
+            }
+        }
+        dialog.show()
+        loadWorkspaceSnapshot(dialog, statusLine, list)
+    }
+
+    private fun loadWorkspaceSnapshot(dialog: AlertDialog, statusLine: TextView, list: LinearLayout) {
+        if (workspaceJob?.isActive == true) return
+        statusLine.text = "正在读取资讯、点子、目标和资源库…"
+        workspaceJob = lifecycleScope.launch {
+            try {
+                val snapshot = withHubAccess(sca::workspace)
+                if (!dialog.isShowing) return@launch
+                renderWorkspace(snapshot, statusLine, list, dialog)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (expired: ScaLoginExpired) {
+                statusLine.text = expired.message
+                showErrorBanner(expired.message.orEmpty())
+            } catch (error: Exception) {
+                statusLine.text = error.message ?: "工作区暂时无法读取"
+            }
+        }
+    }
+
+    private fun renderWorkspace(
+        snapshot: WorkspaceSnapshot,
+        statusLine: TextView,
+        list: LinearLayout,
+        dialog: AlertDialog
+    ) {
+        statusLine.text = if (snapshot.relayOnline) "运行主机在线 · 工作区已同步" else "运行主机暂未连接 · 显示最近同步的快照"
+        list.removeAllViews()
+
+        val feedItems = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (snapshot.editions.isEmpty()) addWorkspaceEmpty(feedItems, "还没有资讯")
+        snapshot.editions.forEach { edition ->
+            val details = buildString {
+                if (edition.date.isNotBlank()) append(edition.date).append(" · ")
+                append(edition.unitCount).append(" 条内容")
+                if (edition.status.isNotBlank()) append(" · ").append(edition.status)
+                edition.units.forEach { unit ->
+                    append("\n\n").append(if (unit.read) "已读 · " else "未读 · ").append(unit.title)
+                    if (unit.summary.isNotBlank()) append("\n").append(unit.summary)
+                    unit.sources.forEach { source -> append("\n来源：").append(source.title).append(" · ").append(source.url) }
+                }
+            }
+            val actions = mutableListOf<Pair<String, () -> Unit>>()
+            edition.units.forEach { unit ->
+                if (!unit.read) actions += "标为已读 · ${unit.title.take(10)}" to {
+                    sendWorkspaceAction("feed.read", JSONObject().put("editionId", edition.id).put("unitId", unit.id), dialog, statusLine, list)
+                }
+                actions += (if (unit.saved) "取消收藏 · ${unit.title.take(10)}" else "收藏 · ${unit.title.take(10)}") to {
+                    sendWorkspaceAction("feed.react", JSONObject().put("editionId", edition.id)
+                        .put("unitId", unit.id).put("saved", !unit.saved), dialog, statusLine, list)
+                }
+            }
+            addWorkspaceCard(feedItems, edition.title, details, actions)
+        }
+        addWorkspaceSection(list, "资讯", feedItems)
+
+        val ideaItems = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (snapshot.ideas.isEmpty()) addWorkspaceEmpty(ideaItems, "还没有新点子")
+        snapshot.ideas.forEach { idea ->
+            val actions = if (idea.status == "available") listOf(
+                "立即执行" to { sendWorkspaceAction("idea.accept", JSONObject().put("id", idea.id).put("mode", "run"), dialog, statusLine, list) },
+                "加入目标" to { sendWorkspaceAction("idea.accept", JSONObject().put("id", idea.id).put("mode", "goal"), dialog, statusLine, list) },
+                "忽略" to { sendWorkspaceAction("idea.dismiss", JSONObject().put("id", idea.id), dialog, statusLine, list) }
+            ) else emptyList()
+            addWorkspaceCard(ideaItems, idea.title, listOf(idea.summary, idea.status).filter(String::isNotBlank).joinToString(" · "), actions)
+        }
+        addWorkspaceSection(list, "点子", ideaItems)
+
+        val goalItems = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (snapshot.goals.isEmpty()) addWorkspaceEmpty(goalItems, "还没有目标")
+        snapshot.goals.forEach { goal ->
+            val progress = if (goal.steps.isEmpty()) "" else
+                "${goal.steps.count { it.status == "completed" }}/${goal.steps.size} 步完成\n" +
+                    goal.steps.joinToString("\n") { step -> "${if (step.status == "completed") "✓" else "○"} ${step.title}" }
+            val details = listOf(goal.summary, goal.status, goal.date, progress).filter(String::isNotBlank).joinToString(" · ")
+            val actions = mutableListOf<Pair<String, () -> Unit>>()
+            if (goal.status == "proposed") actions += "确认建立" to {
+                sendWorkspaceAction("goal.confirm", JSONObject().put("id", goal.id), dialog, statusLine, list)
+            }
+            if (goal.status == "proposed") actions += "忽略提案" to {
+                sendWorkspaceAction("goal.dismiss", JSONObject().put("id", goal.id), dialog, statusLine, list)
+            }
+            if (goal.status == "active" || goal.status == "paused") goal.steps.filter { it.status != "completed" }.take(2).forEach { step ->
+                actions += "完成 · ${step.title.take(8)}" to {
+                    sendWorkspaceAction("goal.step", JSONObject().put("id", goal.id).put("stepId", step.id)
+                        .put("status", "completed"), dialog, statusLine, list)
+                }
+            }
+            addWorkspaceCard(goalItems, goal.title, details, actions)
+        }
+        addWorkspaceSection(list, "目标", goalItems)
+
+        val resourceItems = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (snapshot.resources.isEmpty()) addWorkspaceEmpty(resourceItems, "资源库还是空的")
+        snapshot.resources.forEach { resource ->
+            val details = listOf(resource.type, resource.summary, resource.status).filter(String::isNotBlank).joinToString(" · ")
+            val action = "${if (resource.pinned) "取消置顶" else "置顶"}资源" to {
+                sendWorkspaceAction("resource.pin", JSONObject().put("id", resource.id)
+                    .put("pinned", !resource.pinned), dialog, statusLine, list)
+            }
+            addWorkspaceCard(resourceItems, resource.title, details, listOf(action))
+        }
+        addWorkspaceSection(list, "资源库", resourceItems)
+
+        val actionItems = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (snapshot.actions.isEmpty()) addWorkspaceEmpty(actionItems, "暂无待处理操作")
+        snapshot.actions.forEach { action ->
+            val details = listOf(action.status, action.error).filter(String::isNotBlank).joinToString(" · ")
+            addWorkspaceCard(actionItems, action.action, details)
+        }
+        addWorkspaceSection(list, "操作记录", actionItems)
+    }
+
+    private fun addWorkspaceSection(parent: LinearLayout, title: String, body: View) {
+        parent.addView(TextView(this).apply {
+            text = title
+            setTextColor(0xff21252b.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (largeFont) 18f else 15f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(12f), 0, dp(5f))
+        })
+        parent.addView(body)
+    }
+
+    private fun addWorkspaceEmpty(parent: LinearLayout, text: String) {
+        parent.addView(TextView(this).apply {
+            this.text = text
+            setTextColor(0xff68707a.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (largeFont) 16f else 13f)
+            setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+        })
+    }
+
+    private fun addWorkspaceCard(
+        parent: LinearLayout,
+        title: String,
+        summary: String,
+        actions: List<Pair<String, () -> Unit>> = emptyList()
+    ) {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12f), dp(9f), dp(12f), dp(8f))
+            background = roundedBox(0xffffffff.toInt(), 0xffe2e5ea.toInt(), 8f)
+            val margin = dp(4f)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = margin }
+        }
+        card.addView(TextView(this).apply {
+            text = title
+            setTextColor(0xff21252b.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (largeFont) 17f else 14f)
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        if (summary.isNotBlank()) card.addView(TextView(this).apply {
+            text = summary
+            autoLinkMask = Linkify.WEB_URLS
+            linksClickable = true
+            setTextColor(0xff68707a.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (largeFont) 15f else 12f)
+            setPadding(0, dp(3f), 0, 0)
+        })
+        if (actions.isNotEmpty()) {
+            val controls = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.END
+            }
+            actions.forEach { (label, action) ->
+                controls.addView(Button(this).apply {
+                    text = label
+                    isAllCaps = false
+                    minHeight = dp(40f)
+                    setOnClickListener { action() }
+                })
+            }
+            card.addView(controls)
+        }
+        parent.addView(card)
+    }
+
+    private fun sendWorkspaceAction(
+        action: String,
+        payload: JSONObject,
+        dialog: AlertDialog,
+        statusLine: TextView,
+        list: LinearLayout
+    ) {
+        if (workspaceJob?.isActive == true) return
+        workspaceJob = lifecycleScope.launch {
+            try {
+                val result = withHubAccess { sca.workspaceAction(it, action, payload) }
+                if (dialog.isShowing) {
+                    val outcome = if (result.status == "failed") result.error.ifBlank { "操作失败" }
+                        else "已提交操作，状态：${result.status}"
+                    Toast.makeText(this@MainActivity, outcome, Toast.LENGTH_SHORT).show()
+                    workspaceJob = null
+                    loadWorkspaceSnapshot(dialog, statusLine, list)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (dialog.isShowing) Toast.makeText(this@MainActivity, error.message ?: "工作区操作失败", Toast.LENGTH_LONG).show()
+            } finally {
+                updateControls()
+            }
         }
     }
 
@@ -503,6 +810,7 @@ class MainActivity : AppCompatActivity() {
                         sendError.visibility = View.GONE
                     }
                 }
+                if (sendError.visibility != View.VISIBLE) updatePetStatus(state)
             }
             override fun onError(message: String) {
                 status.text = message
@@ -521,13 +829,21 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (session.id == MAIN_SESSION_ID) refreshHosts()
             }
-            override fun onMessage(message: MingMessage) { showMessage(message) }
+            override fun onMessage(message: MingMessage) {
+                if (message.sender != "user" && message.text.isNotBlank()) {
+                    updatePetStatus("已完成回复")
+                }
+                showMessage(message)
+            }
             override fun onHosts(value: JSONObject) { applyHosts(MingHostState.parse(value)) }
             override fun onPresence() { if (hostState.availability != HostAvailability.UNSUPPORTED) refreshHosts() }
             override fun onLoginExpired() { clearAccount("SCA 登录已过期，请重新授权") }
             override fun onRunState(runId: String?, running: Boolean, label: String) {
                 stop.isEnabled = running
                 showRunStatus(label)
+                if (sendError.visibility != View.VISIBLE) {
+                    updatePetStatus(label.ifBlank { if (running) "正在执行" else "可以开始" })
+                }
             }
         })
         updateControls()
@@ -545,12 +861,16 @@ class MainActivity : AppCompatActivity() {
         stop.isEnabled = false
         showRunStatus("")
         sendError.visibility = View.GONE
+        updatePetStatus("已断开")
         sessions.text = "切换会话"
     }
 
     private fun showRunStatus(label: String) {
         runStatus.text = label
         runStatus.visibility = if (label.isBlank()) View.GONE else View.VISIBLE
+        if (sendError.visibility != View.VISIBLE) {
+            updatePetStatus(label.ifBlank { if (client == null) "已断开" else status.text.toString() })
+        }
     }
 
     private fun clearAccount(label: String) = runAccountJob { resetAccount(label) }
@@ -578,6 +898,7 @@ class MainActivity : AppCompatActivity() {
         prefs.edit().remove("access_token").remove("hub_url").apply()
         withContext(Dispatchers.IO + NonCancellable) { tokenStore.clear() }
         status.text = label
+        updatePetStatus(label)
     }
 
     private fun accountPrefix(): String {
@@ -727,6 +1048,8 @@ class MainActivity : AppCompatActivity() {
         accountPanel.visibility = if (bearer != null || legacy != null) View.VISIBLE else View.GONE
         refreshUsage.visibility = if (bearer != null) View.VISIBLE else View.GONE
         refreshUsage.isEnabled = bearer != null && usageJob?.isActive != true
+        workspaceOpen.visibility = if (authorized) View.VISIBLE else View.GONE
+        workspaceOpen.isEnabled = authorized && workspaceJob?.isActive != true
         updateModelButton()
         send.isEnabled = client != null
         sessions.isEnabled = authorized
@@ -738,7 +1061,8 @@ class MainActivity : AppCompatActivity() {
         val senderLabel = if (isUser) "我" else "铭荼"
         val captionSize = if (largeFont) 14f else 12f
         val bodySize = if (largeFont) 18f else 16f
-        val row = rows.getOrPut(message.id) {
+        val existingRow = rows[message.id]
+        val row = existingRow ?: run {
             val wrapper = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = if (isUser) Gravity.END else Gravity.START
@@ -776,11 +1100,16 @@ class MainActivity : AppCompatActivity() {
             wrapper.addView(meta)
             wrapper.addView(bubble)
             transcript.addView(wrapper)
-            BubbleRow(wrapper, meta, bubble, message.sender)
+            BubbleRow(wrapper, meta, bubble, message.sender).also { rows[message.id] = it }
         }
         row.senderView.text = senderLabel
         row.bodyView.text = message.text
         row.bodyView.contentDescription = "$senderLabel：${message.text}"
+        if (existingRow == null && ValueAnimator.areAnimatorsEnabled()) {
+            row.container.alpha = 0f
+            row.container.translationY = dp(6f).toFloat()
+            row.container.animate().alpha(1f).translationY(0f).setDuration(180L).start()
+        }
         // Respect the system "remove animations" setting.
         scroll.isSmoothScrollingEnabled = ValueAnimator.areAnimatorsEnabled()
         scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }

@@ -20,6 +20,12 @@ export function conversationRows(records, pending = []) {
         messageId: event.messageId});
       continue;
     }
+    if (event.kind === 'goal-proposal') {
+      rows.push({id: `goal:${event.goalId}`, role: 'assistant', text: '我整理了一个长期目标提案。', at: item.created_at,
+        goalProposal: {id: event.goalId, title: event.title, condition: event.condition, repeat: event.repeat,
+          steps: event.steps || [], status: event.status}});
+      continue;
+    }
     if (event.kind !== 'text') continue;
     let row = runs.get(event.runId);
     if (!row) {

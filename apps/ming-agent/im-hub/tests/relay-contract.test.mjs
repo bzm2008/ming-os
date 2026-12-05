@@ -26,7 +26,19 @@ test('feed editions preserve edition and unit structure and reject activity reco
   assert.deepEqual(validateFeedEdition({id: 'edition_1', title: '今日科技', units: [
     {id: 'unit_1', title: '新发布', summary: '模型推出了新功能。', content: '詳細内容'},
   ]}), {id: 'edition_1', title: '今日科技', units: [
-    {id: 'unit_1', title: '新发布', summary: '模型推出了新功能。', content: '詳細内容'},
+    {id: 'unit_1', title: '新发布', summary: '模型推出了新功能。', content: '詳細内容', sources: []},
   ]});
   assert.throws(() => validateFeedEdition({id: 'run_1', kind: 'tool', status: 'completed'}));
+});
+
+test('feed editions preserve bounded HTTPS source attribution and reject unsafe URLs', () => {
+  assert.deepEqual(validateFeedEdition({id: 'edition_1', title: '今日科技', units: [{
+    id: 'unit_1', title: '新发布', summary: '摘要', content: '正文', sources: [{title: '报道',
+      url: 'https://news.example.test/story', publishedAt: '2026-12-05T08:30:00Z'}],
+  }]}).units[0].sources, [{title: '报道', url: 'https://news.example.test/story',
+    publishedAt: '2026-12-05T08:30:00Z'}]);
+  assert.throws(() => validateFeedEdition({id: 'edition_1', title: '今日科技', units: [{
+    id: 'unit_1', title: '新发布', summary: '摘要', content: '正文',
+    sources: [{title: '伪造来源', url: 'javascript:alert(1)'}],
+  }]}), /invalid_feed/);
 });

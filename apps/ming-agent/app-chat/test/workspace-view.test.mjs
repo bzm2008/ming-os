@@ -30,7 +30,7 @@ test('assistant message anchors keep the first sequence of a streamed reply', ()
 
 import { activityReason, filterResources, ideaFlow, resourceOrigin, memoryBudgetText, filterLibraryEntries, libraryPresetLabel, feedReplyTarget } from '../workspace-view.mjs';
 test('distinguishes content feed from execution activity records', () => {
-  assert.equal(destinations.feed.title, '动态');
+  assert.equal(destinations.feed.title, '资讯');
   assert.equal(destinations.activities.title, '活动记录');
   assert.notEqual(destinations.feed, destinations.activities);
 });

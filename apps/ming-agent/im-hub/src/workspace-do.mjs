@@ -1,9 +1,9 @@
 import { DurableObject } from 'cloudflare:workers';
 import { validId, parseJson, validateHello, validateMessage, envelopeError } from './protocol.mjs';
-import { validateRelayEnvelope } from './relay-contract.mjs';
+import { validateFeedEdition, validateRelayEnvelope } from './relay-contract.mjs';
 
 const actions = new Set(['feed.prompt', 'feed.generate', 'feed.read', 'feed.react',
-  'idea.accept', 'idea.dismiss', 'resource.pin', 'resource.save']);
+  'idea.accept', 'idea.dismiss', 'resource.pin', 'resource.save', 'goal.propose', 'goal.confirm', 'goal.dismiss', 'goal.step']);
 const onlineWindow = 25_000;
 const encoder = new TextEncoder();
 
@@ -449,6 +449,8 @@ export class WorkspaceDO extends DurableObject {
       if (value.workspace) {
         if (!value.workspace.feed || !Array.isArray(value.workspace.feed.editions) || !Array.isArray(value.workspace.ideas) ||
             !Array.isArray(value.workspace.resources) || value.workspace.goals !== undefined && !Array.isArray(value.workspace.goals)) throw new Error('invalid_input');
+        if (value.workspace.feed.editions.length > 100) throw new Error('invalid_feed');
+        for (const edition of value.workspace.feed.editions) validateFeedEdition(edition);
         const key = 'workspace_host:' + value.hostId;
         if (JSON.stringify(value.workspace) !== JSON.stringify(this.get(key))) {
           this.put(key, value.workspace);

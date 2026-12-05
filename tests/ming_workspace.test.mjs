@@ -37,6 +37,7 @@ class Sessions extends EventEmitter {
   }
   setContextProvider() {}
   setReactionHandler() {}
+  setGoalProposalHandler() {}
 }
 
 function fixture(options = {}) {
@@ -175,6 +176,35 @@ test('system-owned goals cannot be paused or edited by ordinary workspace action
   assert.throws(() => store.queueGoal({ id: goal.id }), /系统目标/u);
   assert.throws(() => store.saveGoal({ id: goal.id, title: '改写', condition: '改写内容' }), /系统目标/u);
   assert.equal(store.goals().find(row => row.id === goal.id).systemOwned, true);
+  await store.close();
+});
+
+test('goal proposals stay inactive until confirmed and persist step progress', async () => {
+  const {directory, open} = fixture();
+  let store = open();
+  const proposal = store.proposeGoal({title: '整理家庭账目', condition: '每周核对收支并记录差异',
+    steps: ['汇总本周账单', '核对预算差异']});
+  assert.equal(proposal.status, 'proposed');
+  assert.equal(proposal.steps.length, 2);
+  assert.deepEqual(store.goals().map(goal => goal.status), ['proposed']);
+  const confirmed = store.confirmGoal({id: proposal.id});
+  assert.equal(confirmed.status, 'active');
+  store.updateGoalStep({id: proposal.id, stepId: proposal.steps[0].id, status: 'completed'});
+  assert.equal(store.goals()[0].steps[0].status, 'completed');
+  await store.close();
+  store = open();
+  assert.equal(store.goals()[0].steps[0].status, 'completed');
+  await store.close();
+});
+
+test('recurring goal proposals schedule their first run one cadence later and can be dismissed', async () => {
+  const {open, now} = fixture();
+  const store = open();
+  const proposal = store.proposeGoal({title: '每周复核账目', condition: '检查一周收支', repeat: 'weekly'});
+  assert.equal(proposal.status, 'proposed');
+  assert.equal(Date.parse(proposal.dueAt), now() + 7 * 86_400_000);
+  assert.deepEqual(store.dismissGoal({id: proposal.id}), {id: proposal.id, status: 'cancelled'});
+  assert.throws(() => store.confirmGoal({id: proposal.id}), /不存在或已经处理/u);
   await store.close();
 });
 
@@ -386,13 +416,13 @@ test('workspace upgrades a version-zero database and rejects unsupported future 
   assert.equal(upgraded.home().prefs.cadence, 'weekly');
   await upgraded.close();
   db = new DatabaseSync(path);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
   db.exec('ALTER TABLE workspace_goals DROP COLUMN systemOwned; PRAGMA user_version=2');
   db.close();
   const fromVersionTwo = open();
   await fromVersionTwo.close();
   db = new DatabaseSync(path);
-  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 3);
+  assert.equal(db.prepare('PRAGMA user_version').get().user_version, 4);
   db.exec('PRAGMA user_version=999');
   db.close();
   assert.throws(open, /更新版本/);

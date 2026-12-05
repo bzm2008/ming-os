@@ -2,6 +2,49 @@ import { element, button, messageOf } from './dom.mjs';
 
 const categories = ['全部', '金融', '办公与知识', '搜索与资讯', '开发', '设计'];
 
+const bundledIcons = Object.freeze({
+  github: './assets/connector-github.png',
+  gitee: './assets/connector-gitee.png',
+  feishu: './assets/connector-feishu.png',
+});
+
+const categoryColors = Object.freeze({
+  '金融': ['#0e7490', '#ecfeff'],
+  '办公与知识': ['#2563eb', '#eff6ff'],
+  '搜索与资讯': ['#7c3aed', '#f5f3ff'],
+  '开发': ['#475569', '#f1f5f9'],
+  '设计': ['#c2410c', '#fff7ed'],
+});
+
+const categoryPaths = Object.freeze({
+  '金融': '<path d="M14 46h36M20 40V29m12 11V19m12 21V25"/><path d="m16 25 11-8 10 4 12-10"/>',
+  '办公与知识': '<path d="M20 11h17l9 9v33H20z"/><path d="M37 11v11h10M27 31h12M27 38h12M27 45h8"/>',
+  '搜索与资讯': '<circle cx="29" cy="28" r="13"/><path d="m39 38 11 11M22 28h14M29 21v14"/>',
+  '开发': '<path d="m24 20-12 12 12 12M40 20l12 12-12 12M36 14l-8 36"/>',
+  '设计': '<path d="M17 16h30v25H17z"/><path d="m22 35 8-9 6 6 4-4 7 7M25 47h14"/><circle cx="38" cy="23" r="2"/>',
+});
+
+function escapeXml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, character => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;'}[character]));
+}
+
+function initials(item) {
+  const words = String(item?.name ?? item?.id ?? '?').trim().split(/\s+/u).filter(Boolean);
+  const value = words.length > 1 ? words.slice(0, 2).map(word => word[0]).join('') : [...(words[0] ?? '?')].slice(0, 2).join('');
+  return value.toUpperCase() || '?';
+}
+
+export function connectorIcon(item, base = import.meta.url) {
+  const bundled = bundledIcons[item?.id] ||
+    (typeof item?.icon?.src === 'string' && item.icon.src.startsWith('./assets/') ? item.icon.src : null);
+  if (bundled) return new URL(bundled, base).href;
+  const [foreground, background] = categoryColors[item?.category] || ['#526860', '#edf3ef'];
+  const label = escapeXml(initials(item));
+  const path = categoryPaths[item?.category] || categoryPaths['办公与知识'];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="${escapeXml(item?.name || '连接器')}"><rect width="64" height="64" rx="16" fill="${background}"/><g fill="none" stroke="${foreground}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">${path}</g><circle cx="50" cy="50" r="10" fill="${foreground}"/><text x="50" y="54" text-anchor="middle" font-family="system-ui,sans-serif" font-size="9" font-weight="700" fill="#fff">${label}</text></svg>`;
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+
 export async function catalogView({ api, run }) {
   const node = element('section', 'settings-section connector-catalog-section');
   node.append(element('h3', '', '连接器目录'), element('p', 'settings-description', '选择预置服务，完成关联后即可发现工具。'));
@@ -31,7 +74,16 @@ export async function catalogView({ api, run }) {
   function card(item) {
     const row = element('article', 'catalog-card');
     const header = element('div', 'catalog-card-header');
-    header.append(element('strong', '', item.name), element('span', 'catalog-category-label', item.category));
+    const identity = element('div', 'catalog-card-identity');
+    const icon = element('img', 'catalog-logo');
+    icon.src = connectorIcon(item);
+    icon.alt = item.icon?.alt || `${item.name} 图标`;
+    icon.loading = 'lazy';
+    icon.decoding = 'async';
+    const copy = element('div', 'catalog-card-copy');
+    copy.append(element('strong', '', item.name), element('span', 'catalog-category-label', item.category));
+    identity.append(icon, copy);
+    header.append(identity);
     row.append(header, element('p', 'settings-hint', item.description));
     const state = element('p', 'catalog-state');
     const server = item.server;

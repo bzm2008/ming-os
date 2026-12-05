@@ -18,7 +18,7 @@ const moods = { idle: '🙂', thinking: '🤔', working: '😊', waiting: '🙋'
 const stylesheet = new URL('./pet.css', import.meta.url).href;
 let nextPetId = 0;
 
-export function mountPet(el, { state = 'idle', onLocate } = {}) {
+export function mountPet(el, { state = 'idle', onLocate, onOpenInspector } = {}) {
   const document = el.ownerDocument;
   const view = document.defaultView;
   if (document.head && ![...document.querySelectorAll('link[rel="stylesheet"]')].some(link => link.href === stylesheet)) {
@@ -38,6 +38,8 @@ export function mountPet(el, { state = 'idle', onLocate } = {}) {
   const root = document.createElement('section');
   root.className = 'ming-pet';
   root.setAttribute('aria-label', '铭荼伙伴');
+  root.setAttribute('data-compact', 'false');
+  root.dataset.compact = 'false';
   const header = create('div', 'header');
   const heading = create('div', 'heading');
   const name = create('strong', 'name', '铭荼');
@@ -114,12 +116,12 @@ export function mountPet(el, { state = 'idle', onLocate } = {}) {
     prop.hidden = !prop.textContent;
     expression.textContent = moods[phase];
     locate.hidden = !current.taskId;
-    art.disabled = !current.taskId;
+    art.disabled = !current.taskId && root.dataset.compact !== 'true';
     refreshMotion();
   }
 
   function renderControls() {
-    art.hidden = collapsed;
+    art.hidden = collapsed && root.dataset.compact !== 'true';
     still.hidden = collapsed;
     collapse.setAttribute('aria-expanded', String(!collapsed));
     const label = collapsed ? '展开铭荼伙伴' : '收起铭荼伙伴';
@@ -140,6 +142,10 @@ export function mountPet(el, { state = 'idle', onLocate } = {}) {
   }
 
   function locateTask() {
+    if (root.dataset.compact === 'true' && onOpenInspector) {
+      onOpenInspector();
+      return;
+    }
     if (!current.taskId) return;
     const detail = { taskId: current.taskId, state: current.phase };
     if (current.taskKind) detail.taskKind = current.taskKind;
@@ -161,8 +167,21 @@ export function mountPet(el, { state = 'idle', onLocate } = {}) {
   update(state);
   renderControls();
 
+  function moveTo(container, { compact = false } = {}) {
+    if (destroyed || !container || typeof container.append !== 'function') return;
+    container.append(root);
+    root.setAttribute('data-compact', String(compact));
+    root.dataset.compact = String(compact);
+    art.disabled = !current.taskId && !compact;
+    root.setAttribute('aria-label', compact ? '打开伙伴与执行动态' : '铭荼伙伴');
+    art.setAttribute('aria-label', compact ? '打开伙伴与执行动态' : '点击铭荼定位当前任务');
+    art.title = compact ? '打开伙伴与执行动态' : '定位当前任务';
+    refreshMotion();
+  }
+
   return {
     update,
+    moveTo,
     destroy() {
       if (destroyed) return;
       destroyed = true;

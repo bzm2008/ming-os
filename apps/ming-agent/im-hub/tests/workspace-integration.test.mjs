@@ -360,6 +360,11 @@ test('the Hub round-trips remote chat and reading actions through DesktopImRelay
     const data = [];
     for await (const chunk of request) data.push(chunk);
     const payload = JSON.parse(Buffer.concat(data));
+    if (request.url === '/search') {
+      response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({topic: 'news', depth: 'advanced',
+        results: [{title: '家庭记账参考', url: 'https://news.example.test/ledger', content: '家庭财务报道。', published: null, score: 0.9}]}));
+      return;
+    }
     if (!payload.stream) {
       feedRequests++;
       const content = JSON.stringify({title: '今日阅读', units: [{title: '开展家庭记账', summary: '先按类别分组', content: '记录固定支出。'}]});
@@ -507,7 +512,7 @@ test('the Hub round-trips remote chat and reading actions through DesktopImRelay
     if (edition?.status === 'completed') break;
     await delay(25);
   }
-  assert.equal(edition?.title, '今日阅读');
+  assert.equal(edition?.title, '今日阅读', edition?.error);
   const pick = {editionId: edition.id, unitId: edition.units[0].id};
   assert.equal((await action('read-unit', 'feed.read', pick)).status, 'completed');
   assert.equal((await action('save-unit', 'feed.react', {...pick, reaction: 'love', saved: true})).status, 'completed');

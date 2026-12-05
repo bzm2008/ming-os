@@ -6,6 +6,7 @@ const labels = {
   completed: '已完成',
   failed: '处理失败',
   acknowledged: '已收到回复',
+  offline: '连接中断',
 };
 const taskPresentations = [
   { kind: 'image', match: /image|imagegen|illustrat|draw|paint|图像|图片|绘图|画/u, prop: '🎨', action: '正在画画' },
@@ -14,9 +15,73 @@ const taskPresentations = [
   { kind: 'research', match: /search|browse|fetch|research|搜索|浏览|检索/u, prop: '🔎', action: '正在查找资料' },
   { kind: 'code', match: /code|app|file|shell|terminal|ming_create|edit_app|代码|应用|文件/u, prop: '🛠️', action: '正在制作' },
 ];
-const moods = { idle: '🙂', thinking: '🤔', working: '😊', waiting: '🙋', completed: '🥳', failed: '😟', acknowledged: '😊' };
+const moods = { idle: '🙂', thinking: '🤔', working: '😊', waiting: '🙋', completed: '🥳', failed: '😟', acknowledged: '😊', offline: '😟' };
 const stylesheet = new URL('./pet.css', import.meta.url).href;
 let nextPetId = 0;
+
+const dockLabels = {
+  idle: '可以开始', thinking: '正在思考', working: '正在处理', waiting: '等待确认',
+  completed: '已完成', failed: '处理失败', acknowledged: '已收到回复', offline: '连接中断',
+};
+
+export function mountPetDock(el, { state = 'idle', onOpenInspector } = {}) {
+  const document = el.ownerDocument;
+  const view = document.defaultView;
+  const button = document.createElement('button');
+  button.className = 'ming-pet-dock__button';
+  button.type = 'button';
+  button.setAttribute('aria-controls', 'inspector');
+  button.setAttribute('aria-expanded', 'false');
+  const image = document.createElement('img');
+  image.className = 'ming-pet-dock__image';
+  image.width = 40;
+  image.height = 40;
+  image.alt = '';
+  image.decoding = 'async';
+  const copy = document.createElement('span');
+  copy.className = 'ming-pet-dock__copy';
+  const title = document.createElement('strong');
+  title.className = 'ming-pet-dock__title';
+  const status = document.createElement('span');
+  status.className = 'ming-pet-dock__status';
+  status.setAttribute('aria-live', 'polite');
+  status.setAttribute('aria-atomic', 'true');
+  copy.append(title, status);
+  const chevron = document.createElement('span');
+  chevron.className = 'ming-pet-dock__chevron';
+  chevron.setAttribute('aria-hidden', 'true');
+  button.append(image, copy, chevron);
+  el.replaceChildren(button);
+
+  function update(next) {
+    const value = typeof next === 'string' ? { phase: next } : next ?? {};
+    const rawPhase = value.phase ?? value.status ?? value.state;
+    const phase = rawPhase === 'running' ? 'working' : Object.hasOwn(dockLabels, rawPhase) ? rawPhase : 'idle';
+    const toolName = String(value.toolName ?? '');
+    const taskKind = value.taskKind ?? taskPresentations.find(item => item.match.test(toolName))?.kind ?? '';
+    const presentation = taskPresentations.find(item => item.kind === taskKind);
+    const phaseAction = phase === 'failed' ? 'failed' : phase === 'waiting' ? 'waiting' :
+      phase === 'completed' ? 'completed' : phase === 'thinking' ? 'thinking' : phase === 'working' ? 'working' : 'idle';
+    const action = ['thinking', 'working'].includes(phase) && ['image', 'video', 'research'].includes(taskKind)
+      ? taskKind : phaseAction;
+    const suffix = view?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ? '-still.png' : '.gif';
+    image.src = new URL('./assets/ming-tea-' + action + suffix, import.meta.url).href;
+    title.textContent = value.title || (presentation && ['thinking', 'working'].includes(phase) ? presentation.action : '铭荼');
+    status.textContent = value.statusText || dockLabels[phase];
+    button.dataset.phase = phase;
+    button.dataset.motion = ['thinking', 'working'].includes(phase) && !view?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ? 'on' : 'off';
+    button.setAttribute('aria-label', `${title.textContent}，${status.textContent}。打开活动边栏`);
+  }
+
+  const open = () => onOpenInspector?.();
+  button.addEventListener('click', open);
+  update(state);
+  return {
+    update,
+    setExpanded(expanded) { button.setAttribute('aria-expanded', String(expanded)); },
+    destroy() { button.removeEventListener('click', open); el.replaceChildren(); },
+  };
+}
 
 export function mountPet(el, { state = 'idle', onLocate } = {}) {
   const document = el.ownerDocument;
@@ -99,7 +164,7 @@ export function mountPet(el, { state = 'idle', onLocate } = {}) {
     const toolName = String(value.toolName ?? '');
     const taskKind = value.taskKind ?? taskPresentations.find(item => item.match.test(toolName))?.kind ?? '';
     const presentation = taskPresentations.find(item => item.kind === taskKind);
-    const animation = ['thinking', 'working'].includes(phase) && ['image', 'video', 'research'].includes(taskKind)
+    const animation = phase === 'offline' ? 'failed' : ['thinking', 'working'].includes(phase) && ['image', 'video', 'research'].includes(taskKind)
       ? taskKind : phase;
     current = { phase, taskId: value.taskId, taskKind, action: animation, static: value.static === true };
     if (root.dataset.state !== phase) {

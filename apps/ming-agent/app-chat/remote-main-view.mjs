@@ -27,6 +27,12 @@ export function remoteRows(records = [], pending = []) {
       rows.push({id: 'n' + item.seq, role: 'assistant', text: event.text || '', at: item.at});
       continue;
     }
+    if (event.kind === 'goal-proposal') {
+      rows.push({id: 'goal:' + event.goalId, role: 'assistant', text: '我整理了一个长期目标提案。', at: item.at,
+        goalProposal: {id: event.goalId, title: event.title, condition: event.condition, repeat: event.repeat,
+          steps: event.steps || [], status: event.status}});
+      continue;
+    }
     if (event.kind === 'approval') {
       const key = [event.runId || '', event.toolCallId || event.taskId || item.seq].join(':');
       let row = approvals.get(key);

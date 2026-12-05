@@ -5,7 +5,9 @@ import { isPrivateDirectory } from './private-path.mjs';
 
 const folders = ['your_files', 'artifacts', 'podcasts', 'avatars', 'configuration', 'diagnostic', 'symbol'];
 const mediaExtensions = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.mp4', '.mov', '.webm']);
-const title = { your_files: 'Documents', artifacts: '产物', podcasts: '播客', avatars: '头像', configuration: '配置', diagnostic: '诊断', symbol: '符号' };
+const imageExtensions = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg']);
+const videoExtensions = new Set(['.mp4', '.mov', '.webm']);
+const title = { your_files: 'Documents', artifacts: '产物', podcasts: '播客', avatars: '头像', configuration: '配置', diagnostic: '诊断', symbol: '符号', images: '图片', videos: '视频' };
 
 export class LibraryFiles {
   #root;
@@ -66,10 +68,12 @@ export class LibraryFiles {
   }
 
   async list({ section = 'your_files', query = '', limit = 200, offset = 0 } = {}) {
-    if (!['recent', ...folders, 'media', 'files', 'search'].includes(section)) throw new Error('资源库分区无效。');
+    if (!['recent', ...folders, 'media', 'images', 'videos', 'files', 'search'].includes(section)) throw new Error('资源库分区无效。');
     const all = (await Promise.all(folders.map(folder => this.#walk(folder)))).flat();
     let entries = section === 'recent' ? all.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt)).slice(0, 48)
       : section === 'media' ? all.filter(entry => entry.type === 'media')
+      : section === 'images' ? all.filter(entry => imageExtensions.has(extname(entry.name).toLowerCase()))
+      : section === 'videos' ? all.filter(entry => videoExtensions.has(extname(entry.name).toLowerCase()))
       : section === 'files' ? all.filter(entry => ['configuration', 'diagnostic', 'symbol'].includes(entry.section))
       : folders.includes(section) ? all.filter(entry => entry.section === section) : all;
     const words = String(query).normalize('NFKC').toLocaleLowerCase().trim().split(/\s+/u).filter(Boolean);
