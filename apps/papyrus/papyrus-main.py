@@ -95,7 +95,7 @@ class Assistant(QWidget):
 
     def ask(self, annotation):
         first, last = self.first.value(), self.last.value()
-        if QMessageBox.question(self, '发送给 Ming AI？', f'发送第 {first} 至 {last} 页的文字？配置的 AI 服务可能位于云端。') != QMessageBox.Yes:
+        if QMessageBox.question(self, '发送给 Scallion AI？', f'发送第 {first} 至 {last} 页的文字？只发送所选页段的文字给 Scallion 主站。') != QMessageBox.Yes:
             return
         self.invalidate()
 

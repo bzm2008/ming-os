@@ -1,0 +1,32 @@
+{
+  "name": "文档助手",
+  "guid": "asc.{D08F2A25-0752-4FDC-B55B-1F11EAD6B018}",
+  "version": "0.4.0",
+  "minVersion": "10.0.0",
+  "variations": [
+    {
+      "description": "文档助手",
+      "url": "index.html",
+      "icons": [
+        "entry.png",
+        "entry@2x.png"
+      ],
+      "EditorsSupport": [
+        "word",
+        "cell",
+        "slide",
+        "pdf"
+      ],
+      "isViewer": false,
+      "type": "panelRight",
+      "initDataType": "none",
+      "buttons": [],
+      "isActivated": true
+    }
+  ],
+  "tab": {
+    "id": "papyrus-assistant",
+    "text": "文档助手",
+    "separator": true
+  }
+}
