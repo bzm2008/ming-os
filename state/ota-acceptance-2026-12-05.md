@@ -14,15 +14,13 @@ Acceptance requires the installed 26.4.2 desktop client on Windows x64, macOS ar
 
 ## Current production release state
 
-The live SCA tier endpoint reports `published: true`, version `26.4.2-preview`, with Windows, macOS arm64, Ming OS amd64, and Android targets. This release was already published before this acceptance task.
-
-A fresh check on 2026-12-05 returned the same `26.4.2-preview` manifest from both SCA and Gitee. The Windows asset is still a ZIP, and the Ming OS asset is still the older 203,472,636-byte package. No production asset or manifest changed during this check.
+The live SCA tier endpoint and Gitee raw manifest report `published: true`, version `26.4.3-preview`, with Windows x64, macOS arm64, Ming OS amd64, and Android arm64 targets. This preview was published on 2026-12-05 after the package issues below were fixed.
 
 The latest Windows rerun is `47418845668` on commit `3a0416e`. Its evidence-only artifact is 2,111 bytes and was downloaded and independently inspected. `windows-ota.json` records `passed: true`, old `26.4.2`, new `26.4.3`, discovery `update_available`, signed download SHA-256 `d66f8ee4a7e57f3ebe56564ba08c7e4750b2ea9b3daf1077391d03e79ece491a`, byte count `251835472`, installer exit code `0`, new-version status `up_to_date`, and retention of session `4697d8b3-f3b7-4df0-a551-811f97d4861a`. The earlier run pair `47408662663` and `47408662431` also passed on commit `234072b`; macOS result JSON from that pair remains independently verified.
 
-- The live Windows asset is a `.zip`. The current updater only accepts `.exe` or `.msi` for Windows, so the published Windows package cannot perform the required in-place OTA.
-- The currently published Ming OS `.deb` has SHA-256 `3d95d246007edbaf53afe3f8dffd9d4e8a0dd111fae47f668c095d6ebc83c251`. Inspection of its `data.tar.gz` found `release-url` and `release-urls.json`, but no `release-public.pem`, which `ming-update.mjs` needs to verify an update manifest. This old published package must be rebuilt with the trusted update key before it can discover OTA updates.
-- The production public key at `/etc/scallion/ming-tea-update-public.pem` verifies the live manifest. The earlier local comparison used the unrelated Minisign catalog keys and was not evidence about the Ming Tea Ed25519 update key.
+- The new Windows asset is a native NSIS `.exe`, accepted by the client updater. A Windows x64 Actions run built the preview installer with the production OTA public key. The same run passed the isolated update, download hash, replacement, relaunch, and session-retention test with a disposable QA key.
+- The new Ming OS `.deb` contains `release-public.pem` and ordered update sources `Gitee → SCA`, fixing the previous package that could not verify manifests.
+- The production Ed25519 public key verifies the published manifest. Its SPKI SHA-256 is `12101c4d1e6c66f8f51b1635f9062b72642ff5e78273e384948e799f38621dba`.
 
 ## Ming OS installed-target verifier preparation
 
@@ -71,4 +69,30 @@ During host discovery, a QEMU installation was started on the Tencent Cloud prod
 
 ## Release gate
 
-Keep the new release unpublished until Ming OS amd64 has a real installed-target OTA run and the production updater key and install packages have been corrected. Do not use a container with a rewritten `/etc/os-release`, a Live boot, or static package inspection as a substitute for the required Ming OS installation/update/relaunch/session-retention proof.
+The requested explicitly labeled `26.4.3-preview` is published. The Windows production-key installer and all four release assets are available. The Ming OS package, signed manifest, and update discovery have been verified, while a real installed-target Ming OS install/update/relaunch/session-retention run is still unavailable. Treat that as a preview acceptance gap. Do not claim Ming OS installed-target OTA acceptance until a real Ming OS machine produces the full run evidence.
+
+
+## Preview package repair and publication — 2026-12-05
+
+The Windows workflow now retains its native installer artifact. It also runs a separate preview packaging pass with the production Ed25519 public key, while the OTA acceptance pass continues using a disposable QA key. The workflow and public key were committed and pushed to `feat/de-ming-2650` as `975d830` and `bbff980`.
+
+GitHub Actions run `47454817411` completed successfully on commit `bbff980`. Its isolated Windows OTA test passed. The retained production-key preview installer is `Ming-Tea-26.4.3-windows-x86_64-setup.exe`, SHA-256 `ffe5cf57c1c81dd0015ce9ebe96e89c80af4cc7bb2654c44bbb8bd7e7b7a2c95`, size `251837563` bytes.
+
+The published release assets and hashes are:
+
+| Target | Asset | Size | SHA-256 |
+| --- | --- | ---: | --- |
+| Windows x64 | `Ming-Tea-windows-x64-26.4.3-preview.exe` | 251,837,563 | `ffe5cf57c1c81dd0015ce9ebe96e89c80af4cc7bb2654c44bbb8bd7e7b7a2c95` |
+| macOS arm64 | `Ming-Tea-macos-arm64-26.4.3-preview.dmg` | 381,617,612 | `96ee7b79acf098eb977398d5affe9cda9cb209844ec7069515e334172bb28ea0` |
+| Ming OS amd64 | `Ming-Tea-ming-os-amd64-26.4.3-preview.deb` | 203,473,120 | `64600af29c29b2def98fd6fa432654a6da2ec728043249c0740a30371df09851` |
+| Android arm64 | `Ming-Tea-android-arm64-26.4.3-preview.apk` | 4,199,878 | `aa87fda75819a4aa3ec2dd8ca56e11cfa9f69eb5c737a618a69c34d39574e1f0` |
+
+The macOS DMG was built on Apple arm64 and contains the production public key plus both ordered manifest URLs. The companion PKG inspection reports no installer signature. The macOS preview is explicitly unsigned. Android was built as `26.4.3-preview`, version code `26403`, embeds the production update-verification public key and both manifest URLs, and uses the same Android Debug certificate as the currently published APK. It remains an Android preview-signed package.
+
+The new Ming OS DEB was rebuilt from the verified production public key and retains the existing ordered Gitee then SCA update sources. Its embedded PEM matches the release public key. This is package-level evidence, not installed-target acceptance.
+
+The release manifest was generated with the production Ed25519 signing key and independently verified against the release public key. The Gitee raw manifest and SCA API response both report `26.4.3-preview`, parse to identical JSON objects, and pass signature verification. Tencent Cloud Seoul storage hashes match all four manifest entries. Public HTTPS asset URLs return HTTP 200 with content lengths matching the manifest. The SCA download redirect for Windows resolves to the new `.exe`.
+
+Using the real SCA manifest, the desktop updater returned `update_available` for Windows x64, macOS arm64, and Ming OS amd64 when given current version `26.4.2`. `npm test --prefix apps/ming-agent/app-chat` passed 74 tests. Release manifest and updater-focused Node tests passed 20 tests. Android `:app:testDebugUnitTest` passed, and `:app:assembleDebug` built the preview APK. The Scallion route test could not start in the current local checkout because `/Users/mac/scallion/lib/database.js` is absent from that working tree. This was an environment/module-resolution failure before test execution.
+
+The website release panel reads the live `/api/ming-tea/tiers` response. It now reports `published: true`, version `26.4.3-preview`, and all four target keys. The existing page routes each download button through `/api/ming-tea/download/latest`; no website code change or deployment was needed for the manifest-driven links.
