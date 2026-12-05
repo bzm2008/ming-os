@@ -1,31 +1,24 @@
-# Ming Recorder
+# 铭录工作台
+Ming OS（Debian 13）的原生 GTK4 截图、录屏和轻剪辑应用。默认不录音；只有你点击截屏或录制，才会请求采集。录制、截图和项目均保存在本地，不要求 Scallion 登录。
 
-GTK4 screen recorder and MLT timeline editor for Ming OS (Debian 13). The P0 port replaces DogSC's AVFoundation capture/writer and SwiftUI surface with PipeWire/XDG Desktop Portal, GStreamer, FFmpeg and GTK4. MLT remains the editing engine.
+## 快速开始
+- **录屏**：选无声、系统声音或麦克风，再点「开始录制」。系统支持时可从门户选择屏幕或窗口。暂停和继续不会把暂停时间计入有效录制时长。停止后保存 H.264 MP4，自动加入本地时间线。若已明确选择声音但音源不可用，应用提示并停止，而不悄悄改录静音。当前采集最高 1080p、帧率 30 fps；实际分辨率由采集源决定。
+- **截图**：选择全屏或选区，确认后保存 PNG，显示结果后可打开。关闭或取消不留下未完成的新截图。
+- **时间线**：导入片段，调整入点、出点，拆分、排序或删除；支持撤销和恢复。项目另存为 `.mingrec`，记录对本地原视频的引用，不复制或改动源文件。移动素材后要先恢复其原始路径；保存与导出不会覆盖同名文件。
+- **导出**：MP4（H.264 + AAC）和 WebM（VP9 + Opus）使用 720p/30 fps；无声片段可与带声片段拼接。MLT 继续用于辨识素材和时间线帧数，FFmpeg 一次处理一个片段，避免 Debian MLT 7.30 直接输出 AAC 时出现的音频错误及丢失视频。临时处理使用输出目录所在磁盘，需要可用空间。
 
-## Install
+默认遵从桌面权限窗口。仅在确认是 **X11** 且用户对本次操作主动选择兼容方式时，门户不可用才使用 X11 采集（录屏为整桌面；截图可用 Xfce Screenshooter 选区）。拒绝或取消后不静默再采集，Wayland 不绕过门户。Wayland 门户能选择哪些区域由当前桌面实现决定。物理麦克风、真实系统声和全部 Wayland 场景仍要在目标系统验收。
 
-```bash
-sudo apt install ffmpeg python3-mlt \
-  python3-gi gir1.2-gtk-4.0 gir1.2-gstreamer-1.0 \
-  gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base \
-  gstreamer1.0-plugins-good pipewire pipewire-pulse pulseaudio-utils xdg-desktop-portal
+## 设计
+使用 [OpenDesign 官方格式和导出器](design/README.md) 维护设计令牌、组件样例和单文件设计稿，运行时是原生 GTK4，不打包浏览器、OpenDesign 守护进程或 Electron。
+
+## 安装与复测
+Ming OS 镜像已包含应用集成。Debian 13 开发机可从官方源安装：
+```sh
+sudo apt install ffmpeg python3-mlt libmlt-data python3-gi gir1.2-gtk-4.0 \
+  gir1.2-gstreamer-1.0 gstreamer1.0-pipewire gstreamer1.0-plugins-base \
+  gstreamer1.0-plugins-good pipewire pipewire-pulse pulseaudio-utils \
+  xdg-desktop-portal xdg-desktop-portal-gtk xfce4-screenshooter
+/usr/bin/python3 apps/ming-recorder/main.py
 ```
-
-The Debian Python MLT module is `mlt7`. Wayland requires a ScreenCast portal backend that matches the desktop. X11 uses PipeWire with a ScreenCast portal and falls back to capturing the whole X11 desktop if the portal has no ScreenCast support. Cancelling or denying the system prompt ends the request.
-
-Run with `/usr/bin/python3 apps/ming-recorder/main.py` as your desktop user. Ming OS image builds install the launcher and its Python modules.
-
-## Use
-
-Choose **Record** and select a screen or window if the system prompts you. **Pause** and **Stop** are available while recording. The live preview shows what is being captured. **Stop** saves an MP4 under `~/Videos/Ming Recorder` and adds it to the timeline. An available PulseAudio monitor supplies system output audio. **Open video** adds a local source. Select a clip to split it at its midpoint, remove it, move it in the playlist, or set its source In/Out frames. Enter a filename ending in `.mp4` or `.webm` in the export dialog.
-
-## Port status
-
-- The port covers DogSC's core recording and single-track editing workflow. Capture is capped at 1080p30 and the MLT export profile is 720p30. The AAC track contains silence if system output audio is unavailable.
-- P1 not included: Whisper/SiliconCloud subtitles and visual effects.
-- P2 not included: motion tracking, HTML effects, and MCP.
-- Camera recording, microphone selection, undo, project persistence, drag trim handles, and frame-accurate transport scrubbing are not part of this P0 port.
-
-## Verification
-
-Run `python3 -m pytest -q tests/test_ming_recorder_*.py`. With system dependencies installed, the integration tests run synthetic capture through FFmpeg and export a trimmed MLT playlist in both formats. In a graphical Ming OS session, verify the portal picker, live preview, pause/resume, audio, and output duration. Repeat on X11 and Wayland and measure peak memory on a 4 GB target.
+Wayland 需要与目标桌面匹配且提供 ScreenCast 的门户后端；GTK 门户包不是通用的 Wayland ScreenCast 替代品。源码运行时不需要 root。验证覆盖：X11 隔离桌面全屏/选区截图、录制暂停恢复、输出探测、项目重开、MP4/WebM、合成音轨。另在真机核对门户、麦克风与系统声、长录制、显示缩放和多显示器。4 GiB 整机指标按 [整机验收清单](../../docs/ming-desktop-4gb-acceptance.md) 记录，不以更大内存宿主机的单应用采样代替。
