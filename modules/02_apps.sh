@@ -108,6 +108,28 @@ install_ming_recorder() {
     update-desktop-database /usr/local/share/applications >/dev/null 2>&1 || true
 }
 
+install_ming_calculator() {
+    local source="${1:-/tmp/ming-build/apps/ming-calculator}"
+    local root="${2:-}"
+    local target="${root}/usr/local/lib/ming-os/ming-calculator"
+    local applications="${root}/usr/share/applications"
+    local icons="${root}/usr/share/icons/hicolor/scalable/apps"
+    local asset
+    for asset in main.py calculator.py style.css ming-calculator.desktop ming-calculator.svg; do
+        if [[ ! -s "${source}/${asset}" ]]; then
+            echo "[ERROR] Ming Calculator source is incomplete: ${asset}" >&2
+            return 1
+        fi
+    done
+    install -d -m 0755 "${target}" "${applications}" "${icons}" || return 1
+    install -m 0644 "${source}/main.py" "${source}/calculator.py" "${source}/style.css" "${target}/" || return 1
+    install -m 0644 "${source}/ming-calculator.desktop" "${applications}/" || return 1
+    install -m 0644 "${source}/ming-calculator.svg" "${icons}/" || return 1
+    if [[ -z "${root}" ]]; then
+        update-desktop-database "${applications}" >/dev/null 2>&1 || true
+    fi
+}
+
 # ======================== 桌面环境 ========================
 
 install_xfce_desktop() {
@@ -2059,6 +2081,7 @@ main() {
     run_required_step install_fonts || return 1
     run_required_step install_required_desktop_runtime || return 1
     run_required_step install_ming_recorder || return 1
+    run_required_step install_ming_calculator || return 1
     run_required_step configure_pipewire_audio || return 1
     run_required_step enable_bluetooth_after_runtime || return 1
     run_required_step install_fcitx5 || return 1
