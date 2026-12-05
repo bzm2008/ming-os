@@ -10,6 +10,8 @@ SYSTEM_XPI = Path("usr/share/mozilla/extensions/{ec8030f7-c20a-464f-9b0e-13a3a9e
 POLICY_XPI = Path("usr/share/ming-os/ming-browser/ming-ai.xpi")
 POLICY_PATH = Path("etc/firefox-esr/policies/policies.json")
 DISTRIBUTION_POLICY = Path("usr/lib/firefox-esr/distribution/policies.json")
+START_FALLBACK = Path("usr/share/ming-os/homepage")
+START_ASSETS = ("index.html", "start.js", "favorites.js", "start.css", "ruoheng-browser.png")
 
 
 def read_json(path):
@@ -21,18 +23,33 @@ def verify(root):
     if config != read_json(root / DISTRIBUTION_POLICY):
         raise ValueError("Firefox ESR policy copies differ")
     policies = config["policies"]
+    fallback_url = f"file:///{START_FALLBACK}/index.html"
+    if (policies.get("Homepage") != {"URL": fallback_url, "Locked": False, "StartPage": "homepage"}
+            or policies.get("OverrideFirstRunPage") != fallback_url or policies.get("OverridePostUpdatePage") != ""):
+        raise ValueError("first launch, home, and post-update defaults must preserve the Ruoheng start page")
+    managed = policies.get("3rdparty", {}).get("Extensions", {}).get(EXTENSION_ID, {})
+    if managed.get("showRuohengOnFirstInstall") is not True:
+        raise ValueError("Ruoheng's first-launch assistant handoff must be enabled on the system image")
+    if policies.get("DisableAppUpdate") is not True:
+        raise ValueError("browser application updates must be delivered through system packages")
     preferences = policies["Preferences"]
     if "xpinstall.signatures.required" in preferences:
         raise ValueError("Ming Browser must preserve Firefox ESR signature checks")
     settings = policies["ExtensionSettings"].get(EXTENSION_ID)
-    if settings is None:
+    if not isinstance(settings, dict) or settings.get("updates_disabled") is not True:
+        raise ValueError("Ruoheng's preinstalled component must be updated with the system")
+    signed = settings.get("installation_mode") == "normal_installed"
+    if not signed:
+        if settings != {"installation_mode": "allowed", "updates_disabled": True}:
+            raise ValueError("unexpected browser system add-on policy")
         system_preferences = {"enabledScopes": 13, "autoDisableScopes": 7, "startupScanScopes": 8}
         for name, value in system_preferences.items():
             if preferences.get("extensions." + name) != {"Value": value, "Status": "default"}:
                 raise ValueError(f"Firefox ESR has the wrong extensions.{name} for system add-ons")
         xpi = SYSTEM_XPI
     else:
-        if settings != {"installation_mode": "normal_installed", "install_url": "file:///" + str(POLICY_XPI)}:
+        if settings != {"installation_mode": "normal_installed", "install_url": "file:///" + str(POLICY_XPI),
+                        "updates_disabled": True}:
             raise ValueError("signed Ming AI XPI policy does not match the installed path")
         if (root / SYSTEM_XPI).exists():
             raise ValueError("signed policy and system copies of Ming AI conflict")
@@ -45,13 +62,24 @@ def verify(root):
         damaged = archive.testzip()
         if damaged:
             raise ValueError(f"damaged XPI member: {damaged}")
-        if settings is not None:
+        if signed:
             for member in ("META-INF/mozilla.rsa", "META-INF/mozilla.sf"):
                 archive.getinfo(member)
         manifest = json.loads(archive.read("manifest.json"))
         if manifest["browser_specific_settings"]["gecko"]["id"] != EXTENSION_ID:
             raise ValueError(f"XPI extension ID must be {EXTENSION_ID}")
-        for member in (manifest["sidebar_action"]["default_panel"], *manifest["background"]["scripts"]):
+        start_page = manifest["chrome_url_overrides"]["newtab"]
+        if (start_page != "start/index.html" or manifest["chrome_settings_overrides"]["homepage"] != start_page
+                or not {"search", "storage"}.issubset(manifest["permissions"])
+                or "first-launch.js" not in manifest["background"]["scripts"]):
+            raise ValueError("XPI must provide the Ming new tab and native browser search")
+        for asset in START_ASSETS:
+            offline = root / START_FALLBACK / asset
+            if (offline.is_symlink() or not offline.is_file() or offline.stat().st_mode & 0o022
+                    or offline.read_bytes() != archive.read(f"start/{asset}")):
+                raise ValueError(f"Ruoheng first-launch fallback differs from the shipped start page: {asset}")
+        for member in ("icons/ruoheng-assistant.png", manifest["sidebar_action"]["default_panel"],
+                       *manifest["background"]["scripts"]):
             archive.getinfo(member)
 
     print(f"Ming AI image gate: {EXTENSION_ID} present at /{xpi}")

@@ -3661,13 +3661,13 @@ if not any((root / candidate).is_file() for candidate in [
     errors.append("missing bluetoothd daemon")
 
 require_file("usr/share/applications/ming-firefox.desktop", "Exec=/usr/local/bin/ming-firefox")
-firefox_wrapper = require_file("usr/local/bin/ming-firefox", "homepage=/usr/share/ming-os/homepage/index.html")
+firefox_wrapper = require_file("usr/local/bin/ming-firefox", "firefox_args=(--new-instance)")
 if "firefox-esr" not in firefox_wrapper:
     errors.append("ming-firefox wrapper does not launch Firefox ESR")
 require_file("usr/share/ming-os/homepage/index.html", "Ming OS")
 firefox_policy = require_file("etc/firefox-esr/policies/policies.json", "Homepage")
-if "file:///usr/share/ming-os/homepage/index.html" not in firefox_policy:
-    errors.append("Firefox policy must restore the Ming OS homepage")
+if '"StartPage": "homepage"' not in firefox_policy or "file:///usr/share/ming-os/homepage/index.html" not in firefox_policy:
+    errors.append("Firefox must provide the shared Ruoheng layout at first startup")
 
 require_path("usr/lib/x86_64-linux-gnu/dri/i965_drv_video.so")
 require_path("usr/lib/x86_64-linux-gnu/dri/iHD_drv_video.so")

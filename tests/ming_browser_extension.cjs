@@ -36,16 +36,23 @@ class Input {
   get value() { return this.currentValue; }
   set value(value) { this.currentValue = value; }
   getAttribute() { return null; }
+  getRootNode() { return this.root; }
   getClientRects() { return [1]; }
   matches() { return false; }
   closest() { return null; }
   dispatchEvent(event) { this.events.push(event.type); }
 }
 
+class Textarea extends Input {
+  get value() { return super.value; }
+  set value(value) { super.value = value; }
+}
+
 function newPage() {
   const field = new Input("text", "查询主题");
   const password = new Input("password", "password");
   const filled = new Input("text", "姓名", "Alice");
+  const description = new Textarea("textarea", "简介");
   const location = {protocol: "https:", href: "https://example.com/article?secret=token#private"};
   const document = {
     title: "文章标题",
@@ -53,9 +60,12 @@ function newPage() {
     querySelector: selector => selector.startsWith("meta") ? {content: "文章摘要"} : null,
     querySelectorAll: () => [field, password, filled]
   };
-  return vm.createContext({field, password, filled, document, location, URL, crypto: webcrypto, Event,
+  for (const element of [field, password, filled, description]) element.root = document;
+  document.activeElement = field;
+  return vm.createContext({field, password, filled, description, document, location, URL, crypto: webcrypto, Event,
+    setTimeout: (callback, ms) => setTimeout(callback, ms).unref(), clearTimeout,
     getSelection: () => ({toString: () => selectedText}),
-    HTMLInputElement: Input, HTMLTextAreaElement: class extends Input {},
+    HTMLInputElement: Input, HTMLTextAreaElement: Textarea,
     getComputedStyle: () => ({visibility: "visible"})});
 }
 
@@ -111,9 +121,9 @@ async function setupBackground(timers = {setTimeout, clearTimeout}) {
   vm.runInNewContext(readFileSync(join(extension, "background.js"), "utf8"),
     {browser, navigator, Image: DecodedImage, document: {createElement: () => canvas}, ...timers});
   const ask = {type: "ask", windowId: 2, tabId, question: "帮我总结文章"};
-  function askPort() {
+  function askPort(name = "ming-ai-chat", source = sidebar) {
     const posted = [];
-    const port = {name: "ming-ai-chat", sender: {url: sidebar}, onMessage: eventSlot(),
+    const port = {name, sender: {url: source}, onMessage: eventSlot(),
       onDisconnect: eventSlot(), postMessage: payload => posted.push(payload)};
     connect(port);
     return {posted, port};
@@ -141,6 +151,36 @@ async function run() {
   assert.equal((await send(ask)).error, "page_unreadable");
   authorized = true;
   assert.equal(requests.length, 0);
+
+  const cite = {type: "read-citation", windowId: 2, tabId};
+  selectedText = "只分享选中文字";
+  assert.equal(listener(cite, {url: "https://example.com/"}), undefined);
+  assert.equal((await listener({...cite, tabId: -1}, {url: sidebar})).error, "page_changed");
+  authorized = false;
+  assert.equal((await listener(cite, {url: sidebar})).error, "page_unreadable");
+  authorized = true;
+  const questionSelection = await listener({...cite, type: "read-selection"}, {url: sidebar});
+  const citation = await listener(cite, {url: sidebar});
+  assert.equal(citation.record.schema, "os.ming.browser.citation.v1");
+  assert.equal(citation.record.source.url, "https://example.com/article");
+  assert.equal(citation.record.source.title, "文章标题");
+  assert.equal(citation.record.quote.text, selectedText);
+  assert.equal(citation.record.quote.truncated, false);
+  assert.equal(vm.runInContext(`globalThis.mingPage.matchesSelection(${JSON.stringify(questionSelection.id)})`, page), true);
+  assert.doesNotMatch(JSON.stringify(citation), /secret|private|文章正文/);
+  assert.equal(requests.length, 0);
+  const sourceUrl = page.location.href;
+  for (const url of ["http://example.com/", "https://127.0.0.1/", "https://private.lan/", "https://example.com:8443/"]) {
+    page.location.href = url;
+    assert.equal((await listener(cite, {url: sidebar})).error, "citation_unavailable");
+  }
+  page.location.href = sourceUrl;
+  selectedText = "𠮷".repeat(2001);
+  const longCitation = await listener(cite, {url: sidebar});
+  assert.equal(Array.from(longCitation.record.quote.text).length, 2000);
+  assert.equal(longCitation.record.quote.truncated, true);
+  selectedText = "";
+  assert.equal((await listener(cite, {url: sidebar})).error, "selection_empty");
 
   const first = await send(ask);
   assert.equal(first.answer, "总结");
@@ -223,10 +263,18 @@ async function run() {
 
 async function setupSidebar() {
   const handlers = new Map();
+  const elements = {};
   function makeElement(id) {
     return {
       value: "", textContent: "", hidden: false, dataset: {}, children: [],
       get firstElementChild() { return this.children[0]; },
+      setAttribute(name, value) {
+        if (name === "id") {
+          id = value;
+          elements[id] = this;
+        }
+      },
+      before(item) { this.previousElementSibling = item; },
       addEventListener(type, listener) { handlers.set(`${id}:${type}`, listener); },
       append(...items) {
         for (const item of items) {
@@ -242,7 +290,7 @@ async function setupSidebar() {
   const ids = ["conversation", "examples", "status", "question", "screenshot", "fields", "send", "chat",
     "suggestion", "proposal", "dismiss", "apply", "cancel", "close", "read-selection", "clear-selection",
     "selection-preview", "selection-text", "selection-truncated"];
-  const elements = Object.fromEntries(ids.map(id => [id, makeElement(id)]));
+  for (const id of ids) elements[id] = makeElement(id);
   const sidebarRequests = [];
   let activate;
   const frames = [];
@@ -256,11 +304,11 @@ async function setupSidebar() {
     },
     runtime: {
       connect({name}) {
-        assert.equal(name, "ming-ai-chat");
+        assert.ok(["ming-ai-chat", "ming-ai-rewrite"].includes(name));
         const port = {onMessage: eventSlot(), onDisconnect: eventSlot(), disconnected: false,
           disconnect() { this.disconnected = true; },
           postMessage(message) {
-            sidebarRequests.push({message, port,
+            sidebarRequests.push({message, port, name,
               phase: (phase = "thinking") => port.onMessage.emit({type: "phase", phase}),
               delta: text => port.onMessage.emit({type: "delta", text}),
               resolve: result => port.onMessage.emit({type: "result", result})});
@@ -528,7 +576,152 @@ async function testFallbackSidebar() {
   assert.equal(elements.conversation.children[1].children[1].data, "完整回答");
 }
 
-const suites = {extension: () => run().then(runSidebar), stages: testStagesAndCancel, errors: testErrorCopy,
+async function testRewriteBackground() {
+  const {askPort} = await setupBackground();
+  const args = {windowId: 2, tabId};
+  const read = extra => listener({type: "read-rewrite", ...args, ...extra}, {url: sidebar});
+  const apply = (id, replacement) => listener({type: "apply-rewrite", id, replacement, ...args}, {url: sidebar});
+  const send = async (id, extra) => {
+    const {port, posted} = askPort("ming-ai-rewrite");
+    await port.onMessage.emit({type: "rewrite", id, goal: "更简洁", ...args, ...extra});
+    return posted;
+  };
+  const original = "private-prefix [想要改写] private-suffix";
+  page.field.value = original;
+  page.field.selectionStart = original.indexOf("[");
+  page.field.selectionEnd = original.indexOf("]") + 1;
+  const first = await read();
+  assert.equal(first.text, "[想要改写]");
+  assert.equal(requests.length, 0, "capture must not send anything");
+  assert.equal((await apply(first.id, "未经预览")).error, "rewrite_stale");
+  assert.equal(page.field.value, original);
+  const capture = await read();
+  const untrusted = askPort("ming-ai-rewrite", "https://example.org/");
+  assert.equal(untrusted.port.onMessage.emit({type:"rewrite", id:capture.id, goal:"更简洁", ...args}), undefined);
+
+  nativeAnswer = {ok: true, answer: '{"replacement":"更清楚"}'};
+  const events = await send(capture.id, {text: "forged extra payload", includeScreenshot: true});
+  assert.equal(events.at(-1).result.replacement, "更清楚");
+  assert.deepEqual(events.map(event => event.type), ["phase", "result"]);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].image, undefined);
+  const input = JSON.parse(requests[0].prompt.split("\n")[1]);
+  assert.deepEqual(input, {instruction:"更简洁", selection:"[想要改写]"});
+  assert.doesNotMatch(requests[0].prompt, /outside|private-|example|文章标题|forged/);
+  assert.equal(page.field.value, original);
+  assert.equal((await apply(capture.id, "更清楚")).ok, true);
+  assert.equal(page.field.value, "private-prefix 更清楚 private-suffix");
+  assert.equal(page.field.events.length, 0, "must not synthesize input/change/submit");
+  assert.equal((await apply(capture.id, "更清楚")).error, "rewrite_stale");
+
+  for (const [mutate, revert] of [
+    [() => {page.field.value = "outside changed";}, () => {page.field.value = original;}],
+    [() => {page.field.selectionEnd--;}, () => {page.field.selectionEnd++;}],
+    [() => {page.location.href += "/different";}, () => {page.location.href = page.location.href.slice(0,-10);}],
+    [() => {page.field.name = "otp";}, () => {page.field.name = "查询主题";}],
+    [() => {page.document.activeElement = page.filled;}, () => {page.document.activeElement = page.field;}],
+  ]) {
+    page.field.value = original;
+    const snapshot = await read();
+    assert.equal((await send(snapshot.id)).at(-1).result.replacement, "更清楚");
+    mutate();
+    assert.equal((await apply(snapshot.id, "更清楚")).error, "rewrite_stale");
+    revert();
+  }
+
+  const changedProposal = await read();
+  assert.equal((await send(changedProposal.id)).at(-1).result.replacement, "更清楚");
+  assert.equal((await apply(changedProposal.id, "改成未审核内容")).error, "rewrite_stale");
+  assert.equal(page.field.value, original);
+
+  page.document.activeElement = page.password;
+  assert.equal((await read()).error, "rewrite_field");
+  page.document.activeElement = page.field;
+  page.field.form = {elements:[page.field,page.password]};
+  assert.equal((await read()).error, "rewrite_field");
+  page.field.form = undefined;
+  page.field.autocomplete = "one-time-code";
+  assert.equal((await read()).error, "rewrite_field");
+  page.field.autocomplete = "";
+  assert.equal((await read({tabId:99})).error, "rewrite_stale");
+
+  for (const answer of ['{"replacement":"一行\\n另一行"}', '{"replacement":"正文","other":"ignore"}',
+    '{"replacement":"不可\\u202e读"}', '普通文本，不是 JSON', '{"replacement":""}']) {
+    nativeAnswer = {ok: true, answer};
+    const active = await read();
+    assert.equal((await send(active.id)).at(-1).result.error, "rewrite_format");
+    assert.equal(page.field.value, original);
+  }
+
+  page.field.value = "超".repeat(1201);
+  page.field.selectionStart = 0;
+  page.field.selectionEnd = 1201;
+  assert.equal((await read()).error, "rewrite_limit");
+
+  page.document.activeElement = page.description;
+  page.description.value = "前段 [原文] 后段";
+  page.description.selectionStart = 3;
+  page.description.selectionEnd = 7;
+  const multiline = await read();
+  nativeAnswer = {ok:true, answer: JSON.stringify({replacement:"改写一\n改写二"})};
+  assert.equal((await send(multiline.id)).at(-1).result.replacement, "改写一\n改写二");
+  page.description.maxLength = 9;
+  assert.equal((await apply(multiline.id, "改写一\n改写二")).error, "rewrite_format");
+  assert.equal(page.description.value, "前段 [原文] 后段");
+  page.description.maxLength = 100;
+  const allowed = await read();
+  assert.equal((await send(allowed.id)).at(-1).result.replacement, "改写一\n改写二");
+  assert.equal((await apply(allowed.id, "改写一\n改写二")).ok, true);
+  assert.equal(page.description.value, "前段 改写一\n改写二 后段");
+  assert.equal(page.description.events.length, 0);
+}
+
+async function testRewriteSidebar() {
+  const {handlers, elements, sidebarRequests, activate} = await setupSidebar();
+  const local = handlers.get("rewrite-capture:click")();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sidebarRequests.length, 1);
+  assert.equal(sidebarRequests[0].message.type, "read-rewrite");
+  sidebarRequests[0].resolve({id:"1-2-3-4", text:"输入框里的原文", label:"简介"});
+  await local;
+  assert.equal(elements["rewrite-source"].textContent, "输入框里的原文");
+  assert.equal(elements["rewrite-details"].hidden, false);
+  assert.match(elements["rewrite-status"].textContent, /尚未发送/);
+  assert.equal(sidebarRequests.length, 1);
+  handlers.get("rewrite-generate:click")();
+  const request = sidebarRequests[1];
+  assert.equal(request.name, "ming-ai-rewrite");
+  assert.equal(request.message.type, "rewrite");
+  assert.equal(Object.hasOwn(request.message,"text"), false);
+  request.resolve({replacement:"改写后"});
+  assert.equal(sidebarRequests.length, 2, "preview must not apply");
+  assert.equal(elements["rewrite-revised"].textContent, "改写后");
+  assert.equal(elements["rewrite-result"].hidden, false);
+
+  const confirm = handlers.get("rewrite-confirm:click")();
+  assert.equal(sidebarRequests[2].message.type, "apply-rewrite");
+  assert.equal(sidebarRequests[2].message.replacement, "改写后");
+  sidebarRequests[2].resolve({ok:true});
+  await confirm;
+  assert.equal(elements["rewrite-details"].hidden, true);
+  assert.match(elements["rewrite-status"].textContent, /已替换/);
+  sidebarRequests[3].resolve({ok:true});
+
+  const second = handlers.get("rewrite-capture:click")();
+  await new Promise(resolve => setImmediate(resolve));
+  sidebarRequests[4].resolve({id:"5-2-3-4", text:"另一段", label:"简介"});
+  await second;
+  handlers.get("rewrite-generate:click")();
+  const pending = sidebarRequests[5];
+  activate({windowId:2, tabId:99});
+  assert.equal(pending.port.disconnected, true);
+  pending.resolve({replacement:"迟到的改写"});
+  assert.equal(elements["rewrite-result"].hidden,true);
+  assert.equal(sidebarRequests.some(({message}) => message.type === "apply-rewrite" && message.id === "5-2-3-4"),false);
+  sidebarRequests[6].resolve({ok:true});
+}
+
+const suites = {rewrite: () => testRewriteBackground().then(testRewriteSidebar), extension: () => run().then(runSidebar), stages: testStagesAndCancel, errors: testErrorCopy,
   streaming: testStreamingSidebar, fallback: testFallbackSidebar, selection: testSelection,
   duplicate: () => testSequence("duplicate"), reorder: () => testSequence("reorder"),
   gap: () => testSequence("gap"), large_gap: () => testSequence("large_gap"),

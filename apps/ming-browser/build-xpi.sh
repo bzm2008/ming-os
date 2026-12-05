@@ -20,15 +20,29 @@ manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
 extension_id = manifest["browser_specific_settings"]["gecko"]["id"]
 if extension_id != "ming-browser@ming-os":
     sys.exit(f"Invalid Ming AI extension ID: {extension_id}")
+channels = (manifest, *(manifest.get(key, {}).get("gecko", {})
+                        for key in ("browser_specific_settings", "applications")))
+if any("update_url" in channel for channel in channels):
+    sys.exit("Ming Browser XPI must not advertise a separate update URL")
 
 members = (
     "background.js",
+    "first-launch.js",
     "content_scripts/page.js",
     "icons/ming-browser.svg",
+    "icons/ruoheng-assistant.png",
     "manifest.json",
     "sidebar/index.html",
+    "sidebar/citation.js",
+    "sidebar/assistant-search.js",
     "sidebar/sidebar.css",
     "sidebar/sidebar.js",
+    "start/favorites.js",
+    "start/index.html",
+    "start/mark.svg",
+    "start/ruoheng-browser.png",
+    "start/start.css",
+    "start/start.js",
 )
 with tempfile.NamedTemporaryFile(dir=output.parent, prefix=".ming-ai-", delete=False) as handle:
     temporary = Path(handle.name)

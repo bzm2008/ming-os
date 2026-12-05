@@ -1,0 +1,199 @@
+#!/usr/bin/python3
+"""Versioned local capabilities for Ming OS apps; no daemon or browser profile access."""
+import json
+import os
+import re
+import subprocess
+import sys
+import unicodedata
+from urllib.parse import urlsplit, urlunsplit
+
+API = "os.ming.browser.v1"
+CITATION = "os.ming.browser.citation.v1"
+CAPABILITIES = {
+    "schema": API,
+    "operations": {
+        "capabilities": {"input": None, "approval": "none"},
+        "validate-citation": {"input": CITATION, "approval": "none", "effect": "local_validation_only"},
+        "open-link": {
+            "input": {"schema": API, "url": "https-url-without-query-or-fragment"},
+            "approval": "desktop_dialog_every_time",
+            "effect": "new_foreground_tab_after_approval",
+        },
+        "open-briefing": {
+            "input": {"schema": API, "urls": {"type": "array", "minItems": 2, "maxItems": 4,
+                      "items": {"type": "string", "maxLength": 256, "format": "plain-https-url"}}},
+            "approval": "one_desktop_dialog_every_time",
+            "effect": "new_browser_window_after_approval",
+        },
+        "search-web": {
+            "input": {"schema": API, "query": {"type": "string", "minLength": 1, "maxLength": 256}},
+            "approval": "one_desktop_dialog_every_time",
+            "effect": "request_visible_firefox_search_after_approval",
+            "destination": "firefox_default_search_engine",
+            "returns_results": False,
+        },
+    },
+}
+DENIED_TLDS = frozenset({"localhost", "local", "internal", "test", "invalid", "example", "onion", "lan", "home"})
+LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
+
+
+class RequestError(Exception):
+    pass
+
+
+def exact(obj, keys):
+    return type(obj) is dict and set(obj) == set(keys)
+
+
+def clean_url(value, *, launch=False):
+    # Deliberately narrow syntax. This is not DNS resolution or a public-network guarantee.
+    if (type(value) is not str or not 0 < len(value) <= 1200 or not value.startswith("https://")
+            or any(ord(c) < 33 or ord(c) > 126 or c in '<>"\\?#' for c in value)):
+        raise RequestError("invalid_url")
+    # Prevent a URL from looking like Firefox's multi-tab argument delimiter.
+    if launch and "|" in value:
+        raise RequestError("invalid_url")
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        raise RequestError("invalid_url") from None
+    host = parsed.netloc.lower()
+    labels = host.split(".")
+    if (len(labels) < 2 or len(host) > 253 or not all(LABEL.fullmatch(part) for part in labels)
+            or not re.fullmatch(r"[a-z][a-z0-9-]{1,62}", labels[-1], re.ASCII) or labels[-1] in DENIED_TLDS):
+        raise RequestError("invalid_url")
+    return urlunsplit(("https", host, parsed.path or "/", "", ""))
+
+
+def validate_citation(obj):
+    if not exact(obj, ("schema", "source", "quote")) or obj["schema"] != CITATION:
+        raise RequestError("invalid_citation")
+    source, quote = obj["source"], obj["quote"]
+    if not exact(source, ("url", "title")) or not exact(quote, ("text", "truncated")):
+        raise RequestError("invalid_citation")
+    for value, limit in ((source["title"], 300), (quote["text"], 2000)):
+        if type(value) is not str or not value.strip() or len(value) > limit:
+            raise RequestError("invalid_citation")
+        if any((ord(c) < 32 and c not in "\r\n\t") or 0xD800 <= ord(c) <= 0xDFFF for c in value):
+            raise RequestError("invalid_citation")
+    if type(quote["truncated"]) is not bool:
+        raise RequestError("invalid_citation")
+    return {"schema": CITATION, "source": {"url": clean_url(source["url"]), "title": source["title"]}, "quote": quote}
+
+
+def read_request():
+    def unique_fields(pairs):
+        data = dict(pairs)
+        if len(data) != len(pairs):
+            raise RequestError("invalid_json")
+        return data
+
+    try:
+        payload = sys.stdin.buffer.read(32_769)
+        if len(payload) > 32_768:
+            raise RequestError("request_too_large")
+        return json.loads(payload.decode("utf-8"), object_pairs_hook=unique_fields)
+    except (UnicodeError, ValueError, RecursionError):
+        raise RequestError("invalid_json") from None
+
+
+def approve_open(message, label, *, width=520):
+    if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
+        raise RequestError("no_desktop_session")
+    try:
+        # No shell, non-interactive override, browser remote port, or arbitrary actions.
+        decision = subprocess.run(
+            ["/usr/bin/zenity", "--question", "--no-markup", "--default-cancel", f"--width={width}",
+             "--title=若蘅浏览器", "--ok-label=" + label, "--cancel-label=取消", "--text=" + message],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise RequestError("approval_unavailable") from None
+    if decision.returncode == 1:
+        raise RequestError("user_declined")
+    if decision.returncode != 0:
+        raise RequestError("approval_unavailable")
+
+
+def launch_firefox(args):
+    try:
+        subprocess.Popen(["/usr/bin/firefox-esr", *args], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        raise RequestError("browser_unavailable") from None
+
+
+def open_link(obj):
+    if not exact(obj, ("schema", "url")) or obj["schema"] != API:
+        raise RequestError("invalid_request")
+    url = clean_url(obj["url"], launch=True)
+    approve_open("有应用请求在 若蘅浏览器打开以下网页。\n\n" + url, "打开网页")
+    launch_firefox(["--new-tab", url])
+    return {"launch_requested": True, "url": url}
+
+
+def open_briefing(obj):
+    if not exact(obj, ("schema", "urls")) or obj["schema"] != API:
+        raise RequestError("invalid_request")
+    raw = obj["urls"]
+    if type(raw) is not list or not 2 <= len(raw) <= 4:
+        raise RequestError("invalid_url_list")
+    if any(type(url) is not str or len(url) > 256 for url in raw):
+        raise RequestError("invalid_url_list")
+    urls = [clean_url(url, launch=True) for url in raw]
+    if len(set(urls)) != len(urls):
+        raise RequestError("invalid_url_list")
+    numbered = "\n\n".join(f"{index}. {url}" for index, url in enumerate(urls, 1))
+    approve_open(f"在新的 若蘅浏览器窗口中打开以下 {len(urls)} 个网页？"
+                 "\n确认后，Firefox 会访问这些地址。\n\n" + numbered,
+                 "打开资料工作区", width=660)
+    # Firefox ESR treats multiple --url arguments together as one new window.
+    # Do not implement this as --new-window plus separate remote tab commands.
+    launch_firefox([arg for url in urls for arg in ("--url", url)])
+    return {"launch_requested": True, "urls": urls}
+
+
+def search_web(obj):
+    if not exact(obj, ("schema", "query")) or obj["schema"] != API:
+        raise RequestError("invalid_request")
+    query = obj["query"]
+    if (type(query) is not str or not 1 <= len(query) <= 256 or not query.strip() or
+            query.strip().startswith("-") or
+            any(unicodedata.category(char) in {"Cc", "Cf", "Cs", "Zl", "Zp"} for char in query)):
+        raise RequestError("invalid_search_query")
+    query = query.strip()
+    approve_open("用 Firefox 当前的默认搜索引擎搜索以下内容？"
+                 "\n确认后，搜索词会发送给该搜索引擎。请勿发送密码或私人资料。\n\n" + query,
+                 "在浏览器中搜索", width=590)
+    # Firefox chooses and safely formats the search submission. Keep the whole
+    # approved query as one argument; never build provider URLs or use a shell.
+    launch_firefox(["--search", query])
+    return {"search_requested": True, "destination": "firefox_default_search_engine"}
+
+
+def main():
+    result = {"schema": API, "ok": True}
+    try:
+        commands = sys.argv[1:]
+        if commands == ["capabilities"]:
+            result["result"] = CAPABILITIES
+        elif commands == ["validate-citation"]:
+            result["result"] = validate_citation(read_request())
+        elif commands == ["open-link"]:
+            result["result"] = open_link(read_request())
+        elif commands == ["open-briefing"]:
+            result["result"] = open_briefing(read_request())
+        elif commands == ["search-web"]:
+            result["result"] = search_web(read_request())
+        else:
+            raise RequestError("unknown_operation")
+    except RequestError as error:
+        result.update(ok=False, error=str(error))
+    print(json.dumps(result, ensure_ascii=True, separators=(",", ":")))
+    return 0 if result["ok"] else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

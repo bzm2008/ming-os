@@ -688,6 +688,7 @@ install_firefox_esr() {
     apt install -y --no-install-recommends \
         firefox-esr \
         firefox-esr-l10n-zh-cn \
+        python3-aiohttp \
         python3-dbus \
         python3-gi \
         ca-certificates \
@@ -697,11 +698,7 @@ install_firefox_esr() {
     cat > /usr/local/bin/ming-firefox << 'MINGFIREFOX'
 #!/usr/bin/env bash
 set -euo pipefail
-homepage=/usr/share/ming-os/homepage/index.html
 firefox_args=(--new-instance)
-if [[ "$#" -eq 0 ]] && [[ -r "${homepage}" ]]; then
-    set -- "file://${homepage}"
-fi
 if command -v ming-audio-session >/dev/null 2>&1; then
     (timeout 3 ming-audio-session ensure --json >/dev/null 2>&1 &) || true
 fi
@@ -744,73 +741,8 @@ MIMECFG
 deploy_browser_homepage() {
     local hp="/usr/share/ming-os/homepage"
     mkdir -p "${hp}"
-    cat > "${hp}/index.html" << 'HOMEPAGE'
-<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Ming OS 导航</title>
-<style>
-  :root { --green:#1FA89E; --dark:#0E5C54; --bg:#0c1f1c; }
-  * { box-sizing: border-box; }
-  body {
-    margin:0; min-height:100vh;
-    font-family:"Noto Sans CJK SC","WenQuanYi Micro Hei",sans-serif;
-    background:linear-gradient(135deg,#0c1f1c 0%,#11332e 100%);
-    color:#eafff8; display:flex; flex-direction:column; align-items:center;
-    padding:6vh 4vw;
-  }
-  h1 { font-size:2.6rem; font-weight:700; margin:0 0 0.2em; letter-spacing:2px; }
-  .sub { font-size:1.1rem; color:#9FE7D7; margin-bottom:2em; }
-  .search { width:min(680px,90vw); display:flex; margin-bottom:2.5em; }
-  .search input {
-    flex:1; font-size:1.4rem; padding:0.7em 1em; border:none;
-    border-radius:14px 0 0 14px; outline:none;
-  }
-  .search button {
-    font-size:1.3rem; padding:0 1.4em; border:none; cursor:pointer;
-    background:var(--green); color:#fff; border-radius:0 14px 14px 0;
-  }
-  .grid {
-    display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr));
-    gap:22px; width:min(900px,92vw);
-  }
-  .tile {
-    display:flex; flex-direction:column; align-items:center; justify-content:center;
-    height:120px; border-radius:20px; text-decoration:none; color:#eafff8;
-    background:rgba(31,168,158,0.16); border:1px solid rgba(159,231,215,0.2);
-    font-size:1.35rem; font-weight:600; transition:transform .12s, background .12s;
-  }
-  .tile:hover { transform:translateY(-4px); background:rgba(31,168,158,0.32); }
-  .tile .ico { font-size:2.4rem; margin-bottom:0.3em; }
-</style>
-</head>
-<body>
-  <h1>Ming OS 导航</h1>
-  <div class="sub">青葱常用入口 · 大字清晰</div>
-  <form class="search" action="https://www.baidu.com/s" method="get">
-    <input name="wd" placeholder="搜索…" autofocus>
-    <button type="submit">搜索</button>
-  </form>
-  <div class="grid">
-    <a class="tile" href="https://www.baidu.com"><span class="ico">🔍</span>百度</a>
-    <a class="tile" href="https://www.taobao.com"><span class="ico">🛒</span>淘宝</a>
-    <a class="tile" href="https://www.jd.com"><span class="ico">📦</span>京东</a>
-    <a class="tile" href="https://www.bilibili.com"><span class="ico">📺</span>哔哩哔哩</a>
-    <a class="tile" href="https://news.baidu.com"><span class="ico">📰</span>新闻</a>
-    <a class="tile" href="https://map.baidu.com"><span class="ico">🗺️</span>地图</a>
-    <a class="tile" href="https://mail.qq.com"><span class="ico">✉️</span>邮箱</a>
-    <a class="tile" href="https://weather.cma.cn"><span class="ico">☀️</span>天气</a>
-    <a class="tile" href="https://www.12306.cn"><span class="ico">🚄</span>火车票</a>
-    <a class="tile" href="https://www.gov.cn"><span class="ico">🏛️</span>政务服务</a>
-    <a class="tile" href="https://www.iqiyi.com"><span class="ico">🎬</span>爱奇艺</a>
-    <a class="tile" href="file:///usr/share/ming-os/homepage/help.html"><span class="ico">❓</span>使用帮助</a>
-  </div>
-</body>
-</html>
-HOMEPAGE
-
+    # The browser installer deploys the same start page used by the new-tab extension.
+    [[ -r "${hp}/index.html" ]] || return 1
     cat > "${hp}/help.html" << 'HELPPAGE'
 <!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">
 <title>Ming OS 使用帮助</title>

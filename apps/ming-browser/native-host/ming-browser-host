@@ -1,8 +1,15 @@
 #!/usr/bin/python3
+import http.client
 import json
+import os
+from pathlib import Path
 import signal
+import socket
+import stat
 import struct
 import sys
+import unicodedata
+from urllib.parse import urlsplit
 
 
 BUS_NAME = "os.ming.AI1"
@@ -251,6 +258,92 @@ def stream(message, stdin_fd, emit):
         bus.close()
 
 
+class SearchConnection(http.client.HTTPConnection):
+    def __init__(self, path):
+        super().__init__("localhost", timeout=55)
+        self.path = path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(str(self.path))
+
+
+def private_path(path, kind, mode):
+    info = path.lstat()
+    if not kind(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != mode:
+        raise ChatError("service_unavailable")
+
+
+def sca_search(query):
+    runtime = os.environ.get("XDG_RUNTIME_DIR", "")
+    if not runtime or not Path(runtime).is_absolute():
+        raise ChatError("service_unavailable")
+    root = Path(runtime)
+    private_path(root, stat.S_ISDIR, 0o700)
+    directory = root / "ming-ai"
+    path = directory / "sca.sock"
+    if not path.exists():
+        try:
+            import dbus
+            service = dbus.SessionBus().get_object(BUS_NAME, OBJECT_PATH, introspect=False)
+            dbus.Interface(service, BUS_NAME).InitializeSCA(timeout=8)
+        except Exception:
+            raise ChatError("service_unavailable") from None
+    private_path(directory, stat.S_ISDIR, 0o700)
+    private_path(path, stat.S_ISSOCK, 0o600)
+    conn = SearchConnection(path)
+    try:
+        payload = json.dumps({"query": query, "topic": "general", "depth": "basic"}).encode("utf-8")
+        conn.request("POST", "/search", body=payload, headers={"Content-Type": "application/json"})
+        resp = conn.getresponse()
+        if resp.status in (401, 403):
+            raise ChatError("auth")
+        if resp.status == 429:
+            raise ChatError("quota")
+        if resp.status != 200:
+            raise ChatError("server")
+        data = resp.read(262145)
+        if len(data) > 262144:
+            raise ChatError("server")
+        return json.loads(data)
+    finally:
+        conn.close()
+
+
+def handle_search(message, service=sca_search):
+    if set(message) != {"type", "query"} or not isinstance(message.get("query"), str):
+        return {"ok": False, "error": "bad_request"}
+    query = message["query"].strip()
+    if not 1 <= len(query) <= 500 or any(unicodedata.category(c) in {"Cc", "Cf", "Cs"} for c in query):
+        return {"ok": False, "error": "bad_request"}
+    try:
+        data = service(query)
+        if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+            return {"ok": False, "error": "server"}
+        results = []
+        for each in data["results"][:8]:
+            if not isinstance(each, dict) or not all(isinstance(each.get(k), str) for k in ("title", "url", "content")):
+                continue
+            url = each["url"]
+            if len(url) > 1800 or any(c.isspace() or ord(c) < 32 for c in url):
+                continue
+            try:
+                parsed = urlsplit(url)
+                if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+                    continue
+            except ValueError:
+                continue
+            results.append({"title": each["title"][:250], "url": url, "snippet": each["content"][:420]})
+        answer = data.get("answer")
+        return {"ok": True, "results": results,
+                "answer": answer[:6000] if isinstance(answer, str) and results else ""}
+    except ChatError as error:
+        return {"ok": False, "error": str(error)}
+    except (OSError, ValueError, http.client.HTTPException, RecursionError):
+        return {"ok": False, "error": "service_unavailable"}
+
+
 def main(*, ndjson=False):
     def emit(event):
         write_message(sys.stdout.buffer, event, ndjson=ndjson)
@@ -262,6 +355,8 @@ def main(*, ndjson=False):
         return
     if message is not None and message.get("type") == "stream":
         stream(message, sys.stdin.buffer.fileno(), emit)
+    elif message is not None and message.get("type") == "search":
+        emit(handle_search(message))
     elif message is not None:
         emit(handle(message))
 

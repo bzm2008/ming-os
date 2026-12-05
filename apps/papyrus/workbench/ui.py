@@ -11,6 +11,7 @@ import time
 import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gio, GLib, Gtk, Pango
+from .browser import import_citation, open_source, read_citation
 from .core import KINDS, Library, WorkbenchError, as_text, blank, from_text
 from .export import save_new
 from .office import ENGINES, export_manual, latest_copy, open_manual, open_native, work_copy
@@ -118,6 +119,7 @@ class Workbench(Gtk.ApplicationWindow):
         create_header = Gtk.Box(spacing=8)
         create_header.pack_start(style(label("新建"), "pap-heading"), True, True, 0)
         create_header.pack_end(style(label("四种格式 · 原生文件"), "pap-small"), False, False, 0)
+        style(compact_button(create_header, "导入网页摘录…", self.preview_web_citation), "pap-secondary")
         home.pack_start(create_header, False, False, 0)
         cards = Gtk.FlowBox(column_spacing=10, row_spacing=8, min_children_per_line=2, max_children_per_line=4,
                             selection_mode=Gtk.SelectionMode.NONE, homogeneous=True)
@@ -490,6 +492,65 @@ class Workbench(Gtk.ApplicationWindow):
                 if not self.closed:
                     popup(self, "导出失败" if error else "导出完成", error or str(new_path))
             run_async(lambda: save_new(doc, path), done)
+
+    def preview_web_citation(self, *_):
+        chooser = Gtk.FileChooserNative.new(
+            "选择 Ming 浏览器导出的网页摘录", self, Gtk.FileChooserAction.OPEN, "预览", "取消")
+        only_json = Gtk.FileFilter()
+        only_json.set_name("网页摘录 JSON")
+        only_json.add_pattern("*.json")
+        chooser.add_filter(only_json)
+        chooser.set_local_only(True)
+        try:
+            path = chooser.get_filename() if chooser.run() == Gtk.ResponseType.ACCEPT else None
+        finally:
+            chooser.destroy()
+        if not path:
+            return
+        def ready(record, error):
+            if self.closed:
+                return
+            if error:
+                popup(self, "无法预览网页摘录", error)
+                return
+            self.review_web_citation(record)
+        run_async(lambda: read_citation(path), ready)
+
+    def review_web_citation(self, record):
+        source, quote = record["source"], record["quote"]
+        dialog = Gtk.Dialog(title="预览网页摘录", transient_for=self, modal=True)
+        dialog.set_default_size(590, 365)
+        dialog.add_button("取消", Gtk.ResponseType.CANCEL)
+        dialog.add_button("在 Ming 浏览器打开来源…", Gtk.ResponseType.HELP)
+        dialog.add_button("新建文字草稿", Gtk.ResponseType.ACCEPT)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        body = dialog.get_content_area()
+        body.set_spacing(10)
+        body.set_border_width(14)
+        body.pack_start(label(source["title"], wrap=True), False, False, 0)
+        body.pack_start(Gtk.Label(label=source["url"], wrap=True, selectable=True, xalign=0), False, False, 0)
+        box = Gtk.ScrolledWindow()
+        view = Gtk.TextView(editable=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        view.get_buffer().set_text(quote["text"])
+        box.add(view)
+        body.pack_start(box, True, True, 0)
+        warning = "摘录已截断。" if quote["truncated"] else ""
+        body.pack_start(label(warning + "只在本机预览，不发送给 AI，不修改已有文档。", wrap=True), False, False, 0)
+        dialog.show_all()
+        try:
+            answer = dialog.run()
+        finally:
+            dialog.destroy()
+        if answer == Gtk.ResponseType.ACCEPT and self.may_leave():
+            try:
+                self.show_record(import_citation(self.library, record))
+            except (WorkbenchError, OSError) as exc:
+                popup(self, "摘录没有导入", str(exc))
+        elif answer == Gtk.ResponseType.HELP:
+            def finished(_, error):
+                if not self.closed and error:
+                    popup(self, "未打开来源", error)
+            run_async(lambda: open_source(record), finished)
 
     def open_studio(self, *_):
         launcher = Path(__file__).resolve().parents[1] / "design-studio" / "serve.py"
