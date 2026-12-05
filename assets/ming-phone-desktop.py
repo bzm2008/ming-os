@@ -4,6 +4,7 @@ import datetime
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import shlex
@@ -200,6 +201,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
+gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk, Pango, PangoCairo
 
 
@@ -453,6 +455,46 @@ window.ming-desktop {
   border: 1px solid rgba(31, 98, 84, 0.10);
   border-radius: 12px;
   padding: 16px;
+}
+.folder-panel.compact-folder {
+  padding: 6px;
+}
+.compact-folder .folder-title {
+  font-size: 14px;
+}
+.compact-folder .folder-action {
+  padding: 4px 8px;
+}
+window.ming-folder-dialog.ming-desktop-dark {
+  background-color: #14221E;
+  color: #E7EEE9;
+}
+.ming-desktop-dark .folder-panel {
+  background: #172822;
+  color: #E7EEE9;
+  border-color: #36564C;
+}
+.ming-desktop-dark .folder-title {
+  background: #243A32;
+  color: #E7EEE9;
+}
+.ming-desktop-dark .folder-panel flowbox {
+  background: transparent;
+}
+.ming-folder-dialog.ming-desktop-dark button {
+  background: #293F37;
+  color: #E7EEE9;
+  border-color: #416257;
+  box-shadow: none;
+  text-shadow: none;
+}
+.ming-folder-dialog.ming-desktop-dark button:hover {
+  background: #38584C;
+}
+.ming-folder-dialog.ming-desktop-dark button:focus,
+.ming-folder-dialog.ming-desktop-dark entry:focus {
+  border-color: #69C8AC;
+  outline-color: #69C8AC;
 }
 .folder-action {
   border-radius: 9px;
@@ -2338,39 +2380,74 @@ class LaunchFeedbackOverlay(Gtk.EventBox):
 class WallpaperCanvas(Gtk.DrawingArea):
     def __init__(self):
         super().__init__()
-        self.pixbuf = self.load_wallpaper()
+        self.surface = None
+        self.surface_size = None
+        self.dark = False
         self.connect("draw", self.on_draw)
 
-    def load_wallpaper(self):
+    @staticmethod
+    def load_wallpaper(width, height):
+        import cairo
+
+        # Keep only one viewport-sized Cairo surface. Mouse moves and window
+        # exposes used to rescale the 4K image and allocate a new surface
+        # every time the desktop grid repainted.
         for path in WALLPAPER_PATHS:
-            if path.exists():
-                try:
-                    return GdkPixbuf.Pixbuf.new_from_file(str(path))
-                except Exception:
-                    pass
+            if not path.is_file():
+                continue
+            try:
+                image_format, source_w, source_h = GdkPixbuf.Pixbuf.get_file_info(str(path))
+                if image_format is None or source_w <= 0 or source_h <= 0:
+                    continue
+                scale = max(width / source_w, height / source_h)
+                draw_w, draw_h = math.ceil(source_w * scale), math.ceil(source_h * scale)
+                # Extreme aspect ratios must not decode a gigapixel-sized
+                # intermediate just to center-crop it. Use the source-sized
+                # image and a clipped Cairo transform in that unusual case.
+                if draw_w * draw_h > max(8_294_400, 2 * width * height):
+                    pixbuf = GdkPixbuf.Pixbuf.new_from_file(str(path))
+                    canvas = cairo.ImageSurface(cairo.FORMAT_RGB24, width, height)
+                    scaled = cairo.Context(canvas)
+                    scaled.translate((width - source_w * scale) / 2,
+                                     (height - source_h * scale) / 2)
+                    scaled.scale(scale, scale)
+                    Gdk.cairo_set_source_pixbuf(scaled, pixbuf, 0, 0)
+                    scaled.get_source().set_extend(cairo.EXTEND_PAD)
+                    scaled.paint()
+                    return canvas
+                pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+                    str(path), draw_w, draw_h, False)
+                cropped = pixbuf.new_subpixbuf(
+                    (draw_w - width) // 2, (draw_h - height) // 2, width, height)
+                # cairo_set_source_pixbuf creates a private CPU image surface
+                # without requiring a realised GDK window.
+                converter = cairo.Context(cairo.ImageSurface(cairo.FORMAT_RGB24, 1, 1))
+                Gdk.cairo_set_source_pixbuf(converter, cropped, 0, 0)
+                return converter.get_source().get_surface()
+            except (GLib.Error, OSError, ValueError):
+                continue
         return None
 
     def on_draw(self, widget, cr):
         width = max(1, widget.get_allocated_width())
         height = max(1, widget.get_allocated_height())
-        if not self.pixbuf:
-            cr.set_source_rgb(0.937, 0.969, 0.949)
-            cr.rectangle(0, 0, width, height)
-            cr.fill()
-            return False
-        src_w = self.pixbuf.get_width()
-        src_h = self.pixbuf.get_height()
-        scale = max(width / src_w, height / src_h)
-        draw_w = int(src_w * scale)
-        draw_h = int(src_h * scale)
-        scaled = self.pixbuf.scale_simple(draw_w, draw_h, GdkPixbuf.InterpType.BILINEAR)
-        x = int((width - draw_w) / 2)
-        y = int((height - draw_h) / 2)
-        Gdk.cairo_set_source_pixbuf(cr, scaled, x, y)
-        cr.paint()
-        cr.set_source_rgba(1, 1, 1, 0.10)
+        if self.surface_size != (width, height):
+            self.surface = None
+            self.surface = self.load_wallpaper(width, height)
+            self.surface_size = (width, height)
+        cr.save()
         cr.rectangle(0, 0, width, height)
-        cr.fill()
+        cr.clip()
+        if self.surface:
+            cr.set_source_surface(self.surface, 0, 0)
+            cr.paint()
+            tint = (0.07, 0.14, 0.12, 0.30) if self.dark else (1, 1, 1, 0.10)
+            cr.set_source_rgba(*tint)
+        else:
+            background = (0.10, 0.15, 0.13) if self.dark else (0.937, 0.969, 0.949)
+            cr.set_source_rgb(*background)
+        cr.paint()
+        cr.restore()
         return False
 
 
@@ -2392,6 +2469,7 @@ class PhoneDesktop(Gtk.Window):
         if os.environ.get("MING_REDUCED_MOTION") == "1":
             self.get_style_context().add_class("ming-reduced-motion")
         self.appearance_monitor = None
+        self.wallpaper = WallpaperCanvas()
         self.apply_desktop_theme(load_appearance_theme())
         self.set_decorated(False)
         self.set_skip_taskbar_hint(True)
@@ -2434,7 +2512,6 @@ class PhoneDesktop(Gtk.Window):
         provider.load_from_data(render_ui_css(CSS))
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider, 700)
 
-        self.wallpaper = WallpaperCanvas()
         self.fixed = Gtk.Fixed()
         self.fixed.set_hexpand(True)
         self.fixed.set_vexpand(True)
@@ -2505,6 +2582,9 @@ class PhoneDesktop(Gtk.Window):
     def apply_desktop_theme(self, theme):
         dark = theme == "dark" or (theme == "system" and system_prefers_dark())
         style = self.get_style_context()
+        self.wallpaper.dark = dark
+        if hasattr(self, "fixed"):
+            self.fixed.queue_draw()
         if dark:
             style.add_class("ming-desktop-dark")
         else:
@@ -2647,10 +2727,12 @@ class PhoneDesktop(Gtk.Window):
                 continue
             x, y = self.item_position(item)
             self.rounded_rect(cr, x, y, TILE_W - 4, TILE_H - 4, 12)
-            if is_folder:
-                cr.set_source_rgba(0.91, 0.97, 0.95, 0.68)
+            if self.wallpaper.dark:
+                cr.set_source_rgba(0.10, 0.18, 0.15, 0.94 if is_folder else 0.88)
+            elif is_folder:
+                cr.set_source_rgba(0.91, 0.97, 0.95, 0.88)
             else:
-                cr.set_source_rgba(1, 1, 1, 0.48)
+                cr.set_source_rgba(1, 1, 1, 0.78)
             cr.fill_preserve()
             cr.set_source_rgba(0.18, 0.54, 0.49, 0.26 if is_folder else 0.18)
             cr.set_line_width(1)
@@ -2684,7 +2766,10 @@ class PhoneDesktop(Gtk.Window):
             layout.set_wrap(Pango.WrapMode.WORD_CHAR)
             layout.set_ellipsize(Pango.EllipsizeMode.END)
             layout.set_font_description(Pango.FontDescription(DESKTOP_LABEL_FONT))
-            cr.set_source_rgba(0.11, 0.15, 0.13, 0.96)
+            if self.wallpaper.dark:
+                cr.set_source_rgb(0.91, 0.96, 0.94)
+            else:
+                cr.set_source_rgb(0.11, 0.15, 0.13)
             cr.move_to(x + int((TILE_W - LABEL_W) / 2), y + 49)
             PangoCairo.show_layout(cr, layout)
 
@@ -3134,16 +3219,34 @@ class PhoneDesktop(Gtk.Window):
 
     def show_folder(self, folder):
         dialog = Gtk.Dialog(title=folder.get("name", "文件夹"), transient_for=self, flags=0)
-        dialog.set_default_size(520, 420)
+        screen = self.get_screen()
+        display = self.get_display()
+        monitor = display.get_monitor_at_window(self.get_window()) if self.get_window() else None
+        workarea = monitor.get_workarea() if monitor else None
+        width = workarea.width if workarea else screen.get_width()
+        height = workarea.height if workarea else screen.get_height()
+        compact = width < 420 or height < 380
+        dialog.set_position(Gtk.WindowPosition.CENTER_ON_PARENT)
+        dialog.set_default_size(min(520, max(240, width - 32)),
+                                min(420, max(160, height - 40)))
+        dialog.get_style_context().add_class("ming-desktop")
+        dialog.get_style_context().add_class("ming-folder-dialog")
+        if self.wallpaper.dark:
+            dialog.get_style_context().add_class("ming-desktop-dark")
         area = dialog.get_content_area()
-        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6 if compact else 14)
         panel.get_style_context().add_class("folder-panel")
-        panel.set_border_width(16)
-        area.add(panel)
+        if compact:
+            panel.get_style_context().add_class("compact-folder")
+        panel.set_border_width(8 if compact else 16)
+        area.pack_start(panel, True, True, 0)
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         title = Gtk.Entry()
         title.set_text(folder.get("name", "文件夹"))
         title.get_style_context().add_class("folder-title")
+        title.set_width_chars(10)
+        title.get_accessible().set_name("文件夹名称")
+        title.connect("activate", lambda entry: self.rename_folder(folder, entry.get_text(), dialog))
         rename = Gtk.Button(label="改名")
         rename.get_style_context().add_class("folder-action")
         rename.connect("clicked", lambda _b: self.rename_folder(folder, title.get_text(), dialog))
@@ -3152,19 +3255,28 @@ class PhoneDesktop(Gtk.Window):
         panel.pack_start(header, False, False, 0)
         flow = Gtk.FlowBox()
         flow.set_selection_mode(Gtk.SelectionMode.NONE)
+        flow.set_activate_on_single_click(False)
+        flow.set_min_children_per_line(1)
         flow.set_max_children_per_line(4)
         flow.set_row_spacing(10)
         flow.set_column_spacing(10)
-        panel.pack_start(flow, True, True, 0)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_propagate_natural_height(False)
+        panel.pack_start(scroll, True, True, 0)
+        scroll.add(flow)
         for child_path in list(folder.get("children", [])):
             child = read_app(child_path)
             if not child:
                 continue
             button = Gtk.Button()
-            button.set_size_request(104, 94)
+            button_w, button_h = (82, 72) if compact else (104, 94)
+            button.set_size_request(button_w, button_h)
+            button.set_tooltip_text(child.get("name"))
+            button.get_accessible().set_name(child.get("name"))
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             child_image = Gtk.Image.new_from_icon_name(child.get("icon"), Gtk.IconSize.DIALOG)
-            child_image.set_pixel_size(ICON_SIZE)
+            child_image.set_pixel_size(24 if compact else ICON_SIZE)
             box.pack_start(child_image, True, True, 0)
             label = Gtk.Label(label=child.get("name"))
             label.set_line_wrap(True)
@@ -3176,23 +3288,32 @@ class PhoneDesktop(Gtk.Window):
             button.add(box)
             button.connect("clicked", lambda _b, app=child: self.open_item(app))
             button.connect("button-press-event", lambda w, e, app=child, f=folder, d=dialog: self.child_menu(w, e, app, f, d))
+            button.connect("popup-menu", lambda w, app=child, f=folder, d=dialog: self.child_menu(w, None, app, f, d))
             flow.add(button)
-        close = Gtk.Button(label="关闭")
-        close.connect("clicked", lambda _b: dialog.destroy())
-        panel.pack_start(close, False, False, 0)
+        if not flow.get_children():
+            empty = Gtk.Label(label="此文件夹还没有应用")
+            empty.get_style_context().add_class("dim-label")
+            panel.pack_start(empty, False, False, 0)
+        dialog.add_button("关闭", Gtk.ResponseType.CLOSE)
         dialog.show_all()
         dialog.run()
         dialog.destroy()
 
     def child_menu(self, widget, event, app, folder, dialog):
-        if getattr(event, "button", 0) != 3:
+        if event is not None and getattr(event, "button", 0) != 3:
             return False
         menu = Gtk.Menu()
+        menu.attach_to_widget(widget, None)
         move = Gtk.MenuItem(label="移到桌面")
         move.connect("activate", lambda _i: self.move_child_to_desktop(app, folder, dialog))
         menu.append(move)
         menu.show_all()
-        menu.popup_at_pointer(event)
+        if event is None:
+            menu.popup_at_widget(widget, Gdk.Gravity.SOUTH_WEST, Gdk.Gravity.NORTH_WEST,
+                                 Gtk.get_current_event())
+            menu.select_first(True)
+        else:
+            menu.popup_at_pointer(event)
         return True
 
     def rename_folder(self, folder, name, dialog):
