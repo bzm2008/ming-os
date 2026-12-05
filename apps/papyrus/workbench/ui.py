@@ -16,7 +16,7 @@ from .core import KINDS, Library, WorkbenchError, as_text, blank, from_text
 from .export import save_new
 from .office import ENGINES, export_manual, latest_copy, open_manual, open_native, work_copy
 from .theme import install, style
-from .sca import decide, desktop_ai_target, login_proof, request
+from .sca import decide, desktop_ai_target, login_proof, request, system_account_manager
 
 HELP = {
     "docx": "每行一个段落。行首加「# 」可标记小标题。",
@@ -742,10 +742,15 @@ class Workbench(Gtk.ApplicationWindow):
         run_async(lambda: decide(query, context, before), done)
 
     def settings(self, *_):
+        manager = system_account_manager()
         try:
-            subprocess.Popen(["/usr/local/bin/ming-settings", "--page", "账户"])
+            if manager is not None:
+                subprocess.Popen([str(manager)], start_new_session=True)
+            else:
+                subprocess.Popen(["/usr/local/bin/ming-settings", "--page", "账户"])
         except OSError:
             popup(self, "请在 Ming 设置登录", "打开 Ming 设置 → 账户 → Scallion 账户。")
+
 
     def legacy(self, *_):
         try:

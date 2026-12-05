@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "[09_ai_services] Installing on-demand Ming D-Bus services"
+echo "[09_ai_services] Installing on-demand Ming D-Bus services and the Scallion account manager"
 system_dir="${1:-/tmp/ming-build/system}"
 
 # GNOME Keyring provides the desktop session's D-Bus-activated Secret Service.
@@ -9,10 +9,12 @@ apt-get install -y python3-dbus python3-aiohttp python3-gi gir1.2-gtk-4.0 \
     libglib2.0-bin libsecret-tools gnome-keyring
 
 install -d -m 0755 \
+    /usr/local/bin \
     /usr/local/lib/ming-os \
     /usr/share/dbus-1/services \
     /usr/lib/systemd/user
 
+install -m 0755 "${system_dir}/ming-ai/sca-account-ui" /usr/local/bin/ming-sca-account
 install -m 0755 "${system_dir}/ming-ai/ming-ai" /usr/local/lib/ming-os/ming-ai
 install -m 0644 "${system_dir}/ming-ai/ming_sca.py" /usr/local/lib/ming-os/ming_sca.py
 install -m 0644 "${system_dir}/ming-ai/ming-ai.service" /usr/lib/systemd/user/ming-ai.service

@@ -136,3 +136,20 @@ class NativeFileTests(unittest.TestCase):
             with self.assertRaises(WorkbenchError):
                 save_new(record,path)
             self.assertEqual(path.read_bytes(), previous)
+
+
+def test_system_account_manager_only_accepts_safe_fixed_launcher(monkeypatch):
+    from types import SimpleNamespace
+    import stat
+    from workbench import sca
+
+    good = SimpleNamespace(st_mode=stat.S_IFREG | 0o755, st_uid=0)
+    monkeypatch.setattr(Path, "lstat", lambda p: good)
+    assert str(sca.system_account_manager()) == "/usr/local/bin/ming-sca-account"
+    good.st_mode = stat.S_IFLNK | 0o777
+    assert sca.system_account_manager() is None
+    good.st_mode = stat.S_IFREG | 0o775
+    assert sca.system_account_manager() is None
+    good.st_mode = stat.S_IFREG | 0o755
+    good.st_uid = 1000
+    assert sca.system_account_manager() is None

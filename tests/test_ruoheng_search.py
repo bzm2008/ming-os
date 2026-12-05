@@ -50,10 +50,12 @@ def test_broker_call_has_one_explicit_query(monkeypatch, tmp_path):
             assert method == "POST" and path == "/search"
             assert json.loads(body) == {"query":"必应中国","topic":"general","depth":"basic"}
         def getresponse(self): return self
+        def __enter__(self): return self
+        def __exit__(self, *_): pass
         status = 200
         def read(self,count): return b'{"results":[],"answer":"not displayed without sources"}'
         def close(self): pass
-    monkeypatch.setattr(host, "SearchConnection", FakeConnection)
+    monkeypatch.setattr(host, "BrokerConnection", FakeConnection)
     assert host.handle_search({"type":"search","query":"必应中国"}) == {"ok":True,"results":[],"answer":""}
 
 

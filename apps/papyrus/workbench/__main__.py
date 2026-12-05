@@ -85,6 +85,11 @@ def main():
     parser.add_argument("command", nargs="?", choices=("ui", "account", "list", "get", "create", "propose", "export", *DESIGN_COMMANDS),
                         default="ui")
     args = parser.parse_args()
+    if args.command == "account":
+        from .sca import system_account_manager
+        manager = system_account_manager()
+        if manager is not None:
+            os.execv(manager, [str(manager)])
     if args.command in ("ui", "account"):
         from .ui import main as show
         return show(account=args.command == "account")
