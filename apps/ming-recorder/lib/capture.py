@@ -1,78 +1,103 @@
-import os
 import re
 import subprocess
 import threading
+from uuid import uuid4
 
 import gi
 
 gi.require_version('Gst', '1.0')
 from gi.repository import GLib, Gst
 
-from .encoder import Encoder, OutputFile, video_stats
-from .portal import CaptureCancelled, PortalUnavailable, ScreenCast
+from .encoder import Encoder, OutputFile, has_audio_stream, video_stats
+from .portal import CaptureCancelled, PortalUnavailable, ScreenCast, explicit_x11
 
 Gst.init(None)
 
+AUDIO_MODES = {'none', 'system', 'mic'}
+DEVICE_NAME = re.compile(r'[A-Za-z0-9_.-]{1,200}\Z')
+
+
+class AudioUnavailable(RuntimeError):
+    pass
+
 
 class Capture:
-    def __init__(self, destination, on_error):
+    def __init__(self, destination, on_error, *, audio='none', audio_device=None, allow_x11_fallback=False):
+        if audio not in AUDIO_MODES:
+            raise ValueError('Unsupported recording audio mode.')
+        if audio_device is not None and (audio == 'none' or not isinstance(audio_device, str)
+                                         or not DEVICE_NAME.fullmatch(audio_device)):
+            raise ValueError('Invalid recording audio device.')
         self.destination = destination
         self.on_error = on_error
+        self.audio = audio
+        self.audio_device = audio_device
+        self.allow_x11_fallback = allow_x11_fallback
         self.lock = threading.RLock()
         self.cancel_event = threading.Event()
         self.stop_event = threading.Event()
         self.state = 'idle'
+        self.warning = None
         self.thread = None
         self.pipeline = None
         self.bus = None
+        self._desired_pause = False
 
     @staticmethod
     def source_description():
-        if (os.environ.get('DISPLAY') and os.environ.get('XDG_SESSION_TYPE') != 'wayland'
-                and not os.environ.get('WAYLAND_DISPLAY')):
+        if explicit_x11():
             return 'ximagesrc use-damage=false show-pointer=true ! '
         return 'pipewiresrc do-timestamp=true ! '
 
     @staticmethod
-    def audio_description():
-        monitor = None
+    def pactl(*args):
+        return subprocess.run(
+            ['pactl', *args], check=True, capture_output=True, text=True, timeout=3,
+        ).stdout
+
+    def audio_description(self):
+        if self.audio == 'none':
+            return ''
         try:
-            result = subprocess.run(
-                ['pactl', 'list', 'short', 'sources'], check=True,
-                capture_output=True, text=True, timeout=3,
-            )
-            sources = (line.split('\t') for line in result.stdout.splitlines())
-            monitor = next((fields[1] for fields in sources
-                            if len(fields) > 1 and fields[1].endswith('.monitor')), None)
-        except (FileNotFoundError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            pass
-        if monitor and re.fullmatch(r'[a-zA-Z0-9_.-]+', monitor):
-            source = f'pulsesrc device="{monitor}" do-timestamp=true'
-        else:
-            source = 'audiotestsrc is-live=true wave=silence'
-        return (source + ' ! queue ! audioconvert ! audioresample ! '
+            sources = {line.split('\t')[1] for line in self.pactl('list', 'short', 'sources').splitlines()
+                       if len(line.split('\t')) > 1}
+            if self.audio_device:
+                name = self.audio_device
+            elif self.audio == 'system':
+                name = self.pactl('get-default-sink').strip() + '.monitor'
+            else:
+                name = self.pactl('get-default-source').strip()
+        except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            raise AudioUnavailable('The requested audio service is unavailable.') from error
+
+        # No fallback between audio modes: switching to a mic or a monitor is a
+        # new user decision, and silently adding fake audio hides a real failure.
+        monitor = name.endswith('.monitor')
+        if not DEVICE_NAME.fullmatch(name) or name not in sources or monitor != (self.audio == 'system'):
+            if self.audio == 'system':
+                raise AudioUnavailable('The selected system output monitor is unavailable.')
+            raise AudioUnavailable('The selected microphone is unavailable.')
+        return (f'pulsesrc device="{name}" do-timestamp=true ! '
+                'queue max-size-time=250000000 max-size-buffers=8 max-size-bytes=262144 leaky=downstream ! '
+                'audioconvert ! audioresample ! '
                 'audio/x-raw,format=S16LE,rate=48000,channels=2 ! mux. ')
 
     def start(self):
         with self.lock:
-            if self.state not in ('idle', 'finished', 'error'):
+            if self.state not in ('idle', 'finished', 'error') or (self.thread and self.thread.is_alive()):
                 raise RuntimeError('A recording is already active.')
             self.cancel_event.clear()
             self.stop_event.clear()
+            self._desired_pause = False
+            self.warning = None
             self.state = 'starting'
-            self.thread = threading.Thread(target=self._record, daemon=True)
+            self.thread = threading.Thread(target=self._record, name='ming-recorder-capture', daemon=True)
             self.thread.start()
 
     def pause(self):
         with self.lock:
-            if self.state == 'recording':
-                if self.pipeline and self.pipeline.set_state(Gst.State.PAUSED) == Gst.StateChangeReturn.FAILURE:
-                    raise RuntimeError('Capture source could not pause.')
-                self.state = 'paused'
-            elif self.state == 'paused':
-                if self.pipeline and self.pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
-                    raise RuntimeError('Capture source could not resume.')
-                self.state = 'recording'
+            if self.state in ('recording', 'paused'):
+                self._desired_pause = not self._desired_pause
 
     def stop(self):
         with self.lock:
@@ -80,37 +105,84 @@ class Capture:
                 self.cancel_event.set()
             self.stop_event.set()
 
+    @staticmethod
+    def pipeline_description(source, audio, fd):
+        return (
+            source + 'videoconvertscale ! videorate ! '
+            'video/x-raw,format=I420,framerate=30/1,width=(int)[2,1920],height=(int)[2,1080] ! '
+            'tee name=capture '
+            'capture. ! queue max-size-time=250000000 max-size-bytes=8388608 '
+            'max-size-buffers=3 leaky=downstream ! mux. '
+            'capture. ! queue leaky=downstream max-size-buffers=1 max-size-bytes=4194304 '
+            'max-size-time=150000000 ! videorate drop-only=true ! video/x-raw,framerate=10/1 ! '
+            'videoconvertscale ! video/x-raw,format=RGBA,width=480,height=270 '
+            '! appsink name=preview_sink max-buffers=1 drop=true sync=false wait-on-eos=false '
+            + audio + 'matroskamux name=mux streamable=true ! fdsink fd=' + str(fd) + ' sync=false'
+        )
+
+    def _change_pause(self, pipeline):
+        with self.lock:
+            desired = self._desired_pause
+            effective = self.state == 'paused'
+        if desired != effective:
+            target = Gst.State.PAUSED if desired else Gst.State.PLAYING
+            if pipeline.set_state(target) == Gst.StateChangeReturn.FAILURE:
+                raise RuntimeError('Capture could not change its pause state.')
+            with self.lock:
+                self.state = 'paused' if desired else 'recording'
+
+    @staticmethod
+    def _bus_error(message):
+        error, _debug = message.parse_error()
+        return RuntimeError(error.message)
+
+    @staticmethod
+    def _end_pipeline(pipeline, bus):
+        # Source tasks can be blocked on a full encoder pipe. Do not send EOS
+        # synchronously on the worker's control path; bound the wait for it.
+        def send_eos(element, _context):
+            element.send_event(Gst.Event.new_eos())
+
+        pipeline.set_state(Gst.State.PLAYING)
+        pipeline.call_async(send_eos, None)
+        message = bus.timed_pop_filtered(8 * Gst.SECOND, Gst.MessageType.EOS | Gst.MessageType.ERROR)
+        if not message:
+            raise RuntimeError('Capture did not finish before the timeout.')
+        if message.type == Gst.MessageType.ERROR:
+            raise Capture._bus_error(message)
+
     def _record(self):
-        context = GLib.MainContext.new()
-        context.push_thread_default()
-        portal = None
-        encoder = output = None
+        context = None
+        context_pushed = False
+        portal = encoder = output = pipeline = None
+        failure = None
+        final = 'error'
         try:
+            context = GLib.MainContext.new()
+            context.push_thread_default()
+            context_pushed = True
+            output = OutputFile(self.destination, overwrite=False)
+            output.__enter__()
+            if output.destination.exists() or output.destination.is_symlink():
+                raise FileExistsError('The recording destination already exists.')
             source = self.source_description()
             if source.startswith(('pipewiresrc', 'ximagesrc')):
-                portal = ScreenCast(context, self.cancel_event.is_set)
                 try:
+                    portal = ScreenCast(context, self.cancel_event.is_set)
                     fd, node_id = portal.open_stream()
                     source = f'pipewiresrc fd={fd} path={node_id} do-timestamp=true ! '
                 except PortalUnavailable:
-                    if not source.startswith('ximagesrc'):
+                    if not (self.allow_x11_fallback and explicit_x11() and source.startswith('ximagesrc')):
                         raise
+                    if portal:
+                        portal.__exit__(None, None, None)
+                        portal = None
             if self.cancel_event.is_set():
                 raise CaptureCancelled()
-            output = OutputFile(self.destination).__enter__()
-            encoder = Encoder(output.path)
+            audio = self.audio_description()
+            encoder = Encoder(output.path, audio=bool(audio))
             pipeline = Gst.parse_launch(
-                source + 'tee name=capture capture. ! queue max-size-time=300000000 max-size-buffers=8 ! '
-                'videoconvert ! videoscale ! videorate ! '
-                'video/x-raw,format=I420,framerate=30/1,width=(int)[2,1920],height=(int)[2,1080] '
-                '! queue max-size-buffers=8 ! '
-                'mux. capture. ! queue leaky=downstream max-size-buffers=2 ! '
-                'videorate drop-only=true ! video/x-raw,framerate=10/1 ! '
-                'videoconvertscale ! video/x-raw,format=RGBA,width=480,height=270 '
-                '! appsink name=preview_sink max-buffers=1 drop=true sync=false wait-on-eos=false '
-                + self.audio_description() +
-                'matroskamux name=mux streamable=true ! fdsink fd=' + str(encoder.process.stdin.fileno()) +
-                ' sync=false'
+                self.pipeline_description(source, audio, encoder.process.stdin.fileno())
             )
             with self.lock:
                 self.pipeline = pipeline
@@ -124,73 +196,106 @@ class Capture:
                 if startup_result == Gst.StateChangeReturn.FAILURE:
                     raise RuntimeError('GStreamer could not start the capture pipeline.')
                 self.state = 'recording'
-            message = None
-            while not self.stop_event.is_set() and not self.cancel_event.is_set():
-                if portal:
-                    portal.dispatch()
-                    if portal.closed:
-                        raise RuntimeError('The desktop ended screen sharing.')
-                if encoder.process.poll() is not None:
-                    raise RuntimeError(encoder.error())
-                message = self.bus.timed_pop_filtered(
-                    100 * Gst.MSECOND, Gst.MessageType.ERROR | Gst.MessageType.EOS
-                )
-                if message:
-                    if message.type == Gst.MessageType.ERROR:
-                        error, debug = message.parse_error()
-                        raise RuntimeError(f'{error.message} {debug or ""}'.strip())
-                    break
-            if self.cancel_event.is_set():
-                raise CaptureCancelled()
+
+            eos = False
+            try:
+                while not self.stop_event.is_set():
+                    if portal:
+                        portal.dispatch()
+                        if portal.closed:
+                            raise RuntimeError('The desktop ended screen sharing.')
+                    if encoder.process.poll() is not None:
+                        raise RuntimeError(encoder.error())
+                    self._change_pause(pipeline)
+                    message = self.bus.timed_pop_filtered(
+                        100 * Gst.MSECOND, Gst.MessageType.ERROR | Gst.MessageType.EOS)
+                    if message:
+                        if message.type == Gst.MessageType.ERROR:
+                            raise self._bus_error(message)
+                        eos = True
+                        break
+                with self.lock:
+                    paused = self.state == 'paused'
+                # Do not restart a paused screen or microphone after Stop.
+                # Closing the raw producer gives FFmpeg EOF to finalize.
+                if not eos and not paused:
+                    self._end_pipeline(pipeline, self.bus)
+            except Exception as error:
+                failure = error
+
             with self.lock:
                 self.state = 'finishing'
-            if not message:
-                pipeline.set_state(Gst.State.PLAYING)
-                pipeline.send_event(Gst.Event.new_eos())
-                message = self.bus.timed_pop_filtered(10 * Gst.SECOND, Gst.MessageType.EOS | Gst.MessageType.ERROR)
-            if not message:
-                raise RuntimeError('Capture did not finish before the timeout.')
-            if message.type == Gst.MessageType.ERROR:
-                error, debug = message.parse_error()
-                raise RuntimeError(f'{error.message} {debug or ""}'.strip())
-            pipeline.set_state(Gst.State.NULL)
-            with self.lock:
-                self.pipeline = None
-            encoder.finish()
-            if int(video_stats(output.path).get('nb_frames', 0)) <= 0:
-                raise RuntimeError('No screen frames were recorded.')
-            output.publish()
-            with self.lock:
-                self.state = 'finished'
-        except CaptureCancelled:
-            with self.lock:
-                self.state = 'idle'
-        except Exception as error:
-            with self.lock:
-                self.state = 'error'
-            self.on_error(str(error))
-        finally:
-            with self.lock:
-                pipeline = self.pipeline
                 self.pipeline = None
                 self.bus = None
-            if pipeline:
-                pipeline.set_state(Gst.State.NULL)
-            if encoder:
-                encoder.__exit__(None, None, None)
-            if output:
-                output.__exit__(None, None, None)
-            if portal:
-                portal.__exit__(None, None, None)
-            context.pop_thread_default()
+            # If a source or portal disappears, closing the producer and
+            # letting FFmpeg read EOF can still yield a usable prefix.
+            pipeline.set_state(Gst.State.NULL)
+            pipeline = None
+            try:
+                encoder.finish()
+            except Exception as error:
+                failure = failure or error
+            try:
+                if int(video_stats(output.path).get('nb_frames', 0)) <= 0:
+                    raise RuntimeError('No screen frames were recorded.')
+            except Exception as error:
+                raise (failure or error) from None
+            warnings = []
+            if audio:
+                try:
+                    if not has_audio_stream(output.path):
+                        warnings.append('The selected audio source produced no audio; the video was kept.')
+                except (OSError, subprocess.SubprocessError):
+                    warnings.append('The audio track could not be verified; the video was kept.')
+            try:
+                self.destination = output.publish()
+            except FileExistsError:
+                # If another writer won the race after recording started, keep
+                # the playable clip under a fresh name in the chosen directory.
+                destination = output.destination
+                output.destination = destination.with_stem(destination.stem + '-' + uuid4().hex[:8])
+                self.destination = output.publish()
+                warnings.append('The requested filename was taken; kept the recording under a new name.')
+            if failure is not None:
+                warnings.append(f'Recording interrupted; saved the playable portion. {failure}')
+            self.warning = ' '.join(warnings) or None
+            final = 'finished'
+        except CaptureCancelled:
+            final = 'idle'
+        except Exception as error:
+            failure = error
+        finally:
+            with self.lock:
+                self.pipeline = None
+                self.bus = None
+            cleanups = [
+                (lambda: pipeline.set_state(Gst.State.NULL)) if pipeline else None,
+                (lambda: encoder.__exit__(None, None, None)) if encoder else None,
+                (lambda: output.__exit__(None, None, None)) if output else None,
+                (lambda: portal.__exit__(None, None, None)) if portal else None,
+                context.pop_thread_default if context_pushed else None,
+            ]
+            for cleanup in cleanups:
+                if cleanup:
+                    try:
+                        cleanup()
+                    except Exception as error:
+                        failure = failure or error
+            with self.lock:
+                self.state = final
+            if final == 'error':
+                self.on_error(str(failure) if failure else 'Capture failed.')
 
     def preview_frame(self):
         with self.lock:
             if self.pipeline is None:
                 return None
             sink = self.pipeline.get_by_name('preview_sink')
+        if sink is None:
+            return None
         sample = sink.emit('try-pull-sample', 0)
         if sample:
             buffer = sample.get_buffer()
-            return GLib.Bytes.new(buffer.extract_dup(0, buffer.get_size()))
+            if buffer.get_size() == 480 * 270 * 4:
+                return GLib.Bytes.new(buffer.extract_dup(0, buffer.get_size()))
         return None

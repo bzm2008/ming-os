@@ -42,6 +42,8 @@ class CaptureSelectionTests(unittest.TestCase):
         portal.open_stream.return_value = (3, 42)
         encoder_factory = MagicMock()
         output_factory = MagicMock()
+        output_factory.return_value.destination = Path('capture.mp4')
+        output_factory.return_value.path = Path('capture.tmp')
         playing = threading.Event()
         release_startup = threading.Event()
 
@@ -69,7 +71,8 @@ class CaptureSelectionTests(unittest.TestCase):
         self.assertFalse(capture.thread.is_alive())
         self.assertEqual(capture.state, 'idle')
         on_error.assert_not_called()
-        output_factory.return_value.__enter__.return_value.publish.assert_not_called()
+        output_factory.return_value.publish.assert_not_called()
+        output_factory.return_value.__exit__.assert_called_once()
         encoder_factory.return_value.finish.assert_not_called()
         pipeline.set_state.assert_called_with(gst.State.NULL)
         portal.__exit__.assert_called_once()
@@ -82,7 +85,7 @@ class CaptureSelectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / 'capture.mp4'
             errors = []
-            capture = Capture(output, errors.append)
+            capture = Capture(output, errors.append, audio='system')
             with patch.object(Capture, 'source_description', return_value=(
                 'videotestsrc num-buffers=45 is-live=true ! video/x-raw,width=320,height=180,framerate=30/1 ! '
             )), patch.object(Capture, 'audio_description', return_value=(

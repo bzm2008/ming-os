@@ -43,10 +43,13 @@ readonly REQUIRED_DESKTOP_RUNTIME_PACKAGES=(
     pipewire-alsa
     gstreamer1.0-pipewire
     xdg-desktop-portal
+    xdg-desktop-portal-gtk
+    xfce4-screenshooter
     gstreamer1.0-plugins-base
     gstreamer1.0-plugins-good
     ffmpeg
     python3-mlt
+    libmlt-data
     wireplumber
     pulseaudio-utils
     alsa-utils
@@ -96,7 +99,7 @@ run_optional_step() {
 install_ming_recorder() {
     local source=/tmp/ming-build/apps/ming-recorder
     local target=/usr/local/lib/ming-os/ming-recorder
-    [[ -s "${source}/main.py" && -s "${source}/lib/capture.py" ]] || {
+    [[ -s "${source}/main.py" && -s "${source}/lib/capture.py" && -s "${source}/lib/screenshot.py" ]] || {
         echo "[ERROR] Ming Recorder source is incomplete: ${source}" >&2
         return 1
     }
