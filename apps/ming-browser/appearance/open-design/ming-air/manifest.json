@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "od-design-system-project/v1",
+  "id": "ming-air",
+  "name": "Ming Air · 清岚",
+  "category": "Productivity & SaaS",
+  "description": "A light mint-and-mist visual system for native browser chrome and a task-focused AI sidebar.",
+  "source": {
+    "type": "bundled",
+    "origin": "Ming OS custom design, adapted from OpenDesign Neutral Modern baseline (de4359c)"
+  },
+  "files": { "design": "DESIGN.md", "tokens": "tokens.css" }
+}

@@ -1,0 +1,213 @@
+diff --git a/browser/base/content/aboutRuoheng.css b/browser/base/content/aboutRuoheng.css
+new file mode 100644
+index 0000000..b2eb3fa
+--- /dev/null
++++ b/browser/base/content/aboutRuoheng.css
+@@ -0,0 +1,46 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++:root {
++  color-scheme: light dark;
++  font: message-box;
++}
++
++body {
++  margin: 0;
++  color: CanvasText;
++  background: Canvas;
++  line-height: 1.65;
++}
++
++main {
++  box-sizing: border-box;
++  inline-size: min(43rem, 100%);
++  margin-inline: auto;
++  padding: clamp(1.2rem, 6vw, 4rem);
++}
++
++.eyebrow {
++  font-weight: 600;
++}
++
++h1 {
++  margin-block: 0.25em;
++  line-height: 1.2;
++}
++
++details {
++  border-block-start: 1px solid GrayText;
++  margin-block-start: 1.5rem;
++  padding-block-start: 1rem;
++}
++
++summary {
++  cursor: pointer;
++}
++
++summary:focus-visible {
++  outline: 2px solid Highlight;
++  outline-offset: 3px;
++}
+diff --git a/browser/base/content/aboutRuoheng.html b/browser/base/content/aboutRuoheng.html
+new file mode 100644
+index 0000000..e8467f8
+--- /dev/null
++++ b/browser/base/content/aboutRuoheng.html
+@@ -0,0 +1,33 @@
++<!doctype html>
++<!-- This Source Code Form is subject to the terms of the Mozilla Public
++   - License, v. 2.0. If a copy of the MPL was not distributed with this
++   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
++<html lang="zh-CN">
++  <head>
++    <meta charset="utf-8">
++    <meta name="viewport" content="width=device-width, initial-scale=1">
++    <meta name="color-scheme" content="light dark">
++    <meta http-equiv="Content-Security-Policy"
++          content="default-src 'none'; style-src chrome:; base-uri 'none'; form-action 'none'">
++    <title>若蘅工作台</title>
++    <link rel="stylesheet" href="chrome://browser/content/aboutRuoheng.css">
++  </head>
++  <body>
++    <main>
++      <p class="eyebrow">若蘅 · Gecko ESR 原生入口</p>
++      <h1>若蘅工作台</h1>
++      <p>这是浏览器内置的本地页面，不依赖扩展。</p>
++      <p>
++        原生入口原型仅展示此页面，尚未连接 AI 服务，不读取标签页或账号。
++      </p>
++      <details>
++        <summary>查看入口与权限说明</summary>
++        <ul>
++          <li>可从工具菜单打开，或在地址栏输入 <code>about:ruoheng</code>。</li>
++          <li>此页面不执行脚本，也不会联网或访问网页内容。</li>
++          <li>此原型不替代已经存在的若蘅 AI 扩展或其他应用。</li>
++        </ul>
++      </details>
++    </main>
++  </body>
++</html>
+diff --git a/browser/base/content/browser-menubar.inc b/browser/base/content/browser-menubar.inc
+index 01bca4e..3014843 100644
+--- a/browser/base/content/browser-menubar.inc
++++ b/browser/base/content/browser-menubar.inc
+@@ -339,6 +339,9 @@
+                         key="key_openAddons"
+                         command="Tools:Addons" data-l10n-id="menu-tools-extensions-and-themes"/>
+ 
++              <menuitem id="menu_openRuoheng"
++                        data-l10n-id="menu-tools-ruoheng"/>
++
+               <!-- only one of sync-setup, sync-enable, sync-unverifieditem, sync-syncnowitem or sync-reauthitem will be showing at once -->
+               <menuitem id="sync-setup"
+                         class="sync-ui-item"
+diff --git a/browser/base/content/browser-menubar.js b/browser/base/content/browser-menubar.js
+index 61ae54a..da5b809 100644
+--- a/browser/base/content/browser-menubar.js
++++ b/browser/base/content/browser-menubar.js
+@@ -65,6 +65,11 @@ document.addEventListener(
+           undoCloseWindow(0);
+           break;
+ 
++        // == tools-menu ==
++        case "menu_openRuoheng":
++          openTrustedLinkIn("about:ruoheng", "tab");
++          break;
++
+         // == menu_HelpPopup ==
+         // (Duplicated in PanelUI._onHelpCommand)
+         case "menu_openHelp":
+diff --git a/browser/base/jar.mn b/browser/base/jar.mn
+index ad10fe2..fad1a76 100644
+--- a/browser/base/jar.mn
++++ b/browser/base/jar.mn
+@@ -13,6 +13,8 @@ browser.jar:
+         content/browser/aboutRobots.xhtml             (content/aboutRobots.xhtml)
+         content/browser/aboutRobots.js                (content/aboutRobots.js)
+         content/browser/aboutRobots.css               (content/aboutRobots.css)
++        content/browser/aboutRuoheng.html             (content/aboutRuoheng.html)
++        content/browser/aboutRuoheng.css              (content/aboutRuoheng.css)
+         content/browser/logos/etp-mobile.svg          (content/logos/etp-mobile.svg)
+         content/browser/logos/fxa-logo.svg            (content/logos/fxa-logo.svg)
+         content/browser/logos/lockwise.svg            (content/logos/lockwise.svg)
+diff --git a/browser/components/about/AboutRedirector.cpp b/browser/components/about/AboutRedirector.cpp
+index bf9ca09..b997412 100644
+--- a/browser/components/about/AboutRedirector.cpp
++++ b/browser/components/about/AboutRedirector.cpp
+@@ -93,6 +93,9 @@ static const RedirEntry kRedirMap[] = {
+     {"robots", "chrome://browser/content/aboutRobots.xhtml",
+      nsIAboutModule::URI_SAFE_FOR_UNTRUSTED_CONTENT |
+          nsIAboutModule::ALLOW_SCRIPT},
++    {"ruoheng", "chrome://browser/content/aboutRuoheng.html",
++     nsIAboutModule::URI_SAFE_FOR_UNTRUSTED_CONTENT |
++         nsIAboutModule::URI_MUST_LOAD_IN_CHILD},
+     {"sessionrestore", "chrome://browser/content/aboutSessionRestore.xhtml",
+      nsIAboutModule::ALLOW_SCRIPT | nsIAboutModule::HIDE_FROM_ABOUTABOUT |
+          nsIAboutModule::IS_SECURE_CHROME_UI},
+diff --git a/browser/components/about/components.conf b/browser/components/about/components.conf
+index e0a87d4..a6164ff 100644
+--- a/browser/components/about/components.conf
++++ b/browser/components/about/components.conf
+@@ -27,6 +27,7 @@ pages = [
+     'restartrequired',
+     'rights',
+     'robots',
++    'ruoheng',
+     'sessionrestore',
+     'settings',
+     'tabcrashed',
+diff --git a/browser/components/about/test/unit/test_ruohengAbout.js b/browser/components/about/test/unit/test_ruohengAbout.js
+new file mode 100644
+index 0000000..3e4add1
+--- /dev/null
++++ b/browser/components/about/test/unit/test_ruohengAbout.js
+@@ -0,0 +1,23 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++add_task(function test_ruoheng_is_a_scriptless_content_about_page() {
++  const uri = Services.io.newURI("about:ruoheng");
++  const contract = "@mozilla.org/network/protocol/about;1?what=ruoheng";
++  const module = Cc[contract].getService(Ci.nsIAboutModule);
++  Assert.equal(
++    module.getURIFlags(uri),
++    Ci.nsIAboutModule.URI_SAFE_FOR_UNTRUSTED_CONTENT |
++      Ci.nsIAboutModule.URI_MUST_LOAD_IN_CHILD,
++    "Ruoheng must load with a content principal and without script privileges"
++  );
++
++  const chromeURI = Services.io.newURI(
++    "chrome://browser/content/aboutRuoheng.html"
++  );
++  const chromeReg = Cc["@mozilla.org/chrome/chrome-registry;1"].getService(
++    Ci.nsIChromeRegistry
++  );
++  Assert.ok(chromeReg.convertChromeURL(chromeURI), "HTML is in the browser package");
++});
+diff --git a/browser/components/about/test/unit/xpcshell.toml b/browser/components/about/test/unit/xpcshell.toml
+index ca8f2d2..9c59232 100644
+--- a/browser/components/about/test/unit/xpcshell.toml
++++ b/browser/components/about/test/unit/xpcshell.toml
+@@ -4,3 +4,5 @@ head =  ''
+ firefox-appdir = "browser"
+ 
+ ["test_getURIFlags.js"]
++
++["test_ruohengAbout.js"]
+diff --git a/browser/locales/en-US/browser/menubar.ftl b/browser/locales/en-US/browser/menubar.ftl
+index 016a612..832fb88 100644
+--- a/browser/locales/en-US/browser/menubar.ftl
++++ b/browser/locales/en-US/browser/menubar.ftl
+@@ -266,6 +266,9 @@ menu-tools-downloads =
+ menu-tools-extensions-and-themes =
+     .label = Extensions and Themes
+     .accesskey = E
++menu-tools-ruoheng =
++    .label = Ruoheng Workbench
++    .accesskey = R
+ menu-tools-fxa-sign-in2 =
+     .label = Sign In
+     .accesskey = g

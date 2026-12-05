@@ -1,4 +1,8 @@
 const toolNames = new Map(Object.entries({
+  browser_capabilities: '查看浏览器能力',
+  browser_open_link: '等待确认打开网页',
+  browser_open_briefing: '等待确认打开资料工作区',
+  browser_search_web: '等待确认在浏览器中搜索',
   bash: '运行命令',
   read: '读取文件',
   edit: '修改文件',

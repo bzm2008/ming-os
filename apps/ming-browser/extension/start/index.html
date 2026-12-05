@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>若蘅浏览器 · 起始页</title>
+  <link rel="icon" href="ruoheng-browser.png" type="image/png">
+  <link rel="stylesheet" href="start.css">
+  <script defer src="start.js"></script>
+  <script defer src="favorites.js"></script>
+</head>
+<body>
+  <a href="#query" class="skip-link">跳到搜索</a>
+  <header>
+    <div class="brand"><img src="ruoheng-browser.png" width="34" height="34" alt=""> <span>若蘅浏览器</span></div>
+    <a class="header-link" href="#browser-tools">快捷键</a>
+  </header>
+  <main>
+    <section class="search-block" aria-labelledby="welcome">
+      <span class="eyebrow">起始页</span>
+      <h1 id="welcome">搜索网页</h1>
+      <form id="search-form" role="search" action="https://cn.bing.com/search" method="get">
+        <label class="sr" for="query">搜索网页</label>
+        <div class="search-field">
+          <button id="open-ruoheng" type="button" title="打开若蘅助手" aria-label="打开若蘅助手" hidden>
+            <img src="../icons/ruoheng-assistant.png" width="32" height="32" alt="">
+          </button>
+          <img class="offline-ruoheng" src="ruoheng-browser.png" width="32" height="32" alt="" hidden>
+          <svg class="search-glyph" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg>
+          <input id="query" name="q" type="search" placeholder="输入关键词" maxlength="256" autocomplete="off" required>
+          <button id="search-button" type="submit">搜索</button>
+        </div>
+      </form>
+      <p id="search-status" class="status" role="status" aria-live="polite"></p>
+      <p id="offline-tip" class="status" hidden>首次启动若蘅后，按 Ctrl+T 可以打开带助手的起始页。</p>
+    </section>
+    <section class="sites" aria-labelledby="site-heading">
+      <div class="section-title">
+        <h2 id="site-heading">常用网站</h2>
+      </div>
+      <ul class="site-list" id="sites">
+        <li><a href="https://sca-hub.cn/"><span class="badge teal" aria-hidden="true">青</span><span>Scallion</span></a></li>
+        <li><a href="https://github.com/bzm2008/ming-os"><span class="badge blue" aria-hidden="true">铭</span><span>Ming OS</span></a></li>
+        <li><a href="https://map.baidu.com/"><span class="badge amber" aria-hidden="true">地</span><span>地图</span></a></li>
+        <li><a href="https://mail.qq.com/"><span class="badge violet" aria-hidden="true">信</span><span>邮箱</span></a></li>
+        <li id="site-add-card" hidden>
+          <button type="button" id="toggle-edit" class="site-add" aria-controls="edit-panel" aria-expanded="false">
+            <span class="add-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>
+            <span>添加网站</span>
+          </button>
+        </li>
+      </ul>
+      <section id="edit-panel" aria-labelledby="edit-title" hidden>
+        <h3 id="edit-title">添加常用网站</h3>
+        <form id="site-form">
+          <label for="site-name">网站名称</label>
+          <input id="site-name" type="text" maxlength="28" autocomplete="off" required>
+          <label for="site-url">网站地址（HTTPS）</label>
+          <input id="site-url" type="url" maxlength="512" placeholder="https://example.com/" autocomplete="off" required>
+          <div class="edit-actions"><button type="submit">保存网站</button> <button type="button" id="cancel-edit" class="quiet">取消</button></div>
+        </form>
+      </section>
+      <p id="site-status" class="status" role="status" aria-live="polite"></p>
+    </section>
+    <section class="favorites" aria-labelledby="favorites-title">
+      <div class="section-title">
+        <h2 id="favorites-title">个人收藏</h2>
+        <button type="button" class="bookmark-hide" id="favorites-hide" hidden>隐藏收藏</button>
+      </div>
+      <div class="favorites-summary">
+        <p id="favorites-note" class="favorites-note">打开新标签页，即可在这里显示你的浏览器书签。</p>
+        <button type="button" class="bookmark-connect" id="favorites-connect" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.6 5.5 6.1.8-4.4 4.4 1 6.1-5.3-2.8-5.3 2.8 1-6.1-4.4-4.4 6.1-.8z"/></svg>
+          <span>显示浏览器书签</span>
+        </button>
+      </div>
+      <ul id="favorites-list" class="favorites-list" hidden></ul>
+      <p id="favorites-status" class="status" role="status" aria-live="polite"></p>
+    </section>
+    <section class="tools" id="browser-tools" tabindex="-1" aria-labelledby="tools-title">
+      <h2 id="tools-title">浏览器快捷键</h2>
+      <dl>
+        <div><dt>书签</dt><dd><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>O</kbd></dd></div>
+        <div><dt>历史</dt><dd><kbd>Ctrl</kbd> + <kbd>H</kbd></dd></div>
+        <div><dt>下载</dt><dd><kbd>Ctrl</kbd> + <kbd>J</kbd></dd></div>
+      </dl>
+    </section>
+  </main>
+</body>
+</html>

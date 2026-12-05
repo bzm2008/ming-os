@@ -1690,12 +1690,10 @@ class DesktopPolishContractTests(unittest.TestCase):
         self.assertIn("manifest=$(find_cached_manifest)", major)
 
     def test_firefox_has_a_vm_safe_wrapper_without_retired_spark_runtime(self):
-        for marker in [
-            "homepage=/usr/share/ming-os/homepage/index.html",
-            'if [[ "$#" -eq 0 ]]',
-            "firefox_args=(--new-instance)",
-        ]:
-            self.assertIn(marker, self.apps)
+        wrapper = self.apps.split("<< 'MINGFIREFOX'\n", 1)[1].split("\nMINGFIREFOX", 1)[0]
+        self.assertIn("firefox_args=(--new-instance)", wrapper)
+        self.assertIn('exec firefox-esr "${firefox_args[@]}" "$@"', wrapper)
+        self.assertNotIn("file://", wrapper)
         self.assertNotIn("ming-spark-store", self.apps)
         self.assertNotIn("MING_SPARK_LOG", self.apps)
 
