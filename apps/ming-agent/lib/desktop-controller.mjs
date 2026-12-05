@@ -1,3 +1,4 @@
+import { browserToolNames } from './ming-browser.mjs';
 import { EventEmitter, once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -12,12 +13,14 @@ import { desktopDirectory, desktopId } from './state.mjs';
 import { isPrivateFile } from './private-path.mjs';
 import { TaskStore } from './tasks.mjs';
 import { desktopFailureMessage } from './desktop-errors.mjs';
+import { papyrusToolNames } from './papyrus.mjs';
 
 const launcher = fileURLToPath(new URL('../bin/pi', import.meta.url));
 const windowsLauncher = fileURLToPath(new URL('../bin/launch.mjs', import.meta.url));
 const terminalStatuses = ['completed', 'failed', 'stopped'];
 const tools = new Set(['create_app', 'delete_app', 'delegate_task', 'edit_app', 'get_task_status', 'list_apps', 'list_tasks',
   'preview_app', 'propose_goal', 'read', 'react_to_message', 'rerun_task', 'search_web']);
+for (const name of [...papyrusToolNames, ...browserToolNames]) tools.add(name);
 const toolCallPattern = /^[a-zA-Z0-9_.|:-]{1,512}$/;
 
 function agentFields(agentId, agentDepth, parentAgentId) {

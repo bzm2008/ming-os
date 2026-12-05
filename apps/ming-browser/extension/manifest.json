@@ -1,30 +1,56 @@
 {
   "manifest_version": 2,
-  "name": "Ming AI 侧边栏",
-  "version": "0.2.0",
-  "description": "在你选择的网页上提问，通过 Ming OS AI 服务分析内容。",
+  "name": "若蘅",
+  "version": "0.7.2",
+  "description": "若蘅浏览器内置助手，可在你授权时读页面、搜索和改写。",
   "browser_specific_settings": {
     "gecko": {
       "id": "ming-browser@ming-os",
       "strict_min_version": "140.0",
       "data_collection_permissions": {
-        "required": ["websiteContent", "websiteActivity", "personalCommunications"]
+        "required": [
+          "websiteContent",
+          "websiteActivity",
+          "personalCommunications"
+        ]
       }
     }
   },
-  "permissions": ["activeTab", "nativeMessaging"],
+  "permissions": [
+    "activeTab",
+    "nativeMessaging",
+    "search",
+    "storage"
+  ],
   "incognito": "not_allowed",
-  "icons": {"48": "icons/ming-browser.svg"},
+  "icons": {
+    "96": "icons/ruoheng-assistant.png"
+  },
   "browser_action": {
-    "default_title": "授权当前页面并打开 Ming AI",
-    "default_icon": "icons/ming-browser.svg",
+    "default_title": "若蘅：打开助手并授权当前页",
+    "default_icon": "icons/ruoheng-assistant.png",
     "default_area": "navbar"
   },
   "sidebar_action": {
-    "default_title": "Ming AI",
+    "default_title": "若蘅",
     "default_panel": "sidebar/index.html",
-    "default_icon": "icons/ming-browser.svg",
+    "default_icon": "icons/ruoheng-assistant.png",
     "open_at_install": false
   },
-  "background": {"scripts": ["background.js"], "persistent": false}
+  "background": {
+    "scripts": [
+      "background.js",
+      "first-launch.js"
+    ],
+    "persistent": false
+  },
+  "chrome_url_overrides": {
+    "newtab": "start/index.html"
+  },
+  "optional_permissions": [
+    "bookmarks"
+  ],
+  "chrome_settings_overrides": {
+    "homepage": "start/index.html"
+  }
 }

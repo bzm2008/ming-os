@@ -23,6 +23,7 @@ IMAGE_PREFIX = "data:image/jpeg;base64,"
 MAX_STREAMS = 4
 MAX_SSE_EVENT = 1024 * 1024
 MAX_UINT32 = 2**32 - 1
+MAX_LOCAL_REPLY = 512 * 1024
 NETWORK_ERROR = "网络不可用或 AI 服务暂不可达，请检查网络后重试"
 
 
@@ -41,7 +42,12 @@ class AIInputError(ValueError):
         self.message = message
 
 
-def check_http_status(status):
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def check_http_status(status, provider="SiliconCloud"):
     if status == 200:
         return
     if status in (401, 403):
@@ -54,24 +60,24 @@ def check_http_status(status):
         code = "bad_request"
     else:
         code = "server"
-    raise AIError(code, f"SiliconCloud 请求失败（HTTP {status}）")
+    raise AIError(code, f"{provider} 请求失败（HTTP {status}）")
 
 
-def response_error(error):
+def response_error(error, provider="SiliconCloud"):
     if isinstance(error, AIError):
         return error
     if isinstance(error, urllib.error.HTTPError):
         error.close()
         try:
-            check_http_status(error.code)
+            check_http_status(error.code, provider)
         except AIError as failure:
             return failure
     reason = error.reason if isinstance(error, urllib.error.URLError) else error
     if isinstance(reason, TimeoutError) or getattr(reason, "errno", None) == errno.ETIMEDOUT:
-        return AIError("timeout", "SiliconCloud 响应超时，请重试")
+        return AIError("timeout", f"{provider} 响应超时，请重试")
     if isinstance(reason, OSError) or isinstance(error, urllib.error.URLError):
-        return AIError("offline", NETWORK_ERROR)
-    return AIError("server", "SiliconCloud 响应格式无效或传输中断，请重试")
+        return AIError("offline", NETWORK_ERROR if provider == "SiliconCloud" else "无法连接本机 AI 模型，请检查是否已启动")
+    return AIError("server", f"{provider} 响应格式无效或传输中断，请重试")
 
 
 def stream_deltas(response):
@@ -115,7 +121,11 @@ class MingAI:
     def __init__(self, config_path=None, quota_limit=None, opener=None):
         self.config_path = config_path or os.path.expanduser("~/.baiwork/config.json")
         self.quota_limit = int(quota_limit if quota_limit is not None else os.environ.get("MING_AI_QUOTA_LIMIT", "0"))
-        self.opener = opener or urllib.request.urlopen
+        self.local_port = os.environ.get("MING_AI_LOCAL_MODEL_PORT")
+        self.local_model = os.environ.get("MING_AI_LOCAL_MODEL_NAME", "local-qwen")
+        self.provider = "本机模型" if self.local_port is not None else "SiliconCloud"
+        self.opener = opener or (urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), NoRedirect()).open if self.local_port is not None else urllib.request.urlopen)
         self._used = 0
         self._active_streams = 0
         self._active_chats = 0
@@ -198,6 +208,16 @@ class MingAI:
         content = prompt
         default_model = DEFAULT_MODEL
         image = options.get("image_data_url")
+        address = API_URL
+        if self.local_port is not None:
+            if (not self.local_port.isascii() or not self.local_port.isdecimal()
+                    or len(self.local_port) > 5 or not 1 <= int(self.local_port) <= 65535):
+                raise AIError("local_config", "本机模型端口无效")
+            if not self.local_model.strip() or len(self.local_model) > 128:
+                raise AIError("local_config", "本机模型名称无效")
+            if image is not None:
+                raise AIError("local_text_only", "本机模型验收模式只接收文字")
+            address = f"http://127.0.0.1:{int(self.local_port)}/v1/chat/completions"
         if image is not None:
             if not isinstance(image, str) or len(image) > 700_000 or not image.startswith(IMAGE_PREFIX):
                 raise ValueError("截图格式无效或超出大小限制")
@@ -209,21 +229,23 @@ class MingAI:
                 raise ValueError("截图必须为 JPEG 图片")
             content = [{"type": "text", "text": prompt}, {"type": "image_url", "image_url": {"url": image}}]
             default_model = os.environ.get("MING_AI_VISION_MODEL") or DEFAULT_VISION_MODEL
-        payload = {"model": options.get("model", default_model),
+        payload = {"model": self.local_model if self.local_port is not None else options.get("model", default_model),
                    "messages": [{"role": "user", "content": content}],
                    "max_tokens": int(options.get("max_tokens", 1024)),
                    "temperature": float(options.get("temperature", 0.7))}
-        headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
+        headers = {"Content-Type": "application/json"}
+        if self.local_port is None:
+            headers["Authorization"] = "Bearer " + key
         if streaming:
             payload["stream"] = True
             headers["Accept"] = "text/event-stream"
-        return urllib.request.Request(API_URL, data=json.dumps(payload).encode(), headers=headers, method="POST")
+        return urllib.request.Request(address, data=json.dumps(payload).encode(), headers=headers, method="POST")
 
     def chat(self, prompt, options):
         with self._lock:
             self._last_activity = time.monotonic()
         self._validate_prompt(prompt)
-        key = self._require_key()
+        key = None if self.local_port is not None else self._require_key()
         with self._lock:
             self._check_quota()
             self._active_chats += 1
@@ -232,11 +254,14 @@ class MingAI:
             request = self._request(prompt, options, key)
             try:
                 with self.opener(request, timeout=60) as response:
-                    check_http_status(getattr(response, "status", 200))
-                    result = json.loads(response.read())
+                    check_http_status(getattr(response, "status", 200), self.provider)
+                    raw = response.read(MAX_LOCAL_REPLY + 1) if self.local_port is not None else response.read()
+                    if self.local_port is not None and len(raw) > MAX_LOCAL_REPLY:
+                        raise ValueError("本机模型响应过大")
+                    result = json.loads(raw)
                 answer = result["choices"][0]["message"]["content"]
             except (OSError, http.client.HTTPException, ValueError, KeyError, IndexError, TypeError, AIError) as error:
-                failure = response_error(error)
+                failure = response_error(error, self.provider)
                 message = failure.message
                 if failure is error:
                     raise
@@ -261,7 +286,7 @@ class MingAI:
                 raise AIError("quota", "AI 流式请求已达 4 条，请稍后重试")
         try:
             self._validate_prompt(prompt)
-            key = self._require_key()
+            key = None if self.local_port is not None else self._require_key()
             request = self._request(prompt, options, key, streaming=True)
             with self._lock:
                 if self._active_streams >= MAX_STREAMS:
@@ -283,7 +308,7 @@ class MingAI:
         char_count = 0
         try:
             with self.opener(request, timeout=60) as response:
-                check_http_status(response.status)
+                check_http_status(response.status, self.provider)
                 for delta in stream_deltas(response):
                     seq = delta_count + 1
                     next_char_count = char_count + len(delta)
@@ -292,7 +317,7 @@ class MingAI:
                     emit("StreamDelta", stream_id, seq, delta)
                     delta_count, char_count = seq, next_char_count
         except Exception as error:
-            failure = response_error(error)
+            failure = response_error(error, self.provider)
         finally:
             self._finish_stream(stream_id, emit, failure, delta_count, char_count)
 

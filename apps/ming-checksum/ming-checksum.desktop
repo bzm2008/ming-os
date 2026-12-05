@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Ming File Checksum
+Name[zh_CN]=铭 · 文件校验
+Comment=Verify a local file against a SHA-256 digest
+Comment[zh_CN]=校验本地文件的 SHA-256
+Exec=ming-checksum %f
+Icon=ming-checksum
+Terminal=false
+Categories=Utility;
+Keywords=SHA256;Checksum;ISO;
+StartupNotify=true

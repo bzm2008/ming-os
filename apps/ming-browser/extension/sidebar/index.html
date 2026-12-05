@@ -3,21 +3,50 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Ming AI</title>
+  <title>若蘅</title>
   <link rel="stylesheet" href="sidebar.css">
   <script defer src="sidebar.js"></script>
+  <script defer src="citation.js"></script>
+  <script defer src="assistant-search.js"></script>
 </head>
 <body>
   <header class="page-header">
-    <div class="heading">
-      <h1>网页助手 <span>Ming AI</span></h1>
-      <button id="close" type="button" aria-label="关闭侧边栏">关闭</button>
+    <div class="masthead">
+      <div class="wordmark"><span class="brand-mark" aria-hidden="true"><img src="../icons/ruoheng-assistant.png" width="22" height="22" alt=""></span><span>若蘅</span></div>
+      <button id="close" type="button" aria-label="关闭侧边栏" title="关闭侧边栏">×</button>
     </div>
-    <p>先打开网页，再点击 Firefox 工具栏上的「Ming AI」授权当前页。</p>
+    <div class="intro">
+      <div class="eyebrow">若蘅浏览器 <span aria-hidden="true">·</span> 网页工作台</div>
+      <h1>网页助手</h1>
+      <p>读懂网页，核对依据，把有用的信息带进文档。</p>
+    </div>
+    <p class="scope-note"><span class="scope-dot" aria-hidden="true"></span> 打开普通网页后，点击工具栏的 若蘅 授权当前页。</p>
   </header>
-  <section id="examples" aria-label="示例问题">
-    <button type="button" data-question="请用三句话总结这个网页。">总结网页</button>
-    <button type="button" data-question="请用简单的话解释这个网页最重要的内容。">解释重点</button>
+  <section id="examples" aria-label="网页快捷任务">
+    <h2>从这里开始</h2>
+    <div class="quick-grid">
+      <button type="button" data-question="请用三句话总结这个网页。"><span class="tile-icon mint" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 9h8M8 13h8M8 16h4"/></svg></span><span>总结网页</span></button>
+      <button type="button" data-question="请用简单的话解释这个网页最重要的内容。"><span class="tile-icon sky" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M9 15c0-2-3-3-3-7a6 6 0 1 1 12 0c0 4-3 5-3 7"/></svg></span><span>解释重点</span></button>
+      <button type="button" data-question="把网页中能核对的主要数据整理成：项目、数值、原文依据。没有数据时直接说明，不要补造。"><span class="tile-icon lavender" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16M10 10v9M15 10v9"/></svg></span><span>提取数据</span></button>
+      <button type="button" data-question="请列出这篇网页提出的主要观点、给出的证据，以及仍需另外查证的说法。"><span class="tile-icon honey" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5M8.5 10.5l1.5 1.5 2.5-3"/></svg></span><span>核对依据</span></button>
+    </div>
+  </section>
+  <section class="card citation-card" aria-labelledby="citation-title">
+    <div class="section-heading"><h2 id="citation-title">跨应用网页摘录</h2><span class="local-pill">仅本地</span></div>
+    <p>保留选区和来源，交给铭荼或 Papyrus。</p>
+    <button id="citation-open-tea" type="button">打开铭荼（不发送内容）</button>
+    <button id="citation-preview" type="button">预览选中文字和出处</button>
+    <div id="citation-review" hidden>
+      <p id="citation-source" class="citation-source"></p>
+      <blockquote id="citation-quote"></blockquote>
+      <p id="citation-truncated" hidden>仅保留前 2000 个字符。</p>
+      <div class="actions">
+        <button id="citation-copy" type="button">复制引用</button>
+        <button id="citation-save" type="button">导出引用文件</button>
+        <button id="citation-clear" type="button">取消</button>
+      </div>
+    </div>
+    <p id="citation-status" role="status" aria-atomic="true"></p>
   </section>
   <ol id="conversation" aria-label="对话" role="log"></ol>
   <section id="suggestion" class="card" hidden aria-labelledby="suggestion-title">
@@ -29,22 +58,33 @@
     </div>
   </section>
   <form id="chat" class="card">
-    <button id="read-selection" type="button">用选中的内容提问</button>
+    <div class="section-heading"><label class="question-label" for="question">向 若蘅 提问</label></div>
     <section id="selection-preview" hidden aria-labelledby="selection-title">
       <h2 id="selection-title">所选文字</h2>
       <p id="selection-text" tabindex="0" aria-labelledby="selection-title"></p>
       <p id="selection-truncated" hidden>选区过长，仅保留前 2000 个字符。</p>
       <button id="clear-selection" type="button">移除选中文字</button>
     </section>
-    <label class="question-label" for="question">你想了解什么？</label>
-    <textarea id="question" rows="3" maxlength="2000" required placeholder="输入关于当前网页的问题"></textarea>
-    <label class="option"><input type="checkbox" id="screenshot"> 附上当前网页的截图</label>
+    <textarea id="question" rows="3" maxlength="2000" required placeholder="例如：这篇文章最重要的结论是什么？"></textarea>
+    <button id="read-selection" type="button">用选中的内容提问</button>
+    <label class="option"><input type="checkbox" id="screenshot"> 视觉对话：附上当前网页截图</label>
     <label class="option"><input type="checkbox" id="fields"> 建议填写空白文本框</label>
-    <p id="privacy">发送后，问题和网页内容（划词模式下仅附所选文字）会交给 SiliconCloud（硅基流动）处理。请勿发送私人信息。</p>
+    <details class="search-assist" id="search-tools">
+      <summary>和若蘅一起搜索</summary>
+      <p>只发送上方问题框中的文字给 Scallion 搜索，不发送当前网页、选区或截图。使用已登录的系统账户。也可以直接用浏览器当前的默认引擎打开结果页。</p>
+      <div class="actions">
+        <button id="assistant-search" type="button">搜索并显示来源</button>
+        <button id="browser-search" type="button">在浏览器搜索</button>
+      </div>
+      <p id="assistant-search-status" role="status" aria-live="polite"></p>
+      <p id="assistant-search-answer"></p>
+      <ol id="assistant-search-results" aria-label="搜索来源"></ol>
+    </details>
     <div class="request-actions">
       <button id="send" type="submit" aria-describedby="privacy">发送问题</button>
       <button id="cancel" type="button" aria-label="取消请求" hidden>取消</button>
     </div>
+    <p id="privacy">发送后，问题和网页内容（划词模式下仅附所选文字）会交给系统 AI 服务处理：默认使用 SiliconCloud（硅基流动），显式开启的本机测试模式仅发往当前设备。请勿发送私人信息。</p>
     <p id="status" role="status" aria-atomic="true" data-state="idle"></p>
   </form>
 </body>

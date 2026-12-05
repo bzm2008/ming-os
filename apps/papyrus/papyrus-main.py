@@ -95,7 +95,10 @@ class Assistant(QWidget):
 
     def ask(self, annotation):
         first, last = self.first.value(), self.last.value()
-        if QMessageBox.question(self, '发送给 Ming AI？', f'发送第 {first} 至 {last} 页的文字？配置的 AI 服务可能位于云端。') != QMessageBox.Yes:
+        from workbench.sca import desktop_ai_target
+        provider = desktop_ai_target()
+        target = "当前机器上的模型（不回退到云端）" if provider == "本机模型" else "Scallion 主站"
+        if QMessageBox.question(self, f'发送给 {provider}？', f'发送第 {first} 至 {last} 页的文字？只发送所选页段的文字给{target}。') != QMessageBox.Yes:
             return
         self.invalidate()
 

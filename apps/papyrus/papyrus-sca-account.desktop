@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Scallion Account
+Name[zh_CN]=Scallion 账户
+Comment=Manage the Ming OS Scallion session
+Comment[zh_CN]=管理 Ming OS 共用的 Scallion 登录
+Exec=papyrus-sca-account
+Icon=system-users
+Terminal=false
+Categories=Settings;
+StartupNotify=true

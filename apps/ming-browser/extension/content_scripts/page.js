@@ -7,6 +7,41 @@
   const documentId = newId();
   let snapshot;
   let selectionSnapshot;
+  let citationSnapshot;
+
+  const REWRITE_TTL = 180000;
+  const REWRITE_LIMIT = 1200;
+  const sensitiveRewrite = /(?:pass|secret|token|otp|verification|credit|card|cvv|cvc|iban|pin|account|auth|email|phone|tax.?id|social.?security|routing|密码|验证码|银行卡|证件|身份证|手机|邮箱|口令|密钥|支付|登录|账号)/i;
+  let rewriteSnapshot;
+  let rewriteExpiry;
+
+  function clearRewrite(id) {
+    if (id && rewriteSnapshot?.id !== id) return;
+    clearTimeout(rewriteExpiry);
+    rewriteSnapshot = undefined;
+  }
+
+  function rewriteField(element) {
+    if (!(element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement) ||
+        !editable(element) || element.getRootNode() !== document ||
+        element.closest("[contenteditable], [role=combobox], [role=searchbox], [aria-hidden=true]")) return "";
+    const label = fieldLabel(element);
+    if (!label || /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(label) ||
+        sensitiveRewrite.test([label, element.name, element.id, element.placeholder].join(" "))) return "";
+    if (element.form && Array.from(element.form.elements).some(item =>
+      item instanceof HTMLInputElement && (item.type === "password" || item.autocomplete === "one-time-code" ||
+        /^cc-/.test(item.autocomplete)))) return "";
+    return label;
+  }
+
+  function currentRewrite(id) {
+    const target = rewriteSnapshot;
+    if (!target || target.id !== id || target.href !== location.href ||
+        Date.now() >= target.expires || document.activeElement !== target.field ||
+        rewriteField(target.field) !== target.label || target.field.value !== target.value ||
+        target.field.selectionStart !== target.start || target.field.selectionEnd !== target.end) return null;
+    return target;
+  }
 
   function editable(element) {
     return element.isConnected && !element.matches(":disabled, [readonly]") &&
@@ -23,9 +58,86 @@
     return label.trim().slice(0, 120);
   }
 
+  // Host names are restricted to DNS-style public names; this is not a DNS verdict.
+  // Drop query and fragment, which commonly carry tokens or private anchors.
+  function citationUrl() {
+    const url = new URL(location.href);
+    const labels = url.hostname.split(".");
+    if (url.protocol !== "https:" || url.username || url.password || url.port ||
+        labels.length < 2 || !labels.every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) ||
+        !/^[a-z][a-z0-9-]{1,62}$/.test(labels.at(-1)) ||
+        ["localhost", "local", "internal", "test", "invalid", "example", "onion", "lan", "home"].includes(labels.at(-1))) return null;
+    url.search = url.hash = "";
+    return url.href.length <= 1200 ? url.href : null;
+  }
+
   globalThis.mingPage = {
-    selection() {
-      selectionSnapshot = undefined;
+    captureRewrite() {
+      clearRewrite();
+      if (!["http:", "https:"].includes(location.protocol)) return {error: "rewrite_field"};
+      const field = document.activeElement;
+      const label = rewriteField(field);
+      if (!label) return {error: "rewrite_field"};
+      const {value, selectionStart: start, selectionEnd: end} = field;
+      if (!Number.isInteger(start) || !Number.isInteger(end) || end <= start) return {error: "rewrite_select"};
+      const text = value.slice(start, end);
+      if (!text.trim()) return {error: "rewrite_select"};
+      if (value.length > 16000 || Array.from(text).length > REWRITE_LIMIT) return {error: "rewrite_limit"};
+      const id = newId();
+      const multiline = field instanceof HTMLTextAreaElement;
+      rewriteSnapshot = {id, href: location.href, field, label, value, start, end, multiline,
+        expires: Date.now() + REWRITE_TTL};
+      rewriteExpiry = setTimeout(() => clearRewrite(id), REWRITE_TTL);
+      return {id, label, text};
+    },
+
+    rewriteSource(id) {
+      const target = currentRewrite(id);
+      return target ? {text: target.value.slice(target.start, target.end), multiline: target.multiline} : null;
+    },
+
+    clearRewrite,
+
+    checkRewrite(id, replacement, apply = false) {
+      const target = currentRewrite(id);
+      if (apply) clearRewrite(id);
+      if (!target) return {error: "rewrite_stale"};
+      if (typeof replacement !== "string" || !replacement.trim() || Array.from(replacement).length > REWRITE_LIMIT ||
+          /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(replacement.replace(/\n/g, "")) ||
+          (!target.multiline && replacement.includes("\n"))) return {error: "rewrite_format"};
+      const next = target.value.slice(0, target.start) + replacement + target.value.slice(target.end);
+      if (target.field.maxLength >= 0 && next.length > target.field.maxLength) return {error: "rewrite_format"};
+      if (!apply) {
+        target.proposed = replacement;
+        return {ok: true};
+      }
+      if (replacement !== target.proposed) return {error: "rewrite_stale"};
+      const prototype = target.multiline ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      // Write only the value of the reviewed native control. Do not synthesize
+      // input/change/submit events, click any element, or run page scripts.
+      Object.getOwnPropertyDescriptor(prototype, "value").set.call(target.field, next);
+      return target.field.value === next ? {ok: true} : {error: "rewrite_not_retained"};
+    },
+
+    citation() {
+      const url = citationUrl();
+      if (!url) return {error: "citation_unavailable"};
+      const selected = this.selection(false);
+      if (!selected?.text) return {error: "selection_empty"};
+      citationSnapshot = {id: selected.id, href: location.href};
+      const title = Array.from(document.title.trim() || url).slice(0, 300).join("");
+      return {id: selected.id, record: {
+        schema: "os.ming.browser.citation.v1",
+        source: {url, title}, quote: {text: selected.text, truncated: selected.truncated}
+      }};
+    },
+
+    matchesCitation(id) {
+      return Boolean(citationSnapshot?.id === id && citationSnapshot.href === location.href);
+    },
+
+    selection(remember = true) {
+      if (remember) selectionSnapshot = undefined;
       if (!["http:", "https:"].includes(location.protocol)) return null;
       const selected = globalThis.getSelection()?.toString().trim() || "";
       let text = "";
@@ -37,7 +149,7 @@
       }
       if (!text) return {text};
       const id = newId();
-      selectionSnapshot = {id, href: location.href};
+      if (remember) selectionSnapshot = {id, href: location.href};
       return {id, text, truncated: text.length < selected.length};
     },
 

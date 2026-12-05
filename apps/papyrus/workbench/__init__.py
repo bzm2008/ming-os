@@ -1,0 +1,1 @@
+"""Papyrus workbench (Ming OS)."""

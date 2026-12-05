@@ -1,0 +1,70 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Papyrus · 纸间工作室</title><link rel="stylesheet" href="studio.css"><script src="studio.js" defer></script></head>
+<body>
+<aside class="rail">
+  <div class="logo"><span class="logo-mark">P</span><div><strong>Papyrus</strong><small>纸间工作室</small></div></div>
+  <button class="create" id="new"><span>＋</span> 新建 <span class="tail">⌄</span></button>
+  <div class="nav-label">工作空间</div>
+  <nav>
+    <button class="nav on" data-page="home"><svg><use href="icons.svg#home"/></svg> 首页</button>
+    <button class="nav" data-page="projects"><svg><use href="icons.svg#file"/></svg> 项目与文档</button>
+    <button class="nav" data-page="systems"><svg><use href="icons.svg#palette"/></svg> 设计系统</button>
+    <button class="nav" data-page="assets"><svg><use href="icons.svg#layers"/></svg> 素材库</button>
+  </nav>
+  <div class="rail-bottom"><span class="system">铭</span><div>铭系统 <small>本地工作空间</small></div></div>
+</aside>
+<div class="stage">
+  <header class="topbar"><div>工作空间 <span>›</span> <b id="crumb">首页</b></div><button id="toggle-agent" class="agent-pill" aria-controls="assistant" aria-expanded="false"><svg><use href="icons.svg#stars"/></svg> 文档助手</button></header>
+  <main id="main">
+    <section id="home">
+      <div class="hero">
+        <div class="hero-copy"><p class="eyebrow"><i></i> 创作工作台</p><h1>今天，想做点什么？</h1><p>从一份文档到一套品牌物料。<br>说说你的想法，或从一张空白纸开始。</p></div>
+        <img class="hero-art" src="hero.svg" alt="">
+        <form id="home-chat" class="composer"><label class="sr" for="home-prompt">描述想做的内容</label><input id="home-prompt" name="message" maxlength="1800" placeholder="例如：用浅绿色做一张春游活动海报…" required><button aria-label="发送给文档助手">↑</button></form>
+      </div>
+      <div class="section-head office-head"><div><p class="eyebrow">日常办公</p><h2>新建办公文档</h2></div></div>
+      <div class="quick" id="office-quick" aria-label="新建办公文档"></div>
+      <div class="section-head"><div><p class="eyebrow">设计工作室</p><h2>新建创作</h2></div></div>
+      <div class="quick" id="quick"></div>
+    </section>
+    <section id="dashboard">
+      <div class="section-head"><div><p class="eyebrow" id="projects-tag">继续工作</p><h2 id="list-title">最近项目</h2></div><button id="show-all" class="text-btn">查看全部 →</button></div>
+      <div class="cards" id="projects"></div>
+      <div id="office-history" hidden><div class="section-head"><div><p class="eyebrow">继续办公</p><h2>办公文档</h2></div></div><div class="quick" id="office-history-cards"></div></div>
+    </section>
+    <section id="systems" hidden>
+      <p class="eyebrow">统一品牌规则</p><h1>设计系统</h1><p class="muted">色彩随项目保存，在生成、编辑和导出时复用。</p>
+      <div id="theme-cards" class="quick"></div>
+      <article class="detail"><h2>导入设计规则</h2><p>支持从 OpenDesign 的 <code>DESIGN.md</code> 中读取主色与强调色。不执行文件内容。</p>
+        <input id="design-file" type="file" accept=".md,.txt,text/plain,text/markdown"><label for="design-input">或粘贴设计规则</label><textarea id="design-input" rows="4" placeholder="主色：#285f47&#10;强调色：#76ae91"></textarea>
+        <button id="import-tokens" class="solid">读取颜色并用于新项目</button> <a class="text-btn" href="design.md" download="DESIGN.md">下载铭纸设计规则</a>
+        <button id="od-list" class="text-btn" hidden>查看本机 OpenDesign 设计系统</button><div id="od-choices"></div>
+      </article>
+    </section>
+    <section id="assets" hidden>
+      <p class="eyebrow">可反复使用</p><h1>素材库</h1><p class="muted">素材保存的是可编辑的设计，不只是一张预览图。再次使用会创建副本，不改动原素材。</p><div class="cards" id="asset-cards"></div>
+    </section>
+    <section id="editor" hidden>
+      <button class="text-btn" data-page="home">← 返回首页</button><div class="section-head"><div><p class="eyebrow">继续编辑</p><h1 id="project-title"></h1></div><button id="save-asset" class="text-btn">保存到素材库 ↗</button></div>
+      <div class="edit-layout"><div><div class="preview"><img id="art" alt="设计实时预览"></div><div class="downloads" id="downloads"></div></div>
+      <form id="properties" class="detail"><h2>设计属性</h2><label for="title-field">标题</label><input id="title-field" name="title" maxlength="42" required>
+      <label for="sub-field">副标题</label><textarea id="sub-field" name="sub" rows="2" maxlength="120"></textarea><label for="theme-field">设计系统</label><select id="theme-field" name="theme"></select>
+      <div class="colors"><label>主色<input id="primary-field" type="color" name="primary"></label><label>强调色<input id="accent-field" type="color" name="accent"></label></div><details class="layout-tuning"><summary>图形与动效</summary>
+      <label for="art_scale">图形大小</label><input id="art_scale" type="range" name="art_scale" min="65" max="135">
+      <label for="art_shift">图形左右位置</label><input id="art_shift" type="range" name="art_shift" min="-145" max="145">
+      <div id="motion_controls"><label for="motion_strength">镜头缩放强度</label><input id="motion_strength" type="range" name="motion_strength" min="0" max="25"></div>
+      </details><button class="solid">保存改动</button></form></div>
+    </section>
+  </main>
+  <footer>本地验证版 <span>·</span> 文档与设计保留各自可编辑源文件</footer>
+</div>
+<aside class="assistant" id="assistant" hidden>
+  <header><div class="assistant-avatar">✦</div><div><strong>文档助手</strong><small>使用 Ming 系统的 Scallion 账户</small></div><button id="close-agent" class="text-btn" aria-label="收起">×</button></header>
+  <div id="chat-log" role="log" aria-live="polite"><div class="bubble assistant-msg">我可以和你一起想创意、规划内容，或提出一份设计。你确认后，我才创建项目。</div></div>
+  <div id="proposal" hidden></div>
+  <form id="chat-form"><label id="context-label" hidden><input type="checkbox" id="attach-context"> 随消息附上当前设计的标题、文案和颜色</label>
+  <div class="chat-input"><textarea id="prompt" rows="2" maxlength="1800" aria-label="发给文档助手" placeholder="和助手聊聊…" required></textarea><button aria-label="发送">↑</button></div></form>
+</aside>
+<dialog id="new-dialog"><form method="dialog"><button class="modal-close" aria-label="关闭">×</button></form><p class="eyebrow">选择创作起点</p><h2>新建</h2><h3>办公文档</h3><div id="office-options" class="modal-options"></div><h3>设计项目</h3><div id="design-options" class="modal-options"></div></dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>

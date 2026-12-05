@@ -9,12 +9,13 @@
     "OverridePostUpdatePage": "",
     "RequestedLocales": ["zh-CN", "en-US"],
     "SearchEngines": {
-      "Default": "百度 (Ming)",
+      "Default": "必应中国",
       "Add": [
-        {"Name": "百度 (Ming)", "Alias": "@baidu", "URLTemplate": "https://www.baidu.com/s?wd={searchTerms}"},
-        {"Name": "必应 (Ming)", "Alias": "@bing-cn", "URLTemplate": "https://www.bing.com/search?q={searchTerms}"}
+        {"Name": "必应中国", "Alias": "@bing-cn", "URLTemplate": "https://cn.bing.com/search?q={searchTerms}"},
+        {"Name": "百度", "Alias": "@baidu", "URLTemplate": "https://www.baidu.com/s?wd={searchTerms}"}
       ]
     },
+    "DisableAppUpdate": true,
     "DisableProfileImport": true,
     "DisablePocket": true,
     "DisableFirefoxAccounts": true,

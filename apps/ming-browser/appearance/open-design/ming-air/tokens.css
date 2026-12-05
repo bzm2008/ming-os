@@ -1,0 +1,16 @@
+:root {
+  --bg: #f3f7f8;
+  --surface: #ffffff;
+  --fg: #182b31;
+  --muted: #4a6469;
+  --accent: #116a52;
+  --accent-soft: #e1f6ee;
+  --accent-fg: #ffffff;
+  --border: #d4e3e5;
+  --chrome-background: #e8f1f3;
+  --toolbar-background: #f4f8f9;
+  --radius-sm: 9px;
+  --radius-md: 15px;
+  --radius-tab: 10px;
+  --font-body: system-ui, "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+}

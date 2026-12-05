@@ -1,0 +1,105 @@
+"""Papyrus workbench and local, versioned interface for Ming Tea."""
+import argparse
+import json
+import os
+from pathlib import Path
+import stat
+import tempfile
+import sqlite3
+import sys
+
+from .core import Library, WorkbenchError
+from .export import save_new
+
+
+DESIGN_COMMANDS = ("design-list", "design-get", "design-create", "design-revise",
+                   "design-asset", "design-reuse", "design-export")
+
+
+def dispatch_design(command, data, library):
+    studio_dir = Path(__file__).resolve().parents[1] / "design-studio"
+    if not studio_dir.is_dir():
+        raise WorkbenchError("尚未安装 Papyrus 创作工作台。")
+    sys.path.insert(0, str(studio_dir))
+    try:
+        from engine import Studio, render
+    finally:
+        sys.path.remove(str(studio_dir))
+    studio = Studio(library.root / "design-studio")
+    if command == "design-list":
+        return {"projects": studio.list("project"), "assets": studio.list("asset")}
+    if command == "design-create":
+        return studio.create(data)
+    identifier = data.get("id")
+    if command == "design-get":
+        return studio.get(identifier)
+    if command == "design-revise":
+        return studio.revise(identifier, data.get("rev"), data.get("document"))
+    if command in ("design-asset", "design-reuse"):
+        return studio.copy(identifier, "asset" if command == "design-asset" else "project")
+    item = studio.get(identifier)
+    fmt = data.get("format")
+    if fmt not in ("html", "svg", "pdf", "png", "pptx", "mp4"):
+        raise WorkbenchError("不支持的设计导出格式。")
+    dest = library.exports / f"design-{identifier}-v{item['rev']}.{fmt}"
+    if not dest.exists():
+        blob, _ = render(item, fmt)
+        with tempfile.NamedTemporaryFile(dir=library.exports, delete=False) as f:
+            try:
+                f.write(blob); f.flush()
+                try: os.link(f.name, dest)
+                except FileExistsError: pass
+            finally:
+                os.unlink(f.name)
+    info = dest.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+        raise WorkbenchError("设计导出路径无效。")
+    return {"id": identifier, "revision": item["rev"], "format": fmt, "path": str(dest)}
+
+
+def dispatch(command, data, library):
+    if not isinstance(data, dict):
+        raise WorkbenchError("接口参数必须是 JSON 对象。")
+    if command in DESIGN_COMMANDS:
+        return dispatch_design(command, data, library)
+    if command == "list":
+        return library.list(data.get("query", ""))
+    if command == "get":
+        return library.get(data.get("id"))
+    if command == "create":
+        return library.create(data.get("kind"), data.get("title"), data.get("data"))
+    if command == "propose":
+        return library.propose(data.get("id"), data.get("revision"), data.get("title"), data.get("data"))
+    if command == "export":
+        doc = library.get(data.get("id"))
+        export_path = library.exports / f'{doc["id"]}-v{doc["revision"]}.{doc["kind"]}'
+        # Returning a file of the same revision on retry is safe; do not rewrite it.
+        if not export_path.is_file():
+            save_new(doc, export_path)
+        return {"id": doc["id"], "kind": doc["kind"], "revision": doc["revision"], "path": str(export_path)}
+    raise WorkbenchError("不支持的文档操作。")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", nargs="?", choices=("ui", "account", "list", "get", "create", "propose", "export", *DESIGN_COMMANDS),
+                        default="ui")
+    args = parser.parse_args()
+    if args.command in ("ui", "account"):
+        from .ui import main as show
+        return show(account=args.command == "account")
+    try:
+        raw = sys.stdin.buffer.read(256_001)
+        if len(raw) > 256_000:
+            raise WorkbenchError("请求过大。")
+        params = json.loads(raw or b"{}")
+        print(json.dumps({"version": 1, "ok": True,
+                          "result": dispatch(args.command, params, Library())}, ensure_ascii=False))
+        return 0
+    except (ValueError, OSError, sqlite3.Error) as error:
+        print(json.dumps({"version": 1, "ok": False, "error": str(error)[:500]}, ensure_ascii=False))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

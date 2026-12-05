@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Papyrus
+Name[zh_CN]=Papyrus 文档工作台
+Comment=Create and manage editable document drafts
+Comment[zh_CN]=创建和管理文字、表格、演示与 PDF 草稿
+Exec=papyrus-workbench
+Icon=x-office-document
+Terminal=false
+Categories=Office;
+StartupNotify=true

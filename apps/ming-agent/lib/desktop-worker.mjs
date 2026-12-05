@@ -1,3 +1,5 @@
+import { browserToolNames, canUseBrowser } from './ming-browser.mjs';
+import { registerBrowserTools } from './browser-tools.mjs';
 import { lstatSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -70,7 +72,9 @@ export async function runDesktopWorker({ agentDir, extensionPath, systemPrompt, 
   let delegated = 0;
   const runningChildren = new Set();
   let parentAbort = false;
-  const desktopTools = hosted ? tools : [...tools, 'delegate_task', 'propose_goal', 'react_to_message'].sort();
+  const browserEnabled = !hosted && canUseBrowser();
+  const desktopTools = hosted ? tools : [...new Set([...tools, 'delegate_task', 'propose_goal', 'react_to_message',
+    ...(browserEnabled ? browserToolNames : [])])].sort();
   const restrictedResources = { noExtensions: true, disabledBuiltinExtensions: ['mcp'], noContextFiles: true,
     noPromptTemplates: true, noSkills: true, noThemes: true };
   const runtimeExtension = (pi, agent = {id: runId, depth: 0, parentId: null, parentToolCallId: null}) => {
@@ -79,7 +83,10 @@ export async function runDesktopWorker({ agentDir, extensionPath, systemPrompt, 
       if (agent.depth === 0 && trustedContext) return {systemPrompt: `${event.systemPrompt}\n\n${trustedContext}`};
     });
     if (hosted) return;
-    if (agent.depth === 0) reaction(pi);
+    if (agent.depth === 0) {
+      reaction(pi);
+      if (browserEnabled) registerBrowserTools(pi);
+    }
     if (agent.depth >= 2) return;
     if (agent.depth === 0) pi.registerTool({name: 'propose_goal', label: '正在整理目标提案...', executionMode: 'sequential',
       description: '当用户表达需要长期跟踪的成果时，在对话中澄清并生成一个待确认目标提案。目标确认前不得安排或执行后台任务。',
