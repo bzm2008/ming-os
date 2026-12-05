@@ -75,6 +75,9 @@ CANONICAL_LAUNCHERS = {
     "xfce4-settings-manager.desktop": "settings",
     "ming-files.desktop": "files",
     "thunar.desktop": "files",
+    "ming-calculator.desktop": "calculator",
+    "org.gnome.Calculator.desktop": "calculator",
+    "gnome-calculator.desktop": "calculator",
     "ming-terminal.desktop": "terminal",
     "xfce4-terminal.desktop": "terminal",
     "ming-firefox.desktop": "browser",
@@ -86,6 +89,7 @@ CANONICAL_LAUNCHERS = {
 CANONICAL_PREFERENCE = {
     "settings": "ming-settings.desktop",
     "files": "ming-files.desktop",
+    "calculator": "ming-calculator.desktop",
     "terminal": "ming-terminal.desktop",
     "browser": "ming-firefox.desktop",
     "agent": "xiahai-xiaoming.desktop",
