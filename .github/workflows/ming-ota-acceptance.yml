@@ -70,12 +70,21 @@ jobs:
           $env:NODE_EXTRA_CA_CERTS = (Resolve-Path qa-ota/tls-cert.pem).Path
           node apps/ming-agent/bin/verify-windows-ota.mjs qa-ota
           exit $LASTEXITCODE
+      - name: Build production-key preview installer
+        shell: pwsh
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path qa-ota/release-preview | Out-Null
+          $env:MING_TEA_UPDATE_PUBLIC_KEY_FILE = (Resolve-Path assets/trusted-keys/ming-tea-update-public.pem).Path
+          ./apps/ming-agent/bin/package-windows.ps1 26.4.3 qa-ota/archives "qa-ota/release-preview/Ming Tea"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ming-tea-windows-ota-qa
           path: |
             qa-ota/evidence
-            qa-ota/packages/**/*.exe
+            qa-ota/release-preview/*.exe
           if-no-files-found: warn
           retention-days: 14
