@@ -1,0 +1,133 @@
+name: Ming Tea preview packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Preview version"
+        required: true
+        default: "26.4.4"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.19.0"
+      - name: Prepare verified build inputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install nsis --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'NSIS installation failed.' }
+          $env:PATH += ";$env:ProgramFiles(x86)\NSIS"
+          $env:PATH | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          New-Item -ItemType Directory -Path qa/archives, qa/output | Out-Null
+          $nodeBase = 'https://nodejs.org/dist/v22.19.0'
+          $electronBase = 'https://github.com/electron/electron/releases/download/v45.4.1'
+          curl.exe --fail --silent --show-error --location --retry 3 "$nodeBase/node-v22.19.0-win-x64.zip" -o qa/archives/node-v22.19.0-win-x64.zip
+          curl.exe --fail --silent --show-error --location --retry 3 "$nodeBase/SHASUMS256.txt" -o qa/archives/node-SHASUMS256.txt
+          curl.exe --fail --silent --show-error --location --retry 3 "$electronBase/electron-v45.4.1-win32-x64.zip" -o qa/archives/electron-v45.4.1-win32-x64.zip
+          curl.exe --fail --silent --show-error --location --retry 3 "$electronBase/SHASUMS256.txt" -o qa/archives/electron-SHASUMS256.txt
+      - name: Build preview installer
+        shell: pwsh
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+          MING_TEA_UPDATE_PUBLIC_KEY_FILE: ${{ github.workspace }}/assets/trusted-keys/ming-tea-update-public.pem
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npm ci --prefix apps/ming-agent/app-editor --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Editor dependency installation failed.' }
+          npm run --prefix apps/ming-agent/app-editor build
+          if ($LASTEXITCODE -ne 0) { throw 'Editor build failed.' }
+          ./apps/ming-agent/bin/package-windows.ps1 "${{ inputs.version }}" qa/archives "qa/output/Ming Tea"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ming-tea-windows-${{ inputs.version }}
+          path: qa/output/*.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.19.0"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build preview DMG
+        shell: bash
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+          MING_TEA_MAC_SIGN_IDENTITY: "-"
+          MING_TEA_UPDATE_PUBLIC_KEY_FILE: ${{ github.workspace }}/assets/trusted-keys/ming-tea-update-public.pem
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          npm ci --prefix apps/ming-agent --no-audit --no-fund
+          npm ci --prefix apps/ming-agent/app-editor --no-audit --no-fund
+          npm run --prefix apps/ming-agent/app-editor build
+          mkdir -p qa/output
+          ./apps/ming-agent/bin/package-macos.sh "${{ inputs.version }}" "$PWD/qa/output/Ming-Tea-macos-arm64-${{ inputs.version }}.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ming-tea-macos-${{ inputs.version }}
+          path: qa/output/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.19.0"
+      - name: Prepare verified build inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev unzip
+          mkdir -p qa/archives qa/output
+          node_base=https://nodejs.org/dist/v22.19.0
+          electron_base=https://github.com/electron/electron/releases/download/v45.4.1
+          curl --fail --silent --show-error --location --retry 3 "$node_base/node-v22.19.0-linux-x64.tar.xz" -o qa/archives/node-v22.19.0-linux-x64.tar.xz
+          curl --fail --silent --show-error --location --retry 3 "$node_base/SHASUMS256.txt" -o qa/archives/node-SHASUMS256.txt
+          curl --fail --silent --show-error --location --retry 3 "$electron_base/electron-v45.4.1-linux-x64.zip" -o qa/archives/electron-v45.4.1-linux-x64.zip
+          curl --fail --silent --show-error --location --retry 3 "$electron_base/SHASUMS256.txt" -o qa/archives/electron-SHASUMS256.txt
+          (cd qa/archives && awk '$2=="node-v22.19.0-linux-x64.tar.xz"' node-SHASUMS256.txt | sha256sum --check -)
+          (cd qa/archives && awk '$2=="electron-v45.4.1-linux-x64.zip"' electron-SHASUMS256.txt | sha256sum --check -)
+      - name: Build Ming OS package
+        shell: bash
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+          MING_TEA_UPDATE_PUBLIC_KEY_FILE: ${{ github.workspace }}/assets/trusted-keys/ming-tea-update-public.pem
+        run: |
+          set -euo pipefail
+          npm ci --prefix apps/ming-agent --no-audit --no-fund
+          npm ci --prefix apps/ming-agent/app-editor --no-audit --no-fund
+          npm run --prefix apps/ming-agent/app-editor build
+          ./apps/ming-agent/bin/package-linux.sh desktop "${{ inputs.version }}" "$PWD/qa/archives" "$PWD/qa/output/Ming-Tea-ming-os-amd64-${{ inputs.version }}.deb"
+          dpkg-deb --info "qa/output/Ming-Tea-ming-os-amd64-${{ inputs.version }}.deb"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ming-tea-linux-${{ inputs.version }}
+          path: qa/output/*.deb
+          if-no-files-found: error
+          retention-days: 14
