@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
-import { callPapyrus } from './papyrus.mjs';
+import { callPapyrus, installedPapyrusTools } from './papyrus.mjs';
 
 function stub(reply, inspect) {
   return (program, args, opts) => {
@@ -38,4 +38,11 @@ test('rejects unsupported commands and a rejected local response', async () => {
   await assert.rejects(callPapyrus('delete',{},undefined,()=>assert.fail()),/not allowed/);
   await assert.rejects(callPapyrus('get',{id:'unknown'},undefined,stub(
     {version:1,ok:false,error:'找不到该文档'},()=>{})),/找不到该文档/);
+});
+
+test('lists all Papyrus agent tools only when the local workbench is installed', () => {
+  assert.deepEqual(installedPapyrusTools(() => false), []);
+  assert.deepEqual(installedPapyrusTools(() => true), [
+    'papyrus_create', 'papyrus_export', 'papyrus_list', 'papyrus_propose', 'papyrus_read',
+  ]);
 });

@@ -6,12 +6,13 @@ import { spawn } from 'node:child_process';
 import { stateDirectory } from '../lib/state.mjs';
 import { modelsConfig, siliconcloudKey } from '../lib/siliconcloud.mjs';
 import { desktopFailureMessage } from '../lib/desktop-errors.mjs';
+import { installedPapyrusTools } from '../lib/papyrus.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const cli = join(root, 'node_modules', '.bin', 'pi');
 const extensionPath = join(root, '.pi', 'extensions', 'ming-agent.ts');
 const systemPromptPath = join(root, '.pi', 'system-prompt.md');
-const expected = ['create_app', 'delete_app', 'edit_app', 'get_task_status', 'list_apps', 'list_tasks', 'preview_app', 'read', 'rerun_task', 'search_web'];
+const expected = ['create_app', 'delete_app', 'edit_app', 'get_task_status', 'list_apps', 'list_tasks', 'preview_app', 'read', 'rerun_task', 'search_web', ...installedPapyrusTools()].sort();
 
 function systemPrompt(tools) {
   const policy = readFileSync(systemPromptPath, 'utf8').trim();
