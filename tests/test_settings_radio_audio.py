@@ -1,10 +1,15 @@
 import ast
+import json
 import pathlib
+import re
+import tempfile
 import textwrap
 import threading
 import time
 import types
 import unittest
+
+from ast_compat import source_segment
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -22,7 +27,7 @@ def function_source(name, class_name=None):
                  if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name), None)
     if node is None:
         raise AssertionError("missing function: %s" % name)
-    return ast.get_source_segment(SETTINGS_SOURCE, node)
+    return source_segment(SETTINGS_SOURCE, node)
 
 
 def executable_function(name, namespace=None, class_name=None):
@@ -37,7 +42,7 @@ def generation_state_type():
     if node is None:
         raise AssertionError("missing class: GenerationState")
     namespace = {}
-    exec(ast.get_source_segment(SETTINGS_SOURCE, node), namespace)
+    exec(source_segment(SETTINGS_SOURCE, node), namespace)
     return namespace["GenerationState"]
 
 
@@ -77,6 +82,130 @@ class Page:
 
 
 class SettingsRadioAudioContracts(unittest.TestCase):
+    def test_display_confirmation_timeout_executes_rollback_once(self):
+        commands = []
+        refreshed = []
+
+        class Dialog:
+            def __init__(self, **_kwargs):
+                self.closed = False
+                self.response_handler = None
+
+            def add_response(self, *_args):
+                pass
+
+            def set_default_response(self, *_args):
+                pass
+
+            def set_response_appearance(self, *_args):
+                pass
+
+            def set_body(self, *_args):
+                pass
+
+            def close(self):
+                self.closed = True
+
+            def connect(self, _signal, handler):
+                self.response_handler = handler
+
+            def present(self):
+                pass
+
+        class FakeAdw:
+            MessageDialog = Dialog
+            ResponseAppearance = types.SimpleNamespace(SUGGESTED=object())
+
+        class FakeGLib:
+            tick = None
+
+            @classmethod
+            def timeout_add_seconds(cls, _seconds, callback):
+                cls.tick = callback
+                return 41
+
+            @staticmethod
+            def source_remove(_source_id):
+                pass
+
+        def capture(command, timeout, on_done):
+            commands.append((tuple(command), timeout))
+            on_done(0, json.dumps({"ok": True, "message": "restored"}), "")
+
+        show_confirmation = executable_function("show_display_confirmation", {
+            "Adw": FakeAdw,
+            "GLib": FakeGLib,
+            "DISPLAY_CONTROL_HELPER": "/usr/local/bin/ming-display-control",
+            "json": json,
+            "run_capture_async": capture,
+        }, "MingSettings")
+        window = types.SimpleNamespace(toasts=[])
+        window.toast = lambda text, severity: window.toasts.append((text, severity))
+        window.refresh_display_status = lambda: refreshed.append(True)
+
+        show_confirmation(window, "display-token", 1)
+        self.assertFalse(FakeGLib.tick())
+
+        self.assertEqual([
+            (("/usr/local/bin/ming-display-control", "rollback", "display-token"), 10)
+        ], commands)
+        self.assertEqual([True], refreshed)
+
+    def test_wifi_toggle_reads_back_and_restores_switch_on_mismatch(self):
+        jobs = []
+
+        def capture(command, timeout, on_done):
+            jobs.append((tuple(command), timeout, on_done))
+
+        toggle = executable_function("on_wifi_toggle", {
+            "run_capture_async": capture,
+        }, "MingSettings")
+
+        class Switch:
+            def __init__(self):
+                self.active = True
+
+            def get_active(self):
+                return self.active
+
+            def set_active(self, value):
+                self.active = bool(value)
+
+        switch = Switch()
+        window = types.SimpleNamespace(loading_wifi_state=False, toasts=[])
+        window.toast = lambda text, severity="info": window.toasts.append((text, severity))
+
+        toggle(window, switch, None)
+        self.assertEqual(
+            ("env", "LC_ALL=C", "nmcli", "radio", "wifi", "on"), jobs[0][0])
+        jobs.pop(0)[2](0, "", "")
+        self.assertEqual(
+            ("env", "LC_ALL=C", "nmcli", "radio", "wifi"), jobs[0][0])
+        jobs.pop(0)[2](0, "disabled\n", "")
+
+        self.assertFalse(switch.get_active())
+        self.assertFalse(window.loading_wifi_state)
+        self.assertTrue(window.toasts)
+        self.assertEqual("error", window.toasts[-1][1])
+        self.assertIn("实际状态", window.toasts[-1][0])
+
+    def test_settings_typography_uses_noto_and_static_spacing_without_effects(self):
+        install_css = function_source("install_css", "MingSettings")
+
+        self.assertIn('font-family: "Noto Sans CJK SC", sans-serif;', install_css)
+        self.assertIn("font-weight: 400;", install_css)
+        self.assertIn("font-weight: 600;", install_css)
+        self.assertIn("padding: 8px;", install_css)
+        self.assertNotIn("animation:", install_css)
+
+    def test_interface_scaling_keeps_the_explicit_noto_font_source(self):
+        scale = function_source("apply_interface_scale", "MingSettings")
+
+        self.assertIn('"Noto Sans CJK SC %d" % size', scale)
+        self.assertIn('"Noto Sans CJK SC Medium %d" % size', scale)
+        self.assertNotIn('"Sans %d" % size', scale)
+        self.assertNotIn('"Sans Bold %d" % size', scale)
+
     def test_wifi_scan_uses_structured_controller_records_without_ssid_deduplication(self):
         scan = function_source("wifi_scan_snapshot")
         network_ui = function_source("on_wifi_scan", "MingSettings")
@@ -89,18 +218,66 @@ class SettingsRadioAudioContracts(unittest.TestCase):
         self.assertIn('network["security"]', network_ui)
         self.assertNotIn("seen", scan)
 
-    def test_wifi_connection_is_bound_to_bssid_and_sends_password_only_via_stdin(self):
+    def test_wifi_connection_uses_scan_network_id_and_sends_password_only_via_stdin(self):
         connect = function_source("on_wifi_connect", "MingSettings")
         command = function_source("wifi_connect_command")
         stdin_runner = function_source("run_capture_stdin_async")
 
         self.assertIn("Gtk.PasswordEntry", connect)
         self.assertIn("run_capture_stdin_async", connect)
+        self.assertIn('network["network_id"]', connect)
+        self.assertIn("正在连接...", connect)
+        self.assertIn('"--network-id"', command)
         self.assertIn('"--password-stdin"', command)
-        self.assertIn("bssid", command)
         self.assertIn("ifname", command)
+        self.assertNotIn('"--ssid"', command)
+        self.assertNotIn('"--bssid"', command)
         self.assertIn("process.communicate(input_text", stdin_runner)
         self.assertNotIn("password", command.replace("--password-stdin", ""))
+
+    def test_wifi_password_dialog_has_a_keyboard_default_and_enter_action(self):
+        source = function_source("on_wifi_connect", "MingSettings")
+
+        self.assertIn('dlg.set_default_response("ok")', source)
+        self.assertIn('entry.connect("activate", lambda _entry: dlg.response("ok"))', source)
+
+    def test_normal_wifi_page_exposes_one_click_repair_without_sending_users_to_nmtui(self):
+        source = function_source("build_network", "MingSettings")
+
+        self.assertIn('self.wifi_repair_btn = Gtk.Button(label="修复无线网络")', source)
+        self.assertIn("self.on_wifi_repair", source)
+
+    def test_wifi_status_surfaces_b43_compatibility_help_not_fake_repair(self):
+        refresh = function_source("on_wifi_status_refresh", "MingSettings")
+        page = function_source("build_network", "MingSettings")
+
+        self.assertIn("firmware_external_required", refresh)
+        self.assertIn("show_b43_help", refresh)
+        self.assertIn("不可内置", page)
+        self.assertNotIn("firmware-b43-installer", page)
+
+    def test_wifi_b43_compatibility_help_is_visible_and_not_labeled_repairable(self):
+        refresh = function_source("on_wifi_status_refresh", "MingSettings")
+        hardware = function_source("build_hardware", "MingSettings")
+
+        self.assertIn("firmware_policy", refresh)
+        self.assertIn("unredistributable_b43", refresh)
+        self.assertIn("兼容说明", refresh)
+        self.assertIn("b43", hardware)
+        self.assertIn("不可内置", hardware)
+
+    def test_network_page_exposes_ethernet_status_and_single_interface_repair(self):
+        page = function_source("build_network", "MingSettings")
+        snapshot = function_source("ethernet_status_snapshot")
+        refresh = function_source("refresh_ethernet_status", "MingSettings")
+        repair = function_source("on_ethernet_repair", "MingSettings")
+
+        self.assertIn("有线网络", page)
+        self.assertIn("refresh_ethernet_status", page)
+        self.assertIn('device_control_cli_command("ethernet-status", "--json")', snapshot)
+        self.assertIn("ethernet_status_snapshot", refresh)
+        self.assertIn('"ethernet-repair"', repair)
+        self.assertIn('"--ifname"', repair)
 
     def test_bluetooth_uses_structured_status_and_only_repairs_allowed_states(self):
         refresh = function_source("refresh_bluetooth_status", "MingSettings")
@@ -108,7 +285,8 @@ class SettingsRadioAudioContracts(unittest.TestCase):
 
         self.assertIn("bluetooth_status_snapshot", refresh)
         self.assertIn("bluetooth_repair_allowed(status)", refresh)
-        self.assertIn('["pkexec", "ming-radio-repair", "bluetooth"]', repair)
+        self.assertIn('["/usr/local/bin/ming-radio-repair", "bluetooth"]', repair)
+        self.assertNotIn('["pkexec", "ming-radio-repair", "bluetooth"]', repair)
         self.assertIn("refresh_bluetooth_status()", repair)
 
     def test_audio_actions_use_the_device_controller_and_present_readable_result(self):
@@ -138,17 +316,318 @@ class SettingsRadioAudioContracts(unittest.TestCase):
         self.assertIn("get_clipboard().set_text(content)", export)
         self.assertNotIn("pci_driver_summary", refresh)
 
+    def test_hardware_page_exposes_input_method_repair(self):
+        page = function_source("build_hardware", "MingSettings")
+
+        self.assertIn("修复输入法", page)
+        self.assertIn("ming-input-repair", page)
+        self.assertIn("--user", page)
+
+    def test_broadcom_driver_action_uses_the_ming_authorization_bridge(self):
+        action = function_source("on_broadcom_action", "MingSettings")
+        self.assertIn('"/usr/local/bin/ming-authorized-action", "broadcom", action', action)
+        self.assertNotIn('self.pkexec_cmd("/usr/local/sbin/ming-broadcom-driver"', action)
+        self.assertIn("run_capture_async(cmd", action)
+        self.assertIn("operation_error", action)
+
     def test_feedback_uses_high_contrast_specific_headings_instead_of_generic_hint(self):
         toast = function_source("toast", "MingSettings")
 
         self.assertNotIn('heading="提示"', toast)
         self.assertIn("操作结果", toast)
         self.assertIn("操作失败", toast)
+        self.assertIn("summarize_feedback_text", toast)
+        self.assertIn("write_feedback_detail_log", toast)
+        self.assertIn("详情已写入", toast)
         self.assertIn("ming-feedback-dialog", SETTINGS_SOURCE)
         self.assertIn("#FFFFFF", SETTINGS_SOURCE)
 
+    def test_audio_repair_failure_shows_summary_not_raw_json_blob(self):
+        repair = function_source("on_audio_repair_playback", "MingSettings")
+
+        self.assertIn("audio_failure_summary", SETTINGS_SOURCE)
+        self.assertIn("audio_failure_summary(", repair)
+        self.assertNotIn('self.toast("声音播放未恢复：%s" % (reason', repair)
+
+    def test_appearance_readback_failure_preserves_last_confirmed_controls(self):
+        class StyleManager:
+            def __init__(self):
+                self.calls = []
+
+            def set_color_scheme(self, value):
+                self.calls.append(value)
+
+        class Control:
+            def __init__(self):
+                self.selected = None
+
+            def set_selected(self, value):
+                self.selected = value
+
+        for result in ((1, "", "read failed"), (0, "not-json", ""),
+                       (0, "[]", ""), (0, "{}", "")):
+            with self.subTest(result=result):
+                jobs, toasts = [], []
+                refresh = executable_function("refresh_appearance_status", {
+                    "json": json,
+                    "Adw": types.SimpleNamespace(ColorScheme=types.SimpleNamespace(
+                        DEFAULT=0, FORCE_DARK=1, FORCE_LIGHT=2)),
+                    "APPEARANCE_THEMES": ["system", "light", "dark"],
+                    "APPEARANCE_FONT_SIZES": [10, 11, 12, 14, 16],
+                    "APPEARANCE_WALLPAPERS": ["default"],
+                    "run_capture_async": lambda _command, timeout, on_done: jobs.append(on_done),
+                }, "MingSettings")
+                controls = [Control(), Control()]
+                window = types.SimpleNamespace(
+                    appearance_controls=controls, appearance_loading=True,
+                    style_manager=StyleManager(),
+                    appearance_command=lambda *_args: ("appearance", "status"),
+                    apply_settings_theme=lambda _theme: None,
+                    toast=lambda *args: toasts.append(args),
+                )
+                refresh(window)
+                jobs[0](*result)
+                self.assertFalse(window.appearance_loading)
+                self.assertEqual([], window.style_manager.calls)
+                self.assertEqual([None, None], [control.selected for control in controls])
+                self.assertTrue(toasts)
+
+    def test_wifi_refresh_rejects_malformed_snapshot_without_crashing(self):
+        generation_state = generation_state_type()
+        jobs = []
+        refresh = executable_function("on_wifi_status_refresh", {
+            "run_task_async": lambda _task, done: jobs.append(done),
+            "wifi_diagnostic_snapshot": lambda: None,
+        }, "MingSettings")
+        window = types.SimpleNamespace(
+            wifi_probe_state=generation_state(),
+            wifi_diagnostic_row=Recorder(),
+            wifi_switch=Recorder(),
+            wifi_scan_btn=Recorder(),
+            wifi_diagnostic={},
+            wifi_list_state_row=None,
+            network_page=Page(),
+        )
+        window.network_page.root = window
+
+        refresh(window, None)
+        try:
+            jobs[0](["not", "a", "mapping"], None)
+        except (AttributeError, KeyError, TypeError) as exc:
+            self.fail("invalid Wi-Fi readback crashed the UI callback: %s" % exc)
+
+        self.assertIn(("title", "无线网络检测失败"), window.wifi_diagnostic_row.calls)
+        self.assertFalse(window.wifi_switch.calls[-1][1])
+
+    def test_input_method_readback_ignores_callback_after_page_close(self):
+        callbacks = []
+        refresh = executable_function("refresh_input_method_status", {
+            "json": json,
+            "INPUT_CONTROL_PATH": "/usr/local/sbin/ming-input-control",
+            "run_capture_async": lambda _command, timeout, on_done: callbacks.append(on_done),
+        }, "MingSettings")
+        window = types.SimpleNamespace(
+            input_method_probe_state=generation_state_type()(),
+            input_method_status_row=Recorder(),
+            advanced_page=Page(),
+        )
+        window.advanced_page.root = window
+
+        refresh(window)
+        window.advanced_page.root = None
+        callbacks[0](0, json.dumps({
+            "framework": {"available": True},
+            "current_engine": "rime",
+            "rime": {"available": True},
+        }), "")
+
+        self.assertEqual([], window.input_method_status_row.calls)
+
 
 class SettingsAsyncBehaviorTests(unittest.TestCase):
+    @staticmethod
+    def _wifi_connect_fixture(*, dialog_error=None, present_error=None,
+                              async_error=None, password_error=None, security="WPA2"):
+        dialogs = []
+        entries = []
+        events = []
+        jobs = []
+
+        class Dialog:
+            def __init__(self, **_kwargs):
+                if dialog_error:
+                    raise RuntimeError(dialog_error)
+                self.response_handler = None
+                self.presented = False
+                self.default_response = None
+                dialogs.append(self)
+
+            def set_extra_child(self, _child):
+                pass
+
+            def add_response(self, *_args):
+                pass
+
+            def set_response_appearance(self, *_args):
+                pass
+
+            def set_default_response(self, response):
+                self.default_response = response
+
+            def connect(self, _signal, handler):
+                self.response_handler = handler
+
+            def present(self):
+                if present_error:
+                    raise RuntimeError(present_error)
+                self.presented = True
+
+        class PasswordEntry:
+            def __init__(self, **_kwargs):
+                if password_error:
+                    raise RuntimeError(password_error)
+                self.text = "super-secret"
+                self.activate_handler = None
+                entries.append(self)
+
+            def set_placeholder_text(self, _text):
+                pass
+
+            def get_text(self):
+                return self.text
+
+            def set_text(self, text):
+                self.text = text
+
+            def connect(self, signal, handler):
+                if signal == "activate":
+                    self.activate_handler = handler
+
+        class FakeAdw:
+            MessageDialog = Dialog
+            ResponseAppearance = types.SimpleNamespace(SUGGESTED=object())
+
+        FakeGtk = types.SimpleNamespace(PasswordEntry=PasswordEntry)
+
+        def capture(command, timeout, on_done):
+            if async_error:
+                raise RuntimeError(async_error)
+            jobs.append((tuple(command), timeout, on_done))
+
+        def capture_stdin(command, input_text, timeout, on_done):
+            if async_error:
+                raise RuntimeError(async_error)
+            jobs.append((tuple(command), input_text, timeout, on_done))
+
+        connect = executable_function("on_wifi_connect", {
+            "Adw": FakeAdw,
+            "Gtk": FakeGtk,
+            "json": json,
+            "wifi_connect_command": lambda network_id, ifname, with_secret=False: [
+                "wifi-connect", network_id, ifname,
+                "--password-stdin" if with_secret else "--no-password"],
+            "run_capture_async": capture,
+            "run_capture_stdin_async": capture_stdin,
+            "write_wifi_connect_event": lambda *args, **kwargs: events.append((args, kwargs)),
+        }, "MingSettings")
+        GenerationState = generation_state_type()
+        button = Recorder()
+        window = types.SimpleNamespace(
+            wifi_connect_state=GenerationState(), toasts=[], wifi_connect_dialog=None)
+        window.toast = lambda text, severity="info": window.toasts.append((text, severity))
+        window.apply_wifi_connect_result = lambda *_args: None
+        network = {
+            "network_id": "a" * 32,
+            "ssid": "Office",
+            "bssid": "AA:BB:CC:DD:EE:FF",
+            "ifname": "wlan0",
+            "security": security,
+        }
+        return connect, window, button, network, dialogs, entries, events, jobs
+
+    def test_wifi_connect_missing_scan_fields_is_visible_and_logged(self):
+        connect, window, button, network, _dialogs, _entries, events, jobs = \
+            self._wifi_connect_fixture()
+        del network["network_id"]
+
+        connect(window, button, network)
+
+        self.assertIn(("sensitive", True), button.calls)
+        self.assertIn(("label", "连接"), button.calls)
+        self.assertTrue(window.toasts)
+        self.assertEqual("error", window.toasts[-1][1])
+        self.assertTrue(events)
+        self.assertEqual([], jobs)
+
+    def test_wifi_connect_dialog_construction_and_present_failures_are_not_silent(self):
+        for option in ({"dialog_error": "dialog unavailable"},
+                       {"password_error": "password entry unavailable"},
+                       {"present_error": "display unavailable"}):
+            with self.subTest(option=option):
+                connect, window, button, network, _dialogs, _entries, events, jobs = \
+                    self._wifi_connect_fixture(**option)
+
+                connect(window, button, network)
+
+                self.assertIn(("sensitive", True), button.calls)
+                self.assertTrue(window.toasts)
+                self.assertEqual("error", window.toasts[-1][1])
+                self.assertTrue(events)
+                self.assertEqual([], jobs)
+
+    def test_encrypted_wifi_presents_password_dialog_and_launch_failure_restores_button(self):
+        connect, window, button, network, dialogs, entries, events, jobs = \
+            self._wifi_connect_fixture(async_error="thread unavailable")
+
+        connect(window, button, network)
+        self.assertTrue(dialogs[0].presented)
+        self.assertEqual(1, len(entries))
+        dialogs[0].response_handler(dialogs[0], "ok")
+
+        self.assertEqual("", entries[0].text)
+        self.assertIn(("sensitive", True), button.calls)
+        self.assertIn(("label", "连接"), button.calls)
+        self.assertTrue(window.toasts)
+        self.assertTrue(events)
+        self.assertNotIn("super-secret", repr(events))
+        self.assertEqual([], jobs)
+
+    def test_open_wifi_connects_without_constructing_a_password_dialog(self):
+        connect, window, button, network, dialogs, entries, events, jobs = \
+            self._wifi_connect_fixture(security="--")
+
+        connect(window, button, network)
+
+        self.assertEqual([], dialogs)
+        self.assertEqual([], entries)
+        self.assertEqual(1, len(jobs))
+        self.assertEqual("--no-password", jobs[0][0][-1])
+        self.assertIn(("sensitive", False), button.calls)
+        self.assertTrue(events)
+
+    def test_wifi_connect_jsonl_log_is_structured_and_omits_ssid_and_password(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = pathlib.Path(directory) / "wifi-connect.jsonl"
+            write_event = executable_function("write_wifi_connect_event", {
+                "WIFI_CONNECT_LOG": str(log_path),
+                "json": json,
+                "os": __import__("os"),
+                "re": re,
+                "time": time,
+            })
+            write_event(
+                "ui_failure",
+                {"network_id": "a" * 32, "ssid": "Private Name", "bssid": "AA:BB:CC:DD:EE:FF",
+                 "ifname": "wlan0", "security": "WPA2", "password": "super-secret"},
+                "E_WIFI_DIALOG", "dialog unavailable")
+
+            payload = json.loads(log_path.read_text(encoding="utf-8"))
+            self.assertEqual("ui_failure", payload["event"])
+            self.assertEqual("E_WIFI_DIALOG", payload["reason_code"])
+            self.assertNotIn("ssid", payload)
+            self.assertNotIn("password", payload)
+            self.assertNotIn("super-secret", log_path.read_text(encoding="utf-8"))
+
     def test_concurrent_device_control_load_waits_for_one_completed_module(self):
         entered = threading.Event()
         release = threading.Event()

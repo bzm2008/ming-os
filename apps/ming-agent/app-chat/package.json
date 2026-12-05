@@ -1,0 +1,11 @@
+{
+  "name": "ming-agent-chat",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "node start.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}

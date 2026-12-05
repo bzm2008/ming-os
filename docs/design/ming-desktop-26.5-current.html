@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Ming OS 26.5 桌面现状（按代码还原）</title>
+<style>
+  /* 数值取自 desktop/shell/ming_shell 与 config-schema §5 令牌 */
+  :root {
+    --canvas:#F4F7F3; --surface:#FFFFFF; --border:#D7E4DE; --text:#1B2320; --muted:#5B6B64;
+    --accent:#2F8A7D; --accent-soft:#DCEBE6; --topbar:rgba(255,255,255,.88); --dock:rgba(255,255,255,.82);
+    --scrim:rgba(12,20,17,.42); --shadow:rgba(23,72,60,.18);
+  }
+  * { box-sizing:border-box; margin:0; }
+  body { font-family:"Noto Sans CJK SC","PingFang SC",sans-serif; font-size:14px; color:var(--text); background:#222; padding:24px; }
+  h1 { color:#fff; font-size:18px; margin-bottom:6px; }
+  p.note { color:#bbb; margin-bottom:16px; max-width:1100px; line-height:1.6; }
+  .screen { position:relative; width:1280px; height:720px; overflow:hidden; border-radius:6px;
+    background:linear-gradient(160deg,#cfe6dd 0%,#9cc9bb 45%,#5f9f8f 100%); }
+  .label { position:absolute; background:#ffeb3b; color:#000; font-size:12px; padding:2px 6px; border-radius:3px; z-index:50; }
+  /* 顶栏：贴顶铺满，32px */
+  .topbar { position:absolute; inset:0 0 auto 0; height:32px; background:var(--topbar); display:flex; align-items:center;
+    padding:0 8px; gap:8px; border-bottom:1px solid var(--border); }
+  .tb-btn { height:24px; padding:0 10px; border-radius:6px; display:flex; align-items:center; gap:6px; }
+  .tb-btn.menu { background:var(--accent); color:#fff; font-weight:600; }
+  .ws { color:var(--muted); }
+  .spacer { flex:1; }
+  .ico { width:16px; height:16px; display:inline-block; border-radius:3px; background:var(--muted); opacity:.75; }
+  /* dock：底部居中，48px 图标，无放大 */
+  .dock { position:absolute; bottom:8px; left:50%; transform:translateX(-50%); display:flex; gap:8px; padding:8px;
+    background:var(--dock); border:1px solid var(--border); border-radius:10px; box-shadow:0 8px 24px var(--shadow); }
+  .di { width:48px; height:48px; border-radius:10px; display:flex; align-items:center; justify-content:center; font-size:12px;
+    color:#fff; position:relative; }
+  .di.running::after { content:""; position:absolute; bottom:-6px; left:50%; width:5px; height:5px; margin-left:-2.5px;
+    border-radius:50%; background:var(--accent); }
+  .sep { width:1px; background:var(--border); margin:4px 2px; }
+  /* 一个打开的窗口，标题栏 32px（SSD） */
+  .win { position:absolute; left:220px; top:90px; width:640px; height:400px; background:var(--surface); border-radius:10px;
+    box-shadow:0 12px 32px var(--shadow); overflow:hidden; border:1px solid var(--border); }
+  .win .bar { height:32px; background:var(--canvas); display:flex; align-items:center; padding:0 12px; border-bottom:1px solid var(--border); }
+  .win .bar .t { flex:1; text-align:center; color:var(--muted); }
+  .win .bar .b { width:12px; height:12px; border-radius:50%; background:#cfd8d4; margin-left:8px; }
+  .win .body { padding:20px; color:var(--muted); line-height:1.8; }
+  /* 启动器：全屏遮罩 + 搜索 + 网格 */
+  .launcher { position:absolute; inset:0; background:var(--scrim); display:flex; flex-direction:column; align-items:center; padding-top:90px; }
+  .search { width:480px; height:40px; background:var(--surface); border-radius:8px; padding:0 14px; display:flex; align-items:center; color:var(--muted); }
+  .grid { margin-top:36px; display:grid; grid-template-columns:repeat(6,112px); gap:20px; }
+  .app { display:flex; flex-direction:column; align-items:center; gap:8px; color:#fff; padding:10px; border-radius:10px; }
+  .app.sel { background:rgba(255,255,255,.18); outline:2px solid #3AAE99; }
+  .app i { width:48px; height:48px; border-radius:10px; display:block; }
+  .row { display:flex; gap:24px; flex-wrap:wrap; }
+</style>
+</head>
+<body>
+<h1>Ming OS 26.5 桌面现状：按 desktop/shell 代码还原的示意图</h1>
+<p class="note">没有真机截图，这是按代码里的默认值画的。布局：顶栏（32px，左边「Ming 菜单」和工作区名，右边音量、网络、电池、状态、时钟）加底部 dock（48px 图标，6 个固定项，运行中显示小圆点，悬停只变底色、不放大）。桌面图标层还是空壳（desktop.py 只有注释），默认不显示桌面图标。黄色标签是我加的说明，不是界面的一部分。</p>
+
+<div class="row">
+<div class="screen">
+  <div class="topbar">
+    <span class="tb-btn menu">Ming</span><span class="ws">工作区 1</span>
+    <span class="spacer"></span>
+    <span class="tb-btn"><span class="ico"></span></span>
+    <span class="tb-btn"><span class="ico"></span></span>
+    <span class="tb-btn"><span class="ico"></span>76%</span>
+    <span class="tb-btn"><span class="ico"></span></span>
+    <span class="tb-btn">11月20日 周五 09:41</span>
+  </div>
+  <span class="label" style="top:38px;left:8px">顶栏 panel.py：音量 / 网络 / 电池 / 关机菜单 / 时钟</span>
+
+  <div class="win">
+    <div class="bar"><span class="t">文件</span><span class="b"></span><span class="b"></span><span class="b"></span></div>
+    <div class="body">普通应用窗口。标题栏 32px，由 ming-wm 画（SSD），圆角 10px，有阴影。<br>流畅档时阴影会关掉。</div>
+  </div>
+
+  <div class="dock">
+    <div class="di" style="background:#2F8A7D">启动器</div>
+    <div class="di running" style="background:#4C9BC4">文件</div>
+    <div class="di running" style="background:#E07A3F">浏览器</div>
+    <div class="di" style="background:#3B4A45">终端</div>
+    <div class="di" style="background:#7A5BC4">商店</div>
+    <div class="di" style="background:#7B8A84">设置</div>
+    <div class="sep"></div>
+    <div class="di" style="background:#a9b6b0">回收站</div>
+  </div>
+  <span class="label" style="bottom:84px;left:440px">dock.py：有窗口挡住时自动隐藏（intellihide）</span>
+</div>
+
+<div class="screen">
+  <div class="topbar"><span class="tb-btn menu">Ming</span><span class="ws">工作区 1</span><span class="spacer"></span><span class="tb-btn">09:41</span></div>
+  <div class="launcher">
+    <div class="search">搜索应用</div>
+    <div class="grid">
+      <div class="app sel"><i style="background:#4C9BC4"></i>文件</div>
+      <div class="app"><i style="background:#E07A3F"></i>浏览器</div>
+      <div class="app"><i style="background:#3B4A45"></i>终端</div>
+      <div class="app"><i style="background:#7A5BC4"></i>商店</div>
+      <div class="app"><i style="background:#7B8A84"></i>设置</div>
+      <div class="app"><i style="background:#C24B4B"></i>WPS</div>
+      <div class="app"><i style="background:#2E8B68"></i>微信</div>
+      <div class="app"><i style="background:#B7791F"></i>播放器</div>
+    </div>
+  </div>
+  <span class="label" style="top:40px;left:8px">launcher.py：按 Win 键或点「Ming」，全屏半透明遮罩 + 搜索框 + 图标网格</span>
+</div>
+</div>
+</body>
+</html>

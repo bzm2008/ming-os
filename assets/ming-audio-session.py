@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bounded PulseAudio playback session health helper for Ming OS.
+"""Bounded PipeWire/PulseAudio playback session health helper for Ming OS.
 
 It deliberately delegates output policy to ``ming-device-control``.  The
 session layer only starts a missing user daemon and asks the controller to
@@ -8,6 +8,7 @@ muted, or has no usable playback profile.
 """
 
 import argparse
+from ming_argparse import add_required_subparsers
 import json
 import os
 from pathlib import Path
@@ -23,7 +24,7 @@ DEFAULT_LOG_PATH = Path.home() / ".cache" / "ming-os" / "audio-session.log"
 def default_runner(argv, timeout=COMMAND_TIMEOUT):
     try:
         completed = subprocess.run(
-            list(argv), capture_output=True, text=True, timeout=timeout, check=False)
+            list(argv), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout, check=False)
         return completed.returncode, completed.stdout.strip(), completed.stderr.strip()
     except subprocess.TimeoutExpired:
         return 1, "", "音频会话检查超时。"
@@ -108,10 +109,12 @@ class AudioSession:
     @staticmethod
     def _requires_playback_repair(status):
         """Keep valid manual HDMI, Bluetooth and USB output selections intact."""
-        if (status or {}).get("backend") != "pactl":
+        if (status or {}).get("backend") not in {"pactl", "wpctl"}:
             return False
         if not (status or {}).get("server_available"):
             return False
+        if status.get("backend") == "wpctl":
+            return status.get("output_muted") is True
         return bool(
             not status.get("default_sink")
             or status.get("default_sink_present") is False
@@ -153,13 +156,17 @@ class AudioSession:
         self._log("状态：%s" % result["state"])
         return result
 
-    def _start_pulseaudio(self):
-        rc, output, error = self.runner(["pulseaudio", "--start"], timeout=COMMAND_TIMEOUT)
+    def _start_pipewire(self):
+        command = [
+            "systemctl", "--user", "start", "pipewire.service",
+            "pipewire-pulse.service", "wireplumber.service",
+        ]
+        rc, output, error = self.runner(command, timeout=COMMAND_TIMEOUT)
         if rc == 0:
-            self._log("已请求启动 PulseAudio 用户会话。")
+            self._log("已请求启动 PipeWire 和 WirePlumber 用户会话。")
             return True, ""
-        message = error or output or "无法启动 PulseAudio 用户会话。"
-        self._log("启动 PulseAudio 失败：%s" % message)
+        message = error or output or "无法启动 PipeWire 用户会话。"
+        self._log("启动 PipeWire 失败：%s" % message)
         return False, message
 
     def ensure(self):
@@ -169,12 +176,13 @@ class AudioSession:
         actions = []
 
         if not current.get("server_available"):
-            started, start_error = self._start_pulseaudio()
+            started, start_error = self._start_pipewire()
             changed = started
-            actions.append("started_pulseaudio" if started else "start_failed")
+            actions.append("started_pipewire" if started else "start_failed")
             current = self._read_status()
             if not current.get("server_available"):
-                error = current.get("error") or start_error or "PulseAudio 用户会话仍不可用。"
+                fallback_error = "PipeWire 用户会话仍不可用。"
+                error = current.get("error") or start_error or fallback_error
                 result = {
                     "ok": False, "changed": changed, "action": actions[-1],
                     "state": "no_server", "status": current, "error": error,
@@ -212,7 +220,7 @@ class AudioSession:
 
 def build_parser():
     parser = argparse.ArgumentParser(prog="ming-audio-session")
-    actions = parser.add_subparsers(dest="action", required=True)
+    actions = add_required_subparsers(parser, "action")
     for name in ("ensure", "status"):
         action = actions.add_parser(name)
         action.add_argument("--json", action="store_true", help="输出 JSON 状态")

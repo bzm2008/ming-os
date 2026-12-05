@@ -2,7 +2,10 @@
 """Safely inspect and install local Debian packages for Ming OS."""
 
 import argparse
+from ming_argparse import add_required_subparsers
 import configparser
+import contextlib
+import hashlib
 import json
 import pathlib
 import re
@@ -12,18 +15,41 @@ import os
 import shlex
 import shutil
 import sys
+import tempfile
 from datetime import datetime
+
+def _unlink_if_exists(path):
+    """Python 3.6 compatible _unlink_if_exists(Path).
+
+    Removes file at path; silently ignores FileNotFoundError.
+    Other OSError exceptions (permissions, I/O errors) are propagated.
+    """
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows test host fallback
+    fcntl = None
 
 
 SUPPORTED_ARCHITECTURES = {"amd64", "all"}
 PACKAGE_PATTERN = re.compile(r"^[a-z0-9][a-z0-9+.-]*$")
 VERSION_PATTERN = re.compile(r"^[0-9A-Za-z.+:~\-]+$")
+OPT_APPS_ROOT = pathlib.Path("/opt/apps")
+OPT_PROXY_DIR = pathlib.Path("/usr/local/share/applications")
+OPT_PROXY_MANIFEST = pathlib.Path("/var/lib/ming-os/desktop-proxies/manifest-v1.json")
+OPT_PROXY_GENERATION = "ming-opt-desktop-proxies-v1"
+OPT_PROXY_NAME_PATTERN = re.compile(r"^ming-opt-[0-9a-f]{64}\.desktop$")
+LOCAL_USER_PATTERN = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 
 
 def _run(command, timeout=20):
     completed = subprocess.run(
         list(command),
-        capture_output=True,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         check=False,
         text=True,
         timeout=timeout,
@@ -32,11 +58,17 @@ def _run(command, timeout=20):
 
 
 class PackageInstaller:
-    def __init__(self, runner=None, log_path=None, uid_getter=None, logger=None):
+    def __init__(self, runner=None, log_path=None, uid_getter=None, logger=None,
+                 opt_apps_root=OPT_APPS_ROOT, proxy_dir=OPT_PROXY_DIR,
+                 proxy_manifest=OPT_PROXY_MANIFEST, environ=None):
         self.runner = runner or _run
         self.log_path = pathlib.Path(log_path or "/var/log/ming-package-installer.log")
         self.uid_getter = uid_getter or getattr(os, "geteuid", lambda: 1)
         self.logger = logger
+        self.opt_apps_root = pathlib.Path(opt_apps_root)
+        self.proxy_dir = pathlib.Path(proxy_dir)
+        self.proxy_manifest = pathlib.Path(proxy_manifest)
+        self.environ = os.environ if environ is None else environ
 
     def _result(self, ok, **values):
         result = {
@@ -48,6 +80,9 @@ class PackageInstaller:
             "architecture": "",
             "error": "",
             "state": "",
+            "error_code": "",
+            "installed": False,
+            "launch_ready": False,
             "log_path": str(self.log_path),
             "launchers": [],
             "launcher_warnings": [],
@@ -76,6 +111,31 @@ class PackageInstaller:
             return 127, "", str(exception)
         return int(returncode), output or "", error or ""
 
+    def _pkexec_caller_administrator_ready(self):
+        """Verify the desktop caller when this helper crossed Polkit.
+
+        Direct root calls are retained for the image build and recovery tools.
+        A Polkit call always carries PKEXEC_UID and must map to one password-
+        backed local administrator before any package mutation starts.
+        """
+        caller_uid = str(self.environ.get("PKEXEC_UID") or "").strip()
+        if not caller_uid:
+            return True
+        if not caller_uid.isdigit() or not 1000 <= int(caller_uid) < 60000:
+            return False
+        rc, record, _error = self._call(("getent", "passwd", caller_uid), timeout=5)
+        fields = record.strip().split(":")
+        if (rc != 0 or len(fields) < 7 or not LOCAL_USER_PATTERN.fullmatch(fields[0])
+                or fields[0] in {"root", "nobody"} or fields[2] != caller_uid):
+            return False
+        user_name = fields[0]
+        status_rc, status, _error = self._call(("passwd", "-S", user_name), timeout=5)
+        groups_rc, groups, _error = self._call(("id", "-nG", user_name), timeout=5)
+        status_fields = status.split()
+        password_ready = status_rc == 0 and len(status_fields) >= 2 and status_fields[1] == "P"
+        administrator = groups_rc == 0 and "sudo" in set(groups.split())
+        return password_ready and administrator
+
     def _package_file(self, package_file):
         path = pathlib.Path(package_file).expanduser()
         try:
@@ -92,6 +152,19 @@ class PackageInstaller:
             return None, "只能安装 .deb 软件包。"
         return resolved, ""
 
+    @staticmethod
+    def _metadata_fields(output):
+        expected = ("Package", "Version", "Architecture")
+        labeled = {}
+        for line in output.splitlines():
+            name, separator, value = line.partition(":")
+            if separator and name.strip() in expected:
+                labeled[name.strip()] = value.strip()
+        if all(labeled.get(name) for name in expected):
+            return tuple(labeled[name] for name in expected)
+        fields = tuple(line.strip() for line in output.splitlines() if line.strip())
+        return fields if len(fields) == len(expected) else ()
+
     def inspect(self, package_file):
         path, error = self._package_file(package_file)
         if error:
@@ -105,7 +178,7 @@ class PackageInstaller:
                 state="validation_failed",
                 error="无法读取 DEB 软件包元数据：%s" % (command_error.strip() or "dpkg-deb 失败"),
             )
-        fields = [line.strip() for line in output.splitlines()]
+        fields = self._metadata_fields(output)
         if len(fields) != 3 or not all(fields):
             return self._result(
                 False, file=str(path), state="validation_failed",
@@ -136,18 +209,32 @@ class PackageInstaller:
 
     @staticmethod
     def _apt_install_command(package_file):
-        return ("apt-get", "-y", "-o", "Dpkg::Use-Pty=0", "install", str(package_file))
+        return (
+            "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+            "-o", "Dpkg::Lock::Timeout=30", "install", str(package_file),
+        )
 
     @staticmethod
     def _apt_fix_command():
-        return ("apt-get", "-y", "-o", "Dpkg::Use-Pty=0", "-f", "install")
+        return (
+            "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+            "-o", "Dpkg::Lock::Timeout=30", "-f", "install",
+        )
 
     @staticmethod
     def _apt_reinstall_command(package):
         return (
             "apt-get", "-y", "-o", "Dpkg::Use-Pty=0", "--reinstall",
-            "install", package,
+            "-o", "Dpkg::Lock::Timeout=30", "install", package,
         )
+
+    @staticmethod
+    def _install_failure(error):
+        """Classify apt failures without exposing repository URLs or raw output."""
+        text = (error or "").lower()
+        if "lock" in text or "could not get" in text:
+            return "package_busy", "E_PACKAGE_BUSY", "软件安装器正在被其他任务使用，请稍后重试。"
+        return "install_failed", "E_RESOLVER_FAILED", "无法满足软件包依赖或完成安装，请检查软件包和网络后重试。"
 
     def _installed(self, package):
         command = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", package)
@@ -156,13 +243,26 @@ class PackageInstaller:
 
     def _refresh_caches(self):
         refresh = {}
-        for name, command in (
-            ("desktop_database", ("update-desktop-database", "/usr/share/applications")),
-            ("icon_cache", ("gtk-update-icon-cache", "-f", "-t", "/usr/share/icons/hicolor")),
-        ):
+        desktop_results = []
+        for directory in (self.proxy_dir, pathlib.Path("/usr/share/applications")):
+            if directory == self.proxy_dir and not directory.exists():
+                continue
+            command = ("update-desktop-database", directory.as_posix())
             returncode, _output, _error = self._call(command, timeout=30)
-            refresh[name] = returncode == 0
+            desktop_results.append(returncode == 0)
+        refresh["desktop_database"] = all(desktop_results)
+        returncode, _output, _error = self._call(
+            ("gtk-update-icon-cache", "-f", "-t", "/usr/share/icons/hicolor"), timeout=30)
+        refresh["icon_cache"] = returncode == 0
+        refresh["desktop_state"] = self._refresh_desktop_state()
         return refresh
+
+    def _refresh_desktop_state(self):
+        helper = shutil.which("ming-refresh-desktop-state")
+        if not helper:
+            return False
+        returncode, _output, _error = self._call((helper,), timeout=20)
+        return returncode == 0
 
     @staticmethod
     def _desktop_program(argv):
@@ -198,6 +298,12 @@ class PackageInstaller:
                 return record
             entry = parser["Desktop Entry"]
             record["name"] = entry.get("Name[zh_CN]") or entry.get("Name") or path.stem
+            entry_type = entry.get("Type", "Application").strip()
+            hidden = entry.get("Hidden", "").strip().lower() == "true"
+            no_display = entry.get("NoDisplay", "").strip().lower() == "true"
+            if entry_type != "Application" or hidden or no_display:
+                record.update(ok=True, ignored=True, launchable=False)
+                return record
             exec_line = entry.get("Exec", "").strip()
             if not exec_line:
                 record["error"] = "启动器没有 Exec 启动命令。"
@@ -237,7 +343,7 @@ class PackageInstaller:
                 if missing:
                     record["error"] = "缺少运行库：%s" % "; ".join(missing[:3])
                     return record
-            record["ok"] = True
+            record.update(ok=True, launchable=True)
             return record
         except (OSError, configparser.Error) as exc:
             record["error"] = "无法读取启动器：%s" % exc
@@ -249,11 +355,236 @@ class PackageInstaller:
         if returncode != 0:
             return []
         records = []
+        opt_sources = []
         for value in output.splitlines():
             path = pathlib.Path(value.strip())
             if path.suffix == ".desktop":
-                records.append(self._launcher_record(path))
+                try:
+                    path.relative_to(self.opt_apps_root)
+                    under_opt_apps = True
+                except ValueError:
+                    under_opt_apps = False
+                if under_opt_apps and not self._safe_opt_apps_source(path):
+                    records.append({
+                        "path": str(path), "name": path.stem, "ok": False,
+                        "error": "/opt/apps 启动入口路径或权限不安全。",
+                    })
+                elif under_opt_apps:
+                    opt_sources.append(path)
+                else:
+                    record = self._launcher_record(path)
+                    if not record.get("ignored"):
+                        records.append(record)
+        if opt_sources or self.proxy_manifest.exists():
+            proxy_records, proxy_error = self.sync_opt_app_proxies(package, opt_sources)
+            records.extend(proxy_records)
+            if proxy_error and not proxy_records:
+                records.append({"path": str(opt_sources[0]), "name": opt_sources[0].stem,
+                                "ok": False, "error": proxy_error})
         return records
+
+    def _safe_opt_apps_source(self, path):
+        try:
+            source = pathlib.Path(path)
+            relative = source.relative_to(self.opt_apps_root)
+        except (OSError, TypeError, ValueError):
+            return False
+        parts = relative.parts
+        if (len(parts) != 4 or parts[1:3] != ("entries", "applications")
+                or source.suffix != ".desktop" or any(part in {"", ".", ".."} for part in parts)):
+            return False
+        try:
+            metadata = source.lstat()
+            chain = [source.parent]
+            while chain[-1] != self.opt_apps_root.parent:
+                parent = chain[-1].parent
+                if parent == chain[-1]:
+                    return False
+                chain.append(parent)
+            if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
+                return False
+            if os.name != "nt" and (metadata.st_uid != 0 or metadata.st_mode & 0o022):
+                return False
+            return all(
+                stat.S_ISDIR(item.lstat().st_mode)
+                and (os.name == "nt" or (item.lstat().st_uid == 0 and not item.lstat().st_mode & 0o022))
+                for item in chain
+            )
+        except OSError:
+            return False
+
+    @staticmethod
+    def _sha256_bytes(value):
+        return hashlib.sha256(value).hexdigest()
+
+    def proxy_receipt_path(self):
+        return self.proxy_manifest.with_name(self.proxy_manifest.name + ".receipt.json")
+
+    def proxy_lock_path(self):
+        return self.proxy_manifest.with_name(self.proxy_manifest.name + ".lock")
+
+    @contextlib.contextmanager
+    def _proxy_manifest_lock(self):
+        """Serialize manifest read-modify-write transactions across installers."""
+        lock_path = self.proxy_lock_path()
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with lock_path.open("a+b") as stream:
+            if fcntl is not None:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+                return
+
+            import msvcrt  # pylint: disable=import-outside-toplevel
+            stream.seek(0, os.SEEK_END)
+            if stream.tell() == 0:
+                stream.write(b"0")
+                stream.flush()
+                os.fsync(stream.fileno())
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+
+    def _managed_proxy_path(self, value):
+        """Return a stale proxy path only when it is owned by our proxy namespace."""
+        try:
+            candidate = pathlib.Path(value)
+            if not candidate.is_absolute() or not OPT_PROXY_NAME_PATTERN.fullmatch(candidate.name):
+                return None
+            proxy_root = self.proxy_dir.resolve(strict=False)
+            if candidate.parent.resolve(strict=False) != proxy_root:
+                return None
+            if candidate.is_symlink():
+                return None
+            return candidate
+        except (OSError, RuntimeError, TypeError, ValueError):
+            return None
+
+    def _atomic_bytes(self, path, content, mode=0o644):
+        path = pathlib.Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, temporary = tempfile.mkstemp(prefix=".%s." % path.name, dir=str(path.parent))
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.chmod(temporary, mode)
+            os.replace(temporary, path)
+        finally:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+
+    def sync_opt_app_proxies(self, package, source_paths):
+        """Publish /opt/apps desktop proxies and their verified completion receipt."""
+        package = package.strip() if isinstance(package, str) else ""
+        if not PACKAGE_PATTERN.fullmatch(package):
+            return [], "软件包名称格式无效。"
+        sources = sorted({pathlib.Path(path) for path in source_paths}, key=str)
+        if any(not self._safe_opt_apps_source(path) for path in sources):
+            return [], "/opt/apps 启动入口路径或权限不安全。"
+        prepared = []
+        for source in sources:
+            record = self._launcher_record(source)
+            if record.get("ignored"):
+                continue
+            if not record.get("ok"):
+                return [record], record.get("error") or "启动入口校验失败。"
+            content = source.read_bytes()
+            proxy_name = "ming-opt-%s.desktop" % self._sha256_bytes(str(source).encode("utf-8"))
+            proxy = self.proxy_dir / proxy_name
+            prepared.append((source, proxy, content, record))
+        try:
+            with self._proxy_manifest_lock():
+                self.proxy_dir.mkdir(parents=True, exist_ok=True)
+                existing_entries = []
+                stale_entries = []
+                if self.proxy_manifest.exists():
+                    try:
+                        existing = json.loads(self.proxy_manifest.read_text(encoding="utf-8"))
+                        if (existing.get("schema_version") != 1
+                                or existing.get("generation") != OPT_PROXY_GENERATION
+                                or not isinstance(existing.get("entries"), list)):
+                            raise ValueError("existing proxy manifest schema is invalid")
+                        for entry in existing["entries"]:
+                            if not isinstance(entry, dict) or not all(
+                                    isinstance(entry.get(key), str) for key in (
+                                        "proxy_path", "source_path", "package",
+                                        "source_sha256", "proxy_sha256")):
+                                raise ValueError("existing proxy manifest entry is invalid")
+                            if entry["package"] == package:
+                                stale_entries.append(entry)
+                            else:
+                                existing_entries.append(entry)
+                    except (OSError, TypeError, ValueError, json.JSONDecodeError) as exc:
+                        return [], "无法读取已有启动入口代理清单：%s" % exc
+                entries = list(existing_entries)
+                for source, proxy, content, _record in prepared:
+                    entries.append({
+                        "proxy_path": str(proxy), "source_path": str(source), "package": package,
+                        "source_sha256": self._sha256_bytes(content),
+                        "proxy_sha256": self._sha256_bytes(content),
+                    })
+                manifest_core = {"schema_version": 1, "generation": OPT_PROXY_GENERATION,
+                                 "entries": entries}
+                manifest_core_bytes = (json.dumps(
+                    manifest_core, ensure_ascii=False, sort_keys=True,
+                    separators=(",", ":")) + "\n").encode("utf-8")
+                manifest = dict(manifest_core, sha256=self._sha256_bytes(manifest_core_bytes))
+                manifest_bytes = (json.dumps(
+                    manifest, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
+                receipt = {"schema_version": 1, "generation": OPT_PROXY_GENERATION,
+                           "manifest_sha256": self._sha256_bytes(manifest_bytes)}
+                receipt_bytes = (json.dumps(
+                    receipt, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
+
+                retained_proxy_paths = {entry["proxy_path"] for entry in entries}
+                stale_paths = []
+                for entry in stale_entries:
+                    if entry["proxy_path"] in retained_proxy_paths:
+                        continue
+                    stale = self._managed_proxy_path(entry["proxy_path"])
+                    if stale is not None:
+                        stale_paths.append(stale)
+                targets = [proxy for _source, proxy, _content, _record in prepared]
+                targets.extend(stale_paths)
+                targets.extend([self.proxy_manifest, self.proxy_receipt_path()])
+                snapshot = {}
+                try:
+                    for target in targets:
+                        snapshot[target] = target.read_bytes() if target.exists() else None
+                    for _source, proxy, content, _record in prepared:
+                        self._atomic_bytes(proxy, content)
+                    for stale in stale_paths:
+                        _unlink_if_exists(stale)
+                    self._atomic_bytes(self.proxy_manifest, manifest_bytes)
+                    self._atomic_bytes(self.proxy_receipt_path(), receipt_bytes)
+                except (OSError, ValueError) as exc:
+                    for target, content in snapshot.items():
+                        try:
+                            if content is None:
+                                _unlink_if_exists(target)
+                            else:
+                                self._atomic_bytes(target, content)
+                        except OSError:
+                            pass
+                    return [], "启动入口代理发布失败：%s" % exc
+        except OSError as exc:
+            return [], "启动入口代理锁定失败：%s" % exc
+        records = []
+        for source, proxy, _content, record in prepared:
+            updated = dict(record, path=str(proxy), proxy_path=str(proxy), source_path=str(source),
+                           activation="desktop_proxy", ok=True)
+            records.append(updated)
+        return records, ""
 
     def install(self, package_file):
         inspected = self.inspect(package_file)
@@ -271,6 +602,18 @@ class PackageInstaller:
                 architecture=inspected["architecture"],
                 error="安装 DEB 软件包需要管理员权限。",
             )
+        if not self._pkexec_caller_administrator_ready():
+            return self._result(
+                False,
+                action="install",
+                state="administrator_not_ready",
+                error_code="E_ADMINISTRATOR_NOT_READY",
+                file=inspected["file"],
+                package=inspected["package"],
+                version=inspected["version"],
+                architecture=inspected["architecture"],
+                error="请先完成首次开机账户设置，再安装需要管理员权限的软件。",
+            )
 
         command = self._apt_install_command(inspected["file"])
         returncode, _output, error = self._call(command, timeout=180)
@@ -284,13 +627,15 @@ class PackageInstaller:
                 error = fix_error or error
         if returncode != 0:
             self._log("install failed for %s: %s" % (inspected["file"], error.strip()))
+            state, error_code, message = self._install_failure(error)
             return self._result(
                 False,
                 action="install",
-                state="install_failed",
+                state=state,
+                error_code=error_code,
                 dependency_repair_attempted=dependency_repair_attempted,
                 **{key: inspected[key] for key in ("file", "package", "version", "architecture")},
-                error="安装 DEB 软件包失败：%s" % (error.strip() or "apt-get 失败"),
+                error=message,
             )
         if not self._installed(inspected["package"]):
             self._log("package verification failed for %s" % inspected["package"])
@@ -298,18 +643,57 @@ class PackageInstaller:
                 False,
                 action="install",
                 state="verification_failed",
+                error_code="E_INSTALL_NOT_VERIFIED",
                 dependency_repair_attempted=dependency_repair_attempted,
                 **{key: inspected[key] for key in ("file", "package", "version", "architecture")},
                 error="软件包安装后未处于已安装状态。",
             )
-        refresh = self._refresh_caches()
         launchers = self._package_launchers(inspected["package"])
+        refresh = self._refresh_caches()
         launcher_warnings = [record for record in launchers if not record.get("ok")]
+        launch_ready = not launcher_warnings
+        if not launch_ready:
+            self._log("launcher verification failed for %s" % inspected["package"])
+            return self._result(
+                False,
+                action="install",
+                state="installed_without_launcher",
+                error_code="E_LAUNCH_NOT_READY",
+                installed=True,
+                launch_ready=False,
+                dependency_repair_attempted=dependency_repair_attempted,
+                refresh=refresh,
+                launchers=launchers,
+                launcher_warnings=launcher_warnings,
+                error="软件包已安装，但没有可验证的图形启动器。",
+                **{key: inspected[key] for key in ("file", "package", "version", "architecture")},
+            )
+        refresh_failures = [name for name, ready in refresh.items() if not ready]
+        if refresh_failures:
+            self._log("desktop refresh failed for %s: %s" % (
+                inspected["package"], ", ".join(refresh_failures)))
+            return self._result(
+                False,
+                action="install",
+                state="installed_with_refresh_warning",
+                error_code="E_DESKTOP_REFRESH_FAILED",
+                installed=True,
+                launch_ready=True,
+                dependency_repair_attempted=dependency_repair_attempted,
+                refresh=refresh,
+                launchers=launchers,
+                launcher_warnings=[],
+                error="软件包已安装，但桌面刷新失败（%s）。请在应用库点击刷新/重试。" %
+                      ", ".join(refresh_failures),
+                **{key: inspected[key] for key in ("file", "package", "version", "architecture")},
+            )
         self._log("installed %s from %s" % (inspected["package"], inspected["file"]))
         return self._result(
             True,
             action="install",
-            state="installed_with_launch_warning" if launcher_warnings else "installed",
+            state="installed",
+            installed=True,
+            launch_ready=True,
             dependency_repair_attempted=dependency_repair_attempted,
             refresh=refresh,
             launchers=launchers,
@@ -333,6 +717,15 @@ class PackageInstaller:
                 state="permission_denied",
                 package=package,
                 error="修复软件包需要管理员权限。",
+            )
+        if not self._pkexec_caller_administrator_ready():
+            return self._result(
+                False,
+                action="repair",
+                state="administrator_not_ready",
+                error_code="E_ADMINISTRATOR_NOT_READY",
+                package=package,
+                error="请先完成首次开机账户设置，再修复需要管理员权限的软件。",
             )
         command = self._apt_reinstall_command(package)
         returncode, _output, error = self._call(command, timeout=180)
@@ -364,8 +757,8 @@ class PackageInstaller:
                 dependency_repair_attempted=dependency_repair_attempted,
                 error="软件包修复后未处于已安装状态。",
             )
-        refresh = self._refresh_caches()
         launchers = self._package_launchers(package)
+        refresh = self._refresh_caches()
         launcher_warnings = [record for record in launchers if not record.get("ok")]
         self._log("repaired %s" % package)
         return self._result(
@@ -382,7 +775,7 @@ class PackageInstaller:
 
 def build_parser():
     parser = argparse.ArgumentParser(prog="ming-package-installer")
-    actions = parser.add_subparsers(dest="action", required=True)
+    actions = add_required_subparsers(parser, "action")
     inspect = actions.add_parser("inspect")
     inspect.add_argument("file")
     inspect.add_argument("--json", action="store_true")

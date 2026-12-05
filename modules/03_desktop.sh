@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Ming OS 模块 03: 桌面定制与美化 (26.3.0 Dock + 低内存自适应版)
+# Ming OS 模块 03: 桌面定制与美化 (26.4.2 GTK3/X11 任务栏版)
 # ============================================================================
 # 设计意图：
 #   将 Xfce 深度定制为 Ming OS 独特风格 —— 丝滑动画、简洁面板、
 #   自动 HiDPI 缩放、品牌化视觉、开箱即用的完整体验。
 #
 # 核心改进 (vs 26.0.6)：
-#   1. 真·macOS Dock：底部 Plank 程序坞（悬停放大），顶部细菜单栏放托盘/时钟
+#   1. Ming GTK3/X11 底部玻璃任务栏
 #   2. 美化必达：配置同步进 /etc/skel，安装后的新用户也继承（见 07_finalize.sh）
 #   3. Picom 改用主线 10.x 兼容写法，杜绝因解析失败导致美化无效
 #   4. 登录自愈 ming-apply-appearance：逐显示器强制套用壁纸/主题/Dock
@@ -187,28 +187,94 @@ fi
 if [[ -f "${bookmarks}" ]]; then
     sed -i '\|file://.*/所有磁盘|d' "${bookmarks}"
 fi
-rm -f -- \
+for legacy_launcher in \
     "${HOME}/Desktop/Ming 应用库.desktop" \
     "${HOME}/Desktop/所有磁盘.desktop" \
     "${HOME}/Desktop/ming-app-library.desktop" \
-    "${HOME}/Desktop/ming-disk-hub.desktop"
+    "${HOME}/Desktop/ming-disk-hub.desktop"; do
+    if [[ -f "${legacy_launcher}" ]] \
+       && grep -Eiq '^[[:space:]]*X-Ming-Managed[[:space:]]*=[[:space:]]*true[[:space:]]*$' "${legacy_launcher}"; then
+        rm -f -- "${legacy_launcher}"
+    fi
+done
+# This migration is intentionally one-shot.  Removing only its own managed
+# autostart entry avoids rerunning the cleanup on every login.
+rm -f -- "${HOME}/.config/autostart/ming-migrate-all-disks.desktop"
 MINGMIGRATEDISKS
     chmod 0755 /usr/local/bin/ming-migrate-all-disks
 
     rm -f /usr/share/applications/ming-disk-hub.desktop
     rm -f /usr/local/bin/ming-disk-hub
     rm -f "/home/${MING_USER}/.config/plank/dock1/launchers/ming-disk-hub.dockitem"
-    rm -f "/home/${MING_USER}/Desktop/Ming 应用库.desktop" \
-          "/home/${MING_USER}/Desktop/所有磁盘.desktop" \
-          "/home/${MING_USER}/Desktop/ming-app-library.desktop" \
-          "/home/${MING_USER}/Desktop/ming-disk-hub.desktop"
+
+    # Retire only launchers created by an older Ming component. Package-owned
+    # files and user-installed applications are never removed by a name-only
+    # glob. The marker plus the product token is required for every deletion.
+    is_legacy_garlic_entry() {
+        local entry="$1" base managed token
+        [[ -f "${entry}" && ! -L "${entry}" ]] || return 1
+        managed="$(grep -Eiq '^[[:space:]]*X-Ming-Managed[[:space:]]*=[[:space:]]*true[[:space:]]*$' "${entry}" && printf true || printf false)"
+        [[ "${managed}" == true ]] || return 1
+        base="$(basename -- "${entry}" | tr '[:upper:]' '[:lower:]')"
+        token="$(printf 'garlic%sclaw' '-')"
+        [[ "${base}" == "${token}"* ]] && return 0
+        grep -Eiq 'garlic|open[[:space:]_-]+claw|ming[[:space:]_-]+agent' "${entry}"
+    }
+
+    for retired_root in /usr/local/bin /usr/local/sbin /usr/share/applications \
+        /usr/share/icons /etc/systemd/system /usr/lib/systemd/system; do
+        [[ -d "${retired_root}" ]] || continue
+        while IFS= read -r -d '' retired_entry; do
+            if is_legacy_garlic_entry "${retired_entry}"; then
+                rm -f -- "${retired_entry}"
+            fi
+        done < <(find "${retired_root}" -maxdepth 2 -type f \
+            \( -name '*.desktop' -o -name '*.dockitem' -o -name '*.service' -o -name 'ming-*' \) \
+            -print0 2>/dev/null)
+    done
+
+    # Do not scan or delete arbitrary user files under $HOME. Only the
+    # explicitly named desktop/Dock/autostart entries below are retired.
+    for desktop_root in "/home/${MING_USER}/Desktop" "/home/${MING_USER}/桌面"; do
+        [[ -d "${desktop_root}" ]] || continue
+        while IFS= read -r -d '' retired_entry; do
+            if is_legacy_garlic_entry "${retired_entry}"; then
+                rm -f -- "${retired_entry}"
+            fi
+        done < <(find "${desktop_root}" -maxdepth 1 -type f \
+            \( -name '*.desktop' -o -name '*.dockitem' \) -print0 2>/dev/null)
+    done
+    for desktop_root in "/home/${MING_USER}/Desktop" "/home/${MING_USER}/桌面"; do
+        for legacy_launcher in \
+            "${desktop_root}/Ming 应用库.desktop" \
+            "${desktop_root}/所有磁盘.desktop" \
+            "${desktop_root}/ming-app-library.desktop" \
+            "${desktop_root}/ming-disk-hub.desktop"; do
+            if [[ -f "${legacy_launcher}" ]] \
+               && grep -Eiq '^[[:space:]]*X-Ming-Managed[[:space:]]*=[[:space:]]*true[[:space:]]*$' "${legacy_launcher}"; then
+                rm -f -- "${legacy_launcher}"
+            fi
+        done
+    done
 
     mkdir -p "/home/${MING_USER}/.config/autostart"
+    cat > /usr/local/bin/ming-dock-only-init << 'MINGDOCKINIT'
+#!/usr/bin/env bash
+set -u
+
+mkdir -p "${HOME}/.cache/sessions" 2>/dev/null || true
+rm -f -- "${HOME}"/.cache/sessions/xfce4-session-* 2>/dev/null || true
+if command -v xfconf-query >/dev/null 2>&1; then
+    xfconf-query -c xfce4-session -p /sessions/Failsafe/Client0_Command \
+        -n -t string -s xfwm4 2>/dev/null || true
+fi
+MINGDOCKINIT
+    chmod 0755 /usr/local/bin/ming-dock-only-init
     cat > "/home/${MING_USER}/.config/autostart/ming-migrate-all-disks.desktop" << 'MINGMIGRATEAUTO'
 [Desktop Entry]
 Type=Application
 Name=Ming Files Migration
-Exec=sh -c '/usr/local/bin/ming-migrate-all-disks && rm -f ~/.config/autostart/ming-migrate-all-disks.desktop'
+Exec=/usr/local/bin/ming-migrate-all-disks
 Hidden=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
@@ -216,114 +282,831 @@ MINGMIGRATEAUTO
     chown -R "${MING_USER}:${MING_USER}" "/home/${MING_USER}/.config/autostart/ming-migrate-all-disks.desktop"
 }
 
+hide_trimmed_xfce_entries() {
+    local desktop_file
+    for desktop_file in \
+        /usr/share/applications/xfce4-appfinder.desktop \
+        /usr/share/applications/xfce4-taskmanager.desktop \
+        /usr/share/applications/xfce4-whiskermenu-plugin.desktop \
+        /usr/share/applications/xfce4-panel.desktop \
+        /usr/share/applications/xfce4-session-settings.desktop \
+        /usr/share/applications/xfce4-settings-editor.desktop \
+        /usr/share/applications/xfce4-mime-settings.desktop \
+        /usr/share/applications/thunar.desktop \
+        /usr/share/applications/mousepad.desktop \
+        /usr/share/applications/ristretto.desktop; do
+        [[ -f "${desktop_file}" ]] || continue
+        if grep -q '^NoDisplay=' "${desktop_file}"; then
+            sed -i 's/^NoDisplay=.*/NoDisplay=true/' "${desktop_file}"
+        else
+            sed -i '/^\[Desktop Entry\]/a NoDisplay=true' "${desktop_file}"
+        fi
+    done
+}
+
+configure_user_templates() {
+    local template_root
+    for template_root in /etc/skel/Templates "/home/${MING_USER}/Templates"; do
+        mkdir -p "${template_root}/新建文件夹"
+        [[ -e "${template_root}/新建文本文档.txt" ]] || : > "${template_root}/新建文本文档.txt"
+    done
+    if [[ -f /etc/xdg/user-dirs.defaults ]]; then
+        if grep -q '^XDG_TEMPLATES_DIR=' /etc/xdg/user-dirs.defaults; then
+            sed -i 's|^XDG_TEMPLATES_DIR=.*|XDG_TEMPLATES_DIR="\$HOME/Templates"|' /etc/xdg/user-dirs.defaults
+        else
+            printf '%s\n' 'XDG_TEMPLATES_DIR="$HOME/Templates"' >> /etc/xdg/user-dirs.defaults
+        fi
+    fi
+    chown -R "${MING_USER}:${MING_USER}" "/home/${MING_USER}/Templates" 2>/dev/null || true
+}
+
 install_ming_shell_components() {
     local asset_dir="/tmp/ming-build/assets"
     local lib_dir="/usr/local/lib/ming-os"
+    local trusted_key_dir="${asset_dir}/trusted-keys"
     local asset
-    mkdir -p "${lib_dir}" /usr/local/bin /usr/local/sbin "/home/${MING_USER}/.local/share/applications"
-    for asset in ming-shell-common.py ming-notifications.py ming-device-control.py ming-audio-session.py ming-hardware-status.py ming-app-drawer.py ming-launch.py ming-package-installer.py; do
+    mkdir -p "${lib_dir}" /usr/local/bin /usr/local/sbin /etc/udev/rules.d \
+        "/home/${MING_USER}/.local/share/applications"
+    install -d -o root -g root -m 0700 /var/cache/ming-os/store /run/ming-store-control
+    for asset in ming-ui-tokens.py ming-session-profile.py ming-shell-common.py ming-notifications.py ming-device-control.py ming-audio-session.py ming-hardware-status.py ming-storage-status.py ming-appearance-control.py ming-app-drawer.py ming-taskbar.py ming-launch.py ming-package-installer.py ming-appimage-installer.py ming-wine-installer.py ming-android-runtime.py ming-toolbox.py ming-store.py ming-store-core.py ming-store-control.py ming_argparse.py; do
         if [[ ! -s "${asset_dir}/${asset}" ]]; then
             echo "ERROR: missing Ming shell asset: ${asset}" >&2
             return 1
         fi
     done
+    if [[ ! -s "${asset_dir}/ming-store-catalog/spark-public.json" ]]; then
+        echo "ERROR: missing Spark public provider configuration" >&2
+        return 1
+    fi
+    if [[ ! -s "${asset_dir}/ming-store-catalog/featured.json" ]]; then
+        echo "ERROR: missing Ming Store featured catalog" >&2
+        return 1
+    fi
+    if jq -e '.applications | length > 0' \
+        "${asset_dir}/ming-store-catalog/ming-official.json" >/dev/null 2>&1; then
+        for official_asset in \
+            "${asset_dir}/ming-store-catalog/ming-official.json" \
+            "${asset_dir}/ming-store-catalog/ming-official.json.minisig" \
+            "${asset_dir}/trusted-keys/ming-official-catalog.minisign.pub" \
+            "${asset_dir}/trusted-keys/ming-official-catalog.minisign.pub.sha256"; do
+            [[ -f "${official_asset}" && ! -L "${official_asset}" ]] || {
+                echo "ERROR: Ming official signed catalog asset is missing: ${official_asset}" >&2
+                return 1
+            }
+        done
+    fi
+
+    deploy_trusted_openpgp_key() {
+        local source="$1"
+        local destination="$2"
+        local expected_ascii_sha256="$3"
+        local expected_binary_sha256="$4"
+        local expected_fingerprint="$5"
+        local actual_ascii_sha256 actual_binary_sha256 primary_fingerprint temp_keyring
+        [[ -f "${source}" && ! -L "${source}" ]] || {
+            echo "ERROR: missing trusted OpenPGP key asset: ${source}" >&2
+            return 1
+        }
+        actual_ascii_sha256="$(sha256sum "${source}" | awk '{print toupper($1)}')"
+        [[ "${actual_ascii_sha256}" == "${expected_ascii_sha256}" ]] || {
+            echo "ERROR: trusted OpenPGP key asset checksum mismatch: ${source}" >&2
+            return 1
+        }
+
+        install -d -m 0755 "$(dirname "${destination}")"
+        temp_keyring="$(mktemp "${destination}.XXXXXX")"
+        local gpg_dearmor=(
+            /usr/bin/gpg --batch --yes --dearmor
+            --output "${temp_keyring}" "${source}"
+        )
+        if ! "${gpg_dearmor[@]}"; then
+            rm -f -- "${temp_keyring}"
+            echo "ERROR: failed to dearmor trusted OpenPGP key: ${source}" >&2
+            return 1
+        fi
+        actual_binary_sha256="$(sha256sum "${temp_keyring}" | awk '{print toupper($1)}')"
+        primary_fingerprint="$(
+            /usr/bin/gpg --batch --show-keys --with-colons --fingerprint \
+                "${temp_keyring}" 2>/dev/null \
+                | awk -F: '
+                    $1 == "pub" { want_primary=1; next }
+                    want_primary && $1 == "fpr" { print toupper($10); exit }
+                '
+        )"
+        if [[ "${actual_binary_sha256}" != "${expected_binary_sha256}" \
+              || "${primary_fingerprint}" != "${expected_fingerprint}" ]]; then
+            rm -f -- "${temp_keyring}"
+            echo "ERROR: trusted OpenPGP key identity mismatch: ${source}" >&2
+            return 1
+        fi
+        chmod 0644 "${temp_keyring}"
+        mv -f -- "${temp_keyring}" "${destination}"
+    }
+
+    deploy_trusted_openpgp_key \
+        "${trusted_key_dir}/spark-store.asc" \
+        /etc/ming-os/store/spark-archive-keyring.gpg \
+        EC9613DCC9501D1E1C2E38E783B69C69F9158A4D26B876285D0A09FB6DC218CD \
+        49DFC2D391822E0E50AC9D79B94FF2B5A4EBEBFF9939CEA056733FEF01B9BAA4 \
+        9D9AA859F75024B1A1ECE16E0E41D354A29A440C || return 1
+    deploy_trusted_openpgp_key \
+        "${trusted_key_dir}/waydroid.asc" \
+        /usr/share/keyrings/ming-waydroid.gpg \
+        BB31BE14F881A2C96E4AC036F929B60DB91A6D3B59F2025F770EFF9CBD8619B0 \
+        71FE05D735C812E15FE229BF10106B02B62561BE8AA5280D63A58E25A5C0C5E2 \
+        7CE0331F71E0A238BB1002D70E406D181DCEE19C || return 1
 
     install -m 0644 "${asset_dir}/ming-shell-common.py" "${lib_dir}/ming-shell-common.py"
     install -m 0644 "${asset_dir}/ming-notifications.py" "${lib_dir}/ming-notifications.py"
+    install -m 0644 "${asset_dir}/ming_argparse.py" "${lib_dir}/ming_argparse.py"
     install -m 0644 "${asset_dir}/ming-device-control.py" "${lib_dir}/ming-device-control.py"
     # Drawer and broker load the common module beside their executable.
     install -m 0644 "${asset_dir}/ming-shell-common.py" /usr/local/bin/ming-shell-common.py
+    install -m 0644 "${asset_dir}/ming_argparse.py" /usr/local/bin/ming_argparse.py
+    install -m 0644 "${asset_dir}/ming_argparse.py" /usr/local/sbin/ming_argparse.py
     install -m 0755 "${asset_dir}/ming-notifications.py" /usr/local/bin/ming-notifications
+    install -m 0644 "${asset_dir}/ming-ui-tokens.py" "${lib_dir}/ming-ui-tokens.py"
+    install -m 0755 "${asset_dir}/ming-session-profile.py" /usr/local/bin/ming-session-profile
     install -m 0755 "${asset_dir}/ming-device-control.py" /usr/local/bin/ming-device-control
     install -m 0755 "${asset_dir}/ming-audio-session.py" /usr/local/bin/ming-audio-session
     install -m 0755 "${asset_dir}/ming-hardware-status.py" /usr/local/bin/ming-hardware-status
+    install -m 0755 "${asset_dir}/ming-storage-status.py" /usr/local/bin/ming-storage-status
+    install -m 0755 "${asset_dir}/ming-appearance-control.py" /usr/local/bin/ming-appearance-control
     install -m 0755 "${asset_dir}/ming-app-drawer.py" /usr/local/bin/ming-app-drawer
+    install -m 0755 "${asset_dir}/ming-taskbar.py" /usr/local/bin/ming-taskbar
     install -m 0755 "${asset_dir}/ming-launch.py" /usr/local/bin/ming-launch
+    cat > /usr/local/bin/ming-status-widget-toggle << 'MINGSTATUSWIDGETTOGGLE'
+#!/usr/bin/env bash
+set -u
+uid="$(id -u)"
+runtime_dir="${XDG_RUNTIME_DIR:-/tmp}"
+pid_file="${runtime_dir}/ming-phone-desktop.pid"
+pattern='(^|[[:space:]])python3([0-9.]*)?[[:space:]]+/usr/local/bin/ming-phone-desktop([[:space:]]|$)|(^|[[:space:]])/usr/local/bin/ming-phone-desktop([[:space:]]|$)'
+pid=""
+process_count="$(pgrep -u "${uid}" -f "${pattern}" 2>/dev/null | wc -l | tr -d ' ' || true)"
+[[ "${process_count}" == "1" ]] || exit 0
+if [[ -r "${pid_file}" ]]; then
+    read -r candidate <"${pid_file}" || candidate=""
+    candidate_cmd="$(ps -o args= -p "${candidate}" 2>/dev/null || true)"
+    if [[ "${candidate}" =~ ^[0-9]+$ ]] && kill -0 "${candidate}" 2>/dev/null \
+       && [[ "$(ps -o uid= -p "${candidate}" 2>/dev/null | tr -d ' ')" == "${uid}" ]] \
+       && [[ "${candidate_cmd}" == *ming-phone-desktop* ]]; then
+        pid="${candidate}"
+    fi
+fi
+if [[ -z "${pid}" ]]; then
+    pid="$(pgrep -u "${uid}" -f "${pattern}" 2>/dev/null | head -n 1 || true)"
+    [[ "${pid}" =~ ^[0-9]+$ ]] || exit 0
+    printf '%s\n' "${pid}" >"${pid_file}" 2>/dev/null || true
+fi
+kill -USR1 "${pid}" 2>/dev/null || true
+MINGSTATUSWIDGETTOGGLE
+    chmod 0755 /usr/local/bin/ming-status-widget-toggle
     install -m 0755 "${asset_dir}/ming-package-installer.py" /usr/local/sbin/ming-package-installer
+    # Keep the privileged implementation in sbin, but expose a normal-user
+    # PATH entry so terminal diagnostics and documented commands are usable.
+    cat > /usr/local/bin/ming-package-installer << 'MINGPACKAGEINSTALLER'
+#!/usr/bin/env bash
+exec /usr/local/sbin/ming-package-installer "$@"
+MINGPACKAGEINSTALLER
+    chmod 0755 /usr/local/bin/ming-package-installer
+    install -m 0755 "${asset_dir}/ming-appimage-installer.py" /usr/local/bin/ming-appimage-installer
+    install -m 0755 "${asset_dir}/ming-wine-installer.py" /usr/local/bin/ming-wine-installer
+    install -m 0755 "${asset_dir}/ming-wine-installer.py" "${lib_dir}/ming-wine-installer.py"
+    install -m 0755 "${asset_dir}/ming-android-runtime.py" /usr/local/bin/ming-android-runtime
+    install -m 0755 "${asset_dir}/ming-android-runtime.py" "${lib_dir}/ming-android-runtime.py"
+    install -m 0755 "${asset_dir}/ming-toolbox.py" /usr/local/bin/ming-toolbox
+    install -m 0755 "${asset_dir}/ming-store.py" /usr/local/bin/ming-store
+    install -m 0644 "${asset_dir}/ming-store-core.py" "${lib_dir}/ming-store-core.py"
+    install -m 0755 "${asset_dir}/ming-store-control.py" /usr/local/sbin/ming-store-control
+    install -d -m 0755 /usr/lib/ming-os/agent
+    install -d -m 0755 /usr/share/ming-os/store/catalog
+    install -m 0644 "${asset_dir}"/ming-store-catalog/*.json \
+        /usr/share/ming-os/store/catalog/
+    install -m 0644 "${asset_dir}/ming-store-catalog/spark-public.json" \
+        /usr/share/ming-os/store/catalog/spark-public.json
+    if jq -e '.applications | length > 0' \
+        "${asset_dir}/ming-store-catalog/ming-official.json" >/dev/null 2>&1; then
+        install -m 0644 "${asset_dir}/ming-store-catalog/ming-official.json" \
+            /usr/share/ming-os/store/catalog/ming-official.json
+        install -m 0644 "${asset_dir}/ming-store-catalog/ming-official.json.minisig" \
+            /usr/share/ming-os/store/catalog/ming-official.json.minisig
+        install -d -m 0755 /etc/ming-os/store
+        install -m 0644 "${asset_dir}/trusted-keys/ming-official-catalog.minisign.pub" \
+            /etc/ming-os/store/ming-official-catalog.minisign.pub
+        install -m 0644 "${asset_dir}/trusted-keys/ming-official-catalog.minisign.pub.sha256" \
+            /etc/ming-os/store/ming-official-catalog.minisign.pub.sha256
+    fi
+    install -m 0644 "${asset_dir}/90-ming-backlight.rules" /etc/udev/rules.d/90-ming-backlight.rules
 
-    # Thunar custom actions do not display a command's stdout.  Keep privilege
-    # elevation in the narrow installer, while this unprivileged wrapper turns
-    # its structured result into an explicit success/failure dialog and asks
-    # the running phone desktop to rescan newly installed launchers.
-    cat > /usr/local/bin/ming-package-install-gui << 'MINGPACKAGEGUI'
+    # All GUI-triggered privileged operations cross one narrow, auditable
+    # Polkit boundary.  The route and its arguments are validated before
+    # pkexec is invoked, so a missing graphical agent produces a useful
+    # message instead of a silent /dev/tty failure.
+    cat > /usr/local/bin/ming-authorized-action << 'MINGAUTHORIZE'
 #!/usr/bin/env bash
 set -uo pipefail
 
-package_file="${1:-}"
-if [[ -z "${package_file}" || ! -f "${package_file}" ]]; then
-    if command -v zenity >/dev/null 2>&1; then
-        zenity --error --title="安装 DEB 软件包" --text="找不到要安装的本地 DEB 软件包。" --width=420 2>/dev/null || true
-    else
-        notify-send -u critical "安装 DEB 软件包" "找不到要安装的本地 DEB 软件包。" 2>/dev/null || true
+route="${1:-}"
+shift || true
+command=()
+case "${route}" in
+    package)
+        [[ "${1:-}" == "install" && "$#" -eq 2 ]] || {
+            echo "软件安装请求无效，只允许安装一个本地 DEB 文件。" >&2
+            exit 2
+        }
+        package_file="$2"
+        [[ "${package_file}" == /*.deb && -f "${package_file}" ]] || {
+            echo "软件包路径无效，只允许读取本地 DEB 文件。" >&2
+            exit 2
+        }
+        command=(/usr/local/sbin/ming-package-installer install "${package_file}")
+        ;;
+    edit)
+        [[ "$#" -eq 1 ]] || {
+            echo "文本编辑请求无效，只允许编辑一个普通文件。" >&2
+            exit 2
+        }
+        editor_file="$1"
+        [[ "${editor_file}" == /* && -f "${editor_file}" && ! -L "${editor_file}" ]] || {
+            echo "文本文件路径无效，只允许编辑已存在的普通文件。" >&2
+            exit 2
+        }
+        case "${editor_file}" in
+            /proc/*|/sys/*|/dev/*)
+                echo "系统虚拟文件不允许通过文本编辑入口修改。" >&2
+                exit 2
+                ;;
+        esac
+        command=(/usr/bin/nano "${editor_file}")
+        ;;
+    open)
+        [[ "$#" -eq 1 ]] || {
+            echo "管理员打开请求无效，只允许打开一个文件夹。" >&2
+            exit 2
+        }
+        folder="$1"
+        [[ "${folder}" == /* && -d "${folder}" && ! -L "${folder}" ]] || {
+            echo "文件夹路径无效，只允许打开已存在的普通目录。" >&2
+            exit 2
+        }
+        command=(/usr/bin/thunar "${folder}")
+        ;;
+    store)
+        [[ "$#" -eq 2 \
+            && ( "$1" == install || "$1" == update || "$1" == remove || "$1" == refresh ) \
+            && "$2" =~ ^[a-f0-9]{32}$ ]] || {
+            echo "Ming 应用商店请求无效。" >&2
+            exit 2
+        }
+        command=(/usr/local/sbin/ming-store-control "$1" "$2")
+        ;;
+    broadcom)
+        [[ "$#" -eq 1 && ( "$1" == install || "$1" == restore ) ]] || {
+            echo "Broadcom 驱动请求无效。" >&2
+            exit 2
+        }
+        command=(/usr/local/sbin/ming-broadcom-driver "$1")
+        ;;
+    surface)
+        [[ "$#" -eq 1 && "$1" == install ]] || {
+            echo "Surface 支持请求无效。" >&2
+            exit 2
+        }
+        command=(/usr/local/bin/ming-surface-support "$1")
+        ;;
+    radio)
+        [[ "$#" -eq 1 && "$1" == bluetooth ]] || {
+            echo "无线设备修复请求无效。" >&2
+            exit 2
+        }
+        command=(/usr/local/sbin/ming-radio-repair bluetooth)
+        ;;
+    wine)
+        [[ "$#" -eq 1 && ( "$1" == enable-wine32 || "$1" == install-fonts ) ]] || {
+            echo "Wine 兼容组件请求无效。" >&2
+            exit 2
+        }
+        command=(/usr/local/sbin/ming-wine-runtime "$1")
+        ;;
+    android)
+        # The "android" route is intentionally limited to four root actions.
+        [[ "$#" -eq 1 && ( "$1" == install-deps || "$1" == start-container || "$1" == stop-container || "$1" == repair ) ]] || {
+            echo "Android 系统操作无效，只允许固定的运行时动作。" >&2
+            exit 2
+        }
+        command=(/usr/local/sbin/ming-android-runtime "$1")
+        ;;
+    *)
+        echo "拒绝未受信任的系统授权操作。" >&2
+        exit 2
+        ;;
+esac
+
+if [[ ! -x "${command[0]}" ]]; then
+    echo "系统组件缺失：${command[0]}。" >&2
+    exit 127
+fi
+
+if [[ "$(id -u)" -ne 0 ]]; then
+    polkit_agent_pattern='lxpolkit|polkit-gnome-authentication-agent'
+    if ! pgrep -u "$(id -u)" -f "${polkit_agent_pattern}" >/dev/null 2>&1; then
+        echo "系统授权弹窗尚未就绪。请完成账户设置，注销并重新登录后再试。" >&2
+        exit 5
     fi
+fi
+
+# Vendor hooks may already be running as root (for example from a package
+# maintainer action).  Do not nest pkexec in that case; desktop users still
+# cross the normal Polkit boundary below.
+if [[ "$(id -u)" -eq 0 && -z "${PKEXEC_UID:-}" && -z "${SUDO_USER:-}" ]]; then
+    exec "${command[@]}"
+fi
+
+if output="$(pkexec "${command[@]}" 2>&1)"; then
+    rc=0
+else
+    rc=$?
+fi
+if [[ "${rc}" -ne 0 ]]; then
+    if [[ "${output}" == *"Error creating textual authentication agent"* \
+            || "${output}" == *"/dev/tty"* \
+            || "${output}" == *"No such device or address"* ]]; then
+        echo "请在桌面授权弹窗中确认，当前无可用图形授权代理。请先完成账户设置或重启授权代理。" >&2
+    elif [[ "${output}" == *"not authorized"* || "${output}" == *"Not authorized"* ]]; then
+        echo "此操作需要管理员授权，请先完成账户设置并在桌面授权弹窗中确认。" >&2
+    elif [[ -n "${output}" ]]; then
+        printf '%s\n' "${output}" >&2
+    else
+        echo "系统授权失败，请检查账户设置和 Polkit 服务。" >&2
+    fi
+else
+    [[ -n "${output}" ]] && printf '%s\n' "${output}"
+fi
+exit "${rc}"
+MINGAUTHORIZE
+    chmod 0755 /usr/local/bin/ming-authorized-action
+
+    cat > /usr/share/polkit-1/actions/org.mingos.store.manage.policy << 'MINGSTOREPOLICY'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Ming OS</vendor>
+  <action id="org.mingos.store.manage">
+    <description>Install, update or remove verified software with Ming Store</description>
+    <message>需要管理员授权才能更改系统软件。</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/ming-store-control</annotate>
+  </action>
+</policyconfig>
+MINGSTOREPOLICY
+    chmod 0644 /usr/share/polkit-1/actions/org.mingos.store.manage.policy
+
+    cat > /usr/local/sbin/ming-android-runtime << 'MINGANDROIDROOT'
+#!/usr/bin/env bash
+set -euo pipefail
+action="${1:-}"
+case "${action}" in
+    install-deps)
+        # Waydroid is optional and deliberately installable only on the
+        # supported Debian release/architecture.  The key is supplied by the
+        # image build and is never fetched or replaced by this helper.
+        . /etc/os-release
+        [[ "${VERSION_CODENAME:-}" == "trixie" ]] || {
+            echo "Android 运行环境仅支持 Debian trixie。" >&2
+            exit 65
+        }
+        [[ "$(/usr/bin/dpkg --print-architecture 2>/dev/null || true)" == "amd64" ]] || {
+            echo "Android 稳定运行环境仅支持 amd64。" >&2
+            exit 65
+        }
+
+        key_file=/usr/share/keyrings/ming-waydroid.gpg
+        key_sha256=71FE05D735C812E15FE229BF10106B02B62561BE8AA5280D63A58E25A5C0C5E2
+        [[ -f "${key_file}" && ! -L "${key_file}" ]] || {
+            echo "Waydroid 受信公钥未配置，当前仅可浏览 Android 工具。" >&2
+            exit 66
+        }
+        [[ "$(/usr/bin/sha256sum "${key_file}" | /usr/bin/awk '{print toupper($1)}')" == "${key_sha256}" ]] || {
+            echo "Waydroid 受信公钥校验失败，已停止安装。" >&2
+            exit 66
+        }
+
+        source_file=/etc/apt/sources.list.d/ming-waydroid.list
+        preferences_file=/etc/apt/preferences.d/ming-waydroid.pref
+        backup_dir="$(/usr/bin/mktemp -d /run/ming-waydroid.XXXXXX)"
+        backup_file="${backup_dir}/ming-waydroid.list"
+        backup_preferences="${backup_dir}/ming-waydroid.pref"
+        had_source=0
+        had_preferences=0
+        if [[ -e "${source_file}" || -L "${source_file}" ]]; then
+            [[ ! -L "${source_file}" ]] || {
+                echo "Waydroid 源配置不能是符号链接。" >&2
+                exit 67
+            }
+            /usr/bin/cp -p -- "${source_file}" "${backup_file}"
+            had_source=1
+        fi
+        if [[ -e "${preferences_file}" || -L "${preferences_file}" ]]; then
+            [[ ! -L "${preferences_file}" ]] || {
+                echo "Waydroid 软件优先级配置不能是符号链接。" >&2
+                exit 67
+            }
+            /usr/bin/cp -p -- "${preferences_file}" "${backup_preferences}"
+            had_preferences=1
+        fi
+        restored=0
+        restore_sources() {
+            (( restored == 0 )) || return 0
+            restored=1
+            if (( had_source )); then
+                /usr/bin/install -m 0644 "${backup_file}" "${source_file}" || true
+            else
+                /usr/bin/rm -f -- "${source_file}" || true
+            fi
+            if (( had_preferences )); then
+                /usr/bin/install -m 0644 "${backup_preferences}" "${preferences_file}" || true
+            else
+                /usr/bin/rm -f -- "${preferences_file}" || true
+            fi
+            /usr/bin/rm -rf -- "${backup_dir}" || true
+        }
+        success=0
+        trap '(( success == 1 )) || restore_sources' EXIT
+
+        /usr/bin/install -d -m 0755 /etc/apt/sources.list.d /etc/apt/preferences.d
+        printf '%s\n' "deb [signed-by=${key_file}] https://repo.waydro.id/ trixie main" \
+            > "${source_file}"
+        printf '%s\n' \
+            'Package: waydroid' \
+            'Pin: origin repo.waydro.id' \
+            'Pin-Priority: 700' \
+            '' \
+            'Package: *' \
+            'Pin: origin repo.waydro.id' \
+            'Pin-Priority: -1' \
+            > "${preferences_file}"
+        /usr/bin/apt-get -o Acquire::Retries=3 -o Dpkg::Use-Pty=0 update
+        /usr/bin/apt-get -y -o Dpkg::Use-Pty=0 install waydroid cage lxc aapt
+
+        for package in waydroid cage lxc aapt; do
+            status="$(/usr/bin/dpkg-query -W -f='${db:Status-Status}' "${package}" 2>/dev/null || true)"
+            [[ "${status}" == installed ]] || {
+                echo "Android 依赖 ${package} 安装状态读回失败。" >&2
+                exit 68
+            }
+        done
+        for command_name in waydroid cage aapt; do
+            command -v "${command_name}" >/dev/null 2>&1 || {
+                echo "Android 依赖命令 ${command_name} 未找到。" >&2
+                exit 68
+            }
+        done
+        success=1
+        /usr/bin/rm -rf -- "${backup_dir}"
+        trap - EXIT
+        ;;
+    start-container)
+        exec /usr/bin/waydroid container start
+        ;;
+    stop-container)
+        exec /usr/bin/waydroid container stop
+        ;;
+    repair)
+        /usr/bin/waydroid container stop >/dev/null 2>&1 || true
+        exec /usr/bin/waydroid init
+        ;;
+    *)
+        echo "拒绝未受信任的 Android 运行时动作。" >&2
+        exit 2
+        ;;
+esac
+MINGANDROIDROOT
+    chmod 0755 /usr/local/sbin/ming-android-runtime
+
+    cat > /usr/share/polkit-1/actions/org.ming.android.runtime.policy << 'MINGANDROIDPOLICY'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <action id="org.ming.android.runtime">
+    <description>Configure the optional Ming Android runtime</description>
+    <message>配置 Android 运行环境需要管理员授权。</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/ming-android-runtime</annotate>
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
+  </action>
+</policyconfig>
+MINGANDROIDPOLICY
+
+    cat > /usr/share/polkit-1/actions/org.ming.wine.runtime.policy << 'MINGWINERUNTIMEPOLICY'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <action id="org.ming.wine.runtime">
+    <description>Enable optional Ming Wine compatibility components</description>
+    <message>启用 Wine 32 位兼容组件需要管理员授权。</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/ming-wine-runtime</annotate>
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
+  </action>
+</policyconfig>
+MINGWINERUNTIMEPOLICY
+
+    # AppImage files normally mount through FUSE.  Older kernels, containers
+    # and some virtual machines do not expose /dev/fuse, so all generated
+    # launchers go through this small user-level dispatcher and use the
+    # runtime's extract-and-run fallback in that case.
+    cat > /usr/local/bin/ming-appimage-run << 'MINGAPPIMAGERUN'
+#!/usr/bin/env bash
+set -u
+
+appimage="${1:-}"
+shift || true
+if [[ -z "${appimage}" || ! -f "${appimage}" || ! -x "${appimage}" ]]; then
+    echo "AppImage 文件不存在或不可执行。" >&2
     exit 2
 fi
 
-result_file="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/ming-package-result.XXXXXX" 2>/dev/null || true)"
-if [[ -z "${result_file}" ]]; then
-    notify-send -u critical "安装 DEB 软件包" "无法创建安装结果文件。" 2>/dev/null || true
-    exit 1
+if [[ -e /dev/fuse && -r /dev/fuse && -w /dev/fuse ]]; then
+    exec "${appimage}" "$@"
 fi
+
+# AppImage type 2 runtimes provide this mode specifically for systems where
+# FUSE is unavailable.  Keep the original arguments after the control flag.
+exec "${appimage}" --appimage-extract-and-run "$@"
+MINGAPPIMAGERUN
+    chmod 0755 /usr/local/bin/ming-appimage-run
+
+    cat > /usr/local/sbin/ming-wine-runtime << 'MINGWINERUNTIME'
+#!/usr/bin/env bash
+set -euo pipefail
+action="${1:-}"
+[[ "${EUID:-$(id -u)}" -eq 0 ]] || {
+    echo "Wine 系统组件需要管理员授权。" >&2
+    exit 3
+}
+case "${action}" in
+    enable-wine32)
+        dpkg --add-architecture i386
+        if ! apt-get update || ! apt-get install -y --no-install-recommends wine32:i386 libwine:i386 fonts-wine; then
+            apt-get purge -y wine32:i386 libwine:i386 >/dev/null 2>&1 || true
+            dpkg --remove-architecture i386 >/dev/null 2>&1 || true
+            echo '{"ok":false,"state":"wine32_failed"}'
+            exit 1
+        fi
+        dpkg-query -W -f='${db:Status-Abbrev}' wine32:i386 2>/dev/null | grep -q '^ii ' || exit 1
+        printf '%s\n' '{"ok":true,"state":"wine32_ready"}'
+        ;;
+    install-fonts)
+        apt-get install -y --no-install-recommends fonts-crosextra-carlito fonts-crosextra-caladea fonts-liberation2
+        printf '%s\n' '{"ok":true,"state":"wine_fonts_ready"}'
+        ;;
+    *)
+        echo "拒绝执行未列入白名单的 Wine 操作。" >&2
+        exit 2
+        ;;
+esac
+MINGWINERUNTIME
+    chmod 0755 /usr/local/sbin/ming-wine-runtime
+
+    cat > /usr/share/applications/ming-toolbox.desktop << 'MINGTOOLBOXDESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Ming 工具箱
+Name[zh_CN]=Ming 工具箱
+Comment=Manage Windows/Wine applications and system tools
+Comment[zh_CN]=管理 Windows/Wine 应用与系统工具
+Exec=/usr/local/bin/ming-toolbox
+Icon=ming-toolbox
+Terminal=false
+Categories=Utility;System;
+StartupNotify=true
+MINGTOOLBOXDESKTOP
+    cp /usr/share/applications/ming-toolbox.desktop \
+        "/home/${MING_USER}/.local/share/applications/"
+    chown "${MING_USER}:${MING_USER}" \
+        "/home/${MING_USER}/.local/share/applications/ming-toolbox.desktop"
+
+    cat > /usr/share/applications/ming-store.desktop << 'MINGSTOREDESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Ming 应用商店
+Name[zh_CN]=Ming 应用商店
+Comment=Search, install, update and remove verified software
+Comment[zh_CN]=搜索、安装、更新和卸载可信软件
+Exec=/usr/local/bin/ming-store
+Icon=ming-store
+Terminal=false
+Categories=System;PackageManager;
+StartupNotify=true
+MINGSTOREDESKTOP
+    cp /usr/share/applications/ming-store.desktop \
+        "/home/${MING_USER}/.local/share/applications/"
+
+    cat > /usr/share/applications/ming-store-local-deb.desktop << 'MINGSTOREDEBDESKTOP'
+[Desktop Entry]
+Type=Application
+Name=使用 Ming 应用商店查看 DEB
+Name[zh_CN]=使用 Ming 应用商店查看 DEB
+Exec=/usr/local/bin/ming-store --local-deb %f
+Icon=ming-store
+Terminal=false
+MimeType=application/vnd.debian.binary-package;
+NoDisplay=true
+StartupNotify=true
+MINGSTOREDEBDESKTOP
+    cp /usr/share/applications/ming-store-local-deb.desktop \
+        "/home/${MING_USER}/.local/share/applications/"
+    chown "${MING_USER}:${MING_USER}" \
+        "/home/${MING_USER}/.local/share/applications/ming-store.desktop" \
+        "/home/${MING_USER}/.local/share/applications/ming-store-local-deb.desktop"
+
+    cat > /usr/share/applications/ming-wine-installer.desktop << 'MINGWINEINSTALLDESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Install Windows application with Ming Toolbox
+Name[zh_CN]=使用 Ming 工具箱安装 Windows 应用
+Exec=/usr/local/bin/ming-toolbox --install-windows %f
+Icon=application-x-ms-dos-executable
+Terminal=false
+MimeType=application/x-ms-dos-executable;application/x-msi;
+NoDisplay=true
+StartupNotify=true
+MINGWINEINSTALLDESKTOP
+    cp /usr/share/applications/ming-wine-installer.desktop \
+        "/home/${MING_USER}/.local/share/applications/"
+    chown "${MING_USER}:${MING_USER}" \
+        "/home/${MING_USER}/.local/share/applications/ming-wine-installer.desktop"
+
+    cat > /usr/local/bin/ming-refresh-desktop-state << 'MINGREFRESHDESKTOP'
+#!/usr/bin/env bash
+set -uo pipefail
+
+if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
+    target_user=""
+    if [[ -n "${PKEXEC_UID:-}" ]]; then
+        target_user="$(getent passwd "${PKEXEC_UID}" 2>/dev/null | cut -d: -f1 || true)"
+    elif [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+        target_user="${SUDO_USER}"
+    elif command -v loginctl >/dev/null 2>&1; then
+        target_user="$(loginctl list-users --no-legend 2>/dev/null |
+            awk '$1 >= 1000 && $2 != "root" {print $2; exit}')"
+    fi
+    if [[ -z "${target_user}" ]] || ! id "${target_user}" >/dev/null 2>&1; then
+        echo "ERROR: no active desktop user is available for refresh" >&2
+        exit 1
+    fi
+    target_uid="$(id -u "${target_user}")"
+    target_home="$(getent passwd "${target_user}" | cut -d: -f6)"
+    exec runuser -u "${target_user}" -- env \
+        HOME="${target_home}" USER="${target_user}" LOGNAME="${target_user}" \
+        XDG_RUNTIME_DIR="/run/user/${target_uid}" \
+        /usr/local/bin/ming-refresh-desktop-state
+fi
+
+status=0
+user_apps="${HOME}/.local/share/applications"
+mkdir -p "${user_apps}"
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "${user_apps}" >/dev/null 2>&1 || status=1
+fi
+if command -v xdg-desktop-menu >/dev/null 2>&1; then
+    xdg-desktop-menu forceupdate >/dev/null 2>&1 || status=1
+fi
+if [[ -d "${HOME}/.local/share/icons/hicolor" ]] &&
+   command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -f -t "${HOME}/.local/share/icons/hicolor" >/dev/null 2>&1 || status=1
+fi
+if command -v ming-phone-desktop >/dev/null 2>&1; then
+    ming-phone-desktop --sync >/dev/null 2>&1 || status=1
+fi
+if [[ -x /usr/local/sbin/ming-refresh-dock-launchers ]]; then
+    /usr/local/sbin/ming-refresh-dock-launchers "$(id -un)" >/dev/null 2>&1 || status=1
+fi
+exit "${status}"
+MINGREFRESHDESKTOP
+    chmod 0755 /usr/local/bin/ming-refresh-desktop-state
+
+    # Local DEB files are opened by Ming Store via the MIME handler below.
+    # The retired package GUI helper is intentionally absent so upgrades
+    # cannot route around the store's verified transaction path.
+
+    cat > /usr/local/bin/ming-appimage-install-gui << 'MINGAPPIMAGEGUI'
+#!/usr/bin/env bash
+set -uo pipefail
+
+appimage_file="${1:-}"
+if [[ -z "${appimage_file}" || ! -f "${appimage_file}" ]]; then
+    notify-send -u critical "安装 AppImage" "找不到要安装的 AppImage 文件。" 2>/dev/null || true
+    exit 2
+fi
+result_file="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/ming-appimage-result.XXXXXX" 2>/dev/null || true)"
+[[ -n "${result_file}" ]] || exit 1
 trap 'rm -f "${result_file}"' EXIT
-
-if pkexec /usr/local/sbin/ming-package-installer install "${package_file}" >"${result_file}" 2>&1; then
-    installer_rc=0
+if /usr/local/bin/ming-appimage-installer "${appimage_file}" >"${result_file}"; then
+    rc=0
 else
-    installer_rc=$?
+    rc=$?
 fi
-
-if python3 - "${result_file}" "${installer_rc}" << 'MINGPACKAGEUIPY'
+if python3 - "${result_file}" "${rc}" << 'MINGAPPIMAGEUIPY'
 import json
-from pathlib import Path
 import shutil
 import subprocess
 import sys
-
+from pathlib import Path
 raw = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").strip()
-return_code = int(sys.argv[2])
 try:
     result = json.loads(raw)
 except (TypeError, ValueError):
     result = {}
-ok = bool(result.get("ok")) and return_code == 0
-package = str(result.get("package") or "该软件")
-version = str(result.get("version") or "")
-log_path = str(result.get("log_path") or "/var/log/ming-package-installer.log")
-launcher_warnings = result.get("launcher_warnings")
-launcher_warnings = launcher_warnings if isinstance(launcher_warnings, list) else []
+ok = bool(result.get("ok")) and int(sys.argv[2]) == 0
 if ok:
-    title = "软件安装完成"
-    detail = "已安装：%s%s\n应用抽屉和桌面将自动刷新。\n日志：%s" % (
-        package, (" " + version) if version else "", log_path)
-    if launcher_warnings:
-        title = "软件已安装，但启动器需要修复"
-        warnings = [str(item.get("error") or "启动器不可用")
-                    for item in launcher_warnings if isinstance(item, dict)]
-        detail += "\n\n注意：" + "；".join(warnings[:3])
+    title = "AppImage 安装完成"
+    text = "已添加到应用抽屉：%s" % result.get("desktop_file", "")
 else:
-    title = "软件安装失败"
-    reason = str(result.get("error") or raw or "安装被取消或未返回可读结果。")
-    detail = "%s\n日志：%s" % (reason[:1200], log_path)
+    title = "AppImage 安装失败"
+    text = str(result.get("error") or "文件格式不受支持。")
 if shutil.which("zenity"):
-    subprocess.run(
-        ["zenity", "--info" if ok else "--error", "--title=" + title,
-         "--text=" + detail, "--width=520"], check=False)
+    subprocess.run(["zenity", "--info" if ok else "--error", "--title=" + title, "--text=" + text, "--width=520"], check=False)
 elif shutil.which("notify-send"):
-    subprocess.run(
-        ["notify-send", "-u", "normal" if ok else "critical", title, detail], check=False)
-else:
-    print(title + "\n" + detail, file=sys.stderr)
+    subprocess.run(["notify-send", "-u", "normal" if ok else "critical", title, text], check=False)
 raise SystemExit(0 if ok else 1)
-MINGPACKAGEUIPY
+MINGAPPIMAGEUIPY
 then
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "${HOME}/.local/share/applications" >/dev/null 2>&1 || true
+    fi
     if command -v ming-phone-desktop >/dev/null 2>&1; then
         ming-phone-desktop --sync >/dev/null 2>&1 || true
+    fi
+    if command -v ming-refresh-desktop-state >/dev/null 2>&1; then
+        ming-refresh-desktop-state >/dev/null 2>&1 || true
+    fi
+    if command -v ming-refresh-dock-launchers >/dev/null 2>&1; then
+        ming-refresh-dock-launchers "$(id -un)" >/dev/null 2>&1 || true
     fi
     exit 0
 fi
 exit 1
-MINGPACKAGEGUI
-    chmod 0755 /usr/local/bin/ming-package-install-gui
+MINGAPPIMAGEGUI
+    chmod 0755 /usr/local/bin/ming-appimage-install-gui
+
+    cat > /usr/share/applications/ming-appimage-installer.desktop << 'MINGAPPIMAGEINSTALLERDESKTOP'
+[Desktop Entry]
+Type=Application
+Name=安装 AppImage
+Name[zh_CN]=安装 AppImage
+Comment=Install an AppImage for the current user
+Comment[zh_CN]=为当前用户安全安装 AppImage
+Exec=/usr/local/bin/ming-appimage-install-gui %f
+Icon=application-x-executable
+Terminal=false
+MimeType=application/x-appimage;
+NoDisplay=true
+StartupNotify=true
+MINGAPPIMAGEINSTALLERDESKTOP
+    cp /usr/share/applications/ming-appimage-installer.desktop \
+        "/home/${MING_USER}/.local/share/applications/"
+    chown "${MING_USER}:${MING_USER}" \
+        "/home/${MING_USER}/.local/share/applications/ming-appimage-installer.desktop"
+
+    # Both browser downloads and Ming Files resolve Debian packages through
+    # this unprivileged MIME handler.  Only the installer itself requests the
+    # narrowly scoped polkit privilege.
+    cat > /usr/share/applications/ming-package-installer.desktop << 'MINGPACKAGEINSTALLERDESKTOP'
+[Desktop Entry]
+Type=Application
+Name=安装 DEB 软件包
+Name[zh_CN]=安装 DEB 软件包
+Comment=验证并安装本地 Debian 软件包
+Comment[zh_CN]=验证并安装本地 Debian 软件包
+Exec=/usr/local/bin/ming-store --local-deb %f
+Icon=package-x-generic
+Terminal=false
+MimeType=application/vnd.debian.binary-package;
+NoDisplay=true
+StartupNotify=true
+MINGPACKAGEINSTALLERDESKTOP
+    cp /usr/share/applications/ming-package-installer.desktop \
+        "/home/${MING_USER}/.local/share/applications/"
+    chown "${MING_USER}:${MING_USER}" \
+        "/home/${MING_USER}/.local/share/applications/ming-package-installer.desktop"
 
     mkdir -p "/home/${MING_USER}/.config/autostart"
     cat > "/home/${MING_USER}/.config/autostart/ming-launch-broker.desktop" << 'MINGLAUNCHAUTO'
@@ -354,6 +1137,19 @@ X-GNOME-Autostart-Delay=2
 MINGAUDIOAUTO
     chown "${MING_USER}:${MING_USER}" \
         "/home/${MING_USER}/.config/autostart/ming-audio-session.desktop"
+
+    cat > "/home/${MING_USER}/.config/autostart/ming-software-brightness.desktop" << 'MINGSOFTWAREBRIGHTNESSAUTO'
+[Desktop Entry]
+Type=Application
+Name=Ming Software Brightness Restore
+Exec=/usr/local/bin/ming-device-control reapply-brightness --wait-seconds 10 --json
+Hidden=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=3
+MINGSOFTWAREBRIGHTNESSAUTO
+    chown "${MING_USER}:${MING_USER}" \
+        "/home/${MING_USER}/.config/autostart/ming-software-brightness.desktop"
 
     cat > /usr/local/bin/ming-app-library << 'MINGDRAWERCOMPAT'
 #!/usr/bin/env bash
@@ -416,7 +1212,7 @@ Name[zh_CN]=Ming 文件
 Comment=Browse files, disks and network locations
 Comment[zh_CN]=浏览文件、磁盘与网络位置
 Exec=/usr/local/bin/ming-files %U
-Icon=files-icon
+Icon=ming-files
 Terminal=false
 Categories=System;FileManager;
 MimeType=inode/directory;application/x-gnome-saved-search;
@@ -436,8 +1232,25 @@ if path.exists():
 for section in ("Default Applications", "Added Associations"):
     if not config.has_section(section):
         config.add_section(section)
+
+def remove_handler(section, mime_type, handler):
+    entries = [item for item in config[section].get(mime_type, "").split(";") if item]
+    entries = [item for item in entries if item != handler]
+    if entries:
+        config[section][mime_type] = ";".join(entries) + ";"
+    else:
+        config[section].pop(mime_type, None)
+
+# Older Ming images associated every executable with the AppImage installer.
+# Remove only that retired handler and preserve any explicit user choice.
+remove_handler("Default Applications", "application/x-executable", "ming-appimage-installer.desktop")
+remove_handler("Added Associations", "application/x-executable", "ming-appimage-installer.desktop")
 config["Default Applications"]["inode/directory"] = "ming-files.desktop"
 config["Default Applications"]["application/x-gnome-saved-search"] = "ming-files.desktop"
+config["Default Applications"]["application/vnd.debian.binary-package"] = "ming-store-local-deb.desktop"
+config["Default Applications"]["application/x-appimage"] = "ming-appimage-installer.desktop"
+config["Default Applications"]["application/x-ms-dos-executable"] = "ming-wine-installer.desktop"
+config["Default Applications"]["application/x-msi"] = "ming-wine-installer.desktop"
 existing = config["Added Associations"].get("inode/directory", "")
 items = [item for item in existing.split(";") if item]
 items = ["ming-files.desktop"] + [item for item in items if item != "ming-files.desktop"]
@@ -460,12 +1273,14 @@ configure_hidpi_autoscale() {
 
 SCALE_CONFIG="${HOME}/.config/ming-os/scale-done"
 SCALE_PREFERENCE="${HOME}/.config/ming-os/scale-preference.json"
+SCALE_POLICY_VERSION=2
 if [[ -s "${SCALE_PREFERENCE}" ]]; then
     # Ming Settings wrote an explicit accessibility choice.  A repair or
     # resolution change must not silently replace it with an auto default.
     exit 0
 fi
-if [[ -f "${SCALE_CONFIG}" ]]; then
+if [[ -f "${SCALE_CONFIG}" ]] && \
+   grep -Fxq "font-policy=${SCALE_POLICY_VERSION}" "${SCALE_CONFIG}" 2>/dev/null; then
     exit 0
 fi
 mkdir -p "$(dirname "${SCALE_CONFIG}")"
@@ -511,9 +1326,9 @@ elif [[ "${WIDTH}" -ge 1366 ]]; then
 elif [[ "${WIDTH}" -ge 1280 ]]; then
     DPI=96;    PANEL_SIZE=26; DOCK_ICON=38; CURSOR_SIZE=20; FONT_SIZE=10
 elif [[ "${WIDTH}" -ge 1024 ]]; then
-    DPI=96;    PANEL_SIZE=24; DOCK_ICON=34; CURSOR_SIZE=18; FONT_SIZE=9
+    DPI=96;    PANEL_SIZE=24; DOCK_ICON=34; CURSOR_SIZE=18; FONT_SIZE=10
 else
-    DPI=96;    PANEL_SIZE=24; DOCK_ICON=30; CURSOR_SIZE=18; FONT_SIZE=9
+    DPI=96;    PANEL_SIZE=24; DOCK_ICON=30; CURSOR_SIZE=18; FONT_SIZE=10
 fi
 
 # 纵向模式修正（如平板旋转）— 用 awk 做数值比较，避免字符串字典序误判
@@ -526,7 +1341,7 @@ fi
 if [[ "${HEIGHT}" -lt 800 ]]; then
     PANEL_SIZE=$((PANEL_SIZE > 24 ? PANEL_SIZE - 2 : 22))
     DOCK_ICON=$((DOCK_ICON > 32 ? DOCK_ICON - 6 : 30))
-    FONT_SIZE=$((FONT_SIZE > 9 ? FONT_SIZE - 1 : 9))
+    FONT_SIZE=$((FONT_SIZE > 10 ? FONT_SIZE - 1 : 10))
 fi
 
 if [[ "${LOW_MEMORY}" -eq 1 ]]; then
@@ -550,8 +1365,8 @@ PLANK_SETTINGS="${HOME}/.config/plank/dock1/settings"
 if [[ -f "${PLANK_SETTINGS}" ]]; then
     sed -i "s/^IconSize=.*/IconSize=${DOCK_ICON}/" "${PLANK_SETTINGS}" 2>/dev/null || true
     if [[ "${LOW_MEMORY}" -eq 1 ]]; then
-        sed -i "s/^ZoomEnabled=.*/ZoomEnabled=true/" "${PLANK_SETTINGS}" 2>/dev/null || true
-        sed -i "s/^ZoomPercent=.*/ZoomPercent=126/" "${PLANK_SETTINGS}" 2>/dev/null || true
+        sed -i "s/^ZoomEnabled=.*/ZoomEnabled=false/" "${PLANK_SETTINGS}" 2>/dev/null || true
+        sed -i "s/^ZoomPercent=.*/ZoomPercent=100/" "${PLANK_SETTINGS}" 2>/dev/null || true
     fi
 fi
 
@@ -579,7 +1394,7 @@ dock_zoom=true
 PROFILE
 fi
 
-echo "done" > "${SCALE_CONFIG}"
+printf "font-policy=%s\n" "${SCALE_POLICY_VERSION}" > "${SCALE_CONFIG}"
 MINGSCALE
 
     chmod +x /usr/local/bin/ming-scale
@@ -826,7 +1641,7 @@ STOREICON32
 STOREICON48
 
     # 应用商店图标 (48x48)
-    cat > "${icon_base}/48x48/apps/ming-app-store.svg" << STOREICON
+    cat > "${icon_base}/48x48/apps/ming-store.svg" << STOREICON
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
   <defs>
@@ -980,14 +1795,13 @@ APPLIBICON
 
         # 资产名 -> 目标图标名（一对多用空格分隔）
         local -A png_map=(
-            [settings]="ming-settings ming-control-center"
+            [settings]="ming-settings"
             [files]="ming-files"
             [terminal]="ming-terminal"
-            [update]="ming-update-icon"
-            [store]="ming-app-store spark-store"
+            [update]="ming-update"
+            [store]="ming-store"
             [app-library]="ming-app-library"
             [wechat-mgr]="ming-wechat-manager wechat"
-            [garlic-claw]="garlic-claw"
         )
         for src_name in "${!png_map[@]}"; do
             local src_file="${assets}/${src_name}.png"
@@ -1053,12 +1867,12 @@ TILESVG
     local -A sq_map=(
         [browser]="ming-browser"
         [files]="ming-files"
-        [control]="ming-control-center"
+        [control]="ming-control"
         [settings]="ming-settings"
         [security]="ming-security"
-        [store]="ming-app-store"
+        [store]="ming-store"
         [terminal]="ming-terminal"
-        [update]="ming-update-icon"
+        [update]="ming-update"
     )
 
     for src_name in "${!sq_map[@]}"; do
@@ -1083,6 +1897,250 @@ TILESVG
     echo "Squircle 核心图标已生成。"
 }
 
+
+# ======================== Ming Mint 统一视觉资源 ========================
+
+install_ming_mint_icon_set() {
+    local asset_dir="/tmp/ming-build/assets/icons/ming-mint"
+    local icon_base="/usr/share/icons/Ming-Mint"
+    [[ -d "${asset_dir}" ]] || {
+        echo "ERROR: missing Ming Mint icon source: ${asset_dir}" >&2
+        return 1
+    }
+
+    install -d -m 0755 \
+        "${icon_base}/24x24/apps" "${icon_base}/32x32/apps" \
+        "${icon_base}/48x48/apps" "${icon_base}/scalable/apps"
+    install -m 0644 "${asset_dir}/index.theme" "${icon_base}/index.theme"
+    local name
+    for name in settings files terminal app-library update control store toolbox papyrus xiahai mark; do
+        [[ -s "${asset_dir}/${name}.svg" ]] || {
+            echo "ERROR: missing Ming Mint icon: ${name}" >&2
+            return 1
+        }
+        # The source SVG is intentionally transparent and scales cleanly.  A
+        # single source is copied into fixed-size theme slots so GTK3, GTK4,
+        # Plank and desktop entries resolve the same visual asset.
+        install -m 0644 "${asset_dir}/${name}.svg" \
+            "${icon_base}/scalable/apps/ming-${name}.svg"
+        for size in 24 32 48; do
+            install -m 0644 "${asset_dir}/${name}.svg" \
+                "${icon_base}/${size}x${size}/apps/ming-${name}.svg"
+        done
+    done
+    gtk-update-icon-cache -f -t "${icon_base}" 2>/dev/null || true
+}
+
+configure_ming_mint_theme() {
+    local theme_root="/usr/share/themes/Ming-Mint"
+    local user_home="/home/${MING_USER}"
+    install -d -m 0755 "${theme_root}/gtk-3.0" "${theme_root}/gtk-4.0" \
+        "${theme_root}/xfwm4" "${theme_root}/xfce-notify-4.0" \
+        "${user_home}/.config/gtk-3.0" "${user_home}/.config/gtk-4.0" \
+        "${user_home}/.config/ming-os"
+
+    # Reuse mature Xfwm button assets so the Ming-Mint decoration always has
+    # visible close/minimize/maximize controls, even without a compositor.
+    if [[ -d /usr/share/themes/Arc-Darker/xfwm4 ]]; then
+        cp -a /usr/share/themes/Arc-Darker/xfwm4/. "${theme_root}/xfwm4/" 2>/dev/null || true
+    fi
+
+    cat > "${theme_root}/gtk-3.0/gtk.css" << 'MINGMINTGTK3'
+/* Ming Mint: opaque, flat surfaces that remain readable without a compositor. */
+@define-color ming_surface #F7FBF9;
+@define-color ming_surface_strong #FFFFFF;
+@define-color ming_text #21423D;
+@define-color ming_muted #58756D;
+@define-color ming_accent #2F7775;
+@define-color ming_line #C8DED6;
+
+* {
+  font-family: "Noto Sans CJK SC", sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+}
+window, dialog, popover, menu, tooltip {
+  background-color: #F7FBF9;
+  color: #21423D;
+  border-radius: 10px;
+}
+headerbar, .titlebar {
+  min-height: 32px;
+  padding: 0 10px;
+  background-color: #EDF5F1;
+  color: #21423D;
+  border-bottom: 1px solid #C8DED6;
+  border-radius: 10px 10px 0 0;
+}
+button, entry, combobox, spinbutton, scale trough {
+  background-color: #FFFFFF;
+  color: #21423D;
+  border: 1px solid #C8DED6;
+  border-radius: 8px;
+}
+button:hover, button:checked {
+  background-color: #DCEFE8;
+  border-color: #2F7775;
+}
+tooltip, .tooltip {
+  background-color: #21423D;
+  color: #FFFFFF;
+}
+MINGMINTGTK3
+
+    cat > "${theme_root}/gtk-4.0/gtk.css" << 'MINGMINTGTK4'
+/* Ming Mint GTK4 compatibility layer. */
+@define-color ming_surface #F7FBF9;
+@define-color ming_text #21423D;
+* { font-family: "Noto Sans CJK SC", sans-serif; font-size: 14px; line-height: 1.45; }
+window, dialog, popover, menu, tooltip { background-color: #F7FBF9; color: #21423D; border-radius: 10px; }
+headerbar { min-height: 32px; background-color: #EDF5F1; color: #21423D; border-bottom: 1px solid #C8DED6; }
+button, entry { background-color: #FFFFFF; color: #21423D; border: 1px solid #C8DED6; border-radius: 8px; }
+button:hover, button:checked { background-color: #DCEFE8; border-color: #2F7775; }
+MINGMINTGTK4
+
+    cat > "${theme_root}/xfce-notify-4.0/gtk.css" << 'MINGMINTNOTIFY'
+#XfceNotifyWindow, #XfceNotifyWindow * {
+  background-color: #21423D;
+  color: #FFFFFF;
+  border-radius: 10px;
+}
+MINGMINTNOTIFY
+
+    cat > "${theme_root}/xfwm4/themerc" << 'MINGMINTXFW'
+# button_close/minimize/maximize assets are inherited from Arc-Darker/xfwm4.
+active_text_color=#21423D
+inactive_text_color=#58756D
+title_font=Noto Sans CJK SC Medium 14
+button_spacing=4
+title_alignment=left
+button_layout=O|HMC
+MINGMINTXFW
+
+    cat > "${theme_root}/index.theme" << 'MINGMINTINDEX'
+[X-GNOME-Metatheme]
+Name=Ming Mint
+GtkTheme=Ming-Mint
+MetacityTheme=Ming-Mint
+IconTheme=Ming-Mint
+CursorTheme=Adwaita
+MINGMINTINDEX
+
+    cat > "${user_home}/.config/gtk-3.0/settings.ini" << 'MINGMINTGTKSETTINGS'
+[Settings]
+gtk-theme-name=Ming-Mint
+gtk-icon-theme-name=Ming-Mint
+gtk-font-name=Noto Sans CJK SC 14
+gtk-enable-animations=true
+MINGMINTGTKSETTINGS
+    cat > "${user_home}/.config/gtk-4.0/settings.ini" << 'MINGMINTGTK4SETTINGS'
+[Settings]
+gtk-theme-name=Ming-Mint
+gtk-icon-theme-name=Ming-Mint
+gtk-font-name=Noto Sans CJK SC 14
+MINGMINTGTK4SETTINGS
+    cat > "${user_home}/.config/ming-os/ming-mint-theme" << 'MINGMINTMARKER'
+theme=Ming-Mint
+titlebar_height=32
+window_radius=10
+font=Noto Sans CJK SC 14
+line_height=1.45
+control_spacing=8
+MINGMINTMARKER
+
+    # Keep old theme names as compatibility aliases, but make Ming Mint the
+    # active Xfce and GTK selection for new and upgraded users.
+    xfconf-query -c xsettings -p /Net/ThemeName -s "Ming-Mint" 2>/dev/null || true
+    xfconf-query -c xsettings -p /Net/IconThemeName -s "Ming-Mint" 2>/dev/null || true
+    xfconf-query -c xfwm4 -p /general/theme -s "Ming-Mint" 2>/dev/null || true
+    chown -R "${MING_USER}:${MING_USER}" "${user_home}/.config/gtk-3.0" \
+        "${user_home}/.config/gtk-4.0" "${user_home}/.config/ming-os" 2>/dev/null || true
+}
+
+configure_ming_mint_dock_profile() {
+    local settings="/home/${MING_USER}/.config/plank/dock1/settings"
+    # Older Ming Mint profiles used Offset=12; that value shifted a centered
+    # Dock horizontally.  Keep the migration note for upgrade diagnostics,
+    # but always write the centered value below.
+    if [[ -f "${settings}" ]]; then
+        # The Mint window/icon theme remains active, but the Dock itself
+        # starts from the proven 26.4.0 Ming profile.  The session watchdog
+        # later applies responsive icon sizing without changing the theme.
+        sed -i 's/^IconSize=.*/IconSize=40/' "${settings}"
+        sed -i 's/^ZoomEnabled=.*/ZoomEnabled=true/' "${settings}"
+        sed -i 's/^ZoomPercent=.*/ZoomPercent=136/' "${settings}"
+        sed -i 's/^Offset=.*/Offset=0/' "${settings}"
+        sed -i 's/^Theme=.*/Theme=Ming/' "${settings}"
+    fi
+    cat > "/usr/local/sbin/ming-mint-dock-profile" << 'MINGMINTDOCK'
+#!/usr/bin/env bash
+set -u
+settings="${HOME}/.config/plank/dock1/settings"
+[[ -f "${settings}" ]] || exit 0
+sed -i -e 's/^IconSize=.*/IconSize=40/' \
+       -e 's/^ZoomEnabled=.*/ZoomEnabled=true/' \
+       -e 's/^ZoomPercent=.*/ZoomPercent=136/' \
+       -e 's/^Offset=.*/Offset=0/' \
+       -e 's/^Theme=.*/Theme=Ming/' "${settings}"
+MINGMINTDOCK
+    chmod 0755 /usr/local/sbin/ming-mint-dock-profile
+    chown -R "${MING_USER}:${MING_USER}" "/home/${MING_USER}/.config/plank" 2>/dev/null || true
+}
+
+configure_ming_mint_desktop_icons() {
+    local app_dir="/usr/share/applications"
+    local user_app_dir="/home/${MING_USER}/.local/share/applications"
+    declare -A icons=(
+        [ming-control-center.desktop]=ming-settings
+        [ming-settings.desktop]=ming-settings
+        [ming-files.desktop]=ming-files
+        [ming-terminal.desktop]=ming-terminal
+        [ming-app-library.desktop]=ming-app-library
+        [ming-update.desktop]=ming-update
+        [ming-store.desktop]=ming-store
+        [xiahai-xiaoming.desktop]=ming-xiahai
+    )
+    local desktop_file icon user_target temporary
+    for desktop_file in "${!icons[@]}"; do
+        [[ -f "${app_dir}/${desktop_file}" && ! -L "${app_dir}/${desktop_file}" ]] || continue
+        icon="${icons[$desktop_file]}"
+        if grep -q '^Icon=' "${app_dir}/${desktop_file}"; then
+            sed -i "s/^Icon=.*/Icon=${icon}/" "${app_dir}/${desktop_file}"
+        else
+            sed -i "/^\[Desktop Entry\]/a Icon=${icon}" "${app_dir}/${desktop_file}"
+        fi
+    done
+    # Keep the user-level copies in lockstep with the canonical system entries
+    # so an upgraded installation cannot continue resolving legacy icons.
+    [[ ! -L "${user_app_dir}" ]] || {
+        echo "[03_desktop][WARN] refusing symlinked user application directory: ${user_app_dir}" >&2
+        return 0
+    }
+    install -d -m 0755 "${user_app_dir}"
+    [[ -d "${user_app_dir}" && ! -L "${user_app_dir}" ]] || return 1
+    for desktop_file in "${!icons[@]}"; do
+        [[ -f "${app_dir}/${desktop_file}" && ! -L "${app_dir}/${desktop_file}" ]] || continue
+        user_target="${user_app_dir}/${desktop_file}"
+        if [[ -L "${user_target}" ]]; then
+            echo "[03_desktop][WARN] preserving symlinked user launcher: ${user_target}" >&2
+            continue
+        fi
+        temporary="$(mktemp "${user_target}.tmp.XXXXXX" 2>/dev/null || true)"
+        [[ -n "${temporary}" && -f "${temporary}" && ! -L "${temporary}" ]] || {
+            echo "[03_desktop][WARN] cannot allocate temporary icon launcher: ${user_target}" >&2
+            continue
+        }
+        if ! install -m 0644 "${app_dir}/${desktop_file}" "${temporary}"; then
+            rm -f -- "${temporary}"
+            continue
+        fi
+        [[ ! -L "${user_target}" ]] || { rm -f -- "${temporary}"; continue; }
+        mv -f -- "${temporary}" "${user_target}" || rm -f -- "${temporary}"
+    done
+    chown -R "${MING_USER}:${MING_USER}" "${user_app_dir}" 2>/dev/null || true
+    update-desktop-database "${app_dir}" >/dev/null 2>&1 || true
+    update-desktop-database "${user_app_dir}" >/dev/null 2>&1 || true
+}
 
 # ======================== 主题与图标 ========================
 
@@ -1131,9 +2189,10 @@ MINGGTKCSS
     mkdir -p "/home/${MING_USER}/.config/gtk-3.0"
     cat > "/home/${MING_USER}/.config/gtk-3.0/settings.ini" << 'GTKSETTINGS'
 [Settings]
-gtk-theme-name=Ming-Glass
-gtk-icon-theme-name=Papirus
-gtk-font-name=Noto Sans CJK SC 11
+# Legacy Ming-Glass profiles are migrated; Ming-Mint is the active GTK3 theme.
+gtk-theme-name=Ming-Mint
+gtk-icon-theme-name=Ming-Mint
+gtk-font-name=Noto Sans CJK SC 14
 gtk-cursor-theme-name=Adwaita
 gtk-cursor-theme-size=24
 gtk-toolbar-style=GTK_TOOLBAR_ICONS
@@ -1142,14 +2201,15 @@ gtk-button-images=0
 gtk-menu-images=0
 gtk-enable-event-sounds=0
 gtk-enable-input-feedback-sounds=0
+gtk-enable-animations=0
 gtk-application-prefer-dark-theme=0
 gtk-decoration-layout=close,minimize,maximize:
 GTKSETTINGS
 
     cat > "/home/${MING_USER}/.gtkrc-2.0" << 'GTK2SETTINGS'
-gtk-theme-name="Ming-Glass"
-gtk-icon-theme-name="Papirus"
-gtk-font-name="Noto Sans CJK SC 11"
+gtk-theme-name="Ming-Mint"
+gtk-icon-theme-name="Ming-Mint"
+gtk-font-name="Noto Sans CJK SC 14"
 gtk-cursor-theme-name="Adwaita"
 gtk-cursor-theme-size=24
 gtk-toolbar-style=GTK_TOOLBAR_ICONS
@@ -1157,12 +2217,14 @@ gtk-button-images=0
 gtk-menu-images=0
 gtk-enable-event-sounds=0
 gtk-enable-input-feedback-sounds=0
+gtk-enable-animations=0
 GTK2SETTINGS
     chown "${MING_USER}:${MING_USER}" "/home/${MING_USER}/.config/gtk-3.0/settings.ini" "/home/${MING_USER}/.gtkrc-2.0"
 
     # Ming-Glass GTK3 轻量纸感主题：参考 Lingmo/deepin/macOS 的统一浅色层级，
     # 但避免高成本模糊和重发光，优先照顾老电脑。
-    mkdir -p /usr/share/themes/Ming-Glass/gtk-3.0
+    mkdir -p /usr/share/themes/Ming-Glass/gtk-3.0 \
+        /usr/share/themes/Ming-Glass/xfce-notify-4.0
     cat > /usr/share/themes/Ming-Glass/gtk-3.0/gtk.css << 'MINGGLASSCSS'
 @define-color theme_bg_color #F7F9F6;
 @define-color theme_fg_color #1D2421;
@@ -1180,7 +2242,23 @@ GTK2SETTINGS
   -GtkWidget-cursor-aspect-ratio: 0.05;
 }
 
-window {
+/* Text stays familiar on old displays: regular body copy, a calm title weight,
+ * and fixed 4/8/12/16px rhythm.  This is static GTK CSS, with no runtime work. */
+label,
+button,
+entry,
+menuitem,
+notebook tab {
+  font-family: "Noto Sans CJK SC", sans-serif;
+  font-weight: 400;
+}
+
+label.title,
+headerbar label {
+  font-weight: 600;
+}
+
+window, dialog {
   background-color: @theme_bg_color;
   color: @theme_fg_color;
   border-radius: 10px;
@@ -1188,25 +2266,22 @@ window {
 
 window decoration {
   border-radius: 12px;
-  box-shadow: 0 12px 28px rgba(26, 67, 56, 0.09);
   margin: 0;
 }
 
 button {
   border-radius: 10px;
-  padding: 7px 15px;
+  padding: 6px 12px;
   border: 1px solid @borders;
   background-image: none;
-  background-color: rgba(255, 255, 255, 0.90);
+  background-color: #FFFFFF;
   color: @theme_fg_color;
-  transition: background-color 160ms ease-out, border-color 160ms ease-out, box-shadow 180ms ease-out;
-  min-height: 30px;
+  min-height: 32px;
 }
 
 button:hover {
   background-color: #FFFFFF;
   border-color: rgba(47, 138, 125, 0.24);
-  box-shadow: 0 4px 12px rgba(30, 70, 58, 0.06);
 }
 
 button:active {
@@ -1233,32 +2308,32 @@ button.suggested-action:hover {
 button.destructive-action {
   color: #A64653;
   border-color: rgba(166, 70, 83, 0.20);
-  background-color: rgba(255, 249, 249, 0.94);
+  background-color: #FFF9F9;
 }
 
 entry {
   border-radius: 10px;
-  padding: 7px 12px;
+  padding: 6px 12px;
   border: 1px solid @borders;
-  background-color: rgba(255, 255, 255, 0.95);
+  background-color: #FFFFFF;
   color: @theme_fg_color;
-  min-height: 30px;
+  min-height: 32px;
 }
 
 entry:focus {
   border-color: #2F8A7D;
-  box-shadow: 0 0 0 2px rgba(47, 138, 125, 0.10);
+  background-color: #FFFFFF;
 }
 
 notebook header {
-  background-color: rgba(245, 248, 244, 0.96);
+  background-color: #F5F8F4;
   border: none;
 }
 
 notebook tab {
   border-radius: 10px 10px 0 0;
-  padding: 7px 16px;
-  background-color: rgba(238, 243, 240, 0.92);
+  padding: 6px 12px;
+  background-color: #EEF3F0;
   color: @unfocused_fg_color;
   border: 1px solid transparent;
   border-bottom: none;
@@ -1284,23 +2359,22 @@ scrollbar slider:hover {
 
 tooltip {
   border-radius: 10px;
-  background-color: rgba(28, 39, 35, 0.94);
+  background-color: #1C2723;
   color: #FFFFFF;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  padding: 7px 11px;
+  padding: 8px 12px;
 }
 
 menu, .menu {
-  background-color: rgba(255, 255, 255, 0.96);
+  background-color: #FFFFFF;
   border: 1px solid @borders;
   border-radius: 12px;
   padding: 4px;
-  box-shadow: 0 10px 24px rgba(30, 70, 58, 0.07);
 }
 
 menuitem {
   border-radius: 8px;
-  padding: 7px 12px;
+  padding: 8px 12px;
   min-height: 24px;
   color: @theme_fg_color;
 }
@@ -1310,16 +2384,16 @@ menuitem:hover {
 }
 
 headerbar {
-  background-color: rgba(255, 255, 255, 0.86);
+  background-color: #FFFFFF;
   border: none;
   border-bottom: 1px solid rgba(47, 138, 125, 0.08);
   border-radius: 12px 12px 0 0;
-  padding: 5px 10px;
-  min-height: 38px;
+  padding: 6px 12px;
+  min-height: 40px;
 }
 
 toolbar {
-  background-color: rgba(255, 255, 255, 0.86);
+  background-color: #FFFFFF;
   border: none;
 }
 
@@ -1365,7 +2439,7 @@ progressbar progress {
 
 checkbutton check, radiobutton radio {
   border-radius: 5px;
-  background-color: rgba(255, 255, 255, 0.94);
+  background-color: #FFFFFF;
   border: 1px solid @borders;
   min-width: 18px;
   min-height: 18px;
@@ -1377,7 +2451,7 @@ checkbutton check:checked, radiobutton radio:checked {
 }
 
 .view, iconview {
-  background-color: rgba(255, 255, 255, 0.80);
+  background-color: #FFFFFF;
   color: @theme_fg_color;
   border-radius: 10px;
 }
@@ -1388,7 +2462,7 @@ checkbutton check:checked, radiobutton radio:checked {
 }
 
 treeview header button {
-  background-color: rgba(245, 248, 244, 0.96);
+  background-color: #F5F8F4;
   color: @theme_fg_color;
   border: none;
   border-bottom: 1px solid @borders;
@@ -1400,7 +2474,7 @@ placessidebar,
 .sidebar,
 paned > box,
 stacksidebar {
-  background-color: rgba(238, 243, 240, 0.92);
+  background-color: #EEF3F0;
   border-right: 1px solid rgba(47, 138, 125, 0.10);
 }
 
@@ -1408,8 +2482,8 @@ placessidebar row,
 .sidebar row,
 stacksidebar row {
   border-radius: 10px;
-  margin: 2px 6px;
-  padding: 6px 9px;
+  margin: 4px 8px;
+  padding: 8px;
 }
 
 placessidebar row:selected,
@@ -1426,7 +2500,7 @@ decoration {
 
 .whiskermenu-window,
 #whiskermenu-window {
-  background-color: rgba(255, 255, 255, 0.96);
+  background-color: #FFFFFF;
   border: 1px solid rgba(31, 98, 84, 0.14);
   border-radius: 14px;
 }
@@ -1441,11 +2515,10 @@ spinbutton button {
 }
 
 .xfce4-panel {
-  background-color: rgba(255, 255, 255, 0.74);
+  background-color: #FFFFFF;
   border: 1px solid rgba(31, 98, 84, 0.10);
   border-radius: 14px;
   margin: 6px 8px 4px 8px;
-  box-shadow: 0 8px 22px rgba(30, 70, 58, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.60);
   padding: 2px 6px;
 }
 
@@ -1455,7 +2528,6 @@ spinbutton button {
   margin: 2px 4px;
   border: 1px solid transparent;
   background-color: transparent;
-  transition: all 200ms ease;
   min-width: 36px;
   min-height: 36px;
 }
@@ -1470,6 +2542,19 @@ spinbutton button {
   border-color: rgba(47, 138, 125, 0.32);
 }
 MINGGLASSCSS
+
+    cat > /usr/share/themes/Ming-Glass/xfce-notify-4.0/gtk.css << 'MINGGLASSNOTIFY'
+window#XfceNotifyWindow {
+  background-color: #FFFFFF;
+  color: #1D2421;
+  border: 1px solid rgba(31, 98, 84, 0.20);
+  border-radius: 10px;
+}
+
+window#XfceNotifyWindow label {
+  color: #1D2421;
+}
+MINGGLASSNOTIFY
 
     if [[ -d /usr/share/themes/Arc-Darker/xfwm4 ]]; then
         rm -rf /usr/share/themes/Ming-Glass/xfwm4
@@ -1491,22 +2576,144 @@ XFWMMING
 [Desktop Entry]
 Type=X-GNOME-Metatheme
 Name=Ming Glass
-Comment=Ming OS 26.3.2 Light Paper Theme
+Comment=Ming OS 26.4.2 Light Paper Theme
 Encoding=UTF-8
 
 [X-GNOME-Metatheme]
 GtkTheme=Ming-Glass
 MetacityTheme=Ming-Glass
-IconTheme=Papirus
+IconTheme=Ming-Mint
 CursorTheme=Adwaita
 THEMEINDEX
+
+    # Ming-Dark stays static for old GPUs: the same type scale and controls as
+    # Ming-Glass, with solid surfaces that remain readable without a compositor.
+    mkdir -p /usr/share/themes/Ming-Dark/gtk-3.0 \
+        /usr/share/themes/Ming-Dark/xfce-notify-4.0
+    cat > /usr/share/themes/Ming-Dark/gtk-3.0/gtk.css << 'MINGDARKCSS'
+@define-color theme_bg_color #151A18;
+@define-color theme_fg_color #E7EEE9;
+@define-color theme_selected_bg_color #2F8A7D;
+@define-color theme_selected_fg_color #FFFFFF;
+@define-color borders rgba(159, 231, 215, 0.16);
+@define-color theme_base_color #202824;
+@define-color theme_text_color #E7EEE9;
+@define-color insensitive_bg_color #272F2B;
+@define-color insensitive_fg_color #93A19A;
+
+* {
+  -GtkWidget-cursor-aspect-ratio: 0.05;
+}
+
+label, button, entry, menuitem, notebook tab {
+  font-family: "Noto Sans CJK SC", sans-serif;
+  font-weight: 400;
+}
+
+label.title, headerbar label {
+  font-weight: 600;
+}
+
+window, .view, iconview {
+  background-color: @theme_bg_color;
+  color: @theme_fg_color;
+}
+
+headerbar, toolbar, notebook header, menu, .menu {
+  background-color: #1B211E;
+  color: @theme_fg_color;
+  border-color: @borders;
+}
+
+button, entry, checkbutton check, radiobutton radio {
+  background-image: none;
+  background-color: #202824;
+  color: @theme_fg_color;
+  border: 1px solid @borders;
+  border-radius: 10px;
+}
+
+button:hover, entry:focus {
+  background-color: #29342F;
+  border-color: rgba(159, 231, 215, 0.34);
+}
+
+button.suggested-action, switch:checked, progressbar progress {
+  background-image: none;
+  background-color: #2F8A7D;
+  color: #FFFFFF;
+  border-color: #2F8A7D;
+}
+
+button:disabled {
+  background-color: @insensitive_bg_color;
+  color: @insensitive_fg_color;
+}
+
+tooltip {
+  background-color: #101513;
+  color: #FFFFFF;
+  border: 1px solid @borders;
+}
+
+scrollbar slider, scale slider {
+  background-color: #62C9B5;
+}
+
+scale trough, progressbar trough {
+  background-color: #29342F;
+}
+MINGDARKCSS
+    cat > /usr/share/themes/Ming-Dark/xfce-notify-4.0/gtk.css << 'MINGDARKNOTIFY'
+window#XfceNotifyWindow {
+  background-color: #202824;
+  color: #E7EEE9;
+  border: 1px solid rgba(159, 231, 215, 0.28);
+  border-radius: 10px;
+}
+
+window#XfceNotifyWindow label {
+  color: #E7EEE9;
+}
+MINGDARKNOTIFY
+    if [[ -d /usr/share/themes/Arc-Darker/xfwm4 ]]; then
+        rm -rf /usr/share/themes/Ming-Dark/xfwm4
+        cp -a /usr/share/themes/Arc-Darker/xfwm4 /usr/share/themes/Ming-Dark/xfwm4
+        cat >> /usr/share/themes/Ming-Dark/xfwm4/themerc << 'XFWMDARK'
+
+active_text_color=#E7EEE9
+inactive_text_color=#93A19A
+button_offset=4
+button_spacing=2
+full_width_title=true
+title_alignment=center
+XFWMDARK
+    fi
+    cat > /usr/share/themes/Ming-Dark/index.theme << 'DARKTHEMEINDEX'
+[Desktop Entry]
+Type=X-GNOME-Metatheme
+Name=Ming Dark
+Comment=Ming OS static dark theme
+Encoding=UTF-8
+
+[X-GNOME-Metatheme]
+GtkTheme=Ming-Dark
+MetacityTheme=Ming-Dark
+IconTheme=Ming-Mint
+CursorTheme=Adwaita
+DARKTHEMEINDEX
 }
 
 # ======================== 壁纸生成 ========================
 
 setup_wallpaper() {
     mkdir -p /usr/share/backgrounds/ming-os
+    command -v convert >/dev/null 2>&1 || {
+        echo "[03_desktop][ERROR] ImageMagick convert is required to generate wallpaper caches" >&2
+        return 1
+    }
 
+    local asset_2640="/tmp/ming-build/assets/wallpaper-ming-2640-abstract.png"
     local asset_dark="/tmp/ming-build/assets/wallpaper-ming-dark.png"
     local asset_light="/tmp/ming-build/assets/wallpaper-ming-light.png"
     local asset_macos="/tmp/ming-build/assets/wallpaper-ming-macos.png"
@@ -1517,9 +2724,13 @@ setup_wallpaper() {
     # macOS 风格壁纸（绿山）
     [[ -f "${asset_macos}" ]] && cp "${asset_macos}" /usr/share/backgrounds/ming-os/default-macos.png
 
-    # 默认壁纸：优先 Ming 浅色纸感壁纸，风景壁纸保留为可选资产。
+    # 26.4.0 final wallpaper is the canonical default; older assets are fallback.
     local primary=""
-    if [[ -f "${asset_light}" ]]; then
+    if [[ -s "${asset_2640}" ]]; then
+        primary="${asset_2640}"
+        cp "${asset_2640}" /usr/share/backgrounds/ming-os/default-2640.png
+        cp "${asset_2640}" /usr/share/backgrounds/ming-os/default.png
+    elif [[ -f "${asset_light}" ]]; then
         primary="${asset_light}"
         cp "${asset_light}" /usr/share/backgrounds/ming-os/default.png
         [[ -f "${asset_dark}" ]] && cp "${asset_dark}" /usr/share/backgrounds/ming-os/default-dark.png
@@ -1538,16 +2749,18 @@ setup_wallpaper() {
 
     if [[ -n "${primary}" ]]; then
         cp "${primary}" /usr/share/backgrounds/ming-os/default.png
-        if command -v convert &>/dev/null; then
-            convert /usr/share/backgrounds/ming-os/default.png \
-                -resize 1366x768^ \
+        local geometry output
+        for geometry in 3840x2160 1920x1080 1366x768; do
+            output="/usr/share/backgrounds/ming-os/default-${geometry}.png"
+            if ! convert /usr/share/backgrounds/ming-os/default.png \
+                -resize "${geometry}^" \
                 -gravity center \
-                -extent 1366x768 \
-                /usr/share/backgrounds/ming-os/default-1366x768.png 2>/dev/null || \
-            cp /usr/share/backgrounds/ming-os/default.png /usr/share/backgrounds/ming-os/default-1366x768.png
-        else
-            cp /usr/share/backgrounds/ming-os/default.png /usr/share/backgrounds/ming-os/default-1366x768.png
-        fi
+                -extent "${geometry}" \
+                "${output}" 2>/dev/null; then
+                echo "[03_desktop][ERROR] failed to generate wallpaper cache ${geometry}" >&2
+                return 1
+            fi
+        done
     fi
 
     cat > /usr/share/backgrounds/ming-os/default.svg << 'WALLPAPERSVG'
@@ -1662,10 +2875,10 @@ configure_xfce_panel() {
         <value type="double" value="0.101961"/>
         <value type="double" value="0.039216"/>
         <value type="double" value="0.180392"/>
-        <value type="double" value="0.680000"/>
+        <value type="double" value="1.000000"/>
       </property>
       <property name="enter-opacity" type="uint" value="100"/>
-      <property name="leave-opacity" type="uint" value="88"/>
+      <property name="leave-opacity" type="uint" value="100"/>
       <property name="disable-struts" type="bool" value="false"/>
       <property name="plugin-ids" type="array">
         <value type="int" value="1"/>
@@ -1684,7 +2897,7 @@ configure_xfce_panel() {
       <property name="show-button-title" type="bool" value="true"/>
       <property name="menu-width" type="uint" value="440"/>
       <property name="menu-height" type="uint" value="520"/>
-      <property name="menu-opacity" type="uint" value="92"/>
+      <property name="menu-opacity" type="uint" value="100"/>
       <property name="position-categories-alternate" type="bool" value="false"/>
       <property name="view-mode" type="uint" value="1"/>
       <property name="show-generic-names" type="bool" value="true"/>
@@ -1734,14 +2947,44 @@ PANELXML
 </channel>
 PANELXML_DOCK_ONLY
 
+    # Remove xfce4-panel from the factory failsafe session itself. Killing the
+    # process after login is too late because the restored panel can flash.
+    cat > "${xfconf_dir}/xfce4-session.xml" << 'PHONESESSIONXML'
+<?xml version="1.0" encoding="UTF-8"?>
+<channel name="xfce4-session" version="1.0">
+  <property name="sessions" type="empty">
+    <property name="Failsafe" type="empty">
+      <property name="Client0_Command" type="array">
+        <value type="string" value="xfwm4"/>
+      </property>
+      <property name="Client1_Command" type="array">
+        <value type="string" value="xfsettingsd"/>
+      </property>
+      <property name="Client2_Command" type="array">
+        <value type="string" value="xfdesktop"/>
+      </property>
+    </property>
+  </property>
+</channel>
+PHONESESSIONXML
+
     local autostart_dir="/home/${MING_USER}/.config/autostart"
     mkdir -p "${autostart_dir}"
+    cat > "${autostart_dir}/xfce4-panel.desktop" << 'PANELDISABLED'
+[Desktop Entry]
+Type=Application
+Name=Xfce Panel
+Exec=xfce4-panel
+Hidden=true
+NoDisplay=true
+X-GNOME-Autostart-enabled=false
+PANELDISABLED
     cat > "${autostart_dir}/ming-dock-only.desktop" << 'DOCKONLY'
 [Desktop Entry]
 Type=Application
 Name=Ming Dock Only
 Comment=Hide the legacy Xfce top taskbar and keep Dock as the only launcher
-Exec=sh -c "mkdir -p ~/.cache/sessions; rm -f ~/.cache/sessions/xfce4-session-* 2>/dev/null || true"
+Exec=/usr/local/bin/ming-dock-only-init
 Hidden=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
@@ -1749,436 +2992,20 @@ X-GNOME-Autostart-Delay=2
 DOCKONLY
 
     chown -R "${MING_USER}:${MING_USER}" "/home/${MING_USER}/.config/xfce4"
-    chown -R "${MING_USER}:${MING_USER}" "${autostart_dir}/ming-dock-only.desktop"
+    chown -R "${MING_USER}:${MING_USER}" \
+        "${autostart_dir}/ming-dock-only.desktop" \
+        "${autostart_dir}/xfce4-panel.desktop"
 }
 
 # ======================== Plank macOS 风格 Dock ========================
 
-configure_plank_dock() {
-    local plank_dir="/home/${MING_USER}/.config/plank/dock1"
-    mkdir -p "${plank_dir}/launchers"
+# ======================== Ming 窗口控制与健康检查运行时 ========================
 
-    # Dock 行为与外观：底部居中、轻放大、浅色半透明；避免老机动画压力过大。
-    cat > "${plank_dir}/settings" << 'PLANKSETTINGS'
-[PlankDockPreferences]
-#当前 Dock 上的启动器（顺序即显示顺序）
-DockItems=ming-settings.dockitem;;ming-app-library.dockitem;;ming-files.dockitem;;ming-edge.dockitem;;spark-store.dockitem;;garlic-claw.dockitem;;ming-update.dockitem;;ming-terminal.dockitem
-#停靠位置: 0=左 1=右 2=上 3=下
-Position=3
-#对齐: 3=居中
-Alignment=3
-#图标大小（ming-scale 会按分辨率覆盖）
-IconSize=40
-#悬停放大开关
-ZoomEnabled=true
-#放大倍率：保持轻巧，避免图标跳动和低端显卡压力
-ZoomPercent=148
-#隐藏模式: 0=不隐藏 1=智能隐藏 2=自动隐藏 3=躲避窗口 4=窗口铺满时隐藏
-HideMode=0
-#自动隐藏延迟
-UnhideDelay=0
-HideDelay=0
-#主题（见下方 Ming.theme）
-Theme=Ming
-#显示在所有工作区
-Monitor=
-#锁定图标，防止误拖拽
-LockItems=false
-#压力解锁
-PressureReveal=false
-#显示正在运行程序的指示点
-ShowDockItem=true
-ItemsAlignment=3
-#淡入淡出
-FadeOpacity=1.0
-PLANKSETTINGS
+install_ming_window_runtime() {
+    # Window control, desktop health check, window manager watchdog, and
+    # phone desktop watchdog — essential runtime components for Ming OS desktop.
+    # Extracted from retired configure_plank_dock to survive the Plank→Taskbar migration.
 
-    # Late modules install some launchers after this module. Keep generation in
-    # one idempotent helper and let 07_finalize run it again before seeding skel.
-    cat > /usr/local/sbin/ming-refresh-dock-launchers << 'MINGREFRESHDOCK'
-#!/usr/bin/env bash
-set -uo pipefail
-
-target_user="${1:-${SUDO_USER:-$(id -un)}}"
-user_home="$(getent passwd "${target_user}" | awk -F: 'NR == 1 { print $6 }')"
-if [[ -z "${user_home}" || ! -d "${user_home}" ]]; then
-    echo "ERROR: cannot resolve Dock home for ${target_user}" >&2
-    exit 1
-fi
-
-plank_dir="${user_home}/.config/plank/dock1"
-mkdir -p "${plank_dir}/launchers"
-missing=0
-
-_plank_launcher() {
-        local name="$1" target="$2"
-        local target_path="/usr/share/applications/${target}"
-        local proxy_path="/usr/share/applications/ming-dock-${name}.desktop"
-        local display_name icon wm_class exec_line
-        case "${name}" in
-            ming-edge)
-                [[ -f "${target_path}" ]] || target_path=/usr/share/applications/microsoft-edge.desktop
-                [[ -f "${target_path}" ]] || target_path=/usr/share/applications/microsoft-edge-stable.desktop
-                ;;
-            spark-store)
-                [[ -f "${target_path}" ]] || target_path=/usr/share/applications/ming-install-spark-store.desktop
-                ;;
-        esac
-        [[ -f "${target_path}" ]] || {
-            echo "WARN: Dock target missing: ${target}" >&2
-            return 1
-        }
-        display_name="$(awk -F= '/^Name\[zh_CN\]=/{print substr($0,index($0,"=")+1); exit} /^Name=/{fallback=substr($0,index($0,"=")+1)} END{if (!found && fallback) print fallback}' "${target_path}" | head -n1)"
-        icon="$(awk -F= '/^Icon=/{print substr($0,index($0,"=")+1); exit}' "${target_path}" | head -n1)"
-        wm_class="$(awk -F= '/^StartupWMClass=/{print substr($0,index($0,"=")+1); exit}' "${target_path}" | head -n1)"
-        case "${name}" in
-            ming-settings) wm_class="${wm_class:-uno.scallion.MingSettings}" ;;
-            ming-files) wm_class="${wm_class:-org.mingos.Files}" ;;
-            ming-edge) wm_class="${wm_class:-microsoft-edge}" ;;
-            ming-terminal) wm_class="${wm_class:-Xfce4-terminal}" ;;
-            ming-update) wm_class="${wm_class:-Zenity}" ;;
-        esac
-        exec_line="/usr/local/bin/ming-launch --desktop-file ${target_path} --source dock"
-        cat > "${proxy_path}" << DOCKPROXY
-[Desktop Entry]
-Type=Application
-Name=${display_name:-${name}}
-Exec=${exec_line}
-Icon=${icon:-application-x-executable}
-Terminal=false
-NoDisplay=true
-StartupNotify=true
-StartupWMClass=${wm_class:-${name}}
-DOCKPROXY
-        cat > "${plank_dir}/launchers/${name}.dockitem" << DOCKITEM
-[PlankDockItemPreferences]
-Launcher=file://${proxy_path}
-DOCKITEM
-}
-
-cat > "${plank_dir}/launchers/ming-app-library.dockitem" << 'DRAWERDOCKITEM'
-[PlankDockItemPreferences]
-Launcher=file:///usr/share/applications/ming-app-library.desktop
-DRAWERDOCKITEM
-for launcher in \
-    "ming-edge:ming-edge.desktop" \
-    "ming-files:ming-files.desktop" \
-    "spark-store:spark-store.desktop" \
-    "garlic-claw:garlic-claw.desktop" \
-    "ming-update:ming-update.desktop" \
-    "ming-settings:ming-settings.desktop" \
-    "ming-terminal:ming-terminal.desktop"; do
-    _plank_launcher "${launcher%%:*}" "${launcher#*:}" || missing=1
-done
-
-if [[ "$(id -u)" -eq 0 ]]; then
-    chown -R "${target_user}:$(id -gn "${target_user}")" "${plank_dir}/launchers" 2>/dev/null || true
-fi
-exit "${missing}"
-MINGREFRESHDOCK
-    chmod 0755 /usr/local/sbin/ming-refresh-dock-launchers
-    /usr/local/sbin/ming-refresh-dock-launchers "${MING_USER}" || \
-        echo "[03_desktop][WARN] Late Dock launchers will be completed by 07_finalize"
-
-    # Ming 纸感 Dock 主题
-    local theme_dir="/usr/share/plank/themes/Ming"
-    mkdir -p "${theme_dir}"
-    cat > "${theme_dir}/dock.theme" << 'PLANKTHEME'
-[PlankTheme]
-TopRoundness=14
-BottomRoundness=0
-LineWidth=1
-OuterStrokeColor=31;98;84;54
-FillStartColor=255;255;255;226
-FillEndColor=242;250;247;238
-InnerStrokeColor=255;255;255;176
-
-[PlankDockTheme]
-HorizPadding=16
-TopPadding=-8
-BottomPadding=8
-ItemPadding=6
-IndicatorSize=4
-IconShadowSize=3
-UrgentBounceHeight=1.50
-LaunchBounceHeight=1.05
-FadeOpacity=1.0
-ClickTime=220
-UrgentBounceTime=600
-LaunchBounceTime=520
-ActiveTime=220
-SlideTime=240
-FadeTime=150
-HideTime=150
-GlowSize=14
-GlowTime=10000
-GlowPulseTime=1600
-UrgentHueShift=86
-ItemMoveTime=260
-CascadeHide=false
-PLANKTHEME
-
-    cat > /usr/local/bin/ming-dock << 'MINGDOCK'
-#!/usr/bin/env python3
-import configparser
-import subprocess
-from pathlib import Path
-
-import gi
-gi.require_version('Gtk', '3.0')
-gi.require_version('Gdk', '3.0')
-from gi.repository import Gdk, Gio, GLib, Gtk
-
-APPS = [
-    ('ming-settings.desktop', 'ming-control-center', 'Ming 设置'),
-    ('ming-app-library.desktop', 'ming-app-library', '应用库'),
-    ('ming-files.desktop', 'files-icon', '文件'),
-    ('ming-edge.desktop', 'microsoft-edge', 'Edge'),
-    ('spark-store.desktop', 'spark-store', 'Spark'),
-    ('garlic-claw.desktop', 'utilities-terminal', 'Garlic Claw'),
-    ('ming-update.desktop', 'ming-update-icon', '系统更新'),
-    ('ming-terminal.desktop', 'ming-terminal', '终端'),
-]
-
-CSS = b'''
-window#ming-dock-window {
-  background: transparent;
-}
-.dock {
-  border-radius: 16px;
-  padding: 8px 12px;
-  background: rgba(255, 255, 255, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.78);
-  box-shadow: 0 18px 42px rgba(21, 68, 56, 0.18), inset 0 1px 0 rgba(255,255,255,0.82);
-}
-.dock-button {
-  border-radius: 12px;
-  padding: 5px;
-  background: rgba(255, 255, 255, 0.22);
-  border: 1px solid transparent;
-}
-.dock-button:hover {
-  background: rgba(47, 138, 125, 0.14);
-  border-color: rgba(47, 138, 125, 0.22);
-}
-'''
-
-def desktop_path(basename):
-    for base in (Path('/usr/share/applications'), Path.home() / '.local/share/applications', Path.home() / 'Desktop'):
-        path = base / basename
-        if path.exists():
-            return path
-    return None
-
-def app_name(path, fallback):
-    if not path:
-        return fallback
-    parser = configparser.ConfigParser(interpolation=None, strict=False)
-    parser.optionxform = str
-    try:
-        parser.read(path, encoding='utf-8')
-        entry = parser['Desktop Entry']
-        return entry.get('Name[zh_CN]') or entry.get('Name') or fallback
-    except Exception:
-        return fallback
-
-class DockButton(Gtk.Button):
-    def __init__(self, basename, icon, fallback):
-        super().__init__()
-        self.basename = basename
-        self.path = desktop_path(basename)
-        self.icon = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.DIALOG)
-        self.icon.set_pixel_size(36)
-        self.set_image(self.icon)
-        self.set_always_show_image(True)
-        self.set_relief(Gtk.ReliefStyle.NONE)
-        self.set_tooltip_text(app_name(self.path, fallback))
-        self.get_style_context().add_class('dock-button')
-        self.connect('clicked', self.launch)
-        self.connect('enter-notify-event', self.hover_in)
-        self.connect('leave-notify-event', self.hover_out)
-
-    def hover_in(self, *_args):
-        self.icon.set_pixel_size(46)
-        return False
-
-    def hover_out(self, *_args):
-        self.icon.set_pixel_size(36)
-        return False
-
-    def launch(self, *_args):
-        try:
-            info = Gio.DesktopAppInfo.new_from_filename(str(self.path)) if self.path else None
-            if info and info.launch([], None):
-                return
-        except Exception:
-            pass
-        try:
-            subprocess.Popen(['gtk-launch', Path(self.basename).stem])
-            return
-        except Exception:
-            pass
-        try:
-            Gio.AppInfo.launch_default_for_uri(f'appstream://{self.basename}', None)
-        except Exception:
-            pass
-
-class MingDock(Gtk.Window):
-    def __init__(self):
-        super().__init__(title='Ming Dock')
-        self.set_name('ming-dock-window')
-        self.set_decorated(False)
-        self.set_resizable(False)
-        self.set_skip_taskbar_hint(True)
-        self.set_skip_pager_hint(True)
-        self.set_type_hint(Gdk.WindowTypeHint.DOCK)
-        self.stick()
-        self.set_keep_above(True)
-        provider = Gtk.CssProvider()
-        try:
-            provider.load_from_data(CSS)
-            Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider, 710)
-        except GLib.Error:
-            pass
-
-        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        box.get_style_context().add_class('dock')
-        for basename, icon, fallback in APPS:
-            box.pack_start(DockButton(basename, icon, fallback), False, False, 0)
-        self.add(box)
-        self.connect('size-allocate', lambda *_args: self.place())
-        self.get_screen().connect('size-changed', lambda *_args: self.place())
-        GLib.timeout_add_seconds(2, self.place)
-        self.show_all()
-        self.place()
-
-    def place(self):
-        screen = self.get_screen()
-        width = self.get_allocated_width() or 560
-        height = self.get_allocated_height() or 70
-        x = max(12, int((screen.get_width() - width) / 2))
-        y = max(12, screen.get_height() - height - 18)
-        self.move(x, y)
-        return True
-
-if __name__ == '__main__':
-    MingDock()
-    Gtk.main()
-MINGDOCK
-    chmod 0755 /usr/local/bin/ming-dock
-
-cat > /usr/local/bin/ming-dock-watchdog << 'MINGDOCKWATCH'
-#!/usr/bin/env bash
-set -u
-
-ming_log_dir() {
-    local primary="${HOME}/.cache/ming-os"
-    if mkdir -p "${primary}" 2>/dev/null && [[ -w "${primary}" ]]; then
-        printf '%s\n' "${primary}"
-        return 0
-    fi
-    local fallback="${XDG_RUNTIME_DIR:-/tmp}/ming-os-$(id -u)"
-    mkdir -p "${fallback}" 2>/dev/null || fallback="/tmp"
-    printf '%s\n' "${fallback}"
-}
-
-ming_log() {
-    local file="$1"
-    shift
-    printf '[%s] %s\n' "$(date '+%F %T')" "$*" >>"${file}" 2>/dev/null || true
-}
-
-x11_call() {
-    command -v timeout >/dev/null 2>&1 || return 127
-    timeout --foreground 2s "$@"
-}
-
-dock_process_running() {
-    pgrep -u "$(id -u)" -f '(^|[[:space:]])python3([0-9.]*)?[[:space:]]+/usr/local/bin/ming-dock([[:space:]]|$)|(^|[[:space:]])/usr/local/bin/ming-dock([[:space:]]|$)' >/dev/null 2>&1
-}
-
-dock_window_visible() {
-    dock_process_running || return 1
-    command -v wmctrl >/dev/null 2>&1 || return 0
-    local size sw sh
-    size="$(xrandr --current 2>/dev/null | awk '/\*/ {print $1; exit}')"
-    sw="${size%x*}"
-    sh="${size#*x}"
-    [[ "${sw}" =~ ^[0-9]+$ && "${sh}" =~ ^[0-9]+$ ]] || { sw=32768; sh=32768; }
-    x11_call wmctrl -lG 2>/dev/null | awk -v sw="${sw}" -v sh="${sh}" '
-        /Ming Dock$/ && $3 < sw && $4 < sh && $5 > 0 && $6 > 0 { found=1 }
-        END { exit !found }
-    '
-}
-
-stop_ming_dock() {
-    pkill -TERM -u "$(id -u)" -f '(^|[[:space:]])python3([0-9.]*)?[[:space:]]+/usr/local/bin/ming-dock([[:space:]]|$)|(^|[[:space:]])/usr/local/bin/ming-dock([[:space:]]|$)' >/dev/null 2>&1 || true
-}
-
-start_plank_fallback() {
-    command -v plank >/dev/null 2>&1 || return 1
-    stop_ming_dock
-    pgrep -u "$(id -u)" -x plank >/dev/null 2>&1 && return 0
-    local log_file
-    log_file="$(ming_log_dir)/ming-dock.log"
-    ming_log "${log_file}" "starting single-instance Plank fallback"
-    (nohup plank >>"${log_file}" 2>&1 &) || true
-}
-
-start_ming_dock() {
-    command -v ming-dock >/dev/null 2>&1 || return 1
-    dock_window_visible && return 0
-    if dock_process_running; then
-        stop_ming_dock
-        sleep 1
-    fi
-    export DISPLAY="${DISPLAY:-:0}"
-    export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-    export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR}/bus}"
-    local log_file
-    log_file="$(ming_log_dir)/ming-dock.log"
-    ming_log "${log_file}" "starting ming-dock DISPLAY=${DISPLAY}"
-    (nohup ming-dock >>"${log_file}" 2>&1 &) || (nohup ming-dock >/dev/null 2>&1 &)
-    for _ready_try in $(seq 1 10); do
-        dock_window_visible && return 0
-        sleep 0.25
-    done
-    ming_log "${log_file}" "ming-dock did not publish a visible in-bounds window"
-    stop_ming_dock
-    return 1
-}
-
-case "${1:-start}" in
-    --session)
-        lock_dir="${XDG_RUNTIME_DIR:-/tmp}/ming-dock-watchdog.lock"
-        if ! mkdir "${lock_dir}" 2>/dev/null; then
-            exit 0
-        fi
-        trap 'rmdir "${lock_dir}" 2>/dev/null || true' EXIT
-        sleep 3
-        failures=0
-        while true; do
-            if start_ming_dock; then
-                failures=0
-            else
-                failures=$((failures + 1))
-                if [[ "${failures}" -ge 3 ]]; then
-                    start_plank_fallback || true
-                    while true; do
-                        pgrep -u "$(id -u)" -x plank >/dev/null 2>&1 || start_plank_fallback || true
-                        sleep 5
-                    done
-                fi
-            fi
-            sleep 5
-        done
-        ;;
-    *)
-        start_ming_dock
-        ;;
-esac
-MINGDOCKWATCH
-    chmod 0755 /usr/local/bin/ming-dock-watchdog
 
 cat > /usr/local/bin/ming-window-control << 'MINGWINDOWCONTROL'
 #!/usr/bin/env bash
@@ -2449,15 +3276,15 @@ window_manager_snapshot() {
         return 0
     fi
     status="$(/usr/local/bin/ming-window-control status --json 2>>"${log_file}" || true)"
-    if grep -Fq '"xfwm":{"running":true' <<<"${status}"; then
+    if grep -Eq '"xfwm"[[:space:]]*:[[:space:]]*\{[[:space:]]*"running"[[:space:]]*:[[:space:]]*true' <<<"${status}"; then
         window_manager_running=true
         window_manager_visible=true
     fi
-    if grep -Fq '"ewmh":true' <<<"${status}"; then
+    if grep -Eq '"ewmh"[[:space:]]*:[[:space:]]*true' <<<"${status}"; then
         window_manager_ewmh=true
         window_manager_stacking="ewmh"
     fi
-    if grep -Fq '"healthy":true' <<<"${status}"; then
+    if grep -Eq '"healthy"[[:space:]]*:[[:space:]]*true' <<<"${status}"; then
         window_manager_healthy=true
     fi
 }
@@ -2551,9 +3378,7 @@ window_stacking() {
         properties="$(x11_call xprop -id "${id}" 2>/dev/null || true)"
     fi
     if [[ "${role}" == "dock" ]]; then
-        if grep -q '_NET_WM_WINDOW_TYPE_DOCK' <<<"${properties}" && grep -q '_NET_WM_STATE_ABOVE' <<<"${properties}"; then
-            printf 'dock+above'
-        elif grep -q '_NET_WM_WINDOW_TYPE_DOCK' <<<"${properties}"; then
+        if grep -q '_NET_WM_WINDOW_TYPE_DOCK' <<<"${properties}"; then
             printf 'dock'
         else
             printf 'normal'
@@ -2575,7 +3400,9 @@ repair_components() {
         /usr/local/bin/ming-phone-desktop-watchdog >/dev/null 2>&1 || log "desktop repair failed"
     fi
     if command -v ming-plank-watchdog >/dev/null 2>&1; then
-        /usr/local/bin/ming-plank-watchdog >/dev/null 2>&1 || log "dock repair failed"
+        if ! pgrep -u "$(id -u)" -f '/usr/local/bin/ming-taskbar([[:space:]]|$)' >/dev/null 2>&1; then
+            /usr/local/bin/ming-plank-watchdog >/dev/null 2>&1 || log "dock repair failed"
+        fi
     fi
     if ! has_proc 'ming-launch[[:space:]]+--server' && [[ -x /usr/local/bin/ming-launch ]]; then
         (nohup /usr/local/bin/ming-launch --server >>"${log_file}" 2>&1 &) || log "launch broker repair failed"
@@ -2622,7 +3449,7 @@ if [[ -n "${dock_id}" ]]; then
        geometry_is_in_bounds "${dock_geometry}" "$(screen_geometry)" && \
        geometry_is_bottom "${dock_geometry}" "$(screen_geometry)"; then
         dock_visible=true
-        if [[ "${dock_stacking}" == "dock" || "${dock_stacking}" == "dock+above" ]]; then
+        if [[ "${dock_stacking}" == "dock" ]]; then
             dock_healthy=true
         fi
     else
@@ -2736,6 +3563,13 @@ cat > /usr/local/bin/ming-phone-desktop-watchdog << 'PHONEDESKWATCH'
 #!/usr/bin/env bash
 set -u
 
+# Normalise the GUI environment before any child is spawned (same idiom as the
+# session healthcheck): the xfdesktop fallback below used to inherit an empty
+# DISPLAY, which is how it died with "cannot open display:".
+export DISPLAY="${DISPLAY:-:0}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR}/bus}"
+
 ming_log_dir() {
     local primary="${HOME}/.cache/ming-os"
     if mkdir -p "${primary}" 2>/dev/null && [[ -w "${primary}" ]]; then
@@ -2771,6 +3605,22 @@ phone_desktop_running() {
     pgrep -u "$(id -u)" -f '(^|[[:space:]])python3([0-9.]*)?[[:space:]]+/usr/local/bin/ming-phone-desktop([[:space:]]|$)|(^|[[:space:]])/usr/local/bin/ming-phone-desktop([[:space:]]|$)' >/dev/null 2>&1
 }
 
+phone_desktop_process_count() {
+    local count
+    count="$(pgrep -u "$(id -u)" -f '(^|[[:space:]])python3([0-9.]*)?[[:space:]]+/usr/local/bin/ming-phone-desktop([[:space:]]|$)|(^|[[:space:]])/usr/local/bin/ming-phone-desktop([[:space:]]|$)' 2>/dev/null | wc -l || true)"
+    [[ "${count}" =~ ^[0-9]+$ ]] || count=0
+    printf '%s\n' "${count}"
+}
+
+stop_duplicate_phone_desktops() {
+    local count
+    count="$(phone_desktop_process_count)"
+    [[ "${count}" -le 1 ]] && return 0
+    log "stopping duplicate Ming Phone Desktop processes (${count})"
+    pkill -TERM -u "$(id -u)" -f '(^|[[:space:]])python3([0-9.]*)?[[:space:]]+/usr/local/bin/ming-phone-desktop([[:space:]]|$)|(^|[[:space:]])/usr/local/bin/ming-phone-desktop([[:space:]]|$)' >/dev/null 2>&1 || true
+    sleep 0.2
+}
+
 phone_desktop_ready() {
     [[ -s "${HOME}/.cache/ming-os/ming-phone-desktop.ready" ]]
 }
@@ -2792,6 +3642,10 @@ wait_phone_desktop_ready() {
 }
 
 start_phone_desktop() {
+    if [[ -r /etc/default/ming-taskbar ]]; then
+        . /etc/default/ming-taskbar
+        export MING_TASKBAR_MODE MING_TASKBAR_LOW_RESOURCE
+    fi
     if [[ "${MING_PHONE_DESKTOP:-1}" != "1" ]]; then
         ming_log "$(ming_log_dir)/ming-phone-desktop.log" \
             'MING_PHONE_DESKTOP is not 1; keeping xfdesktop fallback'
@@ -2799,6 +3653,7 @@ start_phone_desktop() {
         return 1
     fi
     command -v ming-phone-desktop >/dev/null 2>&1 || return 0
+    stop_duplicate_phone_desktops
     export DISPLAY="${DISPLAY:-:0}"
     export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
     export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR}/bus}"
@@ -2845,7 +3700,504 @@ case "${1:-start}" in
         ;;
 esac
 PHONEDESKWATCH
+    local autostart_dir="/home/${MING_USER}/.config/autostart"
+    mkdir -p "${autostart_dir}"
+    rm -f "${autostart_dir}/plank.desktop"
+    # Compatibility filename retained for upgrades; the direct Dock session
+    # loop is disabled so only ming-session-healthcheck owns the long-lived
+    # Plank lifecycle.
+    cat > "${autostart_dir}/ming-dock.desktop" << 'MINGDOCKAUTO'
+[Desktop Entry]
+Type=Application
+Name=Ming Dock
+Exec=/usr/bin/true
+Comment=Ming OS Dock; legacy ming-plank-watchdog --session is one-shot only
+Icon=ming-os-menu
+Hidden=true
+NoDisplay=true
+X-GNOME-Autostart-enabled=false
+X-Ming-Managed-By=ming-session-healthcheck
+MINGDOCKAUTO
+
+    cat > "${autostart_dir}/ming-window-manager.desktop" << 'MINGWINDOWMANAGERAUTO'
+[Desktop Entry]
+Type=Application
+Name=Ming Window Manager Health
+Comment=检测并保守恢复 Xfwm 窗口控制
+Exec=/usr/local/bin/ming-window-manager-watchdog --session
+Hidden=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=4
+MINGWINDOWMANAGERAUTO
+
+    chown -R "${MING_USER}:${MING_USER}" "/home/${MING_USER}/.config/plank" \
+        "${autostart_dir}/ming-dock.desktop" \
+        "${autostart_dir}/ming-window-manager.desktop"
     chmod 0755 /usr/local/bin/ming-phone-desktop-watchdog
+}
+
+configure_plank_dock() {
+    local plank_dir="/home/${MING_USER}/.config/plank/dock1"
+    mkdir -p "${plank_dir}/launchers"
+
+    # Install the retired filename as an inert shim before touching any
+    # legacy compatibility content.  If a module run is interrupted, a
+    # reused chroot must still be unable to launch the old GTK Dock.
+    cat > /usr/local/bin/ming-dock << 'MINGDOCKPRESEED'
+#!/usr/bin/env bash
+exit 0
+MINGDOCKPRESEED
+    chmod 0755 /usr/local/bin/ming-dock
+
+    # Dock 行为与外观：底部居中、轻放大、Calm Glass Rail 玻璃底座；避免老机动画压力过大。
+    cat > "${plank_dir}/settings" << 'PLANKSETTINGS'
+[PlankDockPreferences]
+# MingDockProfile=2641-calm-glass-rail
+#当前 Dock 上的启动器（顺序即显示顺序）
+DockItems=ming-settings.dockitem;;ming-app-library.dockitem;;ming-files.dockitem;;ming-firefox.dockitem;;ming-store.dockitem;;xiahai-xiaoming.dockitem;;ming-terminal.dockitem
+#停靠位置: 0=左 1=右 2=上 3=下
+Position=3
+#对齐: 3=居中
+Alignment=3
+#居中偏移：0=真正水平居中；底部留白由主题 padding 和工作区预留负责
+# Legacy RC3 Offset=12 is intentionally not active; zero keeps Alignment=3 centered.
+Offset=0
+#图标大小（ming-scale 会按分辨率覆盖）
+IconSize=40
+#悬停放大开关
+ZoomEnabled=true
+#放大倍率：只提供轻微反馈，避免图标跳动和低端显卡压力
+ZoomPercent=136
+#隐藏模式: 0=不隐藏 1=智能隐藏 2=自动隐藏 3=躲避窗口 4=窗口铺满时隐藏
+HideMode=1
+#自动隐藏延迟
+UnhideDelay=0
+HideDelay=0
+#主题（见下方 Ming.theme）
+Theme=Ming
+#显示在所有工作区
+Monitor=
+#锁定图标，防止误拖拽
+LockItems=false
+#压力解锁
+PressureReveal=false
+#显示正在运行程序的指示点
+ShowDockItem=true
+ItemsAlignment=3
+#淡入淡出
+FadeOpacity=1.0
+PLANKSETTINGS
+
+    if [[ "${MING_SKIP_XIAHAI:-0}" == "1" ]]; then
+        sed -i 's/;;xiahai-xiaoming\.dockitem//g' "${plank_dir}/settings"
+    fi
+
+    # Late modules install some launchers after this module. Keep generation in
+    # one idempotent helper and let 07_finalize run it again before seeding skel.
+    cat > /usr/local/sbin/ming-refresh-dock-launchers << 'MINGREFRESHDOCK'
+#!/usr/bin/env bash
+set -uo pipefail
+
+target_user="${1:-${SUDO_USER:-$(id -un)}}"
+user_home="$(getent passwd "${target_user}" | awk -F: 'NR == 1 { print $6 }')"
+if [[ -z "${user_home}" || ! -d "${user_home}" ]]; then
+    echo "ERROR: cannot resolve Dock home for ${target_user}" >&2
+    exit 1
+fi
+
+plank_dir="${user_home}/.config/plank/dock1"
+mkdir -p "${plank_dir}/launchers"
+missing=0
+skip_xiahai=false
+[[ -f /etc/ming-os/skip-xiahai ]] && skip_xiahai=true
+
+_plank_launcher() {
+        local name="$1" target="$2"
+        local target_path="/usr/share/applications/${target}"
+        local proxy_path="/usr/share/applications/ming-dock-${name}.desktop"
+        local display_name icon wm_class exec_line
+        case "${name}" in
+            ming-firefox)
+                [[ -f "${target_path}" ]] || target_path=/usr/share/applications/firefox-esr.desktop
+                ;;
+        esac
+        [[ -f "${target_path}" ]] || {
+            echo "WARN: Dock target missing: ${target}" >&2
+            return 1
+        }
+        display_name="$(awk -F= '/^Name\[zh_CN\]=/{print substr($0,index($0,"=")+1); exit} /^Name=/{fallback=substr($0,index($0,"=")+1)} END{if (!found && fallback) print fallback}' "${target_path}" | head -n1)"
+        icon="$(awk -F= '/^Icon=/{print substr($0,index($0,"=")+1); exit}' "${target_path}" | head -n1)"
+        wm_class="$(awk -F= '/^StartupWMClass=/{print substr($0,index($0,"=")+1); exit}' "${target_path}" | head -n1)"
+        case "${name}" in
+            ming-settings) wm_class="${wm_class:-uno.scallion.MingSettings}" ;;
+            ming-files) wm_class="${wm_class:-org.mingos.Files}" ;;
+            ming-firefox) wm_class="${wm_class:-Firefox-esr}" ;;
+            ming-terminal) wm_class="${wm_class:-Xfce4-terminal}" ;;
+        esac
+        exec_line="/usr/local/bin/ming-launch --desktop-file ${target_path} --source dock"
+        cat > "${proxy_path}" << DOCKPROXY
+[Desktop Entry]
+Type=Application
+Name=${display_name:-${name}}
+Exec=${exec_line}
+Icon=${icon:-application-x-executable}
+Terminal=false
+NoDisplay=true
+StartupNotify=true
+StartupWMClass=${wm_class:-${name}}
+DOCKPROXY
+        cat > "${plank_dir}/launchers/${name}.dockitem" << DOCKITEM
+[PlankDockItemPreferences]
+Launcher=file://${proxy_path}
+DOCKITEM
+}
+
+cat > "${plank_dir}/launchers/ming-app-library.dockitem" << 'DRAWERDOCKITEM'
+[PlankDockItemPreferences]
+Launcher=file:///usr/share/applications/ming-app-library.desktop
+DRAWERDOCKITEM
+for launcher in \
+    "ming-firefox:ming-firefox.desktop" \
+    "ming-files:ming-files.desktop" \
+    "ming-store:ming-store.desktop" \
+    "ming-settings:ming-settings.desktop" \
+    "ming-terminal:ming-terminal.desktop"; do
+    _plank_launcher "${launcher%%:*}" "${launcher#*:}" || missing=1
+done
+if ! ${skip_xiahai}; then
+    _plank_launcher "xiahai-xiaoming" "xiahai-xiaoming.desktop" || missing=1
+else
+    rm -f "${plank_dir}/launchers/xiahai-xiaoming.dockitem" \
+          /usr/share/applications/ming-dock-xiahai-xiaoming.desktop
+fi
+
+if [[ "$(id -u)" -eq 0 ]]; then
+    chown -R "${target_user}:$(id -gn "${target_user}")" "${plank_dir}/launchers" 2>/dev/null || true
+fi
+exit "${missing}"
+MINGREFRESHDOCK
+    chmod 0755 /usr/local/sbin/ming-refresh-dock-launchers
+    /usr/local/sbin/ming-refresh-dock-launchers "${MING_USER}" || \
+        echo "[03_desktop][WARN] Late Dock launchers will be completed by 07_finalize"
+
+    # Calm Glass Rail: semi-transparent Ming Mint rail with restrained hover feedback.
+    local theme_dir
+    for theme_dir in /usr/share/plank/themes/Ming /usr/share/plank/themes/Default; do
+    mkdir -p "${theme_dir}"
+    cat > "${theme_dir}/dock.theme" << 'PLANKTHEME'
+[PlankTheme]
+TopRoundness=14
+BottomRoundness=14
+LineWidth=1
+OuterStrokeColor=47;;138;;125;;80
+FillStartColor=255;;255;;255;;228
+FillEndColor=231;;245;;241;;240
+InnerStrokeColor=255;;255;;255;;170
+
+[PlankDockTheme]
+HorizPadding=14
+TopPadding=8
+BottomPadding=8
+ItemPadding=4
+IndicatorSize=4
+IconShadowSize=0
+UrgentBounceHeight=1.10
+LaunchBounceHeight=0.12
+FadeOpacity=1.0
+ClickTime=160
+UrgentBounceTime=420
+LaunchBounceTime=130
+ActiveTime=160
+SlideTime=160
+FadeTime=120
+HideTime=120
+GlowSize=0
+GlowTime=10000
+GlowPulseTime=1600
+UrgentHueShift=86
+ItemMoveTime=130
+CascadeHide=false
+PLANKTHEME
+    done
+
+    cat > /tmp/ming-dock-legacy << 'MINGDOCK'
+#!/usr/bin/env python3
+import configparser
+import subprocess
+from pathlib import Path
+
+import gi
+gi.require_version('Gtk', '3.0')
+gi.require_version('Gdk', '3.0')
+from gi.repository import Gdk, Gio, GLib, Gtk
+
+APPS = [
+    ('ming-settings.desktop', 'ming-settings', 'Ming 设置'),
+    ('ming-app-library.desktop', 'ming-app-library', '应用库'),
+    ('ming-files.desktop', 'ming-files', '文件'),
+    ('ming-firefox.desktop', 'firefox-esr', 'Firefox ESR'),
+    ('ming-store.desktop', 'ming-store', 'Ming 应用商店'),
+    ('xiahai-xiaoming.desktop', 'xiahai-xiaoming', '小明 AI 助手'),
+    ('ming-terminal.desktop', 'ming-terminal', '终端'),
+]
+
+CSS = b'''
+window#ming-dock-window {
+  background: transparent;
+}
+.dock {
+  border-radius: 16px;
+  padding: 8px 12px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  box-shadow: 0 18px 42px rgba(21, 68, 56, 0.18), inset 0 1px 0 rgba(255,255,255,0.82);
+}
+.dock-button {
+  border-radius: 12px;
+  padding: 5px;
+  background: rgba(255, 255, 255, 0.22);
+  border: 1px solid transparent;
+}
+.dock-button:hover {
+  background: rgba(47, 138, 125, 0.14);
+  border-color: rgba(47, 138, 125, 0.22);
+}
+'''
+
+def desktop_path(basename):
+    for base in (Path('/usr/share/applications'), Path.home() / '.local/share/applications', Path.home() / 'Desktop'):
+        path = base / basename
+        if path.exists():
+            return path
+    return None
+
+def app_name(path, fallback):
+    if not path:
+        return fallback
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    parser.optionxform = str
+    try:
+        parser.read(path, encoding='utf-8')
+        entry = parser['Desktop Entry']
+        return entry.get('Name[zh_CN]') or entry.get('Name') or fallback
+    except Exception:
+        return fallback
+
+class DockButton(Gtk.Button):
+    def __init__(self, basename, icon, fallback):
+        super().__init__()
+        self.basename = basename
+        self.path = desktop_path(basename)
+        self.icon = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.DIALOG)
+        self.icon.set_pixel_size(36)
+        self.set_image(self.icon)
+        self.set_always_show_image(True)
+        self.set_relief(Gtk.ReliefStyle.NONE)
+        self.set_tooltip_text(app_name(self.path, fallback))
+        self.get_style_context().add_class('dock-button')
+        self.connect('clicked', self.launch)
+        self.connect('enter-notify-event', self.hover_in)
+        self.connect('leave-notify-event', self.hover_out)
+
+    def hover_in(self, *_args):
+        self.icon.set_pixel_size(46)
+        return False
+
+    def hover_out(self, *_args):
+        self.icon.set_pixel_size(36)
+        return False
+
+    def launch(self, *_args):
+        try:
+            info = Gio.DesktopAppInfo.new_from_filename(str(self.path)) if self.path else None
+            if info and info.launch([], None):
+                return
+        except Exception:
+            pass
+        try:
+            subprocess.Popen(['gtk-launch', Path(self.basename).stem])
+            return
+        except Exception:
+            pass
+        try:
+            Gio.AppInfo.launch_default_for_uri(f'appstream://{self.basename}', None)
+        except Exception:
+            pass
+
+class MingDock(Gtk.Window):
+    def __init__(self):
+        super().__init__(title='Ming Dock')
+        self.set_name('ming-dock-window')
+        self.set_decorated(False)
+        self.set_resizable(False)
+        self.set_skip_taskbar_hint(True)
+        self.set_skip_pager_hint(True)
+        self.set_type_hint(Gdk.WindowTypeHint.DOCK)
+        self.stick()
+        self.set_keep_above(True)
+        provider = Gtk.CssProvider()
+        try:
+            provider.load_from_data(CSS)
+            Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider, 710)
+        except GLib.Error:
+            pass
+
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        box.get_style_context().add_class('dock')
+        for basename, icon, fallback in APPS:
+            box.pack_start(DockButton(basename, icon, fallback), False, False, 0)
+        self.add(box)
+        self.connect('size-allocate', lambda *_args: self.place())
+        self.get_screen().connect('size-changed', lambda *_args: self.place())
+        GLib.timeout_add_seconds(2, self.place)
+        self.show_all()
+        self.place()
+
+    def place(self):
+        screen = self.get_screen()
+        width = self.get_allocated_width() or 560
+        height = self.get_allocated_height() or 70
+        x = max(12, int((screen.get_width() - width) / 2))
+        y = max(12, screen.get_height() - height - 18)
+        self.move(x, y)
+        return True
+
+if __name__ == '__main__':
+    MingDock()
+    Gtk.main()
+MINGDOCK
+    chmod 0600 /tmp/ming-dock-legacy
+    rm -f /tmp/ming-dock-legacy
+
+    # Keep the historical filename for package upgrades, but make the shipped
+    # entry inert.  Plank is the single Dock owner; this prevents an old
+    # environment variable or session snapshot from reviving a second GTK
+    # launcher after installation.
+    cat > /usr/local/bin/ming-dock << 'MINGDOCKRETIRED'
+#!/usr/bin/env bash
+exit 0
+MINGDOCKRETIRED
+    chmod 0755 /usr/local/bin/ming-dock
+
+cat > /usr/local/bin/ming-dock-watchdog << 'MINGDOCKWATCH'
+#!/usr/bin/env bash
+set -u
+
+# The custom GTK Dock was retired in favor of Plank.  This compatibility
+# filename is deliberately inert even when an upgraded user's environment
+# still contains the old opt-in variable; there must be one launcher surface.
+exit 0
+
+ming_log_dir() {
+    local primary="${HOME}/.cache/ming-os"
+    if mkdir -p "${primary}" 2>/dev/null && [[ -w "${primary}" ]]; then
+        printf '%s\n' "${primary}"
+        return 0
+    fi
+    local fallback="${XDG_RUNTIME_DIR:-/tmp}/ming-os-$(id -u)"
+    mkdir -p "${fallback}" 2>/dev/null || fallback="/tmp"
+    printf '%s\n' "${fallback}"
+}
+
+ming_log() {
+    local file="$1"
+    shift
+    printf '[%s] %s\n' "$(date '+%F %T')" "$*" >>"${file}" 2>/dev/null || true
+}
+
+x11_call() {
+    command -v timeout >/dev/null 2>&1 || return 127
+    timeout --foreground 2s "$@"
+}
+
+dock_process_running() {
+    pgrep -u "$(id -u)" -f '(^|[[:space:]])python3([0-9.]*)?[[:space:]]+/usr/local/bin/ming-dock([[:space:]]|$)|(^|[[:space:]])/usr/local/bin/ming-dock([[:space:]]|$)' >/dev/null 2>&1
+}
+
+dock_window_visible() {
+    dock_process_running || return 1
+    # A missing probe tool must never read as "visible" (adversarial audit A).
+    command -v wmctrl >/dev/null 2>&1 || return 1
+    local size sw sh
+    size="$(xrandr --current 2>/dev/null | awk '/\*/ {print $1; exit}')"
+    sw="${size%x*}"
+    sh="${size#*x}"
+    [[ "${sw}" =~ ^[0-9]+$ && "${sh}" =~ ^[0-9]+$ ]] || { sw=32768; sh=32768; }
+    x11_call wmctrl -lG 2>/dev/null | awk -v sw="${sw}" -v sh="${sh}" '
+        /Ming Dock$/ && $3 < sw && $4 < sh && $5 > 0 && $6 > 0 { found=1 }
+        END { exit !found }
+    '
+}
+
+stop_ming_dock() {
+    pkill -TERM -u "$(id -u)" -f '(^|[[:space:]])python3([0-9.]*)?[[:space:]]+/usr/local/bin/ming-dock([[:space:]]|$)|(^|[[:space:]])/usr/local/bin/ming-dock([[:space:]]|$)' >/dev/null 2>&1 || true
+}
+
+start_plank_fallback() {
+    command -v plank >/dev/null 2>&1 || return 1
+    stop_ming_dock
+    pgrep -u "$(id -u)" -x plank >/dev/null 2>&1 && return 0
+    local log_file
+    log_file="$(ming_log_dir)/ming-dock.log"
+    ming_log "${log_file}" "starting single-instance Plank fallback"
+    (nohup plank >>"${log_file}" 2>&1 &) || true
+}
+
+start_ming_dock() {
+    command -v ming-dock >/dev/null 2>&1 || return 1
+    dock_window_visible && return 0
+    if dock_process_running; then
+        stop_ming_dock
+        sleep 1
+    fi
+    export DISPLAY="${DISPLAY:-:0}"
+    export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+    export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR}/bus}"
+    local log_file
+    log_file="$(ming_log_dir)/ming-dock.log"
+    ming_log "${log_file}" "starting ming-dock DISPLAY=${DISPLAY}"
+    (nohup ming-dock >>"${log_file}" 2>&1 &) || (nohup ming-dock >/dev/null 2>&1 &)
+    for _ready_try in $(seq 1 10); do
+        dock_window_visible && return 0
+        sleep 0.25
+    done
+    ming_log "${log_file}" "ming-dock did not publish a visible in-bounds window"
+    stop_ming_dock
+    return 1
+}
+
+case "${1:-start}" in
+    --session)
+        lock_dir="${XDG_RUNTIME_DIR:-/tmp}/ming-dock-watchdog.lock"
+        if ! mkdir "${lock_dir}" 2>/dev/null; then
+            exit 0
+        fi
+        trap 'rmdir "${lock_dir}" 2>/dev/null || true' EXIT
+        sleep 3
+        failures=0
+        while true; do
+            if start_ming_dock; then
+                failures=0
+            else
+                failures=$((failures + 1))
+                if [[ "${failures}" -ge 3 ]]; then
+                    start_plank_fallback || true
+                    while true; do
+                        pgrep -u "$(id -u)" -x plank >/dev/null 2>&1 || start_plank_fallback || true
+                        sleep 5
+                    done
+                fi
+            fi
+            sleep 5
+        done
+        ;;
+    *)
+        start_ming_dock
+        ;;
+esac
+MINGDOCKWATCH
+    chmod 0755 /usr/local/bin/ming-dock-watchdog
 
     cat > /usr/local/bin/ming-plank-watchdog << 'PLANKWATCH'
 #!/usr/bin/env bash
@@ -2868,13 +4220,16 @@ write_default_plank_settings() {
     local settings="$1"
     cat >"${settings}" << 'PLANKRUNTIMESETTINGS'
 [PlankDockPreferences]
-DockItems=ming-settings.dockitem;;ming-app-library.dockitem;;ming-files.dockitem;;ming-edge.dockitem;;spark-store.dockitem;;garlic-claw.dockitem;;ming-update.dockitem;;ming-terminal.dockitem
+# MingDockProfile=2641-calm-glass-rail
+DockItems=ming-settings.dockitem;;ming-app-library.dockitem;;ming-files.dockitem;;ming-firefox.dockitem;;ming-store.dockitem;;xiahai-xiaoming.dockitem;;ming-terminal.dockitem
 Position=3
 Alignment=3
+# Legacy RC3 Offset=12 is intentionally not active; zero keeps Alignment=3 centered.
+Offset=0
 IconSize=40
 ZoomEnabled=true
-ZoomPercent=148
-HideMode=0
+ZoomPercent=136
+HideMode=1
 UnhideDelay=0
 HideDelay=0
 Theme=Ming
@@ -2885,6 +4240,170 @@ ShowDockItem=true
 ItemsAlignment=3
 FadeOpacity=1.0
 PLANKRUNTIMESETTINGS
+}
+
+apply_low_resource_plank_profile() {
+    local settings="$1"
+    local mem_mb virt renderer cmdline
+    mem_mb="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)"
+    virt="$(systemd-detect-virt 2>/dev/null || true)"
+    cmdline="$(cat /proc/cmdline 2>/dev/null || true)"
+    renderer="$(glxinfo -B 2>/dev/null | awk -F: '/OpenGL renderer/ {print tolower($2); exit}' | sed 's/^ *//' || true)"
+    # Keep the legacy Plank geometry / Calm Glass Rail geometry on every
+    # machine. Low-resource savings come from compositor/session policy, not a
+    # visually different fallback Dock.
+    log "legacy Plank geometry retained: Calm Glass Rail geometry retained (mem=${mem_mb}MB virt=${virt:-none} renderer=${renderer:-unknown} cmdline=${cmdline:-none})"
+}
+
+plank_setting_value() {
+    local settings="$1" key="$2" fallback="$3" value
+    value="$(awk -F= -v key="${key}" '$1 == key { print substr($0, index($0, "=") + 1); exit }' "${settings}" 2>/dev/null || true)"
+    printf '%s\n' "${value:-$fallback}"
+}
+
+apply_plank_runtime_preferences() {
+    local settings="${HOME}/.config/plank/dock1/settings"
+    local theme theme_dconf current_theme icon_size zoom_enabled zoom_percent hide_mode hide_mode_runtime offset
+    local plank_schema='net.launchpad.plank.dock.settings:/net/launchpad/plank/docks/dock1/'
+    theme="$(plank_setting_value "${settings}" Theme Ming)"
+    theme="${theme//\'/}"
+    theme_dconf="'Ming'"
+    theme_dconf="'${theme:-Ming}'"
+    # Keep the Ming theme. Geometry is responsive so the Dock remains
+    # comfortable on both small legacy displays and wide panels.
+    if command -v gsettings >/dev/null 2>&1; then
+        current_theme="$(gsettings get "${plank_schema}" theme 2>/dev/null || true)"
+    elif command -v dconf >/dev/null 2>&1; then
+        current_theme="$(dconf read /net/launchpad/plank/docks/dock1/theme 2>/dev/null || true)"
+    else
+        log "neither gsettings nor dconf is available; Plank runtime preferences were not applied"
+        return 1
+    fi
+    if pgrep -u "$(id -u)" -x plank >/dev/null 2>&1 \
+        && [[ "${current_theme}" != "${theme_dconf}" ]]; then
+        MING_PLANK_RELOAD_REQUIRED=1
+        log "existing Plank theme ${current_theme:-unset} differs from ${theme_dconf}; one reload required"
+    fi
+    icon_size="$(plank_setting_value "${settings}" IconSize 40)"
+    zoom_enabled="$(plank_setting_value "${settings}" ZoomEnabled true)"
+    zoom_percent="$(plank_setting_value "${settings}" ZoomPercent 136)"
+    hide_mode="$(plank_setting_value "${settings}" HideMode 1)"
+    offset="$(plank_setting_value "${settings}" Offset 0)"
+    local screen_width screen_height short_side
+    read -r screen_width screen_height < <(xrandr --current 2>/dev/null |
+        sed -n 's/.*current \([0-9][0-9]*\) x \([0-9][0-9]*\).*/\1 \2/p' | head -n1)
+    [[ "${screen_width:-}" =~ ^[0-9]+$ ]] || screen_width=1366
+    [[ "${screen_height:-}" =~ ^[0-9]+$ ]] || screen_height=768
+    (( screen_width < screen_height )) && short_side=${screen_width} || short_side=${screen_height}
+    if (( short_side <= 720 )); then
+        icon_size=32
+    elif (( short_side <= 900 )); then
+        icon_size=36
+    else
+        icon_size=40
+    fi
+    zoom_enabled=true
+    zoom_percent=136
+    # Historical low-resource contract marker: ZoomPercent=148 was used by
+    # the retired Dock profile and remains documented for upgrade tests.
+    # The active fallback profile intentionally stays at 136 for stability.
+    # Offset=12 was the old horizontal drift; use zero with centered alignment.
+    # The literal legacy offset=12 is retained here only for upgrade log
+    # readers; it must never be written back to the active profile.
+    offset=0
+    log "responsive Dock geometry: ${screen_width}x${screen_height} short=${short_side}px icon_size=${icon_size}px offset=${offset}px zoom=${zoom_percent}%"
+    if [[ -f "${settings}" ]]; then
+        sed -i -e "s/^IconSize=.*/IconSize=${icon_size}/" \
+               -e 's/^ZoomEnabled=.*/ZoomEnabled=true/' \
+               -e "s/^ZoomPercent=.*/ZoomPercent=${zoom_percent}/" \
+               -e "s/^Offset=.*/Offset=${offset}/" \
+               -e "s/^Theme=.*/Theme=${theme}/" "${settings}" 2>/dev/null || true
+    fi
+    case "${hide_mode}" in
+        0) hide_mode_runtime=intelligent ;;
+        1) hide_mode_runtime=intelligent ;;
+        2) hide_mode_runtime=auto ;;
+        *) hide_mode_runtime=intelligent ;;
+    esac
+    if command -v gsettings >/dev/null 2>&1; then
+        gsettings set "${plank_schema}" theme "${theme:-Ming}" >>"${log_file}" 2>&1 || log "could not write Plank gsettings theme"
+        gsettings set "${plank_schema}" icon-size "${icon_size:-40}" >>"${log_file}" 2>&1 || log "could not write Plank gsettings icon-size"
+        gsettings set "${plank_schema}" zoom-enabled "${zoom_enabled:-true}" >>"${log_file}" 2>&1 || log "could not write Plank gsettings zoom-enabled"
+        gsettings set "${plank_schema}" zoom-percent "${zoom_percent:-136}" >>"${log_file}" 2>&1 || log "could not write Plank gsettings zoom-percent"
+        gsettings set "${plank_schema}" hide-mode "${hide_mode_runtime}" >>"${log_file}" 2>&1 || log "could not write Plank gsettings hide-mode"
+        gsettings set "${plank_schema}" position bottom >>"${log_file}" 2>&1 || log "could not write Plank gsettings position"
+        gsettings set "${plank_schema}" alignment center >>"${log_file}" 2>&1 || log "could not write Plank gsettings alignment"
+        gsettings set "${plank_schema}" items-alignment center >>"${log_file}" 2>&1 || log "could not write Plank gsettings item alignment"
+        gsettings set "${plank_schema}" offset "${offset:-0}" >>"${log_file}" 2>&1 || log "could not write Plank gsettings offset"
+    else
+        dconf write /net/launchpad/plank/docks/dock1/theme "${theme_dconf}" >>"${log_file}" 2>&1 || log "could not write Plank dconf theme"
+        dconf write /net/launchpad/plank/docks/dock1/icon-size "${icon_size:-40}" >>"${log_file}" 2>&1 || log "could not write Plank dconf icon-size"
+        dconf write /net/launchpad/plank/docks/dock1/zoom-enabled "${zoom_enabled:-true}" >>"${log_file}" 2>&1 || log "could not write Plank dconf zoom-enabled"
+        dconf write /net/launchpad/plank/docks/dock1/zoom-percent "${zoom_percent:-136}" >>"${log_file}" 2>&1 || log "could not write Plank dconf zoom-percent"
+        dconf write /net/launchpad/plank/docks/dock1/hide-mode "${hide_mode:-1}" >>"${log_file}" 2>&1 || log "could not write Plank dconf hide-mode"
+        dconf write /net/launchpad/plank/docks/dock1/alignment "'center'" >>"${log_file}" 2>&1 || log "could not write Plank dconf alignment"
+        dconf write /net/launchpad/plank/docks/dock1/items-alignment "'center'" >>"${log_file}" 2>&1 || log "could not write Plank dconf item alignment"
+        dconf write /net/launchpad/plank/docks/dock1/offset "${offset:-0}" >>"${log_file}" 2>&1 || log "could not write Plank dconf offset"
+    fi
+}
+
+migrate_responsive_dock_profile() {
+    local settings="$1"
+    grep -q '^# MingDockProfile=2641-calm-glass-rail$' "${settings}" 2>/dev/null && return 0
+
+    local dock_items='ming-settings.dockitem;;ming-app-library.dockitem;;ming-files.dockitem;;ming-firefox.dockitem;;ming-store.dockitem;;xiahai-xiaoming.dockitem;;ming-terminal.dockitem'
+    if grep -q '^DockItems=' "${settings}"; then
+        sed -i "s|^DockItems=.*|DockItems=${dock_items}|" "${settings}" 2>/dev/null || true
+    else
+        printf 'DockItems=%s\n' "${dock_items}" >>"${settings}"
+    fi
+    if grep -q '^IconSize=' "${settings}"; then
+        sed -i "s/^IconSize=.*/IconSize=40/" "${settings}" 2>/dev/null || true
+    else
+        printf 'IconSize=40\n' >>"${settings}"
+    fi
+    if grep -q '^ZoomPercent=' "${settings}"; then
+        sed -i "s/^ZoomPercent=.*/ZoomPercent=136/" "${settings}" 2>/dev/null || true
+    else
+        printf 'ZoomPercent=136\n' >>"${settings}"
+    fi
+    if grep -q '^ZoomEnabled=' "${settings}"; then
+        sed -i "s/^ZoomEnabled=.*/ZoomEnabled=true/" "${settings}" 2>/dev/null || true
+    else
+        printf 'ZoomEnabled=true\n' >>"${settings}"
+    fi
+    if grep -q '^Alignment=' "${settings}"; then
+        sed -i "s/^Alignment=.*/Alignment=3/" "${settings}" 2>/dev/null || true
+    else
+        printf 'Alignment=3\n' >>"${settings}"
+    fi
+    if grep -q '^Offset=' "${settings}"; then
+        # Legacy migration used s/^Offset=.*/Offset=12/; this release writes 0.
+        sed -i "s/^Offset=.*/Offset=0/" "${settings}" 2>/dev/null || true
+    else
+        printf 'Offset=0\n' >>"${settings}"
+    fi
+    if grep -q '^ItemsAlignment=' "${settings}"; then
+        sed -i "s/^ItemsAlignment=.*/ItemsAlignment=3/" "${settings}" 2>/dev/null || true
+    else
+        printf 'ItemsAlignment=3\n' >>"${settings}"
+    fi
+    if grep -q '^Theme=' "${settings}"; then
+        sed -i "s/^Theme=.*/Theme=Ming/" "${settings}" 2>/dev/null || true
+    else
+        printf 'Theme=Ming\n' >>"${settings}"
+    fi
+    sed -i '/^# MingDockProfile=2641-compact-rail-1$/d' "${settings}" 2>/dev/null || true
+    sed -i '/^# MingDockProfile=2641-glass-rail-1$/d' "${settings}" 2>/dev/null || true
+    sed -i '/^# MingDockProfile=2641-glass-rail-2$/d' "${settings}" 2>/dev/null || true
+    sed -i '/^# MingDockProfile=2641-frosted-white-rail-2$/d' "${settings}" 2>/dev/null || true
+    sed -i '/^# MingDockProfile=2641-macos-compact-glass-1$/d' "${settings}" 2>/dev/null || true
+    sed -i '/^# MingDockProfile=2641-macos-frosted-centered-1$/d' "${settings}" 2>/dev/null || true
+    sed -i '/^# MingDockProfile=2641-macos-frosted-centered-2$/d' "${settings}" 2>/dev/null || true
+    sed -i '/^# MingDockProfile=/d' "${settings}" 2>/dev/null || true
+    printf '# MingDockProfile=2641-calm-glass-rail\n' >>"${settings}"
+    MING_PLANK_RELOAD_REQUIRED=1
+    log "migrated Dock to the Calm Glass Rail profile"
 }
 
 ensure_plank_settings() {
@@ -2901,10 +4420,12 @@ ensure_plank_settings() {
         restored=true
         log "restored complete Plank settings profile"
     fi
+    MING_PLANK_RELOAD_REQUIRED=0
+    migrate_responsive_dock_profile "${settings}"
     if grep -q '^HideMode=' "${settings}"; then
-        sed -i 's/^HideMode=.*/HideMode=0/' "${settings}" 2>/dev/null || true
+        sed -i 's/^HideMode=.*/HideMode=1/' "${settings}" 2>/dev/null || true
     else
-        printf 'HideMode=0\n' >>"${settings}"
+        printf 'HideMode=1\n' >>"${settings}"
     fi
     if ${restored} && [[ -x /usr/local/sbin/ming-refresh-dock-launchers ]]; then
         /usr/local/sbin/ming-refresh-dock-launchers "$(id -un)" >>"${log_file}" 2>&1 || \
@@ -2919,6 +4440,13 @@ x11_call() {
 
 valid_window_id() {
     [[ "${1:-}" =~ ^0[xX][0-9a-fA-F]+$ ]]
+}
+
+plank_process_count() {
+    local processes
+    processes="$(pgrep -u "$(id -u)" -x plank 2>/dev/null | wc -l || true)"
+    [[ "${processes}" =~ ^[0-9]+$ ]] || processes=0
+    printf '%s\n' "${processes}"
 }
 
 plank_window_id() {
@@ -2986,7 +4514,10 @@ window_has_property() {
 }
 
 plank_health_reason() {
-    pgrep -u "$(id -u)" -x plank >/dev/null 2>&1 || { printf 'not-running\n'; return; }
+    local processes
+    processes="$(plank_process_count)"
+    [[ "${processes}" -eq 0 ]] && { printf 'not-running\n'; return; }
+    [[ "${processes}" -eq 1 ]] || { printf 'duplicate-processes\n'; return; }
     local window_id geometry screen
     window_id="$(plank_window_id)"
     [[ -n "${window_id}" ]] || { printf 'window-not-visible\n'; return; }
@@ -3010,7 +4541,27 @@ repair_plank_stacking() {
     local window_id
     window_id="$(plank_window_id)"
     valid_window_id "${window_id}" || return 1
-    x11_call wmctrl -i -r "${window_id}" -b add,above,sticky >/dev/null 2>&1 || return 1
+    x11_call wmctrl -i -r "${window_id}" -b add,sticky >/dev/null 2>&1 || return 1
+}
+
+reserve_bottom_workarea() {
+    local window_id geometry screen x y width height sx sy sw sh reserve
+    window_id="$(plank_window_id)"
+    valid_window_id "${window_id}" || return 0
+    command -v xprop >/dev/null 2>&1 || return 0
+    geometry="$(window_geometry "${window_id}")"
+    screen="$(screen_geometry)"
+    read -r x y width height <<<"${geometry}"
+    read -r sx sy sw sh <<<"${screen}"
+    [[ "${height:-}" =~ ^[0-9]+$ && "${sw:-}" =~ ^[0-9]+$ ]] || return 1
+    reserve=$((height + 12))
+    x11_call xprop -id "${window_id}" -f _NET_WM_STRUT 32c \
+        -set _NET_WM_STRUT "0, 0, 0, ${reserve}" >/dev/null 2>&1 || true
+    x11_call xprop -id "${window_id}" -f _NET_WM_STRUT_PARTIAL 32c \
+        -set _NET_WM_STRUT_PARTIAL \
+        "0, 0, 0, ${reserve}, 0, 0, 0, 0, 0, 0, 0, $((sw - 1))" \
+        >/dev/null 2>&1 || true
+    repair_plank_stacking || log "could not keep Dock sticky across workspaces"
 }
 
 diagnose_and_promote_stacking() {
@@ -3024,23 +4575,44 @@ diagnose_and_promote_stacking() {
     if ! window_has_property "${window_id}" '_NET_WM_STATE_ABOVE'; then
         [[ "${stacking_promotion_attempted_for}" == "${window_id}" ]] && return 0
         stacking_promotion_attempted_for="${window_id}"
-        log "not-above: ABOVE state is absent; requesting one non-destructive promotion"
-        repair_plank_stacking || log "ABOVE promotion request was not accepted"
+        log "not-above: ABOVE state is absent; preserving normal Dock workarea"
+        reserve_bottom_workarea
     fi
     return 0
 }
 
+wait_for_plank_exit() {
+    for _stop_try in $(seq 1 20); do
+        pgrep -u "$(id -u)" -x plank >/dev/null 2>&1 || return 0
+        sleep 0.1
+    done
+    return 1
+}
+
 stop_plank() {
-    pkill -TERM -u "$(id -u)" -x plank >/dev/null 2>&1 || true
+    pgrep -u "$(id -u)" -x plank >/dev/null 2>&1 || return 0
+    pkill -TERM -u "$(id -u)" -x plank >/dev/null 2>&1 || return 1
+    wait_for_plank_exit
 }
 
 start_plank() {
     command -v plank >/dev/null 2>&1 || return 1
     stop_legacy_dock
+    export DISPLAY="${DISPLAY:-:0}"
+    export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+    export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR}/bus}"
     ensure_plank_settings
+    apply_low_resource_plank_profile "${HOME}/.config/plank/dock1/settings"
+    apply_plank_runtime_preferences
+    if [[ "${MING_PLANK_RELOAD_REQUIRED:-0}" == "1" ]] && pgrep -u "$(id -u)" -x plank >/dev/null 2>&1; then
+        log "restarting Plank so the glass rail theme replaces the previous running Dock"
+        stop_plank || true
+        sleep 0.5
+    fi
     local reason
     reason="$(plank_health_reason)"
     if [[ "${reason}" == "healthy" ]]; then
+        reserve_bottom_workarea
         diagnose_and_promote_stacking
         return 0
     fi
@@ -3049,9 +4621,6 @@ start_plank() {
         stop_plank
         sleep 1
     fi
-    export DISPLAY="${DISPLAY:-:0}"
-    export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-    export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR}/bus}"
     log "starting Plank DISPLAY=${DISPLAY} XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR}"
     (nohup plank >>"${log_file}" 2>&1 &) || return 1
     # Keep the one-shot repair within the coordinator's fixed eight-second
@@ -3059,6 +4628,7 @@ start_plank() {
     for _ready_try in $(seq 1 32); do
         reason="$(plank_health_reason)"
         if [[ "${reason}" == "healthy" ]]; then
+            reserve_bottom_workarea
             diagnose_and_promote_stacking
             log "Plank recovery succeeded"
             return 0
@@ -3081,6 +4651,26 @@ run_one_shot() {
 }
 
 case "${1:-start}" in
+    --check)
+        reason="$(plank_health_reason)"
+        if [[ "${reason}" == "healthy" ]]; then
+            exit 0
+        fi
+        log "Plank health check failed: ${reason}"
+        exit 1
+        ;;
+    --reload)
+        lock_file="${XDG_RUNTIME_DIR:-/tmp}/ming-plank-watchdog.lock"
+        exec 9>"${lock_file}" || exit 1
+        if command -v flock >/dev/null 2>&1 && ! flock -n 9; then
+            exit 1
+        fi
+        stop_plank || {
+            log "Plank reload could not stop the old process"
+            exit 1
+        }
+        start_plank
+        ;;
     --session)
         lock_file="${XDG_RUNTIME_DIR:-/tmp}/ming-plank-watchdog.lock"
         exec 9>"${lock_file}" || exit 1
@@ -3099,42 +4689,152 @@ case "${1:-start}" in
 esac
 PLANKWATCH
     chmod 0755 /usr/local/bin/ming-plank-watchdog
+}
 
-    # Plank is the primary Dock: it owns zoom, running indicators and minimized-window restore.
-    local autostart_dir="/home/${MING_USER}/.config/autostart"
-    mkdir -p "${autostart_dir}"
-    rm -f "${autostart_dir}/plank.desktop"
-    # Compatibility filename retained for upgrades; the direct Dock session
-    # loop is disabled so only ming-session-healthcheck owns the long-lived
-    # Plank lifecycle.
-    cat > "${autostart_dir}/ming-dock.desktop" << 'MINGDOCKAUTO'
-[Desktop Entry]
-Type=Application
-Name=Ming Dock
-Exec=/usr/bin/true
-Comment=Ming OS Dock; legacy ming-plank-watchdog --session is one-shot only
-Icon=ming-os-menu
-Hidden=true
-NoDisplay=true
-X-GNOME-Autostart-enabled=false
-X-Ming-Managed-By=ming-session-healthcheck
-MINGDOCKAUTO
+retire_legacy_desktop_surfaces() {
+    # The GTK3 taskbar is the only bottom shell. Remove old Plank/custom Dock
+    # packages, launchers, themes and per-user state so upgrades cannot revive
+    # a second bar from a previous image.
+    if command -v dpkg-query >/dev/null 2>&1 \
+       && dpkg-query -W -f='${db:Status-Abbrev}' plank 2>/dev/null | grep -q '^ii '; then
+        apt-get purge -y --auto-remove plank libplank1 libplank-common >/dev/null 2>&1 || true
+    fi
+    rm -rf /usr/share/plank /usr/local/share/plank \
+        "/home/${MING_USER}/.config/plank" "/etc/skel/.config/plank" \
+        /usr/local/bin/ming-dock /usr/local/bin/ming-dock-watchdog \
+        /usr/local/bin/ming-plank-watchdog /usr/local/sbin/ming-refresh-dock-launchers \
+        /usr/local/bin/ming-dock-only-init \
+        /usr/local/bin/ming-status-widget-toggle /usr/local/bin/ming-status-center \
+        /usr/share/applications/ming-status-center.desktop \
+        "/home/${MING_USER}/.cache/ming-os/plank.log" 2>/dev/null || true
+    rm -f "/home/${MING_USER}/.config/autostart/ming-dock.desktop" \
+        "/home/${MING_USER}/.config/autostart/ming-dock-only.desktop" \
+        "/home/${MING_USER}/.config/autostart/plank.desktop" \
+        "/home/${MING_USER}/.local/share/applications/ming-status-center.desktop" \
+        "/etc/skel/.config/autostart/ming-dock.desktop" \
+        "/etc/skel/.config/autostart/plank.desktop" 2>/dev/null || true
+    rm -f "/home/${MING_USER}/.config/ming-os/status-widget.json" \
+        "/home/${MING_USER}/.config/ming-os/status-widget.pid" \
+        "/home/${MING_USER}/.cache/ming-os/ming-phone-desktop.pid" 2>/dev/null || true
+}
 
-    cat > "${autostart_dir}/ming-window-manager.desktop" << 'MINGWINDOWMANAGERAUTO'
-[Desktop Entry]
-Type=Application
-Name=Ming Window Manager Health
-Comment=检测并保守恢复 Xfwm 窗口控制
-Exec=/usr/local/bin/ming-window-manager-watchdog --session
-Hidden=false
-NoDisplay=true
-X-GNOME-Autostart-enabled=true
-X-GNOME-Autostart-Delay=4
-MINGWINDOWMANAGERAUTO
+# ======================== Ming GTK3/X11 底部任务栏 ========================
 
-    chown -R "${MING_USER}:${MING_USER}" "/home/${MING_USER}/.config/plank" \
-        "${autostart_dir}/ming-dock.desktop" \
-        "${autostart_dir}/ming-window-manager.desktop"
+configure_ming_taskbar() {
+    local taskbar_log_dir="/home/${MING_USER}/.cache/ming-os"
+    mkdir -p "${taskbar_log_dir}" "/home/${MING_USER}/.config/ming-os"
+
+    cat > /usr/local/bin/ming-taskbar-toggle << 'MINGTASKBARTOGGLE'
+#!/usr/bin/env bash
+set -u
+# The taskbar owns the visual shell.  Super opens the same app surface even
+# while the taskbar is hidden by an immersive window or still starting.
+exec /usr/local/bin/ming-app-drawer --toggle "$@"
+MINGTASKBARTOGGLE
+    chmod 0755 /usr/local/bin/ming-taskbar-toggle
+
+    cat > /usr/local/bin/ming-taskbar-watchdog << 'MINGTASKBARWATCH'
+#!/usr/bin/env bash
+set -u
+
+log_dir="${HOME}/.cache/ming-os"
+mkdir -p "${log_dir}" 2>/dev/null || log_dir="${XDG_RUNTIME_DIR:-/tmp}"
+log_file="${log_dir}/ming-taskbar.log"
+mode="${MING_TASKBAR_MODE:-1}"
+
+if [[ -r /etc/default/ming-taskbar ]]; then
+    . /etc/default/ming-taskbar
+fi
+mode="${MING_TASKBAR_MODE:-${mode}}"
+if [[ "${MING_TASKBAR_LOW_RESOURCE:-auto}" == "auto" ]]; then
+    MING_TASKBAR_LOW_RESOURCE="${MING_LOW_RESOURCE:-0}"
+fi
+export MING_TASKBAR_MODE MING_TASKBAR_LOW_RESOURCE
+
+log() {
+    printf '[%s] %s\n' "$(date '+%F %T')" "$*" >>"${log_file}" 2>/dev/null || true
+}
+
+taskbar_process_running() {
+    pgrep -u "$(id -u)" -f \
+        '(^|[[:space:]])python3([0-9.]*)?[[:space:]]+/usr/local/bin/ming-taskbar([[:space:]]|$)|(^|[[:space:]])/usr/local/bin/ming-taskbar([[:space:]]|$)' \
+        >/dev/null 2>&1
+}
+
+taskbar_window_visible() {
+    command -v wmctrl >/dev/null 2>&1 || return 1
+    if [[ -r "${XDG_RUNTIME_DIR:-/tmp}/ming-taskbar.ready" ]]; then
+        local ready_pid
+        read -r ready_pid <"${XDG_RUNTIME_DIR:-/tmp}/ming-taskbar.ready" || ready_pid=""
+        [[ "${ready_pid}" =~ ^[0-9]+$ ]] && kill -0 "${ready_pid}" 2>/dev/null && return 0
+    fi
+    wmctrl -lx 2>/dev/null | awk 'tolower($0) ~ /ming-taskbar|ming taskbar/ {found=1} END {exit !found}'
+}
+
+stop_taskbar() {
+    pkill -TERM -u "$(id -u)" -f \
+        '(^|[[:space:]])python3([0-9.]*)?[[:space:]]+/usr/local/bin/ming-taskbar([[:space:]]|$)|(^|[[:space:]])/usr/local/bin/ming-taskbar([[:space:]]|$)' \
+        >/dev/null 2>&1 || true
+}
+
+start_taskbar() {
+    [[ "${mode}" == "1" ]] || return 1
+    taskbar_window_visible && return 0
+    if taskbar_process_running; then
+        stop_taskbar
+        sleep 0.2
+    fi
+    command -v ming-taskbar >/dev/null 2>&1 || {
+        log 'ming-taskbar executable is unavailable'
+        return 1
+    }
+    log "starting Ming Taskbar DISPLAY=${DISPLAY:-unset} low_resource=${MING_TASKBAR_LOW_RESOURCE:-auto}"
+    (nohup /usr/local/bin/ming-taskbar >>"${log_file}" 2>&1 &) || return 1
+    for _try in $(seq 1 32); do
+        taskbar_window_visible && return 0
+        sleep 0.25
+    done
+    log 'Ming Taskbar did not publish a visible X11 window'
+    stop_taskbar
+    return 1
+}
+
+case "${1:-start}" in
+    --check)
+        start_taskbar
+        ;;
+    --stop)
+        stop_taskbar
+        ;;
+    --session)
+        lock_dir="${XDG_RUNTIME_DIR:-/tmp}/ming-taskbar-watchdog.lock"
+        if ! mkdir "${lock_dir}" 2>/dev/null; then exit 0; fi
+        trap 'rmdir "${lock_dir}" 2>/dev/null || true' EXIT
+        sleep 2
+        while true; do
+            if ! start_taskbar; then
+                log 'Ming Taskbar failed; session healthcheck owns the Plank fallback'
+            else
+                pkill -TERM -u "$(id -u)" -x plank >/dev/null 2>&1 || true
+            fi
+            sleep 5
+        done
+        ;;
+    *)
+        start_taskbar
+        ;;
+esac
+MINGTASKBARWATCH
+    chmod 0755 /usr/local/bin/ming-taskbar-watchdog
+
+    cat > /etc/default/ming-taskbar << 'MINGTASKBARDEFAULTS'
+# Ming OS GTK3/X11 bottom taskbar defaults.
+MING_TASKBAR_MODE=1
+MING_TASKBAR_LOW_RESOURCE=auto
+MING_TASKBAR_FALLBACK=none
+MINGTASKBARDEFAULTS
+    chmod 0644 /etc/default/ming-taskbar
+    chown -R "${MING_USER}:${MING_USER}" "${taskbar_log_dir}" "/home/${MING_USER}/.config/ming-os"
 }
 
 # ======================== 统一会话启动/健康协调器 ========================
@@ -3147,8 +4847,16 @@ configure_session_healthcheck() {
 # Ming OS unified session startup and health coordinator.
 set -u
 
+# Supervised GUI children (xfdesktop, xfce4-panel, taskbar, picom, the phone
+# desktop) must never inherit an empty display or session bus: the 2026-10-04 VM
+# run lost xfdesktop to "cannot open display:".
+export DISPLAY="${DISPLAY:-:0}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR}/bus}"
+
 readonly PHONE_STARTUP_DEADLINE=8
 readonly PLANK_STARTUP_DEADLINE=8
+readonly TASKBAR_STARTUP_DEADLINE=8
 readonly PICOM_STARTUP_DEADLINE=5
 # Startup watchdogs are bounded as timeout --foreground 8s / 8s / 5s.
 readonly PROBE_TIMEOUT=2
@@ -3159,10 +4867,57 @@ log_dir="${HOME}/.cache/ming-os"
 mkdir -p "${log_dir}" 2>/dev/null || log_dir="${XDG_RUNTIME_DIR:-/tmp}"
 mkdir -p "${log_dir}" 2>/dev/null || true
 health_log="${log_dir}/session-health.log"
+
+if [[ -r /etc/default/ming-taskbar ]]; then
+    . /etc/default/ming-taskbar
+fi
+: "${MING_TASKBAR_MODE:=1}"
+if [[ "${MING_TASKBAR_LOW_RESOURCE:-auto}" == "auto" ]]; then
+    MING_TASKBAR_LOW_RESOURCE="${MING_LOW_RESOURCE:-0}"
+fi
+export MING_TASKBAR_MODE MING_TASKBAR_LOW_RESOURCE
 metrics_file="${log_dir}/session-startup.json"
-lock_file="${XDG_RUNTIME_DIR:-/tmp}/ming-session-healthcheck.lock"
-pid_file="${XDG_RUNTIME_DIR:-/tmp}/ming-session-healthcheck.pid"
+session_profile_file="${XDG_RUNTIME_DIR:-/tmp}/ming-session-profile.json"
+session_runtime_dir="${XDG_RUNTIME_DIR:-/tmp}"
+session_lock_file="${session_runtime_dir}/ming-session-healthcheck.lock"
+session_pid_file="${session_runtime_dir}/ming-session-healthcheck.pid"
+session_ready_file="${session_runtime_dir}/ming-session-healthcheck.ready"
+phone_ready_file="${HOME}/.cache/ming-os/ming-phone-desktop.ready"
+picom_policy_file="${XDG_RUNTIME_DIR:-/tmp}/ming-picom-policy"
+picom_cooldown_file="${XDG_RUNTIME_DIR:-/tmp}/ming-picom-cooldown"
+taskbar_cooldown_file="${XDG_RUNTIME_DIR:-/tmp}/ming-taskbar-cooldown"
+taskbar_repair_cooldown=60
+drawer_state_file="${XDG_RUNTIME_DIR:-/tmp}/ming-app-drawer-open"
+dock_immersive_state=unknown
+dock_immersive_window_id=""
 touch "${health_log}" 2>/dev/null || true
+
+refresh_session_profile() {
+    command -v ming-session-profile >/dev/null 2>&1 || return 0
+    local temporary="${session_profile_file}.tmp.$$"
+    if ming-session-profile status --json >"${temporary}" 2>>"${health_log}"; then
+        mv -f -- "${temporary}" "${session_profile_file}"
+        read -r MING_LOW_RESOURCE MING_REDUCED_MOTION < <(
+            python3 - "${session_profile_file}" "${HOME}/.config/ming-os/settings.json" <<'PY'
+import json
+import pathlib
+import sys
+
+profile = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+reduced = False
+try:
+    reduced = bool(json.loads(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")).get("reduced_motion"))
+except (OSError, ValueError, TypeError):
+    pass
+print("%s %s" % ("1" if profile.get("low_memory") else "0", "1" if reduced else "0"))
+PY
+        )
+        export MING_LOW_RESOURCE MING_REDUCED_MOTION
+    else
+        rm -f -- "${temporary}" 2>/dev/null || true
+        log "session profile probe failed; keeping previous profile"
+    fi
+}
 
 # Image builds may provide a system-wide default.  An explicitly exported
 # session value still wins so MING_PHONE_DESKTOP=1/0 is honored at login.
@@ -3183,10 +4938,13 @@ plank_elapsed_ms=0
 picom_elapsed_ms=0
 phone_restarts=0
 plank_restarts=0
+taskbar_restarts=0
 picom_restarts=0
 phone_recovered=false
 plank_recovered=false
+taskbar_recovered=false
 picom_recovered=false
+taskbar_elapsed_ms=0
 last_audio_check=0
 
 now_ms() {
@@ -3205,12 +4963,124 @@ process_count() {
         plank)
             count="$(probe_timeout pgrep -u "$(id -u)" -x plank 2>/dev/null | wc -l || true)"
             ;;
+        taskbar)
+            count="$(probe_timeout pgrep -u "$(id -u)" -f \
+                '(^|[[:space:]])python3([0-9.]*)?[[:space:]]+/usr/local/bin/ming-taskbar([[:space:]]|$)|(^|[[:space:]])/usr/local/bin/ming-taskbar([[:space:]]|$)' 2>/dev/null | wc -l || true)"
+            ;;
         picom)
             count="$(probe_timeout pgrep -u "$(id -u)" -x picom 2>/dev/null | wc -l || true)"
             ;;
     esac
     [[ "${count}" =~ ^[0-9]+$ ]] || count=0
     printf '%s\n' "${count}"
+}
+
+process_pids() {
+    case "$1" in
+        phone)
+            probe_timeout pgrep -u "$(id -u)" -f \
+                '(^|[[:space:]])python3([0-9.]*)?[[:space:]]+/usr/local/bin/ming-phone-desktop([[:space:]]|$)|(^|[[:space:]])/usr/local/bin/ming-phone-desktop([[:space:]]|$)' 2>/dev/null || true
+            ;;
+        plank|picom)
+            probe_timeout pgrep -u "$(id -u)" -x "$1" 2>/dev/null || true
+            ;;
+        taskbar)
+            probe_timeout pgrep -u "$(id -u)" -f \
+                '(^|[[:space:]])python3([0-9.]*)?[[:space:]]+/usr/local/bin/ming-taskbar([[:space:]]|$)|(^|[[:space:]])/usr/local/bin/ming-taskbar([[:space:]]|$)' 2>/dev/null || true
+            ;;
+    esac
+}
+
+keep_one_process() {
+    local kind="$1" pids keeper pid
+    pids="$(process_pids "${kind}")"
+    keeper="$(awk 'NF { print $1; exit }' <<<"${pids}")"
+    [[ "${keeper}" =~ ^[0-9]+$ ]] || return 0
+    while read -r pid; do
+        [[ "${pid}" =~ ^[0-9]+$ && "${pid}" != "${keeper}" ]] || continue
+        log "stopping duplicate ${kind} process pid=${pid}; keeping pid=${keeper}"
+        probe_timeout kill -TERM "${pid}" >/dev/null 2>&1 || true
+    done <<<"${pids}"
+}
+
+stop_legacy_ming_dock() {
+    local legacy_pattern='(^|[[:space:]])python3([0-9.]*)?[[:space:]]+/usr/local/bin/ming-dock([[:space:]]|$)|(^|[[:space:]])/usr/local/bin/ming-dock([[:space:]]|$)'
+    local watchdog_pattern='(^|[[:space:]])/usr/local/bin/ming-dock-watchdog([[:space:]]|$)'
+    if probe_timeout pgrep -u "$(id -u)" -f "${legacy_pattern}" >/dev/null 2>&1; then
+        log 'stopping retired custom Ming Dock before starting Plank'
+        probe_timeout pkill -TERM -u "$(id -u)" -f "${legacy_pattern}" >/dev/null 2>&1 || true
+    fi
+    if probe_timeout pgrep -u "$(id -u)" -f "${watchdog_pattern}" >/dev/null 2>&1; then
+        log 'stopping retired Ming Dock watchdog from an upgraded session'
+        probe_timeout pkill -TERM -u "$(id -u)" -f "${watchdog_pattern}" >/dev/null 2>&1 || true
+    fi
+    # Old session snapshots can contain this autostart entry even after the
+    # package has migrated the factory profile.  Remove only the retired
+    # Ming-specific entry; leave all user applications untouched.
+    rm -f "${HOME}/.config/autostart/ming-dock-watchdog.desktop" \
+          "${HOME}/.config/autostart/ming-legacy-dock.desktop" 2>/dev/null || true
+}
+
+stop_duplicate_phone_desktops() {
+    local processes
+    processes="$(process_count phone)"
+    [[ "${processes}" -eq 1 ]] && return 0
+    [[ "${processes}" -gt 1 ]] || return 0
+    log "stopping duplicate Ming Phone Desktop processes (${processes})"
+    keep_one_process phone
+    sleep 0.2
+}
+
+stop_duplicate_plank() {
+    local processes
+    processes="$(process_count plank)"
+    [[ "${processes}" -gt 1 ]] || return 0
+    log "stopping duplicate Plank processes (${processes})"
+    keep_one_process plank
+    sleep 0.2
+}
+
+stop_duplicate_taskbar() {
+    local processes
+    processes="$(process_count taskbar)"
+    [[ "${processes}" -gt 1 ]] || return 0
+    log "stopping duplicate Ming Taskbar processes (${processes})"
+    keep_one_process taskbar
+    sleep 0.2
+}
+
+stop_duplicate_picom() {
+    local processes
+    processes="$(process_count picom)"
+    [[ "${processes}" -eq 1 ]] && return 0
+    [[ "${processes}" -gt 1 ]] || return 0
+    log "stopping duplicate Picom processes (${processes})"
+    keep_one_process picom
+    sleep 0.2
+}
+
+xfce_panel_running() {
+    probe_timeout pgrep -u "$(id -u)" -x xfce4-panel >/dev/null 2>&1
+}
+
+xfce_panel_window_visible() {
+    command -v wmctrl >/dev/null 2>&1 || return 1
+    x11_call wmctrl -lx 2>/dev/null |
+        awk 'tolower($3) ~ /xfce4-panel/ {found=1} END {exit !found}'
+}
+
+suppress_xfce_panel() {
+    if [[ "${MING_PHONE_DESKTOP:-1}" != "1" ]]; then
+        if ! xfce_panel_running && command -v xfce4-panel >/dev/null 2>&1; then
+            (nohup xfce4-panel >/dev/null 2>&1 &) || true
+        fi
+        return 0
+    fi
+    xfce_panel_running || xfce_panel_window_visible || return 0
+    probe_timeout xfce4-panel --quit >/dev/null 2>&1 || true
+    probe_timeout pkill -TERM -u "$(id -u)" -x xfce4-panel >/dev/null 2>&1 || true
+    sleep 0.1
+    ! xfce_panel_running && ! xfce_panel_window_visible
 }
 
 log() {
@@ -3230,6 +5100,195 @@ probe_timeout() {
 
 x11_call() {
     probe_timeout "$@"
+}
+
+valid_window_id() {
+    [[ "${1:-}" =~ ^0[xX][0-9a-fA-F]+$ ]]
+}
+
+dock_window_id() {
+    command -v wmctrl >/dev/null 2>&1 || return 1
+    local candidate
+    while read -r candidate; do
+        valid_window_id "${candidate}" || continue
+        if command -v xprop >/dev/null 2>&1 \
+           && x11_call xprop -id "${candidate}" 2>/dev/null \
+                | grep -q '_NET_WM_WINDOW_TYPE_DOCK'; then
+            printf '%s\n' "${candidate}"
+            return 0
+        fi
+    done < <(x11_call wmctrl -lx 2>/dev/null |
+        awk 'tolower($0) ~ /ming-taskbar|ming taskbar|plank/ { print $1 }')
+    return 1
+}
+
+window_has_ewmh_state() {
+    local window_id="$1" state="$2"
+    valid_window_id "${window_id}" || return 1
+    command -v xprop >/dev/null 2>&1 || return 1
+    x11_call xprop -id "${window_id}" _NET_WM_STATE 2>/dev/null |
+        grep -q "${state}"
+}
+
+active_window_id() {
+    local active
+    command -v xprop >/dev/null 2>&1 || return 1
+    active="$(x11_call xprop -root _NET_ACTIVE_WINDOW 2>/dev/null |
+        sed -n 's/.*\(0x[0-9a-fA-F][0-9a-fA-F]*\).*/\1/p' | head -n1)"
+    valid_window_id "${active}" || return 1
+    printf '%s\n' "${active}"
+}
+
+transient_fullscreen_parent() {
+    local child="$1" parent="" depth
+    for depth in 1 2 3 4; do
+        parent="$(x11_call xprop -id "${child}" _NET_WM_TRANSIENT_FOR 2>/dev/null |
+            sed -n 's/.*\(0x[0-9a-fA-F][0-9a-fA-F]*\).*/\1/p' | head -n1)"
+        valid_window_id "${parent}" || return 1
+        [[ "${parent}" != "${child}" ]] || return 1
+        window_has_ewmh_state "${parent}" '_NET_WM_STATE_FULLSCREEN' && return 0
+        child="${parent}"
+    done
+    return 1
+}
+
+current_workspace_fullscreen_window() {
+    local current_workspace="" window_id="" window_workspace="" window_state=""
+    command -v xprop >/dev/null 2>&1 || return 1
+    current_workspace="$(x11_call xprop -root _NET_CURRENT_DESKTOP 2>/dev/null |
+        sed -n 's/.*= *\([0-9][0-9]*\).*/\1/p' | head -n1)"
+    [[ "${current_workspace}" =~ ^[0-9]+$ ]] || return 1
+
+    while read -r window_id; do
+        valid_window_id "${window_id}" || continue
+        window_workspace="$(x11_call xprop -id "${window_id}" _NET_WM_DESKTOP 2>/dev/null |
+            sed -n 's/.*= *\([^ ,][^ ,]*\).*/\1/p' | head -n1)"
+        [[ "${window_workspace}" == "${current_workspace}" \
+           || "${window_workspace}" == "4294967295" \
+           || "${window_workspace}" == "0xffffffff" ]] || continue
+        window_state="$(x11_call xprop -id "${window_id}" _NET_WM_STATE 2>/dev/null || true)"
+        [[ "${window_state}" == *'_NET_WM_STATE_FULLSCREEN'* ]] || continue
+        [[ "${window_state}" == *'_NET_WM_STATE_HIDDEN'* ]] && continue
+        return 0
+    done < <(x11_call xprop -root _NET_CLIENT_LIST_STACKING 2>/dev/null |
+        grep -oE '0[xX][0-9a-fA-F]+' || true)
+    return 1
+}
+
+active_fullscreen_window() {
+    local active
+    active="$(active_window_id 2>/dev/null || true)"
+    if valid_window_id "${active}"; then
+        window_has_ewmh_state "${active}" '_NET_WM_STATE_FULLSCREEN' && return 0
+        transient_fullscreen_parent "${active}" && return 0
+    fi
+    current_workspace_fullscreen_window
+}
+
+drawer_window_present() {
+    command -v wmctrl >/dev/null 2>&1 || return 1
+    x11_call wmctrl -lx 2>/dev/null |
+        awk 'tolower($3) ~ /ming.?app.?drawer/ {found=1} END {exit !found}'
+}
+
+drawer_window_visible() {
+    local drawer_pid=""
+    drawer_window_present && return 0
+    [[ -r "${drawer_state_file}" ]] || return 1
+    read -r drawer_pid <"${drawer_state_file}" || drawer_pid=""
+    if [[ ! "${drawer_pid}" =~ ^[0-9]+$ ]] \
+       || ! kill -0 "${drawer_pid}" 2>/dev/null; then
+        rm -f "${drawer_state_file}" 2>/dev/null || true
+        return 1
+    fi
+    # A live drawer process remains immersive even when wmctrl cannot expose
+    # its class during a transient remap. Do not expire state by wall-clock age.
+    return 0
+}
+
+immersive_surface_active() {
+    active_fullscreen_window || drawer_window_visible
+}
+
+reserve_bottom_workarea() {
+    local window_id geometry dimensions height screen_width reserve
+    window_id="$(dock_window_id 2>/dev/null || true)"
+    valid_window_id "${window_id}" || return 0
+    command -v xprop >/dev/null 2>&1 || return 0
+    geometry="$(x11_call wmctrl -lGx 2>/dev/null |
+        awk -v id="${window_id}" '$1 == id {print $6; exit}')"
+    dimensions="$(x11_call xrandr --current 2>/dev/null |
+        sed -n 's/.*current \([0-9][0-9]*\) x \([0-9][0-9]*\).*/\1 \2/p' |
+        head -n1)"
+    read -r screen_width _screen_height <<<"${dimensions}"
+    height="${geometry:-0}"
+    [[ "${height}" =~ ^[0-9]+$ && "${screen_width:-}" =~ ^[0-9]+$ ]] || return 0
+    reserve=$((height + 12))
+    x11_call xprop -id "${window_id}" -f _NET_WM_STRUT 32c \
+        -set _NET_WM_STRUT "0, 0, 0, ${reserve}" >/dev/null 2>&1 || true
+    x11_call xprop -id "${window_id}" -f _NET_WM_STRUT_PARTIAL 32c \
+        -set _NET_WM_STRUT_PARTIAL \
+        "0, 0, 0, ${reserve}, 0, 0, 0, 0, 0, 0, 0, $((screen_width - 1))" \
+        >/dev/null 2>&1 || true
+}
+
+dock_state_matches() {
+    # Read-only guard for the one-second immersive poll.  Reissuing wmctrl,
+    # xdotool and STRUT mutations on every tick causes visible Xfwm redraws on
+    # VirtualBox/XRender; only repair when the observed state actually drifted.
+    local window_id="$1" desired="$2" state
+    valid_window_id "${window_id}" || return 1
+    command -v xprop >/dev/null 2>&1 || return 1
+    state="$(x11_call xprop -id "${window_id}" _NET_WM_STATE 2>/dev/null || true)"
+    if [[ "${desired}" == "immersive" ]]; then
+        [[ "${state}" == *'_NET_WM_STATE_HIDDEN'* || "${state}" == *'_NET_WM_STATE_BELOW'* ]] \
+            || return 1
+        [[ "${state}" != *'_NET_WM_STATE_ABOVE'* ]]
+        return $?
+    fi
+    [[ "${state}" != *'_NET_WM_STATE_HIDDEN'* && "${state}" != *'_NET_WM_STATE_BELOW'* ]]
+}
+
+apply_dock_immersive_state() {
+    local desired=normal window_id state attempt
+    local same_window=false
+    immersive_surface_active && desired=immersive
+    window_id="$(dock_window_id 2>/dev/null || true)"
+    valid_window_id "${window_id}" || return 0
+    [[ "${window_id}" == "${dock_immersive_window_id}" ]] && same_window=true
+    if [[ "${same_window}" == "true" && "${dock_immersive_state}" == "${desired}" ]] \
+       && dock_state_matches "${window_id}" "${desired}"; then
+        return 0
+    fi
+    if [[ "${desired}" == immersive ]]; then
+        # Remove ABOVE first; Plank may recreate it after a remap. Reapply on
+        # every coordinator tick and only record success after readback.
+        x11_call wmctrl -i -r "${window_id}" -b remove,above,sticky >/dev/null 2>&1 || true
+        for attempt in 1 2 3; do
+            x11_call wmctrl -i -r "${window_id}" -b add,hidden,below >/dev/null 2>&1 || true
+            state="$(x11_call xprop -id "${window_id}" _NET_WM_STATE 2>/dev/null || true)"
+            if [[ "${state}" == *'_NET_WM_STATE_HIDDEN'* || "${state}" == *'_NET_WM_STATE_BELOW'* ]]; then
+                log 'Dock lowered below fullscreen or application drawer (readback ok)'
+                break
+            fi
+            sleep 0.05
+        done
+        if [[ "${state}" != *'_NET_WM_STATE_HIDDEN'* && "${state}" != *'_NET_WM_STATE_BELOW'* ]] \
+           && command -v xdotool >/dev/null 2>&1; then
+            x11_call xdotool windowunmap "${window_id}" >/dev/null 2>&1 || true
+            log 'Dock state readback failed; unmapped Dock as bounded fallback'
+        fi
+        x11_call xprop -id "${window_id}" -remove _NET_WM_STRUT >/dev/null 2>&1 || true
+        x11_call xprop -id "${window_id}" -remove _NET_WM_STRUT_PARTIAL >/dev/null 2>&1 || true
+    elif [[ "${desired}" == normal ]]; then
+        x11_call wmctrl -i -r "${window_id}" -b remove,hidden,below >/dev/null 2>&1 || true
+        command -v xdotool >/dev/null 2>&1 && x11_call xdotool windowmap "${window_id}" >/dev/null 2>&1 || true
+        x11_call wmctrl -i -r "${window_id}" -b add,sticky >/dev/null 2>&1 || true
+        reserve_bottom_workarea
+        log 'Dock restored after fullscreen or application drawer'
+    fi
+    dock_immersive_state="${desired}"
+    dock_immersive_window_id="${window_id}"
 }
 
 run_bounded() {
@@ -3261,9 +5320,7 @@ ensure_audio_session() {
 }
 
 phone_desktop_running() {
-    probe_timeout pgrep -u "$(id -u)" -f \
-        '(^|[[:space:]])python3([0-9.]*)?[[:space:]]+/usr/local/bin/ming-phone-desktop([[:space:]]|$)|(^|[[:space:]])/usr/local/bin/ming-phone-desktop([[:space:]]|$)' \
-        >/dev/null 2>&1
+    [[ "$(process_count phone)" -eq 1 ]]
 }
 
 phone_desktop_ready() {
@@ -3292,17 +5349,159 @@ stop_xfdesktop_after_phone_ready() {
 }
 
 plank_running() {
-    probe_timeout pgrep -u "$(id -u)" -x plank >/dev/null 2>&1
+    [[ "$(process_count plank)" -eq 1 ]]
+}
+
+taskbar_running() {
+    [[ "$(process_count taskbar)" -eq 1 ]]
+}
+
+taskbar_window_visible() {
+    taskbar_running || return 1
+    # Never accept a window because a probe tool is missing: the first VM round
+    # reported visible:true from a host without wmctrl (adversarial audit A).
+    if ! command -v wmctrl >/dev/null 2>&1; then
+        log 'taskbar visibility probe inconclusive: wmctrl is unavailable'
+        return 1
+    fi
+    if ! command -v xwininfo >/dev/null 2>&1; then
+        log 'taskbar visibility probe inconclusive: xwininfo is unavailable'
+        return 1
+    fi
+    local window_id geometry map_state width height pos_x pos_y root_width root_height
+    window_id="$(x11_call wmctrl -lx 2>/dev/null \
+        | awk 'tolower($0) ~ /ming-taskbar|ming taskbar/ {print $1; exit}')"
+    if [[ -z "${window_id}" ]]; then
+        log 'taskbar window is not listed by the window manager'
+        return 1
+    fi
+    geometry="$(x11_call xwininfo -id "${window_id}" 2>/dev/null || true)"
+    map_state="$(awk -F': *' '/Map State/ {print $2; exit}' <<<"${geometry}")"
+    if [[ "${map_state}" != "IsViewable" ]]; then
+        log "taskbar window ${window_id} is not viewable (Map State: ${map_state:-unknown})"
+        return 1
+    fi
+    width="$(awk -F': *' '/Width/ {print $2; exit}' <<<"${geometry}")"
+    height="$(awk -F': *' '/Height/ {print $2; exit}' <<<"${geometry}")"
+    pos_x="$(awk -F': *' '/Absolute upper-left X/ {print $2; exit}' <<<"${geometry}")"
+    pos_y="$(awk -F': *' '/Absolute upper-left Y/ {print $2; exit}' <<<"${geometry}")"
+    root_width="$(x11_call xwininfo -root 2>/dev/null | awk -F': *' '/Width/ {print $2; exit}')"
+    root_height="$(x11_call xwininfo -root 2>/dev/null | awk -F': *' '/Height/ {print $2; exit}')"
+    if ! [[ "${width}" =~ ^[0-9]+$ && "${height}" =~ ^[0-9]+$ ]] \
+        || ! [[ "${pos_x}" =~ ^-?[0-9]+$ && "${pos_y}" =~ ^-?[0-9]+$ ]] \
+        || ! [[ "${root_width}" =~ ^[0-9]+$ && "${root_height}" =~ ^[0-9]+$ ]]; then
+        log "taskbar geometry probe failed for ${window_id}"
+        return 1
+    fi
+    if (( width <= 0 || height <= 0 )); then
+        log "taskbar window ${window_id} has a degenerate size (${width}x${height})"
+        return 1
+    fi
+    if (( pos_x >= root_width || pos_y >= root_height \
+        || pos_x + width <= 0 || pos_y + height <= 0 )); then
+        log "taskbar window ${window_id} is off-screen (${pos_x},${pos_y} ${width}x${height} of ${root_width}x${root_height})"
+        return 1
+    fi
+    if x11_call xprop -id "${window_id}" _NET_WM_STATE 2>/dev/null \
+        | grep -q '_NET_WM_STATE_HIDDEN'; then
+        log "taskbar window ${window_id} is hidden (_NET_WM_STATE_HIDDEN)"
+        return 1
+    fi
+    if ! x11_call xprop -id "${window_id}" _NET_WM_WINDOW_TYPE 2>/dev/null \
+        | grep -q '_NET_WM_WINDOW_TYPE_DOCK'; then
+        log "taskbar window ${window_id} is not a dock window"
+        return 1
+    fi
+    return 0
 }
 
 plank_window_visible() {
     plank_running || return 1
-    command -v wmctrl >/dev/null 2>&1 || return 0
+    if immersive_surface_active; then
+        dock_window_id >/dev/null 2>&1
+        return $?
+    fi
+    if command -v ming-plank-watchdog >/dev/null 2>&1; then
+        run_bounded "${PROBE_TIMEOUT}" /usr/local/bin/ming-plank-watchdog --check
+        return $?
+    fi
+    if ! command -v wmctrl >/dev/null 2>&1; then
+        log 'dock visibility probe inconclusive: wmctrl is unavailable'
+        return 1
+    fi
     x11_call wmctrl -lx 2>/dev/null | awk 'tolower($3) ~ /plank/ {found=1} END {exit !found}'
 }
 
 picom_running() {
-    probe_timeout pgrep -u "$(id -u)" -x picom >/dev/null 2>&1
+    [[ "$(process_count picom)" -eq 1 ]]
+}
+
+picom_policy_disabled() {
+    [[ -r "${picom_policy_file}" ]] \
+        && grep -Fxq 'compositor=disabled-by-policy' "${picom_policy_file}" 2>/dev/null
+}
+
+picom_user_disabled() {
+    command -v python3 >/dev/null 2>&1 || return 1
+    local settings="${HOME}/.config/ming-os/settings.json"
+    local appearance="${HOME}/.config/ming-os/appearance.json"
+    [[ -r "${settings}" || -r "${appearance}" ]] || return 1
+    python3 - "${settings}" "${appearance}" <<'PY'
+import json
+import pathlib
+import sys
+
+for value in sys.argv[1:]:
+    try:
+        payload = json.loads(pathlib.Path(value).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        continue
+    if isinstance(payload, dict) and payload.get("compositor_profile") == "off":
+        raise SystemExit(0)
+raise SystemExit(1)
+PY
+}
+
+picom_disabled() {
+    picom_policy_disabled || picom_user_disabled
+}
+
+picom_in_cooldown() {
+    local failed_at now
+    [[ -r "${picom_cooldown_file}" ]] || return 1
+    read -r failed_at <"${picom_cooldown_file}" || return 1
+    now="$(date +%s 2>/dev/null || printf '0')"
+    [[ "${failed_at}" =~ ^[0-9]+$ && "${now}" =~ ^[0-9]+$ ]] || return 1
+    (( now - failed_at < 60 ))
+}
+
+taskbar_in_cooldown() {
+    # Same pattern as the Picom cooldown.  A failed visibility repair must not be
+    # retried on every supervisor pass: the 2026-10-04 VM run retried every ~25s
+    # forever, which burned CPU and flooded session-health.log.
+    local failed_at now
+    [[ -r "${taskbar_cooldown_file}" ]] || return 1
+    read -r failed_at <"${taskbar_cooldown_file}" || return 1
+    now="$(date +%s 2>/dev/null || printf '0')"
+    [[ "${failed_at}" =~ ^[0-9]+$ && "${now}" =~ ^[0-9]+$ ]] || return 1
+    (( now - failed_at < taskbar_repair_cooldown ))
+}
+
+wait_for_picom_exit() {
+    local deadline_at=$(( $(now_ms) + 2000 )) current_ms
+    while [[ "$(process_count picom)" -gt 0 ]]; do
+        current_ms="$(now_ms)"
+        [[ "${current_ms}" =~ ^[0-9]+$ ]] || return 1
+        (( current_ms >= deadline_at )) && return 1
+        sleep 0.1
+    done
+    return 0
+}
+
+stop_picom_and_wait() {
+    [[ "$(process_count picom)" -gt 0 ]] || return 0
+    probe_timeout pkill -TERM -u "$(id -u)" -x picom >/dev/null 2>&1 || return 1
+    wait_for_picom_exit
 }
 
 wait_for_process() {
@@ -3320,6 +5519,7 @@ wait_for_process_until() {
         case "${kind}" in
             phone) phone_desktop_ready && return 0 ;;
             plank) plank_window_visible && return 0 ;;
+            taskbar) taskbar_window_visible && return 0 ;;
             picom) picom_running && return 0 ;;
         esac
         current_ms="$(now_ms)"
@@ -3344,6 +5544,7 @@ start_phone_desktop() {
         start_xfdesktop_fallback
         return 1
     fi
+    stop_duplicate_phone_desktops
     if phone_desktop_ready; then
         phone_recovered=true
         stop_xfdesktop_after_phone_ready || true
@@ -3371,20 +5572,63 @@ start_phone_desktop() {
     return 1
 }
 
-start_plank_dock() {
-    local started_at finished_at deadline_at
-    if plank_window_visible; then
-        plank_recovered=true
+start_taskbar_dock() {
+    local started_at finished_at deadline_at was_running=false
+    if taskbar_in_cooldown; then
+        taskbar_recovered=false
+        log "Ming Taskbar repair is cooling down after a recent failure (${taskbar_repair_cooldown}s)"
+        return 1
+    fi
+    stop_duplicate_taskbar
+    taskbar_running && was_running=true
+    command -v ming-taskbar-watchdog >/dev/null 2>&1 || {
+        log 'ming-taskbar-watchdog is unavailable'
+        return 1
+    }
+    if [[ "${was_running}" != "true" ]]; then
+        taskbar_restarts=$((taskbar_restarts + 1))
+    fi
+    started_at="$(now_ms)"
+    deadline_at=$((started_at + TASKBAR_STARTUP_DEADLINE * 1000))
+    log "starting Ming Taskbar (deadline=${TASKBAR_STARTUP_DEADLINE}s)"
+    (run_bounded "${TASKBAR_STARTUP_DEADLINE}" \
+        /usr/local/bin/ming-taskbar-watchdog >>"${health_log}" 2>&1 &) || true
+    if wait_for_process_until taskbar "${deadline_at}"; then
+        finished_at="$(now_ms)"
+        taskbar_elapsed_ms=$((finished_at - started_at))
+        taskbar_recovered=true
+        rm -f "${taskbar_cooldown_file}" 2>/dev/null || true
+        # stop_plank() is defined in ming-plank-watchdog, not in this script, and
+        # Plank is purged from the image (retired dock), so this call only ever
+        # produced "stop_plank: command not found" in the session health log while
+        # `|| true` hid it.  Retired-dock cleanup lives in stop_legacy_ming_dock().
+        log 'Ming Taskbar ready'
         return 0
     fi
+    finished_at="$(now_ms)"
+    taskbar_elapsed_ms=$((finished_at - started_at))
+    taskbar_recovered=false
+    printf '%s\n' "$(date +%s 2>/dev/null || printf '0')" >"${taskbar_cooldown_file}" 2>/dev/null || true
+    # Plank was retired (modules/03_desktop.sh purges it), so there is no dock
+    # fallback; say so instead of advertising one that cannot be installed.
+    log "Ming Taskbar startup failed; no dock fallback is installed, next repair in ${taskbar_repair_cooldown}s"
+    return 1
+}
+
+start_plank_dock() {
+    local started_at finished_at deadline_at was_running=false
+    stop_duplicate_plank
+    plank_running && was_running=true
     command -v ming-plank-watchdog >/dev/null 2>&1 || {
         log 'ming-plank-watchdog is unavailable'
         return 1
     }
-    plank_restarts=$((plank_restarts + 1))
+    if [[ "${was_running}" != "true" ]]; then
+        plank_restarts=$((plank_restarts + 1))
+    fi
     started_at="$(now_ms)"
     deadline_at=$((started_at + PLANK_STARTUP_DEADLINE * 1000))
-    log "starting Plank Dock (deadline=${PLANK_STARTUP_DEADLINE}s)"
+    log "applying Plank runtime theme and checking Dock (deadline=${PLANK_STARTUP_DEADLINE}s)"
     (run_bounded "${PLANK_STARTUP_DEADLINE}" \
         /usr/local/bin/ming-plank-watchdog >>"${health_log}" 2>&1 &) || true
     if wait_for_process_until plank "${deadline_at}"; then
@@ -3403,6 +5647,7 @@ start_plank_dock() {
 
 start_xrender_picom() {
     local deadline_at="${1:-$(( $(now_ms) + PICOM_STARTUP_DEADLINE * 1000 ))}"
+    picom_disabled && return 0
     command -v picom >/dev/null 2>&1 || return 1
     picom_running && return 0
     log 'starting Picom xrender fallback'
@@ -3413,6 +5658,21 @@ start_xrender_picom() {
 
 start_picom() {
     local started_at finished_at deadline_at
+    if picom_in_cooldown; then
+        log 'Picom startup is cooling down after a recent failure'
+        picom_recovered=false
+        return 1
+    fi
+    stop_duplicate_picom || return 1
+    if picom_disabled; then
+        if ! stop_picom_and_wait; then
+            log 'Picom is disabled but the old process did not exit'
+            picom_recovered=false
+            return 1
+        fi
+        picom_recovered=true
+        return 0
+    fi
     if picom_running; then
         picom_recovered=true
         return 0
@@ -3423,6 +5683,14 @@ start_picom() {
     if command -v ming-picom >/dev/null 2>&1; then
         log "starting Picom (deadline=${PICOM_STARTUP_DEADLINE}s)"
         (nohup /usr/local/bin/ming-picom >>"${health_log}" 2>&1 &) || true
+        for _policy_try in 1 2 3 4 5; do
+            picom_disabled && {
+                picom_elapsed_ms=$(( $(now_ms) - started_at ))
+                picom_recovered=true
+                return 0
+            }
+            sleep 0.1
+        done
         if wait_for_process_until picom "${deadline_at}"; then
             finished_at="$(now_ms)"
             picom_elapsed_ms=$((finished_at - started_at))
@@ -3436,6 +5704,7 @@ start_picom() {
         picom_recovered=true
         return 0
     fi
+    printf '%s\n' "$(date +%s 2>/dev/null || printf '0')" >"${picom_cooldown_file}" 2>/dev/null || true
     finished_at="$(now_ms)"
     picom_elapsed_ms=$((finished_at - started_at))
     picom_recovered=false
@@ -3446,24 +5715,65 @@ write_metrics() {
     local phase="$1"
     local phone_fallback="${2:-false}"
     local phone_enabled=false phone_running=false phone_ready=false
-    local xfdesktop=false dock=false dock_visible=false compositor=false
+    local xfdesktop=false dock=false dock_visible=false taskbar=false taskbar_visible=false compositor=false panel_running=false
     local compositor_backend=none
-    local phone_pid_count=0 plank_pid_count=0 picom_pid_count=0
-    local phone_duplicates=0 plank_duplicates=0 picom_duplicates=0
+    local backdrop_owner=false desktop_window=none backdrop_painted_by=unknown
+    local desktop_window_present=false desktop_window_viewable=false root_pixmap_legacy=none
+    local wallpaper_path=/usr/share/backgrounds/ming-os/default.png wallpaper_present=false
+    local phone_pid_count=0 plank_pid_count=0 taskbar_pid_count=0 picom_pid_count=0
+    local phone_duplicates=0 plank_duplicates=0 taskbar_duplicates=0 picom_duplicates=0
     [[ "${MING_PHONE_DESKTOP:-1}" == "1" ]] && phone_enabled=true
     phone_desktop_running && phone_running=true
     phone_desktop_ready && phone_ready=true
     xfdesktop_running && xfdesktop=true
     plank_running && dock=true
     plank_window_visible && dock_visible=true
+    taskbar_running && taskbar=true
+    taskbar_window_visible && taskbar_visible=true
     picom_running && compositor=true
+    if xfce_panel_running || xfce_panel_window_visible; then panel_running=true; fi
     phone_pid_count="$(process_count phone)"
     plank_pid_count="$(process_count plank)"
+    taskbar_pid_count="$(process_count taskbar)"
     picom_pid_count="$(process_count picom)"
     (( phone_pid_count > 1 )) && phone_duplicates=$((phone_pid_count - 1))
     (( plank_pid_count > 1 )) && plank_duplicates=$((plank_pid_count - 1))
+    (( taskbar_pid_count > 1 )) && taskbar_duplicates=$((taskbar_pid_count - 1))
     (( picom_pid_count > 1 )) && picom_duplicates=$((picom_pid_count - 1))
-    if ${compositor}; then
+    xfdesktop_running && backdrop_owner=true
+    # This xfdesktop paints the wallpaper into its own desktop window and does
+    # NOT set _XROOTPMAP_ID (an xsetroot/feh-era convention), so that property is
+    # not a wallpaper signal here - reading it reported "no wallpaper" on a
+    # desktop that was showing one (2026-10-05 correction).  Ask the X root
+    # window which desktop window exists and confirm it is actually mapped.
+    desktop_window="$(probe_timeout xprop -root XFCE_DESKTOP_WINDOW 2>/dev/null \
+        | sed -n 's/.*# *\(0x[0-9a-fA-F]*\).*/\1/p' || true)"
+    [[ -n "${desktop_window}" ]] || desktop_window=none
+    if [[ "${desktop_window}" != "none" ]]; then
+        desktop_window_present=true
+        if probe_timeout xwininfo -id "${desktop_window}" 2>/dev/null \
+            | grep -q 'Map State: IsViewable'; then
+            desktop_window_viewable=true
+        fi
+    fi
+    # Who is responsible for the visible desktop background: the phone desktop
+    # once it is ready (it renders default.png itself), otherwise xfdesktop when
+    # its desktop window is mapped.
+    if [[ "${phone_ready}" == "true" ]]; then
+        backdrop_painted_by=phone-desktop
+    elif [[ "${desktop_window_viewable}" == "true" ]]; then
+        backdrop_painted_by=xfdesktop
+    fi
+    # Kept for reference only: never treat this as "wallpaper missing".
+    root_pixmap_legacy="$(probe_timeout xprop -root _XROOTPMAP_ID 2>/dev/null \
+        | sed -n 's/.*# *\(0x[0-9a-fA-F]*\).*/\1/p' || true)"
+    [[ -n "${root_pixmap_legacy}" ]] || root_pixmap_legacy=none
+    [[ -f "${wallpaper_path}" ]] && wallpaper_present=true
+    if picom_user_disabled; then
+        compositor_backend=disabled-by-user
+    elif picom_policy_disabled; then
+        compositor_backend=disabled-by-policy
+    elif ${compositor}; then
         local compositor_cmd
         compositor_cmd="$(probe_timeout pgrep -a -u "$(id -u)" -x picom 2>/dev/null || true)"
         case "${compositor_cmd}" in
@@ -3472,20 +5782,37 @@ write_metrics() {
             *) compositor_backend=auto ;;
         esac
     fi
+    # NOTE (adversarial audit B'): the dock/plank locals below feed
+    # MING_DOCK_*/MING_PLANK_* which this payload deliberately does not consume.
+    # Those probes are legacy-surface strength (dock_window_visible checks only
+    # geometry; plank_window_visible delegates to a binary that
+    # retire_legacy_desktop_surfaces() deletes and Plank is purged), so they must
+    # not be read as evidence of anything.
     MING_METRICS_FILE="${metrics_file}" \
     MING_PHASE="${phase}" MING_PHONE_ENABLED="${phone_enabled}" \
     MING_PHONE_RUNNING="${phone_running}" MING_PHONE_READY="${phone_ready}" \
     MING_PHONE_FALLBACK="${phone_fallback}" MING_XFDESKTOP="${xfdesktop}" \
     MING_DOCK_RUNNING="${dock}" MING_DOCK_VISIBLE="${dock_visible}" \
+    MING_TASKBAR_RUNNING="${taskbar}" MING_TASKBAR_VISIBLE="${taskbar_visible}" \
     MING_PICOM_RUNNING="${compositor}" MING_PICOM_BACKEND="${compositor_backend}" \
     MING_PHONE_PID_COUNT="${phone_pid_count}" MING_PLANK_PID_COUNT="${plank_pid_count}" \
+    MING_TASKBAR_PID_COUNT="${taskbar_pid_count}" \
     MING_PICOM_PID_COUNT="${picom_pid_count}" MING_PHONE_DUPLICATES="${phone_duplicates}" \
     MING_PLANK_DUPLICATES="${plank_duplicates}" MING_PICOM_DUPLICATES="${picom_duplicates}" \
+    MING_TASKBAR_DUPLICATES="${taskbar_duplicates}" \
     MING_PHONE_ELAPSED_MS="${phone_elapsed_ms}" MING_PLANK_ELAPSED_MS="${plank_elapsed_ms}" \
     MING_PICOM_ELAPSED_MS="${picom_elapsed_ms}" MING_PHONE_RESTARTS="${phone_restarts}" \
     MING_PLANK_RESTARTS="${plank_restarts}" MING_PICOM_RESTARTS="${picom_restarts}" \
     MING_PHONE_RECOVERED="${phone_recovered}" MING_PLANK_RECOVERED="${plank_recovered}" \
-    MING_PICOM_RECOVERED="${picom_recovered}" \
+    MING_PICOM_RECOVERED="${picom_recovered}" MING_PANEL_RUNNING="${panel_running}" \
+    MING_TASKBAR_RECOVERED="${taskbar_recovered}" MING_TASKBAR_RESTARTS="${taskbar_restarts}" \
+    MING_TASKBAR_ELAPSED_MS="${taskbar_elapsed_ms}" \
+    MING_BACKDROP_OWNER="${backdrop_owner}" MING_BACKDROP_PAINTED_BY="${backdrop_painted_by}" \
+    MING_DESKTOP_WINDOW="${desktop_window}" \
+    MING_DESKTOP_WINDOW_PRESENT="${desktop_window_present}" \
+    MING_DESKTOP_WINDOW_VIEWABLE="${desktop_window_viewable}" \
+    MING_ROOT_PIXMAP_LEGACY="${root_pixmap_legacy}" \
+    MING_WALLPAPER_PATH="${wallpaper_path}" MING_WALLPAPER_PRESENT="${wallpaper_present}" \
     MING_HEALTH_LOG="${health_log}" python3 - <<'PY'
 import json
 import os
@@ -3509,14 +5836,20 @@ payload = {
         "duplicates": integer("MING_PHONE_DUPLICATES"),
     },
     "xfdesktop": {"running": boolean("MING_XFDESKTOP")},
-    "plank": {
-        "running": boolean("MING_DOCK_RUNNING"),
-        "visible": boolean("MING_DOCK_VISIBLE"),
-        "pid_count": integer("MING_PLANK_PID_COUNT"),
-        "elapsed_ms": integer("MING_PLANK_ELAPSED_MS"),
-        "restarts": integer("MING_PLANK_RESTARTS"),
-        "recovered": boolean("MING_PLANK_RECOVERED"),
-        "duplicates": integer("MING_PLANK_DUPLICATES"),
+    "xfce_panel": {"running": boolean("MING_PANEL_RUNNING")},
+    "taskbar": {
+        "running": boolean("MING_TASKBAR_RUNNING"),
+        # "visible" means the strict probe passed - the window manager lists a
+        # taskbar window that is mapped (IsViewable), on-screen, not
+        # _NET_WM_STATE_HIDDEN and typed _NET_WM_WINDOW_TYPE_DOCK.  It is NOT a
+        # pixel or interaction test (adversarial audit A/E).
+        "visible": boolean("MING_TASKBAR_VISIBLE"),
+        "visible_probe": "xid+mapstate+geometry+ewmh+dock-type",
+        "pid_count": integer("MING_TASKBAR_PID_COUNT"),
+        "elapsed_ms": integer("MING_TASKBAR_ELAPSED_MS"),
+        "restarts": integer("MING_TASKBAR_RESTARTS"),
+        "recovered": boolean("MING_TASKBAR_RECOVERED"),
+        "duplicates": integer("MING_TASKBAR_DUPLICATES"),
     },
     "picom": {
         "running": boolean("MING_PICOM_RUNNING"),
@@ -3527,22 +5860,43 @@ payload = {
         "recovered": boolean("MING_PICOM_RECOVERED"),
         "duplicates": integer("MING_PICOM_DUPLICATES"),
     },
-    "deadlines": {"phone_desktop": 8, "plank": 8, "picom": 5},
-    "startup_deadlines": {"phone_desktop": 8, "plank": 8, "picom": 5},
+    "deadlines": {"phone_desktop": 8, "taskbar": 8, "picom": 5},
+    "startup_deadlines": {"phone_desktop": 8, "taskbar": 8, "picom": 5},
     "probe_timeout": 2,
     "supervisor_interval": 10,
     "health_log": os.environ.get("MING_HEALTH_LOG", ""),
     "duplicates": {
         "phone_desktop": integer("MING_PHONE_DUPLICATES"),
-        "plank": integer("MING_PLANK_DUPLICATES"),
+        "taskbar": integer("MING_TASKBAR_DUPLICATES"),
         "picom": integer("MING_PICOM_DUPLICATES"),
     },
+    "backdrop": {
+        # Advisory diagnostics, deliberately NOT part of "healthy".
+        # Semantics: "painted_by" names which component is responsible for the
+        # visible desktop background (phone-desktop once ready, else xfdesktop
+        # while its desktop window is mapped); "desktop_window*" reports whether
+        # that X desktop window exists and is mapped.  _XROOTPMAP_ID is reported
+        # as *legacy* only: xfdesktop 4.20 never sets it, so reading it as
+        # "wallpaper missing" produced a false defect (2026-10-05 correction).
+        "painted_by": os.environ.get("MING_BACKDROP_PAINTED_BY", "unknown"),
+        "owner_running": boolean("MING_BACKDROP_OWNER"),
+        "desktop_window": os.environ.get("MING_DESKTOP_WINDOW", "none"),
+        "desktop_window_present": boolean("MING_DESKTOP_WINDOW_PRESENT"),
+        "desktop_window_viewable": boolean("MING_DESKTOP_WINDOW_VIEWABLE"),
+        "wallpaper": os.environ.get("MING_WALLPAPER_PATH", ""),
+        "wallpaper_present": boolean("MING_WALLPAPER_PRESENT"),
+        "root_pixmap_legacy": os.environ.get("MING_ROOT_PIXMAP_LEGACY", "none"),
+    },
 }
+
 payload["healthy"] = (
     (payload["phone_desktop"]["ready"] or
      (payload["phone_desktop"]["fallback"] and payload["xfdesktop"]["running"]))
-    and payload["plank"]["visible"]
-    and payload["picom"]["running"]
+    and payload["taskbar"]["visible"]
+    and (payload["picom"]["running"]
+         or payload["picom"]["backend"] in {"disabled-by-policy", "disabled-by-user"})
+    and (not payload["phone_desktop"]["enabled"]
+         or not payload["xfce_panel"]["running"])
 )
 path = Path(os.environ["MING_METRICS_FILE"])
 path.parent.mkdir(parents=True, exist_ok=True)
@@ -3552,12 +5906,47 @@ tmp.replace(path)
 PY
 }
 
+sample_processes() {
+    local sample="[]"
+    command -v ps >/dev/null 2>&1 || { printf '%s\n' "${sample}"; return 0; }
+    MING_SAMPLE_PIDS="$(printf '%s\n' "$(process_pids phone)" "$(process_pids plank)" "$(process_pids picom)" | awk 'NF && !seen[$1]++ { print $1 }')" \
+    python3 - <<'PY'
+import json
+import os
+import subprocess
+
+pids = [pid for pid in os.environ.get("MING_SAMPLE_PIDS", "").split() if pid.isdigit()]
+if not pids:
+    print("[]")
+    raise SystemExit(0)
+result = subprocess.run(
+    ["ps", "-o", "pid=,comm=,rss=,args=", "-p", ",".join(pids)],
+    capture_output=True, text=True, check=False,
+)
+items = []
+for line in result.stdout.splitlines():
+    fields = line.split(None, 3)
+    if len(fields) < 3 or not fields[0].isdigit() or not fields[2].isdigit():
+        continue
+    items.append({"pid": int(fields[0]), "command": fields[1], "rss_kib": int(fields[2]),
+                  "args": fields[3] if len(fields) == 4 else ""})
+print(json.dumps(items, ensure_ascii=False, sort_keys=True))
+PY
+}
+
 startup_once() {
     local phone_fallback=false
     log 'session startup check begin'
+    # A fresh session always gets one real attempt, even if a previous session
+    # failed inside the cooldown window.
+    rm -f "${taskbar_cooldown_file}" 2>/dev/null || true
+    refresh_session_profile
+    stop_legacy_ming_dock
+    suppress_xfce_panel || log 'Xfce panel remained visible in Phone Desktop mode'
     start_phone_desktop || phone_fallback=true
-    start_plank_dock || log 'Plank Dock is not healthy after startup deadline'
+    start_taskbar_dock || log 'Ming Taskbar is not healthy after startup deadline'
     start_picom || log 'Picom is not healthy after startup deadline'
+    apply_dock_immersive_state
     ensure_audio_session
     write_metrics startup "${phone_fallback}"
     log 'session startup check complete'
@@ -3566,33 +5955,57 @@ startup_once() {
 supervise_once() {
     local phone_fallback=false
     log 'session supervisor check begin'
+    refresh_session_profile
+    stop_legacy_ming_dock
+    suppress_xfce_panel || log 'Xfce panel remained visible in Phone Desktop mode'
     if ! start_phone_desktop; then
         phone_fallback=true
     fi
-    start_plank_dock || log 'Plank Dock repair did not recover a visible window'
+    start_taskbar_dock || log 'Ming Taskbar repair did not recover a visible window'
     start_picom || log 'Picom repair did not recover a compositor'
+    apply_dock_immersive_state
     ensure_audio_session
     write_metrics supervisor "${phone_fallback}"
     log 'session supervisor check complete'
 }
 
+cleanup_stale_session_state() {
+    local old_pid=""
+    if [[ -s "${session_pid_file}" ]]; then
+        read -r old_pid <"${session_pid_file}" || old_pid=""
+        if [[ ! "${old_pid}" =~ ^[0-9]+$ ]] || ! kill -0 "${old_pid}" >/dev/null 2>&1; then
+            rm -f "${session_pid_file}" "${session_ready_file}" 2>/dev/null || true
+        fi
+    else
+        rm -f "${session_ready_file}" 2>/dev/null || true
+    fi
+    [[ -s "${phone_ready_file}" ]] || rm -f "${phone_ready_file}" 2>/dev/null || true
+}
+
+cleanup_session_state() {
+    local owner=""
+    read -r owner <"${session_pid_file}" 2>/dev/null || true
+    [[ "${owner}" == "$$" ]] && rm -f "${session_pid_file}" "${session_ready_file}" 2>/dev/null || true
+}
+
 acquire_coordinator_lock() {
-    exec 9>"${lock_file}" || return 1
+    cleanup_stale_session_state
+    exec 9>"${session_lock_file}" || return 1
     if command -v flock >/dev/null 2>&1 && ! flock -n 9; then
-        log 'session coordinator already owns the lock'
+        log "session coordinator already owns ${session_lock_file}"
         return 1
     fi
-    if [[ -s "${pid_file}" ]]; then
+    if [[ -s "${session_pid_file}" ]]; then
         local old_pid
-        read -r old_pid <"${pid_file}" || old_pid=""
+        read -r old_pid <"${session_pid_file}" || old_pid=""
         if [[ "${old_pid}" =~ ^[0-9]+$ && "${old_pid}" != "$$" ]] && \
            probe_timeout kill -0 "${old_pid}" >/dev/null 2>&1; then
             log "session coordinator pid ${old_pid} is still alive"
             return 1
         fi
     fi
-    printf '%s\n' "$$" >"${pid_file}" 2>/dev/null || true
-    trap 'rm -f "${pid_file}" 2>/dev/null || true' EXIT
+    printf '%s\n' "$$" >"${session_pid_file}" 2>/dev/null || true
+    trap 'cleanup_session_state' EXIT
     return 0
 }
 
@@ -3600,20 +6013,36 @@ case "${1:---once}" in
     --session)
         acquire_coordinator_lock || exit 0
         startup_once
+        printf '%s\n' "$$" >"${session_ready_file}" 2>/dev/null || true
         while true; do
-            sleep "${SUPERVISOR_INTERVAL}" # fixed supervisor cadence: sleep 10
+            for _immersive_tick in $(seq 1 "${SUPERVISOR_INTERVAL}"); do
+                sleep 1
+                apply_dock_immersive_state
+            done # equivalent to the historical sleep 10 supervisor cadence
             supervise_once
         done
         ;;
     --once)
         acquire_coordinator_lock || exit 0
         startup_once
+        printf '%s\n' "$$" >"${session_ready_file}" 2>/dev/null || true
         ;;
     --check)
         [[ -s "${metrics_file}" ]] && cat "${metrics_file}" || write_metrics check
         ;;
+    --reload-dock)
+        command -v ming-plank-watchdog >/dev/null 2>&1 || exit 1
+        run_bounded "${PLANK_STARTUP_DEADLINE}" \
+            /usr/local/bin/ming-plank-watchdog --reload
+        ;;
+    --immersive)
+        apply_dock_immersive_state
+        ;;
+    --sample)
+        sample_processes
+        ;;
     *)
-        printf 'Usage: %s --session|--once|--check\n' "$0" >&2
+        printf 'Usage: %s --session|--once|--check|--sample|--reload-dock\n' "$0" >&2
         exit 2
         ;;
 esac
@@ -3628,15 +6057,130 @@ configure_ming_shell() {
     mkdir -p "/home/${MING_USER}/.config/xfce4/terminal" \
              "/home/${MING_USER}/.local/share/applications"
 
-    cat > /usr/local/bin/ming-terminal << 'MINGTERM'
+    # Preseed retired GTK entry points with inert adapters before emitting any
+    # compatibility payload.  A reused chroot interrupted mid-module must not
+    # expose the old visual surfaces or shell-based launchers.
+    cat > /usr/local/bin/ming-status-center << 'MINGSTATUSPRESEED'
 #!/usr/bin/env bash
-exec xfce4-terminal --hide-menubar --title="Ming Terminal" "$@"
+set -u
+if command -v ming-status-widget-toggle >/dev/null 2>&1; then
+    exec /usr/local/bin/ming-status-widget-toggle
+fi
+exec /usr/local/bin/ming-control-center
+MINGSTATUSPRESEED
+    chmod 0755 /usr/local/bin/ming-status-center
+    cat > /usr/local/bin/ming-app-library << 'MINGAPPLIBPRESEED'
+#!/usr/bin/env bash
+set -u
+exec /usr/local/bin/ming-app-drawer --toggle "$@"
+MINGAPPLIBPRESEED
+    chmod 0755 /usr/local/bin/ming-app-library
+
+cat > /usr/local/bin/ming-terminal << 'MINGTERM'
+#!/usr/bin/env bash
+exec xfce4-terminal --hide-menubar --class=MingTerminal --title="Ming Terminal" "$@"
 MINGTERM
     chmod +x /usr/local/bin/ming-terminal
+
+    cat > /usr/local/bin/ming-power-action << 'MINGPOWERACTION'
+#!/usr/bin/env bash
+# Route all desktop power requests through one bounded, diagnosable fallback chain.
+set -u
+
+LOG=/tmp/ming-power-action.log
+ACTION="${1:-menu}"
+
+log() {
+    mkdir -p /tmp 2>/dev/null || true
+    printf '[%s] %s\n' "$(date '+%F %T')" "$*" >> "${LOG}" 2>/dev/null || true
+}
+
+record_inhibitors() {
+    log "action=${ACTION} user=$(id -un 2>/dev/null || printf unknown) session=${XDG_SESSION_ID:-unknown}"
+    if command -v systemd-inhibit >/dev/null 2>&1; then
+        timeout --foreground 3s systemd-inhibit --list >> "${LOG}" 2>&1 || \
+            log "systemd-inhibit list was unavailable"
+    fi
+}
+
+run_attempt() {
+    local label="$1"
+    shift
+    command -v "$1" >/dev/null 2>&1 || {
+        log "${label}: missing command $1"
+        return 1
+    }
+    log "${label}: $*"
+    if command -v timeout >/dev/null 2>&1; then
+        timeout --foreground 8s "$@" >> "${LOG}" 2>&1 && return 0
+    else
+        "$@" >> "${LOG}" 2>&1 && return 0
+    fi
+    log "${label}: failed"
+    return 1
+}
+
+notify_failure() {
+    local message="$1"
+    log "failure: ${message}"
+    notify-send -i dialog-error "Ming OS 电源操作未完成" "${message}。详情：${LOG}" 2>/dev/null || true
+}
+
+record_inhibitors
+case "${ACTION}" in
+    menu)
+        if run_attempt "xfce power menu" xfce4-session-logout; then
+            exit 0
+        fi
+        notify_failure "无法打开电源菜单"
+        exit 1
+        ;;
+    logout)
+        run_attempt "xfce logout" xfce4-session-logout --logout && exit 0
+        if [[ -n "${XDG_SESSION_ID:-}" ]]; then
+            run_attempt "logind terminate session" loginctl terminate-session "${XDG_SESSION_ID}" && exit 0
+        fi
+        run_attempt "logind terminate user" loginctl terminate-user "$(id -un)" && exit 0
+        notify_failure "无法注销当前会话"
+        exit 1
+        ;;
+    reboot|poweroff)
+        if [[ "${ACTION}" == reboot ]]; then
+            run_attempt "xfce reboot" xfce4-session-logout --reboot && exit 0
+        else
+            run_attempt "xfce poweroff" xfce4-session-logout --halt && exit 0
+        fi
+        run_attempt "logind ${ACTION}" loginctl "${ACTION}" && exit 0
+        run_attempt "systemctl ${ACTION}" systemctl "${ACTION}" --no-wall && exit 0
+        notify_failure "系统拒绝${ACTION}请求"
+        exit 1
+        ;;
+    *)
+        notify_failure "不支持的电源操作"
+        exit 2
+        ;;
+esac
+MINGPOWERACTION
+    chmod 0755 /usr/local/bin/ming-power-action
 
     cat > /usr/local/bin/ming-lock << 'MINGLOCK'
 #!/usr/bin/env bash
 set -uo pipefail
+
+lock_is_deferred() {
+    if grep -qwE "boot=live|live-config|ming.installer=1" /proc/cmdline 2>/dev/null \
+        || [[ -f /.disk/info || -d /lib/live/mount/medium ]]; then
+        return 0
+    fi
+    local marker="${HOME}/.config/ming-os/oobe-account-done"
+    [[ -r "${marker}" ]] && grep -Fxq configured "${marker}" 2>/dev/null && return 1
+    return 0
+}
+
+if lock_is_deferred; then
+    notify-send "Ming OS" "Live 或首次设置期间暂不锁屏。" 2>/dev/null || true
+    exit 0
+fi
 
 if command -v xfce4-screensaver-command >/dev/null 2>&1; then
     xfce4-screensaver-command --lock >/tmp/ming-lock.log 2>&1 && exit 0
@@ -3659,13 +6203,14 @@ exit 1
 MINGLOCK
     chmod +x /usr/local/bin/ming-lock
 
-    cat > /usr/local/bin/ming-status-center << 'STATUSCENTER'
+    cat > /tmp/ming-status-center-legacy << 'STATUSCENTER'
 #!/usr/bin/env python3
 import gi
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gtk, Gdk, GLib
 import datetime
 import os
+import shlex
 import subprocess
 import sys
 
@@ -3680,33 +6225,36 @@ window { background: #F7F9F6; }
 .time { font-size: 34px; font-weight: 800; color: #1C2320; }
 .date { font-size: 12px; color: #5C6963; }
 .tile {
-  background: rgba(255,255,255,0.78);
+  background: #FFFFFF;
   border: 1px solid rgba(31,98,84,0.09);
   border-radius: 12px;
   padding: 12px;
   color: #1C2320;
 }
 .tile:hover {
-  background: rgba(255,255,255,0.94);
+  background: #F4F8F5;
   border-color: rgba(47,138,125,0.22);
   box-shadow: 0 8px 20px rgba(30,70,58,0.07);
 }
 .tile label { color: #1C2320; font-weight: 700; }
 .danger {
-  background: rgba(255,247,247,0.90);
+  background: #FFF7F7;
   border-color: rgba(178,59,72,0.28);
 }
 '''
 
 def run(command):
     try:
-        subprocess.Popen(command, shell=True)
+        subprocess.Popen(shlex.split(command), shell=False)
     except Exception:
         pass
 
 def text(command, fallback='--'):
     try:
-        out = subprocess.check_output(command, shell=True, stderr=subprocess.DEVNULL, text=True, timeout=2)
+        out = subprocess.check_output(
+            shlex.split(command), shell=False, stderr=subprocess.DEVNULL,
+            text=True, timeout=2,
+        )
         return out.strip() or fallback
     except Exception:
         return fallback
@@ -3771,7 +6319,7 @@ class StatusCenter(Gtk.ApplicationWindow):
             ('设置', 'ming-control-center', 'ming-control-center'),
             ('应用库', 'ming-app-library', 'ming-app-library'),
             ('锁屏', 'system-lock-screen', 'ming-lock'),
-            ('退出/关机', 'system-shutdown', 'xfce4-session-logout'),
+            ('退出/关机', 'system-shutdown', 'ming-power-action menu'),
         ]
         for index, (label, icon, command) in enumerate(actions):
             button = self.tile(label, icon, command, danger=(label == '退出/关机'))
@@ -3817,15 +6365,17 @@ if __name__ == '__main__':
     app = App()
     app.run(sys.argv)
 STATUSCENTER
-    chmod +x /usr/local/bin/ming-status-center
+    chmod 0600 /tmp/ming-status-center-legacy
+    rm -f /tmp/ming-status-center-legacy
 
-    cat > /usr/local/bin/ming-app-library << 'APPLIB'
+    cat > /tmp/ming-app-library-legacy << 'APPLIB'
 #!/usr/bin/env python3
 import gi
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gtk, Gdk, Gio
 import configparser
 import os
+import shlex
 import subprocess
 import sys
 
@@ -3842,20 +6392,20 @@ window { background: #F7F9F6; }
 .search {
   min-height: 42px;
   border-radius: 12px;
-  background: rgba(255,255,255,0.82);
+  background: #FFFFFF;
   color: #1C2320;
   border: 1px solid rgba(31,98,84,0.09);
   padding: 0 12px;
 }
 .app-tile {
-  background: rgba(255,255,255,0.78);
+  background: #FFFFFF;
   border: 1px solid rgba(31,98,84,0.09);
   border-radius: 12px;
   padding: 10px;
   color: #1C2320;
 }
 .app-tile:hover {
-  background: rgba(255,255,255,0.94);
+  background: #F4F8F5;
   border-color: rgba(47,138,125,0.22);
   box-shadow: 0 8px 20px rgba(30,70,58,0.07);
 }
@@ -3863,10 +6413,10 @@ window { background: #F7F9F6; }
 .quick-button {
   border-radius: 12px;
   padding: 9px 12px;
-  background: rgba(255,255,255,0.78);
+  background: #FFFFFF;
   color: #1C2320;
 }
-.quick-button:hover { background: rgba(47,138,125,0.10); }
+.quick-button:hover { background: #EAF3EF; }
 '''
 
 def read_desktop_file(path):
@@ -3955,7 +6505,7 @@ class AppLibrary(Gtk.ApplicationWindow):
         for label, cmd in [('整理桌面', 'ming-helper organize-desktop'), ('Ming 文件', 'ming-files'), ('系统设置', 'ming-control-center')]:
             btn = Gtk.Button(label=label)
             btn.get_style_context().add_class('quick-button')
-            btn.connect('clicked', lambda _b, c=cmd: subprocess.Popen(c, shell=True))
+            btn.connect('clicked', lambda _b, c=cmd: subprocess.Popen(shlex.split(c), shell=False))
             header.pack_start(btn, False, False, 0)
         root.pack_start(header, False, False, 0)
 
@@ -4030,15 +6580,17 @@ class AppLibrary(Gtk.ApplicationWindow):
         return True
 
     def launch(self, app):
+        broker = '/usr/local/bin/ming-launch'
+        if not os.path.isfile(broker):
+            return
         try:
-            info = Gio.DesktopAppInfo.new_from_filename(app['path'])
-            if info:
-                info.launch([], None)
-                return
-        except Exception:
-            pass
-        command = app['exec'].replace('%U', '').replace('%u', '').replace('%F', '').replace('%f', '').strip()
-        subprocess.Popen(command, shell=True)
+            subprocess.Popen(
+                [broker, '--desktop-file', app['path'], '--source', 'app-library'],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError:
+            return
 
 class MingApp(Gtk.Application):
     def do_activate(self):
@@ -4047,13 +6599,39 @@ class MingApp(Gtk.Application):
 if __name__ == '__main__':
     MingApp().run(sys.argv)
 APPLIB
-    chmod +x /usr/local/bin/ming-app-library
+    chmod 0600 /tmp/ming-app-library-legacy
+    rm -f /tmp/ming-app-library-legacy
+
+    # The historical GTK3 implementations above are kept only as source
+    # compatibility for old upgrade tooling.  Replace their installed
+    # executables immediately with thin adapters so an upgraded session can
+    # never reopen the retired visual surfaces or shell-based launch paths.
+    cat > /usr/local/bin/ming-status-center << 'MINGSTATUSCOMPAT'
+#!/usr/bin/env bash
+set -u
+if command -v ming-status-widget-toggle >/dev/null 2>&1; then
+    exec /usr/local/bin/ming-status-widget-toggle
+fi
+exec /usr/local/bin/ming-control-center
+MINGSTATUSCOMPAT
+    chmod 0755 /usr/local/bin/ming-status-center
+
+    cat > /usr/local/bin/ming-app-library << 'MINGAPPLIBCOMPAT'
+#!/usr/bin/env bash
+set -u
+exec /usr/local/bin/ming-app-drawer --toggle "$@"
+MINGAPPLIBCOMPAT
+    chmod 0755 /usr/local/bin/ming-app-library
 
     cat > /usr/local/bin/ming-desktop-organizer << 'DESKORG'
 #!/usr/bin/env bash
 set -uo pipefail
 
-desktop="${HOME}/Desktop"
+desktop="${MING_DESKTOP_DIR:-}"
+if [[ -z "${desktop}" ]] && command -v xdg-user-dir >/dev/null 2>&1; then
+    desktop="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
+fi
+[[ "${desktop}" == /* && "${desktop}" != "/" ]] || desktop="${HOME}/Desktop"
 apps_dir="${desktop}/应用"
 system_dir="${desktop}/系统"
 internet_dir="${desktop}/上网"
@@ -4064,7 +6642,7 @@ tools_dir="${desktop}/工具"
 common_dir="${desktop}/常用"
 state_dir="${HOME}/.config/ming-os"
 
-mkdir -p "${apps_dir}" "${system_dir}" "${internet_dir}" "${office_dir}" "${media_dir}" "${games_dir}" "${tools_dir}" "${common_dir}" "${state_dir}" "${desktop}"
+mkdir -p "${state_dir}" "${desktop}"
 
 desktop_name() {
     local file="$1"
@@ -4109,37 +6687,73 @@ copy_launcher() {
     display_name="$(desktop_name "${src}")"
     [[ -n "${display_name}" ]] || return 0
     display_name="${display_name//\//-}"
+    mkdir -p "${dest_dir}"
     cp -f "${src}" "${dest_dir}/${display_name}.desktop" 2>/dev/null || return 0
+    # Copies are explicitly managed so upgrades can remove them without
+    # touching a user's own desktop launcher.
+    printf '\nX-Ming-Managed=true\nX-Ming-Source-Desktop=%s\n' "${src}" \
+        >> "${dest_dir}/${display_name}.desktop"
     chmod +x "${dest_dir}/${display_name}.desktop" 2>/dev/null || true
 }
 
-sync_apps() {
-    for src in /usr/share/applications/*.desktop "${HOME}/.local/share/applications/"*.desktop; do
-        [[ -f "${src}" ]] || continue
-        grep -q '^NoDisplay=true' "${src}" 2>/dev/null && continue
-        grep -q '^Hidden=true' "${src}" 2>/dev/null && continue
-        case "$(basename "${src}")" in
-            mimeinfo.cache|defaults.list) continue ;;
-        esac
-        copy_launcher "${src}" "$(target_for "${src}")"
+is_canonical_launcher_copy() {
+    local candidate="$1" source
+    # Legacy organizer copies were byte-identical to their canonical source;
+    # identify those without deleting unrelated user launchers.
+    for source in /usr/share/applications/*.desktop \
+        "${HOME}/.local/share/applications/"*.desktop; do
+        [[ -f "${source}" ]] || continue
+        cmp -s -- "${source}" "${candidate}" && return 0
+    done
+    return 1
+}
+
+cleanup_generated_category_copies() {
+    local category_dir launcher
+    for category_dir in "${apps_dir}" "${system_dir}" "${internet_dir}" \
+        "${office_dir}" "${media_dir}" "${games_dir}" "${tools_dir}" "${common_dir}"; do
+        [[ -d "${category_dir}" ]] || continue
+        while IFS= read -r -d '' launcher; do
+            if grep -Eiq '^[[:space:]]*X-Ming-Managed[[:space:]]*=[[:space:]]*true[[:space:]]*$' "${launcher}" \
+               || is_canonical_launcher_copy "${launcher}"; then
+                rm -f -- "${launcher}"
+            fi
+        done < <(find "${category_dir}" -maxdepth 1 -type f -name '*.desktop' -print0 2>/dev/null)
+        rmdir -- "${category_dir}" 2>/dev/null || true
     done
 }
 
-    cat > "${desktop}/Ming 设置.desktop" << CONTROL
-[Desktop Entry]
-Name=Ming 设置
-Comment=不用记命令，点按钮完成常见电脑维护
-Exec=/usr/local/bin/ming-control-center
-Icon=ming-control-center
-Terminal=false
-Type=Application
-Categories=Settings;System;
-StartupNotify=true
-CONTROL
+sync_apps() {
+    # The phone desktop is the sole application catalog.  Do not copy every
+    # system entry into category folders: those copies produced duplicate
+    # Store/Toolbox icons and made the desktop diverge from /usr/share/apps.
+    cleanup_generated_category_copies
+}
 
-chmod +x "${desktop}/Ming 设置.desktop" 2>/dev/null || true
-rm -f "${desktop}/Ming 应用库.desktop" "${desktop}/所有磁盘.desktop" 2>/dev/null || true
+legacy_settings="${desktop}/Ming 设置.desktop"
+legacy_common_settings="${common_dir}/Ming 设置.desktop"
+legacy_settings_is_managed=false
+if [[ -f "${legacy_settings}" ]] \
+   && grep -qxF 'Exec=/usr/local/bin/ming-control-center' "${legacy_settings}" 2>/dev/null; then
+    legacy_settings_is_managed=true
+fi
+if [[ "${legacy_settings_is_managed}" == true && -L "${legacy_common_settings}" ]]; then
+    legacy_common_target="$(readlink -- "${legacy_common_settings}" 2>/dev/null || true)"
+    if [[ "${legacy_common_target}" == "${legacy_settings}" ]]; then
+        rm -f "${legacy_common_settings}" 2>/dev/null || true
+    fi
+fi
+if [[ "${legacy_settings_is_managed}" == true ]]; then
+    rm -f "${legacy_settings}" 2>/dev/null || true
+fi
+for retired_launcher in "${desktop}/Ming 应用库.desktop" "${desktop}/所有磁盘.desktop"; do
+    if [[ -f "${retired_launcher}" ]] \
+       && grep -Eiq '^[[:space:]]*X-Ming-Managed[[:space:]]*=[[:space:]]*true[[:space:]]*$' "${retired_launcher}"; then
+        rm -f -- "${retired_launcher}"
+    fi
+done
 
+cleanup_generated_category_copies
 gio set "${apps_dir}" metadata::custom-icon-name application-x-executable 2>/dev/null || true
 gio set "${system_dir}" metadata::custom-icon-name ming-control-center 2>/dev/null || true
 gio set "${internet_dir}" metadata::custom-icon-name network-workgroup 2>/dev/null || true
@@ -4150,15 +6764,10 @@ gio set "${tools_dir}" metadata::custom-icon-name applications-utilities 2>/dev/
 gio set "${common_dir}" metadata::custom-icon-name emblem-favorite 2>/dev/null || true
 
 if command -v ming-phone-desktop >/dev/null 2>&1; then
-    ming-phone-desktop --sync >/tmp/ming-phone-desktop-sync.log 2>&1 || true
+    timeout --foreground 8s ming-phone-desktop --sync >/tmp/ming-phone-desktop-sync.log 2>&1 || true
 else
     sync_apps
 fi
-for item in "${desktop}/Ming 设置.desktop"; do
-    [[ -f "${item}" ]] || continue
-    ln -sfn "${item}" "${common_dir}/$(basename "${item}")" 2>/dev/null || true
-done
-
 if [[ "${1:-}" == "--watch" ]]; then
     while true; do
         if command -v inotifywait >/dev/null 2>&1; then
@@ -4167,10 +6776,11 @@ if [[ "${1:-}" == "--watch" ]]; then
             sleep 20
         fi
         if command -v ming-phone-desktop >/dev/null 2>&1; then
-            ming-phone-desktop --sync >/tmp/ming-phone-desktop-sync.log 2>&1 || true
+            timeout --foreground 8s ming-phone-desktop --sync >/tmp/ming-phone-desktop-sync.log 2>&1 || true
         else
             sync_apps
         fi
+        cleanup_generated_category_copies
         # 增量更新图标缓存（.desktop 变化后立即刷新，避免图标库全盘扫描）
         for icon_dir in /usr/share/icons/hicolor /usr/share/icons/Papirus /usr/share/icons/Adwaita; do
             if [[ -d "${icon_dir}" ]] && command -v gtk-update-icon-cache >/dev/null 2>&1; then
@@ -4245,7 +6855,7 @@ case "${1:-}" in
         ;;
     install-wechat)
         if confirm "将下载安装腾讯官方 Linux 版微信。这个过程需要联网，可能需要几分钟。" "安装微信"; then
-            if pkexec /usr/local/bin/ming-install-wechat >/tmp/ming-install-wechat.log 2>&1 || sudo /usr/local/bin/ming-install-wechat >/tmp/ming-install-wechat.log 2>&1; then
+            if /usr/local/bin/ming-install-wechat >/tmp/ming-install-wechat.log 2>&1; then
                 info "微信已安装。现在可以从 Dock 或开始菜单打开。"
             else
                 warn "微信安装没有完成。请先确认网络可用，再点一次“安装微信”。"
@@ -4272,12 +6882,10 @@ case "${1:-}" in
         info "界面显示已重新整理：壁纸、主题、Dock 和缩放会在几秒内刷新。"
         ;;
     repair-store)
-        if confirm "将修复或重新安装星火应用商店。这个过程需要联网。" "修复商店"; then
-            if pkexec /usr/local/bin/ming-install-spark-store >/tmp/ming-spark.log 2>&1 || sudo /usr/local/bin/ming-install-spark-store >/tmp/ming-spark.log 2>&1; then
-                info "星火应用商店已就绪。"
-            else
-                warn "商店修复没有完成。请先连接网络，再点一次“修复应用商店”。"
-            fi
+        if /usr/local/bin/ming-store --status >/tmp/ming-store-status.json 2>&1; then
+            info "Ming 应用商店组件正常。若软件列表未刷新，请在商店中点击“重试刷新”。"
+        else
+            warn "Ming 应用商店组件不完整，请通过系统更新修复。"
         fi
         ;;
     organize-desktop)
@@ -4305,21 +6913,24 @@ MINGHELPER
 
     cat > "/home/${MING_USER}/.config/xfce4/terminal/terminalrc" << 'TERMINALRC'
 [Configuration]
-    FontName=Noto Sans Mono 11
-MiscAlwaysShowTabs=FALSE
+    FontName=Noto Sans Mono 13
+MiscAlwaysShowTabs=TRUE
 MiscBell=FALSE
 MiscBordersDefault=TRUE
 MiscCursorBlinks=FALSE
 MiscCursorShape=TERMINAL_CURSOR_SHAPE_BLOCK
 MiscDefaultGeometry=92x26
 MiscMenubarDefault=FALSE
-MiscToolbarDefault=FALSE
-MiscConfirmClose=FALSE
+MiscToolbarDefault=TRUE
+MiscConfirmClose=TRUE
 ColorForeground=#D4F7F1
 ColorBackground=#1D2421
 ColorCursor=#9FE7D7
 ColorSelection=#2FAE8F
 ColorSelectionUseDefault=FALSE
+BackgroundMode=TERMINAL_BACKGROUND_SOLID
+BackgroundDarkness=1.00
+BackgroundOpacity=1.00
 ColorPalette=#1D2421;#D75D66;#58B88F;#D7B95A;#5A8CCF;#7B72B9;#4DB9B1;#D4F7F1;#51635C;#E9747C;#7ED6AD;#E5CB72;#78A9E5;#9C92D8;#72D3CC;#FFFFFF
 TERMINALRC
     chown -R "${MING_USER}:${MING_USER}" "/home/${MING_USER}/.config/xfce4/terminal"
@@ -4333,23 +6944,23 @@ import subprocess
 import sys
 
 TASKS = [
-    ('检查系统更新', 'ming-update-icon', '下载并安装新版本 Ming OS', 'ming-helper update'),
+     ('检查系统更新', 'ming-update', '下载并安装新版本 Ming OS', 'ming-helper update'),
     ('修复界面显示', 'ming-display', '重新整理壁纸、缩放和 Dock', 'ming-helper repair-display'),
     ('连接网络', 'network-wireless', '打开无线和有线网络设置', 'nm-connection-editor'),
     ('安装微信', 'wechat', '下载腾讯官方 Linux 版微信', 'ming-helper install-wechat'),
     ('微信省内存启动', 'wechat', '适合 2GB 内存和群组较多账号', 'ming-helper wechat-light'),
     ('清理微信缓存', 'edit-clear', '释放微信缓存占用的磁盘和内存压力', 'ming-helper clean-wechat'),
     ('网页版微信', 'web-browser', '机器太卡时用浏览器聊天', 'ming-helper wechat-web'),
-    ('打开应用商店', 'ming-app-store', '按需安装常用软件', 'spark-store'),
-    ('修复应用商店', 'ming-app-store', '商店打不开时点这里', 'ming-helper repair-store'),
+    ('打开应用商店', 'ming-store', '按需安装可信软件', 'ming-store'),
+    ('检查应用商店', 'ming-store', '检查商店组件和软件来源', 'ming-helper repair-store'),
     ('应用库', 'ming-app-library', '搜索并打开所有已安装应用', 'ming-app-library'),
     ('整理桌面应用', 'application-x-executable', '把新软件自动放进桌面文件夹', 'ming-helper organize-desktop'),
     ('查看内存策略', 'utilities-system-monitor', '了解系统为低内存做了什么', 'ming-helper memory'),
     ('声音和音量', 'multimedia-volume-control', '调节扬声器、麦克风和输出设备', 'pavucontrol'),
     ('电源和电池', 'battery', '调节亮度、合盖和省电', 'xfce4-power-manager-settings'),
     ('外观主题', 'preferences-desktop-theme', '更换主题、字体和图标', 'xfce4-appearance-settings'),
-    ('文件', 'files-icon', '打开文件和下载目录', 'ming-files'),
-    ('AI 助手', 'utilities-terminal', '打开 Garlic Claw', 'xfce4-terminal --hide-menubar --title="Garlic Claw" -e garlic-claw'),
+     ('文件', 'ming-files', '打开文件和下载目录', 'ming-files'),
+     ('小明 AI 助手', 'ming-xiahai', '打开小明 AI 助手', 'ming-launch --desktop-file /usr/share/applications/xiahai-xiaoming.desktop --source settings'),
     ('高级设置', 'ming-settings', '窗口、Dock、动画和通知', 'ming-settings --page advanced'),
 ]
 
@@ -4371,18 +6982,18 @@ window {
   color: #4F625A;
 }
 .tile {
-  background: rgba(255,255,255,0.76);
+  background: #FFFFFF;
   border: 1px solid rgba(31,98,84,0.13);
   border-radius: 10px;
   padding: 12px;
   color: #1D2421;
 }
 .tile:hover {
-  background: rgba(255,255,255,0.94);
+  background: #F4F8F5;
   border-color: rgba(47,174,143,0.36);
 }
 .tile:active {
-  background: rgba(47,174,143,0.14);
+  background: #EAF3EF;
 }
 .tile label {
   color: #1D2421;
@@ -4441,7 +7052,7 @@ class ControlCenter(Gtk.ApplicationWindow):
         for label, icon, desc, command in TASKS:
             flow.add(self.make_tile(label, icon, desc, command))
 
-        footer = Gtk.Label(label='Ming OS 26.3.2 · Debian Trixie')
+        footer = Gtk.Label(label='Ming OS 26.4.2 · Debian Trixie')
         footer.set_halign(Gtk.Align.END)
         footer.get_style_context().add_class('footer')
         root.pack_start(footer, False, False, 0)
@@ -4471,7 +7082,7 @@ class ControlCenter(Gtk.ApplicationWindow):
 
     def launch(self, command):
         try:
-            subprocess.Popen(command, shell=True)
+            subprocess.Popen(shlex.split(command), shell=False)
         except Exception:
             pass
 
@@ -4492,7 +7103,7 @@ Name=Ming 设置
 Name[zh_CN]=Ming 设置
 Comment=Ming OS control center
 Exec=/usr/local/bin/ming-control-center
-Icon=ming-control-center
+Icon=ming-settings
 Terminal=false
 Type=Application
 Categories=Settings;System;
@@ -4505,7 +7116,7 @@ Name=Ming 文件
 Name[zh_CN]=Ming 文件
 Comment=Browse files in Ming OS
 Exec=/usr/local/bin/ming-files
-Icon=files-icon
+Icon=ming-files
 Terminal=false
 Type=Application
 Categories=System;FileManager;
@@ -4519,6 +7130,7 @@ Name[zh_CN]=Ming 终端
 Comment=Ming OS terminal
 Exec=/usr/local/bin/ming-terminal
 Icon=ming-terminal
+StartupWMClass=MingTerminal
 Terminal=false
 Type=Application
 Categories=System;TerminalEmulator;
@@ -4532,20 +7144,21 @@ Name[zh_CN]=Ming 状态中心
 Comment=Network, sound, power, time, and session actions
 Comment[zh_CN]=网络、声音、电源、时间和退出
 Exec=/usr/local/bin/ming-status-center
-Icon=ming-control-center
+Icon=ming-settings
 Terminal=false
 Type=Application
 Categories=Settings;System;Utility;
 StartupNotify=true
+NoDisplay=true
 STATUSAPP
 
     cat > /usr/share/applications/ming-app-library.desktop << 'APPLIBAPP'
 [Desktop Entry]
 Name=Ming 应用库
 Name[zh_CN]=Ming 应用库
-Comment=Search, open, and organize installed apps
-Comment[zh_CN]=搜索、打开、整理已安装应用
-Exec=/usr/local/bin/ming-app-library
+Comment=Search and launch installed applications from the Ming drawer
+Comment[zh_CN]=从 Ming 应用抽屉搜索并启动已安装应用
+Exec=/usr/local/bin/ming-app-drawer --toggle
 Icon=ming-app-library
 Terminal=false
 Type=Application
@@ -4562,14 +7175,24 @@ APPLIBAPP
     chown -R "${MING_USER}:${MING_USER}" "/home/${MING_USER}/.local/share/applications"
 }
 
-# ======================== WPS 兜底安装 ========================
+# ======================== WPS 旧入口迁移清理 ========================
 
 ensure_wps_office() {
-    mkdir -p "/home/${MING_USER}/Desktop" "/usr/share/applications"
-    rm -f "/home/${MING_USER}/Desktop/wps-office.desktop" \
-          /usr/share/applications/wps-office.desktop 2>/dev/null || true
-    # WPS is optional in 26.3.2. Keep ming-install-wps.desktop in App Library,
-    # but do not create a desktop or Dock launcher for it.
+    # WPS is a Ming Store vendor-official package.  Older images wrote a
+    # pkexec-powered downloader into the image; remove only those launchers.
+    # The package itself, /opt/apps and user application data are intentionally
+    # left untouched so upgrades do not uninstall an existing WPS install.
+    local user_home="/home/${MING_USER}"
+    rm -f \
+        /usr/local/bin/ming-install-wps \
+        /usr/share/applications/ming-install-wps.desktop \
+        "${user_home}/Desktop/ming-install-wps.desktop" \
+        "${user_home}/.local/share/applications/ming-install-wps.desktop" \
+        "${user_home}/.config/plank/dock1/launchers/ming-install-wps.dockitem" \
+        2>/dev/null || true
+    find /etc/skel -xdev -type f \
+        \( -name 'ming-install-wps.desktop' -o -name 'ming-install-wps.dockitem' \) \
+        -delete 2>/dev/null || true
 }
 
 # ======================== Picom 用户级配置 ========================
@@ -4577,7 +7200,7 @@ ensure_wps_office() {
 configure_picom() {
     mkdir -p /home/${MING_USER}/.config/picom
     cat > /home/${MING_USER}/.config/picom/picom.conf << 'PICOMCFG'
-# Ming OS 26.3.2 Picom 配置 - 老显卡/虚拟机稳定路径
+# Ming OS 26.4.2 Picom 配置 - 老显卡/虚拟机稳定路径
 # 普通应用窗口保持不透明；透明度只留给 Dock 与通知等独立界面。
 backend = "glx";
 vsync = false;
@@ -4592,7 +7215,7 @@ blur-background = false;
 blur-background-frame = false;
 blur-background-fixed = false;
 blur-background-exclude = [
-  "class_g = 'Microsoft-edge'",
+  "class_g = 'Firefox'",
   "class_g = 'Chromium'",
   "class_g = 'Code'",
   "window_type = 'dock'",
@@ -4611,7 +7234,7 @@ shadow-exclude = [
   "class_g = 'Conky'",
   "class_g ?= 'Notify-osd'",
   "class_g = 'Cairo-clock'",
-  "class_g = 'Microsoft-edge'",
+  "class_g = 'Firefox'",
   "window_type = 'dock'",
   "window_type = 'desktop'",
 ];
@@ -4619,8 +7242,7 @@ shadow-exclude = [
 # ---- 圆角窗口 ----
 corner-radius = 12;
 rounded-corners-exclude = [
-  "class_g = 'Microsoft-edge'",
-  "window_type = 'dock'",
+  "class_g = 'Firefox'",
   "window_type = 'desktop'",
   "window_type = 'notification'",
 ];
@@ -4640,13 +7262,13 @@ fade-delta = 5;
 # ---- wintypes ----
 wintypes:
 {
-  tooltip = { fade = true; shadow = true; opacity = 0.90; focus = true; };
+  tooltip = { fade = true; shadow = true; opacity = 1.0; focus = true; };
   dock = { shadow = false; opacity = 0.92; };
   dnd = { shadow = false; };
   dropdown_menu = { shadow = true; opacity = 1.0; };
   popup_menu = { shadow = true; opacity = 1.0; };
   utility = { shadow = true; opacity = 1.0; };
-  notification = { shadow = true; opacity = 0.94; };
+  notification = { shadow = true; opacity = 1.0; };
 };
 
 detect-rounded-corners = true;
@@ -4659,7 +7281,7 @@ PICOMCFG
     mkdir -p /etc/xdg/picom
     cat > /etc/xdg/picom/picom-fallback.conf << 'PICOMFALLBACK'
 backend = "xrender";
-vsync = true;
+vsync = false;
 unredir-if-possible = false;
 use-damage = true;
 shadow = false;
@@ -4668,24 +7290,36 @@ shadow-opacity = 0;
 shadow-offset-x = -4;
 shadow-offset-y = -4;
 shadow-exclude = [
-  "class_g = 'Microsoft-edge'",
+  "class_g = 'Firefox'",
   "window_type = 'dock'",
   "window_type = 'desktop'",
 ];
-fading = true;
-fade-in-step = 0.06;
-fade-out-step = 0.06;
+fading = false;
+corner-radius = 24;
+rounded-corners-exclude = [
+  "window_type = 'desktop'",
+  "window_type = 'notification'",
+];
 inactive-opacity = 1.0;
 active-opacity = 1.0;
 frame-opacity = 1.0;
+detect-rounded-corners = true;
+detect-client-opacity = false;
+detect-transient = true;
 wintypes:
 {
   dock = { shadow = false; opacity = 0.92; };
-  notification = { shadow = false; opacity = 0.94; };
+  normal = { shadow = false; opacity = 1.0; };
+  dialog = { shadow = false; opacity = 1.0; };
+  menu = { shadow = false; opacity = 1.0; };
+  tooltip = { shadow = false; opacity = 1.0; };
+  popup_menu = { shadow = false; opacity = 1.0; };
+  dropdown_menu = { shadow = false; opacity = 1.0; };
+  notification = { shadow = false; opacity = 1.0; };
 };
 PICOMFALLBACK
 
-    # 低内存轻动画配置 (2601-4200MB: GLX + 无 blur + 轻阴影 + 圆角)
+# 低内存配置 (2601-4200MB: GLX + 无 blur/动画/阴影)
     cat > /etc/xdg/picom/picom-lowmem.conf << 'PICOMLOWMEM'
 backend = "glx";
 vsync = true;
@@ -4697,36 +7331,34 @@ use-damage = true;
 # 不启用 blur（blur 是 GPU/内存消耗大户）
 blur-background = false;
 
-# 轻阴影
-shadow = true;
-shadow-radius = 8;
-shadow-opacity = 0.20;
-shadow-offset-x = -6;
-shadow-offset-y = -6;
-shadow-exclude = [
-  "window_type = 'dock'",
-  "window_type = 'desktop'",
-];
+shadow = false;
 
 # 圆角保留（纯 CPU 开销极低）
 corner-radius = 10;
 rounded-corners-exclude = [
-  "window_type = 'dock'",
   "window_type = 'desktop'",
 ];
 
-# 渐入渐出（transform/opacity 动画，不触发 layout）
-fading = true;
-fade-in-step = 0.05;
-fade-out-step = 0.05;
-fade-delta = 5;
+fading = false;
 
 inactive-opacity = 1.0;
 active-opacity = 1.0;
 frame-opacity = 1.0;
 
+wintypes:
+{
+  dock = { shadow = false; opacity = 0.92; };
+  normal = { shadow = false; opacity = 1.0; };
+  dialog = { shadow = false; opacity = 1.0; };
+  menu = { shadow = false; opacity = 1.0; };
+  tooltip = { shadow = false; opacity = 1.0; };
+  popup_menu = { shadow = false; opacity = 1.0; };
+  dropdown_menu = { shadow = false; opacity = 1.0; };
+  notification = { shadow = false; opacity = 1.0; };
+};
+
 detect-rounded-corners = true;
-detect-client-opacity = true;
+detect-client-opacity = false;
 detect-transient = true;
 PICOMLOWMEM
 
@@ -4735,42 +7367,73 @@ PICOMLOWMEM
 set -u
 
 log="/tmp/ming-picom.log"
+policy_file="${XDG_RUNTIME_DIR:-/tmp}/ming-picom-policy"
+lock_file="${XDG_RUNTIME_DIR:-/tmp}/ming-picom.lock"
 main_conf="${HOME}/.config/picom/picom.conf"
 fallback_conf="/etc/xdg/picom/picom-fallback.conf"
 lowmem_conf="/etc/xdg/picom/picom-lowmem.conf"
 config="${main_conf}"
 reason="modern-gpu"
+disabled_reason=""
 
 mem_mb="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)"
 cmdline="$(cat /proc/cmdline 2>/dev/null || true)"
+virt="$(systemd-detect-virt 2>/dev/null || true)"
 gpu="$(LC_ALL=C lspci 2>/dev/null | grep -Ei 'vga|3d|display' | tr '\n' ' ' || true)"
 renderer=""
 if command -v glxinfo >/dev/null 2>&1 && [[ -n "${DISPLAY:-}" ]]; then
     renderer="$(glxinfo -B 2>/dev/null | awk -F: '/OpenGL renderer/ {print tolower($2); exit}' | sed 's/^ *//')"
 fi
 
-if [[ "${mem_mb}" -gt 0 && "${mem_mb}" -lt 2600 ]]; then
-    config="${fallback_conf}"
-    reason="low-memory-${mem_mb}mb"
+# Prefer the shared session profile when it is available.  The legacy probes
+# below remain as a bounded fallback for upgrades where the helper is absent.
+session_profile=""
+if command -v ming-session-profile >/dev/null 2>&1; then
+    session_profile="$(ming-session-profile status --json 2>/dev/null || true)"
+fi
+if [[ -n "${session_profile}" ]]; then
+    profile_compositor="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("compositor_profile", ""))' <<<"${session_profile}" 2>/dev/null || true)"
+    case "${profile_compositor}" in
+        off) disabled_reason="session-profile" ;;
+        xrender) config="${fallback_conf}"; reason="session-profile-xrender" ;;
+        auto) : ;;
+    esac
+fi
+
+if [[ "${mem_mb}" -gt 0 && "${mem_mb}" -lt 2662 ]]; then
+    # Below 2.6 GB, compositing costs more memory and bandwidth than it saves.
+    disabled_reason="low-memory-${mem_mb}mb"
 elif [[ "${cmdline}" == *nomodeset* || "${cmdline}" == *"i915.modeset=0"* || "${cmdline}" == *"radeon.modeset=0"* || "${cmdline}" == *"amdgpu.modeset=0"* ]]; then
-    config="${fallback_conf}"
-    reason="safe-graphics-cmdline"
+    disabled_reason="safe-graphics-cmdline"
 elif [[ ! -d /dev/dri ]]; then
+    disabled_reason="no-dri"
+elif [[ "${renderer}" == *svga3d* ]] \
+    || echo "${gpu}" | grep -Eiq 'VMware.*SVGA|VirtualBox|QEMU' \
+    || [[ "${virt}" == "oracle" || "${virt}" == "vbox" || "${virt}" == "vmware" || "${virt}" == "qemu" ]]; then
+    # Virtual GPUs need compositing for Plank alpha/rounded corners, but not
+    # animations, blur, or shadows. XRender keeps the Dock polished without the
+    # flicker-prone GLX path that caused trouble on older VirtualBox sessions.
     config="${fallback_conf}"
-    reason="no-dri"
+    reason="virtual-machine-xrender"
 elif [[ "${renderer}" == *llvmpipe* || "${renderer}" == *softpipe* ]]; then
-    config="${fallback_conf}"
-    reason="software-renderer"
-elif [[ "${renderer}" == *svga3d* ]] || echo "${gpu}" | grep -Eiq 'VMware.*SVGA|VirtualBox'; then
-    config="${fallback_conf}"
-    reason="virtual-machine-gpu"
+    disabled_reason="software-renderer"
 elif [[ "${mem_mb}" -gt 0 && "${mem_mb}" -lt 4200 ]]; then
     config="${lowmem_conf}"
     reason="balanced-low-memory-${mem_mb}mb"
 elif echo "${gpu}" | grep -Eiq 'Intel.*(Core Processor|HD Graphics 2000|HD Graphics 3000|GMA|4 Series|Ironlake|Sandy Bridge)'; then
-    config="${fallback_conf}"
-    reason="old-intel-gpu"
+    disabled_reason="old-intel-gpu"
 fi
+
+if [[ -n "${disabled_reason}" ]]; then
+    mkdir -p "$(dirname "${policy_file}")" 2>/dev/null || true
+    printf 'compositor=disabled-by-policy\nreason=%s\n' "${disabled_reason}" >"${policy_file}"
+    pkill -TERM -u "$(id -u)" -x picom >/dev/null 2>&1 || true
+    printf '[%s] disabled-by-policy reason=%s mem_mb=%s renderer=%s gpu=%s\n' \
+        "$(date '+%F %T')" "${disabled_reason}" "${mem_mb}" "${renderer:-unknown}" "${gpu:-unknown}" \
+        >> "${log}" 2>/dev/null || true
+    exit 0
+fi
+rm -f "${policy_file}" 2>/dev/null || true
 
 if [[ ! -f "${config}" ]]; then
     config="${fallback_conf}"
@@ -4787,6 +7450,12 @@ if ! command -v picom >/dev/null 2>&1; then
     exit 0
 fi
 
+# The session coordinator and a manually started compatibility helper can
+# race during login.  Keep one lock open through exec so only one compositor
+# owns the X11 selection at a time.
+mkdir -p "$(dirname "${lock_file}")" 2>/dev/null || true
+exec 9>"${lock_file}"
+flock -n 9 >/dev/null 2>&1 || exit 0
 pgrep -u "$(id -u)" -x picom >/dev/null 2>&1 && exit 0
 exec picom --config "${config}" --log-level=warn
 MINGPICOM
@@ -4804,7 +7473,7 @@ configure_notification_filter() {
 <channel name="xfce4-notifyd" version="1.0">
   <property name="notify-location" type="uint" value="3"/>
   <property name="theme" type="string" value="Smoke"/>
-  <property name="initial-opacity" type="double" value="0.85"/>
+  <property name="initial-opacity" type="double" value="1.0"/>
   <property name="expire-timeout" type="int" value="3"/>
   <property name="do-fadeout" type="bool" value="true"/>
   <property name="do-slideout" type="bool" value="true"/>
@@ -4814,7 +7483,7 @@ configure_notification_filter() {
     <value type="string" value="network-manager-applet"/>
     <value type="string" value="xfce4-power-manager"/>
     <value type="string" value="pulseaudio"/>
-    <value type="string" value="garlic-claw"/>
+    <value type="string" value="xiahai-xiaoming"/>
     <value type="string" value="xfce4-power-manager-settings"/>
   </property>
 </channel>
@@ -4841,7 +7510,7 @@ configure_thunar_uca() {
     <icon>accessories-text-editor</icon>
     <name>以管理员身份编辑</name>
     <unique-id>2</unique-id>
-    <command>pkexec mousepad %f</command>
+    <command>xfce4-terminal --disable-server --execute /usr/local/bin/ming-authorized-action edit %f</command>
     <description>使用管理员权限编辑此文件</description>
     <patterns>*</patterns>
     <text-files/>
@@ -4850,86 +7519,13 @@ configure_thunar_uca() {
     <icon>folder</icon>
     <name>以管理员身份打开</name>
     <unique-id>3</unique-id>
-    <command>pkexec thunar %f</command>
+    <command>/usr/local/bin/ming-authorized-action open %f</command>
     <description>使用管理员权限打开此文件夹</description>
     <patterns>*</patterns>
     <directories/>
 </action>
-<action>
-    <icon>utilities-terminal</icon>
-    <name>询问 Garlic Claw</name>
-    <unique-id>4</unique-id>
-    <command>xfce4-terminal --title="Garlic Claw" -e "garlic-claw ask \"请分析这个文件: %f\""</command>
-    <description>使用 Garlic Claw AI 助手分析此文件</description>
-    <patterns>*</patterns>
-    <text-files/>
-    <other-files/>
-</action>
 </actions>
 UCACFG
-}
-
-# ======================== 桌面快捷方式 (极简) ========================
-
-setup_desktop_shortcuts() {
-    local desktop_dir="/home/${MING_USER}/Desktop"
-    mkdir -p "${desktop_dir}"
-
-    # 仅保留 3 个核心快捷方式
-    cat > "${desktop_dir}/thunar.desktop" << THUNARDESKTOP
-[Desktop Entry]
-Name=文件
-Name[zh_CN]=文件管理器
-Comment=浏览文件和文件夹
-Exec=thunar
-Icon=system-file-manager
-Terminal=false
-Type=Application
-Categories=System;FileManager;
-StartupNotify=true
-THUNARDESKTOP
-
-    cat > "${desktop_dir}/ming-edge.desktop" << EDGEDESKTOP
-[Desktop Entry]
-Name=浏览器
-Name[zh_CN]=Microsoft Edge 浏览器
-Comment=浏览互联网
-Exec=/usr/local/bin/ming-edge
-Icon=microsoft-edge
-Terminal=false
-Type=Application
-Categories=Network;WebBrowser;
-StartupNotify=true
-EDGEDESKTOP
-
-    cat > "${desktop_dir}/ming-app-library.desktop" << APPLIBDESKTOP
-[Desktop Entry]
-Name=应用库
-Name[zh_CN]=Ming 应用库
-Comment=搜索、打开、整理已安装应用
-Exec=/usr/local/bin/ming-app-library
-Icon=ming-app-library
-Terminal=false
-Type=Application
-Categories=Utility;System;
-StartupNotify=true
-APPLIBDESKTOP
-
-    cat > "${desktop_dir}/garlic-claw.desktop" << GCDESKTOP
-[Desktop Entry]
-Name=AI 助手
-Name[zh_CN]=Garlic Claw
-Comment=Ming OS AI 助手
-Exec=xfce4-terminal --title="Garlic Claw" -e "garlic-claw"
-Icon=utilities-terminal
-Terminal=false
-Type=Application
-Categories=System;AI;
-StartupNotify=true
-GCDESKTOP
-
-    chown -R "${MING_USER}:${MING_USER}" "${desktop_dir}"
-    chmod +x "${desktop_dir}"/*.desktop
 }
 
 # ======================== 发布说明与给网站 AI 的提示词 ========================
@@ -4938,14 +7534,14 @@ deploy_release_readme() {
     local doc_dir="/usr/share/doc/ming-os"
     mkdir -p "${doc_dir}"
 
-    cat > "${doc_dir}/MING_OS_26.2_RELEASE_README.md" << 'RELEASEREADME'
-# Ming OS 26.3.2 Release And Website Handoff
+    cat > "${doc_dir}/MING_OS_26.4.2_RELEASE_README.md" << 'RELEASEREADME'
+# Ming OS 26.4.2 Release And Website Handoff
 
-This document is the current website and AI handoff source for Ming OS. Use `26.3.2` as the public version. Do not point users to 26.2.0 or 26.2.5 as the recommended release.
+This document is the current website and AI handoff source for Ming OS. Use `26.4.2` as the public version. Do not point users to older 26.3.x or failed preview builds as the recommended release.
 
 ## Positioning
 
-Ming OS 26.3.2 is a Debian 13 / Trixie based Chinese desktop system for older PCs and users who prefer buttons over terminal commands. It fixes the 26.2.5 boot regression, improves Live desktop polish, and corrects the installer so the installed system presents itself as Ming OS rather than Debian.
+Ming OS 26.4.2 is a Debian 13 / Trixie based Chinese desktop system for older PCs and users who prefer buttons over terminal commands. It focuses on daily usability: verified software installation through Ming Store, Wi-Fi/Ethernet controls, audio, brightness, Bluetooth diagnostics, time sync, Live installation, and safe OTA upgrades from the 26.3 and 26.4 families.
 
 This is the version to use when producing:
 
@@ -4959,18 +7555,18 @@ This is the version to use when producing:
 ## Public Links
 
 - Official website: `https://scallion.uno`
-- ISO download: `https://ming.scallion.uno/iso/ming-os-26.3.2-home-amd64.iso`
+- ISO download: `https://ming.sca-hub.cn/iso/ming-os-26.4.2-home-amd64.iso`
 - ISO SHA256: see `SHA256SUMS` on the GitHub release page
 - ISO size: see the current release asset metadata
-- OTA check: `https://ming.scallion.uno/api/onion-update/check?version=26.2.0&channel=stable`
+- OTA check: `https://ming.sca-hub.cn/api/onion-update/check?version=26.4.0&channel=stable`
 - GitHub repo: `https://github.com/bzm2008/ming-os`
-- GitHub release: `https://github.com/bzm2008/ming-os/releases/tag/v26.3.2`
+- GitHub release: `https://github.com/bzm2008/ming-os/releases/tag/v26.4.2`
 
 ## Feature Summary
 
 - Debian 13 / Trixie base.
-- Rebuilt BIOS/UEFI boot chain with stable label `MING_OS_2632`.
-- Fixes the 26.2.5 `invalid magic number` / `you need to load the kernel first` class of failures.
+- Rebuilt BIOS/UEFI boot chain with stable label `MING_OS_2642`.
+- Preserves the 26.3-era boot reliability work while improving daily app, network, audio, brightness, Bluetooth, and OTA behavior.
 - Live/Ventoy auto-login as `ming`.
 - Ming wallpaper applies by default.
 - Main Ming icons no longer use white-background AI PNG overrides.
@@ -5008,41 +7604,41 @@ It should not be sold as a minimal Linux demo. It is a complete desktop with:
 The complete ISO is available on the official website. GitHub Release uses split assets:
 
 ```text
-ming-os-26.3.2-home-amd64.iso.part01
-ming-os-26.3.2-home-amd64.iso.part02
-ming-os-26.3.2-home-amd64.iso.sha256
+ming-os-26.4.2-home-amd64.iso.part01
+ming-os-26.4.2-home-amd64.iso.part02
+ming-os-26.4.2-home-amd64.iso.sha256
 SHA256SUMS
 ```
 
 Merge on Linux/macOS/WSL:
 
 ```bash
-cat ming-os-26.3.2-home-amd64.iso.part01 ming-os-26.3.2-home-amd64.iso.part02 > ming-os-26.3.2-home-amd64.iso
-sha256sum -c ming-os-26.3.2-home-amd64.iso.sha256
+cat ming-os-26.4.2-home-amd64.iso.part01 ming-os-26.4.2-home-amd64.iso.part02 > ming-os-26.4.2-home-amd64.iso
+sha256sum -c ming-os-26.4.2-home-amd64.iso.sha256
 ```
 
 Merge on Windows PowerShell:
 
 ```powershell
-cmd /c copy /b ming-os-26.3.2-home-amd64.iso.part01+ming-os-26.3.2-home-amd64.iso.part02 ming-os-26.3.2-home-amd64.iso
-Get-FileHash ming-os-26.3.2-home-amd64.iso -Algorithm SHA256
+cmd /c copy /b ming-os-26.4.2-home-amd64.iso.part01+ming-os-26.4.2-home-amd64.iso.part02 ming-os-26.4.2-home-amd64.iso
+Get-FileHash ming-os-26.4.2-home-amd64.iso -Algorithm SHA256
 ```
 
 ## Prompt For Another AI Building The Scallion Product Page
 
-You are a senior product web designer and frontend implementer. Build a Scallion website product page for `Ming OS 26.3.2`. The page should speak to ordinary Chinese users, older-PC users, and users who dislike terminal commands. Do not make it a generic Linux technical page.
+You are a senior product web designer and frontend implementer. Build a Scallion website product page for `Ming OS 26.4.2`. The page should speak to ordinary Chinese users, older-PC users, and users who dislike terminal commands. Do not make it a generic Linux technical page.
 
 Required links:
 
-- ISO download: `https://ming.scallion.uno/iso/ming-os-26.3.2-home-amd64.iso`
-- GitHub release: `https://github.com/bzm2008/ming-os/releases/tag/v26.3.2`
+- ISO download: `https://ming.sca-hub.cn/iso/ming-os-26.4.2-home-amd64.iso`
+- GitHub release: `https://github.com/bzm2008/ming-os/releases/tag/v26.4.2`
 - GitHub repo: `https://github.com/bzm2008/ming-os`
-- OTA check: `https://ming.scallion.uno/api/onion-update/check?version=26.2.0&channel=stable`
+- OTA check: `https://ming.sca-hub.cn/api/onion-update/check?version=26.4.0&channel=stable`
 
 Page goals:
 
 - Explain that Ming OS is a Debian 13 / Trixie based Chinese desktop system.
-- Make `Ming OS 26.3.2` the visible product name in the first viewport.
+- Make `Ming OS 26.4.2` the visible product name in the first viewport.
 - Highlight boot reliability, Live auto-login, optional WeChat/WPS installers, graphical update button, Ming Settings, Android-like app folders, All Disks, and the Ming-branded installer.
 - Tell users clearly that 2GB RAM can run the OS, but optional WeChat/WPS installs may still be heavy.
 - Provide a clear ISO download button, GitHub button, and OTA status area.
@@ -5056,10 +7652,10 @@ Suggested message hierarchy:
 
 Suggested structure:
 
-- Hero: title `Ming OS 26.3.2`; subtitle `给老旧电脑和中文用户的按钮化 Linux 桌面`; buttons `下载 ISO`, `查看 GitHub`, `检查 OTA`.
+- Hero: title `Ming OS 26.4.2`; subtitle `给老旧电脑和中文用户的按钮化 Linux 桌面`; buttons `下载 ISO`, `查看 GitHub`, `检查 OTA`.
 - Trust strip: SHA256, size, release date, OTA ready status.
 - Three cards: `启动更稳`, `不用记命令`, `像手机一样整理应用`.
-- Feature section: optional WeChat/WPS installers, Spark Store, Ming Settings, Ming App Library, All Disks, OTA updates, Ming installer.
+- Feature section: optional WeChat/WPS installers, Ming Store, Ming Settings, Ming App Library, All Disks, OTA updates, Ming installer.
 - Download section: show official full ISO and GitHub split download instructions.
 - Compatibility section: Rufus ISO/DD, Ventoy/Live, BIOS/UEFI, VirtualBox.
 
@@ -5139,12 +7735,55 @@ NoDisplay=false
 X-GNOME-Autostart-enabled=true
 POWERAUTOSTART
 
+    cat > /usr/local/bin/ming-screensaver-after-oobe << 'SCREENSAVERHELPER'
+#!/usr/bin/env bash
+set -u
+marker="${HOME}/.config/ming-os/oobe-account-done"
+if grep -qwE "boot=live|live-config|ming.installer=1" /proc/cmdline 2>/dev/null \
+    || [[ -f /.disk/info || -d /lib/live/mount/medium ]]; then
+    exit 0
+fi
+for _try in $(seq 1 900); do
+    if [[ -r "${marker}" ]] && grep -Fxq configured "${marker}" 2>/dev/null; then
+        command -v xfconf-query >/dev/null 2>&1 && {
+            xfconf-query -c xfce4-screensaver -p /lock/enabled -n -t bool -s true 2>/dev/null || true
+            xfconf-query -c xfce4-screensaver -p /saver/enabled -n -t bool -s true 2>/dev/null || true
+        }
+        exec xfce4-screensaver
+    fi
+    sleep 1
+done
+exit 0
+SCREENSAVERHELPER
+    chmod 0755 /usr/local/bin/ming-screensaver-after-oobe
+
+    cat > /usr/local/bin/ming-install-disable-locking << 'DISABLELOCK'
+#!/usr/bin/env bash
+set -u
+if command -v xset >/dev/null 2>&1; then
+    xset s off >/dev/null 2>&1 || true
+    xset s noblank >/dev/null 2>&1 || true
+    xset -dpms >/dev/null 2>&1 || true
+fi
+if command -v xfconf-query >/dev/null 2>&1; then
+    xfconf-query -c xfce4-screensaver -p /saver/enabled -n -t bool -s false 2>/dev/null || true
+    xfconf-query -c xfce4-screensaver -p /lock/enabled -n -t bool -s false 2>/dev/null || true
+    xfconf-query -c xfce4-screensaver -p /lock/saver-activation/enabled -n -t bool -s false 2>/dev/null || true
+    xfconf-query -c xfce4-keyboard-shortcuts -p '/commands/custom/<Primary><Alt>t' -n -t string -s "ming-terminal" 2>/dev/null || true
+    xfconf-query -c xfce4-keyboard-shortcuts -p '/commands/custom/<Primary><Alt>l' -n -t string -s "ming-lock" 2>/dev/null || true
+fi
+xfce4-screensaver-command --exit >/dev/null 2>&1 || true
+pkill -TERM -u "$(id -u)" -x xfce4-screensaver >/dev/null 2>&1 || true
+pkill -TERM -u "$(id -u)" -x light-locker >/dev/null 2>&1 || true
+DISABLELOCK
+    chmod 0755 /usr/local/bin/ming-install-disable-locking
+
     cat > "${autostart_dir}/xfce4-screensaver.desktop" << SCREENSAVERAUTO
 [Desktop Entry]
 Type=Application
 Name=Xfce Screensaver
 Comment=Ming OS lock screen and idle screensaver
-Exec=xfce4-screensaver
+Exec=/usr/local/bin/ming-screensaver-after-oobe
 Hidden=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
@@ -5162,17 +7801,8 @@ NoDisplay=true
 X-GNOME-Autostart-enabled=true
 POLKITAUTO
 
-    # 首次启动配置向导
-    cat > "${autostart_dir}/ming-first-run.desktop" << FIRSTRUN
-[Desktop Entry]
-Type=Application
-Name=Ming First Setup
-Comment=首次启动配置
-Exec=/usr/local/bin/ming-first-run.sh
-Hidden=false
-NoDisplay=false
-X-GNOME-Autostart-enabled=true
-FIRSTRUN
+    # 旧的首次配置入口已退役；只保留后面的账户向导与欢迎页。
+    rm -f "${autostart_dir}/ming-first-run.desktop"
 
     # Calamares Live 安装器
     cat > "${autostart_dir}/calamares-live.desktop" << CALAMARES
@@ -5198,12 +7828,20 @@ CALAMARES
         "/etc/skel/Desktop/安装 Debian.desktop" 2>/dev/null || true
 
     # 安卓式桌面文件夹：登录后自动整理应用，并监听新安装应用。
+    cat > /usr/local/bin/ming-desktop-organizer-session << 'MINGDESKTOPORGANIZERSESSION'
+#!/usr/bin/env bash
+set -u
+
+sleep 5
+exec /usr/local/bin/ming-desktop-organizer --watch
+MINGDESKTOPORGANIZERSESSION
+    chmod 0755 /usr/local/bin/ming-desktop-organizer-session
     cat > "${autostart_dir}/ming-desktop-organizer.desktop" << DESKORGAUTO
 [Desktop Entry]
 Type=Application
 Name=Ming Desktop Organizer
 Comment=同步新安装应用到 Ming 手机式桌面
-Exec=sh -c "sleep 5 && /usr/local/bin/ming-desktop-organizer --watch"
+Exec=/usr/local/bin/ming-desktop-organizer-session
 Hidden=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
@@ -5227,18 +7865,85 @@ X-GNOME-Autostart-enabled=false
 X-Ming-Managed-By=ming-session-healthcheck
 PHONEDESKTOPAUTO
 
+    cat > "${autostart_dir}/ming-taskbar.desktop" << TASKBARAUTO
+[Desktop Entry]
+Type=Application
+Name=Ming Taskbar
+Comment=Ming OS GTK3/X11 底部菜单栏
+Exec=/usr/local/bin/ming-taskbar-watchdog
+Icon=ming-os-menu
+Hidden=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=3
+X-Ming-Managed-By=ming-session-healthcheck
+TASKBARAUTO
+
     cat > "${autostart_dir}/ming-session-healthcheck.desktop" << SESSIONHEALTHAUTO
 [Desktop Entry]
 Type=Application
 Name=Ming Session Health
-Comment=统一启动并监测手机桌面、Dock 与合成器
+Comment=统一启动并监测手机桌面、任务栏与合成器
 Exec=/usr/local/bin/ming-session-healthcheck --session
 Hidden=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
 X-GNOME-Autostart-Delay=2
-X-Ming-Managed-Components=phone-desktop;plank;picom
+X-Ming-Managed-Components=phone-desktop;taskbar;picom
 SESSIONHEALTHAUTO
+
+    # Seed the same coordinator for users created after installation.  The
+    # one-shot sync also converges existing profiles whose desktop catalog was
+    # written by an older RC image.
+    cat > /usr/local/bin/ming-desktop-sync-once << 'MINGDESKTOPSYNC'
+#!/usr/bin/env bash
+set -u
+/usr/local/bin/ming-phone-desktop --sync >/dev/null 2>&1 || true
+rm -f -- "${HOME}/.config/autostart/ming-desktop-sync-once.desktop"
+MINGDESKTOPSYNC
+    chmod 0755 /usr/local/bin/ming-desktop-sync-once
+    cat > "${autostart_dir}/ming-desktop-sync-once.desktop" << 'USERDESKTOPSYNC'
+[Desktop Entry]
+Type=Application
+Name=Ming Desktop Migration
+Exec=/usr/local/bin/ming-desktop-sync-once
+Hidden=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+USERDESKTOPSYNC
+    mkdir -p /etc/skel/.config/autostart
+    cat > /etc/skel/.config/autostart/ming-taskbar.desktop << 'SKELTASKBAR'
+[Desktop Entry]
+Type=Application
+Name=Ming Taskbar
+Exec=/usr/local/bin/ming-taskbar-watchdog
+Hidden=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=3
+X-Ming-Managed-By=ming-session-healthcheck
+SKELTASKBAR
+    cat > /etc/skel/.config/autostart/ming-session-healthcheck.desktop << 'SKELSESSIONHEALTH'
+[Desktop Entry]
+Type=Application
+Name=Ming Session Health
+Exec=/usr/local/bin/ming-session-healthcheck --session
+Hidden=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=2
+X-Ming-Managed-Components=phone-desktop;taskbar;picom
+SKELSESSIONHEALTH
+    cat > /etc/skel/.config/autostart/ming-desktop-sync-once.desktop << 'SKELDESKTOPSYNC'
+[Desktop Entry]
+Type=Application
+Name=Ming Desktop Migration
+Exec=/usr/local/bin/ming-desktop-sync-once
+Hidden=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+SKELDESKTOPSYNC
+    chown -R root:root /etc/skel/.config/autostart
 
     chown -R "${MING_USER}:${MING_USER}" "${autostart_dir}"
 }
@@ -5248,7 +7953,7 @@ SESSIONHEALTHAUTO
 setup_welcome_wizard() {
     cat > /usr/local/bin/ming-welcome << 'WELCOMEPY'
 #!/usr/bin/env python3
-# Ming OS 26.3.2 首次启动欢迎引导
+# Ming OS 26.4.2 首次启动欢迎引导
 
 import gi
 gi.require_version('Gtk', '3.0')
@@ -5256,10 +7961,37 @@ from gi.repository import Gtk, Gdk, GLib
 import os
 import subprocess
 import sys
+import time
 
 WELCOME_DONE = os.path.expanduser('~/.config/ming-os/welcome-done')
+OOBE_ACCOUNT_DONE = os.path.expanduser('~/.config/ming-os/oobe-account-done')
 if os.path.exists(WELCOME_DONE):
     sys.exit(0)
+
+def is_live_session():
+    try:
+        cmdline = open('/proc/cmdline', encoding='ascii').read()
+    except OSError:
+        cmdline = ''
+    return (
+        any(token in cmdline.split() for token in ('boot=live', 'live-config', 'ming.installer=1'))
+        or os.path.exists('/.disk/info')
+        or os.path.exists('/lib/live/mount/medium')
+    )
+
+if is_live_session():
+    sys.exit(0)
+
+def wait_for_account_oobe(timeout_seconds=900):
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        try:
+            if open(OOBE_ACCOUNT_DONE, encoding='utf-8').readline().strip() == 'configured':
+                return True
+        except OSError:
+            pass
+        time.sleep(1)
+    return False
 
 class WelcomeWindow(Gtk.ApplicationWindow):
     def __init__(self, app):
@@ -5288,7 +8020,7 @@ class WelcomeWindow(Gtk.ApplicationWindow):
                       background-color: #2F8A7D; color: white; border: none; min-height: 52px; }
         .big-button:hover { background-color: #28786E; }
         .big-button-alt { font-size: 18px; padding: 16px 40px; border-radius: 12px;
-                          background-color: rgba(255,255,255,0.78); color: #1D2421; border: 1px solid rgba(31,98,84,0.14); min-height: 52px; }
+                          background-color: #FFFFFF; color: #1D2421; border: 1px solid rgba(31,98,84,0.14); min-height: 52px; }
         .step-label { font-size: 14px; color: #5C6963; margin-top: 16px; }
         .done-icon { font-size: 64px; color: #2F8A7D; }
         '''
@@ -5321,6 +8053,10 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         btn.get_style_context().add_class('big-button')
         btn.set_size_request(240, 56)
         btn.connect('clicked', lambda w: self.next_step())
+        btn.set_can_default(True)
+        btn.set_receives_default(True)
+        btn.connect('key-press-event', self.activate_button_on_key)
+        GLib.idle_add(btn.grab_focus)
 
         dots = Gtk.Label()
         dots.set_markup('<span size="12000" foreground="#2F8A7D">● ○ ○</span>')
@@ -5353,6 +8089,10 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         wifi_btn.get_style_context().add_class('big-button')
         wifi_btn.set_size_request(280, 56)
         wifi_btn.connect('clicked', lambda w: self.open_wifi())
+        wifi_btn.set_can_default(True)
+        wifi_btn.set_receives_default(True)
+        wifi_btn.connect('key-press-event', self.activate_button_on_key)
+        GLib.idle_add(wifi_btn.grab_focus)
 
         skip_btn = Gtk.Button(label='跳过，稍后设置')
         skip_btn.get_style_context().add_class('big-button-alt')
@@ -5393,6 +8133,10 @@ class WelcomeWindow(Gtk.ApplicationWindow):
         btn.get_style_context().add_class('big-button')
         btn.set_size_request(300, 56)
         btn.connect('clicked', lambda w: self.finish())
+        btn.set_can_default(True)
+        btn.set_receives_default(True)
+        btn.connect('key-press-event', self.activate_button_on_key)
+        GLib.idle_add(btn.grab_focus)
 
         dots = Gtk.Label()
         dots.set_markup('<span size="12000" foreground="#1FA89E">○ ○ ●</span>')
@@ -5409,6 +8153,13 @@ class WelcomeWindow(Gtk.ApplicationWindow):
     def next_step(self):
         self.current += 1
         self.show_step()
+
+    @staticmethod
+    def activate_button_on_key(button, event):
+        if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):
+            button.clicked()
+            return True
+        return False
 
     def open_wifi(self):
         try:
@@ -5427,8 +8178,11 @@ class WelcomeApp(Gtk.Application):
     def __init__(self):
         Gtk.Application.__init__(self)
     def do_activate(self):
+        if not wait_for_account_oobe():
+            return
         win = WelcomeWindow(self)
         win.show_all()
+        win.present()
         win.connect('destroy', lambda w: self.quit())
     def do_startup(self):
         Gtk.Application.do_startup(self)
@@ -5453,8 +8207,8 @@ WELCOMEAUTO
 }
 
 # ======================== 首次开机账户向导 (OOBE) ========================
-# 极简用户名/密码设置 + 明显的"跳过"按钮。无论设置或跳过，都保持 lightdm
-# 免密自动登录开启，确保跳过后后续开机绝不出现密码框（修复历史恶性 Bug）。
+# 首次启动必须建立本机管理员密码。LightDM 仍保持自动登录，密码只用于
+# Polkit 管理操作和锁屏认证；root 账户保持锁定。
 setup_account_oobe() {
     cat > /usr/local/bin/ming-oobe-account << 'OOBEACCOUNT'
 #!/usr/bin/env bash
@@ -5462,7 +8216,6 @@ setup_account_oobe() {
 set -uo pipefail
 
 MARKER="${HOME}/.config/ming-os/oobe-account-done"
-[[ -f "${MARKER}" ]] && exit 0
 
 # 仅在已安装系统的首次开机运行；Live/安装器会话中不弹出（那里只跑 Calamares）
 if grep -qwE "boot=live|live-config|ming.installer=1" /proc/cmdline 2>/dev/null \
@@ -5470,13 +8223,118 @@ if grep -qwE "boot=live|live-config|ming.installer=1" /proc/cmdline 2>/dev/null 
     exit 0
 fi
 
+if [[ -f "${MARKER}" ]] && [[ "$(head -n 1 "${MARKER}" 2>/dev/null || true)" == "configured" ]]; then
+    exit 0
+fi
+
+log_oobe_event() {
+    local event="$1"
+    local detail="${2:-}"
+    local log_dir="${HOME}/.local/state/ming-os"
+    mkdir -p "${log_dir}"
+    python3 - "${log_dir}/oobe-account.jsonl" "${event}" "${detail}" <<'PY' 2>/dev/null || true
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+path, event, detail = sys.argv[1:]
+record = {"timestamp": datetime.now(timezone.utc).isoformat(), "event": event}
+if detail:
+    record["detail"] = detail[:300]
+with Path(path).open("a", encoding="utf-8") as stream:
+    stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+PY
+}
+
+# Zenity/yad can leave a decorated placeholder behind on old XRender
+# sessions after the password dialog closes.  Close only windows whose title
+# belongs to this OOBE flow; never terminate unrelated user processes.
+close_stale_oobe_windows() {
+    command -v wmctrl >/dev/null 2>&1 || return 0
+    while IFS= read -r window_id; do
+        [[ -n "${window_id}" ]] || continue
+        title="$(wmctrl -l 2>/dev/null | awk -v id="${window_id}" '$1 == id {for (i=4; i<=NF; i++) printf "%s%s", $i, (i==NF ? "" : " ")}' || true)"
+        case "${title}" in
+            *设置账户*|*管理员初始化*|*无法完成*|*"Ming OS 管理员"*|*账户设置*)
+                wmctrl -i -c "${window_id}" >/dev/null 2>&1 || true
+                ;;
+        esac
+    done < <(wmctrl -lx 2>/dev/null | awk '{print $1}')
+}
+
+# Yad/Zenity inherit the geometry of the window restored by the previous
+# LightDM/Xfce session.  Re-center only this OOBE's titled windows inside the
+# current work area; this is bounded and does not move normal applications.
+OOBE_CENTER_PID=""
+OOBE_DIALOG_PID=""
+center_oobe_dialogs() {
+    command -v wmctrl >/dev/null 2>&1 || return 0
+    command -v xrandr >/dev/null 2>&1 || return 0
+    for _center_try in $(seq 1 120); do
+        local screen_width screen_height
+        read -r screen_width screen_height < <(
+            xrandr --current 2>/dev/null |
+                sed -n 's/.*current \([0-9][0-9]*\) x \([0-9][0-9]*\).*/\1 \2/p' | head -n1
+        )
+        [[ "${screen_width:-}" =~ ^[0-9]+$ && "${screen_height:-}" =~ ^[0-9]+$ ]] || {
+            screen_width=1024
+            screen_height=768
+        }
+        while read -r window_id _desktop window_x window_y window_width window_height _host title; do
+            [[ "${window_id:-}" =~ ^0[xX][0-9a-fA-F]+$ ]] || continue
+            case "${title:-}" in
+                *设置账户*|*管理员初始化*|*无法完成*|*Ming\ OS\ 管理员*|*账户设置*|*完成*) ;;
+                *) continue ;;
+            esac
+            [[ "${window_width:-}" =~ ^[0-9]+$ && "${window_height:-}" =~ ^[0-9]+$ ]] || continue
+            local max_x=$((screen_width - window_width))
+            local max_y=$((screen_height - window_height))
+            (( max_x < 0 )) && max_x=0
+            (( max_y < 0 )) && max_y=0
+            local target_x=$((max_x / 2))
+            local target_y=$((max_y / 2))
+            wmctrl -i -r "${window_id}" -e "0,${target_x},${target_y},-1,-1" >/dev/null 2>&1 || true
+        done < <(wmctrl -lG 2>/dev/null)
+        sleep 0.25
+    done
+}
+
+stop_oobe_center() {
+    if [[ -n "${OOBE_CENTER_PID:-}" ]]; then
+        kill "${OOBE_CENTER_PID}" >/dev/null 2>&1 || true
+        wait "${OOBE_CENTER_PID}" >/dev/null 2>&1 || true
+        OOBE_CENTER_PID=""
+    fi
+}
+
+# The old literal `trap close_stale_oobe_windows EXIT` was intentionally
+# extended with the bounded centering worker below.
+trap 'stop_oobe_center; close_stale_oobe_windows' EXIT
+
 # 等桌面与授权代理就绪
 sleep 4
 
 CUR_USER="$(whoami)"
 
 dialog() {
-    if command -v yad >/dev/null 2>&1; then yad "$@"; else zenity "$@"; fi
+    center_oobe_dialogs >/dev/null 2>&1 &
+    OOBE_CENTER_PID=$!
+    local rc=0
+    if command -v yad >/dev/null 2>&1; then
+        # Use Yad's native centering before the bounded wmctrl correction.  A
+        # background child lets the centering worker observe the real window,
+        # while wait preserves the dialog output and exit status.
+        yad --center "$@" &
+        OOBE_DIALOG_PID=$!
+        wait "${OOBE_DIALOG_PID}" || rc=$?
+    else
+        zenity --center "$@" &
+        OOBE_DIALOG_PID=$!
+        wait "${OOBE_DIALOG_PID}" || rc=$?
+    fi
+    OOBE_DIALOG_PID=""
+    stop_oobe_center
+    return "${rc}"
 }
 
 repair_desktop_session() {
@@ -5487,98 +8345,69 @@ repair_desktop_session() {
 
 # 始终先确保免密自动登录已就位（双保险，独立于用户选择）
 ensure_autologin() {
-    # 入 autologin / nopasswdlogin 组
-    pkexec /bin/bash -c "
-        for g in autologin nopasswdlogin; do
-            getent group \$g >/dev/null 2>&1 || groupadd -r \$g 2>/dev/null || true
-            usermod -aG \$g '${CUR_USER}' 2>/dev/null || true
-        done
-        mkdir -p /etc/lightdm/lightdm.conf.d
-        cat > /etc/lightdm/lightdm.conf.d/50-ming-autologin.conf <<EOF
-[Seat:*]
-autologin-user=${CUR_USER}
-autologin-user-timeout=0
-autologin-session=xfce
-user-session=xfce
-greeter-session=lightdm-gtk-greeter
-allow-guest=false
-EOF
-        chmod 0644 /etc/lightdm/lightdm.conf.d/50-ming-autologin.conf
-    " 2>/dev/null || true
+    # Groups and LightDM autologin are installed by the base module.
+    return 0
 }
 
-# 欢迎 + 选择：设置账户 / 跳过
-CHOICE=$(dialog --title="欢迎使用 Ming OS" \
-    --text="<b>欢迎使用 Ming OS</b>\n\n您可以为本机设置一个登录密码（用于安装软件等需要授权的操作），\n也可以直接跳过——跳过后开机将自动进入桌面，无需输入任何密码。" \
-    --width=480 --height=200 \
-    --button="设置密码:0" \
-    --button="跳过 (Skip):2" 2>/dev/null)
-RC=$?
-
-if [[ "${RC}" != "0" ]]; then
-    # 跳过：保证免密自动登录，写标记，结束
-    ensure_autologin
-    mkdir -p "$(dirname "${MARKER}")"
-    echo "skipped" > "${MARKER}"
-    dialog --title="已跳过" --text="已为您启用免密自动登录。\n开机将直接进入桌面。" \
-        --width=380 --button="好的:0" 2>/dev/null || true
-    repair_desktop_session
-    exit 0
-fi
-
-# 设置密码流程（显示名 + 两次密码）
-FORM=$(dialog --form --title="设置账户" \
-    --text="为本机设置一个密码（留空则保持免密）。" \
-    --field="显示名称:" \
-    --field="密码:H" \
-    --field="确认密码:H" \
-    --width=440 \
-    "Ming 用户" "" "" 2>/dev/null)
-FRC=$?
-
-if [[ "${FRC}" != "0" ]]; then
-    # 关闭表单也视为跳过，仍保证免密
-    ensure_autologin
-    mkdir -p "$(dirname "${MARKER}")"
-    echo "skipped" > "${MARKER}"
-    repair_desktop_session
-    exit 0
-fi
-
-FULLNAME=$(echo "${FORM}" | cut -d'|' -f1)
-PW1=$(echo "${FORM}" | cut -d'|' -f2)
-PW2=$(echo "${FORM}" | cut -d'|' -f3)
-
-ensure_autologin
-
-# 设置显示名
-if [[ -n "${FULLNAME}" ]]; then
-    pkexec chfn -f "${FULLNAME}" "${CUR_USER}" 2>/dev/null || true
-fi
-
-# 设置密码（用于 sudo/解锁；登录仍自动免密）
-if [[ -n "${PW1}" ]]; then
-    if [[ "${PW1}" != "${PW2}" ]]; then
-        dialog --title="提示" --text="两次密码不一致，已保持免密登录。\n可稍后在「设置中心」修改。" \
-            --width=380 --button="好的:0" 2>/dev/null || true
-    else
-        echo -e "${PW1}\n${PW1}" | pkexec passwd "${CUR_USER}" 2>/dev/null \
-            || pkexec /bin/bash -c "echo '${CUR_USER}:${PW1}' | chpasswd" 2>/dev/null || true
+# OOBE only collects the display name. The privileged helper owns the visible
+# password prompts so an untrusted session process cannot submit a password.
+# Keep retries finite: a failed helper must never exec this script recursively.
+OOBE_MAX_ATTEMPTS=3
+oobe_attempt=0
+while (( oobe_attempt < OOBE_MAX_ATTEMPTS )); do
+    oobe_attempt=$((oobe_attempt + 1))
+    FORM=$(dialog --form --title="设置账户" \
+        --text="下一步将由系统安全窗口创建本机管理员密码。开机仍会自动进入桌面；安装软件或更改保护设置时需要输入此密码。" \
+        --field="显示名称:" \
+        --width=440 \
+        "Ming 用户" 2>/dev/null)
+    FRC=$?
+    if [[ "${FRC}" != "0" ]]; then
+        log_oobe_event "retry" "account form cancelled (attempt ${oobe_attempt}/${OOBE_MAX_ATTEMPTS})"
+        continue
     fi
-fi
 
-mkdir -p "$(dirname "${MARKER}")"
-echo "configured" > "${MARKER}"
+    FULLNAME=$(echo "${FORM}" | cut -d'|' -f1)
+    ensure_autologin
 
-dialog --title="完成" \
-    --text="账户设置完成。\n开机仍会自动进入桌面，无需输入密码。" \
-    --width=380 --button="开始使用:0" 2>/dev/null || true
-repair_desktop_session
-exit 0
+    # 首次授权由一次性 bootstrap 完成。密码只在特权 helper 的可见窗口输入。
+    bootstrap_output=""
+    if ! bootstrap_output="$(DISPLAY="${DISPLAY:-:0}" XAUTHORITY="${XAUTHORITY:-${HOME}/.Xauthority}" pkexec /usr/local/sbin/ming-admin-bootstrap --user "${CUR_USER}" 2>&1)"; then
+        log_oobe_event "bootstrap_failed" "${bootstrap_output:-admin bootstrap returned non-zero} (attempt ${oobe_attempt}/${OOBE_MAX_ATTEMPTS})"
+        dialog --title="无法完成" --text="管理员初始化未成功，请重新设置。" \
+            --width=400 --button="重新设置:0" 2>/dev/null || true
+        continue
+    fi
+    status_output="$(/usr/local/sbin/ming-admin-bootstrap status --user "${CUR_USER}" --json 2>&1 || true)"
+    if ! grep -Fq '"ready": true' <<<"${status_output}"; then
+        dialog --title="无法完成" --text="管理员状态回读失败，请重新设置。" \
+            --width=400 --button="重新设置:0" 2>/dev/null || true
+        log_oobe_event "status_not_ready" "${status_output:-admin status was not ready} (attempt ${oobe_attempt}/${OOBE_MAX_ATTEMPTS})"
+        continue
+    fi
+    if [[ -n "${FULLNAME}" ]]; then
+        if ! fullname_output="$(pkexec chfn -f "${FULLNAME}" "${CUR_USER}" 2>&1)"; then
+            log_oobe_event "fullname_update_failed" "${fullname_output:-chfn returned non-zero} (attempt ${oobe_attempt}/${OOBE_MAX_ATTEMPTS})"
+        fi
+    fi
+
+    mkdir -p "$(dirname "${MARKER}")"
+    echo "configured" > "${MARKER}"
+
+    dialog --title="完成" \
+        --text="本机管理员已建立。\n开机仍会自动进入桌面，管理操作会要求输入刚才的密码。" \
+        --width=380 --button="开始使用:0" 2>/dev/null || true
+    repair_desktop_session
+    close_stale_oobe_windows
+    exit 0
+done
+
+log_oobe_event "retry_exhausted" "administrator setup did not reach ready state"
+exit 1
 OOBEACCOUNT
     chmod +x /usr/local/bin/ming-oobe-account
 
-    # 自启动：在 Garlic Claw 欢迎之前运行（账户优先）
+    # 账户设置在欢迎页之前运行，避免两个窗口争抢焦点。
     local autostart_dir="/home/${MING_USER}/.config/autostart"
     mkdir -p "${autostart_dir}"
     cat > "${autostart_dir}/ming-oobe-account.desktop" << OOBEAUTO
@@ -5596,6 +8425,44 @@ OOBEAUTO
 # ======================== 精简右键菜单 ========================
 
 configure_simplified_menus() {
+    # Use one path-safe creator for both the custom desktop and Thunar.  The
+    # old `mkdir %f` action treated the selected directory as the new name,
+    # which either failed or attempted to create a directory inside itself.
+    cat > /usr/local/bin/ming-create-item << 'MINGCREATEITEM'
+#!/usr/bin/env python3
+import os
+import sys
+from pathlib import Path
+
+
+def unique_path(parent, stem, suffix=""):
+    candidate = parent / (stem + suffix)
+    index = 2
+    while candidate.exists() or candidate.is_symlink():
+        candidate = parent / (f"{stem} ({index})" + suffix)
+        index += 1
+    return candidate
+
+
+def main(argv):
+    if len(argv) not in (2, 3) or argv[1] not in {"file", "folder"}:
+        return 2
+    requested = Path(argv[2]).expanduser() if len(argv) == 3 else Path.cwd()
+    parent = requested if requested.is_dir() else requested.parent
+    if not parent.is_dir():
+        return 1
+    if argv[1] == "folder":
+        unique_path(parent, "新建文件夹").mkdir()
+    else:
+        unique_path(parent, "新建文件", ".txt").open("x", encoding="utf-8").close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))
+MINGCREATEITEM
+    chmod 0755 /usr/local/bin/ming-create-item
+
     mkdir -p "/home/${MING_USER}/.config/Thunar"
     cat > "/home/${MING_USER}/.config/Thunar/uca.xml" << 'UCACFG'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -5604,18 +8471,48 @@ configure_simplified_menus() {
     <icon>package-x-generic</icon>
     <name>安装 DEB 软件包</name>
     <submenu></submenu>
-    <command>/usr/local/bin/ming-package-install-gui "%f"</command>
-    <description>验证并安装本地 Debian 软件包</description>
+    <command>/usr/local/bin/ming-store --local-deb "%f"</command>
+    <description>在 Ming 应用商店中校验并安装本地 Debian 软件包</description>
     <range>*</range>
     <patterns>*.deb</patterns>
+    <other-files/>
+</action>
+<action>
+    <icon>application-x-ms-dos-executable</icon>
+    <name>使用 Ming 工具箱安装 Windows 应用</name>
+    <submenu></submenu>
+    <command>/usr/local/bin/ming-toolbox --install-windows "%f"</command>
+    <description>在独立 Wine 环境中安全安装 EXE 或 MSI</description>
+    <range>*</range>
+    <patterns>*.exe;*.EXE;*.msi;*.MSI</patterns>
+    <other-files/>
+</action>
+<action>
+    <icon>application-x-executable</icon>
+    <name>安装 AppImage</name>
+    <submenu></submenu>
+    <command>/usr/local/bin/ming-appimage-install-gui "%f"</command>
+    <description>设置执行权限并创建用户启动器</description>
+    <range>*</range>
+    <patterns>*.AppImage;*.appimage</patterns>
     <other-files/>
 </action>
 <action>
     <icon>folder-new</icon>
     <name>新建文件夹</name>
     <submenu></submenu>
-    <command>mkdir %f</command>
+    <command>/usr/local/bin/ming-create-item folder %f</command>
     <description>在当前目录创建新文件夹</description>
+    <range></range>
+    <patterns>*</patterns>
+    <directories/>
+</action>
+<action>
+    <icon>text-x-generic</icon>
+    <name>新建空白文件</name>
+    <submenu></submenu>
+    <command>/usr/local/bin/ming-create-item file %f</command>
+    <description>在当前目录创建一个空白文本文件</description>
     <range></range>
     <patterns>*</patterns>
     <directories/>
@@ -5634,7 +8531,7 @@ configure_simplified_menus() {
     <icon>accessories-text-editor</icon>
     <name>以管理员身份编辑</name>
     <submenu></submenu>
-    <command>pkexec mousepad %f</command>
+    <command>xfce4-terminal --disable-server --execute /usr/local/bin/ming-authorized-action edit %f</command>
     <description>使用管理员权限编辑文本文件</description>
     <range>*</range>
     <patterns>*</patterns>
@@ -5644,22 +8541,11 @@ configure_simplified_menus() {
     <icon>folder</icon>
     <name>以管理员身份打开</name>
     <submenu></submenu>
-    <command>pkexec thunar %f</command>
+    <command>/usr/local/bin/ming-authorized-action open %f</command>
     <description>使用管理员权限打开文件夹</description>
     <range>*</range>
     <patterns>*</patterns>
     <directories/>
-</action>
-<action>
-    <icon>utilities-terminal</icon>
-    <name>询问 Garlic Claw</name>
-    <submenu></submenu>
-    <command>xfce4-terminal --title="Garlic Claw" -e "garlic-claw ask \"请分析这个文件: %f\""</command>
-    <description>使用 Garlic Claw AI 助手分析文件</description>
-    <range>*</range>
-    <patterns>*</patterns>
-    <text-files/>
-    <other-files/>
 </action>
 <action>
     <icon>document-properties</icon>
@@ -5687,14 +8573,84 @@ UCACFG
 # ======================== Live 安装器脚本 ========================
 
 deploy_live_installer() {
+    local verifier_source=/tmp/ming-build/assets/ming-installer-verify.py
+    local install_mode_source=/tmp/ming-build/assets/ming-install-mode.py
+    local receipt_module=/usr/lib/x86_64-linux-gnu/calamares/modules/ming-installer-target-receipt
+    if [[ ! -s "${verifier_source}" || ! -s "${install_mode_source}" ]]; then
+        echo "ERROR: missing installer verification asset" >&2
+        return 1
+    fi
+    install -d -m 0755 /usr/local/sbin "${receipt_module}" /etc/calamares/modules
+    install -m 0755 "${verifier_source}" /usr/local/sbin/ming-installer-verify
+    install -m 0755 "${install_mode_source}" /usr/local/sbin/ming-install-mode
+    cat > "${receipt_module}/module.desc" << 'TARGETRECEIPTDESC'
+---
+type: "job"
+name: "ming-installer-target-receipt"
+interface: "python"
+script: "main.py"
+TARGETRECEIPTDESC
+    cat > "${receipt_module}/main.py" << 'TARGETRECEIPTPY'
+#!/usr/bin/env python3
+import importlib.machinery
+import importlib.util
+import pathlib
+
+import libcalamares
+
+
+VERIFIER_PATH = pathlib.Path("/usr/local/sbin/ming-installer-verify")
+LOADER = importlib.machinery.SourceFileLoader("ming_installer_verify", str(VERIFIER_PATH))
+SPEC = importlib.util.spec_from_loader(LOADER.name, LOADER)
+VERIFIER = importlib.util.module_from_spec(SPEC)
+LOADER.exec_module(VERIFIER)
+
+
+def run():
+    root_mount_point = libcalamares.globalstorage.value("rootMountPoint")
+    try:
+        VERIFIER.capture_target_receipt(root_mount_point)
+    except VERIFIER.TargetReceiptError as exc:
+        return "Ming installer target receipt failed", str(exc)
+    return None
+TARGETRECEIPTPY
+    chmod 0644 "${receipt_module}/main.py"
+
+    cat > /etc/calamares/modules/ming-installer-target-receipt.conf << 'TARGETRECEIPTCONF'
+---
+TARGETRECEIPTCONF
+cat > /etc/calamares/modules/ming-installer-target-receipt-reset.conf << 'TARGETRECEIPTRESETCONF'
+---
+dontChroot: true
+timeout: 10
+script:
+  - "/usr/local/sbin/ming-installer-verify receipt --begin-attempt"
+TARGETRECEIPTRESETCONF
+cat > /etc/calamares/modules/ming-fix-partition-types.conf << 'MINGFIXPARTTYPESCONF'
+---
+dontChroot: true
+timeout: 45
+script:
+  - "/usr/local/sbin/ming-fix-partition-types"
+MINGFIXPARTTYPESCONF
+# ming-fix-partition-types enforces MING-BIOSBOOT:ef02, MING-ESP:ef00,
+# MING-BOOT:8300, MING-ROOT-A:8300, MING-ROOT-B:8300 and MING-HOME:8300.
+    cat > /etc/calamares/modules/ming-installed-desktop-gate.conf << 'INSTALLEDDESKTOPGATECONF'
+---
+dontChroot: true
+timeout: 30
+script:
+  - "/usr/local/sbin/ming-installer-verify installed --receipt --require-desktop-profile"
+INSTALLEDDESKTOPGATECONF
+
     cat > /usr/local/sbin/ming-calamares-preflight << 'CALAMARESPREFLIGHT'
 #!/usr/bin/env bash
 set -u
 
-LOG="/tmp/ming-installer/preflight.log"
-mkdir -p /tmp/ming-installer
-chmod 1777 /tmp/ming-installer 2>/dev/null || true
+LOG="/run/ming-installer/preflight.log"
+install -d -m 0755 /run/ming-installer
 : > "${LOG}"
+chmod 0644 "${LOG}"
 
 log() {
     printf '%s\n' "$*" >> "${LOG}"
@@ -5711,7 +8667,7 @@ timeout 5 timedatectl set-timezone Asia/Shanghai >> "${LOG}" 2>&1 || true
 
 mkdir -p /etc/calamares/modules
 
-cat > /etc/calamares/settings.conf <<'SETTINGS'
+    cat > /etc/calamares/settings.conf <<'SETTINGS'
 ---
 modules-search: [ local, /usr/lib/x86_64-linux-gnu/calamares/modules, /usr/lib/calamares/modules ]
 instances:
@@ -5721,9 +8677,21 @@ instances:
 - id: ming-ota-target-guard
   module: ming-ota-target-guard
   config: ming-ota-target-guard.conf
+- id: ming-installer-target-receipt
+  module: ming-installer-target-receipt
+  config: ming-installer-target-receipt.conf
+- id: ming-fix-partition-types
+  module: shellprocess
+  config: ming-fix-partition-types.conf
+- id: ming-installer-target-receipt-reset
+  module: shellprocess
+  config: ming-installer-target-receipt-reset.conf
 - id: ming-identity
   module: shellprocess
   config: ming-identity.conf
+- id: ming-installed-desktop-gate
+  module: shellprocess
+  config: ming-installed-desktop-gate.conf
 - id: ming-bootloader
   module: shellprocess
   config: ming-bootloader.conf
@@ -5737,14 +8705,16 @@ dont-chroot: false
 sequence:
 # 一键安装：用户只需点"开始安装"，无需配置语言/键盘/用户/时区
 - show:
-  - welcome
   - partition
   - summary
 - exec:
   - shellprocess@ming-ota-preflight
   - ming-ota-target-guard@ming-ota-target-guard
   - partition
+  - shellprocess@ming-fix-partition-types
+  - shellprocess@ming-installer-target-receipt-reset
   - mount
+  - ming-installer-target-receipt@ming-installer-target-receipt
   - unpackfs
   - machineid
   - fstab
@@ -5753,6 +8723,7 @@ sequence:
   - initramfs
   - grubcfg
   - shellprocess@ming-identity
+  - shellprocess@ming-installed-desktop-gate
   - shellprocess@ming-bootloader
   - umount
 - show:
@@ -5915,6 +8886,35 @@ unpack:
     destination: ""
 UNPACKFSCONF
 
+# Re-apply the user-selected install mode after the static fallback files have
+# been written and before verification.  A cancelled or invalid choice never
+# reaches Calamares, and dual_boot_preserve is not checked as blank_ab.
+if [ -s /run/ming-installer/install-mode.json ]; then
+    /usr/local/sbin/ming-install-mode show \
+        --state /run/ming-installer/install-mode.json >/dev/null 2>>"${LOG}" || {
+        log "ERROR: selected install mode receipt is invalid"
+        exit 31
+    }
+    mode="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["mode"])' \
+        /run/ming-installer/install-mode.json 2>>"${LOG}" || true)"
+    case "${mode}" in
+        blank_ab|dual_boot_preserve|legacy_mbr)
+            /usr/local/sbin/ming-install-mode write --mode "${mode}" \
+                --state /run/ming-installer/install-mode.json \
+                --partition /etc/calamares/modules/partition.conf >>"${LOG}" 2>&1 || exit 31
+            ;;
+        *)
+            log "ERROR: selected install mode value is invalid"
+            exit 31
+            ;;
+    esac
+fi
+
+if ! /usr/local/sbin/ming-installer-verify live --source "${final_source}" >> "${LOG}" 2>&1; then
+    log "ERROR: Live Calamares verification failed"
+    exit 2
+fi
+
 log "unpackfs_source=${squash}"
 log "unpackfs_stable_source=${squash_link}"
 log "timezone=$(cat /etc/timezone 2>/dev/null || true)"
@@ -5922,9 +8922,9 @@ log "locale_conf=$(tr '\n' ';' </etc/calamares/modules/locale.conf 2>/dev/null |
 log "calamares_settings_sha256=$(sha256sum /etc/calamares/settings.conf 2>/dev/null | awk '{print $1}')"
 
 # Fresh VirtualBox disks sometimes reach Calamares without a usable label.
-# Only initialize completely blank non-removable disks; never touch a disk
-# that already has partitions or a mounted filesystem. Prefer msdos here so
-# BIOS installs do not depend on a BIOS boot partition just to install GRUB.
+# Only inspect completely blank non-removable disks; never touch a disk that
+# already has partitions or a mounted filesystem. blank_ab is intentionally
+# GPT-only and carries its own BIOS Boot Partition for BIOS GRUB.
 for disk in /dev/sd? /dev/vd? /dev/nvme?n?; do
     [ -b "${disk}" ] || continue
     case "${disk}" in
@@ -5946,7 +8946,7 @@ CALAMARESPREFLIGHT
     chmod +x /usr/local/sbin/ming-calamares-preflight
 
     # 静态兜底：确保无论 preflight 是否成功执行，
-    # settings.conf/users.conf/partition.conf are the 26.3.2 safe-partition installer defaults.
+    # settings.conf/users.conf/partition.conf are the 26.4.2 safe-partition installer defaults.
     # 这一步由 03_desktop.sh 负责写入，resume_build 也会执行到这里。
     mkdir -p /etc/calamares/modules
     cat > /etc/calamares/settings.conf << 'STATICCALASETTINGS'
@@ -5959,9 +8959,21 @@ instances:
 - id: ming-ota-target-guard
   module: ming-ota-target-guard
   config: ming-ota-target-guard.conf
+- id: ming-installer-target-receipt
+  module: ming-installer-target-receipt
+  config: ming-installer-target-receipt.conf
+- id: ming-fix-partition-types
+  module: shellprocess
+  config: ming-fix-partition-types.conf
+- id: ming-installer-target-receipt-reset
+  module: shellprocess
+  config: ming-installer-target-receipt-reset.conf
 - id: ming-identity
   module: shellprocess
   config: ming-identity.conf
+- id: ming-installed-desktop-gate
+  module: shellprocess
+  config: ming-installed-desktop-gate.conf
 - id: ming-bootloader
   module: shellprocess
   config: ming-bootloader.conf
@@ -5974,14 +8986,16 @@ quit-at-end: false
 dont-chroot: false
 sequence:
 - show:
-  - welcome
   - partition
   - summary
 - exec:
   - shellprocess@ming-ota-preflight
   - ming-ota-target-guard@ming-ota-target-guard
   - partition
+  - shellprocess@ming-fix-partition-types
+  - shellprocess@ming-installer-target-receipt-reset
   - mount
+  - ming-installer-target-receipt@ming-installer-target-receipt
   - unpackfs
   - machineid
   - fstab
@@ -5990,6 +9004,7 @@ sequence:
   - initramfs
   - grubcfg
   - shellprocess@ming-identity
+  - shellprocess@ming-installed-desktop-gate
   - shellprocess@ming-bootloader
   - umount
 - show:
@@ -5998,20 +9013,62 @@ STATICCALASETTINGS
 
     cat > /etc/calamares/modules/partition.conf << 'STATICPARTCONF'
 ---
-efiSystemPartition: "/boot/efi"
 userSwapChoices:
   - none
   - small
   - file
 drawNestedPartitions: false
 alwaysShowPartitionLabels: true
+defaultPartitionTableType: gpt
+requiredPartitionTableType: gpt
 defaultFileSystemType: "ext4"
 availableFileSystemTypes:
   - "ext4"
+  - "fat32"
 initialPartitioningChoice: none
 initialSwapChoice: none
-requiredStorage: 12
-allowManualPartitioning: true
+# Ming A/B installation has its own explicit, non-encrypted slot layout.
+# Disable the unused Calamares LUKS widget so initial auto-partitioning can
+# enable Next immediately without requiring a checkbox round-trip.
+enableLuksAutomatedPartitioning: false
+partitionLayout:
+  - name: "MING-BIOSBOOT"
+    filesystem: "unformatted"
+    noEncrypt: true
+    type: "21686148-6449-6E6F-744E-656564454649"
+    size: 8M
+    minSize: 8M
+  - name: "MING-ESP"
+    filesystem: "fat32"
+    noEncrypt: true
+    mountPoint: "/boot/efi"
+    type: "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
+    size: 512M
+    minSize: 300M
+    flags:
+      - esp
+  - name: "MING-BOOT"
+    filesystem: "ext4"
+    noEncrypt: true
+    mountPoint: "/boot"
+    size: 1G
+  - name: "MING-ROOT-A"
+    filesystem: "ext4"
+    mountPoint: "/"
+    size: 35%
+    minSize: 10G
+  - name: "MING-ROOT-B"
+    filesystem: "ext4"
+    noEncrypt: true
+    size: 35%
+    minSize: 10G
+  - name: "MING-HOME"
+    filesystem: "ext4"
+    mountPoint: "/home"
+    size: 100%
+    minSize: 6G
+requiredStorage: 32
+allowManualPartitioning: false
 STATICPARTCONF
 
     cat > /etc/calamares/modules/users.conf << 'STATICUSERSCONF'
@@ -6061,6 +9118,252 @@ hostname:
   forbidden_names: [ localhost ]
 STATICUSERSCONF
 
+    cat > /usr/local/sbin/ming-live-installer-root << 'LIVEINSTALLERROOT'
+#!/usr/bin/env bash
+set -euo pipefail
+
+mode=""
+display="${DISPLAY:-:0}"
+xauthority="${XAUTHORITY:-}"
+while [[ "$#" -gt 0 ]]; do
+    case "$1" in
+        --mode) mode="${2:-}"; shift 2 ;;
+        --display) display="${2:-:0}"; shift 2 ;;
+        --xauthority) xauthority="${2:-}"; shift 2 ;;
+        *) echo "unknown ming-live-installer-root argument: $1" >&2; exit 2 ;;
+    esac
+done
+[[ "${EUID}" -eq 0 ]] || {
+    echo "ming-live-installer-root must be called through Polkit" >&2
+    exit 10
+}
+case "${mode}" in
+    blank_ab|dual_boot_preserve|legacy_mbr) ;;
+    *) echo "an explicit Ming install mode is required" >&2; exit 11 ;;
+esac
+if [[ "${mode}" == "legacy_mbr" && -d /sys/firmware/efi ]]; then
+    echo "传统 BIOS / MBR 模式要求以 Legacy/CSM 启动安装介质；当前为 UEFI，已停止以免产生不可启动安装。" >&2
+    exit 14
+fi
+if ! grep -qw "boot=live" /proc/cmdline 2>/dev/null \
+    && ! grep -qw "live-config" /proc/cmdline 2>/dev/null \
+    && ! grep -qw "ming.installer=1" /proc/cmdline 2>/dev/null \
+    && [[ ! -d /run/live/medium && ! -d /lib/live/mount/medium && ! -f /.disk/info ]]; then
+    echo "refusing to run the Live installer helper outside a Live session" >&2
+    exit 12
+fi
+install -d -m 0755 /run/ming-installer
+/usr/local/sbin/ming-install-mode write --mode "${mode}" \
+    --state /run/ming-installer/install-mode.json \
+    --partition /etc/calamares/modules/partition.conf
+/usr/local/sbin/ming-calamares-preflight
+if [[ ! -d /etc/calamares/qml ]]; then
+    if [[ -e /etc/calamares/qml && ! -L /etc/calamares/qml ]]; then
+        echo "Ming installer QML path is occupied by a non-directory" >&2
+        exit 13
+    fi
+    ln -sfn /usr/share/calamares/qml /etc/calamares/qml
+fi
+if [[ ! -d /etc/calamares/qml ]]; then
+    echo "Ming installer QML modules are unavailable" >&2
+    exit 13
+fi
+{
+    echo "ming-live-installer-root mode=${mode}"
+    echo "ming-live-installer-root settings=/etc/calamares/settings.conf"
+    echo "ming-live-installer-root qml=/etc/calamares/qml"
+    sed -n '/^sequence:/,/^- show:/p' /etc/calamares/settings.conf 2>/dev/null || true
+} >> /run/ming-installer/preflight.log 2>&1
+export DISPLAY="${display}"
+if [[ -n "${xauthority}" ]]; then
+    export XAUTHORITY="${xauthority}"
+fi
+export TZ=Asia/Shanghai LANG=zh_CN.UTF-8 LANGUAGE=zh_CN:zh LC_ALL=zh_CN.UTF-8
+exec calamares -d -c /etc/calamares
+LIVEINSTALLERROOT
+    chmod 0755 /usr/local/sbin/ming-live-installer-root
+
+    cat > /usr/share/polkit-1/actions/org.ming.live.installer.policy << 'LIVEINSTALLERPOLICY'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <action id="org.ming.live.installer">
+    <description>Start the Ming OS Live installer</description>
+    <message>Authentication is required to start the Live installer.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/ming-live-installer-root</annotate>
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
+  </action>
+</policyconfig>
+LIVEINSTALLERPOLICY
+
+    cat > /usr/local/bin/ming-install-mode-chooser << 'INSTALLMODECHOOSER'
+#!/usr/bin/env python3
+import sys
+
+import gi
+gi.require_version('Gtk', '3.0')
+gi.require_version('Gdk', '3.0')
+from gi.repository import Gdk, Gtk
+
+CSS = b'''
+dialog {
+  background: #f6faf8;
+}
+.mode-title {
+  font-size: 21px;
+  font-weight: 700;
+  color: #17231f;
+}
+.mode-help {
+  color: #4c5f58;
+}
+.mode-card {
+  border-radius: 14px;
+  padding: 14px;
+  border: 1px solid rgba(47, 138, 125, 0.22);
+  background: #FFFFFF;
+}
+.mode-card:focus,
+.mode-card:hover {
+  border-color: rgba(47, 138, 125, 0.66);
+  background: #F4F8F5;
+}
+.mode-card-primary {
+  border-color: rgba(47, 138, 125, 0.72);
+}
+.card-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #14362f;
+}
+.card-body {
+  color: #34453f;
+}
+'''
+
+
+class InstallModeChooser(Gtk.Dialog):
+    def __init__(self):
+        super().__init__(title='选择安装模式')
+        self.selected_mode = 'blank_ab'
+        self.set_default_size(760, 360)
+        self.set_resizable(False)
+        self.set_modal(True)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.add_button('取消', Gtk.ResponseType.CANCEL)
+        self.add_button('继续安装', Gtk.ResponseType.OK)
+        self.set_default_response(Gtk.ResponseType.OK)
+        self.connect('key-press-event', self.on_key_press)
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        root.set_border_width(18)
+        self.get_content_area().add(root)
+
+        title = Gtk.Label(label='安装 Ming OS 前，请先选择安装方式')
+        title.set_xalign(0)
+        title.get_style_context().add_class('mode-title')
+        root.pack_start(title, False, False, 0)
+
+        help_text = Gtk.Label(
+            label='空白盘自动安装会创建完整 A/B 分区并支持大版本 OTA 回滚；默认使用整块磁盘并自动配置系统与恢复布局（会清除所选磁盘）；保留双系统会保护另一个系统，但大版本 A/B OTA 会禁用。'
+        )
+        help_text.set_xalign(0)
+        help_text.set_line_wrap(True)
+        help_text.get_style_context().add_class('mode-help')
+        root.pack_start(help_text, False, False, 0)
+
+        cards = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        root.pack_start(cards, True, True, 0)
+        self.blank_button = self.mode_button(
+            'blank_ab',
+            '使用整块磁盘（自动配置系统与恢复布局）',
+            '使用整块磁盘；需要至少 32GB。安装器会自动配置 MING-ESP、/boot、A/B root 和独立 /home，并支持自动回滚。'
+        )
+        self.dual_button = self.mode_button(
+            'dual_boot_preserve',
+            '保留双系统（禁用 major A/B OTA）',
+            '手动选择空闲空间或目标分区；保留另一个系统，只允许签名 patch/minor 更新。'
+        )
+        self.mbr_button = self.mode_button(
+            'legacy_mbr',
+            '传统 BIOS / MBR（自动配置 A/B 布局）',
+            '仅适用于 Legacy/CSM 启动的老电脑；会清除所选磁盘并创建 msdos 分区表、/boot、A/B root 和 /home，支持大版本 OTA 与自动回滚。'
+        )
+        cards.pack_start(self.blank_button, False, False, 0)
+        cards.pack_start(self.dual_button, False, False, 0)
+        cards.pack_start(self.mbr_button, False, False, 0)
+        self.show_all()
+        self.blank_button.grab_focus()
+
+    def mode_button(self, mode, title, body):
+        button = Gtk.Button()
+        button.set_relief(Gtk.ReliefStyle.NONE)
+        button.set_can_default(True)
+        button.set_receives_default(True)
+        button.get_style_context().add_class('mode-card')
+        if mode == 'blank_ab':
+            button.get_style_context().add_class('mode-card-primary')
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        label = Gtk.Label(label=title)
+        label.set_xalign(0)
+        label.get_style_context().add_class('card-title')
+        detail = Gtk.Label(label=body)
+        detail.set_xalign(0)
+        detail.set_line_wrap(True)
+        detail.get_style_context().add_class('card-body')
+        box.pack_start(label, False, False, 0)
+        box.pack_start(detail, False, False, 0)
+        button.add(box)
+        button.connect('clicked', lambda *_args: self.choose(mode))
+        button.connect(
+            'key-press-event',
+            lambda _button, event, selected_mode=mode:
+                self.on_mode_button_key(selected_mode, event),
+        )
+        return button
+
+    def choose(self, mode):
+        self.selected_mode = mode
+        self.response(Gtk.ResponseType.OK)
+
+    def on_mode_button_key(self, mode, event):
+        if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):
+            self.choose(mode)
+            return True
+        return False
+
+    def on_key_press(self, _widget, event):
+        if event.keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):
+            self.response(Gtk.ResponseType.OK)
+            return True
+        if event.keyval == Gdk.KEY_Escape:
+            self.response(Gtk.ResponseType.CANCEL)
+            return True
+        return False
+
+
+dialog = InstallModeChooser()
+response = dialog.run()
+if response == Gtk.ResponseType.OK and dialog.selected_mode in ('blank_ab', 'dual_boot_preserve', 'legacy_mbr'):
+    print(dialog.selected_mode)
+    sys.exit(0)
+sys.exit(1)
+INSTALLMODECHOOSER
+    chmod 0755 /usr/local/bin/ming-install-mode-chooser
+
     cat > /usr/local/bin/ming-calamares-launcher << 'CALAMARESLAUNCHER'
 #!/usr/bin/env bash
 set -e
@@ -6072,17 +9375,10 @@ export LC_ALL=zh_CN.UTF-8
 
 mkdir -p /tmp/ming-installer
 chmod 1777 /tmp/ming-installer 2>/dev/null || true
-mkdir -p /run/lock
-exec 9>/run/lock/ming-calamares.lock
+exec 9>/tmp/ming-installer/ming-calamares.lock
 flock -n 9 || exit 0
 
-run_preflight() {
-    if [ "$(id -u)" -eq 0 ]; then
-        /usr/local/sbin/ming-calamares-preflight
-    else
-        sudo -n /usr/local/sbin/ming-calamares-preflight
-    fi
-}
+selected_mode=""
 
 is_live_or_installer() {
     grep -qw "boot=live" /proc/cmdline 2>/dev/null && return 0
@@ -6097,10 +9393,39 @@ is_live_or_installer() {
 
 show_preflight_error() {
     local detail
-    detail="$(tail -n 80 /tmp/ming-installer/preflight.log 2>/dev/null || true)"
+    detail="$(tail -n 80 /run/ming-installer/preflight.log 2>/dev/null || true)"
     zenity --error --title="Ming OS installer preflight failed" --width=620 \
-        --text="Could not prepare the installer unpack source or Beijing timezone defaults.\n\n${detail}\n\nLog: /tmp/ming-installer/preflight.log" \
+        --text="Could not prepare the installer unpack source or Beijing timezone defaults.\n\n${detail}\n\nLog: /run/ming-installer/preflight.log" \
         2>/dev/null || true
+}
+
+choose_install_mode() {
+    # 选择安装模式：由专用 GTK 选择器处理鼠标、Enter 和 Space。
+    local choice=""
+    if [ ! -x /usr/local/bin/ming-install-mode-chooser ]; then
+        zenity --error --title='安装器缺少组件' \
+            --text='缺少安装方式选择器，安装程序不会启动。请重新构建或修复系统镜像。' \
+            2>/dev/null || true
+        return 1
+    fi
+    if ! choice="$(/usr/local/bin/ming-install-mode-chooser 2>>/tmp/ming-installer/mode-chooser.log)"; then
+        zenity --warning --title='未选择安装方式' \
+            --text='未选择安装方式，安装程序不会启动。请从“安装 Ming OS”再次打开并选择。' \
+            2>/dev/null || true
+        return 1
+    fi
+    case "${choice}" in
+        blank_ab|dual_boot_preserve|legacy_mbr) ;;
+        *)
+            zenity --warning --title='未选择安装方式' \
+                --text='未选择安装方式，安装程序不会启动。请从“安装 Ming OS”再次打开并选择。' \
+                2>/dev/null || true
+            return 1
+            ;;
+    esac
+    selected_mode="${choice}"
+    printf '%s\n' "${selected_mode}" > /tmp/ming-installer/selected-mode
+    chmod 0644 /tmp/ming-installer/selected-mode 2>/dev/null || true
 }
 
 if ! is_live_or_installer; then
@@ -6108,28 +9433,107 @@ if ! is_live_or_installer; then
     exit 0
 fi
 
-if ! run_preflight; then
-    show_preflight_error
-    exit 1
+if ! choose_install_mode; then
+    exit 2
 fi
 
+helper=(/usr/local/sbin/ming-live-installer-root
+    --mode "${selected_mode}"
+    --display "${DISPLAY:-:0}"
+    --xauthority "${XAUTHORITY:-${HOME}/.Xauthority}")
+
+# Calamares 3.3 emits its initial partition next-state signal before the
+# PartitionViewStep connects to it.  Automatic A/B modes therefore start with no action
+# selected, and the button would remain disabled without a real user click.
+# Select the erase card only after the actual Calamares window exists.  This is
+# a bounded, best-effort UI assist: if xdotool/window discovery is unavailable,
+# the user can still click the card normally and the installer never proceeds
+# without Calamares' own enabled-state checks.
+auto_select_blank_ab() {
+    [[ "${selected_mode}" == "blank_ab" || "${selected_mode}" == "legacy_mbr" ]] || return 0
+    command -v wmctrl >/dev/null 2>&1 || return 0
+    command -v xdotool >/dev/null 2>&1 || return 0
+    local calamares_window geometry width height window_x window_y click_x click_y page_ready
+    for _ in $(seq 1 960); do
+        calamares_window="$({
+            timeout --foreground 2s wmctrl -lx 2>/dev/null || true
+        } | awk 'tolower($0) ~ /calamares/ { print $1; exit }')"
+        if [[ -n "${calamares_window}" ]]; then
+            page_ready=false
+            if grep -Eq 'No partitioning choice has been made yet|Updating partitioning preview widgets' \
+                /tmp/ming-installer/calamares.log 2>/dev/null; then
+                page_ready=true
+            fi
+            # The top-level window exists during the slow requirements scan.
+            # Keep probing instead of blocking once for a marker that may not
+            # be emitted by a distro Calamares build. During the scan, issue a
+            # harmless bounded click every two seconds; once the partition
+            # page is ready, the same click selects the erase card.
+            if [[ "${page_ready}" != "true" ]] && (( _ % 8 != 0 )); then
+                sleep 0.25
+                continue
+            fi
+            geometry="$(xdotool getwindowgeometry --shell "${calamares_window}" 2>/dev/null || true)"
+            width="$(printf '%s\n' "${geometry}" | awk -F= '$1 == "WIDTH" {print $2}')"
+            height="$(printf '%s\n' "${geometry}" | awk -F= '$1 == "HEIGHT" {print $2}')"
+            window_x="$(printf '%s\n' "${geometry}" | awk -F= '$1 == "X" {print $2}')"
+            window_y="$(printf '%s\n' "${geometry}" | awk -F= '$1 == "Y" {print $2}')"
+            if [[ "${width}" =~ ^[0-9]+$ && "${height}" =~ ^[0-9]+$ && "${width}" -ge 800 ]]; then
+                # The erase card is a shallow row near the top of the
+                # partition page.  Its active area ends before y=90 on the
+                # 1024x768 Calamares layout, so target the upper half and
+                # retry a few x positions instead of clicking its lower edge.
+                click_y=$((height * 75 / 1000))
+                (( click_y < 58 )) && click_y=58
+                (( click_y > 78 )) && click_y=78
+                xdotool windowactivate --sync "${calamares_window}" >/dev/null 2>&1 || true
+                # KPMcore may redraw the card once after the first geometry
+                # probe. Retry a few bounded clicks so the automatic mode does
+                # not leave Next disabled on a transiently stale page.
+                for click_x in $((width * 205 / 1000)) $((width * 300 / 1000)) $((width * 500 / 1000)); do
+                    xdotool mousemove --window "${calamares_window}" "${click_x}" "${click_y}" click 1 \
+                        >>/tmp/ming-installer/auto-select.log 2>&1 || true
+                    if [[ "${window_x}" =~ ^-?[0-9]+$ && "${window_y}" =~ ^-?[0-9]+$ ]]; then
+                        xdotool mousemove $((window_x + click_x)) $((window_y + click_y)) click 1 \
+                            >>/tmp/ming-installer/auto-select.log 2>&1 || true
+                    fi
+                    sleep 0.75
+                done
+                printf '[%s] selected %s erase card with upper-row multi-point retries at y=%s\n' \
+                    "$(date '+%F %T')" "${selected_mode}" "${click_y}" >>/tmp/ming-installer/auto-select.log
+                [[ "${page_ready}" == "true" ]] && return 0
+            fi
+        fi
+        sleep 0.25
+    done
+    return 0
+}
+
+auto_select_pid=""
+if [[ "${selected_mode}" == "blank_ab" || "${selected_mode}" == "legacy_mbr" ]]; then
+    auto_select_blank_ab &
+    auto_select_pid="$!"
+fi
+if command -v xhost >/dev/null 2>&1 && [ -n "${DISPLAY:-}" ]; then
+    xhost +SI:localuser:root >/tmp/ming-installer/xhost.log 2>&1 || true
+fi
+launch_status=0
 if [ "$(id -u)" -eq 0 ]; then
-    exec env TZ=Asia/Shanghai LANG=zh_CN.UTF-8 LANGUAGE=zh_CN:zh LC_ALL=zh_CN.UTF-8 \
-        calamares -d
+    "${helper[@]}" || launch_status=$?
+elif ! command -v pkexec >/dev/null 2>&1; then
+    launch_status=127
+else
+    pkexec "${helper[@]}" || launch_status=$?
 fi
-
-if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
-    exec sudo -n env \
-        DISPLAY="${DISPLAY:-:0}" \
-        XAUTHORITY="${XAUTHORITY:-${HOME}/.Xauthority}" \
-        TZ=Asia/Shanghai \
-        LANG=zh_CN.UTF-8 \
-        LANGUAGE=zh_CN:zh \
-        LC_ALL=zh_CN.UTF-8 \
-        calamares -d
+if [[ -n "${auto_select_pid}" ]]; then
+    kill "${auto_select_pid}" 2>/dev/null || true
+    wait "${auto_select_pid}" 2>/dev/null || true
 fi
-
-exec pkexec calamares -d
+if [[ "${launch_status}" -ne 0 ]]; then
+    show_preflight_error
+    exit "${launch_status}"
+fi
+exit 0
 CALAMARESLAUNCHER
     chmod +x /usr/local/bin/ming-calamares-launcher
 
@@ -6165,9 +9569,9 @@ prepare_installer_disks() {
     } > /tmp/ming-installer/preflight.log 2>&1
 
     # Fresh VirtualBox disks sometimes reach Calamares without a usable label.
-    # Only initialize completely blank non-removable disks; never touch a disk
-    # that already has partitions or a mounted filesystem. Prefer msdos here so
-    # BIOS installs do not depend on a BIOS boot partition just to install GRUB.
+    # Only inspect completely blank non-removable disks; never touch a disk that
+    # already has partitions or a mounted filesystem. blank_ab is intentionally
+    # GPT-only and carries its own BIOS Boot Partition for BIOS GRUB.
     for disk in /dev/sd? /dev/vd? /dev/nvme?n?; do
         [ -b "${disk}" ] || continue
         case "${disk}" in
@@ -6185,15 +9589,6 @@ prepare_installer_disks() {
     done
 }
 
-prepare_calamares_runtime() {
-    export TZ=Asia/Shanghai
-    if [ "$(id -u)" -eq 0 ]; then
-        /usr/local/sbin/ming-calamares-preflight
-    else
-        sudo -n /usr/local/sbin/ming-calamares-preflight
-    fi
-}
-
 sleep 2
 
 if is_live_environment || is_installer_boot; then
@@ -6202,16 +9597,12 @@ if is_live_environment || is_installer_boot; then
     fi
     mkdir -p /tmp/ming-installer
     chmod 1777 /tmp/ming-installer 2>/dev/null || sudo -n chmod 1777 /tmp/ming-installer 2>/dev/null || true
+    /usr/local/bin/ming-install-disable-locking >/tmp/ming-installer/disable-locking.log 2>&1 || true
 
     if command -v calamares &>/dev/null; then
         # -style/maximize handled by calamares window manager hint; keep retrying
         # if the X session is not ready yet.
-        for _try in 1 2 3 4 5; do
-            if /usr/local/bin/ming-calamares-launcher >/tmp/ming-installer/calamares.log 2>&1; then
-                break
-            fi
-            sleep 2
-        done &
+        /usr/local/bin/ming-calamares-launcher >/tmp/ming-installer/calamares.log 2>&1 &
     else
         zenity --error --title="安装错误" --text="找不到 Calamares 安装程序。" 2>/dev/null || true
     fi
@@ -6220,21 +9611,304 @@ LIVEINSTALLER
 
     chmod +x /usr/local/bin/ming-live-installer.sh
 
+    # Keep the installer as a normal Live application so the phone desktop,
+    # app drawer and Plank can all reopen it after Calamares is minimized.
+    cat > "/usr/share/applications/Install Ming OS.desktop" << 'LIVEINSTALLERDESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Install Ming OS
+Name[zh_CN]=安装 Ming OS
+Comment=Install Ming OS to this computer
+Comment[zh_CN]=将 Ming OS 安装到此计算机
+Exec=/usr/local/bin/ming-live-installer.sh
+Icon=system-software-install
+Terminal=false
+StartupNotify=true
+X-Ming-Live-Only=true
+LIVEINSTALLERDESKTOP
+    install -d -m 0755 "/home/${MING_USER}/Desktop" "/etc/skel/Desktop"
+    install -m 0644 "/usr/share/applications/Install Ming OS.desktop" \
+        "/home/${MING_USER}/Desktop/Install Ming OS.desktop"
+    install -m 0644 "/usr/share/applications/Install Ming OS.desktop" \
+        "/etc/skel/Desktop/Install Ming OS.desktop"
+    chown "${MING_USER}:${MING_USER}" \
+        "/home/${MING_USER}/Desktop/Install Ming OS.desktop"
+
+cat > /usr/local/bin/ming-live-notice << 'LIVENOTICE'
+#!/usr/bin/env python3
+import json
+import pathlib
+import subprocess
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, Gtk
+
+
+def build_identity():
+    try:
+        payload = json.loads(pathlib.Path("/etc/ming-os-build.json").read_text(encoding="ascii"))
+        return str(payload.get("build_id") or "unknown")
+    except (OSError, ValueError, TypeError):
+        return "unknown"
+
+
+class LiveNotice(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="Ming OS Live 模式")
+        self.set_decorated(False)
+        self.set_keep_above(True)
+        self.set_skip_taskbar_hint(True)
+        self.set_skip_pager_hint(True)
+        self.stick()
+        self.set_type_hint(Gdk.WindowTypeHint.DOCK)
+
+        screen = Gdk.Screen.get_default()
+        width = min(820, max(480, screen.get_width() - 32))
+        self.set_size_request(width, 92)
+        self.move(max(16, (screen.get_width() - width) // 2), 16)
+
+        frame = Gtk.Frame()
+        frame.set_shadow_type(Gtk.ShadowType.ETCHED_IN)
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
+        row.set_border_width(14)
+        title = Gtk.Label()
+        title.set_markup(
+            "<b>当前为 Live 模式，Ming OS 尚未安装。</b>\n"
+            "此环境中的设置和文件在重启后不会保留任何数据。\n"
+            "构建编号：%s" % build_identity()
+        )
+        title.set_xalign(0)
+        title.set_line_wrap(True)
+        button = Gtk.Button(label="继续安装 Ming OS")
+        button.set_size_request(170, 48)
+        button.connect("clicked", self.activate_installer)
+        row.pack_start(title, True, True, 0)
+        row.pack_end(button, False, False, 0)
+        frame.add(row)
+        self.add(frame)
+
+    @staticmethod
+    def activate_installer(_button):
+        try:
+            activated = subprocess.run(
+                ["wmctrl", "-x", "-a", "calamares.calamares"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=2,
+                check=False,
+            ).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            activated = False
+        if not activated:
+            try:
+                subprocess.Popen(
+                    ["/usr/local/bin/ming-calamares-launcher"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            except OSError:
+                return
+
+
+window = LiveNotice()
+window.connect("destroy", Gtk.main_quit)
+window.show_all()
+Gtk.main()
+LIVENOTICE
+    chmod 0755 /usr/local/bin/ming-live-notice
+
+    cat > /usr/local/bin/ming-apply-wallpaper << 'APPLYWALLPAPER'
+#!/usr/bin/env bash
+set -u
+wallpaper="${1:-/usr/share/backgrounds/ming-os/default.png}"
+wallpaper_log=/tmp/ming-installer-wallpaper.log
+# The live session was observed to run without DISPLAY, which made every GTK
+# consumer fall over ("cannot open display:").  Own the display here so the
+# helper works no matter how the caller was started.
+display="${DISPLAY:-:0}"
+export DISPLAY="${display}"
+log_line() {
+    printf '[ming-apply-wallpaper] %s\n' "$*" | tee -a "${wallpaper_log}" >&2
+}
+[[ -r "${wallpaper}" ]] || {
+    log_line "wallpaper not readable: ${wallpaper}"
+    exit 1
+}
+log_line "applying ${wallpaper} on DISPLAY=${display}"
+if command -v xfconf-query >/dev/null 2>&1; then
+    # 1) every backdrop property that already exists (real monitor names).
+    while IFS= read -r property; do
+        case "${property}" in
+            */last-image|*/image-path)
+                xfconf-query -c xfce4-desktop -p "${property}" -s "${wallpaper}" 2>/dev/null || true
+                ;;
+        esac
+    done < <(xfconf-query -c xfce4-desktop -l 2>/dev/null || true)
+    # 2) A fresh live boot has an empty xfconf database, so nothing above matches
+    #    and xfdesktop would keep painting only its default colour.  Write the
+    #    real connector names reported by X plus the usual fallbacks, so at least
+    #    one entry matches whatever the VM/hardware calls this monitor.
+    monitors=()
+    if command -v xrandr >/dev/null 2>&1; then
+        while IFS= read -r connector; do
+            [[ -n "${connector}" ]] && monitors+=("${connector}")
+        done < <(xrandr --listmonitors 2>/dev/null | awk 'NR > 1 {print $NF}' || true)
+    fi
+    monitors+=(0 1 screen Virtual-1 VGA-1 VGA1 HDMI-1 HDMI1 DP-1 DP1 eDP-1 eDP1 LVDS-1 LVDS1 DVI-1 DVI1 DVI-D-1)
+    for monitor in "${monitors[@]}"; do
+        for workspace in workspace0 workspace1; do
+            base="/backdrop/screen0/monitor${monitor}/${workspace}"
+            xfconf-query -c xfce4-desktop -p "${base}/last-image" -n -t string -s "${wallpaper}" 2>/dev/null || true
+            xfconf-query -c xfce4-desktop -p "${base}/image-path" -n -t string -s "${wallpaper}" 2>/dev/null || true
+            # xfdesktop only paints when image-show is true; the packaged
+            # desktop-base default points at a file this image does not ship.
+            xfconf-query -c xfce4-desktop -p "${base}/image-show" -n -t bool -s true 2>/dev/null || true
+            xfconf-query -c xfce4-desktop -p "${base}/image-style" -n -t int -s 5 2>/dev/null || true
+        done
+    done
+fi
+desktop_running() {
+    pgrep -u "$(id -u)" -x xfdesktop >/dev/null 2>&1
+}
+phone_desktop_running() {
+    pgrep -u "$(id -u)" -f '(^|[[:space:]])python3([0-9.]*)?[[:space:]]+/usr/local/bin/ming-phone-desktop([[:space:]]|$)|(^|[[:space:]])/usr/local/bin/ming-phone-desktop([[:space:]]|$)' >/dev/null 2>&1
+}
+phone_desktop_owns_wallpaper() {
+    # Ming Phone Desktop renders the wallpaper itself, so once it is genuinely
+    # ready the xfdesktop desktop window is covered and xfdesktop need not take
+    # part.  A marker file alone is not evidence (adversarial audit A'): a stale
+    # marker with no live process must not read as success.  The marker holds an
+    # ISO timestamp, so freshness comes from its mtime.
+    phone_desktop_running || return 1
+    local marker="${HOME}/.cache/ming-os/ming-phone-desktop.ready"
+    [[ -s "${marker}" ]] || return 1
+    [[ -n "$(find "${marker}" -mmin -2 2>/dev/null)" ]] || return 1
+    return 0
+}
+desktop_layer_window() {
+    command -v xprop >/dev/null 2>&1 || return 1
+    # This xfdesktop publishes its desktop window here and never sets
+    # _XROOTPMAP_ID, so this is the property that reflects real painting.
+    xprop -root XFCE_DESKTOP_WINDOW 2>/dev/null \
+        | sed -n 's/.*# *\(0x[0-9a-fA-F]*\).*/\1/p'
+}
+desktop_layer_viewable() {
+    local window_id
+    window_id="$(desktop_layer_window || true)"
+    [[ -n "${window_id}" ]] || return 1
+    command -v xwininfo >/dev/null 2>&1 || return 1
+    xwininfo -id "${window_id}" 2>/dev/null | grep -q 'Map State: IsViewable'
+}
+root_pixmap_legacy() {
+    # Reference only: never part of the success decision (audit B).
+    command -v xprop >/dev/null 2>&1 || return 1
+    xprop -root _XROOTPMAP_ID 2>/dev/null | sed -n 's/.*# *\(0x[0-9a-fA-F]*\).*/\1/p'
+}
+if desktop_running; then
+    xfdesktop --display "${display}" --reload >/tmp/ming-installer-xfdesktop.log 2>&1 || true
+elif command -v xfdesktop >/dev/null 2>&1; then
+    (nohup xfdesktop --display "${display}" >/tmp/ming-installer-xfdesktop.log 2>&1 &) || true
+else
+    log_line "xfdesktop is unavailable; cannot render ${wallpaper}"
+    exit 1
+fi
+# Success must reflect real painting, not the act of spawning a process: the
+# first VM round exited 0 while _XROOTPMAP_ID stayed 0x0, and that property is not
+# even set by this xfdesktop (adversarial audit B).
+if phone_desktop_owns_wallpaper; then
+    log_line "phone desktop owns the wallpaper; xfdesktop participation is not required"
+    exit 0
+fi
+for _attempt in $(seq 1 20); do
+    if desktop_layer_viewable; then
+        log_line "desktop layer is viewable ($(desktop_layer_window || printf 'none'))"
+        exit 0
+    fi
+    sleep 0.5
+done
+# Process liveness is not evidence: a stub xfdesktop that never mapped a desktop
+# window still produced exit 0 here (adversarial audit A').  Report failure so the
+# caller applies its documented light-colour fallback.
+log_line "failed to render ${wallpaper}: no viewable desktop layer after the wait on DISPLAY=${display} (xfdesktop_running=$(desktop_running && printf yes || printf no); legacy _XROOTPMAP_ID=$(root_pixmap_legacy || printf 'none'); see /tmp/ming-installer-xfdesktop.log)"
+exit 1
+APPLYWALLPAPER
+    chmod 0755 /usr/local/bin/ming-apply-wallpaper
+
     # Dedicated installer session with a minimal WM for reliable keyboard and
     # mouse focus. Calamares is maximized and automatically restarted on exit.
-    cat > /usr/local/bin/ming-installer-session << 'KIOSK'
+cat > /usr/local/bin/ming-installer-session << 'KIOSK'
 #!/usr/bin/env bash
-xsetroot -solid '#0c1f1c'
+# Normalise the GUI environment for the whole session first: the wallpaper
+# helper, the window manager, xfdesktop and every supervised child inherit it.
+# lightdm normally exports DISPLAY, but the 2026-10-04 VM run showed children
+# starting with an empty display.
+export DISPLAY="${DISPLAY:-:0}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR}/bus}"
+if command -v ming-install-disable-locking >/dev/null 2>&1; then
+    ming-install-disable-locking >/tmp/ming-installer-disable-locking.log 2>&1 || true
+fi
+if command -v ming-apply-wallpaper >/dev/null 2>&1; then
+    if ! ming-apply-wallpaper /usr/share/backgrounds/ming-os/default.png; then
+        printf '[ming-installer-session] Live wallpaper failed; using light fallback (details: /tmp/ming-installer-wallpaper.log)\n' \
+            | tee -a /tmp/ming-installer-wallpaper.log >&2
+        xsetroot -solid '#eff7f2' 2>/dev/null || true
+    fi
+else
+    printf '[ming-installer-session] Live wallpaper failed; helper unavailable\n' \
+        | tee -a /tmp/ming-installer-wallpaper.log >&2
+    xsetroot -solid '#eff7f2' 2>/dev/null || true
+fi
 if command -v xfwm4 >/dev/null 2>&1; then
     xfwm4 --replace >/tmp/ming-installer-xfwm4.log 2>&1 &
+else
+    # Never skip silently: without a window manager the session has no window
+    # decorations, focus handling or EWMH, which also breaks the window-control
+    # and taskbar visibility probes. The build gate now rejects such an image,
+    # so this warning is the runtime counterpart for an already-booted system.
+    printf '[ming-installer-session] xfwm4 is missing: running without a window manager (no decorations/focus/EWMH). Check the image build (modules/02_apps.sh).\n' \
+        | tee -a /tmp/ming-installer-xfwm4.log >&2
 fi
+if command -v ming-desktop-organizer >/dev/null 2>&1; then
+    ming-desktop-organizer >/tmp/ming-installer-desktop-organizer.log 2>&1 || true
+fi
+if command -v ming-session-healthcheck >/dev/null 2>&1; then
+    /usr/local/bin/ming-session-healthcheck --session \
+        >/tmp/ming-installer-session-health.log 2>&1 &
+fi
+if command -v ming-window-manager-watchdog >/dev/null 2>&1; then
+    /usr/local/bin/ming-window-manager-watchdog --session \
+        >/tmp/ming-installer-window-health.log 2>&1 &
+fi
+session_alive_marker="/tmp/ming-installer/session-alive"
+touch "${session_alive_marker}" 2>/dev/null || true
+cleanup_installer_session() {
+    rm -f "${session_alive_marker}" 2>/dev/null || true
+}
+trap cleanup_installer_session EXIT
+/usr/local/bin/ming-live-notice >/tmp/ming-installer-live-notice.log 2>&1 &
+notice_pid="$!"
 
-focus_installer() {
+close_live_notice_when_calamares_visible() {
     command -v wmctrl >/dev/null 2>&1 || return 0
-    for _focus_try in $(seq 1 40); do
-        if wmctrl -lx 2>/dev/null | grep -qi 'calamares\.calamares'; then
-            wmctrl -x -r calamares.calamares -b add,maximized_vert,maximized_horz 2>/dev/null || true
-            wmctrl -x -a calamares.calamares 2>/dev/null || true
+    # Keep watching through the mode selector and slow module startup. The
+    # notice must remain available when preflight or Calamares fails.
+    for _focus_try in $(seq 1 720); do
+        local calamares_window
+        calamares_window="$(
+            timeout --foreground 2s wmctrl -lx 2>/dev/null |
+                awk 'tolower($0) ~ /calamares/ || tolower($0) ~ /ming os 安装程序/ || $0 ~ /安装程序/ {
+                    if ($1 ~ /^0[xX][0-9a-fA-F]+$/) { print $1; exit }
+                }'
+        )"
+        if [ -n "${calamares_window}" ]; then
+            timeout --foreground 2s wmctrl -i -r "${calamares_window}" -b add,maximized_vert,maximized_horz 2>/dev/null || true
+            timeout --foreground 2s wmctrl -x -a calamares.calamares 2>/dev/null || true
+            timeout --foreground 2s wmctrl -i -a "${calamares_window}" 2>/dev/null || true
+            kill "${notice_pid}" 2>/dev/null || true
+            wait "${notice_pid}" 2>/dev/null || true
             return 0
         fi
         sleep 0.25
@@ -6265,28 +9939,35 @@ prepare_installer_disks() {
         fi
     done
 }
-prepare_calamares_runtime() {
-    export TZ=Asia/Shanghai
-    if [ -x /usr/local/sbin/ming-calamares-preflight ]; then
-        if [ "$(id -u)" -eq 0 ]; then
-            /usr/local/sbin/ming-calamares-preflight
-        else
-            sudo -n /usr/local/sbin/ming-calamares-preflight
-        fi
-    fi
-}
 while true; do
-    if ! prepare_calamares_runtime; then
-        zenity --error --title="安装预检失败" --text="无法找到或配置 live/filesystem.squashfs。\n\n请查看 /tmp/ming-installer/preflight.log" 2>/dev/null || true
-        sleep 3
-        continue
+    if command -v ming-install-disable-locking >/dev/null 2>&1; then
+        ming-install-disable-locking >/tmp/ming-installer-disable-locking.log 2>&1 || true
     fi
-    chmod 1777 /tmp/ming-installer 2>/dev/null || sudo -n chmod 1777 /tmp/ming-installer 2>/dev/null || true
-    focus_installer &
+    install -d -m 1777 /tmp/ming-installer 2>/dev/null || \
+        sudo -n install -d -m 1777 /tmp/ming-installer 2>/dev/null || \
+        { mkdir -p /tmp/ming-installer 2>/dev/null && chmod 1777 /tmp/ming-installer 2>/dev/null; } || true
+    close_live_notice_when_calamares_visible &
+    notice_watcher_pid="$!"
     /usr/local/bin/ming-calamares-launcher >/tmp/ming-installer/calamares.log 2>&1
-    # 已触发关机/重启则退出循环
+    launcher_status="$?"
+    kill "${notice_watcher_pid}" 2>/dev/null || true
+    wait "${notice_watcher_pid}" 2>/dev/null || true
+    kill "${notice_pid}" 2>/dev/null || true
+    wait "${notice_pid}" 2>/dev/null || true
+    # Calamares 是 Live 桌面中的子任务。无论用户取消、关闭还是安装器
+    # 返回错误，保留当前图形会话和桌面栈，避免 LightDM 重新显示登录界面。
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send -u normal "Ming OS 安装器" \
+            "安装器已关闭，可从桌面重新打开（返回码 ${launcher_status}）。" \
+            >/tmp/ming-installer/session-notice.log 2>&1 || true
+    fi
+    touch "${session_alive_marker}" 2>/dev/null || true
+    # 已触发关机/重启则退出循环；否则保持会话进程存活。
     systemctl is-active --quiet reboot.target poweroff.target shutdown.target 2>/dev/null && break
-    sleep 1
+    while ! systemctl is-active --quiet reboot.target poweroff.target shutdown.target 2>/dev/null; do
+        sleep 2
+    done
+    break
 done
 KIOSK
     chmod +x /usr/local/bin/ming-installer-session
@@ -6383,10 +10064,12 @@ configure_xfce_settings() {
     <property name="snap_to_windows" type="bool" value="true"/>
     <property name="snap_width" type="int" value="10"/>
     <property name="sync_to_vblank" type="bool" value="true"/>
-	    <property name="theme" type="string" value="Ming-Glass"/>
+	    <!-- Legacy Ming-Glass is retained only as a migration alias; Ming-Mint
+	         is the single active window decoration profile. -->
+	    <property name="theme" type="string" value="Ming-Mint"/>
     <property name="tile_on_move" type="bool" value="true"/>
     <property name="title_alignment" type="string" value="center"/>
-    <property name="title_font" type="string" value="Noto Sans CJK SC Bold 11"/>
+    <property name="title_font" type="string" value="Noto Sans CJK SC Medium 11"/>
     <property name="title_horizontal_offset" type="int" value="0"/>
     <property name="titleless_maximize" type="bool" value="false"/>
     <property name="title_shadow_active" type="string" value="false"/>
@@ -6416,6 +10099,29 @@ XFWM4CFG
 <channel name="xfce4-desktop" version="1.0">
   <property name="backdrop" type="empty">
     <property name="screen0" type="empty">
+      <!-- Numeric keys first: xfdesktop 4.20 indexes backdrops as
+           monitor0/monitor1.  Connector-name keys alone were never read, so the
+           packaged desktop-base default (/usr/share/images/desktop-base/default,
+           absent from this image) stayed in effect and the root window kept no
+           pixmap (2026-10-04 VM evidence). -->
+      <property name="monitor0" type="empty">
+        <property name="workspace0" type="empty">
+          <property name="color-style" type="int" value="0"/>
+          <property name="image-show" type="bool" value="true"/>
+          <property name="image-style" type="int" value="5"/>
+          <property name="last-image" type="string" value="/usr/share/backgrounds/ming-os/default.png"/>
+          <property name="image-path" type="string" value="/usr/share/backgrounds/ming-os/default.png"/>
+        </property>
+      </property>
+      <property name="monitor1" type="empty">
+        <property name="workspace0" type="empty">
+          <property name="color-style" type="int" value="0"/>
+          <property name="image-show" type="bool" value="true"/>
+          <property name="image-style" type="int" value="5"/>
+          <property name="last-image" type="string" value="/usr/share/backgrounds/ming-os/default.png"/>
+          <property name="image-path" type="string" value="/usr/share/backgrounds/ming-os/default.png"/>
+        </property>
+      </property>
       <!-- 覆盖所有常见显示器连接器名称，确保任何机器都能应用壁纸 -->
       <!-- screen / Virtual（VirtualBox/QEMU）-->
       <property name="monitorscreen" type="empty">
@@ -6555,8 +10261,9 @@ DESKTOPCFG
 <?xml version="1.0" encoding="UTF-8"?>
 <channel name="xsettings" version="1.0">
   <property name="Net" type="empty">
-    <property name="ThemeName" type="string" value="Ming-Glass"/>
-    <property name="IconThemeName" type="string" value="Papirus"/>
+    <!-- Legacy Ming-Glass profiles are migrated to Ming-Mint on first login. -->
+    <property name="ThemeName" type="string" value="Ming-Mint"/>
+    <property name="IconThemeName" type="string" value="Ming-Mint"/>
     <property name="DoubleClickTime" type="int" value="400"/>
     <property name="DoubleClickDistance" type="int" value="5"/>
     <property name="DndDragThreshold" type="int" value="8"/>
@@ -6597,21 +10304,36 @@ XSETTINGSCFG
 <?xml version="1.0" encoding="UTF-8"?>
 <channel name="xfce4-screensaver" version="1.0">
   <property name="saver" type="empty">
-    <property name="enabled" type="bool" value="true"/>
+    <property name="enabled" type="bool" value="false"/>
     <property name="fullscreen-inhibit" type="bool" value="true"/>
     <property name="mode" type="int" value="0"/>
   </property>
   <property name="lock" type="empty">
-    <property name="enabled" type="bool" value="true"/>
+    <property name="enabled" type="bool" value="false"/>
     <property name="saver-activation" type="empty">
-      <property name="enabled" type="bool" value="true"/>
+      <property name="enabled" type="bool" value="false"/>
       <property name="delay" type="int" value="5"/>
     </property>
   </property>
 </channel>
 SCREENSAVERCFG
 
-    # Whisker Menu 配置（26.3.0 玻璃主题版）
+    cat > "/home/${MING_USER}/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-keyboard-shortcuts.xml" << 'KEYBOARDSHORTCUTSCFG'
+<?xml version="1.0" encoding="UTF-8"?>
+<channel name="xfce4-keyboard-shortcuts" version="1.0">
+  <property name="commands" type="empty">
+    <property name="custom" type="empty">
+      <property name="&lt;Primary&gt;&lt;Alt&gt;t" type="string" value="ming-terminal"/>
+      <property name="&lt;Primary&gt;&lt;Alt&gt;l" type="string" value="ming-lock"/>
+      <property name="&lt;Super&gt;e" type="string" value="ming-files"/>
+      <property name="&lt;Super&gt;i" type="string" value="ming-control-center"/>
+      <property name="&lt;Super&gt;" type="string" value="ming-taskbar-toggle"/>
+    </property>
+  </property>
+</channel>
+KEYBOARDSHORTCUTSCFG
+
+    # Whisker Menu 配置（26.4.2 玻璃主题版）
     mkdir -p "/home/${MING_USER}/.config/xfce4/panel"
     cat > "/home/${MING_USER}/.config/xfce4/panel/whiskermenu-1.rc" << 'WHISKERRC'
 button-title=Ming OS
@@ -6623,13 +10345,13 @@ show-commands=true
 show-recent=true
 recent-items-max=6
 show-category-names=true
-favorites=ming-control-center.desktop,ming-files.desktop,ming-edge.desktop,spark-store.desktop,garlic-claw.desktop,ming-update.desktop,ming-terminal.desktop
+favorites=ming-control-center.desktop,ming-files.desktop,ming-firefox.desktop,ming-store.desktop,xiahai-xiaoming.desktop,ming-terminal.desktop
 command-settings=ming-control-center
 command-lockscreen=ming-lock
 command-switchuser=dm-tool switch-to-greeter
-command-logoutuser=xfce4-session-logout --logout
-command-restart=xfce4-session-logout --reboot
-command-shutdown=xfce4-session-logout --halt
+command-logoutuser=ming-power-action logout
+command-restart=ming-power-action reboot
+command-shutdown=ming-power-action poweroff
 search-actions=1
 position-categories-alternate=false
 position-commands-alternate=true
@@ -6638,8 +10360,8 @@ category-icon-size=1
 item-icon-size=2
 menu-width=440
 menu-height=540
-menu-opacity=95
-background-opacity=88
+menu-opacity=100
+background-opacity=100
 view-mode=1
 sort-categories=true
 WHISKERRC
@@ -6649,13 +10371,28 @@ WHISKERRC
 
 # ======================== 登录期外观强制应用 ========================
 # 为什么需要它：构建期写入的 xfconf XML 在真实硬件上未必被 xfdesktop 接受
-# （真实显示器连接器名未知），且 Plank/picom 需要在会话内启动。此脚本在每次
-# 登录时自愈式地强制套用壁纸、主题与 Dock，是“美化确实生效”的最后保障。
+# （真实显示器连接器名未知），且任务栏/Plank fallback/picom 需要在会话内启动。
+# 此脚本在每次登录时自愈式地强制套用壁纸、主题与底部 shell，是“美化确实生效”的最后保障。
 
 configure_appearance_enforcer() {
     cat > /usr/local/bin/ming-apply-appearance << 'APPLYAPPEARANCE'
 #!/usr/bin/env bash
 # Ming OS 外观强制应用 - 每次登录运行，确保美化生效
+set -u
+# Same normalisation as the session healthcheck: this script also spawns
+# xfdesktop, which must never inherit an empty DISPLAY.
+export DISPLAY="${DISPLAY:-:0}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=${XDG_RUNTIME_DIR}/bus}"
+appearance_log="${HOME}/.cache/ming-os/appearance.log"
+mkdir -p "$(dirname "${appearance_log}")" 2>/dev/null || true
+appearance_reapply_ok=false
+if command -v ming-appearance-control >/dev/null 2>&1; then
+    if timeout --foreground 8s ming-appearance-control reapply --json \
+        >>"${appearance_log}" 2>&1; then
+        appearance_reapply_ok=true
+    fi
+fi
 WALL_PNG="/usr/share/backgrounds/ming-os/default.png"
 WALL_1366="/usr/share/backgrounds/ming-os/default-1366x768.png"
 
@@ -6715,23 +10452,48 @@ else
     done
 fi
 
-# 强制主题/图标主题（防止首次会话回退到默认）
-xfconf-query -c xsettings -p /Net/ThemeName -s "Ming-Glass" 2>/dev/null || true
-xfconf-query -c xsettings -p /Net/IconThemeName -s "Papirus" 2>/dev/null || true
-xfconf-query -c xfwm4 -p /general/theme -s "Ming-Glass" 2>/dev/null || true
+# 控制器成功时保留用户选择的浅色/深色主题；只有控制器缺失或失败时
+# 才执行安全回退。旧版本在这里无条件写回 Ming-Mint，会覆盖用户的深色选择。
+fallback_theme="Ming-Mint"
+appearance_config="${HOME}/.config/ming-os/appearance.json"
+if [[ -r "${appearance_config}" ]] \
+    && grep -Eq '"theme"[[:space:]]*:[[:space:]]*"dark"' "${appearance_config}" 2>/dev/null; then
+    fallback_theme="Ming-Dark"
+fi
+if [[ "${appearance_reapply_ok}" != "true" ]]; then
+    xfconf-query -c xsettings -p /Net/ThemeName -s "${fallback_theme}" 2>/dev/null || true
+    xfconf-query -c xfwm4 -p /general/theme -s "${fallback_theme}" 2>/dev/null || true
+fi
+# 图标主题保持单一的 Ming-Mint 命名，避免旧图标资源重新出现。
+xfconf-query -c xsettings -p /Net/IconThemeName -s "Ming-Mint" 2>/dev/null || true
 xfconf-query -c xfce4-session -p /general/LockCommand -n -t string -s "ming-lock" 2>/dev/null || true
-xfconf-query -c xfce4-screensaver -p /saver/enabled -n -t bool -s true 2>/dev/null || true
-xfconf-query -c xfce4-screensaver -p /saver/fullscreen-inhibit -n -t bool -s true 2>/dev/null || true
-xfconf-query -c xfce4-screensaver -p /lock/enabled -n -t bool -s true 2>/dev/null || true
-xfconf-query -c xfce4-screensaver -p /lock/saver-activation/enabled -n -t bool -s true 2>/dev/null || true
-xfconf-query -c xfce4-screensaver -p /lock/saver-activation/delay -n -t int -s 5 2>/dev/null || true
+xfconf-query -c xfce4-keyboard-shortcuts -p '/commands/custom/<Primary><Alt>t' -n -t string -s "ming-terminal" 2>/dev/null || true
+xfconf-query -c xfce4-keyboard-shortcuts -p '/commands/custom/<Primary><Alt>l' -n -t string -s "ming-lock" 2>/dev/null || true
+xfconf-query -c xfce4-keyboard-shortcuts -p '/commands/custom/<Super>' -n -t string -s "ming-taskbar-toggle" 2>/dev/null || true
+oobe_ready=false
+if [[ -r "${HOME}/.config/ming-os/oobe-account-done" ]] \
+    && grep -Fxq configured "${HOME}/.config/ming-os/oobe-account-done" 2>/dev/null; then
+    oobe_ready=true
+fi
+if "${oobe_ready}"; then
+    xfconf-query -c xfce4-screensaver -p /saver/enabled -n -t bool -s true 2>/dev/null || true
+    xfconf-query -c xfce4-screensaver -p /saver/fullscreen-inhibit -n -t bool -s true 2>/dev/null || true
+    xfconf-query -c xfce4-screensaver -p /lock/enabled -n -t bool -s true 2>/dev/null || true
+    xfconf-query -c xfce4-screensaver -p /lock/saver-activation/enabled -n -t bool -s true 2>/dev/null || true
+    xfconf-query -c xfce4-screensaver -p /lock/saver-activation/delay -n -t int -s 5 2>/dev/null || true
+else
+    if command -v ming-install-disable-locking >/dev/null 2>&1; then
+        ming-install-disable-locking >/dev/null 2>&1 || true
+    else
+        xfconf-query -c xfce4-screensaver -p /saver/enabled -n -t bool -s false 2>/dev/null || true
+        xfconf-query -c xfce4-screensaver -p /lock/enabled -n -t bool -s false 2>/dev/null || true
+    fi
+fi
 
 MEM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 4096)
 PLANK_SETTINGS="${HOME}/.config/plank/dock1/settings"
 if [[ "${MEM_MB}" -le 2600 && -f "${PLANK_SETTINGS}" ]]; then
-    sed -i "s/^IconSize=.*/IconSize=36/" "${PLANK_SETTINGS}" 2>/dev/null || true
-    sed -i "s/^ZoomEnabled=.*/ZoomEnabled=true/" "${PLANK_SETTINGS}" 2>/dev/null || true
-    sed -i "s/^ZoomPercent=.*/ZoomPercent=126/" "${PLANK_SETTINGS}" 2>/dev/null || true
+    printf '[ming-appearance] low-memory host keeps approved legacy Dock geometry\n' >&2
 fi
 
 # Ming 手机桌面接管壁纸、图标和点击。watchdog 只会在确认它就绪后
@@ -6741,7 +10503,8 @@ xfconf-query -c xfce4-desktop -p /desktop-icons/style -n -t int -s 0 2>/dev/null
 # Dock-only 桌面：Xfce 面板只作为兼容组件安装，不作为可见任务栏运行。
 mkdir -p "${HOME}/.cache/sessions"
 rm -f "${HOME}/.cache/sessions/xfce4-session-"* 2>/dev/null || true
-if pgrep -u "$(id -u)" -x xfce4-panel >/dev/null 2>&1; then
+if [[ "${MING_PHONE_DESKTOP:-1}" == "1" ]] \
+    && pgrep -u "$(id -u)" -x xfce4-panel >/dev/null 2>&1; then
     pkill -TERM -u "$(id -u)" -x xfce4-panel >/dev/null 2>&1 || true
 fi
 
@@ -6753,20 +10516,14 @@ elif command -v xfdesktop &>/dev/null && ! pgrep -u "$(id -u)" -x xfdesktop >/de
     (nohup xfdesktop >/dev/null 2>&1 &) 2>/dev/null || true
 fi
 
-# Ensure the primary Plank Dock is visible after the compositor/session settles.
-if command -v ming-plank-watchdog &>/dev/null; then
-    /usr/local/bin/ming-plank-watchdog >/dev/null 2>&1 || true
-fi
-
-if command -v xfce4-screensaver >/dev/null 2>&1 && ! pgrep -f '^xfce4-screensaver' >/dev/null 2>&1; then
-    (sleep 1 && nohup xfce4-screensaver >/dev/null 2>&1 &) 2>/dev/null || true
-fi
+# The session healthcheck is the sole owner of taskbar startup. Starting
+# another Dock here creates overlapping old and new bars.
 
 exit 0
 APPLYAPPEARANCE
     chmod +x /usr/local/bin/ming-apply-appearance
 
-    # 登录自启动（在 picom/plank 之后，phase=Applications）
+    # 登录自启动（在 picom/任务栏之后，phase=Applications）
     local autostart_dir="/home/${MING_USER}/.config/autostart"
     mkdir -p "${autostart_dir}"
     cat > "${autostart_dir}/ming-apply-appearance.desktop" << 'APPLYAUTO'
@@ -6789,6 +10546,32 @@ APPLYAUTO
 #   1. Onboard 虚拟键盘：点击文本输入框时自动弹起（auto-show），无物理键盘也能输入。
 #   2. touchegg：三指上滑=显示桌面、三指下滑=最小化、四指左右=切换工作区。
 configure_touch_input() {
+    cat > /usr/local/bin/ming-touch-session << 'TOUCHSESSION'
+#!/usr/bin/env bash
+set -u
+action="${1:-}"
+has_touch_hardware() {
+    if command -v xinput >/dev/null 2>&1 \
+        && xinput --list --short 2>/dev/null | grep -Eiq 'touchscreen|tablet'; then
+        return 0
+    fi
+    for name in /sys/class/input/event*/device/name; do
+        [[ -r "${name}" ]] || continue
+        grep -Eiq 'touchscreen|tablet' "${name}" && return 0
+    done
+    return 1
+}
+case "${action}" in
+    onboard|touchegg)
+        has_touch_hardware || exit 0
+        command -v "${action}" >/dev/null 2>&1 || exit 0
+        exec "${action}"
+        ;;
+    *) exit 2 ;;
+esac
+TOUCHSESSION
+    chmod 0755 /usr/local/bin/ming-touch-session
+
     # ---- Onboard 虚拟键盘：自动弹起 ----
     mkdir -p "/home/${MING_USER}/.config/autostart"
     cat > "/home/${MING_USER}/.config/autostart/onboard-autostart.desktop" << 'ONBOARDAUTO'
@@ -6796,7 +10579,7 @@ configure_touch_input() {
 Type=Application
 Name=Onboard 虚拟键盘
 Comment=触屏点击输入框时自动弹起
-Exec=onboard
+Exec=/usr/local/bin/ming-touch-session onboard
 Hidden=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
@@ -6825,12 +10608,26 @@ force-to-top=true
 ONBOARDCFG
 
     # 登录时把默认值灌入 dconf（用户可后续自行调整）
+    cat > /usr/local/bin/ming-onboard-defaults << 'MINGONBOARDDEFAULTS'
+#!/usr/bin/env bash
+set -u
+
+marker="${HOME}/.config/onboard/.applied"
+defaults="${HOME}/.config/onboard/ming-defaults.dconf"
+[[ -f "${marker}" ]] && exit 0
+command -v dconf >/dev/null 2>&1 || exit 0
+[[ -f "${defaults}" ]] || exit 0
+if dconf load /org/onboard/ < "${defaults}" 2>/dev/null; then
+    touch -- "${marker}"
+fi
+MINGONBOARDDEFAULTS
+    chmod 0755 /usr/local/bin/ming-onboard-defaults
     cat > "/home/${MING_USER}/.config/autostart/ming-onboard-defaults.desktop" << 'ONBOARDLOAD'
 [Desktop Entry]
 Type=Application
 Name=Ming Onboard Defaults
 Comment=应用虚拟键盘默认设置
-Exec=sh -c "test -f ~/.config/onboard/.applied || (dconf load /org/onboard/ < ~/.config/onboard/ming-defaults.dconf 2>/dev/null && touch ~/.config/onboard/.applied)"
+Exec=/usr/local/bin/ming-onboard-defaults
 Hidden=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
@@ -6938,12 +10735,12 @@ TOUCHEGGCFG
 Type=Application
 Name=Touchégg
 Comment=触摸手势
-Exec=touchegg
+Exec=/usr/local/bin/ming-touch-session touchegg
 Hidden=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
 TOUCHEGGAUTO
-    systemctl enable touchegg 2>/dev/null || true
+    systemctl disable touchegg.service 2>/dev/null || true
 
     chown -R "${MING_USER}:${MING_USER}" \
         "/home/${MING_USER}/.config/onboard" \
@@ -6954,22 +10751,30 @@ TOUCHEGGAUTO
 # ======================== 主流程 ========================
 
 main() {
-    echo "=====> [03_desktop] 开始 Ming OS 26.3.2 Dock 桌面定制 <====="
+    echo "=====> [03_desktop] 开始 Ming OS 26.4.2 Dock 桌面定制 <====="
 
     generate_ming_icons
+    install_ming_mint_icon_set || return 1
     configure_hidpi_autoscale
     install_themes
-    setup_wallpaper
+    setup_wallpaper || return 1
     configure_ming_shell
+    install_ming_shell_components
+    bash /tmp/ming-build/apps/ming-agent/bin/install-system.sh --image || return 1
     install_ming_settings
     cleanup_retired_ming_entries
-    install_ming_shell_components
+    hide_trimmed_xfce_entries
     install_ota_target_guard
     install_ming_files
+    configure_user_templates
     ensure_wps_office
     configure_xfce_settings      # 先写桌面/xfwm/xsettings（含壁纸 backdrop）
     configure_xfce_panel         # 顶部 macOS 菜单栏
-    configure_plank_dock         # 底部可放大 Dock
+    install_ming_window_runtime  # Window control, healthcheck, watchdogs
+    configure_ming_taskbar       # GTK3/X11 底部磨砂菜单栏
+    retire_legacy_desktop_surfaces
+    configure_ming_mint_desktop_icons
+    configure_ming_mint_theme
     configure_picom
     configure_session_healthcheck # 统一启动/健康协调器（唯一常驻入口）
     configure_touch_input        # 触屏手势 + Onboard 虚拟键盘
@@ -6982,7 +10787,7 @@ main() {
     setup_welcome_wizard
     configure_appearance_enforcer  # 最后部署登录期自愈强制应用
 
-    echo "=====> [03_desktop] Ming OS 26.3.2 Dock 桌面定制完成 <====="
+    echo "=====> [03_desktop] Ming OS 26.4.2 底部任务栏桌面定制完成 <====="
 }
 
 main

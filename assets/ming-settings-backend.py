@@ -1,11 +1,28 @@
 #!/usr/bin/env python3
+
+def _unlink_if_exists(path):
+    """Python 3.6 compatible _unlink_if_exists(Path).
+
+    Removes file at path; silently ignores FileNotFoundError.
+    Other OSError exceptions (permissions, I/O errors) are propagated.
+    """
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
 """Typed settings backend for Ming Settings.
 
 Only keys in SETTING_SPECS can reach system configuration commands. The UI never
 passes a shell fragment to this process.
+
+本地键（backend="local"）写入契约权威路径 ~/.config/ming/settings.json
+（docs/design/ming-desktop-config-schema.md §0.1）。旧版本写入的
+~/.config/ming-os/settings.json 由 _migrate_legacy_settings() 迁移过来；
+迁移不丢键、不重置用户数据（旧文件重命名为 .migrated，绝不删除）。
 """
 
 import configparser
+import fcntl
 import json
 import os
 import pathlib
@@ -15,6 +32,15 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
+
+
+# 契约 §0.1：用户设置权威路径 ~/.config/ming/settings.json（ming-settings 独占写入）。
+# 写入以共享锁文件串行化：本文件先锁 <dir>/.settings.lock 再做原子替换，
+# 避免两个进程并发"读-改-写"造成 lost update（~/.config 是本地盘，flock 可靠）。
+SETTINGS_DIRNAME = ".config/ming"
+SETTINGS_FILENAME = "settings.json"
+LEGACY_SETTINGS_RELPATH = ".config/ming-os/settings.json"
 
 
 PROTECTED_AUTOSTART = {
@@ -30,7 +56,7 @@ PROTECTED_AUTOSTART = {
 def default_runner(argv, timeout=8):
     try:
         completed = subprocess.run(
-            list(argv), capture_output=True, text=True, timeout=timeout, check=False)
+            list(argv), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout, check=False)
         return completed.returncode, completed.stdout.strip(), completed.stderr.strip()
     except Exception as exc:
         return 1, "", str(exc)
@@ -53,56 +79,183 @@ def parse_bool(value):
     raise ValueError("需要布尔值")
 
 
+def _settings_lock(settings_path, operation):
+    """Open the lock sibling of settings_path and hold flock(operation).
+
+    The lock file lives next to the settings file (same directory) so the lock
+    and the data share one lifecycle. flock serializes writers on local
+    filesystems; ~/.config is always local, so the NFS caveat does not apply.
+    """
+    lock_path = settings_path.parent / (settings_path.name + ".lock")
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path.touch(exist_ok=True)
+    handle = open(lock_path, "r")
+    try:
+        fcntl.flock(handle.fileno(), operation)
+        yield handle
+    finally:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        finally:
+            handle.close()
+
+
+# 装饰为 contextmanager（contextlib 只在这里需要）
+_settings_lock = contextmanager(_settings_lock)
+
+
+def _read_settings_file(settings_path):
+    try:
+        data = json.loads(settings_path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def migrate_legacy_settings(home_path=None):
+    """把旧路径 ~/.config/ming-os/settings.json 迁移到契约权威路径。
+
+    一次性迁移，幂等且**不重置用户数据**：
+      1. 旧文件不存在 → 什么都不做。
+      2. 新文件不存在 → 旧内容原样成为新文件（不丢任何键，包括
+         backend/契约之外的未知键），然后旧文件**重命名**为
+         `settings.json.migrated`（绝不删除，用户可随时找回）。
+      3. 新文件已存在（用户已在新路径写过）→ 不合并、不覆盖，
+         只把旧文件重命名为 `.migrated` 归档，新文件内容保持权威。
+    返回描述动作的字符串（供测试与诊断）。
+    """
+    home = pathlib.Path(home_path or os.path.expanduser("~"))
+    legacy = home / LEGACY_SETTINGS_RELPATH
+    try:
+        raw = legacy.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return "legacy-absent"
+    except OSError:
+        return "legacy-unreadable"
+    try:
+        payload = json.loads(raw)
+        payload = payload if isinstance(payload, dict) else {}
+    except ValueError:
+        payload = None
+
+    current = home / SETTINGS_DIRNAME / SETTINGS_FILENAME
+    current.parent.mkdir(parents=True, exist_ok=True)
+    migrated = legacy.with_name(legacy.name + ".migrated")
+    with _settings_lock(current, fcntl.LOCK_EX):
+        if payload is not None and not current.exists():
+            fd, temporary = tempfile.mkstemp(prefix="settings-", dir=str(current.parent))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    json.dump(payload, handle, ensure_ascii=False, indent=2, sort_keys=True)
+                    handle.write("\n")
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(temporary, current)
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
+            action = "migrated-content"
+        else:
+            action = "archived-current-wins" if payload is not None else "archived-unparseable"
+        try:
+            legacy.rename(migrated)
+        except FileNotFoundError:
+            pass
+    return action
+
+
+#: 契约 §1.11 的合盖动作枚举（`power.lid_action` / `power.lid_action_docked`）。
+#: **四个值** —— 之前 backend 只列了前三个（nothing/suspend/hibernate），漏了
+#: `shutdown`，而契约 `:233` 明确允许它。
+LID_ACTIONS = ("nothing", "suspend", "hibernate", "shutdown")
+
+
 SETTING_SPECS = {
+    # ── 换栈后不再走 xfconf / gsettings / plank ────────────────────────────
+    #
+    # 这一批原本是 **Xfce 时代的桥**：`xfconf`（xfwm4 / xsettings /
+    # xfce4-notifyd）、`gsettings`（GNOME）、`plank`（Plank dock）。
+    # 换栈后这三个后端全部消失，于是读取会抛
+    # `No such file or directory`（xfconf-query / gsettings）或
+    # `读取值无效`（plank 配置文件不存在），写入同样失败。
+    # ⇒ **用户打开设置，这些项全部读不出来。**
+    #
+    # 现在统一改成 `native`：读写 `~/.config/ming/settings.json` 的嵌套键
+    # `<section>.<key>`（契约 §1.1 的完整键名约定），与所有新消费方
+    # （`ming-shell` / `ming-powerd` / `ming-updated` / `ming-oobe`）一致。
+    # 每条的 section / key / default / 范围都逐条核对了契约原文（行号见下）。
     "focus_mode": {
         "kind": "enum", "choices": ("click", "follows"),
-        "backend": "xfconf", "channel": "xfwm4", "property": "/general/click_to_focus",
-        "xfconf_type": "bool",
-        "encode": lambda value: value == "click",
-        "decode": lambda value: "click" if parse_bool(value) else "follows",
+        "backend": "native", "section": "desktop", "key": "window_focus",
+        "default": "click",                     # 契约 :126
     },
     "window_raise_delay": {
         "kind": "int", "min": 0, "max": 2000,
-        "backend": "xfconf", "channel": "xfwm4", "property": "/general/raise_delay",
+        "backend": "native", "section": "desktop", "key": "raise_delay",
+        "default": 0,                           # 契约 :129
     },
-    "cursor_size": {
-        "kind": "int", "min": 16, "max": 64,
-        "backend": "xfconf", "channel": "xsettings", "property": "/Gtk/CursorThemeSize",
-    },
-    "text_scale": {
-        "kind": "float", "min": 0.8, "max": 2.0,
-        "backend": "gsettings", "schema": "org.gnome.desktop.interface",
-        "property": "text-scaling-factor",
-    },
+    # `cursor_size` / `text_scale` 已删除：**两头都死** ——
+    # backend 指向上层已移除的 xfconf/gsettings，且 `ming-settings.py` 对它们
+    # 零引用。同类能力分别由 `appearance.cursor_size`（契约 :103）与
+    # `care.text_scale`（契约 :264，关怀模式页已在用）承担，不在这里重复。
     "notification_dnd": {
-        "kind": "bool", "backend": "xfconf", "channel": "xfce4-notifyd",
-        "property": "/do-not-disturb",
+        "kind": "bool",
+        "backend": "native", "section": "notifications", "key": "dnd",
+        "default": False,                       # 契约 :207
     },
     "notification_history_size": {
-        "kind": "int", "min": 10, "max": 200, "backend": "xfconf",
-        "channel": "xfce4-notifyd", "property": "/log-max-size",
+        "kind": "int", "min": 10, "max": 200,
+        "backend": "native", "section": "notifications", "key": "history_size",
+        "default": 200,                         # 契约 :211（**不是旧 spec 的 20**）
     },
     "dock_icon_size": {
-        "kind": "int", "min": 32, "max": 96, "backend": "plank", "key": "IconSize",
+        "kind": "int", "min": 32, "max": 96,
+        "backend": "native", "section": "dock", "key": "icon_size",
+        "default": 48,                          # 契约 :149
+    },
+    "dock_zoom": {
+        # 契约 `:154`：悬停放大的**总开关**（默认 true）。
+        #
+        # 为什么必须单独有这个键：`dock.zoom_max`（`:155`）只是"放大到多少"，
+        # 而用户想"**彻底关掉**放大"时没有开关可关 —— 只能把 zoom_max 拖到
+        # 110（仍会放大 10%）。这是"能调大小不能关功能"的缺陷。
+        "kind": "bool",
+        "backend": "native", "section": "dock", "key": "zoom",
+        "default": True,                        # 契约 :154
     },
     "dock_zoom_percent": {
-        "kind": "int", "min": 100, "max": 180, "backend": "plank", "key": "ZoomPercent",
+        # 范围从旧的 100–180 收到契约的 110–180（契约 :155）。
+        "kind": "int", "min": 110, "max": 180,
+        "backend": "native", "section": "dock", "key": "zoom_max",
+        "default": 140,                         # 契约 :155
     },
     "dock_hide_mode": {
         "kind": "enum", "choices": ("never", "intellihide", "autohide"),
-        "backend": "plank", "key": "HideMode",
-        "encode": lambda value: {"never": 0, "intellihide": 1, "autohide": 2}[value],
-        "decode": lambda value: {0: "never", 1: "intellihide", 2: "autohide"}.get(int(value), "never"),
+        "backend": "native", "section": "dock", "key": "hide_mode",
+        "default": "intellihide",               # 契约 :150
     },
     "reduced_motion": {"kind": "bool", "backend": "local"},
     "compositor_profile": {
         "kind": "enum", "choices": ("auto", "software", "off"), "backend": "local",
     },
+    # 合盖行为（契约 §1.11 `power.lid_action`）。
+    #
+    # **换栈后不再走 xfconf**：`xfconf-query` 随 Xfce 一起移除了，读它会失败；
+    # 而唯一真正消费这个值的 `ming-powerd`（`desktop/powerd/ming_powerd.py`
+    # 的 `apply_lid_conf`）读的是 **`settings.json` 的 `power.lid_action`**
+    # （嵌套，见 `_power_section`）。两边本来永远对不上 —— 用户在设置里改合盖
+    # 什么都发生不了。所以这里改成写同一份 settings.json 的嵌套键。
     "lid_close_action": {
-        "kind": "enum", "choices": ("nothing", "suspend", "hibernate"),
-        "backend": "lid_action",
-        "encode": lambda value: {"nothing": 0, "suspend": 1, "hibernate": 2}[value],
-        "decode": lambda value: {0: "nothing", 1: "suspend", 2: "hibernate"}[int(value)],
+        "kind": "enum", "choices": LID_ACTIONS,
+        "backend": "native", "section": "power", "key": "lid_action",
+        "default": "suspend",
+    },
+    # 契约 `:234` `power.lid_action_docked`（外接显示器时合盖）。
+    # 之前**完全没有实现** —— powerd 读它、契约定义它，但没有任何写入口。
+    "lid_close_action_docked": {
+        "kind": "enum", "choices": LID_ACTIONS,
+        "backend": "native", "section": "power", "key": "lid_action_docked",
+        "default": "nothing",
     },
 }
 
@@ -114,7 +267,9 @@ class SettingsBackend:
         self.spawner = spawner
         self.waiter = waiter
         self.home = pathlib.Path(home or os.path.expanduser("~"))
-        self.local_path = self.home / ".config/ming-os/settings.json"
+        # 契约 §0.1 权威路径。旧路径若有遗留文件，构造时迁移一次（幂等）。
+        self.local_path = self.home / SETTINGS_DIRNAME / SETTINGS_FILENAME
+        migrate_legacy_settings(self.home)
         self.plank_path = self.home / ".config/plank/dock1/settings"
         self.autostart_dir = self.home / ".config/autostart"
         self.picom_autostart_path = self.autostart_dir / "picom.desktop"
@@ -158,23 +313,55 @@ class SettingsBackend:
         raise ValueError("未知设置类型")
 
     def _read_local(self):
-        try:
-            data = json.loads(self.local_path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except (OSError, ValueError):
-            return {}
+        with _settings_lock(self.local_path, fcntl.LOCK_SH):
+            return _read_settings_file(self.local_path)
+
+    def _read_native(self, section, key):
+        """读契约的嵌套键 `<section>.<key>`；缺失或 section 类型不对返回 None。
+
+        **为什么嵌套**：契约 §1.1 规定"设置键的完整名 = `<section>.<key>`"，
+        而所有新消费方（`ming-powerd` / `ming-updated` / `ming-oobe` /
+        `ming-shell`）都按 `settings.get("<section>")` 读嵌套。`local` 后端
+        写的是扁平键，那是 26.4.x 的旧约定 —— 两者不能混用。
+        """
+        data = self._read_local()
+        sec = data.get(section)
+        if not isinstance(sec, dict):
+            return None
+        return sec.get(key)
+
+    def _write_native(self, section, key, value):
+        """把 `<section>.<key>` 写进 settings.json（走 `_write_local` 的 flock + 原子替换）。
+
+        **不动同一 section 里的其它键**：先把整个 section 读出来，只改这一个键
+        再整体写回 —— 否则用户改合盖动作会把 `power.idle_*` 一起抹掉。
+        """
+        data = self._read_local()
+        sec = data.get(section)
+        if not isinstance(sec, dict):
+            sec = {}
+        sec[key] = value
+        data[section] = sec
+        self._write_local(data)
 
     def _write_local(self, data):
-        self.local_path.parent.mkdir(parents=True, exist_ok=True)
-        fd, temporary = tempfile.mkstemp(prefix="settings-", dir=str(self.local_path.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(data, handle, ensure_ascii=False, indent=2, sort_keys=True)
-                handle.write("\n")
-            os.replace(temporary, self.local_path)
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+        # 先锁共享锁文件，再做原子替换：两个进程并发"读-改-写"时，
+        # 后到者必须在对方替换完成后才能读旧值，杜绝 lost update。
+        # （原子替换只保证"读到完整文件"，不保证"读到的不是被覆盖前的旧值"。）
+        with _settings_lock(self.local_path, fcntl.LOCK_EX):
+            self.local_path.parent.mkdir(parents=True, exist_ok=True)
+            fd, temporary = tempfile.mkstemp(
+                prefix="settings-", dir=str(self.local_path.parent))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    json.dump(data, handle, ensure_ascii=False, indent=2, sort_keys=True)
+                    handle.write("\n")
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(temporary, self.local_path)
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
 
     def _plank_config(self):
         parser = configparser.ConfigParser(interpolation=None)
@@ -210,7 +397,7 @@ class SettingsBackend:
     def _restore_file(path, snapshot):
         existed, content = snapshot
         if not existed:
-            path.unlink(missing_ok=True)
+            _unlink_if_exists(path)
             return
         path.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temporary = tempfile.mkstemp(prefix="restore-", dir=str(path.parent))
@@ -439,17 +626,23 @@ class SettingsBackend:
                 "xfconf-query", "-c", spec["channel"], "-p", spec["property"]])
             if rc != 0:
                 return self._result(False, key, error=error or "无法读取 Xfconf")
-        elif backend == "lid_action":
+        elif backend == "native":
+            # 嵌套键：`settings.json` 的 `<section>.<key>`。
+            #
+            # **缺失 / 类型不对 / 超出范围一律回退契约默认，不报错** ——
+            # 配置文件被手改坏不该让整页设置打不开（终端也起不来就没法自救）。
+            # 这与契约 §0.1 处理未知枚举的思路一致：回退 + 记 warn，不崩。
+            #
+            # 用 `_validate` 做统一的类型与范围校验（bool/int/float/enum 四种
+            # kind 都覆盖），而不是像早先只有 enum 时那样直接比 `choices` ——
+            # 后者对 int/bool 会 `KeyError`。
+            raw = self._read_native(spec["section"], spec["key"])
+            if raw is None:
+                return self._result(True, key, spec["default"])
             try:
-                ac = self._read_xfconf(
-                    "xfce4-power-manager", "/xfce4-power-manager/lid-action-on-ac")
-                battery = self._read_xfconf(
-                    "xfce4-power-manager", "/xfce4-power-manager/lid-action-on-battery")
-            except RuntimeError as exc:
-                return self._result(False, key, error=str(exc))
-            if ac != battery:
-                return self._result(False, key, error="交流电与电池合盖策略不一致")
-            raw = ac
+                return self._result(True, key, self._validate(spec, raw))
+            except (TypeError, ValueError):
+                return self._result(True, key, spec["default"])
         elif backend == "gsettings":
             rc, raw, error = self.runner([
                 "gsettings", "get", spec["schema"], spec["property"]])
@@ -494,15 +687,8 @@ class SettingsBackend:
                 "-n", "-t", value_type, "-s", str(encoded).lower() if isinstance(encoded, bool) else str(encoded)])
             if rc != 0:
                 return self._result(False, key, error=error or "写入 Xfconf 失败")
-        elif backend == "lid_action":
-            try:
-                for prop in (
-                    "/xfce4-power-manager/lid-action-on-ac",
-                    "/xfce4-power-manager/lid-action-on-battery",
-                ):
-                    self._write_xfconf("xfce4-power-manager", prop, encoded, "uint")
-            except RuntimeError as exc:
-                return self._result(False, key, error=str(exc))
+        elif backend == "native":
+            self._write_native(spec["section"], spec["key"], validated)
         elif backend == "gsettings":
             rc, _out, error = self.runner([
                 "gsettings", "set", spec["schema"], spec["property"], str(encoded)])

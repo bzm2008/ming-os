@@ -2,20 +2,64 @@
 """Single-instance GTK3 application drawer for Ming OS."""
 
 import argparse
+import configparser
 import importlib.util
 import json
 import os
 import pathlib
+import re
 import socket
+import shlex
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 
+def _unlink_if_exists(path):
+    """Python 3.6 compatible _unlink_if_exists(Path).
 
-ANIMATION_DURATION_MS = 200
+    Removes file at path; silently ignores FileNotFoundError.
+    Other OSError exceptions (permissions, I/O errors) are propagated.
+    """
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def _load_ui_tokens():
+    path = pathlib.Path(__file__).with_name("ming-ui-tokens.py")
+    try:
+        spec = importlib.util.spec_from_file_location("ming_ui_tokens", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return dict(module.TOKENS)
+    except (OSError, ImportError, AttributeError):
+        return {"canvas": "#F4F7F3", "surface": "#FFFFFF", "surface_subtle": "#EEF5F1",
+                "accent": "#2F8A7D", "text": "#1B2320", "muted": "#5B6B64",
+                "border": "#D7E4DE", "focus": "#3AAE99"}
+
+
+MING_UI_TOKENS = _load_ui_tokens()
+
+
+ANIMATION_DURATION_MS = 160
+DRAWER_REVEAL_OFFSET = 32
 DRAWER_HEIGHT_RATIO = 0.72
+# Keep the application sheet independent from the bottom Dock.  The window
+# manager workarea still includes the Dock on some Xfce versions, so reserve a
+# small fixed strip explicitly instead of anchoring the sheet to a Dock window.
+DOCK_RESERVED_HEIGHT = 32
+DRAWER_DOCK_GAP = 10
+# Keep the sheet visually close to the Dock; the Dock gap and reserved strip
+# already provide separation, so a second large margin creates a dead zone.
+DRAWER_BOTTOM_MARGIN = 4
 IPC_VERSION = 1
+LAUNCH_PROXY = "/usr/local/bin/ming-launch"
+DRAWER_STATE_PATH = pathlib.Path(
+    os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+) / "ming-app-drawer-open"
 CATEGORIES = ("全部", "最近", "网络", "办公", "影音", "游戏", "工具", "系统")
 _CATEGORY_RULES = (
     ("网络", {"Network", "WebBrowser", "Email", "Chat"}),
@@ -33,16 +77,251 @@ CANONICAL_LAUNCHERS = {
     "thunar.desktop": "files",
     "ming-terminal.desktop": "terminal",
     "xfce4-terminal.desktop": "terminal",
-    "ming-edge.desktop": "edge",
-    "microsoft-edge.desktop": "edge",
-    "microsoft-edge-stable.desktop": "edge",
+    "ming-firefox.desktop": "browser",
+    "firefox-esr.desktop": "browser",
+    "firefox.desktop": "browser",
+    "xiahai-xiaoming.desktop": "agent",
+    "papyrus.desktop": "agent",
 }
 CANONICAL_PREFERENCE = {
-    "settings": "ming-control-center.desktop",
+    "settings": "ming-settings.desktop",
     "files": "ming-files.desktop",
     "terminal": "ming-terminal.desktop",
-    "edge": "ming-edge.desktop",
+    "browser": "ming-firefox.desktop",
+    "agent": "xiahai-xiaoming.desktop",
 }
+CORE_CANONICAL_NAMES = frozenset(
+    set(CANONICAL_LAUNCHERS) | {
+        "ming-store.desktop", "ming-toolbox.desktop", "ming-app-library.desktop",
+        "ming-update.desktop",
+    }
+)
+CANONICAL_APPLICATION_DIRS = (
+    pathlib.Path("/usr/share/applications"),
+    pathlib.Path("/usr/local/share/applications"),
+)
+
+# Xfce remains an implementation dependency, not a second user-facing shell.
+# Keep only the fallback launchers that are collapsed into a Ming core entry;
+# utility/settings surfaces otherwise leak the old visual language into the
+# drawer on upgraded systems.
+VISIBLE_XFCE_FALLBACKS = frozenset({
+    "xfce4-settings-manager.desktop",
+    "xfce4-terminal.desktop",
+    "thunar.desktop",
+})
+LEGACY_XFCE_LAUNCHERS = frozenset({
+    "xfce4-appfinder.desktop",
+    "xfce4-taskmanager.desktop",
+    "xfce4-power-manager-settings.desktop",
+    "xfce4-power-manager.desktop",
+    "xfce4-about.desktop",
+    "xfce4-mouse-settings.desktop",
+    "xfce4-keyboard-settings.desktop",
+    "xfce4-display-settings.desktop",
+    "xfce4-appearance-settings.desktop",
+    "xfce4-settings-editor.desktop",
+    "xfce4-notifyd-config.desktop",
+    "xfce4-screensaver-preferences.desktop",
+    "xfce4-session-logout.desktop",
+    "xfce4-run.desktop",
+    "xfdesktop-settings.desktop",
+    "xfce4-mime-settings.desktop",
+    "exo-preferred-applications.desktop",
+})
+LEGACY_XFCE_PREFIXES = ("xfdesktop", "xfwm", "exo-")
+FALLBACK_REPLACEMENTS = {
+    "xfce4-settings-manager.desktop": frozenset(
+        {"ming-settings.desktop", "ming-control-center.desktop"}),
+    "xfce4-terminal.desktop": frozenset({"ming-terminal.desktop"}),
+    "thunar.desktop": frozenset({"ming-files.desktop"}),
+}
+
+
+def is_legacy_system_entry(path):
+    """Return whether a desktop file belongs to a retired Xfce utility UI."""
+    basename = pathlib.Path(path).name.casefold()
+    if basename in {item.casefold() for item in VISIBLE_XFCE_FALLBACKS}:
+        return False
+    return basename in {item.casefold() for item in LEGACY_XFCE_LAUNCHERS} or (
+        basename.startswith(("xfce4-", "xfce-", *LEGACY_XFCE_PREFIXES))
+        and basename.endswith(".desktop")
+    )
+
+
+def fallback_replaced_by_ming(path, available_names):
+    """Hide an implementation fallback once its Ming launcher is present."""
+    basename = pathlib.Path(path).name.casefold()
+    replacements = FALLBACK_REPLACEMENTS.get(basename)
+    if not replacements:
+        return False
+    names = {str(name).casefold() for name in (available_names or ())}
+    return bool(names.intersection(replacements))
+
+
+def is_managed_desktop_copy(path):
+    """Return true only for a regular file explicitly owned by Ming."""
+    target = pathlib.Path(path)
+    try:
+        info = target.lstat()
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            return False
+        if info.st_size > 256 * 1024:
+            return False
+        text = target.read_text(encoding="utf-8", errors="replace")
+    except (OSError, UnicodeError):
+        return False
+    return bool(re.search(
+        r"(?im)^\s*X-Ming-(?:Managed\s*=\s*true|Source-Desktop\s*=)", text
+    ))
+
+
+def canonical_copy_should_win(path, canonical_path):
+    """Decide whether a duplicate Ming launcher must defer to the system copy."""
+    target = pathlib.Path(path)
+    canonical = pathlib.Path(canonical_path) if canonical_path else None
+    if canonical is None or target.name.casefold() not in {
+            name.casefold() for name in CORE_CANONICAL_NAMES}:
+        return False
+    try:
+        if target.resolve(strict=False) == canonical.resolve(strict=False):
+            return False
+        if not canonical.is_file() or canonical.is_symlink():
+            return False
+    except (OSError, RuntimeError):
+        return False
+    # Managed user copies are migration artifacts; an unmarked duplicate of a
+    # core launcher is also safe to suppress because the system entry is the
+    # single source of truth for its icon and Exec line.
+    return is_managed_desktop_copy(target) or target.name.casefold() in {
+        name.casefold() for name in CORE_CANONICAL_NAMES}
+
+
+def _is_canonical_application_path(path):
+    try:
+        parent = pathlib.Path(path).resolve(strict=False).parent
+        return parent in {
+            pathlib.Path(directory).resolve(strict=False)
+            for directory in CANONICAL_APPLICATION_DIRS
+        }
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return False
+
+
+def _desktop_directories():
+    """Return the user's presentation-only Desktop directories.
+
+    A desktop shortcut is not an application catalog entry.  Keep this list
+    narrow to the XDG-resolved directory and the two names used by existing
+    Ming installations; arbitrary directories named ``Desktop`` elsewhere
+    remain valid catalog roots.
+    """
+    home = pathlib.Path.home()
+    candidates = {home / "Desktop", home / "桌面"}
+    for value in (
+        os.environ.get("MING_DESKTOP_DIR"),
+        os.environ.get("XDG_DESKTOP_DIR"),
+    ):
+        if value:
+            candidate = pathlib.Path(os.path.expandvars(value)).expanduser()
+            if candidate.is_absolute() and candidate != pathlib.Path("/"):
+                candidates.add(candidate)
+    try:
+        resolved = subprocess.run(
+            ["xdg-user-dir", "DESKTOP"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=1, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        resolved = None
+    if resolved is not None and resolved.returncode == 0:
+        candidate = pathlib.Path((resolved.stdout or "").strip()).expanduser()
+        if candidate.is_absolute() and candidate != pathlib.Path("/"):
+            candidates.add(candidate)
+    result = set()
+    for candidate in candidates:
+        try:
+            result.add(candidate.resolve(strict=False))
+        except (OSError, RuntimeError):
+            continue
+    return result
+
+
+def _is_desktop_directory(path, desktop_dirs=None):
+    try:
+        candidate = pathlib.Path(path).resolve(strict=False)
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return False
+    return candidate in (desktop_dirs if desktop_dirs is not None else _desktop_directories())
+
+
+def _normalized_exec_program(exec_line):
+    """Extract the executable used to identify duplicate launchers."""
+    if not isinstance(exec_line, str) or not exec_line.strip() or "\x00" in exec_line:
+        return ""
+    if any(marker in exec_line for marker in (";", "`", "$(", "\n", "\r")):
+        return ""
+    try:
+        argv = shlex.split(exec_line, posix=True)
+    except ValueError:
+        return ""
+    if not argv or any(token in {"|", "||", "&&", ">", ">>", "<"} for token in argv):
+        return ""
+    offset = 0
+    if pathlib.Path(argv[0]).name.casefold() == "env":
+        offset = 1
+        while offset < len(argv) and (argv[offset].startswith("-") or "=" in argv[offset]):
+            offset += 1
+    if offset >= len(argv):
+        return ""
+    program = argv[offset]
+    if pathlib.Path(program).name.casefold() in {"sh", "bash", "dash", "zsh", "ksh"}:
+        if "-c" in argv[offset + 1:]:
+            return ""
+    try:
+        return str(pathlib.Path(program).resolve(strict=False)).casefold()
+    except (OSError, RuntimeError):
+        return program.casefold()
+
+
+def _desktop_identity_fields(path):
+    """Read launch-critical identity without executing a desktop file."""
+    target = pathlib.Path(path)
+    try:
+        if target.stat().st_size > 256 * 1024:
+            return None
+        parser = configparser.ConfigParser(interpolation=None, strict=False)
+        parser.optionxform = str
+        with target.open("r", encoding="utf-8", errors="replace") as stream:
+            parser.read_file(stream)
+    except (OSError, UnicodeError, configparser.Error):
+        return None
+    if not parser.has_section("Desktop Entry"):
+        return None
+    section = parser["Desktop Entry"]
+    if section.get("Type", "Application").strip().casefold() != "application":
+        return None
+    source = section.get("X-Ming-Source-Desktop", "").strip()
+    if source.startswith("/") and "\x00" not in source:
+        try:
+            source_path = pathlib.Path(source).resolve(strict=False)
+            if source_path.parent == pathlib.Path("/usr/share/applications"):
+                return ("source", str(source_path).casefold())
+        except (OSError, RuntimeError):
+            pass
+    program = _normalized_exec_program(section.get("Exec", ""))
+    wm_class = section.get("StartupWMClass", "").strip().casefold()
+    if wm_class:
+        return ("wmclass", wm_class)
+    if program:
+        return ("exec", program)
+    return None
+
+
+def _desktop_preference(app):
+    path = pathlib.Path(app.path)
+    launchable = not bool(getattr(app, "diagnostic", ""))
+    canonical = path.parent == pathlib.Path("/usr/share/applications")
+    return (int(canonical and launchable), int(launchable), int(canonical))
 
 
 def _load_common():
@@ -98,20 +377,67 @@ def deduplicate_apps(apps):
             continue
         identity = canonical_identity(app)
         preferred = CANONICAL_PREFERENCE.get(identity)
+        if preferred is None:
+            launch_identity = _desktop_identity_fields(app.path)
+            if launch_identity is not None:
+                identity = launch_identity
         current = selected.get(identity)
-        if current is None or basename == preferred:
+        if current is None or basename == preferred or (
+            basename != preferred
+            and pathlib.Path(current.path).name != preferred
+            and _desktop_preference(app) > _desktop_preference(current)
+        ):
             selected[identity] = app
     return list(selected.values())
 
 
-def drawer_geometry(workarea):
+def drawer_geometry(workarea, dock_visible=True):
     workarea = COMMON.Rect.from_mapping(workarea)
     height = round(workarea.height * DRAWER_HEIGHT_RATIO)
-    return COMMON.Rect(workarea.x, workarea.y + workarea.height - height, workarea.width, height)
+    bottom = workarea.y + workarea.height
+    dock_reserve = DOCK_RESERVED_HEIGHT + DRAWER_DOCK_GAP if dock_visible else 0
+    y = bottom - height - dock_reserve - DRAWER_BOTTOM_MARGIN
+    return COMMON.Rect(workarea.x, max(workarea.y, y), workarea.width, height)
+
+
+def write_drawer_state(opened):
+    try:
+        DRAWER_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        if opened:
+            DRAWER_STATE_PATH.write_text(str(os.getpid()) + "\n", encoding="ascii")
+        else:
+            _unlink_if_exists(DRAWER_STATE_PATH)
+    except OSError:
+        pass
+
+
+def session_ready_file():
+    return pathlib.Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "ming-session-healthcheck.ready"
+
+
+def session_ready():
+    return session_ready_file().is_file()
+
+
+def apply_dock_immersive_state(opened):
+    """Publish drawer visibility for the session Dock coordinator."""
+    write_drawer_state(bool(opened))
+    try:
+        subprocess.run(
+            ["ming-session-healthcheck", "--immersive"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=1,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        # The session loop still observes DRAWER_STATE_PATH and repairs the
+        # Dock on its next bounded tick when the helper is unavailable.
+        pass
 
 
 def reduced_motion_enabled(path=None):
-    path = pathlib.Path(path or pathlib.Path.home() / ".config/ming-os/settings.json")
+    path = pathlib.Path(path or pathlib.Path.home() / ".config/ming/settings.json")
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -122,7 +448,7 @@ def reduced_motion_enabled(path=None):
 def drawer_transition(reduced_motion):
     return {
         "duration_ms": 0 if reduced_motion else ANIMATION_DURATION_MS,
-        "start_opacity": 1.0,
+        "start_opacity": 1.0 if reduced_motion else 0.0,
     }
 
 
@@ -207,13 +533,57 @@ def discover_apps(paths=None):
     )
     found = {}
     seen = set()
+    desktop_dirs = _desktop_directories()
+    available_names = set()
+    canonical_entries = {}
     for directory in paths:
+        if _is_desktop_directory(directory, desktop_dirs):
+            continue
+        try:
+            candidates = list(directory.glob("*.desktop"))
+        except OSError:
+            continue
+        for path in candidates:
+            try:
+                if path.is_file() and not path.is_symlink():
+                    available_names.add(path.name)
+                    if (path.name.casefold() in {
+                            name.casefold() for name in CORE_CANONICAL_NAMES}
+                            and _is_canonical_application_path(path)):
+                        current = canonical_entries.get(path.name.casefold())
+                        # /usr/share is preferred over /usr/local when both
+                        # contain a package-owned launcher.
+                        if current is None or str(path).startswith("/usr/share/"):
+                            canonical_entries[path.name.casefold()] = path
+            except OSError:
+                continue
+    for directory in paths:
+        if _is_desktop_directory(directory, desktop_dirs):
+            continue
         try:
             candidates = directory.glob("*.desktop")
         except OSError:
             continue
         for path in candidates:
+            # A symlinked Desktop entry can otherwise escape the canonical
+            # application roots and reintroduce an entry already shown by the
+            # system catalog.  Only regular files are catalog inputs.
+            try:
+                if not path.is_file() or path.is_symlink():
+                    continue
+            except OSError:
+                continue
             if path.name in seen:
+                continue
+            canonical = canonical_entries.get(path.name.casefold())
+            if canonical is not None and canonical_copy_should_win(path, canonical):
+                seen.add(path.name)
+                continue
+            if fallback_replaced_by_ming(path, available_names):
+                seen.add(path.name)
+                continue
+            if is_legacy_system_entry(path):
+                seen.add(path.name)
                 continue
             seen.add(path.name)
             try:
@@ -266,10 +636,18 @@ class DrawerController:
         self._animation_source = 0
         self._animation_geometry = None
 
-    def _workarea(self):
+    def _workarea(self, immersive=False):
         display = self.Gdk.Display.get_default()
         monitor = display.get_primary_monitor() or display.get_monitor(0)
         area = monitor.get_workarea()
+        if immersive:
+            # Plank's strut can survive briefly after it is hidden.  Use the
+            # monitor's physical bottom edge for the drawer while retaining
+            # the workarea's top boundary and horizontal placement.
+            geometry = monitor.get_geometry()
+            bottom = geometry.y + geometry.height
+            return {"x": area.x, "y": area.y, "width": area.width,
+                    "height": max(1, bottom - area.y)}
         return {"x": area.x, "y": area.y, "width": area.width, "height": area.height}
 
     def _build_window(self):
@@ -282,36 +660,58 @@ class DrawerController:
         window.set_type_hint(self.Gdk.WindowTypeHint.DIALOG)
         window.set_accept_focus(True)
         window.set_focus_on_map(True)
+        window.set_size_request(360, 260)
+        if os.environ.get("MING_LOW_RESOURCE") == "1":
+            window.get_style_context().add_class("ming-low-resource")
+        if os.environ.get("MING_REDUCED_MOTION") == "1":
+            window.get_style_context().add_class("ming-reduced-motion")
         provider = Gtk.CssProvider()
-        provider.load_from_data(b"""
-        window#ming-app-drawer { background: #F8FBF9; }
-        .drawer-root {
-          background: #F8FBF9;
-          border-top: 1px solid rgba(47, 138, 125, 0.16);
-          padding: 20px;
+        css = """
+        window#ming-app-drawer {
+          background: @@canvas@@;
+          font-family: "Noto Sans CJK SC", sans-serif;
+          font-weight: 400;
         }
-        .drawer-header { padding-bottom: 2px; }
-        .drawer-close { border-radius: 9px; padding: 7px 14px; }
-        .drawer-category { border-radius: 8px; padding: 6px 12px; }
-        .drawer-category:checked { background: #2F8A7D; color: #ffffff; }
+        .drawer-root {
+          background: @@surface@@;
+          border-top: 1px solid alpha(@@accent@@, 0.16);
+          padding: 16px;
+        }
+        .drawer-header { padding-bottom: 4px; }
+        .drawer-close { border-radius: 9px; padding: 6px 12px; min-height: 32px; }
+        .drawer-category { border-radius: 8px; padding: 8px 12px; min-height: 32px; }
+        .drawer-category:checked { background: @@accent@@; color: #ffffff; }
         .drawer-tile {
           border-radius: 10px;
-          padding: 10px 8px;
-          background: transparent;
+          padding: 8px;
+           background: @@surface@@;
           border: 1px solid transparent;
         }
-        .drawer-tile:hover { background: rgba(47, 138, 125, 0.09); border-color: rgba(47, 138, 125, 0.13); }
-        .drawer-label { color: #1D2924; font-weight: 700; font-size: 11px; }
-        .drawer-diagnostic { color: #A33A32; font-size: 9px; font-weight: 700; }
-        """)
+        .drawer-tile:hover, .drawer-tile:focus { background: alpha(@@accent@@, 0.09); border-color: alpha(@@accent@@, 0.20); }
+        .drawer-label { color: @@text@@; font-weight: 500; font-size: 11px; }
+        .drawer-diagnostic { color: #A33A32; font-size: 10px; font-weight: 500; }
+        .ming-reduced-motion * { transition-duration: 0ms; }
+        .ming-low-resource { box-shadow: none; }
+        @media (max-width: 760px) { .drawer-root { padding: 10px; } .drawer-tile { padding: 6px; } }
+        """.replace("@@canvas@@", MING_UI_TOKENS["canvas"]).replace(
+            "@@surface@@", MING_UI_TOKENS["surface"]).replace(
+            "@@accent@@", MING_UI_TOKENS["accent"]).replace(
+            "@@text@@", MING_UI_TOKENS["text"]).encode("utf-8")
+        provider.load_from_data(css)
         Gtk.StyleContext.add_provider_for_screen(
             self.Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
         )
         window.set_name("ming-app-drawer")
+        # Stable X11 identity lets the session coordinator keep the Dock
+        # immersive while the drawer remains open.
+        try:
+            window.set_wmclass("ming-app-drawer", "MingAppDrawer")
+        except AttributeError:
+            pass
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         root.get_style_context().add_class("drawer-root")
         window.add(root)
-        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         header.get_style_context().add_class("drawer-header")
         self.search = Gtk.SearchEntry()
         self.search.set_placeholder_text("搜索应用")
@@ -323,13 +723,19 @@ class DrawerController:
         close.connect("clicked", lambda _button: self.hide())
         header.pack_start(close, False, False, 0)
         root.pack_start(header, False, False, 0)
-        categories = Gtk.Box(spacing=6)
+        categories = Gtk.FlowBox()
+        categories.set_selection_mode(Gtk.SelectionMode.NONE)
+        categories.set_homogeneous(True)
+        categories.set_min_children_per_line(2)
+        categories.set_max_children_per_line(8)
+        categories.set_row_spacing(4)
+        categories.set_column_spacing(8)
         for category in CATEGORIES:
             button = Gtk.ToggleButton(label=category)
             button.get_style_context().add_class("drawer-category")
             button.set_active(category == self.category)
             button.connect("clicked", self._select_category, category)
-            categories.pack_start(button, False, False, 0)
+            categories.add(button)
         root.pack_start(categories, False, False, 0)
         scroller = Gtk.ScrolledWindow()
         self.grid = Gtk.FlowBox()
@@ -360,16 +766,22 @@ class DrawerController:
         return False
 
     def refresh(self):
+        # Rebuild the catalog before applying search/category filters so apps
+        # installed after the drawer process started appear immediately.
+        self.apps = discover_apps()
         for child in self.grid.get_children():
             self.grid.remove(child)
         visible = filter_apps(self.apps, self.search.get_text(), self.category, self.recent.load())
         for app in visible:
             button = self.Gtk.Button()
-            button.set_size_request(116, 100)
+            button.set_size_request(116, 112)
             button.get_style_context().add_class("drawer-tile")
-            content = self.Gtk.Box(orientation=self.Gtk.Orientation.VERTICAL, spacing=7)
-            image = self.Gtk.Image.new_from_icon_name(app.icon or "application-x-executable", self.Gtk.IconSize.DIALOG)
-            image.set_pixel_size(42)
+            content = self.Gtk.Box(orientation=self.Gtk.Orientation.VERTICAL, spacing=4)
+            icon_path = COMMON.resolve_icon_path(app.icon, app.path)
+            image = (self.Gtk.Image.new_from_file(icon_path) if icon_path else
+                     self.Gtk.Image.new_from_icon_name(
+                         app.icon or "application-x-executable", self.Gtk.IconSize.DIALOG))
+            image.set_pixel_size(40)
             label = self.Gtk.Label(label=app.name)
             label.set_justify(self.Gtk.Justification.CENTER)
             label.set_line_wrap(True)
@@ -383,6 +795,8 @@ class DrawerController:
             if getattr(app, "diagnostic", ""):
                 diagnostic = self.Gtk.Label(label="启动器需修复")
                 diagnostic.set_ellipsize(3)
+                diagnostic.set_lines(1)
+                diagnostic.set_max_width_chars(11)
                 diagnostic.get_style_context().add_class("drawer-diagnostic")
                 content.pack_start(diagnostic, False, False, 0)
             button.add(content)
@@ -431,13 +845,18 @@ class DrawerController:
             origin = widget.get_window().get_origin()
             allocation = widget.get_allocation()
             rect = widget_source_rect(origin, allocation)
-        started = COMMON.send_launch_request(str(app.path), "drawer", rect)
-        if not started:
-            try:
-                subprocess.Popen(list(app.argv), shell=False)
-                started = True
-            except (OSError, ValueError, subprocess.SubprocessError):
-                started = False
+        launch_command = [
+            LAUNCH_PROXY, "--desktop-file", str(app.path), "--source", "drawer",
+        ]
+        if rect is not None:
+            launch_command.extend(("--rect", json.dumps(rect, separators=(",", ":"))))
+        try:
+            # The proxy owns trust checks, window probing, error notification and
+            # broker fallback.  The drawer only reports that the proxy started.
+            subprocess.Popen(launch_command, shell=False)
+            started = True
+        except (OSError, ValueError, subprocess.SubprocessError):
+            started = False
         if not started:
             dialog = self.Gtk.MessageDialog(
                 transient_for=self.window,
@@ -458,27 +877,30 @@ class DrawerController:
         # Always rebuild the catalog before presentation.  This is intentionally
         # above the reduced-motion branch so an install is visible even when
         # animations are disabled.
+        apply_dock_immersive_state(True)
         self.apps = discover_apps()
         self.refresh()
-        geometry = drawer_geometry(self._workarea())
+        geometry = drawer_geometry(self._workarea(immersive=True), dock_visible=False)
         transition = drawer_transition(reduced_motion_enabled())
         self.window.resize(int(geometry.width), int(geometry.height))
         if transition["duration_ms"] == 0:
             self.window.move(int(geometry.x), int(geometry.y))
+            self.window.set_opacity(1.0)
             self.window.show_all()
             self.window.present()
             self.search.grab_focus()
             return
         self._animation_geometry = geometry
         if not self.window.get_visible():
-            self.window.move(int(geometry.x), int(geometry.y + geometry.height))
+            self.window.move(int(geometry.x), int(geometry.y + DRAWER_REVEAL_OFFSET))
+            self.window.set_opacity(transition["start_opacity"])
             self.window.show_all()
             self.window.present()
-        self.window.set_opacity(transition["start_opacity"])
         self._animate_to(1.0, geometry)
         self.search.grab_focus()
 
     def hide(self):
+        apply_dock_immersive_state(False)
         if not self.window.get_visible():
             return
         transition = drawer_transition(reduced_motion_enabled())
@@ -496,11 +918,12 @@ class DrawerController:
         def step():
             current = self._animation.advance(self.GLib.get_monotonic_time() / 1000.0)
             active_geometry = self._animation_geometry or geometry
-            # Ease the physical motion but preserve linear progress internally,
-            # allowing a second toggle to reverse from the exact current point.
+            # Keep the reveal bounded so old GPUs do not move a full-screen
+            # surface on every frame.  Progress stays reversible for toggles.
             eased = COMMON.ease_out_cubic(current)
-            y = active_geometry.y + active_geometry.height * (1.0 - eased)
+            y = active_geometry.y + DRAWER_REVEAL_OFFSET * (1.0 - eased)
             self.window.move(int(active_geometry.x), int(y))
+            self.window.set_opacity(eased)
             if self._animation.active:
                 return True
             self._animation_source = 0
@@ -508,7 +931,7 @@ class DrawerController:
                 self.window.hide()
             return False
 
-        self._animation_source = self.GLib.timeout_add(16, step)
+        self._animation_source = self.GLib.timeout_add(33, step)
 
     def toggle(self):
         if self.window.get_visible() and self._animation.target > 0.0:

@@ -1,0 +1,110 @@
+name: Ming Tea macOS arm64 OTA acceptance
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['feat/de-ming-2650']
+
+permissions:
+  contents: read
+
+jobs:
+  macos-ota:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Verify native runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -s)" = Darwin
+          test "$(uname -m)" = arm64
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.19.0'
+
+      - name: Prepare dependencies and isolated QA directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p qa-ota-macos/{archives,packages,evidence}
+          npm ci --prefix apps/ming-agent --no-audit --no-fund
+          npm ci --prefix apps/ming-agent/app-editor --no-audit --no-fund
+          node apps/ming-agent/app-editor/node_modules/electron/install.js
+          test -x apps/ming-agent/app-editor/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron
+          npm run --prefix apps/ming-agent/app-editor build
+          if ! command -v uv >/dev/null 2>&1; then brew install uv; fi
+
+      - name: Generate isolated signing and TLS material
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl genpkey -algorithm ED25519 -out qa-ota-macos/signing-key.pem
+          openssl pkey -in qa-ota-macos/signing-key.pem -pubout -out qa-ota-macos/signing-public.pem
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj '/CN=127.0.0.1' -addext 'subjectAltName=IP:127.0.0.1' \
+            -keyout qa-ota-macos/tls.key -out qa-ota-macos/tls.crt
+
+      - name: Build old and new signed macOS packages
+        shell: bash
+        env:
+          MING_TEA_MAC_UNSIGNED_PKG_PREVIEW: '1'
+          MING_TEA_MAC_SIGN_IDENTITY: '-'
+          MING_TEA_UPDATE_PUBLIC_KEY_FILE: ${{ github.workspace }}/qa-ota-macos/signing-public.pem
+          MING_TEA_UPDATE_URLS: '["https://127.0.0.1:39244/latest.json"]'
+        run: |
+          set -euo pipefail
+          ./apps/ming-agent/bin/package-macos.sh 26.4.2 "$PWD/qa-ota-macos/packages/Ming-Tea-26.4.2.pkg"
+          ./apps/ming-agent/bin/package-macos.sh 26.4.3 "$PWD/qa-ota-macos/packages/Ming-Tea-26.4.3.pkg"
+
+      - name: Create signed QA manifest
+        shell: bash
+        env:
+          MING_TEA_RELEASE_SIGNING_KEY_FILE: ${{ github.workspace }}/qa-ota-macos/signing-key.pem
+        run: |
+          set -euo pipefail
+          cat > qa-ota-macos/spec.json <<'JSON'
+          {
+            "version": "26.4.3",
+            "notes": "macOS arm64 OTA acceptance",
+            "platforms": {
+              "darwin-aarch64": {
+                "file": "qa-ota-macos/packages/Ming-Tea-26.4.3.pkg",
+                "url": "https://127.0.0.1:39244/Ming-Tea.pkg"
+              }
+            }
+          }
+          JSON
+          node apps/ming-agent/bin/create-release-manifest.mjs qa-ota-macos/spec.json qa-ota-macos/latest.json
+
+      - name: Run discovery, verified download, replacement install, relaunch and session retention checks
+        shell: bash
+        env:
+          NODE_EXTRA_CA_CERTS: ${{ github.workspace }}/qa-ota-macos/tls.crt
+          MING_OTA_QA_PORT: '39244'
+        run: |
+          set -euo pipefail
+          node apps/ming-agent/bin/verify-macos-ota.mjs \
+            qa-ota-macos/packages/Ming-Tea-26.4.2.pkg \
+            qa-ota-macos/packages/Ming-Tea-26.4.3.pkg \
+            qa-ota-macos/latest.json \
+            qa-ota-macos/tls.crt \
+            qa-ota-macos/tls.key \
+            qa-ota-macos/evidence
+
+      - name: Upload macOS OTA evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ming-tea-macos-arm64-ota-qa
+          path: |
+            qa-ota-macos/evidence
+            qa-ota-macos/latest.json
+            qa-ota-macos/signing-public.pem
+          if-no-files-found: warn
+          retention-days: 7

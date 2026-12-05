@@ -48,22 +48,52 @@ class GrubThemeContractTests(unittest.TestCase):
         self.assertIn("/boot/grub/fonts/unicode.pf2", self.build)
         self.assertIn("required GRUB unicode font is missing", self.build)
 
-    def test_installer_bootloader_finalizes_target_root_uuid_before_generating_grub(self):
-        """The installed disk must never retain the Live-image UUID placeholder."""
-        bootloader = self.base.split(
-            "cat > /usr/local/sbin/ming-install-bootloader << 'MINGBOOTLOADER'\n", 1
-        )[1].split("\nMINGBOOTLOADER\n", 1)[0]
-        self.assertIn('root_uuid="$(blkid -s UUID -o value "${root_source}"', bootloader)
-        self.assertIn('grub_custom_entry="${root}/etc/grub.d/09_ming_os"', bootloader)
-        self.assertIn('sed -i "s/__MING_ROOT_UUID__/${root_uuid}/g" "${grub_custom_entry}"', bootloader)
-        self.assertIn(
-            'grep -Fq \'__MING_ROOT_UUID__\' "${grub_custom_entry}"',
-            bootloader,
-        )
-        self.assertLess(
-            bootloader.index('root_uuid="$(blkid -s UUID -o value "${root_source}"'),
-            bootloader.index('chroot "${root}" /usr/sbin/update-grub'),
-        )
+    def test_live_bios_grub_has_one_visible_entry_and_one_second_timeout(self):
+        generated = self.build.split(
+            'cat > "${ISO_DIR}/boot/grub/grub.cfg" << GRUBCFG', 1
+        )[1].split("\nGRUBCFG", 1)[0]
+        self.assertIn("set timeout=1", generated)
+        self.assertIn('menuentry "启动/安装 Ming OS ${MING_OS_VERSION}"', generated)
+        self.assertEqual(1, generated.count("menuentry \"启动/安装 Ming OS"))
+        self.assertIn("if keystatus --shift; then", generated)
+        visible = generated.split("if keystatus --shift; then", 1)[0]
+        self.assertNotIn("安全显卡", visible)
+        self.assertNotIn("高级兼容启动", visible)
+
+    def test_isolinux_fallback_has_default_and_visible_compatibility_entries(self):
+        generated = self.build.split(
+            'cat > "${iso_workdir}/isolinux/isolinux.cfg" << \'ISOLINUXCFG\'', 1
+        )[1].split("\nISOLINUXCFG", 1)[0]
+        self.assertIn("DEFAULT ming", generated)
+        self.assertIn("ONTIMEOUT ming", generated)
+        self.assertIn("TIMEOUT 10", generated)
+        self.assertEqual(6, generated.count("\nLABEL "))
+        self.assertIn("\nLABEL ming", generated)
+        for marker in (
+            "MENU LABEL Boot / Install Ming OS",
+            "LABEL safe",
+            "MENU LABEL Safe Graphics Mode",
+            "LABEL radeon",
+            "LABEL radeon-gcn",
+            "LABEL surface",
+            "LABEL mac",
+        ):
+            self.assertIn(marker, generated)
+
+    def test_installed_grub_records_boot_mode_mismatch_diagnostics(self):
+        for marker in [
+            "ming-installer-boot-mode.json",
+            '"firmware_mode"',
+            '"uefi_fallback"',
+            '"bios_grub_verified"',
+            "启动模式不一致",
+        ]:
+            self.assertIn(marker, self.base)
+
+    def test_bios_grub_install_failure_is_a_hard_gate(self):
+        self.assertIn("install_bios_grub || {", self.base)
+        self.assertIn("BIOS bootloader installation failed", self.base)
+        self.assertIn("exit 23", self.base)
 
 
 if __name__ == "__main__":

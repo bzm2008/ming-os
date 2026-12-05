@@ -1,0 +1,7 @@
+{
+  "defaultProvider": "ming-siliconcloud",
+  "defaultModel": "Qwen/Qwen3.5-4B",
+  "defaultThinkingLevel": "off",
+  "shellPath": "/usr/bin/false",
+  "enableInstallTelemetry": false
+}

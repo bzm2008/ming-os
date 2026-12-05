@@ -1,0 +1,41 @@
+name: Ming task
+description: A focused engineering task for Ming OS or Ming Tea
+title: "task: "
+labels:
+  - task
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Keep credentials and private keys out of the issue. A hosted coding agent can work from this issue and submit a pull request.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: Describe the user-visible outcome.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: List the affected desktop, Android, server, or OTA paths.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance checks
+      description: Give concrete commands or observable checks.
+      placeholder: |
+        - npm test --prefix apps/ming-agent/app-chat
+        - Verify the GitHub Action result
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety
+      options:
+        - label: I have removed passwords, tokens, private keys, and one-time codes.
+          required: true

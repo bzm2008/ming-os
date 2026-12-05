@@ -2,6 +2,7 @@
 """Structured, user-facing hardware diagnostics for Ming OS."""
 
 import argparse
+from ming_argparse import add_required_subparsers
 import json
 import os
 import re
@@ -15,7 +16,7 @@ def run_command(command, timeout=8):
     environment["LC_ALL"] = "C"
     try:
         result = subprocess.run(
-            command, capture_output=True, text=True, errors="replace",
+            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, errors="replace",
             timeout=timeout, env=environment)
         return result.returncode, result.stdout.strip(), result.stderr.strip()
     except Exception as exc:
@@ -233,7 +234,7 @@ class HardwareStatus:
         model = output.splitlines()[0] if rc == 0 and output else "未检测到 ALSA 声卡"
         return {
             "model": model,
-            "driver": "ALSA/PulseAudio",
+            "driver": "ALSA/PipeWire",
             "state": "normal" if rc == 0 and output else "attention",
             "recommendation": "可在‘声音与通话’中测试内置麦克风和扬声器。"
             if rc == 0 and output else "未检测到声卡，请检查固件或导出诊断。",
@@ -266,7 +267,7 @@ class HardwareStatus:
 
 def main(argv=None, service=None, stdout=None):
     parser = argparse.ArgumentParser(prog="ming-hardware-status")
-    subparsers = parser.add_subparsers(dest="action", required=True)
+    subparsers = add_required_subparsers(parser, "action")
     status = subparsers.add_parser("status")
     status.add_argument("--json", action="store_true")
     subparsers.add_parser("export")

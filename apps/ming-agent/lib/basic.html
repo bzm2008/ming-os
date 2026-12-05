@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MING_APP_NAME</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; padding: 32px; color: #172725; background: #f4f8f6; }
+    button { border: 0; border-radius: 6px; background: #19715e; color: white; padding: 10px 16px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h1>MING_APP_NAME</h1>
+  <p>Build something small.</p>
+  <button id="counter">Clicks: 0</button>
+  <script>
+    const counter = document.querySelector('#counter');
+    let clicks = 0;
+    counter.addEventListener('click', () => { counter.textContent = `Clicks: ${++clicks}`; });
+  </script>
+</body>
+</html>

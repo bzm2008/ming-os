@@ -1,29 +1,25 @@
-## 变更说明
+## Summary
 
-<!-- 说明解决的问题、用户影响和不包含的范围。 -->
+<!-- What behavior changes and why? -->
 
-## 验收条件
+## Validation
 
-<!-- 列出可以被测试或观察的明确条件。 -->
+- [ ] I ran the focused test command and pasted the result below.
+- [ ] I checked the relevant GitHub Action result.
+- [ ] If this changes OTA, I verified the signed manifest and package hashes.
 
-## 验证结果
+Commands and results:
 
-- [ ] `python -m unittest discover -s tests`
-- [ ] `python -m py_compile assets/*.py tests/*.py`
-- [ ] Shell `bash -n`
-- [ ] `git diff --check`
-- [ ] UI/VM/硬件证据已附上，或明确写出未验证原因
-- [ ] 失败、超时、取消和重试状态已验证（适用时）
-- [ ] 安装、卸载、OTA 或权限变化已验证真实结果读回（适用时）
+```text
+<!-- paste commands and concise results -->
+```
 
-## 安全和发布检查
+## Security and release notes
 
-- [ ] 没有私钥、密码、Token、Cookie、完整 `.env`、ISO、VM 磁盘或构建缓存
-- [ ] 没有 `eval`、`sh -c`、任意命令或用户拼接的 root 参数
-- [ ] 没有恢复免密 sudo、宽权限 Polkit 或私有软件源
-- [ ] 日志和诊断内容已脱敏
-- [ ] 已确认本 PR 不代表 ISO 发布或生产部署
+- [ ] No private key, password, access token, device credential, or local secret is included.
+- [ ] This PR does not add generated build output unless it is an explicitly requested evidence artifact.
+- [ ] Release impact is described here: none / preview / production.
 
-## 风险、未验证和回滚
+## Agent handoff
 
-<!-- 写明风险、未验证项目、已知限制和回滚方式。 -->
+<!-- For GPT DOS or another hosted agent, state the next concrete step or write "none". -->

@@ -8,6 +8,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -15,40 +16,183 @@ import time
 from pathlib import Path
 
 
-def widget_state_path():
-    return Path.home() / ".config" / "ming-os" / "status-widget.json"
+def load_ui_tokens():
+    candidates = (
+        Path(__file__).with_name("ming-ui-tokens.py"),
+        Path("/usr/local/lib/ming-os/ming-ui-tokens.py"),
+    )
+    for path in candidates:
+        if not path.is_file():
+            continue
+        spec = importlib.util.spec_from_file_location("ming_ui_tokens", path)
+        if spec is None or spec.loader is None:
+            continue
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.TOKENS
+    return {
+        "canvas": "#F4F7F3", "surface": "#FFFFFF", "surface_elevated": "#FBFDFB",
+        "surface_subtle": "#EEF5F1", "accent": "#2F8A7D", "accent_strong": "#1F7668",
+        "text": "#1B2320", "muted": "#5B6B64", "success": "#2E8B68",
+        "warning": "#B7791F", "danger": "#C24B4B", "focus": "#3AAE99",
+        "border": "#D7E4DE", "shadow": "#17483C",
+    }
 
 
-def load_widget_state(path=None):
-    """Load only the compact-widget preference; corrupt data means expanded."""
-    target = Path(path) if path else widget_state_path()
+TOKENS = {
+    "canvas": "#F4F7F3", "surface": "#FFFFFF", "surface_elevated": "#FBFDFB",
+    "surface_subtle": "#EEF5F1", "accent": "#2F8A7D", "accent_strong": "#1F7668",
+    "text": "#1B2320", "muted": "#5B6B64", "success": "#2E8B68",
+    "warning": "#B7791F", "danger": "#C24B4B", "focus": "#3AAE99",
+    "border": "#D7E4DE", "shadow": "#17483C",
+}
+
+
+def appearance_config_path():
+    return Path.home() / ".config" / "ming-os" / "appearance.json"
+
+
+LAUNCH_PROXY = "/usr/local/bin/ming-launch"
+# The capsule is deliberately narrower than the expanded control panel.  Keep
+# these dimensions stable so battery/network readbacks cannot resize it.
+CLOCK_MARGIN_X = 26
+
+
+def is_status_widget_toggle_key(keyval):
+    """Accept the left/right Windows keys without stealing text shortcuts."""
+    gdk = globals().get("Gdk")
+    if gdk is None:
+        return False
+    return keyval in {
+        getattr(gdk, "KEY_Super_L", 0),
+        getattr(gdk, "KEY_Super_R", 0),
+        getattr(gdk, "KEY_Meta_L", 0),
+        getattr(gdk, "KEY_Meta_R", 0),
+        getattr(gdk, "KEY_Win_L", 0),
+        getattr(gdk, "KEY_Win_R", 0),
+    }
+
+
+def preserve_confirmed_control_value(previous, value, available, minimum=0):
+    """Keep the last trusted control value across a transient readback failure."""
+    if available and not isinstance(value, bool):
+        try:
+            normalized = int(round(float(value)))
+        except (TypeError, ValueError):
+            normalized = None
+        if normalized is not None and minimum <= normalized <= 100:
+            return normalized
+    if isinstance(previous, bool):
+        return None
+    try:
+        normalized_previous = int(round(float(previous)))
+    except (TypeError, ValueError):
+        return None
+    return normalized_previous if minimum <= normalized_previous <= 100 else None
+
+
+def system_prefers_dark():
+    try:
+        completed = subprocess.run(
+            ["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"],
+            timeout=1, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return "prefer-dark" in (completed.stdout or "")
+
+
+def load_appearance_theme(path=None):
+    target = Path(path) if path else appearance_config_path()
     try:
         data = json.loads(target.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {"collapsed": False}
-    if not isinstance(data, dict) or not isinstance(data.get("collapsed"), bool):
-        return {"collapsed": False}
-    return {"collapsed": data["collapsed"]}
+        return "system"
+    theme = data.get("theme") if isinstance(data, dict) else "system"
+    return theme if theme in {"system", "light", "dark"} else "system"
 
 
-def save_widget_state(collapsed, path=None):
-    """Atomically persist the one status-widget setting without touching layouts."""
-    target = Path(path) if path else widget_state_path()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_name(".%s.%s.tmp" % (target.name, os.getpid()))
-    descriptor = os.open(str(temporary), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+def _proc_lines(path):
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-            json.dump({"collapsed": bool(collapsed)}, handle, ensure_ascii=False)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, target)
-        target.chmod(0o600)
-    finally:
-        try:
-            temporary.unlink()
-        except FileNotFoundError:
-            pass
+        return Path(path).read_text(encoding="ascii", errors="replace").splitlines()
+    except OSError:
+        return []
+
+
+def _metric_result(mode, value=None, unit="", available=False, sample_time=0,
+                   interface="", reason=""):
+    return {
+        "mode": mode,
+        "value": value,
+        "unit": unit,
+        "available": bool(available),
+        "sample_time": sample_time,
+        "interface": interface,
+        "reason": reason,
+    }
+
+
+def desktop_directory():
+    """Resolve the user's XDG desktop directory for visible copies only.
+
+    Desktop launchers are presentation artifacts and must never be treated as
+    an application catalog.  Prefer the desktop directory advertised by
+    xdg-user-dirs, while keeping an explicit environment override for tests
+    and recovery sessions.
+    """
+    override = os.environ.get("MING_DESKTOP_DIR") or os.environ.get("XDG_DESKTOP_DIR")
+    if override:
+        candidate = Path(os.path.expandvars(override)).expanduser()
+        if candidate.is_absolute() and candidate != Path("/"):
+            return candidate
+    try:
+        completed = subprocess.run(
+            ["xdg-user-dir", "DESKTOP"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=1,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        completed = None
+    if completed is not None:
+        value = (completed.stdout or "").strip()
+        if completed.returncode == 0 and value:
+            candidate = Path(os.path.expandvars(value)).expanduser()
+            if candidate.is_absolute() and candidate != Path("/"):
+                return candidate
+    return Path.home() / "Desktop"
+
+
+# Keep AST-based migration tests able to load the pure layout helpers without
+# importing the optional XDG resolver.  In the real process the resolver is
+# defined above; reduced AST fixtures simply use the safe Desktop fallback.
+_desktop_resolver = globals().get("desktop_directory")
+DESKTOP_DIR = _desktop_resolver() if callable(_desktop_resolver) else Path.home() / "Desktop"
+
+
+def _unique_desktop_path(stem, suffix=""):
+    """Return a collision-free path below the user's Desktop directory."""
+    DESKTOP_DIR.mkdir(parents=True, exist_ok=True)
+    candidate = DESKTOP_DIR / (stem + suffix)
+    index = 2
+    while candidate.exists() or candidate.is_symlink():
+        candidate = DESKTOP_DIR / (f"{stem} ({index})" + suffix)
+        index += 1
+    return candidate
+
+
+def create_blank_desktop_file():
+    path = _unique_desktop_path("新建文件", ".txt")
+    path.open("x", encoding="utf-8").close()
+    return path
+
+
+def create_desktop_folder():
+    path = _unique_desktop_path("新建文件夹")
+    path.mkdir()
+    return path
 
 
 import gi
@@ -83,36 +227,128 @@ DESKTOP_MANIFEST_PATH = STATE_DIR / "desktop-generated-manifest.json"
 DESKTOP_MANIFEST_VERSION = 1
 DESKTOP_MANAGED_MARKER = "X-Ming-Managed"
 DESKTOP_MANAGED_MARKER_LINE = "X-Ming-Managed=true"
+DESKTOP_SOURCE_MARKER = "X-Ming-Source-Desktop"
 READY_MARKER = HOME / ".cache" / "ming-os" / "ming-phone-desktop.ready"
-DESKTOP_DIR = HOME / "Desktop"
-APP_DIRS = [DESKTOP_DIR, Path("/usr/share/applications"), HOME / ".local/share/applications"]
+
+
+def session_ready_file():
+    return Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "ming-session-healthcheck.ready"
+
+
+def session_ready():
+    return session_ready_file().is_file()
+SYSTEM_APPLICATION_DIR = Path("/usr/share/applications")
+LOCAL_APPLICATION_DIR = Path("/usr/local/share/applications")
+APP_DIRS = [
+    SYSTEM_APPLICATION_DIR,
+    LOCAL_APPLICATION_DIR,
+    HOME / ".local/share/applications",
+]
 APP_CATALOG_FINGERPRINT_VERSION = 1
 CORE_NAMES = {
     "ming-settings.desktop",
     "ming-files.desktop",
     "ming-terminal.desktop",
-    "ming-edge.desktop",
-    "spark-store.desktop",
-    "garlic-claw.desktop",
+    "ming-firefox.desktop",
+    "ming-store.desktop",
+    "ming-toolbox.desktop",
+    "xiahai-xiaoming.desktop",
+    "Install Ming OS.desktop",
 }
 DESKTOP_ORDER = {name: idx for idx, name in enumerate([
     "ming-settings.desktop",
     "ming-files.desktop",
-    "ming-edge.desktop",
-    "spark-store.desktop",
-    "garlic-claw.desktop",
+    "ming-firefox.desktop",
+    "ming-store.desktop",
+    "ming-toolbox.desktop",
+    "xiahai-xiaoming.desktop",
+    "Install Ming OS.desktop",
     "ming-terminal.desktop",
 ])}
 CORE_FALLBACKS = {
-    "ming-edge.desktop": ["microsoft-edge.desktop", "microsoft-edge-stable.desktop"],
-    "spark-store.desktop": ["ming-install-spark-store.desktop"],
+    "ming-firefox.desktop": ["firefox-esr.desktop", "firefox.desktop"],
 }
+CANONICAL_LAUNCHERS = {
+    "ming-settings.desktop": "settings",
+    "ming-control-center.desktop": "settings",
+    "ming-dock-ming-settings.desktop": "settings",
+    "xfce4-settings-manager.desktop": "settings",
+    "ming-files.desktop": "files",
+    "ming-dock-ming-files.desktop": "files",
+    "thunar.desktop": "files",
+    "ming-terminal.desktop": "terminal",
+    "ming-dock-ming-terminal.desktop": "terminal",
+    "xfce4-terminal.desktop": "terminal",
+    "ming-store.desktop": "store",
+    "ming-dock-ming-store.desktop": "store",
+    "ming-toolbox.desktop": "toolbox",
+    "ming-dock-ming-toolbox.desktop": "toolbox",
+    "ming-firefox.desktop": "browser",
+    "firefox-esr.desktop": "browser",
+    "firefox.desktop": "browser",
+    "firefox esr.desktop": "browser",
+    "firefox esr 浏览器.desktop": "browser",
+    "xiahai-xiaoming.desktop": "agent",
+    "xiahai.desktop": "agent",
+    "papyrus.desktop": "agent",
+    "ming 设置.desktop": "settings",
+}
+CANONICAL_PREFERENCE = {
+    "settings": "ming-settings.desktop",
+    "files": "ming-files.desktop",
+    "terminal": "ming-terminal.desktop",
+    "store": "ming-store.desktop",
+    "toolbox": "ming-toolbox.desktop",
+    "browser": "ming-firefox.desktop",
+    "agent": "xiahai-xiaoming.desktop",
+}
+
+# Xfce remains the implementation layer, but its individual utility windows
+# should not leak into the Ming desktop catalog.  The three launchers below are
+# retained only as graceful fallbacks when a minimal image lacks the canonical
+# Ming entry; normal images deduplicate them in favor of the Ming launcher.
+VISIBLE_XFCE_FALLBACKS = frozenset({
+    "xfce4-settings-manager.desktop",
+    "xfce4-terminal.desktop",
+    "thunar.desktop",
+})
+LEGACY_XFCE_LAUNCHERS = frozenset({
+    "xfce4-appfinder.desktop",
+    "xfce4-taskmanager.desktop",
+    "xfce4-power-manager-settings.desktop",
+    "xfce4-power-manager.desktop",
+    "xfce4-about.desktop",
+    "xfce4-mouse-settings.desktop",
+    "xfce4-keyboard-settings.desktop",
+    "xfce4-display-settings.desktop",
+    "xfce4-appearance-settings.desktop",
+    "xfce4-settings-editor.desktop",
+    "xfce4-notifyd-config.desktop",
+    "xfce4-screensaver-preferences.desktop",
+    "xfce4-session-logout.desktop",
+    "xfce4-run.desktop",
+    "xfdesktop-settings.desktop",
+    "xfce4-mime-settings.desktop",
+    "exo-preferred-applications.desktop",
+})
+LEGACY_XFCE_PREFIXES = ("xfdesktop", "xfwm", "exo-")
+
+
+def is_legacy_xfce_entry(path):
+    """Return whether a launcher is an Xfce utility hidden by Ming UI."""
+    basename = Path(path).name.casefold()
+    if basename in {item.casefold() for item in VISIBLE_XFCE_FALLBACKS}:
+        return False
+    return basename in {item.casefold() for item in LEGACY_XFCE_LAUNCHERS} or (
+        basename.startswith(("xfce4-", "xfce-", *LEGACY_XFCE_PREFIXES))
+        and basename.endswith(".desktop")
+    )
+
 CORE_GENERATED = {
-    "ming-settings.desktop": ("Ming 设置", "ming-control-center", "ming-control-center", "Settings;System;"),
-    "ming-files.desktop": ("文件", "ming-files", "files-icon", "System;FileManager;"),
+    "ming-settings.desktop": ("Ming 设置", "ming-control-center", "ming-settings", "Settings;System;"),
+    "ming-files.desktop": ("文件", "ming-files", "ming-files", "System;FileManager;"),
     "ming-terminal.desktop": ("Ming 终端", "ming-terminal", "ming-terminal", "System;TerminalEmulator;"),
-    "ming-edge.desktop": ("Microsoft Edge", "ming-edge", "microsoft-edge", "Network;WebBrowser;"),
-    "garlic-claw.desktop": ("Garlic Claw", "xfce4-terminal --hide-menubar --title=\"Garlic Claw\" -e garlic-claw", "utilities-terminal", "Utility;"),
+    "ming-firefox.desktop": ("Firefox ESR", "ming-firefox", "firefox-esr", "Network;WebBrowser;"),
 }
 LOG_PATH = HOME / ".cache" / "ming-os" / "ming-phone-desktop.log"
 ACTION_LOG_PATH = HOME / ".cache" / "ming-os" / "status-actions.log"
@@ -141,11 +377,36 @@ TILE_W = 82
 TILE_H = 96
 LABEL_W = 68
 LABEL_H = 32
+DESKTOP_LABEL_FONT = "Noto Sans CJK SC Medium 10"
 DRAG_THRESHOLD = 12
 ACTIVATION_DEDUP_MS = 650
 LAUNCH_FEEDBACK_TIMEOUT_MS = 4000
-CLOCK_MARGIN_X = 26
-CLOCK_MARGIN_Y = 20
+# Keep the status widget close to the top edge in both compact and expanded
+# layouts; the desktop coordinator owns the remaining vertical spacing.
+CLOCK_MARGIN_Y = 8
+STATUS_WIDGET_EXPANDED_HEIGHT = 220
+# Keep the expanded surface independent from the capsule allocation.  The
+# popup is deliberately bounded so a long status string cannot move the
+# desktop overlays or make the capsule grow between refreshes.
+STATUS_WIDGET_EXPANDED_WIDTH = 330
+STATUS_WIDGET_EXPANDED_PANEL_HEIGHT = STATUS_WIDGET_EXPANDED_HEIGHT
+STATUS_WIDGET_TOP_GAP_MAX = 8
+
+
+def status_widget_pid_file():
+    """Return the per-session marker path without probing GTK at import time."""
+    return Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "ming-phone-desktop.pid"
+
+
+def status_widget_top_gap_is_valid(content_y, card_y, max_gap=STATUS_WIDGET_TOP_GAP_MAX):
+    """Keep compact and expanded widget content aligned to the card top."""
+    try:
+        gap = int(content_y) - int(card_y)
+        return 0 <= gap <= int(max_gap)
+    except (TypeError, ValueError):
+        return False
+
+
 WALLPAPER_PATHS = [
     Path("/usr/share/backgrounds/ming-os/default.png"),
     Path("/usr/share/backgrounds/ming-os/default-1366x768.png"),
@@ -154,14 +415,16 @@ WALLPAPER_PATHS = [
 
 CSS = b"""
 window.ming-desktop {
-  background-color: #EFF7F2;
+  background-color: __MING_CANVAS__;
+  font-family: "Noto Sans CJK SC", sans-serif;
+  font-weight: 400;
 }
 .tile {
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.34);
   border: 1px solid rgba(255, 255, 255, 0.54);
   box-shadow: 0 8px 22px rgba(21, 68, 56, 0.08), inset 0 1px 0 rgba(255,255,255,0.58);
-  padding: 7px 6px 6px;
+  padding: 8px;
   color: #1D2421;
 }
 .tile:hover, .tile.dragging {
@@ -176,7 +439,8 @@ window.ming-desktop {
 .label {
   color: #1D2421;
   font-size: 10.5px;
-  font-weight: 700;
+  font-weight: 500;
+  letter-spacing: 0;
   text-shadow: 0 1px 0 rgba(255,255,255,0.82);
 }
 .folder-title {
@@ -185,42 +449,47 @@ window.ming-desktop {
   font-weight: 700;
 }
 .folder-panel {
-  background: rgba(251, 253, 251, 0.98);
+  background: #FBFDFB;
   border: 1px solid rgba(31, 98, 84, 0.10);
   border-radius: 12px;
-  padding: 18px;
+  padding: 16px;
 }
 .folder-action {
   border-radius: 9px;
-  padding: 7px 10px;
+  padding: 8px 12px;
 }
 .clock-widget {
   border-radius: 14px;
-  padding: 9px 13px;
+  padding: 8px 12px;
   background: rgba(255, 255, 255, 0.62);
   border: 1px solid rgba(255, 255, 255, 0.70);
   box-shadow: 0 12px 34px rgba(21, 68, 56, 0.12), inset 0 1px 0 rgba(255,255,255,0.75);
 }
 .clock-time {
   font-size: 26px;
-  font-weight: 800;
+  font-weight: 700;
   color: #17231F;
 }
 .clock-date {
-  font-size: 11.5px;
-  font-weight: 700;
+  font-size: 11px;
+  font-weight: 500;
   color: #2D695C;
+}
+.clock-battery {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #517168;
 }
 .clock-subdate {
   font-size: 10px;
-  font-weight: 700;
+  font-weight: 400;
   color: #6A7670;
 }
 .status-widget {
   border-radius: 14px;
-  padding: 12px 14px;
-  background: rgba(255, 255, 255, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.78);
+  padding: 8px 16px;
+  background: __MING_SURFACE_ELEVATED__;
+  border: 1px solid __MING_BORDER__;
   box-shadow: 0 12px 34px rgba(21, 68, 56, 0.12), inset 0 1px 0 rgba(255,255,255,0.78);
 }
 .status-widget-compact {
@@ -230,29 +499,94 @@ window.ming-desktop {
   box-shadow: none;
 }
 .status-compact-pill {
-  min-height: 54px;
-  border-radius: 27px;
+  min-height: 38px;
+  border-radius: 21px;
   padding: 8px 14px;
-  background: rgba(255, 255, 255, 0.82);
-  border: 1px solid rgba(255, 255, 255, 0.92);
-  box-shadow: 0 10px 26px rgba(21, 68, 56, 0.14), inset 0 1px 0 rgba(255,255,255,0.84);
+  background: __MING_SURFACE__;
+  border: 1px solid __MING_BORDER__;
+  box-shadow: 0 8px 24px rgba(23, 72, 60, 0.14), inset 0 1px 0 rgba(255,255,255,0.84);
   color: #17231F;
 }
-.status-compact-pill:hover { background: rgba(255, 255, 255, 0.96); }
-.status-compact-time { font-size: 19px; font-weight: 800; color: #17231F; }
-.status-compact-date { font-size: 10.5px; font-weight: 700; color: #2D695C; }
-.status-compact-arrow { font-size: 15px; font-weight: 800; color: #2F8A7D; }
-.status-button {
-  border-radius: 9px;
-  padding: 4px 7px;
-  background: rgba(255, 255, 255, 0.54);
-  border: 1px solid rgba(47, 138, 125, 0.10);
-  color: #21302A;
+.status-compact-pill:hover { background: #F4F8F5; }
+.status-compact-time { font-size: 18px; font-weight: 700; color: #17231F; }
+.status-compact-date { font-size: 10.5px; font-weight: 500; color: #2D695C; }
+.status-compact-battery { font-size: 10.5px; font-weight: 500; color: #517168; }
+.status-compact-arrow { font-size: 15px; font-weight: 700; color: #2F8A7D; }
+.status-expanded-panel {
+  min-width: 0;
+  padding: 11px;
+  border-radius: 14px;
+  /* background: #FFFFFF is the opaque expanded surface before token expansion. */
+  background: __MING_SURFACE__;
+  border: 1px solid __MING_BORDER__;
+  box-shadow: 0 18px 42px rgba(23, 72, 60, 0.22), inset 0 1px 0 rgba(255,255,255,0.88);
 }
-.status-button:hover { background: rgba(255, 255, 255, 0.88); }
+.status-expanded-title {
+  color: __MING_ACCENT_STRONG__;
+  font-size: 13px;
+  font-weight: 700;
+}
+.status-resource-grid { margin: 1px 0 2px; }
+.status-resource-card {
+  min-width: 88px;
+  padding: 9px 7px;
+  border-radius: 12px;
+  background: #EEF5F1;
+  border: 1px solid rgba(47, 138, 125, 0.12);
+}
+.status-resource-name { color: #55766B; font-size: 10px; }
+.status-resource-value { color: #245C50; font-size: 14px; font-weight: 700; }
+.status-button {
+  min-height: 34px;
+  border-radius: 10px;
+  padding: 5px 9px;
+  background: __MING_SURFACE__;
+  border: 1px solid __MING_BORDER__;
+  color: __MING_TEXT__;
+}
+.status-button:hover { background: #F4F8F5; }
+.status-button:focus, .status-compact-pill:focus {
+  outline: 2px solid __MING_FOCUS__;
+  outline-offset: 2px;
+}
+.ming-desktop-dark .clock-widget,
+.ming-desktop-dark .status-widget {
+  background: #202824;
+  border-color: rgba(159, 231, 215, 0.18);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255,255,255,0.08);
+}
+.ming-desktop-dark .clock-time,
+.ming-desktop-dark .status-compact-time {
+  color: #E7EEE9;
+}
+.ming-desktop-dark .clock-date,
+.ming-desktop-dark .clock-battery,
+.ming-desktop-dark .clock-subdate,
+.ming-desktop-dark .status-compact-date,
+.ming-desktop-dark .status-compact-battery,
+.ming-desktop-dark .launch-detail {
+  color: #A9BDB5;
+}
+.ming-desktop-dark .status-compact-pill,
+.ming-desktop-dark .status-button {
+  background: #202824;
+  border-color: rgba(159, 231, 215, 0.18);
+  color: #E7EEE9;
+}
+.ming-desktop-dark .status-compact-arrow {
+  color: #62C9B5;
+}
+.ming-desktop-dark .status-expanded-panel {
+  background: #202824;
+  border-color: rgba(159, 231, 215, 0.18);
+}
+.ming-desktop-dark .status-expanded-title { color: #62C9B5; }
+.ming-desktop-dark .status-resource-card { background: #29352F; }
+.ming-desktop-dark .status-resource-name { color: #A9BDB5; }
+.ming-desktop-dark .status-resource-value { color: #E7EEE9; }
 .status-scale trough {
-  min-height: 7px;
-  border-radius: 4px;
+  min-height: 8px;
+  border-radius: 5px;
   background: transparent;
   border: 0;
 }
@@ -274,6 +608,10 @@ window.ming-desktop {
   border-radius: 4px;
   background: transparent;
 }
+.status-scale:focus {
+  outline: 2px solid __MING_FOCUS__;
+  outline-offset: 2px;
+}
 .status-scale slider {
   min-width: 1px;
   min-height: 1px;
@@ -288,17 +626,24 @@ window.ming-desktop {
 .status-scale:disabled progress { background: rgba(47, 138, 125, 0.34); }
 .status-scale:disabled slider { background: transparent; }
 .notification-panel { padding: 12px; background: #F9FCFA; }
-.notification-title { font-weight: 800; color: #17231F; }
-.notification-body { color: #596760; font-size: 10px; }
+.notification-panel { border-radius: 12px; border: 1px solid rgba(47, 138, 125, 0.14); }
+.notification-title { font-weight: 700; color: #17231F; }
+.notification-body { color: #596760; font-size: 10px; font-weight: 400; }
+.ming-desktop-dark .notification-panel {
+  background: #202824;
+  border-color: rgba(159, 231, 215, 0.18);
+}
+.ming-desktop-dark .notification-title { color: #E7EEE9; }
+.ming-desktop-dark .notification-body { color: #A9BDB5; }
 .launch-feedback {
   border-radius: 14px;
-  padding: 14px 18px;
-  background: rgba(252, 254, 252, 0.94);
+  padding: 12px 16px;
+  background: #FCFEFC;
   border: 1px solid rgba(47, 138, 125, 0.16);
   box-shadow: 0 14px 36px rgba(21, 68, 56, 0.16);
 }
-.launch-title { color: #17231F; font-size: 14px; font-weight: 800; }
-.launch-detail { color: #5B6963; font-size: 10.5px; }
+.launch-title { color: #17231F; font-size: 14px; font-weight: 700; }
+.launch-detail { color: #5B6963; font-size: 10.5px; font-weight: 400; }
 """
 
 
@@ -309,6 +654,23 @@ def log(msg):
             handle.write(datetime.datetime.now().strftime("[%F %T] ") + msg + "\n")
     except Exception:
         pass
+
+
+def render_ui_css(source):
+    """Resolve shared visual tokens only when the GTK session starts."""
+    try:
+        loaded = load_ui_tokens()
+        if isinstance(loaded, dict):
+            TOKENS.update(loaded)
+    except Exception as exc:
+        log("shared UI tokens unavailable: %s" % exc)
+    rendered = source
+    for name, value in TOKENS.items():
+        rendered = rendered.replace(
+            ("__MING_%s__" % name.upper()).encode("ascii"),
+            str(value).encode("ascii"),
+        )
+    return rendered
 
 
 def load_notifications_helper():
@@ -444,6 +806,7 @@ def legacy_desktop_entry(path):
     codes are removed, the executable is resolved first, and the returned
     argv is passed directly to ``subprocess.Popen``.
     """
+    import configparser
     target = Path(path)
     parser = configparser.ConfigParser(interpolation=None, strict=False)
     parser.optionxform = str
@@ -493,16 +856,19 @@ def legacy_desktop_entry(path):
 
 
 def read_app(path):
+    source_resolver = globals().get("managed_desktop_source_path")
+    source_path = source_resolver(path) if callable(source_resolver) else None
+    effective_path = source_path or Path(path)
     diagnose = getattr(COMMON, "diagnose_desktop_file", None)
     if not callable(diagnose):
-        legacy = legacy_desktop_entry(path)
+        legacy = legacy_desktop_entry(effective_path)
         if legacy is None:
             return None
         return {
-            "id": app_id(path),
+            "id": app_id(effective_path),
             "type": "app",
-            "path": str(path),
-            "basename": Path(path).name,
+            "path": str(effective_path),
+            "basename": effective_path.name,
             "name": legacy["name"],
             "icon": legacy["icon"],
             "categories": legacy["categories"],
@@ -510,17 +876,18 @@ def read_app(path):
             "diagnostic": legacy["diagnostic"],
         }
     try:
-        entry = diagnose(path)
+        entry = diagnose(effective_path)
     except (OSError, ValueError):
         return None
     if entry is None:
         return None
     return {
-        "id": app_id(path),
+        "id": app_id(effective_path),
         "type": "app",
-        "path": str(path),
-        "basename": Path(path).name,
-        "name": entry.name or Path(path).stem,
+        "path": str(effective_path),
+        "source_path": str(source_path) if source_path else "",
+        "basename": effective_path.name,
+        "name": entry.name or effective_path.stem,
         "icon": entry.icon or "application-x-executable",
         "categories": ";".join(entry.categories),
         "diagnostic": entry.diagnostic,
@@ -537,13 +904,8 @@ def launch_item(item, source_rect=None):
         return False
     legacy_argv = item.get("legacy_argv")
     if legacy_argv:
-        log(f"shared launcher validation unavailable; using safe legacy argv for {path}")
-        try:
-            subprocess.Popen(list(legacy_argv), shell=False)
-            return True
-        except Exception as exc:
-            log(f"legacy exec fallback failed for {path}: {exc}")
-            return False
+        log(f"shared launcher validation unavailable; delegating to launch proxy for {path}")
+        return launch_through_proxy(path, source_rect)
     parser = getattr(COMMON, "parse_desktop_file", None)
     validator = getattr(COMMON, "desktop_launch_diagnostic", None)
     sender = getattr(COMMON, "send_launch_request", None)
@@ -564,12 +926,19 @@ def launch_item(item, source_rect=None):
         return False
     if COMMON.send_launch_request(path, "desktop", source_rect):
         return True
-    log(f"launch broker unavailable; using direct fallback for {path}")
+    log(f"launch broker unavailable; delegating restart and diagnostics for {path}")
+    return launch_through_proxy(path, source_rect)
+
+
+def launch_through_proxy(path, source_rect=None):
+    command = [LAUNCH_PROXY, "--desktop-file", str(path), "--source", "desktop"]
+    if source_rect is not None:
+        command.extend(("--rect", json.dumps(source_rect, separators=(",", ":"))))
     try:
-        subprocess.Popen(list(entry.argv), shell=False)
+        subprocess.Popen(command, shell=False)
         return True
     except Exception as exc:
-        log(f"exec fallback failed for {path}: {exc}")
+        log(f"launch proxy failed for {path}: {exc}")
     return False
 
 
@@ -580,7 +949,13 @@ def write_generated_core_launcher(basename):
     name, exec_cmd, icon, categories = data
     DESKTOP_DIR.mkdir(parents=True, exist_ok=True)
     path = DESKTOP_DIR / basename
-    if not path.exists():
+    managed = False
+    if path.exists():
+        try:
+            managed = DESKTOP_MANAGED_MARKER in path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            managed = False
+    if not path.exists() or managed:
         path.write_text(
             "[Desktop Entry]\n"
             "Type=Application\n"
@@ -605,14 +980,17 @@ def add_app_from_path(apps_by_basename, path, default_only=False):
     basename = item["basename"]
     if default_only and basename not in CORE_NAMES:
         return False
-    if basename in apps_by_basename:
+    key = str(Path(item["path"]))
+    if key in apps_by_basename:
         return False
-    apps_by_basename[basename] = item
+    apps_by_basename[key] = item
     return True
 
 
 def add_core_app(apps_by_basename, basename):
-    candidates = [DESKTOP_DIR / basename, Path("/usr/share/applications") / basename]
+    # The system desktop file is the canonical source. A managed desktop copy
+    # is refreshed from it; user-created launchers remain untouched.
+    candidates = [Path("/usr/share/applications") / basename, DESKTOP_DIR / basename]
     candidates.extend(Path("/usr/share/applications") / alt for alt in CORE_FALLBACKS.get(basename, []))
     for candidate in candidates:
         if add_app_from_path(apps_by_basename, candidate):
@@ -621,6 +999,186 @@ def add_core_app(apps_by_basename, basename):
     if generated:
         return add_app_from_path(apps_by_basename, generated)
     return False
+
+
+def canonical_identity(app):
+    return layout_item_identity(app)
+
+
+def normalized_desktop_exec_program(exec_line):
+    """Return a stable main program and fixed arguments for identity checks."""
+    if not isinstance(exec_line, str) or not exec_line.strip() or "\x00" in exec_line:
+        return "", ()
+    if any(marker in exec_line for marker in (";", "`", "$(", "\n", "\r")):
+        return "", ()
+    try:
+        raw = shlex.split(exec_line, posix=True)
+    except ValueError:
+        return "", ()
+    if not raw or any(token in {"|", "||", "&&", ">", ">>", "<"} for token in raw):
+        return "", ()
+    argv = []
+    for token in raw:
+        token = token.replace("%%", "\x00")
+        token = re.sub(r"%[fFuUdDnNickvm]", "", token).replace("\x00", "%")
+        if token:
+            argv.append(token)
+    if not argv:
+        return "", ()
+    offset = 0
+    if Path(argv[0]).name.casefold() == "env":
+        offset = 1
+        while offset < len(argv) and (argv[offset].startswith("-") or "=" in argv[offset]):
+            offset += 1
+    if offset >= len(argv):
+        return "", ()
+    program = argv[offset]
+    if Path(program).name.casefold() in {"sh", "bash", "dash", "zsh", "ksh"}:
+        if "-c" in argv[offset + 1:]:
+            return "", ()
+    normalized = str(Path(program))
+    if program.startswith("/"):
+        normalized = str(Path(program).resolve(strict=False))
+    return normalized.casefold(), tuple(argv[offset + 1:])
+
+
+def desktop_entry_dedup_fields(path):
+    """Read non-display launcher fields; names are intentionally excluded."""
+    import configparser
+    target = Path(path)
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    parser.optionxform = str
+    try:
+        if target.stat().st_size > 256 * 1024:
+            return None
+        parser.read(target, encoding="utf-8")
+    except (OSError, UnicodeError, configparser.Error):
+        return None
+    if not parser.has_section("Desktop Entry"):
+        return None
+    section = parser["Desktop Entry"]
+    if section.get("Type", "Application").strip().casefold() != "application":
+        return None
+    program, arguments = normalized_desktop_exec_program(section.get("Exec", ""))
+    if not program:
+        return None
+    return {
+        "exec_program": program,
+        "exec_arguments": arguments,
+        "startup_wm_class": section.get("StartupWMClass", "").strip().casefold(),
+    }
+
+
+def desktop_entry_package_owners(paths, command_runner=None):
+    """Resolve package ownership in one bounded query for preference/grouping."""
+    candidates = tuple(dict.fromkeys(str(Path(path)) for path in paths if path))
+    if not candidates:
+        return {}
+    runner = command_runner or subprocess.run
+    try:
+        completed = runner(
+            ["dpkg-query", "-S", "--", *candidates[:512]],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=False,
+            shell=False,
+        )
+    except (OSError, TypeError, ValueError, subprocess.SubprocessError):
+        return {}
+    owners = {}
+    candidate_set = set(candidates)
+    for line in (completed.stdout or "").splitlines():
+        owner, separator, owned_path = line.partition(": ")
+        if separator and owner.strip() and owned_path in candidate_set:
+            owners.setdefault(owned_path, set()).add(owner.strip())
+    return {
+        path: next(iter(found))
+        for path, found in owners.items()
+        if len(found) == 1
+    }
+
+
+def third_party_app_identity(app, package_owners=None):
+    """Group third-party entries only when launch-critical identity agrees."""
+    path = str(app.get("path") or "")
+    source_path = str(app.get("source_path") or "")
+    identity_path = source_path or path
+    fields = desktop_entry_dedup_fields(identity_path)
+    if not fields:
+        return ("path", os.path.normpath(identity_path))
+    program = fields["exec_program"]
+    arguments = fields["exec_arguments"]
+    wm_class = fields["startup_wm_class"]
+    if wm_class:
+        return ("launcher", program, arguments, wm_class)
+    owner = str(app.get("package_owner") or (
+        (package_owners or {}).get(identity_path, "")
+        or (package_owners or {}).get(path, "")
+    )).strip().casefold()
+    if owner:
+        return ("package-launcher", owner, program, arguments)
+    return ("path", os.path.normpath(identity_path))
+
+
+def app_dedup_preference(app, package_owners=None):
+    path = str(app.get("path") or "")
+    launchable = not bool(app.get("diagnostic"))
+    system_entry = is_system_application_path(path)
+    package_owned = bool(str(app.get("package_owner") or (
+        (package_owners or {}).get(path, "")
+    )).strip())
+    return (
+        int(system_entry and package_owned and launchable),
+        int(system_entry and launchable),
+        int(launchable),
+        int(system_entry and package_owned),
+    )
+
+
+def deduplicate_apps(apps):
+    apps = list(apps)
+    owner_paths = [
+        app.get("path")
+        for app in apps
+        if (
+            canonical_identity(app) not in CANONICAL_PREFERENCE
+            and is_system_application_path(app.get("path"))
+            and not app.get("package_owner")
+        )
+    ]
+    package_owners = desktop_entry_package_owners(owner_paths)
+    selected = {}
+    for app in apps:
+        core_identity = canonical_identity(app)
+        preferred = CANONICAL_PREFERENCE.get(core_identity)
+        if core_identity == "agent" and preferred:
+            preferred_path = Path(SYSTEM_APPLICATION_DIR) / preferred
+            legacy_path = Path(SYSTEM_APPLICATION_DIR) / "papyrus.desktop"
+            if not preferred_path.is_file() and legacy_path.is_file():
+                preferred = legacy_path.name
+        identity = core_identity if preferred else third_party_app_identity(
+            app, package_owners
+        )
+        current = selected.get(identity)
+        if current is None:
+            selected[identity] = app
+            continue
+        if preferred:
+            current_is_preferred = current["basename"].casefold() == preferred
+            app_is_preferred = app["basename"].casefold() == preferred
+            if app_is_preferred and not current_is_preferred:
+                selected[identity] = app
+            elif app_is_preferred == current_is_preferred and (
+                app_dedup_preference(app, package_owners)
+                > app_dedup_preference(current, package_owners)
+            ):
+                selected[identity] = app
+        elif app_dedup_preference(app, package_owners) > app_dedup_preference(
+            current, package_owners
+        ):
+            selected[identity] = app
+    return list(selected.values())
 
 
 def load_apps(default_only=False):
@@ -632,8 +1190,10 @@ def load_apps(default_only=False):
         if not directory.is_dir():
             continue
         for path in sorted(directory.glob("*.desktop")):
+            if is_legacy_xfce_entry(path):
+                continue
             add_app_from_path(apps_by_basename, path, default_only=default_only)
-    apps = list(apps_by_basename.values())
+    apps = deduplicate_apps(list(apps_by_basename.values()))
     apps.sort(key=lambda item: (DESKTOP_ORDER.get(item["basename"], 999), item["name"].lower()))
     return apps
 
@@ -666,6 +1226,191 @@ def _item_id(item):
         return "folder-" + app_id(seed)
     path = item.get("path")
     return app_id(path) if path else None
+
+
+def layout_item_identity(item):
+    """Group only known core launchers; unrelated user entries stay distinct."""
+    path = str(item.get("path") or "")
+    effective_path = layout_effective_path(item)
+    # Managed Desktop copies of core launchers intentionally live outside
+    # /usr/share/applications.  Their basename is still a closed allowlist,
+    # so recognize it before falling back to an individual path identity.
+    for candidate in (effective_path, Path(path)):
+        trusted_location = (
+            is_system_application_path(candidate)
+            or candidate.parent == DESKTOP_DIR
+            or candidate.parent == HOME / ".local/share/applications"
+        )
+        if not trusted_location:
+            continue
+        basename = candidate.name.casefold()
+        family = CANONICAL_LAUNCHERS.get(basename)
+        if family:
+            return family
+    return "path:" + os.path.normpath(path)
+
+
+def is_system_application_path(path):
+    try:
+        target = Path(path)
+        return target.is_absolute() and target.parent == Path(SYSTEM_APPLICATION_DIR)
+    except (TypeError, ValueError):
+        return False
+
+
+def layout_effective_path(item):
+    path = Path(str(item.get("path") or ""))
+    resolver = globals().get("managed_desktop_source_path")
+    source = resolver(path) if callable(resolver) else None
+    return source or path
+
+
+def retired_layout_item(item):
+    """Identify launchers removed from Ming OS so backups cannot revive them."""
+    effective_path = layout_effective_path(item)
+    if not is_system_application_path(effective_path):
+        return False
+    stem = effective_path.stem.casefold()
+    tokens = set(filter(None, re.split(r"[^a-z0-9]+", stem)))
+    return (
+        "edge" in tokens and bool({"microsoft", "ming"} & tokens)
+    ) or (
+        "claw" in tokens and bool({"garlic", "open"} & tokens)
+    ) or (
+        stem == "open" + "claw"
+    )
+
+
+def deduplicate_layout_items(items):
+    """Prefer managed proxy placement, while storing the current system path."""
+    preferred_core = {}
+    preferred_noncore = {}
+    source_resolver = globals().get("managed_desktop_source_path")
+    layout_paths = []
+
+    for item in items:
+        if item.get("type") == "folder":
+            layout_paths.extend(str(child) for child in item.get("children", []) if child)
+        elif item.get("path"):
+            layout_paths.append(str(item.get("path")))
+    owner_resolver = globals().get("desktop_entry_package_owners")
+    identity_resolver = globals().get("third_party_app_identity")
+    preference_resolver = globals().get("app_dedup_preference")
+    package_owners = owner_resolver(layout_paths) if callable(owner_resolver) else {}
+
+    def noncore_identity(item):
+        if callable(identity_resolver):
+            return identity_resolver(item, package_owners)
+        return ("path", os.path.normpath(str(item.get("path") or "")))
+
+    def noncore_preference(item):
+        if callable(preference_resolver):
+            return preference_resolver(item, package_owners)
+        return (0, 0, int(not bool(item.get("diagnostic"))), 0)
+
+    def consider(item, token):
+        if retired_layout_item(item):
+            return
+        identity = layout_item_identity(item)
+        if identity not in CANONICAL_PREFERENCE:
+            return
+        path = item.get("path")
+        managed_source = source_resolver(path) if path and callable(source_resolver) else None
+        priority = 1 if managed_source is not None else 0
+        current = preferred_core.get(identity)
+        if current is None or priority > current[0]:
+            preferred_core[identity] = (priority, token)
+
+    def consider_noncore(item, token):
+        if retired_layout_item(item):
+            return
+        if layout_item_identity(item) in CANONICAL_PREFERENCE:
+            return
+        identity = noncore_identity(item)
+        priority = noncore_preference(item)
+        current = preferred_noncore.get(identity)
+        if current is None or priority > current[0]:
+            preferred_noncore[identity] = (priority, token)
+
+    for item_index, item in enumerate(items):
+        if item.get("type") == "folder":
+            for child_index, child in enumerate(item.get("children", [])):
+                child_item = {"type": "app", "path": str(child)}
+                token = ("child", item_index, child_index)
+                consider(child_item, token)
+                consider_noncore(child_item, token)
+        else:
+            token = ("item", item_index)
+            consider(item, token)
+            consider_noncore(item, token)
+
+    deduplicated = []
+    known_noncore = set()
+    for item_index, item in enumerate(items):
+        if item.get("type") == "folder":
+            folder = dict(item)
+            children = []
+            for child_index, child in enumerate(item.get("children", [])):
+                child_item = {"path": str(child)}
+                if retired_layout_item(child_item):
+                    continue
+                identity = layout_item_identity(child_item)
+                if identity in CANONICAL_PREFERENCE:
+                    if preferred_core.get(identity, (None, None))[1] != ("child", item_index, child_index):
+                        continue
+                    managed_source = source_resolver(child) if callable(source_resolver) else None
+                    children.append(str(managed_source or child))
+                else:
+                    identity = noncore_identity(child_item)
+                    if preferred_noncore.get(identity, (None, None))[1] != ("child", item_index, child_index):
+                        continue
+                    if identity in known_noncore:
+                        continue
+                    known_noncore.add(identity)
+                    children.append(str(child))
+            folder["children"] = children
+            deduplicated.append(folder)
+            continue
+        if retired_layout_item(item):
+            continue
+        identity = layout_item_identity(item)
+        if identity in CANONICAL_PREFERENCE:
+            if preferred_core.get(identity, (None, None))[1] != ("item", item_index):
+                continue
+            normalized = dict(item)
+            path = item.get("path")
+            managed_source = source_resolver(path) if path and callable(source_resolver) else None
+            if managed_source is not None:
+                normalized["path"] = str(managed_source)
+            deduplicated.append(normalized)
+        else:
+            identity = noncore_identity(item)
+            if preferred_noncore.get(identity, (None, None))[1] != ("item", item_index):
+                continue
+            if identity in known_noncore:
+                continue
+            known_noncore.add(identity)
+            deduplicated.append(item)
+    return deduplicated
+
+
+def canonicalize_core_layout_item(item, canonical_by_identity, seen):
+    """Move a managed core proxy to its current system launcher and keep placement."""
+    if not isinstance(item, dict) or item.get("type") == "folder":
+        return dict(item) if isinstance(item, dict) else item
+    identity = layout_item_identity(item)
+    canonical = canonical_by_identity.get(identity)
+    if identity not in CANONICAL_PREFERENCE or not isinstance(canonical, dict):
+        return dict(item)
+    if identity in seen:
+        return None
+    seen.add(identity)
+    restored = dict(canonical)
+    restored["id"] = item.get("id") or restored.get("id") or app_id(restored.get("path"))
+    restored["x"] = item.get("x", PAD_X)
+    restored["y"] = item.get("y", PAD_Y)
+    restored["pinned"] = bool(item.get("pinned", False))
+    return restored
 
 
 def migrate_layout(layout):
@@ -719,7 +1464,7 @@ def migrate_layout(layout):
         else:
             item["pinned"] = bool(item.get("pinned", False))
         items.append(item)
-    migrated["items"] = items
+    migrated["items"] = deduplicate_layout_items(items)
     return migrated
 
 
@@ -849,12 +1594,21 @@ def sync_layout(width=1366):
         layout = migrated
     catalog_paths = {str(app["path"]) for app in apps}
     previous_catalog = layout.get("catalog_paths")
-    catalog_is_initialized = isinstance(previous_catalog, list)
+    # An empty catalog is the first-run marker, not an initialized snapshot;
+    # only a non-empty prior catalog can identify newly installed apps.
+    catalog_is_initialized = isinstance(previous_catalog, list) and bool(previous_catalog)
     previous_catalog = {
         str(path) for path in previous_catalog
         if isinstance(path, (str, os.PathLike))
     } if catalog_is_initialized else set()
     apps_by_path = {str(app["path"]): app for app in apps}
+    canonical_core_apps = {
+        identity: app
+        for app in apps
+        for identity in (layout_item_identity(app),)
+        if identity in CANONICAL_PREFERENCE
+    }
+    core_seen = set()
     # First-run layouts should remain deliberately compact.  Subsequent
     # catalog changes append only newly installed applications, while all
     # existing app tiles keep their saved coordinates and folders.
@@ -871,14 +1625,25 @@ def sync_layout(width=1366):
                 folder = dict(item)
                 children = []
                 for child_path in item.get("children", []):
-                    child = read_app(child_path)
+                    if is_legacy_xfce_entry(child_path):
+                        continue
+                    canonical_child = canonicalize_core_layout_item(
+                        {"type": "app", "path": child_path}, canonical_core_apps, core_seen)
+                    if canonical_child is None:
+                        continue
+                    child = read_app(canonical_child.get("path"))
                     if child:
                         children.append(child["path"])
                 folder["children"] = children
                 folder["pinned"] = True
                 items.append(folder)
-                known.update(children)
+                known.update(layout_item_identity({"path": child}) for child in children)
         elif item.get("path"):
+            if is_legacy_xfce_entry(item.get("path")):
+                continue
+            item = canonicalize_core_layout_item(item, canonical_core_apps, core_seen)
+            if item is None:
+                continue
             path = str(item["path"])
             basename = Path(path).name
             fresh = apps_by_path.get(path)
@@ -888,19 +1653,45 @@ def sync_layout(width=1366):
                 restored["x"] = item.get("x", PAD_X)
                 restored["y"] = item.get("y", PAD_Y)
                 restored["pinned"] = bool(item.get("pinned", False))
+                identity = layout_item_identity(restored)
+                if identity in known:
+                    continue
                 items.append(restored)
-                known.add(path)
+                known.add(identity)
     index = len(items)
+    existing_basenames = {
+        Path(str(item.get("path"))).name.casefold()
+        for item in items
+        if item.get("path")
+    }
+    for item in items:
+        existing_basenames.update(
+            Path(str(child)).name.casefold()
+            for child in item.get("children", [])
+            if isinstance(child, (str, os.PathLike))
+        )
+    newly_installed_paths = []
     for app in visible_apps:
-        if app["path"] in known:
+        identity = layout_item_identity(app)
+        if identity in known or (
+                (not catalog_is_initialized and items)
+                or
+                catalog_is_initialized
+                and app["basename"].casefold() in existing_basenames):
             continue
         app["x"], app["y"] = next_position(index, width)
+        # Keep the user's layout semantics while marking newly discovered
+        # applications for a desktop launcher refresh after installation.
         app["pinned"] = False
+        if catalog_is_initialized and app["basename"] not in CORE_NAMES:
+            newly_installed_paths.append(str(app["path"]))
         items.append(app)
+        known.add(identity)
         index += 1
     layout["version"] = LAYOUT_VERSION
     layout["items"] = items
     layout["catalog_paths"] = sorted(catalog_paths)
+    layout["newly_installed_paths"] = sorted(newly_installed_paths)
     if items:
         save_layout(layout)
         sync_files(layout)
@@ -944,6 +1735,121 @@ def _mark_desktop_file(path):
     try:
         target.write_text(text, encoding="utf-8")
         target.chmod(0o755)
+        return True
+    except OSError:
+        return False
+
+
+def desktop_entry_identity_fields(path):
+    """Read launch-critical fields used to verify that a proxy is still unchanged."""
+    target = Path(path)
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    parser.optionxform = str
+    try:
+        if target.stat().st_size > 256 * 1024:
+            return None
+        parser.read(target, encoding="utf-8")
+    except (OSError, UnicodeError, configparser.Error):
+        return None
+    if not parser.has_section("Desktop Entry"):
+        return None
+    section = parser["Desktop Entry"]
+    entry_type = section.get("Type", "Application").strip().casefold()
+    exec_line = section.get("Exec", "").strip()
+    try_exec = section.get("TryExec", "").strip()
+    if not exec_line:
+        return None
+    return entry_type, exec_line, try_exec
+
+
+def legacy_managed_source_path(path):
+    """Infer the source of an unchanged pre-source-marker Ming desktop copy."""
+    target = Path(path)
+    family = CANONICAL_LAUNCHERS.get(target.name.casefold())
+    canonical_basename = CANONICAL_PREFERENCE.get(family)
+    if family == "agent" and canonical_basename:
+        preferred_path = Path(SYSTEM_APPLICATION_DIR) / canonical_basename
+        legacy_path = Path(SYSTEM_APPLICATION_DIR) / "papyrus.desktop"
+        if not preferred_path.is_file() and legacy_path.is_file():
+            canonical_basename = legacy_path.name
+    if not canonical_basename:
+        return None
+    source = Path(SYSTEM_APPLICATION_DIR) / canonical_basename
+    if not source.is_file():
+        return None
+    target_fields = desktop_entry_identity_fields(target)
+    source_fields = desktop_entry_identity_fields(source)
+    if target_fields is None or target_fields != source_fields:
+        return None
+    try:
+        resolved = source.resolve(strict=True)
+        resolved.relative_to(Path(SYSTEM_APPLICATION_DIR).resolve())
+    except (OSError, ValueError):
+        return None
+    return resolved
+
+
+def managed_desktop_source_path(path):
+    """Resolve only a Ming-managed Desktop proxy to a current system launcher."""
+    target = Path(path)
+    if not _desktop_has_marker(target):
+        return None
+    try:
+        target.resolve().relative_to(Path(DESKTOP_DIR).resolve())
+        text = target.read_text(encoding="utf-8")
+    except (OSError, UnicodeError, ValueError):
+        return None
+    match = re.search(
+        r"(?im)^\s*{}\s*=\s*(.*?)\s*$".format(re.escape(DESKTOP_SOURCE_MARKER)), text)
+    if match is None:
+        return legacy_managed_source_path(target)
+    value = match.group(1).strip()
+    if value and "\x00" not in value:
+        source = Path(value)
+        if is_system_application_path(source) and source.is_file():
+            try:
+                resolved = source.resolve(strict=True)
+                resolved.relative_to(Path(SYSTEM_APPLICATION_DIR).resolve())
+            except (OSError, ValueError):
+                return None
+            target_fields = desktop_entry_identity_fields(target)
+            source_fields = desktop_entry_identity_fields(resolved)
+            if target_fields is not None and target_fields == source_fields:
+                return resolved
+    return None
+
+
+def write_desktop_source_marker(path, source):
+    """Record the protected system launcher represented by a generated copy."""
+    target = Path(path)
+    source = Path(source)
+    if not is_system_application_path(source) or not source.is_file():
+        return False
+    try:
+        source = source.resolve(strict=True)
+        source.relative_to(Path(SYSTEM_APPLICATION_DIR).resolve())
+        text = target.read_text(encoding="utf-8")
+    except (OSError, UnicodeError, ValueError):
+        return False
+    text = re.sub(
+        r"(?im)^\s*{}\s*=.*(?:\r?\n|$)".format(re.escape(DESKTOP_SOURCE_MARKER)),
+        "",
+        text,
+    )
+    match = re.search(r"(?im)^\s*\[Desktop Entry\]\s*$", text)
+    if not match:
+        return False
+    insert_at = match.end()
+    if text.startswith("\r\n", insert_at):
+        insert_at += 2
+    elif insert_at < len(text) and text[insert_at] == "\n":
+        insert_at += 1
+    else:
+        text = text[:insert_at] + "\n" + text[insert_at:]
+        insert_at += 1
+    text = text[:insert_at] + f"{DESKTOP_SOURCE_MARKER}={source}\n" + text[insert_at:]
+    try:
+        target.write_text(text, encoding="utf-8")
         return True
     except OSError:
         return False
@@ -1029,6 +1935,13 @@ def copy_desktop(path, target_dir, name=None, preserve_basename=False, managed=F
                 suffix += 1
             target = candidate
         shutil.copy2(src, target)
+        if managed and is_system_application_path(src):
+            if not write_desktop_source_marker(target, src):
+                try:
+                    target.unlink()
+                except OSError:
+                    pass
+                return None
         if managed:
             _mark_desktop_file(target)
         target.chmod(0o755)
@@ -1088,7 +2001,10 @@ def sync_files(layout):
                     relative = _manifest_relative(copied) if copied else None
                     if relative and copied != Path(child_path).resolve():
                         managed_files.add(relative)
-        elif item.get("path") and (Path(item["path"]).name in CORE_NAMES or item.get("pinned")):
+        elif item.get("path") and (
+                Path(item["path"]).name in CORE_NAMES
+                or item.get("pinned")
+                or str(item["path"]) in set(layout.get("newly_installed_paths", []))):
             is_core = Path(item["path"]).name in CORE_NAMES
             copied = copy_desktop(
                 item["path"],
@@ -1312,13 +2228,13 @@ def window_is_ready(item):
     name = item.get("name", "").lower()
     tokens = {
         basename,
-        basename.removeprefix("ming-"),
+        basename[len("ming-"):] if basename.startswith("ming-") else basename,
         name,
         name.split()[0] if name else "",
     }
     aliases = {
-        "ming-edge": "microsoft-edge",
-        "spark-store": "spark-store",
+        "ming-firefox": "firefox",
+        "ming-store": "ming-store",
         "ming-files": "thunar",
         "ming-terminal": "xfce4-terminal",
         "ming-settings": "ming-settings",
@@ -1335,17 +2251,23 @@ class LaunchFeedbackOverlay(Gtk.EventBox):
         self.generation = 0
         self.probe_running = False
         self.probe_generation = 0
-        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         box.get_style_context().add_class("launch-feedback")
         self.icon = Gtk.Image.new_from_icon_name("application-x-executable", Gtk.IconSize.DIALOG)
         self.icon.set_pixel_size(34)
-        text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         self.title = Gtk.Label(label="正在打开")
         self.title.set_halign(Gtk.Align.START)
+        self.title.set_ellipsize(Pango.EllipsizeMode.END)
+        self.title.set_max_width_chars(20)
         self.title.get_style_context().add_class("launch-title")
         self.detail = Gtk.Label(label="请稍候…")
         self.detail.set_halign(Gtk.Align.START)
         self.detail.set_line_wrap(True)
+        self.detail.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self.detail.set_lines(2)
+        self.detail.set_ellipsize(Pango.EllipsizeMode.END)
+        self.detail.set_max_width_chars(20)
         self.detail.get_style_context().add_class("launch-detail")
         self.spinner = Gtk.Spinner()
         box.pack_start(self.icon, False, False, 0)
@@ -1361,7 +2283,11 @@ class LaunchFeedbackOverlay(Gtk.EventBox):
         generation = self.generation
         self.item = item
         self.started_at = time.monotonic()
-        self.icon.set_from_icon_name(item.get("icon") or "application-x-executable", Gtk.IconSize.DIALOG)
+        icon_path = COMMON.resolve_icon_path(item.get("icon"), item.get("path", ""))
+        if icon_path:
+            self.icon.set_from_file(icon_path)
+        else:
+            self.icon.set_from_icon_name(item.get("icon") or "application-x-executable", Gtk.IconSize.DIALOG)
         self.icon.set_pixel_size(34)
         self.title.set_text("正在打开 %s" % item.get("name", "应用"))
         self.detail.set_text("正在准备应用窗口…")
@@ -1409,845 +2335,6 @@ class LaunchFeedbackOverlay(Gtk.EventBox):
         return False
 
 
-class StatusSlider(Gtk.EventBox):
-    """Theme-independent slider with its own mouse/touch input window."""
-
-    __gsignals__ = {
-        "value-changed": (GObject.SignalFlags.RUN_FIRST, None, ()),
-    }
-
-    def __init__(self, lower, upper):
-        super().__init__()
-        self.lower = float(lower)
-        self.upper = float(upper)
-        self.value = float(lower)
-        self.dragging = False
-        self.touch_sequence = None
-        self.suppress_mouse_until = 0
-        self.set_visible_window(False)
-        self.set_above_child(True)
-        self.add_events(
-            Gdk.EventMask.BUTTON_PRESS_MASK
-            | Gdk.EventMask.BUTTON_RELEASE_MASK
-            | Gdk.EventMask.POINTER_MOTION_MASK
-            | Gdk.EventMask.TOUCH_MASK
-        )
-        self.canvas = Gtk.DrawingArea()
-        self.canvas.set_size_request(-1, 22)
-        self.canvas.connect("draw", self.on_draw)
-        self.add(self.canvas)
-        self.connect("button-press-event", self.on_button_press)
-        self.connect("motion-notify-event", self.on_motion)
-        self.connect("button-release-event", self.on_button_release)
-        self.connect("touch-event", self.on_touch)
-        self.connect("notify::sensitive", lambda *_args: self.canvas.queue_draw())
-
-    def set_value(self, value):
-        value = max(self.lower, min(self.upper, float(value)))
-        if abs(value - self.value) < 0.001:
-            self.canvas.queue_draw()
-            return
-        self.value = value
-        self.canvas.queue_draw()
-        self.emit("value-changed")
-
-    def get_value(self):
-        return self.value
-
-    def value_from_x(self, x):
-        width = max(1.0, float(self.get_allocated_width()))
-        track_x = 8.0
-        track_width = max(1.0, width - 16.0)
-        fraction = max(0.0, min(1.0, (float(x) - track_x) / track_width))
-        return self.lower + (self.upper - self.lower) * fraction
-
-    def update_from_event(self, event):
-        self.set_value(self.value_from_x(getattr(event, "x", 0.0)))
-
-    def on_button_press(self, _widget, event):
-        if not self.get_sensitive() or getattr(event, "button", 0) != 1:
-            return False
-        if GLib.get_monotonic_time() < self.suppress_mouse_until:
-            return True
-        self.dragging = True
-        self.update_from_event(event)
-        return True
-
-    def on_motion(self, _widget, event):
-        if not self.dragging or not self.get_sensitive():
-            return False
-        self.update_from_event(event)
-        return True
-
-    def on_button_release(self, _widget, event):
-        if not self.dragging or getattr(event, "button", 0) != 1:
-            return False
-        self.update_from_event(event)
-        self.dragging = False
-        return True
-
-    @staticmethod
-    def event_sequence(event):
-        try:
-            return event.get_event_sequence()
-        except Exception:
-            return getattr(event, "sequence", None)
-
-    def on_touch(self, _widget, event):
-        if not self.get_sensitive():
-            return False
-        event_type = event.type
-        sequence = self.event_sequence(event)
-        if event_type == Gdk.EventType.TOUCH_BEGIN:
-            if self.touch_sequence is not None and sequence != self.touch_sequence:
-                return True
-            self.touch_sequence = sequence
-            self.update_from_event(event)
-            return True
-        if sequence != self.touch_sequence:
-            return True
-        if event_type == Gdk.EventType.TOUCH_UPDATE:
-            self.update_from_event(event)
-            return True
-        if event_type == Gdk.EventType.TOUCH_END:
-            self.update_from_event(event)
-            self.touch_sequence = None
-            self.suppress_mouse_until = GLib.get_monotonic_time() + 650000
-            return True
-        if event_type == Gdk.EventType.TOUCH_CANCEL:
-            self.touch_sequence = None
-            self.suppress_mouse_until = GLib.get_monotonic_time() + 650000
-            return True
-        return False
-
-    @staticmethod
-    def rounded_rect(cr, x, y, width, height, radius):
-        radius = max(0.0, min(radius, width / 2.0, height / 2.0))
-        cr.new_sub_path()
-        cr.arc(x + width - radius, y + radius, radius, -1.5708, 0)
-        cr.arc(x + width - radius, y + height - radius, radius, 0, 1.5708)
-        cr.arc(x + radius, y + height - radius, radius, 1.5708, 3.1416)
-        cr.arc(x + radius, y + radius, radius, 3.1416, 4.7124)
-        cr.close_path()
-
-    def on_draw(self, _widget, cr):
-        allocation = self.canvas.get_allocation()
-        width = max(1.0, float(allocation.width))
-        height = max(1.0, float(allocation.height))
-        fraction = 0.0 if self.upper <= self.lower else (
-            (self.value - self.lower) / (self.upper - self.lower))
-        fraction = max(0.0, min(1.0, fraction))
-        track_x = 8.0
-        track_width = max(1.0, width - 16.0)
-        center_y = height / 2.0
-        radius = 4.0
-        marker_radius = 7.0
-        enabled = self.get_sensitive()
-
-        cr.set_source_rgba(0.16, 0.27, 0.23, 0.18 if enabled else 0.08)
-        self.rounded_rect(
-            cr, track_x, center_y - radius, track_width, radius * 2, radius)
-        cr.fill()
-        if enabled and fraction > 0:
-            cr.set_source_rgb(0.184, 0.541, 0.490)
-            self.rounded_rect(
-                cr, track_x, center_y - radius,
-                max(radius * 2, track_width * fraction), radius * 2, radius)
-            cr.fill()
-        marker_x = track_x + track_width * fraction
-        cr.set_source_rgb(1.0, 1.0, 1.0)
-        cr.arc(marker_x, center_y, marker_radius, 0, 6.2832)
-        cr.fill_preserve()
-        cr.set_source_rgba(0.184, 0.541, 0.490, 1.0 if enabled else 0.42)
-        cr.set_line_width(2.0)
-        cr.stroke()
-        return False
-
-
-class ControlRequestState:
-    """Track one debounced hardware-control request without stale readbacks."""
-
-    def __init__(self):
-        self.generation = 0
-        self.pending = False
-        self.optimistic_value = None
-
-    def begin(self, value):
-        self.generation += 1
-        self.pending = True
-        self.optimistic_value = value
-        return self.generation
-
-    def accepts(self, generation):
-        return generation == self.generation
-
-    def settle(self, generation, value):
-        if not self.accepts(generation):
-            return False
-        self.pending = False
-        self.optimistic_value = value
-        return True
-
-    def should_hold_status(self):
-        return self.pending
-
-
-class StatusWidget(Gtk.Box):
-    def __init__(self):
-        # Keep the status container windowless so Gtk.Scale remains the event
-        # target.  Gtk.EventBox creates an input window around the whole card,
-        # which prevents GtkRange's native drag handling from seeing motion.
-        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        self.collapsed = load_widget_state()["collapsed"]
-        self.refreshing = False
-        self.notifications = load_notifications_helper()
-        device_module = load_device_control()
-        self.device_controller = device_module.DeviceController() if device_module else None
-        self.volume_timer = None
-        self.brightness_timer = None
-        self.updating_controls = False
-        self.control_states = {
-            "volume": ControlRequestState(),
-            "brightness": ControlRequestState(),
-        }
-        self.updating_dnd = False
-        self.action_starts = {}
-        self._height_animation = None
-        self._height_animation_source = 0
-        self._display_height = 54 if self.collapsed else 286
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
-        box.get_style_context().add_class("status-widget")
-        box.set_halign(Gtk.Align.FILL)
-        box.set_hexpand(True)
-        self.widget_box = box
-
-        self.compact_button = Gtk.Button()
-        self.compact_button.get_style_context().add_class("status-compact-pill")
-        compact = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.compact_time_label = Gtk.Label()
-        self.compact_time_label.get_style_context().add_class("status-compact-time")
-        compact.pack_start(self.compact_time_label, False, False, 0)
-        compact.pack_start(Gtk.Label(label="|"), False, False, 0)
-        self.compact_date_label = Gtk.Label()
-        self.compact_date_label.get_style_context().add_class("status-compact-date")
-        compact.pack_start(self.compact_date_label, False, False, 0)
-        compact.pack_start(Gtk.Label(label="|"), False, False, 0)
-        self.compact_arrow_label = Gtk.Label(label="展开 ▾")
-        self.compact_arrow_label.get_style_context().add_class("status-compact-arrow")
-        compact.pack_start(self.compact_arrow_label, False, False, 0)
-        self.compact_button.add(compact)
-        self.compact_button.connect("clicked", lambda _button: self.set_collapsed(False))
-
-        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.time_label = Gtk.Label()
-        self.time_label.get_style_context().add_class("clock-time")
-        self.time_label.set_halign(Gtk.Align.START)
-        header.pack_start(self.time_label, True, True, 0)
-
-        self.date_label = Gtk.Label()
-        self.date_label.get_style_context().add_class("clock-date")
-        self.date_label.set_halign(Gtk.Align.END)
-        header.pack_start(self.date_label, False, False, 0)
-        self.collapse_button = Gtk.Button(label="收起 ▴")
-        self.collapse_button.get_style_context().add_class("status-button")
-        self.collapse_button.connect("clicked", lambda _button: self.set_collapsed(True))
-        header.pack_start(self.collapse_button, False, False, 0)
-
-        actions = Gtk.Grid()
-        actions.set_column_spacing(6)
-        actions.set_row_spacing(6)
-        actions.set_column_homogeneous(True)
-        self.action_commands = {}
-        self.wifi_button = self.action_button("Wi-Fi --", "ming-control-center")
-        self.action_commands[self.wifi_button] = ["ming-control-center", "--page", "network"]
-        self.bluetooth_button = self.action_button("蓝牙 --", "ming-control-center")
-        self.action_commands[self.bluetooth_button] = ["ming-control-center", "--page", "network"]
-        self.battery_button = self.action_button("电量 --", "xfce4-power-manager-settings")
-        self.notification_button = self.action_button("通知", callback=self.open_notifications)
-        self.settings_button = self.action_button("设置", "ming-control-center")
-        self.action_commands[self.settings_button] = ["ming-control-center", "--page", "advanced"]
-        self.power_button = self.action_button("电源", callback=self.open_power_menu)
-        self.wifi_label = self.wifi_button.ming_label
-        self.bluetooth_label = self.bluetooth_button.ming_label
-        self.battery_label = self.battery_button.ming_label
-        self.notification_label = self.notification_button.ming_label
-        self.settings_label = self.settings_button.ming_label
-        self.power_label = self.power_button.ming_label
-        self.battery_button.set_no_show_all(True)
-        actions.attach(self.wifi_button, 0, 0, 1, 1)
-        actions.attach(self.bluetooth_button, 1, 0, 1, 1)
-        actions.attach(self.battery_button, 0, 1, 1, 1)
-        actions.attach(self.notification_button, 1, 1, 1, 1)
-        actions.attach(self.settings_button, 0, 2, 1, 1)
-        actions.attach(self.power_button, 1, 2, 1, 1)
-
-        controls = Gtk.Grid()
-        controls.set_column_spacing(8)
-        controls.set_row_spacing(4)
-        self.volume_label = Gtk.Label(label="音量")
-        self.volume_label.set_halign(Gtk.Align.START)
-        self.volume_label.set_hexpand(True)
-        self.volume_label.set_width_chars(8)
-        self.volume_scale = StatusSlider(0, 100)
-        self.volume_scale.set_hexpand(True)
-        self.volume_scale.get_style_context().add_class("status-scale")
-        self.volume_scale.connect("value-changed", self.on_volume_changed)
-        self.brightness_label = Gtk.Label(label="亮度")
-        self.brightness_label.set_halign(Gtk.Align.START)
-        self.brightness_label.set_hexpand(True)
-        self.brightness_label.set_width_chars(8)
-        self.brightness_scale = StatusSlider(1, 100)
-        self.brightness_scale.set_hexpand(True)
-        self.brightness_scale.get_style_context().add_class("status-scale")
-        self.brightness_scale.connect("value-changed", self.on_brightness_changed)
-        self.audio_button = self.action_button(
-            "声音", ["ming-control-center", "--page", "advanced"])
-        self.display_button = self.action_button(
-            "显示", ["ming-control-center", "--page", "display"])
-        # These two buttons share a row with the labels.  Let the labels keep
-        # a readable allocation instead of allowing a generic action button
-        # to consume the entire third grid column.
-        self.audio_button.set_hexpand(False)
-        self.display_button.set_hexpand(False)
-        controls.attach(self.volume_label, 0, 0, 2, 1)
-        controls.attach(self.audio_button, 2, 0, 1, 1)
-        controls.attach(self.volume_scale, 0, 1, 3, 1)
-        controls.attach(self.brightness_label, 0, 2, 2, 1)
-        controls.attach(self.display_button, 2, 2, 1, 1)
-        controls.attach(self.brightness_scale, 0, 3, 3, 1)
-
-        expanded = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
-        expanded.pack_start(header, False, False, 0)
-        expanded.pack_start(controls, False, False, 0)
-        expanded.pack_start(actions, False, False, 0)
-        self.content_revealer = Gtk.Revealer()
-        self.content_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
-        self.content_revealer.set_transition_duration(180)
-        self.content_revealer.add(expanded)
-        box.pack_start(self.compact_button, False, False, 0)
-        box.pack_start(self.content_revealer, False, False, 0)
-        self.add(box)
-        self.apply_collapsed_state(animate=False)
-        self.refresh()
-        GLib.timeout_add_seconds(15, self.refresh)
-
-    def preferred_height(self):
-        return int(self._display_height)
-
-    def set_collapsed(self, collapsed):
-        self.collapsed = bool(collapsed)
-        try:
-            save_widget_state(self.collapsed)
-        except OSError as exc:
-            log("could not save status widget state: %s" % exc)
-        self.apply_collapsed_state(animate=True)
-
-    def apply_collapsed_state(self, animate=False):
-        style = self.widget_box.get_style_context()
-        if self.collapsed:
-            style.add_class("status-widget-compact")
-        else:
-            style.remove_class("status-widget-compact")
-        self.compact_button.set_visible(self.collapsed)
-        self.content_revealer.set_reveal_child(not self.collapsed)
-        target_height = 54 if self.collapsed else 286
-        if animate:
-            self.animate_collapsed_state(target_height)
-        else:
-            self._height_animation = None
-            self._display_height = target_height
-            self.set_size_request(-1, target_height)
-            desktop = self.get_toplevel()
-            if hasattr(desktop, "place_overlays"):
-                desktop.place_overlays()
-
-    def animate_collapsed_state(self, target_height):
-        """Match the Revealer transition with a bounded outer-card resize."""
-        reduced_motion = False
-        try:
-            settings = Path.home() / ".config/ming-os/settings.json"
-            reduced_motion = bool(json.loads(settings.read_text(encoding="utf-8")).get("reduced_motion"))
-        except (OSError, ValueError, AttributeError):
-            pass
-        if reduced_motion:
-            self._height_animation = None
-            self._display_height = target_height
-            self.set_size_request(-1, target_height)
-            desktop = self.get_toplevel()
-            if hasattr(desktop, "place_overlays"):
-                desktop.place_overlays()
-            return
-        now = GLib.get_monotonic_time()
-        self._height_animation = {
-            "start": float(self._display_height), "target": float(target_height), "started": now,
-        }
-        if self._height_animation_source:
-            return
-
-        def step():
-            animation = self._height_animation
-            if not animation:
-                self._height_animation_source = 0
-                return False
-            progress = min(1.0, (GLib.get_monotonic_time() - animation["started"]) / 180000.0)
-            eased = COMMON.ease_out_cubic(progress)
-            self._display_height = animation["start"] + (
-                animation["target"] - animation["start"]) * eased
-            self.set_size_request(-1, int(round(self._display_height)))
-            desktop = self.get_toplevel()
-            if hasattr(desktop, "place_overlays"):
-                desktop.place_overlays()
-            if progress < 1.0:
-                return True
-            self._display_height = animation["target"]
-            self._height_animation = None
-            self._height_animation_source = 0
-            return False
-
-        self._height_animation_source = GLib.timeout_add(16, step)
-
-    def action_button(self, label, command=None, callback=None):
-        button = Gtk.Button()
-        button.set_hexpand(True)
-        button.get_style_context().add_class("status-button")
-        child = Gtk.Label(label=label)
-        child.set_ellipsize(Pango.EllipsizeMode.END)
-        child.set_max_width_chars(13)
-        button.add(child)
-        button.ming_label = child
-        if callback:
-            button.connect("clicked", callback)
-        else:
-            button.connect(
-                "clicked",
-                lambda clicked: self.open_command(
-                    self.action_commands.get(clicked, command)))
-        return button
-
-    def open_command(self, command):
-        argv = list(command) if isinstance(command, (list, tuple)) else [command]
-        key = tuple(argv)
-        now = time.monotonic()
-        previous = self.action_starts.get(key, 0.0)
-        if now - previous < ACTIVATION_DEDUP_MS / 1000.0:
-            log("status action deduplicated command=%s" % argv)
-            return
-        self.action_starts[key] = now
-        error_log = None
-        try:
-            ACTION_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-            error_log = ACTION_LOG_PATH.open("a", encoding="utf-8")
-            error_log.write("\n[%s] launching %s\n" % (
-                datetime.datetime.now().strftime("%F %T"), shlex.join(argv)))
-            error_log.flush()
-            process = subprocess.Popen(
-                argv,
-                stdout=subprocess.DEVNULL,
-                stderr=error_log,
-            )
-            threading.Thread(
-                target=self.monitor_action_process,
-                args=(process, argv, error_log),
-                daemon=True,
-            ).start()
-        except Exception as exc:
-            if error_log:
-                error_log.close()
-            log("status action failed %s: %s" % (argv, exc))
-            self.notify_action_failure()
-
-    def monitor_action_process(self, process, argv, error_log):
-        try:
-            process.wait(timeout=1.5)
-            if process.returncode != 0:
-                log("status action exited rc=%s command=%s log=%s" % (
-                    process.returncode, argv, ACTION_LOG_PATH))
-                GLib.idle_add(self.notify_action_failure)
-        except subprocess.TimeoutExpired:
-            log("status action remains active command=%s" % argv)
-        except Exception as exc:
-            log("status action monitor failed %s: %s" % (argv, exc))
-        finally:
-            error_log.close()
-
-    @staticmethod
-    def notify_action_failure():
-        try:
-            subprocess.Popen(
-                ["notify-send", "Ming OS", "设置入口启动失败，日志：status-actions.log"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except Exception:
-            pass
-        return False
-
-    def schedule_control(self, kind, value, generation):
-        attr = "%s_timer" % kind
-        timer = getattr(self, attr)
-        if timer:
-            GLib.source_remove(timer)
-
-        def apply_value():
-            setattr(self, attr, None)
-            state = self.control_states[kind]
-            if not state.accepts(generation):
-                return False
-            threading.Thread(
-                target=self.set_control_value,
-                args=(kind, value, generation),
-                daemon=True,
-            ).start()
-            return False
-
-        setattr(self, attr, GLib.timeout_add(120, apply_value))
-
-    def on_volume_changed(self, control):
-        if not self.updating_controls:
-            value = max(0, min(100, int(round(control.get_value()))))
-            generation = self.control_states["volume"].begin(value)
-            self.volume_label.set_text("音量 %d%%" % value)
-            self.schedule_control("volume", value, generation)
-            self.volume_scale.queue_draw()
-
-    def on_brightness_changed(self, control):
-        if not self.updating_controls:
-            value = max(1, min(100, int(round(control.get_value()))))
-            generation = self.control_states["brightness"].begin(value)
-            self.brightness_label.set_text("亮度 %d%%" % value)
-            self.schedule_control("brightness", value, generation)
-            self.brightness_scale.queue_draw()
-
-    def set_control_value(self, kind, value, generation):
-        try:
-            if not self.device_controller:
-                result = {"ok": False, "error": "设备控制服务不可用", "value": None}
-            elif kind == "volume":
-                result = self.device_controller.set_volume(value)
-            else:
-                result = self.device_controller.set_brightness(value)
-            GLib.idle_add(self.apply_control_result, kind, generation, result)
-        except Exception as exc:
-            log(f"{kind} control failed: {exc}")
-            GLib.idle_add(
-                self.apply_control_result,
-                kind,
-                generation,
-                {"ok": False, "error": str(exc), "value": None},
-            )
-
-    def apply_control_result(self, kind, generation, result):
-        state = self.control_states[kind]
-        if not state.accepts(generation):
-            log("ignored stale %s control response generation=%s" % (kind, generation))
-            return False
-        self.updating_controls = True
-        value = result.get("value")
-        if result.get("ok") and value is not None:
-            state.settle(generation, value)
-            if kind == "volume":
-                self.volume_scale.set_value(value)
-                self.volume_label.set_text("音量 %d%%" % value)
-                self.volume_scale.queue_draw()
-            else:
-                self.brightness_scale.set_value(value)
-                self.brightness_label.set_text("亮度 %d%%" % value)
-                self.brightness_scale.queue_draw()
-        else:
-            state.pending = False
-            message = result.get("error") or "控制失败"
-            log("%s control rejected: %s" % (kind, message))
-            if kind == "volume":
-                self.volume_label.set_text("音量设置失败，点击重试")
-            else:
-                self.brightness_label.set_text("亮度设置失败，点击重试")
-        self.updating_controls = False
-        return False
-
-    def notification_log_path(self):
-        return next((path for path in NOTIFICATION_LOG_PATHS if path.exists()), NOTIFICATION_LOG_PATHS[0])
-
-    def read_notification_items(self):
-        if not self.notifications:
-            return []
-        try:
-            path = self.notification_log_path()
-            return self.notifications.load_notification_log(path, limit=50)
-        except Exception as exc:
-            log(f"notification history read failed: {exc}")
-            return []
-
-    def open_notifications(self, button):
-        popover = Gtk.Popover.new(button)
-        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        panel.set_size_request(320, 330)
-        panel.get_style_context().add_class("notification-panel")
-        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        title = Gtk.Label(label="最近通知")
-        title.set_halign(Gtk.Align.START)
-        title.get_style_context().add_class("notification-title")
-        clear = Gtk.Button(label="清空通知")
-        clear.connect("clicked", lambda _button: self.clear_notifications(popover))
-        header.pack_start(title, True, True, 0)
-        header.pack_start(clear, False, False, 0)
-        panel.pack_start(header, False, False, 0)
-
-        dnd_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        dnd_row.pack_start(Gtk.Label(label="免打扰"), True, True, 0)
-        dnd = Gtk.Switch()
-        current = command_text(["xfconf-query", "-c", "xfce4-notifyd", "-p", "/do-not-disturb"], "false")
-        dnd.set_active(current.strip().lower() == "true")
-        dnd.connect("notify::active", self.on_dnd_changed)
-        dnd_row.pack_start(dnd, False, False, 0)
-        panel.pack_start(dnd_row, False, False, 0)
-
-        scroll = Gtk.ScrolledWindow()
-        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        history = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        items = list(reversed(self.read_notification_items()[-50:]))
-        if not items:
-            empty = Gtk.Label(label="暂无通知")
-            empty.set_margin_top(32)
-            history.pack_start(empty, False, False, 0)
-        for item in items:
-            summary = Gtk.Label(label=getattr(item, "summary", "通知") or "通知")
-            summary.set_halign(Gtk.Align.START)
-            summary.set_ellipsize(Pango.EllipsizeMode.END)
-            summary.get_style_context().add_class("notification-title")
-            meta_text = " · ".join(
-                value for value in (
-                    getattr(item, "app_name", ""),
-                    str(getattr(item, "timestamp", "")),
-                ) if value
-            )
-            meta = Gtk.Label(label=meta_text)
-            meta.set_halign(Gtk.Align.START)
-            meta.set_ellipsize(Pango.EllipsizeMode.END)
-            meta.get_style_context().add_class("notification-body")
-            body = Gtk.Label(label=getattr(item, "body", "") or getattr(item, "app_name", ""))
-            body.set_halign(Gtk.Align.START)
-            body.set_line_wrap(True)
-            body.set_lines(2)
-            body.set_ellipsize(Pango.EllipsizeMode.END)
-            body.get_style_context().add_class("notification-body")
-            history.pack_start(summary, False, False, 0)
-            history.pack_start(meta, False, False, 0)
-            history.pack_start(body, False, False, 0)
-        scroll.add(history)
-        panel.pack_start(scroll, True, True, 0)
-        popover.add(panel)
-        popover.show_all()
-
-    def clear_notifications(self, popover):
-        try:
-            if self.notifications:
-                self.notifications.clear_notification_log_atomic(self.notification_log_path())
-            self.notification_label.set_text("通知")
-        except Exception as exc:
-            log(f"clear notification history failed: {exc}")
-        popover.popdown()
-
-    def on_dnd_changed(self, control, _param):
-        if self.updating_dnd:
-            return
-        enabled = control.get_active()
-        argv = ["xfconf-query", "-c", "xfce4-notifyd", "-p", "/do-not-disturb", "-s", str(enabled).lower()]
-        if self.notifications:
-            try:
-                command = self.notifications.dnd_command(enabled)
-                argv = list(command.argv)
-            except Exception as exc:
-                log(f"DND helper failed: {exc}")
-
-        def apply_and_readback():
-            try:
-                subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
-                effective = command_text(
-                    ["xfconf-query", "-c", "xfce4-notifyd", "-p", "/do-not-disturb"],
-                    "false",
-                ).strip().lower() == "true"
-                GLib.idle_add(self.apply_dnd_readback, control, effective)
-            except Exception as exc:
-                log(f"DND update failed: {exc}")
-                GLib.idle_add(self.apply_dnd_readback, control, not enabled)
-        threading.Thread(
-            target=apply_and_readback,
-            daemon=True,
-        ).start()
-
-    def apply_dnd_readback(self, control, effective):
-        self.updating_dnd = True
-        control.set_active(effective)
-        self.updating_dnd = False
-        return False
-
-    def background_update_available(self):
-        """Trust only the root-owned result written by an automatic check."""
-        try:
-            result = subprocess.run(
-                ["ming-update", "status", "--json"],
-                capture_output=True, text=True, timeout=3,
-            )
-            status = json.loads(result.stdout) if result.returncode == 0 else {}
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            log("power menu update status failed: %s" % exc)
-            return False
-        return bool(isinstance(status, dict) and status.get("background_available"))
-
-    def open_update_and_shutdown_dialog(self, _item=None):
-        dialog = Gtk.MessageDialog(
-            transient_for=self.get_toplevel(), flags=0,
-            message_type=Gtk.MessageType.WARNING, buttons=Gtk.ButtonsType.NONE,
-            text="确认更新并关机？",
-        )
-        dialog.format_secondary_text(
-            "系统会自动完成已确认更新，完成后关机。没有可用更新时不会关机。")
-        dialog.add_button("取消", Gtk.ResponseType.CANCEL)
-        dialog.add_button("更新并关机", Gtk.ResponseType.OK)
-
-        def respond(current, response):
-            current.destroy()
-            if response != Gtk.ResponseType.OK:
-                return
-            try:
-                subprocess.Popen(
-                    ["pkexec", "ming-update", "auto-shutdown"],
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                )
-            except OSError as exc:
-                log("update and shutdown launch failed: %s" % exc)
-
-        dialog.connect("response", respond)
-        dialog.show_all()
-
-    def show_confirmed_update_power_menu(self, button):
-        """Keep the usual session actions while adding the gated update action."""
-        menu = Gtk.Menu()
-
-        def add_item(label, callback):
-            item = Gtk.MenuItem(label=label)
-            item.connect("activate", callback)
-            menu.append(item)
-
-        def launch(command):
-            try:
-                subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except OSError as exc:
-                log("power action failed %s: %s" % (command[0], exc))
-
-        add_item("锁定屏幕", lambda _item: launch(["ming-lock"]))
-        add_item("更新并关机", self.open_update_and_shutdown_dialog)
-        menu.append(Gtk.SeparatorMenuItem())
-        add_item("注销", lambda _item: launch(["xfce4-session-logout", "--logout"]))
-        add_item("重新启动", lambda _item: launch(["xfce4-session-logout", "--reboot"]))
-        add_item("关机", lambda _item: launch(["xfce4-session-logout", "--halt"]))
-        menu.show_all()
-        menu.popup_at_widget(button, Gdk.Gravity.SOUTH, Gdk.Gravity.NORTH, None)
-
-    def open_power_menu(self, _button):
-        if self.background_update_available():
-            self.show_confirmed_update_power_menu(_button)
-            return
-        commands = [
-            ["xfce4-session-logout"],
-            ["gnome-session-quit", "--logout"],
-            ["mate-session-save", "--logout-dialog"],
-            ["lxqt-leave"],
-        ]
-        for command in commands:
-            if not shutil.which(command[0]):
-                continue
-            try:
-                subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                return
-            except Exception as exc:
-                log("power menu failed %s: %s" % (command[0], exc))
-        dialog = Gtk.MessageDialog(
-            transient_for=self.get_toplevel(),
-            flags=0,
-            message_type=Gtk.MessageType.INFO,
-            buttons=Gtk.ButtonsType.CLOSE,
-            text="未找到系统电源菜单",
-        )
-        dialog.format_secondary_text("请从系统菜单注销或管理电源。")
-        dialog.run()
-        dialog.destroy()
-
-    def refresh(self):
-        now = datetime.datetime.now()
-        weekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
-        time_text = now.strftime("%H:%M")
-        date_text = "%s %s" % (weekdays[now.weekday()], now.strftime("%m/%d"))
-        self.time_label.set_text(time_text)
-        self.date_label.set_text(date_text)
-        self.compact_time_label.set_text(time_text)
-        self.compact_date_label.set_text(date_text)
-        if not self.refreshing:
-            self.refreshing = True
-            threading.Thread(target=self.collect_status, daemon=True).start()
-        return True
-
-    def collect_status(self):
-        try:
-            status = self.device_controller.status() if self.device_controller else {}
-        except Exception as exc:
-            log(f"device status collection failed: {exc}")
-            status = {}
-        notification_count = len(self.read_notification_items())
-        GLib.idle_add(self.apply_status, status, notification_count)
-
-    def apply_status(self, status, notification_count):
-        wifi = status.get("wifi", {})
-        wifi_text = {
-            "ready": "可用",
-            "rfkill_blocked": "已禁用",
-            "firmware_missing": "缺固件",
-            "driver_missing": "缺驱动",
-            "no_hardware": "无设备",
-        }.get(wifi.get("state"), "不可用")
-        bluetooth = status.get("bluetooth", {})
-        battery = status.get("battery", {})
-        audio = status.get("audio", {})
-        brightness = status.get("brightness", {})
-        self.wifi_label.set_text("Wi-Fi %s" % wifi_text)
-        self.bluetooth_label.set_text("蓝牙 %s" % bluetooth.get("text", "不可用"))
-        self.battery_label.set_text("电量 %s" % battery.get("text", "--"))
-        self.battery_button.set_visible(bool(battery.get("available")))
-        self.notification_label.set_text(
-            "通知 %d" % notification_count if notification_count else "通知")
-        self.updating_controls = True
-        audio_available = bool(audio.get("available"))
-        volume = audio.get("value") if audio_available else 0
-        self.volume_scale.set_sensitive(audio_available)
-        volume_state = self.control_states["volume"]
-        if not volume_state.should_hold_status():
-            self.volume_scale.set_value(max(0, min(100, volume or 0)))
-            self.volume_label.set_text(
-                "音量 %d%%" % volume if audio_available else "未检测到输出设备")
-        elif volume_state.optimistic_value is not None:
-            self.volume_scale.set_value(volume_state.optimistic_value)
-            self.volume_label.set_text("音量 %d%%" % volume_state.optimistic_value)
-        brightness_available = bool(brightness.get("available"))
-        brightness_value = brightness.get("value") if brightness_available else 1
-        self.brightness_scale.set_sensitive(brightness_available)
-        brightness_state = self.control_states["brightness"]
-        if not brightness_state.should_hold_status():
-            self.brightness_scale.set_value(max(1, min(100, brightness_value or 1)))
-            self.brightness_label.set_text(
-                "亮度 %d%%" % brightness_value if brightness_available else "当前设备不支持")
-        elif brightness_state.optimistic_value is not None:
-            self.brightness_scale.set_value(brightness_state.optimistic_value)
-            self.brightness_label.set_text("亮度 %d%%" % brightness_state.optimistic_value)
-        self.brightness_label.set_visible(True)
-        self.brightness_scale.set_visible(True)
-        self.display_button.set_visible(True)
-        self.updating_controls = False
-        self.volume_scale.queue_draw()
-        self.brightness_scale.queue_draw()
-        self.refreshing = False
-        return False
-
-
 class WallpaperCanvas(Gtk.DrawingArea):
     def __init__(self):
         super().__init__()
@@ -2289,7 +2376,9 @@ class WallpaperCanvas(Gtk.DrawingArea):
 
 class PhoneDesktop(Gtk.Window):
     def __init__(self):
-        super().__init__(title="Ming Desktop")
+        super().__init__(title="Ming 桌面")
+        # The GTK3/X11 taskbar owns system status controls in the new shell.
+        self.taskbar_mode = os.environ.get("MING_TASKBAR_MODE", "0") == "1"
         try:
             READY_MARKER.unlink()
         except FileNotFoundError:
@@ -2298,6 +2387,12 @@ class PhoneDesktop(Gtk.Window):
             pass
         self.set_name("ming-desktop-window")
         self.get_style_context().add_class("ming-desktop")
+        if os.environ.get("MING_LOW_RESOURCE") == "1":
+            self.get_style_context().add_class("ming-low-resource")
+        if os.environ.get("MING_REDUCED_MOTION") == "1":
+            self.get_style_context().add_class("ming-reduced-motion")
+        self.appearance_monitor = None
+        self.apply_desktop_theme(load_appearance_theme())
         self.set_decorated(False)
         self.set_skip_taskbar_hint(True)
         self.set_skip_pager_hint(True)
@@ -2313,7 +2408,8 @@ class PhoneDesktop(Gtk.Window):
         self.set_default_size(screen_w, screen_h)
         self.resize(screen_w, screen_h)
         self.move(0, 0)
-        self.connect("destroy", Gtk.main_quit)
+        self.connect("destroy", self.on_destroy)
+        # The taskbar owns system status controls; no floating status widget is created.
         # Gtk.Fixed and transparent EventBox children can be no-window widgets
         # on the VirtualBox/Xrender path.  Receive root-window events as the
         # final, renderer-independent desktop input route.
@@ -2322,14 +2418,20 @@ class PhoneDesktop(Gtk.Window):
             | Gdk.EventMask.BUTTON_RELEASE_MASK
             | Gdk.EventMask.POINTER_MOTION_MASK
             | Gdk.EventMask.TOUCH_MASK
+            | Gdk.EventMask.KEY_PRESS_MASK
         )
         self.connect("button-press-event", self.on_window_button_press)
         self.connect("motion-notify-event", self.on_window_motion)
         self.connect("button-release-event", self.on_window_button_release)
         self.connect("touch-event", self.on_window_touch)
+        self.connect("key-press-event", self.on_key_press)
+        try:
+            signal.signal(signal.SIGUSR1, self._on_toggle_signal)
+        except (AttributeError, ValueError):
+            log("status widget signal toggle unavailable")
 
         provider = Gtk.CssProvider()
-        provider.load_from_data(CSS)
+        provider.load_from_data(render_ui_css(CSS))
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider, 700)
 
         self.wallpaper = WallpaperCanvas()
@@ -2363,7 +2465,8 @@ class PhoneDesktop(Gtk.Window):
         self.fixed_touch_state = InteractionState()
         self.drag_positions = {}
         self.layer_enforcement_pending = False
-        self.status = StatusWidget()
+        self._context_menu = None
+        self.last_context_result = None
         self.launch_feedback = LaunchFeedbackOverlay()
         self.launch_feedback.set_sensitive(False)
         self.connect("map-event", lambda *_args: self.enforce_desktop_layer())
@@ -2372,8 +2475,20 @@ class PhoneDesktop(Gtk.Window):
         self.layout_stamp = self.current_layout_stamp()
         self.catalog_stamp = app_catalog_fingerprint()
         self.render()
+        self.watch_appearance_theme()
         GLib.timeout_add_seconds(2, self.mark_ready)
-        GLib.timeout_add_seconds(3, self.refresh_if_apps_changed)
+        # Ming Store and package installers trigger refresh_desktop immediately. This
+        # timer is only a bounded fallback for changes made outside Ming tools.
+        GLib.timeout_add_seconds(15, self.refresh_if_apps_changed)
+
+    def on_destroy(self, *_args):
+        pid_file = status_widget_pid_file()
+        try:
+            if pid_file.read_text(encoding="ascii").strip() == str(os.getpid()):
+                pid_file.unlink()
+        except (OSError, ValueError):
+            pass
+        Gtk.main_quit()
 
     @property
     def window_origin(self):
@@ -2387,12 +2502,51 @@ class PhoneDesktop(Gtk.Window):
                 pass
         return 0, 0
 
+    def apply_desktop_theme(self, theme):
+        dark = theme == "dark" or (theme == "system" and system_prefers_dark())
+        style = self.get_style_context()
+        if dark:
+            style.add_class("ming-desktop-dark")
+        else:
+            style.remove_class("ming-desktop-dark")
+        return False
+
+    def watch_appearance_theme(self):
+        path = appearance_config_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            monitor = Gio.File.new_for_path(str(path)).monitor_file(
+                Gio.FileMonitorFlags.NONE, None)
+            monitor.connect("changed", self.on_appearance_theme_changed)
+            self.appearance_monitor = monitor
+        except Exception as exc:
+            log("could not watch appearance theme: %s" % exc)
+
+    def on_appearance_theme_changed(self, *_args):
+        GLib.idle_add(self.apply_desktop_theme, load_appearance_theme())
+
     def mark_ready(self):
         try:
             READY_MARKER.parent.mkdir(parents=True, exist_ok=True)
             READY_MARKER.write_text(datetime.datetime.now().isoformat(), encoding="utf-8")
         except Exception:
             pass
+        return False
+
+    def toggle_status_widget(self):
+        return False
+
+    def _on_toggle_signal(self, _signum, _frame):
+        # Python signal handlers run on the GTK thread boundary; schedule the
+        # actual widget mutation through GLib so GTK never sees a foreign call.
+        GLib.idle_add(self.toggle_status_widget)
+
+    def on_key_press(self, _window, event):
+        if self.taskbar_mode:
+            return False
+        if is_status_widget_toggle_key(getattr(event, "keyval", 0)):
+            self.toggle_status_widget()
+            return True
         return False
 
     @staticmethod
@@ -2502,10 +2656,23 @@ class PhoneDesktop(Gtk.Window):
             cr.set_line_width(1)
             cr.stroke()
             icon_name = "folder" if is_folder else (item.get("icon") or "application-x-executable")
-            try:
-                pixbuf = icon_theme.load_icon(icon_name, ICON_SIZE, Gtk.IconLookupFlags.FORCE_SIZE)
-            except Exception:
-                pixbuf = None
+            fallback_icon = "application-x-executable"
+            pixbuf = None
+            icon_path = None if is_folder else COMMON.resolve_icon_path(icon_name, item.get("path", ""))
+            if icon_path:
+                try:
+                    pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+                        icon_path, ICON_SIZE, ICON_SIZE, True)
+                except Exception:
+                    pixbuf = None
+            for candidate in (icon_name, fallback_icon):
+                if pixbuf:
+                    break
+                try:
+                    pixbuf = icon_theme.load_icon(candidate, ICON_SIZE, Gtk.IconLookupFlags.FORCE_SIZE)
+                    break
+                except Exception:
+                    continue
             if pixbuf:
                 Gdk.cairo_set_source_pixbuf(cr, pixbuf, x + int((TILE_W - ICON_SIZE) / 2), y + 7)
                 cr.paint()
@@ -2516,7 +2683,7 @@ class PhoneDesktop(Gtk.Window):
             layout.set_alignment(Pango.Alignment.CENTER)
             layout.set_wrap(Pango.WrapMode.WORD_CHAR)
             layout.set_ellipsize(Pango.EllipsizeMode.END)
-            layout.set_font_description(Pango.FontDescription("Sans Bold 10"))
+            layout.set_font_description(Pango.FontDescription(DESKTOP_LABEL_FONT))
             cr.set_source_rgba(0.11, 0.15, 0.13, 0.96)
             cr.move_to(x + int((TILE_W - LABEL_W) / 2), y + 49)
             PangoCairo.show_layout(cr, layout)
@@ -2558,7 +2725,7 @@ class PhoneDesktop(Gtk.Window):
         if event_window is not None and event_window not in (root_window, fixed_window):
             return False
         x, y = self.fixed_event_coords(event)
-        for overlay in (self.status, self.launch_feedback):
+        for overlay in (self.launch_feedback,):
             if not overlay.get_visible():
                 continue
             allocation = overlay.get_allocation()
@@ -2617,6 +2784,7 @@ class PhoneDesktop(Gtk.Window):
         x, y = self.fixed_event_coords(event)
         item = self.item_at(x, y)
         self.fixed_press_item = item.get("id") if item else None
+        self.fixed_press_button = getattr(event, "button", 0)
         self.fixed_press_origin = (x, y)
         if item:
             item_x, item_y = self.item_position(item)
@@ -2624,10 +2792,17 @@ class PhoneDesktop(Gtk.Window):
         else:
             self.fixed_press_offset = (0, 0)
         self.fixed_press_moved = False
-        return bool(item)
+        if not item:
+            # Keep the root surface as the event owner so the matching
+            # button-release can open the desktop context menu.
+            return True
+        # Consume the press on the root surface as well as on a tile.  GTK can
+        # otherwise route a blank-area right click to the window below us and
+        # the release event never reaches the desktop context-menu handler.
+        return True
 
     def on_fixed_motion(self, _widget, event):
-        if not self.fixed_press_origin:
+        if not self.fixed_press_origin or self.fixed_press_button != 1:
             return False
         x, y = self.fixed_event_coords(event)
         dx = x - self.fixed_press_origin[0]
@@ -2651,6 +2826,7 @@ class PhoneDesktop(Gtk.Window):
         item = self.item_at(x, y)
         preview = self.drag_positions.pop(press_item, None) if press_item else None
         self.fixed_press_item = None
+        self.fixed_press_button = None
         self.fixed_press_origin = None
         self.fixed_press_offset = (0, 0)
         self.fixed_press_moved = False
@@ -2717,11 +2893,57 @@ class PhoneDesktop(Gtk.Window):
             return True
         return False
 
+    def _desktop_action_result(self, action, callback):
+        """Run one desktop action and return a user-visible result record."""
+        try:
+            value = callback()
+            return {
+                "ok": True,
+                "action": str(action),
+                "path": str(value) if value is not None else "",
+                "message": "操作已完成。",
+            }
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            result = {
+                "ok": False,
+                "action": str(action),
+                "path": "",
+                "message": "%s失败：%s" % (action, exc),
+            }
+            log("desktop action failed: %s" % json.dumps(result, ensure_ascii=False))
+            return result
+
+    def _show_context_error(self, result):
+        self.last_context_result = result
+        dialog = Gtk.MessageDialog(
+            transient_for=self,
+            flags=0,
+            message_type=Gtk.MessageType.ERROR,
+            buttons=Gtk.ButtonsType.CLOSE,
+            text="桌面操作未完成",
+        )
+        dialog.format_secondary_text(str(result.get("message") or "请稍后重试。"))
+        dialog.run()
+        dialog.destroy()
+        return False
+
+    def _on_context_menu_deactivate(self, menu):
+        if self._context_menu is menu:
+            self._context_menu = None
+        return False
+
     def show_desktop_context_menu(self, event):
         menu = Gtk.Menu()
+        self._context_menu = menu
+        menu.connect("deactivate", self._on_context_menu_deactivate)
+        # The canonical action is ``ming-app-drawer --toggle``; keep argv
+        # structured so paths and arguments are never shell-interpreted.
         actions = (
+            ("添加到桌面", lambda: subprocess.Popen(["ming-app-drawer", "--toggle"], shell=False)),
+            ("新建空白文件", self._create_blank_desktop_file),
+            ("新建文件夹", self._create_desktop_folder),
             ("刷新桌面", self.refresh_desktop),
-            ("打开应用抽屉", lambda: subprocess.Popen(["ming-app-library"])),
+            ("打开应用抽屉", lambda: subprocess.Popen(["ming-app-drawer", "--toggle"], shell=False)),
             ("Ming 设置", lambda: subprocess.Popen(["ming-control-center"])),
             ("终端", lambda: subprocess.Popen(["ming-terminal"])),
         )
@@ -2731,6 +2953,22 @@ class PhoneDesktop(Gtk.Window):
             menu.append(entry)
         menu.show_all()
         menu.popup_at_pointer(event)
+
+    def _create_blank_desktop_file(self):
+        result = self._desktop_action_result("新建空白文件", create_blank_desktop_file)
+        if result["ok"]:
+            self.refresh_desktop()
+        else:
+            self._show_context_error(result)
+        return result
+
+    def _create_desktop_folder(self):
+        result = self._desktop_action_result("新建文件夹", create_desktop_folder)
+        if result["ok"]:
+            self.refresh_desktop()
+        else:
+            self._show_context_error(result)
+        return result
 
     def refresh_desktop(self):
         updated = sync_layout(self.get_screen().get_width())
@@ -2778,21 +3016,12 @@ class PhoneDesktop(Gtk.Window):
         # Gtk.Widget.show_all() re-shows explicitly hidden children.  Reapply
         # the persisted widget state after rendering so compact mode never
         # leaves both the compact row and expanded controls visible.
-        self.status.apply_collapsed_state()
         if not self.launch_feedback.item:
             self.launch_feedback.hide()
         self.enforce_desktop_layer()
 
     def place_overlays(self):
         screen_w = max(320, self.get_screen().get_width())
-        widget_w = 300 if screen_w >= 900 else 260
-        self.status.set_size_request(widget_w, self.status.preferred_height())
-        x = max(CLOCK_MARGIN_X, screen_w - widget_w - CLOCK_MARGIN_X)
-        y = CLOCK_MARGIN_Y
-        if self.status.get_parent() is None:
-            self.fixed.put(self.status, x, y)
-        else:
-            self.fixed.move(self.status, x, y)
         feedback_w = 340 if screen_w >= 900 else 250
         self.launch_feedback.set_size_request(feedback_w, 84)
         feedback_x = max(20, int((screen_w - feedback_w) / 2))
@@ -2882,7 +3111,6 @@ class PhoneDesktop(Gtk.Window):
         if item.get("type") == "folder":
             self.show_folder(item)
             return
-        self.launch_feedback.begin(item)
         origin_x, origin_y = self.window_origin
         source_rect = {
             "x": origin_x + int(item.get("x", PAD_X)),
@@ -2891,7 +3119,6 @@ class PhoneDesktop(Gtk.Window):
             "height": TILE_H,
         }
         if not launch_item(item, source_rect):
-            self.launch_feedback.finish()
             log(f"no launch method worked for {item.get('path')}")
             dialog = Gtk.MessageDialog(
                 transient_for=self,
@@ -2989,6 +3216,8 @@ class PhoneDesktop(Gtk.Window):
 
     def show_context_menu(self, item, event):
         menu = Gtk.Menu()
+        self._context_menu = menu
+        menu.connect("deactivate", self._on_context_menu_deactivate)
         open_item = Gtk.MenuItem(label="打开")
         open_item.connect("activate", lambda _i: self.open_item(item))
         menu.append(open_item)

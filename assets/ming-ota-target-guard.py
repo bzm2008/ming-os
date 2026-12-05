@@ -8,7 +8,7 @@ def physical_disks_for_device(device, runner=subprocess.run):
         return set()
     result = runner(
         ["lsblk", "-s", "-nrpo", "NAME,TYPE", device],
-        capture_output=True,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True,
         timeout=5,
         check=False,
@@ -66,7 +66,7 @@ def device_for_uuid(uuid, runner=subprocess.run):
         return ""
     result = runner(
         ["blkid", "-U", uuid],
-        capture_output=True,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True,
         timeout=5,
         check=False,

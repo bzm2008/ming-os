@@ -7,6 +7,20 @@ import tempfile
 import unittest
 
 
+class CanonicalTempDirectory(tempfile.TemporaryDirectory):
+    """A TemporaryDirectory whose name is already fully resolved.
+
+    PackageInstaller resolves the package path before it runs dpkg-deb, so on a
+    host where the system temp root sits behind a symlink (macOS: /var ->
+    /private/var) a raw temp path can never match the command the product
+    actually runs, and every inspection would fail validation.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.name = str(pathlib.Path(self.name).resolve())
+
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 INSTALLER = ROOT / "assets" / "ming-package-installer.py"
 
@@ -31,9 +45,66 @@ class FakeRunner:
 
 
 class PackageInstallerInspectTests(unittest.TestCase):
+    def test_pkexec_install_rejects_caller_without_ready_administrator_state(self):
+        installer = load_installer()
+        with CanonicalTempDirectory() as directory:
+            package = pathlib.Path(directory) / "sample-app.deb"
+            package.write_bytes(b"local package")
+            metadata = (
+                "dpkg-deb", "--field", str(package),
+                "Package", "Version", "Architecture",
+            )
+            caller = ("getent", "passwd", "1000")
+            password = ("passwd", "-S", "minguser")
+            groups = ("id", "-nG", "minguser")
+            runner = FakeRunner({
+                metadata: (0, "sample-app\n1.0\namd64\n", ""),
+                caller: (0, "minguser:x:1000:1000:Ming:/home/minguser:/bin/bash\n", ""),
+                password: (0, "minguser L 2026-08-13 0 99999 7 -1\n", ""),
+                groups: (0, "minguser sudo\n", ""),
+            })
+            result = installer.PackageInstaller(
+                runner=runner,
+                uid_getter=lambda: 0,
+                environ={"PKEXEC_UID": "1000"},
+                log_path=pathlib.Path(directory) / "installer.log",
+            ).install(package)
+
+        self.assertFalse(result["ok"])
+        self.assertEqual("administrator_not_ready", result["state"])
+        self.assertIn("首次开机账户设置", result["error"])
+        self.assertEqual([metadata, caller, password, groups], runner.commands)
+
+    def test_inspect_accepts_real_dpkg_deb_labeled_field_output(self):
+        installer = load_installer()
+        with CanonicalTempDirectory() as directory:
+            package = pathlib.Path(directory) / "sample-app.deb"
+            package.write_bytes(b"not-a-real-deb-but-a-regular-file")
+            command = (
+                "dpkg-deb", "--field", str(package),
+                "Package", "Version", "Architecture",
+            )
+            runner = FakeRunner({
+                command: (
+                    0,
+                    "Package: sample-app\nVersion: 1.2.3\nArchitecture: amd64\n",
+                    "",
+                )
+            })
+
+            result = installer.PackageInstaller(
+                runner=runner,
+                log_path=pathlib.Path(directory) / "installer.log",
+            ).inspect(package)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("sample-app", result["package"])
+        self.assertEqual("1.2.3", result["version"])
+        self.assertEqual("amd64", result["architecture"])
+
     def test_inspect_returns_verified_amd64_deb_metadata(self):
         installer = load_installer()
-        with tempfile.TemporaryDirectory() as directory:
+        with CanonicalTempDirectory() as directory:
             package = pathlib.Path(directory) / "sample-app.deb"
             package.write_bytes(b"not-a-real-deb-but-a-regular-file")
             command = (
@@ -57,7 +128,7 @@ class PackageInstallerInspectTests(unittest.TestCase):
 
     def test_install_rejects_wrong_architecture_before_apt_or_privilege_use(self):
         installer = load_installer()
-        with tempfile.TemporaryDirectory() as directory:
+        with CanonicalTempDirectory() as directory:
             package = pathlib.Path(directory) / "foreign.deb"
             package.write_bytes(b"local package")
             metadata = (
@@ -78,7 +149,7 @@ class PackageInstallerInspectTests(unittest.TestCase):
 
     def test_inspect_labels_unsupported_architecture_as_validation_failure(self):
         installer = load_installer()
-        with tempfile.TemporaryDirectory() as directory:
+        with CanonicalTempDirectory() as directory:
             package = pathlib.Path(directory) / "foreign.deb"
             package.write_bytes(b"local package")
             metadata = (
@@ -96,7 +167,7 @@ class PackageInstallerInspectTests(unittest.TestCase):
 
     def test_inspect_accepts_architecture_independent_debs(self):
         installer = load_installer()
-        with tempfile.TemporaryDirectory() as directory:
+        with CanonicalTempDirectory() as directory:
             package = pathlib.Path(directory) / "shared-data.deb"
             package.write_bytes(b"local package")
             metadata = (
@@ -113,7 +184,7 @@ class PackageInstallerInspectTests(unittest.TestCase):
 
     def test_inspect_refuses_a_directory_named_like_a_deb_before_metadata_probe(self):
         installer = load_installer()
-        with tempfile.TemporaryDirectory() as directory:
+        with CanonicalTempDirectory() as directory:
             package = pathlib.Path(directory) / "not-a-package.deb"
             package.mkdir()
             runner = FakeRunner({})
@@ -129,7 +200,7 @@ class PackageInstallerInspectTests(unittest.TestCase):
 
     def test_inspect_reports_metadata_timeout_as_a_structured_error(self):
         installer = load_installer()
-        with tempfile.TemporaryDirectory() as directory:
+        with CanonicalTempDirectory() as directory:
             package = pathlib.Path(directory) / "slow.deb"
             package.write_bytes(b"local package")
 
@@ -147,9 +218,132 @@ class PackageInstallerInspectTests(unittest.TestCase):
 
 
 class PackageInstallerInstallTests(unittest.TestCase):
-    def test_install_reports_a_readable_launcher_warning_when_exec_is_missing(self):
+    def test_refresh_caches_updates_system_and_local_desktop_databases(self):
         installer = load_installer()
-        with tempfile.TemporaryDirectory() as directory:
+        with CanonicalTempDirectory() as directory:
+            local_dir = pathlib.Path(directory) / "applications"
+            local_dir.mkdir()
+            local_desktops = ("update-desktop-database", local_dir.as_posix())
+            system_desktops = ("update-desktop-database", "/usr/share/applications")
+            refresh_icons = ("gtk-update-icon-cache", "-f", "-t", "/usr/share/icons/hicolor")
+            runner = FakeRunner({
+                local_desktops: (0, "", ""),
+                system_desktops: (0, "", ""),
+                refresh_icons: (0, "", ""),
+            })
+            service = installer.PackageInstaller(runner=runner, proxy_dir=local_dir)
+            service._refresh_desktop_state = lambda: True
+
+            result = service._refresh_caches()
+
+        self.assertTrue(result["desktop_database"])
+        self.assertEqual([local_desktops, system_desktops, refresh_icons], runner.commands)
+
+    def test_refresh_caches_ignores_missing_optional_proxy_desktop_database(self):
+        installer = load_installer()
+        with CanonicalTempDirectory() as directory:
+            missing_proxy_dir = pathlib.Path(directory) / "missing-applications"
+            system_desktops = ("update-desktop-database", "/usr/share/applications")
+            refresh_icons = ("gtk-update-icon-cache", "-f", "-t", "/usr/share/icons/hicolor")
+            runner = FakeRunner({
+                system_desktops: (0, "", ""),
+                refresh_icons: (0, "", ""),
+            })
+            service = installer.PackageInstaller(runner=runner, proxy_dir=missing_proxy_dir)
+            service._refresh_desktop_state = lambda: True
+
+            result = service._refresh_caches()
+
+        self.assertTrue(result["desktop_database"])
+        self.assertEqual([system_desktops, refresh_icons], runner.commands)
+
+    def test_install_publishes_package_launchers_before_refreshing_desktop_state(self):
+        installer = load_installer()
+        with CanonicalTempDirectory() as directory:
+            package = pathlib.Path(directory) / "sample-app.deb"
+            package.write_bytes(b"local package")
+            metadata = (
+                "dpkg-deb", "--field", str(package),
+                "Package", "Version", "Architecture",
+            )
+            apt_install = (
+                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+                "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
+            )
+            verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", "sample-app")
+            runner = FakeRunner({
+                metadata: (0, "sample-app\n1.2.3\namd64\n", ""),
+                apt_install: (0, "", ""),
+                verify: (0, "ii ", ""),
+            })
+            events = []
+            service = installer.PackageInstaller(
+                runner=runner, uid_getter=lambda: 0,
+                log_path=pathlib.Path(directory) / "installer.log",
+            )
+            service._package_launchers = lambda package_name: (
+                events.append(("publish", package_name)) or []
+            )
+            service._refresh_caches = lambda: (
+                events.append(("refresh",)) or {
+                    "desktop_database": True,
+                    "icon_cache": True,
+                    "desktop_state": True,
+                }
+            )
+
+            result = service.install(package)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual([("publish", "sample-app"), ("refresh",)], events)
+
+    def test_apt_commands_have_a_bounded_dpkg_lock_wait(self):
+        installer = load_installer()
+        expected = "Dpkg::Lock::Timeout=30"
+        self.assertIn(expected, installer.PackageInstaller._apt_install_command("sample.deb"))
+        self.assertIn(expected, installer.PackageInstaller._apt_fix_command())
+        self.assertIn(expected, installer.PackageInstaller._apt_reinstall_command("sample-app"))
+
+    def test_install_does_not_leak_apt_output_when_the_package_manager_is_busy(self):
+        installer = load_installer()
+        with CanonicalTempDirectory() as directory:
+            package = pathlib.Path(directory) / "sample-app.deb"
+            package.write_bytes(b"local package")
+            metadata = (
+                "dpkg-deb", "--field", str(package),
+                "Package", "Version", "Architecture",
+            )
+            apt_install = (
+                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+                "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
+            )
+            repair = (
+                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+                "-o", "Dpkg::Lock::Timeout=30", "-f", "install",
+            )
+            sensitive_error = (
+                "Could not get lock /var/lib/dpkg/lock-frontend while using "
+                "https://name:secret@example.invalid/?token=private"
+            )
+            runner = FakeRunner({
+                metadata: (0, "sample-app\n1.2.3\namd64\n", ""),
+                apt_install: (100, "", sensitive_error),
+                repair: (100, "", sensitive_error),
+            })
+            result = installer.PackageInstaller(
+                runner=runner, uid_getter=lambda: 0,
+                log_path=pathlib.Path(directory) / "installer.log",
+            ).install(package)
+
+        self.assertFalse(result["ok"])
+        self.assertEqual("package_busy", result["state"])
+        self.assertEqual("E_PACKAGE_BUSY", result["error_code"])
+        self.assertNotIn("secret", result["error"])
+        self.assertNotIn("example.invalid", result["error"])
+    def test_install_keeps_transaction_result_but_rejects_a_missing_gui_launcher(self):
+        """A browser-downloaded desktop application is not ready until it can launch."""
+        installer = load_installer()
+        with CanonicalTempDirectory() as directory:
             package = pathlib.Path(directory) / "sample-app.deb"
             desktop = pathlib.Path(directory) / "sample-app.desktop"
             package.write_bytes(b"local package")
@@ -163,16 +357,20 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "Package", "Version", "Architecture",
             )
             apt_install = (
-                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0", "install", str(package),
+                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+                "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
             verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", "sample-app")
             list_files = ("dpkg-query", "-L", "sample-app")
+            refresh_local_desktops = (
+                "update-desktop-database", "/usr/local/share/applications")
             refresh_desktops = ("update-desktop-database", "/usr/share/applications")
             refresh_icons = ("gtk-update-icon-cache", "-f", "-t", "/usr/share/icons/hicolor")
             runner = FakeRunner({
                 metadata: (0, "sample-app\n1.2.3\namd64\n", ""),
                 apt_install: (0, "", ""),
                 verify: (0, "ii ", ""),
+                refresh_local_desktops: (0, "", ""),
                 refresh_desktops: (0, "", ""),
                 refresh_icons: (0, "", ""),
                 list_files: (0, str(desktop) + "\n", ""),
@@ -183,14 +381,62 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 log_path=pathlib.Path(directory) / "installer.log",
             ).install(package)
 
-        self.assertTrue(result["ok"])
-        self.assertEqual("installed_with_launch_warning", result["state"])
+        self.assertTrue(result["installed"])
+        self.assertFalse(result["launch_ready"])
+        self.assertFalse(result["ok"])
+        self.assertEqual("E_LAUNCH_NOT_READY", result["error_code"])
+
+    def test_install_reports_a_readable_launcher_warning_when_exec_is_missing(self):
+        installer = load_installer()
+        with CanonicalTempDirectory() as directory:
+            package = pathlib.Path(directory) / "sample-app.deb"
+            desktop = pathlib.Path(directory) / "sample-app.desktop"
+            package.write_bytes(b"local package")
+            desktop.write_text(
+                "[Desktop Entry]\nType=Application\nName=Sample App\n"
+                "Exec=/opt/sample-app/bin/sample-app\n",
+                encoding="utf-8",
+            )
+            metadata = (
+                "dpkg-deb", "--field", str(package),
+                "Package", "Version", "Architecture",
+            )
+            apt_install = (
+                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+                "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
+            )
+            verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", "sample-app")
+            list_files = ("dpkg-query", "-L", "sample-app")
+            refresh_local_desktops = (
+                "update-desktop-database", "/usr/local/share/applications")
+            refresh_desktops = ("update-desktop-database", "/usr/share/applications")
+            refresh_icons = ("gtk-update-icon-cache", "-f", "-t", "/usr/share/icons/hicolor")
+            runner = FakeRunner({
+                metadata: (0, "sample-app\n1.2.3\namd64\n", ""),
+                apt_install: (0, "", ""),
+                verify: (0, "ii ", ""),
+                refresh_local_desktops: (0, "", ""),
+                refresh_desktops: (0, "", ""),
+                refresh_icons: (0, "", ""),
+                list_files: (0, str(desktop) + "\n", ""),
+            })
+
+            result = installer.PackageInstaller(
+                runner=runner, uid_getter=lambda: 0,
+                log_path=pathlib.Path(directory) / "installer.log",
+            ).install(package)
+
+        self.assertTrue(result["installed"])
+        self.assertFalse(result["launch_ready"])
+        self.assertFalse(result["ok"])
+        self.assertEqual("installed_without_launcher", result["state"])
+        self.assertEqual("E_LAUNCH_NOT_READY", result["error_code"])
         self.assertEqual(1, len(result["launcher_warnings"]))
         self.assertIn("找不到启动程序", result["launcher_warnings"][0]["error"])
 
     def test_install_repairs_dependencies_once_then_verifies_and_refreshes(self):
         installer = load_installer()
-        with tempfile.TemporaryDirectory() as directory:
+        with CanonicalTempDirectory() as directory:
             package = pathlib.Path(directory) / "sample-app.deb"
             package.write_bytes(b"local package")
             metadata = (
@@ -198,13 +444,17 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "Package", "Version", "Architecture",
             )
             apt_install = (
-                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0", "install", str(package),
+                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+                "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
             fix_dependencies = (
-                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0", "-f", "install",
+                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+                "-o", "Dpkg::Lock::Timeout=30", "-f", "install",
             )
             verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", "sample-app")
             list_files = ("dpkg-query", "-L", "sample-app")
+            refresh_local_desktops = (
+                "update-desktop-database", "/usr/local/share/applications")
             refresh_desktops = ("update-desktop-database", "/usr/share/applications")
             refresh_icons = ("gtk-update-icon-cache", "-f", "-t", "/usr/share/icons/hicolor")
             runner = FakeRunner({
@@ -212,15 +462,18 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 apt_install: [(100, "", "unmet dependencies"), (0, "", "")],
                 fix_dependencies: (0, "", ""),
                 verify: (0, "ii ", ""),
+                refresh_local_desktops: (0, "", ""),
                 refresh_desktops: (0, "", ""),
                 refresh_icons: (0, "", ""),
             })
 
-            result = installer.PackageInstaller(
+            service = installer.PackageInstaller(
                 runner=runner,
                 uid_getter=lambda: 0,
                 log_path=pathlib.Path(directory) / "installer.log",
-            ).install(package)
+            )
+            service._refresh_desktop_state = lambda: True
+            result = service.install(package)
 
         self.assertTrue(result["ok"])
         self.assertEqual("installed", result["state"])
@@ -228,13 +481,89 @@ class PackageInstallerInstallTests(unittest.TestCase):
         self.assertEqual("sample-app", result["package"])
         self.assertEqual(
             [metadata, apt_install, fix_dependencies, apt_install, verify,
-             refresh_desktops, refresh_icons, list_files],
+             list_files, refresh_desktops, refresh_icons],
             runner.commands,
         )
 
+    def test_install_reports_refresh_warning_after_package_is_verified(self):
+        installer = load_installer()
+        with CanonicalTempDirectory() as directory:
+            package = pathlib.Path(directory) / "sample-app.deb"
+            package.write_bytes(b"local package")
+            metadata = (
+                "dpkg-deb", "--field", str(package),
+                "Package", "Version", "Architecture",
+            )
+            apt_install = (
+                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+                "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
+            )
+            verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", "sample-app")
+            runner = FakeRunner({
+                metadata: (0, "sample-app\n1.2.3\namd64\n", ""),
+                apt_install: (0, "", ""),
+                verify: (0, "ii ", ""),
+            })
+            installer = installer.PackageInstaller(
+                runner=runner, uid_getter=lambda: 0,
+                log_path=pathlib.Path(directory) / "installer.log",
+            )
+            installer._refresh_caches = lambda: {
+                "desktop_database": True,
+                "icon_cache": False,
+                "desktop_state": True,
+            }
+
+            result = installer.install(package)
+
+        self.assertTrue(result["installed"])
+        self.assertTrue(result["launch_ready"])
+        self.assertFalse(result["ok"])
+        self.assertEqual("installed_with_refresh_warning", result["state"])
+        self.assertEqual("E_DESKTOP_REFRESH_FAILED", result["error_code"])
+        self.assertIn("刷新", result["error"])
+
+    def test_install_publishes_launchers_before_refreshing_desktop_caches(self):
+        """The first post-install catalog refresh must see newly published proxies."""
+        installer_module = load_installer()
+        events = []
+        with CanonicalTempDirectory() as directory:
+            package = pathlib.Path(directory) / "sample-app.deb"
+            package.write_bytes(b"local package")
+            metadata = (
+                "dpkg-deb", "--field", str(package),
+                "Package", "Version", "Architecture",
+            )
+            apt_install = (
+                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+                "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
+            )
+            verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", "sample-app")
+            runner = FakeRunner({
+                metadata: (0, "sample-app\n1.2.3\namd64\n", ""),
+                apt_install: (0, "", ""),
+                verify: (0, "ii ", ""),
+            })
+            service = installer_module.PackageInstaller(
+                runner=runner, uid_getter=lambda: 0,
+                log_path=pathlib.Path(directory) / "installer.log",
+            )
+            service._package_launchers = lambda package_name: (
+                events.append("publish") or [])
+            service._refresh_caches = lambda: (
+                events.append("refresh") or {
+                    "desktop_database": True,
+                    "icon_cache": True,
+                    "desktop_state": True,
+                })
+            result = service.install(package)
+
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(["publish", "refresh"], events)
+
     def test_install_requires_administrator_after_safe_inspection(self):
         installer = load_installer()
-        with tempfile.TemporaryDirectory() as directory:
+        with CanonicalTempDirectory() as directory:
             package = pathlib.Path(directory) / "sample-app.deb"
             package.write_bytes(b"local package")
             metadata = (
@@ -255,7 +584,7 @@ class PackageInstallerInstallTests(unittest.TestCase):
 
     def test_install_does_not_refresh_caches_when_package_verification_fails(self):
         installer = load_installer()
-        with tempfile.TemporaryDirectory() as directory:
+        with CanonicalTempDirectory() as directory:
             package = pathlib.Path(directory) / "sample-app.deb"
             package.write_bytes(b"local package")
             metadata = (
@@ -263,7 +592,8 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "Package", "Version", "Architecture",
             )
             apt_install = (
-                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0", "install", str(package),
+                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+                "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
             verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", "sample-app")
             runner = FakeRunner({
@@ -284,41 +614,80 @@ class PackageInstallerInstallTests(unittest.TestCase):
 
 
 class PackageInstallerRepairTests(unittest.TestCase):
-    def test_repair_reinstalls_package_and_refreshes_desktop_entries(self):
+    def test_repair_publishes_package_launchers_before_refreshing_desktop_state(self):
         installer = load_installer()
-        with tempfile.TemporaryDirectory() as directory:
+        with CanonicalTempDirectory() as directory:
             reinstall = (
                 "apt-get", "-y", "-o", "Dpkg::Use-Pty=0", "--reinstall",
-                "install", "sample-app",
+                "-o", "Dpkg::Lock::Timeout=30", "install", "sample-app",
+            )
+            verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", "sample-app")
+            runner = FakeRunner({
+                reinstall: (0, "", ""),
+                verify: (0, "ii ", ""),
+            })
+            events = []
+            service = installer.PackageInstaller(
+                runner=runner, uid_getter=lambda: 0,
+                log_path=pathlib.Path(directory) / "installer.log",
+            )
+            service._package_launchers = lambda package_name: (
+                events.append(("publish", package_name)) or []
+            )
+            service._refresh_caches = lambda: (
+                events.append(("refresh",)) or {
+                    "desktop_database": True,
+                    "icon_cache": True,
+                    "desktop_state": True,
+                }
+            )
+
+            result = service.repair("sample-app")
+
+        self.assertTrue(result["ok"])
+        self.assertEqual([("publish", "sample-app"), ("refresh",)], events)
+
+    def test_repair_reinstalls_package_and_refreshes_desktop_entries(self):
+        installer = load_installer()
+        with CanonicalTempDirectory() as directory:
+            reinstall = (
+                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0", "--reinstall",
+                "-o", "Dpkg::Lock::Timeout=30", "install", "sample-app",
             )
             verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", "sample-app")
             list_files = ("dpkg-query", "-L", "sample-app")
+            refresh_local_desktops = (
+                "update-desktop-database", "/usr/local/share/applications")
             refresh_desktops = ("update-desktop-database", "/usr/share/applications")
             refresh_icons = ("gtk-update-icon-cache", "-f", "-t", "/usr/share/icons/hicolor")
             runner = FakeRunner({
                 reinstall: (0, "", ""),
                 verify: (0, "ii ", ""),
+                refresh_local_desktops: (0, "", ""),
                 refresh_desktops: (0, "", ""),
                 refresh_icons: (0, "", ""),
             })
 
-            result = installer.PackageInstaller(
+            service = installer.PackageInstaller(
                 runner=runner,
                 uid_getter=lambda: 0,
                 log_path=pathlib.Path(directory) / "installer.log",
-            ).repair("sample-app")
+            )
+            service._refresh_desktop_state = lambda: True
+            result = service.repair("sample-app")
 
         self.assertTrue(result["ok"])
         self.assertEqual("repaired", result["state"])
         self.assertEqual("sample-app", result["package"])
         self.assertEqual(
-            [reinstall, verify, refresh_desktops, refresh_icons, list_files], runner.commands)
+            [reinstall, verify, list_files, refresh_desktops, refresh_icons],
+            runner.commands)
 
 
 class PackageInstallerCliTests(unittest.TestCase):
     def test_inspect_json_cli_emits_structured_package_result(self):
         installer = load_installer()
-        with tempfile.TemporaryDirectory() as directory:
+        with CanonicalTempDirectory() as directory:
             package = pathlib.Path(directory) / "sample-app.deb"
             package.write_bytes(b"local package")
             metadata = (

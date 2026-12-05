@@ -106,33 +106,183 @@ class SettingsBackendTests(unittest.TestCase):
         self.runner.picom_command = " ".join(argv)
         return object()
 
+    def _settings_payload(self):
+        """读回 `~/.config/ming/settings.json` 的原始 JSON（验证嵌套键落盘）。"""
+        path = pathlib.Path(self.tempdir.name) / ".config/ming/settings.json"
+        return json.loads(path.read_text(encoding="utf-8"))
+
     def test_rejects_out_of_range_value_without_running_command(self):
         result = self.backend.set_value("dock_icon_size", 200)
         self.assertFalse(result["ok"])
         self.assertIn("32", result["error"])
         self.assertEqual([], self.runner.calls)
 
-    def test_xfconf_setting_is_written_and_read_back(self):
+    def test_focus_mode_writes_nested_desktop_settings(self):
+        """`focus_mode` 写进 `settings.json` 的嵌套 `desktop.window_focus`。
+
+        这条原先断言的是"用 xfconf 的 bool 属性类型写 /general/click_to_focus" ——
+        那正是本次要修的缺陷：`xfconf-query` 随 Xfce 一起移除了，读它必然
+        `No such file or directory`，用户在设置里改焦点模式什么都不会发生。
+        """
+        before = len(self.runner.calls)
         result = self.backend.set_value("focus_mode", "click")
         self.assertTrue(result["ok"])
         self.assertEqual("click", result["value"])
-        self.assertTrue(all(isinstance(call, list) for call in self.runner.calls))
+        payload = self._settings_payload()
+        self.assertEqual("click", payload["desktop"]["window_focus"])
+        # 全程零外部命令调用（xfconf-query / gsettings 都不该被碰）
+        self.assertEqual(before, len(self.runner.calls))
 
-    def test_focus_mode_uses_boolean_xfconf_property_type(self):
-        result = self.backend.set_value("focus_mode", "click")
-        self.assertTrue(result["ok"])
-        write = next(call for call in self.runner.calls if "-s" in call)
-        self.assertEqual("bool", write[write.index("-t") + 1])
-        self.assertEqual("true", write[write.index("-s") + 1])
+    def test_dock_icon_size_writes_nested_dock_settings(self):
+        """`dock_icon_size` 写进嵌套 `dock.icon_size`，**不再写 plank 的 keyfile**。
 
-    def test_plank_setting_uses_structured_keyfile_update(self):
-        settings = pathlib.Path(self.tempdir.name) / ".config/plank/dock1/settings"
-        settings.parent.mkdir(parents=True)
-        settings.write_text("[PlankDockPreferences]\nIconSize=48\nZoomPercent=126\n", encoding="utf-8")
+        这条原先断言 `IconSize=64` 出现在 `~/.config/plank/dock1/settings` ——
+        Plank 已随换栈移除，那个文件永远不存在，写入必然失败。
+        """
+        before = len(self.runner.calls)
         result = self.backend.set_value("dock_icon_size", 64)
         self.assertTrue(result["ok"])
         self.assertEqual(64, result["value"])
-        self.assertIn("IconSize=64", settings.read_text(encoding="utf-8"))
+        self.assertEqual(64, self._settings_payload()["dock"]["icon_size"])
+        self.assertFalse((pathlib.Path(self.tempdir.name)
+                          / ".config/plank/dock1/settings").exists())
+        self.assertEqual(before, len(self.runner.calls))
+
+    def test_xfconf_setting_is_written_and_read_back(self):
+        """名字保留（外部可能引用），但语义已改成原生嵌套键往返。"""
+        result = self.backend.set_value("focus_mode", "follows")
+        self.assertTrue(result["ok"])
+        self.assertEqual("follows", result["value"])
+        self.assertEqual("follows", self.backend.get_value("focus_mode")["value"])
+
+    def test_all_native_settings_roundtrip_without_external_commands(self):
+        """7 个从 xfconf/gsettings/plank 迁过来的键：写 → 读回，全程零外部命令。"""
+        cases = [
+            ("focus_mode", "follows"),
+            ("window_raise_delay", 350),
+            ("notification_dnd", True),
+            ("notification_history_size", 120),
+            ("dock_icon_size", 56),
+            ("dock_zoom_percent", 160),
+            ("dock_hide_mode", "autohide"),
+        ]
+        before = len(self.runner.calls)
+        for key, value in cases:
+            with self.subTest(key=key):
+                written = self.backend.set_value(key, value)
+                self.assertTrue(written["ok"], written)
+                self.assertEqual(value, written["value"])
+                self.assertEqual(value, self.backend.get_value(key)["value"])
+        self.assertEqual(before, len(self.runner.calls),
+                         "原生键不该调用 xfconf-query / gsettings / plank")
+
+    def test_native_settings_fall_back_to_contract_defaults(self):
+        """缺失 / 损坏 / 越界 → 回退**契约默认**，且不报错（契约 §0.1）。"""
+        defaults = {
+            "focus_mode": "click",
+            "window_raise_delay": 0,
+            "notification_dnd": False,
+            "notification_history_size": 200,
+            "dock_icon_size": 48,
+            "dock_zoom_percent": 140,
+            "dock_hide_mode": "intellihide",
+        }
+        for key, expected in defaults.items():
+            with self.subTest(key=key):
+                result = self.backend.get_value(key)
+                self.assertTrue(result["ok"])
+                self.assertEqual(expected, result["value"])
+
+        # 手改成垃圾值 → 仍回退默认，不抛
+        self.backend._write_native("dock", "hide_mode", "garbage")
+        self.backend._write_native("dock", "icon_size", 9999)
+        self.backend._write_native("notifications", "dnd", {"oops": 1})
+        for key, expected in (("dock_hide_mode", "intellihide"),
+                              ("dock_icon_size", 48),
+                              ("notification_dnd", False)):
+            with self.subTest(key=key):
+                result = self.backend.get_value(key)
+                self.assertTrue(result["ok"])
+                self.assertEqual(expected, result["value"])
+
+    def test_dock_zoom_percent_range_matches_contract(self):
+        """契约 :155 的范围是 110–180（旧 spec 错写成 100–180）。"""
+        self.assertTrue(self.backend.set_value("dock_zoom_percent", 110)["ok"])
+        self.assertTrue(self.backend.set_value("dock_zoom_percent", 180)["ok"])
+        self.assertFalse(self.backend.set_value("dock_zoom_percent", 100)["ok"])
+        self.assertFalse(self.backend.set_value("dock_zoom_percent", 181)["ok"])
+
+    def test_removed_specs_are_gone(self):
+        """`cursor_size` / `text_scale` 两头都死（backend 已移除 + GUI 零引用），已删。
+
+        它们的能力分别由 `appearance.cursor_size` 与 `care.text_scale` 承担。
+        """
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "be_specs", pathlib.Path(__file__).resolve().parents[1]
+            / "assets/ming-settings-backend.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertNotIn("cursor_size", module.SETTING_SPECS)
+        self.assertNotIn("text_scale", module.SETTING_SPECS)
+
+    def test_dock_zoom_switch_reads_contract_key(self):
+        """契约 `:154` `dock.zoom` —— 总开关。
+
+        没有它用户只能把"放大幅度"拖到 110（仍放大 10%），
+        没办法**彻底关掉**悬停放大。
+        """
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "be_zoom", pathlib.Path(__file__).resolve().parents[1]
+            / "assets/ming-settings-backend.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        entry = module.SETTING_SPECS.get("dock_zoom")
+        self.assertIsNotNone(entry, "SETTING_SPECS 里没有 dock_zoom")
+        self.assertEqual("native", entry["backend"])
+        self.assertEqual("dock", entry["section"])
+        self.assertEqual("zoom", entry["key"])
+        self.assertEqual("bool", entry["kind"])
+        # 契约 `:154` 默认 true。
+        self.assertIs(entry.get("default"), True)
+
+    def test_dock_zoom_roundtrip_and_defaults(self):
+        """写 → 读一致；键缺失/垃圾值 → 回退契约默认 true。"""
+        self.assertTrue(self.backend.get_value("dock_zoom").get("value"))
+        for value in (False, True):
+            self.backend.set_value("dock_zoom", value)
+            self.assertIs(self.backend.get_value("dock_zoom").get("value"), value,
+                          "dock_zoom 写了 %r 却读回别的值" % (value,))
+
+    def test_dock_zoom_percent_range_matches_contract(self):
+        """`dock.zoom_max` 的范围必须是契约 `:155` 的 110–180。
+
+        GUI 里那个滑条原来给的是 100–180，而后端按契约拒 <110 ⇒
+        用户拖到 100 会拿到"范围 110–180"的错误却看不出为什么。
+        """
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "be_zoom2", pathlib.Path(__file__).resolve().parents[1]
+            / "assets/ming-settings-backend.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        entry = module.SETTING_SPECS["dock_zoom_percent"]
+        self.assertEqual(110, entry["min"])
+        self.assertEqual(180, entry["max"])
+        self.assertEqual(140, entry["default"])
+
+    def test_no_spec_points_at_removed_desktop_frameworks(self):
+        """没有任何 spec 还指向 xfconf / gsettings / plank（换栈后它们都没了）。"""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "be_specs2", pathlib.Path(__file__).resolve().parents[1]
+            / "assets/ming-settings-backend.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        stale = {k: v["backend"] for k, v in module.SETTING_SPECS.items()
+                 if v["backend"] in ("xfconf", "gsettings", "plank")}
+        self.assertEqual({}, stale, "这些 spec 仍指向已移除的框架：%s" % stale)
 
     def test_protected_autostart_entry_cannot_be_disabled(self):
         result = self.backend.set_autostart("ming-phone-desktop.desktop", False)
@@ -293,14 +443,82 @@ class SettingsBackendTests(unittest.TestCase):
         stored = json.loads(self.backend.local_path.read_text(encoding="utf-8"))
         self.assertEqual(internal, stored["audio_output_selection"])
 
-    def test_lid_power_policy_updates_both_ac_and_battery_and_reads_back(self):
+    def test_lid_power_policy_writes_nested_settings_and_reads_back(self):
+        """合盖动作写进 settings.json 的嵌套 `power.lid_action`，**不走 xfconf**。
+
+        这条测试原先断言的是"写进 xfconf 的 lid-action-on-ac / -on-battery"
+        —— 那正是本次要修的缺陷：`xfconf-query` 随 Xfce 一起移除了，
+        而唯一消费这个值的 `ming-powerd` 读的是 `settings["power"]["lid_action"]`。
+        **两边永远对不上，用户在设置里改合盖什么都不会发生。**
+        """
+        before = len(self.runner.calls)
         result = self.backend.set_value("lid_close_action", "suspend")
         self.assertTrue(result["ok"])
-        writes = [call for call in self.runner.calls if "-s" in call]
-        properties = {call[call.index("-p") + 1] for call in writes}
-        self.assertIn("/xfce4-power-manager/lid-action-on-ac", properties)
-        self.assertIn("/xfce4-power-manager/lid-action-on-battery", properties)
+
+        # ① 真的写进了 settings.json 的嵌套结构（powerd 读的就是这里）
+        stored = json.loads(self.backend.local_path.read_text(encoding="utf-8"))
+        self.assertEqual({"lid_action": "suspend"}, stored.get("power"))
+
+        # ② 全程没有任何 xfconf 调用（换栈后它不存在，调用必失败）
+        xfconf_calls = [c for c in self.runner.calls[before:]
+                        if c and c[0] == "xfconf-query"]
+        self.assertEqual([], xfconf_calls)
+
+        # ③ 读回来一致
         self.assertEqual("suspend", self.backend.get_value("lid_close_action")["value"])
+
+    def test_lid_power_policy_accepts_all_four_contract_actions(self):
+        """契约 `:233` 允许四个值 —— 旧 spec 只列了三个，漏了 `shutdown`。"""
+        for action in ("nothing", "suspend", "hibernate", "shutdown"):
+            with self.subTest(action=action):
+                self.assertTrue(
+                    self.backend.set_value("lid_close_action", action)["ok"])
+                self.assertEqual(
+                    action, self.backend.get_value("lid_close_action")["value"])
+
+    def test_lid_power_policy_unknown_stored_value_falls_back_to_default(self):
+        """配置被手改坏不该让设置页打不开 —— 回退契约默认 `suspend`。"""
+        data = json.loads(self.backend.local_path.read_text(encoding="utf-8")) \
+            if self.backend.local_path.exists() else {}
+        data.setdefault("power", {})["lid_action"] = "garbage"
+        self.backend.local_path.parent.mkdir(parents=True, exist_ok=True)
+        self.backend.local_path.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual("suspend", self.backend.get_value("lid_close_action")["value"])
+
+    def test_lid_docked_action_round_trips_with_contract_default(self):
+        """`power.lid_action_docked`（契约 `:234`）此前完全没有实现。
+
+        默认值是 `nothing`（外接显示器时合盖不动），与 `lid_action` 的
+        `suspend` **不同** —— 这条同时验证两个键互不串味。
+        """
+        # 未写过 → 契约默认 nothing
+        self.assertEqual(
+            "nothing", self.backend.get_value("lid_close_action_docked")["value"])
+        # 写 hibernate → 往返一致
+        self.assertTrue(self.backend.set_value("lid_close_action_docked", "hibernate")["ok"])
+        stored = json.loads(self.backend.local_path.read_text(encoding="utf-8"))
+        self.assertEqual({"lid_action_docked": "hibernate"}, stored.get("power"))
+        self.assertEqual(
+            "hibernate", self.backend.get_value("lid_close_action_docked")["value"])
+        # 两个键互不影响
+        self.assertTrue(self.backend.set_value("lid_close_action", "shutdown")["ok"])
+        stored = json.loads(self.backend.local_path.read_text(encoding="utf-8"))
+        self.assertEqual({"lid_action": "shutdown",
+                          "lid_action_docked": "hibernate"}, stored.get("power"))
+
+    def test_lid_action_write_preserves_other_power_keys(self):
+        """改合盖动作不能把同一 section 里的 `power.idle_*` 一起抹掉。"""
+        data = json.loads(self.backend.local_path.read_text(encoding="utf-8")) \
+            if self.backend.local_path.exists() else {}
+        data["power"] = {"idle_suspend": 1800, "battery_low_pct": 15}
+        self.backend.local_path.parent.mkdir(parents=True, exist_ok=True)
+        self.backend.local_path.write_text(json.dumps(data), encoding="utf-8")
+
+        self.assertTrue(self.backend.set_value("lid_close_action", "hibernate")["ok"])
+
+        stored = json.loads(self.backend.local_path.read_text(encoding="utf-8"))
+        self.assertEqual({"idle_suspend": 1800, "battery_low_pct": 15,
+                          "lid_action": "hibernate"}, stored.get("power"))
 
     def test_default_browser_candidates_are_allowlisted_and_read_back(self):
         app_dir = pathlib.Path(self.tempdir.name) / "applications"

@@ -7,14 +7,38 @@ set -uo pipefail
 
 readonly OTA_CONFIG_DIR="/etc/ming-update"
 readonly OTA_CACHE_DIR="/var/cache/ming-update"
-readonly OTA_UPDATE_SERVER="https://ming.scallion.uno"
+readonly OTA_UPDATE_SERVER="https://ming.sca-hub.cn"
+readonly OTA_LEGACY_UPDATE_SERVER="https://ming.scallion.uno"
 readonly OTA_API_ENDPOINT="/api/onion-update"
 
 install_ota_dependencies() {
     echo "Installing OTA update dependencies..."
     apt install -y --no-install-recommends \
         curl wget jq rsync python3 squashfs-tools zenity yad libnotify-bin \
-        pkexec polkitd lxpolkit
+        pkexec polkitd lxpolkit minisign
+}
+
+deploy_ota_release_trust() {
+    local source="/tmp/ming-build/assets/ota-release.minisign.pub"
+    local destination="/etc/ming-update/ota-release.minisign.pub"
+    install -d -o root -g root -m 0755 /etc/ming-update
+    if [[ ! -s "${source}" ]]; then
+        # Internal/test images may intentionally remain browse-only until the
+        # release public key is provisioned.  Never install a guessed key.
+        rm -f -- "${destination}"
+        echo "OTA release public key not provisioned; online OTA verification is disabled."
+        return 0
+    fi
+    [[ ! -L "${source}" && "$(stat -c '%u:%g' "${source}")" == "0:0" ]] || {
+        echo "OTA release public key source is not root-owned or is a symlink" >&2
+        return 1
+    }
+    # Minisign public keys have a comment line followed by a base64 key line.
+    grep -Eq '^RW[A-Za-z0-9+/=]{40,}$' "${source}" || {
+        echo "OTA release public key format is invalid" >&2
+        return 1
+    }
+    install -o root -g root -m 0644 "${source}" "${destination}"
 }
 
 deploy_ota_backup_engine() {
@@ -25,6 +49,30 @@ deploy_ota_backup_engine() {
     fi
     install -m 0755 "${source}" /usr/local/sbin/ming-ota-backup
     bash -n /usr/local/sbin/ming-ota-backup
+}
+
+deploy_ota_ab_engine() {
+    local controller="/tmp/ming-build/assets/ming-ota-ab.py"
+    local stage="/tmp/ming-build/assets/ming-ota-ab-stage.sh"
+    if [[ ! -s "${controller}" || ! -s "${stage}" ]]; then
+        echo "[06_ota_update][ERROR] Missing OTA A/B engine assets" >&2
+        return 1
+    fi
+    install -m 0755 "${controller}" /usr/local/sbin/ming-ota-ab
+    install -m 0755 "${stage}" /usr/local/sbin/ming-ota-ab-stage
+    python3 -m py_compile /usr/local/sbin/ming-ota-ab
+    bash -n /usr/local/sbin/ming-ota-ab-stage
+}
+
+deploy_ota_bundle_engine() {
+    local source="/tmp/ming-build/assets/ming-ota-bundle.py"
+    if [[ ! -s "${source}" ]]; then
+        echo "[06_ota_update][ERROR] Missing offline OTA bundle validator: ${source}" >&2
+        return 1
+    fi
+    install -d -o root -g root -m 0755 /usr/lib/ming-os
+    install -o root -g root -m 0755 "${source}" /usr/lib/ming-os/ming-ota-bundle.py
+    python3 -m py_compile /usr/lib/ming-os/ming-ota-bundle.py
 }
 
 deploy_ota_cli() {
@@ -57,18 +105,222 @@ readonly STATE_FILE="${CONFIG_DIR}/state.json"
 readonly CONFIG_FILE="${CONFIG_DIR}/config.json"
 readonly STAGING_DIR="/var/lib/ming-update"
 readonly STAGING_RECORD="/var/lib/ming-update/staging.json"
+readonly AB_STAGING_DIR="/var/lib/ming-update/ab-staging"
+readonly INSTALL_MODE_FILE="/etc/ming-update/install-mode.json"
 readonly USER_CONFIG_DIR="${HOME}/.config/ming-update"
 readonly USER_CACHE_DIR="${HOME}/.cache/ming-update"
 readonly USER_STATE_FILE="${USER_CONFIG_DIR}/state.json"
 readonly USER_CONFIG_FILE="${USER_CONFIG_DIR}/config.json"
-readonly UPDATE_SERVER="https://ming.scallion.uno"
+readonly UPDATE_SERVER="https://ming.sca-hub.cn"
+readonly LEGACY_UPDATE_SERVER="https://ming.scallion.uno"
 readonly API_ENDPOINT="/api/onion-update"
+readonly DOWNLOAD_SERVER="https://downloads.sca-hub.cn"
 readonly BACKGROUND_AVAILABILITY_FILE="${CACHE_DIR}/background-availability.json"
+readonly OTA_RELEASE_PUBLIC_KEY="/etc/ming-update/ota-release.minisign.pub"
+readonly OFFLINE_BUNDLE_TOOL="/usr/lib/ming-os/ming-ota-bundle.py"
+readonly OFFLINE_BUNDLE_CACHE="/var/lib/ming-update/offline"
 
 log_info() { printf '[INFO] %s\n' "$*"; }
 log_warn() { printf '[WARN] %s\n' "$*" >&2; }
 log_error() { printf '[ERROR] %s\n' "$*" >&2; }
 log_step() { printf '\n=====> %s <=====\n\n' "$*"; }
+
+offline_bundle_scan() {
+    local bundle="${1:-}"
+    [[ -n "${bundle}" ]] || { printf '{"ok":false,"reason":"missing_bundle"}\n'; return 1; }
+    [[ -x "${OFFLINE_BUNDLE_TOOL}" || -f "${OFFLINE_BUNDLE_TOOL}" ]] || {
+        printf '{"ok":false,"reason":"bundle_tool_missing"}\n'; return 1;
+    }
+    local result
+    result="$(python3 "${OFFLINE_BUNDLE_TOOL}" "${bundle}" --current-version "$(current_version)")" || { printf '%s\n' "${result}"; return 1; }
+    if [[ "$(printf '%s' "${result}" | jq -r '.ok // false')" == true ]] && ! offline_bundle_verify_signature "${bundle}"; then
+        printf '%s\n' "${result}" | jq '.ok=false | .reason="signature_invalid"'
+        return 1
+    fi
+    printf '%s\n' "${result}"
+}
+
+offline_bundle_verify_signature() {
+    local bundle="$1" tempdir manifest signature canonical sigfile
+    [[ -r "${OTA_RELEASE_PUBLIC_KEY}" && ! -L "${OTA_RELEASE_PUBLIC_KEY}" ]] || {
+        log_error "系统 OTA 发布公钥缺失，拒绝离线更新。"
+        return 1
+    }
+    tempdir="$(mktemp -d)"
+    manifest="$(python3 "${OFFLINE_BUNDLE_TOOL}" "${bundle}" --current-version "$(current_version)" --manifest-out "${tempdir}" | jq -r '.manifest_path // empty')" || true
+    [[ -f "${manifest}" && ! -L "${manifest}" ]] || { rm -rf -- "${tempdir}"; return 1; }
+    signature="$(jq -r '.signature // empty' "${manifest}")"
+    [[ -n "${signature}" ]] || { rm -rf -- "${tempdir}"; return 1; }
+    canonical="${tempdir}/canonical.json"
+    sigfile="${tempdir}/manifest.minisig"
+    jq 'del(.signature, .minisign_signature)' "${manifest}" > "${canonical}" || { rm -rf -- "${tempdir}"; return 1; }
+    printf '%s\n' "${signature}" > "${sigfile}"
+    if ! command -v minisign >/dev/null 2>&1 || ! minisign -V -q -p "${OTA_RELEASE_PUBLIC_KEY}" -m "${canonical}" -x "${sigfile}"; then
+        rm -rf -- "${tempdir}"
+        log_error "离线更新 bundle 的 Minisign 签名验证失败。"
+        return 1
+    fi
+    rm -rf -- "${tempdir}"
+}
+
+offline_bundle_stage() {
+    local bundle="${1:-}" expected="${2:-}" result bundle_sha tempdir payload payload_sha version build_id target_iso temp_iso free_bytes payload_size
+    [[ "${EUID:-$(id -u)}" -eq 0 ]] || { log_error "离线更新暂存需要管理员权限。"; return 1; }
+    [[ -n "${bundle}" && "${expected}" =~ ^[A-Fa-f0-9]{64}$ ]] || {
+        log_error "必须提供 bundle 路径和已确认的 SHA256 指纹。"
+        return 1
+    }
+    [[ -f "${bundle}" && ! -L "${bundle}" ]] || { log_error "离线更新介质已移除或路径不安全。"; return 1; }
+    bundle_sha="$(sha256sum -- "${bundle}" | awk '{print $1}')"
+    if [[ -n "${expected}" && "${bundle_sha,,}" != "${expected,,}" ]]; then
+        log_error "离线更新 bundle 已变化，拒绝继续暂存。"
+        return 1
+    fi
+    result="$(offline_bundle_scan "${bundle}")" || { printf '%s\n' "${result}"; return 1; }
+    [[ "$(printf '%s' "${result}" | jq -r '.ok // false')" == true ]] || { printf '%s\n' "${result}"; return 1; }
+    install -d -o root -g root -m 0700 "${OFFLINE_BUNDLE_CACHE}"
+    tempdir="$(mktemp -d "${OFFLINE_BUNDLE_CACHE}/.bundle.XXXXXX")"
+    if ! payload="$(python3 "${OFFLINE_BUNDLE_TOOL}" "${bundle}" --current-version "$(current_version)" --extract "${tempdir}" | jq -r '.payload_path // empty')"; then
+        rm -rf -- "${tempdir}"
+        log_error "无法安全提取离线更新 payload。"
+        return 1
+    fi
+    if [[ "$(sha256sum -- "${bundle}" | awk '{print $1}')" != "${bundle_sha,,}" ]]; then
+        rm -rf -- "${tempdir}"
+        log_error "离线介质在校验期间发生变化，请重新扫描。"
+        return 1
+    fi
+    payload_sha="$(printf '%s' "${result}" | jq -r '.payload_sha256')"
+    payload_size="$(printf '%s' "${result}" | jq -r '.payload_size')"
+    version="$(printf '%s' "${result}" | jq -r '.version')"
+    build_id="$(printf '%s' "${result}" | jq -r '.build_id')"
+    major_ota_allowed || { rm -rf -- "${tempdir}"; return 1; }
+    ota_ab_status_json >/dev/null 2>&1 || {
+        rm -rf -- "${tempdir}"
+        log_error "当前离线 bundle 仅支持具有可验证 A/B 槽的系统。"
+        return 1
+    }
+    if [[ -e /home/.ming-ota/ab-transaction.json ]]; then
+        [[ -f /home/.ming-ota/ab-transaction.json && ! -L /home/.ming-ota/ab-transaction.json ]] || {
+            rm -rf -- "${tempdir}"
+            log_error "A/B 事务记录不可信，拒绝覆盖现有更新。"
+            return 1
+        }
+        local pending_status
+        pending_status="$(jq -r '.status // ""' /home/.ming-ota/ab-transaction.json 2>/dev/null || true)"
+        if [[ "${pending_status}" == pending || "${pending_status}" == rollback_required ]]; then
+            rm -rf -- "${tempdir}"
+            log_error "已有更新正在等待启动确认或回滚；请先重启并完成该事务。"
+            return 1
+        fi
+    fi
+    [[ -f "${payload}" && ! -L "${payload}" ]] || {
+        rm -rf -- "${tempdir}"
+        log_error "离线 payload 不是常规 ISO 文件。"
+        return 1
+    }
+    [[ "$(stat -c '%s' -- "${payload}")" == "${payload_size}" &&
+       "$(sha256sum -- "${payload}" | awk '{print $1}')" == "${payload_sha,,}" ]] || {
+        rm -rf -- "${tempdir}"
+        log_error "离线 ISO 与签名清单中的大小或 SHA256 不匹配。"
+        return 1
+    }
+    install -d -o root -g root -m 0700 "${AB_STAGING_DIR}"
+    free_bytes="$(df --output=avail -B1 "${AB_STAGING_DIR}" | tail -n 1 | tr -d ' ')"
+    [[ "${free_bytes}" =~ ^[0-9]+$ && "${free_bytes}" -ge $((payload_size + 268435456)) ]] || {
+        rm -rf -- "${tempdir}"
+        log_error "系统盘空间不足，无法安全暂存离线 ISO。"
+        return 1
+    }
+    target_iso="${AB_STAGING_DIR}/ming-os-${version}-offline.iso"
+    temp_iso="${target_iso}.tmp.$$"
+    if ! install -o root -g root -m 0600 "${payload}" "${temp_iso}"; then
+        rm -rf -- "${tempdir}" "${temp_iso}"
+        log_error "复制离线 ISO 到受控暂存目录失败。"
+        return 1
+    fi
+    mv -f -- "${temp_iso}" "${target_iso}"
+    sync -f "${target_iso}"
+    rm -rf -- "${tempdir}"
+    /usr/local/sbin/ming-ota-ab-stage --iso "${target_iso}" --version "${version}" \
+        --build-id "${build_id}" --checksum "${payload_sha}" || {
+        rm -f -- "${target_iso}"
+        log_error "A/B 离线暂存失败；当前活动系统和默认启动项保持不变。"
+        return 1
+    }
+    local record_tmp="${OFFLINE_BUNDLE_CACHE}/.staging.$$.tmp"
+    jq --arg path "${bundle}" --arg sha "${bundle_sha}" --arg payload "${payload}" \
+       --argjson scan "${result}" \
+       --arg iso "${target_iso}" \
+       '{status:"staged", source_bundle:$path, bundle_sha256:$sha, payload_path:$payload, iso_path:$iso, scan:$scan, staged_at:(now|todateiso8601)}' \
+       > "${record_tmp}"
+    chmod 0600 "${record_tmp}"
+    mv -f -- "${record_tmp}" "${OFFLINE_BUNDLE_CACHE}/staging.json"
+    printf '%s\n' "${result}" | jq --arg state "${OFFLINE_BUNDLE_CACHE}/staging.json" '. + {status:"staged", state_path:$state}'
+}
+
+offline_bundle_status() {
+    local record="${OFFLINE_BUNDLE_CACHE}/staging.json" status iso expected actual
+    if [[ ! -f "${record}" || -L "${record}" ]]; then
+        printf '{"status":"none","ok":true}\n'
+        return 0
+    fi
+    status="$(jq -r '.status // ""' "${record}" 2>/dev/null || true)"
+    iso="$(jq -r '.iso_path // ""' "${record}" 2>/dev/null || true)"
+    expected="$(jq -r '.scan.payload_sha256 // ""' "${record}" 2>/dev/null || true)"
+    [[ "${status}" == staged && "${iso}" == "${AB_STAGING_DIR}/"*.iso &&
+       -f "${iso}" && ! -L "${iso}" &&
+       "$(stat -c '%u:%a' "${iso}" 2>/dev/null || true)" == "0:600" ]] || {
+        printf '{"status":"failed","ok":false,"error":"暂存状态或 ISO 不可信。"}\n'
+        return 1
+    }
+    actual="$(sha256sum -- "${iso}" | awk '{print $1}')"
+    [[ "${actual,,}" == "${expected,,}" ]] || {
+        printf '{"status":"failed","ok":false,"error":"暂存 ISO 校验失败。"}\n'
+        return 1
+    }
+    jq '{ok:true,status,version:.scan.version,build_id:.scan.build_id,bundle_sha256,iso_path}' "${record}"
+}
+
+major_ota_allowed() {
+    # A preserved dual-boot install cannot safely replace a complete root
+    # slot.  Refuse all major/A-B writes while retaining patch/minor updates.
+    if [[ ! -e "${INSTALL_MODE_FILE}" ]]; then
+        return 0
+    fi
+    if [[ ! -f "${INSTALL_MODE_FILE}" || -L "${INSTALL_MODE_FILE}" ]]; then
+        log_error "安装模式文件不可信，拒绝大版本 A/B OTA。"
+        return 1
+    fi
+    local mode major_ota
+    if ! jq -e '
+        type == "object" and
+        (.mode | type == "string") and
+        (.major_ota | type == "string")
+    ' "${INSTALL_MODE_FILE}" >/dev/null 2>&1; then
+        log_error "安装模式文件结构无效，拒绝大版本 A/B OTA。"
+        return 1
+    fi
+    mode="$(jq -r '.mode' "${INSTALL_MODE_FILE}")"
+    major_ota="$(jq -r '.major_ota' "${INSTALL_MODE_FILE}")"
+    case "${mode}:${major_ota}" in
+        blank_ab:ab_slot|legacy_mbr:ab_slot) return 0 ;;
+        dual_boot_preserve:disabled_dual_boot)
+            log_error "此安装为保留双系统模式，大版本 A/B OTA 已禁用；patch/minor 仍可使用。"
+            return 1
+            ;;
+        *)
+            log_error "安装模式与 OTA 策略不一致，拒绝大版本 A/B OTA。"
+            return 1
+            ;;
+    esac
+}
+
+dual_boot_major_ota_blocked() {
+    [[ -r "${INSTALL_MODE_FILE}" && ! -L "${INSTALL_MODE_FILE}" ]] || return 1
+    [[ "$(jq -r '.mode // empty' "${INSTALL_MODE_FILE}" 2>/dev/null || true)" == "dual_boot_preserve" ]] \
+        && [[ "$(jq -r '.major_ota // empty' "${INSTALL_MODE_FILE}" 2>/dev/null || true)" == "disabled_dual_boot" ]]
+}
 
 ensure_dirs() {
     if [[ ${EUID:-$(id -u)} -eq 0 || ( -w "${CONFIG_DIR}" && -w "${CACHE_DIR}" ) ]]; then
@@ -113,7 +365,7 @@ find_cached_manifest() {
     fi
     # Scheduled checks run as root; expose that root-owned, read-only cache to
     # the unprivileged Settings process as its authoritative background result.
-    if [[ -r "${CACHE_DIR}/update_info.json" ]]; then
+    if [[ -r "${CACHE_DIR}/update_info.json" ]] && ! manual_check_suppresses_root_cache; then
         printf '%s\n' "${CACHE_DIR}/update_info.json"
         return 0
     fi
@@ -126,6 +378,20 @@ find_cached_manifest() {
         done
     fi
     return 1
+}
+
+manual_check_suppresses_root_cache() {
+    local result available ready checked_at background_at
+    [[ ${EUID:-$(id -u)} -ne 0 ]] || return 1
+    result="${USER_CACHE_DIR}/check-result.json"
+    [[ -r "${result}" ]] || return 1
+    available="$(jq -r '.available // false' "${result}" 2>/dev/null || true)"
+    ready="$(jq -r '.ready // false' "${result}" 2>/dev/null || true)"
+    checked_at="$(jq -r '.checked_at_epoch // 0' "${result}" 2>/dev/null || true)"
+    background_at="$(jq -r '.checked_at_epoch // 0' "${BACKGROUND_AVAILABILITY_FILE}" 2>/dev/null || true)"
+    [[ "${available}" != "true" || "${ready}" != "true" ]] || return 1
+    [[ "${checked_at}" =~ ^[0-9]+$ && "${background_at}" =~ ^[0-9]+$ ]] || return 0
+    (( checked_at >= background_at ))
 }
 
 state_candidate_is_downloaded() {
@@ -233,6 +499,83 @@ home_is_independent_device() {
     fi
 }
 
+ota_backup_destination() {
+    local destination=""
+    if [[ -f /run/ming-os/storage-info ]]; then
+        destination="$(awk -F= '$1 == "data_mount" {print substr($0, index($0, "=") + 1); exit}' \
+            /run/ming-os/storage-info 2>/dev/null || true)"
+    fi
+    destination="${MING_OTA_BACKUP_DEST:-${destination}}"
+    [[ -n "${destination}" && -d "${destination}" ]] || return 1
+    printf '%s\n' "${destination}"
+}
+
+ota_ab_status_json() {
+    [[ -x /usr/local/sbin/ming-ota-ab && -f /etc/ming-update/slots.json ]] || return 1
+    /usr/local/sbin/ming-ota-ab status 2>/dev/null
+}
+
+home_preservation_status_json() {
+    # This is presentation-only. The privileged major OTA path revalidates
+    # every filesystem, UUID, capacity and checksum before staging GRUB.
+    local update_type="$1" destination="" backup_uuid="" shared_status=0
+    if [[ "${update_type}" != "major" ]]; then
+        jq -n --arg message "此更新不会替换系统分区，无需准备用户文件备份。" \
+            '{ready: true, strategy: "not_required", message: $message}'
+        return 0
+    fi
+
+    local ab_status
+    ab_status="$(ota_ab_status_json 2>/dev/null || true)"
+    if [[ "$(printf '%s' "${ab_status}" | jq -r '.ready // false' 2>/dev/null)" == "true" ]]; then
+        printf '%s' "${ab_status}" | jq \
+            '. + {message: "此设备已使用 A/B 系统槽；更新会写入非活动槽，/home 保持不变，失败会回到旧槽。"}'
+        return 0
+    fi
+
+    if home_is_independent_device; then
+        jq -n --arg source "$(findmnt -nro SOURCE -T /home 2>/dev/null || true)" \
+            --arg message "/home 已位于独立物理设备，major OTA 会保留用户文件。" \
+            '{ready: true, strategy: "separate_home", source: $source, message: $message}'
+        return 0
+    fi
+
+    destination="$(ota_backup_destination 2>/dev/null || true)"
+    if [[ -z "${destination}" ]]; then
+        jq -n --arg message "major OTA 需要独立 /home 或另一块物理备份盘；请连接备份盘后重新检查。" \
+            '{ready: false, strategy: "backup_required", message: $message}'
+        return 0
+    fi
+
+    if paths_share_physical_disk / "${destination}"; then
+        jq -n --arg destination "${destination}" \
+            --arg message "检测到的备份位置与系统盘相同，不能用于 major OTA；请连接另一块物理备份盘。" \
+            '{ready: false, strategy: "backup_required", destination: $destination, message: $message}'
+        return 0
+    else
+        shared_status=$?
+        if [[ "${shared_status}" -ne 1 ]]; then
+            jq -n --arg destination "${destination}" \
+                --arg message "无法验证备份盘是否独立于系统盘；为保护用户文件，major OTA 不会开始。" \
+                '{ready: false, strategy: "backup_required", destination: $destination, message: $message}'
+            return 0
+        fi
+    fi
+
+    backup_uuid="$(findmnt -nro UUID -T "${destination}" 2>/dev/null || true)"
+    if [[ -z "${backup_uuid}" ]]; then
+        jq -n --arg destination "${destination}" \
+            --arg message "备份盘没有可验证 UUID；请使用正常挂载的本地磁盘后重新检查。" \
+            '{ready: false, strategy: "backup_required", destination: $destination, message: $message}'
+        return 0
+    fi
+
+    jq -n --arg destination "${destination}" --arg backup_uuid "${backup_uuid}" \
+        --arg message "已检测到独立备份盘；开始更新前会精确核验 /home 所需空间并创建可恢复备份。" \
+        '{ready: true, strategy: "completed_backup", destination: $destination,
+          backup_uuid: $backup_uuid, message: $message}'
+}
+
 fetch_authoritative_major_manifest() {
     local url response
     url="$(api_url)"
@@ -248,15 +591,16 @@ fetch_authoritative_major_manifest() {
 }
 
 validate_staging_inputs() {
-    local state_path="$1" state status version iso_path checksum actual_checksum
+    local state_path="$1" state status version build_id iso_path checksum actual_checksum
     local backup_uuid backup_manifest backup_manifest_relative strategy iso_name
     local iso_uuid iso_mount_target iso_boot_path shared_status
     local manifest_uuid manifest_complete manifest_strategy mount_target expected_relative
-    local authoritative authoritative_version authoritative_checksum authoritative_filename
+    local authoritative authoritative_tmp authoritative_version authoritative_build_id authoritative_checksum authoritative_filename
     local authoritative_ready authoritative_available authoritative_type
     state="$(cat "${state_path}")"
     status="$(printf '%s' "${state}" | jq -r '.status // ""')"
     version="$(printf '%s' "${state}" | jq -r '.version // ""')"
+    build_id="$(printf '%s' "${state}" | jq -r '.build_id // ""')"
     iso_path="$(printf '%s' "${state}" | jq -r '.iso_path // ""')"
     checksum="$(printf '%s' "${state}" | jq -r '.checksum // ""')"
     backup_uuid="$(printf '%s' "${state}" | jq -r '.backup_uuid // ""')"
@@ -313,20 +657,32 @@ validate_staging_inputs() {
     [[ "${actual_checksum}" == "${checksum,,}" ]] || { log_error "OTA ISO SHA256 mismatch"; return 1; }
 
     authoritative="$(fetch_authoritative_major_manifest)" || return 1
-    authoritative_available="$(printf '%s' "${authoritative}" | jq -r '.has_update // .update_available // false')"
-    authoritative_ready="$(printf '%s' "${authoritative}" | jq -r '.ready // true')"
-    authoritative_type="$(printf '%s' "${authoritative}" | jq -r '.update_type // "major"')"
-    authoritative_version="$(printf '%s' "${authoritative}" | jq -r '.version // .latest_version // ""')"
-    authoritative_checksum="$(printf '%s' "${authoritative}" | jq -r '.checksum // .sha256 // ""')"
-    authoritative_filename="$(printf '%s' "${authoritative}" | jq -r '.filename // .iso_name // empty')"
+    authoritative_tmp="$(mktemp)" || return 1
+    if ! printf '%s\n' "${authoritative}" >"${authoritative_tmp}" || \
+       ! validate_ota_manifest_schema "${authoritative_tmp}" || \
+       ! verify_signed_ota_manifest "${authoritative_tmp}"; then
+        rm -f "${authoritative_tmp}"
+        log_error "authoritative ISO manifest signature or schema is invalid"
+        return 1
+    fi
+    authoritative_available="$(jq -r '.has_update // .update_available // false' "${authoritative_tmp}")"
+    authoritative_ready="$(jq -r '.ready // true' "${authoritative_tmp}")"
+    authoritative_type="$(jq -r '.update_type // "major"' "${authoritative_tmp}")"
+    authoritative_version="$(jq -r '.version // .latest_version // ""' "${authoritative_tmp}")"
+    authoritative_build_id="$(jq -r '.build_id // ""' "${authoritative_tmp}")"
+    authoritative_checksum="$(jq -r '.checksum // .sha256 // ""' "${authoritative_tmp}")"
+    authoritative_filename="$(jq -r '.filename // .iso_name // empty' "${authoritative_tmp}")"
     authoritative_filename="${authoritative_filename:-ming-os-${authoritative_version}.iso}"
     if [[ "${authoritative_available}" != "true" || "${authoritative_ready}" != "true" ||
           "${authoritative_type}" != "major" || "${authoritative_version}" != "${version}" ||
+          "${authoritative_build_id}" != "${build_id}" ||
           "${authoritative_checksum,,}" != "${checksum,,}" ||
           "$(basename -- "${authoritative_filename}")" != "${iso_name}" ]]; then
+        rm -f "${authoritative_tmp}"
         log_error "authoritative ISO metadata mismatch"
         return 1
     fi
+    rm -f "${authoritative_tmp}"
 
     [[ -f "${backup_manifest}" && ! -L "${backup_manifest}" ]] || {
         log_error "backup manifest is missing or a symlink"; return 1;
@@ -386,6 +742,150 @@ current_version() {
     cat /etc/ming-version 2>/dev/null || echo "unknown"
 }
 
+current_build_id() {
+    jq -r '.build_id // empty' /etc/ming-os-build.json 2>/dev/null || true
+}
+
+readonly OTA_2641_TARGET_VERSION="26.4.1"
+
+is_2641_upgrade_source() {
+    local source="$1"
+    case "${source}" in
+        26.3|26.3.*|26.3-*)
+            return 0
+            ;;
+        26.4|26.4-*|26.4.0|26.4.0.*|26.4.0-*|\
+        26.4.1-preview*|26.4.1-pre*|26.4.1-alpha*|26.4.1-beta*|26.4.1-rc*)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+ota_version_parts() {
+    local value="$1" major minor patch suffix stage
+    [[ "${value}" =~ ^([0-9]+)[.]([0-9]+)([.]([0-9]+))?([A-Za-z][A-Za-z0-9._-]*|-[A-Za-z0-9._-]+)?$ ]] || return 1
+    major="${BASH_REMATCH[1]}"
+    minor="${BASH_REMATCH[2]}"
+    patch="${BASH_REMATCH[4]:-0}"
+    suffix="${BASH_REMATCH[5]:-}"
+    if [[ -z "${suffix}" ]]; then
+        stage=9
+    elif [[ "${suffix}" =~ ^-?(alpha|preview|pre) ]]; then
+        stage=1
+    elif [[ "${suffix}" =~ ^-?beta ]]; then
+        stage=2
+    elif [[ "${suffix}" =~ ^-?rc ]]; then
+        stage=3
+    else
+        stage=10
+    fi
+    printf '%s %s %s %s %s\n' \
+        "${major}" "${minor}" "${patch}" "${stage}" "${suffix}"
+}
+
+version_is_strictly_newer() {
+    local source="$1" target="$2"
+    local source_parts target_parts
+    local source_major source_minor source_patch source_stage source_suffix
+    local target_major target_minor target_patch target_stage target_suffix
+    source_parts="$(ota_version_parts "${source}")" || return 1
+    target_parts="$(ota_version_parts "${target}")" || return 1
+    read -r source_major source_minor source_patch source_stage source_suffix <<< "${source_parts}"
+    read -r target_major target_minor target_patch target_stage target_suffix <<< "${target_parts}"
+    source_major=$((10#${source_major}))
+    source_minor=$((10#${source_minor}))
+    source_patch=$((10#${source_patch}))
+    target_major=$((10#${target_major}))
+    target_minor=$((10#${target_minor}))
+    target_patch=$((10#${target_patch}))
+    if (( target_major != source_major )); then
+        (( target_major > source_major ))
+        return
+    fi
+    if (( target_minor != source_minor )); then
+        (( target_minor > source_minor ))
+        return
+    fi
+    if (( target_patch != source_patch )); then
+        (( target_patch > source_patch ))
+        return
+    fi
+    if (( target_stage != source_stage )); then
+        (( target_stage > source_stage ))
+        return
+    fi
+    [[ "${target_suffix}" != "${source_suffix}" ]] || return 1
+    local source_revision target_revision
+    source_revision="${source_suffix##*-}"
+    target_revision="${target_suffix##*-}"
+    [[ "${source_revision}" =~ ^[0-9]+$ && "${target_revision}" =~ ^[0-9]+$ ]] || return 1
+    (( 10#${target_revision} > 10#${source_revision} ))
+}
+
+ota_release_key() {
+    local version="$1" major minor patch
+    [[ "${version}" =~ ^([0-9]+)[.]([0-9]+)([.]([0-9]+))? ]] || return 1
+    major="${BASH_REMATCH[1]}"
+    minor="${BASH_REMATCH[2]}"
+    patch="${BASH_REMATCH[4]:-0}"
+    printf '%s%s%s\n' "${major}" "${minor}" "${patch}"
+}
+
+ota_rc_build_number() {
+    local version="$1" build_id="$2" release_key
+    release_key="$(ota_release_key "${version}")" || return 1
+    [[ "${build_id}" =~ ^${release_key}-rc([0-9]+)-[A-Fa-f0-9]{7,40}-[0-9]{8}T[0-9]{6}Z$ ]] || return 1
+    printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+rc_build_is_strictly_newer() {
+    local source_version="$1" target_version="$2" source_build_id="$3" target_build_id="$4"
+    local source_rc target_rc
+    [[ "${source_version}" == "${target_version}" ]] || return 1
+    [[ "${target_version}" == "${OTA_2641_TARGET_VERSION}" ]] || return 1
+    source_rc="$(ota_rc_build_number "${source_version}" "${source_build_id}")" || return 1
+    target_rc="$(ota_rc_build_number "${target_version}" "${target_build_id}")" || return 1
+    (( 10#${target_rc} > 10#${source_rc} ))
+}
+
+validate_update_route() {
+    local source="$1" target="$2"
+    local source_build_id="${3:-}" target_build_id="${4:-}"
+
+    if ! version_is_strictly_newer "${source}" "${target}"; then
+        if rc_build_is_strictly_newer "${source}" "${target}" "${source_build_id}" "${target_build_id}"; then
+            return 0
+        fi
+        log_error "目标版本 ${target} / 构建 ${target_build_id:-unknown} 不是当前版本 ${source} / 构建 ${source_build_id:-unknown} 的严格前进版本，拒绝 OTA。"
+        return 1
+    fi
+
+    case "${target}" in
+        "${OTA_2641_TARGET_VERSION}")
+            if [[ "${source}" == "${OTA_2641_TARGET_VERSION}" ]]; then
+                log_error "当前已是 ${OTA_2641_TARGET_VERSION}，拒绝重复安装或降级。"
+                return 1
+            fi
+            if ! is_2641_upgrade_source "${source}"; then
+                log_error "${OTA_2641_TARGET_VERSION} 只接受 26.3 全系列和 26.4 预览/正式版本升级。"
+                return 1
+            fi
+            return 0
+            ;;
+        26.4|26.4.*|26.4-*)
+            log_error "当前发布线只允许升级到 ${OTA_2641_TARGET_VERSION}，拒绝目标版本 ${target}。"
+            return 1
+            ;;
+        *)
+            # Keep the existing non-26.4 update contract intact for older
+            # maintenance channels.  This release-specific guard only narrows
+            # the 26.4 transition that is being prepared here.
+            return 0
+            ;;
+    esac
+}
+
 init_config() {
     ensure_dirs
     local cfg
@@ -435,14 +935,38 @@ api_url() {
     version=$(current_version)
     server=${server:-${UPDATE_SERVER}}
     endpoint=${endpoint:-${API_ENDPOINT}}
-    if [[ "${server}" == "https://scallion.uno" || "${endpoint}" == "/api/ming-update" ]]; then
+    if [[ -z "${server}" || "${server}" == "${LEGACY_UPDATE_SERVER}" || \
+          "${server}" == "https://scallion.uno" || "${endpoint}" == "/api/ming-update" ]]; then
         server="${UPDATE_SERVER}"
         endpoint="${API_ENDPOINT}"
-        set_config '.update_server' "${UPDATE_SERVER}" >/dev/null 2>&1 || true
-        set_config '.api_endpoint' "${API_ENDPOINT}" >/dev/null 2>&1 || true
     fi
     channel=${channel:-stable}
+    if [[ "${server}" != "${UPDATE_SERVER}" ]]; then
+        log_error "OTA 服务器地址不受信任；只允许 Ming OS 官方 HTTPS 更新服务。"
+        return 1
+    fi
+    if [[ "${endpoint}" != "${API_ENDPOINT}" ]]; then
+        log_error "OTA 接口路径不受信任，拒绝连接。"
+        return 1
+    fi
+    if [[ ! "${version}" =~ ^[0-9]+(\.[0-9]+){1,3}[A-Za-z0-9._-]*$ ]]; then
+        log_error "当前系统版本格式无效，拒绝构造 OTA 请求。"
+        return 1
+    fi
+    if [[ ! "${channel}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$ ]]; then
+        log_error "OTA 更新频道格式无效。"
+        return 1
+    fi
     printf '%s%s/check?version=%s&channel=%s\n' "${server}" "${endpoint}" "${version}" "${channel}"
+}
+
+candidate_api_url() {
+    local channel version
+    channel=$(get_config '.channel')
+    channel=${channel:-stable}
+    version=$(current_version)
+    printf '%s%s/check?version=%s&channel=%s\n' \
+        "${UPDATE_SERVER}" "${API_ENDPOINT}" "${version}" "${channel}"
 }
 
 legacy_api_url() {
@@ -461,11 +985,129 @@ is_json_response() {
     printf '%s' "$1" | jq -e . >/dev/null 2>&1
 }
 
+validate_ota_manifest_schema() {
+    local manifest="$1"
+    jq -e '
+        ((.has_update // .update_available // .available) | type == "boolean") and
+        ((.ready // true) | type == "boolean") and
+        ((.update_type // "major") | IN("patch", "minor", "major")) and
+        (if (.has_update // .update_available // .available // false) then
+            ((.version // .latest_version // "") |
+                type == "string" and test("^[0-9]+(\\.[0-9]+){1,3}[A-Za-z0-9._-]*$")) and
+            (if ((.update_type // "major") == "major") then
+                (if ((.version // .latest_version // "") == "26.4.1") then
+                    ((.build_id // "") | type == "string" and test("^2641-rc[0-9]+-[A-Fa-f0-9]{7,40}-[0-9]{8}T[0-9]{6}Z$"))
+                 else true end) and
+                ((.checksum // .sha256 // "") |
+                    type == "string" and test("^[A-Fa-f0-9]{64}$")) and
+                ((.download_url // .url // "") |
+                    type == "string" and startswith("https://"))
+             else true end)
+         else true end)
+    ' "${manifest}" >/dev/null 2>&1
+}
+
+validate_ota_discovery_schema() {
+    local manifest="$1"
+    validate_ota_manifest_schema "${manifest}" && jq -e '
+        (.schema == "ming.update.discovery.v1") and
+        (.available | type == "boolean") and
+        (.delivery | type == "string") and
+        (.capability | type == "string")
+    ' "${manifest}" >/dev/null 2>&1
+}
+
+verify_signed_ota_manifest() {
+    local manifest="$1" signature expected_trusted_comment
+    signature="$(jq -r '.signature // .minisign_signature // empty' "${manifest}" 2>/dev/null || true)"
+    expected_trusted_comment="$(jq -r '.trusted_comment // .minisign_trusted_comment // empty' "${manifest}" 2>/dev/null || true)"
+    if [[ ! -r "${OTA_RELEASE_PUBLIC_KEY}" || -L "${OTA_RELEASE_PUBLIC_KEY}" ||
+          ! -s "${OTA_RELEASE_PUBLIC_KEY}" ]]; then
+        log_error "系统 OTA 发布公钥缺失，拒绝在线更新。Papyrus 公钥不能用于系统 OTA。"
+        return 1
+    fi
+    if [[ -z "${signature}" ]]; then
+        log_error "更新清单缺少 Minisign signature，拒绝在线更新。"
+        return 1
+    fi
+    if [[ -z "${expected_trusted_comment}" ]]; then
+        log_error "更新清单缺少 Minisign trusted_comment，拒绝在线更新。"
+        return 1
+    fi
+    if ! command -v minisign >/dev/null 2>&1; then
+        log_error "缺少 minisign，无法验证系统 OTA 签名。"
+        return 1
+    fi
+    local tmp_manifest tmp_sig verified_json
+    tmp_manifest="$(mktemp)"
+    tmp_sig="$(mktemp)"
+    # The trusted comment is part of the signed JSON payload.  Removing it
+    # here would let an attacker replace the release namespace after signing.
+    jq 'del(.signature, .minisign_signature)' \
+        "${manifest}" > "${tmp_manifest}" || { rm -f "${tmp_manifest}" "${tmp_sig}"; return 1; }
+    printf '%s\n' "${signature}" > "${tmp_sig}"
+    if ! minisign -V -q -p "${OTA_RELEASE_PUBLIC_KEY}" -m "${tmp_manifest}" -x "${tmp_sig}"; then
+        rm -f "${tmp_manifest}" "${tmp_sig}"
+        log_error "系统 OTA 签名验证失败。"
+        return 1
+    fi
+    rm -f "${tmp_manifest}" "${tmp_sig}"
+    if [[ ! "${expected_trusted_comment}" =~ ^Ming[[:space:]]OS[[:space:]]OTA([[:space:]:/_-].*)?$ ]]; then
+        log_error "系统 OTA 签名说明不匹配，拒绝复用非系统发布签名。"
+        return 1
+    fi
+    verified_json=true
+}
+
+maybe_migrate_update_server() {
+    local current candidate response temporary
+    current=$(get_config '.update_server')
+    case "${current}" in
+        ""|"${UPDATE_SERVER}"|"${LEGACY_UPDATE_SERVER}"|https://scallion.uno) ;;
+        *) return 0 ;;
+    esac
+    candidate=$(candidate_api_url)
+    response=$(curl -fsSL --proto '=https' --tlsv1.2 \
+        --retry 1 --connect-timeout 8 --max-time 20 "${candidate}") || {
+        log_warn "新 OTA 服务尚未通过 TLS 连通验证，继续使用现有服务。"
+        return 1
+    }
+    temporary=$(mktemp)
+    printf '%s\n' "${response}" > "${temporary}"
+    if ! validate_ota_discovery_schema "${temporary}" || \
+       ! verify_signed_ota_manifest "${temporary}"; then
+        rm -f "${temporary}"
+        log_warn "新 OTA 服务的系统 OTA 清单尚未准备好；不会自动改用旧域名。"
+        return 1
+    fi
+    rm -f "${temporary}"
+    set_config '.update_server' "${UPDATE_SERVER}"
+    set_config '.api_endpoint' "${API_ENDPOINT}"
+    log_info "新 OTA 服务已通过 TLS、清单和 Minisign 验证，已安全迁移。"
+}
+
+classify_ota_response() {
+    local response="$1" temporary
+    if ! is_json_response "${response}"; then
+        printf '%s\n' invalid_json
+        return 0
+    fi
+    temporary="$(mktemp)"
+    printf '%s\n' "${response}" > "${temporary}"
+    if ! validate_ota_discovery_schema "${temporary}"; then
+        rm -f "${temporary}"
+        printf '%s\n' untrusted_manifest
+        return 0
+    fi
+    rm -f "${temporary}"
+    printf '%s\n' system_manifest
+}
+
 check_network() {
-    local server
-    server=$(get_config '.update_server')
-    server=${server:-${UPDATE_SERVER}}
-    curl -fsSL --connect-timeout 8 --max-time 15 "${server}" >/dev/null
+    local url
+    url="$(api_url)" || return 1
+    curl -fsSL --proto '=https' --tlsv1.2 \
+        --connect-timeout 8 --max-time 15 "${url}" >/dev/null
 }
 
 record_background_availability() {
@@ -531,66 +1173,122 @@ record_check_result() {
     mv -f "${tmp}" "${target}"
 }
 
+checked_manifest_digest_file() {
+    printf '%s\n' "$(cache_dir)/checked-manifest.sha256"
+}
+
+record_checked_manifest_digest() {
+    local manifest="$1" target digest tmp
+    [[ -f "${manifest}" && ! -L "${manifest}" ]] || return 1
+    digest="$(sha256sum -- "${manifest}" | awk '{print $1}')"
+    [[ "${digest}" =~ ^[A-Fa-f0-9]{64}$ ]] || return 1
+    target="$(checked_manifest_digest_file)"
+    tmp="$(mktemp "${target}.XXXXXX")" || return 1
+    printf '%s\n' "${digest,,}" > "${tmp}"
+    chmod 0644 "${tmp}"
+    mv -f -- "${tmp}" "${target}"
+}
+
+checked_manifest_is_current() {
+    local manifest="$1" target expected actual
+    target="$(checked_manifest_digest_file)"
+    [[ -f "${target}" && ! -L "${target}" && -r "${target}" ]] || return 1
+    expected="$(tr -d '[:space:]' < "${target}")"
+    [[ "${expected}" =~ ^[A-Fa-f0-9]{64}$ ]] || return 1
+    actual="$(sha256sum -- "${manifest}" | awk '{print $1}')"
+    [[ "${actual,,}" == "${expected,,}" ]]
+}
+
+invalidate_check_result() {
+    local cdir="$1" reason="$2"
+    rm -f -- "${cdir}/update_info.json"
+    rm -f -- "${cdir}/checked-manifest.sha256"
+    if [[ "${cdir}" == "${CACHE_DIR}" ]]; then
+        rm -f -- "${BACKGROUND_AVAILABILITY_FILE}"
+    fi
+    set_config '.last_check' "$(date -Iseconds)"
+    record_check_result false false "" "${reason}" ""
+    record_background_availability
+}
+
 check_update() {
     log_step "检查更新"
     init_config
 
-    local version response url cdir manifest
+    # The preferred domain is intentionally not selected until its live TLS
+    # endpoint, response schema and system OTA Minisign signature all pass.
+    maybe_migrate_update_server || true
+
+    local version response response_class url cdir manifest manifest_tmp
     cdir=$(cache_dir)
     manifest="${cdir}/update_info.json"
     version=$(current_version)
     log_info "当前版本：${version}"
 
     if ! check_network; then
+        invalidate_check_result "${cdir}" "无法连接更新服务器，旧更新结果已失效"
         log_error "无法连接到更新服务器。"
         return 1
     fi
 
     url=$(api_url)
     log_info "接口：${url}"
-    response=$(curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 10 --max-time 45 "${url}") || {
-        local fallback_url
-        fallback_url=$(legacy_api_url)
-        log_warn "获取更新信息失败，尝试旧版兼容入口：${fallback_url}"
-        response=$(curl -fsSL --retry 2 --retry-delay 1 --connect-timeout 10 --max-time 30 "${fallback_url}") || {
-            log_error "获取更新信息失败。"
-            return 1
-        }
+    response=$(curl -fsSL --proto '=https' --tlsv1.2 \
+        --retry 3 --retry-delay 2 --connect-timeout 10 --max-time 45 "${url}") || {
+        invalidate_check_result "${cdir}" "无法连接更新服务器，旧更新结果已失效"
+        log_error "无法连接到更新服务器。"
+        return 1
     }
 
-    if ! is_json_response "${response}"; then
-        local fallback_url fallback_response
-        fallback_url=$(legacy_api_url)
-        if [[ "${fallback_url}" != "${url}" ]]; then
-            log_warn "更新服务器返回了非 JSON 内容，尝试旧版兼容入口：${fallback_url}"
-            fallback_response=$(curl -fsSL --retry 2 --retry-delay 1 --connect-timeout 10 --max-time 30 "${fallback_url}" 2>/dev/null || true)
-            if is_json_response "${fallback_response}"; then
-                response="${fallback_response}"
-            else
-                log_error "更新服务器返回了非 JSON 内容，OTA 接口可能暂时不可用。"
-                return 1
-            fi
-        else
+    response_class="$(classify_ota_response "${response}")"
+    case "${response_class}" in
+        system_manifest) ;;
+        untrusted_manifest)
+            invalidate_check_result "${cdir}" "服务器清单未通过系统 OTA 签名验证"
+            log_error "服务器尚未发布可信的系统 OTA 清单，或清单暂未准备好。"
+            return 1
+            ;;
+        *)
+            invalidate_check_result "${cdir}" "更新服务器返回了无效内容"
             log_error "更新服务器返回了非 JSON 内容，OTA 接口可能暂时不可用。"
             return 1
-        fi
-    fi
+            ;;
+    esac
 
-    local server_error ready has_update new_version notes update_type
+    local response_manifest
+    response_manifest="$(mktemp)"
+    printf '%s\n' "${response}" > "${response_manifest}"
+    if ! verify_signed_ota_manifest "${response_manifest}"; then
+        rm -f "${response_manifest}"
+        invalidate_check_result "${cdir}" "服务器清单未通过系统 OTA 签名验证"
+        log_error "服务器尚未发布可信的系统 OTA 清单，或清单暂未准备好。"
+        return 1
+    fi
+    rm -f "${response_manifest}"
+
+    local server_error ready has_update new_version new_build_id notes update_type
     server_error=$(printf '%s' "${response}" | jq -r '.error // ""')
     if [[ -n "${server_error}" ]]; then
+        invalidate_check_result "${cdir}" "更新服务器拒绝了本次检查"
         log_error "更新服务器错误：${server_error}"
         return 1
     fi
 
     ready=$(printf '%s' "${response}" | jq -r '.ready // true')
-    has_update=$(printf '%s' "${response}" | jq -r '.has_update // .update_available // false')
+    has_update=$(printf '%s' "${response}" | jq -r '.has_update // .update_available // .available // false')
     new_version=$(printf '%s' "${response}" | jq -r '.version // .latest_version // "unknown"')
+    new_build_id=$(printf '%s' "${response}" | jq -r '.build_id // ""')
     notes=$(printf '%s' "${response}" | jq -r '.release_notes // .message // "暂无更新说明。"')
     update_type=$(printf '%s' "${response}" | jq -r '.update_type // "major"')
 
+    if [[ "${has_update}" == "true" ]] && ! validate_update_route "${version}" "${new_version}" "$(current_build_id)" "${new_build_id}"; then
+        invalidate_check_result "${cdir}" "服务器返回的版本不是严格前进版本"
+        return 1
+    fi
+
     if [[ "${has_update}" == "true" && "${ready}" != "true" ]]; then
         rm -f "${manifest}"
+        rm -f "${cdir}/checked-manifest.sha256"
         set_config '.last_check' "$(date -Iseconds)"
         record_check_result true false "${new_version}" "${notes}" "${update_type}"
         record_background_availability
@@ -601,6 +1299,7 @@ check_update() {
 
     if [[ "${has_update}" != "true" ]]; then
         rm -f "${manifest}"
+        rm -f "${cdir}/checked-manifest.sha256"
         set_config '.last_check' "$(date -Iseconds)"
         record_check_result false false "" "" ""
         record_background_availability
@@ -608,8 +1307,31 @@ check_update() {
         return 0
     fi
 
-    printf '%s\n' "${response}" > "${manifest}"
+    manifest_tmp="$(mktemp "${cdir}/.update-info.XXXXXX")" || {
+        invalidate_check_result "${cdir}" "无法安全写入更新清单"
+        log_error "无法安全保存更新清单，已取消 OTA。"
+        return 1
+    }
+    if ! printf '%s\n' "${response}" > "${manifest_tmp}"; then
+        rm -f -- "${manifest_tmp}"
+        invalidate_check_result "${cdir}" "无法安全写入更新清单"
+        log_error "无法安全保存更新清单，已取消 OTA。"
+        return 1
+    fi
+    chmod 0644 "${manifest_tmp}"
+    mv -f -- "${manifest_tmp}" "${manifest}"
+    if [[ "${update_type}" == "major" ]] && dual_boot_major_ota_blocked; then
+        rm -f "${cdir}/checked-manifest.sha256"
+        record_check_result true true "${new_version}" "${notes}" "${update_type}"
+        log_error "此安装为保留双系统模式，大版本 A/B OTA 已禁用；patch/minor 仍可使用。"
+        return 1
+    fi
     chmod 644 "${manifest}"
+    if ! record_checked_manifest_digest "${manifest}"; then
+        invalidate_check_result "${cdir}" "无法记录已验证的更新清单指纹"
+        log_error "无法绑定已验证的更新清单，已取消 OTA。"
+        return 1
+    fi
     set_config '.last_check' "$(date -Iseconds)"
     record_check_result true true "${new_version}" "${notes}" "${update_type}"
     record_background_availability
@@ -631,19 +1353,39 @@ download_update() {
     manifest="$(find_cached_manifest 2>/dev/null || true)"
     sfile=$(state_file)
 
-    if [[ -z "${manifest}" || ! -f "${manifest}" ]]; then
+    if [[ -z "${manifest}" || ! -f "${manifest}" || -L "${manifest}" ]]; then
         log_error "没有缓存的更新信息。请先运行：ming-update check"
         return 1
     fi
 
-    local info url version checksum expected_size iso_name safe_iso_name iso_file tmp_file retries
+    # Starting a new download invalidates any older "downloaded" receipt.
+    # A partial .tmp file may remain for wget -c, but it is never installable.
+    rm -f -- "${sfile}"
+    if ! validate_ota_discovery_schema "${manifest}" || \
+       ! verify_signed_ota_manifest "${manifest}"; then
+        log_error "缓存的 OTA 清单结构或签名无效，请重新检查更新。"
+        return 1
+    fi
+
+    local available ready update_type
+    available="$(jq -r '.has_update // .update_available // .available // false' "${manifest}")"
+    ready="$(jq -r '.ready // true' "${manifest}")"
+    update_type="$(jq -r '.update_type // "major"' "${manifest}")"
+    if [[ "${available}" != "true" || "${ready}" != "true" || "${update_type}" != "major" ]]; then
+        log_error "缓存清单不是可下载的 major 更新。"
+        return 1
+    fi
+
+    local info url version build_id checksum expected_size iso_name safe_iso_name iso_file tmp_file retries
     info=$(cat "${manifest}")
     url=$(printf '%s' "${info}" | jq -r '.download_url // .url // ""')
     version=$(printf '%s' "${info}" | jq -r '.version // "unknown"')
+    build_id=$(printf '%s' "${info}" | jq -r '.build_id // ""')
     checksum=$(printf '%s' "${info}" | jq -r '.checksum // .sha256 // ""')
     expected_size=$(printf '%s' "${info}" | jq -r '.size // 0')
     iso_name=$(printf '%s' "${info}" | jq -r '.filename // .iso_name // empty')
     iso_name=${iso_name:-ming-os-${version}.iso}
+    validate_update_route "$(current_version)" "${version}" "$(current_build_id)" "${build_id}" || return 1
     safe_iso_name="$(basename -- "${iso_name}")"
     if [[ "${iso_name}" != "${safe_iso_name}" || "${safe_iso_name}" == "." || "${safe_iso_name}" == ".." ]]; then
         log_error "ISO filename must be a basename"
@@ -655,6 +1397,12 @@ download_update() {
 
     if [[ -z "${url}" || "${url}" == "null" ]]; then
         log_error "更新信息里没有下载地址。"
+        return 1
+    fi
+    if [[ ( "${url}" != "${UPDATE_SERVER}/"* &&
+           "${url}" != "${DOWNLOAD_SERVER}/"* ) || "${url}" == *"@"* || \
+          "${url}" == *"#"* || "${url}" == *$'\r'* || "${url}" == *$'\n'* ]]; then
+        log_error "OTA 下载地址不是受信任的 Ming OS HTTPS 地址。"
         return 1
     fi
     if [[ ! "${checksum}" =~ ^[A-Fa-f0-9]{64}$ ]]; then
@@ -676,39 +1424,60 @@ download_update() {
     [[ "${retries}" =~ ^[0-9]+$ ]] || retries=3
 
     log_info "正在下载 ${version}：${url}"
-    wget -c --tries="${retries}" --timeout=30 --read-timeout=30 --show-progress -O "${tmp_file}" "${url}"
-    mv "${tmp_file}" "${iso_file}"
+    rm -f -- "${iso_file}"
+    if ! wget -c --https-only --secure-protocol=TLSv1_2 \
+        --max-redirect=0 --tries="${retries}" --timeout=30 --read-timeout=30 --show-progress \
+        -O "${tmp_file}" "${url}"; then
+        log_error "OTA 下载中断；已保留临时文件供下次断点续传，但不会标记为已下载。"
+        return 1
+    fi
 
     if [[ "${expected_size}" =~ ^[0-9]+$ && "${expected_size}" -gt 0 ]]; then
         local actual_size
-        actual_size=$(stat -c '%s' "${iso_file}")
+        actual_size=$(stat -c '%s' "${tmp_file}")
         if [[ "${actual_size}" -ne "${expected_size}" ]]; then
-            rm -f "${iso_file}"
+            rm -f "${tmp_file}" "${iso_file}"
             log_error "下载大小不一致。期望 ${expected_size}，实际 ${actual_size}。"
             return 1
         fi
     fi
 
     local actual_checksum
-    actual_checksum=$(sha256sum "${iso_file}" | awk '{print $1}')
+    actual_checksum=$(sha256sum "${tmp_file}" | awk '{print $1}')
     if [[ "${actual_checksum}" != "${checksum,,}" ]]; then
-        rm -f "${iso_file}"
+        rm -f "${tmp_file}" "${iso_file}"
         log_error "SHA256 校验失败。期望 ${checksum}，实际 ${actual_checksum}。"
         return 1
     fi
     log_info "SHA256 校验通过。"
 
-    cat > "${sfile}" << STATEJSON
+    mv -f -- "${tmp_file}" "${iso_file}"
+
+    local state_tmp
+    state_tmp="$(mktemp "${sfile}.XXXXXX")" || {
+        log_error "无法安全保存 OTA 下载状态。"
+        rm -f -- "${iso_file}"
+        return 1
+    }
+    if ! cat > "${state_tmp}" << STATEJSON
 {
   "status": "downloaded",
   "version": "${version}",
+  "build_id": "${build_id}",
   "iso_path": "${iso_file}",
   "download_url": "${url}",
   "checksum": "${checksum}",
   "download_time": "$(date -Iseconds)"
 }
 STATEJSON
-    chmod 644 "${sfile}"
+    then
+        rm -f -- "${state_tmp}"
+        log_error "无法安全保存 OTA 下载状态。"
+        rm -f -- "${iso_file}"
+        return 1
+    fi
+    chmod 0644 "${state_tmp}"
+    mv -f -- "${state_tmp}" "${sfile}"
     log_info "更新已下载：${iso_file}"
 }
 
@@ -726,7 +1495,7 @@ install_update() {
         return 1
     fi
 
-    local state status iso_path iso_boot_path version mount_point custom_cfg tmp_cfg previous_cfg candidate_record record_tmp
+    local state status iso_path iso_boot_path version build_id mount_point custom_cfg tmp_cfg previous_cfg candidate_record record_tmp
     local backup_uuid backup_manifest backup_manifest_rel
     candidate_record="$(mktemp)"
     if ! validate_staging_inputs "${sfile}" > "${candidate_record}"; then
@@ -739,6 +1508,7 @@ install_update() {
     iso_path=$(printf '%s' "${state}" | jq -r '.iso_path // ""')
     iso_boot_path=$(printf '%s' "${state}" | jq -r '.iso_boot_path // ""')
     version=$(printf '%s' "${state}" | jq -r '.version // "unknown"')
+    build_id=$(printf '%s' "${state}" | jq -r '.build_id // ""')
     backup_uuid=$(printf '%s' "${state}" | jq -r '.backup_uuid // ""')
     backup_manifest=$(printf '%s' "${state}" | jq -r '.backup_manifest // ""')
     backup_manifest_rel=$(printf '%s' "${state}" | jq -r '.backup_manifest_relative // ""')
@@ -748,6 +1518,10 @@ install_update() {
         log_error "root staging validation did not produce a validated record"
         return 1
     fi
+    validate_update_route "$(current_version)" "${version}" "$(current_build_id)" "${build_id}" || {
+        rm -f "${candidate_record}"
+        return 1
+    }
 
     mount_point="$(mktemp -d)"
     if ! mount -o loop,ro "${iso_path}" "${mount_point}"; then
@@ -813,6 +1587,13 @@ GRUBMENU
         log_error "failed to regenerate GRUB after OTA staging"
         return 1
     fi
+    if ! configure_ota_next_boot "Ming OS ${version} OTA Installer"; then
+        install -m 0644 "${previous_cfg}" "${custom_cfg}"
+        command -v update-grub >/dev/null 2>&1 && update-grub >/dev/null 2>&1 || true
+        rm -f "${previous_cfg}" "${STAGING_RECORD}"
+        log_error "failed to configure one-shot OTA boot entry"
+        return 1
+    fi
     rm -f "${previous_cfg}"
 
     update_state_fields "${sfile}" \
@@ -825,6 +1606,31 @@ GRUBMENU
     log_info "重启后请选择：Ming OS ${version} OTA Installer"
 }
 
+configure_ota_next_boot() {
+    local entry="$1" env_output
+    if [[ -z "${entry}" ]]; then
+        log_error "OTA 启动项名称为空。"
+        return 1
+    fi
+    if ! command -v grub-reboot >/dev/null 2>&1 || ! command -v grub-editenv >/dev/null 2>&1; then
+        log_error "缺少 grub-reboot 或 grub-editenv，无法设置一次性 OTA 启动。"
+        return 1
+    fi
+    if ! grub-reboot "${entry}"; then
+        log_error "grub-reboot 无法设置 OTA 启动项：${entry}"
+        return 1
+    fi
+    env_output="$(grub-editenv list 2>/dev/null || true)"
+    if ! grep -Fqx "next_entry=${entry}" <<< "${env_output}"; then
+        # A successful grub-reboot followed by an unreadable/stale environment
+        # must not leave a one-shot boot entry that can surprise the next boot.
+        grub-editenv unset next_entry >/dev/null 2>&1 || true
+        log_error "GRUB next_entry 回读失败，拒绝自动重启进入 OTA。"
+        return 1
+    fi
+    log_info "已设置下一次启动进入：${entry}"
+}
+
 manifest_apply_identity() {
     # Only fields that change the privileged operation are compared.  A
     # release-note edit must not turn a valid selected update into a different
@@ -835,6 +1641,7 @@ manifest_apply_identity() {
           available: (.has_update // .update_available // false),
           ready: (.ready // true),
           version: (.version // .latest_version // ""),
+          build_id: (.build_id // ""),
           update_type: (.update_type // "major"),
           apt_packages: ((.apt_packages // []) |
             if type == "array" then map(select(type == "string")) | sort else [] end),
@@ -881,6 +1688,12 @@ stage_selected_manifest() {
         return 1
     fi
 
+    if ! validate_ota_manifest_schema "${tmp}" || ! verify_signed_ota_manifest "${tmp}"; then
+        rm -f -- "${tmp}"
+        log_error "选中的更新清单结构或 Minisign 签名无效。"
+        return 1
+    fi
+
     selected="$(manifest_apply_identity "${tmp}" || true)"
     authoritative="$(manifest_apply_identity "${CACHE_DIR}/update_info.json" || true)"
     if [[ -z "${selected}" || -z "${authoritative}" || "${selected}" != "${authoritative}" ]]; then
@@ -898,11 +1711,13 @@ clear_applied_update_cache() {
     local selected_manifest="${1:-}" selected_result=""
     rm -f -- \
         "${CACHE_DIR}/update_info.json" \
+        "${CACHE_DIR}/checked-manifest.sha256" \
         "${CACHE_DIR}/check-result.json" \
         "${BACKGROUND_AVAILABILITY_FILE}"
     if [[ -n "${selected_manifest}" ]] && selected_manifest_path_is_safe "${selected_manifest}"; then
         selected_result="${selected_manifest%/update_info.json}/check-result.json"
-        rm -f -- "${selected_manifest}" "${selected_result}"
+        rm -f -- "${selected_manifest}" "${selected_result}" \
+            "${selected_manifest%/update_info.json}/checked-manifest.sha256"
     fi
 }
 
@@ -915,6 +1730,7 @@ show_status_json() {
     local action="check" background_available=false background_version=""
     local manual_result_present=false manual_available=false manual_ready=false manual_version="" manual_notes="" manual_update_type=""
     local manual_checked_at_epoch=0 background_checked_at_epoch=0
+    local home_preservation="" preservation_ready=false
     current="$(current_version)"
     manifest="$(find_cached_manifest 2>/dev/null || true)"
 
@@ -1003,6 +1819,20 @@ show_status_json() {
         fi
     fi
 
+    home_preservation="$(home_preservation_status_json "${update_type}")"
+    preservation_ready="$(printf '%s' "${home_preservation}" | jq -r '.ready // false' 2>/dev/null || true)"
+    [[ "${preservation_ready}" == "true" ]] || preservation_ready=false
+    if [[ "${action}" != "reboot" && "${update_type}" == "major" ]] \
+       && dual_boot_major_ota_blocked; then
+        action="blocked"
+        error="此安装为保留双系统模式，大版本 A/B OTA 已禁用；patch/minor 仍可使用。"
+        home_preservation="$(jq -n --arg message "${error}" \
+            '{ready: false, strategy: "disabled_dual_boot", message: $message}')"
+        preservation_ready=false
+        manifest_path=""
+        manifest_sha256=""
+    fi
+
     jq -n \
         --arg current_version "${current}" \
         --arg new_version "${version}" \
@@ -1014,14 +1844,17 @@ show_status_json() {
         --arg state_status "${state_status}" \
         --arg error "${error}" \
         --arg last_check "$(get_config '.last_check')" \
+        --argjson home_preservation "${home_preservation}" \
         --argjson available "${available}" \
         --argjson ready "${ready}" \
         --argjson background_available "${background_available}" \
+        --argjson preservation_ready "${preservation_ready}" \
         '{current_version: $current_version, available: $available, ready: $ready,
           new_version: $new_version, release_notes: $release_notes,
           update_type: $update_type, action: $action, state_status: $state_status,
           manifest_path: $manifest_path, manifest_sha256: $manifest_sha256,
           background_available: $background_available, last_check: $last_check,
+          home_preservation: $home_preservation, preservation_ready: $preservation_ready,
           error: $error}'
 }
 
@@ -1062,20 +1895,38 @@ configure_update() {
     auto_check=${auto_check:-true}
     auto_download=${auto_download:-false}
 
-    cat > "${cfg}" << CONFIGJSON
-{
-  "update_server": "${server}",
-  "api_endpoint": "${API_ENDPOINT}",
-  "channel": "${channel}",
-  "auto_check": ${auto_check},
-  "auto_download": ${auto_download},
-  "verify_checksum": true,
-  "download_retries": 3,
-  "notify_enabled": true,
-  "last_check": "$(get_config '.last_check')",
-  "current_version": "$(current_version)"
-}
-CONFIGJSON
+    if [[ "${server}" != "${UPDATE_SERVER}" ]]; then
+        log_error "只允许使用 Ming OS 官方 HTTPS OTA 服务。"
+        return 1
+    fi
+    [[ "${channel}" =~ ^[A-Za-z0-9._-]+$ ]] || {
+        log_error "OTA 频道格式无效。"
+        return 1
+    }
+    [[ "${auto_check}" == true || "${auto_check}" == false ]] || {
+        log_error "自动检查必须是 true 或 false。"
+        return 1
+    }
+    [[ "${auto_download}" == true || "${auto_download}" == false ]] || {
+        log_error "自动下载必须是 true 或 false。"
+        return 1
+    }
+
+    local last_check current_version
+    last_check="$(get_config '.last_check')"
+    current_version="$(current_version)"
+    jq -n \
+        --arg server "${server}" \
+        --arg endpoint "${API_ENDPOINT}" \
+        --arg channel "${channel}" \
+        --argjson auto_check "${auto_check}" \
+        --argjson auto_download "${auto_download}" \
+        --arg last_check "${last_check}" \
+        --arg current_version "${current_version}" \
+        '{update_server: $server, api_endpoint: $endpoint, channel: $channel,
+          auto_check: $auto_check, auto_download: $auto_download,
+          verify_checksum: true, download_retries: 3, notify_enabled: true,
+          last_check: $last_check, current_version: $current_version}' > "${cfg}"
     chmod 644 "${cfg}"
     log_info "Config saved."
 }
@@ -1084,7 +1935,7 @@ show_help() {
     cat << HELP
 Ming OS OTA client v${SCRIPT_VERSION}
 
-Usage: ming-update [check|apply|patch|download|install|auto-shutdown|status [--json]|doctor|config|help]
+Usage: ming-update [check|apply|patch|download|install|auto-restart|status [--json]|doctor|config|help]
 
 Commands:
   check             检查是否有可用更新（含分级：patch/minor/major）。
@@ -1092,10 +1943,14 @@ Commands:
   patch             执行 patch 级小修复（apt 补丁 + 配置脚本，无需重启）。
   download          下载并校验 major ISO 更新包。
   install           将已下载的 ISO 暂存为 GRUB 启动项（major 升级，保留用户文件）。
-  auto-shutdown     自动完成「检查→下载→安装→关机」全流程（major 升级，夜间维护）。
+  auto-restart      自动完成「检查→下载→安装→重启」全流程（适合一键更新）。
+  auto-shutdown     兼容别名；行为与 auto-restart 相同，完成后重启而不是关机。
   status            显示当前 OTA 状态。
   doctor            检查 APT、缓存、备份引擎和 major OTA 保留状态。
   config            配置更新源/频道。
+  offline-scan      扫描并验证 U 盘中的 .ming-ota bundle（只读）。
+  offline-stage     重新验证并暂存离线 bundle，不直接修改活动系统。
+  offline-status    读取已暂存离线更新状态。
 
 更新策略：
   patch  小修复、驱动更新、配置补丁 → apt/脚本应用，通常无需重启
@@ -1182,87 +2037,51 @@ recover_dpkg() {
 patch_update() {
     log_step "Ming OS patch 级更新"
     init_config
-
-    if ! check_network; then
-        log_error "网络不可用，无法检查 patch 更新。"
+    [[ ${EUID:-$(id -u)} -eq 0 ]] || {
+        log_error "APT patch/minor 更新需要管理员权限，请使用 pkexec ming-update patch。"
         return 1
-    fi
-
-    local server
-    server=$(get_config '.update_server')
-    server=${server:-${UPDATE_SERVER}}
-    local patch_url="${server}/api/onion-patch?version=$(current_version)&arch=amd64"
-
-    log_info "检查 patch 更新：${patch_url}"
-    local response
-    response=$(curl -fsSL --retry 3 --connect-timeout 10 --max-time 30 "${patch_url}") || {
-        log_warn "Patch manifest 获取失败，当前已是最新或网络超时。"
-        return 0
     }
+    # Compatibility command: use the same signed discovery manifest as the
+    # Settings one-click flow.  The legacy unsigned patch endpoint is not an
+    # authority for package installation.
+    check_update || return 1
 
-    if ! is_json_response "${response}"; then
-        log_warn "Patch API 暂未返回有效 JSON，按暂无 patch 更新处理。"
+    local manifest="${CACHE_DIR}/update_info.json" update_type version manifest_sha256
+    if [[ ! -f "${manifest}" || -L "${manifest}" ]]; then
+        log_info "当前已是最新（patch/minor 级别），无需更新。"
         return 0
     fi
-
-    local has_patch script_url
-    has_patch=$(printf '%s' "${response}" | jq -r '.has_patch // false')
-    if [[ "${has_patch}" != "true" ]]; then
-        log_info "当前已是最新（patch 级别），无需更新。"
-        notify-send -i system-software-update "Ming OS" "系统已是最新，无需 patch 更新。" 2>/dev/null || true
-        return 0
-    fi
-
-    local patch_version notes
-    patch_version=$(printf '%s' "${response}" | jq -r '.patch_version // "unknown"' 2>/dev/null)
-    notes=$(printf '%s' "${response}" | jq -r '.notes // ""' 2>/dev/null)
-    log_info "发现 patch 更新：${patch_version}  ${notes}"
-    notify-send -i system-software-update "Ming OS patch 更新" "正在应用 ${patch_version}…" 2>/dev/null || true
-
-    # Remote code is never executed without a signed update format and trust root.
-    script_url=$(printf '%s' "${response}" | jq -r '.patch_script_url // ""' 2>/dev/null)
-    if [[ -n "${script_url}" && "${script_url}" != "null" ]]; then
-        log_error "unsigned patch_script_url is not supported; refusing the patch manifest"
+    update_type="$(jq -r '.update_type // "major"' "${manifest}" 2>/dev/null || true)"
+    case "${update_type}" in
+        patch|minor) ;;
+        major)
+            log_error "检测到 major 更新，请使用 ming-update apply 走 A/B 或备份门禁。"
+            return 1
+            ;;
+        *)
+            log_error "更新类型无效：${update_type}"
+            return 1
+            ;;
+    esac
+    manifest_sha256="$(sha256sum -- "${manifest}" | awk '{print $1}')"
+    [[ "${manifest_sha256}" =~ ^[A-Fa-f0-9]{64}$ ]] || {
+        log_error "无法绑定 patch/minor 更新清单指纹。"
         return 1
-    fi
-
-    # 1) apt 包更新（若 manifest 包含包列表）
-    local -a packages=()
-    mapfile -t packages < <(printf '%s' "${response}" | jq -r '.apt_packages[]?' 2>/dev/null)
-    if [[ ${#packages[@]} -gt 0 ]]; then
-        local package
-        for package in "${packages[@]}"; do
-            if ! is_safe_apt_package "${package}"; then
-                log_error "Patch manifest 包含非法 APT 包名：${package}"
-                return 1
-            fi
-        done
-        if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
-            log_error "APT patch 需要管理员权限，请使用 pkexec ming-update patch。"
-            return 1
-        fi
-        recover_dpkg || return 1
-        log_info "更新 apt 包：${packages[*]}"
-        if ! DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Use-Pty=0 \
-            install -- "${packages[@]}" </dev/null; then
-            log_error "APT patch 安装失败，已保留 dpkg 日志供 ming-update doctor 检查。"
-            return 1
-        fi
-    fi
-
-    # 2) 记录已应用的 patch 版本
-    set_config '.patch_version' "${patch_version}"
+    }
+    apply_manifest_apt_update "${manifest}" "${manifest_sha256}" || return 1
+    version="$(jq -r '.version // .latest_version // "unknown"' "${manifest}" 2>/dev/null || true)"
+    clear_applied_update_cache
+    set_config '.patch_version' "${version}"
     set_config '.last_patch' "$(date -Iseconds)"
-    notify-send -i system-software-update "Ming OS patch 完成" \
-        "已应用 ${patch_version}，无需重启。" 2>/dev/null || true
-    log_info "patch 更新完成：${patch_version}"
+    notify-send -i system-software-update "Ming OS patch/minor 更新完成" \
+        "已应用 ${version}。" 2>/dev/null || true
 }
 
 apply_manifest_apt_update() {
     # A one-button patch/minor update must execute exactly the manifest that
     # was displayed to the user.  Do not delegate to the legacy patch endpoint
     # here: it can describe a different update or report no patch at all.
-    local manifest="$1" version package
+    local manifest="$1" expected_sha256="${2:-}" version package manifest_digest update_type script_url
     local -a packages=()
     [[ ${EUID:-$(id -u)} -eq 0 ]] || {
         log_error "应用更新需要管理员权限。请使用：pkexec ming-update apply"
@@ -1272,6 +2091,35 @@ apply_manifest_apt_update() {
         log_error "更新清单不存在或不可信。"
         return 1
     }
+    if ! validate_ota_manifest_schema "${manifest}"; then
+        log_error "更新清单结构无效，拒绝应用 patch/minor 更新。"
+        return 1
+    fi
+    if ! verify_signed_ota_manifest "${manifest}"; then
+        log_error "更新清单 Minisign 签名无效，拒绝应用 patch/minor 更新。"
+        return 1
+    fi
+    manifest_digest="$(sha256sum -- "${manifest}" | awk '{print $1}')"
+    [[ "${expected_sha256}" =~ ^[A-Fa-f0-9]{64}$ && \
+       "${manifest_digest}" =~ ^[A-Fa-f0-9]{64}$ ]] || {
+        log_error "更新清单指纹格式无效。"
+        return 1
+    }
+    if [[ "${manifest_digest,,}" != "${expected_sha256,,}" ]]; then
+        log_error "更新清单指纹已变化，拒绝应用 patch/minor 更新。"
+        return 1
+    fi
+    update_type="$(jq -r '.update_type // "major"' "${manifest}" 2>/dev/null || true)"
+    case "${update_type}" in patch|minor) ;; *)
+        log_error "APT 更新入口只接受 patch/minor 清单。"
+        return 1
+        ;;
+    esac
+    script_url="$(jq -r '.patch_script_url // empty' "${manifest}" 2>/dev/null || true)"
+    if [[ -n "${script_url}" ]]; then
+        log_error "unsigned patch_script_url is not supported; refusing the patch manifest"
+        return 1
+    fi
 
     mapfile -t packages < <(jq -r '.apt_packages[]? | select(type == "string")' "${manifest}" 2>/dev/null)
     if [[ ${#packages[@]} -eq 0 ]]; then
@@ -1300,11 +2148,123 @@ apply_manifest_apt_update() {
 # ======================== major ISO 升级（保留用户文件）========================
 # 核心承诺：用户数据和 Live ISO 都位于目标系统盘之外。
 # Calamares 在分区前再次比较目标根分区与保留介质的物理盘祖先。
+prepare_authoritative_ab_iso() {
+    local sfile="$1" authoritative temporary
+    local state_version state_build_id state_checksum state_iso state_name
+    local authoritative_available authoritative_ready authoritative_type
+    local authoritative_version authoritative_build_id authoritative_checksum authoritative_filename
+    local trusted_iso trusted_tmp actual_checksum
+
+    [[ -f "${sfile}" && ! -L "${sfile}" ]] || {
+        log_error "A/B 下载状态不受信任。"
+        return 1
+    }
+    state_version="$(jq -r '.version // ""' "${sfile}")"
+    state_build_id="$(jq -r '.build_id // ""' "${sfile}")"
+    state_checksum="$(jq -r '.checksum // ""' "${sfile}")"
+    state_iso="$(jq -r '.iso_path // ""' "${sfile}")"
+    [[ "${state_version}" =~ ^[0-9]+(\.[0-9]+){1,3}([A-Za-z0-9._-]*)?$ ]] || return 1
+    [[ "${state_checksum}" =~ ^[A-Fa-f0-9]{64}$ ]] || return 1
+    [[ -f "${state_iso}" && ! -L "${state_iso}" ]] || return 1
+    state_iso="$(readlink -f -- "${state_iso}")" || return 1
+    state_name="$(basename -- "${state_iso}")"
+
+    install -d -o root -g root -m 0700 "${AB_STAGING_DIR}"
+    trusted_tmp="$(mktemp "${AB_STAGING_DIR}/.iso.XXXXXX")"
+    if ! install -o root -g root -m 0600 "${state_iso}" "${trusted_tmp}"; then
+        rm -f "${trusted_tmp}"
+        return 1
+    fi
+    sync -f "${trusted_tmp}"
+
+    authoritative="$(fetch_authoritative_major_manifest)" || {
+        rm -f "${trusted_tmp}"
+        return 1
+    }
+    temporary="$(mktemp)"
+    printf '%s\n' "${authoritative}" > "${temporary}"
+    if ! validate_ota_manifest_schema "${temporary}" || \
+       ! verify_signed_ota_manifest "${temporary}"; then
+        rm -f "${temporary}" "${trusted_tmp}"
+        log_error "A/B 权威更新清单结构或签名无效。"
+        return 1
+    fi
+    authoritative_available="$(jq -r '.has_update // .update_available // .available // false' "${temporary}")"
+    authoritative_ready="$(jq -r '.ready // true' "${temporary}")"
+    authoritative_type="$(jq -r '.update_type // "major"' "${temporary}")"
+    authoritative_version="$(jq -r '.version // .latest_version // ""' "${temporary}")"
+    authoritative_build_id="$(jq -r '.build_id // ""' "${temporary}")"
+    authoritative_checksum="$(jq -r '.checksum // .sha256 // ""' "${temporary}")"
+    authoritative_filename="$(jq -r '.filename // .iso_name // empty' "${temporary}")"
+    rm -f "${temporary}"
+    authoritative_filename="${authoritative_filename:-ming-os-${authoritative_version}.iso}"
+    if [[ "${authoritative_available}" != true || "${authoritative_ready}" != true ||
+          "${authoritative_type}" != major || "${authoritative_version}" != "${state_version}" ||
+          "${authoritative_build_id}" != "${state_build_id}" ||
+          "${authoritative_checksum,,}" != "${state_checksum,,}" ||
+          "${authoritative_filename}" != "$(basename -- "${authoritative_filename}")" ||
+          "${state_name}" != "${authoritative_filename}" ]]; then
+        log_error "A/B 权威清单与下载状态不匹配。"
+        rm -f "${trusted_tmp}"
+        return 1
+    fi
+    validate_update_route "$(current_version)" "${authoritative_version}" "$(current_build_id)" "${authoritative_build_id}" || {
+        rm -f "${trusted_tmp}"
+        return 1
+    }
+
+    trusted_iso="${AB_STAGING_DIR}/${authoritative_filename}"
+    actual_checksum="$(sha256sum -- "${trusted_tmp}" | awk '{print $1}')"
+    if [[ "${actual_checksum}" != "${authoritative_checksum,,}" ]]; then
+        rm -f "${trusted_tmp}"
+        log_error "A/B root 私有 ISO 副本校验失败。"
+        return 1
+    fi
+    mv -f -- "${trusted_tmp}" "${trusted_iso}"
+    sync -f "${AB_STAGING_DIR}"
+    jq -n --arg iso_path "${trusted_iso}" --arg version "${authoritative_version}" \
+        --arg build_id "${authoritative_build_id}" \
+        --arg checksum "${authoritative_checksum,,}" \
+        '{iso_path: $iso_path, version: $version, build_id: $build_id, checksum: $checksum}'
+}
+
+major_install_to_inactive_slot() {
+    local sfile source_iso checksum version build_id status trusted
+    major_ota_allowed || return 1
+    sfile="$(find_download_state_file)" || {
+        log_error "未找到已下载的 major 更新。"
+        return 1
+    }
+    status="$(ota_ab_status_json)" || {
+        log_error "A/B 槽位清单与当前挂载状态不一致，拒绝写入。"
+        return 1
+    }
+    [[ "$(printf '%s' "${status}" | jq -r '.ready // false')" == "true" ]] || return 1
+    trusted="$(prepare_authoritative_ab_iso "${sfile}")" || return 1
+    source_iso="$(jq -r '.iso_path' <<<"${trusted}")"
+    checksum="$(jq -r '.checksum' <<<"${trusted}")"
+    version="$(jq -r '.version' <<<"${trusted}")"
+    build_id="$(jq -r '.build_id' <<<"${trusted}")"
+    /usr/local/sbin/ming-ota-ab-stage \
+        --iso "${source_iso}" --version "${version}" --build-id "${build_id}" \
+        --checksum "${checksum}" || return 1
+    update_state_fields "${sfile}" \
+        '. + {status: "staged", home_preservation: {strategy: "ab_slot", prepared: true},
+              staged_time: $time}' --arg time "$(date -Iseconds)"
+    log_info "新系统已写入非活动槽；旧槽仍是失败回退目标。"
+}
+
 major_install_with_home_backup() {
     log_step "Ming OS major 大版本升级（保留用户文件）"
+    major_ota_allowed || return 1
     if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
         log_error "major OTA 备份与启动项暂存需要管理员权限。"
         return 1
+    fi
+
+    if ota_ab_status_json >/dev/null 2>&1; then
+        major_install_to_inactive_slot
+        return $?
     fi
 
     local manifest sfile version
@@ -1368,11 +2328,8 @@ major_install_with_home_backup() {
         log_info "/home 有独立分区（${home_src}），已建立 UUID 保留计划。"
     else
         # 同盘 /home 或单分区必须完整备份到另一块物理磁盘。
-        if [[ -f /run/ming-os/storage-info ]]; then
-            backup_disk=$(grep '^data_mount=' /run/ming-os/storage-info 2>/dev/null | cut -d= -f2)
-        fi
-        backup_disk="${MING_OTA_BACKUP_DEST:-${backup_disk}}"
-        if [[ -z "${backup_disk}" || ! -d "${backup_disk}" ]]; then
+        backup_disk="$(ota_backup_destination 2>/dev/null || true)"
+        if [[ -z "${backup_disk}" ]]; then
             log_error "未检测到独立物理备份盘；major OTA 不会继续。"
             return 1
         fi
@@ -1448,17 +2405,30 @@ major_install_with_home_backup() {
     install_update
 }
 
+schedule_update_restart() {
+    log_info "更新已完成，正在请求系统自动重启。"
+    sync
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl reboot --no-wall --message="Ming OS 更新已完成，正在自动重启。" && return 0
+    fi
+    reboot 2>/dev/null
+}
+
 apply_update() {
     # The UI calls one privileged action after a successful check.  When it
     # supplies a manifest path+fingerprint, root rechecks the server and then
     # applies that exact displayed manifest (or refuses if it has changed).
     init_config
-    local manifest update_type available ready already_checked=false
+    local manifest manifest_sha256 update_type available ready target_version target_build_id already_checked=false restart_after_stage=false
     local selected_manifest="" selected_sha256=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --checked)
                 already_checked=true
+                shift
+                ;;
+            --restart-after-stage)
+                restart_after_stage=true
                 shift
                 ;;
             --manifest)
@@ -1512,25 +2482,52 @@ apply_update() {
         log_error "没有已确认的更新。请先运行：ming-update check"
         return 1
     fi
+    if [[ "${already_checked}" == "true" ]]; then
+        if ! checked_manifest_is_current "${manifest}"; then
+            log_error "检查后的 OTA 清单已变化或缺少绑定指纹，拒绝继续更新。"
+            return 1
+        fi
+    fi
+    if ! validate_ota_manifest_schema "${manifest}" || ! verify_signed_ota_manifest "${manifest}"; then
+        log_error "待应用的 OTA 清单结构或签名无效，拒绝继续更新。"
+        return 1
+    fi
+    manifest_sha256="$(sha256sum -- "${manifest}" | awk '{print $1}')"
+    [[ "${manifest_sha256}" =~ ^[A-Fa-f0-9]{64}$ ]] || {
+        log_error "无法绑定已确认更新清单的 SHA256 指纹。"
+        return 1
+    }
     available="$(jq -r '.has_update // .update_available // false' "${manifest}" 2>/dev/null || true)"
     ready="$(jq -r '.ready // true' "${manifest}" 2>/dev/null || true)"
     update_type="$(jq -r '.update_type // "major"' "${manifest}" 2>/dev/null || true)"
+    target_version="$(jq -r '.version // .latest_version // "unknown"' "${manifest}" 2>/dev/null || true)"
+    target_build_id="$(jq -r '.build_id // ""' "${manifest}" 2>/dev/null || true)"
     if [[ "${available}" != "true" || "${ready}" != "true" ]]; then
         log_error "更新尚未准备完成，请稍后再次检查。"
         return 1
     fi
+    validate_update_route "$(current_version)" "${target_version}" "$(current_build_id)" "${target_build_id}" || return 1
 
     case "${update_type}" in
         patch|minor)
-            if apply_manifest_apt_update "${manifest}"; then
+            if apply_manifest_apt_update "${manifest}" "${manifest_sha256}"; then
                 clear_applied_update_cache "${selected_manifest}"
+                if [[ "${restart_after_stage}" == "true" ]] && ! schedule_update_restart; then
+                    log_error "更新已完成，但自动重启未成功。请手动重启系统。"
+                    return 2
+                fi
                 return 0
             fi
             return 1
             ;;
         major)
+            major_ota_allowed || return 1
             if download_update && major_install_with_home_backup; then
                 clear_applied_update_cache "${selected_manifest}"
+                if [[ "${restart_after_stage}" == "true" ]] && ! schedule_update_restart; then
+                    log_error "更新已准备完成，但自动重启未成功。请手动重启系统。"
+                    return 2
+                fi
                 return 0
             fi
             return 1
@@ -1542,9 +2539,9 @@ apply_update() {
     esac
 }
 
-# 用途：夜间挂机维护，或"帮我更新完关机"按钮背后的实现。
+# 用途：夜间挂机维护，或“更新并重启”按钮背后的实现。
 auto_shutdown_update() {
-    log_step "Ming OS 自动更新并关机"
+    log_step "Ming OS 自动更新并重启"
     local notify_title="Ming OS 自动更新"
 
     _notify() {
@@ -1555,36 +2552,41 @@ auto_shutdown_update() {
 
     _notify "开始检查更新…"
     if ! MING_UPDATE_BACKGROUND_CHECK=1 check_update; then
-        _notify "检查更新失败，已取消自动关机。"
+        _notify "检查更新失败，已取消自动重启。"
+        printf 'MING_UPDATE_RESULT=failed\n'
         return 1
     fi
 
     local manifest; manifest="$(find_cached_manifest 2>/dev/null || true)"
     if [[ -z "${manifest}" || ! -f "${manifest}" ]]; then
-        _notify "当前已是最新版本，无需更新。不执行关机。"
+        _notify "当前已是最新版本，无需更新。不执行重启。"
+        printf 'MING_UPDATE_RESULT=no_update\n'
         return 0
     fi
 
     local has_update
     has_update=$(jq -r '.has_update // .update_available // false' "${manifest}" 2>/dev/null)
     if [[ "${has_update}" != "true" ]]; then
-        _notify "当前已是最新版本，无需更新。不执行关机。"
+        _notify "当前已是最新版本，无需更新。不执行重启。"
+        printf 'MING_UPDATE_RESULT=no_update\n'
         return 0
     fi
 
     local new_version
     new_version=$(jq -r '.version // "unknown"' "${manifest}" 2>/dev/null)
     _notify "发现新版本 ${new_version}，开始自动更新…"
-    if ! apply_update --checked; then
-        _notify "更新未能完成，已取消自动关机。"
+    if ! apply_update --checked --restart-after-stage; then
+        _notify "更新未能完成，已取消自动重启。"
+        printf 'MING_UPDATE_RESULT=failed\n'
         return 1
     fi
 
-    _notify "更新准备完毕！系统将在 60 秒后关机，重启后自动应用新版本。"
-    log_info "Scheduling shutdown in 60 seconds..."
-    # 60 秒倒计时让用户有机会中断（运行 sudo shutdown -c 可取消）
-    sudo shutdown -h +1 "Ming OS 更新完成，系统将在 1 分钟内关机。" 2>/dev/null \
-        || systemctl poweroff --no-wall 2>/dev/null || poweroff 2>/dev/null || true
+    _notify "更新已准备完成，系统正在自动重启。"
+    printf 'MING_UPDATE_RESULT=staged\n'
+}
+
+auto_restart_update() {
+    auto_shutdown_update "$@"
 }
 
 case "${1:-help}" in
@@ -1596,8 +2598,25 @@ case "${1:-help}" in
     patch) patch_update ;;
     download) download_update ;;
     install) major_install_with_home_backup ;;
-    auto-shutdown) auto_shutdown_update ;;
+    auto-restart) auto_restart_update ;;
+    # Backward-compatible command name.  Major OTA must reboot to continue.
+    auto-shutdown) auto_restart_update ;;
     status) show_status "${2:-}" ;;
+    offline-scan)
+        shift
+        [[ "${1:-}" == --json ]] && shift
+        offline_bundle_scan "${1:-}"
+        ;;
+    offline-stage)
+        shift
+        [[ "${1:-}" == --json ]] && shift
+        offline_bundle_path="${1:-}"
+        shift || true
+        [[ "${1:-}" == --sha256 ]] && shift
+        offline_bundle_digest="${1:-}"
+        offline_bundle_stage "${offline_bundle_path}" "${offline_bundle_digest}"
+        ;;
+    offline-status) offline_bundle_status ;;
     doctor) ota_doctor ;;
     config) configure_update ;;
     help|--help|-h) show_help ;;
@@ -1622,7 +2641,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 Environment=MING_UPDATE_BACKGROUND_CHECK=1
-ExecStart=/usr/local/bin/ming-update check
+ExecStart=/usr/local/bin/ming-ota-run check
 StandardOutput=journal
 StandardError=journal
 SYSTEMDSERVICE
@@ -1662,6 +2681,193 @@ SuccessExitStatus=0 1
 WantedBy=graphical.target
 BOOTCHECK
 
+    cat > /usr/local/sbin/ming-ota-ab-health << 'ABHEALTH'
+#!/usr/bin/env bash
+set -euo pipefail
+
+readonly HEALTH_READY_TIMEOUT_SECONDS=90
+
+layout=/etc/ming-update/slots.json
+transaction=/home/.ming-ota/ab-transaction.json
+[[ -f "${layout}" && -f "${transaction}" ]] || exit 0
+
+canonical_grub_entry() {
+    case "${1:-}" in
+        A|B) printf 'Ming OS 高级启动>Ming OS slot %s\n' "$1" ;;
+        *) return 1 ;;
+    esac
+}
+
+transaction_status="$(jq -r '.status // ""' "${transaction}" 2>/dev/null)" || exit 1
+case "${transaction_status}" in pending|rollback_required) ;; *) exit 0 ;; esac
+previous="$(jq -r '.previous_slot // ""' "${transaction}" 2>/dev/null)" || exit 1
+previous_entry="$(jq -r '.previous_entry // ""' "${transaction}" 2>/dev/null)" || exit 1
+expected_previous_entry="$(canonical_grub_entry "${previous}")" || exit 1
+case "${previous_entry}" in
+    "${expected_previous_entry}"|"Ming OS slot ${previous}") previous_entry="${expected_previous_entry}" ;;
+    *) exit 1 ;;
+esac
+
+restore_previous_grub_entries() {
+    local grub_env
+    command -v grub-set-default >/dev/null 2>&1 || {
+        printf 'ming-ota-ab-health: grub-set-default is unavailable\n' >&2
+        return 1
+    }
+    command -v grub-reboot >/dev/null 2>&1 || {
+        printf 'ming-ota-ab-health: grub-reboot is unavailable\n' >&2
+        return 1
+    }
+    command -v grub-editenv >/dev/null 2>&1 || {
+        printf 'ming-ota-ab-health: grub-editenv is unavailable\n' >&2
+        return 1
+    }
+    grub-set-default "${previous_entry}" || {
+        printf 'ming-ota-ab-health: failed to restore saved GRUB entry\n' >&2
+        return 1
+    }
+    grub_env="$(grub-editenv list 2>/dev/null)" || {
+        printf 'ming-ota-ab-health: failed to read GRUB environment\n' >&2
+        return 1
+    }
+    grep -Fqx "saved_entry=${previous_entry}" <<<"${grub_env}" || {
+        printf 'ming-ota-ab-health: saved GRUB entry readback mismatch\n' >&2
+        return 1
+    }
+    grub-reboot "${previous_entry}" || {
+        printf 'ming-ota-ab-health: failed to restore one-shot GRUB entry\n' >&2
+        return 1
+    }
+    grub_env="$(grub-editenv list 2>/dev/null)" || {
+        printf 'ming-ota-ab-health: failed to read GRUB environment after grub-reboot\n' >&2
+        return 1
+    }
+    grep -Fqx "next_entry=${previous_entry}" <<<"${grub_env}" || {
+        printf 'ming-ota-ab-health: next GRUB entry readback mismatch\n' >&2
+        return 1
+    }
+}
+
+save_target_grub_entry() {
+    local grub_env
+    command -v grub-set-default >/dev/null 2>&1 || return 1
+    command -v grub-editenv >/dev/null 2>&1 || return 1
+    grub-set-default "${target_entry}" || return 1
+    grub_env="$(grub-editenv list 2>/dev/null)" || return 1
+    grep -Fqx "saved_entry=${target_entry}" <<<"${grub_env}"
+}
+
+rollback_ab_boot() {
+    local reason="${1:-A/B health check failed}"
+    if ! ming-ota-ab --layout "${layout}" --transaction "${transaction}" \
+        force-rollback --reason "${reason}" >/dev/null; then
+        printf 'ming-ota-ab-health: failed to persist rollback state\n' >&2
+        return 1
+    fi
+    if ! restore_previous_grub_entries; then
+        printf 'ming-ota-ab-health: GRUB rollback was not confirmed; refusing reboot\n' >&2
+        return 1
+    fi
+    sync
+    if ! systemctl reboot --no-wall --message="${reason}; returning to the previous Ming OS slot."; then
+        printf 'ming-ota-ab-health: reboot request failed\n' >&2
+        return 1
+    fi
+    return 1
+}
+
+status="$(ming-ota-ab --layout "${layout}" --transaction "${transaction}" status)" \
+    || { rollback_ab_boot "A/B slot identity check failed"; exit 1; }
+current="$(jq -r '.active_slot' <<<"${status}")" \
+    || { rollback_ab_boot "cannot read active A/B slot"; exit 1; }
+target="$(jq -r '.target_slot // ""' "${transaction}")" \
+    || { rollback_ab_boot "cannot read target A/B slot"; exit 1; }
+target_entry="$(jq -r '.target_entry // ""' "${transaction}")" \
+    || { rollback_ab_boot "cannot read target GRUB entry"; exit 1; }
+expected_target_entry="$(canonical_grub_entry "${target}")" \
+    || { rollback_ab_boot "target A/B slot identity is invalid"; exit 1; }
+case "${target_entry}" in
+    "${expected_target_entry}"|"Ming OS slot ${target}") target_entry="${expected_target_entry}" ;;
+    *) rollback_ab_boot "target A/B slot identity is invalid"; exit 1 ;;
+esac
+
+target_build_id="$(jq -r '.build_id // empty' "${transaction}" 2>/dev/null || true)"
+current_build_id="$(jq -r '.build_id // empty' /etc/ming-os-build.json 2>/dev/null || true)"
+if [[ "${current}" == "${target}" ]]; then
+    if [[ -z "${target_build_id}" || -z "${current_build_id}" ||
+          "${current_build_id}" != "${target_build_id}" ]]; then
+        rollback_ab_boot "当前系统 build_id 与 OTA 事务不匹配"
+        exit 1
+    fi
+fi
+
+if [[ "${current}" == "${previous}" ]]; then
+    ming-ota-ab --layout "${layout}" --transaction "${transaction}" \
+        observe-boot --health healthy >/dev/null || {
+            rollback_ab_boot "rollback confirmation failed"
+            exit 1
+        }
+    exit 0
+fi
+if [[ "${current}" != "${target}" ]]; then
+    rollback_ab_boot "booted slot is outside the pending A/B transaction"
+    exit 1
+fi
+if [[ "${transaction_status}" == rollback_required ]]; then
+    rollback_ab_boot "Ming OS A/B rollback is still pending"
+    exit 1
+fi
+
+healthy=false
+if [[ "$(cat /etc/ming-version 2>/dev/null || true)" == "$(jq -r '.version' "${transaction}")" ]] \
+   && [[ "$(findmnt -nro UUID -T /home 2>/dev/null || true)" == "$(jq -r '.home.uuid' "${layout}")" ]]; then
+    health_deadline=$(( SECONDS + HEALTH_READY_TIMEOUT_SECONDS ))
+    while (( SECONDS < health_deadline )); do
+        system_state="$(systemctl is-system-running 2>/dev/null || true)"
+        case "${system_state}" in
+            running|degraded)
+                if systemctl is-active --quiet display-manager.service; then
+                    healthy=true
+                    break
+                fi
+                ;;
+        esac
+        sleep 2
+    done
+fi
+
+if [[ "${healthy}" == true ]] && save_target_grub_entry; then
+    if ! ming-ota-ab --layout "${layout}" --transaction "${transaction}" \
+        observe-boot --health healthy --build-id "${current_build_id}" >/dev/null; then
+        rollback_ab_boot "A/B health confirmation state write failed"
+        exit 1
+    fi
+    exit 0
+fi
+
+rollback_ab_boot "Ming OS A/B health check failed"
+exit 1
+ABHEALTH
+    chmod 0755 /usr/local/sbin/ming-ota-ab-health
+    bash -n /usr/local/sbin/ming-ota-ab-health
+
+    cat > /etc/systemd/system/ming-ota-ab-health.service << 'ABHEALTHSERVICE'
+[Unit]
+Description=Ming OS A/B OTA boot health confirmation
+After=multi-user.target graphical.target display-manager.service
+Wants=display-manager.service
+ConditionPathExists=/etc/ming-update/slots.json
+ConditionPathExists=/home/.ming-ota/ab-transaction.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ming-ota-ab-health
+TimeoutStartSec=120
+
+[Install]
+WantedBy=graphical.target
+ABHEALTHSERVICE
+
     # 自动检查通知脚本（用户级，有更新弹 zenity/notify-send）
     cat > /usr/local/bin/ming-boot-update-check << 'BOOTCHECKSCRIPT'
 #!/usr/bin/env bash
@@ -1674,7 +2880,7 @@ exec >> "${LOG}" 2>&1
 echo "[$(date '+%F %T')] Boot update check started"
 
 # 网络不通就退出，不阻塞；这个标记只由自动检查写入，供电源菜单判定。
-MING_UPDATE_BACKGROUND_CHECK=1 /usr/local/bin/ming-update check >/tmp/ming-update-check.log 2>&1
+MING_UPDATE_BACKGROUND_CHECK=1 /usr/local/bin/ming-ota-run check >/tmp/ming-update-check.log 2>&1
 rc=$?
 echo "[$(date '+%F %T')] ming-update check rc=${rc}"
 
@@ -1714,230 +2920,31 @@ BOOTCHECKSCRIPT
     systemctl daemon-reload 2>/dev/null || true
     systemctl enable ming-update-check.timer 2>/dev/null || true
     systemctl enable ming-update-boot-check.service 2>/dev/null || true
+    systemctl enable ming-ota-ab-health.service 2>/dev/null || true
     systemctl start ming-update-check.timer 2>/dev/null || true
 }
 
 deploy_gui_tool() {
-    echo "Deploying ming-update GUI (Chinese final)..."
+    echo "Deploying ming-update compatibility redirect..."
 
-    cat > /usr/local/bin/ming-update-gui << 'OTAGUI'
-#!/usr/bin/env bash
-set -uo pipefail
-
-readonly CACHE_DIR="/var/cache/ming-update"
-readonly USER_CACHE_DIR="${HOME}/.cache/ming-update"
-readonly CHECK_LOG="/tmp/ming-update-check.log"
-readonly DOWNLOAD_LOG="/tmp/ming-update-download.log"
-readonly INSTALL_LOG="/tmp/ming-update-install.log"
-
-have_zenity() { command -v zenity >/dev/null 2>&1; }
-
-manifest_file() {
-    if [[ -f "${CACHE_DIR}/update_info.json" ]]; then
-        printf '%s\n' "${CACHE_DIR}/update_info.json"
-    else
-        printf '%s\n' "${USER_CACHE_DIR}/update_info.json"
-    fi
-}
-
-log_tail() {
-    local file="$1"
-    if [[ -f "${file}" ]]; then
-        tail -n 80 "${file}"
-    else
-        echo "没有日志文件：${file}"
-    fi
-}
-
-show_info() {
-    if have_zenity; then
-        zenity --info --title="$1" --text="$2" --width=560 2>/dev/null || true
-    else
-        printf '%s\n%s\n' "$1" "$2"
-    fi
-}
-
-show_error() {
-    if have_zenity; then
-        zenity --error --title="$1" --text="$2" --width=660 2>/dev/null || true
-    else
-        printf '错误：%s\n%s\n' "$1" "$2" >&2
-    fi
-}
-
-ask_yes_no() {
-    if have_zenity; then
-        zenity --question --title="$1" --text="$2" --ok-label="${3:-确定}" --cancel-label="${4:-取消}" --width=580 2>/dev/null
-    else
-        printf '%s\n%s\n' "$1" "$2"
-        return 1
-    fi
-}
-
-run_with_progress() {
-    local title="$1"
-    local text="$2"
-    local log_file="$3"
-    shift 3
-
-    : > "${log_file}"
-    if have_zenity; then
-        (
-            echo "10"
-            echo "# ${text}"
-            "$@" > "${log_file}" 2>&1
-            rc=$?
-            echo "${rc}" > "${log_file}.rc"
-            echo "100"
-            echo "# 完成"
-        ) | zenity --progress --title="${title}" --text="${text}" --percentage=0 --auto-close --no-cancel --width=480 2>/dev/null || true
-        return "$(cat "${log_file}.rc" 2>/dev/null || echo 1)"
-    fi
-
-    "$@" > "${log_file}" 2>&1
-}
-
-check_update_gui() {
-    if ! run_with_progress "检查更新" "正在检查 Ming OS 更新..." "${CHECK_LOG}" /usr/local/bin/ming-update check; then
-        show_error "检查更新失败" "无法完成更新检查。\n\n日志：\n$(log_tail "${CHECK_LOG}")"
-        return 1
-    fi
-
-    local manifest
-    manifest=$(manifest_file)
-    if [[ ! -f "${manifest}" ]]; then
-        show_info "已是最新版本" "当前没有可安装更新。\n\n日志：\n$(log_tail "${CHECK_LOG}")"
-        return 0
-    fi
-
-    local version notes ready
-    version=$(jq -r '.version // .latest_version // "unknown"' "${manifest}" 2>/dev/null || echo "unknown")
-    notes=$(jq -r '.release_notes // .message // "暂无更新说明。"' "${manifest}" 2>/dev/null || echo "暂无更新说明。")
-    ready=$(jq -r '.ready // true' "${manifest}" 2>/dev/null || echo "true")
-    if [[ "${ready}" != "true" ]]; then
-        show_info "更新尚未就绪" "服务器已登记版本 ${version}，但下载包仍在准备或校验中。\n\n${notes}"
-        return 0
-    fi
-
-    if ask_yes_no "发现新版本" "发现 Ming OS ${version}。\n\n${notes}\n\n是否现在下载？" "下载" "稍后"; then
-        download_update_gui
-    fi
-}
-
-download_update_gui() {
-    if ! run_with_progress "下载更新" "正在下载并校验更新包..." "${DOWNLOAD_LOG}" /usr/local/bin/ming-update download; then
-        show_error "下载失败" "更新没有下载完成。\n\n日志：\n$(log_tail "${DOWNLOAD_LOG}")"
-        return 1
-    fi
-    if ask_yes_no "下载完成" "更新已下载并校验完成。\n\n是否写入 OTA 启动项？" "安装" "稍后"; then
-        install_update_gui
-    else
-        show_info "下载完成" "你可以稍后重新打开系统更新并选择安装。"
-    fi
-}
-
-install_update_gui() {
-    if ! ask_yes_no "安装更新" "安装会写入 GRUB OTA 启动项，之后需要重启并选择 Ming OS OTA Installer。\n\n是否继续？" "继续" "取消"; then
-        return 0
-    fi
-
-    : > "${INSTALL_LOG}"
-    local rc=1
-    if command -v pkexec >/dev/null 2>&1; then
-        pkexec /usr/local/bin/ming-update install > "${INSTALL_LOG}" 2>&1
-        rc=$?
-    elif command -v sudo >/dev/null 2>&1; then
-        sudo /usr/local/bin/ming-update install > "${INSTALL_LOG}" 2>&1
-        rc=$?
-    else
-        /usr/local/bin/ming-update install > "${INSTALL_LOG}" 2>&1
-        rc=$?
-    fi
-
-    if [[ ${rc} -eq 0 ]]; then
-        show_info "安装准备完成" "OTA 启动项已写入。\n\n重启后在 GRUB 中选择 Ming OS OTA Installer。"
-    else
-        show_error "安装失败" "无法写入 OTA 启动项。\n\n日志：\n$(log_tail "${INSTALL_LOG}")"
-    fi
-    return "${rc}"
-}
-
-main_menu() {
-    if ! have_zenity; then
-        /usr/local/bin/ming-update "${1:-check}"
-        return $?
-    fi
-
-    while true; do
-        local choice
-        choice=$(zenity --list \
-            --title="Ming OS 更新管理器" \
-            --text="请选择操作" \
-            --column="操作" --column="说明" \
-            "检查更新" "检查是否有新版本" \
-            "下载更新" "下载并校验已发现的更新" \
-            "安装更新" "写入 OTA 启动项" \
-            "查看状态" "显示当前更新状态" \
-            --width=560 --height=360 \
-            --ok-label="执行" --cancel-label="退出" 2>/dev/null)
-        [[ $? -eq 0 ]] || break
-        case "${choice}" in
-            "检查更新") check_update_gui ;;
-            "下载更新") download_update_gui ;;
-            "安装更新") install_update_gui ;;
-            "查看状态")
-                local status_text
-                status_text=$(/usr/local/bin/ming-update status 2>&1)
-                show_info "更新状态" "${status_text}"
-                ;;
-        esac
-    done
-}
-
-case "${1:-menu}" in
-    menu) main_menu ;;
-    check) check_update_gui ;;
-    download) download_update_gui ;;
-    install) install_update_gui ;;
-    *) echo "用法：ming-update-gui [menu|check|download|install]"; exit 1 ;;
-esac
-OTAGUI
-
-    chmod +x /usr/local/bin/ming-update-gui
-    bash -n /usr/local/bin/ming-update-gui
-
-    # Keep old launchers working without retaining a second, divergent update
-    # workflow.  All visible update choices now live in Ming Settings.
     cat > /usr/local/bin/ming-update-gui << 'OTAGUIREDIRECT'
 #!/usr/bin/env bash
-# Ming OS 更新管理器（兼容入口；实际界面统一位于 Ming 设置中心）
-# 系统更新兼容入口：统一跳转到铭设置的系统更新页。
+# Compatibility command: the only update UI lives in Ming Settings.
 exec /usr/local/bin/ming-control-center --page update "$@"
 OTAGUIREDIRECT
     chmod +x /usr/local/bin/ming-update-gui
     bash -n /usr/local/bin/ming-update-gui
 
-    cat > /usr/share/applications/ming-update.desktop << DESKTOPFILE
-[Desktop Entry]
-Name=系统更新
-Name[zh_CN]=系统更新
-Comment=检查并安装 Ming OS 更新
-Comment[zh_CN]=检查并安装 Ming OS 系统更新
-Exec=/usr/local/bin/ming-control-center --page update
-Icon=ming-update-icon
-Terminal=false
-Type=Application
-Categories=System;Settings;
-Keywords=update;upgrade;system;
-StartupNotify=true
-NoDisplay=true
-DESKTOPFILE
-
-    mkdir -p "/home/${MING_USER}/Desktop"
-    cp /usr/share/applications/ming-update.desktop "/home/${MING_USER}/Desktop/"
-    chown "${MING_USER}:${MING_USER}" "/home/${MING_USER}/Desktop/ming-update.desktop"
-    chmod +x "/home/${MING_USER}/Desktop/ming-update.desktop"
+    # Remove standalone launchers left by older rootfs builds and users.
+    rm -f /usr/share/applications/ming-update.desktop
+    rm -f "/home/${MING_USER}/Desktop/ming-update.desktop"
+    rm -f /home/*/Desktop/ming-update.desktop
+    rm -f /home/*/.config/plank/dock1/launchers/ming-update.dockitem
+    rm -f /etc/skel/Desktop/ming-update.desktop
+    rm -f /etc/skel/.config/plank/dock1/launchers/ming-update.dockitem
+    rm -f /usr/share/applications/ming-dock-ming-update.desktop
 }
+
 
 create_version_file() {
     echo "Creating Ming OS version files..."
@@ -1966,7 +2973,10 @@ RELEASEFILE
 main() {
     echo "=====> [06_ota_update] Deploying OTA update system <====="
     install_ota_dependencies
+    deploy_ota_release_trust
     deploy_ota_backup_engine
+    deploy_ota_ab_engine
+    deploy_ota_bundle_engine
     deploy_ota_cli
     deploy_systemd_services
     deploy_gui_tool
