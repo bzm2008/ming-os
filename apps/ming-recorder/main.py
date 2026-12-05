@@ -13,7 +13,8 @@ gi.require_version('Gdk', '4.0')
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
 from lib.capture import Capture
-from lib.portal import CaptureCancelled
+from lib.portal import CaptureCancelled, explicit_x11
+from lib.profiles import PROFILES
 from lib.screenshot import save_screenshot
 from lib.timeline import FPS, MltBackend, Timeline
 
@@ -125,6 +126,12 @@ class Recorder(Gtk.Application):
         self.audio.update_property([Gtk.AccessibleProperty.LABEL], ['录屏声音输入'])
         audio_row.append(self.audio)
         self.record_options.append(audio_row)
+        quality_row = Gtk.Box(spacing=8)
+        quality_row.append(self.label('画质'))
+        self.quality = Gtk.DropDown.new_from_strings([profile.label for profile in PROFILES])
+        self.quality.update_property([Gtk.AccessibleProperty.LABEL], ['录屏画质'])
+        quality_row.append(self.quality)
+        self.record_options.append(quality_row)
         self.record_note = self.label(
             '可在系统窗口选择显示器或窗口。声音仅在你选择后录制；文件只保存到本机。', 'subtle')
         self.record_note.set_wrap(True)
@@ -142,10 +149,13 @@ class Recorder(Gtk.Application):
         self.screenshot_options.append(shot_note)
         self.screenshot_options.set_visible(False)
         choices.append(self.screenshot_options)
-        self.x11_fallback = Gtk.CheckButton(label='允许 X11 备用截取（录屏为整个桌面）')
-        self.x11_fallback.set_tooltip_text('仅当系统授权服务不可用时生效。拒绝授权或取消不会触发。')
-        self.x11_fallback.set_visible(os.getenv('XDG_SESSION_TYPE') == 'x11'
-                                      and bool(os.getenv('DISPLAY')) and not os.getenv('WAYLAND_DISPLAY'))
+        self.x11_fallback = Gtk.ToggleButton()
+        self.x11_fallback.set_halign(Gtk.Align.START)
+        self.x11_fallback.add_css_class('x11-fallback')
+        self.x11_fallback.connect('toggled', self.update_x11_fallback)
+        self.x11_fallback.set_tooltip_text('仅在系统授权服务不可用时生效。拒绝授权或取消不会触发。录屏备用方式会录下整个桌面。')
+        self.x11_fallback.set_visible(explicit_x11())
+        self.update_x11_fallback(self.x11_fallback)
         choices.append(self.x11_fallback)
         page.append(choices)
 
@@ -235,6 +245,11 @@ class Recorder(Gtk.Application):
         page.append(editor)
         return page
 
+    @staticmethod
+    def update_x11_fallback(button):
+        state = '本次已允许' if button.get_active() else '本次未允许'
+        button.set_label(f'X11 备用截取（录屏为整个桌面）：{state}')
+
     def update_mode(self, *_):
         recording = self.record_mode.get_active()
         self.record_options.set_visible(recording)
@@ -314,6 +329,7 @@ class Recorder(Gtk.Application):
         self.record_mode.set_sensitive(not busy)
         self.screenshot_mode.set_sensitive(not busy)
         self.audio.set_sensitive(not busy)
+        self.quality.set_sensitive(not busy)
         self.x11_fallback.set_sensitive(not busy)
         self.screenshot_scope.set_sensitive(not busy)
         recording_mode = self.record_mode.get_active()
@@ -359,7 +375,8 @@ class Recorder(Gtk.Application):
             self.x11_fallback.set_active(False)
             self.capture = Capture(RECORD_DIR / name,
                                    lambda error: GLib.idle_add(self.record_error, error),
-                                   audio=audio, allow_x11_fallback=fallback)
+                                   audio=audio, allow_x11_fallback=fallback,
+                                   quality=PROFILES[self.quality.get_selected()].key)
             self.capture.start()
         except Exception as error:
             self.record_error(str(error))
@@ -391,8 +408,9 @@ class Recorder(Gtk.Application):
         try:
             frame = self.capture.preview_frame()
             if frame:
-                self.show_preview(Gdk.MemoryTexture.new(480, 270, Gdk.MemoryFormat.R8G8B8A8,
-                                                        frame, 480 * 4))
+                width, height = self.capture.profile.preview_size
+                self.show_preview(Gdk.MemoryTexture.new(width, height, Gdk.MemoryFormat.R8G8B8A8,
+                                                        frame, width * 4))
         except (TypeError, ValueError, GLib.Error):
             logging.exception('Unable to display recording preview')
         labels = {'starting': '等待确认', 'recording': '● 录屏中', 'paused': '已暂停',

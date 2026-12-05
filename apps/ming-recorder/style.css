@@ -35,3 +35,6 @@
 .recorder-root .clip-list row:selected { background: #d1eadb; color: @ink; }
 .recorder-root .empty-timeline { color: @muted; padding: 14px 9px; }
 .recorder-root .statusbar { background-color: @surface; color: @muted; padding: 9px 16px; border-top: 1px solid @line; }
+.recorder-root .x11-fallback:checked {
+  background: @action; border-color: @action; color: white; text-shadow: none;
+}

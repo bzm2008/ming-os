@@ -1,6 +1,7 @@
 import os
 import time
 import uuid
+from xml.etree import ElementTree
 
 from gi.repository import Gio, GLib
 
@@ -10,6 +11,8 @@ SCREENCAST = 'org.freedesktop.portal.ScreenCast'
 SCREENSHOT = 'org.freedesktop.portal.Screenshot'
 REQUEST = 'org.freedesktop.portal.Request'
 SESSION = 'org.freedesktop.portal.Session'
+PROPERTIES = 'org.freedesktop.DBus.Properties'
+INTROSPECTABLE = 'org.freedesktop.DBus.Introspectable'
 UNAVAILABLE = {'ServiceUnknown', 'NameHasNoOwner', 'UnknownInterface', 'UnknownMethod', 'UnknownProperty'}
 
 
@@ -64,10 +67,25 @@ class PortalRequest:
                 break
             self.context.iteration(False)
 
+    def _interface_confirmed_missing(self):
+        # Debian's portal can report InvalidArgs ("no such interface") for
+        # GetAll rather than UnknownInterface. The message is localized; use
+        # the same object's introspection to distinguish absence from bad args.
+        try:
+            xml, = self.connection.call_sync(
+                BUS, ROOT, INTROSPECTABLE, 'Introspect', None,
+                GLib.VariantType.new('(s)'), Gio.DBusCallFlags.NONE, 3000, None,
+            ).unpack()
+            node = ElementTree.fromstring(xml)
+        except (GLib.Error, ElementTree.ParseError):
+            return False
+        interfaces = {element.get('name') for element in node.findall('interface')}
+        return node.tag == 'node' and PROPERTIES in interfaces and self.interface not in interfaces
+
     def properties(self):
         try:
             properties, = self.connection.call_sync(
-                BUS, ROOT, 'org.freedesktop.DBus.Properties', 'GetAll',
+                BUS, ROOT, PROPERTIES, 'GetAll',
                 GLib.Variant('(s)', (self.interface,)), GLib.VariantType.new('(a{sv})'),
                 Gio.DBusCallFlags.NONE, 5000, None,
             ).unpack()
@@ -76,10 +94,12 @@ class PortalRequest:
                 raise PortalUnavailable('The desktop portal does not provide this capture interface.')
             return properties
         except GLib.Error as error:
-            if Gio.DBusError.get_remote_error(error) in {
-                f'org.freedesktop.DBus.Error.{name}' for name in UNAVAILABLE
-            }:
+            remote = Gio.DBusError.get_remote_error(error)
+            if remote in {f'org.freedesktop.DBus.Error.{name}' for name in UNAVAILABLE}:
                 raise PortalUnavailable('The desktop capture portal is unavailable.') from error
+            if (remote == 'org.freedesktop.DBus.Error.InvalidArgs'
+                    and self._interface_confirmed_missing()):
+                raise PortalUnavailable('The desktop portal does not provide this capture interface.') from error
             raise
 
     def request(self, method, signature, args, options):

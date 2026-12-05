@@ -4,7 +4,7 @@ import tempfile
 from pathlib import Path
 
 
-def recording_command(output, *, audio=True):
+def recording_command(output, *, audio=True, variable_rate=False):
     return [
         'ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
         '-f', 'matroska', '-probesize', '32768', '-analyzeduration', '100000',
@@ -14,6 +14,7 @@ def recording_command(output, *, audio=True):
         '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '20',
         '-pix_fmt', 'yuv420p', '-threads:v', '2',
         *(['-c:a', 'aac', '-b:a', '128k'] if audio else []),
+        *(['-fps_mode', 'vfr'] if variable_rate else []),
         '-movflags', '+faststart', '-f', 'mp4', str(output),
     ]
 
@@ -49,11 +50,11 @@ class OutputFile:
 
 
 class Encoder:
-    def __init__(self, output, *, audio=True):
+    def __init__(self, output, *, audio=True, variable_rate=False):
         self.log = tempfile.TemporaryFile()
         try:
             self.process = subprocess.Popen(
-                recording_command(output, audio=audio), stdin=subprocess.PIPE,
+                recording_command(output, audio=audio, variable_rate=variable_rate), stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL, stderr=self.log,
             )
         except BaseException:

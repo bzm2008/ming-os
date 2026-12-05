@@ -158,13 +158,14 @@ def test_audio_respects_only_explicit_choices(capture_module, tmp_path, monkeypa
         capture_module.Capture(tmp_path / 'out.mp4', Mock(), audio='none', audio_device='mic.USB')
 
 
+@pytest.mark.parametrize('quality', ['standard', 'light'])
 @pytest.mark.parametrize('portal_error,env_type,permit', [
     ('denied', 'x11', True),
     ('cancelled', 'x11', True),
     ('unavailable', 'wayland', True),
     ('unavailable', 'x11', False),
 ])
-def test_recording_cannot_fallback_without_permission(capture_module, tmp_path, monkeypatch, portal_error, env_type, permit):
+def test_recording_cannot_fallback_without_permission(capture_module, tmp_path, monkeypatch, portal_error, env_type, permit, quality):
     from lib.portal import CaptureCancelled, CaptureDenied, PortalUnavailable
     monkeypatch.setenv('XDG_SESSION_TYPE', env_type)
     monkeypatch.setenv('DISPLAY', ':100')
@@ -176,7 +177,7 @@ def test_recording_cannot_fallback_without_permission(capture_module, tmp_path, 
     encoder = Mock(side_effect=AssertionError('recording was not authorized'))
     monkeypatch.setattr(capture_module, 'Encoder', encoder)
     on_error = Mock()
-    capture = capture_module.Capture(tmp_path / 'out.mp4', on_error, allow_x11_fallback=permit)
+    capture = capture_module.Capture(tmp_path / 'out.mp4', on_error, allow_x11_fallback=permit, quality=quality)
     capture.start()
     capture.thread.join(timeout=4)
     assert not capture.thread.is_alive()
