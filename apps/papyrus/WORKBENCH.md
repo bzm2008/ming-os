@@ -3,7 +3,7 @@
 与原有的 Okular / Qt PDF 助手并行。工作台可从空白创建文字、演示、表格、PDF，在本机保存和搜索历史，编辑草稿，导出原生 Office 文件或 PDF。底部对话调用 Ming OS 现有的系统 Scallion 服务，明确的生成请求才创建草稿；问题只回答。AI 无权直接覆盖原稿。勾选附送草稿后，才会把当前已保存的草稿发给 Scallion；每次只授权一个请求。
 
 ## 预览安装
-- 从一个已更新的 Ming OS 桌面会话安装 `sudo apt install ./ming-papyrus-workbench_0.1.0~preview3_all.deb`。
+- 从一个已更新的 Ming OS 桌面会话安装 `sudo apt install ./ming-papyrus-workbench_0.1.0~preview4_all.deb`。
 - 应用抽屉打开 Papyrus。更新了本分支 `ming-settings.py` 的系统可从「Ming 设置 → 账户 → Scallion 账户」启动登录窗口。未更新设置的旧系统也可直接从应用抽屉打开同一「Scallion 账户」窗口。
 - 登录由 Scallion 网页批准；工作台不读或存账号密码、长期凭据。旧 PDF 助手的摘要和批注也复用同一 Scallion 通道。
 - 预览的铭荼工具需要同时运行本分支的 Ming Agent；旧发行包不会自动多出新工具。单独安装 Papyrus 不改铭荼本身的其他功能，也不改构建镜像的默认软件。
@@ -53,3 +53,7 @@ Excel 仅允许程序按指定列生成 SUM；模型给出的公式文本按文�
 ### 创作工作台预览
 
 首页提供可选的「创作工作台…」，原办公编辑流程保持可用。设计编辑、素材复用、Scallion 对话、OpenDesign 对接边界及铭荼本地接口请见 [创作工作台](design-studio/README.md)。
+
+### Ming OS 系统更新交付
+
+从同一源码生成版本化 Debian 包及本地 APT 交付候选，不加入应用自更新器。见 [Papyrus 随 Ming OS 更新](SYSTEM-OTA.md)；本地候选不是已经签名或发布的系统更新。

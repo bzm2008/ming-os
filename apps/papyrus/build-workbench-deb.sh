@@ -1,8 +1,23 @@
 #!/bin/sh
 # Build an opt-in Debian package; does not install anything or modify an ISO.
 set -eu
+version=0.1.0~preview4
+if [ "${1:-}" = "--version" ]; then
+    [ "$#" -ge 3 ] || { echo "--version needs a Debian version and a verified wheel" >&2; exit 2; }
+    version=$2
+    shift 2
+fi
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
-    echo "Usage: $0 VERIFIED_PYTHON_PPTX_WHEEL [OUTPUT_DIRECTORY]" >&2
+    echo "Usage: $0 [--version VERSION] VERIFIED_PYTHON_PPTX_WHEEL [OUTPUT_DIRECTORY]" >&2
+    exit 2
+fi
+# Keep filenames and the signed OTA's exact APT selectors unambiguous; no epochs.
+case "$version" in
+    ""|*[!0-9A-Za-z.+~_-]*|*-|*+)
+        echo "Invalid Papyrus Debian version: $version" >&2; exit 2 ;;
+esac
+if ! dpkg --validate-version "$version"; then
+    echo "Invalid Papyrus Debian version: $version" >&2
     exit 2
 fi
 wheel=$(realpath "$1")
@@ -16,9 +31,9 @@ chmod 755 "$stage"
 install -d "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/share/ming-papyrus/workbench" \
     "$stage/usr/share/ming-papyrus/design-studio/static" "$stage/usr/share/ming-papyrus/lib" "$stage/usr/share/ming-papyrus/vendor" \
     "$stage/usr/share/applications" "$stage/usr/share/doc/ming-papyrus-workbench"
-cat > "$stage/DEBIAN/control" <<'CONTROL'
-Package: ming-papyrus-workbench
-Version: 0.1.0~preview3
+{
+printf 'Package: ming-papyrus-workbench\nVersion: %s\n' "$version"
+cat <<'CONTROL'
 Architecture: all
 Section: office
 Priority: optional
@@ -30,12 +45,14 @@ Description: Papyrus Office and PDF draft workbench for Ming OS
  Create and manage local editable Office and PDF drafts. Use the existing
  Ming OS Scallion session for conversational document generation.
 CONTROL
+} > "$stage/DEBIAN/control"
 install -m 0644 design-studio/engine.py design-studio/serve.py design-studio/DESIGN.md "$stage/usr/share/ming-papyrus/design-studio/"
 install -m 0644 design-studio/static/* "$stage/usr/share/ming-papyrus/design-studio/static/"
 install -m 0644 workbench/*.py "$stage/usr/share/ming-papyrus/workbench/"
 install -m 0644 lib/*.py "$stage/usr/share/ming-papyrus/lib/"
 install -m 0644 papyrus-main.py "$stage/usr/share/ming-papyrus/"
 install -m 0644 WORKBENCH.md "$stage/usr/share/doc/ming-papyrus-workbench/README.md"
+install -m 0644 SYSTEM-OTA.md "$stage/usr/share/doc/ming-papyrus-workbench/"
 install -m 0644 papyrus-workbench.desktop papyrus-sca-account.desktop "$stage/usr/share/applications/"
 # Pin a pure-Python wheel because Trixie provides the runtime deps, but not python3-pptx.
 # Its license and metadata are included with the wheel, in vendor/*.dist-info.
@@ -52,4 +69,4 @@ cat > "$stage/usr/bin/papyrus-sca-account" <<'WRAPPER'
 exec /usr/bin/papyrus-workbench account
 WRAPPER
 chmod 755 "$stage/usr/bin/papyrus-workbench" "$stage/usr/bin/papyrus-sca-account"
-dpkg-deb --root-owner-group --build "$stage" "$out/ming-papyrus-workbench_0.1.0~preview3_all.deb"
+dpkg-deb --root-owner-group --build "$stage" "$out/ming-papyrus-workbench_${version}_all.deb"
