@@ -31,7 +31,7 @@ android {
         val updateUrlsRaw = (project.findProperty("mingUpdateManifestUrls") as String?)
             ?: System.getenv("MING_TEA_UPDATE_URLS")
             ?: legacyUpdateUrl
-            ?: "https://gitee.com/bai-sca/ming-tea-updates/raw/main/latest.json,https://sca-hub.cn/api/ming-tea/update"
+            ?: "https://gitee.com/bai-sca/ming-tea-updates/raw/main/latest.json,https://github.com/bzm2008/ming-os/releases/download/ming-tea-preview/latest.json,https://sca-hub.cn/api/ming-tea/update"
         val updateUrls = updateUrlsRaw.split(',').map(String::trim).filter(String::isNotEmpty).distinct()
         require(updateUrls.isNotEmpty() && updateUrls.all { value ->
             val updateUri = URI(value)

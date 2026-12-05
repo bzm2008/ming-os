@@ -9,9 +9,9 @@ class MingScaClientTest {
     @Test
     fun updaterAcceptsOrderedManifestSourcesAndLegacySingleUrl() {
         assertEquals(
-            listOf("https://gitee.example/latest.json", "https://sca.example/update"),
+            listOf("https://gitee.example/latest.json", "https://github.example/latest.json", "https://sca.example/update"),
             MingUpdateChecker.parseManifestUrls(
-                "https://gitee.example/latest.json, https://sca.example/update, https://gitee.example/latest.json",
+                "https://gitee.example/latest.json, https://github.example/latest.json, https://sca.example/update, https://gitee.example/latest.json",
                 "https://legacy.example/update"
             ).map { it.toString().trimEnd('/') }
         )
@@ -19,6 +19,13 @@ class MingScaClientTest {
             listOf("https://legacy.example/update"),
             MingUpdateChecker.parseManifestUrls("", "https://legacy.example/update").map { it.toString().trimEnd('/') }
         )
+    }
+
+    @Test
+    fun updaterOrdersVersionsAndPreviewPrecedence() {
+        assertEquals(1, MingUpdateChecker.compareVersions("1.3.0-preview.2", "1.2.9"))
+        assertEquals(-1, MingUpdateChecker.compareVersions("1.2.0-preview", "1.2.0"))
+        assertEquals(0, MingUpdateChecker.compareVersions("v1.2.0", "1.2.0"))
     }
 
     @Test

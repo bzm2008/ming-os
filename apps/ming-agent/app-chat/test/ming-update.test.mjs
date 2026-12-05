@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { checkMingUpdate, compareVersions, downloadMingUpdate, installerArguments, linuxInstallerCommand, targetKey, manifestUrlFromEnv, manifestUrlsFromEnv, DEFAULT_MANIFEST_URL, DEFAULT_MIRROR_MANIFEST_URL } from '../ming-update.mjs';
+import { checkMingUpdate, compareVersions, downloadMingUpdate, installerArguments, linuxInstallerCommand, targetKey, manifestUrlFromEnv, manifestUrlsFromEnv, DEFAULT_MANIFEST_URL, DEFAULT_MIRROR_MANIFEST_URL, DEFAULT_GITHUB_PREVIEW_MANIFEST_URL } from '../ming-update.mjs';
 import { signReleaseManifest } from '../../lib/release-manifest.mjs';
 
 const keys = generateKeyPairSync('ed25519', {privateKeyEncoding: {type: 'pkcs8', format: 'pem'},
@@ -41,6 +41,24 @@ test('download returns only verified packages and removes a corrupt or oversized
     assert.equal(options.redirect, 'error');
     return new Response(bytes);
   }});
+  assert.deepEqual(await readFile(file), bytes);
+});
+
+test('GitHub preview download can fall back to the signed production asset URL after a mirror failure', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'ming-update-github-fallback-'));
+  t.after(() => rm(directory, {recursive: true, force: true}));
+  const bytes = Buffer.from('verified preview package');
+  const calls = [];
+  const update = {status: 'update_available', target: 'darwin-aarch64',
+    url: 'https://github.com/bzm2008/ming-os/releases/download/ming-tea-preview/Ming-Tea.dmg',
+    downloadFallbackUrl: 'https://sca-hub.cn/downloads/ming-tea/Ming-Tea.dmg', size: bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex')};
+  const file = await downloadMingUpdate(update, directory, {fetchImpl: async url => {
+    calls.push(url);
+    if (calls.length === 1) throw new TypeError('GitHub mirror unavailable');
+    return new Response(bytes);
+  }});
+  assert.deepEqual(calls, [update.url, update.downloadFallbackUrl]);
   assert.deepEqual(await readFile(file), bytes);
 });
 
@@ -85,21 +103,59 @@ const manifest = signReleaseManifest({
 test('版本比较与平台映射稳定', () => {
   assert.equal(compareVersions('1.2.0', '1.1.9'), 1);
   assert.equal(compareVersions('v1.2.0', '1.2.0'), 0);
+  assert.equal(compareVersions('1.3.0-preview.2', '1.2.9'), 1);
+  assert.equal(compareVersions('1.2.0-preview', '1.2.0'), -1);
   assert.equal(targetKey('darwin', 'arm64'), 'darwin-aarch64');
 });
 
-test('默认检查清单优先来自 Gitee，主站作为回退，允许显式覆盖', () => {
+test('Gitee and GitHub are compared by version while direct production is only the last fallback', async () => {
+  const giteeManifest = signReleaseManifest({...manifest, version: '1.2.0'}, keys.privateKey);
+  const githubManifest = signReleaseManifest({...manifest, version: '1.3.0-preview'}, keys.privateKey);
+  const calls = [];
+  const result = await checkMingUpdate({
+    env: {MING_TEA_UPDATE_URLS: 'https://gitee.test/latest.json,https://github.com/bzm2008/ming-os/releases/download/ming-tea-preview/latest.json,https://sca.test/update', MING_TEA_UPDATE_PUBLIC_KEY: keys.publicKey},
+    currentVersion: '1.1.0', platform: 'darwin', arch: 'arm64',
+    fetchImpl: async url => {
+      calls.push(url.href);
+      if (url.hostname === 'gitee.test') return Response.json(giteeManifest);
+      if (url.hostname === 'github.com') return Response.json(githubManifest);
+      throw new Error('production is only queried after both mirrors fail');
+    },
+  });
+  assert.equal(result.latestVersion, '1.3.0-preview');
+  assert.equal(result.sourceUrl, 'https://github.com/bzm2008/ming-os/releases/download/ming-tea-preview/latest.json');
+  assert.equal(result.url, 'https://github.com/bzm2008/ming-os/releases/download/ming-tea-preview/ming-tea.dmg');
+  assert.equal(result.downloadFallbackUrl, manifest.platforms['darwin-aarch64'].url);
+  assert.equal(calls.length, 2);
+});
+
+test('production is consulted after both Gitee and GitHub are unavailable', async () => {
+  const calls = [];
+  const result = await checkMingUpdate({
+    env: {MING_TEA_UPDATE_URLS: 'https://gitee.test/latest.json,https://github.test/latest.json,https://sca.test/update', MING_TEA_UPDATE_PUBLIC_KEY: keys.publicKey},
+    currentVersion: '1.0.0', platform: 'darwin', arch: 'arm64',
+    fetchImpl: async url => {
+      calls.push(url.hostname);
+      if (url.hostname !== 'sca.test') throw new TypeError('mirror unavailable');
+      return Response.json(manifest);
+    },
+  });
+  assert.equal(result.sourceUrl, 'https://sca.test/update');
+  assert.deepEqual(calls, ['gitee.test', 'github.test', 'sca.test']);
+});
+
+test('默认检查清单顺序为 Gitee、GitHub 预览和主站，允许显式覆盖', () => {
   assert.equal(manifestUrlFromEnv({}), DEFAULT_MIRROR_MANIFEST_URL);
-  assert.deepEqual(manifestUrlsFromEnv({}), [DEFAULT_MIRROR_MANIFEST_URL, DEFAULT_MANIFEST_URL]);
+  assert.deepEqual(manifestUrlsFromEnv({}), [DEFAULT_MIRROR_MANIFEST_URL, DEFAULT_GITHUB_PREVIEW_MANIFEST_URL, DEFAULT_MANIFEST_URL]);
   assert.match(DEFAULT_MANIFEST_URL, /^https:\/\/sca-hub\.cn\//u);
   assert.equal(manifestUrlFromEnv({MING_TEA_UPDATE_MANIFEST_URL: 'https://example.test/update'}), 'https://example.test/update');
   assert.deepEqual(manifestUrlsFromEnv({MING_TEA_UPDATE_URLS: 'https://a.test/latest.json, https://b.test/latest.json'}), ['https://a.test/latest.json', 'https://b.test/latest.json']);
 });
 
-test('Gitee 不可达时回退主站并标记实际来源', async () => {
+test('Gitee 不可达时回退 GitHub 预览并标记实际来源', async () => {
   const calls = [];
   const result = await checkMingUpdate({
-    env: {MING_TEA_UPDATE_URLS: 'https://gitee.test/latest.json,https://sca.test/update', MING_TEA_UPDATE_PUBLIC_KEY: keys.publicKey},
+    env: {MING_TEA_UPDATE_URLS: 'https://gitee.test/latest.json,https://github.test/latest.json,https://sca.test/update', MING_TEA_UPDATE_PUBLIC_KEY: keys.publicKey},
     currentVersion: '1.0.0', platform: 'darwin', arch: 'arm64',
     fetchImpl: async url => {
       calls.push(url.href);
@@ -108,20 +164,20 @@ test('Gitee 不可达时回退主站并标记实际来源', async () => {
     },
   });
   assert.equal(result.status, 'update_available');
-  assert.equal(result.sourceUrl, 'https://sca.test/update');
+  assert.equal(result.sourceUrl, 'https://github.test/latest.json');
   assert.equal(result.fallbackUsed, true);
-  assert.deepEqual(calls, ['https://gitee.test/latest.json', 'https://sca.test/update']);
+  assert.deepEqual(calls, ['https://gitee.test/latest.json', 'https://github.test/latest.json']);
 });
 
-test('Gitee 签名无效时回退主站', async () => {
+test('Gitee 签名无效时回退 GitHub 预览', async () => {
   let calls = 0;
   const result = await checkMingUpdate({
-    env: {MING_TEA_UPDATE_URLS: 'https://gitee.test/latest.json,https://sca.test/update', MING_TEA_UPDATE_PUBLIC_KEY: keys.publicKey},
+    env: {MING_TEA_UPDATE_URLS: 'https://gitee.test/latest.json,https://github.test/latest.json,https://sca.test/update', MING_TEA_UPDATE_PUBLIC_KEY: keys.publicKey},
     currentVersion: '1.0.0', platform: 'darwin', arch: 'arm64',
     fetchImpl: async () => ({ok: true, json: async () => calls++ === 0 ? {...manifest, manifest_signature: 'b'.repeat(86)} : manifest}),
   });
   assert.equal(result.status, 'update_available');
-  assert.equal(result.sourceUrl, 'https://sca.test/update');
+  assert.equal(result.sourceUrl, 'https://github.test/latest.json');
   assert.equal(result.fallbackUsed, true);
 });
 
@@ -133,7 +189,7 @@ test('主源清单停在当前版本时仍可发现主站的新版本', async ()
   });
   assert.equal(result.status, 'update_available');
   assert.equal(result.latestVersion, '1.3.0');
-  assert.equal(result.sourceUrl, DEFAULT_MANIFEST_URL);
+  assert.equal(result.sourceUrl, DEFAULT_GITHUB_PREVIEW_MANIFEST_URL);
   assert.equal(result.fallbackUsed, true);
 });
 

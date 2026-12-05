@@ -21,7 +21,9 @@ import java.util.concurrent.TimeUnit
 
 internal data class MingUpdateResult(
     val message: String,
+    val latestVersion: String? = null,
     val actionUrl: HttpUrl? = null,
+    val fallbackUrl: HttpUrl? = null,
     val sha256: String? = null,
     val verified: Boolean = false,
     val size: Long? = null,
@@ -45,30 +47,39 @@ internal class MingUpdateChecker(
         val file = File.createTempFile("ming-tea-", ".apk", directory)
         var valid = false
         try {
-            val hash = MessageDigest.getInstance("SHA-256")
-            var received = 0L
-            val request = Request.Builder().url(url).header("Accept-Encoding", "identity").build()
-            downloadHttp.newCall(request).execute().use { response ->
-                val body = response.body
-                if (!response.isSuccessful || body == null) throw IOException("更新包下载失败")
-                body.byteStream().use { input ->
-                    file.outputStream().use { output ->
-                        val bytes = ByteArray(64 * 1024)
-                        while (true) {
-                            val count = input.read(bytes)
-                            if (count == -1) break
-                            received += count
-                            if (received > expectedSize) throw IOException("更新包大小与签名清单不符")
-                            hash.update(bytes, 0, count)
-                            output.write(bytes, 0, count)
+            var lastError: IOException? = null
+            for (downloadUrl in listOfNotNull(url, update.fallbackUrl).distinct()) {
+                try {
+                    val hash = MessageDigest.getInstance("SHA-256")
+                    var received = 0L
+                    val request = Request.Builder().url(downloadUrl).header("Accept-Encoding", "identity").build()
+                    downloadHttp.newCall(request).execute().use { response ->
+                        val body = response.body
+                        if (!response.isSuccessful || body == null) throw IOException("更新包下载失败")
+                        body.byteStream().use { input ->
+                            file.outputStream().use { output ->
+                                val bytes = ByteArray(64 * 1024)
+                                while (true) {
+                                    val count = input.read(bytes)
+                                    if (count == -1) break
+                                    received += count
+                                    if (received > expectedSize) throw IOException("更新包大小与签名清单不符")
+                                    hash.update(bytes, 0, count)
+                                    output.write(bytes, 0, count)
+                                }
+                            }
                         }
                     }
+                    val digest = hash.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                    if (received != expectedSize || digest != update.sha256) throw IOException("更新包校验失败")
+                    valid = true
+                    return@withContext file
+                } catch (error: IOException) {
+                    lastError = error
+                    file.delete()
                 }
             }
-            val digest = hash.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
-            if (received != expectedSize || digest != update.sha256) throw IOException("更新包校验失败")
-            valid = true
-            file
+            throw lastError ?: IOException("更新包下载失败")
         } finally {
             if (!valid) file.delete()
         }
@@ -78,7 +89,9 @@ internal class MingUpdateChecker(
         if (manifestUrls.isEmpty()) return@withContext MingUpdateResult("未配置更新清单地址")
         val failures = mutableListOf<String>()
         var notPublished = 0
+        var best: MingUpdateResult? = null
         for ((index, manifestUrl) in manifestUrls.withIndex()) {
+            if (index >= 2 && best != null) break
             try {
                 val response = http.newCall(Request.Builder().url(manifestUrl).header("Accept", "application/json")
                     .header("Cache-Control", "no-store").build()).execute()
@@ -99,6 +112,9 @@ internal class MingUpdateChecker(
                     val platform = manifest.optJSONObject("platforms")?.optJSONObject("android-aarch64")
                     val asset = platform?.let(::asset)
                     if (asset == null) { failures += "${manifestUrl.host}: 暂无 Android 安装包"; return@use }
+                    val githubSource = manifestUrl.host == "github.com"
+                    val downloadUrl = if (githubSource) "https://github.com/bzm2008/ming-os/releases/download/ming-tea-preview".toHttpUrl()
+                        .newBuilder().addPathSegment(asset.first.pathSegments.last()).build() else asset.first
                     val note = when (verification) {
                         Verification.VERIFIED -> "清单 Ed25519 签名已验证"
                         Verification.NO_KEY -> "未验签：此安装包未内置发布公钥"
@@ -111,14 +127,19 @@ internal class MingUpdateChecker(
                         !verified -> "服务器报告版本 $latest · $note$sourceNote\n请通过铭荼官网查看已发布的安装包"
                         else -> "$base · $note$sourceNote\n下载后将自动校验安装包。"
                     }
-                    val action = if (comparison > 0 && verified) asset.first else if (comparison > 0) "https://sca-hub.cn/ming-tea".toHttpUrl() else null
-                    return@withContext MingUpdateResult(message, action, asset.second, verified,
-                        platform.optLong("size"), manifestUrl, index > 0)
+                    val action = if (comparison > 0 && verified) downloadUrl else if (comparison > 0) "https://sca-hub.cn/ming-tea".toHttpUrl() else null
+                    val candidate = MingUpdateResult(message = message, latestVersion = latest, actionUrl = action,
+                        fallbackUrl = if (githubSource && verified && comparison > 0) asset.first else null,
+                        sha256 = asset.second, verified = verified, size = platform.optLong("size"),
+                        sourceUrl = manifestUrl, fallbackUsed = index > 0)
+                    val bestVersion = best?.latestVersion
+                    if (bestVersion == null || (compareVersions(latest, bestVersion) ?: -1) > 0) best = candidate
                 }
             } catch (_: java.io.IOException) {
                 failures += "${manifestUrl.host}: 无法连接"
             }
         }
+        best?.let { return@withContext it }
         if (notPublished == manifestUrls.size) return@withContext MingUpdateResult("生产服务器尚未发布更新清单")
         MingUpdateResult("所有更新来源均不可用：${failures.joinToString("；")}")
     }
@@ -161,14 +182,17 @@ internal class MingUpdateChecker(
         }
 
         fun compareVersions(left: String, right: String): Int? {
-            fun parts(value: String): List<Long>? {
-                val match = Regex("^v?(\\d+)(?:\\.(\\d+))?(?:\\.(\\d+))?(?:[-+].*)?$").find(value.trim()) ?: return null
-                return match.groupValues.drop(1).map { it.ifEmpty { "0" }.toLongOrNull() ?: return null }
+            fun parts(value: String): Pair<List<Long>, String>? {
+                val match = Regex("^v?(\\d+)(?:\\.(\\d+))?(?:\\.(\\d+))?(?:-([0-9A-Za-z.-]+))?(?:\\+[0-9A-Za-z.-]+)?$").find(value.trim()) ?: return null
+                val core = match.groupValues.slice(1..3).map { it.ifEmpty { "0" }.toLongOrNull() ?: return null }
+                return core to match.groupValues[4]
             }
             val a = parts(left) ?: return null
             val b = parts(right) ?: return null
-            for (index in a.indices) if (a[index] != b[index]) return if (a[index] > b[index]) 1 else -1
-            return 0
+            for (index in a.first.indices) if (a.first[index] != b.first[index]) return if (a.first[index] > b.first[index]) 1 else -1
+            if (a.second != b.second) return if (a.second.isEmpty()) 1 else -1
+            if (a.second.isEmpty()) return 0
+            return a.second.compareTo(b.second, ignoreCase = true).coerceIn(-1, 1)
         }
 
         /** Same canonical form as lib/release-manifest.mjs: sorted keys, JSON.stringify scalars. */

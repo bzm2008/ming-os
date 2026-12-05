@@ -11,6 +11,8 @@ import { releaseAsset, verifyReleaseManifest } from '../lib/release-manifest.mjs
 const DEFAULT_TIMEOUT_MS = 8_000;
 const DEFAULT_MANIFEST_URL = 'https://sca-hub.cn/api/ming-tea/update';
 const DEFAULT_MIRROR_MANIFEST_URL = 'https://gitee.com/bai-sca/ming-tea-updates/raw/main/latest.json';
+const DEFAULT_GITHUB_PREVIEW_MANIFEST_URL = 'https://github.com/bzm2008/ming-os/releases/download/ming-tea-preview/latest.json';
+const GITHUB_PREVIEW_ASSET_BASE_URL = 'https://github.com/bzm2008/ming-os/releases/download/ming-tea-preview/';
 
 function bundledValue(fileName) {
   try {
@@ -31,16 +33,18 @@ function targetKey(platform, arch) {
 
 function versionParts(value) {
   const match = String(value || '').trim().replace(/^v/i, '').match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-+].*)?$/);
-  return match ? [Number(match[1]), Number(match[2] || 0), Number(match[3] || 0)] : null;
+  return match ? [Number(match[1]), Number(match[2] || 0), Number(match[3] || 0), String(value).match(/-(.+)$/u)?.[1] || ''] : null;
 }
 
 function compareVersions(left, right) {
   const a = versionParts(left);
   const b = versionParts(right);
   if (!a || !b) return null;
-  for (let index = 0; index < a.length; index += 1) {
+  for (let index = 0; index < 3; index += 1) {
     if (a[index] !== b[index]) return a[index] > b[index] ? 1 : -1;
   }
+  if (a[3] !== b[3]) return a[3] ? -1 : 1;
+  if (a[3] && b[3]) return a[3].localeCompare(b[3], undefined, {numeric: true, sensitivity: 'case'});
   return 0;
 }
 
@@ -60,7 +64,7 @@ function manifestUrlsFromEnv(env = process.env) {
     if (!configuredUrls.length) configuredUrls = configured.split(',').map(value => value.trim()).filter(Boolean);
   }
   const urls = configuredUrls.length ? configuredUrls : legacy ? [legacy] :
-    [DEFAULT_MIRROR_MANIFEST_URL, DEFAULT_MANIFEST_URL].filter(Boolean);
+    [DEFAULT_MIRROR_MANIFEST_URL, DEFAULT_GITHUB_PREVIEW_MANIFEST_URL, DEFAULT_MANIFEST_URL].filter(Boolean);
   return [...new Set(urls)];
 }
 
@@ -95,8 +99,9 @@ export async function checkMingUpdate({
   const failures = [];
   const failureKinds = [];
   let notPublishedCount = 0;
-  let upToDate;
-  for (const manifestUrl of manifestUrls) {
+  let bestResult;
+  for (const [index, manifestUrl] of manifestUrls.entries()) {
+    if (index >= 2 && bestResult) break;
     let url;
     try { url = validateUrl(manifestUrl); }
     catch (error) { failures.push(`${manifestUrl}：${error.message}`); failureKinds.push('invalid_config'); continue; }
@@ -133,17 +138,20 @@ export async function checkMingUpdate({
         status: comparison > 0 ? 'update_available' : 'up_to_date', currentVersion, latestVersion, target,
         notes: typeof manifest.notes === 'string' ? manifest.notes : '',
         publishedAt: typeof manifest.pub_date === 'string' ? manifest.pub_date : '',
-        url: asset.url, sha256: asset.sha256, size: asset.size, sourceUrl: url.href,
+        url: url.hostname === 'github.com'
+          ? new URL(encodeURIComponent(new URL(asset.url).pathname.split('/').pop()), GITHUB_PREVIEW_ASSET_BASE_URL).href
+          : asset.url,
+        downloadFallbackUrl: url.hostname === 'github.com' ? asset.url : '',
+        sha256: asset.sha256, size: asset.size, sourceUrl: url.href,
         fallbackUsed: manifestUrls.indexOf(manifestUrl) > 0,
       };
-      if (comparison > 0) return result;
-      upToDate ??= result;
+      if (!bestResult || compareVersions(result.latestVersion, bestResult.latestVersion) > 0) bestResult = result;
     } catch (error) {
       failures.push(`${url.host}：${error?.name === 'AbortError' ? '检查更新超时' : '无法读取更新清单'}`);
       failureKinds.push('unavailable');
     } finally { clearTimeout(timer); }
   }
-  if (upToDate) return upToDate;
+  if (bestResult) return bestResult;
   if (notPublishedCount === manifestUrls.length) return { status: 'not_published', currentVersion, target: targetKey(platform, arch),
     error: '生产服务器尚未发布更新清单。' };
   if (failureKinds.length === 1 && ['invalid_manifest', 'unsupported_target'].includes(failureKinds[0]))
@@ -181,28 +189,38 @@ export async function downloadMingUpdate(update, directory, {fetchImpl = globalT
   const file = join(staging, 'Ming-Tea' + extension);
   const signal = AbortSignal.timeout(15 * 60_000);
   try {
-    const response = await fetchImpl(asset.url, {redirect: 'error', signal,
-      headers: {'accept-encoding': 'identity'}});
-    if (!response.ok || !response.body) {
-      await response.body?.cancel();
-      throw new Error(`更新包下载失败（HTTP ${response.status}）。`);
+    let lastError;
+    const downloadUrls = [...new Set([asset.url, update.downloadFallbackUrl].filter(Boolean))];
+    for (const downloadUrl of downloadUrls) {
+      try {
+        const response = await fetchImpl(downloadUrl, {redirect: 'error', signal,
+          headers: {'accept-encoding': 'identity'}});
+        if (!response.ok || !response.body) {
+          await response.body?.cancel();
+          throw new Error(`更新包下载失败（HTTP ${response.status}）。`);
+        }
+        const hash = createHash('sha256');
+        let received = 0;
+        const verifyChunk = new Transform({
+          transform(chunk, _encoding, callback) {
+            received += chunk.length;
+            if (received > asset.size) return callback(new Error('更新包大小与签名清单不符。'));
+            hash.update(chunk);
+            callback(null, chunk);
+          },
+        });
+        await pipeline(Readable.fromWeb(response.body), verifyChunk,
+          createWriteStream(file, {flags: 'wx', mode: 0o600}), {signal});
+        if (received !== asset.size || hash.digest('hex') !== asset.sha256) {
+          throw new Error('更新包大小或 SHA-256 与签名清单不符。');
+        }
+        return file;
+      } catch (error) {
+        lastError = error;
+        await rm(file, {force: true});
+      }
     }
-    const hash = createHash('sha256');
-    let received = 0;
-    const verifyChunk = new Transform({
-      transform(chunk, _encoding, callback) {
-        received += chunk.length;
-        if (received > asset.size) return callback(new Error('更新包大小与签名清单不符。'));
-        hash.update(chunk);
-        callback(null, chunk);
-      },
-    });
-    await pipeline(Readable.fromWeb(response.body), verifyChunk,
-      createWriteStream(file, {flags: 'wx', mode: 0o600}), {signal});
-    if (received !== asset.size || hash.digest('hex') !== asset.sha256) {
-      throw new Error('更新包大小或 SHA-256 与签名清单不符。');
-    }
-    return file;
+    throw lastError || new Error('更新包下载失败。');
   } catch (error) {
     await rm(staging, {recursive: true, force: true});
     throw error;
@@ -210,4 +228,4 @@ export async function downloadMingUpdate(update, directory, {fetchImpl = globalT
 }
 
 export { compareVersions, manifestUrlFromEnv, manifestUrlsFromEnv, publicKeyFromEnv, targetKey,
-  DEFAULT_MANIFEST_URL, DEFAULT_MIRROR_MANIFEST_URL };
+  DEFAULT_MANIFEST_URL, DEFAULT_MIRROR_MANIFEST_URL, DEFAULT_GITHUB_PREVIEW_MANIFEST_URL };

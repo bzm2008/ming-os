@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, readFile, writeFile, copyFile, rm } from 'node:fs/promi
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
-import { giteeManifestUrl, productionManifestUrl, writeUpdateConfig } from '../../bin/write-update-config.mjs';
+import { githubPreviewManifestUrl, giteeManifestUrl, productionManifestUrl, writeUpdateConfig } from '../../bin/write-update-config.mjs';
 import { signReleaseManifest } from '../../lib/release-manifest.mjs';
 
 test('packaged desktop updater reads the bundled server URL and verifies its bundled public key', async t => {
@@ -22,7 +22,7 @@ test('packaged desktop updater reads the bundled server URL and verifies its bun
   await writeFile(keyFile, keys.publicKey);
   await writeUpdateConfig(app, {MING_TEA_UPDATE_PUBLIC_KEY_FILE: keyFile});
   assert.equal((await readFile(join(app, 'release-url'), 'utf8')).trim(), giteeManifestUrl);
-  assert.deepEqual(JSON.parse(await readFile(join(app, 'release-urls.json'), 'utf8')), [giteeManifestUrl, productionManifestUrl]);
+  assert.deepEqual(JSON.parse(await readFile(join(app, 'release-urls.json'), 'utf8')), [giteeManifestUrl, githubPreviewManifestUrl, productionManifestUrl]);
   await copyFile(new URL('../ming-update.mjs', import.meta.url), join(app, 'ming-update.mjs'));
   await copyFile(new URL('../../lib/release-manifest.mjs', import.meta.url), join(root, 'lib', 'release-manifest.mjs'));
   const {checkMingUpdate} = await import(pathToFileURL(join(app, 'ming-update.mjs')));

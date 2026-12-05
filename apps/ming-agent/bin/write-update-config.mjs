@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 
 export const productionManifestUrl = 'https://sca-hub.cn/api/ming-tea/update';
 export const giteeManifestUrl = 'https://gitee.com/bai-sca/ming-tea-updates/raw/main/latest.json';
+export const githubPreviewManifestUrl = 'https://github.com/bzm2008/ming-os/releases/download/ming-tea-preview/latest.json';
 
 function configuredUrls(env) {
   const raw = String(env.MING_TEA_UPDATE_URLS || '').trim();
@@ -17,7 +18,7 @@ function configuredUrls(env) {
     return raw.split(',').map(value => value.trim()).filter(Boolean);
   }
   const legacy = String(env.MING_TEA_UPDATE_MANIFEST_URL || '').trim();
-  return legacy ? [legacy] : [giteeManifestUrl, productionManifestUrl];
+  return legacy ? [legacy] : [giteeManifestUrl, githubPreviewManifestUrl, productionManifestUrl];
 }
 
 export async function writeUpdateConfig(directory, env = process.env) {
