@@ -78,6 +78,12 @@ async function setupBackground(timers = {setTimeout, clearTimeout}) {
       getURL: () => sidebar,
       onMessage: {addListener: callback => { listener = callback; }},
       onConnect: {addListener: callback => { connect = callback; }},
+      sendNativeMessage: async (host, message) => {
+        assert.equal(host, "os.ming.browser");
+        assert.deepEqual(Object.keys(message), ["type"]);
+        assert.equal(message.type, "open-ming-tea");
+        return {ok: true};
+      },
       connectNative: host => {
         assert.equal(host, "os.ming.browser");
         if (nativeAnswer instanceof Error) throw nativeAnswer;
@@ -144,6 +150,9 @@ async function run() {
   connect(foreignPort);
   assert.equal(foreignPort.onMessage.emit(ask), undefined);
 
+  assert.equal(listener({type: "open-ming-tea", windowId: 2}, {url: "https://example.org/"}), undefined);
+  assert.equal(listener({type: "open-ming-tea", windowId: 2, text: "private"}, {url: sidebar}), undefined);
+  assert.equal((await listener({type: "open-ming-tea", windowId: 2}, {url: sidebar})).ok, true);
   navigator.onLine = false;
   assert.equal((await send(ask)).error, "offline");
   navigator.onLine = true;
@@ -650,6 +659,14 @@ async function testRewriteBackground() {
     nativeAnswer = {ok: true, answer};
     const active = await read();
     assert.equal((await send(active.id)).at(-1).result.error, "rewrite_format");
+    assert.equal(page.field.value, original);
+  }
+
+  for (const replacement of ["[想要改写]", "选中文字：想要改写。", "想要 改写！"]) {
+    nativeAnswer = {ok: true, answer: JSON.stringify({replacement})};
+    const active = await read();
+    assert.equal((await send(active.id)).at(-1).result.error, "rewrite_unchanged");
+    assert.equal((await apply(active.id, replacement)).error, "rewrite_stale");
     assert.equal(page.field.value, original);
   }
 

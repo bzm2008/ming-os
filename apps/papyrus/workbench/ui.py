@@ -16,7 +16,7 @@ from .core import KINDS, Library, WorkbenchError, as_text, blank, from_text
 from .export import save_new
 from .office import ENGINES, export_manual, latest_copy, open_manual, open_native, work_copy
 from .theme import install, style
-from .sca import decide, login_proof, request
+from .sca import decide, desktop_ai_target, login_proof, request
 
 HELP = {
     "docx": "每行一个段落。行首加「# 」可标记小标题。",
@@ -223,7 +223,7 @@ class Workbench(Gtk.ApplicationWindow):
         self.chat_panel.pack_start(self.chat_body, True, True, 0)
         panel_head = Gtk.Box(spacing=8)
         panel_head.pack_start(style(label("AI 文档助手"), "pap-chat-head"), True, True, 0)
-        panel_head.pack_end(style(label("Scallion"), "pap-badge"), False, False, 0)
+        panel_head.pack_end(style(label(desktop_ai_target()), "pap-badge"), False, False, 0)
         self.chat_body.pack_start(panel_head, False, False, 0)
         self.chat_context = style(label("", wrap=True), "pap-small")
         self.chat_context.set_max_width_chars(26)
@@ -246,7 +246,7 @@ class Workbench(Gtk.ApplicationWindow):
         self.chat_body.pack_start(self.attach, False, False, 0)
         chat = Gtk.Box(spacing=7)
         self.chat = style(Gtk.Entry(max_length=6000, width_chars=9, max_width_chars=20, placeholder_text="说说你想做的文档…"), "pap-input")
-        self.chat.get_accessible().set_name("给 Scallion 发送消息")
+        self.chat.get_accessible().set_name(f"给 {desktop_ai_target()} 发送消息")
         self.chat.connect("activate", self.send)
         chat.pack_start(self.chat, True, True, 0)
         self.send_button = style(compact_button(chat, "发送", self.send), "pap-primary")
