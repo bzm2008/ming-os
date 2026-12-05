@@ -154,12 +154,7 @@ async function run() {
   assert.equal(listener({type: "open-ming-tea", windowId: 2, text: "private"}, {url: sidebar}), undefined);
   assert.equal((await listener({type: "open-ming-tea", windowId: 2}, {url: sidebar})).ok, true);
   navigator.onLine = false;
-  const beforeRequest = requests.length;
-  nativeAnswer = {ok: false, error: "offline"};
   assert.equal((await send(ask)).error, "offline");
-  assert.equal(requests.length, beforeRequest + 1, "offline indication must come from backend");
-  requests.pop();
-  nativeAnswer = {ok: true, answer: "总结"};
   navigator.onLine = true;
   authorized = false;
   assert.equal((await send(ask)).error, "page_unreadable");

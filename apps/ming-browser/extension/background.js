@@ -77,6 +77,7 @@ async function readRewrite(message) {
 }
 
 async function rewrite(message, publish, requestNative) {
+  if (!navigator.onLine) return {error: "offline"};
   const goal = typeof message.goal === "string" ? message.goal.trim() : "";
   if (!rewriteId(message.id) || !goal || Array.from(goal).length > 500) return {error: "bad_request"};
   const tab = await currentRewriteTab(message);
@@ -174,6 +175,7 @@ function parseAnswer(answer, page) {
 }
 
 async function ask(message, publish, requestNative) {
+  if (!navigator.onLine) return {error: "offline"};
   const tab = await currentTab(message.windowId);
   if (!tab || tab.id !== message.tabId) return {error: "page_changed"};
   if (message.selection) {
