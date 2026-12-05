@@ -81,10 +81,6 @@ REQUIRED_PROFILE_FILES = {
         "/usr/local/bin/ming-apply-appearance",
         "X-GNOME-Autostart-enabled=true",
     ),
-    ".config/plank/dock1/settings": (
-        "DockItems=",
-        "Theme=Ming",
-    ),
 }
 # ``ming-phone-desktop.desktop`` remains a compatibility entry, while
 # ``ming-session-healthcheck.desktop`` is the single installed coordinator.
@@ -833,6 +829,12 @@ def _validate_installed_profile(
     errors: "list[str]",
 ) -> None:
     """Require the profile that keeps the installed desktop alive after reboot."""
+    # The managed session starts the native taskbar through its watchdog.
+    # These image files replace Plank; do not require a second dock's prefs.
+    for relative in ("usr/local/bin/ming-taskbar", "usr/local/bin/ming-taskbar-watchdog"):
+        path = root_path / relative
+        if path.is_symlink() or not path.is_file() or not os.access(path, os.X_OK):
+            errors.append(f"Installed taskbar executable is missing or unsafe: {relative}")
     home_path = _safe_profile_path(root_path, primary_home, "")
     if home_path is None or not home_path.is_dir():
         errors.append(f"Installed primary user home is missing or unsafe: {primary_home}")
