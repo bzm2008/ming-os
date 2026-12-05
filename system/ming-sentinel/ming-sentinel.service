@@ -1,0 +1,9 @@
+[Unit]
+Description=Ming Sentinel permission broker D-Bus service
+
+[Service]
+Type=dbus
+BusName=os.ming.Sentinel1
+ExecStart=/usr/local/lib/ming-os/ming-sentinel
+Restart=no
+

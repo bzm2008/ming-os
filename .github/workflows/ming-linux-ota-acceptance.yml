@@ -1,0 +1,106 @@
+name: Ming Tea Ming OS amd64 OTA acceptance
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ming-os-ota:
+    runs-on: [self-hosted, linux, x64, ming-os]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.19.0'
+      - name: Verify installed Ming OS desktop session
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -s)" = Linux
+          test "$(uname -m)" = x86_64
+          grep -Eq '^ID="?ming-os"?$' /etc/os-release
+          test -n "${DISPLAY:-}"
+          command -v dpkg-deb
+          command -v unzip
+          mkdir -p qa-ota-linux/{archives,packages,evidence}
+      - name: Prepare build inputs and application
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --prefix apps/ming-agent --no-audit --no-fund
+          npm ci --prefix apps/ming-agent/app-editor --no-audit --no-fund
+          npm run --prefix apps/ming-agent/app-editor build
+          base_node=https://nodejs.org/dist/v22.19.0
+          base_electron=https://github.com/electron/electron/releases/download/v45.4.1
+          curl --fail --silent --show-error --location --retry 3 "$base_node/node-v22.19.0-linux-x64.tar.xz" -o qa-ota-linux/archives/node-v22.19.0-linux-x64.tar.xz
+          curl --fail --silent --show-error --location --retry 3 "$base_node/SHASUMS256.txt" -o qa-ota-linux/archives/node-SHASUMS256.txt
+          curl --fail --silent --show-error --location --retry 3 "$base_electron/electron-v45.4.1-linux-x64.zip" -o qa-ota-linux/archives/electron-v45.4.1-linux-x64.zip
+          curl --fail --silent --show-error --location --retry 3 "$base_electron/SHASUMS256.txt" -o qa-ota-linux/archives/electron-SHASUMS256.txt
+      - name: Generate isolated QA signing and HTTPS keys
+        shell: bash
+        run: |
+          set -euo pipefail
+          openssl genpkey -algorithm ED25519 -out qa-ota-linux/signing-key.pem
+          openssl pkey -in qa-ota-linux/signing-key.pem -pubout -out qa-ota-linux/signing-public.pem
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=127.0.0.1' \
+            -addext 'subjectAltName=IP:127.0.0.1' -keyout qa-ota-linux/tls-key.pem -out qa-ota-linux/tls-cert.pem
+      - name: Build old and new Ming OS packages
+        shell: bash
+        env:
+          MING_TEA_UPDATE_PUBLIC_KEY_FILE: ${{ github.workspace }}/qa-ota-linux/signing-public.pem
+          MING_TEA_UPDATE_URLS: '["https://127.0.0.1:39244/latest.json"]'
+        run: |
+          set -euo pipefail
+          ./apps/ming-agent/bin/package-linux.sh desktop 26.4.2 "$PWD/qa-ota-linux/archives" "$PWD/qa-ota-linux/packages/Ming-Tea-26.4.2.deb"
+          ./apps/ming-agent/bin/package-linux.sh desktop 26.4.3 "$PWD/qa-ota-linux/archives" "$PWD/qa-ota-linux/packages/Ming-Tea-26.4.3.deb"
+          dpkg-deb --info qa-ota-linux/packages/Ming-Tea-26.4.2.deb
+          dpkg-deb --info qa-ota-linux/packages/Ming-Tea-26.4.3.deb
+      - name: Create isolated signed update manifest
+        shell: bash
+        env:
+          MING_TEA_RELEASE_SIGNING_KEY_FILE: ${{ github.workspace }}/qa-ota-linux/signing-key.pem
+        run: |
+          set -euo pipefail
+          cat > qa-ota-linux/spec.json <<'JSON'
+          {
+            "version": "26.4.3",
+            "notes": "Ming OS amd64 OTA acceptance",
+            "platforms": {
+              "linux-x86_64": {
+                "file": "qa-ota-linux/packages/Ming-Tea-26.4.3.deb",
+                "url": "https://127.0.0.1:39244/Ming-Tea.deb"
+              }
+            }
+          }
+          JSON
+          node apps/ming-agent/bin/create-release-manifest.mjs qa-ota-linux/spec.json qa-ota-linux/latest.json
+      - name: Run installed-target OTA, package replacement and session retention proof
+        shell: bash
+        env:
+          MING_OTA_INSTALL_WITH_SUDO: '1'
+          MING_OTA_QA_PORT: '39244'
+          NODE_EXTRA_CA_CERTS: ${{ github.workspace }}/qa-ota-linux/tls-cert.pem
+        run: |
+          set -euo pipefail
+          node apps/ming-agent/bin/verify-linux-ota.mjs \
+            qa-ota-linux/packages/Ming-Tea-26.4.2.deb \
+            qa-ota-linux/packages/Ming-Tea-26.4.3.deb \
+            qa-ota-linux/latest.json \
+            qa-ota-linux/tls-cert.pem \
+            qa-ota-linux/tls-key.pem \
+            qa-ota-linux/evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming-tea-ming-os-amd64-ota-qa
+          path: |
+            qa-ota-linux/evidence
+            qa-ota-linux/latest.json
+            qa-ota-linux/signing-public.pem
+          if-no-files-found: warn
+          retention-days: 7

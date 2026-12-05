@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; worker-src 'self'; img-src 'self' data:">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ming 小程序编辑器</title>
+  <link rel="stylesheet" href="editor.css">
+  <link rel="stylesheet" href="dist/editor-ui.css">
+</head>
+<body>
+  <header>
+    <div class="title"><strong>Ming 小程序</strong><span id="name"></span></div>
+    <output id="status" role="status" aria-live="polite">正在加载</output>
+    <button id="save" type="button" disabled>保存</button>
+  </header>
+  <section class="labels" aria-label="编辑器面板">
+    <div><span class="filename">index.html</span></div>
+    <div><span>实时预览</span><output id="preview-status" role="status" aria-live="polite">正在加载</output><button id="reset" type="button" disabled>重启预览</button></div>
+  </section>
+  <main>
+    <div id="editor" aria-label="源代码"></div>
+    <aside id="preview-placeholder" aria-label="小程序预览"><span>预览暂停后，可重启并加载当前代码。</span></aside>
+  </main>
+  <script src="dist/editor-ui.js" type="module"></script>
+</body>
+</html>

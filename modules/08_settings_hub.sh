@@ -103,12 +103,21 @@ FACTORYSVC
 deploy_settings_hub() {
     echo "[08_settings_hub] 部署 GTK4 设置中心 ..."
     local src="/tmp/ming-build/assets/ming-settings.py"
+    local logo="/tmp/ming-build/assets/ming-os-logo.png"
     if [[ -f "${src}" ]]; then
         install -m 0755 "${src}" /usr/local/bin/ming-settings
     else
         echo "[08_settings_hub][WARN] 未找到 ming-settings.py，跳过设置中心安装"
         return 0
     fi
+    if [[ ! -s "${logo}" ]]; then
+        echo "[08_settings_hub][ERROR] 未找到 Ming OS 更新页 logo: ${logo}" >&2
+        return 1
+    fi
+    rm -f /usr/local/bin/ming-agent-service /usr/lib/systemd/user/ming-agent.service \
+        /usr/lib/systemd/user/default.target.wants/ming-agent.service \
+        /etc/systemd/user/default.target.wants/ming-agent.service || return 1
+    install -D -m 0644 "${logo}" /usr/share/pixmaps/ming-os-logo.png
     # 构建期自检：语法 + 关键依赖（gi/Adw 不一定在 chroot 可导入，仅校验语法）
     python3 -m py_compile /usr/local/bin/ming-settings 2>/dev/null \
         && echo "[08_settings_hub] ming-settings 语法校验通过" \
@@ -125,24 +134,48 @@ Name[zh_CN]=Ming 设置
 Comment=Ming OS 统一设置中心
 Comment[zh_CN]=账户、网络、存储、更新、显示与系统还原
 Exec=/usr/local/bin/ming-control-center
-Icon=ming-control-center
+Icon=ming-settings
 Terminal=false
 Categories=Settings;System;
+StartupNotify=true
+X-Ming-Managed=true
 SETTINGSDESKTOP
 
-    # 放入用户桌面与自启目录所属位置（seed_skel 会带给安装后用户）
-    mkdir -p "/home/${MING_USER}/.local/share/applications"
-    cp /usr/share/applications/ming-settings.desktop \
-       "/home/${MING_USER}/.local/share/applications/" 2>/dev/null || true
-    chown -R "${MING_USER}:${MING_USER}" "/home/${MING_USER}/.local/share/applications" 2>/dev/null || true
+    # 放入用户应用目录（seed_skel 会带给安装后用户）。旧安装可能把
+    # 该目录或入口做成符号链接；拒绝跟随并用同目录临时文件原子替换。
+    local user_app_dir="/home/${MING_USER}/.local/share/applications"
+    local user_target="${user_app_dir}/ming-settings.desktop"
+    local temporary=""
+    if [[ -L "${user_app_dir}" ]]; then
+        echo "[08_settings_hub][WARN] refusing symlinked user application directory: ${user_app_dir}" >&2
+        return 1
+    fi
+    mkdir -p "${user_app_dir}" || return 1
+    [[ -d "${user_app_dir}" && ! -L "${user_app_dir}" ]] || return 1
+    if [[ -L "${user_target}" ]]; then
+        echo "[08_settings_hub][WARN] preserving symlinked user launcher: ${user_target}" >&2
+        return 0
+    fi
+    temporary="$(mktemp "${user_target}.tmp.XXXXXX" 2>/dev/null || true)"
+    [[ -n "${temporary}" && -f "${temporary}" && ! -L "${temporary}" ]] || return 1
+    if ! install -m 0644 "/usr/share/applications/ming-settings.desktop" "${temporary}"; then
+        rm -f -- "${temporary}"
+        return 1
+    fi
+    [[ ! -L "${user_target}" ]] || { rm -f -- "${temporary}"; return 0; }
+    mv -f -- "${temporary}" "${user_target}" || {
+        rm -f -- "${temporary}"
+        return 1
+    }
+    chown --no-dereference "${MING_USER}:${MING_USER}" "${user_target}" 2>/dev/null || true
 }
 
 # ======================== 主流程 ========================
 main() {
     echo "=====> [08_settings_hub] 开始部署统一设置中心 <====="
-    deploy_factory_snapshot
-    deploy_settings_hub
-    deploy_settings_launchers
+    deploy_factory_snapshot || return 1
+    deploy_settings_hub || return 1
+    deploy_settings_launchers || return 1
     echo "=====> [08_settings_hub] 设置中心部署完成 <====="
 }
 

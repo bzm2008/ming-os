@@ -6,7 +6,6 @@ Ming Settings, so a missing sensor, an offline service, or a machine without a
 graphics device must produce a useful JSON diagnostic instead of failing boot.
 """
 
-from __future__ import annotations
 
 import glob
 import json
@@ -48,7 +47,7 @@ def run_command(argv: Sequence[str], timeout: float = DEFAULT_TIMEOUT) -> Comman
         completed = subprocess.run(
             list(argv),
             check=False,
-            capture_output=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True,
             timeout=max(0.1, float(timeout)),
         )
@@ -64,7 +63,7 @@ def run_command(argv: Sequence[str], timeout: float = DEFAULT_TIMEOUT) -> Comman
     return CommandResult(completed.returncode, completed.stdout or "", completed.stderr or "")
 
 
-def _read_text(path: str | os.PathLike[str]) -> str | None:
+def _read_text(path: "str | os.PathLike[str]") -> "str | None":
     try:
         return Path(path).read_text(encoding="utf-8", errors="replace")
     except (OSError, UnicodeError):
@@ -78,14 +77,14 @@ def _bounded(value: str, limit: int = MAX_OUTPUT) -> str:
     return value[:limit] + "\n...[truncated]"
 
 
-def _number(value: str | None) -> float | None:
+def _number(value: "str | None") -> "float | None":
     if value is None:
         return None
     match = re.search(r"[-+]?\d+(?:\.\d+)?", value)
     return float(match.group(0)) if match else None
 
 
-def _int(value: str | None) -> int | None:
+def _int(value: "str | None") -> "int | None":
     number = _number(value)
     return int(number) if number is not None else None
 
@@ -96,15 +95,15 @@ class PerformanceStatus:
     def __init__(
         self,
         runner: Callable[[Sequence[str], float], CommandResult] = run_command,
-        read_text: Callable[[str | os.PathLike[str]], str | None] = _read_text,
-        globber: Callable[[str], Iterable[str | os.PathLike[str]]] = glob.glob,
+        read_text: "Callable[[str | os.PathLike[str]], str | None]" = _read_text,
+        globber: "Callable[[str], Iterable[str | os.PathLike[str]]]" = glob.glob,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self.runner = runner
         self.read_text = read_text
         self.globber = globber
         self.clock = clock
-        self.diagnostics: list[str] = []
+        self.diagnostics: "list[str]" = []
 
     def _probe(self, argv: Sequence[str], timeout: float = DEFAULT_TIMEOUT) -> CommandResult:
         try:
@@ -132,7 +131,7 @@ class PerformanceStatus:
                 self.diagnostics.append(message)
         return normalized
 
-    def _read(self, path: str | os.PathLike[str]) -> str | None:
+    def _read(self, path: "str | os.PathLike[str]") -> "str | None":
         try:
             return self.read_text(path)
         except Exception as error:  # pragma: no cover - defensive startup guard
@@ -141,7 +140,7 @@ class PerformanceStatus:
                 self.diagnostics.append(message)
             return None
 
-    def _paths(self, pattern: str) -> list[Path]:
+    def _paths(self, pattern: str) -> "list[Path]":
         try:
             return [Path(path) for path in self.globber(pattern)]
         except Exception as error:  # pragma: no cover - defensive startup guard
@@ -150,7 +149,7 @@ class PerformanceStatus:
                 self.diagnostics.append(message)
             return []
 
-    def boot_status(self) -> dict[str, Any]:
+    def boot_status(self) -> "dict[str, Any]":
         chain = self._probe(("systemd-analyze", "critical-chain"))
         timing = self._probe(("systemd-analyze", "time"))
         available = chain.returncode == 0 or timing.returncode == 0
@@ -169,7 +168,7 @@ class PerformanceStatus:
             "error": None if available else _bounded(chain.stderr or timing.stderr, 240),
         }
 
-    def memory_status(self) -> dict[str, Any]:
+    def memory_status(self) -> "dict[str, Any]":
         text = self._read("/proc/meminfo")
         values: dict[str, int] = {}
         if text:
@@ -191,7 +190,7 @@ class PerformanceStatus:
             "swap_free_bytes": values.get("SwapFree", 0) if available else None,
         }
 
-    def cpu_status(self) -> dict[str, Any]:
+    def cpu_status(self) -> "dict[str, Any]":
         cpuinfo = self._read("/proc/cpuinfo") or ""
         vendor_match = re.search(r"^vendor_id\s*:\s*(.+)$", cpuinfo, re.MULTILINE)
         model_match = re.search(r"^model name\s*:\s*(.+)$", cpuinfo, re.MULTILINE)
@@ -212,9 +211,10 @@ class PerformanceStatus:
         current_paths = self._paths("/sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor")
         governors = sorted(
             {
-                value.strip()
+                v.strip()
                 for path in current_paths
-                if (value := self._read(path)) and value.strip()
+                for v in [(self._read(path) or "")]
+                if v.strip()
             }
         )
         available_governors: list[str] = []
@@ -237,7 +237,7 @@ class PerformanceStatus:
             "policy_count": len(current_paths),
         }
 
-    def storage_status(self) -> dict[str, Any]:
+    def storage_status(self) -> "dict[str, Any]":
         rotational_paths = self._paths("/sys/block/*/queue/rotational")
         devices: list[dict[str, Any]] = []
         for rotational_path in rotational_paths:
@@ -280,7 +280,7 @@ class PerformanceStatus:
         }
 
     @staticmethod
-    def _flatten_sensor_values(value: Any, prefix: str = "") -> list[dict[str, Any]]:
+    def _flatten_sensor_values(value: Any, prefix: str = "") -> "list[dict[str, Any]]":
         found: list[dict[str, Any]] = []
         if isinstance(value, Mapping):
             for key, child in value.items():
@@ -293,7 +293,7 @@ class PerformanceStatus:
             found.append({"name": prefix, "celsius": round(celsius, 2)})
         return found
 
-    def temperatures_status(self) -> dict[str, Any]:
+    def temperatures_status(self) -> "dict[str, Any]":
         sensors = self._probe(("sensors", "-j"))
         readings: list[dict[str, Any]] = []
         if sensors.returncode == 0 and sensors.stdout.strip():
@@ -318,7 +318,106 @@ class PerformanceStatus:
             "source": "lm-sensors" if sensors.returncode == 0 and readings else "sysfs",
         }
 
-    def _service(self, label: str, unit: str) -> dict[str, Any]:
+    def cgroup_status(self) -> "dict[str, Any]":
+        """Report cgroup capability without assuming a particular manager layout."""
+        controllers_raw = self._read("/sys/fs/cgroup/cgroup.controllers")
+        if controllers_raw is not None:
+            version = 2
+            controllers = sorted(set(controllers_raw.split()))
+        else:
+            legacy_paths = self._paths("/sys/fs/cgroup/*/tasks")
+            version = 1 if legacy_paths else 0
+            controllers = []
+        available = version == 2
+        degraded = []
+        if version == 0:
+            degraded.append("cgroup-unavailable")
+        elif version == 1:
+            degraded.append("cgroup-v1-no-unified-policy")
+        for controller in ("cpu", "io", "memory"):
+            if controller not in controllers:
+                degraded.append("missing-%s-controller" % controller)
+        slice_state = "available" if available and not degraded else "degraded"
+        return {
+            "version": version,
+            "controllers": controllers,
+            "foreground": slice_state,
+            "background": slice_state,
+            "ota": slice_state,
+            "available": available,
+            "degraded": degraded,
+        }
+
+    def policy_status(self) -> "dict[str, Any]":
+        """Read optional runtime policy state; absence is an explicit degradation."""
+        path = "/run/ming-os/resource-policy.json"
+        raw = self._read(path)
+        state: dict[str, Any] = {}
+        if raw:
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    state = parsed
+            except (TypeError, ValueError):
+                self.diagnostics.append("resource policy state: invalid JSON")
+        degraded = state.get("degraded") if isinstance(state.get("degraded"), list) else []
+        if not raw:
+            degraded = list(degraded) + ["resource-policy-inactive"]
+        return {
+            "mode": str(state.get("mode") or "safe-default"),
+            "active_leases": int(state.get("active_leases") or 0),
+            "background_throttled": int(state.get("background_throttled") or 0),
+            "degraded": list(dict.fromkeys(str(item) for item in degraded)),
+        }
+
+    def timer_status(self) -> "dict[str, Any]":
+        migration = (self._read("/proc/sys/kernel/timer_migration") or "").strip()
+        no_hz_idle = False
+        for config_path in self._paths("/boot/config-*"):
+            config = self._read(config_path) or ""
+            if re.search(r"^CONFIG_NO_HZ_IDLE=y(?:\s|$)", config, re.MULTILINE):
+                no_hz_idle = True
+                break
+        return {
+            "no_hz_idle": no_hz_idle,
+            "timer_migration": migration in {"1", "y", "yes", "true"},
+            "timer_migration_available": bool(migration),
+        }
+
+    def oom_status(self) -> "dict[str, Any]":
+        state_path = "/run/ming-os/oom-policy"
+        values: dict[str, str] = {}
+        raw = self._read(state_path) or ""
+        for line in raw.splitlines():
+            key, separator, value = line.partition("=")
+            if separator and key in {"backend", "foreground_protected"}:
+                values[key] = value.strip()
+
+        active_backends = []
+        if values.get("backend") in {"earlyoom", "systemd-oomd"}:
+            active_backends = [values["backend"]]
+        else:
+            for backend, unit in (
+                ("systemd-oomd", "systemd-oomd.service"),
+                ("earlyoom", "earlyoom.service"),
+            ):
+                result = self._probe(("systemctl", "is-active", unit))
+                if result.returncode == 0 and result.stdout.strip() == "active":
+                    active_backends.append(backend)
+        if len(active_backends) > 1:
+            backend = "conflict"
+            self.diagnostics.append("OOM backends are active simultaneously")
+        else:
+            backend = active_backends[0] if active_backends else "none"
+        protected = values.get("foreground_protected", "false").lower() in {"1", "yes", "true"}
+        return {
+            "backend": backend,
+            "foreground_protected": protected,
+            "state_file": state_path if raw else None,
+            "mutually_exclusive": len(active_backends) <= 1,
+        }
+
+    def _service(self, label: str, unit: str) -> "dict[str, Any]":
         result = self._probe(("systemctl", "is-active", unit))
         state = result.stdout.strip() or (
             "unknown" if result.missing or result.timed_out else "inactive"
@@ -330,7 +429,7 @@ class PerformanceStatus:
             "unit": unit,
         }
 
-    def _process(self, label: str, process: str) -> dict[str, Any]:
+    def _process(self, label: str, process: str) -> "dict[str, Any]":
         result = self._probe(("pgrep", "-x", process))
         if result.missing or result.timed_out:
             state = "unknown"
@@ -343,7 +442,7 @@ class PerformanceStatus:
             "process": process,
         }
 
-    def service_status(self) -> dict[str, Any]:
+    def service_status(self) -> "dict[str, Any]":
         return {
             "ModemManager": self._service("ModemManager", "ModemManager.service"),
             "CUPS": self._service("CUPS", "cups.service"),
@@ -353,11 +452,13 @@ class PerformanceStatus:
             "Dock": self._process("Dock", "plank"),
         }
 
-    def graphics_status(self) -> dict[str, Any]:
+    def graphics_status(self) -> "dict[str, Any]":
         vaapi = self._probe(("vainfo", "--display", "drm"))
         render_nodes = [str(path) for path in self._paths("/dev/dri/renderD*")]
         xorg_log = "\n".join(
-            text for path in ("/var/log/Xorg.0.log", "/var/log/Xorg.1.log") if (text := self._read(path))
+            t for path in ("/var/log/Xorg.0.log", "/var/log/Xorg.1.log")
+            for t in [self._read(path)]
+            if t
         )
         if re.search(r"modesetting", xorg_log, re.IGNORECASE):
             backend = "modesetting"
@@ -377,7 +478,7 @@ class PerformanceStatus:
             "fallback": "software" if not render_nodes else "hardware-or-modesetting",
         }
 
-    def status(self) -> dict[str, Any]:
+    def status(self) -> "dict[str, Any]":
         self.diagnostics = []
         payload = {
             "schema_version": 1,
@@ -391,15 +492,19 @@ class PerformanceStatus:
             "temperatures": self.temperatures_status(),
             "services": self.service_status(),
             "graphics": self.graphics_status(),
+            "cgroup": self.cgroup_status(),
+            "policy": self.policy_status(),
+            "timers": self.timer_status(),
+            "oom": self.oom_status(),
         }
         payload["diagnostics"] = list(dict.fromkeys(self.diagnostics))
         return payload
 
 
 def main(
-    argv: Sequence[str] | None = None,
+    argv: "Sequence[str] | None" = None,
     *,
-    service: PerformanceStatus | None = None,
+    service: "PerformanceStatus | None" = None,
     stdout: Any = None,
 ) -> int:
     """CLI entry point. Supported interface: ``status --json``."""

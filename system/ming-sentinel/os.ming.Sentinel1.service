@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=os.ming.Sentinel1
+Exec=/usr/local/lib/ming-os/ming-sentinel
+SystemdService=ming-sentinel.service

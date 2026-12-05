@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>铭荼 · Ming Tea</title>
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./pet.css">
+  <link rel="stylesheet" href="./reactions.css">
+  <link rel="stylesheet" href="./settings.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar" id="sidebar" aria-label="会话侧栏">
+      <div class="brand">
+        <img class="brand-mark" src="./assets/ming-tea-icon.png" alt="" width="48" height="48">
+        <span class="brand-text"><strong>铭荼</strong><small>Ming Tea</small></span>
+        <button class="icon-button sidebar-close" id="sidebar-close" type="button" aria-label="关闭会话栏">×</button>
+      </div>
+      <nav class="destinations" aria-label="工作区">
+        <button type="button" data-destination="chat" aria-current="page"><span class="nav-symbol" aria-hidden="true">◇</span>对话</button>
+        <button type="button" data-destination="feed"><span class="nav-symbol" aria-hidden="true">▤</span>动态</button>
+        <button type="button" data-destination="activities"><span class="nav-symbol" aria-hidden="true">≋</span>活动记录</button>
+        <button type="button" data-destination="ideas"><span class="nav-symbol" aria-hidden="true">✧</span>点子</button>
+        <button type="button" data-destination="goals"><span class="nav-symbol" aria-hidden="true">◎</span>目标</button>
+        <button type="button" data-destination="resources"><span class="nav-symbol" aria-hidden="true">▤</span>资源库</button>
+      </nav>
+      <section class="history" aria-labelledby="history-heading">
+        <h2 id="history-heading">会话历史</h2>
+        <input id="history-search" class="history-search" type="search" placeholder="搜索会话" aria-label="搜索会话" autocomplete="off">
+        <p id="history-empty" class="history-empty">正在读取会话…</p>
+        <div id="history-list" class="history-list"></div>
+      </section>
+      <div class="sidebar-footer">
+        <button class="account-button" id="account-button" type="button" aria-haspopup="dialog">
+          <span class="account-mark" aria-hidden="true"><i></i></span>
+          <span><strong id="account-label">SCA 账户</strong><small id="account-caption">账户与可用模型</small></span>
+          <span class="chevron" aria-hidden="true">›</span>
+        </button>
+        <button class="icon-button settings-button" id="settings-button" type="button" aria-haspopup="dialog" aria-label="设置：记忆与连接" title="记忆与连接"><span class="gear-icon" aria-hidden="true"></span></button>
+        <button class="report-problem-button" id="report-problem-button" type="button">⚑ 报告问题</button>
+      </div>
+    </aside>
+
+    <main class="workspace" aria-label="对话工作区">
+      <header class="topbar">
+        <button class="icon-button sidebar-open" id="sidebar-open" type="button" aria-label="打开会话栏" aria-controls="sidebar" aria-expanded="false"><span class="layout-icon" aria-hidden="true"></span></button>
+        <div class="heading">
+          <h1 id="session-title">与铭荼的对话</h1>
+          <span id="session-status" class="session-status"><i aria-hidden="true"></i><span>正在载入</span></span>
+        </div>
+        <div class="view-controls">
+          <button class="host-chip" id="host-chip" type="button" data-tone="muted" aria-label="运行主机状态，打开账户查看主机"><i aria-hidden="true"></i><span id="host-chip-label">连接中</span></button>
+          <button class="icon-button inspector-toggle" id="inspector-toggle" type="button" aria-label="打开活动边栏" aria-expanded="false" aria-controls="inspector"><span class="layout-icon" aria-hidden="true"></span></button>
+          <button class="icon-button font-button" id="font-button" type="button" aria-label="大字号" aria-pressed="false" title="切换大字号">Aa</button>
+        </div>
+      </header>
+
+      <div id="content-page" class="content-page" hidden></div>
+      <div class="chat-scroll" id="chat-scroll" tabindex="0" aria-label="对话内容">
+        <div class="chat-content">
+          <section class="welcome" id="welcome" aria-labelledby="welcome-title">
+            <div class="welcome-hero">
+
+              <h2 id="welcome-title">今天想做点什么？</h2>
+              <p>铭荼会在这里和你对话，帮你做小程序、整理资料、按计划处理事情。做出来的东西都会留在你的资源库里。</p>
+            </div>
+            <div class="suggestions" aria-label="可以试试">
+              <button class="suggestion" type="button" data-prompt="帮我做一个家庭记账本桌面小程序，可以添加收支、按类别记录，并显示当月结余。完成后给我一个可以打开的成果。">
+                <span class="suggestion-symbol ledger-symbol" aria-hidden="true"></span>
+                <span><strong>做一个家庭记账本</strong><small>记录收支和当月结余</small></span>
+                <span class="suggestion-arrow" aria-hidden="true">↗</span>
+              </button>
+              <button class="suggestion" type="button" data-prompt="列出我已创建的小程序，简单说明每个小程序的用途。">
+                <span class="suggestion-symbol apps-symbol" aria-hidden="true"></span>
+                <span><strong>查看我的小程序</strong><small>列出已有小程序及其用途</small></span>
+                <span class="suggestion-arrow" aria-hidden="true">↗</span>
+              </button>
+              <button class="suggestion" type="button" data-prompt="帮我做一个每周计划小程序：可以按星期列出待办，勾选完成，并统计本周完成了多少。">
+                <span class="suggestion-symbol plan-symbol" aria-hidden="true"></span>
+                <span><strong>做一个每周计划</strong><small>按星期列待办并勾选完成</small></span>
+                <span class="suggestion-arrow" aria-hidden="true">↗</span>
+              </button>
+              <button class="suggestion" type="button" data-prompt="我想养成每天读书半小时的习惯。请帮我想一个可行的安排，并告诉我怎样把它设为目标，让你按时提醒我。">
+                <span class="suggestion-symbol goal-symbol" aria-hidden="true"></span>
+                <span><strong>定一个小目标</strong><small>让铭荼按计划提醒和执行</small></span>
+                <span class="suggestion-arrow" aria-hidden="true">↗</span>
+              </button>
+            </div>
+            <div class="welcome-guide" aria-label="铭荼怎么工作">
+              <button class="guide-tile" type="button" data-guide="feed"><span class="guide-symbol" aria-hidden="true">▤</span><strong>动态</strong><small>按你关注的主题整理成版次内容，读过的动态会保留已读状态。</small></button>
+              <button class="guide-tile" type="button" data-guide="activities"><span class="guide-symbol" aria-hidden="true">≋</span><strong>活动记录</strong><small>查看铭荼正在执行、已经完成或需要你授权的步骤。</small></button>
+              <button class="guide-tile" type="button" data-guide="ideas"><span class="guide-symbol" aria-hidden="true">✧</span><strong>点子</strong><small>采纳一个点子，铭荼去执行，成果存进资源库。</small></button>
+              <button class="guide-tile" type="button" data-guide="resources"><span class="guide-symbol" aria-hidden="true">▤</span><strong>资源库</strong><small>小程序、文件和对话成果都在这里，来源删了也留有快照。</small></button>
+              <button class="guide-tile" type="button" data-guide="memory"><span class="guide-symbol" aria-hidden="true">◌</span><strong>记忆</strong><small>只有你点「记住」的内容才会被记住，随时可改可删。</small></button>
+            </div>
+            <p class="welcome-tip">提示：在任意一条消息上可以开「侧聊」单独讨论，结论再带回主对话。</p>
+          </section>
+          <div id="transcript" class="transcript" aria-label="对话消息"></div>
+          <p class="working" id="working" hidden><span aria-hidden="true"></span>铭荼正在处理</p>
+        </div>
+      </div>
+
+      <div class="composer-area">
+        <div class="composer-column">
+          <p id="host-route" class="host-route" role="status" data-tone="muted" hidden></p>
+          <p id="notice" class="notice" role="status" hidden></p>
+          <form id="composer" class="composer">
+            <div id="feed-quote" class="feed-quote" hidden></div>
+            <textarea id="message" rows="2" maxlength="40000" aria-label="给铭荼发消息" placeholder="给铭荼发消息…" autocomplete="off"></textarea>
+            <div class="composer-footer">
+              <button class="icon-button mic-button" id="mic-button" type="button" aria-label="录音转文字" title="录音转文字"><span aria-hidden="true">♩</span></button>
+              <div class="model-picker"><span>模型</span><details id="model-picker" class="model-choice"><summary class="model-choice-trigger" aria-label="当前对话模型: Auto"><span class="model-choice-name">Auto</span></summary></details></div>
+              <button class="stop-button" id="stop-button" type="button" hidden><span aria-hidden="true">■</span> 停止</button>
+              <button class="send-button" id="send-button" type="submit" aria-label="发送消息" disabled><span>发送</span><span aria-hidden="true">↑</span></button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </main>
+    <aside class="inspector" id="inspector" aria-label="铭荼活动边栏">
+      <div class="inspector-top"><h2 id="inspector-title">活动边栏</h2><button class="icon-button inspector-close" id="inspector-close" type="button" aria-label="关闭活动边栏">×</button></div>
+      <div class="inspector-main" id="inspector-main">
+        <section class="companion"><div id="pet-slot" class="pet-slot"></div></section>
+        <div class="inspector-queues" id="inspector-queues"></div>
+      </div>
+      <section class="side-chat" id="side-chat" aria-label="侧聊" hidden>
+        <div class="side-context"><button class="quiet-button" id="side-back" type="button">返回活动</button><p id="side-anchor"></p><div id="side-steps" class="inspector-steps" hidden></div></div>
+        <div id="side-transcript" class="side-transcript" tabindex="0" aria-label="侧聊消息"></div>
+        <form id="side-form" class="side-form">
+          <textarea id="side-message" rows="2" maxlength="40000" placeholder="继续讨论这条消息…" aria-label="侧聊消息"></textarea>
+          <p id="side-notice" class="notice" role="status" hidden></p>
+          <div><button id="side-stop" class="quiet-button" type="button" hidden>停止</button><button id="side-send" class="send-button" type="submit">发送</button></div>
+        </form>
+      </section>
+    </aside>
+    <button class="shade inspector-shade" id="inspector-shade" type="button" aria-label="关闭活动边栏" tabindex="-1" hidden></button>
+    <button class="shade" id="sidebar-shade" type="button" aria-label="关闭会话栏" tabindex="-1" hidden></button>
+  </div>
+
+  <dialog class="account-dialog" id="account-dialog" aria-labelledby="account-title">
+    <header><h2 id="account-title">SCA 账户</h2><button class="icon-button" id="account-close" type="button" aria-label="关闭账户">×</button></header>
+    <div class="account-content" id="account-content"></div>
+    <p class="dialog-status" id="account-status" role="status" hidden></p>
+  </dialog>
+  <dialog class="account-dialog goal-dialog" id="goal-dialog" aria-labelledby="goal-dialog-title">
+    <header><h2 id="goal-dialog-title">新建目标</h2><button class="icon-button" id="goal-close" type="button" aria-label="关闭目标表单">×</button></header>
+    <form id="goal-form">
+      <label>目标名称<input name="title" required maxlength="120" placeholder="例如：每周整理一次家庭支出"></label>
+      <label>要做什么<textarea name="condition" rows="3" required maxlength="4000" placeholder="说明执行条件或想要的结果"></textarea></label>
+      <label>计划时间<input name="dueAt" type="datetime-local"></label>
+      <label>重复<select name="repeat"><option value="none">不重复</option><option value="daily">每天</option><option value="weekly">每周</option></select></label>
+      <p id="goal-status" class="notice" role="status" hidden></p>
+      <button class="dialog-action primary" type="submit">保存目标</button>
+    </form>
+  </dialog>
+  <dialog class="account-dialog settings-dialog" id="settings-dialog" aria-labelledby="settings-title">
+    <header><h2 id="settings-title">设置</h2><button class="icon-button" id="settings-close" type="button" aria-label="关闭设置">×</button></header>
+    <div class="settings-layout">
+      <div class="settings-tabs" role="tablist" aria-label="设置分类" aria-orientation="vertical">
+        <button type="button" role="tab" data-settings-tab="memory" aria-controls="settings-panel" aria-selected="true">记忆</button>
+        <button type="button" role="tab" data-settings-tab="connections" aria-controls="settings-panel" aria-selected="false" tabindex="-1">连接与账户</button>
+        <button type="button" role="tab" data-settings-tab="im" aria-controls="settings-panel" aria-selected="false" tabindex="-1">IM 助手</button>
+        <button type="button" role="tab" data-settings-tab="updates" aria-controls="settings-panel" aria-selected="false" tabindex="-1">检查更新</button>
+      </div>
+      <div class="settings-panel" id="settings-panel" role="tabpanel" tabindex="0"></div>
+    </div>
+    <p class="dialog-status" id="settings-status" role="status" hidden></p>
+  </dialog>
+  <dialog class="account-dialog resource-dialog" id="resource-dialog" aria-labelledby="resource-dialog-title">
+    <header><h2 id="resource-dialog-title">资源</h2><button class="icon-button" id="resource-close" type="button" aria-label="关闭资源详情">×</button></header>
+    <div class="resource-detail" id="resource-detail"></div>
+    <p class="dialog-status" id="resource-status" role="status" hidden></p>
+  </dialog>
+  <dialog class="account-dialog report-dialog" id="report-dialog" aria-labelledby="report-title">
+    <header><h2 id="report-title">报告问题</h2><button class="icon-button" id="report-close" type="button" aria-label="关闭报告问题">×</button></header>
+    <form id="report-form">
+      <label for="report-description">请描述遇到的问题</label>
+      <textarea id="report-description" rows="6" maxlength="2000" required placeholder="发生了什么？你预期看到什么？"></textarea>
+      <small>提交时会附带应用版本和平台。</small>
+      <p class="dialog-status" id="report-status" role="status" hidden></p>
+      <button class="dialog-action primary" id="report-submit" type="submit">提交问题</button>
+    </form>
+  </dialog>
+  <span id="live" class="visually-hidden" role="status" aria-live="polite"></span>
+</body>
+</html>

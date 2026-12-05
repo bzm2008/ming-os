@@ -1,0 +1,9 @@
+# ming-lock —— 会话锁屏的 PAM 配置模板。
+# 安装位置：/etc/pam.d/ming-lock（属主 root:root，权限 0644）。
+# 说明：认证复用发行版的 common-auth（Unix 口令 / FIDO / LDAP 等由系统统一决定）；
+#       账户检查复用 common-account。锁屏只做认证 + 账户有效性校验，
+#       不需要 session / password 栈。
+# 硬性要求：本文件缺失或损坏时，ming-lock 一律拒绝解锁（fail-closed）。
+auth       required    pam_faildelay.so delay=2000000
+auth       include     common-auth
+account    include     common-account

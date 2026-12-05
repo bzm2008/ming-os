@@ -3,6 +3,10 @@
 output/*.iso
 output/
 
+# External Xiahai package injected by MING_XIAHAI_DEB_SOURCE at build time.
+# The build validates its package metadata and SHA256; it is never committed.
+/assets/vendor/xiahai-xiaoming/xiahai-xiaoming_0.0.2-beta_amd64.deb
+
 # Trae IDE
 .trae/
 
@@ -14,6 +18,7 @@ wget-log*
 
 # Local build logs and one-off helper scripts
 build-logs/
+test-evidence/
 *.log
 *.exit
 repackage_*.sh
@@ -40,3 +45,7 @@ __pycache__/
 .DS_Store
 Thumbs.db
 *.swp
+
+# 构建产物（ISO 2.35GB，勿入库）
+state/artifacts/
+state/batch-build-*.log

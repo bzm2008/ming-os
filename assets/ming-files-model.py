@@ -1,4 +1,15 @@
 #!/usr/bin/env python3
+
+def _unlink_if_exists(path):
+    """Python 3.6 compatible _unlink_if_exists(Path).
+
+    Removes file at path; silently ignores FileNotFoundError.
+    Other OSError exceptions (permissions, I/O errors) are propagated.
+    """
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
 """File and navigation model for Ming Files.
 
 The production factory requires Gio/GVfs.  ``LocalFileBackend`` exists so the
@@ -79,14 +90,14 @@ class OperationResult:
     success: bool
     source_uri: str = ""
     target_uri: str = ""
-    error: OperationError | None = None
+    error: "OperationError | None" = None
 
 
 @dataclass(frozen=True)
 class LocationQuery:
     uri: str
-    back: tuple[str, ...]
-    forward: tuple[str, ...]
+    back: "tuple[str, ...]"
+    forward: "tuple[str, ...]"
     search_text: str
     show_hidden: bool
     sort_key: SortKey
@@ -96,7 +107,7 @@ class LocationQuery:
 @dataclass(frozen=True)
 class LocationQueryResult:
     query: LocationQuery
-    items: tuple[FileItem, ...]
+    items: "tuple[FileItem, ...]"
 
 
 class _OperationCancelled(Exception):
@@ -106,7 +117,7 @@ class _OperationCancelled(Exception):
 @dataclass
 class CancellationToken:
     _event: threading.Event = field(default_factory=threading.Event, repr=False)
-    _callbacks: list[Callable[[], None]] = field(default_factory=list, repr=False)
+    _callbacks: "list[Callable[[], None]]" = field(default_factory=list, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def cancel(self):
@@ -140,6 +151,13 @@ class CancellationToken:
 
 class LocalFileBackend:
     """Portable local-filesystem adapter used only by model tests."""
+
+    @staticmethod
+    def _validate_child_name(name):
+        name = str(name or "")
+        if not name or name in {".", ".."} or "/" in name or "\\" in name or "\x00" in name:
+            raise ValueError("file name must be one filename")
+        return name
 
     @staticmethod
     def _path(uri):
@@ -246,7 +264,7 @@ class LocalFileBackend:
             if target.is_dir():
                 shutil.rmtree(target, ignore_errors=True)
             else:
-                target.unlink(missing_ok=True)
+                _unlink_if_exists(target)
             raise
         return target.as_uri()
 
@@ -303,13 +321,23 @@ class LocalFileBackend:
     def create_folder(self, parent_uri, name, token=None):
         token = token or CancellationToken()
         token.raise_if_cancelled()
-        if not name or name in {".", ".."} or "/" in name or "\\" in name:
-            raise ValueError("folder name must be one filename")
+        name = self._validate_child_name(name)
         parent = self._path(parent_uri)
         if not parent.is_dir():
             raise NotADirectoryError(parent)
         target = parent / name
         target.mkdir()
+        return target.as_uri()
+
+    def create_file(self, parent_uri, name, token=None):
+        token = token or CancellationToken()
+        token.raise_if_cancelled()
+        name = self._validate_child_name(name)
+        parent = self._path(parent_uri)
+        if not parent.is_dir():
+            raise NotADirectoryError(parent)
+        target = parent / name
+        target.open("x", encoding="utf-8").close()
         return target.as_uri()
 
     def delete(self, source_uri, token=None, progress=None):
@@ -585,10 +613,24 @@ class GioFileBackend:
     def create_folder(self, parent_uri, name, token=None):
         token = token or CancellationToken()
         token.raise_if_cancelled()
-        if not name or name in {".", ".."} or "/" in name or "\\" in name:
-            raise ValueError("folder name must be one filename")
+        name = LocalFileBackend._validate_child_name(name)
         target = self._file(parent_uri).get_child(name)
         target.make_directory(self._cancellable(token))
+        return target.get_uri()
+
+    def create_file(self, parent_uri, name, token=None):
+        token = token or CancellationToken()
+        token.raise_if_cancelled()
+        name = LocalFileBackend._validate_child_name(name)
+        target = self._file(parent_uri).get_child(name)
+        stream = target.create(
+            self.Gio.FileCreateFlags.NONE,
+            self._cancellable(token),
+        )
+        try:
+            stream.close(self._cancellable(token))
+        finally:
+            stream = None
         return target.get_uri()
 
     def delete(self, source_uri, token=None, progress=None):
@@ -898,6 +940,15 @@ class LocationModel:
             token,
         )
 
+    def create_file(self, parent_uri, name, token=None):
+        return self._operation(
+            "create-file",
+            parent_uri,
+            name,
+            lambda active: self.backend.create_file(parent_uri, name, active),
+            token,
+        )
+
     def delete(self, source_uri, token=None, progress=None):
         return self._operation(
             "delete",
@@ -944,7 +995,7 @@ def _valid_uri(value):
     return isinstance(value, str) and bool(value) and "://" in value
 
 
-def migrate_location_state(raw: Mapping[str, object] | None, home_uri: str):
+def migrate_location_state(raw: "Mapping[str, object] | None", home_uri: str):
     """Migrate persisted UI state only; this function never moves user files."""
     raw = raw if isinstance(raw, Mapping) else {}
     location = raw.get("location_uri", raw.get("location", home_uri))

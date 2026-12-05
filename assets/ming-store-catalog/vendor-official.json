@@ -1,0 +1,127 @@
+{
+  "schema": "ming.store.catalog.v1",
+  "source": {
+    "id": "vendor-official",
+    "name": "软件厂商官方来源",
+    "priority": 3,
+    "trust": "pinned-sha256"
+  },
+  "applications": [
+    {
+      "app_id": "google-chrome", "name": "Chrome", "package_name": "google-chrome-stable",
+      "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
+      "license": "厂商许可协议", "categories": ["浏览器"], "vendor_homepage": "https://www.google.com/chrome/",
+      "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
+    },
+    {
+      "app_id": "microsoft-edge", "name": "Edge", "package_name": "microsoft-edge-stable",
+      "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
+      "license": "厂商许可协议", "categories": ["浏览器"], "vendor_homepage": "https://www.microsoft.com/edge/download",
+      "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
+    },
+    {
+      "app_id": "vscode", "name": "VS Code", "package_name": "code",
+      "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
+      "license": "厂商许可协议", "categories": ["开发"], "vendor_homepage": "https://code.visualstudio.com/Download",
+      "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
+    },
+    {
+      "app_id": "dbeaver", "name": "DBeaver", "package_name": "dbeaver-ce",
+      "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
+      "license": "Apache-2.0（社区版）", "categories": ["开发"], "vendor_homepage": "https://dbeaver.io/download/",
+      "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
+    },
+    {
+      "app_id": "obsidian", "name": "Obsidian", "package_name": "obsidian",
+      "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
+      "license": "厂商许可协议", "categories": ["办公"], "vendor_homepage": "https://obsidian.md/download",
+      "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
+    },
+    {
+      "app_id": "zoom", "name": "Zoom", "package_name": "zoom",
+      "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
+      "license": "厂商许可协议", "categories": ["社交"], "vendor_homepage": "https://zoom.us/download",
+      "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
+    },
+    {
+      "app_id": "spark-store",
+      "name": "星火应用商店（项目主页）",
+      "package_name": "spark-store",
+      "version": null,
+      "architectures": ["amd64"],
+      "install_method": "vendor-deb",
+      "dependencies": [],
+      "license": "GPL-3.0-or-later",
+      "vendor_homepage": "https://github.com/spark-store-project/spark-store/releases",
+      "identity": {"type": "sha256", "sha256": null},
+      "enabled": true,
+      "installation_mode": "user-provided",
+      "installation_note": "项目主页目前不提供 GitHub Release 二进制；请从官方文档取得安装包后，通过本地 DEB 入口确认安装。",
+      "protected": false
+    },
+    {
+      "app_id": "wechat",
+      "name": "微信",
+      "package_name": "wechat",
+      "version": null,
+      "architectures": ["amd64"],
+      "install_method": "vendor-deb",
+      "dependencies": [],
+      "license": "厂商许可协议",
+      "vendor_homepage": "https://linux.weixin.qq.com/",
+      "identity": {"type": "sha256", "sha256": null},
+      "enabled": true,
+      "installation_mode": "user-provided",
+      "installation_note": "请从官方渠道取得安装文件后，通过 Ming Store 或 Ming Wine 工具箱确认安装。",
+      "protected": false
+    },
+    {
+      "app_id": "wps",
+      "name": "WPS Office",
+      "package_name": "wps-office",
+      "version": null,
+      "architectures": ["amd64"],
+      "install_method": "vendor-deb",
+      "dependencies": [],
+      "license": "厂商许可协议",
+      "vendor_homepage": "https://linux.wps.cn/",
+      "identity": {"type": "sha256", "sha256": null},
+      "enabled": true,
+      "installation_mode": "user-provided",
+      "installation_note": "请从官方渠道取得安装文件后，通过 Ming Store 或 Ming Wine 工具箱确认安装。",
+      "protected": false
+    },
+    {
+      "app_id": "qq",
+      "name": "QQ",
+      "package_name": "linuxqq",
+      "version": null,
+      "architectures": ["amd64"],
+      "install_method": "vendor-deb",
+      "dependencies": [],
+      "license": "厂商许可协议",
+      "vendor_homepage": "https://im.qq.com/linuxqq/index.shtml",
+      "identity": {"type": "sha256", "sha256": null},
+      "enabled": true,
+      "installation_mode": "user-provided",
+      "installation_note": "请从官方渠道取得安装文件后，通过 Ming Store 或 Ming Wine 工具箱确认安装。",
+      "protected": false
+    },
+    {
+      "app_id": "dingtalk",
+      "name": "钉钉",
+      "package_name": "com.alibabainc.dingtalk",
+      "version": null,
+      "architectures": ["amd64"],
+      "install_method": "vendor-deb",
+      "dependencies": [],
+      "license": "厂商许可协议",
+      "vendor_homepage": "https://www.dingtalk.com/",
+      "identity": {"type": "sha256", "sha256": null},
+      "enabled": true,
+      "installation_mode": "user-provided",
+      "installation_note": "请从官方渠道取得安装文件后，通过 Ming Store 或 Ming Wine 工具箱确认安装。",
+      "protected": false
+    }
+  ]
+}

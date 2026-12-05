@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=os.ming.AI1
+Exec=/usr/bin/python3 /usr/lib/ming-os/ming-ai

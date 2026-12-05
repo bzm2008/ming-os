@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+# 职责：ming-tokens-gen 的进程入口脚本 —— 读 settings.json，生成 tokens.css /
+#       tokens.json / tokens-gtk3.css 到 ~/.cache/ming/（原子写入）。
+# 契约：docs/design/ming-desktop-config-schema.md（§5 设计令牌 ming-ui-tokens）
+#       §5.1 产物路径；§5.9 规则 5/6/7/8（幂等、≤50ms、同源、失败不覆盖）
+# 负责人：desktop 平台组（视觉）+ ming-shell（消费方）
+#
+# 用法：
+#   ming-tokens-gen                              # 一次性生成到 ~/.cache/ming/
+#   ming-tokens-gen --settings P --out-dir D     # 指定输入/输出
+#   ming-tokens-gen --watch                      # 监听 settings.json 变化
+import os
+import sys
+
+# 让 `from ming_tokens.cli import main` 在**两种布局**下都能找到包：
+#
+#   源码树   <repo>/desktop/lib/ming-tokens-gen   +  <repo>/desktop/lib/ming_tokens/
+#   装态     <prefix>/bin/ming-tokens-gen          +  <prefix>/lib/ming-os/ming_tokens/
+#
+# 只写 `dirname(__file__)` 在**装态必然失败** —— 那是 `<prefix>/bin`，下面没有 ming_tokens/。
+# 这与 desktop/shell/ming-shell、desktop/terminal/ming-term 用的是同一套相对偏移：
+#   <prefix>/bin/xxx  →  dirname  →  <prefix>  →  /lib/ming-os
+#
+# 按顺序取第一个命中的候选。两个都没命中时**不做任何 sys.path 修改**，
+# 让下面的 import 照常抛 ModuleNotFoundError —— 生成器是纯 CLI，
+# 起不来就该报错，而不是静默假装成功（契约 §5.9 规则 8：失败不覆盖）。
+_here = os.path.dirname(os.path.abspath(__file__))
+for _candidate in (
+    _here,                                                    # 源码树：desktop/lib/
+    os.path.join(os.path.dirname(_here), "lib", "ming-os"),   # 装态：<prefix>/bin/../lib/ming-os
+):
+    if os.path.isdir(os.path.join(_candidate, "ming_tokens")):
+        sys.path.insert(0, _candidate)
+        break
+
+from ming_tokens.cli import main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(main())

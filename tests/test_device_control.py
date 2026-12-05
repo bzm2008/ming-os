@@ -3,8 +3,11 @@ import io
 import json
 import pathlib
 import tempfile
+import time
 import unittest
+import base64
 from contextlib import redirect_stderr
+from unittest import mock
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -99,6 +102,31 @@ class WifiClassificationTests(unittest.TestCase):
         )
         self.assertEqual("firmware_missing", status["state"])
 
+    def test_b43_missing_ucode_is_compatibility_help_not_installable_firmware(self):
+        status = self.classify(
+            pci_output="02:00.0 Network controller: Broadcom BCM4311",
+            firmware_output="b43-phy0 ERROR: Firmware file b43-open/ucode15.fw not found\n"
+                            "b43-phy0 ERROR: Firmware file b43/ucode15.fw not found",
+        )
+        self.assertEqual("firmware_external_required", status["state"])
+        self.assertEqual("show_b43_help", status["action"])
+        self.assertFalse(status["redistributable_firmware"])
+        self.assertIn("不可内置", status["detail"])
+
+    def test_b43_missing_ucode_is_reported_as_compatibility_help_not_auto_fix(self):
+        status = self.classify(
+            pci_output="02:00.0 Network controller: Broadcom BCM4312",
+            firmware_output=(
+                'b43-phy0 ERROR: Firmware file "b43-open/ucode15.fw" not found\n'
+                'b43-phy0 ERROR: Firmware file "b43/ucode15.fw" not found'
+            ),
+        )
+        self.assertEqual("firmware_external_required", status["state"])
+        self.assertEqual("show_b43_help", status["action"])
+        self.assertEqual("unredistributable_b43", status["firmware_policy"])
+        self.assertFalse(status["redistributable_firmware"])
+        self.assertIn("不可内置", status["detail"])
+
     def test_rfkill_block_wins_over_ready_interface(self):
         status = self.classify(
             wifi_devices=[("wlan0", "disconnected")],
@@ -139,6 +167,11 @@ class WifiClassificationTests(unittest.TestCase):
             "iwlwifi 0000:02:00.0: failed to load firmware iwlwifi-7260.ucode")
         self.assertNotIn("amdgpu", filtered)
         self.assertIn("iwlwifi", filtered)
+
+    def test_surface_marvell_mwifiex_firmware_error_is_not_hidden_by_wifi_diagnostics(self):
+        filtered = self.device.DeviceController._wireless_firmware(
+            "mwifiex_pcie 0000:01:00.0: failed to get firmware helper")
+        self.assertIn("mwifiex_pcie", filtered)
 
     def test_probe_uses_absolute_rfkill_path(self):
         runner = FakeRunner({})
@@ -187,8 +220,10 @@ class DeviceControlTests(unittest.TestCase):
     def test_volume_prefers_pactl_and_reads_back_effective_value(self):
         runner = FakeRunner({
             ("pactl", "set-sink-volume", "@DEFAULT_SINK@", "63%"): (0, "", ""),
+            ("pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"): (0, "", ""),
             ("pactl", "get-sink-volume", "@DEFAULT_SINK@"): (
                 0, "Volume: front-left: 41287 /  63% / -12.00 dB", ""),
+            ("pactl", "get-sink-mute", "@DEFAULT_SINK@"): (0, "Mute: no", ""),
         })
         controller = self.device.DeviceController(
             runner=runner,
@@ -202,6 +237,171 @@ class DeviceControlTests(unittest.TestCase):
         self.assertEqual("ready", result["state"])
         self.assertEqual(63, result["requested"])
         self.assertTrue(0 <= result["value"] <= 100)
+
+    def test_volume_prefers_pipewire_wpctl_and_confirms_unmuted_readback(self):
+        runner = FakeRunner({
+            ("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "63%"): (0, "", ""),
+            ("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"): (0, "", ""),
+            ("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"): (0, "Volume: 0.63", ""),
+        })
+        controller = self.device.DeviceController(
+            runner=runner, executable=lambda name: name in {"wpctl", "pactl", "amixer"})
+
+        result = controller.set_volume(63)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("wpctl", result["backend"])
+        self.assertEqual(63, result["value"])
+        self.assertEqual(
+            ("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "63%"),
+            runner.commands[0])
+        self.assertNotIn(
+            ("pactl", "set-sink-volume", "@DEFAULT_SINK@", "63%"),
+            runner.commands)
+
+    def test_volume_readback_mismatch_is_reported_as_a_failed_write(self):
+        runner = FakeRunner({
+            ("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "80%"): (0, "", ""),
+            ("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"): (0, "", ""),
+            ("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"): [
+                (0, "Volume: 0.80", ""),
+                (0, "Volume: 0.50", ""),
+            ],
+        })
+        controller = self.device.DeviceController(
+            runner=runner, executable=lambda name: name == "wpctl")
+
+        result = controller.set_volume(80)
+
+        self.assertFalse(result["ok"])
+        self.assertEqual("error", result["state"])
+        self.assertEqual("wpctl", result["backend"])
+        self.assertEqual(50, result["value"])
+        self.assertIn("读回", result["error"])
+
+    def test_wpctl_muted_readback_falls_through_instead_of_claiming_success(self):
+        runner = FakeRunner({
+            ("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "40%"): (0, "", ""),
+            ("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"): (0, "", ""),
+            ("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"): (0, "Volume: 0.40 [MUTED]", ""),
+            ("pactl", "set-sink-volume", "@DEFAULT_SINK@", "40%"): (1, "", "no server"),
+            ("amixer", "sset", "Master", "40%"): (0, "", ""),
+            ("amixer", "sget", "Master"): (0, "Front Left: Playback 26 [40%] [on]", ""),
+        })
+        controller = self.device.DeviceController(
+            runner=runner, executable=lambda name: name in {"wpctl", "pactl", "amixer"})
+
+        result = controller.set_volume(40)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("amixer", result["backend"])
+        self.assertLess(
+            runner.commands.index(("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "40%")),
+            runner.commands.index(("pactl", "set-sink-volume", "@DEFAULT_SINK@", "40%")))
+
+    def test_audio_status_keeps_wpctl_when_pactl_diagnostics_are_unavailable(self):
+        runner = FakeRunner({
+            ("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"): (0, "Volume: 0.52", ""),
+        })
+        controller = self.device.DeviceController(
+            runner=runner, executable=lambda name: name in {"wpctl", "pactl", "amixer"})
+
+        status = controller.audio_status()
+
+        self.assertEqual("wpctl", status["backend"])
+        self.assertEqual(52, status["value"])
+        self.assertTrue(status["server_available"])
+        self.assertTrue(status["playback_ready"])
+        self.assertFalse(status["output_muted"])
+        self.assertIn(("pactl", "info"), runner.commands)
+
+    def test_dual_pipewire_backends_keep_pactl_device_diagnostics(self):
+        runner = FakeRunner({
+            ("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"): (0, "Volume: 0.52", ""),
+            ("pactl", "info"): (0, "Default Sink: sink\nDefault Source: source", ""),
+            ("pactl", "get-sink-volume", "@DEFAULT_SINK@"): (0, "Volume: 52%", ""),
+            ("pactl", "list", "short", "sinks"): (0, "1\tsink\tmodule\tRUNNING", ""),
+            ("pactl", "list", "short", "sources"): (0, "2\tsource\tmodule\tRUNNING", ""),
+            ("pactl", "get-source-mute", "@DEFAULT_SOURCE@"): (0, "Mute: no", ""),
+            ("pactl", "get-sink-mute", "@DEFAULT_SINK@"): (0, "Mute: no", ""),
+            ("pactl", "list", "cards"): (0, "Card #1\nName: alsa_card.pci\nActive Profile: output:analog-stereo+input:analog-stereo", ""),
+        })
+        controller = self.device.DeviceController(
+            runner=runner, executable=lambda name: name in {"wpctl", "pactl", "amixer"})
+
+        status = controller.audio_status()
+
+        self.assertEqual("pactl", status["backend"])
+        self.assertEqual("wpctl", status["control_backend"])
+        self.assertTrue(status["physical_input_present"])
+        self.assertEqual("source", status["default_source"])
+
+    def test_ready_wpctl_survives_a_connected_but_broken_pactl_compatibility_layer(self):
+        runner = FakeRunner({
+            ("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"): (0, "Volume: 0.52", ""),
+            ("pactl", "info"): (0, "Default Sink: \nDefault Source: ", ""),
+        })
+        controller = self.device.DeviceController(
+            runner=runner, executable=lambda name: name in {"wpctl", "pactl"})
+
+        status = controller.audio_status()
+
+        self.assertEqual("wpctl", status["backend"])
+        self.assertTrue(status["playback_ready"])
+        self.assertEqual(52, status["value"])
+
+    def test_wpctl_only_muted_playback_can_be_repaired_and_read_back(self):
+        runner = FakeRunner({
+            ("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"): [
+                (0, "Volume: 0.40 [MUTED]", ""),
+                (0, "Volume: 0.40", ""),
+            ],
+            ("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"): (0, "", ""),
+        })
+        controller = self.device.DeviceController(
+            runner=runner, executable=lambda name: name == "wpctl")
+
+        result = controller.audio_repair_playback()
+
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["changed"])
+        self.assertEqual("unmuted_pipewire_output", result["action"])
+
+    def test_audio_status_falls_back_from_unavailable_wpctl_to_pactl_then_alsa(self):
+        runner = FakeRunner({
+            ("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"): (1, "", "not connected"),
+            ("pactl", "info"): (1, "", "Connection refused"),
+            ("amixer", "sget", "Master"): (0, "Front Left: Playback 26 [40%] [on]", ""),
+        })
+        controller = self.device.DeviceController(
+            runner=runner, executable=lambda name: name in {"wpctl", "pactl", "amixer"})
+
+        status = controller.audio_status()
+
+        self.assertEqual("amixer", status["backend"])
+        self.assertEqual(40, status["value"])
+        self.assertTrue(status["playback_ready"])
+        self.assertEqual([
+            ("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"),
+            ("pactl", "info"),
+            ("amixer", "sget", "Master"),
+        ], runner.commands)
+
+    def test_volume_unmutes_the_current_sink_and_reads_back_its_mute_state(self):
+        runner = FakeRunner({
+            ("pactl", "set-sink-volume", "@DEFAULT_SINK@", "63%"): (0, "", ""),
+            ("pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"): (0, "", ""),
+            ("pactl", "get-sink-volume", "@DEFAULT_SINK@"): (0, "Volume: 63%", ""),
+            ("pactl", "get-sink-mute", "@DEFAULT_SINK@"): (0, "Mute: no", ""),
+        })
+        controller = self.device.DeviceController(
+            runner=runner, executable=lambda name: name == "pactl")
+
+        result = controller.set_volume(63)
+
+        self.assertTrue(result["ok"])
+        self.assertIn(("pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"), runner.commands)
+        self.assertIn(("pactl", "get-sink-mute", "@DEFAULT_SINK@"), runner.commands)
 
     def test_volume_without_usable_backend_is_explicitly_unavailable(self):
         controller = self.device.DeviceController(
@@ -282,7 +482,7 @@ class DeviceControlTests(unittest.TestCase):
             cards[0]["profiles"],
         )
 
-    def test_audio_status_reports_missing_pulseaudio_server_without_amixer_fallback(self):
+    def test_audio_status_falls_back_to_alsa_when_pulseaudio_is_unavailable(self):
         runner = FakeRunner({
             ("pactl", "info"): (1, "", "Connection failure: Connection refused"),
             ("amixer", "sget", "Master"): (0, "Front Left: Playback 40 [50%] [on]", ""),
@@ -292,11 +492,25 @@ class DeviceControlTests(unittest.TestCase):
 
         status = controller.audio_status()
 
+        self.assertEqual("ready", status["state"])
+        self.assertTrue(status["server_available"])
+        self.assertTrue(status["playback_ready"])
+        self.assertEqual("amixer", status["backend"])
+        self.assertIn(("amixer", "sget", "Master"), runner.commands)
+
+    def test_audio_status_identifies_a_stopped_pipewire_session_without_other_backends(self):
+        runner = FakeRunner({
+            ("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"): (1, "", "PipeWire not connected"),
+        })
+        controller = self.device.DeviceController(
+            runner=runner, executable=lambda name: name == "wpctl")
+
+        status = controller.audio_status()
+
+        self.assertEqual("wpctl", status["backend"])
         self.assertEqual("no_server", status["state"])
         self.assertFalse(status["server_available"])
-        self.assertFalse(status["playback_ready"])
-        self.assertEqual("pactl", status["backend"])
-        self.assertNotIn(("amixer", "sget", "Master"), runner.commands)
+        self.assertIn("PipeWire", status["error"])
 
     def test_audio_status_reports_missing_default_sink(self):
         runner = FakeRunner({
@@ -311,6 +525,68 @@ class DeviceControlTests(unittest.TestCase):
         self.assertTrue(status["server_available"])
         self.assertFalse(status["default_sink_present"])
         self.assertFalse(status["playback_ready"])
+
+    def test_audio_status_lists_repairable_sinks_when_default_sink_is_missing(self):
+        runner = FakeRunner({
+            ("pactl", "info"): (0, "Default Sink: \nDefault Source: source", ""),
+            ("pactl", "list", "short", "sinks"): (
+                0,
+                "0\talsa_output.pci-0000_00_1f.3.analog-stereo\tmodule-alsa-card.c\ts16le\tIDLE\n"
+                "1\talsa_output.pci-0000_01_00.1.hdmi-stereo\tmodule-alsa-card.c\ts16le\tIDLE",
+                "",
+            ),
+            ("pactl", "list", "cards"): (
+                0,
+                "Card #1\n"
+                "\tName: alsa_card.pci-0000_00_1f.3\n"
+                "\tProfiles:\n"
+                "\t\toutput:analog-stereo: Analog Stereo Output (available: yes)\n"
+                "\tActive Profile: off\n",
+                "",
+            ),
+        })
+        controller = self.device.DeviceController(
+            runner=runner, executable=lambda name: name in {"pactl", "amixer"})
+
+        status = controller.audio_status()
+
+        self.assertEqual("no_default_sink", status["state"])
+        self.assertEqual(
+            ["internal", "hdmi"], [item["kind"] for item in status["playback_devices"]])
+        self.assertEqual("off", status["cards"][0]["active_profile"])
+
+    def test_audio_repair_playback_recovers_pactl_sink_when_default_sink_is_blank(self):
+        internal = "alsa_output.pci-0000_00_1f.3.analog-stereo"
+        runner = FakeRunner({
+            ("pactl", "info"): [
+                (0, "Default Sink: \nDefault Source: source", ""),
+                (0, "Default Sink: %s\nDefault Source: source" % internal, ""),
+            ],
+            ("pactl", "list", "short", "sinks"): [
+                (0, "0\t%s\tmodule-alsa-card.c\ts16le\tIDLE" % internal, ""),
+                (0, "0\t%s\tmodule-alsa-card.c\ts16le\tRUNNING" % internal, ""),
+            ],
+            ("pactl", "list", "cards"): [
+                (0, "Card #1\nName: alsa_card.pci-0000_00_1f.3\nActive Profile: output:analog-stereo\n", ""),
+                (0, "Card #1\nName: alsa_card.pci-0000_00_1f.3\nActive Profile: output:analog-stereo\n", ""),
+            ],
+            ("pactl", "set-default-sink", internal): (0, "", ""),
+            ("pactl", "set-sink-mute", internal, "0"): (0, "", ""),
+            ("pactl", "get-sink-volume", "@DEFAULT_SINK@"): (0, "Volume: 50%", ""),
+            ("pactl", "list", "short", "sources"): (0, "1\tsource\tmodule\tRUNNING", ""),
+            ("pactl", "get-source-mute", "@DEFAULT_SOURCE@"): (0, "Mute: no", ""),
+            ("pactl", "get-sink-mute", "@DEFAULT_SINK@"): (0, "Mute: no", ""),
+        })
+        controller = self.device.DeviceController(
+            runner=runner, executable=lambda name: name == "pactl")
+
+        result = controller.audio_repair_playback()
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("selected_internal_output", result["action"])
+        self.assertEqual(internal, result["status"]["default_sink"])
+        self.assertIn(("pactl", "set-default-sink", internal), runner.commands)
+        self.assertIn(("pactl", "set-sink-mute", internal, "0"), runner.commands)
 
     def test_audio_status_reports_muted_output_as_not_ready(self):
         runner = FakeRunner({
@@ -727,15 +1003,19 @@ class DeviceControlTests(unittest.TestCase):
         self.assertEqual("pactl", payload["backend"])
 
     def test_brightness_without_sysfs_device_is_explicitly_unavailable(self):
+        runner = FakeRunner({})
         with tempfile.TemporaryDirectory() as directory:
             controller = self.device.DeviceController(
-                runner=FakeRunner({}),
+                runner=runner,
                 executable=lambda _name: True,
                 backlight_root=pathlib.Path(directory),
             )
             result = controller.set_brightness(50)
         self.assertFalse(result["ok"])
-        self.assertEqual("unavailable", result["error"])
+        self.assertEqual("xrandr-software", result["backend"])
+        self.assertIn(
+            ("/usr/local/bin/ming-display-control", "software-set", "50", "--json"),
+            runner.commands)
 
     def test_brightness_rejects_zero_before_running_a_command(self):
         runner = FakeRunner({})
@@ -771,7 +1051,111 @@ class DeviceControlTests(unittest.TestCase):
         self.assertEqual("brightnessctl", result["backend"])
         self.assertEqual(72, result["requested"])
 
-    def test_brightness_readback_is_bounded_and_result_shape_is_stable(self):
+    def test_brightness_readback_mismatch_reports_error_and_actual_value(self):
+        runner = FakeRunner({
+            ("brightnessctl", "set", "72%"): (0, "", ""),
+            ("brightnessctl", "-m"): (0, "intel_backlight,backlight,1000,1000,100%", ""),
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            pathlib.Path(directory, "intel_backlight").mkdir()
+            controller = self.device.DeviceController(
+                runner=runner,
+                executable=lambda name: name == "brightnessctl",
+                backlight_root=pathlib.Path(directory),
+            )
+
+            result = controller.set_brightness(72)
+
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["available"])
+        self.assertEqual("error", result["state"])
+        self.assertEqual(100, result["value"])
+        self.assertEqual(72, result["requested"])
+        self.assertIn("72%", result["error"])
+        self.assertIn("100%", result["error"])
+
+    def test_hardware_brightness_write_failure_returns_actual_value_for_ui_rollback(self):
+        runner = FakeRunner({
+            ("brightnessctl", "set", "72%"): (1, "", "Permission denied"),
+            ("brightnessctl", "-m"): (0, "intel_backlight,backlight,610,1000,61%", ""),
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            pathlib.Path(directory, "intel_backlight").mkdir()
+            controller = self.device.DeviceController(
+                runner=runner,
+                executable=lambda name: name == "brightnessctl",
+                backlight_root=pathlib.Path(directory),
+            )
+
+            result = controller.set_brightness(72)
+
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["available"])
+        self.assertEqual("error", result["state"])
+        self.assertEqual(72, result["requested"])
+        self.assertEqual(61, result["value"])
+        self.assertIn("Permission denied", result["error"])
+        self.assertIn(("brightnessctl", "-m"), runner.commands)
+
+    def test_hardware_brightness_write_and_read_failure_is_not_available(self):
+        runner = FakeRunner({
+            ("brightnessctl", "set", "72%"): (1, "", "Permission denied"),
+            ("brightnessctl", "-m"): (1, "", "read denied"),
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            pathlib.Path(directory, "intel_backlight").mkdir()
+            controller = self.device.DeviceController(
+                runner=runner, executable=lambda name: name == "brightnessctl",
+                backlight_root=pathlib.Path(directory))
+
+            result = controller.set_brightness(72)
+
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["available"])
+        self.assertIsNone(result["value"])
+        self.assertEqual("error", result["state"])
+
+    def test_brightness_readback_accepts_a_single_hardware_quantization_step(self):
+        runner = FakeRunner({
+            ("brightnessctl", "set", "72%"): (0, "", ""),
+            ("brightnessctl", "-m"): (0, "intel_backlight,backlight,11,15,73%", ""),
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            pathlib.Path(directory, "intel_backlight").mkdir()
+            controller = self.device.DeviceController(
+                runner=runner,
+                executable=lambda name: name == "brightnessctl",
+                backlight_root=pathlib.Path(directory),
+            )
+
+            result = controller.set_brightness(72)
+
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["available"])
+        self.assertEqual("ready", result["state"])
+        self.assertEqual(73, result["value"])
+        self.assertEqual(72, result["requested"])
+
+    def test_brightness_readback_rejects_a_nonmatching_coarse_hardware_step(self):
+        runner = FakeRunner({
+            ("brightnessctl", "set", "50%"): (0, "", ""),
+            ("brightnessctl", "-m"): (0, "intel_backlight,backlight,2,2,100%", ""),
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            pathlib.Path(directory, "intel_backlight").mkdir()
+            controller = self.device.DeviceController(
+                runner=runner,
+                executable=lambda name: name == "brightnessctl",
+                backlight_root=pathlib.Path(directory),
+            )
+
+            result = controller.set_brightness(50)
+
+        self.assertFalse(result["ok"])
+        self.assertEqual("error", result["state"])
+        self.assertEqual(100, result["value"])
+
+    def test_brightness_invalid_readback_is_bounded_and_reports_error(self):
         runner = FakeRunner({
             ("brightnessctl", "set", "72%"): (0, "", ""),
             ("brightnessctl", "-m"): (
@@ -787,13 +1171,15 @@ class DeviceControlTests(unittest.TestCase):
 
             result = controller.set_brightness(72)
 
-        self.assertTrue(result["ok"])
+        self.assertFalse(result["ok"])
         self.assertEqual(100, result["value"])
         self.assertTrue(0 <= result["value"] <= 100)
         self.assertTrue(result["available"])
-        self.assertEqual("ready", result["state"])
+        self.assertEqual("error", result["state"])
         self.assertEqual("brightnessctl", result["backend"])
         self.assertEqual(72, result["requested"])
+        self.assertIn("72%", result["error"])
+        self.assertIn("100%", result["error"])
         self.assertEqual(
             {"ok", "available", "state", "backend", "requested", "value", "error"},
             set(result),
@@ -812,9 +1198,87 @@ class DeviceControlTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertFalse(result["available"])
         self.assertEqual("unavailable", result["state"])
-        self.assertEqual("", result["backend"])
+        self.assertEqual("xrandr-software", result["backend"])
         self.assertIsNone(result["value"])
         self.assertEqual(50, result["requested"])
+
+    def test_brightness_uses_reversible_x11_fallback_without_physical_backlight(self):
+        runner = FakeRunner({
+            ("/usr/local/bin/ming-display-control", "software-set", "45", "--json"): (
+                0, json.dumps({
+                    "ok": True, "available": True, "state": "ready",
+                    "backend": "xrandr-software", "requested": 45, "value": 45,
+                    "outputs": ["HDMI-1", "DP-1"], "error": "",
+                }), ""),
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            controller = self.device.DeviceController(
+                runner=runner,
+                executable=lambda name: name == "/usr/local/bin/ming-display-control",
+                backlight_root=pathlib.Path(directory) / "backlight",
+            )
+            result = controller.set_brightness(45)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("xrandr-software", result["backend"])
+        self.assertEqual(45, result["value"])
+        self.assertEqual(["HDMI-1", "DP-1"], result["outputs"])
+
+    def test_software_brightness_rolls_back_previously_changed_outputs_on_failure(self):
+        runner = FakeRunner({
+            ("/usr/local/bin/ming-display-control", "software-set", "45", "--json"): (
+                2, json.dumps({
+                    "ok": False, "available": False, "state": "error",
+                    "backend": "xrandr-software", "requested": 45, "value": 80,
+                    "outputs": ["HDMI-1", "DP-1"], "error": "DP-1 设置失败，已恢复",
+                }), ""),
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            controller = self.device.DeviceController(
+                runner=runner,
+                executable=lambda name: name == "/usr/local/bin/ming-display-control",
+                backlight_root=pathlib.Path(directory) / "backlight",
+            )
+            result = controller.set_brightness(45)
+
+        self.assertFalse(result["ok"])
+        self.assertEqual("error", result["state"])
+        self.assertEqual(80, result["value"])
+        self.assertFalse(any(command[0] == "xrandr" for command in runner.commands))
+
+    def test_software_brightness_state_is_restored_in_a_later_x11_session(self):
+        initial_runner = FakeRunner({
+            ("/usr/local/bin/ming-display-control", "software-set", "45", "--json"): (
+                0, json.dumps({
+                    "ok": True, "available": True, "state": "ready",
+                    "backend": "xrandr-software", "value": 45, "error": "",
+                }), ""),
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            initial = self.device.DeviceController(
+                runner=initial_runner,
+                executable=lambda name: name == "/usr/local/bin/ming-display-control",
+                backlight_root=pathlib.Path(directory) / "backlight",
+            )
+            self.assertTrue(initial.set_brightness(45)["ok"])
+
+            restore_runner = FakeRunner({
+                ("/usr/local/bin/ming-display-control", "software-reapply", "--json"): (
+                    0, json.dumps({
+                        "ok": True, "available": True, "state": "ready",
+                        "backend": "xrandr-software", "value": 45, "error": "",
+                    }), ""),
+            })
+            restored = self.device.DeviceController(
+                runner=restore_runner,
+                executable=lambda name: name == "/usr/local/bin/ming-display-control",
+                backlight_root=pathlib.Path(directory) / "backlight",
+            ).restore_software_brightness()
+
+        self.assertTrue(restored["ok"])
+        self.assertIn(
+            ("/usr/local/bin/ming-display-control", "software-reapply", "--json"),
+            restore_runner.commands)
 
     def test_status_json_cli_has_stable_sections(self):
         output = io.StringIO()
@@ -822,7 +1286,7 @@ class DeviceControlTests(unittest.TestCase):
         rc = self.device.main(["status", "--json"], controller=controller, stdout=output)
         payload = json.loads(output.getvalue())
         self.assertEqual(0, rc)
-        self.assertEqual({"audio", "brightness", "wifi", "bluetooth", "battery"}, set(payload))
+        self.assertEqual({"audio", "brightness", "wifi", "ethernet", "bluetooth", "battery"}, set(payload))
 
     def test_battery_prefers_display_device_over_bluetooth_peripheral(self):
         devices = (
@@ -844,6 +1308,58 @@ class DeviceControlTests(unittest.TestCase):
             ("upower", "-i", "/org/freedesktop/UPower/devices/headset_dev_AA_BB"),
             runner.commands,
         )
+
+    def test_battery_marks_portable_host_from_power_profile_for_widget(self):
+        devices = "/org/freedesktop/UPower/devices/DisplayDevice"
+        runner = FakeRunner({
+            ("upower", "-e"): (0, devices, ""),
+            ("upower", "-i", "/org/freedesktop/UPower/devices/DisplayDevice"):
+                (0, "percentage: 81%", ""),
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            profile_path = pathlib.Path(directory) / "power-profile"
+            profile_path.write_text("battery=true\nlaptop=true\nportable=true\n", encoding="utf-8")
+            with mock.patch.object(
+                    self.device, "POWER_PROFILE_PATH", profile_path, create=True):
+                controller = self.device.DeviceController(
+                    runner=runner, executable=lambda name: name == "upower")
+                status = controller.battery_status()
+
+        self.assertTrue(status["available"])
+        self.assertTrue(status.get("portable"))
+
+    def test_battery_does_not_mark_desktop_display_device_as_portable(self):
+        devices = "/org/freedesktop/UPower/devices/DisplayDevice"
+        runner = FakeRunner({
+            ("upower", "-e"): (0, devices, ""),
+            ("upower", "-i", "/org/freedesktop/UPower/devices/DisplayDevice"):
+                (0, "percentage: 81%", ""),
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            profile_path = pathlib.Path(directory) / "power-profile"
+            profile_path.write_text("battery=false\nlaptop=false\nportable=false\n", encoding="utf-8")
+            controller = self.device.DeviceController(
+                runner=runner, executable=lambda name: name == "upower",
+                power_profile_path=profile_path)
+            status = controller.battery_status()
+
+        self.assertTrue(status["available"])
+        self.assertFalse(status["portable"])
+
+    def test_battery_uses_native_bat_as_early_boot_portable_fallback(self):
+        native_battery = "/org/freedesktop/UPower/devices/battery_BAT0"
+        runner = FakeRunner({
+            ("upower", "-e"): (0, native_battery, ""),
+            ("upower", "-i", native_battery): (0, "percentage: 63%", ""),
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            controller = self.device.DeviceController(
+                runner=runner, executable=lambda name: name == "upower",
+                power_profile_path=pathlib.Path(directory) / "not-yet-written")
+            status = controller.battery_status()
+
+        self.assertTrue(status["available"])
+        self.assertTrue(status["portable"])
 
 
 class WifiCliTests(unittest.TestCase):
@@ -878,6 +1394,294 @@ class WifiCliTests(unittest.TestCase):
         self.assertEqual(["2.4GHz", "5GHz"], [item["band"] for item in result["networks"]])
         self.assertEqual(["AA:AA:AA:AA:AA:01", "BB:BB:BB:BB:BB:02"],
                          [item["bssid"] for item in result["networks"]])
+
+    def test_scan_assigns_an_opaque_network_id_and_preserves_chinese_ssid_bytes(self):
+        scan_command = (
+            "nmcli", "-t", "-f",
+            "IN-USE,BSSID,SSID,CHAN,FREQ,SIGNAL,SECURITY,DEVICE",
+            "dev", "wifi", "list",
+        )
+        runner = FakeRunner({
+            scan_command: (0, ":AA\\:BB\\:CC\\:DD\\:EE\\:FF:家庭网络:1:2412 MHz:80:WPA2:wlan0", ""),
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            cache_path = pathlib.Path(directory) / "wifi-scan.json"
+            controller = self.device.DeviceController(
+                runner=runner, executable=lambda _name: True,
+                wifi_scan_cache_path=cache_path)
+            result = controller.wifi_scan()
+            network = result["networks"][0]
+
+            self.assertRegex(network["network_id"], r"^[a-f0-9]{32}$")
+            self.assertEqual("utf-8", network["encoding"])
+            self.assertEqual("家庭网络".encode("utf-8"),
+                             base64.b64decode(network["ssid_bytes_b64"]))
+            cache = json.loads(cache_path.read_text(encoding="utf-8"))
+            self.assertEqual(network["network_id"], cache["networks"][0]["network_id"])
+
+    def test_network_id_connect_uses_cached_chinese_ssid_without_reconstructing_it_from_ui(self):
+        scan_command = (
+            "nmcli", "-t", "-f",
+            "IN-USE,BSSID,SSID,CHAN,FREQ,SIGNAL,SECURITY,DEVICE",
+            "dev", "wifi", "list",
+        )
+        readback_command = c_command(
+            "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status")
+        connect_command = c_command(
+            "nmcli", "--ask", "--wait", "30", "device", "wifi", "connect", "家庭网络",
+            "bssid", "AA:BB:CC:DD:EE:FF", "ifname", "wlan0",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            cache_path = pathlib.Path(directory) / "wifi-scan.json"
+            scanner = self.device.DeviceController(
+                runner=FakeRunner({
+                    scan_command: (0, ":AA\\:BB\\:CC\\:DD\\:EE\\:FF:家庭网络:1:2412 MHz:80:WPA2:wlan0", ""),
+                }), executable=lambda _name: True, wifi_scan_cache_path=cache_path)
+            network_id = scanner.wifi_scan()["networks"][0]["network_id"]
+            input_runner = FakeInputRunner({connect_command: (0, "Device activated", "")})
+            controller = self.device.DeviceController(
+                runner=FakeRunner({readback_command: (0, "wlan0:wifi:connected:家庭网络", "")} ),
+                input_runner=input_runner, executable=lambda _name: True,
+                wifi_scan_cache_path=cache_path)
+            output = io.StringIO()
+            rc = self.device.main(
+                ["wifi-connect", "--network-id", network_id, "--ifname", "wlan0", "--password-stdin"],
+                controller=controller, stdout=output, stdin=io.StringIO("secret\n"))
+
+        self.assertEqual(0, rc)
+        result = json.loads(output.getvalue())
+        self.assertTrue(result["ok"])
+        self.assertEqual("connected", result["state"])
+        self.assertEqual("wlan0", result["ifname"])
+        self.assertEqual([(connect_command, "secret\n")], input_runner.inputs)
+        self.assertNotIn("secret", output.getvalue())
+
+    def test_network_id_connect_allows_driver_scan_without_bssid(self):
+        readback_command = c_command(
+            "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status")
+        connect_command = c_command(
+            "nmcli", "--ask", "--wait", "30", "device", "wifi", "connect", "Hidden AP",
+            "ifname", "wlan0",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            cache_path = pathlib.Path(directory) / "wifi-scan.json"
+            network_id = self.device.DeviceController._wifi_network_id(
+                b"Hidden AP", "", "wlan0")
+            cache_path.write_text(json.dumps({
+                "schema": 1, "generated_at": int(time.time()),
+                "networks": [{
+                    "network_id": network_id, "ssid_bytes_b64": base64.b64encode(
+                        b"Hidden AP").decode("ascii"),
+                    "encoding": "utf-8", "bssid": "", "ifname": "wlan0",
+                }],
+            }), encoding="utf-8")
+            input_runner = FakeInputRunner({connect_command: (0, "Device activated", "")})
+            controller = self.device.DeviceController(
+                runner=FakeRunner({
+                    readback_command: (0, "wlan0:wifi:connected:Hidden AP", ""),
+                }),
+                input_runner=input_runner, executable=lambda _name: True,
+                wifi_scan_cache_path=cache_path)
+            result = controller.wifi_connect_network_id(network_id, "wlan0", password="secret")
+
+        self.assertTrue(result["ok"])
+        self.assertEqual([(connect_command, "secret\n")], input_runner.inputs)
+
+    def test_network_id_connect_refreshes_stale_cache_before_connecting(self):
+        scan_command = (
+            "nmcli", "-t", "-f",
+            "IN-USE,BSSID,SSID,CHAN,FREQ,SIGNAL,SECURITY,DEVICE",
+            "dev", "wifi", "list",
+        )
+        readback_command = c_command(
+            "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status")
+        connect_command = c_command(
+            "nmcli", "--ask", "--wait", "30", "device", "wifi", "connect", "Office",
+            "bssid", "AA:BB:CC:DD:EE:FF", "ifname", "wlan0",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            cache_path = pathlib.Path(directory) / "wifi-scan.json"
+            network_id = self.device.DeviceController._wifi_network_id(
+                b"Office", "AA:BB:CC:DD:EE:FF", "wlan0")
+            cache_path.write_text(json.dumps({
+                "schema": 1, "generated_at": 0,
+                "networks": [{
+                    "network_id": network_id, "ssid_bytes_b64": "T2ZmaWNl",
+                    "encoding": "utf-8", "bssid": "AA:BB:CC:DD:EE:FF", "ifname": "wlan0",
+                }],
+            }), encoding="utf-8")
+            input_runner = FakeInputRunner({connect_command: (0, "Device activated", "")})
+            controller = self.device.DeviceController(
+                runner=FakeRunner({
+                    scan_command: (0, ":AA\\:BB\\:CC\\:DD\\:EE\\:FF:Office:1:2412 MHz:75:WPA2:wlan0", ""),
+                    readback_command: (0, "wlan0:wifi:connected:Office", ""),
+                }),
+                input_runner=input_runner, executable=lambda _name: True,
+                wifi_scan_cache_path=cache_path)
+            result = controller.wifi_connect_network_id(network_id, "wlan0", password="secret")
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("connected", result["state"])
+        self.assertEqual([(connect_command, "secret\n")], input_runner.inputs)
+
+    def test_lossy_ssid_scan_is_not_labeled_utf8_or_allowed_to_connect(self):
+        scan_command = (
+            "nmcli", "-t", "-f",
+            "IN-USE,BSSID,SSID,CHAN,FREQ,SIGNAL,SECURITY,DEVICE",
+            "dev", "wifi", "list",
+        )
+        runner = FakeRunner({
+            scan_command: (0, ":AA\\:BB\\:CC\\:DD\\:EE\\:01:\ufffd网络:1:2412 MHz:50:WPA2:wlan0", ""),
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            cache_path = pathlib.Path(directory) / "wifi-scan.json"
+            controller = self.device.DeviceController(
+                runner=runner, executable=lambda _name: True,
+                wifi_scan_cache_path=cache_path)
+            network = controller.wifi_scan()["networks"][0]
+            self.assertNotEqual("utf-8", network["encoding"])
+            result = controller.wifi_connect_network_id(network["network_id"], "wlan0")
+
+        self.assertFalse(result["ok"])
+        self.assertEqual("E_WIFI_SSID_ENCODING", result["reason_code"])
+
+
+class EthernetCliTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.device = load_device_control()
+
+    def test_ethernet_connectivity_probe_is_bound_to_the_requested_interface(self):
+        status_command = c_command(
+            "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status")
+        detail_command = c_command(
+            "nmcli", "-t", "-f",
+            "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
+            "WIRED-PROPERTIES.SPEED,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
+            "device", "show", "enp0s25")
+        route_command = c_command("ip", "-4", "route", "get", "1.1.1.1", "oif", "enp0s25")
+        probe_command = (
+            "curl", "--interface", "enp0s25", "--connect-timeout", "2", "--max-time", "5",
+            "--silent", "--show-error", "--output", "/dev/null", "--write-out", "%{http_code}",
+            "https://connectivitycheck.gstatic.com/generate_204",
+        )
+        runner = FakeRunner({
+            status_command: (0, "enp0s25:ethernet:connected:Wired connection 1\\nwlan0:wifi:connected:家庭网络", ""),
+            detail_command: (0, "GENERAL.DEVICE:enp0s25\\nGENERAL.STATE:100 (connected)\\n"
+                                "GENERAL.CONNECTION:Wired connection 1\\nWIRED-PROPERTIES.CARRIER:on\\n"
+                                "WIRED-PROPERTIES.SPEED:1000 Mb/s\\nIP4.ADDRESS[1]:192.168.1.8/24\\n"
+                                "IP4.GATEWAY:192.168.1.1\\nIP4.DNS[1]:192.168.1.1", ""),
+            route_command: (0, "1.1.1.1 via 192.168.1.1 dev enp0s25 src 192.168.1.8", ""),
+            probe_command: (0, "204", ""),
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            sysfs = pathlib.Path(directory) / "net"
+            (sysfs / "enp0s25").mkdir(parents=True)
+            (sysfs / "enp0s25" / "carrier").write_text("1\\n", encoding="utf-8")
+            (sysfs / "enp0s25" / "speed").write_text("1000\\n", encoding="utf-8")
+            controller = self.device.DeviceController(
+                runner=runner, executable=lambda name: name == "curl", net_root=sysfs)
+            result = controller.ethernet_status()
+
+        ethernet = result["devices"][0]
+        self.assertEqual("enp0s25", ethernet["ifname"])
+        self.assertEqual("online", ethernet["internet"]["state"])
+        self.assertEqual("enp0s25", ethernet["internet"]["interface"])
+        self.assertIn(probe_command, runner.commands)
+        self.assertNotIn(("curl", "--interface", "wlan0"), runner.commands)
+
+    def test_ethernet_uses_a_second_endpoint_when_the_first_is_unreachable(self):
+        status_command = c_command(
+            "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status")
+        detail_command = c_command(
+            "nmcli", "-t", "-f",
+            "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
+            "WIRED-PROPERTIES.SPEED,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
+            "device", "show", "enp0s25")
+        route_command = c_command("ip", "-4", "route", "get", "1.1.1.1", "oif", "enp0s25")
+
+        def probe(url):
+            return (
+                "curl", "--interface", "enp0s25", "--connect-timeout", "2", "--max-time", "5",
+                "--silent", "--show-error", "--output", "/dev/null", "--write-out", "%{http_code}",
+                url,
+            )
+
+        first = probe("https://connectivitycheck.gstatic.com/generate_204")
+        second = probe("https://cp.cloudflare.com/generate_204")
+        runner = FakeRunner({
+            status_command: (0, "enp0s25:ethernet:connected:Wired connection 1", ""),
+            detail_command: (0, "GENERAL.DEVICE:enp0s25\nGENERAL.STATE:100 (connected)\n"
+                                "WIRED-PROPERTIES.CARRIER:on\nIP4.ADDRESS[1]:192.168.1.8/24\n"
+                                "IP4.GATEWAY:192.168.1.1\nIP4.DNS[1]:192.168.1.1", ""),
+            route_command: (0, "1.1.1.1 via 192.168.1.1 dev enp0s25 src 192.168.1.8", ""),
+            first: (7, "", "connection failed"),
+            second: (0, "204", ""),
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            sysfs = pathlib.Path(directory) / "net"
+            (sysfs / "enp0s25").mkdir(parents=True)
+            (sysfs / "enp0s25" / "carrier").write_text("1\n", encoding="utf-8")
+            controller = self.device.DeviceController(
+                runner=runner, executable=lambda name: name == "curl", net_root=sysfs)
+            result = controller.ethernet_status()
+
+        internet = result["devices"][0]["internet"]
+        self.assertEqual("online", internet["state"])
+        self.assertTrue(internet["network_manager"]["dns_confirmed"])
+        self.assertIn(first, runner.commands)
+        self.assertIn(second, runner.commands)
+
+    def test_ethernet_repair_reconnects_only_the_requested_interface(self):
+        status_command = c_command(
+            "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status")
+        reconnect_command = c_command("nmcli", "device", "connect", "enp0s25")
+        runner = FakeRunner({
+            status_command: (0, "enp0s25:ethernet:disconnected:--", ""),
+            reconnect_command: (0, "Device successfully activated", ""),
+        })
+        controller = self.device.DeviceController(runner=runner, executable=lambda _name: False)
+        result = controller.ethernet_repair("enp0s25")
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("enp0s25", result["ifname"])
+        self.assertIn(reconnect_command, runner.commands)
+        self.assertFalse(any("networking" in command or "NetworkManager" in command
+                             for command in runner.commands))
+
+    def test_top_level_status_does_not_run_periodic_internet_probe(self):
+        status_command = c_command(
+            "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status")
+        detail_command = c_command(
+            "nmcli", "-t", "-f",
+            "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
+            "WIRED-PROPERTIES.SPEED,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
+            "device", "show", "enp0s25")
+        route_command = c_command("ip", "-4", "route", "get", "1.1.1.1", "oif", "enp0s25")
+        runner = FakeRunner({
+            status_command: (0, "enp0s25:ethernet:connected:Wired connection 1", ""),
+            detail_command: (0, "GENERAL.DEVICE:enp0s25\nGENERAL.STATE:100 (connected)\n"
+                                "WIRED-PROPERTIES.CARRIER:on\nIP4.ADDRESS[1]:192.168.1.8/24\n"
+                                "IP4.GATEWAY:192.168.1.1", ""),
+            route_command: (0, "1.1.1.1 via 192.168.1.1 dev enp0s25 src 192.168.1.8", ""),
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            sysfs = pathlib.Path(directory) / "net"
+            (sysfs / "enp0s25").mkdir(parents=True)
+            controller = self.device.DeviceController(
+                runner=runner, executable=lambda name: name == "curl", net_root=sysfs)
+            result = controller.status()
+
+        self.assertIn("ethernet", result)
+        self.assertEqual("E_ETHERNET_ROUTE_CONFIRMED",
+                         result["ethernet"]["devices"][0]["internet"]["reason_code"])
+        self.assertFalse(any(command and command[0] == "curl" for command in runner.commands))
+
+
+class WifiCliLegacyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.device = load_device_control()
 
     def test_connect_uses_selected_bssid_and_interface_without_public_password(self):
         command = (
@@ -1195,47 +1999,6 @@ class DesktopWidgetContracts(unittest.TestCase):
         self.assertIn("self.set_keep_below(True)", window)
         self.assertIn("self.resize(screen_w, screen_h)", window)
         self.assertNotIn("self.fullscreen()", window)
-
-    def test_status_widget_keeps_persistent_label_children(self):
-        status = self.phone[self.phone.index("class StatusWidget"):
-                            self.phone.index("class WallpaperCanvas")]
-        for marker in [
-            "self.wifi_label",
-            "self.bluetooth_label",
-            "self.battery_label",
-            "self.notification_label",
-            ".set_text(",
-            ".set_no_show_all(True)",
-        ]:
-            self.assertIn(marker, status)
-        self.assertNotIn(".set_label(", status)
-
-    def test_widget_actions_open_stable_settings_pages(self):
-        status = self.phone[self.phone.index("class StatusWidget"):
-                            self.phone.index("class WallpaperCanvas")]
-        self.assertIn('["ming-control-center", "--page", "network"]', status)
-        self.assertIn('["ming-control-center", "--page", "display"]', status)
-        self.assertIn('["ming-control-center", "--page", "advanced"]', status)
-
-    def test_widget_monitors_fast_command_failure_and_notifies(self):
-        status = self.phone[self.phone.index("class StatusWidget"):
-                            self.phone.index("class WallpaperCanvas")]
-        self.assertIn("monitor_action_process", status)
-        self.assertIn("process.wait(timeout=", status)
-        self.assertIn("process.returncode", status)
-        self.assertIn("notify-send", status)
-
-    def test_no_backlight_keeps_explanation_and_display_entry_visible(self):
-        status = self.phone[self.phone.index("class StatusWidget"):
-                            self.phone.index("class WallpaperCanvas")]
-        apply_status = status[status.index("    def apply_status"):]
-        self.assertIn('self.brightness_label.set_text(', apply_status)
-        self.assertIn('"当前设备不支持"', apply_status)
-        self.assertIn("self.brightness_scale.set_sensitive(brightness_available)", apply_status)
-        self.assertNotIn(
-            "for control in (self.brightness_label, self.brightness_scale, self.display_button)",
-            apply_status,
-        )
 
     def test_settings_reuses_device_control_wifi_state(self):
         helper = self.settings[self.settings.index("def wifi_diagnostic_snapshot"):

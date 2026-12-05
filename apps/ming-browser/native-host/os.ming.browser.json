@@ -1,0 +1,7 @@
+{
+  "name": "os.ming.browser",
+  "description": "Ming 浏览器与用户会话 AI 服务的桥接宿主",
+  "path": "/usr/lib/ming-os/ming-browser-host",
+  "type": "stdio",
+  "allowed_extensions": ["ming-browser@ming-os"]
+}

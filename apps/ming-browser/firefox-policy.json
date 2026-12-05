@@ -1,0 +1,56 @@
+{
+  "policies": {
+    "Homepage": {
+      "URL": "file:///usr/share/ming-os/homepage/index.html",
+      "Locked": false,
+      "StartPage": "homepage"
+    },
+    "OverrideFirstRunPage": "file:///usr/share/ming-os/homepage/index.html",
+    "OverridePostUpdatePage": "",
+    "RequestedLocales": ["zh-CN", "en-US"],
+    "SearchEngines": {
+      "Default": "百度 (Ming)",
+      "Add": [
+        {"Name": "百度 (Ming)", "Alias": "@baidu", "URLTemplate": "https://www.baidu.com/s?wd={searchTerms}"},
+        {"Name": "必应 (Ming)", "Alias": "@bing-cn", "URLTemplate": "https://www.bing.com/search?q={searchTerms}"}
+      ]
+    },
+    "DisableProfileImport": true,
+    "DisablePocket": true,
+    "DisableFirefoxAccounts": true,
+    "DisableTelemetry": true,
+    "DisableFirefoxStudies": true,
+    "DisableFeedbackCommands": true,
+    "DisableSetDesktopBackground": false,
+    "NoDefaultBookmarks": false,
+    "DontCheckDefaultBrowser": true,
+    "PromptForDownloadLocation": false,
+    "DisplayBookmarksToolbar": "always",
+    "Preferences": {
+      "browser.toolbars.bookmarks.visibility": "always",
+      "browser.uidensity": 0,
+      "layout.css.devPixelsPerPx": "1.25",
+      "font.minimum-size.zh-CN": 18,
+      "font.minimum-size.x-western": 16,
+      "intl.accept_languages": {"Value": "zh-CN, zh, en-US, en", "Status": "default"},
+      "browser.search.suggest.enabled": {"Value": false, "Status": "default"},
+      "browser.urlbar.quicksuggest.enabled": {"Value": false, "Status": "default"}
+    },
+    "UserMessaging": {
+      "ExtensionRecommendations": false,
+      "FeatureRecommendations": false,
+      "SkipOnboarding": true,
+      "MoreFromMozilla": false
+    },
+    "FirefoxHome": {
+      "Search": true,
+      "TopSites": true,
+      "SponsoredTopSites": false,
+      "Highlights": false,
+      "Pocket": false,
+      "SponsoredPocket": false,
+      "Stories": false,
+      "SponsoredStories": false
+    }
+  }
+}

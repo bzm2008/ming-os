@@ -1,0 +1,61 @@
+name: Ming OS Linux QEMU install PoC
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['feat/de-ming-2650']
+    paths:
+      - '.github/workflows/ming-linux-qemu-install-poc.yml'
+      - 'tools/qa/ming-os-qemu-install-poc.sh'
+
+permissions:
+  contents: read
+
+jobs:
+  qemu-install-poc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install QEMU and desktop automation tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            imagemagick qemu-system-gui qemu-system-x86 qemu-utils tesseract-ocr tesseract-ocr-chi-sim \
+            wmctrl xdotool xvfb
+
+      - name: Download and verify public Ming OS amd64 ISO
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p qa-ming-qemu/iso qa-ming-qemu/evidence
+          curl --fail --silent --show-error --location --retry 3 \
+            'https://github.com/bzm2008/ming-os/releases/download/v26.4.0.1/ming-os-26.4.0-home-amd64-formal.iso' \
+            -o qa-ming-qemu/iso/ming-os.iso
+          curl --fail --silent --show-error --location --retry 3 \
+            'https://github.com/bzm2008/ming-os/releases/download/v26.4.0.1/ming-os-26.4.0-home-amd64-formal.iso.sha256' \
+            -o qa-ming-qemu/iso/ming-os.iso.sha256
+          expected=$(awk '{print $1}' qa-ming-qemu/iso/ming-os.iso.sha256)
+          actual=$(sha256sum qa-ming-qemu/iso/ming-os.iso | awk '{print $1}')
+          test "$expected" = "$actual"
+
+      - name: Install Ming OS to a temporary QEMU disk and boot it without the ISO
+        run: |
+          set -euo pipefail
+          ./tools/qa/ming-os-qemu-install-poc.sh \
+            qa-ming-qemu/iso/ming-os.iso \
+            qa-ming-qemu/ming-os.qcow2 \
+            qa-ming-qemu/evidence
+
+      - name: Upload QEMU installation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ming-os-qemu-install-poc
+          path: qa-ming-qemu/evidence
+          if-no-files-found: warn
+          retention-days: 7

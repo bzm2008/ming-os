@@ -35,12 +35,62 @@ class RadioBuildContracts(unittest.TestCase):
         self.assertNotIn("firmware-ralink", installer)
         self.assertIn("required radio firmware package is not installed", installer)
 
+    def test_chroot_apt_source_refresh_is_not_controlled_by_host_skip_flag(self):
+        sources = shell_function(BASE, "configure_apt_sources")
+
+        self.assertIn("non-free-firmware", sources)
+        self.assertIn("apt update", sources)
+        self.assertIn("MING_SKIP_CHROOT_APT_UPDATE", sources)
+        self.assertNotIn("MING_SKIP_APT_UPDATE", sources)
+
     def test_cn_regulatory_domain_precedes_networkmanager(self):
         network = shell_function(BASE, "configure_network")
         self.assertIn("ming-regdom.service", network)
         self.assertIn("iw reg set CN", network)
         self.assertIn("Before=NetworkManager.service", network)
         self.assertIn("systemctl enable ming-regdom.service", network)
+
+    def test_active_netdev_user_can_connect_wifi_without_sudo_or_an_admin_prompt(self):
+        network = shell_function(BASE, "configure_network")
+        opener = "cat > /etc/polkit-1/rules.d/50-ming-network.rules"
+        self.assertIn(opener, network)
+        policy = network.split(opener, 1)[1].split(
+            "\nMINGNETWORKPOLICY", 1)[0]
+        self.assertIn("subject.active", policy)
+        self.assertIn("subject.local", policy)
+        self.assertIn('subject.isInGroup("netdev")', policy)
+        self.assertIn('"org.freedesktop.NetworkManager.network-control"', policy)
+        self.assertIn('"org.freedesktop.NetworkManager.enable-disable-wifi"', policy)
+        self.assertNotIn("settings.modify.system", policy)
+
+    def test_installed_system_uses_only_networkmanager_without_legacy_service_competition(self):
+        identity = BASE.split("cat > /usr/local/sbin/ming-fix-installed-identity << 'MINGIDENTITY'", 1)[1].split(
+            "MINGIDENTITY", 1
+        )[0]
+        self.assertIn("systemctl enable NetworkManager", identity)
+        self.assertIn("systemctl disable networking.service", identity)
+        self.assertIn("systemctl disable systemd-networkd.service", identity)
+        self.assertNotIn("for svc in NetworkManager networking systemd-networkd", identity)
+
+    def test_network_drivers_are_not_forced_by_modules_load_or_preload(self):
+        preload = BASE.split("cat > /usr/local/sbin/ming-hardware-preload << 'HWPRELOAD'", 1)[1].split(
+            "HWPRELOAD", 1
+        )[0]
+        static_defaults = shell_function(BASE, "configure_installed_system_static_defaults")
+        identity = BASE.split("cat > /usr/local/sbin/ming-fix-installed-identity << 'MINGIDENTITY'", 1)[1].split(
+            "MINGIDENTITY", 1
+        )[0]
+        identity_modules = identity.split(
+            'cat > "${target}/etc/modules-load.d/ming-network.conf" << \'NETMOD\'', 1
+        )[1].split("NETMOD", 1)[0]
+        static_modules = static_defaults.split(
+            "cat > /etc/modules-load.d/ming-network.conf << 'STATICNETMOD'", 1
+        )[1].split("STATICNETMOD", 1)[0]
+        for marker in ["r8169", "r8168", "iwlwifi", "ath9k", "ath10k_pci", "rtl8192ee", "rtl8188ee", "e1000e"]:
+            with self.subTest(marker=marker):
+                self.assertNotIn(marker, preload)
+                self.assertNotIn(marker, static_modules)
+                self.assertNotIn(marker, identity_modules)
 
     def test_wifi_backends_are_mutually_exclusive_and_default_to_wpa(self):
         network = BASE.split("configure_network() {", 1)[1].split(
@@ -163,13 +213,51 @@ class RadioBuildContracts(unittest.TestCase):
         for module in ["btusb", "btintel", "btrtl", "btbcm", "ath3k"]:
             self.assertIn(module, preload)
             self.assertIn(module, repair)
-        self.assertIn("exec pkexec /usr/local/sbin/ming-radio-repair bluetooth", repair)
+        self.assertIn("pkexec /usr/local/sbin/ming-radio-repair bluetooth", repair)
+        self.assertIn('auth_rc=$?', repair)
         self.assertIn("rfkill unblock bluetooth", repair)
         self.assertIn("systemctl enable bluetooth.service", repair)
         self.assertIn("systemctl start bluetooth.service", repair)
         self.assertIn("ming-device-control bluetooth-status --json", repair)
         self.assertIn("no_hardware", repair)
         self.assertIn("/var/log/ming-radio-repair.log", repair)
+
+    def test_bluetooth_repair_reports_missing_graphical_polkit_agent(self):
+        opener = "cat > /usr/local/sbin/ming-radio-repair << 'RADIOREPAIR'"
+        repair = BASE.split(opener, 1)[1].split("RADIOREPAIR", 1)[0]
+        self.assertIn("Error creating textual authentication agent", repair)
+        self.assertIn("/dev/tty", repair)
+        self.assertIn("当前无可用图形授权代理", repair)
+
+    def test_bluetooth_repair_captures_pkexec_failure_despite_errexit(self):
+        opener = "cat > /usr/local/sbin/ming-radio-repair << 'RADIOREPAIR'"
+        repair = BASE.split(opener, 1)[1].split("RADIOREPAIR", 1)[0]
+        self.assertIn('if auth_output="$(pkexec /usr/local/sbin/ming-radio-repair bluetooth 2>&1)"; then', repair)
+        self.assertIn('auth_rc=0', repair)
+        self.assertIn('auth_rc=$?', repair)
+
+    def test_bluetooth_repair_has_a_standard_path_compatibility_entry(self):
+        self.assertIn(
+            "ln -sf /usr/local/sbin/ming-radio-repair /usr/local/bin/ming-radio-repair",
+            BASE,
+        )
+
+    def test_build_gate_accepts_normalized_authorization_and_requires_standard_path(self):
+        self.assertNotIn(
+            '"exec pkexec /usr/local/sbin/ming-radio-repair bluetooth"',
+            BUILD,
+        )
+        self.assertIn('"pkexec /usr/local/sbin/ming-radio-repair bluetooth"', BUILD)
+        self.assertIn('require_path("usr/local/bin/ming-radio-repair")', BUILD)
+
+    def test_build_gate_resolves_absolute_symlinks_inside_target_rootfs(self):
+        r4_validator = BUILD.split("validate_r4_compatibility() {", 1)[1].split(
+            "\n# ========================", 1
+        )[0]
+        self.assertIn("def rootfs_resolved_path(", r4_validator)
+        self.assertIn("os.readlink(path)", r4_validator)
+        self.assertIn('str(target_path).lstrip("/")', r4_validator)
+        self.assertIn("path = rootfs_resolved_path(relative_path)", r4_validator)
 
     def test_bluetooth_repair_refuses_hard_block_and_untrusted_diagnostics_before_module_reload(self):
         opener = "cat > /usr/local/sbin/ming-radio-repair << 'RADIOREPAIR'"
@@ -218,6 +306,16 @@ class RadioBuildContracts(unittest.TestCase):
             with self.subTest(package=package):
                 self.assertIn(package, runtime_gate)
         self.assertNotIn("firmware-ralink", runtime_gate)
+
+    def test_rootfs_gate_rejects_forced_wifi_and_ethernet_preload(self):
+        gate = BUILD.split("hardware_modules = require_file", 1)[1].split(
+            "old_hw_modprobe", 1
+        )[0]
+        self.assertIn("for forbidden in", gate)
+        for marker in ["r8169", "r8168", "iwlwifi", "ath9k", "ath10k_pci"]:
+            with self.subTest(marker=marker):
+                self.assertIn(marker, gate)
+        self.assertNotIn('"r8169", "btusb"', gate)
 
     def test_rootfs_firmware_gate_uses_trixie_available_misc_nonfree_package(self):
         rootfs_gate = BUILD.split("for firmware_package in [", 1)[1].split("]:", 1)[0]

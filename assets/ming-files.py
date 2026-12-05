@@ -3,12 +3,30 @@
 
 import argparse
 import importlib.util
+import os
 from pathlib import Path
 import sys
 import threading
 
 
 VERSION = "1.0"
+
+
+def _load_ui_tokens():
+    """Load the shared visual contract without importing the hyphenated module."""
+    path = Path(__file__).with_name("ming-ui-tokens.py")
+    try:
+        spec = importlib.util.spec_from_file_location("ming_ui_tokens", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return dict(module.TOKENS)
+    except (OSError, ImportError, AttributeError):
+        return {"canvas": "#F4F7F3", "surface": "#FFFFFF", "surface_subtle": "#EEF5F1",
+                "accent": "#2F8A7D", "text": "#1B2320", "muted": "#5B6B64",
+                "border": "#D7E4DE", "focus": "#3AAE99"}
+
+
+MING_UI_TOKENS = _load_ui_tokens()
 
 
 def _load_model_module():
@@ -53,6 +71,18 @@ BUILTIN_LOCATIONS = (
 )
 
 
+def user_media_locations(home, media_base=Path("/media")):
+    """Return safe, user-visible data entries created by the mount helper."""
+    root = Path(media_base) / Path(home).name
+    try:
+        return sorted(
+            (entry for entry in root.iterdir() if entry.is_dir()),
+            key=lambda entry: entry.name.casefold(),
+        )
+    except OSError:
+        return []
+
+
 if GTK_AVAILABLE:
     class FileObject(GObject.Object):
         def __init__(self, item):
@@ -65,6 +95,11 @@ if GTK_AVAILABLE:
             super().__init__(application=application, title="Ming 文件")
             self.set_default_size(1020, 680)
             self.set_size_request(620, 440)
+            self.add_css_class("ming-window-surface")
+            if os.environ.get("MING_LOW_RESOURCE") == "1":
+                self.add_css_class("ming-low-resource")
+            if os.environ.get("MING_REDUCED_MOTION") == "1":
+                self.add_css_class("ming-reduced-motion")
             self.model = MODEL.create_runtime_model()
             self.query_token = None
             self.query_generation = 0
@@ -75,9 +110,12 @@ if GTK_AVAILABLE:
             self.current_popover = None
             self.volume_monitor = Gio.VolumeMonitor.get()
             self.volume_signal_ids = []
+            self.media_root_monitor = None
+            self.user_media_monitor = None
             self._build_ui()
             self._install_css()
             self._watch_volumes()
+            self._watch_user_media()
             self.refresh_sidebar()
             self.reload(initial_uri)
 
@@ -169,6 +207,11 @@ if GTK_AVAILABLE:
             self.list_view.set_single_click_activate(False)
             self.list_view.connect("activate", self._on_item_activated)
             list_scroll = Gtk.ScrolledWindow(child=self.list_view)
+            # Attach the empty-area gesture to the actual view as well as its
+            # scroller.  GTK4 may stop propagation at the viewport, which
+            # otherwise makes right-click on blank space a no-op.
+            self._attach_background_gestures(self.list_view)
+            self._attach_background_gestures(list_scroll)
             self.view_stack.add_named(list_scroll, "list")
             self.grid_view = Gtk.GridView(
                 model=self.selection, factory=self._make_grid_factory()
@@ -178,6 +221,8 @@ if GTK_AVAILABLE:
             self.grid_view.set_single_click_activate(False)
             self.grid_view.connect("activate", self._on_item_activated)
             grid_scroll = Gtk.ScrolledWindow(child=self.grid_view)
+            self._attach_background_gestures(self.grid_view)
+            self._attach_background_gestures(grid_scroll)
             self.view_stack.add_named(grid_scroll, "grid")
             self.view_stack.set_visible_child_name("list")
             content.append(self.view_stack)
@@ -342,6 +387,38 @@ if GTK_AVAILABLE:
             )
             widget.add_controller(long_press)
 
+        def _attach_background_gestures(self, widget):
+            """Offer file operations when the pointer is over an empty area."""
+            def show_if_empty(_gesture, _count, x, y):
+                if self._background_target_is_empty(widget, x, y):
+                    self._show_background_menu(widget, x, y)
+
+            def long_press_if_empty(_gesture, x, y):
+                if self._background_target_is_empty(widget, x, y):
+                    self._show_background_menu(widget, x, y)
+
+            click = Gtk.GestureClick(button=3)
+            click.set_propagation_phase(Gtk.PropagationPhase.BUBBLE)
+            click.connect("pressed", show_if_empty)
+            widget.add_controller(click)
+            long_press = Gtk.GestureLongPress()
+            long_press.set_propagation_phase(Gtk.PropagationPhase.BUBBLE)
+            long_press.connect("pressed", long_press_if_empty)
+            widget.add_controller(long_press)
+
+        @staticmethod
+        def _background_target_is_empty(widget, x, y):
+            """Do not show a background menu when a file row owns the click."""
+            try:
+                picked = widget.pick(x, y, Gtk.PickFlags.DEFAULT)
+            except (AttributeError, TypeError, ValueError):
+                return True
+            while picked is not None:
+                if getattr(picked, "file_object", None) is not None:
+                    return False
+                picked = picked.get_parent()
+            return True
+
         def refresh_sidebar(self):
             while True:
                 row = self.sidebar.get_row_at_index(0)
@@ -367,15 +444,18 @@ if GTK_AVAILABLE:
             separator.set_child(section)
             self.sidebar.append(separator)
             mounted_volumes = set()
+            mounted_uris = set()
             for mount in self.volume_monitor.get_mounts():
                 volume = mount.get_volume()
                 if volume:
                     mounted_volumes.add(volume)
+                mount_uri = mount.get_root().get_uri()
+                mounted_uris.add(mount_uri)
                 self.sidebar.append(
                     self._sidebar_row(
                         mount.get_name(),
                         "drive-removable-media-symbolic",
-                        uri=mount.get_root().get_uri(),
+                        uri=mount_uri,
                         mount=mount,
                         volume=volume,
                     )
@@ -386,7 +466,29 @@ if GTK_AVAILABLE:
                         self._sidebar_row(
                             volume.get_name(),
                             "drive-removable-media-symbolic",
-                            volume=volume,
+                        volume=volume,
+                    )
+                )
+            self._watch_user_media_directory()
+            media_locations = [
+                location for location in user_media_locations(home)
+                if Gio.File.new_for_path(str(location)).get_uri() not in mounted_uris
+            ]
+            if media_locations:
+                data_separator = Gtk.ListBoxRow(selectable=False, activatable=False)
+                data_section = Gtk.Label(label="已挂载数据", xalign=0)
+                data_section.add_css_class("heading")
+                data_section.set_margin_start(14)
+                data_section.set_margin_top(12)
+                data_section.set_margin_bottom(6)
+                data_separator.set_child(data_section)
+                self.sidebar.append(data_separator)
+                for location in media_locations:
+                    self.sidebar.append(
+                        self._sidebar_row(
+                            location.name,
+                            "drive-harddisk-symbolic",
+                            uri=Gio.File.new_for_path(str(location)).get_uri(),
                         )
                     )
 
@@ -423,6 +525,35 @@ if GTK_AVAILABLE:
                         signal, lambda *_args: GLib.idle_add(self.refresh_sidebar)
                     )
                 )
+
+        def _watch_user_media(self):
+            def changed(*_args):
+                GLib.idle_add(self._watch_user_media_directory)
+                return GLib.idle_add(self.refresh_sidebar)
+
+            try:
+                media_root = Gio.File.new_for_path("/media")
+                self.media_root_monitor = media_root.monitor_directory(
+                    Gio.FileMonitorFlags.NONE, None)
+                self.media_root_monitor.connect("changed", changed)
+            except GLib.Error:
+                self.media_root_monitor = None
+            self._watch_user_media_directory()
+
+        def _watch_user_media_directory(self):
+            if self.user_media_monitor is not None:
+                return
+            user_media = Path("/media") / Path.home().name
+            if not user_media.is_dir():
+                return
+            try:
+                media_root = Gio.File.new_for_path(str(user_media))
+                self.user_media_monitor = media_root.monitor_directory(
+                    Gio.FileMonitorFlags.NONE, None)
+                self.user_media_monitor.connect(
+                    "changed", lambda *_args: GLib.idle_add(self.refresh_sidebar))
+            except GLib.Error:
+                self.user_media_monitor = None
 
         def _on_sidebar_activated(self, _listbox, row):
             if row.location_uri:
@@ -549,8 +680,10 @@ if GTK_AVAILABLE:
             self.view_stack.set_visible(not empty)
 
         def _render_breadcrumbs(self):
-            while child := self.crumb_box.get_first_child():
+            child = self.crumb_box.get_first_child()
+            while child is not None:
                 self.crumb_box.remove(child)
+                child = self.crumb_box.get_first_child()
             for index, crumb in enumerate(self.model.breadcrumbs()):
                 if index:
                     self.crumb_box.append(
@@ -644,6 +777,38 @@ if GTK_AVAILABLE:
             popover.popup()
             self.current_popover = popover
 
+        def _show_background_menu(self, widget, x, y):
+            """Show actions for the current directory rather than an item."""
+            if self.model.current_uri == MODEL.TRASH_URI:
+                return
+            popover = Gtk.Popover()
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            box.set_margin_top(8)
+            box.set_margin_bottom(8)
+            box.set_margin_start(8)
+            box.set_margin_end(8)
+            actions = [
+                ("新建空白文件", self._new_file_dialog),
+                ("新建文件夹", self._new_folder_dialog),
+            ]
+            if self.clipboard_uri:
+                actions.append(("粘贴", self._paste_clipboard))
+            actions.append(("刷新", self.reload))
+            for label, callback in actions:
+                button = Gtk.Button(label=label)
+                button.connect(
+                    "clicked",
+                    lambda _button, action=callback: (popover.popdown(), action()),
+                )
+                box.append(button)
+            popover.set_child(box)
+            popover.set_parent(widget)
+            popover.set_pointing_to(
+                Gdk.Rectangle(x=int(x), y=int(y), width=1, height=1)
+            )
+            popover.popup()
+            self.current_popover = popover
+
         def _open_with(self, item):
             file = Gio.File.new_for_uri(item.uri)
             dialog = Gtk.AppChooserDialog(
@@ -698,6 +863,28 @@ if GTK_AVAILABLE:
                 if response_id == Gtk.ResponseType.OK:
                     self.perform_operation(
                         "create_folder", self.model.current_uri, entry.get_text()
+                    )
+                dialog.destroy()
+
+            dialog.connect("response", response)
+            dialog.present()
+
+        def _new_file_dialog(self):
+            dialog = Gtk.Dialog(title="新建空白文件", transient_for=self, modal=True)
+            dialog.add_button("取消", Gtk.ResponseType.CANCEL)
+            dialog.add_button("创建", Gtk.ResponseType.OK)
+            entry = Gtk.Entry(text="新建文件.txt", activates_default=True)
+            entry.set_margin_top(18)
+            entry.set_margin_bottom(18)
+            entry.set_margin_start(18)
+            entry.set_margin_end(18)
+            dialog.get_content_area().append(entry)
+            dialog.set_default_response(Gtk.ResponseType.OK)
+
+            def response(_dialog, response_id):
+                if response_id == Gtk.ResponseType.OK:
+                    self.perform_operation(
+                        "create_file", self.model.current_uri, entry.get_text()
                     )
                 dialog.destroy()
 
@@ -852,16 +1039,20 @@ if GTK_AVAILABLE:
                 value /= 1024
 
         def _install_css(self):
-            css = b"""
-            window { background: #f6f8f7; color: #18221f; }
-            .ming-sidebar { background: #edf2ef; border-right: 1px solid alpha(#18221f, .08); }
-            .ming-content { background: #ffffff; }
-            .ming-breadcrumb-scroll { border-bottom: 1px solid alpha(#18221f, .08); }
-            .ming-file-tile { padding: 10px; }
-            .ming-file-tile:hover { background: alpha(#2f8a7d, .08); }
-            .ming-progress { padding: 10px 14px; background: #edf5f2; border-top: 1px solid alpha(#18221f, .08); }
-            progressbar progress { background: #2f8a7d; }
-            """
+            css = f"""
+            window.ming-window-surface {{ background: {MING_UI_TOKENS['canvas']}; color: {MING_UI_TOKENS['text']}; }}
+            .ming-sidebar {{ background: {MING_UI_TOKENS['surface_subtle']}; border-right: 1px solid alpha({MING_UI_TOKENS['border']}, .9); min-width: 190px; }}
+            .ming-content {{ background: {MING_UI_TOKENS['surface']}; }}
+            .ming-breadcrumb-scroll {{ border-bottom: 1px solid alpha({MING_UI_TOKENS['border']}, .9); min-height: 34px; }}
+            .ming-file-tile {{ padding: 10px; border-radius: 10px; }}
+            .ming-file-tile:hover, .ming-file-tile:focus-within {{ background: alpha({MING_UI_TOKENS['accent']}, .08); }}
+            .ming-progress {{ padding: 10px 14px; background: {MING_UI_TOKENS['surface_subtle']}; border-top: 1px solid alpha({MING_UI_TOKENS['border']}, .9); }}
+            button:focus-visible, entry:focus-visible, row:focus-visible {{ outline: 2px solid {MING_UI_TOKENS['focus']}; outline-offset: 2px; }}
+            progressbar progress {{ background: {MING_UI_TOKENS['accent']}; }}
+            .ming-reduced-motion * {{ transition-duration: 0ms; animation-duration: 0ms; }}
+            .ming-low-resource {{ box-shadow: none; }}
+            @media (max-width: 760px) {{ .ming-sidebar {{ min-width: 150px; }} .ming-content {{ padding: 0; }} }}
+            """.encode("utf-8")
             provider = Gtk.CssProvider()
             provider.load_from_data(css)
             display = Gdk.Display.get_default()

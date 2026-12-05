@@ -75,6 +75,10 @@ https://github.com/bzm2008/ming-os/releases/tag/v26.3.2
 
 For most users, download the ISO from the official website and write it with Rufus, Ventoy, or `dd`.
 
+The one-click blank-disk A/B installation requires at least a 32 GiB disk. It creates two root slots, a shared `/boot`, and a separate `/home`; disks larger than 32 GiB provide more room for applications and user data.
+
+The installer also offers a traditional BIOS/MBR A/B mode for older machines. Boot the ISO in Legacy/CSM mode to use it; the target disk is created with an `msdos` partition table, shared `/boot`, two root slots, and `/home`, and it keeps the same major OTA and rollback contract as GPT installs.
+
 Supported test paths:
 
 - Rufus ISO mode
@@ -98,6 +102,18 @@ onion-update check
 onion-update download
 sudo onion-update install
 ```
+
+### Already installed Ming OS 26.4.1 or earlier: run one update
+
+Images built before 2026-10-05 shipped **without a window manager** (`xfwm4`).
+On such an installation the desktop has no window decorations, windows cannot be
+dragged by their title bar, clicking a window does not give it focus, and the
+Ming taskbar may never become visible.
+
+Run one update (the desktop update button, or `sudo onion-update install`) and
+then log out and back in. Patch-level updates install packages named in the
+signed manifest (`apt_packages`), which is how the window manager reaches
+already-installed systems; see `docs/ota/README.md`.
 
 Expected public OTA response:
 
@@ -130,6 +146,18 @@ Get-FileHash ming-os-26.3.2-home-amd64.iso -Algorithm SHA256
 ```
 
 The merged file must match the SHA256 generated after the final build.
+
+## Ming Tea GitHub collaboration and preview mirror
+
+Ming Tea desktop and Android packages use the signed update manifest in this order: Gitee, the GitHub `ming-tea-preview` channel, then the SCA production endpoint. When more than one signed source is reachable, the highest verified version wins, which lets GitHub carry a newer preview while Gitee remains the normal channel. The current `26.4.3-preview` package set can be published as a GitHub prerelease mirror after its production URLs and hashes have been checked:
+
+```bash
+node apps/ming-agent/bin/publish-github-preview.mjs state/release-26.4.3-preview
+```
+
+The publisher verifies `latest.json` with `assets/trusted-keys/ming-tea-update-public.pem`, checks every platform package, uploads a versioned GitHub Release with the four installers, and refreshes the `ming-tea-preview` channel with the signed manifest. It accepts a complete bundle in one directory or the repository's split layout, where the manifest and Windows package are under `state/release-26.4.3-preview` and the other packages are under `state/releases/26.4.3-preview`. It never needs or accepts a signing private key. The GitHub channel is a signed preview source and collaboration mirror, while the SCA URL remains the final direct fallback.
+
+Hosted coding agents can start from an issue, create a focused branch, run the pull request checks, and hand back a reviewable PR. See [`CONTRIBUTING.md`](CONTRIBUTING.md) and the pull request template for the exact workflow.
 
 ```text
 09f8f8493a539b37ad1973e5cbcb74db138c33eb3c01fd77f0ee6ad1b61f220c

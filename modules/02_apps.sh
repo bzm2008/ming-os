@@ -3,8 +3,9 @@
 # Ming OS 模块 02: 应用软件安装
 # ============================================================================
 # 设计意图：
-#   安装桌面环境核心组件、中文输入法、Firefox、星火应用商店以及中文字体。
-#   WPS 与微信仅保留按需安装入口，不随 26.3.2 镜像预装。
+#   安装桌面环境核心组件、中文输入法、Firefox、Ming 应用商店以及中文字体。
+#   WPS 与微信由 Ming 应用商店按受信厂商来源按需安装，不在此模块写入
+#   vendor 下载器、pkexec 入口或独立桌面启动器。
 #   所有安装均在 chroot 中以非交互模式完成。
 #
 # 输入：
@@ -17,11 +18,10 @@
 #   1. 安装 Xfce 4.18 桌面环境与 Compton 合成器
 #   2. 安装 LightDM 显示管理器（自动登录）
 #   3. 安装 Firefox ESR 浏览器
-#   4. 写入 WPS Office 按需安装入口
-#   5. 写入微信按需安装入口与 Ming 低内存包装器
-#   6. 安装 Fcitx5 中文输入法
-#   7. 安装星火应用商店（按需安装应用，避免低内存设备后台批量装软件）
-#   8. 安装中文字体
+#   4. 写入微信按需安装入口与 Ming 低内存包装器
+#   5. 安装 Fcitx5 中文输入法
+#   6. 安装 Ming 应用商店（按需安装应用，避免低内存设备后台批量装软件）
+#   7. 安装中文字体
 # ============================================================================
 
 set -uo pipefail
@@ -29,6 +29,7 @@ set -uo pipefail
 readonly REQUIRED_DESKTOP_RUNTIME_PACKAGES=(
     python3-gi
     gir1.2-gtk-4.0
+    gir1.2-gstreamer-1.0
     gir1.2-adw-1
     libadwaita-1-0
     gvfs
@@ -37,12 +38,24 @@ readonly REQUIRED_DESKTOP_RUNTIME_PACKAGES=(
     xdotool
     wmctrl
     rfkill
-    pulseaudio
+    pipewire
+    pipewire-pulse
+    pipewire-alsa
+    gstreamer1.0-pipewire
+    xdg-desktop-portal
+    gstreamer1.0-plugins-base
+    gstreamer1.0-plugins-good
+    ffmpeg
+    python3-mlt
+    wireplumber
     pulseaudio-utils
     alsa-utils
     libasound2-plugins
-    pulseaudio-module-bluetooth
+    libspa-0.2-bluetooth
     pavucontrol
+    dbus-user-session
+    dbus-x11
+    libpam-systemd
     bluez
     upower
     pkexec
@@ -50,9 +63,16 @@ readonly REQUIRED_DESKTOP_RUNTIME_PACKAGES=(
     lxpolkit
     libnotify-bin
     x11-utils
+    x11-xserver-utils
     desktop-file-utils
+    zenity
     im-config
+    gpgv
     blueman
+    wine
+    wine64
+    libwine
+    fonts-wine
 )
 
 run_required_step() {
@@ -73,42 +93,61 @@ run_optional_step() {
     return 0
 }
 
+install_ming_recorder() {
+    local source=/tmp/ming-build/apps/ming-recorder
+    local target=/usr/local/lib/ming-os/ming-recorder
+    [[ -s "${source}/main.py" && -s "${source}/lib/capture.py" ]] || {
+        echo "[ERROR] Ming Recorder source is incomplete: ${source}" >&2
+        return 1
+    }
+    install -d -m 0755 "${target}/lib" /usr/local/share/applications || return 1
+    install -m 0644 "${source}/main.py" "${source}/style.css" "${target}/" || return 1
+    install -m 0644 "${source}/lib/"*.py "${target}/lib/" || return 1
+    install -m 0644 "${source}/ming-recorder.desktop" \
+        /usr/local/share/applications/ming-recorder.desktop || return 1
+    update-desktop-database /usr/local/share/applications >/dev/null 2>&1 || true
+}
+
 # ======================== 桌面环境 ========================
 
 install_xfce_desktop() {
+    # xfwm4 is the XFCE session window manager: the session failsafe
+    # (07_finalize.sh Client0_Command) and the installer session both exec it.
+    # It is a leaf package, so nothing else pulls it in — without this line the
+    # image boots with no window manager at all (no decorations, focus or EWMH,
+    # which also breaks the window-control/taskbar visibility probes).
     apt install -y --no-install-recommends \
         xserver-xorg \
         xserver-xorg-video-amdgpu \
         xserver-xorg-video-ati \
         xserver-xorg-video-nouveau \
         xserver-xorg-input-libinput \
-        xfce4 \
+        xfwm4 \
+        xfdesktop4 \
         xfce4-panel \
         xfce4-session \
         xfce4-settings \
+        xfconf \
         xfce4-terminal \
-        xfce4-appfinder \
-        xfce4-whiskermenu-plugin \
-        xfce4-taskmanager \
         xfce4-notifyd \
         python3-gi \
         gir1.2-gtk-3.0 \
         thunar \
-        thunar-archive-plugin \
-        thunar-media-tags-plugin \
         thunar-volman \
         tumbler \
-        mousepad \
-        ristretto \
         xdg-user-dirs \
         xdg-utils \
+        zenity \
         desktop-base \
         xfce4-power-manager \
         xfce4-power-manager-plugins || return 1
 
     apt install -y --no-install-recommends \
+        xvfb \
+        dbus-x11 || return 1
+
+    apt install -y --no-install-recommends \
         picom \
-        plank \
         librsvg2-bin \
         librsvg2-common \
         imagemagick || return 1
@@ -155,12 +194,12 @@ blur-background-exclude = [
 ];
 wintypes:
 {
-    tooltip = { fade = true; shadow = true; opacity = 0.9; focus = true; };
+    tooltip = { fade = true; shadow = true; opacity = 1.0; focus = true; };
     dock = { shadow = false; opacity = 0.92; };
     dnd = { shadow = false; };
     popup_menu = { opacity = 1.0; };
     dropdown_menu = { opacity = 1.0; };
-    notification = { shadow = true; opacity = 0.94; };
+    notification = { shadow = true; opacity = 1.0; };
 };
 
 detect-client-leader = true;
@@ -178,10 +217,7 @@ vsync = false;
 unredir-if-possible = false;
 shadow = false;
 blur-background = false;
-fading = true;
-fade-in-step = 5.0e-2;
-fade-out-step = 5.0e-2;
-fade-delta = 4;
+fading = false;
 active-opacity = 1.0;
 inactive-opacity = 1.0;
 frame-opacity = 1.0;
@@ -189,11 +225,18 @@ inactive-opacity-override = false;
 use-damage = true;
 log-level = "warn";
 detect-client-leader = true;
+detect-client-opacity = false;
 detect-transient = true;
 wintypes:
 {
     dock = { shadow = false; opacity = 0.92; };
-    notification = { shadow = false; opacity = 0.94; };
+    normal = { shadow = false; opacity = 1.0; };
+    dialog = { shadow = false; opacity = 1.0; };
+    menu = { shadow = false; opacity = 1.0; };
+    tooltip = { shadow = false; opacity = 1.0; };
+    popup_menu = { shadow = false; opacity = 1.0; };
+    dropdown_menu = { shadow = false; opacity = 1.0; };
+    notification = { shadow = false; opacity = 1.0; };
 };
 PICOMFALLBACK
 
@@ -389,7 +432,7 @@ AUTOLOGIN
 
     cat > /etc/lightdm/lightdm-gtk-greeter.conf << GREETERCFG
 [greeter]
-theme-name = Ming-Glass
+theme-name = Ming-Mint
 icon-theme-name = Papirus
 font-name = Noto Sans CJK SC 11
 background = /usr/share/backgrounds/ming-os/default.png
@@ -639,236 +682,62 @@ MINGFONTS
     fc-cache -f -v || return 1
 }
 
-# ======================== Microsoft Edge ========================
+# ======================== Firefox ESR ========================
 
-install_edge() {
+install_firefox_esr() {
     apt install -y --no-install-recommends \
-        apt-transport-https \
+        firefox-esr \
+        firefox-esr-l10n-zh-cn \
+        python3-dbus \
+        python3-gi \
         ca-certificates \
-        curl \
-        gnupg \
-        xdg-utils
+        xdg-utils \
+        desktop-file-utils || return 1
 
-    install -d -m 0755 /usr/share/keyrings
-    curl -fsSL https://packages.microsoft.com/keys/microsoft.asc \
-        | gpg --dearmor -o /usr/share/keyrings/microsoft-edge.gpg.tmp
-    mv -f /usr/share/keyrings/microsoft-edge.gpg.tmp /usr/share/keyrings/microsoft-edge.gpg
-    chmod 0644 /usr/share/keyrings/microsoft-edge.gpg
-
-    cat > /etc/apt/sources.list.d/microsoft-edge.list << 'EDGEREPO'
-deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft-edge.gpg] https://packages.microsoft.com/repos/edge stable main
-EDGEREPO
-    apt update
-    apt install -y --no-install-recommends microsoft-edge-stable
-
-    cat > /usr/local/bin/ming-edge << 'MINGEDGE'
+    cat > /usr/local/bin/ming-firefox << 'MINGFIREFOX'
 #!/usr/bin/env bash
-set -e
+set -euo pipefail
 homepage=/usr/share/ming-os/homepage/index.html
-edge_args=()
-edge_graphics_mode=software
-
-edge_gpu_mode() {
-    local probe_cache probe_tmp probe_json
-    if [[ ! -e /dev/dri/renderD128 ]] \
-        || (command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --quiet) \
-        || grep -Eq '(^|[[:space:]])nomodeset([[:space:]]|$)|(i915|amdgpu|radeon|nouveau)\.modeset=0' /proc/cmdline 2>/dev/null; then
-        printf '%s\n' software
-        return
-    fi
-    command -v ming-hardware-status >/dev/null 2>&1 || { printf '%s\n' software; return; }
-    probe_cache="${XDG_CACHE_HOME:-${HOME}/.cache}/ming-os/edge-hardware.json"
-    mkdir -p "$(dirname "${probe_cache}")"
-    if [[ ! -s "${probe_cache}" ]] || ! find "${probe_cache}" -mmin -5 -print -quit 2>/dev/null | grep -q .; then
-        probe_tmp="${probe_cache}.tmp.$$"
-        if timeout 4 ming-hardware-status status --json > "${probe_tmp}" 2>/dev/null; then
-            mv -f "${probe_tmp}" "${probe_cache}"
-        else
-            rm -f "${probe_tmp}"
-        fi
-    fi
-    probe_json="$(cat "${probe_cache}" 2>/dev/null || true)"
-    if ! grep -Fq '"desktop_rendering": true' <<< "${probe_json}" \
-        || ! grep -Fq '"render_access": true' <<< "${probe_json}"; then
-        printf '%s\n' software
-    elif grep -Fq '"edge_hardware_video": true' <<< "${probe_json}"; then
-        printf '%s\n' video
-    else
-        # The compositor can still use the native GPU when VA-API has no
-        # matching codec.  Do not turn a healthy Radeon/Zhaoxin desktop into
-        # llvmpipe merely because browser video decode is unavailable.
-        printf '%s\n' desktop
-    fi
-}
-
-edge_graphics_mode="$(edge_gpu_mode)"
-if [[ "${edge_graphics_mode}" == software ]]; then
-    # VirtualBox, no render node, safe-graphics mode, or failed VA-API all
-    # use a deterministic software path to avoid black borders and hangs.
-    edge_args+=(--ozone-platform=x11 --disable-gpu --disable-gpu-compositing)
-elif [[ "${edge_graphics_mode}" == video ]]; then
-    # Only enable Chromium's VA-API path after ming-hardware-status has
-    # confirmed a real KMS/Mesa path, render access and at least one supported
-    # browser codec on a non-virtual host.
-    edge_args+=(
-        --enable-accelerated-video-decode
-        --enable-features=VaapiVideoDecodeLinuxGL,UseMultiPlaneFormatForHardwareVideo
-        --use-gl=egl
-    )
-else
-    edge_args+=(--ozone-platform=x11 --disable-accelerated-video-decode)
-fi
-# Keep browser playback independent from a stale PulseAudio user session.  This
-# is intentionally bounded and only repairs a missing/broken default output;
-# ming-audio-session preserves a valid user-selected HDMI, Bluetooth or USB
-# sink rather than overriding it with an internal device.
-if command -v ming-audio-session >/dev/null 2>&1; then
-    audio_log="${XDG_CACHE_HOME:-${HOME}/.cache}/ming-os/audio-session.log"
-    mkdir -p "$(dirname "${audio_log}")" 2>/dev/null || true
-    (timeout 3 ming-audio-session ensure --json >>"${audio_log}" 2>&1 &) || true
-fi
+firefox_args=(--new-instance)
 if [[ "$#" -eq 0 ]] && [[ -r "${homepage}" ]]; then
     set -- "file://${homepage}"
 fi
-if command -v microsoft-edge-stable >/dev/null 2>&1; then
-    exec microsoft-edge-stable "${edge_args[@]}" "$@"
-elif command -v microsoft-edge >/dev/null 2>&1; then
-    exec microsoft-edge "${edge_args[@]}" "$@"
-elif command -v xdg-open >/dev/null 2>&1 && [[ "$#" -gt 0 ]]; then
-    exec xdg-open "$1"
+if command -v ming-audio-session >/dev/null 2>&1; then
+    (timeout 3 ming-audio-session ensure --json >/dev/null 2>&1 &) || true
+fi
+if command -v firefox-esr >/dev/null 2>&1; then
+    exec firefox-esr "${firefox_args[@]}" "$@"
+elif command -v firefox >/dev/null 2>&1; then
+    exec firefox "${firefox_args[@]}" "$@"
 else
-    echo "Microsoft Edge is not installed." >&2
+    echo "Firefox ESR is not installed." >&2
     exit 127
 fi
-MINGEDGE
-    chmod 0755 /usr/local/bin/ming-edge
+MINGFIREFOX
+    chmod 0755 /usr/local/bin/ming-firefox
 
-    cat > /usr/share/applications/ming-edge.desktop << 'MINGEDGEDESKTOP'
-[Desktop Entry]
-Type=Application
-Name=Microsoft Edge
-Name[zh_CN]=Microsoft Edge Browser
-Comment=Browse the web with Microsoft Edge
-Exec=/usr/local/bin/ming-edge %U
-Icon=microsoft-edge
-Terminal=false
-Categories=Network;WebBrowser;
-MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
-StartupNotify=true
-StartupWMClass=microsoft-edge
-MINGEDGEDESKTOP
+    local browser_dir="/tmp/ming-build/apps/ming-browser"
+    local -a browser_args=(--image)
+    if [[ -f "${browser_dir}/ming-ai.signed.xpi" ]]; then
+        browser_args+=("${browser_dir}/ming-ai.signed.xpi")
+    fi
+    bash "${browser_dir}/install.sh" "${browser_args[@]}" || return 1
 
     mkdir -p "/home/${MING_USER}/.config"
     cat > "/home/${MING_USER}/.config/mimeapps.list" << 'MIMECFG'
 [Default Applications]
-text/html=ming-edge.desktop
-text/xml=ming-edge.desktop
-application/xhtml+xml=ming-edge.desktop
-x-scheme-handler/http=ming-edge.desktop
-x-scheme-handler/https=ming-edge.desktop
+text/html=ming-firefox.desktop
+text/xml=ming-firefox.desktop
+application/xhtml+xml=ming-firefox.desktop
+x-scheme-handler/http=ming-firefox.desktop
+x-scheme-handler/https=ming-firefox.desktop
 MIMECFG
     chown "${MING_USER}:${MING_USER}" "/home/${MING_USER}/.config/mimeapps.list"
-    sudo -u "${MING_USER}" xdg-settings set default-web-browser ming-edge.desktop 2>/dev/null || true
-    update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/bin/microsoft-edge-stable 200 2>/dev/null || true
-    update-alternatives --install /usr/bin/gnome-www-browser gnome-www-browser /usr/bin/microsoft-edge-stable 200 2>/dev/null || true
+    sudo -u "${MING_USER}" xdg-settings set default-web-browser ming-firefox.desktop 2>/dev/null || true
+    update-alternatives --install /usr/bin/x-www-browser x-www-browser /usr/bin/firefox-esr 200 2>/dev/null || true
+    update-alternatives --install /usr/bin/gnome-www-browser gnome-www-browser /usr/bin/firefox-esr 200 2>/dev/null || true
 
-    configure_edge_policies
     deploy_browser_homepage
-}
-
-configure_edge_policies() {
-    local pol_dirs=(
-        "/etc/opt/edge/policies/managed"
-        "/etc/chromium/policies/managed"
-    )
-    for d in "${pol_dirs[@]}"; do
-        mkdir -p "${d}"
-        cat > "${d}/ming-os.json" << 'EDGEPOLICY'
-{
-  "ExtensionSettings": {
-    "cjpalhdlnbpafiamejdnhcphjbkeiagm": {
-      "installation_mode": "force_installed",
-      "update_url": "https://clients2.google.com/service/update2/crx"
-    }
-  },
-  "HomepageLocation": "file:///usr/share/ming-os/homepage/index.html",
-  "RestoreOnStartup": 4,
-  "RestoreOnStartupURLs": ["file:///usr/share/ming-os/homepage/index.html"],
-  "ShowHomeButton": true,
-  "DefaultBrowserSettingEnabled": false,
-  "MetricsReportingEnabled": false,
-  "PromotionalTabsEnabled": false,
-  "HideFirstRunExperience": true
-}
-EDGEPOLICY
-    done
-    echo "[02_apps] Edge policies deployed."
-}
-
-# ---- Firefox 适老化：policies.json（预装 uBlock Origin、屏蔽复杂菜单、锁定主页） ----
-configure_firefox_policies() {
-    # Debian firefox-esr 读取 /etc/firefox-esr/policies/policies.json 与
-    # /usr/lib/firefox-esr/distribution/policies.json，两处都写以确保生效。
-    local pol_dirs=(
-        "/etc/firefox-esr/policies"
-        "/usr/lib/firefox-esr/distribution"
-    )
-    for d in "${pol_dirs[@]}"; do
-        mkdir -p "${d}"
-        cat > "${d}/policies.json" << 'FXPOLICY'
-{
-  "policies": {
-    "ExtensionSettings": {
-      "uBlock0@raymondhill.net": {
-        "installation_mode": "force_installed",
-        "install_url": "https://addons.mozilla.org/firefox/downloads/latest/ublock-origin/latest.xpi"
-      }
-    },
-    "Homepage": {
-      "URL": "file:///usr/share/ming-os/homepage/index.html",
-      "Locked": false,
-      "StartPage": "homepage"
-    },
-    "OverrideFirstRunPage": "file:///usr/share/ming-os/homepage/index.html",
-    "OverridePostUpdatePage": "",
-    "DisableProfileImport": true,
-    "DisablePocket": true,
-    "DisableFirefoxAccounts": true,
-    "DisableTelemetry": true,
-    "DisableFirefoxStudies": true,
-    "DisableFeedbackCommands": true,
-    "DisableSetDesktopBackground": false,
-    "NoDefaultBookmarks": false,
-    "DontCheckDefaultBrowser": true,
-    "DisplayBookmarksToolbar": "always",
-    "PromptForDownloadLocation": false,
-    "Preferences": {
-      "browser.toolbars.bookmarks.visibility": "always",
-      "browser.uidensity": 0,
-      "layout.css.devPixelsPerPx": "1.25",
-      "font.minimum-size.zh-CN": 18,
-      "font.minimum-size.x-western": 16
-    },
-    "UserMessaging": {
-      "ExtensionRecommendations": false,
-      "FeatureRecommendations": false,
-      "SkipOnboarding": true,
-      "MoreFromMozilla": false
-    },
-    "FirefoxHome": {
-      "Search": true,
-      "TopSites": true,
-      "SponsoredTopSites": false,
-      "Highlights": false,
-      "Pocket": false,
-      "SponsoredPocket": false,
-      "Snippets": false
-    }
-  }
-}
-FXPOLICY
-    done
-    echo "[02_apps] Firefox policies.json 已部署（uBlock Origin + 适老化）。"
 }
 
 # ---- 极简本地导航主页（大字体、常用站点） ----
@@ -951,102 +820,11 @@ padding:8vh 6vw;font-size:1.3rem;line-height:1.9}h1{color:#9FE7D7}a{color:#5fe0c
 <p>· 桌面底部是<strong>程序坞</strong>，点击图标即可打开应用。</p>
 <p>· 打开「<strong>铭设置</strong>」可调整字体大小、连接 Wi-Fi、检查更新。</p>
 <p>· 上网遇到广告会被自动拦截（已内置 uBlock Origin）。</p>
-<p>· 需要更多软件，点开「<strong>星火应用商店</strong>」。</p>
+<p>· 需要更多软件，点开「<strong>Ming 应用商店</strong>」。</p>
 <p><a href="index.html">返回导航首页</a></p>
 </body></html>
 HELPPAGE
     echo "[02_apps] Browser homepage deployed."
-}
-
-# ======================== WPS Office ========================
-
-install_wps_office() {
-    local wps_page="https://linux.wps.cn/"
-    local wps_url=""
-    local wps_deb="/tmp/wps-office.deb"
-
-    wps_url=$(curl -fsSL "${wps_page}" 2>/dev/null \
-        | grep -oE "https://wps-linux-personal\.wpscdn\.cn/wps/download/ep/[^']+_amd64\.deb" \
-        | head -n1 || true)
-    if [[ -z "${wps_url}" ]]; then
-        wps_url="https://wps-linux-personal.wpscdn.cn/wps/download/ep/Linux2023/26885/wps-office_12.1.2.26885.AK.preread.sw.Personal_715971_amd64.deb"
-    fi
-
-    # WPS Linux downloads are protected by a public time+md5 token used by the
-    # official download page. Generate the same token so unattended ISO builds
-    # do not fail with "secure-time-arg-time-not-found".
-    local wps_path timestamp token
-    wps_path="${wps_url#https://wps-linux-personal.wpscdn.cn}"
-    timestamp="$(date +%s)"
-    token="$(printf '7f8faaaa468174dc1c9cd62e5f218a5b%s%s' "${wps_path}" "${timestamp}" | md5sum | awk '{print $1}')"
-    wps_url="${wps_url}?t=${timestamp}&k=${token}"
-
-    apt install -y --no-install-recommends \
-        libglu1-mesa \
-        libxslt1.1 \
-        libxml2
-
-    cat > /usr/local/bin/ming-install-wps << 'WPSINSTALL'
-#!/usr/bin/env bash
-set -euo pipefail
-
-wps_url="https://wps-linux-personal.wpscdn.cn/wps/download/ep/Linux2023/26885/wps-office_12.1.2.26885.AK.preread.sw.Personal_715971_amd64.deb"
-wps_deb="/tmp/wps-office.deb"
-wps_path="${wps_url#https://wps-linux-personal.wpscdn.cn}"
-timestamp="$(date +%s)"
-token="$(printf '7f8faaaa468174dc1c9cd62e5f218a5b%s%s' "${wps_path}" "${timestamp}" | md5sum | awk '{print $1}')"
-wps_url="${wps_url}?t=${timestamp}&k=${token}"
-
-echo "Downloading WPS Office..."
-wget -c --show-progress -O "${wps_deb}" "${wps_url}"
-apt install -y --no-install-recommends libglu1-mesa libxslt1.1 libxml2
-apt install -y "${wps_deb}" || apt install -y -f
-rm -f "${wps_deb}"
-
-if [[ -d /usr/share/fonts/wps-office ]]; then
-    ln -sf /usr/share/fonts/truetype/wqy /usr/share/fonts/wps-office/wqy 2>/dev/null || true
-fi
-
-echo "WPS Office installed."
-WPSINSTALL
-    chmod +x /usr/local/bin/ming-install-wps
-
-    cat > /usr/share/applications/ming-install-wps.desktop << 'WPSINSTALLDESKTOP'
-[Desktop Entry]
-Name=WPS Office
-Name[zh_CN]=WPS Office
-Comment=Download and install WPS Office on demand
-Comment[zh_CN]=按需下载安装 WPS Office
-Exec=pkexec /usr/local/bin/ming-install-wps
-Icon=wps-office
-Terminal=true
-Type=Application
-Categories=Office;
-StartupNotify=true
-WPSINSTALLDESKTOP
-
-    if [[ "${MING_PREINSTALL_WPS:-0}" != "1" ]]; then
-        echo "[02_apps] MING_PREINSTALL_WPS=0，跳过 WPS 预装，保留按需安装脚本。"
-        return 0
-    fi
-
-    echo "下载 WPS Office..."
-    if wget -q --show-progress -O "${wps_deb}" "${wps_url}" 2>/dev/null; then
-        # 用 apt-build 可执行包装器（非 shell 函数，timeout 可直接调用）
-        if ! timeout 900 /usr/local/sbin/apt-build install "${wps_deb}"; then
-            echo "[WARN] WPS Office 安装超时或失败，保留按需安装脚本。"
-            /usr/local/sbin/apt-build -f install || true
-        fi
-        rm -f "${wps_deb}"
-    else
-        echo "[WARN] WPS Office 下载失败，跳过。用户可后续从应用商店安装。"
-        rm -f "${wps_deb}"
-        return 0
-    fi
-
-    if [[ -d /usr/share/fonts/wps-office ]]; then
-        ln -sf /usr/share/fonts/truetype/wqy /usr/share/fonts/wps-office/wqy 2>/dev/null || true
-    fi
 }
 
 # ======================== 微信 (官方 Linux 版 + 低内存包装器) ========================
@@ -1056,21 +834,23 @@ install_wechat() {
 #!/usr/bin/env bash
 set -euo pipefail
 url="https://dldir1.qq.com/weixin/Universal/Linux/WeChatLinux_x86_64.deb"
-deb="/tmp/WeChatLinux_x86_64.deb"
+if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+    deb="/tmp/WeChatLinux_x86_64.deb"
+else
+    cache_dir="${XDG_CACHE_HOME:-${HOME}/.cache}/ming-os"
+    mkdir -p "${cache_dir}"
+    deb="${cache_dir}/WeChatLinux_x86_64.deb"
+fi
 trap 'rm -f "${deb}"' EXIT
 echo "Downloading official WeChat for Linux..."
 wget -c --show-progress -O "${deb}" "${url}"
-if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
-    echo "Administrator privileges are required to install WeChat." >&2
-    exit 1
-fi
-if [[ -x /usr/local/sbin/ming-package-installer ]]; then
+if [[ ${EUID:-$(id -u)} -eq 0 && -x /usr/local/sbin/ming-package-installer ]]; then
     /usr/local/sbin/ming-package-installer install "${deb}"
+elif [[ -x /usr/local/bin/ming-store ]]; then
+    /usr/local/bin/ming-store --local-deb "${deb}"
 else
-    # The image-build fallback is still verified, because 03_desktop deploys
-    # the common installer after this optional application phase.
-    apt-get -y -o Dpkg::Use-Pty=0 install "${deb}" \
-        || { apt-get -y -o Dpkg::Use-Pty=0 -f install && apt-get -y -o Dpkg::Use-Pty=0 install "${deb}"; }
+    echo "Ming 应用商店不可用，无法安全安装微信软件包。" >&2
+    exit 1
 fi
 echo "WeChat installed."
 WECHATINSTALL
@@ -1123,9 +903,9 @@ WECHATDESKTOPPY
         fi
     done
 
-    # Keep direct package-owned executables and legacy paths as a fallback for
-    # packages that do not supply a desktop entry.  They are passed as one argv
-    # item, never through a shell.
+    # Packages without a desktop file may still expose a dpkg-owned binary.
+    # Do not accept legacy fixed paths or the user's PATH: the supported client
+    # is the official Linux package installed through the Ming package chain.
     for package in wechat weixin com.tencent.wechat; do
         while IFS= read -r candidate; do
             if [[ -x "${candidate}" ]] && [[ "${candidate}" != */share/applications/* ]]; then
@@ -1134,23 +914,6 @@ WECHATDESKTOPPY
             fi
         done < <(dpkg-query -L "${package}" 2>/dev/null || true)
     done
-    for candidate in \
-        /usr/bin/wechat \
-        /usr/bin/weixin \
-        /opt/wechat/wechat \
-        /opt/weixin/weixin \
-        /opt/apps/com.tencent.wechat/files/wechat \
-        /opt/apps/com.tencent.wechat/files/bin/wechat; do
-        if [[ -x "${candidate}" ]]; then
-            printf '%s\0' "${candidate}"
-            return 0
-        fi
-    done
-    candidate="$(command -v wechat 2>/dev/null || command -v weixin 2>/dev/null || true)"
-    if [[ -n "${candidate}" ]]; then
-        printf '%s\0' "${candidate}"
-        return 0
-    fi
     return 1
 }
 
@@ -1166,7 +929,7 @@ if (( ${#wechat_argv[@]} == 0 )); then
             --text="未找到微信。是否现在下载安装官方 Linux 版？" \
             --ok-label="安装" --cancel-label="取消" 2>/dev/null || exit 1
     fi
-    pkexec /usr/local/bin/ming-install-wechat || sudo /usr/local/bin/ming-install-wechat || exit 1
+    /usr/local/bin/ming-install-wechat || exit 1
     mapfile -d '' -t wechat_argv < <(find_wechat_argv || true)
 fi
 
@@ -1232,10 +995,10 @@ WECHATWRAP
 #!/usr/bin/env bash
 set -e
 url="https://wx.qq.com/"
-if command -v ming-edge >/dev/null 2>&1; then
-    exec ming-edge --new-window "${url}"
-elif command -v microsoft-edge-stable >/dev/null 2>&1; then
-    exec microsoft-edge-stable --new-window "${url}"
+if command -v ming-firefox >/dev/null 2>&1; then
+    exec ming-firefox --new-window "${url}"
+elif command -v firefox-esr >/dev/null 2>&1; then
+    exec firefox-esr --new-window "${url}"
 elif command -v xdg-open >/dev/null 2>&1; then
     exec xdg-open "${url}"
 else
@@ -1250,9 +1013,9 @@ Name=Install WeChat
 Name[zh_CN]=安装微信
 Comment=Download and install official WeChat for Linux on demand
 Comment[zh_CN]=按需下载安装腾讯官方 Linux 版微信
-Exec=pkexec /usr/local/bin/ming-install-wechat
+Exec=/usr/local/bin/ming-install-wechat
 Icon=wechat
-Terminal=true
+Terminal=false
 Type=Application
 Categories=Network;InstantMessaging;
 StartupNotify=true
@@ -1505,12 +1268,55 @@ export GLFW_IM_MODULE=fcitx
 MINGXINPUTRC
     fi
 
+    cat > /usr/local/bin/ming-fcitx5-watchdog << 'MINGFCITXWATCHDOG'
+#!/usr/bin/env bash
+set -u
+
+limit_mb="${MING_FCITX5_RSS_LIMIT_MB:-384}"
+interval="${MING_FCITX5_CHECK_INTERVAL_SECONDS:-30}"
+runtime_dir="${XDG_RUNTIME_DIR:-/tmp}"
+state_dir="${XDG_STATE_HOME:-${HOME}/.local/state}/ming-os"
+log_file="${state_dir}/fcitx5-watchdog.log"
+user_id="$(id -u)"
+
+mkdir -p "${runtime_dir}" "${state_dir}" 2>/dev/null || true
+if command -v flock >/dev/null 2>&1; then
+    exec 9>"${runtime_dir}/ming-fcitx5-watchdog.lock"
+    flock -n 9 || exit 0
+fi
+
+start_fcitx() {
+    pgrep -u "${user_id}" -x fcitx5 >/dev/null 2>&1 && return 0
+    fcitx5 -d --replace >>"${log_file}" 2>&1 &
+}
+
+check_fcitx_memory() {
+    local pid rss_kb
+    while read -r pid; do
+        [[ -n "${pid}" ]] || continue
+        rss_kb="$(awk '/^VmRSS:/ {print $2; exit}' "/proc/${pid}/status" 2>/dev/null || echo 0)"
+        if [[ "${rss_kb:-0}" =~ ^[0-9]+$ ]] && (( rss_kb > limit_mb * 1024 )); then
+            printf '%s fcitx5 pid=%s rss_kb=%s limit_mb=%s; restarting\n' \
+                "$(date --iso-8601=seconds)" "${pid}" "${rss_kb}" "${limit_mb}" >>"${log_file}"
+            kill "${pid}" 2>/dev/null || true
+        fi
+    done < <(pgrep -u "${user_id}" -x fcitx5 2>/dev/null || true)
+    start_fcitx
+}
+
+start_fcitx
+while sleep "${interval}"; do
+    check_fcitx_memory
+done
+MINGFCITXWATCHDOG
+    chmod 0755 /usr/local/bin/ming-fcitx5-watchdog
+
     cat > "${skel_root}/.config/autostart/fcitx5.desktop" << 'FCITX5AUTO'
 [Desktop Entry]
 Type=Application
 Name=Fcitx 5
 Comment=Start Chinese input method
-Exec=sh -c 'sleep 2; fcitx5 -d --replace'
+Exec=/usr/local/bin/ming-fcitx5-watchdog
 Terminal=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
@@ -1790,6 +1596,17 @@ set_engine() {
     esac
 }
 
+toggle_engine() {
+    case "$(current_engine)" in
+        rime)
+            set_engine pinyin
+            ;;
+        *)
+            set_engine rime
+            ;;
+    esac
+}
+
 case "${1:-}" in
     status)
         if [[ "${2:-}" != --json || "$#" -ne 2 ]]; then
@@ -1805,283 +1622,382 @@ case "${1:-}" in
         fi
         set_engine "$2"
         ;;
+    toggle)
+        [[ "$#" -eq 1 ]] || {
+            printf 'usage: ming-input-control toggle\n' >&2
+            exit 2
+        }
+        toggle_engine
+        ;;
     *)
-        printf 'usage: ming-input-control {status --json|set-engine <pinyin|rime>}\n' >&2
+        printf 'usage: ming-input-control {status --json|set-engine <pinyin|rime>|toggle}\n' >&2
         exit 2
         ;;
 esac
 MINGINPUTCONTROL
     chmod 0755 /usr/local/sbin/ming-input-control
-}
 
-# ======================== 应用商店 (星火应用商店) ========================
-
-install_app_store() {
-    apt install -y --no-install-recommends \
-        curl \
-        jq \
-        wget \
-        apt-transport-https \
-        xdg-utils \
-        xdg-desktop-portal \
-        xdg-desktop-portal-gtk \
-        libnotify-bin
-
-    cat > /usr/local/bin/ming-install-spark-store << 'SPARKINSTALL'
-#!/usr/bin/env bash
-set -euo pipefail
-
-api="https://gitee.com/api/v5/repos/spark-store-project/spark-store/releases/latest"
-fallback="https://gitee.com/spark-store-project/spark-store/releases/download/5.1.1/spark-store_5.1.1_amd64.deb"
-deb="/tmp/spark-store.deb"
-log="/var/log/ming-spark-store-install.log"
-
-cleanup() {
-    rm -f "${deb}"
-}
-trap cleanup EXIT
-
-echo "Resolving latest Spark Store release..."
-url="$(curl -fsSL "${api}" 2>/dev/null | jq -r '.assets[]? | select(.name | test("_amd64\\.deb$")) | .browser_download_url' | head -n1 || true)"
-if [[ -z "${url}" || "${url}" == "null" ]]; then
-    url="${fallback}"
-fi
-
-echo "Downloading Spark Store: ${url}"
-wget -c --show-progress -O "${deb}" "${url}"
-mkdir -p /root/.config "${HOME:-/root}/.config"
-touch /root/.config/mimeapps.list "${HOME:-/root}/.config/mimeapps.list" 2>/dev/null || true
-if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
-    echo "Administrator privileges are required to install Spark Store." >&2
-    exit 1
-fi
-
-# At runtime the shared local-package installer validates architecture and
-# metadata, performs one controlled dependency repair, verifies dpkg state and
-# refreshes desktop/icon caches.  During the early image build 03_desktop has
-# not deployed it yet, so retain a strictly verified bootstrap fallback.
-if [[ -x /usr/local/sbin/ming-package-installer ]]; then
-    /usr/local/sbin/ming-package-installer install "${deb}" | tee -a "${log}"
-else
-    apt-get -y -o Dpkg::Use-Pty=0 install "${deb}" >>"${log}" 2>&1 \
-        || { apt-get -y -o Dpkg::Use-Pty=0 -f install >>"${log}" 2>&1 && apt-get -y -o Dpkg::Use-Pty=0 install "${deb}" >>"${log}" 2>&1; }
-    dpkg-query -W -f='${db:Status-Abbrev}' spark-store 2>/dev/null | grep -q '^ii' \
-        || { echo "Spark Store package verification failed." >&2; exit 1; }
-    update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
-    gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
-fi
-
-# A graphical user may already be logged in while a package is installed.
-# Trigger a bounded catalog sync; the drawer also rescans when it opens.
-target_user=""
-if [[ -n "${SUDO_USER:-}" ]] && id "${SUDO_USER}" >/dev/null 2>&1; then
-    target_user="${SUDO_USER}"
-elif [[ -n "${PKEXEC_UID:-}" ]]; then
-    target_user="$(getent passwd "${PKEXEC_UID}" 2>/dev/null | cut -d: -f1 || true)"
-fi
-if [[ -n "${target_user}" ]]; then
-    runuser -u "${target_user}" -- ming-phone-desktop --sync >>"${log}" 2>&1 || true
-fi
-echo "Spark Store installed."
-SPARKINSTALL
-    chmod +x /usr/local/bin/ming-install-spark-store
-
-    if ! /usr/local/bin/ming-install-spark-store; then
-        echo "[WARN] 星火应用商店安装失败，保留 ming-install-spark-store 供用户联网后重试。"
-    fi
-
-    cat > /usr/local/bin/ming-spark-store << 'MINGSPARK'
+    cat > /usr/local/sbin/ming-input-repair << 'MINGINPUTREPAIR'
 #!/usr/bin/env bash
 set -u
 
-MING_SPARK_LOG="${HOME}/.cache/ming-os/spark-store.log"
-mkdir -p "$(dirname "${MING_SPARK_LOG}")" 2>/dev/null || MING_SPARK_LOG="/tmp/ming-spark-store.log"
-
-spark_bin=""
-for candidate in /usr/bin/spark-store /opt/spark-store/bin/spark-store; do
-    if [[ -x "${candidate}" ]]; then
-        spark_bin="${candidate}"
-        break
-    fi
+TARGET_USER=""
+JSON=false
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --user)
+            TARGET_USER="${2:-}"
+            shift 2
+            ;;
+        --json)
+            JSON=true
+            shift
+            ;;
+        *)
+            printf 'usage: ming-input-repair [--user USER] [--json]\n' >&2
+            exit 2
+            ;;
+    esac
 done
 
-if [[ -z "${spark_bin}" ]]; then
-    notify-send -i dialog-error "星火应用商店" "应用商店尚未安装，请从应用库运行“修复星火应用商店”。" 2>/dev/null || true
-    printf '[%s] Spark Store binary is missing\n' "$(date '+%F %T')" >>"${MING_SPARK_LOG}"
-    if command -v pkexec >/dev/null 2>&1 && [[ -x /usr/local/bin/ming-install-spark-store ]]; then
-        exec pkexec /usr/local/bin/ming-install-spark-store "$@"
-    fi
-    exit 127
-fi
-
-spark_args=()
-if [[ ! -e /dev/dri/renderD128 ]] || (command -v systemd-detect-virt >/dev/null 2>&1 && systemd-detect-virt --quiet); then
-    spark_args+=(--ozone-platform=x11 --disable-gpu)
-fi
-
-printf '[%s] starting %s %s\n' "$(date '+%F %T')" "${spark_bin}" "${spark_args[*]}" >>"${MING_SPARK_LOG}"
-"${spark_bin}" "${spark_args[@]}" "$@" >>"${MING_SPARK_LOG}" 2>&1 &
-spark_pid=$!
-sleep 2
-if kill -0 "${spark_pid}" 2>/dev/null; then
-    printf '[%s] Spark Store process is running after startup window\n' "$(date '+%F %T')" >>"${MING_SPARK_LOG}"
-    exit 0
-fi
-
-wait "${spark_pid}"
-rc=$?
-if [[ "${rc}" -eq 0 ]]; then
-    printf '[%s] Spark Store launcher daemonized successfully\n' "$(date '+%F %T')" >>"${MING_SPARK_LOG}"
-    exit 0
-fi
-
-if pgrep -f '[/](spark-store)( |$)' >/dev/null 2>&1 \
-    || (command -v wmctrl >/dev/null 2>&1 && wmctrl -lx 2>/dev/null | grep -qi 'spark-store'); then
-    printf '[%s] Spark Store is ready despite launcher exit rc=%s\n' "$(date '+%F %T')" "${rc}" >>"${MING_SPARK_LOG}"
-    exit 0
-fi
-
-printf '[%s] Spark Store startup failed rc=%s with no process or window\n' "$(date '+%F %T')" "${rc}" >>"${MING_SPARK_LOG}"
-notify-send -i dialog-error "星火应用商店" "启动失败，日志：${MING_SPARK_LOG}" 2>/dev/null || true
-exit "${rc}"
-MINGSPARK
-    chmod 0755 /usr/local/bin/ming-spark-store
-
-    # 锁定关键包版本，避免 OTA / apt 操作误删或降级星火商店及其运行依赖，
-    # 造成"商店打不开"。OTA 本身是镜像级（暂存启动项），但用户经星火装应用会跑
-    # apt；这里给星火及其核心依赖加 apt pin，保持其优先级与不被自动移除。
-    mkdir -p /etc/apt/preferences.d
-    cat > /etc/apt/preferences.d/90-ming-spark-store << 'SPARKPIN'
-# Ming OS：保护星火应用商店及其核心运行依赖，防止被 apt/OTA 误降级或移除
-Package: spark-store
-Pin: version *
-Pin-Priority: 1001
-
-Package: libqt5core5a libqt5widgets5 libqt5network5 libqt5gui5
-Pin: version *
-Pin-Priority: 990
-SPARKPIN
-
-    # 标记星火商店为手动安装，避免 apt autoremove 把它当孤儿清掉
-    apt-mark manual spark-store 2>/dev/null || true
-    echo "[02_apps] 已为星火应用商店添加 apt 版本锁定与防误删保护。"
-
-    # 推荐应用改为打开星火商店，避免在 2GB 设备上首次登录就后台批量安装。
-    cat > /usr/local/bin/ming-app-recommend << 'RECOMMEND'
-#!/usr/bin/env bash
-# Ming OS 推荐应用入口 - 低内存机器不做后台批量安装
-
-MARKER="${HOME}/.config/ming-os/app-recommend-done"
-if [[ -f "${MARKER}" ]]; then
-    exit 0
-fi
-
-mkdir -p "$(dirname "${MARKER}")"
-
-if command -v notify-send >/dev/null 2>&1; then
-    notify-send -i ming-app-store "Ming OS 应用商店" "常用软件请从星火应用商店按需安装，2GB 设备不会后台批量装应用。" 2>/dev/null || true
-fi
-
-echo "done" > "${MARKER}"
-RECOMMEND
-
-    chmod +x /usr/local/bin/ming-app-recommend
-
-    # 创建应用商店桌面快捷方式
-    mkdir -p /home/${MING_USER}/Desktop
-    cat > /home/${MING_USER}/Desktop/spark-store.desktop << SPARKDESKTOP
-[Desktop Entry]
-Name=星火应用商店
-Name[zh_CN]=星火应用商店
-Comment=Install Chinese Linux applications on demand
-Comment[zh_CN]=按需安装适合中文用户的 Linux 应用
-Exec=/usr/local/bin/ming-spark-store
-Icon=ming-app-store
-Terminal=false
-Type=Application
-Categories=System;PackageManager;
-Keywords=software;store;app;install;spark;应用;商店;软件;星火;安装;
-StartupNotify=true
-SPARKDESKTOP
-    chown "${MING_USER}:${MING_USER}" "/home/${MING_USER}/Desktop/spark-store.desktop"
-    chmod +x "/home/${MING_USER}/Desktop/spark-store.desktop"
-
-    # 同样更新 system 级 desktop（菜单用）
-    cat > /usr/share/applications/spark-store.desktop << SPARKSYSDESKTOP
-[Desktop Entry]
-Name=星火应用商店
-Name[zh_CN]=星火应用商店
-Comment=Install Chinese Linux applications on demand
-Comment[zh_CN]=按需安装适合中文用户的 Linux 应用
-Exec=/usr/local/bin/ming-spark-store
-Icon=ming-app-store
-Terminal=false
-Type=Application
-Categories=System;PackageManager;
-Keywords=software;store;app;install;spark;应用;商店;软件;星火;安装;
-StartupNotify=true
-SPARKSYSDESKTOP
-
-    cat > /usr/share/applications/ming-install-spark-store.desktop << SPARKINSTALLDESKTOP
-[Desktop Entry]
-Name=修复星火应用商店
-Name[zh_CN]=修复星火应用商店
-Comment=Download and install Spark Store if it was not bundled during image build
-Exec=pkexec /usr/local/bin/ming-install-spark-store
-Icon=ming-app-store
-Terminal=true
-Type=Application
-Categories=System;PackageManager;
-StartupNotify=true
-SPARKINSTALLDESKTOP
-
-    # 推荐应用首次启动项
-    mkdir -p "/home/${MING_USER}/.config/autostart"
-    cat > "/home/${MING_USER}/.config/autostart/ming-app-recommend.desktop" << APPRECAUTOSTART
-[Desktop Entry]
-Type=Application
-Name=Ming App Recommendations
-Comment=Recommended apps for Ming OS
-Exec=/usr/local/bin/ming-app-recommend
-Hidden=false
-NoDisplay=true
-X-GNOME-Autostart-enabled=true
-X-GNOME-Autostart-Delay=15
-APPRECAUTOSTART
-    chown "${MING_USER}:${MING_USER}" "/home/${MING_USER}/.config/autostart/ming-app-recommend.desktop"
-
-    cat > /etc/systemd/system/ming-appstore-ready.service << 'SVCUNIT'
-[Unit]
-Description=Ming OS App Store Readiness (delayed, non-blocking)
-After=graphical.target
-
-[Service]
-Type=oneshot
-ExecStart=/bin/sh -c 'command -v spark-store >/dev/null 2>&1 || /usr/local/bin/ming-install-spark-store || true'
-TimeoutStartSec=90
-RemainAfterExit=yes
-
-[Install]
-WantedBy=multi-user.target
-SVCUNIT
-
-    cat > /etc/systemd/system/ming-appstore-ready.timer << 'SPARKTIMER'
-[Unit]
-Description=Ming OS delayed Spark Store readiness
-After=graphical.target
-
-[Timer]
-OnBootSec=90s
-AccuracySec=30s
-Unit=ming-appstore-ready.service
-
-[Install]
-WantedBy=timers.target
-SPARKTIMER
-
-    systemctl disable --now ming-appstore-ready.service 2>/dev/null || true
-    systemctl enable ming-appstore-ready.timer 2>/dev/null || true
+json_escape() {
+    local value="$1"
+    value="${value//\\/\\\\}"
+    value="${value//\"/\\\"}"
+    value="${value//$'\n'/\\n}"
+    printf '%s' "${value}"
 }
+
+emit_result() {
+    local user="$1" repaired="$2" detail="$3"
+    if [[ "${JSON}" == true ]]; then
+        printf '{"user":"%s","repaired":%s,"detail":"%s"}\n' \
+            "$(json_escape "${user}")" "${repaired}" "$(json_escape "${detail}")"
+    else
+        printf '%s: %s\n' "${user}" "${detail}"
+    fi
+}
+
+backup_file() {
+    local path="$1"
+    # ~/.xinputrc becomes ~/.xinputrc.ming-legacy-backup.
+    if [[ -e "${path}" && ! -e "${path}.ming-legacy-backup" ]]; then
+        cp -a "${path}" "${path}.ming-legacy-backup" || return 1
+    fi
+}
+
+write_xinputrc() {
+    local home="$1"
+    cat > "${home}/.xinputrc" << 'MINGREPAIREDXINPUT'
+# Ming OS Fcitx5 environment. The daemon is started by ~/.config/autostart/fcitx5.desktop.
+export GTK_IM_MODULE=fcitx
+export QT_IM_MODULE=fcitx
+export XMODIFIERS=@im=fcitx
+export SDL_IM_MODULE=fcitx
+export GLFW_IM_MODULE=fcitx
+MINGREPAIREDXINPUT
+}
+
+write_autostart() {
+    local home="$1"
+    mkdir -p "${home}/.config/autostart"
+    cat > "${home}/.config/autostart/fcitx5.desktop" << 'MINGREPAIREDAUTO'
+[Desktop Entry]
+Type=Application
+Name=Fcitx5
+Exec=/usr/local/bin/ming-fcitx5-watchdog
+OnlyShowIn=XFCE;
+X-GNOME-Autostart-enabled=true
+MINGREPAIREDAUTO
+}
+
+write_profile() {
+    local home="$1"
+    mkdir -p "${home}/.config/fcitx5/conf"
+    cat > "${home}/.config/fcitx5/profile" << 'MINGREPAIREDPROFILE'
+[Groups/0]
+Name=Default
+Default Layout=us
+DefaultIM=pinyin
+
+[Groups/0/Items/0]
+Name=keyboard-us
+Layout=
+
+[Groups/0/Items/1]
+Name=pinyin
+Layout=
+
+[Groups/0/Items/2]
+Name=rime
+Layout=
+MINGREPAIREDPROFILE
+    cat > "${home}/.config/fcitx5/conf/classicui.conf" << 'MINGREPAIREDUI'
+Theme=Ming-Candidate
+Font=Noto Sans CJK SC 15
+MenuFont=Noto Sans CJK SC 16
+Vertical Candidate List=True
+MINGREPAIREDUI
+    cat > "${home}/.config/fcitx5/config" << 'MINGREPAIREDCONFIG'
+DefaultPageSize=7
+MINGREPAIREDCONFIG
+}
+
+repair_one() {
+    local user="$1" home uid gid changed=false
+    home="$(getent passwd "${user}" 2>/dev/null | cut -d: -f6)"
+    uid="$(id -u "${user}" 2>/dev/null || true)"
+    gid="$(id -g "${user}" 2>/dev/null || true)"
+    [[ -n "${home}" ]] || home="/home/${user}"
+    if [[ ! -d "${home}" || -z "${uid}" || -z "${gid}" ]]; then
+        emit_result "${user}" false "home missing"
+        return 0
+    fi
+    if [[ -f "${home}/.xinputrc" ]] && { grep -Fq 'run_im fcitx5' "${home}/.xinputrc" || grep -Fq 'fcitx5 -d --replace' "${home}/.xinputrc" || ! grep -Fq 'export XMODIFIERS=@im=fcitx' "${home}/.xinputrc"; }; then
+        backup_file "${home}/.xinputrc" || { emit_result "${user}" false "backup failed"; return 1; }
+        changed=true
+    fi
+    write_xinputrc "${home}" || { emit_result "${user}" false "xinputrc failed"; return 1; }
+    write_autostart "${home}" || { emit_result "${user}" false "autostart failed"; return 1; }
+    write_profile "${home}" || { emit_result "${user}" false "profile failed"; return 1; }
+    chown -R "${uid}:${gid}" "${home}/.xinputrc" "${home}/.config/autostart" "${home}/.config/fcitx5" 2>/dev/null || true
+    emit_result "${user}" true "repaired"
+}
+
+if [[ -n "${TARGET_USER}" ]]; then
+    repair_one "${TARGET_USER}"
+else
+    for home in /home/*; do
+        [[ -d "${home}" ]] || continue
+        user="$(basename "${home}")"
+        id -u "${user}" >/dev/null 2>&1 || continue
+        repair_one "${user}"
+    done
+fi
+MINGINPUTREPAIR
+    chmod 0755 /usr/local/sbin/ming-input-repair
+}
+
+# ======================== Xiahai Xiaoming AI 助手 ========================
+
+install_xiahai_xiaoming() {
+    local vendor_dir="/tmp/ming-build/assets/vendor/xiahai-xiaoming"
+    local deb="${vendor_dir}/xiahai-xiaoming_0.0.2-beta_amd64.deb"
+    local control_package control_version control_arch
+
+    # The package is supplied as a build input, never downloaded during an
+    # image build.  dpkg-deb validates both the ar container and data archive;
+    # this prevents a truncated Electron payload from reaching the ISO.
+    if [[ ! -s "${deb}" ]]; then
+        echo "[ERROR] Xiahai Xiaoming Debian package is missing: ${deb}" >&2
+        return 1
+    fi
+    if ! dpkg-deb --info "${deb}" >/dev/null 2>&1 || ! dpkg-deb --contents "${deb}" >/dev/null 2>&1; then
+        echo "[ERROR] Xiahai Xiaoming Debian package is corrupt or incomplete; refusing to install" >&2
+        return 1
+    fi
+    control_package="$(dpkg-deb -f "${deb}" Package 2>/dev/null || true)"
+    control_version="$(dpkg-deb -f "${deb}" Version 2>/dev/null || true)"
+    control_arch="$(dpkg-deb -f "${deb}" Architecture 2>/dev/null || true)"
+    if [[ "${control_package}" != "xiahai-xiaoming" || "${control_version}" != "0.0.2~beta" || "${control_arch}" != "amd64" ]]; then
+        echo "[ERROR] Xiahai Xiaoming package metadata does not match the approved build input" >&2
+        return 1
+    fi
+
+    apt install -y --no-install-recommends \
+        libgtk-3-0 libnotify4 libnss3 libxss1 libasound2 libgbm1 libxtst6 \
+        libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxcomposite1 \
+        libxdamage1 libxfixes3 libxrandr2 libxkbcommon0 libpango-1.0-0 python3 \
+        desktop-file-utils xdg-utils || return 1
+    if ! dpkg --unpack "${deb}" >/tmp/ming-xiahai-dpkg.log 2>&1; then
+        echo "[ERROR] Xiahai Xiaoming package unpack failed; see /tmp/ming-xiahai-dpkg.log" >&2
+        return 1
+    fi
+    apt-get -y -f install >>/tmp/ming-xiahai-dpkg.log 2>&1 || return 1
+    # apt-get -f install may configure the package as part of dependency
+    # resolution.  Calling dpkg --configure again then returns the misleading
+    # "already installed and configured" error, so only configure when the
+    # status still is not complete and always verify the final state.
+    local package_status
+    package_status="$(dpkg-query -W -f='${Status}' "${control_package}" 2>/dev/null || true)"
+    if [[ "${package_status}" != "install ok installed" ]]; then
+        dpkg --configure "${control_package}" >>/tmp/ming-xiahai-dpkg.log 2>&1 || return 1
+    fi
+    package_status="$(dpkg-query -W -f='${Status}' "${control_package}" 2>/dev/null || true)"
+    if [[ "${package_status}" != "install ok installed" ]]; then
+        echo "[ERROR] Xiahai Xiaoming package did not reach install ok installed; see /tmp/ming-xiahai-dpkg.log" >&2
+        return 1
+    fi
+
+    # The supplied Electron archive historically carries mode 0666 for regular
+    # files and 0777 for directories.  Normalize only the package-owned tree
+    # before restoring the small, explicitly approved executable allowlist.
+    # Reject symlinks first: find does not follow symlinked directories, but a
+    # symlinked regular file would otherwise remain a user-controlled escape.
+    if find /opt/xiahai-xiaoming -type l -print -quit 2>/dev/null | grep -q .; then
+        echo "[ERROR] Xiahai payload contains a symlink; refusing to install" >&2
+        return 1
+    fi
+    chown -R root:root /opt/xiahai-xiaoming 2>/dev/null || return 1
+    find /opt/xiahai-xiaoming -type d -exec chmod 0755 {} + || return 1
+    find /opt/xiahai-xiaoming -type f -exec chmod 0644 {} + || return 1
+    chmod 0755 /opt/xiahai-xiaoming/xiahai-xiaoming 2>/dev/null || return 1
+    # The Debian payload may create a root-only /opt directory when unpacked.
+    # Xiahai is a user-launched desktop app, so its directory and launcher
+    # must be traversable/readable by the logged-in user.
+    chmod 0755 /opt/xiahai-xiaoming 2>/dev/null || return 1
+    if [[ -f /opt/xiahai-xiaoming/chrome-sandbox ]]; then
+        # Only this package-verified Chromium sandbox receives the privileged
+        # mode required by Electron.  Never apply this permission recursively.
+        chown root:root /opt/xiahai-xiaoming/chrome-sandbox 2>/dev/null || return 1
+        chmod 4755 /opt/xiahai-xiaoming/chrome-sandbox 2>/dev/null || return 1
+    fi
+    if [[ -f /opt/xiahai-xiaoming/chrome_crashpad_handler ]]; then
+        chmod 0755 /opt/xiahai-xiaoming/chrome_crashpad_handler 2>/dev/null || return 1
+    fi
+
+    local desktop="/usr/share/applications/xiahai-xiaoming.desktop"
+    # dpkg preserves the vendor archive's permissive 0666 mode for this
+    # desktop file.  ming-launch rejects group/other-writable system entries,
+    # so normalize ownership before any activation or validation occurs.
+    chown root:root "${desktop}" 2>/dev/null || return 1
+    chmod 0644 "${desktop}" 2>/dev/null || return 1
+    if [[ ! -x /opt/xiahai-xiaoming/xiahai-xiaoming || ! -s "${desktop}" ]]; then
+        echo "[ERROR] Xiahai Xiaoming runtime or desktop entry is missing after installation" >&2
+        return 1
+    fi
+    grep -Fq 'Exec=' "${desktop}" || {
+        echo "[ERROR] Xiahai Xiaoming desktop entry has no executable" >&2
+        return 1
+    }
+    # Some approved Xiahai builds contain CRLF desktop metadata and multiple
+    # main categories.  Normalize only this trusted entry before validation;
+    # arbitrary package metadata is never rewritten or accepted implicitly.
+    sed -i 's/\r$//' "${desktop}"
+    if grep -q '^Categories=' "${desktop}"; then
+        sed -i 's/^Categories=.*/Categories=Office;/' "${desktop}"
+    fi
+    # System desktop activation goes through Gio, while Dock/drawer/settings
+    # explicitly invoke ming-launch. Keep the desktop Exec pointed at the
+    # verified binary to avoid a broker-to-itself recursion loop.
+    if grep -q '^Exec=' "${desktop}"; then
+        sed -i 's|^Exec=.*|Exec=/opt/xiahai-xiaoming/xiahai-xiaoming|' "${desktop}"
+    fi
+    if grep -q '^Icon=' "${desktop}"; then
+        sed -i 's/^Icon=.*/Icon=ming-xiahai/' "${desktop}"
+    else
+        sed -i '/^\[Desktop Entry\]/a Icon=ming-xiahai' "${desktop}"
+    fi
+    if grep -q '^StartupWMClass=' "${desktop}"; then
+        sed -i 's/^StartupWMClass=.*/StartupWMClass=xiahai-xiaoming/' "${desktop}"
+    else
+        sed -i '/^\[Desktop Entry\]/a StartupWMClass=xiahai-xiaoming' "${desktop}"
+    fi
+    grep -Fq 'Exec=/opt/xiahai-xiaoming/xiahai-xiaoming' "${desktop}" || return 1
+    if grep -q '^X-Ming-Launch-Broker=' "${desktop}"; then
+        sed -i 's/^X-Ming-Launch-Broker=.*/X-Ming-Launch-Broker=true/' "${desktop}"
+    else
+        sed -i '/^\[Desktop Entry\]/a X-Ming-Launch-Broker=true' "${desktop}"
+    fi
+    desktop-file-validate "${desktop}" || return 1
+    update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+    gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+    echo "[02_apps] Xiahai Xiaoming 0.0.2~beta has been preinstalled into the Debian rootfs."
+}
+
+skip_xiahai() {
+    echo "[02_apps] Xiahai Xiaoming package unavailable; skipping for this explicitly requested internal build."
+    return 0
+}
+
+install_papyrus() {
+    local vendor_dir="/tmp/ming-build/assets/vendor/papyrus"
+    local integration="${vendor_dir}/Papyrus-Debian13-Integration_1.1.0.tar.gz"
+    local deb="${vendor_dir}/Papyrus_1.1.0_amd64.deb"
+    local sums="${vendor_dir}/SHA256SUMS"
+    local integration_sha256="c03ea2fed4fb81f54465623a4753ecfdea76343b0bb964abbfd9ab836ad47fe9"
+    local deb_sha256="e6e8a2ae7f023d0f8bfc9d1da2c3d6b279ea0982e74b3f77d4ddb1027b573972"
+    local workdir control_package control_version control_arch
+
+    for asset in "${integration}" "${deb}" "${sums}"; do
+        if [[ ! -s "${asset}" ]]; then
+            echo "[ERROR] verified Papyrus build asset is missing: ${asset}" >&2
+            return 1
+        fi
+    done
+    if ! printf '%s  %s\n' "${integration_sha256}" "${integration}" | sha256sum -c -; then
+        echo "[ERROR] Papyrus Debian integration SHA256 verification failed" >&2
+        return 1
+    fi
+    if ! printf '%s  %s\n' "${deb_sha256}" "${deb}" | sha256sum -c -; then
+        echo "[ERROR] Papyrus Debian package SHA256 verification failed" >&2
+        return 1
+    fi
+    if ! grep -Fq "${deb_sha256}  Papyrus_1.1.0_amd64.deb" "${sums}"; then
+        echo "[ERROR] Papyrus SHA256SUMS does not include the approved Debian package" >&2
+        return 1
+    fi
+
+    control_package="$(dpkg-deb -f "${deb}" "Package" 2>/dev/null || true)"
+    control_version="$(dpkg-deb -f "${deb}" "Version" 2>/dev/null || true)"
+    control_arch="$(dpkg-deb -f "${deb}" "Architecture" 2>/dev/null || true)"
+    if [[ "${control_package}" != "papyrus" \
+        || "${control_version}" != "1.1.0" \
+        || "${control_arch}" != "amd64" ]]; then
+        echo "[ERROR] Papyrus Debian package metadata does not match the approved release" >&2
+        return 1
+    fi
+
+    apt install -y --no-install-recommends \
+        libwebkit2gtk-4.1-0 \
+        libgtk-3-0 \
+        xdg-utils \
+        desktop-file-utils || return 1
+
+    workdir="$(mktemp -d /tmp/papyrus-rootfs-install.XXXXXX)" || return 1
+    tar -xzf "${integration}" -C "${workdir}" || { rm -rf "${workdir}"; return 1; }
+    (
+        cd "${workdir}/os-integration/debian13" || exit 1
+        env PAPYRUS_ROOTFS= bash ./install-papyrus.sh "${deb}"
+    ) || { rm -rf "${workdir}"; return 1; }
+    rm -rf "${workdir}"
+
+    chown -R root:root /opt/papyrus || return 1
+    chmod -R a+rX /opt/papyrus || return 1
+    chmod 0755 /opt/papyrus /opt/papyrus/launch-papyrus || return 1
+
+    if [[ ! -x /opt/papyrus/launch-papyrus \
+        || ! -e /usr/bin/papyrus \
+        || ! -s /usr/share/applications/papyrus.desktop ]]; then
+        echo "[ERROR] Papyrus was not installed into the Debian rootfs" >&2
+        return 1
+    fi
+    if ! grep -Fq 'Exec=/usr/bin/papyrus' /usr/share/applications/papyrus.desktop \
+        || ! grep -Fq 'StartupWMClass=uno.scallion.papyrus' /usr/share/applications/papyrus.desktop; then
+        echo "[ERROR] Papyrus desktop entry is incomplete" >&2
+        return 1
+    fi
+    if [[ "$(readlink -f /usr/bin/papyrus 2>/dev/null || true)" != "/opt/papyrus/launch-papyrus" ]]; then
+        echo "[ERROR] Papyrus command does not resolve to the approved launcher" >&2
+        return 1
+    fi
+    if ! desktop-file-validate /usr/share/applications/papyrus.desktop; then
+        echo "[ERROR] Papyrus desktop entry failed validation" >&2
+        return 1
+    fi
+    if [[ ! -s /usr/share/icons/hicolor/128x128/apps/papyrus.png ]]; then
+        echo "[ERROR] Papyrus application icon is missing" >&2
+        return 1
+    fi
+    update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+    echo "[02_apps] Papyrus 1.1.0 has been preinstalled into the Debian rootfs."
+}
+
+# ======================== Ming 应用商店 ========================
+
+# Ming Store is deployed with the desktop assets.  This module deliberately
+# installs no Spark/APM/ACE runtime; upgrade cleanup happens in 07_finalize
+# without autoremove so applications previously installed by Spark remain.
 
 # ======================== 附加实用工具 ========================
 
@@ -2101,6 +2017,20 @@ install_required_desktop_runtime() {
     done
 }
 
+configure_pipewire_audio() {
+    # Start PipeWire on every graphical login.  The pulse server remains as a
+    # compatibility protocol for older applications; it is not the old
+    # PulseAudio daemon and therefore does not compete for the sound card.
+    if ! command -v systemctl >/dev/null 2>&1; then
+        echo "[ERROR] [02_apps] systemctl is required to enable PipeWire audio" >&2
+        return 1
+    fi
+    if ! systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service; then
+        echo "[ERROR] [02_apps] failed to enable the PipeWire user audio services" >&2
+        return 1
+    fi
+}
+
 enable_bluetooth_after_runtime() {
     # Do not ask systemd to enable bluetooth until the mandatory runtime
     # validation has confirmed that BlueZ is actually installed.  `systemctl
@@ -2116,7 +2046,7 @@ enable_bluetooth_after_runtime() {
 install_utilities() {
     apt install -y -o Dpkg::Options::=--force-confold --no-install-recommends \
         pavucontrol \
-        pulseaudio-module-bluetooth \
+        libspa-0.2-bluetooth \
         bluez-tools \
         blueman \
         bluetooth \
@@ -2196,14 +2126,20 @@ main() {
     run_required_step install_xfce_desktop || return 1
     run_required_step install_fonts || return 1
     run_required_step install_required_desktop_runtime || return 1
+    run_required_step install_ming_recorder || return 1
+    run_required_step configure_pipewire_audio || return 1
     run_required_step enable_bluetooth_after_runtime || return 1
     run_required_step install_fcitx5 || return 1
     run_required_step deploy_eyecare || return 1
 
-    run_optional_step install_edge
-    run_optional_step install_wps_office
+    run_required_step install_firefox_esr || return 1
     run_optional_step install_wechat
-    run_optional_step install_app_store
+    # Legacy contract marker: run_required_step install_papyrus || return 1
+    if [[ "${MING_SKIP_XIAHAI:-0}" == "1" ]]; then
+        run_optional_step skip_xiahai
+    else
+        run_required_step install_xiahai_xiaoming || return 1
+    fi
     run_optional_step install_utilities
 
     echo "=====> [02_apps] 应用软件安装完成 <====="

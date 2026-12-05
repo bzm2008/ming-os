@@ -8,6 +8,12 @@ BUILD = (ROOT / "build_onion_os.sh").read_text(encoding="utf-8")
 BASE = (ROOT / "modules" / "01_base.sh").read_text(encoding="utf-8")
 APPS = (ROOT / "modules" / "02_apps.sh").read_text(encoding="utf-8")
 DESKTOP = (ROOT / "modules" / "03_desktop.sh").read_text(encoding="utf-8")
+LIVE_GRUB = BUILD.split(
+    'cat > "${ISO_DIR}/boot/grub/grub.cfg" << GRUBCFG', 1
+)[1].split("\nGRUBCFG", 1)[0]
+ISOLINUX = BUILD.split(
+    'cat > "${iso_workdir}/isolinux/isolinux.cfg" << \'ISOLINUXCFG\'', 1
+)[1].split("\nISOLINUXCFG", 1)[0]
 
 
 FORBIDDEN_NORMAL = re.compile(
@@ -21,7 +27,7 @@ def menuentry_blocks(source):
 
 class GrubPerformanceContracts(unittest.TestCase):
     def test_normal_grub_entries_use_kernel_modesetting_and_safe_entry_is_explicit(self):
-        for source in (BUILD, BASE):
+        for source in (LIVE_GRUB, BASE):
             blocks = menuentry_blocks(source)
             self.assertTrue(blocks, "expected generated GRUB menu entries")
             safe_blocks = [block for block in blocks if any(marker in block for marker in (
@@ -38,13 +44,15 @@ class GrubPerformanceContracts(unittest.TestCase):
                 )
 
     def test_isolinux_default_does_not_disable_kernel_modesetting(self):
-        section = BUILD[BUILD.index("cat > \"${iso_workdir}/isolinux/isolinux.cfg\""):]
-        install = re.search(r"LABEL install.*?(?=\nLABEL safe)", section, re.S)
-        self.assertIsNotNone(install)
-        self.assertIsNone(FORBIDDEN_NORMAL.search(install.group(0)))
-        safe = re.search(r"LABEL safe.*?(?=\nLABEL oldpc|ISOLINUXCFG)", section, re.S)
-        self.assertIsNotNone(safe)
-        self.assertIn("nomodeset", safe.group(0))
+        self.assertIn("DEFAULT ming", ISOLINUX)
+        self.assertIn("ONTIMEOUT ming", ISOLINUX)
+        self.assertIn("TIMEOUT 10", ISOLINUX)
+        self.assertEqual(6, ISOLINUX.count("\nLABEL "))
+        default_entry = re.search(
+            r"\nLABEL ming\n.*?(?=\nLABEL |\Z)", ISOLINUX, re.S
+        )
+        self.assertIsNotNone(default_entry)
+        self.assertIsNone(FORBIDDEN_NORMAL.search(default_entry.group(0)))
 
 
 class PicomPerformanceContracts(unittest.TestCase):
@@ -63,6 +71,9 @@ class PicomPerformanceContracts(unittest.TestCase):
         config = fallback.group(0)
         self.assertIn("backend = \"xrender\";", config)
         self.assertIn("shadow = false;", config)
+        self.assertIn("fading = false;", config)
+        self.assertNotIn("fade-in-step", config)
+        self.assertNotIn("fade-out-step", config)
         self.assertIn("dock = {", config)
         self.assertIn("notification = {", config)
 
@@ -83,6 +94,29 @@ class FontPerformanceContracts(unittest.TestCase):
         self.assertIn('title_font" type="string" value="Noto Sans CJK SC', DESKTOP)
         self.assertIn('FontName" type="string" value="Noto Sans CJK SC', DESKTOP)
 
+    def test_gtk_theme_keeps_noto_readable_with_static_compact_spacing(self):
+        start = DESKTOP.index("cat > /usr/share/themes/Ming-Glass/gtk-3.0/gtk.css")
+        end = DESKTOP.index("\nMINGGLASSCSS", start)
+        theme = DESKTOP[start:end]
+        self.assertIn('font-family: "Noto Sans CJK SC", sans-serif;', theme)
+        self.assertIn("font-weight: 400;", theme)
+        self.assertIn("padding: 6px 12px;", theme)
+        self.assertIn("padding: 8px 12px;", theme)
+        self.assertNotIn("animation:", theme)
+        self.assertIn('title_font" type="string" value="Noto Sans CJK SC Medium 11"', DESKTOP)
+
+    def test_display_scaler_never_reduces_noto_below_ten_point(self):
+        start = DESKTOP.index("cat > /usr/local/bin/ming-scale")
+        end = DESKTOP.index("\nMINGSCALE", start)
+        scaler = DESKTOP[start:end]
+        self.assertNotIn("FONT_SIZE=9", scaler)
+        self.assertIn("FONT_SIZE=$((FONT_SIZE > 10 ? FONT_SIZE - 1 : 10))", scaler)
+        self.assertIn('"Noto Sans CJK SC ${FONT_SIZE}"', scaler)
+        self.assertIn("SCALE_POLICY_VERSION=2", scaler)
+        self.assertIn('grep -Fxq "font-policy=${SCALE_POLICY_VERSION}" "${SCALE_CONFIG}"', scaler)
+        self.assertIn('printf "font-policy=%s\\n" "${SCALE_POLICY_VERSION}" > "${SCALE_CONFIG}"', scaler)
+        self.assertNotIn('if [[ -f "${SCALE_CONFIG}" ]]; then', scaler)
+
     def test_fontconfig_does_not_override_explicit_monospace_requests(self):
         start = APPS.index("cat > /etc/fonts/conf.d/99-ming-os-fonts.conf << 'MINGFONTS'")
         end = APPS.index("\nMINGFONTS", start)
@@ -99,26 +133,24 @@ class FontPerformanceContracts(unittest.TestCase):
         self.assertIn("MenuFont=Noto Sans CJK SC 16", BUILD)
 
 
-class EdgeVaapiContracts(unittest.TestCase):
-    def test_edge_wrapper_uses_explicit_verified_vaapi_flags_and_software_fallback(self):
-        start = APPS.index("cat > /usr/local/bin/ming-edge << 'MINGEDGE'")
-        end = APPS.index("\nMINGEDGE", start + len("cat > /usr/local/bin/ming-edge << 'MINGEDGE'"))
+class FirefoxPerformanceContracts(unittest.TestCase):
+    def test_firefox_wrapper_uses_a_small_startup_path_and_audio_preflight(self):
+        start = APPS.index("cat > /usr/local/bin/ming-firefox << 'MINGFIREFOX'")
+        end = APPS.index("\nMINGFIREFOX", start + len("cat > /usr/local/bin/ming-firefox << 'MINGFIREFOX'"))
         wrapper = APPS[start:end]
-        self.assertIn("--enable-accelerated-video-decode", wrapper)
-        self.assertIn("VaapiVideoDecodeLinuxGL", wrapper)
-        self.assertIn("UseMultiPlaneFormatForHardwareVideo", wrapper)
-        self.assertIn("--disable-gpu", wrapper)
-        self.assertIn("--disable-gpu-compositing", wrapper)
-        self.assertIn('"edge_hardware_video": true', wrapper)
-        self.assertIn('"render_access": true', wrapper)
+        self.assertIn("firefox_args=(--new-instance)", wrapper)
+        self.assertIn("ming-audio-session ensure --json", wrapper)
+        self.assertIn("timeout 3", wrapper)
+        self.assertIn("exec firefox-esr", wrapper)
 
-    def test_edge_wrapper_uses_generic_capability_result_not_intel_only_driver_name(self):
-        start = APPS.index("cat > /usr/local/bin/ming-edge << 'MINGEDGE'")
-        end = APPS.index("\nMINGEDGE", start + len("cat > /usr/local/bin/ming-edge << 'MINGEDGE'"))
+    def test_firefox_wrapper_does_not_inherit_chromium_only_gpu_switches(self):
+        start = APPS.index("cat > /usr/local/bin/ming-firefox << 'MINGFIREFOX'")
+        end = APPS.index("\nMINGFIREFOX", start + len("cat > /usr/local/bin/ming-firefox << 'MINGFIREFOX'"))
         wrapper = APPS[start:end]
-        self.assertIn('"desktop_rendering": true', wrapper)
-        self.assertNotIn('"driver": "i915"', wrapper)
-        self.assertIn("(i915|amdgpu|radeon|nouveau)\\.modeset=0", wrapper)
+        self.assertNotIn("VaapiVideoDecodeLinuxGL", wrapper)
+        self.assertNotIn("UseMultiPlaneFormatForHardwareVideo", wrapper)
+        self.assertNotIn("--disable-gpu-compositing", wrapper)
+        self.assertNotIn("edge_hardware_video", wrapper)
 
     def test_build_gate_requires_intel_and_radeon_vaapi_backends_and_font_matching(self):
         self.assertIn("i965_drv_video.so", BUILD)
@@ -145,12 +177,14 @@ class EdgeVaapiContracts(unittest.TestCase):
 
     def test_grub_gate_checks_default_entry_without_rejecting_safe_fallback(self):
         self.assertIn("default_entry", BUILD)
-        self.assertIn("Safe Graphics", BUILD)
-        self.assertIn("must keep a safe-graphics entry", BUILD)
+        self.assertIn("if keystatus --shift; then", LIVE_GRUB)
+        self.assertIn("安全显卡模式", LIVE_GRUB)
+        self.assertIn("must expose exactly one visible default installer entry", BUILD)
 
-    def test_official_debian_grub_generator_remains_executable_for_kernel_fallback(self):
-        self.assertIn('"${noisy_grub}" == "10_linux"', BASE)
-        self.assertIn('chmod 0755 "${target}/etc/grub.d/${noisy_grub}"', BASE)
+    def test_official_debian_grub_generator_is_disabled_to_prevent_top_level_fanout(self):
+        self.assertIn('"10_linux"', BASE)
+        self.assertIn('chmod 0644 "${target}/etc/grub.d/${noisy_grub}"', BASE)
+        self.assertIn('chmod 0644 "/etc/grub.d/${noisy_grub}"', BASE)
         self.assertIn('etc/grub.d/10_linux', BUILD)
 
 

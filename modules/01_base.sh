@@ -14,7 +14,7 @@
 #   配置完成的 chroot 根文件系统
 #
 # 关键步骤：
-#   1. 配置清华 TUNA APT 源
+#   1. 配置 Debian 官方 APT 源
 #   2. 安装 Linux 内核、systemd、基础工具
 #   3. 配置语言环境 (zh_CN.UTF-8) 与时区 (Asia/Shanghai)
 #   4. 创建默认用户 ming 并配置 sudo
@@ -27,33 +27,192 @@ set -uo pipefail
 # ======================== APT 源配置 ========================
 
 configure_apt_sources() {
-    # 使用清华大学 TUNA 镜像源，加速国内下载
-    cat > /etc/apt/sources.list << APTSRC
-deb https://mirrors.tuna.tsinghua.edu.cn/debian/ trixie main contrib non-free non-free-firmware
-deb https://mirrors.tuna.tsinghua.edu.cn/debian/ trixie-updates main contrib non-free non-free-firmware
-deb https://mirrors.tuna.tsinghua.edu.cn/debian-security trixie-security main contrib non-free non-free-firmware
+    # Use Debian's official CDN by default. A single regional mirror returning
+    # 403 must not make the installed system unable to receive patch updates.
+    local debian_mirror="${MING_DEBIAN_MIRROR:-https://deb.debian.org/debian/}"
+    local security_mirror="${MING_DEBIAN_SECURITY_MIRROR:-https://security.debian.org/debian-security}"
+    install -d -m 0755 /etc/apt/sources.list.d
+    cat > /etc/apt/sources.list.d/90-ming-mirror.list << APTSRC
+# Managed by Ming OS. Use ming-apt-source-select to change this block.
+deb ${debian_mirror} trixie main contrib non-free non-free-firmware
+deb ${debian_mirror} trixie-updates main contrib non-free non-free-firmware
+deb ${security_mirror} trixie-security main contrib non-free non-free-firmware
 APTSRC
+    cat > /etc/apt/sources.list << 'APTSRCROOT'
+# Debian base repositories are managed in sources.list.d/90-ming-mirror.list.
+# User-added repositories in this file are never rewritten by Ming tools.
+APTSRCROOT
 
-    if [[ "${MING_SKIP_APT_UPDATE:-0}" != "1" ]]; then
+    cat > /etc/apt/apt.conf.d/99ming-network << 'APTNETWORK'
+Acquire::Retries "5";
+Acquire::ForceIPv4 "true";
+Acquire::http::Timeout "15";
+Acquire::https::Timeout "15";
+Acquire::http::Pipeline-Depth "0";
+Acquire::Queue-Mode "access";
+Acquire::http::No-Cache "true";
+Acquire::https::No-Cache "true";
+APTNETWORK
+
+    # Host dependency installation may use its own skip flag to avoid a
+    # redundant host apt update. Do not let that leak into the target rootfs:
+    # after rewriting sources.list, chroot apt must refresh so contrib,
+    # non-free and non-free-firmware packages are visible.
+    if [[ "${MING_SKIP_CHROOT_APT_UPDATE:-0}" != "1" ]]; then
         apt update
     fi
+}
+
+deploy_apt_source_selector() {
+    cat > /usr/local/sbin/ming-apt-source-select << 'MINGAPTSOURCE'
+#!/usr/bin/env bash
+set -uo pipefail
+
+suite="${MING_APT_SUITE:-trixie}"
+state_dir=/var/lib/ming-os
+state_file="${state_dir}/apt-source-state.json"
+source_file=/etc/apt/sources.list.d/90-ming-mirror.list
+legacy_source=/etc/apt/sources.list
+official=https://deb.debian.org/debian
+security=https://security.debian.org/debian-security
+timeout_seconds="${MING_APT_MIRROR_TIMEOUT:-4}"
+candidates=(
+    "${official}|${security}"
+    "https://mirrors.aliyun.com/debian|https://mirrors.aliyun.com/debian-security"
+    "https://mirrors.tuna.tsinghua.edu.cn/debian|https://mirrors.tuna.tsinghua.edu.cn/debian-security"
+    "https://mirrors.ustc.edu.cn/debian|https://mirrors.ustc.edu.cn/debian-security"
+)
+
+mkdir -p "${state_dir}" /etc/apt/sources.list.d
+backup="${state_dir}/apt-source-backup.$$"
+install -d -m 0700 "${backup}"
+cp -a "${source_file}" "${backup}/90-ming-mirror.list" 2>/dev/null || true
+cp -a "${legacy_source}" "${backup}/sources.list" 2>/dev/null || true
+
+rollback() {
+    if [[ -e "${backup}/90-ming-mirror.list" ]]; then
+        cp -a "${backup}/90-ming-mirror.list" "${source_file}"
+    else
+        rm -f "${source_file}"
+    fi
+    if [[ -e "${backup}/sources.list" ]]; then
+        cp -a "${backup}/sources.list" "${legacy_source}"
+    fi
+    rm -rf "${backup}"
+}
+
+# RC3 and early RC4 wrote exactly three Debian lines to sources.list without
+# a marker. Migrate only that known template; leave every customised file
+# untouched so Ming never takes ownership of a user's repository choices.
+if [[ -f "${legacy_source}" ]] \
+   && [[ "$(grep -Ec '^[[:space:]]*deb[[:space:]]+https://(deb|security)[.]debian[.]org/' "${legacy_source}" 2>/dev/null || true)" == 3 ]] \
+   && [[ "$(grep -Ev '^[[:space:]]*(#.*)?$|^[[:space:]]*deb[[:space:]]+https://(deb|security)[.]debian[.]org/' "${legacy_source}" 2>/dev/null | wc -l)" == 0 ]]; then
+    cat > "${legacy_source}" << 'LEGACYMIGRATED'
+# Debian base repositories are managed in sources.list.d/90-ming-mirror.list.
+# User-added repositories in this file are never rewritten by Ming tools.
+LEGACYMIGRATED
+fi
+
+best=""
+best_ms=999999
+for candidate in "${candidates[@]}"; do
+    debian="${candidate%%|*}"
+    security_url="${candidate##*|}"
+    started=$(date +%s%3N 2>/dev/null || date +%s000)
+    if curl -4 -fsSL --max-time "${timeout_seconds}" -o /dev/null \
+        "${debian}/dists/${suite}/InRelease" \
+        && curl -4 -fsSL --max-time "${timeout_seconds}" -o /dev/null \
+        "${security_url}/dists/${suite}-security/InRelease"; then
+        ended=$(date +%s%3N 2>/dev/null || date +%s000)
+        elapsed=$((ended - started))
+        if (( elapsed < best_ms )); then
+            best="${candidate}"
+            best_ms="${elapsed}"
+        fi
+    fi
+done
+
+if [[ -z "${best}" ]]; then
+    best="${official}|${security}"
+    best_ms=-1
+fi
+debian="${best%%|*}"
+security_url="${best##*|}"
+tmp="${source_file}.tmp.$$"
+cat > "${tmp}" << EOF
+# Managed by Ming OS. Use ming-apt-source-select to change this block.
+deb ${debian} ${suite} main contrib non-free non-free-firmware
+deb ${debian} ${suite}-updates main contrib non-free non-free-firmware
+deb ${security_url} ${suite}-security main contrib non-free non-free-firmware
+EOF
+if ! mv -f "${tmp}" "${source_file}"; then
+    rm -f "${tmp}"
+    rollback
+    exit 1
+fi
+if ! apt-get update -o Acquire::Retries=2 -o Acquire::http::Timeout=15 \
+        -o Acquire::https::Timeout=15 >/tmp/ming-apt-source-select.log 2>&1; then
+    rollback
+    echo "镜像验证失败，已 rollback 到原软件源。" >&2
+    exit 1
+fi
+python3 - "${state_file}" "${debian}" "${security_url}" "${best_ms}" <<'PY'
+import json, sys
+from datetime import datetime, timezone
+path, debian, security, elapsed = sys.argv[1:]
+with open(path, "w", encoding="utf-8") as stream:
+    json.dump({"schema": "ming.apt-source.v1", "debian": debian,
+               "security": security, "latency_ms": int(elapsed),
+               "selected_at": datetime.now(timezone.utc).isoformat()}, stream)
+    stream.write("\n")
+PY
+rm -rf "${backup}"
+printf '%s\n' "${debian}"
+MINGAPTSOURCE
+    chmod 0755 /usr/local/sbin/ming-apt-source-select
+}
+
+deploy_apt_upgrade_convergence() {
+    cat > /usr/local/sbin/ming-apt-upgrade-converge << 'MINGAPTCONVERGE'
+#!/usr/bin/env bash
+set -uo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+export NEEDRESTART_MODE=a
+log=/var/log/ming-apt-upgrade-converge.log
+exec >>"${log}" 2>&1
+dpkg --configure -a || exit 1
+apt-get -f install -y -o Dpkg::Use-Pty=0 || exit 1
+if [[ "${MING_SKIP_FULL_UPGRADE:-0}" != "1" ]]; then
+    apt-get full-upgrade -y -o Dpkg::Use-Pty=0 -o APT::Install-Recommends=false || exit 1
+fi
+dpkg --audit | tee /var/log/ming-apt-audit.log
+[[ ! -s /var/log/ming-apt-audit.log ]]
+MINGAPTCONVERGE
+    chmod 0755 /usr/local/sbin/ming-apt-upgrade-converge
 }
 
 # ======================== 内核与基础包 ========================
 
 install_base_packages() {
     # 安装 Linux 内核及核心系统组件（必须成功）
-    apt install -y --no-install-recommends \
+    # Keep package names limited to packages present in the selected Debian
+    # suite; AppStream metadata is refreshed separately when available.
+    if ! apt install -y --no-install-recommends \
         linux-image-amd64 \
         linux-headers-amd64 \
         dkms \
         systemd \
         systemd-sysv \
         dbus \
+        dbus-user-session \
         dbus-x11 \
+        libpam-systemd \
         at-spi2-core \
         sudo \
         apt-utils \
+        appstream \
+        python3-yaml \
         gnupg2 \
         ca-certificates \
         curl \
@@ -81,6 +240,7 @@ install_base_packages() {
         wmctrl \
         e2fsprogs \
         dosfstools \
+        gdisk \
         libpwquality-tools \
         cracklib-runtime \
         wamerican \
@@ -148,7 +308,41 @@ install_base_packages() {
         firmware-amd-graphics \
         amd64-microcode \
         mokutil \
-        thermald
+        thermald; then
+        echo "[ERROR] 基础软件或 Linux 内核安装失败，停止构建。" >&2
+        return 1
+    fi
+
+    # A successful apt transaction must leave a bootable kernel in the
+    # target.  This explicit read-back prevents errexit suppression when the
+    # function is called from `install_base_packages || return 1`.
+    if ! dpkg-query -W -f='${db:Status-Status}' linux-image-amd64 2>/dev/null \
+        | grep -Fxq installed \
+        || ! find /boot -maxdepth 1 -type f -name 'vmlinuz-*' -size +0c \
+            | grep -q . \
+        || ! find /lib/modules -mindepth 1 -maxdepth 1 -type d \
+            | grep -q .; then
+        echo "[ERROR] Linux 内核安装后校验失败，/boot 或 /lib/modules 不完整。" >&2
+        return 1
+    fi
+
+    # appstream installs APT's DEP-11 index target.  The source configuration
+    # was refreshed before appstream existed, so refresh once more now; without
+    # this read-back the image would ship only the curated handful of entries.
+    if ! apt-get update -o Acquire::Retries=3 -o Acquire::http::Timeout=15 \
+        -o Acquire::https::Timeout=15 >/var/log/ming-appstream-apt-update.log 2>&1; then
+        echo "[ERROR] AppStream 索引更新失败，无法建立完整软件目录。" >&2
+        return 1
+    fi
+
+    # Build the local AppStream index when the package is available.  The store
+    # can still use its curated fallback for development images, but release
+    # validation requires real DEP-11 metadata in the rootfs.
+    if command -v appstreamcli >/dev/null 2>&1; then
+        appstreamcli refresh-cache --force >/var/log/ming-appstream-refresh.log 2>&1 \
+            || appstreamcli refresh --force >>/var/log/ming-appstream-refresh.log 2>&1 \
+            || true
+    fi
 
     # These contrib installers download firmware from GitHub in postinst and can
     # hang an otherwise reproducible ISO build. Clean leftovers from resumed
@@ -174,7 +368,8 @@ install_base_packages() {
         firmware-intel-graphics \
         firmware-nvidia-graphics \
         firmware-ti-connectivity \
-        intel-microcode; do
+        intel-microcode \
+        systemd-oomd; do
         apt install -y --no-install-recommends "${pkg}" || true
     done
 
@@ -197,49 +392,48 @@ HWLOAD
 set -u
 
 LOG=/tmp/ming-hardware-preload.log
-modules=(
-iwlmvm
-iwlwifi
-ath9k
-ath10k_pci
-r8169
-btusb
-btintel
-btrtl
-btbcm
-ath3k
+PRELOAD_TOTAL_BUDGET_SECONDS=6
+critical_modules=(
 usbhid
 i2c_hid
 hid_multitouch
 bcm5974
 hid_apple
 applespi
-applesmc
-apple_gmux
-spi_pxa2xx_platform
-spi_pxa2xx_pci
-thinkpad_acpi
-ideapad_laptop
-huawei_wmi
 intel_lpss
 intel_lpss_pci
-k10temp
 surface_aggregator
 surface_hid_core
 )
+late_modules=(
+    btusb btintel btrtl btbcm ath3k applesmc apple_gmux
+    spi_pxa2xx_platform spi_pxa2xx_pci
+    thinkpad_acpi ideapad_laptop huawei_wmi k10temp
+)
+modules=("${critical_modules[@]}")
+[[ "${1:-}" == "--late" ]] && modules=("${late_modules[@]}")
 
 mkdir -p /tmp
+preload_deadline=$((SECONDS + PRELOAD_TOTAL_BUDGET_SECONDS))
 for module in "${modules[@]}"; do
-    if modprobe -q "${module}" 2>/dev/null; then
+    if (( SECONDS >= preload_deadline )); then
+        printf '%s preload deadline reached before %s\n' "$(date '+%F %T')" "${module}" >> "${LOG}" 2>/dev/null || true
+        break
+    fi
+    if timeout --foreground 2s modprobe -q "${module}" 2>/dev/null; then
         printf '%s loaded %s\n' "$(date '+%F %T')" "${module}" >> "${LOG}" 2>/dev/null || true
     else
-        printf '%s skipped %s\n' "$(date '+%F %T')" "${module}" >> "${LOG}" 2>/dev/null || true
+        printf '%s skipped/timeout %s\n' "$(date '+%F %T')" "${module}" >> "${LOG}" 2>/dev/null || true
     fi
 done
 
+if (( SECONDS < preload_deadline )); then
+    {
+        printf '%s Broadcom devices and kernel bindings\n' "$(date '+%F %T')"
+        timeout --foreground 1s lspci -Dnnk -d 14e4: 2>/dev/null || true
+    } >> "${LOG}" 2>/dev/null || true
+fi
 {
-    printf '%s Broadcom devices and kernel bindings\n' "$(date '+%F %T')"
-    lspci -Dnnk -d 14e4: 2>/dev/null || true
     printf '%s wireless interfaces\n' "$(date '+%F %T')"
     for wireless_path in /sys/class/net/*/wireless; do
         [[ -d "${wireless_path}" ]] && printf '%s\n' "${wireless_path%/wireless}"
@@ -252,18 +446,56 @@ HWPRELOAD
     cat > /etc/systemd/system/ming-hardware-preload.service << 'HWPRELOADSVC'
 [Unit]
 Description=Ming OS priority hardware module preload
+ConditionKernelCommandLine=!boot=live
+# All live markers this repo recognises (adversarial audit C).  Conditions are
+# ANDed, so these lines can only add ways to be skipped, never a way to run.
+ConditionKernelCommandLine=!live-config
+ConditionKernelCommandLine=!ming.installer=1
+ConditionPathExists=!/.disk/info
+ConditionPathExists=!/run/live/medium
+ConditionPathExists=!/lib/live/mount/medium
+ConditionKernelCommandLine=!install
+ConditionPathExists=!/lib/live/boot/boot.sh
+ConditionPathExists=!/run/ming-installer
 After=local-fs.target systemd-modules-load.service
 Before=NetworkManager.service bluetooth.service display-manager.service
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/ming-hardware-preload
+TimeoutStartSec=8s
 RemainAfterExit=yes
 
 [Install]
 WantedBy=multi-user.target
 HWPRELOADSVC
     systemctl enable ming-hardware-preload.service 2>/dev/null || true
+
+    cat > /etc/systemd/system/ming-hardware-preload-late.service << 'HWPRELOADLATESVC'
+[Unit]
+Description=Ming OS non-critical hardware module preload
+ConditionKernelCommandLine=!boot=live
+# Same widened live gating as ming-hardware-preload (adversarial audit C).
+ConditionKernelCommandLine=!live-config
+ConditionKernelCommandLine=!ming.installer=1
+ConditionPathExists=!/.disk/info
+ConditionPathExists=!/run/live/medium
+ConditionPathExists=!/lib/live/mount/medium
+ConditionKernelCommandLine=!install
+ConditionPathExists=!/lib/live/boot/boot.sh
+ConditionPathExists=!/run/ming-installer
+After=display-manager.service
+Wants=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ming-hardware-preload --late
+RemainAfterExit=yes
+
+[Install]
+WantedBy=graphical.target
+HWPRELOADLATESVC
+    systemctl enable ming-hardware-preload-late.service 2>/dev/null || true
 
     # i2c_piix4 is the in-tree SMBus driver used by many old AMD chipsets.
     # Never blacklist it globally: that hides temperature and power sensors.
@@ -784,26 +1016,94 @@ KBCFG
 # ======================== 用户与权限 ========================
 
 configure_users() {
-    # 设置 root 密码
-    echo "root:${ROOT_PASS}" | chpasswd
+    # Never publish a factory password. Root is locked and the desktop user
+    # starts passwordless until the user explicitly configures one in OOBE.
+    passwd -l root
 
     # 创建默认用户 ming
     useradd -m -s /bin/bash -c "Ming OS User" "${MING_USER}"
-    echo "${MING_USER}:${MING_USER_PASS}" | chpasswd
+    passwd -d "${MING_USER}"
 
     # 创建必要的组（如果不存在）
-    for grp in lpadmin plugdev nopasswdlogin autologin render; do
+    for grp in lpadmin plugdev netdev nopasswdlogin autologin render; do
         getent group "${grp}" >/dev/null 2>&1 || groupadd -r "${grp}" 2>/dev/null || true
     done
 
     # 将 ming 用户加入必要组（逐个添加，跳过不存在的组）
-    for grp in sudo adm cdrom dip plugdev lpadmin netdev audio video render input scanner bluetooth nopasswdlogin autologin; do
+    for grp in adm cdrom dip plugdev lpadmin netdev audio video render input scanner bluetooth nopasswdlogin autologin; do
         getent group "${grp}" >/dev/null 2>&1 && usermod -aG "${grp}" "${MING_USER}" || true
     done
+    gpasswd -d "${MING_USER}" sudo >/dev/null 2>&1 || true
 
-    # 配置 sudo 免密（方便初学者，避免频繁输入密码）
-    echo "${MING_USER} ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/"${MING_USER}"
-    chmod 440 /etc/sudoers.d/"${MING_USER}"
+    # Keep graphical auto-login separate from administrator authority.  A
+    # passwordless sudo rule turns every desktop process into root, so desktop
+    # maintenance actions cross a named Polkit boundary instead.
+    rm -f /etc/sudoers.d/"${MING_USER}" /etc/sudoers.d/user
+
+    install -d -m 0755 /usr/local/sbin /usr/share/polkit-1/actions
+    install -m 0755 /tmp/ming-build/assets/ming-account-control.py /usr/local/sbin/ming-account-control
+    install -m 0755 /tmp/ming-build/assets/ming-admin-bootstrap.py /usr/local/sbin/ming-admin-bootstrap
+    cat > /usr/share/polkit-1/actions/org.ming.account.control.policy << 'ACCOUNT_CONTROL_POLICY'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <action id="org.ming.account.control">
+    <description>Manage the current Ming OS account password</description>
+    <message>Authentication is required to manage the current account password.</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/ming-account-control</annotate>
+  </action>
+</policyconfig>
+ACCOUNT_CONTROL_POLICY
+
+    cat > /usr/share/polkit-1/actions/org.ming.account.bootstrap.policy << 'ACCOUNT_BOOTSTRAP_POLICY'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <action id="org.ming.account.bootstrap">
+    <description>Initialize the first local Ming OS administrator</description>
+    <message>Create the local administrator password to continue.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/ming-admin-bootstrap</annotate>
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
+  </action>
+</policyconfig>
+ACCOUNT_BOOTSTRAP_POLICY
+
+
+    cat > /usr/local/sbin/ming-timeshift-restore << 'TIMESHIFT_RESTORE_HELPER'
+#!/usr/bin/env bash
+set -u
+
+if [[ "${EUID}" -ne 0 ]]; then
+    echo "ming-timeshift-restore requires Polkit authorization" >&2
+    exit 3
+fi
+command -v timeshift >/dev/null 2>&1 || {
+    echo "timeshift is not installed" >&2
+    exit 127
+}
+
+snapshot="$(timeshift --list --scripted 2>/dev/null \
+    | awk '/ming-factory|O / {print $3; exit}')"
+if [[ -n "${snapshot}" ]]; then
+    exec timeshift --restore --snapshot "${snapshot}" --yes
+fi
+exec timeshift --restore --yes
+TIMESHIFT_RESTORE_HELPER
+    chmod 0755 /usr/local/sbin/ming-timeshift-restore
 
     # 创建用户桌面等 XDG 目录
     sudo -u "${MING_USER}" mkdir -p \
@@ -882,6 +1182,25 @@ managed=true
 wifi.scan-rand-mac-address=no
 NMCFG
 
+    # Joining a Wi-Fi network is an ordinary desktop action.  Permit only the
+    # active local netdev user to control NetworkManager's radio and connection
+    # state; driver repair and system-wide configuration still require admin.
+    mkdir -p /etc/polkit-1/rules.d
+    cat > /etc/polkit-1/rules.d/50-ming-network.rules << 'MINGNETWORKPOLICY'
+polkit.addRule(function(action, subject) {
+    var allowed = [
+        "org.freedesktop.NetworkManager.network-control",
+        "org.freedesktop.NetworkManager.enable-disable-wifi",
+        "org.freedesktop.NetworkManager.enable-disable-network"
+    ];
+    if (subject.active && subject.local && subject.isInGroup("netdev")
+            && allowed.indexOf(action.id) >= 0) {
+        return polkit.Result.YES;
+    }
+});
+MINGNETWORKPOLICY
+    chmod 0644 /etc/polkit-1/rules.d/50-ming-network.rules
+
     systemctl enable NetworkManager 2>/dev/null || true
     # ModemManager is installed for WWAN/USB modem compatibility but is
     # enabled by ming-service-profile only when hardware or explicit opt-in is
@@ -936,6 +1255,20 @@ ExecStartPre=-/usr/sbin/rfkill unblock bluetooth
 ExecStartPost=-/bin/sh -c 'command -v btmgmt >/dev/null 2>&1 && btmgmt power on || true'
 BTUNBLOCK
 
+    # Blueman's mechanism daemon manages adapters; on a host without one it has
+    # nothing to do, and the 2026-10-04 VM run reported the unit as failed purely
+    # because no Bluetooth hardware exists.  Skip it instead of failing.
+    # Directory-based gating also covers hci1/hci2 (adversarial audit D).  This
+    # condition does not itself trigger anything (audit E'): it is only
+    # re-evaluated on the next start attempt, e.g. the D-Bus activation performed
+    # when the Blueman UI is opened (assets/ming-settings.py launches
+    # blueman-manager) or the next boot.
+    mkdir -p /etc/systemd/system/blueman-mechanism.service.d
+    cat > /etc/systemd/system/blueman-mechanism.service.d/10-ming-hardware.conf << 'BLUEMANGUARD'
+[Unit]
+ConditionDirectoryNotEmpty=/sys/class/bluetooth
+BLUEMANGUARD
+
     if dpkg-query -W -f='${db:Status-Abbrev}' bluez 2>/dev/null | grep -qx 'ii '; then
         systemctl enable bluetooth.service 2>/dev/null || true
     else
@@ -979,6 +1312,8 @@ deploy_service_profile() {
 MING_KEEP_MODEMMANAGER=0
 MING_DEBUG_SERIAL=0
 MING_PHONE_DESKTOP=1
+MING_TASKBAR_MODE=1
+MING_TASKBAR_LOW_RESOURCE=auto
 MINGOSDEFAULT
 
     cat > /usr/local/sbin/ming-service-profile << 'MINGSERVICEPROFILE'
@@ -1061,7 +1396,7 @@ apply_optional_services() {
     # the existing watchdogs; this helper only records duplicate processes.
     local user=${MING_SESSION_USER:-${SUDO_USER:-user}}
     local process count
-    for process in xfce4-panel picom plank; do
+    for process in xfce4-panel picom; do
         count=$(pgrep -u "${user}" -x "${process}" 2>/dev/null | wc -l | tr -d ' ')
         [[ "${count:-0}" -le 1 ]] || log "duplicate ${process} processes detected: ${count}"
     done
@@ -1086,6 +1421,10 @@ load_config
 case "${MODE}" in
     apply)
         apply_optional_services >/dev/null
+        # This is a Type=oneshot unit: without an explicit success the unit would
+        # inherit the exit status of whatever command happened to run last.
+        log "optional service profile applied"
+        exit 0
         ;;
     status)
         [[ "${2:-}" == --json ]] && status_json || status_json
@@ -1101,6 +1440,20 @@ MINGSERVICEPROFILE
     cat > /etc/systemd/system/ming-service-profile.service << 'MINGSERVICEPROFILESVC'
 [Unit]
 Description=Ming OS hardware-aware optional service profile
+# Live media is a transient environment: service policy changes do not persist
+# there, and the 2026-10-04 VM run reported this unit failed at first boot.
+# Widened to every live marker this repo recognises (adversarial audit C); our
+# own ISO always passes boot=live (enforced by the build gate), but other live
+# boots may only set live-config/ming.installer=1 or the live-boot files.
+ConditionKernelCommandLine=!boot=live
+ConditionKernelCommandLine=!live-config
+ConditionKernelCommandLine=!ming.installer=1
+ConditionPathExists=!/.disk/info
+ConditionPathExists=!/run/live/medium
+ConditionPathExists=!/lib/live/mount/medium
+ConditionKernelCommandLine=!install
+ConditionPathExists=!/lib/live/boot/boot.sh
+ConditionPathExists=!/run/ming-installer
 After=local-fs.target
 Before=display-manager.service
 
@@ -1144,20 +1497,30 @@ read_timedatectl() {
 }
 
 print_status_json() {
-    local synchronized service network state
-    synchronized="$(read_timedatectl 5 show -p NTPSynchronized --value)"
+    local synchronized service network state timedate_error timedate_rc
+    timedate_error="$(timeout --foreground 5s timedatectl show \
+        -p NTPSynchronized --value 2>&1)"
+    timedate_rc=$?
+    synchronized="${timedate_error}"
     service="$(timeout --foreground 5s systemctl is-active systemd-timesyncd 2>/dev/null || true)"
     network="$(timeout --foreground 5s nm-online -q -t 4 >/dev/null 2>&1 && printf online || printf offline)"
-    case "${synchronized,,}" in
-        yes|true|1) state=synchronized ;;
-        *)
-            if [[ "${service}" == active || "${service}" == activating ]]; then
-                state=waiting
-            else
-                state=error
-            fi
-            ;;
-    esac
+    if (( timedate_rc != 0 )); then
+        if grep -Eqi 'dbus|system has not been booted|failed to connect to bus' \
+                <<<"${timedate_error}"; then
+            state=dbus_unavailable
+        else
+            state=failed
+        fi
+        synchronized=""
+    elif [[ "${synchronized,,}" =~ ^(yes|true|1)$ ]]; then
+        state=synced
+    elif [[ "${network}" != online ]]; then
+        state=waiting_network
+    elif [[ "${service}" != active && "${service}" != activating ]]; then
+        state=service_inactive
+    else
+        state=waiting_network
+    fi
     python3 - "${state}" "${synchronized}" "${service:-unknown}" "${network}" <<'PY'
 import json
 import sys
@@ -1260,6 +1623,239 @@ MINGTIMEDISPATCH
     chmod 0755 /etc/NetworkManager/dispatcher.d/90-ming-time-sync
 }
 
+deploy_greeter_power_consumer() {
+    # greeter 关机/重启请求的**消费者**（以 root 运行的 systemd 单元）。
+    #
+    # 补的是哪条断链：desktop/greeter/src/greeter-power.c 会原子写
+    #   /run/ming/greeter-shutdown-request   内容 "shutdown\n"
+    #   /run/ming/greeter-reboot-request     内容 "reboot\n"
+    # 而此前全仓没有任何消费者 —— 用户点"关机"只能看到"请求已记录，但系统没有
+    # 响应"。本函数部署唯一消费者。
+    #
+    # 为什么这个单元就是"greeter 阶段的 ming-session"：
+    #   docs/design/ming-desktop-ipc-summary.md §8 判断 4 —— "关机/重启/注销/挂起
+    #   只有 ming-session 能执行"。greeter 阶段没有 ming-session
+    #   （desktop/session/prototype/FINDINGS.md:96-99：greeter 由 greetd 以无特权
+    #   用户拉起），且 dbus-api.md:492 明说 polkit 在 greeter 阶段不可用，所以
+    #   greeter 不能直接调 logind。这条请求文件通路必须有消费者，否则电源按钮
+    #   永远只能"记一笔"。
+    #
+    # 契约状态（如实说明）：冻结契约**没有**规定 /run/ming/greeter-*-request 的
+    # 格式、属主、消费语义、速率限制与清理责任（全仓只在 update.sock 处提到
+    # /run/ming）。这套机制是自研的，语义由本单元定义并固定在
+    # assets/ming-greeter-power-test.sh 的 55 条单测里。
+    #
+    # 安全边界（细节见 assets/ming-greeter-power.sh 头部注释）：
+    #   属主白名单(root/greeter)、拒绝符号链接、拒绝非普通文件、目录不可世界可写、
+    #   组可写仅限 root/greeter 组、文件不可组/其他人可写、大小 1..64 字节、
+    #   内容必须是 shutdown/reboot、同类型 20s 速率限制、先 rename 认领再判定
+    #   （等价 O_NOFOLLOW 且无 TOCTOU 窗口）、残留请求过期不执行。
+    local asset="/tmp/ming-build/assets/ming-greeter-power.sh"
+    local unit_dir="/etc/systemd/system"
+    if [[ ! -s "${asset}" ]]; then
+        echo "[ERROR] missing greeter power consumer asset: ${asset}" >&2
+        return 1
+    fi
+    install -m 0755 -o root -g root "${asset}" /usr/local/sbin/ming-greeter-power || return 1
+    # 装机前的最后一道静态检查：语法错就等于"关机按钮又静默失效"。
+    bash -n /usr/local/sbin/ming-greeter-power || return 1
+
+    # /run 是 tmpfs，每次启动都空 —— 请求目录必须由 tmpfiles 重建，否则
+    # greeter 写请求时 /run/ming 可能还不存在（.path 单元会等它出现，但
+    # greeter 侧也要能写）。
+    # 属主/权限与 greeter 侧一致：真实部署里 greeter 是无特权用户，靠
+    # root:greeter 0770 授权（见 greeter-power.c 里 greeter_power_ensure_dir 的
+    # 部署说明）；没有 greeter 组时退回 0700 root:root。
+    install -d -m 0755 /etc/tmpfiles.d
+    if getent group greeter >/dev/null 2>&1 || id -u greeter >/dev/null 2>&1; then
+        printf 'd /run/ming 0770 root greeter -\n' > /etc/tmpfiles.d/ming-greeter-power.conf
+    else
+        printf 'd /run/ming 0700 root root -\n' > /etc/tmpfiles.d/ming-greeter-power.conf
+    fi
+    cat >> /etc/tmpfiles.d/ming-greeter-power.conf << 'MINGGPCTMPFILES'
+d /run/ming-greeter-power 0700 root root -
+d /run/ming-greeter-power/claimed 0700 root root -
+MINGGPCTMPFILES
+
+    cat > "${unit_dir}/ming-greeter-power@.service" << 'MINGGPCSVC'
+[Unit]
+Description=Ming OS greeter power request consumer (%i)
+Documentation=file:///usr/local/sbin/ming-greeter-power
+# 只有真正有登录界面的机器才需要这条链路：live 介质与安装器环境里
+# 既没有 greeter，也不该让一个 root 关机单元处于可触发状态。
+ConditionKernelCommandLine=!boot=live
+ConditionKernelCommandLine=!live-config
+ConditionKernelCommandLine=!ming.installer=1
+ConditionKernelCommandLine=!install
+ConditionPathExists=!/run/ming-installer
+ConditionPathExists=!/.disk/info
+# 关掉 systemd 的启动限流（默认 5 次/10s）。限流一旦命中，单元进入 failed，
+# 用户就再也关不了机 —— 而真正的防滥用是脚本里 20s/类型的速率限制，
+# 它只丢请求、不会让单元失效。
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ming-greeter-power consume %i
+# 脚本内部有界（读最多 64 字节）；systemctl 用 --no-block，立即返回。
+TimeoutStartSec=25s
+Restart=no
+# 以 root 身份触发关机，能收窄的都收窄。systemctl 只需通过
+# /run/systemd/private 的 unix socket 把请求交给 PID 1，不需要任何 capability，
+# 也不需要写 /usr /etc /boot。
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+MINGGPCSVC
+
+    cat > "${unit_dir}/ming-greeter-power-shutdown.path" << 'MINGGPCPATHSHUT'
+[Unit]
+Description=Ming OS greeter shutdown request watcher
+Documentation=file:///usr/local/sbin/ming-greeter-power
+
+[Path]
+# 文件一出现就触发，零轮询、零常驻进程。
+# 父目录 /run/ming 尚不存在时 systemd 会 watch 最近的存在祖先
+# （src/core/path.c path_spec_watch(): inotify_add_watch 返回 ENOENT → 只装
+# 父目录的 IN_CREATE|IN_MOVED_TO），目录一出现即重新布防；打包侧另有
+# /etc/tmpfiles.d/ming-greeter-power.conf 保证每次启动就有它。
+PathExists=/run/ming/greeter-shutdown-request
+Unit=ming-greeter-power@shutdown.service
+# 关掉 .path 自身的触发限流（默认 200 次/2s）。命中后 path 单元进 failed，
+# 等于"关机按钮失效"；防滥用交给脚本里的速率限制。
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=multi-user.target
+MINGGPCPATHSHUT
+
+    cat > "${unit_dir}/ming-greeter-power-reboot.path" << 'MINGGPCPATHREB'
+[Unit]
+Description=Ming OS greeter reboot request watcher
+Documentation=file:///usr/local/sbin/ming-greeter-power
+
+[Path]
+PathExists=/run/ming/greeter-reboot-request
+Unit=ming-greeter-power@reboot.service
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=multi-user.target
+MINGGPCPATHREB
+
+    systemd-tmpfiles --create /etc/tmpfiles.d/ming-greeter-power.conf >/dev/null 2>&1 || true
+    systemctl daemon-reload 2>/dev/null || true
+    systemctl enable ming-greeter-power-shutdown.path ming-greeter-power-reboot.path \
+        >/dev/null 2>&1 || true
+    # 安装环境（chroot）里没有运行中的 manager，start 是尽力而为；
+    # 单元已 enable，首次真启动会自动生效。
+    systemctl start ming-greeter-power-shutdown.path ming-greeter-power-reboot.path \
+        >/dev/null 2>&1 || true
+    echo "[01_base] greeter power consumer installed (ming-greeter-power@.service + 2 .path units)"
+}
+
+deploy_power_key_event_source() {
+    # 电源键**事件源**（不是执行者）。
+    #
+    # 补的是哪条断链：本模块在 /etc/systemd/logind.conf.d/ming-lid.conf 里写
+    # HandlePowerKey=ignore（见 set_governors()，契约
+    # docs/design/ming-desktop-dbus-api.md:818）。改完之后 logind 收到电源键
+    # 只会 log_debug 一句就返回（systemd src/login/logind-action.c:357-361
+    # "Handling of handle-power-key (edge) is disabled, taking no action."），
+    # 误触不再关机 —— 但也没人知道按键被按了。会话侧策略早已就绪
+    # （desktop/session/src/session-power-events.c 的 ming_power_key_decide /
+    # ming_power_key_degrade，main.c:1795-1804 明说"只缺事件源"），缺的就是
+    # 这条从 ACPI 到会话的通路。
+    #
+    # 方案：acpid（镜像里本来就有，包列表含 acpid，早已 `systemctl enable`）
+    #   规则 /etc/acpi/events/powerbtn  →  action /usr/local/sbin/ming-power-key
+    #   → 该脚本只往 /run/ming-power/power-key-request 写一行，**永不关机**。
+    #
+    # 为什么 acpid 收得到（且不会和 logind 抢设备）：
+    #   · acpid 2.x 在 /proc/acpi/event 不存在时自动改用 input layer（acpid.8），
+    #     input_layer.c 的表里就有 { EV_KEY, KEY_POWER, 1, "button/power PBTN …" }。
+    #   · acpid 用 O_RDONLY|O_NONBLOCK|O_CLOEXEC 打开 /dev/input/event*
+    #     （input_layer.c:516），logind 用 O_RDWR|…（logind-button.c:578），
+    #     两边都**没有 EVIOCGRAB**；内核 evdev 把事件广播给所有 client
+    #     （drivers/input/evdev.c evdev_events()："Pass incoming events to all
+    #     connected clients"），每个 fd 各有独立缓冲。所以
+    #     HandlePowerKey=ignore 只让 logind "不处理"，不影响 acpid 收到事件。
+    #
+    # 为什么规则文件名叫 powerbtn（**刻意**）：
+    #   Debian 的 acpi-support-base 装了 /etc/acpi/events/powerbtn-acpi-support
+    #   （event=button[ /]power → /etc/acpi/powerbtn-acpi-support.sh），那个脚本
+    #   开头就检查 "/etc/acpi/events/powerbtn 存在则 exit 0"，否则在
+    #   CheckPolicy/HasDBusLogin1 都不成立时执行
+    #   `/sbin/shutdown -h -P now "Power button pressed"`（acpi-support 0.143-5.2
+    #   源码）。用这个名字 = **确定性**地关掉那条"无确认直接关机"的兜底，
+    #   而不是依赖它的 HasDBusLogin1 探测恰好成功。
+    #
+    # 安全边界（细节见 assets/ming-power-key.sh 头部）：
+    #   只交付不执行；事件串必须逐字是 button/power；没有
+    #   Class=user+active+x11/wayland 会话时什么都不做（greeter 阶段天然排除，
+    #   契约对 greeter 阶段按电源键无规定 → 选"不响应"）；3s 去抖；
+    #   请求目录必须 root 拥有且组/其他人不可写；原子写（tmp+rename）。
+    local asset="/tmp/ming-build/assets/ming-power-key.sh"
+    if [[ ! -s "${asset}" ]]; then
+        echo "[ERROR] missing power key event source asset: ${asset}" >&2
+        return 1
+    fi
+    install -m 0755 -o root -g root "${asset}" /usr/local/sbin/ming-power-key || return 1
+    # 装机前的静态检查：语法错 = 电源键事件源静默失效（虽然不会再误关机，
+    # 但用户按了没反应）。宁可在这里失败。
+    bash -n /usr/local/sbin/ming-power-key || return 1
+
+    # acpid 的规则目录在 Debian 上不随 acpid 包创建（由 acpi-support 带出来），
+    # 自己建，避免"规则写了但 acpid 找不到目录"。
+    install -d -m 0755 /etc/acpi/events
+    cat > /etc/acpi/events/powerbtn << 'MINGPKEVENT'
+# Ming OS 电源键事件源 —— 只通知用户会话，**绝不关机**。
+#
+# event 同时匹配现代 input layer 形态（button/power PBTN 00000080 00000000）
+# 与老的 netlink/proc 形态（button power …）。
+# action 里的 %e 由 acpid 替换成事件原文，脚本会逐字校验，非电源键一律丢弃。
+#
+# 文件名刻意取 powerbtn：acpi-support-base 的 /etc/acpi/powerbtn-acpi-support.sh
+# 发现 /etc/acpi/events/powerbtn 存在就直接 exit 0，从而屏蔽它最后那条
+# /sbin/shutdown -h -P now "Power button pressed" 兜底。
+event=button[ /]power
+action=/usr/local/sbin/ming-power-key notify "%e"
+MINGPKEVENT
+    chmod 0644 /etc/acpi/events/powerbtn
+
+    # /run 是 tmpfs，每次启动都空 —— 交付目录必须由 tmpfiles 重建。
+    # 0755 root:root：会话用户要能读请求文件，但**不能**写（否则可伪造）。
+    install -d -m 0755 /etc/tmpfiles.d
+    cat > /etc/tmpfiles.d/ming-power-key.conf << 'MINGPKTMPFILES'
+d /run/ming-power 0755 root root -
+d /run/ming-power-state 0700 root root -
+MINGPKTMPFILES
+
+    systemd-tmpfiles --create /etc/tmpfiles.d/ming-power-key.conf >/dev/null 2>&1 || true
+    # acpid 早已在 optimize_system() 里 enable 过，这里保证"事件源存在时
+    # 守护进程一定被启用"。规则热加载必须发 SIGHUP：acpid 的 inotify 只监听
+    # /dev/input（inotify_handler.c:149 只有 ACPID_INPUTLAYERDIR 一处 watch），
+    # 配置目录的改动不会被自动发现；Debian 的 acpid.service 也没有 ExecReload，
+    # 所以用 `systemctl kill -s HUP`（升级场景下对运行中的 acpid 生效，
+    # chroot 构建时无运行实例，失败无害）。
+    systemctl enable acpid >/dev/null 2>&1 || true
+    systemctl start acpid >/dev/null 2>&1 || true
+    systemctl kill -s HUP --kill-who=main acpid.service >/dev/null 2>&1 || true
+    echo "[01_base] power key event source installed (acpid rule -> ming-power-key notify; deliver-only, never powers off)"
+}
+
 deploy_performance_status() {
     # Keep the performance baseline helper in assets so the same implementation
     # is used by the rootfs gate and by an installed system.  It is read-only and
@@ -1283,6 +1879,108 @@ PY
         echo "[ERROR] ming-performance-status failed Python syntax validation" >&2
         return 1
     fi
+}
+
+deploy_performance_policy() {
+    # Installs safe, best-effort policy controls.  The helper validates
+    # PID+starttime+UID before touching scheduling state and reports missing
+    # cgroup/ionice/renice support as degradation instead of blocking login.
+    local asset="/tmp/ming-build/assets/ming-performance-policy.py"
+    local target
+    if [[ ! -s "${asset}" ]]; then
+        echo "[ERROR] missing performance policy asset: ${asset}" >&2
+        return 1
+    fi
+    python3 -m py_compile "${asset}" || return 1
+    for target in \
+        /usr/local/sbin/ming-performance-policy \
+        /usr/local/sbin/ming-interaction-boost \
+        /usr/local/sbin/ming-background-policy \
+        /usr/local/bin/ming-prefetch; do
+        install -m 0755 "${asset}" "${target}" || return 1
+    done
+
+    cat > /usr/local/bin/ming-ota-run << 'MINGOTARUN'
+#!/usr/bin/env bash
+set -uo pipefail
+
+if [[ "$#" -lt 1 ]]; then
+    echo "Usage: ming-ota-run <ming-update arguments...>" >&2
+    exit 2
+fi
+
+run_direct_low_priority() {
+    if command -v ionice >/dev/null 2>&1; then
+        exec nice -n 10 ionice -c3 /usr/local/bin/ming-update "$@"
+    fi
+    exec nice -n 10 /usr/local/bin/ming-update "$@"
+}
+
+scope_started=false
+run_in_systemd_scope() {
+    local started_marker wrapped_rc
+    [[ -r /sys/fs/cgroup/cgroup.controllers ]] || return 125
+    command -v systemd-run >/dev/null 2>&1 || return 125
+    mkdir -p -m 0755 /run/ming-os 2>/dev/null || return 125
+    started_marker="$(mktemp /run/ming-os/ming-ota-started.XXXXXX)" || return 125
+    rm -f -- "${started_marker}"
+
+    if systemd-run --quiet --wait --collect --scope \
+        -p Slice=ming-ota.slice \
+        -p CPUWeight=20 \
+        -p IOWeight=20 \
+        -p Nice=10 \
+        -p IOSchedulingClass=idle \
+        /bin/sh -c '
+            started_marker=$1
+            shift
+            : > "${started_marker}" || exit 125
+            exec "$@"
+        ' ming-ota-run "${started_marker}" /usr/local/bin/ming-update "$@"; then
+        if [[ -e "${started_marker}" ]]; then
+            scope_started=true
+            rm -f -- "${started_marker}"
+            return 0
+        fi
+        return 125
+    else
+        wrapped_rc=$?
+        if [[ -e "${started_marker}" ]]; then
+            scope_started=true
+            rm -f -- "${started_marker}"
+            return "${wrapped_rc}"
+        fi
+        rm -f -- "${started_marker}"
+        return 125
+    fi
+}
+
+if run_in_systemd_scope "$@"; then
+    exit 0
+else
+    scope_rc=$?
+fi
+if [[ "${scope_started}" == true ]]; then
+    exit "${scope_rc}"
+fi
+
+run_direct_low_priority "$@"
+MINGOTARUN
+    chmod 0755 /usr/local/bin/ming-ota-run
+
+    cat > /etc/systemd/system/ming-ota.slice << 'MINGOTASLICE'
+[Unit]
+Description=Ming OS low-priority OTA workload slice
+
+[Slice]
+CPUWeight=20
+IOWeight=20
+MINGOTASLICE
+
+    mkdir -p /run/ming-os
+    cat > /run/ming-os/resource-policy.json << 'MINGRESOURCEDEFAULT' 2>/dev/null || true
+{"mode":"adaptive","active_leases":0,"background_throttled":0,"degraded":["policy-service-not-yet-active"]}
+MINGRESOURCEDEFAULT
 }
 
 deploy_hardware_diagnostics() {
@@ -1464,7 +2162,29 @@ fi
 # The repair command changes rfkill state, kernel modules and system services.
 # Always cross the policy boundary through polkit when launched by a desktop user.
 if [[ "${EUID}" -ne 0 ]]; then
-    exec pkexec /usr/local/sbin/ming-radio-repair bluetooth
+    if ! command -v pkexec >/dev/null 2>&1; then
+        echo "无法请求管理员授权：系统缺少 Polkit（pkexec）组件。" >&2
+        exit 77
+    fi
+    if auth_output="$(pkexec /usr/local/sbin/ming-radio-repair bluetooth 2>&1)"; then
+        auth_rc=0
+    else
+        auth_rc=$?
+    fi
+    if [[ "${auth_rc}" -ne 0 ]]; then
+        if [[ "${auth_output}" == *"Error creating textual authentication agent"* \
+                || "${auth_output}" == *"/dev/tty"* \
+                || "${auth_output}" == *"No such device or address"* ]]; then
+            echo "请在桌面授权弹窗中确认，当前无可用图形授权代理。请先完成账户设置或重启授权代理。" >&2
+        elif [[ "${auth_output}" == *"not authorized"* || "${auth_output}" == *"Not authorized"* ]]; then
+            echo "蓝牙修复需要管理员授权，请在桌面授权弹窗中确认。" >&2
+        else
+            printf '%s\n' "${auth_output:-蓝牙修复授权失败。}" >&2
+        fi
+        exit "${auth_rc}"
+    fi
+    [[ -n "${auth_output}" ]] && printf '%s\n' "${auth_output}"
+    exit 0
 fi
 
 LOG=/var/log/ming-radio-repair.log
@@ -1582,6 +2302,10 @@ echo "Bluetooth remains in state ${after_state}; inspect ${LOG}" >&2
 exit 1
 RADIOREPAIR
     chmod 0755 /usr/local/sbin/ming-radio-repair
+    # pkexec sanitizes PATH on some desktop sessions and may omit
+    # /usr/local/sbin. Keep a compatibility entry in the normal executable
+    # path while retaining the privileged helper's canonical location.
+    ln -sf /usr/local/sbin/ming-radio-repair /usr/local/bin/ming-radio-repair
 
     cat > /usr/local/bin/ming-driver-diagnose << 'DRIVERDIAG'
 #!/usr/bin/env bash
@@ -1651,22 +2375,110 @@ fi
 DRIVERDIAG
     chmod 0755 /usr/local/bin/ming-driver-diagnose
 
-    cat > /usr/local/bin/ming-diagnostic-bundle << 'DIAGBUNDLE'
+cat > /usr/local/bin/ming-diagnostic-bundle << 'DIAGBUNDLE'
 #!/usr/bin/env bash
 set -uo pipefail
+umask 077
 OUT_DIR="${HOME:-/tmp}/Desktop"
 [[ -d "${OUT_DIR}" ]] || OUT_DIR="/tmp"
 STAMP="$(date '+%Y%m%d-%H%M%S')"
-WORK="/tmp/ming-diagnostics-${STAMP}"
-ARCHIVE="${OUT_DIR}/Ming-OS-诊断包-${STAMP}.tar.gz"
-mkdir -p "${WORK}"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/ming-diagnostics.XXXXXX")" || {
+    echo "无法建立诊断临时目录。" >&2
+    exit 1
+}
+RAW_WORK="$(mktemp -d "${TMPDIR:-/tmp}/ming-diagnostics-raw.XXXXXX")" || {
+    rm -rf "${WORK}"
+    echo "无法建立诊断采集目录。" >&2
+    exit 1
+}
+ARCHIVE="$(mktemp --suffix=.tar.gz "${OUT_DIR}/Ming-OS-诊断包-${STAMP}-XXXXXX")" || {
+    rm -rf "${WORK}" "${RAW_WORK}"
+    echo "无法建立诊断归档文件。" >&2
+    exit 1
+}
+MAX_FILES=128
+MAX_FILE_BYTES=$((4 * 1024 * 1024))
+MAX_TOTAL_BYTES=$((5 * 1024 * 1024))
+MAX_ARCHIVE_BYTES=$((8 * 1024 * 1024))
+staged_files=0
+staged_total=0
+chmod 0700 "${WORK}" "${RAW_WORK}" "${ARCHIVE}" || {
+    rm -rf "${WORK}" "${RAW_WORK}" "${ARCHIVE}"
+    echo "无法设置诊断临时文件权限。" >&2
+    exit 1
+}
+diagnostic_bundle_ready=0
+cleanup_diagnostic_bundle() {
+    rm -rf "${WORK}" "${RAW_WORK}"
+    if [[ "${diagnostic_bundle_ready}" != "1" ]]; then
+        rm -f "${ARCHIVE}"
+    fi
+}
+trap cleanup_diagnostic_bundle EXIT
+trap 'exit 130' INT
+trap 'exit 143' HUP TERM
+
+# Only copy regular, unlinked UTF-8/text files.  The link-count check keeps a
+# diagnostic archive from exposing another file through a hard link.  Files
+# are copied with explicit 0600 permissions and a caller-supplied safe name.
+stage_text_file() {
+    local src="$1" dest="$2" size links
+    [[ "${dest}" != /* && "${dest}" != *".."* ]] || return 1
+    [[ -f "${src}" && ! -L "${src}" ]] || return 1
+    links="$(stat -c '%h' -- "${src}" 2>/dev/null || echo 2)"
+    [[ "${links}" == "1" ]] || return 1
+    size="$(stat -c '%s' -- "${src}" 2>/dev/null || echo $((MAX_FILE_BYTES + 1)))"
+    [[ "${size}" =~ ^[0-9]+$ && "${size}" -le "${MAX_FILE_BYTES}" ]] || return 1
+    (( staged_files < MAX_FILES )) || return 1
+    (( staged_total + size <= MAX_TOTAL_BYTES )) || return 1
+    if [[ -s "${src}" ]] && ! LC_ALL=C grep -Iq . -- "${src}" 2>/dev/null; then
+        return 1
+    fi
+    iconv -f UTF-8 -t UTF-8 "${src}" >/dev/null 2>&1 || return 1
+    install -d -m 0700 "$(dirname "${WORK}/${dest}")" || return 1
+    cp --reflink=auto -- "${src}" "${WORK}/${dest}" 2>/dev/null || return 1
+    if ! sed -E -i \
+        -e 's#(password|passphrase|passwd|token|secret|api[_-]?key|authorization|cookie)([[:space:]]*[=:][[:space:]]*|[[:space:]]+).*#\1=<redacted>#Ig' \
+        -e 's#(SSID|BSSID)[[:space:]]*[=:][[:space:]]*.*#\1=<redacted>#Ig' \
+        -e 's#/(home|root)/[^[:space:]/]+#/<redacted>#g' \
+        -e 's#(machine[-_]?id|serial(number)?|MAC([[:space:]]+address)?|IPv?4|username|user)[[:space:]]*[=:][[:space:]]*.*#\1=<redacted>#Ig' \
+        -e 's#([[:xdigit:]]{2}:){5}[[:xdigit:]]{2}#<redacted>#Ig' \
+        -e 's#([0-9]{1,3}\.){3}[0-9]{1,3}#<redacted>#g' \
+        -e 's#([[:xdigit:]]{1,4}:){2,7}[[:xdigit:]]{0,4}#<redacted>#Ig' \
+        "${WORK}/${dest}"; then
+        rm -f "${WORK}/${dest}"
+        return 1
+    fi
+    chmod 0600 "${WORK}/${dest}"
+    ((staged_files += 1))
+    ((staged_total += size))
+}
+
+stage_path() {
+    local src="$1" label="$2" path rel index=0
+    if [[ -f "${src}" || -L "${src}" ]]; then
+        stage_text_file "${src}" "logs/${label}.txt" || true
+        return
+    fi
+    [[ -d "${src}" && ! -L "${src}" ]] || return
+    while IFS= read -r -d '' path; do
+        rel="${path#${src}/}"
+        # Keep names deterministic and harmless while retaining enough context
+        # for a developer to identify the originating log.
+        rel="${rel//[^A-Za-z0-9._-]/_}"
+        stage_text_file "${path}" "logs/${label}-${index}-${rel}" || true
+        ((index += 1))
+        (( staged_files >= MAX_FILES )) && break
+        (( staged_total >= MAX_TOTAL_BYTES )) && break
+    done < <(find -P "${src}" -type f -print0 2>/dev/null)
+}
 
 collect() {
     local name="$1"; shift
     {
         echo "$ $*"
         "$@" 2>&1 || true
-    } > "${WORK}/${name}.txt"
+    } > "${RAW_WORK}/${name}.txt"
 }
 
 collect system uname -a
@@ -1692,12 +2504,28 @@ for src in \
     /var/log/calamares.log \
     /var/log/installer \
     /var/log/Xorg.0.log; do
-    if [[ -e "${src}" ]]; then
-        cp -a "${src}" "${WORK}/" 2>/dev/null || true
-    fi
+    stage_path "${src}" "$(basename "${src}")"
 done
 
-tar -C "$(dirname "${WORK}")" -czf "${ARCHIVE}" "$(basename "${WORK}")"
+while IFS= read -r -d '' collected; do
+    stage_text_file "${collected}" "logs/collect-$(basename "${collected}")" || true
+done < <(find -P "${RAW_WORK}" -type f -print0 2>/dev/null)
+rm -rf "${RAW_WORK}"
+
+if ! (cd "${WORK}" && find -P . -type f ! -type l -print0 \
+    | tar --create --gzip --format=gnu --owner=0 --group=0 --numeric-owner \
+        --mtime='@0' --mode='u=rw,go=' --file="${ARCHIVE}" -C . \
+        --null --no-recursion --files-from=-); then
+    rm -rf "${WORK}"
+    echo "无法生成安全诊断包。" >&2
+    exit 1
+fi
+if [[ "$(wc -c < "${ARCHIVE}")" -gt "${MAX_ARCHIVE_BYTES}" ]]; then
+    rm -rf "${WORK}" "${ARCHIVE}"
+    echo "诊断包超过 8MB 限制。" >&2
+    exit 3
+fi
+diagnostic_bundle_ready=1
 rm -rf "${WORK}"
 
 if command -v zenity >/dev/null 2>&1 && [[ -n "${DISPLAY:-}" ]]; then
@@ -1709,50 +2537,453 @@ fi
 DIAGBUNDLE
     chmod 0755 /usr/local/bin/ming-diagnostic-bundle
 
+cat > /usr/local/bin/ming-diagnostic-upload << 'DIAGUPLOAD'
+#!/usr/bin/env bash
+set -uo pipefail
+umask 077
+
+endpoint="${MING_DIAGNOSTIC_ENDPOINT:-https://ming.sca-hub.cn/api/ming-diagnostics/reports}"
+schema=ming.diagnostic.v1
+queue="${XDG_CACHE_HOME:-${HOME}/.cache}/ming-os/diagnostic-queue"
+mkdir -p "${queue}"
+archive="${1:-}"
+if [[ -z "${archive}" || ! -s "${archive}" ]]; then
+    ming-diagnostic-bundle >/dev/null 2>&1 || true
+    archive="$(find "${HOME}/Desktop" /tmp -maxdepth 2 -type f -name 'Ming-OS-诊断包-*.tar.gz' -printf '%T@ %p\n' 2>/dev/null | sort -nr | awk 'NR==1 {$1=""; sub(/^ /,""); print}')"
+fi
+[[ -s "${archive}" ]] || { echo "无法生成诊断包。" >&2; exit 2; }
+
+MAX_ARCHIVE_BYTES=$((8 * 1024 * 1024))
+MAX_FILES=128
+MAX_FILE_BYTES=$((4 * 1024 * 1024))
+MAX_TOTAL_BYTES=$((5 * 1024 * 1024))
+if [[ ! -f "${archive}" || -L "${archive}" ]]; then
+    echo "诊断包必须是普通文件。" >&2
+    exit 2
+fi
+archive_bytes="$(stat -c '%s' -- "${archive}" 2>/dev/null || echo $((MAX_ARCHIVE_BYTES + 1)))"
+if [[ ! "${archive_bytes}" =~ ^[0-9]+$ || "${archive_bytes}" -gt "${MAX_ARCHIVE_BYTES}" ]]; then
+    echo "诊断包超过 8MB 限制。" >&2
+    exit 3
+fi
+
+work="$(mktemp -d "${TMPDIR:-/tmp}/ming-diagnostic-upload.XXXXXX")" || {
+    echo "无法建立安全诊断临时目录。" >&2
+    exit 2
+}
+if ! chmod 0700 "${work}"; then
+    rm -rf "${work}"
+    echo "无法设置安全诊断临时目录权限。" >&2
+    exit 2
+fi
+safe_archive=""
+cleanup() { rm -rf "${work}" "${safe_archive:-}"; }
+trap cleanup EXIT
+
+# tarfile validates every member before anything is extracted.  It rejects
+# links/devices/directories, path traversal, nested archives, binary payloads,
+# oversized members and archive bombs.  Repacked names and metadata never carry
+# the user's original home path or ownership information to the server.
+if ! python3 - "${archive}" "${work}" "${MAX_FILES}" "${MAX_FILE_BYTES}" "${MAX_TOTAL_BYTES}" <<'PY' 2>/dev/null
+import os
+import re
+import sys
+import tarfile
+from pathlib import PurePosixPath
+
+archive, destination = sys.argv[1:3]
+max_files, max_file_bytes, max_total_bytes = map(int, sys.argv[3:])
+archive_suffixes = {
+    ".tar", ".gz", ".tgz", ".bz2", ".xz", ".zst", ".zip", ".7z", ".rar",
+    ".lz", ".lz4", ".lzma", ".cab", ".cpio", ".ar", ".deb", ".apk", ".iso",
+}
+redactions = (
+    (re.compile(r"(?im)(\b(?:password|passphrase|passwd|token|secret|api[_-]?key|authorization|cookie)\b(?:\s*[=:]\s*|\s+))[^\r\n]*"), r"\1<redacted>"),
+    (re.compile(r"(?im)(\b(?:ssid|bssid)\b\s*[=:]\s*)[^\r\n]*"), r"\1<redacted>"),
+    (re.compile(r"/(?:home|root)/[^\s/]+"), "/<redacted>"),
+    (re.compile(r"(?im)(\b(?:machine[-_]?id|serial(?:number)?|mac(?:\s+address)?|ipv?4|username|user)\b\s*[=:]\s*)[^\r\n]*"), r"\1<redacted>"),
+    (re.compile(r"(?i)\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b"), "<redacted>"),
+    (re.compile(r"\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b"), "<redacted>"),
+    (re.compile(r"(?i)\b(?:[0-9a-f]{1,4}:){2,7}[0-9a-f]{0,4}\b"), "<redacted>"),
+)
+
+def reject(reason):
+    raise ValueError(reason)
+
+with open(archive, "rb") as raw:
+    if raw.read(2) != b"\x1f\x8b":
+        reject("诊断包必须是 gzip 格式")
+
+seen = set()
+total = 0
+count = 0
+with tarfile.open(archive, mode="r:gz") as source:
+    for member in source:
+        count += 1
+        if count > max_files:
+            reject("诊断包文件数量超过限制")
+        if not member.isreg() or member.issym() or member.islnk() or member.isdir():
+            reject("诊断包包含非普通文本文件")
+        name = member.name
+        if not name or "\x00" in name:
+            reject("诊断包文件名无效")
+        path = PurePosixPath(name)
+        if path.is_absolute() or any(part in ("", "..") for part in path.parts):
+            reject("诊断包包含不安全路径")
+        if name.casefold().endswith(tuple(archive_suffixes)):
+            reject("诊断包禁止嵌套压缩文件")
+        if member.size < 0 or member.size > max_file_bytes:
+            reject("诊断包单文件超过 4MB 限制")
+        if name in seen:
+            reject("诊断包包含重复文件")
+        seen.add(name)
+        total += member.size
+        if total > max_total_bytes:
+            reject("诊断包内容超过 5MB 限制")
+        stream = source.extractfile(member)
+        if stream is None:
+            reject("诊断包文件无法读取")
+        payload = stream.read(max_file_bytes + 1)
+        if len(payload) != member.size or len(payload) > max_file_bytes:
+            reject("诊断包文件读取超出限制")
+        if b"\x00" in payload:
+            reject("诊断包包含二进制内容")
+        if payload.startswith((b"PK\x03\x04", b"PK\x05\x06", b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00", b"ustar")):
+            reject("诊断包禁止嵌套压缩文件")
+        try:
+            text = payload.decode("utf-8")
+        except UnicodeDecodeError:
+            reject("诊断包包含非文本内容")
+        if any(ord(char) < 32 and char not in "\r\n\t" for char in text):
+            reject("诊断包包含不可读控制字符")
+        for pattern, replacement in redactions:
+            text = pattern.sub(replacement, text)
+        output = os.path.join(destination, "file-%03d.txt" % count)
+        with open(output, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+        os.chmod(output, 0o600)
+PY
+then
+    echo "诊断包包含不安全内容，已拒绝上传。" >&2
+    exit 2
+fi
+
+safe_archive="$(mktemp --suffix=.tar.gz "${TMPDIR:-/tmp}/ming-diagnostic-sanitized.XXXXXX")" || {
+    echo "无法建立安全诊断归档文件。" >&2
+    exit 2
+}
+if ! chmod 0600 "${safe_archive}"; then
+    echo "无法设置安全诊断归档权限。" >&2
+    exit 2
+fi
+if ! (cd "${work}" && find -P . -type f ! -type l -print0 \
+    | tar --create --gzip --format=gnu --owner=0 --group=0 --numeric-owner \
+        --mtime='@0' --mode='u=rw,go=' --file="${safe_archive}" -C . \
+        --null --no-recursion --files-from=-); then
+    echo "无法重新打包脱敏诊断内容。" >&2
+    exit 2
+fi
+if [[ "$(wc -c < "${safe_archive}")" -gt "${MAX_ARCHIVE_BYTES}" ]]; then
+    echo "脱敏诊断包超过 8MB 限制。" >&2
+    exit 3
+fi
+response="$(curl -4 -fsS --max-time 30 \
+    -H 'Accept: application/json' \
+    -F 'report={"schema":"ming.diagnostic.v1","summary":"Ming OS 用户确认的脱敏诊断报告"};type=application/json' \
+    -F "bundle=@${safe_archive};filename=ming-diagnostic.tar.gz;type=application/gzip" \
+    "${endpoint}" 2>&1)"
+rc=$?
+if [[ "${rc}" -ne 0 ]]; then
+    cp -f "${safe_archive}" "${queue}/$(date +%s).tar.gz" 2>/dev/null || true
+    echo "诊断上传失败，已保存到本地待重试队列。" >&2
+    exit "${rc}"
+fi
+printf '%s\n' "${response}"
+DIAGUPLOAD
+    chmod 0755 /usr/local/bin/ming-diagnostic-upload
+
     cat > /usr/local/bin/ming-surface-support << 'SURFACE'
 #!/usr/bin/env bash
 set -uo pipefail
-LOG="/tmp/ming-surface-support.log"
-exec > >(tee "${LOG}") 2>&1
+KEY_URL="https://raw.githubusercontent.com/linux-surface/linux-surface/master/pkg/keys/surface.asc"
+KEY_FINGERPRINT="87DEFA4AB94A99A4C8C3112556C464BAAC421453"
+KEY_FILE="/etc/apt/keyrings/linux-surface.gpg"
+SOURCE_FILE="/etc/apt/sources.list.d/linux-surface.list"
+PREF_FILE="/etc/apt/preferences.d/linux-surface"
+SOURCE_LINE="deb [arch=amd64 signed-by=${KEY_FILE}] https://pkg.surfacelinux.com/debian release main"
+LOG="/var/log/ming-surface-support.log"
+SURFACE_WORK=""
+SURFACE_BACKUP=""
+SURFACE_HAD_KEY=false
+SURFACE_HAD_SOURCE=false
+SURFACE_HAD_PREF=false
+SURFACE_TRANSACTION_ACTIVE=false
+SURFACE_SUPPORT_SUCCEEDED=false
 
-if command -v zenity >/dev/null 2>&1 && [[ -n "${DISPLAY:-}" ]]; then
-    zenity --question --width=680 --title="Ming OS Surface 支持" \
-        --text="此功能会添加 linux-surface 第三方软件源，并安装 Surface 专用内核与工具。\n\n只建议 Surface Pro/Book/Laptop 等设备使用。安装后需要联网和重启。\n\n是否继续？" \
-        2>/dev/null || exit 0
-fi
+surface_detected() {
+    local identity
+    identity="$(cat /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/product_name /sys/class/dmi/id/board_name 2>/dev/null || true)"
+    grep -Eiq 'surface([[:space:]_-]|$)|microsoft[[:space:]_-]+surface' <<< "${identity}"
+}
 
-    echo "Installing optional linux-surface support..."
-    if [[ "${MING_SKIP_APT_UPDATE:-0}" != "1" ]]; then
-        apt update
+key_fingerprint() {
+    [[ -s "${KEY_FILE}" ]] || return 1
+    command -v gpg >/dev/null 2>&1 || return 1
+    gpg --batch --quiet --show-keys --with-colons "${KEY_FILE}" 2>/dev/null \
+        | awk -F: '$1 == "fpr" {print toupper($10); exit}'
+}
+
+source_configured() {
+    [[ -s "${SOURCE_FILE}" ]] && grep -Fqx "${SOURCE_LINE}" "${SOURCE_FILE}"
+}
+
+package_installed() {
+    dpkg-query -W -f='${db:Status-Status}' "$1" 2>/dev/null | grep -Fxq installed
+}
+
+status_json() {
+    local detected=false source=false trusted=false kernel=false headers=false ipts=false
+    local fingerprint="" state="unavailable" action=none message
+    surface_detected && detected=true
+    source_configured && source=true
+    fingerprint="$(key_fingerprint || true)"
+    [[ "${fingerprint}" == "${KEY_FINGERPRINT}" ]] && trusted=true
+    package_installed linux-image-surface && kernel=true
+    package_installed linux-headers-surface && headers=true
+    package_installed iptsd && ipts=true
+
+    if [[ "${detected}" != true ]]; then
+        state=unsupported
+        message="未检测到 Surface 设备；不会自动安装专用内核。"
+    elif [[ "${trusted}" == true && "${source}" == true && "${kernel}" == true \
+        && "${headers}" == true && "${ipts}" == true ]]; then
+        state=ready
+        message="Surface 官方内核支持已安装；请重启后使用。"
+    elif [[ "${trusted}" != true || "${source}" != true ]]; then
+        state=attention
+        action=install
+        message="检测到 Surface 设备，可安装官方 linux-surface 支持。"
+    else
+        state=attention
+        action=install
+        message="Surface 支持包尚未完整安装，可重试安装。"
     fi
-    apt install -y --no-install-recommends curl ca-certificates gnupg
-mkdir -p /etc/apt/keyrings
-curl -fsSL https://raw.githubusercontent.com/linux-surface/linux-surface/master/pkg/keys/surface.asc | gpg --dearmor > /etc/apt/keyrings/linux-surface.gpg
-cat > /etc/apt/sources.list.d/linux-surface.list <<'EOF'
-deb [arch=amd64 signed-by=/etc/apt/keyrings/linux-surface.gpg] https://pkg.surfacelinux.com/debian release main
-EOF
-    if [[ "${MING_SKIP_APT_UPDATE:-0}" != "1" ]]; then
-        apt update
+
+    python3 - \
+        "${detected}" "${source}" "${trusted}" "${fingerprint}" \
+        "${kernel}" "${headers}" "${ipts}" "${state}" "${action}" \
+        "${message}" << 'PY'
+import json
+import sys
+
+def boolean(value):
+    return value == "true"
+
+payload = {
+    "detected": boolean(sys.argv[1]),
+    "source_configured": boolean(sys.argv[2]),
+    "key_trusted": boolean(sys.argv[3]),
+    "key_fingerprint": sys.argv[4],
+    "kernel_installed": boolean(sys.argv[5]),
+    "headers_installed": boolean(sys.argv[6]),
+    "iptsd_installed": boolean(sys.argv[7]),
+    "state": sys.argv[8],
+    "action": sys.argv[9],
+    "message": sys.argv[10],
+}
+print(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+PY
+}
+
+require_root() {
+    [[ "$(id -u)" -eq 0 ]] || {
+        echo "Surface 支持安装需要管理员授权。" >&2
+        return 1
+    }
+    mkdir -p "$(dirname "${LOG}")"
+    touch "${LOG}" || {
+        echo "无法创建 Surface 支持日志。" >&2
+        return 1
+    }
+    chmod 0600 "${LOG}" || {
+        echo "无法保护 Surface 支持日志。" >&2
+        return 1
+    }
+    exec > >(tee -a "${LOG}") 2>&1
+}
+
+rollback_configuration() {
+    [[ "${SURFACE_TRANSACTION_ACTIVE}" == true ]] || return 0
+    mkdir -p "$(dirname "${KEY_FILE}")" "$(dirname "${SOURCE_FILE}")" "$(dirname "${PREF_FILE}")"
+    if [[ "${SURFACE_HAD_KEY}" == true ]]; then
+        install -m 0644 "${SURFACE_BACKUP}/key" "${KEY_FILE}"
+    else
+        rm -f "${KEY_FILE}"
     fi
-    apt install -y --no-install-recommends linux-image-surface linux-headers-surface iptsd libwacom-surface linux-surface-secureboot-mok \
-    || apt install -y --no-install-recommends linux-image-surface linux-headers-surface \
-    || true
-apt install -y --no-install-recommends surface-control || true
+    if [[ "${SURFACE_HAD_SOURCE}" == true ]]; then
+        install -m 0644 "${SURFACE_BACKUP}/source" "${SOURCE_FILE}"
+    else
+        rm -f "${SOURCE_FILE}"
+    fi
+    if [[ "${SURFACE_HAD_PREF}" == true ]]; then
+        install -m 0644 "${SURFACE_BACKUP}/pref" "${PREF_FILE}"
+    else
+        rm -f "${PREF_FILE}"
+    fi
+}
 
-if command -v update-grub >/dev/null 2>&1; then
-    update-grub || true
-fi
+cleanup_support() {
+    local result=$?
+    if [[ "${SURFACE_TRANSACTION_ACTIVE}" == true && "${SURFACE_SUPPORT_SUCCEEDED}" != true ]]; then
+        rollback_configuration || true
+    fi
+    [[ -z "${SURFACE_WORK}" ]] || rm -rf "${SURFACE_WORK}"
+    trap - EXIT
+    exit "${result}"
+}
 
-if command -v zenity >/dev/null 2>&1 && [[ -n "${DISPLAY:-}" ]]; then
-    zenity --text-info --title="Surface 支持安装结果" --width=820 --height=620 --filename="${LOG}" 2>/dev/null || true
-fi
+install_support() {
+    local key_source key_binary source_tmp pref_tmp fingerprint optional_failed=""
+    local work backup
+    require_root || return 1
+    work="$(mktemp -d /tmp/ming-surface-support.XXXXXX)" || {
+        echo "无法创建 Surface 支持临时目录。" >&2
+        return 1
+    }
+    backup="${work}/backup"
+    mkdir -p "${backup}"
+    SURFACE_WORK="${work}"
+    SURFACE_BACKUP="${backup}"
+    SURFACE_TRANSACTION_ACTIVE=true
+    trap cleanup_support EXIT
+    if [[ -e "${KEY_FILE}" ]]; then
+        if ! cp -a "${KEY_FILE}" "${backup}/key"; then
+            echo "无法备份现有 linux-surface 公钥。" >&2
+            return 1
+        fi
+        SURFACE_HAD_KEY=true
+    fi
+    if [[ -e "${SOURCE_FILE}" ]]; then
+        if ! cp -a "${SOURCE_FILE}" "${backup}/source"; then
+            echo "无法备份现有 linux-surface 源配置。" >&2
+            return 1
+        fi
+        SURFACE_HAD_SOURCE=true
+    fi
+    if [[ -e "${PREF_FILE}" ]]; then
+        if ! cp -a "${PREF_FILE}" "${backup}/pref"; then
+            echo "无法备份现有 linux-surface 优先级配置。" >&2
+            return 1
+        fi
+        SURFACE_HAD_PREF=true
+    fi
+
+    if [[ "${MING_SKIP_APT_UPDATE:-0}" != "1" ]] && ! DEBIAN_FRONTEND=noninteractive apt-get update; then
+        echo "APT 索引更新失败，未安装 Surface 支持。" >&2
+        return 2
+    fi
+    if ! DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates gnupg jq; then
+        echo "无法安装 Surface 官方源所需的校验工具。" >&2
+        return 3
+    fi
+
+    key_source="${work}/surface.asc"
+    key_binary="${work}/linux-surface.gpg"
+    source_tmp="${work}/linux-surface.list"
+    if ! curl --proto '=https' --tlsv1.2 --fail --location --retry 3 --max-time 30 \
+        "${KEY_URL}" --output "${key_source}"; then
+        echo "无法从 linux-surface 官方地址下载公钥。" >&2
+        return 4
+    fi
+    fingerprint="$(gpg --batch --quiet --show-keys --with-colons "${key_source}" 2>/dev/null \
+        | awk -F: '$1 == "fpr" {print toupper($10); exit}')"
+    if [[ "${fingerprint}" != "${KEY_FINGERPRINT}" ]]; then
+        echo "linux-surface 公钥指纹不匹配，已拒绝添加软件源。" >&2
+        return 5
+    fi
+    if ! gpg --batch --yes --dearmor --output "${key_binary}" "${key_source}"; then
+        echo "linux-surface 公钥转换失败。" >&2
+        return 5
+    fi
+    install -d -m 0755 /etc/apt/keyrings /etc/apt/sources.list.d
+    if ! install -m 0644 "${key_binary}" "${KEY_FILE}"; then
+        echo "无法写入 linux-surface 公钥。" >&2
+        return 6
+    fi
+    pref_tmp="${work}/linux-surface.pref"
+    printf '%s\n' "${SOURCE_LINE}" > "${source_tmp}"
+    printf '%s\n' 'Package: *' 'Pin: origin "pkg.surfacelinux.com"' 'Pin-Priority: 100' > "${pref_tmp}"
+    if ! install -m 0644 "${source_tmp}" "${SOURCE_FILE}"; then
+        echo "无法写入 linux-surface 官方源配置。" >&2
+        return 6
+    fi
+    if ! install -d -m 0755 /etc/apt/preferences.d \
+        || ! install -m 0644 "${pref_tmp}" "${PREF_FILE}"; then
+        echo "无法写入 linux-surface 源优先级配置。" >&2
+        return 6
+    fi
+
+    if [[ "${MING_SKIP_APT_UPDATE:-0}" != "1" ]] && ! DEBIAN_FRONTEND=noninteractive apt-get update; then
+        echo "linux-surface 官方源索引更新失败，未安装核心支持。" >&2
+        return 7
+    fi
+    if ! DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        linux-image-surface linux-headers-surface iptsd; then
+        echo "Surface 核心支持安装失败，未报告安装成功。" >&2
+        return 8
+    fi
+    for optional in libwacom-surface linux-surface-secureboot-mok surface-control; do
+        if ! DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${optional}"; then
+            optional_failed="${optional_failed} ${optional}"
+        fi
+    done
+    if ! package_installed linux-image-surface || ! package_installed linux-headers-surface \
+        || ! package_installed iptsd; then
+        echo "Surface 核心包安装后状态读回失败。" >&2
+        return 9
+    fi
+    if ! command -v update-grub >/dev/null 2>&1 || ! update-grub; then
+        echo "Surface 内核已安装，但更新启动菜单失败；请再次运行本工具重试。" >&2
+        return 10
+    fi
+    if [[ -n "${optional_failed}" ]]; then
+        echo "Surface 核心支持已安装；可选组件未安装：${optional_failed# }。"
+    else
+        echo "Surface 官方支持已安装，请重启电脑。"
+    fi
+    SURFACE_SUPPORT_SUCCEEDED=true
+    return 0
+}
+
+case "${1:-status}" in
+    status)
+        [[ "${2:-}" == "--json" ]] && status_json || status_json
+        ;;
+    install)
+        install_support
+        ;;
+    *)
+        echo "用法：ming-surface-support status --json | install" >&2
+        exit 64
+        ;;
+esac
 SURFACE
     chmod 0755 /usr/local/bin/ming-surface-support
 
-    cat > /usr/local/bin/ming-classic-mode << 'CLASSIC'
+cat > /usr/local/bin/ming-classic-mode << 'CLASSIC'
 #!/usr/bin/env bash
 set -uo pipefail
 STATE="${HOME}/.config/ming-os/classic-mode"
+
+# Autostart invokes this fixed entry point instead of composing a shell
+# command in a desktop file.  Keep the session action idempotent and scoped to
+# the current user's compositor/settings.
+if [[ "${1:-}" == "--session" ]]; then
+    pkill picom 2>/dev/null || true
+    xfconf-query -c xfwm4 -p /general/use_compositing -s false 2>/dev/null || true
+    exit 0
+fi
+
 mkdir -p "$(dirname "${STATE}")"
 
 if [[ -f "${STATE}" ]]; then
@@ -1771,7 +3002,7 @@ else
 [Desktop Entry]
 Type=Application
 Name=Ming Classic Mode Runtime
-Exec=sh -c 'pkill picom 2>/dev/null || true; xfconf-query -c xfwm4 -p /general/use_compositing -s false 2>/dev/null || true'
+Exec=/usr/local/bin/ming-classic-mode --session
 Terminal=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
@@ -1833,6 +3064,7 @@ RELEASE
         return 1
     fi
     install -m 0644 /tmp/ming-build/assets/grub-theme/theme.txt /boot/grub/themes/ming/theme.txt
+    install -m 0755 /tmp/ming-build/assets/ming-detect-other-os /usr/local/sbin/ming-detect-other-os
     cat > /etc/default/grub.d/10-ming-os.cfg << GRUBCFG
 GRUB_DISTRIBUTOR="Ming OS"
 GRUB_THEME="/boot/grub/themes/ming/theme.txt"
@@ -1841,10 +3073,17 @@ GRUB_TERMINAL_INPUT=console
 GRUB_TIMEOUT=3
 GRUB_TIMEOUT_STYLE=menu
 GRUB_RECORDFAIL_TIMEOUT=0
-GRUB_DISABLE_SUBMENU=true
+GRUB_DISABLE_SUBMENU=false
 GRUB_DISABLE_OS_PROBER=true
 GRUB_DISABLE_RECOVERY=true
 GRUBCFG
+    for noisy_grub in 10_linux 20_linux_xen 30_os-prober 30_uefi-firmware; do
+        if [[ -f "/etc/grub.d/${noisy_grub}" ]]; then
+            # Ming's audited generator owns the compact menu. Debian's generic
+            # generator would add one top-level item per installed kernel.
+            chmod 0644 "/etc/grub.d/${noisy_grub}" 2>/dev/null || true
+        fi
+    done
 }
 
 # ======================== 安装器品牌与安装后身份兜底 ========================
@@ -1893,9 +3132,11 @@ MINGOTAGUARDPY
 #!/usr/bin/env bash
 set -euo pipefail
 
-log=/tmp/ming-installer/ota-preflight.log
+log=/run/ming-installer/ota-preflight.log
 marker=/run/ming-ota-preflight.ok
-mkdir -p /tmp/ming-installer /run
+install -d -m 0755 /run/ming-installer
+: >"${log}"
+chmod 0600 "${log}"
 exec >>"${log}" 2>&1
 rm -f "${marker}"
 
@@ -1946,26 +3187,289 @@ MINGOTAPREFLIGHT
 #!/usr/bin/env bash
 set -uo pipefail
 
-target="${1:-}"
-version="${MING_OS_VERSION:-26.3.2}"
-
-find_target_root() {
-    local candidate
-    for candidate in "${target}" /target /tmp/calamares-root-* /; do
-        [[ -n "${candidate}" ]] || continue
-        [[ -d "${candidate}" ]] || continue
-        if [[ "${candidate}" == "/" || -d "${candidate}/etc" ]]; then
-            printf '%s\n' "${candidate}"
-            return 0
-        fi
-    done
-    return 1
+version="${MING_OS_VERSION:-26.4.2}"
+install_mode_state=/run/ming-installer/install-mode.json
+[[ -f "${install_mode_state}" && ! -L "${install_mode_state}" ]] || {
+    echo "ERROR: root-only install mode receipt is missing or unsafe" >&2
+    exit 30
+}
+install_mode_json="$(/usr/local/sbin/ming-install-mode show --state "${install_mode_state}")" || {
+    echo "ERROR: install mode receipt failed validation" >&2
+    exit 30
+}
+install_mode="$(jq -er '.mode' <<<"${install_mode_json}")" || exit 30
+major_ota="$(jq -er '.major_ota' <<<"${install_mode_json}")" || exit 30
+case "${install_mode}:${major_ota}" in
+    blank_ab:ab_slot|dual_boot_preserve:disabled_dual_boot|legacy_mbr:ab_slot) ;;
+    *) echo "ERROR: install mode and major OTA policy do not match" >&2; exit 30 ;;
+esac
+target="$(/usr/local/sbin/ming-installer-verify receipt --field target)" || {
+    echo "ERROR: authoritative Calamares target receipt is missing or invalid" >&2
+    exit 30
+}
+root_source="$(/usr/local/sbin/ming-installer-verify receipt --field source)" || {
+    echo "ERROR: authoritative Calamares root source receipt is missing or invalid" >&2
+    exit 30
+}
+root_fstype="$(/usr/local/sbin/ming-installer-verify receipt --field fstype)" || {
+    echo "ERROR: authoritative Calamares root filesystem receipt is missing or invalid" >&2
+    exit 30
+}
+root_uuid="$(/usr/local/sbin/ming-installer-verify receipt --field uuid)" || {
+    echo "ERROR: root UUID receipt is missing or invalid" >&2
+    exit 30
+}
+[[ "${target}" != "/" && -d "${target}/etc" && -d "${target}/boot" ]] || {
+    echo "ERROR: authoritative Calamares target is not an unpacked installed root" >&2
+    exit 30
+}
+case "${root_source}" in /dev/*) ;; *) echo "ERROR: root source receipt is not a block device" >&2; exit 30 ;; esac
+case "${root_fstype}" in ""|overlay|tmpfs|squashfs) echo "ERROR: root filesystem receipt is not persistent" >&2; exit 30 ;; esac
+[[ "${root_uuid}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || {
+    echo "ERROR: root UUID receipt is missing or invalid" >&2
+    exit 30
 }
 
-target="$(find_target_root)"
-if [[ "${target}" != "/" ]]; then
-    target="${target%/}"
-fi
+ensure_persistent_root_fstab() {
+    /usr/local/sbin/ming-installer-verify fstab --target "${target}" \
+        --uuid "${root_uuid}" --fstype "${root_fstype}"
+}
+
+/usr/local/sbin/ming-installer-verify boundary --target "${target}" || exit 30
+ensure_persistent_root_fstab || exit 30
+
+write_ota_ready_layout() {
+    local esp_device boot_device root_a_device root_b_device home_device
+    local esp_uuid boot_uuid root_a_uuid root_b_uuid home_uuid unique_count target_disk candidate_disk
+    local esp_fstype esp_parttype esp_mount_source partition_table mbr_partition_count parttype device
+    local require_esp=true
+    local -a layout_devices=()
+    physical_disk_for_device() {
+        lsblk -s -nrpo NAME,TYPE "$1" 2>/dev/null \
+            | awk '$2 == "disk" {print $1}' | sort -u
+    }
+    partlabel_device_on_disk() {
+        local label="$1" disk="$2" link candidate candidate_disk
+        for _attempt in 1 2 3 4 5 6; do
+            udevadm settle --timeout=10 2>/dev/null || true
+            link="/dev/disk/by-partlabel/${label}"
+            candidate=""
+            if [[ -e "${link}" || -L "${link}" ]]; then
+                candidate="$(readlink -f -- "${link}" 2>/dev/null || true)"
+            fi
+            if [[ "${candidate}" == /dev/* && -b "${candidate}" ]]; then
+                candidate_disk="$(physical_disk_for_device "${candidate}")"
+                if [[ "${candidate_disk}" == "${disk}" ]]; then
+                    printf '%s\n' "${candidate}"
+                    return 0
+                fi
+            fi
+            while IFS= read -r candidate; do
+                candidate="$(readlink -f -- "${candidate}" 2>/dev/null || true)"
+                [[ "${candidate}" == /dev/* && -b "${candidate}" ]] || continue
+                candidate_disk="$(physical_disk_for_device "${candidate}")"
+                if [[ "${candidate_disk}" == "${disk}" ]]; then
+                    printf '%s\n' "${candidate}"
+                    return 0
+                fi
+            done < <(blkid -t "PARTLABEL=${label}" -o device 2>/dev/null || true)
+            candidate="$(lsblk -nrpo NAME,PARTLABEL "${disk}" 2>/dev/null \
+                | awk -v wanted="${label}" '$2 == wanted {print $1; exit}')"
+            if [[ "${candidate}" == /dev/* && -b "${candidate}" ]]; then
+                printf '%s\n' "$(readlink -f -- "${candidate}" 2>/dev/null || printf '%s' "${candidate}")"
+                return 0
+            fi
+            sleep 1
+        done
+        return 1
+    }
+    partition_device_by_number() {
+        local wanted_number="$1" matches=()
+        mapfile -t matches < <(lsblk -nrpo NAME,TYPE,PARTN "${target_disk}" 2>/dev/null \
+            | awk -v wanted="${wanted_number}" '$2 == "part" && $3 == wanted {print $1}')
+        [[ "${#matches[@]}" -eq 1 ]] || return 1
+        printf '%s\n' "$(readlink -f -- "${matches[0]}" 2>/dev/null || printf '%s' "${matches[0]}")"
+    }
+    udevadm settle --timeout=10 2>/dev/null || true
+    target_disk="$(physical_disk_for_device "${root_source}")"
+    [[ -n "${target_disk}" && "${target_disk}" != *$'\n'* ]] || {
+        echo "ERROR: cannot identify one OTA-ready target disk" >&2; return 1;
+    }
+    if [[ "${install_mode}" == "legacy_mbr" ]]; then
+        require_esp=false
+        partition_table="$(lsblk -ndo PTTYPE "${target_disk}" 2>/dev/null | head -n 1 | tr '[:upper:]' '[:lower:]')"
+        case "${partition_table}" in
+            dos|msdos) ;;
+            *) echo "ERROR: legacy MBR A/B install must use an msdos partition table" >&2; return 1 ;;
+        esac
+        # Calamares' MBR backend cannot persist GPT PARTLABEL names. The
+        # fixed, verified primary-partition order is BOOT, root A, root B, HOME.
+        boot_device="$(partition_device_by_number 1 || true)"
+        root_a_device="$(partition_device_by_number 2 || true)"
+        root_b_device="$(partition_device_by_number 3 || true)"
+        home_device="$(partition_device_by_number 4 || true)"
+        esp_device=""
+    else
+        esp_device="$(partlabel_device_on_disk MING-ESP "${target_disk}" || true)"
+        boot_device="$(partlabel_device_on_disk MING-BOOT "${target_disk}" || true)"
+        root_a_device="$(partlabel_device_on_disk MING-ROOT-A "${target_disk}" || true)"
+        root_b_device="$(partlabel_device_on_disk MING-ROOT-B "${target_disk}" || true)"
+        home_device="$(partlabel_device_on_disk MING-HOME "${target_disk}" || true)"
+    fi
+    if [[ "${esp_device}" == /dev/* ]]; then
+        esp_device="$(readlink -f -- "${esp_device}" 2>/dev/null || true)"
+    fi
+    if [[ "${boot_device}" == /dev/* ]]; then
+        boot_device="$(readlink -f -- "${boot_device}" 2>/dev/null || true)"
+    fi
+    if [[ "${root_a_device}" == /dev/* ]]; then
+        root_a_device="$(readlink -f -- "${root_a_device}" 2>/dev/null || true)"
+    fi
+    if [[ "${root_b_device}" == /dev/* ]]; then
+        root_b_device="$(readlink -f -- "${root_b_device}" 2>/dev/null || true)"
+    fi
+    if [[ "${home_device}" == /dev/* ]]; then
+        home_device="$(readlink -f -- "${home_device}" 2>/dev/null || true)"
+    fi
+    if [[ "${install_mode}" == "legacy_mbr" ]]; then
+        [[ "$(readlink -f -- "${root_source}" 2>/dev/null || true)" == "${root_a_device}" ]] || {
+            echo "ERROR: MBR target root must be partition 2 (MING-ROOT-A)" >&2; return 1;
+        }
+        mbr_partition_count="$(lsblk -nrpo TYPE "${target_disk}" 2>/dev/null | awk '$1 == "part" {count++} END {print count+0}')"
+        [[ "${mbr_partition_count}" -eq 4 ]] || {
+            echo "ERROR: MBR A/B target must contain exactly four primary partitions" >&2; return 1;
+        }
+        while IFS= read -r device; do
+            [[ -n "${device}" ]] || continue
+            parttype="$(lsblk -ndo PARTTYPE "${device}" 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+            case "${parttype}" in
+                0x83|83|83h) ;;
+                *) echo "ERROR: MBR A/B partition ${device} must use DOS type 0x83 (got ${parttype:-missing})" >&2; return 1 ;;
+            esac
+        done < <(lsblk -nrpo NAME,TYPE "${target_disk}" 2>/dev/null | awk '$2 == "part" {print $1}')
+    fi
+    mounted_from_device() {
+        local expected_device="$1" mountpoint="$2" mounted_source
+        mounted_source="$(findmnt -nro SOURCE --target "${mountpoint}" 2>/dev/null || true)"
+        if [[ "${mounted_source}" == /dev/* ]]; then
+            mounted_source="$(readlink -f -- "${mounted_source}" 2>/dev/null || true)"
+        fi
+        [[ "${mounted_source}" == "${expected_device}" ]]
+    }
+    layout_devices=("${boot_device}" "${root_a_device}" "${root_b_device}" "${home_device}")
+    if [[ "${require_esp}" == true ]]; then
+        layout_devices=("${esp_device}" "${layout_devices[@]}")
+    fi
+    for device in "${layout_devices[@]}"; do
+        [[ "${device}" == /dev/* && -b "${device}" ]] || {
+            echo "ERROR: OTA-ready partition labels are incomplete" >&2; return 1;
+        }
+    done
+    for device in "${layout_devices[@]}"; do
+        candidate_disk="$(physical_disk_for_device "${device}")"
+        [[ "${candidate_disk}" == "${target_disk}" ]] || {
+            echo "ERROR: OTA-ready labels resolve outside the selected target disk" >&2; return 1;
+        }
+    done
+    if [[ "${require_esp}" == true ]]; then
+        esp_fstype="$(blkid -s TYPE -o value "${esp_device}" 2>/dev/null | head -n 1 | tr '[:upper:]' '[:lower:]')"
+        case "${esp_fstype}" in
+            vfat|fat|fat32) ;;
+            *) echo "ERROR: MING-ESP must be a FAT/vfat EFI System Partition" >&2; return 1 ;;
+        esac
+        esp_parttype="$(lsblk -ndo PARTTYPE "${esp_device}" 2>/dev/null | head -n 1 | tr '[:upper:]' '[:lower:]')"
+        case "${esp_parttype}" in
+            c12a7328-f81f-11d2-ba4b-00a0c93ec93b|0xef|ef) ;;
+            *) echo "ERROR: MING-ESP PARTTYPE is not an EFI System Partition" >&2; return 1 ;
+        esac
+        esp_mount_source="$(findmnt -nro SOURCE --target "${target}/boot/efi" 2>/dev/null || true)"
+        if [[ "${esp_mount_source}" == /dev/* ]]; then
+            esp_mount_source="$(readlink -f -- "${esp_mount_source}" 2>/dev/null || true)"
+        fi
+        [[ "${esp_mount_source}" == "${esp_device}" ]] || {
+            echo "ERROR: target /boot/efi is not mounted from MING-ESP" >&2; return 1;
+        }
+    fi
+    root_a_uuid="$(blkid -s UUID -o value "${root_a_device}")"
+    root_b_uuid="$(blkid -s UUID -o value "${root_b_device}")"
+    esp_uuid=""
+    [[ "${require_esp}" == false ]] || esp_uuid="$(blkid -s UUID -o value "${esp_device}")"
+    boot_uuid="$(blkid -s UUID -o value "${boot_device}")"
+    home_uuid="$(blkid -s UUID -o value "${home_device}")"
+    local -a filesystem_uuids=("${root_a_uuid}" "${root_b_uuid}" "${boot_uuid}" "${home_uuid}")
+    if [[ "${require_esp}" == true ]]; then
+        filesystem_uuids=("${root_a_uuid}" "${root_b_uuid}" "${esp_uuid}" "${boot_uuid}" "${home_uuid}")
+    fi
+    for filesystem_uuid in "${filesystem_uuids[@]}"; do
+        [[ "${filesystem_uuid}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || {
+            echo "ERROR: OTA-ready filesystem UUID readback is invalid" >&2; return 1;
+        }
+    done
+    unique_count="$(printf '%s\n' "${filesystem_uuids[@]}" | sort -u | wc -l)"
+    expected_uuid_count=4
+    [[ "${require_esp}" == true ]] && expected_uuid_count=5
+    [[ "${unique_count}" -eq "${expected_uuid_count}" && "${root_uuid}" == "${root_a_uuid}" ]] || {
+        echo "ERROR: OTA-ready UUID readback failed" >&2; return 1;
+    }
+    mounted_from_device "${boot_device}" "${target}/boot" || {
+        echo "ERROR: target /boot is not mounted from MING-BOOT" >&2; return 1;
+    }
+    mounted_from_device "${home_device}" "${target}/home" || {
+        echo "ERROR: target /home is not mounted from MING-HOME" >&2; return 1;
+    }
+    if [[ "${require_esp}" == true ]]; then
+        mounted_from_device "${esp_device}" "${target}/boot/efi" || {
+            echo "ERROR: target /boot/efi is not mounted from MING-ESP" >&2; return 1;
+        }
+    fi
+    fstab_uses_uuid() {
+        local filesystem_uuid="$1" mountpoint="$2"
+        awk -v source="UUID=${filesystem_uuid}" -v target_mount="${mountpoint}" '
+            $0 !~ /^[[:space:]]*#/ && $1 == source && $2 == target_mount { matches++ }
+            END { exit matches == 1 ? 0 : 1 }
+        ' "${target}/etc/fstab"
+    }
+    fstab_uses_uuid "${boot_uuid}" "/boot" || {
+        echo "ERROR: target fstab /boot UUID does not match MING-BOOT" >&2; return 1;
+    }
+    fstab_uses_uuid "${home_uuid}" "/home" || {
+        echo "ERROR: target fstab /home UUID does not match MING-HOME" >&2; return 1;
+    }
+    if [[ "${require_esp}" == true ]]; then
+        fstab_uses_uuid "${esp_uuid}" "/boot/efi" || {
+            echo "ERROR: target fstab /boot/efi UUID does not match MING-ESP" >&2; return 1;
+        }
+    fi
+    mkdir -p "${target}/etc/ming-update"
+    cat > "${target}/etc/ming-update/slots.json" <<SLOTS
+{"schema":1,"layout":"ming-ab-v1","slots":{"A":{"device":"/dev/disk/by-uuid/${root_a_uuid}","uuid":"${root_a_uuid}","grub_entry":"Ming OS 高级启动>Ming OS slot A"},"B":{"device":"/dev/disk/by-uuid/${root_b_uuid}","uuid":"${root_b_uuid}","grub_entry":"Ming OS 高级启动>Ming OS slot B"}},"boot":{"device":"/dev/disk/by-uuid/${boot_uuid}","uuid":"${boot_uuid}"},"home":{"device":"/dev/disk/by-uuid/${home_uuid}","uuid":"${home_uuid}"}}
+SLOTS
+    printf 'A\n' > "${target}/etc/ming-ota-slot"
+    printf 'ming-ab-v1\n' > "${target}/etc/ming-update/ota-ready"
+    chmod 0600 "${target}/etc/ming-update/slots.json"
+    chmod 0644 "${target}/etc/ming-ota-slot" "${target}/etc/ming-update/ota-ready"
+    OTA_ROOT_A_UUID="${root_a_uuid}"
+    OTA_ROOT_B_UUID="${root_b_uuid}"
+    OTA_BOOT_UUID="${boot_uuid}"
+}
+
+mkdir -p "${target}/etc/ming-update"
+# This policy contains no secret and must be readable by the unprivileged
+# status/check commands so a preserved dual-boot install can explain why major
+# A/B OTA is disabled. It remains root-owned and is written atomically.
+install -m 0644 "${install_mode_state}" "${target}/etc/ming-update/install-mode.json" || exit 30
+case "${install_mode}" in
+    blank_ab|legacy_mbr)
+        write_ota_ready_layout || exit 30
+        ;;
+    dual_boot_preserve)
+        # A preserved dual-boot install has one Ming root.  Advertising slot
+        # state here would let a major OTA overwrite an unrelated partition.
+        rm -f "${target}/etc/ming-update/slots.json" \
+            "${target}/etc/ming-update/ota-ready" \
+            "${target}/etc/ming-ota-slot"
+        ;;
+esac
 
 write_file() {
     local path="$1"
@@ -1974,15 +3478,79 @@ write_file() {
     cat > "${target}${path}"
 }
 
+validate_posix_user_name() {
+    [[ "$1" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "$1" != "root" && "$1" != "nobody" ]]
+}
+
+passwd_record_for_user() {
+    local user_name="$1"
+    chroot "${target}" getent passwd "${user_name}" 2>/dev/null | head -n 1 || true
+}
+
+resolve_primary_user() {
+    local candidates count resolved preferred conf
+    candidates="$(chroot "${target}" getent passwd 2>/dev/null \
+        | awk -F: '$1 ~ /^[a-z_][a-z0-9_-]{0,31}$/ && $1 != "nobody" && $1 !~ /^systemd-/ && $3 >= 1000 && $3 < 60000 {print $3 ":" $1}' \
+        | sort -t: -k1,1n || true)"
+    count="$(printf '%s\n' "${candidates}" | awk 'NF {count++} END {print count+0}')"
+    if [[ "${count}" -gt 0 ]]; then
+        # Calamares may preserve an existing account and create a second
+        # local account.  Prefer the account LightDM is configured to start;
+        # only reject ambiguity when no authoritative preference exists.
+        preferred=""
+        for conf in "${target}"/etc/lightdm/lightdm.conf "${target}"/etc/lightdm/lightdm.conf.d/*.conf; do
+            [[ -f "${conf}" && ! -L "${conf}" ]] || continue
+            preferred="$(awk -F= '/^[[:space:]]*autologin-user[[:space:]]*=/{gsub(/[[:space:]]/, "", $2); print $2; exit}' "${conf}" 2>/dev/null || true)"
+            [[ -n "${preferred}" ]] || continue
+            if printf '%s\n' "${candidates}" | awk -F: -v wanted="${preferred}" '$2 == wanted {found=1} END {exit found ? 0 : 1}'; then
+                printf '%s\n' "${preferred}"
+                return 0
+            fi
+            preferred=""
+        done
+        resolved="$(printf '%s\n' "${candidates}" | awk -F: 'NF {print $2; exit}')"
+        if [[ "${count}" -gt 1 ]]; then
+            echo "ERROR: multiple local primary users found; refusing to guess an administrator" >&2
+            return 1
+        fi
+        if validate_posix_user_name "${resolved}"; then
+            printf '%s\n' "${resolved}"
+            return 0
+        fi
+    fi
+    printf 'user\n'
+}
+
+resolve_user_home() {
+    local user_name="$1" home record
+    record="$(passwd_record_for_user "${user_name}")"
+    home="$(awk -F: 'NR == 1 {print $6}' <<<"${record}" || true)"
+    case "${home}" in
+        /home/*) ;;
+        *) home="/home/${user_name}" ;;
+    esac
+    case "${home}" in
+        *'/../'*|*'/./'*|'') home="/home/${user_name}" ;;
+    esac
+    printf '%s\n' "${home}"
+}
+
 ensure_ming_user() {
-    local user_name="user"
-    local user_home="/home/${user_name}"
+    local user_name
+    user_name="$(resolve_primary_user)" || return 1
+    validate_posix_user_name "${user_name}" || { echo "ERROR: resolved primary user is invalid" >&2; return 1; }
+    local user_home
+    user_home="$(resolve_user_home "${user_name}")"
     local groups=(
-        users sudo adm cdrom dip plugdev lp lpadmin netdev audio video render input
-        scanner bluetooth nopasswdlogin autologin
+        users adm cdrom dip plugdev lp lpadmin netdev audio video render input
+        scanner bluetooth sudo nopasswdlogin autologin
     )
     local grp
 
+    profile_path_is_safe "${target}${user_home}" || {
+        echo "ERROR: resolved primary user home is unsafe: ${user_home}" >&2
+        return 1
+    }
     mkdir -p "${target}/etc/sudoers.d" "${target}/etc/lightdm/lightdm.conf.d" "${target}${user_home}"
 
     for grp in "${groups[@]}"; do
@@ -1990,21 +3558,274 @@ ensure_ming_user() {
             || chroot "${target}" groupadd -r "${grp}" >/dev/null 2>&1 \
             || true
     done
-
+    chroot "${target}" getent group sudo >/dev/null 2>&1 \
+        || chroot "${target}" groupadd -r sudo >/dev/null 2>&1 \
+        || return 1
     if chroot "${target}" getent passwd "${user_name}" >/dev/null 2>&1; then
         chroot "${target}" usermod -d "${user_home}" -s /bin/bash -c "Ming OS User" "${user_name}" >/dev/null 2>&1 || true
     else
         chroot "${target}" useradd -m -d "${user_home}" -s /bin/bash -c "Ming OS User" "${user_name}" >/dev/null 2>&1 || true
-        printf '%s:%s\n' "${user_name}" "${user_name}" | chroot "${target}" chpasswd >/dev/null 2>&1 || true
     fi
+    # The active-session bootstrap policy sets the first password after first
+    # boot. Keep the account locked until then, but preserve sudo membership so
+    # installed systems are maintainable as soon as the user finishes OOBE.
+    chroot "${target}" passwd -l "${user_name}" >/dev/null 2>&1 || return 1
+    chroot "${target}" passwd -l root >/dev/null 2>&1 || return 1
 
     for grp in "${groups[@]}"; do
         chroot "${target}" getent group "${grp}" >/dev/null 2>&1 \
             && chroot "${target}" usermod -aG "${grp}" "${user_name}" >/dev/null 2>&1 \
             || true
     done
+    if ! chroot "${target}" id -nG "${user_name}" 2>/dev/null | tr ' ' '\n' | grep -Fxq sudo; then
+        echo "ERROR: installed primary user must belong to sudo group" >&2
+        return 1
+    fi
 
-    chroot "${target}" chown "${user_name}:${user_name}" "${user_home}" >/dev/null 2>&1 || true
+    chroot "${target}" chown --no-dereference "${user_name}:${user_name}" "${user_home}" >/dev/null 2>&1 || true
+    MING_PRIMARY_USER="${user_name}"
+    MING_PRIMARY_HOME="${user_home}"
+}
+
+# Installed users are created by Calamares and need not use the Live account
+# name.  Migrate only the Ming-owned desktop profile into the resolved home.
+# Every path is checked with lstat/readlink before it is opened; unmanaged
+# files and symlinks are never followed or overwritten.
+profile_path_is_safe() {
+    local candidate="$1" root="${target%/}" current root_current root_component component relative index last_index
+    local -a _profile_root_components _profile_components
+    [[ -d "${root}" && ! -L "${root}" ]] || return 1
+    # Verify every existing component beneath the build root before using a
+    # candidate path.  Checking only the final directory would allow a
+    # symlinked parent to redirect profile writes outside the target tree.
+    root_current=""
+    IFS='/' read -r -a _profile_root_components <<< "${root#/}"
+    for root_component in "${_profile_root_components[@]}"; do
+        [[ -n "${root_component}" && "${root_component}" != "." && "${root_component}" != ".." ]] || return 1
+        root_current="${root_current}/${root_component}"
+        [[ ! -L "${root_current}" ]] || return 1
+        if [[ -e "${root_current}" && ! -d "${root_current}" ]]; then
+            return 1
+        fi
+    done
+    [[ -d "${root}" && ! -L "${root}" ]] || return 1
+    case "${candidate}" in
+        "${root}"/*) ;;
+        *) return 1 ;;
+    esac
+    relative="${candidate#"${root}"/}"
+    current="${root}"
+    IFS='/' read -r -a _profile_components <<< "${relative}"
+    last_index=$((${#_profile_components[@]} - 1))
+    for index in "${!_profile_components[@]}"; do
+        component="${_profile_components[index]}"
+        [[ -n "${component}" && "${component}" != "." && "${component}" != ".." ]] || return 1
+        current="${current}/${component}"
+        [[ ! -L "${current}" ]] || return 1
+        if [[ "${index}" -lt "${last_index}" && -e "${current}" && ! -d "${current}" ]]; then
+            return 1
+        fi
+    done
+    return 0
+}
+
+profile_source_is_safe() {
+    local source="$1" current component
+    local -a _source_components
+    [[ "${source}" == /* && -d "${source}" && ! -L "${source}" ]] || return 1
+    current=""
+    IFS='/' read -r -a _source_components <<< "${source#/}"
+    for component in "${_source_components[@]}"; do
+        [[ -n "${component}" && "${component}" != "." && "${component}" != ".." ]] || return 1
+        current="${current}/${component}"
+        [[ ! -L "${current}" ]] || return 1
+    done
+    return 0
+}
+
+profile_source_path_is_safe() {
+    local source="$1" current component
+    local -a _source_components
+    [[ "${source}" == /* ]] || return 1
+    current=""
+    IFS='/' read -r -a _source_components <<< "${source#/}"
+    for component in "${_source_components[@]}"; do
+        [[ -n "${component}" && "${component}" != "." && "${component}" != ".." ]] || return 1
+        current="${current}/${component}"
+        [[ ! -L "${current}" ]] || return 1
+        # A missing tail is fine because the caller performs the final
+        # regular-file check, but an existing non-directory parent is unsafe.
+        if [[ "${current}" != "${source}" && -e "${current}" && ! -d "${current}" ]]; then
+            return 1
+        fi
+    done
+    return 0
+}
+
+is_managed_profile_file() {
+    local path="$1"
+    [[ -f "${path}" && ! -L "${path}" ]] || return 1
+    grep -Eiq \
+        '^[[:space:]]*X-Ming-Managed[[:space:]]*=[[:space:]]*true[[:space:]]*$|^[[:space:]]*X-Ming-Managed-(By|Components|Profile)[[:space:]]*=' \
+        "${path}"
+}
+
+profile_manifest_has() {
+    local manifest="$1" relative="$2"
+    [[ -f "${manifest}" && ! -L "${manifest}" ]] || return 1
+    grep -Fxq -- "${relative}" "${manifest}" 2>/dev/null
+}
+
+record_profile_manifest() {
+    local manifest="$1" relative="$2" parent temporary
+    parent="$(dirname -- "${manifest}")"
+    profile_path_is_safe "${manifest}" || return 1
+    [[ ! -L "${parent}" ]] || return 1
+    mkdir -p "${parent}" || return 1
+    profile_path_is_safe "${manifest}" || return 1
+    if profile_manifest_has "${manifest}" "${relative}"; then
+        return 0
+    fi
+    if [[ -e "${manifest}" && ! -f "${manifest}" ]]; then
+        return 1
+    fi
+    temporary="$(mktemp "${manifest}.tmp.XXXXXX" 2>/dev/null || true)"
+    [[ -n "${temporary}" && -f "${temporary}" && ! -L "${temporary}" ]] || return 1
+    if [[ -f "${manifest}" ]]; then
+        cp --no-dereference -- "${manifest}" "${temporary}" || {
+            rm -f -- "${temporary}"
+            return 1
+        }
+    else
+        : > "${temporary}" || { rm -f -- "${temporary}"; return 1; }
+    fi
+    printf '%s\n' "${relative}" >> "${temporary}" || { rm -f -- "${temporary}"; return 1; }
+    chmod 0644 "${temporary}" 2>/dev/null || true
+    if [[ -L "${manifest}" ]]; then
+        rm -f -- "${temporary}"
+        return 1
+    fi
+    mv -f -- "${temporary}" "${manifest}" || { rm -f -- "${temporary}"; return 1; }
+    return 0
+}
+
+copy_profile_file() {
+    local source="$1" relative="$2" force="${3:-false}" destination="${MING_PRIMARY_HOME}/${2}" manifest destination_parent
+    profile_source_path_is_safe "${source}" || return 1
+    [[ -f "${source}" && ! -L "${source}" ]] || return 0
+    destination="${target}${MING_PRIMARY_HOME}/${relative}"
+    manifest="${target}${MING_PRIMARY_HOME}/.config/ming-os/profile-managed.list"
+    destination_parent="$(dirname -- "${destination}")"
+    # A leaf symlink is user-owned state: preserve it without following it.
+    # Parent symlinks are rejected by the full component walk below.
+    profile_path_is_safe "${destination_parent}" || {
+        echo "ERROR: refusing unsafe installed profile parent: ${relative}" >&2
+        return 1
+    }
+    if [[ -L "${destination}" ]]; then
+        echo "[ming-profile] preserving symlink target: ${relative}" >&2
+        return 0
+    fi
+    profile_path_is_safe "${destination}" || {
+        echo "ERROR: refusing unsafe installed profile path: ${relative}" >&2
+        return 1
+    }
+    profile_path_is_safe "${manifest}" || {
+        echo "ERROR: refusing unsafe installed profile manifest" >&2
+        return 1
+    }
+    if [[ "${force}" != true && -e "${destination}" ]] \
+       && ! is_managed_profile_file "${destination}" \
+       && ! profile_manifest_has "${manifest}" "${relative}"; then
+        return 0
+    fi
+    mkdir -p "${destination_parent}" || return 1
+    profile_path_is_safe "${destination}" || return 1
+    local temporary="$(mktemp "${destination}.tmp.XXXXXX" 2>/dev/null || true)"
+    [[ -n "${temporary}" && -f "${temporary}" && ! -L "${temporary}" ]] || return 1
+    install -m 0644 "${source}" "${temporary}" || { rm -f -- "${temporary}"; return 1; }
+    profile_path_is_safe "${destination}" || { rm -f -- "${temporary}"; return 1; }
+    [[ ! -L "${destination}" ]] || { rm -f -- "${temporary}"; return 1; }
+    mv -f -- "${temporary}" "${destination}" || { rm -f -- "${temporary}"; return 1; }
+    chroot "${target}" chown --no-dereference "${MING_PRIMARY_USER}:${MING_PRIMARY_USER}" "${MING_PRIMARY_HOME}/${relative}" >/dev/null 2>&1 || true
+    record_profile_manifest "${manifest}" "${relative}" || return 1
+    return 0
+}
+
+copy_managed_profile_directory() {
+    local source_root="$1" relative_root="$2" entry relative
+    local source_dir="${source_root}/${relative_root}"
+    profile_source_is_safe "${source_dir}" || return 0
+    while IFS= read -r -d '' entry; do
+        [[ -f "${entry}" && ! -L "${entry}" ]] || continue
+        is_managed_profile_file "${entry}" || continue
+        relative="${entry#"${source_root}"/}"
+        copy_profile_file "${entry}" "${relative}" || return 1
+    done < <(find -P "${source_dir}" -maxdepth 1 -type f -name '*.desktop' -print0 2>/dev/null)
+}
+
+migrate_installed_ming_profile() {
+    local source_root relative source candidate launcher
+    local profile_sources=(
+        "/etc/skel"
+        "${target}/etc/skel"
+    )
+    local profile_files=(
+        # Canonical skeleton entries: /etc/skel/.config/autostart/ming-phone-desktop.desktop,
+        # /etc/skel/.config/autostart/ming-apply-appearance.desktop and the
+        # the session health
+        # coordinator is copied by relative path below.
+        ".config/autostart/ming-session-healthcheck.desktop"
+        ".config/autostart/ming-apply-appearance.desktop"
+        ".config/autostart/ming-desktop-sync-once.desktop"
+        ".config/autostart/ming-desktop-organizer.desktop"
+        ".config/autostart/ming-phone-desktop.desktop"
+        ".config/autostart/ming-dock.desktop"
+        ".config/autostart/ming-window-manager.desktop"
+        ".config/gtk-3.0/settings.ini"
+        ".config/gtk-4.0/settings.ini"
+        ".config/ming-os/ming-mint-theme"
+        ".config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml"
+        ".config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml"
+        ".config/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml"
+        ".gtkrc-2.0"
+    )
+    echo "[ming-profile] migrating managed desktop profile for ${MING_PRIMARY_USER}:${MING_PRIMARY_HOME}"
+    [[ ! -L "${target}${MING_PRIMARY_HOME}" && ! -L "${target}/home" ]] || {
+        echo "ERROR: installed user home is a symbolic link; refusing profile migration" >&2
+        return 1
+    }
+    profile_path_is_safe "${target}${MING_PRIMARY_HOME}" || return 1
+    mkdir -p "${target}${MING_PRIMARY_HOME}" || return 1
+    for relative in "${profile_files[@]}"; do
+        for source_root in "${profile_sources[@]}"; do
+            source="${source_root}/${relative}"
+            [[ -f "${source}" && ! -L "${source}" ]] || continue
+            # These paths are part of the Ming session contract.  A previous
+            # RC3 image may have left an unmarked copy, so the canonical
+            # profile must win while unrelated user files remain untouched.
+            copy_profile_file "${source}" "${relative}" true || return 1
+            break
+        done
+    done
+    # Canonical system entries are copied only when present and never treated
+    # as arbitrary user-provided desktop files.
+    for launcher in \
+        ming-settings.desktop ming-files.desktop ming-terminal.desktop \
+        ming-app-library.desktop ming-store.desktop \
+        ming-toolbox.desktop ming-firefox.desktop xiahai-xiaoming.desktop; do
+        for profile_source in "${target}/usr/share/applications/${launcher}" "/usr/share/applications/${launcher}"; do
+            [[ -f "${profile_source}" && ! -L "${profile_source}" ]] || continue
+            copy_profile_file "${profile_source}" ".local/share/applications/${launcher}" true || return 1
+            break
+        done
+    done
+    for source_root in "${profile_sources[@]}"; do
+        copy_managed_profile_directory "${source_root}" "Desktop" || return 1
+        copy_managed_profile_directory "${source_root}" "桌面" || return 1
+        copy_managed_profile_directory "${source_root}" ".config/autostart" || return 1
+    done
+    return 0
 }
 
 ensure_kernel_boot_links() {
@@ -2201,10 +4022,31 @@ BACKSPACE="guess"
 TARGETKEYBOARD
 
 restore_ota_home || exit $?
-ensure_ming_user
+ensure_ming_user || exit 30
+migrate_installed_ming_profile || exit 30
 ensure_kernel_boot_links
 
+kernel="$(find "${target}/boot" -maxdepth 1 -type f -name 'vmlinuz-*' 2>/dev/null | sort -V | tail -n 1 || true)"
+initrd="$(find "${target}/boot" -maxdepth 1 -type f -name 'initrd.img-*' 2>/dev/null | sort -V | tail -n 1 || true)"
+[[ -s "${kernel}" && -s "${initrd}" ]] || { echo "ERROR: installed boot payload is missing" >&2; exit 30; }
+if [[ "${install_mode}" == "blank_ab" || "${install_mode}" == "legacy_mbr" ]]; then
+    # Initial installation must seed both shared-boot slot payloads.  Slot B is
+    # not the default root, but it must remain bootable before the first OTA.
+    install -d -m 0755 "${target}/boot/ming-slots/A" "${target}/boot/ming-slots/B"
+    install -m 0644 "${kernel}" "${target}/boot/ming-slots/A/vmlinuz"
+    install -m 0644 "${initrd}" "${target}/boot/ming-slots/A/initrd.img"
+    install -m 0644 "${kernel}" "${target}/boot/ming-slots/B/vmlinuz"
+    install -m 0644 "${initrd}" "${target}/boot/ming-slots/B/initrd.img"
+    # seed both shared-boot slot payloads before GRUB generation
+else
+    rm -rf "${target}/boot/ming-slots"
+fi
+
+# Compact installed menu: A/B and hardware recovery entries live below one
+# submenu so OTA can still address the named entries without top-level noise.
+# submenu 'Ming OS 高级启动' | menuentry 'Ming OS slot A' | menuentry 'Ming OS slot B'
 mkdir -p "${target}/etc/grub.d"
+if [[ "${install_mode}" == "blank_ab" || "${install_mode}" == "legacy_mbr" ]]; then
 cat > "${target}/etc/grub.d/09_ming_os" <<'TARGETGRUBENTRY'
 #!/bin/sh
 set -e
@@ -2221,18 +4063,70 @@ menuentry 'Ming OS' --class ming --class gnu-linux --class gnu --class os {
     initrd /initrd.img
 }
 
-menuentry 'Ming OS (Safe Graphics)' --class ming --class gnu-linux --class gnu --class os {
-    load_video
-    insmod gzio
-    insmod part_msdos
-    insmod part_gpt
-    insmod ext2
-    search --no-floppy --set=root --file /vmlinuz
-    linux /vmlinuz root=UUID=__MING_ROOT_UUID__ ro quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 nowatchdog nomodeset vga=791
-    initrd /initrd.img
-}
+submenu 'Ming OS 高级启动' --class ming --class gnu-linux --class os {
+    menuentry 'Ming OS slot A' --class ming --class gnu-linux --class os {
+        search --no-floppy --fs-uuid --set=root __MING_BOOT_UUID__
+        linux /ming-slots/A/vmlinuz root=UUID=__MING_ROOT_A_UUID__ ro quiet loglevel=3 systemd.show_status=false
+        initrd /ming-slots/A/initrd.img
+    }
+    menuentry 'Ming OS slot B' --class ming --class gnu-linux --class os {
+        search --no-floppy --fs-uuid --set=root __MING_BOOT_UUID__
+        linux /ming-slots/B/vmlinuz root=UUID=__MING_ROOT_B_UUID__ ro quiet loglevel=3 systemd.show_status=false
+        initrd /ming-slots/B/initrd.img
+    }
+    menuentry 'Ming OS (Safe Graphics)' --class ming --class gnu-linux --class gnu --class os {
+        load_video
+        insmod gzio
+        insmod part_msdos
+        insmod part_gpt
+        insmod ext2
+        search --no-floppy --set=root --file /vmlinuz
+        linux /vmlinuz root=UUID=__MING_ROOT_UUID__ ro quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 nowatchdog nomodeset vga=791
+        initrd /initrd.img
+    }
 
-menuentry 'Ming OS (Old Intel / ThinkPad / MacBook)' --class ming --class gnu-linux --class gnu --class os {
+    menuentry 'Ming OS (Old Intel / ThinkPad / MacBook)' --class ming --class gnu-linux --class gnu --class os {
+        load_video
+        insmod gzio
+        insmod part_msdos
+        insmod part_gpt
+        insmod ext2
+        search --no-floppy --set=root --file /vmlinuz
+        linux /vmlinuz root=UUID=__MING_ROOT_UUID__ ro quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 nowatchdog
+        initrd /initrd.img
+    }
+
+    menuentry 'Ming OS (Radeon Legacy Recovery)' --class ming --class gnu-linux --class gnu --class os {
+        load_video
+        insmod gzio
+        insmod part_msdos
+        insmod part_gpt
+        insmod ext2
+        search --no-floppy --set=root --file /vmlinuz
+        linux /vmlinuz root=UUID=__MING_ROOT_UUID__ ro quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 nowatchdog radeon.modeset=1 amdgpu.modeset=0
+        initrd /initrd.img
+    }
+
+    menuentry 'Ming OS (Radeon GCN Recovery SI/CIK)' --class ming --class gnu-linux --class gnu --class os {
+        load_video
+        insmod gzio
+        insmod part_msdos
+        insmod part_gpt
+        insmod ext2
+        search --no-floppy --set=root --file /vmlinuz
+        linux /vmlinuz root=UUID=__MING_ROOT_UUID__ ro quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 nowatchdog amdgpu.si_support=1 radeon.si_support=0 amdgpu.cik_support=1 radeon.cik_support=0
+        initrd /initrd.img
+    }
+}
+EOF
+TARGETGRUBENTRY
+else
+cat > "${target}/etc/grub.d/09_ming_os" <<'TARGETGRUBSINGLE'
+#!/bin/sh
+set -e
+
+cat <<'EOF'
+    menuentry 'Ming OS' --class ming --class gnu-linux --class gnu --class os {
     load_video
     insmod gzio
     insmod part_msdos
@@ -2243,53 +4137,77 @@ menuentry 'Ming OS (Old Intel / ThinkPad / MacBook)' --class ming --class gnu-li
     initrd /initrd.img
 }
 
-menuentry 'Ming OS (Radeon Legacy Recovery)' --class ming --class gnu-linux --class gnu --class os {
-    load_video
-    insmod gzio
-    insmod part_msdos
-    insmod part_gpt
-    insmod ext2
-    search --no-floppy --set=root --file /vmlinuz
-    linux /vmlinuz root=UUID=__MING_ROOT_UUID__ ro quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 nowatchdog radeon.modeset=1 amdgpu.modeset=0
-    initrd /initrd.img
-}
-
-menuentry 'Ming OS (Radeon GCN Recovery SI/CIK)' --class ming --class gnu-linux --class gnu --class os {
-    load_video
-    insmod gzio
-    insmod part_msdos
-    insmod part_gpt
-    insmod ext2
-    search --no-floppy --set=root --file /vmlinuz
-    linux /vmlinuz root=UUID=__MING_ROOT_UUID__ ro quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 nowatchdog amdgpu.si_support=1 radeon.si_support=0 amdgpu.cik_support=1 radeon.cik_support=0
-    initrd /initrd.img
+    submenu 'Ming OS 高级启动' --class ming --class gnu-linux --class os {
+    menuentry 'Ming OS (Safe Graphics)' --class ming --class gnu-linux --class gnu --class os {
+        load_video
+        insmod gzio
+        insmod part_msdos
+        insmod part_gpt
+        insmod ext2
+        search --no-floppy --set=root --file /vmlinuz
+        linux /vmlinuz root=UUID=__MING_ROOT_UUID__ ro quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 nowatchdog nomodeset vga=791
+        initrd /initrd.img
+    }
+    menuentry 'Ming OS (Old Intel / ThinkPad / MacBook)' --class ming --class gnu-linux --class gnu --class os {
+        load_video
+        insmod gzio
+        insmod part_msdos
+        insmod part_gpt
+        insmod ext2
+        search --no-floppy --set=root --file /vmlinuz
+        linux /vmlinuz root=UUID=__MING_ROOT_UUID__ ro quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 nowatchdog
+        initrd /initrd.img
+    }
 }
 EOF
-TARGETGRUBENTRY
+TARGETGRUBSINGLE
+fi
 chmod 0755 "${target}/etc/grub.d/09_ming_os" 2>/dev/null || true
 
-root_uuid="$(findmnt -n -o UUID --target "${target}" 2>/dev/null | head -n 1 || true)"
-if [[ -z "${root_uuid}" ]]; then
-    root_source_for_uuid="$(findmnt -n -o SOURCE --target "${target}" 2>/dev/null | head -n 1 || true)"
-    if [[ -n "${root_source_for_uuid}" ]]; then
-        root_uuid="$(blkid -s UUID -o value "${root_source_for_uuid}" 2>/dev/null | head -n 1 || true)"
-    fi
+grub_template="${target}/etc/grub.d/09_ming_os"
+if [[ ! -s "${grub_template}" ]] || ! grep -Fq '__MING_ROOT_UUID__' "${grub_template}"; then
+    echo "ERROR: Ming GRUB template is missing the required root UUID placeholder" >&2
+    exit 30
 fi
-if [[ -n "${root_uuid}" ]]; then
-    sed -i "s/__MING_ROOT_UUID__/${root_uuid}/g" "${target}/etc/grub.d/09_ming_os" 2>/dev/null || true
-else
-    sed -i 's/search --no-floppy --set=root --file \/vmlinuz/search --no-floppy --set=root --file \/vmlinuz/; s/root=UUID=__MING_ROOT_UUID__ //' "${target}/etc/grub.d/09_ming_os" 2>/dev/null || true
+if ! sed -i "s/__MING_ROOT_UUID__/${root_uuid}/g" "${grub_template}"; then
+    echo "ERROR: failed to write the authoritative root UUID into the Ming GRUB template" >&2
+    exit 30
+fi
+if [[ "${install_mode}" == "blank_ab" || "${install_mode}" == "legacy_mbr" ]]; then
+    sed -i "s/__MING_ROOT_A_UUID__/${OTA_ROOT_A_UUID}/g; s/__MING_ROOT_B_UUID__/${OTA_ROOT_B_UUID}/g; s/__MING_BOOT_UUID__/${OTA_BOOT_UUID}/g" "${grub_template}" || exit 30
+    sed -i \
+        -e "s|search --no-floppy --set=root --file /vmlinuz|search --no-floppy --fs-uuid --set=root ${OTA_BOOT_UUID}|g" \
+        -e "s|linux /vmlinuz root=UUID=${root_uuid}|linux /ming-slots/A/vmlinuz root=UUID=${root_uuid}|g" \
+        -e "s|initrd /initrd.img|initrd /ming-slots/A/initrd.img|g" \
+        "${grub_template}" || exit 30
+    grep -Fq "root=UUID=${OTA_ROOT_A_UUID}" "${grub_template}" || exit 30
+    grep -Fq "root=UUID=${OTA_ROOT_B_UUID}" "${grub_template}" || exit 30
+fi
+if grep -Fq '__MING_ROOT_UUID__' "${grub_template}"; then
+    echo "ERROR: Ming GRUB template still contains __MING_ROOT_UUID__" >&2
+    exit 30
+fi
+if ! grep -Fq "root=UUID=${root_uuid}" "${grub_template}"; then
+    echo "ERROR: Ming GRUB template does not contain the authoritative root UUID" >&2
+    exit 30
 fi
 
-for noisy_grub in 10_linux 20_linux_xen 30_os-prober 30_uefi-firmware; do
+# The Live root already carries the audited detector asset.  Copy that exact
+# helper into the installed target so Live and installed GRUB use one rule.
+install -d -m 0755 "${target}/usr/local/sbin"
+if [[ ! -x "/usr/local/sbin/ming-detect-other-os" ]]; then
+    echo "ERROR: Ming other-OS detector is missing from the Live root" >&2
+    exit 30
+fi
+install -m 0755 /usr/local/sbin/ming-detect-other-os \
+    "${target}/usr/local/sbin/ming-detect-other-os"
+
+for noisy_grub in "10_linux" 20_linux_xen 30_os-prober 30_uefi-firmware; do
     if [[ -f "${target}/etc/grub.d/${noisy_grub}" ]]; then
-        if [[ "${noisy_grub}" == "10_linux" ]]; then
-            # Keep Debian's official kernel generator executable so GRUB
-            # retains every installed kernel/initramfs as a real fallback.
-            chmod 0755 "${target}/etc/grub.d/${noisy_grub}" 2>/dev/null || true
-        else
-            chmod 0644 "${target}/etc/grub.d/${noisy_grub}" 2>/dev/null || true
-        fi
+        # The authoritative Ming generator owns the compact menu.  Debian's
+        # generic generator would add a second top-level entry for every
+        # installed kernel, so leave it shipped but non-executable.
+        chmod 0644 "${target}/etc/grub.d/${noisy_grub}" 2>/dev/null || true
     fi
 done
 
@@ -2309,13 +4227,15 @@ mkdir -p "${target}/etc/default/grub.d"
 cat > "${target}/etc/default/grub.d/10-ming-os.cfg" <<GRUBCFG
 GRUB_DISTRIBUTOR="Ming OS"
 GRUB_THEME="/boot/grub/themes/ming/theme.txt"
+GRUB_DEFAULT=saved
+GRUB_SAVEDEFAULT=false
 # 老旧硬件友好 + 隐藏内核日志：安静启动、低日志级别、隐藏 systemd 状态刷屏
 GRUB_CMDLINE_LINUX_DEFAULT="quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 nowatchdog"
 GRUB_TERMINAL_INPUT=console
 GRUB_TIMEOUT=3
 GRUB_TIMEOUT_STYLE=menu
 GRUB_RECORDFAIL_TIMEOUT=0
-GRUB_DISABLE_SUBMENU=true
+GRUB_DISABLE_SUBMENU=false
 GRUB_DISABLE_OS_PROBER=true
 GRUB_DISABLE_RECOVERY=true
 GRUBCFG
@@ -2331,7 +4251,7 @@ MACHINEINFO
 mkdir -p "${target}/etc/lightdm/lightdm.conf.d"
 cat > "${target}/etc/lightdm/lightdm.conf.d/60-ming-autologin.conf" <<LIGHTDM
 [Seat:*]
-autologin-user=user
+autologin-user=${MING_PRIMARY_USER}
 autologin-user-timeout=0
 autologin-session=xfce
 user-session=xfce
@@ -2353,8 +4273,9 @@ else
     ln -sfn /lib/systemd/system/graphical.target "${target}/etc/systemd/system/default.target" 2>/dev/null || true
 fi
 
-echo "user ALL=(ALL) NOPASSWD: ALL" > "${target}/etc/sudoers.d/user" 2>/dev/null || true
-chmod 440 "${target}/etc/sudoers.d/user" 2>/dev/null || true
+# The target inherits the named Polkit helpers from the unpacked Live rootfs.
+# Remove any legacy global sudo grant left by a resumed 26.3-era installation.
+rm -f "${target}/etc/sudoers.d/user" "${target}/etc/sudoers.d/ming"
 
 # The installed system is produced by unpacking the Live filesystem. Restore
 # the real util-linux binary before removing Live-only installer components.
@@ -2366,7 +4287,10 @@ fi
 rm -f \
     "${target}/usr/share/applications/calamares.desktop" \
     "${target}/usr/share/applications/calamares-install-debian.desktop" \
+    "${target}/usr/share/applications/Install Ming OS.desktop" \
     "${target}/usr/share/xsessions/ming-installer.desktop" \
+    "${target}/usr/local/sbin/ming-live-installer-root" \
+    "${target}/usr/share/polkit-1/actions/org.ming.live.installer.policy" \
     "${target}/usr/local/sbin/sfdisk" \
     "${target}/etc/systemd/system/ming-live-installer.service" \
     "${target}/etc/systemd/system/graphical.target.wants/ming-live-installer.service" \
@@ -2375,44 +4299,42 @@ rm -f \
 for installer_entry in \
     "${target}"/home/*/.config/autostart/calamares-live.desktop \
     "${target}"/home/*/Desktop/calamares.desktop \
+    "${target}"/home/*/Desktop/calamares-install-debian.desktop \
     "${target}"/home/*/Desktop/install-debian.desktop \
     "${target}"/home/*/Desktop/"Install Debian.desktop" \
+    "${target}"/home/*/Desktop/"Install Ming OS.desktop" \
     "${target}"/home/*/Desktop/"安装 Debian.desktop" \
+    "${target}"/home/*/桌面/calamares.desktop \
+    "${target}"/home/*/桌面/calamares-install-debian.desktop \
+    "${target}"/home/*/桌面/"Install Ming OS.desktop" \
+    "${target}"/home/*/桌面/"安装 Debian.desktop" \
     "${target}"/etc/skel/.config/autostart/calamares-live.desktop \
     "${target}"/etc/skel/Desktop/calamares.desktop \
+    "${target}"/etc/skel/Desktop/calamares-install-debian.desktop \
     "${target}"/etc/skel/Desktop/install-debian.desktop \
     "${target}"/etc/skel/Desktop/"Install Debian.desktop" \
-    "${target}"/etc/skel/Desktop/"安装 Debian.desktop"; do
+    "${target}"/etc/skel/Desktop/"Install Ming OS.desktop" \
+    "${target}"/etc/skel/Desktop/"安装 Debian.desktop" \
+    "${target}"/etc/skel/桌面/calamares.desktop \
+    "${target}"/etc/skel/桌面/calamares-install-debian.desktop \
+    "${target}"/etc/skel/桌面/"Install Ming OS.desktop" \
+    "${target}"/etc/skel/桌面/"安装 Debian.desktop"; do
     [[ -e "${installer_entry}" ]] && rm -f "${installer_entry}" 2>/dev/null || true
 done
 
-if [[ -x "${target}/usr/sbin/update-grub" ]]; then
-    chroot "${target}" /usr/sbin/update-grub >/tmp/ming-update-grub.log 2>&1 || true
-elif [[ -x "${target}/usr/sbin/grub-mkconfig" ]]; then
-    chroot "${target}" /usr/sbin/grub-mkconfig -o /boot/grub/grub.cfg >/tmp/ming-update-grub.log 2>&1 || true
+# 已安装系统只由 NetworkManager 管理网络；legacy networking/systemd-networkd
+# 不参与普通桌面连接，避免同一网卡被重复管理后反复断开。
+if [ -f "${target}/usr/lib/systemd/system/NetworkManager.service" ] || \
+   [ -f "${target}/lib/systemd/system/NetworkManager.service" ]; then
+    chroot "${target}" systemctl enable NetworkManager >/dev/null 2>&1 || true
 fi
-
-# 确保 NetworkManager 已启用，并强制加载常见老网卡驱动模块（Bug2: 安装后无网卡）
-# i5-2430M 等 Sandy Bridge 机器常用 iwlwifi / Realtek r8169 / r8168
-for svc in NetworkManager networking systemd-networkd; do
-    if [ -f "${target}/usr/lib/systemd/system/${svc}.service" ] || \
-       [ -f "${target}/lib/systemd/system/${svc}.service" ]; then
-        chroot "${target}" systemctl enable "${svc}" 2>/dev/null || true
-    fi
-done
-# 写 /etc/modules-load.d 确保常见非 Broadcom 网卡模块在下次开机自动加载。
-# Broadcom 驱动彼此冲突，必须交给 modalias/udev 或 Ming 驱动管理器选择。
+chroot "${target}" systemctl disable networking.service >/dev/null 2>&1 || true
+chroot "${target}" systemctl disable systemd-networkd.service >/dev/null 2>&1 || true
+# 不强制加载具体以太网或 Wi-Fi 模块。驱动选择交给内核 modalias/udev；
+# 这里保留空的受管文件，便于 OTA 清理旧版本留下的强制预加载项。
 mkdir -p "${target}/etc/modules-load.d"
 cat > "${target}/etc/modules-load.d/ming-network.conf" << 'NETMOD'
-# Ming OS：确保常见老网卡驱动在开机时加载
-r8169
-r8168
-iwlwifi
-ath9k
-ath10k_pci
-rtl8192ee
-rtl8188ee
-e1000e
+# Ming OS: NetworkManager owns networking; kernel modalias/udev selects drivers.
 NETMOD
 # 确保固件被 initramfs 包含（update-initramfs 已在前面运行）
 chroot "${target}" depmod -a 2>/dev/null || true
@@ -2423,30 +4345,73 @@ MINGIDENTITY
 #!/usr/bin/env bash
 set -euo pipefail
 
-LOG=/tmp/ming-installer/bootloader.log
-mkdir -p /tmp/ming-installer
+LOG=/run/ming-installer/bootloader.log
+install -d -m 0755 /run/ming-installer
+: >"${LOG}"
+chmod 0644 "${LOG}"
 exec > >(tee -a "${LOG}") 2>&1
 
 echo "==== Ming bootloader install $(date -Is) ===="
 echo "cmdline=$(cat /proc/cmdline 2>/dev/null || true)"
 lsblk -o NAME,TYPE,SIZE,FSTYPE,MOUNTPOINT,MODEL 2>/dev/null || true
 
-find_root() {
-    local candidate
-    for candidate in /tmp/calamares-root-* /target; do
-        [ -d "${candidate}" ] || continue
-        [ -d "${candidate}/boot" ] || continue
-        [ -f "${candidate}/etc/fstab" ] || continue
-        printf '%s\n' "${candidate}"
-        return 0
-    done
-    return 1
+resolve_verified_target() {
+    local result candidate receipt_target
+    result="$(/usr/local/sbin/ming-installer-verify installed --receipt)" || {
+        printf '%s\n' "${result}" >&2
+        return 1
+    }
+    candidate="$(printf '%s' "${result}" | python3 -c '
+import json
+import sys
+payload = json.load(sys.stdin)
+target = payload.get("target")
+if not payload.get("ok") or not isinstance(target, str) or not target or target == "/":
+    raise SystemExit(1)
+print(target)
+')" || return 1
+    receipt_target="$(/usr/local/sbin/ming-installer-verify receipt --field target)" || return 1
+    [[ "${candidate}" == "${receipt_target}" ]] || {
+        echo "ERROR: installed verifier target does not match the authoritative receipt" >&2
+        return 1
+    }
+    [[ -d "${candidate}/boot" && -f "${candidate}/etc/fstab" ]] || return 1
+    printf '%s\n' "${candidate}"
 }
 
-root="$(find_root)"
+root="$(resolve_verified_target)" || exit 20
 echo "target_root=${root}"
 
-root_source="$(findmnt -n -o SOURCE --target "${root}" 2>/dev/null || true)"
+root_source="$(/usr/local/sbin/ming-installer-verify receipt --field source)" || exit 20
+root_uuid="$(/usr/local/sbin/ming-installer-verify receipt --field uuid)" || exit 20
+install_mode="$(jq -er '.mode' "${root}/etc/ming-update/install-mode.json")" || exit 20
+major_ota="$(jq -er '.major_ota' "${root}/etc/ming-update/install-mode.json")" || exit 20
+case "${install_mode}:${major_ota}" in
+    blank_ab:ab_slot|dual_boot_preserve:disabled_dual_boot|legacy_mbr:ab_slot) ;;
+    *) echo "ERROR: installed mode receipt is inconsistent"; exit 20 ;;
+esac
+slot_b_uuid=""
+if [[ "${install_mode}" == "blank_ab" || "${install_mode}" == "legacy_mbr" ]]; then
+    slot_b_uuid="$(python3 -c '
+import json
+import sys
+with open(sys.argv[1], encoding="utf-8") as stream:
+    value = json.load(stream)["slots"]["B"]["uuid"]
+if not isinstance(value, str) or not value:
+    raise SystemExit(1)
+print(value)
+' "${root}/etc/ming-update/slots.json")" || exit 20
+fi
+current_root_source="$(findmnt -n -o SOURCE --target "${root}" 2>/dev/null || true)"
+[[ "${current_root_source}" == "${root_source}" ]] || {
+    echo "ERROR: authoritative receipt source no longer matches the mounted target"
+    exit 20
+}
+if ! grep -Fq "root=UUID=${root_uuid}" "${root}/etc/grub.d/09_ming_os" \
+    || grep -Eq '__MING_(ROOT|BOOT).*UUID__' "${root}/etc/grub.d/09_ming_os"; then
+    echo "ERROR: target GRUB template does not contain the authoritative root UUID"
+    exit 20
+fi
 echo "root_source=${root_source}"
 resolve_boot_disk() {
     local root_source="$1" name type
@@ -2512,10 +4477,30 @@ mkdir -p "${root}/boot/grub"
 
 install_uefi_grub() {
     [ -d /sys/firmware/efi ] || return 1
-    if ! findmnt --target "${root}/boot/efi" >/dev/null 2>&1; then
-        echo "UEFI firmware detected but target /boot/efi is not mounted; falling back to BIOS GRUB"
+    if [[ "${install_mode}" == "legacy_mbr" ]]; then
+        echo "ERROR: legacy MBR mode cannot install through UEFI firmware"
         return 1
     fi
+    local esp_source esp_fstype esp_parttype
+    if ! mountpoint -q "${root}/boot/efi"; then
+        echo "ERROR: UEFI firmware detected but target /boot/efi is not a real mount"
+        return 1
+    fi
+    esp_source="$(findmnt -nro SOURCE --target "${root}/boot/efi" 2>/dev/null || true)"
+    esp_fstype="$(findmnt -nro FSTYPE --target "${root}/boot/efi" 2>/dev/null || true)"
+    [[ "${esp_source}" == /dev/* && -b "${esp_source}" ]] || {
+        echo "ERROR: target ESP SOURCE is not an independent block device"
+        return 1
+    }
+    case "${esp_fstype}" in
+        vfat|fat|fat32) ;;
+        *) echo "ERROR: target ESP FSTYPE must be FAT/vfat, got ${esp_fstype:-unknown}"; return 1 ;;
+    esac
+    esp_parttype="$(lsblk -ndo PARTTYPE "${esp_source}" 2>/dev/null | head -n 1 | tr '[:upper:]' '[:lower:]')"
+    case "${esp_parttype}" in
+        c12a7328-f81f-11d2-ba4b-00a0c93ec93b|0xef|ef) ;;
+        *) echo "ERROR: target ESP PARTTYPE is not an EFI System Partition"; return 1 ;;
+    esac
     mkdir -p "${root}/boot/efi/EFI/Ming" "${root}/boot/efi/EFI/BOOT"
     if [ -x "${root}/usr/sbin/grub-install" ]; then
         chroot "${root}" /usr/sbin/grub-install \
@@ -2528,7 +4513,8 @@ install_uefi_grub() {
             --efi-directory=/boot/efi \
             --bootloader-id="Ming OS" \
             --recheck \
-            --removable
+            --removable \
+            --no-nvram
     elif command -v grub-install >/dev/null 2>&1; then
         grub-install \
             --target=x86_64-efi \
@@ -2557,6 +4543,32 @@ install_uefi_grub() {
 
 install_bios_grub() {
     local modules="part_gpt part_msdos ext2 search search_fs_uuid normal configfile linux"
+    local pttype bios_boot_count
+    pttype="$(lsblk -ndo PTTYPE "${boot_disk}" 2>/dev/null | head -n 1 | tr '[:upper:]' '[:lower:]')"
+    if [[ "${pttype}" == "gpt" ]]; then
+        if [[ "${install_mode}" == "legacy_mbr" ]]; then
+            echo "ERROR: legacy MBR mode requires an msdos partition table, got GPT"
+            return 1
+        fi
+        bios_boot_count="$(lsblk -nrpo NAME,TYPE,PARTTYPE,PARTLABEL "${boot_disk}" 2>/dev/null \
+            | awk 'BEGIN{count=0} $2 == "part" {
+                parttype=tolower($3);
+                if (parttype == "21686148-6449-6e6f-744e-656564454649") {
+                    count++;
+                }
+            } END{print count}')"
+        if [[ "${bios_boot_count:-0}" -lt 1 ]]; then
+            echo "ERROR: BIOS + GPT 安装缺少 MING-BIOSBOOT / BIOS Boot Partition，无法可靠安装 BIOS GRUB"
+            return 1
+        fi
+    elif [[ -n "${pttype}" && "${install_mode}" == "blank_ab" ]]; then
+        echo "ERROR: blank_ab 自动安装必须使用 GPT 分区表，当前为 ${pttype}"
+        return 1
+    elif [[ "${install_mode}" == "legacy_mbr" && -n "${pttype}" \
+        && "${pttype}" != "dos" && "${pttype}" != "msdos" ]]; then
+        echo "ERROR: legacy_mbr 自动安装必须使用 msdos 分区表，当前为 ${pttype}"
+        return 1
+    fi
     if [ -x "${root}/usr/sbin/grub-install" ]; then
         chroot "${root}" /usr/sbin/grub-install \
             --target=i386-pc --recheck --force --modules="${modules}" "${boot_disk}"
@@ -2587,34 +4599,152 @@ prefer_ming_uefi_boot() {
     fi
 }
 
-if [ -d /sys/firmware/efi ]; then
+firmware_mode="bios"
+uefi_nvram=false
+uefi_fallback=false
+bios_grub_verified=false
+if [ -d /sys/firmware/efi ] && [[ "${install_mode}" == "legacy_mbr" ]]; then
+    echo "ERROR: legacy MBR mode was selected but the installer is running in UEFI mode"
+    exit 23
+elif [ -d /sys/firmware/efi ]; then
+    firmware_mode="uefi"
     install_uefi_grub || {
         echo "ERROR: UEFI bootloader installation failed; refusing an unusable BIOS fallback"
         exit 23
     }
+    [ -s "${root}/boot/efi/EFI/BOOT/BOOTX64.EFI" ] && uefi_fallback=true
+    if command -v efibootmgr >/dev/null 2>&1 \
+        && efibootmgr 2>/dev/null | grep -Eq '^Boot[0-9A-Fa-f]{4}\*?.*Ming OS'; then
+        uefi_nvram=true
+    fi
+    if [[ "${uefi_nvram}" != true && "${uefi_fallback}" != true ]]; then
+        echo "ERROR: UEFI install produced neither a Ming OS NVRAM entry nor BOOTX64.EFI fallback"
+        exit 23
+    fi
     echo "Ming UEFI bootloader path completed"
     prefer_ming_uefi_boot
 else
-    install_bios_grub
+    install_bios_grub || {
+        echo "ERROR: BIOS bootloader installation failed"
+        exit 23
+    }
+    bios_grub_verified=true
     echo "Ming BIOS bootloader path completed"
+fi
+
+boot_mode_report="${root}/var/log/ming-installer-boot-mode.json"
+install -d -m 0755 "${root}/var/log"
+jq -n \
+    --arg firmware_mode "${firmware_mode}" \
+    --argjson uefi_nvram "${uefi_nvram}" \
+    --argjson uefi_fallback "${uefi_fallback}" \
+    --argjson bios_grub_verified "${bios_grub_verified}" \
+    --arg warning "安装介质启动模式与电脑后续硬盘启动模式不一致时，固件可能看不到 Ming OS；UEFI 安装请保持 UEFI，BIOS 安装请保持 Legacy/CSM。" \
+    '{"firmware_mode":$firmware_mode, "uefi_nvram":$uefi_nvram, "uefi_fallback":$uefi_fallback, "bios_grub_verified":$bios_grub_verified, "mismatch_warning":$warning}' \
+    >"${boot_mode_report}.tmp"
+chmod 0644 "${boot_mode_report}.tmp"
+mv -f "${boot_mode_report}.tmp" "${boot_mode_report}"
+cp -f "${boot_mode_report}" /run/ming-installer/ming-installer-boot-mode.json
+echo "boot_mode_report=${boot_mode_report}"
+echo "启动模式不一致提示：安装介质以 ${firmware_mode} 模式启动并安装，请保持电脑硬盘启动模式一致。"
+
+# Discover a second OS only after the target ESP is mounted.  An empty helper
+# output is valid and keeps single-OS installations at two top-level entries.
+if [ -x "${root}/usr/local/sbin/ming-detect-other-os" ]; then
+    MING_OTHER_OS_ROOT="${root}" \
+    MING_OTHER_OS_OUT="${root}/etc/grub.d/11_ming_other_os" \
+    MING_OTHER_OS_LOG="${root}/var/log/ming-other-os-detect.log" \
+        python3 "${root}/usr/local/sbin/ming-detect-other-os" || {
+            echo "ERROR: conservative other-OS detection failed; refusing unverified GRUB output"
+            exit 22
+        }
 fi
 
 # A GRUB core without a usable config drops users at grub>, so final config
 # generation and validation are installation hard gates.
 if [ -x "${root}/usr/sbin/update-grub" ]; then
     chroot "${root}" /usr/sbin/update-grub \
-        >/tmp/ming-installer/update-grub.log 2>&1 || exit 22
+        >/run/ming-installer/update-grub.log 2>&1 || exit 22
 elif [ -x "${root}/usr/sbin/grub-mkconfig" ]; then
     chroot "${root}" /usr/sbin/grub-mkconfig -o /boot/grub/grub.cfg \
-        >/tmp/ming-installer/update-grub.log 2>&1 || exit 22
+        >/run/ming-installer/update-grub.log 2>&1 || exit 22
 else
     grub-mkconfig -o "${root}/boot/grub/grub.cfg" \
-        >/tmp/ming-installer/update-grub.log 2>&1 || exit 22
+        >/run/ming-installer/update-grub.log 2>&1 || exit 22
 fi
 
+validate_final_grub_root_uuid() {
+    local grub_cfg="$1"
+    awk -v expected_a="root=UUID=${root_uuid}" -v expected_b="root=UUID=${slot_b_uuid}" \
+        -v install_mode="${install_mode:-blank_ab}" '
+        /^[[:space:]]*linux[[:space:]]+\/(boot\/)?vmlinuz[^[:space:]]*([[:space:]]|$)/ ||
+        /^[[:space:]]*linux[[:space:]]+\/ming-slots\/[AB]\/vmlinuz([[:space:]]|$)/ {
+            ming_linux_count++
+            expected=expected_a
+            if ($2 == "/ming-slots/A/vmlinuz") {
+                slot_a_count++
+            } else if ($2 == "/ming-slots/B/vmlinuz") {
+                slot_b_count++
+                expected=expected_b
+            }
+            root_count=0
+            for (field = 1; field <= NF; field++) {
+                if ($field ~ /^root=/) {
+                    root_count++
+                    if ($field != expected) {
+                        printf "ERROR: Ming linux stanza %d has unexpected %s\n", NR, $field > "/dev/stderr"
+                        invalid=1
+                    }
+                }
+            }
+            if (root_count != 1) {
+                printf "ERROR: Ming linux stanza %d must contain exactly one root=UUID argument\n", NR > "/dev/stderr"
+                invalid=1
+            }
+        }
+        END {
+            if (ming_linux_count == 0) {
+                print "ERROR: final grub.cfg has no Ming linux stanzas" > "/dev/stderr"
+                exit 1
+            }
+            if ((install_mode == "blank_ab" || install_mode == "legacy_mbr") && (slot_a_count == 0 || slot_b_count == 0)) {
+                print "ERROR: final grub.cfg is missing Ming A/B slot stanzas" > "/dev/stderr"
+                exit 1
+            }
+            if (install_mode == "dual_boot_preserve" && (slot_a_count != 0 || slot_b_count != 0)) {
+                print "ERROR: dual-boot grub.cfg contains false A/B slot stanzas" > "/dev/stderr"
+                exit 1
+            }
+            exit invalid ? 1 : 0
+        }
+    ' "${grub_cfg}"
+}
+
 if [ ! -s "${root}/boot/grub/grub.cfg" ] \
-    || grep -Fq '__MING_ROOT_UUID__' "${root}/boot/grub/grub.cfg"; then
+    || grep -Eq '__MING_(ROOT|BOOT).*UUID__' "${root}/boot/grub/grub.cfg"; then
     echo "ERROR: final grub.cfg is missing, empty, or still contains a placeholder"
+    exit 22
+fi
+if grep -Eq 'boot=live|ming\.installer=1|安装 Ming OS' "${root}/boot/grub/grub.cfg"; then
+    echo "ERROR: installed GRUB contains Live installer arguments or labels"
+    exit 22
+fi
+if [[ "${install_mode}" == "blank_ab" || "${install_mode}" == "legacy_mbr" ]]; then
+    for contract in \
+        "Ming OS slot A" "/ming-slots/A/vmlinuz" "/ming-slots/A/initrd.img" \
+        "Ming OS slot B" "/ming-slots/B/vmlinuz" "/ming-slots/B/initrd.img"; do
+        grep -Fq "${contract}" "${root}/boot/grub/grub.cfg" || {
+            echo "ERROR: final grub.cfg is missing A/B contract ${contract}"; exit 22;
+        }
+    done
+else
+    if grep -Eq 'Ming OS slot [AB]|/ming-slots/[AB]/' "${root}/boot/grub/grub.cfg"; then
+        echo "ERROR: dual-boot grub.cfg contains false A/B state"
+        exit 22
+    fi
+fi
+if ! validate_final_grub_root_uuid "${root}/boot/grub/grub.cfg"; then
+    echo "ERROR: all Ming linux stanzas must use the authoritative root UUID"
     exit 22
 fi
 if [ -x "${root}/usr/bin/grub-script-check" ]; then
@@ -2622,6 +4752,12 @@ if [ -x "${root}/usr/bin/grub-script-check" ]; then
 elif command -v grub-script-check >/dev/null 2>&1; then
     grub-script-check "${root}/boot/grub/grub.cfg" || exit 22
 fi
+final_install_result="$(/usr/local/sbin/ming-installer-verify installed --receipt --final-boot --require-desktop-profile)" || {
+    printf '%s\n' "${final_install_result}" >&2
+    echo "ERROR: unified final installed-system verification failed"
+    exit 22
+}
+printf '%s\n' "${final_install_result}"
 echo "grub.cfg OK: $(wc -l < "${root}/boot/grub/grub.cfg") lines"
 echo "Ming bootloader install completed"
 MINGBOOTLOADER
@@ -2674,6 +4810,249 @@ SFDISKWRAPPER
     chmod 0755 /usr/sbin/sfdisk
     rm -f /usr/local/sbin/sfdisk
 
+    cat > /usr/local/sbin/ming-fix-partition-types << 'MINGFIXPARTTYPES'
+#!/usr/bin/env bash
+set -euo pipefail
+
+LOG="${RUNTIME_DIR:-/run}/ming-installer/partition-types.log"
+install -d -m 0755 "${LOG%/*}"
+: >"${LOG}"
+chmod 0644 "${LOG}"
+
+log() {
+    printf '%s\n' "$*" >>"${LOG}"
+}
+
+fail_partition_types() {
+    log "ERROR: $*"
+    printf 'Ming OS 安装分区检查失败：%s。详细日志：%s\n' "$*" "${LOG}" >&2
+    exit 31
+}
+
+install_mode="blank_ab"
+if [[ -s /run/ming-installer/install-mode.json ]] && command -v python3 >/dev/null 2>&1; then
+    install_mode="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("mode",""))' /run/ming-installer/install-mode.json 2>>"${LOG}" || printf '')"
+fi
+[[ "${install_mode}" == "blank_ab" ]] || {
+    if [[ "${install_mode}" == "legacy_mbr" ]]; then
+        # MBR has no GPT PARTLABEL field for Calamares' partitionLayout names.
+        # The receipt-bound identity gate later binds the selected disk to its
+        # mounted /boot, root A, root B and /home devices and checks every 0x83
+        # type. Here we perform a safe read-only preflight when the new MBR disk
+        # is unambiguous; never rewrite DOS partition types on a guessed disk.
+        mbr_candidates=()
+        while IFS= read -r disk; do
+            [[ -b "${disk}" ]] || continue
+            table="$(lsblk -ndo PTTYPE "${disk}" 2>>"${LOG}" | tr '[:upper:]' '[:lower:]')"
+            [[ "${table}" == dos || "${table}" == msdos ]] || continue
+            mapfile -t partitions < <(lsblk -nrpo NAME,TYPE,PARTN,PARTTYPE "${disk}" 2>>"${LOG}" \
+                | awk '$2 == "part" {print $1, $3, tolower($4)}')
+            ((${#partitions[@]} == 4)) || continue
+            numbers=()
+            valid=true
+            for partition in "${partitions[@]}"; do
+                read -r part_device part_number part_type_value <<<"${partition}"
+                numbers+=("${part_number}")
+                case "${part_type_value}" in
+                    0x83|83|83h) ;;
+                    *) valid=false ;;
+                esac
+            done
+            [[ "${valid}" == true ]] || continue
+            [[ " $(printf '%s\n' "${numbers[@]}" | sort -n | paste -sd' ' -) " == " 1 2 3 4 " ]] || continue
+            mbr_candidates+=("${disk}")
+        done < <(lsblk -dnpo NAME,TYPE 2>>"${LOG}" | awk '$2 == "disk" {print $1}')
+        if ((${#mbr_candidates[@]} == 1)); then
+            log "verified unique msdos A/B candidate ${mbr_candidates[0]} with four primary partitions using DOS type 0x83"
+        else
+            log "msdos partition type readback deferred to receipt-bound identity gate; candidates=${#mbr_candidates[@]}"
+        fi
+        exit 0
+    fi
+    log "skip: install_mode=${install_mode:-unknown}"
+    exit 0
+}
+
+partition_type_contracts=(
+    "MING-BIOSBOOT:ef02:21686148-6449-6e6f-744e-656564454649"
+    "MING-ESP:ef00:c12a7328-f81f-11d2-ba4b-00a0c93ec93b"
+    "MING-BOOT:8300:0fc63daf-8483-4772-8e79-3d69d8477de4"
+    "MING-ROOT-A:8300:0fc63daf-8483-4772-8e79-3d69d8477de4"
+    "MING-ROOT-B:8300:0fc63daf-8483-4772-8e79-3d69d8477de4"
+    "MING-HOME:8300:0fc63daf-8483-4772-8e79-3d69d8477de4"
+)
+
+settle_partitions() {
+    udevadm settle --timeout=10 >>"${LOG}" 2>&1 || udevadm settle >>"${LOG}" 2>&1 || true
+}
+
+lsblk_snapshot() {
+    log "partition snapshot:"
+    lsblk -nrpo NAME,TYPE,PKNAME,PARTN,PARTLABEL,PARTTYPE,FSTYPE,MOUNTPOINT \
+        >>"${LOG}" 2>&1 || true
+}
+
+lsblk_parts_by_label() {
+    local wanted="$1"
+    lsblk -nrpo NAME,TYPE,PARTLABEL 2>>"${LOG}" \
+        | awk -v wanted="${wanted}" '$2 == "part" && $3 == wanted { print $1 }'
+}
+
+wait_for_part_label() {
+    local label="$1" link part
+    local -a part_matches=()
+    for _attempt in 1 2 3 4 5 6; do
+        settle_partitions
+        # Prefer the kernel's current partition table and fail closed when
+        # another disk already contains the same Ming label. A global udev
+        # by-partlabel link cannot safely disambiguate that situation.
+        mapfile -t part_matches < <(lsblk_parts_by_label "${label}")
+        if ((${#part_matches[@]} > 1)); then
+            log "duplicate partition label ${label}: ${part_matches[*]}"
+            return 3
+        fi
+        if ((${#part_matches[@]} == 1)); then
+            part="${part_matches[0]}"
+            if [[ -b "${part}" ]]; then
+                printf '%s\n' "${part}"
+                return 0
+            fi
+        fi
+        link="/dev/disk/by-partlabel/${label}"
+        if [[ -e "${link}" || -L "${link}" ]]; then
+            part="$(readlink -f -- "${link}" 2>>"${LOG}" || true)"
+            if [[ -b "${part}" ]]; then
+                printf '%s\n' "${part}"
+                return 0
+            fi
+        fi
+        sleep 1
+    done
+    lsblk_snapshot
+    return 1
+}
+
+part_by_label() {
+    wait_for_part_label "$1"
+}
+
+part_disk() {
+    local part="$1" parent
+    parent="$(lsblk -nrpo PKNAME "${part}" 2>>"${LOG}" | head -n 1 || true)"
+    if [[ -n "${parent}" ]]; then
+        [[ "${parent}" == /* ]] || parent="/dev/${parent}"
+        printf '%s\n' "${parent}"
+        return 0
+    fi
+    lsblk -nrpo NAME,TYPE "${part}" 2>>"${LOG}" \
+        | awk '$2 == "disk" { print $1; exit }'
+}
+
+part_number() {
+    lsblk -nro PARTN "$1" 2>>"${LOG}" | head -n 1
+}
+
+part_type() {
+    lsblk -nro PARTTYPE "$1" 2>>"${LOG}" \
+        | head -n 1 | tr '[:upper:]' '[:lower:]'
+}
+
+wait_for_part_type() {
+    local part="$1" expected="$2" actual
+    for _attempt in 1 2 3 4 5 6; do
+        settle_partitions
+        actual="$(part_type "${part}")"
+        [[ "${actual}" == "${expected}" ]] && return 0
+        sleep 1
+    done
+    log "partition type did not settle for ${part}: ${actual:-missing} (expected ${expected})"
+    lsblk_snapshot
+    return 1
+}
+
+set_part_type() {
+    local disk="$1" number="$2" short_code="$3" guid="$4"
+    for _attempt in 1 2 3; do
+        if command -v sgdisk >/dev/null 2>&1; then
+            sgdisk --typecode="${number}:${short_code}" "${disk}" >>"${LOG}" 2>&1 && return 0
+        elif command -v sfdisk >/dev/null 2>&1; then
+            sfdisk --part-type "${disk}" "${number}" "${guid}" >>"${LOG}" 2>&1 && return 0
+        else
+            log "ERROR: neither sgdisk nor sfdisk is available to set GPT partition types"
+            return 1
+        fi
+        partprobe "${disk}" >>"${LOG}" 2>&1 || true
+        settle_partitions
+        sleep 1
+    done
+    return 1
+}
+
+settle_partitions
+changed_disks=()
+for contract in "${partition_type_contracts[@]}"; do
+    IFS=: read -r label short_code guid <<<"${contract}"
+    if part="$(part_by_label "${label}")"; then
+        :
+    else
+        lookup_rc=$?
+        if [[ "${lookup_rc}" -eq 3 ]]; then
+            fail_partition_types "duplicate partition label ${label}; disconnect other Ming OS disks and retry"
+        fi
+        fail_partition_types "missing partition label ${label}"
+    fi
+    disk="$(part_disk "${part}")"
+    number="$(part_number "${part}")"
+    [[ -b "${disk}" && -n "${number}" ]] \
+        || fail_partition_types "cannot resolve disk/number for ${label} (${part})"
+    actual="$(part_type "${part}")"
+    if [[ "${actual}" != "${guid}" ]]; then
+        log "fix ${label}: ${actual:-missing} -> ${guid} on ${disk}#${number}"
+        set_part_type "${disk}" "${number}" "${short_code}" "${guid}" \
+            || fail_partition_types "cannot set GPT partition type for ${label}"
+        changed_disks+=("${disk}")
+    else
+        log "ok ${label}: ${guid}"
+    fi
+done
+
+if ((${#changed_disks[@]})); then
+    printf '%s\n' "${changed_disks[@]}" | sort -u | while read -r disk; do
+        partprobe "${disk}" >>"${LOG}" 2>&1 || true
+    done
+    udevadm settle >>"${LOG}" 2>&1 || true
+fi
+
+for contract in "${partition_type_contracts[@]}"; do
+    IFS=: read -r label _short_code guid <<<"${contract}"
+    if part="$(part_by_label "${label}")"; then
+        :
+    else
+        lookup_rc=$?
+        if [[ "${lookup_rc}" -eq 3 ]]; then
+            fail_partition_types "duplicate partition label ${label}; disconnect other Ming OS disks and retry"
+        fi
+        fail_partition_types "missing partition label ${label} during final verification"
+    fi
+    [[ -n "${part}" ]] && wait_for_part_type "${part}" "${guid}" || {
+        actual="$(part_type "${part:-/dev/null}")"
+        fail_partition_types "${label} PARTTYPE is ${actual:-missing}, expected ${guid}"
+    }
+done
+
+log "partition type normalization complete"
+exit 0
+MINGFIXPARTTYPES
+    chmod 0755 /usr/local/sbin/ming-fix-partition-types
+
+    cat > /etc/calamares/modules/ming-fix-partition-types.conf << 'MINGFIXPARTTYPESCONF'
+---
+dontChroot: true
+timeout: 45
+script:
+  - "/usr/local/sbin/ming-fix-partition-types"
+MINGFIXPARTTYPESCONF
+
     cat > /etc/calamares/branding/ming/branding.desc << BRANDING
 ---
 componentName:  ming
@@ -2723,6 +5102,26 @@ script:
   - "/usr/local/sbin/ming-fix-installed-identity"
 IDENTITYCONF
 
+    cat > /etc/calamares/modules/ming-installer-target-receipt.conf << 'TARGETRECEIPTCONF'
+---
+TARGETRECEIPTCONF
+
+    cat > /etc/calamares/modules/ming-installer-target-receipt-reset.conf << 'TARGETRECEIPTRESETCONF'
+---
+dontChroot: true
+timeout: 10
+script:
+  - "/usr/local/sbin/ming-installer-verify receipt --begin-attempt"
+TARGETRECEIPTRESETCONF
+
+    cat > /etc/calamares/modules/ming-installed-desktop-gate.conf << 'INSTALLEDDESKTOPGATECONF'
+---
+dontChroot: true
+timeout: 30
+script:
+  - "/usr/local/sbin/ming-installer-verify installed --receipt --require-desktop-profile"
+INSTALLEDDESKTOPGATECONF
+
     cat > /etc/calamares/modules/ming-ota-preflight.conf << PREFLIGHTCONF
 ---
 dontChroot: true
@@ -2747,11 +5146,21 @@ BOOTLOADERCONF
 #!/usr/bin/env bash
 set +e
 
-LOG=/tmp/ming-installer/finish-reboot.log
-mkdir -p /tmp/ming-installer
+LOG=/run/ming-installer/finish-reboot.log
+install -d -m 0755 /run/ming-installer
+: >"${LOG}"
+chmod 0644 "${LOG}"
 exec >>"${LOG}" 2>&1
 
 echo "==== Ming finish reboot $(date -Is) ===="
+echo "安装完成，请拔出 U 盘或安装介质，然后重启。"
+if command -v zenity >/dev/null 2>&1 && [ -n "${DISPLAY:-}" ]; then
+    zenity --question \
+        --title="Ming OS 安装完成" \
+        --text="安装已完成。请拔出 U 盘或安装介质，然后重新启动电脑。" \
+        --ok-label="拔出后重启" --cancel-label="稍后重启" \
+        >/dev/null 2>&1 || exit 0
+fi
 sync
 
 if [ -d /sys/firmware/efi ] && command -v efibootmgr >/dev/null 2>&1; then
@@ -2784,6 +5193,7 @@ FINISHREBOOT
 ---
 restartNowEnabled: true
 restartNowChecked: true
+restartNowText: "安装完成。请拔出 U 盘或安装介质，然后重新启动。"
 restartNowCommand: "/usr/local/sbin/ming-finish-install-reboot"
 FINISHEDCONF
 
@@ -2800,24 +5210,66 @@ UNPACKFSCONF
     # the partition step when the target disk had no usable label yet.
     cat > /etc/calamares/modules/partition.conf << 'PARTITIONCONF'
 ---
-efiSystemPartition: "/boot/efi"
 userSwapChoices:
   - none
   - small
   - file
 drawNestedPartitions: false
 alwaysShowPartitionLabels: true
+defaultPartitionTableType: gpt
+requiredPartitionTableType: gpt
 defaultFileSystemType: "ext4"
-# 只保留 ext4，移除 btrfs：
+# 业务分区只使用 ext4，额外允许 FAT32 给 MING-ESP：
 # btrfs 在已有 Fedora/旧 btrfs 卷的磁盘上创建分区会失败（图二错误）
 # ext4 稳定可靠，是绝大多数老机器的最佳选择
 availableFileSystemTypes:
   - "ext4"
+  - "fat32"
 initialPartitioningChoice: none
 initialSwapChoice: none
-requiredStorage: 12
+# Ming A/B installation has its own explicit, non-encrypted slot layout.
+# Disable the unused Calamares LUKS widget so initial auto-partitioning can
+# enable Next immediately without requiring a checkbox round-trip.
+enableLuksAutomatedPartitioning: false
+partitionLayout:
+  - name: "MING-BIOSBOOT"
+    filesystem: "unformatted"
+    noEncrypt: true
+    type: "21686148-6449-6E6F-744E-656564454649"
+    size: 8M
+    minSize: 8M
+  - name: "MING-ESP"
+    filesystem: "fat32"
+    noEncrypt: true
+    mountPoint: "/boot/efi"
+    type: "C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
+    size: 512M
+    minSize: 300M
+    flags:
+      - esp
+  - name: "MING-BOOT"
+    filesystem: "ext4"
+    noEncrypt: true
+    mountPoint: "/boot"
+    size: 1G
+  - name: "MING-ROOT-A"
+    filesystem: "ext4"
+    mountPoint: "/"
+    size: 35%
+    minSize: 10G
+  - name: "MING-ROOT-B"
+    filesystem: "ext4"
+    noEncrypt: true
+    size: 35%
+    minSize: 10G
+  - name: "MING-HOME"
+    filesystem: "ext4"
+    mountPoint: "/home"
+    size: 100%
+    minSize: 6G
+requiredStorage: 32
 # 关闭手动分区入口——普通用户不需要也不会用，只显示"清空整个磁盘"
-allowManualPartitioning: true
+allowManualPartitioning: false
 PARTITIONCONF
 
     cat > /etc/calamares/modules/mount.conf << 'MOUNTCONF'
@@ -2832,10 +5284,6 @@ extraMounts:
   - device: /dev
     fs: none
     mountPoint: /dev
-    options: bind
-  - device: /run
-    fs: none
-    mountPoint: /run
     options: bind
 MOUNTCONF
 
@@ -2934,9 +5382,21 @@ instances:
 - id: ming-ota-target-guard
   module: ming-ota-target-guard
   config: ming-ota-target-guard.conf
+- id: ming-installer-target-receipt
+  module: ming-installer-target-receipt
+  config: ming-installer-target-receipt.conf
+- id: ming-fix-partition-types
+  module: shellprocess
+  config: ming-fix-partition-types.conf
+- id: ming-installer-target-receipt-reset
+  module: shellprocess
+  config: ming-installer-target-receipt-reset.conf
 - id: ming-identity
   module: shellprocess
   config: ming-identity.conf
+- id: ming-installed-desktop-gate
+  module: shellprocess
+  config: ming-installed-desktop-gate.conf
 - id: ming-bootloader
   module: shellprocess
   config: ming-bootloader.conf
@@ -2953,14 +5413,16 @@ sequence:
 # 用户账户由 ming-fix-installed-identity 幂等修复，避免 users 模块重复 useradd。
 # 分区保留确认页，避免误清空硬盘。
 - show:
-  - welcome
   - partition
   - summary
 - exec:
   - shellprocess@ming-ota-preflight
   - ming-ota-target-guard@ming-ota-target-guard
   - partition
+  - shellprocess@ming-fix-partition-types
+  - shellprocess@ming-installer-target-receipt-reset
   - mount
+  - ming-installer-target-receipt@ming-installer-target-receipt
   - unpackfs
   - machineid
   - fstab
@@ -2969,6 +5431,7 @@ sequence:
   - initramfs
   - grubcfg
   - shellprocess@ming-identity
+  - shellprocess@ming-installed-desktop-gate
   - shellprocess@ming-bootloader
   - umount
 - show:
@@ -3091,7 +5554,9 @@ if [[ "${mem_mb}" -le 2600 ]]; then
     profile="low-memory"
     zram_percent=100
     swappiness=80
-    vfs_cache_pressure=120
+    # Keep cache pressure within the supported policy range.  A value above
+    # 100 evicts useful file cache too aggressively on 2 GB machines.
+    vfs_cache_pressure=100
     dirty_ratio=8
     dirty_background_ratio=2
 elif [[ "${mem_mb}" -le 4200 ]]; then
@@ -3135,7 +5600,7 @@ MEMPROFILE
 [Unit]
 Description=Ming OS runtime memory profile
 DefaultDependencies=no
-After=local-fs.target
+After=local-fs.target systemd-sysctl.service
 Before=zramswap.service sysinit.target
 
 [Service]
@@ -3149,13 +5614,10 @@ MEMSVC
 
     # 系统内核参数优化
     cat > /etc/sysctl.d/99-ming-performance.conf << 'SYSCTLCONF'
-# Ming OS 26.3.2 内核深度优化
+# Ming OS 26.4.2 内核深度优化
 # 目标：兼容 2GB+ RAM / 老 i3-i5-E3 / 老 AMD / 机械硬盘，同时保持桌面流畅
 
-# ---- 内存：老机器优先减少换页 ----
-vm.swappiness=10
-vm.vfs_cache_pressure=60
-vm.page-cluster=0
+# ---- 内存：按实际内存由 ming-memory-profile 在 sysctl 后写入 ----
 vm.watermark_boost_factor=0
 vm.watermark_scale_factor=125
 # 禁止内核 OOM 过于激进地杀进程（桌面常驻应用保护）
@@ -3250,16 +5712,125 @@ JOURNALCFG
         systemctl disable --now serial-getty@ttyS0.service 2>/dev/null || true
     fi
 
+    # Keep exactly one real system-wide OOM guard active.  cgroup v2 by itself
+    # does not configure a ManagedOOM target, so selecting systemd-oomd merely
+    # because its service exists can leave an old machine unprotected until it
+    # is already swapping heavily.  earlyoom observes global memory/swap
+    # pressure and is therefore the dependable default for this desktop.
+    cat > /usr/local/sbin/ming-oom-policy << 'MINGOOMPOLICY'
+#!/usr/bin/env bash
+set -u
+
+STATE_DIR=/run/ming-os
+STATE_FILE="${STATE_DIR}/oom-policy"
+mkdir -p "${STATE_DIR}"
+backend=none
+foreground_protected=false
+
+unit_available() {
+    systemctl cat "$1" >/dev/null 2>&1
+}
+
+systemctl disable --now systemd-oomd.service >/dev/null 2>&1 || true
+if unit_available earlyoom.service; then
+    systemctl enable --now earlyoom.service >/dev/null 2>&1 || true
+    if systemctl is-active --quiet earlyoom.service 2>/dev/null; then
+        backend=earlyoom
+    fi
+fi
+
+# This file is diagnostic state only.  It is replaced atomically so a helper
+# restart cannot leave a partially written backend name for the settings page.
+temporary="${STATE_FILE}.tmp.$$"
+{
+    printf 'backend=%s\n' "${backend}"
+    printf 'foreground_protected=%s\n' "${foreground_protected}"
+    printf 'updated_at=%s\n' "$(date +%s)"
+} > "${temporary}" 2>/dev/null && mv -f "${temporary}" "${STATE_FILE}" 2>/dev/null || rm -f "${temporary}"
+exit 0
+MINGOOMPOLICY
+    chmod 0755 /usr/local/sbin/ming-oom-policy
+
+    cat > /etc/systemd/system/ming-oom-policy.service << 'MINGOOMPOLICYSVC'
+[Unit]
+Description=Ming OS mutually exclusive OOM backend selector
+After=local-fs.target
+Before=graphical.target
+ConditionPathExists=/usr/local/sbin/ming-oom-policy
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ming-oom-policy
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+MINGOOMPOLICYSVC
+
+    # Keep both vendor units installed for hardware compatibility, but let the
+    # selector own activation so they cannot race during normal boot.
+    systemctl disable --now earlyoom.service systemd-oomd.service 2>/dev/null || true
+    systemctl enable ming-oom-policy.service 2>/dev/null || true
+
+    mkdir -p /etc/default
+    # 新桌面常驻进程必须在此登记（--avoid 名单）：桌面栈代码在 03_desktop.sh，
+    # 但 earlyoom 名单在这里。改桌面的人不一定翻基础模块，漏登记的后果是内存
+    # 压力下 earlyoom 杀掉占用最大的 ming-wm（含合成器）或 ming-shell = 用户黑屏。
+    # 2GB 地板机是硬指标，名单必须覆盖登录器 + 会话 + WM + 外壳。
+    #
+    # ming-lock 必须在内：desktop/session 的 sync_locked_state() 把"锁屏进程
+    # 退出"一律当解锁，所以 earlyoom 杀掉 ming-lock 等于直接解锁 —— 2GB 机器
+    # 上那是"内存一紧张桌面就裸露"的 P0。锁屏进程本身很小，保护成本可忽略。
+    cat > /etc/default/earlyoom << EARLYOOMCFG
+# 新桌面常驻进程必须在此登记：ming-session / ming-wm / ming-shell / ming-lock / greetd。
+# 桌面栈在 03_desktop.sh，名单在 01_base.sh —— 两边都要改，别只改一边。
+# 漏登记 -> earlyoom 在内存压力下杀掉最大的 ming-wm / ming-shell -> 黑屏。
+# 漏登记 ming-lock -> 锁屏被杀 = 解锁（会话把锁屏退出当解锁）-> 桌面裸露。
+#
+# 过渡期：lightdm 仍是当前登录器（01_base.sh:4033 会 enable 它），greetd 尚未接管
+# （modules/ 里 0 处实际引用，要等 04_wm.sh 落地）。两者都必须保护。
+# M6 换栈完成后，可从本名单移除 lightdm。
+#
+# ming-phone-desktop 属手机产品线（另有 watchdog 守护），故一并保留。
+EARLYOOM_ARGS="-m 8 -s 12 -r 60 --avoid '^(Xorg|lightdm|greetd|ming-session|ming-wm|ming-shell|ming-lock|NetworkManager|pipewire|pulseaudio|wireplumber|fcitx5|ming-phone-desktop|ming-update)$'"
+EARLYOOMCFG
+
+    # Apply timer migration only when this kernel exposes the key.  The helper
+    # uses the same key-aware sysctl path as the rest of Ming's runtime tuning.
+    cat > /usr/local/sbin/ming-timer-policy << 'MINGTIMERPOLICY'
+#!/usr/bin/env bash
+set -u
+
+if [[ -e /proc/sys/kernel/timer_migration ]]; then
+    install -d -m 0755 /run/ming-os
+    printf 'kernel.timer_migration=1\n' > /run/ming-os/timer-policy.conf
+    /usr/local/sbin/ming-sysctl-apply /run/ming-os/timer-policy.conf >/dev/null 2>&1 || true
+fi
+exit 0
+MINGTIMERPOLICY
+    chmod 0755 /usr/local/sbin/ming-timer-policy
+
+    cat > /etc/systemd/system/ming-timer-policy.service << 'MINGTIMERPOLICYSVC'
+[Unit]
+Description=Ming OS bounded timer coalescing policy
+After=local-fs.target
+Before=graphical.target
+ConditionPathExists=/usr/local/sbin/ming-timer-policy
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ming-timer-policy
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+MINGTIMERPOLICYSVC
+    systemctl enable ming-timer-policy.service 2>/dev/null || true
+
     # 启用 zram 与低内存保护
     systemctl enable ming-memory-profile.service 2>/dev/null || true
     systemctl enable zramswap 2>/dev/null || true
-    systemctl enable earlyoom 2>/dev/null || true
     systemctl enable irqbalance 2>/dev/null || true
-
-    mkdir -p /etc/default
-    cat > /etc/default/earlyoom << EARLYOOMCFG
-EARLYOOM_ARGS="-m 4 -s 8 -r 60 --prefer '^(firefox|chromium|code)$' --avoid '^(Xorg|xfce4-session|lightdm|NetworkManager)$'"
-EARLYOOMCFG
 
     # 配置 I/O 调度器（针对 SSD 和 HDD 的优化）
     cat > /etc/udev/rules.d/60-ioscheduler.rules << IOSCHEDRULE
@@ -3372,7 +5943,8 @@ DEVICETUNE
     cat > /etc/systemd/system/ming-device-tune.service << DEVICETUNESVC
 [Unit]
 Description=Ming OS disk, CPU, and memory runtime tuning
-After=local-fs.target
+Wants=ming-power-profile.service
+After=local-fs.target ming-power-profile.service
 
 [Service]
 Type=oneshot
@@ -3486,17 +6058,17 @@ MINGPOWERPROFILESVC
     mkdir -p /etc/tlp.d
     cat > /etc/tlp.d/ming-laptop.conf << TLPCONF
 # Ming OS 笔记本电池优化
-CPU_SCALING_GOVERNOR_ON_AC=performance
-CPU_SCALING_GOVERNOR_ON_BAT=powersave
+CPU_SCALING_GOVERNOR_ON_AC=schedutil
+CPU_SCALING_GOVERNOR_ON_BAT=schedutil
 CPU_ENERGY_PERF_POLICY_ON_AC=balance_performance
-CPU_ENERGY_PERF_POLICY_ON_BAT=power
+CPU_ENERGY_PERF_POLICY_ON_BAT=balance_performance
 PLATFORM_PROFILE_ON_AC=balanced
-PLATFORM_PROFILE_ON_BAT=low-power
+PLATFORM_PROFILE_ON_BAT=balanced
 DISK_DEVICES="nvme0n1 sda"
 DISK_APM_LEVEL_ON_AC="254"
 DISK_APM_LEVEL_ON_BAT="128"
 WIFI_PWR_ON_AC=off
-WIFI_PWR_ON_BAT=on
+WIFI_PWR_ON_BAT=off
 USB_AUTOSUSPEND=0
 # Old laptops often expose Wi-Fi/HID/audio through USB bridges whose autosuspend
 # support is incomplete.  Keep autosuspend disabled globally and retain the
@@ -3506,10 +6078,25 @@ USB_EXCLUDE_AUDIO=1
 USB_EXCLUDE_WWAN=1
 USB_EXCLUDE_PRINTER=1
 RUNTIME_PM_ON_AC=on
-RUNTIME_PM_ON_BAT=auto
+RUNTIME_PM_ON_BAT=on
 TLPCONF
 
-    # systemd-logind 合盖行为（笔记本合盖不挂起，仅锁定屏幕）
+    # systemd-logind 合盖/电源键行为（笔记本合盖不挂起，仅锁定屏幕）
+    #
+    # HandlePowerKey=ignore 是**安全兜底**。契约依据
+    # docs/design/ming-desktop-dbus-api.md:818：
+    #   "logind 的 HandlePowerKey=poweroff 会被本项目改为 HandlePowerKey=ignore，
+    #    由 ming-session 监听 ACPI 事件并调用 os.ming.Shell1 显示确认对话框
+    #    （小白不能误触直接关机）"
+    # 不改的话 logind 默认就是 poweroff（/etc/systemd/logind.conf 里那句
+    # `#HandlePowerKey=poweroff` 是注释，编译默认即 poweroff）→ 误触电源键 =
+    # 立即关机，无确认、可能丢数据。改成 ignore 后 logind 只会
+    # log_debug("Handling of handle-power-key (edge) is disabled, taking no
+    # action.")（systemd src/login/logind-action.c:357-361），**永远不会**
+    # 因为电源键关机 —— 即使第二部分的事件源整体失效也不会误关机。
+    #
+    # 事件源见 deploy_power_key_event_source()：acpid 规则只"通知用户会话"，
+    # 绝不执行任何电源动作。
     mkdir -p /etc/systemd/logind.conf.d
     cat > /etc/systemd/logind.conf.d/ming-lid.conf << LIDCONF
 [Login]
@@ -3517,6 +6104,7 @@ HandleLidSwitch=lock
 HandleLidSwitchExternalPower=lock
 HandleLidSwitchDocked=ignore
 LidSwitchIgnoreInhibited=yes
+HandlePowerKey=ignore
 LIDCONF
 
     # 触摸板配置（点击即点击、双指滚动、自然滚动）
@@ -3631,14 +6219,6 @@ configure_boot_speed() {
         systemctl mask "${svc}" 2>/dev/null || true
     done
 
-    # 应用商店后台刷新：延迟 90s，不阻塞第一屏
-    for svc in spark-store-refresh.service; do
-        if [[ -f "/usr/lib/systemd/system/${svc}" ]] || [[ -f "/etc/systemd/system/${svc}" ]]; then
-            mkdir -p "/etc/systemd/system/${svc}.d"
-            printf '[Service]\nExecStartPre=/bin/sleep 90\n' > "/etc/systemd/system/${svc}.d/delay.conf"
-        fi
-    done
-
     # OTA 后台检查：延迟 120s
     mkdir -p /etc/systemd/system/ming-update-check.service.d
     printf '[Service]\nExecStartPre=/bin/sleep 120\n' \
@@ -3678,6 +6258,252 @@ configure_seamless_storage() {
     systemctl disable --now ming-storage.service 2>/dev/null || true
     rm -f /etc/systemd/system/multi-user.target.wants/ming-storage.service \
         /etc/udev/rules.d/99-ming-storage.rules
+
+    cat > /usr/local/bin/ming-volume-automount << 'VOLUMEAUTOMOUNT'
+#!/usr/bin/env bash
+set -u
+
+JSON=false
+MONITOR=false
+for arg in "$@"; do
+    case "${arg}" in
+        --json) JSON=true ;;
+        --monitor) MONITOR=true ;;
+        --session) MONITOR=true ;;
+    esac
+done
+
+MING_TARGET_USER="${SUDO_USER:-${USER:-user}}"
+if [[ "${MING_TARGET_USER}" == root || -z "${MING_TARGET_USER}" ]]; then
+    MING_TARGET_USER="$(awk -F: '$3>=1000 && $3<60000 && $1!="nobody"{print $1; exit}' /etc/passwd 2>/dev/null || true)"
+fi
+[[ -n "${MING_TARGET_USER}" ]] || MING_TARGET_USER=user
+MING_TARGET_HOME="$(getent passwd "${MING_TARGET_USER}" 2>/dev/null | cut -d: -f6)"
+[[ -n "${MING_TARGET_HOME}" ]] || MING_TARGET_HOME="/home/${MING_TARGET_USER}"
+mkdir -p "/media/${MING_TARGET_USER}" 2>/dev/null || true
+
+json_escape() {
+    local value="$1"
+    value="${value//\\/\\\\}"
+    value="${value//\"/\\\"}"
+    value="${value//$'\n'/\\n}"
+    printf '%s' "${value}"
+}
+
+emit() {
+    local dev="$1" state="$2" detail="$3"
+    if [[ "${JSON}" == true ]]; then
+        printf '{"device":"%s","state":"%s","detail":"%s"}\n' \
+            "$(json_escape "${dev}")" "$(json_escape "${state}")" "$(json_escape "${detail}")"
+    fi
+}
+
+safe_name() {
+    local name="$1"
+    name="${name//[^A-Za-z0-9._-]/_}"
+    [[ -n "${name}" ]] || name="volume"
+    printf '%s' "${name}"
+}
+
+supported_fs() {
+    case "$1" in
+        ntfs|ntfs3|exfat|vfat|fat|ext2|ext3|ext4) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+excluded_fs() {
+    case "$1" in
+        ""|swap|crypto_LUKS|linux_raid_member|LVM2_member|zfs_member|btrfs) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+excluded_label() {
+    case "$1" in
+        *MING_INSTALL*|*MING_OTA*|*MING_RECOVERY*|*MING_BOOT*|MING_OS*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+protected_sources() {
+    findmnt -R -no SOURCE / "${MING_TARGET_HOME}" 2>/dev/null | sed '/^$/d' | sort -u
+}
+
+live_media_root() {
+    local mountpoint="$1"
+    case "${mountpoint}" in
+        /run/live/medium|/run/live/medium/*) printf '%s\n' "/run/live/medium"; return 0 ;;
+        /lib/live/mount/medium|/lib/live/mount/medium/*) printf '%s\n' "/lib/live/mount/medium"; return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+expose_existing_mount() {
+    local dev="$1" label="$2" uuid="$3" source="$4"
+    local base target
+    base="$(safe_name "${label}")"
+    [[ "${base}" != volume && "${base}" != "_" ]] || base="$(safe_name "${uuid}")"
+    [[ "${base}" != volume && "${base}" != "_" ]] || base="$(basename "${dev}")"
+    target="/media/${MING_TARGET_USER}/${base}"
+    mkdir -p "/media/${MING_TARGET_USER}" 2>/dev/null || true
+    if [[ -L "${target}" && "$(readlink -- "${target}" 2>/dev/null)" == "${source}" ]]; then
+        emit "${dev}" exposed "${target} -> ${source}"
+        return 0
+    fi
+    if [[ -e "${target}" && ! -L "${target}" ]]; then
+        emit "${dev}" expose_failed "target exists: ${target}"
+        return 1
+    fi
+    rm -f -- "${target}" 2>/dev/null || true
+    if ln -s -- "${source}" "${target}" 2>/dev/null; then
+        emit "${dev}" exposed "${target} -> ${source}"
+        return 0
+    fi
+    emit "${dev}" expose_failed "could not create ${target}"
+    return 1
+}
+
+try_mount() {
+    local dev="$1" label="$2" uuid="$3"
+    local base detail
+    base="$(safe_name "${label}")"
+    [[ "${base}" != volume && "${base}" != "_" ]] || base="$(safe_name "${uuid}")"
+    [[ "${base}" != volume && "${base}" != "_" ]] || base="$(basename "${dev}")"
+    # Keep /media/<user> explicit for users coming from Windows drive letters.
+    mkdir -p "/media/${MING_TARGET_USER}/${base}" 2>/dev/null || true
+    if command -v udisksctl >/dev/null 2>&1; then
+        if detail="$(udisksctl mount -b "${dev}" --no-user-interaction 2>&1)"; then
+            emit "${dev}" mounted "${detail}"
+            return 0
+        fi
+    elif command -v gio >/dev/null 2>&1; then
+        if detail="$(gio mount -d "${dev}" 2>&1)"; then
+            emit "${dev}" mounted "${detail}"
+            return 0
+        fi
+    else
+        emit "${dev}" no_mount_backend "udisksctl/gio unavailable"
+        return 1
+    fi
+    emit "${dev}" mount_failed "${detail}"
+    return 1
+}
+
+scan_once() {
+    local protected
+    protected="$(protected_sources)"
+    while IFS= read -r -d '' NAME \
+        && IFS= read -r -d '' TYPE \
+        && IFS= read -r -d '' FSTYPE \
+        && IFS= read -r -d '' MOUNTPOINT \
+        && IFS= read -r -d '' LABEL \
+        && IFS= read -r -d '' UUID \
+        && IFS= read -r -d '' PARTTYPE \
+        && IFS= read -r -d '' RM; do
+        local dev="/dev/${NAME}"
+        [[ "${TYPE}" == part ]] || continue
+        if [[ -z "${FSTYPE}" ]]; then
+            emit "${dev}" not_formatted "no filesystem"
+            continue
+        fi
+        if excluded_fs "${FSTYPE}"; then
+            emit "${dev}" skipped "excluded filesystem ${FSTYPE}"
+            continue
+        fi
+        if ! supported_fs "${FSTYPE}"; then
+            emit "${dev}" skipped "unsupported filesystem ${FSTYPE}"
+            continue
+        fi
+        if [[ -n "${MOUNTPOINT}" ]]; then
+            if printf '%s\n' "${protected}" | grep -Fxq "${dev}"; then
+                emit "${dev}" already_mounted "protected root or home source"
+                continue
+            fi
+            if live_root="$(live_media_root "${MOUNTPOINT}")"; then
+                expose_existing_mount "${dev}" "${LABEL}" "${UUID}" "${live_root}" || true
+            else
+                emit "${dev}" already_mounted "${MOUNTPOINT}"
+            fi
+            continue
+        fi
+        if excluded_label "${LABEL}"; then
+            emit "${dev}" skipped "protected label ${LABEL}"
+            continue
+        fi
+        if printf '%s\n' "${protected}" | grep -Fxq "${dev}"; then
+            emit "${dev}" already_mounted "protected root or home source"
+            continue
+        fi
+        try_mount "${dev}" "${LABEL}" "${UUID}" || true
+    done < <(
+        lsblk --json -o NAME,TYPE,FSTYPE,MOUNTPOINT,LABEL,UUID,PARTTYPE,RM 2>/dev/null |
+        python3 -c '
+import json
+import sys
+
+FIELDS = ("name", "type", "fstype", "mountpoint", "label", "uuid", "parttype", "rm")
+
+def flatten(nodes):
+    for node in nodes or []:
+        yield node
+        yield from flatten(node.get("children", []))
+
+for record in flatten(json.load(sys.stdin).get("blockdevices", [])):
+    for field in FIELDS:
+        value = record.get(field, "")
+        if isinstance(value, list):
+            value = next((item for item in value if item), "")
+        sys.stdout.buffer.write(str(value or "").encode("utf-8", "surrogateescape") + b"\0")
+'
+    )
+}
+
+scan_once
+notify_update_bundle() {
+    local bundle marker digest
+    command -v notify-send >/dev/null 2>&1 || return 0
+    command -v ming-update >/dev/null 2>&1 || return 0
+    while IFS= read -r -d '' bundle; do
+        if ! ming-update offline-scan --json "${bundle}" 2>/dev/null | jq -e '.ok == true' >/dev/null 2>&1; then
+            continue
+        fi
+        digest="$(sha256sum -- "${bundle}" 2>/dev/null | awk '{print $1}')"
+        [[ "${digest}" =~ ^[A-Fa-f0-9]{64}$ ]] || continue
+        marker="/run/user/$(id -u)/.ming-offline-update-${digest}"
+        [[ -e "${marker}" ]] && continue
+        : > "${marker}" 2>/dev/null || true
+        (
+            action="$(notify-send --wait --action=open='打开系统更新' -i system-software-update \
+                "Ming OS 离线更新" "已发现已签名更新包；确认后才会暂存安装。" 2>/dev/null || true)"
+            if [[ "${action}" == open ]] && command -v ming-control-center >/dev/null 2>&1; then
+                ming-control-center --page update >/dev/null 2>&1 &
+            fi
+        ) &
+    done < <(find "/media/${MING_TARGET_USER}" "/run/media/${MING_TARGET_USER}" -type f -name '*.ming-ota' -print0 2>/dev/null)
+}
+notify_update_bundle
+if [[ "${MONITOR}" == true ]] && command -v udisksctl >/dev/null 2>&1; then
+    udisksctl monitor 2>/dev/null | while IFS= read -r _event; do
+        sleep 1
+        scan_once
+        notify_update_bundle
+    done
+fi
+VOLUMEAUTOMOUNT
+    chmod 0755 /usr/local/bin/ming-volume-automount
+
+    mkdir -p /etc/xdg/autostart
+    cat > /etc/xdg/autostart/ming-volume-automount.desktop << 'VOLUMEAUTOMOUNTDESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Ming Volume Automount
+Name[zh_CN]=Ming 自动挂载数据分区
+Comment=Mount safe data partitions in the user session without editing fstab.
+Exec=/usr/local/bin/ming-volume-automount --session --json
+OnlyShowIn=XFCE;
+X-GNOME-Autostart-enabled=true
+VOLUMEAUTOMOUNTDESKTOP
 
     cat > /usr/local/sbin/ming-storage-manager << 'STORAGEMGR'
 #!/usr/bin/env bash
@@ -3820,16 +6646,7 @@ configure_installed_system_static_defaults() {
     install -m 0644 /tmp/ming-build/assets/grub-theme/theme.txt /boot/grub/themes/ming/theme.txt
 
     cat > /etc/modules-load.d/ming-network.conf << 'STATICNETMOD'
-# Ming OS: keep common non-Broadcom legacy network modules available at boot.
-# Broadcom selection is delegated to udev/modalias or ming-broadcom-driver.
-r8169
-r8168
-iwlwifi
-ath9k
-ath10k_pci
-rtl8192ee
-rtl8188ee
-e1000e
+# Ming OS: NetworkManager owns networking; kernel modalias/udev selects drivers.
 STATICNETMOD
 
     cat > /etc/grub.d/09_ming_os << 'STATICGRUB'
@@ -3842,29 +6659,36 @@ menuentry 'Ming OS' --class ming --class gnu-linux --class gnu --class os {
     linux /vmlinuz root=UUID=__MING_ROOT_UUID__ ro quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 nowatchdog
     initrd /initrd.img
 }
-menuentry 'Ming OS (Safe Graphics)' --class ming --class gnu-linux --class gnu --class os {
-    search --no-floppy --set=root --file /vmlinuz
-    linux /vmlinuz root=UUID=__MING_ROOT_UUID__ ro quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 nowatchdog nomodeset vga=791
-    initrd /initrd.img
-}
-menuentry 'Ming OS (Old Intel / ThinkPad / MacBook)' --class ming --class gnu-linux --class gnu --class os {
-    search --no-floppy --set=root --file /vmlinuz
-    linux /vmlinuz root=UUID=__MING_ROOT_UUID__ ro quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 nowatchdog
-    initrd /initrd.img
-}
-menuentry 'Ming OS (Radeon Legacy Recovery)' --class ming --class gnu-linux --class gnu --class os {
-    search --no-floppy --set=root --file /vmlinuz
-    linux /vmlinuz root=UUID=__MING_ROOT_UUID__ ro quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 nowatchdog radeon.modeset=1 amdgpu.modeset=0
-    initrd /initrd.img
-}
-menuentry 'Ming OS (Radeon GCN Recovery SI/CIK)' --class ming --class gnu-linux --class gnu --class os {
-    search --no-floppy --set=root --file /vmlinuz
-    linux /vmlinuz root=UUID=__MING_ROOT_UUID__ ro quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 nowatchdog amdgpu.si_support=1 radeon.si_support=0 amdgpu.cik_support=1 radeon.cik_support=0
-    initrd /initrd.img
+submenu 'Ming OS 高级启动' --class ming --class gnu-linux --class os {
+    menuentry 'Ming OS (Safe Graphics)' --class ming --class gnu-linux --class gnu --class os {
+        search --no-floppy --set=root --file /vmlinuz
+        linux /vmlinuz root=UUID=__MING_ROOT_UUID__ ro quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 nowatchdog nomodeset vga=791
+        initrd /initrd.img
+    }
+    menuentry 'Ming OS (Old Intel / ThinkPad / MacBook)' --class ming --class gnu-linux --class gnu --class os {
+        search --no-floppy --set=root --file /vmlinuz
+        linux /vmlinuz root=UUID=__MING_ROOT_UUID__ ro quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 nowatchdog
+        initrd /initrd.img
+    }
+    menuentry 'Ming OS (Radeon Legacy Recovery)' --class ming --class gnu-linux --class gnu --class os {
+        search --no-floppy --set=root --file /vmlinuz
+        linux /vmlinuz root=UUID=__MING_ROOT_UUID__ ro quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 nowatchdog radeon.modeset=1 amdgpu.modeset=0
+        initrd /initrd.img
+    }
+    menuentry 'Ming OS (Radeon GCN Recovery SI/CIK)' --class ming --class gnu-linux --class gnu --class os {
+        search --no-floppy --set=root --file /vmlinuz
+        linux /vmlinuz root=UUID=__MING_ROOT_UUID__ ro quiet loglevel=3 systemd.show_status=false rd.udev.log_level=3 vt.global_cursor_default=0 nowatchdog amdgpu.si_support=1 radeon.si_support=0 amdgpu.cik_support=1 radeon.cik_support=0
+        initrd /initrd.img
+    }
 }
 EOF
 STATICGRUB
     chmod 0755 /etc/grub.d/09_ming_os
+    for noisy_grub in 10_linux 20_linux_xen 30_os-prober 30_uefi-firmware; do
+        if [[ -f "/etc/grub.d/${noisy_grub}" ]]; then
+            chmod 0644 "/etc/grub.d/${noisy_grub}" 2>/dev/null || true
+        fi
+    done
 
     cat > /etc/lightdm/lightdm.conf.d/60-ming-autologin.conf << 'STATICLIGHTDM'
 [Seat:*]
@@ -3883,6 +6707,8 @@ main() {
     echo "=====> [01_base] 开始基础系统配置 <====="
 
     configure_apt_sources
+    deploy_apt_source_selector
+    deploy_apt_upgrade_convergence
     install_base_packages || return 1
     install_hardware_support_packages
     configure_installer_password_policy
@@ -3893,7 +6719,10 @@ main() {
     configure_network
     deploy_service_profile || return 1
     deploy_time_sync || return 1
+    deploy_greeter_power_consumer || return 1
+    deploy_power_key_event_source || return 1
     deploy_performance_status || return 1
+    deploy_performance_policy || return 1
     deploy_hardware_diagnostics || return 1
     configure_os_identity
     configure_installer_identity

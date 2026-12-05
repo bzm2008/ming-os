@@ -10,6 +10,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 APPS = (ROOT / "modules" / "02_apps.sh").read_text(encoding="utf-8")
 BUILD = (ROOT / "build_onion_os.sh").read_text(encoding="utf-8")
+SETTINGS = (ROOT / "assets" / "ming-settings.py").read_text(encoding="utf-8")
 
 
 def install_fcitx5_source():
@@ -22,6 +23,12 @@ def input_control_source():
     return APPS.split(
         "cat > /usr/local/sbin/ming-input-control << 'MINGINPUTCONTROL'", 1
     )[1].split("MINGINPUTCONTROL", 1)[0].lstrip()
+
+
+def input_repair_source():
+    return APPS.split(
+        "cat > /usr/local/sbin/ming-input-repair << 'MINGINPUTREPAIR'", 1
+    )[1].split("MINGINPUTREPAIR", 1)[0].lstrip()
 
 
 class MingInputMethodContractTests(unittest.TestCase):
@@ -88,11 +95,19 @@ class MingInputMethodContractTests(unittest.TestCase):
         source = install_fcitx5_source()
         autostart = source.split("FCITX5AUTO'\n", 1)[1].split("\nFCITX5AUTO", 1)[0]
         xinputrc = source.split("MINGXINPUTRC'\n", 1)[1].split("\nMINGXINPUTRC", 1)[0]
-        self.assertIn("Exec=sh -c 'sleep 2; fcitx5 -d --replace'", autostart)
+        self.assertIn("Exec=/usr/local/bin/ming-fcitx5-watchdog", autostart)
         self.assertNotIn("run_im fcitx5", xinputrc)
         self.assertNotIn("fcitx5 -d --replace", xinputrc)
         self.assertNotIn("cat >> /etc/environment", source)
         self.assertIn("sed -i", source)
+
+    def test_autostart_has_a_memory_guard_for_fcitx5_growth(self):
+        source = install_fcitx5_source()
+        self.assertIn("ming-fcitx5-watchdog", source)
+        self.assertIn("VmRSS", source)
+        self.assertIn("MING_FCITX5_RSS_LIMIT_MB", source)
+        self.assertIn("flock", source)
+        self.assertIn("Exec=/usr/local/bin/ming-fcitx5-watchdog", source)
 
     def test_build_gate_accepts_environment_only_xinputrc_and_checks_rime_assets(self):
         self.assertIn(
@@ -104,11 +119,29 @@ class MingInputMethodContractTests(unittest.TestCase):
         for marker in [
             '"Name=rime"',
             '"usr/local/share/fcitx5/themes/Ming-Candidate/theme.conf"',
+            '"usr/local/bin/ming-fcitx5-watchdog"',
             '"usr/local/sbin/ming-input-control"',
+            '"usr/local/sbin/ming-input-repair"',
             "fcitx5-rime",
             "rime-data-luna-pinyin",
         ]:
             self.assertIn(marker, BUILD)
+        self.assertIn('"ming-fcitx5-watchdog"', BUILD)
+
+    def test_input_repair_migrates_existing_users_without_im_config_conflict(self):
+        source = input_repair_source()
+        for marker in (
+            "--user",
+            "/home",
+            ".xinputrc.ming-legacy-backup",
+            "run_im fcitx5",
+            "export XMODIFIERS=@im=fcitx",
+            ".config/autostart/fcitx5.desktop",
+            "DefaultIM=pinyin",
+            '"repaired":%s',
+        ):
+            self.assertIn(marker, source)
+        self.assertNotIn("im-config", source)
 
     def run_control(self, *args, rime_schema=True, rime_addon=True, rime_fails=False):
         with tempfile.TemporaryDirectory() as directory:
@@ -176,16 +209,17 @@ class MingInputMethodContractTests(unittest.TestCase):
                 "MING_RIME_FAIL": "1" if rime_fails else "0",
             }
             if os.name == "nt":
-                if not shutil.which("wsl.exe"):
+                git_bash = pathlib.Path(r"C:\Program Files\Git\bin\bash.exe")
+                if not git_bash.is_file():
                     self.skipTest("Bash runtime is unavailable on this Windows host")
 
-                def wsl_path(path):
+                def msys_path(path):
                     windows_path = str(path).replace("\\", "/")
                     self.assertRegex(windows_path, r"^[A-Za-z]:/")
-                    return "/mnt/%s/%s" % (windows_path[0].lower(), windows_path[3:])
+                    return "/%s/%s" % (windows_path[0].lower(), windows_path[3:])
 
-                wsl_env = {
-                    key: wsl_path(value)
+                bash_env = {
+                    key: msys_path(value)
                     for key, value in env.items()
                     if key
                     in {
@@ -197,29 +231,26 @@ class MingInputMethodContractTests(unittest.TestCase):
                         "MING_FCITX_STATE",
                     }
                 }
-                wsl_env["PATH"] = wsl_path(bin_dir) + ":/usr/bin:/bin"
-                wsl_env["MING_RIME_FAIL"] = env["MING_RIME_FAIL"]
+                bash_env["PATH"] = msys_path(bin_dir) + ":/usr/bin:/bin"
+                bash_env["MING_RIME_FAIL"] = env["MING_RIME_FAIL"]
+                process_env = os.environ.copy()
+                process_env.update(bash_env)
                 result = subprocess.run(
                     [
-                        "wsl.exe",
-                        "-d",
-                        "Ubuntu",
-                        "--",
-                        "env",
-                        *[f"{key}={value}" for key, value in wsl_env.items()],
-                        "bash",
-                        wsl_path(script),
+                        str(git_bash),
+                        msys_path(script),
                         *args,
                     ],
                     text=True,
-                    capture_output=True,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     check=False,
+                    env=process_env,
                 )
             else:
                 result = subprocess.run(
                     ["bash", str(script), *args],
                     text=True,
-                    capture_output=True,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     env=env,
                     check=False,
                 )
@@ -244,6 +275,15 @@ class MingInputMethodContractTests(unittest.TestCase):
         self.assertEqual(2, result.returncode)
         self.assertIn("<pinyin|rime>", result.stderr)
         self.assertEqual("pinyin", engine)
+
+    def test_toggle_engine_switches_from_pinyin_to_rime(self):
+        result, engine = self.run_control("toggle")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("rime", engine)
+
+    def test_settings_exposes_visible_pinyin_and_rime_switch(self):
+        for marker in ("输入法", "拼音", "Rime", "set-engine"):
+            self.assertIn(marker, SETTINGS)
 
     def test_set_engine_falls_back_to_pinyin_when_rime_schema_is_unavailable(self):
         result, engine = self.run_control("set-engine", "rime", rime_schema=False)

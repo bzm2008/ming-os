@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=os.ming.AI1
+Exec=/usr/local/lib/ming-os/ming-ai
+SystemdService=ming-ai.service
