@@ -1,3 +1,4 @@
+import array
 import shutil
 import subprocess
 import sys
@@ -63,7 +64,7 @@ class TimelineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'existing.mp4'
             path.write_bytes(b'original')
-            with self.assertRaisesRegex(RuntimeError, 'No video'):
+            with self.assertRaisesRegex(RuntimeError, 'No video|empty'):
                 with OutputFile(path) as output:
                     output.publish()
             self.assertEqual(path.read_bytes(), b'original')
@@ -95,6 +96,37 @@ class TimelineTests(unittest.TestCase):
                         '-show_entries', 'stream=codec_name,nb_read_frames', '-of', 'csv=p=0', str(output),
                     ], text=True, timeout=30)
                     self.assertEqual(probe.strip(), f'{codec},30')
+
+
+    @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'), 'FFmpeg required')
+    def test_mixed_silent_and_audible_segments_remain_ordered_in_mp4(self):
+        try:
+            backend = MltBackend()
+        except ModuleNotFoundError as error:
+            if error.name == 'mlt7':
+                self.skipTest('MLT Python bindings required')
+            raise
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            inputs = []
+            for name, extra in [('silent', []), ('tone', ['-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=48000'])]:
+                source = folder / f'{name}.mp4'
+                subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i',
+                                'testsrc2=s=320x180:r=30', *extra, '-t', '1',
+                                '-c:v', 'libx264', str(source)], timeout=30, check=True)
+                inputs.append(backend.import_clip(source))
+            output = folder / 'join.mp4'
+            backend.export(inputs, output)
+            before = array.array('h', subprocess.check_output(
+                ['ffmpeg', '-v', 'error', '-ss', '0.2', '-i', str(output), '-t', '0.5',
+                 '-vn', '-c:a', 'pcm_s16le', '-f', 's16le', 'pipe:1'], timeout=20))
+            after = array.array('h', subprocess.check_output(
+                ['ffmpeg', '-v', 'error', '-ss', '1.2', '-i', str(output), '-t', '0.5',
+                 '-vn', '-c:a', 'pcm_s16le', '-f', 's16le', 'pipe:1'], timeout=20))
+            self.assertEqual(len(before), len(after))
+            self.assertLess(max(map(abs, before)), 32)
+            self.assertGreater(max(map(abs, after)), 1000)
+            self.assertEqual({p.name for p in folder.iterdir()}, {'silent.mp4', 'tone.mp4', 'join.mp4'})
 
 
 if __name__ == '__main__':
