@@ -224,7 +224,7 @@ def test_build_stages_and_hashes_only_shipping_chat_files(tmp_path):
     agent = "apps/ming-agent"
     chat = source / agent / "app-chat"
     for directory in ("modules", "config", "assets", "scripts", "apps/ming-browser",
-                      "apps/ming-recorder", "system/ming-ai", "system/ming-sentinel"):
+                      "apps/ming-recorder", "apps/ming-calculator", "system/ming-ai", "system/ming-sentinel"):
         (source / directory).mkdir(parents=True)
     for name in ("build_onion_os.sh", "resume_build.sh", "scripts/ming_build_state.py"):
         (source / name).write_text("build input\n")

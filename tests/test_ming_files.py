@@ -489,7 +489,10 @@ class MingFilesUiSourceTests(unittest.TestCase):
             "ming-window-surface",
             "ming-reduced-motion",
             "ming-low-resource",
-            "@media (max-width: 760px)",
+            "min_sidebar_width=155",
+            "get_dark()",
+            "get_high_contrast()",
+            ".ming-sage",
         ]:
             self.assertIn(marker, self.source)
 
@@ -558,12 +561,10 @@ class MingFilesUiSourceTests(unittest.TestCase):
         self.assertIn("execute_query(query, token)", self.source)
         self.assertIn("commit_query(result)", self.source)
 
-    def test_navigation_cancels_the_debounced_search_reload(self):
-        self.assertIn("def _clear_search_for_navigation", self.source)
-        self.assertIn("GLib.source_remove(self.search_timer)", self.source)
-        navigate_source = self.source.split("def navigate(self, uri):", 1)[1]
-        navigate_source = navigate_source.split("def go_history", 1)[0]
-        self.assertIn("self._clear_search_for_navigation()", navigate_source)
+    def test_search_is_an_explicit_enter_action_without_debounced_scans(self):
+        self.assertIn('self.search.connect("activate"', self.source)
+        self.assertNotIn('self.search.connect("search-changed"', self.source)
+        self.assertNotIn('self.search_timer', self.source)
 
     def test_context_touch_and_cancellable_progress_are_present(self):
         for marker in [
