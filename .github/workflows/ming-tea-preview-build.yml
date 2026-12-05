@@ -1,6 +1,9 @@
 name: Ming Tea preview packages
 
 on:
+  push:
+    branches: ["feat/de-ming-2650"]
+    paths: [".github/workflows/ming-tea-preview-build.yml"]
   workflow_dispatch:
     inputs:
       version:
@@ -48,10 +51,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Editor dependency installation failed.' }
           npm run --prefix apps/ming-agent/app-editor build
           if ($LASTEXITCODE -ne 0) { throw 'Editor build failed.' }
-          ./apps/ming-agent/bin/package-windows.ps1 "${{ inputs.version }}" qa/archives "qa/output/Ming Tea"
+          $version = "${{ inputs.version || '26.4.4' }}"
+          ./apps/ming-agent/bin/package-windows.ps1 $version qa/archives "qa/output/Ming Tea"
       - uses: actions/upload-artifact@v4
         with:
-          name: ming-tea-windows-${{ inputs.version }}
+          name: ming-tea-windows-${{ inputs.version || '26.4.4' }}
           path: qa/output/*.exe
           if-no-files-found: error
           retention-days: 14
@@ -81,10 +85,11 @@ jobs:
           npm ci --prefix apps/ming-agent/app-editor --no-audit --no-fund
           npm run --prefix apps/ming-agent/app-editor build
           mkdir -p qa/output
-          ./apps/ming-agent/bin/package-macos.sh "${{ inputs.version }}" "$PWD/qa/output/Ming-Tea-macos-arm64-${{ inputs.version }}.dmg"
+          version="${{ inputs.version || '26.4.4' }}"
+          ./apps/ming-agent/bin/package-macos.sh "$version" "$PWD/qa/output/Ming-Tea-macos-arm64-${version}.dmg"
       - uses: actions/upload-artifact@v4
         with:
-          name: ming-tea-macos-${{ inputs.version }}
+          name: ming-tea-macos-${{ inputs.version || '26.4.4' }}
           path: qa/output/*.dmg
           if-no-files-found: error
           retention-days: 14
@@ -123,11 +128,12 @@ jobs:
           npm ci --prefix apps/ming-agent --no-audit --no-fund
           npm ci --prefix apps/ming-agent/app-editor --no-audit --no-fund
           npm run --prefix apps/ming-agent/app-editor build
-          ./apps/ming-agent/bin/package-linux.sh desktop "${{ inputs.version }}" "$PWD/qa/archives" "$PWD/qa/output/Ming-Tea-ming-os-amd64-${{ inputs.version }}.deb"
-          dpkg-deb --info "qa/output/Ming-Tea-ming-os-amd64-${{ inputs.version }}.deb"
+          version="${{ inputs.version || '26.4.4' }}"
+          ./apps/ming-agent/bin/package-linux.sh desktop "$version" "$PWD/qa/archives" "$PWD/qa/output/Ming-Tea-ming-os-amd64-${version}.deb"
+          dpkg-deb --info "qa/output/Ming-Tea-ming-os-amd64-${version}.deb"
       - uses: actions/upload-artifact@v4
         with:
-          name: ming-tea-linux-${{ inputs.version }}
+          name: ming-tea-linux-${{ inputs.version || '26.4.4' }}
           path: qa/output/*.deb
           if-no-files-found: error
           retention-days: 14
