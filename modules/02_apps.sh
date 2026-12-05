@@ -28,6 +28,7 @@ set -uo pipefail
 
 readonly REQUIRED_DESKTOP_RUNTIME_PACKAGES=(
     python3-gi
+    python3-gi-cairo
     gir1.2-gtk-4.0
     gir1.2-gstreamer-1.0
     gir1.2-adw-1
