@@ -29,35 +29,27 @@ xdg-settings get default-web-browser
 - Firefox ESR 的基本作用域位为 `PROFILE=1`、`USER=2`、`APPLICATION=4`、`SYSTEM=8`。`/usr/share/mozilla/extensions` 属于 `SYSTEM`，`enabledScopes=13` 包含该位。Firefox 对新发现的外部扩展按 `autoDisableScopes` 与安装作用域的交集判断是否默认禁用。`7 & 8` 为零，若蘅 不会被此设置自动禁用。见 Mozilla ESR 140 的 [作用域定义](https://github.com/mozilla-firefox/firefox/blob/esr140/toolkit/mozapps/extensions/AddonManager.sys.mjs)、[目录映射](https://github.com/mozilla-firefox/firefox/blob/esr140/toolkit/mozapps/extensions/internal/XPIProvider.sys.mjs)、[Linux 系统目录](https://github.com/mozilla-firefox/firefox/blob/esr140/toolkit/xre/nsXREDirProvider.cpp)和[自动禁用判断](https://github.com/mozilla-firefox/firefox/blob/esr140/toolkit/mozapps/extensions/internal/XPIDatabase.sys.mjs)。
 - 全新配置文件首次启动时，Firefox 用 `SCOPE_ALL` 扫描已注册的扩展位置，包含系统目录。同一浏览器构建再次启动时，`startupScanScopes=8` 让 Firefox 继续扫描系统目录。见 [Mozilla ESR 140 启动扫描实现](https://github.com/mozilla-firefox/firefox/blob/esr140/toolkit/mozapps/extensions/internal/XPIProvider.sys.mjs)。
 
-### 配置系统 AI
+### 使用统一的 Scallion 账户
 
-安装脚本注册 `os.ming.AI1` 的用户会话 D-Bus 激活文件。以桌面用户身份检查服务状态。如果用户目录已安装旧版 `ming-ai`，请更新该副本并重启用户服务，或改用安装脚本部署的系统级激活文件。
+在「Ming 设置 → 账户」登录一次 Scallion。若蘅的网页问答、总结、改写与搜索共用系统会话，不需要在浏览器登录或配置 API 密钥。退出登录后，新请求会要求登录，不会改走其他提供商。账户凭据只由系统服务访问。
 
-```bash
-gdbus call --session --dest os.ming.AI1 --object-path /os/ming/AI1 --method os.ming.AI1.GetStatus
-```
+安装脚本注册 `os.ming.AI1` 用户会话服务，浏览器只用其 `InitializeSCA` 方法激活本地 Scallion broker；随后的文字流通过用户私有 Unix 套接字传输。若用户安装过旧版服务，需更新服务和浏览器宿主，重启会话再试。旧版宿主不兼容新的文字协议，也不会回退到旧提供商。
 
-服务从当前用户的 `~/.baiwork/config.json` 读取 SiliconCloud 配置。保留现有配置内容，只添加或更新 `siliconflow` 字段。文件应仅允许当前用户读写（`chmod 600 ~/.baiwork/config.json`）。截图请求默认使用 `Qwen/Qwen3-VL-8B-Instruct`，可通过服务环境的 `MING_AI_VISION_MODEL` 更改。
-
-```json
-{"siliconflow": {"api_key": "替换为自己的密钥"}}
-```
+开发验收可在**单独的 Firefox 测试进程**启动环境显式设置 `MING_AI_LOCAL_MODEL_PORT`（本机 HTTP 端口）与可选 `MING_AI_LOCAL_MODEL_NAME`，用具有流式 completions 的本机测试服务。只访问固定 `127.0.0.1`，不读 API 密钥、不跟随重定向、不请求 Scallion（本机模式只覆盖文字问答/改写，不改变搜索提供方）。关闭测试进程即可退出该模式。正常发行不要设此变量。
 
 ## 使用侧边栏
 
 1. 打开普通 HTTP 或 HTTPS 页面。在 Firefox 工具栏的扩展菜单中点击 若蘅 图标，授权当前页并打开侧边栏。可把图标固定到工具栏。
 2. 输入问题，或点「总结网页」或「解释重点」填入示例。点「发送问题」后才发送当前页标题、摘要和部分正文，不附带当前页 URL。同一文档的后续请求会带上最近两轮对话。
-3. 需要视觉分析时，勾选「附加可见区域截图」。每次发送单独选择。截图可能包括私人信息，提问前请核对屏幕内容。
+3. 截图理解暂未接入 Scallion，本版不会采集或发送网页截图。
 4. 需要填写表单时，勾选「允许 AI 建议填写空白文本框」，说明要填写的内容。核对建议里的字段和值，再选择「确认填写」。每次填写一个空白文本框，页面原有内容保留。表单由用户在网页上核对和提交。
 5. 如只想问某段文字，先在网页上选中它，再点侧边栏的「用选中的内容提问」。预览只保留前 2000 个字符，超出会提示。预览不会调用 AI；补上问题并点「发送问题」后才发送选区和问题，不附页面 URL、标题、全文、截图或对话历史。选区不写入磁盘，也不会进入后续请求的对话历史。
 
-侧边栏先显示「正在读取页面」和「正在思考」，收到首段后显示「流式输出中」，答案随之追加。填写表单时，结构化回答会等到收齐并解析后再显示。旧版服务不支持流式时，会显示「正在思考…（一次性返回）」。点「取消」会立即回到空闲、丢弃未完成的回答并断开宿主；已发出的 AI 请求无法撤回，因为 D-Bus 契约没有取消方法。侧边栏内可按 Esc；若 Firefox 未关闭面板，焦点会移到「关闭」按钮，按 Enter 即可关闭。
+侧边栏先显示「正在读取页面」和「正在思考」，收到首段后显示「流式输出中」。表单填写或改写的结构化回答会等到收齐并解析后才展示，仍须用户复核后人工应用。点「取消」会断开本地数据流并丢弃未完的回答；已经传给远端的内容不能撤回。侧边栏内可按 Esc；若 Firefox 未关闭面板，焦点会移到「关闭」按钮，按 Enter 即可关闭。
 
-宿主先订阅 `StreamDelta`、`StreamDone` 和 `StreamError`，再调用 `Stream`，按返回的 ID 筛选信号（包括方法返回前收到的信号）。整轮最多等 120 秒。仅在服务返回 `UnknownMethod` 时，宿主才发出 `{"type":"fallback"}`、改调 `Chat`，并通过 `done.answer` 一次性返回正文。Firefox 的 `connectNative` 使用原生字节序的四字节长度前缀，每帧一个 JSON 事件并立即刷新；诊断模式 `ming-browser-host --ndjson` 保持同样的输入帧格式，但 stdout 每行输出一个 JSON 事件。诊断客户端须保持 stdin 打开直到终止事件，提前关闭 stdin 视作取消。
+Firefox 的 `connectNative` 使用原生字节序的四字节长度前缀。文字请求格式为 `{"type":"text-stream-v1","prompt":"..."}`。宿主验证流式响应大小、完成标记及 Unicode 字符，并将增量按 `seq` 发送；`done` 附带 `delta_count` 和按 Unicode 码点计数的 `char_count`。未收到完成标记、超限或流截断时，均不得用于表单应用或改写。诊断模式 `ming-browser-host --ndjson` 同样使用长度前缀输入，stdout 每行输出一个 JSON 事件，stdin 提前关闭视作取消。超过 120 秒停止等待。请求错误只显示经过本地映射的代码，不显示原始远端诊断。
 
-增量携带从 1 开始的 `seq`，完成事件携带 `delta_count` 和 `char_count`（按 Unicode 码点）。扩展丢弃重复序号，最多缓存 8 个后续片段，仅按序展示连续内容。连续缺号超过 3 个、等候缺号满 5 秒、缓存溢出或完成统计不一致，均保留连续前缀并标为「部分结果」，不把它带进后续请求。系统错误只按 `code` 显示本地提示，不展示服务原始诊断。宿主也兼容没有 `seq` 的旧流式服务，按到达顺序补序号；旧协议无法检测信号缺失或乱序。
-
-发送内容由系统 AI 服务转交 SiliconCloud。扩展的对话仅保留在当前侧边栏内存中，切换页面或关闭侧边栏会清除。私密窗口和 Firefox 受保护的页面不可读取。离线时侧边栏会提示，普通网页浏览仍可使用 Firefox 的离线能力。
+只有显式发送才会把相关文字交给系统 Scallion，扩展的对话只保留在当前侧栏内存中，切换页面或关闭侧栏会清除。私密窗口和浏览器受保护页面不可读取。Firefox 的脱机工作状态下不会开始新 AI 请求，普通网页浏览和本地摘录保留。
 
 ## 交给铭荼或 Papyrus
 
@@ -98,11 +90,11 @@ printf '%s' '{"schema":"os.ming.browser.v1","urls":["https://www.debian.org/","h
 python3 -m pytest tests/test_ming_browser.py tests/test_ming_browser_interop.py -v
 ```
 
-自动测试覆盖扩展逻辑、Native Messaging、D-Bus 调用和安装。扩展行为测试使用 Node.js。
+自动测试覆盖扩展逻辑、Native Messaging、Scallion 流式会话和安装。扩展行为测试使用 Node.js。
 
 安装阶段运行 `verify-image.py`。Lead 可在仓库根目录用 `git apply apps/ming-browser/lead-image-gate.patch` 把同一校验接到打包前的最终根文件系统检查。该门校验部署路径、策略、归档完整性和扩展 ID。
 
-在 Debian 13 的桌面会话使用全新 Firefox 配置文件启动 若蘅浏览器。在 `about:support` 的扩展列表确认 `ming-browser@ming-os` 已启用。在 `about:config` 确认签名校验仍启用。打开网页并提问，再测试带截图的问题。最后确认表单填写与离线提示。真实 Native Messaging 和 D-Bus 会话需要在这一步连通。
+在 Debian 13 的桌面会话使用全新 Firefox 配置文件启动 若蘅浏览器。在 `about:support` 的扩展列表确认 `ming-browser@ming-os` 已启用。在 `about:config` 确认签名校验仍启用。打开网页并提问、总结和改写。在设置退出登录后重试，确认没有提供方回退；检查截图理解说明、表单人工确认和脱机提示。真实 Native Messaging、系统账户及 Scallion 云端联调需要在这一步验收。
 
 ## 「清岚」外观预览
 
@@ -132,7 +124,7 @@ Firefox ESR 140.11 实测 Ctrl+T、键盘搜索、中文和符号正常传递、
 
 Ming OS 镜像默认安装系统组件，用户无需去扩展商店找或手动启用插件。首页与新标签页的搜索框左侧有若蘅图标，普通网页可在浏览器工具栏点若蘅图标开启并授权当前页。必应中国（`cn.bing.com`）是新配置的首选；百度可在浏览器搜索设置中切换。失败时不自动把搜索词转发给另一个服务。
 
-- 网页总结、问答继续使用现有页面授权；视觉对话需用户勾选截图，截图不默认上传。
+- 网页总结、问答继续使用用户授权的正文；Scallion 截图理解尚未接入，不采集或发送截图。
 - 「和若蘅一起搜索」可通过系统 Scallion 账户取得来源与摘要（服务有摘要时才显示），只提交当前题框里的文字，不附网页、选区、截图或历史。旁边的「在浏览器搜索」单独走当前默认引擎。
 - 现有可试用版仍用发行版预装的 WebExtension 作为权限边界。未重编译 Gecko，没有用 AutoConfig 注入高权限代码、关闭扩展签名检查或打开远程调试接口。真正不使用扩展的版本需要单独维护、测试并发布浏览器构建；不能用隐藏扩展图标替代。
 

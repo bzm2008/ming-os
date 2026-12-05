@@ -13,7 +13,7 @@ import { attachWorkspace } from '../lib/workspace-runtime.mjs';
 import { createFeishuLink } from '../lib/connector-feishu-link.mjs';
 import { createConnectorLinks } from '../lib/connector-link.mjs';
 import { createConnectorRuntime } from '../lib/connector-runtime.mjs';
-import { accountModelId, getAccount, getImSession, startLogin, pollLogin, logout, transcribeSpeech } from '../lib/sca-account.mjs';
+import { accountModelId, getAccount, getAccountStatus, getImSession, startLogin, pollLogin, logout, transcribeSpeech, systemAccountManager } from '../lib/sca-account.mjs';
 import { normalizeVerification } from './shell-security.mjs';
 import { LibraryFiles } from '../lib/library-files.mjs';
 import { checkMingUpdate, downloadMingUpdate, installerArguments, linuxInstallerCommand } from './ming-update.mjs';
@@ -169,6 +169,8 @@ const feishuLink = connectors ? createFeishuLink({runtime:connectors}) : null;
 let window;
 let login;
 let loginEpoch = 0;
+let systemRevision;
+let accountRefresh;
 let quitting = false;
 let workspaceTimer;
 
@@ -180,7 +182,7 @@ function boundedText(value, limit, label) {
 const id = value => boundedText(value, 512, '会话或操作标识无效。');
 const displayValue = value => typeof value === 'string' || typeof value === 'number' ? value : undefined;
 
-function publicAccount(account) {
+function publicAccount(account, managedBySystem = false) {
   const models = Array.isArray(account.models) ? account.models.slice(0, 100).filter(model =>
     typeof model?.id === 'string' && typeof model?.name === 'string').map(model => ({
       id: model.id, name: model.name, available: model.available !== false,
@@ -199,7 +201,7 @@ function publicAccount(account) {
         .map(key => [key, model[key]])),
       ...(typeof model.unavailableReason === 'string' ? {unavailableReason: model.unavailableReason} : {}),
     })) : [];
-  return {loggedIn: account.loggedIn === true, username: displayValue(account.username),
+  return {managedBySystem, loggedIn: account.loggedIn === true, username: displayValue(account.username),
     usage: account.usage, plan: account.plan, autoFree: account.autoFree, models,
     error: displayValue(account.error)};
 }
@@ -397,7 +399,43 @@ handle('connector', async (action, payload = {}) => {
   }
 });
 
-handle('account', async options => publicAccount(await getAccount({refresh: options?.refresh === true})));
+async function syncSystemAccount() {
+  const status = await getAccountStatus();
+  // Offline/locked-session errors do not prove the user changed identities.
+  const revision = status.loggedIn && status.sessionRevision ? status.sessionRevision
+    : !status.loggedIn && (!status.error || ['auth', 'expired'].includes(status.error)) ? 'signed-out' : undefined;
+  if (revision !== undefined && revision !== systemRevision) {
+    if (systemRevision !== undefined) {
+      loginEpoch++;
+      login = undefined;
+      relay.invalidate();
+      hostCache = null;
+      hostRevision++;
+      connectors?.invalidateImProviders();
+    }
+    systemRevision = revision;
+    if (status.loggedIn) void relay.tick();
+  }
+  return status;
+}
+
+function refreshManagedAccount() {
+  accountRefresh ??= syncSystemAccount().finally(() => { accountRefresh = undefined; });
+  return accountRefresh;
+}
+
+handle('account', async options => {
+  const managed = await systemAccountManager.available();
+  if (managed) {
+    const status = await refreshManagedAccount();
+    if (!status.loggedIn && status.error !== 'not_found') return publicAccount(status, true);
+  }
+  return publicAccount(await getAccount({refresh: options?.refresh === true}), managed);
+});
+handle('account-system-open', () => systemAccountManager.open());
+async function requireStandaloneLogin() {
+  if (await systemAccountManager.available()) throw new Error('请在 Ming 设置 → 账户管理 Scallion 登录。');
+}
 handle('report-problem', async payload => {
   const description = typeof payload?.description === 'string' ? payload.description.trim() : '';
   if (!description || description.length > 2000) {
@@ -431,6 +469,7 @@ handle('model-set', async (sessionId, modelId) => {
   return controller.setSessionModel(id(sessionId), model.id);
 });
 handle('login-start', async () => {
+  await requireStandaloneLogin();
   const epoch = ++loginEpoch;
   login = undefined;
   const result = await startLogin();
@@ -444,11 +483,13 @@ handle('login-start', async () => {
   login = { deviceCode: result.deviceCode, verificationUrl, expiresAt: Date.now() + expiresIn * 1000 };
   return { userCode: result.userCode, expiresIn, interval };
 });
-handle('login-open', () => {
+handle('login-open', async () => {
+  await requireStandaloneLogin();
   if (!login || Date.now() >= login.expiresAt) throw new Error('登录码已过期。');
   return shell.openExternal(normalizeVerification(login.verificationUrl));
 });
 handle('login-poll', async () => {
+  await requireStandaloneLogin();
   const current = login;
   if (!current || Date.now() >= current.expiresAt) {
     login = undefined;
@@ -460,6 +501,7 @@ handle('login-poll', async () => {
   return { status: displayValue(result?.status) };
 });
 handle('logout', async () => {
+  await requireStandaloneLogin();
   loginEpoch++;
   login = undefined;
   signingOut = true;
