@@ -64,6 +64,20 @@ jobs:
           (cd "$base/input"; printf '%s  %s\n' '160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba' python_pptx-1.0.2-py3-none-any.whl | sha256sum --check --strict)
           docker pull "$DEBIAN_IMAGE"
 
+      - name: Verify host tools for the offline 4 GiB checks
+        run: |
+          set -euo pipefail
+          sudo apt-get -o APT::Update::Error-Mode=any update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf tesseract-ocr tesseract-ocr-chi-sim
+          qemu-system-x86_64 --version
+          test -r /usr/share/OVMF/OVMF_CODE_4M.fd
+          test -r /usr/share/OVMF/OVMF_VARS_4M.fd
+          tesseract --list-langs | grep -Fx chi_sim
+          check_disk=$(mktemp -d "$RUNNER_TEMP/ming-qcow2-probe.XXXXXX")
+          trap 'rm -f "$check_disk/probe.qcow2"; rmdir "$check_disk"' EXIT
+          qemu-img create -f qcow2 "$check_disk/probe.qcow2" 64M
+          qemu-img check -f qcow2 "$check_disk/probe.qcow2"
+
       - name: Build through the repository pipeline without release credentials
         run: |
           set -euo pipefail
@@ -110,8 +124,6 @@ jobs:
       - name: Verify candidate really boots in an offline UEFI 4 GiB VM
         run: |
           set -euo pipefail
-          sudo apt-get -o APT::Update::Error-Mode=any update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf tesseract-ocr tesseract-ocr-chi-sim
           base="$RUNNER_TEMP/ming-image-qa"
           shopt -s nullglob
           files=("$base/output"/*.iso)
