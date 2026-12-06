@@ -48,6 +48,10 @@ def ppm_dimensions(ppm):
         return w,h
 
 
+class ScreenTimeout(RuntimeError):
+    pass
+
+
 class Guest:
     def __init__(self,qmp,out,proc):
         self.qmp,self.out,self.proc=qmp,out,proc
@@ -89,7 +93,7 @@ class Guest:
                 },ensure_ascii=False),flush=True)
                 next_trace=time.monotonic()+45
             time.sleep(4)
-        raise RuntimeError(f'{phase}: no confirmed screen match; last OCR: {self.seen[:1600]}')
+        raise ScreenTimeout(f'{phase}: no confirmed screen match; last OCR: {self.seen[:1600]}')
 
     def click_label(self,phase,labels,bottom_gate=0,double=False):
         frame=self.out/f'{phase}.ppm'
@@ -183,6 +187,27 @@ class Guest:
             ])
             if double:
                 time.sleep(0.09)
+
+    def open_partition_summary(self):
+        phase='target-partition'
+        self.wait_for(phase,G.target_partition_page,180)
+        self.qmp.query('screendump',filename=str(self.shot))
+        fresh=H.scan_frame(self.shot,11)
+        if fresh is None or not G.target_partition_page(fresh):
+            fresh=H.scan_frame(self.shot,6)
+        if fresh is None or not G.target_partition_page(fresh):
+            raise RuntimeError('Verified blank-disk partition page changed before Next; no input sent')
+        self.qmp.query('send-key',keys=[{'type':'qcode','data':'alt'},
+                                       {'type':'qcode','data':'n'}],**{'hold-time':100})
+        print('MING_QA_STOCK_ACTION Alt+N on freshly verified sole blank-disk partition page',flush=True)
+        try:
+            return self.wait_for('target-summary',G.target_summary,60)
+        except ScreenTimeout:
+            # Only retry this nondestructive navigation if the same target
+            # partition page is still present. Never press Next from summary.
+            self.wait_for(phase,G.target_partition_page,25)
+            self.click_label(phase,('下一步','Next'),0.45)
+            return self.wait_for('target-summary',G.target_summary,120)
 
     def start_stock_install(self,disk):
         # Stock Calamares 3.3.14 supports the localized Install action Alt+I.
@@ -317,9 +342,7 @@ def main():
             guest.click_label('installer-entry',('安装 Ming OS','Install Ming OS'),double=True)
         guest.wait_for('install-mode',picker,120)
         guest.click_label('install-mode',('继续安装',),0.4)
-        guest.wait_for('target-partition',G.target_partition_page,180)
-        guest.click_label('target-partition',('下一步','Next'),0.45)
-        guest.wait_for('target-summary',G.target_summary,120)
+        guest.open_partition_summary()
         guest.start_stock_install(disk)
         # Ming's stock blank-AB config uses prompt-install:false. Other
         # builds may show confirmation; never send another input while writing.
