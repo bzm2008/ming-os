@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Regression replay for the installed-app launch; no VM or sockets required."""
+import importlib.util
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase, main
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location('stock_runner', ROOT/'stock-install-runner.py')
+runner = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(runner)
+transport = runner.load('installed_app_transport', ROOT/'installed-app-transport.py')
+
+# OCR emitted by the real #21 job. The last title-less observation was not
+# enough by itself. Model another separately captured matching screen.
+ACTUAL_MODAL = '|下一步将由系统安全窗口创建本机管理员密码。开机仍会自动进入桌 A; 安装软件或更改保护设置时需要输入此密码。 显示名称: Ming 用户 Cancel OK SS = Ey'
+ACTUAL_PROMPT = '四 - + 0 CMO MOQ <> 368) % % @ @ user@ming-os:~$ | MBcearx ave oneea k 2% ia Ba AH oul me : ————— a pr 过'
+
+class FakeQMP:
+    def __init__(self, captures):
+        self.captures = list(captures)
+        self.keys = []
+        self.shots = 0
+
+    def query(self, verb, **kw):
+        if verb == 'screendump':
+            self.shots += 1
+            Path(kw['filename']).write_text(str(min(self.shots-1,len(self.captures)-1)))
+        elif verb == 'send-key':
+            self.keys.append((self.shots,tuple(key['data'] for key in kw['keys'])))
+        else:
+            raise AssertionError(verb)
+
+    def ocr(self, path, mode):
+        return self.captures[int(Path(path).read_text())][mode]
+
+class Clock:
+    now = 0
+    def sleep(self, amount):
+        self.now += amount
+    def read(self):
+        return self.now
+
+class TransportRegression(TestCase):
+    def replay(self, frames, success):
+        qmp = FakeQMP(frames)
+        clock = Clock()
+        clicks = []
+        with TemporaryDirectory() as work, patch.object(runner.H,'scan_frame',qmp.ocr), \
+             patch.object(runner.time,'monotonic',clock.read), patch.object(runner.time,'sleep',clock.sleep):
+            guest = runner.Guest(qmp,Path(work),None)
+            def click(phase, labels, y):
+                self.assertTrue(guest.predicates[phase](ACTUAL_MODAL))
+                self.assertFalse(guest.predicates[phase]('Ming Terminal '+ACTUAL_PROMPT))
+                self.assertEqual(labels, ('Cancel','取消'))
+                self.assertEqual(y, 0.35)
+                clicks.append(phase)
+            guest.click_label = click
+            if success:
+                runner.start_workload_terminal(guest,transport)
+                self.assertEqual([keys for _, keys in qmp.keys[1:]],
+                                 [*transport.qcodes(transport.LAUNCH), ('ret',)])
+            else:
+                with self.assertRaises(runner.ScreenTimeout):
+                    runner.start_workload_terminal(guest,transport)
+                self.assertEqual(qmp.keys,[(0,('ctrl','alt','t'))])
+        return qmp, clicks
+
+    def test_real_modal_then_terminal_in_fallback_mode_confirmed_across_captures(self):
+        qmp, clicks = self.replay([{11:ACTUAL_MODAL, 6:ACTUAL_MODAL},
+                                  {11:'Xfce desktop', 6:ACTUAL_PROMPT},
+                                  {11:ACTUAL_PROMPT, 6:ACTUAL_PROMPT}], True)
+        self.assertEqual(clicks, ['workload-entry-0'])
+        self.assertEqual(qmp.keys[1][0], 3)
+
+    def test_unchanged_frame_is_resampled_separately(self):
+        qmp, clicks = self.replay([{11:ACTUAL_PROMPT, 6:ACTUAL_PROMPT}], True)
+        self.assertEqual(qmp.keys[1][0], 2)
+        self.assertFalse(clicks)
+
+    def test_two_ocr_modes_are_not_two_captures(self):
+        self.replay([{11:ACTUAL_PROMPT, 6:ACTUAL_PROMPT},
+                     {11:'Desktop', 6:'Desktop'}], False)
+
+    def test_modal_reopens_once_then_titled_terminal(self):
+        qmp, clicks = self.replay([{11:ACTUAL_MODAL, 6:ACTUAL_MODAL},
+                                  {11:ACTUAL_MODAL, 6:ACTUAL_MODAL},
+                                  {11:'Ming Terminal '+ACTUAL_PROMPT, 6:'ignored'}], True)
+        self.assertEqual(len(clicks),2)
+        self.assertEqual(qmp.keys[1][0],3)
+
+    def test_unsafe_or_unrelated_screens_never_enter_command(self):
+        bad = ['otheruser@ming-os:~$', 'root@ming-os:~#', 'user@other-os:~$',
+               'user@ming-os:/tmp$', '当前为 Live 模式 '+ACTUAL_PROMPT,
+               'GNU GRUB '+ACTUAL_PROMPT, 'Ming Terminal only', '取消 确定',
+               ACTUAL_PROMPT+' ming@ming-os:~$', ACTUAL_PROMPT+' root@ming-os:~#',
+               '正在运行 Shell 进程']
+        for screen in bad:
+            with self.subTest(screen=screen):
+                self.replay([{11:screen, 6:screen}], False)
+
+    def test_two_distinct_nonroot_users_do_not_corroborate(self):
+        self.replay([{11:ACTUAL_PROMPT, 6:ACTUAL_PROMPT},
+                     {11:'ming@ming-os:~$', 6:'ming@ming-os:~$'},
+                     {11:'Desktop', 6:'Desktop'}], False)
+
+if __name__ == '__main__':
+    main()

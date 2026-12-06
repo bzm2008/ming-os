@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Stock UI install and native cold-boot evidence for a disposable offline 4 GiB VM.
 
-Not yet validated on the exact integrated candidate. The install action is
-blocked unless the UI recognizes one isolated 36 GiB disposable disk and the
+The install action is blocked unless the UI recognizes one isolated 36 GiB disposable disk and the
 stock A/B layout. No commands modify Calamares or the guest filesystem.
 """
 from contextlib import contextmanager
@@ -59,7 +58,7 @@ class Guest:
         self.seen=''
         self.predicates={}
 
-    def wait_for(self,phase,predicate,seconds):
+    def wait_for(self,phase,predicate,seconds,*,prefer=None):
         deadline=time.monotonic()+seconds
         previous=None
         scans=0
@@ -71,9 +70,19 @@ class Guest:
             if digest!=previous:
                 previous=digest
                 scans=0
-            if scans<2:
+            if prefer is not None or scans<2:
                 scans+=1
-                text=H.scan_frame(self.shot,11 if scans==1 else 6)
+                if prefer is None:
+                    text=H.scan_frame(self.shot,11 if scans==1 else 6)
+                else:
+                    # A second OCR mode on the same capture is a fallback,
+                    # not independent corroboration. Assess the gate once.
+                    primary=H.scan_frame(self.shot,11)
+                    text=primary or ''
+                    if not prefer(text) and not G.reject_during_error(text):
+                        fallback=H.scan_frame(self.shot,6)
+                        if fallback and (prefer(fallback) or G.reject_during_error(fallback)):
+                            text=fallback
                 if text is not None:
                     self.seen=text
                     if G.reject_during_error(text) and 'gnugrub' not in G.norm(text):
@@ -333,26 +342,43 @@ def desktop_icon(raw):
     )
 
 
+def start_workload_terminal(guest, transport):
+    # Never create an account or enter a password. Once a confirmed Cancel
+    # is clicked, look for an existing shell as well as a reopened modal.
+    def prefer(text):
+        return G.installed_account_intro(text) or bool(G.installed_terminal_identity(text))
+
+    transport.send_keys(guest.qmp,('ctrl','alt','t'))
+    for attempt in range(4):
+        phase=f'workload-entry-{attempt}'
+        gate=G.WorkloadEntryGate()
+        try:
+            text=guest.wait_for(phase,gate,30,prefer=prefer)
+        except ScreenTimeout:
+            if attempt == 0 or attempt == 3:
+                raise
+            # Cancel may leave a clean desktop without opening a terminal.
+            # The stock shortcut is nondestructive; never type the command
+            # without a positively confirmed terminal afterward.
+            transport.send_keys(guest.qmp,('ctrl','alt','t'))
+            continue
+        if gate.state == 'terminal':
+            return transport.launch_after_shell_prompt(
+                guest.qmp,text,lambda raw: bool(G.installed_terminal_identity(raw)),
+            )
+        if gate.state != 'account' or attempt == 3:
+            break
+        # click_label rechecks the current screenshot; it must require the
+        # modal specifically, not the generalized two-state predicate.
+        guest.predicates[phase]=G.installed_account_intro
+        guest.click_label(phase,('Cancel','取消'),0.35)
+    raise RuntimeError('Stock installed terminal could not be positively identified')
+
+
 def run_offline_workload(guest, image, sha, native):
     transport=load('installed_app_transport', HERE/'installed-app-transport.py')
     transport.connect_after_native_proof(guest,image,sha,native)
-    # Cancel is the stock option. Do not create an account or enter a password.
-    terminal=None
-    for attempt in range(4):
-        transport.send_keys(guest.qmp,('ctrl','alt','t'))
-        try:
-            terminal=guest.wait_for('workload-terminal',G.installed_terminal_prompt,15)
-            break
-        except ScreenTimeout:
-            if attempt==3:
-                break
-        phase=f'workload-account-{attempt}'
-        guest.wait_for(phase,G.installed_account_intro,20)
-        guest.click_label(phase,('Cancel','取消'),0.35)
-        time.sleep(3)
-    if not terminal:
-        raise RuntimeError('Stock installed terminal could not be positively identified')
-    transport.launch_after_shell_prompt(guest,terminal,G.installed_terminal_prompt)
+    start_workload_terminal(guest, transport)
     text=guest.wait_for('workload-complete',lambda t:'mingqaappsok' in G.norm(t),900)
     with (guest.out/'workload-complete.ppm').open('rb') as photo:
         frame=hashlib.file_digest(photo,'sha256').hexdigest()

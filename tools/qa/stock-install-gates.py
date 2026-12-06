@@ -219,16 +219,47 @@ def installed_account_intro(raw):
     )) and any(marker in t for marker in ('ming设置', 'ming文件', 'cancelok', '取消确定')))
 
 
-def installed_terminal_prompt(raw):
+def installed_terminal_identity(raw):
     t = norm(raw)
     if reject_during_error(raw) or any(marker in t for marker in (
         '当前为live模式', '系统安全窗口创建本机管理员密码', 'gnugrub',
+        'uefiinteractiveshell', 'kernelpanic', 'rebootandselectproperbootdevice',
     )):
-        return False
-    # Xfce can clip the title when a second terminal tab opens. The stock,
-    # non-root home prompt then appears twice, once in each real tab/line.
-    hits = re.findall(r'(?:user|ming)@ming-os:~\$', t)
-    return bool(hits) and ('mingterminal' in t or max(hits.count(x) for x in hits)>=2)
+        return None
+    # Keep the leading token boundary. "otheruser" or a foreign root/user
+    # prompt beside a stock one must not authorize typing.
+    prompts = re.findall(r'(?<![\w.@/-])([\w.-]+)\s*@\s*([\w.-]+)\s*:\s*(\S*?)\s*([$#])',
+                         raw.casefold())
+    if not prompts or len(set(prompts)) != 1:
+        return None
+    user, host, cwd, sigil = prompts[0]
+    if user in ('user', 'ming') and (host, cwd, sigil) == ('ming-os', '~', '$'):
+        return f'{user}@{host}:~$'
+    return None
+
+
+def installed_terminal_prompt(raw):
+    return installed_terminal_identity(raw) is not None and 'mingterminal' in norm(raw)
+
+
+class WorkloadEntryGate:
+    """Called once for each separate framebuffer capture, never per OCR pass."""
+
+    def __init__(self):
+        self.previous = None
+        self.state = None
+
+    def __call__(self, raw):
+        self.state = None
+        if installed_account_intro(raw):
+            self.previous = None
+            self.state = 'account'
+            return True
+        identity = installed_terminal_identity(raw)
+        if identity and (installed_terminal_prompt(raw) or identity == self.previous):
+            self.state = 'terminal'
+        self.previous = identity
+        return self.state is not None
 
 
 def installed_desktop_ready(raw):

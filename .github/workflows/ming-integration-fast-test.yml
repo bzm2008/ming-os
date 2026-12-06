@@ -97,6 +97,11 @@ jobs:
             fi
           fi
 
+      - name: Replay the real installed-terminal OCR against the QMP transport
+        run: |
+          python3 tools/qa/stock-install-gates.py
+          python3 tools/qa/test-installed-app-transport.py
+
       - name: Build through the repository pipeline without release credentials
         run: |
           set -euo pipefail
@@ -160,7 +165,6 @@ jobs:
           test "${#images[@]}" -eq 1
           test "${#receipts[@]}" -eq 1
           iso_sha=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["iso_sha256"])' "${receipts[0]}")
-          python3 tools/qa/stock-install-gates.py
           fixture="$base/app-fixtures"
           install -d "$fixture"
           install -m 0644 tools/qa/installed-fixtures/* "$fixture/"
