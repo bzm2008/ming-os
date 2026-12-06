@@ -68,7 +68,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get -o APT::Update::Error-Mode=any update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf tesseract-ocr tesseract-ocr-chi-sim python3-pil
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf tesseract-ocr tesseract-ocr-chi-sim python3-pil acl
           python3 -c "from PIL import Image, ImageOps"
           qemu-system-x86_64 --version
           test -r /usr/share/OVMF/OVMF_CODE_4M.fd
@@ -78,6 +78,18 @@ jobs:
           trap 'rm -f "$check_disk/probe.qcow2"; rmdir "$check_disk"' EXIT
           qemu-img create -f qcow2 "$check_disk/probe.qcow2" 64M
           qemu-img check -f qcow2 "$check_disk/probe.qcow2"
+          if test -c /dev/kvm; then
+            if ! test -r /dev/kvm || ! test -w /dev/kvm; then
+              sudo setfacl -m "u:$(id -un):rw" /dev/kvm || true
+            fi
+            if test -r /dev/kvm && test -w /dev/kvm && \
+              printf 'quit\n' | timeout 15 qemu-system-x86_64 -machine q35,accel=kvm \
+                -cpu host -m 128 -smp 1 -nodefaults -display none -nic none -S -monitor stdio; then
+              echo 'MING_QA_USE_KVM=1' >> "$GITHUB_ENV"
+            else
+              echo 'KVM unavailable; using software emulation and collecting disk progress.'
+            fi
+          fi
 
       - name: Build through the repository pipeline without release credentials
         run: |

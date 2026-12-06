@@ -59,6 +59,7 @@ class Guest:
         deadline=time.monotonic()+seconds
         previous=None
         scans=0
+        next_trace=time.monotonic()+45
         while time.monotonic()<deadline:
             self.qmp.query('screendump',filename=str(self.shot))
             with self.shot.open('rb') as frame:
@@ -79,6 +80,14 @@ class Guest:
                         (self.out/f'{phase}.txt').write_text(text+'\n')
                         print(f'MING_QA_INSTALL_PHASE {phase} frame={digest}: {text[:700]}',flush=True)
                         return text
+            if phase in ('post-intent','complete','native-installed-ui') and time.monotonic()>=next_trace:
+                blocks=self.qmp.query('query-blockstats')
+                stats=[{key:entry['stats'].get(key,0) for key in ('rd_bytes','wr_bytes','wr_operations')}
+                       for entry in blocks]
+                print('MING_QA_STOCK_SAMPLE '+json.dumps({
+                    'phase':phase,'frame_sha256':digest,'io':stats,'ocr':self.seen[:300],
+                },ensure_ascii=False),flush=True)
+                next_trace=time.monotonic()+45
             time.sleep(4)
         raise RuntimeError(f'{phase}: no confirmed screen match; last OCR: {self.seen[:1600]}')
 
@@ -182,9 +191,10 @@ class Guest:
             raise RuntimeError('Guest did not exit normally after shutdown')
 
 
-def build_command(ova,iso,disk,code,variables):
+def build_command(ova,iso,disk,code,variables,use_kvm=False):
     return [
-        'qemu-system-x86_64','-machine','q35,accel=tcg','-cpu','max','-m','4096','-smp','4',
+        'qemu-system-x86_64','-machine','q35,accel=kvm' if use_kvm else 'q35,accel=tcg',
+        '-cpu','host' if use_kvm else 'max','-m','4096','-smp','4',
         '-nic','none','-nodefaults','-no-reboot','-display','none','-device','virtio-vga',
         '-device','qemu-xhci','-device','usb-tablet','-qmp','stdio',
         '-serial',f'file:{ova/"serial.log"}',
@@ -198,7 +208,8 @@ def build_command(ova,iso,disk,code,variables):
 @contextmanager
 def guest_session(out,iso,disk,code,variables):
     out.mkdir(exist_ok=False)
-    command=build_command(out,iso,disk,code,variables)
+    use_kvm=os.environ.get('MING_QA_USE_KVM')=='1' and os.access('/dev/kvm',os.R_OK|os.W_OK)
+    command=build_command(out,iso,disk,code,variables,use_kvm)
     with (out/'qemu.log').open('w') as log:
         proc=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log)
         qmp=H.QMP(proc)
@@ -206,11 +217,16 @@ def guest_session(out,iso,disk,code,variables):
             qmp.read(time.monotonic()+30)
             qmp.query('qmp_capabilities')
             memory=qmp.query('query-memory-size-summary')
+            kvm=qmp.query('query-kvm')
+            if bool(kvm['enabled'])!=use_kvm:
+                raise RuntimeError('unexpected accelerator status')
             if memory['base-memory']!=4096*1024**2 or memory.get('plugged-memory'):
                 raise RuntimeError(f'invalid memory topology {memory}')
+            print(f"MING_QA_STOCK_VM ram_mib=4096 accelerator={'kvm' if use_kvm else 'tcg'} media={bool(iso)}",
+                  flush=True)
             (out/'hardware.json').write_text(json.dumps({
                 'ram_mib':4096,'firmware':'UEFI','network':'none','iso':bool(iso),
-                'disk':'single 36 GiB disposable qcow2','qmp_memory':memory,
+                'disk':'single 36 GiB disposable qcow2','qmp_memory':memory,'kvm':kvm,
             })+'\n')
             yield Guest(qmp,out,proc)
         except BaseException:
@@ -295,7 +311,7 @@ def main():
         if phase=='complete':
             shutil.copyfile(base/'install/post-intent.ppm',base/'install/complete.ppm')
         else:
-            guest.wait_for('complete',G.installation_finished,1800)
+            guest.wait_for('complete',G.installation_finished,3300)
         with (base/'install/complete.ppm').open('rb') as complete_picture:
             complete_digest=hashlib.file_digest(complete_picture,'sha256').hexdigest()
         print('MING_QA_STOCK_COMPLETE '+json.dumps({

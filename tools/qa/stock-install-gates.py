@@ -167,7 +167,9 @@ def installation_in_progress(raw):
     job=any(x in t for x in ('正在/devvda','正在/dev/vda','正在/devjvda',
                              '正在解包','正在解压','unpackfilesystem','unpackingtheimage',
                              'creatinganewpartitionon/dev/vda'))
-    return indicator and job
+    # Stock Calamares can hide its log toggle while showing this job.
+    filling='fillingupfiles' in t and '安装' in t and ('取消' in t or 'cancel' in t)
+    return (indicator and job) or filling
 
 
 def install_phase_after_action(raw):
@@ -255,4 +257,7 @@ if __name__ == '__main__':
     assert install_phase_after_action('正在/devvda 上创建新的 MING-ROOT-A') is None
     assert install_phase_after_action(real+' 安装失败') is None
     assert install_phase_after_action(actual) is None
-    print('43 stock installer proof-gate fixtures passed')
+    assert install_phase_after_action('安装   Filling up files 取消(C)') == 'writing'
+    assert install_phase_after_action('Filling up files') is None
+    assert install_phase_after_action('安装完成') is None
+    print('46 stock installer proof-gate fixtures passed')
