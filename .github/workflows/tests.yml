@@ -102,14 +102,20 @@ jobs:
             -print0 | xargs -0 -r -n1 bash -n
 
       - name: Check whitespace
-        run: git diff --check
+        run: git -c safe.directory="$GITHUB_WORKSPACE" -C "$GITHUB_WORKSPACE" diff --check
 
       - name: Scan obvious credential markers
         shell: bash
         run: |
-          if git grep -n -I -E \
+          if git -c safe.directory="$GITHUB_WORKSPACE" -C "$GITHUB_WORKSPACE" grep -n -I -E \
             'BEGIN (RSA|OPENSSH|EC|DSA) PRIVATE KEY|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}' \
             -- ':!tests/fixtures/release-vault/**'; then
             echo "credential marker found outside test fixtures" >&2
             exit 1
+          else
+            result=$?
+            if (( result != 1 )); then
+              echo "credential scan could not read the checked-out repository" >&2
+              exit "$result"
+            fi
           fi
