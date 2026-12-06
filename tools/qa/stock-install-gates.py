@@ -221,7 +221,14 @@ def installed_account_intro(raw):
 
 def installed_terminal_prompt(raw):
     t = norm(raw)
-    return 'mingterminal' in t and re.search(r'(?:user|ming)@ming[- ]?os:[^$#]{0,24}\$',t) is not None
+    if reject_during_error(raw) or any(marker in t for marker in (
+        '当前为live模式', '系统安全窗口创建本机管理员密码', 'gnugrub',
+    )):
+        return False
+    # Xfce can clip the title when a second terminal tab opens. The stock,
+    # non-root home prompt then appears twice, once in each real tab/line.
+    hits = re.findall(r'(?:user|ming)@ming-os:~\$', t)
+    return bool(hits) and ('mingterminal' in t or max(hits.count(x) for x in hits)>=2)
 
 
 def installed_desktop_ready(raw):
