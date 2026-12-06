@@ -184,9 +184,15 @@ def install_phase_after_action(raw):
 
 def installation_finished(text):
     t=norm(text)
-    return (not reject_during_error(text)
-            and any(marker in t for marker in ('安装完成','安装已完成','安装完毕','installationhasfinished'))
-            and any(marker in t for marker in ('重新启动','现在重启','restartnow','reboot','done')))
+    if reject_during_error(text):
+        return False
+    # Actual Calamares stock zh_CN finish page; require all three parts so
+    # an installer slide or a successful sub-job cannot count.
+    stock=('安装成功' in t and 'mingos' in t and
+           '已安装在您的电脑上' in t and '重新启动到新系统' in t)
+    other=(any(x in t for x in ('安装完成','安装已完成','安装完毕','installationhasfinished'))
+           and any(x in t for x in ('重新启动','现在重启','restartnow','reboot','done')))
+    return stock or other
 
 
 def native_disk_boot(serial):
@@ -260,4 +266,9 @@ if __name__ == '__main__':
     assert install_phase_after_action('安装   Filling up files 取消(C)') == 'writing'
     assert install_phase_after_action('Filling up files') is None
     assert install_phase_after_action('安装完成') is None
-    print('46 stock installer proof-gate fixtures passed')
+    stock_final='结束 安装成功! Ming OS 26.4.2 已安装在您的电脑上了。 您现在可以重新启动到新系统，或是继续使用 Ming OS Live 环境。'
+    assert installation_finished(stock_final)
+    assert not installation_finished(stock_final.replace('已安装在您的电脑上',''))
+    assert not installation_finished(stock_final.replace('重新启动到新系统',''))
+    assert not installation_finished(stock_final+' 安装失败')
+    print('50 stock installer proof-gate fixtures passed')

@@ -335,6 +335,12 @@ def main():
                 or (contains(t,'文件管理器','File Manager') and contains(t,'回收站','Trash','用户主目录'))
             )
         guest.wait_for('native-installed-ui',installed_ready,720)
+        with (base/'cold/native-installed-ui.ppm').open('rb') as native_picture:
+            native_digest=hashlib.file_digest(native_picture,'sha256').hexdigest()
+        print('MING_QA_NATIVE_COLD_READY '+json.dumps({
+            'checked_iso_sha256':sys.argv[3],'guest_mib':4096,'network':'none',
+            'native_disk_uefi':True,'media_on_cold_boot':False,'installed_frame_sha256':native_digest,
+        }),flush=True)
         guest.poweroff()
     print('MING_QA_INSTALL_PROOF '+json.dumps({
         'checked_iso_sha256':sys.argv[3], 'installed_blank_36g':True,'native_disk_uefi':True,
