@@ -406,25 +406,15 @@ def main():
         guest.click_label('install-mode',('继续安装',),0.4)
         guest.open_partition_summary()
         guest.start_stock_install(disk)
-        # Ming's stock blank-AB config uses prompt-install:false. Other
-        # builds may show confirmation; never send another input while writing.
-        state=guest.wait_for('post-intent',
-                             lambda t:G.install_phase_after_action(t) is not None,1800)
-        phase=G.install_phase_after_action(state)
-        if phase=='confirm':
-            guest.predicates['post-intent']=G.confirmation_page
-            guest.click_label('post-intent',G.CONFIRM_LABELS,0.35)
-        elif phase=='writing':
-            print('MING_QA_STOCK_PROGRESS '+json.dumps({
-                'checked_iso_sha256':sys.argv[3],'guest_mib':4096,
-                'target':'verified sole disposable blank /dev/vda','confirmation':'not shown',
-                'stock_executor_seen':True,
-            }),flush=True)
-        if phase=='complete':
-            for suffix in ('ppm','txt'):
-                shutil.copyfile(base/'install'/f'post-intent.{suffix}',base/'install'/f'complete.{suffix}')
-        else:
-            guest.wait_for('complete',G.installation_finished,3300)
+        # This exact stock candidate sets prompt-install:false. The validated
+        # Install action above is the only confirmation. Low resolution OCR of
+        # progress text is diagnostic, not a requirement to keep waiting.
+        # Success still requires the stock Finished screen.
+        def finished(t):
+            if G.confirmation_page(t):
+                raise RuntimeError('Unexpected confirmation in stock prompt-install:false build')
+            return G.installation_finished(t)
+        guest.wait_for('complete',finished,4200)
         with (base/'install/complete.ppm').open('rb') as complete_picture:
             complete_digest=hashlib.file_digest(complete_picture,'sha256').hexdigest()
         print('MING_QA_STOCK_COMPLETE '+json.dumps({
