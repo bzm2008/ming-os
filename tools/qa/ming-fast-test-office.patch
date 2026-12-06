@@ -1,0 +1,165 @@
+diff --git a/build_onion_os.sh b/build_onion_os.sh
+index 5d5bc9c..2c64552 100644
+--- a/build_onion_os.sh
++++ b/build_onion_os.sh
+@@ -58,6 +58,9 @@ readonly MING_USER="user"
+ readonly MING_USER_PASS="${MING_USER_PASS:-}"
+ readonly ROOT_PASS="${ROOT_PASS:-}"
+ readonly MING_SKIP_XIAHAI="${MING_SKIP_XIAHAI:-0}"
++readonly MING_QA_OFFICE_DEB="${MING_QA_OFFICE_DEB:-}"
++readonly MING_QA_OFFICE_SHA256="${MING_QA_OFFICE_SHA256:-}"
++readonly MING_QA_OFFICE_VERSION="${MING_QA_OFFICE_VERSION:-}"
+ readonly MING_OTA_RELEASE_PUBLIC_KEY_SOURCE="${MING_OTA_RELEASE_PUBLIC_KEY_SOURCE:-}"
+ readonly MING_OFFICIAL_CATALOG_SOURCE="${MING_OFFICIAL_CATALOG_SOURCE:-}"
+ readonly MING_OFFICIAL_CATALOG_SIGNATURE_SOURCE="${MING_OFFICIAL_CATALOG_SIGNATURE_SOURCE:-}"
+@@ -184,7 +187,30 @@ parse_build_args() {
+     fi
+ }
+ 
++verify_qa_office_input() {
++    if [[ -z "${MING_QA_OFFICE_DEB}${MING_QA_OFFICE_SHA256}${MING_QA_OFFICE_VERSION}" ]]; then
++        return 0
++    fi
++    if [[ "${MING_BUILD_PROFILE}" != "${PROFILE_FAST_TEST}" ||
++          ! -f "${MING_QA_OFFICE_DEB}" || -L "${MING_QA_OFFICE_DEB}" ||
++          ! "${MING_QA_OFFICE_SHA256}" =~ ^[0-9a-f]{64}$ ||
++          ! "${MING_QA_OFFICE_VERSION}" =~ ^[0-9][0-9A-Za-z.+~_-]*$ ]]; then
++        log_error "QA Office requires fast-test and a regular approved .deb with exact SHA-256 and version"
++        return 2
++    fi
++    local checksum
++    checksum="$(sha256sum -- "${MING_QA_OFFICE_DEB}")" || return 2
++    if [[ "${checksum%% *}" != "${MING_QA_OFFICE_SHA256}" ||
++          "$(dpkg-deb -f "${MING_QA_OFFICE_DEB}" Package)" != ming-papyrus-workbench ||
++          "$(dpkg-deb -f "${MING_QA_OFFICE_DEB}" Version)" != "${MING_QA_OFFICE_VERSION}" ||
++          "$(dpkg-deb -f "${MING_QA_OFFICE_DEB}" Architecture)" != all ]]; then
++        log_error "QA Office package provenance mismatch"
++        return 2
++    fi
++}
++
+ configure_build_profile() {
++    verify_qa_office_input || return 2
+     case "${MING_BUILD_PROFILE}" in
+         "${PROFILE_RELEASE}")
+             if [[ "${MING_SKIP_XIAHAI}" == "1" ]]; then
+@@ -401,7 +427,8 @@ build_inputs_sha256() {
+     }
+     if ! printf 'source-tree-identity=%s\0' "${source_identity}" >> "${payload}" \
+         || ! printf '%s\0' "${MING_OS_BUILD_SUFFIX}" "${ISO_VOLUME_ID}" \
+-            "${MING_SKIP_XIAHAI}" "${MING_BUILD_PROFILE}" >> "${payload}"; then
++            "${MING_SKIP_XIAHAI}" "${MING_BUILD_PROFILE}" \
++            "${MING_QA_OFFICE_SHA256}" "${MING_QA_OFFICE_VERSION}" >> "${payload}"; then
+         cleanup_build_input_hash
+         log_error "cannot write build input payload"
+         return 1
+@@ -1001,6 +1028,8 @@ chroot_exec() {
+         MING_USER_PASS="${MING_USER_PASS}" \
+         ROOT_PASS="${ROOT_PASS}" \
+         MING_SKIP_XIAHAI="${MING_SKIP_XIAHAI}" \
++        MING_QA_OFFICE_SHA256="${MING_QA_OFFICE_SHA256}" \
++        MING_QA_OFFICE_VERSION="${MING_QA_OFFICE_VERSION}" \
+         MING_DEBIAN_MIRROR="${DEBIAN_MIRROR}" \
+         MING_DEBIAN_SECURITY_MIRROR="${DEBIAN_SECURITY_MIRROR}" \
+         "$@" </dev/null
+@@ -1177,6 +1206,14 @@ prepare_chroot_scripts() {
+             "${CHROOT_DIR}/tmp/ming-build/assets/vendor/xiahai-xiaoming/xiahai-xiaoming_0.0.2-beta_amd64.deb"
+     fi
+ 
++    if [[ -n "${MING_QA_OFFICE_DEB}" ]]; then
++        verify_qa_office_input || return 1
++        install -m 0644 "${MING_QA_OFFICE_DEB}" \
++            "${CHROOT_DIR}/tmp/ming-build/qa-papyrus-workbench.deb" || return 1
++    else
++        rm -f -- "${CHROOT_DIR}/tmp/ming-build/qa-papyrus-workbench.deb" || return 1
++    fi
++
+     # 部署可执行的 apt-build wrapper，供模块脚本里 timeout 直接调用。
+     # 根因：bash 函数无法被 timeout 启动（exec 语义），必须是真实可执行文件。
+     # 该脚本断开 stdin + 关闭 pty，彻底避免后台构建时 apt/dpkg/maintainer-script 挂住。
+@@ -2405,6 +2442,23 @@ PY
+         return 1
+     fi
+ 
++    if [[ -n "${MING_QA_OFFICE_VERSION}" ]]; then
++        local office_status
++        office_status="$(chroot_exec dpkg-query -W -f='${db:Status-Abbrev}${Version}' ming-papyrus-workbench)" || return 1
++        if [[ "${office_status}" != "ii ${MING_QA_OFFICE_VERSION}" ||
++              ! -x "${CHROOT_DIR}/usr/bin/papyrus-workbench" ]]; then
++            log_error "QA Office workbench did not survive build finalization"
++            return 1
++        fi
++        local editor
++        for editor in libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-draw libreoffice-l10n-zh-cn; do
++            if ! chroot_exec dpkg-query -W -f='${db:Status-Abbrev}' "${editor}" | grep -qx 'ii '; then
++                log_error "Localized QA Office runtime missing: ${editor}"
++                return 1
++            fi
++        done
++    fi
++
+     log_info "Required Ming desktop runtime validation passed"
+ }
+ 
+@@ -4369,7 +4423,8 @@ stage_publish_artifacts() {
+     python3 - "${BUILD_SIDECAR}.partial" "${MING_OS_VERSION}" "${BUILD_ID}" \
+         "${BUILD_SOURCE_COMMIT}" "${BUILD_TIME_UTC}" "${iso_sha256}" \
+         "${iso_size}" "${MING_BUILD_PROFILE}" "${MING_BUILD_COMPRESSION}" \
+-        "${MING_SKIP_XIAHAI}" "${xiahai_sha256}" "${ota_key_present}" <<'PY'
++        "${MING_SKIP_XIAHAI}" "${xiahai_sha256}" "${ota_key_present}" \
++        "${MING_QA_OFFICE_SHA256}" "${MING_QA_OFFICE_VERSION}" <<'PY'
+ import json
+ import pathlib
+ import sys
+@@ -4384,6 +4439,8 @@ pathlib.Path(sys.argv[1]).write_text(json.dumps({
+     "xiahai_sha256": xiahai_sha256,
+     "xiahai_included": not skip_xiahai and xiahai_sha256 != "missing",
+     "ota_release_key_present": ota_key_present,
++    "qa_office_package_sha256": sys.argv[13] or None,
++    "qa_office_package_version": sys.argv[14] or None,
+     "release_eligible": (
+         sys.argv[8] == "release" and not skip_xiahai
+         and xiahai_sha256 != "missing" and ota_key_present
+diff --git a/modules/02_apps.sh b/modules/02_apps.sh
+index 2f7409e..629d6fa 100644
+--- a/modules/02_apps.sh
++++ b/modules/02_apps.sh
+@@ -2076,6 +2076,28 @@ Categories=System;Settings;
+ EOF
+ }
+ 
++# The workbench is an explicitly approved local artifact. Its runtime
++# dependencies and LibreOffice editors are resolved via normal signed APT.
++install_qa_office_workbench() {
++    local deb=/tmp/ming-build/qa-papyrus-workbench.deb package checksum
++    local editors=(libreoffice-writer libreoffice-calc libreoffice-impress
++        libreoffice-draw libreoffice-l10n-zh-cn)
++    [[ -f "${deb}" && ! -L "${deb}" ]] || return 1
++    checksum="$(sha256sum -- "${deb}")" || return 1
++    [[ "${checksum%% *}" == "${MING_QA_OFFICE_SHA256}" ]] || return 1
++    [[ "$(dpkg-deb -f "${deb}" Package)" == ming-papyrus-workbench &&
++       "$(dpkg-deb -f "${deb}" Version)" == "${MING_QA_OFFICE_VERSION}" &&
++       "$(dpkg-deb -f "${deb}" Architecture)" == all ]] || return 1
++    apt install -y --no-install-recommends "${deb}" "${editors[@]}" || return 1
++    for package in ming-papyrus-workbench "${editors[@]}"; do
++        dpkg-query -W -f='${db:Status-Abbrev}' "${package}" | grep -qx 'ii ' || return 1
++    done
++    [[ "$(dpkg-query -W -f='${Version}' ming-papyrus-workbench)" == "${MING_QA_OFFICE_VERSION}" ]] || return 1
++    [[ -x /usr/bin/papyrus-workbench && -x /usr/bin/libreoffice ]] || return 1
++    printf '[02_apps] QA Office workbench %s and localized editors are installed\n' \
++        "${MING_QA_OFFICE_VERSION}"
++}
++
+ # ======================== 主流程 ========================
+ 
+ main() {
+@@ -2094,6 +2116,9 @@ main() {
+     run_required_step install_firefox_esr || return 1
+     run_optional_step install_wechat
+     # Legacy contract marker: run_required_step install_papyrus || return 1
++    if [[ -n "${MING_QA_OFFICE_SHA256:-}" ]]; then
++        run_required_step install_qa_office_workbench || return 1
++    fi
+     if [[ "${MING_SKIP_XIAHAI:-0}" == "1" ]]; then
+         run_optional_step skip_xiahai
+     else
