@@ -67,22 +67,32 @@ def mode_chooser(text):
             and '继续安装' in t)
 
 
+def foreign_disk(text):
+    # The localized summary mixed /dev/vda with OCR's /devjvda for the same
+    # control. Treat either spelling as a disk reference when rejecting other
+    # targets; never allow the noisy spelling to prove the selected disk.
+    return re.search(r'/dev[/j](?:vd[b-z]|sd[a-z]|nvme[0-9]|mmcblk[0-9])', text) is not None
+
+
 def target_partition_page(text):
     t=norm(text)
     return (not reject_during_error(text) and '/dev/vda' in t
             and re.search(r'36(?:[.,]0{1,2})?(?:gib|gb)',t) is not None
-            and not re.search(r'/dev/(?:vd[b-z]|sd[a-z]|nvme[0-9])',t)
+            and not foreign_disk(t)
             and ('分区' in t or 'partition' in t)
             and ('下一步' in t or 'next' in t))
 
 
 def target_summary(text):
-    t=norm(text)
+    t = norm(text).translate(str.maketrans({'—': '-', '–': '-', '−': '-'}))
+    # The GTK plan wraps/kerning can swallow the separator before the slot.
+    # Accept only the two known renderings; both slots must still be proved.
+    slots = all(re.search(r'ming-root-?' + slot + r'(?=ming-|[^a-z]|$)', t) for slot in 'ab')
     return (not reject_during_error(text) and '/dev/vda' in t
-            and not re.search(r'/dev/(?:vd[b-z]|sd[a-z]|nvme[0-9])',t)
-            and all(label in t for label in ('ming-boot','ming-root-a','ming-root-b','ming-home'))
+            and not foreign_disk(t)
+            and all(label in t for label in ('ming-esp', 'ming-boot', 'ming-home'))
+            and slots
             and ('总览' in t or '概览' in t or '概要' in t or '摘要' in t or 'summary' in t))
-
 
 def installation_finished(text):
     t=norm(text)
@@ -102,9 +112,9 @@ if __name__ == '__main__':
     assert not mode_chooser('选择安装模式\n安装失败\n使用整块磁盘\n继续安装')
     assert target_partition_page('分区\n QEMU HARDDISK /dev/vda 36.00 GiB\n下一步')
     assert not target_partition_page('分区\n /dev/vda 36.00 GiB\n/dev/vdb\n下一步')
-    assert target_summary('概览 /dev/vda MING-BOOT MING-ROOT-A MING-ROOT-B MING-HOME')
-    assert not target_summary('概览 /dev/vda MING-BOOT MING-ROOT-A MING-HOME')
-    assert not target_summary('概览 /dev/vda MING-BOOT MING-ROOT-A MING-ROOT-B MING-HOME /dev/sda')
+    assert target_summary('概览 /dev/vda MING-ESP MING-BOOT MING-ROOT-A MING-ROOT-B MING-HOME')
+    assert not target_summary('概览 /dev/vda MING-ESP MING-BOOT MING-ROOT-A MING-HOME')
+    assert not target_summary('概览 /dev/vda MING-ESP MING-BOOT MING-ROOT-A MING-ROOT-B MING-HOME /dev/sda')
     assert installation_finished('安装完成\n现在重启')
     assert not installation_finished('安装完成\n错误详情')
     assert native_disk_boot('BdsDxe: starting Boot0004 "Ming OS" from PciRoot(0)')
@@ -119,4 +129,10 @@ if __name__ == '__main__':
             pass
         else:
             raise AssertionError('ambiguous or misplaced control was accepted')
-    print('15 stock installer proof-gate fixtures passed')
+    actual = '概览 Erase disk /dev/vda MING-ESP MING-BooT MING-ROOTA MING-ROOTB MING-HOME'
+    assert target_summary(actual)
+    assert not target_summary(actual.replace('MING-ROOTB', 'MING-ROOTBR'))
+    assert not target_summary(actual.replace('MING-ESP', ''))
+    assert not target_summary(actual + ' /devjvdb')
+    assert not target_summary(actual.replace('/dev/vda', '/devjvda'))
+    print('20 stock installer proof-gate fixtures passed')

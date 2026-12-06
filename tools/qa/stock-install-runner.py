@@ -75,7 +75,7 @@ class Guest:
                         print(f'MING_QA_INSTALL_PHASE {phase} frame={digest}: {text[:700]}',flush=True)
                         return text
             time.sleep(4)
-        raise RuntimeError(f'{phase}: no confirmed screen match; last OCR: {self.seen[:500]}')
+        raise RuntimeError(f'{phase}: no confirmed screen match; last OCR: {self.seen[:1600]}')
 
     def click_label(self,phase,labels,bottom_gate=0,double=False):
         frame=self.out/f'{phase}.ppm'
@@ -85,7 +85,10 @@ class Guest:
             ocr=subprocess.run(['tesseract',str(screen),'stdout','-l','chi_sim+eng','--psm','11','tsv'],
                                text=True,capture_output=True,timeout=40,check=True,env=env)
             return G.unique_control(G.tsv_lines(ocr.stdout),labels,w,h,int(h*bottom_gate))
-        x,y=locate(frame)
+        try:
+            x,y=locate(frame)
+        except (ValueError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(f'{phase}: cannot locate {labels}: {exc}; OCR: {self.seen[:900]}') from exc
         # Do not send a stale-coordinate click if the UI transitioned on its own.
         self.qmp.query('screendump',filename=str(self.shot))
         if ppm_dimensions(self.shot)!=(w,h):
