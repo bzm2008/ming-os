@@ -184,6 +184,33 @@ class Guest:
             if double:
                 time.sleep(0.09)
 
+    def start_stock_install(self,disk):
+        # Stock Calamares 3.3.14 supports the localized Install action Alt+I.
+        # Verify exact live disk+plan independently of the tiny label's OCR.
+        def allowed(text):
+            compact=G.norm(text)
+            return (G.target_summary(text) and 'erasedisk/dev/vda' in compact
+                    and 'installmingos' in compact and not G.confirmation_page(text))
+        recorded=(self.out/'target-summary.txt').read_text()
+        if not allowed(recorded):
+            raise RuntimeError('No recorded exact whole-disk Ming OS summary; no input sent')
+        self.qmp.query('screendump',filename=str(self.shot))
+        fresh=H.scan_frame(self.shot,11)
+        if fresh is None or not allowed(fresh):
+            fresh=H.scan_frame(self.shot,6)
+        if fresh is None or not allowed(fresh):
+            raise RuntimeError('Whole-disk summary changed; no input sent')
+        inserted=[entry['inserted'] for entry in self.qmp.query('query-block')
+                  if entry.get('inserted') and entry['inserted'].get('drv')=='qcow2']
+        if len(inserted)!=1 or inserted[0].get('ro') is not False:
+            raise RuntimeError('No unambiguous writable QCOW2 QA target; no input sent')
+        file=inserted[0].get('file') or inserted[0].get('image',{}).get('filename')
+        if not file or Path(file).resolve()!=disk:
+            raise RuntimeError('Unexpected attached QCOW2 QA target; no input sent')
+        self.qmp.query('send-key',keys=[{'type':'qcode','data':'alt'},
+                                       {'type':'qcode','data':'i'}],**{'hold-time':100})
+        print('MING_QA_STOCK_ACTION Alt+I on fresh validated whole-disk summary, sole QA disk',flush=True)
+
     def poweroff(self):
         if self.proc.poll() is None:
             self.qmp.query('system_powerdown')
@@ -293,7 +320,7 @@ def main():
         guest.wait_for('target-partition',G.target_partition_page,180)
         guest.click_label('target-partition',('下一步','Next'),0.45)
         guest.wait_for('target-summary',G.target_summary,120)
-        guest.click_label('target-summary',('安装','Install'),0.45)
+        guest.start_stock_install(disk)
         # Ming's stock blank-AB config uses prompt-install:false. Other
         # builds may show confirmation; never send another input while writing.
         state=guest.wait_for('post-intent',
