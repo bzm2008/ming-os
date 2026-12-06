@@ -9,6 +9,8 @@ on:
     branches:
       - master
       - integration/rc4-next
+      # Temporary target for the stacked recorder/CI draft.
+      - codex/ming-recorder-capture-studio
   workflow_dispatch:
 
 permissions:
