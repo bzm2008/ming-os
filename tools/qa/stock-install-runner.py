@@ -212,10 +212,7 @@ class Guest:
     def start_stock_install(self,disk):
         # Stock Calamares 3.3.14 supports the localized Install action Alt+I.
         # Verify exact live disk+plan independently of the tiny label's OCR.
-        def allowed(text):
-            compact=G.norm(text)
-            return (G.target_summary(text) and 'erasedisk/dev/vda' in compact
-                    and 'installmingos' in compact and not G.confirmation_page(text))
+        allowed=G.stock_erase_summary
         recorded=(self.out/'target-summary.txt').read_text()
         if not allowed(recorded):
             raise RuntimeError('No recorded exact whole-disk Ming OS summary; no input sent')

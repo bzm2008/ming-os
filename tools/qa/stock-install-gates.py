@@ -158,6 +158,23 @@ def target_summary(text):
             and slots
             and ('总览' in t or '概览' in t or '概要' in t or '摘要' in t or 'summary' in t))
 
+def stock_erase_summary(raw):
+    # The full-disk summary may OCR "Erase /dev/vda (vda)" as
+    # "Erase [dev|vda (vda)". Only allow that specific glyph pair with
+    # the repeated exact device. target_summary separately requires a
+    # clean /dev/vda, the ESP, boot, both root slots and home.
+    if not target_summary(raw) or confirmation_page(raw):
+        return False
+    text = raw.casefold()
+    if re.search(r'(?:/dev/|\[dev\|)\s*(?:vd(?!a\b)[a-z][a-z]*|sd[a-z]|nvme\d|mmcblk\d)', text):
+        return False
+    return re.search(
+        r'\berase\s+(?:disk\s*)?(?:/dev/vda(?:\s*\(vda\))?|\[dev\|vda\s*\(vda\))'
+        r'\s+and\s+install\s+ming\s*os\s+\d+(?:\.\d+){1,3}\b',
+        text,
+    ) is not None
+
+
 def installation_in_progress(raw):
     t=norm(raw)
     # Require actual executor UI plus a live disk/job verb, not preview.
