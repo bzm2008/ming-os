@@ -117,3 +117,17 @@ jobs:
           files=("$base/output"/*.iso)
           test "${#files[@]}" -eq 1
           python3 tools/qa/ming-fast-test-live.py "${files[0]}" "$base/live"
+
+      - name: Stock graphical installation and unplugged UEFI cold boot at 4 GiB
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/ming-image-qa"
+          test "$(df -B1 --output=avail "$base" | tail -1)" -ge 9500000000
+          shopt -s nullglob
+          images=("$base/output"/*.iso)
+          receipts=("$base/output"/*.build.json)
+          test "${#images[@]}" -eq 1
+          test "${#receipts[@]}" -eq 1
+          iso_sha=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["iso_sha256"])' "${receipts[0]}")
+          python3 tools/qa/stock-install-gates.py
+          python3 tools/qa/stock-install-runner.py "${images[0]}" "$base/stock-install" "$iso_sha"

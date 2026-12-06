@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""Stock UI install and native cold-boot evidence for a disposable offline 4 GiB VM.
+
+Not yet validated on the exact integrated candidate. The install action is
+blocked unless the UI recognizes one isolated 36 GiB disposable disk and the
+stock A/B layout. No commands modify Calamares or the guest filesystem.
+"""
+from contextlib import contextmanager
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+HERE = Path(__file__).resolve().parent
+G = load('stock_gates', HERE/'stock-install-gates.py')
+H = load('live_qmp', HERE/'ming-fast-test-live.py')
+
+
+def ppm_dimensions(ppm):
+    with ppm.open('rb') as frame:
+        if frame.readline().strip() != b'P6':
+            raise RuntimeError('Unexpected screenshot encoding')
+        fields = []
+        while len(fields) < 2:
+            line = frame.readline()
+            if not line:
+                raise RuntimeError('Incomplete screenshot header')
+            fields.extend(line.split(b'#',1)[0].split())
+        w,h=map(int,fields[:2])
+        if min(w,h)<200 or max(w,h)>4096:
+            raise RuntimeError(f'Unexpected screen dimensions {w}x{h}')
+        return w,h
+
+
+class Guest:
+    def __init__(self,qmp,out,proc):
+        self.qmp,self.out,self.proc=qmp,out,proc
+        self.shot=out/'current.ppm'
+        self.seen=''
+        self.predicates={}
+
+    def wait_for(self,phase,predicate,seconds):
+        deadline=time.monotonic()+seconds
+        previous=None
+        while time.monotonic()<deadline:
+            self.qmp.query('screendump',filename=str(self.shot))
+            with self.shot.open('rb') as frame:
+                digest=hashlib.file_digest(frame,'sha256').hexdigest()
+            if digest!=previous:
+                text=H.scan_frame(self.shot,11)
+                if text is not None:
+                    previous=digest
+                    self.seen=text
+                    if G.reject_during_error(text) and 'gnugrub' not in G.norm(text):
+                        raise RuntimeError(f'{phase}: unexpected error UI {text[:350]}')
+                    if predicate(text):
+                        self.predicates[phase]=predicate
+                        shutil.copyfile(self.shot,self.out/f'{phase}.ppm')
+                        (self.out/f'{phase}.txt').write_text(text+'\n')
+                        print(f'MING_QA_INSTALL_PHASE {phase} frame={digest}: {text[:700]}',flush=True)
+                        return text
+            time.sleep(4)
+        raise RuntimeError(f'{phase}: no confirmed screen match; last OCR: {self.seen[:500]}')
+
+    def click_label(self,phase,labels,bottom_gate=0,double=False):
+        frame=self.out/f'{phase}.ppm'
+        w,h=ppm_dimensions(frame)
+        env={**os.environ,'OMP_THREAD_LIMIT':'1','OMP_NUM_THREADS':'1'}
+        def locate(screen):
+            ocr=subprocess.run(['tesseract',str(screen),'stdout','-l','chi_sim+eng','--psm','11','tsv'],
+                               text=True,capture_output=True,timeout=40,check=True,env=env)
+            return G.unique_control(G.tsv_lines(ocr.stdout),labels,w,h,int(h*bottom_gate))
+        x,y=locate(frame)
+        # Do not send a stale-coordinate click if the UI transitioned on its own.
+        self.qmp.query('screendump',filename=str(self.shot))
+        if ppm_dimensions(self.shot)!=(w,h):
+            raise RuntimeError('Screen dimensions changed before the click')
+        current=H.scan_frame(self.shot,11)
+        if current is None or not self.predicates[phase](current):
+            raise RuntimeError('UI stage changed before the click; no input was sent')
+        nx,ny=locate(self.shot)
+        if abs(x-nx)>350 or abs(y-ny)>350:
+            raise RuntimeError('Control moved before the click; no input was sent')
+        x,y=nx,ny
+        for _ in range(2 if double else 1):
+            self.qmp.query('input-send-event',events=[
+                {'type':'abs','data':{'axis':'x','value':x}},
+                {'type':'abs','data':{'axis':'y','value':y}},
+                {'type':'btn','data':{'button':'left','down':True}},
+            ])
+            self.qmp.query('input-send-event',events=[
+                {'type':'btn','data':{'button':'left','down':False}},
+            ])
+            if double:
+                time.sleep(0.09)
+
+    def poweroff(self):
+        if self.proc.poll() is None:
+            self.qmp.query('system_powerdown')
+        if self.proc.wait(timeout=100)!=0:
+            raise RuntimeError('Guest did not exit normally after shutdown')
+
+
+def build_command(ova,iso,disk,code,variables):
+    return [
+        'qemu-system-x86_64','-machine','q35,accel=tcg','-cpu','max','-m','4096','-smp','4',
+        '-nic','none','-nodefaults','-no-reboot','-display','none','-device','virtio-vga',
+        '-device','qemu-xhci','-device','usb-tablet','-qmp','stdio',
+        '-serial',f'file:{ova/"serial.log"}',
+        '-drive',f'if=pflash,unit=0,format=raw,readonly=on,file={code}',
+        '-drive',f'if=pflash,unit=1,format=raw,file={variables}',
+        '-drive',f'file={disk},format=qcow2,if=virtio',
+        '-boot', 'order=d' if iso else 'order=c',
+    ] + (['-cdrom',str(iso)] if iso else [])
+
+
+@contextmanager
+def guest_session(out,iso,disk,code,variables):
+    out.mkdir(exist_ok=False)
+    command=build_command(out,iso,disk,code,variables)
+    with (out/'qemu.log').open('w') as log:
+        proc=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log)
+        qmp=H.QMP(proc)
+        try:
+            qmp.read(time.monotonic()+30)
+            qmp.query('qmp_capabilities')
+            memory=qmp.query('query-memory-size-summary')
+            if memory['base-memory']!=4096*1024**2 or memory.get('plugged-memory'):
+                raise RuntimeError(f'invalid memory topology {memory}')
+            (out/'hardware.json').write_text(json.dumps({
+                'ram_mib':4096,'firmware':'UEFI','network':'none','iso':bool(iso),
+                'disk':'single 36 GiB disposable qcow2','qmp_memory':memory,
+            })+'\n')
+            yield Guest(qmp,out,proc)
+        except BaseException:
+            print(f'{out.name} UEFI serial: '+H.tail(out/'serial.log'),file=sys.stderr)
+            print(f'{out.name} QEMU diagnostics: '+H.tail(out/'qemu.log'),file=sys.stderr)
+            raise
+        finally:
+            qmp.close()
+            if proc.poll() is None:
+                H.stop(proc)
+
+
+def contains(raw,*markers):
+    text=G.norm(raw)
+    return any(G.norm(x) in text for x in markers)
+
+
+def desktop_icon(raw):
+    return contains(raw,'安装 Ming OS','Install Ming OS') and contains(
+        raw,'回收站','文件管理器','File Manager','Trash','主目录',
+    )
+
+
+def main():
+    if len(sys.argv)!=4 or not re.fullmatch(r'[a-f0-9]{64}',sys.argv[3]):
+        raise SystemExit('Usage: stock-install-runner.py VERIFIED_ISO NEW_EVIDENCE_DIR ISO_SHA256')
+    iso=Path(sys.argv[1]).resolve(strict=True)
+    with iso.open('rb') as source:
+        if hashlib.file_digest(source,'sha256').hexdigest()!=sys.argv[3]:
+            raise SystemExit('ISO SHA-256 mismatch')
+    base=Path(sys.argv[2]).resolve()
+    if any(',' in str(p) for p in (base,iso)):
+        raise SystemExit('Invalid QEMU path')
+    base.mkdir(mode=0o700,exist_ok=False)
+    disk=base/'disposable.qcow2'
+    vars=base/'uefi-vars.fd'
+    fw=Path(os.environ.get('MING_QA_OVMF_DIR','/usr/share/OVMF'))
+    code=fw/'OVMF_CODE_4M.fd'
+    shutil.copyfile(fw/'OVMF_VARS_4M.fd',vars)
+    subprocess.run(['qemu-img','create','-f','qcow2',str(disk),'36G'],check=True)
+    with guest_session(base/'install',iso,disk,code,vars) as guest:
+        def optical_live(raw):
+            boot=base/'install/serial.log'
+            with boot.open('rb') as serial:
+                return b'UEFI QEMU DVD-ROM' in serial.read(65536) and H.is_desktop(raw)
+        text=guest.wait_for('live-entry',optical_live,720)
+        if not H.is_live_install_picker(text) and contains(text,'开始设置','开始使用','Get started'):
+            guest.click_label('live-entry',('开始设置','开始使用','Get started'))
+            guest.wait_for('live-network',lambda t:contains(t,'连接到网络') and contains(t,'跳过'),90)
+            guest.click_label('live-network',('跳过','暂时跳过','Skip'))
+            guest.wait_for('live-ready',lambda t:contains(t,'一切就绪','All set'),90)
+            guest.click_label('live-ready',('完成','开始使用','进入桌面','Done','Get started'))
+        # The default boot entry may already open the stock installer chooser.
+        # If the actual screen is still the desktop, open the installer once.
+        picker = lambda t: G.mode_chooser(t) or H.is_live_install_picker(t)
+        entry = guest.wait_for('installer-entry',lambda t:picker(t) or desktop_icon(t),120)
+        if not picker(entry):
+            guest.click_label('installer-entry',('安装 Ming OS','Install Ming OS'),double=True)
+        guest.wait_for('install-mode',picker,120)
+        guest.click_label('install-mode',('继续安装',),0.4)
+        guest.wait_for('target-partition',G.target_partition_page,180)
+        guest.click_label('target-partition',('下一步','Next'),0.45)
+        guest.wait_for('target-summary',G.target_summary,120)
+        guest.click_label('target-summary',('安装','Install'),0.45)
+        guest.wait_for('confirm-install',lambda t:contains(t,'现在安装','立即安装','Install now')
+                       and contains(t,'取消','Cancel','返回'),90)
+        guest.click_label('confirm-install',('现在安装','立即安装','Install now'),0.35)
+        guest.wait_for('complete',G.installation_finished,1800)
+        guest.poweroff()
+    with guest_session(base/'cold',None,disk,code,vars) as guest:
+        def installed_ready(t):
+            try:
+                serial=(base/'cold/serial.log').read_text(errors='replace')
+            except OSError:
+                return False
+            return G.native_disk_boot(serial) and (
+                (contains(t,'登录密码') and contains(t,'设置','首次'))
+                or (contains(t,'文件管理器','File Manager') and contains(t,'回收站','Trash','用户主目录'))
+            )
+        guest.wait_for('native-installed-ui',installed_ready,720)
+        guest.poweroff()
+    print('MING_QA_INSTALL_PROOF '+json.dumps({
+        'checked_iso_sha256':sys.argv[3], 'installed_blank_36g':True,'native_disk_uefi':True,
+        'guest_mib':4096,'network':'none','media_on_cold_boot':False,
+        'scope':'stock installation and installed boot UI; no app, account or hardware claim',
+    }),flush=True)
+
+
+if __name__=='__main__':
+    main()

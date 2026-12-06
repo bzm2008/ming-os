@@ -12,10 +12,23 @@ import sys
 import time
 
 
+def is_live_install_picker(raw):
+    # All three labels are emitted by the real stock chooser. OCR may miss
+    # its window title or corrupt a word in the banner, but never accept a
+    # bare install label, a GRUB menu, or installed-mode text alone.
+    text = re.sub(r'\s+', '', raw).casefold()
+    bad = ('gnugrub', 'uefiinteractiveshell', 'kernelpanic-notsyncing', '安装失败')
+    return not any(marker in text for marker in bad) and all(marker in text for marker in (
+        '当前为live模式', '请先选择安装方式', '使用整块磁盘', '保留双系统', '继续安装',
+    ))
+
+
 def is_desktop(raw):
     compressed = re.sub(r'\s+', '', raw).casefold()
     if any(token in compressed for token in ('gnugrub', 'uefiinteractiveshell', 'kernelpanic-notsyncing')):
         return False
+    if is_live_install_picker(raw):
+        return True
     if '欢迎使用mingos' in compressed and ('开始设置' in compressed or '开始使用' in compressed):
         return True
     if '连接到网络' in compressed and '跳过' in compressed:
@@ -154,7 +167,9 @@ def main():
                         'source': 'offline QMP screen + OCR and UEFI serial',
                         'guest_mib': 4096, 'network': 'none', 'target_disk': 'none',
                         'frame_sha256': sha, 'accelerator': accel,
+                        'screen': 'stock_live_install_picker' if is_live_install_picker(compact) else 'live_desktop_or_oobe',
                         'recognized_text': compact[:350],
+                        'optical_uefi_boot': True,
                     }
                     print('MING_QA_LIVE_PROOF '+json.dumps(proof,ensure_ascii=False),flush=True)
                     summary = os.environ.get('GITHUB_STEP_SUMMARY')
