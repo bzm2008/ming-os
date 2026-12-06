@@ -75,16 +75,19 @@ jobs:
           }
 
           # GTK3 and GTK4 cannot load into the same PyGObject process.
-          gtk3=(tests/test_taskbar_runtime.py tests/test_wallpaper_rendering.py)
+          gtk3=()
           tests=()
           for test_file in tests/test_*.py; do
             case "$test_file" in
-              "${gtk3[0]}"|"${gtk3[1]}") ;;
+              tests/test_taskbar_runtime.py|tests/test_wallpaper_rendering.py)
+                gtk3+=("$test_file") ;;
               *) tests+=("$test_file") ;;
             esac
           done
           run_tests "${tests[@]}"
-          run_tests "${gtk3[@]}"
+          if (( ${#gtk3[@]} )); then
+            run_tests "${gtk3[@]}"
+          fi
 
       - name: Compile Python
         run: /usr/bin/python3 -m py_compile assets/*.py tests/*.py
