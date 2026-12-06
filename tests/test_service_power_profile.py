@@ -61,6 +61,34 @@ class ServiceProfileContracts(unittest.TestCase):
         ):
             self.assertIn(marker, unit)
 
+    def test_build_gate_parses_the_shipped_timer_and_rejects_unscheduled_units(self):
+        import re
+
+        path = "etc/systemd/system/ming-service-profile.timer"
+        shipped = BASE.split("<< 'MINGSERVICEPROFILETIMER'", 1)[1].split(
+            "\nMINGSERVICEPROFILETIMER", 1
+        )[0]
+        function = BUILD.split("def validate_systemd_unit(", 1)[1].split("\nfstab =", 1)[0]
+        for timer, expected in (
+            (shipped, []),
+            (shipped.replace("OnActiveSec=20s", "OnCalendar=daily"), []),
+            (shipped.replace("OnActiveSec=20s", "OnStartupSec=10s"), []),
+            (shipped.replace("OnActiveSec=20s", "OnUnitInactiveSec=5min"), []),
+            (shipped.replace("OnActiveSec=20s", "# OnActiveSec=20s"), ["schedule"]),
+            (shipped.replace("OnActiveSec=20s", "OnActiveSec=  "), ["schedule"]),
+            (shipped.replace("OnActiveSec=20s", "OnActiveSec=20s\nOnCalendar="), ["schedule"]),
+            (shipped.replace("[Timer]\nOnActiveSec=20s", "OnActiveSec=20s\n[Timer]"), ["schedule"]),
+            (shipped.replace("[Timer]", "[Service]"), ["complete", "schedule"]),
+        ):
+            with self.subTest(timer=timer):
+                errors = []
+                env = {"require_file": lambda _path: timer, "errors": errors, "re": re}
+                exec("def validate_systemd_unit(" + function, env)
+                env["validate_systemd_unit"](path)
+                self.assertEqual(len(errors), len(expected), errors)
+                for error, marker in zip(errors, expected):
+                    self.assertIn(marker, error)
+
     def test_service_profile_script_cannot_fail_the_unit_by_its_last_command(self):
         script = BASE.split(
             "cat > /usr/local/sbin/ming-service-profile << 'MINGSERVICEPROFILE'", 1

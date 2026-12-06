@@ -2788,10 +2788,34 @@ def validate_systemd_unit(relative_path):
         if not re.search(r"^(CPUWeight|IOWeight|MemoryMax|TasksMax|StartupCPUWeight|StartupIOWeight)=.+$", text, flags=re.MULTILINE):
             errors.append(f"{relative_path} has no slice directive")
         return
-    if "[Timer]" in text:
-        if "[Unit]" not in text or "[Timer]" not in text:
+    if relative_path.endswith(".timer"):
+        section = None
+        has_unit = False
+        has_timer = False
+        schedules = set()
+        for raw in text.splitlines():
+            line = raw.strip()
+            if line.startswith("[") and line.endswith("]"):
+                section = line[1:-1]
+                has_unit |= section == "Unit"
+                has_timer |= section == "Timer"
+                continue
+            if section != "Timer" or line.startswith(("#", ";")):
+                continue
+            directive, separator, value = line.partition("=")
+            directive = directive.strip()
+            if separator and directive in {
+                "OnActiveSec", "OnBootSec", "OnStartupSec", "OnUnitActiveSec",
+                "OnUnitInactiveSec", "OnCalendar",
+            }:
+                if value.strip():
+                    schedules.add(directive)
+                else:
+                    # systemd treats an empty timer assignment as a reset.
+                    schedules.clear()
+        if not has_unit or not has_timer:
             errors.append(f"{relative_path} is not a complete systemd timer unit")
-        if not re.search(r"^(OnBootSec|OnCalendar|OnUnitActiveSec)=.+$", text, flags=re.MULTILINE):
+        if not schedules:
             errors.append(f"{relative_path} has no timer schedule directive")
         return
     if "[Unit]" not in text or "[Service]" not in text:
