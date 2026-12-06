@@ -3231,11 +3231,11 @@ case "${root_fstype}" in ""|overlay|tmpfs|squashfs) echo "ERROR: root filesystem
 }
 
 ensure_persistent_root_fstab() {
-    /usr/local/sbin/ming-installer-verify fstab --target "${target}" \
+    /usr/local/sbin/ming-installer-verify fstab --before-grub --target "${target}" \
         --uuid "${root_uuid}" --fstype "${root_fstype}"
 }
 
-/usr/local/sbin/ming-installer-verify boundary --target "${target}" || exit 30
+/usr/local/sbin/ming-installer-verify boundary --before-grub --target "${target}" || exit 30
 ensure_persistent_root_fstab || exit 30
 
 write_ota_ready_layout() {
@@ -4475,6 +4475,25 @@ mountpoint -q "${root}/run" || mount --bind /run "${root}/run"
 
 mkdir -p "${root}/boot/grub"
 
+# A fresh sysfs mount in the target chroot does not include the separate
+# efivarfs submount. Borrow the live kernel's mount for registration only.
+install_uefi_nvram_entry() (
+    local live_efivars=/sys/firmware/efi/efivars
+    local target_efivars="${root}${live_efivars}"
+    if [[ "$(findmnt -nro FSTYPE --mountpoint "${target_efivars}" 2>/dev/null)" != efivarfs ]]; then
+        [[ "$(findmnt -nro FSTYPE --mountpoint "${live_efivars}" 2>/dev/null)" == efivarfs ]] \
+            && [[ "$(findmnt -nro FSTYPE --mountpoint "${root}/sys" 2>/dev/null)" == sysfs ]] \
+            && [ -d "${target_efivars}" ] && ! mountpoint -q "${target_efivars}" || return 1
+        mount --bind "${live_efivars}" "${target_efivars}" || return 1
+        trap 'umount "${target_efivars}" || echo "WARN: could not unmount temporary target efivarfs" >&2' EXIT
+    fi
+    chroot "${root}" /usr/sbin/grub-install \
+        --target=x86_64-efi \
+        --efi-directory=/boot/efi \
+        --bootloader-id="Ming OS" \
+        --recheck
+)
+
 install_uefi_grub() {
     [ -d /sys/firmware/efi ] || return 1
     if [[ "${install_mode}" == "legacy_mbr" ]]; then
@@ -4503,11 +4522,7 @@ install_uefi_grub() {
     esac
     mkdir -p "${root}/boot/efi/EFI/Ming" "${root}/boot/efi/EFI/BOOT"
     if [ -x "${root}/usr/sbin/grub-install" ]; then
-        chroot "${root}" /usr/sbin/grub-install \
-            --target=x86_64-efi \
-            --efi-directory=/boot/efi \
-            --bootloader-id="Ming OS" \
-            --recheck || echo "WARN: UEFI NVRAM grub-install failed; keeping removable fallback"
+        install_uefi_nvram_entry || echo "WARN: UEFI NVRAM grub-install failed; keeping removable fallback"
         chroot "${root}" /usr/sbin/grub-install \
             --target=x86_64-efi \
             --efi-directory=/boot/efi \
