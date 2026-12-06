@@ -9,6 +9,8 @@ on:
     branches:
       - master
       - integration/rc4-next
+      # Temporary target for the stacked recorder/CI draft.
+      - codex/ming-recorder-capture-studio
   workflow_dispatch:
 
 permissions:
@@ -22,21 +24,73 @@ jobs:
   unit-and-contract-tests:
     name: unit-and-contract-tests
     runs-on: ubuntu-24.04
+    container: debian:13
     timeout-minutes: 20
     steps:
+      - name: Install Debian 13 test dependencies
+        shell: bash
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates git passwd util-linux desktop-file-utils rsync xz-utils \
+            python3 python3-pytest python3-aiohttp python3-websockets python3-yaml \
+            python3-gi python3-gi-cairo python3-dbus python3-mlt libmlt-data \
+            python3-docx python3-openpyxl python3-reportlab python3-pypdf \
+            gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gstreamer-1.0 \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            ffmpeg dbus-x11 xvfb xauth
+          useradd --create-home --shell /bin/bash ming-ci
+          install -d -m 0700 -o ming-ci -g ming-ci \
+            /home/ming-ci/tmp /home/ming-ci/runtime
+
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          persist-credentials: false
 
-      - name: Run unittest suite
-        run: python -m unittest discover -s tests
+      - name: Set up the Ming Agent Node runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.19.0'
+
+      - name: Install locked Ming Agent test dependencies
+        shell: bash
+        run: |
+          chown ming-ci:ming-ci apps/ming-agent apps/ming-agent/app-editor
+          for prefix in apps/ming-agent apps/ming-agent/app-editor; do
+            runuser -u ming-ci -- env HOME=/home/ming-ci PATH="$PATH" \
+              npm ci --prefix "$prefix" --ignore-scripts --no-audit --no-fund
+          done
+
+      - name: Run top-level unit and contract tests
+        shell: bash
+        run: |
+          run_tests() {
+            runuser -u ming-ci -- env \
+              -u XDG_CACHE_HOME -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME \
+              HOME=/home/ming-ci TMPDIR=/home/ming-ci/tmp PATH="$PATH" \
+              XDG_RUNTIME_DIR=/home/ming-ci/runtime PYTHONDONTWRITEBYTECODE=1 \
+              xvfb-run -a dbus-run-session -- /usr/bin/python3 -m pytest -q -rs \
+              -p no:cacheprovider "$@"
+          }
+
+          # GTK3 and GTK4 cannot load into the same PyGObject process.
+          gtk3=()
+          tests=()
+          for test_file in tests/test_*.py; do
+            case "$test_file" in
+              tests/test_taskbar_runtime.py|tests/test_wallpaper_rendering.py)
+                gtk3+=("$test_file") ;;
+              *) tests+=("$test_file") ;;
+            esac
+          done
+          run_tests "${tests[@]}"
+          if (( ${#gtk3[@]} )); then
+            run_tests "${gtk3[@]}"
+          fi
 
       - name: Compile Python
-        run: python -m py_compile assets/*.py tests/*.py
+        run: /usr/bin/python3 -m py_compile assets/*.py tests/*.py
 
       - name: Check Shell syntax
         shell: bash
@@ -48,14 +102,20 @@ jobs:
             -print0 | xargs -0 -r -n1 bash -n
 
       - name: Check whitespace
-        run: git diff --check
+        run: git -c safe.directory="$GITHUB_WORKSPACE" -C "$GITHUB_WORKSPACE" diff --check
 
       - name: Scan obvious credential markers
         shell: bash
         run: |
-          if git grep -n -I -E \
+          if git -c safe.directory="$GITHUB_WORKSPACE" -C "$GITHUB_WORKSPACE" grep -n -I -E \
             'BEGIN (RSA|OPENSSH|EC|DSA) PRIVATE KEY|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}' \
             -- ':!tests/fixtures/release-vault/**'; then
             echo "credential marker found outside test fixtures" >&2
             exit 1
+          else
+            result=$?
+            if (( result != 1 )); then
+              echo "credential scan could not read the checked-out repository" >&2
+              exit "$result"
+            fi
           fi

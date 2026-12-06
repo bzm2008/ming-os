@@ -31,9 +31,10 @@ def test_ming_argparse_consumers_have_image_install_rules():
         for rule in re.finditer(r'^[ \t]*install -m 0\d{3} "?([^"\s]+)"?[ \t]+"?([^"\s]+)', script, re.M):
             install, target = rule.groups()
             assets = []
+            variable = re.fullmatch(r"\$\{(\w+)\}", install)
             if install.startswith(("${asset_dir}/", "/tmp/ming-build/assets/")):
                 assets = [Path(install).name]
-            elif variable := re.fullmatch(r"\$\{(\w+)\}", install):
+            elif variable:
                 assets = re.findall(
                     rf'^\s*local {variable[1]}="?/tmp/ming-build/assets/([^"\s]+)', script, re.M,
                 )
@@ -49,7 +50,8 @@ def test_ming_argparse_consumers_have_image_install_rules():
         if re.search(r"^\s*from ming_argparse import\b", path.read_text(encoding="utf-8"), re.M)
     }
     assert consumers
-    assert not (missing := consumers - sources), f"Missing image install rules: {sorted(missing)}"
+    missing = consumers - sources
+    assert not missing, f"Missing image install rules: {sorted(missing)}"
 
     required_sbin = {
         (f"{name}.py", f"/usr/local/sbin/{name}") for name in (
@@ -58,4 +60,5 @@ def test_ming_argparse_consumers_have_image_install_rules():
         )
     }
     covered_sbin = {(asset, dest) for asset, dest in sbin_installs if asset in consumers}
-    assert not (missing := required_sbin - covered_sbin), f"Missing sbin consumer install rules: {sorted(missing)}"
+    missing = required_sbin - covered_sbin
+    assert not missing, f"Missing sbin consumer install rules: {sorted(missing)}"

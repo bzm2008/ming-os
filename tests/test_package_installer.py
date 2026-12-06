@@ -453,8 +453,6 @@ class PackageInstallerInstallTests(unittest.TestCase):
             )
             verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", "sample-app")
             list_files = ("dpkg-query", "-L", "sample-app")
-            refresh_local_desktops = (
-                "update-desktop-database", "/usr/local/share/applications")
             refresh_desktops = ("update-desktop-database", "/usr/share/applications")
             refresh_icons = ("gtk-update-icon-cache", "-f", "-t", "/usr/share/icons/hicolor")
             runner = FakeRunner({
@@ -462,7 +460,6 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 apt_install: [(100, "", "unmet dependencies"), (0, "", "")],
                 fix_dependencies: (0, "", ""),
                 verify: (0, "ii ", ""),
-                refresh_local_desktops: (0, "", ""),
                 refresh_desktops: (0, "", ""),
                 refresh_icons: (0, "", ""),
             })
@@ -471,6 +468,7 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 runner=runner,
                 uid_getter=lambda: 0,
                 log_path=pathlib.Path(directory) / "installer.log",
+                proxy_dir=pathlib.Path(directory) / "absent-proxy-desktops",
             )
             service._refresh_desktop_state = lambda: True
             result = service.install(package)
@@ -656,14 +654,11 @@ class PackageInstallerRepairTests(unittest.TestCase):
             )
             verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", "sample-app")
             list_files = ("dpkg-query", "-L", "sample-app")
-            refresh_local_desktops = (
-                "update-desktop-database", "/usr/local/share/applications")
             refresh_desktops = ("update-desktop-database", "/usr/share/applications")
             refresh_icons = ("gtk-update-icon-cache", "-f", "-t", "/usr/share/icons/hicolor")
             runner = FakeRunner({
                 reinstall: (0, "", ""),
                 verify: (0, "ii ", ""),
-                refresh_local_desktops: (0, "", ""),
                 refresh_desktops: (0, "", ""),
                 refresh_icons: (0, "", ""),
             })
@@ -672,6 +667,7 @@ class PackageInstallerRepairTests(unittest.TestCase):
                 runner=runner,
                 uid_getter=lambda: 0,
                 log_path=pathlib.Path(directory) / "installer.log",
+                proxy_dir=pathlib.Path(directory) / "absent-proxy-desktops",
             )
             service._refresh_desktop_state = lambda: True
             result = service.repair("sample-app")
