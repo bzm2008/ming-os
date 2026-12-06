@@ -413,14 +413,7 @@ def main():
                 serial=(base/'cold/serial.log').read_text(errors='replace')
             except OSError:
                 return False
-            if not G.native_disk_boot(serial) or contains(t,'当前为 Live 模式','请先选择安装方式'):
-                return False
-            return (
-                (contains(t,'登录密码') and contains(t,'设置','首次'))
-                or (contains(t,'设置账户') and contains(t,'显示名称') and contains(t,'本机管理员密码'))
-                or (contains(t,'欢迎使用 Ming OS') and contains(t,'开始设置'))
-                or (contains(t,'文件管理器','File Manager') and contains(t,'回收站','Trash','用户主目录'))
-            )
+            return G.native_disk_boot(serial) and G.installed_desktop_ready(t)
         guest.wait_for('native-installed-ui',installed_ready,720)
         with (base/'cold/native-installed-ui.ppm').open('rb') as native_picture:
             native_digest=hashlib.file_digest(native_picture,'sha256').hexdigest()

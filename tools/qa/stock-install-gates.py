@@ -212,6 +212,26 @@ def installation_finished(text):
     return stock or other
 
 
+def installed_desktop_ready(raw):
+    t = norm(raw)
+    if reject_during_error(raw) or any(marker in t for marker in (
+        '当前为live模式', '请先选择安装方式', 'gnugrub', 'uefiinteractiveshell',
+        'kernelpanic', 'rebootandselectproperbootdevice',
+    )):
+        return False
+    password_intro = all(marker in t for marker in (
+        '系统安全窗口创建本机管理员密码', '显示名称', '开机仍会自动进入',
+        'ming设置', 'ming文件',
+    ))
+    return password_intro or (
+        ('登录密码' in t and ('设置' in t or '首次' in t))
+        or all(marker in t for marker in ('设置账户', '显示名称', '本机管理员密码'))
+        or ('欢迎使用mingos' in t and '开始设置' in t)
+        or (('文件管理器' in t or 'filemanager' in t)
+            and any(marker in t for marker in ('回收站', 'trash', '用户主目录')))
+    )
+
+
 def native_disk_boot(serial):
     # A positive firmware 'starting' message is required. Merely finding an
     # entry in NVRAM or reaching an ISO boot menu is not native disk proof.
