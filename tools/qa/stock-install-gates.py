@@ -18,7 +18,7 @@ class TextLine:
     minimum_confidence: float
 
 
-def tsv_lines(tsv):
+def tsv_lines(tsv, words=False):
     groups = defaultdict(list)
     for row in csv.DictReader(io.StringIO(tsv), delimiter='\t'):
         if row.get('level') != '5' or not row.get('text', '').strip():
@@ -32,6 +32,9 @@ def tsv_lines(tsv):
             continue
         key = tuple(row[key] for key in ('page_num', 'block_num','par_num','line_num'))
         groups[key].append((x, y, x+w, y+h, conf, row['text']))
+    if words:
+        return [TextLine(word, (x1,y1,x2,y2),conf)
+                for group in groups.values() for x1,y1,x2,y2,conf,word in group]
     return [
         TextLine(' '.join(p[5] for p in group),
                  (min(p[0] for p in group), min(p[1] for p in group),
@@ -41,18 +44,46 @@ def tsv_lines(tsv):
     ]
 
 
-def unique_control(lines, labels, width, height, anchor_y=0):
-    canonical = set(map(norm, labels))
+class AmbiguousControl(ValueError):
+    pass
+
+
+def button_label(text):
+    return re.sub(r'[(（][a-z][)）]$', '', norm(text))
+
+
+def unique_control(lines, labels, width, height, anchor_y=0, transform=None):
+    canonical = set(map(button_label, labels))
     matches = []
     for line in lines:
-        x1,y1,x2,y2 = line.bounds
-        if (norm(line.text) in canonical and line.minimum_confidence >= 45
+        x1,y1,x2,y2 = transform(line.bounds) if transform else line.bounds
+        if (button_label(line.text) in canonical and line.minimum_confidence >= 45
                 and 0 <= x1 < x2 <= width and anchor_y <= y1 < y2 <= height):
             matches.append(((x1+x2)/2, (y1+y2)/2))
-    if len(matches) != 1:
-        raise ValueError(f'expected one on-screen control, found {len(matches)}')
+    if len(matches) > 1:
+        raise AmbiguousControl(f'expected one on-screen control, found {len(matches)}')
+    if not matches:
+        raise ValueError('no matching on-screen control')
     x,y = matches[0]
     return round(x*32767/(width-1)), round(y*32767/(height-1))
+
+
+def summary_button_tokens(lines, words):
+    # If the borders/mnemonic confused the OCR segmenter, require the
+    # exact action word in the actual button row, between Back and Cancel.
+    back=[line for line in lines if button_label(line.text) in {'后退','返回','back'}
+          and line.minimum_confidence>=45]
+    cancel=[line for line in lines if button_label(line.text) in {'取消','cancel'}
+            and line.minimum_confidence>=45]
+    if len(back)!=1 or len(cancel)!=1:
+        return []
+    b,c=back[0].bounds,cancel[0].bounds
+    mid=lambda bounds:(bounds[1]+bounds[3])/2
+    slack=max(b[3]-b[1],c[3]-c[1])
+    if abs(mid(b)-mid(c))>slack/2:
+        return []
+    return [word for word in words if b[2]<word.bounds[0]<word.bounds[2]<c[0]
+            and abs(mid(word.bounds)-mid(b))<=slack/2 and abs(mid(word.bounds)-mid(c))<=slack/2]
 
 
 def reject_during_error(text):
@@ -135,4 +166,17 @@ if __name__ == '__main__':
     assert not target_summary(actual.replace('MING-ESP', ''))
     assert not target_summary(actual + ' /devjvdb')
     assert not target_summary(actual.replace('/dev/vda', '/devjvda'))
-    print('20 stock installer proof-gate fixtures passed')
+    assert button_label('安 装（I）') == '安装'
+    assert button_label('Install(I)') == 'install'
+    assert button_label('安装 (12)') != '安装'
+    button_scaled=TextLine('安 装 (I)', (120,100,180,140),94)
+    assert unique_control([button_scaled], ['安装'], 1024,768,400,
+                          lambda b: (b[0]//2,b[1]//2+500,b[2]//2,b[3]//2+500)) == (2402,23924)
+    back = TextLine('后退(B)', (100,100,140,130),95)
+    cancel = TextLine('取消(C)', (220,100,260,130),95)
+    same_row = TextLine('安装', (160,100,200,130),95)
+    unrelated = TextLine('安装', (160,70,195,99),95)
+    assert summary_button_tokens([back,cancel],[same_row,unrelated]) == [same_row]
+    assert summary_button_tokens([cancel],[same_row]) == []
+    assert summary_button_tokens([back,cancel,cancel],[same_row]) == []
+    print('27 stock installer proof-gate fixtures passed')

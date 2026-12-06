@@ -6,6 +6,7 @@ blocked unless the UI recognizes one isolated 36 GiB disposable disk and the
 stock A/B layout. No commands modify Calamares or the guest filesystem.
 """
 from contextlib import contextmanager
+from PIL import Image, ImageOps
 import hashlib
 import importlib.util
 import json
@@ -57,14 +58,18 @@ class Guest:
     def wait_for(self,phase,predicate,seconds):
         deadline=time.monotonic()+seconds
         previous=None
+        scans=0
         while time.monotonic()<deadline:
             self.qmp.query('screendump',filename=str(self.shot))
             with self.shot.open('rb') as frame:
                 digest=hashlib.file_digest(frame,'sha256').hexdigest()
             if digest!=previous:
-                text=H.scan_frame(self.shot,11)
+                previous=digest
+                scans=0
+            if scans<2:
+                scans+=1
+                text=H.scan_frame(self.shot,11 if scans==1 else 6)
                 if text is not None:
-                    previous=digest
                     self.seen=text
                     if G.reject_during_error(text) and 'gnugrub' not in G.norm(text):
                         raise RuntimeError(f'{phase}: unexpected error UI {text[:350]}')
@@ -81,10 +86,50 @@ class Guest:
         frame=self.out/f'{phase}.ppm'
         w,h=ppm_dimensions(frame)
         env={**os.environ,'OMP_THREAD_LIMIT':'1','OMP_NUM_THREADS':'1'}
+        def read_controls(source, mode):
+            ocr=subprocess.run(['tesseract',str(source),'stdout','-l','chi_sim+eng','--psm',str(mode),
+                                '-c','tessedit_create_tsv=1'],
+                               text=True,capture_output=True,timeout=30,check=True,env=env)
+            return ocr.stdout
+        def point(tsv, anchor, transform=None):
+            lines=G.tsv_lines(tsv)
+            try:
+                return G.unique_control(lines,labels,w,h,anchor,transform)
+            except G.AmbiguousControl:
+                raise
+            except ValueError:
+                if phase!='target-summary':
+                    raise
+                candidates=G.summary_button_tokens(lines,G.tsv_lines(tsv,words=True))
+                return G.unique_control(candidates,labels,w,h,anchor,transform)
         def locate(screen):
-            ocr=subprocess.run(['tesseract',str(screen),'stdout','-l','chi_sim+eng','--psm','11','tsv'],
-                               text=True,capture_output=True,timeout=40,check=True,env=env)
-            return G.unique_control(G.tsv_lines(ocr.stdout),labels,w,h,int(h*bottom_gate))
+            anchor=int(h*bottom_gate)
+            misses=[]
+            try:
+                return point(read_controls(screen,11),anchor)
+            except G.AmbiguousControl:
+                raise
+            except (ValueError,subprocess.TimeoutExpired) as exc:
+                misses.append(str(exc))
+            # Qt renders some localized buttons too small for full-frame OCR.
+            # Process only the allowed band; translate back to the current
+            # QMP frame. No fixed click coordinates or unrecognized labels.
+            cropped=self.out/'controls.png'
+            with Image.open(screen) as image:
+                band=ImageOps.autocontrast(image.crop((0,anchor,w,h)).convert('L'))
+                band.resize((w*2,(h-anchor)*2),Image.Resampling.LANCZOS).save(cropped)
+            to_screen=lambda b: (b[0]//2,b[1]//2+anchor,(b[2]+1)//2,(b[3]+1)//2+anchor)
+            for mode in (11,6,12):
+                try:
+                    tsv=read_controls(cropped,mode)
+                    return point(tsv,anchor,to_screen)
+                except G.AmbiguousControl:
+                    raise
+                except (ValueError,subprocess.TimeoutExpired) as exc:
+                    misses.append(str(exc))
+                    if isinstance(exc,ValueError):
+                        print(f'{phase}: OCR mode {mode} controls: '+repr([line.text for line in G.tsv_lines(tsv)][-26:]),flush=True)
+            raise ValueError(f'no unique control across full frame and crop: {misses}')
         try:
             x,y=locate(frame)
         except (ValueError, subprocess.SubprocessError) as exc:
@@ -94,6 +139,8 @@ class Guest:
         if ppm_dimensions(self.shot)!=(w,h):
             raise RuntimeError('Screen dimensions changed before the click')
         current=H.scan_frame(self.shot,11)
+        if current is None or not self.predicates[phase](current):
+            current=H.scan_frame(self.shot,6)
         if current is None or not self.predicates[phase](current):
             raise RuntimeError('UI stage changed before the click; no input was sent')
         nx,ny=locate(self.shot)
@@ -223,8 +270,12 @@ def main():
                 serial=(base/'cold/serial.log').read_text(errors='replace')
             except OSError:
                 return False
-            return G.native_disk_boot(serial) and (
+            if not G.native_disk_boot(serial) or contains(t,'当前为 Live 模式','请先选择安装方式'):
+                return False
+            return (
                 (contains(t,'登录密码') and contains(t,'设置','首次'))
+                or (contains(t,'设置账户') and contains(t,'显示名称') and contains(t,'本机管理员密码'))
+                or (contains(t,'欢迎使用 Ming OS') and contains(t,'开始设置'))
                 or (contains(t,'文件管理器','File Manager') and contains(t,'回收站','Trash','用户主目录'))
             )
         guest.wait_for('native-installed-ui',installed_ready,720)
