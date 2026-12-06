@@ -113,8 +113,6 @@ class Capture:
     pipeline_description = staticmethod(capture_pipeline)
 
     def _configure_preview(self, pipeline):
-        if not self.profile.drop_only:
-            return
         # Throttle before conversion without imposing preview caps on the
         # shared source/recording branch. Tee and queues still retain PTS.
         gate = pipeline.get_by_name('preview_gate')
@@ -193,7 +191,7 @@ class Capture:
             if self.cancel_event.is_set():
                 raise CaptureCancelled()
             audio = self.audio_description()
-            encoder = Encoder(output.path, audio=bool(audio), variable_rate=self.profile.drop_only)
+            encoder = Encoder(output.path, audio=bool(audio), variable_rate=True)
             pipeline = Gst.parse_launch(
                 self.pipeline_description(source, audio, encoder.process.stdin.fileno(), self.profile.key)
             )
