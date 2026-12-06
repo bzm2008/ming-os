@@ -1,6 +1,10 @@
 """Regression contracts for boot-service and power-profile tuning."""
 
+import os
 import pathlib
+import subprocess
+import shutil
+import tempfile
 import unittest
 
 
@@ -29,9 +33,18 @@ class ServiceProfileContracts(unittest.TestCase):
             "cat > /etc/systemd/system/ming-service-profile.service << 'MINGSERVICEPROFILESVC'",
             1,
         )[1].split("MINGSERVICEPROFILESVC", 1)[0]
-        self.assertIn("After=local-fs.target", unit)
-        self.assertIn("Before=display-manager.service", unit)
+        self.assertIn("After=local-fs.target graphical.target", unit)
+        self.assertNotIn("Before=display-manager.service", unit)
         self.assertNotIn("network-online.target", unit)
+        self.assertNotIn("WantedBy=", unit)
+        timer = BASE.split("cat > /etc/systemd/system/ming-service-profile.timer << 'MINGSERVICEPROFILETIMER'", 1)[1].split("\nMINGSERVICEPROFILETIMER", 1)[0]
+        self.assertIn("OnActiveSec=", timer)
+        self.assertIn("Unit=ming-service-profile.service", timer)
+        self.assertIn("WantedBy=timers.target", timer)
+        self.assertNotIn("systemctl enable ming-service-profile.service", BASE)
+        self.assertIn("ln -sfn ../ming-service-profile.timer", BASE)
+        self.assertIn("etc/systemd/system/timers.target.wants/ming-service-profile.timer", BUILD)
+        self.assertIn("rootfs_resolved_path(profile_timer_wants)", BUILD)
         # The transient live medium must not run the persistent service policy
         # (the 2026-10-04 VM run reported this unit failed at first boot).
         # Widened to every live marker the repo recognises (adversarial audit C).
@@ -57,6 +70,147 @@ class ServiceProfileContracts(unittest.TestCase):
         # Type=oneshot inherits the script's exit status, so success must be
         # explicit instead of depending on whichever command runs last.
         self.assertIn("exit 0", apply_branch)
+
+    @staticmethod
+    def profile_script():
+        return BASE.split(
+            "cat > /usr/local/sbin/ming-service-profile << 'MINGSERVICEPROFILE'",
+            1,
+        )[1].split("\nMINGSERVICEPROFILE", 1)[0]
+
+    def run_profile(self, *, wwan=False, keep=False, serial=False, failure="", expected_exit=0):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            trace = root / "trace"
+            log = root / "policy.log"
+            script = self.profile_script().replace(
+                "LOG=/var/log/ming-service-profile.log",
+                'LOG="$POLICY_LOG"',
+            ).replace("CONFIG=/etc/default/ming-os", 'CONFIG="$POLICY_CONFIG"')
+            script = script.replace(
+                '\nload_config\ncase "${MODE}"',
+                """
+wwan_present() { [[ "$TEST_WWAN" == 1 ]]; }
+pgrep() { return 1; }
+
+load_config
+case "${MODE}" """.rstrip(),
+                1,
+            )
+            if wwan is None:
+                script = script.replace('wwan_present() { [[ "$TEST_WWAN" == 1 ]]; }\n', "")
+                script = script.replace(
+                    "for path in /dev/cdc-wdm* /sys/class/net/wwan* /sys/class/net/*/wwan /sys/class/net/*/device/wwan*;",
+                    'for path in "$POLICY_CONFIG".absent.*;',
+                )
+                for name, body in {
+                    "nmcli": "trap '' TERM; while true; do sleep 30; done",
+                    "lspci": "echo 'WWAN adapter (QA fixture)'",
+                    "lsusb": "exit 1",
+                }.items():
+                    tool = root / name
+                    tool.write_text(f'#!/bin/bash\nprintf "%s\\n" {name} >> "$POLICY_TRACE"\n{body}\n')
+                    tool.chmod(0o755)
+            fake = root / "systemctl"
+            fake.write_text("""#!/bin/bash
+printf '%s\\n' "$*" >> "$POLICY_TRACE"
+case "$* $TEST_FAILURE" in
+    *'start ModemManager.service modem-start') exit 1 ;;
+    *'start serial-getty@ttyS0.service serial-start') exit 1 ;;
+    *'start cups.socket hung-cups')
+        trap '' TERM
+        while true; do sleep 30; done
+        ;;
+esac
+""")
+            fake.chmod(0o755)
+            env = {
+                **os.environ, "PATH": f"{root}:{os.environ['PATH']}", "POLICY_TRACE": str(trace), "POLICY_LOG": str(log),
+                "POLICY_CONFIG": str(root / "nonexistent"),
+                "MING_KEEP_MODEMMANAGER": str(int(keep)), "MING_DEBUG_SERIAL": str(int(serial)),
+                "TEST_WWAN": str(int(bool(wwan))), "TEST_FAILURE": failure,
+            }
+            result = subprocess.run(
+                ["bash", "-s", "apply"], input=script, env=env, text=True,
+                capture_output=True, timeout=7,
+            )
+            self.assertEqual(result.returncode, expected_exit, result.stderr)
+            return trace.read_text().splitlines(), log.read_text()
+
+    def test_default_profile_starts_only_the_cups_socket(self):
+        operations, _ = self.run_profile()
+        self.assertEqual(operations, ["--no-block start cups.socket"])
+
+    def test_wwan_hardware_or_explicit_opt_in_queues_start_without_waiting(self):
+        for wwan, keep in ((True, False), (False, True)):
+            with self.subTest(wwan=wwan, keep=keep):
+                operations, _ = self.run_profile(wwan=wwan, keep=keep, serial=True)
+                self.assertEqual(operations, [
+                    "--no-block start cups.socket",
+                    "--no-block start ModemManager.service",
+                    "--no-block start serial-getty@ttyS0.service",
+                ])
+
+    def test_term_resistant_network_probe_falls_back_to_pci_then_activates_modem(self):
+        operations, _ = self.run_profile(wwan=None)
+        self.assertEqual(operations, [
+            "--no-block start cups.socket", "nmcli", "lspci",
+            "--no-block start ModemManager.service",
+        ])
+
+    def test_term_resistant_socket_request_is_killed_and_opt_in_requests_continue(self):
+        operations, log = self.run_profile(keep=True, serial=True, failure="hung-cups", expected_exit=1)
+        self.assertEqual(operations, [
+            "--no-block start cups.socket",
+            "--no-block start ModemManager.service",
+            "--no-block start serial-getty@ttyS0.service",
+        ])
+        self.assertIn("systemctl start cups.socket failed (exit 137)", log)
+        self.assertIn("optional service profile incomplete", log)
+        self.assertNotIn("start requests submitted", log)
+
+    def test_non_timeout_start_request_failures_are_not_hidden(self):
+        for failure, unit, flags in (
+            ("modem-start", "ModemManager.service", {"keep": True}),
+            ("serial-start", "serial-getty@ttyS0.service", {"serial": True}),
+        ):
+            with self.subTest(failure=failure):
+                operations, log = self.run_profile(failure=failure, expected_exit=1, **flags)
+                self.assertIn(f"--no-block start {unit}", operations)
+                self.assertIn(f"systemctl start {unit} failed (exit 1)", log)
+                self.assertNotIn("start requests submitted", log)
+
+    @unittest.skipUnless(shutil.which("systemctl"), "systemctl unavailable")
+    def test_offline_bake_restores_cups_also_socket_without_enabling_daemons(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            system = root / "etc/systemd/system"
+            system.mkdir(parents=True)
+            for name, unit in {
+                "cups.service": "[Service]\nExecStart=/bin/true\n[Install]\nWantedBy=multi-user.target\nAlso=cups.socket",
+                "cups.socket": "[Socket]\nListenStream=localhost:631\n[Install]\nWantedBy=sockets.target",
+                "cups-browsed.service": "[Service]\nExecStart=/bin/true\n[Install]\nWantedBy=multi-user.target",
+                "ModemManager.service": "[Service]\nExecStart=/bin/true\n[Install]\nWantedBy=multi-user.target",
+                "serial-getty@.service": "[Service]\nExecStart=/bin/true\n[Install]\nWantedBy=getty.target",
+            }.items():
+                (system / name).write_text(unit + "\n")
+            setup = subprocess.run(
+                ["systemctl", f"--root={root}", "enable", "cups.service", "cups-browsed.service",
+                 "ModemManager.service", "serial-getty@ttyS0.service"],
+                text=True, capture_output=True, timeout=3,
+            )
+            self.assertEqual(setup.returncode, 0, setup.stderr)
+            self.assertTrue((system / "sockets.target.wants/cups.socket").is_symlink())
+            function = BASE.split("bake_service_profile_links() {", 1)[1].split("\n}\n", 1)[0]
+            result = subprocess.run(
+                ["bash", "-s", str(root)], input="bake_service_profile_links() {" + function +
+                '\n}\nbake_service_profile_links "$1"\n', text=True, capture_output=True, timeout=3,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue((system / "sockets.target.wants/cups.socket").is_symlink())
+            self.assertIn("Removed", result.stderr)
+            self.assertFalse(list((system / "multi-user.target.wants").glob("*.service")))
+            self.assertFalse(list((system / "getty.target.wants").glob("*.service")))
 
     def test_bluetooth_mechanism_is_gated_on_adapter_presence(self):
         """No adapter must mean "skipped", not "failed" (2026-10-04 VM run)."""
@@ -110,14 +264,11 @@ class ServiceProfileContracts(unittest.TestCase):
 
     def test_optional_daemons_are_on_demand_and_not_a_graphical_boot_gate(self):
         for marker in (
-            "systemctl disable --now cups.service cups-browsed.service",
-            "avahi-daemon.service",
-            "saned.service saned.socket",
-            "systemctl enable cups.socket",
-            "ming-service-profile.service",
-            "WantedBy=multi-user.target",
+            "systemctl --root=", "enable cups.socket", "avahi-daemon.service", "saned.service saned.socket",
         ):
             self.assertIn(marker, BASE)
+        self.assertIn("queue_service_start cups.socket", self.profile_script())
+        self.assertNotIn("queue_service_start cups.service", self.profile_script())
         self.assertNotIn("ExecStart=/usr/bin/nm-online -s -q -t 60", BASE)
         self.assertNotIn("ExecStart=/usr/bin/nm-online -s -q --timeout=5", BASE)
 
@@ -177,18 +328,18 @@ class ServiceProfileContracts(unittest.TestCase):
             1,
         )[1].split("MINGSERVICEPROFILE", 1)[0]
         self.assertIn("MING_KEEP_MODEMMANAGER", profile)
-        self.assertIn("systemctl enable --now ModemManager.service", profile)
-        self.assertIn("systemctl disable --now ModemManager.service", profile)
+        self.assertIn("queue_service_start ModemManager.service", profile)
+        self.assertNotIn("systemctl --no-reload", profile)
 
-    def test_wwan_detection_probes_are_bounded_before_display_manager(self):
+    def test_wwan_detection_probes_are_bounded(self):
         profile = BASE.split(
             "cat > /usr/local/sbin/ming-service-profile << 'MINGSERVICEPROFILE'",
             1,
         )[1].split("MINGSERVICEPROFILE", 1)[0]
         for marker in (
-            "timeout --foreground 2s nmcli",
-            "timeout --foreground 2s lspci",
-            "timeout --foreground 2s lsusb",
+            "timeout --kill-after=1s 2s nmcli",
+            "timeout --kill-after=1s 2s lspci",
+            "timeout --kill-after=1s 2s lsusb",
         ):
             self.assertIn(marker, profile)
 

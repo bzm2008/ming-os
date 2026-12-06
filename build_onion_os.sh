@@ -3430,12 +3430,10 @@ for helper in [
 
 service_profile = require_file("usr/local/sbin/ming-service-profile", "status --json")
 for marker in [
-    "MING_KEEP_MODEMMANAGER", "/dev/cdc-wdm", "timeout --foreground 2s nmcli",
-    "timeout --foreground 2s lspci", "timeout --foreground 2s lsusb",
-    "systemctl enable --now ModemManager.service",
-    "systemctl disable --now ModemManager.service",
-    "systemctl enable cups.socket", "cups-browsed.service", "avahi-daemon.service",
-    "saned.service saned.socket", "serial-getty@ttyS0.service", "pgrep",
+    "MING_KEEP_MODEMMANAGER", "/dev/cdc-wdm", "timeout --kill-after=1s 2s nmcli",
+    "timeout --kill-after=1s 2s lspci", "timeout --kill-after=1s 2s lsusb",
+    'systemctl --no-block start "$@"', "queue_service_start cups.socket",
+    "queue_service_start ModemManager.service", "queue_service_start serial-getty@ttyS0.service", "pgrep",
 ]:
     if marker not in service_profile:
         errors.append(f"ming-service-profile missing service-policy marker {marker}")
@@ -3458,9 +3456,28 @@ for relative_path in [
     validate_generated_executable(relative_path, "bash")
 for relative_path in [
     "etc/systemd/system/ming-service-profile.service",
+    "etc/systemd/system/ming-service-profile.timer",
     "etc/systemd/system/ming-power-profile.service",
 ]:
     validate_systemd_unit(relative_path)
+profile_service = require_file("etc/systemd/system/ming-service-profile.service", "ConditionKernelCommandLine=!boot=live")
+if re.search(r"\bsystemctl[^\n]*(?:\benable\b|\bdisable\b|\bstop\b)", service_profile):
+    errors.append("optional service boot profile must not churn runtime unit links or stop services")
+cups_socket_wants = "etc/systemd/system/sockets.target.wants/cups.socket"
+cups_socket_path = rootfs_resolved_path(cups_socket_wants)
+if (not (root / cups_socket_wants).is_symlink() or cups_socket_path is None
+        or cups_socket_path.name != "cups.socket" or not cups_socket_path.is_file()):
+    errors.append("cups.socket must remain enabled for on-demand printing")
+profile_timer = require_file("etc/systemd/system/ming-service-profile.timer", "OnActiveSec=20s")
+profile_timer_wants = "etc/systemd/system/timers.target.wants/ming-service-profile.timer"
+if (not (root / profile_timer_wants).is_symlink()
+        or rootfs_resolved_path(profile_timer_wants) != root / "etc/systemd/system/ming-service-profile.timer"):
+    errors.append("ming-service-profile.timer must be enabled under system timers.target")
+if ("Unit=ming-service-profile.service" not in profile_timer or "WantedBy=timers.target" not in profile_timer
+        or "After=local-fs.target graphical.target" not in profile_service
+        or "Before=display-manager.service" in profile_service
+        or os.path.lexists(root / "etc/systemd/system/multi-user.target.wants/ming-service-profile.service")):
+    errors.append("optional service profile must be triggered by its timer without gating login")
 for relative_path, marker in [
     ("etc/systemd/system/ming-rfkill.service", "After=NetworkManager.service"),
     ("etc/systemd/system/ming-device-tune.service", "After=local-fs.target"),
