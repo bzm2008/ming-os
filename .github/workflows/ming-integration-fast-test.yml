@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 155
     env:
       DEBIAN_IMAGE: debian@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
-      CANDIDATE_SOURCE: 2479644d2bcef8a838f9c2e082074693b1b09092
+      CANDIDATE_SOURCE: afdc20a42e789f78cfc0d8ade0dfaff5523f4aec
       OFFICE_VERSION: 0.1.0~preview6qa.2
       OFFICE_SHA256: fad97354e18ec845a6aa1e5cd512114876576d58cab2168168a0bce0476dfa14
       PIP_WHEEL_URL: https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-1.0.2-py3-none-any.whl
@@ -52,8 +52,12 @@ jobs:
             git apply --index "$GITHUB_WORKSPACE/tools/qa/ming-fast-test-office.patch"
             export GIT_AUTHOR_DATE='1796525137 -0800' GIT_COMMITTER_DATE='1796525137 -0800'
             git commit -qm 'test: explicitly include hash-pinned Papyrus and localized Office in fast-test'
+            test "$(git rev-parse HEAD)" = 2479644d2bcef8a838f9c2e082074693b1b09092
+            git apply --index "$GITHUB_WORKSPACE/tools/qa/ming-fast-test-timer.patch"
+            export GIT_AUTHOR_DATE='1796530042 -0800' GIT_COMMITTER_DATE='1796530042 -0800'
+            git commit -qm 'fix build gate: recognize systemd monotonic timer directives'
             test "$(git rev-parse HEAD)" = "$CANDIDATE_SOURCE"
-            test "$(git rev-parse 'HEAD^{tree}')" = 1530258ddb1214e7685a6a84ec913b5b44db8b55
+            test "$(git rev-parse 'HEAD^{tree}')" = 770a7ab9b86eb0c7c767e0ee20d9bb319dd81ab0
             test -z "$(git status --porcelain)"
           )
           curl --fail --silent --show-error --retry 3 "$PIP_WHEEL_URL" -o "$base/input/python_pptx-1.0.2-py3-none-any.whl"

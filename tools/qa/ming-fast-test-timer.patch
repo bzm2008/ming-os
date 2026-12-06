@@ -1,0 +1,81 @@
+diff --git a/build_onion_os.sh b/build_onion_os.sh
+index 2c64552..51c05ba 100644
+--- a/build_onion_os.sh
++++ b/build_onion_os.sh
+@@ -2859,10 +2859,34 @@ def validate_systemd_unit(relative_path):
+         if not re.search(r"^(CPUWeight|IOWeight|MemoryMax|TasksMax|StartupCPUWeight|StartupIOWeight)=.+$", text, flags=re.MULTILINE):
+             errors.append(f"{relative_path} has no slice directive")
+         return
+-    if "[Timer]" in text:
+-        if "[Unit]" not in text or "[Timer]" not in text:
++    if relative_path.endswith(".timer"):
++        section = None
++        has_unit = False
++        has_timer = False
++        schedules = set()
++        for raw in text.splitlines():
++            line = raw.strip()
++            if line.startswith("[") and line.endswith("]"):
++                section = line[1:-1]
++                has_unit |= section == "Unit"
++                has_timer |= section == "Timer"
++                continue
++            if section != "Timer" or line.startswith(("#", ";")):
++                continue
++            directive, separator, value = line.partition("=")
++            directive = directive.strip()
++            if separator and directive in {
++                "OnActiveSec", "OnBootSec", "OnStartupSec", "OnUnitActiveSec",
++                "OnUnitInactiveSec", "OnCalendar",
++            }:
++                if value.strip():
++                    schedules.add(directive)
++                else:
++                    # systemd treats an empty timer assignment as a reset.
++                    schedules.clear()
++        if not has_unit or not has_timer:
+             errors.append(f"{relative_path} is not a complete systemd timer unit")
+-        if not re.search(r"^(OnBootSec|OnCalendar|OnUnitActiveSec)=.+$", text, flags=re.MULTILINE):
++        if not schedules:
+             errors.append(f"{relative_path} has no timer schedule directive")
+         return
+     if "[Unit]" not in text or "[Service]" not in text:
+diff --git a/tests/test_service_power_profile.py b/tests/test_service_power_profile.py
+index f74a684..1bd55e0 100644
+--- a/tests/test_service_power_profile.py
++++ b/tests/test_service_power_profile.py
+@@ -61,6 +61,34 @@ class ServiceProfileContracts(unittest.TestCase):
+         ):
+             self.assertIn(marker, unit)
+ 
++    def test_build_gate_parses_the_shipped_timer_and_rejects_unscheduled_units(self):
++        import re
++
++        path = "etc/systemd/system/ming-service-profile.timer"
++        shipped = BASE.split("<< 'MINGSERVICEPROFILETIMER'", 1)[1].split(
++            "\nMINGSERVICEPROFILETIMER", 1
++        )[0]
++        function = BUILD.split("def validate_systemd_unit(", 1)[1].split("\nfstab =", 1)[0]
++        for timer, expected in (
++            (shipped, []),
++            (shipped.replace("OnActiveSec=20s", "OnCalendar=daily"), []),
++            (shipped.replace("OnActiveSec=20s", "OnStartupSec=10s"), []),
++            (shipped.replace("OnActiveSec=20s", "OnUnitInactiveSec=5min"), []),
++            (shipped.replace("OnActiveSec=20s", "# OnActiveSec=20s"), ["schedule"]),
++            (shipped.replace("OnActiveSec=20s", "OnActiveSec=  "), ["schedule"]),
++            (shipped.replace("OnActiveSec=20s", "OnActiveSec=20s\nOnCalendar="), ["schedule"]),
++            (shipped.replace("[Timer]\nOnActiveSec=20s", "OnActiveSec=20s\n[Timer]"), ["schedule"]),
++            (shipped.replace("[Timer]", "[Service]"), ["complete", "schedule"]),
++        ):
++            with self.subTest(timer=timer):
++                errors = []
++                env = {"require_file": lambda _path: timer, "errors": errors, "re": re}
++                exec("def validate_systemd_unit(" + function, env)
++                env["validate_systemd_unit"](path)
++                self.assertEqual(len(errors), len(expected), errors)
++                for error, marker in zip(errors, expected):
++                    self.assertIn(marker, error)
++
+     def test_service_profile_script_cannot_fail_the_unit_by_its_last_command(self):
+         script = BASE.split(
+             "cat > /usr/local/sbin/ming-service-profile << 'MINGSERVICEPROFILE'", 1
