@@ -158,6 +158,28 @@ def target_summary(text):
             and slots
             and ('总览' in t or '概览' in t or '概要' in t or '摘要' in t or 'summary' in t))
 
+def installation_in_progress(raw):
+    t=norm(raw)
+    # Require actual executor UI plus a live disk/job verb, not preview.
+    if reject_during_error(raw) or target_summary(raw) or confirmation_page(raw):
+        return False
+    indicator=any(x in t for x in ('togglelog','切换日志','显示日志','安装日志'))
+    job=any(x in t for x in ('正在/devvda','正在/dev/vda','正在/devjvda',
+                             '正在解包','正在解压','unpackfilesystem','unpackingtheimage',
+                             'creatinganewpartitionon/dev/vda'))
+    return indicator and job
+
+
+def install_phase_after_action(raw):
+    if installation_finished(raw):
+        return 'complete'
+    if confirmation_page(raw):
+        return 'confirm'
+    if installation_in_progress(raw):
+        return 'writing'
+    return None
+
+
 def installation_finished(text):
     t=norm(text)
     return (not reject_during_error(text)
@@ -226,4 +248,11 @@ if __name__ == '__main__':
     action_word=TextLine('安装',(700,594,730,620),70)
     assert summary_mnemonic_row([faded],1024,768,words=[action_word])
     assert not summary_mnemonic_row([faded],1024,768)
-    print('37 stock installer proof-gate fixtures passed')
+    real='至 @ 安装 [E 9? Toggle log. 正在/devvda 上创建新的 MING-ROOT-A 3K 取消(c)'
+    assert install_phase_after_action(real) == 'writing'
+    assert install_phase_after_action(msg) == 'confirm'
+    assert install_phase_after_action('安装完成。请拔出 U 盘或安装介质，然后重新启动。') == 'complete'
+    assert install_phase_after_action('正在/devvda 上创建新的 MING-ROOT-A') is None
+    assert install_phase_after_action(real+' 安装失败') is None
+    assert install_phase_after_action(actual) is None
+    print('43 stock installer proof-gate fixtures passed')

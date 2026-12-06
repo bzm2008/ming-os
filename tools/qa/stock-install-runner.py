@@ -251,6 +251,9 @@ def main():
     code=fw/'OVMF_CODE_4M.fd'
     shutil.copyfile(fw/'OVMF_VARS_4M.fd',vars)
     subprocess.run(['qemu-img','create','-f','qcow2',str(disk),'36G'],check=True)
+    image=json.loads(subprocess.check_output(['qemu-img','info','--output=json',str(disk)],text=True))
+    if image['format']!='qcow2' or image['virtual-size']!=36*1024**3 or image.get('backing-filename'):
+        raise RuntimeError('QA target is not a new 36 GiB independent qcow2 file')
     with guest_session(base/'install',iso,disk,code,vars) as guest:
         def optical_live(raw):
             boot=base/'install/serial.log'
@@ -275,9 +278,24 @@ def main():
         guest.click_label('target-partition',('下一步','Next'),0.45)
         guest.wait_for('target-summary',G.target_summary,120)
         guest.click_label('target-summary',('安装','Install'),0.45)
-        guest.wait_for('confirm-install',G.confirmation_page,90)
-        guest.click_label('confirm-install',G.CONFIRM_LABELS,0.35)
-        guest.wait_for('complete',G.installation_finished,1800)
+        # Ming's stock blank-AB config uses prompt-install:false. Other
+        # builds may show confirmation; never send another input while writing.
+        state=guest.wait_for('post-intent',
+                             lambda t:G.install_phase_after_action(t) is not None,1800)
+        phase=G.install_phase_after_action(state)
+        if phase=='confirm':
+            guest.predicates['post-intent']=G.confirmation_page
+            guest.click_label('post-intent',G.CONFIRM_LABELS,0.35)
+        elif phase=='writing':
+            print('MING_QA_STOCK_PROGRESS '+json.dumps({
+                'checked_iso_sha256':sys.argv[3],'guest_mib':4096,
+                'target':'verified sole disposable blank /dev/vda','confirmation':'not shown',
+                'stock_executor_seen':True,
+            }),flush=True)
+        if phase=='complete':
+            shutil.copyfile(base/'install/post-intent.ppm',base/'install/complete.ppm')
+        else:
+            guest.wait_for('complete',G.installation_finished,1800)
         with (base/'install/complete.ppm').open('rb') as complete_picture:
             complete_digest=hashlib.file_digest(complete_picture,'sha256').hexdigest()
         print('MING_QA_STOCK_COMPLETE '+json.dumps({
