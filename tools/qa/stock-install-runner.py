@@ -105,6 +105,7 @@ class Guest:
         def locate(screen):
             anchor=int(h*bottom_gate)
             misses=[]
+            mnemonic=False
             try:
                 return point(read_controls(screen,11),anchor)
             except G.AmbiguousControl:
@@ -128,10 +129,15 @@ class Guest:
                 except (ValueError,subprocess.TimeoutExpired) as exc:
                     misses.append(str(exc))
                     if isinstance(exc,ValueError):
-                        print(f'{phase}: OCR mode {mode} controls: '+repr([line.text for line in G.tsv_lines(tsv)][-26:]),flush=True)
+                        rows=G.tsv_lines(tsv)
+                        if phase=='target-summary' and G.summary_mnemonic_row(rows,w,h,to_screen,G.tsv_lines(tsv,words=True)):
+                            mnemonic=True
+                        print(f'{phase}: OCR mode {mode} controls: '+repr([line.text for line in rows][-26:]),flush=True)
+            if mnemonic:
+                return None
             raise ValueError(f'no unique control across full frame and crop: {misses}')
         try:
-            x,y=locate(frame)
+            original=locate(frame)
         except (ValueError, subprocess.SubprocessError) as exc:
             raise RuntimeError(f'{phase}: cannot locate {labels}: {exc}; OCR: {self.seen[:900]}') from exc
         # Do not send a stale-coordinate click if the UI transitioned on its own.
@@ -143,7 +149,17 @@ class Guest:
             current=H.scan_frame(self.shot,6)
         if current is None or not self.predicates[phase](current):
             raise RuntimeError('UI stage changed before the click; no input was sent')
-        nx,ny=locate(self.shot)
+        fresh=locate(self.shot)
+        if original is None and fresh is None and phase=='target-summary' and not double:
+            # Only advances to the separate irreversible-confirmation dialog.
+            self.qmp.query('send-key',keys=[{'type':'qcode','data':'alt'},
+                                           {'type':'qcode','data':'i'}],**{'hold-time':100})
+            print('target-summary: invoked the independently revalidated Calamares Install mnemonic',flush=True)
+            return
+        if original is None or fresh is None:
+            raise RuntimeError('Control recognition changed before input')
+        x,y=original
+        nx,ny=fresh
         if abs(x-nx)>350 or abs(y-ny)>350:
             raise RuntimeError('Control moved before the click; no input was sent')
         x,y=nx,ny
@@ -259,10 +275,16 @@ def main():
         guest.click_label('target-partition',('下一步','Next'),0.45)
         guest.wait_for('target-summary',G.target_summary,120)
         guest.click_label('target-summary',('安装','Install'),0.45)
-        guest.wait_for('confirm-install',lambda t:contains(t,'现在安装','立即安装','Install now')
-                       and contains(t,'取消','Cancel','返回'),90)
-        guest.click_label('confirm-install',('现在安装','立即安装','Install now'),0.35)
+        guest.wait_for('confirm-install',G.confirmation_page,90)
+        guest.click_label('confirm-install',G.CONFIRM_LABELS,0.35)
         guest.wait_for('complete',G.installation_finished,1800)
+        with (base/'install/complete.ppm').open('rb') as complete_picture:
+            complete_digest=hashlib.file_digest(complete_picture,'sha256').hexdigest()
+        print('MING_QA_STOCK_COMPLETE '+json.dumps({
+            'checked_iso_sha256':sys.argv[3],'guest_mib':4096,'network':'none',
+            'stock_disposable_disk_gib':36,'completion_frame_sha256':complete_digest,
+            'cold_boot_not_yet_tested':True,
+        }),flush=True)
         guest.poweroff()
     with guest_session(base/'cold',None,disk,code,vars) as guest:
         def installed_ready(t):

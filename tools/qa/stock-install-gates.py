@@ -86,6 +86,39 @@ def summary_button_tokens(lines, words):
             and abs(mid(word.bounds)-mid(b))<=slack/2 and abs(mid(word.bounds)-mid(c))<=slack/2]
 
 
+def summary_mnemonic_row(lines, lines_width, height, transform=None, words=()):
+    # Calamares 3.3.14 supplies Alt+I for Install. Require the observed
+    # ordered footer (including its exact action word) and one common-row
+    # box, rather than inferring the button from a neighboring Cancel.
+    yes=r'(?:后退|返回|back)[(（]b[)）](?:安装|install)[a-z0-9()（）由]{0,4}(?:取消|cancel)[(（]c[)）][_—.]*'
+    found=[]
+    for line in lines:
+        x1,y1,x2,y2 = transform(line.bounds) if transform else line.bounds
+        lx,ly,rx,ry=line.bounds
+        usable=any(word.minimum_confidence>=35 and button_label(word.text) in {'安装','install'}
+                   and lx<=word.bounds[0]<word.bounds[2]<=rx and ly<=word.bounds[1]<word.bounds[3]<=ry
+                   for word in words)
+        if (re.fullmatch(yes,norm(line.text)) and (line.minimum_confidence>=30 or usable)
+                and 0<=x1<x2<=lines_width and height*.45<=y1<y2<=height
+                and y2-y1<=height*.09):
+            found.append(line)
+    return len(found)==1
+
+
+CONFIRM_LABELS=('现在开始安装','现在安装','立即安装','Install now')
+
+
+def confirmation_page(raw):
+    t=norm(raw)
+    if reject_during_error(raw):
+        return False
+    action=any(norm(label) in t for label in CONFIRM_LABELS)
+    warning=any(msg in t for msg in ('无法还原这些更改','这些更改无法撤销',
+                                   'youwillnotbeabletoundothesechanges'))
+    back=any(msg in t for msg in ('返回', '取消', 'goback', 'cancel'))
+    return action and warning and back and 'mingos' in t
+
+
 def reject_during_error(text):
     return any(marker in norm(text) for marker in (
         '安装失败','无法安装','错误详情','installationfailed','gnugrub','uefiinteractiveshell'
@@ -128,8 +161,8 @@ def target_summary(text):
 def installation_finished(text):
     t=norm(text)
     return (not reject_during_error(text)
-            and any(marker in t for marker in ('安装完成','安装完毕','installationhasfinished'))
-            and any(marker in t for marker in ('完成','现在重启','reboot','done')))
+            and any(marker in t for marker in ('安装完成','安装已完成','安装完毕','installationhasfinished'))
+            and any(marker in t for marker in ('重新启动','现在重启','restartnow','reboot','done')))
 
 
 def native_disk_boot(serial):
@@ -179,4 +212,18 @@ if __name__ == '__main__':
     assert summary_button_tokens([back,cancel],[same_row,unrelated]) == [same_row]
     assert summary_button_tokens([cancel],[same_row]) == []
     assert summary_button_tokens([back,cancel,cancel],[same_row]) == []
-    print('27 stock installer proof-gate fixtures passed')
+    row=TextLine('后 退 (B) 安装 由 取消 (C) _—',(580,590,920,623),60)
+    assert summary_mnemonic_row([row],1024,768)
+    assert not summary_mnemonic_row([row,row],1024,768)
+    assert not summary_mnemonic_row([TextLine('后退(B) 取消(C)',row.bounds,94)],1024,768)
+    msg='继续安装？ Ming OS 安装程序将在您的磁盘上做出更改。您将无法还原这些更改。 返回(B) 现在开始安装(I)'
+    assert confirmation_page(msg)
+    assert not confirmation_page(msg.replace('无法还原这些更改','还原这些更改'))
+    assert not confirmation_page(msg.replace('现在开始安装','退出'))
+    assert installation_finished('安装完成。请拔出 U 盘或安装介质，然后重新启动。')
+    assert not installation_finished('在安装完成后，您可以在设置中修改此选项。')
+    faded=TextLine(row.text,row.bounds,4)
+    action_word=TextLine('安装',(700,594,730,620),70)
+    assert summary_mnemonic_row([faded],1024,768,words=[action_word])
+    assert not summary_mnemonic_row([faded],1024,768)
+    print('37 stock installer proof-gate fixtures passed')
