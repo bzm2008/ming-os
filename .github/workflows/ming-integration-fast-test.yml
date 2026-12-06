@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 155
     env:
       DEBIAN_IMAGE: debian@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
-      CANDIDATE_SOURCE: afdc20a42e789f78cfc0d8ade0dfaff5523f4aec
+      CANDIDATE_SOURCE: 3645c3bf6b60ac81191c6411a6abe66636c60aa2
       OFFICE_VERSION: 0.1.0~preview6qa.2
       OFFICE_SHA256: fad97354e18ec845a6aa1e5cd512114876576d58cab2168168a0bce0476dfa14
       PIP_WHEEL_URL: https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-1.0.2-py3-none-any.whl
@@ -56,8 +56,14 @@ jobs:
             git apply --index "$GITHUB_WORKSPACE/tools/qa/ming-fast-test-timer.patch"
             export GIT_AUTHOR_DATE='1796530042 -0800' GIT_COMMITTER_DATE='1796530042 -0800'
             git commit -qm 'fix build gate: recognize systemd monotonic timer directives'
-            test "$(git rev-parse HEAD)" = "$CANDIDATE_SOURCE"
+            test "$(git rev-parse HEAD)" = afdc20a42e789f78cfc0d8ade0dfaff5523f4aec
             test "$(git rev-parse 'HEAD^{tree}')" = 770a7ab9b86eb0c7c767e0ee20d9bb319dd81ab0
+            git apply --index "$GITHUB_WORKSPACE/tools/qa/ming-fast-test-grub-stage.patch"
+            export GIT_AUTHOR_DATE='1796571960 +0000' GIT_COMMITTER_DATE='1796571960 +0000'
+            git commit -qm 'fix installer: require generated GRUB configuration only after bootloader stage'
+            test "$(git rev-parse HEAD)" = "$CANDIDATE_SOURCE"
+            test "$(git rev-parse 'HEAD^{tree}')" = 4e99d98af5d981c9448be82cab5883d959acc06b
+            python3 -m unittest discover -s tests -p 'test_installer*.py'
             test -z "$(git status --porcelain)"
           )
           curl --fail --silent --show-error --retry 3 "$PIP_WHEEL_URL" -o "$base/input/python_pptx-1.0.2-py3-none-any.whl"
