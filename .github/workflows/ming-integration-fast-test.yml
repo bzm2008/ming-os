@@ -74,7 +74,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get -o APT::Update::Error-Mode=any update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf tesseract-ocr tesseract-ocr-chi-sim python3-pil acl
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf tesseract-ocr tesseract-ocr-chi-sim python3-pil acl xorriso
           python3 -c "from PIL import Image, ImageOps"
           qemu-system-x86_64 --version
           test -r /usr/share/OVMF/OVMF_CODE_4M.fd
@@ -161,4 +161,10 @@ jobs:
           test "${#receipts[@]}" -eq 1
           iso_sha=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["iso_sha256"])' "${receipts[0]}")
           python3 tools/qa/stock-install-gates.py
-          python3 tools/qa/stock-install-runner.py "${images[0]}" "$base/stock-install" "$iso_sha"
+          fixture="$base/app-fixtures"
+          install -d "$fixture"
+          install -m 0644 tools/qa/installed-fixtures/* "$fixture/"
+          (cd "$fixture"; sha256sum --check --strict SHA256SUMS)
+          xorriso -as mkisofs -quiet -R -J -V MINGQAFIX -o "$base/app-probe.iso" "$fixture"
+          fixture_sha=$(sha256sum "$base/app-probe.iso" | cut -d ' ' -f 1)
+          python3 tools/qa/stock-install-runner.py "${images[0]}" "$base/stock-install" "$iso_sha" "$base/app-probe.iso" "$fixture_sha"

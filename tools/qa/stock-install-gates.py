@@ -212,6 +212,18 @@ def installation_finished(text):
     return stock or other
 
 
+def installed_account_intro(raw):
+    t = norm(raw)
+    return (all(marker in t for marker in (
+        '系统安全窗口创建本机管理员密码', '显示名称', '开机仍会自动进入',
+    )) and any(marker in t for marker in ('ming设置', 'ming文件', 'cancelok', '取消确定')))
+
+
+def installed_terminal_prompt(raw):
+    t = norm(raw)
+    return 'mingterminal' in t and re.search(r'(?:user|ming)@ming[- ]?os:[^$#]{0,24}\$',t) is not None
+
+
 def installed_desktop_ready(raw):
     t = norm(raw)
     if reject_during_error(raw) or any(marker in t for marker in (
@@ -219,11 +231,7 @@ def installed_desktop_ready(raw):
         'kernelpanic', 'rebootandselectproperbootdevice',
     )):
         return False
-    password_intro = all(marker in t for marker in (
-        '系统安全窗口创建本机管理员密码', '显示名称', '开机仍会自动进入',
-        'ming设置', 'ming文件',
-    ))
-    return password_intro or (
+    return installed_account_intro(raw) or (
         ('登录密码' in t and ('设置' in t or '首次' in t))
         or all(marker in t for marker in ('设置账户', '显示名称', '本机管理员密码'))
         or ('欢迎使用mingos' in t and '开始设置' in t)

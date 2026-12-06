@@ -84,7 +84,7 @@ class Guest:
                         (self.out/f'{phase}.txt').write_text(text+'\n')
                         print(f'MING_QA_INSTALL_PHASE {phase} frame={digest}: {text[:700]}',flush=True)
                         return text
-            if phase in ('post-intent','complete','native-installed-ui') and time.monotonic()>=next_trace:
+            if phase in ('post-intent','complete','native-installed-ui','workload-complete') and time.monotonic()>=next_trace:
                 blocks=self.qmp.query('query-blockstats')
                 stats=[{key:entry['stats'].get(key,0) for key in ('rd_bytes','wr_bytes','wr_operations')}
                        for entry in blocks]
@@ -279,7 +279,7 @@ def build_command(ova,iso,disk,code,variables,use_kvm=False):
         'qemu-system-x86_64','-machine','q35,accel=kvm' if use_kvm else 'q35,accel=tcg',
         '-cpu','host' if use_kvm else 'max','-m','4096','-smp','4',
         '-nic','none','-nodefaults','-no-reboot','-display','none','-device','virtio-vga',
-        '-device','qemu-xhci','-device','usb-tablet','-qmp','stdio',
+        '-device','qemu-xhci,id=qa_usb','-device','usb-tablet','-qmp','stdio',
         '-serial',f'file:{ova/"serial.log"}',
         '-drive',f'if=pflash,unit=0,format=raw,readonly=on,file={code}',
         '-drive',f'if=pflash,unit=1,format=raw,file={variables}',
@@ -333,9 +333,40 @@ def desktop_icon(raw):
     )
 
 
+def run_offline_workload(guest, image, sha, native):
+    transport=load('installed_app_transport', HERE/'installed-app-transport.py')
+    transport.connect_after_native_proof(guest,image,sha,native)
+    # Cancel is the stock option. Do not create an account or enter a password.
+    terminal=None
+    for attempt in range(4):
+        transport.send_keys(guest.qmp,('ctrl','alt','t'))
+        try:
+            terminal=guest.wait_for('workload-terminal',G.installed_terminal_prompt,15)
+            break
+        except ScreenTimeout:
+            if attempt==3:
+                break
+        phase=f'workload-account-{attempt}'
+        guest.wait_for(phase,G.installed_account_intro,20)
+        guest.click_label(phase,('Cancel','取消'),0.35)
+        time.sleep(3)
+    if not terminal:
+        raise RuntimeError('Stock installed terminal could not be positively identified')
+    transport.launch_after_shell_prompt(guest,terminal,G.installed_terminal_prompt)
+    text=guest.wait_for('workload-complete',lambda t:'mingqaappsok' in G.norm(t),900)
+    with (guest.out/'workload-complete.ppm').open('rb') as photo:
+        frame=hashlib.file_digest(photo,'sha256').hexdigest()
+    print('MING_QA_INSTALLED_WORKLOAD_PROOF '+json.dumps({
+        'checked_iso_sha256':native['checked_iso_sha256'],'fixture_sha256':sha,
+        'guest_mib':4096,'network':'none','frame_sha256':frame,
+        'observed_text':text[:700],
+        'scope':'local browser window, document export/reopen and five-minute telemetry; no AI login or recording',
+    }),flush=True)
+
+
 def main():
-    if len(sys.argv)!=4 or not re.fullmatch(r'[a-f0-9]{64}',sys.argv[3]):
-        raise SystemExit('Usage: stock-install-runner.py VERIFIED_ISO NEW_EVIDENCE_DIR ISO_SHA256')
+    if len(sys.argv) not in (4,6) or not re.fullmatch(r'[a-f0-9]{64}',sys.argv[3]):
+        raise SystemExit('Usage: stock-install-runner.py VERIFIED_ISO NEW_EVIDENCE_DIR ISO_SHA256 [FIXTURE_ISO FIXTURE_SHA256]')
     iso=Path(sys.argv[1]).resolve(strict=True)
     with iso.open('rb') as source:
         if hashlib.file_digest(source,'sha256').hexdigest()!=sys.argv[3]:
@@ -417,10 +448,13 @@ def main():
         guest.wait_for('native-installed-ui',installed_ready,720)
         with (base/'cold/native-installed-ui.ppm').open('rb') as native_picture:
             native_digest=hashlib.file_digest(native_picture,'sha256').hexdigest()
-        print('MING_QA_NATIVE_COLD_READY '+json.dumps({
+        native={
             'checked_iso_sha256':sys.argv[3],'guest_mib':4096,'network':'none',
             'native_disk_uefi':True,'media_on_cold_boot':False,'installed_frame_sha256':native_digest,
-        }),flush=True)
+        }
+        print('MING_QA_NATIVE_COLD_READY '+json.dumps(native),flush=True)
+        if len(sys.argv)==6:
+            run_offline_workload(guest,Path(sys.argv[4]),sys.argv[5],native)
         guest.poweroff()
     print('MING_QA_INSTALL_PROOF '+json.dumps({
         'checked_iso_sha256':sys.argv[3], 'installed_blank_36g':True,'native_disk_uefi':True,
