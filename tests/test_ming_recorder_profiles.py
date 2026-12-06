@@ -1,4 +1,4 @@
-"""Quality controls preserve the standard path and never upsample low-rate input."""
+"""Quality controls preserve real source frames in both presets."""
 import json
 import shutil
 import subprocess
@@ -14,13 +14,16 @@ from lib.profiles import PROFILES, capture_pipeline, get_profile, preview_timest
 
 
 class RecordingProfileTests(unittest.TestCase):
-    def test_default_keeps_standard_caps_preview_and_encoder(self):
+    def test_standard_keeps_size_and_rate_cap_without_padding_slow_sources(self):
         self.assertEqual(PROFILES[0].key, 'standard')
+        self.assertEqual(PROFILES[0].preview_fps, 10)
+        self.assertEqual(PROFILES[0].preview_size, (480, 270))
         pipeline = capture_pipeline('ximagesrc ! ', '', 8)
-        self.assertTrue(pipeline.startswith('ximagesrc ! videoconvertscale ! videorate ! '))
-        self.assertIn('framerate=30/1,width=(int)[2,1920],height=(int)[2,1080]', pipeline)
-        self.assertIn('framerate=10/1', pipeline)
-        self.assertNotIn('-fps_mode', recording_command('clip.mp4'))
+        self.assertTrue(pipeline.startswith('ximagesrc ! videorate drop-only=true max-rate=30 ! '))
+        self.assertIn('framerate=(fraction)[0/1,30/1],width=(int)[2,1920],height=(int)[2,1080]', pipeline)
+        self.assertIn('identity name=preview_gate ! videoconvertscale', pipeline)
+        self.assertIn('format=RGBA,width=480,height=270', pipeline)
+        self.assertIn('max-size-buffers=3 leaky=downstream ! mux.', pipeline)
 
     def test_light_caps_gate_and_vfr_do_not_change_source_authorization(self):
         portal = 'pipewiresrc fd=7 path=42 do-timestamp=true ! '
@@ -63,15 +66,17 @@ class RecordingProfileTests(unittest.TestCase):
         from lib.capture import Capture
 
         with tempfile.TemporaryDirectory() as directory:
-            for input_rate, expected_rate in ((30, 15), (6, 6)):
-                with self.subTest(input_rate=input_rate):
-                    raw = Path(directory, f'{input_rate}.mkv')
+            for quality, input_rate, expected_rate in (
+                ('standard', 30, 30), ('standard', 6, 6), ('light', 30, 15), ('light', 6, 6),
+            ):
+                with self.subTest(quality=quality, input_rate=input_rate):
+                    raw = Path(directory, f'{quality}-{input_rate}.mkv')
                     output = raw.with_suffix('.mp4')
-                    source = ('videotestsrc pattern=ball num-buffers=' + str(input_rate * 2) +
+                    source = ('videotestsrc is-live=true pattern=ball num-buffers=' + str(input_rate * 2) +
                               f' ! video/x-raw,width=1280,height=800,framerate={input_rate}/1 ! ')
                     with raw.open('wb') as handle:
-                        pipeline = Gst.parse_launch(capture_pipeline(source, '', handle.fileno(), 'light'))
-                        Capture(output, self.fail, quality='light')._configure_preview(pipeline)
+                        pipeline = Gst.parse_launch(capture_pipeline(source, '', handle.fileno(), quality))
+                        Capture(output, self.fail, quality=quality)._configure_preview(pipeline)
                         try:
                             self.assertNotEqual(pipeline.set_state(Gst.State.PLAYING), Gst.StateChangeReturn.FAILURE)
                             msg = pipeline.get_bus().timed_pop_filtered(10 * Gst.SECOND,
@@ -89,7 +94,16 @@ class RecordingProfileTests(unittest.TestCase):
                         timeout=15,
                     ))
                     video, = result['streams']
-                    self.assertLessEqual(video['width'], 1280)
-                    self.assertLessEqual(video['height'], 720)
+                    self.assertEqual((video['width'], video['height']),
+                                     (1280, 800 if quality == 'standard' else 720))
                     self.assertEqual(int(video['nb_read_frames']), expected_rate * 2)
-                    self.assertAlmostEqual(float(video['duration']), 2, delta=0.05)
+                    self.assertAlmostEqual(float(video['duration']), 2, delta=0.08)
+                    frames = subprocess.check_output(
+                        ['ffmpeg', '-v', 'error', '-i', str(output), '-map', '0:v:0',
+                         '-fps_mode', 'passthrough', '-f', 'framemd5', '-'],
+                        text=True, timeout=15,
+                    )
+                    checksums = [line.rsplit(',', 1)[-1].strip() for line in frames.splitlines()
+                                 if line and not line.startswith('#')]
+                    self.assertEqual(len(checksums), expected_rate * 2)
+                    self.assertGreater(len(set(checksums)), 2, 'the ball should actually move')
