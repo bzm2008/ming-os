@@ -240,6 +240,40 @@ class Guest:
             raise RuntimeError('Guest did not exit normally after shutdown')
 
 
+    def finish_install_guest(self):
+        """End the stock Live VM without modifying its completed QA disk."""
+        complete=(self.out/'complete.txt').read_text()
+        if not G.installation_finished(complete):
+            raise RuntimeError('Stock completion proof is missing; will not stop the installer')
+        try:
+            self.poweroff()
+            return 'guest-acpi'
+        except subprocess.TimeoutExpired:
+            print('MING_QA_LIVE_ACPI_TIMEOUT after verified installer completion',flush=True)
+        # Calamares has already returned from umount when it shows Finished.
+        # Check all guest block writes before/after a pause. Never kill QEMU
+        # or repair the target; quit through QMP so QEMU closes its disks.
+        def writes():
+            return [(row['stats']['wr_operations'],row['stats']['wr_bytes'],
+                     row['stats'].get('failed_wr_operations',0))
+                    for row in self.qmp.query('query-blockstats')]
+        before=writes()
+        time.sleep(10)
+        self.qmp.query('stop')
+        after=writes()
+        if not before or before!=after or any(row[2] for row in after):
+            raise RuntimeError('Finished guest still has disk writes or block errors')
+        try:
+            self.qmp.query('quit')
+        except RuntimeError as exc:
+            # The QMP manual permits EOF before the quit response.
+            if not str(exc).startswith('QEMU stopped unexpectedly'):
+                raise
+        if self.proc.wait(timeout=30)!=0:
+            raise RuntimeError('QEMU quit did not exit normally')
+        return 'host-qmp-quit-after-stock-umount'
+
+
 def build_command(ova,iso,disk,code,variables,use_kvm=False):
     return [
         'qemu-system-x86_64','-machine','q35,accel=kvm' if use_kvm else 'q35,accel=tcg',
@@ -356,7 +390,8 @@ def main():
                 'stock_executor_seen':True,
             }),flush=True)
         if phase=='complete':
-            shutil.copyfile(base/'install/post-intent.ppm',base/'install/complete.ppm')
+            for suffix in ('ppm','txt'):
+                shutil.copyfile(base/'install'/f'post-intent.{suffix}',base/'install'/f'complete.{suffix}')
         else:
             guest.wait_for('complete',G.installation_finished,3300)
         with (base/'install/complete.ppm').open('rb') as complete_picture:
@@ -366,7 +401,12 @@ def main():
             'stock_disposable_disk_gib':36,'completion_frame_sha256':complete_digest,
             'cold_boot_not_yet_tested':True,
         }),flush=True)
-        guest.poweroff()
+        shutdown_mode=guest.finish_install_guest()
+    subprocess.run(['qemu-img','check','-f','qcow2',str(disk)],check=True)
+    print('MING_QA_INSTALL_VM_CLOSED '+json.dumps({
+        'method':shutdown_mode,'qcow2_check':'passed, no repair',
+        'checked_iso_sha256':sys.argv[3],
+    }),flush=True)
     with guest_session(base/'cold',None,disk,code,vars) as guest:
         def installed_ready(t):
             try:
