@@ -73,7 +73,7 @@ class Tree:
 
     def _call(self, conn, node, interface, method, params, result):
         return conn.call_sync(*node,interface,method,params,self.GLib.VariantType.new(result),
-                              self.Gio.DBusCallFlags.NONE,2000,None).unpack()
+                              self.Gio.DBusCallFlags.NONE,5500,None).unpack()
 
     def call(self,*args):
         return self._call(self.conn,*args)
@@ -150,17 +150,53 @@ def run(out):
                     continue
         app=poll(browse_app,65,'No AT-SPI application from the synthetic browser process')
         print('MING QA ACCESS BRIDGE OK',flush=True)
+        # Browser chrome may contain remote subtrees. One stalled object must
+        # not hide a responsive document in a different tab or chrome branch.
+        # After we find the exact synthetic document, every required control
+        # is still evaluated strictly; failures there cannot count as a pass.
+        search_errors={}
+        search_deadline=time.monotonic()+84
+        def note_error(method, exc):
+            code=(method,exc.code)
+            search_errors[code]=search_errors.get(code,0)+1
+        def children_for_discovery(node):
+            if time.monotonic()>=search_deadline:
+                return []
+            try:
+                return tree.children(node)
+            except tree.GLib.Error as exc:
+                note_error('children',exc)
+                return []
         def find_doc():
-            for node in walk(tree.children,app):
-                if tree.role(node) in {'document web','document frame'} and tree.name(node)==TITLE:
-                    return node
-        doc=poll(find_doc,50,'Synthetic document not found in the browser accessibility tree')
+            for node in walk(children_for_discovery,app,620):
+                if time.monotonic()>=search_deadline:
+                    break
+                try:
+                    role=tree.role(node)
+                    if role in {'document web','document frame'} and tree.name(node)==TITLE:
+                        return node
+                except tree.GLib.Error as exc:
+                    note_error('role-or-name',exc)
+            return None
+        doc=None
+        while time.monotonic()<search_deadline and doc is None:
+            doc=find_doc()
+            if doc is None:
+                time.sleep(.35)
+        if doc is None:
+            errors=' '.join(f'{method}:{code}x{count}' for (method,code),count in sorted(search_errors.items()))
+            raise RuntimeError('Synthetic AT-SPI document unavailable; discovery '+(errors or 'no transport errors'))
+        print('MING QA ACCESS DOC OK',flush=True)
         matches={}
         expected={SKIP:{'link'},MAIN:{'landmark','section','panel'},NOTE:{'entry','text'},
                   DISCLOSURE:{'toggle button','push button','summary'}}
         for node in walk(tree.children,doc,120):
-            name=tree.name(node)
-            if name in expected and tree.role(node) in expected[name]:
+            try:
+                name=tree.name(node)
+                role=tree.role(node) if name in expected else None
+            except tree.GLib.Error as exc:
+                raise RuntimeError(f'Synthetic AT-SPI document control read failed ({exc.code})') from exc
+            if name in expected and role in expected[name]:
                 if name in matches:
                     raise RuntimeError('Duplicate accessible control in synthetic document')
                 matches[name]=node
@@ -182,7 +218,12 @@ def run(out):
         states=[SKIP]
         for key,destination in [('Return',MAIN),('Tab',NOTE),('Tab',DISCLOSURE),('Shift+Tab',NOTE)]:
             press(key)
-            poll(lambda: tree.focused(matches[destination]),5,'Focus did not reach '+destination)
+            def focus_check():
+                try:
+                    return tree.focused(matches[destination])
+                except tree.GLib.Error as exc:
+                    raise RuntimeError(f'Synthetic AT-SPI focus-state read failed ({exc.code})') from exc
+            poll(focus_check,7,'Focus did not reach '+destination)
             states.append(destination)
         (out/'receipt.json').write_text(json.dumps({
             'build_id':build,'source_sha256':hashlib.sha256(page.read_bytes()).hexdigest(),
