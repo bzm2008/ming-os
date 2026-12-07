@@ -97,7 +97,7 @@ class Guest:
                         (self.out/f'{phase}.txt').write_text(text+'\n')
                         print(f'MING_QA_INSTALL_PHASE {phase} frame={digest}: {text[:700]}',flush=True)
                         return text
-            if phase in ('post-intent','complete','native-installed-ui','workload-complete','scallion-complete','recorder-complete') and time.monotonic()>=next_trace:
+            if phase in ('post-intent','complete','native-installed-ui','workload-complete','scallion-complete','a11y-complete') and time.monotonic()>=next_trace:
                 blocks=self.qmp.query('query-blockstats')
                 stats=[{key:entry['stats'].get(key,0) for key in ('rd_bytes','wr_bytes','wr_operations')}
                        for entry in blocks]
@@ -413,7 +413,7 @@ def run_offline_workload(guest, image, sha, native):
     def phase_probe(phase, marker, error_marker, limit, proof, scope, extra=None):
         def result(raw):
             n=G.norm(raw)
-            return marker in n or error_marker in n
+            return error_marker in n or (marker in n and (extra is None or extra in n))
         try:
             observed=guest.wait_for(phase,result,limit,prefer=result)
         except ScreenTimeout as exc:
@@ -434,10 +434,10 @@ def run_offline_workload(guest, image, sha, native):
     phase_probe('scallion-complete','mingqascallionmockok','mingqascallionmockfailed',210,
         'MING_QA_INSTALLED_SCALLION_MOCK_PROOF',
         'installed account backend + three app adapters over separate local broker; simulated approval and AI')
-    phase_probe('recorder-complete','mingqarecorderok','mingqarecorderfailed',240,
-        'MING_QA_INSTALLED_RECORDER_PROOF',
-        'installed X11 capture backend, PNG, video pause/resume and synthetic system audio',
-        extra='mingqarecorderpngok')
+    phase_probe('a11y-complete','mingqaaccesskeyboardok','mingqaaccessfailed',275,
+        'MING_QA_INSTALLED_BROWSER_A11Y_PROOF',
+        'installed browser rendering a local synthetic page; AT-SPI roles and X11 keyboard focus, not Orca speech',
+        extra='mingqaaccesstreeok')
     if failures:
         raise RuntimeError(' / '.join(failures))
 
@@ -492,8 +492,7 @@ def main():
             if G.confirmation_page(t):
                 raise RuntimeError('Unexpected confirmation in stock prompt-install:false build')
             return G.installation_finished(t)
-        # Software emulation can still be writing boot data at 70 minutes.
-        # Keep a hard deadline and require the same positive completion screen.
+        # Preserve a hard deadline while the emulated disk is writing.
         guest.wait_for('complete',finished,5400)
         with (base/'install/complete.ppm').open('rb') as complete_picture:
             complete_digest=hashlib.file_digest(complete_picture,'sha256').hexdigest()

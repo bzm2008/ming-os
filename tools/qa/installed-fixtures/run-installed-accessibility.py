@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Read the installed browser AT-SPI tree and verify its X11 keyboard path.
+
+Run only as the test user on a freshly installed, disconnected 4 GiB guest.
+This verifies browser accessibility events and focus, not Orca speech.
+"""
+from collections import deque
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+ROOT='/org/a11y/atspi/accessible/root'
+REGISTRY=('org.a11y.atspi.Registry',ROOT)
+ACCESSIBLE='org.a11y.atspi.Accessible'
+BUS=('org.freedesktop.DBus','/org/freedesktop/DBus')
+TITLE='铭系统无障碍验收样页'
+SKIP='跳到验收内容'
+MAIN='验收主内容'
+NOTE='本地验收备注'
+DISCLOSURE='显示测试说明'
+HERE=Path(__file__).resolve().parent
+
+
+def walk(children, root, limit=900):
+    seen=set()
+    queue=deque([root])
+    while queue:
+        node=queue.popleft()
+        if node in seen or not node[0] or node[1]=='/org/a11y/atspi/null':
+            continue
+        if len(seen)>=limit:
+            raise RuntimeError('Accessible traversal limit')
+        seen.add(node)
+        yield node
+        queue.extend(children(node))
+
+
+def focused(state_words):
+    # GetState returns a bitmap split into two unsigned words, not a list of
+    # the enum values. ATSPI_STATE_FOCUSED has bit index 12.
+    return bool(state_words and state_words[0] & (1 << 12))
+
+
+def poll(read, timeout, message):
+    deadline=time.monotonic()+timeout
+    while time.monotonic()<deadline:
+        result=read()
+        if result is not None and result is not False:
+            return result
+        time.sleep(.25)
+    raise RuntimeError(message)
+
+
+class Tree:
+    def __init__(self):
+        from gi.repository import Gio, GLib
+        self.Gio,self.GLib=Gio,GLib
+        session=Gio.bus_get_sync(Gio.BusType.SESSION)
+        address=self._call(session,('org.a11y.Bus','/org/a11y/bus'),'org.a11y.Bus',
+                           'GetAddress',None,'(s)')[0]
+        if not re.fullmatch(r'unix:[^;]+',address):
+            raise RuntimeError('Only the guest local accessibility bus is allowed')
+        flags=Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT|Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+        self.conn=Gio.DBusConnection.new_for_address_sync(address,flags,None,None)
+
+    def _call(self, conn, node, interface, method, params, result):
+        return conn.call_sync(*node,interface,method,params,self.GLib.VariantType.new(result),
+                              self.Gio.DBusCallFlags.NONE,2000,None).unpack()
+
+    def call(self,*args):
+        return self._call(self.conn,*args)
+
+    def children(self,node):
+        return self.call(node,ACCESSIBLE,'GetChildren',None,'(a(so))')[0]
+
+    def app_pid(self,app):
+        params=self.GLib.Variant('(s)',(app[0],))
+        return self.call(BUS,BUS[0],'GetConnectionUnixProcessID',params,'(u)')[0]
+
+    def name(self,node):
+        params=self.GLib.Variant('(ss)',(ACCESSIBLE,'Name'))
+        return self.call(node,'org.freedesktop.DBus.Properties','Get',params,'(v)')[0]
+
+    def role(self,node):
+        return self.call(node,ACCESSIBLE,'GetRoleName',None,'(s)')[0]
+
+    def focused(self,node):
+        return focused(self.call(node,ACCESSIBLE,'GetState',None,'(au)')[0])
+
+
+def base_probe():
+    spec=importlib.util.spec_from_file_location('installed_workload',HERE/'run-installed-workload.py')
+    base=importlib.util.module_from_spec(spec)
+    sys.modules[spec.name]=base
+    spec.loader.exec_module(base)
+    return base
+
+
+def run(out):
+    base=base_probe()
+    build=base.installed_build()
+    if os.environ.get('XDG_SESSION_TYPE')!='x11' or os.environ.get('WAYLAND_DISPLAY'):
+        raise RuntimeError('Need an installed X11 guest')
+    out.mkdir(mode=0o700)
+    profile=out/'profile'
+    profile.mkdir(mode=0o700)
+    (profile/'user.js').write_text('user_pref("browser.aboutwelcome.enabled", false);\n'
+        'user_pref("browser.startup.homepage_override.mstone", "ignore");\n'
+        'user_pref("browser.shell.checkDefaultBrowser", false);\n')
+    page=out/'qa-accessibility.html'
+    shutil.copyfile(HERE/'a11y-page.html',page)
+    tree=Tree()
+    browser=None
+    try:
+        with (out/'browser.log').open('w') as log:
+            browser=subprocess.Popen([base.BROWSER,'--no-remote','--profile',str(profile),
+                                       '--new-window',page.as_uri()],stdout=log,stderr=log)
+        def window():
+            for line in base.cmd('wmctrl','-lp').splitlines():
+                p=line.split(None,4)
+                if (len(p)==5 and re.fullmatch(r'0x[0-9a-f]+',p[0],re.I) and p[2].isdigit()
+                        and TITLE in p[4] and base.process_ancestry(int(p[2]),browser.pid)):
+                    return p[0]
+        target=poll(window,100,'Synthetic browser test window absent')
+        base.cmd('wmctrl','-i','-a',target)
+        expected_id=int(target,16)
+        def active():
+            value=re.search(r'0x[0-9a-f]+',base.cmd('xprop','-root','_NET_ACTIVE_WINDOW'),re.I)
+            return value is not None and int(value.group(0),16)==expected_id
+        poll(active,10,'Synthetic browser did not become active')
+
+        def browse_app():
+            for node in tree.children(REGISTRY):
+                try:
+                    if base.process_ancestry(tree.app_pid(node),browser.pid):
+                        return node
+                except tree.GLib.Error:
+                    continue
+        app=poll(browse_app,65,'No AT-SPI application from the synthetic browser process')
+        def find_doc():
+            for node in walk(tree.children,app):
+                if tree.role(node) in {'document web','document frame'} and tree.name(node)==TITLE:
+                    return node
+        doc=poll(find_doc,50,'Synthetic document not found in the browser accessibility tree')
+        matches={}
+        expected={SKIP:{'link'},MAIN:{'landmark','section','panel'},NOTE:{'entry','text'},
+                  DISCLOSURE:{'toggle button','push button','summary'}}
+        for node in walk(tree.children,doc,120):
+            name=tree.name(node)
+            if name in expected and tree.role(node) in expected[name]:
+                if name in matches:
+                    raise RuntimeError('Duplicate accessible control in synthetic document')
+                matches[name]=node
+        if set(matches)!=set(expected):
+            raise RuntimeError('Expected semantics absent: '+','.join(name for name in expected if name not in matches))
+        print('MING QA ACCESS TREE OK',flush=True)
+
+        def press(key):
+            if not active():
+                raise RuntimeError('Synthetic window lost focus; refused keyboard input')
+            base.cmd('xdotool','key','--clearmodifiers',key)
+        for _ in range(25):
+            if tree.focused(matches[SKIP]):
+                break
+            press('Tab')
+            time.sleep(.15)
+        else:
+            raise RuntimeError('Tab did not reach the local skip link')
+        states=[SKIP]
+        for key,destination in [('Return',MAIN),('Tab',NOTE),('Tab',DISCLOSURE),('Shift+Tab',NOTE)]:
+            press(key)
+            poll(lambda: tree.focused(matches[destination]),5,'Focus did not reach '+destination)
+            states.append(destination)
+        (out/'receipt.json').write_text(json.dumps({
+            'build_id':build,'source_sha256':hashlib.sha256(page.read_bytes()).hexdigest(),
+            'scope':'local document AT-SPI roles and X11 keyboard focus; no screen-reader speech',
+            'verified_focus_order':states,
+        },ensure_ascii=False)+'\n')
+    finally:
+        base.stop(browser)
+    print('MING QA ACCESS KEYBOARD OK',flush=True)
+
+
+if __name__=='__main__':
+    try:
+        if len(sys.argv)!=2:
+            raise ValueError('expected new result directory')
+        run(Path(sys.argv[1]).resolve())
+    except Exception as exc:
+        print(f'MING QA ACCESS ERROR {type(exc).__name__}: {" ".join(str(exc).split())[-250:]}',flush=True)
+        sys.exit(1)

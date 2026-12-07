@@ -13,6 +13,15 @@ import time
 
 HERE=Path(__file__).resolve().parent
 
+
+class ContractError(AssertionError):
+    pass
+
+
+def expect(condition, checkpoint):
+    if not condition:
+        raise ContractError(checkpoint)
+
 def from_file(name,path):
     spec=importlib.util.spec_from_file_location(name,path)
     mod=importlib.util.module_from_spec(spec)
@@ -103,46 +112,49 @@ console.log(JSON.stringify(result));
                      {'model':'auto','stream':False,'messages':[{'role':'user','content':'qa-papyrus'}]},8)
             async def blocked(code, papyrus_phrase):
                 b=await browser()
-                assert len(b)==1 and b[0]['type']=='error' and b[0]['code']==code
+                expect(len(b)==1 and b[0]['type']=='error' and b[0]['code']==code, 'BROWSER BLOCK '+code.upper())
                 try:
                     await office()
                 except sca.WorkbenchError as exc:
-                    assert papyrus_phrase in str(exc)
+                    expect(papyrus_phrase in str(exc), 'PAPYRUS ERROR '+code.upper())
                 else:
-                    raise AssertionError('Papyrus allowed a blocked request')
+                    raise ContractError('PAPYRUS BLOCK '+code.upper())
                 a=await invoke([node,'--input-type=module','-e',js])
-                assert not a['loggedIn']
-                assert a.get('error')==('expired' if code=='expired' else None)
-            assert (await setting('GET','/account?status=1'))=={'loggedIn':False}
+                expect(not a['loggedIn'], 'AGENT BLOCK '+code.upper())
+                expect(a.get('error')==('expired' if code=='expired' else None), 'AGENT ERROR '+code.upper())
+            expect((await setting('GET','/account?status=1'))=={'loggedIn':False}, 'INITIAL STATUS')
             await blocked('auth','登录')
             d=await setting('POST','/login/start')
-            assert 'token' not in d
+            expect('token' not in d, 'DEVICE RESPONSE')
             approved=await setting('POST','/login/poll',{'deviceCode':d['deviceCode']})
-            assert approved=={'status':'approved','username':fake.USERNAME}
+            expect(approved=={'status':'approved','username':fake.USERNAME}, 'DEVICE APPROVAL')
             state=await setting('GET','/account?status=1')
             a=await invoke([node,'--input-type=module','-e',js])
             b=await browser()
             p=await office()
-            assert state['loggedIn'] and a['loggedIn'] and state['sessionRevision']==a['sessionRevision']
-            assert a['reply']==p['choices'][0]['message']['content']==fake.ANSWER
-            assert any(x.get('text')==fake.ANSWER for x in b) and b[-1]['type']=='done'
-            assert fixture.logins==fixture.polls==1 and set(fixture.chats)=={'qa-browser','qa-papyrus','qa-ming-agent'}
-            assert len(fixture.chats)==3
-            assert fake.USERNAME==state['username']==a['username']
-            assert fixture.token not in json.dumps([d,approved,state,a,b,p])
+            expect(state['loggedIn'] and a['loggedIn'] and state['sessionRevision']==a['sessionRevision'], 'SESSION REVISION')
+            expect(a['reply']==p['choices'][0]['message']['content']==fake.ANSWER, 'AGENT PAPYRUS REPLIES')
+            expect(any(x.get('text')==fake.ANSWER for x in b) and b[-1]['type']=='done', 'BROWSER SSE')
+            expect(fixture.logins==fixture.polls==1 and set(fixture.chats)=={'qa-browser','qa-papyrus','qa-ming-agent'}, 'SHARED UPSTREAM')
+            expect(len(fixture.chats)==3, 'CHAT COUNT')
+            expect(fake.USERNAME==state['username']==a['username'], 'SHARED USERNAME')
+            expect(fixture.token not in json.dumps([d,approved,state,a,b,p]), 'NO TOKEN DISCLOSURE')
             keyring.entry['token']=fake.synthetic_token(time.time()-60)
             await blocked('expired','过期')
-            assert await setting('POST','/logout')=={'loggedIn':False}
+            expect(await setting('POST','/logout')=={'loggedIn':False}, 'SYSTEM LOGOUT')
             await blocked('auth','登录')
-            assert fixture.logins==1 and len(fixture.chats)==3
-            print('MING QA SCALLION MOCK OK',flush=True)
+            expect(fixture.logins==1 and len(fixture.chats)==3, 'BLOCKED UPSTREAM')
         finally:
             await broker.close()
-            assert not broker.path.exists()
+            expect(not broker.path.exists(), 'BROKER CLEANUP')
+        print('MING QA SCALLION MOCK OK',flush=True)
 
 if __name__=='__main__':
     try:
         asyncio.run(run())
+    except ContractError as exc:
+        print(f'MING QA SCALLION MOCK ERROR {exc}',flush=True)
+        sys.exit(1)
     except Exception as exc:
         # Do not print any raw response, prompt or token in hosted logs.
         print(f'MING QA SCALLION MOCK ERROR {type(exc).__name__}',flush=True)

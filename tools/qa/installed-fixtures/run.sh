@@ -12,9 +12,10 @@ if ! timeout 165s python3 -B "$fixture/run-installed-scallion.py"; then
     printf '%s\n' 'MING QA SCALLION MOCK FAILED'
     fail=1
 fi
-# Independent test: a failed account check does not hide recorder diagnostics.
-if ! timeout 210s python3 -B "$fixture/run-installed-recorder.py" "$out/recorder"; then
-    printf '%s\n' 'MING QA RECORDER FAILED'
+# Keep the account receipt visible while the host observes the terminal.
+sleep 10
+if ! timeout 240s python3 -B "$fixture/run-installed-accessibility.py" "$out/accessibility"; then
+    printf '%s\n' 'MING QA ACCESS FAILED'
     fail=1
 fi
 exit "$fail"

@@ -39,6 +39,9 @@ class Body:
         for i in range(0,len(self.data),size):
             yield self.data[i:i+size]
 
+    def __aiter__(self):
+        return self.iter_any()
+
     async def iter_any(self):
         # Deliberately split events, including the completion sentinel.
         async for part in self.iter_chunked(13):
