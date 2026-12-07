@@ -95,6 +95,14 @@ class Tree:
     def focused(self,node):
         return focused(self.call(node,ACCESSIBLE,'GetState',None,'(au)')[0])
 
+    def attributes(self,node):
+        return self.call(node,ACCESSIBLE,'GetAttributes',None,'(a{ss})')[0]
+
+    def action_names(self,node):
+        actions=self.call(node,'org.a11y.atspi.Action','GetActions',None,'(a(sss))')[0]
+        return {name.strip().lower() for name, _, _ in actions}
+
+
 
 def base_probe():
     spec=importlib.util.spec_from_file_location('installed_workload',HERE/'run-installed-workload.py')
@@ -188,22 +196,31 @@ def run(out):
             raise RuntimeError('Synthetic AT-SPI document unavailable; discovery '+(errors or 'no transport errors'))
         print('MING QA ACCESS DOC OK',flush=True)
         matches={}
+        # Gecko ESR maps native HTML summary to ATK_ROLE_PUSH_BUTTON.
+        # Keep the exact name, role and expand/collapse action as independent
+        # assertions; a matching generic text or ID cannot count as a pass.
         expected={SKIP:{'link'},MAIN:{'landmark','section','panel'},NOTE:{'entry','text'},
-                  DISCLOSURE:{'toggle button','push button','summary'}}
+                  DISCLOSURE:{'push button'}}
+        disclosure_diagnostics=[]
         for node in walk(tree.children,doc,120):
             try:
                 name=tree.name(node)
-                role=tree.role(node) if name in expected else None
+                disclosure_id=(name not in expected and tree.attributes(node).get('id')=='qa-disclosure')
+                role=tree.role(node) if name in expected or disclosure_id else None
             except tree.GLib.Error as exc:
                 raise RuntimeError(f'Synthetic AT-SPI document control read failed ({exc.code})') from exc
+            if name==DISCLOSURE or disclosure_id:
+                # Print no arbitrary accessibility content, even though
+                # this walk is limited to the synthesized document.
+                safe_role=role if role in {'push button','toggle button','summary','label','text','section','unknown'} else 'other'
+                disclosure_diagnostics.append(f'{safe_role}:name-{int(name==DISCLOSURE)}')
             if name in expected and role in expected[name]:
                 if name in matches:
                     raise RuntimeError('Duplicate accessible control in synthetic document')
                 matches[name]=node
-        if set(matches)!=set(expected):
-            raise RuntimeError('Expected semantics absent: '+','.join(name for name in expected if name not in matches))
-        print('MING QA ACCESS TREE OK',flush=True)
-
+        if not {SKIP,MAIN,NOTE}<=matches.keys():
+            raise RuntimeError('Core semantics absent: '+','.join(name for name in (SKIP,MAIN,NOTE) if name not in matches))
+        print('MING QA ACCESS CORE TREE OK',flush=True)
         def press(key):
             if not active():
                 raise RuntimeError('Synthetic window lost focus; refused keyboard input')
@@ -216,8 +233,7 @@ def run(out):
         else:
             raise RuntimeError('Tab did not reach the local skip link')
         states=[SKIP]
-        for key,destination in [('Return',MAIN),('Tab',NOTE),('Tab',DISCLOSURE),('Shift+Tab',NOTE)]:
-            press(key)
+        def focus_to(destination):
             def focus_check():
                 try:
                     return tree.focused(matches[destination])
@@ -225,10 +241,34 @@ def run(out):
                     raise RuntimeError(f'Synthetic AT-SPI focus-state read failed ({exc.code})') from exc
             poll(focus_check,7,'Focus did not reach '+destination)
             states.append(destination)
+        for key,destination in [('Return',MAIN),('Tab',NOTE)]:
+            press(key)
+            focus_to(destination)
+        print('MING QA ACCESS CORE FOCUS OK',flush=True)
+        if DISCLOSURE not in matches:
+            detail=' '.join(disclosure_diagnostics[:5]) or 'not exposed'
+            raise RuntimeError('Disclosure semantics unavailable: '+detail)
+        print('MING QA ACCESS TREE OK',flush=True)
+        press('Tab')
+        focus_to(DISCLOSURE)
+        # Pinned Gecko's HTMLSummaryAccessible names its primary action
+        # "expand" while collapsed and "collapse" while expanded.
+        def disclosure_action(action):
+            return action in tree.action_names(matches[DISCLOSURE])
+        if not disclosure_action('expand'):
+            raise RuntimeError('Collapsed disclosure has no expand action')
+        press('Return')
+        poll(lambda: disclosure_action('collapse'),8,'Keyboard did not expand the disclosure')
+        press('Return')
+        poll(lambda: disclosure_action('expand'),8,'Keyboard did not collapse the disclosure')
+        print('MING QA ACCESS DISCLOSURE OK',flush=True)
+        press('Shift+Tab')
+        focus_to(NOTE)
         (out/'receipt.json').write_text(json.dumps({
             'build_id':build,'source_sha256':hashlib.sha256(page.read_bytes()).hexdigest(),
             'scope':'local document AT-SPI roles and X11 keyboard focus with accessibility enabled only for the test process; no screen-reader speech',
             'verified_focus_order':states,
+            'disclosure_open_and_closed':True,
         },ensure_ascii=False)+'\n')
     finally:
         base.stop(browser)
