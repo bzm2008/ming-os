@@ -13,9 +13,9 @@ import zipfile
 from pathlib import Path
 
 HERE=Path(__file__).resolve().parent
-PRODUCT="e02d4894f0d5d48fa35ba06fb2c19aeaa232fad2"
+PRODUCT="cd5cd0e8a6009a0e24cd7d5378347fa87e540df9"
 SCENARIO="office-browser-five-local-tabs"
-BUILD=re.compile(r"2642-rc4-e02d4894f0d5-\d{8}T\d{6}Z")
+BUILD=re.compile(r"2642-rc4-cd5cd0e8a600-\d{8}T\d{6}Z")
 BROWSER="/usr/local/bin/ming-firefox"
 OFFICE="/usr/bin/libreoffice"
 

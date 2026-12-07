@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 155
     env:
       DEBIAN_IMAGE: debian@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
-      CANDIDATE_SOURCE: e02d4894f0d5d48fa35ba06fb2c19aeaa232fad2
+      CANDIDATE_SOURCE: cd5cd0e8a6009a0e24cd7d5378347fa87e540df9
       OFFICE_VERSION: 0.1.0~preview6qa.2
       OFFICE_SHA256: fad97354e18ec845a6aa1e5cd512114876576d58cab2168168a0bce0476dfa14
       PIP_WHEEL_URL: https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-1.0.2-py3-none-any.whl
@@ -61,8 +61,13 @@ jobs:
             git apply --index "$GITHUB_WORKSPACE/tools/qa/ming-fast-test-grub-stage.patch"
             export GIT_AUTHOR_DATE='1796571960 +0000' GIT_COMMITTER_DATE='1796571960 +0000'
             git commit -qm 'fix installer: require generated GRUB configuration only after bootloader stage'
-            test "$(git rev-parse HEAD)" = "$CANDIDATE_SOURCE"
+            test "$(git rev-parse HEAD)" = e02d4894f0d5d48fa35ba06fb2c19aeaa232fad2
             test "$(git rev-parse 'HEAD^{tree}')" = 196cb54dc63b075cab54cc1f3dd5768109bc44de
+            git apply --index "$GITHUB_WORKSPACE/tools/qa/ming-fast-test-identity-timeout.patch"
+            export GIT_AUTHOR_DATE='1796640000 +0000' GIT_COMMITTER_DATE='1796640000 +0000'
+            git commit -qm 'fix installer: allow bounded time for installed identity on slow disks'
+            test "$(git rev-parse HEAD)" = "$CANDIDATE_SOURCE"
+            test "$(git rev-parse 'HEAD^{tree}')" = 6e00cb7fca9278ff4927963365eea7fe9cb54e02
             python3 -m unittest discover -s tests -p 'test_installer*.py'
             test -z "$(git status --porcelain)"
           )

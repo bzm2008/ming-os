@@ -11,7 +11,7 @@ import time
 import hashlib
 import zipfile
 
-COMMIT = 'e02d4894f0d5d48fa35ba06fb2c19aeaa232fad2'
+COMMIT = 'cd5cd0e8a6009a0e24cd7d5378347fa87e540df9'
 PAPYRUS = '0.1.0~preview6qa.2'
 MARK = 'MING QA 4G'
 
@@ -21,7 +21,7 @@ def cmd(*args, **kw):
 
 def main():
     if os.geteuid() == 0 or len(sys.argv) != 3 or not re.fullmatch(
-        r'2642-rc4-e02d4894f0d5-[0-9]{8}T[0-9]{6}Z', sys.argv[2] if len(sys.argv)==3 else ''
+        r'2642-rc4-cd5cd0e8a600-[0-9]{8}T[0-9]{6}Z', sys.argv[2] if len(sys.argv)==3 else ''
     ):
         raise SystemExit('Usage (non-root QA guest only): post-install-smoke-afdc.py NEW_OUTPUT EXPECTED_BUILD_ID')
     install = json.loads(Path('/etc/ming-os-build.json').read_text())
