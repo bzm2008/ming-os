@@ -97,7 +97,7 @@ class Guest:
                         (self.out/f'{phase}.txt').write_text(text+'\n')
                         print(f'MING_QA_INSTALL_PHASE {phase} frame={digest}: {text[:700]}',flush=True)
                         return text
-            if phase in ('post-intent','complete','native-installed-ui','workload-complete','recorder-complete') and time.monotonic()>=next_trace:
+            if phase in ('post-intent','complete','native-installed-ui','workload-complete','scallion-complete','recorder-complete') and time.monotonic()>=next_trace:
                 blocks=self.qmp.query('query-blockstats')
                 stats=[{key:entry['stats'].get(key,0) for key in ('rd_bytes','wr_bytes','wr_operations')}
                        for entry in blocks]
@@ -409,19 +409,37 @@ def run_offline_workload(guest, image, sha, native):
         'scope':'local browser window, document export/reopen and five-minute telemetry; no AI login or recording',
     }),flush=True)
 
-    finish=guest.wait_for('recorder-complete',lambda t:any(
-        m in G.norm(t) for m in ('mingqarecorderok','mingqarecordererror')
-    ),300)
-    if 'mingqarecordererror' in G.norm(finish) or 'mingqarecorderpngok' not in G.norm(finish):
-        raise RuntimeError(f'Installed recorder did not pass: {finish[-900:]}')
-    with (guest.out/'recorder-complete.ppm').open('rb') as png_observation:
-        recorder_frame=hashlib.file_digest(png_observation,'sha256').hexdigest()
-    print('MING_QA_INSTALLED_RECORDER_PROOF '+json.dumps({
-        'checked_iso_sha256':native['checked_iso_sha256'],'fixture_sha256':sha,
-        'guest_mib':4096,'network':'none','frame_sha256':recorder_frame,
-        'observed_text':finish[:700],
-        'scope':'installed X11 capture backend, PNG, video pause/resume and synthetic system audio',
-    }),flush=True)
+    failures=[]
+    def phase_probe(phase, marker, error_marker, limit, proof, scope, extra=None):
+        def result(raw):
+            n=G.norm(raw)
+            return marker in n or error_marker in n
+        try:
+            observed=guest.wait_for(phase,result,limit,prefer=result)
+        except ScreenTimeout as exc:
+            failures.append(f'{phase}: {exc}')
+            return
+        normalized=G.norm(observed)
+        if marker not in normalized or (extra and extra not in normalized):
+            failures.append(f'{phase}: {observed[-1000:]}')
+            return
+        with (guest.out/f'{phase}.ppm').open('rb') as picture:
+            digest=hashlib.file_digest(picture,'sha256').hexdigest()
+        print(proof+' '+json.dumps({
+            'checked_iso_sha256':native['checked_iso_sha256'],'fixture_sha256':sha,
+            'guest_mib':4096,'network':'none','frame_sha256':digest,
+            'observed_text':observed[-1400:],'scope':scope,
+        }),flush=True)
+
+    phase_probe('scallion-complete','mingqascallionmockok','mingqascallionmockfailed',210,
+        'MING_QA_INSTALLED_SCALLION_MOCK_PROOF',
+        'installed account backend + three app adapters over separate local broker; simulated approval and AI')
+    phase_probe('recorder-complete','mingqarecorderok','mingqarecorderfailed',240,
+        'MING_QA_INSTALLED_RECORDER_PROOF',
+        'installed X11 capture backend, PNG, video pause/resume and synthetic system audio',
+        extra='mingqarecorderpngok')
+    if failures:
+        raise RuntimeError(' / '.join(failures))
 
 
 def main():

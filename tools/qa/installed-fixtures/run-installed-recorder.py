@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Real installed X11 recorder test against a fabricated animated desktop."""
 import array
+import faulthandler
 import hashlib
 import importlib.util
 import json
@@ -38,35 +39,19 @@ def screen(out):
     if not (INSTALLED/'lib/capture.py').is_file():
         raise RuntimeError('Installed recorder files missing')
     sys.path.insert(0,str(INSTALLED))
-    import gi
-    gi.require_version('Gtk','4.0')
-    from gi.repository import GLib,Gtk
+    print('MING QA REC STAGE IMPORT',flush=True)
+    from gi.repository import GLib
     from lib.capture import Capture
     from lib.screenshot import capture_x11,copy_valid_png
 
     out.mkdir(mode=0o700)
-    app=Gtk.Application(application_id='os.ming.qa.Recorder')
-    if not app.register(None):
-        raise RuntimeError('Synthetic GTK window could not register')
-    window=Gtk.ApplicationWindow(application=app,title='Ming QA Recorder Fixture')
-    label=Gtk.Label()
-    label.add_css_class('title-1')
-    window.set_child(label)
-    window.fullscreen()
-    window.present()
-    counter=0
-    def tick():
-        nonlocal counter
-        counter+=1
-        label.set_markup(f'<span size="xx-large">MING TEST MOTION {counter:05d}</span>')
-        return GLib.SOURCE_CONTINUE
-    tick_id=GLib.timeout_add(150,tick)
-
     def pump_until(check,seconds):
         loop=GLib.MainContext.default()
         limit=time.monotonic()+seconds
         while time.monotonic()<limit:
-            while loop.pending():
+            for _ in range(32):
+                if not loop.pending():
+                    break
                 loop.iteration(False)
             if check():
                 return True
@@ -76,12 +61,22 @@ def screen(out):
     recording=None
     module=None
     play=None
+    animation=None
     try:
-        if not pump_until(lambda: counter>=8 and window.get_mapped(),20):
-            raise RuntimeError('Synthetic GTK surface never mapped')
+        print('MING QA REC STAGE WINDOW',flush=True)
+        ready=out/'animation.ready'
+        animation=subprocess.Popen([
+            'xfce4-terminal','--disable-server','--fullscreen','--title=Ming QA Motion',
+            '--execute',sys.executable,'-B',str(Path(__file__).resolve()),'--animation',str(ready),
+        ],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        if not pump_until(lambda: ready.is_file() or animation.poll() is not None,25) or not ready.is_file() or animation.poll() is not None:
+            raise RuntimeError('Independent Xfce terminal fixture did not start')
+        pump_until(lambda:False,2)
+        print('MING QA REC STAGE PNG',flush=True)
         capture_x11(out/'raw.png','screen',lambda:False)
         copy_valid_png(out/'raw.png',out/'screen.png',lambda:False)
         print('MING QA RECORDER PNG OK',flush=True)
+        print('MING QA REC STAGE AUDIO',flush=True)
         tone(out/'tone.wav')
         sink='ming_qa_recorder_sink'
         module=baseline.cmd('pactl','load-module','module-null-sink',f'sink_name={sink}')
@@ -92,6 +87,7 @@ def screen(out):
                               stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         recording=Capture(out/'screen.mp4',errors.append,audio='system',
                           audio_device=sink+'.monitor',allow_x11_fallback=True,quality='light')
+        print('MING QA REC STAGE START',flush=True)
         recording.start()
         if not pump_until(lambda: recording.state in {'recording','error'},30) or recording.state!='recording':
             raise RuntimeError(f'Installed recorder did not start: {errors}')
@@ -109,24 +105,42 @@ def screen(out):
         recording.stop()
         if not pump_until(lambda: recording.state in {'finished','error'},35) or recording.state!='finished' or recording.warning:
             raise RuntimeError(f'Recording did not finish cleanly: {errors} {recording.warning}')
+        print('MING QA REC STAGE PROBE',flush=True)
         evidence=load('probe_recording',HERE/'probe-recording.py')
         result=evidence.probe(out/'screen.mp4',min_seconds=9,max_seconds=22,audio=True,min_spread=10)
         result.update(build_id=build,screenshot_sha256=hashlib.sha256((out/'screen.png').read_bytes()).hexdigest(),
                       scope='X11 screenshot, recorder pause/resume and virtual system audio; not physical or Wayland')
         (out/'receipt.json').write_text(json.dumps(result,indent=2)+'\n')
-        print(f"MING QA RECORDER OK FRAMES {result['frames']} SECONDS {result['seconds']:.1f}",flush=True)
     finally:
         if recording:
             recording.stop()
             if recording.thread:
                 recording.thread.join(timeout=12)
+        baseline.stop(animation)
         baseline.stop(play)
         if module:
             baseline.cmd('pactl','unload-module',module,timeout=8)
-        GLib.source_remove(tick_id)
-        window.close()
+    print('MING QA RECORDER PNG OK',flush=True)
+    print(f"MING QA RECORDER OK FRAMES {result['frames']} SECONDS {result['seconds']:.1f}",flush=True)
+
+
+def animate(ready):
+    try:
+        for i in range(480):
+            rows=''.join(f'\x1b[{r};{1+i%40}H\x1b[4{(i+r)%7+1}m'+' '*34+'\x1b[0m' for r in range(5,16))
+            print(f'\x1b[2J\x1b[H MING QA MOTION {i:04d}{rows}',end='',flush=True)
+            if i==2:
+                ready.touch()
+            time.sleep(.15)
+    finally:
+        print('\x1b[0m',end='',flush=True)
+
 
 if __name__=='__main__':
+    faulthandler.enable()
+    if len(sys.argv)==3 and sys.argv[1]=='--animation':
+        animate(Path(sys.argv[2]))
+        sys.exit(0)
     try:
         screen(Path(sys.argv[1]).resolve())
     except Exception as exc:
