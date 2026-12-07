@@ -492,7 +492,9 @@ def main():
             if G.confirmation_page(t):
                 raise RuntimeError('Unexpected confirmation in stock prompt-install:false build')
             return G.installation_finished(t)
-        guest.wait_for('complete',finished,4200)
+        # Software emulation can still be writing boot data at 70 minutes.
+        # Keep a hard deadline and require the same positive completion screen.
+        guest.wait_for('complete',finished,5400)
         with (base/'install/complete.ppm').open('rb') as complete_picture:
             complete_digest=hashlib.file_digest(complete_picture,'sha256').hexdigest()
         print('MING_QA_STOCK_COMPLETE '+json.dumps({
