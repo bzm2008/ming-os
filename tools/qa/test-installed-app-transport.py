@@ -43,7 +43,7 @@ class Clock:
         return self.now
 
 class TransportRegression(TestCase):
-    def replay(self, frames, success):
+    def replay(self, frames, success, click_race=False, click_error=None):
         qmp = FakeQMP(frames)
         clock = Clock()
         clicks = []
@@ -56,11 +56,19 @@ class TransportRegression(TestCase):
                 self.assertEqual(labels, ('Cancel','取消'))
                 self.assertEqual(y, 0.35)
                 clicks.append(phase)
+                if click_error is not None:
+                    raise click_error
+                if click_race and len(clicks)==2:
+                    raise runner.ScreenChanged('cancel disappeared during fresh capture; no input sent')
             guest.click_label = click
             if success:
                 runner.start_workload_terminal(guest,transport)
                 self.assertEqual([keys for _, keys in qmp.keys[1:]],
                                  [*transport.qcodes(transport.LAUNCH), ('ret',)])
+            elif click_error is not None:
+                with self.assertRaisesRegex(RuntimeError,'ambiguous control'):
+                    runner.start_workload_terminal(guest,transport)
+                self.assertEqual(qmp.keys,[(0,('ctrl','alt','t'))])
             else:
                 with self.assertRaises(runner.ScreenTimeout):
                     runner.start_workload_terminal(guest,transport)
@@ -89,6 +97,39 @@ class TransportRegression(TestCase):
                                   {11:'Ming Terminal '+ACTUAL_PROMPT, 6:'ignored'}], True)
         self.assertEqual(len(clicks),2)
         self.assertEqual(qmp.keys[1][0],3)
+
+    def test_run_22_stale_modal_then_titleless_prompt(self):
+        qmp, clicks = self.replay([{11:ACTUAL_MODAL, 6:ACTUAL_MODAL},
+                                  {11:ACTUAL_MODAL, 6:ACTUAL_MODAL},
+                                  {11:ACTUAL_PROMPT, 6:ACTUAL_PROMPT}], True, click_race=True)
+        self.assertEqual(clicks,['workload-entry-0','workload-entry-1'])
+        self.assertEqual(qmp.keys[1][0],4)
+
+    def test_other_click_errors_still_fail_without_a_command(self):
+        self.replay([{11:ACTUAL_MODAL, 6:ACTUAL_MODAL}], False,
+                    click_error=RuntimeError('ambiguous control'))
+
+    def test_real_click_guard_does_not_send_any_qmp_input_on_transition(self):
+        class GuardQMP:
+            calls=[]
+            def query(self, verb, **kw):
+                self.calls.append(verb)
+                if verb != 'screendump':
+                    raise AssertionError(f'unsafe QMP request: {verb}')
+                Path(kw['filename']).write_bytes(ppm)
+        ppm=b'P6\n320 240\n255\n'+bytes(320*240*3)
+        with TemporaryDirectory() as work:
+            out=Path(work)
+            (out/'workload-entry-1.ppm').write_bytes(ppm)
+            guest=runner.Guest(GuardQMP(),out,None)
+            guest.predicates['workload-entry-1']=runner.G.installed_account_intro
+            with patch.object(runner.G,'unique_control',return_value=(12000,16000)), \
+                 patch.object(runner.subprocess,'run') as tesseract, \
+                 patch.object(runner.H,'scan_frame',return_value=ACTUAL_PROMPT):
+                tesseract.return_value.stdout=''
+                with self.assertRaisesRegex(runner.ScreenChanged,'no input sent'):
+                    guest.click_label('workload-entry-1',('Cancel','取消'),0.35)
+            self.assertEqual(guest.qmp.calls,['screendump'])
 
     def test_unsafe_or_unrelated_screens_never_enter_command(self):
         bad = ['otheruser@ming-os:~$', 'root@ming-os:~#', 'user@other-os:~$',

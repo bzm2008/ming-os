@@ -51,6 +51,10 @@ class ScreenTimeout(RuntimeError):
     pass
 
 
+class ScreenChanged(RuntimeError):
+    """Refresh did not confirm the original screen; no input was sent."""
+
+
 class Guest:
     def __init__(self,qmp,out,proc):
         self.qmp,self.out,self.proc=qmp,out,proc
@@ -170,7 +174,7 @@ class Guest:
         if current is None or not self.predicates[phase](current):
             current=H.scan_frame(self.shot,6)
         if current is None or not self.predicates[phase](current):
-            raise RuntimeError('UI stage changed before the click; no input was sent')
+            raise ScreenChanged(f'{phase}: screen changed before click; no input sent; OCR: {(current or "")[:350]}')
         fresh=locate(self.shot)
         if original is None and fresh is None and phase=='target-summary' and not double:
             # Only advances to the separate irreversible-confirmation dialog.
@@ -349,13 +353,17 @@ def start_workload_terminal(guest, transport):
         return G.installed_account_intro(text) or bool(G.installed_terminal_identity(text))
 
     transport.send_keys(guest.qmp,('ctrl','alt','t'))
-    for attempt in range(4):
+    # Deliberately bounded. The window can take several seconds after a
+    # Cancel to repaint the current framebuffer; allow that without clicking
+    # the stale modal twice or treating a safe no-click as fatal.
+    max_attempts=6
+    for attempt in range(max_attempts):
         phase=f'workload-entry-{attempt}'
         gate=G.WorkloadEntryGate()
         try:
             text=guest.wait_for(phase,gate,30,prefer=prefer)
         except ScreenTimeout:
-            if attempt == 0 or attempt == 3:
+            if attempt == 0 or attempt == max_attempts-1:
                 raise
             # Cancel may leave a clean desktop without opening a terminal.
             # The stock shortcut is nondestructive; never type the command
@@ -366,12 +374,18 @@ def start_workload_terminal(guest, transport):
             return transport.launch_after_shell_prompt(
                 guest.qmp,text,lambda raw: bool(G.installed_terminal_identity(raw)),
             )
-        if gate.state != 'account' or attempt == 3:
+        if gate.state != 'account' or attempt == max_attempts-1:
             break
         # click_label rechecks the current screenshot; it must require the
         # modal specifically, not the generalized two-state predicate.
         guest.predicates[phase]=G.installed_account_intro
-        guest.click_label(phase,('Cancel','取消'),0.35)
+        try:
+            guest.click_label(phase,('Cancel','取消'),0.35)
+        except ScreenChanged as exc:
+            # Only re-observe. The click guard raised before input; do not
+            # swallow ambiguous control, transport, or other failures.
+            print('MING_QA_WORKLOAD_REFRESH '+str(exc),flush=True)
+        time.sleep(6)
     raise RuntimeError('Stock installed terminal could not be positively identified')
 
 
