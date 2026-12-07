@@ -101,6 +101,7 @@ jobs:
         run: |
           python3 tools/qa/stock-install-gates.py
           python3 tools/qa/test-installed-app-transport.py
+          python3 tools/qa/test-installed-browser.py
 
       - name: Build through the repository pipeline without release credentials
         run: |

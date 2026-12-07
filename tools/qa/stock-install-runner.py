@@ -393,7 +393,13 @@ def run_offline_workload(guest, image, sha, native):
     transport=load('installed_app_transport', HERE/'installed-app-transport.py')
     transport.connect_after_native_proof(guest,image,sha,native)
     start_workload_terminal(guest, transport)
-    text=guest.wait_for('workload-complete',lambda t:'mingqaappsok' in G.norm(t),900)
+    def workload_terminal_result(raw):
+        n=G.norm(raw)
+        return 'mingqaappsok' in n or 'mingqafixtureerror' in n
+    text=guest.wait_for('workload-complete',workload_terminal_result,1050)
+    normalized=G.norm(text)
+    if 'mingqafixtureerror' in normalized or 'mingqaappsok' not in normalized:
+        raise RuntimeError(f'Installed fixture reported failure: {text[-950:]}')
     with (guest.out/'workload-complete.ppm').open('rb') as photo:
         frame=hashlib.file_digest(photo,'sha256').hexdigest()
     print('MING_QA_INSTALLED_WORKLOAD_PROOF '+json.dumps({

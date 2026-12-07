@@ -16,7 +16,7 @@ HERE=Path(__file__).resolve().parent
 PRODUCT="e02d4894f0d5d48fa35ba06fb2c19aeaa232fad2"
 SCENARIO="office-browser-five-local-tabs"
 BUILD=re.compile(r"2642-rc4-e02d4894f0d5-\d{8}T\d{6}Z")
-BROWSER="/usr/bin/firefox-esr"
+BROWSER="/usr/local/bin/ming-firefox"
 OFFICE="/usr/bin/libreoffice"
 
 def cmd(*args, timeout=30):
@@ -83,20 +83,68 @@ def render_exports(out, source):
     result["pdf"]=digest(native)
     return result
 
-def wait_for_browser(proc, seconds=90):
+def browser_command(profile, fixture):
+    urls=[(fixture/f"tab-{i}.html").as_uri() for i in range(1,6)]
+    # Use the installed desktop launcher, local copied files and explicit Gecko
+    # flag/URL pairs. The browser may have its own branded onboarding policy.
+    # All changes are confined to the one-use QA profile.
+    prefs={
+        "browser.aboutwelcome.enabled":False,
+        "browser.startup.homepage_override.mstone":"ignore",
+        "browser.shell.checkDefaultBrowser":False,
+    }
+    (profile/"user.js").write_text("".join(f"user_pref({json.dumps(k)}, {json.dumps(v)});\n"
+                                          for k,v in prefs.items()))
+    words=[BROWSER,"--profile",str(profile),"--new-window",urls[0]]
+    for url in urls[1:]:
+        words.extend(("--new-tab",url))
+    return words
+
+
+def process_ancestry(pid, root, parent_of=None):
+    if parent_of is None:
+        def parent_of(p):
+            raw=(Path("/proc")/str(p)/"stat").read_text()
+            return int(raw[raw.rindex(")")+1:].split()[1])
+    visited=set()
+    while pid>1 and pid not in visited:
+        if pid==root:
+            return True
+        visited.add(pid)
+        try:
+            pid=parent_of(pid)
+        except (OSError,ValueError,IndexError,KeyError):
+            return False
+    return False
+
+
+def find_test_window(windows, root, belongs=process_ancestry):
+    """Require both the synthetic page title and a browser-group GUI window."""
+    for line in windows.splitlines():
+        fields=line.split(None,4)
+        if (len(fields)==5 and re.fullmatch(r"0x[0-9a-f]+",fields[0],re.I)
+                and fields[2].isdigit()
+                and re.match(r"QA [1-5]: .+",fields[4])
+                and belongs(int(fields[2]),root)):
+            return fields[4]
+    return None
+
+
+def wait_for_browser(proc, seconds=155):
     deadline=time.monotonic()+seconds
+    windows=""
     while time.monotonic()<deadline:
         if proc.poll() is not None:
-            raise RuntimeError("browser exited before displaying a window")
-        # One positively identified synthetic page proves a real GUI window.
-        # Five URLs were passed at launch, which alone does not prove all tabs rendered.
+            raise RuntimeError(f"browser launcher exited rc={proc.returncode}")
         windows=cmd("wmctrl","-lp")
-        if any(len(fields:=line.split(None,4))==5 and fields[2]==str(proc.pid)
-               and re.search(r"\bQA [1-5]:",fields[4]) is not None
-               for line in windows.splitlines()):
-            return
+        result=find_test_window(windows,proc.pid)
+        if result:
+            return result
         time.sleep(1)
-    raise RuntimeError("did not see the expected browser test window")
+    # These titles are from the disconnected disposable test VM, not any user session.
+    titles=[row.split(None,4)[4] for row in windows.splitlines() if len(row.split(None,4))==5]
+    raise RuntimeError(f"expected browser page not seen; titles: {' | '.join(titles)[-230:] or 'none'}")
+
 
 def stop(proc):
     if proc and proc.poll() is None:
@@ -112,22 +160,34 @@ def main(out):
     verify_manifest()
     out.mkdir(mode=0o700,parents=False,exist_ok=False)
     profile=out/"browser-profile";profile.mkdir(mode=0o700)
+    pages=out/"pages";pages.mkdir(mode=0o700)
+    for n in range(1,6):
+        name=f"tab-{n}.html"
+        (pages/name).write_bytes((HERE/name).read_bytes())
     exported=out/"exports"
     spec=importlib.util.spec_from_file_location("qa_memory",HERE/"summarize-installed-telemetry.py")
     memory=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(memory)
     browser,telemetry=None,None
+    browser_error=None
     try:
         with (out/"browser.log").open("w") as sink:
-            browser=subprocess.Popen([BROWSER,"--no-remote","--profile",str(profile),
-                                      *((HERE/f"tab-{i}.html").as_uri() for i in range(1,6))],
-                                     stdout=sink,stderr=subprocess.STDOUT)
-            wait_for_browser(browser)
-            telemetry=subprocess.Popen([sys.executable,str(HERE/"collect-guest-telemetry.py"),
-                                        "--scenario",SCENARIO,"--seconds","300","--interval","2",
-                                        "--out",str(out/"telemetry.jsonl")])
+            try:
+                browser=subprocess.Popen(browser_command(profile,pages),stdout=sink,stderr=subprocess.STDOUT)
+                title=wait_for_browser(browser)
+                print(f"MING QA PAGE SEEN: {title[:120]}",flush=True)
+            except (OSError,RuntimeError,subprocess.SubprocessError) as exc:
+                browser_error=str(exc)
+                print(f"MING QA BROWSER FAIL: {browser_error[:250]}",flush=True)
+            if browser_error is None:
+                telemetry=subprocess.Popen([sys.executable,str(HERE/"collect-guest-telemetry.py"),
+                                            "--scenario",SCENARIO,"--seconds","300","--interval","2",
+                                            "--out",str(out/"telemetry.jsonl")])
             cmd(sys.executable,str(HERE/"post-install-smoke-e02d.py"),str(exported),build,timeout=160)
             renders=render_exports(out,exported)
+            print("MING QA OFFICE FORMATS OK",flush=True)
+            if browser_error is not None:
+                raise RuntimeError(browser_error)
             if telemetry.wait(timeout=330)!=0:
                 raise RuntimeError("memory recording failed")
             if browser.poll() is not None:
@@ -147,4 +207,14 @@ def main(out):
 if __name__=="__main__":
     if len(sys.argv)!=2:
         raise SystemExit("Usage: run-installed-workload.py NEW_ABSOLUTE_RESULT_DIRECTORY")
-    main(Path(sys.argv[1]).resolve())
+    try:
+        main(Path(sys.argv[1]).resolve())
+    except Exception as exc:
+        # Put the bounded diagnostic at the END, where terminal OCR can read
+        # it even if the original traceback lines would have scrolled away.
+        extra=""
+        if isinstance(exc,subprocess.CalledProcessError):
+            extra=" "+(exc.stderr or exc.stdout or "")[-350:]
+        error=" ".join((str(exc)+extra).split())[-430:]
+        print(f"MING QA FIXTURE ERROR {type(exc).__name__}: {error}",flush=True)
+        sys.exit(1)
