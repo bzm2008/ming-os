@@ -409,38 +409,8 @@ def run_offline_workload(guest, image, sha, native):
         'scope':'local browser window, document export/reopen and five-minute telemetry; no AI login or recording',
     }),flush=True)
 
-    failures=[]
-    def phase_probe(phase, marker, error_marker, limit, proof, scope, extra=None):
-        def result(raw):
-            n=G.norm(raw)
-            return error_marker in n or (marker in n and (extra is None or extra in n))
-        try:
-            observed=guest.wait_for(phase,result,limit,prefer=result)
-        except ScreenTimeout as exc:
-            failures.append(f'{phase}: {exc}')
-            return
-        normalized=G.norm(observed)
-        if marker not in normalized or (extra and extra not in normalized):
-            failures.append(f'{phase}: {observed[-1000:]}')
-            return
-        with (guest.out/f'{phase}.ppm').open('rb') as picture:
-            digest=hashlib.file_digest(picture,'sha256').hexdigest()
-        print(proof+' '+json.dumps({
-            'checked_iso_sha256':native['checked_iso_sha256'],'fixture_sha256':sha,
-            'guest_mib':4096,'network':'none','frame_sha256':digest,
-            'observed_text':observed[-1400:],'scope':scope,
-        }),flush=True)
-
-    phase_probe('a11y-complete','mingqaaccesskeyboardok','mingqaaccessfailed',275,
-        'MING_QA_INSTALLED_BROWSER_A11Y_PROOF',
-        'installed browser rendering a local synthetic page; AT-SPI roles and X11 keyboard focus with test-process accessibility enabled, not Orca speech',
-        extra='mingqaaccesstreeok')
-    phase_probe('recorder-complete','mingqarecorderok','mingqarecorderfailed',260,
-        'MING_QA_INSTALLED_RECORDER_PROOF',
-        'installed X11 capture backend, PNG, video pause/resume and synthetic system audio',
-        extra='mingqarecorderpngok')
-    if failures:
-        raise RuntimeError(' / '.join(failures))
+    utilities=load('installed_utilities_gates', HERE/'installed-utilities-gates.py')
+    utilities.collect(guest,native,sha)
 
 
 def main():
