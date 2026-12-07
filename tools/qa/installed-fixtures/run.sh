@@ -7,3 +7,5 @@ case ",$(findmnt -nro OPTIONS --target "$fixture")," in *,ro,*) ;; *) exit 1;; e
 (cd "$fixture"; sha256sum --check --strict SHA256SUMS >/dev/null)
 out="$(mktemp -d /tmp/ming-installed-qa.XXXXXX)"
 python3 "$fixture/run-installed-workload.py" "$out/result"
+
+python3 -B "$fixture/run-installed-recorder.py" "$out/recorder"

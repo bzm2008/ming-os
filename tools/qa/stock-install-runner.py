@@ -97,7 +97,7 @@ class Guest:
                         (self.out/f'{phase}.txt').write_text(text+'\n')
                         print(f'MING_QA_INSTALL_PHASE {phase} frame={digest}: {text[:700]}',flush=True)
                         return text
-            if phase in ('post-intent','complete','native-installed-ui','workload-complete') and time.monotonic()>=next_trace:
+            if phase in ('post-intent','complete','native-installed-ui','workload-complete','recorder-complete') and time.monotonic()>=next_trace:
                 blocks=self.qmp.query('query-blockstats')
                 stats=[{key:entry['stats'].get(key,0) for key in ('rd_bytes','wr_bytes','wr_operations')}
                        for entry in blocks]
@@ -407,6 +407,20 @@ def run_offline_workload(guest, image, sha, native):
         'guest_mib':4096,'network':'none','frame_sha256':frame,
         'observed_text':text[:700],
         'scope':'local browser window, document export/reopen and five-minute telemetry; no AI login or recording',
+    }),flush=True)
+
+    finish=guest.wait_for('recorder-complete',lambda t:any(
+        m in G.norm(t) for m in ('mingqarecorderok','mingqarecordererror')
+    ),300)
+    if 'mingqarecordererror' in G.norm(finish) or 'mingqarecorderpngok' not in G.norm(finish):
+        raise RuntimeError(f'Installed recorder did not pass: {finish[-900:]}')
+    with (guest.out/'recorder-complete.ppm').open('rb') as png_observation:
+        recorder_frame=hashlib.file_digest(png_observation,'sha256').hexdigest()
+    print('MING_QA_INSTALLED_RECORDER_PROOF '+json.dumps({
+        'checked_iso_sha256':native['checked_iso_sha256'],'fixture_sha256':sha,
+        'guest_mib':4096,'network':'none','frame_sha256':recorder_frame,
+        'observed_text':finish[:700],
+        'scope':'installed X11 capture backend, PNG, video pause/resume and synthetic system audio',
     }),flush=True)
 
 
