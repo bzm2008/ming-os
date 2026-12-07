@@ -7,14 +7,6 @@ case ",$(findmnt -nro OPTIONS --target "$fixture")," in *,ro,*) ;; *) exit 1;; e
 (cd "$fixture"; sha256sum --check --strict SHA256SUMS >/dev/null)
 out="$(mktemp -d /tmp/ming-installed-qa.XXXXXX)"
 python3 -B "$fixture/run-installed-workload.py" "$out/result"
-fail=0
-if ! timeout 240s python3 -B "$fixture/run-installed-accessibility.py" "$out/accessibility"; then
-    printf '%s\n' 'MING QA ACCESS FAILED'
-    fail=1
-fi
-sleep 12
-if ! timeout 150s python3 -B "$fixture/run-capture-ab.py" "$out/capture-ab"; then
-    printf '%s\n' 'MING QA CAPTURE AB FAILED'
-    fail=1
-fi
-exit "$fail"
+# Preserve the independent baseline terminal state before the utility starts.
+sleep 15
+timeout 230s python3 -B "$fixture/run-installed-utilities.py" "$out/utilities"

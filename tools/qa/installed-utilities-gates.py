@@ -45,7 +45,11 @@ def collect(guest, native, fixture_sha):
     ]
     phases = []
     for phase, predicate, timeout in gates:
-        raw = guest.wait_for(phase, predicate, timeout, prefer=predicate)
+        def outcome(raw):
+            return predicate(raw) or "mingqautilityguestfailed" in squeeze(raw)
+        raw = guest.wait_for(phase, outcome, timeout, prefer=outcome)
+        if "mingqautilityguestfailed" in squeeze(raw):
+            raise RuntimeError(f"{phase}: installed utility fixture reported failure: {raw[-900:]}")
         with (guest.out / f"{phase}.ppm").open("rb") as shot:
             frame = hashlib.file_digest(shot, "sha256").hexdigest()
         phases.append({"phase": phase, "frame_sha256": frame, "observed_text": raw[:650]})

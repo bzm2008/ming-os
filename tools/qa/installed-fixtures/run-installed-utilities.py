@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 import time
 
@@ -66,18 +65,21 @@ def main(out):
     fixtures = {"AlphaLedger.txt": b"fabricated document A\n", "BetaNotes.txt": b"fabricated document B\n"}
     for name, data in fixtures.items():
         (inbox / name).write_bytes(data)
-    if base.cmd("xdg-mime", "query", "default", "inode/directory") != "ming-files.desktop":
-        raise RuntimeError("default directory association does not point to Ming Files")
-
+    from gi.repository import Gio
+    calc_entry = Gio.DesktopAppInfo.new("ming-calculator.desktop")
+    files_entry = Gio.AppInfo.get_default_for_type("inode/directory", False)
     calc = "/usr/local/lib/ming-os/ming-calculator/main.py"
     files = "/usr/local/lib/ming-os/ming-files.py"
+    if calc_entry is None or calc_entry.get_id() != "ming-calculator.desktop":
+        raise RuntimeError("installed calculator desktop entry not registered")
+    if calc not in (calc_entry.get_commandline() or "").split():
+        raise RuntimeError("calculator entry does not name expected native executable")
+    if files_entry is None or files_entry.get_id() != "ming-files.desktop":
+        raise RuntimeError("default directory association does not point to Ming Files")
     cwin = fwin = None
-    launchers = []
-    def launch(*args):
-        launchers.append(subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-
     try:
-        launch("gtk-launch", "ming-calculator")
+        if not calc_entry.launch([], None):
+            raise RuntimeError("calculator desktop entry launch was refused")
         cwin = window(base, "铭算计算器", calc)
         action(base, cwin, "key", "--clearmodifiers", "ctrl+l")
         action(base, cwin, "type", "--clearmodifiers", "--", "0.1+0.2")
@@ -92,7 +94,8 @@ def main(out):
         base.cmd("wmctrl", "-ic", cwin)
         cwin = None
 
-        launch("xdg-open", str(inbox))
+        if not files_entry.launch([Gio.File.new_for_path(str(inbox))], None):
+            raise RuntimeError("Ming Files did not accept the fabricated directory")
         fwin = window(base, "Ming 文件", files)
         time.sleep(22)
         action(base, fwin, "key", "--clearmodifiers", "ctrl+f")
@@ -111,8 +114,6 @@ def main(out):
         for wid in (cwin, fwin):
             if wid:
                 base.cmd("wmctrl", "-ic", wid)
-        for launcher in launchers:
-            base.stop(launcher)
     print("MING QA UTILITY GUEST OK", flush=True)
 
 
