@@ -371,9 +371,7 @@ def start_workload_terminal(guest, transport):
             transport.send_keys(guest.qmp,('ctrl','alt','t'))
             continue
         if gate.state == 'terminal':
-            return transport.launch_after_shell_prompt(
-                guest.qmp,text,lambda raw: bool(G.installed_terminal_identity(raw)),
-            )
+            return text
         if gate.state != 'account' or attempt == max_attempts-1:
             break
         # click_label rechecks the current screenshot; it must require the
@@ -392,7 +390,8 @@ def start_workload_terminal(guest, transport):
 def run_offline_workload(guest, image, sha, native):
     transport=load('installed_app_transport', HERE/'installed-app-transport.py')
     transport.connect_after_native_proof(guest,image,sha,native)
-    start_workload_terminal(guest, transport)
+    observed=start_workload_terminal(guest,transport)
+    transport.launch_with_two_receipts(guest,observed,G.installed_terminal_identity)
     def workload_terminal_result(raw):
         n=G.norm(raw)
         return 'mingqaappsok' in n or 'mingqafixtureerror' in n

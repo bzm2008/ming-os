@@ -62,9 +62,10 @@ class TransportRegression(TestCase):
                     raise runner.ScreenChanged('cancel disappeared during fresh capture; no input sent')
             guest.click_label = click
             if success:
-                runner.start_workload_terminal(guest,transport)
-                self.assertEqual([keys for _, keys in qmp.keys[1:]],
-                                 [*transport.qcodes(transport.LAUNCH), ('ret',)])
+                raw=runner.start_workload_terminal(guest,transport)
+                self.assertEqual(runner.G.installed_terminal_identity(raw),'user@ming-os:~$')
+                self.assertTrue(all(keys==('ctrl','alt','t') for _,keys in qmp.keys))
+
             elif click_error is not None:
                 with self.assertRaisesRegex(RuntimeError,'ambiguous control'):
                     runner.start_workload_terminal(guest,transport)
@@ -80,11 +81,11 @@ class TransportRegression(TestCase):
                                   {11:'Xfce desktop', 6:ACTUAL_PROMPT},
                                   {11:ACTUAL_PROMPT, 6:ACTUAL_PROMPT}], True)
         self.assertEqual(clicks, ['workload-entry-0'])
-        self.assertEqual(qmp.keys[1][0], 3)
+        self.assertEqual(qmp.shots, 3)
 
     def test_unchanged_frame_is_resampled_separately(self):
         qmp, clicks = self.replay([{11:ACTUAL_PROMPT, 6:ACTUAL_PROMPT}], True)
-        self.assertEqual(qmp.keys[1][0], 2)
+        self.assertEqual(qmp.shots, 2)
         self.assertFalse(clicks)
 
     def test_two_ocr_modes_are_not_two_captures(self):
@@ -96,14 +97,14 @@ class TransportRegression(TestCase):
                                   {11:ACTUAL_MODAL, 6:ACTUAL_MODAL},
                                   {11:'Ming Terminal '+ACTUAL_PROMPT, 6:'ignored'}], True)
         self.assertEqual(len(clicks),2)
-        self.assertEqual(qmp.keys[1][0],3)
+        self.assertEqual(qmp.shots,3)
 
     def test_run_22_stale_modal_then_titleless_prompt(self):
         qmp, clicks = self.replay([{11:ACTUAL_MODAL, 6:ACTUAL_MODAL},
                                   {11:ACTUAL_MODAL, 6:ACTUAL_MODAL},
                                   {11:ACTUAL_PROMPT, 6:ACTUAL_PROMPT}], True, click_race=True)
         self.assertEqual(clicks,['workload-entry-0','workload-entry-1'])
-        self.assertEqual(qmp.keys[1][0],4)
+        self.assertEqual(qmp.shots,4)
 
     def test_other_click_errors_still_fail_without_a_command(self):
         self.replay([{11:ACTUAL_MODAL, 6:ACTUAL_MODAL}], False,
@@ -146,5 +147,50 @@ class TransportRegression(TestCase):
                      {11:'ming@ming-os:~$', 6:'ming@ming-os:~$'},
                      {11:'Desktop', 6:'Desktop'}], False)
 
+class ReceiptRegression(TestCase):
+    def drive(self, frames, success):
+        class Guest:
+            qmp=FakeQMP([])
+            def wait_for(self, phase, predicate, limit, *, prefer):
+                raw=frames[phase]
+                if not predicate(raw):
+                    raise runner.ScreenTimeout(phase)
+                self.assert_ready=raw
+                return raw
+        guest=Guest()
+        with patch.object(transport.time,'sleep',lambda _:None):
+            if success:
+                transport.launch_with_two_receipts(guest,ACTUAL_PROMPT,runner.G.installed_terminal_identity)
+            else:
+                with self.assertRaises(runner.ScreenTimeout):
+                    transport.launch_with_two_receipts(guest,ACTUAL_PROMPT,runner.G.installed_terminal_identity)
+        return [keys for _,keys in guest.qmp.keys]
+
+    def test_full_handshake(self):
+        receives={
+            'workload-shell-receipt': 'echo MINGQAREADY MINGQAREADY user@ming-os:~$',
+            'workload-media-receipt': 'Mounted /dev/sda at /media/user/MINGQAFIX user@ming-os:~$',
+        }
+        keys=self.drive(receives,True)
+        expected=[('ctrl','u')]
+        for command in (transport.READY,transport.MOUNT,'sh /media/user/MINGQAFIX/run.sh'):
+            expected.extend([*transport.qcodes(command),('ret',)])
+        self.assertEqual(keys,expected)
+
+    def test_typing_echo_is_not_a_ready_receipt(self):
+        keys=self.drive({'workload-shell-receipt':'user@ming-os:~$ echo MINGQAREADY'},False)
+        self.assertEqual(keys,[('ctrl','u'),*transport.qcodes(transport.READY),('ret',)])
+
+    def test_other_volume_or_session_never_starts_fixture(self):
+        for bad in ('Mounted /dev/sda at /media/user/MINGQAFIX-copy user@ming-os:~$',
+                    'Mounted /dev/sda at /media/ming/MINGQAFIX user@ming-os:~$',
+                    'Mounted /dev/sda at /media/user/MINGQAFIX root@ming-os:~#'):
+            with self.subTest(receipt=bad):
+                keys=self.drive({'workload-shell-receipt':'MINGQAREADY user@ming-os:~$',
+                                 'workload-media-receipt':bad},False)
+                self.assertEqual(keys,[('ctrl','u'),*transport.qcodes(transport.READY),('ret',),
+                                       *transport.qcodes(transport.MOUNT),('ret',)])
+
 if __name__ == '__main__':
     main()
+
