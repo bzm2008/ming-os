@@ -5112,7 +5112,9 @@ SHOWQML
     cat > /etc/calamares/modules/ming-identity.conf << IDENTITYCONF
 ---
 dontChroot: true
-timeout: 120
+# This stage writes boot metadata and copies the kernel/initrd to both slots.
+# Preserve a finite cutoff while allowing slow disks to finish the writes.
+timeout: 300
 script:
   - "/usr/local/sbin/ming-fix-installed-identity"
 IDENTITYCONF
