@@ -42,6 +42,7 @@ def screen(out):
     print('MING QA REC STAGE IMPORT',flush=True)
     from gi.repository import GLib
     from lib.capture import Capture
+    from gi.repository import Gst
     from lib.screenshot import capture_x11,copy_valid_png
 
     out.mkdir(mode=0o700)
@@ -57,6 +58,25 @@ def screen(out):
                 return True
             time.sleep(.02)
         return False
+    sample_lib=load('qa_gst_throughput',HERE/'gst-throughput.py')
+    samples=[]
+    sample_errors=[]
+
+    def observe_active(seconds):
+        rows=[]
+        deadline=time.monotonic()+seconds
+        while time.monotonic()<deadline:
+            try:
+                with recording.lock:
+                    pipe=recording.pipeline
+                if pipe is None or recording.state!='recording':
+                    raise RuntimeError('not recording during sample')
+                rows.append({**sample_lib.counters(pipe,Gst),'time':time.monotonic()})
+            except (AttributeError,KeyError,OverflowError,RuntimeError,TypeError,ValueError) as exc:
+                sample_errors.append(type(exc).__name__)
+            pump_until(lambda:False,min(1,max(0,deadline-time.monotonic())))
+        samples.append(rows)
+
     errors=[]
     recording=None
     module=None
@@ -91,7 +111,7 @@ def screen(out):
         recording.start()
         if not pump_until(lambda: recording.state in {'recording','error'},30) or recording.state!='recording':
             raise RuntimeError(f'Installed recorder did not start: {errors}')
-        pump_until(lambda: False,7)
+        observe_active(7)
         recording.pause()
         if not pump_until(lambda: recording.state=='paused',8):
             raise RuntimeError('Recorder did not pause')
@@ -101,7 +121,7 @@ def screen(out):
         recording.pause()
         if not pump_until(lambda: recording.state=='recording',8):
             raise RuntimeError('Recorder did not resume')
-        pump_until(lambda:False,7)
+        observe_active(7)
         recording.stop()
         if not pump_until(lambda: recording.state in {'finished','error'},35) or recording.state!='finished' or recording.warning:
             raise RuntimeError(f'Recording did not finish cleanly: {errors} {recording.warning}')
@@ -110,6 +130,13 @@ def screen(out):
         result=evidence.probe(out/'screen.mp4',min_seconds=9,max_seconds=22,audio=True,min_spread=10)
         result.update(build_id=build,screenshot_sha256=hashlib.sha256((out/'screen.png').read_bytes()).hexdigest(),
                       scope='X11 screenshot, recorder pause/resume and virtual system audio; not physical or Wayland')
+        rates=[sample_lib.active_segment(rows) for rows in samples]
+        result.update(sampled_recording_segments=rates,sampling_errors=sample_errors)
+        for i,sample in enumerate(rates,1):
+            if sample is not None:
+                print(f"MING QA PERF {i} {sample['source']} IN {sample['input_fps']:.1f} OUT {sample['after_decimator_fps']:.1f} QUEUE {sample['sampled_record_queue_peak']}",flush=True)
+            else:
+                print(f'MING QA PERF {i} UNAVAILABLE',flush=True)
         (out/'receipt.json').write_text(json.dumps(result,indent=2)+'\n')
     finally:
         if recording:

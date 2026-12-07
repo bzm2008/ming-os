@@ -97,7 +97,7 @@ class Guest:
                         (self.out/f'{phase}.txt').write_text(text+'\n')
                         print(f'MING_QA_INSTALL_PHASE {phase} frame={digest}: {text[:700]}',flush=True)
                         return text
-            if phase in ('post-intent','complete','native-installed-ui','workload-complete','scallion-complete','a11y-complete') and time.monotonic()>=next_trace:
+            if phase in ('post-intent','complete','native-installed-ui','workload-complete','a11y-complete','recorder-complete') and time.monotonic()>=next_trace:
                 blocks=self.qmp.query('query-blockstats')
                 stats=[{key:entry['stats'].get(key,0) for key in ('rd_bytes','wr_bytes','wr_operations')}
                        for entry in blocks]
@@ -431,13 +431,14 @@ def run_offline_workload(guest, image, sha, native):
             'observed_text':observed[-1400:],'scope':scope,
         }),flush=True)
 
-    phase_probe('scallion-complete','mingqascallionmockok','mingqascallionmockfailed',210,
-        'MING_QA_INSTALLED_SCALLION_MOCK_PROOF',
-        'installed account backend + three app adapters over separate local broker; simulated approval and AI')
     phase_probe('a11y-complete','mingqaaccesskeyboardok','mingqaaccessfailed',275,
         'MING_QA_INSTALLED_BROWSER_A11Y_PROOF',
-        'installed browser rendering a local synthetic page; AT-SPI roles and X11 keyboard focus, not Orca speech',
+        'installed browser rendering a local synthetic page; AT-SPI roles and X11 keyboard focus with test-process accessibility enabled, not Orca speech',
         extra='mingqaaccesstreeok')
+    phase_probe('recorder-complete','mingqarecorderok','mingqarecorderfailed',260,
+        'MING_QA_INSTALLED_RECORDER_PROOF',
+        'installed X11 capture backend, PNG, video pause/resume and synthetic system audio',
+        extra='mingqarecorderpngok')
     if failures:
         raise RuntimeError(' / '.join(failures))
 

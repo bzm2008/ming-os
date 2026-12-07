@@ -5,6 +5,7 @@ Run only as the test user on a freshly installed, disconnected 4 GiB guest.
 This verifies browser accessibility events and focus, not Orca speech.
 """
 from collections import deque
+import ctypes
 import hashlib
 import importlib.util
 import json
@@ -116,12 +117,16 @@ def run(out):
         'user_pref("browser.shell.checkDefaultBrowser", false);\n')
     page=out/'qa-accessibility.html'
     shutil.copyfile(HERE/'a11y-page.html',page)
+    # Linux Gecko enables AT-SPI when assistive technology is requested.
+    # This switches it on only for the isolated browser process, not the desktop.
+    browser_env={**os.environ,'GNOME_ACCESSIBILITY':'1'}
+    ctypes.CDLL('libatk-bridge-2.0.so.0')
     tree=Tree()
     browser=None
     try:
         with (out/'browser.log').open('w') as log:
             browser=subprocess.Popen([base.BROWSER,'--no-remote','--profile',str(profile),
-                                       '--new-window',page.as_uri()],stdout=log,stderr=log)
+                                       '--new-window',page.as_uri()],stdout=log,stderr=log,env=browser_env)
         def window():
             for line in base.cmd('wmctrl','-lp').splitlines():
                 p=line.split(None,4)
@@ -144,6 +149,7 @@ def run(out):
                 except tree.GLib.Error:
                     continue
         app=poll(browse_app,65,'No AT-SPI application from the synthetic browser process')
+        print('MING QA ACCESS BRIDGE OK',flush=True)
         def find_doc():
             for node in walk(tree.children,app):
                 if tree.role(node) in {'document web','document frame'} and tree.name(node)==TITLE:
@@ -180,7 +186,7 @@ def run(out):
             states.append(destination)
         (out/'receipt.json').write_text(json.dumps({
             'build_id':build,'source_sha256':hashlib.sha256(page.read_bytes()).hexdigest(),
-            'scope':'local document AT-SPI roles and X11 keyboard focus; no screen-reader speech',
+            'scope':'local document AT-SPI roles and X11 keyboard focus with accessibility enabled only for the test process; no screen-reader speech',
             'verified_focus_order':states,
         },ensure_ascii=False)+'\n')
     finally:

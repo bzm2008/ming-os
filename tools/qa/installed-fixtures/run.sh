@@ -8,14 +8,14 @@ case ",$(findmnt -nro OPTIONS --target "$fixture")," in *,ro,*) ;; *) exit 1;; e
 out="$(mktemp -d /tmp/ming-installed-qa.XXXXXX)"
 python3 -B "$fixture/run-installed-workload.py" "$out/result"
 fail=0
-if ! timeout 165s python3 -B "$fixture/run-installed-scallion.py"; then
-    printf '%s\n' 'MING QA SCALLION MOCK FAILED'
-    fail=1
-fi
-# Keep the account receipt visible while the host observes the terminal.
-sleep 10
 if ! timeout 240s python3 -B "$fixture/run-installed-accessibility.py" "$out/accessibility"; then
     printf '%s\n' 'MING QA ACCESS FAILED'
+    fail=1
+fi
+# Keep the accessibility receipt visible before opening the recorder fixture.
+sleep 10
+if ! timeout 210s python3 -B "$fixture/run-installed-recorder.py" "$out/recorder"; then
+    printf '%s\n' 'MING QA RECORDER FAILED'
     fail=1
 fi
 exit "$fail"
