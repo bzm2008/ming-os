@@ -456,8 +456,9 @@ def run_offline_workload(guest, image, sha, native):
 
 
 def main():
-    if len(sys.argv) not in (4,6) or not re.fullmatch(r'[a-f0-9]{64}',sys.argv[3]):
-        raise SystemExit('Usage: stock-install-runner.py VERIFIED_ISO NEW_EVIDENCE_DIR ISO_SHA256 [FIXTURE_ISO FIXTURE_SHA256]')
+    graphical = len(sys.argv) == 5 and sys.argv[4] == "--stock-gui"
+    if (len(sys.argv) not in (4,6) and not graphical) or not re.fullmatch(r'[a-f0-9]{64}',sys.argv[3]):
+        raise SystemExit('Usage: stock-install-runner.py VERIFIED_ISO NEW_EVIDENCE_DIR ISO_SHA256 [--stock-gui | FIXTURE_ISO FIXTURE_SHA256]')
     iso=Path(sys.argv[1]).resolve(strict=True)
     with iso.open('rb') as source:
         if hashlib.file_digest(source,'sha256').hexdigest()!=sys.argv[3]:
@@ -520,6 +521,7 @@ def main():
         'method':shutdown_mode,'qcow2_check':'passed, no repair',
         'checked_iso_sha256':sys.argv[3],
     }),flush=True)
+    gui_ok = True
     with guest_session(base/'cold',None,disk,code,vars) as guest:
         def installed_ready(t):
             try:
@@ -535,7 +537,9 @@ def main():
             'native_disk_uefi':True,'media_on_cold_boot':False,'installed_frame_sha256':native_digest,
         }
         print('MING_QA_NATIVE_COLD_READY '+json.dumps(native),flush=True)
-        if len(sys.argv)==6:
+        if graphical:
+            gui_ok = load('stock_desktop_gui', HERE/'stock-desktop-gui.py').observe(guest, G, native)
+        elif len(sys.argv)==6:
             run_offline_workload(guest,Path(sys.argv[4]),sys.argv[5],native)
         guest.poweroff()
     print('MING_QA_INSTALL_PROOF '+json.dumps({
@@ -543,6 +547,8 @@ def main():
         'guest_mib':4096,'network':'none','media_on_cold_boot':False,
         'scope':'stock installation and installed boot UI; no app, account or hardware claim',
     }),flush=True)
+    if not gui_ok:
+        raise RuntimeError('Stock GUI remains partially unverified; see separate phase results')
 
 
 if __name__=='__main__':
