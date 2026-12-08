@@ -72,7 +72,7 @@ def exercise(out):
 
         sentinel = O.poll(app, 36, "no scoped AT-SPI browser")
         allowed_names = {SKIP, SEARCH, ASSIST, ADD, FAVORITES}
-        buttons = {"push button", "toggle button"}
+        buttons = {"button", "push button", "toggle button"}
         roles = {SKIP: {"link"}, SEARCH: {"entry", "text", "search box"},
                  ASSIST: buttons, ADD: buttons, FAVORITES: buttons}
 
@@ -129,7 +129,7 @@ def exercise(out):
             except (subprocess.SubprocessError, OSError) as exc:
                 print("MING_QA_BROWSER_START_RENDER_UNAVAILABLE "+type(exc).__name__, flush=True)
 
-        def read(label, *, extension=False):
+        def read(label, *, extension=False, open_assistant=False):
             O.poll(lambda: owned_title(TITLE) == target, 30, label + " branded title missing")
             candidates = O.poll(lambda: surfaces() or None, 20, label + " accessible controls absent")
             screenshot(label)
@@ -166,13 +166,48 @@ def exercise(out):
             O.poll(lambda: t.focused(hit[SEARCH]), 8, label + " skip link did not focus search")
             # Re-read this exact document after focus, not another same-title tab.
             source, hit, seen = surfaces().get(doc, (source, hit, seen))
-            complete = not extension or (source == "extension" and {ASSIST, ADD, FAVORITES} <= hit.keys())
+            exclusive = {ASSIST, ADD, FAVORITES} <= hit.keys()
+            # In the stock file fallback all three are hidden. This confirms
+            # extension-only controls while retaining exact URL uncertainty.
+            complete = not extension or (source != "fallback" and exclusive)
+            variant = "extension-controls" if source == "unclassified" and exclusive else source
             print("MING_QA_BROWSER_START_SURFACE " + json.dumps({
                 "phase": label, "controls": sorted(hit), "roles": {k:sorted(v) for k,v in seen.items()},
-                "variant": source, "focus_proof": "skip-link then exact search entry",
+                "variant": variant, "focus_proof": "skip-link then exact search entry",
                 "required_extension_controls": bool(complete) if extension else None,
                 "scope": "Debian 13 4 GiB component, not stock VM",
             }, ensure_ascii=False), flush=True)
+            if open_assistant:
+                if not exclusive:
+                    return False
+                # From the input, Shift+Tab should reach precisely the leaf
+                # icon; never send to an unchecked keyboard target.
+                key("Shift+Tab")
+                O.poll(lambda: t.focused(hit[ASSIST]), 8, "assistant launch button did not receive focus")
+                key("Return")
+
+                def sidebar():
+                    for frame in descendants(sentinel):
+                        try:
+                            if t.role(frame) not in {"document web", "document frame"} or t.name(frame) != "若蘅":
+                                continue
+                            found = set()
+                            for node in descendants(frame):
+                                name = t.name(node)
+                                if name == "网页助手" and t.role(node) == "heading":
+                                    found.add("heading")
+                                elif "授权当前页" in name and "工具栏" in name:
+                                    found.add("authorization-copy")
+                                elif name == "发送问题" and t.role(node) in buttons:
+                                    found.add("send-control")
+                            if found == {"heading", "authorization-copy", "send-control"}:
+                                return sorted(found)
+                        except t.GLib.Error:
+                            continue
+                receipt = O.poll(sidebar, 20, "real sidebar did not expose heading, authorization copy and send control")
+                print("MING_QA_BROWSER_SIDEBAR_OPEN " + json.dumps({
+                    "observed": receipt, "sent_ai_request": False,
+                }), flush=True)
             return complete
 
         first_ok = read("first-launch")
@@ -185,7 +220,7 @@ def exercise(out):
         key("ctrl+shift+Tab")
         O.poll(lambda: owned_title(SYNTH) == target, 18, "did not return to previous synthetic tab")
         key("alt+Home")
-        home_ok = read("home")
+        home_ok = read("home", open_assistant=True)
         if not (first_ok and new_tab_ok and home_ok):
             raise RuntimeError("one or more branded surfaces failed scoped focus or extension-control assertions")
         print("MING_QA_BROWSER_START_COMPONENT_PASS", flush=True)

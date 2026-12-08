@@ -215,7 +215,7 @@ def run(out):
         # Keep the exact name, role and expand/collapse action as independent
         # assertions; a matching generic text or ID cannot count as a pass.
         expected={SKIP:{'link'},MAIN:{'landmark','section','panel'},NOTE:{'entry','text'},
-                  DISCLOSURE:{'push button'}}
+                  DISCLOSURE:{'button','push button'}}
         disclosure_diagnostics=[]
         for node in walk(tree.children,doc,120):
             try:
@@ -227,7 +227,7 @@ def run(out):
             if name==DISCLOSURE or disclosure_id:
                 # Print no arbitrary accessibility content, even though
                 # this walk is limited to the synthesized document.
-                safe_role=role if role in {'push button','toggle button','summary','label','text','section','unknown'} else 'other'
+                safe_role=role if role in {'button','push button','toggle button','summary','label','text','section','unknown'} else 'other'
                 disclosure_diagnostics.append(f'{safe_role}:name-{int(name==DISCLOSURE)}')
             if name in expected and role in expected[name]:
                 if name in matches:
@@ -281,12 +281,21 @@ def run(out):
         # "expand" while collapsed and "collapse" while expanded.
         def disclosure_action(action):
             return action in tree.action_names(matches[DISCLOSURE])
-        if not disclosure_action('expand'):
-            raise RuntimeError('Collapsed disclosure has no expand action')
+        initial_actions = tree.action_names(matches[DISCLOSURE])
+        if 'expand' not in initial_actions:
+            # Some ESR builds expose an invariant click/press action. Require
+            # strict expanded/collapsed state transitions on the same control.
+            if not {'click', 'press', 'activate'} & initial_actions:
+                raise RuntimeError('Collapsed disclosure has no activation action')
+        def expanded():
+            words=tree.call(matches[DISCLOSURE],ACCESSIBLE,'GetState',None,'(au)')[0]
+            return bool(words and words[0] & (1 << 10))
+        if expanded():
+            raise RuntimeError('Expected a closed disclosure at first focus')
         press('Return')
-        poll(lambda: disclosure_action('collapse'),8,'Keyboard did not expand the disclosure')
+        poll(lambda: expanded() or disclosure_action('collapse'),8,'Keyboard did not expand the disclosure')
         press('Return')
-        poll(lambda: disclosure_action('expand'),8,'Keyboard did not collapse the disclosure')
+        poll(lambda: not expanded() and 'collapse' not in tree.action_names(matches[DISCLOSURE]),8,'Keyboard did not collapse the disclosure')
         print('MING QA ACCESS DISCLOSURE OK',flush=True)
         press('Shift+Tab')
         focus_to(NOTE)
