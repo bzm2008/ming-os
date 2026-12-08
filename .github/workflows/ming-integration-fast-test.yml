@@ -1,4 +1,4 @@
-name: Ming OS Debian 13 checksum package lifecycle QA
+name: Ming OS Debian 13 Settings account UI QA
 on:
   push:
     branches: [codex/ming-integrated-4gib-qa]
@@ -70,24 +70,24 @@ jobs:
           )
           docker pull "$DEBIAN_IMAGE"
 
-      - name: Prepare a disposable Debian 13 GTK3 QA image
+      - name: Prepare a disposable Debian 13 GTK4 QA image
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/checksum-builder"
-          cat > "$RUNNER_TEMP/checksum-builder/Dockerfile" <<'DOCKERFILE'
+          mkdir -p "$RUNNER_TEMP/settings-builder"
+          cat > "$RUNNER_TEMP/settings-builder/Dockerfile" <<'DOCKERFILE'
           ARG QA_BASE
           FROM ${QA_BASE}
           RUN test "$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release)" = trixie && \
               apt-get -o APT::Update::Error-Mode=any update && \
               DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-                python3 python3-gi python3-pyatspi gir1.2-gtk-3.0 at-spi2-core dbus-x11 \
-                desktop-file-utils xvfb xauth x11-utils openbox xdotool wmctrl \
-                imagemagick fonts-noto-cjk util-linux dpkg && \
+                python3 python3-gi python3-pyatspi python3-aiohttp gir1.2-gtk-4.0 gir1.2-adw-1 \
+                at-spi2-core dbus-x11 xvfb xauth x11-utils openbox xdotool wmctrl \
+                imagemagick fonts-noto-cjk util-linux && \
               rm -rf /var/lib/apt/lists/*
           DOCKERFILE
-          docker build --build-arg "QA_BASE=$DEBIAN_IMAGE" -t ming-checksum-qa:local "$RUNNER_TEMP/checksum-builder"
+          docker build --build-arg "QA_BASE=$DEBIAN_IMAGE" -t ming-settings-qa:local "$RUNNER_TEMP/settings-builder"
 
-      - name: Prove package lifecycle and real keyboard digest, cancellation and restart offline
+      - name: Verify signed-out state in Settings without network or login
         run: |
           set -euo pipefail
           docker run --rm --network none --memory 4g --memory-swap 4g --cpus 2 \
@@ -95,5 +95,5 @@ jobs:
             --cap-add SETUID --cap-add SETGID --cap-add SYS_CHROOT \
             --security-opt no-new-privileges:true --pids-limit 256 \
             -v "$RUNNER_TEMP/ming-image-qa/source:/candidate:ro" \
-            -v "$GITHUB_WORKSPACE/tools/qa/checksum-component:/qa:ro" \
-            ming-checksum-qa:local bash /qa/component-checksum.sh
+            -v "$GITHUB_WORKSPACE/tools/qa/settings-account-component:/qa:ro" \
+            ming-settings-qa:local bash /qa/settings-account-ui.sh
