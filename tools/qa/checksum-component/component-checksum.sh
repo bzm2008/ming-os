@@ -39,6 +39,7 @@ as_user dbus-run-session -- xvfb-run -a -s '-screen 0 1280x900x24 -nolisten tcp'
         sleep .25
     done
     xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "0x"
+    python3 -B -u /qa/check-zenity-prompt.py
     python3 -B -u /qa/component-checksum.py
 '
 result=$?

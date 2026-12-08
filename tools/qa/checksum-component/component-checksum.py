@@ -108,7 +108,7 @@ def button(root, name, click=True):
     return node
 
 
-def drag(src, dst, number, kind, expected):
+def gesture(src, dst, number, kind):
     source = eventually("identified drag fixture", lambda: find_exact(src, f"QA fixture {number}"))
     target = eventually("identified drop target", lambda: find_exact(dst, kind))
     x, y = center(source)
@@ -122,7 +122,11 @@ def drag(src, dst, number, kind, expected):
         exec_text(*argv)
     finally:
         exec_text("xdotool", "mouseup", "1")
+
+def drag(src, dst, number, kind, expected):
+    gesture(src, dst, number, kind)
     eventually("drop updated the expected entry", lambda: row_text(dst, kind, expected))
+
 
 
 def place_window(title, target_rect, expected_cmd):
@@ -172,13 +176,25 @@ def main():
     inputs = {p.name: p.read_bytes() for p in (small, match, mismatch)}
     src_path = "/qa/drag-fixture.py"
     src_proc = subprocess.Popen(["/usr/bin/python3", "-B", src_path, *map(str, (small, match, mismatch, large))])
+    ref = None
     xid = None
     src = dst = None
     try:
-        assert registration.launch([], None)
         place_window(SRC_TITLE, "0,10,45,360,300", src_path)
-        xid = place_window(APP_TITLE, "0,560,45,660,530", APP_PATH)
         src = eventually(SRC_TITLE, lambda: find_window(SRC_TITLE))
+        ref_title, ref_path = "Checksum QA independent URI receiver", "/qa/drop-reference.py"
+        ref = subprocess.Popen(["/usr/bin/python3", "-B", ref_path, str(small)])
+        ref_xid = place_window(ref_title, "0,560,45,660,530", ref_path)
+        control = eventually(ref_title, lambda: find_window(ref_title))
+        gesture(src, control, 1, "QA reference URI target")
+        eventually("independent GTK receiver reports the exact URI",
+                   lambda: visible_text(control, "QA reference received exact URI", exact=True))
+        screenshot("independent-receiver", ref_xid)
+        exec_text("wmctrl", "-ic", ref_xid)
+        ref.wait(timeout=5)
+        ref = None
+        assert registration.launch([], None)
+        xid = place_window(APP_TITLE, "0,560,45,660,530", APP_PATH)
         dst = eventually(APP_TITLE, lambda: find_window(APP_TITLE))
         drag(src, dst, 1, TARGET, small.name)
         drag(src, dst, 2, MANIFEST, match.name)
@@ -238,12 +254,15 @@ def main():
     finally:
         if xid:
             subprocess.run(["wmctrl", "-ic", xid], check=False, timeout=8)
-        src_proc.terminate()
-        try:
-            src_proc.wait(timeout=4)
-        except subprocess.TimeoutExpired:
-            src_proc.kill()
-            src_proc.wait()
+        for process in (src_proc, ref):
+            if process is None or process.poll() is not None:
+                continue
+            process.terminate()
+            try:
+                process.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
 
 
 if __name__ == "__main__":
