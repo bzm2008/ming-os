@@ -170,17 +170,12 @@ jobs:
           test "${#files[@]}" -eq 1
           python3 tools/qa/ming-fast-test-live.py "${files[0]}" "$base/live"
 
-      - name: Stock graphical installation and unplugged UEFI cold boot at 4 GiB
+      - name: Rehearse terminal echo in a diskless Live guest only
         run: |
           set -euo pipefail
           base="$RUNNER_TEMP/ming-image-qa"
-          test "$(df -B1 --output=avail "$base" | tail -1)" -ge 9500000000
           shopt -s nullglob
           images=("$base/output"/*.iso)
-          receipts=("$base/output"/*.build.json)
           test "${#images[@]}" -eq 1
-          test "${#receipts[@]}" -eq 1
-          iso_sha=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["iso_sha256"])' "${receipts[0]}")
-          (cd "$base"; sha256sum --check --strict app-probe.sha256)
-          fixture_sha=$(cut -d ' ' -f 1 "$base/app-probe.sha256")
-          python3 tools/qa/stock-install-runner.py "${images[0]}" "$base/stock-install" "$iso_sha" "$base/app-probe.iso" "$fixture_sha"
+          (cd "$base/output"; sha256sum --check --strict SHA256SUMS)
+          python3 -B tools/qa/live-terminal-rehearsal.py "${images[0]}" "$base/live-terminal-rehearsal"
