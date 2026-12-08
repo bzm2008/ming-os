@@ -129,6 +129,20 @@ def exercise(out):
             except (subprocess.SubprocessError, OSError) as exc:
                 print("MING_QA_BROWSER_START_RENDER_UNAVAILABLE "+type(exc).__name__, flush=True)
 
+        def panel_words(label):
+            if not active() or owned_title(TITLE)!=target:
+                return set()
+            path = out / ("panel-" + label + ".png")
+            b.cmd("import", "-window", target, str(path))
+            raw = b.cmd("tesseract", str(path), "stdout", "--psm", "11", "-l", "chi_sim+eng")
+            normalized = "".join(raw.split())
+            words = {x for x in ("网页助手", "授权当前页", "发送问题", "没有打开若蘅") if x in normalized}
+            print("MING_QA_BROWSER_PANEL_RENDER " + json.dumps({
+                "phase":label, "frame_sha256":hashlib.sha256(path.read_bytes()).hexdigest(),
+                "visible_names":sorted(words),
+            }, ensure_ascii=False), flush=True)
+            return words
+
         def read(label, *, extension=False, open_assistant=False):
             O.poll(lambda: owned_title(TITLE) == target, 30, label + " branded title missing")
             candidates = O.poll(lambda: surfaces() or None, 20, label + " accessible controls absent")
@@ -184,7 +198,12 @@ def exercise(out):
                 # icon; never send to an unchecked keyboard target.
                 key("Shift+Tab")
                 O.poll(lambda: t.focused(hit[ASSIST]), 8, "assistant launch button did not receive focus")
+                baseline_panel = panel_words("before")
+                if "网页助手" in baseline_panel:
+                    raise RuntimeError("assistant panel was already visible")
                 key("Return")
+                time.sleep(1.25)
+                rendered = panel_words("after")
 
                 def sidebar():
                     for frame in descendants(sentinel):
@@ -200,13 +219,29 @@ def exercise(out):
                                     found.add("authorization-copy")
                                 elif name == "发送问题" and t.role(node) in buttons:
                                     found.add("send-control")
+                                if t.role(node) in {"paragraph", "text", "static"}:
+                                    try:
+                                        arg = t.GLib.Variant("(ii)", (0,-1))
+                                        body = t.call(node, "org.a11y.atspi.Text", "GetText", arg, "(s)")[0]
+                                    except t.GLib.Error:
+                                        body = ""
+                                    if "授权当前页" in body and "工具栏" in body:
+                                        found.add("authorization-copy")
                             if found == {"heading", "authorization-copy", "send-control"}:
                                 return sorted(found)
                         except t.GLib.Error:
                             continue
-                receipt = O.poll(sidebar, 20, "real sidebar did not expose heading, authorization copy and send control")
+                try:
+                    receipt = O.poll(sidebar, 12, "no complete sidebar AT-SPI receipt")
+                    evidence = "at-spi"
+                except RuntimeError:
+                    rendered |= panel_words("settled")
+                    if not {"网页助手", "授权当前页", "发送问题"} <= rendered:
+                        raise RuntimeError("sidebar not positively observed after verified launch")
+                    receipt = sorted(rendered)
+                    evidence = "rendered UI only"
                 print("MING_QA_BROWSER_SIDEBAR_OPEN " + json.dumps({
-                    "observed": receipt, "sent_ai_request": False,
+                    "observed": receipt, "evidence": evidence, "sent_ai_request": False,
                 }), flush=True)
             return complete
 

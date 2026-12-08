@@ -277,25 +277,38 @@ def run(out):
         print('MING QA ACCESS TREE OK',flush=True)
         press('Tab')
         focus_to(DISCLOSURE)
-        # Pinned Gecko's HTMLSummaryAccessible names its primary action
-        # "expand" while collapsed and "collapse" while expanded.
-        def disclosure_action(action):
-            return action in tree.action_names(matches[DISCLOSURE])
-        initial_actions = tree.action_names(matches[DISCLOSURE])
-        if 'expand' not in initial_actions:
-            # Some ESR builds expose an invariant click/press action. Require
-            # strict expanded/collapsed state transitions on the same control.
-            if not {'click', 'press', 'activate'} & initial_actions:
-                raise RuntimeError('Collapsed disclosure has no activation action')
+        def actions():
+            try:
+                return tree.action_names(matches[DISCLOSURE])
+            except tree.GLib.Error:
+                return set()
+        # The UI is tested with real keyboard, not the programmatic Action
+        # call; verify actual expansion and collapse rather than an action name.
+        initial_actions = actions()
+        print('MING QA ACCESS DISCLOSURE ACTIONS '+json.dumps(sorted(initial_actions),ensure_ascii=False),flush=True)
+        def text_visible():
+            for child in walk(tree.children,doc,150):
+                if '此页面不发送内容' in tree.name(child):
+                    return True
+                if tree.role(child) not in {'text','paragraph','static'}:
+                    continue
+                try:
+                    coords=tree.GLib.Variant('(ii)',(0,-1))
+                    raw=tree.call(child,'org.a11y.atspi.Text','GetText',coords,'(s)')[0]
+                except tree.GLib.Error:
+                    continue
+                if '此页面不发送内容' in raw:
+                    return True
+            return False
         def expanded():
             words=tree.call(matches[DISCLOSURE],ACCESSIBLE,'GetState',None,'(au)')[0]
             return bool(words and words[0] & (1 << 10))
-        if expanded():
+        if expanded() or text_visible():
             raise RuntimeError('Expected a closed disclosure at first focus')
         press('Return')
-        poll(lambda: expanded() or disclosure_action('collapse'),8,'Keyboard did not expand the disclosure')
+        poll(lambda: expanded() or text_visible() or 'collapse' in actions(),8,'Keyboard did not expand the disclosure')
         press('Return')
-        poll(lambda: not expanded() and 'collapse' not in tree.action_names(matches[DISCLOSURE]),8,'Keyboard did not collapse the disclosure')
+        poll(lambda: not expanded() and not text_visible() and 'collapse' not in actions(),8,'Keyboard did not collapse the disclosure')
         print('MING QA ACCESS DISCLOSURE OK',flush=True)
         press('Shift+Tab')
         focus_to(NOTE)
