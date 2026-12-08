@@ -221,16 +221,27 @@ def run(out):
             raise RuntimeError('Core semantics absent: '+','.join(name for name in (SKIP,MAIN,NOTE) if name not in matches))
         print('MING QA ACCESS CORE TREE OK',flush=True)
         def press(key):
-            if not active():
-                raise RuntimeError('Synthetic window lost focus; refused keyboard input')
+            if not active() or window()!=target:
+                raise RuntimeError('Synthetic document lost foreground; refused keyboard input')
             base.cmd('xdotool','key','--clearmodifiers',key)
-        for _ in range(25):
-            if tree.focused(matches[SKIP]):
+        # If a browser chrome control initially holds focus, F6 is the
+        # regular keyboard method to cycle panes before trying Tab again.
+        # Never focus the expected control by an accessibility API.
+        reached = False
+        for retry in range(3):
+            if retry:
+                press('F6')
+                time.sleep(.25)
+            for _ in range(30):
+                if tree.focused(matches[SKIP]):
+                    reached = True
+                    break
+                press('Tab')
+                time.sleep(.18)
+            if reached:
                 break
-            press('Tab')
-            time.sleep(.15)
-        else:
-            raise RuntimeError('Tab did not reach the local skip link')
+        if not reached:
+            raise RuntimeError('Tab did not reach the local skip link after browser pane cycling')
         states=[SKIP]
         def focus_to(destination):
             def focus_check():
