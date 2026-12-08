@@ -119,6 +119,8 @@ def main():
     serial = out/'serial.log'
     qemu_log = out/'qemu.log'
     use_kvm = os.environ.get('MING_QA_USE_KVM') == '1' and os.access('/dev/kvm', os.R_OK | os.W_OK)
+    if os.environ.get('MING_QA_REQUIRE_KVM') == '1' and not use_kvm:
+        raise RuntimeError('KVM became unavailable immediately before Live launch; refusing TCG')
     accel = 'kvm' if use_kvm else 'tcg'
     with qemu_log.open('w') as log:
         process = subprocess.Popen([
@@ -137,6 +139,9 @@ def main():
             if 'QMP' not in qmp.read(time.monotonic() + 30):
                 raise RuntimeError('QMP handshake mismatch')
             qmp.query('qmp_capabilities')
+            information = qmp.query('query-kvm')
+            if (information.get('enabled') is True) != use_kvm:
+                raise RuntimeError('Live VM QMP acceleration does not match requested mode')
             memory = qmp.query('query-memory-size-summary')
             if memory['base-memory'] != 4 * 1024**3 or memory.get('plugged-memory'):
                 raise RuntimeError(f'Incorrect guest RAM: {memory}')
