@@ -49,15 +49,28 @@ class ObservedGuest(R.Guest):
         return super().wait_for(phase, trace, seconds, prefer=prefer)
 
 
+def confirmed_live_desktop(raw):
+    # The actual build hides desktop icons. A notification issued by the
+    # stock launcher on chooser exit is also positive, scoped evidence.
+    text = R.G.norm(raw)
+    if R.H.is_live_install_picker(raw) or R.contains(
+        raw, "请先选择安装方式", "当前为 Live 模式", "GNU GRUB",
+        "UEFI interactive shell", "Kernel panic",
+    ) or R.G.reject_during_error(raw):
+        return False
+    return R.desktop_icon(raw) or all(marker in text for marker in (
+        "mingos安装器", "安装器已关闭", "可从桌面重新打开",
+    ))
+
+
 def run(guest):
     gate = R.H.is_live_install_picker
     intro = guest.wait_for("live-rehearsal-picker", gate, 540, prefer=gate)
     if not R.contains(intro, "当前为 Live 模式"):
         raise RuntimeError("unconfirmed Live session; no input emitted")
     guest.click_label("live-rehearsal-picker", ("取消", "Cancel"), .40)
-    def desktop(raw):
-        return R.desktop_icon(raw) and not gate(raw)
-    guest.wait_for("live-rehearsal-desktop", desktop, 90, prefer=desktop)
+    guest.wait_for("live-rehearsal-desktop", confirmed_live_desktop, 90,
+                   prefer=confirmed_live_desktop)
     T.send_keys(guest.qmp, ("ctrl", "alt", "t"))
     def terminal(raw):
         return R.G.installed_terminal_prompt(raw)
