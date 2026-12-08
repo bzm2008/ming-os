@@ -14,6 +14,7 @@ box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=16)
 win.add(box)
 for index, path in enumerate(paths):
     source = Gtk.Button(label=f"QA fixture {index+1}")
+    source.get_accessible().set_name(f"QA fixture {index+1}")
     source.drag_source_set(Gdk.ModifierType.BUTTON1_MASK,
                            [Gtk.TargetEntry.new("text/uri-list", 0, 0)], Gdk.DragAction.COPY)
     source.connect("drag-data-get", lambda widget, context, selection, info, stamp, uri=path.as_uri():

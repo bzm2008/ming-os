@@ -71,7 +71,7 @@ def find_window(title):
 
 
 def find_exact(root, name, role=None):
-    nodes = [n for n in peek(root) if label(n) == norm(name) and (role is None or n.getRoleName() == role)
+    nodes = [n for n in peek(root) if label(n) == norm(name) and (role is None or n.getRoleName() in role)
              and n.getState().contains(atspi.STATE_SHOWING)]
     if len(nodes) > 1:
         raise RuntimeError(f"Ambiguous AT-SPI control {name}")
@@ -99,7 +99,7 @@ def center(node):
 
 
 def button(root, name, click=True):
-    node = eventually(name, lambda: find_exact(root, name, "push button"))
+    node = eventually(name, lambda: find_exact(root, name, ("push button", "button")))
     if not node.getState().contains(atspi.STATE_SENSITIVE):
         raise RuntimeError(f"{name} insensitive")
     if click:
@@ -109,7 +109,7 @@ def button(root, name, click=True):
 
 
 def drag(src, dst, number, kind, expected):
-    source = eventually("identified drag fixture", lambda: find_exact(src, f"QA fixture {number}", "push button"))
+    source = eventually("identified drag fixture", lambda: find_exact(src, f"QA fixture {number}", ("push button", "button")))
     target = eventually("identified drop target", lambda: find_exact(dst, kind))
     x, y = center(source)
     tx, ty = center(target)
@@ -150,12 +150,12 @@ def screenshot(phase, xid):
 
 def main():
     assert os.getuid() == 65534 and os.environ.get("XDG_SESSION_TYPE") == "x11"
-    registration = Gio.DesktopAppInfo.new(DESKTOP_ID)
     if sys.argv[1:] == ["removed"]:
-        if registration is not None:
+        if any(app.get_id() == DESKTOP_ID for app in Gio.AppInfo.get_all()):
             raise RuntimeError("Gio desktop registration remains after package removal")
         print("MING_QA_CHECKSUM_GIO_REMOVED", flush=True)
         return
+    registration = Gio.DesktopAppInfo.new(DESKTOP_ID)
     assert registration is not None and registration.get_commandline() == "ming-checksum %f"
     root = Path.home() / "synthetic-files"
     root.mkdir(mode=0o700)
@@ -172,6 +172,7 @@ def main():
     src_path = "/qa/drag-fixture.py"
     src_proc = subprocess.Popen(["/usr/bin/python3", "-B", src_path, *map(str, (small, match, mismatch, large))])
     xid = None
+    src = dst = None
     try:
         assert registration.launch([], None)
         place_window(SRC_TITLE, "0,10,45,360,300", src_path)
@@ -204,7 +205,7 @@ def main():
         eventually("pasted digest", lambda: current_text(entry) == "0"*64)
         button(dst, "开始校验")
         def can_cancel():
-            n = find_exact(dst, "取消", "push button")
+            n = find_exact(dst, "取消", ("push button", "button"))
             return n if n is not None and n.getState().contains(atspi.STATE_SENSITIVE) else None
         eventually("active progress and cancellable control",
                    lambda: can_cancel() and visible_text(dst, "正在读取并校验"), timeout=2, interval=.01)
@@ -220,6 +221,18 @@ def main():
         if {p.name: p.read_bytes() for p in (small, match, mismatch)} != inputs:
             raise RuntimeError("Inputs changed")
         print("MING_QA_CHECKSUM_APP_PASS actual_pkg_app=true synthetic_drag=true checks=match,mismatch,cancel,restart", flush=True)
+    except RuntimeError:
+        for kind, tree in (("fixture", src), ("installed", dst)):
+            if tree is not None:
+                try:
+                    snapshot = [(node.getRoleName(), node.name,
+                                 node.getState().contains(atspi.STATE_SHOWING))
+                                for node in peek(tree)]
+                    print("MING_QA_CHECKSUM_A11Y " + json.dumps(
+                        {"window": kind, "nodes": snapshot[:70]}, ensure_ascii=False), flush=True)
+                except Exception as error:
+                    print(f"MING_QA_CHECKSUM_A11Y {kind} snapshot unavailable: {type(error).__name__}", flush=True)
+        raise
     finally:
         if xid:
             subprocess.run(["wmctrl", "-ic", xid], check=False, timeout=8)
