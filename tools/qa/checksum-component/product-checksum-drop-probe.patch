@@ -1,0 +1,34 @@
+diff --git a/apps/ming-checksum/app.py b/apps/ming-checksum/app.py
+--- a/apps/ming-checksum/app.py
++++ b/apps/ming-checksum/app.py
+@@ -75,15 +75,19 @@
+         return l
+ 
+-    def file_row(self, body, title, kind):
+-        row = Gtk.Box(spacing=8)
+-        area = Gtk.EventBox()
+-        label = Gtk.Entry(editable=False, placeholder_text=title, hexpand=True)
+-        label.get_accessible().set_name(title)
+-        area.add(label)
+-        for widget in (area, label):
+-            widget.drag_dest_set(Gtk.DestDefaults.ALL, [Gtk.TargetEntry.new("text/uri-list", 0, 0)], Gdk.DragAction.COPY)
+-            widget.connect("drag-data-received", self.receive_drop, kind)
+-        button = Gtk.Button.new_with_label("选择文件…" if kind == "target" else "选择清单…")
+-        button.connect("clicked", lambda *_: self.choose(kind))
++    def file_row(self, body, title, kind):
++        row = Gtk.Box(spacing=8)
++        area = Gtk.EventBox()
++        # Own the X11 input window above the read-only text entry. The
++        # child entry's default text drag does not compete for URI drops.
++        area.set_visible_window(True)
++        area.set_above_child(True)
++        label = Gtk.Entry(editable=False, placeholder_text=title, hexpand=True)
++        label.get_accessible().set_name(title)
++        area.add(label)
++        area.drag_dest_set(Gtk.DestDefaults.ALL,
++                           [Gtk.TargetEntry.new("text/uri-list", 0, 0)], Gdk.DragAction.COPY)
++        area.connect("drag-data-received", self.receive_drop, kind)
++        button = Gtk.Button.new_with_label("选择文件…" if kind == "target" else "选择清单…")
++        button.connect("clicked", lambda *_: self.choose(kind))
+         row.pack_start(area, True, True, 0)
+         row.pack_start(button, False, False, 0)

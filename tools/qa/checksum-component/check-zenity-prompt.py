@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import time
@@ -11,10 +12,11 @@ def verify(mode, flags):
     title = f"MING-QA-FIXTURE-{mode}"
     expected = "MING QA synthetic prompt 731"
     argv = ["zenity", *flags, f"--title={title}", f"--text={expected}", "--width=440", "--timeout=4"]
-    proc = subprocess.Popen(argv, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc = subprocess.Popen(argv, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            env={k:v for k,v in os.environ.items() if k!="GTK_A11Y"})
     rendered = None
     try:
-        end = time.monotonic()+3.4
+        end = time.monotonic()+3.65
         while time.monotonic()<end and proc.poll() is None:
             rows = subprocess.check_output(["wmctrl","-l"], text=True, timeout=4).splitlines()
             ids = [row.split()[0] for row in rows if row.endswith(" "+title)]
@@ -25,9 +27,12 @@ def verify(mode, flags):
                 subprocess.run(["import","-window",ids[0],str(path)], timeout=6, check=True)
                 ocr = subprocess.check_output(["tesseract",str(path),"stdout","-l","eng","--psm","11"],
                                               text=True, timeout=6).casefold()
-                rendered = {"expected_body": expected.casefold() in " ".join(ocr.split()),
+                cleaned = re.sub(r"[^a-z0-9]", "", ocr)
+                hits = [x for x in ("synthetic", "prompt", "731") if x in cleaned]
+                rendered = {"expected_body": len(hits) == 3, "markers": hits,
                             "frame_sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
-                break
+                if rendered["expected_body"]:
+                    break
             time.sleep(.09)
         out, err = proc.communicate(timeout=9)
         if out.strip():

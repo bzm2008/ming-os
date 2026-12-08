@@ -68,6 +68,8 @@ jobs:
             python3 -m unittest discover -s tests -p 'test_installer*.py'
             test -z "$(git status --porcelain)"
           )
+          (cd "$base/source"; git apply --check "$GITHUB_WORKSPACE/tools/qa/checksum-component/product-checksum-drop-probe.patch"; git apply "$GITHUB_WORKSPACE/tools/qa/checksum-component/product-checksum-drop-probe.patch"; test "$(git diff --name-only)" = apps/ming-checksum/app.py)
+          echo MING_QA_PRODUCT_VARIANT=checksum-drop-parent-window-only
           docker pull "$DEBIAN_IMAGE"
 
       - name: Prepare a disposable Debian 13 GTK3 QA image
