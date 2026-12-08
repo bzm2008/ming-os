@@ -16,7 +16,7 @@ src=/candidate
 lib=/usr/local/lib/ming-os
 share=/usr/share/applications
 install -d "$lib/ming-calculator" "$share"
-install -m644 "$src"/apps/ming-calculator/{main.py,calculator.py} "$lib/ming-calculator/"
+install -m644 "$src"/apps/ming-calculator/{main.py,calculator.py,style.css} "$lib/ming-calculator/"
 install -m644 "$src"/assets/{ming-files.py,ming-files-model.py,ming-ui-tokens.py} "$lib/"
 install -m644 "$src/apps/ming-calculator/ming-calculator.desktop" "$share/"
 awk "/^    cat > \/usr\/local\/bin\/ming-files << 'MINGFILESWRAPPER'/ {on=1;next} /^MINGFILESWRAPPER$/ {on=0} on" "$src/modules/03_desktop.sh" > /usr/local/bin/ming-files
@@ -25,7 +25,7 @@ test "$(head -1 /usr/local/bin/ming-files)" = '#!/usr/bin/env bash'
 grep -Fx 'Exec=/usr/local/bin/ming-files %U' "$share/ming-files.desktop"
 chmod 755 /usr/local/bin/ming-files
 update-desktop-database "$share"
-cmp "$src"/apps/ming-calculator/main.py "$lib/ming-calculator/main.py"
+for f in main.py calculator.py style.css; do cmp "$src/apps/ming-calculator/$f" "$lib/ming-calculator/$f"; done
 cmp "$src"/assets/ming-files.py "$lib/ming-files.py"
 cat /sys/fs/cgroup/memory.max
 test "$(cat /sys/fs/cgroup/memory.max)" = 4294967296

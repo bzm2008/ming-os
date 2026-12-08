@@ -17,12 +17,17 @@ def cmd(*args):
 
 def observe(phase, predicate, xid, out):
     raw = ""
-    deadline = time.monotonic() + 24
+    deadline = time.monotonic() + 38
     picture = out / f"{phase}.png"
     while time.monotonic() < deadline:
         cmd("import", "-window", xid, str(picture))
-        for mode in (11, 6):
-            raw = cmd("tesseract", str(picture), "stdout", "-l", "chi_sim+eng", "--psm", str(mode))
+        # Keep the evidence hash on the raw frame. Downstream OCR also
+        # reads an upscaled contrast-normalized copy of the same pixels.
+        enhanced = out / f"{phase}-ocr.png"
+        cmd("convert", str(picture), "-alpha", "remove", "-colorspace", "Gray",
+            "-resize", "185%", "-contrast-stretch", "0.7%x0.7%", str(enhanced))
+        for sample, mode in ((enhanced, 11), (picture, 11), (enhanced, 6)):
+            raw = cmd("tesseract", str(sample), "stdout", "-l", "chi_sim+eng", "--psm", str(mode), "--dpi", "150")
             if predicate(raw):
                 print("MING_QA_COMPONENT_OBSERVATION " + json.dumps({
                     "phase": phase, "frame_sha256": hashlib.sha256(picture.read_bytes()).hexdigest(),
