@@ -58,29 +58,26 @@ def observe(guest, G, native):
                 'checked_iso_sha256', 'guest_mib', 'network', 'native_disk_uefi', 'media_on_cold_boot')},
         }, ensure_ascii=False), flush=True)
 
-    # A pending first-run dialog may return as startup services converge. Treat
-    # each separately confirmed instance as a modal; never press its OK action.
-    for index in range(4):
-        phase = f'stock-gui-entry-{index}'
-        state = lambda raw: G.installed_account_intro(raw) or is_desktop(raw)
-        watch(phase, state)
-        if is_desktop(guest.seen):
-            time.sleep(2)
-            follow = phase + '-fresh'
-            watch(follow, state)
-            if is_desktop(guest.seen):
-                record(follow, 'installed desktop observed before opening apps', True)
-                break
-            phase = follow
-        guest.predicates[phase] = G.installed_account_intro
-        try:
-            guest.click_label(phase, ('取消', 'Cancel'), 0.35)
-        except RuntimeError as err:
-            if type(err).__name__ != 'ScreenChanged':
-                raise
-            print('MING_QA_STOCK_GUI_REFRESH ' + str(err), flush=True)
-    else:
-        raise RuntimeError('First-run dialog did not yield a confirmed installed desktop')
+    # The welcome app waits for genuine local-admin completion before it
+    # appears. Do not attempt to dismiss a credential dialog here. Only the
+    # optional network step is explicitly skipped in this no-NIC VM.
+    def welcome(raw):
+        return markers(G.norm, raw, ('欢迎使用 Ming OS',), ('开始设置',))
+
+    def network(raw):
+        return markers(G.norm, raw, ('连接网络', '连接到网络'), ('跳过，稍后设置',))
+
+    def done(raw):
+        return markers(G.norm, raw, ('一切就绪',), ('开始使用 Ming OS',))
+
+    watch('stock-gui-welcome', welcome)
+    guest.click_label('stock-gui-welcome', ('开始设置',))
+    watch('stock-gui-offline-network', network)
+    guest.click_label('stock-gui-offline-network', ('跳过，稍后设置',))
+    watch('stock-gui-welcome-done', done)
+    guest.click_label('stock-gui-welcome-done', ('开始使用 Ming OS',))
+    watch('stock-gui-desktop', is_desktop)
+    record('stock-gui-desktop', 'completed stock welcome, skipped network only', True)
 
     errors = []
     try:

@@ -538,6 +538,8 @@ def main():
         }
         print('MING_QA_NATIVE_COLD_READY '+json.dumps(native),flush=True)
         if graphical:
+            native['new_disposable_disk_gib'] = image['virtual-size'] // (1024**3)
+            load('stock_oobe_ui', HERE/'stock-oobe-ui.py').complete_first_run(guest, G, H, native)
             gui_ok = load('stock_desktop_gui', HERE/'stock-desktop-gui.py').observe(guest, G, native)
         elif len(sys.argv)==6:
             run_offline_workload(guest,Path(sys.argv[4]),sys.argv[5],native)

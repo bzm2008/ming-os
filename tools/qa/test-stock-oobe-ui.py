@@ -1,0 +1,36 @@
+import importlib.util
+from pathlib import Path
+import sys
+import unittest
+
+base = Path(__file__).parent
+for name, path in (("oobe", base/"stock-oobe-ui.py"), ("gates", base/"stock-install-gates.py")):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+
+from gates import norm
+from oobe import password_prompt, completed
+
+
+class Gates(unittest.TestCase):
+    def test_exact_prompts(self):
+        self.assertTrue(password_prompt(norm, "Ming OS 管理员初始化（1/2）\n请输入新的管理员密码（第 1 次）", 1))
+        self.assertTrue(password_prompt(norm, "Ming OS 管理员初始化 2/2\n请再次输入同一密码 第 2 次", 2))
+        self.assertTrue(completed(norm, "完成\n本机管理员已建立。\n开机仍会自动进入桌面\n开始使用"))
+
+    def test_wrong_establish_or_auth_dialog(self):
+        prompt = "Ming OS 管理员初始化 1/2\n请输入新的管理员密码 第 1 次"
+        for raw, number in ((prompt, 2), (prompt+"\nAuthentication", 1),
+                            (prompt+"\n系统安全窗口创建本机管理员密码", 1),
+                            (prompt+"\nMing Terminal", 1),
+                            ("Ming OS 管理员初始化 1/2\n请输入管理员密码", 1),
+                            (prompt+"\n请再次输入同一密码", 1)):
+            with self.subTest(raw=raw):
+                self.assertFalse(password_prompt(norm, raw, number))
+        self.assertFalse(completed(norm, "无法完成\n请重试\n开始使用"))
+
+
+if __name__ == "__main__":
+    unittest.main()

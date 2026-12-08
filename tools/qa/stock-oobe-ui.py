@@ -1,0 +1,80 @@
+"""QA-only normal local account first run, in an isolated disposable VM.
+
+Never use on a user's machine and never use an existing password. This
+does not alter the administrator helper, policy, readiness marker, or
+permissions. Only type into the confirmed native masked password dialog.
+"""
+import hashlib
+import json
+import re
+import secrets
+import time
+
+
+def password_prompt(norm, raw, number):
+    s = norm(raw)
+    # The friendly initial setup and all unexpected prompts are excluded even
+    # if backgrounds happen to contain these strings.
+    if any(norm(x) in s for x in (
+        "系统安全窗口创建本机管理员密码", "警告", "身份验证", "Authentication",
+        "终端", "Ming Terminal", "无法完成", "失败",
+    )):
+        return False
+    if norm("Ming OS 管理员初始化") not in s:
+        return False
+    prompt = {1: "请输入新的管理员密码", 2: "请再次输入同一密码"}[number]
+    other = 2 if number == 1 else 1
+    return (norm(prompt) in s and
+            (norm(f"第 {number} 次") in s or f"{number}/2" in s) and
+            norm(("请输入新的管理员密码", "请再次输入同一密码")[other-1]) not in s)
+
+
+def completed(norm, raw):
+    s = norm(raw)
+    return all(norm(x) in s for x in ("本机管理员已建立", "开机仍会自动进入桌面", "开始使用"))
+
+
+def complete_first_run(guest, gates, live, native):
+    # The caller must already have confirmed the digest, offline firmware
+    # cold boot, and newly created 36 GiB isolated image. The proof here
+    # does not authorize work on a non-disposable machine.
+    assert (native.get("new_disposable_disk_gib") == 36
+            and native.get("guest_mib") == 4096 and native.get("network") == "none"
+            and native.get("native_disk_uefi") is True and native.get("media_on_cold_boot") is False
+            and re.fullmatch(r"[a-f0-9]{64}", native["checked_iso_sha256"])), "Not a confirmed disposable guest"
+    b = guest.out / "serial.log"
+    assert gates.native_disk_boot(b.read_text(errors="replace"))
+    guest.wait_for("oobe-name-prompt", gates.installed_account_intro, 60, prefer=gates.installed_account_intro)
+    guest.click_label("oobe-name-prompt", ("确定", "OK"), 0.35)
+    password = "ming" + secrets.token_hex(14)
+    try:
+        for number in (1, 2):
+            phase = f"oobe-local-masked-prompt-{number}"
+            predicate = lambda raw: password_prompt(gates.norm, raw, number)
+            guest.wait_for(phase, predicate, 60, prefer=predicate)
+            # Reconfirm a fresh frame. The selected focus is Zenity's sole
+            # masked field; never type into a shell or password-change page.
+            guest.qmp.query("screendump", filename=str(guest.shot))
+            if not any(predicate(live.scan_frame(guest.shot, mode) or "") for mode in (11, 6)):
+                raise RuntimeError("Masked setup window changed; no typing")
+            for char in password:
+                guest.qmp.query("send-key", keys=[{"type": "qcode", "data": char}], **{"hold-time": 45})
+                time.sleep(.075)
+            guest.qmp.query("send-key", keys=[{"type": "qcode", "data": "ret"}], **{"hold-time": 100})
+        predicate = lambda raw: completed(gates.norm, raw)
+        phase = "oobe-local-completed"
+        guest.wait_for(phase, predicate, 75, prefer=predicate)
+        with (guest.out / f"{phase}.ppm").open("rb") as source:
+            digest = hashlib.file_digest(source, "sha256").hexdigest()
+        print("MING_QA_STOCK_OOBE " + json.dumps({
+            "scope": "native setup of ephemeral local administrator in disposable offline VM",
+            "checked_iso_sha256": native["checked_iso_sha256"], "frame_sha256": digest,
+            "real_service": False, "guest_shell": False, "guest_mib": 4096,
+        }), flush=True)
+        guest.click_label(phase, ("开始使用",), 0.35)
+    except (RuntimeError, ValueError, OSError):
+        # Do not relay QMP command errors or the last screenshot/OCR in this
+        # password-specific phase. One attempt is enough per disposable boot.
+        raise RuntimeError("Native local administrator setup not fully observed; no credentials retained in logs") from None
+    finally:
+        del password
