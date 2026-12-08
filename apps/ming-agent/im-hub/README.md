@@ -46,4 +46,4 @@ npx wrangler deploy --dry-run
 
 网页使用 SCA 设备授权登录，随后从 `software-auto/v1` 实时读取可选模型与账户用量。账户设置里的用量条按免费层月度次数或付费层人民币额度计算。远程对话入口回到当前 Hub 会话。
 
-Android 下载入口固定使用同源 `/downloads/ming-assistant.apk`。只有该路径返回 APK MIME 类型时页面才会显示可点击下载链接。发布签名版 APK 时，将产物放入 `public/downloads/ming-assistant.apk` 后再部署 Worker。当前仓库尚未包含可发布 APK，页面会显示「Android 安装包尚未发布」。
+Android 下载入口使用同源 `/downloads/ming-assistant.apk`，由 Worker 查询 SCA 的 arm64 最新版发布 API，并将 APK 安全转发给浏览器。转发只接受 `sca-hub.cn/downloads/ming-tea/` 下符合 Android arm64 命名规则的 HTTPS APK。页面会先用 HEAD 检查发布物是否可用。

@@ -3,6 +3,7 @@ import { BindingDO } from './binding-do.mjs';
 import { WorkspaceDO, bodyJson } from './workspace-do.mjs';
 import { constantTimeEqual, requestToken, validId } from './protocol.mjs';
 import { conversationName, verifyImSessionToken } from './session-auth.mjs';
+import { androidDownload } from './android-download.mjs';
 
 function jsonError(status, code, message) { return Response.json({error: code, message}, {status}); }
 const seoulPlacement = { locationHint: 'apac-ne' };
@@ -18,6 +19,7 @@ async function principal(request, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === '/downloads/ming-assistant.apk') return androidDownload(request);
     if (url.pathname === '/' || (!url.pathname.startsWith('/api/') && url.pathname !== '/ws' && url.pathname !== '/relay')) {
       return env.ASSETS?.fetch(request) ?? new Response('Ming IM Hub');
     }
