@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {androidDownload} from '../src/android-download.mjs';
 
@@ -50,4 +51,10 @@ test('supports HEAD without reading the APK body', async () => {
   assert.equal(response.status, 200);
   assert.deepEqual(methods, ['HEAD', 'HEAD']);
   assert.equal(await response.text(), '');
+});
+
+test('the Hub service worker does not cache release downloads', async () => {
+  const worker = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
+  assert.match(worker, /const CACHE = 'ming-im-hub-v9'/u);
+  assert.match(worker, /url\.pathname\.startsWith\('\/downloads\/'\)/u);
 });
