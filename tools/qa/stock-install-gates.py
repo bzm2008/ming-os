@@ -238,6 +238,16 @@ def installed_terminal_identity(raw):
     return None
 
 
+def idle_prompt_rows(lines, labels):
+    allowed={norm(label) for label in labels if label in ('user@ming-os:~$','ming@ming-os:~$')}
+    clean=[]
+    for line in lines:
+        label=norm(line.text).strip('|│┃')
+        if label in allowed and line.minimum_confidence>=45:
+            clean.append(TextLine(label,line.bounds,line.minimum_confidence))
+    return clean
+
+
 def installed_terminal_prompt(raw):
     return installed_terminal_identity(raw) is not None and 'mingterminal' in norm(raw)
 

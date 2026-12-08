@@ -119,6 +119,11 @@ class Guest:
             return ocr.stdout
         def point(tsv, anchor, transform=None):
             lines=G.tsv_lines(tsv)
+            if phase.startswith('workload-focus-'):
+                # OCR may include the cursor bar in a line. Treat only an
+                # isolated exact idle prompt as a click target, not an
+                # output line containing the same words or another user.
+                lines=G.idle_prompt_rows(lines,labels)
             try:
                 return G.unique_control(lines,labels,w,h,anchor,transform)
             except G.AmbiguousControl:
@@ -352,46 +357,54 @@ def start_workload_terminal(guest, transport):
     def prefer(text):
         return G.installed_account_intro(text) or bool(G.installed_terminal_identity(text))
 
-    transport.send_keys(guest.qmp,('ctrl','alt','t'))
-    # Deliberately bounded. The window can take several seconds after a
-    # Cancel to repaint the current framebuffer; allow that without clicking
-    # the stale modal twice or treating a safe no-click as fatal.
-    max_attempts=6
-    for attempt in range(max_attempts):
+    # The stock first-account dialog can retain focus. Observe or dismiss
+    # it before launching the terminal, and don't send more global shortcuts
+    # once a launch is in flight (slow guests can open duplicate windows).
+    terminal_requested=False
+    for attempt in range(6):
         phase=f'workload-entry-{attempt}'
         gate=G.WorkloadEntryGate()
         try:
-            text=guest.wait_for(phase,gate,30,prefer=prefer)
+            text=guest.wait_for(phase,gate,14 if not terminal_requested else 55,prefer=prefer)
         except ScreenTimeout:
-            if attempt == 0 or attempt == max_attempts-1:
+            if terminal_requested:
                 raise
-            # Cancel may leave a clean desktop without opening a terminal.
-            # The stock shortcut is nondestructive; never type the command
-            # without a positively confirmed terminal afterward.
             transport.send_keys(guest.qmp,('ctrl','alt','t'))
+            terminal_requested=True
             continue
         if gate.state == 'terminal':
             return text
-        if gate.state != 'account' or attempt == max_attempts-1:
+        if gate.state != 'account':
             break
-        # click_label rechecks the current screenshot; it must require the
-        # modal specifically, not the generalized two-state predicate.
         guest.predicates[phase]=G.installed_account_intro
         try:
             guest.click_label(phase,('Cancel','取消'),0.35)
         except ScreenChanged as exc:
-            # Only re-observe. The click guard raised before input; do not
-            # swallow ambiguous control, transport, or other failures.
             print('MING_QA_WORKLOAD_REFRESH '+str(exc),flush=True)
         time.sleep(6)
     raise RuntimeError('Stock installed terminal could not be positively identified')
+
+
+def focus_workload_terminal(guest, identity):
+    def ready(raw):
+        return G.installed_terminal_identity(raw)==identity
+    for attempt in range(2):
+        phase=f'workload-focus-{attempt}'
+        guest.wait_for(phase,ready,24,prefer=ready)
+        try:
+            guest.click_label(phase,(identity,),0.15)
+        except ScreenChanged:
+            # Only a fresh matching screen can permit another click.
+            continue
+        return
+    raise RuntimeError('Unable to revalidate the idle terminal target before typing')
 
 
 def run_offline_workload(guest, image, sha, native):
     transport=load('installed_app_transport', HERE/'installed-app-transport.py')
     transport.connect_after_native_proof(guest,image,sha,native)
     observed=start_workload_terminal(guest,transport)
-    transport.launch_with_two_receipts(guest,observed,G.installed_terminal_identity)
+    transport.launch_with_two_receipts(guest,observed,G.installed_terminal_identity,focus=focus_workload_terminal)
     def workload_terminal_result(raw):
         n=G.norm(raw)
         return 'mingqaappsok' in n or 'mingqafixtureerror' in n

@@ -69,11 +69,13 @@ class TransportRegression(TestCase):
             elif click_error is not None:
                 with self.assertRaisesRegex(RuntimeError,'ambiguous control'):
                     runner.start_workload_terminal(guest,transport)
-                self.assertEqual(qmp.keys,[(0,('ctrl','alt','t'))])
+                self.assertTrue(all(keys==('ctrl','alt','t') for _,keys in qmp.keys))
+                self.assertLessEqual(len(qmp.keys),1)
             else:
                 with self.assertRaises(runner.ScreenTimeout):
                     runner.start_workload_terminal(guest,transport)
-                self.assertEqual(qmp.keys,[(0,('ctrl','alt','t'))])
+                self.assertTrue(all(keys==('ctrl','alt','t') for _,keys in qmp.keys))
+                self.assertLessEqual(len(qmp.keys),1)
         return qmp, clicks
 
     def test_real_modal_then_terminal_in_fallback_mode_confirmed_across_captures(self):
@@ -160,10 +162,10 @@ class ReceiptRegression(TestCase):
         guest=Guest()
         with patch.object(transport.time,'sleep',lambda _:None):
             if success:
-                transport.launch_with_two_receipts(guest,ACTUAL_PROMPT,runner.G.installed_terminal_identity)
+                transport.launch_with_two_receipts(guest,ACTUAL_PROMPT,runner.G.installed_terminal_identity,focus=lambda _, ident:self.assertEqual(ident,"user@ming-os:~$"))
             else:
                 with self.assertRaises(runner.ScreenTimeout):
-                    transport.launch_with_two_receipts(guest,ACTUAL_PROMPT,runner.G.installed_terminal_identity)
+                    transport.launch_with_two_receipts(guest,ACTUAL_PROMPT,runner.G.installed_terminal_identity,focus=lambda _, ident:self.assertEqual(ident,"user@ming-os:~$"))
         return [keys for _,keys in guest.qmp.keys]
 
     def test_full_handshake(self):
@@ -190,6 +192,31 @@ class ReceiptRegression(TestCase):
                                  'workload-media-receipt':bad},False)
                 self.assertEqual(keys,[('ctrl','u'),*transport.qcodes(transport.READY),('ret',),
                                        *transport.qcodes(transport.MOUNT),('ret',)])
+
+class FocusRegression(TestCase):
+    def test_focus_targets_only_one_exact_idle_prompt(self):
+        def row(text, y=55):
+            return runner.G.TextLine(text,(30,y,112,y+12),80)
+        expected=('user@ming-os:~$',)
+        rows=[row('user@ming-os:~$ echo nope'),row('root@ming-os:~#'),
+              row('otheruser@ming-os:~$'),row('│ user@ming-os:~$ |')]
+        prompt=runner.G.idle_prompt_rows(rows,expected)
+        self.assertEqual([x.text for x in prompt],list(expected))
+        runner.G.unique_control(prompt,expected,320,240)
+        with self.assertRaises(runner.G.AmbiguousControl):
+            runner.G.unique_control(prompt+runner.G.idle_prompt_rows([row(expected[0],100)],expected),
+                                    expected,320,240)
+
+    def test_explicit_focus_required_before_any_keys(self):
+        class Guest:
+            qmp=FakeQMP([])
+        guest=Guest()
+        def failed_focus(guest,identity):
+            raise RuntimeError("ambiguous console")
+        with self.assertRaisesRegex(RuntimeError,"ambiguous console"):
+            transport.launch_with_two_receipts(guest,ACTUAL_PROMPT,runner.G.installed_terminal_identity,
+                                               focus=failed_focus)
+        self.assertEqual(guest.qmp.keys,[])
 
 if __name__ == '__main__':
     main()

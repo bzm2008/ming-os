@@ -55,7 +55,7 @@ def confirmed_mount(raw, user):
     return re.search(receipt+volume,raw,re.I) is not None
 
 
-def launch_with_two_receipts(guest, observed, identity_of):
+def launch_with_two_receipts(guest, observed, identity_of, *, focus):
     identity=identity_of(observed)
     if identity not in ("user@ming-os:~$", "ming@ming-os:~$"):
         raise RuntimeError("no trusted terminal prompt; no command entered")
@@ -67,7 +67,8 @@ def launch_with_two_receipts(guest, observed, identity_of):
         raise RuntimeError("refusing a previously used fixture terminal")
     # Fingerprint an idle shell first; under soft emulation an apparent
     # prompt can be painted before the window has accepted all key events.
-    time.sleep(2.6)
+    focus(guest,identity)
+    time.sleep(1.6)
     send_keys(guest.qmp,("ctrl","u"))
     _type_fixed(guest.qmp,READY)
     guest.wait_for("workload-shell-receipt",ready,35,prefer=ready)
