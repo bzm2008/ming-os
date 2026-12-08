@@ -1,0 +1,35 @@
+--- a/assets/ming-admin-bootstrap.py
++++ b/assets/ming-admin-bootstrap.py
+@@ -147,8 +147,11 @@
+     )
+     values = []
+     for title, prompt in prompts:
++        # Zenity 4's password mode does not render a custom --text.
++        # A masked entry uses the visible step text without changing the
++        # origin, destination, or confirmation semantics of the password.
+         rc, output, error = runner([
+-            ZENITY, "--password", "--title=%s" % title,
++            ZENITY, "--entry", "--hide-text", "--title=%s" % title,
+             "--text=%s" % prompt, "--width=440",
+         ])
+         if rc != 0:
+--- a/tests/test_account_control.py
++++ b/tests/test_account_control.py
+@@ -297,8 +297,15 @@
+         self.assertEqual("secret", password)
+         self.assertEqual(2, len(calls))
+         self.assertTrue(all(call[0][0] == "/usr/bin/zenity" for call in calls))
+-        self.assertTrue(all("--password" in call[0] for call in calls))
+-        self.assertTrue(all(call[1] is None for call in calls))
++        for index, (command, input_text) in enumerate(calls, start=1):
++            self.assertIn("--entry", command)
++            self.assertIn("--hide-text", command)
++            self.assertNotIn("--password", command)
++            self.assertIn(f"--title=Ming OS 管理员初始化（{index}/2）", command)
++            self.assertTrue(any(arg.startswith("--text=") and f"第 {index} 次" in arg
++                                for arg in command))
++            self.assertNotIn("secret", " ".join(command))
++            self.assertIsNone(input_text)
+ 
+     def test_privileged_helper_recovers_display_from_pkexec_uid(self):
+         class Record:
