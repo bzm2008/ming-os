@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read accessible controls of the actual packaged Ruoheng start surfaces."""
 import importlib.util
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -70,16 +71,26 @@ def exercise(out):
             input_("key", "--clearmodifiers", chord)
 
         sentinel = O.poll(app, 36, "no scoped AT-SPI browser")
-        observations = set()
-        def surface(require_extension=False):
-            for doc in O.walk(t.children, sentinel, 700):
+        allowed_names = {SKIP, SEARCH, ASSIST, ADD, FAVORITES}
+        buttons = {"push button", "toggle button"}
+        roles = {SKIP: {"link"}, SEARCH: {"entry", "text", "search box"},
+                 ASSIST: buttons, ADD: buttons, FAVORITES: buttons}
+
+        def descendants(root):
+            def children(node):
+                try:
+                    return t.children(node)
+                except t.GLib.Error:
+                    return []
+            return O.walk(children, root, 750)
+
+        def surfaces():
+            found = {}
+            for doc in descendants(sentinel):
                 try:
                     if t.role(doc) not in {"document web", "document frame"} or t.name(doc) != TITLE:
                         continue
-                    hit = {}
-                    buttons = {"push button", "toggle button"}
-                    roles = {SKIP: {"link"}, SEARCH: {"entry", "text"}, ASSIST: buttons,
-                             ADD: buttons, FAVORITES: buttons}
+                    hit, discovered = {}, {}
                     try:
                         attrs = t.call(doc, "org.a11y.atspi.Document", "GetAttributes", None, "(a{ss})")[0]
                     except t.GLib.Error:
@@ -89,51 +100,82 @@ def exercise(out):
                               uri.endswith("/start/index.html") for uri in values)
                               else "fallback" if "file:///usr/share/ming-os/homepage/index.html" in values
                               else "unclassified")
-                    for node in O.walk(t.children, doc, 260):
+                    for node in descendants(doc):
                         name = t.name(node)
-                        if name in roles and t.role(node) in roles[name]:
+                        if name not in allowed_names:
+                            continue
+                        role = t.role(node)
+                        discovered.setdefault(name, set()).add(role)
+                        if role in roles[name]:
                             hit[name] = node
                     if {SKIP, SEARCH} <= hit.keys():
-                        observations.add((source, tuple(sorted(hit))))
-                        if not require_extension or {ASSIST, ADD, FAVORITES} <= hit.keys():
-                            return hit, source
+                        found[doc] = (source, hit, discovered)
                 except t.GLib.Error:
                     continue
+            return found
+
+        def screenshot(label):
+            if not active() or owned_title(TITLE)!=target:
+                return
+            try:
+                jpg = out / (label + ".png")
+                b.cmd("import", "-window", target, str(jpg))
+                raw = b.cmd("tesseract", str(jpg), "stdout", "--psm", "11", "-l", "chi_sim+eng")
+                normalized = "".join(raw.split())
+                print("MING_QA_BROWSER_START_RENDER " + json.dumps({
+                    "phase":label, "frame_sha256":hashlib.sha256(jpg.read_bytes()).hexdigest(),
+                    "visible_names":sorted(x for x in allowed_names if x in normalized),
+                }, ensure_ascii=False), flush=True)
+            except (subprocess.SubprocessError, OSError) as exc:
+                print("MING_QA_BROWSER_START_RENDER_UNAVAILABLE "+type(exc).__name__, flush=True)
 
         def read(label, *, extension=False):
             O.poll(lambda: owned_title(TITLE) == target, 30, label + " branded title missing")
-            observations.clear()
-            try:
-                hit, source = O.poll(lambda: surface(extension), 22, label + " expected controls absent")
-            except RuntimeError as exc:
+            candidates = O.poll(lambda: surfaces() or None, 20, label + " accessible controls absent")
+            screenshot(label)
+            # Multiple same-title documents may coexist. Do not select the
+            # first document in the tree: prove the skip link receives focus
+            # under the verified foreground window, then select its document.
+            chosen = []
+            for i in range(42):
+                if i in (12, 27):
+                    key("F6")
+                if i in (8, 23, 38):
+                    candidates = surfaces() or candidates
+                chosen = []
+                for doc, (source, hit, discovered) in candidates.items():
+                    try:
+                        if t.focused(hit[SKIP]):
+                            chosen.append((doc, source, hit, discovered))
+                    except t.GLib.Error:
+                        continue
+                if len(chosen) == 1:
+                    break
+                key("Tab")
+                time.sleep(.12)
+            if len(chosen) != 1:
                 print("MING_QA_BROWSER_START_PARTIAL " + json.dumps({
-                    "phase": label, "candidates": sorted(observations),
-                    "error": str(exc),
+                    "phase": label, "candidates": [
+                        {"variant": source, "roles": {k: sorted(v) for k, v in seen.items()}}
+                        for source, _, seen in candidates.values()
+                    ], "error":"no unique focused document",
                 }, ensure_ascii=False), flush=True)
-                if not extension or not observations:
-                    raise
-                # On a real branded-but-incomplete new tab, still independently
-                # prove the keyboard path and later Home; fail the overall gate.
-                hit, source = O.poll(surface, 10, label + " core accessibility absent on retry")
-            complete = not extension or {ASSIST, ADD, FAVORITES} <= hit.keys()
+                return False
+            doc, source, hit, seen = chosen[0]
+            key("Return")
+            O.poll(lambda: t.focused(hit[SEARCH]), 8, label + " skip link did not focus search")
+            # Re-read this exact document after focus, not another same-title tab.
+            source, hit, seen = surfaces().get(doc, (source, hit, seen))
+            complete = not extension or (source == "extension" and {ASSIST, ADD, FAVORITES} <= hit.keys())
             print("MING_QA_BROWSER_START_SURFACE " + json.dumps({
-                "phase": label, "controls": sorted(hit), "variant": source,
+                "phase": label, "controls": sorted(hit), "roles": {k:sorted(v) for k,v in seen.items()},
+                "variant": source, "focus_proof": "skip-link then exact search entry",
                 "required_extension_controls": bool(complete) if extension else None,
                 "scope": "Debian 13 4 GiB component, not stock VM",
             }, ensure_ascii=False), flush=True)
-            for _ in range(35):
-                if t.focused(hit[SKIP]):
-                    break
-                key("Tab")
-                time.sleep(.13)
-            else:
-                raise RuntimeError(label + " Tab did not reach the skip link")
-            key("Return")
-            O.poll(lambda: t.focused(hit[SEARCH]), 8, label + " skip link did not focus search")
-            print("MING_QA_BROWSER_START_FOCUS " + label + " skip-to-search", flush=True)
             return complete
 
-        read("first-launch")
+        first_ok = read("first-launch")
         key("ctrl+l")
         input_("type", "--clearmodifiers", "--", local.as_uri())
         key("Return")
@@ -143,9 +185,9 @@ def exercise(out):
         key("ctrl+shift+Tab")
         O.poll(lambda: owned_title(SYNTH) == target, 18, "did not return to previous synthetic tab")
         key("alt+Home")
-        read("home")
-        if not new_tab_ok:
-            raise RuntimeError("new tab lacks the required extension controls")
+        home_ok = read("home")
+        if not (first_ok and new_tab_ok and home_ok):
+            raise RuntimeError("one or more branded surfaces failed scoped focus or extension-control assertions")
         print("MING_QA_BROWSER_START_COMPONENT_PASS", flush=True)
     finally:
         b.stop(proc)

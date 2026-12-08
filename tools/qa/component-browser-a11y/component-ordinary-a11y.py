@@ -147,6 +147,22 @@ def run(out):
             value=re.search(r'0x[0-9a-f]+',base.cmd('xprop','-root','_NET_ACTIVE_WINDOW'),re.I)
             return value is not None and int(value.group(0),16)==expected_id
         poll(active,10,'Synthetic browser did not become active')
+        # Managed first-start can open the branded tab after the synthetic
+        # test window title was seen. Do not suppress it in browser policy.
+        # Wait briefly, then explicitly navigate the same owned, foreground
+        # window to the same fabricated URL before measuring focus.
+        time.sleep(4)
+        if not active():
+            raise RuntimeError('First-launch browser window lost foreground')
+        if window()!=target:
+            base.cmd('xdotool','key','--clearmodifiers','ctrl+l')
+            if not active():
+                raise RuntimeError('Browser no longer foreground before local URL entry')
+            base.cmd('xdotool','type','--clearmodifiers','--',page.as_uri())
+            if not active():
+                raise RuntimeError('Browser no longer foreground before local navigation')
+            base.cmd('xdotool','key','--clearmodifiers','Return')
+        poll(lambda: window()==target,15,'Could not return to the synthetic tab')
 
         def browse_app():
             for node in tree.children(REGISTRY):
