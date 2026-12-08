@@ -97,7 +97,7 @@ class Guest:
                         (self.out/f'{phase}.txt').write_text(text+'\n')
                         print(f'MING_QA_INSTALL_PHASE {phase} frame={digest}: {text[:700]}',flush=True)
                         return text
-            if phase in ('post-intent','complete','native-installed-ui','workload-complete','a11y-complete','recorder-complete') and time.monotonic()>=next_trace:
+            if phase in ('post-intent','complete','native-installed-ui','workload-complete','a11y-complete','recorder-complete','capture-ab-complete') and time.monotonic()>=next_trace:
                 blocks=self.qmp.query('query-blockstats')
                 stats=[{key:entry['stats'].get(key,0) for key in ('rd_bytes','wr_bytes','wr_operations')}
                        for entry in blocks]
@@ -408,8 +408,38 @@ def run_offline_workload(guest, image, sha, native):
         'scope':'local browser window, document export/reopen and five-minute telemetry; no AI login or recording',
     }),flush=True)
 
-    utilities=load('installed_utilities_gates', HERE/'installed-utilities-gates.py')
-    utilities.collect(guest,native,sha)
+    failures=[]
+    def phase_probe(phase, marker, failure_marker, timeout, proof, scope, required=()):
+        def result(raw):
+            n=G.norm(raw)
+            return failure_marker in n or (marker in n and all(k in n for k in required))
+        try:
+            observed=guest.wait_for(phase,result,timeout,prefer=result)
+        except ScreenTimeout as exc:
+            failures.append(f'{phase}: {exc}')
+            return
+        normalized=G.norm(observed)
+        if failure_marker in normalized or not all(k in normalized for k in (marker,*required)):
+            failures.append(f'{phase}: {observed[-1100:]}')
+            return
+        with (guest.out/f'{phase}.ppm').open('rb') as picture:
+            digest=hashlib.file_digest(picture,'sha256').hexdigest()
+        print(proof+' '+json.dumps({
+            'checked_iso_sha256':native['checked_iso_sha256'],'fixture_sha256':sha,
+            'guest_mib':4096,'network':'none','frame_sha256':digest,
+            'observed_text':observed[-1800:],'scope':scope,
+        },ensure_ascii=False),flush=True)
+
+    phase_probe('a11y-complete','mingqaaccesskeyboardok','mingqaaccessfailed',290,
+        'MING_QA_INSTALLED_BROWSER_A11Y_PROOF',
+        'installed browser local synthetic AT-SPI roles, keyboard focus and disclosure; test-process accessibility enabled, not Orca speech',
+        ('mingqaaccesstreeok','mingqaaccessdisclosureok'))
+    phase_probe('capture-ab-complete','mingqacaptureabok','mingqacaptureabfailed',195,
+        'MING_QA_INSTALLED_CAPTURE_AB_PROOF',
+        'GStreamer X11 sources only; two samples per arm, no recording, encoding, fidelity or physical PC claim',
+        ('mingqaabfulloff','mingqaabfullon','mingqaabsmalloff','mingqaabsmallon'))
+    if failures:
+        raise RuntimeError(' / '.join(failures))
 
 
 def main():
