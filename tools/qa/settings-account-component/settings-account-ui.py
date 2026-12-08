@@ -85,16 +85,16 @@ async def wait(label, pred):
     raise RuntimeError("Missing verified UI element: " + label)
 
 
-def click_account(n):
+def click_account(n, xid):
     # Exact Chinese navigation label, not an account-login action.
     rows = [x for x in view(n) if showing(x) and normalize(x.name) == "账户" and x.getRoleName() == "label"]
     if len(rows) != 1:
         return False
-    rect = rows[0].queryComponent().getExtents(atspi.DESKTOP_COORDS)
+    rect = rows[0].queryComponent().getExtents(atspi.WINDOW_COORDS)
     x, y = rect.x + rect.width//2, rect.y + rect.height//2
     if rect.width < 6 or rect.height < 6 or not (0 <= x < 1280 and 0 <= y < 900):
         return False
-    exe("xdotool", "mousemove", str(x), str(y), "click", "1")
+    exe("xdotool", "mousemove", "--window", xid, str(x), str(y), "click", "1")
     return True
 
 
@@ -108,18 +108,39 @@ async def run():
         proc = subprocess.Popen(["/usr/local/bin/ming-control-center"], stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
         app = await wait("native Settings window", desktop_window)
-        await wait("click exact Settings navigation account label", lambda: click_account(app))
-        required = {"Scallion账户", "Scallion主站", "管理Scallion登录", "未登录"}
-        def observed():
-            names = {normalize(n.name) for n in view(app) if showing(n)}
-            return required <= names and bool(keyring.lookups)
-        await wait("all account entry labels and genuine signed-out status lookup", observed)
-        assert upstream.requests == 0
-        windows = [row.split(None, 4) for row in exe("wmctrl", "-lp").splitlines() if row.endswith(" Ming 设置")]
-        if len(windows) != 1:
-            raise RuntimeError("Unexpected Settings window count")
-        xid, _, pid, _, _ = windows[0]
+
+        def wm_window():
+            windows = [row.split(None, 4) for row in exe("wmctrl", "-lp").splitlines()
+                       if row.endswith(" Ming 设置")]
+            if len(windows) > 1:
+                raise RuntimeError("Unexpected Settings window count")
+            return windows[0] if windows else None
+
+        xid, _, pid, _, _ = await wait("window manager lists actual Settings", wm_window)
         assert int(pid) == proc.pid
+        await wait("click exact Settings navigation account label", lambda: click_account(app, xid))
+        required = {"Scallion账户", "Scallion主站", "管理Scallion登录", "未登录"}
+        diagnostics = required | {"当前账户", "常用操作", "正在读取本机登录状态…",
+                                  "此设置页面暂时无法显示", "无法读取本机登录状态",
+                                  "无法连接系统账户服务。请在MingOS桌面会话中重试"}
+        names = set()
+
+        def account_state():
+            names.clear()
+            names.update(normalize(n.name) for n in view(app) if showing(n))
+            return required <= names and bool(keyring.lookups)
+
+        try:
+            await wait("all account entry labels and genuine signed-out status lookup", account_state)
+        except RuntimeError:
+            print("MING_QA_SETTINGS_OBSERVATION " + json.dumps({
+                "recognized": sorted(names & diagnostics),
+                "keyring_lookups": keyring.lookups,
+                "upstream_requests": upstream.requests,
+                "window_exists": proc.poll() is None,
+            }, ensure_ascii=False), flush=True)
+            raise
+        assert upstream.requests == 0
         frame = Path.home()/"settings-sca-readonly.png"
         exe("import", "-window", xid, str(frame))
         print("MING_QA_COMPONENT_SETTINGS_SCA " + json.dumps({
