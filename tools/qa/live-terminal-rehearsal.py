@@ -10,6 +10,7 @@ import sys
 import time
 
 import importlib.util
+from PIL import Image, ImageOps
 
 HERE = Path(__file__).resolve().parent
 def load_sibling(name, file):
@@ -63,6 +64,82 @@ def confirmed_live_desktop(raw):
     ))
 
 
+def dock_hint(raw):
+    # Do not accept a lone “终端”, an error, or a partial app name.
+    return R.G.norm(raw or "") in {"ming终端", "mingterminal"}
+
+
+def hover_candidates(w, h):
+    # Known centred bottom rail; positions are samples for pointer movement
+    # only, never inferred identity or fixed click locations.
+    for dy in (28, 49, 17):
+        y = h - dy
+        for i in range(21):
+            x = w // 2 + round((i - 4) * w / 66)
+            yield x, y
+
+
+def move_pointer(qmp, w, h, x, y):
+    qmp.query("input-send-event", events=[
+        {"type": "abs", "data": {"axis": "x", "value": round(x * 32767 / (w - 1))}},
+        {"type": "abs", "data": {"axis": "y", "value": round(y * 32767 / (h - 1))}},
+    ])
+
+
+def read_hover_label(guest, w, h, x, y):
+    guest.qmp.query("screendump", filename=str(guest.shot))
+    if R.ppm_dimensions(guest.shot) != (w, h):
+        raise RuntimeError("display changed during Dock probe")
+    full = R.H.scan_frame(guest.shot, 11, budget=5)
+    if full and (R.H.is_live_install_picker(full) or R.G.installed_account_intro(full)
+                 or R.G.reject_during_error(full) or R.contains(
+                     full, "当前为 Live 模式", "GNU GRUB", "UEFI interactive shell", "Kernel panic",
+                 )):
+        raise RuntimeError("non-desktop screen while hovering; no launcher clicked")
+    label = guest.out / "hover-label.png"
+    with Image.open(guest.shot) as im:
+        # Tooltips sit above the hovered item. Crop only the search band,
+        # avoiding the Dock icons themselves and high-resolution wallpaper.
+        box = (max(0, x - 70), max(0, y - 92), min(w, x + 70), max(1, y - 11))
+        band = ImageOps.autocontrast(im.crop(box).convert("L"))
+        band.resize((band.width * 2, band.height * 2)).save(label)
+    return R.H.scan_frame(label, 11, budget=5)
+
+
+def launch_from_dock(guest, capture_label=read_hover_label):
+    w, h = R.ppm_dimensions(guest.out / "live-rehearsal-desktop.ppm")
+    observed = []
+    for x, y in hover_candidates(w, h):
+        move_pointer(guest.qmp, w, h, x, y)
+        time.sleep(1)
+        raw = capture_label(guest, w, h, x, y)
+        if raw and raw not in observed and len(observed) < 24:
+            observed.append(raw)
+        if not dock_hint(raw):
+            continue
+        # The label must disappear with the pointer away, then reappear on
+        # the very same item. This excludes preexisting text and stale hints.
+        move_pointer(guest.qmp, w, h, w // 5, h // 2)
+        time.sleep(.8)
+        if dock_hint(capture_label(guest, w, h, x, y)):
+            continue
+        move_pointer(guest.qmp, w, h, x, y)
+        time.sleep(1.3)
+        confirmation = capture_label(guest, w, h, x, y)
+        if not dock_hint(confirmation):
+            continue
+        for down in (True, False):
+            guest.qmp.query("input-send-event", events=[
+                {"type": "btn", "data": {"button": "left", "down": down}},
+            ])
+        print("MING_QA_LIVE_TERMINAL_DOCK " + json.dumps({
+            "hint": confirmation, "frame": [w, h], "observations": 3,
+        }, ensure_ascii=False), flush=True)
+        return
+    print("MING_QA_LIVE_TERMINAL_DOCK_MISS " + json.dumps(observed, ensure_ascii=False), flush=True)
+    raise RuntimeError("no independently confirmed Ming terminal tooltip; no launcher clicked")
+
+
 def run(guest):
     gate = R.H.is_live_install_picker
     intro = guest.wait_for("live-rehearsal-picker", gate, 540, prefer=gate)
@@ -71,7 +148,7 @@ def run(guest):
     guest.click_label("live-rehearsal-picker", ("取消", "Cancel"), .40)
     guest.wait_for("live-rehearsal-desktop", confirmed_live_desktop, 90,
                    prefer=confirmed_live_desktop)
-    T.send_keys(guest.qmp, ("ctrl", "alt", "t"))
+    launch_from_dock(guest)
     def terminal(raw):
         return R.G.installed_terminal_prompt(raw)
     raw = guest.wait_for("live-rehearsal-terminal", terminal, 110, prefer=terminal)
