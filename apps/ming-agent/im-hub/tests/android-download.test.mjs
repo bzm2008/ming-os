@@ -25,7 +25,7 @@ test('serves the current SCA Android release through the Hub download URL', asyn
   assert.equal(requests.length, 2);
   assert.match(requests[0].url, /^https:\/\/sca-hub\.cn\/api\/ming-tea\/download\/latest\?platform=android&arch=arm64$/u);
   assert.equal(requests[1].url, artifactUrl);
-  assert.equal(requests[1].init.redirect, 'error');
+  assert.equal(requests[1].init.redirect, 'manual');
 });
 
 test('rejects a release redirect outside the trusted Android artifact path', async () => {

@@ -13,20 +13,27 @@ export async function androidDownload(request, fetchImpl = fetch) {
     return new Response('Method not allowed', {status: 405, headers: {allow: 'GET, HEAD'}});
   }
 
+  let stage = 'release_api';
   try {
     const upstream = await fetchImpl(releaseApi, {method: request.method, redirect: 'manual'});
-    if (![301, 302, 303, 307, 308].includes(upstream.status)) return unavailable(upstream.status === 404 ? 404 : 502);
+    if (![301, 302, 303, 307, 308].includes(upstream.status)) {
+      console.warn('Android APK release API returned an unexpected status', {status: upstream.status});
+      return unavailable(upstream.status === 404 ? 404 : 502);
+    }
 
     const location = upstream.headers.get('location');
     if (!location) return unavailable();
     const artifact = new URL(location, releaseApi);
     if (artifact.protocol !== 'https:' || artifact.origin !== 'https://sca-hub.cn' || !artifactPath.test(artifact.pathname)) {
+      console.warn('Android APK release API returned an unexpected artifact URL', {origin: artifact.origin, path: artifact.pathname});
       return unavailable();
     }
 
-    const response = await fetchImpl(artifact.href, {method: request.method, redirect: 'error'});
+    stage = 'artifact';
+    const response = await fetchImpl(artifact.href, {method: request.method, redirect: 'manual'});
     const contentType = (response.headers.get('content-type') || '').split(';', 1)[0].trim().toLowerCase();
     if (!response.ok || !['application/vnd.android.package-archive', 'application/octet-stream'].includes(contentType)) {
+      console.warn('Android APK artifact returned an unexpected response', {status: response.status, contentType});
       return unavailable(response.status === 404 ? 404 : 502);
     }
 
@@ -41,7 +48,8 @@ export async function androidDownload(request, fetchImpl = fetch) {
       if (value) headers.set(name, value);
     }
     return new Response(request.method === 'HEAD' ? null : response.body, {status: 200, headers});
-  } catch {
+  } catch (error) {
+    console.warn('Android APK download failed', {stage, name: error?.name || 'Error', message: error?.message || ''});
     return unavailable();
   }
 }
