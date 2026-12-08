@@ -109,10 +109,11 @@ def button(root, name, click=True):
 
 
 def drag(src, dst, number, kind, expected):
-    source = eventually("identified drag fixture", lambda: find_exact(src, f"QA fixture {number}", ("push button", "button")))
+    source = eventually("identified drag fixture", lambda: find_exact(src, f"QA fixture {number}"))
     target = eventually("identified drop target", lambda: find_exact(dst, kind))
     x, y = center(source)
     tx, ty = center(target)
+    print(f"MING_QA_CHECKSUM_GESTURE sample={number} source={x},{y} target={tx},{ty}", flush=True)
     argv = ["xdotool", "mousemove", str(x), str(y), "mousedown", "1", "sleep", ".15"]
     for step in range(1, 13):
         argv.extend(("mousemove", str(x+(tx-x)*step//12), str(y+(ty-y)*step//12), "sleep", ".035"))
@@ -226,7 +227,8 @@ def main():
             if tree is not None:
                 try:
                     snapshot = [(node.getRoleName(), node.name,
-                                 node.getState().contains(atspi.STATE_SHOWING))
+                                 node.getState().contains(atspi.STATE_SHOWING),
+                                 current_text(node) if node.getRoleName() == "text" else "")
                                 for node in peek(tree)]
                     print("MING_QA_CHECKSUM_A11Y " + json.dumps(
                         {"window": kind, "nodes": snapshot[:70]}, ensure_ascii=False), flush=True)
