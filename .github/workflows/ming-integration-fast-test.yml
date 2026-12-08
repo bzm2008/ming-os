@@ -1,4 +1,4 @@
-name: Ming OS integrated ISO and 4 GiB Live QA
+name: Ming OS Debian 13 native utilities component QA
 on:
   push:
     branches: [codex/ming-integrated-4gib-qa]
@@ -12,7 +12,7 @@ jobs:
   internal-fast-test:
     if: github.repository == 'bzm2008/ming-os'
     runs-on: ubuntu-24.04
-    timeout-minutes: 155
+    timeout-minutes: 25
     env:
       DEBIAN_IMAGE: debian@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
       CANDIDATE_SOURCE: cd5cd0e8a6009a0e24cd7d5378347fa87e540df9
@@ -75,107 +75,23 @@ jobs:
           (cd "$base/input"; printf '%s  %s\n' '160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba' python_pptx-1.0.2-py3-none-any.whl | sha256sum --check --strict)
           docker pull "$DEBIAN_IMAGE"
 
-      - name: Verify host tools for the offline 4 GiB checks
+      - name: Build isolated Debian 13 desktop test dependencies
         run: |
           set -euo pipefail
-          sudo apt-get -o APT::Update::Error-Mode=any update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf tesseract-ocr tesseract-ocr-chi-sim python3-pil acl xorriso
-          python3 -c "from PIL import Image, ImageOps"
-          qemu-system-x86_64 --version
-          test -r /usr/share/OVMF/OVMF_CODE_4M.fd
-          test -r /usr/share/OVMF/OVMF_VARS_4M.fd
-          tesseract --list-langs | grep -Fx chi_sim
-          check_disk=$(mktemp -d "$RUNNER_TEMP/ming-qcow2-probe.XXXXXX")
-          trap 'rm -f "$check_disk/probe.qcow2"; rmdir "$check_disk"' EXIT
-          qemu-img create -f qcow2 "$check_disk/probe.qcow2" 64M
-          qemu-img check -f qcow2 "$check_disk/probe.qcow2"
-          if test -c /dev/kvm; then
-            if ! test -r /dev/kvm || ! test -w /dev/kvm; then
-              sudo setfacl -m "u:$(id -un):rw" /dev/kvm || true
-            fi
-            if test -r /dev/kvm && test -w /dev/kvm && \
-              printf 'quit\n' | timeout 15 qemu-system-x86_64 -machine q35,accel=kvm \
-                -cpu host -m 128 -smp 1 -nodefaults -display none -nic none -S -monitor stdio; then
-              echo 'MING_QA_USE_KVM=1' >> "$GITHUB_ENV"
-            else
-              echo 'KVM unavailable; using software emulation and collecting disk progress.'
-            fi
-          fi
+          tmp=$(mktemp -d)
+          printf 'FROM %s\n' "$DEBIAN_IMAGE" > "$tmp/Dockerfile"
+          cat >> "$tmp/Dockerfile" <<'DOCKER'
+          RUN apt-get -o APT::Update::Error-Mode=any update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 dbus-x11 xvfb xauth x11-utils xdotool openbox wmctrl imagemagick desktop-file-utils shared-mime-info fonts-noto-cjk tesseract-ocr tesseract-ocr-chi-sim util-linux && rm -rf /var/lib/apt/lists/*
+          DOCKER
+          docker build --tag ming-native-components-qa "$tmp"
 
-      - name: Replay the real installed-terminal OCR against the QMP transport
-        run: |
-          python3 tools/qa/stock-install-gates.py
-          python3 tools/qa/test-installed-app-transport.py
-          python3 -B tools/qa/test-installed-browser.py
-
-      - name: Validate and stage read-only installed-test media
+      - name: Observe real calculator and files windows, not an installed VM
         run: |
           set -euo pipefail
           base="$RUNNER_TEMP/ming-image-qa"
-          fixture="$base/app-fixtures"
-          python3 -B tools/qa/stage-installed-fixture.py tools/qa/installed-fixtures "$fixture"
-          (cd "$fixture"; sha256sum --check --strict SHA256SUMS)
-          xorriso -as mkisofs -quiet -R -J -V MINGQAFIX -o "$base/app-probe.iso" "$fixture"
-          (cd "$base"; sha256sum app-probe.iso > app-probe.sha256; cat app-probe.sha256)
-
-      - name: Build through the repository pipeline without release credentials
-        run: |
-          set -euo pipefail
-          base="$RUNNER_TEMP/ming-image-qa"
-          docker run --rm --privileged \
-            -v "$base/source:/source:ro" -v "$base/input:/input:ro" \
-            -v "$base/work:/var/tmp/ming-os-build" -v "$base/output:/output" \
-            -e "QA_SOURCE=$CANDIDATE_SOURCE" -e OFFICE_VERSION -e OFFICE_SHA256 \
-            "$DEBIAN_IMAGE" bash -euo pipefail -c '
-              test "$(sed -n "s/^VERSION_CODENAME=//p" /etc/os-release)" = trixie
-              apt-get -o APT::Update::Error-Mode=any update
-              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates python3 unzip dpkg-dev
-              git config --global --add safe.directory /source
-              test "$(git -C /source rev-parse HEAD)" = "$QA_SOURCE"
-              cd /source
-              export SOURCE_DATE_EPOCH=1796525064
-              bash apps/papyrus/build-workbench-deb.sh --version "$OFFICE_VERSION" /input/python_pptx-1.0.2-py3-none-any.whl /tmp/workbench
-              unset SOURCE_DATE_EPOCH
-              export MING_QA_OFFICE_DEB="/tmp/workbench/ming-papyrus-workbench_${OFFICE_VERSION}_all.deb"
-              printf "%s  %s\n" "$OFFICE_SHA256" "$MING_QA_OFFICE_DEB" | sha256sum --check --strict
-              export MING_QA_OFFICE_SHA256="$OFFICE_SHA256" MING_QA_OFFICE_VERSION="$OFFICE_VERSION"
-              export MING_SKIP_XIAHAI=1 MING_CLEAN_ISO_WORKDIR=1 MING_OUTPUT_DIR=/output
-              bash build_onion_os.sh --profile fast-test --fresh
-            '
-          (cd "$base/output" && sha256sum --check --strict SHA256SUMS)
-          python3 - "$base/output" <<'PY'
-          import json, os, sys
-          from pathlib import Path
-          d = Path(sys.argv[1])
-          receipt, = d.glob("*.build.json")
-          r = json.loads(receipt.read_text())
-          assert r["profile"] == "fast-test" and r["release_eligible"] is False
-          assert r["source_commit"] == os.environ["CANDIDATE_SOURCE"]
-          assert r["qa_office_package_version"] == os.environ["OFFICE_VERSION"]
-          assert r["qa_office_package_sha256"] == os.environ["OFFICE_SHA256"]
-          assert r["xiahai_included"] is False
-          print(json.dumps(r, sort_keys=True))
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-              print("### Verified internal ISO checksum and build receipt", file=f)
-              print(f"Source: `{r['source_commit']}`  ", file=f)
-              print(f"SHA-256: `{r['iso_sha256']}`", file=f)
-          PY
-
-      - name: Verify candidate really boots in an offline UEFI 4 GiB VM
-        run: |
-          set -euo pipefail
-          base="$RUNNER_TEMP/ming-image-qa"
-          shopt -s nullglob
-          files=("$base/output"/*.iso)
-          test "${#files[@]}" -eq 1
-          python3 tools/qa/ming-fast-test-live.py "${files[0]}" "$base/live"
-
-      - name: Rehearse terminal echo in a diskless Live guest only
-        run: |
-          set -euo pipefail
-          base="$RUNNER_TEMP/ming-image-qa"
-          shopt -s nullglob
-          images=("$base/output"/*.iso)
-          test "${#images[@]}" -eq 1
-          (cd "$base/output"; sha256sum --check --strict SHA256SUMS)
-          python3 -B tools/qa/live-terminal-rehearsal.py "${images[0]}" "$base/live-terminal-rehearsal"
+          test "$(git -C "$base/source" rev-parse HEAD)" = "$CANDIDATE_SOURCE"
+          docker run --rm --network none --memory 4g --memory-swap 4g \
+            --security-opt no-new-privileges \
+            -v "$base/source:/candidate:ro" \
+            -v "$GITHUB_WORKSPACE/tools/qa/component-utilities:/qa:ro" \
+            ming-native-components-qa bash /qa/component-utilities.sh
