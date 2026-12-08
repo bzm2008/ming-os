@@ -1,4 +1,4 @@
-name: Ming OS Debian 13 browser accessibility component QA
+name: Ming OS Debian 13 recorder capture component QA
 on:
   push:
     branches: [codex/ming-integrated-4gib-qa]
@@ -75,17 +75,17 @@ jobs:
           (cd "$base/input"; printf '%s  %s\n' '160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba' python_pptx-1.0.2-py3-none-any.whl | sha256sum --check --strict)
           docker pull "$DEBIAN_IMAGE"
 
-      - name: Build isolated Debian 13 accessibility test dependencies
+      - name: Build isolated Debian 13 recorder test dependencies
         run: |
           set -euo pipefail
           tmp=$(mktemp -d)
           printf 'FROM %s\n' "$DEBIAN_IMAGE" > "$tmp/Dockerfile"
           cat >> "$tmp/Dockerfile" <<'DOCKER'
-          RUN apt-get -o APT::Update::Error-Mode=any update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends firefox-esr firefox-esr-l10n-zh-cn python3 python3-gi at-spi2-core libatk-bridge2.0-0t64 dbus-x11 xvfb xauth x11-utils xdotool openbox wmctrl desktop-file-utils fonts-noto-cjk util-linux && rm -rf /var/lib/apt/lists/*
+          RUN apt-get -o APT::Update::Error-Mode=any update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 python3-gi gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 gstreamer1.0-x gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-ugly gstreamer1.0-libav gstreamer1.0-pulseaudio ffmpeg pulseaudio pulseaudio-utils xfce4-terminal xfce4-screenshooter dbus-x11 xvfb xauth x11-utils x11-xserver-utils openbox fonts-noto-cjk util-linux && rm -rf /var/lib/apt/lists/*
           DOCKER
-          docker build --tag ming-browser-a11y-qa "$tmp"
+          docker build --tag ming-recorder-component-qa "$tmp"
 
-      - name: Observe local page and packaged browser accessibility
+      - name: Measure X11 capture and native recorder under a 4 GiB component limit
         run: |
           set -euo pipefail
           base="$RUNNER_TEMP/ming-image-qa"
@@ -93,5 +93,5 @@ jobs:
           docker run --rm --network none --memory 4g --memory-swap 4g \
             --security-opt no-new-privileges \
             -v "$base/source:/candidate:ro" \
-            -v "$GITHUB_WORKSPACE/tools/qa/component-browser-a11y:/qa:ro" \
-            ming-browser-a11y-qa bash /qa/component-browser.sh
+            -v "$GITHUB_WORKSPACE/tools/qa/component-recorder:/qa:ro" \
+            ming-recorder-component-qa bash /qa/component-recorder.sh
