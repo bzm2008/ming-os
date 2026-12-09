@@ -3,6 +3,8 @@ import datetime
 import hashlib
 import json
 from pathlib import Path
+import os
+import re
 import subprocess
 import sys
 import time
@@ -29,6 +31,31 @@ def find(name):
     windows = [window for app in atspi.Registry.getDesktop(0) for window in app
                if window is not None and window.name == name and window.getRoleName() in ("frame", "dialog")]
     return windows[0] if len(windows) == 1 else None
+
+
+def dock_geometry(process):
+    if process.poll() is not None:
+        path = Path.home() / ".cache" / "ming-os" / "ming-taskbar.log"
+        tail = path.read_text(errors="replace")[-500:] if path.is_file() else "(no taskbar log)"
+        raise AssertionError(f"actual Dock exited with {process.returncode}: {tail}")
+    readiness = Path(os.environ["XDG_RUNTIME_DIR"]) / "ming-taskbar.ready"
+    if not readiness.is_file() or readiness.read_text().strip() != str(process.pid):
+        return None
+    listing = subprocess.check_output(["xwininfo", "-root", "-tree"], text=True)
+    for candidate in re.findall(r'^\s*(0x[0-9a-f]+)\s+"Ming Taskbar":', listing, flags=re.M):
+        identity = subprocess.check_output(
+            ["xprop", "-id", candidate, "_NET_WM_PID", "_NET_WM_WINDOW_TYPE"], text=True)
+        if not (re.search(r"_NET_WM_PID[^\n]* = " + str(process.pid) + r"\s*$", identity, re.M)
+                and "_NET_WM_WINDOW_TYPE_DOCK" in identity):
+            continue
+        window = subprocess.check_output(["xwininfo", "-id", candidate, "-stats"], text=True)
+        if "Map State: IsViewable" not in window:
+            continue
+        sw = re.search(r"^\s*Width:\s*(\d+)\s*$", window, re.M)
+        sx = re.search(r"^\s*Absolute upper-left X:\s*(-?\d+)\s*$", window, re.M)
+        if sw and sx and int(sw[1]) > 0:
+            return int(sx[1]), int(sw[1])
+    return None
 
 
 def descend(node):
@@ -70,7 +97,7 @@ children = [subprocess.Popen(["/usr/bin/python3", "-u", str(assets / name)])
             for name in ("ming-phone-desktop.py", "ming-taskbar.py")]
 try:
     desktop = wait(lambda: find("Ming 桌面"), "actual product Desktop window")
-    dock = wait(lambda: find("Ming Taskbar"), "actual product Dock window")
+    x_dock, width_dock = wait(lambda: dock_geometry(children[1]), "actual mapped product Dock window")
     clock_label = datetime.datetime.now().strftime("%H:%M")
     wait(lambda: any(showing(n) and n.name == clock_label for n in descend(desktop)), "live clock visible")
     weather = assert_button(desktop, "天气设置与更新", True)
@@ -90,13 +117,12 @@ try:
         click_target(assert_button(settings, "取消"))
     wait(lambda: not find("桌面天气"), "weather dialog dismissed")
     assert config.exists() == (width == 320)
-    rect = dock.queryComponent().getExtents(atspi.DESKTOP_COORDS)
-    assert rect.width == (1120 if width == 1280 else 304), rect.width
-    assert 0 <= rect.x < rect.x + rect.width <= width
+    assert width_dock == (1120 if width == 1280 else 304), width_dock
+    assert 0 <= x_dock < x_dock + width_dock <= width
     frame = output / (resolution + ".png")
     subprocess.run(["import", "-window", "root", str(frame)], check=True)
     print("MING_QA_DESKTOP_GLANCE " + json.dumps({
-        "resolution": resolution, "dock_width": rect.width, "weather_requests": 0,
+        "resolution": resolution, "dock_width": width_dock, "weather_requests": 0,
         "clock": True, "weather_state": "stale fixture" if width == 320 else "unconfigured", "launchers": list(labels), "frame_sha256": hashlib.sha256(frame.read_bytes()).hexdigest(),
     }, ensure_ascii=False), flush=True)
 finally:

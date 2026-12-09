@@ -114,7 +114,7 @@
 +        #ming-taskbar .taskbar-status {{ color: {muted}; font-size: {type_caption}; }}
          #ming-taskbar .taskbar-divider {{ color: rgba(47,138,125,0.44); }}
 -        """.format(surface=surface, shadow=shadow, radius=CORNER_RADIUS if cairo else 0)
-+        """.format(surface=surface, shadow=shadow, radius=CORNER_RADIUS if cairo else 0, **self.ui_tokens)
++        """.format(**(self.ui_tokens | {"surface": surface, "shadow": shadow, "radius": CORNER_RADIUS if cairo else 0}))
  
      def _on_realize(self, _widget):
          _x, _y, width, height = monitor_geometry()
