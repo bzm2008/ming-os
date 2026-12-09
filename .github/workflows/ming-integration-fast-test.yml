@@ -1,4 +1,4 @@
-name: Ming OS 4 GiB Dock keyboard and first-run decision QA
+name: Ming OS 4 GiB native Dock focus and first-run helper QA
 on:
   push:
     branches: [codex/ming-integrated-4gib-qa]
@@ -101,7 +101,7 @@ jobs:
                 nodejs chromium python3 python3-gi python3-gi-cairo python3-pyatspi python3-aiohttp \
                 gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gdkpixbuf-2.0 \
                 at-spi2-core dbus-x11 xvfb xauth x11-utils openbox xdotool wmctrl \
-                imagemagick fonts-noto-cjk util-linux desktop-file-utils && rm -rf /var/lib/apt/lists/*
+                imagemagick fonts-noto-cjk tesseract-ocr tesseract-ocr-chi-sim util-linux desktop-file-utils && rm -rf /var/lib/apt/lists/*
           DOCKERFILE
           docker build --build-arg "QA_BASE=$DEBIAN_IMAGE" -t ming-ui-qa:local "$RUNNER_TEMP/ming-ui-builder"
 
@@ -192,9 +192,11 @@ jobs:
             git commit -qm 'fix: display both local administrator prompts using a masked Zenity entry'
             test -z "$(git status --porcelain)"
             trace="$GITHUB_WORKSPACE/tools/qa/oobe-checkpoint/oobe-serial-checkpoints.patch"
-            git apply --check "$trace"
-            git apply --index "$trace"
-            test "$(git diff --cached --name-only)" = modules/03_desktop.sh
+            helper="$GITHUB_WORKSPACE/tools/qa/oobe-checkpoint/oobe-helper-stage.patch"
+            git apply --check "$trace" "$helper"
+            git apply --index "$trace" "$helper"
+            test "$(git diff --cached --name-only)" = "$(printf '%s\n' assets/ming-admin-bootstrap.py modules/03_desktop.sh)"
+            python3 -B -m unittest discover -s tests -p 'test_account_control.py'
             bash -n modules/03_desktop.sh
             git commit -qm 'qa: add trace categorical first-run checkpoints on QA serial'
             variant="$(git rev-parse HEAD)"

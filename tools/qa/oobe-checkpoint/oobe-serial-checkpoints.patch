@@ -29,7 +29,7 @@
      status_output="$(/usr/local/sbin/ming-admin-bootstrap status --user "${CUR_USER}" --json 2>&1 || true)"
      if ! grep -Fq '"ready": true' <<<"${status_output}"; then
          dialog --title="无法完成" --text="管理员状态回读失败，请重新设置。" \
-@@ -8407,6 +8417,117 @@
+@@ -8407,6 +8417,125 @@
  OOBEACCOUNT
      chmod +x /usr/local/bin/ming-oobe-account
  
@@ -48,6 +48,8 @@
 +           "status_not_ready", "fullname_update_failed", "retry_exhausted",
 +           "bootstrap_rc_helper_failure", "bootstrap_rc_cancelled",
 +           "bootstrap_rc_not_authorized_or_error", "bootstrap_rc_other"}
++STAGES = {"unavailable", "prompt1", "prompt2", "prompt1_failed", "prompt2_failed",
++          "existing", "uid", "identity", "locked", "lock_error"}
 +
 +def bootstrap_reason(value):
 +    """Read existing private diagnostics; emit one fixed label, never data."""
@@ -112,7 +114,13 @@
 +        if isinstance(event, str) and event in ALLOWED:
 +            categories.append(event)
 +            if event == "bootstrap_failed":
-+                categories.append(bootstrap_reason(data.get("detail")))
++                detail = data.get("detail")
++                if isinstance(detail, str):
++                    for item in detail[:300].splitlines():
++                        prefix, sep, stage = item.partition("=")
++                        if prefix == "QA_BS" and sep and stage in STAGES:
++                            categories.append("bootstrap_stage_" + stage)
++                categories.append(bootstrap_reason(detail))
 +    current = tuple(categories[:128])
 +    if current and current != previous:
 +        print("MING_QA_OOBE_CATEGORICAL_EVENTS " + json.dumps(current), flush=True)

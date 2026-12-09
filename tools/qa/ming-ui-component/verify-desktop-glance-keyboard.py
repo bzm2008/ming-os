@@ -1,6 +1,9 @@
 """Real GTK3, X11 allocation, visible widget and keyboard/mouse route exercise."""
 import datetime
+import collections
+import csv
 import hashlib
+import io
 import json
 from pathlib import Path
 import os
@@ -94,6 +97,41 @@ def click_target(node):
     subprocess.run(["xdotool", "mousemove", *point, "mousedown", "1", "sleep", ".12", "mouseup", "1"], check=True)
 
 
+def read_keyboard_menu_pixels(button):
+    """Fallback for a transient GTK Menu absent from the AT-SPI tree."""
+    rect = button.queryComponent().getExtents(atspi.DESKTOP_COORDS)
+    x, top = max(0, rect.x - 55), max(0, rect.y - 285)
+    w, h = min(440, width - x), min(height - top, rect.y + 30 - top)
+    assert 140 <= w <= 440 and 100 <= h <= 315, "unexpected actual Dock button position"
+    frame = output / "owned-dock-menu-crop.png"
+    subprocess.run(["import", "-window", "root", "-crop", f"{w}x{h}+{x}+{top}",
+                    "+repage", "-resize", "300%", str(frame)], check=True, timeout=8)
+    tsv = subprocess.check_output(["tesseract", str(frame), "stdout", "-l", "chi_sim",
+                                   "--psm", "6", "tsv"], text=True, timeout=8,
+                                  env={**os.environ, "OMP_THREAD_LIMIT": "1"})
+    rows = collections.defaultdict(list)
+    for token in csv.DictReader(io.StringIO(tsv), delimiter="\t"):
+        if token["level"] == "5" and token["text"].strip():
+            rows[tuple(token[k] for k in ("block_num", "par_num", "line_num"))].append(token)
+    controls = []
+    for tokens in rows.values():
+        label = re.sub(r"\s+", "", "".join(t["text"] for t in tokens))
+        l = min(int(t["left"]) for t in tokens)
+        r = max(int(t["left"]) + int(t["width"]) for t in tokens)
+        t = min(int(t["top"]) for t in tokens)
+        b = max(int(row["top"]) + int(row["height"]) for row in tokens)
+        controls.append((label, x + (l + r) // 6, top + (t + b) // 6))
+    wanted = [v for v in controls if v[0] == "用键盘操作任务栏"]
+    other = [v for v in controls if v[0] in ("应用库", "设置", "文件", "更新", "电源")]
+    if len(wanted) != 1 or len({v[0] for v in other}) < 3:
+        return None
+    _, px, py = wanted[0]
+    if not (0 <= px < width and 0 <= py < height
+            and sum(0 < py - qy < 200 and abs(px - qx) < 130 for _, qx, qy in other) >= 3):
+        return None
+    return px, py
+
+
 def check_dock_keyboard(dock_process):
     """Observe real accessibility focus, and never activate a launcher."""
     def dock_app():
@@ -131,18 +169,32 @@ Gtk.main()
         window = wait(lambda: find("Ming QA Dock Focus Witness"), "visible focus witness")
         assert showing(window)
         previous = wait(lambda: active_witness(witness.pid), "witness started as the active X11 window")
-        click_target(assert_button(app, "Ming 菜单"))
+        button = assert_button(app, "Ming 菜单")
+        click_target(button)
 
         def mode_entry():
             application = dock_app()
             if application is None:
                 return None
             entries = [n for n in descend(application) if showing(n)
-                       and n.getRoleName() == "menu item" and n.name == "用键盘操作任务栏"]
+                       and n.getRoleName() in ("menu item", "check menu item", "radio menu item")
+                       and n.name == "用键盘操作任务栏"]
             assert len(entries) <= 1, "ambiguous keyboard mode menu entry"
             return entries[0] if entries else None
 
-        click_target(wait(mode_entry, "keyboard mode menu entry"))
+        time.sleep(.5)
+        entry = mode_entry()
+        if entry is not None:
+            click_target(entry)
+            menu_path = "a11y"
+        else:
+            point = read_keyboard_menu_pixels(button)
+            fresh = read_keyboard_menu_pixels(button)
+            assert point and fresh and max(abs(a - b) for a, b in zip(point, fresh)) <= 4, (
+                "keyboard mode menu entry not exposed by AT-SPI or confirmed visually")
+            subprocess.run(["xdotool", "mousemove", *map(str, fresh), "mousedown", "1",
+                            "sleep", ".12", "mouseup", "1"], check=True)
+            menu_path = "verified_visible_popup"
 
         def focused(label):
             def candidate():
@@ -162,7 +214,8 @@ Gtk.main()
         wait(lambda: getactive() == previous, "Escape restores the previous application")
         print("MING_QA_DOCK_KEYBOARD " + json.dumps(
             {"actual_accessibility_focus": True, "arrow_wrap": True, "home_end": True,
-             "escape_restores_previous_window": True, "resolution": resolution}), flush=True)
+             "escape_restores_previous_window": True, "resolution": resolution,
+             "menu_path": menu_path}), flush=True)
     finally:
         witness.terminate()
         witness.wait(timeout=4)

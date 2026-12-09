@@ -9,7 +9,11 @@ KNOWN = frozenset(("form_accepted", "retry", "bootstrap_failed", "bootstrap_retu
                    "bootstrap_reason_unclassified", "bootstrap_reason_policy_denial",
                    "bootstrap_reason_policy_service", "bootstrap_reason_helper_identity",
                    "bootstrap_reason_already_initialized", "bootstrap_reason_display_or_dialog",
-                   "bootstrap_reason_prompt_cancelled", "bootstrap_reason_lock"))
+                   "bootstrap_reason_prompt_cancelled", "bootstrap_reason_lock",
+                   "bootstrap_stage_unavailable", "bootstrap_stage_prompt1", "bootstrap_stage_prompt2",
+                   "bootstrap_stage_prompt1_failed", "bootstrap_stage_prompt2_failed", "bootstrap_stage_existing",
+                   "bootstrap_stage_uid", "bootstrap_stage_identity", "bootstrap_stage_locked",
+                   "bootstrap_stage_lock_error"))
 
 
 def summary(lines):
