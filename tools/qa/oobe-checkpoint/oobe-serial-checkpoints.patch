@@ -223,3 +223,46 @@
      # 账户设置在欢迎页之前运行，避免两个窗口争抢焦点。
      local autostart_dir="/home/${MING_USER}/.config/autostart"
      mkdir -p "${autostart_dir}"
+--- a/tests/test_account_control.py
++++ b/tests/test_account_control.py
+@@ -550,20 +550,30 @@
+         self.assertIn("trap close_stale_oobe_windows EXIT", script)
+         self.assertNotIn("pkill", script)
+ 
+-    def test_oobe_bootstraps_administrator_before_any_account_pkexec_mutation(self):
++    def test_oobe_bootstraps_administrator_before_saving_its_own_display_name(self):
+         script = self.desktop.split(
+             "cat > /usr/local/bin/ming-oobe-account << 'OOBEACCOUNT'", 1)[1].split(
+                 "OOBEACCOUNT", 1)[0]
+-        self.assertIn('DISPLAY="${DISPLAY:-:0}" XAUTHORITY="${XAUTHORITY:-${HOME}/.Xauthority}" pkexec /usr/local/sbin/ming-admin-bootstrap', script)
+-        self.assertIn("pkexec chfn", script)
+-        self.assertLess(
+-            script.index("/usr/local/sbin/ming-admin-bootstrap"),
+-            script.index("pkexec chfn"),
+-        )
+-        self.assertLess(
+-            script.index('status_output="$(/usr/local/sbin/ming-admin-bootstrap status'),
+-            script.index("pkexec chfn"),
++        bootstrap = 'pkexec /usr/local/sbin/ming-admin-bootstrap --user "${CUR_USER}"'
++        same_uid = 'account_uid="$(id -u)"'
++        name_object = 'call org.freedesktop.Accounts "/org/freedesktop/Accounts/User${account_uid}"'
++        name_method = 'org.freedesktop.Accounts.User SetRealName s "${FULLNAME}"'
++        readback = 'fullname_record="$(getent passwd "${CUR_USER}"'
++        markers = (
++            bootstrap, 'log_oobe_event "status_ready"', same_uid,
++            'elif /usr/bin/busctl --system --timeout=8 --allow-interactive-authorization=no --',
++            name_object, name_method, readback,
++            'if [[ "${fullname_record}" == "${FULLNAME}" ]]',
++            'log_oobe_event "fullname_verified"',
+         )
++        positions = [script.index(marker) for marker in markers]
++        self.assertEqual(positions, sorted(positions))
++        self.assertEqual(script.count("pkexec "), 1)
++        self.assertNotIn("chfn", script)
++        self.assertIn("accountsservice", (ROOT / "modules" / "02_apps.sh").read_text(
++            encoding="utf-8"))
++        self.assertIn('GSK_RENDERER=cairo /usr/bin/zenity --info', script)
++        self.assertIn('--ok-label="开始使用"', script)
+ 
+     def test_account_helper_install_command_has_one_source_and_one_destination(self):
+         line = next(
