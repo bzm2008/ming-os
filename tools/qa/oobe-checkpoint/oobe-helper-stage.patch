@@ -1,6 +1,6 @@
 --- a/assets/ming-admin-bootstrap.py
 +++ b/assets/ming-admin-bootstrap.py
-@@ -27,6 +27,11 @@
+@@ -27,6 +27,32 @@
  PASSWORD_PROMPT_TIMEOUT_SECONDS = 300
  
  
@@ -9,10 +9,31 @@
 +    print("QA_BS=" + code, file=sys.stderr, flush=True)
 +
 +
++def qa_dialog_diagnostics(returncode, stderr):
++    """Return only fixed categories, never error text or dialog output."""
++    error = stderr.casefold() if isinstance(stderr, str) else ""
++    signatures = (
++        ("dialog_xauth", ("no authorization protocol specified", "invalid mit-magic-cookie", "authorization required, but")),
++        ("dialog_display", ("cannot open display", "unable to open display", "failed to open display")),
++        ("dialog_options", ("unknown option", "unrecognized option", "unknown argument")),
++        ("dialog_render", ("failed to create renderer", "failed to create gl context", "egl initialization failed", "no available renderer")),
++        ("dialog_dbus", ("failed to connect to bus", "failed to register", "cannot autolaunch d-bus")),
++        ("dialog_exec", ("permission denied", "no such file or directory", "error while loading shared libraries")),
++        ("dialog_timeout", ("timed out after",)),
++    )
++    rc_bucket = {
++        -11: "dialog_rc_segv", -6: "dialog_rc_abort", -5: "dialog_rc_trap",
++        1: "dialog_rc_one", 2: "dialog_rc_two", 255: "dialog_rc_255",
++    }.get(returncode, "dialog_rc_other")
++    reason = next((name for name, needles in signatures if any(t in error for t in needles)),
++                  "dialog_unknown" if error else "dialog_stderr_empty")
++    return rc_bucket, reason
++
++
  def run_command(command, input_text=None):
      try:
          result = subprocess.run(
-@@ -140,13 +145,15 @@
+@@ -140,13 +166,15 @@
          path_exists=path_exists,
      )
      if not environ.get("DISPLAY") or not executable(ZENITY):
@@ -29,15 +50,17 @@
          # Zenity 4's password mode does not render a custom --text.
          # A masked entry uses the visible step text without changing the
          # origin, destination, or confirmation semantics of the password.
-@@ -155,6 +162,7 @@
+@@ -155,6 +183,9 @@
              "--text=%s" % prompt, "--width=440",
          ])
          if rc != 0:
 +            qa_bootstrap_stage("prompt%d_failed" % number)
++            for category in qa_dialog_diagnostics(rc, error):
++                qa_bootstrap_stage(category)
              raise ValueError(error or "password setup was cancelled")
          values.append(output.rstrip("\r\n"))
      if not values[0] or values[0] != values[1]:
-@@ -184,6 +192,7 @@
+@@ -184,6 +215,7 @@
      if not USER_PATTERN.fullmatch(user or "") or user == "root":
          return {"ok": False, "error": "invalid account", "user": user}
      if usable_administrator_exists(runner=runner):
@@ -45,7 +68,7 @@
          return {"ok": False, "error": "a usable administrator already exists", "user": user}
      try:
          password = password_reader()
-@@ -228,14 +237,18 @@
+@@ -228,14 +260,18 @@
      if args.action == "status":
          result = administrator_status(args.user)
      elif (os.geteuid() if effective_uid is None else effective_uid) != 0:

@@ -13,7 +13,15 @@ KNOWN = frozenset(("form_accepted", "retry", "bootstrap_failed", "bootstrap_retu
                    "bootstrap_stage_unavailable", "bootstrap_stage_prompt1", "bootstrap_stage_prompt2",
                    "bootstrap_stage_prompt1_failed", "bootstrap_stage_prompt2_failed", "bootstrap_stage_existing",
                    "bootstrap_stage_uid", "bootstrap_stage_identity", "bootstrap_stage_locked",
-                   "bootstrap_stage_lock_error"))
+                   "bootstrap_stage_lock_error", "bootstrap_stage_dialog_xauth",
+                   "bootstrap_stage_dialog_display", "bootstrap_stage_dialog_options",
+                   "bootstrap_stage_dialog_render", "bootstrap_stage_dialog_dbus",
+                   "bootstrap_stage_dialog_exec", "bootstrap_stage_dialog_timeout",
+                   "bootstrap_stage_dialog_unknown", "bootstrap_stage_dialog_stderr_empty",
+                   "bootstrap_stage_dialog_rc_one", "bootstrap_stage_dialog_rc_two",
+                   "bootstrap_stage_dialog_rc_255", "bootstrap_stage_dialog_rc_trap",
+                   "bootstrap_stage_dialog_rc_abort", "bootstrap_stage_dialog_rc_segv",
+                   "bootstrap_stage_dialog_rc_other"))
 
 
 def summary(lines):
