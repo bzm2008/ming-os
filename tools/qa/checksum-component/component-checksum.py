@@ -3,7 +3,6 @@
 import hashlib
 import json
 import os
-import re
 from pathlib import Path
 import subprocess
 import sys
@@ -13,6 +12,7 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio
 import pyatspi as atspi
+from Xlib.display import Display
 
 APP_PATH = "/usr/share/ming-checksum/app.py"
 DESKTOP_ID = "ming-checksum.desktop"
@@ -109,27 +109,31 @@ def button(root, name, click=True):
     return node
 
 
+def pointer_path(display, x, y, expected_xid, max_depth=24):
+    # XQueryPointer on each window distinguishes its hit-test child from
+    # the parent decoration reported by generic window-manager helpers.
+    node = display.screen().root
+    path = [node.id]
+    while len(path) <= max_depth:
+        position = node.query_pointer()
+        if not position.same_screen or (position.root_x, position.root_y) != (x, y):
+            raise RuntimeError("X11 pointer did not land at the intended control")
+        if node.id == expected_xid:
+            return path
+        node = position.child
+        if not node or node.id in path:
+            break
+        path.append(node.id)
+    raise RuntimeError("X11 hit-test did not resolve the intended application")
+
+
 def assert_pointer_within(x, y, accepted_xid):
-    # Cross-check AT-SPI geometry against the real X11 window hierarchy.
-    # Do this before pressing any button, not through a drag proxy window.
     exec_text("xdotool", "mousemove", str(x), str(y))
-    state = exec_text("xdotool", "getmouselocation", "--shell")
-    values = dict(line.split("=", 1) for line in state.splitlines() if "=" in line)
-    if (int(values["X"]), int(values["Y"])) != (x, y):
-        raise RuntimeError("X11 pointer did not land at the intended control")
-    xid = int(values["WINDOW"], 0)
-    expected = int(accepted_xid, 0)
-    for _ in range(10):
-        if xid == expected:
-            return
-        if not xid:
-            break
-        output = exec_text("xwininfo", "-int", "-tree", "-id", str(xid))
-        parent = re.search(r"^\s*Parent window id:\s*(\d+)", output, re.M)
-        if not parent:
-            break
-        xid = int(parent.group(1))
-    raise RuntimeError("X11 pointer did not land inside the identified QA window")
+    display = Display()
+    try:
+        return pointer_path(display, x, y, int(accepted_xid, 0))
+    finally:
+        display.close()
 
 
 def gesture(src, dst, number, kind, src_xid, dst_xid):
