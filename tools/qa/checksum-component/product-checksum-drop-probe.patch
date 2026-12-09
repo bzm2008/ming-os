@@ -27,7 +27,7 @@
          button = Gtk.Button.new_with_label("选择文件…" if kind == "target" else "选择清单…")
          button.connect("clicked", lambda *_: self.choose(kind))
          row.pack_start(area, True, True, 0)
-@@ -90,10 +97,38 @@
+@@ -90,10 +97,46 @@
          body.pack_start(row, False, False, 0)
          return label, button
  
@@ -37,11 +37,19 @@
 +            return None
 +        for kind, field in (("target", self.target), ("manifest", self.manifest)):
 +            translated = self.translate_coordinates(field, x, y)
-+            if translated and translated[0]:
++            # PyGObject's GTK3 override returns (x, y) or None. Older
++            # bindings without that override may expose (success, x, y).
++            if not translated:
++                continue
++            if len(translated) == 2:
++                dx, dy = translated
++            elif len(translated) == 3 and translated[0]:
 +                _, dx, dy = translated
-+                if (0 <= dx < field.get_allocated_width()
-+                        and 0 <= dy < field.get_allocated_height()):
-+                    return kind
++            else:
++                continue
++            if (0 <= dx < field.get_allocated_width()
++                    and 0 <= dy < field.get_allocated_height()):
++                return kind
 +        return None
 +
 +    def on_uri_motion(self, widget, context, x, y, stamp):
