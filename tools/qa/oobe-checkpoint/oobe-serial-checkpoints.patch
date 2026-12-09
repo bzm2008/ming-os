@@ -29,7 +29,54 @@
      status_output="$(/usr/local/sbin/ming-admin-bootstrap status --user "${CUR_USER}" --json 2>&1 || true)"
      if ! grep -Fq '"ready": true' <<<"${status_output}"; then
          dialog --title="无法完成" --text="管理员状态回读失败，请重新设置。" \
-@@ -8407,6 +8417,129 @@
+@@ -8385,18 +8395,41 @@
+         log_oobe_event "status_not_ready" "${status_output:-admin status was not ready} (attempt ${oobe_attempt}/${OOBE_MAX_ATTEMPTS})"
+         continue
+     fi
++    log_oobe_event "status_ready"
+     if [[ -n "${FULLNAME}" ]]; then
+-        if ! fullname_output="$(pkexec chfn -f "${FULLNAME}" "${CUR_USER}" 2>&1)"; then
++        if fullname_output="$(pkexec chfn -f "${FULLNAME}" "${CUR_USER}" 2>&1)"; then
++            fullname_record="$(getent passwd "${CUR_USER}" | cut -d: -f5 | cut -d, -f1)"
++            if [[ "${fullname_record}" == "${FULLNAME}" ]]; then
++                log_oobe_event "fullname_verified"
++            else
++                log_oobe_event "fullname_readback_mismatch"
++            fi
++        else
++            fullname_rc=$?
++            case "${fullname_rc}" in
++                126) log_oobe_event "fullname_rc_cancelled" ;;
++                127) log_oobe_event "fullname_rc_not_authorized_or_error" ;;
++                *) log_oobe_event "fullname_rc_other" ;;
++            esac
+             log_oobe_event "fullname_update_failed" "${fullname_output:-chfn returned non-zero} (attempt ${oobe_attempt}/${OOBE_MAX_ATTEMPTS})"
+         fi
+     fi
+ 
+     mkdir -p "$(dirname "${MARKER}")"
+-    echo "configured" > "${MARKER}"
++    if echo "configured" > "${MARKER}"; then
++        log_oobe_event "configured_marker_written"
++    else
++        log_oobe_event "configured_marker_failed"
++    fi
+ 
+-    dialog --title="完成" \
+-        --text="本机管理员已建立。\n开机仍会自动进入桌面，管理操作会要求输入刚才的密码。" \
+-        --width=380 --button="开始使用:0" 2>/dev/null || true
++    log_oobe_event "completion_dialog_start"
++    if dialog --title="账户设置完成" \
++        --text=$'本机管理员已建立。\n开机仍会自动进入桌面。\n管理操作会要求输入刚才的密码。' \
++        --width=420 --button="开始使用:0" 2>/dev/null; then
++        log_oobe_event "completion_dialog_ack"
++    else
++        log_oobe_event "completion_dialog_closed_or_error"
++    fi
+     repair_desktop_session
+     close_stale_oobe_windows
+     exit 0
+@@ -8407,6 +8440,133 @@
  OOBEACCOUNT
      chmod +x /usr/local/bin/ming-oobe-account
  
@@ -46,6 +93,10 @@
 +LOG = Path.home() / ".local/state/ming-os/oobe-account.jsonl"
 +ALLOWED = {"form_accepted", "retry", "bootstrap_failed", "bootstrap_returned_zero",
 +           "status_not_ready", "fullname_update_failed", "retry_exhausted",
++           "status_ready", "fullname_verified", "fullname_readback_mismatch",
++           "fullname_rc_cancelled", "fullname_rc_not_authorized_or_error", "fullname_rc_other",
++           "configured_marker_written", "configured_marker_failed",
++           "completion_dialog_start", "completion_dialog_ack", "completion_dialog_closed_or_error",
 +           "bootstrap_rc_helper_failure", "bootstrap_rc_cancelled",
 +           "bootstrap_rc_not_authorized_or_error", "bootstrap_rc_other"}
 +STAGES = {"unavailable", "prompt1", "prompt2", "prompt1_failed", "prompt2_failed",

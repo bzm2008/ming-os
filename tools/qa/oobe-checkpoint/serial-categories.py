@@ -4,6 +4,10 @@ import sys
 
 KNOWN = frozenset(("form_accepted", "retry", "bootstrap_failed", "bootstrap_returned_zero",
                    "status_not_ready", "fullname_update_failed", "retry_exhausted",
+                   "status_ready", "fullname_verified", "fullname_readback_mismatch",
+                   "fullname_rc_cancelled", "fullname_rc_not_authorized_or_error", "fullname_rc_other",
+                   "configured_marker_written", "configured_marker_failed",
+                   "completion_dialog_start", "completion_dialog_ack", "completion_dialog_closed_or_error",
                    "bootstrap_rc_helper_failure", "bootstrap_rc_cancelled",
                    "bootstrap_rc_not_authorized_or_error", "bootstrap_rc_other",
                    "bootstrap_reason_unclassified", "bootstrap_reason_policy_denial",

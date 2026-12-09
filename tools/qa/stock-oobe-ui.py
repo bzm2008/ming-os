@@ -22,6 +22,9 @@ SIGNALS = {
     "blocked_or_error": ("无法完成", "失败", "警告"),
     "terminal": ("终端", "Ming Terminal"),
     "success": ("本机管理员已建立",),
+    "success_title": ("账户设置完成",),
+    "success_button": ("开始使用",),
+    "success_detail": ("开机仍会自动进入桌面",),
 }
 
 
@@ -57,6 +60,31 @@ def completed(norm, raw):
     return all(norm(x) in s for x in ("本机管理员已建立", "开机仍会自动进入桌面", "开始使用"))
 
 
+def completion_checkpoint(lines):
+    """Report fixed stages from the disposable guest without echoing serial."""
+    ready = False
+    flags = {}
+    for raw in lines:
+        text = raw.strip()
+        if text == "MING_QA_OOBE_CATEGORICAL_MONITOR_READY":
+            ready = True
+        if not ready or not text.startswith("MING_QA_OOBE_CATEGORICAL_EVENTS "):
+            continue
+        try:
+            tokens = json.loads(text.split(" ", 1)[1])
+        except ValueError:
+            continue
+        if not isinstance(tokens, list) or len(tokens) > 128 or not all(isinstance(v, str) for v in tokens):
+            continue
+        flags = {
+            "admin_verified": "status_ready" in tokens,
+            "marker_written": "configured_marker_written" in tokens,
+            "completion_ack": "completion_dialog_ack" in tokens,
+            "fullname_verified": "fullname_verified" in tokens,
+        }
+    return flags
+
+
 def complete_first_run(guest, gates, live, native):
     # The caller must already have confirmed the digest, offline firmware
     # cold boot, and newly created 36 GiB isolated image. The proof here
@@ -90,17 +118,31 @@ def complete_first_run(guest, gates, live, native):
                 guest.qmp.query("send-key", keys=[{"type": "qcode", "data": char}], **{"hold-time": 45})
                 time.sleep(.075)
             guest.qmp.query("send-key", keys=[{"type": "qcode", "data": "ret"}], **{"hold-time": 100})
-        predicate = lambda raw: completed(gates.norm, raw)
         phase = "oobe-local-completed"
-        guest.wait_for(phase, predicate, 75, prefer=predicate)
+        flags = observed.setdefault(phase, set())
+        def predicate(raw):
+            flags.update(prompt_signals(gates.norm, raw))
+            return completed(gates.norm, raw)
+        guest.wait_for(phase, predicate, 90, prefer=predicate)
         with (guest.out / f"{phase}.ppm").open("rb") as source:
             digest = hashlib.file_digest(source, "sha256").hexdigest()
+        guest.click_label(phase, ("开始使用",), 0.35, press_seconds=.18)
+        verdict = {}
+        deadline = time.monotonic()+15
+        while time.monotonic() < deadline:
+            with b.open(errors="replace") as serial_stream:
+                verdict = completion_checkpoint(serial_stream)
+            if verdict.get("completion_ack"):
+                break
+            time.sleep(1)
+        print("MING_QA_OOBE_COMPLETION " + json.dumps(verdict, sort_keys=True), flush=True)
+        if not all(verdict.get(k) for k in ("admin_verified", "marker_written", "completion_ack", "fullname_verified")):
+            raise RuntimeError("First-run screen observed but a completion checkpoint is missing")
         print("MING_QA_STOCK_OOBE " + json.dumps({
             "scope": "native setup of ephemeral local administrator in disposable offline VM",
             "checked_iso_sha256": native["checked_iso_sha256"], "frame_sha256": digest,
             "real_service": False, "guest_shell": False, "guest_mib": 4096,
         }), flush=True)
-        guest.click_label(phase, ("开始使用",), 0.35)
     except (RuntimeError, ValueError, OSError):
         # Do not relay QMP command errors or the last screenshot/OCR in this
         # password-specific phase. One attempt is enough per disposable boot.

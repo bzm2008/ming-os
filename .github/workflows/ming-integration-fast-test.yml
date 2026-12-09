@@ -1,4 +1,4 @@
-name: Ming OS 4 GiB first-run software renderer QA
+name: Ming OS 4 GiB first-run completion and display-name QA
 on:
   push:
     branches: [codex/ming-integrated-4gib-qa]
@@ -9,43 +9,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  zenity-render-control:
-    if: github.repository == 'bzm2008/ming-os'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    env:
-      DEBIAN_IMAGE: debian@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Prepare isolated Debian 13 renderer comparison
-        run: |
-          set -euo pipefail
-          test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
-          base="$RUNNER_TEMP/zenity-comparison-image"
-          mkdir -p "$base"
-          cat > "$base/Dockerfile" <<'DOCKERFILE'
-          ARG QA_BASE
-          FROM ${QA_BASE}
-          RUN test "$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release)" = trixie && \
-              apt-get -o APT::Update::Error-Mode=any update && \
-              apt-get install -y --no-install-recommends python3 zenity xvfb xauth openbox \
-              xdotool imagemagick tesseract-ocr tesseract-ocr-chi-sim fonts-noto-cjk mesa-utils && \
-              rm -rf /var/lib/apt/lists/*
-          DOCKERFILE
-          docker build --build-arg "QA_BASE=$DEBIAN_IMAGE" -t ming-zenity-component:local "$base"
-      - name: Compare empty masked prompt under two unprivileged X11 contexts
-        run: |
-          set -euo pipefail
-          src="$GITHUB_WORKSPACE/tools/qa/oobe-checkpoint/check-native-dialog.py"
-          test -f "$src"
-          docker run --rm --user 65534:65534 --network none --memory 4g --memory-swap 4g --cpus 2 \
-            --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 96 \
-            -e LANG=C.UTF-8 -e HOME=/tmp -v "$src:/qa/check-native-dialog.py:ro" \
-            ming-zenity-component:local xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
-            bash -euc 'openbox >/dev/null 2>&1 & W=$!; trap "kill $W 2>/dev/null || :" EXIT; python3 -B /qa/check-native-dialog.py'
-
   stock-oobe-checkpoint:
     if: github.repository == 'bzm2008/ming-os'
     runs-on: ubuntu-24.04
@@ -126,7 +89,7 @@ jobs:
             bash -n modules/03_desktop.sh
             git commit -qm 'qa: add trace categorical first-run checkpoints on QA serial'
             variant="$(git rev-parse HEAD)"
-            printf '%s\n' "MING_QA_PRODUCT_VARIANT kind=masked-local-oobe-cairo-qa base=$CANDIDATE_SOURCE source=$variant"
+            printf '%s\n' "MING_QA_PRODUCT_VARIANT kind=masked-local-oobe-completion-qa base=$CANDIDATE_SOURCE source=$variant"
             printf '%s\n' "CANDIDATE_SOURCE=$variant" >> "$GITHUB_ENV"
           )
           curl --fail --silent --show-error --retry 3 "$PIP_WHEEL_URL" -o "$base/input/python_pptx-1.0.2-py3-none-any.whl"

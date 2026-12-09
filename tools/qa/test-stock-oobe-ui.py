@@ -11,10 +11,24 @@ for name, path in (("oobe", base/"stock-oobe-ui.py"), ("gates", base/"stock-inst
     spec.loader.exec_module(module)
 
 from gates import norm
-from oobe import password_prompt, completed, prompt_signals
+from oobe import password_prompt, completed, prompt_signals, completion_checkpoint
 
 
 class Gates(unittest.TestCase):
+    def test_completion_needs_serial_readback_and_acknowledgement(self):
+        ready = "MING_QA_OOBE_CATEGORICAL_MONITOR_READY"
+        prefix = "MING_QA_OOBE_CATEGORICAL_EVENTS "
+        event = prefix + '["status_ready","configured_marker_written","completion_dialog_ack","fullname_verified"]'
+        self.assertEqual(completion_checkpoint([event]), {})
+        self.assertEqual(completion_checkpoint([ready, event, prefix+'[42]']), {
+            "admin_verified": True, "marker_written": True, "completion_ack": True,
+            "fullname_verified": True,
+        })
+        self.assertEqual(completion_checkpoint([ready, prefix+'["status_ready","fullname_update_failed"]']), {
+            "admin_verified": True, "marker_written": False, "completion_ack": False,
+            "fullname_verified": False,
+        })
+
     def test_exact_prompts(self):
         self.assertTrue(password_prompt(norm, "Ming OS 管理员初始化（1/2）\n请输入新的管理员密码（第 1 次）", 1))
         self.assertTrue(password_prompt(norm, "Ming OS 管理员初始化 2/2\n请再次输入同一密码 第 2 次", 2))
