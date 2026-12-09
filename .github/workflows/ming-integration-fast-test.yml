@@ -101,20 +101,7 @@ jobs:
           trap 'rm -f "$check_disk/probe.qcow2"; rmdir "$check_disk"' EXIT
           qemu-img create -f qcow2 "$check_disk/probe.qcow2" 64M
           qemu-img check -f qcow2 "$check_disk/probe.qcow2"
-          if test -c /dev/kvm; then
-            if ! test -r /dev/kvm || ! test -w /dev/kvm; then
-              sudo setfacl -m "u:$(id -un):rw" /dev/kvm || true
-            fi
-            if test -r /dev/kvm && test -w /dev/kvm && \
-              printf 'quit\n' | timeout 15 qemu-system-x86_64 -machine q35,accel=kvm \
-                -cpu host -m 128 -smp 1 -nodefaults -display none -nic none -S -monitor stdio; then
-              echo 'MING_QA_USE_KVM=1' >> "$GITHUB_ENV"
-            else
-              echo 'KVM unavailable; using software emulation and collecting disk progress.'
-            fi
-          fi
-
-      - name: Verify full 4 GiB QMP on the builder host before building
+      - name: Observe the unprivileged runner before building
         run: python3 -B tools/qa/kvm-preflight.py --stage host-after-packages
 
       - name: Build through the repository pipeline without release credentials
@@ -160,27 +147,26 @@ jobs:
               print(f"SHA-256: `{r['iso_sha256']}`", file=f)
           PY
 
-      - name: Require real KVM before launching the offline 4 GiB guest
-        run: |
-          set -euo pipefail
-          if ! python3 -B tools/qa/kvm-preflight.py --stage after-live-image-build --require-kvm; then
-            if test -c /dev/kvm && { ! test -r /dev/kvm || ! test -w /dev/kvm; }; then
-              sudo setfacl -m "u:$(id -un):rw" /dev/kvm
-              python3 -B tools/qa/kvm-preflight.py --stage before-disk-session --require-kvm
-            else
-              echo 'KVM was not verified; skipping guest perf instead of using TCG.'
-              exit 1
-            fi
-          fi
-          echo 'MING_QA_USE_KVM=1' >> "$GITHUB_ENV"
-
-      - name: Verify offline UEFI Live boot uses KVM at 4 GiB
+      - name: Verify offline 4 GiB Live boot under the runner UID and KVM device group
         run: |
           set -euo pipefail
           base="$RUNNER_TEMP/ming-image-qa"
           shopt -s nullglob
-          files=("$base/output"/*.iso)
+          files=("$base/output/"*.iso)
           test "${#files[@]}" -eq 1
-          MING_QA_REQUIRE_KVM=1 python3 tools/qa/ming-fast-test-live.py "${files[0]}" "$base/live" | tee "$base/live-kvm-proof.txt"
+          test -c /dev/kvm
+          runner_uid="$(id -u)"
+          test "$runner_uid" -ne 0
+          kvm_gid="$(getent group kvm | cut -d: -f3)"
+          test -n "$kvm_gid"
+          test "$kvm_gid" = "$(stat -c %g /dev/kvm)"
+          # Existing runner authorization permits selecting the ephemeral device group.
+          # Do not alter device ACLs/modes or group membership; neither Python nor QEMU runs as root.
+          group_context=(sudo -n -u "#$runner_uid" -g kvm --)
+          test "$("${group_context[@]}" id -u)" = "$runner_uid"
+          test "$("${group_context[@]}" id -g)" = "$kvm_gid"
+          "${group_context[@]}" env MING_QA_USE_KVM=1 \
+            /usr/bin/python3 -B tools/qa/kvm-preflight.py --stage after-live-image-build --require-kvm
+          "${group_context[@]}" env MING_QA_USE_KVM=1 MING_QA_REQUIRE_KVM=1 \
+            /usr/bin/python3 -B tools/qa/ming-fast-test-live.py "${files[0]}" "$base/live" | tee "$base/live-kvm-proof.txt"
           grep -E '^QMP confirms 4096 MiB, UEFI, no NIC, ISO only; accelerator=kvm\.$' "$base/live-kvm-proof.txt"
-
