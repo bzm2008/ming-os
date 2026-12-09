@@ -1,6 +1,6 @@
 --- a/modules/03_desktop.sh
 +++ b/modules/03_desktop.sh
-@@ -8367,6 +8367,7 @@
+@@ -8367,17 +8367,27 @@
          continue
      fi
  
@@ -8,7 +8,20 @@
      FULLNAME=$(echo "${FORM}" | cut -d'|' -f1)
      ensure_autologin
  
-@@ -8378,6 +8379,7 @@
+     # 首次授权由一次性 bootstrap 完成。密码只在特权 helper 的可见窗口输入。
+     bootstrap_output=""
+-    if ! bootstrap_output="$(DISPLAY="${DISPLAY:-:0}" XAUTHORITY="${XAUTHORITY:-${HOME}/.Xauthority}" pkexec /usr/local/sbin/ming-admin-bootstrap --user "${CUR_USER}" 2>&1)"; then
++    bootstrap_rc=0
++    bootstrap_output="$(DISPLAY="${DISPLAY:-:0}" XAUTHORITY="${XAUTHORITY:-${HOME}/.Xauthority}" pkexec /usr/local/sbin/ming-admin-bootstrap --user "${CUR_USER}" 2>&1)" || bootstrap_rc=$?
++    if (( bootstrap_rc != 0 )); then
++        case "${bootstrap_rc}" in
++            2) log_oobe_event "bootstrap_rc_helper_failure" ;;
++            126) log_oobe_event "bootstrap_rc_cancelled" ;;
++            127) log_oobe_event "bootstrap_rc_not_authorized_or_error" ;;
++            *) log_oobe_event "bootstrap_rc_other" ;;
++        esac
+         log_oobe_event "bootstrap_failed" "${bootstrap_output:-admin bootstrap returned non-zero} (attempt ${oobe_attempt}/${OOBE_MAX_ATTEMPTS})"
+         dialog --title="无法完成" --text="管理员初始化未成功，请重新设置。" \
              --width=400 --button="重新设置:0" 2>/dev/null || true
          continue
      fi
@@ -16,7 +29,7 @@
      status_output="$(/usr/local/sbin/ming-admin-bootstrap status --user "${CUR_USER}" --json 2>&1 || true)"
      if ! grep -Fq '"ready": true' <<<"${status_output}"; then
          dialog --title="无法完成" --text="管理员状态回读失败，请重新设置。" \
-@@ -8407,6 +8409,75 @@
+@@ -8407,6 +8417,117 @@
  OOBEACCOUNT
      chmod +x /usr/local/bin/ming-oobe-account
  
@@ -32,7 +45,47 @@
 +
 +LOG = Path.home() / ".local/state/ming-os/oobe-account.jsonl"
 +ALLOWED = {"form_accepted", "retry", "bootstrap_failed", "bootstrap_returned_zero",
-+           "status_not_ready", "fullname_update_failed", "retry_exhausted"}
++           "status_not_ready", "fullname_update_failed", "retry_exhausted",
++           "bootstrap_rc_helper_failure", "bootstrap_rc_cancelled",
++           "bootstrap_rc_not_authorized_or_error", "bootstrap_rc_other"}
++
++def bootstrap_reason(value):
++    """Read existing private diagnostics; emit one fixed label, never data."""
++    if not isinstance(value, str):
++        return "bootstrap_reason_unclassified"
++    for line in value[:300].splitlines():
++        line = line.strip()
++        if line.startswith("{"):
++            try:
++                result, _ = json.JSONDecoder().raw_decode(line)
++            except ValueError:
++                continue
++            if not isinstance(result, dict) or result.get("ok") is not False:
++                continue
++            error = result.get("error", "")
++        else:
++            if line in ("Error executing command as another user: Not authorized",
++                        "Error executing command as another user: Request dismissed",
++                        "Error executing command as another user: No authentication agent found."):
++                return "bootstrap_reason_policy_denial"
++            if line.startswith(("Error checking for authorization:",
++                                "Error getting authority:")):
++                return "bootstrap_reason_policy_service"
++            continue
++        if not isinstance(error, str):
++            continue
++        if error in ("authorization required",
++                     "only the primary active local user may initialize administration"):
++            return "bootstrap_reason_helper_identity"
++        if error == "a usable administrator already exists":
++            return "bootstrap_reason_already_initialized"
++        if error == "a visible local password dialog is required" or "cannot open display:" in error.lower():
++            return "bootstrap_reason_display_or_dialog"
++        if error == "password setup was cancelled":
++            return "bootstrap_reason_prompt_cancelled"
++        if error.startswith("administrator setup is already running:"):
++            return "bootstrap_reason_lock"
++    return "bootstrap_reason_unclassified"
 +
 +print("MING_QA_OOBE_CATEGORICAL_MONITOR_READY", flush=True)
 +deadline = time.monotonic() + 900
@@ -58,7 +111,9 @@
 +        event = data.get("event") if isinstance(data, dict) else None
 +        if isinstance(event, str) and event in ALLOWED:
 +            categories.append(event)
-+    current = tuple(categories)
++            if event == "bootstrap_failed":
++                categories.append(bootstrap_reason(data.get("detail")))
++    current = tuple(categories[:128])
 +    if current and current != previous:
 +        print("MING_QA_OOBE_CATEGORICAL_EVENTS " + json.dumps(current), flush=True)
 +        previous = current

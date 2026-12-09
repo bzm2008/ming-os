@@ -1,4 +1,4 @@
-name: Ming OS 4 GiB native file drop and first-run serial checkpoints QA
+name: Ming OS 4 GiB Dock keyboard and first-run decision QA
 on:
   push:
     branches: [codex/ming-integrated-4gib-qa]
@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  native-file-drop:
+  ui-round-two:
     if: github.repository == 'bzm2008/ming-os'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -68,45 +68,57 @@ jobs:
             python3 -m unittest discover -s tests -p 'test_installer*.py'
             test -z "$(git status --porcelain)"
           )
-          (cd "$base/source"; git apply --check "$GITHUB_WORKSPACE/tools/qa/checksum-component/product-checksum-drop-probe.patch"; git apply "$GITHUB_WORKSPACE/tools/qa/checksum-component/product-checksum-drop-probe.patch"; test "$(git diff --name-only)" = apps/ming-checksum/app.py)
-          echo MING_QA_PRODUCT_VARIANT=checksum-drop-toplevel-routing-only
           docker pull "$DEBIAN_IMAGE"
 
-      - name: Prepare a disposable Debian 13 GTK3 and GTK4 QA image
-        if: ${{ !cancelled() }}
+      - name: Apply exact desktop and cross-surface UI candidates
         run: |
           set -euo pipefail
-          candidate="$RUNNER_TEMP/ming-image-qa/source"
-          fixture="$GITHUB_WORKSPACE/tools/qa/ming-files-checksum"
-          (cd "$fixture"; sha256sum --check --strict SHA256SUMS)
-          git -C "$candidate" apply --check "$fixture/ming-files-external-drag.patch"
-          git -C "$candidate" apply "$fixture/ming-files-external-drag.patch"
-          (cd "$candidate"; python3 -B -m unittest discover -s tests -p "test_ming_files_gtk.py")
-          mkdir -p "$RUNNER_TEMP/checksum-builder"
-          cat > "$RUNNER_TEMP/checksum-builder/Dockerfile" <<'DOCKERFILE'
+          base="$RUNNER_TEMP/ming-image-qa/source"
+          tests="$GITHUB_WORKSPACE/tools/qa/ming-ui-component"
+          (cd "$tests"; sha256sum --check --strict SHA256SUMS)
+          test "$(git -C "$base" rev-parse HEAD)" = "$CANDIDATE_SOURCE"
+          git -C "$base" apply --check "$tests/tokens.patch" "$tests/desktop.patch"
+          git -C "$base" apply "$tests/tokens.patch" "$tests/desktop.patch"
+          git -C "$base" apply --check "$tests/branded.patch" "$tests/glance-overlap.patch"
+          git -C "$base" apply "$tests/branded.patch" "$tests/glance-overlap.patch"
+          for f in weather-online.patch tokens-round2.patch desktop-round2.patch; do
+            git -C "$base" apply --check "$tests/$f"
+            git -C "$base" apply "$tests/$f"
+          done
+          (cd "$base"; python3 scripts/generate_ming_mint.py --check)
+          echo MING_QA_UI_PRODUCT_VARIANTS=tokens_and_native_desktop
+
+      - name: Prepare a disposable Debian 13 UI QA image
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ming-ui-builder"
+          cat > "$RUNNER_TEMP/ming-ui-builder/Dockerfile" <<'DOCKERFILE'
           ARG QA_BASE
           FROM ${QA_BASE}
           RUN test "$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release)" = trixie && \
               apt-get -o APT::Update::Error-Mode=any update && \
               DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-                python3 python3-gi python3-pyatspi libglib2.0-bin gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 gvfs at-spi2-core dbus-x11 \
-                desktop-file-utils python3-xlib xvfb xauth x11-utils openbox xdotool wmctrl \
-                imagemagick fonts-noto-cjk tesseract-ocr tesseract-ocr-eng util-linux dpkg && \
-              rm -rf /var/lib/apt/lists/*
+                nodejs chromium python3 python3-gi python3-gi-cairo python3-pyatspi python3-aiohttp \
+                gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gdkpixbuf-2.0 \
+                at-spi2-core dbus-x11 xvfb xauth x11-utils openbox xdotool wmctrl \
+                imagemagick fonts-noto-cjk util-linux desktop-file-utils && rm -rf /var/lib/apt/lists/*
           DOCKERFILE
-          docker build --build-arg "QA_BASE=$DEBIAN_IMAGE" -t ming-checksum-qa:local "$RUNNER_TEMP/checksum-builder"
+          docker build --build-arg "QA_BASE=$DEBIAN_IMAGE" -t ming-ui-qa:local "$RUNNER_TEMP/ming-ui-builder"
 
-      - name: Drag an actual file and manifest from native Ming Files into installed checksum
-        if: ${{ !cancelled() }}
+      - name: GTK4 Settings CSS and native 4 GiB desktop controls
         run: |
           set -euo pipefail
-          docker run --rm --network none --memory 4g --memory-swap 4g --cpus 2 \
-            --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
-            --cap-add SETUID --cap-add SETGID --cap-add SYS_CHROOT \
-            --security-opt no-new-privileges:true --pids-limit 256 \
+          docker run --rm --user 65534:65534 --network none --memory 4g --memory-swap 4g --cpus 2 \
+            --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 256 \
+            -e PYTHONDONTWRITEBYTECODE=1 -e HOME=/tmp \
             -v "$RUNNER_TEMP/ming-image-qa/source:/candidate:ro" \
-            -v "$GITHUB_WORKSPACE/tools/qa/ming-files-checksum:/qa:ro" \
-            ming-checksum-qa:local bash /qa/combined-component.sh
+            -v "$GITHUB_WORKSPACE/tools/qa/ming-ui-component:/qa:ro" \
+            ming-ui-qa:local bash -euo pipefail -c '
+              cd /candidate
+              python3 -B scripts/check_ming_settings_css.py
+              python3 -B -m unittest discover -s tests -p "test_desktop_glance*.py"
+              bash /qa/verify-desktop-glance.sh /candidate/assets /qa/verify-desktop-glance-keyboard.py "$(mktemp -d)"
+            '
 
   stock-oobe-checkpoint:
     if: github.repository == 'bzm2008/ming-os'

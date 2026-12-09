@@ -3,7 +3,13 @@ from pathlib import Path
 import sys
 
 KNOWN = frozenset(("form_accepted", "retry", "bootstrap_failed", "bootstrap_returned_zero",
-                   "status_not_ready", "fullname_update_failed", "retry_exhausted"))
+                   "status_not_ready", "fullname_update_failed", "retry_exhausted",
+                   "bootstrap_rc_helper_failure", "bootstrap_rc_cancelled",
+                   "bootstrap_rc_not_authorized_or_error", "bootstrap_rc_other",
+                   "bootstrap_reason_unclassified", "bootstrap_reason_policy_denial",
+                   "bootstrap_reason_policy_service", "bootstrap_reason_helper_identity",
+                   "bootstrap_reason_already_initialized", "bootstrap_reason_display_or_dialog",
+                   "bootstrap_reason_prompt_cancelled", "bootstrap_reason_lock"))
 
 
 def summary(lines):
