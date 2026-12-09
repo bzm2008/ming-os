@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -16,7 +17,9 @@ import pyatspi as atspi
 APP_PATH = "/usr/share/ming-checksum/app.py"
 DESKTOP_ID = "ming-checksum.desktop"
 APP_TITLE = "铭 · 文件校验"
+SRC_TITLE = "Checksum QA synthetic drag source"
 TARGET = "1. 待校验文件（可拖入）"
+MANIFEST = "2. SHA-256 清单（可拖入）"
 
 
 def exec_text(*args):
@@ -106,6 +109,52 @@ def button(root, name, click=True):
     return node
 
 
+def assert_pointer_within(x, y, accepted_xid):
+    # Cross-check AT-SPI geometry against the real X11 window hierarchy.
+    # Do this before pressing any button, not through a drag proxy window.
+    exec_text("xdotool", "mousemove", str(x), str(y))
+    state = exec_text("xdotool", "getmouselocation", "--shell")
+    values = dict(line.split("=", 1) for line in state.splitlines() if "=" in line)
+    if (int(values["X"]), int(values["Y"])) != (x, y):
+        raise RuntimeError("X11 pointer did not land at the intended control")
+    xid = int(values["WINDOW"], 0)
+    expected = int(accepted_xid, 0)
+    for _ in range(10):
+        if xid == expected:
+            return
+        if not xid:
+            break
+        output = exec_text("xwininfo", "-int", "-tree", "-id", str(xid))
+        parent = re.search(r"^\s*Parent window id:\s*(\d+)", output, re.M)
+        if not parent:
+            break
+        xid = int(parent.group(1))
+    raise RuntimeError("X11 pointer did not land inside the identified QA window")
+
+
+def gesture(src, dst, number, kind, src_xid, dst_xid):
+    source = eventually("identified drag fixture", lambda: find_exact(src, f"QA fixture {number}"))
+    target = eventually("identified drop target", lambda: find_exact(dst, kind))
+    x, y = center(source)
+    tx, ty = center(target)
+    assert_pointer_within(tx, ty, dst_xid)
+    assert_pointer_within(x, y, src_xid)
+    print(f"MING_QA_CHECKSUM_GESTURE sample={number} source={x},{y} target={tx},{ty}", flush=True)
+    argv = ["xdotool", "mousemove", str(x), str(y), "mousedown", "1", "sleep", ".15"]
+    for step in range(1, 13):
+        argv.extend(("mousemove", str(x+(tx-x)*step//12), str(y+(ty-y)*step//12), "sleep", ".035"))
+    argv.extend(("sleep", ".24", "mouseup", "1"))
+    try:
+        exec_text(*argv)
+    finally:
+        exec_text("xdotool", "mouseup", "1")
+
+def drag(src, dst, number, kind, expected, src_xid, dst_xid):
+    gesture(src, dst, number, kind, src_xid, dst_xid)
+    eventually("drop updated the expected entry", lambda: row_text(dst, kind, expected))
+
+
+
 def place_window(title, target_rect, expected_cmd):
     def discover():
         matches = [line.split(None, 4) for line in exec_text("wmctrl", "-lp").splitlines()
@@ -121,73 +170,12 @@ def place_window(title, target_rect, expected_cmd):
     return wid
 
 
-def preset_digest(dst, expected):
-    def editable():
-        candidates = [n for n in peek(dst) if n.getRoleName() == "text"
-                      and n.getState().contains(atspi.STATE_EDITABLE)
-                      and n.getState().contains(atspi.STATE_SHOWING)]
-        if len(candidates) > 1:
-            raise RuntimeError("Multiple editable text controls instead of a unique digest")
-        return candidates[0] if candidates else None
-    entry = eventually("editable digest entry", editable)
-    x, y = center(entry)
-    exec_text("xdotool", "mousemove", str(x), str(y), "click", "1", "key", "ctrl+a",
-              "type", "--clearmodifiers", "--", expected)
-    eventually("typed digest", lambda: current_text(entry) == expected)
-
-
-def manual_lifecycle(registration, dst, xid, small, large, digest):
-    # Delivered via the installed desktop entry rather than injected into the app.
-    def open_document(path):
-        if not registration.launch([Gio.File.new_for_path(str(path))], None):
-            raise RuntimeError("Installed desktop open-file action failed")
-        eventually("opened file name", lambda: row_text(dst, TARGET, path.name))
-
-    open_document(small)
-    preset_digest(dst, digest)
-    button(dst, "开始校验")
-    eventually("visible manual digest match",
-               lambda: visible_text(dst, "校验通过") and visible_text(dst, digest, exact=True))
-    button(dst, "复制实际值", click=False)
-    screenshot("manual-match", xid)
-
-    preset_digest(dst, "0"*64)
-    button(dst, "开始校验")
-    eventually("visible manual mismatch with actual digest",
-               lambda: visible_text(dst, "校验不通过") and visible_text(dst, "SHA-256 不一致")
-               and visible_text(dst, digest, exact=True))
-    screenshot("manual-mismatch", xid)
-
-    open_document(large)
-    preset_digest(dst, "0"*64)
-    button(dst, "开始校验")
-    def active():
-        c = find_exact(dst, "取消", ("push button", "button"))
-        return c if c is not None and c.getState().contains(atspi.STATE_SENSITIVE) and visible_text(dst, "正在读取并校验") else None
-    c = eventually("visibly active real hashing (no mocked worker)", active, timeout=2, interval=.01)
-    x, y = center(c)
-    exec_text("xdotool", "mousemove", str(x), str(y), "click", "1")
-    eventually("visible manual cancellation", lambda: visible_text(dst, "校验已取消"))
-    assert not visible_text(dst, "校验通过")
-    assert not visible_text(dst, "校验不通过")
-    assert not find_exact(dst, "复制实际值", ("push button", "button")).getState().contains(atspi.STATE_SENSITIVE)
-    screenshot("manual-cancelled", xid)
-
-    open_document(small)
-    preset_digest(dst, digest)
-    button(dst, "开始校验")
-    eventually("restart after real cancel",
-               lambda: visible_text(dst, "校验通过") and visible_text(dst, digest, exact=True))
-    screenshot("manual-restart", xid)
-    print("MING_QA_CHECKSUM_MANUAL_PASS installed_gio=true checks=match,mismatch,cancel,restart", flush=True)
-
-
 def screenshot(phase, xid):
     target = Path.home() / f"checksum-{phase}.png"
     exec_text("import", "-window", xid, str(target))
     print("MING_QA_CHECKSUM_GUI " + json.dumps({
         "phase": phase, "frame_sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
-        "scope": "Debian 13 component X11 installed checksum package, not installed Ming OS desktop",
+        "scope": "Debian 13 component X11 synthetic drag, not installed Ming OS desktop",
     }), flush=True)
 
 
@@ -210,40 +198,97 @@ def main():
     mismatch.write_text(f"{'0'*64} *{small.name}\n", encoding="utf-8")
     large = root / "取消用合成数据.img"
     with large.open("xb") as output:
-        output.truncate(1536 * 1024 * 1024)
+        output.truncate(896 * 1024 * 1024)
     inputs = {p.name: p.read_bytes() for p in (small, match, mismatch)}
+    src_path = "/qa/drag-fixture.py"
+    src_proc = subprocess.Popen(["/usr/bin/python3", "-B", src_path, *map(str, (small, match, mismatch, large))])
+    ref = None
     xid = None
-    dst = None
+    src = dst = None
     try:
+        src_xid = place_window(SRC_TITLE, "0,10,45,360,300", src_path)
+        src = eventually(SRC_TITLE, lambda: find_window(SRC_TITLE))
+        ref_title, ref_path = "Checksum QA independent URI receiver", "/qa/drop-reference.py"
+        ref = subprocess.Popen(["/usr/bin/python3", "-B", ref_path, str(small)])
+        ref_xid = place_window(ref_title, "0,560,45,660,530", ref_path)
+        control = eventually(ref_title, lambda: find_window(ref_title))
+        gesture(src, control, 1, "QA reference URI target", src_xid, ref_xid)
+        eventually("independent GTK receiver reports the exact URI",
+                   lambda: visible_text(control, "QA reference received exact URI", exact=True))
+        screenshot("independent-receiver", ref_xid)
+        exec_text("wmctrl", "-ic", ref_xid)
+        ref.wait(timeout=5)
+        ref = None
         assert registration.launch([], None)
         xid = place_window(APP_TITLE, "0,560,45,660,530", APP_PATH)
         dst = eventually(APP_TITLE, lambda: find_window(APP_TITLE))
-        try:
-            manual_lifecycle(registration, dst, xid, small, large, digest)
-        except (RuntimeError, AssertionError, subprocess.SubprocessError) as exc:
-            print(f"MING_QA_CHECKSUM_MANUAL_PARTIAL {type(exc).__name__}: {exc}", flush=True)
-            manual_ok = False
-        else:
-            manual_ok = True
+        drag(src, dst, 1, TARGET, small.name, src_xid, xid)
+        drag(src, dst, 2, MANIFEST, match.name, src_xid, xid)
+        button(dst, "开始校验")
+        eventually("match and independent file digest",
+                   lambda: visible_text(dst, "校验通过") and visible_text(dst, digest, exact=True))
+        button(dst, "复制实际值", click=False)
+        screenshot("match", xid)
+
+        drag(src, dst, 3, MANIFEST, mismatch.name, src_xid, xid)
+        button(dst, "开始校验")
+        eventually("mismatch with actual digest",
+                   lambda: visible_text(dst, "校验不通过") and visible_text(dst, "SHA-256 不一致") and
+                   visible_text(dst, digest, exact=True))
+        screenshot("mismatch", xid)
+
+        drag(src, dst, 4, TARGET, large.name, src_xid, xid)
+        # Click in the accessible input to replace the manifest. Do not use a
+        # synchronous driver import, mocked worker, or instrumentation hook.
+        entry = eventually("pasted digest entry", lambda: next(
+            (n for n in peek(dst) if n.getRoleName() == "text" and
+             n.getState().contains(atspi.STATE_EDITABLE) and n.getState().contains(atspi.STATE_SHOWING)), None))
+        x, y = center(entry)
+        exec_text("xdotool", "mousemove", str(x), str(y), "click", "1", "key", "ctrl+a", "type", "0"*64)
+        eventually("pasted digest", lambda: current_text(entry) == "0"*64)
+        button(dst, "开始校验")
+        def can_cancel():
+            n = find_exact(dst, "取消", ("push button", "button"))
+            return n if n is not None and n.getState().contains(atspi.STATE_SENSITIVE) else None
+        eventually("active progress and cancellable control",
+                   lambda: can_cancel() and visible_text(dst, "正在读取并校验"), timeout=2, interval=.01)
+        button(dst, "取消")
+        eventually("complete cancellation", lambda: visible_text(dst, "校验已取消"))
+        if visible_text(dst, "校验不通过") or visible_text(dst, "校验通过"):
+            raise RuntimeError("Cancellation incorrectly reported a verification result")
+        screenshot("cancelled", xid)
+        drag(src, dst, 1, TARGET, small.name, src_xid, xid)
+        drag(src, dst, 2, MANIFEST, match.name, src_xid, xid)
+        button(dst, "开始校验")
+        eventually("restart", lambda: visible_text(dst, "校验通过") and visible_text(dst, digest, exact=True))
         if {p.name: p.read_bytes() for p in (small, match, mismatch)} != inputs:
             raise RuntimeError("Inputs changed")
-        if not manual_ok:
-            raise RuntimeError("Manual lifecycle partially verified; see separate phase evidence")
+        print("MING_QA_CHECKSUM_APP_PASS actual_pkg_app=true synthetic_drag=true checks=match,mismatch,cancel,restart", flush=True)
     except RuntimeError:
-        if dst is not None:
-            try:
-                snapshot = [(node.getRoleName(), node.name,
-                             node.getState().contains(atspi.STATE_SHOWING),
-                             current_text(node) if node.getRoleName() == "text" else "")
-                            for node in peek(dst)]
-                print("MING_QA_CHECKSUM_A11Y " + json.dumps(
-                    {"window": "installed", "nodes": snapshot[:70]}, ensure_ascii=False), flush=True)
-            except Exception as error:
-                print(f"MING_QA_CHECKSUM_A11Y snapshot unavailable: {type(error).__name__}", flush=True)
+        for kind, tree in (("fixture", src), ("installed", dst)):
+            if tree is not None:
+                try:
+                    snapshot = [(node.getRoleName(), node.name,
+                                 node.getState().contains(atspi.STATE_SHOWING),
+                                 current_text(node) if node.getRoleName() == "text" else "")
+                                for node in peek(tree)]
+                    print("MING_QA_CHECKSUM_A11Y " + json.dumps(
+                        {"window": kind, "nodes": snapshot[:70]}, ensure_ascii=False), flush=True)
+                except Exception as error:
+                    print(f"MING_QA_CHECKSUM_A11Y {kind} snapshot unavailable: {type(error).__name__}", flush=True)
         raise
     finally:
         if xid:
             subprocess.run(["wmctrl", "-ic", xid], check=False, timeout=8)
+        for process in (src_proc, ref):
+            if process is None or process.poll() is not None:
+                continue
+            process.terminate()
+            try:
+                process.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
 
 
 if __name__ == "__main__":

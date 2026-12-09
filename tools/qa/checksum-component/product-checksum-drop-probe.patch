@@ -1,34 +1,70 @@
-diff --git a/apps/ming-checksum/app.py b/apps/ming-checksum/app.py
 --- a/apps/ming-checksum/app.py
 +++ b/apps/ming-checksum/app.py
-@@ -75,15 +75,19 @@
-         return l
+@@ -35,6 +35,14 @@
  
--    def file_row(self, body, title, kind):
--        row = Gtk.Box(spacing=8)
--        area = Gtk.EventBox()
--        label = Gtk.Entry(editable=False, placeholder_text=title, hexpand=True)
--        label.get_accessible().set_name(title)
--        area.add(label)
+         self.target, self.target_button = self.file_row(body, "1. 待校验文件（可拖入）", "target")
+         self.manifest, self.manifest_button = self.file_row(body, "2. SHA-256 清单（可拖入）", "manifest")
++        # X11 negotiates a single URI destination on this top-level window.
++        # Route explicitly to one of the two file fields at the drop point.
++        self.drag_dest_set(Gtk.DestDefaults(0),
++                           [Gtk.TargetEntry.new("text/uri-list", 0, 0)], Gdk.DragAction.COPY)
++        self.connect("drag-motion", self.on_uri_motion)
++        self.connect("drag-drop", self.on_uri_drop)
++        self.connect("drag-data-received", self.on_uri_data)
++        self.drop_kind = None
+         paste_label = self.label("或直接粘贴来源提供的 SHA-256 值")
+         self.entry = Gtk.Entry(placeholder_text="64 位十六进制字符", max_length=256)
+         self.entry.set_input_purpose(Gtk.InputPurpose.FREE_FORM)
+@@ -80,9 +88,8 @@
+         label = Gtk.Entry(editable=False, placeholder_text=title, hexpand=True)
+         label.get_accessible().set_name(title)
+         area.add(label)
 -        for widget in (area, label):
 -            widget.drag_dest_set(Gtk.DestDefaults.ALL, [Gtk.TargetEntry.new("text/uri-list", 0, 0)], Gdk.DragAction.COPY)
 -            widget.connect("drag-data-received", self.receive_drop, kind)
--        button = Gtk.Button.new_with_label("选择文件…" if kind == "target" else "选择清单…")
--        button.connect("clicked", lambda *_: self.choose(kind))
-+    def file_row(self, body, title, kind):
-+        row = Gtk.Box(spacing=8)
-+        area = Gtk.EventBox()
-+        # Own the X11 input window above the read-only text entry. The
-+        # child entry's default text drag does not compete for URI drops.
-+        area.set_visible_window(True)
-+        area.set_above_child(True)
-+        label = Gtk.Entry(editable=False, placeholder_text=title, hexpand=True)
-+        label.get_accessible().set_name(title)
-+        area.add(label)
-+        area.drag_dest_set(Gtk.DestDefaults.ALL,
-+                           [Gtk.TargetEntry.new("text/uri-list", 0, 0)], Gdk.DragAction.COPY)
-+        area.connect("drag-data-received", self.receive_drop, kind)
-+        button = Gtk.Button.new_with_label("选择文件…" if kind == "target" else "选择清单…")
-+        button.connect("clicked", lambda *_: self.choose(kind))
++        # Do not let the read-only entry's text target override file URIs.
++        label.drag_dest_unset()
+         button = Gtk.Button.new_with_label("选择文件…" if kind == "target" else "选择清单…")
+         button.connect("clicked", lambda *_: self.choose(kind))
          row.pack_start(area, True, True, 0)
-         row.pack_start(button, False, False, 0)
+@@ -90,10 +97,38 @@
+         body.pack_start(row, False, False, 0)
+         return label, button
+ 
+-    def receive_drop(self, widget, context, x, y, selection, info, stamp, kind):
++    def uri_target_kind(self, x, y):
++        if self.pending:
++            return None
++        for kind, field in (("target", self.target), ("manifest", self.manifest)):
++            translated = self.translate_coordinates(field, x, y)
++            if translated and translated[0]:
++                _, dx, dy = translated
++                if (0 <= dx < field.get_allocated_width()
++                        and 0 <= dy < field.get_allocated_height()):
++                    return kind
++        return None
++
++    def on_uri_motion(self, widget, context, x, y, stamp):
++        kind = self.uri_target_kind(x, y)
++        target = widget.drag_dest_find_target(context, None)
++        Gdk.drag_status(context, Gdk.DragAction.COPY if kind and target else Gdk.DragAction(0), stamp)
++        return True
++
++    def on_uri_drop(self, widget, context, x, y, stamp):
++        kind = self.uri_target_kind(x, y)
++        target = widget.drag_dest_find_target(context, None)
++        if not kind or not target or self.drop_kind is not None:
++            return False
++        self.drop_kind = kind
++        widget.drag_get_data(context, target, stamp)
++        return True
++
++    def on_uri_data(self, widget, context, x, y, selection, info, stamp):
++        kind, self.drop_kind = self.drop_kind, None
+         paths = selection.get_uris() or []
+         path = Gio.File.new_for_uri(paths[0]).get_path() if len(paths) == 1 else None
+-        ok = bool(path and not self.pending)
++        ok = bool(kind and path and not self.pending)
+         if ok:
+             self.set_path(kind, path)
+         elif not self.pending:
