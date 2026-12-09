@@ -1,0 +1,551 @@
+--- a/assets/ming-taskbar.py
++++ b/assets/ming-taskbar.py
+@@ -8,6 +8,7 @@
+ 
+ import argparse
+ import fcntl
++import importlib.util
+ import json
+ import os
+ import pathlib
+@@ -36,14 +37,14 @@
+ LOCK_PATH = RUNTIME_DIR / "ming-taskbar.lock"
+ READY_PATH = RUNTIME_DIR / "ming-taskbar.ready"
+ LOG_PATH = pathlib.Path.home() / ".cache" / "ming-os" / "ming-taskbar.log"
+-TASKBAR_WIDTH = 820
++TASKBAR_WIDTH = 1120
+ TASKBAR_HEIGHT = 56
+ TASKBAR_MARGIN = 10
+ REFRESH_MS = 1500
+ STATUS_REFRESH_MS = 8000
+ IMMERSIVE_REFRESH_MS = 500
+ BUTTON_SLOT = 40
+-CORNER_RADIUS = 18
++CORNER_RADIUS = 16
+ MIN_MONITOR_MARGIN = 8
+ STARTUP_PROBE_MS = 700
+ 
+@@ -51,7 +52,7 @@
+     ("应用库", "ming-app-library.desktop", "view-grid-symbolic", "ming-app-drawer --toggle"),
+     ("设置", "ming-settings.desktop", "preferences-system-symbolic", "ming-control-center"),
+     ("文件", "ming-files.desktop", "system-file-manager-symbolic", "ming-files"),
+-    ("Firefox", "ming-firefox.desktop", "web-browser-symbolic", "ming-firefox"),
++    ("若蘅", "ming-firefox.desktop", "web-browser-symbolic", "ming-firefox"),
+     ("商店", "ming-store.desktop", "system-software-install-symbolic", "ming-store"),
+     ("终端", "ming-terminal.desktop", "utilities-terminal-symbolic", "ming-terminal"),
+ )
+@@ -122,7 +123,25 @@
+ 
+ def taskbar_width_for(width):
+     screen_cap = max(1, width - 2 * MIN_MONITOR_MARGIN)
+-    return min(screen_cap, TASKBAR_WIDTH, max(620, int(width * 0.78)))
++    return min(screen_cap, TASKBAR_WIDTH, max(620, int(width * 0.90)))
++
++
++def load_dock_tokens():
++    tokens = {"surface_elevated":"#FBFDFB", "surface_subtle":"#EEF5F1", "text":"#1B2320",
++              "muted":"#5B6B64", "accent_strong":"#1F7668", "border":"#D7E4DE",
++              "focus_ring":"#187566", "radius_control":"10px", "type_caption":"12px"}
++    for path in (pathlib.Path(__file__).with_name("ming-ui-tokens.py"), pathlib.Path("/usr/local/lib/ming-os/ming-ui-tokens.py")):
++        if not path.is_file():
++            continue
++        try:
++            spec = importlib.util.spec_from_file_location("ming_ui_tokens", path)
++            obj = importlib.util.module_from_spec(spec)
++            spec.loader.exec_module(obj)
++            tokens.update(obj.TOKENS)
++            break
++        except (ImportError, AttributeError, TypeError, OSError):
++            continue
++    return tokens
+ 
+ 
+ def layout_budget(width, app_count, window_count):
+@@ -267,6 +286,7 @@
+     def __init__(self):
+         Gtk.Window.__init__(self, type=Gtk.WindowType.TOPLEVEL)
+         self.low_resource = low_resource_mode()
++        self.ui_tokens = load_dock_tokens()
+         self._app_buttons = []
+         self._window_buttons = []
+         self._window_rows = None
+@@ -315,7 +335,7 @@
+         # Ming Mint surface so the corner fallback is light instead of black.
+         try:
+             window_color = Gdk.RGBA()
+-            window_color.parse("#eef7f2" if self.low_resource else "#f5fbf7")
++            window_color.parse(self.ui_tokens["surface_subtle" if self.low_resource else "surface_elevated"])
+             self.override_background_color(Gtk.StateFlags.NORMAL, window_color)
+         except (AttributeError, TypeError, ValueError):
+             pass
+@@ -334,30 +354,30 @@
+ 
+     def _css(self):
+         if self.low_resource:
+-            surface = "#eef7f2"
++            surface = self.ui_tokens["surface_subtle"]
+             shadow = "0 2px 8px rgba(24, 74, 65, 0.18)"
+         else:
+             # Keep the normal surface opaque as well.  VirtualBox/XRender
+             # sessions may have no compositor, in which case a translucent
+             # GTK surface renders as a black rectangle instead of glass.
+-            surface = "#f5fbf7"
++            surface = self.ui_tokens["surface_elevated"]
+             shadow = "0 5px 22px rgba(24, 74, 65, 0.22)"
+         return """
+-        #ming-taskbar {{ background-color: {surface}; border: 1px solid rgba(47,138,125,0.42);
++        #ming-taskbar {{ background-color: {surface}; border: 1px solid {border};
+             border-radius: {radius}px; box-shadow: {shadow}; padding: 6px 10px; }}
+-        #ming-taskbar button {{ color: #17443d; background: transparent; border: 0; border-radius: 12px;
++        #ming-taskbar button {{ color: {text}; background: transparent; border: 0; border-radius: {radius_control};
+             padding: 5px 6px; min-width: 24px; min-height: 28px; }}
+         #ming-taskbar button:hover, #ming-taskbar button:focus {{ background: rgba(47,138,125,0.16); }}
+-        #ming-taskbar button:focus {{ box-shadow: inset 0 0 0 2px #17664f; }}
++        #ming-taskbar button:focus {{ box-shadow: inset 0 0 0 2px {focus_ring}; }}
+         #ming-taskbar button.taskbar-starting, #ming-taskbar button.taskbar-window {{
+             background: rgba(47,138,125,0.10);
+         }}
+-        #ming-taskbar button.taskbar-starting {{ box-shadow: inset 0 -2px #17664f; }}
++        #ming-taskbar button.taskbar-starting {{ box-shadow: inset 0 -2px {accent_strong}; }}
+         #ming-taskbar button:checked {{ background: rgba(47,138,125,0.23); }}
+-        #ming-taskbar .taskbar-label {{ color: #17443d; font-size: 12px; }}
+-        #ming-taskbar .taskbar-status {{ color: #24584f; font-size: 11px; }}
++        #ming-taskbar .taskbar-label {{ color: {text}; font-size: {type_caption}; }}
++        #ming-taskbar .taskbar-status {{ color: {muted}; font-size: {type_caption}; }}
+         #ming-taskbar .taskbar-divider {{ color: rgba(47,138,125,0.44); }}
+-        """.format(surface=surface, shadow=shadow, radius=CORNER_RADIUS if cairo else 0)
++        """.format(surface=surface, shadow=shadow, radius=CORNER_RADIUS if cairo else 0, **self.ui_tokens)
+ 
+     def _on_realize(self, _widget):
+         _x, _y, width, height = monitor_geometry()
+--- a/assets/ming-phone-desktop.py
++++ b/assets/ming-phone-desktop.py
+@@ -37,6 +37,8 @@
+         "text": "#1B2320", "muted": "#5B6B64", "success": "#2E8B68",
+         "warning": "#B7791F", "danger": "#C24B4B", "focus": "#3AAE99",
+         "border": "#D7E4DE", "shadow": "#17483C",
++        "focus_ring": "#187566", "radius_card": "16px", "radius_control": "10px",
++        "type_caption": "12px", "type_title": "20px",
+     }
+ 
+ 
+@@ -46,6 +48,8 @@
+     "text": "#1B2320", "muted": "#5B6B64", "success": "#2E8B68",
+     "warning": "#B7791F", "danger": "#C24B4B", "focus": "#3AAE99",
+     "border": "#D7E4DE", "shadow": "#17483C",
++    "focus_ring": "#187566", "radius_card": "16px", "radius_control": "10px",
++    "type_caption": "12px", "type_title": "20px",
+ }
+ 
+ 
+@@ -500,6 +504,23 @@
+   border-radius: 9px;
+   padding: 8px 12px;
+ }
++.ming-glance {
++    background-color: __MING_SURFACE_ELEVATED__;
++    border: 1px solid __MING_BORDER__; border-radius: __MING_RADIUS_CARD__;
++    padding: 4px 8px; color: __MING_TEXT__;
++}
++.ming-glance-clock { font-size: __MING_TYPE_TITLE__; font-weight: 700; }
++.ming-glance-caption { color: __MING_MUTED__; font-size: __MING_TYPE_CAPTION__; }
++.ming-glance button {
++    min-width: 28px; min-height: 28px; padding: 1px 5px;
++    color: __MING_TEXT__; background: __MING_SURFACE_SUBTLE__;
++    border: 0; border-radius: __MING_RADIUS_CONTROL__;
++}
++.ming-glance button:hover { background: alpha(__MING_ACCENT__, 0.20); }
++.ming-glance button:focus { box-shadow: inset 0 0 0 2px __MING_FOCUS_RING__; }
++.ming-desktop-dark .ming-glance { background: #202C28; border-color: #446358; color: #F3F8F5; }
++.ming-desktop-dark .ming-glance button { background: #31453D; color: #F3F8F5; }
++.ming-desktop-dark .ming-glance-caption { color: #C7D9D0; }
+ .clock-widget {
+   border-radius: 14px;
+   padding: 8px 12px;
+@@ -2451,6 +2472,180 @@
+         return False
+ 
+ 
++def load_glance_weather():
++    for path in (Path(__file__).with_name("ming-glance-weather.py"),
++                 Path("/usr/local/lib/ming-os/ming-glance-weather.py")):
++        if path.is_file():
++            spec = importlib.util.spec_from_file_location("ming_glance_weather", path)
++            module = importlib.util.module_from_spec(spec)
++            spec.loader.exec_module(module)
++            return module
++    return None
++
++
++def glance_geometry(width):
++    size = min(320, max(180, width - 32))
++    return max(0, width - size - 16), 8, size
++
++
++class DesktopGlance(Gtk.EventBox):
++    """A desktop child, not a floating window; applications cover it normally."""
++
++    def __init__(self, desktop):
++        super().__init__()
++        self.desktop = desktop
++        self.set_visible_window(False)
++        self.weather = load_glance_weather()
++        self.snapshot = None
++        self.dialog = None
++        self.config = Path.home() / ".config" / "ming-os" / "weather-snapshot.json"
++        if self.weather:
++            try:
++                self.snapshot = self.weather.read_snapshot(self.config)
++            except (OSError, ValueError, TypeError):
++                pass
++        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
++        card.get_style_context().add_class("ming-glance")
++        self.add(card)
++        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
++        card.pack_start(top, False, False, 0)
++        self.clock = Gtk.Label(xalign=0)
++        self.clock.get_style_context().add_class("ming-glance-clock")
++        top.pack_start(self.clock, False, False, 0)
++        self.day = Gtk.Label(xalign=0)
++        self.day.get_style_context().add_class("ming-glance-caption")
++        top.pack_start(self.day, True, True, 0)
++        for label, icon, identifier in (
++            ("系统设置", "preferences-system-symbolic", "ming-settings.desktop"),
++            ("文件管理", "system-file-manager-symbolic", "ming-files.desktop"),
++            ("铭录截图与录屏", "camera-photo-symbolic", "ming-recorder.desktop"),
++        ):
++            button = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
++            button.set_tooltip_text(label)
++            button.get_accessible().set_name(label)
++            button.connect("clicked", lambda _button, app=identifier: self.launch_desktop_entry(app))
++            top.pack_start(button, False, False, 0)
++        self.weather_button = Gtk.Button()
++        self.weather_button.set_tooltip_text("导入可信来源提供的本地天气快照")
++        self.weather_button.get_accessible().set_name("天气设置与更新")
++        self.weather_button.set_sensitive(self.weather is not None)
++        self.weather_button.connect("clicked", self.configure_weather)
++        weather_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
++        self.forecast = Gtk.Label(xalign=0)
++        self.forecast.set_ellipsize(Pango.EllipsizeMode.END)
++        self.forecast.set_width_chars(14)
++        self.forecast.get_style_context().add_class("ming-glance-caption")
++        weather_row.pack_start(Gtk.Image.new_from_icon_name("weather-few-clouds-symbolic", Gtk.IconSize.BUTTON), False, False, 0)
++        weather_row.pack_start(self.forecast, True, True, 0)
++        self.weather_button.add(weather_row)
++        card.pack_start(self.weather_button, False, False, 0)
++        self.update()
++        self.timer = GLib.timeout_add_seconds(12, self.update)
++        self.connect("destroy", self.stop)
++
++    def launch_desktop_entry(self, identifier):
++        try:
++            entry = Gio.DesktopAppInfo.new(identifier)
++            if entry and entry.launch([], None):
++                return
++        except GLib.Error:
++            pass
++        self.desktop._show_context_error({"message": "此应用未安装，或者暂时无法启动。"})
++
++    def stop(self, *_args):
++        if self.timer:
++            GLib.source_remove(self.timer)
++            self.timer = None
++
++    def update(self):
++        now = datetime.datetime.now()
++        clock = now.strftime("%H:%M")
++        day = f'{now.month}月{now.day}日'
++        if self.clock.get_text() != clock:
++            self.clock.set_text(clock)
++        if self.day.get_text() != day:
++            self.day.set_text(day)
++        if self.snapshot:
++            stamp = datetime.datetime.fromtimestamp(self.snapshot["observed_at"]).strftime("%m-%d %H:%M")
++            self.weather_button.set_tooltip_text(self.snapshot["source"] + " · 观测于 " + stamp)
++        else:
++            self.weather_button.set_tooltip_text("天气 · 导入来自可信来源的本地快照")
++        forecast = self.weather.weather_text(self.snapshot) if self.weather else "天气组件未安装"
++        if self.forecast.get_text() != forecast:
++            self.forecast.set_text(forecast)
++            self.weather_button.get_accessible().set_name("天气设置与更新：" + forecast)
++        return True
++
++    def configure_weather(self, *_args):
++        if not self.weather or self.dialog:
++            return
++        dialog = Gtk.Dialog(title="桌面天气", transient_for=self.desktop, modal=True)
++        self.dialog = dialog
++        dialog.add_button("取消", Gtk.ResponseType.CANCEL)
++        dialog.add_button("清除快照", Gtk.ResponseType.REJECT)
++        dialog.add_button("导入天气", Gtk.ResponseType.OK)
++        box = dialog.get_content_area()
++        box.set_spacing(8)
++        box.set_border_width(16)
++        description = Gtk.Label(label="从可信来源导入 JSON 天气快照。Ming OS 不会联网获取天气，也不会读取当前位置。没有快照时不会显示气温。", xalign=0)
++        description.set_line_wrap(True)
++        description.set_max_width_chars(34)
++        box.pack_start(description, False, False, 0)
++        required = Gtk.Label(label="文件需包含地点、摄氏温度、天气状况、来源及观测时间。详细格式见 Ming OS 文档。", xalign=0)
++        required.set_line_wrap(True)
++        required.set_max_width_chars(34)
++        box.pack_start(required, False, False, 0)
++        chooser = Gtk.FileChooserButton.new("选择本地天气快照", Gtk.FileChooserAction.OPEN)
++        chooser.set_local_only(True)
++        chooser.get_accessible().set_name("选择本地天气快照")
++        json_files = Gtk.FileFilter()
++        json_files.set_name("JSON 天气快照")
++        json_files.add_pattern("*.json")
++        chooser.add_filter(json_files)
++        box.pack_start(chooser, False, False, 0)
++        error = Gtk.Label(xalign=0)
++        error.set_line_wrap(True)
++        box.pack_start(error, False, False, 0)
++        dialog.show_all()
++        try:
++            while True:
++                answer = dialog.run()
++                if answer == Gtk.ResponseType.REJECT:
++                    try:
++                        self.config.unlink(missing_ok=True)
++                    except OSError:
++                        error.set_text("无法清除快照，请重试。")
++                        continue
++                    self.snapshot = None
++                    break
++                if answer != Gtk.ResponseType.OK:
++                    break
++                chosen = chooser.get_filename()
++                if not chosen:
++                    error.set_text("请先选择一个本地 JSON 天气快照。")
++                    continue
++                try:
++                    source = Path(chosen)
++                    if not source.is_file():
++                        raise ValueError("快照必须是普通文件")
++                    snapshot = self.weather.read_snapshot(source)
++                    self.config.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
++                    temp = self.config.with_name("weather-snapshot.json.tmp")
++                    temp.unlink(missing_ok=True)
++                    with temp.open("x", encoding="utf-8", opener=lambda name, flags: os.open(name, flags, 0o600)) as handle:
++                        json.dump(snapshot, handle, ensure_ascii=False)
++                    temp.replace(self.config)
++                except (OSError, ValueError, TypeError):
++                    error.set_text("未导入：快照格式无效、超出大小或无法读取。")
++                    continue
++                self.snapshot = snapshot
++                break
++        finally:
++            self.dialog = None
++            dialog.destroy()
++            self.update()
++
++
+ class PhoneDesktop(Gtk.Window):
+     def __init__(self):
+         super().__init__(title="Ming 桌面")
+@@ -2487,7 +2682,7 @@
+         self.resize(screen_w, screen_h)
+         self.move(0, 0)
+         self.connect("destroy", self.on_destroy)
+-        # The taskbar owns system status controls; no floating status widget is created.
++        # The taskbar retains system controls; glance is only a desktop child.
+         # Gtk.Fixed and transparent EventBox children can be no-window widgets
+         # on the VirtualBox/Xrender path.  Receive root-window events as the
+         # final, renderer-independent desktop input route.
+@@ -2544,6 +2739,7 @@
+         self.layer_enforcement_pending = False
+         self._context_menu = None
+         self.last_context_result = None
++        self.glance = DesktopGlance(self)
+         self.launch_feedback = LaunchFeedbackOverlay()
+         self.launch_feedback.set_sensitive(False)
+         self.connect("map-event", lambda *_args: self.enforce_desktop_layer())
+@@ -2810,7 +3006,7 @@
+         if event_window is not None and event_window not in (root_window, fixed_window):
+             return False
+         x, y = self.fixed_event_coords(event)
+-        for overlay in (self.launch_feedback,):
++        for overlay in (self.launch_feedback, self.glance):
+             if not overlay.get_visible():
+                 continue
+             allocation = overlay.get_allocation()
+@@ -3107,10 +3303,16 @@
+ 
+     def place_overlays(self):
+         screen_w = max(320, self.get_screen().get_width())
++        gx, gy, glance_w = glance_geometry(screen_w)
++        self.glance.set_size_request(glance_w, -1)
++        if self.glance.get_parent() is None:
++            self.fixed.put(self.glance, gx, gy)
++        else:
++            self.fixed.move(self.glance, gx, gy)
+         feedback_w = 340 if screen_w >= 900 else 250
+         self.launch_feedback.set_size_request(feedback_w, 84)
+         feedback_x = max(20, int((screen_w - feedback_w) / 2))
+-        feedback_y = CLOCK_MARGIN_Y if screen_w >= 760 else CLOCK_MARGIN_Y + 150
++        feedback_y = CLOCK_MARGIN_Y if screen_w >= 1024 else CLOCK_MARGIN_Y + 150
+         if self.launch_feedback.get_parent() is None:
+             self.fixed.put(self.launch_feedback, feedback_x, feedback_y)
+         else:
+--- /dev/null
++++ b/assets/ming-glance-weather.py
+@@ -0,0 +1,51 @@
++"""Weather shown from a small, explicitly imported local snapshot only."""
++import json
++import math
++import time
++
++MAX_SNAPSHOT = 16 * 1024
++STALE_SECONDS = 3 * 3600
++
++
++def read_snapshot(path, now=None):
++    now = time.time() if now is None else now
++    with path.open("rb") as handle:
++        payload = handle.read(MAX_SNAPSHOT + 1)
++    if len(payload) > MAX_SNAPSHOT:
++        raise ValueError("天气快照过大")
++    raw = json.loads(payload)
++    if not isinstance(raw, dict) or raw.get("version") != 1:
++        raise ValueError("不支持的天气快照格式")
++    city = clean_text(raw.get("city"), 26)
++    conditions = clean_text(raw.get("conditions"), 32)
++    source = clean_text(raw.get("source"), 80)
++    temp = raw.get("temperature_c")
++    stamp = raw.get("observed_at")
++    if (not valid_number(temp) or not -120 < temp < 100
++            or not valid_number(stamp) or not 0 <= stamp <= now + 300
++            or not (city and conditions and source)):
++        raise ValueError("地点、天气、来源或观测时间无效")
++    return {"version": 1, "city": city, "temperature_c": temp, "conditions": conditions,
++            "source": source, "observed_at": stamp}
++
++
++def valid_number(value):
++    return type(value) in (float, int) and -1e15 < value < 1e15 and math.isfinite(value)
++
++
++def clean_text(value, limit):
++    if not isinstance(value, str) or not (1 <= len(value) <= limit):
++        return None
++    if any(not char.isprintable() for char in value):
++        return None
++    return value.strip()
++
++
++def weather_text(snapshot, now=None):
++    now = time.time() if now is None else now
++    if not snapshot:
++        return "点击导入天气 · 不联网"
++    old = now - snapshot["observed_at"] >= STALE_SECONDS
++    temp = round(snapshot["temperature_c"])
++    result = f'{snapshot["city"]} · {temp}°C · {snapshot["conditions"]}'
++    return result + ("（已过时）" if old else "（快照）")
+--- a/modules/03_desktop.sh
++++ b/modules/03_desktop.sh
+@@ -328,7 +328,7 @@
+     mkdir -p "${lib_dir}" /usr/local/bin /usr/local/sbin /etc/udev/rules.d \
+         "/home/${MING_USER}/.local/share/applications"
+     install -d -o root -g root -m 0700 /var/cache/ming-os/store /run/ming-store-control
+-    for asset in ming-ui-tokens.py ming-session-profile.py ming-shell-common.py ming-notifications.py ming-device-control.py ming-audio-session.py ming-hardware-status.py ming-storage-status.py ming-appearance-control.py ming-app-drawer.py ming-taskbar.py ming-launch.py ming-package-installer.py ming-appimage-installer.py ming-wine-installer.py ming-android-runtime.py ming-toolbox.py ming-store.py ming-store-core.py ming-store-control.py ming_argparse.py; do
++    for asset in ming-glance-weather.py ming-ui-tokens.py ming-session-profile.py ming-shell-common.py ming-notifications.py ming-device-control.py ming-audio-session.py ming-hardware-status.py ming-storage-status.py ming-appearance-control.py ming-app-drawer.py ming-taskbar.py ming-launch.py ming-package-installer.py ming-appimage-installer.py ming-wine-installer.py ming-android-runtime.py ming-toolbox.py ming-store.py ming-store-core.py ming-store-control.py ming_argparse.py; do
+         if [[ ! -s "${asset_dir}/${asset}" ]]; then
+             echo "ERROR: missing Ming shell asset: ${asset}" >&2
+             return 1
+@@ -426,6 +426,7 @@
+     install -m 0644 "${asset_dir}/ming_argparse.py" /usr/local/sbin/ming_argparse.py
+     install -m 0755 "${asset_dir}/ming-notifications.py" /usr/local/bin/ming-notifications
+     install -m 0644 "${asset_dir}/ming-ui-tokens.py" "${lib_dir}/ming-ui-tokens.py"
++    install -m 0644 "${asset_dir}/ming-glance-weather.py" "${lib_dir}/ming-glance-weather.py"
+     install -m 0755 "${asset_dir}/ming-session-profile.py" /usr/local/bin/ming-session-profile
+     install -m 0755 "${asset_dir}/ming-device-control.py" /usr/local/bin/ming-device-control
+     install -m 0755 "${asset_dir}/ming-audio-session.py" /usr/local/bin/ming-audio-session
+--- a/tests/test_taskbar.py
++++ b/tests/test_taskbar.py
+@@ -50,9 +50,9 @@
+         for marker in (
+             "subprocess.Popen(argv, start_new_session=True, close_fds=True)",
+             "MING_TASKBAR_LOW_RESOURCE",
+-            'surface = "#eef7f2"',
+-            'surface = "#f5fbf7"',
+-            "int(width * 0.78)",
++            'surface = self.ui_tokens["surface_subtle"]',
++            'surface = self.ui_tokens["surface_elevated"]',
++            "int(width * 0.90)", "TASKBAR_WIDTH = 1120",
+             "TASKBAR_HEIGHT = 56",
+             "native opaque window visual",
+             "ming-taskbar.ready",
+--- a/tests/test_taskbar_runtime.py
++++ b/tests/test_taskbar_runtime.py
+@@ -22,7 +22,9 @@
+     def test_budgets_fit_narrow_and_conserve_status(self):
+         self.assertEqual(taskbar.taskbar_width_for(320), 304)
+         self.assertEqual(taskbar.taskbar_width_for(600), 584)
+-        self.assertEqual(taskbar.taskbar_width_for(1920), 820)
++        self.assertEqual(taskbar.taskbar_width_for(1920), 1120)
++        self.assertEqual(taskbar.taskbar_width_for(1024), 921)
++        self.assertEqual(taskbar.taskbar_width_for(1366), 1120)
+         self.assertEqual(taskbar.layout_budget(304, 6, 15), (1, 0, True, False))
+         self.assertEqual(taskbar.layout_budget(584, 6, 15), (6, 1, True, True))
+         self.assertEqual(taskbar.layout_budget(820, 6, 15), (6, 3, False, True))
+--- /dev/null
++++ b/tests/test_desktop_glance.py
+@@ -0,0 +1,58 @@
++import ast
++import importlib.util
++import json
++from pathlib import Path
++import tempfile
++import unittest
++
++BASE = Path(__file__).resolve().parents[1]
++SPEC = importlib.util.spec_from_file_location("glance_weather", BASE / "assets/ming-glance-weather.py")
++weather = importlib.util.module_from_spec(SPEC)
++SPEC.loader.exec_module(weather)
++
++
++class GlanceTests(unittest.TestCase):
++    def setUp(self):
++        self.storage = tempfile.TemporaryDirectory()
++        self.addCleanup(self.storage.cleanup)
++        self.path = Path(self.storage.name) / "weather.json"
++        self.base = {"version": 1, "city": "公园", "temperature_c": 17.6, "conditions": "有雨",
++                     "source": "本地 QA", "observed_at": 100}
++
++    def test_current_stale_unconfigured_texts(self):
++        self.path.write_text(json.dumps(self.base), encoding="utf-8")
++        report = weather.read_snapshot(self.path, now=100)
++        self.assertEqual(report["source"], "本地 QA")
++        self.assertEqual(weather.weather_text(report, now=130), "公园 · 18°C · 有雨（快照）")
++        self.assertIn("已过时", weather.weather_text(report, now=11001))
++        self.assertIn("不联网", weather.weather_text(None))
++
++    def test_reject_invalid_or_future_data(self):
++        for extras in ({"temperature_c": True}, {"temperature_c": float("inf")}, {"city": ""},
++                       {"observed_at": 10000}, {"source": "含\r控制符"}, {"version": 3}):
++            self.path.write_text(json.dumps(self.base | extras), encoding="utf-8")
++            with self.assertRaises(ValueError):
++                weather.read_snapshot(self.path, now=100)
++        self.path.write_bytes(b"z" * (weather.MAX_SNAPSHOT + 1))
++        with self.assertRaises(ValueError):
++            weather.read_snapshot(self.path, now=100)
++
++    def test_geometry_and_packaging(self):
++        path = BASE / "assets/ming-phone-desktop.py"
++        parsed = ast.parse(path.read_text())
++        fn = next(node for node in parsed.body if getattr(node, "name", "") == "glance_geometry")
++        namespace = {}
++        exec(compile(ast.Module(body=[fn], type_ignores=[]), str(path), "exec"), namespace)
++        for column in (320, 600, 800, 1280, 1920):
++            x, y, width = namespace["glance_geometry"](column)
++            self.assertEqual(column - (x + width), 16)
++            self.assertLessEqual(width, 320)
++            self.assertEqual(y, 8)
++        hook = (BASE / "modules/03_desktop.sh").read_text()
++        self.assertIn('"${lib_dir}/ming-glance-weather.py"', hook)
++        self.assertIn('"ming-recorder.desktop"', path.read_text())
++        self.assertNotIn("urllib", (BASE / "assets/ming-glance-weather.py").read_text())
++
++
++if __name__ == "__main__":
++    unittest.main()
