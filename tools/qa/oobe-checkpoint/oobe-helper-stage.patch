@@ -1,9 +1,10 @@
 --- a/assets/ming-admin-bootstrap.py
 +++ b/assets/ming-admin-bootstrap.py
-@@ -27,6 +27,32 @@
+@@ -27,11 +27,37 @@
  PASSWORD_PROMPT_TIMEOUT_SECONDS = 300
  
  
+-def run_command(command, input_text=None):
 +def qa_bootstrap_stage(code):
 +    """QA-only codes; never print environment, input, output, or credentials."""
 +    print("QA_BS=" + code, file=sys.stderr, flush=True)
@@ -30,15 +31,37 @@
 +    return rc_bucket, reason
 +
 +
- def run_command(command, input_text=None):
++def run_command(command, input_text=None, env=None):
      try:
          result = subprocess.run(
-@@ -140,13 +166,15 @@
+             command, input=input_text, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+-            errors="replace", timeout=PASSWORD_PROMPT_TIMEOUT_SECONDS)
++            errors="replace", timeout=PASSWORD_PROMPT_TIMEOUT_SECONDS, env=env)
+         return result.returncode, result.stdout.strip(), result.stderr.strip()
+     except Exception as exc:
+         return 1, "", str(exc)
+@@ -126,7 +152,7 @@
+ 
+ 
+ def collect_interactive_password(
+-        runner=run_command, environ=None, executable=os.path.isfile,
++        runner=None, environ=None, executable=os.path.isfile,
+         uid_lookup=None, path_exists=os.path.exists):
+     """Collect the password inside the privileged process, never over caller stdin.
+ 
+@@ -140,13 +166,22 @@
          path_exists=path_exists,
      )
      if not environ.get("DISPLAY") or not executable(ZENITY):
 +        qa_bootstrap_stage("unavailable")
          raise ValueError("a visible local password dialog is required")
++    if runner is None:
++        # The simple masked entry does not need a GPU. Avoid the GTK4
++        # accelerated renderer for this child only, leaving display authority,
++        # desktop rendering and the authentication flow intact.
++        dialog_environment = {**environ, "GSK_RENDERER": "cairo"}
++        def runner(command):
++            return run_command(command, env=dialog_environment)
      prompts = (
          ("Ming OS 管理员初始化（1/2）", "请输入新的管理员密码（第 1 次）"),
          ("Ming OS 管理员初始化（2/2）", "请再次输入同一密码（第 2 次）"),
@@ -50,7 +73,7 @@
          # Zenity 4's password mode does not render a custom --text.
          # A masked entry uses the visible step text without changing the
          # origin, destination, or confirmation semantics of the password.
-@@ -155,6 +183,9 @@
+@@ -155,6 +190,9 @@
              "--text=%s" % prompt, "--width=440",
          ])
          if rc != 0:
@@ -60,7 +83,7 @@
              raise ValueError(error or "password setup was cancelled")
          values.append(output.rstrip("\r\n"))
      if not values[0] or values[0] != values[1]:
-@@ -184,6 +215,7 @@
+@@ -184,6 +222,7 @@
      if not USER_PATTERN.fullmatch(user or "") or user == "root":
          return {"ok": False, "error": "invalid account", "user": user}
      if usable_administrator_exists(runner=runner):
@@ -68,7 +91,7 @@
          return {"ok": False, "error": "a usable administrator already exists", "user": user}
      try:
          password = password_reader()
-@@ -228,14 +260,18 @@
+@@ -228,14 +267,18 @@
      if args.action == "status":
          result = administrator_status(args.user)
      elif (os.geteuid() if effective_uid is None else effective_uid) != 0:
@@ -87,3 +110,29 @@
              result = {"ok": False, "error": "administrator setup is already running: %s" % exc}
      print(json.dumps(result, ensure_ascii=False, sort_keys=True), file=stdout)
      return 0 if result.get("ok") else 2
+--- a/tests/test_account_control.py
++++ b/tests/test_account_control.py
+@@ -354,15 +354,22 @@
+             calls.append((tuple(command), kwargs))
+             return next(answers)
+ 
++        parent_environment = {"DISPLAY": ":0", "XAUTHORITY": "/fixture/session-cookie",
++                              "GSK_RENDERER": "gl"}
+         with mock.patch.object(self.api.subprocess, "run", side_effect=fake_run):
+             password = self.api.collect_interactive_password(
+-                environ={"DISPLAY": ":0"}, executable=lambda _path: True)
++                environ=parent_environment, executable=lambda _path: True)
+ 
+         self.assertEqual("secret", password)
+         self.assertEqual(2, len(calls))
+         self.assertTrue(all(
+             call_kwargs["timeout"] == self.api.PASSWORD_PROMPT_TIMEOUT_SECONDS
+             for _command, call_kwargs in calls))
++        self.assertTrue(all(
++            call_kwargs["env"] == {**parent_environment, "GSK_RENDERER": "cairo"}
++            and call_kwargs["input"] is None
++            for command, call_kwargs in calls if command[0] == self.api.ZENITY))
++        self.assertEqual("gl", parent_environment["GSK_RENDERER"])
+         self.assertGreaterEqual(self.api.PASSWORD_PROMPT_TIMEOUT_SECONDS, 300)
+ 
+     def test_bootstrap_entrypoint_no_longer_accepts_caller_stdin(self):

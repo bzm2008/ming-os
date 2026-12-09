@@ -1,4 +1,4 @@
-name: Ming OS 4 GiB first-run dialog and Android UI build QA
+name: Ming OS 4 GiB first-run software renderer QA
 on:
   push:
     branches: [codex/ming-integrated-4gib-qa]
@@ -9,88 +9,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  android-ui-compile:
+  zenity-render-control:
     if: github.repository == 'bzm2008/ming-os'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 12
     env:
-      CANDIDATE_SOURCE: cd5cd0e8a6009a0e24cd7d5378347fa87e540df9
-
+      DEBIAN_IMAGE: debian@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-
-      - name: Prepare independent Debian 13 builder inputs
+      - name: Prepare isolated Debian 13 renderer comparison
         run: |
           set -euo pipefail
           test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
-          test "$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1)" -ge 4000000000
-          base="$RUNNER_TEMP/ming-image-qa"
-          install -d "$base"/{source,input,work,output}
-          git init --quiet "$base/source"
-          git -C "$base/source" remote add origin https://github.com/bzm2008/ming-os.git
-          git -C "$base/source" fetch --quiet --depth=32 --no-tags origin \
-            8c4f53a80fe9a21b697d537ac68e34ac4fa8d7ca a05cfca5bf757a9fd03581b68e29ae1cc79407bc \
-            3f56ef85168895bab259ffc45d3b270b36da20ef 4160b1d81d4fdeac821a6b30a55633186336fcd9 \
-            d48f9d51ef5a66bf479392b38b2d2f93aafa192d 6a19fb48f50f72479de22c08fec337b9d935fc1b
-          (
-            cd "$base/source"
-            git switch --quiet --detach 8c4f53a80fe9a21b697d537ac68e34ac4fa8d7ca
-            git config user.name 'Ming OS QA'
-            git config user.email 'qa@users.noreply.github.com'
-            export GIT_AUTHOR_DATE='1796525064 -0800' GIT_COMMITTER_DATE='1796525064 -0800'
-            git merge --no-ff -m 'test: recover the reviewed Ming OS app and installer changes' \
-              a05cfca5bf757a9fd03581b68e29ae1cc79407bc 3f56ef85168895bab259ffc45d3b270b36da20ef \
-              4160b1d81d4fdeac821a6b30a55633186336fcd9 d48f9d51ef5a66bf479392b38b2d2f93aafa192d \
-              6a19fb48f50f72479de22c08fec337b9d935fc1b
-            test "$(git rev-parse HEAD)" = 69eebf76fb8221b1ce24a1108adc1cd9a1790850
-            git apply --index "$GITHUB_WORKSPACE/tools/qa/ming-fast-test-office.patch"
-            export GIT_AUTHOR_DATE='1796525137 -0800' GIT_COMMITTER_DATE='1796525137 -0800'
-            git commit -qm 'test: explicitly include hash-pinned Papyrus and localized Office in fast-test'
-            test "$(git rev-parse HEAD)" = 2479644d2bcef8a838f9c2e082074693b1b09092
-            git apply --index "$GITHUB_WORKSPACE/tools/qa/ming-fast-test-timer.patch"
-            export GIT_AUTHOR_DATE='1796530042 -0800' GIT_COMMITTER_DATE='1796530042 -0800'
-            git commit -qm 'fix build gate: recognize systemd monotonic timer directives'
-            test "$(git rev-parse HEAD)" = afdc20a42e789f78cfc0d8ade0dfaff5523f4aec
-            test "$(git rev-parse 'HEAD^{tree}')" = 770a7ab9b86eb0c7c767e0ee20d9bb319dd81ab0
-            git apply --index "$GITHUB_WORKSPACE/tools/qa/ming-fast-test-grub-stage.patch"
-            export GIT_AUTHOR_DATE='1796571960 +0000' GIT_COMMITTER_DATE='1796571960 +0000'
-            git commit -qm 'fix installer: require generated GRUB configuration only after bootloader stage'
-            test "$(git rev-parse HEAD)" = e02d4894f0d5d48fa35ba06fb2c19aeaa232fad2
-            test "$(git rev-parse 'HEAD^{tree}')" = 196cb54dc63b075cab54cc1f3dd5768109bc44de
-            git apply --index "$GITHUB_WORKSPACE/tools/qa/ming-fast-test-identity-timeout.patch"
-            export GIT_AUTHOR_DATE='1796640000 +0000' GIT_COMMITTER_DATE='1796640000 +0000'
-            git commit -qm 'fix installer: allow bounded time for installed identity on slow disks'
-            test "$(git rev-parse HEAD)" = "$CANDIDATE_SOURCE"
-            test "$(git rev-parse 'HEAD^{tree}')" = 6e00cb7fca9278ff4927963365eea7fe9cb54e02
-            python3 -m unittest discover -s tests -p 'test_installer*.py'
-            test -z "$(git status --porcelain)"
-          )
-
-      - name: Apply exact cross-surface UI candidate patches
+          base="$RUNNER_TEMP/zenity-comparison-image"
+          mkdir -p "$base"
+          cat > "$base/Dockerfile" <<'DOCKERFILE'
+          ARG QA_BASE
+          FROM ${QA_BASE}
+          RUN test "$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release)" = trixie && \
+              apt-get -o APT::Update::Error-Mode=any update && \
+              apt-get install -y --no-install-recommends python3 zenity xvfb xauth openbox \
+              xdotool imagemagick tesseract-ocr tesseract-ocr-chi-sim fonts-noto-cjk mesa-utils && \
+              rm -rf /var/lib/apt/lists/*
+          DOCKERFILE
+          docker build --build-arg "QA_BASE=$DEBIAN_IMAGE" -t ming-zenity-component:local "$base"
+      - name: Compare empty masked prompt under two unprivileged X11 contexts
         run: |
           set -euo pipefail
-          base="$RUNNER_TEMP/ming-image-qa/source"
-          tests="$GITHUB_WORKSPACE/tools/qa/ming-ui-component"
-          (cd "$tests"; sha256sum --check --strict SHA256SUMS)
-          test "$(git -C "$base" rev-parse HEAD)" = "$CANDIDATE_SOURCE"
-          git -C "$base" apply --check "$tests/tokens.patch" "$tests/desktop.patch"
-          git -C "$base" apply "$tests/tokens.patch" "$tests/desktop.patch"
-          git -C "$base" apply --check "$tests/branded.patch" "$tests/glance-overlap.patch"
-          git -C "$base" apply "$tests/branded.patch" "$tests/glance-overlap.patch"
-          for f in weather-online.patch tokens-round2.patch desktop-round2.patch; do
-            git -C "$base" apply --check "$tests/$f"
-            git -C "$base" apply "$tests/$f"
-          done
-          (cd "$base"; python3 scripts/generate_ming_mint.py --check)
-          echo MING_QA_UI_PRODUCT_VARIANTS=tokens_and_native_desktop
+          src="$GITHUB_WORKSPACE/tools/qa/oobe-checkpoint/check-native-dialog.py"
+          test -f "$src"
+          docker run --rm --user 65534:65534 --network none --memory 4g --memory-swap 4g --cpus 2 \
+            --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 96 \
+            -e LANG=C.UTF-8 -e HOME=/tmp -v "$src:/qa/check-native-dialog.py:ro" \
+            ming-zenity-component:local xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
+            bash -euc 'openbox >/dev/null 2>&1 & W=$!; trap "kill $W 2>/dev/null || :" EXIT; python3 -B /qa/check-native-dialog.py'
 
-      - name: Compile the Android debug UI and check its packaged resources
-        run: |
-          set -euo pipefail
-          source="$RUNNER_TEMP/ming-image-qa/source/apps/ming-agent/android"
-          bash "$GITHUB_WORKSPACE/tools/qa/ming-ui-component/check-android-debug.sh" "$source"
   stock-oobe-checkpoint:
     if: github.repository == 'bzm2008/ming-os'
     runs-on: ubuntu-24.04
@@ -166,12 +121,12 @@ jobs:
             helper="$GITHUB_WORKSPACE/tools/qa/oobe-checkpoint/oobe-helper-stage.patch"
             git apply --check "$trace" "$helper"
             git apply --index "$trace" "$helper"
-            test "$(git diff --cached --name-only)" = "$(printf '%s\n' assets/ming-admin-bootstrap.py modules/03_desktop.sh)"
+            test "$(git diff --cached --name-only)" = "$(printf '%s\n' assets/ming-admin-bootstrap.py modules/03_desktop.sh tests/test_account_control.py)"
             python3 -B -m unittest discover -s tests -p 'test_account_control.py'
             bash -n modules/03_desktop.sh
             git commit -qm 'qa: add trace categorical first-run checkpoints on QA serial'
             variant="$(git rev-parse HEAD)"
-            printf '%s\n' "MING_QA_PRODUCT_VARIANT kind=masked-local-oobe-with-checkpoints base=$CANDIDATE_SOURCE source=$variant"
+            printf '%s\n' "MING_QA_PRODUCT_VARIANT kind=masked-local-oobe-cairo-qa base=$CANDIDATE_SOURCE source=$variant"
             printf '%s\n' "CANDIDATE_SOURCE=$variant" >> "$GITHUB_ENV"
           )
           curl --fail --silent --show-error --retry 3 "$PIP_WHEEL_URL" -o "$base/input/python_pptx-1.0.2-py3-none-any.whl"
