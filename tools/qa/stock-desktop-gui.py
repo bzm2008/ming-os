@@ -32,6 +32,52 @@ def files(norm, raw):
                    ('主文件夹', '回收站'), ('个项目', '个文件', '搜索文件名'))
 
 
+def app_drawer(norm, raw):
+    return markers(norm, raw, ('搜索应用',), ('关闭',), ('全部', '常用'),
+                   ('网络', '工具', '系统'))
+
+
+def ruoheng_start(norm, raw):
+    return markers(norm, raw, ('若蘅浏览器',), ('搜索网页',), ('常用网站',), ('个人收藏',))
+
+
+def ruoheng_builtin(norm, raw):
+    return not ruoheng_start(norm, raw) and markers(
+        norm, raw, ('about:mozilla',), ('Mozilla 之书', 'Mozilla之书', 'Book of Mozilla'))
+
+
+def observe_first_browser(guest, G, native, keys, watch, record, is_desktop):
+    # No web URL, search query, browser profile edit, shell or AI request.
+    assert native['network'] == 'none' and native['media_on_cold_boot'] is False
+    is_drawer = lambda raw: app_drawer(G.norm, raw)
+    is_start = lambda raw: ruoheng_start(G.norm, raw)
+    is_builtin = lambda raw: ruoheng_builtin(G.norm, raw)
+    watch('stock-browser-before-first-launch', is_desktop, 45)
+    keys('meta_l')
+    # Click only the exact branded app label in the actual native drawer.
+    watch('stock-browser-drawer', is_drawer, 50)
+    guest.click_label('stock-browser-drawer', ('若蘅浏览器', 'Ruoheng Browser'), press_seconds=.18)
+    watch('stock-browser-first-launch', is_start, 150)
+    record('stock-browser-first-launch', 'Super > native application drawer > 若蘅浏览器', True)
+
+    def open_builtin(phase):
+        watch(phase+'-from-brand', is_start, 40)
+        keys('ctrl', 'l')
+        for char in 'about:mozilla':
+            keys('shift', 'semicolon') if char == ':' else keys(char)
+        keys('ret')
+        watch(phase, is_builtin, 55)
+
+    open_builtin('stock-browser-before-new-tab')
+    keys('ctrl', 't')
+    watch('stock-browser-new-tab', is_start, 80)
+    record('stock-browser-new-tab', 'Ctrl+T from an internal control page', True)
+    open_builtin('stock-browser-before-home')
+    keys('alt', 'home')
+    watch('stock-browser-home', is_start, 80)
+    record('stock-browser-home', 'Alt+Home from an internal control page', True)
+
+
 def observe(guest, G, native):
     """Never enter a credential, command, search term, or open account management."""
     results = []
@@ -80,6 +126,12 @@ def observe(guest, G, native):
     record('stock-gui-desktop', 'completed stock welcome, skipped network only', True)
 
     errors = []
+    try:
+        observe_first_browser(guest, G, native, keys, watch, record, is_desktop)
+    except (RuntimeError, ValueError) as err:
+        errors.append('Ruoheng: '+type(err).__name__)
+        print('MING_QA_STOCK_GUI_INCONCLUSIVE Ruoheng: ' + type(err).__name__, flush=True)
+
     try:
         # Exact product bindings are shipped in xfce4-keyboard-shortcuts.xml.
         keys('meta_l', 'i')
@@ -134,5 +186,16 @@ if __name__ == '__main__':
             self.assertFalse(settings(n, '账户\n显示与无障碍\nMing 设置'))
             self.assertFalse(account(n, '当前账户\nScallion 账户\nScallion 主站\n管理 Scallion 登录\n正在读取本机登录状态'))
             self.assertFalse(files(n, 'Thunar\n搜索文件名\n名称\n大小'))
+
+        def test_browser_requires_branded_labels_and_independent_builtin_control(self):
+            n = gates.norm
+            brand = '若蘅浏览器　搜索网页　常用网站　个人收藏'
+            self.assertTrue(ruoheng_start(n, brand))
+            self.assertFalse(ruoheng_start(n, 'Firefox 搜索网页 常用网站'))
+            self.assertTrue(ruoheng_builtin(n, 'about:mozilla\nThe Book of Mozilla'))
+            self.assertFalse(ruoheng_builtin(n, 'about:mozilla\n'+brand))
+            self.assertFalse(ruoheng_builtin(n, 'Book of Mozilla on some page'))
+            self.assertTrue(app_drawer(n, '搜索应用\n关闭\n全部 网络 系统\n若蘅浏览器'))
+            self.assertFalse(app_drawer(n, '若蘅浏览器 搜索应用'))
 
     unittest.main()

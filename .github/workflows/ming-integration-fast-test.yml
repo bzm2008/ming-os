@@ -1,4 +1,4 @@
-name: Ming OS 4 GiB first-run completion and display-name QA
+name: Ming OS 4 GiB same-user display name, completion and browser first-launch QA
 on:
   push:
     branches: [codex/ming-integrated-4gib-qa]
@@ -84,12 +84,12 @@ jobs:
             helper="$GITHUB_WORKSPACE/tools/qa/oobe-checkpoint/oobe-helper-stage.patch"
             git apply --check "$trace" "$helper"
             git apply --index "$trace" "$helper"
-            test "$(git diff --cached --name-only)" = "$(printf '%s\n' assets/ming-admin-bootstrap.py modules/03_desktop.sh tests/test_account_control.py)"
+            test "$(git diff --cached --name-only)" = "$(printf '%s\n' assets/ming-admin-bootstrap.py modules/02_apps.sh modules/03_desktop.sh tests/test_account_control.py)"
             python3 -B -m unittest discover -s tests -p 'test_account_control.py'
             bash -n modules/03_desktop.sh
             git commit -qm 'qa: add trace categorical first-run checkpoints on QA serial'
             variant="$(git rev-parse HEAD)"
-            printf '%s\n' "MING_QA_PRODUCT_VARIANT kind=masked-local-oobe-completion-qa base=$CANDIDATE_SOURCE source=$variant"
+            printf '%s\n' "MING_QA_PRODUCT_VARIANT kind=masked-local-oobe-authorized-own-name-qa base=$CANDIDATE_SOURCE source=$variant"
             printf '%s\n' "CANDIDATE_SOURCE=$variant" >> "$GITHUB_ENV"
           )
           curl --fail --silent --show-error --retry 3 "$PIP_WHEEL_URL" -o "$base/input/python_pptx-1.0.2-py3-none-any.whl"
