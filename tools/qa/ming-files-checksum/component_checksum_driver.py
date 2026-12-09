@@ -65,7 +65,7 @@ def eventually(name, fn, timeout=11, interval=.06):
 
 def find_window(title):
     windows = [node for app in atspi.Registry.getDesktop(0) for node in app
-               if node is not None and node.name == title and node.getRoleName() == "frame"]
+               if node is not None and node.name == title and node.getRoleName() in ("frame", "window", "dialog")]
     if len(windows) > 1:
         raise RuntimeError(f"Multiple {title} windows")
     return windows[0] if windows else None

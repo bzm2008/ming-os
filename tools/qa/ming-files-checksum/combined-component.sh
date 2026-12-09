@@ -39,7 +39,7 @@ cmp "$src"/assets/ming-files.py "$lib/ming-files.py"
 desktop-file-validate "$share/ming-files.desktop"
 update-desktop-database "$share"
 as_user() {
-    setpriv --reuid=65534 --regid=65534 --clear-groups env -i HOME="$work/home"       XDG_RUNTIME_DIR="$work/home/run" XDG_SESSION_TYPE=x11 GDK_BACKEND=x11       LANG=C.UTF-8 LC_ALL=C.UTF-8 GTK_A11Y=always PYTHONDONTWRITEBYTECODE=1       GSK_RENDERER=cairo PATH=/usr/local/bin:/usr/bin:/bin "$@"
+    setpriv --reuid=65534 --regid=65534 --clear-groups env -i HOME="$work/home"       XDG_RUNTIME_DIR="$work/home/run" XDG_SESSION_TYPE=x11 GDK_BACKEND=x11       LANG=C.UTF-8 LC_ALL=C.UTF-8 GTK_A11Y=atspi PYTHONDONTWRITEBYTECODE=1       GSK_RENDERER=cairo PATH=/usr/local/bin:/usr/bin:/bin "$@"
 }
 as_user mkdir -m700 "$work/home/run"
 set +e
@@ -52,6 +52,7 @@ as_user dbus-run-session -- xvfb-run -a -s '-screen 0 1920x1080x24 -nolisten tcp
         sleep .25
     done
     xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "0x"
+    gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress >/dev/null
     python3 -B -u /qa/check-ming-files-drag.py
 '
 result=$?

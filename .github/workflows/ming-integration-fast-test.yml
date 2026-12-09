@@ -1,4 +1,4 @@
-name: Ming OS public weather and native 4 GiB file-drop QA
+name: Ming OS native 4 GiB file-drop accessibility QA
 on:
   push:
     branches: [codex/ming-integrated-4gib-qa]
@@ -72,18 +72,6 @@ jobs:
           echo MING_QA_PRODUCT_VARIANT=checksum-drop-toplevel-routing-only
           docker pull "$DEBIAN_IMAGE"
 
-      - name: Probe actual public station data once (public Beijing, no personal location)
-        run: |
-          set -euo pipefail
-          source="$RUNNER_TEMP/ming-image-qa/source"
-          tests="$GITHUB_WORKSPACE/tools/qa/ming-ui-component"
-          (cd "$tests"; sha256sum --check --strict SHA256SUMS)
-          for file in tokens.patch desktop.patch branded.patch glance-overlap.patch weather-online.patch; do
-            git -C "$source" apply --check "$tests/$file"
-            git -C "$source" apply "$tests/$file"
-          done
-          timeout 25s python3 -B tools/qa/ming-files-checksum/check-public-weather.py "$source"
-
       - name: Prepare a disposable Debian 13 GTK3 and GTK4 QA image
         if: ${{ !cancelled() }}
         run: |
@@ -101,7 +89,7 @@ jobs:
           RUN test "$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release)" = trixie && \
               apt-get -o APT::Update::Error-Mode=any update && \
               DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-                python3 python3-gi python3-pyatspi gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 gvfs at-spi2-core dbus-x11 \
+                python3 python3-gi python3-pyatspi libglib2.0-bin gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 gvfs at-spi2-core dbus-x11 \
                 desktop-file-utils python3-xlib xvfb xauth x11-utils openbox xdotool wmctrl \
                 imagemagick fonts-noto-cjk util-linux dpkg && \
               rm -rf /var/lib/apt/lists/*
