@@ -68,7 +68,7 @@ def complete_first_run(guest, gates, live, native):
     b = guest.out / "serial.log"
     assert gates.native_disk_boot(b.read_text(errors="replace"))
     guest.wait_for("oobe-name-prompt", gates.installed_account_intro, 60, prefer=gates.installed_account_intro)
-    guest.click_label("oobe-name-prompt", ("确定", "OK"), 0.35)
+    guest.click_label("oobe-name-prompt", ("确定", "OK"), 0.35, press_seconds=0.18)
     password = "ming" + secrets.token_hex(14)
     observed = {}
     try:

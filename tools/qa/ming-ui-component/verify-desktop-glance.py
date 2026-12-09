@@ -91,49 +91,75 @@ def click_target(node):
     assert 0 <= rect.x < rect.x + rect.width <= width
     assert 0 <= rect.y < rect.y + rect.height <= height
     point = (str(rect.x + rect.width//2), str(rect.y + rect.height//2))
-    subprocess.run(["xdotool", "mousemove", *point, "click", "1"], check=True)
+    subprocess.run(["xdotool", "mousemove", *point, "mousedown", "1", "sleep", ".12", "mouseup", "1"], check=True)
 
 
 config = home / ".config/ming-os/weather-snapshot.json"
+preferences = config.with_name("weather.json")
+requests = home / "weather-requests"
+requests.unlink(missing_ok=True)
+preferences.unlink(missing_ok=True)
+config.unlink(missing_ok=True)
 assert not config.exists()
 if width == 320:
     config.parent.mkdir(parents=True, exist_ok=True)
+    preferences.write_text('{"mode":"city","city":"北京"}', encoding="utf-8")
     config.write_text(json.dumps({"version": 1, "city": "测试地点", "temperature_c": 17.4,
                                   "conditions": "晴", "source": "合成夹具", "observed_at": int(time.time())-12600}),
                       encoding="utf-8")
 for fixture in labels.values():
     (home / f"{fixture}-launched").unlink(missing_ok=True)
-children = [subprocess.Popen(["/usr/bin/python3", "-u", str(assets / name)])
-            for name in ("ming-phone-desktop.py", "ming-taskbar.py")]
+fixture = Path(__file__).with_name("weather-fixture.py")
+ready = home / "weather-portal-ready"
+ready.unlink(missing_ok=True)
+portal = subprocess.Popen(["/usr/bin/python3", str(fixture), "portal"])
+wait(ready.is_file, "private weather portal registered")
+children = [subprocess.Popen(["/usr/bin/python3", "-u", str(fixture), "desktop",
+                              "offline" if width == 320 else "online",
+                              str(assets / "ming-phone-desktop.py")]),
+            subprocess.Popen(["/usr/bin/python3", "-u", str(assets / "ming-taskbar.py")]), portal]
 try:
     desktop = wait(lambda: find("Ming 桌面"), "actual product Desktop window")
     x_dock, width_dock = wait(lambda: dock_geometry(children[1]), "actual mapped product Dock window")
     clock_label = datetime.datetime.now().strftime("%H:%M")
     wait(lambda: any(showing(n) and n.name == clock_label for n in descend(desktop)), "live clock visible")
     weather = assert_button(desktop, "天气设置与更新", True)
-    assert ("已过时" in weather.name and "17°C" in weather.name) if width == 320 else "不联网" in weather.name
+    assert ("已过时" in weather.name and "17°C" in weather.name) if width == 320 else "启用联网天气" in weather.name
     assert config.exists() == (width == 320)
     for label, file in labels.items():
         target = assert_button(desktop, label)
         click_target(target)
         wait((home / f"{file}-launched").is_file, label + " routed through desktop entry")
     click_target(weather)
-    settings = wait(lambda: find("桌面天气"), "actual weather configuration dialog")
-    exposed = [n.name for n in descend(settings) if showing(n)]
-    assert all(name in exposed for name in ("选择本地天气快照", "导入天气", "清除快照"))
-    # Discard without authorizing a network call.
-    subprocess.run(["xdotool", "key", "Escape"], check=True)
-    if find("桌面天气"):
+    settings = wait(lambda: find("联网天气"), "actual weather configuration dialog")
+    select = wait(lambda: next((n for n in descend(settings) if showing(n) and n.name == "天气定位方式"), None),
+                  "actual location mode control")
+    assert_button(settings, "保存并更新")
+    if width == 1280:
+        assert not requests.exists(), "opening settings must not send a request"
+        click_target(select)
+        subprocess.run(["xdotool", "key", "Home", "Down", "Return"], check=True)
+        click_target(assert_button(settings, "保存并更新"))
+        wait(lambda: "18°C" in assert_button(desktop, "天气设置与更新", True).name,
+             "fresh station weather appears after system location authorization")
+        assert json.loads(preferences.read_text())["mode"] == "auto"
+        assert json.loads(config.read_text())["temperature_c"] == 18.1
+        assert config.stat().st_mode & 0o077 == 0
+        assert "39.924239" not in config.read_text()
+    else:
         click_target(assert_button(settings, "取消"))
-    wait(lambda: not find("桌面天气"), "weather dialog dismissed")
-    assert config.exists() == (width == 320)
+        assert "已过时" in assert_button(desktop, "天气设置与更新", True).name
+        assert json.loads(config.read_text())["temperature_c"] == 17.4
+    wait(lambda: not find("联网天气"), "weather dialog dismissed")
+    wait(requests.is_file, "weather fixture query observed")
+    assert requests.read_text().splitlines() == ["coarse_station_query"]
     assert width_dock == (1120 if width == 1280 else 304), width_dock
     assert 0 <= x_dock < x_dock + width_dock <= width
     frame = output / (resolution + ".png")
     subprocess.run(["import", "-window", "root", str(frame)], check=True)
     print("MING_QA_DESKTOP_GLANCE " + json.dumps({
-        "resolution": resolution, "dock_width": width_dock, "weather_requests": 0,
-        "clock": True, "weather_state": "stale fixture" if width == 320 else "unconfigured", "launchers": list(labels), "frame_sha256": hashlib.sha256(frame.read_bytes()).hexdigest(),
+        "resolution": resolution, "dock_width": width_dock, "fixture_weather_requests": 1,
+        "clock": True, "weather_state": "stale after offline request" if width == 320 else "fresh after authorized system-location fixture", "launchers": list(labels), "frame_sha256": hashlib.sha256(frame.read_bytes()).hexdigest(),
     }, ensure_ascii=False), flush=True)
 finally:
     for child in children:

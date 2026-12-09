@@ -1,4 +1,4 @@
-name: Ming OS Debian 13 stock Yad name form QA
+name: Ming OS 4 GiB desktop refinement and stock first-run QA
 on:
   push:
     branches: [codex/ming-integrated-4gib-qa]
@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  internal-fast-test:
+  ui-round-two:
     if: github.repository == 'bzm2008/ming-os'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -70,27 +70,239 @@ jobs:
           )
           docker pull "$DEBIAN_IMAGE"
 
-      - name: Prepare a disposable Debian 13 Yad QA image
+      - name: Apply exact desktop and cross-surface UI candidates
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/yad-builder"
-          cat > "$RUNNER_TEMP/yad-builder/Dockerfile" <<'DOCKERFILE'
+          base="$RUNNER_TEMP/ming-image-qa/source"
+          tests="$GITHUB_WORKSPACE/tools/qa/ming-ui-component"
+          (cd "$tests"; sha256sum --check --strict SHA256SUMS)
+          test "$(git -C "$base" rev-parse HEAD)" = "$CANDIDATE_SOURCE"
+          git -C "$base" apply --check "$tests/tokens.patch" "$tests/desktop.patch"
+          git -C "$base" apply "$tests/tokens.patch" "$tests/desktop.patch"
+          git -C "$base" apply --check "$tests/branded.patch" "$tests/glance-overlap.patch"
+          git -C "$base" apply "$tests/branded.patch" "$tests/glance-overlap.patch"
+          for f in weather-online.patch tokens-round2.patch desktop-round2.patch; do
+            git -C "$base" apply --check "$tests/$f"
+            git -C "$base" apply "$tests/$f"
+          done
+          (cd "$base"; python3 scripts/generate_ming_mint.py --check)
+          echo MING_QA_UI_PRODUCT_VARIANTS=tokens_and_native_desktop
+
+      - name: Prepare a disposable Debian 13 UI QA image
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ming-ui-builder"
+          cat > "$RUNNER_TEMP/ming-ui-builder/Dockerfile" <<'DOCKERFILE'
           ARG QA_BASE
           FROM ${QA_BASE}
           RUN test "$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release)" = trixie && \
               apt-get -o APT::Update::Error-Mode=any update && \
               DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-                yad python3 python3-pyatspi at-spi2-core dbus-x11 xvfb xauth x11-utils openbox \
-                xdotool wmctrl fonts-noto-cjk util-linux && rm -rf /var/lib/apt/lists/*
+                nodejs chromium python3 python3-gi python3-gi-cairo python3-pyatspi python3-aiohttp \
+                gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gdkpixbuf-2.0 \
+                at-spi2-core dbus-x11 xvfb xauth x11-utils openbox xdotool wmctrl \
+                imagemagick fonts-noto-cjk util-linux desktop-file-utils && rm -rf /var/lib/apt/lists/*
           DOCKERFILE
-          docker build --build-arg "QA_BASE=$DEBIAN_IMAGE" -t ming-yad-qa:local "$RUNNER_TEMP/yad-builder"
+          docker build --build-arg "QA_BASE=$DEBIAN_IMAGE" -t ming-ui-qa:local "$RUNNER_TEMP/ming-ui-builder"
 
-      - name: Verify the original first-run name form desktop interactions
+      - name: GTK4 Settings CSS and native 4 GiB desktop controls
         run: |
           set -euo pipefail
           docker run --rm --user 65534:65534 --network none --memory 4g --memory-swap 4g --cpus 2 \
-            --cap-drop ALL \
-            --security-opt no-new-privileges:true --pids-limit 256 \
+            --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 256 \
+            -e PYTHONDONTWRITEBYTECODE=1 -e HOME=/tmp \
             -v "$RUNNER_TEMP/ming-image-qa/source:/candidate:ro" \
-            -v "$GITHUB_WORKSPACE/tools/qa/oobe-yad-component:/qa:ro" \
-            ming-yad-qa:local bash /qa/check-yad-account-name.sh
+            -v "$GITHUB_WORKSPACE/tools/qa/ming-ui-component:/qa:ro" \
+            ming-ui-qa:local bash -euo pipefail -c '
+              cd /candidate
+              python3 -B scripts/check_ming_settings_css.py
+              python3 -B -m unittest discover -s tests -p "test_desktop_glance*.py"
+              bash /qa/verify-desktop-glance.sh /candidate/assets /qa/verify-desktop-glance.py "$(mktemp -d)"
+            '
+
+      - name: Chromium responsive controls at 1366, 390 and 320 pixels
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          docker image inspect ming-ui-qa:local >/dev/null
+          docker run --rm --user 65534:65534 --network none --memory 4g --memory-swap 4g --cpus 2 \
+            --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 256 \
+            -e HOME=/tmp \
+            -v "$RUNNER_TEMP/ming-image-qa/source:/candidate:ro" \
+            -v "$GITHUB_WORKSPACE/tools/qa/ming-ui-component:/qa:ro" \
+            ming-ui-qa:local bash -euo pipefail -c '
+              test "$(cat /sys/fs/cgroup/memory.max)" = 4294967296
+              test "$(ls -1 /sys/class/net)" = lo
+              test "$(id -u)" -ne 0
+              node /qa/check-web.mjs /candidate
+              node /qa/check-settings-web.mjs /candidate
+            '
+
+  stock-oobe-4gib:
+    if: github.repository == 'bzm2008/ming-os'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 155
+    env:
+      DEBIAN_IMAGE: debian@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
+      CANDIDATE_SOURCE: cd5cd0e8a6009a0e24cd7d5378347fa87e540df9
+      MING_QA_USE_KVM: '0'
+      OFFICE_VERSION: 0.1.0~preview6qa.2
+      OFFICE_SHA256: fad97354e18ec845a6aa1e5cd512114876576d58cab2168168a0bce0476dfa14
+      PIP_WHEEL_URL: https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-1.0.2-py3-none-any.whl
+
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Prepare independent Debian 13 builder inputs
+        run: |
+          set -euo pipefail
+          test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
+          test "$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1)" -ge 11000000000
+          base="$RUNNER_TEMP/ming-image-qa"
+          install -d "$base"/{source,input,work,output}
+          git init --quiet "$base/source"
+          git -C "$base/source" remote add origin https://github.com/bzm2008/ming-os.git
+          git -C "$base/source" fetch --quiet --depth=32 --no-tags origin \
+            8c4f53a80fe9a21b697d537ac68e34ac4fa8d7ca a05cfca5bf757a9fd03581b68e29ae1cc79407bc \
+            3f56ef85168895bab259ffc45d3b270b36da20ef 4160b1d81d4fdeac821a6b30a55633186336fcd9 \
+            d48f9d51ef5a66bf479392b38b2d2f93aafa192d 6a19fb48f50f72479de22c08fec337b9d935fc1b
+          (
+            cd "$base/source"
+            git switch --quiet --detach 8c4f53a80fe9a21b697d537ac68e34ac4fa8d7ca
+            git config user.name 'Ming OS QA'
+            git config user.email 'qa@users.noreply.github.com'
+            export GIT_AUTHOR_DATE='1796525064 -0800' GIT_COMMITTER_DATE='1796525064 -0800'
+            git merge --no-ff -m 'test: recover the reviewed Ming OS app and installer changes' \
+              a05cfca5bf757a9fd03581b68e29ae1cc79407bc 3f56ef85168895bab259ffc45d3b270b36da20ef \
+              4160b1d81d4fdeac821a6b30a55633186336fcd9 d48f9d51ef5a66bf479392b38b2d2f93aafa192d \
+              6a19fb48f50f72479de22c08fec337b9d935fc1b
+            test "$(git rev-parse HEAD)" = 69eebf76fb8221b1ce24a1108adc1cd9a1790850
+            git apply --index "$GITHUB_WORKSPACE/tools/qa/ming-fast-test-office.patch"
+            export GIT_AUTHOR_DATE='1796525137 -0800' GIT_COMMITTER_DATE='1796525137 -0800'
+            git commit -qm 'test: explicitly include hash-pinned Papyrus and localized Office in fast-test'
+            test "$(git rev-parse HEAD)" = 2479644d2bcef8a838f9c2e082074693b1b09092
+            git apply --index "$GITHUB_WORKSPACE/tools/qa/ming-fast-test-timer.patch"
+            export GIT_AUTHOR_DATE='1796530042 -0800' GIT_COMMITTER_DATE='1796530042 -0800'
+            git commit -qm 'fix build gate: recognize systemd monotonic timer directives'
+            test "$(git rev-parse HEAD)" = afdc20a42e789f78cfc0d8ade0dfaff5523f4aec
+            test "$(git rev-parse 'HEAD^{tree}')" = 770a7ab9b86eb0c7c767e0ee20d9bb319dd81ab0
+            git apply --index "$GITHUB_WORKSPACE/tools/qa/ming-fast-test-grub-stage.patch"
+            export GIT_AUTHOR_DATE='1796571960 +0000' GIT_COMMITTER_DATE='1796571960 +0000'
+            git commit -qm 'fix installer: require generated GRUB configuration only after bootloader stage'
+            test "$(git rev-parse HEAD)" = e02d4894f0d5d48fa35ba06fb2c19aeaa232fad2
+            test "$(git rev-parse 'HEAD^{tree}')" = 196cb54dc63b075cab54cc1f3dd5768109bc44de
+            git apply --index "$GITHUB_WORKSPACE/tools/qa/ming-fast-test-identity-timeout.patch"
+            export GIT_AUTHOR_DATE='1796640000 +0000' GIT_COMMITTER_DATE='1796640000 +0000'
+            git commit -qm 'fix installer: allow bounded time for installed identity on slow disks'
+            test "$(git rev-parse HEAD)" = "$CANDIDATE_SOURCE"
+            test "$(git rev-parse 'HEAD^{tree}')" = 6e00cb7fca9278ff4927963365eea7fe9cb54e02
+            python3 -m unittest discover -s tests -p 'test_installer*.py'
+            test -z "$(git status --porcelain)"
+            patch="$GITHUB_WORKSPACE/tools/qa/ming-oobe-masked-prompt.patch"
+            printf '%s  %s\n' 'd4fab83f58cf8fca9c8381029ecc48656d44815e48e2274178d836b25f90ac90' "$patch" | sha256sum --check --strict
+            git apply --check "$patch"
+            git apply --index "$patch"
+            test "$(git diff --cached --name-only)" = "$(printf '%s\n' assets/ming-admin-bootstrap.py tests/test_account_control.py)"
+            python3 -B -m unittest discover -s tests -p 'test_account_control.py'
+            export GIT_AUTHOR_DATE='1796754000 +0000' GIT_COMMITTER_DATE='1796754000 +0000'
+            git commit -qm 'fix: display both local administrator prompts using a masked Zenity entry'
+            test -z "$(git status --porcelain)"
+            variant="$(git rev-parse HEAD)"
+            printf '%s\n' "MING_QA_PRODUCT_VARIANT kind=masked-local-oobe base=$CANDIDATE_SOURCE source=$variant"
+            printf '%s\n' "CANDIDATE_SOURCE=$variant" >> "$GITHUB_ENV"
+          )
+          curl --fail --silent --show-error --retry 3 "$PIP_WHEEL_URL" -o "$base/input/python_pptx-1.0.2-py3-none-any.whl"
+          (cd "$base/input"; printf '%s  %s\n' '160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba' python_pptx-1.0.2-py3-none-any.whl | sha256sum --check --strict)
+          docker pull "$DEBIAN_IMAGE"
+
+      - name: Verify host tools for the offline 4 GiB checks
+        run: |
+          set -euo pipefail
+          sudo apt-get -o APT::Update::Error-Mode=any update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf tesseract-ocr tesseract-ocr-chi-sim python3-pil acl xorriso
+          python3 -c "from PIL import Image, ImageOps"
+          qemu-system-x86_64 --version
+          test -r /usr/share/OVMF/OVMF_CODE_4M.fd
+          test -r /usr/share/OVMF/OVMF_VARS_4M.fd
+          tesseract --list-langs | grep -Fx chi_sim
+          check_disk=$(mktemp -d "$RUNNER_TEMP/ming-qcow2-probe.XXXXXX")
+          trap 'rm -f "$check_disk/probe.qcow2"; rmdir "$check_disk"' EXIT
+          qemu-img create -f qcow2 "$check_disk/probe.qcow2" 64M
+          qemu-img check -f qcow2 "$check_disk/probe.qcow2"
+          echo 'Functional first-run test intentionally uses software emulation; do not use for performance.'
+
+      - name: Check stock installer, QMP transport, and installed GUI gates
+        run: |
+          python3 -B tools/qa/stock-install-gates.py
+          python3 -B tools/qa/test-installed-app-transport.py
+          python3 -B tools/qa/test-installed-browser.py
+          python3 -B tools/qa/stock-desktop-gui.py
+          python3 -B tools/qa/test-stock-oobe-ui.py
+          python3 -B tools/qa/test-stock-oobe-dwell.py
+
+      - name: Build through the repository pipeline without release credentials
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/ming-image-qa"
+          docker run --rm --privileged \
+            -v "$base/source:/source:ro" -v "$base/input:/input:ro" \
+            -v "$base/work:/var/tmp/ming-os-build" -v "$base/output:/output" \
+            -e "QA_SOURCE=$CANDIDATE_SOURCE" -e OFFICE_VERSION -e OFFICE_SHA256 \
+            "$DEBIAN_IMAGE" bash -euo pipefail -c '
+              test "$(sed -n "s/^VERSION_CODENAME=//p" /etc/os-release)" = trixie
+              apt-get -o APT::Update::Error-Mode=any update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates python3 unzip dpkg-dev
+              git config --global --add safe.directory /source
+              test "$(git -C /source rev-parse HEAD)" = "$QA_SOURCE"
+              cd /source
+              export SOURCE_DATE_EPOCH=1796525064
+              bash apps/papyrus/build-workbench-deb.sh --version "$OFFICE_VERSION" /input/python_pptx-1.0.2-py3-none-any.whl /tmp/workbench
+              unset SOURCE_DATE_EPOCH
+              export MING_QA_OFFICE_DEB="/tmp/workbench/ming-papyrus-workbench_${OFFICE_VERSION}_all.deb"
+              printf "%s  %s\n" "$OFFICE_SHA256" "$MING_QA_OFFICE_DEB" | sha256sum --check --strict
+              export MING_QA_OFFICE_SHA256="$OFFICE_SHA256" MING_QA_OFFICE_VERSION="$OFFICE_VERSION"
+              export MING_SKIP_XIAHAI=1 MING_CLEAN_ISO_WORKDIR=1 MING_OUTPUT_DIR=/output
+              bash build_onion_os.sh --profile fast-test --fresh
+            '
+          (cd "$base/output" && sha256sum --check --strict SHA256SUMS)
+          python3 - "$base/output" <<'PY'
+          import json, os, sys
+          from pathlib import Path
+          d = Path(sys.argv[1])
+          receipt, = d.glob("*.build.json")
+          r = json.loads(receipt.read_text())
+          assert r["profile"] == "fast-test" and r["release_eligible"] is False
+          assert r["source_commit"] == os.environ["CANDIDATE_SOURCE"]
+          assert r["qa_office_package_version"] == os.environ["OFFICE_VERSION"]
+          assert r["qa_office_package_sha256"] == os.environ["OFFICE_SHA256"]
+          assert r["xiahai_included"] is False
+          print(json.dumps(r, sort_keys=True))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              print("### Verified internal ISO checksum and build receipt", file=f)
+              print(f"Source: `{r['source_commit']}`  ", file=f)
+              print(f"SHA-256: `{r['iso_sha256']}`", file=f)
+          PY
+
+      - name: Verify candidate really boots in an offline UEFI 4 GiB VM
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/ming-image-qa"
+          shopt -s nullglob
+          files=("$base/output"/*.iso)
+          test "${#files[@]}" -eq 1
+          python3 tools/qa/ming-fast-test-live.py "${files[0]}" "$base/live"
+
+      - name: Stock graphical installation and unplugged UEFI cold boot at 4 GiB
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/ming-image-qa"
+          test "$(df -B1 --output=avail "$base" | tail -1)" -ge 9500000000
+          shopt -s nullglob
+          images=("$base/output"/*.iso)
+          receipts=("$base/output"/*.build.json)
+          test "${#images[@]}" -eq 1
+          test "${#receipts[@]}" -eq 1
+          iso_sha=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["iso_sha256"])' "${receipts[0]}")
+          python3 tools/qa/stock-install-runner.py "${images[0]}" "$base/stock-install" "$iso_sha" --stock-gui

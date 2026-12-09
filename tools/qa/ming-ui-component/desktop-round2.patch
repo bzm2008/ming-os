@@ -1,0 +1,281 @@
+--- a/assets/ming-taskbar.py
++++ b/assets/ming-taskbar.py
+@@ -129,7 +129,8 @@
+ def load_dock_tokens():
+     tokens = {"surface_elevated":"#FBFDFB", "surface_subtle":"#EEF5F1", "text":"#1B2320",
+               "muted":"#5B6B64", "accent_strong":"#1F7668", "border":"#D7E4DE",
+-              "focus_ring":"#187566", "radius_control":"10px", "type_caption":"12px"}
++              "focus_ring":"#187566", "radius_control":"10px", "type_caption":"12px",
++              "on_action":"#FFFFFF", "action_hover":"#185C52"}
+     for path in (pathlib.Path(__file__).with_name("ming-ui-tokens.py"), pathlib.Path("/usr/local/lib/ming-os/ming-ui-tokens.py")):
+         if not path.is_file():
+             continue
+@@ -367,16 +368,45 @@
+             border-radius: {radius}px; box-shadow: {shadow}; padding: 6px 10px; }}
+         #ming-taskbar button {{ color: {text}; background: transparent; border: 0; border-radius: {radius_control};
+             padding: 5px 6px; min-width: 24px; min-height: 28px; }}
+-        #ming-taskbar button:hover, #ming-taskbar button:focus {{ background: rgba(47,138,125,0.16); }}
+-        #ming-taskbar button:focus {{ box-shadow: inset 0 0 0 2px {focus_ring}; }}
+-        #ming-taskbar button.taskbar-starting, #ming-taskbar button.taskbar-window {{
+-            background: rgba(47,138,125,0.10);
++        #ming-taskbar button:hover {{
++            background: alpha({accent_strong}, 0.14);
++        }}
++        #ming-taskbar button.taskbar-launcher {{
++            background: {accent_strong}; color: {on_action};
++        }}
++        #ming-taskbar button.taskbar-launcher:hover {{
++            background: {action_hover};
++        }}
++        #ming-taskbar button.taskbar-shortcut {{
++            color: {accent_strong};
++        }}
++        #ming-taskbar button.taskbar-overflow {{
++            background: alpha({accent_strong}, 0.08); color: {accent_strong};
++        }}
++        #ming-taskbar button.taskbar-overflow:hover {{
++            background: alpha({accent_strong}, 0.16);
++        }}
++        #ming-taskbar button.taskbar-window {{
++            background: alpha({accent_strong}, 0.08);
++            box-shadow: inset 0 -2px alpha({accent_strong}, 0.60);
++        }}
++        #ming-taskbar button.taskbar-window:hover, #ming-taskbar button:checked {{
++            background: alpha({accent_strong}, 0.17);
++        }}
++        #ming-taskbar button.taskbar-starting {{
++            background: alpha({accent_strong}, 0.20);
++            color: {text}; box-shadow: inset 0 -2px {accent_strong};
++        }}
++        #ming-taskbar button:focus, #ming-taskbar button.taskbar-window:focus,
++        #ming-taskbar button.taskbar-starting:focus {{
++            box-shadow: inset 0 0 0 2px {focus_ring};
++        }}
++        #ming-taskbar button.taskbar-launcher:focus {{
++            box-shadow: inset 0 0 0 2px {on_action};
+         }}
+-        #ming-taskbar button.taskbar-starting {{ box-shadow: inset 0 -2px {accent_strong}; }}
+-        #ming-taskbar button:checked {{ background: rgba(47,138,125,0.23); }}
+         #ming-taskbar .taskbar-label {{ color: {text}; font-size: {type_caption}; }}
+         #ming-taskbar .taskbar-status {{ color: {muted}; font-size: {type_caption}; }}
+-        #ming-taskbar .taskbar-divider {{ color: rgba(47,138,125,0.44); }}
++        #ming-taskbar .taskbar-clock {{ color: {text}; font-weight: 700; }}
+         """.format(**(self.ui_tokens | {"surface": surface, "shadow": shadow, "radius": CORNER_RADIUS if cairo else 0}))
+ 
+     def _on_realize(self, _widget):
+@@ -446,6 +476,7 @@
+         if not Gtk.IconTheme.get_default().has_icon("ming-os-menu"):
+             image = self.menu_button.get_child().get_children()[0]
+             image.set_from_icon_name("open-menu-symbolic", Gtk.IconSize.BUTTON)
++        self.menu_button.get_style_context().add_class("taskbar-launcher")
+         root.pack_start(self.menu_button, False, False, 0)
+         self.search_button = self._button("", "system-search-symbolic", self._open_drawer, "搜索应用")
+         root.pack_start(self.search_button, False, False, 0)
+@@ -453,15 +484,18 @@
+         self.app_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+         root.pack_start(self.app_box, False, False, 0)
+         self.more_apps_button = self._button("", "view-more-symbolic", self._show_more_apps, "更多固定应用")
++        self.more_apps_button.get_style_context().add_class("taskbar-overflow")
+         root.pack_start(self.more_apps_button, False, False, 0)
+         self.window_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+         root.pack_start(self.window_box, False, False, 0)
+         self.windows_button = self._button("", "view-list-symbolic", self._show_window_menu, "运行中的窗口")
++        self.windows_button.get_style_context().add_class("taskbar-overflow")
+         root.pack_start(self.windows_button, False, False, 0)
+ 
+         self.status_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+         root.pack_end(self.status_box, False, False, 0)
+         self.quick_button = self._button("", "preferences-system-symbolic", self._show_quick_settings, "快速设置")
++        self.quick_button.get_style_context().add_class("taskbar-shortcut")
+         self.status_box.pack_start(self.quick_button, False, False, 0)
+         self._status_labels["network"] = self._status_label("网络")
+         self._status_labels["audio"] = self._status_label("音量")
+@@ -470,6 +504,7 @@
+             self.status_box.pack_start(label, False, False, 0)
+         self.clock = Gtk.Label(label="--:--")
+         self.clock.get_style_context().add_class("taskbar-status")
++        self.clock.get_style_context().add_class("taskbar-clock")
+         self.status_box.pack_end(self.clock, False, False, 2)
+         self.refresh_apps()
+         self.refresh_windows()
+@@ -723,14 +758,33 @@
+             self._leave_keyboard_mode()
+         return False
+ 
++    def _keyboard_controls(self):
++        ordered = [self.menu_button, self.search_button, *self._app_buttons,
++                   self.more_apps_button, *self._window_buttons,
++                   self.windows_button, self.quick_button]
++        return [button for button in ordered if button.get_visible() and button.is_sensitive()]
++
+     def _on_key_press(self, _window, event):
+-        if self._keyboard_mode and event.keyval == Gdk.KEY_Escape:
++        if not self._keyboard_mode:
++            return False
++        if event.keyval == Gdk.KEY_Escape:
+             self._leave_keyboard_mode(restore=True)
+             return True
+-        if self._keyboard_mode and event.keyval in (Gdk.KEY_Left, Gdk.KEY_Right):
+-            direction = Gtk.DirectionType.LEFT if event.keyval == Gdk.KEY_Left else Gtk.DirectionType.RIGHT
+-            return self.child_focus(direction)
+-        return False
++        controls = self._keyboard_controls()
++        if not controls:
++            return False
++        if event.keyval == Gdk.KEY_Home:
++            controls[0].grab_focus()
++        elif event.keyval == Gdk.KEY_End:
++            controls[-1].grab_focus()
++        elif event.keyval in (Gdk.KEY_Left, Gdk.KEY_Right):
++            current = self.get_focus()
++            step = -1 if event.keyval == Gdk.KEY_Left else 1
++            index = controls.index(current) if current in controls else (-1 if step > 0 else 0)
++            controls[(index + step) % len(controls)].grab_focus()
++        else:
++            return False
++        return True
+ 
+     def _on_destroy(self, _widget):
+         self._destroyed = True
+--- a/assets/ming-phone-desktop.py
++++ b/assets/ming-phone-desktop.py
+@@ -507,19 +507,31 @@
+ .ming-glance {
+     background-color: __MING_SURFACE_ELEVATED__;
+     border: 1px solid __MING_BORDER__; border-radius: __MING_RADIUS_CARD__;
+-    padding: 4px 8px; color: __MING_TEXT__;
++    padding: 5px 8px; color: __MING_TEXT__;
++}
++.ming-glance-clock {
++    color: __MING_ACCENT_STRONG__; font-size: __MING_TYPE_TITLE__; font-weight: 700;
+ }
+-.ming-glance-clock { font-size: __MING_TYPE_TITLE__; font-weight: 700; }
+ .ming-glance-caption { color: __MING_MUTED__; font-size: __MING_TYPE_CAPTION__; }
+ .ming-glance button {
+     min-width: 28px; min-height: 28px; padding: 1px 5px;
+     color: __MING_TEXT__; background: __MING_SURFACE_SUBTLE__;
+     border: 0; border-radius: __MING_RADIUS_CONTROL__;
+ }
+-.ming-glance button:hover { background: alpha(__MING_ACCENT__, 0.20); }
++.ming-glance button.ming-glance-shortcut {
++    background: transparent; color: __MING_ACCENT_STRONG__;
++}
++.ming-glance button.ming-glance-shortcut:hover, .ming-glance button:hover {
++    background: alpha(__MING_ACCENT__, 0.18);
++}
+ .ming-glance button:focus { box-shadow: inset 0 0 0 2px __MING_FOCUS_RING__; }
+ .ming-desktop-dark .ming-glance { background: #202C28; border-color: #446358; color: #F3F8F5; }
+ .ming-desktop-dark .ming-glance button { background: #31453D; color: #F3F8F5; }
++.ming-desktop-dark .ming-glance-clock, .ming-desktop-dark .ming-glance button.ming-glance-shortcut { color: #9EF0D6; }
++.ming-desktop-dark .ming-glance button.ming-glance-shortcut { background: #2B3934; }
++.ming-desktop-dark .ming-glance button:hover,
++.ming-desktop-dark .ming-glance button.ming-glance-shortcut:hover { background: #3C5249; }
++.ming-desktop-dark .ming-glance button:focus { box-shadow: inset 0 0 0 2px #9EF0D6; }
+ .ming-desktop-dark .ming-glance-caption { color: #C7D9D0; }
+ .clock-widget {
+   border-radius: 14px;
+@@ -2571,16 +2583,21 @@
+         self.day.set_ellipsize(Pango.EllipsizeMode.END)
+         self.day.get_style_context().add_class("ming-glance-caption")
+         top.pack_start(self.day, True, True, 0)
++        # Group shortcut targets visually without shrinking the hit areas.
++        shortcuts = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
++        shortcuts.set_valign(Gtk.Align.CENTER)
++        top.pack_end(shortcuts, False, False, 0)
+         for label, icon, identifier in (
+             ("系统设置", "preferences-system-symbolic", "ming-settings.desktop"),
+             ("文件管理", "system-file-manager-symbolic", "ming-files.desktop"),
+             ("铭录截图与录屏", "camera-photo-symbolic", "ming-recorder.desktop"),
+         ):
+             button = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
++            button.get_style_context().add_class("ming-glance-shortcut")
+             button.set_tooltip_text(label)
+             button.get_accessible().set_name(label)
+             button.connect("clicked", lambda _button, app=identifier: self.launch_desktop_entry(app))
+-            top.pack_start(button, False, False, 0)
++            shortcuts.pack_start(button, False, False, 0)
+         self.weather_button = Gtk.Button()
+         self.weather_button.set_tooltip_text("设置联网天气")
+         self.weather_button.get_accessible().set_name("天气设置与更新")
+--- /dev/null
++++ b/tests/test_desktop_polish.py
+@@ -0,0 +1,79 @@
++"""Guard the Dock's accessible navigation and actual parsed GTK3 CSS."""
++import ast
++import importlib.util
++from pathlib import Path
++import types
++import unittest
++from unittest.mock import Mock
++
++ROOT = Path(__file__).resolve().parents[1]
++spec = importlib.util.spec_from_file_location("ming_taskbar", ROOT / "assets/ming-taskbar.py")
++try:
++    shell = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(shell)
++except ImportError:
++    shell = None
++
++
++class Button:
++    def __init__(self, owner, visible=True, enabled=True):
++        self.owner, self.visible, self.enabled = owner, visible, enabled
++
++    def get_visible(self):
++        return self.visible
++
++    def is_sensitive(self):
++        return self.enabled
++
++    def grab_focus(self):
++        self.owner.current = self
++
++
++@unittest.skipUnless(shell, "GTK3 Python runtime unavailable")
++class DesktopPolish(unittest.TestCase):
++    def test_css_provider_parses_both_dock_modes_and_shared_tokens(self):
++        tokens = shell.load_dock_tokens()
++        for low in (False, True):
++            css = shell.MingTaskbar._css(types.SimpleNamespace(low_resource=low, ui_tokens=tokens))
++            provider = shell.Gtk.CssProvider()
++            provider.load_from_data(css.encode())
++            self.assertIn("button.taskbar-launcher:focus", css)
++            self.assertIn(tokens["on_action"], css)
++            self.assertIn("button.taskbar-window:focus", css)
++
++    def test_dock_focus_skips_hidden_disabled_and_wraps(self):
++        dock = types.SimpleNamespace(_keyboard_mode=True)
++        menu, search, pin, overflow, window, window_list, quick = [Button(dock) for _ in range(7)]
++        search.visible = False
++        window.enabled = False
++        dock.menu_button, dock.search_button, dock._app_buttons = menu, search, [pin]
++        dock.more_apps_button, dock._window_buttons = overflow, [window]
++        dock.windows_button, dock.quick_button = window_list, quick
++        dock.current = menu
++        dock.get_focus = lambda: dock.current
++        dock._keyboard_controls = lambda: shell.MingTaskbar._keyboard_controls(dock)
++        dock._leave_keyboard_mode = Mock()
++        for key, expected in ((shell.Gdk.KEY_Right, pin), (shell.Gdk.KEY_End, quick),
++                              (shell.Gdk.KEY_Right, menu), (shell.Gdk.KEY_Left, quick),
++                              (shell.Gdk.KEY_Home, menu)):
++            self.assertTrue(shell.MingTaskbar._on_key_press(dock, None, types.SimpleNamespace(keyval=key)))
++            self.assertIs(dock.current, expected)
++        self.assertTrue(shell.MingTaskbar._on_key_press(dock, None, types.SimpleNamespace(keyval=shell.Gdk.KEY_Escape)))
++        dock._leave_keyboard_mode.assert_called_once_with(restore=True)
++
++    def test_glance_styles_do_not_replace_weather_status_or_action(self):
++        source = (ROOT / "assets/ming-phone-desktop.py").read_text()
++        self.assertEqual(source.count('add_class("ming-glance-shortcut")'), 1)
++        self.assertIn("self.weather_button.connect(\"clicked\", self.configure_weather)", source)
++        self.assertIn("self.day.set_ellipsize(Pango.EllipsizeMode.END)", source)
++        css_binding = next(node for node in ast.parse(source).body if isinstance(node, ast.Assign)
++                           and any(getattr(target, "id", None) == "CSS" for target in node.targets))
++        css = ast.literal_eval(css_binding.value)
++        for key, value in shell.load_dock_tokens().items():
++            css = css.replace(f"__MING_{key.upper()}__".encode(), str(value).encode())
++        self.assertNotIn(b"__MING_", css)
++        shell.Gtk.CssProvider().load_from_data(css)
++
++
++if __name__ == "__main__":
++    unittest.main()

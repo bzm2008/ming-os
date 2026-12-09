@@ -1,0 +1,470 @@
+diff --git a/apps/ming-agent/android/app/src/main/kotlin/systems/ming/assistant/MainActivity.kt b/apps/ming-agent/android/app/src/main/kotlin/systems/ming/assistant/MainActivity.kt
+index adea195..8b78d67 100644
+--- a/apps/ming-agent/android/app/src/main/kotlin/systems/ming/assistant/MainActivity.kt
++++ b/apps/ming-agent/android/app/src/main/kotlin/systems/ming/assistant/MainActivity.kt
+@@ -222,7 +222,7 @@ class MainActivity : AppCompatActivity() {
+ 
+     private fun applyFontSize() {
+         val titleSize = dimenSp(R.dimen.ming_type_title)
+-        val statusSize = if (largeFont) 15f else 13f
++        val statusSize = dimenSp(R.dimen.ming_type_label)
+         val captionSize = dimenSp(R.dimen.ming_type_caption)
+         val bodySize = dimenSp(R.dimen.ming_type_body)
+         titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, titleSize)
+diff --git a/apps/ming-agent/android/app/src/main/res/drawable/ming_input.xml b/apps/ming-agent/android/app/src/main/res/drawable/ming_input.xml
+index 272da6a..82ca65f 100644
+--- a/apps/ming-agent/android/app/src/main/res/drawable/ming_input.xml
++++ b/apps/ming-agent/android/app/src/main/res/drawable/ming_input.xml
+@@ -10,7 +10,7 @@
+         <shape>
+             <solid android:color="@color/ming_surface" />
+             <corners android:radius="@dimen/ming_radius_control" />
+-            <stroke android:width="1dp" android:color="@color/ming_border_strong" />
++            <stroke android:width="1dp" android:color="@color/ming_field_border" />
+         </shape>
+     </item>
+ </selector>
+diff --git a/apps/ming-agent/android/app/src/main/res/layout/activity_main.xml b/apps/ming-agent/android/app/src/main/res/layout/activity_main.xml
+index 809b3fc..a7c436c 100644
+--- a/apps/ming-agent/android/app/src/main/res/layout/activity_main.xml
++++ b/apps/ming-agent/android/app/src/main/res/layout/activity_main.xml
+@@ -34,7 +34,7 @@
+                 android:paddingTop="2dp"
+                 android:text="未连接"
+                 android:textColor="@color/ming_muted"
+-                android:textSize="13sp" />
++                android:textSize="@dimen/ming_type_label" />
+             <TextView
+                 android:id="@+id/hostStatus"
+                 android:layout_width="match_parent"
+@@ -74,14 +74,18 @@
+         android:paddingBottom="6dp">
+         <Button
+             android:id="@+id/login"
+-            android:layout_width="wrap_content"
++            android:layout_width="0dp"
++            android:layout_weight="1"
++            android:breakStrategy="balanced"
+             android:layout_height="wrap_content"
+             android:minHeight="@dimen/ming_control_touch"
+             android:text="登录 SCA"
+             android:textAllCaps="false" />
+         <Button
+             android:id="@+id/reconnect"
+-            android:layout_width="wrap_content"
++            android:layout_width="0dp"
++            android:layout_weight="1"
++            android:breakStrategy="balanced"
+             android:layout_height="wrap_content"
+             android:minHeight="@dimen/ming_control_touch"
+             android:text="重新连接"
+@@ -89,7 +93,9 @@
+             android:visibility="gone" />
+         <Button
+             android:id="@+id/logout"
+-            android:layout_width="wrap_content"
++            android:layout_width="0dp"
++            android:layout_weight="1"
++            android:breakStrategy="balanced"
+             android:layout_height="wrap_content"
+             android:minHeight="@dimen/ming_control_touch"
+             android:text="退出账户"
+@@ -117,7 +123,7 @@
+                 android:layout_weight="1"
+                 android:text="登录后查看主站账户、套餐与用量"
+                 android:textColor="@color/ming_text"
+-                android:textSize="13sp"
++                android:textSize="@dimen/ming_type_label"
+                 android:textStyle="bold" />
+             <Button
+                 android:id="@+id/refreshUsage"
+@@ -191,14 +197,18 @@
+             android:textAllCaps="false" />
+         <Button
+             android:id="@+id/newSession"
+-            android:layout_width="wrap_content"
++            android:layout_width="0dp"
++            android:layout_weight="1"
++            android:breakStrategy="balanced"
+             android:layout_height="wrap_content"
+             android:minHeight="@dimen/ming_control_touch"
+             android:text="新对话"
+             android:textAllCaps="false" />
+         <Button
+             android:id="@+id/stop"
+-            android:layout_width="wrap_content"
++            android:layout_width="0dp"
++            android:layout_weight="1"
++            android:breakStrategy="balanced"
+             android:layout_height="wrap_content"
+             android:enabled="false"
+             android:minHeight="@dimen/ming_control_touch"
+@@ -215,7 +225,7 @@
+         android:paddingHorizontal="10dp"
+         android:paddingVertical="6dp"
+         android:textColor="@color/ming_accent_strong"
+-        android:textSize="13sp"
++        android:textSize="@dimen/ming_type_label"
+         android:visibility="gone" />
+ 
+     <ScrollView
+@@ -241,7 +251,7 @@
+         android:paddingHorizontal="10dp"
+         android:paddingVertical="6dp"
+         android:textColor="@color/ming_danger_text"
+-        android:textSize="13sp"
++        android:textSize="@dimen/ming_type_label"
+         android:visibility="gone" />
+ 
+     <LinearLayout
+@@ -254,6 +264,7 @@
+         <EditText
+             android:id="@+id/message"
+             android:background="@drawable/ming_input"
++            android:minHeight="@dimen/ming_control_touch"
+             android:padding="@dimen/ming_space_sm"
+             android:layout_width="0dp"
+             android:layout_height="wrap_content"
+diff --git a/apps/ming-agent/android/app/src/main/res/values/ming_mint.xml b/apps/ming-agent/android/app/src/main/res/values/ming_mint.xml
+index 7e98e1d..46ce0bc 100644
+--- a/apps/ming-agent/android/app/src/main/res/values/ming_mint.xml
++++ b/apps/ming-agent/android/app/src/main/res/values/ming_mint.xml
+@@ -9,6 +9,7 @@
+     <color name="ming_muted">#5B6B64</color>
+     <color name="ming_border">#D7E4DE</color>
+     <color name="ming_border_strong">#ACBCB4</color>
++    <color name="ming_field_border">#778B81</color>
+     <color name="ming_accent">#2F8A7D</color>
+     <color name="ming_accent_strong">#1F7668</color>
+     <color name="ming_action_hover">#185C52</color>
+@@ -35,6 +36,7 @@
+     <dimen name="ming_control_desktop">40dp</dimen>
+     <dimen name="ming_control_touch">48dp</dimen>
+     <dimen name="ming_type_caption">12sp</dimen>
++    <dimen name="ming_type_label">14sp</dimen>
+     <dimen name="ming_type_body">16sp</dimen>
+     <dimen name="ming_type_title">20sp</dimen>
+ </resources>
+diff --git a/apps/ming-agent/android/app/src/main/res/values/styles.xml b/apps/ming-agent/android/app/src/main/res/values/styles.xml
+index 1e318e1..b2d7993 100644
+--- a/apps/ming-agent/android/app/src/main/res/values/styles.xml
++++ b/apps/ming-agent/android/app/src/main/res/values/styles.xml
+@@ -17,6 +17,7 @@
+         <item name="android:paddingLeft">@dimen/ming_space_sm</item>
+         <item name="android:paddingRight">@dimen/ming_space_sm</item>
+         <item name="android:stateListAnimator">@null</item>
++        <item name="android:textSize">@dimen/ming_type_label</item>
+         <item name="android:textAllCaps">false</item>
+     </style>
+     <style name="Widget.Ming.Button.Primary" parent="Widget.Ming.Button">
+diff --git a/apps/ming-agent/app-chat/settings.css b/apps/ming-agent/app-chat/settings.css
+index c6dce51..83de22e 100644
+--- a/apps/ming-agent/app-chat/settings.css
++++ b/apps/ming-agent/app-chat/settings.css
+@@ -146,3 +146,61 @@
+ .catalog-tools { display: grid; gap: .25rem; margin-top: .5rem; padding-top: .5rem; border-top: 1px solid var(--line); }
+ .catalog-tool { padding: .35rem .45rem; background: var(--shell); border-radius: .35rem; font-size: .74rem; overflow-wrap: anywhere; }
+ @media (max-width: 620px) { .connector-catalog { grid-template-columns: 1fr; } }
++
++
++/* Shared form chrome, including the dialog that opens from the main header. */
++#settings-button {
++  inline-size: var(--ming-control-desktop);
++  min-block-size: var(--ming-control-desktop);
++  border-radius: var(--ming-radius-control);
++}
++.settings-dialog { border-radius: var(--ming-radius-card); }
++.settings-tabs { gap: var(--ming-space-xs); min-width: 0; }
++.settings-tabs button, .settings-field input, .settings-field select, .settings-field textarea,
++.settings-search, .memory-edit textarea, .connector-test input, .catalog-controls select {
++  border-radius: var(--ming-radius-control);
++  min-block-size: var(--ming-control-desktop);
++  font-size: var(--ming-type-label);
++}
++.settings-field input, .settings-field select, .settings-field textarea, .settings-search,
++.memory-edit textarea, .connector-test input, .catalog-controls select {
++  border-color: var(--ming-field-border);
++}
++.settings-tabs button, .settings-dialog .dialog-action {
++  min-inline-size: 0; overflow-wrap: anywhere; white-space: normal;
++}
++.settings-dialog :is(button, input, select, textarea, summary):focus-visible {
++  outline: 2px solid var(--ming-focus-ring); outline-offset: 2px;
++}
++.settings-intro, .memory-row, .connector-card, .connector-tile, .catalog-card {
++  border-radius: var(--ming-radius-card);
++}
++@media (max-width: 42rem), (pointer: coarse) {
++  #settings-button { inline-size: var(--ming-control-touch); min-block-size: var(--ming-control-touch); }
++  .settings-tabs button, .settings-field input, .settings-field select,
++  .settings-search, .connector-test input, .catalog-controls select, .settings-switch {
++    min-block-size: var(--ming-control-touch);
++  }
++}
++@media (max-width: 42rem) {
++  .settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
++  .settings-tabs {
++    grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row;
++    border-inline-end: 0; border-block-end: 1px solid var(--line);
++    padding: var(--ming-space-xs) var(--ming-space-sm);
++  }
++  .catalog-controls { grid-template-columns: minmax(0, 1fr); }
++  .settings-panel { padding: var(--ming-space-md); }
++  .settings-tabs button { text-align: center; }
++}
++@media (max-height: 30rem) {
++  .settings-tabs { max-block-size: 30vh; overflow: auto; }
++}
++@media (forced-colors: active) {
++  .settings-dialog :is(button, input, select, textarea, summary):focus-visible,
++  .settings-switch input:focus-visible + .switch-track { outline-color: Highlight; }
++  .switch-track { forced-color-adjust: none; background: Canvas; border: 1px solid ButtonText; }
++  .switch-track::after { background: ButtonText; box-shadow: none; }
++  .settings-switch input:checked + .switch-track { background: Highlight; border-color: Highlight; }
++  .settings-switch input:checked + .switch-track::after { background: HighlightText; }
++}
+diff --git a/apps/ming-agent/app-chat/styles.css b/apps/ming-agent/app-chat/styles.css
+index fd47c11..4b3db03 100644
+--- a/apps/ming-agent/app-chat/styles.css
++++ b/apps/ming-agent/app-chat/styles.css
+@@ -10,6 +10,7 @@
+   --ming-muted: #5B6B64;
+   --ming-border: #D7E4DE;
+   --ming-border-strong: #ACBCB4;
++  --ming-field-border: #778B81;
+   --ming-accent: #2F8A7D;
+   --ming-accent-strong: #1F7668;
+   --ming-action-hover: #185C52;
+@@ -36,6 +37,7 @@
+   --ming-control-desktop: 2.5rem;
+   --ming-control-touch: 3rem;
+   --ming-type-caption: 0.75rem;
++  --ming-type-label: 0.875rem;
+   --ming-type-body: 1rem;
+   --ming-type-title: 1.25rem;
+   --shell: var(--ming-canvas);
+diff --git a/apps/ming-browser/extension/sidebar/sidebar.css b/apps/ming-browser/extension/sidebar/sidebar.css
+index a68786d..68cfa0e 100644
+--- a/apps/ming-browser/extension/sidebar/sidebar.css
++++ b/apps/ming-browser/extension/sidebar/sidebar.css
+@@ -9,6 +9,7 @@
+   --ming-muted: #5B6B64;
+   --ming-border: #D7E4DE;
+   --ming-border-strong: #ACBCB4;
++  --ming-field-border: #778B81;
+   --ming-accent: #2F8A7D;
+   --ming-accent-strong: #1F7668;
+   --ming-action-hover: #185C52;
+@@ -35,6 +36,7 @@
+   --ming-control-desktop: 2.5rem;
+   --ming-control-touch: 3rem;
+   --ming-type-caption: 0.75rem;
++  --ming-type-label: 0.875rem;
+   --ming-type-body: 1rem;
+   --ming-type-title: 1.25rem;
+   /* MING MINT GENERATED END */
+@@ -47,7 +49,7 @@
+   --accent: light-dark(var(--ming-accent-strong), #98e6cc);
+   --on-accent: light-dark(var(--ming-on-action), #0f2823);
+   --border: light-dark(var(--ming-border), #40565a);
+-  --control-border: light-dark(color-mix(in srgb, var(--ming-border-strong) 65%, var(--ming-muted)), #829da1);
++  --control-border: light-dark(var(--ming-field-border), #829da1);
+   --tint: light-dark(var(--ming-surface-subtle), #244b43);
+   --wash: light-dark(var(--ming-surface-elevated), #243b43);
+   --error: light-dark(var(--ming-danger-text), #ffb8a1);
+diff --git a/apps/ming-browser/extension/start/start.css b/apps/ming-browser/extension/start/start.css
+index 8b0a659..ff80862 100644
+--- a/apps/ming-browser/extension/start/start.css
++++ b/apps/ming-browser/extension/start/start.css
+@@ -8,6 +8,7 @@
+   --ming-muted: #5B6B64;
+   --ming-border: #D7E4DE;
+   --ming-border-strong: #ACBCB4;
++  --ming-field-border: #778B81;
+   --ming-accent: #2F8A7D;
+   --ming-accent-strong: #1F7668;
+   --ming-action-hover: #185C52;
+@@ -34,6 +35,7 @@
+   --ming-control-desktop: 2.5rem;
+   --ming-control-touch: 3rem;
+   --ming-type-caption: 0.75rem;
++  --ming-type-label: 0.875rem;
+   --ming-type-body: 1rem;
+   --ming-type-title: 1.25rem;
+   /* MING MINT GENERATED END */
+@@ -46,7 +48,7 @@
+   --wash: light-dark(var(--ming-surface-subtle),#25403b);
+   --card: light-dark(var(--ming-surface),#1f3036);
+   --line: light-dark(var(--ming-border),#496169);
+-  --field: light-dark(color-mix(in srgb, var(--ming-border-strong) 65%, var(--ming-muted)),#90adb3);
++  --field: light-dark(var(--ming-field-border),#90adb3);
+   font: 16px/1.5 system-ui, "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+   --focus: light-dark(var(--ming-focus-ring), #9ce7d4);
+ }
+diff --git a/apps/papyrus/design-studio/static/studio.css b/apps/papyrus/design-studio/static/studio.css
+index 53c59c9..66c3a47 100644
+--- a/apps/papyrus/design-studio/static/studio.css
++++ b/apps/papyrus/design-studio/static/studio.css
+@@ -9,6 +9,7 @@
+   --ming-muted: #5B6B64;
+   --ming-border: #D7E4DE;
+   --ming-border-strong: #ACBCB4;
++  --ming-field-border: #778B81;
+   --ming-accent: #2F8A7D;
+   --ming-accent-strong: #1F7668;
+   --ming-action-hover: #185C52;
+@@ -35,6 +36,7 @@
+   --ming-control-desktop: 2.5rem;
+   --ming-control-touch: 3rem;
+   --ming-type-caption: 0.75rem;
++  --ming-type-label: 0.875rem;
+   --ming-type-body: 1rem;
+   --ming-type-title: 1.25rem;
+   /* MING MINT GENERATED END */
+@@ -74,7 +76,7 @@ dialog{border:1px solid #d3e1d5;border-radius:16px;padding:22px;min-width:min(47
+ }
+ .quick, .cards, .edit-layout { gap: var(--ming-space-md); }
+ .composer, .chat-input, .detail input:not([type=color]), .detail textarea, .detail select {
+-  border-color: color-mix(in srgb, var(--ming-border-strong) 65%, var(--ming-muted)); border-radius: var(--ming-radius-control);
++  border-color: var(--ming-field-border); border-radius: var(--ming-radius-control);
+ }
+ .composer:focus-within, .chat-input:focus-within {
+   outline: 2px solid var(--ming-focus-ring); outline-offset: 2px;
+diff --git a/assets/ming-settings.py b/assets/ming-settings.py
+index af2ada3..0e9c43e 100644
+--- a/assets/ming-settings.py
++++ b/assets/ming-settings.py
+@@ -47,7 +47,7 @@ DEFAULT_ADAPTER_TOKENS = {
+     "warning": "#B7791F", "danger": "#C24B4B", "focus": "#3AAE99",
+     "border": "#D7E4DE", "shadow": "#17483C",
+     "on_action": "#FFFFFF", "action_hover": "#185C52", "focus_ring": "#187566",
+-    "type_body": "16px", "space_lg": "16px", "space_xl": "24px",
++    "type_body": "16px", "field_border": "#778B81", "space_lg": "16px", "space_xl": "24px",
+     "space_sm": "8px", "space_xs": "4px", "space_md": "12px",
+     "radius_card": "16px", "radius_control": "10px", "control_desktop": "40px",
+ }
+@@ -1039,6 +1039,7 @@ class MingSettings(Adw.ApplicationWindow):
+         .ming-settings-window entry,
+         .ming-settings-window passwordentry {
+             background: __MING_SURFACE__;
++            border: 1px solid __MING_FIELD_BORDER__;
+             color: __MING_TEXT__;
+             border-radius: __MING_RADIUS_CONTROL__;
+             min-height: __MING_CONTROL_DESKTOP__;
+@@ -1095,6 +1096,7 @@ class MingSettings(Adw.ApplicationWindow):
+ 
+         .ming-settings-window.ming-settings-dark entry,
+         .ming-settings-window.ming-settings-dark passwordentry {
++            border-color: #879D92;
+             background: #202824;
+             color: #E7EEE9;
+         }
+@@ -1169,6 +1171,7 @@ class MingSettings(Adw.ApplicationWindow):
+             ("__MING_TEXT__", "text"),
+             ("__MING_MUTED__", "muted"),
+             ("__MING_BORDER__", "border"),
++            ("__MING_FIELD_BORDER__", "field_border"),
+             ("__MING_FOCUS_RING__", "focus_ring"),
+             ("__MING_TYPE_BODY__", "type_body"),
+             ("__MING_RADIUS_CONTROL__", "radius_control"),
+diff --git a/assets/ming-ui-tokens.py b/assets/ming-ui-tokens.py
+index 33ebc8f..9a1c5c2 100644
+--- a/assets/ming-ui-tokens.py
++++ b/assets/ming-ui-tokens.py
+@@ -10,6 +10,7 @@ TOKENS = {
+     "muted": "#5B6B64",
+     "border": "#D7E4DE",
+     "border_strong": "#ACBCB4",
++    "field_border": "#778B81",
+     "accent": "#2F8A7D",
+     "accent_strong": "#1F7668",
+     "action_hover": "#185C52",
+@@ -36,6 +37,7 @@ TOKENS = {
+     "control_desktop": "40px",
+     "control_touch": "48px",
+     "type_caption": "12px",
++    "type_label": "14px",
+     "type_body": "16px",
+     "type_title": "20px",
+ }
+diff --git a/desktop/design/tokens/ming-mint.json b/desktop/design/tokens/ming-mint.json
+index 5ae5ab8..60d7aa1 100644
+--- a/desktop/design/tokens/ming-mint.json
++++ b/desktop/design/tokens/ming-mint.json
+@@ -2,7 +2,7 @@
+   "colors": {
+     "canvas": "#F4F7F3", "surface": "#FFFFFF", "surface_elevated": "#FBFDFB",
+     "surface_subtle": "#EEF5F1", "text": "#1B2320", "muted": "#5B6B64",
+-    "border": "#D7E4DE", "border_strong": "#ACBCB4",
++    "border": "#D7E4DE", "border_strong": "#ACBCB4", "field_border": "#778B81",
+     "accent": "#2F8A7D", "accent_strong": "#1F7668", "action_hover": "#185C52",
+     "on_action": "#FFFFFF", "focus": "#3AAE99", "focus_ring": "#187566",
+     "success": "#2E8B68", "warning": "#B7791F", "danger": "#C24B4B",
+@@ -15,6 +15,6 @@
+     "space_xl": 24, "space_2xl": 32,
+     "radius_control": 10, "radius_card": 16,
+     "control_desktop": 40, "control_touch": 48,
+-    "type_caption": 12, "type_body": 16, "type_title": 20
++    "type_caption": 12, "type_label": 14, "type_body": 16, "type_title": 20
+   }
+ }
+diff --git a/docs/design/ming-mint-cross-surface.md b/docs/design/ming-mint-cross-surface.md
+index 0209b3e..0ac136d 100644
+--- a/docs/design/ming-mint-cross-surface.md
++++ b/docs/design/ming-mint-cross-surface.md
+@@ -9,7 +9,7 @@
+ | 颜色 | 浅绿灰作底，白色作为主要面板，深绿作为主操作。文字不使用装饰性浅绿。选中、焦点、成功和危险都同时保留图标、文字或轮廓。 |
+ | 间距 | 4 / 8 / 12 / 16 / 24 / 32。卡片内部优先 12 或 16，面板之间 24。 |
+ | 圆角 | 控件 10，卡片 16，仅芯片、头像和指示点使用胶囊或圆形。 |
+-| 文字 | 辅助 12，正文 16，标题 20。允许各端使用原生字体和缩放；移动端以 sp 适配系统设置。 |
++| 文字 | 辅助 12、表单标签 14、正文 16、标题 20。允许各端使用原生字体和缩放；移动端以 sp 适配系统设置。 |
+ | 控件 | 桌面常用按钮基础高度 40；触摸版常用控件高度至少 48。主按钮深绿底白字，键盘焦点清楚，不只靠颜色变化。 |
+ 
+ 颜色和尺寸定义在 `desktop/design/tokens/ming-mint.json`。修改后运行：
+@@ -25,3 +25,5 @@ python3 -m unittest discover -s tests -p 'test_ming_mint_adapters.py'
+ 对照验收：打开「Ming 设置 → 账户」，确认组卡、按钮、输入框和键盘焦点；在铭荼聊天桌面及窄屏中测试侧栏、发送按钮、Tab 与大字体；在原生安卓检查按钮触控、系统大字、输入法和安全区。静态对比检查不能替代真机验证。
+ 
+ 若蘅须分别从新标签页和助手侧栏验收，切换浅色、深色和强制色；Papyrus 在桌面入口点「创作工作台」，验证首页、项目、设计系统、素材库及窄屏中都可访问。
++
++第二轮统一可输入控件的边界和焦点颜色。铭荼窄屏设置按双列换行，保留键盘焦点与强制配色；安卓会话和账户的主操作在窄屏平分可用宽度，长文字可换行，输入框保持 48dp 最小高度。
+diff --git a/tests/test_ming_mint_adapters.py b/tests/test_ming_mint_adapters.py
+index 7dccfba..430d731 100644
+--- a/tests/test_ming_mint_adapters.py
++++ b/tests/test_ming_mint_adapters.py
+@@ -40,6 +40,7 @@ class MingMintAdapters(unittest.TestCase):
+                 self.assertGreaterEqual(contrast(c[fg], c[bg]), 4.5)
+         for bg in ("canvas", "surface", "surface_subtle"):
+             self.assertGreaterEqual(contrast(c["focus_ring"], c[bg]), 3)
++            self.assertGreaterEqual(contrast(c["field_border"], c[bg]), 3)
+ 
+     def test_android_theme_resources_are_closed_and_used_by_real_launch_layout(self):
+         layout = RES / "layout/activity_main.xml"
+@@ -72,6 +73,28 @@ class MingMintAdapters(unittest.TestCase):
+         self.assertIn("prefers-reduced-motion: reduce", css)
+ 
+ 
++    def test_small_settings_dialog_and_android_actions_reflow(self):
++        app = ADAPTERS / "app-chat"
++        markup = (app / "index.html").read_text()
++        css = (app / "settings.css").read_text()
++        self.assertIn('href="./settings.css"', markup)
++        self.assertIn('id="settings-button"', markup)
++        self.assertRegex(css, r"(?s)@media \(max-width: 42rem\).*?repeat\(2, minmax\(0, 1fr\)\)")
++        self.assertIn("forced-colors: active", css)
++        self.assertIn("var(--ming-field-border)", css)
++        action_ids = {"login", "logout", "reconnect", "newSession", "stop"}
++        root = ElementTree.parse(RES / "layout/activity_main.xml").getroot()
++        for button in root.iter("Button"):
++            identifier = button.get(ANDROID_NS + "id", "").removeprefix("@+id/")
++            if identifier not in action_ids:
++                continue
++            action_ids.remove(identifier)
++            self.assertEqual(button.get(ANDROID_NS + "layout_width"), "0dp")
++            self.assertEqual(button.get(ANDROID_NS + "layout_weight"), "1")
++            self.assertEqual(button.get(ANDROID_NS + "breakStrategy"), "balanced")
++            self.assertNotEqual(button.get(ANDROID_NS + "maxLines"), "1")
++        self.assertEqual(action_ids, set())
++
+     def test_ruoheng_and_papyrus_keep_shipped_stylesheet_paths(self):
+         browser = ROOT / "apps/ming-browser"
+         extension = browser / "extension"

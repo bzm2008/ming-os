@@ -108,7 +108,11 @@ class Guest:
             time.sleep(4)
         raise ScreenTimeout(f'{phase}: no confirmed screen match; last OCR: {self.seen[:1600]}')
 
-    def click_label(self,phase,labels,bottom_gate=0,double=False):
+    def click_label(self,phase,labels,bottom_gate=0,double=False,*,press_seconds=0):
+        if press_seconds != 0 and not (
+            phase == 'oobe-name-prompt' and double is False and press_seconds == 0.18
+        ):
+            raise ValueError('Pointer dwell restricted to OOBE name-form confirmation')
         frame=self.out/f'{phase}.ppm'
         w,h=ppm_dimensions(frame)
         env={**os.environ,'OMP_THREAD_LIMIT':'1','OMP_NUM_THREADS':'1'}
@@ -200,9 +204,17 @@ class Guest:
                 {'type':'abs','data':{'axis':'y','value':y}},
                 {'type':'btn','data':{'button':'left','down':True}},
             ])
-            self.qmp.query('input-send-event',events=[
-                {'type':'btn','data':{'button':'left','down':False}},
-            ])
+            try:
+                if press_seconds:
+                    time.sleep(press_seconds)
+            finally:
+                self.qmp.query('input-send-event',events=[
+                    {'type':'btn','data':{'button':'left','down':False}},
+                ])
+            if press_seconds:
+                print('MING_QA_OOBE_INTRO_ACTION '+json.dumps({
+                    'method':'revalidated_mouse_dwell','press_ms':180,'qmp_release_ack':True,
+                }),flush=True)
             if double:
                 time.sleep(0.09)
 

@@ -1,0 +1,776 @@
+--- a/assets/ming-glance-weather.py
++++ b/assets/ming-glance-weather.py
+@@ -1,4 +1,4 @@
+-"""Weather shown from a small, explicitly imported local snapshot only."""
++"""Opt-in city-level weather and private last-observation cache."""
+ import json
+ import math
+ import time
+@@ -41,11 +41,312 @@
+     return value.strip()
+ 
+ 
+-def weather_text(snapshot, now=None):
++def weather_text(snapshot, now=None, status="", cached=False):
+     now = time.time() if now is None else now
+     if not snapshot:
+-        return "点击导入天气 · 不联网"
++        return status or "启用联网天气"
+     old = now - snapshot["observed_at"] >= STALE_SECONDS
+     temp = round(snapshot["temperature_c"])
+     result = f'{snapshot["city"]} · {temp}°C · {snapshot["conditions"]}'
+-    return result + ("（已过时）" if old else "（快照）")
++    return ("已过时 · " if old else "缓存 · " if cached else "") + result
++
++# Public machine-to-machine aviation observations. Never send the raw fix,
++# account identifiers, Wi-Fi lists, or cookies. No external geocoder.
++ENDPOINT = "https://aviationweather.gov/api/site/metar"
++SOURCE = "aviationweather.gov · METAR 地面观测"
++MAX_REPLY = 256 * 1024
++POLL_SECONDS = 60 * 60
++RETRY_SECONDS = 20 * 60
++STATION_LIMIT_KM = 140
++CITIES = {
++    "北京": (40, 116.5), "上海": (31, 121.5), "广州": (23, 113.5),
++    "深圳": (22.5, 114), "杭州": (30.5, 120), "南京": (32, 119),
++    "成都": (30.5, 104), "重庆": (29.5, 106.5), "武汉": (30.5, 114.5),
++    "西安": (34.5, 109), "香港": (22.5, 114), "台北": (25, 121.5),
++    "新加坡": (1.5, 104), "河内": (21, 106), "胡志明市": (11, 106.5),
++}
++PORTAL = "org.freedesktop.portal.Desktop"
++PORTAL_PATH = "/org/freedesktop/portal/desktop"
++LOCATION = "org.freedesktop.portal.Location"
++
++
++def valid_point(lat, lon):
++    return (valid_number(lat) and valid_number(lon)
++            and -90 <= lat <= 90 and -180 <= lon <= 180)
++
++
++def coarse_point(lat, lon):
++    if not valid_point(lat, lon):
++        raise ValueError("定位无效")
++    return round(lat * 2) / 2, round(lon * 2) / 2
++
++
++def query_url(point):
++    import urllib.parse
++
++    lat, lon = coarse_point(*point)
++    # One small query. The API uses latitude, longitude, latitude, longitude.
++    bounds = (max(-90, lat - 1.5), max(-180, lon - 2),
++              min(90, lat + 1.5), min(180, lon + 2))
++    return ENDPOINT + "?" + urllib.parse.urlencode({
++        "format": "json", "bbox": ",".join(format(n, ".1f") for n in bounds)
++    })
++
++
++def distance_km(a, b):
++    lat1, lon1, lat2, lon2 = map(math.radians, a + b)
++    d = math.sin((lat2 - lat1) / 2)**2 + (
++        math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2)**2)
++    return 12742 * math.asin(math.sqrt(min(1, d)))
++
++
++def conditions_text(row):
++    code = row.get("wxString")
++    code = code if isinstance(code, str) else ""
++    for token, name in (
++        ("TS", "雷暴"), ("FZRA", "冻雨"), ("GR", "冰雹"), ("SN", "雪"),
++        ("RA", "雨"), ("DZ", "毛毛雨"), ("FG", "雾"), ("BR", "薄雾"),
++        ("HZ", "霾"), ("DU", "浮尘"), ("FU", "烟"),
++    ):
++        if any(token in part for part in code.split()):
++            return name
++    cover = row.get("cover")
++    if not isinstance(cover, str):
++        cover = ""
++    if not cover and isinstance(row.get("clouds"), list):
++        layers = {"SKC": 0, "CLR": 0, "FEW": 1, "SCT": 2, "BKN": 3, "OVC": 4, "VV": 5}
++        cover = max((c["cover"] for c in row["clouds"]
++                     if isinstance(c, dict) and isinstance(c.get("cover"), str)
++                     and c["cover"] in layers), default="", key=lambda item: layers.get(item, -1))
++    return {"CLR": "晴", "SKC": "晴", "CAVOK": "晴间少云", "FEW": "少云",
++            "SCT": "多云", "BKN": "多云", "OVC": "阴", "VV": "低能见度"}.get(cover, "天气状况未报告")
++
++
++def select_station(rows, point, city=None, now=None):
++    import re
++
++    now = time.time() if now is None else now
++    if not isinstance(rows, list):
++        raise ValueError("天气响应无效")
++    candidates = []
++    for row in rows[:400]:
++        if not isinstance(row, dict):
++            continue
++        station = row.get("icaoId")
++        lat, lon, temp, stamp = (row.get(key) for key in ("lat", "lon", "temp", "obsTime"))
++        if (not isinstance(station, str) or not re.fullmatch("[A-Z0-9]{4}", station)
++                or not valid_point(lat, lon) or not valid_number(temp) or not -120 < temp < 100
++                or not valid_number(stamp) or not now - 86400 <= stamp <= now + 300):
++            continue
++        distance = distance_km(point, (lat, lon))
++        if distance <= STATION_LIMIT_KM:
++            candidates.append((stamp < now - STALE_SECONDS, distance, -stamp, station, row))
++    if not candidates:
++        return None
++    _, _, _, station, row = min(candidates, key=lambda item: item[:4])
++    return {"version": 1, "city": city or f"附近观测站 {station}",
++            "temperature_c": row["temp"], "conditions": conditions_text(row),
++            "source": SOURCE + " " + station, "observed_at": row["obsTime"]}
++
++
++def fetch_observation(point, city=None):
++    import urllib.request
++
++    class NoRedirect(urllib.request.HTTPRedirectHandler):
++        def redirect_request(self, req, fp, code, msg, headers, newurl):
++            return None
++
++    req = urllib.request.Request(query_url(point), headers={
++        "User-Agent": "MingOS-DesktopWeather/1.0 (github.com/bzm2008/ming-os)",
++        "Accept": "application/json", "Accept-Encoding": "identity",
++    })
++    with urllib.request.build_opener(NoRedirect()).open(req, timeout=8) as response:
++        if response.status == 204:
++            return None
++        if response.headers.get_content_type() != "application/json":
++            raise ValueError("天气响应不是 JSON")
++        payload = response.read(MAX_REPLY + 1)
++    if len(payload) > MAX_REPLY:
++        raise ValueError("天气响应过大")
++    return select_station(json.loads(payload), point, city)
++
++
++def save_json(path, value):
++    from pathlib import Path
++    import os
++    import tempfile
++
++    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
++    fd, raw_path = tempfile.mkstemp(dir=path.parent, prefix=".weather-")
++    tmp = Path(raw_path)
++    try:
++        with os.fdopen(fd, "w", encoding="utf-8") as handle:
++            json.dump(value, handle, ensure_ascii=False, allow_nan=False)
++        tmp.replace(path)
++    finally:
++        tmp.unlink(missing_ok=True)
++
++
++def load_preferences(path):
++    try:
++        with path.open("rb") as handle:
++            data = json.loads(handle.read(1024))
++        if not isinstance(data, dict):
++            return "off", None
++        mode, city = data.get("mode"), data.get("city")
++        if mode == "auto":
++            return mode, None
++        if mode == "city" and isinstance(city, str) and city in CITIES:
++            return mode, city
++    except (ValueError, OSError):
++        pass
++    return "off", None
++
++
++class DesktopLocation:
++    """One session-bus Location portal session; all callbacks on the GTK loop."""
++
++    def __init__(self, on_point, on_error):
++        from gi.repository import Gio, GLib
++
++        self.Gio, self.GLib = Gio, GLib
++        self.on_point, self.on_error = on_point, on_error
++        self.bus = None
++        self.session = self.request = None
++        self.subs = []
++        self.ended = False
++        self.wait_id = None
++        self.authorized = False
++        self.pending = None
++
++    def start(self, parent):
++        Gio, GLib = self.Gio, self.GLib
++        self.parent = parent
++        self.wait_id = GLib.timeout_add_seconds(45, self.timeout)
++        Gio.bus_get(Gio.BusType.SESSION, None, self.connected)
++
++    def connected(self, _source, result):
++        import uuid
++
++        if self.ended:
++            return
++        Gio, GLib = self.Gio, self.GLib
++        try:
++            self.bus = Gio.bus_get_finish(result)
++            self.bus.call(PORTAL, PORTAL_PATH, LOCATION, "CreateSession",
++                          GLib.Variant("(a{sv})", ({
++                              "session_handle_token": GLib.Variant("s", "ming_" + uuid.uuid4().hex),
++                              "accuracy": GLib.Variant("u", 2),
++                              "distance-threshold": GLib.Variant("u", 25000),
++                              "time-threshold": GLib.Variant("u", 900),
++                          },)), GLib.VariantType.new("(o)"), Gio.DBusCallFlags.NONE,
++                          3000, None, self.created)
++        except GLib.Error:
++            self.fail("系统定位暂不可用")
++
++    def created(self, bus, result):
++        import uuid
++
++        Gio, GLib = self.Gio, self.GLib
++        try:
++            session, = bus.call_finish(result).unpack()
++            if self.ended:
++                bus.call(PORTAL, session, "org.freedesktop.portal.Session", "Close", None,
++                         None, Gio.DBusCallFlags.NONE, 3000, None, None)
++                return
++            self.session = session
++            prefix = bus.get_unique_name().lstrip(":").replace(".", "_")
++            if not self.session.startswith("/org/freedesktop/portal/desktop/session/"):
++                raise ValueError("无效的定位会话")
++            token = "ming_" + uuid.uuid4().hex
++            self.request = f"{PORTAL_PATH}/request/{prefix}/{token}"
++            self.subs.extend([
++                self.subscribe("org.freedesktop.portal.Request", "Response", self.request, self.response),
++                self.subscribe("org.freedesktop.portal.Session", "Closed", self.session, self.revoked),
++                self.subscribe(LOCATION, "LocationUpdated", PORTAL_PATH, self.updated),
++            ])
++            self.bus.call(PORTAL, PORTAL_PATH, LOCATION, "Start",
++                          GLib.Variant("(osa{sv})", (
++                              self.session, self.parent, {"handle_token": GLib.Variant("s", token)},
++                          )), GLib.VariantType.new("(o)"), Gio.DBusCallFlags.NONE, 5000,
++                          None, self.started)
++        except (GLib.Error, ValueError):
++            self.fail("系统定位暂不可用")
++
++    def subscribe(self, interface, signal, path, callback):
++        return self.bus.signal_subscribe(PORTAL, interface, signal, path, None,
++                                         self.Gio.DBusSignalFlags.NONE, callback)
++
++    def started(self, bus, result):
++        if self.ended:
++            return
++        try:
++            returned, = bus.call_finish(result).unpack()
++            if self.request and returned != self.request:
++                self.fail("系统定位暂不可用")
++        except self.GLib.Error:
++            self.fail("系统定位暂不可用")
++
++    def response(self, _bus, _sender, _obj, _iface, _sig, params):
++        if self.ended:
++            return
++        code, _ = params.unpack()
++        self.request = None
++        if code != 0:
++            self.fail("未授予系统定位权限")
++            return
++        self.authorized = True
++        if self.pending:
++            self.deliver(self.pending)
++            self.pending = None
++
++    def updated(self, _bus, _sender, _obj, _iface, _sig, params):
++        if self.ended:
++            return
++        handle, props = params.unpack()
++        if handle != self.session:
++            return
++        lat, lon = props.get("Latitude"), props.get("Longitude")
++        accuracy = props.get("Accuracy")
++        if not valid_point(lat, lon) or not valid_number(accuracy) or not 0 <= accuracy <= 100000:
++            return
++        point = coarse_point(lat, lon)
++        if not self.authorized:
++            self.pending = point
++            return
++        self.deliver(point)
++
++    def deliver(self, point):
++        if self.wait_id:
++            self.GLib.source_remove(self.wait_id)
++            self.wait_id = None
++        self.on_point(point)
++
++    def revoked(self, *_):
++        self.fail("系统定位已停止")
++
++    def timeout(self):
++        self.wait_id = None
++        self.fail("暂未获取到位置")
++        return False
++
++    def fail(self, message):
++        if not self.ended:
++            self.close()
++            self.on_error(message)
++
++    def close(self):
++        self.ended = True
++        if self.wait_id:
++            self.GLib.source_remove(self.wait_id)
++            self.wait_id = None
++        if self.bus:
++            for sub in self.subs:
++                self.bus.signal_unsubscribe(sub)
++            self.subs.clear()
++            for path, iface in ((self.request, "org.freedesktop.portal.Request"),
++                                (self.session, "org.freedesktop.portal.Session")):
++                if path:
++                    self.bus.call(PORTAL, path, iface, "Close", None, None,
++                                  self.Gio.DBusCallFlags.NONE, 3000, None, None)
++        self.request = self.session = None
+--- a/assets/ming-phone-desktop.py
++++ b/assets/ming-phone-desktop.py
+@@ -2553,12 +2553,25 @@
+         self.weather = load_glance_weather()
+         self.snapshot = None
+         self.dialog = None
+-        self.config = Path.home() / ".config" / "ming-os" / "weather-snapshot.json"
++        self.location = None
++        self.point = None
++        self.weather_busy = False
++        self.weather_status = ""
++        self.weather_cached = True
++        self.generation = 0
++        self.refresh_after = 0
++        self.last_request = -60
++        root = Path(GLib.get_user_config_dir()) / "ming-os"
++        self.config = root / "weather-snapshot.json"
++        self.preferences = root / "weather.json"
++        self.weather_mode, self.weather_city = ("off", None)
+         if self.weather:
+-            try:
+-                self.snapshot = self.weather.read_snapshot(self.config)
+-            except (OSError, ValueError, TypeError):
+-                pass
++            self.weather_mode, self.weather_city = self.weather.load_preferences(self.preferences)
++            if self.weather_mode != "off":
++                try:
++                    self.snapshot = self.weather.read_snapshot(self.config)
++                except (OSError, ValueError, TypeError):
++                    pass
+         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+         card.get_style_context().add_class("ming-glance")
+         self.add(card)
+@@ -2582,7 +2595,7 @@
+             button.connect("clicked", lambda _button, app=identifier: self.launch_desktop_entry(app))
+             top.pack_start(button, False, False, 0)
+         self.weather_button = Gtk.Button()
+-        self.weather_button.set_tooltip_text("导入可信来源提供的本地天气快照")
++        self.weather_button.set_tooltip_text("设置联网天气")
+         self.weather_button.get_accessible().set_name("天气设置与更新")
+         self.weather_button.set_sensitive(self.weather is not None)
+         self.weather_button.connect("clicked", self.configure_weather)
+@@ -2598,6 +2611,12 @@
+         self.update()
+         self.timer = GLib.timeout_add_seconds(12, self.update)
+         self.connect("destroy", self.stop)
++        if self.weather_mode != "off":
++            self.connect("map", self.weather_mapped)
++
++    def weather_mapped(self, *_):
++        if not self.location and self.point is None and not self.weather_status:
++            self.start_weather()
+ 
+     def launch_desktop_entry(self, identifier):
+         try:
+@@ -2609,6 +2628,10 @@
+         self.desktop._show_context_error({"message": "此应用未安装，或者暂时无法启动。"})
+ 
+     def stop(self, *_args):
++        self.generation += 1
++        if self.location:
++            self.location.close()
++            self.location = None
+         if self.timer:
+             GLib.source_remove(self.timer)
+             self.timer = None
+@@ -2622,85 +2645,178 @@
+         if self.day.get_text() != day:
+             self.day.set_text(day)
+             self.day.set_tooltip_text(day)
++        self.update_weather()
++        self.maybe_fetch_weather()
++        return True
++
++    def update_weather(self):
++        details = self.weather_status or "天气 · 设置联网天气"
+         if self.snapshot:
+             stamp = datetime.datetime.fromtimestamp(self.snapshot["observed_at"]).strftime("%m-%d %H:%M")
+-            self.weather_button.set_tooltip_text(self.snapshot["source"] + " · 观测于 " + stamp)
+-        else:
+-            self.weather_button.set_tooltip_text("天气 · 导入来自可信来源的本地快照")
+-        forecast = self.weather.weather_text(self.snapshot) if self.weather else "天气组件未安装"
++            details = self.snapshot["source"] + " · 观测于 " + stamp
++            if self.weather_status:
++                details += "\n" + self.weather_status
++        self.weather_button.set_tooltip_text(details)
++        forecast = (self.weather.weather_text(self.snapshot, status=self.weather_status,
++                                              cached=self.weather_cached)
++                    if self.weather else "天气组件未安装")
+         if self.forecast.get_text() != forecast:
+             self.forecast.set_text(forecast)
+             self.weather_button.get_accessible().set_name("天气设置与更新：" + forecast)
+-        return True
++
++    def start_weather(self):
++        if self.weather_mode == "city":
++            self.position_changed(self.weather.CITIES[self.weather_city])
++        elif self.weather_mode == "auto":
++            self.weather_status = "正在获取大致位置…"
++            self.location = self.weather.DesktopLocation(self.position_changed, self.location_failed)
++            parent = ""
++            window = self.desktop.get_window()
++            try:
++                gi.require_version("GdkX11", "3.0")
++                from gi.repository import GdkX11
++                if isinstance(window, GdkX11.X11Window):
++                    parent = f"x11:{window.get_xid():x}"
++            except (ImportError, ValueError):
++                pass
++            self.location.start(parent)
++            self.update_weather()
++
++    def location_failed(self, message):
++        self.generation += 1
++        self.location = None
++        self.point = None
++        self.weather_cached = True
++        self.weather_status = message + " · 点击设置"
++        self.update_weather()
++
++    def position_changed(self, point):
++        point = self.weather.coarse_point(*point)
++        if point == self.point:
++            return
++        self.generation += 1
++        self.point = point
++        self.weather_cached = True
++        self.weather_status = "正在更新附近天气…"
++        self.refresh_after = 0
++        self.update_weather()
++        self.maybe_fetch_weather()
++
++    def maybe_fetch_weather(self):
++        now = time.monotonic()
++        if (self.weather_busy or self.weather_mode == "off" or self.point is None
++                or now < self.refresh_after or now - self.last_request < 60):
++            return
++        point, city, generation = self.point, self.weather_city, self.generation
++        self.weather_busy = True
++        self.last_request = now
++
++        def background():
++            observation, error = None, None
++            try:
++                observation = self.weather.fetch_observation(point, city)
++                if observation is None:
++                    error = "附近暂无观测数据"
++            except (OSError, ValueError, TypeError):
++                error = "天气暂时无法联网更新"
++            GLib.idle_add(self.finish_weather, generation, observation, error)
++
++        threading.Thread(target=background, name="ming-glance-weather", daemon=True).start()
++
++    def finish_weather(self, generation, observation, error):
++        self.weather_busy = False
++        if generation != self.generation:
++            return False
++        self.weather_status = error or ""
++        self.weather_cached = bool(error)
++        delay = self.weather.RETRY_SECONDS if error else self.weather.POLL_SECONDS
++        self.refresh_after = time.monotonic() + delay
++        if observation:
++            self.snapshot = observation
++            try:
++                self.weather.save_json(self.config, observation)
++            except OSError:
++                self.weather_status = "观测已更新，但无法保存离线缓存"
++        self.update_weather()
++        return False
++
++    def save_weather_mode(self, mode, city):
++        current = (self.weather_mode, self.weather_city)
++        if (mode, city) != current:
++            self.weather.save_json(self.preferences, {"mode": mode, "city": city})
++            self.generation += 1
++            if self.location:
++                self.location.close()
++                self.location = None
++            self.point = None
++            self.snapshot = None
++            self.weather_mode, self.weather_city = mode, city
++            self.weather_status = ""
++            self.config.unlink(missing_ok=True)
++        elif mode == "auto" and self.location:
++            self.location.close()
++            self.location = None
++            self.point = None
++            self.generation += 1
++        if mode != "off":
++            self.refresh_after = 0
++            if mode == "city" and self.point is not None:
++                self.maybe_fetch_weather()
++            else:
++                self.start_weather()
++        self.update_weather()
+ 
+     def configure_weather(self, *_args):
+         if not self.weather or self.dialog:
+             return
+-        dialog = Gtk.Dialog(title="桌面天气", transient_for=self.desktop, modal=True)
++        dialog = Gtk.Dialog(title="联网天气", transient_for=self.desktop, modal=True)
+         self.dialog = dialog
+         dialog.add_button("取消", Gtk.ResponseType.CANCEL)
+-        dialog.add_button("清除快照", Gtk.ResponseType.REJECT)
+-        dialog.add_button("导入天气", Gtk.ResponseType.OK)
++        dialog.add_button("保存并更新", Gtk.ResponseType.OK)
++        dialog.set_default_response(Gtk.ResponseType.OK)
+         box = dialog.get_content_area()
+-        box.set_spacing(8)
++        box.set_spacing(10)
+         box.set_border_width(16)
+-        description = Gtk.Label(label="从可信来源导入 JSON 天气快照。Ming OS 不会联网获取天气，也不会读取当前位置。没有快照时不会显示气温。", xalign=0)
++        description = Gtk.Label(label="开启后每小时更新附近观测站。自动定位沿用系统权限；只向 aviationweather.gov 发送大致天气查询区域，不发送精准位置或账户。也可以固定一个城市。", xalign=0)
+         description.set_line_wrap(True)
+-        description.set_max_width_chars(34)
++        description.set_max_width_chars(32)
+         box.pack_start(description, False, False, 0)
+-        required = Gtk.Label(label="文件需包含地点、摄氏温度、天气状况、来源及观测时间。详细格式见 Ming OS 文档。", xalign=0)
+-        required.set_line_wrap(True)
+-        required.set_max_width_chars(34)
+-        box.pack_start(required, False, False, 0)
+-        chooser = Gtk.FileChooserButton.new("选择本地天气快照", Gtk.FileChooserAction.OPEN)
+-        chooser.set_local_only(True)
+-        chooser.get_accessible().set_name("选择本地天气快照")
+-        json_files = Gtk.FileFilter()
+-        json_files.set_name("JSON 天气快照")
+-        json_files.add_pattern("*.json")
+-        chooser.add_filter(json_files)
+-        box.pack_start(chooser, False, False, 0)
+-        error = Gtk.Label(xalign=0)
+-        error.set_line_wrap(True)
+-        box.pack_start(error, False, False, 0)
++        mode = Gtk.ComboBoxText()
++        mode.get_accessible().set_name("天气定位方式")
++        for key, label in (("off", "关闭联网天气"), ("auto", "使用系统大致位置"), ("city", "固定城市")):
++            mode.append(key, label)
++        mode.set_active_id(self.weather_mode)
++        box.pack_start(mode, False, False, 0)
++        city = Gtk.ComboBoxText()
++        city.get_accessible().set_name("固定城市")
++        city.append("", "请选择城市")
++        for option in self.weather.CITIES:
++            city.append(option, option)
++        city.set_active_id(self.weather_city or "")
++        mode.connect("changed", lambda *_: city.set_sensitive(mode.get_active_id() == "city"))
++        city.set_sensitive(self.weather_mode == "city")
++        box.pack_start(city, False, False, 0)
++        status = Gtk.Label(label=self.weather_status, xalign=0)
++        status.set_line_wrap(True)
++        status.set_max_width_chars(32)
++        box.pack_start(status, False, False, 0)
+         dialog.show_all()
+         try:
+-            while True:
+-                answer = dialog.run()
+-                if answer == Gtk.ResponseType.REJECT:
+-                    try:
+-                        self.config.unlink(missing_ok=True)
+-                    except OSError:
+-                        error.set_text("无法清除快照，请重试。")
+-                        continue
+-                    self.snapshot = None
+-                    break
+-                if answer != Gtk.ResponseType.OK:
+-                    break
+-                chosen = chooser.get_filename()
+-                if not chosen:
+-                    error.set_text("请先选择一个本地 JSON 天气快照。")
++            while dialog.run() == Gtk.ResponseType.OK:
++                selected = mode.get_active_id()
++                chosen = city.get_active_id() if selected == "city" else None
++                if selected == "city" and not chosen:
++                    status.set_text("请先选择固定城市。")
+                     continue
+                 try:
+-                    source = Path(chosen)
+-                    if not source.is_file():
+-                        raise ValueError("快照必须是普通文件")
+-                    snapshot = self.weather.read_snapshot(source)
+-                    self.config.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+-                    temp = self.config.with_name("weather-snapshot.json.tmp")
+-                    temp.unlink(missing_ok=True)
+-                    with temp.open("x", encoding="utf-8", opener=lambda name, flags: os.open(name, flags, 0o600)) as handle:
+-                        json.dump(snapshot, handle, ensure_ascii=False)
+-                    temp.replace(self.config)
+-                except (OSError, ValueError, TypeError):
+-                    error.set_text("未导入：快照格式无效、超出大小或无法读取。")
++                    self.save_weather_mode(selected, chosen)
++                except OSError:
++                    status.set_text("无法保存天气设置，请检查本地配置目录。")
+                     continue
+-                self.snapshot = snapshot
+                 break
+         finally:
+             self.dialog = None
+             dialog.destroy()
+-            self.update()
+ 
+ 
+ class PhoneDesktop(Gtk.Window):
+--- a/modules/02_apps.sh
++++ b/modules/02_apps.sh
+@@ -45,6 +45,7 @@
+     gstreamer1.0-pipewire
+     xdg-desktop-portal
+     xdg-desktop-portal-gtk
++    geoclue-2.0
+     xfce4-screenshooter
+     gstreamer1.0-plugins-base
+     gstreamer1.0-plugins-good
+--- a/tests/test_desktop_glance.py
++++ b/tests/test_desktop_glance.py
+@@ -23,9 +23,9 @@
+         self.path.write_text(json.dumps(self.base), encoding="utf-8")
+         report = weather.read_snapshot(self.path, now=100)
+         self.assertEqual(report["source"], "本地 QA")
+-        self.assertEqual(weather.weather_text(report, now=130), "公园 · 18°C · 有雨（快照）")
++        self.assertEqual(weather.weather_text(report, now=130), "公园 · 18°C · 有雨")
+         self.assertIn("已过时", weather.weather_text(report, now=11001))
+-        self.assertIn("不联网", weather.weather_text(None))
++        self.assertIn("启用联网天气", weather.weather_text(None))
+ 
+     def test_reject_invalid_or_future_data(self):
+         for extras in ({"temperature_c": True}, {"temperature_c": float("inf")}, {"city": ""},
+@@ -51,7 +51,7 @@
+         hook = (BASE / "modules/03_desktop.sh").read_text()
+         self.assertIn('"${lib_dir}/ming-glance-weather.py"', hook)
+         self.assertIn('"ming-recorder.desktop"', path.read_text())
+-        self.assertNotIn("urllib", (BASE / "assets/ming-glance-weather.py").read_text())
++        self.assertIn("geoclue-2.0", (BASE / "modules/02_apps.sh").read_text())
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/docs/desktop-weather.md b/docs/desktop-weather.md
+new file mode 100644
+--- /dev/null
++++ b/docs/desktop-weather.md
+@@ -0,0 +1,7 @@
++# 桌面联网天气
++
++桌面右上角点「天气」，可选系统大致位置、固定城市或关闭。默认关闭，不因开机或打开设置而发起定位和天气请求。打开后，大致定位由 XDG Location Portal 和系统位置服务提供；系统拒绝授权或没有可用定位时，用户可改选固定城市。固定城市模式不请求定位权限。
++
++天气来自 [AviationWeather.gov 的 METAR 观测接口](https://aviationweather.gov/data/api/)，不是逐街区预报，也不是气象预警。界面显示附近观测站、摄氏温度、观测时间和来源。离岛、偏远地区或附近没有近期报告时，可能没有数据。设备每次只请求一个小范围；正常约一小时更新一次，失败约二十分钟后重试，同一桌面进程不会在一分钟内连续查询。第三方可见请求 IP 和经过舍入的查询范围；不会收到精准位置或 Ming OS/Scallion 账户。不调用第三方定位或反查地址。
++
++缓存只保存显示用的报告，不保存位置坐标；缓存文件权限为 0600。定位失败或断网时显示最近一次报告并加上「缓存」，观测时间超过三小时后加上「已过时」。全程依据观测时间，而非重新下载时间。切换定位方式或关闭天气会移除旧缓存。没有有效缓存时不会编造气温。
+diff --git a/tests/test_desktop_glance_network.py b/tests/test_desktop_glance_network.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_desktop_glance_network.py
+@@ -0,0 +1,102 @@
++import importlib.util
++import json
++from pathlib import Path
++import stat
++import tempfile
++import unittest
++from unittest.mock import patch
++from urllib.parse import parse_qs, urlsplit
++
++source = Path(__file__).resolve().parents[1] / "assets/ming-glance-weather.py"
++spec = importlib.util.spec_from_file_location("weather", source)
++weather = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(weather)
++
++NOW = 1800000000
++
++
++def row(station="ZBAA", lat=40.08, lon=116.6, age=1200, temp=2.4, **other):
++    return dict(icaoId=station, lat=lat, lon=lon, obsTime=NOW-age, temp=temp, **other)
++
++
++class WeatherNetworkTests(unittest.TestCase):
++    def test_no_raw_fix_in_http_request(self):
++        out = urlsplit(weather.query_url((39.924239, 116.402144)))
++        self.assertEqual((out.scheme, out.netloc, out.path),
++                         ("https", "aviationweather.gov", "/api/site/metar"))
++        self.assertEqual(parse_qs(out.query), {"format": ["json"], "bbox": ["38.5,114.5,41.5,118.5"]})
++        self.assertNotIn("39.924239", out.query)
++
++    def test_nearest_fresh_valid_station(self):
++        chosen = weather.select_station([
++            row("ZBAD", age=weather.STALE_SECONDS+1), row("ZBTJ", 39.1, 117.35),
++            row(temp=True), row(wxString="-RA BCFG"), row("ZSSS", 31.2, 121.3),
++        ], (40.0, 116.5), now=NOW)
++        self.assertEqual((chosen["city"], chosen["conditions"], chosen["temperature_c"]),
++                         ("附近观测站 ZBAA", "雨", 2.4))
++        self.assertNotIn("lat", chosen)
++        self.assertNotIn("lon", chosen)
++        self.assertEqual(weather.select_station([row("ZSSS", 31.2, 121.3)], (40., 116.5), now=NOW), None)
++
++    def test_stale_age_and_worst_cloud_layer(self):
++        seen = weather.select_station([row(age=16000, clouds=[{"cover": "FEW"}, {"cover": "BKN"}])],
++                                      (40., 116.5), "北京", NOW)
++        self.assertEqual(seen["conditions"], "多云")
++        self.assertTrue(weather.weather_text(seen, now=NOW, cached=True).startswith("已过时 · "))
++        self.assertTrue(weather.weather_text(seen, now=NOW-13000, cached=True).startswith("缓存 · "))
++
++    def test_only_known_modes_and_private_cache(self):
++        with tempfile.TemporaryDirectory() as folder:
++            f = Path(folder) / "weather.json"
++            self.assertEqual(weather.load_preferences(f), ("off", None))
++            weather.save_json(f, {"mode": "city", "city": "北京"})
++            self.assertEqual(weather.load_preferences(f), ("city", "北京"))
++            self.assertEqual(stat.S_IMODE(f.stat().st_mode), 0o600)
++            weather.save_json(f, {"mode": "city", "city": []})
++            self.assertEqual(weather.load_preferences(f), ("off", None))
++
++    def test_successful_fetch_and_bounded_invalid_replies(self):
++        from email.message import Message
++        from unittest.mock import MagicMock
++
++        opener = MagicMock()
++        response = opener.open.return_value.__enter__.return_value
++        response.status = 200
++        response.headers = Message()
++        response.headers["Content-Type"] = "application/json"
++        response.read.return_value = json.dumps([row()]).encode()
++        with patch("urllib.request.build_opener", return_value=opener), patch.object(weather.time, "time", return_value=NOW):
++            self.assertEqual(weather.fetch_observation((40, 116.5), "北京")["city"], "北京")
++            request, = opener.open.call_args.args
++            self.assertIn("MingOS-DesktopWeather", request.headers["User-agent"])
++            self.assertEqual(opener.open.call_args.kwargs, {"timeout": 8})
++            response.read.return_value = b"x" * (weather.MAX_REPLY + 1)
++            with self.assertRaises(ValueError):
++                weather.fetch_observation((40, 116.5))
++            response.status = 204
++            self.assertIsNone(weather.fetch_observation((40, 116.5)))
++
++    def test_location_event_is_gated_on_permission_and_session(self):
++        try:
++            from gi.repository import GLib
++        except ImportError:
++            self.skipTest("PyGObject not available in this interpreter")
++        points, errors = [], []
++        loc = weather.DesktopLocation(points.append, errors.append)
++        loc.session = "/qa"
++        props = {"Latitude": GLib.Variant("d", 39.912), "Longitude": GLib.Variant("d", 116.391),
++                 "Accuracy": GLib.Variant("d", 2400)}
++        loc.updated(None, None, None, None, None, GLib.Variant("(oa{sv})", ("/wrong", props)))
++        self.assertIsNone(loc.pending)
++        loc.updated(None, None, None, None, None, GLib.Variant("(oa{sv})", ("/qa", props)))
++        self.assertEqual(loc.pending, (40.0, 116.5))
++        self.assertEqual(points, [])
++        loc.response(None, None, None, None, None, GLib.Variant("(ua{sv})", (0, {})))
++        self.assertEqual(points, [(40.0, 116.5)])
++        loc.revoked()
++        self.assertTrue(loc.ended)
++        self.assertEqual(errors, ["系统定位已停止"])
++
++
++if __name__ == "__main__":
++    unittest.main()
