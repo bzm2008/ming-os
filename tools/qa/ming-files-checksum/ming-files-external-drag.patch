@@ -1,0 +1,88 @@
+--- a/assets/ming-files.py
++++ b/assets/ming-files.py
+@@ -98,6 +98,25 @@
+         return []
+ 
+ 
++
++def local_drag_uri(item):
++    """Expose only a local file URI and only to the chosen drop destination."""
++    from urllib.parse import urlsplit
++
++    if not item or item.is_directory:
++        return None
++    try:
++        uri = item.uri
++        parts = urlsplit(uri)
++    except (TypeError, ValueError):
++        return None
++    if (parts.scheme == "file" and not parts.netloc and parts.path.startswith("/")
++            and not parts.query and not parts.fragment and uri.isascii()
++            and not any(ord(char) <= 32 or ord(char) == 127 for char in uri)):
++        return uri
++    return None
++
++
+ if GTK_AVAILABLE:
+     class FileObject(GObject.Object):
+         def __init__(self, item):
+@@ -400,6 +419,7 @@
+             row.size_label.set_size_request(68, -1)
+             row.append(row.size_label)
+             self._attach_context_gestures(row)
++            self._attach_file_drag(row, list_item)
+             list_item.set_child(row)
+ 
+         def _bind_list_cell(self, _factory, list_item):
+@@ -434,6 +454,7 @@
+             tile.name_label.set_ellipsize(3)
+             tile.append(tile.name_label)
+             self._attach_context_gestures(tile)
++            self._attach_file_drag(tile, list_item)
+             list_item.set_child(tile)
+ 
+         def _bind_grid_cell(self, _factory, list_item):
+@@ -464,6 +485,21 @@
+             fallback = "image-x-generic-symbolic" if (item.content_type or "").startswith("image/") else "text-x-generic-symbolic"
+             image.set_from_icon_name(fallback)
+ 
++        @staticmethod
++        def _prepare_external_file_drag(_source, _x, _y, list_item):
++            current = list_item.get_item()
++            uri = local_drag_uri(current.item if current else None)
++            if not uri:
++                return None
++            return Gdk.ContentProvider.new_for_bytes(
++                "text/uri-list", GLib.Bytes.new((uri + "\r\n").encode("ascii"))
++            )
++
++        def _attach_file_drag(self, widget, list_item):
++            source = Gtk.DragSource(actions=Gdk.DragAction.COPY)
++            source.connect("prepare", self._prepare_external_file_drag, list_item)
++            widget.add_controller(source)
++
+         def _attach_context_gestures(self, widget):
+             click = Gtk.GestureClick(button=3)
+             click.connect(
+--- a/tests/test_ming_files_gtk.py
++++ b/tests/test_ming_files_gtk.py
+@@ -91,3 +91,19 @@
+                 self.wait_for(lambda: window.has_css_class("ming-sage") != style.get_high_contrast())
+             finally:
+                 style.set_color_scheme(original)
++
++
++class MingFilesDragUriTest(unittest.TestCase):
++    def test_drag_exports_only_local_percent_encoded_file(self):
++        from types import SimpleNamespace
++
++        for uri in (
++            "smb://host/shared/name", "file://remote/tmp/name", "trash:///item",
++            "file:///tmp/name#fragment", "file:///tmp/name?query", "file:///tmp/one\r\nfile:///tmp/two",
++        ):
++            with self.subTest(uri=uri):
++                self.assertIsNone(UI.local_drag_uri(SimpleNamespace(is_directory=False, uri=uri)))
++        self.assertIsNone(UI.local_drag_uri(None))
++        uri = Path("/tmp/测试 #报告.txt").as_uri()
++        self.assertIsNone(UI.local_drag_uri(SimpleNamespace(is_directory=True, uri=uri)))
++        self.assertEqual(UI.local_drag_uri(SimpleNamespace(is_directory=False, uri=uri)), uri)
