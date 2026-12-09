@@ -132,7 +132,7 @@ def complete_first_run(guest, gates, live, native):
         while time.monotonic() < deadline:
             with b.open(errors="replace") as serial_stream:
                 verdict = completion_checkpoint(serial_stream)
-            if verdict.get("completion_ack"):
+            if verdict.get("completion_ack") and verdict.get("marker_written"):
                 break
             time.sleep(1)
         print("MING_QA_OOBE_COMPLETION " + json.dumps(verdict, sort_keys=True), flush=True)
