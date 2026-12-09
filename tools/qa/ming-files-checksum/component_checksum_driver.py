@@ -150,23 +150,31 @@ def native_rect(xid):
             number("Width"), number("Height"))
 
 
-def native_center(node, window, xid):
-    child = node.queryComponent().getExtents(atspi.DESKTOP_COORDS)
-    parent = window.queryComponent().getExtents(atspi.DESKTOP_COORDS)
-    (ax, ay, width, height) = native_rect(xid)
-    rel_x = child.x - parent.x + child.width // 2
-    rel_y = child.y - parent.y + child.height // 2
-    if child.width <= 6 or child.height <= 6 or not (0 <= rel_x < width and 0 <= rel_y < height):
-        raise RuntimeError("GTK4 filename center outside its native client rectangle")
-    print("MING_QA_FILE_SOURCE_ORIGIN " + json.dumps({
-        "client": [ax, ay, width, height], "accessible_window": [parent.x, parent.y],
-        "source_local": [rel_x, rel_y],
-    }), flush=True)
-    return ax + rel_x, ay + rel_y
+def visible_file_center(xid, basename):
+    import csv
+    import io
+
+    image = Path.home() / "qa-file-source.png"
+    # OCR only the owned, synthetic file-manager window; never export pixels.
+    before = native_rect(xid)
+    exec_text("import", "-window", xid, str(image))
+    output = exec_text("tesseract", str(image), "stdout", "-l", "eng", "--psm", "11", "tsv")
+    rows = list(csv.DictReader(io.StringIO(output), delimiter="\t"))
+    boxes = [tuple(int(row[k]) for k in ("left", "top", "width", "height"))
+             for row in rows if row.get("text", "").casefold() == basename.casefold()]
+    if len(boxes) != 1 or native_rect(xid) != before:
+        return None
+    ax, ay, ww, wh = before
+    x, y, w, h = boxes[0]
+    if not (w >= 12 and h >= 8 and 0 <= x < x+w <= ww and 32 <= y < y+h <= wh):
+        return None
+    return (ax+x+w//2, ay+y+h//2)
 
 
-def gesture(source, target, src_xid, dst_xid, source_window):
-    x, y = native_center(source, source_window, src_xid)
+def gesture(source, target, src_xid, dst_xid, basename):
+    assert source.name == basename
+    x, y = eventually("unique rendered fixture filename",
+                      lambda: visible_file_center(src_xid, basename))
     tx, ty = center(target)
     assert_pointer_within(tx, ty, dst_xid)
     assert_pointer_within(x, y, src_xid)

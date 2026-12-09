@@ -1,0 +1,94 @@
+--- a/modules/03_desktop.sh
++++ b/modules/03_desktop.sh
+@@ -8367,6 +8367,7 @@
+         continue
+     fi
+ 
++    log_oobe_event "form_accepted"
+     FULLNAME=$(echo "${FORM}" | cut -d'|' -f1)
+     ensure_autologin
+ 
+@@ -8378,6 +8379,7 @@
+             --width=400 --button="重新设置:0" 2>/dev/null || true
+         continue
+     fi
++    log_oobe_event "bootstrap_returned_zero"
+     status_output="$(/usr/local/sbin/ming-admin-bootstrap status --user "${CUR_USER}" --json 2>&1 || true)"
+     if ! grep -Fq '"ready": true' <<<"${status_output}"; then
+         dialog --title="无法完成" --text="管理员状态回读失败，请重新设置。" \
+@@ -8407,6 +8409,75 @@
+ OOBEACCOUNT
+     chmod +x /usr/local/bin/ming-oobe-account
+ 
++    # QA candidate only. Categorized observations on an unplugged VM's
++    # existing serial line; no privileges, credentials, or behavioral changes.
++    install -d /usr/local/lib/ming-os /etc/systemd/system/multi-user.target.wants
++    cat > /usr/local/lib/ming-os/qa-oobe-events.py <<'QAOOOEPY'
++import json
++import os
++from pathlib import Path
++import stat
++import time
++
++LOG = Path.home() / ".local/state/ming-os/oobe-account.jsonl"
++ALLOWED = {"form_accepted", "retry", "bootstrap_failed", "bootstrap_returned_zero",
++           "status_not_ready", "fullname_update_failed", "retry_exhausted"}
++
++print("MING_QA_OOBE_CATEGORICAL_MONITOR_READY", flush=True)
++deadline = time.monotonic() + 900
++previous = ()
++while time.monotonic() < deadline:
++    try:
++        fd = os.open(LOG, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
++        with os.fdopen(fd, "rb") as handle:
++            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
++                break
++            raw = handle.read(65537)
++    except OSError:
++        time.sleep(2)
++        continue
++    if len(raw) > 65536:
++        break
++    categories = []
++    for line in raw.splitlines()[:128]:
++        try:
++            data = json.loads(line)
++        except (ValueError, UnicodeError):
++            continue
++        event = data.get("event") if isinstance(data, dict) else None
++        if isinstance(event, str) and event in ALLOWED:
++            categories.append(event)
++    current = tuple(categories)
++    if current and current != previous:
++        print("MING_QA_OOBE_CATEGORICAL_EVENTS " + json.dumps(current), flush=True)
++        previous = current
++    time.sleep(2)
++QAOOOEPY
++    chmod 0644 /usr/local/lib/ming-os/qa-oobe-events.py
++    cat > /etc/systemd/system/ming-qa-oobe-categorical.service <<'QAOOOESERVICE'
++[Unit]
++Description=Ming OS QA-only categorical first-run signals
++ConditionKernelCommandLine=!boot=live
++ConditionPathExists=!/.disk/info
++
++[Service]
++Type=simple
++User=user
++Environment=HOME=/home/user
++ExecStart=/usr/bin/python3 -B /usr/local/lib/ming-os/qa-oobe-events.py
++StandardInput=null
++StandardOutput=tty
++StandardError=null
++TTYPath=/dev/ttyS0
++NoNewPrivileges=yes
++PrivateNetwork=yes
++ProtectSystem=strict
++RestrictAddressFamilies=AF_UNIX
++RuntimeMaxSec=920
++QAOOOESERVICE
++    ln -sfn ../ming-qa-oobe-categorical.service \
++        /etc/systemd/system/multi-user.target.wants/ming-qa-oobe-categorical.service
++
+     # 账户设置在欢迎页之前运行，避免两个窗口争抢焦点。
+     local autostart_dir="/home/${MING_USER}/.config/autostart"
+     mkdir -p "${autostart_dir}"

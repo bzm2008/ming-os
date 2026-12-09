@@ -1,4 +1,4 @@
-name: Ming OS 4 GiB native file drop and first-run checkpoints QA
+name: Ming OS 4 GiB native file drop and first-run serial checkpoints QA
 on:
   push:
     branches: [codex/ming-integrated-4gib-qa]
@@ -91,7 +91,7 @@ jobs:
               DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
                 python3 python3-gi python3-pyatspi libglib2.0-bin gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 gvfs at-spi2-core dbus-x11 \
                 desktop-file-utils python3-xlib xvfb xauth x11-utils openbox xdotool wmctrl \
-                imagemagick fonts-noto-cjk util-linux dpkg && \
+                imagemagick fonts-noto-cjk tesseract-ocr tesseract-ocr-eng util-linux dpkg && \
               rm -rf /var/lib/apt/lists/*
           DOCKERFILE
           docker build --build-arg "QA_BASE=$DEBIAN_IMAGE" -t ming-checksum-qa:local "$RUNNER_TEMP/checksum-builder"
@@ -179,12 +179,12 @@ jobs:
             export GIT_AUTHOR_DATE='1796754000 +0000' GIT_COMMITTER_DATE='1796754000 +0000'
             git commit -qm 'fix: display both local administrator prompts using a masked Zenity entry'
             test -z "$(git status --porcelain)"
-            trace="$GITHUB_WORKSPACE/tools/qa/oobe-checkpoint/oobe-checkpoint-events.patch"
+            trace="$GITHUB_WORKSPACE/tools/qa/oobe-checkpoint/oobe-serial-checkpoints.patch"
             git apply --check "$trace"
             git apply --index "$trace"
             test "$(git diff --cached --name-only)" = modules/03_desktop.sh
             bash -n modules/03_desktop.sh
-            git commit -qm 'qa: add name-form and bootstrap checkpoints without user data'
+            git commit -qm 'qa: add trace categorical first-run checkpoints on QA serial'
             variant="$(git rev-parse HEAD)"
             printf '%s\n' "MING_QA_PRODUCT_VARIANT kind=masked-local-oobe-with-checkpoints base=$CANDIDATE_SOURCE source=$variant"
             printf '%s\n' "CANDIDATE_SOURCE=$variant" >> "$GITHUB_ENV"
@@ -218,12 +218,6 @@ jobs:
           python3 -B tools/qa/test-stock-oobe-ui.py
           python3 -B tools/qa/test-stock-oobe-dwell.py
           python3 -B tools/qa/oobe-checkpoint/test_oobe_checkpoint.py
-
-      - name: Verify read-only checkpoint extraction on a disposable fixture
-        run: |
-          set -euo pipefail
-          sudo apt-get install -y --no-install-recommends guestfish e2fsprogs supermin
-          bash tools/qa/oobe-checkpoint/read-oobe-checkpoint.sh --preflight
 
       - name: Build through the repository pipeline without release credentials
         run: |
@@ -291,11 +285,7 @@ jobs:
           python3 tools/qa/stock-install-runner.py "${images[0]}" "$base/stock-install" "$iso_sha" --stock-gui
 
 
-      - name: Read only redacted OOBE checkpoints after guest shutdown
+      - name: Read only allowlisted OOBE phase markers from the private VM serial log
         if: ${{ !cancelled() }}
         run: |
-          set -euo pipefail
-          vm="$RUNNER_TEMP/ming-image-qa/stock-install"
-          if [[ -f "$vm/cold/native-installed-ui.ppm" ]]; then
-            bash tools/qa/oobe-checkpoint/read-oobe-checkpoint.sh "$vm"
-          fi
+          python3 -B tools/qa/oobe-checkpoint/serial-categories.py "$RUNNER_TEMP/ming-image-qa/stock-install/cold/serial.log"

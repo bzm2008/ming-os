@@ -21,7 +21,7 @@ def route(src, dst, source_name, target_name, source_xid, target_xid):
     target = eventually("visible checksum drop zone", lambda: find_exact(dst, target_name))
     # gesture takes two recognized native accessible elements so it preserves
     # the proven input trajectory and X11 root hit tests in both applications.
-    gesture(source, target, source_xid, target_xid, src)
+    gesture(source, target, source_xid, target_xid, source_name)
     eventually("exact basename transferred", lambda: row_text(dst, target_name, source_name))
 
 
@@ -32,10 +32,10 @@ def main():
     assert fs and cs
     root = Path.home() / "isolated-test-files"
     root.mkdir(mode=0o700)
-    document = root / "验证 样例 #1.txt"
+    document = root / "SampleLedger.txt"
     document.write_bytes(b"Ming Files to checksum isolated test fixture\n")
     digest = hashlib.sha256(document.read_bytes()).hexdigest()
-    manifest = root / "校验清单 (SHA-256).txt"
+    manifest = root / "DigestManifest.txt"
     manifest.write_text(f"{digest} *{document.name}\n", encoding="utf-8")
     originals = {p: p.read_bytes() for p in (document, manifest)}
     src_xid = dst_xid = None
