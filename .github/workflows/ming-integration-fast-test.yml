@@ -1,4 +1,4 @@
-name: Ming OS 4 GiB KVM availability after build QA
+name: Ming OS offline 4 GiB stock install and first-run diagnosis QA
 on:
   push:
     branches: [codex/ming-integrated-4gib-qa]
@@ -12,10 +12,11 @@ jobs:
   internal-fast-test:
     if: github.repository == 'bzm2008/ming-os'
     runs-on: ubuntu-24.04
-    timeout-minutes: 38
+    timeout-minutes: 155
     env:
       DEBIAN_IMAGE: debian@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
       CANDIDATE_SOURCE: cd5cd0e8a6009a0e24cd7d5378347fa87e540df9
+      MING_QA_USE_KVM: '0'
       OFFICE_VERSION: 0.1.0~preview6qa.2
       OFFICE_SHA256: fad97354e18ec845a6aa1e5cd512114876576d58cab2168168a0bce0476dfa14
       PIP_WHEEL_URL: https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-1.0.2-py3-none-any.whl
@@ -101,8 +102,15 @@ jobs:
           trap 'rm -f "$check_disk/probe.qcow2"; rmdir "$check_disk"' EXIT
           qemu-img create -f qcow2 "$check_disk/probe.qcow2" 64M
           qemu-img check -f qcow2 "$check_disk/probe.qcow2"
-      - name: Observe the unprivileged runner before building
-        run: python3 -B tools/qa/kvm-preflight.py --stage host-after-packages
+          echo 'Functional first-run test intentionally uses software emulation; do not use for performance.'
+
+      - name: Check stock installer, QMP transport, and installed GUI gates
+        run: |
+          python3 -B tools/qa/stock-install-gates.py
+          python3 -B tools/qa/test-installed-app-transport.py
+          python3 -B tools/qa/test-installed-browser.py
+          python3 -B tools/qa/stock-desktop-gui.py
+          python3 -B tools/qa/test-stock-oobe-ui.py
 
       - name: Build through the repository pipeline without release credentials
         run: |
@@ -147,26 +155,24 @@ jobs:
               print(f"SHA-256: `{r['iso_sha256']}`", file=f)
           PY
 
-      - name: Verify offline 4 GiB Live boot under the runner UID and KVM device group
+      - name: Verify candidate really boots in an offline UEFI 4 GiB VM
         run: |
           set -euo pipefail
           base="$RUNNER_TEMP/ming-image-qa"
           shopt -s nullglob
-          files=("$base/output/"*.iso)
+          files=("$base/output"/*.iso)
           test "${#files[@]}" -eq 1
-          test -c /dev/kvm
-          runner_uid="$(id -u)"
-          test "$runner_uid" -ne 0
-          kvm_gid="$(getent group kvm | cut -d: -f3)"
-          test -n "$kvm_gid"
-          test "$kvm_gid" = "$(stat -c %g /dev/kvm)"
-          # Existing runner authorization permits selecting the ephemeral device group.
-          # Do not alter device ACLs/modes or group membership; neither Python nor QEMU runs as root.
-          group_context=(sudo -n -u "#$runner_uid" -g kvm --)
-          test "$("${group_context[@]}" id -u)" = "$runner_uid"
-          test "$("${group_context[@]}" id -g)" = "$kvm_gid"
-          "${group_context[@]}" env MING_QA_USE_KVM=1 \
-            /usr/bin/python3 -B tools/qa/kvm-preflight.py --stage after-live-image-build --require-kvm
-          "${group_context[@]}" env MING_QA_USE_KVM=1 MING_QA_REQUIRE_KVM=1 \
-            /usr/bin/python3 -B tools/qa/ming-fast-test-live.py "${files[0]}" "$base/live" | tee "$base/live-kvm-proof.txt"
-          grep -E '^QMP confirms 4096 MiB, UEFI, no NIC, ISO only; accelerator=kvm\.$' "$base/live-kvm-proof.txt"
+          python3 tools/qa/ming-fast-test-live.py "${files[0]}" "$base/live"
+
+      - name: Stock graphical installation and unplugged UEFI cold boot at 4 GiB
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/ming-image-qa"
+          test "$(df -B1 --output=avail "$base" | tail -1)" -ge 9500000000
+          shopt -s nullglob
+          images=("$base/output"/*.iso)
+          receipts=("$base/output"/*.build.json)
+          test "${#images[@]}" -eq 1
+          test "${#receipts[@]}" -eq 1
+          iso_sha=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["iso_sha256"])' "${receipts[0]}")
+          python3 tools/qa/stock-install-runner.py "${images[0]}" "$base/stock-install" "$iso_sha" --stock-gui

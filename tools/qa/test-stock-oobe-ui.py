@@ -11,7 +11,7 @@ for name, path in (("oobe", base/"stock-oobe-ui.py"), ("gates", base/"stock-inst
     spec.loader.exec_module(module)
 
 from gates import norm
-from oobe import password_prompt, completed
+from oobe import password_prompt, completed, prompt_signals
 
 
 class Gates(unittest.TestCase):
@@ -30,6 +30,15 @@ class Gates(unittest.TestCase):
             with self.subTest(raw=raw):
                 self.assertFalse(password_prompt(norm, raw, number))
         self.assertFalse(completed(norm, "无法完成\n请重试\n开始使用"))
+
+
+    def test_categorical_only_when_local_setup_text_is_partial(self):
+        raw = "Ming OS 管理员初始化 1/2 | 候选随机回显 unknown-text"
+        self.assertEqual(prompt_signals(norm, raw), {"setup_title", "first_step_indicator"})
+        self.assertFalse(password_prompt(norm, raw, 1))
+        self.assertEqual(prompt_signals(norm, "身份验证 / 显示其他字段"), {"polkit_auth"})
+        self.assertEqual(prompt_signals(norm, "全然陌生的文字 without categories"), set())
+        self.assertEqual(prompt_signals(norm, "  "), {"ocr_empty"})
 
 
 if __name__ == "__main__":

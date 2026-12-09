@@ -11,6 +11,29 @@ import secrets
 import time
 
 
+SIGNALS = {
+    "intro_body": ("系统安全窗口创建本机管理员密码",),
+    "setup_title": ("Ming OS 管理员初始化",),
+    "first_step_body": ("请输入新的管理员密码",),
+    "second_step_body": ("请再次输入同一密码",),
+    "first_step_indicator": ("第 1 次", "1/2"),
+    "second_step_indicator": ("第 2 次", "2/2"),
+    "polkit_auth": ("身份验证", "Authentication", "授权验证"),
+    "blocked_or_error": ("无法完成", "失败", "警告"),
+    "terminal": ("终端", "Ming Terminal"),
+    "success": ("本机管理员已建立",),
+}
+
+
+def prompt_signals(norm, raw):
+    """Categorical evidence only: never return any characters from OCR."""
+    if not raw or not raw.strip():
+        return {"ocr_empty"}
+    normalized = norm(raw)
+    return {key for key, phrases in SIGNALS.items()
+            if any(norm(phrase) in normalized for phrase in phrases)}
+
+
 def password_prompt(norm, raw, number):
     s = norm(raw)
     # The friendly initial setup and all unexpected prompts are excluded even
@@ -47,11 +70,17 @@ def complete_first_run(guest, gates, live, native):
     guest.wait_for("oobe-name-prompt", gates.installed_account_intro, 60, prefer=gates.installed_account_intro)
     guest.click_label("oobe-name-prompt", ("确定", "OK"), 0.35)
     password = "ming" + secrets.token_hex(14)
+    observed = {}
     try:
         for number in (1, 2):
             phase = f"oobe-local-masked-prompt-{number}"
-            predicate = lambda raw: password_prompt(gates.norm, raw, number)
-            guest.wait_for(phase, predicate, 60, prefer=predicate)
+            flags = observed.setdefault(phase, set())
+
+            def predicate(raw, number=number, flags=flags):
+                flags.update(prompt_signals(gates.norm, raw))
+                return password_prompt(gates.norm, raw, number)
+
+            guest.wait_for(phase, predicate, 115, prefer=predicate)
             # Reconfirm a fresh frame. The selected focus is Zenity's sole
             # masked field; never type into a shell or password-change page.
             guest.qmp.query("screendump", filename=str(guest.shot))
@@ -75,6 +104,9 @@ def complete_first_run(guest, gates, live, native):
     except (RuntimeError, ValueError, OSError):
         # Do not relay QMP command errors or the last screenshot/OCR in this
         # password-specific phase. One attempt is enough per disposable boot.
+        print("MING_QA_OOBE_MARKERS " + json.dumps({
+            phase: sorted(flags) for phase, flags in observed.items()
+        }, sort_keys=True), flush=True)
         raise RuntimeError("Native local administrator setup not fully observed; no credentials retained in logs") from None
     finally:
         del password
