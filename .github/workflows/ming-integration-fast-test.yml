@@ -1,4 +1,4 @@
-name: Ming OS desktop and responsive UI 4 GiB QA
+name: Ming OS Debian 13 stock Yad name form QA
 on:
   push:
     branches: [codex/ming-integrated-4gib-qa]
@@ -70,65 +70,27 @@ jobs:
           )
           docker pull "$DEBIAN_IMAGE"
 
-      - name: Apply exact desktop and cross-surface UI candidates
+      - name: Prepare a disposable Debian 13 Yad QA image
         run: |
           set -euo pipefail
-          base="$RUNNER_TEMP/ming-image-qa/source"
-          tests="$GITHUB_WORKSPACE/tools/qa/ming-ui-component"
-          (cd "$tests"; sha256sum --check --strict SHA256SUMS)
-          test "$(git -C "$base" rev-parse HEAD)" = "$CANDIDATE_SOURCE"
-          git -C "$base" apply --check "$tests/tokens.patch" "$tests/desktop.patch"
-          git -C "$base" apply "$tests/tokens.patch" "$tests/desktop.patch"
-          git -C "$base" apply --check "$tests/branded.patch" "$tests/glance-overlap.patch"
-          git -C "$base" apply "$tests/branded.patch" "$tests/glance-overlap.patch"
-          (cd "$base"; python3 scripts/generate_ming_mint.py --check)
-          echo MING_QA_UI_PRODUCT_VARIANTS=tokens_and_native_desktop
-
-      - name: Prepare a disposable Debian 13 UI QA image
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/ming-ui-builder"
-          cat > "$RUNNER_TEMP/ming-ui-builder/Dockerfile" <<'DOCKERFILE'
+          mkdir -p "$RUNNER_TEMP/yad-builder"
+          cat > "$RUNNER_TEMP/yad-builder/Dockerfile" <<'DOCKERFILE'
           ARG QA_BASE
           FROM ${QA_BASE}
           RUN test "$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release)" = trixie && \
               apt-get -o APT::Update::Error-Mode=any update && \
               DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-                nodejs chromium python3 python3-gi python3-gi-cairo python3-pyatspi python3-aiohttp \
-                gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gdkpixbuf-2.0 \
-                at-spi2-core dbus-x11 xvfb xauth x11-utils openbox xdotool wmctrl \
-                imagemagick fonts-noto-cjk util-linux desktop-file-utils && rm -rf /var/lib/apt/lists/*
+                yad python3 python3-pyatspi at-spi2-core dbus-x11 xvfb xauth x11-utils openbox \
+                xdotool wmctrl fonts-noto-cjk util-linux && rm -rf /var/lib/apt/lists/*
           DOCKERFILE
-          docker build --build-arg "QA_BASE=$DEBIAN_IMAGE" -t ming-ui-qa:local "$RUNNER_TEMP/ming-ui-builder"
+          docker build --build-arg "QA_BASE=$DEBIAN_IMAGE" -t ming-yad-qa:local "$RUNNER_TEMP/yad-builder"
 
-      - name: GTK4 Settings CSS and native 4 GiB desktop controls
+      - name: Verify the original first-run name form desktop interactions
         run: |
           set -euo pipefail
           docker run --rm --user 65534:65534 --network none --memory 4g --memory-swap 4g --cpus 2 \
-            --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 256 \
-            -e PYTHONDONTWRITEBYTECODE=1 -e HOME=/tmp \
+            --cap-drop ALL \
+            --security-opt no-new-privileges:true --pids-limit 256 \
             -v "$RUNNER_TEMP/ming-image-qa/source:/candidate:ro" \
-            -v "$GITHUB_WORKSPACE/tools/qa/ming-ui-component:/qa:ro" \
-            ming-ui-qa:local bash -euo pipefail -c '
-              cd /candidate
-              python3 -B scripts/check_ming_settings_css.py
-              python3 -B -m unittest discover -s tests -p "test_desktop_glance*.py"
-              bash /qa/verify-desktop-glance.sh /candidate/assets /qa/verify-desktop-glance.py "$(mktemp -d)"
-            '
-
-      - name: Chromium responsive controls at 1366, 390 and 320 pixels
-        if: ${{ !cancelled() }}
-        run: |
-          set -euo pipefail
-          docker image inspect ming-ui-qa:local >/dev/null
-          docker run --rm --user 65534:65534 --network none --memory 4g --memory-swap 4g --cpus 2 \
-            --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 256 \
-            -e HOME=/tmp \
-            -v "$RUNNER_TEMP/ming-image-qa/source:/candidate:ro" \
-            -v "$GITHUB_WORKSPACE/tools/qa/ming-ui-component:/qa:ro" \
-            ming-ui-qa:local bash -euo pipefail -c '
-              test "$(cat /sys/fs/cgroup/memory.max)" = 4294967296
-              test "$(ls -1 /sys/class/net)" = lo
-              test "$(id -u)" -ne 0
-              node /qa/check-web.mjs /candidate
-            '
+            -v "$GITHUB_WORKSPACE/tools/qa/oobe-yad-component:/qa:ro" \
+            ming-yad-qa:local bash /qa/check-yad-account-name.sh
