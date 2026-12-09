@@ -21,7 +21,7 @@ def route(src, dst, source_name, target_name, source_xid, target_xid):
     target = eventually("visible checksum drop zone", lambda: find_exact(dst, target_name))
     # gesture takes two recognized native accessible elements so it preserves
     # the proven input trajectory and X11 root hit tests in both applications.
-    gesture(source, target, source_xid, target_xid)
+    gesture(source, target, source_xid, target_xid, src)
     eventually("exact basename transferred", lambda: row_text(dst, target_name, source_name))
 
 

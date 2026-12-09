@@ -60,6 +60,6 @@ set -e
 dpkg --purge ming-checksum
 for owned in /usr/bin/ming-checksum /usr/share/applications/ming-checksum.desktop   /usr/share/ming-checksum/app.py /usr/share/ming-checksum/core.py   /usr/share/icons/hicolor/scalable/apps/ming-checksum.svg; do test ! -e "$owned"; done
 update-desktop-database /usr/share/applications
-as_user dbus-run-session -- python3 -B -c 'from gi.repository import Gio; assert Gio.DesktopAppInfo.new("ming-checksum.desktop") is None'
+as_user dbus-run-session -- python3 -B -c 'from gi.repository import Gio; assert all(a.get_id() != "ming-checksum.desktop" for a in Gio.AppInfo.get_all())'
 echo MING_QA_CHECKSUM_DPKG_REMOVED
 exit "$result"

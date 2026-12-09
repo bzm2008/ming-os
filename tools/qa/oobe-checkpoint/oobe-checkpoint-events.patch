@@ -1,0 +1,18 @@
+--- a/modules/03_desktop.sh
++++ b/modules/03_desktop.sh
+@@ -8367,6 +8367,7 @@
+         continue
+     fi
+ 
++    log_oobe_event "form_accepted"
+     FULLNAME=$(echo "${FORM}" | cut -d'|' -f1)
+     ensure_autologin
+ 
+@@ -8378,6 +8379,7 @@
+             --width=400 --button="重新设置:0" 2>/dev/null || true
+         continue
+     fi
++    log_oobe_event "bootstrap_returned_zero"
+     status_output="$(/usr/local/sbin/ming-admin-bootstrap status --user "${CUR_USER}" --json 2>&1 || true)"
+     if ! grep -Fq '"ready": true' <<<"${status_output}"; then
+         dialog --title="无法完成" --text="管理员状态回读失败，请重新设置。" \

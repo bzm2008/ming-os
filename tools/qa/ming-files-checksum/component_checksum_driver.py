@@ -136,8 +136,37 @@ def assert_pointer_within(x, y, accepted_xid):
         display.close()
 
 
-def gesture(source, target, src_xid, dst_xid):
-    x, y = center(source)
+def native_rect(xid):
+    # xwininfo shows the root-screen position of the real client, not the
+    # decoration rectangle. GTK4 accessibility may expose a different origin.
+    raw = exec_text("xwininfo", "-id", xid, "-stats")
+    import re
+    def number(key):
+        match = re.search(r"^\s*" + re.escape(key) + r":\s+(-?\d+)\s*$", raw, re.MULTILINE)
+        if not match:
+            raise RuntimeError("Missing X11 client rectangle")
+        return int(match.group(1))
+    return (number("Absolute upper-left X"), number("Absolute upper-left Y"),
+            number("Width"), number("Height"))
+
+
+def native_center(node, window, xid):
+    child = node.queryComponent().getExtents(atspi.DESKTOP_COORDS)
+    parent = window.queryComponent().getExtents(atspi.DESKTOP_COORDS)
+    (ax, ay, width, height) = native_rect(xid)
+    rel_x = child.x - parent.x + child.width // 2
+    rel_y = child.y - parent.y + child.height // 2
+    if child.width <= 6 or child.height <= 6 or not (0 <= rel_x < width and 0 <= rel_y < height):
+        raise RuntimeError("GTK4 filename center outside its native client rectangle")
+    print("MING_QA_FILE_SOURCE_ORIGIN " + json.dumps({
+        "client": [ax, ay, width, height], "accessible_window": [parent.x, parent.y],
+        "source_local": [rel_x, rel_y],
+    }), flush=True)
+    return ax + rel_x, ay + rel_y
+
+
+def gesture(source, target, src_xid, dst_xid, source_window):
+    x, y = native_center(source, source_window, src_xid)
     tx, ty = center(target)
     assert_pointer_within(tx, ty, dst_xid)
     assert_pointer_within(x, y, src_xid)
