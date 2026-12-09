@@ -79,6 +79,8 @@ jobs:
           test "$(git -C "$base" rev-parse HEAD)" = "$CANDIDATE_SOURCE"
           git -C "$base" apply --check "$tests/tokens.patch" "$tests/desktop.patch"
           git -C "$base" apply "$tests/tokens.patch" "$tests/desktop.patch"
+          git -C "$base" apply --check "$tests/branded.patch" "$tests/glance-overlap.patch"
+          git -C "$base" apply "$tests/branded.patch" "$tests/glance-overlap.patch"
           (cd "$base"; python3 scripts/generate_ming_mint.py --check)
           echo MING_QA_UI_PRODUCT_VARIANTS=tokens_and_native_desktop
 
@@ -110,6 +112,7 @@ jobs:
             ming-ui-qa:local bash -euo pipefail -c '
               cd /candidate
               python3 -B scripts/check_ming_settings_css.py
+              python3 -B -m unittest discover -s tests -p "test_desktop_glance*.py"
               bash /qa/verify-desktop-glance.sh /candidate/assets /qa/verify-desktop-glance.py "$(mktemp -d)"
             '
 

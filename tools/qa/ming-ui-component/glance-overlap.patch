@@ -1,0 +1,251 @@
+--- a/assets/ming-phone-desktop.py
++++ b/assets/ming-phone-desktop.py
+@@ -2488,6 +2488,61 @@
+     return max(0, width - size - 16), 8, size
+ 
+ 
++def glance_covers_tile(rect, x, y):
++    gx, gy, gw, gh = rect
++    return x < gx + gw and gx < x + TILE_W and y < gy + gh and gy < y + TILE_H
++
++
++def glance_safe_positions(width, height, rect, *, relocation=False):
++    # A visual-only relocation can use the original rightmost grid column on
++    # narrow screens, as long as an 8px edge gap and Dock gutter remain.
++    last_x = max(PAD_X, width - TILE_W - (8 if relocation else PAD_X))
++    last_y = max(PAD_Y, height - TILE_H - (76 if relocation else PAD_Y))
++    return [(x, y) for y in range(PAD_Y, last_y + 1, GRID_H)
++            for x in range(PAD_X, last_x + 1, GRID_W)
++            if not glance_covers_tile(rect, x, y)]
++
++
++def displayed_glance_layout(items, width, height, rect):
++    """Relocate obscured tiles visually; leave the saved layout untouched."""
++    positions = {}
++    obscured = []
++    occupied = []
++    for item in items:
++        x = int(item.get("x", PAD_X))
++        y = int(item.get("y", PAD_Y))
++        if glance_covers_tile(rect, x, y):
++            obscured.append((item.get("id"), x, y))
++        else:
++            occupied.append((x, y))
++    if not obscured:
++        return True, {}
++    available = glance_safe_positions(width, height, rect, relocation=True)
++    for item_id, x, y in obscured:
++        choices = [(cx, cy) for cx, cy in available if not any(
++            abs(cx - ox) < TILE_W and abs(cy - oy) < TILE_H for ox, oy in occupied
++        )]
++        if not choices:
++            # Preserve all desktop targets on tiny, completely filled layouts.
++            return False, {}
++        position = min(choices, key=lambda point: (
++            (point[0] - x) ** 2 + (point[1] - y) ** 2, point[1], point[0]))
++        positions[item_id] = position
++        occupied.append(position)
++    return True, positions
++
++
++def glance_drop_position(x, y, width, height, rect, fallback):
++    x, y = clamp_grid_position(x, y, width, height)
++    if rect is None or not glance_covers_tile(rect, x, y):
++        return x, y
++    available = glance_safe_positions(width, height, rect)
++    if not available:
++        return fallback
++    return min(available, key=lambda point: (
++        (point[0] - x) ** 2 + (point[1] - y) ** 2, point[1], point[0]))
++
++
+ class DesktopGlance(Gtk.EventBox):
+     """A desktop child, not a floating window; applications cover it normally."""
+ 
+@@ -2513,6 +2568,7 @@
+         self.clock.get_style_context().add_class("ming-glance-clock")
+         top.pack_start(self.clock, False, False, 0)
+         self.day = Gtk.Label(xalign=0)
++        self.day.set_ellipsize(Pango.EllipsizeMode.END)
+         self.day.get_style_context().add_class("ming-glance-caption")
+         top.pack_start(self.day, True, True, 0)
+         for label, icon, identifier in (
+@@ -2565,6 +2621,7 @@
+             self.clock.set_text(clock)
+         if self.day.get_text() != day:
+             self.day.set_text(day)
++            self.day.set_tooltip_text(day)
+         if self.snapshot:
+             stamp = datetime.datetime.fromtimestamp(self.snapshot["observed_at"]).strftime("%m-%d %H:%M")
+             self.weather_button.set_tooltip_text(self.snapshot["source"] + " · 观测于 " + stamp)
+@@ -2740,6 +2797,11 @@
+         self._context_menu = None
+         self.last_context_result = None
+         self.glance = DesktopGlance(self)
++        self.glance.show_all()
++        self.glance.set_no_show_all(True)
++        self._glance_rect = None
++        self._glance_layout_key = None
++        self._glance_tile_positions = {}
+         self.launch_feedback = LaunchFeedbackOverlay()
+         self.launch_feedback.set_sensitive(False)
+         self.connect("map-event", lambda *_args: self.enforce_desktop_layer())
+@@ -3005,6 +3067,9 @@
+         fixed_window = self.fixed.get_window()
+         if event_window is not None and event_window not in (root_window, fixed_window):
+             return False
++        # Finish a drag already owned by the desktop even at a reserved edge.
++        if self.fixed_press_origin or self.fixed_touch_item:
++            return True
+         x, y = self.fixed_event_coords(event)
+         for overlay in (self.launch_feedback, self.glance):
+             if not overlay.get_visible():
+@@ -3047,11 +3112,16 @@
+         preview = self.drag_positions.get(item.get("id"))
+         if preview is not None:
+             return preview
+-        return int(item.get("x", PAD_X)), int(item.get("y", PAD_Y))
++        position = (int(item.get("x", PAD_X)), int(item.get("y", PAD_Y)))
++        return self._glance_tile_positions.get(item.get("id"), position)
+ 
+-    def preview_drag(self, item, x, y):
++    def safe_drag_position(self, item, x, y):
+         screen = self.get_screen()
+-        x, y = clamp_grid_position(x, y, screen.get_width(), screen.get_height())
++        return glance_drop_position(x, y, screen.get_width(), screen.get_height(),
++                                    self._glance_rect, self.item_position(item))
++
++    def preview_drag(self, item, x, y):
++        x, y = self.safe_drag_position(item, x, y)
+         self.drag_positions[item.get("id")] = (x, y)
+         tile = self.tiles.get(item.get("id"))
+         if tile is not None:
+@@ -3284,6 +3354,7 @@
+             self.fixed.remove(child)
+         self.tiles = {}
+         self.drag_positions = {}
++        self._glance_layout_key = None
+         log(f"render desktop items={len(self.layout.get('items', []))} screen={screen_w}x{screen_h}")
+         # Cairo remains the single visual source.  Transparent DesktopTile
+         # widgets provide precise mouse/touch hit targets without painting a
+@@ -3303,8 +3374,31 @@
+ 
+     def place_overlays(self):
+         screen_w = max(320, self.get_screen().get_width())
++        screen_h = max(240, self.get_screen().get_height())
+         gx, gy, glance_w = glance_geometry(screen_w)
+         self.glance.set_size_request(glance_w, -1)
++        # Use the measured GTK minimum (font scaling can enlarge the card).
++        # Also reserve the original first-row gutter before the first map.
++        content = self.glance.get_child()
++        _minimum, preferred_h = content.get_preferred_height()
++        layout_h = max(PAD_Y - gy, preferred_h)
++        # An allocated size is authoritative if CSS previously enlarged it.
++        if self.glance.get_visible():
++            layout_h = max(layout_h, self.glance.get_allocated_height())
++        reserved = gx, gy, glance_w, layout_h
++        key = (screen_w, screen_h, reserved)
++        if key != self._glance_layout_key:
++            self._glance_layout_key = key
++            visible, positions = displayed_glance_layout(
++                self.layout.get("items", []), screen_w, screen_h, reserved)
++            self._glance_tile_positions = positions
++            self._glance_rect = reserved if visible else None
++            self.glance.set_visible(visible)
++            for item in self.layout.get("items", []):
++                tile = self.tiles.get(item.get("id"))
++                if tile is not None:
++                    self.fixed.move(tile, *self.item_position(item))
++            self.fixed.queue_draw()
+         if self.glance.get_parent() is None:
+             self.fixed.put(self.glance, gx, gy)
+         else:
+@@ -3360,8 +3454,7 @@
+         return best
+ 
+     def finish_drag(self, item, x, y):
+-        screen = self.get_screen()
+-        x, y = clamp_grid_position(x, y, screen.get_width(), screen.get_height())
++        x, y = self.safe_drag_position(item, x, y)
+         target = self.find_drop_target(item, x, y)
+         if target and item.get("type") == "app":
+             self.create_or_merge_folder(item, target)
+@@ -3399,9 +3492,10 @@
+             self.show_folder(item)
+             return
+         origin_x, origin_y = self.window_origin
++        item_x, item_y = self.item_position(item)
+         source_rect = {
+-            "x": origin_x + int(item.get("x", PAD_X)),
+-            "y": origin_y + int(item.get("y", PAD_Y)),
++            "x": origin_x + item_x,
++            "y": origin_y + item_y,
+             "width": TILE_W,
+             "height": TILE_H,
+         }
+--- /dev/null
++++ b/tests/test_desktop_glance_overlap.py
+@@ -0,0 +1,63 @@
++"""Glance render placement cannot mutate existing layout or hide tiles."""
++import ast
++from pathlib import Path
++import unittest
++
++PATH = Path(__file__).resolve().parents[1] / "assets/ming-phone-desktop.py"
++SYMBOLS = {"PAD_X", "PAD_Y", "GRID_W", "GRID_H", "TILE_W", "TILE_H",
++           "clamp_grid_position", "glance_geometry", "glance_covers_tile", "glance_safe_positions",
++           "displayed_glance_layout", "glance_drop_position"}
++logic = {}
++selected = []
++for node in ast.parse(PATH.read_text()).body:
++    if isinstance(node, ast.FunctionDef) and node.name in SYMBOLS:
++        selected.append(node)
++    if isinstance(node, ast.Assign) and any(getattr(x, "id", None) in SYMBOLS for x in node.targets):
++        selected.append(node)
++exec(compile(ast.Module(body=selected, type_ignores=[]), str(PATH), "exec"), logic)
++
++
++def tile(name, x, y):
++    return {"id": name, "x": x, "y": y, "type": "app"}
++
++
++class GlanceOverlap(unittest.TestCase):
++    def test_existing_narrow_tiles_with_scaled_card_relocate_visually_only(self):
++        geometry = *logic["glance_geometry"](320), 110
++        old_tiles = [tile("pin-a", 34, 92), tile("pin-b", 126, 200), tile("pin-c", 218, 92)]
++        visible, overrides = logic["displayed_glance_layout"](old_tiles, 320, 480, geometry)
++        self.assertTrue(visible)
++        self.assertEqual(set(overrides), {"pin-a", "pin-c"})
++        self.assertEqual((old_tiles[0]["x"], old_tiles[0]["y"]), (34, 92))
++        self.assertEqual((old_tiles[2]["x"], old_tiles[2]["y"]), (218, 92))
++        self.assertEqual(len(set(overrides.values()) | {(126, 200)}), 3)
++        for x, y in overrides.values():
++            self.assertFalse(logic["glance_covers_tile"](geometry, x, y))
++
++    def test_wide_tiles_outside_card_keep_saved_positions(self):
++        geometry = *logic["glance_geometry"](1366), 110
++        items = [tile("left", 34, 92), tile("other-row", 1040, 416)]
++        self.assertEqual(logic["displayed_glance_layout"](items, 1366, 800, geometry),
++                         (True, {}))
++        item = tile("right", 1138, 92)
++        shown, overrides = logic["displayed_glance_layout"]([*items, item], 1366, 800, geometry)
++        self.assertTrue(shown)
++        self.assertEqual(set(overrides), {"right"})
++        self.assertFalse(logic["glance_covers_tile"](geometry, *overrides["right"]))
++
++    def test_narrow_drag_and_extreme_overflow(self):
++        geometry = *logic["glance_geometry"](320), 105
++        drop = logic["glance_drop_position"](35, 12, 320, 480, geometry, (34, 200))
++        self.assertEqual(drop, (34, 200))
++        self.assertEqual(logic["glance_drop_position"](200, 250, 320, 480, geometry, (34, 200)),
++                         (204, 200))
++        self.assertEqual(logic["displayed_glance_layout"]([tile("pin", 34, 92)], 320, 240, geometry),
++                         (False, {}))
++        self.assertEqual(logic["glance_drop_position"](35, 12, 320, 240, geometry, (34, 200)), (34, 200))
++        source = PATH.read_text()
++        self.assertEqual(source.count("x, y = self.safe_drag_position(item, x, y)"), 2)
++        self.assertIn("self.day.set_ellipsize(Pango.EllipsizeMode.END)", source)
++
++
++if __name__ == "__main__":
++    unittest.main()

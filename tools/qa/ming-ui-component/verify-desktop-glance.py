@@ -70,11 +70,21 @@ def showing(n):
 
 
 def assert_button(root, label, prefix=False):
-    result = [n for n in descend(root) if showing(n) and n.getRoleName() == "push button" and
-              ((n.name or "").startswith(label) if prefix else n.name == label)]
-    assert len(result) == 1, label
-    return result[0]
+    def actual():
+        result = [n for n in descend(root) if showing(n) and n.getRoleName() in ("button", "push button")
+                  and ((n.name or "").startswith(label) if prefix else n.name == label)]
+        if len(result) > 1:
+            raise AssertionError("ambiguous named control: " + label)
+        return result[0] if result else None
 
+    try:
+        return wait(actual, label)
+    except AssertionError:
+        allowed = ("天气", "系统设置", "文件管理", "铭录截图与录屏", "选择本地天气快照")
+        print("MING_QA_DESKTOP_LABELS " + json.dumps(
+            [(n.getRoleName(), n.name) for n in descend(root) if n.name and any(t in n.name for t in allowed)],
+            ensure_ascii=False), flush=True)
+        raise
 
 def click_target(node):
     rect = node.queryComponent().getExtents(atspi.DESKTOP_COORDS)
