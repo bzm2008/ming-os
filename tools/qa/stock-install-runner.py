@@ -55,6 +55,47 @@ class ScreenChanged(RuntimeError):
     """Refresh did not confirm the original screen; no input was sent."""
 
 
+STOCK_READ_ONLY_SAMPLES = {
+    'stock-browser-first-launch', 'stock-browser-before-new-tab',
+    'stock-browser-new-tab', 'stock-browser-before-home', 'stock-browser-home',
+    'stock-gui-settings', 'stock-gui-files',
+}
+
+
+def stock_surface_diagnostic(image_path, baseline_path, raw):
+    """Bounded allowlisted visual hints; never return OCR or image bytes."""
+    from PIL import Image, ImageChops, ImageStat
+    normalized = G.norm(raw)
+    checks = {
+        'browser_brand': ('若蘅浏览器', '若荷浏览器', 'ruohengbrowser'),
+        'browser_default': ('welcometofirefox', '欢迎使用firefox', 'firefoxesr', 'mozilla'),
+        'browser_control': ('about:mozilla', 'about:blank', 'about:newtab'),
+        'browser_search': ('搜索网页', '常用网站', '个人收藏'),
+        'browser_dialog': ('设置默认浏览器', '导入浏览器数据', '恢复会话', '服务器未找到', '无法连接'),
+        'desktop_labels': ('ming设置', 'ming文件', 'ming应用', 'ming工具'),
+        'settings_labels': ('账户', '显示与无障碍', '外观与指针'),
+        'files_labels': ('回收站', '文件系统', '设备与网络位置'),
+    }
+    with Image.open(image_path) as image:
+        w, h = image.size
+        center = (w//5, h//6, 4*w//5, 5*h//6)
+        now = image.crop(center).convert('L').resize((160, 100))
+        hist = now.histogram()
+    delta = None
+    if baseline_path.is_file():
+        with Image.open(baseline_path) as previous:
+            if previous.size == (w,h):
+                before = previous.crop(center).convert('L').resize((160, 100))
+                delta = round(ImageStat.Stat(ImageChops.difference(before, now)).mean[0], 1)
+    return {
+        'resolution': [w,h], 'center_luma_stddev': round(ImageStat.Stat(now).stddev[0],1),
+        'center_dark_fraction': round(sum(hist[:16])/sum(hist),3),
+        'center_light_fraction': round(sum(hist[240:])/sum(hist),3),
+        'center_delta_from_desktop': delta, 'ocr_present': bool(normalized),
+        'markers': [label for label, words in checks.items() if any(G.norm(word) in normalized for word in words)],
+    }
+
+
 class Guest:
     def __init__(self,qmp,out,proc):
         self.qmp,self.out,self.proc=qmp,out,proc
@@ -67,6 +108,7 @@ class Guest:
         previous=None
         scans=0
         next_trace=time.monotonic()+45
+        next_surface_sample=time.monotonic()
         while time.monotonic()<deadline:
             self.qmp.query('screendump',filename=str(self.shot))
             with self.shot.open('rb') as frame:
@@ -87,15 +129,23 @@ class Guest:
                         fallback=H.scan_frame(self.shot,6)
                         if fallback and (prefer(fallback) or G.reject_during_error(fallback)):
                             text=fallback
+                if phase in STOCK_READ_ONLY_SAMPLES and time.monotonic() >= next_surface_sample:
+                    summary = stock_surface_diagnostic(
+                        self.shot, self.out/'stock-browser-before-first-launch.ppm', text or '')
+                    print('MING_QA_STOCK_SURFACE_SAMPLE '+json.dumps({
+                        'phase':phase, 'frame_sha256':digest, **summary,
+                    },sort_keys=True),flush=True)
+                    next_surface_sample=time.monotonic()+12
                 if text is not None:
                     self.seen=text
                     if G.reject_during_error(text) and 'gnugrub' not in G.norm(text):
-                        raise RuntimeError(f'{phase}: unexpected error UI {text[:350]}')
+                        raise RuntimeError(f'{phase}: unexpected error UI' if phase.startswith('stock-')
+                                           else f'{phase}: unexpected error UI {text[:350]}')
                     if predicate(text):
                         self.predicates[phase]=predicate
                         shutil.copyfile(self.shot,self.out/f'{phase}.ppm')
                         (self.out/f'{phase}.txt').write_text(text+'\n')
-                        verified_text = '' if phase.startswith('oobe-') else f': {text[:700]}'
+                        verified_text = '' if phase.startswith(('oobe-', 'stock-')) else f': {text[:700]}'
                         print(f'MING_QA_INSTALL_PHASE {phase} frame={digest}{verified_text}',flush=True)
                         return text
             if phase in ('post-intent','complete','native-installed-ui','workload-complete','a11y-complete','recorder-complete','capture-ab-complete') and time.monotonic()>=next_trace:
@@ -107,6 +157,8 @@ class Guest:
                 },ensure_ascii=False),flush=True)
                 next_trace=time.monotonic()+45
             time.sleep(4)
+        if phase.startswith('stock-'):
+            raise ScreenTimeout(f'{phase}: no confirmed screen match')
         raise ScreenTimeout(f'{phase}: no confirmed screen match; last OCR: {self.seen[:1600]}')
 
     def click_label(self,phase,labels,bottom_gate=0,double=False,*,press_seconds=0):
@@ -562,14 +614,23 @@ def main():
             gui_ok = load('stock_desktop_gui', HERE/'stock-desktop-gui.py').observe(guest, G, native)
         elif len(sys.argv)==6:
             run_offline_workload(guest,Path(sys.argv[4]),sys.argv[5],native)
-        guest.poweroff()
-    print('MING_QA_INSTALL_PROOF '+json.dumps({
-        'checked_iso_sha256':sys.argv[3], 'installed_blank_36g':True,'native_disk_uefi':True,
-        'guest_mib':4096,'network':'none','media_on_cold_boot':False,
-        'scope':'stock installation and installed boot UI; no app, account or hardware claim',
-    }),flush=True)
-    if not gui_ok:
-        raise RuntimeError('Stock GUI remains partially unverified; see separate phase results')
+        print('MING_QA_INSTALL_PROOF '+json.dumps({
+            'checked_iso_sha256':sys.argv[3], 'installed_blank_36g':True,'native_disk_uefi':True,
+            'guest_mib':4096,'network':'none','media_on_cold_boot':False,
+            'scope':'stock installation and installed boot UI; no app, account or hardware claim',
+        }),flush=True)
+        shutdown_ok = False
+        try:
+            guest.poweroff()
+            shutdown_ok = True
+        except (subprocess.TimeoutExpired, RuntimeError) as exc:
+            print('MING_QA_COLD_SHUTDOWN '+json.dumps({
+                'verified':False, 'error_type':type(exc).__name__,
+            }),flush=True)
+        else:
+            print('MING_QA_COLD_SHUTDOWN {"verified":true,"method":"guest-acpi"}',flush=True)
+    if not gui_ok or not shutdown_ok:
+        raise RuntimeError('Stock acceptance still open; GUI and graceful shutdown have independent results')
 
 
 if __name__=='__main__':

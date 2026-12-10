@@ -317,13 +317,9 @@ def observe(guest, G, native):
     try:
         # The desktop itself exposes the canonical Settings launcher. A
         # click proves the real GUI path independently of the Super binding.
-        if is_desktop(guest.seen) and markers(G.norm, guest.seen, ('Ming 设置',)):
-            watch('stock-gui-settings-launcher', is_desktop, 15)
-            click_named_stock_tile(guest, G, 0)
-            settings_action = 'desktop > Ming 设置'
-        else:
-            keys('meta_l', 'i')
-            settings_action = 'Super+i'
+        watch('stock-gui-settings-launcher', is_desktop, 25)
+        click_named_stock_tile(guest, G, 0)
+        settings_action = 'desktop > Ming 设置'
         watch('stock-gui-settings', is_settings)
         record('stock-gui-settings', settings_action, True)
         # The sidebar has a unique full label, distinct from “打开账户”.
