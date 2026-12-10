@@ -88,6 +88,22 @@ def observe_first_browser(guest, G, native, keys, watch, record, is_desktop):
     record('stock-browser-home', 'Alt+Home from an internal control page', True)
 
 
+def diagnostic_surface(norm, raw):
+    """Categorical screen hints only: never print untrusted OCR text."""
+    markers_to_check = {
+        'desktop_launchers': ('Ming 设置', 'Ming 文件', 'Ming 应用', 'Ming 工具'),
+        'drawer_search': ('搜索应用',),
+        'drawer_close': ('关闭',),
+        'drawer_categories': ('全部', '网络', '办公', '影音'),
+        'browser_label': ('若蘅浏览器',),
+        'browser_english_label': ('Ruoheng Browser',),
+        'browser_engine_label': ('Firefox ESR',),
+        'browser_home_groups': ('搜索网页', '常用网站', '个人收藏'),
+    }
+    return [key for key, labels in markers_to_check.items()
+            if markers(norm, raw, *[(label,) for label in labels])]
+
+
 def observe(guest, G, native):
     """Never enter a credential, command, search term, or open account management."""
     results = []
@@ -100,7 +116,11 @@ def observe(guest, G, native):
         guest.qmp.query('send-key', keys=[{'type': 'qcode', 'data': key} for key in codes],
                         **{'hold-time': 100})
 
+    last_phase = None
+
     def watch(phase, predicate, seconds=90):
+        nonlocal last_phase
+        last_phase = phase
         guest.wait_for(phase, predicate, seconds, prefer=predicate)
 
     def record(phase, action, read_only):
@@ -146,13 +166,23 @@ def observe(guest, G, native):
         observe_first_browser(guest, G, native, keys, watch, record, is_desktop)
     except (RuntimeError, ValueError) as err:
         errors.append('Ruoheng: '+type(err).__name__)
-        print('MING_QA_STOCK_GUI_INCONCLUSIVE Ruoheng: ' + type(err).__name__, flush=True)
+        print('MING_QA_STOCK_BROWSER_DIAG ' + json.dumps({
+            'phase': last_phase, 'failure': type(err).__name__,
+            'indicators': diagnostic_surface(G.norm, guest.seen),
+        }), flush=True)
 
     try:
-        # Exact product bindings are shipped in xfce4-keyboard-shortcuts.xml.
-        keys('meta_l', 'i')
+        # The desktop itself exposes the canonical Settings launcher. A
+        # click proves the real GUI path independently of the Super binding.
+        if is_desktop(guest.seen) and markers(G.norm, guest.seen, ('Ming 设置',)):
+            watch('stock-gui-settings-launcher', is_desktop, 15)
+            guest.click_label('stock-gui-settings-launcher', ('Ming 设置',))
+            settings_action = 'desktop > Ming 设置'
+        else:
+            keys('meta_l', 'i')
+            settings_action = 'Super+i'
         watch('stock-gui-settings', is_settings)
-        record('stock-gui-settings', 'Super+i', True)
+        record('stock-gui-settings', settings_action, True)
         # The sidebar has a unique full label, distinct from “打开账户”.
         guest.click_label('stock-gui-settings', ('账户',))
         watch('stock-gui-scallion', is_account)
@@ -211,6 +241,10 @@ if __name__ == '__main__':
             self.assertFalse(settings(n, '账户\n显示与无障碍\nMing 设置'))
             self.assertFalse(account(n, '当前账户\nScallion 账户\nScallion 主站\n管理 Scallion 登录\n正在读取本机登录状态'))
             self.assertFalse(files(n, 'Thunar\n搜索文件名\n名称\n大小'))
+
+        def test_diagnostic_contains_only_named_indicators(self):
+            flags = diagnostic_surface(gates.norm, '搜索应用 关闭 随机文字 Firefox ESR')
+            self.assertEqual(flags, ['drawer_search', 'drawer_close', 'browser_engine_label'])
 
         def test_browser_requires_branded_labels_and_independent_builtin_control(self):
             n = gates.norm

@@ -53,6 +53,13 @@ run_case() {
             elif [ "$1" = "system-location-on" ]; then
                 gsettings set org.gnome.system.location enabled true
                 test "$(gsettings get org.gnome.system.location enabled)" = true
+                # Xvfb has no desktop autostart. Start the same distro-supplied
+                # user agent that an XFCE login would start; do not add it to
+                # the allowlist or alter permissions. This profile is synthetic.
+                agent=/etc/xdg/autostart/geoclue-demo-agent.desktop
+                test -r "$agent"
+                gio launch "$agent"
+                printf "%s\n" MING_QA_GEOCLUE_DESKTOP_AGENT_LAUNCHED
                 set --
             else
                 exit 2

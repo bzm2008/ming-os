@@ -336,7 +336,7 @@ index 7747f36..a14341b 100644
 +                                  self.Gio.DBusCallFlags.NONE, 3000, None, None)
 +        self.request = self.session = None
 diff --git a/assets/ming-phone-desktop.py b/assets/ming-phone-desktop.py
-index aecf3a2..660f4ea 100644
+index aecf3a2..6f031d8 100644
 --- a/assets/ming-phone-desktop.py
 +++ b/assets/ming-phone-desktop.py
 @@ -2553,12 +2553,25 @@ class DesktopGlance(Gtk.EventBox):
@@ -403,7 +403,7 @@ index aecf3a2..660f4ea 100644
          if self.timer:
              GLib.source_remove(self.timer)
              self.timer = None
-@@ -2622,85 +2645,178 @@ class DesktopGlance(Gtk.EventBox):
+@@ -2622,85 +2645,227 @@ class DesktopGlance(Gtk.EventBox):
          if self.day.get_text() != day:
              self.day.set_text(day)
              self.day.set_tooltip_text(day)
@@ -532,6 +532,33 @@ index aecf3a2..660f4ea 100644
 +            else:
 +                self.start_weather()
 +        self.update_weather()
++
++    def request_system_location_opt_in(self, settings, owner):
++        # Changes the standard per-user system switch only after a distinct,
++        # affirmative action. Never replace policy or enable on startup/save.
++        if settings is None or not settings.is_writable("enabled"):
++            return False
++        if settings.get_boolean("enabled"):
++            return True
++        confirm = Gtk.MessageDialog(
++            transient_for=owner, modal=True, message_type=Gtk.MessageType.QUESTION,
++            buttons=Gtk.ButtonsType.NONE, text="开启系统定位？",
++        )
++        confirm.format_secondary_text(
++            "此开关也会影响其他有权使用系统定位的应用。"
++            "若不想开启，可继续使用固定城市。"
++        )
++        confirm.add_button("取消", Gtk.ResponseType.CANCEL)
++        confirm.add_button("开启系统定位", Gtk.ResponseType.OK)
++        confirm.set_default_response(Gtk.ResponseType.CANCEL)
++        try:
++            if confirm.run() != Gtk.ResponseType.OK:
++                return False
++            if not settings.is_writable("enabled"):
++                return False
++            return settings.set_boolean("enabled", True) and settings.get_boolean("enabled")
++        finally:
++            confirm.destroy()
  
      def configure_weather(self, *_args):
          if not self.weather or self.dialog:
@@ -581,14 +608,36 @@ index aecf3a2..660f4ea 100644
 +        for option in self.weather.CITIES:
 +            city.append(option, option)
 +        city.set_active_id(self.weather_city or "")
-+        mode.connect("changed", lambda *_: city.set_sensitive(mode.get_active_id() == "city"))
-+        city.set_sensitive(self.weather_mode == "city")
 +        box.pack_start(city, False, False, 0)
++        scope = Gio.SettingsSchemaSource.get_default()
++        schema = scope.lookup("org.gnome.system.location", True) if scope else None
++        location_setting = Gio.Settings.new_full(schema, None, None) if schema and schema.has_key("enabled") else None
++        location_toggle = Gtk.Button(label="开启系统定位…")
++        location_toggle.set_no_show_all(True)
++        box.pack_start(location_toggle, False, False, 0)
++
++        def update_mode(*_args):
++            selected = mode.get_active_id()
++            city.set_sensitive(selected == "city")
++            offered = (selected == "auto" and location_setting is not None
++                       and location_setting.is_writable("enabled")
++                       and not location_setting.get_boolean("enabled"))
++            location_toggle.set_visible(offered)
++
++        mode.connect("changed", update_mode)
 +        status = Gtk.Label(label=self.weather_status, xalign=0)
 +        status.set_line_wrap(True)
 +        status.set_max_width_chars(32)
 +        box.pack_start(status, False, False, 0)
++
++        def enable_location(*_args):
++            if self.request_system_location_opt_in(location_setting, dialog):
++                status.set_text("系统定位已开启。点击「保存并更新」以启用自动天气。")
++            update_mode()
++
++        location_toggle.connect("clicked", enable_location)
          dialog.show_all()
++        update_mode()
          try:
 -            while True:
 -                answer = dialog.run()
@@ -639,13 +688,13 @@ index aecf3a2..660f4ea 100644
  class PhoneDesktop(Gtk.Window):
 diff --git a/docs/desktop-weather.md b/docs/desktop-weather.md
 new file mode 100644
-index 0000000..02273bc
+index 0000000..10970b7
 --- /dev/null
 +++ b/docs/desktop-weather.md
 @@ -0,0 +1,7 @@
 +# 桌面联网天气
 +
-+桌面右上角点「天气」，可选系统大致位置、固定城市或关闭。默认关闭，不因开机或打开设置而发起定位和天气请求。在小组件中开启自动定位后，大致位置由 XDG Location Portal 和系统位置服务提供，不保证另外弹出系统授权框。系统关闭位置服务时，组件不会代为开启。请在系统的位置服务中开启后重试，或改用固定城市。请求取消、服务不可用或暂未获得位置时，也可改用固定城市。固定城市模式不请求定位权限。
++桌面右上角点「天气」，可选系统大致位置、固定城市或关闭。默认关闭，不因开机或打开设置而发起定位和天气请求。在小组件中开启自动定位后，大致位置由 XDG Location Portal 和系统位置服务提供，不保证另外弹出系统授权框。系统关闭位置服务时，组件不会代为开启。可以在天气设置中单独确认「开启系统定位」（这一系统开关也会影响其他有权使用定位的应用），或改用固定城市。请求取消、服务不可用或暂未获得位置时，也可改用固定城市。固定城市模式不请求定位权限。
 +
 +天气来自 [AviationWeather.gov 的 METAR 观测接口](https://aviationweather.gov/data/api/)，不是逐街区预报，也不是气象预警。界面显示附近观测站、摄氏温度、观测时间和来源。离岛、偏远地区或附近没有近期报告时，可能没有数据。设备每次只请求一个小范围；正常约一小时更新一次，失败约二十分钟后重试，同一桌面进程不会在一分钟内连续查询。第三方可见请求 IP 和经过舍入的查询范围；不会收到精准位置或 Ming OS/Scallion 账户。不调用第三方定位或反查地址。
 +
@@ -853,6 +902,97 @@ index 0000000..4cc443d
 +        self.assertEqual(points, [])
 +        self.assertEqual(errors, ["暂未获取到位置"])
 +        self.assertTrue(loc.ended)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_desktop_glance_opt_in.py b/tests/test_desktop_glance_opt_in.py
+new file mode 100644
+index 0000000..da4cc81
+--- /dev/null
++++ b/tests/test_desktop_glance_opt_in.py
+@@ -0,0 +1,85 @@
++import ast
++from pathlib import Path
++from types import SimpleNamespace
++import unittest
++
++tree = ast.parse((Path(__file__).parent.parent / "assets/ming-phone-desktop.py").read_text())
++entry = next(n for n in ast.walk(tree)
++             if isinstance(n, ast.FunctionDef) and n.name == "request_system_location_opt_in")
++compiled = compile(ast.Module(body=[entry], type_ignores=[]), str(__file__), "exec")
++
++
++class Settings:
++    def __init__(self, writable=True, initially_on=False):
++        self.writable = writable
++        self.enabled = initially_on
++        self.writes = []
++
++    def is_writable(self, key):
++        assert key == "enabled"
++        return self.writable
++
++    def get_boolean(self, key):
++        assert key == "enabled"
++        return self.enabled
++
++    def set_boolean(self, key, value):
++        self.writes.append((key, value))
++        self.enabled = value
++        return True
++
++
++class LocationOptInTests(unittest.TestCase):
++    def invoke(self, settings, outcome, revoke=False):
++        events = []
++
++        class Message:
++            def __init__(self, **kwargs):
++                self.kwargs = kwargs
++                events.append("dialog")
++
++            def format_secondary_text(self, text):
++                assert "其他" in text
++
++            def add_button(self, *_):
++                pass
++
++            def set_default_response(self, code):
++                assert code == 0
++
++            def run(self):
++                if revoke:
++                    settings.writable = False
++                return outcome
++
++            def destroy(self):
++                events.append("destroy")
++
++        ns = {"Gtk": SimpleNamespace(MessageDialog=Message, MessageType=SimpleNamespace(QUESTION=1),
++                                     ButtonsType=SimpleNamespace(NONE=0),
++                                     ResponseType=SimpleNamespace(CANCEL=0, OK=1))}
++        exec(compiled, ns)
++        return ns["request_system_location_opt_in"](None, settings, object()), events
++
++    def test_cancel_and_policy_never_change_system(self):
++        for setup, outcome, revoke in [(None, 1, False), (Settings(False), 1, False),
++                                       (Settings(), 0, False), (Settings(), 1, True)]:
++            with self.subTest(setup=setup, outcome=outcome, revoke=revoke):
++                result, _ = self.invoke(setup, outcome, revoke)
++                self.assertFalse(result)
++                if setup:
++                    self.assertEqual(setup.writes, [])
++
++    def test_already_on_neither_prompts_nor_writes(self):
++        settings = Settings(initially_on=True)
++        self.assertEqual(self.invoke(settings, 1), (True, []))
++        self.assertEqual(settings.writes, [])
++
++    def test_explicit_accept_changes_only_standard_switch(self):
++        settings = Settings()
++        self.assertEqual(self.invoke(settings, 1), (True, ["dialog", "destroy"]))
++        self.assertEqual(settings.writes, [("enabled", True)])
 +
 +
 +if __name__ == "__main__":
