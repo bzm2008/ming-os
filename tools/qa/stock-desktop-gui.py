@@ -47,6 +47,28 @@ def app_drawer(norm, raw):
                    ('网络', '工具', '系统'))
 
 
+def desktop_context(norm, raw):
+    return markers(norm, raw, ('打开应用抽屉',), ('刷新桌面',),
+                   ('添加到桌面',), ('新建文件夹',))
+
+
+def open_blank_desktop_menu(guest):
+    # The known stock desktop clusters its launchers along the edges.
+    # One non-activating right click in the interior can open the desktop
+    # menu. If a tile intercepted it, the exact menu gate rejects it.
+    guest.qmp.query('input-send-event', events=[
+        {'type': 'abs', 'data': {'axis': 'x', 'value': 19660}},
+        {'type': 'abs', 'data': {'axis': 'y', 'value': 14418}},
+        {'type': 'btn', 'data': {'button': 'right', 'down': True}},
+    ])
+    try:
+        time.sleep(.18)
+    finally:
+        guest.qmp.query('input-send-event', events=[
+            {'type': 'btn', 'data': {'button': 'right', 'down': False}},
+        ])
+
+
 def ruoheng_start(norm, raw):
     return markers(norm, raw, ('若蘅浏览器',), ('搜索网页',), ('常用网站',), ('个人收藏',))
 
@@ -63,12 +85,16 @@ def observe_first_browser(guest, G, native, keys, watch, record, is_desktop):
     is_start = lambda raw: ruoheng_start(G.norm, raw)
     is_builtin = lambda raw: ruoheng_builtin(G.norm, raw)
     watch('stock-browser-before-first-launch', is_desktop, 45)
-    keys('meta_l')
+    # #88 confirmed the stock Super key can leave this session on the
+    # desktop. Use the visible, pointer-accessible desktop menu instead.
+    open_blank_desktop_menu(guest)
+    watch('stock-browser-desktop-context', lambda raw: desktop_context(G.norm, raw), 30)
+    guest.click_label('stock-browser-desktop-context', ('打开应用抽屉',))
     # Click only the exact branded app label in the actual native drawer.
     watch('stock-browser-drawer', is_drawer, 50)
     guest.click_label('stock-browser-drawer', ('若蘅浏览器', 'Ruoheng Browser'), press_seconds=.18)
     watch('stock-browser-first-launch', is_start, 150)
-    record('stock-browser-first-launch', 'Super > native application drawer > 若蘅浏览器', True)
+    record('stock-browser-first-launch', 'desktop context menu > native application drawer > 若蘅浏览器', True)
 
     def open_builtin(phase):
         watch(phase+'-from-brand', is_start, 40)
@@ -92,6 +118,7 @@ def diagnostic_surface(norm, raw):
     """Categorical screen hints only: never print untrusted OCR text."""
     markers_to_check = {
         'desktop_launchers': ('Ming 设置', 'Ming 文件', 'Ming 应用', 'Ming 工具'),
+        'desktop_context': ('打开应用抽屉', '刷新桌面', '添加到桌面'),
         'drawer_search': ('搜索应用',),
         'drawer_close': ('关闭',),
         'drawer_categories': ('全部', '网络', '办公', '影音'),
@@ -241,6 +268,13 @@ if __name__ == '__main__':
             self.assertFalse(settings(n, '账户\n显示与无障碍\nMing 设置'))
             self.assertFalse(account(n, '当前账户\nScallion 账户\nScallion 主站\n管理 Scallion 登录\n正在读取本机登录状态'))
             self.assertFalse(files(n, 'Thunar\n搜索文件名\n名称\n大小'))
+
+        def test_desktop_menu_requires_independent_markers(self):
+            n = gates.norm
+            menu = '打开应用抽屉\n刷新桌面\n添加到桌面\n新建文件夹'
+            self.assertTrue(desktop_context(n, menu))
+            self.assertFalse(desktop_context(n, '打开应用抽屉\nMing 设置'))
+            self.assertFalse(desktop_context(n, '打开应用抽屉\n刷新桌面\n添加到桌面'))
 
         def test_diagnostic_contains_only_named_indicators(self):
             flags = diagnostic_surface(gates.norm, '搜索应用 关闭 随机文字 Firefox ESR')
