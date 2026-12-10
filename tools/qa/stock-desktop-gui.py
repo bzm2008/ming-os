@@ -235,6 +235,21 @@ def diagnostic_surface(norm, raw):
     return detected
 
 
+def finish_welcome(guest, keys, watch, record, is_done, is_desktop):
+    # The stock GTK3 final button grabs focus and explicitly handles Return.
+    # Only the whole known final page can authorize either gesture.
+    watch('stock-gui-welcome-done', is_done)
+    keys('ret')
+    print('MING_QA_STOCK_WELCOME_FINAL_ACTION keyboard_return=true', flush=True)
+    time.sleep(2)
+    watch('stock-gui-welcome-after-return', lambda raw: is_done(raw) or is_desktop(raw), 25)
+    if is_done(guest.seen):
+        watch('stock-gui-welcome-done', is_done, 12)
+        guest.click_label('stock-gui-welcome-done', ('开始使用 Ming OS',), press_seconds=.18)
+    watch('stock-gui-desktop', is_desktop)
+    record('stock-gui-desktop', 'completed stock welcome, skipped network only', True)
+
+
 def observe(guest, G, native):
     """Never enter a credential, command, search term, or open account management."""
     results = []
@@ -287,10 +302,7 @@ def observe(guest, G, native):
     keys('ret')
     watch('stock-gui-offline-network', network)
     guest.click_label('stock-gui-offline-network', ('跳过，稍后设置',))
-    watch('stock-gui-welcome-done', done)
-    guest.click_label('stock-gui-welcome-done', ('开始使用 Ming OS',))
-    watch('stock-gui-desktop', is_desktop)
-    record('stock-gui-desktop', 'completed stock welcome, skipped network only', True)
+    finish_welcome(guest, keys, watch, record, done, is_desktop)
 
     errors = []
     try:
@@ -349,6 +361,33 @@ if __name__ == '__main__':
     spec.loader.exec_module(gates)
 
     class TestScreens(unittest.TestCase):
+        def test_welcome_fallback_needs_the_whole_confirmed_final_page(self):
+            from types import SimpleNamespace
+            from unittest.mock import patch
+            def exercise(states):
+                actions = []
+                guest = SimpleNamespace(click_label=lambda *a, **kw: actions.append(('click', a, kw)))
+                def watch(phase, predicate, _seconds=90):
+                    guest.seen = next(states)
+                    if not predicate(guest.seen):
+                        raise RuntimeError('unexpected or unverified surface')
+                with patch(__name__ + '.time.sleep'), patch('builtins.print'):
+                    try:
+                        finish_welcome(guest, lambda *keys: actions.append(keys), watch,
+                                       lambda *a: actions.append(a),
+                                       lambda state: state == 'final', lambda state: state == 'desktop')
+                    except RuntimeError:
+                        pass
+                return actions
+            direct = exercise(iter(('final','desktop','desktop')))
+            self.assertEqual(direct[0], ('ret',))
+            self.assertEqual(direct[-1][0], 'stock-gui-desktop')
+            fallback = exercise(iter(('final','final','final','desktop')))
+            self.assertEqual(fallback[1], ('click', ('stock-gui-welcome-done', ('开始使用 Ming OS',)),
+                                          {'press_seconds': .18}))
+            self.assertEqual(exercise(iter(('final','unknown'))), [('ret',)])
+            self.assertEqual(exercise(iter(('final','final','unknown'))), [('ret',)])
+
         def test_exact_ming_surfaces(self):
             n = gates.norm
             self.assertTrue(desktop(n, '回收站\n文件管理器'))
