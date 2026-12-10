@@ -293,3 +293,19 @@ jobs:
           docker run --rm --network bridge --memory 4g --memory-swap 4g \
             --mount "type=bind,src=$base/assets,dst=/candidate,readonly" \
             ming-qa-live-widget:local --disposable-public-location
+
+      - name: Verify stale status and signed temperature on a 320 pixel offline desktop
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/ming-image-qa/source"
+          patch="$GITHUB_WORKSPACE/tools/qa/ming-ui-component/widget-readability.patch"
+          printf '%s  %s\n' '5dbf23dc7b6817440c35e25e471944f290bec6281d81deb0e78a512136c76353' "$patch" | sha256sum --check --strict
+          test "$(git -C "$base" hash-object assets/ming-phone-desktop.py)" = 6f031d8f6da92a3bc3f74d22ddb3e31577eb605e
+          git -C "$base" apply --check "$patch"
+          git -C "$base" apply "$patch"
+          test "$(git -C "$base" hash-object assets/ming-phone-desktop.py)" = 69eadfc31559beb58d8aaea910467c4ea31d9ab8
+          test "$(git -C "$base" hash-object assets/ming-glance-weather.py)" = 5d3af78b1f6878346ae8a7a29f3fcca3631198f0
+          docker run --rm --network none --memory 4g --memory-swap 4g \
+            --mount "type=bind,src=$base/assets,dst=/candidate,readonly" \
+            ming-qa-live-widget:local --disposable-narrow-cache

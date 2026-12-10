@@ -1,0 +1,43 @@
+--- a/assets/ming-glance-weather.py
++++ b/assets/ming-glance-weather.py
+@@ -41,13 +41,15 @@
+     return value.strip()
+ 
+ 
+-def weather_text(snapshot, now=None, status="", cached=False):
++def weather_text(snapshot, now=None, status="", cached=False, temperature_first=False):
+     now = time.time() if now is None else now
+     if not snapshot:
+         return status or "启用联网天气"
+     old = now - snapshot["observed_at"] >= STALE_SECONDS
+     temp = round(snapshot["temperature_c"])
+-    result = f'{snapshot["city"]} · {temp}°C · {snapshot["conditions"]}'
++    city, conditions = snapshot["city"], snapshot["conditions"]
++    result = (f"{temp}°C · {city} · {conditions}" if temperature_first
++              else f"{city} · {temp}°C · {conditions}")
+     return ("已过时 · " if old else "缓存 · " if cached else "") + result
+ 
+ # Public machine-to-machine aviation observations. Never send the raw fix,
+--- a/assets/ming-phone-desktop.py
++++ b/assets/ming-phone-desktop.py
+@@ -2660,9 +2660,17 @@
+         forecast = (self.weather.weather_text(self.snapshot, status=self.weather_status,
+                                               cached=self.weather_cached)
+                     if self.weather else "天气组件未安装")
+-        if self.forecast.get_text() != forecast:
+-            self.forecast.set_text(forecast)
+-            self.weather_button.get_accessible().set_name("天气设置与更新：" + forecast)
++        # Keep freshness and temperature before the part that can be
++        # ellipsized. Preserve the complete, stable screen-reader wording.
++        visible = (self.weather.weather_text(self.snapshot, status=self.weather_status,
++                                             cached=self.weather_cached, temperature_first=True)
++                   if self.weather and self.snapshot else forecast)
++        if self.forecast.get_text() != visible:
++            self.forecast.set_text(visible)
++        accessible = self.weather_button.get_accessible()
++        name = "天气设置与更新：" + forecast
++        if accessible.get_name() != name:
++            accessible.set_name(name)
+ 
+     def start_weather(self):
+         if self.weather_mode == "city":

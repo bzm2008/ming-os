@@ -105,16 +105,18 @@ def weather_glyphs(recognized, station, temperature):
     return station_visible, temperature_visible
 
 
-def visually_check_weather(process, label, record):
-    station = record["source"].removeprefix(REMOTE_SOURCE)
+def visually_check_weather(process, label, record, *, narrow_stale=False):
+    station = record["city"].removeprefix("附近观测站 ")
     assert re.fullmatch(r"[A-Z0-9]{4}", station)
     temperature = round(record["temperature_c"])
-    expected_name = f"{label}：{record['city']} · {temperature}°C · {record['conditions']}"
+    stale_prefix = "已过时 · " if narrow_stale else ""
+    expected_name = f"{label}：{stale_prefix}{record['city']} · {temperature}°C · {record['conditions']}"
     target = button(process, expected_name)
     assert target is not None, "speaker-visible observation changed during capture"
     rect = target.queryComponent().getExtents(atspi.DESKTOP_COORDS)
-    assert 0 <= rect.x < rect.x + rect.width <= 1280
-    assert 0 <= rect.y < rect.y + rect.height <= 800
+    width, height = (320, 480) if narrow_stale else (1280, 800)
+    assert 0 <= rect.x < rect.x + rect.width <= width
+    assert 0 <= rect.y < rect.y + rect.height <= height
     crop = f"{rect.width}x{rect.height}+{rect.x}+{rect.y}"
     with tempfile.TemporaryDirectory() as tmp:
         frame = Path(tmp) / "widget.png"
@@ -122,7 +124,7 @@ def visually_check_weather(process, label, record):
         subprocess.run(["import", "-window", "root", str(frame)], check=True, timeout=15)
         subprocess.run(["convert", str(frame), "-crop", crop, "+repage", "-colorspace", "Gray",
                         "-resize", "350%", "-contrast-stretch", "1%x1%", str(enlarged)], check=True, timeout=15)
-        station_visible, temperature_visible = False, False
+        station_visible, temperature_visible, stale_visible = False, False, False
         for mode in ("7", "6", "11"):
             candidate = subprocess.run(["tesseract", str(enlarged), "stdout", "--psm", mode,
                                         "-l", "chi_sim+eng"], check=True, capture_output=True, text=True,
@@ -130,11 +132,14 @@ def visually_check_weather(process, label, record):
             tokens = weather_glyphs(candidate.stdout, station, temperature)
             station_visible |= tokens[0]
             temperature_visible |= tokens[1]
-            if all(tokens):
+            stale = "已过时" in re.sub(r"\s+", "", candidate.stdout)
+            stale_visible |= stale
+            if tokens[1] and (stale if narrow_stale else tokens[0]):
                 return hashlib.sha256(frame.read_bytes()).hexdigest()
         emit_diagnostic(stage="visual", station_glyph_visible=station_visible,
-                        temperature_glyph_visible=temperature_visible)
-        raise AssertionError("weather station and signed temperature must both be visible in the widget")
+                        temperature_glyph_visible=temperature_visible, stale_glyph_visible=stale_visible,
+                        narrow=narrow_stale)
+        raise AssertionError("required signed temperature and weather markers were not rendered together")
 
 
 
@@ -191,8 +196,40 @@ def guarded_widget_child():
     module.main()
 
 
+def verify_narrow_offline_cache():
+    # Public-looking, wholly synthetic record. This run cannot contact
+    # the network, does not use live location, and does not relax policy.
+    assert sorted(p.name for p in Path("/sys/class/net").iterdir()) == ["lo"]
+    assert system_location() == "false"
+    data = {"version": 1, "city": "附近观测站 ZBAA", "temperature_c": -30,
+            "conditions": "大风 · 降雪 · 能见度较低", "source": "合成 QA 观测",
+            "observed_at": int(time.time()) - 12600}
+    ROOT.mkdir(mode=0o700, parents=True)
+    PREFS.write_text('{"mode":"city","city":"北京"}')
+    SNAPSHOT.write_text(json.dumps(data, ensure_ascii=False))
+    SNAPSHOT.chmod(0o600)
+    previous = SNAPSHOT.read_bytes()
+    desktop = subprocess.Popen([sys.executable, str(ASSETS / "ming-phone-desktop.py")])
+    try:
+        label = "天气设置与更新"
+        wait(lambda: button(desktop, label + "：已过时", prefix=True), "stale cached observation at narrow width")
+        digest = visually_check_weather(desktop, label, data, narrow_stale=True)
+        assert SNAPSHOT.read_bytes() == previous
+        assert system_location() == "false"
+        print("MING_QA_NARROW_WIDGET_STALE " + json.dumps({
+            "resolution": "320x480", "stale_and_signed_temperature_screen_ocr": True,
+            "snapshot_unchanged": True, "network": "none", "frame_sha256": digest,
+        }, sort_keys=True), flush=True)
+    finally:
+        desktop.terminate()
+        desktop.wait(timeout=10)
+
+
 def main():
     check_container()
+    if sys.argv[1:] == ["--disposable-narrow-cache"]:
+        verify_narrow_offline_cache()
+        return
     if sys.argv[1:] == ["--disposable-public-location", "--guarded-widget"]:
         guarded_widget_child()
         return
