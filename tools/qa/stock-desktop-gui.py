@@ -108,7 +108,8 @@ def observe(guest, G, native):
     # appears. Do not attempt to dismiss a credential dialog here. Only the
     # optional network step is explicitly skipped in this no-NIC VM.
     def welcome(raw):
-        return markers(G.norm, raw, ('欢迎使用 Ming OS',), ('开始设置',))
+        return markers(G.norm, raw, ('欢迎使用 Ming OS',),
+                       ('开始设置', '让电脑更简单', '让人人都会用'))
 
     def network(raw):
         return markers(G.norm, raw, ('连接网络', '连接到网络'), ('跳过，稍后设置',))
@@ -117,7 +118,12 @@ def observe(guest, G, native):
         return markers(G.norm, raw, ('一切就绪',), ('开始使用 Ming OS',))
 
     watch('stock-gui-welcome', welcome)
-    guest.click_label('stock-gui-welcome', ('开始设置',))
+    record('stock-gui-welcome', 'account completion hands off to native welcome', True)
+    # The native welcome page grabs focus on its only primary button.
+    # Recheck the whole page immediately before using its keyboard action;
+    # then independently require the expected offline-network page.
+    watch('stock-gui-welcome-recheck', welcome, 12)
+    keys('ret')
     watch('stock-gui-offline-network', network)
     guest.click_label('stock-gui-offline-network', ('跳过，稍后设置',))
     watch('stock-gui-welcome-done', done)

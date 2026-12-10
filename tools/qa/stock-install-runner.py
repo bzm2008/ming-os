@@ -110,15 +110,16 @@ class Guest:
         raise ScreenTimeout(f'{phase}: no confirmed screen match; last OCR: {self.seen[:1600]}')
 
     def click_label(self,phase,labels,bottom_gate=0,double=False,*,press_seconds=0):
-        oobe_dwell_events = {
+        confirmed_dwell_events = {
             ('oobe-name-prompt', ('确定', 'OK')): 'MING_QA_OOBE_INTRO_ACTION',
             ('oobe-local-completed', ('开始使用',)): 'MING_QA_OOBE_COMPLETION_ACTION',
+            ('stock-browser-drawer', ('若蘅浏览器', 'Ruoheng Browser')): 'MING_QA_STOCK_BROWSER_DRAWER_ACTION',
         }
-        dwell_event = oobe_dwell_events.get((phase, tuple(labels)))
+        dwell_event = confirmed_dwell_events.get((phase, tuple(labels)))
         if press_seconds != 0 and not (
             dwell_event and double is False and press_seconds == 0.18
         ):
-            raise ValueError('Pointer dwell restricted to exact OOBE confirmation controls')
+            raise ValueError('Pointer dwell restricted to exact observed confirmation or launcher controls')
         frame=self.out/f'{phase}.ppm'
         w,h=ppm_dimensions(frame)
         env={**os.environ,'OMP_THREAD_LIMIT':'1','OMP_NUM_THREADS':'1'}

@@ -38,7 +38,42 @@ def main():
         }.get(message, "unknown")
         loop.quit()
 
-    location = weather.DesktopLocation(got_point, got_error)
+    class DiagnosedLocation(weather.DesktopLocation):
+        class InspectConnection:
+            def __init__(self, bus, stage):
+                self.bus = bus
+                self.stage = stage
+
+            def __getattr__(self, name):
+                return getattr(self.bus, name)
+
+            def call_finish(self, result):
+                try:
+                    return self.bus.call_finish(result)
+                except GLib.Error as error:
+                    name = Gio.DBusError.get_remote_error(error)
+                    allowed = {
+                        "org.freedesktop.DBus.Error.UnknownMethod": "unknown_method",
+                        "org.freedesktop.DBus.Error.ServiceUnknown": "service_unknown",
+                        "org.freedesktop.DBus.Error.AccessDenied": "access_denied",
+                        "org.freedesktop.portal.Error.NotAllowed": "not_allowed",
+                        "org.freedesktop.portal.Error.InvalidArgument": "invalid_argument",
+                    }
+                    events[self.stage] = allowed.get(name, "other_bus_error")
+                    raise
+
+        def created(self, bus, result):
+            super().created(self.InspectConnection(bus, "create_session_error"), result)
+
+        def started(self, bus, result):
+            super().started(self.InspectConnection(bus, "start_call_error"), result)
+
+        def response(self, *args):
+            code, _ = args[-1].unpack()
+            events["start_response"] = code if code in (0, 1, 2) else "other"
+            super().response(*args)
+
+    location = DiagnosedLocation(got_point, got_error)
 
     def watchdog():
         events["error"] = "watchdog"

@@ -28,6 +28,15 @@ printf '%s\n' 39.908 116.397 44 29000 > /etc/geolocation
 chown geoclue:geoclue /etc/geolocation
 chmod 0600 /etc/geolocation
 dbus-daemon --system --fork --nopidfile
+# Use the installed unit's usual D-Bus activation; do not create or edit a policy.
+if ! timeout 10s gdbus call --system --dest org.freedesktop.DBus \
+    --object-path /org/freedesktop/DBus --method org.freedesktop.DBus.StartServiceByName \
+    org.freedesktop.GeoClue2 0; then
+    printf '%s\n' 'MING_QA_GEOCLUE_ACTIVATION=failed'
+    exit 1
+fi
+printf '%s\n' 'MING_QA_GEOCLUE_ACTIVATION=ready'
+
 install -d -m 0700 -o ming-weather-qa -g ming-weather-qa /run/ming-weather-qa
 exec runuser -u ming-weather-qa -- env \
     XDG_RUNTIME_DIR=/run/ming-weather-qa XDG_CURRENT_DESKTOP=XFCE LANG=C.UTF-8 \
