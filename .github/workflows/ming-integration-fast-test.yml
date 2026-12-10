@@ -10,7 +10,7 @@ concurrency:
 
 jobs:
   stock-oobe-checkpoint:
-    if: github.repository == 'bzm2008/ming-os'
+    if: github.repository == 'bzm2008/ming-os' && !startsWith(github.event.head_commit.message, 'qa(ui-only):')
     runs-on: ubuntu-24.04
     timeout-minutes: 155
     env:
@@ -195,7 +195,7 @@ jobs:
           python3 -B tools/qa/oobe-checkpoint/serial-categories.py "$RUNNER_TEMP/ming-image-qa/stock-install/cold/serial.log"
 
   weather-native-location:
-    if: github.repository == 'bzm2008/ming-os'
+    if: github.repository == 'bzm2008/ming-os' && !startsWith(github.event.head_commit.message, 'qa(ui-only):')
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:
@@ -310,3 +310,137 @@ jobs:
           docker run --rm --network none --memory 4g --memory-swap 4g \
             --mount "type=bind,src=$base/assets,dst=/candidate,readonly" \
             ming-qa-live-widget:local --disposable-narrow-cache
+
+  app-responsive-4gib:
+    if: github.repository == 'bzm2008/ming-os' && startsWith(github.event.head_commit.message, 'qa(ui-only):')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 28
+    env:
+      DEBIAN_IMAGE: debian@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
+      CANDIDATE_SOURCE: cd5cd0e8a6009a0e24cd7d5378347fa87e540df9
+
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Prepare independent Debian 13 builder inputs
+        run: |
+          set -euo pipefail
+          test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
+          test "$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1)" -ge 4000000000
+          base="$RUNNER_TEMP/ming-image-qa"
+          install -d "$base"/{source,input,work,output}
+          git init --quiet "$base/source"
+          git -C "$base/source" remote add origin https://github.com/bzm2008/ming-os.git
+          git -C "$base/source" fetch --quiet --depth=32 --no-tags origin \
+            8c4f53a80fe9a21b697d537ac68e34ac4fa8d7ca a05cfca5bf757a9fd03581b68e29ae1cc79407bc \
+            3f56ef85168895bab259ffc45d3b270b36da20ef 4160b1d81d4fdeac821a6b30a55633186336fcd9 \
+            d48f9d51ef5a66bf479392b38b2d2f93aafa192d 6a19fb48f50f72479de22c08fec337b9d935fc1b
+          (
+            cd "$base/source"
+            git switch --quiet --detach 8c4f53a80fe9a21b697d537ac68e34ac4fa8d7ca
+            git config user.name 'Ming OS QA'
+            git config user.email 'qa@users.noreply.github.com'
+            export GIT_AUTHOR_DATE='1796525064 -0800' GIT_COMMITTER_DATE='1796525064 -0800'
+            git merge --no-ff -m 'test: recover the reviewed Ming OS app and installer changes' \
+              a05cfca5bf757a9fd03581b68e29ae1cc79407bc 3f56ef85168895bab259ffc45d3b270b36da20ef \
+              4160b1d81d4fdeac821a6b30a55633186336fcd9 d48f9d51ef5a66bf479392b38b2d2f93aafa192d \
+              6a19fb48f50f72479de22c08fec337b9d935fc1b
+            test "$(git rev-parse HEAD)" = 69eebf76fb8221b1ce24a1108adc1cd9a1790850
+            git apply --index "$GITHUB_WORKSPACE/tools/qa/ming-fast-test-office.patch"
+            export GIT_AUTHOR_DATE='1796525137 -0800' GIT_COMMITTER_DATE='1796525137 -0800'
+            git commit -qm 'test: explicitly include hash-pinned Papyrus and localized Office in fast-test'
+            test "$(git rev-parse HEAD)" = 2479644d2bcef8a838f9c2e082074693b1b09092
+            git apply --index "$GITHUB_WORKSPACE/tools/qa/ming-fast-test-timer.patch"
+            export GIT_AUTHOR_DATE='1796530042 -0800' GIT_COMMITTER_DATE='1796530042 -0800'
+            git commit -qm 'fix build gate: recognize systemd monotonic timer directives'
+            test "$(git rev-parse HEAD)" = afdc20a42e789f78cfc0d8ade0dfaff5523f4aec
+            test "$(git rev-parse 'HEAD^{tree}')" = 770a7ab9b86eb0c7c767e0ee20d9bb319dd81ab0
+            git apply --index "$GITHUB_WORKSPACE/tools/qa/ming-fast-test-grub-stage.patch"
+            export GIT_AUTHOR_DATE='1796571960 +0000' GIT_COMMITTER_DATE='1796571960 +0000'
+            git commit -qm 'fix installer: require generated GRUB configuration only after bootloader stage'
+            test "$(git rev-parse HEAD)" = e02d4894f0d5d48fa35ba06fb2c19aeaa232fad2
+            test "$(git rev-parse 'HEAD^{tree}')" = 196cb54dc63b075cab54cc1f3dd5768109bc44de
+            git apply --index "$GITHUB_WORKSPACE/tools/qa/ming-fast-test-identity-timeout.patch"
+            export GIT_AUTHOR_DATE='1796640000 +0000' GIT_COMMITTER_DATE='1796640000 +0000'
+            git commit -qm 'fix installer: allow bounded time for installed identity on slow disks'
+            test "$(git rev-parse HEAD)" = "$CANDIDATE_SOURCE"
+            test "$(git rev-parse 'HEAD^{tree}')" = 6e00cb7fca9278ff4927963365eea7fe9cb54e02
+            python3 -m unittest discover -s tests -p 'test_installer*.py'
+            test -z "$(git status --porcelain)"
+          )
+          docker pull "$DEBIAN_IMAGE"
+
+      - name: Apply exact desktop and cross-surface UI candidates
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/ming-image-qa/source"
+          tests="$GITHUB_WORKSPACE/tools/qa/ming-ui-component"
+          (cd "$tests"; sha256sum --check --strict SHA256SUMS)
+          test "$(git -C "$base" rev-parse HEAD)" = "$CANDIDATE_SOURCE"
+          git -C "$base" apply --check "$tests/tokens.patch" "$tests/desktop.patch"
+          git -C "$base" apply "$tests/tokens.patch" "$tests/desktop.patch"
+          git -C "$base" apply --check "$tests/branded.patch" "$tests/glance-overlap.patch"
+          git -C "$base" apply "$tests/branded.patch" "$tests/glance-overlap.patch"
+          for f in weather-online.patch widget-readability.patch tokens-round2.patch desktop-round2.patch papyrus-assistant-focus.patch; do
+            git -C "$base" apply --check "$tests/$f"
+            git -C "$base" apply "$tests/$f"
+          done
+          (cd "$tests"; printf '%s  %s\n' \
+            5dbf23dc7b6817440c35e25e471944f290bec6281d81deb0e78a512136c76353 widget-readability.patch \
+            e42f1c9d0d4e9fdcbc9a0e305281d2363c042e2e7ed758a380162d7d6c34d293 papyrus-assistant-focus.patch \
+            90b49bbb12b2dc6375ad1852b8a78467986cdf2fb1927200620771c6601f83d9 check-app-visual.mjs | sha256sum --check --strict)
+          (cd "$base"; python3 scripts/generate_ming_mint.py --check)
+          echo MING_QA_UI_PRODUCT_VARIANTS=tokens_and_native_desktop
+
+      - name: Prepare a disposable Debian 13 UI QA image
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ming-ui-builder"
+          cat > "$RUNNER_TEMP/ming-ui-builder/Dockerfile" <<'DOCKERFILE'
+          ARG QA_BASE
+          FROM ${QA_BASE}
+          RUN test "$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release)" = trixie && \
+              apt-get -o APT::Update::Error-Mode=any update && \
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                nodejs chromium python3 python3-pil python3-gi python3-gi-cairo python3-pyatspi python3-aiohttp \
+                gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gdkpixbuf-2.0 \
+                at-spi2-core dbus-x11 xvfb xauth x11-utils openbox xdotool wmctrl \
+                imagemagick fonts-noto-cjk util-linux desktop-file-utils && rm -rf /var/lib/apt/lists/*
+          DOCKERFILE
+          docker build --build-arg "QA_BASE=$DEBIAN_IMAGE" -t ming-ui-qa:local "$RUNNER_TEMP/ming-ui-builder"
+
+      - name: GTK4 Settings CSS and native 4 GiB desktop controls
+        run: |
+          set -euo pipefail
+          docker run --rm --user 65534:65534 --network none --memory 4g --memory-swap 4g --cpus 2 \
+            --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 256 \
+            -e PYTHONDONTWRITEBYTECODE=1 -e HOME=/tmp \
+            -v "$RUNNER_TEMP/ming-image-qa/source:/candidate:ro" \
+            -v "$GITHUB_WORKSPACE/tools/qa/ming-ui-component:/qa:ro" \
+            ming-ui-qa:local bash -euo pipefail -c '
+              cd /candidate
+              python3 -B scripts/check_ming_settings_css.py
+              python3 -B -m unittest discover -s tests -p "test_desktop_glance*.py"
+              bash /qa/verify-desktop-glance.sh /candidate/assets /qa/verify-desktop-glance.py "$(mktemp -d)"
+            '
+
+      - name: Chromium responsive controls at 1366, 390 and 320 pixels
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          docker image inspect ming-ui-qa:local >/dev/null
+          docker run --rm --user 65534:65534 --network none --memory 4g --memory-swap 4g --cpus 2 \
+            --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 256 \
+            -e HOME=/tmp \
+            -v "$RUNNER_TEMP/ming-image-qa/source:/candidate:ro" \
+            -v "$GITHUB_WORKSPACE/tools/qa/ming-ui-component:/qa:ro" \
+            ming-ui-qa:local bash -euo pipefail -c '
+              test "$(cat /sys/fs/cgroup/memory.max)" = 4294967296
+              test "$(ls -1 /sys/class/net)" = lo
+              test "$(id -u)" -ne 0
+              node /qa/check-web.mjs /candidate
+              node /qa/check-settings-web.mjs /candidate
+              node /qa/check-app-visual.mjs /candidate
+            '

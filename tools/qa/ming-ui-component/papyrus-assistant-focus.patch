@@ -1,0 +1,77 @@
+--- a/apps/papyrus/design-studio/static/index.html
++++ b/apps/papyrus/design-studio/static/index.html
+@@ -58,8 +58,8 @@
+   </main>
+   <footer>本地验证版 <span>·</span> 文档与设计保留各自可编辑源文件</footer>
+ </div>
+-<aside class="assistant" id="assistant" hidden>
+-  <header><div class="assistant-avatar">✦</div><div><strong>文档助手</strong><small>使用 Ming 系统的 Scallion 账户</small></div><button id="close-agent" class="text-btn" aria-label="收起">×</button></header>
++<aside class="assistant" id="assistant" aria-labelledby="assistant-title" hidden>
++  <header><div class="assistant-avatar">✦</div><div><strong id="assistant-title">文档助手</strong><small>使用 Ming 系统的 Scallion 账户</small></div><button id="close-agent" class="text-btn" aria-label="收起文档助手">×</button></header>
+   <div id="chat-log" role="log" aria-live="polite"><div class="bubble assistant-msg">我可以和你一起想创意、规划内容，或提出一份设计。你确认后，我才创建项目。</div></div>
+   <div id="proposal" hidden></div>
+   <form id="chat-form"><label id="context-label" hidden><input type="checkbox" id="attach-context"> 随消息附上当前设计的标题、文案和颜色</label>
+--- a/apps/papyrus/design-studio/static/studio.js
++++ b/apps/papyrus/design-studio/static/studio.js
+@@ -69,7 +69,48 @@
+ }
+ $('theme-field').onchange=()=>{const t=state.systems.find(t=>t.id===$('theme-field').value);$('primary-field').value=t.primary;$('accent-field').value=t.accent;};
+ async function make(kind,theme='ming',token={}){const j=await api('new',{kind,theme,...token});await reload();edit(j);}
+-function pane(open){$('assistant').hidden=!open;document.body.classList.toggle('agent-open',open);$('toggle-agent').setAttribute('aria-expanded',String(open));if(open)$('prompt').focus();}
++const assistantLayout=matchMedia('(min-width: 1000px)');
++let assistantReturnFocus;
++function syncAssistantLayout(){
++ const assistant=$('assistant'), modal=!assistant.hidden&&!assistantLayout.matches;
++ for(const root of document.querySelectorAll('.rail, .stage'))root.inert=modal;
++ document.body.classList.toggle('assistant-modal',modal);
++ if(modal){
++   assistant.setAttribute('role','dialog');assistant.setAttribute('aria-modal','true');
++   if(!assistant.contains(document.activeElement))$('prompt').focus({preventScroll:true});
++ }else{
++   assistant.removeAttribute('role');assistant.removeAttribute('aria-modal');
++ }
++}
++function pane(open){
++ const assistant=$('assistant'), changed=open===assistant.hidden;
++ if(open&&changed)assistantReturnFocus=document.activeElement;
++ assistant.hidden=!open;
++ document.body.classList.toggle('agent-open',open);
++ $('toggle-agent').setAttribute('aria-expanded',String(open));
++ syncAssistantLayout();
++ if(open&&changed)$('prompt').focus({preventScroll:true});
++ if(!open&&changed){
++   const restore=assistantReturnFocus;
++   assistantReturnFocus=null;
++   (restore?.isConnected&&restore.getClientRects().length&&restore!==document.body?
++     restore:$('toggle-agent')).focus({preventScroll:true});
++ }
++}
++assistantLayout.addEventListener('change',syncAssistantLayout);
++document.addEventListener('keydown',event=>{
++ const assistant=$('assistant');
++ if(event.defaultPrevented||assistant.hidden||!assistant.contains(document.activeElement))return;
++ if(event.key==='Escape'&&!event.isComposing){
++   event.preventDefault();pane(false);return;
++ }
++ if(event.key!=='Tab'||assistantLayout.matches)return;
++ const stops=[...assistant.querySelectorAll('button,textarea,input,select,a[href]')]
++   .filter(control=>!control.disabled&&control.tabIndex>=0&&control.getClientRects().length);
++ const first=stops[0],last=stops.at(-1);
++ if(event.shiftKey&&document.activeElement===first&&last){event.preventDefault();last.focus();}
++ else if(!event.shiftKey&&document.activeElement===last&&first){event.preventDefault();first.focus();}
++});
+ function log(text,user=false){$('chat-log').append(el('div','bubble '+(user?'user-msg':'assistant-msg'),text));$('chat-log').scrollTop=$('chat-log').scrollHeight;}
+ async function send(message){
+  pane(true);log(message,true);
+--- a/apps/papyrus/design-studio/static/studio.css
++++ b/apps/papyrus/design-studio/static/studio.css
+@@ -116,3 +116,9 @@
+     overflow-wrap: anywhere;
+   }
+ }
++
++/* Below the width where the page can reserve 355px, the assistant is a modal sheet. */
++.assistant-modal { overflow: hidden; }
++.assistant-modal::before { content: ''; position: fixed; inset: 0; z-index: 3; background: #1b232044; }
++.assistant #chat-log { min-height: 0; }
++@media (forced-colors: active) { .assistant-modal .assistant { border-inline-start: 2px solid CanvasText; } }
