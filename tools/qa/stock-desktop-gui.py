@@ -10,8 +10,11 @@ def markers(norm, raw, *groups):
     return all(any(norm(label) in state for label in group) for group in groups)
 
 
+DRAWER_MENU_LABELS = ('打开应用抽屉', '打开应用抽层')
+
+
 def desktop(norm, raw):
-    if markers(norm, raw, ('当前为 Live 模式', '安装 Ming OS', '系统安全窗口',
+    if desktop_context(norm, raw) or markers(norm, raw, ('当前为 Live 模式', '安装 Ming OS', '系统安全窗口',
                            '管理员密码', 'kernel panic', '欢迎使用 Ming OS',
                            '开始使用 Ming OS', '搜索应用')):
         return False
@@ -48,8 +51,11 @@ def app_drawer(norm, raw):
 
 
 def desktop_context(norm, raw):
-    return markers(norm, raw, ('打开应用抽屉',), ('刷新桌面',),
-                   ('添加到桌面',), ('新建文件夹',))
+    # #89 OCR read the stock Chinese menu's 屉 as 层. Require three
+    # independent commands in that same menu before locating the one
+    # exact drawer control (no fuzzy or partial-label input).
+    return markers(norm, raw, DRAWER_MENU_LABELS, ('刷新桌面',),
+                   ('新建空白文件',), ('新建文件夹',))
 
 
 def open_blank_desktop_menu(guest):
@@ -89,7 +95,7 @@ def observe_first_browser(guest, G, native, keys, watch, record, is_desktop):
     # desktop. Use the visible, pointer-accessible desktop menu instead.
     open_blank_desktop_menu(guest)
     watch('stock-browser-desktop-context', lambda raw: desktop_context(G.norm, raw), 30)
-    guest.click_label('stock-browser-desktop-context', ('打开应用抽屉',))
+    guest.click_label('stock-browser-desktop-context', DRAWER_MENU_LABELS)
     # Click only the exact branded app label in the actual native drawer.
     watch('stock-browser-drawer', is_drawer, 50)
     guest.click_label('stock-browser-drawer', ('若蘅浏览器', 'Ruoheng Browser'), press_seconds=.18)
@@ -118,7 +124,6 @@ def diagnostic_surface(norm, raw):
     """Categorical screen hints only: never print untrusted OCR text."""
     markers_to_check = {
         'desktop_launchers': ('Ming 设置', 'Ming 文件', 'Ming 应用', 'Ming 工具'),
-        'desktop_context': ('打开应用抽屉', '刷新桌面', '添加到桌面'),
         'drawer_search': ('搜索应用',),
         'drawer_close': ('关闭',),
         'drawer_categories': ('全部', '网络', '办公', '影音'),
@@ -127,8 +132,11 @@ def diagnostic_surface(norm, raw):
         'browser_engine_label': ('Firefox ESR',),
         'browser_home_groups': ('搜索网页', '常用网站', '个人收藏'),
     }
-    return [key for key, labels in markers_to_check.items()
-            if markers(norm, raw, *[(label,) for label in labels])]
+    detected = [key for key, labels in markers_to_check.items()
+                if markers(norm, raw, *[(label,) for label in labels])]
+    if desktop_context(norm, raw):
+        detected.append('desktop_context')
+    return detected
 
 
 def observe(guest, G, native):
@@ -271,10 +279,14 @@ if __name__ == '__main__':
 
         def test_desktop_menu_requires_independent_markers(self):
             n = gates.norm
-            menu = '打开应用抽屉\n刷新桌面\n添加到桌面\n新建文件夹'
-            self.assertTrue(desktop_context(n, menu))
+            commands = '\n刷新桌面\n新建空白文件\n新建文件夹'
+            desktop_tiles = '\nMing 设置\nMing 文件\nMing 应用\nMing 工具'
+            for label in DRAWER_MENU_LABELS:
+                self.assertTrue(desktop_context(n, label + commands))
+                self.assertFalse(desktop(n, label + commands + desktop_tiles))
             self.assertFalse(desktop_context(n, '打开应用抽屉\nMing 设置'))
-            self.assertFalse(desktop_context(n, '打开应用抽屉\n刷新桌面\n添加到桌面'))
+            self.assertFalse(desktop_context(n, '打开应用抽层\n刷新桌面\n添加到桌面'))
+            self.assertFalse(desktop_context(n, '应用抽层' + commands))
 
         def test_diagnostic_contains_only_named_indicators(self):
             flags = diagnostic_surface(gates.norm, '搜索应用 关闭 随机文字 Firefox ESR')
