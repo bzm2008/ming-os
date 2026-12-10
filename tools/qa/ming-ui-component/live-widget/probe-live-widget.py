@@ -5,11 +5,13 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from urllib.error import HTTPError, URLError
 
 import pyatspi as atspi
@@ -90,6 +92,50 @@ def click(node):
     assert 0 <= r.y < r.y + r.height <= 800
     subprocess.run(["xdotool", "mousemove", str(r.x + r.width//2), str(r.y + r.height//2),
                     "mousedown", "1", "sleep", ".12", "mouseup", "1"], check=True)
+
+
+def weather_glyphs(recognized, station, temperature):
+    normalized = unicodedata.normalize("NFKC", recognized).upper()
+    normalized = normalized.translate(str.maketrans({"−": "-", "–": "-", "—": "-"}))
+    station_visible = bool(re.search(r"(?<![A-Z0-9])" + re.escape(station) + r"(?![A-Z0-9])", normalized))
+    # OCR sometimes drops the degree glyph. Still require the adjacent C
+    # unit and the exact signed integer, not an unrelated clock value.
+    matches = re.findall(r"(?<![A-Z0-9.+-])([+-]?[0-9]{1,3})\s*[°O]?\s*C(?![A-Z])", normalized)
+    temperature_visible = any(int(value) == temperature for value in matches)
+    return station_visible, temperature_visible
+
+
+def visually_check_weather(process, label, record):
+    station = record["source"].removeprefix(REMOTE_SOURCE)
+    assert re.fullmatch(r"[A-Z0-9]{4}", station)
+    temperature = round(record["temperature_c"])
+    expected_name = f"{label}：{record['city']} · {temperature}°C · {record['conditions']}"
+    target = button(process, expected_name)
+    assert target is not None, "speaker-visible observation changed during capture"
+    rect = target.queryComponent().getExtents(atspi.DESKTOP_COORDS)
+    assert 0 <= rect.x < rect.x + rect.width <= 1280
+    assert 0 <= rect.y < rect.y + rect.height <= 800
+    crop = f"{rect.width}x{rect.height}+{rect.x}+{rect.y}"
+    with tempfile.TemporaryDirectory() as tmp:
+        frame = Path(tmp) / "widget.png"
+        enlarged = Path(tmp) / "enlarged.png"
+        subprocess.run(["import", "-window", "root", str(frame)], check=True, timeout=15)
+        subprocess.run(["convert", str(frame), "-crop", crop, "+repage", "-colorspace", "Gray",
+                        "-resize", "350%", "-contrast-stretch", "1%x1%", str(enlarged)], check=True, timeout=15)
+        station_visible, temperature_visible = False, False
+        for mode in ("7", "6", "11"):
+            candidate = subprocess.run(["tesseract", str(enlarged), "stdout", "--psm", mode,
+                                        "-l", "chi_sim+eng"], check=True, capture_output=True, text=True,
+                                       timeout=15, env={**os.environ, "OMP_THREAD_LIMIT": "1"})
+            tokens = weather_glyphs(candidate.stdout, station, temperature)
+            station_visible |= tokens[0]
+            temperature_visible |= tokens[1]
+            if all(tokens):
+                return hashlib.sha256(frame.read_bytes()).hexdigest()
+        emit_diagnostic(stage="visual", station_glyph_visible=station_visible,
+                        temperature_glyph_visible=temperature_visible)
+        raise AssertionError("weather station and signed temperature must both be visible in the widget")
+
 
 
 def system_location():
@@ -184,8 +230,7 @@ def main():
                 return None
             label = target.name
             expected = f"{record['city']} · {round(record['temperature_c'])}°C · {record['conditions']}"
-            return record if (label == glance + "：" + expected
-                              and matching(desktop, expected, ("label",)) is not None) else None
+            return record if label == glance + "：" + expected else None
 
         def final_diagnostic():
             data = None
@@ -216,15 +261,14 @@ def main():
         assert -300 <= time.time() - record["observed_at"] < 10800
         assert set(record) == {"version", "city", "temperature_c", "conditions", "source", "observed_at"}
         assert stat.S_IMODE(SNAPSHOT.stat().st_mode) == 0o600
-        # Prove the exact screen without publishing the frame or response.
-        with tempfile.TemporaryDirectory() as tmp:
-            frame = Path(tmp) / "widget.png"
-            subprocess.run(["import", "-window", "root", str(frame)], check=True, timeout=15)
-            print("MING_QA_NATIVE_WIDGET_WEATHER " + json.dumps({
-                "location_opt_in_ui": True, "cancel_kept_location_off": True, "save_required": True,
-                "real_provider_observation_visible": True, "private_cache": True,
-                "public_fixture_only": True, "frame_sha256": hashlib.sha256(frame.read_bytes()).hexdigest(),
-            }, sort_keys=True), flush=True)
+        # GTK may flatten a label inside a button in AT-SPI. Require
+        # both the exact accessible name and independent screen pixels.
+        digest = visually_check_weather(desktop, glance, record)
+        print("MING_QA_NATIVE_WIDGET_WEATHER " + json.dumps({
+            "location_opt_in_ui": True, "cancel_kept_location_off": True, "save_required": True,
+            "real_provider_observation_visible": True, "station_and_temperature_screen_ocr": True,
+            "private_cache": True, "public_fixture_only": True, "frame_sha256": digest,
+        }, sort_keys=True), flush=True)
     finally:
         desktop.terminate()
         desktop.wait(timeout=10)
