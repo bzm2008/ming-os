@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.error import HTTPError, URLError
 
 import pyatspi as atspi
 
@@ -18,6 +19,32 @@ ROOT = Path(os.environ["XDG_CONFIG_HOME"]) / "ming-os"
 PREFS = ROOT / "weather.json"
 SNAPSHOT = ROOT / "weather-snapshot.json"
 REMOTE_SOURCE = "aviationweather.gov · METAR 地面观测 "
+
+
+def emit_diagnostic(**flags):
+    """Only explicit phase booleans/codes, never location or snapshot data."""
+    print("MING_QA_LIVE_WIDGET_DIAG " + json.dumps(flags, sort_keys=True), flush=True)
+
+
+def rendered_state(label):
+    for prefix, code in (
+        ("正在获取大致位置", "locating"),
+        ("正在更新附近天气", "fetching"),
+        ("附近暂无观测数据", "no_observation"),
+        ("天气暂时无法联网更新", "network_failure"),
+        ("系统定位暂不可用", "location_unavailable"),
+        ("系统未允许定位", "location_denied"),
+        ("系统定位请求已取消", "location_cancelled"),
+        ("暂未获取到位置", "location_no_fix"),
+        ("系统定位已停止", "location_stopped"),
+        ("启用联网天气", "inactive"),
+        ("已过时", "stale"),
+        ("缓存", "cached"),
+        ("附近观测站", "station_label"),
+    ):
+        if label.startswith(prefix):
+            return code
+    return "other"
 
 
 def wait(check, phase, timeout=20):
@@ -90,8 +117,27 @@ def guarded_widget_child():
 
     def only_public_fixture(point, city=None):
         if point != (40.0, 116.5) or city is not None:
+            emit_diagnostic(stage="native_fix", matches_public_fixture=False)
             raise ValueError("Refusing unintended test location")
-        return real_fetch(point, city)
+        emit_diagnostic(stage="native_fix", matches_public_fixture=True)
+        try:
+            record = real_fetch(point, city)
+        except HTTPError as e:
+            emit_diagnostic(stage="provider", outcome="http_error", http_status=e.code)
+            raise
+        except URLError as e:
+            reason = type(e.reason).__name__
+            known = {"gaierror", "SSLCertVerificationError", "SSLError", "TimeoutError",
+                     "ConnectionRefusedError", "ConnectionResetError"}
+            emit_diagnostic(stage="provider", outcome="transport_error",
+                            reason=reason if reason in known else "other")
+            raise
+        except (OSError, TypeError, ValueError) as e:
+            emit_diagnostic(stage="provider",
+                            outcome="payload_rejected" if isinstance(e, (TypeError, ValueError)) else "read_error")
+            raise
+        emit_diagnostic(stage="provider", outcome="observation" if record else "no_observation")
+        return record
 
     weather.fetch_observation = only_public_fixture
     module.load_glance_weather = lambda: weather
@@ -141,7 +187,29 @@ def main():
             return record if (label == glance + "：" + expected
                               and matching(desktop, expected, ("label",)) is not None) else None
 
-        record = wait(visible_report, "fresh public observation in the actual widget", 75)
+        def final_diagnostic():
+            data = None
+            try:
+                data = json.loads(SNAPSHOT.read_text()) if SNAPSHOT.is_file() else None
+                expected = (f"{data['city']} · {round(data['temperature_c'])}°C · {data['conditions']}"
+                            if data else None)
+                fresh = bool(data and -300 <= time.time() - data["observed_at"] < 10800)
+            except (OSError, ValueError, KeyError, TypeError):
+                expected, fresh = None, False
+            target = button(desktop, glance, prefix=True)
+            label = (target.name or "").partition("：")[2] if target else ""
+            emit_diagnostic(
+                stage="render", prefs_saved=PREFS.is_file(), snapshot_exists=SNAPSHOT.is_file(),
+                fresh=fresh, observation_button_matches=bool(expected and label == expected),
+                visible_label_matches=bool(expected and matching(desktop, expected, ("label",))),
+                status=rendered_state(label),
+            )
+
+        try:
+            record = wait(visible_report, "fresh public observation in the actual widget", 75)
+        except AssertionError:
+            final_diagnostic()
+            raise
         assert json.loads(PREFS.read_text()) == {"mode": "auto", "city": None}
         assert record["source"].startswith(REMOTE_SOURCE)
         assert record["city"] == "附近观测站 " + record["source"].removeprefix(REMOTE_SOURCE)
