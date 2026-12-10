@@ -185,6 +185,7 @@ jobs:
           test "${#images[@]}" -eq 1
           test "${#receipts[@]}" -eq 1
           iso_sha=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["iso_sha256"])' "${receipts[0]}")
+          export MING_QA_RUOHENG_ICON="$base/source/apps/ming-browser/icons/ruoheng-browser.png"
           python3 tools/qa/stock-install-runner.py "${images[0]}" "$base/stock-install" "$iso_sha" --stock-gui
 
 

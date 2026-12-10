@@ -13,8 +13,6 @@ def markers(norm, raw, *groups):
 
 
 DRAWER_MENU_LABELS = ('打开应用抽屉', '打开应用抽层')
-DESKTOP_MENU_ROWS = (('新建空白文件',), ('新建文件夹',), ('刷新桌面',), DRAWER_MENU_LABELS)
-MENU_ANCHOR = (19660, 14418)
 
 
 def desktop(norm, raw):
@@ -46,7 +44,10 @@ def account(norm, raw):
 
 def files(norm, raw):
     return markers(norm, raw, ('Ming 文件',), ('设备与网络位置',),
-                   ('主文件夹', '回收站'), ('个项目', '个文件', '搜索文件名'))
+                   ('主文件夹', '回收站'), ('个项目', '个文件', '搜索文件名')) or markers(
+                       norm, raw, ('Ming 文件', 'Thunar'), ('转到(G)',), ('书签(B)',), ('帮助(H)',),
+                       ('文件系统',), ('MING-ROOT-B', 'MING-ROOT-A'),
+                       ('回收站',), ('个文件夹',), ('个文件',))
 
 
 def app_drawer(norm, raw):
@@ -62,80 +63,104 @@ def desktop_context(norm, raw):
                    ('新建空白文件',), ('新建文件夹',))
 
 
-def open_blank_desktop_menu(guest):
-    # The known stock desktop clusters its launchers along the edges.
-    # One non-activating right click in the interior can open the desktop
-    # menu. If a tile intercepted it, the exact menu gate rejects it.
-    guest.qmp.query('input-send-event', events=[
-        {'type': 'abs', 'data': {'axis': 'x', 'value': MENU_ANCHOR[0]}},
-        {'type': 'abs', 'data': {'axis': 'y', 'value': MENU_ANCHOR[1]}},
-        {'type': 'btn', 'data': {'button': 'right', 'down': True}},
-    ])
-    try:
-        time.sleep(.18)
-    finally:
-        guest.qmp.query('input-send-event', events=[
-            {'type': 'btn', 'data': {'button': 'right', 'down': False}},
-        ])
+# Stock #92 screenshot recognized 蘅 as 荷. Only the launcher gate uses
+# this exact alternative; the three full browser-page proofs stay unchanged.
+DESKTOP_BROWSER_LABELS = ('若蘅浏览器', '若荷浏览器', 'Ruoheng Browser')
 
 
-def desktop_menu_target(G, rows, width, height, transform):
-    """Select exactly the independently identified fourth row in a menu."""
-    hits = []
-    for labels in DESKTOP_MENU_ROWS:
-        allowed = {G.button_label(label) for label in labels}
-        exact = [row for row in rows if G.button_label(row.text) in allowed and row.minimum_confidence >= 45]
-        if len(exact) != 1:
-            raise ValueError("menu command is not an unambiguous exact OCR row")
-        hits.append(transform(exact[0].bounds))
-    mids = [(y1 + y2) / 2 for x1, y1, x2, y2 in hits]
-    gaps = [b - a for a, b in zip(mids, mids[1:])]
-    x_positions = [x1 for x1, y1, x2, y2 in hits]
-    if (min(gaps) < 6 or max(gaps) > 1.7 * min(gaps)
-            or max(x_positions) - min(x_positions) > max(12, width // 60)):
-        raise ValueError("menu commands not on ordered aligned consecutive rows")
-    return G.unique_control(rows, DRAWER_MENU_LABELS, width, height, transform=transform)
+def desktop_browser_launcher(norm, raw):
+    return markers(norm, raw, DESKTOP_BROWSER_LABELS)
 
 
-def click_desktop_drawer(guest, G):
-    """Crop around the just-opened menu twice; never guess an input point."""
+# Source-pinned first row geometry in ming-phone-desktop.py. Never click
+# based on expected slot alone: localized screen crops must name the app
+# (or show the source-pinned brand icon) and two independent neighboring
+# tiles in fresh QMP frames.
+STOCK_TILE_LABELS = (
+    ('Ming 设置',), ('Ming 文件',), DESKTOP_BROWSER_LABELS, ('Ming 应用',),
+)
+def stock_tile_audit(G, inspected, tile):
+    flags = [bool(evidence.intersection(map(G.button_label, allowed)))
+             for evidence, allowed in zip(inspected, STOCK_TILE_LABELS)]
+    return len(flags) == len(STOCK_TILE_LABELS) and flags[tile] and sum(flags) >= 3
+
+
+def same_ruoheng_icon(frame, reference):
+    """Recognize the shipped icon by opaque-color pixels, not wallpaper."""
+    from PIL import Image
+    icon = reference.convert('RGBA').resize((34, 34), Image.Resampling.BILINEAR)
+    positions = [(x, y, pixel[:3]) for y in range(34) for x in range(34)
+                 if (pixel := icon.getpixel((x, y)))[3] >= 250]
+    if len(positions) < 150:
+        return False
+    rgb = frame.convert('RGB')
+    for dx in (-2, -1, 0, 1, 2):
+        for dy in (-2, -1, 0, 1, 2):
+            diffs = [max(abs(a-b) for a, b in zip(p, rgb.getpixel((242+x+dx, 99+y+dy))))
+                     for x, y, p in positions]
+            if sum(diffs) / len(diffs) <= 16 and sum(d <= 28 for d in diffs) / len(diffs) >= .85:
+                return True
+    return False
+
+
+def click_named_stock_tile(guest, G, tile):
     from PIL import Image, ImageOps
-
-    def locate_capture():
+    if tile not in (0, 2):
+        raise ValueError("unsupported stock desktop gesture")
+    from pathlib import Path
+    reference_path = Path(os.environ['MING_QA_RUOHENG_ICON'])
+    with reference_path.open('rb') as stream:
+        if hashlib.file_digest(stream, 'sha256').hexdigest() != 'b5d79a76a746be6295bc2c6c066eac1d4b48f9c1e72cdd6e081f85118ea7c21a':
+            raise ValueError("unexpected candidate icon digest")
+    with Image.open(reference_path) as source:
+        reference = source.convert('RGBA')
+    def scan():
         guest.qmp.query('screendump', filename=str(guest.shot))
         with Image.open(guest.shot) as shot:
-            width, height = shot.size
-            pivot_x = round(MENU_ANCHOR[0] * (width - 1) / 32767)
-            pivot_y = round(MENU_ANCHOR[1] * (height - 1) / 32767)
-            # The center-point right click opens a stock Gtk popup within
-            # this band; crop coordinates are not directly used as input.
-            left, top = max(0, pivot_x - width // 8), max(0, pivot_y - height // 3)
-            right, bottom = min(width, pivot_x + width // 3), min(height, pivot_y + height // 2)
-            band = ImageOps.autocontrast(shot.crop((left, top, right, bottom)).convert('L'))
-            crop = guest.out / 'stock-desktop-menu-crop.png'
-            band.resize((band.width * 3, band.height * 3), Image.Resampling.LANCZOS).save(crop)
-        def transform(bounds):
-            x1, y1, x2, y2 = bounds
-            return (left + x1 // 3, top + y1 // 3, left + (x2 + 2) // 3, top + (y2 + 2) // 3)
-        for mode in ('6', '11', '12'):
-            result = subprocess.run(['tesseract', str(crop), 'stdout', '-l', 'chi_sim+eng',
-                                     '--psm', mode, 'tsv'], text=True, capture_output=True,
-                                    timeout=18, env={**os.environ, 'OMP_THREAD_LIMIT': '1'}, check=True)
-            try:
-                point = desktop_menu_target(G, G.tsv_lines(result.stdout), width, height, transform)
-                return point, (width, height)
-            except (G.AmbiguousControl, ValueError):
-                continue
-        raise RuntimeError("no exact ordered stock menu target in localized capture")
-
-    first, size = locate_capture()
-    second, fresh_size = locate_capture()
-    if size != fresh_size or any(abs(a-b) > max(40, round(8 * 32767 / n))
-                                for a, b, n in zip(first, second, size)):
-        raise RuntimeError("stock desktop menu changed before click")
+            w, h = shot.size
+            if w < 600 or h < 400:
+                raise ValueError("unexpected stock screen geometry")
+            inspected = []
+            icon_verified = same_ruoheng_icon(shot, reference)
+            for column in range(len(STOCK_TILE_LABELS)):
+                x = 34 + column * 92
+                # Discard the icon and adjacent tiles; OCR only this label.
+                label = shot.crop((x + 5, 92 + 47, x + 77, 92 + 86)).convert('L')
+                label = ImageOps.autocontrast(label)
+                allowed = {G.button_label(text) for text in STOCK_TILE_LABELS[column]}
+                found = set()
+                for scale, mode in ((3, '7'), (4, '6'), (2, '11'), (5, '7')):
+                    crop = guest.out / 'stock-tile-label.png'
+                    label.resize((label.width * scale, label.height * scale),
+                                 Image.Resampling.LANCZOS).save(crop)
+                    result = subprocess.run(
+                        ['tesseract', str(crop), 'stdout', '-l', 'chi_sim+eng', '--psm', mode, '-c', 'tessedit_create_tsv=1'],
+                        text=True, capture_output=True, timeout=15, check=True,
+                        env={**os.environ, 'OMP_THREAD_LIMIT': '1'},
+                    )
+                    rows = G.tsv_lines(result.stdout)
+                    found.update(G.button_label(row.text) for row in rows if row.minimum_confidence >= 35)
+                    if found.intersection(allowed):
+                        break
+                if column == 2 and icon_verified:
+                    found.add(G.button_label(DESKTOP_BROWSER_LABELS[0]))
+                inspected.append(found)
+        return (w, h), stock_tile_audit(G, inspected, tile), icon_verified, [
+            bool(row.intersection(map(G.button_label, expected)))
+            for row, expected in zip(inspected, STOCK_TILE_LABELS)
+        ]
+    first_size, first_ok, first_icon, first_flags = scan()
+    second_size, second_ok, second_icon, second_flags = scan()
+    print('MING_QA_STOCK_TILE_AUDIT '+json.dumps(
+        {'first': first_flags, 'fresh': second_flags, 'icon_in_both': first_icon and second_icon,
+         'stable_size': first_size == second_size}), flush=True)
+    if first_size != second_size or not (first_ok and second_ok):
+        raise RuntimeError("localized candidate tile and neighbors not confirmed")
+    w, h = second_size
+    x, y = 34 + tile * 92 + 41, 92 + 23
     guest.qmp.query('input-send-event', events=[
-        {'type': 'abs', 'data': {'axis': 'x', 'value': second[0]}},
-        {'type': 'abs', 'data': {'axis': 'y', 'value': second[1]}},
+        {'type': 'abs', 'data': {'axis': 'x', 'value': round(x * 32767 / (w - 1))}},
+        {'type': 'abs', 'data': {'axis': 'y', 'value': round(y * 32767 / (h - 1))}},
         {'type': 'btn', 'data': {'button': 'left', 'down': True}},
     ])
     try:
@@ -144,16 +169,8 @@ def click_desktop_drawer(guest, G):
         guest.qmp.query('input-send-event', events=[
             {'type': 'btn', 'data': {'button': 'left', 'down': False}},
         ])
-    print('MING_QA_STOCK_DESKTOP_MENU_CLICK localized_exact_two_frames=true', flush=True)
-
-
-# Stock #92 screenshot recognized 蘅 as 荷. Only the launcher gate uses
-# this exact alternative; the three full browser-page proofs stay unchanged.
-DESKTOP_BROWSER_LABELS = ('若蘅浏览器', '若荷浏览器', 'Ruoheng Browser')
-
-
-def desktop_browser_launcher(norm, raw):
-    return markers(norm, raw, DESKTOP_BROWSER_LABELS)
+    print('MING_QA_STOCK_VISIBLE_TILE_ACTION '+json.dumps(
+        {'control': 'browser' if tile == 2 else 'settings', 'mouse_dwell_ms': 180}), flush=True)
 
 
 def ruoheng_start(norm, raw):
@@ -174,7 +191,7 @@ def observe_first_browser(guest, G, native, keys, watch, record, is_desktop):
     watch('stock-browser-before-first-launch', on_launcher, 45)
     # The real installed desktop already shows this core launcher. Use its
     # own tile instead of introducing a menu/drawer dependency into first use.
-    guest.click_label('stock-browser-before-first-launch', DESKTOP_BROWSER_LABELS, press_seconds=.18)
+    click_named_stock_tile(guest, G, 2)
     watch('stock-browser-first-launch', is_start, 150)
     record('stock-browser-first-launch', 'single click of 若蘅浏览器 on native desktop', True)
 
@@ -290,7 +307,7 @@ def observe(guest, G, native):
         # click proves the real GUI path independently of the Super binding.
         if is_desktop(guest.seen) and markers(G.norm, guest.seen, ('Ming 设置',)):
             watch('stock-gui-settings-launcher', is_desktop, 15)
-            guest.click_label('stock-gui-settings-launcher', ('Ming 设置',))
+            click_named_stock_tile(guest, G, 0)
             settings_action = 'desktop > Ming 设置'
         else:
             keys('meta_l', 'i')
@@ -302,8 +319,8 @@ def observe(guest, G, native):
         watch('stock-gui-scallion', is_account)
         record('stock-gui-scallion', 'Settings > 账户; observe signed-out status', True)
     except (RuntimeError, ValueError) as err:
-        errors.append(f'Settings/Scallion: {err}')
-        print('MING_QA_STOCK_GUI_INCONCLUSIVE Settings/Scallion: ' + str(err), flush=True)
+        errors.append('Settings/Scallion: '+type(err).__name__)
+        print('MING_QA_STOCK_GUI_INCONCLUSIVE Settings/Scallion: '+type(err).__name__, flush=True)
     # Revalidate a known foreground before any additional input. If Settings
     # partially failed, a known Ming surface can still support independent Files.
     safe = lambda raw: is_desktop(raw) or is_settings(raw) or is_account(raw)
@@ -313,8 +330,8 @@ def observe(guest, G, native):
         watch('stock-gui-files', is_files)
         record('stock-gui-files', 'Super+e', True)
     except (RuntimeError, ValueError) as err:
-        errors.append(f'Files: {err}')
-        print('MING_QA_STOCK_GUI_INCONCLUSIVE Files: ' + str(err), flush=True)
+        errors.append('Files: '+type(err).__name__)
+        print('MING_QA_STOCK_GUI_INCONCLUSIVE Files: '+type(err).__name__, flush=True)
     print('MING_QA_STOCK_GUI_SUMMARY ' + json.dumps({
         'verified': results, 'complete': not errors, 'guest_shell': False,
         'fixture_media': False, 'signed_in': False, 'ai_requests': False,
@@ -367,18 +384,22 @@ if __name__ == '__main__':
             self.assertFalse(desktop_context(n, '打开应用抽层\n刷新桌面\n添加到桌面'))
             self.assertFalse(desktop_context(n, '应用抽层' + commands))
 
-        def test_desktop_menu_target_uses_exact_aligned_ordered_rows(self):
-            rows = [gates.TextLine(label, (25, y, 143, y+14), 85)
-                    for label, y in zip(('新建空白文件', '新建文件夹', '刷新桌面', '打开应用抽层'),
-                                       (45, 68, 91, 114))]
-            identity = lambda bounds: bounds
-            self.assertEqual(desktop_menu_target(gates, rows, 800, 600, identity),
-                             gates.unique_control(rows, DRAWER_MENU_LABELS, 800, 600))
-            for bad in (rows[:-1], rows + rows[-1:], rows[:2] + [
-                    gates.TextLine('刷新桌面', (205, 91, 293, 105), 85), rows[-1]],
-                    rows[:2] + [gates.TextLine('刷新桌面', (25, 137, 143, 151), 85), rows[-1]]):
-                with self.assertRaises(ValueError):
-                    desktop_menu_target(gates, bad, 800, 600, identity)
+        def test_tiles_need_the_exact_target_and_two_independent_anchors(self):
+            inspected = [{gates.button_label(label)} for label in (
+                'Ming 设置', 'Ming 文件', '若荷浏览器', 'Ming 应用')]
+            self.assertTrue(stock_tile_audit(gates, inspected, 2))
+            self.assertTrue(stock_tile_audit(gates, inspected[:3] + [set()], 2))
+            self.assertFalse(stock_tile_audit(gates, inspected[:2] + [set(), inspected[-1]], 2))
+            self.assertFalse(stock_tile_audit(gates, inspected[:1] + [set(), inspected[2], set()], 2))
+            self.assertFalse(stock_tile_audit(gates, [set()] + inspected[1:], 0))
+            self.assertFalse(stock_tile_audit(gates, inspected[:3], 2))
+
+        def test_offline_native_files_requires_active_file_manager_markers(self):
+            screen = ('Ming 文件 件(F)编辑 转到(G)书签(B)帮助(H) 回收站 '
+                      '文件系统 MING-ROOT-B 19 个文件夹 8 个文件')
+            self.assertTrue(files(gates.norm, screen))
+            self.assertFalse(files(gates.norm, screen.replace('MING-ROOT-B', '')))
+            self.assertFalse(files(gates.norm, screen.replace('转到(G)', '')))
 
         def test_diagnostic_contains_only_named_indicators(self):
             flags = diagnostic_surface(gates.norm, '搜索应用 关闭 随机文字 Firefox ESR')
@@ -395,9 +416,9 @@ if __name__ == '__main__':
             self.assertFalse(desktop_browser_launcher(n, tiles + '\n浏览器'))
 
         def test_browser_gesture_uses_desktop_without_opening_a_drawer(self):
-            from types import SimpleNamespace
+            from unittest.mock import patch
             actions = []
-            guest = SimpleNamespace(click_label=lambda *a, **kw: actions.append(('click', a, kw)))
+            guest = object()
             native = {'network': 'none', 'media_on_cold_boot': False}
             tiles = 'Ming 设置\nMing 文件\nMing 应用\nMing 工具\n若荷浏览器'
             def watch(phase, predicate, _seconds):
@@ -405,13 +426,12 @@ if __name__ == '__main__':
                 if phase == 'stock-browser-before-first-launch':
                     self.assertTrue(predicate(tiles))
                     self.assertFalse(predicate(tiles.replace('若荷浏览器', 'Firefox ESR')))
-            observe_first_browser(guest, gates, native,
-                                  lambda *keys: actions.append(('keys', keys)),
-                                  watch, lambda *a: actions.append(('record', *a)),
-                                  lambda raw: desktop(gates.norm, raw))
-            clicks = [step for step in actions if step[0] == 'click']
-            self.assertEqual(clicks, [('click', ('stock-browser-before-first-launch', DESKTOP_BROWSER_LABELS),
-                                       {'press_seconds': .18})])
+            with patch(__name__ + '.click_named_stock_tile') as click:
+                observe_first_browser(guest, gates, native,
+                                      lambda *keys: actions.append(('keys', keys)),
+                                      watch, lambda *a: actions.append(('record', *a)),
+                                      lambda raw: desktop(gates.norm, raw))
+            click.assert_called_once_with(guest, gates, 2)
             self.assertEqual([step[1] for step in actions if step[0] == 'record'],
                              ['stock-browser-first-launch', 'stock-browser-new-tab', 'stock-browser-home'])
             self.assertEqual(sum(step == ('keys', ('ctrl', 'l')) for step in actions), 2)
