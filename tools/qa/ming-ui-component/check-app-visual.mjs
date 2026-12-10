@@ -70,6 +70,8 @@ try {
     const viewport=async(w,h,m)=>api('Emulation.setDeviceMetricsOverride',
       {width:w,height:h,deviceScaleFactor:1,mobile:m});
     await api('Page.enable');
+    await api('Page.bringToFront');
+    await api('Emulation.setFocusEmulationEnabled',{enabled:true});
     await viewport(width,height,mobile);
     if(forced)await api('Emulation.setEmulatedMedia',{features:[{name:'forced-colors',value:'active'}]});
     async function js(expression){
@@ -77,19 +79,30 @@ try {
       if(answer.exceptionDetails)throw Error('Page evaluation failed');
       return answer.result.value;
     }
-    async function until(expression){
+    async function until(expression, stage='page ready'){
       for(let i=0;i<40;i++){
         const answer=await js(expression).catch(()=>null);
         if(answer)return answer;
         await sleep(100);
       }
-      throw Error('Expected page assertion never became true');
+      throw Error('Expected page assertion never became true: '+stage);
     }
     const tab=async(key,modifiers=0)=>{
-      const code=key==='Escape'?27:key==='Tab'?9:13;
-      for(const type of ['keyDown','keyUp']){
+      const code=key==='Escape'?27:9;
+      for(const type of ['rawKeyDown','keyUp']){
         await api('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode:code,modifiers});
       }
+    };
+    const clickAssistant=async()=>{
+      const pos=await js(`(() => {
+        const button=document.querySelector('#toggle-agent'), rect=button.getBoundingClientRect();
+        const x=rect.left+rect.width/2, y=rect.top+rect.height/2;
+        return {x,y,hit:button.contains(document.elementFromPoint(x,y))};
+      })()`);
+      assert.equal(pos.hit,true,'Papyrus assistant launcher is not the hit target');
+      const event={x:pos.x,y:pos.y,button:'left',clickCount:1};
+      await api('Input.dispatchMouseEvent',{...event,type:'mousePressed'});
+      await api('Input.dispatchMouseEvent',{...event,type:'mouseReleased'});
     };
     const shot=async()=>{
       const image=await api('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
@@ -111,7 +124,7 @@ try {
     assert.deepEqual(home.formats,['文字（Word）','表格（Excel）','演示（PPT）','PDF']);
     assert.ok(home.nav.every(x=>x.visible&&x.height>=(mobile?48:40)));
     await js("document.querySelector('#toggle-agent').focus(); true");
-    await tab('Enter');
+    await clickAssistant();
     const panel=await until(`(() => {
       const a=document.querySelector('#assistant'), c=document.querySelector('#close-agent');
       if(a.hidden)return null;
@@ -119,7 +132,7 @@ try {
         inert:document.querySelector('.stage').inert&&document.querySelector('.rail').inert,
         focus:document.activeElement.id, closeHeight:c.getBoundingClientRect().height,
         contained:a.getBoundingClientRect().width<=innerWidth};
-    })()`);
+    })()`, 'Papyrus assistant opened by actual pointer');
     assert.equal(panel.modal,mobile?'true':null);
     assert.equal(panel.role,mobile?'dialog':null);
     assert.equal(panel.inert,mobile);
@@ -137,7 +150,7 @@ try {
       await until("!document.querySelector('.stage').inert && !document.querySelector('#assistant').hasAttribute('aria-modal')");
     }
     await tab('Escape');
-    await until("document.activeElement.id==='toggle-agent' && document.querySelector('#assistant').hidden && !document.querySelector('.stage').inert");
+    await until("document.activeElement.id==='toggle-agent' && document.querySelector('#assistant').hidden && !document.querySelector('.stage').inert", 'Papyrus Escape and cleared modal state');
     await viewport(width,height,mobile);
     await api('Page.navigate',{url:ruohengUrl});
     await until("document.readyState==='complete' && !!document.querySelector('.offline-ruoheng:not([hidden])') && document.fonts.status==='loaded'");

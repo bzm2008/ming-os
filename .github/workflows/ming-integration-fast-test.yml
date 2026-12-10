@@ -390,7 +390,7 @@ jobs:
           (cd "$tests"; printf '%s  %s\n' \
             5dbf23dc7b6817440c35e25e471944f290bec6281d81deb0e78a512136c76353 widget-readability.patch \
             e42f1c9d0d4e9fdcbc9a0e305281d2363c042e2e7ed758a380162d7d6c34d293 papyrus-assistant-focus.patch \
-            90b49bbb12b2dc6375ad1852b8a78467986cdf2fb1927200620771c6601f83d9 check-app-visual.mjs | sha256sum --check --strict)
+            3df140f78dd2a883630d79664177335ea88abbed47afacea240ab80045c9834b check-app-visual.mjs | sha256sum --check --strict)
           (cd "$base"; python3 scripts/generate_ming_mint.py --check)
           echo MING_QA_UI_PRODUCT_VARIANTS=tokens_and_native_desktop
 
