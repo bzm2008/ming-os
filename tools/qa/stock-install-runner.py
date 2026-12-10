@@ -113,7 +113,7 @@ class Guest:
         confirmed_dwell_events = {
             ('oobe-name-prompt', ('确定', 'OK')): 'MING_QA_OOBE_INTRO_ACTION',
             ('oobe-local-completed', ('开始使用',)): 'MING_QA_OOBE_COMPLETION_ACTION',
-            ('stock-browser-drawer', ('若蘅浏览器', 'Ruoheng Browser')): 'MING_QA_STOCK_BROWSER_DRAWER_ACTION',
+            ('stock-browser-before-first-launch', ('若蘅浏览器', '若荷浏览器', 'Ruoheng Browser')): 'MING_QA_STOCK_BROWSER_TILE_ACTION',
         }
         dwell_event = confirmed_dwell_events.get((phase, tuple(labels)))
         if press_seconds != 0 and not (

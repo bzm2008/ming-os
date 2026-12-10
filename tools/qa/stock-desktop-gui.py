@@ -147,6 +147,15 @@ def click_desktop_drawer(guest, G):
     print('MING_QA_STOCK_DESKTOP_MENU_CLICK localized_exact_two_frames=true', flush=True)
 
 
+# Stock #92 screenshot recognized 蘅 as 荷. Only the launcher gate uses
+# this exact alternative; the three full browser-page proofs stay unchanged.
+DESKTOP_BROWSER_LABELS = ('若蘅浏览器', '若荷浏览器', 'Ruoheng Browser')
+
+
+def desktop_browser_launcher(norm, raw):
+    return markers(norm, raw, DESKTOP_BROWSER_LABELS)
+
+
 def ruoheng_start(norm, raw):
     return markers(norm, raw, ('若蘅浏览器',), ('搜索网页',), ('常用网站',), ('个人收藏',))
 
@@ -159,20 +168,15 @@ def ruoheng_builtin(norm, raw):
 def observe_first_browser(guest, G, native, keys, watch, record, is_desktop):
     # No web URL, search query, browser profile edit, shell or AI request.
     assert native['network'] == 'none' and native['media_on_cold_boot'] is False
-    is_drawer = lambda raw: app_drawer(G.norm, raw)
     is_start = lambda raw: ruoheng_start(G.norm, raw)
     is_builtin = lambda raw: ruoheng_builtin(G.norm, raw)
-    watch('stock-browser-before-first-launch', is_desktop, 45)
-    # #88 confirmed the stock Super key can leave this session on the
-    # desktop. Use the visible, pointer-accessible desktop menu instead.
-    open_blank_desktop_menu(guest)
-    watch('stock-browser-desktop-context', lambda raw: desktop_context(G.norm, raw), 30)
-    click_desktop_drawer(guest, G)
-    # Click only the exact branded app label in the actual native drawer.
-    watch('stock-browser-drawer', is_drawer, 50)
-    guest.click_label('stock-browser-drawer', ('若蘅浏览器', 'Ruoheng Browser'), press_seconds=.18)
+    on_launcher = lambda raw: is_desktop(raw) and desktop_browser_launcher(G.norm, raw)
+    watch('stock-browser-before-first-launch', on_launcher, 45)
+    # The real installed desktop already shows this core launcher. Use its
+    # own tile instead of introducing a menu/drawer dependency into first use.
+    guest.click_label('stock-browser-before-first-launch', DESKTOP_BROWSER_LABELS, press_seconds=.18)
     watch('stock-browser-first-launch', is_start, 150)
-    record('stock-browser-first-launch', 'desktop context menu > native application drawer > 若蘅浏览器', True)
+    record('stock-browser-first-launch', 'single click of 若蘅浏览器 on native desktop', True)
 
     def open_builtin(phase):
         watch(phase+'-from-brand', is_start, 40)
@@ -190,6 +194,9 @@ def observe_first_browser(guest, G, native, keys, watch, record, is_desktop):
     keys('alt', 'home')
     watch('stock-browser-home', is_start, 80)
     record('stock-browser-home', 'Alt+Home from an internal control page', True)
+    watch('stock-browser-before-return-to-desktop', is_start, 40)
+    keys('alt', 'f4')
+    watch('stock-browser-returned-to-desktop', is_desktop, 45)
 
 
 def diagnostic_surface(norm, raw):
@@ -376,6 +383,38 @@ if __name__ == '__main__':
         def test_diagnostic_contains_only_named_indicators(self):
             flags = diagnostic_surface(gates.norm, '搜索应用 关闭 随机文字 Firefox ESR')
             self.assertEqual(flags, ['drawer_search', 'drawer_close', 'browser_engine_label'])
+
+        def test_desktop_browser_label_is_screen_gated_and_not_a_home_proof(self):
+            n = gates.norm
+            tiles = 'Ming 设置\nMing 文件\nMing 应用\nMing 工具'
+            for label in DESKTOP_BROWSER_LABELS:
+                self.assertTrue(desktop(n, tiles + '\n' + label))
+                self.assertTrue(desktop_browser_launcher(n, tiles + '\n' + label))
+                self.assertFalse(ruoheng_start(n, tiles + '\n' + label))
+            self.assertFalse(desktop_browser_launcher(n, tiles + '\nFirefox ESR'))
+            self.assertFalse(desktop_browser_launcher(n, tiles + '\n浏览器'))
+
+        def test_browser_gesture_uses_desktop_without_opening_a_drawer(self):
+            from types import SimpleNamespace
+            actions = []
+            guest = SimpleNamespace(click_label=lambda *a, **kw: actions.append(('click', a, kw)))
+            native = {'network': 'none', 'media_on_cold_boot': False}
+            tiles = 'Ming 设置\nMing 文件\nMing 应用\nMing 工具\n若荷浏览器'
+            def watch(phase, predicate, _seconds):
+                actions.append(('watch', phase))
+                if phase == 'stock-browser-before-first-launch':
+                    self.assertTrue(predicate(tiles))
+                    self.assertFalse(predicate(tiles.replace('若荷浏览器', 'Firefox ESR')))
+            observe_first_browser(guest, gates, native,
+                                  lambda *keys: actions.append(('keys', keys)),
+                                  watch, lambda *a: actions.append(('record', *a)),
+                                  lambda raw: desktop(gates.norm, raw))
+            clicks = [step for step in actions if step[0] == 'click']
+            self.assertEqual(clicks, [('click', ('stock-browser-before-first-launch', DESKTOP_BROWSER_LABELS),
+                                       {'press_seconds': .18})])
+            self.assertEqual([step[1] for step in actions if step[0] == 'record'],
+                             ['stock-browser-first-launch', 'stock-browser-new-tab', 'stock-browser-home'])
+            self.assertEqual(sum(step == ('keys', ('ctrl', 'l')) for step in actions), 2)
 
         def test_browser_requires_branded_labels_and_independent_builtin_control(self):
             n = gates.norm
