@@ -1,3 +1,5 @@
+diff --git a/assets/ming-glance-weather.py b/assets/ming-glance-weather.py
+index 7747f36..4ef0a8d 100644
 --- a/assets/ming-glance-weather.py
 +++ b/assets/ming-glance-weather.py
 @@ -1,4 +1,4 @@
@@ -6,7 +8,7 @@
  import json
  import math
  import time
-@@ -41,11 +41,312 @@
+@@ -41,11 +41,317 @@ def clean_text(value, limit):
      return value.strip()
  
  
@@ -264,8 +266,13 @@
 +            return
 +        code, _ = params.unpack()
 +        self.request = None
++        # XDG Request: 1 is cancelled; 2 covers both backend failures and
++        # other endings, so it cannot prove that anybody refused permission.
++        if code == 1:
++            self.fail("系统定位请求已取消")
++            return
 +        if code != 0:
-+            self.fail("未授予系统定位权限")
++            self.fail("系统定位暂不可用")
 +            return
 +        self.authorized = True
 +        if self.pending:
@@ -322,9 +329,11 @@
 +                    self.bus.call(PORTAL, path, iface, "Close", None, None,
 +                                  self.Gio.DBusCallFlags.NONE, 3000, None, None)
 +        self.request = self.session = None
+diff --git a/assets/ming-phone-desktop.py b/assets/ming-phone-desktop.py
+index aecf3a2..660f4ea 100644
 --- a/assets/ming-phone-desktop.py
 +++ b/assets/ming-phone-desktop.py
-@@ -2553,12 +2553,25 @@
+@@ -2553,12 +2553,25 @@ class DesktopGlance(Gtk.EventBox):
          self.weather = load_glance_weather()
          self.snapshot = None
          self.dialog = None
@@ -355,7 +364,7 @@
          card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
          card.get_style_context().add_class("ming-glance")
          self.add(card)
-@@ -2582,7 +2595,7 @@
+@@ -2582,7 +2595,7 @@ class DesktopGlance(Gtk.EventBox):
              button.connect("clicked", lambda _button, app=identifier: self.launch_desktop_entry(app))
              top.pack_start(button, False, False, 0)
          self.weather_button = Gtk.Button()
@@ -364,7 +373,7 @@
          self.weather_button.get_accessible().set_name("天气设置与更新")
          self.weather_button.set_sensitive(self.weather is not None)
          self.weather_button.connect("clicked", self.configure_weather)
-@@ -2598,6 +2611,12 @@
+@@ -2598,6 +2611,12 @@ class DesktopGlance(Gtk.EventBox):
          self.update()
          self.timer = GLib.timeout_add_seconds(12, self.update)
          self.connect("destroy", self.stop)
@@ -377,7 +386,7 @@
  
      def launch_desktop_entry(self, identifier):
          try:
-@@ -2609,6 +2628,10 @@
+@@ -2609,6 +2628,10 @@ class DesktopGlance(Gtk.EventBox):
          self.desktop._show_context_error({"message": "此应用未安装，或者暂时无法启动。"})
  
      def stop(self, *_args):
@@ -388,7 +397,7 @@
          if self.timer:
              GLib.source_remove(self.timer)
              self.timer = None
-@@ -2622,85 +2645,178 @@
+@@ -2622,85 +2645,178 @@ class DesktopGlance(Gtk.EventBox):
          if self.day.get_text() != day:
              self.day.set_text(day)
              self.day.set_tooltip_text(day)
@@ -622,9 +631,24 @@
  
  
  class PhoneDesktop(Gtk.Window):
+diff --git a/docs/desktop-weather.md b/docs/desktop-weather.md
+new file mode 100644
+index 0000000..2f0152d
+--- /dev/null
++++ b/docs/desktop-weather.md
+@@ -0,0 +1,7 @@
++# 桌面联网天气
++
++桌面右上角点「天气」，可选系统大致位置、固定城市或关闭。默认关闭，不因开机或打开设置而发起定位和天气请求。在小组件中开启自动定位后，大致位置由 XDG Location Portal 和系统位置服务提供，不保证另外弹出系统授权框。定位请求取消、服务不可用或暂未获得位置时，可以改选固定城市。固定城市模式不请求定位权限。
++
++天气来自 [AviationWeather.gov 的 METAR 观测接口](https://aviationweather.gov/data/api/)，不是逐街区预报，也不是气象预警。界面显示附近观测站、摄氏温度、观测时间和来源。离岛、偏远地区或附近没有近期报告时，可能没有数据。设备每次只请求一个小范围；正常约一小时更新一次，失败约二十分钟后重试，同一桌面进程不会在一分钟内连续查询。第三方可见请求 IP 和经过舍入的查询范围；不会收到精准位置或 Ming OS/Scallion 账户。不调用第三方定位或反查地址。
++
++缓存只保存显示用的报告，不保存位置坐标；缓存文件权限为 0600。定位失败或断网时显示最近一次报告并加上「缓存」，观测时间超过三小时后加上「已过时」。全程依据观测时间，而非重新下载时间。切换定位方式或关闭天气会移除旧缓存。没有有效缓存时不会编造气温。
+diff --git a/modules/02_apps.sh b/modules/02_apps.sh
+index 629d6fa..870b1f0 100644
 --- a/modules/02_apps.sh
 +++ b/modules/02_apps.sh
-@@ -45,6 +45,7 @@
+@@ -45,6 +45,7 @@ readonly REQUIRED_DESKTOP_RUNTIME_PACKAGES=(
      gstreamer1.0-pipewire
      xdg-desktop-portal
      xdg-desktop-portal-gtk
@@ -632,9 +656,11 @@
      xfce4-screenshooter
      gstreamer1.0-plugins-base
      gstreamer1.0-plugins-good
+diff --git a/tests/test_desktop_glance.py b/tests/test_desktop_glance.py
+index bf7a019..4c2813d 100644
 --- a/tests/test_desktop_glance.py
 +++ b/tests/test_desktop_glance.py
-@@ -23,9 +23,9 @@
+@@ -23,9 +23,9 @@ class GlanceTests(unittest.TestCase):
          self.path.write_text(json.dumps(self.base), encoding="utf-8")
          report = weather.read_snapshot(self.path, now=100)
          self.assertEqual(report["source"], "本地 QA")
@@ -646,7 +672,7 @@
  
      def test_reject_invalid_or_future_data(self):
          for extras in ({"temperature_c": True}, {"temperature_c": float("inf")}, {"city": ""},
-@@ -51,7 +51,7 @@
+@@ -51,7 +51,7 @@ class GlanceTests(unittest.TestCase):
          hook = (BASE / "modules/03_desktop.sh").read_text()
          self.assertIn('"${lib_dir}/ming-glance-weather.py"', hook)
          self.assertIn('"ming-recorder.desktop"', path.read_text())
@@ -655,23 +681,12 @@
  
  
  if __name__ == "__main__":
-diff --git a/docs/desktop-weather.md b/docs/desktop-weather.md
-new file mode 100644
---- /dev/null
-+++ b/docs/desktop-weather.md
-@@ -0,0 +1,7 @@
-+# 桌面联网天气
-+
-+桌面右上角点「天气」，可选系统大致位置、固定城市或关闭。默认关闭，不因开机或打开设置而发起定位和天气请求。打开后，大致定位由 XDG Location Portal 和系统位置服务提供；系统拒绝授权或没有可用定位时，用户可改选固定城市。固定城市模式不请求定位权限。
-+
-+天气来自 [AviationWeather.gov 的 METAR 观测接口](https://aviationweather.gov/data/api/)，不是逐街区预报，也不是气象预警。界面显示附近观测站、摄氏温度、观测时间和来源。离岛、偏远地区或附近没有近期报告时，可能没有数据。设备每次只请求一个小范围；正常约一小时更新一次，失败约二十分钟后重试，同一桌面进程不会在一分钟内连续查询。第三方可见请求 IP 和经过舍入的查询范围；不会收到精准位置或 Ming OS/Scallion 账户。不调用第三方定位或反查地址。
-+
-+缓存只保存显示用的报告，不保存位置坐标；缓存文件权限为 0600。定位失败或断网时显示最近一次报告并加上「缓存」，观测时间超过三小时后加上「已过时」。全程依据观测时间，而非重新下载时间。切换定位方式或关闭天气会移除旧缓存。没有有效缓存时不会编造气温。
 diff --git a/tests/test_desktop_glance_network.py b/tests/test_desktop_glance_network.py
 new file mode 100644
+index 0000000..6a45bb7
 --- /dev/null
 +++ b/tests/test_desktop_glance_network.py
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,139 @@
 +import importlib.util
 +import json
 +from pathlib import Path
@@ -770,6 +785,43 @@ new file mode 100644
 +        loc.revoked()
 +        self.assertTrue(loc.ended)
 +        self.assertEqual(errors, ["系统定位已停止"])
++
++
++    def test_portal_unsuccessful_responses_do_not_claim_permission_denial(self):
++        try:
++            from gi.repository import GLib
++        except ImportError:
++            self.skipTest("PyGObject not available in this interpreter")
++        for code, message in (
++            (1, "系统定位请求已取消"),
++            (2, "系统定位暂不可用"),
++            (99, "系统定位暂不可用"),
++        ):
++            with self.subTest(code=code):
++                points, errors = [], []
++                loc = weather.DesktopLocation(points.append, errors.append)
++                loc.pending = (40.0, 116.5)
++                loc.response(None, None, None, None, None, GLib.Variant("(ua{sv})", (code, {})))
++                self.assertEqual(errors, [message])
++                self.assertFalse(loc.authorized)
++                self.assertTrue(loc.ended)
++                self.assertEqual(points, [])
++                loc.response(None, None, None, None, None, GLib.Variant("(ua{sv})", (0, {})))
++                self.assertEqual(points, [])
++
++    def test_location_timeout_after_portal_acceptance_is_not_a_service_denial(self):
++        try:
++            from gi.repository import GLib
++        except ImportError:
++            self.skipTest("PyGObject not available in this interpreter")
++        points, errors = [], []
++        loc = weather.DesktopLocation(points.append, errors.append)
++        loc.response(None, None, None, None, None, GLib.Variant("(ua{sv})", (0, {})))
++        self.assertTrue(loc.authorized)
++        self.assertFalse(loc.timeout())
++        self.assertEqual(points, [])
++        self.assertEqual(errors, ["暂未获取到位置"])
++        self.assertTrue(loc.ended)
 +
 +
 +if __name__ == "__main__":

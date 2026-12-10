@@ -95,7 +95,8 @@ class Guest:
                         self.predicates[phase]=predicate
                         shutil.copyfile(self.shot,self.out/f'{phase}.ppm')
                         (self.out/f'{phase}.txt').write_text(text+'\n')
-                        print(f'MING_QA_INSTALL_PHASE {phase} frame={digest}: {text[:700]}',flush=True)
+                        verified_text = '' if phase.startswith('oobe-') else f': {text[:700]}'
+                        print(f'MING_QA_INSTALL_PHASE {phase} frame={digest}{verified_text}',flush=True)
                         return text
             if phase in ('post-intent','complete','native-installed-ui','workload-complete','a11y-complete','recorder-complete','capture-ab-complete') and time.monotonic()>=next_trace:
                 blocks=self.qmp.query('query-blockstats')
@@ -109,10 +110,15 @@ class Guest:
         raise ScreenTimeout(f'{phase}: no confirmed screen match; last OCR: {self.seen[:1600]}')
 
     def click_label(self,phase,labels,bottom_gate=0,double=False,*,press_seconds=0):
+        oobe_dwell_events = {
+            ('oobe-name-prompt', ('确定', 'OK')): 'MING_QA_OOBE_INTRO_ACTION',
+            ('oobe-local-completed', ('开始使用',)): 'MING_QA_OOBE_COMPLETION_ACTION',
+        }
+        dwell_event = oobe_dwell_events.get((phase, tuple(labels)))
         if press_seconds != 0 and not (
-            phase == 'oobe-name-prompt' and double is False and press_seconds == 0.18
+            dwell_event and double is False and press_seconds == 0.18
         ):
-            raise ValueError('Pointer dwell restricted to OOBE name-form confirmation')
+            raise ValueError('Pointer dwell restricted to exact OOBE confirmation controls')
         frame=self.out/f'{phase}.ppm'
         w,h=ppm_dimensions(frame)
         env={**os.environ,'OMP_THREAD_LIMIT':'1','OMP_NUM_THREADS':'1'}
@@ -212,7 +218,7 @@ class Guest:
                     {'type':'btn','data':{'button':'left','down':False}},
                 ])
             if press_seconds:
-                print('MING_QA_OOBE_INTRO_ACTION '+json.dumps({
+                print(dwell_event+' '+json.dumps({
                     'method':'revalidated_mouse_dwell','press_ms':180,'qmp_release_ack':True,
                 }),flush=True)
             if double:

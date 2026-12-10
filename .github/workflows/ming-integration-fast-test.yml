@@ -1,4 +1,4 @@
-name: Ming OS 4 GiB same-user display name, completion and browser first-launch QA
+name: Ming OS 4 GiB first desktop use and Debian weather location QA
 on:
   push:
     branches: [codex/ming-integrated-4gib-qa]
@@ -192,3 +192,87 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python3 -B tools/qa/oobe-checkpoint/serial-categories.py "$RUNNER_TEMP/ming-image-qa/stock-install/cold/serial.log"
+
+  weather-native-location:
+    if: github.repository == 'bzm2008/ming-os'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      DEBIAN_IMAGE: debian@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
+      CANDIDATE_SOURCE: cd5cd0e8a6009a0e24cd7d5378347fa87e540df9
+
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Prepare independent Debian 13 builder inputs
+        run: |
+          set -euo pipefail
+          test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
+          base="$RUNNER_TEMP/ming-image-qa"
+          install -d "$base"/{source,input,work,output}
+          git init --quiet "$base/source"
+          git -C "$base/source" remote add origin https://github.com/bzm2008/ming-os.git
+          git -C "$base/source" fetch --quiet --depth=32 --no-tags origin \
+            8c4f53a80fe9a21b697d537ac68e34ac4fa8d7ca a05cfca5bf757a9fd03581b68e29ae1cc79407bc \
+            3f56ef85168895bab259ffc45d3b270b36da20ef 4160b1d81d4fdeac821a6b30a55633186336fcd9 \
+            d48f9d51ef5a66bf479392b38b2d2f93aafa192d 6a19fb48f50f72479de22c08fec337b9d935fc1b
+          (
+            cd "$base/source"
+            git switch --quiet --detach 8c4f53a80fe9a21b697d537ac68e34ac4fa8d7ca
+            git config user.name 'Ming OS QA'
+            git config user.email 'qa@users.noreply.github.com'
+            export GIT_AUTHOR_DATE='1796525064 -0800' GIT_COMMITTER_DATE='1796525064 -0800'
+            git merge --no-ff -m 'test: recover the reviewed Ming OS app and installer changes' \
+              a05cfca5bf757a9fd03581b68e29ae1cc79407bc 3f56ef85168895bab259ffc45d3b270b36da20ef \
+              4160b1d81d4fdeac821a6b30a55633186336fcd9 d48f9d51ef5a66bf479392b38b2d2f93aafa192d \
+              6a19fb48f50f72479de22c08fec337b9d935fc1b
+            test "$(git rev-parse HEAD)" = 69eebf76fb8221b1ce24a1108adc1cd9a1790850
+            git apply --index "$GITHUB_WORKSPACE/tools/qa/ming-fast-test-office.patch"
+            export GIT_AUTHOR_DATE='1796525137 -0800' GIT_COMMITTER_DATE='1796525137 -0800'
+            git commit -qm 'test: explicitly include hash-pinned Papyrus and localized Office in fast-test'
+            test "$(git rev-parse HEAD)" = 2479644d2bcef8a838f9c2e082074693b1b09092
+            git apply --index "$GITHUB_WORKSPACE/tools/qa/ming-fast-test-timer.patch"
+            export GIT_AUTHOR_DATE='1796530042 -0800' GIT_COMMITTER_DATE='1796530042 -0800'
+            git commit -qm 'fix build gate: recognize systemd monotonic timer directives'
+            test "$(git rev-parse HEAD)" = afdc20a42e789f78cfc0d8ade0dfaff5523f4aec
+            test "$(git rev-parse 'HEAD^{tree}')" = 770a7ab9b86eb0c7c767e0ee20d9bb319dd81ab0
+            git apply --index "$GITHUB_WORKSPACE/tools/qa/ming-fast-test-grub-stage.patch"
+            export GIT_AUTHOR_DATE='1796571960 +0000' GIT_COMMITTER_DATE='1796571960 +0000'
+            git commit -qm 'fix installer: require generated GRUB configuration only after bootloader stage'
+            test "$(git rev-parse HEAD)" = e02d4894f0d5d48fa35ba06fb2c19aeaa232fad2
+            test "$(git rev-parse 'HEAD^{tree}')" = 196cb54dc63b075cab54cc1f3dd5768109bc44de
+            git apply --index "$GITHUB_WORKSPACE/tools/qa/ming-fast-test-identity-timeout.patch"
+            export GIT_AUTHOR_DATE='1796640000 +0000' GIT_COMMITTER_DATE='1796640000 +0000'
+            git commit -qm 'fix installer: allow bounded time for installed identity on slow disks'
+            test "$(git rev-parse HEAD)" = "$CANDIDATE_SOURCE"
+            test "$(git rev-parse 'HEAD^{tree}')" = 6e00cb7fca9278ff4927963365eea7fe9cb54e02
+            test -z "$(git status --porcelain)"
+          )
+
+      - name: Reconstruct exact weather candidate
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/ming-image-qa/source"
+          tests="$GITHUB_WORKSPACE/tools/qa/ming-ui-component"
+          (cd "$tests"; sha256sum --check --strict SHA256SUMS)
+          for patch in tokens.patch desktop.patch branded.patch glance-overlap.patch weather-online.patch; do
+            git -C "$base" apply --check "$tests/$patch"
+            git -C "$base" apply "$tests/$patch"
+          done
+          test "$(git -C "$base" hash-object assets/ming-glance-weather.py)" = 4ef0a8d596c9fb13d2c98372776c7f60b0409877
+
+      - name: Build disposable Debian 13 portal fixture
+        run: |
+          set -euo pipefail
+          fixture="$GITHUB_WORKSPACE/tools/qa/ming-ui-component/native-location"
+          docker build --file "$fixture/NativeLocation.Dockerfile" -t ming-qa-native-location:local "$fixture"
+
+      - name: Check real Debian portal and GeoClue on a public static fix
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/ming-image-qa/source"
+          image=ming-qa-native-location:local
+          docker run --rm --network none --memory 4g --memory-swap 4g \
+            --mount "type=bind,src=$base/assets,dst=/candidate,readonly" "$image"
