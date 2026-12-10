@@ -1,6 +1,8 @@
 """Observe installed user-facing UI with QMP display and ordinary input only."""
 import hashlib
 import json
+import os
+import subprocess
 import time
 import unittest
 
@@ -11,6 +13,8 @@ def markers(norm, raw, *groups):
 
 
 DRAWER_MENU_LABELS = ('打开应用抽屉', '打开应用抽层')
+DESKTOP_MENU_ROWS = (('新建空白文件',), ('新建文件夹',), ('刷新桌面',), DRAWER_MENU_LABELS)
+MENU_ANCHOR = (19660, 14418)
 
 
 def desktop(norm, raw):
@@ -63,8 +67,8 @@ def open_blank_desktop_menu(guest):
     # One non-activating right click in the interior can open the desktop
     # menu. If a tile intercepted it, the exact menu gate rejects it.
     guest.qmp.query('input-send-event', events=[
-        {'type': 'abs', 'data': {'axis': 'x', 'value': 19660}},
-        {'type': 'abs', 'data': {'axis': 'y', 'value': 14418}},
+        {'type': 'abs', 'data': {'axis': 'x', 'value': MENU_ANCHOR[0]}},
+        {'type': 'abs', 'data': {'axis': 'y', 'value': MENU_ANCHOR[1]}},
         {'type': 'btn', 'data': {'button': 'right', 'down': True}},
     ])
     try:
@@ -73,6 +77,74 @@ def open_blank_desktop_menu(guest):
         guest.qmp.query('input-send-event', events=[
             {'type': 'btn', 'data': {'button': 'right', 'down': False}},
         ])
+
+
+def desktop_menu_target(G, rows, width, height, transform):
+    """Select exactly the independently identified fourth row in a menu."""
+    hits = []
+    for labels in DESKTOP_MENU_ROWS:
+        allowed = {G.button_label(label) for label in labels}
+        exact = [row for row in rows if G.button_label(row.text) in allowed and row.minimum_confidence >= 45]
+        if len(exact) != 1:
+            raise ValueError("menu command is not an unambiguous exact OCR row")
+        hits.append(transform(exact[0].bounds))
+    mids = [(y1 + y2) / 2 for x1, y1, x2, y2 in hits]
+    gaps = [b - a for a, b in zip(mids, mids[1:])]
+    x_positions = [x1 for x1, y1, x2, y2 in hits]
+    if (min(gaps) < 6 or max(gaps) > 1.7 * min(gaps)
+            or max(x_positions) - min(x_positions) > max(12, width // 60)):
+        raise ValueError("menu commands not on ordered aligned consecutive rows")
+    return G.unique_control(rows, DRAWER_MENU_LABELS, width, height, transform=transform)
+
+
+def click_desktop_drawer(guest, G):
+    """Crop around the just-opened menu twice; never guess an input point."""
+    from PIL import Image, ImageOps
+
+    def locate_capture():
+        guest.qmp.query('screendump', filename=str(guest.shot))
+        with Image.open(guest.shot) as shot:
+            width, height = shot.size
+            pivot_x = round(MENU_ANCHOR[0] * (width - 1) / 32767)
+            pivot_y = round(MENU_ANCHOR[1] * (height - 1) / 32767)
+            # The center-point right click opens a stock Gtk popup within
+            # this band; crop coordinates are not directly used as input.
+            left, top = max(0, pivot_x - width // 8), max(0, pivot_y - height // 3)
+            right, bottom = min(width, pivot_x + width // 3), min(height, pivot_y + height // 2)
+            band = ImageOps.autocontrast(shot.crop((left, top, right, bottom)).convert('L'))
+            crop = guest.out / 'stock-desktop-menu-crop.png'
+            band.resize((band.width * 3, band.height * 3), Image.Resampling.LANCZOS).save(crop)
+        def transform(bounds):
+            x1, y1, x2, y2 = bounds
+            return (left + x1 // 3, top + y1 // 3, left + (x2 + 2) // 3, top + (y2 + 2) // 3)
+        for mode in ('6', '11', '12'):
+            result = subprocess.run(['tesseract', str(crop), 'stdout', '-l', 'chi_sim+eng',
+                                     '--psm', mode, 'tsv'], text=True, capture_output=True,
+                                    timeout=18, env={**os.environ, 'OMP_THREAD_LIMIT': '1'}, check=True)
+            try:
+                point = desktop_menu_target(G, G.tsv_lines(result.stdout), width, height, transform)
+                return point, (width, height)
+            except (G.AmbiguousControl, ValueError):
+                continue
+        raise RuntimeError("no exact ordered stock menu target in localized capture")
+
+    first, size = locate_capture()
+    second, fresh_size = locate_capture()
+    if size != fresh_size or any(abs(a-b) > max(40, round(8 * 32767 / n))
+                                for a, b, n in zip(first, second, size)):
+        raise RuntimeError("stock desktop menu changed before click")
+    guest.qmp.query('input-send-event', events=[
+        {'type': 'abs', 'data': {'axis': 'x', 'value': second[0]}},
+        {'type': 'abs', 'data': {'axis': 'y', 'value': second[1]}},
+        {'type': 'btn', 'data': {'button': 'left', 'down': True}},
+    ])
+    try:
+        time.sleep(.18)
+    finally:
+        guest.qmp.query('input-send-event', events=[
+            {'type': 'btn', 'data': {'button': 'left', 'down': False}},
+        ])
+    print('MING_QA_STOCK_DESKTOP_MENU_CLICK localized_exact_two_frames=true', flush=True)
 
 
 def ruoheng_start(norm, raw):
@@ -95,7 +167,7 @@ def observe_first_browser(guest, G, native, keys, watch, record, is_desktop):
     # desktop. Use the visible, pointer-accessible desktop menu instead.
     open_blank_desktop_menu(guest)
     watch('stock-browser-desktop-context', lambda raw: desktop_context(G.norm, raw), 30)
-    guest.click_label('stock-browser-desktop-context', DRAWER_MENU_LABELS)
+    click_desktop_drawer(guest, G)
     # Click only the exact branded app label in the actual native drawer.
     watch('stock-browser-drawer', is_drawer, 50)
     guest.click_label('stock-browser-drawer', ('若蘅浏览器', 'Ruoheng Browser'), press_seconds=.18)
@@ -287,6 +359,19 @@ if __name__ == '__main__':
             self.assertFalse(desktop_context(n, '打开应用抽屉\nMing 设置'))
             self.assertFalse(desktop_context(n, '打开应用抽层\n刷新桌面\n添加到桌面'))
             self.assertFalse(desktop_context(n, '应用抽层' + commands))
+
+        def test_desktop_menu_target_uses_exact_aligned_ordered_rows(self):
+            rows = [gates.TextLine(label, (25, y, 143, y+14), 85)
+                    for label, y in zip(('新建空白文件', '新建文件夹', '刷新桌面', '打开应用抽层'),
+                                       (45, 68, 91, 114))]
+            identity = lambda bounds: bounds
+            self.assertEqual(desktop_menu_target(gates, rows, 800, 600, identity),
+                             gates.unique_control(rows, DRAWER_MENU_LABELS, 800, 600))
+            for bad in (rows[:-1], rows + rows[-1:], rows[:2] + [
+                    gates.TextLine('刷新桌面', (205, 91, 293, 105), 85), rows[-1]],
+                    rows[:2] + [gates.TextLine('刷新桌面', (25, 137, 143, 151), 85), rows[-1]]):
+                with self.assertRaises(ValueError):
+                    desktop_menu_target(gates, bad, 800, 600, identity)
 
         def test_diagnostic_contains_only_named_indicators(self):
             flags = diagnostic_surface(gates.norm, '搜索应用 关闭 随机文字 Firefox ESR')
