@@ -1,5 +1,5 @@
 diff --git a/assets/ming-glance-weather.py b/assets/ming-glance-weather.py
-index 7747f36..4ef0a8d 100644
+index 7747f36..a14341b 100644
 --- a/assets/ming-glance-weather.py
 +++ b/assets/ming-glance-weather.py
 @@ -1,4 +1,4 @@
@@ -8,7 +8,7 @@ index 7747f36..4ef0a8d 100644
  import json
  import math
  import time
-@@ -41,11 +41,317 @@ def clean_text(value, limit):
+@@ -41,11 +41,323 @@ def clean_text(value, limit):
      return value.strip()
  
  
@@ -244,7 +244,13 @@ index 7747f36..4ef0a8d 100644
 +                              self.session, self.parent, {"handle_token": GLib.Variant("s", token)},
 +                          )), GLib.VariantType.new("(o)"), Gio.DBusCallFlags.NONE, 5000,
 +                          None, self.started)
-+        except (GLib.Error, ValueError):
++        except GLib.Error as error:
++            code = Gio.DBusError.get_remote_error(error)
++            if code == "org.freedesktop.portal.Error.NotAllowed":
++                self.fail("系统未允许定位，可改用固定城市")
++            else:
++                self.fail("系统定位暂不可用")
++        except ValueError:
 +            self.fail("系统定位暂不可用")
 +
 +    def subscribe(self, interface, signal, path, callback):
@@ -633,13 +639,13 @@ index aecf3a2..660f4ea 100644
  class PhoneDesktop(Gtk.Window):
 diff --git a/docs/desktop-weather.md b/docs/desktop-weather.md
 new file mode 100644
-index 0000000..2f0152d
+index 0000000..02273bc
 --- /dev/null
 +++ b/docs/desktop-weather.md
 @@ -0,0 +1,7 @@
 +# 桌面联网天气
 +
-+桌面右上角点「天气」，可选系统大致位置、固定城市或关闭。默认关闭，不因开机或打开设置而发起定位和天气请求。在小组件中开启自动定位后，大致位置由 XDG Location Portal 和系统位置服务提供，不保证另外弹出系统授权框。定位请求取消、服务不可用或暂未获得位置时，可以改选固定城市。固定城市模式不请求定位权限。
++桌面右上角点「天气」，可选系统大致位置、固定城市或关闭。默认关闭，不因开机或打开设置而发起定位和天气请求。在小组件中开启自动定位后，大致位置由 XDG Location Portal 和系统位置服务提供，不保证另外弹出系统授权框。系统关闭位置服务时，组件不会代为开启。请在系统的位置服务中开启后重试，或改用固定城市。请求取消、服务不可用或暂未获得位置时，也可改用固定城市。固定城市模式不请求定位权限。
 +
 +天气来自 [AviationWeather.gov 的 METAR 观测接口](https://aviationweather.gov/data/api/)，不是逐街区预报，也不是气象预警。界面显示附近观测站、摄氏温度、观测时间和来源。离岛、偏远地区或附近没有近期报告时，可能没有数据。设备每次只请求一个小范围；正常约一小时更新一次，失败约二十分钟后重试，同一桌面进程不会在一分钟内连续查询。第三方可见请求 IP 和经过舍入的查询范围；不会收到精准位置或 Ming OS/Scallion 账户。不调用第三方定位或反查地址。
 +
@@ -683,10 +689,10 @@ index bf7a019..4c2813d 100644
  if __name__ == "__main__":
 diff --git a/tests/test_desktop_glance_network.py b/tests/test_desktop_glance_network.py
 new file mode 100644
-index 0000000..6a45bb7
+index 0000000..4cc443d
 --- /dev/null
 +++ b/tests/test_desktop_glance_network.py
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,164 @@
 +import importlib.util
 +import json
 +from pathlib import Path
@@ -808,6 +814,31 @@ index 0000000..6a45bb7
 +                self.assertEqual(points, [])
 +                loc.response(None, None, None, None, None, GLib.Variant("(ua{sv})", (0, {})))
 +                self.assertEqual(points, [])
++
++    def test_system_policy_denial_is_distinct_from_cancel_and_service_error(self):
++        try:
++            from gi.repository import Gio
++        except ImportError:
++            self.skipTest("PyGObject not available in this interpreter")
++
++        class BusError:
++            def __init__(self, name):
++                self.name = name
++
++            def call_finish(self, _result):
++                raise Gio.DBusError.new_for_dbus_error(self.name, "fixture")
++
++        for code, message in (
++            ("org.freedesktop.portal.Error.NotAllowed", "系统未允许定位，可改用固定城市"),
++            ("org.freedesktop.DBus.Error.ServiceUnknown", "系统定位暂不可用"),
++        ):
++            with self.subTest(code=code):
++                points, errors = [], []
++                loc = weather.DesktopLocation(points.append, errors.append)
++                loc.created(BusError(code), None)
++                self.assertEqual(errors, [message])
++                self.assertEqual(points, [])
++                self.assertTrue(loc.ended)
 +
 +    def test_location_timeout_after_portal_acceptance_is_not_a_service_denial(self):
 +        try:

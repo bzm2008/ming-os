@@ -261,7 +261,7 @@ jobs:
             git -C "$base" apply --check "$tests/$patch"
             git -C "$base" apply "$tests/$patch"
           done
-          test "$(git -C "$base" hash-object assets/ming-glance-weather.py)" = 4ef0a8d596c9fb13d2c98372776c7f60b0409877
+          test "$(git -C "$base" hash-object assets/ming-glance-weather.py)" = a14341b1564095801acb61255ed671f457fd46d9
 
       - name: Build disposable Debian 13 portal fixture
         run: |

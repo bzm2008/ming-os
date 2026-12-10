@@ -37,9 +37,29 @@ if ! timeout 10s gdbus call --system --dest org.freedesktop.DBus \
 fi
 printf '%s\n' 'MING_QA_GEOCLUE_ACTIVATION=ready'
 
-install -d -m 0700 -o ming-weather-qa -g ming-weather-qa /run/ming-weather-qa
-exec runuser -u ming-weather-qa -- env \
-    XDG_RUNTIME_DIR=/run/ming-weather-qa XDG_CURRENT_DESKTOP=XFCE LANG=C.UTF-8 \
-    timeout --kill-after=5s 75s xvfb-run -a dbus-run-session -- /usr/bin/python3 \
-    /opt/ming-weather-qa/probe-native-location.py --disposable-offline-static-fixture \
-    /candidate/ming-glance-weather.py
+# Two separate disposable profiles. Exercise the default opt-out first;
+# explicitly simulate a user's standard opt-in only in the other test profile.
+run_case() {
+    case_name="$1"
+    profile="/run/ming-weather-qa-$case_name"
+    install -d -m 0700 -o ming-weather-qa -g ming-weather-qa "$profile" "$profile/config"
+    runuser -u ming-weather-qa -- env \
+        XDG_RUNTIME_DIR="$profile" XDG_CONFIG_HOME="$profile/config" \
+        GSETTINGS_BACKEND=keyfile XDG_CURRENT_DESKTOP=XFCE LANG=C.UTF-8 \
+        timeout --kill-after=5s 75s xvfb-run -a dbus-run-session -- /bin/sh -eu -c '
+            if [ "$1" = "system-location-off" ]; then
+                test "$(gsettings get org.gnome.system.location enabled)" = false
+                set -- --expect-system-off
+            elif [ "$1" = "system-location-on" ]; then
+                gsettings set org.gnome.system.location enabled true
+                test "$(gsettings get org.gnome.system.location enabled)" = true
+                set --
+            else
+                exit 2
+            fi
+            exec /usr/bin/python3 /opt/ming-weather-qa/probe-native-location.py \
+                --disposable-offline-static-fixture "$@" /candidate/ming-glance-weather.py
+        ' profile "$case_name"
+}
+run_case system-location-off
+run_case system-location-on

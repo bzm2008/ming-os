@@ -11,10 +11,20 @@ def markers(norm, raw, *groups):
 
 
 def desktop(norm, raw):
-    return not markers(norm, raw, ('当前为 Live 模式', '安装 Ming OS', '系统安全窗口', '管理员密码', 'kernel panic')) and markers(
+    if markers(norm, raw, ('当前为 Live 模式', '安装 Ming OS', '系统安全窗口',
+                           '管理员密码', 'kernel panic', '欢迎使用 Ming OS',
+                           '开始使用 Ming OS', '搜索应用')):
+        return False
+    # The installed phone desktop sometimes omits Home/Trash labels.
+    # Require four independently named launchers in that layout instead.
+    icon_layout = markers(
         norm, raw, ('回收站', 'Trash', '用户主目录', '主文件夹', '个人文件夹', 'Home'),
         ('文件管理器', 'Ming 文件', 'File Manager', 'Ming 设置', '应用库'),
     )
+    launcher_layout = markers(
+        norm, raw, ('Ming 设置',), ('Ming 文件',), ('Ming 应用',), ('Ming 工具',),
+    )
+    return icon_layout or launcher_layout
 
 
 def settings(norm, raw):
@@ -184,6 +194,15 @@ if __name__ == '__main__':
             self.assertTrue(settings(n, 'Ming 设置\n常用操作\n账户\n显示与无障碍'))
             self.assertTrue(account(n, '当前账户\nScallion 账户\nScallion 主站\n管理 Scallion 登录\n未登录。'))
             self.assertTrue(files(n, 'Ming 文件\n主文件夹\n设备与网络位置\n7个项目'))
+
+        def test_observed_stock_launcher_layout_without_home_or_trash(self):
+            n = gates.norm
+            dock = 'Ming 设置\nMing 文件\nMing 应用\nMing 工具'
+            self.assertTrue(desktop(n, dock))
+            self.assertFalse(desktop(n, 'Ming 设置\nMing 文件\nMing 应用'))
+            self.assertFalse(desktop(n, dock+'\n欢迎使用 Ming OS'))
+            self.assertFalse(desktop(n, dock+'\n搜索应用'))
+            self.assertFalse(desktop(n, dock+'\n请输入新的管理员密码'))
 
         def test_reject_false_positives(self):
             n = gates.norm

@@ -18,6 +18,7 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("module", help="Candidate ming-glance-weather.py")
     cli.add_argument("--disposable-offline-static-fixture", action="store_true", required=True)
+    cli.add_argument("--expect-system-off", action="store_true")
     args = cli.parse_args()
     spec = importlib.util.spec_from_file_location("weather", args.module)
     weather = importlib.util.module_from_spec(spec)
@@ -32,6 +33,7 @@ def main():
     def got_error(message):
         events["error"] = {
             "系统定位暂不可用": "service_unavailable",
+            "系统未允许定位，可改用固定城市": "system_location_off",
             "系统定位请求已取消": "cancelled",
             "暂未获取到位置": "no_fix",
             "系统定位已停止": "stopped",
@@ -101,6 +103,11 @@ def main():
             GLib.source_remove(guard)
         location.close()
     print("MING_QA_NATIVE_LOCATION " + json.dumps(events, sort_keys=True))
+    native_owners = events.get("portal_owner") and events.get("geoclue_owner")
+    if args.expect_system_off:
+        return 0 if (native_owners and events.get("error") == "system_location_off"
+                     and events.get("create_session_error") == "not_allowed"
+                     and "public_fixture_match" not in events) else 1
     return 0 if all(events.get(key) for key in
                     ("public_fixture_match", "portal_owner", "geoclue_owner")) and "error" not in events else 1
 
