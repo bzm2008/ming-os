@@ -1,0 +1,166 @@
+#!/usr/bin/python3
+"""Exercise real Weather UI + Debian portal + a public observation in QA only."""
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+import pyatspi as atspi
+
+ASSETS = Path("/candidate")
+ROOT = Path(os.environ["XDG_CONFIG_HOME"]) / "ming-os"
+PREFS = ROOT / "weather.json"
+SNAPSHOT = ROOT / "weather-snapshot.json"
+REMOTE_SOURCE = "aviationweather.gov · METAR 地面观测 "
+
+
+def wait(check, phase, timeout=20):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        result = check()
+        if result:
+            return result
+        time.sleep(.1)
+    raise AssertionError(phase)
+
+
+def nodes(parent):
+    yield parent
+    for node in parent:
+        if node is not None:
+            yield from nodes(node)
+
+
+def matching(process, label, roles=(), prefix=False):
+    matches = []
+    for app in atspi.Registry.getDesktop(0):
+        if not app or app.get_process_id() != process.pid:
+            continue
+        for node in nodes(app):
+            n = node.name or ""
+            if (node.getState().contains(atspi.STATE_SHOWING)
+                    and (not roles or node.getRoleName() in roles)
+                    and (n.startswith(label) if prefix else n == label)):
+                matches.append(node)
+    if len(matches) > 1:
+        raise AssertionError("ambiguous UI control: " + label)
+    return matches[0] if matches else None
+
+
+def button(process, label, *, prefix=False):
+    return matching(process, label, ("push button", "button"), prefix)
+
+
+def click(node):
+    r = node.queryComponent().getExtents(atspi.DESKTOP_COORDS)
+    assert 0 <= r.x < r.x + r.width <= 1280
+    assert 0 <= r.y < r.y + r.height <= 800
+    subprocess.run(["xdotool", "mousemove", str(r.x + r.width//2), str(r.y + r.height//2),
+                    "mousedown", "1", "sleep", ".12", "mouseup", "1"], check=True)
+
+
+def system_location():
+    return subprocess.check_output(
+        ["gsettings", "get", "org.gnome.system.location", "enabled"], text=True).strip()
+
+
+def check_container():
+    assert Path("/.dockerenv").is_file() and os.getuid() != 0
+    assert Path("/sys/fs/cgroup/memory.max").read_text().strip() == "4294967296"
+    assert os.environ["HOME"] == "/run/ming-glance-live/home"
+    assert os.environ["GSETTINGS_BACKEND"] == "keyfile"
+    assert not PREFS.exists() and not SNAPSHOT.exists()
+
+
+def guarded_widget_child():
+    # Fail closed before any actual weather request if the native portal
+    # returns anything other than the intended coarse public fixture.
+    spec = importlib.util.spec_from_file_location("ming_qa_desktop", ASSETS / "ming-phone-desktop.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    weather = module.load_glance_weather()
+    assert weather.ENDPOINT == "https://aviationweather.gov/api/site/metar"
+    real_fetch = weather.fetch_observation
+
+    def only_public_fixture(point, city=None):
+        if point != (40.0, 116.5) or city is not None:
+            raise ValueError("Refusing unintended test location")
+        return real_fetch(point, city)
+
+    weather.fetch_observation = only_public_fixture
+    module.load_glance_weather = lambda: weather
+    sys.argv[1:] = []
+    module.main()
+
+
+def main():
+    check_container()
+    if sys.argv[1:] == ["--disposable-public-location", "--guarded-widget"]:
+        guarded_widget_child()
+        return
+    assert sys.argv[1:] == ["--disposable-public-location"]
+    assert system_location() == "false", "fresh session's system location defaults off"
+    desktop = subprocess.Popen([sys.executable, str(Path(__file__).resolve()),
+                                "--disposable-public-location", "--guarded-widget"])
+    try:
+        glance = "天气设置与更新"
+        initial = wait(lambda: button(desktop, glance, prefix=True), "weather widget")
+        assert "启用联网天气" in initial.name
+        click(initial)
+        mode = wait(lambda: matching(desktop, "天气定位方式", ("combo box",)), "location mode")
+        click(mode)
+        subprocess.run(["xdotool", "key", "Home", "Down", "Return"], check=True)
+        opt_in = wait(lambda: button(desktop, "开启系统定位…"), "system opt-in is shown")
+        assert system_location() == "false" and not PREFS.exists() and not SNAPSHOT.exists()
+        click(opt_in)
+        wait(lambda: button(desktop, "开启系统定位"), "separate confirmation")
+        subprocess.run(["xdotool", "key", "Escape"], check=True)
+        wait(lambda: button(desktop, "开启系统定位") is None, "confirmation dismissed")
+        assert system_location() == "false" and not PREFS.exists() and not SNAPSHOT.exists()
+        click(wait(lambda: button(desktop, "开启系统定位…"), "opt-in still available"))
+        click(wait(lambda: button(desktop, "开启系统定位"), "affirmative confirmation"))
+        wait(lambda: system_location() == "true", "standard system switch")
+        assert not PREFS.exists() and not SNAPSHOT.exists()
+        click(wait(lambda: button(desktop, "保存并更新"), "weather save button"))
+
+        def visible_report():
+            if not SNAPSHOT.is_file():
+                return None
+            record = json.loads(SNAPSHOT.read_text())
+            target = button(desktop, glance, prefix=True)
+            if target is None or not target.getState().contains(atspi.STATE_VISIBLE):
+                return None
+            label = target.name
+            expected = f"{record['city']} · {round(record['temperature_c'])}°C · {record['conditions']}"
+            return record if (label == glance + "：" + expected
+                              and matching(desktop, expected, ("label",)) is not None) else None
+
+        record = wait(visible_report, "fresh public observation in the actual widget", 75)
+        assert json.loads(PREFS.read_text()) == {"mode": "auto", "city": None}
+        assert record["source"].startswith(REMOTE_SOURCE)
+        assert record["city"] == "附近观测站 " + record["source"].removeprefix(REMOTE_SOURCE)
+        assert -300 <= time.time() - record["observed_at"] < 10800
+        assert set(record) == {"version", "city", "temperature_c", "conditions", "source", "observed_at"}
+        assert stat.S_IMODE(SNAPSHOT.stat().st_mode) == 0o600
+        # Prove the exact screen without publishing the frame or response.
+        with tempfile.TemporaryDirectory() as tmp:
+            frame = Path(tmp) / "widget.png"
+            subprocess.run(["import", "-window", "root", str(frame)], check=True, timeout=15)
+            print("MING_QA_NATIVE_WIDGET_WEATHER " + json.dumps({
+                "location_opt_in_ui": True, "cancel_kept_location_off": True, "save_required": True,
+                "real_provider_observation_visible": True, "private_cache": True,
+                "public_fixture_only": True, "frame_sha256": hashlib.sha256(frame.read_bytes()).hexdigest(),
+            }, sort_keys=True), flush=True)
+    finally:
+        desktop.terminate()
+        desktop.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    main()

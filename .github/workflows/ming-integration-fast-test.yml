@@ -276,3 +276,20 @@ jobs:
           image=ming-qa-native-location:local
           docker run --rm --network none --memory 4g --memory-swap 4g \
             --mount "type=bind,src=$base/assets,dst=/candidate,readonly" "$image"
+
+      - name: Build the disposable networked weather widget fixture
+        run: |
+          set -euo pipefail
+          fixture="$GITHUB_WORKSPACE/tools/qa/ming-ui-component/live-widget"
+          docker build --file "$fixture/LiveWidget.Dockerfile" -t ming-qa-live-widget:local "$fixture"
+
+      - name: Verify actual widget consent, desktop location, and public weather together
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/ming-image-qa/source"
+          test "$(git -C "$base" hash-object assets/ming-phone-desktop.py)" = 6f031d8f6da92a3bc3f74d22ddb3e31577eb605e
+          # No secrets, host location, host devices, or host session mounts.
+          # The consent path uses the product's coarse public-source query.
+          docker run --rm --network bridge --memory 4g --memory-swap 4g \
+            --mount "type=bind,src=$base/assets,dst=/candidate,readonly" \
+            ming-qa-live-widget:local --disposable-public-location
