@@ -123,8 +123,37 @@ try:
     type_ascii(search,"mingqa-kbd-fixture")
     button(drawer,"校验测试样例")
     drawer_frame=capture("drawer-filtered")
+    # Record landmarks without relaxing any keyboard or launch checks.
+    focused = search.getState().contains(spi.STATE_FOCUSED)
+    typed = search.queryText().getText(0, -1)
+    assert typed == "mingqa-kbd-fixture", "Unexpected search text immediately before Return"
+    assert focused, "The exact result appeared but search lost focus before Return"
     cmd("xdotool","key","Return")
-    wait((home/"sample-launched").exists,"Enter did not open exact matching fixture")
+    try:
+        wait((home/"sample-launched").exists,"Enter did not open exact matching fixture")
+    except AssertionError:
+        runtime = Path(os.environ["XDG_RUNTIME_DIR"]) / "ming-os"
+        events = []
+        try:
+            with (runtime / "launch-events.jsonl").open("rb") as evidence:
+                for raw in evidence:
+                    try:
+                        event = json.loads(raw)
+                    except (ValueError, UnicodeError):
+                        continue
+                    if event.get("source") == "drawer" and Path(event.get("desktop_file") or "").name == "ming-qa-sample.desktop":
+                        events.append(str(event.get("status") or event.get("event") or "unknown"))
+        except OSError:
+            pass
+        print("MING_QA_DRAWER_FAILURE", json.dumps({
+            "search_focused_before_return": focused,
+            "drawer_visible_after_return": bool(window("Ming 应用抽屉","应用抽屉")),
+            "marker_present": (home/"sample-launched").is_file(),
+            "known_runtime_files": [name for name in ("launch.lock", "launch.sock", "launch-events.jsonl")
+                                    if (runtime / name).exists()],
+            "fixture_broker_events": events[-8:],
+        }), flush=True)
+        raise
     # The marker is created only by the permitted fixture Exec via the real broker.
     assert (home/"sample-launched").is_file()
     wait(lambda:not window("Ming 应用抽屉","应用抽屉"),"Drawer stays open after launch")
