@@ -489,10 +489,17 @@ jobs:
         run: |
           set -euo pipefail
           docker image inspect ming-ui-qa:local >/dev/null
+          candidate="$RUNNER_TEMP/ming-image-qa/source"
+          launcher="$RUNNER_TEMP/ming-ui-installed-launcher"
+          install -d -m 0755 "$launcher"
+          install -m 0755 "$candidate/assets/ming-launch.py" "$launcher/ming-launch"
+          install -m 0644 "$candidate/assets/ming-shell-common.py" "$launcher/ming-shell-common.py"
           docker run --rm --user 65534:65534 --network none --memory 4g --memory-swap 4g --cpus 2 \
             --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 256 \
             -v "$RUNNER_TEMP/ming-image-qa/source:/candidate:ro" \
             -v "$GITHUB_WORKSPACE/tools/qa/ming-desktop-hub:/hub:ro" \
+            -v "$launcher/ming-launch:/usr/local/bin/ming-launch:ro" \
+            -v "$launcher/ming-shell-common.py:/usr/local/bin/ming-shell-common.py:ro" \
             ming-ui-qa:local bash /hub/check-desktop-hub.sh /candidate/assets /hub/check-desktop-hub.py
 
       - name: Chromium responsive controls at 1366, 390 and 320 pixels

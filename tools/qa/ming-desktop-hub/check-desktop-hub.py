@@ -93,6 +93,13 @@ def set_text(node, value):
     assert node.queryEditableText().setTextContents(value)
 
 
+def type_ascii(node, value):
+    click(node)
+    wait(lambda: node.getState().contains(spi.STATE_FOCUSED), "Drawer search never got keyboard focus")
+    cmd("xdotool", "key", "ctrl+a")
+    cmd("xdotool", "type", "--clearmodifiers", "--", value)
+
+
 def capture(kind):
     target=home/(kind+".png")
     cmd("import","-window","root",str(target))
@@ -108,16 +115,18 @@ try:
     click(drawer_opener)
     drawer=wait(lambda:window("Ming 应用抽屉","应用抽屉"),"Dock didn't bring up actual app drawer")
     search=entry(drawer,"搜索应用","搜索已安装的应用","搜索应用名称")
-    set_text(search,"mingqa-nonexistent-987")
+    type_ascii(search,"mingqa-nonexistent-987")
     wait(lambda:any(showing(n) and (n.name or "")=="未找到应用" for n in nodes(drawer))
          and not any(showing(n) and (n.name or "")=="校验测试样例" for n in nodes(drawer)),
          "Explicit empty search state did not replace the grid")
     empty_frame=capture("drawer-empty")
-    set_text(search,"mingqa-kbd-fixture")
+    type_ascii(search,"mingqa-kbd-fixture")
     button(drawer,"校验测试样例")
     drawer_frame=capture("drawer-filtered")
     cmd("xdotool","key","Return")
     wait((home/"sample-launched").exists,"Enter did not open exact matching fixture")
+    # The marker is created only by the permitted fixture Exec via the real broker.
+    assert (home/"sample-launched").is_file()
     wait(lambda:not window("Ming 应用抽屉","应用抽屉"),"Drawer stays open after launch")
     click(button(wait(lambda:window("Ming Taskbar"),"Dock did not restore"),
                  "应用","应用抽屉","应用库"))

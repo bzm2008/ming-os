@@ -7,6 +7,9 @@ test "$(cat /sys/fs/cgroup/memory.swap.max)" = 0
 test "$(ls -1 /sys/class/net)" = lo
 test "$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release)" = trixie
 test "$(id -u)" -ne 0
+test -x /usr/local/bin/ming-launch
+cmp -s "$assets/ming-launch.py" /usr/local/bin/ming-launch
+cmp -s "$assets/ming-shell-common.py" /usr/local/bin/ming-shell-common.py
 export PYTHONDONTWRITEBYTECODE=1 MING_TASKBAR_MODE=1 LC_ALL=C.UTF-8 GTK_A11Y=always NO_AT_BRIDGE=0
 export XDG_SESSION_TYPE=x11 MING_REDUCED_MOTION=1
 export MING_QA_ASSETS="$assets"
