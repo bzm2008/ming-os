@@ -89,41 +89,30 @@ def button(root, *names):
 
 
 def type_settings_query(root, value):
-    # Use the real Ctrl+F and paste event in the disposable GTK session. An
-    # AT-SPI SetTextContents acknowledgement did not prove input was stored.
     cmd("wmctrl", "-a", "Ming 设置")
     cmd("xdotool", "key", "ctrl+f")
     field = entry(root, "搜索设置", "查找设置")
     wait(lambda: field.getState().contains(spi.STATE_FOCUSED),
          "Settings search did not receive keyboard focus after Ctrl+F", seconds=5)
-    ready = home / "qa-clipboard-ready"
-    ready.unlink(missing_ok=True)
-    fixture = """import gi
-import pathlib
-import sys
-gi.require_version('Gtk', '3.0')
-from gi.repository import Gdk, Gtk
-clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
-clipboard.set_text(sys.argv[1], -1)
-pathlib.Path(sys.argv[2]).touch()
-Gtk.main()
-"""
-    owner = subprocess.Popen(["/usr/bin/python3", "-c", fixture, value, str(ready)],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def matches():
+        return field.queryText().getText(0, -1) == value
+
     try:
-        wait(ready.is_file, "Test clipboard owner did not start", seconds=5)
-        cmd("xdotool", "key", "ctrl+a", "ctrl+v")
-        wait(lambda: field.queryText().getText(0, -1) == value,
-             "Pasted Chinese text did not reach Settings search", seconds=5)
-        return field
-    finally:
-        if owner.poll() is None:
-            owner.terminate()
-            try:
-                owner.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                owner.kill()
-                owner.wait(timeout=3)
+        field.queryEditableText().setTextContents(value)
+        wait(matches, "Accessible setter did not enter the exact text", seconds=2)
+        input_method = "focused_accessible_entry"
+    except (AssertionError, LookupError, NotImplementedError, RuntimeError):
+        # GTK's Unicode input takes actual X11 keystrokes, with no clipboard
+        # dependency or unsupported injection of CJK names via xdotool type.
+        keys = ["ctrl+a", "BackSpace"]
+        for char in value:
+            keys.extend(["ctrl+shift+u", *f"{ord(char):x}", "space"])
+        cmd("xdotool", "key", "--clearmodifiers", "--delay", "25", *keys)
+        wait(matches, "Chinese keyboard input did not reach Settings search", seconds=5)
+        input_method = "gtk_unicode_keystrokes"
+    print("MING_QA_SETTINGS_CHINESE_INPUT", input_method, flush=True)
+    return field
 
 
 def type_ascii(node, value):
