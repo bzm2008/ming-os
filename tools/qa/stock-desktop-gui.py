@@ -1,6 +1,7 @@
 """Observe installed user-facing UI with QMP display and ordinary input only."""
 import hashlib
 import json
+import re
 import os
 import subprocess
 import time
@@ -178,6 +179,63 @@ def ruoheng_start(norm, raw):
         norm, raw, ('若蘅浏览器', '若荷浏览器'), ('搜索网页',), ('常用网站',), ('个人收藏',))
 
 
+def ruoheng_upper(norm, raw):
+    return not desktop(norm, raw) and markers(norm, raw, ('搜索网页',), ('常用网站',))
+
+
+def ruoheng_lower(norm, raw):
+    return not desktop(norm, raw) and markers(
+        norm, raw, ('个人收藏',), ('浏览器快捷键',))
+
+
+def ruoheng_address(norm, raw):
+    if desktop(norm, raw):
+        return False
+    for piece in raw.split('|'):
+        value=norm(piece)
+        if ('file:///usr/share/ming-os/homepage/index.html' in value or
+                re.search(r'moz-extension://[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/start/index\.html',value)):
+            return True
+    return False
+
+
+def verify_branded_viewport(G, keys, watch, record, phase, gesture, seconds):
+    def known(predicate):
+        return lambda raw: not G.reject_during_error(raw) and predicate(G.norm, raw)
+
+    full=known(ruoheng_start)
+    current=watch(phase,known(ruoheng_upper),seconds)
+    if not known(ruoheng_upper)(current):
+        raise RuntimeError('Missing Ruoheng upper viewport proof')
+    if full(current):
+        record(phase,gesture,True)
+        return
+    # Only a fresh upper-page fingerprint can authorize one reversible
+    # page navigation. Check the lower region for two independent labels
+    # then require the same upper region after returning, before using any
+    # browser chrome. This is not a generic guest keyboard fallback.
+    keys('pgdn')
+    lower=watch(phase+'-lower',known(ruoheng_lower),30)
+    if not known(ruoheng_lower)(lower):
+        raise RuntimeError('Missing Ruoheng lower viewport proof')
+    record(phase+'-lower','page-down reveals favorites and browser shortcuts',True)
+    keys('pgup')
+    restored=watch(phase+'-restored',known(ruoheng_upper),30)
+    if not known(ruoheng_upper)(restored):
+        raise RuntimeError('Could not restore Ruoheng upper viewport')
+    if not full(restored) and not markers(G.norm, restored, ('若蘅浏览器', '若荷浏览器')):
+        keys('ctrl','l')
+        known_link=watch(phase+'-address',known(ruoheng_address),22)
+        if not known(ruoheng_address)(known_link):
+            raise RuntimeError('No locally shipped Ruoheng page in active address bar')
+        record(phase+'-address','focus revealed the shipped browser page address, without navigation',True)
+        keys('esc')
+        reopened=watch(phase+'-after-address',known(ruoheng_upper),22)
+        if not known(ruoheng_upper)(reopened):
+            raise RuntimeError('Ruoheng page not restored after leaving address bar')
+    record(phase,gesture+'; upper and lower viewports independently checked',True)
+
+
 def ruoheng_builtin(norm, raw):
     return not ruoheng_start(norm, raw) and markers(
         norm, raw, ('about:mozilla',), ('Mozilla 之书', 'Mozilla之书', 'Book of Mozilla'))
@@ -186,33 +244,36 @@ def ruoheng_builtin(norm, raw):
 def observe_first_browser(guest, G, native, keys, watch, record, is_desktop):
     # No web URL, search query, browser profile edit, shell or AI request.
     assert native['network'] == 'none' and native['media_on_cold_boot'] is False
-    is_start = lambda raw: ruoheng_start(G.norm, raw)
+    is_upper = lambda raw: not G.reject_during_error(raw) and ruoheng_upper(G.norm, raw)
     is_builtin = lambda raw: ruoheng_builtin(G.norm, raw)
     on_launcher = lambda raw: is_desktop(raw) and desktop_browser_launcher(G.norm, raw)
     watch('stock-browser-before-first-launch', on_launcher, 45)
     # The real installed desktop already shows this core launcher. Use its
     # own tile instead of introducing a menu/drawer dependency into first use.
     click_named_stock_tile(guest, G, 2)
-    watch('stock-browser-first-launch', is_start, 150)
-    record('stock-browser-first-launch', 'single click of 若蘅浏览器 on native desktop', True)
+    verify_branded_viewport(G, keys, watch, record, 'stock-browser-first-launch',
+                            'single click of 若蘅浏览器 on native desktop', 150)
 
     def open_builtin(phase):
-        watch(phase+'-from-brand', is_start, 40)
+        watch(phase+'-from-brand', is_upper, 40)
         keys('ctrl', 'l')
+        time.sleep(.35)
+        keys('ctrl', 'a')
         for char in 'about:mozilla':
             keys('shift', 'semicolon') if char == ':' else keys(char)
+        time.sleep(.20)
         keys('ret')
         watch(phase, is_builtin, 55)
 
     open_builtin('stock-browser-before-new-tab')
     keys('ctrl', 't')
-    watch('stock-browser-new-tab', is_start, 80)
-    record('stock-browser-new-tab', 'Ctrl+T from an internal control page', True)
+    verify_branded_viewport(G, keys, watch, record, 'stock-browser-new-tab',
+                            'Ctrl+T from an internal control page', 80)
     open_builtin('stock-browser-before-home')
     keys('alt', 'home')
-    watch('stock-browser-home', is_start, 80)
-    record('stock-browser-home', 'Alt+Home from an internal control page', True)
-    watch('stock-browser-before-return-to-desktop', is_start, 40)
+    verify_branded_viewport(G, keys, watch, record, 'stock-browser-home',
+                            'Alt+Home from an internal control page', 80)
+    watch('stock-browser-before-return-to-desktop', is_upper, 40)
     keys('alt', 'f4')
     watch('stock-browser-returned-to-desktop', is_desktop, 45)
 
@@ -268,7 +329,7 @@ def observe(guest, G, native):
     def watch(phase, predicate, seconds=90):
         nonlocal last_phase
         last_phase = phase
-        guest.wait_for(phase, predicate, seconds, prefer=predicate)
+        return guest.wait_for(phase, predicate, seconds, prefer=predicate)
 
     def record(phase, action, read_only):
         frame = guest.out / (phase + '.ppm')
@@ -462,6 +523,8 @@ if __name__ == '__main__':
                 if phase == 'stock-browser-before-first-launch':
                     self.assertTrue(predicate(tiles))
                     self.assertFalse(predicate(tiles.replace('若荷浏览器', 'Firefox ESR')))
+                    return tiles
+                return '若蘅浏览器 搜索网页 常用网站 个人收藏'
             with patch(__name__ + '.click_named_stock_tile') as click:
                 observe_first_browser(guest, gates, native,
                                       lambda *keys: actions.append(('keys', keys)),
@@ -471,6 +534,42 @@ if __name__ == '__main__':
             self.assertEqual([step[1] for step in actions if step[0] == 'record'],
                              ['stock-browser-first-launch', 'stock-browser-new-tab', 'stock-browser-home'])
             self.assertEqual(sum(step == ('keys', ('ctrl', 'l')) for step in actions), 2)
+
+        def test_split_viewport_is_reversible_and_observes_local_address(self):
+            actions=[]
+            upper='搜索网页 常用网站'
+            state=iter((upper, '个人收藏 浏览器快捷键', upper,
+                        'file:///usr/share/ming-os/homepage/index.html', upper))
+            def watch(phase,predicate,seconds):
+                text=next(state)
+                self.assertTrue(predicate(text),phase)
+                actions.append(('observe',phase))
+                return text
+            verify_branded_viewport(gates,lambda *key:actions.append(('key',*key)),
+                watch,lambda *args:actions.append(('proof',*args)),'stock-browser-home','test',10)
+            self.assertEqual([step for step in actions if step[0]=='key'],
+                             [('key','pgdn'),('key','pgup'),('key','ctrl','l'),('key','esc')])
+            self.assertEqual([step[1] for step in actions if step[0]=='proof'],
+                             ['stock-browser-home-lower','stock-browser-home-address','stock-browser-home'])
+
+        def test_split_viewport_never_acts_on_unknown_content_or_false_address(self):
+            for frames, permitted in [
+                (('Firefox',), []),
+                (('搜索网页 常用网站','个人收藏'), [('pgdn',)]),
+                (('搜索网页 常用网站','个人收藏 浏览器快捷键','Ming 设置 Ming 文件 Ming 应用 Ming 工具'),
+                 [('pgdn',),('pgup',)]),
+                (('搜索网页 常用网站','个人收藏 浏览器快捷键','搜索网页 常用网站','about:newtab'),
+                 [('pgdn',),('pgup',),('ctrl','l')]),
+            ]:
+                keys=[]
+                sequence=iter(frames)
+                with self.subTest(frames=frames), self.assertRaises(RuntimeError):
+                    verify_branded_viewport(gates,lambda *key:keys.append(key),
+                        lambda *args:next(sequence),lambda *args:None,'stock-browser-first-launch','test',10)
+                self.assertEqual(keys,permitted)
+            self.assertFalse(ruoheng_address(gates.norm,'moz-extension://----/start/index.html'))
+            self.assertTrue(ruoheng_address(gates.norm,
+                'moz-extension://12345678-1234-1234-1234-1234567890ab/start/index.html'))
 
         def test_browser_still_needs_every_heading_without_a_desktop_overlay(self):
             n = gates.norm

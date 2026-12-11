@@ -66,6 +66,10 @@ STOCK_BRAND_ROI = {
     'stock-browser-first-launch', 'stock-browser-new-tab', 'stock-browser-home',
     'stock-browser-before-new-tab-from-brand', 'stock-browser-before-home-from-brand',
     'stock-browser-before-return-to-desktop',
+} | {
+    base+suffix
+    for base in ('stock-browser-first-launch','stock-browser-new-tab','stock-browser-home')
+    for suffix in ('-lower','-restored','-address','-after-address')
 }
 
 
@@ -79,6 +83,7 @@ def stock_brand_ocr(screen, workdir, initial, accepts):
         # Use overlapping height bands so native browser chrome height does
         # not cut either label off. Never treat this geometry itself as proof.
         regions = (
+            ((0, 0, w, h//5), 11, 2),
             ((w//28, h//11, w//4, h//4), 11, 3),
             ((w//7, h//2, w//2, h*9//10), 11, 3),
             ((0, h//20, w, 4*h//5), 11, 2),
