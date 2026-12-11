@@ -1,9 +1,11 @@
 import os
+import importlib
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
@@ -18,8 +20,54 @@ except (ModuleNotFoundError, ValueError):
     GI_AVAILABLE = False
 
 
+class CapturePipelineDescriptionTests(unittest.TestCase):
+    def test_source_rate_is_fixed_before_the_preview_and_recording_split(self):
+        if GI_AVAILABLE:
+            from lib.capture import capture_pipeline_description
+        else:
+            gi_module = types.ModuleType('gi')
+            gi_module.require_version = lambda *_args: None
+            repository_module = types.ModuleType('gi.repository')
+            repository_module.GLib = types.SimpleNamespace()
+            repository_module.Gio = types.SimpleNamespace()
+            repository_module.Gst = types.SimpleNamespace(init=lambda _args: None)
+            gi_module.repository = repository_module
+            with patch.dict(sys.modules, {'gi': gi_module, 'gi.repository': repository_module}):
+                capture_module = importlib.import_module('lib.capture')
+            capture_pipeline_description = capture_module.capture_pipeline_description
+
+        description = capture_pipeline_description('pipewiresrc ! ', '', 7)
+
+        self.assertTrue(description.startswith(
+            'pipewiresrc ! videorate ! video/x-raw,framerate=30/1 ! tee name=capture'
+        ))
+        self.assertIn(
+            'videorate drop-only=true ! video/x-raw,framerate=10/1',
+            description,
+        )
+
+
 @unittest.skipUnless(GI_AVAILABLE, 'PyGObject is required for capture backend tests')
 class CaptureSelectionTests(unittest.TestCase):
+    def test_fixed_rate_sources_can_be_normalized_before_the_split(self):
+        from gi.repository import Gst
+        from lib.capture import capture_pipeline_description
+
+        for rate in (15, 60):
+            with self.subTest(rate=rate), tempfile.TemporaryFile() as output:
+                source = ('videotestsrc num-buffers=30 ! '
+                          f'video/x-raw,width=320,height=180,framerate={rate}/1 ! ')
+                pipeline = Gst.parse_launch(capture_pipeline_description(source, '', output.fileno()))
+                try:
+                    self.assertNotEqual(pipeline.set_state(Gst.State.PLAYING), Gst.StateChangeReturn.FAILURE)
+                    message = pipeline.get_bus().timed_pop_filtered(
+                        5 * Gst.SECOND, Gst.MessageType.EOS | Gst.MessageType.ERROR,
+                    )
+                    self.assertIsNotNone(message)
+                    self.assertEqual(message.type, Gst.MessageType.EOS)
+                finally:
+                    pipeline.set_state(Gst.State.NULL)
+
     def test_x11_uses_ximagesrc(self):
         from lib.capture import Capture
         with patch.dict(os.environ, {'XDG_SESSION_TYPE': 'x11', 'DISPLAY': ':0'}, clear=True):
@@ -84,7 +132,7 @@ class CaptureSelectionTests(unittest.TestCase):
             errors = []
             capture = Capture(output, errors.append)
             with patch.object(Capture, 'source_description', return_value=(
-                'videotestsrc num-buffers=45 is-live=true ! video/x-raw,width=320,height=180,framerate=30/1 ! '
+                'videotestsrc num-buffers=45 is-live=true ! video/x-raw,width=320,height=180 ! '
             )), patch.object(Capture, 'audio_description', return_value=(
                 'audiotestsrc num-buffers=71 is-live=true ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! mux. '
             )):
@@ -93,7 +141,10 @@ class CaptureSelectionTests(unittest.TestCase):
                 self.assertFalse(capture.thread.is_alive())
             self.assertEqual(errors, [])
             self.assertEqual(capture.state, 'finished')
-            self.assertGreaterEqual(int(video_stats(output)['nb_frames']), 44)
+            stats = video_stats(output)
+            self.assertGreaterEqual(int(stats['nb_frames']), 44)
+            self.assertLessEqual(int(stats['nb_frames']), 46)
+            self.assertAlmostEqual(float(stats['duration']), 1.5, delta=0.15)
             codecs = subprocess.check_output([
                 'ffprobe', '-v', 'error', '-show_entries', 'stream=codec_name',
                 '-of', 'csv=p=0', str(output),

@@ -14,6 +14,25 @@ from .portal import CaptureCancelled, PortalUnavailable, ScreenCast
 Gst.init(None)
 
 
+def capture_pipeline_description(source, audio, encoder_fd):
+    return (
+        # Constrain the source before tee so the 10 FPS preview cannot negotiate
+        # the recording input down to 10 FPS and make videorate duplicate frames.
+        source + 'videorate ! video/x-raw,framerate=30/1 ! '
+        'tee name=capture capture. ! queue max-size-time=300000000 max-size-buffers=8 ! '
+        'videoconvert ! videoscale ! '
+        'video/x-raw,format=I420,framerate=30/1,width=(int)[2,1920],height=(int)[2,1080] '
+        '! queue max-size-buffers=8 ! '
+        'mux. capture. ! queue leaky=downstream max-size-buffers=2 ! '
+        'videorate drop-only=true ! video/x-raw,framerate=10/1 ! '
+        'videoconvertscale ! video/x-raw,format=RGBA,width=480,height=270 '
+        '! appsink name=preview_sink max-buffers=1 drop=true sync=false wait-on-eos=false '
+        + audio +
+        'matroskamux name=mux streamable=true ! fdsink fd=' + str(encoder_fd) +
+        ' sync=false'
+    )
+
+
 class Capture:
     def __init__(self, destination, on_error):
         self.destination = destination
@@ -99,19 +118,9 @@ class Capture:
                 raise CaptureCancelled()
             output = OutputFile(self.destination).__enter__()
             encoder = Encoder(output.path)
-            pipeline = Gst.parse_launch(
-                source + 'tee name=capture capture. ! queue max-size-time=300000000 max-size-buffers=8 ! '
-                'videoconvert ! videoscale ! videorate ! '
-                'video/x-raw,format=I420,framerate=30/1,width=(int)[2,1920],height=(int)[2,1080] '
-                '! queue max-size-buffers=8 ! '
-                'mux. capture. ! queue leaky=downstream max-size-buffers=2 ! '
-                'videorate drop-only=true ! video/x-raw,framerate=10/1 ! '
-                'videoconvertscale ! video/x-raw,format=RGBA,width=480,height=270 '
-                '! appsink name=preview_sink max-buffers=1 drop=true sync=false wait-on-eos=false '
-                + self.audio_description() +
-                'matroskamux name=mux streamable=true ! fdsink fd=' + str(encoder.process.stdin.fileno()) +
-                ' sync=false'
-            )
+            pipeline = Gst.parse_launch(capture_pipeline_description(
+                source, self.audio_description(), encoder.process.stdin.fileno(),
+            ))
             with self.lock:
                 self.pipeline = pipeline
                 self.bus = pipeline.get_bus()
