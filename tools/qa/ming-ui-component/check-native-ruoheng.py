@@ -13,7 +13,6 @@ import time
 
 TITLE = "若蘅浏览器 · 起始页"
 REQUIRED = {"搜索网页", "常用网站", "个人收藏"}
-BUILTIN = ("The Book of Mozilla", "Mozilla 之书", "Mozilla之书")
 CHROME = re.compile(r"0x[0-9a-f]+",re.I)
 
 
@@ -41,13 +40,13 @@ def walk_tree(tree, node, max_nodes=320):
         yield item, role, name
 
 
-def start_document(tree, app):
+def document_has_headings(tree, app, title, required):
     for node, role, name in walk_tree(tree,app):
-        if not role.startswith('document') or name.strip() != TITLE:
+        if not role.startswith('document') or name.strip() != title:
             continue
         found={child_name for _, child_role, child_name in walk_tree(tree,node)
-               if child_role=='heading' and child_name in REQUIRED}
-        if found==REQUIRED:
+               if child_role=='heading' and child_name in required}
+        if found==required:
             return True
     return False
 
@@ -108,7 +107,7 @@ def main():
                     app=probe.poll(browse_app,30,'No local Firefox accessibility application')
                     def is_start():
                         t=title_ready()
-                        return bool(t and TITLE in t and start_document(tree,app))
+                        return bool(t and TITLE in t and document_has_headings(tree,app,TITLE,REQUIRED))
                     def mark(name, check, timeout=28):
                         try:
                             probe.poll(check,timeout,name)
@@ -117,26 +116,49 @@ def main():
                             return False
                         print('MING_QA_NATIVE_START '+json.dumps({"phase":name,"branded_headings":True}),flush=True)
                         return True
-                    def builtin():
+                    # A fixture HTML title is deterministic across ESR locale
+                    # packs and distinct between the two keyboard gestures.
+                    def load_control(phase):
                         if not title_ready():
                             raise RuntimeError('Unverified foreground window')
-                        cmd('xdotool','key','ctrl+l')
-                        cmd('xdotool','type','--clearmodifiers','about:mozilla')
+                        title='Ming QA routing control ' + phase
+                        path=home/('route-control-' + phase + '.html')
+                        path.write_text('<!doctype html><html lang="en"><meta charset="UTF-8">'
+                                        '<title>'+title+'</title><h1>'+title+'</h1>',encoding='utf-8')
+                        cmd('xdotool','key','--clearmodifiers','ctrl+l')
+                        time.sleep(.30)
+                        cmd('xdotool','key','--clearmodifiers','ctrl+a')
+                        cmd('xdotool','type','--clearmodifiers','--delay','18',path.as_uri())
+                        time.sleep(.20)
                         cmd('xdotool','key','Return')
                         def check():
-                            title=title_ready()
-                            return bool(title and any(value in title for value in BUILTIN))
-                        probe.poll(check,15,'Internal control page was not recognized as active')
+                            observed=title_ready()
+                            return bool(observed and title in observed
+                                        and document_has_headings(tree,app,title,{title}))
+                        try:
+                            probe.poll(check,15,'Distinct offline control page was not recognized')
+                        except RuntimeError:
+                            observed=title_ready()
+                            print('MING_QA_NATIVE_CONTROL '+json.dumps({
+                                "phase":phase, "verified":False, "active":bool(observed),
+                                "branded_title_still_active":bool(observed and TITLE in observed),
+                                "control_title_visible":bool(observed and title in observed),
+                            },sort_keys=True),flush=True)
+                            return False
+                        print('MING_QA_NATIVE_CONTROL '+json.dumps({"phase":phase,"verified":True}),flush=True)
+                        return True
                     first=mark('launch',is_start)
                     results=[first]
                     for name, key in (('new-tab','ctrl+t'),('home','alt+Home')):
-                        builtin()
-                        cmd('xdotool','key',key)
+                        if not load_control(name):
+                            results.append(False)
+                            continue
+                        cmd('xdotool','key','--clearmodifiers',key)
                         results.append(mark(name,is_start))
-                    print('MING_QA_NATIVE_EXTENSION '+json.dumps(extension_state(home),sort_keys=True),flush=True)
                     if not all(results):
                         raise SystemExit('One or more native browser entrances are not branded')
                 finally:
+                    print('MING_QA_NATIVE_EXTENSION '+json.dumps(extension_state(home),sort_keys=True),flush=True)
                     if browser.poll() is None:
                         browser.terminate()
                     if wm.poll() is None:
