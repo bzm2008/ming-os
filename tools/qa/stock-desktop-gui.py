@@ -312,7 +312,7 @@ def finish_welcome(guest, keys, watch, record, is_done, is_desktop):
     record('stock-gui-desktop', 'completed stock welcome, skipped network only', True)
 
 
-def observe(guest, G, native):
+def observe(guest, G, native, *, shutdown_only=False):
     """Never enter a credential, command, search term, or open account management."""
     results = []
     is_desktop = lambda raw: not G.reject_during_error(raw) and desktop(G.norm, raw)
@@ -365,6 +365,8 @@ def observe(guest, G, native):
     watch('stock-gui-offline-network', network)
     guest.click_label('stock-gui-offline-network', ('跳过，稍后设置',))
     finish_welcome(guest, keys, watch, record, done, is_desktop)
+    if shutdown_only:
+        return True
 
     errors = []
     try:

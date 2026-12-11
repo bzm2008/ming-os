@@ -17,6 +17,7 @@ jobs:
       DEBIAN_IMAGE: debian@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d
       CANDIDATE_SOURCE: cd5cd0e8a6009a0e24cd7d5378347fa87e540df9
       MING_QA_USE_KVM: '0'
+      QA_HEAD_MESSAGE: ${{ github.event.head_commit.message }}
       OFFICE_VERSION: 0.1.0~preview6qa.2
       OFFICE_SHA256: fad97354e18ec845a6aa1e5cd512114876576d58cab2168168a0bce0476dfa14
       PIP_WHEEL_URL: https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-1.0.2-py3-none-any.whl
@@ -186,7 +187,11 @@ jobs:
           test "${#receipts[@]}" -eq 1
           iso_sha=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["iso_sha256"])' "${receipts[0]}")
           export MING_QA_RUOHENG_ICON="$base/source/apps/ming-browser/icons/ruoheng-browser.png"
-          python3 tools/qa/stock-install-runner.py "${images[0]}" "$base/stock-install" "$iso_sha" --stock-gui
+          mode=--stock-gui
+          if [[ "$QA_HEAD_MESSAGE" == "qa(shutdown):"* ]]; then
+            mode=--stock-shutdown
+          fi
+          python3 tools/qa/stock-install-runner.py "${images[0]}" "$base/stock-install" "$iso_sha" "$mode"
 
 
       - name: Read only allowlisted OOBE phase markers from the private VM serial log

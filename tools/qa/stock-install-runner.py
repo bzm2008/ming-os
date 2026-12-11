@@ -29,6 +29,18 @@ def load(name, path):
 HERE = Path(__file__).resolve().parent
 G = load('stock_gates', HERE/'stock-install-gates.py')
 H = load('live_qmp', HERE/'ming-fast-test-live.py')
+P = load('stock_shutdown_visual', HERE/'stock-shutdown-visual.py')
+
+
+class TrackedQMP(H.QMP):
+    def __init__(self, process):
+        super().__init__(process)
+        self.shutdown = P.Events()
+
+    def read(self, deadline):
+        packet = super().read(deadline)
+        self.shutdown.observe(packet)
+        return packet
 
 
 def ppm_dimensions(ppm):
@@ -438,7 +450,7 @@ def guest_session(out,iso,disk,code,variables):
     command=build_command(out,iso,disk,code,variables,use_kvm)
     with (out/'qemu.log').open('w') as log:
         proc=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=log)
-        qmp=H.QMP(proc)
+        qmp=TrackedQMP(proc)
         try:
             qmp.read(time.monotonic()+30)
             qmp.query('qmp_capabilities')
@@ -580,10 +592,58 @@ def run_offline_workload(guest, image, sha, native):
         raise RuntimeError(' / '.join(failures))
 
 
+def normal_desktop_shutdown(guest, disk, native):
+    desktop_gui = load('stock_desktop_power', HERE/'stock-desktop-gui.py')
+    desktop = lambda raw: not G.reject_during_error(raw) and desktop_gui.desktop(G.norm,raw)
+    def watch(phase, predicate, seconds):
+        return guest.wait_for(phase,predicate,seconds,prefer=predicate)
+    def dimensions():
+        return ppm_dimensions(guest.shot)
+    def move(x,y,click=False):
+        w,h=dimensions()
+        if (w,h)!=(1280,800) or not (0<=x<w and 730<=y<h):
+            raise RuntimeError('Uncalibrated taskbar surface')
+        events=[{'type':'abs','data':{'axis':axis,'value':round(pos*32767/(size-1))}}
+                for axis,pos,size in (('x',x,w),('y',y,h))]
+        guest.qmp.query('input-send-event',events=events)
+        if click:
+            guest.qmp.query('input-send-event',events=[
+                {'type':'btn','data':{'button':'left','down':True}}])
+            try:
+                time.sleep(.18)
+            finally:
+                guest.qmp.query('input-send-event',events=[
+                    {'type':'btn','data':{'button':'left','down':False}}])
+    try:
+        P.planned_click(watch,move,guest.click_label,lambda x,y:move(x,y,True),
+                        dimensions,desktop,G.reject_during_error,G.norm,ScreenTimeout)
+        ok = P.consume_orderly_exit(guest.qmp,guest.proc,guest.qmp.shutdown)
+    except (RuntimeError,ValueError,TimeoutError,subprocess.SubprocessError) as error:
+        # Don't output raw OCR strings or account-related screenshots.
+        print('MING_QA_COLD_SHUTDOWN '+json.dumps({
+            'verified':False,'method':'desktop-menu','error_type':type(error).__name__,
+        }),flush=True)
+        return False
+    if not ok:
+        print('MING_QA_COLD_SHUTDOWN {"verified":false,"method":"desktop-menu"}',flush=True)
+        return False
+    disk_check=subprocess.run(['qemu-img','check','-f','qcow2',str(disk)],
+                              capture_output=True,check=False).returncode == 0
+    with (guest.out/'stock-shutdown-dialog.ppm').open('rb') as frame:
+        digest=hashlib.file_digest(frame,'sha256').hexdigest()
+    print('MING_QA_COLD_SHUTDOWN '+json.dumps({
+        'verified':disk_check,'method':'desktop-menu','qmp_guest_shutdown':True,
+        'exit_code':0,'qcow2_check_no_repair':disk_check,'guest_mib':4096,'network':'none',
+        'checked_iso_sha256':native['checked_iso_sha256'],'dialog_frame_sha256':digest,
+    }),flush=True)
+    return disk_check
+
+
 def main():
-    graphical = len(sys.argv) == 5 and sys.argv[4] == "--stock-gui"
+    shutdown_only = len(sys.argv) == 5 and sys.argv[4] == "--stock-shutdown"
+    graphical = len(sys.argv) == 5 and sys.argv[4] in ("--stock-gui","--stock-shutdown")
     if (len(sys.argv) not in (4,6) and not graphical) or not re.fullmatch(r'[a-f0-9]{64}',sys.argv[3]):
-        raise SystemExit('Usage: stock-install-runner.py VERIFIED_ISO NEW_EVIDENCE_DIR ISO_SHA256 [--stock-gui | FIXTURE_ISO FIXTURE_SHA256]')
+        raise SystemExit('Usage: stock-install-runner.py VERIFIED_ISO NEW_EVIDENCE_DIR ISO_SHA256 [--stock-gui | --stock-shutdown | FIXTURE_ISO FIXTURE_SHA256]')
     iso=Path(sys.argv[1]).resolve(strict=True)
     with iso.open('rb') as source:
         if hashlib.file_digest(source,'sha256').hexdigest()!=sys.argv[3]:
@@ -665,7 +725,7 @@ def main():
         if graphical:
             native['new_disposable_disk_gib'] = image['virtual-size'] // (1024**3)
             load('stock_oobe_ui', HERE/'stock-oobe-ui.py').complete_first_run(guest, G, H, native)
-            gui_ok = load('stock_desktop_gui', HERE/'stock-desktop-gui.py').observe(guest, G, native)
+            gui_ok = load('stock_desktop_gui', HERE/'stock-desktop-gui.py').observe(guest, G, native, shutdown_only=shutdown_only)
         elif len(sys.argv)==6:
             run_offline_workload(guest,Path(sys.argv[4]),sys.argv[5],native)
         print('MING_QA_INSTALL_PROOF '+json.dumps({
@@ -673,16 +733,19 @@ def main():
             'guest_mib':4096,'network':'none','media_on_cold_boot':False,
             'scope':'stock installation and installed boot UI; no app, account or hardware claim',
         }),flush=True)
-        shutdown_ok = False
-        try:
-            guest.poweroff()
-            shutdown_ok = True
-        except (subprocess.TimeoutExpired, RuntimeError) as exc:
-            print('MING_QA_COLD_SHUTDOWN '+json.dumps({
-                'verified':False, 'error_type':type(exc).__name__,
-            }),flush=True)
+        if shutdown_only:
+            shutdown_ok=normal_desktop_shutdown(guest,disk,native)
         else:
-            print('MING_QA_COLD_SHUTDOWN {"verified":true,"method":"guest-acpi"}',flush=True)
+            shutdown_ok = False
+            try:
+                guest.poweroff()
+                shutdown_ok = True
+            except (subprocess.TimeoutExpired, RuntimeError) as exc:
+                print('MING_QA_COLD_SHUTDOWN '+json.dumps({
+                    'verified':False, 'error_type':type(exc).__name__,
+                }),flush=True)
+            else:
+                print('MING_QA_COLD_SHUTDOWN {"verified":true,"method":"guest-acpi"}',flush=True)
     if not gui_ok or not shutdown_ok:
         raise RuntimeError('Stock acceptance still open; GUI and graceful shutdown have independent results')
 
