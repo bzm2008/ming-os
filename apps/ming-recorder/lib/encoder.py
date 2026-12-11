@@ -4,21 +4,26 @@ import tempfile
 from pathlib import Path
 
 
-def recording_command(output):
+def recording_command(output, *, audio=True, variable_rate=False):
     return [
         'ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
         '-f', 'matroska', '-probesize', '32768', '-analyzeduration', '100000',
-        '-i', 'pipe:0', '-map', '0:v:0', '-map', '0:a:0',
+        '-i', 'pipe:0', '-map', '0:v:0',
+        *(['-map', '0:a:0'] if audio else ['-an']),
         '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2',
         '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '20',
-        '-pix_fmt', 'yuv420p', '-threads:v', '2', '-c:a', 'aac', '-b:a', '128k',
+        '-pix_fmt', 'yuv420p', '-threads:v', '2',
+        *(['-c:a', 'aac', '-b:a', '128k'] if audio else []),
+        *(['-fps_mode', 'vfr'] if variable_rate else []),
         '-movflags', '+faststart', '-f', 'mp4', str(output),
     ]
 
 
 class OutputFile:
-    def __init__(self, destination):
+    def __init__(self, destination, *, overwrite=True):
         self.destination = Path(destination).absolute()
+        self.overwrite = overwrite
+        self.path = None
 
     def __enter__(self):
         with tempfile.NamedTemporaryFile(
@@ -30,19 +35,26 @@ class OutputFile:
 
     def publish(self):
         if not self.path.stat().st_size:
-            raise RuntimeError('No video was written.')
-        os.replace(self.path, self.destination)
+            raise RuntimeError('The output file is empty.')
+        if self.overwrite:
+            os.replace(self.path, self.destination)
+        else:
+            # Exclusive, atomic publication within the same destination directory.
+            os.link(self.path, self.destination, follow_symlinks=False)
+            self.path.unlink()
+        return self.destination
 
     def __exit__(self, *_):
-        self.path.unlink(missing_ok=True)
+        if self.path is not None:
+            self.path.unlink(missing_ok=True)
 
 
 class Encoder:
-    def __init__(self, output):
+    def __init__(self, output, *, audio=True, variable_rate=False):
         self.log = tempfile.TemporaryFile()
         try:
             self.process = subprocess.Popen(
-                recording_command(output), stdin=subprocess.PIPE,
+                recording_command(output, audio=audio, variable_rate=variable_rate), stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL, stderr=self.log,
             )
         except BaseException:
@@ -59,15 +71,24 @@ class Encoder:
 
     def finish(self):
         self.process.stdin.close()
-        if self.process.wait(timeout=60):
-            raise RuntimeError(self.error())
+        try:
+            if self.process.wait(timeout=20):
+                raise RuntimeError(self.error())
+        except subprocess.TimeoutExpired as error:
+            self.process.kill()
+            self.process.wait(timeout=3)
+            raise RuntimeError('FFmpeg did not finish in time.') from error
 
     def __exit__(self, *_):
-        self.process.stdin.close()
-        if self.process.poll() is None:
-            self.process.kill()
-        self.process.wait()
-        self.log.close()
+        try:
+            if self.process.poll() is None:
+                self.process.kill()
+            self.process.stdin.close()
+            self.process.wait(timeout=3)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        finally:
+            self.log.close()
 
 
 def video_stats(path):
@@ -80,3 +101,12 @@ def video_stats(path):
     if not fields:
         raise RuntimeError('The output contains no readable video stream.')
     return fields
+
+
+def has_audio_stream(path):
+    result = subprocess.run(
+        ['ffprobe', '-v', 'error', '-select_streams', 'a:0',
+         '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', '-i', str(path)],
+        check=True, capture_output=True, text=True, timeout=10,
+    )
+    return result.stdout.strip() == 'audio'

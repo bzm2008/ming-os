@@ -1,13 +1,40 @@
-.recorder-root { background: #f5f7f6; color: #222925; }
-.toolbar { padding: 12px 16px; background: #fff; border-bottom: 1px solid #dce3df; }
-.brand { font-weight: 700; color: #247750; margin-right: 8px; }
-.toolbar button { min-height: 34px; padding: 0 12px; }
-.preview-area { padding: 14px 18px; background: #e8eeea; }
-.preview-area > box > label:first-child, .timeline-area > box > label:first-child { font-size: 11px; font-weight: 700; color: #68756e; }
-.preview-picture { background: #17211b; border: 1px solid #cad5ce; }
-.record-indicator { color: #c93636; font-size: 12px; font-weight: 700; }
-.timeline-area { padding: 14px 18px; background: #fff; }
-.clip-list { background: #f5f7f6; }
-.clip-list row { border-bottom: 1px solid #e1e7e3; }
-.clip-list row:selected { background: #d9efe2; color: #173c29; }
-.statusbar { padding: 9px 16px; border-top: 1px solid #dce3df; background: #fff; color: #59655e; font-size: 12px; }
+/* Native counterpart of design/DESIGN.md and design/tokens.css. */
+@define-color page #edf4ef;
+@define-color surface #ffffff;
+@define-color ink #172e25;
+@define-color muted #4d685d;
+@define-color line #bfcfc5;
+@define-color action #176346;
+@define-color action_hover #104b34;
+@define-color view #193b2e;
+@define-color view_ink #e1efe8;
+@define-color focus #186b55;
+
+.recorder-root { background-color: @page; color: @ink; }
+.recorder-root .toolbar { padding: 12px 20px 8px; background-color: @surface; border-bottom: 1px solid @line; }
+.recorder-root .brand { color: @action; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
+.recorder-root .brand-title { font-size: 26px; font-weight: 800; }
+.recorder-root .subtle { color: @muted; line-height: 1.35; }
+.recorder-root .mode-switch { margin: 11px 16px 0; }
+.recorder-root .capture-page { padding: 12px 16px 16px; }
+.recorder-root .card { padding: 12px; border-radius: 14px; border: 1px solid @line; background-color: @surface; }
+.recorder-root .section-title { font-size: 15px; font-weight: 800; }
+.recorder-root .state { color: @action; font-weight: 700; }
+.recorder-root .elapsed { color: @ink; font-family: monospace; font-size: 14px; font-weight: 700; }
+.recorder-root .preview-frame { background-color: @view; color: @view_ink; border-radius: 10px; }
+.recorder-root .preview-placeholder { color: @view_ink; }
+.recorder-root button { min-height: 34px; border-radius: 8px; }
+.recorder-root button.primary { background: @action; border-color: @action; color: white; text-shadow: none; }
+.recorder-root button.primary:hover { background: @action_hover; }
+.recorder-root button.primary:disabled { background: #d5e2db; border-color: #d5e2db; color: #5e7066; }
+.recorder-root button:focus-visible, .recorder-root dropdown:focus-visible, .recorder-root checkbutton:focus-visible {
+  outline: 2px solid @focus; outline-offset: 2px;
+}
+.recorder-root .clip-list { border-radius: 8px; background-color: @page; }
+.recorder-root .clip-list row + row { border-top: 1px solid @line; }
+.recorder-root .clip-list row:selected { background: #d1eadb; color: @ink; }
+.recorder-root .empty-timeline { color: @muted; padding: 14px 9px; }
+.recorder-root .statusbar { background-color: @surface; color: @muted; padding: 9px 16px; border-top: 1px solid @line; }
+.recorder-root .x11-fallback:checked {
+  background: @action; border-color: @action; color: white; text-shadow: none;
+}
