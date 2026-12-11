@@ -11,7 +11,7 @@ const requests = [];
 const screenshotWindows = [];
 let tabId = 17;
 let authorized = true;
-let replaceDuringCapture = false;
+let replaceDuringValidation = false;
 let nativeAnswer = {ok: true, answer: "总结"};
 let onNativeRequest;
 let page;
@@ -89,7 +89,8 @@ async function setupBackground(timers = {setTimeout, clearTimeout}) {
         if (nativeAnswer instanceof Error) throw nativeAnswer;
         return {onMessage: eventSlot(), onDisconnect: eventSlot(), disconnected: false,
           disconnect() { this.disconnected = true; }, postMessage(message) {
-          assert.equal(message.type, "stream");
+          assert.equal(message.type, "text-stream-v1");
+          assert.deepEqual(Object.keys(message), ["type", "prompt"]);
           requests.push(message);
           if (onNativeRequest) onNativeRequest(this);
           else if (!nativeAnswer.ok) this.onMessage.emit({type: "error", code: nativeAnswer.error});
@@ -108,11 +109,14 @@ async function setupBackground(timers = {setTimeout, clearTimeout}) {
         assert.equal(id, tabId);
         assert.equal(frameId, 0);
         if (!authorized) throw Error("activeTab required");
+        if (replaceDuringValidation && code?.includes("?.matches(")) {
+          replaceDuringValidation = false;
+          page = newPage();
+        }
         return [vm.runInContext(file ? readFileSync(join(extension, file), "utf8") : code, page)];
       },
       captureVisibleTab: async window => {
         screenshotWindows.push(window);
-        if (replaceDuringCapture) page = newPage();
         return imageData;
       }
     }
@@ -203,14 +207,16 @@ async function run() {
   assert.equal(requests[0].image, undefined);
 
   nativeAnswer = {ok: true, answer: '{"answer":"建议如下","fill":{"index":0,"value":"海洋"}}'};
-  const second = await send({...ask, includeFields: true, includeScreenshot: true,
+  assert.equal((await send({...ask, includeScreenshot: true})).error, "vision_unavailable");
+  assert.deepEqual(screenshotWindows, []);
+  assert.equal(requests.length, 1);
+  const second = await send({...ask, includeFields: true,
     history: [{role: "assistant", text: first.answer}], documentId: first.documentId});
   assert.equal(second.suggestion.value, "海洋");
   assert.equal(second.suggestion.label, "查询主题");
   assert.equal(page.field.value, "");
-  assert.deepEqual(screenshotWindows, [2]);
-  assert.equal(canvas.width, 1024);
-  assert.equal(requests[1].image, imageData);
+  assert.deepEqual(screenshotWindows, []);
+  assert.equal(requests[1].image, undefined);
   const followup = JSON.parse(requests[1].prompt.split("\n")[1]);
   assert.deepEqual(followup.page.fields, [{index: 0, label: "查询主题"}]);
   assert.deepEqual(followup.history, [{role: "assistant", text: "总结"}]);
@@ -225,8 +231,8 @@ async function run() {
   assert.equal(page.filled.value, "Alice");
   assert.equal((await send(confirmation)).ok, undefined);
 
-  replaceDuringCapture = true;
-  assert.equal((await send({...ask, includeScreenshot: true})).error, "page_changed");
+  replaceDuringValidation = true;
+  assert.equal((await send(ask)).error, "page_changed");
   assert.equal(requests.length, 2);
   assert.match((await send(confirmation)).error, /变化/);
   assert.equal(page.field.value, "");
@@ -253,8 +259,9 @@ async function run() {
     assert.equal(native.disconnected, true);
   };
   await fallback.port.onMessage.emit(ask);
-  assert.deepEqual(fallback.posted.map(event => event.phase ?? event.type), ["thinking", "fallback", "result"]);
-  assert.equal(fallback.posted.at(-1).result.answer, "完整回答");
+  assert.deepEqual(fallback.posted.map(event => event.phase ?? event.type), ["thinking", "result"]);
+  assert.equal(fallback.posted.at(-1).result.answer, "");
+  assert.equal(fallback.posted.at(-1).result.partial, true);
 
   const streaming = askPort();
   let startNative;
@@ -350,12 +357,10 @@ async function runSidebar() {
   assert.equal(elements.question.value, "请总结。");
   assert.equal(elements.question.focused, true);
   assert.equal(sidebarRequests.length, 0);
-  elements.screenshot.checked = true;
   elements.fields.checked = true;
   await submit();
   assert.equal(elements.send.disabled, true);
-  assert.equal(elements.screenshot.checked, false);
-  assert.equal(sidebarRequests[0].message.includeScreenshot, true);
+  assert.equal(Object.hasOwn(sidebarRequests[0].message, "includeScreenshot"), false);
   activate({windowId: 2, tabId: 18});
   elements.question.value = "新页面重点是什么？";
   await submit();
@@ -363,7 +368,7 @@ async function runSidebar() {
   assert.equal(elements.send.disabled, true);
   assert.equal(elements.conversation.children.length, 0);
   assert.equal(sidebarRequests[1].message.tabId, 18);
-  assert.equal(sidebarRequests[1].message.includeScreenshot, false);
+  assert.equal(Object.hasOwn(sidebarRequests[1].message, "includeScreenshot"), false);
   sidebarRequests[1].resolve({answer: "说明", documentId: "new", id: "token", tabId: 18,
     suggestion: {index: 0, label: "主题", value: "海洋"}});
   frames.shift()();
@@ -418,7 +423,7 @@ async function testStagesAndCancel() {
 async function testErrorCopy() {
   const {elements, sidebarRequests, errors, submit} = await setupSidebar();
   const copy = {offline: "网络好像断了，检查一下再试", timeout: "等太久了，重试一下",
-    auth: "AI 服务没登录或密钥失效，需要重新配置", quota: "这个月的额度用完了",
+    auth: "请先在 Ming 设置登录统一的 Scallion 账户。", quota: "这个月的额度用完了",
     server: "AI 服务暂时出问题，稍后再试", bad_request: "这次请求发错了，换个说法试试"};
   const cases = ["service_unavailable", "page_unreadable", ...Object.keys(copy), "raw-traceback"];
   for (const [index, code] of cases.entries()) {
@@ -520,12 +525,11 @@ async function testSelection() {
   assert.equal(elements["selection-text"].textContent, selected.text);
   assert.equal(elements["selection-truncated"].hidden, false);
   assert.equal(elements.question.focused, true);
-  assert.equal(elements.screenshot.disabled, true);
   elements.question.value = "这是什么意思？";
   await submit();
   const message = sidebarRequests[1].message;
   assert.equal(message.selection.text, selected.text);
-  const answer = await send({...message, includeScreenshot: true, includeFields: true, history: [{text: "私密"}]});
+  const answer = await send({...message, includeFields: true, history: [{text: "私密"}]});
   const payload = JSON.parse(requests[0].prompt.split("\n")[1]);
   assert.deepEqual(payload, {question: "这是什么意思？", selection: selected.text});
   assert.equal(requests[0].image, undefined);
@@ -575,8 +579,8 @@ async function testFallbackSidebar() {
   const request = sidebarRequests[0];
   request.phase();
   request.phase("fallback");
-  assert.equal(elements.status.dataset.state, "fallback");
-  assert.equal(elements.status.textContent, statuses.fallback);
+  assert.equal(elements.status.dataset.state, "thinking");
+  assert.equal(elements.status.textContent, statuses.thinking);
   assert.equal(elements.conversation.children.length, 0);
   request.resolve({answer: "完整回答", documentId: "doc"});
   frames.shift()();

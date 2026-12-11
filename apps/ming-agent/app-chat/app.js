@@ -1001,7 +1001,7 @@ async function loadModel() {
 
 function updateAccountButton() {
   putText(ui.accountLabel, account?.loggedIn ? account.username || 'SCA 账户' : 'SCA 账户');
-  putText(ui.accountCaption, account?.loggedIn ? '账户与可用模型' : '登录账户');
+  putText(ui.accountCaption, account?.loggedIn ? '账户与可用模型' : (account?.managedBySystem ? '使用系统账户' : '登录账户'));
 }
 
 async function loadAccount(refresh = false) {
@@ -1072,13 +1072,17 @@ function paintAccount() {
     fragment.append(hostSection());
     const actions = element('div', 'account-actions');
     actions.append(button('dialog-action', '刷新套餐与用量', () => void loadAccount(true)));
-    const logout = button('dialog-action', '退出登录', () => { void signOut(); });
+    const logout = button('dialog-action', account.managedBySystem ? '在系统设置管理账户' : '退出登录',
+      () => { void (account.managedBySystem ? openSystemAccount() : signOut()); });
     logout.disabled = accountBusy;
     actions.append(logout);
     fragment.append(actions);
   } else if (account) {
-    fragment.append(element('p', '', '登录后可查看账户用量和可用模型。'));
-    const start = button('dialog-action primary', accountBusy ? '正在连接…' : '通过浏览器登录', () => { void signIn(); });
+    fragment.append(element('p', '', account.managedBySystem
+      ? '在 Ming 设置登录一次，铭荼会自动使用系统 Scallion 账户。' : '登录后可查看账户用量和可用模型。'));
+    const start = button('dialog-action primary', accountBusy ? '正在连接…' :
+      (account.managedBySystem ? '打开系统账户' : '通过浏览器登录'),
+      () => { void (account.managedBySystem ? openSystemAccount() : signIn()); });
     start.disabled = accountBusy || !api;
     fragment.append(start);
   } else {
@@ -1087,6 +1091,22 @@ function paintAccount() {
   ui.accountContent.replaceChildren(fragment);
   if (account?.error && !login && ui.accountStatus.hidden) setNotice(ui.accountStatus, accountErrors[account.error] || account.error, true);
 }
+
+async function openSystemAccount() {
+  try {
+    await api.openSystemAccount();
+    setNotice(ui.accountStatus, '请在系统账户窗口管理登录；回到铭荼会自动刷新。');
+  } catch (error) {
+    setNotice(ui.accountStatus, messageOf(error), true);
+  }
+}
+
+window.addEventListener('focus', () => {
+  if (account?.managedBySystem) {
+    if (ui.account.open) setNotice(ui.accountStatus);
+    void loadAccount();
+  }
+});
 
 async function openLogin() {
   try {
