@@ -1371,25 +1371,27 @@ wwan_present() {
 bool_json() { [[ "$1" == true ]] && printf true || printf false; }
 
 apply_optional_services() {
+    # This helper runs before graphical login. Queue jobs without waiting for
+    # services whose own startup may depend on later boot targets.
     local modem=false
     if [[ "${MING_KEEP_MODEMMANAGER}" == 1 ]] || wwan_present; then
         modem=true
-        systemctl enable --now ModemManager.service 2>/dev/null || log "ModemManager enable/start failed"
+        systemctl enable --now ModemManager.service --no-block 2>/dev/null || log "ModemManager enable/start failed"
     else
-        systemctl disable --now ModemManager.service 2>/dev/null || true
+        systemctl disable --now ModemManager.service --no-block 2>/dev/null || true
     fi
 
     # CUPS stays available through its socket; browsing, mDNS and scanner
     # daemons are explicitly on-demand so they cannot slow graphical login.
     systemctl enable cups.socket 2>/dev/null || true
-    systemctl disable --now cups.service cups-browsed.service \
+    systemctl disable --no-block --now cups.service cups-browsed.service \
         avahi-daemon.service saned.service saned.socket 2>/dev/null || true
 
     if [[ "${MING_DEBUG_SERIAL}" == 1 ]]; then
-        systemctl enable --now serial-getty@ttyS0.service 2>/dev/null || \
+        systemctl enable --now serial-getty@ttyS0.service --no-block 2>/dev/null || \
             log "serial debug getty requested but unavailable"
     else
-        systemctl disable --now serial-getty@ttyS0.service 2>/dev/null || true
+        systemctl disable --now serial-getty@ttyS0.service --no-block 2>/dev/null || true
     fi
 
     # Keep one owner for each graphical component.  Recovery is delegated to
@@ -1460,7 +1462,6 @@ Before=display-manager.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/ming-service-profile apply
-TimeoutStartSec=15s
 RemainAfterExit=yes
 
 [Install]
@@ -6219,16 +6220,14 @@ configure_boot_speed() {
         systemctl mask "${svc}" 2>/dev/null || true
     done
 
-    # OTA 后台检查：延迟 120s
-    mkdir -p /etc/systemd/system/ming-update-check.service.d
-    printf '[Service]\nExecStartPre=/bin/sleep 120\n' \
-        > /etc/systemd/system/ming-update-check.service.d/delay.conf
+    # 开机检查由独立 timer 延后，清理旧构建中耗尽服务启动期限的等待。
+    rm -f /etc/systemd/system/ming-update-check.service.d/delay.conf
 
-    # 缩短 systemd 启动/停止超时（默认 90s 太长）
+    # 保留 systemd 常规启动期限，避免慢硬件探测和低内存机器上的服务误报超时。
+    # 停止期限继续缩短，避免关机时可选服务拖延。
     mkdir -p /etc/systemd/system.conf.d
     cat > /etc/systemd/system.conf.d/ming-timeouts.conf << 'EOF'
 [Manager]
-DefaultTimeoutStartSec=15s
 DefaultTimeoutStopSec=10s
 EOF
 

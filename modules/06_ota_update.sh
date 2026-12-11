@@ -2642,6 +2642,7 @@ Wants=network-online.target
 Type=oneshot
 Environment=MING_UPDATE_BACKGROUND_CHECK=1
 ExecStart=/usr/local/bin/ming-ota-run check
+TimeoutStartSec=180s
 StandardOutput=journal
 StandardError=journal
 SYSTEMDSERVICE
@@ -2669,17 +2670,26 @@ ConditionPathExists=/usr/local/bin/ming-update
 
 [Service]
 Type=oneshot
-# 延迟90秒，等桌面完全就绪后弹通知
-ExecStartPre=/bin/sleep 90
 ExecStart=/usr/local/bin/ming-boot-update-check
+TimeoutStartSec=180s
 StandardOutput=journal
 StandardError=journal
 # 检查失败不影响登录体验
 SuccessExitStatus=0 1
 
-[Install]
-WantedBy=graphical.target
 BOOTCHECK
+
+    cat > /etc/systemd/system/ming-update-boot-check.timer << 'BOOTCHECKTIMER'
+[Unit]
+Description=Ming OS delayed boot-time update check
+
+[Timer]
+OnBootSec=2min
+Unit=ming-update-boot-check.service
+
+[Install]
+WantedBy=timers.target
+BOOTCHECKTIMER
 
     cat > /usr/local/sbin/ming-ota-ab-health << 'ABHEALTH'
 #!/usr/bin/env bash
@@ -2919,7 +2929,8 @@ BOOTCHECKSCRIPT
 
     systemctl daemon-reload 2>/dev/null || true
     systemctl enable ming-update-check.timer 2>/dev/null || true
-    systemctl enable ming-update-boot-check.service 2>/dev/null || true
+    systemctl disable ming-update-boot-check.service 2>/dev/null || true
+    systemctl enable ming-update-boot-check.timer 2>/dev/null || true
     systemctl enable ming-ota-ab-health.service 2>/dev/null || true
     systemctl start ming-update-check.timer 2>/dev/null || true
 }

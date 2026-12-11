@@ -8,9 +8,43 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 BASE = (ROOT / "modules" / "01_base.sh").read_text(encoding="utf-8")
 APPS = (ROOT / "modules" / "02_apps.sh").read_text(encoding="utf-8")
 BUILD = (ROOT / "build_onion_os.sh").read_text(encoding="utf-8")
+OTA = (ROOT / "modules" / "06_ota_update.sh").read_text(encoding="utf-8")
 
 
 class ServiceProfileContracts(unittest.TestCase):
+    def test_service_profile_enqueues_jobs_without_waiting_for_boot_dependencies(self):
+        helper = BASE.split("<< 'MINGSERVICEPROFILE'", 1)[1].split("\nMINGSERVICEPROFILE", 1)[0]
+        commands = [line.strip() for line in helper.splitlines()
+                    if "systemctl" in line and "--now" in line]
+        self.assertGreaterEqual(len(commands), 5)
+        for command in commands:
+            self.assertIn("--no-block", command)
+
+    def test_background_update_delay_runs_in_timer_instead_of_service_start(self):
+        boot_service = OTA.split("<< 'BOOTCHECK'", 1)[1].split("\nBOOTCHECK", 1)[0]
+        boot_timer = OTA.split("<< 'BOOTCHECKTIMER'", 1)[1].split("\nBOOTCHECKTIMER", 1)[0]
+        self.assertNotIn("ExecStartPre=/bin/sleep", boot_service)
+        self.assertIn("TimeoutStartSec=180s", boot_service)
+        self.assertIn("OnBootSec=2min", boot_timer)
+        self.assertIn("Unit=ming-update-boot-check.service", boot_timer)
+        self.assertIn("systemctl enable ming-update-boot-check.timer", OTA)
+        self.assertIn("systemctl disable ming-update-boot-check.service", OTA)
+        self.assertNotIn("systemctl enable ming-update-boot-check.service", OTA)
+        self.assertNotIn("ExecStartPre=/bin/sleep 120", BASE)
+
+    def test_boot_service_profile_does_not_inherit_a_15_second_start_deadline(self):
+        manager = BASE.split(
+            "cat > /etc/systemd/system.conf.d/ming-timeouts.conf << 'EOF'", 1
+        )[1].split("\nEOF", 1)[0]
+        unit = BASE.split(
+            "cat > /etc/systemd/system/ming-service-profile.service << 'MINGSERVICEPROFILESVC'",
+            1,
+        )[1].split("\nMINGSERVICEPROFILESVC", 1)[0]
+
+        self.assertNotIn("DefaultTimeoutStartSec=15s", manager)
+        self.assertNotIn("TimeoutStartSec=15s", unit)
+        self.assertIn("DefaultTimeoutStopSec=10s", manager)
+
     def test_service_profile_helper_is_deployed_and_hardware_aware(self):
         for marker in (
             "ming-service-profile",
