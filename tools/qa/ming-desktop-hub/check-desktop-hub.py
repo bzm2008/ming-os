@@ -221,6 +221,31 @@ def settings_probe():
             "stderr_kinds": [label for token, label in tokens.items() if token in snippet]}
 
 
+QA_SETTING_LABELS = ("搜索设置","默认应用","网页浏览器","默认浏览器",
+                     "桌面与程序坞","图标大小","隐藏方式")
+
+
+def snapshot_settings(root):
+    entries = []
+    focused = []
+    for node in nodes(root):
+        try:
+            label = node.name or ""
+            hits = [text for text in QA_SETTING_LABELS if text in label]
+            if hits:
+                entries.append({"role": node.getRoleName(), "labels": hits,
+                                "exact": label in QA_SETTING_LABELS, "showing": showing(node)})
+            if node.getState().contains(spi.STATE_FOCUSED):
+                focused.append(node.getRoleName())
+        except (LookupError, RuntimeError):
+            continue
+    return {"recognized_labels": entries[:24], "focused_roles": focused[:8]}
+
+
+def known_settings_labels(root):
+    return {node.name for node in nodes(root) if showing(node)}
+
+
 dock= subprocess.Popen(["/usr/bin/python3","-u",str(assets/"ming-taskbar.py")],
                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 children=[dock]
@@ -331,10 +356,36 @@ Gtk.main()
         cmd("xdotool","key","ctrl+f")
         search_settings=entry(settings,"搜索设置","查找设置")
         set_text(search_settings,"默认浏览器")
+        try:
+            typed_exact = search_settings.queryText().getText(0, -1) == "默认浏览器"
+        except (LookupError, NotImplementedError, RuntimeError):
+            typed_exact = None
+        pre_return = snapshot_settings(settings)
         cmd("xdotool","key","Return")
-        wait(lambda:{"默认应用","网页浏览器"}.issubset(
-                 {n.name for n in nodes(settings) if showing(n)}),
-             "Settings search did not navigate to actual default apps")
+        try:
+            wait(lambda:{"默认应用","网页浏览器"}.issubset(known_settings_labels(settings)),
+                 "Settings search did not navigate to actual default apps")
+        except AssertionError:
+            print("MING_QA_SETTINGS_SEARCH_FAILURE", json.dumps({
+                "query_exact_before_return": typed_exact,
+                "before": pre_return, "after": snapshot_settings(settings)
+            }, ensure_ascii=False), flush=True)
+            direct = subprocess.Popen(["ming-control-center", "--page", "default-apps"],
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            children.append(direct)
+            try:
+                direct.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            try:
+                wait(lambda:{"默认应用","网页浏览器"}.issubset(known_settings_labels(settings)),
+                     "Direct Settings route did not yield exact labels", seconds=5)
+            except AssertionError:
+                pass
+            print("MING_QA_SETTINGS_DIRECT_PAGE", json.dumps({
+                "exit_code": direct.poll(), **snapshot_settings(settings)
+            }, ensure_ascii=False), flush=True)
+            raise
         result["settings_search_routes"]=True
         result["settings_sha256"]=capture("settings-defaults")
         cmd("xdotool","key","ctrl+f")
