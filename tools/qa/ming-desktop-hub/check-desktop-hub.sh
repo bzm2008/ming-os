@@ -29,7 +29,7 @@ for res in 1280x800 320x480; do
         esac
         if test "$entry" = ming-control-center; then
             printf '%s\n' '#!/bin/sh' ': >> "$HOME/qa-settings.invoked"' \
-                "exec /usr/bin/python3 -u \"\$MING_QA_ASSETS/$file\" \"\$@\" 2>>\"\$HOME/qa-settings.stderr\"" > "$HOME/bin/$entry"
+                "exec env GTK_A11Y=atspi /usr/bin/python3 -u \"\$MING_QA_ASSETS/$file\" \"\$@\" 2>>\"\$HOME/qa-settings.stderr\"" > "$HOME/bin/$entry"
         else
             printf '%s\n' '#!/bin/sh' "exec /usr/bin/python3 -u \"\$MING_QA_ASSETS/$file\" \"\$@\"" > "$HOME/bin/$entry"
         fi
