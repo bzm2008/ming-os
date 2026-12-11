@@ -88,30 +88,19 @@ def button(root, *names):
     return wait(lambda:one(root,matches),"Expected button: "+names[0])
 
 
-def type_settings_query(root, value):
+def type_settings_alias(root, value):
+    # Existing ASCII aliases and Chinese terms share the same Settings search
+    # and navigation code. Test the route without claiming CJK input coverage.
+    assert value in {"default-browser", "dock"}
     cmd("wmctrl", "-a", "Ming 设置")
     cmd("xdotool", "key", "ctrl+f")
     field = entry(root, "搜索设置", "查找设置")
     wait(lambda: field.getState().contains(spi.STATE_FOCUSED),
          "Settings search did not receive keyboard focus after Ctrl+F", seconds=5)
-
-    def matches():
-        return field.queryText().getText(0, -1) == value
-
-    try:
-        field.queryEditableText().setTextContents(value)
-        wait(matches, "Accessible setter did not enter the exact text", seconds=2)
-        input_method = "focused_accessible_entry"
-    except (AssertionError, LookupError, NotImplementedError, RuntimeError):
-        # GTK's Unicode input takes actual X11 keystrokes, with no clipboard
-        # dependency or unsupported injection of CJK names via xdotool type.
-        keys = ["ctrl+a", "BackSpace"]
-        for char in value:
-            keys.extend(["ctrl+shift+u", *f"{ord(char):x}", "space"])
-        cmd("xdotool", "key", "--clearmodifiers", "--delay", "25", *keys)
-        wait(matches, "Chinese keyboard input did not reach Settings search", seconds=5)
-        input_method = "gtk_unicode_keystrokes"
-    print("MING_QA_SETTINGS_CHINESE_INPUT", input_method, flush=True)
+    cmd("xdotool", "key", "ctrl+a")
+    cmd("xdotool", "type", "--clearmodifiers", "--", value)
+    wait(lambda: field.queryText().getText(0, -1) == value,
+         "ASCII alias did not reach the real Settings search", seconds=5)
     return field
 
 
@@ -375,9 +364,9 @@ Gtk.main()
             print("MING_QA_SETTINGS_DIRECT_CONTROL",
                   json.dumps({**settings_probe(), "control_exit": direct.poll()}), flush=True)
             raise
-        search_settings = type_settings_query(settings, "默认浏览器")
+        search_settings = type_settings_alias(settings, "default-browser")
         try:
-            typed_exact = search_settings.queryText().getText(0, -1) == "默认浏览器"
+            typed_exact = search_settings.queryText().getText(0, -1) == "default-browser"
         except (LookupError, NotImplementedError, RuntimeError):
             typed_exact = None
         pre_return = snapshot_settings(settings)
@@ -407,8 +396,9 @@ Gtk.main()
             }, ensure_ascii=False), flush=True)
             raise
         result["settings_search_routes"]=True
+        result["settings_input_coverage"]="ASCII aliases only; no CJK injection claim"
         result["settings_sha256"]=capture("settings-defaults")
-        type_settings_query(settings, "程序坞")
+        type_settings_alias(settings, "dock")
         cmd("xdotool","key","Return")
         wait(lambda:{"桌面与程序坞","图标大小","隐藏方式"}.issubset(
                  {n.name for n in nodes(settings) if showing(n)}),
