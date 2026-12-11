@@ -217,6 +217,7 @@ try:
     assert focused, "The exact result appeared but search lost focus before Return"
     summary_before_return = drawer_summary(drawer)
     cmd("xdotool","key","Return")
+    fast_return_ok = True
     try:
         wait((home/"sample-launched").exists,"Enter did not open exact matching fixture")
     except AssertionError:
@@ -235,9 +236,14 @@ try:
             "broker_events": broker_events(runtime),
         }), flush=True)
         print("MING_QA_DIRECT_LAUNCH_CONTROL", json.dumps(launcher_control()), flush=True)
-        if not (home / "sample-launched").is_file():
-            print("MING_QA_SETTLED_DRAWER_CONTROL", settled_drawer_control(), flush=True)
-        raise
+        if (home / "sample-launched").is_file():
+            # An ambiguous late marker cannot count as a settled retry.
+            raise
+        settled = settled_drawer_control()
+        print("MING_QA_SETTLED_DRAWER_CONTROL", settled, flush=True)
+        if settled != "launched":
+            raise
+        fast_return_ok = False
     # The marker is created only by the permitted fixture Exec via the real broker.
     assert (home/"sample-launched").is_file()
     wait(lambda:not window("Ming 应用抽屉","应用抽屉"),"Drawer stays open after launch")
@@ -246,7 +252,8 @@ try:
     wait(lambda:window("Ming 应用抽屉","应用抽屉"),"Drawer won't open on second invocation")
     cmd("xdotool","key","Escape")
     wait(lambda:not window("Ming 应用抽屉","应用抽屉"),"Escape did not close drawer")
-    result={"resolution":resolution,"application_button":True,"search_then_enter_launches":True,
+    result={"resolution":resolution,"application_button":True,"search_then_enter_launches":fast_return_ok,
+            "settled_search_launches":True,
             "reopen_and_escape":True,"drawer_sha256":drawer_frame,"empty_sha256":empty_frame}
     if width>=1000:
         fixture_code="""import gi
@@ -295,6 +302,7 @@ Gtk.main()
              "Settings search did not reach actual Dock preferences")
         result["dock_settings_routes"]=True
     print("MING_QA_DESKTOP_HUB "+json.dumps(result,ensure_ascii=False),flush=True)
+    assert fast_return_ok, "Fast Return launched the wrong app; settled retry is not a pass"
 finally:
     for child in children:
         if child.poll() is not None:

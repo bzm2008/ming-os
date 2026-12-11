@@ -15,6 +15,7 @@ export XDG_SESSION_TYPE=x11 MING_REDUCED_MOTION=1
 export MING_QA_ASSETS="$assets"
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
+overall=0
 for res in 1280x800 320x480; do
     export HOME="$work/$res" XDG_CONFIG_HOME="$work/$res/config" XDG_DATA_HOME="$work/$res/.local/share"
     export XDG_RUNTIME_DIR="$work/$res/runtime" XDG_DATA_DIRS=/usr/local/share:/usr/share
@@ -61,5 +62,6 @@ EOF
         done
         xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "0x"
         /usr/bin/python3 -B "$1" "$2" "$3"
-    ' _ "$driver" "$assets" "$res"
+    ' _ "$driver" "$assets" "$res" || overall=1
 done
+exit "$overall"
