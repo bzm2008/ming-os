@@ -132,7 +132,7 @@ def launcher_control():
     control = home.parent / ("control-" + resolution)
     runtime = control / "runtime"
     runtime.mkdir(parents=True, mode=0o700)
-    data = control / "data"
+    data = control / ".local/share"
     env = {**os.environ, "HOME": str(control), "XDG_RUNTIME_DIR": str(runtime),
            "XDG_DATA_HOME": str(data), "XDG_CONFIG_HOME": str(control / "config")}
     installed_fixture = Path(os.environ["XDG_DATA_HOME"]) / "applications/ming-qa-sample.desktop"
@@ -169,6 +169,30 @@ def launcher_control():
                     proc.wait(timeout=3)
 
 
+def drawer_summary(drawer):
+    labels = [(node.name or "") for node in nodes(drawer) if showing(node)]
+    return next((label for label in labels if label.startswith("全部 · ")), "")
+
+
+def settled_drawer_control():
+    """Retry from a reopened drawer only after its count confirms one result."""
+    try:
+        opener = button(wait(lambda: window("Ming Taskbar"), "Dock unavailable"), "应用", "应用抽屉", "应用库")
+        click(opener)
+        dialog = wait(lambda: window("Ming 应用抽屉", "应用抽屉"), "Drawer unavailable", seconds=5)
+        field = entry(dialog, "搜索应用", "搜索已安装的应用", "搜索应用名称")
+        type_ascii(field, "mingqa-kbd-fixture")
+        wait(lambda: drawer_summary(dialog) == "全部 · 1 个应用", "Unique result never settled", seconds=5)
+        button(dialog, "校验测试样例")
+        assert field.getState().contains(spi.STATE_FOCUSED)
+        assert field.queryText().getText(0, -1) == "mingqa-kbd-fixture"
+        cmd("xdotool", "key", "Return")
+        wait((home / "sample-launched").is_file, "Settled Enter did not launch fixture", seconds=7)
+        return "launched"
+    except AssertionError:
+        return "not_confirmed"
+
+
 dock= subprocess.Popen(["/usr/bin/python3","-u",str(assets/"ming-taskbar.py")],
                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 children=[dock]
@@ -191,6 +215,7 @@ try:
     typed = search.queryText().getText(0, -1)
     assert typed == "mingqa-kbd-fixture", "Unexpected search text immediately before Return"
     assert focused, "The exact result appeared but search lost focus before Return"
+    summary_before_return = drawer_summary(drawer)
     cmd("xdotool","key","Return")
     try:
         wait((home/"sample-launched").exists,"Enter did not open exact matching fixture")
@@ -203,12 +228,15 @@ try:
             last_target_is_fixture = False
         print("MING_QA_DRAWER_FAILURE", json.dumps({
             "search_focused_before_return": focused,
+            "summary_before_return": summary_before_return,
             "drawer_visible_after_return": bool(window("Ming 应用抽屉","应用抽屉")),
             "marker_present": (home/"sample-launched").is_file(),
             "recent_contains_fixture": last_target_is_fixture,
             "broker_events": broker_events(runtime),
         }), flush=True)
         print("MING_QA_DIRECT_LAUNCH_CONTROL", json.dumps(launcher_control()), flush=True)
+        if not (home / "sample-launched").is_file():
+            print("MING_QA_SETTLED_DRAWER_CONTROL", settled_drawer_control(), flush=True)
         raise
     # The marker is created only by the permitted fixture Exec via the real broker.
     assert (home/"sample-launched").is_file()
