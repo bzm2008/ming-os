@@ -106,6 +106,69 @@ def capture(kind):
     return hashlib.sha256(target.read_bytes()).hexdigest()
 
 
+def broker_events(runtime):
+    result = []
+    states = {"spawned", "activated", "ready", "process_exit", "activation_failed",
+              "window_timeout", "command_missing", "spawn_failed", "verification_failed"}
+    try:
+        for line in (runtime / "ming-os/launch-events.jsonl").read_bytes().splitlines()[-24:]:
+            try:
+                event = json.loads(line)
+                selected = Path(event.get("desktop_file") or "").name
+                source = event.get("source")
+                status = event.get("status")
+                result.append([source if source in {"dock", "drawer", "desktop", "settings", "unknown"} else "other",
+                               "fixture" if selected == "ming-qa-sample.desktop" else "other",
+                               status if status in states else "other"])
+            except (TypeError, ValueError, AttributeError):
+                continue
+    except OSError:
+        pass
+    return result
+
+
+def launcher_control():
+    """On a keyboard failure only, check the exact same fixture via the installed CLI."""
+    control = home.parent / ("control-" + resolution)
+    runtime = control / "runtime"
+    runtime.mkdir(parents=True, mode=0o700)
+    data = control / "data"
+    env = {**os.environ, "HOME": str(control), "XDG_RUNTIME_DIR": str(runtime),
+           "XDG_DATA_HOME": str(data), "XDG_CONFIG_HOME": str(control / "config")}
+    installed_fixture = Path(os.environ["XDG_DATA_HOME"]) / "applications/ming-qa-sample.desktop"
+    fixture = data / "applications" / installed_fixture.name
+    fixture.parent.mkdir(parents=True)
+    marker = control / "sample-launched"
+    fixture_text = installed_fixture.read_text(encoding="utf-8")
+    original_exec = f"Exec=/usr/bin/touch {home / 'sample-launched'}\n"
+    assert fixture_text.count(original_exec) == 1, "Fixture control expected the same touch command"
+    fixture.write_text(fixture_text.replace(original_exec, f"Exec=/usr/bin/touch {marker}\n"), encoding="utf-8")
+    stderr = control / "launcher-stderr"
+    with stderr.open("wb") as error_log:
+        proc = subprocess.Popen(["/usr/local/bin/ming-launch", "--desktop-file", str(fixture),
+                                 "--source", "unknown"], env=env, stdout=subprocess.DEVNULL,
+                                stderr=error_log)
+        try:
+            try:
+                wait(lambda: marker.is_file() or proc.poll() is not None, "Control timed out", seconds=7)
+            except AssertionError:
+                pass
+            stderr_prefix = stderr.read_bytes()[:8192]
+            return {"marker": marker.is_file(), "exit_before_cleanup": proc.poll(),
+                    "events": broker_events(runtime),
+                    "stderr_kind": "argparse" if b"ming-launch: error:" in stderr_prefix
+                    else "python_exception" if b"Traceback (most recent call last)" in stderr_prefix
+                    else "other" if stderr_prefix else "empty"}
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=3)
+
+
 dock= subprocess.Popen(["/usr/bin/python3","-u",str(assets/"ming-taskbar.py")],
                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 children=[dock]
@@ -132,27 +195,20 @@ try:
     try:
         wait((home/"sample-launched").exists,"Enter did not open exact matching fixture")
     except AssertionError:
-        runtime = Path(os.environ["XDG_RUNTIME_DIR"]) / "ming-os"
-        events = []
+        runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+        recent_file = home / ".local/state/ming-os/recent-apps.json"
         try:
-            with (runtime / "launch-events.jsonl").open("rb") as evidence:
-                for raw in evidence:
-                    try:
-                        event = json.loads(raw)
-                    except (ValueError, UnicodeError):
-                        continue
-                    if event.get("source") == "drawer" and Path(event.get("desktop_file") or "").name == "ming-qa-sample.desktop":
-                        events.append(str(event.get("status") or event.get("event") or "unknown"))
+            last_target_is_fixture = "ming-qa-sample.desktop" in recent_file.read_text(encoding="utf-8")
         except OSError:
-            pass
+            last_target_is_fixture = False
         print("MING_QA_DRAWER_FAILURE", json.dumps({
             "search_focused_before_return": focused,
             "drawer_visible_after_return": bool(window("Ming 应用抽屉","应用抽屉")),
             "marker_present": (home/"sample-launched").is_file(),
-            "known_runtime_files": [name for name in ("launch.lock", "launch.sock", "launch-events.jsonl")
-                                    if (runtime / name).exists()],
-            "fixture_broker_events": events[-8:],
+            "recent_contains_fixture": last_target_is_fixture,
+            "broker_events": broker_events(runtime),
         }), flush=True)
+        print("MING_QA_DIRECT_LAUNCH_CONTROL", json.dumps(launcher_control()), flush=True)
         raise
     # The marker is created only by the permitted fixture Exec via the real broker.
     assert (home/"sample-launched").is_file()
