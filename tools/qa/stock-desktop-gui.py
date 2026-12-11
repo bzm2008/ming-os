@@ -174,7 +174,8 @@ def click_named_stock_tile(guest, G, tile):
 
 
 def ruoheng_start(norm, raw):
-    return markers(norm, raw, ('若蘅浏览器',), ('搜索网页',), ('常用网站',), ('个人收藏',))
+    return not desktop(norm, raw) and markers(
+        norm, raw, ('若蘅浏览器', '若荷浏览器'), ('搜索网页',), ('常用网站',), ('个人收藏',))
 
 
 def ruoheng_builtin(norm, raw):
@@ -470,6 +471,15 @@ if __name__ == '__main__':
             self.assertEqual([step[1] for step in actions if step[0] == 'record'],
                              ['stock-browser-first-launch', 'stock-browser-new-tab', 'stock-browser-home'])
             self.assertEqual(sum(step == ('keys', ('ctrl', 'l')) for step in actions), 2)
+
+        def test_browser_still_needs_every_heading_without_a_desktop_overlay(self):
+            n = gates.norm
+            good = '若荷浏览器 搜索网页 常用网站 个人收藏'
+            self.assertTrue(ruoheng_start(n, good))
+            for heading in ('若荷浏览器', '搜索网页', '常用网站', '个人收藏'):
+                self.assertFalse(ruoheng_start(n, good.replace(heading, '')))
+            self.assertFalse(ruoheng_start(n, good+' Ming 设置 Ming 文件 Ming 应用 Ming 工具'))
+            self.assertFalse(ruoheng_start(n, good.replace('若荷浏览器','Firefox ESR')))
 
         def test_browser_requires_branded_labels_and_independent_builtin_control(self):
             n = gates.norm

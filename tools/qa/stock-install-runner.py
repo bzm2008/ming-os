@@ -62,6 +62,41 @@ STOCK_READ_ONLY_SAMPLES = {
 }
 
 
+STOCK_BRAND_ROI = {
+    'stock-browser-first-launch', 'stock-browser-new-tab', 'stock-browser-home',
+    'stock-browser-before-new-tab-from-brand', 'stock-browser-before-home-from-brand',
+    'stock-browser-before-return-to-desktop',
+}
+
+
+def stock_brand_ocr(screen, workdir, initial, accepts):
+    """Only same-frame text: recover small or visually separated start labels."""
+    from PIL import Image, ImageOps
+    pieces = [initial]
+    variants = (
+        (lambda w,h: (0, h//20, w, 4*h//5), 11),
+        (lambda w,h: (0, 0, w//2, h//3), 6),
+    )
+    with Image.open(screen) as image:
+        w, h = image.size
+        for box, mode in variants:
+            # The first crop keeps all three headline regions. The second
+            # crop isolates the brand area from wide content and tab clutter.
+            crop = ImageOps.autocontrast(image.crop(box(w,h)).convert('L'))
+            if crop.width <= 1600 and crop.height <= 1100:
+                crop = crop.resize((crop.width*2,crop.height*2),Image.Resampling.LANCZOS)
+            filename = workdir/'stock-browser-ocr-region.ppm'
+            crop.convert('RGB').save(filename)
+            text = H.scan_frame(filename, mode, budget=8) or ''
+            if G.reject_during_error(text):
+                return initial
+            pieces.append(text)
+            same_frame = ' | '.join(pieces)
+            if accepts(same_frame):
+                return same_frame
+    return ' | '.join(pieces)
+
+
 def stock_surface_diagnostic(image_path, baseline_path, raw):
     """Bounded allowlisted visual hints; never return OCR or image bytes."""
     from PIL import Image, ImageChops, ImageStat
@@ -70,7 +105,9 @@ def stock_surface_diagnostic(image_path, baseline_path, raw):
         'browser_brand': ('若蘅浏览器', '若荷浏览器', 'ruohengbrowser'),
         'browser_default': ('welcometofirefox', '欢迎使用firefox', 'firefoxesr', 'mozilla'),
         'browser_control': ('about:mozilla', 'about:blank', 'about:newtab'),
-        'browser_search': ('搜索网页', '常用网站', '个人收藏'),
+        'browser_heading_search': ('搜索网页',),
+        'browser_heading_sites': ('常用网站',),
+        'browser_heading_favorites': ('个人收藏',),
         'browser_dialog': ('设置默认浏览器', '导入浏览器数据', '恢复会话', '服务器未找到', '无法连接'),
         'desktop_labels': ('ming设置', 'ming文件', 'ming应用', 'ming工具'),
         'settings_labels': ('账户', '显示与无障碍', '外观与指针'),
@@ -109,6 +146,7 @@ class Guest:
         scans=0
         next_trace=time.monotonic()+45
         next_surface_sample=time.monotonic()
+        next_brand_ocr=time.monotonic()
         while time.monotonic()<deadline:
             self.qmp.query('screendump',filename=str(self.shot))
             with self.shot.open('rb') as frame:
@@ -129,6 +167,11 @@ class Guest:
                         fallback=H.scan_frame(self.shot,6)
                         if fallback and (prefer(fallback) or G.reject_during_error(fallback)):
                             text=fallback
+                if (phase in STOCK_BRAND_ROI and not predicate(text or '')
+                        and not G.reject_during_error(text or '')
+                        and time.monotonic() >= next_brand_ocr):
+                    text = stock_brand_ocr(self.shot, self.out, text or '', predicate)
+                    next_brand_ocr = time.monotonic() + 10
                 if phase in STOCK_READ_ONLY_SAMPLES and time.monotonic() >= next_surface_sample:
                     summary = stock_surface_diagnostic(
                         self.shot, self.out/'stock-browser-before-first-launch.ppm', text or '')
