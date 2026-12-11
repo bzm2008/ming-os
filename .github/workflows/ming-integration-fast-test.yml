@@ -444,3 +444,34 @@ jobs:
               node /qa/check-settings-web.mjs /candidate
               node /qa/check-app-visual.mjs /candidate
             '
+
+      - name: Independently isolate native Ruoheng entrances on Debian 13 / 4 GiB
+        if: >-
+          ${{ !cancelled() && startsWith(github.event.head_commit.message, 'qa(ui-only): native Ruoheng') }}
+        run: |
+          set -euo pipefail
+          context="$RUNNER_TEMP/ming-native-esr"
+          install -d "$context"
+          git -C "$RUNNER_TEMP/ming-image-qa/source" archive "$CANDIDATE_SOURCE"             apps/ming-browser system/ming-ai | tar -x -C "$context"
+          cat > "$context/Dockerfile" <<'DOCKERFILE'
+          FROM ming-ui-qa:local
+          RUN apt-get -o APT::Update::Error-Mode=any update && \
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                firefox-esr firefox-esr-l10n-zh-cn libatk-bridge2.0-0t64 && rm -rf /var/lib/apt/lists/*
+          COPY apps/ming-browser /input/apps/ming-browser
+          COPY system/ming-ai /input/system/ming-ai
+          RUN bash /input/apps/ming-browser/install.sh --image && \
+              python3 /input/apps/ming-browser/verify-image.py /
+          DOCKERFILE
+          docker build -t ming-native-esr:local "$context"
+          docker run --rm --user 65534:65534 --network none --memory 4g --memory-swap 4g --cpus 2 \
+            --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 256 \
+            --shm-size 192m -e PYTHONDONTWRITEBYTECODE=1 \
+            -v "$GITHUB_WORKSPACE/tools/qa:/qa:ro" ming-native-esr:local bash -euo pipefail -c '
+              export HOME="$(mktemp -d)"
+              export XDG_RUNTIME_DIR="$(mktemp -d)"
+              dpkg-query -W firefox-esr
+              dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" \
+                python3 -B /qa/ming-ui-component/check-native-ruoheng.py \
+                  /qa/installed-fixtures/run-installed-accessibility.py
+            '
