@@ -8,6 +8,8 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import test from 'node:test';
+import {officeAvailable, officeTools} from '../apps/ming-agent/lib/office-export.mjs';
+import {installedPapyrusTools} from '../apps/ming-agent/lib/papyrus.mjs';
 
 const controllerUrl = new URL('../apps/ming-agent/lib/desktop-controller.mjs', import.meta.url);
 
@@ -44,6 +46,7 @@ test('桌面会话在进程间恢复模型上下文和事件序号，并保留�
       assert.match(system, child ? /只读子任务代理/ : /我无法执行命令。/);
       if (!child) assert.deepEqual(toolNames, [
         'create_app', 'delete_app', 'delegate_task', 'edit_app', 'get_task_status', 'list_apps', 'list_tasks', 'preview_app', 'propose_goal', 'read',
+        ...(officeAvailable() ? Object.values(officeTools) : []), ...installedPapyrusTools(),
         ...(tools.some(({function: tool}) => tool.name === 'react_to_message') ? ['react_to_message'] : []), 'rerun_task', 'search_web',
       ].sort());
       const user = messages.filter(({role}) => role === 'user').map(({content}) =>
@@ -92,7 +95,12 @@ test('桌面会话在进程间恢复模型上下文和事件序号，并保留�
         response.write(chunk({role: 'assistant', tool_calls: [{index: 0, id: 'rerun-fixture-call', type: 'function',
           function: {name: 'rerun_task', arguments: JSON.stringify({job_id: rerunJob})}}]}));
       } else {
-        if (parentDelegates) assert.ok(JSON.stringify(messages).includes('PRIVATE-CHILD-RESULT'));
+        if (parentDelegates) {
+          const content = messages.findLast(message => message.role === 'tool').content;
+          const handoff = JSON.parse(typeof content === 'string' ? content : content.map(item => item.text).join(''));
+          assert.equal(handoff.result, 'PRIVATE-CHILD-RESULT');
+          assert.deepEqual(handoff.evidence, [{tool: 'read', status: 'completed', path: 'fixture.txt'}]);
+        }
         response.write(chunk({role: 'assistant', content: stop ? 'PARTIAL' : answer}));
       }
       if (!stop && !slowChild) response.end(chunk({}, requestRerun || requestChild || requestReaction || childReads ? 'tool_calls' : 'stop') + 'data: [DONE]\n\n');
@@ -258,12 +266,26 @@ test('桌面会话在进程间恢复模型上下文和事件序号，并保留�
 
     await controller.close();
     const crash = spawn(process.execPath, ['--input-type=module', '-e', `
+      import {join} from 'node:path';
+      import {DatabaseSync} from 'node:sqlite';
       import { DesktopController } from ${JSON.stringify(controllerUrl.href)};
       const controller = new DesktopController();
       const crashed = controller.createSession({title: 'Interrupted process'});
       const waiting = controller.createSession({title: 'Durable pending'});
       const ambiguous = controller.send(crashed.id, 'interrupted operation');
       const durable = controller.send(waiting.id, 'continue queued safely');
+      const db = new DatabaseSync(join(process.env.MING_AGENT_STATE_DIR, 'desktop', 'events.sqlite3'));
+      const parentId = '33333333-3333-3333-3333-333333333333';
+      const childId = '44444444-4444-4444-4444-444444444444';
+      const insert = db.prepare('INSERT INTO events VALUES (?, ?, ?)');
+      for (const [index, taskId, parentTaskId] of [[0, parentId, ambiguous.runId], [1, childId, parentId]]) {
+        const seq = index + 2;
+        insert.run(crashed.id, seq, JSON.stringify({sessionId: crashed.id, runId: ambiguous.runId, seq,
+          kind: 'task', taskGroup: 'child', taskId, parentTaskId, title: 'Interrupted review', status: 'running',
+          agentId: taskId, agentDepth: index + 1, parentAgentId: parentTaskId, parentToolCallId: 'tool-' + index}));
+      }
+      db.prepare('UPDATE sessions SET seq=3 WHERE id=?').run(crashed.id);
+      db.close();
       console.log(JSON.stringify({crashed, waiting, ambiguous, durable}));
       process.exit(0);
     `], {env: {...process.env}, stdio: ['ignore', 'pipe', 'ignore']});
@@ -275,6 +297,11 @@ test('桌面会话在进程间恢复模型上下文和事件序号，并保留�
     const finished = controller.openSession(crashed.id).events.find((event) => event.kind === 'end');
     assert.equal(finished.runId, ambiguous.runId);
     assert.equal(finished.status, 'failed');
+    const interrupted = controller.openSession(crashed.id).events.filter(event => event.taskGroup === 'child');
+    for (const original of interrupted.filter(event => event.status === 'running')) {
+      const recovered = interrupted.find(event => event.taskId === original.taskId && event.status === 'failed');
+      assert.deepEqual(recovered, {...original, seq: recovered?.seq, status: 'failed'});
+    }
     await waitFor(() => controller.openSession(waiting.id).events.some(({runId, kind, status}) =>
       runId === durable.runId && kind === 'end' && status === 'completed'));
   } finally {
@@ -421,6 +448,79 @@ test('真实 Pi 工具流保留调用身份并使用 Sentinel 审批结果', asy
   }
 });
 
+test('Pi generates an approved document in the local Library and skips a denied export', async () => {
+  const state = await mkdtemp(join(tmpdir(), 'ming-desktop-document-'));
+  try {
+    const preload = join(state, 'document.mjs');
+    await writeFile(preload, `
+      import assert from 'node:assert/strict';
+      import {createRequire, syncBuiltinESMExports} from 'node:module';
+      import {PassThrough} from 'node:stream';
+      import {writeFileSync} from 'node:fs';
+      const require = createRequire(import.meta.url);
+      const fs = require('node:fs');
+      const exists = fs.existsSync;
+      fs.existsSync = path => path === '/usr/bin/papyrus-workbench' ? false :
+        typeof path === 'string' && path.endsWith('/office/vendor/pptx/__init__.py') || exists(path);
+      const cp = require('node:child_process');
+      cp.execFile = (binary, args, options, callback) => {
+        if (binary === '/usr/bin/busctl') {
+          assert.equal(args[9], 'document.create');
+          const details = JSON.parse(args[13]);
+          assert.equal(details.kind, 'pdf');
+          const allowed = details.title === '允许的报告';
+          setImmediate(() => callback(null, {stdout: JSON.stringify({type: 'ba{sv}', data: [allowed, {}]})}));
+          return;
+        }
+        assert.equal(binary, '/usr/bin/python3');
+        assert.equal(options.env.MING_SCA_SESSION_KEY, undefined);
+        const stdin = new PassThrough();
+        const buffers = [];
+        stdin.on('data', chunk => buffers.push(chunk));
+        stdin.on('finish', () => {
+          const request = JSON.parse(Buffer.concat(buffers));
+          assert.equal(request.title, '允许的报告');
+          assert.equal(request.data.blocks[0].text, '验收内容');
+          writeFileSync(args.at(-1), '%PDF-fixture', {mode: 0o600, flag: 'wx'});
+          callback(null, JSON.stringify({ok: true, size: 12}));
+        });
+        return {stdin};
+      };
+      syncBuiltinESMExports();
+      let turn = 0;
+      globalThis.fetch = async (input, init) => {
+        const payload = await new Request(input, init).json();
+        const tools = payload.tools.map(entry => entry.function.name);
+        for (const name of ['create_pdf', 'create_docx', 'create_pptx', 'create_xlsx']) assert.ok(tools.includes(name));
+        assert.ok(!tools.includes('papyrus_create'));
+        const content = turn++ === 0
+          ? {tool_calls: ['允许的报告', '拒绝的报告'].map((title, index) => ({index, id: 'doc-' + index, type: 'function',
+              function: {name: 'create_pdf', arguments: JSON.stringify({title,
+                blocks: [{style: 'paragraph', text: '验收内容'}]})}}))}
+          : {content: '请在资源库查看已生成的报告。'};
+        if (turn > 1) assert.match(JSON.stringify(payload.messages), /artifacts\//u);
+        const frame = (delta, finish_reason = null) => 'data: ' + JSON.stringify({id: 'office-fixture', object: 'chat.completion.chunk',
+          model: 'auto', choices: [{index: 0, delta, finish_reason}]}) + '\\n\\n';
+        return new Response(frame({role: 'assistant', ...content}) + frame({}, turn === 1 ? 'tool_calls' : 'stop') + 'data: [DONE]\\n\\n',
+          {headers: {'content-type': 'text/event-stream'}});
+      };
+    `);
+    const events = await launchWorker(state, preload, '生成两份 PDF');
+    assert.deepEqual(events.filter(e => e.kind === 'approval').map(e => [e.toolCallId, e.status]),
+      [['doc-0', 'waiting'], ['doc-0', 'allowed'], ['doc-1', 'waiting'], ['doc-1', 'denied']]);
+    const result = JSON.parse(events.find(e => e.kind === 'tool' && e.toolCallId === 'doc-0' && e.status === 'completed').result);
+    assert.equal(result.size, 12);
+    const {LibraryFiles} = await import('../apps/ming-agent/lib/library-files.mjs');
+    const library = await new LibraryFiles({root: join(state, 'workspace')}).initialize();
+    const files = await library.list({section: 'artifacts'});
+    assert.equal(files.total, 1);
+    assert.equal(files.entries[0].path, result.libraryPath);
+    assert.equal((await stat(await library.open({path: result.libraryPath}))).size, result.size);
+  } finally {
+    await rm(state, {recursive: true, force: true});
+  }
+});
+
 test('Pi 可以在对话中创建待确认目标提案', async () => {
   const state = await mkdtemp(join(tmpdir(), 'ming-goal-proposal-'));
   try {
@@ -434,7 +534,7 @@ test('Pi 可以在对话中创建待确认目标提案', async () => {
           model: 'auto', choices: [{index: 0, delta, finish_reason}]}) + '\\n\\n';
         if (++turn === 1) return new Response(chunk({role: 'assistant', tool_calls: [{index: 0, id: 'goal-call', type: 'function',
           function: {name: 'propose_goal', arguments: JSON.stringify({title: '每周整理家庭账目', condition: '持续记录收支并每周复核',
-            steps: ['记录日常收支', '每周检查分类'], repeat: 'weekly'})}}]}) + chunk({}, 'tool_calls') + 'data: [DONE]\\n\\n',
+            steps: ['记录日常收支', '每周检查分类'], repeat: 'weekly', dueAt: '2027-01-03T09:00:00+08:00'})}}]}) + chunk({}, 'tool_calls') + 'data: [DONE]\\n\\n',
           {headers: {'content-type': 'text/event-stream'}});
         if (!JSON.stringify(payload.messages).includes('目标提案已保存')) throw new Error('Pi did not receive the saved proposal result.');
         return new Response(chunk({role: 'assistant', content: '目标提案已保存，等待你确认。'}) + chunk({}, 'stop') + 'data: [DONE]\\n\\n',
@@ -454,6 +554,7 @@ test('Pi 可以在对话中创建待确认目标提案', async () => {
     assert.equal(proposalRequest?.toolCallId, 'goal-call');
     assert.equal(proposalRequest?.title, '每周整理家庭账目');
     assert.equal(proposalRequest?.repeat, 'weekly');
+    assert.equal(proposalRequest?.dueAt, '2027-01-03T09:00:00+08:00');
     assert.ok(events.some(event => event.kind === 'tool' && event.toolName === 'propose_goal' && event.status === 'completed'));
     assert.equal(events.at(-1).status, 'completed', JSON.stringify(events));
   } finally {
@@ -477,17 +578,22 @@ test('目标提案经工作区主进程持久化，并保持待确认状态', as
     for await (const chunk of request) chunks.push(chunk);
     const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     const names = payload.tools.map(({function: tool}) => tool.name);
-    const hasResult = payload.messages.some(message => message.role === 'tool');
+    const hasResult = payload.messages.at(-1).role === 'tool';
+    const user = payload.messages.findLast(message => message.role === 'user').content;
+    const userText = typeof user === 'string' ? user : user.map(item => item.text).join('');
     assert.ok(names.includes('propose_goal'));
     const frame = (delta, finish_reason = null) => 'data: ' + JSON.stringify({id: 'goal-persist', object: 'chat.completion.chunk',
       model: payload.model, choices: [{index: 0, delta, finish_reason}]}) + '\n\n';
     response.writeHead(200, {'content-type': 'text/event-stream'});
     if (!hasResult) response.end(frame({role: 'assistant', tool_calls: [{index: 0, id: 'save-goal', type: 'function',
       function: {name: 'propose_goal', arguments: JSON.stringify({title: '整理家庭账目', condition: '每周记录和复核收支',
-        repeat: 'weekly', steps: ['记录收支', '复核分类']})}}]}) + frame({}, 'tool_calls') + 'data: [DONE]\n\n');
+        repeat: 'weekly', steps: ['记录收支', '复核分类'],
+        ...(userText === '每周一早上九点执行' ? {dueAt: '2027-01-04T09:00:00+08:00'} : {})})}}]}) +
+      frame({}, 'tool_calls') + 'data: [DONE]\n\n');
     else {
-      assert.match(JSON.stringify(payload.messages), /目标提案已保存/u);
-      response.end(frame({role: 'assistant', content: '我已整理目标提案，请确认后开始追踪。'}) + frame({}, 'stop') + 'data: [DONE]\n\n');
+      const reply = JSON.stringify(payload.messages.at(-1)).includes('目标提案已保存')
+        ? '我已整理目标提案，请确认后开始追踪。' : '请告诉我开始时间和时区。';
+      response.end(frame({role: 'assistant', content: reply}) + frame({}, 'stop') + 'data: [DONE]\n\n');
     }
   });
   server.listen(socketPath);
@@ -499,12 +605,19 @@ test('目标提案经工作区主进程持久化，并保持待确认状态', as
     controller = new DesktopController();
     attached = attachWorkspace(controller);
     const sessionId = controller.createSession().id;
-    const events = await sendAndSettle(controller, sessionId, '帮我长期跟踪家庭收支');
+    const incomplete = await sendAndSettle(controller, sessionId, '帮我长期跟踪家庭收支');
+    assert.equal(attached.workspace.goals().length, 0);
+    const clarification = incomplete.findLast(event => event.kind === 'tool');
+    assert.match(controller.getDetail(sessionId, clarification.runId, clarification.toolCallId), /needs_input/u);
+    assert.ok(incomplete.some(event => event.kind === 'text' && event.text.includes('时区')));
+    const events = await sendAndSettle(controller, sessionId, '每周一早上九点执行');
     const proposalEvent = events.find(event => event.kind === 'goal-proposal');
     assert.ok(proposalEvent);
+    assert.equal(proposalEvent.dueAt, '2027-01-04T01:00:00.000Z');
     const snapshot = attached.workspace.home();
     assert.equal(snapshot.goals.length, 1);
     assert.equal(snapshot.goals[0].status, 'proposed');
+    assert.equal(snapshot.goals[0].dueAt, '2027-01-04T01:00:00.000Z');
     assert.equal(snapshot.goals[0].sourceSessionId, sessionId);
     assert.equal(snapshot.goals[0].sourceMessageId, events.find(event => event.kind === 'user').messageId);
     assert.equal(attached.workspace.confirmGoal({id: snapshot.goals[0].id}).status, 'active');

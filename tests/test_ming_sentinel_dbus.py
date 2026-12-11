@@ -72,6 +72,8 @@ def test_dbus_contract_is_declared():
     ("create_app", {"args": '{"name":"家庭记账本","template":"basic"}'}, {"小程序名称": "家庭记账本"}),
     ("edit_app", {"args": '{"app_id":"family-ledger-1","bytes":2000}'}, {"小程序 ID": "family-ledger-1"}),
     ("preview_app", {"args": "{"}, {"小程序 ID": "未提供"}),
+    ("document.create", {"args": '{"title":"项目进展","kind":"xlsx"}'},
+     {"文档名称": "项目进展", "文件格式": "Excel (.xlsx)"}),
     ("file.write", {"path": [], "bytes": -1, "sha256": {}},
      {"目标路径": "未提供", "内容字节数": "未提供", "SHA-256 前 16 位": "未提供"}),
     ("app.custom", {"path": "/doc"}, {}),

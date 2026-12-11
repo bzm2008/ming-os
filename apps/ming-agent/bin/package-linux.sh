@@ -38,6 +38,8 @@ tar -xJf "$inputs/node-v22.19.0-linux-x64.tar.xz" -C "$agent/bin" --strip-compon
 dependencies='python3 (>= 3.11), python3-aiohttp'
 if [[ $mode = desktop ]]; then
     dependencies="$dependencies, libgtk-3-0t64, libnss3, libasound2t64, libgbm1, libxss1, xdg-utils"
+    dependencies="$dependencies, python3-docx, python3-openpyxl, python3-reportlab, python3-lxml, python3-pil, python3-xlsxwriter, python3-typing-extensions, fonts-noto-cjk"
+    sh "$source/bin/stage-office.sh" "$source/office" "$agent/office"
     for dir in app-chat app-editor; do
         while IFS= read -r -d '' path; do
             case "$path" in */test/*|*/tests/*|*.md|*/package-lock.json) continue ;; esac

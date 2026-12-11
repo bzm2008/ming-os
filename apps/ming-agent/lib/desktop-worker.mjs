@@ -16,6 +16,7 @@ import { desktopFailureMessage } from './desktop-errors.mjs';
 const provider = 'ming-sca';
 const api = 'openai-completions';
 const replyTargetId = /^[A-Za-z0-9_-]{1,160}$/u;
+const dateWithOffset = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/u;
 
 function serializedUserMessage(text, replyToTarget) {
   if (!replyToTarget) return text;
@@ -89,16 +90,21 @@ export async function runDesktopWorker({ agentDir, extensionPath, systemPrompt, 
     }
     if (agent.depth >= 2) return;
     if (agent.depth === 0) pi.registerTool({name: 'propose_goal', label: '正在整理目标提案...', executionMode: 'sequential',
-      description: '当用户表达需要长期跟踪的成果时，在对话中澄清并生成一个待确认目标提案。目标确认前不得安排或执行后台任务。',
+      description: '创建待确认的长期目标。重复执行需要用户给出开始时间及其时区，并明确持续多久或由谁停止。默认把结果送回当前会话。缺少执行时间时先澄清。',
       parameters: objectSchema({
         title: {type: 'string', maxLength: 160},
         condition: {type: 'string', maxLength: 4000},
         repeat: {type: 'string', enum: ['none', 'daily', 'weekly']},
+        dueAt: {type: 'string', maxLength: 40, description: '用户指定的首次执行时间，使用含 UTC 偏移量的 ISO 8601 时间。纯跟踪目标可省略。'},
         steps: {type: 'array', maxItems: 12, items: {type: 'string', maxLength: 160}},
-      }),
+      }, ['title', 'condition', 'repeat', 'steps']),
       async execute(toolCallId, proposal, signal) {
         signal?.throwIfAborted();
         if (!currentMessageId) throw new Error('目标提案只能关联到当前对话消息。');
+        if ((proposal.repeat !== 'none' || proposal.dueAt !== undefined) &&
+            (!dateWithOffset.test(proposal.dueAt ?? '') || !Number.isFinite(Date.parse(proposal.dueAt)))) {
+          return toolResult({status: 'needs_input', message: '请先确认首次执行的日期、时间和时区。目标提案尚未保存。'});
+        }
         const requestId = randomUUID();
         let abortProposal;
         const result = new Promise((resolve, reject) => {
@@ -121,8 +127,8 @@ export async function runDesktopWorker({ agentDir, extensionPath, systemPrompt, 
     });
     pi.registerTool({name: 'delegate_task', label: '委托子任务', executionMode: 'sequential',
       description: agent.depth === 0
-        ? 'Delegate one read-only research or reasoning task. A subagent may delegate one bounded read-only verification task. Wait for results before responding.'
-        : 'Delegate one bounded read-only verification task. The subagent cannot make changes or delegate again.',
+        ? 'Delegate a substantial, independent read-only task. Include relevant context, user constraints, deliverable and acceptance criteria in the prompt. The child receives this brief and can delegate one bounded verification. Check its answer against the returned tool evidence.'
+        : 'Delegate one bounded read-only verification task with the relevant context and acceptance criteria. The child cannot make changes or delegate again.',
       parameters: objectSchema({title: {type: 'string', maxLength: 64}, prompt: {type: 'string', maxLength: 8000}}),
       async execute(parentToolCallId, {title, prompt}, signal) {
         signal?.throwIfAborted();
@@ -165,14 +171,21 @@ export async function runDesktopWorker({ agentDir, extensionPath, systemPrompt, 
           }
           runningChildren.add(child);
           const activities = new Map();
+          const evidence = [];
           let toolFailed = false;
           unsubscribe = child.subscribe((event) => {
             if (event.type === 'tool_execution_start') {
-              activities.set(event.toolCallId, store.record(childId, event.toolName, event.args));
+              activities.set(event.toolCallId, {id: store.record(childId, event.toolName, event.args), args: event.args});
               output({kind: 'tool', toolCallId: `${childId}:${event.toolCallId}`, toolName: event.toolName, status: 'running',
                 agentId: childId, agentDepth: depth, parentAgentId: agent.id});
             } else if (event.type === 'tool_execution_end') {
-              store.result(activities.get(event.toolCallId), {content: event.result?.content, isError: event.isError});
+              const activity = activities.get(event.toolCallId);
+              if (activity) store.result(activity.id, {content: event.result?.content, isError: event.isError});
+              if (activity && evidence.length < 12) {
+                const path = activity.args?.path;
+                evidence.push({tool: event.toolName, status: event.isError ? 'failed' : 'completed',
+                  ...(event.toolName === 'read' && typeof path === 'string' ? {path: path.slice(0, 512)} : {})});
+              }
               toolFailed ||= Boolean(event.isError);
               const resultText = Array.isArray(event.result?.content)
                 ? event.result.content.filter((entry) => entry.type === 'text').map((entry) => entry.text).join('\n')
@@ -192,7 +205,7 @@ export async function runDesktopWorker({ agentDir, extensionPath, systemPrompt, 
           const result = answer.content.filter((item) => item.type === 'text').map(({text}) => text).join('\n').slice(0, 12_000);
           if (!result.trim()) throw new Error('子任务没有返回文本结果。');
           status = 'completed';
-          return toolResult({task_id: childId, title, result});
+          return toolResult({task_id: childId, title, result, evidence});
         } finally {
           signal?.removeEventListener('abort', abortChild);
           unsubscribe?.();

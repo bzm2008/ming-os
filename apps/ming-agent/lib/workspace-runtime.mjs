@@ -12,18 +12,18 @@ export function attachWorkspace(controller) {
     resolveMessage: (sessionId, messageId) => controller.getMessage(sessionId, messageId),
     hasSession: sessionId => controller.listSessions().some(({id}) => id === sessionId),
   });
-  controller.setGoalProposalHandler(({sessionId, messageId, title, condition, repeat, steps}) =>
-    workspace.proposeGoal({sourceSessionId: sessionId, sourceMessageId: messageId, title, condition, repeat, steps}));
+  controller.setGoalProposalHandler(({sessionId, messageId, title, condition, dueAt, repeat, steps}) =>
+    workspace.proposeGoal({sourceSessionId: sessionId, sourceMessageId: messageId, title, condition, dueAt, repeat, steps}));
   const setReaction = (payload, actor) => {
     const snapshot = reactions.set({ ...payload, actor });
     workspace.emit('changed', { sessionId: payload.sessionId, messageId: payload.messageId });
     return snapshot;
   };
-  controller.setContextProvider(sessionId => {
+  controller.setContextProvider((sessionId, goalId) => {
     // The desktop worker accepts 24,000 UTF-16 code units across all context sources.
     const sections = [memory.context(sessionId), reactions.context(sessionId)].filter(Boolean);
     const available = 24_000 - sections.reduce((size, section) => size + section.length + 2, 0);
-    const scoped = workspace.context(sessionId, available);
+    const scoped = workspace.context(sessionId, available, goalId);
     return [scoped, ...sections].filter(Boolean).join('\n\n');
   });
   controller.setReactionHandler((sessionId, { messageId, emoji, present }) => {

@@ -187,6 +187,9 @@ test('goal proposals stay inactive until confirmed and persist step progress', a
   assert.equal(proposal.status, 'proposed');
   assert.equal(proposal.steps.length, 2);
   assert.deepEqual(store.goals().map(goal => goal.status), ['proposed']);
+  assert.throws(() => store.queueGoal({id: proposal.id}), /确认/u);
+  assert.throws(() => store.goalStatus({id: proposal.id, status: 'active'}), /确认/u);
+  assert.throws(() => store.saveGoal({id: proposal.id, title: proposal.title, condition: proposal.condition}), /确认/u);
   const confirmed = store.confirmGoal({id: proposal.id});
   assert.equal(confirmed.status, 'active');
   store.updateGoalStep({id: proposal.id, stepId: proposal.steps[0].id, status: 'completed'});
@@ -205,7 +208,65 @@ test('recurring goal proposals schedule their first run one cadence later and ca
   assert.equal(Date.parse(proposal.dueAt), now() + 7 * 86_400_000);
   assert.deepEqual(store.dismissGoal({id: proposal.id}), {id: proposal.id, status: 'cancelled'});
   assert.throws(() => store.confirmGoal({id: proposal.id}), /不存在或已经处理/u);
+  assert.throws(() => store.queueGoal({id: proposal.id}), /确认/u);
   await store.close();
+});
+
+test('scheduled runs receive only their own goal progress and previous result after reopening', async () => {
+  const {open, controller, now, advance} = fixture();
+  let store = open();
+  try {
+    const session = store.mainId();
+    const otherSession = controller.createSession().id;
+    store.saveGoal({title: '另一个会话的目标', condition: 'PRIVATE-OTHER-GOAL', sourceSessionId: otherSession});
+    const goal = store.proposeGoal({title: '每日报告', condition: '跟踪每日报告',
+      dueAt: new Date(now()).toISOString(), repeat: 'daily', steps: ['核对来源', '归档结果'], sourceSessionId: session});
+    store.confirmGoal({id: goal.id});
+    store.updateGoalStep({id: goal.id, stepId: goal.steps[0].id, status: 'completed'});
+    const contexts = [];
+    controller.dispatchGoal = async (id, _prompt, {source}) => {
+      contexts.push(store.context(id, 1500, source.id));
+      return {status: 'completed', runId: randomUUID()};
+    };
+    controller.getRunReply = (id, _runId) => {
+      assert.equal(id, session);
+      return {status: 'completed', text: '上次核对的数据摘要。'};
+    };
+    await store.tick();
+    assert.match(contexts[0], /核对来源.*completed/u);
+    assert.match(contexts[0], /归档结果.*pending/u);
+    assert.doesNotMatch(contexts[0], /上次核对|PRIVATE-OTHER-GOAL/u);
+    await store.close();
+    store = open();
+    advance(86_400_000);
+    await store.tick();
+    assert.match(contexts[1], /上次核对的数据摘要/u);
+    assert.doesNotMatch(store.context(otherSession, 1500, goal.id), /每日报告|上次核对/u);
+    const chatContext = store.context(session, 1500);
+    assert.match(chatContext, /每日报告.*跟踪每日报告/u);
+    assert.doesNotMatch(chatContext, /上次核对|PRIVATE-OTHER-GOAL/u);
+    assert.match(store.context(otherSession, 1500), /PRIVATE-OTHER-GOAL/u);
+    assert.equal(store.context(session, 10, goal.id), '');
+  } finally {
+    await store.close();
+  }
+});
+
+test('a one-time run does not complete a confirmed goal with outstanding steps', async () => {
+  const {open, now} = fixture();
+  const store = open();
+  try {
+    const goal = store.proposeGoal({title: '一次检查', condition: '检查归档',
+      dueAt: new Date(now()).toISOString(), steps: ['取得完整材料']});
+    store.confirmGoal({id: goal.id});
+    await store.tick();
+    const updated = store.goals().find(entry => entry.id === goal.id);
+    assert.equal(updated.status, 'active');
+    assert.equal(updated.steps[0].status, 'pending');
+    assert.equal(updated.dueAt, null);
+  } finally {
+    await store.close();
+  }
 });
 
 test('a running goal records a timeout terminal state when its execution exceeds the deadline', async () => {

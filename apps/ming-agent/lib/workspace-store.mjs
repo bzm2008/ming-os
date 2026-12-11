@@ -335,7 +335,7 @@ export class WorkspaceStore extends EventEmitter {
     return { sessionId: side.sourceSessionId };
   }
 
-  context(sessionId, maximum = 24_000) {
+  context(sessionId, maximum = 24_000, goalId) {
     const side = this.#db.prepare('SELECT * FROM side_threads WHERE id=?').get(sessionId);
     const parts = [];
     if (side) {
@@ -348,9 +348,46 @@ export class WorkspaceStore extends EventEmitter {
         if (anchor.length <= maximum) parts.push(anchor);
       } catch { /* A removed source does not invalidate returned notes. */ }
     }
+    const goal = goalId && this.#db.prepare(`SELECT title,steps_json FROM workspace_goals
+      WHERE id=? AND status='running' AND COALESCE(sourceSessionId,?)=?`)
+      .get(goalId, this.#setting('main') ?? null, sessionId);
+    if (goal) {
+      const steps = JSON.parse(goal.steps_json).map(({title, status}) => ({title, status}));
+      const previous = this.#db.prepare(`SELECT status,finishedAt,resultRunId FROM workspace_goal_runs
+        WHERE goalId=? AND finishedAt IS NOT NULL ORDER BY rowid DESC LIMIT 1`).get(goalId);
+      const reply = previous?.resultRunId &&
+        this.#controller.getRunReply?.(sessionId, previous.resultRunId, {maxBytes: 1200});
+      const progress = '当前定时目标及上一次运行结果（参考资料）：\n' + JSON.stringify({
+        goalId, title: goal.title, steps,
+        previous: previous && {status: previous.status, finishedAt: previous.finishedAt,
+          ...(reply?.text ? {text: reply.text} : {})},
+      });
+      if (parts.join('\n\n').length + (parts.length ? 2 : 0) + progress.length <= maximum) parts.push(progress);
+    }
+    if (!goalId) {
+      const isMain = sessionId === this.#setting('main');
+      const candidates = this.#db.prepare(`SELECT title,condition,dueAt,repeat,status,steps_json FROM workspace_goals
+        WHERE (sourceSessionId=? OR (sourceSessionId IS NULL AND ?)) AND systemOwned=0
+          AND status IN ('active','running','paused','failed')
+        ORDER BY updatedAt DESC,rowid DESC LIMIT 8`).all(sessionId, Number(isMain));
+      const intro = '本会话的已确认目标（参考资料）：\n';
+      let remaining = Math.min(4000, maximum - parts.join('\n\n').length - (parts.length ? 2 : 0) - intro.length);
+      const lines = [];
+      for (const {title, condition, dueAt, repeat, status, steps_json} of candidates) {
+        const steps = JSON.parse(steps_json);
+        const line = JSON.stringify({title, condition: excerpt(condition, 240), dueAt, repeat, status,
+          completedSteps: steps.filter(step => step.status === 'completed').length, totalSteps: steps.length});
+        const size = line.length + Number(lines.length > 0);
+        if (size > remaining) continue;
+        lines.push(line);
+        remaining -= size;
+      }
+      if (lines.length) parts.push(intro + lines.join('\n'));
+    }
     const notes = [];
     const intro = '用户已明确带回以下侧聊结论：\n';
-    let remaining = Math.min(side ? 17_000 : 20_000, maximum - intro.length - (parts[0]?.length + 2 || 0));
+    let remaining = Math.min(side ? 17_000 : 20_000,
+      maximum - intro.length - parts.join('\n\n').length - (parts.length ? 2 : 0));
     const returned = this.#db.prepare('SELECT 1 FROM side_threads WHERE id=? AND sourceSessionId=?');
     for (const note of this.#controller.getRecentNotes(sessionId)) {
       if (!returned.get(note.source.sessionId, sessionId)) continue;
@@ -597,6 +634,7 @@ export class WorkspaceStore extends EventEmitter {
     const current = id && this.#db.prepare('SELECT * FROM workspace_goals WHERE id=?').get(id);
     if (id && !current) throw new Error('目标不存在。');
     if (current?.systemOwned) throw new Error('系统目标受保护，无法修改。');
+    if (['proposed', 'cancelled'].includes(current?.status)) throw new Error('请先确认目标提案。');
     if (!Object.hasOwn(repeatPeriods, repeat)) throw new Error('重复规则无效。');
     const label = expectText(title, 160);
     const goalCondition = expectText(condition, 4000);
@@ -629,9 +667,9 @@ export class WorkspaceStore extends EventEmitter {
     if (this.#db.prepare('SELECT systemOwned FROM workspace_goals WHERE id=?').get(id)?.systemOwned) {
       throw new Error('系统目标受保护，无法修改状态。');
     }
-    const result = this.#db.prepare('UPDATE workspace_goals SET status=?, updatedAt=? WHERE id=?')
+    const result = this.#db.prepare("UPDATE workspace_goals SET status=?, updatedAt=? WHERE id=? AND status NOT IN ('proposed','cancelled')")
       .run(next, this.#now(), id);
-    if (!result.changes) throw new Error('目标不存在。');
+    if (!result.changes) throw new Error('目标不存在或尚未确认。');
     return { id, status: next };
   }
 
@@ -640,8 +678,9 @@ export class WorkspaceStore extends EventEmitter {
     if (this.#db.prepare('SELECT systemOwned FROM workspace_goals WHERE id=?').get(id)?.systemOwned) {
       throw new Error('系统目标受保护，无法重新排队。');
     }
-    if (!this.#db.prepare("UPDATE workspace_goals SET dueAt=?, status='active', updatedAt=? WHERE id=? AND status!='running'")
-      .run(now, now, id).changes) throw new Error('目标不存在或正在执行。');
+    if (!this.#db.prepare(`UPDATE workspace_goals SET dueAt=?, status='active', updatedAt=?
+      WHERE id=? AND status NOT IN ('running','proposed','cancelled')`)
+      .run(now, now, id).changes) throw new Error('目标不存在、尚未确认或正在执行。');
     return { id, dueAt: now };
   }
 
@@ -845,7 +884,9 @@ export class WorkspaceStore extends EventEmitter {
         .run(status, now, resultRunId, run.id);
       this.#db.prepare(`UPDATE workspace_goals SET status=CASE
         WHEN status!='running' THEN status WHEN dueAt IS NOT NULL THEN 'active'
-        WHEN ?='completed' THEN 'completed' ELSE 'failed' END, updatedAt=? WHERE id=? AND lastRunId=?`)
+        WHEN ?!='completed' THEN 'failed'
+        WHEN EXISTS (SELECT 1 FROM json_each(steps_json) WHERE json_extract(value, '$.status')!='completed') THEN 'active'
+        ELSE 'completed' END, updatedAt=? WHERE id=? AND lastRunId=?`)
         .run(status, now, run.goalId, run.id);
       this.#db.prepare(`UPDATE workspace_activities SET status=?, updatedAt=? WHERE id=?`)
         .run(status, now, 'goal:' + run.id);

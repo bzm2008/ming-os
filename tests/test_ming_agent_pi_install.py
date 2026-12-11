@@ -38,7 +38,8 @@ def assistant_installer(tmp_path):
     for name in ("bin", "lib", ".pi", "app-editor", "app-chat"):
         (source / name).mkdir(parents=True)
     for name in ("package.json", "mobile-server.py", "bin/pi", "app-editor/package.json",
-                 WORKSPACE_TICK, WORKSPACE_STORE, SCA_ACCOUNT, FEED_RUNTIME, SEARCH_TOOL):
+                 WORKSPACE_TICK, WORKSPACE_STORE, SCA_ACCOUNT, FEED_RUNTIME, SEARCH_TOOL,
+                 "lib/office-export.mjs", ".pi/extensions/ming-office.ts", "office/ming-export.py"):
         fixture = source / name
         fixture.parent.mkdir(parents=True, exist_ok=True)
         fixture.write_text("fixture\n")
@@ -70,6 +71,11 @@ def assistant_installer(tmp_path):
         return script
 
     (tree / "modules").mkdir()
+    (source / "bin/stage-office.sh").write_text(
+        'mkdir -p "$2/vendor/pptx"\n'
+        'cp "$1/ming-export.py" "$2/"\n'
+        'touch "$2/vendor/pptx/__init__.py"\n'
+    )
     service_module = ROOT.parents[1] / "modules/09_ai_services.sh"
     (tree / "modules" / service_module.name).write_text(redirect_install(service_module))
     for name in ("ming-ai", "ming-sentinel"):
@@ -115,6 +121,8 @@ def test_system_install_copies_native_assistant_and_registers_launcher(staged_as
     for name in (*CHAT_ARTIFACTS, "example.test.mjs", "assets/example.spec.css"):
         assert not (chat / name).exists()
     assert (agent / "app-editor/package.json").is_file()
+    assert (agent / "office/ming-export.py").is_file()
+    assert (agent / "office/vendor/pptx/__init__.py").is_file()
     for name in ("node_modules", "dist"):
         assert not (agent / "app-editor" / name).exists()
     local_bin = staged_assistant / "usr/local/bin"
@@ -140,7 +148,7 @@ def test_image_desktop_installer_leaves_service_installation_to_module_09(assist
     assert not (rootfs / "usr/local/lib/ming-os/ming-sentinel").exists()
 
 
-@pytest.mark.parametrize("missing", (WORKSPACE_TICK, WORKSPACE_STORE, SCA_ACCOUNT, FEED_RUNTIME, SEARCH_TOOL,
+@pytest.mark.parametrize("missing", (WORKSPACE_TICK, WORKSPACE_STORE, SCA_ACCOUNT, FEED_RUNTIME, SEARCH_TOOL, "bin/stage-office.sh",
                                       "app-chat/reactions.mjs", "app-chat/pet.mjs", "app-chat/" + ICON))
 def test_installer_preflight_rejects_missing_runtime_before_install(assistant_installer, missing):
     rootfs, source, run = assistant_installer
@@ -234,6 +242,8 @@ def test_build_stages_and_hashes_only_shipping_chat_files(tmp_path):
     lib.mkdir()
     runtime_paths = [chat / name for name in (*CHAT_FILES, *OPTIONAL_CHAT_FILES)]
     runtime_paths.extend(source / agent / name for name in (WORKSPACE_TICK, WORKSPACE_STORE))
+    (source / agent / "office").mkdir()
+    runtime_paths.append(source / agent / "office/ming-export.py")
     for path in runtime_paths:
         path.write_text("runtime asset\n")
     for name in CHAT_ARTIFACTS:
@@ -285,6 +295,7 @@ source_tree_sha256() {{ printf fixture; }}
     assert not (staged_chat / "assets/tests").exists()
     assert not (staged_chat / "dist").exists()
     assert (staged_chat.parent / WORKSPACE_TICK).is_file()
+    assert (staged_chat.parent / "office/ming-export.py").is_file()
     before = run("build_inputs_sha256")
     assert before.returncode == 0, before.stderr
     local_test.write_text("changed local test\n")

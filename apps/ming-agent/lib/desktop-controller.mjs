@@ -14,13 +14,14 @@ import { isPrivateFile } from './private-path.mjs';
 import { TaskStore } from './tasks.mjs';
 import { desktopFailureMessage } from './desktop-errors.mjs';
 import { papyrusToolNames } from './papyrus.mjs';
+import { officeTools } from './office-export.mjs';
 
 const launcher = fileURLToPath(new URL('../bin/pi', import.meta.url));
 const windowsLauncher = fileURLToPath(new URL('../bin/launch.mjs', import.meta.url));
 const terminalStatuses = ['completed', 'failed', 'stopped'];
 const tools = new Set(['create_app', 'delete_app', 'delegate_task', 'edit_app', 'get_task_status', 'list_apps', 'list_tasks',
   'preview_app', 'propose_goal', 'read', 'react_to_message', 'rerun_task', 'search_web']);
-for (const name of [...papyrusToolNames, ...browserToolNames]) tools.add(name);
+for (const name of [...Object.values(officeTools), ...papyrusToolNames, ...browserToolNames]) tools.add(name);
 const toolCallPattern = /^[a-zA-Z0-9_.|:-]{1,512}$/;
 
 function agentFields(agentId, agentDepth, parentAgentId) {
@@ -103,13 +104,13 @@ export class DesktopController extends EventEmitter {
         json_extract(payload, '$.runId')=? AND json_extract(payload, '$.taskGroup')='child' ORDER BY seq`)
         .all(active.session_id, active.run_id);
       for (const {payload} of events) {
-        const {taskId, title, status} = JSON.parse(payload);
-        if (status === 'running') tasks.set(taskId, title);
-        else tasks.delete(taskId);
+        const {seq, sessionId, runId, ...task} = JSON.parse(payload);
+        if (task.status === 'running') tasks.set(task.taskId, task);
+        else tasks.delete(task.taskId);
       }
-      for (const [taskId, title] of tasks) {
-        this.#insert(active.session_id, active.run_id, {kind: 'task', taskGroup: 'child', taskId,
-          parentTaskId: active.run_id, title, status: 'failed'});
+      for (const task of tasks.values()) {
+        this.#insert(active.session_id, active.run_id, {...task,
+          parentTaskId: task.parentTaskId ?? active.run_id, status: 'failed'});
       }
       if (run && (run.kind === 'goal' || run.queued)) this.#insert(active.session_id, active.run_id, this.#taskEvent(run, 'failed'));
       this.#insert(active.session_id, active.run_id, {kind: 'end', status: 'failed', detail: '上次运行意外结束。'});
@@ -497,7 +498,8 @@ export class DesktopController extends EventEmitter {
         return;
       }
       const {startScaProvider} = await import('./sca-provider.mjs');
-      const context = await this.#contextProvider(run.sessionId);
+      const goalId = run.kind === 'goal' && run.source ? JSON.parse(run.source).id : undefined;
+      const context = await this.#contextProvider(run.sessionId, goalId);
       provider = await startScaProvider();
       signal.throwIfAborted();
       const env = {...process.env, MING_AGENT_DESKTOP_SESSION: run.sessionId, MING_AGENT_DESKTOP_RUN: run.id,
@@ -570,11 +572,12 @@ export class DesktopController extends EventEmitter {
         try {
           if (!this.#goalProposalHandler || !run.message_id) throw new Error('无法保存目标提案。');
           const goal = await this.#goalProposalHandler({sessionId: run.sessionId, messageId: run.message_id,
-            title: event.title, condition: event.condition, repeat: event.repeat, steps: event.steps});
+            title: event.title, condition: event.condition, dueAt: event.dueAt, repeat: event.repeat, steps: event.steps});
           this.#record(run, {kind: 'goal-proposal', goalId: goal.id, title: goal.title, condition: goal.condition,
-            repeat: goal.repeat, steps: goal.steps, status: goal.status});
+            dueAt: goal.dueAt, repeat: goal.repeat, steps: goal.steps, status: goal.status});
           send({type: 'goal-proposal-result', requestId: event.requestId,
-            goal: {id: goal.id, title: goal.title, status: goal.status, message: '目标提案已保存，等待用户确认。'}});
+            goal: {id: goal.id, title: goal.title, dueAt: goal.dueAt, repeat: goal.repeat,
+              status: goal.status, message: '目标提案已保存，等待用户确认。'}});
         } catch (error) {
           send({type: 'goal-proposal-result', requestId: event.requestId,
             error: String(error?.message || '无法保存目标提案。').slice(0, 300)});

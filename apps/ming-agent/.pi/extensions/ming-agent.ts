@@ -5,6 +5,7 @@ import mobile from './ming-mobile.ts';
 import apps from './ming-apps.ts';
 import search from './ming-search.ts';
 import papyrus from './ming-papyrus.ts';
+import office from './ming-office.ts';
 import { permissionGate } from '../../lib/permissions.mjs';
 
 export default function (pi: ExtensionAPI) {
@@ -23,5 +24,6 @@ export default function (pi: ExtensionAPI) {
   mobile(pi);
   apps(pi, gate);
   search(pi);
+  office(pi);
   papyrus(pi);
 }
