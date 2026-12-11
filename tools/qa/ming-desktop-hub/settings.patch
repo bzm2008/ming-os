@@ -1,0 +1,929 @@
+--- a/assets/ming-settings.py
++++ b/assets/ming-settings.py
+@@ -792,18 +792,82 @@
+ 
+ PAGE_ALIASES = {
+     "home": "常用操作",
+-    "account": "账户",
+-    "network": "网络与蓝牙",
++    "account": "账户", "accounts": "账户", "scallion": "账户",
++    "security": "安全", "privacy": "安全",
++    "network": "网络与蓝牙", "wifi": "网络与蓝牙", "bluetooth": "网络与蓝牙",
++    "sound": "声音", "audio": "声音",
+     "storage": "存储",
+-    "appearance": "外观与指针",
++    "appearance": "外观与指针", "wallpaper": "外观与指针", "pointer": "外观与指针",
++    "desktop": "桌面与程序坞", "dock": "桌面与程序坞",
++    "notifications": "通知", "notification": "通知",
++    "general": "通用", "time": "通用", "date": "通用", "power": "通用",
++    "apps": "默认应用", "default-apps": "默认应用", "default-browser": "默认应用",
+     "update": "系统更新",
+-    "display": "显示与无障碍",
++    "display": "显示与无障碍", "accessibility": "显示与无障碍",
+     "care": "关怀模式",
+-    "advanced": "高级设置",
++    "advanced": "高级设置", "input": "高级设置",
+     "hardware": "硬件与诊断",
+     "restore": "系统还原",
+ }
+ 
++SETTINGS_GROUPS = {
++    "": ("常用操作",),
++    "连接与设备": ("网络与蓝牙", "声音", "显示与无障碍", "存储"),
++    "桌面与体验": ("外观与指针", "桌面与程序坞", "通知", "关怀模式"),
++    "系统与隐私": (
++        "通用", "账户", "安全", "默认应用", "系统更新", "高级设置", "硬件与诊断", "系统还原",
++    ),
++}
++
++SETTINGS_KEYWORDS = {
++    "常用操作": "首页 快速入口",
++    "网络与蓝牙": "无线 有线 无线网络 网线 WLAN Wi-Fi 互联网 网络连接 网卡 DNS 蓝牙设备",
++    "声音": "音量 音频 扬声器 耳机 麦克风 声卡 播放 录音 通话 输入 输出 HDMI USB",
++    "显示与无障碍": "显示器 分辨率 更新率 刷新率 屏幕 方向 缩放 界面大小 大字 适老",
++    "存储": "磁盘 分区 空间 硬盘 磁盘空间",
++    "外观与指针": "主题 浅色 深色 暗色 夜间 壁纸 背景 字体 指针 光标 鼠标 触控板 滚动",
++    "桌面与程序坞": "窗口 聚焦 合成器 任务栏 程序坞 图标 隐藏 放大 动效 动态效果",
++    "通知": "免打扰 消息提醒 历史",
++    "关怀模式": "老人 大字体 简化",
++    "通用": "日期 时间同步 自动校时 网络校时 电源 合盖 挂起 休眠",
++    "账户": "登录 登录账户 管理员 密码 本机密码 Scallion AI",
++    "安全": "隐私 防火墙 验证 权限",
++    "默认应用": "默认浏览器 网页浏览器 邮件 文件管理器 自启动 自动启动 登录项 开机启动",
++    "系统更新": "OTA 升级 版本 更新 检查更新",
++    "高级设置": "输入法 拼音 中州韵 Fcitx Rime 兼容性 窗口修复",
++    "硬件与诊断": "驱动 显卡 打印 设备 修复 运行状态 诊断日志",
++    "系统还原": "还原 备份 恢复 系统恢复",
++}
++
++
++def settings_page_title(value):
++    name = (value or "").strip()
++    canonical = PAGE_ALIASES.get(name.casefold(), name)
++    return canonical if canonical in SETTINGS_KEYWORDS else None
++
++
++def settings_search(query):
++    words = re.findall(r"[^\W_]+", (query or "").casefold())
++    terms = {
++        title: " ".join((title, keywords, *(key for key, page in PAGE_ALIASES.items() if page == title)))
++        for title, keywords in SETTINGS_KEYWORDS.items()
++    }
++    if not words:
++        return tuple(terms) if not (query or "").strip() else ()
++    compact_query = "".join(words)
++    def match(item):
++        title, indexed = item
++        if all(word in indexed.casefold() for word in words):
++            is_title = compact_query == title.casefold()
++            is_alias = any(compact_query == re.sub(r"[^\w]", "", key.casefold())
++                           for key, page in PAGE_ALIASES.items() if page == title)
++            return (0 if is_title or is_alias else 1, title not in compact_query)
++        return None
++    ranked = [(score, title) for title, indexed in terms.items()
++              if (score := match((title, indexed))) is not None]
++    ranked.sort(key=lambda entry: entry[0])  # retain section order on ties
++    return tuple(title for _score, title in ranked)
++
+ 
+ class MingSettings(Adw.ApplicationWindow):
+     def __init__(self, app, initial_page=None):
+@@ -836,9 +900,7 @@
+         self.split = Adw.NavigationSplitView()
+         self.split.set_hexpand(True)
+         self.split.set_vexpand(True)
+-        self.split.set_collapsed(window_width < 760)
+         self.set_content(self.split)
+-        self.connect("notify::width", self.on_window_width_changed)
+ 
+         # 左侧：分类列表
+         sidebar_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+@@ -848,13 +910,37 @@
+         sb_header.set_title_widget(sb_title)
+         sidebar_box.append(sb_header)
+ 
++        self.search_entry = Gtk.SearchEntry(placeholder_text="搜索设置")
++        self.search_entry.update_property([Gtk.AccessibleProperty.LABEL], ["搜索设置"])
++        self.search_entry.add_css_class("ming-settings-search")
++        self.search_entry.connect("search-changed", self.on_settings_search)
++        self.search_entry.connect("activate", self.on_search_activate)
++        self.search_entry.connect("stop-search", self.on_search_stop)
++        sidebar_box.append(self.search_entry)
++        self.search_matches = frozenset(settings_search(""))
++
+         self.nav_list = Gtk.ListBox()
+         self.nav_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+         self.nav_list.add_css_class("navigation-sidebar")
+         self.nav_list.connect("row-selected", self.on_nav_selected)
++        self.nav_list.connect("row-activated", self.on_nav_activated)
++        self.nav_list.set_activate_on_single_click(True)
++        self.nav_list.set_header_func(self.set_nav_header)
++        self.nav_list.set_filter_func(lambda row, *_args: row.page_title in self.search_matches)
+         self.nav_list.set_size_request(212, -1)
+-        self.nav_list.set_vexpand(True)
+-        sidebar_box.append(self.nav_list)
++        nav_scroll = Gtk.ScrolledWindow()
++        nav_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
++        nav_scroll.set_vexpand(True)
++        nav_scroll.set_child(self.nav_list)
++        sidebar_box.append(nav_scroll)
++        self.search_empty = Gtk.Label(label="没有找到对应设置。试试“声音”“通知”或“程序坞”。", wrap=True)
++        self.search_empty.add_css_class("ming-settings-search-empty")
++        self.nav_list.set_placeholder(self.search_empty)
++
++        key_capture = Gtk.EventControllerKey()
++        key_capture.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
++        key_capture.connect("key-pressed", self.on_settings_search_shortcut)
++        self.add_controller(key_capture)
+ 
+         sidebar_page = Adw.NavigationPage(title="Ming 设置", child=sidebar_box)
+         self.split.set_sidebar(sidebar_page)
+@@ -874,27 +960,40 @@
+         c_header = Adw.HeaderBar()
+         self.content_title = Adw.WindowTitle(title="", subtitle="")
+         c_header.set_title_widget(self.content_title)
++        self.search_button = Gtk.Button.new_from_icon_name("system-search-symbolic")
++        self.search_button.set_tooltip_text("搜索设置（Ctrl+F）")
++        self.search_button.update_property([Gtk.AccessibleProperty.LABEL], ["打开设置搜索"])
++        self.search_button.connect("clicked", lambda _button: self.focus_settings_search())
++        c_header.pack_end(self.search_button)
+         content_box.append(c_header)
+         content_box.append(self.content_stack)
+         content_page = Adw.NavigationPage(title="设置", child=content_box)
+         self.split.set_content(content_page)
+ 
+         # 注册分类页（图标, 标题, 构建函数）
+-        self.pages = [
++        catalog = [
+             ("view-grid-symbolic", "常用操作", self.build_home),
+-            ("avatar-default-symbolic", "账户", self.build_account),
+-            ("security-high-symbolic", "安全", self.build_security),
+             ("network-wireless-symbolic", "网络与蓝牙", self.build_network),
++            ("audio-volume-high-symbolic", "声音", self.build_sound),
++            ("preferences-desktop-display-symbolic", "显示与无障碍", self.build_display),
+             ("drive-harddisk-symbolic", "存储", self.build_storage),
+             ("preferences-desktop-theme-symbolic", "外观与指针", self.build_appearance_pointer),
+-            ("software-update-available-symbolic", "系统更新", self.build_update),
+-            ("preferences-desktop-display-symbolic", "显示与无障碍", self.build_display),
++            ("view-more-horizontal-symbolic", "桌面与程序坞", self.build_desktop_dock),
++            ("preferences-system-notifications-symbolic", "通知", self.build_notifications),
+             ("preferences-desktop-accessibility-symbolic", "关怀模式", self.build_care),
++            ("preferences-system-symbolic", "通用", self.build_general),
++            ("avatar-default-symbolic", "账户", self.build_account),
++            ("security-high-symbolic", "安全", self.build_security),
++            ("application-x-executable-symbolic", "默认应用", self.build_apps),
++            ("software-update-available-symbolic", "系统更新", self.build_update),
+             ("preferences-other-symbolic", "高级设置", self.build_advanced),
+             ("applications-system-symbolic", "硬件与诊断", self.build_hardware),
+             ("view-refresh-symbolic", "系统还原", self.build_restore),
+         ]
+-        for icon, title, builder in self.pages:
++        pages = {title: (icon, builder) for icon, title, builder in catalog}
++        self.page_groups = {title: group for group, titles in SETTINGS_GROUPS.items() for title in titles}
++        for title in self.page_groups:
++            icon, builder = pages[title]
+             row = Gtk.ListBoxRow()
+             row.add_css_class("ming-nav-row")
+             hb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+@@ -912,13 +1011,17 @@
+             placeholder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+             self.content_stack.add_named(placeholder, title)
+ 
+-        initial_title = PAGE_ALIASES.get(initial_page, initial_page)
+-        initial_index = next(
+-            (index for index, (_icon, title, _builder) in enumerate(self.pages) if title == initial_title),
+-            0,
+-        )
+-        self.nav_list.select_row(self.nav_list.get_row_at_index(initial_index))
+-        GLib.idle_add(self.update_responsive_layout)
++        initial_title = settings_page_title(initial_page)
++        self.nav_list.select_row(self.nav_rows[initial_title or "常用操作"])
++        if initial_title:
++            self.split.set_show_content(True)
++        # Gtk.Widget's assigned width is not a GObject property. A libadwaita
++        # breakpoint reacts to actual allocation, including resizing and scale.
++        self.set_size_request(320, 420)
++        compact = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 759px"))
++        compact.connect("apply", lambda _breakpoint: self.update_responsive_layout(True))
++        compact.connect("unapply", lambda _breakpoint: self.update_responsive_layout(False))
++        self.add_breakpoint(compact)
+ 
+     def install_css(self):
+         self.style_manager = Adw.StyleManager.get_default()
+@@ -952,6 +1055,10 @@
+             padding: __MING_SPACE_LG__ __MING_SPACE_XL__ __MING_SPACE_XL__;
+         }
+ 
++        .ming-settings-window.ming-settings-compact .ming-settings-content {
++            padding: 0;
++        }
++
+         .ming-settings-window headerbar {
+             background: __MING_SURFACE__;
+             border-bottom: 1px solid alpha(__MING_BORDER__, 0.72);
+@@ -963,6 +1070,28 @@
+             margin: __MING_SPACE_MD__;
+         }
+ 
++        .ming-settings-window .ming-settings-search {
++            margin: __MING_SPACE_SM__ __MING_SPACE_MD__;
++            min-height: __MING_CONTROL_DESKTOP__;
++        }
++
++        .ming-settings-window .ming-settings-search-empty {
++            margin: 0 __MING_SPACE_LG__ __MING_SPACE_LG__;
++            color: __MING_MUTED__;
++        }
++
++        .ming-settings-window .ming-nav-heading {
++            color: __MING_MUTED__;
++            font-size: 13px;
++            font-weight: 600;
++            margin: __MING_SPACE_MD__ __MING_SPACE_MD__ __MING_SPACE_XS__;
++        }
++
++        .ming-settings-window.ming-settings-dark .ming-nav-heading,
++        .ming-settings-window.ming-settings-dark .ming-settings-search-empty {
++            color: #B6C9BE;
++        }
++
+         .ming-settings-window row.ming-nav-row {
+             border-radius: __MING_RADIUS_CONTROL__;
+             margin: __MING_SPACE_XS__ 0;
+@@ -1031,6 +1160,7 @@
+ 
+         .ming-settings-window button:focus-visible,
+         .ming-settings-window entry:focus-visible,
++        .ming-settings-window searchentry:focus-within,
+         .ming-settings-window row:focus-visible {
+             outline: 2px solid __MING_FOCUS_RING__;
+             outline-offset: 2px;
+@@ -1108,6 +1238,7 @@
+ 
+         .ming-settings-window.ming-settings-dark button:focus-visible,
+         .ming-settings-window.ming-settings-dark entry:focus-visible,
++        .ming-settings-window.ming-settings-dark searchentry:focus-within,
+         .ming-settings-window.ming-settings-dark row:focus-visible {
+             outline-color: #9FE7D7;
+         }
+@@ -1206,6 +1337,48 @@
+         else:
+             self.remove_css_class("ming-settings-dark")
+ 
++    def set_nav_header(self, row, previous, *_args):
++        group = self.page_groups.get(row.page_title, "")
++        if not group or (previous and self.page_groups.get(previous.page_title) == group):
++            row.set_header(None)
++            return
++        label = Gtk.Label(label=group, xalign=0)
++        label.add_css_class("ming-nav-heading")
++        row.set_header(label)
++
++    def on_settings_search(self, entry):
++        query = entry.get_text().strip()
++        self.search_matches = frozenset(settings_search(query))
++        self.nav_list.invalidate_filter()
++        self.nav_list.invalidate_headers()
++
++    def on_search_activate(self, entry):
++        titles = settings_search(entry.get_text())
++        if entry.get_text().strip() and titles:
++            self.on_settings_search(entry)
++            self.navigate_to_page(titles[0])
++
++    def on_search_stop(self, entry):
++        entry.set_text("")
++        selected = self.nav_list.get_selected_row()
++        if selected:
++            selected.grab_focus()
++
++    def focus_settings_search(self):
++        self.split.set_show_content(False)
++        self.search_entry.grab_focus()
++
++    def on_settings_search_shortcut(self, _controller, key, _code, modifiers):
++        if key in (Gdk.KEY_f, Gdk.KEY_F) and modifiers & Gdk.ModifierType.CONTROL_MASK and not (
++                modifiers & (Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK)):
++            self.focus_settings_search()
++            return True
++        return False
++
++    def on_nav_activated(self, _listbox, row):
++        self.nav_list.select_row(row)
++        self.split.set_show_content(True)
++
+     def on_nav_selected(self, listbox, row):
+         if not row:
+             return
+@@ -1224,6 +1397,7 @@
+             self.page_built.add(title)
+         self.content_stack.set_visible_child_name(title)
+         self.content_title.set_title(title)
++        self.content_title.set_subtitle(self.page_groups.get(title, ""))
+ 
+     def build_page_error_placeholder(self, title):
+         sc, box = self.page_scroller()
+@@ -1234,24 +1408,23 @@
+         box.append(status)
+         return sc
+ 
+-    def on_window_width_changed(self, *_args):
+-        self.update_responsive_layout()
+-
+-    def update_responsive_layout(self):
+-        width = self.get_width()
+-        if width <= 0:
+-            width = self.get_default_size()[0]
+-        self.split.set_collapsed(width < 760)
+-        self.nav_list.set_size_request(188 if width < 900 else 212, -1)
+-        return False
++    def update_responsive_layout(self, compact):
++        self.split.set_collapsed(compact)
++        if compact:
++            self.add_css_class("ming-settings-compact")
++        else:
++            self.remove_css_class("ming-settings-compact")
+ 
+     def navigate_to_page(self, title):
+         """Open one existing settings page without duplicating its controls."""
+-        row = self.nav_rows.get(title)
++        row = self.nav_rows.get(settings_page_title(title))
+         if row is None:
+             self.toast("该设置页面暂不可用。", "warning")
+             return
+-        self.nav_list.select_row(row)
++        if row.page_title not in self.search_matches:
++            self.search_entry.set_text("")
++            self.on_settings_search(self.search_entry)
++        self.on_nav_activated(self.nav_list, row)
+ 
+     def on_close_request(self, _window):
+         self.hardware_probe_state.invalidate()
+@@ -1606,12 +1779,17 @@
+         actions.add(self.button_row("换壁纸", "选择主题、字体大小和内置壁纸。", appearance))
+ 
+         audio = Gtk.Button(label="打开声音")
+-        audio.connect("clicked", lambda _button: self.navigate_to_page("高级设置"))
+-        actions.add(self.button_row("修复声音", "选择输出设备或运行声音播放修复。", audio))
++        audio.connect("clicked", lambda _button: self.navigate_to_page("声音"))
++        actions.add(self.button_row("声音与麦克风", "选择输入输出设备，或检查播放和录音。", audio))
++
++        dock = Gtk.Button(label="打开桌面设置")
++        dock.connect("clicked", lambda _button: self.navigate_to_page("桌面与程序坞"))
++        actions.add(self.button_row("整理桌面与程序坞", "设置窗口、图标、显示和隐藏方式。", dock))
+ 
+         account = Gtk.Button(label="打开账户")
+         account.connect("clicked", lambda _button: self.navigate_to_page("账户"))
+-        actions.add(self.button_row("重设密码", "设置本机管理员密码，用于安装软件和系统操作。", account))
++        actions.add(self.button_row(
++            "管理账户", "查看本机账户、修改管理员密码或管理 Scallion 账户。", account))
+         return sc
+ 
+     def build_account(self):
+@@ -1927,17 +2105,6 @@
+         sc, box = self.page_scroller()
+         self.network_page = sc
+ 
+-        time_grp = Adw.PreferencesGroup(
+-            title="时间同步", description="联网后会自动校时；不会改动您选择的时区。")
+-        self.time_sync_row = Adw.ActionRow(
+-            title="正在读取校时状态", subtitle="正在确认网络与系统校时服务...")
+-        self.time_sync_retry_btn = Gtk.Button(label="立即重试")
+-        self.time_sync_retry_btn.set_valign(Gtk.Align.CENTER)
+-        self.time_sync_retry_btn.connect("clicked", self.on_time_sync_retry)
+-        self.time_sync_row.add_suffix(self.time_sync_retry_btn)
+-        time_grp.add(self.time_sync_row)
+-        box.append(time_grp)
+-
+         ethernet_grp = Adw.PreferencesGroup(
+             title="有线网络", description="只检测和修复指定有线接口，不重启整个 NetworkManager。")
+         self.ethernet_status_row = Adw.ActionRow(
+@@ -2024,7 +2191,6 @@
+         GLib.idle_add(self.on_wifi_status_refresh, None)
+         GLib.idle_add(self.refresh_ethernet_status)
+         GLib.idle_add(self.refresh_bluetooth_status)
+-        GLib.idle_add(self.refresh_time_sync_status)
+ 
+         def wifi_radio_done(rc, output, _error):
+             if rc == 0:
+@@ -2069,7 +2235,7 @@
+         def done(status, error):
+             if not self.time_sync_probe_state.accept(generation):
+                 return False
+-            if self.network_page.get_root() is not self:
++            if self.general_page.get_root() is not self:
+                 return False
+             self.time_sync_retry_btn.set_sensitive(True)
+             snapshot = status or {"state": "failed", "error": error or "无法读取校时状态。"}
+@@ -2084,7 +2250,7 @@
+         self.time_sync_row.set_subtitle("此操作在后台进行，不会阻塞设置或改变时区。")
+ 
+         def done(rc, _output, error):
+-            if self.network_page.get_root() is not self:
++            if self.general_page.get_root() is not self:
+                 return False
+             if rc != 0:
+                 self.time_sync_retry_btn.set_sensitive(True)
+@@ -3841,52 +4007,20 @@
+ 
+         run_capture_async([generator], timeout=30, on_done=done)
+ 
+-    # ---- 6. 高级设置：只展示 Ming 桌面仍然支持的有效选项 ----
+-    def build_advanced(self):
++    def build_general(self):
+         sc, box = self.page_scroller()
+-        self.advanced_page = sc
+-
+-        intro = Adw.PreferencesGroup(
+-            title="Ming 高级设置",
+-            description="这些选项直接控制 Ming 桌面当前使用的后端，并在写入后检查是否真正生效。")
+-        box.append(intro)
+-        intro.add(Adw.ActionRow(
+-            title="兼容模式说明",
+-            subtitle="原生 Xfce 面板、桌面图标和工作区设置已由 Ming 桌面接管，因此不再显示无效的 Xfce 设置入口。"))
+-
+-        input_grp = Adw.PreferencesGroup(
+-            title="输入法",
+-            description="默认使用 Fcitx5。可直接切换拼音和中州韵，切换结果会读回确认。")
+-        box.append(input_grp)
+-        self.input_method_status_row = Adw.ActionRow(
+-            title="正在读取输入法状态", subtitle="正在检查 Fcitx5 和 Rime...")
+-        input_grp.add(self.input_method_status_row)
+-        pinyin_button = Gtk.Button(label="拼音")
+-        rime_button = Gtk.Button(label="中州韵（Rime）")
+-        config_button = Gtk.Button(label="输入法设置")
+-        pinyin_button.connect("clicked", self.set_input_method_engine, "pinyin")
+-        rime_button.connect("clicked", self.set_input_method_engine, "rime")
+-        config_button.connect("clicked", self.open_input_method_settings)
+-        input_grp.add(self.button_row("切换输入法", "拼音适合普通中文输入，Rime 适合自定义词库。", pinyin_button))
+-        input_grp.add(self.button_row("切换输入法", "需要扩展词库时选择中州韵；组件未就绪会明确提示。", rime_button))
+-        input_grp.add(self.button_row("高级输入法设置", "打开 Fcitx5 图形配置工具，不再误报已成功启动的窗口。", config_button))
+-        self.refresh_input_method_status()
++        self.general_page = sc
+ 
+-        window_grp = Adw.PreferencesGroup(title="窗口行为")
+-        box.append(window_grp)
+-        window_grp.add(self.backend_combo_row(
+-            "窗口聚焦方式", "单击更适合触屏；跟随鼠标适合传统桌面。",
+-            "focus_mode", ["单击聚焦", "跟随鼠标"], ["click", "follows"]))
+-        window_grp.add(self.backend_scale_row(
+-            "窗口自动置顶延迟", "仅在跟随鼠标模式下生效，单位毫秒。",
+-            "window_raise_delay", 0, 2000, 100, 250))
+-        window_grp.add(self.backend_switch_row(
+-            "减少动态效果", "关闭抽屉、应用启动和小组件的动态过渡。",
+-            "reduced_motion", False))
+-        window_grp.add(self.backend_combo_row(
+-            "合成器模式", "自动模式优先；老显卡或虚拟机可选择软件模式。",
+-            "compositor_profile", ["自动", "软件兼容", "关闭"],
+-            ["auto", "software", "off"]))
++        time_grp = Adw.PreferencesGroup(
++            title="时间同步", description="联网后会自动校时；不会改动您选择的时区。")
++        self.time_sync_row = Adw.ActionRow(
++            title="正在读取校时状态", subtitle="正在确认网络与系统校时服务...")
++        self.time_sync_retry_btn = Gtk.Button(label="立即重试")
++        self.time_sync_retry_btn.set_valign(Gtk.Align.CENTER)
++        self.time_sync_retry_btn.connect("clicked", self.on_time_sync_retry)
++        self.time_sync_row.add_suffix(self.time_sync_retry_btn)
++        time_grp.add(self.time_sync_row)
++        box.append(time_grp)
+ 
+         power_grp = Adw.PreferencesGroup(title="电源策略")
+         box.append(power_grp)
+@@ -3895,6 +4029,13 @@
+             "lid_close_action", ["不执行操作", "挂起", "休眠"],
+             ["nothing", "suspend", "hibernate"], default_index=1))
+ 
++        GLib.idle_add(self.refresh_time_sync_status)
++        return sc
++
++    def build_sound(self):
++        sc, box = self.page_scroller()
++        self.sound_page = sc
++
+         audio_grp = Adw.PreferencesGroup(
+             title="声音设备",
+             description="选择声音从主板模拟输出、HDMI、蓝牙或 USB 输出；手动选择不会被自动修复覆盖。")
+@@ -3940,19 +4081,10 @@
+             "三秒麦克风测试", "录制 3 秒并仅报告是否检测到有效声音数据。", self.audio_test_button))
+         GLib.idle_add(self.refresh_audio_output_devices)
+         GLib.idle_add(self.refresh_call_audio_status)
++        return sc
+ 
+-        defaults_grp = Adw.PreferencesGroup(
+-            title="默认应用", description="仅显示已安装且声明支持对应用途的应用。")
+-        box.append(defaults_grp)
+-        defaults_grp.add(self.backend_collection_row(
+-            "网页浏览器", "用于网页链接。",
+-            ["default-app", "list", "browser"], ["default-app", "set", "browser"]))
+-        defaults_grp.add(self.backend_collection_row(
+-            "邮件应用", "用于电子邮件链接。",
+-            ["default-app", "list", "mail"], ["default-app", "set", "mail"]))
+-        defaults_grp.add(self.backend_collection_row(
+-            "文件管理器", "用于文件夹和磁盘位置。",
+-            ["default-app", "list", "files"], ["default-app", "set", "files"]))
++    def build_desktop_dock(self):
++        sc, box = self.page_scroller()
+ 
+         dock_grp = Adw.PreferencesGroup(title="Ming 程序坞")
+         box.append(dock_grp)
+@@ -3995,6 +4127,26 @@
+             "dock_hide_mode", ["始终显示", "智能隐藏", "自动隐藏"],
+             ["never", "intellihide", "autohide"]))
+ 
++        window_grp = Adw.PreferencesGroup(title="窗口行为")
++        box.append(window_grp)
++        window_grp.add(self.backend_combo_row(
++            "窗口聚焦方式", "单击更适合触屏；跟随鼠标适合传统桌面。",
++            "focus_mode", ["单击聚焦", "跟随鼠标"], ["click", "follows"]))
++        window_grp.add(self.backend_scale_row(
++            "窗口自动置顶延迟", "仅在跟随鼠标模式下生效，单位毫秒。",
++            "window_raise_delay", 0, 2000, 100, 250))
++        window_grp.add(self.backend_switch_row(
++            "减少动态效果", "关闭抽屉、应用启动和小组件的动态过渡。",
++            "reduced_motion", False))
++        window_grp.add(self.backend_combo_row(
++            "合成器模式", "自动模式优先；老显卡或虚拟机可选择软件模式。",
++            "compositor_profile", ["自动", "软件兼容", "关闭"],
++            ["auto", "software", "off"]))
++        return sc
++
++    def build_notifications(self):
++        sc, box = self.page_scroller()
++
+         notify_grp = Adw.PreferencesGroup(title="通知")
+         box.append(notify_grp)
+         notify_grp.add(self.backend_switch_row(
+@@ -4003,12 +4155,61 @@
+         notify_grp.add(self.backend_scale_row(
+             "历史记录数量", "小组件最多保留和显示的最近通知数量。",
+             "notification_history_size", 10, 200, 10, 50))
++        return sc
++
++    def build_apps(self):
++        sc, box = self.page_scroller()
++
++        defaults_grp = Adw.PreferencesGroup(
++            title="默认应用", description="仅显示已安装且声明支持对应用途的应用。")
++        box.append(defaults_grp)
++        defaults_grp.add(self.backend_collection_row(
++            "网页浏览器", "用于网页链接。",
++            ["default-app", "list", "browser"], ["default-app", "set", "browser"]))
++        defaults_grp.add(self.backend_collection_row(
++            "邮件应用", "用于电子邮件链接。",
++            ["default-app", "list", "mail"], ["default-app", "set", "mail"]))
++        defaults_grp.add(self.backend_collection_row(
++            "文件管理器", "用于文件夹和磁盘位置。",
++            ["default-app", "list", "files"], ["default-app", "set", "files"]))
+ 
+         autostart_grp = Adw.PreferencesGroup(
+             title="登录时自动启动",
+             description="Ming 桌面必需服务会显示但不能禁用；其他项目可随时开关。")
+         box.append(autostart_grp)
+         self.load_autostart_group(autostart_grp)
++        return sc
++
++    # ---- 6. 高级设置：只展示 Ming 桌面仍然支持的有效选项 ----
++    def build_advanced(self):
++        sc, box = self.page_scroller()
++        self.advanced_page = sc
++
++        intro = Adw.PreferencesGroup(
++            title="Ming 高级设置",
++            description="这些选项直接控制 Ming 桌面当前使用的后端，并在写入后检查是否真正生效。")
++        box.append(intro)
++        intro.add(Adw.ActionRow(
++            title="兼容模式说明",
++            subtitle="原生 Xfce 面板、桌面图标和工作区设置已由 Ming 桌面接管，因此不再显示无效的 Xfce 设置入口。"))
++
++        input_grp = Adw.PreferencesGroup(
++            title="输入法",
++            description="默认使用 Fcitx5。可直接切换拼音和中州韵，切换结果会读回确认。")
++        box.append(input_grp)
++        self.input_method_status_row = Adw.ActionRow(
++            title="正在读取输入法状态", subtitle="正在检查 Fcitx5 和 Rime...")
++        input_grp.add(self.input_method_status_row)
++        pinyin_button = Gtk.Button(label="拼音")
++        rime_button = Gtk.Button(label="中州韵（Rime）")
++        config_button = Gtk.Button(label="输入法设置")
++        pinyin_button.connect("clicked", self.set_input_method_engine, "pinyin")
++        rime_button.connect("clicked", self.set_input_method_engine, "rime")
++        config_button.connect("clicked", self.open_input_method_settings)
++        input_grp.add(self.button_row("切换输入法", "拼音适合普通中文输入，Rime 适合自定义词库。", pinyin_button))
++        input_grp.add(self.button_row("切换输入法", "需要扩展词库时选择中州韵；组件未就绪会明确提示。", rime_button))
++        input_grp.add(self.button_row("高级输入法设置", "打开 Fcitx5 图形配置工具，不再误报已成功启动的窗口。", config_button))
++        self.refresh_input_method_status()
+ 
+         repair_grp = Adw.PreferencesGroup(
+             title="兼容性与修复",
+@@ -4100,7 +4301,7 @@
+         def done(rc, output, error):
+             if not self.playback_audio_probe_state.accept(generation):
+                 return False
+-            if self.advanced_page.get_root() is not self:
++            if self.sound_page.get_root() is not self:
+                 return False
+             status = self._audio_status_from_command(rc, output, error)
+             self.apply_audio_output_status(status)
+@@ -4169,7 +4370,7 @@
+         def done(rc, output, error):
+             if not self.playback_audio_probe_state.accept(generation):
+                 return False
+-            if self.advanced_page.get_root() is not self:
++            if self.sound_page.get_root() is not self:
+                 return False
+             try:
+                 result = json.loads(output) if output else {}
+@@ -4216,7 +4417,7 @@
+         def done(rc, output, error):
+             if not self.playback_audio_probe_state.accept(generation):
+                 return False
+-            if self.advanced_page.get_root() is not self:
++            if self.sound_page.get_root() is not self:
+                 return False
+             self.audio_playback_repair_button.set_label("修复声音播放")
+             try:
+@@ -4249,7 +4450,7 @@
+         def done(status, error):
+             if not self.audio_probe_state.accept(generation):
+                 return False
+-            if self.advanced_page.get_root() is not self:
++            if self.sound_page.get_root() is not self:
+                 return False
+             status = status or {"available": False, "call_ready": False,
+                                 "error": error or "声音状态读取失败。"}
+@@ -4279,7 +4480,7 @@
+         def done(result, error):
+             if not self.audio_probe_state.accept(generation):
+                 return False
+-            if self.advanced_page.get_root() is not self:
++            if self.sound_page.get_root() is not self:
+                 return False
+             self.audio_repair_button.set_label("修复通话音频")
+             result = result or {"ok": False, "error": error or "通话音频修复失败。"}
+@@ -4304,7 +4505,7 @@
+         def done(result, error):
+             if not self.audio_probe_state.accept(generation):
+                 return False
+-            if self.advanced_page.get_root() is not self:
++            if self.sound_page.get_root() is not self:
+                 return False
+             self.audio_test_button.set_label("三秒麦克风测试")
+             result = result or {"ok": False, "error": error or "麦克风测试失败。"}
+@@ -4743,22 +4944,33 @@
+ 
+ 
+ class MingSettingsApp(Adw.Application):
+-    def __init__(self, initial_page=None):
+-        super().__init__(application_id="uno.scallion.MingSettings")
+-        self.initial_page = initial_page
++    def __init__(self):
++        super().__init__(
++            application_id="uno.scallion.MingSettings",
++            flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE,
++        )
++        self.add_main_option(
++            "page", 0, GLib.OptionFlags.NONE, GLib.OptionArg.STRING,
++            "打开设置分类", "分类")
++
++    def present_settings(self, page=None):
++        win = self.get_active_window()
++        if win is None:
++            win = MingSettings(self, page)
++        elif page:
++            win.navigate_to_page(page)
++        win.present()
+ 
+     def do_activate(self):
+-        win = MingSettings(self, self.initial_page)
+-        win.present()
++        self.present_settings()
++
++    def do_command_line(self, command):
++        option = command.get_options_dict().lookup_value("page", GLib.VariantType.new("s"))
++        self.present_settings(option.get_string() if option is not None else None)
++        return 0
+ 
+ 
+ if __name__ == "__main__":
+-    initial_page = None
+-    argv = list(sys.argv[1:])
+-    if "--page" in argv:
+-        index = argv.index("--page")
+-        if index + 1 < len(argv):
+-            initial_page = argv[index + 1]
+     Adw.init()
+-    app = MingSettingsApp(initial_page)
+-    app.run([sys.argv[0]])
++    app = MingSettingsApp()
++    raise SystemExit(app.run(sys.argv))
+--- a/tests/test_settings_radio_audio.py
++++ b/tests/test_settings_radio_audio.py
+@@ -195,7 +195,7 @@
+         self.assertIn('font-family: "Noto Sans CJK SC", sans-serif;', install_css)
+         self.assertIn("font-weight: 400;", install_css)
+         self.assertIn("font-weight: 600;", install_css)
+-        self.assertIn("padding: 8px;", install_css)
++        self.assertRegex(install_css, r"padding: (?:8px|__MING_SPACE_SM__);")
+         self.assertNotIn("animation:", install_css)
+ 
+     def test_interface_scaling_keeps_the_explicit_noto_font_source(self):
+@@ -290,13 +290,13 @@
+         self.assertIn("refresh_bluetooth_status()", repair)
+ 
+     def test_audio_actions_use_the_device_controller_and_present_readable_result(self):
+-        advanced = function_source("build_advanced", "MingSettings")
++        sound = function_source("build_sound", "MingSettings")
+         status = function_source("refresh_call_audio_status", "MingSettings")
+         repair = function_source("on_audio_repair_call", "MingSettings")
+         test_input = function_source("on_audio_test_input", "MingSettings")
+ 
+-        self.assertIn("修复通话音频", advanced)
+-        self.assertIn("三秒麦克风测试", advanced)
++        self.assertIn("修复通话音频", sound)
++        self.assertIn("三秒麦克风测试", sound)
+         self.assertIn("audio_status_snapshot", status)
+         self.assertIn("audio_repair_call_snapshot", repair)
+         self.assertIn("audio_test_input_snapshot", test_input)
+@@ -791,7 +791,7 @@
+         )
+         window.network_page.root = window
+         window.call_audio_status_row.root = window
+-        window.advanced_page = Page(window)
++        window.sound_page = Page(window)
+ 
+         refresh_bluetooth(window)
+         refresh_bluetooth(window)
+--- a/tests/test_settings_branding.py
++++ b/tests/test_settings_branding.py
+@@ -33,25 +33,25 @@
+         self.assertNotIn("Gtk.StackTransitionType.CROSSFADE", self.settings)
+ 
+     def test_settings_css_declares_consistent_type_scale_and_spacing(self):
+-        self.assertIn("font-size: 15px;", self.settings)
++        self.assertIn("font-size: __MING_TYPE_BODY__;", self.settings)
+         self.assertIn("line-height: 1.35;", self.settings)
+         self.assertIn("content_box.set_spacing(12)", self.settings)
+-        self.assertIn("min-height: 40px;", self.settings)
++        self.assertIn("min-height: __MING_CONTROL_DESKTOP__;", self.settings)
+ 
+     def test_settings_css_uses_shared_mint_tokens_and_mac_surface_markers(self):
+         self.assertIn('Path(__file__).with_name("ming-ui-tokens.py")', self.settings)
+         self.assertIn("TOKENS = load_ui_tokens()", self.settings)
+         self.assertIn('("__MING_CANVAS__", "canvas")', self.settings)
+         self.assertIn('("__MING_SURFACE__", "surface")', self.settings)
+-        self.assertIn('("__MING_FOCUS__", "focus")', self.settings)
+-        self.assertIn("padding: 20px 24px 28px 24px;", self.settings)
++        self.assertIn('("__MING_FOCUS_RING__", "focus_ring")', self.settings)
++        self.assertIn("padding: __MING_SPACE_LG__ __MING_SPACE_XL__ __MING_SPACE_XL__;", self.settings)
+         self.assertNotIn("linear-gradient", self.settings)
+ 
+     def test_common_actions_home_simplifies_frequent_paths(self):
+         self.assertIn('"home": "常用操作"', self.settings)
+         self.assertIn('(\"view-grid-symbolic\", \"常用操作\", self.build_home)', self.settings)
+         self.assertIn('def build_home(self):', self.settings)
+-        for label in ["连接 Wi-Fi", "检查更新", "调节屏幕", "换壁纸", "修复声音", "重设密码"]:
++        for label in ["连接 Wi-Fi", "检查更新", "调节屏幕", "换壁纸", "声音与麦克风", "管理账户"]:
+             self.assertIn(label, self.settings)
+         self.assertIn('self.navigate_to_page("网络与蓝牙")', self.settings)
+         self.assertIn('self.navigate_to_page("系统更新")', self.settings)
+--- a/tests/test_rc4_desktop_assets.py
++++ b/tests/test_rc4_desktop_assets.py
+@@ -15,7 +15,8 @@
+         self.assertNotIn("maximum_size=760", page_scroller)
+         self.assertIn("box.set_hexpand(True)", page_scroller)
+         self.assertIn("update_responsive_layout", SETTINGS)
+-        self.assertIn('notify::width', SETTINGS)
++        self.assertIn('Adw.BreakpointCondition.parse("max-width: 759px")', SETTINGS)
++        self.assertIn('self.add_breakpoint(compact)', SETTINGS)
+ 
+     def test_page_builder_exception_renders_a_readable_placeholder(self):
+         navigation = SETTINGS.split("    def on_nav_selected", 1)[1].split(
+--- /dev/null
++++ b/tests/test_ming_settings_hub.py
+@@ -0,0 +1,126 @@
++"""Headless tests for Settings navigation; real Gtk interaction is tested in Debian UI QA."""
++import ast
++import re
++import types
++import unittest
++from pathlib import Path
++
++SOURCE = Path(__file__).resolve().parents[1] / "assets" / "ming-settings.py"
++TREE = ast.parse(SOURCE.read_text(encoding="utf-8"))
++METHODS = {
++    cls.name: {fn.name: fn for fn in cls.body if isinstance(fn, ast.FunctionDef)}
++    for cls in TREE.body if isinstance(cls, ast.ClassDef)
++}
++METADATA = {"PAGE_ALIASES", "SETTINGS_GROUPS", "SETTINGS_KEYWORDS"}
++HELPERS = {"settings_page_title", "settings_search"}
++
++
++def load_logic(*body, env=None):
++    selected = [
++        node for node in TREE.body
++        if (isinstance(node, ast.Assign)
++            and any(isinstance(n, ast.Name) and n.id in METADATA for n in node.targets))
++        or (isinstance(node, ast.FunctionDef) and node.name in HELPERS)
++    ]
++    scope = {"re": re, **(env or {})}
++    exec(compile(ast.Module(body=[*selected, *body], type_ignores=[]), str(SOURCE), "exec"), scope)
++    return scope
++
++
++class MingSettingsHubTest(unittest.TestCase):
++    def test_every_page_in_one_group_matches_one_registered_builder(self):
++        scope = load_logic()
++        grouped = [page for pages in scope["SETTINGS_GROUPS"].values() for page in pages]
++        self.assertEqual(len(grouped), len(set(grouped)))
++        self.assertEqual(set(grouped), set(scope["SETTINGS_KEYWORDS"]))
++        init = METHODS["MingSettings"]["__init__"]
++        catalog = next(n.value.elts for n in ast.walk(init) if isinstance(n, ast.Assign)
++                       and isinstance(n.targets[0], ast.Name) and n.targets[0].id == "catalog")
++        registry = {row.elts[1].value: row.elts[2].attr for row in catalog}
++        self.assertEqual(set(grouped), set(registry))
++        self.assertEqual(len(registry), len(set(registry.values())))
++        for builder in registry.values():
++            self.assertIn(builder, METHODS["MingSettings"])
++
++    def test_search_routes_chinese_and_shortcut_aliases_without_listing_unrelated_pages(self):
++        search = load_logic()["settings_search"]
++        for query, target in {
++            "程序坞": "桌面与程序坞",
++            "默认浏览器": "默认应用",
++            "Wi-Fi": "网络与蓝牙",
++            "麦克风": "声音",
++            "Scallion": "账户",
++            "自动校时": "通用",
++            "免打扰": "通知",
++            "  DOCK  ": "桌面与程序坞",
++            "Rime": "高级设置",
++        }.items():
++            with self.subTest(query=query):
++                self.assertEqual(search(query)[0], target)
++        self.assertEqual(search("声音 音频"), ("声音",))
++        self.assertEqual(search("Firefox 容器 QA 深夜切片"), ())
++        self.assertEqual(len(search("")), 17)
++
++    def test_deep_link_aliases_match_control_center_commands(self):
++        resolve = load_logic()["settings_page_title"]
++        self.assertEqual(resolve("sound"), "声音")
++        self.assertEqual(resolve(" ACCOUNT "), "账户")
++        self.assertEqual(resolve("display"), "显示与无障碍")
++        self.assertEqual(resolve("network"), "网络与蓝牙")
++        self.assertEqual(resolve("update"), "系统更新")
++        self.assertEqual(resolve("默认应用"), "默认应用")
++        self.assertIsNone(resolve("unknown"))
++
++    def test_opening_result_clears_a_filter_only_if_target_is_hidden(self):
++        methods = METHODS["MingSettings"]
++        scope = load_logic(methods["navigate_to_page"])
++        calls = []
++        row = types.SimpleNamespace(page_title="声音")
++        entry = types.SimpleNamespace(set_text=lambda value: calls.append(("filter", value)))
++        window = types.SimpleNamespace(
++            search_matches={}, search_entry=entry, nav_rows={"声音": row}, nav_list=object(),
++            on_settings_search=lambda _entry: calls.append(("filtered", True)),
++            on_nav_activated=lambda _nav, result: calls.append(("opened", result.page_title)),
++        )
++        scope["navigate_to_page"](window, "sound")
++        self.assertEqual(calls, [("filter", ""), ("filtered", True), ("opened", "声音")])
++        calls.clear()
++        window.search_matches = {"声音"}
++        scope["navigate_to_page"](window, "声音")
++        self.assertEqual(calls, [("opened", "声音")])
++
++    def test_page_request_reuses_active_window_without_constructing_another(self):
++        calls = []
++        method = METHODS["MingSettingsApp"]["present_settings"]
++        scope = load_logic(method, env={
++            "MingSettings": lambda *_args: self.fail("created a duplicate window")})
++        win = types.SimpleNamespace(
++            navigate_to_page=lambda title: calls.append(("route", title)),
++            present=lambda: calls.append(("present", True)),
++        )
++        app = types.SimpleNamespace(get_active_window=lambda: win)
++        scope["present_settings"](app, "sound")
++        scope["present_settings"](app, "account")
++        self.assertEqual(calls, [
++            ("route", "sound"), ("present", True), ("route", "account"), ("present", True),
++        ])
++
++    def test_advanced_sections_route_to_real_existing_controls_once(self):
++        methods = METHODS["MingSettings"]
++        for builder, labels in {
++            "build_sound": ("声音设备", "修复通话音频", "音频输入"),
++            "build_desktop_dock": ("隐藏方式", "图标大小", "窗口聚焦方式"),
++            "build_notifications": ("免打扰",),
++            "build_general": ("时间同步", "合上笔记本盖子"),
++            "build_apps": ("网页浏览器", "登录时自动启动"),
++        }.items():
++            strings = {n.value for n in ast.walk(methods[builder])
++                       if isinstance(n, ast.Constant) and isinstance(n.value, str)}
++            self.assertTrue(set(labels) <= strings, builder)
++            advanced_strings = {n.value for n in ast.walk(methods["build_advanced"])
++                                if isinstance(n, ast.Constant) and isinstance(n.value, str)}
++            self.assertFalse(set(labels) & advanced_strings, builder)
++
++
++if __name__ == "__main__":
++    unittest.main()

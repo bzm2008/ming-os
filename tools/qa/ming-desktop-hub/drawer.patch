@@ -1,0 +1,603 @@
+--- a/assets/ming-app-drawer.py
++++ b/assets/ming-app-drawer.py
+@@ -29,16 +29,29 @@
+ 
+ 
+ def _load_ui_tokens():
+-    path = pathlib.Path(__file__).with_name("ming-ui-tokens.py")
+-    try:
+-        spec = importlib.util.spec_from_file_location("ming_ui_tokens", path)
+-        module = importlib.util.module_from_spec(spec)
+-        spec.loader.exec_module(module)
+-        return dict(module.TOKENS)
+-    except (OSError, ImportError, AttributeError):
+-        return {"canvas": "#F4F7F3", "surface": "#FFFFFF", "surface_subtle": "#EEF5F1",
+-                "accent": "#2F8A7D", "text": "#1B2320", "muted": "#5B6B64",
+-                "border": "#D7E4DE", "focus": "#3AAE99"}
++    tokens = {
++        "canvas": "#F4F7F3", "surface": "#FFFFFF", "surface_subtle": "#EEF5F1",
++        "accent_strong": "#1F7668", "action_hover": "#185C52", "on_action": "#FFFFFF",
++        "text": "#1B2320", "muted": "#5B6B64", "border": "#D7E4DE",
++        "field_border": "#778B81", "focus_ring": "#187566", "danger_text": "#8B3833",
++        "radius_control": "10px", "radius_card": "16px", "type_title": "20px",
++        "type_label": "14px", "type_caption": "12px",
++    }
++    for path in (
++        pathlib.Path(__file__).with_name("ming-ui-tokens.py"),
++        pathlib.Path("/usr/local/lib/ming-os/ming-ui-tokens.py"),
++    ):
++        if not path.is_file():
++            continue
++        try:
++            spec = importlib.util.spec_from_file_location("ming_ui_tokens", path)
++            module = importlib.util.module_from_spec(spec)
++            spec.loader.exec_module(module)
++            tokens.update(module.TOKENS)
++            break
++        except (OSError, ImportError, AttributeError, TypeError):
++            continue
++    return tokens
+ 
+ 
+ MING_UI_TOKENS = _load_ui_tokens()
+@@ -47,6 +60,8 @@
+ ANIMATION_DURATION_MS = 160
+ DRAWER_REVEAL_OFFSET = 32
+ DRAWER_HEIGHT_RATIO = 0.72
++DRAWER_MAX_WIDTH = 1040
++DRAWER_COMPACT_WIDTH = 600
+ # Keep the application sheet independent from the bottom Dock.  The window
+ # manager workarea still includes the Dock on some Xfce versions, so reserve a
+ # small fixed strip explicitly instead of anchoring the sheet to a Dock window.
+@@ -352,7 +367,7 @@
+ 
+ 
+ def filter_apps(apps, query="", category="全部", recent_paths=()):
+-    query = (query or "").strip().casefold()
++    terms = (query or "").casefold().split()
+     recent_order = {str(path): index for index, path in enumerate(recent_paths)}
+     filtered = []
+     for app in apps:
+@@ -360,8 +375,11 @@
+             continue
+         if category not in ("全部", "最近") and category_for(app) != category:
+             continue
+-        haystack = " ".join((app.name, getattr(app, "comment", ""), " ".join(app.categories))).casefold()
+-        if query and query not in haystack:
++        haystack = " ".join((
++            app.name, getattr(app, "comment", ""), category_for(app),
++            " ".join(app.categories), pathlib.Path(app.path).stem.replace("-", " "),
++        )).casefold()
++        if any(term not in haystack for term in terms):
+             continue
+         filtered.append(app)
+     if category == "最近":
+@@ -397,11 +415,16 @@
+ 
+ def drawer_geometry(workarea, dock_visible=True):
+     workarea = COMMON.Rect.from_mapping(workarea)
+-    height = round(workarea.height * DRAWER_HEIGHT_RATIO)
++    compact = workarea.width < DRAWER_COMPACT_WIDTH
++    height = round(workarea.height * (0.90 if compact else DRAWER_HEIGHT_RATIO))
++    # Leave space for a wallpaper edge on large displays, without reducing
++    # the already small touch target area on compact landscape/portrait sizes.
++    width = workarea.width if compact else min(DRAWER_MAX_WIDTH, workarea.width - 24)
++    x = workarea.x + round((workarea.width - width) / 2)
+     bottom = workarea.y + workarea.height
+     dock_reserve = DOCK_RESERVED_HEIGHT + DRAWER_DOCK_GAP if dock_visible else 0
+     y = bottom - height - dock_reserve - DRAWER_BOTTOM_MARGIN
+-    return COMMON.Rect(workarea.x, max(workarea.y, y), workarea.width, height)
++    return COMMON.Rect(x, max(workarea.y, y), width, height)
+ 
+ 
+ def write_drawer_state(opened):
+@@ -441,6 +464,8 @@
+ 
+ 
+ def reduced_motion_enabled(path=None):
++    if path is None and os.environ.get("MING_REDUCED_MOTION") == "1":
++        return True
+     path = pathlib.Path(path or pathlib.Path.home() / ".config/ming/settings.json")
+     try:
+         data = json.loads(path.read_text(encoding="utf-8"))
+@@ -631,9 +656,14 @@
+ class DrawerController:
+     def __init__(self):
+         self.Gdk, self.GLib, self.Gtk = _load_gtk()
+-        self.apps = discover_apps()
++        self.apps = []
+         self.recent = RecentStore()
+         self.category = "全部"
++        self._opened = False
++        self._syncing_category = False
++        self._visible_apps = []
++        self._app_buttons = []
++        self._icon_cache = {}
+         self.window = self._build_window()
+         self._server = None
+         self._animation = DrawerAnimation()
+@@ -664,7 +694,7 @@
+         window.set_type_hint(self.Gdk.WindowTypeHint.DIALOG)
+         window.set_accept_focus(True)
+         window.set_focus_on_map(True)
+-        window.set_size_request(360, 260)
++        window.set_size_request(248, 200)
+         if os.environ.get("MING_LOW_RESOURCE") == "1":
+             window.get_style_context().add_class("ming-low-resource")
+         if os.environ.get("MING_REDUCED_MOTION") == "1":
+@@ -672,35 +702,78 @@
+         provider = Gtk.CssProvider()
+         css = """
+         window#ming-app-drawer {
+-          background: @@canvas@@;
++          background: @@surface@@;
+           font-family: "Noto Sans CJK SC", sans-serif;
+           font-weight: 400;
+         }
+         .drawer-root {
+-          background: @@surface@@;
+-          border-top: 1px solid alpha(@@accent@@, 0.16);
++          background: @@canvas@@;
++          border: 1px solid @@border@@;
++          border-radius: @@radius_card@@;
+           padding: 16px;
+         }
+-        .drawer-header { padding-bottom: 4px; }
+-        .drawer-close { border-radius: 9px; padding: 6px 12px; min-height: 32px; }
+-        .drawer-category { border-radius: 8px; padding: 8px 12px; min-height: 32px; }
+-        .drawer-category:checked { background: @@accent@@; color: #ffffff; }
++        .drawer-title {
++          color: @@text@@;
++          font-size: @@type_title@@;
++          font-weight: 600;
++        }
++        .drawer-meta, .drawer-empty-hint {
++          color: @@muted@@;
++          font-size: @@type_caption@@;
++        }
++        .drawer-search {
++          background: @@surface@@;
++          border: 1px solid @@field_border@@;
++          border-radius: @@radius_control@@;
++          color: @@text@@;
++          font-size: @@type_label@@;
++          min-height: 34px;
++          padding: 4px 10px;
++        }
++        .drawer-close, .drawer-category {
++          border: 1px solid @@border@@;
++          border-radius: @@radius_control@@;
++          background: @@surface@@;
++          color: @@text@@;
++          min-height: 28px;
++          padding: 8px 12px;
++        }
++        .drawer-category:checked {
++          background: @@accent_strong@@;
++          border-color: @@accent_strong@@;
++          color: @@on_action@@;
++        }
++        .drawer-category:checked:hover { background: @@action_hover@@; }
+         .drawer-tile {
+-          border-radius: 10px;
++          border-radius: @@radius_card@@;
+           padding: 8px;
+-           background: @@surface@@;
+-          border: 1px solid transparent;
++          background: @@surface@@;
++          border: 1px solid @@border@@;
++        }
++        .drawer-tile:hover, .drawer-close:hover, .drawer-category:not(:checked):hover {
++          background: @@surface_subtle@@;
++          border-color: @@field_border@@;
+         }
+-        .drawer-tile:hover, .drawer-tile:focus { background: alpha(@@accent@@, 0.09); border-color: alpha(@@accent@@, 0.20); }
+-        .drawer-label { color: @@text@@; font-weight: 500; font-size: 11px; }
+-        .drawer-diagnostic { color: #A33A32; font-size: 10px; font-weight: 500; }
++        .drawer-tile:focus, .drawer-close:focus, .drawer-category:focus, .drawer-search:focus {
++          outline: 2px solid @@focus_ring@@;
++          outline-offset: -3px;
++        }
++        .drawer-category:checked:focus { outline-color: @@on_action@@; }
++        .drawer-label {
++          color: @@text@@;
++          font-weight: 500;
++          font-size: @@type_caption@@;
++        }
++        .drawer-diagnostic { color: @@danger_text@@; font-size: 10px; font-weight: 500; }
++        .drawer-empty-title { color: @@text@@; font-size: @@type_label@@; font-weight: 600; }
++        .drawer-compact .drawer-root { padding: 8px; }
++        .drawer-compact .drawer-category { padding: 5px 4px; min-height: 24px; }
++        .drawer-compact .drawer-tile { padding: 5px; }
+         .ming-reduced-motion * { transition-duration: 0ms; }
+         .ming-low-resource { box-shadow: none; }
+-        @media (max-width: 760px) { .drawer-root { padding: 10px; } .drawer-tile { padding: 6px; } }
+-        """.replace("@@canvas@@", MING_UI_TOKENS["canvas"]).replace(
+-            "@@surface@@", MING_UI_TOKENS["surface"]).replace(
+-            "@@accent@@", MING_UI_TOKENS["accent"]).replace(
+-            "@@text@@", MING_UI_TOKENS["text"]).encode("utf-8")
++        """
++        css = re.sub(r"@@([a-z_]+)@@",
++                     lambda match: MING_UI_TOKENS[match.group(1)], css).encode("utf-8")
+         provider.load_from_data(css)
+         Gtk.StyleContext.add_provider_for_screen(
+             self.Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+@@ -717,16 +790,25 @@
+         window.add(root)
+         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+         header.get_style_context().add_class("drawer-header")
+-        self.search = Gtk.SearchEntry()
+-        self.search.set_placeholder_text("搜索应用")
+-        self.search.set_hexpand(True)
+-        self.search.connect("search-changed", lambda _entry: self.refresh())
+-        header.pack_start(self.search, True, True, 0)
++        title = Gtk.Label(label="应用抽屉")
++        title.set_xalign(0)
++        title.get_style_context().add_class("drawer-title")
++        header.pack_start(title, True, True, 0)
+         close = Gtk.Button(label="关闭")
+         close.get_style_context().add_class("drawer-close")
+         close.connect("clicked", lambda _button: self.hide())
+-        header.pack_start(close, False, False, 0)
++        header.pack_end(close, False, False, 0)
+         root.pack_start(header, False, False, 0)
++        self.search = Gtk.SearchEntry()
++        self.search.set_placeholder_text("搜索应用：名称、类别或关键词")
++        self.search.get_accessible().set_name("搜索应用")
++        self.search.get_style_context().add_class("drawer-search")
++        self.search.set_hexpand(True)
++        self.search.connect("search-changed", lambda _entry: self.refresh())
++        self.search.connect("activate", self._launch_first)
++        self.search.connect("stop-search", lambda _entry: self.hide())
++        self.search.connect("key-press-event", self._on_search_key)
++        root.pack_start(self.search, False, False, 0)
+         categories = Gtk.FlowBox()
+         categories.set_selection_mode(Gtk.SelectionMode.NONE)
+         categories.set_homogeneous(True)
+@@ -734,21 +816,51 @@
+         categories.set_max_children_per_line(8)
+         categories.set_row_spacing(4)
+         categories.set_column_spacing(8)
++        self._category_buttons = {}
+         for category in CATEGORIES:
+             button = Gtk.ToggleButton(label=category)
+             button.get_style_context().add_class("drawer-category")
+             button.set_active(category == self.category)
+-            button.connect("clicked", self._select_category, category)
++            button.connect("toggled", self._select_category, category)
++            self._category_buttons[category] = button
+             categories.add(button)
+         root.pack_start(categories, False, False, 0)
++        self._summary = Gtk.Label()
++        self._summary.set_xalign(0)
++        self._summary.get_style_context().add_class("drawer-meta")
++        root.pack_start(self._summary, False, False, 0)
++
++        self._view = Gtk.Stack()
+         scroller = Gtk.ScrolledWindow()
++        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+         self.grid = Gtk.FlowBox()
+         self.grid.set_selection_mode(Gtk.SelectionMode.NONE)
+         self.grid.set_max_children_per_line(8)
+-        self.grid.set_row_spacing(12)
+-        self.grid.set_column_spacing(12)
++        self.grid.set_homogeneous(True)
++        self.grid.set_row_spacing(8)
++        self.grid.set_column_spacing(8)
++        self.grid.set_valign(Gtk.Align.START)
+         scroller.add(self.grid)
+-        root.pack_start(scroller, True, True, 0)
++        self._view.add_named(scroller, "apps")
++        empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
++        empty.set_halign(Gtk.Align.CENTER)
++        empty.set_valign(Gtk.Align.CENTER)
++        self._empty_title = Gtk.Label()
++        self._empty_title.get_style_context().add_class("drawer-empty-title")
++        self._empty_hint = Gtk.Label()
++        self._empty_hint.get_style_context().add_class("drawer-empty-hint")
++        self._empty_hint.set_line_wrap(True)
++        self._empty_hint.set_max_width_chars(24)
++        self._empty_hint.set_justify(Gtk.Justification.CENTER)
++        empty.pack_start(self._empty_title, False, False, 0)
++        empty.pack_start(self._empty_hint, False, False, 0)
++        self._view.add_named(empty, "empty")
++        # Gtk.Stack only switches to children marked visible, including the
++        # first search right after an empty launcher list on a fresh profile.
++        scroller.show_all()
++        empty.show_all()
++        root.pack_start(self._view, True, True, 0)
++        window.connect("size-allocate", self._on_size)
+         window.connect("key-press-event", self._on_key)
+         window.connect("delete-event", self._on_delete)
+         self.refresh()
+@@ -758,34 +870,94 @@
+         self.hide()
+         return True
+ 
++    def _on_size(self, window, allocation):
++        self._apply_compact(window, allocation.width)
++
++    @staticmethod
++    def _apply_compact(window, width):
++        context = window.get_style_context()
++        compact = width < DRAWER_COMPACT_WIDTH
++        if compact != context.has_class("drawer-compact"):
++            if compact:
++                context.add_class("drawer-compact")
++            else:
++                context.remove_class("drawer-compact")
++
+     def _select_category(self, button, category):
++        if self._syncing_category:
++            return
+         if button.get_active():
+             self.category = category
+-            self.refresh()
++        # Gtk.ToggleButton also allows deselection; retain exactly one group.
++        self._syncing_category = True
++        try:
++            for label, peer in self._category_buttons.items():
++                peer.set_active(label == self.category)
++        finally:
++            self._syncing_category = False
++        self.refresh()
+ 
+     def _on_key(self, _window, event):
+         if event.keyval == self.Gdk.KEY_Escape:
+             self.hide()
+             return True
++        if ((event.state & self.Gdk.ModifierType.CONTROL_MASK)
++                and event.keyval in (self.Gdk.KEY_f, self.Gdk.KEY_F)):
++            self.search.grab_focus()
++            self.search.select_region(0, -1)
++            return True
++        return False
++
++    def _on_search_key(self, _entry, event):
++        if event.keyval == self.Gdk.KEY_Down and self._app_buttons:
++            self._app_buttons[0].grab_focus()
++            return True
+         return False
+ 
++    def _launch_first(self, entry):
++        if entry.get_text().strip() and self._visible_apps:
++            self.launch(self._visible_apps[0], self._app_buttons[0])
++
+     def refresh(self):
+-        # Rebuild the catalog before applying search/category filters so apps
+-        # installed after the drawer process started appear immediately.
+-        self.apps = discover_apps()
++        # Search and filters reuse the catalog until the next drawer open.
++        # This avoids directory walks and launcher parsing on every keystroke.
+         for child in self.grid.get_children():
+             self.grid.remove(child)
+-        visible = filter_apps(self.apps, self.search.get_text(), self.category, self.recent.load())
++        query = self.search.get_text()
++        visible = filter_apps(self.apps, query, self.category, self.recent.load())
++        self._visible_apps = visible
++        self._app_buttons = []
++        self._summary.set_text(f"{self.category} · {len(visible)} 个应用")
++        if not visible:
++            if query.strip():
++                title, hint = "未找到应用", "换一个关键词，或选择「全部」再试。"
++            elif self.category == "最近":
++                title, hint = "还没有最近打开的应用", "从其他分类打开应用后，会在这里显示。"
++            else:
++                title, hint = "这里还没有应用", "选择「全部」查看已安装的应用。"
++            self._empty_title.set_text(title)
++            self._empty_hint.set_text(hint)
++        self._view.set_visible_child_name("apps" if visible else "empty")
+         for app in visible:
+             button = self.Gtk.Button()
+             button.set_size_request(116, 112)
+             button.get_style_context().add_class("drawer-tile")
+             content = self.Gtk.Box(orientation=self.Gtk.Orientation.VERTICAL, spacing=4)
+             icon_path = COMMON.resolve_icon_path(app.icon, app.path)
+-            image = (self.Gtk.Image.new_from_file(icon_path) if icon_path else
+-                     self.Gtk.Image.new_from_icon_name(
+-                         app.icon or "application-x-executable", self.Gtk.IconSize.DIALOG))
++            image = self.Gtk.Image.new_from_icon_name(
++                app.icon or "application-x-executable", self.Gtk.IconSize.DIALOG)
+             image.set_pixel_size(40)
++            if icon_path:
++                from gi.repository import GdkPixbuf
++                if icon_path not in self._icon_cache:
++                    try:
++                        self._icon_cache[icon_path] = GdkPixbuf.Pixbuf.new_from_file_at_scale(
++                            icon_path, 40, 40, True)
++                    except self.GLib.Error:
++                        self._icon_cache[icon_path] = None
++                pixbuf = self._icon_cache[icon_path]
++                if pixbuf:
++                    image.set_from_pixbuf(pixbuf)
+             label = self.Gtk.Label(label=app.name)
+             label.set_justify(self.Gtk.Justification.CENTER)
+             label.set_line_wrap(True)
+@@ -804,17 +976,17 @@
+                 diagnostic.get_style_context().add_class("drawer-diagnostic")
+                 content.pack_start(diagnostic, False, False, 0)
+             button.add(content)
+-            button.add_events(self.Gdk.EventMask.BUTTON_RELEASE_MASK)
+-            button.connect("button-release-event", self._activate_button, app)
++            button.get_accessible().set_name(app.name)
++            button.set_tooltip_text(app.name)
++            button.connect("clicked", self._activate_button, app)
+             button.connect("button-press-event", self._context_menu, app)
+             self.grid.add(button)
++            self._app_buttons.append(button)
+         self.grid.show_all()
+ 
+-    def _activate_button(self, button, event, app):
+-        if getattr(event, "button", 0) != 1:
+-            return False
++    def _activate_button(self, button, app):
++        # Native GTK clicked covers pointer, touch and keyboard activation.
+         self.launch(app, button)
+-        return True
+ 
+     def _context_menu(self, _button, event, app):
+         if event.button != 3:
+@@ -881,13 +1053,17 @@
+         # Always rebuild the catalog before presentation.  This is intentionally
+         # above the reduced-motion branch so an install is visible even when
+         # animations are disabled.
++        self._opened = True
+         apply_dock_immersive_state(True)
+         self.apps = discover_apps()
++        self._icon_cache.clear()
+         self.refresh()
+         geometry = drawer_geometry(self._workarea(immersive=True), dock_visible=False)
+         transition = drawer_transition(reduced_motion_enabled())
++        self._apply_compact(self.window, geometry.width)
+         self.window.resize(int(geometry.width), int(geometry.height))
+         if transition["duration_ms"] == 0:
++            self._finish_animation(1.0)
+             self.window.move(int(geometry.x), int(geometry.y))
+             self.window.set_opacity(1.0)
+             self.window.show_all()
+@@ -904,15 +1080,24 @@
+         self.search.grab_focus()
+ 
+     def hide(self):
++        self._opened = False
+         apply_dock_immersive_state(False)
+         if not self.window.get_visible():
+             return
+         transition = drawer_transition(reduced_motion_enabled())
+         if transition["duration_ms"] == 0:
++            self._finish_animation(0.0)
+             self.window.hide()
+             return
+         self._animate_to(0.0, drawer_geometry(self._workarea()))
+ 
++    def _finish_animation(self, target):
++        if self._animation_source:
++            self.GLib.source_remove(self._animation_source)
++            self._animation_source = 0
++        self._animation.target = self._animation.progress = target
++        self._animation.last_tick_ms = None
++
+     def _animate_to(self, target, geometry):
+         self._animation_geometry = geometry
+         self._animation.set_target(target, self.GLib.get_monotonic_time() / 1000.0)
+@@ -938,7 +1123,7 @@
+         self._animation_source = self.GLib.timeout_add(33, step)
+ 
+     def toggle(self):
+-        if self.window.get_visible() and self._animation.target > 0.0:
++        if self._opened:
+             self.hide()
+         else:
+             self.show()
+--- a/tests/test_app_drawer.py
++++ b/tests/test_app_drawer.py
+@@ -52,6 +52,80 @@
+         self.assertEqual([browser], self.drawer.filter_apps([editor, browser], "edge", "全部"))
+         self.assertEqual([editor], self.drawer.filter_apps([browser, editor], "", "工具"))
+ 
++    def test_search_matches_all_words_across_fields(self):
++        browser = FakeApp("若蘅浏览器", ("Network",), "快速打开网页",
++                          path="/apps/ruoheng-esr.desktop")
++        editor = FakeApp("Papyrus", ("Office",), "制作文档")
++        self.assertEqual([browser], self.drawer.filter_apps([editor, browser], " 网页 ESR "))
++        self.assertEqual([editor], self.drawer.filter_apps([editor, browser], "办公 Papyrus"))
++        self.assertEqual([], self.drawer.filter_apps([editor, browser], "办公 ESR"))
++
++    def test_drawer_centering_and_compact_width(self):
++        wide = self.drawer.drawer_geometry({"x": 15, "y": 0, "width": 1600, "height": 900}, False)
++        self.assertEqual((295, 1040), (wide.x, wide.width))
++        narrow = self.drawer.drawer_geometry({"x": 0, "y": 0, "width": 320, "height": 480}, False)
++        self.assertEqual((0, 320, 432), (narrow.x, narrow.width, narrow.height))
++
++    def test_selection_keeps_exactly_one_category(self):
++        controller = self.drawer.DrawerController.__new__(self.drawer.DrawerController)
++        controller.category = "全部"
++        controller._syncing_category = False
++        controller.refresh = mock.Mock()
++        active = {"全部": True, "办公": False}
++        controller._category_buttons = buttons = {}
++        for name in active:
++            button = mock.Mock()
++            button.get_active.side_effect = lambda name=name: active[name]
++            def set_active(value, name=name):
++                changed = value != active[name]
++                active[name] = value
++                if changed:
++                    controller._select_category(buttons[name], name)
++            button.set_active.side_effect = set_active
++            buttons[name] = button
++        buttons["办公"].set_active(True)
++        buttons["办公"].set_active(False)
++        self.assertEqual({"全部": False, "办公": True}, active)
++        self.assertEqual("办公", controller.category)
++        self.assertEqual(2, controller.refresh.call_count)
++
++    def test_clicked_and_nonempty_search_use_the_same_app_activation(self):
++        controller = self.drawer.DrawerController.__new__(self.drawer.DrawerController)
++        controller.launch = mock.Mock()
++        button, app = object(), object()
++        controller._app_buttons, controller._visible_apps = [button], [app]
++        controller._activate_button(button, app)
++        controller._launch_first(types.SimpleNamespace(get_text=lambda: ""))
++        controller._launch_first(types.SimpleNamespace(get_text=lambda: "办公"))
++        self.assertEqual([mock.call(app, button), mock.call(app, button)],
++                         controller.launch.call_args_list)
++
++    def test_reduced_motion_single_instance_toggle_opens_closes_reopens(self):
++        controller = self.drawer.DrawerController.__new__(self.drawer.DrawerController)
++        controller.window = mock.Mock()
++        controller.window.get_visible.return_value = True
++        controller.GLib = mock.Mock()
++        controller.search = mock.Mock()
++        controller.refresh = mock.Mock()
++        controller._apply_compact = mock.Mock()
++        controller._workarea = mock.Mock(return_value=dict(x=0, y=0, width=1280, height=800))
++        controller._opened = False
++        controller._animation = self.drawer.DrawerAnimation()
++        controller._animation_source = 99
++        controller._icon_cache = {}
++        with mock.patch.object(self.drawer, "apply_dock_immersive_state") as dock, \
++             mock.patch.object(self.drawer, "discover_apps", return_value=[]) as discover, \
++             mock.patch.object(self.drawer, "reduced_motion_enabled", return_value=True):
++            controller.toggle()
++            controller.toggle()
++            controller.toggle()
++        self.assertEqual([mock.call(True), mock.call(False), mock.call(True)], dock.call_args_list)
++        self.assertEqual(2, discover.call_count)
++        controller.GLib.source_remove.assert_called_once_with(99)
++        controller.window.hide.assert_called_once()
++        self.assertEqual(1, controller._animation.target)
++        self.assertTrue(controller._opened)
++
+     def test_calculator_prefers_ming_without_dropping_a_legacy_only_install(self):
+         native = FakeApp("铭算计算器", ("Utility",), path="/usr/share/applications/ming-calculator.desktop")
+         legacy = FakeApp("计算器", ("Utility",), path="/usr/share/applications/org.gnome.Calculator.desktop")
+@@ -257,10 +331,10 @@
+         for marker in [
+             "ming-ui-tokens.py",
+             "MING_UI_TOKENS",
+-            "set_size_request(360, 260)",
++            "set_size_request(248, 200)",
+             "ming-reduced-motion",
+             "ming-low-resource",
+-            "@media (max-width: 760px)",
++            ".drawer-compact",
+         ]:
+             self.assertIn(marker, source)
+ 
+--- a/tests/test_desktop_regressions.py
++++ b/tests/test_desktop_regressions.py
+@@ -275,10 +275,10 @@
+         self.assertNotIn("background: rgba(252, 254, 252, 0.98);", css)
+         self.assertNotIn("background: rgba(252, 254, 252, 0.94);", css)
+ 
+-    def test_app_drawer_activates_on_explicit_primary_release(self):
+-        self.assertIn('button.connect("button-release-event", self._activate_button, app)', self.drawer)
++    def test_app_drawer_uses_native_click_for_pointer_and_keyboard(self):
++        self.assertIn('button.connect("clicked", self._activate_button, app)', self.drawer)
+         self.assertIn("def _activate_button", self.drawer)
+-        self.assertNotIn('button.connect("clicked", self.launch, app, button)', self.drawer)
++        self.assertNotIn('button.connect("button-release-event", self._activate_button', self.drawer)
+ 
+     def test_drawer_keeps_context_menu_open_and_deduplicates_system_wrappers(self):
+         self.assertNotIn('window.connect("focus-out-event"', self.drawer)

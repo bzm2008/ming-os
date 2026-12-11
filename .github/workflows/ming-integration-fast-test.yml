@@ -399,6 +399,20 @@ jobs:
           (cd "$base"; python3 scripts/generate_ming_mint.py --check)
           echo MING_QA_UI_PRODUCT_VARIANTS=tokens_and_native_desktop
 
+      - name: Apply exact desktop hub slice
+        if: >-
+          ${{ !cancelled() && startsWith(github.event.head_commit.message, 'qa(ui-only): desktop hub') }}
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/ming-image-qa/source"
+          hub="$GITHUB_WORKSPACE/tools/qa/ming-desktop-hub"
+          (cd "$hub"; sha256sum --check --strict SHA256SUMS)
+          for f in settings.patch drawer.patch dock.patch; do
+            git -C "$base" apply --check "$hub/$f"
+            git -C "$base" apply "$hub/$f"
+          done
+          (cd "$base"; python3 scripts/generate_ming_mint.py --check)
+
       - name: Prepare a disposable Debian 13 UI QA image
         run: |
           set -euo pipefail
@@ -430,6 +444,18 @@ jobs:
               python3 -B -m unittest discover -s tests -p "test_desktop_glance*.py"
               bash /qa/verify-desktop-glance.sh /candidate/assets /qa/verify-desktop-glance.py "$(mktemp -d)"
             '
+
+      - name: Operate the real Dock, app drawer and unified Settings
+        if: >-
+          ${{ !cancelled() && startsWith(github.event.head_commit.message, 'qa(ui-only): desktop hub') }}
+        run: |
+          set -euo pipefail
+          docker image inspect ming-ui-qa:local >/dev/null
+          docker run --rm --user 65534:65534 --network none --memory 4g --memory-swap 4g --cpus 2 \
+            --cap-drop ALL --security-opt no-new-privileges:true --pids-limit 256 \
+            -v "$RUNNER_TEMP/ming-image-qa/source:/candidate:ro" \
+            -v "$GITHUB_WORKSPACE/tools/qa/ming-desktop-hub:/hub:ro" \
+            ming-ui-qa:local bash /hub/check-desktop-hub.sh /candidate/assets /hub/check-desktop-hub.py
 
       - name: Chromium responsive controls at 1366, 390 and 320 pixels
         if: ${{ !cancelled() }}

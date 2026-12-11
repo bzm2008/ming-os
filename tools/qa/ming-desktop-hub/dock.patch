@@ -1,0 +1,533 @@
+--- a/assets/ming-taskbar.py
++++ b/assets/ming-taskbar.py
+@@ -49,13 +49,84 @@
+ STARTUP_PROBE_MS = 700
+ 
+ FIXED_APPS = (
+-    ("应用库", "ming-app-library.desktop", "view-grid-symbolic", "ming-app-drawer --toggle"),
+     ("设置", "ming-settings.desktop", "preferences-system-symbolic", "ming-control-center"),
+     ("文件", "ming-files.desktop", "system-file-manager-symbolic", "ming-files"),
+     ("若蘅", "ming-firefox.desktop", "web-browser-symbolic", "ming-firefox"),
+     ("商店", "ming-store.desktop", "system-software-install-symbolic", "ming-store"),
+     ("终端", "ming-terminal.desktop", "utilities-terminal-symbolic", "ming-terminal"),
+ )
++PINNED_CLASSES = {
++    "ming-settings.desktop": {"ming-settings", "ming-control-center", "org.ming.settings", "os.ming.settings", "uno.scallion.mingsettings", "mingsettings"},
++    "ming-files.desktop": {"ming-files", "thunar", "org.xfce.thunar"},
++    "ming-firefox.desktop": {"ming-firefox", "firefox", "firefox-esr", "org.mozilla.firefox"},
++    "ming-store.desktop": {"ming-store", "org.ming.store", "os.ming.store"},
++    "ming-terminal.desktop": {"ming-terminal", "xfce4-terminal"},
++}
++
++
++def window_group(row):
++    """Match trusted aliases exactly; a title never determines the application."""
++    value = row["class"].strip().casefold()
++    # wmctrl emits instance.class; test the class first when it is known.
++    parts = value.split(".")
++    known = dict.fromkeys([value] + [".".join(parts[i:]) for i in range(1,len(parts))]
++                          + [".".join(parts[:i]) for i in range(len(parts)-1,0,-1)])
++    for alias in known:
++        for entry, aliases in PINNED_CLASSES.items():
++            if alias in aliases:
++                return entry
++    return value or row["id"]
++
++
++def group_windows(rows):
++    grouped = {}
++    for row in rows:
++        grouped.setdefault(window_group(row), []).append(row)
++    return grouped
++
++
++def window_key(value):
++    try:
++        return int(value, 16)
++    except (TypeError, ValueError):
++        return None
++
++
++def network_status(rows):
++    """Read only connection type/state, not SSIDs or interface names."""
++    choices = {}
++    for line in rows.splitlines():
++        kind, separator, state = line.partition(":")
++        if separator and kind in ("ethernet", "wifi"):
++            choices.setdefault(kind, set()).add(state.casefold())
++    if any(x.startswith("connected") for x in choices.get("ethernet", ())):
++        return "有线"
++    if any(x.startswith("connected") for x in choices.get("wifi", ())):
++        return "无线"
++    return "离线" if choices else "网络未知"
++
++
++def describe_device_status(status):
++    def part(key):
++        value = status.get(key)
++        return value if isinstance(value, dict) else {}
++    eth, audio, battery = (part(k) for k in ("ethernet", "audio", "battery"))
++    def percent(value, upper=100):
++        return value if type(value) is int and 0 <= value <= upper else None
++    devices = eth.get("devices")
++    wired_connected = isinstance(devices, list) and any(
++        isinstance(device, dict) and str(device.get("state","")).casefold().startswith("connected")
++        for device in devices)
++    network = status.get("dock_network")
++    if network not in ("有线", "无线", "离线"):
++        network = "有线" if wired_connected else "网络未知"
++    audio_value = percent(audio.get("value"), upper=300)
++    volume = "静音" if audio.get("output_muted") is True or audio.get("state") == "muted" else (
++        "音量 %d%%" % audio_value if audio_value is not None else "音量未知")
++    battery_value = percent(battery.get("value"))
++    charge = ("电池 %d%%" % battery_value if battery_value is not None else "电池未知") if battery.get("portable") is True else ""
++    return {"network": network, "audio": volume, "battery": charge}
++
+ 
+ 
+ def low_resource_mode():
+@@ -148,10 +219,9 @@
+ def layout_budget(width, app_count, window_count):
+     """Capacity plan. Preserve clock, menu, quick settings and both overflow lists."""
+     compact = width < 705
+-    show_search = width >= 305
+-    # CSS button width + box spacing, four controls (plus search where
+-    # available), clock and optional status text, with margin for theme fonts.
+-    reserved = (5 if show_search else 4) * BUTTON_SLOT + (88 if compact else 260)
++    show_search = True  # The labeled Applications entrance is always visible.
++    # Reserve fixed controls, clock, and the bounded device status group.
++    reserved = 262 if compact else 460
+     slots = max(0, (width - reserved) // BUTTON_SLOT)
+     # On constrained screens keep essential pinned apps before inline windows;
+     # every hidden launch / window remains reachable through the same buttons.
+@@ -212,9 +282,9 @@
+             continue
+         window_id, desktop = fields[:2]
+         wm_class, title = fields[6], fields[8]
+-        if not title or "ming-taskbar" in wm_class.lower():
+-            continue
+-        if any(token in wm_class.lower() for token in ("desktop", "plank", "xfce4-panel")):
++        shell = {"mingtaskbar","ming-taskbar","desktop","xfdesktop","plank","xfce4-panel",
++                 "ming-phone-desktop","nemo-desktop","pcmanfm-desktop"}
++        if not title or set(wm_class.casefold().split(".")) & shell:
+             continue
+         rows.append({"id": window_id, "desktop": desktop, "title": title, "class": wm_class})
+     return rows
+@@ -253,6 +323,8 @@
+         return "system-file-manager-symbolic"
+     if "settings" in name:
+         return "preferences-system-symbolic"
++    if "onlyoffice" in name or "desktopeditors" in name or "papyrus" in name:
++        return "x-office-document-symbolic"
+     return "application-x-executable-symbolic"
+ 
+ 
+@@ -291,6 +363,8 @@
+         self._app_buttons = []
+         self._window_buttons = []
+         self._window_rows = None
++        self._active_window = None
++        self._groups = {}
+         self._target_width = 0
+         self._status_pending = False
+         self._has_status = False
+@@ -366,6 +440,7 @@
+         return """
+         #ming-taskbar {{ background-color: {surface}; border: 1px solid {border};
+             border-radius: {radius}px; box-shadow: {shadow}; padding: 6px 10px; }}
++        #ming-taskbar.dock-compact {{ padding: 5px 7px; }}
+         #ming-taskbar button {{ color: {text}; background: transparent; border: 0; border-radius: {radius_control};
+             padding: 5px 6px; min-width: 24px; min-height: 28px; }}
+         #ming-taskbar button:hover {{
+@@ -388,7 +463,6 @@
+         }}
+         #ming-taskbar button.taskbar-window {{
+             background: alpha({accent_strong}, 0.08);
+-            box-shadow: inset 0 -2px alpha({accent_strong}, 0.60);
+         }}
+         #ming-taskbar button.taskbar-window:hover, #ming-taskbar button:checked {{
+             background: alpha({accent_strong}, 0.17);
+@@ -404,6 +478,14 @@
+         #ming-taskbar button.taskbar-launcher:focus {{
+             box-shadow: inset 0 0 0 2px {on_action};
+         }}
++        #ming-taskbar button.taskbar-drawer {{ background: {surface_subtle}; color: {accent_strong}; }}
++        #ming-taskbar button.taskbar-drawer:hover {{ background: alpha({accent_strong}, 0.20); }}
++        #ming-taskbar button.taskbar-running {{ border-bottom: 2px solid {accent_strong}; }}
++        #ming-taskbar button.taskbar-active, #ming-taskbar button.taskbar-active:hover {{
++            background: alpha({accent_strong}, 0.24);
++        }}
++        #ming-taskbar .dock-count {{ color: {accent_strong}; font-size: {type_caption}; font-weight: bold; }}
++        #ming-taskbar .taskbar-divider {{ background-color: alpha({accent_strong}, 0.35); }}
+         #ming-taskbar .taskbar-label {{ color: {text}; font-size: {type_caption}; }}
+         #ming-taskbar .taskbar-status {{ color: {muted}; font-size: {type_caption}; }}
+         #ming-taskbar .taskbar-clock {{ color: {text}; font-weight: 700; }}
+@@ -460,6 +542,7 @@
+         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+         image = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
+         box.pack_start(image, True, True, 0)
++        button.ming_icon_box = box
+         if label:
+             text = Gtk.Label(label=label)
+             text.get_style_context().add_class("taskbar-label")
+@@ -471,6 +554,7 @@
+     def _build_ui(self):
+         root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+         self.add(root)
++        self.root_box = root
+ 
+         self.menu_button = self._button("", "ming-os-menu", self._show_menu, "Ming 菜单")
+         if not Gtk.IconTheme.get_default().has_icon("ming-os-menu"):
+@@ -478,7 +562,8 @@
+             image.set_from_icon_name("open-menu-symbolic", Gtk.IconSize.BUTTON)
+         self.menu_button.get_style_context().add_class("taskbar-launcher")
+         root.pack_start(self.menu_button, False, False, 0)
+-        self.search_button = self._button("", "system-search-symbolic", self._open_drawer, "搜索应用")
++        self.search_button = self._button("应用", "view-grid-symbolic", self._open_drawer, "应用 · 打开抽屉和搜索")
++        self.search_button.get_style_context().add_class("taskbar-drawer")
+         root.pack_start(self.search_button, False, False, 0)
+ 
+         self.app_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+@@ -486,10 +571,16 @@
+         self.more_apps_button = self._button("", "view-more-symbolic", self._show_more_apps, "更多固定应用")
+         self.more_apps_button.get_style_context().add_class("taskbar-overflow")
+         root.pack_start(self.more_apps_button, False, False, 0)
++        self.app_separator = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
++        self.app_separator.get_style_context().add_class("taskbar-divider")
++        self.app_separator.set_margin_top(12)
++        self.app_separator.set_margin_bottom(12)
++        root.pack_start(self.app_separator, False, False, 0)
+         self.window_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+         root.pack_start(self.window_box, False, False, 0)
+-        self.windows_button = self._button("", "view-list-symbolic", self._show_window_menu, "运行中的窗口")
++        self.windows_button = self._button("0", "view-list-symbolic", self._show_window_menu, "运行中的窗口")
+         self.windows_button.get_style_context().add_class("taskbar-overflow")
++        self.window_total = self.windows_button.ming_icon_box.get_children()[-1]
+         root.pack_start(self.windows_button, False, False, 0)
+ 
+         self.status_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+@@ -514,14 +605,20 @@
+         app_count, window_count, compact, show_search = layout_budget(
+             self._target_width, len(self._app_buttons), len(self._window_buttons))
+         self._app_inline_count = app_count
++        self.root_box.set_spacing(4 if compact else 8)
++        context = self.get_style_context()
++        (context.add_class if compact else context.remove_class)("dock-compact")
+         for index, button in enumerate(self._app_buttons):
+             self._adaptive_visibility(button, index < app_count)
+         for index, button in enumerate(self._window_buttons):
+             self._adaptive_visibility(button, index < window_count)
+         self._adaptive_visibility(self.search_button, show_search)
+         self._adaptive_visibility(self.more_apps_button, app_count < len(self._app_buttons))
++        self._adaptive_visibility(self.app_separator, bool(app_count and window_count))
+         for label in self._status_labels.values():
+-            self._adaptive_visibility(label, not compact)
++            self._adaptive_visibility(label, not compact and bool(label.get_text()))
++        total = len(self._window_rows or [])
++        self.window_total.set_text(str(total) if total < 100 else "99+")
+         suffix = "（%d）" % len(self._window_rows) if self._window_rows else ""
+         self.windows_button.set_tooltip_text("运行中的窗口" + suffix)
+         self.windows_button.get_accessible().set_name("运行中的窗口" + suffix)
+@@ -548,40 +645,89 @@
+         self._clear(self.app_box)
+         self._app_buttons = []
+         self._app_entries = []
++        self._app_keys = []
+         for label, desktop, icon, command in FIXED_APPS:
+             if desktop_entry_path(desktop) is None and not command:
+                 continue
+-            button = self._button("", icon, lambda anchor, cmd=command, name=label:
+-                                  self._launch_command(cmd, anchor, name), label)
++            button = self._button("", icon, lambda anchor, key=desktop, cmd=command, name=label:
++                                  self._open_app(anchor, key, name, cmd), label)
+             self._app_entries.append((label, command))
++            self._app_keys.append(desktop)
++            self._install_window_count(button)
+             self._app_buttons.append(button)
+             self.app_box.pack_start(button, False, False, 0)
+         self.app_box.show_all()
+ 
++    @staticmethod
++    def _install_window_count(button):
++        badge = Gtk.Label()
++        badge.get_style_context().add_class("dock-count")
++        badge.set_no_show_all(True)
++        button.ming_icon_box.pack_start(badge, False, False, 0)
++        button.ming_badge = badge
++
++    @staticmethod
++    def _render_app_state(button, rows, label, active):
++        context = button.get_style_context()
++        for name, enabled in (("taskbar-running", bool(rows)), ("taskbar-active", any(
++                active is not None and window_key(row["id"]) == active for row in rows))):
++            (context.add_class if enabled else context.remove_class)(name)
++        badge = button.ming_badge
++        badge.set_text(str(len(rows)) if len(rows) < 100 else "99+")
++        badge.set_visible(len(rows) > 1)
++        title = label + (" · %d 个窗口" % len(rows) if rows else "")
++        if context.has_class("taskbar-active"):
++            title += " · 当前"
++        button.set_tooltip_text(title)
++        button.get_accessible().set_name(title)
++
++    def _open_app(self, anchor, key, label, command=None):
++        rows = self._groups.get(key, ())
++        if len(rows) == 1:
++            self._activate_window(rows[0]["id"], anchor)
++        elif rows:
++            actions = self._window_actions(anchor, rows)
++            if command:
++                actions.append(("打开应用", lambda: self._launch_command(command, anchor, label)))
++            self._popup_actions(anchor, actions)
++        elif command:
++            self._launch_command(command, anchor, label)
++
+     def refresh_windows(self):
+         current_id = x11_window_id(self.get_window())
+-        rows = [row for row in window_rows() if int(row["id"], 16) != current_id]
+-        if rows == self._window_rows:
++        rows = [row for row in window_rows() if window_key(row["id"]) != current_id]
++        if self._keyboard_mode:
++            active = window_key(self._previous_active)
++        else:
++            active = window_key(active_window_id())
++        if rows == self._window_rows and active == self._active_window:
+             return True
++        changed = rows != self._window_rows
+         self._window_rows = rows
+-        focused = getattr(self.get_focus(), "ming_window_id", None)
+-        self._clear(self.window_box)
+-        self._window_buttons = []
+-        # Only visible inline slots need buttons. The overflow exposes every
+-        # remaining title without building a widget for every open window.
+-        for row in rows[:8]:
+-            title = row["title"]
+-            button = self._button("", window_icon_name(row["class"]),
+-                                  lambda anchor, wid=row["id"]: self._activate_window(wid, anchor), title)
+-            button.ming_window_id = row["id"]
+-            button.get_style_context().add_class("taskbar-window")
+-            self._window_buttons.append(button)
+-            self.window_box.pack_start(button, False, False, 0)
+-        self.window_box.show_all()
++        self._active_window = active
++        self._groups = group_windows(rows)
++        focused = getattr(self.get_focus(), "ming_group_key", None)
++        if changed:
++            self._clear(self.window_box)
++            self._window_buttons = []
++            for key, group in [(k, v) for k, v in self._groups.items() if k not in self._app_keys][:8]:
++                button = self._button("", window_icon_name(group[0]["class"]),
++                                      lambda anchor, group_key=key: self._open_app(anchor, group_key, ""), group[0]["title"])
++                button.ming_group_key = key
++                button.get_style_context().add_class("taskbar-window")
++                self._install_window_count(button)
++                self._window_buttons.append(button)
++                self.window_box.pack_start(button, False, False, 0)
++            self.window_box.show_all()
++        for key, button, (label, _cmd) in zip(self._app_keys, self._app_buttons, self._app_entries):
++            self._render_app_state(button, self._groups.get(key, ()), label, active)
++        for button in self._window_buttons:
++            group = self._groups[button.ming_group_key]
++            self._render_app_state(button, group, group[0]["title"], active)
+         self._apply_layout()
+-        if self._keyboard_mode and focused:
++        if changed and self._keyboard_mode and focused:
+             candidate = next((w for w in self._window_buttons
+-                              if w.ming_window_id == focused and w.get_visible()), self.windows_button)
++                              if w.ming_group_key == focused and w.get_visible()), self.windows_button)
+             candidate.grab_focus()
+         return True
+ 
+@@ -592,6 +738,9 @@
+ 
+             def worker():
+                 status = run_json(["ming-device-control", "status", "--json"], timeout=4)
++                network = run_command(["env", "LC_ALL=C", "nmcli", "-t", "-f", "TYPE,STATE", "device", "status"], timeout=1)
++                if network is not None and network.returncode == 0:
++                    status["dock_network"] = network_status(network.stdout)
+                 GLib.idle_add(self._apply_status, status)
+ 
+             threading.Thread(target=worker, daemon=True).start()
+@@ -602,20 +751,12 @@
+         if self._destroyed:
+             return GLib.SOURCE_REMOVE
+         self._has_status = bool(status)
+-        ethernet, wifi, audio, battery = (
+-            status.get(key) or {} for key in ("ethernet", "wifi", "audio", "battery"))
+-        states = [part.get("state") for part in (ethernet, wifi) if isinstance(part, dict)]
+-        if "connected" in states or "ready" in states:
+-            network_text = "网络"
+-        else:
+-            network_text = "离线" if "disconnected" in states else "网络"
+-        audio_value = audio.get("value") if isinstance(audio, dict) else None
+-        audio_text = "音量 %s%%" % audio_value if isinstance(audio_value, int) else "音量"
+-        battery_value = battery.get("value") if isinstance(battery, dict) else None
+-        battery_text = "电源 %s%%" % battery_value if isinstance(battery_value, int) else "电源"
+-        self._status_labels["network"].set_text(network_text)
+-        self._status_labels["audio"].set_text(audio_text)
+-        self._status_labels["battery"].set_text(battery_text)
++        devices = describe_device_status(status)
++        for key, text in devices.items():
++            label = self._status_labels[key]
++            label.set_text(text)
++            label.set_tooltip_text(text or None)
++        self._apply_layout()
+         return GLib.SOURCE_REMOVE
+ 
+     def refresh_immersive(self):
+@@ -699,9 +840,11 @@
+         menu.attach_to_widget(button, None)
+ 
+         def menu_closed(widget):
+-            self._menu = None
++            is_current = self._menu is widget
++            if is_current:
++                self._menu = None
+             widget.destroy()
+-            if self._keyboard_mode and button.get_visible():
++            if is_current and self._keyboard_mode and button.get_visible():
+                 button.grab_focus()
+ 
+         menu.connect("selection-done", menu_closed)
+@@ -721,18 +864,31 @@
+         self._popup_actions(button, actions)
+ 
+     def _show_more_apps(self, button):
+-        self._popup_actions(button, self._app_actions(button, self._app_entries[self._app_inline_count:]))
++        def choose(key, label, command):
++            # GTK delivers selection-done after activate; let the previous
++            # overflow menu close before opening a multi-window chooser.
++            def act():
++                if not self._destroyed:
++                    self._open_app(button, key, label, command)
++                return GLib.SOURCE_REMOVE
++            GLib.idle_add(act)
++        hidden = list(zip(self._app_keys, self._app_entries))[self._app_inline_count:]
++        self._popup_actions(button, [(label, lambda k=key, c=command, n=label: choose(k,n,c))
++                                     for key, (label, command) in hidden])
++
++    def _window_actions(self, button, rows):
++        return [((("当前 · " if self._active_window == window_key(row["id"]) else "") + row["title"])[:70],
++                 lambda wid=row["id"]: self._activate_window(wid, button)) for row in rows]
+ 
+     def _show_window_menu(self, button):
+-        actions = [(row["title"][:70], lambda wid=row["id"]: self._activate_window(wid, button))
+-                   for row in self._window_rows]
+-        self._popup_actions(button, actions or [("没有打开的窗口", None)])
++        self._popup_actions(button, self._window_actions(button, self._window_rows or []) or [("没有打开的窗口", None)])
+ 
+     def _show_quick_settings(self, button):
+         entries = [(label, "ming-control-center --page " + page) for label, page in
+                    (("网络设置", "network"), ("声音设置", "sound"), ("显示与亮度", "display"))]
+         actions = self._app_actions(button, entries)
+-        actions.append(("状态已更新" if self._has_status else "状态暂不可用", None))
++        details = [label.get_text() for label in self._status_labels.values() if label.get_text()]
++        actions += [(value, None) for value in details] if details else [("状态暂不可用", None)]
+         self._popup_actions(button, actions)
+ 
+     def _enter_keyboard_mode(self):
+--- a/tests/test_taskbar_runtime.py
++++ b/tests/test_taskbar_runtime.py
+@@ -25,13 +25,14 @@
+         self.assertEqual(taskbar.taskbar_width_for(1920), 1120)
+         self.assertEqual(taskbar.taskbar_width_for(1024), 921)
+         self.assertEqual(taskbar.taskbar_width_for(1366), 1120)
+-        self.assertEqual(taskbar.layout_budget(304, 6, 15), (1, 0, True, False))
+-        self.assertEqual(taskbar.layout_budget(584, 6, 15), (6, 1, True, True))
++        self.assertEqual(taskbar.layout_budget(304, 6, 15), (1, 0, True, True))
++        self.assertEqual(taskbar.layout_budget(584, 6, 15), (6, 2, True, True))
+         self.assertEqual(taskbar.layout_budget(820, 6, 15), (6, 3, False, True))
+ 
+     def test_real_wmctrl_line_keeps_title_without_client_host(self):
+         result = types.SimpleNamespace(
+             returncode=0, stdout="0x00200013 0 80 24 600 800 editor.Editor localhost Project notes\n"
++            "0x00200014 0 80 24 600 800 desktopeditors.DesktopEditors localhost 期中测评\n"
+             "0xNaN 0 80 24 600 800 nope.Nope localhost broken\n"
+             "0x00200012 -1 20 600 450 56 ming-taskbar.MingTaskbar localhost Dock\n",
+         )
+@@ -39,8 +40,37 @@
+             self.assertEqual(taskbar.window_rows(), [{
+                 "id": "0x00200013", "desktop": "0", "title": "Project notes",
+                 "class": "editor.Editor",
++            }, {
++                "id": "0x00200014", "desktop": "0", "title": "期中测评",
++                "class": "desktopeditors.DesktopEditors",
+             }])
+ 
++    def test_grouping_uses_exact_class_not_document_title(self):
++        rows = [
++            {"id":"0x00123","class":"Navigator.firefox-esr","title":"文章 A"},
++            {"id":"0x00124","class":"Navigator.firefox-esr","title":"文章 B"},
++            {"id":"0x00125","class":"reader.Unknown","title":"Firefox ESR"},
++            {"id":"0x00126","class":"uno.scallion.MingSettings.uno.scallion.MingSettings","title":"账户"},
++        ]
++        grouped = taskbar.group_windows(rows)
++        self.assertEqual(grouped["ming-firefox.desktop"], rows[:2])
++        self.assertEqual(grouped["reader.unknown"], [rows[2]])
++        self.assertEqual(grouped["ming-settings.desktop"], [rows[3]])
++        self.assertEqual(taskbar.window_key("0x123"), taskbar.window_key(rows[0]["id"]))
++
++    def test_status_honors_real_connection_and_mute_data(self):
++        self.assertEqual(taskbar.network_status("ethernet:disconnected\nwifi:connected"), "无线")
++        self.assertEqual(taskbar.network_status("ethernet:connected (externally)\nwifi:connected"), "有线")
++        self.assertEqual(taskbar.network_status("loopback:connected\nwifi:disconnected"), "离线")
++        self.assertEqual(taskbar.network_status("loopback:connected"), "网络未知")
++        self.assertEqual(taskbar.describe_device_status({"ethernet":{"state":"ready","devices":[
++            {"state":"connected"}]}, "audio":{"value":73,"output_muted":True}, "battery":{
++                "value":68,"portable":True}}), {"network":"有线","audio":"静音","battery":"电池 68%"})
++        self.assertEqual(taskbar.describe_device_status({"audio":{"value":115}})["audio"], "音量 115%")
++        self.assertEqual(taskbar.describe_device_status({"audio":{"value":True},
++                "battery":{"value":100,"portable":False}}),
++                {"network":"网络未知","audio":"音量未知","battery":""})
++
+     def test_nonzero_window_activation_is_not_success(self):
+         with patch.object(taskbar, "run_command", return_value=types.SimpleNamespace(returncode=1)):
+             self.assertFalse(taskbar.activate_window("0x123"))
+@@ -71,9 +101,15 @@
+             bar.show_all()
+             settle()
+             self.assertEqual(bar.get_size().width, 304)
+-            self.assertFalse(bar.search_button.get_visible())
++            self.assertTrue(bar.search_button.get_visible())
+             self.assertTrue(bar.more_apps_button.get_visible())
+             self.assertTrue(bar.windows_button.get_visible())
++            self.assertEqual(bar.window_total.get_text(), "12")
++            self.assertEqual(bar.search_button.ming_icon_box.get_children()[-1].get_text(), "应用")
++            self.assertEqual(len(bar._window_buttons), 1)
++            with patch.object(bar, "_launch_command") as launch:
++                bar.search_button.clicked()
++                self.assertEqual(launch.call_args.args[0], "ming-app-drawer --toggle")
+             self.assertTrue(bar.quick_button.get_visible())
+             self.assertTrue(bar.clock.get_visible())
+             self.assertEqual(len([btn for btn in bar._app_buttons if btn.get_visible()]), 1)
+@@ -81,7 +117,7 @@
+                 bar._show_window_menu(bar.windows_button)
+                 self.assertEqual(len(menu.call_args.args[1]), 12)
+                 bar._show_more_apps(bar.more_apps_button)
+-                self.assertEqual(len(menu.call_args.args[1]), 5)
++                self.assertEqual(len(menu.call_args.args[1]), 4)
+ 
+             with patch.object(taskbar, "launch", return_value=None):
+                 bar._launch_command("absent-fixture", bar.menu_button, "测试应用")
+@@ -95,6 +131,12 @@
+ 
+             bar._enter_keyboard_mode()
+             self.assertTrue(bar.get_accept_focus())
++            self.assertTrue(bar._on_key_press(bar, types.SimpleNamespace(keyval=taskbar.Gdk.KEY_End)))
++            self.assertEqual(bar.get_focus(), bar.quick_button)
++            self.assertTrue(bar._on_key_press(bar, types.SimpleNamespace(keyval=taskbar.Gdk.KEY_Right)))
++            self.assertEqual(bar.get_focus(), bar.menu_button)
++            self.assertTrue(bar._on_key_press(bar, types.SimpleNamespace(keyval=taskbar.Gdk.KEY_Home)))
++            self.assertEqual(bar.get_focus(), bar.menu_button)
+             self.assertTrue(bar._on_key_press(bar, types.SimpleNamespace(keyval=taskbar.Gdk.KEY_Escape)))
+             self.assertFalse(bar.get_accept_focus())
+             full.return_value = True
+@@ -104,7 +146,7 @@
+             bar.refresh_immersive()
+             settle()
+             self.assertTrue(bar.get_visible())
+-            self.assertFalse(bar.search_button.get_visible())
++            self.assertTrue(bar.search_button.get_visible())
+             self.assertFalse(bar._status_labels["audio"].get_visible())
+ 
+ 
