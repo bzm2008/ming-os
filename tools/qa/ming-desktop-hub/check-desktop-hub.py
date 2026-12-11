@@ -88,9 +88,42 @@ def button(root, *names):
     return wait(lambda:one(root,matches),"Expected button: "+names[0])
 
 
-def set_text(node, value):
-    click(node)
-    assert node.queryEditableText().setTextContents(value)
+def type_settings_query(root, value):
+    # Use the real Ctrl+F and paste event in the disposable GTK session. An
+    # AT-SPI SetTextContents acknowledgement did not prove input was stored.
+    cmd("wmctrl", "-a", "Ming 设置")
+    cmd("xdotool", "key", "ctrl+f")
+    field = entry(root, "搜索设置", "查找设置")
+    wait(lambda: field.getState().contains(spi.STATE_FOCUSED),
+         "Settings search did not receive keyboard focus after Ctrl+F", seconds=5)
+    ready = home / "qa-clipboard-ready"
+    ready.unlink(missing_ok=True)
+    fixture = """import gi
+import pathlib
+import sys
+gi.require_version('Gtk', '3.0')
+from gi.repository import Gdk, Gtk
+clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+clipboard.set_text(sys.argv[1], -1)
+pathlib.Path(sys.argv[2]).touch()
+Gtk.main()
+"""
+    owner = subprocess.Popen(["/usr/bin/python3", "-c", fixture, value, str(ready)],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        wait(ready.is_file, "Test clipboard owner did not start", seconds=5)
+        cmd("xdotool", "key", "ctrl+a", "ctrl+v")
+        wait(lambda: field.queryText().getText(0, -1) == value,
+             "Pasted Chinese text did not reach Settings search", seconds=5)
+        return field
+    finally:
+        if owner.poll() is None:
+            owner.terminate()
+            try:
+                owner.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                owner.kill()
+                owner.wait(timeout=3)
 
 
 def type_ascii(node, value):
@@ -353,9 +386,7 @@ Gtk.main()
             print("MING_QA_SETTINGS_DIRECT_CONTROL",
                   json.dumps({**settings_probe(), "control_exit": direct.poll()}), flush=True)
             raise
-        cmd("xdotool","key","ctrl+f")
-        search_settings=entry(settings,"搜索设置","查找设置")
-        set_text(search_settings,"默认浏览器")
+        search_settings = type_settings_query(settings, "默认浏览器")
         try:
             typed_exact = search_settings.queryText().getText(0, -1) == "默认浏览器"
         except (LookupError, NotImplementedError, RuntimeError):
@@ -388,8 +419,7 @@ Gtk.main()
             raise
         result["settings_search_routes"]=True
         result["settings_sha256"]=capture("settings-defaults")
-        cmd("xdotool","key","ctrl+f")
-        set_text(search_settings,"程序坞")
+        type_settings_query(settings, "程序坞")
         cmd("xdotool","key","Return")
         wait(lambda:{"桌面与程序坞","图标大小","隐藏方式"}.issubset(
                  {n.name for n in nodes(settings) if showing(n)}),
