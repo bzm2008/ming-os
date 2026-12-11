@@ -193,6 +193,34 @@ def settled_drawer_control():
         return "not_confirmed"
 
 
+def settings_window():
+    return window("Ming 设置","系统设置","设置")
+
+
+def settings_probe():
+    stderr = home / "qa-settings.stderr"
+    snippet = stderr.read_bytes()[-16384:] if stderr.is_file() else b""
+    tokens = {b"Traceback (most recent call last)": "traceback",
+              b"AttributeError:": "attribute_error", b"TypeError:": "type_error",
+              b"ModuleNotFoundError:": "module_missing", b"ImportError:": "import_error",
+              b"FileNotFoundError:": "file_missing", b"Namespace": "gi_namespace",
+              b"Gtk-WARNING": "gtk_warning", b"Gdk-CRITICAL": "gdk_error"}
+    try:
+        bus = cmd("gdbus", "call", "--session", "--dest", "org.freedesktop.DBus",
+                  "--object-path", "/org/freedesktop/DBus",
+                  "--method", "org.freedesktop.DBus.NameHasOwner", "uno.scallion.MingSettings")
+        bus_owner = "(true," in bus
+    except (OSError, subprocess.SubprocessError):
+        bus_owner = None
+    wm_windows = [line.split(None, 4) for line in cmd("wmctrl", "-lp").splitlines()]
+    return {"shim_executed": (home / "qa-settings.invoked").is_file(),
+            "expected_atspi_window": bool(settings_window()),
+            "expected_wm_window": any(len(row) == 5 and row[4] in {"Ming 设置","系统设置","设置"}
+                                      for row in wm_windows),
+            "session_bus_owns_name": bus_owner,
+            "stderr_kinds": [label for token, label in tokens.items() if token in snippet]}
+
+
 dock= subprocess.Popen(["/usr/bin/python3","-u",str(assets/"ming-taskbar.py")],
                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 children=[dock]
@@ -283,8 +311,23 @@ Gtk.main()
         wait(active_group,"Dock didn't show the real two-window active group")
         result["dock_active_window_group"]=True
         result["dock_sha256"]=capture("dock-window-groups")
+        print("MING_QA_WIDE_DOCK", json.dumps({"two_window_group": True}, ensure_ascii=False), flush=True)
         click(button(wait(lambda:window("Ming Taskbar"),"Dock not restored"),"设置","系统设置"))
-        settings=wait(lambda:window("Ming 设置","系统设置","设置"),"True Ming Settings not visible")
+        try:
+            settings = wait(settings_window, "True Ming Settings not visible")
+        except AssertionError:
+            print("MING_QA_SETTINGS_DOCK_FAILURE", json.dumps(settings_probe()), flush=True)
+            direct = subprocess.Popen(["ming-control-center"], stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL)
+            children.append(direct)
+            try:
+                wait(lambda: settings_window() or direct.poll() is not None,
+                     "Direct Settings control timed out", seconds=8)
+            except AssertionError:
+                pass
+            print("MING_QA_SETTINGS_DIRECT_CONTROL",
+                  json.dumps({**settings_probe(), "control_exit": direct.poll()}), flush=True)
+            raise
         cmd("xdotool","key","ctrl+f")
         search_settings=entry(settings,"搜索设置","查找设置")
         set_text(search_settings,"默认浏览器")

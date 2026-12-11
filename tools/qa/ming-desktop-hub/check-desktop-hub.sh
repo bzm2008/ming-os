@@ -27,7 +27,12 @@ for res in 1280x800 320x480; do
             ming-app-drawer) file=ming-app-drawer.py;;
             ming-control-center) file=ming-settings.py;;
         esac
-        printf '%s\n' '#!/bin/sh' "exec /usr/bin/python3 -u \"\$MING_QA_ASSETS/$file\" \"\$@\"" > "$HOME/bin/$entry"
+        if test "$entry" = ming-control-center; then
+            printf '%s\n' '#!/bin/sh' ': >> "$HOME/qa-settings.invoked"' \
+                "exec /usr/bin/python3 -u \"\$MING_QA_ASSETS/$file\" \"\$@\" 2>>\"\$HOME/qa-settings.stderr\"" > "$HOME/bin/$entry"
+        else
+            printf '%s\n' '#!/bin/sh' "exec /usr/bin/python3 -u \"\$MING_QA_ASSETS/$file\" \"\$@\"" > "$HOME/bin/$entry"
+        fi
         chmod 0755 "$HOME/bin/$entry"
     done
     cat > "$XDG_DATA_HOME/applications/ming-settings.desktop" <<'DESKTOP'
