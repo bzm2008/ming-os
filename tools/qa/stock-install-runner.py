@@ -70,26 +70,32 @@ STOCK_BRAND_ROI = {
 
 
 def stock_brand_ocr(screen, workdir, initial, accepts):
-    """Only same-frame text: recover small or visually separated start labels."""
-    from PIL import Image, ImageOps
+    """Read the same frame; isolate the two small start-page headings."""
     pieces = [initial]
-    variants = (
-        (lambda w,h: (0, h//20, w, 4*h//5), 11),
-        (lambda w,h: (0, 0, w//2, h//3), 6),
-    )
     with Image.open(screen) as image:
         w, h = image.size
-        for box, mode in variants:
-            # The first crop keeps all three headline regions. The second
-            # crop isolates the brand area from wide content and tab clutter.
-            crop = ImageOps.autocontrast(image.crop(box(w,h)).convert('L'))
-            if crop.width <= 1600 and crop.height <= 1100:
-                crop = crop.resize((crop.width*2,crop.height*2),Image.Resampling.LANCZOS)
+        # Calibrated from the actual start-page layout: brand in the top-left
+        # content header; favorites under the sites, aligned left in main.
+        # Use overlapping height bands so native browser chrome height does
+        # not cut either label off. Never treat this geometry itself as proof.
+        regions = (
+            ((w//28, h//11, w//4, h//4), 11, 3),
+            ((w//7, h//2, w//2, h*9//10), 11, 3),
+            ((0, h//20, w, 4*h//5), 11, 2),
+        )
+        for (left, top, right, bottom), mode, zoom in regions:
+            crop = image.crop((left, top, right, bottom)).convert('L')
+            scale = min(zoom, 2560/crop.width, 1600/crop.height)
+            crop = ImageOps.autocontrast(crop.resize(
+                (round(crop.width*scale), round(crop.height*scale)),
+                Image.Resampling.LANCZOS))
             filename = workdir/'stock-browser-ocr-region.ppm'
             crop.convert('RGB').save(filename)
-            text = H.scan_frame(filename, mode, budget=8) or ''
+            text = H.scan_frame(filename, mode, budget=5) or ''
             if G.reject_during_error(text):
-                return initial
+                # Preserve the error evidence; never let another crop or
+                # scroll/control action mask it.
+                return ' | '.join((*pieces, text))
             pieces.append(text)
             same_frame = ' | '.join(pieces)
             if accepts(same_frame):
