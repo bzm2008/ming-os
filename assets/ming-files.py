@@ -62,6 +62,21 @@ except (ImportError, ValueError) as error:
     GTK_IMPORT_ERROR = error
 
 
+LOCATION_NAMES = {"Home": "主文件夹", "Desktop": "桌面", "Documents": "文档",
+                  "Downloads": "下载", "Trash": "回收站"}
+
+
+FILE_TYPE_NAMES = {
+    "text/plain": "纯文本",
+    "text/markdown": "Markdown 文档",
+    "text/csv": "CSV 表格",
+    "application/pdf": "PDF 文档",
+    "application/zip": "ZIP 压缩包",
+    "image/png": "PNG 图片",
+    "image/jpeg": "JPEG 图片",
+}
+
+
 BUILTIN_LOCATIONS = (
     ("Home", "user-home-symbolic"),
     ("Desktop", "user-desktop-symbolic"),
@@ -106,14 +121,16 @@ if GTK_AVAILABLE:
             self.operation_token = None
             self.clipboard_uri = None
             self.clipboard_cut = False
-            self.search_timer = 0
+            self.active_search = ""
+            self.has_location = False
+            self.pending_query = False
+            self.pending_search = False
             self.current_popover = None
             self.volume_monitor = Gio.VolumeMonitor.get()
             self.volume_signal_ids = []
             self.media_root_monitor = None
             self.user_media_monitor = None
             self._build_ui()
-            self._install_css()
             self._watch_volumes()
             self._watch_user_media()
             self.refresh_sidebar()
@@ -121,14 +138,14 @@ if GTK_AVAILABLE:
 
         def _build_ui(self):
             self.toast_overlay = Adw.ToastOverlay()
-            self.split = Adw.NavigationSplitView()
+            self.split = Adw.NavigationSplitView(min_sidebar_width=155, max_sidebar_width=215)
             self.toast_overlay.set_child(self.split)
             self.set_content(self.toast_overlay)
 
             sidebar_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             sidebar_box.add_css_class("ming-sidebar")
             sidebar_header = Adw.HeaderBar()
-            sidebar_header.set_title_widget(Adw.WindowTitle(title="Ming 文件"))
+            sidebar_header.set_title_widget(Adw.WindowTitle(title="Ming 文件", subtitle="位置与设备"))
             sidebar_box.append(sidebar_header)
             self.sidebar = Gtk.ListBox()
             self.sidebar.set_selection_mode(Gtk.SelectionMode.SINGLE)
@@ -149,23 +166,31 @@ if GTK_AVAILABLE:
             content.append(header)
 
             self.back_button = self._icon_button("go-previous-symbolic", "后退")
+            self.back_button.set_sensitive(False)
             self.back_button.connect("clicked", lambda _button: self.go_history("back"))
             header.pack_start(self.back_button)
             self.forward_button = self._icon_button("go-next-symbolic", "前进")
+            self.forward_button.set_sensitive(False)
             self.forward_button.connect("clicked", lambda _button: self.go_history("forward"))
             header.pack_start(self.forward_button)
             self.up_button = self._icon_button("go-up-symbolic", "上级目录")
+            self.up_button.set_sensitive(False)
             self.up_button.connect("clicked", lambda _button: self.go_history("up"))
             header.pack_start(self.up_button)
 
-            self.search = Gtk.SearchEntry(placeholder_text="搜索当前文件夹")
+            self.search = Gtk.SearchEntry(placeholder_text="搜索文件名，按回车")
+            self.search.set_tooltip_text("搜索当前位置及子文件夹中的文件名（Ctrl+F）")
+            self.search.update_property([Gtk.AccessibleProperty.LABEL], ["搜索文件名"])
             self.search.set_hexpand(True)
             self.search.set_max_width_chars(34)
-            self.search.connect("search-changed", self._on_search_changed)
+            self.search.connect("activate", lambda entry: self._begin_search(entry.get_text()))
+            self.search.connect("stop-search", lambda _entry: self._clear_search())
+            self.search.connect("notify::text", self._on_search_text_changed)
             header.set_title_widget(self.search)
 
             self.list_toggle = Gtk.ToggleButton(icon_name="view-list-symbolic")
             self.list_toggle.set_tooltip_text("列表视图")
+            self.list_toggle.update_property([Gtk.AccessibleProperty.LABEL], ["列表视图"])
             self.list_toggle.add_css_class("flat")
             self.list_toggle.set_active(True)
             self.list_toggle.connect(
@@ -175,6 +200,7 @@ if GTK_AVAILABLE:
             header.pack_end(self.list_toggle)
             self.grid_toggle = Gtk.ToggleButton(icon_name="view-grid-symbolic")
             self.grid_toggle.set_tooltip_text("网格视图")
+            self.grid_toggle.update_property([Gtk.AccessibleProperty.LABEL], ["网格视图"])
             self.grid_toggle.add_css_class("flat")
             self.grid_toggle.set_group(self.list_toggle)
             self.grid_toggle.connect(
@@ -193,7 +219,33 @@ if GTK_AVAILABLE:
             self.crumb_box.set_margin_top(6)
             self.crumb_box.set_margin_bottom(6)
             crumb_scroll.set_child(self.crumb_box)
-            content.append(crumb_scroll)
+            location_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+            location_bar.add_css_class("ming-location-bar")
+            crumb_scroll.set_hexpand(True)
+            location_bar.append(crumb_scroll)
+            self.location_button = self._icon_button("folder-open-symbolic", "前往位置（Ctrl+L）")
+            self.location_button.connect("clicked", lambda _button: self._show_location_dialog())
+            location_bar.append(self.location_button)
+            content.append(location_bar)
+
+            summary_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+            summary_bar.add_css_class("ming-summary")
+            self.summary = Gtk.Label(xalign=0, ellipsize=3, hexpand=True)
+            self.summary.add_css_class("heading")
+            summary_bar.append(self.summary)
+            self.summary_detail = Gtk.Label(ellipsize=3)
+            self.summary_detail.add_css_class("dim-label")
+            summary_bar.append(self.summary_detail)
+            self.clear_button = Gtk.Button(label="清除搜索")
+            self.clear_button.add_css_class("flat")
+            self.clear_button.set_visible(False)
+            self.clear_button.connect("clicked", lambda _button: self._clear_search())
+            summary_bar.append(self.clear_button)
+            content.append(summary_bar)
+            keys = Gtk.EventControllerKey()
+            keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            keys.connect("key-pressed", self._on_key_pressed)
+            self.add_controller(keys)
 
             self.store = Gio.ListStore(item_type=FileObject)
             self.selection = Gtk.SingleSelection(model=self.store)
@@ -225,6 +277,7 @@ if GTK_AVAILABLE:
             self._attach_background_gestures(grid_scroll)
             self.view_stack.add_named(grid_scroll, "grid")
             self.view_stack.set_visible_child_name("list")
+            self.view_stack.add_css_class("ming-file-view")
             content.append(self.view_stack)
 
             self.empty_state = Adw.StatusPage(
@@ -233,7 +286,17 @@ if GTK_AVAILABLE:
                 description="文件会显示在这里",
             )
             self.empty_state.set_visible(False)
+            self.empty_kind = "loading"
+            self.empty_state.add_css_class("compact")
+            self.empty_state.set_vexpand(True)
+            self.empty_action = Gtk.Button(halign=Gtk.Align.CENTER)
+            self.empty_action.add_css_class("pill")
+            self.empty_action.add_css_class("ming-empty-action")
+            self.empty_action.connect("clicked", lambda _button: self._use_empty_action())
+            self.empty_state.set_child(self.empty_action)
+            self._attach_background_gestures(self.empty_state)
             content.append(self.empty_state)
+            self._show_empty_state("loading")
 
             self.progress_revealer = Gtk.Revealer()
             progress_box = Gtk.Box(
@@ -260,12 +323,14 @@ if GTK_AVAILABLE:
         def _icon_button(icon_name, tooltip):
             button = Gtk.Button(icon_name=icon_name)
             button.set_tooltip_text(tooltip)
+            button.update_property([Gtk.AccessibleProperty.LABEL], [tooltip])
             button.add_css_class("flat")
             return button
 
         def _build_menu(self):
             menu_button = Gtk.MenuButton(icon_name="open-menu-symbolic")
             menu_button.set_tooltip_text("文件显示选项")
+            menu_button.update_property([Gtk.AccessibleProperty.LABEL], ["文件显示选项"])
             popover = Gtk.Popover()
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             box.set_margin_top(10)
@@ -326,13 +391,13 @@ if GTK_AVAILABLE:
             row.name_label = Gtk.Label(xalign=0, ellipsize=3)
             row.name_label.set_hexpand(True)
             row.append(row.name_label)
-            row.type_label = Gtk.Label(xalign=0)
+            row.type_label = Gtk.Label(xalign=0, ellipsize=3, max_width_chars=18)
             row.type_label.add_css_class("dim-label")
-            row.type_label.set_size_request(150, -1)
+            row.type_label.set_size_request(112, -1)
             row.append(row.type_label)
             row.size_label = Gtk.Label(xalign=1)
             row.size_label.add_css_class("dim-label")
-            row.size_label.set_size_request(90, -1)
+            row.size_label.set_size_request(68, -1)
             row.append(row.size_label)
             self._attach_context_gestures(row)
             list_item.set_child(row)
@@ -342,9 +407,13 @@ if GTK_AVAILABLE:
             file_object = list_item.get_item()
             row.file_object = file_object
             item = file_object.item
-            row.icon.set_from_icon_name(item.icon_name)
+            self._set_file_icon(row.icon, item)
             row.name_label.set_label(item.display_name)
-            row.type_label.set_label("文件夹" if item.is_directory else item.content_type)
+            row.name_label.set_tooltip_text(item.display_name)
+            description = FILE_TYPE_NAMES.get(item.content_type)
+            if description is None and item.content_type:
+                description = Gio.content_type_get_description(item.content_type)
+            row.type_label.set_label("文件夹" if item.is_directory else description or "")
             row.size_label.set_label("" if item.is_directory else self._format_size(item.size))
 
         def _make_grid_factory(self):
@@ -371,8 +440,29 @@ if GTK_AVAILABLE:
             tile = list_item.get_child()
             file_object = list_item.get_item()
             tile.file_object = file_object
-            tile.icon.set_from_icon_name(file_object.item.icon_name)
+            self._set_file_icon(tile.icon, file_object.item)
             tile.name_label.set_label(file_object.item.display_name)
+            tile.name_label.set_tooltip_text(file_object.item.display_name)
+
+        @staticmethod
+        def _set_file_icon(image, item):
+            # Gio's model stores a serialized GIcon, not necessarily a single
+            # theme name. Use only theme icons, never load a path from an icon.
+            if item.is_directory:
+                image.set_from_icon_name("folder-symbolic")
+                return
+            theme = Gtk.IconTheme.get_for_display(image.get_display())
+            try:
+                icon = Gio.Icon.new_for_string(item.icon_name)
+            except GLib.Error:
+                icon = None
+            if isinstance(icon, Gio.ThemedIcon):
+                for name in icon.get_names():
+                    if theme.has_icon(name):
+                        image.set_from_icon_name(name)
+                        return
+            fallback = "image-x-generic-symbolic" if (item.content_type or "").startswith("image/") else "text-x-generic-symbolic"
+            image.set_from_icon_name(fallback)
 
         def _attach_context_gestures(self, widget):
             click = Gtk.GestureClick(button=3)
@@ -434,7 +524,7 @@ if GTK_AVAILABLE:
             }
             for name, icon in BUILTIN_LOCATIONS:
                 uri = MODEL.TRASH_URI if name == "Trash" else Gio.File.new_for_path(str(special[name])).get_uri()
-                self.sidebar.append(self._sidebar_row(name, icon, uri=uri))
+                self.sidebar.append(self._sidebar_row(LOCATION_NAMES[name], icon, uri=uri))
             separator = Gtk.ListBoxRow(selectable=False, activatable=False)
             section = Gtk.Label(label="设备与网络位置", xalign=0)
             section.add_css_class("heading")
@@ -469,6 +559,12 @@ if GTK_AVAILABLE:
                         volume=volume,
                     )
                 )
+            if separator.get_next_sibling() is None:
+                no_devices = Gtk.ListBoxRow(selectable=False, activatable=False)
+                label = Gtk.Label(label="未连接设备", xalign=0, margin_start=14, margin_bottom=8)
+                label.add_css_class("dim-label")
+                no_devices.set_child(label)
+                self.sidebar.append(no_devices)
             self._watch_user_media_directory()
             media_locations = [
                 location for location in user_media_locations(home)
@@ -491,6 +587,21 @@ if GTK_AVAILABLE:
                             uri=Gio.File.new_for_path(str(location)).get_uri(),
                         )
                     )
+
+            self._sync_sidebar_selection()
+
+        def _sync_sidebar_selection(self):
+            row = self.sidebar.get_first_child()
+            selected = None
+            while row:
+                if getattr(row, "location_uri", None) == self.model.current_uri and self.has_location:
+                    selected = row
+                    break
+                row = row.get_next_sibling()
+            if selected:
+                self.sidebar.select_row(selected)
+            else:
+                self.sidebar.unselect_all()
 
         def _sidebar_row(self, name, icon, uri=None, mount=None, volume=None):
             row = Gtk.ListBoxRow()
@@ -621,22 +732,64 @@ if GTK_AVAILABLE:
             except GLib.Error as error:
                 self.toast(str(error))
 
+        def _on_key_pressed(self, _controller, keyval, _keycode, state):
+            shortcuts = Gdk.ModifierType.CONTROL_MASK
+            modifiers = state & (shortcuts | Gdk.ModifierType.SHIFT_MASK |
+                                 Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK)
+            if modifiers == shortcuts and keyval == Gdk.KEY_f:
+                self.search.grab_focus()
+            elif modifiers == shortcuts and keyval == Gdk.KEY_l:
+                self._show_location_dialog()
+            elif modifiers == Gdk.ModifierType.ALT_MASK:
+                direction = {Gdk.KEY_Left: "back", Gdk.KEY_Right: "forward",
+                             Gdk.KEY_Up: "up"}.get(keyval)
+                if not direction:
+                    return False
+                if getattr(self, direction + "_button").get_sensitive():
+                    self.go_history(direction)
+            else:
+                return False
+            return True
+
+        def _show_location_dialog(self):
+            dialog = Gtk.Dialog(title="前往位置", transient_for=self, modal=True)
+            dialog.add_button("取消", Gtk.ResponseType.CANCEL)
+            dialog.add_button("前往", Gtk.ResponseType.OK)
+            entry = Gtk.Entry(placeholder_text="输入绝对路径或位置地址", activates_default=True)
+            entry.update_property([Gtk.AccessibleProperty.LABEL], ["文件夹路径或地址"])
+            for side in ("top", "bottom", "start", "end"):
+                getattr(entry, "set_margin_" + side)(18)
+            dialog.get_content_area().append(entry)
+            dialog.set_default_response(Gtk.ResponseType.OK)
+            dialog.set_response_sensitive(Gtk.ResponseType.OK, False)
+            entry.connect("changed", lambda box: dialog.set_response_sensitive(
+                Gtk.ResponseType.OK, bool(box.get_text().strip())))
+
+            def response(_dialog, response_id):
+                if response_id == Gtk.ResponseType.OK:
+                    location = os.path.expanduser(entry.get_text().strip())
+                    if location.startswith("/"):
+                        self.navigate(Gio.File.new_for_path(location).get_uri())
+                    elif GLib.uri_peek_scheme(location):
+                        self.navigate(Gio.File.new_for_uri(location).get_uri())
+                    else:
+                        self.toast("请输入绝对路径或有效的位置地址。")
+                dialog.destroy()
+
+            dialog.connect("response", response)
+            dialog.present()
+            entry.grab_focus()
+
         def navigate(self, uri):
-            self._clear_search_for_navigation()
             self._run_query(self.model.prepare_navigate(uri))
 
         def go_history(self, direction):
-            self._clear_search_for_navigation()
             self._run_query(getattr(self.model, "prepare_" + direction)())
 
-        def _clear_search_for_navigation(self):
-            self.search.set_text("")
-            if self.search_timer:
-                GLib.source_remove(self.search_timer)
-                self.search_timer = 0
-
         def reload(self, uri=None):
-            self._run_query(self.model.prepare_load(uri))
+            query = (self.model.prepare_search(self.active_search) if self.active_search and uri is None
+                     else self.model.prepare_load(uri))
+            self._run_query(query)
 
         def _run_query(self, query):
             if self.query_token:
@@ -645,6 +798,16 @@ if GTK_AVAILABLE:
             token = self.query_token
             self.query_generation += 1
             generation = self.query_generation
+            self.pending_query = True
+            self.pending_search = bool(query.search_text)
+            same_location = query.uri == self.model.current_uri and self.has_location
+            focus = self.get_focus()
+            if not same_location and focus and (focus is self.search or focus.is_ancestor(self.search)):
+                self.location_button.grab_focus()
+            self.search.set_sensitive(same_location)
+            self.view_stack.set_sensitive(same_location)
+            self.empty_action.set_sensitive(False)
+            self.summary_detail.set_text("正在搜索…" if query.search_text else "正在读取…")
 
             def worker():
                 try:
@@ -660,51 +823,129 @@ if GTK_AVAILABLE:
         def _finish_query(self, generation, token, result, error):
             if generation != self.query_generation or token.cancelled:
                 return False
+            self.pending_query = False
+            self.pending_search = False
+            self.empty_action.set_sensitive(True)
+            self.search.set_sensitive(self.has_location or not error)
+            self.view_stack.set_sensitive(True)
             if error:
-                self.toast("无法读取此位置：%s" % error)
+                self._sync_sidebar_selection()
+                if self.has_location:
+                    self._refresh_summary()
+                else:
+                    self.summary_detail.set_text("未能读取")
+                    self._show_empty_state("unavailable")
+                # A network GFile URI could include credentials; do not echo it.
+                self.toast("无法读取此位置。请检查连接、路径或访问权限。")
                 return False
             items = self.model.commit_query(result)
+            self.has_location = True
+            self.active_search = result.query.search_text
+            if not self.active_search and self.search.get_text():
+                self.search.set_text("")
             self._render_items(items)
             self._render_breadcrumbs()
+            self._sync_sidebar_selection()
             self.back_button.set_sensitive(bool(self.model._back))
             self.forward_button.set_sensitive(bool(self.model._forward))
             self.up_button.set_sensitive(bool(self.model.backend.parent(self.model.current_uri)))
             return False
 
+        def _refresh_summary(self):
+            location = self.model.breadcrumbs()
+            label = location[-1].label if location else "当前位置"
+            if self.model.current_uri == MODEL.TRASH_URI:
+                label = "回收站"
+            elif self.model.current_uri == self.model.home_uri:
+                label = "主文件夹"
+            self.summary.set_text("搜索结果" if self.active_search else label)
+            count = self.store.get_n_items()
+            details = ("%d 个匹配项 · %s" % (count, label) if self.active_search else "%d 个项目" % count)
+            self.summary_detail.set_text(details)
+            self.summary_detail.set_tooltip_text(details)
+            self.summary_detail.set_max_width_chars(36)
+            self.clear_button.set_visible(bool(self.active_search))
+
+        def _show_empty_state(self, kind):
+            icon, title, description, button = {
+                "loading": ("folder-symbolic", "正在读取位置", "文件将在读取完成后显示。", ""),
+                "unavailable": ("dialog-warning-symbolic", "无法读取此位置", "检查位置是否可用，或从侧栏选择其他位置。", "前往位置…"),
+                "search": ("system-search-symbolic", "没有匹配的文件", "试试更短的文件名，或清除搜索返回文件夹。", "清除搜索"),
+                "trash": ("user-trash-symbolic", "回收站是空的", "移到回收站的项目会显示在这里。", ""),
+                "folder": ("folder-symbolic", "这个文件夹是空的", "在这里新建文件夹，或将文件移到这里。", "新建文件夹"),
+            }[kind]
+            self.empty_kind = kind
+            self.empty_state.set_icon_name(icon)
+            self.empty_state.set_title(title)
+            self.empty_state.set_description(description)
+            self.empty_action.set_label(button)
+            self.empty_action.set_visible(bool(button))
+            self.empty_state.set_visible(True)
+            self.view_stack.set_visible(False)
+
+        def _use_empty_action(self):
+            if self.pending_query:
+                return
+            if self.empty_kind == "search":
+                self._clear_search()
+            elif self.empty_kind == "folder":
+                self._new_folder_dialog()
+            elif self.empty_kind == "unavailable":
+                self._show_location_dialog()
+
         def _render_items(self, items):
             self.store.remove_all()
             for item in items:
                 self.store.append(FileObject(item))
-            empty = not items
-            self.empty_state.set_visible(empty)
-            self.view_stack.set_visible(not empty)
+            self._refresh_summary()
+            if not items:
+                kind = ("search" if self.active_search else "trash" if self.model.current_uri == MODEL.TRASH_URI
+                        else "folder")
+                self._show_empty_state(kind)
+            else:
+                self.empty_state.set_visible(False)
+                self.view_stack.set_visible(True)
 
         def _render_breadcrumbs(self):
             child = self.crumb_box.get_first_child()
             while child is not None:
                 self.crumb_box.remove(child)
                 child = self.crumb_box.get_first_child()
-            for index, crumb in enumerate(self.model.breadcrumbs()):
+            crumbs = self.model.breadcrumbs()
+            for index, crumb in enumerate(crumbs):
                 if index:
                     self.crumb_box.append(
                         Gtk.Image.new_from_icon_name("go-next-symbolic")
                     )
-                button = Gtk.Button(label=crumb.label)
+                last = index == len(crumbs) - 1
+                label = Gtk.Label(label=crumb.label, ellipsize=3, max_width_chars=20)
+                button = Gtk.Button(child=label)
+                button.update_property([Gtk.AccessibleProperty.LABEL], [crumb.label])
+                button.set_tooltip_text(crumb.label)
                 button.add_css_class("flat")
+                if last:
+                    button.add_css_class("ming-current-crumb")
                 button.connect(
                     "clicked", lambda _button, uri=crumb.uri: self.navigate(uri)
                 )
                 self.crumb_box.append(button)
 
-        def _on_search_changed(self, entry):
-            if self.search_timer:
-                GLib.source_remove(self.search_timer)
-            self.search_timer = GLib.timeout_add(260, self._begin_search, entry.get_text())
+        def _on_search_text_changed(self, entry, _property):
+            if not entry.get_text() and (self.pending_search or self.active_search and not self.pending_query):
+                self._clear_search()
+
+        def _clear_search(self):
+            active = bool(self.pending_search or self.active_search and not self.pending_query)
+            if active:
+                self._run_query(self.model.prepare_load())
+            self.search.set_text("")
 
         def _begin_search(self, query):
-            self.search_timer = 0
-            self._run_query(self.model.prepare_search(query))
-            return False
+            if self.has_location and self.search.get_sensitive():
+                if query.strip():
+                    self._run_query(self.model.prepare_search(query))
+                elif self.active_search:
+                    self._clear_search()
 
         def _on_hidden_toggled(self, check):
             self.model.show_hidden = check.get_active()
@@ -779,7 +1020,7 @@ if GTK_AVAILABLE:
 
         def _show_background_menu(self, widget, x, y):
             """Show actions for the current directory rather than an item."""
-            if self.model.current_uri == MODEL.TRASH_URI:
+            if not self.has_location or self.pending_query or self.model.current_uri == MODEL.TRASH_URI:
                 return
             popover = Gtk.Popover()
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -1017,7 +1258,8 @@ if GTK_AVAILABLE:
                     self.clipboard_cut = False
                     self.paste_button.set_sensitive(False)
                 self.toast("操作完成")
-                self.reload()
+                if not self.pending_query:
+                    self.reload()
             elif result.error.code != "cancelled":
                 self.toast("操作失败：%s" % result.error.message)
             return False
@@ -1038,28 +1280,38 @@ if GTK_AVAILABLE:
                     return ("%.1f %s" % (value, unit)) if unit != "B" else ("%d B" % value)
                 value /= 1024
 
-        def _install_css(self):
-            css = f"""
-            window.ming-window-surface {{ background: {MING_UI_TOKENS['canvas']}; color: {MING_UI_TOKENS['text']}; }}
-            .ming-sidebar {{ background: {MING_UI_TOKENS['surface_subtle']}; border-right: 1px solid alpha({MING_UI_TOKENS['border']}, .9); min-width: 190px; }}
-            .ming-content {{ background: {MING_UI_TOKENS['surface']}; }}
-            .ming-breadcrumb-scroll {{ border-bottom: 1px solid alpha({MING_UI_TOKENS['border']}, .9); min-height: 34px; }}
-            .ming-file-tile {{ padding: 10px; border-radius: 10px; }}
-            .ming-file-tile:hover, .ming-file-tile:focus-within {{ background: alpha({MING_UI_TOKENS['accent']}, .08); }}
-            .ming-progress {{ padding: 10px 14px; background: {MING_UI_TOKENS['surface_subtle']}; border-top: 1px solid alpha({MING_UI_TOKENS['border']}, .9); }}
-            button:focus-visible, entry:focus-visible, row:focus-visible {{ outline: 2px solid {MING_UI_TOKENS['focus']}; outline-offset: 2px; }}
-            progressbar progress {{ background: {MING_UI_TOKENS['accent']}; }}
-            .ming-reduced-motion * {{ transition-duration: 0ms; animation-duration: 0ms; }}
-            .ming-low-resource {{ box-shadow: none; }}
-            @media (max-width: 760px) {{ .ming-sidebar {{ min-width: 150px; }} .ming-content {{ padding: 0; }} }}
-            """.encode("utf-8")
-            provider = Gtk.CssProvider()
-            provider.load_from_data(css)
-            display = Gdk.Display.get_default()
-            if display:
-                Gtk.StyleContext.add_provider_for_display(
-                    display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-                )
+    FILES_CSS = """
+    window.ming-window-surface .ming-location-bar {
+        padding: 3px 8px 3px 0;
+        border-bottom: 1px solid alpha(currentColor, .16);
+    }
+    window.ming-window-surface .ming-summary { padding: 8px 16px; min-height: 36px; }
+    window.ming-window-surface .ming-file-view { border-top: 1px solid alpha(currentColor, .12); }
+    window.ming-window-surface .ming-file-tile { padding: 10px; border-radius: 10px; }
+    window.ming-window-surface .ming-progress {
+        padding: 10px 14px;
+        border-top: 1px solid alpha(currentColor, .16);
+    }
+    window.ming-window-surface.ming-sage .ming-sidebar { background-color: #e8f2ec; color: #18382f; }
+    window.ming-window-surface.ming-sage .ming-sidebar headerbar,
+    window.ming-window-surface.ming-sage .ming-sidebar list { background-color: transparent; color: #18382f; }
+    window.ming-window-surface.ming-sage .ming-location-bar,
+    window.ming-window-surface.ming-sage .ming-summary { background-color: MING_ELEVATED; color: #18382f; }
+    window.ming-window-surface.ming-sage .ming-current-crumb,
+    window.ming-window-surface.ming-sage .ming-empty-action { background-color: #e8f2ec; color: #17664f; }
+    window.ming-window-surface.ming-sage .ming-current-crumb:hover,
+    window.ming-window-surface.ming-sage .ming-empty-action:hover { background-color: #d7ebe0; }
+    window.ming-window-surface.ming-sage button:focus-visible,
+    window.ming-window-surface.ming-sage searchentry:focus-within {
+        outline: 2px solid #17664f;
+        outline-offset: -2px;
+    }
+    window.ming-window-surface.ming-reduced-motion * {
+        transition-duration: 0ms;
+        animation-duration: 0ms;
+    }
+    window.ming-window-surface.ming-low-resource { box-shadow: none; }
+    """.replace("MING_ELEVATED", MING_UI_TOKENS.get("surface_elevated", "#FBFDFB"))
 
 
     class MingFilesApplication(Adw.Application):
@@ -1069,10 +1321,33 @@ if GTK_AVAILABLE:
                 flags |= Gio.ApplicationFlags.NON_UNIQUE
             super().__init__(application_id="org.mingos.Files", flags=flags)
 
+        def do_startup(self):
+            Adw.Application.do_startup(self)
+            self._css_provider = Gtk.CssProvider()
+            self._css_provider.load_from_string(FILES_CSS)
+            display = Gdk.Display.get_default()
+            if display:
+                Gtk.StyleContext.add_provider_for_display(
+                    display, self._css_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            self._style = Adw.StyleManager.get_default()
+            self._style.connect("notify::dark", self._on_theme_changed)
+            self._style.connect("notify::high-contrast", self._on_theme_changed)
+
+        def _on_theme_changed(self, *_args):
+            for window in self.get_windows():
+                self._apply_theme(window)
+
+        def _apply_theme(self, window):
+            if self._style.get_dark() or self._style.get_high_contrast():
+                window.remove_css_class("ming-sage")
+            else:
+                window.add_css_class("ming-sage")
+
         def do_activate(self):
             window = self.props.active_window
             if window is None:
                 window = MingFiles(self)
+            self._apply_theme(window)
             window.present()
 
         def do_open(self, files, _n_files, _hint):
@@ -1082,6 +1357,7 @@ if GTK_AVAILABLE:
                 window = MingFiles(self, uri)
             elif uri:
                 window.navigate(uri)
+            self._apply_theme(window)
             window.present()
 
 else:
