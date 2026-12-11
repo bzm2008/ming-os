@@ -1,0 +1,83 @@
+--- a/modules/06_ota_update.sh
++++ b/modules/06_ota_update.sh
+@@ -666,7 +666,7 @@
+         return 1
+     fi
+     authoritative_available="$(jq -r '.has_update // .update_available // false' "${authoritative_tmp}")"
+-    authoritative_ready="$(jq -r '.ready // true' "${authoritative_tmp}")"
++    authoritative_ready="$(jq -r 'if has("ready") then .ready else true end' "${authoritative_tmp}")"
+     authoritative_type="$(jq -r '.update_type // "major"' "${authoritative_tmp}")"
+     authoritative_version="$(jq -r '.version // .latest_version // ""' "${authoritative_tmp}")"
+     authoritative_build_id="$(jq -r '.build_id // ""' "${authoritative_tmp}")"
+@@ -989,7 +989,7 @@
+     local manifest="$1"
+     jq -e '
+         ((.has_update // .update_available // .available) | type == "boolean") and
+-        ((.ready // true) | type == "boolean") and
++        ((if has("ready") then .ready else true end) | type == "boolean") and
+         ((.update_type // "major") | IN("patch", "minor", "major")) and
+         (if (.has_update // .update_available // .available // false) then
+             ((.version // .latest_version // "") |
+@@ -1124,7 +1124,7 @@
+ 
+     local available ready version update_type checked_at checked_at_epoch tmp
+     available="$(jq -r '.has_update // .update_available // false' "${manifest}" 2>/dev/null || true)"
+-    ready="$(jq -r '.ready // true' "${manifest}" 2>/dev/null || true)"
++    ready="$(jq -r 'if has("ready") then .ready else true end' "${manifest}" 2>/dev/null || true)"
+     version="$(jq -r '.version // .latest_version // empty' "${manifest}" 2>/dev/null || true)"
+     update_type="$(jq -r '.update_type // "major"' "${manifest}" 2>/dev/null || true)"
+     if [[ "${available}" != "true" || "${ready}" != "true" || -z "${version}" ]]; then
+@@ -1274,7 +1274,7 @@
+         return 1
+     fi
+ 
+-    ready=$(printf '%s' "${response}" | jq -r '.ready // true')
++    ready=$(printf '%s' "${response}" | jq -r 'if has("ready") then .ready else true end')
+     has_update=$(printf '%s' "${response}" | jq -r '.has_update // .update_available // .available // false')
+     new_version=$(printf '%s' "${response}" | jq -r '.version // .latest_version // "unknown"')
+     new_build_id=$(printf '%s' "${response}" | jq -r '.build_id // ""')
+@@ -1369,7 +1369,7 @@
+ 
+     local available ready update_type
+     available="$(jq -r '.has_update // .update_available // .available // false' "${manifest}")"
+-    ready="$(jq -r '.ready // true' "${manifest}")"
++    ready="$(jq -r 'if has("ready") then .ready else true end' "${manifest}")"
+     update_type="$(jq -r '.update_type // "major"' "${manifest}")"
+     if [[ "${available}" != "true" || "${ready}" != "true" || "${update_type}" != "major" ]]; then
+         log_error "缓存清单不是可下载的 major 更新。"
+@@ -1639,7 +1639,7 @@
+     jq -ce '
+         {
+           available: (.has_update // .update_available // false),
+-          ready: (.ready // true),
++          ready: (if has("ready") then .ready else true end),
+           version: (.version // .latest_version // ""),
+           build_id: (.build_id // ""),
+           update_type: (.update_type // "major"),
+@@ -1736,7 +1736,7 @@
+ 
+     if [[ -n "${manifest}" && -f "${manifest}" ]]; then
+         available="$(jq -r '.has_update // .update_available // false' "${manifest}" 2>/dev/null || true)"
+-        ready="$(jq -r '.ready // true' "${manifest}" 2>/dev/null || true)"
++        ready="$(jq -r 'if has("ready") then .ready else true end' "${manifest}" 2>/dev/null || true)"
+         version="$(jq -r '.version // .latest_version // ""' "${manifest}" 2>/dev/null || true)"
+         notes="$(jq -r '.release_notes // .message // ""' "${manifest}" 2>/dev/null || true)"
+         update_type="$(jq -r '.update_type // "major"' "${manifest}" 2>/dev/null || true)"
+@@ -2190,7 +2190,7 @@
+         return 1
+     fi
+     authoritative_available="$(jq -r '.has_update // .update_available // .available // false' "${temporary}")"
+-    authoritative_ready="$(jq -r '.ready // true' "${temporary}")"
++    authoritative_ready="$(jq -r 'if has("ready") then .ready else true end' "${temporary}")"
+     authoritative_type="$(jq -r '.update_type // "major"' "${temporary}")"
+     authoritative_version="$(jq -r '.version // .latest_version // ""' "${temporary}")"
+     authoritative_build_id="$(jq -r '.build_id // ""' "${temporary}")"
+@@ -2498,7 +2498,7 @@
+         return 1
+     }
+     available="$(jq -r '.has_update // .update_available // false' "${manifest}" 2>/dev/null || true)"
+-    ready="$(jq -r '.ready // true' "${manifest}" 2>/dev/null || true)"
++    ready="$(jq -r 'if has("ready") then .ready else true end' "${manifest}" 2>/dev/null || true)"
+     update_type="$(jq -r '.update_type // "major"' "${manifest}" 2>/dev/null || true)"
+     target_version="$(jq -r '.version // .latest_version // "unknown"' "${manifest}" 2>/dev/null || true)"
+     target_build_id="$(jq -r '.build_id // ""' "${manifest}" 2>/dev/null || true)"

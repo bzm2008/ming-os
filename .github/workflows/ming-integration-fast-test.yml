@@ -97,11 +97,33 @@ jobs:
           (cd "$base/input"; printf '%s  %s\n' '160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba' python_pptx-1.0.2-py3-none-any.whl | sha256sum --check --strict)
           docker pull "$DEBIAN_IMAGE"
 
+      - name: Apply and test the exact WLAN and system OTA gate candidates
+        if: startsWith(github.event.head_commit.message, 'qa(release-gates):')
+        run: |
+          set -euo pipefail
+          source="$RUNNER_TEMP/ming-image-qa/source"
+          gates="$GITHUB_WORKSPACE/tools/qa/ming-release-gates"
+          (cd "$gates"; sha256sum --check --strict SHA256SUMS)
+          cd "$source"
+          test "$CANDIDATE_SOURCE" = "$(git rev-parse HEAD)"
+          git apply --check "$gates/wifi-oobe.patch"
+          git apply --index "$gates/wifi-oobe.patch"
+          git apply --check "$gates/ota-ready.patch"
+          git apply --index "$gates/ota-ready.patch"
+          git diff --cached --check
+          bash -n modules/03_desktop.sh
+          bash -n modules/06_ota_update.sh
+          python3 -B -m unittest discover -s tests -p 'test_welcome_wifi.py'
+          python3 -B "$gates/verify-ota-ready.py" modules/06_ota_update.sh
+          git commit -qm 'qa: install exact Wi-Fi and system OTA candidate'
+          test -z "$(git status --porcelain)"
+          echo "CANDIDATE_SOURCE=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
       - name: Verify host tools for the offline 4 GiB checks
         run: |
           set -euo pipefail
           sudo apt-get -o APT::Update::Error-Mode=any update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf tesseract-ocr tesseract-ocr-chi-sim python3-pil acl xorriso
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf tesseract-ocr tesseract-ocr-chi-sim python3-pil acl xorriso squashfs-tools
           python3 -c "from PIL import Image, ImageOps"
           qemu-system-x86_64 --version
           test -r /usr/share/OVMF/OVMF_CODE_4M.fd
@@ -130,7 +152,7 @@ jobs:
           docker run --rm --privileged \
             -v "$base/source:/source:ro" -v "$base/input:/input:ro" \
             -v "$base/work:/var/tmp/ming-os-build" -v "$base/output:/output" \
-            -e "QA_SOURCE=$CANDIDATE_SOURCE" -e OFFICE_VERSION -e OFFICE_SHA256 \
+            -e "QA_SOURCE=$CANDIDATE_SOURCE" -e OFFICE_VERSION -e OFFICE_SHA256 -e QA_HEAD_MESSAGE \
             "$DEBIAN_IMAGE" bash -euo pipefail -c '
               test "$(sed -n "s/^VERSION_CODENAME=//p" /etc/os-release)" = trixie
               apt-get -o APT::Update::Error-Mode=any update
@@ -145,6 +167,9 @@ jobs:
               printf "%s  %s\n" "$OFFICE_SHA256" "$MING_QA_OFFICE_DEB" | sha256sum --check --strict
               export MING_QA_OFFICE_SHA256="$OFFICE_SHA256" MING_QA_OFFICE_VERSION="$OFFICE_VERSION"
               export MING_SKIP_XIAHAI=1 MING_CLEAN_ISO_WORKDIR=1 MING_OUTPUT_DIR=/output
+              if [[ "$QA_HEAD_MESSAGE" == "qa(release-gates):"* ]]; then
+                export MING_OTA_RELEASE_PUBLIC_KEY_SOURCE=/source/assets/trusted-keys/ota-release.minisign.pub
+              fi
               bash build_onion_os.sh --profile fast-test --fresh
             '
           (cd "$base/output" && sha256sum --check --strict SHA256SUMS)
@@ -165,6 +190,19 @@ jobs:
               print(f"Source: `{r['source_commit']}`  ", file=f)
               print(f"SHA-256: `{r['iso_sha256']}`", file=f)
           PY
+
+      - name: Inspect Wi-Fi and OTA packages and launchers inside the checksummed ISO
+        if: startsWith(github.event.head_commit.message, 'qa(release-gates):')
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/ming-image-qa"
+          shopt -s nullglob
+          images=("$base/output/"*.iso)
+          receipts=("$base/output/"*.build.json)
+          test "${#images[@]}" -eq 1
+          test "${#receipts[@]}" -eq 1
+          python3 -B tools/qa/ming-release-gates/verify-image-radio-ota.py "${images[0]}" "${receipts[0]}" \
+            "$base/source/assets/trusted-keys/ota-release.minisign.pub"
 
       - name: Verify candidate really boots in an offline UEFI 4 GiB VM
         run: |
@@ -200,7 +238,7 @@ jobs:
           python3 -B tools/qa/oobe-checkpoint/serial-categories.py "$RUNNER_TEMP/ming-image-qa/stock-install/cold/serial.log"
 
   weather-native-location:
-    if: github.repository == 'bzm2008/ming-os' && !startsWith(github.event.head_commit.message, 'qa(ui-only):')
+    if: github.repository == 'bzm2008/ming-os' && !startsWith(github.event.head_commit.message, 'qa(ui-only):') && !startsWith(github.event.head_commit.message, 'qa(release-gates):')
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:
