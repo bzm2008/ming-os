@@ -12,6 +12,8 @@ const screenshotWindows = [];
 let tabId = 17;
 let authorized = true;
 let replaceDuringCapture = false;
+let hangPageScripts = false;
+let finishPageScript;
 let nativeAnswer = {ok: true, answer: "总结"};
 let onNativeRequest;
 let page;
@@ -107,6 +109,7 @@ async function setupBackground(timers = {setTimeout, clearTimeout}) {
       executeScript: async (id, {code, file, frameId}) => {
         assert.equal(id, tabId);
         assert.equal(frameId, 0);
+        if (hangPageScripts) return new Promise(resolve => { finishPageScript = resolve; });
         if (!authorized) throw Error("activeTab required");
         return [vm.runInContext(file ? readFileSync(join(extension, file), "utf8") : code, page)];
       },
@@ -144,7 +147,45 @@ async function setupBackground(timers = {setTimeout, clearTimeout}) {
   return {ask, askPort, send, navigator, canvas};
 }
 
+async function testPageScriptTimeout() {
+  let timeout;
+  let deadlines = 0;
+  const timers = {
+    setTimeout(callback, delay) {
+      assert.equal(delay, 12000);
+      deadlines++;
+      timeout = callback;
+      return 1;
+    },
+    clearTimeout(id) {
+      if (id === 1) timeout = undefined;
+    }
+  };
+  const {ask, askPort} = await setupBackground(timers);
+  hangPageScripts = true;
+  const {port, posted} = askPort();
+  const processing = port.onMessage.emit(ask);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof timeout, "function");
+  timeout();
+  await processing;
+  hangPageScripts = false;
+  assert.equal(posted.at(-1).result.error, "timeout");
+  assert.equal(requests.length, 0, "a timed-out page read must not reach the model");
+  assert.equal(timeout, undefined, "the page deadline must be cleared");
+  finishPageScript([{}]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests.length, 0, "a late page reply must not restart the timed-out request");
+
+  // Page edits must wait for executeScript to settle, since it cannot be cancelled.
+  const beforeEdit = deadlines;
+  const editing = listener({type: "fill", windowId: 2, tabId, id: "test", index: 0, value: "text"}, {url: sidebar});
+  await editing;
+  assert.equal(deadlines, beforeEdit, "writes must not acquire a read deadline");
+}
+
 async function run() {
+  await testPageScriptTimeout();
   const {ask, askPort, send, navigator, canvas} = await setupBackground();
   const foreignPort = {name: "ming-ai-chat", sender: {url: "https://example.com/"}, onMessage: eventSlot()};
   connect(foreignPort);
@@ -437,6 +478,7 @@ async function testErrorCopy() {
 async function testSequence(scenario) {
   let scheduled;
   const {ask, askPort} = await setupBackground({setTimeout(callback, delay) {
+    if (delay === 12000) return callback;
     assert.equal(delay, 5000);
     scheduled = callback;
     return callback;
