@@ -48,7 +48,7 @@ jobs:
                    XDG_RUNTIME_DIR=str(runtime))
           log=home/'starter.log'
           with log.open('wb') as err:
-              process=subprocess.Popen(['/opt/CoCo Music/cocomusic'], env=env,
+              process=subprocess.Popen(['/opt/CoCo Music/cocomusic','--enable-logging=stderr'], env=env,
                                        stdout=subprocess.DEVNULL,stderr=err)
               try:
                   found=False
@@ -61,7 +61,11 @@ jobs:
                       if found: break
                       time.sleep(1)
                   if not found:
-                      error=log.read_text(errors='replace').lower()
+                      tail=log.read_bytes()[-12288:].decode('utf-8',errors='replace')
+                      error=tail.lower()
+                      fatal=[l.replace(str(home),'<qa-home>')[:240] for l in tail.splitlines()
+                          if re.search(r'fatal|check failed|not permitted|failed to',l,re.I)]
+                      print("COCO_QA_FATAL "+json.dumps(fatal[-8:]),flush=True)
                       print(json.dumps(dict(window=False,code=process.poll(),
                           sandbox_error=('sandbox' in error),
                           load_error=('cannot open shared object' in error),
