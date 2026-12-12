@@ -134,6 +134,7 @@ class MainActivity : AppCompatActivity() {
     private var pickerClient: MingImClient? = null
     private data class FileSelection(val session: String, val account: Int, val file: MingFile)
     private var savingFile: FileSelection? = null
+    private lateinit var nestedCorners: NestedCorners
     private var filePreviewDialog: AlertDialog? = null
     private val selectFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val target = pickerClient
@@ -161,6 +162,8 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
         setContentView(R.layout.activity_main)
         val layout = findViewById<View>(R.id.mingLayout)
+        nestedCorners = NestedCorners(layout)
+        nestedCorners.add(findViewById(R.id.composerContainer), dp(18f).toFloat())
         val padding = layout.paddingLeft
         ViewCompat.setOnApplyWindowInsetsListener(layout) { view, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or
@@ -209,6 +212,7 @@ class MainActivity : AppCompatActivity() {
         workspaceOpen.visibility = View.VISIBLE
 
         accountPanel.background = roundedBox(0xffffffff.toInt(), 0xffe2e5ea.toInt(), 10f)
+        nestedCorners.add(accountPanel, dp(10f).toFloat())
         runStatus.background = roundedBox(0xffeef3f0.toInt(), 0xffcdded5.toInt(), 8f)
         sendError.background = roundedBox(0xfffdf2f1.toInt(), 0xffefd0cd.toInt(), 8f)
 
@@ -780,6 +784,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12f), dp(9f), dp(12f), dp(8f))
             background = roundedBox(0xffffffff.toInt(), 0xffe2e5ea.toInt(), 8f)
+            nestedCorners.add(this, dp(8f).toFloat())
             val margin = dp(4f)
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = margin }
@@ -1323,6 +1328,7 @@ class MainActivity : AppCompatActivity() {
         tag = file.id
         orientation = LinearLayout.VERTICAL
         background = roundedBox(0xffffffff.toInt(), 0xffe2e5ea.toInt(), 12f)
+        nestedCorners.add(this, dp(12f).toFloat())
         setPadding(dp(10f), dp(5f), dp(10f), dp(5f))
         addView(TextView(context).apply { text = "${file.name} · ${String.format(Locale.CHINA, "%.1f", file.size / 1024.0)} KB" })
         val selection = FileSelection(sessionId, accountChange, file)

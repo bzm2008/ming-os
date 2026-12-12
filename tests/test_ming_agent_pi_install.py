@@ -15,7 +15,7 @@ from test_ming_agent_pi_config import ROOT
 
 CHAT_FILES = (
     "main.mjs", "preload.cjs", "index.html", "styles.css", "app.js",
-    "conversation.mjs", "shell-security.mjs", "workspace-view.mjs", "reactions.mjs", "reactions.css", "pet.mjs", "pet.css", "settings.mjs", "settings.css", "catalog-view.mjs", "dom.mjs",
+    "conversation.mjs", "shell-security.mjs", "workspace-view.mjs", "reactions.mjs", "reactions.css", "pet.mjs", "pet.css", "settings.mjs", "settings.css", "catalog-view.mjs", "dom.mjs", "nested-corners.mjs",
 )
 ICON = "assets/ming-tea-icon.png"
 OPTIONAL_CHAT_FILES = ("assets/ming-tea-idle.webp",)

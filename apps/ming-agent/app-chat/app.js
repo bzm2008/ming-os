@@ -6,6 +6,9 @@ import { mountPet, mountPetDock } from './pet.mjs';
 import { mountReactions } from './reactions.mjs';
 import { element, putText, button, messageOf, setNotice } from './dom.mjs';
 import { mountSettings } from './settings.mjs';
+import { matchNestedCorners } from './nested-corners.mjs';
+
+matchNestedCorners(document.documentElement, '.composer, .suggestion, .guide-tile, .activity, .agent-section, .model-choice-list, .account-dialog, .workspace-card, .chat-file-card, .connector-card, .connector-form, .connector-tile, .catalog-card, .memory-row, .operation-preview, .ming-reaction-picker, .ming-reaction-bar');
 
 const api = window.mingChat ?? window.ming;
 const byId = id => document.getElementById(id);

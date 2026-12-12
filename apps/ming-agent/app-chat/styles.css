@@ -701,3 +701,9 @@ details[open] > summary.activity-summary::after { transform: rotate(90deg); }
 .chat-file-name { overflow-wrap: anywhere; }
 .chat-file-size { font-size: .83em; opacity: .75; }
 .chat-file-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* Per-corner overrides preserve each component's independent CSS radius. */
+:root:not([data-ming-corners-measuring]) [data-ming-radius-0] { border-top-left-radius: var(--ming-radius-0); }
+:root:not([data-ming-corners-measuring]) [data-ming-radius-1] { border-top-right-radius: var(--ming-radius-1); }
+:root:not([data-ming-corners-measuring]) [data-ming-radius-2] { border-bottom-right-radius: var(--ming-radius-2); }
+:root:not([data-ming-corners-measuring]) [data-ming-radius-3] { border-bottom-left-radius: var(--ming-radius-3); }

@@ -3008,7 +3008,7 @@ for desktop_field in ("Type=Application", "Name=Ming 助手", f"Exec=/{assistant
         errors.append(f"Ming Assistant desktop entry missing {desktop_field}")
 for chat_file in ["main.mjs", "preload.cjs", "index.html", "styles.css", "app.js",
                   "conversation.mjs", "shell-security.mjs", "workspace-view.mjs",
-                  "reactions.mjs", "reactions.css", "pet.mjs", "pet.css", "settings.mjs", "settings.css", "dom.mjs"]:
+                  "reactions.mjs", "reactions.css", "pet.mjs", "pet.css", "settings.mjs", "settings.css", "dom.mjs", "nested-corners.mjs"]:
     require_file(f"{agent_dir}/app-chat/{chat_file}")
 require_file("usr/share/icons/hicolor/512x512/apps/ming-assistant.png")
 require_file(f"{agent_dir}/app-chat/assets/ming-tea-icon.png")

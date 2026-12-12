@@ -32,6 +32,7 @@ const assets = new Map([
   ['/catalog-view.mjs', 'text/javascript'],
   ['/settings.css', 'text/css'],
   ['/conversation.mjs', 'text/javascript'],
+  ['/nested-corners.mjs', 'text/javascript'],
   ['/workspace-view.mjs', 'text/javascript'],
   ['/remote-main-view.mjs', 'text/javascript'],
   ['/reactions.mjs', 'text/javascript'],

@@ -1,8 +1,11 @@
 import { conversationRows, executionSteps, activeRun } from './conversation-state.mjs';
 import { mountPet } from './pet.mjs';
 import { clientErrorMessage } from './error-utils.mjs';
+import { matchNestedCorners } from './nested-corners.mjs';
 import { normalizeHosts, hostLabel, routingSummary, hostsFailure, verifiedDesktopRelease, desktopHosts, cloudHostPlaceholder,
   defaultModelId } from './hosts-state.mjs';
+
+matchNestedCorners(document.documentElement, '.composer, .settings, .pet-card, .connection-card, .feed-preferences, .feed-unit, .collection-card, .starter-example, .goal-proposal, .goal-steps, .archive-dialog, .file-card');
 
 const MAIN_SESSION_ID = 'main';
 const MAIN_SESSION_TITLE = '与铭荼的对话';
