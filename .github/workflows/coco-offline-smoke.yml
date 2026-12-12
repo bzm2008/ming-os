@@ -63,9 +63,19 @@ jobs:
                   if not found:
                       tail=log.read_bytes()[-12288:].decode('utf-8',errors='replace')
                       error=tail.lower()
-                      fatal=[l.replace(str(home),'<qa-home>')[:240] for l in tail.splitlines()
+                      lines=tail.splitlines()
+                      fatal=[l.replace(str(home),'<qa-home>')[:240] for l in lines
                           if re.search(r'fatal|check failed|not permitted|failed to',l,re.I)]
-                      print("COCO_QA_FATAL "+json.dumps(fatal[-8:]),flush=True)
+                      failed_exec=[]
+                      for i,line in enumerate(lines[:-1]):
+                          if 'failed to execvp' in line.lower():
+                              following=lines[i+1].strip()
+                              if re.fullmatch(r'[-./a-zA-Z0-9 _]+', following):
+                                  failed_exec.append(following[:150])
+                      print("COCO_QA_FATAL "+json.dumps(dict(lines=fatal[-8:],
+                          exec_target=failed_exec[-3:],
+                          sandbox_mode=oct(pathlib.Path('/opt/CoCo Music/chrome-sandbox').stat().st_mode & 0o7777),
+                          executable=pathlib.Path('/opt/CoCo Music/cocomusic').is_file())),flush=True)
                       print(json.dumps(dict(window=False,code=process.poll(),
                           sandbox_error=('sandbox' in error),
                           load_error=('cannot open shared object' in error),
