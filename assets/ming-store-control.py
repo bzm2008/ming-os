@@ -15,13 +15,14 @@ import json
 import os
 import pathlib
 import re
+import secrets
 import stat
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.parse
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 
 try:
     import pwd
@@ -70,7 +71,13 @@ def _load_core():
 
 def default_runner(command, timeout=300):
     completed = subprocess.run(
-        list(command), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout,
+        list(command), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        universal_newlines=True, timeout=timeout,
+        # The store has already collected administrator authorization in the GUI.
+        # APT hooks must not read from or stop on the desktop's controlling TTY.
+        start_new_session=True,
+        # Error categories below rely on APT's invariant command output.
+        env={**os.environ, "LC_ALL": "C.UTF-8", "LANGUAGE": "C", "DEBIAN_FRONTEND": "noninteractive"},
         check=False, shell=False,
     )
     return completed.returncode, completed.stdout, completed.stderr
@@ -166,70 +173,86 @@ class StoreControl:
             / (request_id + ".json")
         )
 
-    def _claimed_request_path(self, uid, request_id):
-        """Return the root-owned staging name used to consume a request.
-
-        The request is moved here before it is parsed.  This removes the
-        user-writable request pathname from the transaction before any
-        package operation starts, so a later cleanup cannot unlink a file
-        that a caller replaced in the meantime.
-        """
-        return self.claim_base / (str(uid) + "-" + request_id + ".request")
-
     def _load_request(self, uid, action, request_id):
         if action not in ALLOWED_ACTIONS or not REQUEST_ID.fullmatch(request_id):
             raise StoreControlError("invalid_request", "商店请求格式无效。", 2)
         path = self._request_path(uid, request_id)
-        claimed = self._claimed_request_path(uid, request_id)
+        # logind often mounts each /run/user/<uid> separately. Keep the
+        # existing root-side per-ID lock, but consume into a private directory
+        # on the caller's filesystem; rename from there to /run is not atomic.
         try:
-            # _claim_request() has already authenticated this directory and
-            # established the per-request lock.  os.replace performs the
-            # consume as one filesystem operation before we parse anything.
-            if claimed.exists():
-                raise StoreControlError(
-                    "request_in_progress", "该软件操作正在处理中，请勿重复提交。", 2)
-            os.replace(path, claimed)
-        except StoreControlError:
-            raise
-        except (FileNotFoundError, OSError) as exc:
-            raise StoreControlError(
-                "invalid_request", "无法领取商店请求，请重新操作。", 2
-            ) from exc
-        try:
-            try:
-                nofollow = os.O_NOFOLLOW if hasattr(os, "O_NOFOLLOW") else 0
-                descriptor = os.open(claimed, os.O_RDONLY | nofollow)
-                with os.fdopen(descriptor, "r", encoding="utf-8") as stream:
+            with ExitStack() as stack:
+                directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+                base = os.open(str(self.request_base), directory_flags)
+                stack.callback(os.close, base)
+                src = base
+                for depth, part in enumerate((str(uid), "ming-os", "store", "requests")):
+                    src = os.open(part, directory_flags, dir_fd=src)
+                    stack.callback(os.close, src)
+                    info = os.fstat(src)
+                    # logind's top-level directory is the privacy boundary.
+                    # Existing child directories can reflect a user's umask.
+                    if info.st_uid != uid or (depth == 0 and stat.S_IMODE(info.st_mode) & 0o077):
+                        raise StoreControlError("invalid_request", "商店请求目录不可信。", 2)
+
+                # Stage beside the source so this also works if its directory
+                # is itself a mount point. File operations use pinned fds.
+                claim_name = ".claim-" + secrets.token_hex(16)
+                os.mkdir(claim_name, mode=0o700, dir_fd=src)
+                stack.callback(self._remove_claim_directory, src, claim_name)
+                claimed = os.open(claim_name, directory_flags, dir_fd=src)
+                stack.callback(os.close, claimed)
+                claim_info = os.fstat(claimed)
+                if (claim_info.st_uid != os.geteuid()
+                        or stat.S_IMODE(claim_info.st_mode) != 0o700
+                        or os.listdir(claimed)):
+                    raise StoreControlError("invalid_request", "商店请求领取目录不可信。", 2)
+                os.replace(path.name, "request", src_dir_fd=src, dst_dir_fd=claimed)
+                stack.callback(self._remove_claim_file, claimed)
+                descriptor = os.open("request", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                                     dir_fd=claimed)
+                with os.fdopen(descriptor, "rb") as stream:
                     info = os.fstat(stream.fileno())
-                    if not stat.S_ISREG(info.st_mode) or info.st_uid != uid:
+                    if not stat.S_ISREG(info.st_mode) or info.st_uid != uid or info.st_nlink != 1:
                         raise StoreControlError("invalid_request", "商店请求文件不可信。", 2)
                     if stat.S_IMODE(info.st_mode) & 0o077:
                         raise StoreControlError("invalid_request", "商店请求权限过宽。", 2)
-                    if info.st_size > 16 * 1024:
+                    maximum = 16 * 1024
+                    if info.st_size > maximum:
                         raise StoreControlError("invalid_request", "商店请求过大。", 2)
-                    payload = json.load(stream)
-            except StoreControlError:
-                raise
-            except (OSError, ValueError) as exc:
-                raise StoreControlError("invalid_request", "无法读取商店请求。", 2) from exc
-            request = self.core.StoreTransactionRequest.from_dict(payload)
-            if request.uid != uid or request.action != action or request.request_id != request_id:
-                raise StoreControlError("invalid_request", "商店请求身份不一致。", 2)
-            try:
-                created = calendar.timegm(time.strptime(
-                    request.created_at, "%Y-%m-%dT%H:%M:%SZ"))
-            except ValueError as exc:
-                raise StoreControlError("invalid_request", "商店请求时间无效。", 2) from exc
-            if abs(time.time() - created) > 20 * 60:
-                raise StoreControlError("expired_request", "商店请求已过期，请重新操作。", 2)
-            return claimed, request
-        finally:
-            # claimed lives in the trusted root-side directory, unlike the
-            # caller-controlled request pathname that was atomically moved.
-            try:
-                os.unlink(claimed)
-            except FileNotFoundError:
-                pass
+                    raw = stream.read(maximum + 1)
+                    if len(raw) > maximum:
+                        raise StoreControlError("invalid_request", "商店请求过大。", 2)
+                    payload = json.loads(raw.decode("utf-8"))
+        except StoreControlError:
+            raise
+        except (OSError, UnicodeError, ValueError) as exc:
+            raise StoreControlError("invalid_request", "无法领取或读取商店请求，请重新操作。", 2) from exc
+        request = self.core.StoreTransactionRequest.from_dict(payload)
+        if request.uid != uid or request.action != action or request.request_id != request_id:
+            raise StoreControlError("invalid_request", "商店请求身份不一致。", 2)
+        try:
+            created = calendar.timegm(time.strptime(
+                request.created_at, "%Y-%m-%dT%H:%M:%SZ"))
+        except ValueError as exc:
+            raise StoreControlError("invalid_request", "商店请求时间无效。", 2) from exc
+        if abs(time.time() - created) > 20 * 60:
+            raise StoreControlError("expired_request", "商店请求已过期，请重新操作。", 2)
+        return path, request
+
+    @staticmethod
+    def _remove_claim_file(directory):
+        try:
+            os.unlink("request", dir_fd=directory)
+        except FileNotFoundError:
+            pass
+
+    @staticmethod
+    def _remove_claim_directory(directory, name):
+        try:
+            os.rmdir(name, dir_fd=directory)
+        except OSError:
+            pass
 
     def _journal(self, request, state, detail=""):
         event = {
@@ -410,7 +433,7 @@ class StoreControl:
             filename = pathlib.PurePosixPath(
                 urllib.parse.urlsplit(str(resolved.get("download_url") or "")).path
             ).name
-        if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+ -]{0,127}\.deb", filename)
+        if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+~ -]{0,127}\.deb", filename)
                 or pathlib.PurePath(filename).name != filename):
             raise StoreControlError("provider_unavailable", "星火软件包文件名不安全。", 9)
         return filename
@@ -449,6 +472,12 @@ class StoreControl:
             downloaded = self.downloader.download(url, destination, digest)
         except StoreControlError:
             raise
+        except self.core.IntegrityError as exc:
+            raise StoreControlError(
+                "integrity_failed", "星火软件包 SHA256 校验失败。", 9) from exc
+        except self.core.DownloadFailed as exc:
+            raise StoreControlError(
+                "network_failed", "星火软件包下载失败，请检查网络后重试。", 9) from exc
         except Exception as exc:
             state, message = self._apt_error(str(exc))
             raise StoreControlError(state, message) from exc
@@ -602,30 +631,27 @@ class StoreControl:
         }
 
     def _refresh_desktop(self, uid, user_name):
-        checks = {}
-        for name, command in (
-            ("desktop_database", ("update-desktop-database", "/usr/share/applications")),
-            ("icon_cache", ("gtk-update-icon-cache", "-f", "-t", "/usr/share/icons/hicolor")),
-        ):
-            rc, _output, _error = self._call(command, timeout=60)
-            checks[name] = rc == 0
+        def refresh(command, timeout):
+            try:
+                rc, _output, _error = self._call(command, timeout=timeout)
+                return rc == 0
+            except StoreControlError:
+                # A missing or timed-out desktop helper must not turn a
+                # verified package result into an installation failure.
+                return False
+
+        checks = {
+            "desktop_database": refresh(("update-desktop-database", "/usr/share/applications"), 60),
+            "icon_cache": refresh(("gtk-update-icon-cache", "-f", "-t", "/usr/share/icons/hicolor"), 60),
+            "desktop_shell": False,
+            "dock_launchers": False,
+        }
         runtime = pathlib.Path("/run/user") / str(uid)
-        checks["desktop_shell"] = False
         if runtime.is_dir():
-            rc, _output, _error = self._call((
-                "runuser", "-u", user_name, "--", "env",
-                "XDG_RUNTIME_DIR=" + str(runtime),
-                "/usr/local/bin/ming-phone-desktop", "--sync",
-            ), timeout=45)
-            checks["desktop_shell"] = rc == 0
-            rc, _output, _error = self._call((
-                "runuser", "-u", user_name, "--", "env",
-                "XDG_RUNTIME_DIR=" + str(runtime),
-                "/usr/local/sbin/ming-refresh-dock-launchers", user_name,
-            ), timeout=45)
-            checks["dock_launchers"] = rc == 0
-        else:
-            checks["dock_launchers"] = False
+            prefix = ("runuser", "-u", user_name, "--", "env", "XDG_RUNTIME_DIR=" + str(runtime))
+            checks["desktop_shell"] = refresh((*prefix, "/usr/local/bin/ming-phone-desktop", "--sync"), 45)
+            checks["dock_launchers"] = refresh(
+                (*prefix, "/usr/local/sbin/ming-refresh-dock-launchers", user_name), 45)
         return checks
 
     @staticmethod
@@ -633,7 +659,13 @@ class StoreControl:
         detail = (stderr or "").casefold()
         if "could not get lock" in detail or "unable to acquire" in detail:
             return "dpkg_lock", "软件管理器正忙，请稍后重试。"
-        if "temporary failure resolving" in detail or "failed to fetch" in detail:
+        if any(value in detail for value in (
+                "hash sum mismatch", "size mismatch", "no_pubkey", "badsig", "expkeysig",
+                "signatures couldn't be verified", "invalid signature", "is not signed")):
+            return "integrity_failed", "软件来源签名或文件校验失败，操作已停止。"
+        if any(value in detail for value in (
+                "temporary failure resolving", "failed to fetch", "could not resolve",
+                "could not connect", "some index files failed to download")):
             return "network_failed", "下载失败，请检查网络或稍后重试。"
         if "unmet dependencies" in detail or "dependency problems" in detail:
             return "dependency_failed", "软件依赖无法满足。"
@@ -693,7 +725,7 @@ class StoreControl:
                 raise StoreControlError(
                     "network_failed", "星火目录无法刷新并验证签名，请检查网络后重试。", 9
                 ) from exc
-            if (getattr(provider, "catalog_state", "unavailable") != "ready"
+            if (getattr(provider, "catalog_state", "unavailable") not in {"ready", "partial"}
                     or getattr(provider, "cache_trusted", False) is not True):
                 raise StoreControlError(
                     "provider_unavailable",
@@ -711,6 +743,10 @@ class StoreControl:
             raise StoreControlError("protected_package", "该软件是系统核心组件，不能卸载。", 8)
 
         if action in ("install", "update"):
+            if request.provider == "spark-public" and (
+                    item.get("protected") or self._is_protected(package)):
+                raise StoreControlError(
+                    "protected_package", "系统核心组件必须从系统仓库安装或更新。", 8)
             if self._legacy_package_name(package):
                 raise StoreControlError(
                     "legacy_dependency",
@@ -778,6 +814,7 @@ class StoreControl:
             self._journal(request, "installing")
             rc, _output, error = self._call((
                 "apt-get", "update", "-o", "Acquire::Retries=3",
+                "-o", "APT::Update::Error-Mode=any",
             ), timeout=300)
             if rc != 0:
                 state, message = self._apt_error(error)
@@ -812,6 +849,8 @@ class StoreControl:
                 "Live 模式只能浏览。请先安装系统并完成账户设置。", 7,
             )
         uid, account = self._caller()
+        if action not in ALLOWED_ACTIONS or not REQUEST_ID.fullmatch(request_id):
+            raise StoreControlError("invalid_request", "商店请求格式无效。", 2)
         with self._claim_request(uid, request_id):
             return self._execute_request(uid, account, action, request_id)
 

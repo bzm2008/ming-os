@@ -125,19 +125,36 @@ class StoreLoadingRegressionTests(unittest.TestCase):
 
     def test_source_selector_is_scoped_to_the_active_store_section(self):
         providers = self.ui.source_options_for_section("official")
-        self.assertEqual(("all", "ming-official", "debian-apt", "vendor-official"), providers)
-        self.assertNotIn("spark-public", providers)
+        self.assertEqual(("all", "ming-official", "spark-public", "debian-apt", "vendor-official"), providers)
         self.assertEqual(("official",), self.ui.STORE_SECTIONS)
 
     def test_source_selector_maps_display_index_without_crossing_sections(self):
         self.assertEqual("all", self.ui.source_id_for_selection("official", 0))
-        self.assertEqual("debian-apt", self.ui.source_id_for_selection("official", 2))
+        self.assertEqual("spark-public", self.ui.source_id_for_selection("official", 2))
+        self.assertEqual("debian-apt", self.ui.source_id_for_selection("official", 3))
         self.assertEqual("all", self.ui.source_id_for_selection("official", 99))
 
-    def test_official_section_does_not_register_live_spark_repository(self):
-        core = CORE_PATH.read_text(encoding="utf-8")
-        default_registry = core.split("def default_catalog(", 1)[1]
-        self.assertNotIn('"spark-public": SparkPublicProvider(', default_registry)
+    def test_store_registers_spark_without_altering_default_system_catalog(self):
+        controller = self.ui.StoreController()
+        self.assertIn("spark-public", controller.catalog.registry.providers)
+        self.assertNotIn("spark-public", self.core.default_catalog().registry.providers)
+
+    def test_store_preference_keeps_debian_selectable_and_uses_it_if_spark_is_untrusted(self):
+        deb = {"app_id": "demo", "package_name": "demo", "name": "Demo",
+               "source_id": "debian-apt", "enabled": True}
+
+        class Catalog:
+            def __init__(self, verified):
+                self.spark = dict(deb, source_id="spark-public", enabled=verified)
+            def search(self, query, source_id=None):
+                return {"spark-public": [self.spark], "debian-apt": [deb]}.get(source_id, [])
+
+        for verified in (True, False):
+            controller = self.ui.StoreController(catalog=Catalog(verified))
+            items = controller.search_section("demo", section="official")
+            self.assertEqual(1, len(items))
+            self.assertEqual("spark-public" if verified else "debian-apt", items[0]["source_id"])
+            self.assertEqual([deb], controller.search_section("demo", "official", "debian-apt"))
 
     def test_store_exposes_official_links_for_spark_and_domestic_apps(self):
         catalog = ROOT / "assets" / "ming-store-catalog" / "vendor-official.json"

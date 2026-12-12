@@ -2,7 +2,7 @@
   "schema": "ming.store.spark-public.v1",
   "provider": "spark-public",
   "display_name": "Spark public catalog",
-  "base_url": "https://cdn.d.store.deepinos.org.cn",
+  "base_url": "https://mirrors.sdu.edu.cn/spark-store",
   "upstream_project": "https://github.com/spark-store-project/spark-store",
   "upstream_license": "GPL-3.0-or-later",
   "api": "public-applist-and-signed-apt-index",

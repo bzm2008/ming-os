@@ -83,10 +83,10 @@ class MingStoreUiLayoutTests(unittest.TestCase):
         home_logic = source.split("def show_home():", 1)[1].split("def show_categories():", 1)[0]
         self.assertNotIn("timed_out=True", home_logic)
 
-    def test_store_warms_both_sections_at_startup(self):
+    def test_store_loads_spark_without_duplicate_startup_warming(self):
         source = STORE_UI.read_text(encoding="utf-8")
-        self.assertIn("def _warm_catalog", source)
-        self.assertIn("for section in STORE_SECTIONS", source)
+        self.assertNotIn("def _warm_catalog", source)
+        self.assertIn("_spark_refresh_lock", source)
 
     def test_home_refresh_reports_each_provider_separately(self):
         source = STORE_UI.read_text(encoding="utf-8")
@@ -96,7 +96,7 @@ class MingStoreUiLayoutTests(unittest.TestCase):
 
     def test_home_refresh_passes_provider_ids_to_provider_refresh(self):
         source = STORE_UI.read_text(encoding="utf-8")
-        self.assertIn("def refresh_provider(self, source_id)", source)
+        self.assertIn("def refresh_provider(self, source_id, force=False)", source)
         self.assertIn("controller.refresh_provider(provider_id)", source)
 
     def test_refresh_section_calls_each_provider_once(self):
@@ -118,8 +118,8 @@ class MingStoreUiLayoutTests(unittest.TestCase):
         controller = ui.StoreController(
             catalog=type("Catalog", (), {"registry": Registry()})())
         statuses = controller.refresh_section("official")
-        self.assertEqual(["official-provider"] * 3, calls)
-        self.assertEqual(["ming-official", "debian-apt", "vendor-official"], [item["source_id"] for item in statuses])
+        self.assertEqual(["official-provider"] * 4, calls)
+        self.assertEqual(["ming-official", "spark-public", "debian-apt", "vendor-official"], [item["source_id"] for item in statuses])
         self.assertTrue(all(item["ok"] for item in statuses))
 
     def test_local_artifact_picker_keeps_gtk_clicked_argument(self):

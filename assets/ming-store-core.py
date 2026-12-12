@@ -4,7 +4,7 @@
 
 import base64
 import copy
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+from concurrent.futures import ThreadPoolExecutor, wait
 import datetime
 import email.utils
 import gzip
@@ -136,8 +136,8 @@ SPARK_CATEGORY_WORKERS = 4
 # Keep the first paint of the store bounded when a mirror, DNS resolver or
 # captive portal never completes.  These values are deliberately injectable
 # in tests and can be tuned by a future policy without changing the UI.
-SPARK_FETCH_TIMEOUT = 8.0
-SPARK_REFRESH_TIMEOUT = 20.0
+SPARK_FETCH_TIMEOUT = 20.0
+SPARK_REFRESH_TIMEOUT = 65.0
 MING_OFFICIAL_RELEASE_HOST = "github.com"
 MING_OFFICIAL_REPOSITORY = "bzm2008/ming-os"
 MING_OFFICIAL_RELEASE_PATH = re.compile(
@@ -181,6 +181,8 @@ def _default_runner(command, timeout=15):
     try:
         completed = subprocess.run(
             list(command), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout,
+            # The parser reads stable APT field names, not translated UI labels.
+            env={**os.environ, "LC_ALL": "C.UTF-8", "LANGUAGE": "C"},
             check=False, shell=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
@@ -223,13 +225,61 @@ def load_featured_catalog(catalog_root=None):
                 raise ValueError("精选软件条目无效或重复。")
             for source in sources:
                 if (not isinstance(source, list) or len(source) != 2
-                        or source[0] not in ("debian-apt", "vendor-official", "wine-official")
+                        or source[0] not in ("debian-apt", "vendor-official", "wine-official", SPARK_SOURCE_ID)
                         or not isinstance(source[1], str) or not SAFE_ID.fullmatch(source[1])):
                     raise ValueError("精选软件来源引用无效。")
             names.add(name.casefold())
         return entries
     except (AttributeError, KeyError, OSError, TypeError, ValueError) as exc:
         raise InvalidCatalog("精选目录无法读取：%s" % exc) from exc
+
+
+DISCOVERY_OFFICIAL_DOWNLOADS = {
+    "飞书": "https://www.feishu.cn/download",
+    "腾讯会议": "https://meeting.tencent.com/download/",
+}
+
+
+def load_discovery_catalog(catalog_root=None):
+    """Hand-curated discovery sections; source availability stays live."""
+    root = _catalog_root(catalog_root)
+    featured = {entry["name"]: entry for entry in load_featured_catalog(root)}
+    try:
+        document = json.loads((root / "discovery.json").read_text(encoding="utf-8"))
+        if document["schema"] != "ming.store.discovery.v1":
+            raise ValueError("推荐目录 schema 不受支持。")
+        notes = document.get("compatibility_notes", {})
+        if not isinstance(notes, dict) or any(
+                name not in featured or not isinstance(note, str) or not note.strip()
+                for name, note in notes.items()):
+            raise ValueError("推荐目录兼容提示无效。")
+        downloads = document.get("official_downloads", {})
+        if not isinstance(downloads, dict) or any(
+                name not in featured or DISCOVERY_OFFICIAL_DOWNLOADS.get(name) != link
+                or not isinstance(link, str) for name, link in downloads.items()):
+            raise ValueError("推荐目录仅允许已验证的厂商下载页。")
+        sections = []
+        seen = set()
+        for section in document["sections"]:
+            ident, title, names = section["id"], section["title"], section["apps"]
+            if (not isinstance(ident, str) or not SAFE_ID.fullmatch(ident) or ident in seen
+                    or not isinstance(title, str) or not title.strip()
+                    or not isinstance(names, list) or not names
+                    or not all(isinstance(name, str) and name in featured for name in names)
+                    or len(set(names)) != len(names)):
+                raise ValueError("推荐分类无效，或包含不存在、重复的软件。")
+            entries = [
+                dict(featured[name], compatibility_note=notes.get(name, ""),
+                     official_download_page=downloads.get(name, ""))
+                for name in names
+            ]
+            sections.append({"id": ident, "title": title, "items": entries})
+            seen.add(ident)
+        if not sections:
+            raise ValueError("推荐目录缺少分类。")
+        return sections
+    except (AttributeError, KeyError, OSError, TypeError, ValueError) as exc:
+        raise InvalidCatalog("推荐目录无法读取：%s" % exc) from exc
 
 
 def _local_name(tag):
@@ -355,7 +405,7 @@ def parse_dep11_yaml(document):
     if yaml is None:
         return []
     try:
-        documents = yaml.safe_load_all(document)
+        documents = yaml.load_all(document, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
     except (TypeError, ValueError, yaml.YAMLError):
         return []
     items = []
@@ -375,7 +425,12 @@ def parse_dep11_yaml(document):
             component_id = str(component.get("ID") or "").strip()
             launchables = component.get("Launchable") or component.get("Launchables")
             if isinstance(launchables, dict):
-                launchables = [launchables]
+                values = launchables.get("desktop-id")
+                if values is not None:
+                    launchables = [{"type": "desktop-id", "value": value}
+                                   for value in _dep11_list(values)]
+                else:
+                    launchables = [launchables]
             desktop_ids = []
             for launchable in launchables if isinstance(launchables, list) else []:
                 if isinstance(launchable, dict):
@@ -409,6 +464,10 @@ def parse_dep11_yaml(document):
             }
             items.append(item)
             seen_packages.add(package)
+    except yaml.YAMLError:
+        # Loading is lazy: unsafe constructors and syntax errors may only
+        # appear while iterating. Do not publish any part of that index.
+        return []
     except (TypeError, AttributeError):
         return items
     return items
@@ -1226,7 +1285,6 @@ class SparkPublicProvider(Provider):
         self.fetcher = fetcher or self._default_fetcher
         self.release_verifier = release_verifier
         self.keyring_path = pathlib.Path(keyring_path or "/etc/ming-os/store/spark-archive-keyring.gpg")
-        self.base_url = str(base_url or SPARK_BASE_URL).rstrip("/")
         self.cache_ttl = max(0, int(cache_ttl))
         self.clock = clock or time.time
         self.max_response_bytes = max(1024, int(max_response_bytes))
@@ -1242,6 +1300,8 @@ class SparkPublicProvider(Provider):
         self.config_path = pathlib.Path(config_path or (
             pathlib.Path("/usr/share/ming-os/store/catalog/spark-public.json")
         ))
+        configured_base = self._load_policy().get("base_url")
+        self.base_url = str(base_url or configured_base or SPARK_BASE_URL).rstrip("/")
         self._items = []
         self.catalog_state = "unavailable"
         self.index_digest = ""
@@ -1775,6 +1835,12 @@ class SparkPublicProvider(Provider):
         item["resolved_version"] = version
         item["resolved_architecture"] = match["architecture"]
         item["artifact_filename"] = filename
+        # The reviewed Spark QQ Music variant's desktop launcher explicitly
+        # disables Chromium sandboxing. Repository authenticity is not a
+        # safety review of the application; do not offer this variant.
+        if package == "qqmusic" and "nosandbox" in re.sub(r"[^a-z0-9]", "", version.casefold()):
+            item["disabled_reason"] = "此星火打包版本会关闭应用沙箱，商店暂不提供安装。"
+            return item
         if install_method == "spark-wine-deb":
             item["compatibility_state"] = "toolbox_required"
             item["compatibility_reason"] = (
@@ -1796,109 +1862,102 @@ class SparkPublicProvider(Provider):
         advertised = ""
         release_timestamp = None
         package_index = {}
-        if policy_enabled:
-            inrelease = self._fetch_resource("store/InRelease", deadline=deadline)["body"]
-            if not self._verify_inrelease(inrelease):
-                raise ProviderUnavailable("星火仓库 InRelease 签名验证失败。")
-            release_timestamp = parse_spark_release_date(inrelease)
-            now = float(self.clock())
-            if release_timestamp > now + 5 * 60:
-                raise InvalidCatalog("星火仓库 InRelease Date 来自未来，已拒绝。")
-            if release_timestamp < now - self.cache_ttl:
-                raise InvalidCatalog("星火仓库 InRelease 已明显过期，已拒绝。")
-            _catalog_path, metadata_path, _resources_path = self._cache_paths()
-            try:
-                previous = json.loads(metadata_path.read_text(encoding="utf-8"))
-                previous_date = float(previous.get("release_timestamp"))
-            except (OSError, ValueError, TypeError, AttributeError):
-                previous_date = None
-            if previous_date is not None and release_timestamp < previous_date:
-                raise IntegrityError("星火仓库 InRelease Date 回退，已拒绝重放。")
-            packages_response = self._fetch_resource("store/Packages", deadline=deadline)
-            packages = packages_response["body"]
-            # The signed InRelease digest covers the exact bytes served by
-            # the repository.  Keep the tolerant text view only for parsing
-            # stanzas; never hash a re-encoded replacement-decoded string.
-            packages_raw = packages_response.get("raw_body")
-            if not isinstance(packages_raw, (bytes, bytearray)):
-                packages_raw = packages.encode("utf-8")
-            advertised = parse_spark_inrelease(inrelease)
-            actual = hashlib.sha256(bytes(packages_raw)).hexdigest()
-            if actual != advertised:
-                compressed_response = self._fetch_resource(
-                    "store/Packages.xz", deadline=deadline)
-                compressed_raw = compressed_response.get("raw_body")
-                if not isinstance(compressed_raw, (bytes, bytearray)):
-                    raise IntegrityError("星火 Packages.xz 原始内容无效。")
-                compressed_raw = bytes(compressed_raw)
-                advertised = parse_spark_inrelease(inrelease, "Packages.xz")
-                compressed_actual = hashlib.sha256(compressed_raw).hexdigest()
-                if compressed_actual != advertised:
-                    raise IntegrityError(
-                        "星火 Packages.xz 索引 SHA256 与 InRelease 不一致。")
-                try:
-                    decompressor = lzma.LZMADecompressor(format=lzma.FORMAT_XZ)
-                    packages_raw = decompressor.decompress(
-                        compressed_raw, max_length=self.max_response_bytes + 1)
-                    if (len(packages_raw) > self.max_response_bytes
-                            or not decompressor.eof
-                            or decompressor.unused_data):
-                        raise IntegrityError("星火 Packages.xz 解压结果超过安全限制。")
-                except lzma.LZMAError as exc:
-                    raise IntegrityError("星火 Packages.xz 解压失败。") from exc
-                packages = packages_raw.decode("utf-8", errors="replace")
-            package_index = self._record_index(parse_spark_packages(packages))
         # Category JSON documents are independent presentation resources. Fetch
         # them with a small bounded pool so a slow category cannot make the
         # store appear frozen for minutes, while preserving deterministic merge
         # order and the same per-resource integrity checks.
-        category_responses = {}
         worker_count = min(SPARK_CATEGORY_WORKERS, max(1, len(self.categories)))
-        # Do not use an executor context manager here.  Its implicit
-        # ``shutdown(wait=True)`` turns a bounded refresh into an unbounded UI
-        # stall when an adapter gets stuck after the deadline.  Explicitly
-        # cancel pending work and return immediately; the normal fetch path is
-        # already bounded and any late worker is harmlessly discarded.
         pool = ThreadPoolExecutor(
-            max_workers=worker_count, thread_name_prefix="ming-spark-category"
-        )
+            max_workers=worker_count, thread_name_prefix="ming-spark-category")
         futures = {}
         try:
             futures = {
                 category: pool.submit(
-                    self._fetch_resource, "store/%s/applist.json" % category,
-                    deadline,
-                )
+                    self._fetch_resource, "store/%s/applist.json" % category, deadline)
                 for category in self.categories
             }
-            for category in self.categories:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise DownloadFailed("星火目录刷新超时。")
+            # Presentation data does not become actionable until the signed
+            # index succeeds. Fetching it concurrently avoids adding the
+            # category round-trips to the signed index's cold-start delay.
+            if policy_enabled:
+                inrelease = self._fetch_resource("store/InRelease", deadline=deadline)["body"]
+                if not self._verify_inrelease(inrelease):
+                    raise ProviderUnavailable("星火仓库 InRelease 签名验证失败。")
+                release_timestamp = parse_spark_release_date(inrelease)
+                now = float(self.clock())
+                if release_timestamp > now + 5 * 60:
+                    raise InvalidCatalog("星火仓库 InRelease Date 来自未来，已拒绝。")
+                if release_timestamp < now - self.cache_ttl:
+                    raise InvalidCatalog("星火仓库 InRelease 已明显过期，已拒绝。")
+                _catalog_path, metadata_path, _resources_path = self._cache_paths()
                 try:
-                    category_responses[category] = futures[category].result(
-                        timeout=remaining
-                    )
-                except FutureTimeoutError as exc:
-                    raise DownloadFailed("星火目录刷新超时。") from exc
+                    previous = json.loads(metadata_path.read_text(encoding="utf-8"))
+                    previous_date = float(previous.get("release_timestamp"))
+                except (OSError, ValueError, TypeError, AttributeError):
+                    previous_date = None
+                if previous_date is not None and release_timestamp < previous_date:
+                    raise IntegrityError("星火仓库 InRelease Date 回退，已拒绝重放。")
+                # Prefer the smaller index when the verified release advertises
+                # its digest. A slow plain index must not block signed downloads.
+                # Only old repositories without a signed XZ entry use plain text.
+                try:
+                    advertised = parse_spark_inrelease(inrelease, "Packages.xz")
+                except InvalidCatalog:
+                    advertised = parse_spark_inrelease(inrelease, "Packages")
+                    response = self._fetch_resource("store/Packages", deadline=deadline)
+                    packages_raw = response["raw_body"]
+                    if hashlib.sha256(packages_raw).hexdigest() != advertised:
+                        raise IntegrityError("星火 Packages 索引 SHA256 与 InRelease 不一致。")
+                else:
+                    response = self._fetch_resource("store/Packages.xz", deadline=deadline)
+                    compressed_raw = response["raw_body"]
+                    if hashlib.sha256(compressed_raw).hexdigest() != advertised:
+                        raise IntegrityError("星火 Packages.xz 索引 SHA256 与 InRelease 不一致。")
+                    try:
+                        decompressor = lzma.LZMADecompressor(format=lzma.FORMAT_XZ)
+                        packages_raw = decompressor.decompress(
+                            compressed_raw, max_length=self.max_response_bytes + 1)
+                        if (len(packages_raw) > self.max_response_bytes
+                                or not decompressor.eof
+                                or decompressor.unused_data):
+                            raise IntegrityError("星火 Packages.xz 解压结果超过安全限制。")
+                    except lzma.LZMAError as exc:
+                        raise IntegrityError("星火 Packages.xz 解压失败。") from exc
+                # Package stanzas may contain malformed display text. Verify the
+                # original wire bytes first, then decode a tolerant text view.
+                packages = packages_raw.decode("utf-8", errors="replace")
+                package_index = self._record_index(parse_spark_packages(packages))
+            completed, _pending = wait(
+                futures.values(), timeout=max(0.0, deadline - time.monotonic()))
+            category_items = {}
+            unavailable = []
+            for category, future in futures.items():
+                if future in completed:
+                    try:
+                        response = future.result()
+                        raw_items = json.loads(response["body"])
+                        if isinstance(raw_items, list):
+                            category_items[category] = raw_items
+                            continue
+                    except (DownloadRejected, DownloadFailed, IntegrityError, InvalidCatalog,
+                            ProviderUnavailable, OSError, TypeError, ValueError):
+                        pass
+                unavailable.append(category)
         finally:
+            # An unresponsive category must not stall other sources or cause
+            # a verified result from another category to disappear.
             for future in futures.values():
                 future.cancel()
             try:
                 pool.shutdown(wait=False, cancel_futures=True)
             except TypeError:  # Python < 3.9 compatibility
                 pool.shutdown(wait=False)
+        if not category_items:
+            raise DownloadFailed("星火所有软件分类都暂时不可用。")
 
         items = []
         seen = set()
-        for category in self.categories:
-            response = category_responses[category]
-            try:
-                raw_items = json.loads(response["body"])
-            except (TypeError, ValueError) as exc:
-                raise InvalidCatalog("星火分类目录 JSON 无效：%s" % category) from exc
-            if not isinstance(raw_items, list):
-                raise InvalidCatalog("星火分类目录必须是数组：%s" % category)
+        for category, raw_items in category_items.items():
             for raw in raw_items:
                 item = self._map_item(raw, category, package_index, advertised)
                 if item is None or item["package_name"] in seen:
@@ -1911,21 +1970,26 @@ class SparkPublicProvider(Provider):
                     )
                 seen.add(item["package_name"])
                 items.append(item)
+        state = ("partial" if unavailable else "ready") if policy_enabled else "browse-only"
+        if unavailable:
+            self.cache_warning = "部分星火分类暂不可用；未验证的软件不能安装。"
         catalog_path, metadata_path, _resources_path = self._cache_paths()
         self._atomic_write(catalog_path, items)
         self._atomic_write(metadata_path, {
             "schema": "ming.store.spark-cache.v1",
-            "state": "ready" if policy_enabled else "browse-only",
+            "state": state,
             "timestamp": int(self.clock()),
             "inrelease_sha256": advertised,
             "release_timestamp": release_timestamp,
             "policy_enabled": policy_enabled,
             "catalog_sha256": self._json_digest(items),
         })
-        self._write_resource_cache(self._resource_updates)
+        with self._resource_updates_lock:
+            resources = dict(self._resource_updates)
+        self._write_resource_cache(resources)
         self.index_digest = advertised
         self.release_date = release_timestamp
-        self.catalog_state = "ready" if policy_enabled else "browse-only"
+        self.catalog_state = state
         self.cache_trusted = policy_enabled
         self.last_error = ""
         self._items = items
@@ -2040,7 +2104,7 @@ class SparkPublicProvider(Provider):
         raise KeyError(app_id)
 
     def resolve(self, app_id):
-        if not self.cache_trusted or self.catalog_state != "ready":
+        if not self.cache_trusted or self.catalog_state not in {"ready", "partial"}:
             raise ProviderUnavailable("星火目录需要联网刷新并重新验证签名后才能安装。")
         item = self.get(app_id)
         if not item.get("enabled"):
@@ -2199,6 +2263,47 @@ class ProviderRegistry:
             raise ProviderUnavailable("软件来源不可用。") from exc
 
 
+NATIVE_BROWSE_CATEGORIES = {
+    "network": "网络与浏览", "internet": "网络与浏览", "webbrowser": "网络与浏览", "浏览器": "网络与浏览",
+    "chat": "沟通协作", "instantmessaging": "沟通协作", "email": "沟通协作", "社交": "沟通协作",
+    "music": "影音娱乐", "video": "影音娱乐", "audio": "影音娱乐", "audiovideo": "影音娱乐", "影音": "影音娱乐",
+    "office": "文档与办公", "reading": "文档与办公", "办公": "文档与办公",
+    "image_graphics": "设计制作", "graphics": "设计制作", "图像": "设计制作",
+    "development": "开发工具", "ide": "开发工具", "开发": "开发工具",
+    "tools": "工具与云盘", "utility": "工具与云盘", "system": "工具与云盘", "工具": "工具与云盘",
+    "games": "游戏", "game": "游戏", "游戏": "游戏",
+}
+
+
+def native_browse_categories(item):
+    groups = {NATIVE_BROWSE_CATEGORIES.get(str(raw).casefold()) for raw in item.get("categories", ())}
+    return groups - {None} or {"其他"}
+
+
+def native_apt_candidates(text, requested):
+    """Read candidate versions with a package source, not dpkg status alone."""
+    result = {}
+    current = candidate = version = None
+    for line in str(text or "").splitlines():
+        if line and not line[0].isspace():
+            match = re.fullmatch(r"([a-z0-9][a-z0-9+.-]{0,127})(?::[a-z0-9-]+)?:", line)
+            current = match[1] if match and match[1] in requested else None
+            candidate = version = None
+        elif current:
+            match = re.fullmatch(r"\s*Candidate:\s*(\S+)\s*", line)
+            if match:
+                candidate = match[1] if match[1] != "(none)" else None
+                continue
+            entry = re.fullmatch(r"\s+(?:\*\*\*\s+)?(\S+)\s+\d+", line)
+            if entry:
+                version = entry[1]
+                continue
+            if (candidate and version == candidate and
+                    re.match(r"^\s+\d+\s+(?:https?|file|cdrom|mirror(?:\+[a-z]+)?):", line)):
+                result[current] = candidate
+    return result
+
+
 class StoreCatalog:
     def __init__(self, registry=None):
         self.registry = registry or ProviderRegistry()
@@ -2216,16 +2321,183 @@ class StoreCatalog:
             for item in items:
                 identity = item.get("package_name") or item.get("app_id")
                 if identity in positions:
+                    index = positions[identity]
+                    # A stale or unverified Spark listing must never shadow
+                    # the corresponding Debian fallback in all-source lookup.
+                    if (current == "debian-apt"
+                            and result[index].get("source_id") == SPARK_SOURCE_ID
+                            and not result[index].get("enabled")):
+                        result[index] = item
                     continue
                 positions[identity] = len(result)
                 result.append(item)
         return result
+
+    def browse_native_apps(self, query="", category=None, offset=0, limit=40):
+        """Read one desktop-app page from the existing Spark and Debian providers.
+
+        The result is presentation data, never an authorization token. Install
+        must still resolve and verify the selected provider and exact package.
+        No network or repository changes are performed here.
+        """
+        offset = max(0, int(offset))
+        limit = max(1, min(int(limit), 80))
+        terms = str(query or "").casefold().split()[:12]
+        variants = {}
+        source_status = {}
+        for source in (SPARK_SOURCE_ID, "debian-apt"):
+            try:
+                provider = self.registry.get(source)
+                items = provider.search("")
+            except (StoreError, OSError, ValueError):
+                source_status[source] = "unavailable"
+                continue
+            if source == SPARK_SOURCE_ID:
+                state = getattr(provider, "catalog_state", "unavailable")
+                source_status[source] = state if state in {"ready", "partial", "stale", "unavailable"} else "unavailable"
+                if items and not getattr(provider, "cache_trusted", False):
+                    source_status[source] = "stale"
+            else:
+                source_status[source] = "local-metadata" if items else "unavailable"
+            for item in items:
+                package = str(item.get("package_name", ""))
+                if (item.get("source_id") != source or not SAFE_PACKAGE.fullmatch(package)
+                        or not SAFE_ID.fullmatch(str(item.get("app_id", "")))
+                        or item.get("protected") or item.get("installation_mode") == "user-provided"):
+                    continue
+                modes = {"spark-deb", "spark-wine-deb"} if source == SPARK_SOURCE_ID else {"apt"}
+                if item.get("install_method") not in modes:
+                    continue
+                variants.setdefault(package, {}).setdefault(source, item)
+        matches = []
+        categories = {}
+        for package, by_source in variants.items():
+            items = list(by_source.values())
+            groups = {group for item in items for group in native_browse_categories(item)}
+            searchable = " ".join(
+                [package] + [str(item.get(key, "")) for item in items for key in ("name", "summary")]
+                + sorted(groups)).casefold()
+            if not all(term in searchable for term in terms):
+                continue
+            for group in groups:
+                categories[group] = categories.get(group, 0) + 1
+            if category and category not in groups:
+                continue
+            label = next((str(item.get("name")) for item in items if item.get("name")), package)
+            matches.append((label.casefold(), package, by_source, sorted(groups)))
+        matches.sort(key=lambda row: (row[0], row[1]))
+        page = matches[offset:offset + limit]
+        debian_targets = [package for _, package, sources, _ in page if "debian-apt" in sources]
+        try:
+            provider = self.registry.get("debian-apt")
+            runner = provider.runner
+        except (StoreError, AttributeError):
+            runner = _default_runner
+        rc, result, _error = runner(["dpkg", "--print-architecture"], timeout=6)
+        machine_arch = str(result or "").strip() if rc == 0 else ""
+        debian_candidates = {}
+        if debian_targets:
+            rc, policy, _error = runner(["apt-cache", "policy", *debian_targets], timeout=12)
+            if rc == 0:
+                debian_candidates = native_apt_candidates(policy, set(debian_targets))
+        cards = []
+        for _, package, sources, groups in page:
+            routes = []
+            for source, item in sources.items():
+                availability = "unavailable"
+                version = None
+                if source == SPARK_SOURCE_ID:
+                    if (source_status.get(source) in {"ready", "partial"} and item.get("enabled")
+                            and item.get("install_method") == "spark-deb"
+                            and SHA256.fullmatch(str((item.get("identity") or {}).get("sha256", "")))
+                            and machine_arch and item.get("resolved_architecture") in {machine_arch, "all"}
+                            and item.get("resolved_version")):
+                        availability = "candidate"
+                        version = item["resolved_version"]
+                    elif source_status.get(source) == "stale":
+                        availability = "cached-only"
+                    elif item.get("install_method") == "spark-wine-deb":
+                        availability = "compatibility-required"
+                elif (item.get("enabled") and machine_arch and machine_arch in item.get("architectures", ())
+                        and debian_candidates.get(package)):
+                    availability = "candidate"
+                    version = debian_candidates[package]
+                routes.append({"source_id": source, "app_id": item["app_id"],
+                               "availability": availability, "version": version,
+                               "label": str(item.get("name") or package)})
+            primary = next((route for route in routes if route["availability"] == "candidate"), None)
+            cards.append({"package_name": package, "name": primary["label"] if primary else routes[0]["label"],
+                          "categories": groups, "routes": routes, "primary": primary})
+        return {"items": cards, "total": len(matches), "offset": offset, "limit": limit,
+                "has_more": offset + len(page) < len(matches) if page else False,
+                "categories": categories, "sources": source_status}
 
     def get(self, source_id, app_id):
         return self.registry.get(source_id).get(app_id)
 
     def installed_state(self, source_id, app_id):
         return self.registry.get(source_id).installed_state(app_id)
+
+
+    def installed_states(self, items):
+        """Read native DEBs in one dpkg snapshot and keep other adapters separate.
+
+        Results are keyed by (source_id, app_id). A failed dpkg read is
+        explicitly unknown, not proof that every native app is uninstalled.
+        """
+        native_types = (DebianAptProvider, MingOfficialProvider,
+                        SparkPublicProvider, VendorOfficialProvider)
+        native = []
+        states = {}
+        unknown = {"installed": False, "version": None, "architecture": None,
+                   "state": "status_unavailable"}
+        absent = {"installed": False, "version": None, "architecture": None}
+        for item in items:
+            source_id, app_id = item["source_id"], item["app_id"]
+            key = (source_id, app_id)
+            try:
+                provider = self.registry.get(source_id)
+                if isinstance(provider, native_types):
+                    native.append((key, item, provider))
+                else:
+                    states[key] = provider.installed_state(app_id)
+            except (StoreError, KeyError, OSError, RuntimeError, subprocess.SubprocessError, ValueError):
+                states[key] = dict(unknown)
+        if not native:
+            return states
+
+        runner = next((provider.runner for _, _, provider in native
+                       if isinstance(provider, DebianAptProvider)), _default_runner)
+        try:
+            rc, output, _ = runner([
+                "dpkg-query", "-W",
+                "-f=${Package}\t${db:Status-Abbrev}\t${Version}\t${Architecture}\n",
+            ], timeout=15)
+            if rc != 0 or not isinstance(output, str):
+                raise ValueError("dpkg status unavailable")
+            installed = {}
+            for line in output.splitlines():
+                package, status, version, arch = line.split("\t")
+                if status.strip() != "ii":
+                    continue
+                if not SAFE_PACKAGE.fullmatch(package) or not version or not arch:
+                    raise ValueError("malformed installed dpkg status record")
+                installed.setdefault(package, {})[arch] = version
+        except (StoreError, OSError, RuntimeError, subprocess.SubprocessError, ValueError):
+            states.update((key, dict(unknown)) for key, _, _ in native)
+            return states
+
+        for key, item, _ in native:
+            versions = installed.get(item.get("package_name"), {})
+            arches = tuple(item.get("architectures") or ())
+            preferred = tuple(arch for arch in arches if arch != "all") + ("all",)
+            arch = next((value for value in preferred if value in versions), None)
+            if arch is None and (not arches or "universal" in arches) and len(versions) == 1:
+                arch = next(iter(versions))
+            states[key] = (dict(absent) if arch is None else {
+                "installed": True, "architecture": arch, "version": versions[arch],
+            })
+        return states
 
 
 class StoreTransactionRequest:
@@ -2589,11 +2861,14 @@ class SecureDownloader:
         raise DownloadFailed("下载失败，已重试 %d 次：%s" % (self.attempts, redact(str(last_error))))
 
 
-def default_catalog(catalog_root=None, runner=None):
+def default_catalog(catalog_root=None, runner=None, *, include_spark=False):
     root = _catalog_root(catalog_root)
-    return StoreCatalog(ProviderRegistry({
-        "ming-official": MingOfficialProvider(root),
+    providers = {"ming-official": MingOfficialProvider(root)}
+    if include_spark:
+        providers[SPARK_SOURCE_ID] = SparkPublicProvider(config_path=root / "spark-public.json")
+    providers.update({
         "debian-apt": DebianAptProvider(root, runner=runner),
         "vendor-official": VendorOfficialProvider(root),
         "wine-official": WineOfficialProvider(root),
-    }))
+    })
+    return StoreCatalog(ProviderRegistry(providers))

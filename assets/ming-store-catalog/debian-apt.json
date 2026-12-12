@@ -12,55 +12,141 @@
       "name": "Firefox ESR",
       "package_name": "firefox-esr",
       "version": "candidate",
-      "architectures": ["amd64"],
+      "architectures": [
+        "amd64"
+      ],
       "install_method": "apt",
       "dependencies": [],
       "license": "MPL-2.0",
-      "categories": ["浏览器"],
-      "desktop_ids": ["firefox-esr.desktop"],
-      "identity": {"type": "apt-repository-signature", "required": true},
+      "categories": [
+        "浏览器"
+      ],
+      "desktop_ids": [
+        "firefox-esr.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
       "enabled": true,
       "protected": true
     },
     {
-      "app_id": "git", "name": "Git", "package_name": "git",
-      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
-      "dependencies": [], "license": "GPL-2.0-only", "categories": ["开发"], "desktop_ids": [],
+      "app_id": "git",
+      "name": "Git",
+      "package_name": "git",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0-only",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [],
       "summary": "分布式版本控制命令行工具。",
-      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
     },
     {
-      "app_id": "mpv", "name": "MPV", "package_name": "mpv",
-      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
-      "dependencies": [], "license": "GPL-2.0-or-later", "categories": ["影音"], "desktop_ids": ["mpv.desktop"],
-      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+      "app_id": "mpv",
+      "name": "MPV",
+      "package_name": "mpv",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "mpv.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
     },
     {
-      "app_id": "7zip", "name": "7-Zip（命令行）", "package_name": "7zip",
-      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
-      "dependencies": [], "license": "请查看 Debian 软件包许可说明", "categories": ["工具"], "desktop_ids": [],
+      "app_id": "7zip",
+      "name": "7-Zip（命令行）",
+      "package_name": "7zip",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "请查看 Debian 软件包许可说明",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [],
       "summary": "用于压缩和解压归档文件的命令行工具。",
-      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
     },
     {
-      "app_id": "steam-installer", "name": "Steam", "package_name": "steam-installer",
-      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
-      "dependencies": [], "license": "Steam 客户端适用 Valve 许可协议", "categories": ["游戏"], "desktop_ids": ["steam.desktop"],
+      "app_id": "steam-installer",
+      "name": "Steam",
+      "package_name": "steam-installer",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "Steam 客户端适用 Valve 许可协议",
+      "categories": [
+        "游戏"
+      ],
+      "desktop_ids": [
+        "steam.desktop"
+      ],
       "installation_note": "取决于系统 APT 源及依赖；首次启动还需联网下载 Steam 客户端。",
-      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
     },
     {
       "app_id": "vlc",
       "name": "VLC 媒体播放器",
       "package_name": "vlc",
       "version": "candidate",
-      "architectures": ["amd64"],
+      "architectures": [
+        "amd64"
+      ],
       "install_method": "apt",
       "dependencies": [],
       "license": "GPL-2.0-or-later",
-      "categories": ["影音"],
-      "desktop_ids": ["vlc.desktop"],
-      "identity": {"type": "apt-repository-signature", "required": true},
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "vlc.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
       "enabled": true,
       "protected": false
     },
@@ -69,13 +155,22 @@
       "name": "LibreOffice",
       "package_name": "libreoffice",
       "version": "candidate",
-      "architectures": ["amd64"],
+      "architectures": [
+        "amd64"
+      ],
       "install_method": "apt",
       "dependencies": [],
       "license": "MPL-2.0",
-      "categories": ["办公"],
-      "desktop_ids": ["libreoffice-startcenter.desktop"],
-      "identity": {"type": "apt-repository-signature", "required": true},
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "libreoffice-startcenter.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
       "enabled": true,
       "protected": false
     },
@@ -84,13 +179,22 @@
       "name": "GIMP 图像编辑器",
       "package_name": "gimp",
       "version": "candidate",
-      "architectures": ["amd64"],
+      "architectures": [
+        "amd64"
+      ],
       "install_method": "apt",
       "dependencies": [],
       "license": "GPL-3.0-or-later",
-      "categories": ["图像"],
-      "desktop_ids": ["gimp.desktop"],
-      "identity": {"type": "apt-repository-signature", "required": true},
+      "categories": [
+        "图像"
+      ],
+      "desktop_ids": [
+        "gimp.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
       "enabled": true,
       "protected": false
     },
@@ -99,13 +203,22 @@
       "name": "Inkscape",
       "package_name": "inkscape",
       "version": "candidate",
-      "architectures": ["amd64"],
+      "architectures": [
+        "amd64"
+      ],
       "install_method": "apt",
       "dependencies": [],
       "license": "GPL-2.0-or-later",
-      "categories": ["图像"],
-      "desktop_ids": ["org.inkscape.Inkscape.desktop"],
-      "identity": {"type": "apt-repository-signature", "required": true},
+      "categories": [
+        "图像"
+      ],
+      "desktop_ids": [
+        "org.inkscape.Inkscape.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
       "enabled": true,
       "protected": false
     },
@@ -114,13 +227,22 @@
       "name": "Audacity",
       "package_name": "audacity",
       "version": "candidate",
-      "architectures": ["amd64"],
+      "architectures": [
+        "amd64"
+      ],
       "install_method": "apt",
       "dependencies": [],
       "license": "GPL-3.0-or-later",
-      "categories": ["影音"],
-      "desktop_ids": ["audacity.desktop"],
-      "identity": {"type": "apt-repository-signature", "required": true},
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "audacity.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
       "enabled": true,
       "protected": false
     },
@@ -129,13 +251,22 @@
       "name": "Thunderbird 邮件",
       "package_name": "thunderbird",
       "version": "candidate",
-      "architectures": ["amd64"],
+      "architectures": [
+        "amd64"
+      ],
       "install_method": "apt",
       "dependencies": [],
       "license": "MPL-2.0",
-      "categories": ["网络"],
-      "desktop_ids": ["thunderbird.desktop"],
-      "identity": {"type": "apt-repository-signature", "required": true},
+      "categories": [
+        "网络"
+      ],
+      "desktop_ids": [
+        "thunderbird.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
       "enabled": true,
       "protected": false
     },
@@ -144,13 +275,22 @@
       "name": "FileZilla",
       "package_name": "filezilla",
       "version": "candidate",
-      "architectures": ["amd64"],
+      "architectures": [
+        "amd64"
+      ],
       "install_method": "apt",
       "dependencies": [],
       "license": "GPL-2.0-or-later",
-      "categories": ["网络"],
-      "desktop_ids": ["filezilla.desktop"],
-      "identity": {"type": "apt-repository-signature", "required": true},
+      "categories": [
+        "网络"
+      ],
+      "desktop_ids": [
+        "filezilla.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
       "enabled": true,
       "protected": false
     },
@@ -159,13 +299,22 @@
       "name": "Remmina 远程桌面",
       "package_name": "remmina",
       "version": "candidate",
-      "architectures": ["amd64"],
+      "architectures": [
+        "amd64"
+      ],
       "install_method": "apt",
       "dependencies": [],
       "license": "GPL-2.0-or-later",
-      "categories": ["网络"],
-      "desktop_ids": ["org.remmina.Remmina.desktop"],
-      "identity": {"type": "apt-repository-signature", "required": true},
+      "categories": [
+        "网络"
+      ],
+      "desktop_ids": [
+        "org.remmina.Remmina.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
       "enabled": true,
       "protected": false
     },
@@ -174,13 +323,22 @@
       "name": "OBS Studio",
       "package_name": "obs-studio",
       "version": "candidate",
-      "architectures": ["amd64"],
+      "architectures": [
+        "amd64"
+      ],
       "install_method": "apt",
       "dependencies": [],
       "license": "GPL-2.0-or-later",
-      "categories": ["影音"],
-      "desktop_ids": ["com.obsproject.Studio.desktop"],
-      "identity": {"type": "apt-repository-signature", "required": true},
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "com.obsproject.Studio.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
       "enabled": true,
       "protected": false
     },
@@ -189,13 +347,22 @@
       "name": "qBittorrent",
       "package_name": "qbittorrent",
       "version": "candidate",
-      "architectures": ["amd64"],
+      "architectures": [
+        "amd64"
+      ],
       "install_method": "apt",
       "dependencies": [],
       "license": "GPL-2.0-or-later",
-      "categories": ["网络"],
-      "desktop_ids": ["org.qbittorrent.qBittorrent.desktop"],
-      "identity": {"type": "apt-repository-signature", "required": true},
+      "categories": [
+        "网络"
+      ],
+      "desktop_ids": [
+        "org.qbittorrent.qBittorrent.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
       "enabled": true,
       "protected": false
     },
@@ -204,13 +371,22 @@
       "name": "KeePassXC",
       "package_name": "keepassxc",
       "version": "candidate",
-      "architectures": ["amd64"],
+      "architectures": [
+        "amd64"
+      ],
       "install_method": "apt",
       "dependencies": [],
       "license": "GPL-3.0-or-later",
-      "categories": ["安全"],
-      "desktop_ids": ["org.keepassxc.KeePassXC.desktop"],
-      "identity": {"type": "apt-repository-signature", "required": true},
+      "categories": [
+        "安全"
+      ],
+      "desktop_ids": [
+        "org.keepassxc.KeePassXC.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
       "enabled": true,
       "protected": false
     },
@@ -219,13 +395,22 @@
       "name": "Flameshot 截图",
       "package_name": "flameshot",
       "version": "candidate",
-      "architectures": ["amd64"],
+      "architectures": [
+        "amd64"
+      ],
       "install_method": "apt",
       "dependencies": [],
       "license": "GPL-3.0-or-later",
-      "categories": ["工具"],
-      "desktop_ids": ["org.flameshot.Flameshot.desktop"],
-      "identity": {"type": "apt-repository-signature", "required": true},
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "org.flameshot.Flameshot.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
       "enabled": true,
       "protected": false
     },
@@ -234,13 +419,4103 @@
       "name": "文档扫描仪",
       "package_name": "simple-scan",
       "version": "candidate",
-      "architectures": ["amd64"],
+      "architectures": [
+        "amd64"
+      ],
       "install_method": "apt",
       "dependencies": [],
       "license": "GPL-3.0-or-later",
-      "categories": ["办公"],
-      "desktop_ids": ["simple-scan.desktop"],
-      "identity": {"type": "apt-repository-signature", "required": true},
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "simple-scan.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "evolution",
+      "name": "Evolution",
+      "package_name": "evolution",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+ and GFDL-1.3",
+      "categories": [
+        "社交"
+      ],
+      "desktop_ids": [
+        "org.gnome.Evolution.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "geary",
+      "name": "Geary",
+      "package_name": "geary",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "LGPL-2.1+",
+      "categories": [
+        "社交"
+      ],
+      "desktop_ids": [
+        "org.gnome.Geary.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "pidgin",
+      "name": "Pidgin",
+      "package_name": "pidgin",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0",
+      "categories": [
+        "社交"
+      ],
+      "desktop_ids": [
+        "pidgin.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "hexchat",
+      "name": "HexChat",
+      "package_name": "hexchat",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "社交"
+      ],
+      "desktop_ids": [
+        "io.github.Hexchat.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "quassel-client",
+      "name": "Quassel IRC (Client only)",
+      "package_name": "quassel-client",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "社交"
+      ],
+      "desktop_ids": [
+        "quasselclient.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "mumble",
+      "name": "Mumble",
+      "package_name": "mumble",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "BSD-3-Clause",
+      "categories": [
+        "社交"
+      ],
+      "desktop_ids": [
+        "info.mumble.Mumble.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "gajim",
+      "name": "Gajim",
+      "package_name": "gajim",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0-only",
+      "categories": [
+        "社交"
+      ],
+      "desktop_ids": [
+        "org.gajim.Gajim.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "dino-im",
+      "name": "Dino",
+      "package_name": "dino-im",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0+",
+      "categories": [
+        "社交"
+      ],
+      "desktop_ids": [
+        "im.dino.Dino.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "kontact",
+      "name": "Kontact",
+      "package_name": "kontact",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "社交"
+      ],
+      "desktop_ids": [
+        "org.kde.kontact.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "kmail",
+      "name": "KTnef",
+      "package_name": "kmail",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "社交"
+      ],
+      "desktop_ids": [
+        "org.kde.ktnef.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "abiword",
+      "name": "AbiWord",
+      "package_name": "abiword",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "abiword.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "gnumeric",
+      "name": "Gnumeric",
+      "package_name": "gnumeric",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "org.gnumeric.gnumeric.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "okular",
+      "name": "Okular",
+      "package_name": "okular",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+ and GFDL-1.3",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "org.kde.okular.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "evince",
+      "name": "文档查看器",
+      "package_name": "evince",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "org.gnome.Evince.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "xournalpp",
+      "name": "Xournal++",
+      "package_name": "xournalpp",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "com.github.xournalpp.xournalpp.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "pdfarranger",
+      "name": "PDF Arranger",
+      "package_name": "pdfarranger",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0-or-later",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "com.github.jeromerobert.pdfarranger.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "calibre",
+      "name": "calibre - E-book Viewer",
+      "package_name": "calibre",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "calibre-ebook-viewer.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "foliate",
+      "name": "Foliate",
+      "package_name": "foliate",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0-or-later",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "com.github.johnfactotum.Foliate.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "scribus",
+      "name": "Scribus",
+      "package_name": "scribus",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "scribus.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "gscan2pdf",
+      "name": "gscan2pdf",
+      "package_name": "gscan2pdf",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0+",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "net.sourceforge.gscan2pdf.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "zim",
+      "name": "Zim",
+      "package_name": "zim",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "org.zim_wiki.Zim.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "korganizer",
+      "name": "KOrganizer",
+      "package_name": "korganizer",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "org.kde.korganizer.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "geogebra",
+      "name": "GeoGebra",
+      "package_name": "geogebra",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "geogebra.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "calligrawords",
+      "name": "Calligra Words",
+      "package_name": "calligrawords",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "org.kde.calligra.words.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "calligrasheets",
+      "name": "Calligra Sheets",
+      "package_name": "calligrasheets",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "org.kde.calligra.sheets.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "gtranslator",
+      "name": "翻译编辑器",
+      "package_name": "gtranslator",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+ AND GPL-3.0+",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "org.gnome.Gtranslator.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "poedit",
+      "name": "Poedit",
+      "package_name": "poedit",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "MIT",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "net.poedit.Poedit.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "kchmviewer",
+      "name": "KchmViewer",
+      "package_name": "kchmviewer",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "kchmviewer.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "zathura",
+      "name": "Zathura",
+      "package_name": "zathura",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "Zlib",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "org.pwmt.zathura.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "qpdfview",
+      "name": "qpdfview",
+      "package_name": "qpdfview",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "qpdfview.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "atril",
+      "name": "Atril Document Viewer",
+      "package_name": "atril",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "atril.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "homebank",
+      "name": "HomeBank",
+      "package_name": "homebank",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "homebank.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "gnucash",
+      "name": "GnuCash",
+      "package_name": "gnucash",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "办公"
+      ],
+      "desktop_ids": [
+        "gnucash.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "chromium",
+      "name": "Chromium 网页浏览器",
+      "package_name": "chromium",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "浏览器"
+      ],
+      "desktop_ids": [
+        "chromium.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "epiphany-browser",
+      "name": "浏览器",
+      "package_name": "epiphany-browser",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0+",
+      "categories": [
+        "浏览器"
+      ],
+      "desktop_ids": [
+        "org.gnome.Epiphany.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "falkon",
+      "name": "Falkon",
+      "package_name": "falkon",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0+",
+      "categories": [
+        "浏览器"
+      ],
+      "desktop_ids": [
+        "org.kde.falkon.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "dillo",
+      "name": "Dillo",
+      "package_name": "dillo",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "浏览器"
+      ],
+      "desktop_ids": [
+        "dillo.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "netsurf-gtk",
+      "name": "NetSurf Web Browser",
+      "package_name": "netsurf-gtk",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "浏览器"
+      ],
+      "desktop_ids": [
+        "netsurf-gtk.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "luakit",
+      "name": "Luakit",
+      "package_name": "luakit",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "浏览器"
+      ],
+      "desktop_ids": [
+        "luakit.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "geany",
+      "name": "Geany",
+      "package_name": "geany",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "geany.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "kate",
+      "name": "Kate",
+      "package_name": "kate",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "LGPL-2.1+",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "org.kde.kate.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "gedit",
+      "name": "gedit",
+      "package_name": "gedit",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "org.gnome.gedit.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "mousepad",
+      "name": "Mousepad",
+      "package_name": "mousepad",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "org.xfce.mousepad.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "ristretto",
+      "name": "Ristretto",
+      "package_name": "ristretto",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "org.xfce.ristretto.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "gitg",
+      "name": "gitg",
+      "package_name": "gitg",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "org.gnome.gitg.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "git-cola",
+      "name": "Git DAG",
+      "package_name": "git-cola",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "git-dag.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "meld",
+      "name": "Meld",
+      "package_name": "meld",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "org.gnome.Meld.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "diffuse",
+      "name": "Diffuse",
+      "package_name": "diffuse",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "io.github.mightycreak.Diffuse.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "kompare",
+      "name": "Kompare",
+      "package_name": "kompare",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "org.kde.kompare.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "wireshark",
+      "name": "Wireshark",
+      "package_name": "wireshark",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "org.wireshark.Wireshark.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "sqlitebrowser",
+      "name": "DB Browser for SQLite",
+      "package_name": "sqlitebrowser",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "MPL-2.0 and GPL-3.0+",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "sqlitebrowser.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "qtcreator",
+      "name": "Qt Creator",
+      "package_name": "qtcreator",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "org.qt-project.qtcreator.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "arduino",
+      "name": "Arduino IDE",
+      "package_name": "arduino",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "arduino.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "cutecom",
+      "name": "CuteCom",
+      "package_name": "cutecom",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "cutecom.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "bluefish",
+      "name": "Bluefish",
+      "package_name": "bluefish",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "bluefish.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "scite",
+      "name": "SciTE Text Editor",
+      "package_name": "scite",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "SciTE.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "thonny",
+      "name": "Thonny",
+      "package_name": "thonny",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "MIT",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "org.thonny.Thonny.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "spyder",
+      "name": "Spyder",
+      "package_name": "spyder",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "MIT",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "spyder.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "dosbox",
+      "name": "DOSBox Emulator",
+      "package_name": "dosbox",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "dosbox.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "virt-manager",
+      "name": "虚拟系统管理器",
+      "package_name": "virt-manager",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "virt-manager.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "filelight",
+      "name": "Filelight",
+      "package_name": "filelight",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "org.kde.filelight.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "ghex",
+      "name": "GHex",
+      "package_name": "ghex",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "org.gnome.GHex.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "fritzing",
+      "name": "Fritzing",
+      "package_name": "fritzing",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0+",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "org.fritzing.Fritzing.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "kicad",
+      "name": "KiCad",
+      "package_name": "kicad",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0-or-later",
+      "categories": [
+        "开发"
+      ],
+      "desktop_ids": [
+        "org.kicad.kicad.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "audacious",
+      "name": "Audacious",
+      "package_name": "audacious",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "BSD-2-Clause",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "audacious.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "rhythmbox",
+      "name": "Rhythmbox",
+      "package_name": "rhythmbox",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+ and GFDL-1.3",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "org.gnome.Rhythmbox3.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "clementine",
+      "name": "Clementine Music Player",
+      "package_name": "clementine",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0+",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "org.clementine_player.Clementine.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "quodlibet",
+      "name": "Quod Libet",
+      "package_name": "quodlibet",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "io.github.quodlibet.QuodLibet.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "exfalso",
+      "name": "Ex Falso",
+      "package_name": "exfalso",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "io.github.quodlibet.ExFalso.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "elisa",
+      "name": "Elisa",
+      "package_name": "elisa",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "LGPL-3.0",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "org.kde.elisa.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "lollypop",
+      "name": "Lollypop",
+      "package_name": "lollypop",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0+",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "org.gnome.Lollypop.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "parole",
+      "name": "Parole",
+      "package_name": "parole",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "org.xfce.Parole.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "totem",
+      "name": "视频",
+      "package_name": "totem",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "org.gnome.Totem.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "smplayer",
+      "name": "SMPlayer",
+      "package_name": "smplayer",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "smplayer.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "kdenlive",
+      "name": "Kdenlive",
+      "package_name": "kdenlive",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0-only",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "org.kde.kdenlive.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "openshot-qt",
+      "name": "OpenShot Video Editor",
+      "package_name": "openshot-qt",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0-or-later",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "org.openshot.OpenShot.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "shotcut",
+      "name": "Shotcut",
+      "package_name": "shotcut",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0-only",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "org.shotcut.Shotcut.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "pitivi",
+      "name": "Pitivi",
+      "package_name": "pitivi",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "LGPL-2.0+",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "org.pitivi.Pitivi.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "flowblade",
+      "name": "Flowblade",
+      "package_name": "flowblade",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0+",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "io.github.jliljebl.Flowblade.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "soundconverter",
+      "name": "SoundConverter",
+      "package_name": "soundconverter",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "soundconverter.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "devede",
+      "name": "DevedeNG",
+      "package_name": "devede",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "devede_ng.py.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "brasero",
+      "name": "Brasero",
+      "package_name": "brasero",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "brasero.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "k3b",
+      "name": "K3b",
+      "package_name": "k3b",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "org.kde.k3b.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "easyeffects",
+      "name": "Easy Effects",
+      "package_name": "easyeffects",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0-or-later",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "com.github.wwmm.easyeffects.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "pavucontrol",
+      "name": "音量控制",
+      "package_name": "pavucontrol",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "org.pulseaudio.pavucontrol.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "qjackctl",
+      "name": "QjackCtl",
+      "package_name": "qjackctl",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "org.rncbc.qjackctl.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "ardour",
+      "name": "Ardour",
+      "package_name": "ardour",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "ardour.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "lmms",
+      "name": "LMMS",
+      "package_name": "lmms",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "lmms.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "rosegarden",
+      "name": "Rosegarden",
+      "package_name": "rosegarden",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "com.rosegardenmusic.rosegarden.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "musescore3",
+      "name": "MuseScore",
+      "package_name": "musescore3",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "mscore3.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "hydrogen",
+      "name": "Hydrogen",
+      "package_name": "hydrogen",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "org.hydrogenmusic.Hydrogen.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "mixxx",
+      "name": "Mixxx DJ Software",
+      "package_name": "mixxx",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0",
+      "categories": [
+        "影音"
+      ],
+      "desktop_ids": [
+        "org.mixxx.Mixxx.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "syncthing-gtk",
+      "name": "Syncthing GTK",
+      "package_name": "syncthing-gtk",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "syncthing-gtk.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "transmission-gtk",
+      "name": "Transmission",
+      "package_name": "transmission-gtk",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0 OR GPL-3.0",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "transmission-gtk.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "deluge-gtk",
+      "name": "Deluge",
+      "package_name": "deluge-gtk",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "deluge.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "persepolis",
+      "name": "Persepolis Download Manager",
+      "package_name": "persepolis",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "com.github.persepolisdm.persepolis.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "uget",
+      "name": "uGet",
+      "package_name": "uget",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "uget-gtk.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "liferea",
+      "name": "Liferea",
+      "package_name": "liferea",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "net.sourceforge.liferea.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "seahorse",
+      "name": "密码和密钥",
+      "package_name": "seahorse",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+ and LGPL-2.0+",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "org.gnome.seahorse.Application.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "gnome-calculator",
+      "name": "计算器",
+      "package_name": "gnome-calculator",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0-or-later",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "org.gnome.Calculator.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "qalculate-gtk",
+      "name": "Qalculate! (GTK UI)",
+      "package_name": "qalculate-gtk",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "qalculate-gtk.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "galculator",
+      "name": "galculator",
+      "package_name": "galculator",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "galculator.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "gnome-disk-utility",
+      "name": "磁盘",
+      "package_name": "gnome-disk-utility",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "org.gnome.DiskUtility.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "baobab",
+      "name": "磁盘占用分析器",
+      "package_name": "baobab",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "org.gnome.baobab.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "gparted",
+      "name": "GParted 分区编辑器",
+      "package_name": "gparted",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "gparted.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "bleachbit",
+      "name": "BleachBit",
+      "package_name": "bleachbit",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "org.bleachbit.BleachBit.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "deja-dup",
+      "name": "Déjà Dup 备份",
+      "package_name": "deja-dup",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0-or-later",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "org.gnome.DejaDup.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "luckybackup",
+      "name": "luckyBackup",
+      "package_name": "luckybackup",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "luckybackup.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "timeshift",
+      "name": "Timeshift",
+      "package_name": "timeshift",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "timeshift-gtk.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "backintime-qt",
+      "name": "Back In Time",
+      "package_name": "backintime-qt",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "backintime-qt.desktop",
+        "backintime-qt-root.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "grsync",
+      "name": "Grsync",
+      "package_name": "grsync",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "grsync.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "gsmartcontrol",
+      "name": "GSmartControl",
+      "package_name": "gsmartcontrol",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "gsmartcontrol.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "engrampa",
+      "name": "Engrampa Archive Manager",
+      "package_name": "engrampa",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "engrampa.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "xarchiver",
+      "name": "Xarchiver",
+      "package_name": "xarchiver",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "xarchiver.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "file-roller",
+      "name": "文件压缩器",
+      "package_name": "file-roller",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "org.gnome.FileRoller.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "ark",
+      "name": "Ark",
+      "package_name": "ark",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "org.kde.ark.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "pcmanfm-qt",
+      "name": "PCManFM-Qt File Manager",
+      "package_name": "pcmanfm-qt",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "pcmanfm-qt.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "thunar",
+      "name": "Bulk Rename",
+      "package_name": "thunar",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "thunar-bulk-rename.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "nautilus",
+      "name": "文件",
+      "package_name": "nautilus",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0-or-later",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "org.gnome.Nautilus.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "nemo",
+      "name": "Files",
+      "package_name": "nemo",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "nemo.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "redshift-gtk",
+      "name": "Redshift",
+      "package_name": "redshift-gtk",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0+",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "redshift-gtk.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "copyq",
+      "name": "CopyQ",
+      "package_name": "copyq",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0+",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "com.github.hluk.copyq.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "kdeconnect",
+      "name": "KDE Connect SMS",
+      "package_name": "kdeconnect",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "org.kde.kdeconnect.sms.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "xsane",
+      "name": "XSane",
+      "package_name": "xsane",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "xsane.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "hamster-time-tracker",
+      "name": "Hamster",
+      "package_name": "hamster-time-tracker",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0+ and CC-BY-SA-3.0",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "org.gnome.Hamster.GUI.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "workrave",
+      "name": "Workrave",
+      "package_name": "workrave",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0-or-later",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "workrave.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "variety",
+      "name": "Variety",
+      "package_name": "variety",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "variety.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "gnome-system-monitor",
+      "name": "系统监视器",
+      "package_name": "gnome-system-monitor",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "org.gnome.SystemMonitor.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "xfce4-taskmanager",
+      "name": "Task Manager",
+      "package_name": "xfce4-taskmanager",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "xfce4-taskmanager.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "ksystemlog",
+      "name": "KSystemLog",
+      "package_name": "ksystemlog",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "org.kde.ksystemlog.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "nm-connection-editor",
+      "name": "网络管理器",
+      "package_name": "nm-connection-editor",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "工具"
+      ],
+      "desktop_ids": [
+        "nm-connection-editor.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "krita",
+      "name": "Krita",
+      "package_name": "krita",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0-only",
+      "categories": [
+        "设计"
+      ],
+      "desktop_ids": [
+        "org.kde.krita.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "mypaint",
+      "name": "MyPaint",
+      "package_name": "mypaint",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "设计"
+      ],
+      "desktop_ids": [
+        "mypaint.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "digikam",
+      "name": "digiKam",
+      "package_name": "digikam",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "设计"
+      ],
+      "desktop_ids": [
+        "org.kde.digikam.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "rawtherapee",
+      "name": "RawTherapee",
+      "package_name": "rawtherapee",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0+",
+      "categories": [
+        "设计"
+      ],
+      "desktop_ids": [
+        "rawtherapee.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "blender",
+      "name": "Blender",
+      "package_name": "blender",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "设计"
+      ],
+      "desktop_ids": [
+        "blender.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "freecad",
+      "name": "FreeCAD",
+      "package_name": "freecad",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "LGPL-2.1",
+      "categories": [
+        "设计"
+      ],
+      "desktop_ids": [
+        "org.freecad.FreeCAD.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "librecad",
+      "name": "LibreCAD",
+      "package_name": "librecad",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "设计"
+      ],
+      "desktop_ids": [
+        "librecad.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "solvespace",
+      "name": "SolveSpace",
+      "package_name": "solvespace",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0-or-later",
+      "categories": [
+        "设计"
+      ],
+      "desktop_ids": [
+        "solvespace.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "sweethome3d",
+      "name": "sweethome3d",
+      "package_name": "sweethome3d",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "设计"
+      ],
+      "desktop_ids": [
+        "sweethome3d.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "fontforge",
+      "name": "FontForge",
+      "package_name": "fontforge",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0-or-later",
+      "categories": [
+        "设计"
+      ],
+      "desktop_ids": [
+        "org.fontforge.FontForge.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "shotwell",
+      "name": "Shotwell",
+      "package_name": "shotwell",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "LGPL-2.1+",
+      "categories": [
+        "设计"
+      ],
+      "desktop_ids": [
+        "org.gnome.Shotwell.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "gthumb",
+      "name": "gThumb 图像浏览器",
+      "package_name": "gthumb",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "设计"
+      ],
+      "desktop_ids": [
+        "org.gnome.gThumb.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "nomacs",
+      "name": "nomacs - Image Lounge",
+      "package_name": "nomacs",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0",
+      "categories": [
+        "设计"
+      ],
+      "desktop_ids": [
+        "org.nomacs.ImageLounge.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "gwenview",
+      "name": "Gwenview",
+      "package_name": "gwenview",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "设计"
+      ],
+      "desktop_ids": [
+        "org.kde.gwenview.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "geeqie",
+      "name": "Geeqie",
+      "package_name": "geeqie",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0+",
+      "categories": [
+        "设计"
+      ],
+      "desktop_ids": [
+        "org.geeqie.Geeqie.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "converseen",
+      "name": "Converseen",
+      "package_name": "converseen",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0",
+      "categories": [
+        "设计"
+      ],
+      "desktop_ids": [
+        "net.fasterland.converseen.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "hugin",
+      "name": "Hugin Panorama Creator",
+      "package_name": "hugin",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "设计"
+      ],
+      "desktop_ids": [
+        "hugin.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "kolourpaint",
+      "name": "KolourPaint",
+      "package_name": "kolourpaint",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "BSD-2-Clause and LGPL-2.0+ and GFDL-1.2",
+      "categories": [
+        "设计"
+      ],
+      "desktop_ids": [
+        "org.kde.kolourpaint.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "gcolor3",
+      "name": "Color Picker",
+      "package_name": "gcolor3",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "设计"
+      ],
+      "desktop_ids": [
+        "nl.hjdskes.gcolor3.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "supertux",
+      "name": "SuperTux",
+      "package_name": "supertux",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0+ AND CC-BY-SA-2.0",
+      "categories": [
+        "游戏"
+      ],
+      "desktop_ids": [
+        "supertux2.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "supertuxkart",
+      "name": "SuperTuxKart",
+      "package_name": "supertuxkart",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0+",
+      "categories": [
+        "游戏"
+      ],
+      "desktop_ids": [
+        "supertuxkart.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "neverball",
+      "name": "Neverball",
+      "package_name": "neverball",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "游戏"
+      ],
+      "desktop_ids": [
+        "neverball.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "luanti",
+      "name": "Luanti",
+      "package_name": "luanti",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "LGPL-2.1+ AND CC-BY-SA-3.0 AND MIT AND Apache-2.0",
+      "categories": [
+        "游戏"
+      ],
+      "desktop_ids": [
+        "net.minetest.minetest.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "wesnoth-1.18",
+      "name": "Battle for Wesnoth",
+      "package_name": "wesnoth-1.18",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "游戏"
+      ],
+      "desktop_ids": [
+        "org.wesnoth.Wesnoth-1.18.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "warzone2100",
+      "name": "Warzone 2100",
+      "package_name": "warzone2100",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "游戏"
+      ],
+      "desktop_ids": [
+        "net.wz2100.warzone2100.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "openttd",
+      "name": "OpenTTD",
+      "package_name": "openttd",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "游戏"
+      ],
+      "desktop_ids": [
+        "openttd.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "hedgewars",
+      "name": "Hedgewars",
+      "package_name": "hedgewars",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "游戏"
+      ],
+      "desktop_ids": [
+        "hedgewars.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "teeworlds",
+      "name": "Teeworlds",
+      "package_name": "teeworlds",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "游戏"
+      ],
+      "desktop_ids": [
+        "teeworlds.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "0ad",
+      "name": "0 A.D.",
+      "package_name": "0ad",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+ and CC-BY-SA",
+      "categories": [
+        "游戏"
+      ],
+      "desktop_ids": [
+        "0ad.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "aisleriot",
+      "name": "Aisleriot Solitaire",
+      "package_name": "aisleriot",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0+",
+      "categories": [
+        "游戏"
+      ],
+      "desktop_ids": [
+        "sol.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "gnome-mines",
+      "name": "扫雷",
+      "package_name": "gnome-mines",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0+",
+      "categories": [
+        "游戏"
+      ],
+      "desktop_ids": [
+        "org.gnome.Mines.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "gnome-sudoku",
+      "name": "GNOME 数独",
+      "package_name": "gnome-sudoku",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0-or-later",
+      "categories": [
+        "游戏"
+      ],
+      "desktop_ids": [
+        "org.gnome.Sudoku.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "gnome-mahjongg",
+      "name": "对对碰",
+      "package_name": "gnome-mahjongg",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "游戏"
+      ],
+      "desktop_ids": [
+        "org.gnome.Mahjongg.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "gnome-chess",
+      "name": "GNOME 国际象棋",
+      "package_name": "gnome-chess",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-3.0+",
+      "categories": [
+        "游戏"
+      ],
+      "desktop_ids": [
+        "org.gnome.Chess.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "kpat",
+      "name": "KPatience",
+      "package_name": "kpat",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "游戏"
+      ],
+      "desktop_ids": [
+        "org.kde.kpat.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "kmahjongg",
+      "name": "KMahjongg",
+      "package_name": "kmahjongg",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0+",
+      "categories": [
+        "游戏"
+      ],
+      "desktop_ids": [
+        "org.kde.kmahjongg.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "frozen-bubble",
+      "name": "Frozen-Bubble",
+      "package_name": "frozen-bubble",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "游戏"
+      ],
+      "desktop_ids": [
+        "frozen-bubble.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "pingus",
+      "name": "Pingus",
+      "package_name": "pingus",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "软件包元数据未声明许可证",
+      "categories": [
+        "游戏"
+      ],
+      "desktop_ids": [
+        "pingus.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "extremetuxracer",
+      "name": "Extreme Tux Racer",
+      "package_name": "extremetuxracer",
+      "version": "candidate",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "apt",
+      "dependencies": [],
+      "license": "GPL-2.0-or-later",
+      "categories": [
+        "游戏"
+      ],
+      "desktop_ids": [
+        "net.sourceforge.extremetuxracer.desktop"
+      ],
+      "identity": {
+        "type": "apt-repository-signature",
+        "required": true
+      },
       "enabled": true,
       "protected": false
     }

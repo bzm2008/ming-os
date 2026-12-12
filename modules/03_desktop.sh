@@ -328,7 +328,7 @@ install_ming_shell_components() {
     mkdir -p "${lib_dir}" /usr/local/bin /usr/local/sbin /etc/udev/rules.d \
         "/home/${MING_USER}/.local/share/applications"
     install -d -o root -g root -m 0700 /var/cache/ming-os/store /run/ming-store-control
-    for asset in ming-ui-tokens.py ming-session-profile.py ming-shell-common.py ming-notifications.py ming-device-control.py ming-audio-session.py ming-hardware-status.py ming-storage-status.py ming-appearance-control.py ming-app-drawer.py ming-taskbar.py ming-launch.py ming-package-installer.py ming-appimage-installer.py ming-wine-installer.py ming-android-runtime.py ming-toolbox.py ming-store.py ming-store-core.py ming-store-control.py ming_argparse.py; do
+    for asset in ming-ui-tokens.py ming-session-profile.py ming-shell-common.py ming-notifications.py ming-device-control.py ming-audio-session.py ming-hardware-status.py ming-storage-status.py ming-appearance-control.py ming-app-drawer.py ming-taskbar.py ming-launch.py ming-package-installer.py ming-appimage-installer.py ming-wine-installer.py ming-android-runtime.py ming-toolbox.py ming-store.py ming-store-core.py ming-store-control.py ming-store-flathub.py ming_argparse.py; do
         if [[ ! -s "${asset_dir}/${asset}" ]]; then
             echo "ERROR: missing Ming shell asset: ${asset}" >&2
             return 1
@@ -479,8 +479,10 @@ MINGPACKAGEINSTALLER
     install -m 0755 "${asset_dir}/ming-store.py" /usr/local/bin/ming-store
     install -m 0644 "${asset_dir}/ming-store-core.py" "${lib_dir}/ming-store-core.py"
     install -m 0755 "${asset_dir}/ming-store-control.py" /usr/local/sbin/ming-store-control
+    install -m 0755 "${asset_dir}/ming-store-flathub.py" /usr/local/bin/ming-store-flathub
     install -d -m 0755 /usr/lib/ming-os/agent
     install -d -m 0755 /usr/share/ming-os/store/catalog
+    install -m 0644 "${asset_dir}/ming-store-catalog/flathub.gpg" /usr/share/ming-os/store/catalog/flathub.gpg
     install -m 0644 "${asset_dir}"/ming-store-catalog/*.json \
         /usr/share/ming-os/store/catalog/
     install -m 0644 "${asset_dir}/ming-store-catalog/spark-public.json" \

@@ -4,7 +4,9 @@ import inspect
 import json
 import os
 import pathlib
+import sys
 import tempfile
+import time
 import types
 import unittest
 from contextlib import contextmanager
@@ -38,6 +40,17 @@ class MingStoreControlTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.control_module = load_script("ming_store_control_tests", CONTROL_PATH)
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX session semantics")
+    def test_graphical_runner_is_detached_and_noninteractive(self):
+        probe = (
+            "import json, os, sys; "
+            "print(json.dumps([os.getsid(0) == os.getpid(), sys.stdin.read(), "
+            "os.environ.get('DEBIAN_FRONTEND'), os.environ.get('LC_ALL')]))"
+        )
+        rc, out, error = self.control_module.default_runner((sys.executable, "-c", probe), timeout=5)
+        self.assertEqual(rc, 0, error)
+        self.assertEqual(json.loads(out), [True, "", "noninteractive", "C.UTF-8"])
 
     def make_control(self, runner=None, claim_base=None):
         return self.control_module.StoreControl(
@@ -319,7 +332,46 @@ class MingStoreControlTests(unittest.TestCase):
         loader = inspect.getsource(self.control_module.StoreControl._load_request)
         self.assertIn("os.replace", loader)
         self.assertIn("claimed", loader)
-        self.assertLess(loader.index("os.replace"), loader.index("os.open"))
+        self.assertLess(loader.index("os.replace"), loader.index("descriptor = os.open"))
+
+    @unittest.skipUnless(os.name == "posix" and hasattr(os, "O_NOFOLLOW"), "requires POSIX fds")
+    def test_request_is_consumed_on_caller_filesystem(self):
+        uid = os.getuid()
+        with tempfile.TemporaryDirectory() as directory:
+            control = self.make_control()
+            control.request_base = pathlib.Path(directory) / "users"
+            control.claim_base = pathlib.Path(directory) / "unrelated-claims"
+            request_id = "a" * 32
+            path = control._request_path(uid, request_id)
+            path.parent.mkdir(parents=True, mode=0o700)
+            (control.request_base / str(uid)).chmod(0o700)
+            path.parent.parent.chmod(0o775)  # Still inside the private 0700 runtime.
+            payload = {"schema": control.core.TRANSACTION_SCHEMA, "uid": uid,
+                       "action": "install", "provider": "debian-apt", "app_id": "geany",
+                       "request_id": request_id, "expected_version": "1",
+                       "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            path.chmod(0o600)
+            _, request = control._load_request(uid, "install", request_id)
+            self.assertEqual(request.app_id, "geany")
+            self.assertEqual(list(path.parent.iterdir()), [])
+            self.assertFalse(control.claim_base.exists())
+            with self.assertRaises(self.control_module.StoreControlError):
+                control._load_request(uid, "install", request_id)
+
+    @unittest.skipUnless(os.name == "posix" and hasattr(os, "O_NOFOLLOW"), "requires POSIX fds")
+    def test_request_directory_symlink_is_never_followed(self):
+        uid = os.getuid()
+        with tempfile.TemporaryDirectory() as directory:
+            control = self.make_control()
+            home = pathlib.Path(directory)
+            control.request_base = home / "users"
+            runtime = control.request_base / str(uid)
+            runtime.mkdir(parents=True, mode=0o700)
+            (runtime / "ming-os").symlink_to(home, target_is_directory=True)
+            with self.assertRaises(self.control_module.StoreControlError) as caught:
+                control._load_request(uid, "install", "a" * 32)
+            self.assertEqual(caught.exception.state, "invalid_request")
 
     def test_live_mode_blocks_before_loading_request(self):
         control = self.make_control()
@@ -588,6 +640,18 @@ class MingStoreControlTests(unittest.TestCase):
                         control.execute("install", "a" * 32)
                 self.assertEqual(expected_state, caught.exception.state)
                 self.assertNotIn(("download",), calls)
+
+    def test_spark_filename_accepts_debian_tilde_version(self):
+        control = self.make_control()
+        filename = "wps-office_12.1.2.29183.AK.preread.sw~spark1_amd64.deb"
+        self.assertEqual(filename, control._spark_filename({
+            "artifact_filename": filename,
+        }))
+        for invalid in ("/" + filename, "subdir/" + filename,
+                        ".hidden_" + filename, "file%20name.deb", "name;other.deb"):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(self.control_module.StoreControlError):
+                    control._spark_filename({"artifact_filename": invalid})
 
     def test_legacy_dependency_parser_uses_debian_package_tokens_not_substrings(self):
         control = self.make_control()

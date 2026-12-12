@@ -2,70 +2,3043 @@
   "schema": "ming.store.featured.v1",
   "categories": {
     "社交": [
-      {"name": "微信", "aliases": ["WeChat"], "sources": [["vendor-official", "wechat"], ["wine-official", "wechat-wine"]]},
-      {"name": "QQ", "sources": [["vendor-official", "qq"], ["wine-official", "qq-wine"]]},
-      {"name": "钉钉", "aliases": ["DingTalk"], "sources": [["vendor-official", "dingtalk"], ["wine-official", "dingtalk-wine"]]},
-      {"name": "企业微信", "aliases": ["WeCom"]},
-      {"name": "飞书", "aliases": ["Feishu", "Lark"]},
-      {"name": "腾讯会议", "aliases": ["VooV Meeting"]},
-      {"name": "Zoom", "sources": [["vendor-official", "zoom"]]},
-      {"name": "Telegram", "sources": [["debian-apt", "telegram-desktop"]]}
+      {
+        "name": "微信",
+        "aliases": [
+          "WeChat",
+          "wechat"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-wechat"
+          ]
+        ]
+      },
+      {
+        "name": "QQ",
+        "aliases": [
+          "腾讯QQ",
+          "linuxqq"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-linuxqq"
+          ]
+        ]
+      },
+      {
+        "name": "钉钉",
+        "aliases": [
+          "DingTalk",
+          "com.alibabainc.dingtalk"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-com.alibabainc.dingtalk"
+          ]
+        ]
+      },
+      {
+        "name": "飞书",
+        "aliases": [
+          "Feishu",
+          "Lark",
+          "Lark Feishu",
+          "bytedance-feishu-stable"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-bytedance-feishu-stable"
+          ]
+        ]
+      },
+      {
+        "name": "腾讯会议",
+        "aliases": [
+          "VooV Meeting",
+          "wemeet"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-wemeet"
+          ]
+        ]
+      },
+      {
+        "name": "飞鸽传书",
+        "aliases": [
+          "feige"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-feige"
+          ]
+        ]
+      },
+      {
+        "name": "Ferdium",
+        "aliases": [
+          "ferdium"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-ferdium"
+          ]
+        ]
+      },
+      {
+        "name": "Thunderbird",
+        "aliases": [
+          "thunderbird"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "thunderbird"
+          ]
+        ]
+      },
+      {
+        "name": "Evolution",
+        "aliases": [
+          "evolution"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "evolution"
+          ]
+        ]
+      },
+      {
+        "name": "Geary",
+        "aliases": [
+          "geary"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "geary"
+          ]
+        ]
+      },
+      {
+        "name": "Pidgin",
+        "aliases": [
+          "pidgin"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "pidgin"
+          ]
+        ]
+      },
+      {
+        "name": "HexChat",
+        "aliases": [
+          "hexchat"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "hexchat"
+          ]
+        ]
+      },
+      {
+        "name": "Quassel IRC (Client only)",
+        "aliases": [
+          "quassel-client"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "quassel-client"
+          ]
+        ]
+      },
+      {
+        "name": "Mumble",
+        "aliases": [
+          "mumble"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "mumble"
+          ]
+        ]
+      },
+      {
+        "name": "Gajim",
+        "aliases": [
+          "gajim"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "gajim"
+          ]
+        ]
+      },
+      {
+        "name": "Dino",
+        "aliases": [
+          "dino-im"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "dino-im"
+          ]
+        ]
+      },
+      {
+        "name": "Kontact",
+        "aliases": [
+          "kontact"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "kontact"
+          ]
+        ]
+      },
+      {
+        "name": "KTnef",
+        "aliases": [
+          "kmail"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "kmail"
+          ]
+        ]
+      }
     ],
     "办公": [
-      {"name": "WPS Office", "sources": [["vendor-official", "wps"], ["wine-official", "wps-wine"]]},
-      {"name": "LibreOffice", "sources": [["debian-apt", "libreoffice"]]},
-      {"name": "福昕阅读器", "aliases": ["Foxit Reader"]},
-      {"name": "网易有道词典", "aliases": ["Youdao"]},
-      {"name": "钉钉文档"},
-      {"name": "石墨文档", "aliases": ["Shimo"]},
-      {"name": "腾讯文档", "aliases": ["Tencent Docs"]},
-      {"name": "金山词霸", "aliases": ["iCIBA"]},
-      {"name": "Typora"},
-      {"name": "Obsidian", "sources": [["vendor-official", "obsidian"]]}
+      {
+        "name": "WPS Office",
+        "aliases": [
+          "金山办公",
+          "wps-office"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-wps-office"
+          ]
+        ]
+      },
+      {
+        "name": "腾讯文档",
+        "aliases": [
+          "Tencent Docs",
+          "tdappdesktop"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-tdappdesktop"
+          ]
+        ]
+      },
+      {
+        "name": "有道云笔记",
+        "aliases": [
+          "ynote-desktop"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-ynote-desktop"
+          ]
+        ]
+      },
+      {
+        "name": "欧路词典",
+        "aliases": [
+          "eudic"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-eudic"
+          ]
+        ]
+      },
+      {
+        "name": "百度翻译",
+        "aliases": [
+          "com.baidu.translateclient"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-com.baidu.translateclient"
+          ]
+        ]
+      },
+      {
+        "name": "腾讯交互翻译",
+        "aliases": [
+          "tencent-transmart"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-tencent-transmart"
+          ]
+        ]
+      },
+      {
+        "name": "为知笔记",
+        "aliases": [
+          "cn.wiznotenew.spark"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-cn.wiznotenew.spark"
+          ]
+        ]
+      },
+      {
+        "name": "思源笔记",
+        "aliases": [
+          "SiYuan",
+          "siyuan"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-siyuan"
+          ]
+        ]
+      },
+      {
+        "name": "滴答清单",
+        "aliases": [
+          "TickTick",
+          "dida"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-dida"
+          ]
+        ]
+      },
+      {
+        "name": "学习通",
+        "aliases": [
+          "com.chaoxing.cxstudy"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-com.chaoxing.cxstudy"
+          ]
+        ]
+      },
+      {
+        "name": "每日英语听力",
+        "aliases": [
+          "ting-en"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-ting-en"
+          ]
+        ]
+      },
+      {
+        "name": "ONLYOFFICE",
+        "aliases": [
+          "onlyoffice-desktopeditors"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-onlyoffice-desktopeditors"
+          ]
+        ]
+      },
+      {
+        "name": "Typora",
+        "aliases": [
+          "typora"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-typora"
+          ]
+        ]
+      },
+      {
+        "name": "Obsidian",
+        "aliases": [
+          "obsidian"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-obsidian"
+          ]
+        ]
+      },
+      {
+        "name": "Zotero",
+        "aliases": [
+          "zotero"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-zotero"
+          ]
+        ]
+      },
+      {
+        "name": "Joplin",
+        "aliases": [
+          "joplin"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-joplin"
+          ]
+        ]
+      },
+      {
+        "name": "Koodo Reader",
+        "aliases": [
+          "koodo-reader"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-koodo-reader"
+          ]
+        ]
+      },
+      {
+        "name": "Readest",
+        "aliases": [
+          "com.readest.spark"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-com.readest.spark"
+          ]
+        ]
+      },
+      {
+        "name": "亿图图示",
+        "aliases": [
+          "edrawmax"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-edrawmax"
+          ]
+        ]
+      },
+      {
+        "name": "亿图脑图",
+        "aliases": [
+          "MindMaster",
+          "mindmaster"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-mindmaster"
+          ]
+        ]
+      },
+      {
+        "name": "LibreOffice",
+        "aliases": [
+          "libreoffice"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "libreoffice"
+          ]
+        ]
+      },
+      {
+        "name": "AbiWord",
+        "aliases": [
+          "abiword"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "abiword"
+          ]
+        ]
+      },
+      {
+        "name": "Gnumeric",
+        "aliases": [
+          "gnumeric"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "gnumeric"
+          ]
+        ]
+      },
+      {
+        "name": "Okular",
+        "aliases": [
+          "okular"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "okular"
+          ]
+        ]
+      },
+      {
+        "name": "文档查看器",
+        "aliases": [
+          "evince"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "evince"
+          ]
+        ]
+      },
+      {
+        "name": "Xournal++",
+        "aliases": [
+          "xournalpp"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "xournalpp"
+          ]
+        ]
+      },
+      {
+        "name": "PDF Arranger",
+        "aliases": [
+          "pdfarranger"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "pdfarranger"
+          ]
+        ]
+      },
+      {
+        "name": "calibre - E-book Viewer",
+        "aliases": [
+          "calibre"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "calibre"
+          ]
+        ]
+      },
+      {
+        "name": "Foliate",
+        "aliases": [
+          "foliate"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "foliate"
+          ]
+        ]
+      },
+      {
+        "name": "Scribus",
+        "aliases": [
+          "scribus"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "scribus"
+          ]
+        ]
+      },
+      {
+        "name": "gscan2pdf",
+        "aliases": [
+          "gscan2pdf"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "gscan2pdf"
+          ]
+        ]
+      },
+      {
+        "name": "文档扫描仪",
+        "aliases": [
+          "simple-scan"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "simple-scan"
+          ]
+        ]
+      },
+      {
+        "name": "Zim",
+        "aliases": [
+          "zim"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "zim"
+          ]
+        ]
+      },
+      {
+        "name": "KOrganizer",
+        "aliases": [
+          "korganizer"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "korganizer"
+          ]
+        ]
+      },
+      {
+        "name": "GeoGebra",
+        "aliases": [
+          "geogebra"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "geogebra"
+          ]
+        ]
+      },
+      {
+        "name": "Calligra Words",
+        "aliases": [
+          "calligrawords"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "calligrawords"
+          ]
+        ]
+      },
+      {
+        "name": "Calligra Sheets",
+        "aliases": [
+          "calligrasheets"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "calligrasheets"
+          ]
+        ]
+      },
+      {
+        "name": "翻译编辑器",
+        "aliases": [
+          "gtranslator"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "gtranslator"
+          ]
+        ]
+      },
+      {
+        "name": "Poedit",
+        "aliases": [
+          "poedit"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "poedit"
+          ]
+        ]
+      },
+      {
+        "name": "KchmViewer",
+        "aliases": [
+          "kchmviewer"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "kchmviewer"
+          ]
+        ]
+      },
+      {
+        "name": "Zathura",
+        "aliases": [
+          "zathura"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "zathura"
+          ]
+        ]
+      },
+      {
+        "name": "qpdfview",
+        "aliases": [
+          "qpdfview"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "qpdfview"
+          ]
+        ]
+      },
+      {
+        "name": "Atril Document Viewer",
+        "aliases": [
+          "atril"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "atril"
+          ]
+        ]
+      },
+      {
+        "name": "HomeBank",
+        "aliases": [
+          "homebank"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "homebank"
+          ]
+        ]
+      },
+      {
+        "name": "GnuCash",
+        "aliases": [
+          "gnucash"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "gnucash"
+          ]
+        ]
+      }
     ],
     "浏览器": [
-      {"name": "Chrome", "aliases": ["谷歌浏览器", "Google Chrome"], "sources": [["vendor-official", "google-chrome"]]},
-      {"name": "Edge", "aliases": ["Microsoft Edge"], "sources": [["vendor-official", "microsoft-edge"]]},
-      {"name": "Firefox", "aliases": ["火狐", "Firefox ESR"], "sources": [["debian-apt", "firefox-esr"]]},
-      {"name": "360 安全浏览器"},
-      {"name": "QQ 浏览器"}
+      {
+        "name": "360 安全浏览器",
+        "aliases": [
+          "browser360-cn-stable"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-browser360-cn-stable"
+          ]
+        ]
+      },
+      {
+        "name": "QQ 浏览器",
+        "aliases": [
+          "qqbrowser-browser-stable"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-qqbrowser-browser-stable"
+          ]
+        ]
+      },
+      {
+        "name": "深度浏览器",
+        "aliases": [
+          "org.deepin.browser"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-org.deepin.browser"
+          ]
+        ]
+      },
+      {
+        "name": "Firefox",
+        "aliases": [
+          "火狐",
+          "Firefox ESR",
+          "firefox-esr"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "firefox-esr"
+          ]
+        ]
+      },
+      {
+        "name": "Chromium 网页浏览器",
+        "aliases": [
+          "chromium"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "chromium"
+          ]
+        ]
+      },
+      {
+        "name": "浏览器",
+        "aliases": [
+          "epiphany-browser"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "epiphany-browser"
+          ]
+        ]
+      },
+      {
+        "name": "Falkon",
+        "aliases": [
+          "falkon"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "falkon"
+          ]
+        ]
+      },
+      {
+        "name": "Dillo",
+        "aliases": [
+          "dillo"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "dillo"
+          ]
+        ]
+      },
+      {
+        "name": "NetSurf Web Browser",
+        "aliases": [
+          "netsurf-gtk"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "netsurf-gtk"
+          ]
+        ]
+      },
+      {
+        "name": "Luakit",
+        "aliases": [
+          "luakit"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "luakit"
+          ]
+        ]
+      }
     ],
     "开发": [
-      {"name": "VS Code", "aliases": ["Visual Studio Code", "VSCode"], "sources": [["vendor-official", "vscode"]]},
-      {"name": "JetBrains Toolbox"},
-      {"name": "Xshell"},
-      {"name": "Navicat"},
-      {"name": "DBeaver", "sources": [["vendor-official", "dbeaver"]]},
-      {"name": "Postman"},
-      {"name": "Git", "sources": [["debian-apt", "git"]]},
-      {"name": "Docker Desktop"}
+      {
+        "name": "微信开发者工具（社区移植版）",
+        "aliases": [
+          "io.github.msojocs.wechat-devtools-linux"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-io.github.msojocs.wechat-devtools-linux"
+          ]
+        ]
+      },
+      {
+        "name": "小熊猫 C++",
+        "aliases": [
+          "redpanda-cpp"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-redpanda-cpp"
+          ]
+        ]
+      },
+      {
+        "name": "Apifox",
+        "aliases": [
+          "apifox"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-apifox"
+          ]
+        ]
+      },
+      {
+        "name": "ApiPost",
+        "aliases": [
+          "apipost7"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-apipost7"
+          ]
+        ]
+      },
+      {
+        "name": "DBeaver",
+        "aliases": [
+          "dbeaver-ce"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-dbeaver-ce"
+          ]
+        ]
+      },
+      {
+        "name": "阿里云 OSS 浏览器",
+        "aliases": [
+          "aliyun-oss-browser"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-aliyun-oss-browser"
+          ]
+        ]
+      },
+      {
+        "name": "Tabby",
+        "aliases": [
+          "tabby-terminal"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-tabby-terminal"
+          ]
+        ]
+      },
+      {
+        "name": "Tiny RDM",
+        "aliases": [
+          "tinyrdm"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-tinyrdm"
+          ]
+        ]
+      },
+      {
+        "name": "MQTTX",
+        "aliases": [
+          "mqttx"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-mqttx"
+          ]
+        ]
+      },
+      {
+        "name": "VSCodium",
+        "aliases": [
+          "codium"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-codium"
+          ]
+        ]
+      },
+      {
+        "name": "Sublime Text",
+        "aliases": [
+          "com.sublimetext.spark"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-com.sublimetext.spark"
+          ]
+        ]
+      },
+      {
+        "name": "PyCharm 社区版",
+        "aliases": [
+          "jetbrains-pycharm-community"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-jetbrains-pycharm-community"
+          ]
+        ]
+      },
+      {
+        "name": "IntelliJ IDEA 社区版",
+        "aliases": [
+          "jetbrains-idea-community"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-jetbrains-idea-community"
+          ]
+        ]
+      },
+      {
+        "name": "Another Redis Desktop Manager",
+        "aliases": [
+          "com.github.qishibo"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-com.github.qishibo"
+          ]
+        ]
+      },
+      {
+        "name": "draw.io",
+        "aliases": [
+          "draw.io"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-draw.io"
+          ]
+        ]
+      },
+      {
+        "name": "Geany",
+        "aliases": [
+          "geany"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "geany"
+          ]
+        ]
+      },
+      {
+        "name": "Kate",
+        "aliases": [
+          "kate"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "kate"
+          ]
+        ]
+      },
+      {
+        "name": "gedit",
+        "aliases": [
+          "gedit"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "gedit"
+          ]
+        ]
+      },
+      {
+        "name": "Mousepad",
+        "aliases": [
+          "mousepad"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "mousepad"
+          ]
+        ]
+      },
+      {
+        "name": "Ristretto",
+        "aliases": [
+          "ristretto"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "ristretto"
+          ]
+        ]
+      },
+      {
+        "name": "gitg",
+        "aliases": [
+          "gitg"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "gitg"
+          ]
+        ]
+      },
+      {
+        "name": "Git DAG",
+        "aliases": [
+          "git-cola"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "git-cola"
+          ]
+        ]
+      },
+      {
+        "name": "Meld",
+        "aliases": [
+          "meld"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "meld"
+          ]
+        ]
+      },
+      {
+        "name": "Diffuse",
+        "aliases": [
+          "diffuse"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "diffuse"
+          ]
+        ]
+      },
+      {
+        "name": "Kompare",
+        "aliases": [
+          "kompare"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "kompare"
+          ]
+        ]
+      },
+      {
+        "name": "Wireshark",
+        "aliases": [
+          "wireshark"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "wireshark"
+          ]
+        ]
+      },
+      {
+        "name": "DB Browser for SQLite",
+        "aliases": [
+          "sqlitebrowser"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "sqlitebrowser"
+          ]
+        ]
+      },
+      {
+        "name": "Qt Creator",
+        "aliases": [
+          "qtcreator"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "qtcreator"
+          ]
+        ]
+      },
+      {
+        "name": "Arduino IDE",
+        "aliases": [
+          "arduino"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "arduino"
+          ]
+        ]
+      },
+      {
+        "name": "CuteCom",
+        "aliases": [
+          "cutecom"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "cutecom"
+          ]
+        ]
+      },
+      {
+        "name": "Bluefish",
+        "aliases": [
+          "bluefish"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "bluefish"
+          ]
+        ]
+      },
+      {
+        "name": "SciTE Text Editor",
+        "aliases": [
+          "scite"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "scite"
+          ]
+        ]
+      },
+      {
+        "name": "Thonny",
+        "aliases": [
+          "thonny"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "thonny"
+          ]
+        ]
+      },
+      {
+        "name": "Spyder",
+        "aliases": [
+          "spyder"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "spyder"
+          ]
+        ]
+      },
+      {
+        "name": "DOSBox Emulator",
+        "aliases": [
+          "dosbox"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "dosbox"
+          ]
+        ]
+      },
+      {
+        "name": "虚拟系统管理器",
+        "aliases": [
+          "virt-manager"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "virt-manager"
+          ]
+        ]
+      },
+      {
+        "name": "Filelight",
+        "aliases": [
+          "filelight"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "filelight"
+          ]
+        ]
+      },
+      {
+        "name": "GHex",
+        "aliases": [
+          "ghex"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "ghex"
+          ]
+        ]
+      },
+      {
+        "name": "Fritzing",
+        "aliases": [
+          "fritzing"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "fritzing"
+          ]
+        ]
+      },
+      {
+        "name": "KiCad",
+        "aliases": [
+          "kicad"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "kicad"
+          ]
+        ]
+      }
     ],
     "影音": [
-      {"name": "网易云音乐", "aliases": ["NetEase Cloud Music"]},
-      {"name": "QQ 音乐"},
-      {"name": "爱奇艺", "aliases": ["iQIYI"]},
-      {"name": "腾讯视频", "aliases": ["WeTV"]},
-      {"name": "哔哩哔哩", "aliases": ["Bilibili", "B站"]},
-      {"name": "VLC", "sources": [["debian-apt", "vlc"]]},
-      {"name": "MPV", "sources": [["debian-apt", "mpv"]]}
+      {
+        "name": "网易云音乐（开源 GTK 客户端）",
+        "aliases": [
+          "网易云音乐 NetEase Cloud Music",
+          "netease-cloud-music-gtk"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-netease-cloud-music-gtk"
+          ]
+        ]
+      },
+      {
+        "name": "哔哩哔哩（社区客户端）",
+        "aliases": [
+          "B站 Bilibili",
+          "io.github.msojocs.bilibili"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-io.github.msojocs.bilibili"
+          ]
+        ]
+      },
+      {
+        "name": "腾讯视频（星火打包）",
+        "aliases": [
+          "腾讯视频",
+          "tenvideo-universal"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-tenvideo-universal"
+          ]
+        ]
+      },
+      {
+        "name": "优酷（Electron 客户端）",
+        "aliases": [
+          "优酷",
+          "youku-electron"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-youku-electron"
+          ]
+        ]
+      },
+      {
+        "name": "wiliwili（B站第三方客户端）",
+        "aliases": [
+          "wiliwili"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-wiliwili"
+          ]
+        ]
+      },
+      {
+        "name": "Listen 1",
+        "aliases": [
+          "listen1"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-listen1"
+          ]
+        ]
+      },
+      {
+        "name": "LosslessCut",
+        "aliases": [
+          "losslesscut.spark"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-losslesscut.spark"
+          ]
+        ]
+      },
+      {
+        "name": "VLC",
+        "aliases": [
+          "vlc"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "vlc"
+          ]
+        ]
+      },
+      {
+        "name": "mpv",
+        "aliases": [
+          "mpv"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "mpv"
+          ]
+        ]
+      },
+      {
+        "name": "Audacity",
+        "aliases": [
+          "audacity"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "audacity"
+          ]
+        ]
+      },
+      {
+        "name": "Audacious",
+        "aliases": [
+          "audacious"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "audacious"
+          ]
+        ]
+      },
+      {
+        "name": "Rhythmbox",
+        "aliases": [
+          "rhythmbox"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "rhythmbox"
+          ]
+        ]
+      },
+      {
+        "name": "Clementine Music Player",
+        "aliases": [
+          "clementine"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "clementine"
+          ]
+        ]
+      },
+      {
+        "name": "Quod Libet",
+        "aliases": [
+          "quodlibet"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "quodlibet"
+          ]
+        ]
+      },
+      {
+        "name": "Ex Falso",
+        "aliases": [
+          "exfalso"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "exfalso"
+          ]
+        ]
+      },
+      {
+        "name": "Elisa",
+        "aliases": [
+          "elisa"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "elisa"
+          ]
+        ]
+      },
+      {
+        "name": "Lollypop",
+        "aliases": [
+          "lollypop"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "lollypop"
+          ]
+        ]
+      },
+      {
+        "name": "Parole",
+        "aliases": [
+          "parole"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "parole"
+          ]
+        ]
+      },
+      {
+        "name": "视频",
+        "aliases": [
+          "totem"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "totem"
+          ]
+        ]
+      },
+      {
+        "name": "SMPlayer",
+        "aliases": [
+          "smplayer"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "smplayer"
+          ]
+        ]
+      },
+      {
+        "name": "OBS Studio",
+        "aliases": [
+          "obs-studio"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "obs-studio"
+          ]
+        ]
+      },
+      {
+        "name": "Kdenlive",
+        "aliases": [
+          "kdenlive"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "kdenlive"
+          ]
+        ]
+      },
+      {
+        "name": "OpenShot Video Editor",
+        "aliases": [
+          "openshot-qt"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "openshot-qt"
+          ]
+        ]
+      },
+      {
+        "name": "Shotcut",
+        "aliases": [
+          "shotcut"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "shotcut"
+          ]
+        ]
+      },
+      {
+        "name": "Pitivi",
+        "aliases": [
+          "pitivi"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "pitivi"
+          ]
+        ]
+      },
+      {
+        "name": "Flowblade",
+        "aliases": [
+          "flowblade"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "flowblade"
+          ]
+        ]
+      },
+      {
+        "name": "SoundConverter",
+        "aliases": [
+          "soundconverter"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "soundconverter"
+          ]
+        ]
+      },
+      {
+        "name": "DevedeNG",
+        "aliases": [
+          "devede"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "devede"
+          ]
+        ]
+      },
+      {
+        "name": "Brasero",
+        "aliases": [
+          "brasero"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "brasero"
+          ]
+        ]
+      },
+      {
+        "name": "K3b",
+        "aliases": [
+          "k3b"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "k3b"
+          ]
+        ]
+      },
+      {
+        "name": "Easy Effects",
+        "aliases": [
+          "easyeffects"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "easyeffects"
+          ]
+        ]
+      },
+      {
+        "name": "音量控制",
+        "aliases": [
+          "pavucontrol"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "pavucontrol"
+          ]
+        ]
+      },
+      {
+        "name": "QjackCtl",
+        "aliases": [
+          "qjackctl"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "qjackctl"
+          ]
+        ]
+      },
+      {
+        "name": "Ardour",
+        "aliases": [
+          "ardour"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "ardour"
+          ]
+        ]
+      },
+      {
+        "name": "LMMS",
+        "aliases": [
+          "lmms"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "lmms"
+          ]
+        ]
+      },
+      {
+        "name": "Rosegarden",
+        "aliases": [
+          "rosegarden"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "rosegarden"
+          ]
+        ]
+      },
+      {
+        "name": "MuseScore",
+        "aliases": [
+          "musescore3"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "musescore3"
+          ]
+        ]
+      },
+      {
+        "name": "Hydrogen",
+        "aliases": [
+          "hydrogen"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "hydrogen"
+          ]
+        ]
+      },
+      {
+        "name": "Mixxx DJ Software",
+        "aliases": [
+          "mixxx"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "mixxx"
+          ]
+        ]
+      }
     ],
     "工具": [
-      {"name": "百度网盘", "aliases": ["Baidu Netdisk"]},
-      {"name": "迅雷", "aliases": ["Xunlei"]},
-      {"name": "7-Zip", "aliases": ["7zip"], "sources": [["debian-apt", "7zip"], ["wine-official", "7zip-wine"]]},
-      {"name": "Everything"},
-      {"name": "Notepad++", "aliases": ["Notepad Plus Plus"], "sources": [["wine-official", "notepad-plus-plus-wine"]]},
-      {"name": "Flameshot", "aliases": ["截图"], "sources": [["debian-apt", "flameshot"]]},
-      {"name": "FileZilla", "sources": [["debian-apt", "filezilla"]]},
-      {"name": "Remmina", "aliases": ["远程桌面"], "sources": [["debian-apt", "remmina"]]}
-    ],
-    "游戏": [
-      {"name": "Steam", "sources": [["debian-apt", "steam-installer"]]},
-      {"name": "WeGame"}
+      {
+        "name": "坚果云",
+        "aliases": [
+          "nautilus-nutstore-public"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-nautilus-nutstore-public"
+          ]
+        ]
+      },
+      {
+        "name": "夸克网盘（星火打包）",
+        "aliases": [
+          "夸克网盘",
+          "quark-cloud-drive"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-quark-cloud-drive"
+          ]
+        ]
+      },
+      {
+        "name": "小白羊（阿里云盘第三方客户端）",
+        "aliases": [
+          "阿里云盘",
+          "xbyyunpan"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-xbyyunpan"
+          ]
+        ]
+      },
+      {
+        "name": "115 生活",
+        "aliases": [
+          "115"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-115"
+          ]
+        ]
+      },
+      {
+        "name": "向日葵远程控制",
+        "aliases": [
+          "awesun"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-awesun"
+          ]
+        ]
+      },
+      {
+        "name": "LocalSend",
+        "aliases": [
+          "localsend"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-localsend"
+          ]
+        ]
+      },
+      {
+        "name": "闪电藤",
+        "aliases": [
+          "lightningvine"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-lightningvine"
+          ]
+        ]
+      },
+      {
+        "name": "Motrix",
+        "aliases": [
+          "motrix"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-motrix"
+          ]
+        ]
+      },
+      {
+        "name": "文件蜈蚣",
+        "aliases": [
+          "com.filecxx.filecxx"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-com.filecxx.filecxx"
+          ]
+        ]
+      },
+      {
+        "name": "Free Download Manager",
+        "aliases": [
+          "freedownloadmanager"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-freedownloadmanager"
+          ]
+        ]
+      },
+      {
+        "name": "SwitchHosts",
+        "aliases": [
+          "switchhosts"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-switchhosts"
+          ]
+        ]
+      },
+      {
+        "name": "Snipaste",
+        "aliases": [
+          "截图",
+          "com.snipaste.spark"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-com.snipaste.spark"
+          ]
+        ]
+      },
+      {
+        "name": "qView",
+        "aliases": [
+          "com.interversehq.qview"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-com.interversehq.qview"
+          ]
+        ]
+      },
+      {
+        "name": "Flameshot",
+        "aliases": [
+          "截图",
+          "flameshot"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "flameshot"
+          ]
+        ]
+      },
+      {
+        "name": "FileZilla",
+        "aliases": [
+          "filezilla"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "filezilla"
+          ]
+        ]
+      },
+      {
+        "name": "Remmina",
+        "aliases": [
+          "远程桌面",
+          "remmina"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "remmina"
+          ]
+        ]
+      },
+      {
+        "name": "Syncthing GTK",
+        "aliases": [
+          "syncthing-gtk"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "syncthing-gtk"
+          ]
+        ]
+      },
+      {
+        "name": "qBittorrent",
+        "aliases": [
+          "qbittorrent"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "qbittorrent"
+          ]
+        ]
+      },
+      {
+        "name": "Transmission",
+        "aliases": [
+          "transmission-gtk"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "transmission-gtk"
+          ]
+        ]
+      },
+      {
+        "name": "Deluge",
+        "aliases": [
+          "deluge-gtk"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "deluge-gtk"
+          ]
+        ]
+      },
+      {
+        "name": "Persepolis Download Manager",
+        "aliases": [
+          "persepolis"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "persepolis"
+          ]
+        ]
+      },
+      {
+        "name": "uGet",
+        "aliases": [
+          "uget"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "uget"
+          ]
+        ]
+      },
+      {
+        "name": "Liferea",
+        "aliases": [
+          "liferea"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "liferea"
+          ]
+        ]
+      },
+      {
+        "name": "密码和密钥",
+        "aliases": [
+          "seahorse"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "seahorse"
+          ]
+        ]
+      },
+      {
+        "name": "计算器",
+        "aliases": [
+          "gnome-calculator"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "gnome-calculator"
+          ]
+        ]
+      },
+      {
+        "name": "Qalculate! (GTK UI)",
+        "aliases": [
+          "qalculate-gtk"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "qalculate-gtk"
+          ]
+        ]
+      },
+      {
+        "name": "galculator",
+        "aliases": [
+          "galculator"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "galculator"
+          ]
+        ]
+      },
+      {
+        "name": "磁盘",
+        "aliases": [
+          "gnome-disk-utility"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "gnome-disk-utility"
+          ]
+        ]
+      },
+      {
+        "name": "磁盘占用分析器",
+        "aliases": [
+          "baobab"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "baobab"
+          ]
+        ]
+      },
+      {
+        "name": "GParted 分区编辑器",
+        "aliases": [
+          "gparted"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "gparted"
+          ]
+        ]
+      },
+      {
+        "name": "BleachBit",
+        "aliases": [
+          "bleachbit"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "bleachbit"
+          ]
+        ]
+      },
+      {
+        "name": "Déjà Dup 备份",
+        "aliases": [
+          "deja-dup"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "deja-dup"
+          ]
+        ]
+      },
+      {
+        "name": "luckyBackup",
+        "aliases": [
+          "luckybackup"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "luckybackup"
+          ]
+        ]
+      },
+      {
+        "name": "Timeshift",
+        "aliases": [
+          "timeshift"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "timeshift"
+          ]
+        ]
+      },
+      {
+        "name": "Back In Time",
+        "aliases": [
+          "backintime-qt"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "backintime-qt"
+          ]
+        ]
+      },
+      {
+        "name": "Grsync",
+        "aliases": [
+          "grsync"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "grsync"
+          ]
+        ]
+      },
+      {
+        "name": "GSmartControl",
+        "aliases": [
+          "gsmartcontrol"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "gsmartcontrol"
+          ]
+        ]
+      },
+      {
+        "name": "Engrampa Archive Manager",
+        "aliases": [
+          "engrampa"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "engrampa"
+          ]
+        ]
+      },
+      {
+        "name": "Xarchiver",
+        "aliases": [
+          "xarchiver"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "xarchiver"
+          ]
+        ]
+      },
+      {
+        "name": "文件压缩器",
+        "aliases": [
+          "file-roller"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "file-roller"
+          ]
+        ]
+      },
+      {
+        "name": "Ark",
+        "aliases": [
+          "ark"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "ark"
+          ]
+        ]
+      },
+      {
+        "name": "PCManFM-Qt File Manager",
+        "aliases": [
+          "pcmanfm-qt"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "pcmanfm-qt"
+          ]
+        ]
+      },
+      {
+        "name": "Bulk Rename",
+        "aliases": [
+          "thunar"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "thunar"
+          ]
+        ]
+      },
+      {
+        "name": "文件",
+        "aliases": [
+          "nautilus"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "nautilus"
+          ]
+        ]
+      },
+      {
+        "name": "Files",
+        "aliases": [
+          "nemo"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "nemo"
+          ]
+        ]
+      },
+      {
+        "name": "Redshift",
+        "aliases": [
+          "redshift-gtk"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "redshift-gtk"
+          ]
+        ]
+      },
+      {
+        "name": "CopyQ",
+        "aliases": [
+          "copyq"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "copyq"
+          ]
+        ]
+      },
+      {
+        "name": "KDE Connect SMS",
+        "aliases": [
+          "kdeconnect"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "kdeconnect"
+          ]
+        ]
+      },
+      {
+        "name": "XSane",
+        "aliases": [
+          "xsane"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "xsane"
+          ]
+        ]
+      },
+      {
+        "name": "Hamster",
+        "aliases": [
+          "hamster-time-tracker"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "hamster-time-tracker"
+          ]
+        ]
+      },
+      {
+        "name": "Workrave",
+        "aliases": [
+          "workrave"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "workrave"
+          ]
+        ]
+      },
+      {
+        "name": "Variety",
+        "aliases": [
+          "variety"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "variety"
+          ]
+        ]
+      },
+      {
+        "name": "系统监视器",
+        "aliases": [
+          "gnome-system-monitor"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "gnome-system-monitor"
+          ]
+        ]
+      },
+      {
+        "name": "Task Manager",
+        "aliases": [
+          "xfce4-taskmanager"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "xfce4-taskmanager"
+          ]
+        ]
+      },
+      {
+        "name": "KSystemLog",
+        "aliases": [
+          "ksystemlog"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "ksystemlog"
+          ]
+        ]
+      },
+      {
+        "name": "网络管理器",
+        "aliases": [
+          "nm-connection-editor"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "nm-connection-editor"
+          ]
+        ]
+      }
     ],
     "设计": [
-      {"name": "GIMP", "sources": [["debian-apt", "gimp"]]},
-      {"name": "Inkscape", "sources": [["debian-apt", "inkscape"]]}
+      {
+        "name": "榴莲 OCR",
+        "aliases": [
+          "durian-ocr"
+        ],
+        "sources": [
+          [
+            "spark-public",
+            "spark-durian-ocr"
+          ]
+        ]
+      },
+      {
+        "name": "GNU 图像处理程序",
+        "aliases": [
+          "gimp"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "gimp"
+          ]
+        ]
+      },
+      {
+        "name": "Inkscape",
+        "aliases": [
+          "inkscape"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "inkscape"
+          ]
+        ]
+      },
+      {
+        "name": "Krita",
+        "aliases": [
+          "krita"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "krita"
+          ]
+        ]
+      },
+      {
+        "name": "MyPaint",
+        "aliases": [
+          "mypaint"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "mypaint"
+          ]
+        ]
+      },
+      {
+        "name": "digiKam",
+        "aliases": [
+          "digikam"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "digikam"
+          ]
+        ]
+      },
+      {
+        "name": "RawTherapee",
+        "aliases": [
+          "rawtherapee"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "rawtherapee"
+          ]
+        ]
+      },
+      {
+        "name": "Blender",
+        "aliases": [
+          "blender"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "blender"
+          ]
+        ]
+      },
+      {
+        "name": "FreeCAD",
+        "aliases": [
+          "freecad"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "freecad"
+          ]
+        ]
+      },
+      {
+        "name": "LibreCAD",
+        "aliases": [
+          "librecad"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "librecad"
+          ]
+        ]
+      },
+      {
+        "name": "SolveSpace",
+        "aliases": [
+          "solvespace"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "solvespace"
+          ]
+        ]
+      },
+      {
+        "name": "sweethome3d",
+        "aliases": [
+          "sweethome3d"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "sweethome3d"
+          ]
+        ]
+      },
+      {
+        "name": "FontForge",
+        "aliases": [
+          "fontforge"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "fontforge"
+          ]
+        ]
+      },
+      {
+        "name": "Shotwell",
+        "aliases": [
+          "shotwell"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "shotwell"
+          ]
+        ]
+      },
+      {
+        "name": "gThumb 图像浏览器",
+        "aliases": [
+          "gthumb"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "gthumb"
+          ]
+        ]
+      },
+      {
+        "name": "nomacs - Image Lounge",
+        "aliases": [
+          "nomacs"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "nomacs"
+          ]
+        ]
+      },
+      {
+        "name": "Gwenview",
+        "aliases": [
+          "gwenview"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "gwenview"
+          ]
+        ]
+      },
+      {
+        "name": "Geeqie",
+        "aliases": [
+          "geeqie"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "geeqie"
+          ]
+        ]
+      },
+      {
+        "name": "Converseen",
+        "aliases": [
+          "converseen"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "converseen"
+          ]
+        ]
+      },
+      {
+        "name": "Hugin Panorama Creator",
+        "aliases": [
+          "hugin"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "hugin"
+          ]
+        ]
+      },
+      {
+        "name": "KolourPaint",
+        "aliases": [
+          "kolourpaint"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "kolourpaint"
+          ]
+        ]
+      },
+      {
+        "name": "Color Picker",
+        "aliases": [
+          "gcolor3"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "gcolor3"
+          ]
+        ]
+      }
+    ],
+    "游戏": [
+      {
+        "name": "SuperTux",
+        "aliases": [
+          "supertux"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "supertux"
+          ]
+        ]
+      },
+      {
+        "name": "SuperTuxKart",
+        "aliases": [
+          "supertuxkart"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "supertuxkart"
+          ]
+        ]
+      },
+      {
+        "name": "Neverball",
+        "aliases": [
+          "neverball"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "neverball"
+          ]
+        ]
+      },
+      {
+        "name": "Luanti",
+        "aliases": [
+          "luanti"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "luanti"
+          ]
+        ]
+      },
+      {
+        "name": "Battle for Wesnoth",
+        "aliases": [
+          "wesnoth-1.18"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "wesnoth-1.18"
+          ]
+        ]
+      },
+      {
+        "name": "Warzone 2100",
+        "aliases": [
+          "warzone2100"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "warzone2100"
+          ]
+        ]
+      },
+      {
+        "name": "OpenTTD",
+        "aliases": [
+          "openttd"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "openttd"
+          ]
+        ]
+      },
+      {
+        "name": "Hedgewars",
+        "aliases": [
+          "hedgewars"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "hedgewars"
+          ]
+        ]
+      },
+      {
+        "name": "Teeworlds",
+        "aliases": [
+          "teeworlds"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "teeworlds"
+          ]
+        ]
+      },
+      {
+        "name": "0 A.D.",
+        "aliases": [
+          "0ad"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "0ad"
+          ]
+        ]
+      },
+      {
+        "name": "Aisleriot Solitaire",
+        "aliases": [
+          "aisleriot"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "aisleriot"
+          ]
+        ]
+      },
+      {
+        "name": "扫雷",
+        "aliases": [
+          "gnome-mines"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "gnome-mines"
+          ]
+        ]
+      },
+      {
+        "name": "GNOME 数独",
+        "aliases": [
+          "gnome-sudoku"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "gnome-sudoku"
+          ]
+        ]
+      },
+      {
+        "name": "对对碰",
+        "aliases": [
+          "gnome-mahjongg"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "gnome-mahjongg"
+          ]
+        ]
+      },
+      {
+        "name": "GNOME 国际象棋",
+        "aliases": [
+          "gnome-chess"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "gnome-chess"
+          ]
+        ]
+      },
+      {
+        "name": "KPatience",
+        "aliases": [
+          "kpat"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "kpat"
+          ]
+        ]
+      },
+      {
+        "name": "KMahjongg",
+        "aliases": [
+          "kmahjongg"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "kmahjongg"
+          ]
+        ]
+      },
+      {
+        "name": "Frozen-Bubble",
+        "aliases": [
+          "frozen-bubble"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "frozen-bubble"
+          ]
+        ]
+      },
+      {
+        "name": "Pingus",
+        "aliases": [
+          "pingus"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "pingus"
+          ]
+        ]
+      },
+      {
+        "name": "Extreme Tux Racer",
+        "aliases": [
+          "extremetuxracer"
+        ],
+        "sources": [
+          [
+            "debian-apt",
+            "extremetuxracer"
+          ]
+        ]
+      }
     ]
   }
 }

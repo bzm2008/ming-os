@@ -102,6 +102,61 @@ signature
             "icons": "https://spk-json.spark-app.store/icons/demo.png",
         }]
 
+    def test_signed_spark_qqmusic_variant_disabling_sandbox_is_not_installable(self):
+        version = "1.1.8-nosandbox1"
+        filename = f"qqmusic_{version}_amd64.deb"
+        packages = (self._packages(f"./music/qqmusic/{filename}")
+                    .replace("Package: demo", "Package: qqmusic")
+                    .replace("Version: 1.2.3", f"Version: {version}"))
+        raw = self._applist()[0]
+        raw.update(Name="QQ Music", Pkgname="qqmusic", Version=version, Filename=filename)
+        responses = {
+            "/store/InRelease": self._inrelease(packages),
+            "/store/Packages": packages,
+            "/store/music/applist.json": json.dumps([raw]),
+        }
+        def fetch(url, _headers=None):
+            return {"status": 200, "headers": {}, "body": responses[urllib.parse.urlsplit(url).path]}
+        with tempfile.TemporaryDirectory() as directory:
+            provider = self.core.SparkPublicProvider(
+                cache_root=pathlib.Path(directory), categories=("music",),
+                fetcher=fetch, release_verifier=lambda *_args: True,
+                config_path=self._policy(directory, True),
+            )
+            (item,) = provider.refresh_catalog()
+            self.assertEqual("a" * 64, item["identity"]["sha256"])
+            self.assertFalse(item["enabled"])
+            with self.assertRaisesRegex(self.core.ProviderUnavailable, "关闭应用沙箱"):
+                provider.resolve("spark-qqmusic")
+
+    def test_cold_refresh_overlaps_category_fetch_with_signed_index(self):
+        started = threading.Event()
+        packages = self._packages()
+        responses = {
+            "/store/InRelease": self._inrelease(packages),
+            "/store/Packages": packages,
+            "/store/tools/applist.json": json.dumps(self._applist()),
+        }
+
+        def fetch(url, _headers=None):
+            path = urllib.parse.urlsplit(url).path
+            if path == "/store/tools/applist.json":
+                started.set()
+            if path == "/store/Packages" and not started.wait(timeout=1):
+                raise AssertionError("Category request did not overlap the signed index")
+            return {"status": 200, "headers": {}, "body": responses[path]}
+
+        with tempfile.TemporaryDirectory() as directory:
+            provider = self.core.SparkPublicProvider(
+                cache_root=pathlib.Path(directory),
+                categories=("tools",),
+                fetcher=fetch,
+                release_verifier=lambda *_args: True,
+                config_path=self._policy(directory, True),
+            )
+            self.assertEqual("a" * 64, provider.refresh_catalog()[0]["identity"]["sha256"])
+            self.assertTrue(provider.resolve("spark-demo")["enabled"])
+
     def test_public_provider_maps_spark_json_to_signed_package_record(self):
         packages = self._packages()
         applist = [{
@@ -147,6 +202,51 @@ signature
             item["download_url"],
         )
 
+    def test_partial_refresh_only_enables_items_from_successful_signed_categories(self):
+        packages = self._packages()
+
+        def fetch(url, _headers):
+            path = urllib.parse.urlsplit(url).path
+            if path == "/store/music/applist.json":
+                return {"status": 503, "body": ""}
+            return {"status": 200, "body": {
+                "/store/InRelease": self._inrelease(packages),
+                "/store/Packages": packages,
+                "/store/tools/applist.json": json.dumps(self._applist()),
+            }[path]}
+
+        with tempfile.TemporaryDirectory() as directory:
+            provider = self.core.SparkPublicProvider(
+                cache_root=pathlib.Path(directory), categories=("music", "tools"),
+                fetcher=fetch, release_verifier=lambda *_args: True,
+                config_path=self._policy(directory, True))
+            self.assertEqual(1, len(provider.refresh_catalog()))
+            self.assertEqual("partial", provider.catalog_state)
+            self.assertTrue(provider.cache_trusted)
+            self.assertTrue(provider.resolve("spark-demo")["enabled"])
+            with self.assertRaises(KeyError):
+                provider.resolve("spark-missing")
+
+    def test_spark_opt_in_orders_spark_before_debian_without_hiding_offline_fallback(self):
+        registry = self.core.default_catalog(include_spark=True).registry
+        providers = list(registry.providers)
+        self.assertLess(providers.index("spark-public"), providers.index("debian-apt"))
+        self.assertNotIn("spark-public", self.core.default_catalog().registry.providers)
+        deb = {"app_id": "demo", "package_name": "demo", "name": "Demo",
+               "source_id": "debian-apt", "enabled": True}
+        spark = dict(deb, app_id="spark-demo", source_id="spark-public")
+        for available in (True, False):
+            registry = self.core.ProviderRegistry({
+                "spark-public": self.core.MemoryProvider(
+                    "spark-public", [dict(spark, enabled=available)]),
+                "debian-apt": self.core.MemoryProvider("debian-apt", [deb]),
+            })
+            catalog = self.core.StoreCatalog(registry)
+            self.assertEqual("spark-public" if available else "debian-apt",
+                             catalog.search("demo")[0]["source_id"])
+            self.assertEqual("debian-apt",
+                             catalog.search("demo", source_id="debian-apt")[0]["source_id"])
+
     def test_provider_verifies_packages_using_original_bytes_with_invalid_utf8(self):
         """The live index contains a non-UTF-8 byte; hash the wire bytes first."""
         packages = self._packages().replace(
@@ -186,7 +286,7 @@ signature
         self.assertTrue(items[0]["enabled"])
         self.assertEqual(digest, provider.index_digest)
 
-    def test_provider_uses_signed_compressed_packages_when_plain_index_is_stale(self):
+    def test_provider_prefers_signed_compressed_index_without_fetching_plain_index(self):
         packages = self._packages().encode("utf-8")
         compressed = lzma.compress(packages)
         plain_digest = "c" * 64
@@ -233,6 +333,7 @@ signature
         self.assertEqual(1, len(items))
         self.assertTrue(items[0]["enabled"])
         self.assertIn("/store/Packages.xz", requested)
+        self.assertNotIn("/store/Packages", requested)
 
     def test_default_fetcher_treats_compressed_packages_as_binary(self):
         compressed = b"\xfd\x37\x7a\x58\x5a\x00"

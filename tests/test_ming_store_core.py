@@ -79,7 +79,7 @@ class MingStoreCatalogTests(unittest.TestCase):
     def test_debian_catalog_contains_curated_desktop_and_command_line_apps(self):
         provider = self.core.DebianAptProvider(catalog_root=CATALOG_ROOT)
         packages = {item["package_name"] for item in provider.refresh_catalog()}
-        self.assertEqual(
+        self.assertLessEqual(
             {
                 "vlc", "libreoffice", "gimp", "inkscape", "audacity",
                 "thunderbird", "filezilla", "remmina", "obs-studio",
@@ -560,48 +560,44 @@ class MingStoreUiLogicTests(unittest.TestCase):
 
     def test_navigation_and_ming_mint_style_are_explicit(self):
         self.assertEqual(
-            ("home", "featured", "categories", "installed", "updates", "failures"),
+            ("home", "featured", "categories", "installed", "updates", "failures", "sources"),
             self.ui.NAVIGATION,
         )
         self.assertIn("Ming 应用商店", self.ui.APP_NAME)
         self.assertIn("#1f8a70", self.ui.MING_MINT_CSS.lower())
 
-    def test_featured_list_filters_fifty_unique_apps_without_providers(self):
+    def test_featured_lists_at_least_200_distinct_native_install_routes(self):
         controller = self.ui.StoreController(catalog=object())
-        counts = {"社交": 8, "办公": 10, "浏览器": 5, "开发": 8, "影音": 7, "工具": 8, "游戏": 2, "设计": 2}
         entries = controller.featured_apps()
-        self.assertEqual(50, len(entries))
-        self.assertEqual(50, len({entry["name"] for entry in entries}))
-        self.assertEqual(24, sum(bool(entry["sources"]) for entry in entries))
-        for category, count in counts.items():
-            self.assertEqual(count, len(controller.featured_apps(category=category)))
-        self.assertEqual(["微信"], [entry["name"] for entry in controller.featured_apps("  WECHAT  ", "社交")])
-        self.assertEqual([], controller.featured_apps("wechat", "办公"))
-        self.assertEqual(6, len(controller.featured_apps(wine_only=True)))
-        self.assertEqual(["VS Code"], [entry["name"] for entry in controller.featured_apps("visual code")])
-        self.assertEqual([], controller.featured_variants(controller.featured_apps("wegame")[0]))
+        self.assertGreaterEqual(len(entries), 200)
+        self.assertEqual(len(entries), len({entry["name"].casefold() for entry in entries}))
+        routes = [tuple(route) for entry in entries for route in entry["sources"]]
+        self.assertEqual(len(entries), len(set(routes)))
+        self.assertTrue(all(len(entry["sources"]) == 1 for entry in entries))
+        self.assertEqual({"spark-public", "debian-apt"}, {source for source, _ in routes})
+        self.assertEqual(["微信"], [entry["name"] for entry in controller.featured_apps("WECHAT", "社交")])
+        self.assertEqual(["飞书"], [entry["name"] for entry in controller.featured_apps("Feishu", "社交")])
+        self.assertEqual([], controller.featured_apps("WeGame"))
 
-    def test_featured_detail_keeps_vendor_and_wine_variants_separate(self):
-        controller = self.ui.StoreController()
-        variants = controller.featured_variants(controller.featured_apps("wechat")[0])
-        self.assertEqual(["vendor-official", "wine-official"], [variant["source_id"] for variant in variants])
-        self.assertEqual(["wechat", "wechat-wine"], [variant["item"]["app_id"] for variant in variants])
+    def test_featured_domestic_apps_have_native_spark_routes(self):
+        entries = {entry["name"]: entry for entry in self.ui.StoreController(catalog=object()).featured_apps()}
+        for name, app_id in {"微信": "spark-wechat", "QQ": "spark-linuxqq",
+                             "钉钉": "spark-com.alibabainc.dingtalk",
+                             "飞书": "spark-bytedance-feishu-stable",
+                             "腾讯会议": "spark-wemeet", "WPS Office": "spark-wps-office",
+                             "网易云音乐（开源 GTK 客户端）": "spark-netease-cloud-music-gtk",
+                             "腾讯文档": "spark-tdappdesktop"}.items():
+            self.assertEqual([["spark-public", app_id]], entries[name]["sources"])
 
-    def test_featured_references_match_static_catalogs_except_appstream_telegram(self):
-        controller = self.ui.StoreController()
-        documents = {
-            source_id: json.loads((CATALOG_ROOT / (source_id + ".json")).read_text(encoding="utf-8"))["applications"]
-            for source_id in ("debian-apt", "vendor-official", "wine-official")
-        }
-        items = {(source_id, item["app_id"]): item for source_id, apps in documents.items() for item in apps}
-        for entry in controller.featured_apps():
-            for source_id, app_id in entry["sources"]:
-                if (source_id, app_id) == ("debian-apt", "telegram-desktop"):
-                    continue
-                item = items[(source_id, app_id)]
-                if source_id == "vendor-official":
-                    self.assertTrue(self.ui.official_link(item))
-                    self.assertEqual("user-provided", item["installation_mode"])
+    def test_featured_debian_routes_are_deployed_without_appstream(self):
+        core = load_module("store_curated_debian", CORE_PATH)
+        provider = core.DebianAptProvider(CATALOG_ROOT, appstream_paths=[])
+        for entry in self.ui.StoreController(catalog=object()).featured_apps():
+            for source, app_id in entry["sources"]:
+                if source == "debian-apt":
+                    item = provider.get(app_id)
+                    self.assertTrue(item["desktop_ids"], app_id)
+                    self.assertEqual("apt", item["install_method"])
 
     def test_featured_apt_variant_checks_candidate_unless_already_installed(self):
         commands = []

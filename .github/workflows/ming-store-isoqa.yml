@@ -1,0 +1,109 @@
+name: Ming Store internal candidate ISO QA
+
+on:
+  push:
+    branches:
+      - 'qa/ming-store-250-isoqa/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ming-store-250-isoqa-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  nonrelease-debian13-build:
+    if: github.repository == 'bzm2008/ming-os' && startsWith(github.ref, 'refs/heads/qa/ming-store-250-isoqa/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Confirm the candidate checkout and local tools
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          git diff --exit-code
+          df -h .
+          docker version --format '{{.Server.Version}}'
+      - name: Build internal fast-test ISO in Debian 13
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          out="$RUNNER_TEMP/ming-store-isoqa"
+          mkdir -p "$out"
+          sudo docker run --rm --privileged \
+            -v "$GITHUB_WORKSPACE:/source" -v "$out:/qa-output" -w /source \
+            -e MING_OUTPUT_DIR=/qa-output -e MING_SKIP_XIAHAI=1 \
+            -e MING_CLEAN_ISO_WORKDIR=1 -e NODE_OPTIONS=--max-old-space-size=1536 \
+            debian:13-slim bash -Eeu -o pipefail -c '
+              export LC_ALL=C DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends git ca-certificates
+              git config --global --add safe.directory /source
+              bash build_onion_os.sh --profile fast-test --fresh |& tee /qa-output/build.log
+            '
+          cd "$out"
+          sha256sum --check --strict SHA256SUMS
+          mapfile -t images < <(find . -maxdepth 1 -type f -name "*.iso")
+          [[ "${#images[@]}" == 1 && "${images[0]}" == *fast-test* ]]
+          printf 'source_commit=%s\niso=%s\n' "$GITHUB_SHA" "${images[0]}" >qa-source.txt
+      - name: Save the newly built image before running the guest
+        uses: actions/upload-artifact@v4
+        with:
+          name: ming-store-test-iso-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/ming-store-isoqa/*.iso
+            ${{ runner.temp }}/ming-store-isoqa/*.json
+            ${{ runner.temp }}/ming-store-isoqa/SHA256SUMS
+            ${{ runner.temp }}/ming-store-isoqa/qa-source.txt
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+      - name: Exercise this new image in a 4 GiB guest
+        timeout-minutes: 55
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          out="$RUNNER_TEMP/ming-store-isoqa"
+          cd "$out"
+          sha256sum --check --strict SHA256SUMS
+          mapfile -t images < <(find "$out" -maxdepth 1 -type f -name "*.iso")
+          [[ "${#images[@]}" == 1 ]]
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-system-gui qemu-utils xvfb xdotool wmctrl imagemagick tesseract-ocr tesseract-ocr-chi-sim xorriso squashfs-tools
+          cd "$GITHUB_WORKSPACE"
+          iso="${images[0]}"
+          mapfile -t lba < <(xorriso -indev "$iso" -find /live/filesystem.squashfs -exec report_lba -- 2>/dev/null |
+            sed -nE 's/^File data lba: *0 *, *([0-9]+) *, *[0-9]+ *, *[0-9]+ *,.*$/\1/p')
+          [[ "${#lba[@]}" == 1 ]]
+          offset=$((lba[0] * 2048))
+          for pair in \
+            usr/local/bin/ming-store:assets/ming-store.py \
+            usr/local/lib/ming-os/ming-store-core.py:assets/ming-store-core.py \
+            usr/local/sbin/ming-store-control:assets/ming-store-control.py \
+            usr/share/ming-os/store/catalog/featured.json:assets/ming-store-catalog/featured.json \
+            usr/share/ming-os/store/catalog/discovery.json:assets/ming-store-catalog/discovery.json; do
+            unsquashfs -offset "$offset" -cat "$iso" "${pair%%:*}" | cmp - "${pair#*:}"
+            printf 'ISO_FILE_MATCH %s\n' "${pair%%:*}"
+          done | tee "$out/packed-store-files.log"
+          bash tools/qa/ming-os-qemu-install-poc.sh "$iso" \
+            "$RUNNER_TEMP/ming-isoqa-disposable.qcow2" "$out/qemu-evidence"
+          test -s "$out/qemu-evidence/installed-boot.png"
+          printf '%s\n' 'Guest screenshots captured; installation, boot, and shortcuts still require review.'
+      - name: Archive internal QA evidence without a release
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ming-store-isoqa-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/ming-store-isoqa/build.log
+            ${{ runner.temp }}/ming-store-isoqa/packed-store-files.log
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/
+          if-no-files-found: warn
+          retention-days: 3
+          compression-level: 0
