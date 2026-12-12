@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -516,6 +516,19 @@ test('Pi generates an approved document in the local Library and skips a denied 
     assert.equal(files.total, 1);
     assert.equal(files.entries[0].path, result.libraryPath);
     assert.equal((await stat(await library.open({path: result.libraryPath}))).size, result.size);
+    const exported = events.filter(event => event.kind === 'file');
+    assert.equal(exported.length, 1);
+    assert.equal(exported[0].libraryPath, result.libraryPath);
+    const {ChatFiles} = await import('../apps/ming-agent/lib/chat-files.mjs');
+    const sessionId = '11111111-1111-1111-1111-111111111111';
+    const root = join(state, 'workspace');
+    const attachment = await new ChatFiles({root}).importArtifact(sessionId, exported[0].libraryPath);
+    const reopened = new ChatFiles({root});
+    const saved = await reopened.get(sessionId, attachment.id);
+    assert.deepEqual(saved.metadata, attachment);
+    assert.equal(saved.metadata.mimeType, 'application/pdf');
+    assert.equal(await readFile(saved.path, 'utf8'), '%PDF-fixture');
+    assert.equal((await reopened.saveToLibrary(sessionId, attachment.id)).path, result.libraryPath);
   } finally {
     await rm(state, {recursive: true, force: true});
   }

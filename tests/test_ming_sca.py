@@ -400,6 +400,59 @@ def test_login_denied_approved_expired_offline_and_logout(caplog):
     asyncio.run(run())
 
 
+def test_account_state_detects_a_credential_change_without_network_or_secrets():
+    async def run():
+        async def upstream(_request):
+            pytest.fail("credential checks must not call the upstream service")
+
+        async with fixture(upstream) as (_broker, client, keyring):
+            assert await document(client, "GET", "/account-state") == (200, {"loggedIn": False})
+            first_token = token(time.time() + 300)
+            keyring.entry = {"token": first_token, "username": "同名账户"}
+            _, state = await document(client, "GET", "/account-state")
+            assert state["loggedIn"] and state["username"] == "同名账户"
+            assert len(state["revision"]) == 64
+            assert first_token not in json.dumps(state)
+            assert (await document(client, "GET", "/account-state"))[1] == state
+
+            keyring.entry = {"token": token(time.time() + 600), "username": "同名账户"}
+            _, switched = await document(client, "GET", "/account-state")
+            assert switched["revision"] != state["revision"]
+            keyring.entry = {"token": token(time.time() - 1), "username": "同名账户"}
+            assert (await document(client, "GET", "/account-state"))[1] == {"loggedIn": False, "error": "expired"}
+            assert (await document(client, "POST", "/logout"))[0] == 200
+            assert (await document(client, "GET", "/account-state"))[1] == {"loggedIn": False}
+
+    asyncio.run(run())
+
+
+def test_logout_disconnects_an_authenticated_request():
+    async def run():
+        started = asyncio.Event()
+        released = asyncio.Event()
+
+        async def upstream(request):
+            assert request.path == MODEL_API + "/chat/completions"
+            started.set()
+            try:
+                await asyncio.sleep(30)
+            finally:
+                released.set()
+
+        async with fixture(upstream) as (_broker, client, keyring):
+            keyring.entry = {"token": token(time.time() + 300)}
+            pending = asyncio.create_task(document(client, "POST", "/v1/chat/completions",
+                                                    json={"model": "auto", "messages": []}))
+            await asyncio.wait_for(started.wait(), 2)
+            assert (await document(client, "POST", "/logout"))[0] == 200
+            with pytest.raises(aiohttp.ClientConnectionError):
+                await asyncio.wait_for(pending, 2)
+            await asyncio.wait_for(released.wait(), 2)
+            assert (await document(client, "GET", "/account-state"))[1] == {"loggedIn": False}
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("rejection", [
     (403, {"WWW-Authenticate": 'Bearer error="invalid_token"'}),
     (401, {}),

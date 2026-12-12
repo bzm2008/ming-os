@@ -43,7 +43,9 @@ internal data class WorkspaceResource(
     val summary: String,
     val type: String,
     val status: String,
-    val pinned: Boolean
+    val pinned: Boolean,
+    val file: MingFile? = null,
+    val sessionId: String? = null
 )
 
 internal data class WorkspaceActionState(
@@ -107,7 +109,9 @@ internal data class WorkspaceSnapshot(
                         summary = item.safeText("summary") ?: "",
                         type = item.safeText("type") ?: "",
                         status = item.safeText("status") ?: "",
-                        pinned = item.optBoolean("pinned")
+                        pinned = item.optBoolean("pinned"),
+                        file = MingFile.parse(item.optJSONObject("attachment")),
+                        sessionId = item.safeText("sourceSessionId")?.takeIf(imId::matches)
                     )
                 },
                 actions = value.optJSONArray("actions").entries { item ->

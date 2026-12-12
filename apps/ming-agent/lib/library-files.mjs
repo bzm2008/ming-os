@@ -1,5 +1,5 @@
 import { copyFile, lstat, mkdir, readdir, rename, rm } from 'node:fs/promises';
-import { basename, extname, join, relative, resolve, sep } from 'node:path';
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { desktopDirectory } from './state.mjs';
 import { isPrivateDirectory } from './private-path.mjs';
 
@@ -107,11 +107,11 @@ export class LibraryFiles {
     return target;
   }
 
-  async importFile({ sourcePath, section = 'your_files' }) {
-    if (!folders.includes(section) || typeof sourcePath !== 'string' || !sourcePath.startsWith('/')) throw new Error('导入文件无效。');
+  async importFile({ sourcePath, section = 'your_files', name = typeof sourcePath === 'string' ? basename(sourcePath) : '' }) {
+    if (!folders.includes(section) || typeof sourcePath !== 'string' || !isAbsolute(sourcePath) ||
+        typeof name !== 'string' || !name || name === '.' || name === '..' || /[/\\\0]/u.test(name)) throw new Error('导入文件无效。');
     const sourceInfo = await lstat(sourcePath);
     if (!sourceInfo.isFile() || sourceInfo.isSymbolicLink() || sourceInfo.size > 50 * 1024 * 1024) throw new Error('仅支持 50 MB 以内的普通文件。');
-    const name = basename(sourcePath);
     const target = this.#path(join(section, name));
     try { await lstat(target); throw new Error('此目录已有同名文件。'); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }

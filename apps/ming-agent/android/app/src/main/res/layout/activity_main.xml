@@ -296,6 +296,12 @@
         android:textSize="13sp"
         android:visibility="gone" />
 
+    <TextView
+        android:id="@+id/attachmentDraft"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:padding="8dp"
+        android:visibility="gone" />
     <LinearLayout
         android:id="@+id/composerContainer"
         android:layout_width="match_parent"
@@ -304,6 +310,13 @@
         android:gravity="bottom"
         android:orientation="horizontal"
         android:padding="6dp">
+        <Button
+            android:id="@+id/attachFile"
+            android:layout_width="48dp"
+            android:layout_height="wrap_content"
+            android:minHeight="44dp"
+            android:text="+"
+            android:contentDescription="添加附件" />
         <EditText
             android:id="@+id/message"
             android:layout_width="0dp"

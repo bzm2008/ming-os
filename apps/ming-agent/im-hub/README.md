@@ -1,6 +1,6 @@
 # Ming IM Hub
 
-Cloudflare Worker 中转网页端、安卓端和桌面 IM 绑定的文本会话协议。
+Cloudflare Worker 中转网页端、安卓端和桌面 IM 绑定的会话与附件。
 
 ## 协议
 
@@ -22,6 +22,12 @@ Cloudflare Worker 中转网页端、安卓端和桌面 IM 绑定的文本会话�
 
 升级前由旧版 ConversationDO 保存的文字可通过 `GET /api/history/archive?session=<id>&after=<seq>&limit=100` 按原会话 ID 分页读取。版次升级前后的序号各自独立，登录账户只能读取自己的旧记录。共享兼容令牌下的历史仍使用原共享令牌访问。
 
+### 文件附件
+
+- `POST /api/files/<uuid>?session_id=<session>&host_id=<host>` 发送原始文件内容。以 `X-Ming-Filename` 传递 URL 编码后的文件名，以 `Content-Length` 或 `X-Ming-File-Size` 声明长度。单个文件上限 50 MiB。单文件重试使用同一个 UUID，服务端保留最先成功上传的内容。
+- 文件回执包含 `id`、`name`、`mimeType`、`size`、`hostId`。消息可附加最多五个 UUID，例如 `"attachments":["<uuid>"]`。服务器将整条消息交给上传时指定的主机。主机离线时消息排队，已同步文件可以继续读取。
+- `GET` 与 `HEAD` 使用相同地址，读取支持单个 HTTP 字节范围。签入的用户可省略 `host_id`，上传时使用当前会话主机，读取时按原文件主机确定。桌面 relay 必须显式指定主机，并用 `X-Ming-Host-Key` 提交先前在 `/api/relay/sync` 登记的 `hostKey`。具备服务器签发的 `host_id` 声明的官方主机继续使用自己的短期 SCA 票据。
+
 ## IM 绑定
 
 `POST /api/im/bind/start` 接收 `wechat`、`wecom`、`qq` 或 `feishu`。真实平台 provider 没有配置时返回 `503 provider_unavailable`。设置 `MOCK_BINDINGS=true` 只用于隔离测试，会返回带明显测试标记的二维码和账号信息。
@@ -36,6 +42,8 @@ npx wrangler deploy --dry-run
 ```
 
 生产部署需在 SCA 配置 `MING_IM_HUB_URL` 与 `MING_IM_SESSION_SECRET`，并在 Worker 配置相同值的 `IM_HUB_SIGNING_SECRET`。`MING_IM_SESSION_SECRET` 应使用随机高熵密钥。`IM_HUB_TOKEN` 用于旧版隔离客户端兼容入口，新客户端使用 SCA 短期票据。
+
+文件功能部署前需在 Worker 所属 Cloudflare 账户建立私有 R2 桶 `ming-im-hub-files`。保持 R2 的公开访问关闭，所有读取经过 Hub 的短期 SCA 票据检查。
 
 网页更新发布时，将正式 Ed25519 发布公钥的 SPKI Base64 填入静态部署产物 `index.html` 的 `ming-release-public-key` meta 标签。设置页会在主站发布清单验签通过且包含 Windows、macOS、Ming OS 三个平台的有效安装包时显示「检查铭荼更新」。
 

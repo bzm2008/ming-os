@@ -70,7 +70,7 @@ install_ming_settings() {
     local lib_dir="/usr/local/lib/ming-os"
     mkdir -p "${lib_dir}" /usr/local/bin
 
-    for asset in ming-settings.py ming-settings-backend.py ming-display-control.py; do
+    for asset in ming-settings.py ming-settings-backend.py ming_sca_settings.py ming-display-control.py; do
         if [[ ! -s "${asset_dir}/${asset}" ]]; then
             echo "ERROR: missing Ming Settings asset: ${asset}" >&2
             return 1
@@ -79,6 +79,7 @@ install_ming_settings() {
 
     install -m 0755 "${asset_dir}/ming-settings.py" /usr/local/bin/ming-settings
     install -m 0755 "${asset_dir}/ming-settings-backend.py" "${lib_dir}/ming-settings-backend"
+    install -m 0644 "${asset_dir}/ming_sca_settings.py" "${lib_dir}/ming_sca_settings.py"
     install -m 0755 "${asset_dir}/ming-display-control.py" /usr/local/bin/ming-display-control
     cat > /usr/local/bin/ming-control-center << 'MINGCONTROLWRAPPER'
 #!/usr/bin/env bash

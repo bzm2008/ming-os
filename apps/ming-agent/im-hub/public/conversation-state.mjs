@@ -5,13 +5,15 @@ export function conversationRows(records, pending = []) {
   for (const item of records) {
     const event = item.body?.event;
     if (item.kind !== 'runtime' && !event) {
-      if (typeof item.body?.text === 'string') rows.push({id: item.msg_id || item.seq, role: item.sender?.kind === 'user' ? 'user' : 'assistant', text: item.body.text, at: item.created_at});
+      if (typeof item.body?.text === 'string') rows.push({id: item.msg_id || item.seq, role: item.sender?.kind === 'user' ? 'user' : 'assistant',
+        text: item.body.text, at: item.created_at, ...(item.body.attachments && {attachments: item.body.attachments})});
       continue;
     }
     if (!event) continue;
     if (event.kind === 'user') {
       if (!event.clientMsgId && !event.client_msg_id || !userIds.has(event.clientMsgId || event.client_msg_id)) {
-        rows.push({id: `user:${event.sessionId}:${event.seq}`, role: 'user', text: event.text || '', at: item.created_at});
+        rows.push({id: `user:${event.sessionId}:${event.seq}`, role: 'user', text: event.text || '', at: item.created_at,
+          ...(event.attachments && {attachments: event.attachments})});
       }
       continue;
     }
@@ -26,7 +28,7 @@ export function conversationRows(records, pending = []) {
           steps: event.steps || [], status: event.status}});
       continue;
     }
-    if (event.kind !== 'text') continue;
+    if (event.kind !== 'text' && event.kind !== 'file') continue;
     let row = runs.get(event.runId);
     if (!row) {
       row = {id: `run:${event.runId}`, role: 'assistant', text: '', at: item.created_at, runId: event.runId,
@@ -34,10 +36,17 @@ export function conversationRows(records, pending = []) {
       runs.set(event.runId, row);
       rows.push(row);
     }
-    row.text += event.text || '';
+    if (event.kind === 'text') {
+      row.text += event.text || '';
+      row.messageId ||= event.messageId;
+    } else if (event.attachment?.id) {
+      row.attachments ||= [];
+      if (!row.attachments.some(file => file.id === event.attachment.id)) row.attachments.push(event.attachment);
+    }
   }
   for (const item of pending) {
-    if (!userIds.has(item.client_msg_id)) rows.push({id: item.client_msg_id, role: 'user', text: item.body, pending: true, at: item.created_at});
+    if (!userIds.has(item.client_msg_id)) rows.push({id: item.client_msg_id, role: 'user', text: item.body, pending: true, at: item.created_at,
+      ...(item.attachments && {attachments: item.attachments})});
   }
   return rows;
 }

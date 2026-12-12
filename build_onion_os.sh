@@ -3068,6 +3068,7 @@ require_file("usr/local/bin/ming_argparse.py", "add_required_subparsers")
 require_file("usr/local/lib/ming-os/ming_argparse.py", "add_required_subparsers")
 ai_service = require_file("usr/local/lib/ming-os/ming-ai", "os.ming.AI1")
 require_file("usr/local/lib/ming-os/ming_sca.py")
+require_file("usr/local/lib/ming-os/ming_sca_settings.py")
 sentinel_service = require_file("usr/local/lib/ming-os/ming-sentinel", "os.ming.Sentinel1")
 if "RequestPermission" not in sentinel_service or "SetPolicy" not in sentinel_service:
     errors.append("ming-sentinel must expose RequestPermission and SetPolicy")

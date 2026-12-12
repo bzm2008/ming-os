@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { join } from 'node:path';
@@ -19,7 +19,7 @@ function receiver(socket) {
       if (at >= 0) return queue.splice(at, 1)[0];
       await new Promise(resolve => { const timer = setTimeout(resolve, 20); notify = () => { clearTimeout(timer); resolve(); }; });
     }
-    throw new Error(`Timed out waiting for ${type}`);
+    throw new Error(`Timed out waiting for ${type}: ${JSON.stringify(queue)}`);
   };
 }
 
@@ -197,7 +197,8 @@ test('offline host history remains paginated and a replacement host cannot recei
   const api = (path, token, body) => mf.dispatchFetch(`https://im.test${path}`, {method: body ? 'POST' : 'GET',
     headers: {Authorization: `Bearer ${token}`, 'content-type': 'application/json'},
     ...(body ? {body: JSON.stringify(body)} : {})});
-  const sync = (hostId, sessions = [], events = []) => api('/api/relay/sync', relay, {hostId, sessions, events, acks: []});
+  const hostKey = 'c'.repeat(64);
+  const sync = (hostId, sessions = [], events = []) => api('/api/relay/sync', relay, {hostId, hostKey, sessions, events, acks: []});
   const events = Array.from({length: 4}, (_, i) => ({sessionId: session, runId, seq: i + 1, kind: 'text', text: '账'.repeat(120_000)}));
   assert.equal((await sync('old-host', [{id: session, title: '原主机对话'}], events)).status, 200);
   const first = await (await api(`/api/history?session=${session}`, user)).json();
@@ -211,6 +212,13 @@ test('offline host history remains paginated and a replacement host cannot recei
   assert.equal((await sync('new-host')).status, 200);
   const available = (await (await api('/api/sessions', user)).json()).sessions.find(item => item.id === session);
   assert.equal(available.hostAvailable, false);
+  const file = crypto.randomUUID();
+  const fileUrl = `https://im.test/api/files/${file}?session_id=${session}`;
+  const contents = '离线时上传';
+  const upload = await mf.dispatchFetch(fileUrl, {method: 'POST', body: contents,
+    headers: {Authorization: `Bearer ${user}`, 'X-Ming-Filename': 'offline.txt',
+      'X-Ming-File-Size': String(Buffer.byteLength(contents))}});
+  assert.equal(upload.status, 201);
   const response = await mf.dispatchFetch(`https://im.test/ws?session=${session}&token=${user}`, {headers: {Upgrade: 'websocket'}});
   const socket = response.webSocket;
   socket.accept();
@@ -226,6 +234,12 @@ test('offline host history remains paginated and a replacement host cannot recei
   assert.equal((await next('error')).code, 'host_unavailable');
   assert.deepEqual((await (await sync('new-host')).json()).commands, []);
   assert.deepEqual((await (await api(`/api/history?session=${session}&after=${second.next_seq}`, user)).json()).messages, []);
+  socket.send(JSON.stringify({type: 'msg', kind: 'text', client_msg_id: 'queued-file', body: '回来看附件', attachments: [file]}));
+  assert.equal((await next('msg')).body.attachments[0].id, file);
+  assert.equal(await (await mf.dispatchFetch(fileUrl, {headers: {Authorization: `Bearer ${user}`}})).text(), contents);
+  assert.deepEqual((await (await sync('new-host')).json()).commands, []);
+  const commands = (await (await sync('old-host')).json()).commands;
+  assert.deepEqual(commands.map(command => [command.id, command.hostId]), [['queued-file', 'old-host']]);
 });
 
 test('simultaneous relays receive commands and events only for their owned sessions', async t => {
@@ -473,7 +487,17 @@ test('the Hub round-trips remote chat and reading actions through DesktopImRelay
   assert.equal((await api(`/api/history?session=${first.id}`)).messages.filter(item => item.sender.kind === 'user').length, 1);
   assert.equal((await api(`/api/history?session=${second.id}`)).messages.length, 0);
 
-  chat(secondClient, 'slow', '先写再停止');
+  const attachmentId = crypto.randomUUID();
+  const attachmentText = '上月房租 1200';
+  const attachmentUrl = `https://im.test/api/files/${attachmentId}?session_id=${second.id}`;
+  const upload = await mf.dispatchFetch(attachmentUrl, {method: 'POST', body: attachmentText,
+    headers: {Authorization: `Bearer ${user}`, 'X-Ming-Filename': encodeURIComponent('预算.txt'),
+      'X-Ming-File-Size': String(Buffer.byteLength(attachmentText))}});
+  assert.equal(upload.status, 201);
+  secondClient.send({type: 'msg', kind: 'text', client_msg_id: 'slow', body: '先写再停止', attachments: [attachmentId]});
+
+  const accepted = await secondClient.next('msg');
+  assert.equal(accepted.body.attachments[0].id, attachmentId);
   const partial = await secondClient.next('runtime');
   assert.equal(partial.event.kind, 'text');
   assert.equal(partial.session_id, second.id);
@@ -481,6 +505,9 @@ test('the Hub round-trips remote chat and reading actions through DesktopImRelay
   const stopped = await run(secondClient, second.id);
   assert.equal(stopped.events.at(-1).status, 'stopped');
   assert.equal(discontinued, true);
+  const localSecond = relay.store.owned('round-trip').find(item => item.remote_id === second.id).local_id;
+  const received = await controller.files.get(localSecond, attachmentId);
+  assert.equal(await readFile(received.path, 'utf8'), attachmentText);
 
   firstClient.socket.close();
   await relay.close();
@@ -492,6 +519,17 @@ test('the Hub round-trips remote chat and reading actions through DesktopImRelay
   const continued = await run(resumed, first.id, completed.cursor);
   assert.equal(continued.events.filter(event => event.kind === 'text').map(event => event.text).join(''), '继续记账');
   assert.deepEqual(chatRequests, [['做记账本'], ['先写再停止'], ['做记账本', '继续修改']]);
+
+  const localPath = join(root, '清单.txt');
+  await writeFile(localPath, '本机附件');
+  const localFile = await controller.files.importPath(first.id, localPath);
+  controller.send(first.id, '同步本机附件', {attachments: [localFile]});
+  const synced = await resumed.next('runtime');
+  assert.equal(synced.event.attachments[0].id, localFile.id);
+  const download = await mf.dispatchFetch(`https://im.test/api/files/${localFile.id}?session_id=${first.id}`,
+    {headers: {Authorization: `Bearer ${user}`}});
+  assert.equal(await download.text(), '本机附件');
+  await run(resumed, first.id);
 
   const action = async (id, name, payload) => {
     await api('/api/workspace/action', {client_msg_id: id, action: name, payload});

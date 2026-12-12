@@ -338,6 +338,8 @@ def test_rootfs_checks_require_assistant_and_sca_service_files(staged_assistant)
     (service_dir / "ming-ai").write_text("# os.ming.AI1\n")
     sca = service_dir / "ming_sca.py"
     sca.write_text("# SCA module\n")
+    sca_settings = service_dir / "ming_sca_settings.py"
+    sca_settings.write_text("# Settings SCA module\n")
 
     def validate():
         namespace = {
@@ -353,11 +355,13 @@ def test_rootfs_checks_require_assistant_and_sca_service_files(staged_assistant)
     (staged_assistant / agent_dir / "app-chat/main.mjs").unlink()
     desktop.write_text(desktop.read_text().replace("Exec=/usr/local/bin/", "Exec=/tmp/"))
     sca.unlink()
+    sca_settings.unlink()
     assert validate() == [
         "Ming Assistant desktop entry missing Exec=/usr/local/bin/ming-assistant",
         "Ming Assistant desktop entry missing TryExec=/usr/local/bin/ming-assistant",
         f"missing or empty {agent_dir}/app-chat/main.mjs",
         "missing or empty usr/local/lib/ming-os/ming_sca.py",
+        "missing or empty usr/local/lib/ming-os/ming_sca_settings.py",
     ]
 
     (staged_assistant / agent_dir / WORKSPACE_TICK).unlink()

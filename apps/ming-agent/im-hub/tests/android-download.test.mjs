@@ -55,6 +55,7 @@ test('supports HEAD without reading the APK body', async () => {
 
 test('the Hub service worker does not cache release downloads', async () => {
   const worker = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
-  assert.match(worker, /const CACHE = 'ming-im-hub-v9'/u);
+  assert.match(worker, /const CACHE = 'ming-im-hub-v\d+'/u);
   assert.match(worker, /url\.pathname\.startsWith\('\/downloads\/'\)/u);
+  assert.match(worker, /url\.pathname\.startsWith\('\/api\/'\)/u);
 });

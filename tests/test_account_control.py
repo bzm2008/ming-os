@@ -25,6 +25,31 @@ def load_asset(name, module_name):
     return module
 
 
+class ScaSettingsAccountTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.api = load_asset("ming_sca_settings.py", "ming_sca_settings_contract")
+
+    def test_device_authorization_only_opens_the_official_site(self):
+        payload = {"verificationUrl": "https://sca-hub.cn/device/authorize", "userCode": "MING-1234",
+                   "deviceCode": "fixture-device-code", "expiresIn": 600, "interval": 5}
+        with mock.patch.object(self.api, "_request", return_value=payload):
+            self.assertEqual(self.api.begin()["url"], payload["verificationUrl"])
+        for invalid in ("https://sca-hub.cn.evil.test/device", "https://sca-hub.cn@evil.test/device",
+                        "http://sca-hub.cn/device", "https://[", "https://sca-hub.cn/\\test"):
+            with self.subTest(invalid=invalid):
+                with mock.patch.object(self.api, "_request", return_value={**payload, "verificationUrl": invalid}):
+                    with self.assertRaises(self.api.AccountError):
+                        self.api.begin()
+
+    def test_account_status_projects_only_display_fields_and_supports_the_previous_broker(self):
+        previous = self.api.AccountError("not_found")
+        response = {"loggedIn": True, "username": "fixture", "revision": "opaque", "token": "secret"}
+        with mock.patch.object(self.api, "_request", side_effect=[previous, response]) as request:
+            self.assertEqual(self.api.status(), {"loggedIn": True, "username": "fixture", "error": None})
+            self.assertEqual(request.call_args_list, [mock.call("GET", "/account-state"), mock.call("GET", "/account")])
+
+
 class AccountControlTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

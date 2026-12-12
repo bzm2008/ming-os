@@ -31,6 +31,23 @@ test('退出登录使尚未完成的票据请求失效', async t => {
   assert.equal(relay.session, undefined);
 });
 
+test('系统账户失效后，已有的云端票据也不能继续同步', async t => {
+  let allowed = true;
+  let syncs = 0;
+  const {relay} = await fixture(t, {
+    beforeSync: async () => {
+      if (!allowed) throw new Error('系统账户已退出');
+    },
+    fetch: async () => { syncs++; return Response.json({commands: []}); },
+  });
+  await relay.tick();
+  assert.equal(syncs, 1);
+  assert.ok(relay.session);
+  allowed = false;
+  await relay.tick();
+  assert.equal(syncs, 1);
+});
+
 test('绑定的微信会话先注册到已验证 SCA 身份，并拒绝其他账户认领', async t => {
   const {relay, store} = await fixture(t);
   const sessionId = crypto.randomUUID();

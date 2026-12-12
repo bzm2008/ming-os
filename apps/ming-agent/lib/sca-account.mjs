@@ -219,6 +219,17 @@ export function accountModelId(account, requested = 'auto') {
 
 export function createScaAccount({ connect = connectBroker } = {}) {
   return {
+    async getAccountState() {
+      const value = await requestJson(connect, 'GET', '/account-state', undefined, 3500);
+      if (value.loggedIn === true && /^[0-9a-f]{64}$/u.test(value.revision ?? '')) {
+        return {loggedIn: true, revision: value.revision};
+      }
+      if (value.loggedIn === false && (!value.error || value.error === 'expired')) {
+        return {loggedIn: false};
+      }
+      if (publicErrors.has(value.error)) throw new ScaError(value.error);
+      throw new ScaError('server');
+    },
     async getAccount({ refresh = false } = {}) {
       try {
         return publicAccount(await requestJson(connect, 'GET', refresh ? '/account?refresh=1' : '/account', undefined, 6500));
@@ -297,4 +308,4 @@ export async function getImSession({connect = connectBroker, role = 'relay'} = {
   return value;
 }
 
-export const { getAccount, startLogin, pollLogin, logout, searchWeb, transcribeSpeech } = createScaAccount();
+export const { getAccountState, getAccount, startLogin, pollLogin, logout, searchWeb, transcribeSpeech } = createScaAccount();

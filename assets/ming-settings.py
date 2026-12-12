@@ -910,6 +910,8 @@ class MingSettings(Adw.ApplicationWindow):
             0,
         )
         self.nav_list.select_row(self.nav_list.get_row_at_index(initial_index))
+        if initial_title in self.nav_rows:
+            self.split.set_show_content(True)
         GLib.idle_add(self.update_responsive_layout)
 
     def install_css(self):
@@ -1224,6 +1226,7 @@ class MingSettings(Adw.ApplicationWindow):
             self.toast("该设置页面暂不可用。", "warning")
             return
         self.nav_list.select_row(row)
+        self.split.set_show_content(True)
 
     def on_close_request(self, _window):
         self.hardware_probe_state.invalidate()
@@ -1235,6 +1238,8 @@ class MingSettings(Adw.ApplicationWindow):
         self.playback_audio_probe_state.invalidate()
         self.time_sync_probe_state.invalidate()
         self.pointer_probe_state.invalidate()
+        if hasattr(self, "sca_login_cancelled"):
+            self.sca_login_cancelled.set()
         return False
 
     # ---- 通用 UI 助手 ----
@@ -1593,20 +1598,7 @@ class MingSettings(Adw.ApplicationWindow):
 
         sca = Adw.PreferencesGroup(title="Scallion 账户",
                                    description="登录一次即可在支持的 Ming 应用中使用 Scallion AI。")
-        manager = "/usr/bin/papyrus-sca-account"
-        manage = Gtk.Button(label="管理 Scallion 登录")
-        if os.path.isfile(manager) and os.access(manager, os.X_OK):
-            def open_sca_account(_button):
-                try:
-                    Gio.Subprocess.new([manager], Gio.SubprocessFlags.NONE)
-                except GLib.Error:
-                    self.toast("无法打开 Scallion 登录窗口。")
-            manage.connect("clicked", open_sca_account)
-            subtitle = "使用系统密钥环；不影响本机登录密码。"
-        else:
-            manage.set_sensitive(False)
-            subtitle = "安装 Papyrus 工作台试验包后，即可从这里管理登录。"
-        sca.add(self.button_row("Scallion 主站", subtitle, manage))
+        self.build_sca_account(sca)
         box.append(sca)
 
         pw_grp = Adw.PreferencesGroup(title="重设登录密码",
@@ -1622,6 +1614,128 @@ class MingSettings(Adw.ApplicationWindow):
         pw_grp.add(btn)
         box.append(pw_grp)
         return sc
+
+    def build_sca_account(self, group):
+        account_module = Path("/usr/local/lib/ming-os/ming_sca_settings.py")
+        if not account_module.is_file():
+            account_module = Path(__file__).with_name("ming_sca_settings.py")
+        spec = importlib.util.spec_from_file_location("ming_sca_settings", account_module)
+        broker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(broker)
+
+        status = Adw.ActionRow(title="Scallion 主站", subtitle="正在检查登录状态…")
+        status.set_use_markup(False)
+        group.add(status)
+        sign_in = Gtk.Button(label="通过浏览器登录")
+        sign_in.add_css_class("suggested-action")
+        sign_out = Gtk.Button(label="退出登录")
+        refresh = Gtk.Button(label="刷新")
+        for control in (sign_in, sign_out, refresh):
+            control.set_valign(Gtk.Align.CENTER)
+            status.add_suffix(control)
+        self.sca_login_cancelled = cancelled = threading.Event()
+        busy = False
+        logged_in = False
+        can_sign_out = False
+
+        def controls(pending):
+            nonlocal busy
+            busy = pending
+            sign_in.set_visible(not logged_in)
+            sign_out.set_visible(can_sign_out)
+            sign_in.set_sensitive(not busy)
+            sign_out.set_sensitive(not busy)
+            refresh.set_sensitive(not busy)
+
+        def read_status(*_args):
+            if cancelled.is_set() or busy:
+                return
+            controls(True)
+
+            def loaded(value, error):
+                nonlocal logged_in, can_sign_out
+                if cancelled.is_set():
+                    return
+                if error:
+                    status.set_subtitle(error)
+                else:
+                    logged_in = value["loggedIn"]
+                    can_sign_out = logged_in or value["error"] == "expired"
+                    note = broker.ACCOUNT_ERRORS.get(value["error"])
+                    status.set_subtitle(note or ("已登录为 " + str(value["username"] or "Scallion 账户")
+                                                 if logged_in else "尚未登录"))
+                controls(False)
+
+            run_task_async(broker.status, loaded)
+
+        def begin_login(_button):
+            if busy:
+                return
+            controls(True)
+            status.set_subtitle("正在请求授权链接…")
+
+            def prepared(ticket, error):
+                if cancelled.is_set():
+                    return
+                if error:
+                    status.set_subtitle(error)
+                    controls(False)
+                    return
+                try:
+                    if not Gio.AppInfo.launch_default_for_uri(ticket["url"], None):
+                        raise RuntimeError("browser launch declined")
+                except (GLib.Error, RuntimeError):
+                    status.set_subtitle("无法打开浏览器，请检查默认浏览器后重试。")
+                    controls(False)
+                    return
+                status.set_subtitle("请在浏览器确认授权。授权码为 " + ticket["code"])
+
+                def completed(result, failure):
+                    if cancelled.is_set():
+                        return
+                    controls(False)
+                    if result == "approved":
+                        read_status()
+                    else:
+                        status.set_subtitle(failure or broker.ACCOUNT_ERRORS.get(result, "登录未完成。"))
+
+                run_task_async(lambda: broker.poll(ticket, cancelled), completed)
+
+            run_task_async(broker.begin, prepared)
+
+        def end_login(_button):
+            dialog = Adw.MessageDialog(transient_for=self, heading="退出 Scallion 账户？",
+                                       body="共用此账户的应用将停止发起新的云端请求。")
+            dialog.add_response("cancel", "取消")
+            dialog.add_response("logout", "退出")
+            dialog.set_default_response("cancel")
+            dialog.set_close_response("cancel")
+            dialog.set_response_appearance("logout", Adw.ResponseAppearance.DESTRUCTIVE)
+
+            def confirmed(_dialog, response):
+                if response != "logout" or busy or cancelled.is_set():
+                    return
+                controls(True)
+
+                def completed(_value, error):
+                    if cancelled.is_set():
+                        return
+                    controls(False)
+                    if error:
+                        status.set_subtitle(error)
+                    else:
+                        read_status()
+
+                run_task_async(broker.logout, completed)
+
+            dialog.connect("response", confirmed)
+            dialog.present()
+
+        sign_in.connect("clicked", begin_login)
+        sign_out.connect("clicked", end_login)
+        refresh.connect("clicked", read_status)
+        self.connect("notify::is-active", lambda window, _param: read_status() if window.is_active() else None)
+        read_status()
 
     def on_set_password(self, _btn):
         p1 = self.pw1.get_text()
@@ -3173,6 +3287,8 @@ class MingSettings(Adw.ApplicationWindow):
         notes = str(status.get("release_notes") or "")
         update_type = str(status.get("update_type") or "")
         error = str(status.get("error") or "")
+        source = {"gitee": "Gitee", "github": "GitHub", "production": "生产服务器"}.get(status.get("source"))
+        source_label = " · 来源 %s" % source if source else ""
         manifest_path = str(status.get("manifest_path") or "")
         manifest_sha256 = str(status.get("manifest_sha256") or "")
         home_preservation = status.get("home_preservation")
@@ -3193,7 +3309,7 @@ class MingSettings(Adw.ApplicationWindow):
             self.update_action_state = "reboot"
             self.update_action_button.set_label("正在自动重启")
             self.update_action_button.set_sensitive(False)
-            self.update_status.set_label("新版本 %s 已准备完成，系统将自动重启并继续安装。" % (version or ""))
+            self.update_status.set_label("新版本 %s 已准备完成，系统将自动重启并继续安装。%s" % (version or "", source_label))
             return
         if action == "blocked":
             self.update_action_state = "check"
@@ -3225,11 +3341,11 @@ class MingSettings(Adw.ApplicationWindow):
                     self.update_action_state = "check"
                     self.update_action_button.set_label("连接备份盘后重新检查")
                     self.update_status.set_label(
-                        "发现新版本，但还不能安全开始 major OTA。")
+                        "发现新版本，但还不能安全开始 major OTA。" + source_label)
                     return
             self.update_action_state = "apply"
             self.update_action_button.set_label("立即更新")
-            self.update_status.set_label("发现新版本：Ming OS %s" % (version or "未知"))
+            self.update_status.set_label("发现新版本：Ming OS %s%s" % (version or "未知", source_label))
             if update_type != "major":
                 self.update_detail.set_label("更新说明：\n%s" % (notes or "暂无更新说明。"))
                 self.update_detail.set_visible(True)
@@ -3244,7 +3360,7 @@ class MingSettings(Adw.ApplicationWindow):
         elif error:
             self.update_status.set_label("无法读取更新状态：%s" % error)
         else:
-            self.update_status.set_label("当前已是最新版本。")
+            self.update_status.set_label("当前已是最新版本。" + source_label)
 
     def on_update_action(self, _btn):
         if getattr(self, "update_action_state", "check") == "apply":
@@ -4679,22 +4795,28 @@ class MingSettings(Adw.ApplicationWindow):
 
 
 class MingSettingsApp(Adw.Application):
-    def __init__(self, initial_page=None):
-        super().__init__(application_id="uno.scallion.MingSettings")
-        self.initial_page = initial_page
+    def __init__(self):
+        super().__init__(application_id="uno.scallion.MingSettings", flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        self.initial_page = None
+
+    def do_command_line(self, command_line):
+        argv = list(command_line.get_arguments()[1:])
+        if len(argv) == 2 and argv[0] == "--page":
+            self.initial_page = argv[1]
+        self.activate()
+        self.initial_page = None
+        return 0
 
     def do_activate(self):
-        win = MingSettings(self, self.initial_page)
+        win = self.get_active_window()
+        if win is None:
+            win = MingSettings(self, self.initial_page)
+        elif self.initial_page:
+            win.navigate_to_page(PAGE_ALIASES.get(self.initial_page, self.initial_page))
         win.present()
 
 
 if __name__ == "__main__":
-    initial_page = None
-    argv = list(sys.argv[1:])
-    if "--page" in argv:
-        index = argv.index("--page")
-        if index + 1 < len(argv):
-            initial_page = argv[index + 1]
     Adw.init()
-    app = MingSettingsApp(initial_page)
-    app.run([sys.argv[0]])
+    app = MingSettingsApp()
+    app.run(sys.argv)

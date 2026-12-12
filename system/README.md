@@ -84,12 +84,15 @@ the default keyring during device approval.
 | Local request | Result |
 | --- | --- |
 | `GET /account` | `loggedIn` and optional `username`, `usage`, `models`, and `error` |
+| `GET /account-state` | Local sign-in state and an opaque per-broker revision for detecting credential changes |
 | `POST /login/start` | `deviceCode`, `userCode`, `verificationUrl`, `expiresIn`, and `interval` |
 | `POST /login/poll` with `{"deviceCode":"…"}` | `status` of `pending`, `slow_down`, `approved`, `denied`, or `expired` |
 | `POST /logout` | Clears the account's Secret Service entry and pending device login |
 | `POST /v1/chat/completions` | OpenAI-compatible JSON or streaming SSE |
 
-The main desktop process opens the verification URL in the browser. The broker
+Ming Settings opens the verification URL on Ming OS. Ming Tea and Papyrus read
+the shared account through the broker. On other desktop systems Ming Tea opens
+its own verification URL. The broker
 uses `https://sca-hub.cn` for device authorization and model requests. It stores
 the JWT in Secret Service and sends it only to the authenticated SCA endpoints.
 `getAccount()` reports expired credentials explicitly. With an unexpired

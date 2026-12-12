@@ -50,6 +50,15 @@ let creating = false;
 let currentWorkspaceActionId;
 let speech;
 let pendingAttachments = [];
+let sendingFiles;
+const previews = new Map();
+const visibleImages = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    visibleImages.unobserve(entry.target);
+    entry.target.loadThumbnail();
+  }
+}, {rootMargin: '160px'});
 let accountMetadata;
 let accountRequest;
 let selectedModel = 'auto';
@@ -92,6 +101,8 @@ function restoreAccount(id) {
   if (accountId === id) return;
   if (accountId) {
     cancelSpeech();
+    sendingFiles?.abort();
+    clearFilePreviews();
     $('archive-dialog').close();
     $('body').value = '';
   }
@@ -444,7 +455,10 @@ function updateComposer() {
   const session = activeSession || MAIN_SESSION_ID;
   const hostUnavailable = knownSessions.find(item => item.id === session)?.hostAvailable === false ||
     session === MAIN_SESSION_ID && hostState.state === 'ok' && !routingSummary(hostState).canSend;
-  $('send-button').disabled = (!$('body').value.trim() && !pendingAttachments.length) || !scaToken || !accountId || !session || hostUnavailable;
+  const hasFiles = pendingAttachments.length > 0;
+  $('send-button').disabled = (!$('body').value.trim() && !hasFiles) || !scaToken || !accountId || !session ||
+    Boolean(sendingFiles) || hostUnavailable && !hasFiles;
+  $('attachment-button').disabled = !scaToken || !accountId || Boolean(sendingFiles);
   $('stop-button').hidden = !activeRun(sessionMessages(session)) && !pendingMessages(session).length;
   const mic = $('mic-button');
   const recording = speech?.recorder?.state === 'recording';
@@ -465,38 +479,242 @@ function renderAttachments() {
       renderAttachments();
       updateComposer();
     });
+    remove.disabled = Boolean(sendingFiles);
     remove.setAttribute('aria-label', `移除附件 ${attachment.name}`);
     chip.append(remove);
     list.append(chip);
   });
 }
 
-async function addTextAttachments(files) {
+function addAttachments(files) {
   const selected = [...files];
-  const totalBytes = pendingAttachments.reduce((sum, item) => sum + item.size, 0) + selected.reduce((sum, file) => sum + file.size, 0);
-  const textFilesOnly = selected.every(file => /\.(txt|md|csv|json)$/iu.test(file.name));
-  if (!textFilesOnly) {
-    setNotice('目前支持 TXT、Markdown、CSV 和 JSON 文本附件。', true);
+  if (pendingAttachments.length + selected.length > 5 || selected.some(file => file.size < 1 || file.size > 50 * 1024 * 1024)) {
+    setNotice('附件最多 5 个，单个文件最大 50 MB，空文件无法发送。', true);
     return;
   }
-  if (pendingAttachments.length + selected.length > 5 || selected.some(file => file.size > 16 * 1024) || totalBytes > 32 * 1024) {
-    setNotice('附件最多 5 个，单个不超过 16 KB，合计不超过 32 KB。', true);
-    return;
-  }
-  try {
-    const attachments = await Promise.all(selected.map(async file => {
-      const name = file.name.replace(/[\\/\u0000-\u001f]/gu, '_').slice(0, 120) || '文本附件';
-      const text = await file.text();
-      if (text.includes('\u0000')) throw new Error('仅支持文本附件。');
-      return {name, size: file.size, text};
-    }));
-    pendingAttachments.push(...attachments);
+  pendingAttachments.push(...selected.map(file => ({
+    id: crypto.randomUUID(), file, size: file.size,
+    name: file.name.replace(/[\\/:*?"<>|\x00-\x1f\x7f]/gu, '_').slice(0, 178)
+      .replace(/^[. ]+|[. ]+$/gu, '') || '附件',
+  })));
+  renderAttachments();
+  updateComposer();
+}
+
+async function submitComposer() {
+  const composer = $('body');
+  const initialText = composer.value;
+  const body = initialText.trim() || '请查看附件。';
+  const sessionId = activeSession;
+  const epoch = accountEpoch;
+  const draft = pendingAttachments;
+  const modelId = selectedModel && selectedModel !== 'auto' ? selectedModel : undefined;
+  const abort = new AbortController();
+  const current = () => epoch === accountEpoch && sessionId === activeSession && !abort.signal.aborted;
+  if (draft.length) {
+    sendingFiles = abort;
     renderAttachments();
     updateComposer();
-    if (attachments.length) setNotice(`已添加 ${attachments.length} 个文本附件。`);
-  } catch (error) {
-    setNotice(error.message || '无法读取附件。', true);
+    setNotice('正在上传附件…');
   }
+  try {
+    const attachments = [];
+    for (const entry of draft) {
+      if (!entry.file) { attachments.push(entry); continue; }
+      const response = await fileRequest(attachmentPath(entry.id, sessionId), {
+        method: 'POST', body: entry.file, signal: abort.signal, headers: {
+          'Content-Type': entry.file.type || 'application/octet-stream',
+          'X-Ming-Filename': encodeURIComponent(entry.name), 'X-Ming-File-Size': String(entry.size),
+        },
+      });
+      const uploaded = await response.json();
+      if (uploaded.id !== entry.id || uploaded.size !== entry.size) throw new Error('附件上传回执无效，请重试。');
+      attachments.push(uploaded);
+    }
+    if (!current()) return;
+    pendingMessages(sessionId).push({client_msg_id: crypto.randomUUID(), body, attachments,
+      ...(modelId && {model_id: modelId}), created_at: Date.now()});
+    persist();
+    sendPending();
+    renderMessages();
+    setPetState('thinking', relayOnline ? '正在处理' : '等待运行主机', '消息已经保留在当前会话中。');
+    if (composer.value === initialText) composer.value = '';
+    pendingAttachments = [];
+    if (draft.length) setNotice(relayOnline ? '' : '附件已上传，等待运行主机连接。');
+  } catch (error) {
+    if (current()) setNotice(error.message || '附件未发出，请重试。', true);
+  } finally {
+    if (sendingFiles === abort) sendingFiles = undefined;
+    renderAttachments();
+    updateComposer();
+  }
+}
+
+function attachmentPath(id, sessionId, hostId) {
+  const query = new URLSearchParams({session_id: sessionId});
+  if (hostId) query.set('host_id', hostId);
+  return `/api/files/${encodeURIComponent(id)}?${query}`;
+}
+
+async function fileRequest(path, init = {}) {
+  const epoch = accountEpoch;
+  const target = await ensureHubTicket();
+  if (epoch !== accountEpoch) throw new Error('账户已切换。');
+  const response = await fetch(new URL(path, target.endpoint), {
+    ...init, headers: {Authorization: `Bearer ${target.token}`, ...init.headers}, cache: 'no-store', redirect: 'error',
+    signal: AbortSignal.any([AbortSignal.timeout(120_000), ...(init.signal ? [init.signal] : [])]),
+  });
+  if (epoch !== accountEpoch) {
+    await response.body?.cancel();
+    throw new Error('账户已切换。');
+  }
+  if (!response.ok) {
+    if (response.status === 401) hubTokenExpiresAt = 0;
+    const value = await response.json().catch(() => ({}));
+    throw new Error(value.message || '暂时无法访问附件，请稍后重试。');
+  }
+  return response;
+}
+
+async function downloadAttachment(file, sessionId, signal) {
+  const epoch = accountEpoch;
+  const response = await fileRequest(attachmentPath(file.id, sessionId, file.hostId), {signal});
+  const blob = await response.blob();
+  if (epoch !== accountEpoch) throw new Error('账户已切换。');
+  if (blob.size !== file.size) throw new Error('附件下载不完整，请重试。');
+  return blob;
+}
+
+function clearFilePreviews() {
+  $('file-dialog').close();
+  releaseFileDialog();
+  visibleImages.disconnect();
+  for (const preview of previews.values()) {
+    preview.abort.abort();
+    if (preview.url) URL.revokeObjectURL(preview.url);
+  }
+  previews.clear();
+}
+
+async function loadThumbnail(image, file, sessionId) {
+  if (!image.isConnected || !accountId || file.size > 5 * 1024 * 1024) return;
+  const key = `${sessionId}:${file.id}`;
+  let cached = previews.get(key);
+  if (!cached) {
+    const abort = new AbortController();
+    const entry = {abort};
+    entry.done = downloadAttachment(file, sessionId, abort.signal).then(blob => {
+      if (previews.get(key) === entry && blob.type === file.mimeType) entry.url = URL.createObjectURL(blob);
+    }).catch(() => {
+      if (previews.get(key) === entry) previews.delete(key);
+    });
+    previews.set(key, entry);
+    cached = entry;
+    if (previews.size > 12) {
+      const [oldKey, old] = previews.entries().next().value;
+      previews.delete(oldKey);
+      old.abort.abort();
+      if (old.url) URL.revokeObjectURL(old.url);
+    }
+  }
+  await cached.done;
+  if (image.isConnected && cached.url) {
+    image.src = cached.url;
+    image.hidden = false;
+  }
+}
+
+let filePreview;
+function releaseFileDialog() {
+  filePreview?.abort.abort();
+  if (filePreview?.url) URL.revokeObjectURL(filePreview.url);
+  filePreview = undefined;
+  $('file-preview').replaceChildren();
+  $('file-preview-download').removeAttribute('href');
+}
+
+async function openAttachment(file, sessionId, download = false) {
+  const epoch = accountEpoch;
+  const dialog = $('file-dialog');
+  const view = $('file-preview');
+  const link = $('file-preview-download');
+  const status = $('file-preview-status');
+  releaseFileDialog();
+  const current = {abort: new AbortController()};
+  filePreview = current;
+  $('file-title').textContent = file.name;
+  link.hidden = true;
+  status.textContent = '正在读取附件…';
+  if (!dialog.open) dialog.showModal();
+  try {
+    const blob = await downloadAttachment(file, sessionId, current.abort.signal);
+    if (filePreview !== current || epoch !== accountEpoch || !dialog.open) return;
+    current.url = URL.createObjectURL(blob);
+    link.href = current.url;
+    link.download = file.name;
+    link.hidden = false;
+    status.textContent = '';
+    if (download) { link.click(); return; }
+    if (previewableImage(file) && blob.type === file.mimeType) {
+      const image = node('img');
+      image.src = current.url;
+      image.alt = file.name;
+      view.append(image);
+    } else if (previewableVideo(file) && blob.type === file.mimeType) {
+      const video = node('video');
+      video.src = current.url;
+      video.controls = true;
+      video.playsInline = true;
+      video.preload = 'metadata';
+      video.addEventListener('error', () => { status.textContent = '此浏览器无法播放该视频，可以下载原文件。'; });
+      view.append(video);
+    } else if (file.mimeType === 'application/pdf' && blob.type === 'application/pdf' &&
+        navigator.pdfViewerEnabled && (await blob.slice(0, 5).text()) === '%PDF-') {
+      if (filePreview !== current || epoch !== accountEpoch || !dialog.open) return;
+      const pdf = node('iframe');
+      pdf.src = current.url;
+      pdf.title = file.name;
+      view.append(pdf);
+    } else {
+      status.textContent = '可以下载后使用设备上的应用打开。';
+    }
+  } catch (error) {
+    if (filePreview === current && epoch === accountEpoch && dialog.open) status.textContent = error.message || '附件读取失败。';
+  }
+}
+
+const previewableImage = file => ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif'].includes(file.mimeType);
+const previewableVideo = file => ['video/mp4', 'video/webm', 'video/quicktime'].includes(file.mimeType);
+
+function attachmentCard(file, sessionId, showLibrary = true) {
+  const card = node('div', 'file-card');
+  const media = previewableImage(file) || previewableVideo(file) || file.mimeType === 'application/pdf';
+  const label = node('div', 'file-label');
+  const size = file.size >= 1024 * 1024 ? (file.size / (1024 * 1024)).toFixed(1) + ' MB' :
+    file.size >= 1024 ? (file.size / 1024).toFixed(1) + ' KB' : file.size + ' B';
+  label.append(node('strong', '', file.name), node('span', 'page-caption', size));
+  const actions = node('div', 'file-actions');
+  if (previewableImage(file) && file.size <= 5 * 1024 * 1024) {
+    const image = node('img', 'file-thumbnail');
+    image.alt = '';
+    image.hidden = true;
+    const thumbnail = button('', () => void openAttachment(file, sessionId), 'file-thumbnail-button');
+    thumbnail.setAttribute('aria-label', `预览 ${file.name}`);
+    thumbnail.append(image);
+    thumbnail.loadThumbnail = () => void loadThumbnail(image, file, sessionId);
+    visibleImages.observe(thumbnail);
+    actions.append(thumbnail);
+  }
+  if (media) actions.append(button(previewableVideo(file) ? '播放' : '预览', () => void openAttachment(file, sessionId)));
+  actions.append(button('下载', () => void openAttachment(file, sessionId, true)));
+  if (showLibrary) actions.append(button('在资源库查看', async () => {
+    page = 'resources';
+    renderPage();
+    await refreshWorkspace();
+    if (page === 'resources') document.getElementById('resource-' + file.id)?.scrollIntoView({block: 'center'});
+  }));
+  card.append(label, actions);
+  return card;
 }
 
 function stopSpeechTracks(recording) {
@@ -772,6 +990,7 @@ function renderMessages() {
   const target = $('messages');
   const viewport = $('chat-view');
   const follow = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 120;
+  visibleImages.disconnect();
   target.replaceChildren();
   const records = sessionMessages();
   const rows = conversationRows(records, pendingMessages());
@@ -791,7 +1010,9 @@ function renderMessages() {
     if (item.messageId && accountId && item.runId !== running) {
       meta.append(button('存入资源库', () => void workspaceAction('resource.save', {sessionId: activeSession, messageId: item.messageId}), 'message-action'));
     }
-    main.append(meta, node('div', 'message-body', item.text));
+    main.append(meta);
+    if (item.text) main.append(node('div', 'message-body', item.text));
+    for (const file of item.attachments || []) main.append(attachmentCard(file, activeSession));
     if (item.goalProposal) main.append(goalProposalCard(item.goalProposal));
     article.append(avatar, main);
     target.append(article);
@@ -1091,6 +1312,9 @@ function renderCollection(parent) {
       act('立即执行', 'idea.accept', {mode: 'run'});
       act('加入目标', 'idea.accept', {mode: 'goal'});
       act('忽略', 'idea.dismiss');
+    } else if (page === 'resources' && item.attachment && item.sourceSessionId) {
+      card.id = 'resource-' + item.attachment.id;
+      card.append(attachmentCard(item.attachment, item.sourceSessionId, false));
     } else if (page === 'resources' && item.id) {
       act(item.pinned ? '取消置顶' : '置顶', 'resource.pin', {pinned: !item.pinned});
     } else if (page === 'goals' && item.status === 'proposed') {
@@ -1214,6 +1438,7 @@ function sendPending() {
       client_msg_id: item.client_msg_id,
       body: item.body,
       ...(modelId ? {model_id: modelId} : {}),
+      ...(item.attachments?.length ? {attachments: item.attachments.map(file => file.id)} : {}),
     }));
   }
 }
@@ -1280,9 +1505,9 @@ async function connect() {
         if (sessionId === MAIN_SESSION_ID || hostState.state === 'ok') void refreshHosts();
         setConnectionState(onlineLabel(), true);
       } else if (value.type === 'error') {
-        if (value.code === 'host_unavailable') {
+        if (value.code === 'host_unavailable' || value.code === 'invalid_attachment') {
           const session = knownSessions.find(item => item.id === sessionId);
-          if (session) session.hostAvailable = false;
+          if (session && value.code === 'host_unavailable') session.hostAvailable = false;
           if (sessionId === MAIN_SESSION_ID) void refreshHosts();
           const pending = pendingMessages(sessionId);
           const rejected = pending.findIndex(item => item.client_msg_id === value.client_msg_id);
@@ -1290,6 +1515,8 @@ async function connect() {
             const [item] = pending.splice(rejected, 1);
             const composer = $('body');
             composer.value = [composer.value, item.body].filter(Boolean).join('\n');
+            pendingAttachments.push(...(item.attachments || []).filter(file => !pendingAttachments.some(item => item.id === file.id)));
+            renderAttachments();
           }
           persist();
           renderMessages();
@@ -1371,6 +1598,7 @@ function selectSession(id) {
   page = 'chat';
   if (targetId === activeSession) { renderPage(); closeMobilePanels(); return; }
   cancelSpeech();
+  sendingFiles?.abort();
   pendingAttachments = [];
   renderAttachments();
   activeSession = targetId;
@@ -1392,6 +1620,10 @@ async function createSession() {
 }
 function logout() {
   cancelSpeech();
+  sendingFiles?.abort();
+  pendingAttachments = [];
+  clearFilePreviews();
+  renderAttachments();
   $('archive-dialog').close();
   $('body').value = '';
   connectionEpoch++;
@@ -1538,30 +1770,16 @@ window.addEventListener('resize', syncPetDock, {passive: true});
 $('body').addEventListener('input', updateComposer);
 $('attachment-button').addEventListener('click', () => $('attachment-input').click());
 $('attachment-input').addEventListener('change', event => {
-  void addTextAttachments(event.currentTarget.files);
+  addAttachments(event.currentTarget.files);
   event.currentTarget.value = '';
+});
+$('file-dialog').addEventListener('close', () => {
+  if (!$('file-dialog').open) releaseFileDialog();
 });
 $('mic-button').addEventListener('click', () => void recordSpeech());
 $('send').addEventListener('submit', event => {
   event.preventDefault();
-  const text = $('body').value.trim();
-  if ((!text && !pendingAttachments.length) || $('send-button').disabled) return;
-  const body = pendingAttachments.length
-    ? `${text ? `${text}\n\n` : ''}请参考以下文本附件内容：\n\n${pendingAttachments.map(item => `--- ${item.name} ---\n${item.text}`).join('\n\n')}`
-    : text;
-  const item = {
-    client_msg_id: crypto.randomUUID(),
-    body,
-    ...(selectedModel && selectedModel !== 'auto' ? {model_id: selectedModel} : {}),
-    created_at: Date.now(),
-  };
-  pendingMessages().push(item);
-  persist(); sendPending(); renderMessages();
-  setPetState('thinking', relayOnline ? '正在处理' : '等待运行主机', '消息已经保留在当前会话中。');
-  $('body').value = '';
-  pendingAttachments = [];
-  renderAttachments();
-  updateComposer();
+  if (!$('send-button').disabled) void submitComposer();
 });
 $('stop-button').addEventListener('click', () => {
   const runId = activeRun(sessionMessages());

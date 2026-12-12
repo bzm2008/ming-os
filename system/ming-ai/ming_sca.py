@@ -4,6 +4,7 @@ import asyncio
 import base64
 import concurrent.futures
 import ctypes
+import hmac
 import sys
 import fcntl
 import json
@@ -405,6 +406,9 @@ class ScaBroker:
         self.poll_task = None
         self.lookup_task = None
         self.rejected_token = None
+        self.account_state_key = os.urandom(32)
+        self.account_requests = {}
+        self.account_generation = 0
         self.metadata = None
         self.metadata_until = 0
         self.runner = None
@@ -489,6 +493,7 @@ class ScaBroker:
         routes = {
             ("GET", "/account"): self.account,
             ("GET", "/account?refresh=1"): self.account,
+            ("GET", "/account-state"): self.account_state,
             ("POST", "/login/start"): self.start_login,
             ("POST", "/login/poll"): self.poll_login,
             ("POST", "/logout"): self.logout,
@@ -520,6 +525,7 @@ class ScaBroker:
         except Exception:
             result = error_response(BrokerError("server", 502))
         finally:
+            self.account_requests.pop(asyncio.current_task(), None)
             self.active -= 1
             self.last_activity = time.monotonic()
         result.force_close()
@@ -588,7 +594,8 @@ class ScaBroker:
             except (ValueError, BrokerError) as error:
                 raise BrokerError("server", 502) from error
 
-    async def credentials(self):
+    async def credentials(self, request=None):
+        generation = self.account_generation
         if self.lookup_task is None or self.lookup_task.done():
             self.lookup_task = asyncio.create_task(self.keyring.lookup())
             self.lookup_task.add_done_callback(finish_task)
@@ -601,17 +608,44 @@ class ScaBroker:
             if asyncio.current_task().cancelling():
                 raise
             raise BrokerError("keyring", 503) from None
+        if generation != self.account_generation:
+            raise BrokerError("conflict", 409)
         if entry is None:
             raise BrokerError("auth", 401)
         token = entry.get("token") if isinstance(entry, dict) else None
         check_token(token)
         if token == self.rejected_token:
             raise BrokerError("expired", 401)
+        if request is not None:
+            self.account_requests[asyncio.current_task()] = (token, request.transport)
         return token, display_text(entry.get("username"), 256)
+
+    def cancel_account_requests(self, except_token=None):
+        self.account_generation += 1
+        for task, (token, transport) in self.account_requests.items():
+            if token == except_token:
+                continue
+            if transport is not None:
+                transport.abort()
+            task.cancel()
+
+    async def account_state(self, _request):
+        try:
+            token, username = await self.credentials()
+        except BrokerError as error:
+            result = {"loggedIn": False}
+            if error.code != "auth":
+                result["error"] = error.code
+        else:
+            result = {"loggedIn": True, "revision": hmac.digest(
+                self.account_state_key, token.encode("ascii"), "sha256").hex()}
+            if username:
+                result["username"] = username
+        return web.json_response(result, headers={"Cache-Control": "no-store"})
 
     async def account(self, request):
         try:
-            token, username = await self.credentials()
+            token, username = await self.credentials(request)
         except BrokerError as error:
             result = {"loggedIn": False}
             if error.code != "auth":
@@ -659,7 +693,7 @@ class ScaBroker:
         return web.json_response(result, headers={"Cache-Control": "no-store"})
 
     async def speech(self, request):
-        token, _ = await self.credentials()
+        token, _ = await self.credentials(request)
         if request.content_type not in SPEECH_TYPES:
             raise BrokerError("bad_request", 415)
         data = await load_body(request.content, 1024 * 1024)
@@ -689,7 +723,7 @@ class ScaBroker:
         except (ValueError, RecursionError) as error:
             raise BrokerError("bad_request", 400) from error
 
-        token, _ = await self.credentials()
+        token, _ = await self.credentials(request)
         self.metadata_until = 0
         async with self.upstream("POST", "/api/ai-assistant/search", token=token, payload=search_request,
                                  timeout=SEARCH_TIMEOUT) as response:
@@ -701,7 +735,7 @@ class ScaBroker:
         return web.json_response(public_search(result, search_request), headers={"Cache-Control": "no-store"})
 
     async def im_session(self, request):
-        token, _ = await self.credentials()
+        token, _ = await self.credentials(request)
         role = "connect" if request.raw_path == "/im/connect-session" else "relay"
         payload = {"role": role}
         if self.host_proof and role == "relay":
@@ -800,6 +834,7 @@ class ScaBroker:
             username = display_text(user.get("username"), 256) if isinstance(user, dict) else None
             await self.cancel_lookup()
             await self.keyring.store({"token": token, **({"username": username} if username else {})})
+            self.cancel_account_requests(except_token=token)
             self.rejected_token = self.metadata = None
             return {"status": "approved", **({"username": username} if username else {})}
 
@@ -813,6 +848,7 @@ class ScaBroker:
             self.login = None
             await self.cancel_lookup()
             await self.keyring.clear()
+            self.cancel_account_requests()
             self.metadata = self.rejected_token = None
         return web.json_response({"loggedIn": False}, headers={"Cache-Control": "no-store"})
 
@@ -834,7 +870,7 @@ class ScaBroker:
             except (ValueError, RecursionError) as error:
                 raise BrokerError("bad_request", 400) from error
 
-            token, _ = await self.credentials()
+            token, _ = await self.credentials(request)
             cached = self.metadata[1] if self.metadata and self.metadata[0] == token else {}
             if (payload["model"] == "auto" and cached.get("plan", {}).get("key") == "free"
                     and any(model.get("id") == "free" for model in cached.get("models", []))):

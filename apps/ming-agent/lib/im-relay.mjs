@@ -1,11 +1,12 @@
 import { EventEmitter } from 'node:events';
-import { randomUUID, createHash } from 'node:crypto';
-import { closeSync, openSync, lstatSync } from 'node:fs';
+import { randomUUID, randomBytes, createHash } from 'node:crypto';
+import { closeSync, createReadStream, openSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { desktopDirectory, desktopId } from './state.mjs';
 import { isPrivateFile } from './private-path.mjs';
 import { getAccount, getImSession } from './sca-account.mjs';
+import { chatFileCount, normalizeChatFile } from './chat-files.mjs';
 
 const remoteId = /^[A-Za-z0-9_-]{1,160}$/u;
 const syncBudget = 1536 * 1024;
@@ -41,10 +42,12 @@ export class ImRelayStore {
       CREATE TABLE IF NOT EXISTS commands (user_id TEXT NOT NULL,id TEXT NOT NULL,
         status TEXT NOT NULL,error TEXT,PRIMARY KEY(user_id,id));`);
     this.db.prepare('INSERT OR IGNORE INTO metadata VALUES(?,?)').run('host_id', hostId);
+    this.db.prepare('INSERT OR IGNORE INTO metadata VALUES(?,?)').run('host_file_key', randomBytes(32).toString('hex'));
   }
   get(key) { return this.db.prepare('SELECT value FROM metadata WHERE key=?').get(key)?.value; }
   set(key, value) { this.db.prepare('INSERT INTO metadata VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, value); }
   get hostId() { return this.get('host_id'); }
+  get hostKey() { return this.get('host_file_key'); }
   owned(userId) { return this.db.prepare('SELECT * FROM mappings WHERE user_id=?').all(userId); }
   bind(userId, remote, local) {
     this.db.prepare('INSERT OR IGNORE INTO mappings(user_id,remote_id,local_id) VALUES(?,?,?)').run(userId, remote, local);
@@ -76,12 +79,14 @@ export class ImRelayStore {
 export class DesktopImRelay extends EventEmitter {
   constructor(controller, {store = new ImRelayStore(), ticket = getImSession, fetch = globalThis.fetch,
     workspaceSnapshot = () => ({feed: {editions: [], preferences: {prompt: ''}}, ideas: [], resources: []}),
-    workspaceAction, account = getAccount, onIdentity = async () => {}, mainSessionId, interval = 1500} = {}) {
+    workspaceAction, account = getAccount, onIdentity = async () => {}, beforeSync, mainSessionId, interval = 1500} = {}) {
     super();
-    Object.assign(this, {controller, store, ticket, fetch, workspaceSnapshot, workspaceAction, account, onIdentity, mainSessionId, interval});
+    Object.assign(this, {controller, store, ticket, fetch, workspaceSnapshot, workspaceAction, account, onIdentity,
+      beforeSync, mainSessionId, interval});
     this.acks = [];
     this.closed = false;
     this.epoch = 0;
+    this.fileReady = undefined;
   }
 
   start() {
@@ -105,6 +110,10 @@ export class DesktopImRelay extends EventEmitter {
     const epoch = this.epoch;
     const current = () => !this.closed && epoch === this.epoch;
     try {
+      if (this.beforeSync) {
+        await this.beforeSync();
+        if (!current()) return;
+      }
       if (!this.session || Date.now() >= this.session.expiresAt - 30_000) {
         const next = await this.ticket();
         if (!current()) return;
@@ -113,7 +122,10 @@ export class DesktopImRelay extends EventEmitter {
             !['https:', 'http:'].includes(target.protocol) || target.protocol === 'http:' && !['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname) ||
             typeof next.token !== 'string' || !next.token || !remoteId.test(String(next.userId)) ||
             !Number.isFinite(next.expiresIn) || next.expiresIn < 1) throw new Error('远程工作区地址无效。');
-        if (this.session?.userId !== next.userId) this.acks = [];
+        if (this.session?.userId !== next.userId || this.session?.hubUrl !== next.hubUrl) {
+          this.acks = [];
+          this.fileReady = undefined;
+        }
         this.session = {...next, expiresAt: Date.now() + Math.min(300, next.expiresIn) * 1000};
         await this.onIdentity(next.userId);
         if (!current()) return;
@@ -137,7 +149,8 @@ export class DesktopImRelay extends EventEmitter {
       if (!current()) return;
       const sentAcks = this.acks.slice(0, 100);
       const events = [];
-      const envelope = {hostId: this.store.hostId, sessions, events, workspace, acks: sentAcks};
+      this.requestAbort = new AbortController();
+      const envelope = {hostId: this.store.hostId, hostKey: this.store.hostKey, sessions, events, workspace, acks: sentAcks};
       let bytes = Buffer.byteLength(JSON.stringify(envelope));
       const eventOffset = (this.eventOffset || 0) % Math.max(batch.length, 1);
       const eventOrder = [...batch.slice(eventOffset), ...batch.slice(0, eventOffset)];
@@ -147,6 +160,23 @@ export class DesktopImRelay extends EventEmitter {
           const remote = {...event, sessionId: item.remote_id};
           const eventBytes = Buffer.byteLength(JSON.stringify(remote)) + 1;
           if (bytes + eventBytes > syncBudget && events.length) break;
+          if (event.kind === 'file' || event.attachments?.length) {
+            if (!this.fileReady) {
+              // Keep the cursor at the first file so an upgraded Hub can catch up.
+              // Existing clients can still run remote commands and sync other sessions.
+              break;
+            }
+            const files = event.kind === 'file' ? [event.attachment] : event.attachments;
+            try {
+              if (!event.clientMsgId) {
+                for (const file of files) await this.uploadFile(item, file);
+              }
+            } catch {
+              // Retry this event before advancing the session cursor. Heartbeats still continue.
+              break;
+            }
+            if (!current()) return;
+          }
           events.push(remote);
           bytes += eventBytes;
         }
@@ -154,7 +184,7 @@ export class DesktopImRelay extends EventEmitter {
       const response = await this.fetch(new URL('/api/relay/sync', this.session.hubUrl), {
         method: 'POST', headers: {Authorization: `Bearer ${this.session.token}`, 'content-type': 'application/json'},
         body: JSON.stringify(envelope),
-        signal: AbortSignal.any([(this.requestAbort = new AbortController()).signal, AbortSignal.timeout(15_000)]), redirect: 'error',
+        signal: AbortSignal.any([this.requestAbort.signal, AbortSignal.timeout(15_000)]), redirect: 'error',
       });
       if (!response.ok) {
         await response.body?.cancel();
@@ -163,6 +193,7 @@ export class DesktopImRelay extends EventEmitter {
       }
       const result = await response.json();
       if (!current()) return;
+      this.fileReady = result.attachmentStorage === true;
       this.sessionOffset = start + batch.length;
       this.eventOffset = eventOffset + 1;
       for (const event of events) this.store.cursor(userId, event.sessionId, event.seq);
@@ -180,6 +211,45 @@ export class DesktopImRelay extends EventEmitter {
       this.requestAbort = undefined;
       this.busy = false;
     }
+  }
+
+  fileRequest(sessionId, id, {method = 'GET', headers = {}, body} = {}) {
+    const url = new URL('/api/files/' + id, this.session.hubUrl);
+    url.searchParams.set('session_id', sessionId);
+    url.searchParams.set('host_id', this.store.hostId);
+    const signals = [AbortSignal.timeout(120_000)];
+    if (this.requestAbort) signals.push(this.requestAbort.signal);
+    return this.fetch(url, {method, ...(body ? {body, duplex: 'half'} : {}),
+      headers: {Authorization: `Bearer ${this.session.token}`, 'X-Ming-Host-Key': this.store.hostKey, ...headers},
+      redirect: 'error', signal: AbortSignal.any(signals)});
+  }
+
+  async uploadFile(mapping, file) {
+    const {metadata, path} = await this.controller.files.get(mapping.local_id, file.id);
+    const response = await this.fileRequest(mapping.remote_id, metadata.id, {method: 'POST',
+      headers: {'Content-Type': metadata.mimeType, 'Content-Length': String(metadata.size),
+        'X-Ming-Filename': encodeURIComponent(metadata.name), 'X-Ming-File-Size': String(metadata.size)},
+      body: createReadStream(path)});
+    await response.body?.cancel();
+    if (!response.ok) throw new Error('云端附件尚未同步。');
+  }
+
+  async receiveFiles(mapping, files) {
+    if (!Array.isArray(files) || files.length > chatFileCount) throw new Error('附件列表无效。');
+    const received = [];
+    for (const file of files) {
+      const metadata = normalizeChatFile(file);
+      received.push(await this.controller.files.receive(mapping.local_id, metadata, async () => {
+        const response = await this.fileRequest(mapping.remote_id, metadata.id);
+        const length = response.headers.get('content-length');
+        if (!response.ok || !response.body || length !== null && Number(length) !== metadata.size) {
+          await response.body?.cancel();
+          throw new Error('无法从云端读取附件，请重新发送。');
+        }
+        return response.body;
+      }, this.requestAbort?.signal));
+    }
+    return received;
   }
 
   async execute(userId, command) {
@@ -217,7 +287,9 @@ export class DesktopImRelay extends EventEmitter {
               throw new Error('所选模型在主站暂不可用，请刷新模型列表后重新发送。');
             }
           }
-          this.controller.send(mapping.local_id, command.text, {dispatchId: `im:${identity}:${command.id}`, modelId});
+          const attachments = command.attachments ? await this.receiveFiles(mapping, command.attachments) : undefined;
+          this.requestAbort?.signal.throwIfAborted();
+          this.controller.send(mapping.local_id, command.text, {dispatchId: `im:${identity}:${command.id}`, modelId, attachments});
         } else if (command.kind === 'stop') {
           this.controller.stop(mapping.local_id, command.runId);
         } else throw new Error('远程操作无效。');
@@ -231,7 +303,7 @@ export class DesktopImRelay extends EventEmitter {
     }
   }
 
-  invalidate() { this.epoch++; this.requestAbort?.abort(); this.session = undefined; this.acks = []; }
+  invalidate() { this.epoch++; this.requestAbort?.abort(); this.session = undefined; this.acks = []; this.fileReady = undefined; }
   async close() {
     this.closed = true;
     this.invalidate();

@@ -27,7 +27,8 @@ data class MingMessage(
     val id: String,
     val sender: String,
     val text: String,
-    val clientMessageId: String?
+    val clientMessageId: String?,
+    val files: List<MingFile> = emptyList()
 )
 
 data class MingSession(val id: String, val title: String)
@@ -152,8 +153,8 @@ internal class MingImClient(
         listener.onState("已断开")
     }
 
-    fun sendText(text: String, modelId: String = "auto"): String? {
-        val body = text.trim()
+    fun sendText(text: String, modelId: String = "auto", files: List<MingFile> = emptyList()): String? {
+        val body = text.trim().ifEmpty { if (files.isEmpty()) "" else "请查看这些附件。" }
         if (body.isEmpty()) return null
         if (body.length > 16_000) {
             listener.onError("消息过长，请分开发送")
@@ -166,6 +167,7 @@ internal class MingImClient(
             put("kind", "text")
             put("body", body)
             if (modelId.isNotBlank() && modelId != "auto") put("model_id", modelId)
+            if (files.isNotEmpty()) put("attachments", JSONArray(files.map { it.id }))
         }
         flushPending()
         return clientMessageId
@@ -203,7 +205,7 @@ internal class MingImClient(
             "error" -> {
                 val reason = value.optString("message", "服务端错误")
                 val id = value.optString("client_msg_id")
-                val rejected = if (value.optString("code") == "host_unavailable") pending.remove(id) else null
+                val rejected = if (value.optString("code") in setOf("host_unavailable", "invalid_attachment")) pending.remove(id) else null
                 if (rejected != null) listener.onMessageRejected(id, rejected.getString("body"), reason)
                 else listener.onError(reason)
             }
@@ -226,7 +228,8 @@ internal class MingImClient(
         val text = body?.optString("text") ?: value.optString("body")
         if (text.isBlank()) return
         val sender = value.optJSONObject("sender")?.optString("kind", "assistant") ?: "assistant"
-        listener.onMessage(MingMessage(seq, clientId ?: value.optString("msg_id"), sender, text, clientId))
+        listener.onMessage(MingMessage(seq, clientId ?: value.optString("msg_id"), sender, text, clientId,
+            MingFile.parseList(body?.optJSONArray("attachments"))))
     }
 
     private fun acceptRuntime(seq: Long, event: JSONObject) {
@@ -236,7 +239,11 @@ internal class MingImClient(
             "user" -> {
                 val clientId = event.optString("clientMsgId").takeUnless { it.isBlank() || it == "null" }
                 clientId?.let { pending.remove(it) }
-                listener.onMessage(MingMessage(seq, clientId ?: event.optString("messageId", "user-$seq"), "user", event.optString("text"), clientId))
+                listener.onMessage(MingMessage(seq, clientId ?: event.optString("messageId", "user-$seq"), "user", event.optString("text"), clientId,
+                    MingFile.parseList(event.optJSONArray("attachments"))))
+            }
+            "file" -> MingFile.parse(event.optJSONObject("attachment"))?.let {
+                listener.onMessage(MingMessage(seq, "file-$seq", "assistant", "", null, listOf(it)))
             }
             "text" -> {
                 val text = conversation.append(runId, event.optString("text")) ?: return

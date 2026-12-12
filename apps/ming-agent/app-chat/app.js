@@ -16,7 +16,7 @@ const ui = {
   title: byId('session-title'), sessionStatus: byId('session-status'), message: byId('message'),
   composer: byId('composer'), send: byId('send-button'), stop: byId('stop-button'), working: byId('working'),
   notice: byId('notice'), live: byId('live'), font: byId('font-button'), mic: byId('mic-button'),
-  attach: byId('attach-button'), attachmentInput: byId('attachment-input'), attachments: byId('composer-attachments'), feedQuote: byId('feed-quote'),
+  attach: byId('attach-button'), attachments: byId('composer-attachments'), feedQuote: byId('feed-quote'),
   account: byId('account-dialog'), accountButton: byId('account-button'), accountLabel: byId('account-label'),
   accountCaption: byId('account-caption'), accountContent: byId('account-content'), accountStatus: byId('account-status'),
 };
@@ -71,6 +71,7 @@ let historyError = '';
 let paintPending = false;
 let sidebarOpen = false;
 let account = null;
+let accountRequest = 0;
 let login = null;
 let accountBusy = false;
 let scrollMode = 'tail';
@@ -86,6 +87,7 @@ let recorderChunks = [];
 let recorderTimer;
 let recorderOpening = false;
 let composerAttachments = [];
+const attachmentDrafts = new Map();
 let archivedIdeas = null;
 let settings = null;
 let feedSnapshot = null;
@@ -261,6 +263,9 @@ async function selectSession(id, { focus = false } = {}) {
   saveDraft();
   if (activeId && destination === 'chat' && !ui.scroll.hidden) scrollPositions.set(activeId, ui.scroll.scrollTop);
   activeId = id;
+  if (!attachmentDrafts.has(id)) attachmentDrafts.set(id, []);
+  composerAttachments = attachmentDrafts.get(id);
+  paintComposerAttachments();
   loading = Boolean(id);
   loadError = '';
   for (const row of rendered.values()) row.destroy?.();
@@ -342,32 +347,19 @@ function paintComposerAttachments() {
   }
 }
 
-async function addComposerAttachments(files) {
-  const accepted = [];
-  let totalBytes = composerAttachments.reduce((total, file) => total + file.bytes, 0);
-  for (const file of files) {
-    if (file.size > 16_384) {
-      setNotice(ui.notice, `${file.name} 超过 16 KB，暂时不能作为文本附件添加。`, true);
-      continue;
-    }
-    try {
-      const content = await file.text();
-      const bytes = new TextEncoder().encode(content).byteLength;
-      if (bytes > 16_384 || totalBytes + bytes > 32_768) {
-        setNotice(ui.notice, '文本附件总大小不能超过 32 KB。', true);
-        continue;
-      }
-      totalBytes += bytes;
-      accepted.push({name: file.name, content, bytes});
-    } catch {
-      setNotice(ui.notice, `无法读取附件 ${file.name}。`, true);
-    }
-  }
-  if (accepted.length) {
-    composerAttachments.push(...accepted);
-    setNotice(ui.notice, '附件已添加，发送时会作为文本内容提供给铭荼。');
+async function addComposerAttachments() {
+  if (!activeId || !api?.selectFiles || ui.attach.disabled) return;
+  const files = composerAttachments;
+  if (files.length >= 5) return setNotice(ui.notice, '每条消息最多添加 5 个附件。', true);
+  ui.attach.disabled = true;
+  try {
+    files.push(...await api.selectFiles(activeId, 5 - files.length));
     paintComposerAttachments();
     updateComposer();
+  } catch (error) {
+    setNotice(ui.notice, messageOf(error), true);
+  } finally {
+    ui.attach.disabled = false;
   }
 }
 
@@ -501,9 +493,9 @@ function hostSection() {
 
 async function sendMessage() {
   const prompt = ui.message.value.trim();
-  const attachmentContext = composerAttachments.map(file => `\n\n[附件：${file.name}]\n${file.content}`).join('');
-  const text = [prompt || (attachmentContext ? '请阅读并处理以下附件。' : ''), attachmentContext.trimStart()]
-    .filter(Boolean).join('\n\n');
+  const files = composerAttachments;
+  const attachments = files.map(file => file.id);
+  const text = prompt || (attachments.length ? '请查看这些附件。' : '');
   if (!api || !text || loading || pendingSends.has(activeId)) return;
   const id = activeId;
   if (!id || id !== activeId || loadError) return;
@@ -517,9 +509,9 @@ async function sendMessage() {
   setNotice(ui.notice);
   paintChat();
   try {
-    const result = await api.send(id, text, feedQuote ? { replyToTarget: feedQuote } : {});
+    const result = await api.send(id, text, {attachments, ...(feedQuote ? {replyToTarget: feedQuote} : {})});
     if (result === false) throw new Error('服务拒绝了发送请求。');
-    composerAttachments = [];
+    for (const file of [...files]) if (attachments.includes(file.id)) files.splice(files.indexOf(file), 1);
     paintComposerAttachments();
     feedQuote = null;
     paintFeedQuote();
@@ -599,10 +591,12 @@ function messageNode(item) {
     actions.append(button('text-button', '设为目标', () => editGoal({ sourceSessionId: item.sessionId, sourceMessageId: id })));
   }
   const column = element('div', 'message-column');
+  const files = element('div', 'message-files');
   const queueBadge = element('span', 'message-queue-status');
   queueBadge.hidden = true;
   body.remove();
-  column.append(body, queueBadge, actions);
+  column.append(body, files, queueBadge, actions);
+  files.append(...(item.attachments ?? []).map(file => chatFileCard(item.sessionId, file)));
   row.append(column);
   return {
     node: row,
@@ -854,7 +848,44 @@ function returnedNode(item) {
   return { node, update: next => putText(text, next.text ?? '') };
 }
 
+function chatFileCard(sessionId, file) {
+  const card = element('div', 'chat-file-card');
+  if (/^(image|video)\//u.test(file.mimeType)) {
+    const media = document.createElement(file.mimeType.startsWith('image/') ? 'img' : 'video');
+    media.src = `/media/${encodeURIComponent(sessionId)}/${encodeURIComponent(file.id)}`;
+    if (media.tagName === 'IMG') {
+      media.loading = 'lazy';
+      media.alt = file.name;
+    } else {
+      media.controls = true;
+      media.preload = 'none';
+      media.setAttribute('aria-label', file.name);
+    }
+    card.append(media);
+  }
+  card.append(element('strong', 'chat-file-name', file.name),
+    element('span', 'chat-file-size', new Intl.NumberFormat('zh-CN', {style: 'unit', unit: 'kilobyte', maximumFractionDigits: 1}).format(file.size / 1024)));
+  const actions = element('div', 'chat-file-actions');
+  const action = (label, method) => button('text-button', label, async () => {
+    try { await api.fileAction(sessionId, file.id, method); }
+    catch (error) { setNotice(ui.notice, messageOf(error), true); }
+  });
+  const library = button('text-button', '在资源库查看', async () => {
+    try {
+      const saved = await api.fileAction(sessionId, file.id, 'library');
+      libraryQuery = saved.name;
+      librarySection = 'search';
+      setDestination('resources', true);
+    } catch (error) { setNotice(ui.notice, messageOf(error), true); }
+  });
+  if (file.mimeType === 'application/pdf') actions.append(action('预览 PDF', 'open'));
+  actions.append(action('下载', 'save'), library);
+  card.append(actions);
+  return card;
+}
+
 const messageRenderers = { user: messageNode, text: messageNode, tool: activityNode, approval: activityNode, task: taskNode,
+  file: item => ({node: chatFileCard(item.sessionId, item.attachment), update() {}}),
   artifact: artifactNode, note: returnedNode, 'goal-proposal': goalProposalNode };
 
 function placeNodes(parent, nodes) {
@@ -1099,19 +1130,33 @@ async function loadModel() {
 
 function updateAccountButton() {
   putText(ui.accountLabel, account?.loggedIn ? account.username || 'SCA 账户' : 'SCA 账户');
-  putText(ui.accountCaption, account?.loggedIn ? '账户与可用模型' : '登录账户');
+  putText(ui.accountCaption, account?.loggedIn ? '账户与可用模型' : account?.systemManaged ? '在系统设置登录' : '登录账户');
 }
 
 async function loadAccount(refresh = false) {
+  const request = ++accountRequest;
+  let result;
   try {
-    account = await api.getAccount({refresh});
+    result = await api.getAccount({refresh});
   } catch (error) {
-    account = { loggedIn: false, error: messageOf(error) };
+    result = {loggedIn: false, systemManaged: account?.systemManaged, error: messageOf(error)};
   }
+  if (request !== accountRequest) return;
+  account = result;
   updateAccountButton();
-  await loadModel();
+  await loadModel().catch(() => paintModelPicker());
+  if (request !== accountRequest) return;
   if (ui.account.open) paintAccount();
   void refreshHosts();
+}
+
+async function openSystemAccountSettings() {
+  setNotice(ui.accountStatus);
+  try {
+    await api.openAccountSettings();
+  } catch (error) {
+    setNotice(ui.accountStatus, '无法打开 Ming 设置。' + messageOf(error), true);
+  }
 }
 
 function paintAccount() {
@@ -1170,13 +1215,18 @@ function paintAccount() {
     fragment.append(hostSection());
     const actions = element('div', 'account-actions');
     actions.append(button('dialog-action', '刷新套餐与用量', () => void loadAccount(true)));
-    const logout = button('dialog-action', '退出登录', () => { void signOut(); });
+    const logout = account.systemManaged
+      ? button('dialog-action', '管理系统账户', () => void openSystemAccountSettings())
+      : button('dialog-action', '退出登录', () => void signOut());
     logout.disabled = accountBusy;
     actions.append(logout);
     fragment.append(actions);
   } else if (account) {
-    fragment.append(element('p', '', '登录后可查看账户用量和可用模型。'));
-    const start = button('dialog-action primary', accountBusy ? '正在连接…' : '通过浏览器登录', () => { void signIn(); });
+    fragment.append(element('p', '', account.systemManaged
+      ? '在 Ming 设置登录一次，即可使用账户用量和可用模型。' : '登录后可查看账户用量和可用模型。'));
+    const start = account.systemManaged
+      ? button('dialog-action primary', '打开系统账户设置', () => void openSystemAccountSettings())
+      : button('dialog-action primary', accountBusy ? '正在连接…' : '通过浏览器登录', () => void signIn());
     start.disabled = accountBusy || !api;
     fragment.append(start);
   } else {
@@ -1270,11 +1320,7 @@ ui.composer.addEventListener('submit', event => {
   event.preventDefault();
   if (!ui.send.disabled && !ui.send.hidden) void sendMessage();
 });
-ui.attach?.addEventListener('click', () => ui.attachmentInput?.click());
-ui.attachmentInput?.addEventListener('change', () => {
-  void addComposerAttachments([...ui.attachmentInput.files]);
-  ui.attachmentInput.value = '';
-});
+ui.attach?.addEventListener('click', () => void addComposerAttachments());
 ui.mic?.addEventListener('click', () => { void toggleRecording(); });
 ui.message.addEventListener('input', updateComposer);
 ui.message.addEventListener('keydown', event => {
@@ -1387,6 +1433,23 @@ async function start() {
     return;
   }
   api.onEvent(receiveEvent);
+  api.onAccountChanged?.(({loggedIn}) => {
+    if (typeof loggedIn === 'boolean') {
+      hostRequest++;
+      hostSnapshot = {status: loggedIn ? 'connecting' : 'signed_out', hosts: []};
+      account = {systemManaged: true, loggedIn: false};
+      selectedModel = 'auto';
+      feedSnapshot = null;
+      feedDraft = null;
+      feedRequest++;
+      setNotice(ui.accountStatus);
+      updateAccountButton();
+      paintHosts();
+      paintModelPicker();
+      if (destination === 'feed') void refreshFeed();
+    }
+    void loadAccount(true);
+  });
   api.onRelayStatus?.(() => void refreshHosts());
   setInterval(() => { if (!document.hidden) void refreshHosts(); }, 15_000);
   byId('host-chip').addEventListener('click', () => ui.accountButton.click());

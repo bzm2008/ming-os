@@ -3,10 +3,15 @@ package systems.ming.assistant
 import android.animation.ValueAnimator
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Typeface
+import android.graphics.ImageDecoder
 import android.graphics.drawable.GradientDrawable
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.text.SpannableString
 import android.text.Spanned
@@ -24,26 +29,35 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.widget.VideoView
+import android.widget.MediaController
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
+import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.IOException
+import java.io.File
 import java.text.NumberFormat
 import java.util.Locale
+import java.util.UUID
 
 class MainActivity : AppCompatActivity() {
     companion object {
@@ -55,7 +69,8 @@ class MainActivity : AppCompatActivity() {
         val container: LinearLayout,
         val senderView: TextView,
         val bodyView: TextView,
-        val sender: String
+        val sender: String,
+        val files: List<MingFile>
     )
 
     private lateinit var titleView: TextView
@@ -73,6 +88,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var stop: Button
     private lateinit var sessions: Button
     private lateinit var send: Button
+    private lateinit var attach: Button
+    private lateinit var attachmentDraft: TextView
     private lateinit var login: Button
     private lateinit var reconnect: Button
     private lateinit var logout: Button
@@ -110,6 +127,34 @@ class MainActivity : AppCompatActivity() {
     private var client: MingImClient? = null
     private var largeFont = false
     private val rows = mutableMapOf<String, BubbleRow>()
+    private val files by lazy { MingFiles(contentResolver) }
+    private val thumbnailSlots = Semaphore(2)
+    private val selectedFiles = mutableListOf<PickedMingFile>()
+    private var fileJob: Job? = null
+    private var pickerClient: MingImClient? = null
+    private data class FileSelection(val session: String, val account: Int, val file: MingFile)
+    private var savingFile: FileSelection? = null
+    private var filePreviewDialog: AlertDialog? = null
+    private val selectFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val target = pickerClient
+        pickerClient = null
+        if (target == null || client !== target || uris.isEmpty()) return@registerForActivityResult
+        if (uris.size + selectedFiles.size > 5) {
+            showErrorBanner("每条消息最多添加 5 个附件")
+            return@registerForActivityResult
+        }
+        try {
+            selectedFiles.addAll(uris.map(files::picked))
+            renderAttachmentDraft()
+        } catch (error: Exception) {
+            showErrorBanner(error.message ?: "无法添加附件")
+        }
+    }
+    private val saveFile = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val selection = savingFile
+        savingFile = null
+        if (selection != null && uri != null && selection.account == accountChange) useFile(selection, uri)
+    }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -154,6 +199,8 @@ class MainActivity : AppCompatActivity() {
         usageCaption = findViewById(R.id.usageCaption)
         refreshUsage = findViewById(R.id.refreshUsage)
         selectModel = findViewById(R.id.selectModel)
+        attach = findViewById(R.id.attachFile)
+        attachmentDraft = findViewById(R.id.attachmentDraft)
         tokenStore = ScaTokenStore(this)
 
         largeFont = prefs.getBoolean("large_font", false)
@@ -182,20 +229,17 @@ class MainActivity : AppCompatActivity() {
                 openSession(MingSession(MAIN_SESSION_ID, MAIN_SESSION_TITLE))
             }
         }
-        send.setOnClickListener {
-            val value = message.text.toString()
-            if (client?.sessionId == MAIN_SESSION_ID && !hostState.canSendMain) {
-                showErrorBanner(hostState.summary())
-                return@setOnClickListener
-            }
-            val id = client?.sendText(value, currentModelId)
-            if (id != null) {
-                showRunStatus("")
-                sendError.visibility = View.GONE
-                showMessage(MingMessage(0, id, "user", value, id))
-                message.text.clear()
-            }
+        attach.setOnClickListener {
+            pickerClient = client
+            selectFiles.launch(arrayOf("*/*"))
         }
+        attachmentDraft.setOnClickListener {
+            AlertDialog.Builder(this).setTitle("移除附件").setItems(selectedFiles.map { it.name }.toTypedArray()) { _, index ->
+                if (index in selectedFiles.indices) selectedFiles.removeAt(index)
+                renderAttachmentDraft()
+            }.show()
+        }
+        send.setOnClickListener { sendWithAttachments() }
         stop.setOnClickListener { client?.stop() }
         sessions.setOnClickListener { selectSession() }
         newSession.setOnClickListener { createSession() }
@@ -544,12 +588,13 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showWorkspaceDialog() {
+    private fun showWorkspaceDialog(fileId: String? = null) {
         if (bearer == null && legacy == null) {
             showErrorBanner("请先登录 SCA 账户，再查看资讯、点子、目标和资源库")
             startDeviceLogin()
             return
         }
+        workspaceJob?.cancel()
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16f), dp(8f), dp(16f), dp(12f))
@@ -577,10 +622,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
         dialog.show()
-        loadWorkspaceSnapshot(dialog, statusLine, list)
+        loadWorkspaceSnapshot(dialog, statusLine, list, fileId)
     }
 
-    private fun loadWorkspaceSnapshot(dialog: AlertDialog, statusLine: TextView, list: LinearLayout) {
+    private fun loadWorkspaceSnapshot(dialog: AlertDialog, statusLine: TextView, list: LinearLayout, fileId: String? = null) {
         if (workspaceJob?.isActive == true) return
         statusLine.text = "正在读取资讯、点子、目标和资源库…"
         workspaceJob = lifecycleScope.launch {
@@ -588,6 +633,13 @@ class MainActivity : AppCompatActivity() {
                 val snapshot = withHubAccess(sca::workspace)
                 if (!dialog.isShowing) return@launch
                 renderWorkspace(snapshot, statusLine, list, dialog)
+                fileId?.let { id ->
+                    list.post {
+                        list.findViewWithTag<View>(id)?.let { card ->
+                            card.requestRectangleOnScreen(android.graphics.Rect(0, 0, card.width, card.height), true)
+                        }
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (expired: ScaLoginExpired) {
@@ -674,6 +726,12 @@ class MainActivity : AppCompatActivity() {
         val resourceItems = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         if (snapshot.resources.isEmpty()) addWorkspaceEmpty(resourceItems, "资源库还是空的")
         snapshot.resources.forEach { resource ->
+            val file = resource.file
+            val source = resource.sessionId
+            if (file != null && source != null) {
+                resourceItems.addView(fileCard(source, file, showLibrary = false))
+                return@forEach
+            }
             val details = listOf(resource.type, resource.summary, resource.status).filter(String::isNotBlank).joinToString(" · ")
             val action = "${if (resource.pinned) "取消置顶" else "置顶"}资源" to {
                 sendWorkspaceAction("resource.pin", JSONObject().put("id", resource.id)
@@ -819,13 +877,18 @@ class MainActivity : AppCompatActivity() {
             override fun onMessageRejected(id: String, text: String, reason: String) {
                 showErrorBanner(reason)
                 val row = rows.remove(id)
-                if (message.text.isEmpty()) {
+                if (message.text.isEmpty() && row?.files.isNullOrEmpty()) {
                     row?.let { transcript.removeView(it.container) }
                     message.setText(text)
                     message.setSelection(message.length())
                 } else if (row != null) {
                     row.senderView.text = "我 · 发送失败"
                     row.bodyView.text = text
+                    if (row.files.isNotEmpty() && message.text.isEmpty()) {
+                        message.setText(text)
+                        message.setSelection(message.length())
+                        showErrorBanner("$reason 已保留附件卡片，你可以下载后重新添加。")
+                    }
                 }
                 if (session.id == MAIN_SESSION_ID) refreshHosts()
             }
@@ -853,6 +916,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun clearTranscript() {
+        fileJob?.cancel()
+        fileJob = null
+        pickerClient = null
+        selectedFiles.clear()
+        renderAttachmentDraft()
         client?.close()
         client = null
         rows.clear()
@@ -877,6 +945,7 @@ class MainActivity : AppCompatActivity() {
 
     private suspend fun resetAccount(label: String) {
         accountChange++
+        filePreviewDialog?.dismiss()
         sessionsJob?.cancel()
         usageJob?.cancel()
         usageJob = null
@@ -1051,9 +1120,236 @@ class MainActivity : AppCompatActivity() {
         workspaceOpen.visibility = if (authorized) View.VISIBLE else View.GONE
         workspaceOpen.isEnabled = authorized && workspaceJob?.isActive != true
         updateModelButton()
-        send.isEnabled = client != null
+        send.isEnabled = client != null && fileJob?.isActive != true
+        attach.isEnabled = send.isEnabled && legacy == null
         sessions.isEnabled = authorized
         newSession.isEnabled = authorized
+    }
+
+    private fun renderAttachmentDraft() {
+        attachmentDraft.text = selectedFiles.joinToString(" · ") { it.name }
+        attachmentDraft.visibility = if (selectedFiles.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun sendWithAttachments() {
+        val transport = client ?: return
+        val selected = selectedFiles.toList()
+        val raw = message.text.toString()
+        if (raw.isBlank() && selected.isEmpty()) return
+        if (transport.sessionId == MAIN_SESSION_ID && selected.isEmpty() && !hostState.canSendMain) {
+            showErrorBanner(hostState.summary())
+            return
+        }
+        val model = currentModelId
+        val host = hostState.defaultHostId.takeIf { transport.sessionId == MAIN_SESSION_ID }
+        send.isEnabled = false
+        attach.isEnabled = false
+        val job = lifecycleScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                if (selected.isNotEmpty()) showRunStatus("正在上传附件…")
+                val uploaded = selected.map { file ->
+                    withHubAccess { files.upload(it, transport.sessionId, host, file, cacheDir) }
+                }
+                if (client !== transport) return@launch
+                val text = raw.ifBlank { "请查看这些附件。" }
+                val id = transport.sendText(text, model, uploaded)
+                if (id != null) {
+                    showRunStatus(if (uploaded.isNotEmpty() && status.text == MingImClient.WAITING)
+                        "附件已上传 · 等待运行主机" else "")
+                    sendError.visibility = View.GONE
+                    showMessage(MingMessage(0, id, "user", text, id, uploaded))
+                    if (message.text.toString() == raw) message.text.clear()
+                    selectedFiles.removeAll(selected.toSet())
+                    renderAttachmentDraft()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                showErrorBanner(error.message ?: "无法发送附件，请重试")
+            } finally {
+                if (client === transport) {
+                    fileJob = null
+                    updateControls()
+                }
+            }
+        }
+        fileJob = job
+        job.start()
+    }
+
+    private fun useFile(selection: FileSelection, destination: Uri? = null) {
+        lifecycleScope.launch {
+            if (selection.account != accountChange) return@launch
+            var cached: File? = null
+            var handedToViewer = false
+            try {
+                val entry = selection.file
+                val directory = File(cacheDir, "shared-files/${UUID.randomUUID()}").apply { mkdirs() }
+                val target = File(directory, entry.name)
+                cached = target
+                val pending = withContext(Dispatchers.IO) { File.createTempFile("ming-file-", ".tmp", directory) }
+                try {
+                    withHubAccess { files.download(it, selection.session, entry, pending) }
+                    withContext(Dispatchers.IO) {
+                        if (!pending.renameTo(target)) throw IOException("无法保存附件")
+                    }
+                } finally {
+                    pending.delete()
+                }
+                if (selection.account != accountChange) return@launch
+                if (destination != null) {
+                    withContext(Dispatchers.IO) {
+                        val output = contentResolver.openOutputStream(destination, "wt") ?: throw IOException("无法保存附件")
+                        output.use { stream -> target.inputStream().use { it.copyTo(stream) } }
+                    }
+                    Toast.makeText(this@MainActivity, "已下载", Toast.LENGTH_SHORT).show()
+                } else {
+                    previewFile(entry, target, selection.account)
+                    handedToViewer = selection.account == accountChange
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                showErrorBanner(if (error is ActivityNotFoundException) "设备缺少可用的预览应用，可先下载" else error.message ?: "附件暂不可用")
+            } finally {
+                if (!handedToViewer) cached?.let { it.delete(); it.parentFile?.delete() }
+            }
+        }
+    }
+
+    private suspend fun previewFile(entry: MingFile, cached: File, account: Int) {
+        fun show(builder: AlertDialog.Builder) {
+            if (account != accountChange || isFinishing) return
+            filePreviewDialog?.dismiss()
+            filePreviewDialog = builder.show()
+        }
+        if (entry.mimeType.startsWith("image/") && android.os.Build.VERSION.SDK_INT >= 28) {
+            val drawable = withContext(Dispatchers.IO) {
+                ImageDecoder.decodeDrawable(ImageDecoder.createSource(cached)) { decoder, info, _ ->
+                    val longest = maxOf(info.size.width, info.size.height)
+                    decoder.setTargetSampleSize(maxOf(1, (longest + 1199) / 1200))
+                }
+            }
+            val image = ImageView(this).apply {
+                adjustViewBounds = true
+                contentDescription = entry.name
+                setImageDrawable(drawable)
+            }
+            show(AlertDialog.Builder(this).setTitle(entry.name).setView(image).setPositiveButton("关闭", null))
+        } else if (entry.mimeType == "application/pdf") {
+            val (bitmap, count) = withContext(Dispatchers.IO) {
+                val descriptor = ParcelFileDescriptor.open(cached, ParcelFileDescriptor.MODE_READ_ONLY)
+                descriptor.use {
+                    PdfRenderer(it).use { pdf ->
+                        if (pdf.pageCount < 1) throw IOException("PDF 中没有可预览的页面")
+                        pdf.openPage(0).use { page ->
+                            val longest = maxOf(page.width, page.height).coerceAtLeast(1)
+                            val width = (page.width.toLong() * 1200 / longest).toInt().coerceAtLeast(1)
+                            val height = (page.height.toLong() * 1200 / longest).toInt().coerceAtLeast(1)
+                            val image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                            image.eraseColor(android.graphics.Color.WHITE)
+                            page.render(image, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            image to pdf.pageCount
+                        }
+                    }
+                }
+            }
+            val image = ImageView(this).apply {
+                adjustViewBounds = true
+                contentDescription = "${entry.name} · 第 1 页，共 $count 页"
+                setImageBitmap(bitmap)
+            }
+            val scroll = ScrollView(this).apply { addView(image) }
+            show(AlertDialog.Builder(this).setTitle("${entry.name} · 1 / $count").setView(scroll)
+                .setPositiveButton("关闭", null)
+                .setNeutralButton("打开完整 PDF") { _, _ ->
+                    if (account == accountChange) try { openFile(entry, cached) }
+                    catch (_: ActivityNotFoundException) { showErrorBanner("设备缺少 PDF 阅读器，仍可下载完整文件") }
+                })
+        } else if (entry.mimeType.startsWith("video/")) {
+            val video = VideoView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(280f))
+                setMediaController(MediaController(this@MainActivity).also { it.setAnchorView(this) })
+                setVideoPath(cached.absolutePath)
+                setOnPreparedListener { seekTo(1); start() }
+            }
+            val body = LinearLayout(this).apply { addView(video) }
+            show(AlertDialog.Builder(this).setTitle(entry.name).setView(body).setPositiveButton("关闭", null)
+                .setOnDismissListener { video.stopPlayback() })
+        } else {
+            if (account == accountChange) openFile(entry, cached)
+        }
+    }
+
+    private fun openFile(entry: MingFile, cached: File) {
+        val uri = FileProvider.getUriForFile(this, "$packageName.updates", cached)
+        startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, entry.mimeType)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+    }
+
+    private fun loadThumbnail(image: ImageView, selection: FileSelection) {
+        lifecycleScope.launch {
+            try {
+                thumbnailSlots.withPermit {
+                    if (!image.isAttachedToWindow || selection.account != accountChange) return@withPermit
+                    val temp = withContext(Dispatchers.IO) { File.createTempFile("ming-thumb-", ".tmp", cacheDir) }
+                    try {
+                        withHubAccess { files.download(it, selection.session, selection.file, temp) }
+                        val bitmap = withContext(Dispatchers.IO) {
+                            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            BitmapFactory.decodeFile(temp.absolutePath, bounds)
+                            if (bounds.outWidth < 1 || bounds.outHeight < 1) return@withContext null
+                            var sample = 1
+                            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 360) sample *= 2
+                            BitmapFactory.decodeFile(temp.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+                        }
+                        if (bitmap != null && selection.account == accountChange && image.isAttachedToWindow) {
+                            image.setImageBitmap(bitmap)
+                            image.visibility = View.VISIBLE
+                        }
+                    } finally {
+                        temp.delete()
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // The file card still offers preview and download.
+            }
+        }
+    }
+
+    private fun fileCard(sessionId: String, file: MingFile, showLibrary: Boolean = true): View = LinearLayout(this).apply {
+        tag = file.id
+        orientation = LinearLayout.VERTICAL
+        background = roundedBox(0xffffffff.toInt(), 0xffe2e5ea.toInt(), 12f)
+        setPadding(dp(10f), dp(5f), dp(10f), dp(5f))
+        addView(TextView(context).apply { text = "${file.name} · ${String.format(Locale.CHINA, "%.1f", file.size / 1024.0)} KB" })
+        val selection = FileSelection(sessionId, accountChange, file)
+        if (file.mimeType.startsWith("image/") && file.size <= 5 * 1024 * 1024) {
+            val thumbnail = ImageView(context).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(168f), dp(120f))
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                visibility = View.GONE
+                contentDescription = "预览 ${file.name}"
+                setOnClickListener { useFile(selection) }
+            }
+            addView(thumbnail)
+            post { loadThumbnail(thumbnail, selection) }
+        }
+        val actions = LinearLayout(context)
+        if (file.mimeType.startsWith("image/") || file.mimeType.startsWith("video/") || file.mimeType == "application/pdf") {
+            actions.addView(Button(context).apply { text = "预览"; setOnClickListener { useFile(selection) } })
+        }
+        actions.addView(Button(context).apply {
+            text = "下载"
+            setOnClickListener { savingFile = selection; saveFile.launch(file.name) }
+        })
+        addView(actions)
+        if (showLibrary) addView(Button(context).apply {
+            text = "在资源库查看"
+            setOnClickListener { showWorkspaceDialog(file.id) }
+        })
     }
 
     private fun showMessage(message: MingMessage) {
@@ -1061,7 +1357,8 @@ class MainActivity : AppCompatActivity() {
         val senderLabel = if (isUser) "我" else "铭荼"
         val captionSize = if (largeFont) 14f else 12f
         val bodySize = if (largeFont) 18f else 16f
-        val existingRow = rows[message.id]
+        val existingRow = rows[message.id]?.takeIf { it.files == message.files }
+        if (existingRow == null) rows.remove(message.id)?.let { transcript.removeView(it.container) }
         val row = existingRow ?: run {
             val wrapper = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -1099,11 +1396,13 @@ class MainActivity : AppCompatActivity() {
             }
             wrapper.addView(meta)
             wrapper.addView(bubble)
+            message.files.forEach { wrapper.addView(fileCard(client?.sessionId ?: MAIN_SESSION_ID, it)) }
             transcript.addView(wrapper)
-            BubbleRow(wrapper, meta, bubble, message.sender).also { rows[message.id] = it }
+            BubbleRow(wrapper, meta, bubble, message.sender, message.files).also { rows[message.id] = it }
         }
         row.senderView.text = senderLabel
         row.bodyView.text = message.text
+        row.bodyView.visibility = if (message.text.isBlank()) View.GONE else View.VISIBLE
         row.bodyView.contentDescription = "$senderLabel：${message.text}"
         if (existingRow == null && ValueAnimator.areAnimatorsEnabled()) {
             row.container.alpha = 0f

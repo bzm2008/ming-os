@@ -5,6 +5,8 @@ contextBridge.exposeInMainWorld('mingChat', {
   createSession: () => ipcRenderer.invoke('ming-chat:create'),
   openSession: sessionId => ipcRenderer.invoke('ming-chat:open', sessionId),
   send: (sessionId, text, options = {}) => ipcRenderer.invoke('ming-chat:send', sessionId, text, options),
+  selectFiles: (sessionId, count) => ipcRenderer.invoke('ming-chat:files-select', sessionId, count),
+  fileAction: (sessionId, id, action) => ipcRenderer.invoke('ming-chat:file-action', sessionId, id, action),
   stop: sessionId => ipcRenderer.invoke('ming-chat:stop', sessionId),
   openApp: (sessionId, appId) => ipcRenderer.invoke('ming-chat:artifact', sessionId, appId),
   getDetail: (sessionId, runId, callId) => ipcRenderer.invoke('ming-chat:detail', sessionId, runId, callId),
@@ -22,6 +24,12 @@ contextBridge.exposeInMainWorld('mingChat', {
   getModel: sessionId => ipcRenderer.invoke('ming-chat:model-get', sessionId),
   setModel: (sessionId, modelId) => ipcRenderer.invoke('ming-chat:model-set', sessionId, modelId),
   getAccount: options => ipcRenderer.invoke('ming-chat:account', options),
+  openAccountSettings: () => ipcRenderer.invoke('ming-chat:account-settings-open'),
+  onAccountChanged: callback => {
+    const listener = (_event, value) => callback(value);
+    ipcRenderer.on('ming-chat:account-changed', listener);
+    return () => ipcRenderer.removeListener('ming-chat:account-changed', listener);
+  },
   startLogin: () => ipcRenderer.invoke('ming-chat:login-start'),
   openLogin: () => ipcRenderer.invoke('ming-chat:login-open'),
   pollLogin: () => ipcRenderer.invoke('ming-chat:login-poll'),

@@ -678,3 +678,26 @@ details[open] > summary.activity-summary::after { transform: rotate(90deg); }
   .quiet-button,
   .stop-button { transition: none; }
 }
+
+.message-files:empty { display: none; }
+.message-files { display: grid; gap: 8px; }
+.chat-file-card {
+  display: grid;
+  gap: 6px;
+  align-self: start;
+  width: min(100%, 380px);
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid currentColor;
+  border-color: color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: 14px;
+}
+.chat-file-card img, .chat-file-card video {
+  width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+  border-radius: 9px;
+}
+.chat-file-name { overflow-wrap: anywhere; }
+.chat-file-size { font-size: .83em; opacity: .75; }
+.chat-file-actions { display: flex; flex-wrap: wrap; gap: 6px; }
