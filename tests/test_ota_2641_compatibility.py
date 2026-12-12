@@ -71,6 +71,7 @@ class Ota2641CompatibilityTests(unittest.TestCase):
             "update_type": "major",
             "download_url": "https://ming.sca-hub.cn/download/ming-os-26.4.1.iso",
             "checksum": "a" * 64,
+            "size": 1024,
             "signature": "RWQtestsignature",
             "trusted_comment": "Ming OS OTA test",
             "release_notes": "26.4.1 compatibility test",
@@ -266,8 +267,8 @@ minisign() { return 0; }
 
     def test_route_guard_is_rechecked_before_cache_or_privileged_mutation(self):
         module = OTA.read_text(encoding="utf-8")
-        check = module.split("check_update() {", 1)[1].split("download_update() {", 1)[0]
-        download = module.split("download_update() {", 1)[1].split("install_update() {", 1)[0]
+        check = module.split("check_update() {", 1)[1].split("download_update() (", 1)[0]
+        download = module.split("download_update() (", 1)[1].split("install_update() {", 1)[0]
         install = module.split("install_update() {", 1)[1].split("manifest_apply_identity() {", 1)[0]
         apply = module.split("apply_update() {", 1)[1].split("auto_shutdown_update() {", 1)[0]
 
@@ -275,19 +276,6 @@ minisign() { return 0; }
         self.assertIn('validate_update_route "$(current_version)" "${version}"', download)
         self.assertIn('validate_update_route "$(current_version)" "${version}"', install)
         self.assertIn('validate_update_route "$(current_version)" "${target_version}"', apply)
-
-    def test_preferred_server_validation_failure_does_not_persist_legacy_server(self):
-        migration = self.cli.split("maybe_migrate_update_server() {", 1)[1].split(
-            "check_network() {", 1)[0]
-        self.assertNotIn("set_config '.update_server' \"${LEGACY_UPDATE_SERVER}\"", migration)
-        self.assertIn("系统 OTA 清单", migration)
-
-    def test_valid_json_without_system_ota_signature_is_not_retried_on_legacy_domain(self):
-        check = self.cli.split("check_update() {", 1)[1].split("download_update() {", 1)[0]
-        self.assertIn("classify_ota_response", check)
-        self.assertIn("服务器尚未发布可信的系统 OTA 清单", check)
-        signature_branch = check.split("classify_ota_response", 1)[1]
-        self.assertNotIn("legacy_api_url", signature_branch)
 
     def test_schema_requires_the_system_discovery_contract(self):
         schema = self.cli.split("validate_ota_discovery_schema() {", 1)[1].split(

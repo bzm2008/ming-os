@@ -234,18 +234,22 @@ class UpdateSingleFlowContractTests(unittest.TestCase):
         self.assertIn("return 1", helper)
 
     def test_online_ota_requires_a_distinct_signed_release_manifest(self):
-        check = method_block(self.ota, "check_update() {", "download_update() {")
+        check = method_block(self.ota, "check_update() {", "download_ota_iso() {")
+        selection = method_block(self.ota, "select_ota_manifest() {", "record_background_availability() {")
+        source = method_block(self.ota, "read_ota_source() {", "select_ota_manifest() {")
         self.assertIn("verify_signed_ota_manifest() {", self.ota)
         verifier = method_block(
             self.ota,
             "verify_signed_ota_manifest() {",
-            "download_update() {",
+            "ota_sources() {",
         )
 
         self.assertIn("OTA_RELEASE_PUBLIC_KEY", verifier)
         self.assertIn("minisign", verifier)
         self.assertIn("signature", verifier)
-        self.assertIn("verify_signed_ota_manifest", check)
+        self.assertIn("select_ota_manifest", check)
+        self.assertIn("read_ota_source", selection)
+        self.assertIn("verify_signed_ota_manifest", source)
 
     def test_status_exposes_a_fingerprint_only_for_an_actionable_manifest(self):
         status = method_block(self.ota, "show_status_json() {", "show_status() {")

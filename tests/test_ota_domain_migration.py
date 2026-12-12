@@ -1,176 +1,195 @@
+import hashlib
 import json
 import os
-import pathlib
+from pathlib import Path
+import shutil
 import subprocess
-import tempfile
-import unittest
+
+import pytest
+
+OTA = Path(__file__).resolve().parents[1] / "modules" / "06_ota_update.sh"
+PAYLOAD = b"Ming system OTA test image\n"
+DIGEST = hashlib.sha256(PAYLOAD).hexdigest()
+SOURCES = ("gitee", "github", "production")
 
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-OTA = ROOT / "modules" / "06_ota_update.sh"
-GIT_BASH = pathlib.Path(r"C:\Program Files\Git\bin\bash.exe")
+def manifest(**extra):
+    return {
+        "schema": "ming.update.discovery.v1", "channel": "stable",
+        "available": True, "has_update": True, "ready": True, "delivery": "iso",
+        "capability": "transactional-slot-v1", "version": "27.0.0",
+        "build_id": "2700-final-test", "update_type": "major",
+        "download_url": "https://downloads.sca-hub.cn/primary.iso",
+        "filename": "ming-os-27.0.0.iso", "size": len(PAYLOAD), "checksum": DIGEST,
+        "signature": "signed", "trusted_comment": "Ming OS OTA test",
+    } | extra
 
 
-def git_path(path):
-    value = str(path.resolve()).replace("\\", "/")
-    return "/%s%s" % (value[0].lower(), value[2:])
-
-
-def generated_cli():
-    module = OTA.read_text(encoding="utf-8")
-    marker = "cat > /usr/local/bin/ming-update << 'OTACLI'\n"
-    return module.split(marker, 1)[1].split("\nOTACLI\n", 1)[0]
-
-
-class OtaDomainMigrationTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        if not GIT_BASH.is_file():
-            raise unittest.SkipTest("Git Bash is unavailable")
-
-    def run_migration(self, response, signature_ok=True,
-                      current_server="https://ming.scallion.uno", curl_ok=True):
-        with tempfile.TemporaryDirectory(prefix="ming-ota-domain-") as directory:
-            root = pathlib.Path(directory)
-            config = root / "config"
-            cache = root / "cache"
-            config.mkdir()
-            cache.mkdir()
-            public_key = root / "ota.pub"
-            public_key.write_text("untrusted comment: test\nRWQtest\n", encoding="utf-8")
-            (config / "config.json").write_text(
-                json.dumps({
-                    "update_server": current_server,
-                    "api_endpoint": "/api/onion-update",
-                    "channel": "stable",
-                }),
-                encoding="utf-8",
-            )
-
-            cli = generated_cli().replace(
-                'readonly CONFIG_DIR="/etc/ming-update"',
-                'readonly CONFIG_DIR="%s"' % git_path(config),
-            ).replace(
-                'readonly CACHE_DIR="/var/cache/ming-update"',
-                'readonly CACHE_DIR="%s"' % git_path(cache),
-            ).replace(
-                'readonly OTA_RELEASE_PUBLIC_KEY="/etc/ming-update/ota-release.minisign.pub"',
-                'readonly OTA_RELEASE_PUBLIC_KEY="%s"' % git_path(public_key),
-            )
-            prefix = cli.split('case "${1:-help}" in', 1)[0]
-            injected = r'''
-current_version() { printf '%s\n' '26.4.0'; }
+@pytest.fixture
+def cli(tmp_path):
+    bash = shutil.which("bash")
+    if not bash or not shutil.which("jq") or not shutil.which("sha256sum"):
+        pytest.skip("Bash, jq and sha256sum required")
+    if subprocess.run([bash, "-c", '(( BASH_VERSINFO[0] >= 4 ))']).returncode != 0:
+        pytest.skip("Bash 4+ required")
+    shell = OTA.read_text(encoding="utf-8").split(
+        "cat > /usr/local/bin/ming-update << 'OTACLI'\n", 1
+    )[1].split("\nOTACLI\n", 1)[0]
+    shell = shell.replace("/etc/ming-update", str(tmp_path / "config"))
+    shell = shell.replace("/var/cache/ming-update", str(tmp_path / "cache"))
+    shell = shell.replace("${HOME}/.config/ming-update", str(tmp_path / "config"))
+    shell = shell.replace("${HOME}/.cache/ming-update", str(tmp_path / "cache"))
+    shell = shell.replace("${EUID:-$(id -u)}", "0")
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "ota-release.minisign.pub").write_text("test key")
+    (tmp_path / "payload").write_bytes(PAYLOAD)
+    (tmp_path / "requests").touch()
+    (tmp_path / "downloads").touch()
+    stubs = r'''
+current_version() { printf '%s\n' 26.4.2; }
+current_build_id() { printf '%s\n' installed; }
+notify-send() { return 0; }
+home_preservation_status_json() { printf '%s\n' '{"ready":true}'; }
 curl() {
-    printf '%s\n' "$*" > "${MING_TEST_CURL_ARGS}"
-    [[ "${MING_TEST_CURL_RC}" == 0 ]] || return "${MING_TEST_CURL_RC}"
-    printf '%s' "${MING_DOMAIN_RESPONSE}"
+    local url="${!#}" source
+    case "${url}" in
+        https://gitee.com/bai-sca/ming-os-updates/raw/main/stable.json) source=gitee ;;
+        https://github.com/bzm2008/ming-os/releases/download/ming-os-ota-stable/stable.json) source=github ;;
+        'https://ming.sca-hub.cn/api/onion-update/check?version=26.4.2&channel=stable') source=production ;;
+        *) return 22 ;;
+    esac
+    printf '%s\n' "${source}" >> "${MING_OTA_FIXTURE}/requests"
+    [[ -f "${MING_OTA_FIXTURE}/${source}.json" ]] || return 22
+    cat "${MING_OTA_FIXTURE}/${source}.json"
 }
-minisign() { return "${MING_TEST_SIGNATURE_RC}"; }
-maybe_migrate_update_server
-get_config '.update_server'
+minisign() {
+    if [[ "${MING_OTA_REAL_SIGNATURE:-}" == 1 ]]; then
+        command minisign "$@"
+    else
+        [[ "$1" == -V && "$5" == -m && "$7" == -x ]] && grep -q '^signed$' "${8}"
+    fi
+}
+df() { printf '%s\n' Available 9999999999; }
+stat() {
+    if [[ "$1" == -c && "$2" == '%s' ]]; then wc -c < "${!#}" | tr -d ' '; else command stat "$@"; fi
+}
+readlink() {
+    if [[ "$1" == -f ]]; then printf '%s\n' "${!#}"; else command readlink "$@"; fi
+}
+wget() {
+    local url="${!#}" target
+    while [[ "${1:-}" != -O ]]; do shift; done
+    target="$2"
+    printf '%s\n' "${url##*/}" >> "${MING_OTA_FIXTURE}/downloads"
+    if [[ "${url}" == */primary.iso ]]; then
+        printf '%s' 'Ming system ' >"${target}"
+        return 4
+    fi
+    [[ "$(cat "${target}")" == 'Ming system ' ]] || return 4
+    printf 'OTA test image\n' >>"${target}"
+}
 '''
-            script = root / "migration.sh"
-            script.write_text(prefix + injected, encoding="utf-8", newline="\n")
-            curl_args = root / "curl-args.txt"
-            result = subprocess.run(
-                [str(GIT_BASH), git_path(script)],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=20,
-                env={
-                    **os.environ,
-                    "MING_DOMAIN_RESPONSE": json.dumps(response),
-                    "MING_TEST_SIGNATURE_RC": "0" if signature_ok else "1",
-                    "MING_TEST_CURL_RC": "0" if curl_ok else "22",
-                    "MING_TEST_CURL_ARGS": git_path(curl_args),
-                },
-            )
-            saved = json.loads((config / "config.json").read_text(encoding="utf-8"))
-            args = curl_args.read_text(encoding="utf-8") if curl_args.exists() else ""
-            return result, saved, args
+    script = tmp_path / "ming-update"
+    script.write_text(shell.replace('case "${1:-help}" in', stubs + '\ncase "${1:-help}" in'))
 
-    @staticmethod
-    def signed_manifest(**overrides):
-        manifest = {
-            "schema": "ming.update.discovery.v1",
-            "available": True,
-            "delivery": "iso",
-            "capability": "transactional-slot-v1",
-            "has_update": True,
-            "ready": True,
-            "version": "26.4.1",
-            "build_id": "2641-rc4-550d0b83a3a2-20260826T103412Z",
-            "update_type": "major",
-            "download_url": "https://ming.sca-hub.cn/download/test.iso",
-            "checksum": "a" * 64,
-            "signature": "RWQtestsignature",
-            "trusted_comment": "Ming OS OTA test",
-        }
-        manifest.update(overrides)
-        return manifest
-
-    def test_migrates_saved_legacy_domain_only_after_tls_schema_and_signature_pass(self):
-        result, saved, curl_args = self.run_migration(self.signed_manifest())
-
-        self.assertEqual(0, result.returncode, result.stderr)
-        self.assertEqual("https://ming.sca-hub.cn", saved["update_server"])
-        self.assertIn("--proto =https", curl_args)
-        self.assertIn("--tlsv1.2", curl_args)
-
-    def test_keeps_legacy_domain_when_candidate_signature_fails(self):
-        result, saved, _args = self.run_migration(self.signed_manifest(), signature_ok=False)
-
-        self.assertNotEqual(0, result.returncode)
-        self.assertEqual("https://ming.scallion.uno", saved["update_server"])
-
-    def test_keeps_legacy_domain_when_candidate_schema_is_incomplete(self):
-        result, saved, _args = self.run_migration(
-            self.signed_manifest(checksum="not-a-sha256")
+    def run(*args, **extra_env):
+        return subprocess.run(
+            [bash, script, *args], text=True, capture_output=True, timeout=10,
+            env={**os.environ, "MING_OTA_FIXTURE": str(tmp_path), **extra_env},
         )
 
-        self.assertNotEqual(0, result.returncode)
-        self.assertEqual("https://ming.scallion.uno", saved["update_server"])
-
-    def test_live_discovery_no_update_schema_is_recognized_but_not_migrated_unsigned(self):
-        discovery = {
-            "schema": "ming.update.discovery.v1",
-            "available": False,
-            "current_version": "26.4.0",
-            "architecture": "amd64",
-            "capability": "transactional-slot-v1",
-            "delivery": "none",
-        }
-
-        result, saved, _args = self.run_migration(discovery, signature_ok=False)
-
-        self.assertNotEqual(0, result.returncode)
-        self.assertNotIn("structure", result.stderr.lower())
-        self.assertEqual("https://ming.scallion.uno", saved["update_server"])
-
-    def test_default_new_domain_keeps_preferred_server_on_invalid_schema(self):
-        result, saved, _args = self.run_migration(
-            {"available": False}, current_server="https://ming.sca-hub.cn"
-        )
-
-        self.assertNotEqual(0, result.returncode)
-        self.assertEqual("https://ming.sca-hub.cn", saved["update_server"])
-
-    def test_default_new_domain_keeps_preferred_server_when_tls_probe_fails(self):
-        result, saved, _args = self.run_migration(
-            {}, current_server="https://ming.sca-hub.cn", curl_ok=False
-        )
-
-        self.assertNotEqual(0, result.returncode)
-        self.assertEqual("https://ming.sca-hub.cn", saved["update_server"])
-
-    def test_module_keeps_online_discovery_closed_until_candidate_validation(self):
-        module = OTA.read_text(encoding="utf-8")
-        self.assertIn('readonly UPDATE_SERVER="https://ming.sca-hub.cn"', module)
-        self.assertIn('readonly LEGACY_UPDATE_SERVER="https://ming.scallion.uno"', module)
-        self.assertIn("maybe_migrate_update_server", module)
+    return run
 
 
-if __name__ == "__main__":
-    unittest.main()
+def write_source(root, source, value):
+    (root / (source + ".json")).write_text(json.dumps(value), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("sources", "attempts"),
+    [
+        ({"gitee": manifest()}, ["gitee"]),
+        ({"github": manifest()}, ["gitee", "github"]),
+        ({"github": manifest(signature="bad"), "production": manifest()}, list(SOURCES)),
+        ({"gitee": manifest(ready=False), "github": manifest(version="27.0.0-preview"),
+          "production": manifest()}, list(SOURCES)),
+    ],
+)
+def test_ota_source_priority(cli, tmp_path, sources, attempts):
+    for source, value in sources.items():
+        write_source(tmp_path, source, value)
+    result = cli("check", MING_UPDATE_BACKGROUND_CHECK="1")
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "requests").read_text().splitlines() == attempts
+    status = cli("status", "--json")
+    assert status.returncode == 0, status.stderr
+    assert json.loads(status.stdout)["source"] == attempts[-1]
+    assert json.loads(status.stdout)["action"] == "apply"
+
+
+def test_trusted_up_to_date_stops_and_clears_cache(cli, tmp_path):
+    write_source(tmp_path, "gitee", manifest(
+        available=False, has_update=False, delivery="none", version="26.4.2", build_id="installed",
+    ))
+    write_source(tmp_path, "github", manifest())
+    result = cli("check")
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "requests").read_text().splitlines() == ["gitee"]
+    assert not (tmp_path / "cache" / "update_info.json").exists()
+    assert json.loads(cli("status", "--json").stdout)["source"] == "gitee"
+
+
+@pytest.mark.parametrize("mismatch", [{}, {"size": len(PAYLOAD) + 1}, {"checksum": "0" * 64},
+                                       {"build_id": "different"}, {"version": "27.0.1"}])
+def test_interrupted_download_retries_only_identical_release(cli, tmp_path, mismatch):
+    write_source(tmp_path, "gitee", manifest())
+    write_source(tmp_path, "github", manifest(
+        download_url="https://downloads.sca-hub.cn/backup.iso", **mismatch,
+    ))
+    result = cli("check")
+    assert result.returncode == 0, result.stderr
+    result = cli("download")
+    state = tmp_path / "config" / "state.json"
+    if mismatch:
+        assert result.returncode != 0
+        assert "更新内容已变化" in result.stderr
+        assert not state.exists()
+        assert (tmp_path / "downloads").read_text().splitlines() == ["primary.iso"]
+    else:
+        assert result.returncode == 0, result.stderr
+        assert json.loads(state.read_text())["source"] == "github"
+        assert (tmp_path / "cache" / "ming-os-27.0.0.iso").read_bytes() == PAYLOAD
+        assert (tmp_path / "downloads").read_text().splitlines() == ["primary.iso", "backup.iso"]
+
+
+def test_mirror_priority_uses_real_minisign_verification(cli, tmp_path):
+    if not shutil.which("minisign"):
+        pytest.skip("minisign required")
+    manuscript = tmp_path / "message.json"
+    signature = tmp_path / "message.minisig"
+    secret_key = tmp_path / "test.key"
+    public_key = tmp_path / "config" / "ota-release.minisign.pub"
+    public_key.unlink()
+    subprocess.run(
+        ["minisign", "-G", "-W", "-s", secret_key, "-p", public_key],
+        check=True, capture_output=True,
+    )
+    release = manifest()
+    canonical = subprocess.run(
+        ["jq", "del(.signature, .minisign_signature)"],
+        input=json.dumps(release).encode(), capture_output=True, check=True,
+    )
+    manuscript.write_bytes(canonical.stdout)
+    subprocess.run(
+        ["minisign", "-S", "-s", secret_key, "-m", manuscript, "-x", signature,
+         "-t", release["trusted_comment"]],
+        check=True, capture_output=True,
+    )
+    release["signature"] = signature.read_text()
+    write_source(tmp_path, "gitee", release | {"size": len(PAYLOAD) + 1})
+    write_source(tmp_path, "github", release)
+    result = cli("check", MING_OTA_REAL_SIGNATURE="1")
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "requests").read_text().splitlines() == ["gitee", "github"]
+    assert "签名验证失败" in result.stderr
+    assert json.loads(cli("status", "--json").stdout)["source"] == "github"

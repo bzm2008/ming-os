@@ -98,7 +98,7 @@ resolve_home() {
 HOME="${HOME:-$(resolve_home)}"
 export HOME
 
-readonly SCRIPT_VERSION="1.2.0"
+readonly SCRIPT_VERSION="1.3.0"
 readonly CONFIG_DIR="/etc/ming-update"
 readonly CACHE_DIR="/var/cache/ming-update"
 readonly STATE_FILE="${CONFIG_DIR}/state.json"
@@ -115,6 +115,8 @@ readonly UPDATE_SERVER="https://ming.sca-hub.cn"
 readonly LEGACY_UPDATE_SERVER="https://ming.scallion.uno"
 readonly API_ENDPOINT="/api/onion-update"
 readonly DOWNLOAD_SERVER="https://downloads.sca-hub.cn"
+readonly GITEE_OTA_MANIFEST="https://gitee.com/bai-sca/ming-os-updates/raw/main/stable.json"
+readonly GITHUB_OTA_MANIFEST="https://github.com/bzm2008/ming-os/releases/download/ming-os-ota-stable/stable.json"
 readonly BACKGROUND_AVAILABILITY_FILE="${CACHE_DIR}/background-availability.json"
 readonly OTA_RELEASE_PUBLIC_KEY="/etc/ming-update/ota-release.minisign.pub"
 readonly OFFLINE_BUNDLE_TOOL="/usr/lib/ming-os/ming-ota-bundle.py"
@@ -577,17 +579,15 @@ home_preservation_status_json() {
 }
 
 fetch_authoritative_major_manifest() {
-    local url response
-    url="$(api_url)"
-    response="$(curl -fsSL --retry 2 --retry-delay 1 --connect-timeout 10 --max-time 45 "${url}")" || {
+    local temporary
+    temporary="$(mktemp)" || return 1
+    if ! select_ota_manifest "${temporary}" >/dev/null; then
+        rm -f -- "${temporary}"
         log_error "unable to refetch authoritative major update manifest"
         return 1
-    }
-    is_json_response "${response}" || {
-        log_error "authoritative major update manifest is not valid JSON"
-        return 1
-    }
-    printf '%s\n' "${response}"
+    fi
+    cat -- "${temporary}"
+    rm -f -- "${temporary}"
 }
 
 validate_staging_inputs() {
@@ -596,7 +596,7 @@ validate_staging_inputs() {
     local iso_uuid iso_mount_target iso_boot_path shared_status
     local manifest_uuid manifest_complete manifest_strategy mount_target expected_relative
     local authoritative authoritative_tmp authoritative_version authoritative_build_id authoritative_checksum authoritative_filename
-    local authoritative_ready authoritative_available authoritative_type
+    local authoritative_ready authoritative_available authoritative_type authoritative_size
     state="$(cat "${state_path}")"
     status="$(printf '%s' "${state}" | jq -r '.status // ""')"
     version="$(printf '%s' "${state}" | jq -r '.version // ""')"
@@ -665,18 +665,20 @@ validate_staging_inputs() {
         log_error "authoritative ISO manifest signature or schema is invalid"
         return 1
     fi
-    authoritative_available="$(jq -r '.has_update // .update_available // false' "${authoritative_tmp}")"
-    authoritative_ready="$(jq -r '.ready // true' "${authoritative_tmp}")"
+    authoritative_available="$(ota_manifest_has_update "${authoritative_tmp}")"
+    authoritative_ready="$(ota_manifest_ready "${authoritative_tmp}")"
     authoritative_type="$(jq -r '.update_type // "major"' "${authoritative_tmp}")"
     authoritative_version="$(jq -r '.version // .latest_version // ""' "${authoritative_tmp}")"
     authoritative_build_id="$(jq -r '.build_id // ""' "${authoritative_tmp}")"
     authoritative_checksum="$(jq -r '.checksum // .sha256 // ""' "${authoritative_tmp}")"
     authoritative_filename="$(jq -r '.filename // .iso_name // empty' "${authoritative_tmp}")"
     authoritative_filename="${authoritative_filename:-ming-os-${authoritative_version}.iso}"
+    authoritative_size="$(jq -r '.size // 0' "${authoritative_tmp}")"
     if [[ "${authoritative_available}" != "true" || "${authoritative_ready}" != "true" ||
           "${authoritative_type}" != "major" || "${authoritative_version}" != "${version}" ||
           "${authoritative_build_id}" != "${build_id}" ||
           "${authoritative_checksum,,}" != "${checksum,,}" ||
+          "${authoritative_size}" != "$(stat -c '%s' -- "${iso_path}")" ||
           "$(basename -- "${authoritative_filename}")" != "${iso_name}" ]]; then
         rm -f "${authoritative_tmp}"
         log_error "authoritative ISO metadata mismatch"
@@ -960,38 +962,15 @@ api_url() {
     printf '%s%s/check?version=%s&channel=%s\n' "${server}" "${endpoint}" "${version}" "${channel}"
 }
 
-candidate_api_url() {
-    local channel version
-    channel=$(get_config '.channel')
-    channel=${channel:-stable}
-    version=$(current_version)
-    printf '%s%s/check?version=%s&channel=%s\n' \
-        "${UPDATE_SERVER}" "${API_ENDPOINT}" "${version}" "${channel}"
-}
-
-legacy_api_url() {
-    local server endpoint channel version
-    server=$(get_config '.update_server')
-    endpoint=$(get_config '.api_endpoint')
-    channel=$(get_config '.channel')
-    version=$(current_version)
-    server=${server:-${UPDATE_SERVER}}
-    endpoint=${endpoint:-${API_ENDPOINT}}
-    channel=${channel:-stable}
-    printf '%s%s/check.php?version=%s&channel=%s\n' "${server}" "${endpoint}" "${version}" "${channel}"
-}
-
-is_json_response() {
-    printf '%s' "$1" | jq -e . >/dev/null 2>&1
-}
-
 validate_ota_manifest_schema() {
     local manifest="$1"
     jq -e '
-        ((.has_update // .update_available // .available) | type == "boolean") and
-        ((.ready // true) | type == "boolean") and
+        (if has("has_update") then (.has_update | type == "boolean")
+         elif has("update_available") then (.update_available | type == "boolean")
+         else (.available | type == "boolean") end) and
+        (if has("ready") then (.ready | type == "boolean") else true end) and
         ((.update_type // "major") | IN("patch", "minor", "major")) and
-        (if (.has_update // .update_available // .available // false) then
+        (if (if has("has_update") then .has_update elif has("update_available") then .update_available else .available end) then
             ((.version // .latest_version // "") |
                 type == "string" and test("^[0-9]+(\\.[0-9]+){1,3}[A-Za-z0-9._-]*$")) and
             (if ((.update_type // "major") == "major") then
@@ -1059,55 +1038,96 @@ verify_signed_ota_manifest() {
     verified_json=true
 }
 
-maybe_migrate_update_server() {
-    local current candidate response temporary
-    current=$(get_config '.update_server')
-    case "${current}" in
-        ""|"${UPDATE_SERVER}"|"${LEGACY_UPDATE_SERVER}"|https://scallion.uno) ;;
-        *) return 0 ;;
-    esac
-    candidate=$(candidate_api_url)
-    response=$(curl -fsSL --proto '=https' --tlsv1.2 \
-        --retry 1 --connect-timeout 8 --max-time 20 "${candidate}") || {
-        log_warn "新 OTA 服务尚未通过 TLS 连通验证，继续使用现有服务。"
-        return 1
-    }
-    temporary=$(mktemp)
-    printf '%s\n' "${response}" > "${temporary}"
-    if ! validate_ota_discovery_schema "${temporary}" || \
-       ! verify_signed_ota_manifest "${temporary}"; then
-        rm -f "${temporary}"
-        log_warn "新 OTA 服务的系统 OTA 清单尚未准备好；不会自动改用旧域名。"
-        return 1
+ota_sources() {
+    local production channel
+    production="$(api_url)" || return 1
+    channel="$(get_config '.channel')"
+    if [[ -z "${channel}" || "${channel}" == null || "${channel}" == stable ]]; then
+        printf 'gitee %s\ngithub %s\n' "${GITEE_OTA_MANIFEST}" "${GITHUB_OTA_MANIFEST}"
     fi
-    rm -f "${temporary}"
-    set_config '.update_server' "${UPDATE_SERVER}"
-    set_config '.api_endpoint' "${API_ENDPOINT}"
-    log_info "新 OTA 服务已通过 TLS、清单和 Minisign 验证，已安全迁移。"
+    printf 'production %s\n' "${production}"
 }
 
-classify_ota_response() {
-    local response="$1" temporary
-    if ! is_json_response "${response}"; then
-        printf '%s\n' invalid_json
-        return 0
-    fi
-    temporary="$(mktemp)"
-    printf '%s\n' "${response}" > "${temporary}"
-    if ! validate_ota_discovery_schema "${temporary}"; then
-        rm -f "${temporary}"
-        printf '%s\n' untrusted_manifest
-        return 0
-    fi
-    rm -f "${temporary}"
-    printf '%s\n' system_manifest
+ota_download_url_is_trusted() {
+    local url="$1"
+    [[ ( "${url}" == "${UPDATE_SERVER}/"* || "${url}" == "${DOWNLOAD_SERVER}/"* ) &&
+       ! "${url}" =~ [[:space:]] && "${url}" != *'@'* && "${url}" != *'#'* ]]
 }
 
-check_network() {
-    local url
-    url="$(api_url)" || return 1
-    curl -fsSL --proto '=https' --tlsv1.2 \
-        --connect-timeout 8 --max-time 15 "${url}" >/dev/null
+ota_manifest_has_update() {
+    jq -r 'if has("has_update") then .has_update
+        elif has("update_available") then .update_available else .available end' "$1"
+}
+
+ota_manifest_ready() {
+    jq -r 'if has("ready") then .ready else true end' "$1"
+}
+
+read_ota_source() {
+    local url="$1" target="$2" channel version build_id ready available type size filename download_url
+    # Only HTTPS redirects are permitted for discovery. GitHub Release assets
+    # redirect to its asset host. ISO downloads use a separate strict policy.
+    if ! curl --disable -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-redirs 3 \
+        --connect-timeout 4 --max-time 9 --max-filesize 262144 "${url}" > "${target}"; then
+        return 1
+    fi
+    validate_ota_discovery_schema "${target}" && verify_signed_ota_manifest "${target}" || return 1
+    channel="$(get_config '.channel')"
+    [[ -n "${channel}" && "${channel}" != null ]] || channel=stable
+    [[ "$(jq -r '.channel // "stable"' "${target}")" == "${channel}" ]] || return 1
+    version="$(jq -r '.version // .latest_version // ""' "${target}")"
+    [[ "${version}" =~ ^[0-9]+(\.[0-9]+){1,3}[A-Za-z0-9._-]*$ ]] || return 1
+    if [[ "${channel}" == stable ]]; then
+        [[ "${version}" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]] || return 1
+        jq -e '.prerelease != true' "${target}" >/dev/null || return 1
+    fi
+    ready="$(ota_manifest_ready "${target}")"
+    available="$(ota_manifest_has_update "${target}")"
+    [[ "${ready}" == true && "$(jq -r '.error // ""' "${target}")" == "" ]] || return 1
+    if [[ "${available}" == false ]]; then
+        # A no-update response older than this installation is stale.
+        [[ "${version}" == "$(current_version)" &&
+           "$(jq -r '.delivery' "${target}")" == none ]] || return 1
+        build_id="$(jq -r '.build_id // ""' "${target}")"
+        [[ -z "${build_id}" || "${build_id}" == "$(current_build_id)" ]] || return 1
+        return 0
+    fi
+    build_id="$(jq -r '.build_id // ""' "${target}")"
+    if [[ "${version}" == "$(current_version)" && "${build_id}" == "$(current_build_id)" ]]; then
+        return 0
+    fi
+    validate_update_route "$(current_version)" "${version}" "$(current_build_id)" "${build_id}" || return 1
+    type="$(jq -r '.update_type // "major"' "${target}")"
+    if [[ "${type}" == major ]]; then
+        download_url="$(jq -r '.download_url // .url // ""' "${target}")"
+        filename="$(jq -r '.filename // .iso_name // empty' "${target}")"
+        filename=${filename:-ming-os-${version}.iso}
+        size="$(jq -r '.size // 0' "${target}")"
+        [[ "${build_id}" =~ ^[a-zA-Z0-9._-]{1,160}$ &&
+           "${filename}" =~ ^ming-os-[a-zA-Z0-9._-]+\.iso$ &&
+           "${size}" =~ ^[1-9][0-9]{0,12}$ ]] && ota_download_url_is_trusted "${download_url}" || return 1
+    else
+        local package
+        jq -e '(.patch_script_url // "") == "" and
+            (.apt_packages | type == "array" and length > 0 and
+                all(.[]; type == "string" and (test("[[:space:]\\x00-\\x1f]") | not)))' "${target}" >/dev/null || return 1
+        while IFS= read -r package; do
+            is_safe_apt_package "${package}" || return 1
+        done < <(jq -r '.apt_packages[]' "${target}")
+    fi
+}
+
+select_ota_manifest() {
+    local target="$1" sources source url
+    sources="$(ota_sources)" || return 1
+    while read -r source url; do
+        if read_ota_source "${url}" "${target}"; then
+            printf '%s\n' "${source}"
+            return 0
+        fi
+        log_warn "${source} 未提供可用的已签名系统更新清单，尝试后续来源。"
+    done <<< "${sources}"
+    return 1
 }
 
 record_background_availability() {
@@ -1123,8 +1143,8 @@ record_background_availability() {
     fi
 
     local available ready version update_type checked_at checked_at_epoch tmp
-    available="$(jq -r '.has_update // .update_available // false' "${manifest}" 2>/dev/null || true)"
-    ready="$(jq -r '.ready // true' "${manifest}" 2>/dev/null || true)"
+    available="$(ota_manifest_has_update "${manifest}" 2>/dev/null || true)"
+    ready="$(ota_manifest_ready "${manifest}" 2>/dev/null || true)"
     version="$(jq -r '.version // .latest_version // empty' "${manifest}" 2>/dev/null || true)"
     update_type="$(jq -r '.update_type // "major"' "${manifest}" 2>/dev/null || true)"
     if [[ "${available}" != "true" || "${ready}" != "true" || -z "${version}" ]]; then
@@ -1151,7 +1171,7 @@ record_check_result() {
     # Keep a per-user, atomic record of an explicit check.  It prevents an
     # older root/background manifest from reappearing after the user just saw
     # that the server has withdrawn an update.
-    local available="$1" ready="$2" version="$3" notes="$4" update_type="$5"
+    local available="$1" ready="$2" version="$3" notes="$4" update_type="$5" source="${6:-}"
     local cdir target tmp checked_at checked_at_epoch
     cdir="$(cache_dir)"
     target="${cdir}/check-result.json"
@@ -1164,10 +1184,11 @@ record_check_result() {
         --arg version "${version}" \
         --arg notes "${notes}" \
         --arg update_type "${update_type}" \
+        --arg source "${source}" \
         --arg checked_at "${checked_at}" \
         --argjson checked_at_epoch "${checked_at_epoch}" \
         '{available: $available, ready: $ready, version: $version, notes: $notes,
-          update_type: $update_type, checked_at: $checked_at,
+          update_type: $update_type, source: $source, checked_at: $checked_at,
           checked_at_epoch: $checked_at_epoch}' > "${tmp}"
     chmod 0644 "${tmp}"
     mv -f "${tmp}" "${target}"
@@ -1215,114 +1236,54 @@ check_update() {
     log_step "检查更新"
     init_config
 
-    # The preferred domain is intentionally not selected until its live TLS
-    # endpoint, response schema and system OTA Minisign signature all pass.
-    maybe_migrate_update_server || true
-
-    local version response response_class url cdir manifest manifest_tmp
+    local version cdir manifest manifest_tmp source
     cdir=$(cache_dir)
     manifest="${cdir}/update_info.json"
     version=$(current_version)
     log_info "当前版本：${version}"
 
-    if ! check_network; then
-        invalidate_check_result "${cdir}" "无法连接更新服务器，旧更新结果已失效"
-        log_error "无法连接到更新服务器。"
-        return 1
-    fi
-
-    url=$(api_url)
-    log_info "接口：${url}"
-    response=$(curl -fsSL --proto '=https' --tlsv1.2 \
-        --retry 3 --retry-delay 2 --connect-timeout 10 --max-time 45 "${url}") || {
-        invalidate_check_result "${cdir}" "无法连接更新服务器，旧更新结果已失效"
-        log_error "无法连接到更新服务器。"
+    manifest_tmp="$(mktemp "${cdir}/.update-info.XXXXXX")" || {
+        invalidate_check_result "${cdir}" "无法安全写入更新清单"
         return 1
     }
-
-    response_class="$(classify_ota_response "${response}")"
-    case "${response_class}" in
-        system_manifest) ;;
-        untrusted_manifest)
-            invalidate_check_result "${cdir}" "服务器清单未通过系统 OTA 签名验证"
-            log_error "服务器尚未发布可信的系统 OTA 清单，或清单暂未准备好。"
-            return 1
-            ;;
-        *)
-            invalidate_check_result "${cdir}" "更新服务器返回了无效内容"
-            log_error "更新服务器返回了非 JSON 内容，OTA 接口可能暂时不可用。"
-            return 1
-            ;;
-    esac
-
-    local response_manifest
-    response_manifest="$(mktemp)"
-    printf '%s\n' "${response}" > "${response_manifest}"
-    if ! verify_signed_ota_manifest "${response_manifest}"; then
-        rm -f "${response_manifest}"
-        invalidate_check_result "${cdir}" "服务器清单未通过系统 OTA 签名验证"
-        log_error "服务器尚未发布可信的系统 OTA 清单，或清单暂未准备好。"
+    if ! source="$(select_ota_manifest "${manifest_tmp}")"; then
+        rm -f -- "${manifest_tmp}"
+        invalidate_check_result "${cdir}" "所有更新来源均未提供可用的已签名系统 OTA 清单"
+        log_error "所有更新来源均未提供可用的已签名系统 OTA 清单。"
         return 1
     fi
-    rm -f "${response_manifest}"
+    log_info "更新来源：${source}"
 
-    local server_error ready has_update new_version new_build_id notes update_type
-    server_error=$(printf '%s' "${response}" | jq -r '.error // ""')
-    if [[ -n "${server_error}" ]]; then
-        invalidate_check_result "${cdir}" "更新服务器拒绝了本次检查"
-        log_error "更新服务器错误：${server_error}"
-        return 1
+    local has_update new_version new_build_id notes update_type
+    has_update="$(ota_manifest_has_update "${manifest_tmp}")"
+    new_version="$(jq -r '.version // .latest_version' "${manifest_tmp}")"
+    new_build_id="$(jq -r '.build_id // ""' "${manifest_tmp}")"
+    notes="$(jq -r '.release_notes // .message // "暂无更新说明。"' "${manifest_tmp}")"
+    update_type="$(jq -r '.update_type // "major"' "${manifest_tmp}")"
+    if [[ "${new_version}" == "${version}" && "${new_build_id}" == "$(current_build_id)" ]]; then
+        has_update=false
     fi
-
-    ready=$(printf '%s' "${response}" | jq -r '.ready // true')
-    has_update=$(printf '%s' "${response}" | jq -r '.has_update // .update_available // .available // false')
-    new_version=$(printf '%s' "${response}" | jq -r '.version // .latest_version // "unknown"')
-    new_build_id=$(printf '%s' "${response}" | jq -r '.build_id // ""')
-    notes=$(printf '%s' "${response}" | jq -r '.release_notes // .message // "暂无更新说明。"')
-    update_type=$(printf '%s' "${response}" | jq -r '.update_type // "major"')
-
-    if [[ "${has_update}" == "true" ]] && ! validate_update_route "${version}" "${new_version}" "$(current_build_id)" "${new_build_id}"; then
+    if [[ "${has_update}" == true ]] && ! validate_update_route "${version}" "${new_version}" "$(current_build_id)" "${new_build_id}"; then
+        rm -f -- "${manifest_tmp}"
         invalidate_check_result "${cdir}" "服务器返回的版本不是严格前进版本"
         return 1
     fi
 
-    if [[ "${has_update}" == "true" && "${ready}" != "true" ]]; then
-        rm -f "${manifest}"
-        rm -f "${cdir}/checked-manifest.sha256"
-        set_config '.last_check' "$(date -Iseconds)"
-        record_check_result true false "${new_version}" "${notes}" "${update_type}"
-        record_background_availability
-        log_warn "版本 ${new_version} 已登记，但下载包尚未就绪。"
-        log_warn "${notes}"
-        return 0
-    fi
-
     if [[ "${has_update}" != "true" ]]; then
-        rm -f "${manifest}"
+        rm -f -- "${manifest_tmp}" "${manifest}"
         rm -f "${cdir}/checked-manifest.sha256"
         set_config '.last_check' "$(date -Iseconds)"
-        record_check_result false false "" "" ""
+        record_check_result false false "" "" "" "${source}"
         record_background_availability
         log_info "当前已是最新版本。"
         return 0
     fi
 
-    manifest_tmp="$(mktemp "${cdir}/.update-info.XXXXXX")" || {
-        invalidate_check_result "${cdir}" "无法安全写入更新清单"
-        log_error "无法安全保存更新清单，已取消 OTA。"
-        return 1
-    }
-    if ! printf '%s\n' "${response}" > "${manifest_tmp}"; then
-        rm -f -- "${manifest_tmp}"
-        invalidate_check_result "${cdir}" "无法安全写入更新清单"
-        log_error "无法安全保存更新清单，已取消 OTA。"
-        return 1
-    fi
     chmod 0644 "${manifest_tmp}"
     mv -f -- "${manifest_tmp}" "${manifest}"
     if [[ "${update_type}" == "major" ]] && dual_boot_major_ota_blocked; then
         rm -f "${cdir}/checked-manifest.sha256"
-        record_check_result true true "${new_version}" "${notes}" "${update_type}"
+        record_check_result true true "${new_version}" "${notes}" "${update_type}" "${source}"
         log_error "此安装为保留双系统模式，大版本 A/B OTA 已禁用；patch/minor 仍可使用。"
         return 1
     fi
@@ -1333,7 +1294,7 @@ check_update() {
         return 1
     fi
     set_config '.last_check' "$(date -Iseconds)"
-    record_check_result true true "${new_version}" "${notes}" "${update_type}"
+    record_check_result true true "${new_version}" "${notes}" "${update_type}" "${source}"
     record_background_availability
 
     log_info "发现新版本：${new_version}"
@@ -1344,11 +1305,36 @@ check_update() {
     fi
 }
 
-download_update() {
+download_ota_iso() {
+    local url="$1" target="$2" size="$3" checksum="$4" retries="$5"
+    if [[ -f "${target}" && "${size}" =~ ^[1-9][0-9]*$ ]] &&
+       [[ "$(stat -c '%s' -- "${target}")" -ge "${size}" ]]; then
+        if [[ "$(stat -c '%s' -- "${target}")" == "${size}" &&
+              "$(sha256sum -- "${target}" | awk '{print $1}')" == "${checksum,,}" ]]; then
+            return 0
+        fi
+        # An interrupted transfer can finish writing before it reports failure.
+        # Verify a complete partial file before reusing it.
+        rm -f -- "${target}"
+    fi
+    if ! wget --no-config -c --https-only --secure-protocol=TLSv1_2 \
+        --max-redirect=0 --tries="${retries}" --timeout=30 --read-timeout=30 --show-progress \
+        -O "${target}" "${url}"; then
+        return 1
+    fi
+    if [[ ( "${size}" =~ ^[1-9][0-9]*$ && "$(stat -c '%s' -- "${target}")" != "${size}" ) ||
+          "$(sha256sum -- "${target}" | awk '{print $1}')" != "${checksum,,}" ]]; then
+        rm -f -- "${target}"
+        log_error "OTA 文件的大小或 SHA256 不匹配。"
+        return 1
+    fi
+}
+
+download_update() (
     log_step "下载更新"
     init_config
 
-    local cdir manifest sfile
+    local cdir manifest sfile source expected_digest="${1:-}" snapshot
     cdir=$(cache_dir)
     manifest="$(find_cached_manifest 2>/dev/null || true)"
     sfile=$(state_file)
@@ -1358,9 +1344,21 @@ download_update() {
         return 1
     fi
 
-    # Starting a new download invalidates any older "downloaded" receipt.
-    # A partial .tmp file may remain for wget -c, but it is never installable.
+    # A partial file is never a valid download receipt.
     rm -f -- "${sfile}"
+    source="$(jq -r '.source // ""' "${manifest%/*}/check-result.json" 2>/dev/null || true)"
+    snapshot="$(mktemp)" || return 1
+    trap 'rm -f -- "${snapshot}"' EXIT
+    if ! cat -- "${manifest}" > "${snapshot}"; then
+        log_error "无法读取更新清单，请重新检查更新。"
+        return 1
+    fi
+    if [[ -n "${expected_digest}" &&
+          "$(sha256sum -- "${snapshot}" | awk '{print $1}')" != "${expected_digest}" ]]; then
+        log_error "更新清单已变化，请重新检查更新。"
+        return 1
+    fi
+    manifest="${snapshot}"
     if ! validate_ota_discovery_schema "${manifest}" || \
        ! verify_signed_ota_manifest "${manifest}"; then
         log_error "缓存的 OTA 清单结构或签名无效，请重新检查更新。"
@@ -1368,8 +1366,8 @@ download_update() {
     fi
 
     local available ready update_type
-    available="$(jq -r '.has_update // .update_available // .available // false' "${manifest}")"
-    ready="$(jq -r '.ready // true' "${manifest}")"
+    available="$(ota_manifest_has_update "${manifest}")"
+    ready="$(ota_manifest_ready "${manifest}")"
     update_type="$(jq -r '.update_type // "major"' "${manifest}")"
     if [[ "${available}" != "true" || "${ready}" != "true" || "${update_type}" != "major" ]]; then
         log_error "缓存清单不是可下载的 major 更新。"
@@ -1379,7 +1377,7 @@ download_update() {
     local info url version build_id checksum expected_size iso_name safe_iso_name iso_file tmp_file retries
     info=$(cat "${manifest}")
     url=$(printf '%s' "${info}" | jq -r '.download_url // .url // ""')
-    version=$(printf '%s' "${info}" | jq -r '.version // "unknown"')
+    version=$(printf '%s' "${info}" | jq -r '.version // .latest_version // "unknown"')
     build_id=$(printf '%s' "${info}" | jq -r '.build_id // ""')
     checksum=$(printf '%s' "${info}" | jq -r '.checksum // .sha256 // ""')
     expected_size=$(printf '%s' "${info}" | jq -r '.size // 0')
@@ -1387,26 +1385,26 @@ download_update() {
     iso_name=${iso_name:-ming-os-${version}.iso}
     validate_update_route "$(current_version)" "${version}" "$(current_build_id)" "${build_id}" || return 1
     safe_iso_name="$(basename -- "${iso_name}")"
-    if [[ "${iso_name}" != "${safe_iso_name}" || "${safe_iso_name}" == "." || "${safe_iso_name}" == ".." ]]; then
+    if [[ "${iso_name}" != "${safe_iso_name}" || ! "${iso_name}" =~ ^ming-os-[a-zA-Z0-9._-]+\.iso$ ]]; then
         log_error "ISO filename must be a basename"
         return 1
     fi
     iso_name="${safe_iso_name}"
     iso_file="${cdir}/${iso_name}"
-    tmp_file="${iso_file}.tmp"
-
-    if [[ -z "${url}" || "${url}" == "null" ]]; then
-        log_error "更新信息里没有下载地址。"
-        return 1
-    fi
-    if [[ ( "${url}" != "${UPDATE_SERVER}/"* &&
-           "${url}" != "${DOWNLOAD_SERVER}/"* ) || "${url}" == *"@"* || \
-          "${url}" == *"#"* || "${url}" == *$'\r'* || "${url}" == *$'\n'* ]]; then
-        log_error "OTA 下载地址不是受信任的 Ming OS HTTPS 地址。"
-        return 1
-    fi
     if [[ ! "${checksum}" =~ ^[A-Fa-f0-9]{64}$ ]]; then
         log_error "major update manifest requires a valid SHA256"
+        return 1
+    fi
+    tmp_file="${iso_file}.${checksum,,}.tmp"
+    if [[ -e "${tmp_file}" || -L "${tmp_file}" ]]; then
+        if [[ ! -f "${tmp_file}" || -L "${tmp_file}" ]]; then
+            log_error "OTA 临时文件不可信。"
+            return 1
+        fi
+    fi
+
+    if ! ota_download_url_is_trusted "${url}"; then
+        log_error "OTA 下载地址不是受信任的 Ming OS HTTPS 地址。"
         return 1
     fi
 
@@ -1423,31 +1421,45 @@ download_update() {
     retries=$(get_config '.download_retries')
     [[ "${retries}" =~ ^[0-9]+$ ]] || retries=3
 
-    log_info "正在下载 ${version}：${url}"
+    local identity sources candidate_source candidate_manifest_url candidate_url candidate downloaded=false
+    log_info "正在下载 ${version}"
     rm -f -- "${iso_file}"
-    if ! wget -c --https-only --secure-protocol=TLSv1_2 \
-        --max-redirect=0 --tries="${retries}" --timeout=30 --read-timeout=30 --show-progress \
-        -O "${tmp_file}" "${url}"; then
-        log_error "OTA 下载中断；已保留临时文件供下次断点续传，但不会标记为已下载。"
-        return 1
-    fi
-
-    if [[ "${expected_size}" =~ ^[0-9]+$ && "${expected_size}" -gt 0 ]]; then
-        local actual_size
-        actual_size=$(stat -c '%s' "${tmp_file}")
-        if [[ "${actual_size}" -ne "${expected_size}" ]]; then
-            rm -f "${tmp_file}" "${iso_file}"
-            log_error "下载大小不一致。期望 ${expected_size}，实际 ${actual_size}。"
+    if ! download_ota_iso "${url}" "${tmp_file}" "${expected_size}" "${checksum}" "${retries}"; then
+        identity="$(manifest_apply_identity "${manifest}")" || return 1
+        sources="$(ota_sources)" || return 1
+        candidate="$(mktemp)" || return 1
+        # Continue strictly after the originally selected source. A cache
+        # without a source record (older updater) may try all fixed sources.
+        local previous_source="${source}"
+        case "${previous_source}" in
+            gitee|github|production) ;;
+            *) previous_source="" ;;
+        esac
+        while read -r candidate_source candidate_manifest_url; do
+            if [[ -n "${previous_source}" ]]; then
+                [[ "${candidate_source}" != "${previous_source}" ]] || previous_source=""
+                continue
+            fi
+            read_ota_source "${candidate_manifest_url}" "${candidate}" || continue
+            if [[ "$(manifest_apply_identity "${candidate}")" != "${identity}" ]]; then
+                rm -f -- "${candidate}"
+                log_error "备用来源的更新内容已变化，请重新检查更新。"
+                return 1
+            fi
+            candidate_url="$(jq -r '.download_url // .url // ""' "${candidate}")"
+            log_info "尝试从 ${candidate_source} 继续下载。"
+            if download_ota_iso "${candidate_url}" "${tmp_file}" "${expected_size}" "${checksum}" "${retries}"; then
+                source="${candidate_source}"
+                url="${candidate_url}"
+                downloaded=true
+                break
+            fi
+        done <<< "${sources}"
+        rm -f -- "${candidate}"
+        if [[ "${downloaded}" != true ]]; then
+            log_error "OTA 下载中断；未生成可安装文件。"
             return 1
         fi
-    fi
-
-    local actual_checksum
-    actual_checksum=$(sha256sum "${tmp_file}" | awk '{print $1}')
-    if [[ "${actual_checksum}" != "${checksum,,}" ]]; then
-        rm -f "${tmp_file}" "${iso_file}"
-        log_error "SHA256 校验失败。期望 ${checksum}，实际 ${actual_checksum}。"
-        return 1
     fi
     log_info "SHA256 校验通过。"
 
@@ -1459,18 +1471,11 @@ download_update() {
         rm -f -- "${iso_file}"
         return 1
     }
-    if ! cat > "${state_tmp}" << STATEJSON
-{
-  "status": "downloaded",
-  "version": "${version}",
-  "build_id": "${build_id}",
-  "iso_path": "${iso_file}",
-  "download_url": "${url}",
-  "checksum": "${checksum}",
-  "download_time": "$(date -Iseconds)"
-}
-STATEJSON
-    then
+    if ! jq -n --arg version "${version}" --arg build_id "${build_id}" \
+        --arg iso_path "${iso_file}" --arg download_url "${url}" --arg checksum "${checksum}" \
+        --arg source "${source}" --arg download_time "$(date -Iseconds)" \
+        '{status: "downloaded", version: $version, build_id: $build_id, iso_path: $iso_path,
+          download_url: $download_url, checksum: $checksum, source: $source, download_time: $download_time}' > "${state_tmp}"; then
         rm -f -- "${state_tmp}"
         log_error "无法安全保存 OTA 下载状态。"
         rm -f -- "${iso_file}"
@@ -1479,7 +1484,7 @@ STATEJSON
     chmod 0644 "${state_tmp}"
     mv -f -- "${state_tmp}" "${sfile}"
     log_info "更新已下载：${iso_file}"
-}
+)
 
 install_update() {
     log_step "安装更新"
@@ -1638,16 +1643,17 @@ manifest_apply_identity() {
     local manifest="$1"
     jq -ce '
         {
-          available: (.has_update // .update_available // false),
-          ready: (.ready // true),
+          available: (if has("has_update") then .has_update
+            elif has("update_available") then .update_available else .available end),
+          ready: (if has("ready") then .ready else true end),
           version: (.version // .latest_version // ""),
           build_id: (.build_id // ""),
           update_type: (.update_type // "major"),
           apt_packages: ((.apt_packages // []) |
             if type == "array" then map(select(type == "string")) | sort else [] end),
-          checksum: (.checksum // .sha256 // ""),
-          filename: (.filename // .iso_name // ""),
-          download_url: (.download_url // .url // "")
+          checksum: ((.checksum // .sha256 // "") | ascii_downcase),
+          size: (.size // 0),
+          filename: (.filename // .iso_name // ("ming-os-" + (.version // .latest_version // "") + ".iso"))
         }' "${manifest}" 2>/dev/null
 }
 
@@ -1665,7 +1671,8 @@ stage_selected_manifest() {
     # Settings passes the manifest path and its fingerprint to pkexec.  Root
     # reads a root-owned copy, checks the fingerprint, then compares every
     # operation-relevant field with a freshly fetched authoritative result.
-    local source="$1" expected_sha256="$2" tmp actual selected authoritative
+    local source="$1" expected_sha256="$2" tmp actual selected authoritative root_manifest root_digest
+    root_manifest="${CACHE_DIR}/update_info.json"
     [[ "${expected_sha256}" =~ ^[A-Fa-f0-9]{64}$ ]] || {
         log_error "更新清单指纹格式无效。"
         return 1
@@ -1694,15 +1701,23 @@ stage_selected_manifest() {
         return 1
     fi
 
+    root_digest="$(sha256sum -- "${root_manifest}" 2>/dev/null | awk '{print $1}')" || {
+        rm -f -- "${tmp}"
+        log_error "服务器尚未确认选中的更新，请重新检查更新。"
+        return 1
+    }
     selected="$(manifest_apply_identity "${tmp}" || true)"
-    authoritative="$(manifest_apply_identity "${CACHE_DIR}/update_info.json" || true)"
-    if [[ -z "${selected}" || -z "${authoritative}" || "${selected}" != "${authoritative}" ]]; then
+    authoritative="$(manifest_apply_identity "${root_manifest}" || true)"
+    if [[ -z "${selected}" || -z "${authoritative}" || "${selected}" != "${authoritative}" ||
+          "${root_digest}" != "$(sha256sum -- "${root_manifest}" 2>/dev/null | awk '{print $1}')" ]]; then
         rm -f -- "${tmp}"
         log_error "服务器上的更新已变化；为避免安装错误版本，请重新检查更新。"
         return 1
     fi
-    chmod 0644 "${tmp}"
-    mv -f -- "${tmp}" "${CACHE_DIR}/update_info.json"
+    # Keep the fresh manifest and bind the digest returned to apply_update.
+    # It may point to an equivalent payload on a working mirror.
+    rm -f -- "${tmp}"
+    printf '%s\n' "${root_digest}"
 }
 
 clear_applied_update_cache() {
@@ -1727,19 +1742,22 @@ show_status_json() {
     init_config
     local current manifest state_path state_status manual_result manifest_path manifest_sha256 error=""
     local available=false ready=false version="" notes="" update_type=""
-    local action="check" background_available=false background_version=""
+    local action="check" background_available=false background_version="" source=""
     local manual_result_present=false manual_available=false manual_ready=false manual_version="" manual_notes="" manual_update_type=""
-    local manual_checked_at_epoch=0 background_checked_at_epoch=0
+    local manual_checked_at_epoch=0 background_checked_at_epoch=0 manual_source=""
     local home_preservation="" preservation_ready=false
     current="$(current_version)"
     manifest="$(find_cached_manifest 2>/dev/null || true)"
 
     if [[ -n "${manifest}" && -f "${manifest}" ]]; then
-        available="$(jq -r '.has_update // .update_available // false' "${manifest}" 2>/dev/null || true)"
-        ready="$(jq -r '.ready // true' "${manifest}" 2>/dev/null || true)"
+        available="$(ota_manifest_has_update "${manifest}" 2>/dev/null || true)"
+        ready="$(ota_manifest_ready "${manifest}" 2>/dev/null || true)"
+        source="$(jq -r '.source // ""' "${manifest%/*}/check-result.json" 2>/dev/null || true)"
         version="$(jq -r '.version // .latest_version // ""' "${manifest}" 2>/dev/null || true)"
         notes="$(jq -r '.release_notes // .message // ""' "${manifest}" 2>/dev/null || true)"
         update_type="$(jq -r '.update_type // "major"' "${manifest}" 2>/dev/null || true)"
+    else
+        source="$(jq -r '.source // ""' "$(cache_dir)/check-result.json" 2>/dev/null || true)"
     fi
     [[ "${available}" == "true" ]] || available=false
     [[ "${ready}" == "true" ]] || ready=false
@@ -1753,6 +1771,7 @@ show_status_json() {
         manual_available="$(jq -r '.available // false' "${manual_result}" 2>/dev/null || true)"
         manual_ready="$(jq -r '.ready // false' "${manual_result}" 2>/dev/null || true)"
         manual_version="$(jq -r '.version // ""' "${manual_result}" 2>/dev/null || true)"
+        manual_source="$(jq -r '.source // ""' "${manual_result}" 2>/dev/null || true)"
         manual_notes="$(jq -r '.notes // ""' "${manual_result}" 2>/dev/null || true)"
         manual_update_type="$(jq -r '.update_type // ""' "${manual_result}" 2>/dev/null || true)"
         manual_checked_at_epoch="$(jq -r '.checked_at_epoch // 0' "${manual_result}" 2>/dev/null || true)"
@@ -1766,6 +1785,7 @@ show_status_json() {
     if [[ -n "${state_path}" && -f "${state_path}" ]]; then
         state_status="$(jq -r '.status // ""' "${state_path}" 2>/dev/null || true)"
         if [[ "${state_status}" == "staged" ]]; then
+            source="$(jq -r '.source // ""' "${state_path}" 2>/dev/null || true)"
             version="$(jq -r --arg version "${version}" '.version // $version' "${state_path}" 2>/dev/null || printf '%s' "${version}")"
             available=true
             ready=true
@@ -1794,6 +1814,7 @@ show_status_json() {
         version="${manual_version}"
         notes="${manual_notes}"
         update_type="${manual_update_type}"
+        source="${manual_source}"
         action="check"
         background_available=false
     elif [[ "${action}" != "reboot" && "${available}" == "true" && "${ready}" == "true" ]]; then
@@ -1839,6 +1860,7 @@ show_status_json() {
         --arg release_notes "${notes}" \
         --arg update_type "${update_type}" \
         --arg action "${action}" \
+        --arg source "${source}" \
         --arg manifest_path "${manifest_path}" \
         --arg manifest_sha256 "${manifest_sha256}" \
         --arg state_status "${state_status}" \
@@ -1851,7 +1873,7 @@ show_status_json() {
         --argjson preservation_ready "${preservation_ready}" \
         '{current_version: $current_version, available: $available, ready: $ready,
           new_version: $new_version, release_notes: $release_notes,
-          update_type: $update_type, action: $action, state_status: $state_status,
+          update_type: $update_type, action: $action, state_status: $state_status, source: $source,
           manifest_path: $manifest_path, manifest_sha256: $manifest_sha256,
           background_available: $background_available, last_check: $last_check,
           home_preservation: $home_preservation, preservation_ready: $preservation_ready,
@@ -1869,7 +1891,7 @@ show_status() {
     sfile="$(find_update_state_file 2>/dev/null || true)"
     log_step "更新状态"
     echo "当前版本：$(current_version)"
-    echo "更新服务器：$(get_config '.update_server')"
+    echo "最近来源：$(jq -r '.source // ""' "$(cache_dir)/check-result.json" 2>/dev/null || true)"
     echo "频道：$(get_config '.channel')"
     echo "上次检查：$(get_config '.last_check')"
     if [[ -n "${sfile}" && -f "${sfile}" ]]; then
@@ -2152,7 +2174,7 @@ prepare_authoritative_ab_iso() {
     local sfile="$1" authoritative temporary
     local state_version state_build_id state_checksum state_iso state_name
     local authoritative_available authoritative_ready authoritative_type
-    local authoritative_version authoritative_build_id authoritative_checksum authoritative_filename
+    local authoritative_version authoritative_build_id authoritative_checksum authoritative_filename authoritative_size
     local trusted_iso trusted_tmp actual_checksum
 
     [[ -f "${sfile}" && ! -L "${sfile}" ]] || {
@@ -2189,18 +2211,20 @@ prepare_authoritative_ab_iso() {
         log_error "A/B 权威更新清单结构或签名无效。"
         return 1
     fi
-    authoritative_available="$(jq -r '.has_update // .update_available // .available // false' "${temporary}")"
-    authoritative_ready="$(jq -r '.ready // true' "${temporary}")"
+    authoritative_available="$(ota_manifest_has_update "${temporary}")"
+    authoritative_ready="$(ota_manifest_ready "${temporary}")"
     authoritative_type="$(jq -r '.update_type // "major"' "${temporary}")"
     authoritative_version="$(jq -r '.version // .latest_version // ""' "${temporary}")"
     authoritative_build_id="$(jq -r '.build_id // ""' "${temporary}")"
     authoritative_checksum="$(jq -r '.checksum // .sha256 // ""' "${temporary}")"
     authoritative_filename="$(jq -r '.filename // .iso_name // empty' "${temporary}")"
+    authoritative_size="$(jq -r '.size // 0' "${temporary}")"
     rm -f "${temporary}"
     authoritative_filename="${authoritative_filename:-ming-os-${authoritative_version}.iso}"
     if [[ "${authoritative_available}" != true || "${authoritative_ready}" != true ||
           "${authoritative_type}" != major || "${authoritative_version}" != "${state_version}" ||
           "${authoritative_build_id}" != "${state_build_id}" ||
+          "${authoritative_size}" != "$(stat -c '%s' -- "${trusted_tmp}")" ||
           "${authoritative_checksum,,}" != "${state_checksum,,}" ||
           "${authoritative_filename}" != "$(basename -- "${authoritative_filename}")" ||
           "${state_name}" != "${authoritative_filename}" ]]; then
@@ -2420,7 +2444,7 @@ apply_update() {
     # applies that exact displayed manifest (or refuses if it has changed).
     init_config
     local manifest manifest_sha256 update_type available ready target_version target_build_id already_checked=false restart_after_stage=false
-    local selected_manifest="" selected_sha256=""
+    local selected_manifest="" selected_sha256="" selected_root_digest=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --checked)
@@ -2470,7 +2494,7 @@ apply_update() {
         fi
     fi
     if [[ -n "${selected_manifest}" ]]; then
-        if ! stage_selected_manifest "${selected_manifest}" "${selected_sha256}"; then
+        if ! selected_root_digest="$(stage_selected_manifest "${selected_manifest}" "${selected_sha256}")"; then
             return 1
         fi
     fi
@@ -2497,8 +2521,12 @@ apply_update() {
         log_error "无法绑定已确认更新清单的 SHA256 指纹。"
         return 1
     }
-    available="$(jq -r '.has_update // .update_available // false' "${manifest}" 2>/dev/null || true)"
-    ready="$(jq -r '.ready // true' "${manifest}" 2>/dev/null || true)"
+    if [[ -n "${selected_root_digest}" && "${selected_root_digest}" != "${manifest_sha256}" ]]; then
+        log_error "更新清单已变化，请重新检查更新。"
+        return 1
+    fi
+    available="$(ota_manifest_has_update "${manifest}" 2>/dev/null || true)"
+    ready="$(ota_manifest_ready "${manifest}" 2>/dev/null || true)"
     update_type="$(jq -r '.update_type // "major"' "${manifest}" 2>/dev/null || true)"
     target_version="$(jq -r '.version // .latest_version // "unknown"' "${manifest}" 2>/dev/null || true)"
     target_build_id="$(jq -r '.build_id // ""' "${manifest}" 2>/dev/null || true)"
@@ -2522,7 +2550,7 @@ apply_update() {
             ;;
         major)
             major_ota_allowed || return 1
-            if download_update && major_install_with_home_backup; then
+            if download_update "${manifest_sha256}" && major_install_with_home_backup; then
                 clear_applied_update_cache "${selected_manifest}"
                 if [[ "${restart_after_stage}" == "true" ]] && ! schedule_update_restart; then
                     log_error "更新已准备完成，但自动重启未成功。请手动重启系统。"
@@ -2565,7 +2593,7 @@ auto_shutdown_update() {
     fi
 
     local has_update
-    has_update=$(jq -r '.has_update // .update_available // false' "${manifest}" 2>/dev/null)
+    has_update=$(ota_manifest_has_update "${manifest}" 2>/dev/null)
     if [[ "${has_update}" != "true" ]]; then
         _notify "当前已是最新版本，无需更新。不执行重启。"
         printf 'MING_UPDATE_RESULT=no_update\n'
@@ -2976,7 +3004,7 @@ BUG_REPORT_URL="https://scallion.uno/bugs"
 VERSION_CODENAME=ming
 DEBIAN_CODENAME=trixie
 OTA_ENABLED=true
-OTA_VERSION=1.2.0
+OTA_VERSION=1.3.0
 RELEASEFILE
     chmod 644 /etc/ming-release
 }
