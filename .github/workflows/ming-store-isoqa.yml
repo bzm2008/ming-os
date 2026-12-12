@@ -43,7 +43,7 @@ jobs:
             debian:13-slim bash -Eeu -o pipefail -c '
               export LC_ALL=C DEBIAN_FRONTEND=noninteractive
               apt-get update
-              apt-get install -y --no-install-recommends git ca-certificates
+              apt-get install -y --no-install-recommends git ca-certificates python3 util-linux mount
               git config --global --add safe.directory /source
               bash build_onion_os.sh --profile fast-test --fresh |& tee /qa-output/build.log
             '
