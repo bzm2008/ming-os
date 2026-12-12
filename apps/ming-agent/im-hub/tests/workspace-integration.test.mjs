@@ -368,6 +368,7 @@ test('the Hub round-trips remote chat and reading actions through DesktopImRelay
   const sca = join(root, 'ming-ai');
   const chatRequests = [];
   const chatTools = [];
+  const modelFiles = [];
   let discontinued = false;
   let feedRequests = 0;
   const broker = createServer(async (request, response) => {
@@ -385,7 +386,14 @@ test('the Hub round-trips remote chat and reading actions through DesktopImRelay
       response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({choices: [{message: {content}}]}));
       return;
     }
-    const prompts = payload.messages.filter(item => item.role === 'user').map(item => typeof item.content === 'string' ? item.content : item.content.map(part => part.text).join(''));
+    const prompts = payload.messages.filter(item => item.role === 'user').map(item => {
+      const text = typeof item.content === 'string' ? item.content : item.content.map(part => part.text).join('');
+      const prefix = 'MING_USER_MESSAGE_V1\n';
+      if (!text.startsWith(prefix)) return text;
+      const envelope = JSON.parse(text.slice(prefix.length));
+      modelFiles.push(...(envelope.attachments ?? []));
+      return envelope.text;
+    });
     chatRequests.push(prompts);
     chatTools.push((payload.tools || []).map(tool => tool.function.name));
     const prompt = prompts.at(-1);
@@ -508,6 +516,7 @@ test('the Hub round-trips remote chat and reading actions through DesktopImRelay
   const localSecond = relay.store.owned('round-trip').find(item => item.remote_id === second.id).local_id;
   const received = await controller.files.get(localSecond, attachmentId);
   assert.equal(await readFile(received.path, 'utf8'), attachmentText);
+  assert.deepEqual(modelFiles, [{name: '预算.txt', content: attachmentText}]);
 
   firstClient.socket.close();
   await relay.close();
