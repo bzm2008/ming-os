@@ -1,0 +1,103 @@
+name: CoCo Music isolated Debian smoke
+on:
+  push:
+    branches: [codex/qa-coco-offline-first]
+permissions:
+  contents: read
+jobs:
+  offline-amd64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Download and verify the upstream Linux package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p coco-qa
+          cd coco-qa
+          curl -fsSL --retry 2 --max-time 105 'https://github.com/markcxx/CoCoMusic/releases/download/v0.1.8/CoCo-Music-0.1.8-linux-amd64.deb' -o coco.deb
+          printf '%s  coco.deb\n' 8028cc4c80a2ffd8c16dce6b57c3f0e2332b92223106906fd097e24e71a857da | sha256sum -c
+          test "$(dpkg-deb -f coco.deb Architecture)" = amd64
+          cat > Dockerfile <<'DOCKER'
+          FROM debian:13-slim
+          ENV DEBIAN_FRONTEND=noninteractive
+          RUN apt-get -o APT::Update::Error-Mode=any update && apt-get install -y --no-install-recommends \
+              libgtk-3-0 libnotify4 libnss3 libxss1 libxtst6 libxkbcommon0 xdg-utils libatspi2.0-0 \
+              libuuid1 libsecret-1-0 libgbm1 libasound2t64 xvfb dbus-x11 xauth x11-utils fonts-noto-cjk procps python3 \
+              && rm -rf /var/lib/apt/lists/* && useradd -m qa
+          COPY coco.deb /tmp/coco.deb
+          RUN dpkg-deb -x /tmp/coco.deb / && rm /tmp/coco.deb \
+              && chown root:root "/opt/CoCo Music/chrome-sandbox" && chmod 4755 "/opt/CoCo Music/chrome-sandbox"
+          COPY check.py /check.py
+          USER qa
+          ENTRYPOINT ["dbus-run-session","--","xvfb-run","-a","--server-args=-screen 0 1280x800x24 -nolisten tcp","python3","/check.py"]
+          DOCKER
+          cat > check.py <<'PY'
+          import json, os, pathlib, re, subprocess, tempfile, time
+          root=pathlib.Path('/sys/fs/cgroup')
+          assert (root/'memory.max').read_text().strip() == '4294967296'
+          assert (root/'memory.swap.max').read_text().strip() == '0'
+          assert sorted(x.name for x in pathlib.Path('/sys/class/net').iterdir()) == ['lo']
+          assert os.getuid() != 0
+          temp=tempfile.TemporaryDirectory()
+          home=pathlib.Path(temp.name)
+          runtime=home/'runtime'
+          runtime.mkdir(mode=0o700)
+          env=dict(os.environ,HOME=str(home),XDG_CONFIG_HOME=str(home/'config'),
+                   XDG_DATA_HOME=str(home/'data'),XDG_CACHE_HOME=str(home/'cache'),
+                   XDG_RUNTIME_DIR=str(runtime))
+          log=home/'starter.log'
+          with log.open('wb') as err:
+              process=subprocess.Popen(['/opt/CoCo Music/cocomusic'], env=env,
+                                       stdout=subprocess.DEVNULL,stderr=err)
+              try:
+                  found=False
+                  for _ in range(55):
+                      if process.poll() is not None: break
+                      outs=subprocess.run(['xwininfo','-root','-tree'],capture_output=True,text=True,timeout=4).stdout
+                      found=any(re.search(r'"(?:CoCo Music|CoCoMusic)"',line,re.I) and
+                          re.search(r'\b[4-9][0-9][0-9]x[3-9][0-9][0-9]\b|\b1[0-9]{3}x[3-9][0-9][0-9]\b',line)
+                          for line in outs.splitlines())
+                      if found: break
+                      time.sleep(1)
+                  if not found:
+                      error=log.read_text(errors='replace').lower()
+                      print(json.dumps(dict(window=False,code=process.poll(),
+                          sandbox_error=('sandbox' in error),
+                          load_error=('cannot open shared object' in error),
+                          display_error=('display' in error))),flush=True)
+                      raise SystemExit(1)
+                  time.sleep(3)
+                  descendants={process.pid}
+                  for _ in range(8):
+                      pids=len(descendants)
+                      for state in pathlib.Path('/proc').glob('[0-9]*/status'):
+                          try:
+                              parent=re.search(r'^PPid:\s+(\d+)',state.read_text(),re.M)
+                              if parent and int(parent[1]) in descendants:
+                                  descendants.add(int(state.parent.name))
+                          except (OSError,UnicodeError):
+                              pass
+                      if len(descendants)==pids: break
+                  pss=[]
+                  for pid in descendants:
+                      try:
+                          raw=(pathlib.Path('/proc')/str(pid)/'smaps_rollup').read_text()
+                          pss.append(int(re.search(r'^Pss:\s+(\d+)',raw,re.M)[1]))
+                      except (OSError,TypeError):
+                          pass
+                  print(json.dumps(dict(window=True,environment='Debian 13 container',
+                      memory_limit_mib=4096,network='loopback only',account='none',
+                      approximate_process_tree_pss_mib=round(sum(pss)/1024,1) if pss else None,
+                      local_playback='not verified')),flush=True)
+              finally:
+                  if process.poll() is None:
+                      process.terminate()
+                      try: process.wait(timeout=5)
+                      except subprocess.TimeoutExpired: process.kill(); process.wait(timeout=5)
+          PY
+          docker build --pull -t ming-coco-offline:qa .
+      - name: Open the native window offline without an account
+        run: >-
+          timeout 95 docker run --rm --network none --memory 4g --memory-swap 4g
+          --cpus 2 --shm-size 256m ming-coco-offline:qa
