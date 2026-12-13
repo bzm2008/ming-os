@@ -1,0 +1,58 @@
+name: Ming Store 4 GiB installed-system replay
+
+on:
+  push:
+    branches:
+      - 'qa/ming-store-250-isoqa/20261213'
+    paths:
+      - '.github/workflows/ming-store-isoqa-replay.yml'
+      - 'tools/qa/ming-store-candidate-boot-test.sh'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  test-pinned-candidate:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/qa/ming-store-250-isoqa/20261213'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 78
+    env:
+      ISO_SOURCE: a86516035a6be781a274cdec585b9552866218ac
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ming-store-test-iso-a86516035a6be781a274cdec585b9552866218ac
+          path: ${{ runner.temp }}/pinned-candidate
+          repository: bzm2008/ming-os
+          run-id: 49042472390
+          github-token: ${{ github.token }}
+      - name: Verify image and install guest test tools
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cd "$RUNNER_TEMP/pinned-candidate"
+          grep -Fx "source_commit=$ISO_SOURCE" qa-source.txt
+          sha256sum --check --strict SHA256SUMS | tee "$RUNNER_TEMP/ming-image-integrity.log"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-system-gui qemu-utils xvfb xdotool wmctrl imagemagick tesseract-ocr tesseract-ocr-chi-sim
+      - name: Install the exact image, then boot a disk with no ISO attached
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          iso="$RUNNER_TEMP/pinned-candidate/ming-os-26.4.2-home-amd64-rc4-fast-test.iso"
+          test -s "$iso"
+          bash tools/qa/ming-store-candidate-boot-test.sh "$iso" "$RUNNER_TEMP/ming-qa-empty.qcow2" "$RUNNER_TEMP/ming-qa-evidence"
+      - name: Archive guest proof for review, including on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ming-store-4g-replay-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/ming-image-integrity.log
+            ${{ runner.temp }}/ming-qa-evidence/
+          if-no-files-found: warn
+          retention-days: 3

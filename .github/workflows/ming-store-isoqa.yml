@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - 'qa/ming-store-250-isoqa/**'
+    paths-ignore:
+      - '.github/workflows/ming-store-isoqa-replay.yml'
+      - 'tools/qa/ming-store-candidate-boot-test.sh'
 
 permissions:
   contents: read
