@@ -542,7 +542,14 @@ if ! finish_first_run; then
   exit 1
 fi
 
-sleep 12
+# The account completion dialog can have been behind Welcome. If visible,
+# acknowledge it now so the delivered desktop frame has no setup overlay.
+if wait_for_screen_text account-ack '本机管理员已建立|管理操作会要求' 12 2; then
+  click_label account-ack '开始使用' oobe chi_sim+eng ||
+    click_label account-ack '开始使用' oobe chi_sim+eng full ||
+    send_monitor_keys ret
+fi
+sleep 8
 guest_capture installed-desktop
 if ! open_store_on_installed_desktop; then
   guest_capture installed-last-screen || true

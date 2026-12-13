@@ -23,6 +23,33 @@ class StoreLoadingRegressionTests(unittest.TestCase):
         cls.core = load("ming_store_core_loading_regressions", CORE_PATH)
         cls.ui = load("ming_store_ui_loading_regressions", UI_PATH)
 
+    def test_store_uses_software_rendering_for_x11_only(self):
+        for start in ({"DISPLAY": ":0"}, {"XDG_SESSION_TYPE": "x11"},
+                      {"GDK_BACKEND": "x11", "WAYLAND_DISPLAY": "wayland-0"}):
+            with self.subTest(start=start):
+                self.ui.configure_store_renderer(start)
+                self.assertEqual("cairo", start["GSK_RENDERER"])
+        for untouched in ({}, {"XDG_SESSION_TYPE": "wayland", "DISPLAY": ":0"},
+                          {"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"},
+                          {"GDK_BACKEND": "wayland", "XDG_SESSION_TYPE": "x11"},
+                          {"DISPLAY": ":0", "GSK_RENDERER": "ngl"}):
+            with self.subTest(untouched=untouched):
+                expected = dict(untouched)
+                self.ui.configure_store_renderer(untouched)
+                self.assertEqual(expected, untouched)
+
+    def test_store_sets_renderer_before_loading_gtk(self):
+        from unittest import mock
+
+        def checked_status():
+            self.assertEqual("cairo", self.ui.os.environ.get("GSK_RENDERER"))
+            return {"ok": False}
+
+        with mock.patch.dict(self.ui.os.environ, {"DISPLAY": ":0"}, clear=True), \
+             mock.patch.object(self.ui, "gtk_dependency_status", side_effect=checked_status), \
+             mock.patch.object(self.ui.sys, "stderr"):
+            self.assertEqual(2, self.ui.run_gui())
+
     def test_missing_system_package_query_is_a_status_not_a_page_crash(self):
         class Provider:
             source_id = "debian-apt"

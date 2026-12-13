@@ -2421,7 +2421,23 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     return window
 
 
+def configure_store_renderer(environ=None):
+    """Prefer the software GTK renderer on Ming's X11 desktop."""
+    environ = os.environ if environ is None else environ
+    backend = environ.get("GDK_BACKEND", "").split(",", 1)[0].strip().lower()
+    session = environ.get("XDG_SESSION_TYPE", "").strip().lower()
+    x11 = backend == "x11" or (not backend and (
+        session == "x11" or (not session and environ.get("DISPLAY") and
+                             not environ.get("WAYLAND_DISPLAY"))
+    ))
+    if x11:
+        # Unaccelerated X11 guests can map GTK4 windows but present only
+        # black frames. Honor any deliberate renderer override.
+        environ.setdefault("GSK_RENDERER", "cairo")
+
+
 def run_gui(initial_query="", local_deb=None):
+    configure_store_renderer()
     status = gtk_dependency_status()
     if not status["ok"]:
         print(json.dumps(status, ensure_ascii=False), file=sys.stderr)
