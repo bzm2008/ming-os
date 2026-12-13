@@ -236,6 +236,10 @@ for words in lines.values():
             x, y = center(run)
             if region in ("footer", "summary"):
                 ok = any(abs(y - cy) <= 10 and 15 <= cx - x <= 170 for cx, cy in cancel)
+            elif region == "mode-card":
+                # Select the actual BIOS/MBR card on a recognized chooser,
+                # not a focused default or any position guessed in advance.
+                ok = (.01 * width < x < .82 * width and .20 * height < y < .94 * height)
             elif region == "oobe":
                 ok = (.15 * width < x < .85 * width and .18 * height < y < .86 * height)
             else:
@@ -372,10 +376,13 @@ wait_for_screen_text install-mode '请先选择安装方式|选择安装方式|�
   exit 1
 }
 printf '%s\n' 'LIVE_INSTALL_MODE_CHOOSER_CAPTURED'
-# The GTK chooser starts focused on the first card and orders the second
-# (dual boot) and third (legacy BIOS/MBR) cards next. Activate the third
-# card because this guest is booted with SeaBIOS, not UEFI.
-send_monitor_keys tab tab spc
+# Card clicks commit the explicit mode in Gtk; keyboard traversal does not
+# preserve the intended selection when a fresh Live window takes focus.
+click_label install-mode 'BIOS\s*/\s*MBR' mode-card eng ||
+  click_label install-mode 'BIOS\s*/\s*MBR' mode-card chi_sim+eng || {
+    echo 'A unique BIOS/MBR card was not detected; no install mode selected' >&2
+    exit 1
+  }
 sleep 8
 guest_capture after-legacy-mode || true
 wait_for_screen_text partition-page 'MING[- ]BOOT|MING[- ]ROOT[- ]A|引导加载程序' 300 4 '36[.,]00.*(GiB|GIB|GAB|GB)' || {
