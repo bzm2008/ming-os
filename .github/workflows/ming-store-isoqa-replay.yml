@@ -72,12 +72,16 @@ jobs:
           echo hardware-preload
           -cat /tmp/ming-hardware-preload.log
           -copy-out /var/log/journal "$scratch"
+          vfs-label /dev/sda4
+          mount-ro /dev/sda4 /home
+          echo first-account-setup
+          -cat /home/user/.local/state/ming-os/oobe-account.jsonl
           EOF
           sudo find "$scratch/journal" -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null |
             while IFS= read -r -d '' journal; do
               sudo journalctl --directory "$journal" -n 300 --no-pager \
                 -u lightdm.service -u ming-hardware-preload.service -u ming-service-profile.service \
-                -u systemd-logind.service -u systemd-user-sessions.service || true
+                -u systemd-logind.service -u systemd-user-sessions.service -u polkit.service || true
             done >"$out/installed-selected-journal.txt" || true
       - name: Archive guest proof for review, including on failure
         if: always()

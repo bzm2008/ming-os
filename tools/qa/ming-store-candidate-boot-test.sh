@@ -340,6 +340,13 @@ wait_for_screen_text() {
           timeout 15s tesseract stdin stdout -l eng --psm 11 2>/dev/null >>"$evidence_dir/${capture_name}.ocr.txt" || true
       fi
     fi
+    if [[ "$name" == admin-* ]] &&
+       grep -Eiq '管理员初始化未成功|管理员状态回读失败' "$evidence_dir/${capture_name}.ocr.txt"; then
+      cp "$evidence_dir/${capture_name}.png" "$evidence_dir/installed-oobe-failed.png"
+      cp "$evidence_dir/${capture_name}.ocr.txt" "$evidence_dir/installed-oobe-failed.ocr.txt"
+      echo 'Installed account setup reported a failure; preserving desktop and diagnostic evidence' >&2
+      return 2
+    fi
     if [[ "$name" == "install-finished" ]] &&
        grep -Eiq '安装失败|Installation Failed|错误的主脚本文件' "$evidence_dir/${capture_name}.ocr.txt"; then
       cp "$evidence_dir/${capture_name}.png" "$evidence_dir/install-failed.png"
@@ -441,7 +448,7 @@ finish_first_run() {
   if grep -Eiq '设置[[:space:]]*账户|显示[[:space:]]*名称' "$evidence_dir/installed-boot.ocr.txt"; then
     local secret
     secret=$(python3 -c 'import secrets; print(secrets.token_hex(16))') || return 1
-    send_monitor_keys ret || return 1
+    click_label installed-boot 'OK|确定' dialog chi_sim+eng || return 1
     wait_for_screen_text admin-first '请输入.*管理员密码' 110 4 '管理员初始化|第.?1.?次' || return 1
     printf '%s' "$secret" | qmp secret || return 1
     wait_for_screen_text admin-second '再次输入.*密码' 90 4 '管理员初始化|第.?2.?次' || return 1
@@ -462,26 +469,32 @@ finish_first_run() {
   wait_for_screen_text welcome-ready '开始使用 *Ming OS' 90 4 '一切就绪|底部 Dock' || return 1
   if ! click_label welcome-ready '开始使用 *Ming OS' oobe chi_sim+eng; then send_monitor_keys ret || return 1; fi
 }
+open_store_on_installed_desktop() {
+  local label=$1
+  send_monitor_keys alt-f2 || return 1
+  wait_for_screen_text "${label}-run" '运行程序|运行命令|运行应用|应用程序查找器|Application Finder|Run Application|Run Program' 60 3 || return 1
+  send_monitor_keys ctrl-a m i n g minus s t o r e ret || return 1
+  wait_for_screen_text "$label" '找你常用的应用|常用应用' 155 5 '软件管理|浏览分类|Ming 应用商店|首页' || return 1
+}
 if ! finish_first_run; then
   guest_capture installed-last-screen || true
-  echo 'Disk boot evidence saved; first-run controls need manual review' >&2
+  # A visual-only check of the Store uses the standard Run dialog. No sign-in,
+  # package transaction, root elevation, or bypass of account setup is performed.
+  if [[ -s "$evidence_dir/installed-oobe-failed.png" ]] &&
+     open_store_on_installed_desktop installed-store-before-setup; then
+    printf '%s\n' 'INSTALLED_STORE_HOME_CAPTURED_BEFORE_ACCOUNT_SETUP'
+  fi
+  echo 'Disk boot evidence saved; first-run controls or account setup need review' >&2
   exit 1
 fi
 
 sleep 12
 guest_capture installed-desktop
-send_monitor_keys alt-f2
-wait_for_screen_text installed-run '运行程序|运行命令|运行应用|应用程序查找器|Application Finder|Run Application|Run Program' 60 3 || {
-  guest_capture installed-last-screen || true
-  echo 'Could not verify the graphical run dialog' >&2
-  exit 1
-}
-send_monitor_keys ctrl-a m i n g minus s t o r e ret
-wait_for_screen_text installed-store '找你常用的应用|常用应用' 155 5 '软件管理|浏览分类|Ming 应用商店|首页' || {
+if ! open_store_on_installed_desktop installed-store; then
   guest_capture installed-last-screen || true
   echo 'Installed desktop reached, but the native store home was not confirmed' >&2
   exit 1
-}
+fi
 printf '%s\n' 'DISK_ONLY_DESKTOP_AND_STORE_CAPTURED'
 printf '%s\n' '{"status":"captured-for-manual-review","evidence":"disk-only boot, installed desktop, and native store frames"}' >"$evidence_dir/install-poc-result.json"
 stop_guest
