@@ -46,6 +46,39 @@ jobs:
           iso="$RUNNER_TEMP/pinned-candidate/ming-os-26.4.2-home-amd64-rc4-fast-test.iso"
           test -s "$iso"
           bash tools/qa/ming-store-candidate-boot-test.sh "$iso" "$RUNNER_TEMP/ming-qa-empty.qcow2" "$RUNNER_TEMP/ming-qa-evidence"
+      - name: Read only selected installed guest logs if graphical acceptance fails
+        if: failure()
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          out="$RUNNER_TEMP/ming-qa-evidence"
+          disk="$RUNNER_TEMP/ming-qa-empty.qcow2"
+          [[ -s "$out/install-finished.png" && -s "$out/installed-media.txt" ]] || exit 0
+          sudo apt-get install -y --no-install-recommends libguestfs-tools
+          scratch=$(mktemp -d "$RUNNER_TEMP/ming-offline-logs.XXXXXX")
+          trap 'sudo rm -rf -- "$scratch"' EXIT
+          # The isolated SeaBIOS test uses vda2 for MING-ROOT-A (sda2 in
+          # the inspection appliance). Mount it read-only, never save the disk.
+          sudo env LIBGUESTFS_BACKEND=direct timeout 300 guestfish --ro -a "$disk" -m /dev/sda2 <<EOF >"$out/installed-selected-logs.txt" 2>"$out/installed-log-inspection.log" || true
+          vfs-label /dev/sda2
+          echo LightDM
+          -cat /var/log/lightdm/lightdm.log
+          echo Xorg
+          -cat /var/log/lightdm/x-0.log
+          -cat /var/log/Xorg.0.log
+          echo service-profile
+          -cat /var/log/ming-service-profile.log
+          echo hardware-preload
+          -cat /tmp/ming-hardware-preload.log
+          -copy-out /var/log/journal "$scratch"
+          EOF
+          sudo find "$scratch/journal" -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null |
+            while IFS= read -r -d '' journal; do
+              sudo journalctl --directory "$journal" -n 300 --no-pager \
+                -u lightdm.service -u ming-hardware-preload.service -u ming-service-profile.service \
+                -u systemd-logind.service -u systemd-user-sessions.service || true
+            done >"$out/installed-selected-journal.txt" || true
       - name: Archive guest proof for review, including on failure
         if: always()
         uses: actions/upload-artifact@v4

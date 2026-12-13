@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+# OCR must not starve the software-emulated guest on a shared CI runner.
+export OMP_THREAD_LIMIT=1
+
 iso_path=${1:?ISO path is required}
 disk_path=${2:?qcow2 path is required}
 evidence_dir=${3:?evidence directory is required}
@@ -189,7 +192,7 @@ click_label() {
   local shot="$evidence_dir/${name}.png"
   local size coords
   size=$(identify -format '%w %h' "$shot")
-  convert "$shot" -resize 250% png:- | tesseract stdin stdout -l "$lang" --psm 11 tsv 2>/dev/null >"$evidence_dir/${name}.buttons.tsv"
+  convert "$shot" -resize 250% png:- | timeout 15s tesseract stdin stdout -l "$lang" --psm 11 tsv 2>/dev/null >"$evidence_dir/${name}.buttons.tsv"
   local -a pixels dimensions
   coords=$(python3 - "$evidence_dir/${name}.buttons.tsv" "$wanted" "$region" $size <<'PYWORDS'
 import csv
@@ -306,9 +309,10 @@ wait_for_screen_text() {
   while (( SECONDS < deadline )); do
     attempt=$((attempt + 1))
     local capture_name="${name}-${attempt}"
-    if [[ "$name" == "install-finished" ]]; then
-      printf '%s ' "$(date -u +%FT%TZ)" >>"$evidence_dir/install-blockstats.log"
-      qmp blockstats >>"$evidence_dir/install-blockstats.log" 2>>"$evidence_dir/framebuffer-errors.log" || true
+    if [[ "$name" == "install-finished" || "$name" == "installed-boot" ]]; then
+      local stats="$evidence_dir/$([[ "$name" == "install-finished" ]] && echo install || echo boot)-blockstats.log"
+      printf '%s ' "$(date -u +%FT%TZ)" >>"$stats"
+      qmp blockstats >>"$stats" 2>>"$evidence_dir/framebuffer-errors.log" || true
     fi
     if ! kill -0 "$qemu_pid" 2>/dev/null; then
       echo "QEMU exited before $name" >&2
@@ -323,13 +327,13 @@ wait_for_screen_text() {
       scale=250
     fi
     if [[ "$name" == "boot-menu" ]]; then
-      tesseract "$evidence_dir/${capture_name}.png" stdout -l eng --psm 11 >"$evidence_dir/${capture_name}.ocr.txt" 2>/dev/null || true
+      timeout 15s tesseract "$evidence_dir/${capture_name}.png" stdout -l eng --psm 11 >"$evidence_dir/${capture_name}.ocr.txt" 2>/dev/null || true
     else
       convert "$evidence_dir/${capture_name}.png" -resize "${scale}%" png:- |
-        tesseract stdin stdout -l chi_sim+eng --psm 11 >"$evidence_dir/${capture_name}.ocr.txt" 2>/dev/null || true
+        timeout 15s tesseract stdin stdout -l chi_sim+eng --psm 11 >"$evidence_dir/${capture_name}.ocr.txt" 2>/dev/null || true
       if [[ "$name" == "install-mode" || "$name" == "partition-page" || "$name" == "summary-page" ]]; then
         convert "$evidence_dir/${capture_name}.png" -resize "${scale}%" png:- |
-          tesseract stdin stdout -l eng --psm 11 2>/dev/null >>"$evidence_dir/${capture_name}.ocr.txt" || true
+          timeout 15s tesseract stdin stdout -l eng --psm 11 2>/dev/null >>"$evidence_dir/${capture_name}.ocr.txt" || true
       fi
     fi
     if [[ "$name" == "install-finished" ]] &&
@@ -415,7 +419,8 @@ launch_guest installed c
 wait_for_vm_monitor
 qmp disk-only >"$evidence_dir/installed-media.txt"
 qemu-img info -U "$disk_path" >"$evidence_dir/installed-disk-qemu-img.txt"
-wait_for_screen_text installed-boot '欢迎使用 *Ming OS|开始设置|应用商店|欢迎回来|创建用户|用户账户|设置账户|显示名称|用户登录' 450 5 || {
+wait_for_screen_text installed-boot '欢迎使用 *Ming OS|开始设置|应用商店|欢迎回来|创建用户|用户账户|设置账户|显示名称|用户登录' 780 8 || {
+  guest_capture installed-last-screen || true
   echo 'Newly installed disk did not show a recognized desktop or first-run screen' >&2
   exit 1
 }
