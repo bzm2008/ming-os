@@ -191,17 +191,27 @@ guest_capture() {
 click_label() {
   local name=$1 wanted=$2 region=$3 lang=${4:-eng}
   local shot="$evidence_dir/${name}.png"
-  local size coords
+  local size coords x_offset=0 y_offset=0 scale=250
   size=$(identify -format '%w %h' "$shot")
-  convert "$shot" -resize 250% png:- | timeout 15s tesseract stdin stdout -l "$lang" --psm 11 tsv 2>/dev/null >"$evidence_dir/${name}.buttons.tsv"
-  local -a pixels dimensions
-  coords=$(python3 - "$evidence_dir/${name}.buttons.tsv" "$wanted" "$region" $size <<'PYWORDS'
+  local -a pixels dimensions crop=()
+  read -r -a dimensions <<< "$size"
+  if [[ "$region" == oobe ]]; then
+    # Centered Welcome controls are small on the full desktop framebuffer.
+    # Crop to the dialog and translate detected positions back to the guest.
+    x_offset=$((dimensions[0] * 24 / 100))
+    y_offset=$((dimensions[1] * 13 / 100))
+    crop=(-crop "$((dimensions[0] * 52 / 100))x$((dimensions[1] * 65 / 100))+${x_offset}+${y_offset}" +repage)
+    scale=300
+  fi
+  convert "$shot" "${crop[@]}" -resize "${scale}%" png:- |
+    timeout 15s tesseract stdin stdout -l "$lang" --psm 11 tsv 2>/dev/null >"$evidence_dir/${name}.buttons.tsv" || return 1
+  coords=$(python3 - "$evidence_dir/${name}.buttons.tsv" "$wanted" "$region" "${dimensions[@]}" "$x_offset" "$y_offset" "$scale" <<'PYWORDS'
 import csv
 import re
 import sys
 
-path, wanted, region, width, height = sys.argv[1:]
-width, height = int(width), int(height)
+path, wanted, region, width, height, x_offset, y_offset, scale = sys.argv[1:]
+width, height, x_offset, y_offset, scale = map(int, (width, height, x_offset, y_offset, scale))
 with open(path) as f:
     rows = list(csv.DictReader(f, delimiter="\t"))
 lines = {}
@@ -216,7 +226,8 @@ def center(run):
     x0, y0 = min(int(w["left"]) for w in run), min(int(w["top"]) for w in run)
     x1 = max(int(w["left"]) + int(w["width"]) for w in run)
     y1 = max(int(w["top"]) + int(w["height"]) for w in run)
-    return round((x0 + x1) / 5), round((y0 + y1) / 5)
+    return (x_offset + round((x0 + x1) * 50 / scale),
+            y_offset + round((y0 + y1) * 50 / scale))
 
 def spans(words):
     for start in range(len(words)):
@@ -279,7 +290,6 @@ print(*matches[0])
 PYWORDS
 ) || return 1
   read -r -a pixels <<< "$coords"
-  read -r -a dimensions <<< "$size"
   printf '%s %s at %s\n' "$name" "$wanted" "$coords" >>"$evidence_dir/clicks.log"
   if [[ "$region" == store-desktop ]]; then
     qmp double-click "${pixels[@]}" "${dimensions[@]}"
@@ -475,14 +485,20 @@ finish_first_run() {
     wait_for_screen_text admin-second '再次输入.*密码' 90 4 '管理员初始化|第.?2.?次' || return 1
     printf '%s' "$secret" | qmp secret || return 1
     unset secret
-    wait_for_screen_text admin-ready '本机管理员已建立|管理操作会要求' 120 4 || return 1
-    if ! click_label admin-ready '开始使用' oobe chi_sim+eng; then send_monitor_keys ret || return 1; fi
+    # Welcome itself will not open without the configured account marker,
+    # written only after the helper's ready readback. Its window can stack
+    # above the optional acknowledgment before OCR can see that dialog.
+    wait_for_screen_text admin-handoff '本机管理员已建立|管理操作会要求|欢迎使用 *Ming OS' 120 4 || return 1
+    if ! grep -Eiq '欢迎使用 *MingOS' < <(tr -d '[:blank:]' <"$evidence_dir/admin-handoff.ocr.txt"); then
+      if ! click_label admin-handoff '开始使用' oobe chi_sim+eng; then send_monitor_keys ret || return 1; fi
+    fi
+    printf '%s\n' 'FIRST_ACCOUNT_HANDOFF_CAPTURED'
   fi
   if grep -Eiq '应用商店' "$evidence_dir/installed-boot.ocr.txt" &&
      ! grep -Eiq '开始设置|显示名称|设置账户|创建用户|用户登录' "$evidence_dir/installed-boot.ocr.txt"; then
     return 0
   fi
-  wait_for_screen_text welcome-start '开始设置' 130 4 '欢迎使用|让电脑更简单' || return 1
+  wait_for_screen_text welcome-start '开始(设置)?' 130 4 '欢迎使用 *Ming OS|让电脑更简单' || return 1
   if ! click_label welcome-start '开始设置' oobe chi_sim+eng; then send_monitor_keys ret || return 1; fi
   wait_for_screen_text welcome-offline '跳过.?稍后设置' 90 4 '连接到网络|连接 Wi-Fi' || return 1
   # The default focused control is Connect, not Skip. No keyboard fallback.
