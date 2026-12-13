@@ -38,7 +38,8 @@ class InstalledDesktopMigrationTests(unittest.TestCase):
         verifier = VERIFY.read_text(encoding="utf-8")
         self.assertIn("ming-apply-appearance.desktop", verifier)
         self.assertIn("ming-phone-desktop.desktop", verifier)
-        self.assertIn("plank/dock1/settings", verifier)
+        self.assertNotIn("plank/dock1/settings", verifier)
+        self.assertIn("ming-taskbar.desktop", verifier)
         self.assertIn("Ming-Mint", verifier)
 
     def test_finalize_uses_ming_mint_as_the_appearance_gate(self):
@@ -98,8 +99,9 @@ class InstalledDesktopMigrationTests(unittest.TestCase):
             )
             write(
                 target,
-                "home/alice/.config/plank/dock1/settings",
-                "[PlankDockPreferences]\nTheme=Ming\nDockItems=ming-settings.dockitem\n",
+                "home/alice/.config/autostart/ming-taskbar.desktop",
+                "[Desktop Entry]\nExec=/usr/local/bin/ming-taskbar-watchdog\n"
+                "X-Ming-Managed-By=ming-session-healthcheck\n",
             )
             write(target, "home/alice/.config/ming-os/ming-mint-theme", "Ming-Mint\n")
             write(
@@ -116,6 +118,11 @@ class InstalledDesktopMigrationTests(unittest.TestCase):
             ):
                 write(target, f"usr/share/applications/{launcher}", "[Desktop Entry]\nType=Application\n")
             result = verifier.verify_installed(target, require_desktop_profile=True)
+            taskbar = target / "home/alice/.config/autostart/ming-taskbar.desktop"
+            taskbar.unlink()
+            absent = verifier.verify_installed(target, require_desktop_profile=True)
+            self.assertFalse(absent["ok"], absent)
+            self.assertTrue(any("ming-taskbar.desktop" in error for error in absent["errors"]), absent)
         self.assertTrue(result["ok"], result)
         self.assertEqual("alice", result["primary_user"])
         self.assertEqual("/home/alice", result["primary_home"])

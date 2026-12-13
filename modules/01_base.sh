@@ -3784,7 +3784,7 @@ migrate_installed_ming_profile() {
         ".config/autostart/ming-desktop-sync-once.desktop"
         ".config/autostart/ming-desktop-organizer.desktop"
         ".config/autostart/ming-phone-desktop.desktop"
-        ".config/autostart/ming-dock.desktop"
+        ".config/autostart/ming-taskbar.desktop"
         ".config/autostart/ming-window-manager.desktop"
         ".config/gtk-3.0/settings.ini"
         ".config/gtk-4.0/settings.ini"
