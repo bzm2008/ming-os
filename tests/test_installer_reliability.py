@@ -1721,6 +1721,16 @@ class InstallerReceiptContracts(unittest.TestCase):
                 rejected["errors"],
             )
 
+    def test_identity_has_bounded_slow_disk_budget_and_stage_diagnostics(self):
+        base = BASE_MODULE.read_text(encoding="utf-8")
+        config = base.split("<< IDENTITYCONF", 1)[1].split("\nIDENTITYCONF", 1)[0]
+        self.assertRegex(config, r"(?m)^timeout: 420$")
+        self.assertIn('"/usr/local/sbin/ming-fix-installed-identity"', config)
+        identity = base.split("<< 'MINGIDENTITY'", 1)[1].split("\nMINGIDENTITY", 1)[0]
+        self.assertIn('identity_stage "copying managed desktop profile"', identity)
+        self.assertIn('migrate_installed_ming_profile || exit 30', identity)
+        self.assertIn('identity_stage "complete"', identity)
+
     def test_installed_identity_writes_fail_closed_ab_layout_and_grub_entries(self):
         base = BASE_MODULE.read_text(encoding="utf-8")
         identity = base.split("cat > /usr/local/sbin/ming-fix-installed-identity", 1)[1].split(

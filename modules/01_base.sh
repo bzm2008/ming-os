@@ -3187,6 +3187,10 @@ MINGOTAPREFLIGHT
 #!/usr/bin/env bash
 set -uo pipefail
 
+identity_stage() {
+    printf '[ming-identity +%ss] %s\n' "${SECONDS}" "$1" >&2
+}
+identity_stage "validating installed target"
 version="${MING_OS_VERSION:-26.4.2}"
 install_mode_state=/run/ming-installer/install-mode.json
 [[ -f "${install_mode_state}" && ! -L "${install_mode_state}" ]] || {
@@ -4022,8 +4026,11 @@ BACKSPACE="guess"
 TARGETKEYBOARD
 
 restore_ota_home || exit $?
+identity_stage "configuring local account"
 ensure_ming_user || exit 30
+identity_stage "copying managed desktop profile"
 migrate_installed_ming_profile || exit 30
+identity_stage "preparing installed kernel and boot entries"
 ensure_kernel_boot_links
 
 kernel="$(find "${target}/boot" -maxdepth 1 -type f -name 'vmlinuz-*' 2>/dev/null | sort -V | tail -n 1 || true)"
@@ -4259,6 +4266,8 @@ greeter-session=lightdm-gtk-greeter
 allow-guest=false
 LIGHTDM
 
+identity_stage "configuring installed system services"
+
 # The installed system should boot directly to the graphical desktop. Some
 # installer paths leave systemd on multi-user.target, which is why a healthy
 # install can still land on tty1 after reboot.
@@ -4337,7 +4346,9 @@ cat > "${target}/etc/modules-load.d/ming-network.conf" << 'NETMOD'
 # Ming OS: NetworkManager owns networking; kernel modalias/udev selects drivers.
 NETMOD
 # 确保固件被 initramfs 包含（update-initramfs 已在前面运行）
+identity_stage "updating installed module dependencies"
 chroot "${target}" depmod -a 2>/dev/null || true
+identity_stage "complete"
 MINGIDENTITY
     chmod +x /usr/local/sbin/ming-fix-installed-identity
 
@@ -5097,7 +5108,9 @@ SHOWQML
     cat > /etc/calamares/modules/ming-identity.conf << IDENTITYCONF
 ---
 dontChroot: true
-timeout: 120
+# The first install copies the managed profile and kernel payloads and rebuilds
+# module dependencies on the target. Slow disks/TCG need a bounded larger budget.
+timeout: 420
 script:
   - "/usr/local/sbin/ming-fix-installed-identity"
 IDENTITYCONF
