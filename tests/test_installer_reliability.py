@@ -1257,6 +1257,45 @@ class InstallerReceiptContracts(unittest.TestCase):
 
             self.assertEqual("DO-NOT-TOUCH\n", sentinel.read_text(encoding="utf-8"))
 
+    def test_preboot_allows_only_missing_generated_grub_config(self):
+        verifier = load_verifier()
+        with tempfile.TemporaryDirectory() as directory:
+            target = pathlib.Path(directory) / "target"
+            create_installed_root(target)
+            grub = target / "boot/grub/grub.cfg"
+            grub.unlink()
+            with self.assertRaisesRegex(verifier.TargetReceiptError, "missing.*grub.cfg"):
+                verifier.validate_target_boundary(target)
+            before = verifier.verify_installed(target)
+            self.assertTrue(before["ok"], before)
+            after = verifier.verify_installed(target, final_boot=True)
+            self.assertFalse(after["ok"], after)
+            self.assertTrue(any("missing" in error and "grub.cfg" in error for error in after["errors"]))
+            verifier.ensure_target_root_fstab(target, "790ec0ef-1111-2222-3333-444444444444", "ext4")
+            self.assertFalse(grub.exists())
+            grub.parent.rmdir()
+            with self.assertRaisesRegex(verifier.TargetReceiptError, "missing.*boot/grub"):
+                verifier.validate_target_boundary(target, allow_unwritten_grub=True)
+
+    @unittest.skipIf(os.name == "nt", "real symlink/FIFO coverage runs on POSIX")
+    def test_preboot_does_not_accept_existing_unsafe_grub_path(self):
+        verifier = load_verifier()
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            target = root / "target"
+            create_installed_root(target)
+            grub = target / "boot/grub/grub.cfg"
+            grub.unlink()
+            # A dangling symlink must be rejected, not mistaken for absence.
+            grub.symlink_to(root / "does-not-exist")
+            with self.assertRaisesRegex(verifier.TargetReceiptError, "symlink.*grub.cfg"):
+                verifier.validate_target_boundary(target, allow_unwritten_grub=True)
+            grub.unlink()
+            if hasattr(os, "mkfifo"):
+                os.mkfifo(grub)
+                with self.assertRaisesRegex(verifier.TargetReceiptError, "not a regular file.*grub.cfg"):
+                    verifier.validate_target_boundary(target, allow_unwritten_grub=True)
+
     def test_target_boundary_metadata_rejects_fifo_without_opening_it(self):
         verifier = load_verifier()
         fifo_stat = types.SimpleNamespace(st_mode=stat.S_IFIFO | 0o600)

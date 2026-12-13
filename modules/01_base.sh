@@ -3235,7 +3235,7 @@ ensure_persistent_root_fstab() {
         --uuid "${root_uuid}" --fstype "${root_fstype}"
 }
 
-/usr/local/sbin/ming-installer-verify boundary --target "${target}" || exit 30
+/usr/local/sbin/ming-installer-verify boundary --target "${target}" --pre-bootloader || exit 30
 ensure_persistent_root_fstab || exit 30
 
 write_ota_ready_layout() {
