@@ -27,11 +27,11 @@ ZENITY = "/usr/bin/zenity"
 PASSWORD_PROMPT_TIMEOUT_SECONDS = 300
 
 
-def run_command(command, input_text=None):
+def run_command(command, input_text=None, *, env=None):
     try:
         result = subprocess.run(
             command, input=input_text, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
-            errors="replace", timeout=PASSWORD_PROMPT_TIMEOUT_SECONDS)
+            errors="replace", timeout=PASSWORD_PROMPT_TIMEOUT_SECONDS, env=env)
         return result.returncode, result.stdout.strip(), result.stderr.strip()
     except Exception as exc:
         return 1, "", str(exc)
@@ -145,12 +145,15 @@ def collect_interactive_password(
         ("Ming OS 管理员初始化（1/2）", "请输入新的管理员密码（第 1 次）"),
         ("Ming OS 管理员初始化（2/2）", "请再次输入同一密码（第 2 次）"),
     )
+    # Keep the software renderer scoped to these privileged GTK dialogs.
+    dialog_env = dict(environ, GSK_RENDERER="cairo")
     values = []
     for title, prompt in prompts:
         rc, output, error = runner([
-            ZENITY, "--password", "--title=%s" % title,
+            # Zenity 4 password mode does not render custom prompt text.
+            ZENITY, "--entry", "--hide-text", "--title=%s" % title,
             "--text=%s" % prompt, "--width=440",
-        ])
+        ], env=dialog_env)
         if rc != 0:
             raise ValueError(error or "password setup was cancelled")
         values.append(output.rstrip("\r\n"))

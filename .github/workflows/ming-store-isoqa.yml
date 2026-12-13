@@ -32,6 +32,7 @@ jobs:
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           git diff --exit-code
           df -h .
+          python3 -m unittest discover -s tests -p test_account_control.py
           docker version --format '{{.Server.Version}}'
       - name: Build internal fast-test ISO in Debian 13
         shell: bash
@@ -90,6 +91,7 @@ jobs:
             usr/local/lib/ming-os/ming-store-core.py:assets/ming-store-core.py \
             usr/local/sbin/ming-store-control:assets/ming-store-control.py \
             usr/local/sbin/ming-installer-verify:assets/ming-installer-verify.py \
+            usr/local/sbin/ming-admin-bootstrap:assets/ming-admin-bootstrap.py \
             usr/share/ming-os/store/catalog/featured.json:assets/ming-store-catalog/featured.json \
             usr/share/ming-os/store/catalog/discovery.json:assets/ming-store-catalog/discovery.json; do
             unsquashfs -offset "$offset" -cat "$iso" "${pair%%:*}" | cmp - "${pair#*:}"
@@ -99,6 +101,43 @@ jobs:
             "$RUNNER_TEMP/ming-isoqa-disposable.qcow2" "$out/qemu-evidence"
           test -s "$out/qemu-evidence/installed-boot.png"
           printf '%s\n' 'Guest screenshots captured; installation, boot, and shortcuts still require review.'
+      - name: Read only selected installed guest logs if graphical acceptance fails
+        if: failure()
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          out="$RUNNER_TEMP/ming-store-isoqa/qemu-evidence"
+          disk="$RUNNER_TEMP/ming-isoqa-disposable.qcow2"
+          [[ -s "$out/install-finished.png" && -s "$out/installed-media.txt" ]] || exit 0
+          sudo apt-get install -y --no-install-recommends libguestfs-tools
+          scratch=$(mktemp -d "$RUNNER_TEMP/ming-offline-logs.XXXXXX")
+          trap 'sudo rm -rf -- "$scratch"' EXIT
+          # The isolated SeaBIOS test uses vda2 for MING-ROOT-A (sda2 in
+          # the inspection appliance). Mount it read-only, never save the disk.
+          sudo env LIBGUESTFS_BACKEND=direct timeout 300 guestfish --ro -a "$disk" -m /dev/sda2 <<EOF >"$out/installed-selected-logs.txt" 2>"$out/installed-log-inspection.log" || true
+          vfs-label /dev/sda2
+          echo LightDM
+          -cat /var/log/lightdm/lightdm.log
+          echo Xorg
+          -cat /var/log/lightdm/x-0.log
+          -cat /var/log/Xorg.0.log
+          echo service-profile
+          -cat /var/log/ming-service-profile.log
+          echo hardware-preload
+          -cat /tmp/ming-hardware-preload.log
+          -copy-out /var/log/journal "$scratch"
+          vfs-label /dev/sda4
+          mount-ro /dev/sda4 /home
+          echo first-account-setup
+          -cat /home/user/.local/state/ming-os/oobe-account.jsonl
+          EOF
+          sudo find "$scratch/journal" -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null |
+            while IFS= read -r -d '' journal; do
+              sudo journalctl --directory "$journal" -n 300 --no-pager \
+                -u lightdm.service -u ming-hardware-preload.service -u ming-service-profile.service \
+                -u systemd-logind.service -u systemd-user-sessions.service -u polkit.service || true
+            done >"$out/installed-selected-journal.txt" || true
       - name: Archive internal QA evidence without a release
         if: always()
         uses: actions/upload-artifact@v4

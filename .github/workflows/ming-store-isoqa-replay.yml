@@ -14,7 +14,8 @@ permissions:
 
 jobs:
   test-pinned-candidate:
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/qa/ming-store-250-isoqa/20261213'
+    # Product fixes marked for a fresh build must never replay the old ISO.
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/qa/ming-store-250-isoqa/20261213' && !contains(github.event.head_commit.message, '[fresh-store-iso]')
     runs-on: ubuntu-24.04
     timeout-minutes: 115
     env:

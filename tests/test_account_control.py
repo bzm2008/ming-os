@@ -287,17 +287,22 @@ class AdministratorBootstrapTests(unittest.TestCase):
         calls = []
         answers = iter(((0, "secret", ""), (0, "secret", "")))
 
-        def runner(command, input_text=None):
-            calls.append((tuple(command), input_text))
+        def runner(command, input_text=None, *, env=None):
+            calls.append((tuple(command), input_text, env))
             return next(answers)
 
+        caller_env = {"DISPLAY": ":0", "GSK_RENDERER": "vulkan"}
         password = self.api.collect_interactive_password(
-            runner=runner, environ={"DISPLAY": ":0"}, executable=lambda _path: True)
+            runner=runner, environ=caller_env, executable=lambda _path: True)
 
         self.assertEqual("secret", password)
         self.assertEqual(2, len(calls))
         self.assertTrue(all(call[0][0] == "/usr/bin/zenity" for call in calls))
-        self.assertTrue(all("--password" in call[0] for call in calls))
+        self.assertTrue(all("--entry" in call[0] and "--hide-text" in call[0]
+                            and "--password" not in call[0] for call in calls))
+        self.assertEqual("vulkan", caller_env["GSK_RENDERER"])
+        self.assertTrue(all(call[2]["GSK_RENDERER"] == "cairo"
+                            and call[2]["DISPLAY"] == ":0" for call in calls))
         self.assertTrue(all(call[1] is None for call in calls))
 
     def test_privileged_helper_recovers_display_from_pkexec_uid(self):
@@ -309,8 +314,8 @@ class AdministratorBootstrapTests(unittest.TestCase):
         calls = []
         answers = iter(((0, "secret", ""), (0, "secret", "")))
 
-        def runner(command, input_text=None):
-            calls.append((tuple(command), input_text))
+        def runner(command, input_text=None, *, env=None):
+            calls.append((tuple(command), input_text, env))
             return next(answers)
 
         environ = {
@@ -327,6 +332,8 @@ class AdministratorBootstrapTests(unittest.TestCase):
         self.assertEqual("secret", password)
         self.assertEqual(":0", environ["DISPLAY"])
         self.assertEqual("/home/alice/.Xauthority", environ["XAUTHORITY"])
+        self.assertTrue(all(call[2]["XAUTHORITY"] == "/home/alice/.Xauthority"
+                            for call in calls))
         self.assertEqual(2, len(calls))
 
     def test_password_prompts_identify_initial_and_confirmation_steps(self):

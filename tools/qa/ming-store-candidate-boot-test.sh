@@ -161,7 +161,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
                 "written_bytes": row["stats"].get("wr_bytes", 0),
                 "write_operations": row["stats"].get("wr_operations", 0),
             } for row in snapshot], separators=(",", ":")))
-        elif verb == "click":
+        elif verb in ("click", "double-click"):
             x, y, width, height = map(int, args)
             assert 0 <= x < width and 0 <= y < height
             events = [
@@ -170,9 +170,10 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
             ]
             call("input-send-event", events=events)
             time.sleep(.15)
-            for down in (True, False):
-                call("input-send-event", events=[{"type": "btn", "data": {"down": down, "button": "left"}}])
-                time.sleep(.12)
+            for _ in range(2 if verb == "double-click" else 1):
+                for down in (True, False):
+                    call("input-send-event", events=[{"type": "btn", "data": {"down": down, "button": "left"}}])
+                    time.sleep(.07 if verb == "double-click" else .12)
         else:
             raise SystemExit("unknown QMP QA action")
 PYQMP
@@ -242,11 +243,24 @@ for words in lines.values():
                 ok = (.01 * width < x < .82 * width and .20 * height < y < .94 * height)
             elif region == "oobe":
                 ok = (.15 * width < x < .85 * width and .18 * height < y < .86 * height)
+            elif region == "store-desktop":
+                ok = (0 < x < .6 * width and .05 * height < y < .34 * height)
             else:
                 ok = (.14 * width < x < .9 * width and .12 * height < y < .82 * height
                       and any(abs(y - cy) <= 12 and 20 <= abs(x - cx) <= 230 for cx, cy in cancel))
             if ok:
                 matches.append((x, y))
+if region == "store-desktop" and not matches:
+    # Xfdesktop wraps the real launcher label into two separate OCR lines.
+    # Require aligned halves in the icon grid rather than fixed coordinates.
+    first = [center(run) for line in lines.values() for run in spans(line)
+             if re.fullmatch(r"Ming ?应用", label(run), re.I)]
+    second = [center(run) for line in lines.values() for run in spans(line)
+              if label(run) == "商店"]
+    matches = list({(sx, round((fy + sy) / 2))
+                    for fx, fy in first for sx, sy in second
+                    if 0 < sx < .6 * width and .05 * height < fy < .34 * height
+                    and abs(sx - fx) <= 18 and 10 <= sy - fy <= 28})
 if region == "summary" and not matches:
     # In the verified Qt summary the three buttons are the same width and
     # evenly spaced. If OCR mangles 安装, use the actual Back and Cancel
@@ -267,7 +281,11 @@ PYWORDS
   read -r -a pixels <<< "$coords"
   read -r -a dimensions <<< "$size"
   printf '%s %s at %s\n' "$name" "$wanted" "$coords" >>"$evidence_dir/clicks.log"
-  qmp click "${pixels[@]}" "${dimensions[@]}"
+  if [[ "$region" == store-desktop ]]; then
+    qmp double-click "${pixels[@]}" "${dimensions[@]}"
+  else
+    qmp click "${pixels[@]}" "${dimensions[@]}"
+  fi
 }
 
 wait_for_vm_monitor() {
@@ -354,7 +372,10 @@ wait_for_screen_text() {
       echo 'Calamares reported installation failure; see the captured guest screen' >&2
       return 2
     fi
-    if [[ -n "$guard" ]] && ! grep -Eiq "$guard" "$evidence_dir/${capture_name}.ocr.txt"; then
+    if [[ -n "$guard" ]] &&
+       ! grep -Eiq "$guard" "$evidence_dir/${capture_name}.ocr.txt" &&
+       ! tr -d '[:blank:]' <"$evidence_dir/${capture_name}.ocr.txt" |
+         grep -Eiq "$(printf '%s' "$guard" | tr -d '[:blank:]')"; then
       sleep "$interval_seconds"
       continue
     fi
@@ -470,27 +491,21 @@ finish_first_run() {
   if ! click_label welcome-ready '开始使用 *Ming OS' oobe chi_sim+eng; then send_monitor_keys ret || return 1; fi
 }
 open_store_on_installed_desktop() {
-  local label=$1
-  send_monitor_keys alt-f2 || return 1
-  wait_for_screen_text "${label}-run" '运行程序|运行命令|运行应用|应用程序查找器|Application Finder|Run Application|Run Program' 60 3 || return 1
-  send_monitor_keys ctrl-a m i n g minus s t o r e ret || return 1
-  wait_for_screen_text "$label" '找你常用的应用|常用应用' 155 5 '软件管理|浏览分类|Ming 应用商店|首页' || return 1
+  # The minimal image deliberately lacks xfce4-appfinder. Open the same
+  # desktop launcher as the user, only after the first-run flow is done.
+  wait_for_screen_text installed-store-launcher 'Ming.*应用' 65 3 'Ming.*设置|Ming.*文件' || return 1
+  click_label installed-store-launcher 'Ming ?应用商店' store-desktop chi_sim+eng || return 1
+  wait_for_screen_text installed-store '找你常用的应用|常用应用' 155 5 '软件管理|浏览分类|Ming 应用商店|首页' || return 1
 }
 if ! finish_first_run; then
   guest_capture installed-last-screen || true
-  # A visual-only check of the Store uses the standard Run dialog. No sign-in,
-  # package transaction, root elevation, or bypass of account setup is performed.
-  if [[ -s "$evidence_dir/installed-oobe-failed.png" ]] &&
-     open_store_on_installed_desktop installed-store-before-setup; then
-    printf '%s\n' 'INSTALLED_STORE_HOME_CAPTURED_BEFORE_ACCOUNT_SETUP'
-  fi
   echo 'Disk boot evidence saved; first-run controls or account setup need review' >&2
   exit 1
 fi
 
 sleep 12
 guest_capture installed-desktop
-if ! open_store_on_installed_desktop installed-store; then
+if ! open_store_on_installed_desktop; then
   guest_capture installed-last-screen || true
   echo 'Installed desktop reached, but the native store home was not confirmed' >&2
   exit 1
