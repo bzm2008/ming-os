@@ -62,6 +62,25 @@ test('GitHub preview download can fall back to the signed production asset URL a
   assert.deepEqual(await readFile(file), bytes);
 });
 
+test('GitHub preview follows one release asset redirect and still verifies the download', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'ming-update-github-redirect-'));
+  t.after(() => rm(directory, {recursive: true, force: true}));
+  const bytes = Buffer.from('verified preview package');
+  const url = 'https://github.com/bzm2008/ming-os/releases/download/ming-tea-preview/Ming-Tea.dmg';
+  const redirectedUrl = 'https://release-assets.githubusercontent.com/assets/Ming-Tea.dmg';
+  const update = {status: 'update_available', target: 'darwin-aarch64', url,
+    size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex')};
+  const calls = [];
+  const file = await downloadMingUpdate(update, directory, {fetchImpl: async (requestUrl, options) => {
+    calls.push([String(requestUrl), options.redirect]);
+    return calls.length === 1 ? Response.redirect(redirectedUrl, 302) : new Response(bytes);
+  }});
+  assert.deepEqual(calls, [[url, 'manual'], [redirectedUrl, 'error']]);
+  assert.deepEqual(await readFile(file), bytes);
+  await assert.rejects(downloadMingUpdate(update, directory, {fetchImpl: async () =>
+    Response.redirect('https://other.example/Ming-Tea.dmg', 302)}), /重定向地址无效/u);
+});
+
 test('Windows OTA accepts an installer executable and rejects a ZIP that only opens Explorer', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'ming-update-windows-'));
   t.after(() => rm(directory, {recursive: true, force: true}));
