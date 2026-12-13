@@ -16,19 +16,19 @@ jobs:
   test-pinned-candidate:
     if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/qa/ming-store-250-isoqa/20261213'
     runs-on: ubuntu-24.04
-    timeout-minutes: 78
+    timeout-minutes: 115
     env:
-      ISO_SOURCE: a86516035a6be781a274cdec585b9552866218ac
+      ISO_SOURCE: 764a14994628f77691b9038c0110557c695c4e17
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: ming-store-test-iso-a86516035a6be781a274cdec585b9552866218ac
+          name: ming-store-test-iso-764a14994628f77691b9038c0110557c695c4e17
           path: ${{ runner.temp }}/pinned-candidate
           repository: bzm2008/ming-os
-          run-id: 49042472390
+          run-id: 49078137209
           github-token: ${{ github.token }}
       - name: Verify image and install guest test tools
         shell: bash
@@ -38,7 +38,7 @@ jobs:
           grep -Fx "source_commit=$ISO_SOURCE" qa-source.txt
           sha256sum --check --strict SHA256SUMS | tee "$RUNNER_TEMP/ming-image-integrity.log"
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-system-gui qemu-utils xvfb xdotool wmctrl imagemagick tesseract-ocr tesseract-ocr-chi-sim
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils imagemagick tesseract-ocr tesseract-ocr-chi-sim
       - name: Install the exact image, then boot a disk with no ISO attached
         shell: bash
         run: |

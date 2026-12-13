@@ -20,6 +20,17 @@ done
 
 test ! -e "$disk_path"
 qemu-img create -f qcow2 "$disk_path" 36G >"$evidence_dir/qemu-img-create.log"
+# Prefer hardware acceleration only when the runner exposes a usable KVM
+# device. The guest still has the same disk, 4096 MiB, cores, and no NIC.
+vm_machine=q35,accel=tcg
+vm_cpu=max
+if [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]] &&
+   printf 'quit\n' | timeout 7 qemu-system-x86_64 -machine q35,accel=kvm -cpu host \
+     -m 128 -nodefaults -display none -nic none -S -monitor stdio >"$evidence_dir/kvm-probe.log" 2>&1; then
+  vm_machine=q35,accel=kvm
+  vm_cpu=host
+fi
+printf 'machine=%s cpu=%s memory_mib=4096 cores=4 guest_network=none\n' "$vm_machine" "$vm_cpu" >"$evidence_dir/vm-profile.log"
 
 qmp_socket="$evidence_dir/qmp.sock"
 input_socket="$evidence_dir/input.sock"
@@ -38,10 +49,10 @@ trap cleanup EXIT
 
 qemu-system-x86_64 \
   -name MingOS-QEMU-Store-QA \
-  -machine q35,accel=tcg \
+  -machine "$vm_machine" \
   -m 4096 \
   -smp 4 \
-  -cpu max \
+  -cpu "$vm_cpu" \
   -drive "file=${disk_path},format=qcow2,if=virtio" \
   -cdrom "$iso_path" \
   -boot order=d \
@@ -118,6 +129,14 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         if verb == "screen":
             path = Path(args[0]).absolute()
             call("screendump", filename=str(path))
+        elif verb == "blockstats":
+            snapshot = call("query-blockstats")
+            print(json.dumps([{
+                "device": row.get("device", ""),
+                "read_bytes": row["stats"].get("rd_bytes", 0),
+                "written_bytes": row["stats"].get("wr_bytes", 0),
+                "write_operations": row["stats"].get("wr_operations", 0),
+            } for row in snapshot], separators=(",", ":")))
         elif verb == "click":
             x, y, width, height = map(int, args)
             assert 0 <= x < width and 0 <= y < height
@@ -254,6 +273,10 @@ wait_for_screen_text() {
   while (( SECONDS < deadline )); do
     attempt=$((attempt + 1))
     local capture_name="${name}-${attempt}"
+    if [[ "$name" == "install-finished" ]]; then
+      printf '%s ' "$(date -u +%FT%TZ)" >>"$evidence_dir/install-blockstats.log"
+      qmp blockstats >>"$evidence_dir/install-blockstats.log" 2>>"$evidence_dir/framebuffer-errors.log" || true
+    fi
     if ! kill -0 "$qemu_pid" 2>/dev/null; then
       echo "QEMU exited before $name" >&2
       return 1
@@ -275,6 +298,13 @@ wait_for_screen_text() {
         convert "$evidence_dir/${capture_name}.png" -resize "${scale}%" png:- |
           tesseract stdin stdout -l eng --psm 11 2>/dev/null >>"$evidence_dir/${capture_name}.ocr.txt" || true
       fi
+    fi
+    if [[ "$name" == "install-finished" ]] &&
+       grep -Eiq '安装失败|Installation Failed|错误的主脚本文件' "$evidence_dir/${capture_name}.ocr.txt"; then
+      cp "$evidence_dir/${capture_name}.png" "$evidence_dir/install-failed.png"
+      cp "$evidence_dir/${capture_name}.ocr.txt" "$evidence_dir/install-failed.ocr.txt"
+      echo 'Calamares reported installation failure; see the captured guest screen' >&2
+      return 2
     fi
     if [[ -n "$guard" ]] && ! grep -Eiq "$guard" "$evidence_dir/${capture_name}.ocr.txt"; then
       sleep "$interval_seconds"
@@ -338,7 +368,7 @@ if wait_for_screen_text confirm-install '现在开始安装|继续安装[？?]|I
   guest_capture after-confirmation || true
 fi
 
-wait_for_screen_text install-finished '安装完成|安装完毕|installation has finished|installation is complete|finished installing|All done|安装已完成|现在重启' 1800 12 || {
+wait_for_screen_text install-finished '安装完成|安装完毕|installation has finished|installation is complete|finished installing|All done|安装已完成|安装成功|现在重启' 3900 20 || {
   echo 'Installer completion not confirmed; refusing to count or boot an incomplete disk' >&2
   exit 1
 }
@@ -354,10 +384,10 @@ fi
 rm -f "$qmp_socket" "$input_socket"
 qemu-system-x86_64 \
   -name MingOS-QEMU-Store-QA-installed \
-  -machine q35,accel=tcg \
+  -machine "$vm_machine" \
   -m 4096 \
   -smp 4 \
-  -cpu max \
+  -cpu "$vm_cpu" \
   -drive "file=${disk_path},format=qcow2,if=virtio" \
   -boot order=c \
   -vga std \
