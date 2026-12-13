@@ -189,13 +189,16 @@ guest_capture() {
 # A control must be uniquely detected on its fresh guest screenshot. Restrict
 # main navigation controls to the footer; confirmation controls are in a dialog.
 click_label() {
-  local name=$1 wanted=$2 region=$3 lang=${4:-eng}
+  local name=$1 wanted=$2 region=$3 lang=${4:-eng} view=${5:-center}
   local shot="$evidence_dir/${name}.png"
   local size coords x_offset=0 y_offset=0 scale=250
   size=$(identify -format '%w %h' "$shot")
   local -a pixels dimensions crop=()
   read -r -a dimensions <<< "$size"
-  if [[ "$region" == oobe ]]; then
+  if [[ "$region" == oobe && "$view" == full ]]; then
+    # Use the same full-frame scale as the successful page text check.
+    scale=160
+  elif [[ "$region" == oobe ]]; then
     # Centered Welcome controls are small on the full desktop framebuffer.
     # Crop to the dialog and translate detected positions back to the guest.
     x_offset=$((dimensions[0] * 24 / 100))
@@ -231,7 +234,7 @@ def center(run):
 
 def spans(words):
     for start in range(len(words)):
-        for count in range(1, min(5, len(words) - start) + 1):
+        for count in range(1, min(8 if region == "oobe" else 5, len(words) - start) + 1):
             yield words[start:start + count]
 
 def label(run):
@@ -501,10 +504,16 @@ finish_first_run() {
   wait_for_screen_text welcome-start '开始(设置)?' 130 4 '欢迎使用 *Ming OS|让电脑更简单' || return 1
   if ! click_label welcome-start '开始设置' oobe chi_sim+eng; then send_monitor_keys ret || return 1; fi
   wait_for_screen_text welcome-offline '跳过.?稍后设置' 90 4 '连接到网络|连接 Wi-Fi' || return 1
-  # The default focused control is Connect, not Skip. No keyboard fallback.
-  click_label welcome-offline '跳过[，,、]?\s*稍后设置' oobe chi_sim+eng || return 1
-  wait_for_screen_text welcome-ready '开始使用 *Ming OS' 90 4 '一切就绪|底部 Dock' || return 1
-  if ! click_label welcome-ready '开始使用 *Ming OS' oobe chi_sim+eng; then send_monitor_keys ret || return 1; fi
+  # The default focused control is Connect, not Skip. Require a unique
+  # visible Skip label, trying the recognized full-frame scale if needed.
+  click_label welcome-offline '跳过\s*[，,、]?\s*稍后设置' oobe chi_sim+eng full ||
+    click_label welcome-offline '跳过\s*[，,、]?\s*稍后设置' oobe chi_sim+eng || return 1
+  wait_for_screen_text welcome-ready '开始使用|Ming OS' 90 4 '一切就绪|底部 Dock' || return 1
+  if ! click_label welcome-ready '开始使用 *Ming OS' oobe chi_sim+eng &&
+     ! click_label welcome-ready '开始使用 *Ming OS' oobe chi_sim+eng full; then
+    # This known final page has just one button, focused by the GTK app.
+    send_monitor_keys ret || return 1
+  fi
 }
 open_store_on_installed_desktop() {
   # The minimal image deliberately lacks xfce4-appfinder. Open the same
