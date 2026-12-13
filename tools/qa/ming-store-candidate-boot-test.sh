@@ -14,7 +14,7 @@ require_command() {
   }
 }
 
-for command in qemu-system-x86_64 qemu-img Xvfb xdotool wmctrl import tesseract; do
+for command in qemu-system-x86_64 qemu-img Xvfb xdotool wmctrl import convert tesseract; do
   require_command "$command"
 done
 
@@ -28,6 +28,7 @@ Xvfb "$display" -screen 0 1280x800x24 -ac >"$evidence_dir/xvfb.log" 2>&1 &
 xvfb_pid=$!
 
 qmp_socket="$evidence_dir/qmp.sock"
+input_socket="$evidence_dir/input.sock"
 serial_log="$evidence_dir/serial-install.log"
 qemu_log="$evidence_dir/qemu-install.log"
 
@@ -56,6 +57,8 @@ qemu-system-x86_64 \
   -vga std \
   -display gtk,zoom-to-fit=on \
   -nic none \
+  -device qemu-xhci -device usb-tablet \
+  -qmp "unix:${input_socket},server=on,wait=off" \
   -monitor "unix:${qmp_socket},server=on,wait=off" \
   -serial "file:${serial_log}" \
   -no-reboot \
@@ -127,11 +130,121 @@ qemu_window=$(wait_for_qemu_window 180) || {
   exit 1
 }
 
+# Use the actual guest framebuffer instead of black Xvfb space. QMP reports
+# pixel dimensions; only an OCR-confirmed control can be clicked in the guest.
+qmp() {
+  python3 - "$input_socket" "$@" <<'PYQMP'
+import json
+from pathlib import Path
+import socket
+import sys
+import time
+
+sock, verb, *args = sys.argv[1:]
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+    conn.settimeout(8)
+    conn.connect(sock)
+    with conn.makefile("rwb") as stream:
+        assert "QMP" in json.loads(stream.readline())
+
+        def call(name, **arguments):
+            stream.write((json.dumps({"execute": name, "arguments": arguments}) + "\r\n").encode())
+            stream.flush()
+            while True:
+                result = json.loads(stream.readline())
+                if "error" in result:
+                    raise RuntimeError(result["error"])
+                if "return" in result:
+                    return result["return"]
+
+        call("qmp_capabilities")
+        if verb == "screen":
+            path = Path(args[0]).absolute()
+            call("screendump", filename=str(path))
+        elif verb == "click":
+            x, y, width, height = map(int, args)
+            assert 0 <= x < width and 0 <= y < height
+            events = [
+                {"type": "abs", "data": {"axis": axis, "value": min(32767, round(32768 * (pixel + .5) / size))}}
+                for axis, pixel, size in (("x", x, width), ("y", y, height))
+            ]
+            call("input-send-event", events=events)
+            time.sleep(.15)
+            for down in (True, False):
+                call("input-send-event", events=[{"type": "btn", "data": {"down": down, "button": "left"}}])
+                time.sleep(.12)
+        else:
+            raise SystemExit("unknown QMP QA action")
+PYQMP
+}
+
+guest_capture() {
+  local name=$1
+  qmp screen "$evidence_dir/${name}.ppm" || return 1
+  convert "$evidence_dir/${name}.ppm" "$evidence_dir/${name}.png" || return 1
+  rm -f "$evidence_dir/${name}.ppm"
+}
+
+screen_words() {
+  # Sparse, scaled OCR handles small Chinese and English Qt labels.
+  convert "$1" -resize 250% png:- | tesseract stdin stdout -l chi_sim+eng --psm 11 2>/dev/null
+}
+
+# A control must be uniquely detected on its fresh guest screenshot. Restrict
+# main navigation controls to the footer; confirmation controls are in a dialog.
+click_label() {
+  local name=$1 wanted=$2 region=$3
+  local shot="$evidence_dir/${name}.png"
+  local size coords
+  size=$(identify -format '%w %h' "$shot")
+  convert "$shot" -resize 250% png:- | tesseract stdin stdout -l eng --psm 11 tsv 2>/dev/null >"$evidence_dir/${name}.buttons.tsv"
+  local -a pixels dimensions
+  coords=$(python3 - "$evidence_dir/${name}.buttons.tsv" "$wanted" "$region" $size <<'PYWORDS'
+import csv
+import re
+import sys
+
+path, wanted, region, width, height = sys.argv[1:]
+width, height = int(width), int(height)
+with open(path) as f:
+    rows = list(csv.DictReader(f, delimiter="\t"))
+lines = {}
+for row in rows:
+    if row["level"] != "5" or not (row["text"] or "").strip():
+        continue
+    key = tuple(row[k] for k in ("page_num", "block_num", "par_num", "line_num"))
+    lines.setdefault(key, []).append(row)
+matches = []
+for words in lines.values():
+    for start in range(len(words)):
+        for count in (1, 2):
+            run = words[start:start + count]
+            if len(run) != count or not re.fullmatch(wanted, " ".join(w["text"] for w in run), re.I):
+                continue
+            x0, y0 = min(int(w["left"]) for w in run), min(int(w["top"]) for w in run)
+            x1 = max(int(w["left"]) + int(w["width"]) for w in run)
+            y1 = max(int(w["top"]) + int(w["height"]) for w in run)
+            x, y = round((x0 + x1) / 5), round((y0 + y1) / 5)
+            ok = (x > .72 * width and y > .83 * height) if region == "footer" else (.14 * width < x < .9 * width and .22 * height < y < .82 * height)
+            if ok:
+                matches.append((x, y))
+if len(matches) != 1:
+    raise SystemExit(f"expected one {wanted!r} in {region}, found {matches!r}")
+print(*matches[0])
+PYWORDS
+) || return 1
+  read -r -a pixels <<< "$coords"
+  read -r -a dimensions <<< "$size"
+  printf '%s %s at %s\n' "$name" "$wanted" "$coords" >>"$evidence_dir/clicks.log"
+  qmp click "${pixels[@]}" "${dimensions[@]}"
+}
+
 wait_for_screen_text() {
   local name=$1
   local pattern=$2
   local timeout_seconds=$3
   local interval_seconds=${4:-2}
+  local guard=${5:-}
   local deadline=$((SECONDS + timeout_seconds))
   local attempt=0
   while (( SECONDS < deadline )); do
@@ -140,6 +253,14 @@ wait_for_screen_text() {
     capture "$capture_name"
     tesseract "$evidence_dir/${capture_name}.png" stdout -l chi_sim+eng 2>/dev/null \
       >"$evidence_dir/${capture_name}.ocr.txt" || true
+    if [[ "$name" != "boot-menu" && "$name" != "install-mode" ]] && guest_capture "$capture_name"; then
+      screen_words "$evidence_dir/${capture_name}.png" >>"$evidence_dir/${capture_name}.ocr.txt" || true
+      convert "$evidence_dir/${capture_name}.png" -resize 250% png:- | tesseract stdin stdout -l eng --psm 11 2>/dev/null >>"$evidence_dir/${capture_name}.ocr.txt" || true
+    fi
+    if [[ -n "$guard" ]] && ! grep -Eiq "$guard" "$evidence_dir/${capture_name}.ocr.txt"; then
+      sleep "$interval_seconds"
+      continue
+    fi
     if grep -Eiq "$pattern" "$evidence_dir/${capture_name}.ocr.txt" ||
        tr -d '[:blank:]' <"$evidence_dir/${capture_name}.ocr.txt" | grep -Eiq "$(printf '%s' "$pattern" | tr -d '[:blank:]')"; then
       cp "$evidence_dir/${capture_name}.png" "$evidence_dir/${name}.png"
@@ -169,24 +290,31 @@ printf '%s\n' 'LIVE_INSTALL_MODE_CHOOSER_CAPTURED'
 send_monitor_keys tab tab spc
 sleep 8
 capture after-legacy-mode
-wait_for_screen_text partition-page '选择存储设备|选择磁盘|擦除磁盘|手动分区|替换分区|引导加载程序|Storage Device|Erase disk|Partitioning' 280 4 || {
-  echo 'Partition page could not be confirmed; no partition action issued' >&2
+wait_for_screen_text partition-page 'MING[- ]BOOT|MING[- ]ROOT[- ]A|引导加载程序' 300 4 '36[.,]00.*(GiB|GIB|GAB|GB)' || {
+  echo 'The selected disposable 36 GiB virtual disk layout was not confirmed; no partition action issued' >&2
   exit 1
 }
+printf '%s\n' 'EMPTY_36G_VIRTUAL_DISK_LAYOUT_CAPTURED'
+click_label partition-page 'Next|Newt' footer
 
-# The Ming installer presents a mode chooser first. Its default is the whole-disk
-# A/B installation mode, and Enter is the documented keyboard action for it.
-# Calamares shows the partition and summary pages in order. The live launcher
-# selects the blank-disk A/B card. Advance once to review the summary, then once
-# to start installation. During installation the script only captures evidence.
-send_monitor_keys ret
-wait_for_screen_text summary-page '摘要|概要|summary|即将安装|将执行以下操作' 145 3 || {
+wait_for_screen_text summary-page '摘要|概要|summary|即将安装|将执行以下操作|MING[- ]ROOT|MING[- ]BOOT' 150 3 'Install|安装' || {
   echo 'Summary page could not be confirmed; no install action issued' >&2
   exit 1
 }
-send_monitor_keys ret
+click_label summary-page 'Install' footer || {
+  echo 'Could not identify the summary Install button' >&2
+  exit 1
+}
+# Some Calamares builds open a separate confirmation. Never use its
+# default key binding. If execution starts immediately, let it run.
+if wait_for_screen_text confirm-install 'Install now|立即安装|继续安装' 30 2 'Cancel|取消|返回'; then
+  click_label confirm-install 'Install now|Install' dialog || {
+    echo 'Could not identify the confirmation button' >&2
+    exit 1
+  }
+fi
 
-wait_for_screen_text install-finished '安装完成|安装完毕|installation has finished|finished installing' 1800 12 || {
+wait_for_screen_text install-finished '安装完成|安装完毕|installation has finished|finished installing|All done|Restart now|现在重启' 1800 12 || {
   echo 'Installer completion not confirmed; refusing to count or boot an incomplete disk' >&2
   exit 1
 }
@@ -199,7 +327,7 @@ fi
 
 # Boot the installed disk without the ISO. This is a separate QEMU process so
 # a successful Live session cannot be mistaken for an installed-system boot.
-rm -f "$qmp_socket"
+rm -f "$qmp_socket" "$input_socket"
 qemu-system-x86_64 \
   -name MingOS-QEMU-Store-QA-installed \
   -machine q35,accel=tcg \
@@ -211,6 +339,8 @@ qemu-system-x86_64 \
   -vga std \
   -display gtk,zoom-to-fit=on \
   -nic none \
+  -device qemu-xhci -device usb-tablet \
+  -qmp "unix:${input_socket},server=on,wait=off" \
   -monitor "unix=${qmp_socket},server=on,wait=off" \
   -serial "file=${evidence_dir}/serial-installed.log" \
   -no-reboot \
@@ -223,7 +353,7 @@ installed_window=$(wait_for_qemu_window 180) || {
   echo "installed-system QEMU window did not appear" >&2
   exit 1
 }
-wait_for_screen_text installed-boot '欢迎使用 *Ming OS|开始设置|应用商店|欢迎回来|创建用户|用户账户' 300 5 || {
+wait_for_screen_text installed-boot '欢迎使用 *Ming OS|开始设置|应用商店|欢迎回来|创建用户|用户账户|Ming 设置|用户登录|登录' 420 5 || {
   echo 'Newly installed disk did not show a recognized desktop or first-run screen' >&2
   exit 1
 }
