@@ -193,11 +193,11 @@ screen_words() {
 # A control must be uniquely detected on its fresh guest screenshot. Restrict
 # main navigation controls to the footer; confirmation controls are in a dialog.
 click_label() {
-  local name=$1 wanted=$2 region=$3
+  local name=$1 wanted=$2 region=$3 lang=${4:-eng}
   local shot="$evidence_dir/${name}.png"
   local size coords
   size=$(identify -format '%w %h' "$shot")
-  convert "$shot" -resize 250% png:- | tesseract stdin stdout -l eng --psm 11 tsv 2>/dev/null >"$evidence_dir/${name}.buttons.tsv"
+  convert "$shot" -resize 250% png:- | tesseract stdin stdout -l "$lang" --psm 11 tsv 2>/dev/null >"$evidence_dir/${name}.buttons.tsv"
   local -a pixels dimensions
   coords=$(python3 - "$evidence_dir/${name}.buttons.tsv" "$wanted" "$region" $size <<'PYWORDS'
 import csv
@@ -222,13 +222,21 @@ def center(run):
     y1 = max(int(w["top"]) + int(w["height"]) for w in run)
     return round((x0 + x1) / 5), round((y0 + y1) / 5)
 
-cancel = [center([w]) for line in lines.values() for w in line if re.fullmatch("Cancel", w["text"], re.I)]
+def spans(words):
+    for start in range(len(words)):
+        for count in range(1, min(5, len(words) - start) + 1):
+            yield words[start:start + count]
+
+def label(run):
+    value = " ".join(w["text"].strip() for w in run)
+    return re.sub(r"(?<=[\u3400-\u9fff]) +(?=[\u3400-\u9fff])", "", value)
+
+cancel = [center(run) for line in lines.values() for run in spans(line)
+          if re.fullmatch(r"Cancel|取消(?:\s*[(（][cCsS5][)）])?", label(run), re.I)]
 matches = []
 for words in lines.values():
-    for start in range(len(words)):
-        for count in (1, 2):
-            run = words[start:start + count]
-            if len(run) != count or not re.fullmatch(wanted, " ".join(w["text"] for w in run), re.I):
+        for run in spans(words):
+            if not re.fullmatch(wanted, label(run), re.I):
                 continue
             x, y = center(run)
             if region == "footer":
@@ -310,21 +318,21 @@ printf '%s\n' 'EMPTY_36G_VIRTUAL_DISK_LAYOUT_CAPTURED'
 click_label partition-page 'Next|Newt' footer
 sleep 3
 
-wait_for_screen_text summary-page '摘要|概要|summary|即将安装|将执行以下操作|MING[- ]ROOT|MING[- ]BOOT' 150 3 'Install|安装' || {
-  echo 'Summary page could not be confirmed; no install action issued' >&2
+wait_for_screen_text summary-page '摘要|概要|summary|将执行以下操作|安装引导程序' 150 3 'Erase disk /dev/vda.*install Ming OS' || {
+  echo 'Summary and exact test-disk target could not be confirmed; no install action issued' >&2
   exit 1
 }
-click_label summary-page 'Install' footer || {
-  echo 'Could not identify the summary Install button' >&2
-  exit 1
-}
-# Some Calamares builds open a separate confirmation. Never use its
-# default key binding. If execution starts immediately, let it run.
-if wait_for_screen_text confirm-install 'Install now|立即安装|继续安装' 30 2 'Cancel|取消|返回'; then
-  click_label confirm-install 'Install now|Install' dialog || {
-    echo 'Could not identify the confirmation button' >&2
-    exit 1
-  }
+# The observed Qt summary has the localized button "安装(I)" with the
+# explicit Install mnemonic. We only use it once the reviewed disk has
+# been confirmed as the disposable vda above.
+printf '%s\n' 'INSTALL_SUMMARY_TEST_DISK_CONFIRMED'
+send_monitor_keys alt-i
+if wait_for_screen_text confirm-install 'Install now|立即安装|继续安装|现在安装|开始安装|马上安装' 70 3 'Cancel|取消|返回'; then
+  click_label confirm-install 'Install now|Install' dialog ||
+    click_label confirm-install '(立即|继续|现在|开始|马上)安装|安装' dialog chi_sim+eng || {
+      echo 'Could not identify the confirmation button' >&2
+      exit 1
+    }
 fi
 
 wait_for_screen_text install-finished '安装完成|安装完毕|installation has finished|finished installing|All done|Restart now|现在重启' 1800 12 || {
