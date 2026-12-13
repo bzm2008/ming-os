@@ -16,6 +16,21 @@ function fixture(t, options = {}) {
 test('catalog includes finance and pinned browser links without endpoint configuration', async t => {
   const { runtime } = fixture(t);
   const catalog = await runtime.dispatch('mcp.catalog.list');
+  assert.equal(new Set(catalog.map(item => item.id)).size, catalog.length);
+  for (const [id, category, url] of [
+    ['mapbox', '地图与生活', 'https://mcp.mapbox.com/mcp'],
+    ['todoist', '地图与生活', 'https://ai.todoist.net/mcp'],
+    ['coingecko', '金融', 'https://mcp.api.coingecko.com/mcp'],
+    ['stripe', '金融', 'https://mcp.stripe.com/'],
+    ['paypal', '金融', 'https://mcp.paypal.com/mcp'],
+  ]) {
+    const item = catalog.find(entry => entry.id === id);
+    assert.equal(item?.category, category, id);
+    assert.equal(item.auth, id === 'coingecko' ? 'public' : 'oauth');
+    const server = await runtime.dispatch('mcp.catalog.attach', { catalogId: id });
+    assert.equal(server.url, url);
+    assert.equal(server.enabled, false);
+  }
   assert.ok(catalog.length >= 30);
   assert.ok(catalog.filter(item => item.category === '金融').length >= 12);
   for (const id of ['wind-finance', 'datayes-data', 'chinaamc-finance-data', 'efunds', 'tencent-docs', 'notion']) {

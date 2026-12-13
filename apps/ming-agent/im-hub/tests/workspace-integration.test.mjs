@@ -337,6 +337,15 @@ test('main conversation keeps its history when the selected host changes and pin
   await send('first', '给桌面');
   assert.equal((await api('/api/hosts', user, 'PUT', {hostId: 'official-a'})).status, 200);
   await send('second', '给 VPS');
+  // A phone reconnecting after a host switch must not redirect an old queued prompt.
+  socket.send(JSON.stringify({type: 'msg', kind: 'text', client_msg_id: 'old-destination', body: '仍给桌面', expected_host_id: 'desktop-a'}));
+  const staleHost = await next('error');
+  assert.equal(staleHost.code, 'host_changed');
+  assert.equal(staleHost.client_msg_id, 'old-destination');
+  // Already accepted requests can still be reconciled using their original ID.
+  socket.send(JSON.stringify({type: 'msg', kind: 'text', client_msg_id: 'first', body: '给桌面', expected_host_id: 'desktop-a'}));
+  assert.equal((await next('msg')).client_msg_id, 'first');
+
   assert.deepEqual((await (await sync(desktop, 'desktop-a')).json()).commands.map(({id, hostId}) => [id, hostId]), [['first', 'desktop-a']]);
   assert.deepEqual((await (await sync(official, 'official-a', [], [{id: 'first'}])).json()).commands.map(({id, hostId}) => [id, hostId]),
     [['second', 'official-a']]);

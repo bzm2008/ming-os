@@ -169,11 +169,13 @@ export class WorkspaceDO extends DurableObject {
   sessions() {
     this.ensureMain();
     const defaultHost = this.defaultHost();
-    const online = this.online();
-    return this.ctx.storage.sql.exec("SELECT * FROM sessions ORDER BY CASE WHEN id='main' THEN 0 ELSE 1 END, updated_at DESC,id").toArray()
+    // Read one consistent online snapshot, even when many sessions share one host.
+    const hosts = this.ctx.storage.sql.exec('SELECT host_id FROM relay_hosts WHERE seen_at>?', Date.now() - onlineWindow);
+    const online = new Set(Array.from(hosts, row => row.host_id));
+    return this.ctx.storage.sql.exec("SELECT id, title, updated_at, host_id FROM sessions ORDER BY CASE WHEN id='main' THEN 0 ELSE 1 END, updated_at DESC,id").toArray()
       .map(row => ({id: row.id, title: row.title, updatedAt: new Date(row.updated_at).toISOString(),
-        hostAvailable: row.id === 'main' ? Boolean(defaultHost && this.hostOnline(defaultHost)) :
-          !row.host_id || !online || this.hostOnline(row.host_id)}));
+        hostAvailable: row.id === 'main' ? online.has(defaultHost) :
+          !row.host_id || !online.size || online.has(row.host_id)}));
   }
 
   ensureSession(sessionId, title = '新的对话', hostId = null) {
@@ -390,6 +392,12 @@ export class WorkspaceDO extends DurableObject {
         if (assignedHost && assignedHost !== hostId) throw new Error('invalid_attachment');
         payload.attachments = this.files.resolve(ids, attachment.sessionId, hostId, 'user');
       } else if (this.rejectWrongHost(socket, attachment.sessionId, message.clientMsgId, hostId)) return;
+      if (value.expected_host_id !== undefined &&
+          (!validId(value.expected_host_id) || value.expected_host_id !== hostId)) {
+        socket.send(JSON.stringify({type: 'error', code: 'host_changed', client_msg_id: message.clientMsgId,
+          message: '运行主机已变更，请切回原主机后重试。'}));
+        return;
+      }
       this.ctx.storage.transactionSync(() => {
         this.insertMessage(attachment.sessionId, 'user', 'text', payload, message.clientMsgId);
         this.enqueue(message.clientMsgId, attachment.sessionId, 'send', payload, hostId);

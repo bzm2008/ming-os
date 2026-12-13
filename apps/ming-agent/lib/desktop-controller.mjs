@@ -281,12 +281,12 @@ export class DesktopController extends EventEmitter {
     this.#session(sessionId);
     return this.#transaction(() => {
       const active = this.#db.prepare('SELECT run_id FROM active_run WHERE session_id=?').get(sessionId);
-      const events = this.#db.prepare('SELECT payload FROM events WHERE session_id=? ORDER BY seq').all(sessionId)
-        .map(({payload}) => {
-          const event = JSON.parse(payload);
-          if (['user', 'text', 'note'].includes(event.kind)) event.messageId ??= `${sessionId}:${event.seq}`;
-          return event;
-        });
+      const rows = this.#db.prepare('SELECT payload FROM events WHERE session_id=? ORDER BY seq').iterate(sessionId);
+      const events = Array.from(rows, ({payload}) => {
+        const event = JSON.parse(payload);
+        if (['user', 'text', 'note'].includes(event.kind)) event.messageId ??= `${sessionId}:${event.seq}`;
+        return event;
+      });
       const queuedRunIds = this.#db.prepare("SELECT id FROM desktop_runs WHERE session_id=? AND status='queued' ORDER BY rowid")
         .all(sessionId).map(({id}) => id);
       return {sessionId, events, activeRunId: active?.run_id ?? null, ...(queuedRunIds.length ? {queuedRunIds} : {})};

@@ -13,10 +13,7 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.math.BigDecimal
-import java.security.KeyFactory
 import java.security.MessageDigest
-import java.security.Signature
-import java.security.spec.X509EncodedKeySpec
 import java.util.concurrent.TimeUnit
 
 internal data class MingUpdateResult(
@@ -151,17 +148,10 @@ internal class MingUpdateChecker(
         if (key.isEmpty()) return Verification.NO_KEY
         val signature = manifest.optString("manifest_signature")
         if (!Regex("[A-Za-z0-9_-]{86}").matches(signature)) return Verification.INVALID
-        val verifier = try {
-            val spki = Base64.decode(key, Base64.DEFAULT)
-            val publicKey = KeyFactory.getInstance("Ed25519").generatePublic(X509EncodedKeySpec(spki))
-            Signature.getInstance("Ed25519").apply { initVerify(publicKey) }
-        } catch (_: Exception) {
-            return Verification.UNSUPPORTED
-        }
         val body = JSONObject(manifest.toString()).apply { remove("manifest_signature") }
         return try {
-            verifier.update(canonicalJson(body).toByteArray(Charsets.UTF_8))
-            if (verifier.verify(Base64.decode(signature, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)))
+            if (MingManifestSignature.verify(key, canonicalJson(body).toByteArray(Charsets.UTF_8),
+                    Base64.decode(signature, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)))
                 Verification.VERIFIED else Verification.INVALID
         } catch (_: Exception) {
             Verification.INVALID

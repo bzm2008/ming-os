@@ -1,14 +1,20 @@
 import { element, button, messageOf } from './dom.mjs';
 
-const categories = ['全部', '金融', '办公与知识', '搜索与资讯', '开发', '设计'];
+const categories = ['全部', '金融', '地图与生活', '办公与知识', '搜索与资讯', '开发', '设计'];
 
 const bundledIcons = Object.freeze({
+  coingecko: './assets/connector-coingecko.png',
+  mapbox: './assets/connector-mapbox.png',
+  stripe: './assets/connector-stripe.png',
+  todoist: './assets/connector-todoist.png',
+  paypal: './assets/connector-paypal.png',
   github: './assets/connector-github.png',
   gitee: './assets/connector-gitee.png',
   feishu: './assets/connector-feishu.png',
 });
 
 const categoryColors = Object.freeze({
+  '地图与生活': ['#417257', '#eef6ee'],
   '金融': ['#0e7490', '#ecfeff'],
   '办公与知识': ['#2563eb', '#eff6ff'],
   '搜索与资讯': ['#7c3aed', '#f5f3ff'],
@@ -17,6 +23,7 @@ const categoryColors = Object.freeze({
 });
 
 const categoryPaths = Object.freeze({
+  '地图与生活': '<path d="M32 51s15-17 15-28a15 15 0 0 0-30 0c0 11 15 28 15 28Z"/><circle cx="32" cy="23" r="5"/>',
   '金融': '<path d="M14 46h36M20 40V29m12 11V19m12 21V25"/><path d="m16 25 11-8 10 4 12-10"/>',
   '办公与知识': '<path d="M20 11h17l9 9v33H20z"/><path d="M37 11v11h10M27 31h12M27 38h12M27 45h8"/>',
   '搜索与资讯': '<circle cx="29" cy="28" r="13"/><path d="m39 38 11 11M22 28h14M29 21v14"/>',

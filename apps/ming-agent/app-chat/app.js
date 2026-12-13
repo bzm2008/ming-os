@@ -35,6 +35,18 @@ const drafts = new Map();
 const pendingSends = new Set();
 const pendingStops = new Set();
 const rendered = new Map();
+const historyPageSize = 120;
+const historyDepth = new Map();
+const incoming = new Set();
+let historyLimit = historyPageSize;
+const earlier = button('history-earlier', '加载更早的消息', () => {
+  const anchor = ui.transcript.firstElementChild;
+  const before = anchor?.getBoundingClientRect().top;
+  historyLimit += historyPageSize;
+  paintChat();
+  if (anchor?.isConnected) ui.scroll.scrollTop += anchor.getBoundingClientRect().top - before;
+});
+ui.transcript.before(earlier);
 const sectionRows = new Map();
 let focusedSection = null;
 const narrow = matchMedia('(max-width: 760px)');
@@ -97,7 +109,8 @@ let feedSnapshot = null;
 let feedLoading = false;
 let feedError = '';
 let feedDraft;
-let feedSavedOnly = false;
+let feedFilter = 'all';
+let topicExpanded;
 let feedBusy = false;
 const expandedFeedUnits = new Set();
 let feedRequest = 0;
@@ -265,6 +278,9 @@ async function selectSession(id, { focus = false } = {}) {
   const generation = ++selection;
   saveDraft();
   if (activeId && destination === 'chat' && !ui.scroll.hidden) scrollPositions.set(activeId, ui.scroll.scrollTop);
+  if (activeId) historyDepth.set(activeId, historyLimit);
+  historyLimit = historyDepth.get(id) ?? historyPageSize;
+  incoming.clear();
   activeId = id;
   if (!attachmentDrafts.has(id)) attachmentDrafts.set(id, []);
   composerAttachments = attachmentDrafts.get(id);
@@ -990,16 +1006,30 @@ function paintChat() {
   ui.working.hidden = !running || waiting;
   paintRoute();
 
-  const visibleItems = items.filter(item => {
+  const available = items.filter(item => {
     const build = messageRenderers[item.kind];
     return build && !(item.kind === 'text' && !item.text);
   });
+  if (linkedMessage) {
+    const index = available.findIndex(item => messageId(item) === linkedMessage);
+    if (index >= 0) historyLimit = Math.max(historyLimit, available.length - index);
+  }
+  const start = Math.max(0, available.length - historyLimit);
+  let first = start;
+  // Keep a task and its subagent output in the same section.
+  while (first > 0 && available[first].runId && available[first - 1].runId === available[first].runId) first--;
+  const visibleItems = available.slice(first);
+  earlier.hidden = !first || focusedSection !== null;
   const keep = new Set();
   for (const item of visibleItems) {
     const build = messageRenderers[item.kind];
     let row = rendered.get(item.seq);
     if (!row) {
       row = build(item);
+      if (incoming.has(item.seq) && !loading && destination === 'chat' && !document.hidden) {
+        row.node.classList.add('arriving');
+        row.node.addEventListener('animationend', () => row.node.classList.remove('arriving'), {once: true});
+      }
       rendered.set(item.seq, row);
     }
     keep.add(item.seq);
@@ -1011,6 +1041,7 @@ function paintChat() {
     row.destroy?.();
     rendered.delete(seq);
   }
+  incoming.clear();
   paintTranscript(visibleItems);
   if (!ui.scroll.hidden && (scrollForced || (tail && scrollMode === 'tail'))) ui.scroll.scrollTop = ui.scroll.scrollHeight;
   scrollForced = false;
@@ -1029,6 +1060,7 @@ function scheduleChatPaint() {
 
 function receiveEvent(event) {
   if (!event?.sessionId || !Number.isSafeInteger(event.seq) || !conversationFor(event.sessionId).apply(event)) return;
+  if (event.sessionId === activeId && ['user', 'text', 'note'].includes(event.kind)) incoming.add(event.seq);
   if (event.sessionId === activeId || event.sessionId === side?.id) scheduleChatPaint();
   if (event.kind === 'user' || event.kind === 'end') scheduleWorkspaceRefresh();
   if (event.kind === 'end') void loadAccount();
@@ -1752,7 +1784,11 @@ function goalCard(item) {
       row.append(checkbox, element('span', '', step.title));
       steps.append(row);
     });
-    extra.push(steps);
+    const progress = element('progress', 'goal-progress');
+    progress.max = item.steps.length;
+    progress.value = item.steps.filter(step => step.status === 'completed').length;
+    progress.setAttribute('aria-label', item.title + '完成进度');
+    extra.push(element('p', 'goal-progress-label', progress.value + ' / ' + progress.max + ' 步已完成'), progress, steps);
   }
   const actions = [];
   if (item.status === 'proposed') {
@@ -1971,6 +2007,8 @@ function feedUnitCard(edition, unit) {
     setDestination('chat');
     paintFeedQuote();
     ui.message.focus();
+  }), button('text-button', '起草目标', () => {
+    void startStarterPrompt('根据《' + unit.title + '》起草一个长期目标，先和我确认完成条件与时间。\n' + unit.summary);
   }), save, element('span', 'feed-read-state', unit.readAt ? '已读' : '未读'));
   node.append(details, actions);
   return node;
@@ -1996,11 +2034,15 @@ function paintFeed(body) {
   actions.append(save, generate);
   controls.addEventListener('submit', event => { event.preventDefault(); void saveFeedPrompt(true); });
   controls.append(label, prompt, actions, element('small', 'feed-model-note', '生成一版会使用 SCA 模型额度。内容按主题编写，实时消息需以可核实的来源为准。'));
-  body.append(controls);
+  const settings = element('details', 'reading-topic');
+  settings.open = topicExpanded ?? (!feedLoading && !feedSnapshot?.editions?.length);
+  settings.addEventListener('toggle', () => { if (settings.isConnected) topicExpanded = settings.open; });
+  settings.append(element('summary', '', writing ? '正在编写新版…' : '关注主题与生成设置'), controls);
+  body.append(settings);
   const filters = element('div', 'filter-chips feed-filters');
-  for (const [saved, title] of [[false, '全部版次'], [true, '我的收藏']]) {
-    const filter = button('filter-chip', title, () => { feedSavedOnly = saved; pageDirty = true; paintWorkspace(); });
-    filter.setAttribute('aria-pressed', String(feedSavedOnly === saved));
+  for (const [filterId, title] of [['all', '全部版次'], ['unread', '未读'], ['saved', '我的收藏']]) {
+    const filter = button('filter-chip', title, () => { feedFilter = filterId; pageDirty = true; paintWorkspace(); });
+    filter.setAttribute('aria-pressed', String(feedFilter === filterId));
     filters.append(filter);
   }
   body.append(filters);
@@ -2013,8 +2055,11 @@ function paintFeed(body) {
     const daySection = element('section', 'workspace-section feed-day');
     daySection.append(element('h2', 'section-title', day.date));
     for (const edition of day.editions) {
-      const units = edition.units.filter(unit => !feedSavedOnly || unit.saved);
-      if (feedSavedOnly && !units.length) continue;
+      const units = edition.units.filter(unit => {
+        if (feedFilter === 'unread') return !unit.readAt || expandedFeedUnits.has(unit.id);
+        return feedFilter === 'all' || unit.saved;
+      });
+      if (feedFilter !== 'all' && !units.length) continue;
       const section = element('section', 'feed-edition');
       const heading = element('header', 'feed-edition-heading');
       heading.append(element('h3', '', edition.title), element('small', '', currentTimeText(edition.createdAt)));
@@ -2030,7 +2075,9 @@ function paintFeed(body) {
     }
     if (daySection.children.length > 1) body.append(daySection);
   }
-  if (feedSavedOnly && editions.length && !renderedUnits) body.append(element('p', 'workspace-empty', '还没有收藏的资讯。'));
+  if (feedFilter !== 'all' && editions.length && !renderedUnits) {
+    body.append(element('p', 'workspace-empty', feedFilter === 'saved' ? '还没有收藏的资讯。' : '这一批资讯都读完了。'));
+  }
 }
 
 async function toggleArchivedIdeas() {
@@ -2051,7 +2098,7 @@ async function toggleArchivedIdeas() {
 async function startStarterPrompt(prompt) {
   if (home.mainId && activeId !== home.mainId) await selectSession(home.mainId);
   setDestination('chat');
-  ui.message.value = prompt;
+  ui.message.value = [ui.message.value, prompt].filter(Boolean).join('\n');
   updateComposer();
   ui.message.focus();
 }
@@ -2353,10 +2400,10 @@ function paintInspector() {
   const groups = activityGroups();
   const activeSide = activeId ?? home.mainId;
   const sideLinks = [...home.sides ?? [], ...legacySides].filter(item => !item.sourceSessionId || item.sourceSessionId === activeSide);
-  const nextKey = JSON.stringify([groups, sideLinks, activeSide]);
+  const nextKey = JSON.stringify([groups, sideLinks, activeSide, Boolean(steps.length)]);
   if (nextKey !== lastQueueKey) {
     lastQueueKey = nextKey;
-    const sections = ['approval', 'running', 'scheduled', 'today'].map(key => sectionList(activityLabels[key],
+    const sections = ['approval', 'running', 'scheduled', 'today'].filter(key => groups[key].length).map(key => sectionList(activityLabels[key],
       groups[key].slice(0, 4), item => {
         const row = card(item);
         row.classList.add('queue-card');
@@ -2366,6 +2413,7 @@ function paintInspector() {
       const opener = button('queue-link', item.title || '侧聊', () => openSideSession(item));
       return opener;
     }));
+    if (!sections.length && !steps.length) sections.push(element('p', 'workspace-empty', '有任务时，可以在这里查看进度和审批。'));
     queueList.replaceChildren(...sections);
   }
   paintSide();

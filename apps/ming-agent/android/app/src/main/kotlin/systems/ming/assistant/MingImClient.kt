@@ -20,6 +20,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import kotlin.math.min
 
 data class MingMessage(
@@ -28,35 +29,47 @@ data class MingMessage(
     val sender: String,
     val text: String,
     val clientMessageId: String?,
-    val files: List<MingFile> = emptyList()
+    val files: List<MingFile> = emptyList(),
+    val replay: Boolean = false
 )
 
 data class MingSession(val id: String, val title: String)
 
 /** User chat transport. Runtime events describe the desktop's execution. */
 internal class MingImClient(
-    val sessionId: String,
+    override val sessionId: String,
     private val getAccess: suspend () -> ImAccess,
     private val onInvalidTicket: (ImAccess) -> Unit,
+    private val outbox: MingOutbox,
     private val listener: Listener
-) {
+) : MingChatClient {
     interface Listener {
         fun onState(state: String)
         fun onMessage(message: MingMessage)
         fun onError(message: String)
         fun onLoginExpired()
-        fun onMessageRejected(id: String, text: String, reason: String)
         fun onRunState(runId: String?, running: Boolean, label: String) {}
         /** Main-session welcome and `hosts` broadcasts carry {defaultHostId, hosts}. */
         fun onHosts(value: JSONObject) {}
         fun onPresence() {}
+        fun onOutbox(items: List<PendingMessage>) {}
     }
 
-    private val http = OkHttpClient.Builder().followRedirects(false).build()
+    private val http = OkHttpClient.Builder().followRedirects(false)
+        .pingInterval(25, TimeUnit.SECONDS).build()
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val conversation = MingConversation()
-    private val pending = linkedMapOf<String, JSONObject>()
+    private val sentThisConnection = mutableSetOf<String>()
+    private var selectedHost: String? = null
+    private var hostKnown = sessionId != "main"
+    private var hostOnline = false
+    private var connectedHub = ""
+    private var reconnectCount = 0
+    private var lastSyncAt: Long? = null
+    private var phase = "未连接"
+    override val isRunning: Boolean get() = activeRunId != null || outbox.items.any { it.state == DeliveryState.ACCEPTED }
+    override val pendingMessages: List<PendingMessage> get() = outbox.items
     private val buffered = mutableListOf<JSONObject>()
     private var socket: WebSocket? = null
     private var closedByUser = false
@@ -73,16 +86,76 @@ internal class MingImClient(
 
     private val reconnect = Runnable { if (!closedByUser) connect() }
     private val renew = Runnable { if (!closedByUser) connect() }
+    private val readyDeadline = Runnable {
+        if (!closedByUser && !authenticated) {
+            listener.onError("连接握手超时，正在重试")
+            scheduleReconnect()
+        }
+    }
 
-    fun connect() {
+    override fun connectionDetails(): String = buildString {
+        append("连接状态　$phase\n")
+        append("通信路径　HTTPS / WebSocket 云端中继\n")
+        if (connectedHub.isNotBlank()) append("中继站点　$connectedHub\n")
+        append("当前会话　$sessionId\n")
+        append("已同步序号　$lastSeq\n")
+        append("重连次数　$reconnectCount\n")
+        append("待处理消息　${outbox.items.size}\n")
+        lastSyncAt?.let { append("最近同步　${java.text.DateFormat.getTimeInstance().format(java.util.Date(it))}\n") }
+        append("执行位置　远程主机")
+    }
+
+    private fun publishOutbox() {
+        listener.onOutbox(outbox.items)
+    }
+
+    override fun withdraw(id: String): PendingMessage? {
+        val entry = outbox.items.firstOrNull { it.id == id && it.state != DeliveryState.SENT && it.state != DeliveryState.ACCEPTED } ?: return null
+        outbox.remove(id)
+        publishOutbox()
+        return entry
+    }
+
+    override fun retry(id: String, sendNow: Boolean) {
+        val entry = outbox.items.firstOrNull { it.id == id } ?: return
+        if (entry.state == DeliveryState.SENT || entry.state == DeliveryState.ACCEPTED) {
+            connect() // Reconcile history before retrying an uncertain send with its original ID.
+            return
+        }
+        outbox.mark(id, if (isRunning && !sendNow) DeliveryState.QUEUED else DeliveryState.WAITING)
+        publishOutbox()
+        flushPending()
+    }
+
+    override fun clearPending() {
+        outbox.clear()
+        publishOutbox()
+    }
+
+    override fun updateHost(state: MingHostState) {
+        if (sessionId != "main") return
+        hostKnown = state.availability == HostAvailability.OK || state.availability == HostAvailability.UNSUPPORTED
+        selectedHost = state.defaultHostId
+        hostOnline = state.availability == HostAvailability.UNSUPPORTED || state.defaultHost?.online == true
+        flushPending()
+    }
+
+    override fun connect() {
         if (closedByUser) return
         main.removeCallbacks(reconnect)
         main.removeCallbacks(renew)
+        main.removeCallbacks(readyDeadline)
         val current = ++generation
         authenticated = false
         socket?.cancel()
         socket = null
-        listener.onState("连接中")
+        phase = "连接中"
+        listener.onState(phase)
+        outbox.items.forEach { entry ->
+            listener.onMessage(MingMessage(0, entry.id, "user", entry.text, entry.id, entry.files, replay = true))
+        }
+        publishOutbox()
+        main.postDelayed(readyDeadline, 15_000)
         scope.launch {
             try {
                 val access = getAccess()
@@ -90,7 +163,11 @@ internal class MingImClient(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: ScaLoginExpired) {
-                if (!closedByUser && current == generation) listener.onLoginExpired()
+                if (!closedByUser && current == generation) {
+                    main.removeCallbacks(readyDeadline)
+                    main.removeCallbacks(renew)
+                    listener.onLoginExpired()
+                }
             } catch (error: Exception) {
                 if (!closedByUser && current == generation) {
                     listener.onError(error.message ?: "连接暂时不可用，正在重试")
@@ -101,6 +178,7 @@ internal class MingImClient(
     }
 
     private fun openSocket(access: ImAccess, current: Int) {
+        connectedHub = access.hub.host
         val url = access.hub.resolve("/ws")!!.newBuilder()
             .addQueryParameter("session", sessionId)
             .addQueryParameter("token", access.token)
@@ -135,17 +213,18 @@ internal class MingImClient(
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = main.post {
                 if (current != generation || closedByUser) return@post
-                if (code == 4401) ticketRejected(access) else scheduleReconnect()
+                if (code == 4401 || code == 4403) ticketRejected(access) else scheduleReconnect()
             }.let { Unit }
         })
     }
 
-    fun close() {
+    override fun close() {
         closedByUser = true
         generation++
         authenticated = false
         main.removeCallbacks(reconnect)
         main.removeCallbacks(renew)
+        main.removeCallbacks(readyDeadline)
         scope.cancel()
         http.dispatcher.cancelAll()
         socket?.close(1000, "client closed")
@@ -153,28 +232,34 @@ internal class MingImClient(
         listener.onState("已断开")
     }
 
-    fun sendText(text: String, modelId: String = "auto", files: List<MingFile> = emptyList()): String? {
+    override fun sendText(text: String, modelId: String, files: List<MingFile>,
+                 queued: Boolean): String? {
         val body = text.trim().ifEmpty { if (files.isEmpty()) "" else "请查看这些附件。" }
         if (body.isEmpty()) return null
         if (body.length > 16_000) {
             listener.onError("消息过长，请分开发送")
             return null
         }
-        val clientMessageId = UUID.randomUUID().toString()
-        pending[clientMessageId] = JSONObject().apply {
-            put("type", "msg")
-            put("client_msg_id", clientMessageId)
-            put("kind", "text")
-            put("body", body)
-            if (modelId.isNotBlank() && modelId != "auto") put("model_id", modelId)
-            if (files.isNotEmpty()) put("attachments", JSONArray(files.map { it.id }))
+        if (sessionId == "main" && !hostKnown) {
+            listener.onError("请等待运行主机状态确认后发送，输入内容已保留")
+            return null
         }
-        flushPending()
-        return clientMessageId
+        return try {
+            val host = files.firstOrNull()?.hostId ?: selectedHost.takeIf { sessionId == "main" }
+            require(files.all { it.hostId == host }) { "附件属于不同主机，请分开发送" }
+            val entry = outbox.add(body, modelId, files, host, queued)
+            listener.onMessage(MingMessage(0, entry.id, "user", body, entry.id, files))
+            publishOutbox()
+            flushPending()
+            entry.id
+        } catch (error: Exception) {
+            listener.onError(error.message ?: "无法保存待发送消息，请重试")
+            null
+        }
     }
 
-    fun stop() {
-        if (!authenticated) {
+    override fun stop() {
+        if (!authenticated || recovering) {
             listener.onError("连接恢复后可以停止运行")
             return
         }
@@ -188,66 +273,104 @@ internal class MingImClient(
         when (value.optString("type")) {
             "welcome" -> {
                 authenticated = true
+                main.removeCallbacks(readyDeadline)
+                sentThisConnection.clear()
+                phase = "正在恢复历史"
+                listener.onState(phase)
                 reconnectDelay = 500L
                 recovering = true
                 buffered.clear()
                 fetchHistory(lastSeq, access, current)
-                if (value.has("hosts")) listener.onHosts(value)
-                listener.onState(if (value.optBoolean("relay_online")) ONLINE else WAITING)
-                flushPending()
+                hostOnline = value.optBoolean("relay_online")
+                if (value.has("hosts")) {
+                    updateHost(MingHostState.parse(value))
+                    listener.onHosts(value)
+                } else hostKnown = true
             }
-            "msg", "runtime" -> if (recovering) buffered.add(value) else acceptMessage(value)
+            "msg", "runtime" -> if (recovering) {
+                if (buffered.size >= 2000) historyFailed() else buffered.add(value)
+            } else acceptMessage(value)
             "presence" -> {
-                listener.onState(if (value.optString("state") == "online") ONLINE else WAITING)
+                hostOnline = value.optString("state") == "online"
+                if (!recovering) {
+                    phase = if (hostOnline) ONLINE else WAITING
+                    listener.onState(phase)
+                    flushPending()
+                }
                 listener.onPresence()
             }
-            "hosts" -> listener.onHosts(value)
+            "hosts" -> {
+                updateHost(MingHostState.parse(value))
+                listener.onHosts(value)
+                if (!recovering) {
+                    phase = if (hostOnline) ONLINE else WAITING
+                    listener.onState(phase)
+                }
+            }
             "error" -> {
                 val reason = value.optString("message", "服务端错误")
                 val id = value.optString("client_msg_id")
-                val rejected = if (value.optString("code") in setOf("host_unavailable", "invalid_attachment")) pending.remove(id) else null
-                if (rejected != null) listener.onMessageRejected(id, rejected.getString("body"), reason)
-                else listener.onError(reason)
+                val rejected = outbox.items.firstOrNull { it.id == id }
+                if (rejected != null) {
+                    outbox.mark(id, DeliveryState.FAILED, reason)
+                    publishOutbox()
+                    listener.onError(reason)
+                } else listener.onError(reason)
             }
         }
     }
 
-    private fun acceptMessage(value: JSONObject) {
+    private fun acceptMessage(value: JSONObject, replay: Boolean = false) {
         if (value.optString("session_id", sessionId) != sessionId) return
         val seq = value.optLong("seq", -1)
+        if (seq <= 0) return
+        val clientId = value.optString("client_msg_id").takeUnless { it.isBlank() || it == "null" }
+        clientId?.let { id ->
+            if (outbox.items.any { it.id == id }) {
+                outbox.mark(id, DeliveryState.ACCEPTED)
+                publishOutbox()
+            }
+        }
+        val eventClientId = value.optJSONObject("event")?.optString("clientMsgId")
+            ?: value.optJSONObject("body")?.optJSONObject("event")?.optString("clientMsgId")
+        eventClientId?.let { if (outbox.remove(it) != null) publishOutbox() }
         if (!conversation.accept(seq)) return
         lastSeq = maxOf(lastSeq, seq)
-        val clientId = value.optString("client_msg_id").takeUnless { it.isBlank() || it == "null" }
-        clientId?.let { pending.remove(it) }
+        if (outbox.items.any { it.state == DeliveryState.ACCEPTED }) {
+            listener.onRunState(activeRunId, true, "云端已收取，等待主机接收")
+        }
         val body = value.optJSONObject("body")
         val event = value.optJSONObject("event") ?: body?.optJSONObject("event")
         if (value.optString("kind") == "runtime" || value.optString("type") == "runtime") {
-            if (event != null) acceptRuntime(seq, event)
+            if (event != null) acceptRuntime(seq, event, replay)
             return
         }
         val text = body?.optString("text") ?: value.optString("body")
-        if (text.isBlank()) return
+        if (text.isBlank() && MingFile.parseList(body?.optJSONArray("attachments")).isEmpty()) return
         val sender = value.optJSONObject("sender")?.optString("kind", "assistant") ?: "assistant"
         listener.onMessage(MingMessage(seq, clientId ?: value.optString("msg_id"), sender, text, clientId,
-            MingFile.parseList(body?.optJSONArray("attachments"))))
+            MingFile.parseList(body?.optJSONArray("attachments")), replay))
     }
 
-    private fun acceptRuntime(seq: Long, event: JSONObject) {
+    private fun acceptRuntime(seq: Long, event: JSONObject, replay: Boolean) {
         val runId = event.optString("runId")
         val kind = event.optString("kind")
         when (kind) {
             "user" -> {
                 val clientId = event.optString("clientMsgId").takeUnless { it.isBlank() || it == "null" }
-                clientId?.let { pending.remove(it) }
+                clientId?.let { if (outbox.remove(it) != null) publishOutbox() }
                 listener.onMessage(MingMessage(seq, clientId ?: event.optString("messageId", "user-$seq"), "user", event.optString("text"), clientId,
-                    MingFile.parseList(event.optJSONArray("attachments"))))
+                    MingFile.parseList(event.optJSONArray("attachments")), replay))
+                if (event.optString("status") != "queued" && !conversation.isFinished(runId)) {
+                    updateRun(runId, true, "主机已接收，正在处理")
+                }
             }
             "file" -> MingFile.parse(event.optJSONObject("attachment"))?.let {
-                listener.onMessage(MingMessage(seq, "file-$seq", "assistant", "", null, listOf(it)))
+                listener.onMessage(MingMessage(seq, "file-$seq", "assistant", "", null, listOf(it), replay))
             }
             "text" -> {
                 val text = conversation.append(runId, event.optString("text")) ?: return
-                listener.onMessage(MingMessage(seq, "run-$runId", "assistant", text, null))
+                listener.onMessage(MingMessage(seq, "run-$runId", "assistant", text, null, replay = replay))
                 updateRun(runId, true, "正在回复")
             }
             "end" -> {
@@ -259,6 +382,7 @@ internal class MingImClient(
                     else -> "已完成"
                 }
                 updateRun(runId, false, label)
+                flushPending()
             }
             "tool", "task", "approval" -> {
                 if (conversation.isFinished(runId)) return
@@ -269,20 +393,28 @@ internal class MingImClient(
                         "timeout" -> "授权已超时"
                         else -> "等待电脑上的授权确认"
                     }
-                    "tool" -> event.optString("title", event.optString("toolName", "正在执行"))
+                    "tool" -> {
+                        val title = event.optString("title").ifBlank { event.optString("toolName") }
+                        when (event.optString("status")) {
+                            "running" -> if (petPhaseForStatus(title) == PetPhase.IDLE) "正在执行 $title".trim() else title
+                            "failed" -> "$title 执行失败".trim()
+                            "completed" -> "$title 已完成".trim()
+                            else -> title.ifBlank { "正在执行" }
+                        }
+                    }
                     "task" -> event.optString("title", "正在执行")
                     else -> "正在执行"
                 }
-                updateRun(runId, true, label)
+                if (event.optString("status") != "queued") updateRun(runId, true, label)
             }
-            "note" -> listener.onMessage(MingMessage(seq, "note-$seq", "assistant", event.optString("text"), null))
+            "note" -> listener.onMessage(MingMessage(seq, "note-$seq", "assistant", event.optString("text"), null, replay = replay))
         }
     }
 
     private fun updateRun(runId: String, running: Boolean, label: String) {
         if (running) activeRunId = runId
         else if (activeRunId == runId) activeRunId = null
-        listener.onRunState(activeRunId, activeRunId != null, label)
+        listener.onRunState(activeRunId, isRunning, label)
     }
 
     private fun fetchHistory(after: Long, access: ImAccess, current: Int) {
@@ -304,14 +436,25 @@ internal class MingImClient(
                         if (closedByUser || current != generation) return@post
                         if (it.code == 401 || it.code == 403) { ticketRejected(access); return@post }
                         if (page == null) { historyFailed(); return@post }
-                        val items = page.optJSONArray("messages") ?: JSONArray()
-                        for (index in 0 until items.length()) acceptMessage(items.getJSONObject(index))
-                        val next = page.optLong("next_seq", lastSeq)
-                        if (page.optBoolean("has_more") && next > after) fetchHistory(next, access, current)
-                        else {
-                            recovering = false
-                            buffered.sortedBy { row -> row.optLong("seq") }.forEach(::acceptMessage)
-                            buffered.clear()
+                        try {
+                            val items = page.optJSONArray("messages") ?: JSONArray()
+                            for (index in 0 until items.length()) acceptMessage(items.getJSONObject(index), replay = true)
+                            val next = page.optLong("next_seq", lastSeq)
+                            if (page.optBoolean("has_more")) {
+                                if (next <= after) throw IOException("历史分页游标无效")
+                                fetchHistory(next, access, current)
+                            } else {
+                                buffered.sortedBy { row -> row.optLong("seq") }.forEach { acceptMessage(it) }
+                                buffered.clear()
+                                recovering = false
+                                lastSyncAt = System.currentTimeMillis()
+                                phase = if (hostOnline) ONLINE else WAITING
+                                listener.onState(phase)
+                                publishOutbox()
+                                flushPending()
+                            }
+                        } catch (_: Exception) {
+                            historyFailed()
                         }
                     }
                 }
@@ -327,15 +470,44 @@ internal class MingImClient(
     }
 
     private fun flushPending() {
-        if (!authenticated) {
-            if (pending.isNotEmpty()) listener.onState("消息等待连接恢复")
-            return
+        try {
+            sendPending()
+        } catch (_: Exception) {
+            listener.onError("无法保存发送状态，请检查设备存储后重试")
         }
-        for (value in pending.values) if (socket?.send(value.toString()) != true) break
+    }
+
+    private fun sendPending() {
+        if (!authenticated || recovering || !hostKnown || !hostOnline) return
+        val pending = outbox.items
+        // Only release one queued turn. Later queued turns wait for its runtime end.
+        val queued = if (!isRunning && pending.none { it.state == DeliveryState.SENT || it.state == DeliveryState.WAITING })
+            pending.firstOrNull { it.state == DeliveryState.QUEUED } else null
+        if (queued != null) outbox.mark(queued.id, DeliveryState.WAITING)
+        for (entry in outbox.items) {
+            if (entry.state !in setOf(DeliveryState.WAITING, DeliveryState.SENT) || entry.id in sentThisConnection) continue
+            if (sessionId == "main" && entry.hostId != selectedHost) {
+                outbox.mark(entry.id, DeliveryState.FAILED, "运行主机已变更，请切回原主机后重试")
+                continue
+            }
+            // Persist uncertainty before writing to the socket. A restart reuses the same request ID.
+            outbox.mark(entry.id, DeliveryState.SENT)
+            if (socket?.send(entry.envelope().toString()) != true) {
+                scheduleReconnect()
+                break
+            }
+            sentThisConnection.add(entry.id)
+        }
+        publishOutbox()
     }
 
     private fun ticketRejected(access: ImAccess) {
         if (access.expiresAt == null) {
+            main.removeCallbacks(readyDeadline)
+            main.removeCallbacks(renew)
+            authenticated = false
+            generation++
+            socket?.cancel()
             listener.onLoginExpired()
             return
         }
@@ -348,9 +520,15 @@ internal class MingImClient(
     private fun scheduleReconnect() {
         if (closedByUser) return
         authenticated = false
+        generation++
+        socket?.cancel()
+        socket = null
+        reconnectCount++
         main.removeCallbacks(reconnect)
         main.removeCallbacks(renew)
-        listener.onState("等待重连，已收到的回复已保留")
+        main.removeCallbacks(readyDeadline)
+        phase = "等待重连，已收到的回复已保留"
+        listener.onState(phase)
         val delay = reconnectDelay
         reconnectDelay = min(reconnectDelay * 2, 15_000L)
         main.postDelayed(reconnect, delay)

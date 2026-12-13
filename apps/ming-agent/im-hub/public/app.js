@@ -1,4 +1,4 @@
-import { conversationRows, executionSteps, activeRun } from './conversation-state.mjs';
+import { insertRecord, conversationRows, createConversationView } from './conversation-state.mjs';
 import { mountPet } from './pet.mjs';
 import { clientErrorMessage } from './error-utils.mjs';
 import { matchNestedCorners } from './nested-corners.mjs';
@@ -7,6 +7,7 @@ import { normalizeHosts, hostLabel, routingSummary, hostsFailure, verifiedDeskto
 
 matchNestedCorners(document.documentElement, '.composer, .settings, .pet-card, .connection-card, .feed-preferences, .feed-unit, .collection-card, .starter-example, .goal-proposal, .goal-steps, .archive-dialog, .file-card');
 
+const chatView = createConversationView();
 const MAIN_SESSION_ID = 'main';
 const MAIN_SESSION_TITLE = '与铭荼的对话';
 const $ = id => document.getElementById(id);
@@ -29,6 +30,8 @@ let knownSessions = [{id: MAIN_SESSION_ID, title: MAIN_SESSION_TITLE}];
 let activeSession = MAIN_SESSION_ID;
 let messagesBySession = {};
 let seqBySession = {};
+// Only completed HTTP pages are safe resume points. Live events can skip a gap.
+let historyCursors = {};
 let outbox = {};
 let workspace = {};
 let page = 'chat';
@@ -96,13 +99,20 @@ function normalizeSessions(list) {
   return [mainSession, ...others];
 }
 function cacheKey() { return `ming.im.user.${encodeURIComponent(accountId)}`; }
+let persistTimer;
+function schedulePersist() {
+  persistTimer ??= setTimeout(persist, 400);
+}
 function persist() {
+  clearTimeout(persistTimer);
+  persistTimer = undefined;
   if (!accountId) return;
-  writeJson(cacheKey(), {sessions: knownSessions, activeSession: activeSession || MAIN_SESSION_ID, messages: messagesBySession, sequences: seqBySession, outbox, workspace, selectedModel});
+  writeJson(cacheKey(), {sessions: knownSessions, activeSession: activeSession || MAIN_SESSION_ID, messages: messagesBySession, sequences: seqBySession, historyCursors, outbox, workspace, selectedModel});
 }
 function restoreAccount(id) {
   if (accountId === id) return;
   if (accountId) {
+    persist();
     cancelSpeech();
     sendingFiles?.abort();
     clearFilePreviews();
@@ -113,11 +123,17 @@ function restoreAccount(id) {
   renderAttachments();
   accountEpoch++;
   accountId = id;
+  librarySearch = '';
+  libraryFilter = feedFilter = 'all';
+  topicExpanded = undefined;
+  topicDraft = undefined;
+  $('page-view').replaceChildren();
   const saved = readJson(cacheKey(), {});
   knownSessions = normalizeSessions(saved.sessions);
   activeSession = MAIN_SESSION_ID;
   messagesBySession = saved.messages && typeof saved.messages === 'object' ? saved.messages : {};
   seqBySession = saved.sequences && typeof saved.sequences === 'object' ? saved.sequences : {};
+  historyCursors = saved.historyCursors && typeof saved.historyCursors === 'object' ? saved.historyCursors : {};
   outbox = saved.outbox && typeof saved.outbox === 'object' ? saved.outbox : {};
   workspace = saved.workspace && typeof saved.workspace === 'object' ? saved.workspace : {};
   if (typeof saved.selectedModel === 'string' && saved.selectedModel) selectedModel = saved.selectedModel;
@@ -156,7 +172,7 @@ function setConnectionState(text, online = false) {
     node('strong', '', text),
     node('p', '', online
       ? routingSummary(hostState).text
-      : '登录 SCA 账户后自动连接跨端主对话 main。')
+      : '登录 SCA 账户后自动连接主对话。')
   );
   updateComposer();
 }
@@ -328,6 +344,7 @@ function populateModelSelect(picker, models) {
 
 function drawAccount(status = '') {
   const loggedIn = Boolean(scaToken && accountId);
+  $('welcome-login').hidden = loggedIn;
   $('account-summary').hidden = !loggedIn;
   $('model-menu').hidden = false;
   $('account-status').hidden = !status;
@@ -462,13 +479,12 @@ function updateComposer() {
   $('send-button').disabled = (!$('body').value.trim() && !hasFiles) || !scaToken || !accountId || !session ||
     Boolean(sendingFiles) || hostUnavailable && !hasFiles;
   $('attachment-button').disabled = !scaToken || !accountId || Boolean(sendingFiles);
-  $('stop-button').hidden = !activeRun(sessionMessages(session)) && !pendingMessages(session).length;
+  $('stop-button').hidden = !chatView(sessionMessages(session)).active && !pendingMessages(session).length;
   const mic = $('mic-button');
   const recording = speech?.recorder?.state === 'recording';
   mic.disabled = !scaToken || !session || Boolean(speech && !recording);
   mic.setAttribute('aria-pressed', String(recording));
   mic.setAttribute('aria-label', recording ? '结束录音' : '开始语音输入');
-  mic.textContent = recording ? '■' : '🎙';
 }
 
 function renderAttachments() {
@@ -535,12 +551,14 @@ async function submitComposer() {
       attachments.push(uploaded);
     }
     if (!current()) return;
-    pendingMessages(sessionId).push({client_msg_id: crypto.randomUUID(), body, attachments,
+    const clientId = crypto.randomUUID();
+    liveRows.add(clientId);
+    pendingMessages(sessionId).push({client_msg_id: clientId, body, attachments,
       ...(modelId && {model_id: modelId}), created_at: Date.now()});
     persist();
     sendPending();
     renderMessages();
-    setPetState('thinking', relayOnline ? '正在处理' : '等待运行主机', '消息已经保留在当前会话中。');
+    setPetState(relayOnline ? 'thinking' : 'offline', relayOnline ? '正在处理' : '等待运行主机', '消息已经保留在当前会话中。');
     if (composer.value === initialText) composer.value = '';
     pendingAttachments = [];
     if (draft.length) setNotice(relayOnline ? '' : '附件已上传，等待运行主机连接。');
@@ -711,6 +729,8 @@ function attachmentCard(file, sessionId, showLibrary = true) {
   if (media) actions.append(button(previewableVideo(file) ? '播放' : '预览', () => void openAttachment(file, sessionId)));
   actions.append(button('下载', () => void openAttachment(file, sessionId, true)));
   if (showLibrary) actions.append(button('在资源库查看', async () => {
+    librarySearch = '';
+    libraryFilter = 'all';
     page = 'resources';
     renderPage();
     await refreshWorkspace();
@@ -855,7 +875,7 @@ async function exchangeScaToken() {
   $('logout').hidden = false;
   $('settings').hidden = false;
   $('connection-toggle').setAttribute('aria-expanded', 'true');
-  $('login-note').textContent = value.user?.username ? `已登录 ${value.user.username} · 共用主对话 main` : '已登录 SCA 账户 · 共用主对话 main';
+  $('login-note').textContent = value.user?.username ? `已登录 ${value.user.username} · 共用主对话` : '已登录 SCA 账户 · 共用主对话';
   drawAccount();
   void refreshAccount();
 }
@@ -925,7 +945,7 @@ async function startDeviceLogin() {
     $('login-code').textContent = value.userCode || '';
     $('login-pending').hidden = false;
     $('login').hidden = true;
-    $('login-note').textContent = '授权完成后会自动连接主对话 main。';
+    $('login-note').textContent = '授权完成后会自动连接主对话。';
     loginPollTimer = setTimeout(pollDeviceLogin, Math.max(1, value.interval || 3) * 1000);
   } catch (error) {
     const msg = clientErrorMessage(error, '暂时无法开始 SCA 授权，请稍后重试。');
@@ -989,39 +1009,94 @@ async function loadArchive(sessionId, cursor = 0) {
     if (active()) search.disabled = more.disabled = false;
   }
 }
+// Scope reusable elements to the active identity and session, including callbacks.
+let renderedRecords;
+const historyPageSize = 120;
+let historyLimit = historyPageSize;
+const liveRows = new Set();
+const earlier = button('加载更早的消息', () => {
+  const anchor = $('messages').firstElementChild;
+  const top = anchor?.getBoundingClientRect().top;
+  historyLimit += historyPageSize;
+  renderMessages();
+  if (anchor?.isConnected) $('chat-view').scrollTop += anchor.getBoundingClientRect().top - top;
+}, 'history-earlier');
+$('messages').before(earlier);
+let messageNodes = new Map();
 function renderMessages() {
   const target = $('messages');
   const viewport = $('chat-view');
-  const follow = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 120;
-  visibleImages.disconnect();
-  target.replaceChildren();
   const records = sessionMessages();
-  const rows = conversationRows(records, pendingMessages());
-  const running = activeRun(records);
-  $('welcome').hidden = rows.length > 0;
-  for (const item of rows) {
-    const article = node('article', 'message');
-    article.dataset.sender = item.role;
-    const avatar = item.role === 'user' ? node('span', 'message-avatar', '我') : node('img', 'message-avatar');
-    if (item.role !== 'user') { avatar.src = '/assets/ming-tea-idle.webp'; avatar.alt = '铭荼'; }
-    const main = node('div', 'message-main');
-    const meta = node('div', 'message-meta');
-    meta.append(node('strong', '', item.role === 'user' ? '我' : '铭荼'));
-    const timeText = formatTime(item.at);
-    if (timeText) meta.append(node('time', '', timeText));
-    if (item.pending) meta.append(node('span', 'message-delivery', connected() ? '正在发送…' : '等待连接后发送'));
-    if (item.messageId && accountId && item.runId !== running) {
-      meta.append(button('存入资源库', () => void workspaceAction('resource.save', {sessionId: activeSession, messageId: item.messageId}), 'message-action'));
-    }
-    main.append(meta);
-    if (item.text) main.append(node('div', 'message-body', item.text));
-    for (const file of item.attachments || []) main.append(attachmentCard(file, activeSession));
-    if (item.goalProposal) main.append(goalProposalCard(item.goalProposal));
-    article.append(avatar, main);
-    target.append(article);
+  const switched = records !== renderedRecords;
+  const follow = switched || !target.childElementCount || viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 120;
+  if (switched) {
+    historyLimit = historyPageSize;
+    liveRows.clear();
+    renderedRecords = records;
+    visibleImages.disconnect();
+    target.replaceChildren();
+    messageNodes.clear();
   }
+  const {rows, hasEarlier, active: running} = chatView(records, pendingMessages(), historyLimit);
+  earlier.hidden = !hasEarlier;
+  $('welcome').hidden = rows.length > 0;
+  const next = new Map();
+  let cursor = target.firstElementChild;
+  for (const item of rows) {
+    const key = item.id;
+    const canSave = Boolean(item.messageId && accountId && item.runId !== running);
+    const delivery = item.pending ? (connected() ? '正在发送…' : '等待连接后发送') : '';
+    const goalStatus = item.goalProposal && workspace.goals?.find(goal => goal.id === item.goalProposal.id)?.status;
+    let entry = messageNodes.get(key);
+    if (!entry || entry.canSave !== canSave || entry.delivery !== delivery || entry.goalStatus !== goalStatus ||
+        entry.item.at !== item.at || entry.item.role !== item.role || entry.item.messageId !== item.messageId ||
+        entry.item.attachments?.length !== item.attachments?.length || Boolean(entry.item.text) !== Boolean(item.text)) {
+      const article = messageArticle(item, canSave, delivery);
+      if (!entry && liveRows.has(key) && !reducedMotion.matches && !document.hidden) {
+        article.classList.add('arriving');
+        article.addEventListener('animationend', () => article.classList.remove('arriving'), {once: true});
+      }
+      entry = {article, item, canSave, delivery, goalStatus};
+    } else {
+      messageNodes.delete(key);
+      if (item.text !== entry.item.text) {
+        entry.article.querySelector('.message-body').textContent = item.text;
+        entry.item = item;
+      }
+    }
+    if (entry.article === cursor) cursor = cursor.nextElementSibling;
+    else target.insertBefore(entry.article, cursor);
+    next.set(key, entry);
+  }
+  for (const {article} of messageNodes.values()) {
+    for (const image of article.querySelectorAll('.file-thumbnail-button')) visibleImages.unobserve(image);
+    article.remove();
+  }
+  messageNodes = next;
+  liveRows.clear();
   if (follow) viewport.scrollTop = viewport.scrollHeight;
   updateComposer();
+}
+function messageArticle(item, canSave, delivery) {
+  const article = node('article', 'message');
+  article.dataset.sender = item.role;
+  const avatar = item.role === 'user' ? node('span', 'message-avatar', '我') : node('img', 'message-avatar');
+  if (item.role !== 'user') { avatar.src = '/assets/ming-tea-idle.webp'; avatar.alt = '铭荼'; }
+  const main = node('div', 'message-main');
+  const meta = node('div', 'message-meta');
+  meta.append(node('strong', '', item.role === 'user' ? '我' : '铭荼'));
+  const timeText = formatTime(item.at);
+  if (timeText) meta.append(node('time', '', timeText));
+  if (delivery) meta.append(node('span', 'message-delivery', delivery));
+  if (canSave) {
+    meta.append(button('存入资源库', () => void workspaceAction('resource.save', {sessionId: activeSession, messageId: item.messageId}), 'message-action'));
+  }
+  main.append(meta);
+  if (item.text) main.append(node('div', 'message-body', item.text));
+  for (const file of item.attachments || []) main.append(attachmentCard(file, activeSession));
+  if (item.goalProposal) main.append(goalProposalCard(item.goalProposal));
+  article.append(avatar, main);
+  return article;
 }
 function goalProposalCard(proposal) {
   const card = node('section', 'goal-proposal');
@@ -1043,10 +1118,13 @@ function goalProposalCard(proposal) {
   return card;
 }
 const statusLabels = {running: '进行中', queued: '排队中', completed: '已完成', failed: '失败', stopped: '已停止', waiting: '等待系统确认', allowed: '已允许', denied: '已拒绝', timeout: '已超时'};
+let renderedSteps;
 function renderEvents() {
+  const steps = chatView(sessionMessages()).steps;
+  if (steps === renderedSteps) return;
+  renderedSteps = steps;
   const list = $('event-list');
   list.replaceChildren();
-  const steps = executionSteps(sessionMessages()).slice(-40).reverse();
   $('event-empty').hidden = steps.length > 0;
   for (const step of steps) {
     const row = node('div', 'event');
@@ -1108,7 +1186,7 @@ async function workspaceAction(action, payload) {
     const result = await hubRequest('/api/workspace/action', {method: 'POST', body: JSON.stringify({action, payload, client_msg_id: id})});
     if (epoch !== accountEpoch) return;
     mergeWorkspaceActions([{id, action, status: 'queued', createdAt: Date.now(), ...result}]);
-    persist();
+    schedulePersist();
     if (page !== 'chat') renderPage();
     else renderMessages();
     void refreshWorkspace();
@@ -1131,12 +1209,76 @@ function renderWorkspaceActions(parent) {
   }
   parent.append(section);
 }
-function renderFeed(parent) {
+let feedFilter = 'all';
+let libraryFilter = 'all';
+let librarySearch = '';
+let topicExpanded;
+let topicDraft;
+
+function workspaceDraft(text) {
+  const input = $('body');
+  input.value = [input.value, text].filter(Boolean).join('\n');
+  page = 'chat';
+  renderPage();
+  updateComposer();
+  input.focus();
+}
+
+function filterBar(options, selected, apply) {
+  const bar = node('div', 'reading-filters');
+  for (const [key, title] of options) {
+    const choice = button(title, () => {
+      apply(key);
+      renderPage();
+      $('page-view').querySelector('.reading-filters [aria-pressed=true]')?.focus({preventScroll: true});
+    });
+    choice.setAttribute('aria-pressed', String(key === selected));
+    bar.append(choice);
+  }
+  return bar;
+}
+
+function resourceKind(item) {
+  const mime = item.attachment?.mimeType || '';
+  if (mime.startsWith('image/')) return 'image';
+  if (mime.startsWith('video/')) return 'video';
+  if (item.attachment) return 'file';
+  const kind = item.type || item.kind;
+  return kind === 'space' ? 'app' : kind;
+}
+
+function resourceTools(parent, items) {
+  const search = node('input', 'library-search');
+  search.type = 'search';
+  search.placeholder = '搜索名称、文件名或摘要';
+  search.setAttribute('aria-label', '搜索资源库');
+  search.value = librarySearch;
+  const empty = node('p', 'page-caption', '没有匹配的资源，试试其他关键词或分类。');
+  const filter = () => {
+    librarySearch = search.value;
+    const query = librarySearch.trim().toLowerCase();
+    let count = 0;
+    parent.querySelectorAll('[data-collection="resources"]').forEach((card, i) => {
+      const item = items[i];
+      const matches = libraryFilter === 'all' || (libraryFilter === 'pinned' ? item.pinned : resourceKind(item) === libraryFilter);
+      card.hidden = !matches || ![item.title, item.name, item.attachment?.name, item.summary, item.description]
+        .some(value => (value || '').toLowerCase().includes(query));
+      if (!card.hidden) count++;
+    });
+    empty.hidden = count > 0;
+  };
+  search.addEventListener('input', filter);
+  parent.append(search, filterBar([['all', '全部'], ['pinned', '置顶'], ['app', '小程序'], ['file', '文件'],
+    ['image', '图片'], ['video', '视频'], ['result', '对话成果']], libraryFilter, key => { libraryFilter = key; }), empty);
+  return filter;
+}
+
+function renderFeed(parent, openUnits) {
   contentHeader(parent, '资讯', '每一版都围绕你关心的主题编写，随时回来继续读。');
   const guidance = node('details', 'feed-guidance');
   guidance.id = 'feed-guidance';
   guidance.append(node('summary', '', '资讯如何生成'), node('p', '', '告诉铭荼你关心的主题，桌面主机可按需检索并编写资讯版次。展开文章可阅读正文、查看来源并收藏。'));
-  parent.append(guidance);
+  guidance.dataset.unitId = 'guide';
   const feed = workspace.feed || {};
   const preferences = feed.preferences || {};
   const form = node('form', 'feed-preferences');
@@ -1146,6 +1288,9 @@ function renderFeed(parent) {
   prompt.id = 'feed-prompt'; prompt.rows = 3; prompt.maxLength = 2000;
   prompt.placeholder = '例如，人工智能的新进展、家庭理财和周末值得尝试的事情';
   prompt.defaultValue = preferences.prompt || '';
+  if (topicDraft?.trim() === prompt.defaultValue) topicDraft = undefined;
+  if (topicDraft !== undefined) prompt.value = topicDraft;
+  prompt.addEventListener('input', () => { topicDraft = prompt.value; });
   const actions = node('div', 'card-actions');
   const save = button('保存主题', () => {});
   save.type = 'submit';
@@ -1167,9 +1312,18 @@ function renderFeed(parent) {
     const theme = prompt.value.trim();
     if (theme) void workspaceAction('feed.prompt', {prompt: theme});
   });
-  parent.append(form);
-  renderWorkspaceActions(parent);
   const editions = feed.editions || [];
+  const settings = node('details', 'reading-topic');
+  settings.dataset.unitId = 'topic';
+  settings.open = topicExpanded ?? !editions.length;
+  settings.addEventListener('toggle', () => { if (settings.isConnected) topicExpanded = settings.open; });
+  settings.append(node('summary', '', generating ? '正在编写新版…' : '关注主题与生成设置'), form, guidance);
+  parent.append(settings);
+  const units = editions.flatMap(edition => edition.units || []);
+  if (units.length) parent.append(filterBar([['all', '全部 ' + units.length],
+    ['unread', '未读 ' + units.filter(unit => !unit.readAt).length],
+    ['saved', '收藏 ' + units.filter(unit => unit.saved).length]], feedFilter, key => { feedFilter = key; }));
+  let shown = 0;
   if (!editions.length) emptyState(parent, '开始你的第一份资讯', '写下希望长期关注的主题，铭荼会为你编写内容版次。');
   for (const edition of editions) {
     const section = node('section', 'feed-edition');
@@ -1182,6 +1336,10 @@ function renderFeed(parent) {
       section.append(button('重新编写', () => void workspaceAction('feed.generate', {})));
     }
     for (const unit of edition.units || []) {
+      const id = edition.id + ':' + unit.id;
+      if (feedFilter === 'saved' && !unit.saved) continue;
+      if (feedFilter === 'unread' && unit.readAt && !openUnits.has(id)) continue;
+      shown++;
       const card = node('article', 'feed-unit');
       card.dataset.read = String(Boolean(unit.readAt));
       const details = node('details');
@@ -1214,20 +1372,30 @@ function renderFeed(parent) {
         }
       });
       const reactions = node('div', 'card-actions unit-reactions');
-      for (const emoji of ['👍', '❤️', '🤔', '👎']) {
-        const reaction = button(emoji, () => void workspaceAction('feed.react', {editionId: edition.id, unitId: unit.id, reaction: unit.reaction === emoji ? null : emoji}));
+      for (const [code, emoji] of [['like', '👍'], ['love', '❤️'], ['dislike', '👎']]) {
+        const reaction = button(emoji, () => void workspaceAction('feed.react', {editionId: edition.id, unitId: unit.id, reaction: unit.reaction === code ? null : code}));
+        reaction.addEventListener('click', () => {
+          if (!reducedMotion.matches) reaction.animate([{transform: 'scale(1)'}, {transform: 'scale(1.24) rotate(-8deg)'}, {transform: 'scale(1)'}], {duration: 260});
+        });
         reaction.setAttribute('aria-label', `对「${unit.title}」回应 ${emoji}`);
-        reaction.setAttribute('aria-pressed', String(unit.reaction === emoji));
+        reaction.setAttribute('aria-pressed', String(unit.reaction === code));
         reactions.append(reaction);
       }
       const saveUnit = button(unit.saved ? '已收藏' : '收藏', () => void workspaceAction('feed.react', {editionId: edition.id, unitId: unit.id, saved: !unit.saved}));
       saveUnit.setAttribute('aria-pressed', String(Boolean(unit.saved)));
       reactions.append(saveUnit);
+      const next = node('div', 'card-actions article-next');
+      const excerpt = '《' + unit.title + '》\n' + (unit.summary || (unit.content || '').slice(0, 500));
+      next.append(button('聊聊这篇', () => workspaceDraft('请帮我分析这篇资讯的重点。\n' + excerpt)),
+        button('起草目标', () => workspaceDraft('根据这篇资讯，帮我起草一个可跟踪的目标，先和我确认完成条件与时间。\n' + excerpt)));
+      details.append(next);
       card.append(details, reactions);
       section.append(card);
     }
-    parent.append(section);
+    if (section.childElementCount > 1) parent.append(section);
   }
+  if (units.length && !shown) parent.append(node('p', 'page-caption', feedFilter === 'saved' ? '还没有收藏的文章。' : '这一批资讯都读完了。'));
+  renderWorkspaceActions(parent);
 }
 function renderCollection(parent) {
   const collections = {
@@ -1237,7 +1405,9 @@ function renderCollection(parent) {
   };
   const [title, description, empty] = collections[page];
   contentHeader(parent, title, description);
-  const items = workspace[page] || [];
+  const items = [...(workspace[page] || [])];
+  if (page === 'resources') items.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+  const applyFilter = page === 'resources' && items.length ? resourceTools(parent, items) : null;
   if (!items.length) {
     emptyState(parent, empty, relayOnline ? '桌面工作区中的内容会自动同步到这里。' : '桌面主机连接后，会同步这个账户的工作区内容。');
     if (page === 'ideas' || page === 'goals') {
@@ -1256,13 +1426,7 @@ function renderCollection(parent) {
         const card = node('button', 'starter-example');
         card.type = 'button';
         card.append(node('strong', '', name), node('span', '', summary), node('span', 'starter-example-action', '带入主对话 →'));
-        card.addEventListener('click', () => {
-          page = 'chat';
-          renderPage();
-          $('body').value = prompt;
-          updateComposer();
-          $('body').focus();
-        });
+        card.addEventListener('click', () => workspaceDraft(prompt));
         section.append(card);
       }
       parent.append(section);
@@ -1271,13 +1435,20 @@ function renderCollection(parent) {
   for (const item of items) {
     const card = node('article', 'collection-card');
     card.setAttribute('data-collection', page);
-    if (item.kind) card.setAttribute('data-kind', String(item.kind));
-    const kindLabels = {artifact: '成果', memory: '记忆', thread: '对话', goal: '目标', file: '文件', space: '空间', app: '小程序'};
+    const kind = page === 'resources' ? resourceKind(item) : item.kind;
+    if (kind) card.setAttribute('data-kind', kind);
+    const kindLabels = {image: '图片', video: '视频', result: '对话成果', artifact: '成果', memory: '记忆', thread: '对话', goal: '目标', file: '文件', space: '空间', app: '小程序'};
     const title = item.title || item.name || (page === 'ideas' ? '新点子' : page === 'goals' ? '未命名目标' : '未命名资源');
-    card.append(node('span', 'collection-kind', kindLabels[item.kind] || (page === 'ideas' ? '可执行点子' : page === 'goals' ? '目标' : '资源')),
+    card.append(node('span', 'collection-kind', kindLabels[kind] || (page === 'ideas' ? '可执行点子' : page === 'goals' ? '目标' : '资源')),
       node('h3', '', title));
     const summary = item.summary || item.description || item.rationale || '';
     if (summary) card.append(node('p', page === 'ideas' && item.rationale ? 'collection-reason' : '', summary));
+    if (page === 'ideas' && item.rationale && item.rationale !== summary) {
+      const reason = node('details', 'idea-reason');
+      reason.dataset.unitId = 'idea-' + item.id;
+      reason.append(node('summary', '', '为什么推荐'), node('p', '', item.rationale));
+      card.append(reason);
+    }
     const meta = node('div', 'collection-meta');
     if (item.updatedAt) meta.append(node('time', 'page-caption', `更新于 ${formatTime(item.updatedAt, true)}`));
     if (page === 'ideas' && item.expiresAt) meta.append(node('time', 'page-caption', `有效至 ${formatTime(item.expiresAt, true)}`));
@@ -1300,7 +1471,11 @@ function renderCollection(parent) {
           }
           steps.append(row);
         }
-        card.append(steps);
+        const progress = node('progress', 'goal-progress');
+        progress.max = item.steps.length;
+        progress.value = complete;
+        progress.setAttribute('aria-label', title + '完成进度');
+        card.append(progress, steps);
       }
     }
     if (meta.childElementCount) card.append(meta);
@@ -1311,7 +1486,7 @@ function renderCollection(parent) {
       control.disabled = pending;
       actions.append(control);
     };
-    if (page === 'ideas' && item.id) {
+    if (page === 'ideas' && item.id && (!item.status || item.status === 'available')) {
       act('立即执行', 'idea.accept', {mode: 'run'});
       act('加入目标', 'idea.accept', {mode: 'goal'});
       act('忽略', 'idea.dismiss');
@@ -1322,19 +1497,15 @@ function renderCollection(parent) {
       act(item.pinned ? '取消置顶' : '置顶', 'resource.pin', {pinned: !item.pinned});
     } else if (page === 'goals' && item.status === 'proposed') {
       act('确认建立目标', 'goal.confirm');
+      act('忽略提案', 'goal.dismiss');
     } else if (page === 'goals') {
-      actions.append(button('带入主对话', () => {
-        page = 'chat';
-        renderPage();
-        $('body').value = `请继续推进这个目标：${title}`;
-        updateComposer();
-        $('body').focus();
-      }));
+      actions.append(button('带入主对话', () => workspaceDraft('请继续推进这个目标：' + title)));
     }
     if (item.sourceSessionId) actions.append(button('回到来源对话', () => selectSession(item.sourceSessionId)));
     card.append(actions);
     parent.append(card);
   }
+  applyFilter?.();
 }
 function renderPage() {
   document.querySelectorAll('.nav [data-page]').forEach(item => {
@@ -1342,10 +1513,11 @@ function renderPage() {
     else item.removeAttribute('aria-current');
   });
   const sessionTitle = knownSessions.find(item => item.id === activeSession)?.title || pageLabels.chat;
-  $('view-title').textContent = page === 'chat' ? (activeSession === MAIN_SESSION_ID ? `${sessionTitle} (main)` : sessionTitle) : pageLabels[page];
+  $('view-title').textContent = page === 'chat' ? sessionTitle : pageLabels[page];
   $('chat-view').hidden = page !== 'chat';
   $('composer-wrap').hidden = page !== 'chat';
   $('page-view').hidden = page === 'chat';
+  const changedPage = renderedPage !== page;
   const activeView = page === 'chat' ? $('chat-view') : $('page-view');
   if (renderedPage !== page) {
     activeView.classList.remove('page-transition');
@@ -1356,45 +1528,57 @@ function renderPage() {
   syncPetDock();
   const root = $('page-view');
   const focusedPrompt = document.activeElement?.id === 'feed-prompt';
-  if (focusedPrompt) return;
-  const draft = root.querySelector('#feed-prompt');
-  const unsaved = draft && draft.value !== draft.defaultValue && draft.value.trim() !== workspace.feed?.preferences?.prompt ? draft.value : undefined;
+  if (focusedPrompt || document.activeElement?.matches('.library-search')) return;
+  const previousTop = changedPage ? 0 : root.scrollTop;
+  const previousTopic = root.querySelector('.reading-topic');
+  if (previousTopic) topicExpanded = previousTopic.open;
   const openUnits = new Set([...root.querySelectorAll('details[open]')].map(item => item.dataset.unitId));
   root.replaceChildren();
   const inner = node('div', 'page-inner');
-  if (page === 'feed') renderFeed(inner);
+  if (page === 'feed') renderFeed(inner, openUnits);
   else renderCollection(inner);
   root.append(inner);
-  if (page === 'feed' && unsaved !== undefined) root.querySelector('#feed-prompt').value = unsaved;
   for (const details of root.querySelectorAll('details')) if (openUnits.has(details.dataset.unitId)) {
     details.dataset.restored = 'true';
     details.open = true;
   }
+  root.scrollTop = previousTop;
 }
 function render() { renderSessions(); renderPage(); renderEvents(); updateComposer(); }
-function appendMessage(value, sessionId) {
-  if (value.session_id && value.session_id !== sessionId) return;
+let messageFrame;
+function appendMessage(value, sessionId, replay = false) {
+  if (!insertRecord(sessionMessages(sessionId), value, sessionId)) return;
+  if (!replay && sessionId === activeSession && page === 'chat') {
+    const event = value.body?.event;
+    const echoed = pendingMessages(sessionId).some(message => message.client_msg_id === value.client_msg_id);
+    if (event?.kind === 'text' || event?.kind === 'file') liveRows.add('run:' + event.runId);
+    else if (event?.kind === 'note' || event?.kind === 'user') liveRows.add([event.kind, event.sessionId, event.seq].join(':'));
+    else if (!event && !echoed) liveRows.add(value.msg_id || value.seq);
+  }
   const seq = Number(value.seq);
-  if (!Number.isSafeInteger(seq) || seq < 1) return;
-  const list = sessionMessages(sessionId);
-  if (list.some(item => item.seq === seq)) return;
-  list.push(value);
-  list.sort((left, right) => left.seq - right.seq);
   seqBySession[sessionId] = Math.max(Number(seqBySession[sessionId]) || 0, seq);
   if (value.client_msg_id) outbox[sessionId] = pendingMessages(sessionId).filter(item => item.client_msg_id !== value.client_msg_id);
   const eventClientId = value.body?.event?.clientMsgId || value.body?.event?.client_msg_id;
   if (eventClientId) outbox[sessionId] = pendingMessages(sessionId).filter(item => item.client_msg_id !== eventClientId);
-  persist();
-  if (sessionId === activeSession) { renderMessages(); renderEvents(); }
+  if (!replay && (eventClientId || value.client_msg_id || value.body?.event?.kind === 'end')) persist();
+  else schedulePersist();
+  if (sessionId !== activeSession || messageFrame != null) return;
+  messageFrame = requestAnimationFrame(() => {
+    messageFrame = undefined;
+    if (page === 'chat') renderMessages();
+    renderEvents();
+  });
 }
 async function refreshSessions() {
+  const epoch = connectionEpoch;
   const value = await hubRequest('/api/sessions');
+  if (epoch !== connectionEpoch) return;
   knownSessions = normalizeSessions(value.sessions);
   relayOnline = value.relayOnline === true;
   if (!activeSession || !knownSessions.some(item => item.id === activeSession)) {
     activeSession = MAIN_SESSION_ID;
   }
-  persist();
+  schedulePersist();
   renderSessions();
   updateComposer();
 }
@@ -1415,13 +1599,17 @@ async function refreshWorkspace() {
   finally { workspaceBusy = false; }
 }
 async function loadHistory(sessionId, epoch) {
-  let after = 0;
+  const cursor = historyCursors[sessionId];
+  let after = Number.isSafeInteger(cursor) && cursor > 0 && cursor <= Number(sessionMessages(sessionId).at(-1)?.seq) ? cursor : 0;
   while (epoch === connectionEpoch) {
     const result = await hubRequest(`/api/history?${new URLSearchParams({session: sessionId, after: String(after), limit: '200'})}`);
     if (epoch !== connectionEpoch) return;
-    for (const item of result.messages || []) appendMessage(item, sessionId);
+    for (const item of result.messages || []) appendMessage(item, sessionId, true);
     const next = Number(result.next_seq);
-    if (!result.has_more || !Number.isSafeInteger(next) || next <= after) return;
+    if (!Number.isSafeInteger(next) || next <= after) return;
+    historyCursors[sessionId] = next;
+    schedulePersist();
+    if (!result.has_more) return;
     after = next;
   }
 }
@@ -1485,12 +1673,18 @@ async function connect() {
         if (Array.isArray(value.hosts)) applyHosts(value);
         setConnectionState(onlineLabel(), true);
         if (notice && /连接|重连|断开|中断/u.test(notice)) setNotice('');
-        void loadHistory(sessionId, epoch);
+        if (Number(value.last_seq) > (historyCursors[sessionId] || 0)) {
+          void loadHistory(sessionId, epoch).catch(() => {
+            if (epoch === connectionEpoch) connection.close();
+          });
+        }
         sendPending();
         ticketTimer = setTimeout(() => { hubTokenExpiresAt = 0; void connect(); }, Math.max(1000, hubTokenExpiresAt - Date.now() - 15000));
+        if (relayOnline) renderEvents();
+        else setPetState('offline', '等待运行主机', '主机重新上线后可以继续处理。');
         void refreshWorkspace();
       } else if (value.type === 'msg' || value.type === 'runtime') {
-        appendMessage(value.type === 'runtime' ? {...value, kind: 'runtime', body: {event: value.event}} : value, value.session_id || sessionId);
+        appendMessage(value.type === 'runtime' ? {...value, kind: 'runtime', body: {event: value.event}} : value, sessionId);
         if (Number.isSafeInteger(value.seq)) connection.send(JSON.stringify({type: 'ack', last_seq: value.seq}));
       } else if (value.type === 'sessions') {
         knownSessions = normalizeSessions(value.items);
@@ -1505,6 +1699,8 @@ async function connect() {
       }
       else if (value.type === 'presence' && value.role === 'relay') {
         relayOnline = value.state === 'online';
+        if (relayOnline) renderEvents();
+        else setPetState('offline', '等待运行主机', '主机重新上线后可以继续处理。');
         if (sessionId === MAIN_SESSION_ID || hostState.state === 'ok') void refreshHosts();
         setConnectionState(onlineLabel(), true);
       } else if (value.type === 'error') {
@@ -1533,6 +1729,7 @@ async function connect() {
       socket = undefined;
       if (event?.code === 4401) hubTokenExpiresAt = 0;
       setConnectionState('连接已断开，正在重连…');
+      setPetState('offline', '正在重连', '连接恢复后会自动同步消息。');
       setNotice('连接已断开，正在自动重连并恢复历史消息…', true);
       scheduleReconnect();
     };
@@ -1629,6 +1826,7 @@ function logout() {
   renderAttachments();
   $('archive-dialog').close();
   $('body').value = '';
+  persist();
   connectionEpoch++;
   accountEpoch++;
   clearTimeout(reconnectTimer); clearTimeout(ticketTimer);
@@ -1645,7 +1843,7 @@ function logout() {
   renderHosts();
   drawAccount();
   knownSessions = [{id: MAIN_SESSION_ID, title: MAIN_SESSION_TITLE}];
-  messagesBySession = {}; seqBySession = {}; outbox = {}; workspace = {};
+  messagesBySession = {}; seqBySession = {}; historyCursors = {}; outbox = {}; workspace = {};
   page = 'chat';
   currentWorkspaceActionId = undefined;
   $('page-view').replaceChildren();
@@ -1654,7 +1852,7 @@ function logout() {
   $('login').hidden = false;
   $('settings').hidden = false;
   $('connection-toggle').setAttribute('aria-expanded', 'true');
-  $('login-note').textContent = '授权后自动连接主对话 main。';
+  $('login-note').textContent = '授权后自动连接主对话。';
   $('body').value = '';
   setNotice(''); render(); setConnectionState('已退出 SCA 账户');
 }
@@ -1696,6 +1894,10 @@ $('archive-form').addEventListener('submit', event => {
   void loadArchive($('archive-id').value.trim());
 });
 $('archive-more').addEventListener('click', () => void loadArchive(archiveSession, archiveCursor));
+$('welcome-login').addEventListener('click', () => {
+  openSettingsDrawer();
+  if (!$('login').hidden && !$('login').disabled) void startDeviceLogin();
+});
 $('login').addEventListener('click', () => void startDeviceLogin());
 $('open-login').addEventListener('click', () => { if (loginDevice?.verificationUrl) window.open(loginDevice.verificationUrl, '_blank', 'noopener,noreferrer'); });
 $('cancel-login').addEventListener('click', cancelDeviceLogin);
@@ -1785,7 +1987,7 @@ $('send').addEventListener('submit', event => {
   if (!$('send-button').disabled) void submitComposer();
 });
 $('stop-button').addEventListener('click', () => {
-  const runId = activeRun(sessionMessages());
+  const runId = chatView(sessionMessages()).active;
   if (!connected()) {
     if (pendingMessages().length && !runId) {
       pendingMessages().length = 0;
@@ -1805,7 +2007,12 @@ $('body').addEventListener('keydown', event => {
 });
 document.querySelectorAll('[data-prompt]').forEach(item => item.addEventListener('click', () => { $('body').value = item.dataset.prompt; updateComposer(); $('body').focus(); }));
 window.addEventListener('online', () => { if (scaToken) void connect(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && scaToken && !connected()) void connect(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (persistTimer != null) persist();
+  } else if (scaToken && !connected()) void connect();
+  else if (scaToken) void refreshWorkspace();
+});
 refreshTimer = setInterval(() => {
   if (scaToken && !document.hidden) {
     void refreshWorkspace();
@@ -1817,7 +2024,7 @@ refreshTimer = setInterval(() => {
       }).catch(() => {});
     }
   }
-}, 5000);
+}, 20000);
 window.addEventListener('pagehide', persist);
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 try { setLargeFont(localStorage.getItem('ming.im.largeFont') === 'true'); } catch { /* Ignore */ }

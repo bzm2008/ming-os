@@ -13,7 +13,7 @@ class WorkspaceSnapshotTest {
         val snapshot = WorkspaceSnapshot.fromJson(JSONObject("""
             {
               "relayOnline": true,
-              "feed": {"editions": [{"id":"ed1","title":"今日阅读","status":"completed","units":[{"id":"u1","sources":[{"title":"新闻来源","url":"https://news.example.test/story"}]}]}]},
+              "feed": {"editions": [{"id":"ed1","title":"今日阅读","status":"completed","units":[{"id":"u1","content":"第一段\n\n第二段","sources":[{"title":"新闻来源","url":"https://news.example.test/story"}]}]}]},
               "ideas": [{"id":"idea1","title":"做一个记账本","summary":"整理家庭支出","status":"available"}],
               "goals": [{"id":"goal1","title":"每周复盘","summary":"周日整理账目","status":"proposed","dueAt":"2026-12-06T09:00:00Z","steps":[{"id":"step1","title":"汇总账单","status":"pending"}]}],
               "resources": [{"id":"res1","title":"记账小程序","summary":"已生成","type":"app","status":"ready","pinned":true}]
@@ -23,6 +23,7 @@ class WorkspaceSnapshotTest {
         assertTrue(snapshot.relayOnline)
         assertEquals("今日阅读", snapshot.editions.single().title)
         assertEquals(1, snapshot.editions.single().unitCount)
+        assertEquals("第一段\n\n第二段", snapshot.editions.single().units.single().content)
         assertEquals("新闻来源", snapshot.editions.single().units.single().sources.single().title)
         assertEquals("做一个记账本", snapshot.ideas.single().title)
         assertEquals("每周复盘", snapshot.goals.single().title)
@@ -73,5 +74,7 @@ class WorkspaceSnapshotTest {
     fun buildsGoalConfirmationAction() {
         val envelope = WorkspaceActionRequest.toJson("goal.confirm", JSONObject().put("id", "goal1"), "confirm-1")
         assertEquals("goal.confirm", envelope.getString("action"))
+        val dismiss = WorkspaceActionRequest.toJson("goal.dismiss", JSONObject().put("id", "goal1"), "dismiss-1")
+        assertEquals("goal.dismiss", dismiss.getString("action"))
     }
 }

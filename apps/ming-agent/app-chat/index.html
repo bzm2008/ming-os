@@ -20,12 +20,12 @@
         <button class="icon-button sidebar-close" id="sidebar-close" type="button" aria-label="关闭会话栏">×</button>
       </div>
       <nav class="destinations" aria-label="工作区">
-        <button type="button" data-destination="chat" aria-current="page"><span class="nav-symbol" aria-hidden="true">◇</span>对话</button>
-        <button type="button" data-destination="feed"><span class="nav-symbol" aria-hidden="true">▤</span>资讯</button>
-        <button type="button" data-destination="activities"><span class="nav-symbol" aria-hidden="true">≋</span>活动记录</button>
-        <button type="button" data-destination="ideas"><span class="nav-symbol" aria-hidden="true">✧</span>点子</button>
-        <button type="button" data-destination="goals"><span class="nav-symbol" aria-hidden="true">◎</span>目标</button>
-        <button type="button" data-destination="resources"><span class="nav-symbol" aria-hidden="true">▤</span>资源库</button>
+        <button type="button" data-destination="chat" aria-current="page"><span class="nav-symbol" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8a5 5 0 0 1 5 5v5a5 5 0 0 1-5 5H9l-5 2 1-4a5 5 0 0 1-2-4V9a5 5 0 0 1 5-5Z M8 10h8 M8 14h5"/></svg></span>对话</button>
+        <button type="button" data-destination="feed"><span class="nav-symbol" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 20a2 2 0 0 1-2-2V5a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v13a2 2 0 0 0 4 0V8h-4 M5 20h14 M7 8h6 M7 12h6 M7 16h3"/></svg></span>资讯</button>
+        <button type="button" data-destination="activities"><span class="nav-symbol" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8 M3 3v5h5 M12 7v5l3 2"/></svg></span>活动记录</button>
+        <button type="button" data-destination="ideas"><span class="nav-symbol" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 17c0-3-4-4-4-8a7 7 0 0 1 14 0c0 4-4 5-4 8Z M10 21h4 M12 17v-6l2-2 M12 11l-2-2"/></svg></span>点子</button>
+        <button type="button" data-destination="goals"><span class="nav-symbol" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 10a8.5 8.5 0 1 1-6.5-6.5 M16.4 11a4.5 4.5 0 1 1-3.6-3.4 M12 12l5-5 M17 7V4l3-2v3h3l-3 2Z"/></svg></span>目标</button>
+        <button type="button" data-destination="resources"><span class="nav-symbol" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z M3 10h18"/></svg></span>资源库</button>
       </nav>
       <section class="history" aria-labelledby="history-heading">
         <h2 id="history-heading">会话历史</h2>
@@ -67,9 +67,9 @@
         <div class="chat-content">
           <section class="welcome" id="welcome" aria-labelledby="welcome-title">
             <div class="welcome-hero">
-
-              <h2 id="welcome-title">今天想做点什么？</h2>
-              <p>铭荼会在这里和你对话，帮你做小程序、整理资料、按计划处理事情。做出来的东西都会留在你的资源库里。</p>
+              <img class="tea-hills" src="./assets/tea-hills.svg" alt="" width="360" height="120">
+              <h2 id="welcome-title">今天，想先做点什么？</h2>
+              <p>从一句话开始，交给铭荼一起完成。</p>
             </div>
             <div class="suggestions" aria-label="可以试试">
               <button class="suggestion" type="button" data-prompt="帮我做一个家庭记账本桌面小程序，可以添加收支、按类别记录，并显示当月结余。完成后给我一个可以打开的成果。">
@@ -93,14 +93,17 @@
                 <span class="suggestion-arrow" aria-hidden="true">↗</span>
               </button>
             </div>
-            <div class="welcome-guide" aria-label="铭荼怎么工作">
+            <details class="welcome-help">
+              <summary>了解铭荼的更多用法</summary>
+              <div class="welcome-guide" aria-label="铭荼怎么工作">
               <button class="guide-tile" type="button" data-guide="feed"><span class="guide-symbol" aria-hidden="true">▤</span><strong>资讯</strong><small>按你关注的主题整理成版次内容，读过的资讯会保留已读状态。</small></button>
               <button class="guide-tile" type="button" data-guide="activities"><span class="guide-symbol" aria-hidden="true">≋</span><strong>活动记录</strong><small>查看铭荼正在执行、已经完成或需要你授权的步骤。</small></button>
               <button class="guide-tile" type="button" data-guide="ideas"><span class="guide-symbol" aria-hidden="true">✧</span><strong>点子</strong><small>采纳一个点子，铭荼去执行，成果存进资源库。</small></button>
               <button class="guide-tile" type="button" data-guide="resources"><span class="guide-symbol" aria-hidden="true">▤</span><strong>资源库</strong><small>小程序、文件和对话成果都在这里，来源删了也留有快照。</small></button>
               <button class="guide-tile" type="button" data-guide="memory"><span class="guide-symbol" aria-hidden="true">◌</span><strong>记忆</strong><small>只有你点「记住」的内容才会被记住，随时可改可删。</small></button>
             </div>
-            <p class="welcome-tip">提示：在任意一条消息上可以开「侧聊」单独讨论，结论再带回主对话。</p>
+            <p class="welcome-tip">在消息上打开「侧聊」，可以单独讨论，再把结论带回主对话。</p>
+            </details>
           </section>
           <div id="transcript" class="transcript" aria-label="对话消息"></div>
           <p class="working" id="working" hidden><span aria-hidden="true"></span>铭荼正在处理</p>
@@ -116,9 +119,9 @@
             <div class="composer-attachments" id="composer-attachments" aria-label="已添加附件" hidden></div>
             <textarea id="message" rows="2" maxlength="40000" aria-label="给铭荼发消息" placeholder="给铭荼发消息…" autocomplete="off"></textarea>
             <div class="composer-footer">
-              <button class="icon-button attach-button" id="attach-button" type="button" aria-label="添加附件" title="添加文本附件"><span aria-hidden="true">+</span></button>
+              <button class="icon-button attach-button" id="attach-button" type="button" aria-label="添加附件" title="添加附件"><span aria-hidden="true">+</span></button>
               <div class="model-picker"><span>模型</span><details id="model-picker" class="model-choice"><summary class="model-choice-trigger" aria-label="当前对话模型: Auto"><span class="model-choice-name">Auto</span></summary></details></div>
-              <button class="icon-button mic-button" id="mic-button" type="button" aria-label="录音转文字" title="录音转文字"><span aria-hidden="true">♩</span></button>
+              <button class="icon-button mic-button" id="mic-button" type="button" aria-label="录音转文字" title="录音转文字"><span aria-hidden="true" class="mic-glyph"></span></button>
               <button class="stop-button" id="stop-button" type="button" hidden><span aria-hidden="true">■</span> 停止</button>
               <button class="send-button" id="send-button" type="submit" aria-label="发送消息" disabled><span>发送</span><span aria-hidden="true">↑</span></button>
             </div>

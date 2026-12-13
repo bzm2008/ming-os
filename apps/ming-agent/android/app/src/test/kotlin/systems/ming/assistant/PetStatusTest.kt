@@ -14,4 +14,16 @@ class PetStatusTest {
         assertEquals(PetPhase.FAILED, petPhaseForStatus("执行失败，可查看已收到的回复"))
         assertEquals(PetPhase.OFFLINE, petPhaseForStatus("运行主机离线"))
     }
+    @Test
+    fun selectsTaskAnimationWithoutOverridingFailedOrCompletedStates() {
+        assertEquals("document", petActionForStatus("正在编写 PDF"))
+        assertEquals("organize", petActionForStatus("正在整理资源库"))
+        assertEquals("image", petActionForStatus("正在执行 ming_generate_image"))
+        assertEquals("video", petActionForStatus("ming_video · running"))
+        assertEquals("research", petActionForStatus("正在执行 search_web"))
+        assertEquals("offline", petActionForStatus("主机已断开"))
+        assertEquals("waiting", petActionForStatus("正在等待 PDF 确认"))
+        assertEquals("failed", petActionForStatus("PDF 生成失败"))
+        assertEquals("completed", petActionForStatus("文档已完成"))
+    }
 }

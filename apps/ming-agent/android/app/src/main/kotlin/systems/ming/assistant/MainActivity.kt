@@ -1,15 +1,18 @@
 package systems.ming.assistant
 
+import android.app.ActivityManager
 import android.animation.ValueAnimator
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Typeface
 import android.graphics.ImageDecoder
+import android.graphics.drawable.Animatable
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
@@ -25,6 +28,7 @@ import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
@@ -35,8 +39,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDialog
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnNextLayout
 import androidx.core.view.updatePadding
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
@@ -61,6 +67,7 @@ import java.util.UUID
 
 class MainActivity : AppCompatActivity() {
     companion object {
+        private const val HISTORY_PAGE_SIZE = 120
         private const val MAIN_SESSION_ID = "main"
         private const val MAIN_SESSION_TITLE = "与铭荼的对话"
     }
@@ -70,7 +77,8 @@ class MainActivity : AppCompatActivity() {
         val senderView: TextView,
         val bodyView: TextView,
         val sender: String,
-        val files: List<MingFile>
+        val files: List<MingFile>,
+        var sequence: Long
     )
 
     private lateinit var titleView: TextView
@@ -79,24 +87,25 @@ class MainActivity : AppCompatActivity() {
     private lateinit var runStatus: TextView
     private lateinit var petDock: View
     private lateinit var petDockImage: ImageView
-    private lateinit var petDockStatus: TextView
     private lateinit var workspaceOpen: Button
     private lateinit var sendError: TextView
     private lateinit var transcript: LinearLayout
     private lateinit var scroll: ScrollView
+    private lateinit var welcome: ScrollView
+    private lateinit var welcomeLogin: Button
+    private var scrollScheduled = false
     private lateinit var message: EditText
     private lateinit var stop: Button
     private lateinit var sessions: Button
     private lateinit var send: Button
     private lateinit var attach: Button
     private lateinit var attachmentDraft: TextView
+    private lateinit var outboxStatus: TextView
     private lateinit var login: Button
-    private lateinit var reconnect: Button
-    private lateinit var logout: Button
     private lateinit var newSession: Button
-    private lateinit var fontToggle: Button
     private lateinit var settingsToggle: Button
     private lateinit var mainSessionBtn: Button
+    private lateinit var navigationDialog: AppCompatDialog
     private lateinit var accountPanel: LinearLayout
     private lateinit var accountSummary: TextView
     private lateinit var usageProgress: ProgressBar
@@ -124,15 +133,23 @@ class MainActivity : AppCompatActivity() {
     private var currentModelId = "auto"
     private var currentPetPhase = PetPhase.IDLE
     private var currentPetStatus = "可以开始"
-    private var client: MingImClient? = null
+    private var petArtworkKey: String? = null
+    private var petAnimation: Animatable? = null
+    private var client: MingChatClient? = null
+    private var localMode = false
     private var largeFont = false
+    private var keyboardVisible = false
     private val rows = mutableMapOf<String, BubbleRow>()
+    private val earlierMessages = linkedMapOf<String, MingMessage>()
+    private lateinit var loadEarlier: Button
+    private var newHistoryCount = 0
     private val files by lazy { MingFiles(contentResolver) }
     private val thumbnailSlots = Semaphore(2)
     private val selectedFiles = mutableListOf<PickedMingFile>()
+    private val restoredFiles = mutableListOf<MingFile>()
     private var fileJob: Job? = null
-    private var pickerClient: MingImClient? = null
-    private data class FileSelection(val session: String, val account: Int, val file: MingFile)
+    private var pickerClient: MingChatClient? = null
+    private data class FileSelection(val session: String, val account: Int, val file: MingFile, val gallery: List<MingFile> = listOf(file))
     private var savingFile: FileSelection? = null
     private lateinit var nestedCorners: NestedCorners
     private var filePreviewDialog: AlertDialog? = null
@@ -140,7 +157,7 @@ class MainActivity : AppCompatActivity() {
         val target = pickerClient
         pickerClient = null
         if (target == null || client !== target || uris.isEmpty()) return@registerForActivityResult
-        if (uris.size + selectedFiles.size > 5) {
+        if (uris.size + selectedFiles.size + restoredFiles.size > 5) {
             showErrorBanner("每条消息最多添加 5 个附件")
             return@registerForActivityResult
         }
@@ -168,42 +185,73 @@ class MainActivity : AppCompatActivity() {
         ViewCompat.setOnApplyWindowInsetsListener(layout) { view, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or
                 WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
+            val followOutput = ::scroll.isInitialized && nearTranscriptBottom()
             view.updatePadding(padding + safe.left, padding + safe.top, padding + safe.right, padding + safe.bottom)
+            val typing = insets.isVisible(WindowInsetsCompat.Type.ime())
+            if (typing != keyboardVisible && ::send.isInitialized) {
+                keyboardVisible = typing
+                petDock.visibility = if (typing) View.GONE else View.VISIBLE
+                if (typing) petAnimation?.stop() else petAnimation?.start()
+                updateControls()
+                renderHosts()
+                if (followOutput) scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+            }
             insets
         }
+        val navigation = layoutInflater.inflate(R.layout.dialog_navigation, null)
+        navigationDialog = AppCompatDialog(this).apply {
+            supportRequestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            setContentView(navigation)
+            setCanceledOnTouchOutside(true)
+        }
+        findViewById<View>(R.id.navigationToggle).setOnClickListener { showNavigation() }
         titleView = findViewById(R.id.title)
         status = findViewById(R.id.status)
-        hostStatus = findViewById(R.id.hostStatus)
-        hostStatus.setOnClickListener { chooseHost() }
+        status.setOnClickListener {
+            if (bearer == null && legacy == null) showNavigation() else showConnectionDetails()
+        }
+        hostStatus = navigation.findViewById(R.id.hostStatus)
+        hostStatus.setOnClickListener {
+            navigationDialog.dismiss()
+            if (localMode) returnToRemote() else chooseHost()
+        }
         runStatus = findViewById(R.id.runStatus)
         petDock = findViewById(R.id.petDock)
         petDockImage = findViewById(R.id.petDockImage)
-        petDockStatus = findViewById(R.id.petDockStatus)
         petDock.setOnClickListener { showPetStatusDialog() }
-        workspaceOpen = findViewById(R.id.workspaceOpen)
-        workspaceOpen.setOnClickListener { showWorkspaceDialog() }
+        workspaceOpen = navigation.findViewById(R.id.workspaceOpen)
+        workspaceOpen.setOnClickListener {
+            navigationDialog.dismiss()
+            showWorkspaceDialog()
+        }
         sendError = findViewById(R.id.sendError)
         transcript = findViewById(R.id.transcript)
+        loadEarlier = findViewById(R.id.earlierMessages)
+        loadEarlier.setOnClickListener { displayHistoryPage(keepPosition = true) }
         scroll = findViewById(R.id.transcriptScroll)
         message = findViewById(R.id.message)
+        welcome = findViewById(R.id.welcome)
+        welcomeLogin = findViewById(R.id.welcomeLogin)
+        welcomeLogin.setOnClickListener { login.performClick() }
+        findViewById<Button>(R.id.welcomePlan).setOnClickListener { fillPrompt("帮我按优先级整理本周的待办事项。") }
+        findViewById<Button>(R.id.welcomeIdea).setOnClickListener { fillPrompt("给我一些适合本周尝试的小点子。") }
         stop = findViewById(R.id.stop)
-        sessions = findViewById(R.id.sessions)
+        sessions = navigation.findViewById(R.id.sessions)
         send = findViewById(R.id.send)
-        login = findViewById(R.id.login)
-        reconnect = findViewById(R.id.reconnect)
-        logout = findViewById(R.id.logout)
-        newSession = findViewById(R.id.newSession)
-        fontToggle = findViewById(R.id.fontToggle)
-        settingsToggle = findViewById(R.id.settingsToggle)
-        mainSessionBtn = findViewById(R.id.mainSessionBtn)
-        accountPanel = findViewById(R.id.accountPanel)
-        accountSummary = findViewById(R.id.accountSummary)
-        usageProgress = findViewById(R.id.usageProgress)
-        usageCaption = findViewById(R.id.usageCaption)
-        refreshUsage = findViewById(R.id.refreshUsage)
-        selectModel = findViewById(R.id.selectModel)
+        login = navigation.findViewById(R.id.login)
+        newSession = navigation.findViewById(R.id.newSession)
+        settingsToggle = navigation.findViewById(R.id.settingsToggle)
+        mainSessionBtn = navigation.findViewById(R.id.mainSessionBtn)
+        accountPanel = navigation.findViewById(R.id.accountPanel)
+        accountSummary = navigation.findViewById(R.id.accountSummary)
+        usageProgress = navigation.findViewById(R.id.usageProgress)
+        usageCaption = navigation.findViewById(R.id.usageCaption)
+        refreshUsage = navigation.findViewById(R.id.refreshUsage)
+        selectModel = navigation.findViewById(R.id.selectModel)
         attach = findViewById(R.id.attachFile)
         attachmentDraft = findViewById(R.id.attachmentDraft)
+        outboxStatus = findViewById(R.id.outboxStatus)
+        outboxStatus.setOnClickListener { showOutbox() }
         tokenStore = ScaTokenStore(this)
 
         largeFont = prefs.getBoolean("large_font", false)
@@ -216,20 +264,22 @@ class MainActivity : AppCompatActivity() {
         runStatus.background = roundedBox(0xffeef3f0.toInt(), 0xffcdded5.toInt(), 8f)
         sendError.background = roundedBox(0xfffdf2f1.toInt(), 0xffefd0cd.toInt(), 8f)
 
-        login.setOnClickListener { if (bearer == null) startDeviceLogin() else retryWorkspace() }
-        reconnect.setOnClickListener {
-            sendError.visibility = View.GONE
-            if (client != null) client?.connect() else retryWorkspace()
+        login.setOnClickListener {
+            navigationDialog.dismiss()
+            if (bearer == null) startDeviceLogin() else retryWorkspace()
         }
-        logout.setOnClickListener { clearAccount("已退出 SCA 账户") }
-        fontToggle.setOnClickListener {
-            largeFont = !largeFont
-            prefs.edit().putBoolean("large_font", largeFont).apply()
-            applyFontSize()
+        settingsToggle.setOnClickListener {
+            navigationDialog.dismiss()
+            showSettingsDialog()
         }
-        settingsToggle.setOnClickListener { showSettingsDialog() }
+        navigation.findViewById<View>(R.id.localRuntime).setOnClickListener {
+            navigationDialog.dismiss()
+            litePage.launch(Intent(this, MingLiteActivity::class.java))
+        }
         mainSessionBtn.setOnClickListener {
-            if (client?.sessionId != MAIN_SESSION_ID) {
+            navigationDialog.dismiss()
+            if (localMode) returnToRemote()
+            else if (client?.sessionId != MAIN_SESSION_ID) {
                 openSession(MingSession(MAIN_SESSION_ID, MAIN_SESSION_TITLE))
             }
         }
@@ -238,17 +288,36 @@ class MainActivity : AppCompatActivity() {
             selectFiles.launch(arrayOf("*/*"))
         }
         attachmentDraft.setOnClickListener {
-            AlertDialog.Builder(this).setTitle("移除附件").setItems(selectedFiles.map { it.name }.toTypedArray()) { _, index ->
-                if (index in selectedFiles.indices) selectedFiles.removeAt(index)
+            AlertDialog.Builder(this).setTitle("移除附件").setItems((restoredFiles.map { it.name } + selectedFiles.map { it.name }).toTypedArray()) { _, index ->
+                if (index in restoredFiles.indices) restoredFiles.removeAt(index)
+                else if (index - restoredFiles.size in selectedFiles.indices) selectedFiles.removeAt(index - restoredFiles.size)
                 renderAttachmentDraft()
             }.show()
         }
-        send.setOnClickListener { sendWithAttachments() }
+        send.setOnClickListener { sendWithAttachments(queued = client?.isRunning == true) }
+        send.setOnLongClickListener {
+            if (client != null) {
+                AlertDialog.Builder(this).setTitle("发送方式")
+                    .setItems(arrayOf("本轮结束后发送", "立即提交到主机")) { _, index ->
+                        sendWithAttachments(queued = index == 0)
+                    }.show()
+            }
+            true
+        }
         stop.setOnClickListener { client?.stop() }
-        sessions.setOnClickListener { selectSession() }
-        newSession.setOnClickListener { createSession() }
+        sessions.setOnClickListener {
+            navigationDialog.dismiss()
+            selectSession()
+        }
+        newSession.setOnClickListener {
+            navigationDialog.dismiss()
+            createSession()
+        }
         refreshUsage.setOnClickListener { refreshAccountUsage() }
-        selectModel.setOnClickListener { chooseModel() }
+        selectModel.setOnClickListener {
+            navigationDialog.dismiss()
+            chooseModel()
+        }
         updateControls()
         runAccountJob {
             val savedToken = try {
@@ -264,7 +333,7 @@ class MainActivity : AppCompatActivity() {
                 if (legacy != null) {
                     val id = prefs.getString("session_id", MAIN_SESSION_ID)?.takeIf(imId::matches) ?: MAIN_SESSION_ID
                     openSession(MingSession(id, if (id == MAIN_SESSION_ID) MAIN_SESSION_TITLE else "切换会话"))
-                } else status.text = "登录 SCA 后自动连接桌面主机与主对话 main"
+                } else status.text = "远程模式 · 未登录"
             }
         }
     }
@@ -280,7 +349,31 @@ class MainActivity : AppCompatActivity() {
             setStroke(dp(1f).coerceAtLeast(1), strokeColor)
         }
 
+    private fun fillPrompt(prompt: String) {
+        if (message.text.isBlank()) message.setText(prompt)
+        message.setSelection(message.length())
+        message.requestFocus()
+    }
+
+    private fun updateWelcome() {
+        val empty = rows.isEmpty()
+        welcome.visibility = if (empty) View.VISIBLE else View.GONE
+        scroll.visibility = if (empty) View.GONE else View.VISIBLE
+        if (!empty) return
+        val needsLogin = !localMode && bearer == null && legacy == null
+        welcomeLogin.visibility = if (needsLogin) View.VISIBLE else View.GONE
+        welcomeLogin.isEnabled = login.isEnabled
+        findViewById<TextView>(R.id.welcomeHint).text = if (needsLogin) {
+            "登录后，接着和电脑上的铭荼聊。"
+        } else "从一句话开始，交给铭荼一起完成。"
+        val prompts = if (needsLogin) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.welcomePlan).visibility = prompts
+        findViewById<View>(R.id.welcomeIdea).visibility = prompts
+    }
+
     private fun applyFontSize() {
+        findViewById<TextView>(R.id.welcomeTitle).textSize = if (largeFont) 27f else 24f
+        findViewById<TextView>(R.id.welcomeHint).textSize = if (largeFont) 17f else 15f
         val titleSize = if (largeFont) 21f else 19f
         val statusSize = if (largeFont) 15f else 13f
         val captionSize = if (largeFont) 14f else 12f
@@ -291,13 +384,23 @@ class MainActivity : AppCompatActivity() {
         accountSummary.setTextSize(TypedValue.COMPLEX_UNIT_SP, statusSize)
         usageCaption.setTextSize(TypedValue.COMPLEX_UNIT_SP, captionSize)
         runStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, statusSize)
-        petDockStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, statusSize)
         sendError.setTextSize(TypedValue.COMPLEX_UNIT_SP, statusSize)
         message.setTextSize(TypedValue.COMPLEX_UNIT_SP, bodySize)
-        fontToggle.text = if (largeFont) "Aa✓" else "Aa"
         for (row in rows.values) {
             row.senderView.setTextSize(TypedValue.COMPLEX_UNIT_SP, captionSize)
             row.bodyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, bodySize)
+        }
+    }
+
+    private fun showNavigation() {
+        updateControls()
+        renderHosts()
+        navigationDialog.show()
+        navigationDialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setGravity(Gravity.START)
+            setLayout(minOf(dp(360f), (resources.displayMetrics.widthPixels * .9f).toInt()),
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT)
         }
     }
 
@@ -328,10 +431,14 @@ class MainActivity : AppCompatActivity() {
         if (bearer == null && legacy == null) {
             actions.add("使用 SCA 账户登录" to { startDeviceLogin() })
         } else {
-            actions.add("切换到主对话 (main)" to { openSession(MingSession(MAIN_SESSION_ID, MAIN_SESSION_TITLE)) })
+            actions.add((if (localMode) "返回远程主对话" else "切换到主对话 (main)") to {
+                if (localMode) returnToRemote() else openSession(MingSession(MAIN_SESSION_ID, MAIN_SESSION_TITLE))
+            })
             actions.add("切换对话模型 ($modelName)" to { chooseModel() })
             if (bearer != null) actions.add("刷新主站套餐与用量" to { refreshAccountUsage() })
-            actions.add("选择桌面电脑" to { chooseHost() })
+            actions.add("连接详情与待发送消息" to { showConnectionDetails() })
+            if (localMode) actions.add("查看手机本机文件" to { showLocalFiles() })
+            if (!localMode) actions.add("选择桌面电脑" to { chooseHost() })
             actions.add("重新连接会话" to { if (client != null) client?.connect() else retryWorkspace() })
         }
         actions.add((if (largeFont) "切换为标准字号" else "切换为大字号") to {
@@ -357,13 +464,21 @@ class MainActivity : AppCompatActivity() {
         }
         val dialog = AlertDialog.Builder(this)
             .setTitle("账户与设置")
-            .setView(container)
+            .setView(ScrollView(this).apply { addView(container) })
             .setNegativeButton("关闭", null)
             .create()
         for ((label, action) in actions) {
-            container.addView(Button(this).apply {
+            container.addView(TextView(this).apply {
                 text = label
-                isAllCaps = false
+                gravity = Gravity.CENTER_VERTICAL
+                minHeight = dp(48f)
+                setPadding(dp(4f), dp(8f), dp(4f), dp(8f))
+                setTextColor(0xff365d50.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (largeFont) 18f else 16f)
+                isFocusable = true
+                val ripple = TypedValue()
+                theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
+                setBackgroundResource(ripple.resourceId)
                 setOnClickListener {
                     dialog.dismiss()
                     action()
@@ -376,7 +491,7 @@ class MainActivity : AppCompatActivity() {
     private fun runAccountJob(action: suspend () -> Unit) {
         if (accountJob?.isActive == true) return
         login.isEnabled = false
-        logout.isEnabled = false
+        welcomeLogin.isEnabled = false
         accountJob = lifecycleScope.launch {
             try {
                 action()
@@ -394,7 +509,6 @@ class MainActivity : AppCompatActivity() {
                 showErrorBanner(msg)
             } finally {
                 login.isEnabled = true
-                logout.isEnabled = true
                 updateControls()
             }
         }
@@ -554,17 +668,45 @@ class MainActivity : AppCompatActivity() {
     private fun updatePetStatus(label: String) {
         currentPetStatus = label.ifBlank { "可以开始" }
         currentPetPhase = petPhaseForStatus(currentPetStatus)
-        petDockStatus.text = currentPetStatus
-        petDockImage.setImageResource(when (currentPetPhase) {
-            PetPhase.IDLE, PetPhase.OFFLINE -> R.drawable.ming_pet_idle
-            PetPhase.THINKING -> R.drawable.ming_pet_thinking
-            PetPhase.WORKING -> R.drawable.ming_pet_working
-            PetPhase.WAITING -> R.drawable.ming_pet_waiting
-            PetPhase.COMPLETED -> R.drawable.ming_pet_completed
-            PetPhase.FAILED -> R.drawable.ming_pet_failed
-        })
+        val action = petActionForStatus(currentPetStatus)
+        val animate = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && ValueAnimator.areAnimatorsEnabled() &&
+            !(getSystemService(ACTIVITY_SERVICE) as ActivityManager).isLowRamDevice
+        val artworkKey = "$action:$animate"
+        if (petArtworkKey != artworkKey) {
+            petAnimation?.stop()
+            petAnimation = null
+            val artwork = when (action) {
+                "image" -> R.raw.ming_pet_image to R.drawable.ming_pet_image
+                "video" -> R.raw.ming_pet_video to R.drawable.ming_pet_video
+                "research" -> R.raw.ming_pet_research to R.drawable.ming_pet_research
+                "thinking" -> R.raw.ming_pet_thinking to R.drawable.ming_pet_thinking
+                "waiting" -> R.raw.ming_pet_waiting to R.drawable.ming_pet_waiting
+                "completed" -> R.raw.ming_pet_completed to R.drawable.ming_pet_completed
+                "failed" -> R.raw.ming_pet_failed to R.drawable.ming_pet_failed
+                "offline" -> R.raw.ming_pet_offline to R.drawable.ming_pet_offline
+                "organize" -> R.raw.ming_pet_organize to R.drawable.ming_pet_organize
+                "document" -> R.raw.ming_pet_document to R.drawable.ming_pet_document
+                else -> null
+            }
+            val drawable = if (artwork != null && animate && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                try {
+                    ImageDecoder.decodeDrawable(ImageDecoder.createSource(resources, artwork.first))
+                } catch (_: IOException) { null }
+            } else null
+            if (drawable != null) {
+                petDockImage.setImageDrawable(drawable)
+                petAnimation = drawable as? Animatable
+            } else {
+                val fallback = if (currentPetPhase == PetPhase.WORKING) R.drawable.ming_pet_working else R.drawable.ming_pet_idle
+                petDockImage.setImageResource(artwork?.second ?: fallback)
+            }
+            petArtworkKey = artworkKey
+        }
+        if (!keyboardVisible && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+            petAnimation?.start()
+        } else petAnimation?.stop()
         petDock.contentDescription = "铭荼状态：$currentPetStatus。打开活动与主机状态"
-        petDock.visibility = View.VISIBLE
+        petDock.visibility = if (keyboardVisible) View.GONE else View.VISIBLE
     }
 
     private fun showPetStatusDialog() {
@@ -599,6 +741,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         workspaceJob?.cancel()
+        workspaceJob = null
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16f), dp(8f), dp(16f), dp(12f))
@@ -610,6 +753,7 @@ class MainActivity : AppCompatActivity() {
         }
         content.addView(statusLine)
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        list.tag = if (fileId == null) "资讯" else "资源库"
         content.addView(list)
         val scroll = ScrollView(this).apply { addView(content) }
         val dialog = AlertDialog.Builder(this)
@@ -651,6 +795,8 @@ class MainActivity : AppCompatActivity() {
                 showErrorBanner(expired.message.orEmpty())
             } catch (error: Exception) {
                 statusLine.text = error.message ?: "工作区暂时无法读取"
+            } finally {
+                workspaceOpen.isEnabled = bearer != null || legacy != null
             }
         }
     }
@@ -664,94 +810,136 @@ class MainActivity : AppCompatActivity() {
         statusLine.text = if (snapshot.relayOnline) "运行主机在线 · 工作区已同步" else "运行主机暂未连接 · 显示最近同步的快照"
         list.removeAllViews()
 
-        val feedItems = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        if (snapshot.editions.isEmpty()) addWorkspaceEmpty(feedItems, "还没有资讯")
-        snapshot.editions.forEach { edition ->
-            val details = buildString {
-                if (edition.date.isNotBlank()) append(edition.date).append(" · ")
-                append(edition.unitCount).append(" 条内容")
-                if (edition.status.isNotBlank()) append(" · ").append(edition.status)
-                edition.units.forEach { unit ->
-                    append("\n\n").append(if (unit.read) "已读 · " else "未读 · ").append(unit.title)
-                    if (unit.summary.isNotBlank()) append("\n").append(unit.summary)
-                    unit.sources.forEach { source -> append("\n来源：").append(source.title).append(" · ").append(source.url) }
+        val tabs = listOf("资讯", "点子", "目标", "资源库", "操作记录")
+        val selected = list.tag as? String ?: tabs.first()
+        val bar = LinearLayout(this)
+        for (label in tabs) {
+            bar.addView(Button(this).apply {
+                text = if (label == "操作记录") "记录" else label
+                contentDescription = label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (largeFont) 16f else 14f)
+                isSelected = selected == label
+                setTextColor(if (isSelected) 0xff205c50.toInt() else 0xff545c64.toInt())
+                background = roundedBox(if (isSelected) 0xffdef2eb.toInt() else 0x00000000, 0, 16f)
+                minWidth = dp(48f)
+                minimumWidth = dp(48f)
+                setPadding(dp(7f), 0, dp(7f), 0)
+                setOnClickListener {
+                    list.tag = label
+                    renderWorkspace(snapshot, statusLine, list, dialog)
+                    (list.parent.parent as? ScrollView)?.scrollTo(0, 0)
                 }
-            }
-            val actions = mutableListOf<Pair<String, () -> Unit>>()
-            edition.units.forEach { unit ->
-                if (!unit.read) actions += "标为已读 · ${unit.title.take(10)}" to {
-                    sendWorkspaceAction("feed.read", JSONObject().put("editionId", edition.id).put("unitId", unit.id), dialog, statusLine, list)
+            })
+        }
+        list.addView(android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(bar)
+            doOnNextLayout { bar.getChildAt(tabs.indexOf(selected))?.let { scrollTo(it.left - dp(12f), 0) } }
+        })
+        if (selected == "资讯") {
+            if (snapshot.editions.isEmpty()) addWorkspaceEmpty(list, "还没有资讯")
+            for (edition in snapshot.editions) {
+                val articles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                if (edition.units.isEmpty()) addWorkspaceEmpty(articles, when (edition.status) {
+                    "writing" -> "正在编写…"
+                    "failed" -> "这一版未能完成"
+                    else -> "暂无文章"
+                })
+                for (unit in edition.units) {
+                    fun target() = JSONObject().put("editionId", edition.id).put("unitId", unit.id)
+                    val readArticle = {
+                        val article = TextView(this).apply {
+                            setPadding(dp(20f), dp(14f), dp(20f), dp(20f))
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (largeFont) 19f else 16f)
+                            setLineSpacing(0f, 1.3f)
+                            autoLinkMask = Linkify.WEB_URLS
+                            text = buildString {
+                                append(unit.content.ifBlank { unit.summary })
+                                for (source in unit.sources) append("\n\n").append(source.title).append("\n").append(source.url)
+                            }
+                            setTextIsSelectable(true)
+                        }
+                        AlertDialog.Builder(this).setTitle(unit.title).setView(ScrollView(this).apply { addView(article) })
+                            .setNegativeButton("关闭", null).setPositiveButton("带入对话") { _, _ ->
+                                dialog.dismiss()
+                                if (message.text.isNotBlank()) message.append("\n")
+                                message.append("聊聊《${unit.title}》\n${unit.summary}")
+                                message.requestFocus()
+                            }.show()
+                        if (!unit.read) sendWorkspaceAction("feed.read", target(), dialog, statusLine, list)
+                    }
+                    val saveArticle = {
+                        sendWorkspaceAction("feed.react", target().put("saved", !unit.saved), dialog, statusLine, list)
+                    }
+                    addWorkspaceCard(articles, unit.title, unit.summary, listOf(
+                        (if (unit.read) "再读" else "阅读全文") to readArticle,
+                        (if (unit.saved) "取消收藏" else "收藏") to saveArticle))
                 }
-                actions += (if (unit.saved) "取消收藏 · ${unit.title.take(10)}" else "收藏 · ${unit.title.take(10)}") to {
-                    sendWorkspaceAction("feed.react", JSONObject().put("editionId", edition.id)
-                        .put("unitId", unit.id).put("saved", !unit.saved), dialog, statusLine, list)
+                addWorkspaceSection(list, listOf(edition.title, edition.date).filter(String::isNotBlank).joinToString(" · "), articles)
+            }
+        } else if (selected == "点子") {
+            val ideaItems = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            if (snapshot.ideas.isEmpty()) addWorkspaceEmpty(ideaItems, "还没有新点子")
+            snapshot.ideas.forEach { idea ->
+                val actions = if (idea.status == "available") listOf(
+                    "立即执行" to { sendWorkspaceAction("idea.accept", JSONObject().put("id", idea.id).put("mode", "run"), dialog, statusLine, list) },
+                    "加入目标" to { sendWorkspaceAction("idea.accept", JSONObject().put("id", idea.id).put("mode", "goal"), dialog, statusLine, list) },
+                    "忽略" to { sendWorkspaceAction("idea.dismiss", JSONObject().put("id", idea.id), dialog, statusLine, list) }
+                ) else emptyList()
+                addWorkspaceCard(ideaItems, idea.title, listOf(idea.summary, idea.status).filter(String::isNotBlank).joinToString(" · "), actions)
+            }
+            addWorkspaceSection(list, "点子", ideaItems)
+        } else if (selected == "目标") {
+            val goalItems = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            if (snapshot.goals.isEmpty()) addWorkspaceEmpty(goalItems, "还没有目标")
+            snapshot.goals.forEach { goal ->
+                val progress = if (goal.steps.isEmpty()) "" else
+                    "${goal.steps.count { it.status == "completed" }}/${goal.steps.size} 步完成\n" +
+                        goal.steps.joinToString("\n") { step -> "${if (step.status == "completed") "✓" else "○"} ${step.title}" }
+                val details = listOf(goal.summary, goal.status, goal.date, progress).filter(String::isNotBlank).joinToString(" · ")
+                val actions = mutableListOf<Pair<String, () -> Unit>>()
+                if (goal.status == "proposed") actions += "确认建立" to {
+                    sendWorkspaceAction("goal.confirm", JSONObject().put("id", goal.id), dialog, statusLine, list)
                 }
-            }
-            addWorkspaceCard(feedItems, edition.title, details, actions)
-        }
-        addWorkspaceSection(list, "资讯", feedItems)
-
-        val ideaItems = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        if (snapshot.ideas.isEmpty()) addWorkspaceEmpty(ideaItems, "还没有新点子")
-        snapshot.ideas.forEach { idea ->
-            val actions = if (idea.status == "available") listOf(
-                "立即执行" to { sendWorkspaceAction("idea.accept", JSONObject().put("id", idea.id).put("mode", "run"), dialog, statusLine, list) },
-                "加入目标" to { sendWorkspaceAction("idea.accept", JSONObject().put("id", idea.id).put("mode", "goal"), dialog, statusLine, list) },
-                "忽略" to { sendWorkspaceAction("idea.dismiss", JSONObject().put("id", idea.id), dialog, statusLine, list) }
-            ) else emptyList()
-            addWorkspaceCard(ideaItems, idea.title, listOf(idea.summary, idea.status).filter(String::isNotBlank).joinToString(" · "), actions)
-        }
-        addWorkspaceSection(list, "点子", ideaItems)
-
-        val goalItems = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        if (snapshot.goals.isEmpty()) addWorkspaceEmpty(goalItems, "还没有目标")
-        snapshot.goals.forEach { goal ->
-            val progress = if (goal.steps.isEmpty()) "" else
-                "${goal.steps.count { it.status == "completed" }}/${goal.steps.size} 步完成\n" +
-                    goal.steps.joinToString("\n") { step -> "${if (step.status == "completed") "✓" else "○"} ${step.title}" }
-            val details = listOf(goal.summary, goal.status, goal.date, progress).filter(String::isNotBlank).joinToString(" · ")
-            val actions = mutableListOf<Pair<String, () -> Unit>>()
-            if (goal.status == "proposed") actions += "确认建立" to {
-                sendWorkspaceAction("goal.confirm", JSONObject().put("id", goal.id), dialog, statusLine, list)
-            }
-            if (goal.status == "proposed") actions += "忽略提案" to {
-                sendWorkspaceAction("goal.dismiss", JSONObject().put("id", goal.id), dialog, statusLine, list)
-            }
-            if (goal.status == "active" || goal.status == "paused") goal.steps.filter { it.status != "completed" }.take(2).forEach { step ->
-                actions += "完成 · ${step.title.take(8)}" to {
-                    sendWorkspaceAction("goal.step", JSONObject().put("id", goal.id).put("stepId", step.id)
-                        .put("status", "completed"), dialog, statusLine, list)
+                if (goal.status == "proposed") actions += "忽略提案" to {
+                    sendWorkspaceAction("goal.dismiss", JSONObject().put("id", goal.id), dialog, statusLine, list)
                 }
+                if (goal.status == "active" || goal.status == "paused") goal.steps.filter { it.status != "completed" }.take(2).forEach { step ->
+                    actions += "完成 · ${step.title.take(8)}" to {
+                        sendWorkspaceAction("goal.step", JSONObject().put("id", goal.id).put("stepId", step.id)
+                            .put("status", "completed"), dialog, statusLine, list)
+                    }
+                }
+                addWorkspaceCard(goalItems, goal.title, details, actions)
             }
-            addWorkspaceCard(goalItems, goal.title, details, actions)
-        }
-        addWorkspaceSection(list, "目标", goalItems)
-
-        val resourceItems = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        if (snapshot.resources.isEmpty()) addWorkspaceEmpty(resourceItems, "资源库还是空的")
-        snapshot.resources.forEach { resource ->
-            val file = resource.file
-            val source = resource.sessionId
-            if (file != null && source != null) {
-                resourceItems.addView(fileCard(source, file, showLibrary = false))
-                return@forEach
+            addWorkspaceSection(list, "目标", goalItems)
+        } else if (selected == "资源库") {
+            val resourceItems = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            if (snapshot.resources.isEmpty()) addWorkspaceEmpty(resourceItems, "资源库还是空的")
+            snapshot.resources.forEach { resource ->
+                val file = resource.file
+                val source = resource.sessionId
+                if (file != null && source != null) {
+                    resourceItems.addView(fileCard(source, file, showLibrary = false))
+                    return@forEach
+                }
+                val details = listOf(resource.type, resource.summary, resource.status).filter(String::isNotBlank).joinToString(" · ")
+                val action = "${if (resource.pinned) "取消置顶" else "置顶"}资源" to {
+                    sendWorkspaceAction("resource.pin", JSONObject().put("id", resource.id)
+                        .put("pinned", !resource.pinned), dialog, statusLine, list)
+                }
+                addWorkspaceCard(resourceItems, resource.title, details, listOf(action))
             }
-            val details = listOf(resource.type, resource.summary, resource.status).filter(String::isNotBlank).joinToString(" · ")
-            val action = "${if (resource.pinned) "取消置顶" else "置顶"}资源" to {
-                sendWorkspaceAction("resource.pin", JSONObject().put("id", resource.id)
-                    .put("pinned", !resource.pinned), dialog, statusLine, list)
+            addWorkspaceSection(list, "资源库", resourceItems)
+        } else {
+            val actionItems = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            if (snapshot.actions.isEmpty()) addWorkspaceEmpty(actionItems, "暂无待处理操作")
+            snapshot.actions.forEach { action ->
+                val details = listOf(action.status, action.error).filter(String::isNotBlank).joinToString(" · ")
+                addWorkspaceCard(actionItems, action.action, details)
             }
-            addWorkspaceCard(resourceItems, resource.title, details, listOf(action))
+            addWorkspaceSection(list, "操作记录", actionItems)
         }
-        addWorkspaceSection(list, "资源库", resourceItems)
-
-        val actionItems = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        if (snapshot.actions.isEmpty()) addWorkspaceEmpty(actionItems, "暂无待处理操作")
-        snapshot.actions.forEach { action ->
-            val details = listOf(action.status, action.error).filter(String::isNotBlank).joinToString(" · ")
-            addWorkspaceCard(actionItems, action.action, details)
-        }
-        addWorkspaceSection(list, "操作记录", actionItems)
     }
 
     private fun addWorkspaceSection(parent: LinearLayout, title: String, body: View) {
@@ -782,10 +970,10 @@ class MainActivity : AppCompatActivity() {
     ) {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12f), dp(9f), dp(12f), dp(8f))
-            background = roundedBox(0xffffffff.toInt(), 0xffe2e5ea.toInt(), 8f)
-            nestedCorners.add(this, dp(8f).toFloat())
-            val margin = dp(4f)
+            setPadding(dp(13f), dp(13f), dp(13f), dp(12f))
+            background = roundedBox(0xffffffff.toInt(), 0xffe2e5ea.toInt(), 16f)
+            nestedCorners.add(this, dp(16f).toFloat())
+            val margin = dp(10f)
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = margin }
         }
@@ -805,11 +993,19 @@ class MainActivity : AppCompatActivity() {
         })
         if (actions.isNotEmpty()) {
             val controls = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
+                orientation = if (largeFont || actions.size > 2 || actions.any { it.first.length > 6 })
+                    LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
                 gravity = Gravity.END
             }
-            actions.forEach { (label, action) ->
+            controls.setPadding(0, dp(10f), 0, 0)
+            actions.forEachIndexed { index, (label, action) ->
                 controls.addView(Button(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        if (index > 0 && controls.orientation == LinearLayout.HORIZONTAL) marginStart = dp(8f)
+                        if (index > 0 && controls.orientation == LinearLayout.VERTICAL) topMargin = dp(6f)
+                    }
                     text = label
                     isAllCaps = false
                     minHeight = dp(40f)
@@ -850,17 +1046,31 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openSession(session: MingSession) {
+        if (localMode && client?.isRunning == true) {
+            showErrorBanner("请先停止本机任务，再切换到远程对话。")
+            return
+        }
+        localMode = false
+        attach.contentDescription = "添加附件"
         clearTranscript()
         val displayTitle = if (session.id == MAIN_SESSION_ID) "${session.title} (main)" else session.title
-        sessions.text = displayTitle
-        titleView.text = if (session.id == MAIN_SESSION_ID) "铭荼 · 主对话 (main)" else "铭荼 · ${session.title}"
+        sessions.text = "切换会话 · $displayTitle"
+        titleView.text = if (session.id == MAIN_SESSION_ID) "铭荼 · 主对话" else "铭荼 · ${session.title}"
         val account = workspace
         val userKey = account?.userId
         prefs.edit().putString(if (userKey == null) "session_id" else "session_$userKey", session.id).apply()
         currentModelId = prefs.getString(modelPreferenceKey(userKey, session.id), "auto") ?: "auto"
         currentUsage?.let { currentModelId = defaultModelId(modelCatalog, currentModelId, !it.paid) }
-        client = MingImClient(session.id, ::getAccess, ::invalidateTicket, object : MingImClient.Listener {
+        val identity = account?.let { "${it.access.hub}|${it.userId}" }
+            ?: legacy?.let { "${it.hub}|${it.token}" } ?: return
+        val outbox = try { MingOutboxStore(this, identity, session.id).open() }
+        catch (_: Exception) {
+            showErrorBanner("无法读取待发送记录，请保留应用数据并重试")
+            return
+        }
+        client = MingImClient(session.id, ::getAccess, ::invalidateTicket, outbox, object : MingImClient.Listener {
             override fun onState(state: String) {
+                finishHistory()
                 status.text = state
                 if (state == MingImClient.ONLINE || state == MingImClient.WAITING) {
                     if (session.id == MAIN_SESSION_ID && hostState.availability != HostAvailability.UNSUPPORTED) refreshHosts()
@@ -876,28 +1086,17 @@ class MainActivity : AppCompatActivity() {
                 if (sendError.visibility != View.VISIBLE) updatePetStatus(state)
             }
             override fun onError(message: String) {
+                finishHistory()
                 status.text = message
                 showErrorBanner(message)
             }
-            override fun onMessageRejected(id: String, text: String, reason: String) {
-                showErrorBanner(reason)
-                val row = rows.remove(id)
-                if (message.text.isEmpty() && row?.files.isNullOrEmpty()) {
-                    row?.let { transcript.removeView(it.container) }
-                    message.setText(text)
-                    message.setSelection(message.length())
-                } else if (row != null) {
-                    row.senderView.text = "我 · 发送失败"
-                    row.bodyView.text = text
-                    if (row.files.isNotEmpty() && message.text.isEmpty()) {
-                        message.setText(text)
-                        message.setSelection(message.length())
-                        showErrorBanner("$reason 已保留附件卡片，你可以下载后重新添加。")
-                    }
-                }
-                if (session.id == MAIN_SESSION_ID) refreshHosts()
-            }
             override fun onMessage(message: MingMessage) {
+                if (message.replay && message.seq > 0 && !rows.containsKey(message.id)) {
+                    // Merge repeated deltas by id before allocating bubbles and loading thumbnails.
+                    if (earlierMessages.put(message.id, message) == null) newHistoryCount++
+                    return
+                }
+                if (!message.replay) finishHistory()
                 if (message.sender != "user" && message.text.isNotBlank()) {
                     updatePetStatus("已完成回复")
                 }
@@ -906,8 +1105,12 @@ class MainActivity : AppCompatActivity() {
             override fun onHosts(value: JSONObject) { applyHosts(MingHostState.parse(value)) }
             override fun onPresence() { if (hostState.availability != HostAvailability.UNSUPPORTED) refreshHosts() }
             override fun onLoginExpired() { clearAccount("SCA 登录已过期，请重新授权") }
+            override fun onOutbox(items: List<PendingMessage>) { renderOutbox(items) }
             override fun onRunState(runId: String?, running: Boolean, label: String) {
+                send.text = if (running) "排队" else "发送"
+                send.contentDescription = if (running) "本轮结束后发送，长按选择发送方式" else "发送消息，长按选择发送方式"
                 stop.isEnabled = running
+                stop.visibility = if (running) View.VISIBLE else View.GONE
                 showRunStatus(label)
                 if (sendError.visibility != View.VISIBLE) {
                     updatePetStatus(label.ifBlank { if (running) "正在执行" else "可以开始" })
@@ -916,8 +1119,107 @@ class MainActivity : AppCompatActivity() {
         })
         updateControls()
         renderHosts()
+        client?.updateHost(hostState)
         client?.connect()
         if (session.id == MAIN_SESSION_ID) refreshHosts()
+    }
+
+    private val litePage = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK) openLocalSession()
+    }
+
+    private fun openLocalSession() {
+        val account = workspace
+        if (bearer == null || account == null) {
+            showErrorBanner("请先登录 SCA，本机模型请求使用当前主站账户。")
+            return
+        }
+        if (client?.isRunning == true) {
+            showErrorBanner("请先等待当前任务完成或停止生成，再切换执行位置。")
+            return
+        }
+        clearTranscript()
+        localMode = true
+        titleView.text = "铭荼 · 手机本机"
+        sessions.text = "返回远程主对话"
+        currentModelId = prefs.getString(modelPreferenceKey(account.userId, "lite-main"), "auto") ?: "auto"
+        client = MingLiteClient(this, "${account.access.hub}|${account.userId}", { bearer }, object : MingImClient.Listener {
+            override fun onState(state: String) { status.text = state; updatePetStatus(state) }
+            override fun onMessage(message: MingMessage) { showMessage(message) }
+            override fun onError(message: String) { showErrorBanner(message) }
+            override fun onLoginExpired() { clearAccount("SCA 登录已过期，请重新授权") }
+            override fun onRunState(runId: String?, running: Boolean, label: String) {
+                stop.visibility = if (running) View.VISIBLE else View.GONE
+                stop.isEnabled = running
+                send.text = "发送"
+                showRunStatus(label)
+            }
+        }, { path, size, decide ->
+            var answered = false
+            AlertDialog.Builder(this).setTitle("允许保存本机文件？")
+                .setMessage("工作区文件 $path\n写入 $size 字节")
+                .setPositiveButton("允许") { _, _ -> answered = true; decide(true) }
+                .setNegativeButton("拒绝") { _, _ -> answered = true; decide(false) }
+                .setOnDismissListener { if (!answered) decide(false) }.show()
+        })
+        client?.connect()
+        updateControls()
+        renderHosts()
+    }
+
+    private fun returnToRemote() {
+        if (client?.isRunning == true) {
+            showErrorBanner("请先停止本机任务，再返回远程主机。")
+            return
+        }
+        openSession(MingSession(MAIN_SESSION_ID, MAIN_SESSION_TITLE))
+    }
+
+    private fun showLocalFiles() {
+        val account = workspace ?: return
+        val epoch = accountChange
+        val key = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("${account.access.hub}|${account.userId}".toByteArray()).joinToString("") { "%02x".format(it) }
+        val directory = File(noBackupFilesDir, "ming-os-lite/accounts/$key/workspace")
+        lifecycleScope.launch {
+            try {
+                val entries = withContext(Dispatchers.IO) {
+                    directory.listFiles().orEmpty().filter { file ->
+                        MingFile.safeName(file.name) && file.isFile && file.length() in 1..(50L * 1024 * 1024) &&
+                            file.canonicalFile.parentFile == directory.canonicalFile
+                    }.sortedBy { it.name }.take(1000)
+                }
+                if (epoch != accountChange || !localMode) return@launch
+                if (entries.isEmpty()) {
+                    Toast.makeText(this@MainActivity, "本机工作区还没有文件，可让铭荼保存一份笔记。", Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                AlertDialog.Builder(this@MainActivity).setTitle("手机本机文件")
+                    .setItems(entries.map { "${it.name} · ${it.length()} 字节" }.toTypedArray()) { _, index ->
+                        lifecycleScope.launch {
+                            try {
+                                val entry = entries[index]
+                                val target = withContext(Dispatchers.IO) {
+                                    check(entry.canonicalFile.parentFile == directory.canonicalFile)
+                                    check(entry.isFile && entry.length() in 1..(50L * 1024 * 1024))
+                                    val shared = File(cacheDir, "shared-files/${UUID.randomUUID()}").apply { mkdirs() }
+                                    entry.copyTo(File(shared, entry.name))
+                                }
+                                if (epoch != accountChange || !localMode) {
+                                    target.delete()
+                                    return@launch
+                                }
+                                val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.updates", target)
+                                val mime = android.webkit.MimeTypeMap.getSingleton()
+                                    .getMimeTypeFromExtension(target.extension.lowercase()) ?: "application/octet-stream"
+                                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(mime)
+                                    .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                                    "打开或另存 ${target.name}"))
+                            } catch (error: Exception) { showErrorBanner(error.message ?: "本机文件暂不可用") }
+                        }
+                    }.setNegativeButton("关闭", null).show()
+            } catch (_: Exception) { showErrorBanner("无法读取本机工作区") }
+        }
     }
 
     private fun clearTranscript() {
@@ -925,13 +1227,21 @@ class MainActivity : AppCompatActivity() {
         fileJob = null
         pickerClient = null
         selectedFiles.clear()
+        restoredFiles.clear()
         renderAttachmentDraft()
         client?.close()
         client = null
+        earlierMessages.clear()
+        newHistoryCount = 0
+        loadEarlier.visibility = View.GONE
         rows.clear()
+        renderOutbox(emptyList())
+        send.text = "发送"
         transcript.removeAllViews()
+        updateWelcome()
         message.text.clear()
         stop.isEnabled = false
+        stop.visibility = View.GONE
         showRunStatus("")
         sendError.visibility = View.GONE
         updatePetStatus("已断开")
@@ -940,7 +1250,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showRunStatus(label: String) {
         runStatus.text = label
-        runStatus.visibility = if (label.isBlank()) View.GONE else View.VISIBLE
+        runStatus.visibility = if (label.isBlank() || outboxStatus.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         if (sendError.visibility != View.VISIBLE) {
             updatePetStatus(label.ifBlank { if (client == null) "已断开" else status.text.toString() })
         }
@@ -949,6 +1259,10 @@ class MainActivity : AppCompatActivity() {
     private fun clearAccount(label: String) = runAccountJob { resetAccount(label) }
 
     private suspend fun resetAccount(label: String) {
+        val pendingCleared = try {
+            client?.clearPending()
+            true
+        } catch (_: IOException) { false }
         accountChange++
         filePreviewDialog?.dismiss()
         sessionsJob?.cancel()
@@ -956,6 +1270,7 @@ class MainActivity : AppCompatActivity() {
         usageJob = null
         currentUsage = null
         hostsJob?.cancel()
+        localMode = false
         hostState = MingHostState()
         renderHosts()
         modelCatalog = listOf(ScaModel("auto", "Auto", true))
@@ -964,14 +1279,14 @@ class MainActivity : AppCompatActivity() {
         workspace = null
         legacy = null
         clearTranscript()
-        titleView.text = "铭荼 · 主对话 (main)"
+        titleView.text = "铭荼 · 主对话"
         accountSummary.text = "登录后查看主站账户、套餐与用量"
         usageProgress.visibility = View.GONE
         usageCaption.visibility = View.GONE
         updateControls()
         prefs.edit().remove("access_token").remove("hub_url").apply()
         withContext(Dispatchers.IO + NonCancellable) { tokenStore.clear() }
-        status.text = label
+        status.text = if (pendingCleared) label else "$label · 待发送记录未清除，请重新登录后核对"
         updatePetStatus(label)
     }
 
@@ -1101,7 +1416,7 @@ class MainActivity : AppCompatActivity() {
         val loggedIn = bearer != null || legacy != null
         selectModel.visibility = if (loggedIn) View.VISIBLE else View.GONE
         selectModel.isEnabled = loggedIn && modelCatalog.any { it.available }
-        mainSessionBtn.visibility = if (loggedIn) View.VISIBLE else View.GONE
+        mainSessionBtn.visibility = if (loggedIn && client?.sessionId != MAIN_SESSION_ID) View.VISIBLE else View.GONE
         mainSessionBtn.isEnabled = loggedIn && client?.sessionId != MAIN_SESSION_ID
     }
 
@@ -1114,37 +1429,35 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateControls() {
+        updateWelcome()
         val authorized = workspace != null || legacy != null || bearer != null
         login.visibility = if (bearer == null && legacy == null) View.VISIBLE else View.GONE
         login.text = "登录 SCA"
-        reconnect.visibility = if (bearer != null || legacy != null) View.VISIBLE else View.GONE
-        logout.visibility = if (bearer != null || legacy != null) View.VISIBLE else View.GONE
         accountPanel.visibility = if (bearer != null || legacy != null) View.VISIBLE else View.GONE
         refreshUsage.visibility = if (bearer != null) View.VISIBLE else View.GONE
         refreshUsage.isEnabled = bearer != null && usageJob?.isActive != true
-        workspaceOpen.visibility = if (authorized) View.VISIBLE else View.GONE
+        workspaceOpen.visibility = if (authorized && !localMode) View.VISIBLE else View.GONE
         workspaceOpen.isEnabled = authorized && workspaceJob?.isActive != true
         updateModelButton()
         send.isEnabled = client != null && fileJob?.isActive != true
-        attach.isEnabled = send.isEnabled && legacy == null
-        sessions.isEnabled = authorized
-        newSession.isEnabled = authorized
+        send.alpha = if (send.isEnabled) 1f else .52f
+        attach.isEnabled = send.isEnabled && legacy == null && !localMode
+        attach.contentDescription = if (localMode) "本机附件尚未接通，请使用远程模式上传" else "添加附件"
+        sessions.isEnabled = authorized && !localMode
+        newSession.isEnabled = authorized && !localMode
     }
 
     private fun renderAttachmentDraft() {
-        attachmentDraft.text = selectedFiles.joinToString(" · ") { it.name }
-        attachmentDraft.visibility = if (selectedFiles.isEmpty()) View.GONE else View.VISIBLE
+        attachmentDraft.text = (restoredFiles.map { it.name } + selectedFiles.map { it.name }).joinToString(" · ")
+        attachmentDraft.visibility = if (selectedFiles.isEmpty() && restoredFiles.isEmpty()) View.GONE else View.VISIBLE
     }
 
-    private fun sendWithAttachments() {
+    private fun sendWithAttachments(queued: Boolean = false) {
         val transport = client ?: return
         val selected = selectedFiles.toList()
+        val restored = restoredFiles.toList()
         val raw = message.text.toString()
-        if (raw.isBlank() && selected.isEmpty()) return
-        if (transport.sessionId == MAIN_SESSION_ID && selected.isEmpty() && !hostState.canSendMain) {
-            showErrorBanner(hostState.summary())
-            return
-        }
+        if (raw.isBlank() && selected.isEmpty() && restored.isEmpty()) return
         val model = currentModelId
         val host = hostState.defaultHostId.takeIf { transport.sessionId == MAIN_SESSION_ID }
         send.isEnabled = false
@@ -1152,19 +1465,19 @@ class MainActivity : AppCompatActivity() {
         val job = lifecycleScope.launch(start = CoroutineStart.LAZY) {
             try {
                 if (selected.isNotEmpty()) showRunStatus("正在上传附件…")
-                val uploaded = selected.map { file ->
+                val uploaded = restored + selected.map { file ->
                     withHubAccess { files.upload(it, transport.sessionId, host, file, cacheDir) }
                 }
                 if (client !== transport) return@launch
                 val text = raw.ifBlank { "请查看这些附件。" }
-                val id = transport.sendText(text, model, uploaded)
+                val id = transport.sendText(text, model, uploaded, queued)
                 if (id != null) {
                     showRunStatus(if (uploaded.isNotEmpty() && status.text == MingImClient.WAITING)
                         "附件已上传 · 等待运行主机" else "")
                     sendError.visibility = View.GONE
-                    showMessage(MingMessage(0, id, "user", text, id, uploaded))
                     if (message.text.toString() == raw) message.text.clear()
                     selectedFiles.removeAll(selected.toSet())
+                    restoredFiles.removeAll(restored.toSet())
                     renderAttachmentDraft()
                 }
             } catch (cancelled: CancellationException) {
@@ -1209,7 +1522,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     Toast.makeText(this@MainActivity, "已下载", Toast.LENGTH_SHORT).show()
                 } else {
-                    previewFile(entry, target, selection.account)
+                    previewFile(entry, target, selection.account, selection)
                     handedToViewer = selection.account == accountChange
                 }
             } catch (cancelled: CancellationException) {
@@ -1222,25 +1535,44 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private suspend fun previewFile(entry: MingFile, cached: File, account: Int) {
+    private suspend fun previewFile(entry: MingFile, cached: File, account: Int, selection: FileSelection) {
         fun show(builder: AlertDialog.Builder) {
             if (account != accountChange || isFinishing) return
             filePreviewDialog?.dismiss()
             filePreviewDialog = builder.show()
         }
-        if (entry.mimeType.startsWith("image/") && android.os.Build.VERSION.SDK_INT >= 28) {
-            val drawable = withContext(Dispatchers.IO) {
-                ImageDecoder.decodeDrawable(ImageDecoder.createSource(cached)) { decoder, info, _ ->
-                    val longest = maxOf(info.size.width, info.size.height)
-                    decoder.setTargetSampleSize(maxOf(1, (longest + 1199) / 1200))
+        if (entry.mimeType.startsWith("image/")) {
+            val bitmap = withContext(Dispatchers.IO) { decodePreview(cached) }
+            val image = MingImageView(this).apply {
+                contentDescription = "${entry.name}，双指缩放，双击放大或还原"
+                setImageBitmap(bitmap)
+            }
+            val gallery = selection.gallery
+            val index = gallery.indexOfFirst { it.id == entry.id }
+            val builder = AlertDialog.Builder(this).setTitle(entry.name).setView(image)
+                .setPositiveButton("关闭", null)
+            if (gallery.size > 1 && index >= 0) {
+                builder.setTitle("${entry.name} · ${index + 1} / ${gallery.size}")
+                    .setNegativeButton("上一张", null).setNeutralButton("下一张", null)
+            }
+            show(builder)
+            val dialog = filePreviewDialog ?: return
+            if (gallery.size > 1 && index >= 0) {
+                fun navigate(next: Int) {
+                    val file = gallery.getOrNull(next) ?: return
+                    dialog.dismiss()
+                    useFile(selection.copy(file = file))
                 }
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).apply {
+                    isEnabled = index > 0
+                    setOnClickListener { navigate(index - 1) }
+                }
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).apply {
+                    isEnabled = index < gallery.lastIndex
+                    setOnClickListener { navigate(index + 1) }
+                }
+                image.onSwipe = { direction -> navigate(index + direction) }
             }
-            val image = ImageView(this).apply {
-                adjustViewBounds = true
-                contentDescription = entry.name
-                setImageDrawable(drawable)
-            }
-            show(AlertDialog.Builder(this).setTitle(entry.name).setView(image).setPositiveButton("关闭", null))
         } else if (entry.mimeType == "application/pdf") {
             val (bitmap, count) = withContext(Dispatchers.IO) {
                 val descriptor = ParcelFileDescriptor.open(cached, ParcelFileDescriptor.MODE_READ_ONLY)
@@ -1324,18 +1656,62 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun fileCard(sessionId: String, file: MingFile, showLibrary: Boolean = true): View = LinearLayout(this).apply {
+    private fun fileCard(sessionId: String, file: MingFile, showLibrary: Boolean = true, gallery: List<MingFile> = listOf(file)): View = LinearLayout(this).apply {
         tag = file.id
         orientation = LinearLayout.VERTICAL
         background = roundedBox(0xffffffff.toInt(), 0xffe2e5ea.toInt(), 12f)
         nestedCorners.add(this, dp(12f).toFloat())
         setPadding(dp(10f), dp(5f), dp(10f), dp(5f))
-        addView(TextView(context).apply { text = "${file.name} · ${String.format(Locale.CHINA, "%.1f", file.size / 1024.0)} KB" })
-        val selection = FileSelection(sessionId, accountChange, file)
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(6f) }
+        val selection = FileSelection(sessionId, accountChange, file, gallery)
+        isClickable = true
+        isFocusable = true
+        contentDescription = "打开附件 ${file.name}"
+        setOnClickListener { useFile(selection) }
+        val header = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.HORIZONTAL
+        }
+        header.addView(TextView(context).apply {
+            text = "${file.name}\n${String.format(Locale.CHINA, "%.1f", file.size / 1024.0)} KB"
+            setTextColor(0xff46504c.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (largeFont) 16f else 14f)
+            maxLines = 3
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        header.addView(Button(context).apply {
+            text = "⋯"
+            contentDescription = "${file.name} 的更多操作"
+            minWidth = dp(44f)
+            setPadding(0, 0, 0, 0)
+            background = null
+            layoutParams = LinearLayout.LayoutParams(dp(44f), dp(44f))
+            setOnClickListener { anchor ->
+                PopupMenu(context, anchor).apply {
+                    menu.add("打开附件").setOnMenuItemClickListener { useFile(selection); true }
+                    menu.add("下载").setOnMenuItemClickListener {
+                        savingFile = selection
+                        saveFile.launch(file.name)
+                        true
+                    }
+                    if (showLibrary) menu.add("在资源库查看").setOnMenuItemClickListener {
+                        showWorkspaceDialog(file.id)
+                        true
+                    }
+                    show()
+                }
+            }
+        })
+        addView(header, LinearLayout.LayoutParams(dp(210f), LinearLayout.LayoutParams.WRAP_CONTENT))
         if (file.mimeType.startsWith("image/") && file.size <= 5 * 1024 * 1024) {
             val thumbnail = ImageView(context).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(168f), dp(120f))
+                layoutParams = LinearLayout.LayoutParams(dp(210f), dp(120f))
                 scaleType = ImageView.ScaleType.FIT_CENTER
+                background = roundedBox(0xfff5f6f8.toInt(), 0xfff5f6f8.toInt(), 8f)
+                clipToOutline = true
                 visibility = View.GONE
                 contentDescription = "预览 ${file.name}"
                 setOnClickListener { useFile(selection) }
@@ -1343,22 +1719,32 @@ class MainActivity : AppCompatActivity() {
             addView(thumbnail)
             post { loadThumbnail(thumbnail, selection) }
         }
-        val actions = LinearLayout(context)
-        if (file.mimeType.startsWith("image/") || file.mimeType.startsWith("video/") || file.mimeType == "application/pdf") {
-            actions.addView(Button(context).apply { text = "预览"; setOnClickListener { useFile(selection) } })
-        }
-        actions.addView(Button(context).apply {
-            text = "下载"
-            setOnClickListener { savingFile = selection; saveFile.launch(file.name) }
-        })
-        addView(actions)
-        if (showLibrary) addView(Button(context).apply {
-            text = "在资源库查看"
-            setOnClickListener { showWorkspaceDialog(file.id) }
-        })
     }
 
-    private fun showMessage(message: MingMessage) {
+    private fun finishHistory() {
+        if (newHistoryCount == 0) return
+        displayHistoryPage(keepPosition = false, limit = minOf(newHistoryCount, HISTORY_PAGE_SIZE))
+        newHistoryCount = 0
+    }
+
+    private fun displayHistoryPage(keepPosition: Boolean, limit: Int = HISTORY_PAGE_SIZE) {
+        val anchor = if (keepPosition) transcript.getChildAt(0) else null
+        val offset = (anchor?.top ?: 0) + transcript.top - scroll.scrollY
+        val batch = earlierMessages.keys.toList().takeLast(limit)
+        for (id in batch) {
+            val item = earlierMessages.remove(id) ?: continue
+            showMessage(item, keepPosition)
+        }
+        loadEarlier.visibility = if (earlierMessages.isEmpty()) View.GONE else View.VISIBLE
+        if (anchor != null) {
+            scroll.doOnNextLayout {
+                if (anchor.parent === transcript) scroll.scrollTo(0, anchor.top + transcript.top - offset)
+            }
+        }
+    }
+
+    private fun showMessage(message: MingMessage, keepPosition: Boolean = false) {
+        val followOutput = !keepPosition && nearTranscriptBottom()
         val isUser = message.sender == "user"
         val senderLabel = if (isUser) "我" else "铭荼"
         val captionSize = if (largeFont) 14f else 12f
@@ -1380,6 +1766,9 @@ class MainActivity : AppCompatActivity() {
             }
             val meta = TextView(this).apply {
                 text = senderLabel
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                )
                 setTextColor(0xff68707a.toInt())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, captionSize)
                 setPadding(dp(4f), 0, dp(4f), dp(2f))
@@ -1402,30 +1791,143 @@ class MainActivity : AppCompatActivity() {
             }
             wrapper.addView(meta)
             wrapper.addView(bubble)
-            message.files.forEach { wrapper.addView(fileCard(client?.sessionId ?: MAIN_SESSION_ID, it)) }
-            transcript.addView(wrapper)
-            BubbleRow(wrapper, meta, bubble, message.sender, message.files).also { rows[message.id] = it }
+            message.files.forEach { file ->
+                wrapper.addView(fileCard(client?.sessionId ?: MAIN_SESSION_ID, file,
+                    gallery = message.files.filter { it.mimeType.startsWith("image/") }))
+            }
+            val sequence = message.seq.takeIf { it > 0 } ?: Long.MAX_VALUE
+            val index = rows.values.count { it.sequence <= sequence }
+            transcript.addView(wrapper, index)
+            BubbleRow(wrapper, meta, bubble, message.sender, message.files, sequence).also { rows[message.id] = it }
         }
-        row.senderView.text = senderLabel
-        row.bodyView.text = message.text
+        if (row.sequence == Long.MAX_VALUE && message.seq > 0) {
+            row.sequence = message.seq
+            transcript.removeView(row.container)
+            val index = rows.values.count { it !== row && it.sequence <= row.sequence }
+            transcript.addView(row.container, index)
+        }
+        if (welcome.visibility == View.VISIBLE) updateWelcome()
+        val delivery = client?.pendingMessages?.firstOrNull { it.id == message.id }
+        row.senderView.text = if (delivery == null) senderLabel else "$senderLabel · ${delivery.state.label}"
+        row.senderView.setOnClickListener { delivery?.let { showPendingActions(it.id) } }
+        if (row.bodyView.text != message.text) {
+            row.bodyView.text = message.text
+            row.bodyView.contentDescription = "$senderLabel：${message.text}"
+        }
         row.bodyView.visibility = if (message.text.isBlank()) View.GONE else View.VISIBLE
-        row.bodyView.contentDescription = "$senderLabel：${message.text}"
-        if (existingRow == null && ValueAnimator.areAnimatorsEnabled()) {
+        if (existingRow == null && !message.replay && ValueAnimator.areAnimatorsEnabled()) {
             row.container.alpha = 0f
             row.container.translationY = dp(6f).toFloat()
-            row.container.animate().alpha(1f).translationY(0f).setDuration(180L).start()
+            row.container.translationX = dp(if (isUser) 9f else -6f).toFloat()
+            row.container.animate().alpha(1f).translationY(0f).translationX(0f)
+                .setInterpolator(android.view.animation.DecelerateInterpolator()).setDuration(220L).start()
         }
         // Respect the system "remove animations" setting.
         scroll.isSmoothScrollingEnabled = ValueAnimator.areAnimatorsEnabled()
-        scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+        if ((existingRow == null && isUser && message.seq == 0L) || followOutput) {
+            if (!scrollScheduled) {
+                scrollScheduled = true
+                scroll.post {
+                    scrollScheduled = false
+                    scroll.fullScroll(ScrollView.FOCUS_DOWN)
+                }
+            }
+        }
+    }
+
+    private fun nearTranscriptBottom(): Boolean {
+        val child = scroll.getChildAt(0) ?: return true
+        return child.bottom - (scroll.scrollY + scroll.height - scroll.paddingBottom) <= dp(96f)
+    }
+
+    private fun renderOutbox(items: List<PendingMessage>) {
+        outboxStatus.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+        runStatus.visibility = if (items.isEmpty() && runStatus.text.isNotBlank()) View.VISIBLE else View.GONE
+        val queued = items.count { it.state == DeliveryState.QUEUED }
+        val failed = items.count { it.state == DeliveryState.FAILED }
+        outboxStatus.text = buildList {
+            if (queued > 0) add("$queued 条排队")
+            if (failed > 0) add("$failed 条需处理")
+            val waiting = items.size - queued - failed
+            if (waiting > 0) add("$waiting 条待确认")
+        }.joinToString(" · ") + "  查看 ›"
+        rows.forEach { (id, row) ->
+            if (row.sender == "user") {
+                val entry = items.firstOrNull { it.id == id }
+                row.senderView.text = if (entry == null) "我" else "我 · ${entry.state.label}"
+                row.senderView.setOnClickListener { if (entry != null) showPendingActions(id) }
+            }
+        }
+    }
+
+    private fun showOutbox() {
+        val entries = client?.pendingMessages.orEmpty()
+        if (entries.isEmpty()) return
+        AlertDialog.Builder(this).setTitle("待发送与待确认")
+            .setItems(entries.map { "${it.state.label}\n${it.text.take(60)}" }.toTypedArray()) { _, index ->
+                entries.getOrNull(index)?.let { showPendingActions(it.id) }
+            }.setNegativeButton("关闭", null).show()
+    }
+
+    private fun showPendingActions(id: String) {
+        val target = client ?: return
+        val entry = target.pendingMessages.firstOrNull { it.id == id } ?: return
+        val options = if (entry.state == DeliveryState.SENT || entry.state == DeliveryState.ACCEPTED) arrayOf("核对发送结果")
+            else arrayOf(if (entry.state == DeliveryState.QUEUED) "立即提交到主机" else "重试原消息", "撤回并编辑")
+        AlertDialog.Builder(this).setTitle(entry.state.label)
+            .setItems(options) { _, index ->
+                if (client !== target) return@setItems
+                try {
+                    if (index == 0) target.retry(id, sendNow = true)
+                    else {
+                        if (message.text.isNotBlank() || selectedFiles.isNotEmpty() || restoredFiles.isNotEmpty()) {
+                            showErrorBanner("请先发送或清空输入框，再撤回消息")
+                            return@setItems
+                        }
+                        val withdrawn = target.withdraw(id) ?: return@setItems
+                        rows.remove(id)?.let { transcript.removeView(it.container) }
+                        updateWelcome()
+                        message.setText(withdrawn.text)
+                        message.setSelection(message.length())
+                        restoredFiles.addAll(withdrawn.files)
+                        renderAttachmentDraft()
+                    }
+                } catch (error: Exception) { showErrorBanner(error.message ?: "无法更新待发送记录") }
+            }.setNegativeButton("关闭", null).show()
+        if (entry.reason.isNotBlank()) showErrorBanner(entry.reason)
+    }
+
+    private fun showConnectionDetails() {
+        val target = client
+        val text = "${hostState.summary()}\n\n${target?.connectionDetails() ?: "登录 SCA 后连接远程主机"}"
+        AlertDialog.Builder(this).setTitle("连接详情").setMessage(text)
+            .setPositiveButton("关闭", null)
+            .setNegativeButton("重新连接") { _, _ -> if (client != null) client?.connect() else retryWorkspace() }
+            .setNeutralButton("待发送消息") { _, _ -> showOutbox() }.show()
+    }
+
+    private fun decodePreview(file: File): Bitmap {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth < 1 || bounds.outHeight < 1) throw IOException("图片格式暂不支持预览，可下载后打开")
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2048) sample *= 2
+        return BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: throw IOException("无法解码图片")
     }
 
     private fun applyHosts(next: MingHostState) {
         hostState = next
+        client?.updateHost(next)
         renderHosts()
     }
 
     private fun renderHosts() {
+        if (localMode) {
+            hostStatus.visibility = View.VISIBLE
+            hostStatus.text = "手机本机 · Ming OS Lite  · 返回远程 ›"
+            return
+        }
         val loggedIn = bearer != null || legacy != null
         hostStatus.visibility = if (loggedIn && client?.sessionId == MAIN_SESSION_ID) View.VISIBLE else View.GONE
         hostStatus.text = "${hostState.summary()}  ›"
@@ -1565,7 +2067,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::petDock.isInitialized) updatePetStatus(currentPetStatus)
+    }
+
+    override fun onStop() {
+        petAnimation?.stop()
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        navigationDialog.dismiss()
+        filePreviewDialog?.dismiss()
         updateJob?.cancel()
         hostsJob?.cancel()
         client?.close()

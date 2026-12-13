@@ -79,7 +79,7 @@ internal data class WorkspaceSnapshot(
                             id = unitId,
                             title = unit.safeText("title") ?: "未命名内容",
                             summary = unit.safeText("summary") ?: "",
-                            content = unit.safeText("content") ?: "",
+                            content = unit.optString("content").takeUnless { unit.isNull("content") }.orEmpty(),
                             read = unit.has("readAt") && !unit.isNull("readAt"),
                             saved = unit.optBoolean("saved"),
                             reaction = unit.safeText("reaction"),
@@ -159,7 +159,7 @@ internal data class WorkspaceSnapshot(
 internal object WorkspaceActionRequest {
     private val supportedActions = setOf(
         "feed.prompt", "feed.generate", "feed.read", "feed.react",
-        "idea.accept", "idea.dismiss", "resource.pin", "resource.save", "goal.confirm", "goal.step"
+        "idea.accept", "idea.dismiss", "resource.pin", "resource.save", "goal.confirm", "goal.dismiss", "goal.step"
     )
 
     fun toJson(action: String, payload: JSONObject, requestId: String): JSONObject {

@@ -109,6 +109,9 @@ function burstLayer(document) {
   function play(owner, anchor, emoji) {
     if (document.hidden || motion.matches || !anchor.isConnected) return;
     cancel(owner);
+    anchor.animate?.([
+      {transform: 'scale(.76)'}, {transform: 'scale(1.12)', offset: .58}, {transform: 'scale(1)'}
+    ], {duration: 250, easing: 'ease-out'});
     if (scenes.size >= 4) cancel(scenes.keys().next().value);
     if (!scenes.size) {
       document.body.append(layer);
