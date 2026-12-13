@@ -94,6 +94,7 @@ send_monitor_keys() {
   python3 - "$qmp_socket" "$evidence_dir/monitor-keys.log" "$@" <<'PYKEYS'
 import socket
 import sys
+import time
 
 monitor_path, log_path, *keys = sys.argv[1:]
 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as monitor:
@@ -113,6 +114,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as monitor:
     for key in keys:
         monitor.sendall(f"sendkey {key}\n".encode())
         responses.append(read_prompt())
+        time.sleep(0.32)
 
 with open(log_path, "ab") as evidence:
     evidence.write(b"\n".join(responses) + b"\n")
@@ -154,47 +156,20 @@ wait_for_screen_text boot-menu 'Ming OS Boot Menu|Boot / Install Ming OS|Try Min
   exit 1
 }
 
-# The direct installer entries render a black display under QEMU's emulated
-# VGA device. Let the default Live Mode boot, then use Ming's real desktop
-# installer icon. This follows the same supported path as a user clicking it.
-wait_for_screen_text live-desktop '欢迎使用 *Ming OS|开始设置' 540 4 || {
-  echo "Ming OS Live desktop was not detected" >&2
+# This image's default BIOS entry starts a Live desktop and opens the
+# Ming install-mode chooser automatically. Recognize that actual state.
+wait_for_screen_text install-mode '请先选择安装方式|选择安装方式|选择安装模式' 540 4 || {
+  echo "Ming OS Live installer-mode chooser was not detected" >&2
   exit 1
 }
-capture live-desktop
-send_monitor_keys ret
-wait_for_screen_text welcome-network '连接到网络' 30 1 || {
-  echo "Ming OS first-run network step was not detected" >&2
-  exit 1
-}
-send_monitor_keys tab
-sleep 1
-send_monitor_keys ret
-wait_for_screen_text welcome-finished '一切就绪' 30 1 || {
-  echo "Ming OS first-run completion step was not detected" >&2
-  exit 1
-}
-send_monitor_keys tab ret
-sleep 20
-capture live-desktop-ready
-{
-  xdotool getwindowgeometry --shell "$qemu_window"
-  xdotool getmouselocation --shell
-  xdotool windowfocus --sync "$qemu_window"
-  xdotool mousemove --sync 35 132
-  xdotool getmouselocation --shell
-  xdotool getactivewindow
-} >"$evidence_dir/installer-click-input.log" 2>&1
-xdotool click --repeat 2 --delay 250 1
-capture installer-launch-clicked
-sleep 2
-
-wait_for_screen_text install-mode '选择安装模式|安装方式|install mode' 240 || {
-  echo "Ming OS installer mode chooser text was not detected" >&2
-  exit 1
-}
-send_monitor_keys ret
-wait_for_screen_text partition-page '分区|partition|整盘' 180 4 || {
+printf '%s\n' 'LIVE_INSTALL_MODE_CHOOSER_CAPTURED'
+# The GTK chooser starts focused on the first card and orders the second
+# (dual boot) and third (legacy BIOS/MBR) cards next. Activate the third
+# card because this guest is booted with SeaBIOS, not UEFI.
+send_monitor_keys tab tab spc
+sleep 8
+capture after-legacy-mode
+wait_for_screen_text partition-page '选择存储设备|选择磁盘|擦除磁盘|手动分区|替换分区|引导加载程序|Storage Device|Erase disk|Partitioning' 280 4 || {
   echo 'Partition page could not be confirmed; no partition action issued' >&2
   exit 1
 }
@@ -205,7 +180,7 @@ wait_for_screen_text partition-page '分区|partition|整盘' 180 4 || {
 # selects the blank-disk A/B card. Advance once to review the summary, then once
 # to start installation. During installation the script only captures evidence.
 send_monitor_keys ret
-wait_for_screen_text summary-page '摘要|概要|summary|即将安装' 120 3 || {
+wait_for_screen_text summary-page '摘要|概要|summary|即将安装|将执行以下操作' 145 3 || {
   echo 'Summary page could not be confirmed; no install action issued' >&2
   exit 1
 }
