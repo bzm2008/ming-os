@@ -263,7 +263,7 @@ wait_for_screen_text() {
     capture "$capture_name"
     tesseract "$evidence_dir/${capture_name}.png" stdout -l chi_sim+eng 2>/dev/null \
       >"$evidence_dir/${capture_name}.ocr.txt" || true
-    if [[ "$name" != "boot-menu" && "$name" != "install-mode" ]] && guest_capture "$capture_name"; then
+    if [[ "$name" != "boot-menu" ]] && guest_capture "$capture_name"; then
       screen_words "$evidence_dir/${capture_name}.png" >>"$evidence_dir/${capture_name}.ocr.txt" || true
       convert "$evidence_dir/${capture_name}.png" -resize 250% png:- | tesseract stdin stdout -l eng --psm 11 2>/dev/null >>"$evidence_dir/${capture_name}.ocr.txt" || true
     fi
@@ -289,7 +289,9 @@ wait_for_screen_text boot-menu 'Ming OS Boot Menu|Boot / Install Ming OS|Try Min
 
 # This image's default BIOS entry starts a Live desktop and opens the
 # Ming install-mode chooser automatically. Recognize that actual state.
-wait_for_screen_text install-mode '请先选择安装方式|选择安装方式|选择安装模式' 540 4 || {
+# Use layout-specific English fragments as well as Chinese OCR. The replay
+# observed the chooser at 640x400, where full-Xvfb OCR returned no text.
+wait_for_screen_text install-mode '请先选择安装方式|选择安装方式|选择安装模式|Legacy.?CSM|msdos' 540 4 'BIOS[[:space:]]*/[[:space:]]*MBR' || {
   echo "Ming OS Live installer-mode chooser was not detected" >&2
   exit 1
 }
