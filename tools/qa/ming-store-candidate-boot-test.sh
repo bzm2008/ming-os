@@ -34,8 +34,6 @@ printf 'machine=%s cpu=%s memory_mib=4096 cores=4 guest_network=none\n' "$vm_mac
 
 qmp_socket="$evidence_dir/qmp.sock"
 input_socket="$evidence_dir/input.sock"
-serial_log="$evidence_dir/serial-install.log"
-qemu_log="$evidence_dir/qemu-install.log"
 
 cleanup() {
   set +e
@@ -47,25 +45,32 @@ cleanup() {
 }
 trap cleanup EXIT
 
-qemu-system-x86_64 \
-  -name MingOS-QEMU-Store-QA \
-  -machine "$vm_machine" \
-  -m 4096 \
-  -smp 4 \
-  -cpu "$vm_cpu" \
-  -drive "file=${disk_path},format=qcow2,if=virtio" \
-  -cdrom "$iso_path" \
-  -boot order=d \
-  -vga std \
-  -display none \
-  -nic none \
-  -device qemu-xhci -device usb-tablet \
-  -qmp "unix:${input_socket},server=on,wait=off" \
-  -monitor "unix:${qmp_socket},server=on,wait=off" \
-  -serial "file:${serial_log}" \
-  -no-reboot \
-  >"$qemu_log" 2>&1 &
-qemu_pid=$!
+# Use one invocation for both launches so disk-only boot cannot drift from
+# the already exercised monitor, graphics, and serial options.
+launch_guest() {
+  local phase=$1 boot=$2
+  shift 2
+  rm -f -- "$qmp_socket" "$input_socket"
+  qemu_log="$evidence_dir/qemu-${phase}.log"
+  qemu-system-x86_64 \
+    -name "MingOS-QEMU-Store-QA-${phase}" \
+    -machine "$vm_machine" -m 4096 -smp 4 -cpu "$vm_cpu" \
+    -drive "file=${disk_path},format=qcow2,if=virtio" \
+    -boot "order=${boot}" -vga std -display none -nic none \
+    -device qemu-xhci -device usb-tablet \
+    -qmp "unix:${input_socket},server=on,wait=off" \
+    -monitor "unix:${qmp_socket},server=on,wait=off" \
+    -serial "file:${evidence_dir}/serial-${phase}.log" \
+    -no-reboot "$@" >"$qemu_log" 2>&1 &
+  qemu_pid=$!
+}
+
+stop_guest() {
+  if kill -0 "$qemu_pid" 2>/dev/null; then
+    kill "$qemu_pid" 2>/dev/null || true
+  fi
+  wait "$qemu_pid" 2>/dev/null || true
+}
 
 send_monitor_keys() {
   python3 - "$qmp_socket" "$evidence_dir/monitor-keys.log" "$@" <<'PYKEYS'
@@ -101,7 +106,7 @@ PYKEYS
 # Use the actual guest framebuffer instead of black Xvfb space. QMP reports
 # pixel dimensions; only an OCR-confirmed control can be clicked in the guest.
 qmp() {
-  python3 - "$input_socket" "$@" <<'PYQMP'
+  python3 - "$input_socket" "$@" 3<&0 <<'PYQMP'
 import json
 from pathlib import Path
 import socket
@@ -129,6 +134,22 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         if verb == "screen":
             path = Path(args[0]).absolute()
             call("screendump", filename=str(path))
+        elif verb == "disk-only":
+            drives = call("query-block")
+            inserted = [row["inserted"] for row in drives if row.get("inserted")]
+            if len(inserted) != 1 or inserted[0].get("drv") != "qcow2":
+                raise RuntimeError("expected only the qcow2 boot disk and no optical media")
+            print("one qcow2 disk; no optical media inserted")
+        elif verb == "secret":
+            import os
+            import re
+            with os.fdopen(3, "r", encoding="ascii") as secret_file:
+                secret = secret_file.read()
+            if not re.fullmatch(r"[a-f0-9]{32}", secret):
+                raise RuntimeError("invalid ephemeral QA password input")
+            for key in secret + "\n":
+                call("send-key", keys=[{"type": "qcode", "data": "ret" if key == "\n" else key}], **{"hold-time": 55})
+                time.sleep(.09)
         elif verb == "blockstats":
             snapshot = call("query-blockstats")
             print(json.dumps([{
@@ -212,6 +233,8 @@ for words in lines.values():
             x, y = center(run)
             if region in ("footer", "summary"):
                 ok = any(abs(y - cy) <= 10 and 15 <= cx - x <= 170 for cx, cy in cancel)
+            elif region == "oobe":
+                ok = (.15 * width < x < .85 * width and .18 * height < y < .86 * height)
             else:
                 ok = (.14 * width < x < .9 * width and .12 * height < y < .82 * height
                       and any(abs(y - cy) <= 12 and 20 <= abs(x - cx) <= 230 for cx, cy in cancel))
@@ -245,6 +268,7 @@ wait_for_vm_monitor() {
   while (( SECONDS < deadline )); do
     if ! kill -0 "$qemu_pid" 2>/dev/null; then
       echo 'QEMU quit before creating a monitor socket' >&2
+      tail -30 "$qemu_log" >&2 || true
       return 1
     fi
     if [[ -S "$input_socket" && -S "$qmp_socket" ]]; then
@@ -260,6 +284,15 @@ wait_for_vm_monitor() {
 for helper in qmp guest_capture click_label; do
   declare -F "$helper" >/dev/null || { echo "missing harness helper: $helper" >&2; exit 2; }
 done
+
+# Fail fast before spending an hour on unpackfs: execute the actual installed
+# disk launch path paused, verify QMP and media state, then use the same disk
+# for the normal install. This probe never executes guest code.
+launch_guest disk-command-probe c -S
+wait_for_vm_monitor
+qmp disk-only >"$evidence_dir/disk-command-probe.txt"
+stop_guest
+launch_guest install d -cdrom "$iso_path"
 wait_for_vm_monitor
 
 wait_for_screen_text() {
@@ -374,46 +407,69 @@ wait_for_screen_text install-finished '安装完成|安装完毕|installation ha
 }
 printf '%s\n' 'INSTALLER_COMPLETION_SCREEN_CAPTURED'
 
-if kill -0 "$qemu_pid" 2>/dev/null; then
-  kill "$qemu_pid" 2>/dev/null || true
-  wait "$qemu_pid" 2>/dev/null || true
-fi
+stop_guest
 
-# Boot the installed disk without the ISO. This is a separate QEMU process so
-# a successful Live session cannot be mistaken for an installed-system boot.
-rm -f "$qmp_socket" "$input_socket"
-qemu-system-x86_64 \
-  -name MingOS-QEMU-Store-QA-installed \
-  -machine "$vm_machine" \
-  -m 4096 \
-  -smp 4 \
-  -cpu "$vm_cpu" \
-  -drive "file=${disk_path},format=qcow2,if=virtio" \
-  -boot order=c \
-  -vga std \
-  -display none \
-  -nic none \
-  -device qemu-xhci -device usb-tablet \
-  -qmp "unix:${input_socket},server=on,wait=off" \
-  -monitor "unix=${qmp_socket},server=on,wait=off" \
-  -serial "file=${evidence_dir}/serial-installed.log" \
-  -no-reboot \
-  >"$evidence_dir/qemu-installed.log" 2>&1 &
-installed_qemu_pid=$!
-qemu_pid=$installed_qemu_pid
-
+# Separate no-ISO process plus a positive framebuffer marker. No Live image
+# can satisfy this boot phase.
+launch_guest installed c
 wait_for_vm_monitor
-wait_for_screen_text installed-boot '欢迎使用 *Ming OS|开始设置|应用商店|欢迎回来|创建用户|用户账户|Ming 设置|用户登录|登录' 420 5 || {
+qmp disk-only >"$evidence_dir/installed-media.txt"
+qemu-img info -U "$disk_path" >"$evidence_dir/installed-disk-qemu-img.txt"
+wait_for_screen_text installed-boot '欢迎使用 *Ming OS|开始设置|应用商店|欢迎回来|创建用户|用户账户|设置账户|显示名称|用户登录' 450 5 || {
   echo 'Newly installed disk did not show a recognized desktop or first-run screen' >&2
   exit 1
 }
+printf '%s\n' 'DISK_ONLY_SESSION_SCREEN_CAPTURED'
+printf '%s\n' '{"status":"disk-boot-captured","evidence":"disk-only media manifest and guest screen"}' >"$evidence_dir/install-poc-result.json"
 
-if kill -0 "$installed_qemu_pid" 2>/dev/null; then
-  kill "$installed_qemu_pid" 2>/dev/null || true
-  wait "$installed_qemu_pid" 2>/dev/null || true
+# Continue only on visible first-run controls in the isolated offline guest.
+# The generated one-use password travels through QMP stdin, never artifact
+# logs, files or shell arguments. The captured dialogs show masked fields.
+finish_first_run() {
+  if grep -Eiq '设置[[:space:]]*账户|显示[[:space:]]*名称' "$evidence_dir/installed-boot.ocr.txt"; then
+    local secret
+    secret=$(python3 -c 'import secrets; print(secrets.token_hex(16))') || return 1
+    send_monitor_keys ret || return 1
+    wait_for_screen_text admin-first '请输入.*管理员密码' 110 4 '管理员初始化|第.?1.?次' || return 1
+    printf '%s' "$secret" | qmp secret || return 1
+    wait_for_screen_text admin-second '再次输入.*密码' 90 4 '管理员初始化|第.?2.?次' || return 1
+    printf '%s' "$secret" | qmp secret || return 1
+    unset secret
+    wait_for_screen_text admin-ready '本机管理员已建立|管理操作会要求' 120 4 || return 1
+    if ! click_label admin-ready '开始使用' oobe chi_sim+eng; then send_monitor_keys ret || return 1; fi
+  fi
+  if grep -Eiq '应用商店' "$evidence_dir/installed-boot.ocr.txt" &&
+     ! grep -Eiq '开始设置|显示名称|设置账户|创建用户|用户登录' "$evidence_dir/installed-boot.ocr.txt"; then
+    return 0
+  fi
+  wait_for_screen_text welcome-start '开始设置' 130 4 '欢迎使用|让电脑更简单' || return 1
+  if ! click_label welcome-start '开始设置' oobe chi_sim+eng; then send_monitor_keys ret || return 1; fi
+  wait_for_screen_text welcome-offline '跳过.?稍后设置' 90 4 '连接到网络|连接 Wi-Fi' || return 1
+  # The default focused control is Connect, not Skip. No keyboard fallback.
+  click_label welcome-offline '跳过[，,、]?\s*稍后设置' oobe chi_sim+eng || return 1
+  wait_for_screen_text welcome-ready '开始使用 *Ming OS' 90 4 '一切就绪|底部 Dock' || return 1
+  if ! click_label welcome-ready '开始使用 *Ming OS' oobe chi_sim+eng; then send_monitor_keys ret || return 1; fi
+}
+if ! finish_first_run; then
+  guest_capture installed-last-screen || true
+  echo 'Disk boot evidence saved; first-run controls need manual review' >&2
+  exit 1
 fi
 
-printf '%s\n' 'DISK_ONLY_DESKTOP_SCREEN_CAPTURED'
-qemu-img info "$disk_path" >"$evidence_dir/installed-disk-qemu-img.txt"
-printf '%s\n' '{"status":"captured-for-manual-review","claim":"QEMU booted the installed disk without attaching the ISO","evidence":"guest framebuffer screenshots, serial logs, qemu image metadata"}' \
-  >"$evidence_dir/install-poc-result.json"
+sleep 12
+guest_capture installed-desktop
+send_monitor_keys alt-f2
+wait_for_screen_text installed-run '运行程序|运行命令|运行应用|应用程序查找器|Application Finder|Run Application|Run Program' 60 3 || {
+  guest_capture installed-last-screen || true
+  echo 'Could not verify the graphical run dialog' >&2
+  exit 1
+}
+send_monitor_keys ctrl-a m i n g minus s t o r e ret
+wait_for_screen_text installed-store '找你常用的应用|常用应用' 155 5 '软件管理|浏览分类|Ming 应用商店|首页' || {
+  guest_capture installed-last-screen || true
+  echo 'Installed desktop reached, but the native store home was not confirmed' >&2
+  exit 1
+}
+printf '%s\n' 'DISK_ONLY_DESKTOP_AND_STORE_CAPTURED'
+printf '%s\n' '{"status":"captured-for-manual-review","evidence":"disk-only boot, installed desktop, and native store frames"}' >"$evidence_dir/install-poc-result.json"
+stop_guest

@@ -18,17 +18,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 115
     env:
-      ISO_SOURCE: 764a14994628f77691b9038c0110557c695c4e17
+      ISO_SOURCE: cc4c81c55dcd234a08b708eaa642aa63105e4c6c
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: ming-store-test-iso-764a14994628f77691b9038c0110557c695c4e17
+          name: ming-store-test-iso-cc4c81c55dcd234a08b708eaa642aa63105e4c6c
           path: ${{ runner.temp }}/pinned-candidate
           repository: bzm2008/ming-os
-          run-id: 49078137209
+          run-id: 49104622445
           github-token: ${{ github.token }}
       - name: Verify image and install guest test tools
         shell: bash
@@ -56,3 +56,4 @@ jobs:
             ${{ runner.temp }}/ming-qa-evidence/
           if-no-files-found: warn
           retention-days: 3
+          compression-level: 0
