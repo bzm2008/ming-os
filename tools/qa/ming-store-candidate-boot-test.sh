@@ -232,20 +232,32 @@ def label(run):
     return re.sub(r"(?<=[\u3400-\u9fff]) +(?=[\u3400-\u9fff])", "", value)
 
 cancel = [center(run) for line in lines.values() for run in spans(line)
-          if re.fullmatch(r"Cancel|取消(?:\s*[(（][cCsS5][)）])?", label(run), re.I)]
+          if re.fullmatch(r"Cancel|取消|Go Back|返回", label(run), re.I)]
 matches = []
 for words in lines.values():
         for run in spans(words):
             if not re.fullmatch(wanted, label(run), re.I):
                 continue
             x, y = center(run)
-            if region == "footer":
+            if region in ("footer", "summary"):
                 ok = any(abs(y - cy) <= 10 and 15 <= cx - x <= 170 for cx, cy in cancel)
             else:
                 ok = (.14 * width < x < .9 * width and .12 * height < y < .82 * height
                       and any(abs(y - cy) <= 12 and 20 <= abs(x - cx) <= 230 for cx, cy in cancel))
             if ok:
                 matches.append((x, y))
+if region == "summary" and not matches:
+    # In the verified Qt summary the three buttons are the same width and
+    # evenly spaced. If OCR mangles 安装, use the actual Back and Cancel
+    # row anchors and click strictly between them. Never apply this to
+    # other pages or dialogs.
+    back = [center(run) for line in lines.values() for run in spans(line)
+            if re.fullmatch(r"Back|后退|退\s*\(B\)|\(B\)", label(run), re.I)]
+    choices = {(round((bx + cx) / 2) - 6, round((by + cy) / 2))
+               for bx, by in back for cx, cy in cancel
+               if abs(by - cy) <= 8 and 145 <= cx - bx <= 240 and cy >= .62 * height}
+    if choices and max(x for x, _ in choices) - min(x for x, _ in choices) <= 14 and max(y for _, y in choices) - min(y for _, y in choices) <= 6:
+        matches = [(round(sum(x for x, _ in choices) / len(choices)), round(sum(y for _, y in choices) / len(choices)))]
 if len(matches) != 1:
     raise SystemExit(f"expected one {wanted!r} in {region}, found {matches!r}")
 print(*matches[0])
@@ -322,20 +334,22 @@ wait_for_screen_text summary-page '摘要|概要|summary|将执行以下操作|�
   echo 'Summary and exact test-disk target could not be confirmed; no install action issued' >&2
   exit 1
 }
-# The observed Qt summary has the localized button "安装(I)" with the
-# explicit Install mnemonic. We only use it once the reviewed disk has
-# been confirmed as the disposable vda above.
+# Click the actual localized Qt summary row. A distinct warning is
+# required before confirming the authorized blank test-disk write.
 printf '%s\n' 'INSTALL_SUMMARY_TEST_DISK_CONFIRMED'
-send_monitor_keys alt-i
-if wait_for_screen_text confirm-install 'Install now|立即安装|继续安装|现在安装|开始安装|马上安装' 70 3 'Cancel|取消|返回'; then
-  click_label confirm-install 'Install now|Install' dialog ||
-    click_label confirm-install '(立即|继续|现在|开始|马上)安装|安装' dialog chi_sim+eng || {
-      echo 'Could not identify the confirmation button' >&2
-      exit 1
-    }
+click_label summary-page 'Install|安装' summary chi_sim+eng ||
+  send_monitor_keys alt-i
+sleep 3
+if wait_for_screen_text confirm-install '现在开始安装|继续安装[？?]|Install Now|Continue with Installation' 150 3 '无法还原|无法撤销|cannot be undone|able to undo'; then
+  printf '%s\n' 'DISK_WRITE_WARNING_CAPTURED'
+  click_label confirm-install 'Install Now' dialog ||
+    click_label confirm-install '(现在开始|立即|继续|现在|开始|马上)安装' dialog chi_sim+eng ||
+    # The confirmed warning's specific Install Now mnemonic, not Return.
+    send_monitor_keys alt-i
+  guest_capture after-confirmation || true
 fi
 
-wait_for_screen_text install-finished '安装完成|安装完毕|installation has finished|finished installing|All done|Restart now|现在重启' 1800 12 || {
+wait_for_screen_text install-finished '安装完成|安装完毕|installation has finished|installation is complete|finished installing|All done|安装已完成|现在重启' 1800 12 || {
   echo 'Installer completion not confirmed; refusing to count or boot an incomplete disk' >&2
   exit 1
 }
