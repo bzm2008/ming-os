@@ -508,7 +508,9 @@ finish_first_run() {
   # visible Skip label, trying the recognized full-frame scale if needed.
   click_label welcome-offline '跳过\s*[，,、]?\s*稍后设置' oobe chi_sim+eng full ||
     click_label welcome-offline '跳过\s*[，,、]?\s*稍后设置' oobe chi_sim+eng || return 1
-  wait_for_screen_text welcome-ready '开始使用|Ming OS' 90 4 '一切就绪|底部 Dock' || return 1
+  # The final title and its Dock subtitle independently identify this exact
+  # page even when the small text on the focused button is not read.
+  wait_for_screen_text welcome-ready '一切就绪' 90 4 '底部[[:space:]]*Dock|找到常用应用' || return 1
   if ! click_label welcome-ready '开始使用 *Ming OS' oobe chi_sim+eng &&
      ! click_label welcome-ready '开始使用 *Ming OS' oobe chi_sim+eng full; then
     # This known final page has just one button, focused by the GTK app.
@@ -518,9 +520,21 @@ finish_first_run() {
 open_store_on_installed_desktop() {
   # The minimal image deliberately lacks xfce4-appfinder. Open the same
   # desktop launcher as the user, only after the first-run flow is done.
-  wait_for_screen_text installed-store-launcher 'Ming.*应用' 65 3 'Ming.*设置|Ming.*文件' || return 1
-  click_label installed-store-launcher 'Ming ?应用商店' store-desktop chi_sim+eng || return 1
-  wait_for_screen_text installed-store '找你常用的应用|常用应用' 155 5 '软件管理|浏览分类|Ming 应用商店|首页' || return 1
+  if wait_for_screen_text installed-store-launcher 'Ming.*应用' 24 3 'Ming.*设置|Ming.*文件' &&
+     click_label installed-store-launcher 'Ming ?应用商店' store-desktop chi_sim+eng; then
+    if wait_for_screen_text installed-store '找你常用的应用|浏览分类' 35 4 '软件管理|Ming 应用商店|首页'; then
+      printf '%s\n' 'INSTALLED_STORE_OPENED_FROM_DESKTOP_ICON'
+      return 0
+    fi
+  fi
+  # Some Xfdesktop refreshes expose only Settings. Use the configured regular
+  # desktop terminal shortcut with an actual shell prompt, then the installed
+  # command. This does not run a package transaction or use root.
+  send_monitor_keys ctrl-alt-t || return 1
+  wait_for_screen_text installed-store-terminal 'user[[:space:]]*@.*ming.?os|user[[:space:]]*@.*[$]' 40 3 || return 1
+  send_monitor_keys m i n g minus s t o r e ret || return 1
+  wait_for_screen_text installed-store '找你常用的应用|浏览分类' 105 4 '软件管理|Ming 应用商店|首页' || return 1
+  printf '%s\n' 'INSTALLED_STORE_OPENED_FROM_DESKTOP_TERMINAL'
 }
 if ! finish_first_run; then
   guest_capture installed-last-screen || true
