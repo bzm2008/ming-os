@@ -214,6 +214,15 @@ for row in rows:
         continue
     key = tuple(row[k] for k in ("page_num", "block_num", "par_num", "line_num"))
     lines.setdefault(key, []).append(row)
+# The installer window can be smaller than the framebuffer. Use its
+# actual Cancel button as a row anchor instead of guessing screen edges.
+def center(run):
+    x0, y0 = min(int(w["left"]) for w in run), min(int(w["top"]) for w in run)
+    x1 = max(int(w["left"]) + int(w["width"]) for w in run)
+    y1 = max(int(w["top"]) + int(w["height"]) for w in run)
+    return round((x0 + x1) / 5), round((y0 + y1) / 5)
+
+cancel = [center([w]) for line in lines.values() for w in line if re.fullmatch("Cancel", w["text"], re.I)]
 matches = []
 for words in lines.values():
     for start in range(len(words)):
@@ -221,11 +230,12 @@ for words in lines.values():
             run = words[start:start + count]
             if len(run) != count or not re.fullmatch(wanted, " ".join(w["text"] for w in run), re.I):
                 continue
-            x0, y0 = min(int(w["left"]) for w in run), min(int(w["top"]) for w in run)
-            x1 = max(int(w["left"]) + int(w["width"]) for w in run)
-            y1 = max(int(w["top"]) + int(w["height"]) for w in run)
-            x, y = round((x0 + x1) / 5), round((y0 + y1) / 5)
-            ok = (x > .72 * width and y > .83 * height) if region == "footer" else (.14 * width < x < .9 * width and .22 * height < y < .82 * height)
+            x, y = center(run)
+            if region == "footer":
+                ok = any(abs(y - cy) <= 10 and 15 <= cx - x <= 170 for cx, cy in cancel)
+            else:
+                ok = (.14 * width < x < .9 * width and .12 * height < y < .82 * height
+                      and any(abs(y - cy) <= 12 and 20 <= abs(x - cx) <= 230 for cx, cy in cancel))
             if ok:
                 matches.append((x, y))
 if len(matches) != 1:
@@ -296,6 +306,7 @@ wait_for_screen_text partition-page 'MING[- ]BOOT|MING[- ]ROOT[- ]A|引导加载
 }
 printf '%s\n' 'EMPTY_36G_VIRTUAL_DISK_LAYOUT_CAPTURED'
 click_label partition-page 'Next|Newt' footer
+sleep 3
 
 wait_for_screen_text summary-page '摘要|概要|summary|即将安装|将执行以下操作|MING[- ]ROOT|MING[- ]BOOT' 150 3 'Install|安装' || {
   echo 'Summary page could not be confirmed; no install action issued' >&2
