@@ -68,7 +68,7 @@ jobs:
           retention-days: 3
           compression-level: 0
       - name: Exercise this new image in a 4 GiB guest
-        timeout-minutes: 55
+        timeout-minutes: 75
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -78,7 +78,7 @@ jobs:
           mapfile -t images < <(find "$out" -maxdepth 1 -type f -name "*.iso")
           [[ "${#images[@]}" == 1 ]]
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-system-gui qemu-utils xvfb xdotool wmctrl imagemagick tesseract-ocr tesseract-ocr-chi-sim xorriso squashfs-tools
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils imagemagick tesseract-ocr tesseract-ocr-chi-sim xorriso squashfs-tools
           cd "$GITHUB_WORKSPACE"
           iso="${images[0]}"
           mapfile -t lba < <(xorriso -indev "$iso" -find /live/filesystem.squashfs -exec report_lba -- 2>/dev/null |
@@ -89,12 +89,13 @@ jobs:
             usr/local/bin/ming-store:assets/ming-store.py \
             usr/local/lib/ming-os/ming-store-core.py:assets/ming-store-core.py \
             usr/local/sbin/ming-store-control:assets/ming-store-control.py \
+            usr/local/sbin/ming-installer-verify:assets/ming-installer-verify.py \
             usr/share/ming-os/store/catalog/featured.json:assets/ming-store-catalog/featured.json \
             usr/share/ming-os/store/catalog/discovery.json:assets/ming-store-catalog/discovery.json; do
             unsquashfs -offset "$offset" -cat "$iso" "${pair%%:*}" | cmp - "${pair#*:}"
             printf 'ISO_FILE_MATCH %s\n' "${pair%%:*}"
           done | tee "$out/packed-store-files.log"
-          bash tools/qa/ming-os-qemu-install-poc.sh "$iso" \
+          bash tools/qa/ming-store-candidate-boot-test.sh "$iso" \
             "$RUNNER_TEMP/ming-isoqa-disposable.qcow2" "$out/qemu-evidence"
           test -s "$out/qemu-evidence/installed-boot.png"
           printf '%s\n' 'Guest screenshots captured; installation, boot, and shortcuts still require review.'

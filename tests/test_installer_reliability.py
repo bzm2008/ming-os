@@ -1380,6 +1380,48 @@ class InstallerReceiptContracts(unittest.TestCase):
             )
             self.assertEqual(root_mount_point, capture_log.read_text(encoding="utf-8"))
 
+    def test_generated_receipt_job_imports_real_verifier_in_isolated_python(self):
+        # Calamares imports the verifier by absolute path, not as a script.
+        # Its directory is not added to sys.path by SourceFileLoader.
+        import textwrap
+
+        desktop = DESKTOP_MODULE.read_text(encoding="utf-8")
+        job = desktop.split("<< 'TARGETRECEIPTPY'\n", 1)[1].split("\nTARGETRECEIPTPY", 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            verifier = root / "ming-installer-verify"
+            shutil.copyfile(VERIFY_PATH, verifier)
+            shutil.copyfile(ROOT / "assets" / "ming_argparse.py", root / "ming_argparse.py")
+            path = write(
+                root,
+                "main.py",
+                job.replace('pathlib.Path("/usr/local/sbin/ming-installer-verify")',
+                            f'pathlib.Path({str(verifier)!r})'),
+            )
+            probe = textwrap.dedent("""
+                import importlib.util, pathlib, sys, types
+                path = pathlib.Path(sys.argv[1])
+                assert str(path.parent) not in sys.path
+                # Stub only Calamares' host API; execute the real verifier.
+                def invalid_target(key):
+                    assert key == "rootMountPoint"
+                    return "not-an-absolute-mount"
+                sys.modules["libcalamares"] = types.SimpleNamespace(
+                    globalstorage=types.SimpleNamespace(value=invalid_target))
+                spec = importlib.util.spec_from_file_location("receipt_job", path)
+                job = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(job)
+                result = job.run()
+                assert result[0] == "Ming installer target receipt failed", result
+                assert "rootMountPoint" in result[1], result
+                assert "ming_argparse" not in sys.modules
+            """)
+            result = subprocess.run(
+                [sys.executable, "-I", "-c", probe, str(path)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15,
+            )
+            self.assertEqual(0, result.returncode, result.stderr)
+
     def test_identity_and_bootloader_only_trust_receipt(self):
         base = BASE_MODULE.read_text(encoding="utf-8")
         identity = base.split("cat > /usr/local/sbin/ming-fix-installed-identity", 1)[1].split(
