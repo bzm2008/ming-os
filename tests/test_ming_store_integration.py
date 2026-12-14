@@ -30,6 +30,18 @@ class MingStoreDeploymentContracts(unittest.TestCase):
         self.assertIn("/run/ming-store-control", DESKTOP)
         self.assertIn("install -d -o root -g root -m 0700", DESKTOP)
 
+    def test_new_xfce_accounts_inherit_the_graphical_polkit_agent(self):
+        # The same-ID user autostart overrides the distro's XFCE exclusion.
+        agent = DESKTOP.split('lxpolkit.desktop" << POLKITAUTO\n', 1)[1]
+        agent = agent.split("\nPOLKITAUTO", 1)[0]
+        self.assertRegex(agent, r"(?m)^Exec=lxpolkit$")
+        self.assertRegex(agent, r"(?m)^Hidden=false$")
+        self.assertNotIn("NotShowIn=", agent)
+        self.assertIn(
+            'install -m 0644 "${autostart_dir}/lxpolkit.desktop" '
+            '/etc/skel/.config/autostart/lxpolkit.desktop', DESKTOP,
+        )
+
     def test_featured_catalog_is_copied_and_checked_in_the_image(self):
         self.assertIn('/ming-store-catalog/*.json', DESKTOP)
         self.assertIn('/ming-store-catalog/featured.json', DESKTOP)

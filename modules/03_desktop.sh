@@ -7914,6 +7914,11 @@ NoDisplay=true
 X-GNOME-Autostart-enabled=true
 USERDESKTOPSYNC
     mkdir -p /etc/skel/.config/autostart
+    # Debian's LXPolkit autostart excludes XFCE. Calamares seeds the installed
+    # account from /etc/skel, not the build user's home autostart files.
+    # Copy the existing user-level override under the same desktop-file ID;
+    # never substitute a non-interactive authorization rule or run as root.
+    install -m 0644 "${autostart_dir}/lxpolkit.desktop" /etc/skel/.config/autostart/lxpolkit.desktop
     cat > /etc/skel/.config/autostart/ming-taskbar.desktop << 'SKELTASKBAR'
 [Desktop Entry]
 Type=Application

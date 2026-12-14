@@ -23,6 +23,8 @@ jobs:
     if: github.repository == 'bzm2008/ming-os' && !contains(github.event.head_commit.message, '[online-store-qa]') && (startsWith(github.ref, 'refs/heads/qa/ming-store-250-isoqa/') || github.ref == 'refs/heads/qa/ming-combined-candidate/20261214')
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    env:
+      MING_STORE_QA_ONLINE: ${{ contains(github.event.head_commit.message, '[verify-store-authorization]') && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,7 +74,7 @@ jobs:
           retention-days: 3
           compression-level: 0
       - name: Exercise this new image in a 4 GiB guest
-        timeout-minutes: 75
+        timeout-minutes: 115
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -127,10 +129,36 @@ jobs:
               END { exit !found }'
             printf '%s\n' 'ISO_DOCK_CAIRO_RUNTIME_INSTALLED' | tee -a "$out/packed-store-files.log"
           fi
+          agent=$(unsquashfs -offset "$offset" -cat "$iso" etc/skel/.config/autostart/lxpolkit.desktop)
+          grep -Fxq 'Exec=lxpolkit' <<<"$agent"
+          grep -Fxq 'Hidden=false' <<<"$agent"
+          if grep -Eq '^(NotShowIn|OnlyShowIn)=' <<<"$agent"; then
+            echo 'The installed-account authorization agent must not exclude the active desktop' >&2
+            exit 1
+          fi
+          printf '%s\n' 'ISO_LXPOLKIT_NEW_ACCOUNT_AUTOSTART_PRESENT' | tee -a "$out/packed-store-files.log"
           bash tools/qa/ming-store-candidate-boot-test.sh "$iso" \
             "$RUNNER_TEMP/ming-isoqa-disposable.qcow2" "$out/qemu-evidence"
           test -s "$out/qemu-evidence/installed-boot.png"
           printf '%s\n' 'Guest screenshots captured; installation, boot, and shortcuts still require review.'
+      - name: Verify both GUI transactions against the installed disk
+        if: env.MING_STORE_QA_ONLINE == '1'
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get install -y --no-install-recommends libguestfs-tools
+          out="$RUNNER_TEMP/ming-store-isoqa/qemu-evidence"
+          disk="$RUNNER_TEMP/ming-isoqa-disposable.qcow2"
+          scratch=$(mktemp -d "$RUNNER_TEMP/ming-store-package-proof.XXXXXX")
+          trap 'sudo rm -rf -- "$scratch"' EXIT
+          sudo env LIBGUESTFS_BACKEND=direct timeout 300 guestfish --ro -a "$disk" -m /dev/sda2 <<EOF
+          download /var/lib/dpkg/status $scratch/dpkg-status
+          mount-ro /dev/sda4 /home
+          download /home/user/.local/state/ming-os/store/transactions.jsonl $scratch/transactions.jsonl
+          EOF
+          sudo chown -- "$(id -u):$(id -g)" "$scratch/dpkg-status" "$scratch/transactions.jsonl"
+          python3 tools/qa/ming-store-installed-proof.py "$scratch/dpkg-status" "$scratch/transactions.jsonl" | tee "$out/installed-store-package-proof.log"
       - name: Read only selected installed guest logs if graphical acceptance fails
         if: failure()
         timeout-minutes: 12
@@ -159,6 +187,8 @@ jobs:
           -copy-out /var/log/journal "$scratch"
           vfs-label /dev/sda4
           mount-ro /dev/sda4 /home
+          echo installed-polkit-autostart
+          -cat /home/user/.config/autostart/lxpolkit.desktop
           echo first-account-setup
           -cat /home/user/.local/state/ming-os/oobe-account.jsonl
           EOF
