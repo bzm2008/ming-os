@@ -8,6 +8,8 @@ on:
     paths-ignore:
       - '.github/workflows/ming-store-isoqa-replay.yml'
       - 'tools/qa/ming-store-candidate-boot-test.sh'
+      - 'tools/qa/ming-store-installed-online.sh'
+      - 'tools/qa/ming-store-installed-proof.py'
 
 permissions:
   contents: read
@@ -18,7 +20,7 @@ concurrency:
 
 jobs:
   nonrelease-debian13-build:
-    if: github.repository == 'bzm2008/ming-os' && (startsWith(github.ref, 'refs/heads/qa/ming-store-250-isoqa/') || github.ref == 'refs/heads/qa/ming-combined-candidate/20261214')
+    if: github.repository == 'bzm2008/ming-os' && !contains(github.event.head_commit.message, '[online-store-qa]') && (startsWith(github.ref, 'refs/heads/qa/ming-store-250-isoqa/') || github.ref == 'refs/heads/qa/ming-combined-candidate/20261214')
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
