@@ -210,6 +210,11 @@ class ScreenCast(PortalRequest):
             Gio.DBusCallFlags.NONE, 10000, None, None,
         )
         self.fd = descriptors.get(reply.unpack()[0])
+        # The synchronous handoff can return after the session was revoked.
+        # Dispatch queued Closed before allowing the recorder to start.
+        self.dispatch()
+        if self.cancelled() or self.closed:
+            raise CaptureCancelled()
         return self.fd, streams[0][0]
 
     def session_closed(self, *_):

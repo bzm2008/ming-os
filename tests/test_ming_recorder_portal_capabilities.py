@@ -1,5 +1,6 @@
 """Debian portal compatibility must not silently override authorization."""
 from pathlib import Path
+import os
 import sys
 import unittest
 from unittest.mock import Mock
@@ -10,7 +11,7 @@ except ImportError:
     GLib = None
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'apps/ming-recorder'))
-    from lib.portal import PortalUnavailable, ScreenCast
+    from lib.portal import CaptureCancelled, PortalUnavailable, ScreenCast
 
 
 @unittest.skipIf(GLib is None, 'requires PyGObject')
@@ -46,3 +47,49 @@ class PortalCapabilityTests(unittest.TestCase):
                     [call.args[3] for call in portal.connection.call_sync.call_args_list],
                     ['GetAll', 'Introspect'] if did_introspect else ['GetAll'],
                 )
+
+    def test_never_hands_a_revoked_pipewire_descriptor_to_the_recorder(self):
+        for race in ('still-approved', 'compositor-closed', 'user-cancelled'):
+            with self.subTest(race=race):
+                fd_read, fd_write = os.pipe()
+                self.addCleanup(os.close, fd_write)
+                portal = object.__new__(ScreenCast)
+                portal.connection = Mock()
+                portal.sender = '1_23'
+                portal.session = portal.subscription = portal.fd = None
+                portal.closed = False
+                cancelled = False
+                portal.cancelled = lambda: cancelled
+                portal.properties = lambda: {'AvailableSourceTypes': 1}
+
+                def request(method, *_):
+                    if method == 'CreateSession':
+                        return {'session_handle': portal.session}
+                    if method == 'Start':
+                        return {'streams': [(42, {})]}
+                    return {}
+
+                def handoff(*_):
+                    nonlocal cancelled
+                    if race == 'user-cancelled':
+                        cancelled = True
+                    descriptors = Mock()
+                    descriptors.get.return_value = fd_read
+                    return (GLib.Variant('(h)', (0,)), descriptors)
+
+                def dispatch():
+                    if race == 'compositor-closed':
+                        portal.session_closed()
+
+                portal.request = request
+                portal.dispatch = dispatch
+                portal.connection.call_with_unix_fd_list_sync.side_effect = handoff
+                with portal:
+                    if race == 'still-approved':
+                        self.assertEqual(portal.open_stream(), (fd_read, 42))
+                        os.fstat(fd_read)
+                    else:
+                        with self.assertRaises(CaptureCancelled):
+                            portal.open_stream()
+                with self.assertRaises(OSError):
+                    os.fstat(fd_read)

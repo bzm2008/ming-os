@@ -5,6 +5,7 @@ on:
     branches:
       - master
       - integration/rc4-next
+      - qa/recorder-portal-revocation/20261214
   pull_request:
     branches:
       - master
