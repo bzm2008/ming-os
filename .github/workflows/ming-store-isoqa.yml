@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - 'qa/ming-store-250-isoqa/**'
+      - 'qa/ming-combined-candidate/20261214'
     paths-ignore:
       - '.github/workflows/ming-store-isoqa-replay.yml'
       - 'tools/qa/ming-store-candidate-boot-test.sh'
@@ -17,7 +18,7 @@ concurrency:
 
 jobs:
   nonrelease-debian13-build:
-    if: github.repository == 'bzm2008/ming-os' && startsWith(github.ref, 'refs/heads/qa/ming-store-250-isoqa/')
+    if: github.repository == 'bzm2008/ming-os' && (startsWith(github.ref, 'refs/heads/qa/ming-store-250-isoqa/') || github.ref == 'refs/heads/qa/ming-combined-candidate/20261214')
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
@@ -97,6 +98,20 @@ jobs:
             unsquashfs -offset "$offset" -cat "$iso" "${pair%%:*}" | cmp - "${pair#*:}"
             printf 'ISO_FILE_MATCH %s\n' "${pair%%:*}"
           done | tee "$out/packed-store-files.log"
+          if [[ "$GITHUB_REF" == "refs/heads/qa/ming-combined-candidate/20261214" ]]; then
+            for pair in \
+              usr/local/lib/ming-os/ming-recorder/main.py:apps/ming-recorder/main.py \
+              usr/local/lib/ming-os/ming-recorder/lib/portal.py:apps/ming-recorder/lib/portal.py \
+              usr/local/share/applications/ming-recorder.desktop:apps/ming-recorder/ming-recorder.desktop \
+              usr/local/lib/ming-os/ming_sca.py:system/ming-ai/ming_sca.py \
+              usr/local/bin/ming-sca-account:system/ming-ai/sca-account-ui \
+              usr/local/lib/ming-os/ming-calculator/main.py:apps/ming-calculator/main.py \
+              usr/share/applications/ming-calculator.desktop:apps/ming-calculator/ming-calculator.desktop \
+              usr/local/lib/ming-os/ming-files.py:assets/ming-files.py; do
+              unsquashfs -offset "$offset" -cat "$iso" "${pair%%:*}" | cmp - "${pair#*:}"
+              printf 'ISO_FILE_MATCH %s\n' "${pair%%:*}"
+            done | tee -a "$out/packed-store-files.log"
+          fi
           bash tools/qa/ming-store-candidate-boot-test.sh "$iso" \
             "$RUNNER_TEMP/ming-isoqa-disposable.qcow2" "$out/qemu-evidence"
           test -s "$out/qemu-evidence/installed-boot.png"
