@@ -133,7 +133,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates git passwd util-linux procps dbus dbus-daemon \
+            ca-certificates git passwd util-linux procps dbus dbus-daemon libglib2.0-bin \
             sway swaybg slurp wlrctl grim xdg-desktop-portal xdg-desktop-portal-wlr \
             pipewire wireplumber gstreamer1.0-pipewire gir1.2-gstreamer-1.0 \
             gstreamer1.0-plugins-base gstreamer1.0-plugins-good python3-gi ffmpeg
