@@ -36,7 +36,7 @@ run_online_store_qa() {
   # WeChat card, not the adjacent website link or a coordinate guess.
   click_label installed-store '微信' store-home-card chi_sim+eng || return 1
   wait_for_screen_text spark-wechat-detail '星火软件源' 165 4 '微信|WeChat' || return 1
-  click_label spark-wechat-detail '安装' store-action chi_sim+eng || return 1
+  click_label spark-wechat-detail '安装' store-action-spark chi_sim+eng || return 1
   printf '%s\n' 'STORE_SPARK_WECHAT_INSTALL_CONTROL_ACTIVATED'
   online_install_confirmation spark-wechat || return 1
 
@@ -48,7 +48,7 @@ run_online_store_qa() {
   wait_for_screen_text debian-geany-card 'Geany' 55 3 '查看安装来源' || return 1
   click_label debian-geany-card 'Geany' store-catalog-card chi_sim+eng || return 1
   wait_for_screen_text debian-geany-detail 'Debian[[:space:]]*/[[:space:]]*Ming' 90 4 'Geany|备用' || return 1
-  click_label debian-geany-detail '安装' store-action chi_sim+eng || return 1
+  click_label debian-geany-detail '安装' store-action-debian chi_sim+eng || return 1
   printf '%s\n' 'STORE_DEBIAN_GEANY_INSTALL_CONTROL_ACTIVATED'
   online_install_confirmation debian-geany 1 || return 1
 

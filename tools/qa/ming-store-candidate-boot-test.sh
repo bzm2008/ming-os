@@ -249,7 +249,7 @@ def center(run):
 
 def spans(words):
     for start in range(len(words)):
-        maximum = 12 if region == "store-search" else 8 if region == "oobe" else 5
+        maximum = 12 if region == "store-search" else 8 if region == "oobe" or region.startswith("store-action-") else 5
         for count in range(1, min(maximum, len(words) - start) + 1):
             yield words[start:start + count]
 
@@ -259,6 +259,11 @@ def label(run):
 
 cancel = [center(run) for line in lines.values() for run in spans(line)
           if re.fullmatch(r"Cancel|取消|Go Back|返回", label(run), re.I)]
+source_labels = {"store-action-spark": r"星火软件源",
+                 "store-action-debian": r"Debian\s*/\s*Ming"}
+source_pattern = source_labels.get(region)
+sources = [center(run) for line in lines.values() for run in spans(line)
+           if source_pattern and re.fullmatch(source_pattern, label(run), re.I)]
 matches = []
 for words in lines.values():
         for run in spans(words):
@@ -279,8 +284,14 @@ for words in lines.values():
                 ok = (.20 * width < x < .78 * width and .28 * height < y < .79 * height)
             elif region == "store-catalog-card":
                 ok = (.20 * width < x < .78 * width and .145 * height < y < .79 * height)
-            elif region == "store-action":
-                ok = (.66 * width < x < .97 * width and .13 * height < y < .78 * height)
+            elif region in source_labels:
+                # The Store lays out the two cards inside its window, not
+                # against the guest screen edge. Require a unique Install
+                # control beside the expected provider, not just the text
+                # 安装 anywhere (e.g. in the compatibility note or sidebar).
+                ok = (.18 * width < x < .97 * width and .13 * height < y < .82 * height
+                      and any(.035 * width <= x - sx <= .21 * width
+                              and abs(sy - y) <= .031 * height for sx, sy in sources))
             elif region == "store-sidebar":
                 ok = (0 < x < .17 * width and .14 * height < y < .54 * height)
             elif region == "store-search":
