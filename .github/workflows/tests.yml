@@ -5,6 +5,7 @@ on:
     branches:
       - master
       - integration/rc4-next
+      - qa/utility-desktop-smoke/20261214
   pull_request:
     branches:
       - master
@@ -20,6 +21,7 @@ concurrency:
 
 jobs:
   unit-and-contract-tests:
+    if: github.ref != 'refs/heads/qa/utility-desktop-smoke/20261214'
     name: unit-and-contract-tests
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -59,3 +61,60 @@ jobs:
             echo "credential marker found outside test fixtures" >&2
             exit 1
           fi
+
+  installed-desktop-smoke:
+    if: github.ref == 'refs/heads/qa/utility-desktop-smoke/20261214'
+    runs-on: ubuntu-24.04
+    container:
+      image: debian:13
+      options: --memory 4g --memory-swap 4g
+    timeout-minutes: 10
+    steps:
+      - name: Prepare Debian 13 and a disposable graphical user
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates git passwd util-linux desktop-file-utils dbus dbus-x11 xauth xvfb xfwm4 \
+            xdotool xclip x11-utils scrot fonts-noto-cjk libglib2.0-bin gvfs \
+            python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1
+          useradd --create-home --shell /bin/bash ming-utility-qa
+          install -d -m0700 -o ming-utility-qa -g ming-utility-qa /home/ming-utility-qa/run
+          install -d -m0755 -o ming-utility-qa -g ming-utility-qa /tmp/ming-utility-evidence
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install from the actual image staging functions
+        shell: bash
+        run: |
+          install -d /tmp/ming-build/assets /home/ming-utility-qa/.local/share/applications
+          install -m0644 assets/ming-files.py assets/ming-files-model.py /tmp/ming-build/assets/
+          install -D -m0644 assets/ming-ui-tokens.py /usr/local/lib/ming-os/ming-ui-tokens.py
+          /usr/bin/python3 - <<'PY' > /tmp/ming-utility-install.sh
+          from pathlib import Path
+          for module, name in [('02_apps', 'install_ming_calculator'), ('03_desktop', 'install_ming_files')]:
+              marker = name + '() {\n'
+              s = Path('modules/' + module + '.sh').read_text()
+              print(marker + s.split(marker, 1)[1].split('\n}\n', 1)[0] + '\n}')
+          PY
+          MING_USER=ming-utility-qa
+          source /tmp/ming-utility-install.sh
+          install_ming_calculator "$PWD/apps/ming-calculator" ""
+          install_ming_files
+          cmp assets/ming-files.py /usr/local/lib/ming-os/ming-files.py
+          cmp apps/ming-calculator/main.py /usr/local/lib/ming-os/ming-calculator/main.py
+          desktop-file-validate /usr/share/applications/ming-calculator.desktop /usr/share/applications/ming-files.desktop
+          update-desktop-database /usr/share/applications
+          chown -R ming-utility-qa:ming-utility-qa /home/ming-utility-qa/.local
+      - name: Launch both installed entries and exercise real controls
+        shell: bash
+        run: |
+          runuser -u ming-utility-qa -- env HOME=/home/ming-utility-qa LANG=C.UTF-8 \
+            GDK_BACKEND=x11 GSK_RENDERER=cairo XDG_RUNTIME_DIR=/home/ming-utility-qa/run \
+            timeout 100 dbus-run-session -- xvfb-run -a --server-args="-screen 0 1280x800x24" \
+            bash "$PWD/tools/qa/utility-desktop-smoke.sh" /tmp/ming-utility-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming-utility-desktop-evidence
+          path: /tmp/ming-utility-evidence/
+          retention-days: 5
