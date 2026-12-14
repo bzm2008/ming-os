@@ -47,11 +47,16 @@ assert Capture.source_description().startswith("pipewiresrc")
 cancel, errors = begin("cancelled")
 try:
     chooser("right", "cancel")
-    wait(lambda: cancel.state == "idle", "chooser cancellation", cancel, errors)
+    # The wlr backend may surface a closed chooser as explicit denial (2)
+    # instead of the portal's cancelled (1). Both must stop before the encoder.
+    wait(lambda: cancel.state in {"idle", "error"}, "chooser cancellation")
     cancel.thread.join(2)
-    assert not errors and not cancel.thread.is_alive()
+    assert not cancel.thread.is_alive()
+    assert ((cancel.state == "idle" and not errors)
+            or (cancel.state == "error"
+                and errors == ["The desktop portal did not approve capture."])), errors
     assert not list(out.glob("*.mp4"))
-    print("WAYLAND_CHOOSER_CANCELLED_NO_OUTPUT", flush=True)
+    print(f"WAYLAND_CHOOSER_CANCELLED_NO_OUTPUT state={cancel.state}", flush=True)
 finally:
     cancel.stop()
 
