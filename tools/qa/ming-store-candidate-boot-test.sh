@@ -611,7 +611,7 @@ finish_first_run() {
      ! grep -Eiq '开始设置|显示名称|设置账户|创建用户|用户登录' "$evidence_dir/installed-boot.ocr.txt"; then
     return 0
   fi
-  wait_for_screen_text welcome-start '开始(设置)?' 130 4 '欢迎使用 *Ming OS|让电脑更简单' || return 1
+  wait_for_screen_text welcome-start '欢迎使用[[:space:]]*Ming[[:space:]]*OS' 130 4 '让电脑更简单|让人人都会用' || return 1
   if ! click_label welcome-start '开始设置' oobe chi_sim+eng; then send_monitor_keys ret || return 1; fi
   wait_for_screen_text welcome-offline '跳过.?稍后设置' 90 4 '连接到网络|连接 Wi-Fi' || return 1
   # The default focused control is Connect, not Skip. Require a unique
