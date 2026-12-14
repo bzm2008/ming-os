@@ -468,7 +468,7 @@ wait_for_screen_text() {
     else
       convert "$evidence_dir/${capture_name}.png" -resize "${scale}%" png:- |
         timeout 15s tesseract stdin stdout -l chi_sim+eng --psm 11 >"$evidence_dir/${capture_name}.ocr.txt" 2>/dev/null || true
-      if [[ "$name" == "install-mode" || "$name" == "partition-page" || "$name" == "summary-page" ]]; then
+      if [[ "$name" == "install-mode" || "$name" == "partition-page" || "$name" == "partition-retry" || "$name" == "summary-page" ]]; then
         convert "$evidence_dir/${capture_name}.png" -resize "${scale}%" png:- |
           timeout 15s tesseract stdin stdout -l eng --psm 11 2>/dev/null >>"$evidence_dir/${capture_name}.ocr.txt" || true
       fi
@@ -536,10 +536,24 @@ printf '%s\n' 'EMPTY_36G_VIRTUAL_DISK_LAYOUT_CAPTURED'
 click_label partition-page 'Next|Newt' footer
 sleep 3
 
-wait_for_screen_text summary-page '摘要|概要|summary|将执行以下操作|安装引导程序' 150 3 'Erase disk /dev/vda.*install Ming OS' || {
-  echo 'Summary and exact test-disk target could not be confirmed; no install action issued' >&2
-  exit 1
+wait_install_summary() {
+  wait_for_screen_text summary-page '摘要|概要|summary|将执行以下操作|安装引导程序' "$1" 3 'Erase disk /dev/vda.*install Ming OS'
 }
+if ! wait_install_summary 18; then
+  # On a newly mapped Calamares window a pointer press may only focus it.
+  # Retry the partition page's visible Next mnemonic once, only if the
+  # freshly read framebuffer still proves the same disposable disk, labels
+  # and partition step. The final summary's exact target remains mandatory.
+  wait_for_screen_text partition-retry 'MING[- ]BOOT|MING[- ]ROOT[- ]A' 22 3 '/dev/vda' &&
+    grep -Eiq '/dev/vda' "$evidence_dir/partition-retry.ocr.txt" &&
+    grep -Eiq '(36[.,]00).*(GiB|GIB|GAB|GB)' "$evidence_dir/partition-retry.ocr.txt" &&
+    grep -Eiq '(^|[[:space:]])(Next|Newt)($|[[:space:]])' "$evidence_dir/partition-retry.ocr.txt" &&
+    send_monitor_keys alt-n
+  if ! wait_install_summary 105; then
+    echo 'Summary and exact test-disk target could not be confirmed; no install action issued' >&2
+    exit 1
+  fi
+fi
 # Click the actual localized Qt summary row. A distinct warning is
 # required before confirming the authorized blank test-disk write.
 printf '%s\n' 'INSTALL_SUMMARY_TEST_DISK_CONFIRMED'
