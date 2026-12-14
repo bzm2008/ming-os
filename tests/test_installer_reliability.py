@@ -1457,7 +1457,7 @@ class InstallerReceiptContracts(unittest.TestCase):
             """)
             result = subprocess.run(
                 [sys.executable, "-I", "-c", probe, str(path)],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=15,
             )
             self.assertEqual(0, result.returncode, result.stderr)
 

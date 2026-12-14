@@ -1,9 +1,12 @@
+import importlib.util
 import pathlib
 import re
 import os
 import subprocess
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -47,10 +50,23 @@ class HistoricalRegressionContracts(unittest.TestCase):
         self.assertNotIn('"--refresh-apps"', refresh)
 
     def test_store_refresh_marks_missing_graphical_runtime_as_failed(self):
-        refresh = STORE_CONTROL.split("    def _refresh_desktop", 1)[1].split(
-            "    @staticmethod", 1
-        )[0]
-        self.assertIn('checks["desktop_shell"] = False', refresh)
+        spec = importlib.util.spec_from_file_location(
+            "ming_store_refresh_contract", ROOT / "assets" / "ming-store-control.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        runner = Mock(return_value=(0, "", ""))
+        # Point the real refresh method at a missing runtime directory without
+        # inspecting /run/user or running helpers on the host.
+        with tempfile.TemporaryDirectory() as folder:
+            missing_root = pathlib.Path(folder) / "absent-runtime"
+            with patch.object(module.pathlib, "Path", return_value=missing_root) as runtime:
+                result = module.StoreControl._refresh_desktop(
+                    SimpleNamespace(_call=runner), 1000, "fixture")
+            runtime.assert_called_once_with("/run/user")
+        self.assertEqual(result, {"desktop_database": True, "icon_cache": True,
+                                  "desktop_shell": False, "dock_launchers": False})
+        self.assertEqual([call_args[0][0][0] for call_args in runner.call_args_list],
+                         ["update-desktop-database", "gtk-update-icon-cache"])
 
     def test_store_downloader_is_https_only_retriable_and_hash_verified(self):
         downloader = STORE_CORE.split("class SecureDownloader", 1)[1].split(

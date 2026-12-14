@@ -42,7 +42,9 @@ class MingVisualTokenTests(unittest.TestCase):
     def test_store_and_settings_keep_stable_card_or_group_geometry(self):
         store = SURFACES[0].read_text(encoding="utf-8")
         settings = SURFACES[1].read_text(encoding="utf-8")
-        self.assertIn("min-height: 218px", store)
+        self.assertRegex(store, r"\.ming-store-app-card\s*\{[^}]*min-height:\s*184px\s*;")
+        self.assertIn("card.set_size_request(240, 184)", store)
+        self.assertIn("child.set_size_request(240, 184)", store)
         self.assertIn("min-height: 40px", settings)
 
     def test_shared_token_asset_is_deployed_and_build_validated(self):

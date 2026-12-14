@@ -68,8 +68,11 @@ def release_index(release, now):
     section = re.search(r"^SHA256:\s*\n((?:[ \t]+[^\n]+\n)+)", release, re.M)
     if section is None:
         raise AuditError("发布索引不含 SHA-256 校验段。")
-    matches = [parts for line in section[1].splitlines() if len(parts := line.split()) == 3
-               and parts[2] == INDEX]
+    matches = []
+    for line in section[1].splitlines():
+        parts = line.split()
+        if len(parts) == 3 and parts[2] == INDEX:
+            matches.append(parts)
     if len(matches) != 1 or not SHA.fullmatch(matches[0][0]) or not matches[0][1].isdigit():
         raise AuditError("无法核实 amd64 软件包索引的身份。")
     return matches[0][0], int(matches[0][1])
@@ -120,7 +123,8 @@ def audit():
         inrelease.write_bytes(read_https("dists/stable/InRelease", 1024 * 1024))
         proc = subprocess.run(
             ["/usr/bin/sqv", "--keyring", str(key), "--cleartext", "--output",
-             str(release), str(inrelease)], timeout=12, capture_output=True, text=True)
+             str(release), str(inrelease)], timeout=12, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, universal_newlines=True)
         if proc.returncode or FINGERPRINT not in proc.stdout.splitlines():
             raise AuditError("微软发布索引不能通过固定公钥验签。")
         digest, size = release_index(release.read_text(), dt.datetime.now(dt.timezone.utc))
@@ -141,7 +145,10 @@ def download(item, output):
     try:
         hasher, total = hashlib.sha256(), 0
         with os.fdopen(handle, "wb") as artifact, open_https(item["url"][len(BASE):]) as response:
-            while chunk := response.read(1024 * 1024):
+            while True:
+                chunk = response.read(1024 * 1024)
+                if not chunk:
+                    break
                 total += len(chunk)
                 if total > size:
                     raise AuditError("软件包比签名索引声明的大小更大。")
@@ -151,7 +158,7 @@ def download(item, output):
             raise AuditError("软件包大小或 SHA-256 校验失败。")
         for field in ("Package", "Version", "Architecture"):
             value = subprocess.check_output(["/usr/bin/dpkg-deb", "-f", str(path), field],
-                                            timeout=15, text=True).strip()
+                                            timeout=15, universal_newlines=True).strip()
             if value != item[field.lower()]:
                 raise AuditError("DEB 元数据与签名索引不一致。")
         # Link only, so a concurrent creation of the output path is never overwritten.
