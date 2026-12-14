@@ -56,6 +56,12 @@ try:
             or (cancel.state == "error"
                 and errors == ["The desktop portal did not approve capture."])), errors
     assert not list(out.glob("*.mp4"))
+    portal_log = (out / "portal-wlr.log").read_text()
+    # A click can accidentally select an output and still fail at Start (for
+    # example when the headless renderer offers no usable screencopy format).
+    # That must never be counted as a successful user cancellation.
+    assert "output chooser selects " not in portal_log, "chooser selected an output"
+    assert "unable to receive a valid format" not in portal_log, "capture failed after selection"
     print(f"WAYLAND_CHOOSER_CANCELLED_NO_OUTPUT state={cancel.state}", flush=True)
 finally:
     cancel.stop()
