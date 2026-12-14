@@ -56,10 +56,11 @@ launch_guest() {
   local phase=$1 boot=$2
   shift 2
   local -a network=(-nic none)
-  if [[ "$online_qa" == 1 && "$phase" == installed ]]; then
+  if [[ "$online_qa" == 1 && ( "$phase" == installed || "$phase" == disk-command-probe ) ]]; then
     # Start paused; the caller lowers the NIC link before any guest code
     # runs. Only after the real offline first-run flow do we enable it.
-    network=(-S -netdev user,id=storeqa -device virtio-net-pci,netdev=storeqa,id=storeqa-nic)
+    network=(-netdev user,id=storeqa -device virtio-net-pci,netdev=storeqa,id=storeqa-nic)
+    if [[ "$phase" == installed ]]; then network+=(-S); fi
   fi
   rm -f -- "$qmp_socket" "$input_socket"
   qemu_log="$evidence_dir/qemu-${phase}.log"
@@ -131,8 +132,8 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
     with conn.makefile("rwb") as stream:
         assert "QMP" in json.loads(stream.readline())
 
-        def call(name, **arguments):
-            stream.write((json.dumps({"execute": name, "arguments": arguments}) + "\r\n").encode())
+        def call(command, **arguments):
+            stream.write((json.dumps({"execute": command, "arguments": arguments}) + "\r\n").encode())
             stream.flush()
             while True:
                 result = json.loads(stream.readline())
@@ -354,6 +355,13 @@ done
 launch_guest disk-command-probe c -S
 wait_for_vm_monitor
 qmp disk-only >"$evidence_dir/disk-command-probe.txt"
+if [[ "$online_qa" == 1 ]]; then
+  # Probe both real QMP commands on a paused emulator, before writing the disk.
+  qmp network-down
+  qmp network-up
+  qmp network-down
+  printf '%s\n' 'STORE_ONLINE_QMP_LINK_PROBE_PASSED'
+fi
 stop_guest
 launch_guest install d -cdrom "$iso_path"
 wait_for_vm_monitor
