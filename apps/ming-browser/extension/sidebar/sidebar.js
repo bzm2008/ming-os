@@ -5,7 +5,6 @@ const conversation = byId("conversation");
 const examples = byId("examples");
 const statusText = byId("status");
 const question = byId("question");
-const screenshot = byId("screenshot");
 const fields = byId("fields");
 const send = byId("send");
 const cancel = byId("cancel");
@@ -16,23 +15,26 @@ const PHASE_TEXT = Object.freeze({
   reading: "正在读取页面…",
   thinking: "正在思考…",
   streaming: "流式输出中…",
-  fallback: "正在思考…（一次性返回）",
   arranging: "正在整理结果…"
 });
 const ERROR_TEXT = Object.freeze({
   service_unavailable: "AI 服务还没启动，稍等一下再试",
   offline: "网络好像断了，检查一下再试",
   timeout: "等太久了，重试一下",
-  auth: "AI 服务没登录或密钥失效，需要重新配置",
+  auth: "请先在 Ming 设置登录统一的 Scallion 账户。",
+  expired: "Scallion 登录已过期，请在 Ming 设置重新登录。",
+  keyring: "无法访问系统密钥环，请解锁后再试。",
+  denied: "Scallion 拒绝了这次请求。",
+  credit_balance_empty: "Scallion 按量余额不足。",
+  busy: "Scallion 正忙，请稍后再试。",
   quota: "这个月的额度用完了",
   server: "AI 服务暂时出问题，稍后再试",
   bad_request: "这次请求发错了，换个说法试试",
-  local_text_only: "本机测试模型只支持文字，请取消附加截图再发送。",
   local_config: "本机测试模型的端口或名称无效。",
   page_unreadable: "这个页面不让读，换个网页试试",
   selection_empty: "请先在网页上选中一段文字。",
   page_changed: "网页已切换，请重新提问。",
-  screenshot: "截图失败。请重试，或去掉截图再发送。",
+  vision_unavailable: "当前 Scallion 浏览器接入只支持文字，不会采集或发送截图。",
   request_failed: "这次没能得到回答，请再试一次。"
 });
 let windowId;
@@ -62,8 +64,8 @@ function setSelection(value) {
   byId("selection-preview").hidden = !selection;
   byId("selection-text").textContent = selection?.text ?? "";
   byId("selection-truncated").hidden = !selection?.truncated;
-  screenshot.disabled = fields.disabled = Boolean(selection);
-  if (selection) screenshot.checked = fields.checked = false;
+  fields.disabled = Boolean(selection);
+  if (selection) fields.checked = false;
 }
 
 function finishRequest() {
@@ -113,7 +115,7 @@ function reset() {
   conversation.replaceChildren();
   examples.hidden = false;
   question.value = "";
-  screenshot.checked = fields.checked = false;
+  fields.checked = false;
   clearSuggestion();
   setStatus();
 }
@@ -242,9 +244,9 @@ byId("chat").addEventListener("submit", async event => {
   setStatus(PHASE_TEXT.reading, "reading");
   const requestedTab = tabId;
   const message = selection ? {type: "ask", question: text, selection: {id: selection.id, text: selection.text}} :
-    {type: "ask", question: text, includeScreenshot: screenshot.checked,
+    {type: "ask", question: text,
       includeFields: fields.checked, history: thread, documentId};
-  screenshot.checked = fields.checked = false;
+  fields.checked = false;
   try {
     await ready;
     if (activeRequest !== request) return;
@@ -258,8 +260,7 @@ byId("chat").addEventListener("submit", async event => {
       if (activeRequest !== request || request.receivedResult) return;
       if (type === "phase" && phase === "thinking") {
         setStatus(PHASE_TEXT.thinking, "thinking");
-      } else if (type === "phase" && phase === "fallback") {
-        setStatus(PHASE_TEXT.fallback, "fallback");
+
       } else if (type === "delta" && typeof delta === "string" && delta) {
         if (!request.draft) {
           examples.hidden = true;
@@ -337,7 +338,7 @@ byId("apply").addEventListener("click", async () => {
     make("h3", {text: "改写预览"}), revised, confirm);
   const details = make("div", {id: "rewrite-details"}, target, source,
     make("label", {for: "rewrite-goal", text: "改写要求"}), goal,
-    make("p", {text: "点「发送」后，仅将这段选中文字和要求交给系统 AI 服务。请勿发送私人资料。"}),
+    make("p", {text: "点「发送」后，仅将这段选中文字和要求交给系统 Scallion 账户的 AI 服务。请勿发送私人资料。"}),
     action, result);
   const state = make("p", {id: "rewrite-status", role: "status", "aria-atomic": "true"});
   const card = make("section", {class: "card citation-card", "aria-labelledby": "rewrite-title"}, cardTitle,

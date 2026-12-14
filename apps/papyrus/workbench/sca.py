@@ -37,6 +37,20 @@ def private(path, mode, test):
         raise WorkbenchError("Scallion 本地服务权限不正确。")
 
 
+SYSTEM_ACCOUNT_MANAGER = Path("/usr/local/bin/ming-sca-account")
+
+
+def system_account_manager():
+    try:
+        info = SYSTEM_ACCOUNT_MANAGER.lstat()
+    except OSError:
+        return None
+    if (stat.S_ISREG(info.st_mode) and info.st_uid == 0
+            and not info.st_mode & 0o022 and info.st_mode & 0o001):
+        return SYSTEM_ACCOUNT_MANAGER
+    return None
+
+
 def desktop_ai_target():
     return "本机模型" if "PAPYRUS_LOCAL_MODEL_PORT" in os.environ else "Scallion"
 

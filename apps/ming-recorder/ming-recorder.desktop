@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
 Name=Ming Recorder
-Name[zh_CN]=Ming 录屏
-Comment=Record and edit desktop videos
-Comment[zh_CN]=录制和剪辑桌面视频
+Name[zh_CN]=铭录工作台
+Comment=Capture screenshots, record the screen and edit local clips
+Comment[zh_CN]=截图、录屏与本地视频轻剪辑
 Exec=/usr/bin/python3 /usr/local/lib/ming-os/ming-recorder/main.py
 Icon=media-record
 Terminal=false

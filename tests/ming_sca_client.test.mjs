@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { chmod, mkdir, mkdtemp, rm, unlink } from 'node:fs/promises';
 import http from 'node:http';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { accountModelId, createBrokerConnection, createScaAccount, ScaError } from '../apps/ming-agent/lib/sca-account.mjs';
+import { accountModelId, createBrokerConnection, createScaAccount, createSystemAccountManager, ScaError } from '../apps/ming-agent/lib/sca-account.mjs';
 import { startScaProvider } from '../apps/ming-agent/lib/sca-provider.mjs';
 
 test('free accounts migrate a stored Auto selection to the Free model', () => {
@@ -276,3 +277,46 @@ test('provider cancellation and close tear down the original Unix request; an in
     await waitForClose;
     assert.equal(hit, 3);
   });
+
+test('Ming OS opens exactly the installed system dialog with no arguments', async () => {
+  const calls = [];
+  const info = {isFile: () => true, mode: 0o755, uid: 0};
+  let detached = false;
+  const manager = createSystemAccountManager({platform: 'linux',
+    inspect: async path => { calls.push(['stat', path]); return info; },
+    launch: (...args) => {
+      calls.push(['spawn', ...args]);
+      const child = new EventEmitter();
+      child.unref = () => { detached = true; };
+      queueMicrotask(() => child.emit('spawn'));
+      return child;
+    },
+  });
+  assert.equal(await manager.available(), true);
+  await manager.open();
+  assert.deepEqual(calls.at(-1), ['spawn', '/usr/local/bin/ming-sca-account', [],
+    {shell: false, detached: true, stdio: 'ignore'}]);
+  assert(detached);
+  for (const bad of [{...info, uid: 1000}, {...info, mode: 0o777}, {...info, isFile: () => false}]) {
+    const unsafe = createSystemAccountManager({platform: 'linux', inspect: async () => bad, launch: assert.fail});
+    assert.equal(await unsafe.available(), false);
+    await assert.rejects(unsafe.open());
+  }
+  assert.equal(await createSystemAccountManager({platform: 'darwin', inspect: async () => info}).available(), false);
+});
+
+test('fast shared account status requests no model metadata and drops private fields', async t => {
+  const rr = '0123456789abcdef'.repeat(2);
+  const server = http.createServer((req,res) => {
+    assert.equal(req.method,'GET');
+    assert.equal(req.url,'/account?status=1');
+    assert.equal(req.headers.authorization,undefined);
+    res.end(JSON.stringify({loggedIn:true,username:'测试',sessionRevision:rr,token:'secret',usage:{private:'drop'}}));
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const connect = async signal => net.createConnection({host:'127.0.0.1',port:server.address().port,signal});
+  assert.deepEqual(await createScaAccount({connect}).getAccountStatus(),
+    {loggedIn:true,username:'测试',sessionRevision:rr});
+});

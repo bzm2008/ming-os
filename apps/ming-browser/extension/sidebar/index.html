@@ -67,7 +67,7 @@
     </section>
     <textarea id="question" rows="3" maxlength="2000" required placeholder="例如：这篇文章最重要的结论是什么？"></textarea>
     <button id="read-selection" type="button">用选中的内容提问</button>
-    <label class="option"><input type="checkbox" id="screenshot"> 视觉对话：附上当前网页截图</label>
+    <p class="scope-note" id="vision-status">截图理解暂未接入 Scallion，本版不会采集或发送网页截图。</p>
     <label class="option"><input type="checkbox" id="fields"> 建议填写空白文本框</label>
     <details class="search-assist" id="search-tools">
       <summary>和若蘅一起搜索</summary>
@@ -84,7 +84,7 @@
       <button id="send" type="submit" aria-describedby="privacy">发送问题</button>
       <button id="cancel" type="button" aria-label="取消请求" hidden>取消</button>
     </div>
-    <p id="privacy">发送后，问题和网页内容（划词模式下仅附所选文字）会交给系统 AI 服务处理：默认使用 SiliconCloud（硅基流动），显式开启的本机测试模式仅发往当前设备。请勿发送私人信息。</p>
+    <p id="privacy">发送后，问题和网页内容会交给统一的 Scallion 账户处理。划词只附所选文字；不发送截图。若未登录，请在 Ming 设置登录，无需在浏览器重复登录。请勿发送私人信息。</p>
     <p id="status" role="status" aria-atomic="true" data-state="idle"></p>
   </form>
 </body>

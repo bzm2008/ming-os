@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('mingChat', {
   getModel: sessionId => ipcRenderer.invoke('ming-chat:model-get', sessionId),
   setModel: (sessionId, modelId) => ipcRenderer.invoke('ming-chat:model-set', sessionId, modelId),
   getAccount: options => ipcRenderer.invoke('ming-chat:account', options),
+  openSystemAccount: () => ipcRenderer.invoke('ming-chat:account-system-open'),
   startLogin: () => ipcRenderer.invoke('ming-chat:login-start'),
   openLogin: () => ipcRenderer.invoke('ming-chat:login-open'),
   pollLogin: () => ipcRenderer.invoke('ming-chat:login-poll'),

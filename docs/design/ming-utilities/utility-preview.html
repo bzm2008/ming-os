@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ming OS 小应用组件稿</title><style data-od-inline-asset="tokens.css">
+:root{--ink:#18382f;--accent:#17664f;--sage:#e8f2ec;--surface:#fcfefd;--line:#cadbd1;--muted:#526b60;--radius:14px;--focus:#347c67}
+@media(prefers-color-scheme:dark){:root{--ink:#e5f4ea;--accent:#9cd5b9;--sage:#24372f;--surface:#152820;--line:#466357;--muted:#a5c7b8;--focus:#86c7a8}}
+
+</style><style>
+*{box-sizing:border-box}body{margin:0;background:var(--sage);color:var(--ink);font:16px/1.5 system-ui,sans-serif;padding:5vw}h1, h2,p{margin:0}
+h1{font-size:clamp(27px,4vw,51px);letter-spacing:-.025em}.note{color:var(--muted);margin:.6rem 0 2rem}.shell{display:grid;grid-template-columns:minmax(230px,.7fr) minmax(300px,1.3fr);gap:24px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;padding:18px;min-width:0}
+.header{display:flex;justify-content:space-between;align-items:center;margin-bottom:15px;gap:12px}.tag{font-size:.78rem;color:var(--muted);letter-spacing:.06em}
+output{display:block;text-align:right;padding:20px 12px;background:var(--sage);border-radius:var(--radius);font-size:2.2rem;font-variant-numeric:tabular-nums}
+output small{display:block;color:var(--muted);font-size:.9rem}.pad{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:14px}.key,.path,.tab{border:1px solid var(--line);border-radius:10px;padding:8px;text-align:center}.key.accent{background:var(--accent);color:var(--surface)}
+.path{display:flex;justify-content:space-between;color:var(--muted);text-align:left;font-size:.84rem}.nav{display:grid;grid-template-columns:110px 1fr;gap:12px;margin-top:16px}aside{border-right:1px solid var(--line);padding-right:10px}.tab{display:block;margin-bottom:8px;font-size:.85rem;text-align:left;border-color:transparent}.tab.on{background:var(--sage)}ul{padding:0;list-style:none;margin:0}li{border-bottom:1px solid var(--line);padding:12px 5px}li small{color:var(--muted);float:right}
+footer{margin-top:28px;color:var(--muted);font-size:.83rem}@media(max-width:710px){.shell{grid-template-columns:1fr}.nav{grid-template-columns:95px 1fr}}
+</style></head><body>
+<div class="tag">MING OS / 设计组件</div><h1>原生小应用</h1><p class="note">常用功能放在手边，不靠额外后台服务。</p>
+<main class="shell">
+<section class="card"><div class="header"><h2>铭算计算器</h2><span class="tag">日常计算</span></div><output><small>128 × 0.85</small>108.8</output><div class="pad" aria-label="键盘视觉示例"><span class="key">C</span><span class="key">⌫</span><span class="key">%</span><span class="key">÷</span><span class="key">7</span><span class="key">8</span><span class="key">9</span><span class="key">×</span><span class="key">4</span><span class="key">5</span><span class="key">6</span><span class="key">−</span><span class="key">1</span><span class="key">2</span><span class="key">3</span><span class="key">＋</span><span class="key">±</span><span class="key">0</span><span class="key">.</span><span class="key accent">＝</span></div></section>
+<section class="card"><div class="header"><h2>Ming 文件</h2><span class="tag">本地工作空间</span></div><div class="path"><span>主文件夹 › 文档</span><span>查找或输入路径</span></div><div class="nav"><aside aria-label="位置示例"><span class="tab">主文件夹</span><span class="tab on">文档</span><span class="tab">下载</span><span class="tab">废纸篓</span></aside><ul><li>项目资料 <small>文件夹</small></li><li>春日市集.docx <small>文档</small></li><li>演示.pptx <small>演示稿</small></li><li>记录.xlsx <small>电子表格</small></li></ul></div></section>
+</main><footer>组件设计稿 · 无脚本、无设备访问。真实交互由本地 GTK 应用提供。</footer></body></html>

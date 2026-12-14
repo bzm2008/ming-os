@@ -283,6 +283,7 @@ assert_source_tree_has_no_symlinks() {
         "${SCRIPT_DIR}/scripts"
         "${SCRIPT_DIR}/apps/ming-browser"
         "${SCRIPT_DIR}/apps/ming-recorder"
+        "${SCRIPT_DIR}/apps/ming-calculator"
         "${SCRIPT_DIR}/apps/ming-agent"
         "${SCRIPT_DIR}/system/ming-ai"
         "${SCRIPT_DIR}/system/ming-sentinel"
@@ -377,7 +378,7 @@ build_inputs_sha256() {
         return 1
     fi
     if ! find "${MODULES_DIR}" "${CONFIG_DIR}" "${SCRIPT_DIR}/assets" \
-        "${SCRIPT_DIR}/apps/ming-browser" "${SCRIPT_DIR}/apps/ming-recorder" "${SCRIPT_DIR}/apps/ming-agent" "${SCRIPT_DIR}/system/ming-ai" \
+        "${SCRIPT_DIR}/apps/ming-browser" "${SCRIPT_DIR}/apps/ming-recorder" "${SCRIPT_DIR}/apps/ming-calculator" "${SCRIPT_DIR}/apps/ming-agent" "${SCRIPT_DIR}/system/ming-ai" \
         "${SCRIPT_DIR}/system/ming-sentinel" \
         \( -name __pycache__ -o -name .pytest_cache -o \
         -path "${SCRIPT_DIR}/apps/ming-agent/node_modules" -o \
@@ -1113,7 +1114,7 @@ prepare_chroot_scripts() {
             "${SCRIPT_DIR}/assets/" "${CHROOT_DIR}/tmp/ming-build/assets/"
     fi
     local browser_input
-    for browser_input in apps/ming-browser apps/ming-recorder system/ming-ai system/ming-sentinel; do
+    for browser_input in apps/ming-browser apps/ming-recorder apps/ming-calculator system/ming-ai system/ming-sentinel; do
         mkdir -p "${CHROOT_DIR}/tmp/ming-build/${browser_input}" || return 1
         rsync -a --delete \
             --exclude='__pycache__/' --exclude='.pytest_cache/' --exclude='*.pyc' --exclude='*.pyo' \

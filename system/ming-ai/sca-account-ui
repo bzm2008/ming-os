@@ -1,0 +1,495 @@
+#!/usr/bin/python3
+"""Ming OS account window. The session broker, not this UI, holds credentials."""
+import argparse
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import stat
+import struct
+import subprocess
+import threading
+import time
+import unicodedata
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+ACTIVATE = ("/usr/bin/gdbus", "call", "--session", "--dest", "os.ming.AI1",
+            "--object-path", "/os/ming/AI1", "--method", "os.ming.AI1.InitializeSCA")
+ACCOUNT_STATUS = "/account?status=1"
+ROUTES = {("GET", ACCOUNT_STATUS), ("POST", "/login/start"),
+          ("POST", "/login/poll"), ("POST", "/logout")}
+ERRORS = {
+    "auth": "尚未登录。",
+    "expired": "登录已过期，请重新登录。",
+    "offline": "暂时无法连接 Scallion，请检查网络后重试。",
+    "keyring": "系统密钥环不可用。请解锁桌面会话或密钥环后重试。",
+    "busy": "系统账户服务正忙，请稍后重试。",
+    "quota": "授权请求过于频繁，请稍后重试。",
+    "denied": "Scallion 未批准本次授权。",
+    "timeout": "Scallion 响应超时，请检查网络后重试。",
+    "broker_unavailable": "无法连接系统账户服务。请在 Ming OS 桌面会话中重试。",
+    "server": "Scallion 返回了无效响应，请稍后重试。",
+    "not_found": "系统账户服务版本过旧，请先更新 Ming OS 系统组件。",
+}
+
+
+class AccountError(RuntimeError):
+    pass
+
+
+def error_message(code, fallback="系统账户操作未完成，请稍后重试。"):
+    return ERRORS.get(code, fallback) if isinstance(code, str) else fallback
+
+
+class UnixConnection(http.client.HTTPConnection):
+    def __init__(self, path, timeout):
+        super().__init__("localhost", timeout=timeout)
+        self.path = path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            self.sock.settimeout(self.timeout)
+            self.sock.connect(str(self.path))
+            if hasattr(socket, "SO_PEERCRED"):
+                _, uid, _ = struct.unpack("3i", self.sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+                if uid != os.getuid():
+                    raise AccountError("系统账户服务的会话身份不正确。")
+        except BaseException:
+            self.sock.close()
+            self.sock = None
+            raise
+
+
+def verify_private(path, mode, kind):
+    meta = path.lstat()
+    if meta.st_uid != os.getuid() or stat.S_IMODE(meta.st_mode) != mode or not kind(meta.st_mode):
+        raise AccountError("系统账户服务的本地访问权限不正确。")
+
+
+def request(method, route, data=None, *, timeout=20):
+    """Use fixed account routes over the owned private Unix socket; never proxy."""
+    if (method, route) not in ROUTES:
+        raise AccountError("不支持此账户操作。")
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if not runtime or not Path(runtime).is_absolute():
+        raise AccountError(ERRORS["broker_unavailable"])
+    base = Path(runtime)
+    directory = base / "ming-ai"
+    path = directory / "sca.sock"
+
+    def connect():
+        verify_private(directory, 0o700, stat.S_ISDIR)
+        verify_private(path, 0o600, stat.S_ISSOCK)
+        conn = UnixConnection(path, timeout)
+        conn.connect()
+        return conn
+
+    try:
+        verify_private(base, 0o700, stat.S_ISDIR)
+        try:
+            conn = connect()
+        except (FileNotFoundError, ConnectionRefusedError):
+            # Only retry connection setup; never re-issue an HTTP mutation.
+            activated = subprocess.run(ACTIVATE, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL, timeout=10, check=False)
+            if activated.returncode:
+                raise AccountError(ERRORS["broker_unavailable"])
+            conn = connect()
+        try:
+            payload = {} if data is None else {"body": json.dumps(data, ensure_ascii=False).encode("utf-8"),
+                                               "headers": {"Content-Type": "application/json"}}
+            conn.request(method, route, **payload)
+            response = conn.getresponse()
+            body = response.read(256 * 1024 + 1)
+            if len(body) > 256 * 1024:
+                raise AccountError(ERRORS["server"])
+            result = json.loads(body)
+            if not isinstance(result, dict):
+                raise AccountError(ERRORS["server"])
+            if not 200 <= response.status < 300:
+                error = result.get("error")
+                raise AccountError(error_message(error.get("code") if isinstance(error, dict) else error))
+            return result
+        finally:
+            conn.close()
+    except (OSError, ValueError, RecursionError, http.client.HTTPException, subprocess.TimeoutExpired):
+        raise AccountError(ERRORS["broker_unavailable"]) from None
+
+
+def safe_label(value):
+    if not isinstance(value, str) or not 1 <= len(value) <= 128:
+        return None
+    if any(unicodedata.category(c).startswith("C") for c in value):
+        return None
+    return value.strip() or None
+
+
+def account_status(transport=request):
+    data = transport("GET", ACCOUNT_STATUS, timeout=12)
+    if type(data.get("loggedIn")) is not bool:
+        raise AccountError(ERRORS["server"])
+    known = data.get("error")
+    result = {"loggedIn": data["loggedIn"]}
+    if data["loggedIn"]:
+        name = safe_label(data.get("username"))
+        if name:
+            result["username"] = name
+    if known is not None:
+        result["message"] = error_message(known)
+        if isinstance(known, str) and known in ERRORS:
+            result["error"] = known
+    return result
+
+
+@dataclass(frozen=True, repr=False)
+class LoginProof:
+    url: str
+    device_code: str
+    user_code: str
+    interval: int
+    expires_in: int
+
+
+def login_proof(data):
+    value = data.get("verificationUrl")
+    try:
+        if (not isinstance(value, str) or not 1 <= len(value) <= 2048
+                or not value.startswith("https://sca-hub.cn/") or "\\" in value
+                or any(c.isspace() or unicodedata.category(c).startswith("C") for c in value)
+                or re.search(r"%(?:0[0-9a-f]|1[0-9a-f]|7f|5c)", value, re.IGNORECASE)):
+            raise ValueError
+        parsed = urlsplit(value)
+        if (parsed.scheme != "https" or parsed.netloc != "sca-hub.cn"
+                or not parsed.path.startswith("/") or parsed.path.startswith("//")):
+            raise ValueError
+    except ValueError:
+        raise AccountError("授权地址不是 Scallion 官方 HTTPS 地址，未打开网页。") from None
+    code, user = data.get("deviceCode"), data.get("userCode")
+    interval, expires = data.get("interval"), data.get("expiresIn")
+    if (not isinstance(code, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", code)
+            or not isinstance(user, str) or not re.fullmatch(r"[a-zA-Z0-9-]{1,32}", user)
+            or type(interval) is not int or not 1 <= interval <= 60
+            or type(expires) is not int or not 1 <= expires <= 900):
+        raise AccountError("Scallion 返回了无效的设备授权信息。")
+    return LoginProof(value, code, user, interval, expires)
+
+
+def poll(transport, proof, deadline, cancelled, *, clock=time.monotonic):
+    delay = proof.interval
+    while not cancelled.wait(max(0, min(delay, deadline - clock()))):
+        if clock() >= deadline:
+            return "expired"
+        if cancelled.is_set():
+            return "cancelled"
+        result = transport("POST", "/login/poll", {"deviceCode": proof.device_code}, timeout=30)
+        status = result.get("status")
+        if status in ("approved", "denied", "expired"):
+            return status
+        if status == "slow_down":
+            delay = min(60, delay + max(2, proof.interval))
+        elif status != "pending":
+            raise AccountError(ERRORS["server"])
+    return "cancelled"
+
+
+def build_app(transport=request, browser_open=None):
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
+    from gi.repository import Gdk, Gio, GLib, Gtk, Pango
+
+    if browser_open is None:
+        def browser_open(uri):
+            return Gio.AppInfo.launch_default_for_uri(uri, None)
+
+    def text(value, style=None):
+        label = Gtk.Label(label=value, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
+        if style:
+            label.add_css_class(style)
+        return label
+
+    class AccountWindow(Gtk.ApplicationWindow):
+        def __init__(self, application):
+            super().__init__(application=application, title="Ming 设置 · Scallion 账户")
+            self.set_default_size(510, 600)
+            self.phase = "checking"
+            self.logged = None
+            self.cancelled = None
+            self.closed = False
+            self.proof = None
+            self.deadline = 0
+            self.timer = None
+            self.connect("close-request", self.close_window)
+
+            header = Gtk.HeaderBar(title_widget=Gtk.Label(label="Ming 设置"))
+            self.set_titlebar(header)
+            scroller = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
+            self.set_child(scroller)
+            root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+            root.add_css_class("sca-shell")
+            scroller.set_child(root)
+            root.append(text("MING OS  /  账户", "sca-overline"))
+            root.append(text("Scallion 账户", "sca-title"))
+            root.append(text("一次登录，可在支持的 Ming 应用中使用 Scallion AI。", "sca-muted"))
+
+            status_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
+            status_card.add_css_class("sca-card")
+            status_card.append(text("系统登录状态", "sca-section"))
+            self.status = text("正在检查…", "sca-status")
+            status_card.append(self.status)
+            self.detail = text("", "sca-muted")
+            status_card.append(self.detail)
+            self.spinner = Gtk.Spinner(halign=Gtk.Align.START)
+            status_card.append(self.spinner)
+            root.append(status_card)
+
+            self.device_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, visible=False)
+            self.device_card.add_css_class("sca-card")
+            self.device_card.append(text("设备授权", "sca-section"))
+            self.device_card.append(text("只在 sca-hub.cn 确认授权；若网页要求，请输入下方设备码。", "sca-muted"))
+            self.user_code = text("", "sca-code")
+            self.user_code.set_selectable(True)
+            self.user_code.update_property([Gtk.AccessibleProperty.LABEL], ["网页授权设备码"])
+            self.device_card.append(self.user_code)
+            self.countdown = text("", "sca-muted")
+            self.device_card.append(self.countdown)
+
+
+            actions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=8, row_spacing=8,
+                                  max_children_per_line=3)
+            self.login = self.button(actions, "开始登录", self.start)
+            self.login.add_css_class("suggested-action")
+            self.open_site = self.button(actions, "打开 Scallion 网页", self.open_authorization)
+            self.open_site.add_css_class("suggested-action")
+            self.cancel_button = self.button(actions, "取消授权", self.cancel)
+            self.logout = self.button(actions, "退出登录", self.confirm_logout)
+            self.refresh_button = self.button(actions, "刷新状态", lambda *_: self.refresh())
+            root.append(actions)
+            root.append(self.device_card)
+            root.append(text("登录凭据由系统密钥环管理。不会修改本机 Linux 账户、密码或本地文件。", "sca-muted"))
+
+            css = Gtk.CssProvider()
+            css.load_from_string(CSS)
+            Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css,
+                                                       Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+            self.refresh()
+
+        @staticmethod
+        def button(container, label, callback):
+            button = Gtk.Button(label=label)
+            container.append(button)
+            button.connect("clicked", callback)
+            return button
+
+        def sync(self):
+            idle = self.phase == "idle"
+            for button, enabled in [(self.login, idle and self.logged is False),
+                                    (self.open_site, self.phase in ("ready", "polling")),
+                                    (self.cancel_button, self.phase in ("preparing", "ready", "polling")),
+                                    (self.logout, idle and self.logged is True), (self.refresh_button, idle)]:
+                button.get_parent().set_visible(enabled)
+                button.set_sensitive(enabled)
+            active = self.phase in ("checking", "preparing", "polling", "cancelling", "logout")
+            self.spinner.set_spinning(active)
+            self.spinner.set_visible(active)
+            self.device_card.set_visible(self.proof is not None and self.phase in ("ready", "polling"))
+
+        def state(self, phase, status, detail=""):
+            self.phase = phase
+            self.status.set_text(status)
+            self.detail.set_text(detail)
+            self.detail.set_visible(bool(detail))
+            self.sync()
+
+        def work(self, fn, done):
+            def worker():
+                try:
+                    data, error = fn(), None
+                except AccountError as exc:
+                    data, error = None, str(exc)
+                except Exception:
+                    data, error = None, "无法完成系统账户操作，请稍后重试。"
+                GLib.idle_add(finish, data, error)
+
+            def finish(data, error):
+                if not self.closed:
+                    done(data, error)
+                return GLib.SOURCE_REMOVE
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        def refresh(self, note=""):
+            self.state("checking", "正在检查…")
+            def done(data, error):
+                if error:
+                    self.logged = None
+                    self.state("idle", "无法读取登录状态", error)
+                    return
+                self.logged = data["loggedIn"]
+                if not self.logged and data.get("error") in ("keyring", "broker_unavailable", "not_found"):
+                    self.logged = None
+                    self.state("idle", "无法读取登录状态", data["message"])
+                    return
+                title = "已登录" if self.logged else "登录已过期" if data.get("error") == "expired" else "未登录"
+                if self.logged and data.get("username"):
+                    title += "：" + data["username"]
+                self.state("idle", title, " ".join(x for x in (note, data.get("message")) if x))
+            self.work(lambda: account_status(transport), done)
+
+        def start(self, *_):
+            if self.phase != "idle" or self.logged is not False:
+                return
+            self.cancelled = threading.Event()
+            self.state("preparing", "正在准备授权…", "暂未打开网页。")
+            def prepared(proof, error):
+                if self.cancelled.is_set():
+                    self.finish_flow("已取消授权。")
+                elif error:
+                    self.finish_flow(error)
+                else:
+                    self.proof = proof
+                    self.deadline = time.monotonic() + proof.expires_in
+                    self.user_code.set_text(proof.user_code)
+                    self.state("ready", "等待打开网页", "打开网页后，再请你确认登录。")
+                    self.tick()
+                    self.timer = GLib.timeout_add_seconds(1, self.tick)
+            self.work(lambda: login_proof(transport("POST", "/login/start", timeout=15)), prepared)
+
+        def tick(self):
+            remaining = max(0, int(self.deadline - time.monotonic() + .999))
+            self.countdown.set_text(f"授权剩余 {remaining // 60}:{remaining % 60:02d}")
+            if not remaining and self.phase == "ready":
+                self.timer = None
+                self.finish_flow("授权已过期，请重新登录。")
+                return GLib.SOURCE_REMOVE
+            return GLib.SOURCE_CONTINUE
+
+        def open_authorization(self, *_):
+            if self.phase not in ("ready", "polling") or self.proof is None:
+                return
+            if time.monotonic() >= self.deadline:
+                if self.phase == "ready":
+                    self.finish_flow("授权已过期，请重新登录。")
+                return
+            try:
+                if not browser_open(self.proof.url):
+                    raise RuntimeError
+            except (GLib.Error, RuntimeError):
+                self.detail.set_text("无法打开默认浏览器，请检查浏览器设置后重试。")
+                self.detail.set_visible(True)
+                return
+            if self.phase == "polling":
+                return
+            self.state("polling", "等待网页确认", "返回此窗口即可查看结果，可随时取消。")
+            proof, deadline, cancelled = self.proof, self.deadline, self.cancelled
+            def completed(result, error):
+                if result == "approved":
+                    # An approval that reached the broker can persist even if UI cancelled meanwhile.
+                    self.finish_flow("")
+                    self.refresh("网页已批准授权。")
+                elif cancelled.is_set():
+                    self.finish_flow("")
+                    self.refresh("已停止等待授权。")
+                elif error:
+                    self.finish_flow(error)
+                else:
+                    self.finish_flow("授权未获批准。" if result == "denied" else "授权已过期，请重新登录。")
+            self.work(lambda: poll(transport, proof, deadline, cancelled), completed)
+
+        def finish_flow(self, detail):
+            if self.timer is not None:
+                GLib.source_remove(self.timer)
+                self.timer = None
+            self.proof = None
+            self.user_code.set_text("")
+            self.countdown.set_text("")
+            self.cancelled = None
+            self.state("idle", "未登录", detail)
+
+        def cancel(self, *_):
+            if self.phase not in ("preparing", "ready", "polling"):
+                return
+            self.cancelled.set()
+            if self.phase == "ready":
+                self.finish_flow("已取消授权。没有打开网页。")
+            else:
+                self.state("cancelling", "正在停止等待…")
+
+        def confirm_logout(self, *_):
+            if self.phase != "idle" or self.logged is not True:
+                return
+            dialog = Gtk.AlertDialog(
+                message="退出此设备的 Scallion 登录？",
+                detail="共用此登录的 Ming 应用将不能发起新的云端请求。本机密码和本地文件不受影响。",
+                buttons=["取消", "退出登录"], cancel_button=0, default_button=0,
+            )
+            def chosen(source, result):
+                try:
+                    if not self.closed and source.choose_finish(result) == 1:
+                        self.end()
+                except GLib.Error:
+                    pass
+            dialog.choose(self, None, chosen)
+
+        def end(self):
+            if self.phase != "idle" or self.logged is not True:
+                return
+            self.state("logout", "正在退出登录…")
+            def removed(data, error):
+                if error or data.get("loggedIn") is not False:
+                    self.refresh(error or "无法确认退出。")
+                else:
+                    self.refresh("已退出此设备的 Scallion 登录。")
+            self.work(lambda: transport("POST", "/logout", timeout=55), removed)
+
+        def close_window(self, *_):
+            self.closed = True
+            if self.cancelled is not None:
+                self.cancelled.set()
+            if self.timer is not None:
+                GLib.source_remove(self.timer)
+                self.timer = None
+            self.proof = None
+            return False
+
+    application = Gtk.Application(application_id="os.ming.ScallionAccount")
+    def activate(app):
+        window = app.get_active_window() or AccountWindow(app)
+        window.present()
+    application.connect("activate", activate)
+    return application
+
+
+CSS = """
+.sca-shell {padding: 24px;}
+.sca-overline {font-weight: 750; letter-spacing: 1px; color: #24765e;}
+.sca-title {font-size: 28px; font-weight: 800;}
+.sca-card {padding: 14px; border: 1px solid alpha(currentColor, .22); border-radius: 12px;}
+.sca-section {font-size: 14px; font-weight: 750;}
+.sca-status {font-size: 16px; font-weight: 750;}
+.sca-muted {opacity: .83;}
+.sca-code {font-family: monospace; font-size: 24px; font-weight: 800; letter-spacing: 2px;}
+.sca-shell button.suggested-action {background: #176346; color: #ffffff;}
+"""
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Ming OS Scallion 系统账户")
+    parser.add_argument("--status", action="store_true", help="只读取本机登录状态（JSON）")
+    args = parser.parse_args(argv)
+    if args.status:
+        try:
+            print(json.dumps(account_status(), ensure_ascii=False))
+        except AccountError as exc:
+            print(json.dumps({"message": str(exc)}, ensure_ascii=False))
+            return 1
+        return 0
+    return build_app().run([])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

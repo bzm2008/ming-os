@@ -51,6 +51,7 @@ TOKENS = load_ui_tokens()
 USER = getpass.getuser()
 HOME = os.path.expanduser("~")
 SETTINGS_BACKEND = "/usr/local/lib/ming-os/ming-settings-backend"
+SCA_ACCOUNT_MANAGER = "/usr/local/bin/ming-sca-account"
 TOKENS_GENERATOR = "/usr/local/bin/ming-tokens-gen"
 TIME_SYNC_HELPER = "/usr/local/sbin/ming-time-sync"
 DISPLAY_CONTROL_HELPER = "/usr/local/bin/ming-display-control"
@@ -1592,21 +1593,57 @@ class MingSettings(Adw.ApplicationWindow):
         box.append(grp)
 
         sca = Adw.PreferencesGroup(title="Scallion 账户",
-                                   description="登录一次即可在支持的 Ming 应用中使用 Scallion AI。")
-        manager = "/usr/bin/papyrus-sca-account"
+                                   description="登录一次即可在支持的 Ming 应用中使用 Scallion AI。不会修改本机账户或密码。")
         manage = Gtk.Button(label="管理 Scallion 登录")
-        if os.path.isfile(manager) and os.access(manager, os.X_OK):
+        manager_available = os.path.isfile(SCA_ACCOUNT_MANAGER) and os.access(SCA_ACCOUNT_MANAGER, os.X_OK)
+        subtitle = ("正在读取本机登录状态…" if manager_available else
+                    "系统账户组件未安装，请从系统更新安装或修复。")
+        status_row = self.button_row("Scallion 主站", subtitle, manage)
+        sca.add(status_row)
+        manage.set_sensitive(manager_available)
+        if manager_available:
+            pending = False
+
+            def refresh_status(*_):
+                nonlocal pending
+                if pending or not sc.get_mapped():
+                    return
+                pending = True
+
+                def done(rc, output, _error):
+                    nonlocal pending
+                    pending = False
+                    try:
+                        result = json.loads(output)
+                        if not isinstance(result, dict):
+                            raise ValueError
+                        message = result.get("message", "")
+                        if not isinstance(message, str):
+                            raise ValueError
+                        if rc == 0 and result.get("loggedIn") is True:
+                            name = result.get("username")
+                            text = "已登录" + ("：" + name if isinstance(name, str) and name else "。")
+                        elif rc == 0 and result.get("loggedIn") is False and not message:
+                            text = "未登录。"
+                        else:
+                            text = ""
+                        status_row.set_subtitle(" ".join(part for part in (text, message) if part)
+                                                or "无法读取本机登录状态。")
+                    except (ValueError, RecursionError):
+                        status_row.set_subtitle("无法读取本机登录状态。")
+                    return GLib.SOURCE_REMOVE
+
+                run_capture_async([SCA_ACCOUNT_MANAGER, "--status"], timeout=25, on_done=done)
+
             def open_sca_account(_button):
                 try:
-                    Gio.Subprocess.new([manager], Gio.SubprocessFlags.NONE)
+                    Gio.Subprocess.new([SCA_ACCOUNT_MANAGER], Gio.SubprocessFlags.NONE)
                 except GLib.Error:
                     self.toast("无法打开 Scallion 登录窗口。")
+
+            sc.connect("map", refresh_status)
+            self.connect("notify::is-active", lambda win, _prop: refresh_status() if win.is_active() else None)
             manage.connect("clicked", open_sca_account)
-            subtitle = "使用系统密钥环；不影响本机登录密码。"
-        else:
-            manage.set_sensitive(False)
-            subtitle = "安装 Papyrus 工作台试验包后，即可从这里管理登录。"
-        sca.add(self.button_row("Scallion 主站", subtitle, manage))
         box.append(sca)
 
         pw_grp = Adw.PreferencesGroup(title="重设登录密码",

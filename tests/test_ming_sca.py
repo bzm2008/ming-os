@@ -740,3 +740,96 @@ def test_production_compatible_device_route_and_plan_models():
             assert profile["models"][1] == {"id": "example/model", "name": "Example", "available": False, "contextTokens": 120000}
 
     asyncio.run(run())
+
+
+
+@asynccontextmanager
+async def fixture_core(upstream_handler):
+    """Exercise real HTTP handlers in a test-only loopback fixture, not the OS socket."""
+    upstream = web.ServerRunner(web.Server(upstream_handler), access_log=None)
+    await upstream.setup()
+    server = web.TCPSite(upstream, "127.0.0.1", 0)
+    await server.start()
+    with tempfile.TemporaryDirectory() as root:
+        keyring = Keyring()
+        origin = "http://127.0.0.1:%d" % upstream.addresses[0][1]
+        broker = ScaBroker(root, keyring=keyring, request_upstream=lambda client, method, path, **kw:
+                           client.request(method, origin + path, **kw))
+        async with aiohttp.ClientSession(trust_env=False) as service_client:
+            broker.client = service_client
+            runner = web.ServerRunner(web.Server(broker.handle), access_log=None)
+            await runner.setup()
+            try:
+                synthetic = web.TCPSite(runner, "127.0.0.1", 0)
+                await synthetic.start()
+                local = "http://127.0.0.1:%d" % runner.addresses[0][1]
+                async with aiohttp.ClientSession(base_url=local, trust_env=False) as client:
+                    yield broker, client, keyring
+            finally:
+                await runner.cleanup()
+                await broker.cancel_lookup()
+        await upstream.cleanup()
+
+
+def test_shared_status_only_reads_keyring_and_rejects_old_credential_after_signout():
+    async def run():
+        private = token(time.time() + 300)
+        calls = []
+
+        async def upstream(req):
+            calls.append((req.method, req.path))
+            if req.path == DEVICE:
+                return web.json_response(dict(deviceCode=CODE, userCode="AB3DEF", expiresIn=300, interval=1,
+                    verificationUrl=f"https://sca-hub.cn/device/authorize?device={CODE}"))
+            if req.path == f"{DEVICE}/{CODE}":
+                return web.json_response(dict(status="approved", token=private, user={"username": "同一账号"}))
+            if req.path == MODEL_API + "/chat/completions":
+                assert req.headers["Authorization"] == "Bearer " + private
+                return web.json_response({"choices": [{"message": {"content": "模拟回复"}}]})
+            raise AssertionError("unexpected upstream operation")
+
+        async with fixture_core(upstream) as (_broker, client, _keyring):
+            assert await document(client, "GET", "/account?status=1") == (200, {"loggedIn": False})
+            assert calls == []
+            assert (await document(client, "POST", "/login/start"))[1]["deviceCode"] == CODE
+            assert (await document(client, "POST", "/login/poll", json={"deviceCode": CODE}))[1]["status"] == "approved"
+            for _ in range(3):  # Settings, Ming Tea, Papyrus can read the same local session.
+                async with client.get("/account?status=1") as response:
+                    status = await response.json()
+                    assert response.headers["Cache-Control"] == "no-store"
+                    assert set(status) == {"loggedIn", "username", "sessionRevision"}
+                    assert status["username"] == "同一账号" and status["loggedIn"]
+                    assert len(status["sessionRevision"]) == 32 and private not in json.dumps(status)
+            assert calls == [("POST", DEVICE), ("GET", f"{DEVICE}/{CODE}")]
+            payload = {"model": "auto", "messages": [{"role": "user", "content": "样例"}]}
+            assert (await document(client, "POST", "/v1/chat/completions", json=payload))[1]["choices"]
+            await document(client, "POST", "/logout")
+            assert await document(client, "GET", "/account?status=1") == (200, {"loggedIn": False})
+            probe = await document(client, "POST", "/v1/chat/completions", json=payload)
+            assert probe[0] == 401 and probe[1]["error"]["code"] == "auth"
+            assert len(calls) == 3
+
+    asyncio.run(run())
+
+
+def test_status_does_not_report_stale_metadata_on_concurrent_sign_out():
+    async def run():
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def upstream(req):
+            entered.set()
+            await release.wait()
+            if req.path.endswith("/models"):
+                return web.json_response({"data": [{"id": "prior-account-only"}]})
+            return web.json_response({"used": 123})
+
+        async with fixture_core(upstream) as (_broker, client, keyring):
+            keyring.entry = {"token": token(time.time() + 300), "username": "previous"}
+            pending = asyncio.create_task(document(client, "GET", "/account?refresh=1"))
+            await asyncio.wait_for(entered.wait(), 2)
+            assert await document(client, "POST", "/logout") == (200, {"loggedIn": False})
+            release.set()
+            assert await asyncio.wait_for(pending, 3) == (200, {"loggedIn": False})
+
+    asyncio.run(run())

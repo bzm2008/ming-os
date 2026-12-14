@@ -1,5 +1,8 @@
+import json
+import os
+import stat
 import subprocess
-import time
+import tempfile
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -7,6 +10,11 @@ from .encoder import OutputFile, video_stats
 
 FPS = 30
 PROFILE = 'atsc_720p_30'
+PROJECT_SUFFIX = '.mingrec'
+MAX_PROJECT_BYTES = 512 * 1024
+MAX_CLIPS = 256
+MAX_HISTORY = 32
+MAX_FRAMES = 24 * 60 * 60 * FPS
 
 
 @dataclass(frozen=True)
@@ -28,36 +36,189 @@ class Clip:
 class Timeline:
     def __init__(self):
         self.clips = []
+        self._undo = []
+        self._redo = []
+
+    def _apply(self, clips):
+        if clips == self.clips:
+            return
+        if len(clips) > MAX_CLIPS:
+            raise ValueError(f'时间线最多容纳 {MAX_CLIPS} 个片段。')
+        self._undo.append(tuple(self.clips))
+        del self._undo[:-MAX_HISTORY]
+        self._redo.clear()
+        self.clips[:] = clips
 
     def append(self, clip):
-        self.clips.append(clip)
+        self._apply([*self.clips, clip])
 
     def trim(self, index, start, end):
-        self.clips[index] = replace(self.clips[index], start=start, end=end)
+        clips = list(self.clips)
+        clips[index] = replace(clips[index], start=start, end=end)
+        self._apply(clips)
 
     def split(self, index, frame):
-        clip = self.clips[index]
-        self.clips[index:index + 1] = [replace(clip, end=frame), replace(clip, start=frame)]
+        if not 0 <= index < len(self.clips):
+            raise IndexError('片段索引超出范围。')
+        clips = list(self.clips)
+        clip = clips[index]
+        if not clip.start < frame < clip.end:
+            raise ValueError('拆分点必须位于所选片段内。')
+        clips[index:index + 1] = [replace(clip, end=frame), replace(clip, start=frame)]
+        self._apply(clips)
 
     def remove(self, index):
-        del self.clips[index]
+        clips = list(self.clips)
+        del clips[index]
+        self._apply(clips)
 
     def move(self, index, target):
         if not 0 <= index < len(self.clips) or not 0 <= target < len(self.clips):
-            raise IndexError('Clip index out of range.')
-        self.clips.insert(target, self.clips.pop(index))
+            raise IndexError('片段索引超出范围。')
+        clips = list(self.clips)
+        clips.insert(target, clips.pop(index))
+        self._apply(clips)
 
     @property
     def duration(self):
         return sum(clip.duration for clip in self.clips)
 
+    @property
+    def can_undo(self):
+        return bool(self._undo)
+
+    @property
+    def can_redo(self):
+        return bool(self._redo)
+
+    def undo(self):
+        if not self._undo:
+            return False
+        self._redo.append(tuple(self.clips))
+        self.clips[:] = self._undo.pop()
+        return True
+
+    def redo(self):
+        if not self._redo:
+            return False
+        self._undo.append(tuple(self.clips))
+        self.clips[:] = self._redo.pop()
+        return True
+
+    def save_project(self, destination):
+        if len(self.clips) > MAX_CLIPS:
+            raise ValueError(f'时间线最多容纳 {MAX_CLIPS} 个片段。')
+        path = Path(destination)
+        if path.suffix.lower() != PROJECT_SUFFIX:
+            raise ValueError(f'项目文件需要使用 {PROJECT_SUFFIX} 扩展名。')
+        source = []
+        for clip in self.clips:
+            actual = clip.path.resolve(strict=True)
+            if not actual.is_file() or clip.length > MAX_FRAMES:
+                raise ValueError('片段必须引用有效的本地视频，且源文件不能超过 24 小时。')
+            source.append({'path': str(actual), 'length': clip.length,
+                           'start': clip.start, 'end': clip.end})
+        raw = (json.dumps({'version': 1, 'fps': FPS, 'clips': source},
+                          ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+        if len(raw) > MAX_PROJECT_BYTES:
+            raise ValueError('项目文件超出大小限制。')
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=path.parent, prefix='.mingrec-',
+                                             delete=False) as handle:
+                temporary = Path(handle.name)
+                handle.write(raw)
+                handle.flush()
+                os.fsync(handle.fileno())
+            # Atomic publication, with no chance to replace an existing project.
+            os.link(temporary, path)
+        except FileExistsError as error:
+            raise FileExistsError('已有同名项目，请选一个新文件名。') from error
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+        return path
+
+    @classmethod
+    def load_project(cls, source):
+        path = Path(source)
+        if path.suffix.lower() != PROJECT_SUFFIX:
+            raise ValueError(f'只支持 {PROJECT_SUFFIX} 项目文件。')
+        # Reading a FIFO cannot block the UI. Only regular local project files are parsed.
+        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        with os.fdopen(descriptor, 'rb') as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise ValueError('项目必须是普通本地文件。')
+            raw = handle.read(MAX_PROJECT_BYTES + 1)
+        if len(raw) > MAX_PROJECT_BYTES:
+            raise ValueError('项目文件超出大小限制。')
+        try:
+            document = json.loads(raw)
+        except (ValueError, RecursionError) as error:
+            raise ValueError('项目格式无效。') from error
+        if (not isinstance(document, dict) or set(document) != {'version', 'fps', 'clips'}
+                or type(document['version']) is not int or document['version'] != 1
+                or type(document['fps']) is not int or document['fps'] != FPS
+                or not isinstance(document['clips'], list) or len(document['clips']) > MAX_CLIPS):
+            raise ValueError('项目版本、帧率或片段列表不受支持。')
+        result = cls()
+        for record in document['clips']:
+            if (not isinstance(record, dict) or set(record) != {'path', 'length', 'start', 'end'}
+                    or not isinstance(record['path'], str) or '\0' in record['path']
+                    or any(type(record[k]) is not int for k in ('length', 'start', 'end'))
+                    or not 0 < record['length'] <= MAX_FRAMES):
+                raise ValueError('项目的片段格式不正确。')
+            actual = Path(record['path'])
+            if not actual.is_absolute():
+                raise ValueError('片段必须引用本地绝对路径。')
+            if not actual.is_file():
+                raise FileNotFoundError(f'找不到片段：{actual.name}。请恢复原文件位置。')
+            result.clips.append(Clip(actual.resolve(strict=True), record['length'],
+                                     record['start'], record['end']))
+        return result
+
 
 EXPORT_SETTINGS = {
-    '.mp4': {'f': 'mp4', 'vcodec': 'libx264', 'preset': 'veryfast', 'crf': 20,
-             'acodec': 'aac', 'movflags': '+faststart'},
-    '.webm': {'f': 'webm', 'vcodec': 'libvpx-vp9', 'deadline': 'realtime',
-              'cpu-used': 4, 'vb': '2500k', 'acodec': 'libopus'},
+    '.mp4': ('h264', ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
+                      '-bf', '0', '-g', '60'], ['-c:a', 'aac', '-movflags', '+faststart']),
+    '.webm': ('vp9', ['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '4',
+                      '-b:v', '2500k', '-lag-in-frames', '0', '-g', '60'], ['-c:a', 'libopus']),
 }
+VIDEO_FILTER = ('fps=30,scale=1280:720:force_original_aspect_ratio=decrease:force_divisible_by=2,'
+                'pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1')
+
+
+def run_media(command, timeout):
+    try:
+        result = subprocess.run(command, check=False, capture_output=True, text=True,
+                                timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError('媒体处理超时，未发布不完整的文件。') from error
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip()[-1200:] or '媒体处理未完成。')
+    return result.stdout
+
+
+def has_audio(path):
+    streams = run_media(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file',
+                         '-select_streams', 'a:0', '-show_entries', 'stream=index',
+                         '-of', 'csv=p=0', '-i', str(path)], timeout=15)
+    return bool(streams.strip())
+
+
+def encode_segment(source, clip, target, video, audio):
+    start = f'{clip.start / FPS:.6f}'
+    duration = f'{clip.duration / FPS:.6f}'
+    args = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
+            '-filter_threads', '2', '-threads', '2', '-ss', start,
+            '-protocol_whitelist', 'file', '-i', str(source)]
+    if not audio:
+        args += ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo']
+    args += ['-map', '0:v:0', '-map', '0:a:0' if audio else '1:a:0',
+             '-t', duration, '-frames:v', str(clip.duration), '-vf', VIDEO_FILTER,
+             '-pix_fmt', 'yuv420p', '-threads:v', '2', *video,
+             '-af', 'apad', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', str(target)]
+    run_media(args, timeout=max(120, int(clip.duration / FPS * 10) + 60))
 
 
 class MltBackend:
@@ -108,37 +269,42 @@ class MltBackend:
         settings = EXPORT_SETTINGS.get(destination.suffix.lower())
         if settings is None:
             raise ValueError('Choose an MP4 or WebM output.')
-
-        with OutputFile(destination) as output:
-            playlist = self.playlist(clips)
-            self.render(playlist, output.path, settings)
+        expected_codec, video, audio = settings
+        # MLT defines the timeline's source frames. A bounded FFmpeg worker
+        # encodes one clip at a time: Debian MLT 7.30's direct AAC path can
+        # emit invalid audio and leave an audio-only MP4. Moving native work
+        # out of the UI process also contains encoder failures.
+        with OutputFile(destination, overwrite=False) as output, tempfile.TemporaryDirectory(
+                dir=destination.parent, prefix='.ming-edit-') as staging:
+            stage = Path(staging)
+            records = ['ffconcat version 1.0']
+            inspected = {}
+            for index, clip in enumerate(clips):
+                source = clip.path.resolve(strict=True)
+                if not source.is_file():
+                    raise ValueError(f'Invalid local source: {source.name}')
+                if source not in inspected:
+                    inspected[source] = (self.producer(source).get_length(), has_audio(source))
+                length, present = inspected[source]
+                if clip.end > length:
+                    raise ValueError(f'Source length changed: {source.name}')
+                relative = f'clip-{index:04d}.mkv'
+                encode_segment(source, clip, stage / relative, video, present)
+                records.extend((f'file {relative}', f'duration {clip.duration / FPS:.9f}'))
+            manifest = stage / 'clips.ffconcat'
+            manifest.write_text('\n'.join(records) + '\n', encoding='ascii')
+            frames = sum(clip.duration for clip in clips)
+            run_media(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
+                       '-f', 'concat', '-safe', '1', '-protocol_whitelist', 'file', '-i', str(manifest),
+                       '-map', '0:v:0', '-map', '0:a:0', '-c:v', 'copy', *audio,
+                       '-b:a', '128k', str(output.path)],
+                      timeout=max(120, int(frames / FPS) + 60))
             stats = video_stats(output.path)
-            expected_codec = 'h264' if settings['f'] == 'mp4' else 'vp9'
             if stats.get('codec_name') != expected_codec:
-                raise RuntimeError('MLT did not write the requested video codec.')
-            duration = sum(clip.duration for clip in clips) / FPS
-            if stats.get('nb_frames', 'N/A') != 'N/A':
-                if int(stats['nb_frames']) != sum(clip.duration for clip in clips):
-                    raise RuntimeError('MLT wrote an incomplete timeline.')
-            elif stats.get('duration', 'N/A') != 'N/A':
-                if abs(float(stats['duration']) - duration) > 1 / FPS:
-                    raise RuntimeError('MLT wrote an incomplete timeline.')
+                raise RuntimeError('未生成指定的视频编码。')
+            count = run_media(['ffprobe', '-v', 'error', '-select_streams', 'v:0',
+                               '-count_packets', '-show_entries', 'stream=nb_read_packets',
+                               '-of', 'csv=p=0', '-i', str(output.path)], timeout=max(30, int(frames / FPS)))
+            if count.strip() != str(frames):
+                raise RuntimeError('导出视频的帧数与时间线不一致。')
             output.publish()
-
-    def render(self, playlist, path, settings):
-        consumer = self.mlt.Consumer(self.profile, 'avformat', str(path))
-        if not consumer.is_valid():
-            raise RuntimeError('MLT avformat consumer is unavailable.')
-        for name, value in (settings | {
-            'real_time': -1, 'buffer': 4, 'threads': 2, 'terminate_on_pause': 1,
-            'pix_fmt': 'yuv420p', 'ar': 48000, 'ac': 2, 'ab': '128k',
-        }).items():
-            consumer.set(name, value)
-        playlist.set('eof', 'pause')
-        if consumer.connect(playlist) != 0 or consumer.start() != 0:
-            raise RuntimeError('MLT could not start the export.')
-        try:
-            while not consumer.is_stopped():
-                time.sleep(0.05)
-        finally:
-            consumer.stop()

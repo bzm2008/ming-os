@@ -4,7 +4,7 @@
 
 ## 预览安装
 - 从一个已更新的 Ming OS 桌面会话安装 `sudo apt install ./ming-papyrus-workbench_0.1.0~preview4_all.deb`。
-- 应用抽屉打开 Papyrus。更新了本分支 `ming-settings.py` 的系统可从「Ming 设置 → 账户 → Scallion 账户」启动登录窗口。未更新设置的旧系统也可直接从应用抽屉打开同一「Scallion 账户」窗口。
+- 应用抽屉打开 Papyrus。从「Ming 设置 → 账户 → Scallion 账户」登录一次，Papyrus 不再单独登录。已安装新系统管理器时，应用抽屉里的旧「Scallion 账户」快捷方式也转到系统管理器。
 - 登录由 Scallion 网页批准；工作台不读或存账号密码、长期凭据。旧 PDF 助手的摘要和批注也复用同一 Scallion 通道。
 - 预览的铭荼工具需要同时运行本分支的 Ming Agent；旧发行包不会自动多出新工具。单独安装 Papyrus 不改铭荼本身的其他功能，也不改构建镜像的默认软件。
 - 卸载 `sudo apt remove ming-papyrus-workbench`；本地草稿会保留。库在 `$XDG_DATA_HOME/ming-papyrus`，默认 `~/.local/share/ming-papyrus`。

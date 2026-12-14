@@ -405,6 +405,7 @@ class ScaBroker:
         self.poll_task = None
         self.lookup_task = None
         self.rejected_token = None
+        self.account_revision = uuid.uuid4().hex
         self.metadata = None
         self.metadata_until = 0
         self.runner = None
@@ -489,6 +490,7 @@ class ScaBroker:
         routes = {
             ("GET", "/account"): self.account,
             ("GET", "/account?refresh=1"): self.account,
+            ("GET", "/account?status=1"): self.account_status,
             ("POST", "/login/start"): self.start_login,
             ("POST", "/login/poll"): self.poll_login,
             ("POST", "/logout"): self.logout,
@@ -548,6 +550,8 @@ class ScaBroker:
             INVALID_BEARER.fullmatch(header.strip()) for header in response.headers.getall("WWW-Authenticate", [])
         ))
         if rejected and token:
+            if self.rejected_token != token:
+                self.account_revision = uuid.uuid4().hex
             self.rejected_token = token
             raise BrokerError("expired", 401)
         if status in (403, 409, 429):
@@ -609,6 +613,21 @@ class ScaBroker:
             raise BrokerError("expired", 401)
         return token, display_text(entry.get("username"), 256)
 
+    async def account_status(self, _request):
+        # This route is for desktop account badges. It accesses no upstream
+        # endpoint and returns neither a credential nor account/billing data.
+        try:
+            _, username = await self.credentials()
+        except BrokerError as error:
+            value = {"loggedIn": False}
+            if error.code != "auth":
+                value["error"] = error.code
+        else:
+            value = {"loggedIn": True, "sessionRevision": self.account_revision}
+            if username:
+                value["username"] = username
+        return web.json_response(value, headers={"Cache-Control": "no-store"})
+
     async def account(self, request):
         try:
             token, username = await self.credentials()
@@ -621,6 +640,7 @@ class ScaBroker:
         result = {"loggedIn": True}
         if username:
             result["username"] = username
+        revision = self.account_revision
         cached = self.metadata[1] if self.metadata and self.metadata[0] == token else {}
         if request.query.get("refresh") == "1" or not cached or time.monotonic() >= self.metadata_until:
             try:
@@ -629,7 +649,7 @@ class ScaBroker:
                     self.upstream_json("GET", MODEL_API + "/usage", token=token, timeout=4),
                     return_exceptions=True,
                 )
-                if token == self.rejected_token:
+                if revision != self.account_revision or token == self.rejected_token:
                     result = {"loggedIn": False, "error": "expired"}
                 else:
                     cached = cached.copy()
@@ -654,6 +674,10 @@ class ScaBroker:
                 result["error"] = "offline" if error.code == "timeout" else error.code
             except ValueError:
                 result["error"] = "server"
+        if revision != self.account_revision:
+            # Do not show a prior account's username or cached billing information
+            # after the user signs out while a response was in flight.
+            return await self.account_status(request)
         if result["loggedIn"]:
             result.update(cached)
         return web.json_response(result, headers={"Cache-Control": "no-store"})
@@ -801,6 +825,7 @@ class ScaBroker:
             await self.cancel_lookup()
             await self.keyring.store({"token": token, **({"username": username} if username else {})})
             self.rejected_token = self.metadata = None
+            self.account_revision = uuid.uuid4().hex
             return {"status": "approved", **({"username": username} if username else {})}
 
     async def cancel_lookup(self):
@@ -814,6 +839,7 @@ class ScaBroker:
             await self.cancel_lookup()
             await self.keyring.clear()
             self.metadata = self.rejected_token = None
+            self.account_revision = uuid.uuid4().hex
         return web.json_response({"loggedIn": False}, headers={"Cache-Control": "no-store"})
 
     async def chat(self, request):

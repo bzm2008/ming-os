@@ -3,12 +3,15 @@ import http.client
 import json
 import os
 from pathlib import Path
+import select
 import signal
 import socket
 import stat
 import struct
 import subprocess
 import sys
+import threading
+import time
 import unicodedata
 from urllib.parse import urlsplit
 
@@ -17,22 +20,30 @@ BUS_NAME = "os.ming.AI1"
 OBJECT_PATH = "/os/ming/AI1"
 HEADER = struct.Struct("=I")
 MAX_REQUEST = 1024 * 1024
-MAX_IMAGE = 700_000
-LEGACY_NETWORK_ERROR = "网络不可用或 AI 服务暂不可达，请检查网络后重试"
+TEXT_STREAM = "text-stream-v1"
 STREAM_TIMEOUT = 120
 MAX_ANSWER = 80_000
-DBUS_DAEMON = "org.freedesktop.DBus"
+MAX_STREAM_BYTES = 2 * 1024 * 1024
+MAX_EVENT = 128 * 1024
+MAX_DELTAS = 4_096
+SCA_CHAT_PATH = "/v1/chat/completions"
 ERROR_TEXT = {
-    "service_unavailable": "AI 服务还没启动，稍等一下再试",
-    "offline": "网络好像断了，检查一下再试",
-    "timeout": "等太久了，重试一下",
-    "auth": "AI 服务没登录或密钥失效，需要重新配置",
-    "quota": "这个月的额度用完了",
-    "server": "AI 服务暂时出问题，稍后再试",
-    "bad_request": "这次请求发错了，换个说法试试",
-    "local_text_only": "本机测试模型只支持文字，请取消附加截图",
-    "local_config": "本机测试模型的端口或名称无效",
+    "service_unavailable": "系统 Scallion 服务不可用，请稍后再试。",
+    "offline": "当前无法连接 Scallion。",
+    "timeout": "Scallion 响应超时，请稍后重试。",
+    "auth": "请先在 Ming 设置登录 Scallion 账户。",
+    "expired": "Scallion 登录已过期，请在 Ming 设置重新登录。",
+    "denied": "Scallion 拒绝了这次请求。",
+    "keyring": "请先解锁系统密钥环。",
+    "quota": "Scallion 额度或频率已达上限。",
+    "credit_balance_empty": "Scallion 按量余额不足。",
+    "busy": "Scallion 正忙，请稍后再试。",
+    "server": "Scallion 响应不完整或格式无效。",
+    "bad_request": "请求格式无效或内容过长。",
+    "vision_unavailable": "当前 Scallion 浏览器接入只支持文字，不会采集或发送截图。",
+    "local_config": "本机测试模型的端口或名称无效。",
 }
+BROKER_ERROR_CODES = frozenset(ERROR_TEXT) - {"vision_unavailable", "local_config"}
 
 
 class ChatError(Exception):
@@ -63,18 +74,73 @@ def write_message(stream, response, *, ndjson=False):
     stream.flush()
 
 
-def dbus_error_code(error):
-    name = error.get_dbus_name()
-    if name in {f"{DBUS_DAEMON}.Error.NoReply", f"{DBUS_DAEMON}.Error.Timeout",
-                f"{DBUS_DAEMON}.Error.TimedOut", "os.ming.AI1.Error.Network"}:
-        return "network"
-    if name == "os.ming.AI1.Error":
-        return stream_error_code(error.get_dbus_message())
-    return "service_unavailable"
+class StreamCancelled(Exception):
+    pass
 
 
-def stream_error_code(message):
-    return "network" if message == LEGACY_NETWORK_ERROR else "request_failed"
+class StreamGuard:
+    """Stop the one request if Firefox closes stdin, or the full deadline elapses."""
+    def __init__(self, stdin_fd):
+        self.stdin_fd = stdin_fd
+        self.reason = None
+        self.socket = None
+        self.lock = threading.Lock()
+        self.stop = threading.Event()
+
+    def __enter__(self):
+        if self.stdin_fd is not None:
+            try:
+                if select.select([self.stdin_fd], [], [], 0)[0]:
+                    self.interrupt("cancelled")
+            except (OSError, ValueError):
+                self.interrupt("cancelled")
+            self.thread = threading.Thread(target=self.watch, daemon=True)
+            self.thread.start()
+        return self
+
+    def __exit__(self, *_):
+        self.stop.set()
+        if self.stdin_fd is not None:
+            self.thread.join(0.25)
+
+    def watch(self):
+        deadline = time.monotonic() + STREAM_TIMEOUT
+        while not self.stop.is_set():
+            wait = min(0.1, deadline - time.monotonic())
+            try:
+                if wait <= 0:
+                    self.interrupt("timeout")
+                    return
+                # The host processes one frame per process. Any further data or
+                # EOF is treated as cancellation; nothing is read from the page.
+                if select.select([self.stdin_fd], [], [], wait)[0]:
+                    self.interrupt("cancelled")
+                    return
+            except (OSError, ValueError):
+                self.interrupt("cancelled")
+                return
+
+    def interrupt(self, reason):
+        with self.lock:
+            if self.stop.is_set():
+                return
+            self.reason = reason
+            if self.socket is not None:
+                try:
+                    self.socket.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+    def attach(self, connected):
+        with self.lock:
+            self.socket = connected
+            self.check()
+
+    def check(self):
+        if self.reason == "cancelled":
+            raise StreamCancelled()
+        if self.reason == "timeout":
+            raise ChatError("timeout")
 
 
 def error_event(code):
@@ -82,194 +148,28 @@ def error_event(code):
     return {"type": "error", "code": code, "message": ERROR_TEXT[code]}
 
 
-def stream_dbus_error_code(error):
-    name = error.get_dbus_name()
-    if name in {f"{DBUS_DAEMON}.Error.NoReply", f"{DBUS_DAEMON}.Error.Timeout", f"{DBUS_DAEMON}.Error.TimedOut"}:
-        return "timeout"
-    if name == "os.ming.AI1.Error":
-        message = error.get_dbus_message()
-        prefix, _, remainder = message.partition(":")
-        code, separator, _ = remainder.partition(":")
-        if prefix == "code" and separator and code in ERROR_TEXT and code != "service_unavailable":
-            return code
-    return {"network": "offline", "request_failed": "server"}.get(dbus_error_code(error), "service_unavailable")
-
-
-def chat(prompt, options):
-    try:
-        import dbus
-    except ImportError as error:
-        raise ChatError("service_unavailable") from error
-
-    try:
-        service = dbus.SessionBus().get_object(BUS_NAME, OBJECT_PATH, introspect=False)
-        return str(dbus.Interface(service, BUS_NAME).Chat(prompt, options, signature="sa{sv}", timeout=75))
-    except dbus.DBusException as error:
-        raise ChatError(dbus_error_code(error)) from error
-
-
-def request_args(message):
-    prompt = message.get("prompt")
-    if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 140_000:
-        raise ValueError("AI 请求格式无效或内容过长。")
-    image = message.get("image")
-    if image is not None and (not isinstance(image, str) or len(image) > MAX_IMAGE or
-                              not image.startswith("data:image/jpeg;base64,")):
-        raise ValueError("截图格式无效或超出大小限制。")
-    return (prompt.replace("\0", "\ufffd").encode("utf-8", "replace").decode("utf-8"),
-            {"image_data_url": image} if image is not None else {})
-
-
-def handle(message, chat_call=chat):
-    try:
-        if message.get("type") != "chat":
-            raise ValueError("AI 请求格式无效或内容过长。")
-        args = request_args(message)
-    except ValueError as error:
-        return {"ok": False, "error": str(error)}
-    try:
-        answer = chat_call(*args)
-        return {"ok": True, "answer": answer[:20_000]}
-    except ChatError as error:
-        return {"ok": False, "error": str(error)}
-    except Exception:
-        return {"ok": False, "error": "request_failed"}
-
-
-def stream_request(bus, glib, stdin_fd, args, emit):
-    loop = glib.MainLoop()
-    subscriptions = []
-    early = []
-    early_size = 0
-    legacy_count = 0
-    legacy_chars = 0
-    stream_id = None
-    stopped = False
-    fallback = False
-
-    def finish(event=None):
-        nonlocal stopped
-        if not stopped:
-            stopped = True
-            if event is not None:
-                emit(event)
-            loop.quit()
-        return True
-
-    def receive(event_type, event_id, *values):
-        nonlocal early_size, legacy_count, legacy_chars
-        if stopped or fallback:
-            return
-        if stream_id is None:
-            early_size += len(event_id) + sum(len(value) for value in values if isinstance(value, str)) + 64
-            if early_size > MAX_ANSWER:
-                finish(error_event("server"))
-            else:
-                early.append((event_type, event_id, *values))
-        elif event_id == stream_id:
-            if event_type == "delta":
-                if len(values) == 1:
-                    text, = values
-                    legacy_count += 1
-                    legacy_chars += len(text)
-                    seq = legacy_count
-                else:
-                    seq, text = values
-                if len(text) > MAX_ANSWER:
-                    finish(error_event("server"))
-                else:
-                    emit({"type": "delta", "seq": int(seq), "text": str(text)})
-            elif event_type == "done":
-                delta_count, char_count = values or (legacy_count, legacy_chars)
-                finish({"type": "done", "delta_count": int(delta_count), "char_count": int(char_count)})
-            else:
-                code = values[0] if len(values) == 2 else "offline" if values[0] == LEGACY_NETWORK_ERROR else "server"
-                finish(error_event(code))
-
-    def stream_started(reply_id):
-        nonlocal stream_id
-        stream_id = reply_id
-        for event in early:
-            receive(*event)
-        early.clear()
-
-    def failed(error):
-        finish(error_event(stream_dbus_error_code(error)))
-
-    def call(destination, path, interface, method, signature, arguments, reply, on_error=failed):
-        if not stopped:
-            bus.call_async(destination, path, interface, method, signature, arguments,
-                           reply, on_error, timeout=STREAM_TIMEOUT)
-
-    def connect_owner(owner):
-        def stream_failed(error):
-            nonlocal fallback
-            if error.get_dbus_name() != f"{DBUS_DAEMON}.Error.UnknownMethod":
-                failed(error)
-            elif not stopped:
-                fallback = True
-                early.clear()
-                emit({"type": "fallback"})
-                call(owner, OBJECT_PATH, BUS_NAME, "Chat", "sa{sv}", args,
-                     lambda answer: finish({"type": "done", "answer": str(answer)[:20_000]}))
-
-        for signal_name, event_type in (("StreamDelta", "delta"), ("StreamDone", "done"), ("StreamError", "error")):
-            subscriptions.append(bus.add_signal_receiver(
-                lambda *values, kind=event_type: receive(kind, *values), signal_name=signal_name,
-                dbus_interface=BUS_NAME, bus_name=owner, path=OBJECT_PATH))
-        call(owner, OBJECT_PATH, BUS_NAME, "Stream", "sa{sv}", args, stream_started, stream_failed)
-
-    def lookup_owner(*unused):
-        call(DBUS_DAEMON, "/org/freedesktop/DBus", DBUS_DAEMON, "GetNameOwner", "s", (BUS_NAME,), connect_owner)
-
-    stdin_watch = glib.io_add_watch(stdin_fd, glib.PRIORITY_HIGH, glib.IO_IN | glib.IO_HUP | glib.IO_ERR,
-                                    lambda *_: finish())
-    timeout = glib.timeout_add(STREAM_TIMEOUT * 1000, lambda: finish(error_event("timeout")))
-    try:
-        bus.call_on_disconnection(lambda _: finish(error_event("service_unavailable")))
-        call(DBUS_DAEMON, "/org/freedesktop/DBus", DBUS_DAEMON, "StartServiceByName", "su", (BUS_NAME, 0), lookup_owner)
-        if not stopped:
-            loop.run()
-    finally:
-        for subscription in subscriptions:
-            subscription.remove()
-        glib.source_remove(stdin_watch)
-        glib.source_remove(timeout)
-
-
-def stream(message, stdin_fd, emit):
-    try:
-        args = request_args(message)
-    except ValueError:
-        emit(error_event("bad_request"))
-        return
-    try:
-        import dbus
-        from dbus.mainloop.glib import DBusGMainLoop
-        from gi.repository import GLib
-
-        bus = dbus.SessionBus(private=True, mainloop=DBusGMainLoop())
-    except (ImportError, RuntimeError):
-        emit(error_event("service_unavailable"))
-        return
-    except dbus.DBusException as error:
-        emit(error_event(stream_dbus_error_code(error)))
-        return
-    try:
-        stream_request(bus, GLib, stdin_fd, args, emit)
-    finally:
-        bus.close()
-
-
-class SearchConnection(http.client.HTTPConnection):
-    def __init__(self, path):
-        super().__init__("localhost", timeout=55)
+class BrokerConnection(http.client.HTTPConnection):
+    def __init__(self, path, *, timeout=55, guard=None):
+        super().__init__("localhost", timeout=timeout)
         self.path = path
+        self.guard = guard
 
     def connect(self):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(self.timeout)
         self.sock.connect(str(self.path))
+        if self.guard is not None:
+            self.guard.attach(self.sock)
+
+
+class LoopbackConnection(http.client.HTTPConnection):
+    def __init__(self, port, guard):
+        super().__init__("127.0.0.1", port=port, timeout=55)
+        self.guard = guard
+
+    def connect(self):
+        super().connect()
+        self.guard.attach(self.sock)
 
 
 def private_path(path, kind, mode):
@@ -278,38 +178,169 @@ def private_path(path, kind, mode):
         raise ChatError("service_unavailable")
 
 
-def sca_search(query):
+def broker_path():
     runtime = os.environ.get("XDG_RUNTIME_DIR", "")
     if not runtime or not Path(runtime).is_absolute():
         raise ChatError("service_unavailable")
     root = Path(runtime)
-    private_path(root, stat.S_ISDIR, 0o700)
     directory = root / "ming-ai"
     path = directory / "sca.sock"
-    if not path.exists():
-        try:
+    try:
+        private_path(root, stat.S_ISDIR, 0o700)
+        if not os.path.lexists(path):
+            # Initialization is the only D-Bus operation. Never call Chat or
+            # Stream on that older service; those can still use another provider.
             import dbus
             service = dbus.SessionBus().get_object(BUS_NAME, OBJECT_PATH, introspect=False)
             dbus.Interface(service, BUS_NAME).InitializeSCA(timeout=8)
-        except Exception:
-            raise ChatError("service_unavailable") from None
-    private_path(directory, stat.S_ISDIR, 0o700)
-    private_path(path, stat.S_ISSOCK, 0o600)
-    conn = SearchConnection(path)
+        private_path(directory, stat.S_ISDIR, 0o700)
+        private_path(path, stat.S_ISSOCK, 0o600)
+    except ChatError:
+        raise
+    except Exception:
+        raise ChatError("service_unavailable") from None
+    return path
+
+
+def text_request(message):
+    if "image" in message:
+        raise ChatError("vision_unavailable")
+    prompt = message.get("prompt")
+    if (set(message) != {"type", "prompt"} or message["type"] != TEXT_STREAM or not isinstance(prompt, str) or
+            not prompt.strip() or len(prompt) > 140_000 or "\0" in prompt):
+        raise ChatError("bad_request")
+    try:
+        prompt.encode("utf-8")
+    except UnicodeError:
+        raise ChatError("bad_request") from None
+    return prompt
+
+
+def chat_connection(guard):
+    # Deliberate development-only switch; a malformed setting fails closed.
+    port = os.environ.get("MING_AI_LOCAL_MODEL_PORT")
+    if port is not None:
+        name = os.environ.get("MING_AI_LOCAL_MODEL_NAME", "local-qwen").strip()
+        if (not port.isascii() or not port.isdecimal() or len(port) > 5 or not 1 <= int(port) <= 65535
+                or not name or len(name) > 128 or any(unicodedata.category(c) in {"Cc", "Cf", "Cs"} for c in name)):
+            raise ChatError("local_config")
+        return LoopbackConnection(int(port), guard), name
+    return BrokerConnection(broker_path(), guard=guard), "auto"
+
+
+def status_error(response):
+    # Only recognized local codes may cross the Native Messaging boundary.
+    try:
+        data = json.loads(response.read(8193))
+        code = data.get("error", {}).get("code")
+        if isinstance(code, str) and code in BROKER_ERROR_CODES:
+            return code
+    except (AttributeError, ValueError, RecursionError):
+        pass
+    return {400: "bad_request", 401: "auth", 402: "credit_balance_empty", 403: "denied",
+            408: "timeout", 429: "quota", 503: "service_unavailable", 504: "timeout"}.get(response.status, "server")
+
+
+def content_deltas(response, guard):
+    parts, event_size, total = [], 0, 0
+    while True:
+        guard.check()
+        raw = response.readline(MAX_EVENT + 1)
+        total += len(raw)
+        if not raw or len(raw) > MAX_EVENT or total > MAX_STREAM_BYTES:
+            raise ChatError("server")
+        line = raw.rstrip(b"\r\n")
+        if line.startswith(b"data:"):
+            value = line[5:].removeprefix(b" ")
+            # Scallion emits the final DONE line; require the whole marker but
+            # allow no additional blank line after that terminal event.
+            if value == b"[DONE]":
+                if parts:
+                    raise ChatError("server")
+                return
+            event_size += len(line)
+            if event_size > MAX_EVENT:
+                raise ChatError("server")
+            parts.append(value)
+        elif not line and parts:
+            event = json.loads(b"\n".join(parts))
+            parts.clear()
+            event_size = 0
+            choices = event.get("choices") if isinstance(event, dict) else None
+            if not isinstance(choices, list) or len(choices) > 1:
+                raise ChatError("server")
+            # Finish/usage frames have no text. Never forward tools, internal
+            # reasoning, provider metadata, raw failures or credentials.
+            for choice in choices:
+                delta = choice.get("delta") if isinstance(choice, dict) else None
+                if not isinstance(delta, dict):
+                    raise ChatError("server")
+                content = delta.get("content")
+                if content is not None and (not isinstance(content, str) or "\0" in content):
+                    raise ChatError("server")
+                if content:
+                    content.encode("utf-8")
+                    yield content
+
+
+def stream(message, stdin_fd, emit, *, connect=chat_connection):
+    connection = None
+    with StreamGuard(stdin_fd) as guard:
+        try:
+            prompt = text_request(message)
+            guard.check()
+            connection, model = connect(guard)
+            guard.check()
+            payload = {"model": model, "stream": True, "max_tokens": 1_024,
+                       "messages": [{"role": "user", "content": prompt}]}
+            connection.request("POST", SCA_CHAT_PATH, body=json.dumps(payload).encode("utf-8"), headers={
+                "Content-Type": "application/json", "Accept": "text/event-stream",
+                "Accept-Encoding": "identity", "Connection": "close",
+            })
+            with connection.getresponse() as response:
+                if response.status != 200:
+                    raise ChatError(status_error(response))
+                if (response.headers.get_content_type() != "text/event-stream" or
+                        response.headers.get("Content-Encoding", "identity").lower() != "identity"):
+                    raise ChatError("server")
+                seq = chars = 0
+                for delta in content_deltas(response, guard):
+                    seq += 1
+                    chars += len(delta)
+                    if seq > MAX_DELTAS or chars > MAX_ANSWER:
+                        raise ChatError("server")
+                    guard.check()
+                    emit({"type": "delta", "seq": seq, "text": delta})
+                if seq == 0:
+                    raise ChatError("server")
+                guard.check()
+                emit({"type": "done", "delta_count": seq, "char_count": chars})
+        except StreamCancelled:
+            pass
+        except Exception as error:
+            if guard.reason != "cancelled":
+                code = guard.reason or (
+                    str(error) if isinstance(error, ChatError) else
+                    "timeout" if isinstance(error, TimeoutError) else
+                    "service_unavailable" if isinstance(error, OSError) else "server")
+                emit(error_event(code))
+        finally:
+            if connection is not None:
+                connection.close()
+
+
+def sca_search(query):
+    conn = BrokerConnection(broker_path())
     try:
         payload = json.dumps({"query": query, "topic": "general", "depth": "basic"}).encode("utf-8")
         conn.request("POST", "/search", body=payload, headers={"Content-Type": "application/json"})
-        resp = conn.getresponse()
-        if resp.status in (401, 403):
-            raise ChatError("auth")
-        if resp.status == 429:
-            raise ChatError("quota")
-        if resp.status != 200:
-            raise ChatError("server")
-        data = resp.read(262145)
-        if len(data) > 262144:
-            raise ChatError("server")
-        return json.loads(data)
+        with conn.getresponse() as resp:
+            if resp.status != 200:
+                raise ChatError(status_error(resp))
+            data = resp.read(262145)
+            if len(data) > 262144:
+                raise ChatError("server")
+            return json.loads(data)
     finally:
         conn.close()
 
@@ -372,14 +403,14 @@ def main(*, ndjson=False):
     except (ValueError, RecursionError):
         emit({"ok": False, "error": "无法读取浏览器消息。"})
         return
-    if message is not None and message.get("type") == "stream":
+    if message is not None and message.get("type") == TEXT_STREAM:
         stream(message, sys.stdin.buffer.fileno(), emit)
     elif message is not None and message.get("type") == "search":
         emit(handle_search(message))
     elif message is not None and message.get("type") == "open-ming-tea":
         emit(open_ming_tea(message))
     elif message is not None:
-        emit(handle(message))
+        emit({"ok": False, "error": "unsupported_protocol"})
 
 
 if __name__ == "__main__":

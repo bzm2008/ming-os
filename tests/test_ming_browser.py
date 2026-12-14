@@ -9,7 +9,6 @@ import shutil
 import struct
 import subprocess
 import sys
-from types import SimpleNamespace
 from unittest.mock import Mock
 import zipfile
 
@@ -37,23 +36,6 @@ def frame(message):
     return struct.pack("=I", len(payload)) + payload
 
 
-def test_native_message_round_trip(monkeypatch):
-    host = load("browser_host", HOST)
-    message = {"type": "chat", "prompt": "分析这张截图", "image": IMAGE}
-    call = Mock(return_value="答复")
-    input_stream = SimpleNamespace(buffer=io.BytesIO(frame(message)))
-    output_stream = SimpleNamespace(buffer=io.BytesIO())
-    monkeypatch.setattr(host, "sys", SimpleNamespace(stdin=input_stream, stdout=output_stream))
-    handle = host.handle
-    monkeypatch.setattr(host, "handle", lambda request: handle(request, call))
-    host.main()
-    call.assert_called_once_with("分析这张截图", {"image_data_url": IMAGE})
-    response = output_stream.buffer.getvalue()
-    assert struct.unpack("=I", response[:4])[0] == len(response[4:])
-    assert json.loads(response[4:]) == {"ok": True, "answer": "答复"}
-    assert not handle({**message, "image": "https://example.org/"}, call)["ok"]
-
-
 @pytest.mark.parametrize("payload", [b"\x01", struct.pack("=I", 1024 * 1024 + 1), struct.pack("=I", 99) + b"{}"])
 def test_native_process_rejects_invalid_frames(payload):
     result = subprocess.run([sys.executable, HOST], input=payload, stdout=subprocess.PIPE,
@@ -61,41 +43,6 @@ def test_native_process_rejects_invalid_frames(payload):
     assert not result.stderr
     assert struct.unpack("=I", result.stdout[:4])[0] == len(result.stdout[4:])
     assert json.loads(result.stdout[4:])["ok"] is False
-
-
-def test_dbus_call_uses_session_endpoint_and_maps_failures(monkeypatch):
-    host = load("browser_dbus", HOST)
-
-    class DBusError(Exception):
-        def __init__(self, name, detail="private diagnostic detail"):
-            self.name = name
-            self.detail = detail
-
-        def get_dbus_name(self):
-            return self.name
-
-        def get_dbus_message(self):
-            return self.detail
-
-    session = Mock()
-    interface = Mock()
-    failures = [
-        (DBusError("org.freedesktop.DBus.Error.ServiceUnknown"), "service_unavailable"),
-        (DBusError("org.freedesktop.DBus.Error.NoReply"), "network"),
-        (DBusError("org.freedesktop.DBus.Error.Timeout"), "network"),
-        (DBusError("os.ming.AI1.Error", "网络不可用或 AI 服务暂不可达，请检查网络后重试"), "network"),
-        (DBusError("os.ming.AI1.Error"), "request_failed"),
-    ]
-    interface.Chat.side_effect = ["图片说明"] + [error for error, code in failures]
-    dbus = SimpleNamespace(SessionBus=Mock(return_value=session), Interface=Mock(return_value=interface),
-                           DBusException=DBusError)
-    monkeypatch.setitem(sys.modules, "dbus", dbus)
-    assert host.handle({"type": "chat", "prompt": "截图", "image": IMAGE})["answer"] == "图片说明"
-    session.get_object.assert_called_once_with("os.ming.AI1", "/os/ming/AI1", introspect=False)
-    dbus.Interface.assert_called_once_with(session.get_object.return_value, "os.ming.AI1")
-    interface.Chat.assert_called_once_with("截图", {"image_data_url": IMAGE}, signature="sa{sv}", timeout=75)
-    for error, code in failures:
-        assert host.handle({"type": "chat", "prompt": "请总结"}) == {"ok": False, "error": code}
 
 
 def test_system_ai_forwards_optional_jpeg_to_vision_model(tmp_path, monkeypatch):
@@ -292,106 +239,6 @@ def test_sidebar_error_mapping():
     run_extension_suite("errors")
 
 
-def simulate_stream(host, scenario):
-    events = io.BytesIO()
-    bus = Mock()
-    callbacks = {}
-    glib = Mock(IO_IN=1, IO_HUP=2, IO_ERR=4)
-    glib.io_add_watch.return_value = 11
-    glib.timeout_add.return_value = 12
-    pending = []
-
-    def run():
-        while pending:
-            pending.pop(0)()
-
-    glib.MainLoop.return_value.run.side_effect = run
-
-    def subscribe(callback, *, signal_name, dbus_interface, bus_name, path):
-        assert (dbus_interface, bus_name, path) == (host.BUS_NAME, ":1.42", host.OBJECT_PATH)
-        callbacks[signal_name] = callback
-        return Mock()
-
-    def call(destination, path, interface, method, signature, args, reply, error, *, timeout):
-        assert timeout == 120
-        if method == "StartServiceByName":
-            assert args == (host.BUS_NAME, 0)
-            pending.append(lambda: reply(1))
-        elif method == "GetNameOwner":
-            assert args == (host.BUS_NAME,)
-            reply(":1.42")
-        else:
-            assert (destination, path, interface, signature, args) == (
-                ":1.42", host.OBJECT_PATH, host.BUS_NAME, "sa{sv}", ("总结", {"image_data_url": IMAGE}))
-            if method == "Stream":
-                assert list(callbacks) == ["StreamDelta", "StreamDone", "StreamError"]
-                if scenario == "fallback":
-                    error(Mock(get_dbus_name=lambda: "org.freedesktop.DBus.Error.UnknownMethod"))
-                elif scenario.startswith("error:"):
-                    callbacks["StreamError"]("ours", scenario.split(":", 1)[1], "private details")
-                    reply("ours")
-                else:
-                    callbacks["StreamDelta"]("other", 1, "foreign")
-                    if scenario == "legacy":
-                        callbacks["StreamDelta"]("ours", "第")
-                        reply("ours")
-                        callbacks["StreamDelta"]("ours", "二")
-                        callbacks["StreamDone"]("ours")
-                        return
-                    callbacks["StreamDelta"]("ours", 2, "二")
-                    reply("ours")
-                    callbacks["StreamDone"]("other", 1, 7)
-                    callbacks["StreamDelta"]("ours", 1, "第")
-                    if scenario == "timeout":
-                        glib.timeout_add.call_args.args[1]()
-                    elif scenario == "cancel":
-                        glib.io_add_watch.call_args.args[-1](None, glib.IO_HUP)
-                    elif scenario == "offline":
-                        callbacks["StreamError"]("ours", "offline", "private details")
-                    else:
-                        callbacks["StreamDone"]("ours", 2, 2)
-                    callbacks["StreamDelta"]("ours", 3, "late")
-                    callbacks["StreamDone"]("ours", 3, 6)
-            else:
-                assert method == "Chat" and scenario == "fallback"
-                reply("完整回答")
-
-    bus.add_signal_receiver.side_effect = subscribe
-    bus.call_async.side_effect = call
-    host.stream_request(bus, glib, 0, ("总结", {"image_data_url": IMAGE}),
-                        lambda event: host.write_message(events, event, ndjson=True))
-    assert glib.timeout_add.call_args.args[0] == 120_000
-    glib.MainLoop.return_value.run.assert_called_once()
-    glib.MainLoop.return_value.quit.assert_called_once()
-    assert [call.args[0] for call in glib.source_remove.call_args_list] == [11, 12]
-    return [json.loads(line) for line in events.getvalue().splitlines()]
-
-
-@pytest.mark.parametrize("scenario", ["done", "offline", "timeout", "cancel", "legacy"])
-def test_native_stream_event_order(scenario):
-    host = load("browser_stream", HOST)
-    deltas = [{"type": "delta", "seq": 2, "text": "二"}, {"type": "delta", "seq": 1, "text": "第"}]
-    done = {"type": "done", "delta_count": 2, "char_count": 2}
-    expected = {
-        "done": deltas + [done],
-        "offline": deltas + [host.error_event("offline")],
-        "timeout": deltas + [host.error_event("timeout")],
-        "cancel": deltas,
-        "legacy": deltas[::-1] + [done],
-    }
-    assert simulate_stream(host, scenario) == expected[scenario]
-
-
-@pytest.mark.parametrize("code", ["offline", "timeout", "auth", "quota", "server", "bad_request"])
-def test_native_stream_error_uses_code_and_hides_diagnostics(code):
-    host = load("browser_stream_error", HOST)
-    assert simulate_stream(host, f"error:{code}") == [
-        {"type": "error", "code": code, "message": host.ERROR_TEXT[code]}
-    ]
-    error = Mock(get_dbus_name=lambda: "os.ming.AI1.Error", get_dbus_message=lambda: f"code:{code}: private")
-    assert host.stream_dbus_error_code(error) == code
-
-
 @pytest.mark.parametrize("scenario", ["duplicate", "reorder", "gap", "large_gap", "window", "stats"])
 def test_extension_stream_sequence(scenario):
     run_extension_suite(scenario)
@@ -405,9 +252,7 @@ def test_sidebar_appends_stream_deltas_and_completes():
     run_extension_suite("streaming")
 
 
-def test_unknown_stream_method_falls_back_to_chat_and_sidebar_state():
-    host = load("browser_stream_fallback", HOST)
-    assert simulate_stream(host, "fallback") == [{"type": "fallback"}, {"type": "done", "answer": "完整回答"}]
+def test_legacy_native_fallback_message_is_ignored():
     run_extension_suite("fallback")
 
 

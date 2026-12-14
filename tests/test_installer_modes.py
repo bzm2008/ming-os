@@ -121,7 +121,7 @@ class InstallerModeTests(unittest.TestCase):
         self.assertEqual("blank_ab", payload["mode"])
         self.assertEqual("ab_slot", payload["major_ota"])
         self.assertIn("A/B", payload["message"])
-        partition = mode.partition_config("blank_ab")
+        partition = mode.partition_config("blank_ab", firmware="bios")
         self.assertIn("defaultPartitionTableType: gpt", partition)
         self.assertIn("requiredPartitionTableType: gpt", partition)
         self.assertIn('name: "MING-BIOSBOOT"', partition)

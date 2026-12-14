@@ -8,6 +8,7 @@ import { isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
+const SYSTEM_ACCOUNT_MANAGER = '/usr/local/bin/ming-sca-account';
 const devicePattern = /^[A-Za-z0-9_-]{1,128}$/;
 const publicErrors = new Set([
   'auth', 'bad_request', 'broker_unavailable', 'busy', 'conflict', 'denied', 'expired',
@@ -217,6 +218,30 @@ export function accountModelId(account, requested = 'auto') {
   return requested;
 }
 
+export function createSystemAccountManager({ platform = process.platform, inspect = lstat, launch = spawn } = {}) {
+  async function available() {
+    if (platform !== 'linux') return false;
+    try {
+      const info = await inspect(SYSTEM_ACCOUNT_MANAGER);
+      return info.isFile() && info.uid === 0 && (info.mode & 0o022) === 0 && (info.mode & 0o001) !== 0;
+    } catch {
+      return false;
+    }
+  }
+  async function open() {
+    if (!await available()) throw new Error('找不到系统 Scallion 账户管理器，请更新 Ming OS。');
+    const child = launch(SYSTEM_ACCOUNT_MANAGER, [], {shell: false, detached: true, stdio: 'ignore'});
+    await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('spawn', resolve);
+    });
+    child.unref();
+  }
+  return {available, open};
+}
+
+export const systemAccountManager = createSystemAccountManager();
+
 export function createScaAccount({ connect = connectBroker } = {}) {
   return {
     async getAccount({ refresh = false } = {}) {
@@ -224,6 +249,20 @@ export function createScaAccount({ connect = connectBroker } = {}) {
         return publicAccount(await requestJson(connect, 'GET', refresh ? '/account?refresh=1' : '/account', undefined, 6500));
       } catch (error) {
         return { loggedIn: false, error: error instanceof ScaError ? error.code : 'broker_unavailable' };
+      }
+    },
+    async getAccountStatus() {
+      try {
+        const value = await requestJson(connect, 'GET', '/account?status=1', undefined, 4000);
+        const result = {loggedIn: value.loggedIn === true};
+        if (publicErrors.has(value.error)) result.error = value.error;
+        if (result.loggedIn && text(value.username)) result.username = value.username;
+        if (result.loggedIn && typeof value.sessionRevision === 'string' && /^[0-9a-f]{32}$/.test(value.sessionRevision)) {
+          result.sessionRevision = value.sessionRevision;
+        }
+        return result;
+      } catch (error) {
+        return {loggedIn: false, error: error instanceof ScaError ? error.code : 'broker_unavailable'};
       }
     },
     async startLogin() {
@@ -297,4 +336,4 @@ export async function getImSession({connect = connectBroker, role = 'relay'} = {
   return value;
 }
 
-export const { getAccount, startLogin, pollLogin, logout, searchWeb, transcribeSpeech } = createScaAccount();
+export const { getAccount, getAccountStatus, startLogin, pollLogin, logout, searchWeb, transcribeSpeech } = createScaAccount();
