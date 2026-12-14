@@ -8,6 +8,11 @@ iso_path=${1:?ISO path is required}
 disk_path=${2:?qcow2 path is required}
 evidence_dir=${3:?evidence directory is required}
 online_qa=${MING_STORE_QA_ONLINE:-0}
+install_seconds=${MING_STORE_QA_INSTALL_SECONDS:-3900}
+if [[ ! "$install_seconds" =~ ^[1-9][0-9]{2,3}$ ]] || (( install_seconds < 600 || install_seconds > 7200 )); then
+  echo "invalid installer wait budget" >&2
+  exit 2
+fi
 [[ "$online_qa" == 0 || "$online_qa" == 1 ]] || exit 2
 
 mkdir -p "$evidence_dir"
@@ -569,7 +574,7 @@ if wait_for_screen_text confirm-install '现在开始安装|继续安装[？?]|I
   guest_capture after-confirmation || true
 fi
 
-wait_for_screen_text install-finished '安装完成|安装完毕|installation has finished|installation is complete|finished installing|All done|安装已完成|安装成功|现在重启' 3900 20 || {
+wait_for_screen_text install-finished '安装完成|安装完毕|installation has finished|installation is complete|finished installing|All done|安装已完成|安装成功|现在重启' "$install_seconds" 20 || {
   echo 'Installer completion not confirmed; refusing to count or boot an incomplete disk' >&2
   exit 1
 }

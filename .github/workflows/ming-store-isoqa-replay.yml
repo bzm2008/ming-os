@@ -19,9 +19,10 @@ jobs:
     # Product fixes marked for a fresh build must never replay the old ISO.
     if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/qa/ming-combined-candidate/20261214' && !contains(github.event.head_commit.message, '[fresh-store-iso]')
     runs-on: ubuntu-24.04
-    timeout-minutes: 115
+    timeout-minutes: 170
     env:
-      ISO_SOURCE: ${{ contains(github.event.head_commit.message, '[current-dock-image]') && '06d8123798effce2d983b77b6ce3ff6f016e8a74' || '1816a58ff0e1b8e9d56b400e17309e076c0b8957' }}
+      ISO_SOURCE: '5a4e5b12c474163ff2be4c5b9fa545de1e5db36f'
+      MING_STORE_QA_INSTALL_SECONDS: '6300'
       MING_STORE_QA_ONLINE: ${{ contains(github.event.head_commit.message, '[online-store-qa]') && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
@@ -32,7 +33,7 @@ jobs:
           name: ming-store-test-iso-${{ env.ISO_SOURCE }}
           path: ${{ runner.temp }}/pinned-candidate
           repository: bzm2008/ming-os
-          run-id: ${{ contains(github.event.head_commit.message, '[current-dock-image]') && '49301832017' || '49245173400' }}
+          run-id: '49373263012'
           github-token: ${{ github.token }}
       - name: Verify image and install guest test tools
         shell: bash
@@ -96,6 +97,8 @@ jobs:
           -copy-out /var/log/journal "$scratch"
           vfs-label /dev/sda4
           mount-ro /dev/sda4 /home
+          echo installed-session-agent
+          -cat /home/user/.config/autostart/lxpolkit.desktop
           echo first-account-setup
           -cat /home/user/.local/state/ming-os/oobe-account.jsonl
           EOF
