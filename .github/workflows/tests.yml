@@ -134,9 +134,10 @@ jobs:
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             ca-certificates git passwd util-linux procps dbus dbus-daemon libglib2.0-bin \
-            sway swaybg slurp wlrctl grim xdg-desktop-portal xdg-desktop-portal-wlr \
+            sway swaybg slurp grim xdg-desktop-portal xdg-desktop-portal-wlr \
             pipewire wireplumber gstreamer1.0-pipewire gir1.2-gstreamer-1.0 \
-            gstreamer1.0-plugins-base gstreamer1.0-plugins-good python3-gi ffmpeg
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good python3-gi ffmpeg \
+            gcc libc6-dev linux-libc-dev pkg-config libwayland-dev libwayland-bin
           useradd -m -s /bin/bash ming-qa
           install -d -m0700 -o ming-qa -g ming-qa /home/ming-qa/run
           install -d -m0755 -o ming-qa -g ming-qa /tmp/recorder-wayland-evidence
@@ -145,7 +146,14 @@ jobs:
           persist-credentials: false
       - name: Exercise the real chooser and decode the recording
         run: |
-          runuser -u ming-qa -- env -u DISPLAY HOME=/home/ming-qa \
+          build=$(mktemp -d)
+          trap 'rm -rf "$build"' EXIT
+          chmod 0755 "$build"
+          protocol=tools/qa/recorder-qa-wlr-virtual-pointer.xml
+          wayland-scanner client-header "$protocol" "$build/recorder-qa-wlr-virtual-pointer.h"
+          wayland-scanner private-code "$protocol" "$build/protocol.c"
+          gcc -Wall -Wextra -Werror -I "$build" tools/qa/recorder-qa-pointer.c "$build/protocol.c" $(pkg-config --cflags --libs wayland-client) -o "$build/pointer"
+          runuser -u ming-qa -- env -u DISPLAY HOME=/home/ming-qa MING_QA_POINTER="$build/pointer" \
             XDG_RUNTIME_DIR=/home/ming-qa/run PYTHONDONTWRITEBYTECODE=1 \
             timeout 170 dbus-run-session -- bash tools/qa/recorder-wayland-smoke.sh \
             /tmp/recorder-wayland-evidence

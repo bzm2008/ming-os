@@ -1,5 +1,6 @@
 """Exercise package capture code against a real Wayland portal, not a stub."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -30,8 +31,7 @@ def chooser(button, label):
     # Wait for the chooser to receive the compositor's first configure.
     time.sleep(0.6)
     run("grim", str(out / f"chooser-{label}.png"))
-    run("wlrctl", "pointer", "move", "20", "20")
-    run("wlrctl", "pointer", "click", button)
+    run(os.environ["MING_QA_POINTER"], button)
 
 
 def begin(name):
