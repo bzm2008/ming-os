@@ -3,7 +3,7 @@ name: Ming Store 4 GiB installed-system replay
 on:
   push:
     branches:
-      - 'qa/ming-store-250-isoqa/20261213'
+      - 'qa/ming-combined-candidate/20261214'
     paths:
       - '.github/workflows/ming-store-isoqa-replay.yml'
       - 'tools/qa/ming-store-candidate-boot-test.sh'
@@ -15,21 +15,21 @@ permissions:
 jobs:
   test-pinned-candidate:
     # Product fixes marked for a fresh build must never replay the old ISO.
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/qa/ming-store-250-isoqa/20261213' && !contains(github.event.head_commit.message, '[fresh-store-iso]')
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/qa/ming-combined-candidate/20261214' && !contains(github.event.head_commit.message, '[fresh-store-iso]')
     runs-on: ubuntu-24.04
     timeout-minutes: 115
     env:
-      ISO_SOURCE: d35f219d50e696d13127a9f24b98f0be1c87d53c
+      ISO_SOURCE: 1816a58ff0e1b8e9d56b400e17309e076c0b8957
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: ming-store-test-iso-d35f219d50e696d13127a9f24b98f0be1c87d53c
+          name: ming-store-test-iso-1816a58ff0e1b8e9d56b400e17309e076c0b8957
           path: ${{ runner.temp }}/pinned-candidate
           repository: bzm2008/ming-os
-          run-id: 49140356460
+          run-id: 49245173400
           github-token: ${{ github.token }}
       - name: Verify image and install guest test tools
         shell: bash

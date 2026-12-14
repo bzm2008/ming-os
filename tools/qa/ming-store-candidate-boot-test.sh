@@ -363,6 +363,12 @@ wait_for_screen_text() {
     fi
     if [[ "$name" == "boot-menu" ]]; then
       timeout 15s tesseract "$evidence_dir/${capture_name}.png" stdout -l eng --psm 11 >"$evidence_dir/${capture_name}.ocr.txt" 2>/dev/null || true
+    elif [[ "$name" == "installed-store-terminal" ]]; then
+      # The visible prompt is in the upper left. Full-frame sparse OCR
+      # misses its small light-on-dark text against the wallpaper.
+      convert "$evidence_dir/${capture_name}.png" -crop 65%x24%+0+0 +repage \
+        -colorspace gray -negate -contrast-stretch 2%x2% -resize 225% png:- |
+        timeout 15s tesseract stdin stdout -l eng --psm 6 >"$evidence_dir/${capture_name}.ocr.txt" 2>/dev/null || true
     else
       convert "$evidence_dir/${capture_name}.png" -resize "${scale}%" png:- |
         timeout 15s tesseract stdin stdout -l chi_sim+eng --psm 11 >"$evidence_dir/${capture_name}.ocr.txt" 2>/dev/null || true
@@ -531,7 +537,8 @@ open_store_on_installed_desktop() {
   # desktop terminal shortcut with an actual shell prompt, then the installed
   # command. This does not run a package transaction or use root.
   send_monitor_keys ctrl-alt-t || return 1
-  wait_for_screen_text installed-store-terminal 'user[[:space:]]*@.*ming.?os|user[[:space:]]*@.*[$]' 40 3 || return 1
+  wait_for_screen_text installed-store-terminal '^user[[:space:]]*@[[:space:]]*ming-os[[:space:]]*:[[:space:]]*~[$]' 40 3 || return 1
+  printf '%s\n' 'INSTALLED_STORE_TERMINAL_PROMPT_CONFIRMED'
   send_monitor_keys m i n g minus s t o r e ret || return 1
   wait_for_screen_text installed-store '找你常用的应用|浏览分类' 105 4 '软件管理|Ming 应用商店|首页' || return 1
   printf '%s\n' 'INSTALLED_STORE_OPENED_FROM_DESKTOP_TERMINAL'
