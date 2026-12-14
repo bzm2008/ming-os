@@ -16,6 +16,7 @@ TOKENS = {
     "focus": "#3AAE99",
     "border": "#D7E4DE",
     "shadow": "#17483C",
+    "type_label": "14px",
 }
 
 
