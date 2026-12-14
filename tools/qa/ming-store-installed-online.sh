@@ -6,6 +6,21 @@ click_store_control() {
   click_label "$@" chi_sim+eng full || click_label "$@" chi_sim+eng
 }
 
+# Wait for the real button anchored to the exact provider in its detail
+# card. Full-screen OCR can see the page and button but miss the gray source
+# caption. Click only after the scoped matcher positively identifies both.
+wait_and_click_install() {
+  local tag=$1 scope=$2 deadline=$((SECONDS + 150))
+  while (( SECONDS < deadline )); do
+    if guest_capture "$tag" && click_label "$tag" '安装' "$scope" chi_sim+eng; then
+      return 0
+    fi
+    sleep 4
+  done
+  printf 'No unambiguous install button for %s (%s)\n' "$tag" "$scope" >&2
+  return 1
+}
+
 online_install_confirmation() {
   local tag=$1 carryover=${2:-0}
   if [[ "$carryover" == 1 ]]; then
@@ -40,8 +55,7 @@ run_online_store_qa() {
   # the terminal can sit 300px to the right of the normal launcher position.
   wait_for_screen_text store-online-home '微信' 40 3 '找你常用的应用|浏览分类' || return 1
   click_store_control store-online-home '微信' store-home-card || return 1
-  wait_for_screen_text spark-wechat-detail '星火软件源' 165 4 '微信|WeChat' || return 1
-  click_store_control spark-wechat-detail '安装' store-action-spark || return 1
+  wait_and_click_install spark-wechat-detail store-action-spark || return 1
   printf '%s\n' 'STORE_SPARK_WECHAT_INSTALL_CONTROL_ACTIVATED'
   online_install_confirmation spark-wechat || return 1
 
@@ -52,8 +66,7 @@ run_online_store_qa() {
   send_monitor_keys g e a n y || return 1
   wait_for_screen_text debian-geany-card 'Geany' 55 3 '查看安装来源' || return 1
   click_store_control debian-geany-card 'Geany' store-catalog-card || return 1
-  wait_for_screen_text debian-geany-detail 'Debian[[:space:]]*/[[:space:]]*Ming' 90 4 'Geany|备用' || return 1
-  click_store_control debian-geany-detail '安装' store-action-debian || return 1
+  wait_and_click_install debian-geany-detail store-action-debian || return 1
   printf '%s\n' 'STORE_DEBIAN_GEANY_INSTALL_CONTROL_ACTIVATED'
   online_install_confirmation debian-geany 1 || return 1
 

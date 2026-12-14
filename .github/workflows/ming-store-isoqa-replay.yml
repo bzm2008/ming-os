@@ -99,9 +99,13 @@ jobs:
           mount-ro /dev/sda4 /home
           echo installed-session-agent
           -cat /home/user/.config/autostart/lxpolkit.desktop
+          -download /home/user/.xsession-errors $scratch/xsession-errors
           echo first-account-setup
           -cat /home/user/.local/state/ming-os/oobe-account.jsonl
           EOF
+          if sudo test -s "$scratch/xsession-errors"; then
+            sudo grep -Ei "lxpolkit|policykit|authenticat" "$scratch/xsession-errors" | tail -40 >"$out/installed-session-agent.log" || true
+          fi
           sudo find "$scratch/journal" -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null |
             while IFS= read -r -d '' journal; do
               sudo journalctl --directory "$journal" -n 300 --no-pager \

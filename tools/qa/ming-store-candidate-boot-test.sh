@@ -215,9 +215,9 @@ click_label() {
   size=$(identify -format '%w %h' "$shot")
   local -a pixels dimensions crop=()
   read -r -a dimensions <<< "$size"
-  if [[ "$region" == store-sidebar || "$region" == store-search ]]; then
+  if [[ "$region" == store-sidebar || "$region" == store-search || "$region" == store-action-* ]]; then
     # First locate the unique real title in the top strip, then crop the
-    # sidebar relative to it. OCR of the whole Store obscures thin nav text.
+    # sidebar or source card relative to it. Full-frame OCR loses small gray text.
     local title_file="$evidence_dir/${name}.store-title.tsv"
     convert "$shot" -crop "${dimensions[0]}x55+0+0" +repage -resize 250% png:- |
       timeout 15s tesseract stdin stdout -l "$lang" --psm 11 tsv 2>/dev/null >"$title_file" || return 1
@@ -250,6 +250,12 @@ PYTITLE
       crop=(-crop "205x330+${x_offset}+${y_offset}" +repage)
       scale=350
       psm=6
+    elif [[ "$region" == store-action-* ]]; then
+      x_offset=$((x_offset + 235))
+      y_offset=230
+      crop=(-crop "330x240+${x_offset}+${y_offset}" +repage -colorspace gray -contrast-stretch 1%x1%)
+      scale=350
+      psm=11
     else
       x_offset=$((x_offset + 156))
       y_offset=58
