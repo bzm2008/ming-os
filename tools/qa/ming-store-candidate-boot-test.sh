@@ -7,6 +7,8 @@ export OMP_THREAD_LIMIT=1
 iso_path=${1:?ISO path is required}
 disk_path=${2:?qcow2 path is required}
 evidence_dir=${3:?evidence directory is required}
+online_qa=${MING_STORE_QA_ONLINE:-0}
+[[ "$online_qa" == 0 || "$online_qa" == 1 ]] || exit 2
 
 mkdir -p "$evidence_dir"
 
@@ -53,13 +55,19 @@ trap cleanup EXIT
 launch_guest() {
   local phase=$1 boot=$2
   shift 2
+  local -a network=(-nic none)
+  if [[ "$online_qa" == 1 && "$phase" == installed ]]; then
+    # Start paused; the caller lowers the NIC link before any guest code
+    # runs. Only after the real offline first-run flow do we enable it.
+    network=(-S -netdev user,id=storeqa -device virtio-net-pci,netdev=storeqa,id=storeqa-nic)
+  fi
   rm -f -- "$qmp_socket" "$input_socket"
   qemu_log="$evidence_dir/qemu-${phase}.log"
   qemu-system-x86_64 \
     -name "MingOS-QEMU-Store-QA-${phase}" \
     -machine "$vm_machine" -m 4096 -smp 4 -cpu "$vm_cpu" \
     -drive "file=${disk_path},format=qcow2,if=virtio" \
-    -boot "order=${boot}" -vga std -display none -nic none \
+    -boot "order=${boot}" -vga std -display none "${network[@]}" \
     -device qemu-xhci -device usb-tablet \
     -qmp "unix:${input_socket},server=on,wait=off" \
     -monitor "unix:${qmp_socket},server=on,wait=off" \
@@ -143,6 +151,12 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
             if len(inserted) != 1 or inserted[0].get("drv") != "qcow2":
                 raise RuntimeError("expected only the qcow2 boot disk and no optical media")
             print("one qcow2 disk; no optical media inserted")
+        elif verb in ("network-up", "network-down"):
+            call("set_link", name="storeqa-nic", up=verb == "network-up")
+        elif verb == "continue":
+            call("cont")
+        elif verb == "powerdown":
+            call("system_powerdown")
         elif verb == "secret":
             import os
             import re
@@ -234,7 +248,8 @@ def center(run):
 
 def spans(words):
     for start in range(len(words)):
-        for count in range(1, min(8 if region == "oobe" else 5, len(words) - start) + 1):
+        maximum = 12 if region == "store-search" else 8 if region == "oobe" else 5
+        for count in range(1, min(maximum, len(words) - start) + 1):
             yield words[start:start + count]
 
 def label(run):
@@ -259,6 +274,16 @@ for words in lines.values():
                 ok = (.15 * width < x < .85 * width and .18 * height < y < .86 * height)
             elif region == "store-desktop":
                 ok = (0 < x < .6 * width and .05 * height < y < .34 * height)
+            elif region == "store-home-card":
+                ok = (.20 * width < x < .78 * width and .28 * height < y < .79 * height)
+            elif region == "store-catalog-card":
+                ok = (.20 * width < x < .78 * width and .145 * height < y < .79 * height)
+            elif region == "store-action":
+                ok = (.66 * width < x < .97 * width and .13 * height < y < .78 * height)
+            elif region == "store-sidebar":
+                ok = (0 < x < .17 * width and .14 * height < y < .54 * height)
+            elif region == "store-search":
+                ok = (.08 * width < x < .40 * width and .065 * height < y < .135 * height)
             else:
                 ok = (.14 * width < x < .9 * width and .12 * height < y < .82 * height
                       and any(abs(y - cy) <= 12 and 20 <= abs(x - cx) <= 230 for cx, cy in cancel))
@@ -472,6 +497,11 @@ stop_guest
 launch_guest installed c
 wait_for_vm_monitor
 qmp disk-only >"$evidence_dir/installed-media.txt"
+if [[ "$online_qa" == 1 ]]; then
+  qmp network-down
+  qmp continue
+  printf '%s\n' 'INSTALLED_QA_WIRED_LINK_DOWN_BEFORE_BOOT'
+fi
 qemu-img info -U "$disk_path" >"$evidence_dir/installed-disk-qemu-img.txt"
 wait_for_screen_text installed-boot '欢迎使用 *Ming OS|开始设置|应用商店|欢迎回来|创建用户|用户账户|设置账户|显示名称|用户登录' 780 8 || {
   guest_capture installed-last-screen || true
@@ -493,6 +523,9 @@ finish_first_run() {
     printf '%s' "$secret" | qmp secret || return 1
     wait_for_screen_text admin-second '再次输入.*密码' 90 4 '管理员初始化|第.?2.?次' || return 1
     printf '%s' "$secret" | qmp secret || return 1
+    if [[ "$online_qa" == 1 ]]; then
+      store_qa_secret=$secret
+    fi
     unset secret
     # Welcome itself will not open without the configured account marker,
     # written only after the helper's ready readback. Its window can stack
@@ -565,4 +598,19 @@ if ! open_store_on_installed_desktop; then
 fi
 printf '%s\n' 'DISK_ONLY_DESKTOP_AND_STORE_CAPTURED'
 printf '%s\n' '{"status":"captured-for-manual-review","evidence":"disk-only boot, installed desktop, and native store frames"}' >"$evidence_dir/install-poc-result.json"
+if [[ "$online_qa" == 1 ]]; then
+  # This helper is a source-controlled runner script, not read from the guest.
+  source "$(dirname -- "${BASH_SOURCE[0]}")/ming-store-installed-online.sh"
+  run_online_store_qa
+  unset store_qa_secret
+  # Allow a clean write-back before the runner reads dpkg and the app journal.
+  qmp powerdown
+  shutdown_deadline=$((SECONDS + 120))
+  while kill -0 "$qemu_pid" 2>/dev/null && (( SECONDS < shutdown_deadline )); do sleep 2; done
+  if kill -0 "$qemu_pid" 2>/dev/null; then
+    echo 'Installed guest did not power down cleanly after online transactions' >&2
+    exit 1
+  fi
+  wait "$qemu_pid"
+fi
 stop_guest

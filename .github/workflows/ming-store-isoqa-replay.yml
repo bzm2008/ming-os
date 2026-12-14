@@ -7,6 +7,8 @@ on:
     paths:
       - '.github/workflows/ming-store-isoqa-replay.yml'
       - 'tools/qa/ming-store-candidate-boot-test.sh'
+      - 'tools/qa/ming-store-installed-online.sh'
+      - 'tools/qa/ming-store-installed-proof.py'
 
 permissions:
   contents: read
@@ -20,6 +22,7 @@ jobs:
     timeout-minutes: 115
     env:
       ISO_SOURCE: 1816a58ff0e1b8e9d56b400e17309e076c0b8957
+      MING_STORE_QA_ONLINE: ${{ contains(github.event.head_commit.message, '[online-store-qa]') && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,6 +50,24 @@ jobs:
           iso="$RUNNER_TEMP/pinned-candidate/ming-os-26.4.2-home-amd64-rc4-fast-test.iso"
           test -s "$iso"
           bash tools/qa/ming-store-candidate-boot-test.sh "$iso" "$RUNNER_TEMP/ming-qa-empty.qcow2" "$RUNNER_TEMP/ming-qa-evidence"
+      - name: Verify both GUI transactions against the installed disk
+        if: env.MING_STORE_QA_ONLINE == '1'
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get install -y --no-install-recommends libguestfs-tools
+          out="$RUNNER_TEMP/ming-qa-evidence"
+          disk="$RUNNER_TEMP/ming-qa-empty.qcow2"
+          scratch=$(mktemp -d "$RUNNER_TEMP/ming-store-package-proof.XXXXXX")
+          trap 'sudo rm -rf -- "$scratch"' EXIT
+          sudo env LIBGUESTFS_BACKEND=direct timeout 300 guestfish --ro -a "$disk" -m /dev/sda2 <<EOF
+          download /var/lib/dpkg/status $scratch/dpkg-status
+          mount-ro /dev/sda4 /home
+          download /home/user/.local/state/ming-os/store/transactions.jsonl $scratch/transactions.jsonl
+          EOF
+          sudo chown -- "$(id -u):$(id -g)" "$scratch/dpkg-status" "$scratch/transactions.jsonl"
+          python3 tools/qa/ming-store-installed-proof.py "$scratch/dpkg-status" "$scratch/transactions.jsonl" | tee "$out/installed-store-package-proof.log"
       - name: Read only selected installed guest logs if graphical acceptance fails
         if: failure()
         timeout-minutes: 12
