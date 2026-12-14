@@ -5,6 +5,7 @@ on:
     branches:
       - master
       - integration/rc4-next
+      - qa/scallion-secret-service/20261214
   pull_request:
     branches:
       - master
@@ -20,6 +21,7 @@ concurrency:
 
 jobs:
   unit-and-contract-tests:
+    if: github.ref != 'refs/heads/qa/scallion-secret-service/20261214'
     name: unit-and-contract-tests
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -59,3 +61,34 @@ jobs:
             echo "credential marker found outside test fixtures" >&2
             exit 1
           fi
+
+  debian-secret-service:
+    if: github.ref == 'refs/heads/qa/scallion-secret-service/20261214'
+    runs-on: ubuntu-24.04
+    container: debian:13
+    timeout-minutes: 8
+    steps:
+      - name: Install the Debian Secret Service and QA dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates git passwd util-linux dbus dbus-daemon libglib2.0-bin \
+            gnome-keyring libsecret-tools python3-aiohttp
+          useradd --create-home --shell /bin/bash sca-keyring-qa
+          install -d -m0700 -o sca-keyring-qa -g sca-keyring-qa /home/sca-keyring-qa/run
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise a real private keyring and Unix sockets with synthetic credentials
+        shell: bash
+        run: |
+          runuser -u sca-keyring-qa -- env -u DISPLAY -u WAYLAND_DISPLAY -u GNOME_KEYRING_CONTROL \
+            -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u XDG_STATE_HOME \
+            HOME=/home/sca-keyring-qa XDG_RUNTIME_DIR=/home/sca-keyring-qa/run \
+            PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD/system/ming-ai" \
+            timeout 95 dbus-run-session -- bash -e -u -o pipefail -c '
+              # Disposable collection password is randomly generated and never emitted.
+              tr -d "\\n" </proc/sys/kernel/random/uuid | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+              gdbus wait --session --timeout 12 org.freedesktop.secrets
+              /usr/bin/python3 tools/qa/sca-secret-service-smoke.py
+            '
