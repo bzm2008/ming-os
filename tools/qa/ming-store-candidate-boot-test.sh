@@ -206,11 +206,53 @@ guest_capture() {
 click_label() {
   local name=$1 wanted=$2 region=$3 lang=${4:-eng} view=${5:-center}
   local shot="$evidence_dir/${name}.png"
-  local size coords x_offset=0 y_offset=0 scale=250
+  local size coords x_offset=0 y_offset=0 scale=250 psm=11
   size=$(identify -format '%w %h' "$shot")
   local -a pixels dimensions crop=()
   read -r -a dimensions <<< "$size"
-  if [[ "$region" == oobe && "$view" == full ]]; then
+  if [[ "$region" == store-sidebar || "$region" == store-search ]]; then
+    # First locate the unique real title in the top strip, then crop the
+    # sidebar relative to it. OCR of the whole Store obscures thin nav text.
+    local title_file="$evidence_dir/${name}.store-title.tsv"
+    convert "$shot" -crop "${dimensions[0]}x55+0+0" +repage -resize 250% png:- |
+      timeout 15s tesseract stdin stdout -l "$lang" --psm 11 tsv 2>/dev/null >"$title_file" || return 1
+    x_offset=$(python3 - "$title_file" <<'PYTITLE'
+import csv,re,sys
+groups={}
+for row in csv.DictReader(open(sys.argv[1]),delimiter='\t'):
+    if row['level']=='5' and row['text'].strip():
+        key=tuple(row[k] for k in ('block_num','par_num','line_num'))
+        groups.setdefault(key,[]).append(row)
+centers=[]
+for words in groups.values():
+    for i in range(len(words)):
+        for j in range(i+1,len(words)+1):
+            selected=words[i:j]
+            if re.sub(r'\s+','',''.join(w['text'] for w in selected)) != 'Ming应用商店':
+                continue
+            left=min(int(w['left']) for w in selected)
+            right=max(int(w['left'])+int(w['width']) for w in selected)
+            centers.append(round((left+right)/5))
+if len(set(centers)) != 1:
+    raise SystemExit('expected one Ming Store window title')
+# The shipped Store window is 980px wide in the 1280x800 QA guest.
+print(max(0,centers[0]-490+7))
+PYTITLE
+) || return 1
+    [[ "${dimensions[0]}" == 1280 && "${dimensions[1]}" == 800 ]] || return 1
+    if [[ "$region" == store-sidebar ]]; then
+      y_offset=105
+      crop=(-crop "205x330+${x_offset}+${y_offset}" +repage)
+      scale=350
+      psm=6
+    else
+      x_offset=$((x_offset + 156))
+      y_offset=58
+      crop=(-crop "245x38+${x_offset}+${y_offset}" +repage)
+      scale=360
+      psm=7
+    fi
+  elif [[ ( "$region" == oobe || "$region" == store-* ) && "$view" == full ]]; then
     # Use the same full-frame scale as the successful page text check.
     scale=160
   elif [[ "$region" == oobe ]]; then
@@ -222,7 +264,7 @@ click_label() {
     scale=300
   fi
   convert "$shot" "${crop[@]}" -resize "${scale}%" png:- |
-    timeout 15s tesseract stdin stdout -l "$lang" --psm 11 tsv 2>/dev/null >"$evidence_dir/${name}.buttons.tsv" || return 1
+    timeout 15s tesseract stdin stdout -l "$lang" --psm "$psm" tsv 2>/dev/null >"$evidence_dir/${name}.buttons.tsv" || return 1
   coords=$(python3 - "$evidence_dir/${name}.buttons.tsv" "$wanted" "$region" "${dimensions[@]}" "$x_offset" "$y_offset" "$scale" <<'PYWORDS'
 import csv
 import re
@@ -264,6 +306,11 @@ source_labels = {"store-action-spark": r"星火软件源",
 source_pattern = source_labels.get(region)
 sources = [center(run) for line in lines.values() for run in spans(line)
            if source_pattern and re.fullmatch(source_pattern, label(run), re.I)]
+home_titles = [center(run) for line in lines.values() for run in spans(line)
+               if region == "store-sidebar" and label(run) == "首页"]
+card_subtitles = [center(run) for line in lines.values() for run in spans(line)
+                  if region in ("store-home-card", "store-catalog-card")
+                  and label(run) == "查看安装来源"]
 matches = []
 for words in lines.values():
         for run in spans(words):
@@ -281,9 +328,13 @@ for words in lines.values():
             elif region == "store-desktop":
                 ok = (0 < x < .6 * width and .05 * height < y < .34 * height)
             elif region == "store-home-card":
-                ok = (.20 * width < x < .78 * width and .28 * height < y < .79 * height)
+                ok = (.18 * width < x < .98 * width and .28 * height < y < .82 * height
+                      and any(-.08 * width < sx - x < .09 * width and 8 < sy - y < .06 * height
+                              for sx, sy in card_subtitles))
             elif region == "store-catalog-card":
-                ok = (.20 * width < x < .78 * width and .145 * height < y < .79 * height)
+                ok = (.18 * width < x < .98 * width and .13 * height < y < .82 * height
+                      and any(-.08 * width < sx - x < .09 * width and 8 < sy - y < .06 * height
+                              for sx, sy in card_subtitles))
             elif region in source_labels:
                 # The Store lays out the two cards inside its window, not
                 # against the guest screen edge. Require a unique Install
@@ -293,9 +344,10 @@ for words in lines.values():
                       and any(.035 * width <= x - sx <= .21 * width
                               and abs(sy - y) <= .031 * height for sx, sy in sources))
             elif region == "store-sidebar":
-                ok = (0 < x < .17 * width and .14 * height < y < .54 * height)
+                ok = any(abs(x - hx) < .045 * width and 15 < y - hy < .11 * height
+                         for hx, hy in home_titles)
             elif region == "store-search":
-                ok = (.08 * width < x < .40 * width and .065 * height < y < .135 * height)
+                ok = (.08 * width < x < .88 * width and .055 * height < y < .17 * height)
             else:
                 ok = (.14 * width < x < .9 * width and .12 * height < y < .82 * height
                       and any(abs(y - cy) <= 12 and 20 <= abs(x - cx) <= 230 for cx, cy in cancel))

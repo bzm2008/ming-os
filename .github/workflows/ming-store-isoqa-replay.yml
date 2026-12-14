@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 115
     env:
-      ISO_SOURCE: 1816a58ff0e1b8e9d56b400e17309e076c0b8957
+      ISO_SOURCE: ${{ contains(github.event.head_commit.message, '[current-dock-image]') && '06d8123798effce2d983b77b6ce3ff6f016e8a74' || '1816a58ff0e1b8e9d56b400e17309e076c0b8957' }}
       MING_STORE_QA_ONLINE: ${{ contains(github.event.head_commit.message, '[online-store-qa]') && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
@@ -29,10 +29,10 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: ming-store-test-iso-1816a58ff0e1b8e9d56b400e17309e076c0b8957
+          name: ming-store-test-iso-${{ env.ISO_SOURCE }}
           path: ${{ runner.temp }}/pinned-candidate
           repository: bzm2008/ming-os
-          run-id: 49245173400
+          run-id: ${{ contains(github.event.head_commit.message, '[current-dock-image]') && '49301832017' || '49245173400' }}
           github-token: ${{ github.token }}
       - name: Verify image and install guest test tools
         shell: bash

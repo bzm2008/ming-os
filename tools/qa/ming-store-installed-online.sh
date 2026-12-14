@@ -2,6 +2,10 @@
 # Runner-side UI interactions for the disposable installed VM. The caller
 # supplies the framebuffer/monitor helpers and the one-use guest password.
 
+click_store_control() {
+  click_label "$@" chi_sim+eng full || click_label "$@" chi_sim+eng
+}
+
 online_install_confirmation() {
   local tag=$1 carryover=${2:-0}
   if [[ "$carryover" == 1 ]]; then
@@ -32,23 +36,24 @@ run_online_store_qa() {
   qmp network-up || return 1
   printf '%s\n' 'INSTALLED_STORE_VIRTUAL_WIRED_LINK_ENABLED'
   sleep 12
-  # Positive Store-home frame already captured; select the actual featured
-  # WeChat card, not the adjacent website link or a coordinate guess.
-  click_label installed-store '微信' store-home-card chi_sim+eng || return 1
+  # Refresh the screenshot after the link switch. A Store window started via
+  # the terminal can sit 300px to the right of the normal launcher position.
+  wait_for_screen_text store-online-home '微信' 40 3 '找你常用的应用|浏览分类' || return 1
+  click_store_control store-online-home '微信' store-home-card || return 1
   wait_for_screen_text spark-wechat-detail '星火软件源' 165 4 '微信|WeChat' || return 1
-  click_label spark-wechat-detail '安装' store-action-spark chi_sim+eng || return 1
+  click_store_control spark-wechat-detail '安装' store-action-spark || return 1
   printf '%s\n' 'STORE_SPARK_WECHAT_INSTALL_CONTROL_ACTIVATED'
   online_install_confirmation spark-wechat || return 1
 
   # Search the reviewed featured list for the exact Debian application.
-  click_label spark-wechat-installed '常用应用' store-sidebar chi_sim+eng || return 1
-  wait_for_screen_text debian-search-control '应用名称或功能' 35 3 '常用应用' || return 1
-  click_label debian-search-control '应用名称或功能' store-search chi_sim+eng || return 1
+  click_store_control spark-wechat-installed '常用应用' store-sidebar || return 1
+  wait_for_screen_text debian-search-control '常用应用' 35 3 'Ming.*应用商店|更多来源' || return 1
+  click_store_control debian-search-control '应用名称或功能' store-search || return 1
   send_monitor_keys g e a n y || return 1
   wait_for_screen_text debian-geany-card 'Geany' 55 3 '查看安装来源' || return 1
-  click_label debian-geany-card 'Geany' store-catalog-card chi_sim+eng || return 1
+  click_store_control debian-geany-card 'Geany' store-catalog-card || return 1
   wait_for_screen_text debian-geany-detail 'Debian[[:space:]]*/[[:space:]]*Ming' 90 4 'Geany|备用' || return 1
-  click_label debian-geany-detail '安装' store-action-debian chi_sim+eng || return 1
+  click_store_control debian-geany-detail '安装' store-action-debian || return 1
   printf '%s\n' 'STORE_DEBIAN_GEANY_INSTALL_CONTROL_ACTIVATED'
   online_install_confirmation debian-geany 1 || return 1
 
