@@ -24,6 +24,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
+      MING_STORE_QA_INSTALL_SECONDS: ${{ contains(github.event.head_commit.message, '[verify-store-authorization]') && '6300' || '3900' }}
       MING_STORE_QA_ONLINE: ${{ contains(github.event.head_commit.message, '[verify-store-authorization]') && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
@@ -74,7 +75,7 @@ jobs:
           retention-days: 3
           compression-level: 0
       - name: Exercise this new image in a 4 GiB guest
-        timeout-minutes: 115
+        timeout-minutes: 145
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -132,10 +133,10 @@ jobs:
           agent=$(unsquashfs -offset "$offset" -cat "$iso" etc/skel/.config/autostart/lxpolkit.desktop)
           grep -Fxq 'Exec=lxpolkit' <<<"$agent"
           grep -Fxq 'Hidden=false' <<<"$agent"
-          if grep -Eq '^(NotShowIn|OnlyShowIn)=' <<<"$agent"; then
-            echo 'The installed-account authorization agent must not exclude the active desktop' >&2
-            exit 1
-          fi
+          grep -Fxq 'NotShowIn=GNOME;KDE;MATE;LXQt;Unity;X-Cinnamon;' <<<"$agent"
+          vendor_agent=$(unsquashfs -offset "$offset" -cat "$iso" etc/xdg/autostart/lxpolkit.desktop)
+          grep -Eqi '^NotShowIn=([^;]*;)*XFCE(;|$)' <<<"$vendor_agent"
+          test "$(grep -Fc 'NotShowIn=' <<<"$agent")" -eq 1
           printf '%s\n' 'ISO_LXPOLKIT_NEW_ACCOUNT_AUTOSTART_PRESENT' | tee -a "$out/packed-store-files.log"
           bash tools/qa/ming-store-candidate-boot-test.sh "$iso" \
             "$RUNNER_TEMP/ming-isoqa-disposable.qcow2" "$out/qemu-evidence"
@@ -189,9 +190,13 @@ jobs:
           mount-ro /dev/sda4 /home
           echo installed-polkit-autostart
           -cat /home/user/.config/autostart/lxpolkit.desktop
+          -download /home/user/.xsession-errors $scratch/xsession-errors
           echo first-account-setup
           -cat /home/user/.local/state/ming-os/oobe-account.jsonl
           EOF
+          if sudo test -s "$scratch/xsession-errors"; then
+            sudo grep -Ei "lxpolkit|policykit|authenticat" "$scratch/xsession-errors" | tail -40 >"$out/installed-session-agent.log" || true
+          fi
           sudo find "$scratch/journal" -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null |
             while IFS= read -r -d '' journal; do
               sudo journalctl --directory "$journal" -n 300 --no-pager \

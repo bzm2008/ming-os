@@ -7792,12 +7792,15 @@ X-GNOME-Autostart-enabled=true
 SCREENSAVERAUTO
 
     # Polkit 图形授权代理（让安装微信/修复商店/系统安装器等按钮能弹出授权窗口）
+    # Xfce's XfceRc merges keys from the vendor entry. Explicitly override its
+    # NotShowIn list, removing only XFCE; omitting the key inherits the block.
     cat > "${autostart_dir}/lxpolkit.desktop" << POLKITAUTO
 [Desktop Entry]
 Type=Application
 Name=Polkit Authentication Agent
 Comment=系统授权弹窗
 Exec=lxpolkit
+NotShowIn=GNOME;KDE;MATE;LXQt;Unity;X-Cinnamon;
 Hidden=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true

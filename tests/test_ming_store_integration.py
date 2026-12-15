@@ -36,7 +36,8 @@ class MingStoreDeploymentContracts(unittest.TestCase):
         agent = agent.split("\nPOLKITAUTO", 1)[0]
         self.assertRegex(agent, r"(?m)^Exec=lxpolkit$")
         self.assertRegex(agent, r"(?m)^Hidden=false$")
-        self.assertNotIn("NotShowIn=", agent)
+        # A missing key falls through to the vendor file in XfceRc.
+        self.assertRegex(agent, r"(?m)^NotShowIn=GNOME;KDE;MATE;LXQt;Unity;X-Cinnamon;$")
         self.assertIn(
             'install -m 0644 "${autostart_dir}/lxpolkit.desktop" '
             '/etc/skel/.config/autostart/lxpolkit.desktop', DESKTOP,
