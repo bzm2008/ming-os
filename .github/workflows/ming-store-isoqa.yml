@@ -99,6 +99,7 @@ jobs:
             usr/local/sbin/ming-store-control:assets/ming-store-control.py \
             usr/local/sbin/ming-installer-verify:assets/ming-installer-verify.py \
             usr/local/sbin/ming-admin-bootstrap:assets/ming-admin-bootstrap.py \
+            usr/share/ming-os/store/catalog/debian-apt.json:assets/ming-store-catalog/debian-apt.json \
             usr/share/ming-os/store/catalog/featured.json:assets/ming-store-catalog/featured.json \
             usr/share/ming-os/store/catalog/discovery.json:assets/ming-store-catalog/discovery.json; do
             unsquashfs -offset "$offset" -cat "$iso" "${pair%%:*}" | cmp - "${pair#*:}"
@@ -156,10 +157,21 @@ jobs:
           trap 'sudo rm -rf -- "$scratch"' EXIT
           sudo env LIBGUESTFS_BACKEND=direct timeout 300 guestfish --ro -a "$disk" -m /dev/sda2 <<EOF
           download /var/lib/dpkg/status $scratch/dpkg-status
-          download /var/log/ming-store-transactions.jsonl $scratch/transactions.jsonl
+          download /var/log/ming-store-transactions.jsonl $scratch/store-backend.jsonl
+          -download /var/lib/dpkg/info/wechat.list $scratch/wechat.list
+          -download /var/lib/dpkg/info/geany.list $scratch/geany.list
+          -download /var/lib/dpkg/info/wechat:amd64.list $scratch/wechat-amd64.list
+          -download /var/lib/dpkg/info/geany:amd64.list $scratch/geany-amd64.list
+          mount-ro /dev/sda4 /home
+          download /home/user/.config/ming-os/desktop-layout.json $scratch/desktop-layout.json
           EOF
-          sudo chown -- "$(id -u):$(id -g)" "$scratch/dpkg-status" "$scratch/transactions.jsonl"
-          python3 tools/qa/ming-store-installed-proof.py "$scratch/dpkg-status" "$scratch/transactions.jsonl" --root-journal | tee "$out/installed-store-package-proof.log"
+          sudo python3 tools/qa/ming-store-installed-proof.py "$scratch/dpkg-status" "$scratch/store-backend.jsonl" --root-journal | tee "$out/installed-store-package-proof.log"
+          if grep -q ' refresh_warning$' "$out/installed-store-package-proof.log"; then
+            echo 'A package installed but desktop refresh reported a warning.' >&2
+            exit 1
+          fi
+          test -s "$out/installed-store-app-entries.png"
+          sudo python3 tools/qa/ming-store-installed-entries.py "$scratch" | tee "$out/installed-store-entry-proof.log"
       - name: Read only selected installed guest logs if graphical acceptance fails
         if: failure()
         timeout-minutes: 12

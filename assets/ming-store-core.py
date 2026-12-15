@@ -2132,6 +2132,7 @@ class DebianAptProvider(CatalogProvider):
         super().__init__("debian-apt", catalog_root=catalog_root)
         self.runner = runner or _default_runner
         self.appstream_paths = self._resolve_appstream_paths(appstream_paths)
+        self._curated = CatalogProvider("debian-apt", catalog_root=self.catalog_root)
 
     @staticmethod
     def _resolve_appstream_paths(paths):
@@ -2152,8 +2153,19 @@ class DebianAptProvider(CatalogProvider):
         except (OSError, UnicodeError):
             return ""
 
+    def get(self, app_id):
+        if not self._items:
+            # An exact ID from the bundled catalog does not need a full parse
+            # of all AppStream metadata. Keep the browse inventory separate
+            # and leave candidate version/architecture checks on APT.
+            try:
+                return self._curated.get(app_id)
+            except KeyError:
+                pass
+        return super().get(app_id)
+
     def refresh_catalog(self):
-        curated = super().refresh_catalog()
+        curated = self._curated.refresh_catalog()
         merged = {item["package_name"]: item for item in curated}
         for path in self.appstream_paths:
             parser = parse_dep11_yaml if path.suffix.casefold() in {".yml", ".yaml"} or path.name.casefold().endswith((".yml.gz", ".yaml.gz")) else parse_appstream_xml
