@@ -6,6 +6,22 @@ click_store_control() {
   click_label "$@" chi_sim+eng full || click_label "$@" chi_sim+eng
 }
 
+# Use the actual scoped matcher to wait. Sparse full-screen text can omit
+# the gray placeholder even when the toolbar locator can identify it.
+wait_and_click_store_control() {
+  local tag=$1 label=$2 scope=$3 deadline=$((SECONDS + $4))
+  local attempt=0 evidence
+  while (( SECONDS < deadline )); do
+    attempt=$((attempt + 1))
+    evidence="${tag}-scoped-${attempt}"
+    if guest_capture "$evidence" && click_store_control "$evidence" "$label" "$scope"; then
+      return 0
+    fi
+    sleep 3
+  done
+  return 1
+}
+
 # Wait for the real button anchored to the exact provider in its detail
 # card. Full-screen OCR can see the page and button but miss the gray source
 # caption. Click only after the scoped matcher positively identifies both.
@@ -70,19 +86,15 @@ run_online_store_qa() {
       break
     fi
   done
-  wait_for_screen_text debian-search-control '搜索应用名称或功能' 35 2 || {
-    echo 'The live Store search field was not visible before Geany' >&2; return 1;
-  }
-  click_store_control debian-search-control '搜索应用名称或功能' store-search || {
+  wait_and_click_store_control debian-search-control '搜索应用名称或功能' store-search 55 || {
     echo 'Could not uniquely locate the Store search field' >&2; return 1;
   }
   send_monitor_keys g e a n y || return 1
   local card_timeout=240
   [[ "$featured" == 0 ]] || card_timeout=60
-  wait_for_screen_text debian-geany-card 'Geany' "$card_timeout" 3 '查看安装来源' || {
+  wait_and_click_store_control debian-geany-card 'Geany' store-catalog-card "$card_timeout" || {
     echo 'The live Store did not present the Geany install-source card' >&2; return 1;
   }
-  click_store_control debian-geany-card 'Geany' store-catalog-card || return 1
   wait_and_click_install debian-geany-detail store-action-debian || return 1
   printf '%s\n' 'STORE_DEBIAN_GEANY_INSTALL_CONTROL_ACTIVATED'
   online_install_confirmation debian-geany 0 "Geany" || return 1
