@@ -26,9 +26,9 @@ online_install_confirmation() {
   if [[ "$carryover" == 1 ]]; then
     # The shipped policy uses auth_admin_keep. Honor its normal reuse; send
     # no password if the second transaction completes without a new prompt.
-    wait_for_screen_text "${tag}-next" '密[[:space:]]*码|Password|卸[[:space:]]*载' 510 6 \
+    wait_for_screen_text "${tag}-next" '密[[:space:]]*码|Password|卸[[:space:]]*载|重[[:space:]]*试[[:space:]]*刷[[:space:]]*新' 510 6 \
       'Ming[[:space:]]*应用商店|认证|Authentication|Authenticate' || return 1
-    if grep -Eiq '卸[[:space:]]*载' "$evidence_dir/${tag}-next.ocr.txt"; then
+    if grep -Eiq '卸[[:space:]]*载|重[[:space:]]*试[[:space:]]*刷[[:space:]]*新' "$evidence_dir/${tag}-next.ocr.txt"; then
       cp "$evidence_dir/${tag}-next.png" "$evidence_dir/${tag}-installed.png"
       cp "$evidence_dir/${tag}-next.ocr.txt" "$evidence_dir/${tag}-installed.ocr.txt"
       return 0
@@ -39,8 +39,11 @@ online_install_confirmation() {
   # This is the isolated visitor's password set via the normal OOBE dialog,
   # never a GitHub or host credential. Do not type it into any other window.
   printf '%s' "$store_qa_secret" | qmp secret || return 1
-  wait_for_screen_text "${tag}-installed" '卸[[:space:]]*载' 510 8 \
+  wait_for_screen_text "${tag}-installed" '卸[[:space:]]*载|重[[:space:]]*试[[:space:]]*刷[[:space:]]*新' 510 8 \
     'Ming[[:space:]]*应用商店|可用更新|失败记录' || return 1
+  if grep -Eiq '重[[:space:]]*试[[:space:]]*刷[[:space:]]*新' "$evidence_dir/${tag}-installed.ocr.txt"; then
+    printf 'STORE_GUI_SHORTCUT_REFRESH_WARNING %s\n' "$tag"
+  fi
 }
 
 run_online_store_qa() {

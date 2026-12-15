@@ -64,11 +64,16 @@ jobs:
           trap 'sudo rm -rf -- "$scratch"' EXIT
           sudo env LIBGUESTFS_BACKEND=direct timeout 300 guestfish --ro -a "$disk" -m /dev/sda2 <<EOF
           download /var/lib/dpkg/status $scratch/dpkg-status
+          -download /var/log/ming-store-transactions.jsonl $scratch/store-backend.jsonl
           mount-ro /dev/sda4 /home
           download /home/user/.local/state/ming-os/store/transactions.jsonl $scratch/transactions.jsonl
           EOF
           sudo chown -- "$(id -u):$(id -g)" "$scratch/dpkg-status" "$scratch/transactions.jsonl"
           python3 tools/qa/ming-store-installed-proof.py "$scratch/dpkg-status" "$scratch/transactions.jsonl" | tee "$out/installed-store-package-proof.log"
+          if sudo test -s "$scratch/store-backend.jsonl"; then
+            sudo grep -E '"state"[[:space:]]*:[[:space:]]*"refresh_warning"' "$scratch/store-backend.jsonl" >"$out/installed-store-refresh-warnings.log" || true
+            cat "$out/installed-store-refresh-warnings.log"
+          fi
       - name: Read only selected installed guest logs if graphical acceptance fails
         if: failure()
         timeout-minutes: 12
@@ -95,6 +100,8 @@ jobs:
           echo hardware-preload
           -cat /tmp/ming-hardware-preload.log
           -copy-out /var/log/journal "$scratch"
+          -download /var/log/ming-store-transactions.jsonl $scratch/store-backend.jsonl
+          -download /var/lib/dpkg/status $scratch/dpkg-status
           vfs-label /dev/sda4
           mount-ro /dev/sda4 /home
           echo installed-session-agent
@@ -102,7 +109,15 @@ jobs:
           -download /home/user/.xsession-errors $scratch/xsession-errors
           echo first-account-setup
           -cat /home/user/.local/state/ming-os/oobe-account.jsonl
+          -download /home/user/.local/state/ming-os/store/transactions.jsonl $scratch/transactions.jsonl
           EOF
+          if sudo test -s "$scratch/store-backend.jsonl"; then
+            sudo grep -E '"state"[[:space:]]*:[[:space:]]*"refresh_warning"' "$scratch/store-backend.jsonl" >"$out/installed-store-refresh-warnings.log" || true
+            cat "$out/installed-store-refresh-warnings.log"
+          fi
+          if sudo test -s "$scratch/dpkg-status" && sudo test -s "$scratch/transactions.jsonl"; then
+            sudo python3 tools/qa/ming-store-installed-proof.py "$scratch/dpkg-status" "$scratch/transactions.jsonl" --partial | tee "$out/installed-store-partial-proof.log"
+          fi
           if sudo test -s "$scratch/xsession-errors"; then
             sudo grep -Ei "lxpolkit|policykit|authenticat" "$scratch/xsession-errors" | tail -40 >"$out/installed-session-agent.log" || true
           fi
