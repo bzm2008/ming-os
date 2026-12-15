@@ -501,6 +501,15 @@ wait_for_screen_text() {
     else
       convert "$evidence_dir/${capture_name}.png" -resize "${scale}%" png:- |
         timeout 15s tesseract stdin stdout -l chi_sim+eng --psm 11 >"$evidence_dir/${capture_name}.ocr.txt" 2>/dev/null || true
+      if [[ "$name" == admin-handoff ]]; then
+        # Read the real LXPolkit dialog separately from the smaller full-frame text.
+        for psm in 6 11; do
+          convert "$evidence_dir/${capture_name}.png" -gravity Center \
+            -crop '42%x18%+0-28' +repage -resize 240% png:- |
+            timeout 15s tesseract stdin stdout -l chi_sim+eng --psm "$psm" \
+              2>/dev/null >>"$evidence_dir/${capture_name}.ocr.txt" || true
+        done
+      fi
       if [[ "$name" == "install-mode" || "$name" == "partition-page" || "$name" == "partition-retry" || "$name" == "summary-page" ]]; then
         convert "$evidence_dir/${capture_name}.png" -resize "${scale}%" png:- |
           timeout 15s tesseract stdin stdout -l eng --psm 11 2>/dev/null >>"$evidence_dir/${capture_name}.ocr.txt" || true
@@ -636,7 +645,7 @@ is_first_run_name_auth_prompt() {
   # Do not type an administrator password into an unrelated policy prompt.
   # The actual first-run helper runs chfn -f for this disposable guest user.
   grep -Eiq '需要授权.*超级用户.*chfn[[:space:]]+-f.*\buser\b' "$1" &&
-    grep -Eq '密[[:space:]]*码[[:space:]]*[:：]' "$1"
+    grep -Eq '^[[:blank:]]*密[[:blank:]]*码[[:blank:]]*[:：]?[[:blank:]]*$' "$1"
 }
 
 finish_first_run() {
