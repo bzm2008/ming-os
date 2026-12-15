@@ -24,9 +24,12 @@ for renderer in default cairo; do
   sleep 1
   import -window root "$out/$renderer-steady.png"
   wait "$launcher"
-  ! xwininfo -id "$xid" >/dev/null 2>&1
+  if xwininfo -id "$xid" >/dev/null 2>&1; then exit 1; fi
   xwininfo -root -tree >"$out/$renderer-root-after.txt"
   cat "$out/$renderer.log" "$out/$renderer-window.txt"
+  if [[ "$renderer" == default ]]; then
+    [[ "$(convert "$out/default-early.png" -crop 320x76+480+72 +repage -format %k info:)" -gt 10 ]] || exit 1
+  fi
   for phase in early steady; do
     convert "$out/$renderer-$phase.png" -crop 320x76+480+72 +repage \
       -format "$renderer $phase center=%[pixel:p{160,38}] unique=%k\\n" info:

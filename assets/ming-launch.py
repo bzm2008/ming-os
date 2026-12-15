@@ -1201,10 +1201,28 @@ def _launch_feedback_window(request, workarea=None, animated=True):
 
     # 先 realize 拿 X11 window id，再标 override-redirect + 摆位置，最后 present。
     # 顺序不能反：X11 只在 map 时读 override_redirect。
+    use_cairo = False
+    if (display is not None and "GSK_RENDERER" not in os.environ
+            and not getattr(display, "is_composited", lambda: True)()):
+        try:
+            gi.require_version("GdkX11", "4.0")
+            from gi.repository import GdkX11
+            use_cairo = isinstance(display, GdkX11.X11Display)
+        except (ImportError, ValueError):
+            pass
+    # GTK's default GPU renderer can map the feedback surface before its
+    # first paint on non-composited X11. Cairo avoids that black first frame.
+    # Realize chooses the renderer synchronously. Restore the environment
+    # before the broker can launch applications, so they keep their renderer.
+    if use_cairo:
+        os.environ["GSK_RENDERER"] = "cairo"
     try:
         window.realize()
     except Exception:
         pass
+    finally:
+        if use_cairo:
+            os.environ.pop("GSK_RENDERER", None)
     positioned = False
     if _x11_set_override_redirect(window):
         positioned = _x11_place(window, target_x, target_y, width, height)

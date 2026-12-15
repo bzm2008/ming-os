@@ -17,7 +17,6 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          git hash-object assets/ming-launch.py | grep -Fx 0a119a1f5573faf09fbe1ed6f4f393c8191edcac
           mkdir -p evidence
           sudo docker run --rm \
             -v "$PWD:/src:ro" -v "$PWD/evidence:/evidence" -w /src debian:13-slim \

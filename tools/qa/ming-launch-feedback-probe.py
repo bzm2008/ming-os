@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import importlib.util
 import pathlib
+import os
 import sys
 from types import SimpleNamespace
 
@@ -25,11 +26,13 @@ def record(window):
 
 mod._x11_set_override_redirect = record
 mod.FEEDBACK_TIMEOUT_MS = 6000
+before_renderer = os.environ.get('GSK_RENDERER')
 finish = mod._launch_feedback_window(
     SimpleNamespace(desktop_file="/usr/share/applications/ming-store.desktop"),
     {"x": 0, "y": 0, "width": 1280, "height": 800},
     animated=True,
 )
+assert os.environ.get('GSK_RENDERER') == before_renderer, 'renderer leaked to the launch environment'
 if finish is None:
     raise RuntimeError("the launch feedback did not create a window")
 loop = GLib.MainLoop()
