@@ -615,6 +615,13 @@ printf '%s\n' '{"status":"disk-boot-captured","evidence":"disk-only media manife
 # Continue only on visible first-run controls in the isolated offline guest.
 # The generated one-use password travels through QMP stdin, never artifact
 # logs, files or shell arguments. The captured dialogs show masked fields.
+is_first_run_name_auth_prompt() {
+  # Do not type an administrator password into an unrelated policy prompt.
+  # The actual first-run helper runs chfn -f for this disposable guest user.
+  grep -Eiq '需要授权.*超级用户.*chfn[[:space:]]+-f.*\buser\b' "$1" &&
+    grep -Eq '密[[:space:]]*码[[:space:]]*[:：]' "$1"
+}
+
 finish_first_run() {
   if grep -Eiq '设置[[:space:]]*账户|显示[[:space:]]*名称' "$evidence_dir/installed-boot.ocr.txt"; then
     local secret
@@ -627,11 +634,19 @@ finish_first_run() {
     if [[ "$online_qa" == 1 ]]; then
       store_qa_secret=$secret
     fi
+    # With a working graphical agent, the first-account flow can also ask
+    # to authorize the actual display-name update. This precedes Welcome.
+    local handoff='本机管理员已建立|管理操作会要求|欢迎使用[[:space:]]*Ming[[:space:]]*OS'
+    wait_for_screen_text admin-handoff "${handoff}|需要授权.*超级用户.*chfn[[:space:]]+-f" 120 4 || return 1
+    if is_first_run_name_auth_prompt "$evidence_dir/admin-handoff.ocr.txt"; then
+      cp "$evidence_dir/admin-handoff.png" "$evidence_dir/first-account-name-auth.png"
+      printf '%s\n' 'FIRST_ACCOUNT_GRAPHICAL_NAME_AUTH_CAPTURED'
+      printf '%s' "$secret" | qmp secret || return 1
+      wait_for_screen_text admin-handoff "$handoff" 140 4 || return 1
+    elif ! grep -Eiq -- "$handoff" "$evidence_dir/admin-handoff.ocr.txt"; then
+      return 1
+    fi
     unset secret
-    # Welcome itself will not open without the configured account marker,
-    # written only after the helper's ready readback. Its window can stack
-    # above the optional acknowledgment before OCR can see that dialog.
-    wait_for_screen_text admin-handoff '本机管理员已建立|管理操作会要求|欢迎使用 *Ming OS' 120 4 || return 1
     if ! grep -Eiq '欢迎使用 *MingOS' < <(tr -d '[:blank:]' <"$evidence_dir/admin-handoff.ocr.txt"); then
       if ! click_label admin-handoff '开始使用' oobe chi_sim+eng; then send_monitor_keys ret || return 1; fi
     fi

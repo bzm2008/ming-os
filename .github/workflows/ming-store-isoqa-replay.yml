@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 170
     env:
-      ISO_SOURCE: '5a4e5b12c474163ff2be4c5b9fa545de1e5db36f'
+      ISO_SOURCE: 'b9f64fd9ca8ab0ce6007596dd5cab7d083448337'
       MING_STORE_QA_INSTALL_SECONDS: '6300'
       MING_STORE_QA_ONLINE: ${{ contains(github.event.head_commit.message, '[online-store-qa]') && '1' || '0' }}
     steps:
@@ -33,7 +33,7 @@ jobs:
           name: ming-store-test-iso-${{ env.ISO_SOURCE }}
           path: ${{ runner.temp }}/pinned-candidate
           repository: bzm2008/ming-os
-          run-id: '49373263012'
+          run-id: '49446970231'
           github-token: ${{ github.token }}
       - name: Verify image and install guest test tools
         shell: bash
