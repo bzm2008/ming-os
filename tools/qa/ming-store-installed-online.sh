@@ -22,25 +22,28 @@ wait_and_click_install() {
 }
 
 online_install_confirmation() {
-  local tag=$1 carryover=${2:-0}
+  local tag=$1 carryover=${2:-0} target=$3
+  local installed='卸[[:space:]]*载|重[[:space:]]*试[[:space:]]*刷[[:space:]]*新|软件[[:space:]]*操作[[:space:]]*已[[:space:]]*完成'
+  local password='密[[:space:]]*码|Password'
+  local auth='身份验证|认证|授权|Authentication|Authenticate'
   if [[ "$carryover" == 1 ]]; then
-    # The shipped policy uses auth_admin_keep. Honor its normal reuse; send
-    # no password if the second transaction completes without a new prompt.
-    wait_for_screen_text "${tag}-next" '密[[:space:]]*码|Password|卸[[:space:]]*载|重[[:space:]]*试[[:space:]]*刷[[:space:]]*新' 510 6 \
-      'Ming[[:space:]]*应用商店|认证|Authentication|Authenticate' || return 1
-    if grep -Eiq '卸[[:space:]]*载|重[[:space:]]*试[[:space:]]*刷[[:space:]]*新' "$evidence_dir/${tag}-next.ocr.txt"; then
+    # auth_admin_keep may reuse the earlier successful graphical authorization.
+    wait_for_screen_text "${tag}-next" "$password|$installed" 510 6 "$target|$auth" || return 1
+    if grep -Eiq "$installed" "$evidence_dir/${tag}-next.ocr.txt" &&
+       grep -Eiq "$target" "$evidence_dir/${tag}-next.ocr.txt"; then
       cp "$evidence_dir/${tag}-next.png" "$evidence_dir/${tag}-installed.png"
       cp "$evidence_dir/${tag}-next.ocr.txt" "$evidence_dir/${tag}-installed.ocr.txt"
+      printf 'STORE_GUI_RESULT_WITH_EXISTING_AUTHORIZATION %s\n' "$tag"
       return 0
     fi
   fi
-  wait_for_screen_text "${tag}-authorization" '密[[:space:]]*码|Password' 150 4 \
-    '身份验证|认证|授权|Authentication|Authenticate' || return 1
-  # This is the isolated visitor's password set via the normal OOBE dialog,
-  # never a GitHub or host credential. Do not type it into any other window.
+  wait_for_screen_text "${tag}-authorization" "$password" 150 4 "$auth" || return 1
+  # The one-use password was set in this disposable guest by its first-run UI.
   printf '%s' "$store_qa_secret" | qmp secret || return 1
-  wait_for_screen_text "${tag}-installed" '卸[[:space:]]*载|重[[:space:]]*试[[:space:]]*刷[[:space:]]*新' 510 8 \
-    'Ming[[:space:]]*应用商店|可用更新|失败记录' || return 1
+  wait_for_screen_text "${tag}-installed" "$installed" 510 8 "$target" || {
+    printf 'Could not confirm a completion screen for %s\n' "$tag" >&2
+    return 1
+  }
   if grep -Eiq '重[[:space:]]*试[[:space:]]*刷[[:space:]]*新' "$evidence_dir/${tag}-installed.ocr.txt"; then
     printf 'STORE_GUI_SHORTCUT_REFRESH_WARNING %s\n' "$tag"
   fi
@@ -60,7 +63,7 @@ run_online_store_qa() {
   click_store_control store-online-home '微信' store-home-card || return 1
   wait_and_click_install spark-wechat-detail store-action-spark || return 1
   printf '%s\n' 'STORE_SPARK_WECHAT_INSTALL_CONTROL_ACTIVATED'
-  online_install_confirmation spark-wechat || return 1
+  online_install_confirmation spark-wechat 0 "微[[:space:]]*信" || return 1
 
   # Search the reviewed featured list for the exact Debian application.
   # Refresh the snapshot after the detail page has settled. The catalog
@@ -82,9 +85,22 @@ run_online_store_qa() {
   click_store_control debian-geany-card 'Geany' store-catalog-card || return 1
   wait_and_click_install debian-geany-detail store-action-debian || return 1
   printf '%s\n' 'STORE_DEBIAN_GEANY_INSTALL_CONTROL_ACTIVATED'
-  online_install_confirmation debian-geany 1 || return 1
+  online_install_confirmation debian-geany 1 "Geany" || return 1
 
   # UI markers alone are not install acceptance. The workflow must still
   # independently verify the journal source and package state on disk.
   printf '%s\n' 'STORE_TWO_INSTALL_RESULT_FRAMES_CAPTURED'
+
+  # Close the Store before checking the user's actual desktop, so catalog
+  # labels cannot be mistaken for native desktop entries.
+  send_monitor_keys alt-f4 || return 1
+  wait_for_screen_text installed-store-app-entries 'Geany' 35 2 '微[[:space:]]*信' || {
+    printf '%s\n' 'Could not visually confirm both desktop entries after closing the Store' >&2
+    return 1
+  }
+  if grep -Eiq '失败记录|找你常用的应用|浏览分类'       "$evidence_dir/installed-store-app-entries.ocr.txt"; then
+    printf '%s\n' 'Store content still visible; not accepting catalog labels as desktop tiles' >&2
+    return 1
+  fi
+  printf '%s\n' 'INSTALLED_STORE_BOTH_NATIVE_DESKTOP_ENTRIES_VISIBLE'
 }

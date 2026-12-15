@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 170
     env:
-      ISO_SOURCE: 'b9f64fd9ca8ab0ce6007596dd5cab7d083448337'
+      ISO_SOURCE: 'b79336d81eccccef16e5a909651d8dd099782712'
       MING_STORE_QA_INSTALL_SECONDS: '6300'
       MING_STORE_QA_ONLINE: ${{ contains(github.event.head_commit.message, '[online-store-qa]') && '1' || '0' }}
     steps:
@@ -33,7 +33,7 @@ jobs:
           name: ming-store-test-iso-${{ env.ISO_SOURCE }}
           path: ${{ runner.temp }}/pinned-candidate
           repository: bzm2008/ming-os
-          run-id: '49446970231'
+          run-id: '49498256739'
           github-token: ${{ github.token }}
       - name: Verify image and install guest test tools
         shell: bash
@@ -64,16 +64,18 @@ jobs:
           trap 'sudo rm -rf -- "$scratch"' EXIT
           sudo env LIBGUESTFS_BACKEND=direct timeout 300 guestfish --ro -a "$disk" -m /dev/sda2 <<EOF
           download /var/lib/dpkg/status $scratch/dpkg-status
-          -download /var/log/ming-store-transactions.jsonl $scratch/store-backend.jsonl
+          download /var/log/ming-store-transactions.jsonl $scratch/store-backend.jsonl
+          -download /var/lib/dpkg/info/wechat.list $scratch/wechat.list
+          -download /var/lib/dpkg/info/geany.list $scratch/geany.list
+          -download /var/lib/dpkg/info/wechat:amd64.list $scratch/wechat-amd64.list
+          -download /var/lib/dpkg/info/geany:amd64.list $scratch/geany-amd64.list
           mount-ro /dev/sda4 /home
-          download /home/user/.local/state/ming-os/store/transactions.jsonl $scratch/transactions.jsonl
+          download /home/user/.config/ming-os/desktop-layout.json $scratch/desktop-layout.json
           EOF
-          sudo chown -- "$(id -u):$(id -g)" "$scratch/dpkg-status" "$scratch/transactions.jsonl"
-          python3 tools/qa/ming-store-installed-proof.py "$scratch/dpkg-status" "$scratch/transactions.jsonl" | tee "$out/installed-store-package-proof.log"
-          if sudo test -s "$scratch/store-backend.jsonl"; then
-            sudo grep -E '"state"[[:space:]]*:[[:space:]]*"refresh_warning"' "$scratch/store-backend.jsonl" >"$out/installed-store-refresh-warnings.log" || true
-            cat "$out/installed-store-refresh-warnings.log"
-          fi
+          sudo python3 tools/qa/ming-store-installed-proof.py "$scratch/dpkg-status" "$scratch/store-backend.jsonl" --root-journal | tee "$out/installed-store-package-proof.log"
+          ! grep -q ' refresh_warning$' "$out/installed-store-package-proof.log"
+          test -s "$out/installed-store-app-entries.png"
+          sudo python3 tools/qa/ming-store-installed-entries.py "$scratch" | tee "$out/installed-store-entry-proof.log"
       - name: Read only selected installed guest logs if graphical acceptance fails
         if: failure()
         timeout-minutes: 12
@@ -115,8 +117,8 @@ jobs:
             sudo grep -E '"state"[[:space:]]*:[[:space:]]*"refresh_warning"' "$scratch/store-backend.jsonl" >"$out/installed-store-refresh-warnings.log" || true
             cat "$out/installed-store-refresh-warnings.log"
           fi
-          if sudo test -s "$scratch/dpkg-status" && sudo test -s "$scratch/transactions.jsonl"; then
-            sudo python3 tools/qa/ming-store-installed-proof.py "$scratch/dpkg-status" "$scratch/transactions.jsonl" --partial | tee "$out/installed-store-partial-proof.log"
+          if sudo test -s "$scratch/dpkg-status" && sudo test -s "$scratch/store-backend.jsonl"; then
+            sudo python3 tools/qa/ming-store-installed-proof.py "$scratch/dpkg-status" "$scratch/store-backend.jsonl" --root-journal --partial | tee "$out/installed-store-partial-proof.log"
           fi
           if sudo test -s "$scratch/xsession-errors"; then
             sudo grep -Ei "lxpolkit|policykit|authenticat" "$scratch/xsession-errors" | tail -40 >"$out/installed-session-agent.log" || true

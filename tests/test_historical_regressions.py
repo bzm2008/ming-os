@@ -46,7 +46,7 @@ class HistoricalRegressionContracts(unittest.TestCase):
         self.assertIn('"runuser", "-u", user_name, "--", "env"', refresh)
         self.assertIn('"XDG_RUNTIME_DIR=" + str(runtime)', refresh)
         self.assertIn('"/usr/local/bin/ming-phone-desktop", "--sync"', refresh)
-        self.assertIn('"/usr/local/sbin/ming-refresh-dock-launchers", user_name', refresh)
+        self.assertNotIn('"/usr/local/sbin/ming-refresh-dock-launchers"', refresh)
         self.assertNotIn('"--refresh-apps"', refresh)
 
     def test_store_refresh_marks_missing_graphical_runtime_as_failed(self):
@@ -64,7 +64,7 @@ class HistoricalRegressionContracts(unittest.TestCase):
                     SimpleNamespace(_call=runner), 1000, "fixture")
             runtime.assert_called_once_with("/run/user")
         self.assertEqual(result, {"desktop_database": True, "icon_cache": True,
-                                  "desktop_shell": False, "dock_launchers": False})
+                                  "desktop_shell": False})
         self.assertEqual([call_args[0][0][0] for call_args in runner.call_args_list],
                          ["update-desktop-database", "gtk-update-icon-cache"])
 
