@@ -65,20 +65,13 @@ run_online_store_qa() {
   printf '%s\n' 'STORE_SPARK_WECHAT_INSTALL_CONTROL_ACTIVATED'
   online_install_confirmation spark-wechat 0 "微[[:space:]]*信" || return 1
 
-  # Search the reviewed featured list for the exact Debian application.
-  # Refresh the snapshot after the detail page has settled. The catalog
-  # dropdown is a separate visual signal, unlike the persistent sidebar label.
-  wait_for_screen_text after-spark-detail '常用应用' 35 2 '更多来源|可用更新' || {
-    echo 'Spark detail sidebar was not confirmed' >&2; return 1;
+  # The WeChat detail was opened from Home and still exposes Home search.
+  # Changing the search text redraws the catalog without relying on sidebar focus.
+  wait_for_screen_text debian-search-control '搜索应用名称或功能' 35 2 '微信' || {
+    echo 'The live Store search field was not visible after WeChat' >&2; return 1;
   }
-  click_store_control after-spark-detail '常用应用' store-sidebar || {
-    echo 'Could not confirm a unique control for the common-app catalog' >&2; return 1;
-  }
-  wait_for_screen_text debian-search-control '全部分类' 35 3 '常用应用|刷新目录' || {
-    echo 'Common-app catalog did not open after clicking its sidebar entry' >&2; return 1;
-  }
-  click_store_control debian-search-control '(搜索)?应用名称或功能' store-search || {
-    echo 'Could not confirm the catalog search field' >&2; return 1;
+  click_store_control debian-search-control '搜索应用名称或功能' store-search || {
+    echo 'Could not uniquely locate the Store search field' >&2; return 1;
   }
   send_monitor_keys g e a n y || return 1
   wait_for_screen_text debian-geany-card 'Geany' 55 3 '查看安装来源' || return 1

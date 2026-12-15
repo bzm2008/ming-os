@@ -73,7 +73,10 @@ jobs:
           download /home/user/.config/ming-os/desktop-layout.json $scratch/desktop-layout.json
           EOF
           sudo python3 tools/qa/ming-store-installed-proof.py "$scratch/dpkg-status" "$scratch/store-backend.jsonl" --root-journal | tee "$out/installed-store-package-proof.log"
-          ! grep -q ' refresh_warning$' "$out/installed-store-package-proof.log"
+          if grep -q ' refresh_warning$' "$out/installed-store-package-proof.log"; then
+            echo 'A package installed but desktop refresh reported a warning.' >&2
+            exit 1
+          fi
           test -s "$out/installed-store-app-entries.png"
           sudo python3 tools/qa/ming-store-installed-entries.py "$scratch" | tee "$out/installed-store-entry-proof.log"
       - name: Read only selected installed guest logs if graphical acceptance fails
