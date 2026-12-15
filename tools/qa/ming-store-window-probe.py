@@ -19,6 +19,30 @@ if sys.argv[1:2] == ["--child"]:
         env = os.environ if environ is None else environ
         print("STORE_MAIN_CHOSEN_RENDERER=" + env.get("GSK_RENDERER", "<unset>"), flush=True)
     mod.configure_store_renderer = recorded
+    if os.environ.get("MING_STORE_PROBE_PREPARE") == "1":
+        import gi
+        gi.require_version("GdkX11", "4.0")
+        from gi.repository import GdkX11
+        from Xlib import display
+        build = mod._build_window
+        def window_with_native_background(*args, **kwargs):
+            win = build(*args, **kwargs)
+            win.realize()
+            surface = win.get_surface()
+            assert isinstance(surface, GdkX11.X11Surface)
+            d = display.Display()
+            try:
+                xwin = d.create_resource_object("window", surface.get_xid())
+                # Diagnostic color only, to identify the X server's native
+                # background. No extra window or GTK overlay.
+                pixel = d.screen().default_colormap.alloc_color(0xe7e7, 0xf3f3, 0xeaea).pixel
+                xwin.change_attributes(background_pixel=pixel)
+                d.sync()
+                print(f"PROBE_NATIVE_BACKGROUND_SET_BEFORE_PRESENT={xwin.id:#x}", flush=True)
+            finally:
+                d.close()
+            return win
+        mod._build_window = window_with_native_background
     raise SystemExit(mod.main([]))
 
 from PIL import Image
@@ -59,11 +83,14 @@ def frame(win, width, height):
         return None
     return Image.frombytes("RGB", (width, height), raw.data, "raw", "BGRX")
 
-for scenario in ("stock-x11", "explicit-cairo", "explicit-gl"):
+for scenario in ("stock-x11", "explicit-cairo", "explicit-gl", "prepared-background"):
     widget_env = dict(os.environ)
     widget_env.pop("GSK_RENDERER", None)
-    if scenario != "stock-x11":
+    widget_env.pop("MING_STORE_PROBE_PREPARE", None)
+    if scenario.startswith("explicit-"):
         widget_env["GSK_RENDERER"] = scenario.split("-")[1]
+    if scenario == "prepared-background":
+        widget_env["MING_STORE_PROBE_PREPARE"] = "1"
     child_log = out / f"{scenario}.log"
     with child_log.open("wb") as log:
         proc = subprocess.Popen([sys.executable, __file__, "--child"],
