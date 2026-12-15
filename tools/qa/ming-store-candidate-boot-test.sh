@@ -219,9 +219,10 @@ click_label() {
     # First locate the unique real title in the top strip, then crop the
     # sidebar or source card relative to it. Full-frame OCR loses small gray text.
     local title_file="$evidence_dir/${name}.store-title.tsv"
-    convert "$shot" -crop "${dimensions[0]}x55+0+0" +repage -resize 250% png:- |
+    convert "$shot" -crop "${dimensions[0]}x155+0+0" +repage -resize 250% png:- |
       timeout 15s tesseract stdin stdout -l "$lang" --psm 11 tsv 2>/dev/null >"$title_file" || return 1
-    x_offset=$(python3 - "$title_file" <<'PYTITLE'
+    local window_origin
+    window_origin=$(python3 - "$title_file" <<'PYTITLE'
 import csv,re,sys
 groups={}
 for row in csv.DictReader(open(sys.argv[1]),delimiter='\t'):
@@ -237,28 +238,32 @@ for words in groups.values():
                 continue
             left=min(int(w['left']) for w in selected)
             right=max(int(w['left'])+int(w['width']) for w in selected)
-            centers.append(round((left+right)/5))
+            top=min(int(w["top"]) for w in selected)
+            bottom=max(int(w["top"])+int(w["height"]) for w in selected)
+            centers.append((round((left+right)/5), round((top+bottom)/5)))
 if len(set(centers)) != 1:
     raise SystemExit('expected one Ming Store window title')
 # The shipped Store window is 980px wide in the 1280x800 QA guest.
-print(max(0,centers[0]-490+7))
+x,y = centers[0]
+print(max(0,x-490+7),max(0,y-28))
 PYTITLE
 ) || return 1
     [[ "${dimensions[0]}" == 1280 && "${dimensions[1]}" == 800 ]] || return 1
+    read -r x_offset y_offset <<< "$window_origin"
     if [[ "$region" == store-sidebar ]]; then
-      y_offset=105
+      y_offset=$((y_offset + 105))
       crop=(-crop "205x330+${x_offset}+${y_offset}" +repage)
       scale=350
       psm=6
     elif [[ "$region" == store-action-* ]]; then
       x_offset=$((x_offset + 235))
-      y_offset=230
+      y_offset=$((y_offset + 230))
       crop=(-crop "330x240+${x_offset}+${y_offset}" +repage -colorspace gray -contrast-stretch 1%x1%)
       scale=350
       psm=11
     else
       x_offset=$((x_offset + 156))
-      y_offset=58
+      y_offset=$((y_offset + 58))
       crop=(-crop "245x38+${x_offset}+${y_offset}" +repage)
       scale=360
       psm=7
@@ -358,7 +363,7 @@ for words in lines.values():
                 ok = any(abs(x - hx) < .045 * width and 15 < y - hy < .11 * height
                          for hx, hy in home_titles)
             elif region == "store-search":
-                ok = (.08 * width < x < .88 * width and .055 * height < y < .17 * height)
+                ok = (.08 * width < x < .88 * width and y_offset < y < y_offset + 38)
             else:
                 ok = (.14 * width < x < .9 * width and .12 * height < y < .82 * height
                       and any(abs(y - cy) <= 12 and 20 <= abs(x - cx) <= 230 for cx, cy in cancel))
