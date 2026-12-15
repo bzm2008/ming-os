@@ -754,7 +754,22 @@ class StoreControl:
                 raise StoreControlError(
                     "toolbox_required",
                     "该星火 Wine 软件需要兼容声明/工具箱，不能通过普通 APT 安装。", 9)
-            resolved = provider.resolve(request.app_id)
+            try:
+                resolved = provider.resolve(request.app_id)
+            except self.core.AptIndexRequired:
+                if request.provider != "debian-apt" or action != "install" or request.expected_version:
+                    raise
+                # The empty index is intentional in a freshly installed
+                # image. Refresh only after this explicit authorized action.
+                # Use the system's signed sources and fail closed on errors.
+                rc, _output, error = self._call((
+                    "apt-get", "update", "-o", "Acquire::Retries=1",
+                    "-o", "APT::Update::Error-Mode=any",
+                ), timeout=300)
+                if rc != 0:
+                    state, message = self._apt_error(error)
+                    raise StoreControlError(state, message)
+                resolved = provider.resolve(request.app_id)
             version = resolved.get("resolved_version") or resolved.get("version")
             if request.expected_version and request.expected_version != version:
                 raise StoreControlError("candidate_changed", "软件版本已变化，请刷新页面后重试。", 9)
@@ -779,11 +794,17 @@ class StoreControl:
                     "install", target,
                 )
                 self._journal(request, "installing")
-                rc, _output, error = self._call(command, timeout=900)
+                rc, output, error = self._call(command, timeout=900)
                 if rc != 0:
                     state, message = self._apt_error(error)
                     raise StoreControlError(state, message)
-                self._journal(request, "readback")
+                # Record only the exact target, never a raw APT URL.
+                fetched = any(
+                    re.match(r"^Get:\d+\s", line) and
+                    re.search(rf"\s{re.escape(package)}\s+\S+\s+{re.escape(version)}\s+\[", line)
+                    for line in (output or "").splitlines()
+                )
+                self._journal(request, "readback", "apt-fetched:" + target if fetched else "")
                 state = self._installed(package)
                 expected_architecture = str(
                     resolved.get("resolved_architecture")

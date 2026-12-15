@@ -165,7 +165,7 @@ jobs:
           mount-ro /dev/sda4 /home
           download /home/user/.config/ming-os/desktop-layout.json $scratch/desktop-layout.json
           EOF
-          sudo python3 tools/qa/ming-store-installed-proof.py "$scratch/dpkg-status" "$scratch/store-backend.jsonl" --root-journal | tee "$out/installed-store-package-proof.log"
+          sudo python3 tools/qa/ming-store-installed-proof.py "$scratch/dpkg-status" "$scratch/store-backend.jsonl" --root-journal --require-download | tee "$out/installed-store-package-proof.log"
           if grep -q ' refresh_warning$' "$out/installed-store-package-proof.log"; then
             echo 'A package installed but desktop refresh reported a warning.' >&2
             exit 1

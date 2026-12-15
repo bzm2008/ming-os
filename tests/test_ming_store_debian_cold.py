@@ -62,3 +62,59 @@ class DebianColdDetailTests(unittest.TestCase):
             self.assertIn("non-curated-qa-example", [
                 item["package_name"] for item in provider.search("non-curated-qa-example")
             ])
+
+    def test_empty_index_and_absent_package_are_distinct(self):
+        with tempfile.TemporaryDirectory() as directory:
+            provider = self.provider(candidate="(none)")
+            provider.apt_lists_dir = Path(directory)
+            with self.assertRaises(CORE.AptIndexRequired):
+                provider.resolve("geany")
+            (Path(directory) / "debian_trixie_main_binary-amd64_Packages.lz4").touch()
+            try:
+                provider.resolve("geany")
+            except CORE.ProviderUnavailable as error:
+                self.assertNotIsInstance(error, CORE.AptIndexRequired)
+            else:
+                self.fail("No candidate must remain a hard failure")
+
+    def test_root_refreshes_once_then_installs_exact_fresh_candidate(self):
+        import types
+        spec = importlib.util.spec_from_file_location(
+            "ming_store_cold_control", ASSETS / "ming-store-control.py")
+        control_module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(control_module)
+        request = types.SimpleNamespace(provider="debian-apt", app_id="geany",
+                                        expected_version=None)
+        for update_rc in (0, 100):
+            with self.subTest(update_rc=update_rc), tempfile.TemporaryDirectory() as directory:
+                ctrl = object.__new__(control_module.StoreControl)
+                ctrl.core = CORE
+                ctrl._load_request = mock.Mock(return_value=(None, request))
+                ctrl._journal = mock.Mock()
+                provider = self.provider(candidate="(none)")
+                provider.apt_lists_dir = Path(directory)
+                ctrl._provider = mock.Mock(return_value=provider)
+                ctrl._installed = mock.Mock(return_value={
+                    "installed": True, "version": "2.0-3", "architecture": "amd64"})
+                ctrl._refresh_desktop = mock.Mock(return_value={"desktop": True})
+                def command(args, timeout):
+                    if args[:2] == ("apt-get", "update"):
+                        self.assertIn("APT::Update::Error-Mode=any", args)
+                        provider.runner = self.provider().runner
+                        return update_rc, "", "Failed to fetch" if update_rc else ""
+                    if args[:2] == ("apt-cache", "show"):
+                        return 0, "", ""
+                    self.assertEqual(("install", "geany=2.0-3"), args[-2:])
+                    return 0, "Get:7 https://deb.debian.org/debian trixie/main amd64 geany amd64 2.0-3 [311 kB]\n", ""
+                ctrl._call = mock.Mock(side_effect=command)
+                if update_rc:
+                    with self.assertRaises(control_module.StoreControlError):
+                        ctrl._execute_request(1000, types.SimpleNamespace(pw_name="test"),
+                                              "install", "unused")
+                    self.assertEqual(1, ctrl._call.call_count)
+                else:
+                    result = ctrl._execute_request(
+                        1000, types.SimpleNamespace(pw_name="test"), "install", "unused")
+                    self.assertEqual("succeeded", result["state"])
+                    self.assertEqual(3, ctrl._call.call_count)
+                    ctrl._journal.assert_any_call(request, "readback", "apt-fetched:geany=2.0-3")

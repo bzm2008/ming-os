@@ -680,8 +680,12 @@ class StoreController:
                 item = provider.get(app_id)
                 state = provider.installed_state(app_id)
                 if source_id == "debian-apt" and not state.get("installed"):
-                    resolved = provider.resolve(app_id)
-                    item["resolved_version"] = resolved["resolved_version"]
+                    try:
+                        resolved = provider.resolve(app_id)
+                    except self.core.AptIndexRequired:
+                        item["apt_index_required"] = True
+                    else:
+                        item["resolved_version"] = resolved["resolved_version"]
                 variant["item"] = {**item, "_installed_state": state}
             except KeyError:
                 variant["reason"] = "当前来源目录没有此软件。"
@@ -1038,7 +1042,14 @@ class StoreController:
         provider = self.catalog.registry.get(source_id)
         item = provider.get(app_id)
         if action in ("install", "update"):
-            item = provider.resolve(app_id)
+            try:
+                item = provider.resolve(app_id)
+            except self.core.AptIndexRequired:
+                if source_id != "debian-apt" or action != "install":
+                    raise
+                # Root independently checks the source, architecture and
+                # signed candidate after normal polkit authorization.
+                item = {**item, "version": "candidate"}
         expected = item.get("resolved_version") or item.get("version")
         if expected == "candidate":
             expected = None
@@ -1089,7 +1100,7 @@ class StoreController:
             callback({"state": state, "label": TRANSACTION_PHASE_LABELS.get(state, state), **detail})
 
     def run_transaction(
-            self, action, source_id, app_id, timeout=960,
+            self, action, source_id, app_id, timeout=1260,
             progress_callback=None):
         if self.live_mode():
             result = {
@@ -1959,6 +1970,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 details = [source_name]
                 if version:
                     details.append(("已安装 " if state.get("installed") else "可用版本 ") + version)
+                if item.get("apt_index_required"):
+                    details.append("首次安装会先联网刷新软件源")
                 if variant["source_id"] == "wine-official":
                     details.append("Windows 兼容入口，非兼容性认证")
                 if item.get("installation_note"):

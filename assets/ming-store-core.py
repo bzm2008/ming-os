@@ -157,6 +157,10 @@ class ProviderUnavailable(StoreError):
     pass
 
 
+class AptIndexRequired(ProviderUnavailable):
+    """A catalog entry needs the first signed APT index refresh."""
+
+
 class InvalidTransaction(StoreError):
     pass
 
@@ -2128,6 +2132,8 @@ class SparkPublicProvider(Provider):
 
 
 class DebianAptProvider(CatalogProvider):
+    apt_lists_dir = pathlib.Path("/var/lib/apt/lists")
+
     def __init__(self, catalog_root=None, runner=None, appstream_paths=None):
         super().__init__("debian-apt", catalog_root=catalog_root)
         self.runner = runner or _default_runner
@@ -2187,13 +2193,18 @@ class DebianAptProvider(CatalogProvider):
         package = item["package_name"]
         rc, output, error = self.runner(["apt-cache", "policy", package], timeout=15)
         match = re.search(r"^\s*Candidate:\s*(\S+)\s*$", output or "", re.MULTILINE)
-        if rc != 0 or not match or match.group(1) in ("(none)", "none"):
-            raise ProviderUnavailable("APT 仓库中没有可安装版本。")
-        version = match.group(1)
+        missing_candidate = not match or match.group(1) in ("(none)", "none")
+        if rc != 0:
+            raise ProviderUnavailable("无法读取 APT 仓库状态。")
         rc, output, error = self.runner(["dpkg", "--print-architecture"], timeout=15)
         architecture = (output or "").strip()
         if rc != 0 or architecture not in item["architectures"]:
             raise ProviderUnavailable("当前系统架构不受该软件支持。")
+        if missing_candidate:
+            if not any(self.apt_lists_dir.glob("*_Packages*")):
+                raise AptIndexRequired("首次安装需要联网刷新 Debian 软件源。")
+            raise ProviderUnavailable("APT 仓库中没有可安装版本。")
+        version = match.group(1)
         item["resolved_version"] = version
         item["resolved_architecture"] = architecture
         item["apt_target"] = "%s=%s" % (package, version)

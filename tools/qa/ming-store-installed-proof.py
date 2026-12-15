@@ -38,7 +38,7 @@ def verify(status_text, journal_text, samples=SAMPLES):
     return evidence
 
 
-def verify_root(status_text, journal_text, samples=SAMPLES):
+def verify_root(status_text, journal_text, samples=SAMPLES, require_download=False):
     """Verify the independent guest disk and the privileged transaction log."""
     installed = read_installed(status_text)
     events = [json.loads(line) for line in journal_text.splitlines() if line.strip()]
@@ -63,6 +63,11 @@ def verify_root(status_text, journal_text, samples=SAMPLES):
         version = installed.get(package) or ""
         if not re.fullmatch(r"[A-Za-z0-9.+:~\-]+", version):
             raise ValueError("package not installed in dpkg database: " + package)
+        if require_download and provider == "debian-apt" and not any(
+                row.get("state") == "readback" and
+                row.get("detail") == f"apt-fetched:{package}={version}"
+                for row in matching):
+            raise ValueError("no direct APT download recorded for " + package)
         evidence.append((provider, package, version, states[-1]))
     return evidence
 
@@ -70,9 +75,14 @@ def verify_root(status_text, journal_text, samples=SAMPLES):
 if __name__ == "__main__":
     status, journal = (Path(name).read_text(encoding="utf-8") for name in sys.argv[1:3])
     options = sys.argv[3:]
-    if any(opt not in {"--partial", "--root-journal"} for opt in options):
+    if any(opt not in {"--partial", "--root-journal", "--require-download"} for opt in options):
         raise SystemExit("unexpected proof arguments")
     check = verify_root if "--root-journal" in options else verify
+    if "--require-download" in options:
+        if "--root-journal" not in options:
+            raise SystemExit("--require-download requires --root-journal")
+        from functools import partial
+        check = partial(verify_root, require_download=True)
     if "--partial" in options:
         # Diagnostics only: preserve one verified package if later GUI steps fail.
         for sample in SAMPLES:
