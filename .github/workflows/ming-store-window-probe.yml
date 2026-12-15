@@ -1,0 +1,41 @@
+name: Ming Store main window X11 frame diagnostics
+on:
+  push:
+    branches: ['qa/ming-store-main-frame/20261215']
+permissions:
+  contents: read
+jobs:
+  exact-store-x11:
+    timeout-minutes: 12
+    runs-on: ubuntu-24.04
+    container: debian:13-slim
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Capture actual Store main window, not the separate launch popup
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends             xvfb xauth x11-utils xfwm4 dbus-x11 python3-gi python3-xlib python3-pil             gir1.2-gtk-4.0 gir1.2-adw-1 libgl1-mesa-dri fonts-noto-cjk adwaita-icon-theme
+          export GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 LIBGL_ALWAYS_SOFTWARE=1 LC_ALL=C.UTF-8
+          export HOME="$(mktemp -d)" GSETTINGS_BACKEND=memory
+          export XDG_CONFIG_HOME="$HOME/conf" XDG_CACHE_HOME="$HOME/cache" XDG_DATA_HOME="$HOME/data" XDG_RUNTIME_DIR="$HOME/run"
+          mkdir -p "$XDG_RUNTIME_DIR" "$RUNNER_TEMP/store-main-evidence"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          xvfb-run -a -s '-screen 0 1280x800x24 +extension GLX' dbus-run-session -- bash -Eeuo pipefail -c '
+            xfwm4 --compositor=off >"$RUNNER_TEMP/store-main-evidence/xfwm.log" 2>&1 &
+            wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            sleep 1
+            kill -0 "$wm"
+            /usr/bin/python3 tools/qa/ming-store-window-probe.py "$RUNNER_TEMP/store-main-evidence"
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming-store-main-window-frames
+          path: ${{ runner.temp }}/store-main-evidence/
+          retention-days: 3
