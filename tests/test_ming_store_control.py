@@ -10,6 +10,7 @@ import time
 import types
 import unittest
 from contextlib import contextmanager
+from unittest.mock import patch
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -93,6 +94,34 @@ class MingStoreControlTests(unittest.TestCase):
             "installation_enabled": True,
             "key_fingerprint": "9D9AA859F75024B1A1ECE16E0E41D354A29A440C",
         }
+
+    def test_refresh_uses_native_desktop_and_no_legacy_plank_helper(self):
+        calls = []
+        def runner(command, timeout=300):
+            calls.append(tuple(command))
+            self.assertNotIn("ming-refresh-dock-launchers", " ".join(command))
+            return 0, "", ""
+        control = self.make_control(runner)
+        with patch.object(pathlib.Path, "is_dir", return_value=True):
+            result = control._refresh_desktop(1000, "alice")
+        self.assertEqual({"desktop_database": True, "icon_cache": True,
+                          "desktop_shell": True}, result)
+        self.assertEqual([
+            ("update-desktop-database", "/usr/share/applications"),
+            ("gtk-update-icon-cache", "-f", "-t", "/usr/share/icons/hicolor"),
+            ("runuser", "-u", "alice", "--", "env", "XDG_RUNTIME_DIR=/run/user/1000",
+             "/usr/local/bin/ming-phone-desktop", "--sync"),
+        ], calls)
+
+    def test_refresh_still_reports_native_failure_and_missing_user_session(self):
+        control = self.make_control(
+            lambda command, timeout=300: (int(command[0] == "runuser"), "", ""))
+        for runtime_active in (True, False):
+            with self.subTest(runtime_active=runtime_active), patch.object(
+                    pathlib.Path, "is_dir", return_value=runtime_active):
+                self.assertEqual({"desktop_database": True, "icon_cache": True,
+                                  "desktop_shell": False},
+                                 control._refresh_desktop(1000, "alice"))
 
     def test_install_uses_exact_resolved_apt_candidate_and_reads_back(self):
         calls = []

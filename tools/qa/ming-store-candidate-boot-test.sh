@@ -181,8 +181,8 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
                 "written_bytes": row["stats"].get("wr_bytes", 0),
                 "write_operations": row["stats"].get("wr_operations", 0),
             } for row in snapshot], separators=(",", ":")))
-        elif verb in ("click", "double-click"):
-            x, y, width, height = map(int, args)
+        elif verb in ("click", "double-click", "store-launch-sequence"):
+            x, y, width, height = map(int, args[:4])
             assert 0 <= x < width and 0 <= y < height
             events = [
                 {"type": "abs", "data": {"axis": axis, "value": min(32767, round(32768 * (pixel + .5) / size))}}
@@ -190,10 +190,22 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
             ]
             call("input-send-event", events=events)
             time.sleep(.15)
-            for _ in range(2 if verb == "double-click" else 1):
+            double = verb != "click"
+            count = 2 if double else 1
+            for index in range(count):
                 for down in (True, False):
                     call("input-send-event", events=[{"type": "btn", "data": {"down": down, "button": "left"}}])
-                    time.sleep(.07 if verb == "double-click" else .12)
+                    if verb != "store-launch-sequence" or index < count - 1 or down:
+                        time.sleep(.07 if double else .12)
+            if verb == "store-launch-sequence":
+                frames = Path(args[4]).absolute()
+                begin = time.monotonic()
+                for number in range(24):
+                    delay = time.monotonic() - begin
+                    path = frames / f"frame-{number:02d}.ppm"
+                    call("screendump", filename=str(path))
+                    print(f"{path.name}	{delay:.4f}", flush=True)
+                    time.sleep(.14)
         else:
             raise SystemExit("unknown QMP QA action")
 PYQMP
@@ -400,7 +412,12 @@ PYWORDS
   read -r -a pixels <<< "$coords"
   printf '%s %s at %s\n' "$name" "$wanted" "$coords" >>"$evidence_dir/clicks.log"
   if [[ "$region" == store-desktop ]]; then
-    qmp double-click "${pixels[@]}" "${dimensions[@]}"
+    local frames="$evidence_dir/installed-store-launch-sequence" ppm
+    mkdir -p "$frames"
+    qmp store-launch-sequence "${pixels[@]}" "${dimensions[@]}" "$frames" >"$frames/seconds-since-click.tsv" || return 1
+    for ppm in "$frames"/frame-*.ppm; do
+      convert "$ppm" "${ppm%.ppm}.png" && rm -f "$ppm" || return 1
+    done
   else
     qmp click "${pixels[@]}" "${dimensions[@]}"
   fi

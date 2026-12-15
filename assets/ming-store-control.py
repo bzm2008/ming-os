@@ -644,14 +644,13 @@ class StoreControl:
             "desktop_database": refresh(("update-desktop-database", "/usr/share/applications"), 60),
             "icon_cache": refresh(("gtk-update-icon-cache", "-f", "-t", "/usr/share/icons/hicolor"), 60),
             "desktop_shell": False,
-            "dock_launchers": False,
         }
         runtime = pathlib.Path("/run/user") / str(uid)
         if runtime.is_dir():
             prefix = ("runuser", "-u", user_name, "--", "env", "XDG_RUNTIME_DIR=" + str(runtime))
             checks["desktop_shell"] = refresh((*prefix, "/usr/local/bin/ming-phone-desktop", "--sync"), 45)
-            checks["dock_launchers"] = refresh(
-                (*prefix, "/usr/local/sbin/ming-refresh-dock-launchers", user_name), 45)
+            # The native GTK taskbar reads application metadata itself.
+            # Its predecessor's Plank launcher generator is no longer installed.
         return checks
 
     @staticmethod

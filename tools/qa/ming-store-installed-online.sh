@@ -63,9 +63,20 @@ run_online_store_qa() {
   online_install_confirmation spark-wechat || return 1
 
   # Search the reviewed featured list for the exact Debian application.
-  click_store_control spark-wechat-installed '常用应用' store-sidebar || return 1
-  wait_for_screen_text debian-search-control '常用应用' 35 3 'Ming.*应用商店|更多来源' || return 1
-  click_store_control debian-search-control '应用名称或功能' store-search || return 1
+  # Refresh the snapshot after the detail page has settled. The catalog
+  # dropdown is a separate visual signal, unlike the persistent sidebar label.
+  wait_for_screen_text after-spark-detail '常用应用' 35 2 '更多来源|可用更新' || {
+    echo 'Spark detail sidebar was not confirmed' >&2; return 1;
+  }
+  click_store_control after-spark-detail '常用应用' store-sidebar || {
+    echo 'Could not confirm a unique control for the common-app catalog' >&2; return 1;
+  }
+  wait_for_screen_text debian-search-control '全部分类' 35 3 '常用应用|刷新目录' || {
+    echo 'Common-app catalog did not open after clicking its sidebar entry' >&2; return 1;
+  }
+  click_store_control debian-search-control '(搜索)?应用名称或功能' store-search || {
+    echo 'Could not confirm the catalog search field' >&2; return 1;
+  }
   send_monitor_keys g e a n y || return 1
   wait_for_screen_text debian-geany-card 'Geany' 55 3 '查看安装来源' || return 1
   click_store_control debian-geany-card 'Geany' store-catalog-card || return 1

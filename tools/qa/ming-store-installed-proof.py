@@ -11,13 +11,18 @@ SAMPLES = (("spark-public", "spark-wechat", "wechat"),
            ("debian-apt", "geany", "geany"))
 
 
-def verify(status_text, journal_text, samples=SAMPLES):
+def read_installed(status_text):
     installed = {}
     for paragraph in status_text.split("\n\n"):
         fields = dict(line.split(": ", 1) for line in paragraph.splitlines()
                       if line and not line[0].isspace() and ": " in line)
         if fields.get("Status") == "install ok installed":
             installed[fields.get("Package")] = fields.get("Version")
+    return installed
+
+
+def verify(status_text, journal_text, samples=SAMPLES):
+    installed = read_installed(status_text)
     rows = [json.loads(line) for line in journal_text.splitlines() if line.strip()]
     evidence = []
     for provider, app_id, package in samples:
@@ -33,18 +38,49 @@ def verify(status_text, journal_text, samples=SAMPLES):
     return evidence
 
 
+def verify_root(status_text, journal_text, samples=SAMPLES):
+    """Verify the independent guest disk and the privileged transaction log."""
+    installed = read_installed(status_text)
+    events = [json.loads(line) for line in journal_text.splitlines() if line.strip()]
+    evidence = []
+    for provider, app_id, package in samples:
+        matching = [row for row in events if row.get("uid") == 1000
+                    and row.get("action") == "install" and row.get("provider") == provider
+                    and row.get("app_id") == app_id]
+        requests = {row.get("request_id") for row in matching}
+        if (len(requests) != 1
+                or not re.fullmatch(r"[0-9a-f]{32}", str(next(iter(requests))))
+                or any(row.get("schema") != "ming.store.transaction.event.v1"
+                       for row in matching)):
+            raise ValueError("missing unique privileged Store request for " + provider + "/" + app_id)
+        expected = ["resolving"]
+        if provider == "spark-public":
+            expected += ["downloading", "verifying"]
+        expected += ["awaiting_authorization", "installing", "readback", "refreshing"]
+        states = [row.get("state") for row in matching]
+        if states[:-1] != expected or states[-1] not in ("succeeded", "refresh_warning"):
+            raise ValueError("incomplete privileged Store request for " + provider + "/" + app_id)
+        version = installed.get(package) or ""
+        if not re.fullmatch(r"[A-Za-z0-9.+:~\-]+", version):
+            raise ValueError("package not installed in dpkg database: " + package)
+        evidence.append((provider, package, version, states[-1]))
+    return evidence
+
+
 if __name__ == "__main__":
     status, journal = (Path(name).read_text(encoding="utf-8") for name in sys.argv[1:3])
-    if sys.argv[3:] == ["--partial"]:
+    options = sys.argv[3:]
+    if any(opt not in {"--partial", "--root-journal"} for opt in options):
+        raise SystemExit("unexpected proof arguments")
+    check = verify_root if "--root-journal" in options else verify
+    if "--partial" in options:
         # Diagnostics only: preserve one verified package if later GUI steps fail.
         for sample in SAMPLES:
             try:
-                for row in verify(status, journal, samples=(sample,)):
+                for row in check(status, journal, samples=(sample,)):
                     print("INSTALLED_STORE_SOURCE_AND_DPKG_CONFIRMED", *row)
             except ValueError as exc:
                 print("INSTALLED_STORE_SAMPLE_NOT_CONFIRMED", str(exc))
     else:
-        if len(sys.argv) != 3:
-            raise SystemExit("unexpected proof arguments")
-        for row in verify(status, journal):
+        for row in check(status, journal):
             print("INSTALLED_STORE_SOURCE_AND_DPKG_CONFIRMED", *row)
