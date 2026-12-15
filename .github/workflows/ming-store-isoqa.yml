@@ -94,6 +94,7 @@ jobs:
           offset=$((lba[0] * 2048))
           for pair in \
             usr/local/bin/ming-store:assets/ming-store.py \
+            usr/local/bin/ming-launch:assets/ming-launch.py \
             usr/local/lib/ming-os/ming-store-core.py:assets/ming-store-core.py \
             usr/local/sbin/ming-store-control:assets/ming-store-control.py \
             usr/local/sbin/ming-installer-verify:assets/ming-installer-verify.py \
