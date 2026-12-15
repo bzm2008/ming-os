@@ -57,27 +57,6 @@ run_online_store_qa() {
   qmp network-up || return 1
   printf '%s\n' 'INSTALLED_STORE_VIRTUAL_WIRED_LINK_ENABLED'
   sleep 12
-  # Refresh the screenshot after the link switch. A Store window started via
-  # the terminal can sit 300px to the right of the normal launcher position.
-  wait_for_screen_text store-online-home '微信' 40 3 '找你常用的应用|浏览分类' || return 1
-  click_store_control store-online-home '微信' store-home-card || return 1
-  wait_and_click_install spark-wechat-detail store-action-spark || return 1
-  printf '%s\n' 'STORE_SPARK_WECHAT_INSTALL_CONTROL_ACTIVATED'
-  local spark_result=0
-  online_install_confirmation spark-wechat 0 "微[[:space:]]*信" || spark_result=$?
-  if [[ "$spark_result" == 2 ]]; then
-    # We clicked and entered the verified graphical authorization. A missed
-    # completion frame is not success; continue only on the visible Store.
-    # The independent disk check still requires both successful transactions.
-    wait_for_screen_text after-spark-deferred 'Ming[[:blank:]]*应用商店' 20 2 '微信' || return 1
-    if grep -Eiq '密[[:blank:]]*码|Password' "$evidence_dir/after-spark-deferred.ocr.txt"; then
-      return 1
-    fi
-    printf '%s\n' 'STORE_SPARK_COMPLETION_DEFERRED_TO_DISK_READBACK'
-  elif [[ "$spark_result" != 0 ]]; then
-    return 1
-  fi
-
   # Use the Store's curated Debian Geany card. The all-source Home search
   # can remain on inventory loading for minutes in this fixed 4 GiB guest.
   # Each try observes the catalog switch; a click alone is not acceptance.
@@ -92,7 +71,7 @@ run_online_store_qa() {
     fi
   done
   wait_for_screen_text debian-search-control '搜索应用名称或功能' 35 2 || {
-    echo 'The live Store search field was not visible after WeChat' >&2; return 1;
+    echo 'The live Store search field was not visible before Geany' >&2; return 1;
   }
   click_store_control debian-search-control '搜索应用名称或功能' store-search || {
     echo 'Could not uniquely locate the Store search field' >&2; return 1;
@@ -106,7 +85,33 @@ run_online_store_qa() {
   click_store_control debian-geany-card 'Geany' store-catalog-card || return 1
   wait_and_click_install debian-geany-detail store-action-debian || return 1
   printf '%s\n' 'STORE_DEBIAN_GEANY_INSTALL_CONTROL_ACTIVATED'
-  online_install_confirmation debian-geany 1 "Geany" || return 1
+  online_install_confirmation debian-geany 0 "Geany" || return 1
+
+  # Reset the Store to its normal home page before the next sample, even
+  # if the first was found via the all-source fallback.
+  send_monitor_keys alt-f4 || return 1
+  open_store_on_installed_desktop || return 1
+
+  # Refresh the screenshot after the link switch. A Store window started via
+  # the terminal can sit 300px to the right of the normal launcher position.
+  wait_for_screen_text store-online-home '微信' 40 3 '找你常用的应用|浏览分类' || return 1
+  click_store_control store-online-home '微信' store-home-card || return 1
+  wait_and_click_install spark-wechat-detail store-action-spark || return 1
+  printf '%s\n' 'STORE_SPARK_WECHAT_INSTALL_CONTROL_ACTIVATED'
+  local spark_result=0
+  online_install_confirmation spark-wechat 1 "微[[:space:]]*信" || spark_result=$?
+  if [[ "$spark_result" == 2 ]]; then
+    # We already clicked and waited for the graphical result. A missed
+    # completion frame is not success; continue only after recognizing the visible Store.
+    # The independent disk check still requires both successful transactions.
+    wait_for_screen_text after-spark-deferred 'Ming[[:blank:]]*应用商店' 20 2 '微信' || return 1
+    if grep -Eiq '密[[:blank:]]*码|Password' "$evidence_dir/after-spark-deferred.ocr.txt"; then
+      return 1
+    fi
+    printf '%s\n' 'STORE_SPARK_COMPLETION_DEFERRED_TO_DISK_READBACK'
+  elif [[ "$spark_result" != 0 ]]; then
+    return 1
+  fi
 
   # UI markers alone are not install acceptance. The workflow must still
   # independently verify the journal source and package state on disk.

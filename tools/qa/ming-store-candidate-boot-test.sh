@@ -160,13 +160,9 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         elif verb in ("network-up", "network-down"):
             call("set_link", name="storeqa-nic", up=verb == "network-up")
         elif verb == "keep-screen-awake":
-            # Only move the pointer near the outer edge of the disposable VM.
-            # Do not click, press a key, or change the installed user's settings.
-            for x in (32610, 32480):
-                call("input-send-event", events=[
-                    {"type": "abs", "data": {"axis": axis, "value": value}}
-                    for axis, value in (("x", x), ("y", 29300))
-                ])
+            # Absolute motion was not enough to reset this guest's idle timer.
+            # An unchorded Shift presses no control and types no characters.
+            call("send-key", keys=[{"type": "qcode", "data": "shift"}], **{"hold-time": 55})
         elif verb == "continue":
             call("cont")
         elif verb == "powerdown":
