@@ -64,7 +64,7 @@ run_online_store_qa() {
   for attempt in 1 2 3; do
     guest_capture "debian-featured-nav-${attempt}" || continue
     click_store_control "debian-featured-nav-${attempt}" '常用应用' store-sidebar || continue
-    if wait_for_screen_text debian-featured-page '全部[[:blank:]]*分类' 14 2 '常用应用'; then
+    if wait_for_screen_text debian-featured-page '全部[[:blank:]]*分类' 14 2 'Ming[[:blank:]]*应用商店'; then
       featured=1
       printf '%s\n' 'STORE_CURATED_CATALOG_VISIBLE_FOR_GEANY'
       break

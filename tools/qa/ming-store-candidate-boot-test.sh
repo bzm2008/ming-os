@@ -272,15 +272,24 @@ PYTITLE
       scale=350
       psm=6
     elif [[ "$region" == store-action-* ]]; then
-      x_offset=$((x_offset + 235))
-      y_offset=$((y_offset + 230))
-      crop=(-crop "330x240+${x_offset}+${y_offset}" +repage -colorspace gray -contrast-stretch 1%x1%)
-      scale=350
+      if [[ "$region" == store-action-debian ]]; then
+        # A plain Debian card can be beside its header on the first row.
+        x_offset=$((x_offset + 248))
+        y_offset=$((y_offset + 108))
+        crop=(-crop "725x420+${x_offset}+${y_offset}" +repage -colorspace gray -contrast-stretch 1%x1%)
+        scale=280
+      else
+        x_offset=$((x_offset + 235))
+        y_offset=$((y_offset + 230))
+        crop=(-crop "330x240+${x_offset}+${y_offset}" +repage -colorspace gray -contrast-stretch 1%x1%)
+        scale=350
+      fi
       psm=11
     else
-      x_offset=$((x_offset + 156))
+      # Curated search starts near the left edge; Home has controls before it.
+      x_offset=$((x_offset + 12))
       y_offset=$((y_offset + 58))
-      crop=(-crop "245x38+${x_offset}+${y_offset}" +repage)
+      crop=(-crop "400x38+${x_offset}+${y_offset}" +repage)
       scale=360
       psm=7
     fi
@@ -379,7 +388,7 @@ for words in lines.values():
                 ok = any(abs(x - hx) < .045 * width and 15 < y - hy < .11 * height
                          for hx, hy in home_titles)
             elif region == "store-search":
-                ok = (.08 * width < x < .88 * width and y_offset < y < y_offset + 38)
+                ok = (x_offset < x < x_offset + 400 and y_offset < y < y_offset + 38)
             else:
                 ok = (.14 * width < x < .9 * width and .12 * height < y < .82 * height
                       and any(abs(y - cy) <= 12 and 20 <= abs(x - cx) <= 230 for cx, cy in cancel))
