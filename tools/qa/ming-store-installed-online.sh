@@ -65,16 +65,31 @@ run_online_store_qa() {
   printf '%s\n' 'STORE_SPARK_WECHAT_INSTALL_CONTROL_ACTIVATED'
   online_install_confirmation spark-wechat 0 "微[[:space:]]*信" || return 1
 
-  # The WeChat detail was opened from Home and still exposes Home search.
-  # Changing the search text redraws the catalog without relying on sidebar focus.
-  wait_for_screen_text debian-search-control '搜索应用名称或功能' 35 2 '微信' || {
+  # Use the Store's curated Debian Geany card. The all-source Home search
+  # can remain on inventory loading for minutes in this fixed 4 GiB guest.
+  # Each try observes the catalog switch; a click alone is not acceptance.
+  local featured=0 attempt
+  for attempt in 1 2 3; do
+    guest_capture "debian-featured-nav-${attempt}" || continue
+    click_store_control "debian-featured-nav-${attempt}" '常用应用' store-sidebar || continue
+    if wait_for_screen_text debian-featured-page '全部[[:blank:]]*分类' 14 2 '常用应用'; then
+      featured=1
+      printf '%s\n' 'STORE_CURATED_CATALOG_VISIBLE_FOR_GEANY'
+      break
+    fi
+  done
+  wait_for_screen_text debian-search-control '搜索应用名称或功能' 35 2 || {
     echo 'The live Store search field was not visible after WeChat' >&2; return 1;
   }
   click_store_control debian-search-control '搜索应用名称或功能' store-search || {
     echo 'Could not uniquely locate the Store search field' >&2; return 1;
   }
   send_monitor_keys g e a n y || return 1
-  wait_for_screen_text debian-geany-card 'Geany' 55 3 '查看安装来源' || return 1
+  local card_timeout=240
+  [[ "$featured" == 0 ]] || card_timeout=60
+  wait_for_screen_text debian-geany-card 'Geany' "$card_timeout" 3 '查看安装来源' || {
+    echo 'The live Store did not present the Geany install-source card' >&2; return 1;
+  }
   click_store_control debian-geany-card 'Geany' store-catalog-card || return 1
   wait_and_click_install debian-geany-detail store-action-debian || return 1
   printf '%s\n' 'STORE_DEBIAN_GEANY_INSTALL_CONTROL_ACTIVATED'
