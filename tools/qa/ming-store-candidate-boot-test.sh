@@ -159,6 +159,14 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
             print("one qcow2 disk; no optical media inserted")
         elif verb in ("network-up", "network-down"):
             call("set_link", name="storeqa-nic", up=verb == "network-up")
+        elif verb == "keep-screen-awake":
+            # Only move the pointer near the outer edge of the disposable VM.
+            # Do not click, press a key, or change the installed user's settings.
+            for x in (32610, 32480):
+                call("input-send-event", events=[
+                    {"type": "abs", "data": {"axis": axis, "value": value}}
+                    for axis, value in (("x", x), ("y", 29300))
+                ])
         elif verb == "continue":
             call("cont")
         elif verb == "powerdown":
@@ -469,10 +477,17 @@ wait_for_screen_text() {
   local interval_seconds=${4:-2}
   local guard=${5:-}
   local deadline=$((SECONDS + timeout_seconds))
-  local attempt=0
+  local attempt=0 last_keep_awake=-60
   while (( SECONDS < deadline )); do
     attempt=$((attempt + 1))
     local capture_name="${name}-${attempt}"
+    case "$name" in
+      spark-wechat-installed|debian-geany-next|debian-geany-installed|debian-geany-card)
+        if (( SECONDS - last_keep_awake >= 30 )); then
+          qmp keep-screen-awake >/dev/null || return 1
+          last_keep_awake=$SECONDS
+        fi;;
+    esac
     if [[ "$name" == "install-finished" || "$name" == "installed-boot" ]]; then
       local stats="$evidence_dir/$([[ "$name" == "install-finished" ]] && echo install || echo boot)-blockstats.log"
       printf '%s ' "$(date -u +%FT%TZ)" >>"$stats"

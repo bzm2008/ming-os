@@ -42,7 +42,7 @@ online_install_confirmation() {
   printf '%s' "$store_qa_secret" | qmp secret || return 1
   wait_for_screen_text "${tag}-installed" "$installed" 510 8 "$target" || {
     printf 'Could not confirm a completion screen for %s\n' "$tag" >&2
-    return 1
+    return 2
   }
   if grep -Eiq '重[[:space:]]*试[[:space:]]*刷[[:space:]]*新' "$evidence_dir/${tag}-installed.ocr.txt"; then
     printf 'STORE_GUI_SHORTCUT_REFRESH_WARNING %s\n' "$tag"
@@ -63,7 +63,20 @@ run_online_store_qa() {
   click_store_control store-online-home '微信' store-home-card || return 1
   wait_and_click_install spark-wechat-detail store-action-spark || return 1
   printf '%s\n' 'STORE_SPARK_WECHAT_INSTALL_CONTROL_ACTIVATED'
-  online_install_confirmation spark-wechat 0 "微[[:space:]]*信" || return 1
+  local spark_result=0
+  online_install_confirmation spark-wechat 0 "微[[:space:]]*信" || spark_result=$?
+  if [[ "$spark_result" == 2 ]]; then
+    # We clicked and entered the verified graphical authorization. A missed
+    # completion frame is not success; continue only on the visible Store.
+    # The independent disk check still requires both successful transactions.
+    wait_for_screen_text after-spark-deferred 'Ming[[:blank:]]*应用商店' 20 2 '微信' || return 1
+    if grep -Eiq '密[[:blank:]]*码|Password' "$evidence_dir/after-spark-deferred.ocr.txt"; then
+      return 1
+    fi
+    printf '%s\n' 'STORE_SPARK_COMPLETION_DEFERRED_TO_DISK_READBACK'
+  elif [[ "$spark_result" != 0 ]]; then
+    return 1
+  fi
 
   # Use the Store's curated Debian Geany card. The all-source Home search
   # can remain on inventory loading for minutes in this fixed 4 GiB guest.
@@ -97,7 +110,11 @@ run_online_store_qa() {
 
   # UI markers alone are not install acceptance. The workflow must still
   # independently verify the journal source and package state on disk.
-  printf '%s\n' 'STORE_TWO_INSTALL_RESULT_FRAMES_CAPTURED'
+  if [[ "$spark_result" == 0 ]]; then
+    printf '%s\n' 'STORE_TWO_INSTALL_RESULT_FRAMES_CAPTURED'
+  else
+    printf '%s\n' 'STORE_GEANY_RESULT_FRAME_CAPTURED_SPARK_NEEDS_DISK_READBACK'
+  fi
 
   # Close the Store before checking the user's actual desktop, so catalog
   # labels cannot be mistaken for native desktop entries.
