@@ -645,7 +645,8 @@ is_first_run_name_auth_prompt() {
   # Do not type an administrator password into an unrelated policy prompt.
   # The actual first-run helper runs chfn -f for this disposable guest user.
   grep -Eiq '需要授权.*超级用户.*chfn[[:space:]]+-f.*\buser\b' "$1" &&
-    grep -Eq '^[[:blank:]]*密[[:blank:]]*码[[:blank:]]*[:：]?[[:blank:]]*$' "$1"
+    # A focused entry's blinking caret can be OCR'd as a trailing pipe.
+    grep -Eq '^[[:blank:]]*密[[:blank:]]*码[[:blank:]]*[:：]?[[:blank:]]*[|｜]?[[:blank:]]*$' "$1"
 }
 
 finish_first_run() {
@@ -670,6 +671,7 @@ finish_first_run() {
       printf '%s' "$secret" | qmp secret || return 1
       wait_for_screen_text admin-handoff "$handoff" 140 4 || return 1
     elif ! grep -Eiq -- "$handoff" "$evidence_dir/admin-handoff.ocr.txt"; then
+      echo 'First-run authorization prompt did not match the expected display-name command and password field' >&2
       return 1
     fi
     unset secret
