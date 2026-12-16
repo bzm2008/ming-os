@@ -38,25 +38,38 @@ def snapshot():
                 canary=digest(CANARY), marker=digest(MARKER),
                 states=sorted(json.loads(f.read_text())["state"] for f in (STATE/"transactions").glob("*/state.json")))
 
+def require(ok, gate):
+    if not ok:
+        raise AssertionError("guest_gate:"+gate)
+
+def baseline_requirements(first):
+    require(bool(first["canary"]), "canary_present")
+    require(first["version"]==SOURCE, "stock_version_exact")
+    require("saved_entry=ming-legacy" in first["grub"], "legacy_saved_entry")
+    require(first["marker"] is None, "candidate_marker_absent")
+    require(not first["states"], "no_previous_transaction")
+
 def main():
-    assert os.getuid() == 0 and sh("systemd-detect-virt") in {"qemu", "kvm"}
-    assert [line.split()[0] for line in sh("lsblk","-dn","-o","NAME,TYPE").splitlines() if line.split()[-1]=="disk"] == ["vda"]
+    require(os.getuid()==0, "root_service")
+    require(sh("systemd-detect-virt") in {"qemu","kvm"}, "qemu_virtualization")
+    require([line.split()[0] for line in sh("lsblk","-dn","-o","NAME,TYPE").splitlines() if line.split()[-1]=="disk"] == ["vda"], "sole_virtio_disk")
     mode=read("/etc/ming-ota-qa-case")
-    assert mode in {"boot_probe","normal","bad_signature","network_loss","power_loss"}
+    require(mode in {"boot_probe","normal","bad_signature","network_loss","power_loss"}, "test_case_valid")
+    emit("GUEST_SCOPE_VERIFIED")
     first=snapshot()
-    assert first["canary"]
+    emit("INSTALLED_STATE_READ")
     if Path("/home/.ming-ota-qa-attempted").exists():
+        require(bool(first["canary"]), "reboot_canary_present")
         for _ in range(180):
             result=snapshot()
             if mode not in {"normal","power_loss"} or set(result["states"]) & {"committed","aborted","rolled_back","failed"}: break
             time.sleep(2)
         emit("AFTER_REBOOT", **result)
         return
-    assert first["version"] == SOURCE and "saved_entry=ming-legacy" in first["grub"] and first["marker"] is None
-    assert not first["states"]
+    baseline_requirements(first)
     emit("BASELINE", **first)
     client=Path("/usr/local/lib/ming-update/ming-update-cli.py")
-    assert hashlib.sha256(client.read_bytes()).hexdigest()==CLIENT_HASH
+    require(hashlib.sha256(client.read_bytes()).hexdigest()==CLIENT_HASH, "stock_client_hash")
     spec=importlib.util.spec_from_file_location("stock_ming_update",client)
     cli=importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cli)
@@ -64,7 +77,7 @@ def main():
     original=urllib.request.urlopen
     def open_local(url, timeout=30, **kwargs):
         address=url.full_url if isinstance(url,urllib.request.Request) else url
-        assert address.startswith(BASE)
+        require(address.startswith(BASE), "test_origin_only")
         return original(url,timeout=timeout,context=trust)
     cli.DEFAULT_DISCOVERY_URL=BASE+"check"
     cli.urllib.request.urlopen=open_local
@@ -75,7 +88,7 @@ def main():
         if check["state"]=="available": break
         time.sleep(4)
     emit("DISCOVERY_CHECK", state=check["state"], error=check["error_code"])
-    assert check["ok"] and check["state"]=="available"
+    require(check["ok"] and check["state"]=="available", "https_discovery_available")
     if mode=="boot_probe":
         emit("BOOT_PROBE_READY", **snapshot())
         return
