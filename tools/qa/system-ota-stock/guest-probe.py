@@ -42,6 +42,21 @@ def require(ok, gate):
     if not ok:
         raise AssertionError("guest_gate:"+gate)
 
+def guest_block_layout(rows, sysfs=Path("/sys")):
+    disks=[line.split()[0] for line in rows.splitlines() if line.split() and line.split()[-1]=="disk"]
+    allowed=list(disks)
+    if "zram0" in allowed:
+        zram=(sysfs/"block/zram0").resolve(strict=True)
+        require(zram==(sysfs/"devices/virtual/block/zram0").resolve(strict=True), "zram_virtual_kernel_device")
+        require((zram/"disksize").is_file() and (zram/"comp_algorithm").is_file(), "zram_kernel_attributes")
+        back=zram/"backing_dev"
+        require(not back.exists() or read(back)=="none", "zram_has_no_disk_backing")
+        allowed.remove("zram0")
+    require(allowed==["vda"], "sole_virtio_disk")
+    driver=(sysfs/"block/vda/device/driver").resolve(strict=True)
+    require(driver==(sysfs/"bus/virtio/drivers/virtio_blk").resolve(strict=True), "vda_virtio_driver")
+    return "zram0" in disks
+
 def baseline_requirements(first):
     require(bool(first["canary"]), "canary_present")
     require(first["version"]==SOURCE, "stock_version_exact")
@@ -52,7 +67,8 @@ def baseline_requirements(first):
 def main():
     require(os.getuid()==0, "root_service")
     require(sh("systemd-detect-virt") in {"qemu","kvm"}, "qemu_virtualization")
-    require([line.split()[0] for line in sh("lsblk","-dn","-o","NAME,TYPE").splitlines() if line.split()[-1]=="disk"] == ["vda"], "sole_virtio_disk")
+    zram=guest_block_layout(sh("lsblk","-dn","-o","KNAME,TYPE"))
+    emit("SOLE_DISK_VERIFIED", storage_disks=1, unbacked_zram=zram)
     mode=read("/etc/ming-ota-qa-case")
     require(mode in {"boot_probe","normal","bad_signature","network_loss","power_loss"}, "test_case_valid")
     emit("GUEST_SCOPE_VERIFIED")
