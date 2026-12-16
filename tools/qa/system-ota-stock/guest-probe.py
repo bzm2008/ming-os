@@ -12,7 +12,7 @@ import subprocess
 import time
 import urllib.request
 
-LAB = Path("/run/ming-ota-qa")
+LAB = Path("/opt/ming-ota-qa-fixture")
 SOURCE = "26.4.0.1"
 TARGET = "26.4.0.2-qa"
 STATE = Path("/var/lib/ming-update")
@@ -42,7 +42,7 @@ def main():
     assert os.getuid() == 0 and sh("systemd-detect-virt") in {"qemu", "kvm"}
     assert [line.split()[0] for line in sh("lsblk","-dn","-o","NAME,TYPE").splitlines() if line.split()[-1]=="disk"] == ["vda"]
     mode=read("/etc/ming-ota-qa-case")
-    assert mode in {"normal","bad_signature","network_loss","power_loss"}
+    assert mode in {"boot_probe","normal","bad_signature","network_loss","power_loss"}
     first=snapshot()
     assert first["canary"]
     if Path("/home/.ming-ota-qa-attempted").exists():
@@ -55,8 +55,6 @@ def main():
     assert first["version"] == SOURCE and "saved_entry=ming-legacy" in first["grub"] and first["marker"] is None
     assert not first["states"]
     emit("BASELINE", **first)
-    LAB.mkdir(exist_ok=True)
-    subprocess.run(["mount","-o","ro", "/dev/disk/by-label/MINGOTAQA",str(LAB)], check=True)
     client=Path("/usr/local/lib/ming-update/ming-update-cli.py")
     assert hashlib.sha256(client.read_bytes()).hexdigest()==CLIENT_HASH
     spec=importlib.util.spec_from_file_location("stock_ming_update",client)
@@ -72,7 +70,15 @@ def main():
     cli.urllib.request.urlopen=open_local
     ctl=cli.UpdateController(keyring=LAB/"qa-keyring.gpg",key_policy=LAB/"key-policy.json",discovery_fallback_enabled=False)
     discovery=json.loads((LAB/"discovery.json").read_text())
-    assert ctl.check()["state"] == "available"
+    for _ in range(12):
+        check=ctl.check()
+        if check["state"]=="available": break
+        time.sleep(4)
+    emit("DISCOVERY_CHECK", state=check["state"], error=check["error_code"])
+    assert check["ok"] and check["state"]=="available"
+    if mode=="boot_probe":
+        emit("BOOT_PROBE_READY", **snapshot())
+        return
     # QA-only version marker: after verified apply and protected-state comparison,
     # immediately before directory-slot seal; constrained to the sole inactive B root.
     original_digest=cli.engine_module.apply_module.slot_module.tree_digest

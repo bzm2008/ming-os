@@ -6,15 +6,15 @@ SHA="13ba69a727f28563a812f824f503ce0815cbd205523e9f488d4536e2d5d47a6e"
 def norm(t):return re.sub(r"\s+","",t).casefold()
 def anyof(t,*ss):return any(norm(x) in norm(t) for x in ss)
 class VM:
- def __init__(self,w,d,v,iso=None,data_media=None):
-  assert not (iso and data_media)
-  argsnet=(["-netdev","user,id=lab,restrict=on,guestfwd=tcp:10.0.2.4:4444-cmd:nc 127.0.0.1 4444","-device","virtio-net-pci,netdev=lab,id=labnic"] if data_media else ["-nic","none"])
+ def __init__(self,w,d,v,iso=None,lab_network=None):
+  assert not (iso and lab_network)
+  argsnet=(["-netdev","user,id=lab,restrict=on,guestfwd=tcp:10.0.2.4:4444-cmd:nc 127.0.0.1 4444","-device","virtio-net-pci,netdev=lab,id=labnic,addr=0x8"] if lab_network else ["-nic","none"])
   w.mkdir();self.w=w;self.f=w/"current.ppm";self.b=b"";self.log=(w/"qemu.log").open("w")
-  self.p=subprocess.Popen(["qemu-system-x86_64","-machine","q35","-accel","tcg,thread=multi","-cpu","max","-m","4096","-smp","4",*argsnet,"-nodefaults","-no-reboot","-display","none","-device","virtio-vga","-device","qemu-xhci","-device","usb-tablet","-qmp","stdio","-serial",f"file:{w/'serial.log'}","-drive","if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd","-drive",f"if=pflash,unit=1,format=raw,file={v}","-drive",f"file={d},format=qcow2,if=virtio,discard=unmap,detect-zeroes=unmap","-boot","order="+("d" if iso else "c")]+(["-cdrom",str(iso or data_media)] if iso or data_media else []),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=self.log,bufsize=0)
+  self.p=subprocess.Popen(["qemu-system-x86_64","-machine","q35","-accel","tcg,thread=multi","-cpu","max","-m","4096","-smp","4",*argsnet,"-nodefaults","-no-reboot","-display","none","-device","virtio-vga","-device","qemu-xhci","-device","usb-tablet","-qmp","stdio","-serial",f"file:{w/'serial.log'}","-drive","if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd","-drive",f"if=pflash,unit=1,format=raw,file={v}","-drive",f"file={d},format=qcow2,if=virtio,discard=unmap,detect-zeroes=unmap","-boot","order="+("d" if iso else "c")]+(["-cdrom",str(iso)] if iso else []),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=self.log,bufsize=0)
   assert "QMP" in self.recv(time.monotonic()+45)
   self.q("qmp_capabilities");mem=self.q("query-memory-size-summary")
   assert mem["base-memory"]==4096*1024**2 and not mem.get("plugged-memory")
-  (w/"hardware.json").write_text(json.dumps({"memory":mem,"guest_network":"restricted lab fixture" if data_media else "none","disk":"sole lab 36 GiB","install_media":bool(iso),"qa_data_media":bool(data_media)})+"\n")
+  (w/"hardware.json").write_text(json.dumps({"memory":mem,"guest_network":"restricted lab fixture" if lab_network else "none","disk":"sole lab 36 GiB","install_media":bool(iso),"qa_lab_network":bool(lab_network)})+"\n")
  def recv(self,until):
   while True:
    if b"\n" in self.b:

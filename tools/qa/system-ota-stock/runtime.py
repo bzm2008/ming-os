@@ -74,10 +74,10 @@ def prepare_disk(folder,case):
     unit=folder/"ming-ota-qa.service"
     unit.write_text("""[Unit]
 Description=Disposable Ming OTA QA probe
-After=network-online.target
-Wants=network-online.target
+After=network.target
 [Service]
 Type=oneshot
+ExecStartPre=/bin/sh -c 'echo MING_OTA_SERVICE_ENTER >/dev/ttyS0'
 ExecStart=/usr/bin/python3 /opt/ming-ota-qa.py
 TimeoutStartSec=50min
 [Install]
@@ -92,12 +92,16 @@ WantedBy=multi-user.target
       ("upload",str(kind),"/etc/ming-ota-qa-case"),
       ("upload",str(canary),"/home/.ming-ota-qa-preserved"),
       ("ln-s","/etc/systemd/system/ming-ota-qa.service","/etc/systemd/system/multi-user.target.wants/ming-ota-qa.service")]
+    dest="/opt/ming-ota-qa-fixture"
+    inputs.append(("mkdir-p",dest))
+    for name in ("qa-keyring.gpg","key-policy.json","discovery.json","tls.pem"):
+        inputs.append(("upload",str(fixture/name),dest+"/"+name))
     args=[]
     for command in inputs: args.extend([":",*command])
     run("sudo","env","LIBGUESTFS_BACKEND=direct","guestfish","-a",str(disk),"-i",*args[1:],timeout=240)
     return disk
 
-def single(mode, media):
+def single(mode):
     folder=work/mode
     folder.mkdir(mode=0o700)
     disk=prepare_disk(folder,mode)
@@ -113,8 +117,21 @@ def single(mode, media):
     threading.Thread(target=server.serve_forever,daemon=True).start()
     vm=None
     try:
-        vm=stock.VM(folder/"boot-1",disk,nvram,data_media=media)
-        before=next(x for x in wait(vm,lambda o:any(x["event"]=="BASELINE" for x in o),600) if x["event"]=="BASELINE")
+        vm=stock.VM(folder/"boot-1",disk,nvram,lab_network=True)
+        pci=vm.q("query-pci")[0]["devices"]
+        assert any(x["slot"]==3 and x["id"]["vendor"]==0x1af4 and x["id"]["device"] in {0x1001,0x1042} for x in pci), "disk moved from firmware PCI path"
+        assert any(x["slot"]==8 and x["qdev_id"]=="labnic" for x in pci)
+        assert not any(x.get("removable") and x.get("inserted") for x in vm.q("query-block"))
+        print("MING_OTA_HOST_PCI",mode,"disk=0x3 labnic=0x8 no_cdrom=true",flush=True)
+        before=next(x for x in wait(vm,lambda o:any(x["event"]=="BASELINE" for x in o),240) if x["event"]=="BASELINE")
+        if mode=="boot_probe":
+            records=wait(vm,lambda o:any(x["event"]=="BOOT_PROBE_READY" for x in o),180)
+            proof=next(x for x in records if x["event"]=="BOOT_PROBE_READY")
+            assert proof["version"]=="26.4.0.1" and not proof["states"]
+            vm.q("system_powerdown")
+            if vm.p.wait(timeout=90)!=0: raise RuntimeError("boot probe shutdown failed")
+            print("MING_OTA_COMMON_BOOT_PROBE", "disk_boot=true service=true https_discovery=true ota_applied=false",flush=True)
+            return
         if mode=="network_loss":
             if not server.half.wait(300): raise RuntimeError("test HTTPS payload was never requested")
             vm.q("set_link",name="labnic",up=False)
@@ -131,7 +148,7 @@ def single(mode, media):
             results[mode]["apply"]={k:apply[k] for k in ("ok","state","error","requires_reboot")}
             if vm.p.wait(timeout=180)!=0: raise RuntimeError("unexpected guest reset status")
         vm.close()
-        vm=stock.VM(folder/"boot-2",disk,nvram,data_media=media)
+        vm=stock.VM(folder/"boot-2",disk,nvram,lab_network=True)
         records=wait(vm,lambda o:any(x["event"]=="AFTER_REBOOT" for x in o),720)
         after=next(x for x in records if x["event"]=="AFTER_REBOOT")
         results[mode]["readback"]={k:after[k] for k in ("version","root","grub","marker","states")}
@@ -153,7 +170,22 @@ def single(mode, media):
                 assert apply["error"] in ({"E_ARTIFACT_SIGNATURE"} if mode=="bad_signature" else {"E_NETWORK","E_ARTIFACT_HASH","E_DOWNLOAD"})
         results[mode]["pass"]=True
     finally:
-        if vm is not None: vm.close()
+        if vm is not None:
+            serial=vm.w/"serial.log"
+            raw=serial.read_text(errors="replace") if serial.exists() else ""
+            firmware_path=bool(re.search(r'BdsDxe:.*starting.*Pci\(0x3,0x0\)',raw))
+            evidence={"firmware_disk_slot3":firmware_path, "service_entry":"MING_OTA_SERVICE_ENTER" in raw,
+                      "guest_events":[x["event"] for x in lines(serial)]}
+            if vm.p.poll() is None and "BASELINE" not in evidence["guest_events"]:
+                try:
+                    vm.snap()
+                    screen=vm.ocr()
+                    evidence["graphical_oobe"]=stock.anyof(screen,"迎使用 Ming OS","开始设置","Ming 设置")
+                    evidence["firmware_shell"]=stock.anyof(screen,"UEFI Shell","Boot Manager","No bootable option")
+                except (OSError, RuntimeError, sp.SubprocessError):
+                    evidence["frame_unavailable"]=True
+            print("MING_OTA_COMMON_BOOT_DIAG",mode,json.dumps(evidence,sort_keys=True),flush=True)
+            vm.close()
         server.cut.set()
         server.shutdown()
         server.server_close()
@@ -163,14 +195,11 @@ try:
     run("openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1",
         "-subj","/CN=Ming ephemeral VM QA","-addext","subjectAltName=IP:10.0.2.4",
         "-keyout",str(tls_key/"key.pem"),"-out",str(fixture/"tls.pem"),capture_output=True)
-    media=work/"qa-read-only-data.iso"
-    run("xorriso","-as","mkisofs","-quiet","-V","MINGOTAQA","-o",str(media),
-        "-graft-points",*[name+"="+str(fixture/name) for name in ("qa-keyring.gpg","key-policy.json","discovery.json","tls.pem")],
-        capture_output=True)
+    single("boot_probe")
     for mode in ("normal","bad_signature","network_loss","power_loss"):
         results[mode]={"pass":False}
         try:
-            single(mode,media)
+            single(mode)
         except (AssertionError, RuntimeError, sp.SubprocessError, OSError, ValueError) as exc:
             results[mode]["failure_type"]=type(exc).__name__
             print("MING_OTA_QA_CASE_ERROR",mode,type(exc).__name__,str(exc)[:180],flush=True)
