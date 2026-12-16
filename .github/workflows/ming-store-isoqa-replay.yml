@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 170
     env:
-      ISO_SOURCE: 'e82e9e339d2d2b01e770111f06382f94a3cbe87b'
+      ISO_SOURCE: 'eae05fc38690f5355a480f19dce37ad89c35f10c'
       MING_STORE_QA_INSTALL_SECONDS: '6300'
       MING_STORE_QA_ONLINE: ${{ contains(github.event.head_commit.message, '[online-store-qa]') && '1' || '0' }}
     steps:
@@ -33,7 +33,7 @@ jobs:
           name: ming-store-test-iso-${{ env.ISO_SOURCE }}
           path: ${{ runner.temp }}/pinned-candidate
           repository: bzm2008/ming-os
-          run-id: '49670965902'
+          run-id: '49708532373'
           github-token: ${{ github.token }}
       - name: Verify image and install guest test tools
         shell: bash
@@ -107,6 +107,10 @@ jobs:
           -copy-out /var/log/journal "$scratch"
           -download /var/log/ming-store-transactions.jsonl $scratch/store-backend.jsonl
           -download /var/lib/dpkg/status $scratch/dpkg-status
+          -download /var/lib/dpkg/info/wechat.list $scratch/wechat.list
+          -download /var/lib/dpkg/info/geany.list $scratch/geany.list
+          -download /var/lib/dpkg/info/wechat:amd64.list $scratch/wechat-amd64.list
+          -download /var/lib/dpkg/info/geany:amd64.list $scratch/geany-amd64.list
           vfs-label /dev/sda4
           mount-ro /dev/sda4 /home
           echo installed-session-agent
@@ -115,6 +119,7 @@ jobs:
           echo first-account-setup
           -cat /home/user/.local/state/ming-os/oobe-account.jsonl
           -download /home/user/.local/state/ming-os/store/transactions.jsonl $scratch/transactions.jsonl
+          -download /home/user/.config/ming-os/desktop-layout.json $scratch/desktop-layout.json
           EOF
           if sudo test -s "$scratch/store-backend.jsonl"; then
             sudo grep -E '"state"[[:space:]]*:[[:space:]]*"refresh_warning"' "$scratch/store-backend.jsonl" >"$out/installed-store-refresh-warnings.log" || true
@@ -122,6 +127,12 @@ jobs:
           fi
           if sudo test -s "$scratch/dpkg-status" && sudo test -s "$scratch/store-backend.jsonl"; then
             sudo python3 tools/qa/ming-store-installed-proof.py "$scratch/dpkg-status" "$scratch/store-backend.jsonl" --root-journal --partial --require-download | tee "$out/installed-store-partial-proof.log"
+          fi
+          if test -s "$out/installed-store-app-entries.png" &&
+             sudo test -s "$scratch/desktop-layout.json"; then
+            sudo python3 tools/qa/ming-store-installed-entries.py "$scratch" \
+              >"$out/installed-store-entry-proof-diagnostic.log" 2>&1 || true
+            cat "$out/installed-store-entry-proof-diagnostic.log"
           fi
           if sudo test -s "$scratch/xsession-errors"; then
             sudo grep -Ei "lxpolkit|policykit|authenticat" "$scratch/xsession-errors" | tail -40 >"$out/installed-session-agent.log" || true

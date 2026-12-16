@@ -787,11 +787,20 @@ if [[ "$online_qa" == 1 ]]; then
   source "$(dirname -- "${BASH_SOURCE[0]}")/ming-store-installed-online.sh"
   run_online_store_qa
   unset store_qa_secret
-  # Allow a clean write-back before the runner reads dpkg and the app journal.
-  qmp powerdown
+  # Use an ordinary systemd shutdown from a recognized QA guest terminal.
+  # ACPI power-button events may be handled by the desktop and open a
+  # confirmation dialog instead of entering the shutdown target.
+  if send_monitor_keys ctrl-alt-t &&
+     wait_for_screen_text installed-store-terminal '^user[[:space:]]*@[[:space:]]*ming-os[[:space:]]*:[[:space:]]*~[$]' 24 2; then
+    printf '%s\n' 'INSTALLED_GUEST_SYSTEMCTL_POWEROFF_REQUESTED'
+    send_monitor_keys s y s t e m c t l spc p o w e r o f f ret
+  else
+    qmp powerdown
+  fi
   shutdown_deadline=$((SECONDS + 120))
   while kill -0 "$qemu_pid" 2>/dev/null && (( SECONDS < shutdown_deadline )); do sleep 2; done
   if kill -0 "$qemu_pid" 2>/dev/null; then
+    guest_capture installed-shutdown-timeout || true
     echo 'Installed guest did not power down cleanly after online transactions' >&2
     exit 1
   fi
