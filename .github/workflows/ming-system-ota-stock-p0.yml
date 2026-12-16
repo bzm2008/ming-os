@@ -19,7 +19,7 @@ jobs:
       - name: Install host-only disposable QA dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf imagemagick tesseract-ocr tesseract-ocr-chi-sim
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-system-gui qemu-utils ovmf imagemagick tesseract-ocr tesseract-ocr-chi-sim
           df -h "$RUNNER_TEMP"
       - name: Verify the original published Ming OS ISO
         env:
@@ -47,6 +47,7 @@ jobs:
           name: ota-stock-baseline-evidence
           path: |
             ${{ runner.temp }}/ota-stock-baseline.log
+            ${{ runner.temp }}/ota-stock-baseline/install/qemu.log
             ${{ runner.temp }}/ota-stock-baseline/install/hardware.json
             ${{ runner.temp }}/ota-stock-baseline/install/target-sole-blank-disk.txt
             ${{ runner.temp }}/ota-stock-baseline/install/target-summary-directory-slot-baseline.txt

@@ -8,7 +8,7 @@ def anyof(t,*ss):return any(norm(x) in norm(t) for x in ss)
 class VM:
  def __init__(self,w,d,v,iso=None):
   w.mkdir();self.w=w;self.f=w/"current.ppm";self.b=b"";self.log=(w/"qemu.log").open("w")
-  self.p=subprocess.Popen(["qemu-system-x86_64","-machine","q35,accel=tcg,thread=multi","-cpu","max","-m","4096","-smp","4","-nic","none","-nodefaults","-no-reboot","-display","none","-device","virtio-vga","-device","qemu-xhci","-device","usb-tablet","-qmp","stdio","-serial",f"file:{w/'serial.log'}","-drive","if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd","-drive",f"if=pflash,unit=1,format=raw,file={v}","-drive",f"file={d},format=qcow2,if=virtio,discard=unmap,detect-zeroes=unmap","-boot","order="+("d" if iso else "c")]+(["-cdrom",str(iso)] if iso else []),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=self.log,bufsize=0)
+  self.p=subprocess.Popen(["qemu-system-x86_64","-machine","q35","-accel","tcg,thread=multi","-cpu","max","-m","4096","-smp","4","-nic","none","-nodefaults","-no-reboot","-display","none","-device","virtio-vga","-device","qemu-xhci","-device","usb-tablet","-qmp","stdio","-serial",f"file:{w/'serial.log'}","-drive","if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd","-drive",f"if=pflash,unit=1,format=raw,file={v}","-drive",f"file={d},format=qcow2,if=virtio,discard=unmap,detect-zeroes=unmap","-boot","order="+("d" if iso else "c")]+(["-cdrom",str(iso)] if iso else []),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=self.log,bufsize=0)
   assert "QMP" in self.recv(time.monotonic()+45)
   self.q("qmp_capabilities");mem=self.q("query-memory-size-summary")
   assert mem["base-memory"]==4096*1024**2 and not mem.get("plugged-memory")
@@ -20,7 +20,7 @@ class VM:
    left=until-time.monotonic()
    if left<=0 or not select.select([self.p.stdout],[],[],left)[0]:raise RuntimeError("QMP timeout")
    buf=os.read(self.p.stdout.fileno(),8192)
-   if not buf:raise RuntimeError(f"guest stopped: {self.p.poll()}")
+   if not buf:raise RuntimeError(f"guest stopped: {self.p.poll()}; QEMU: {(self.w / 'qemu.log').read_text(errors='replace')[-600:]}")
    self.b+=buf
  def q(self,n,**args):
   self.p.stdin.write((json.dumps({"execute":n,"arguments":args})+"\n").encode())
