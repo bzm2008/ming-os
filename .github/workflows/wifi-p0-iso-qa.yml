@@ -182,32 +182,40 @@ jobs:
            return int(best['left'])+int(best['width'])//2,int(best['top'])+int(best['height'])//2
           try:
            print(v.stdout.readline().strip(),flush=True);req('qmp_capabilities')
-           # The BIOS menu may auto-boot before OCR captures it. Run 49807258944
-           # already showed guest systemd/live-config while the old menu guard timed out.
-           # Diskless QEMU has nothing to install to. Dismiss only the known mode chooser;
-           # no menu, console, or chooser is accepted as proof of graphical Live Welcome.
+           # Exact final frame of run 49819308817: a cancel acknowledgement
+           # covers the actual Live desktop, which is not the installed Welcome.
+           def cropped(region,psm=11):
+            frame=frames/'latest.png'
+            png=subprocess.check_output(['convert',str(frame),'-crop',region,'+repage','-resize','200%','png:-'],timeout=12)
+            txt=subprocess.check_output(['tesseract','stdin','stdout','-l','chi_sim+eng','--psm',str(psm)],input=png,stderr=subprocess.DEVNULL,timeout=15).decode()
+            return re.sub(r'\s+','',txt).lower()
+           def mark(name):
+            import shutil;shutil.copyfile(frames/'latest.png',frames/(name+'.png'));print(name,flush=True)
            chooser_dismissed=False
-           def graphical_welcome(t):
-            global chooser_dismissed
-            if '欢迎使用mingos' in t and '让电脑更简单' in t and '开始设置' in t:return True
+           acknowledged=False
+           def graphical_live(t):
+            global chooser_dismissed,acknowledged
             if not chooser_dismissed and re.search(r'选择安装方式|选择安装模式|请先选择安装方式',t) and 'mbr' in t:
-             key('esc');chooser_dismissed=True;print('LIVE_MODE_CHOOSER_DISMISSED',flush=True)
-            return False
-           start_rows,_=wait('LIVE_WELCOME',graphical_welcome,660)
-           start=[r for r in start_rows if '开始设置' in r.get('text','')]
-           if len(start)!=1:raise RuntimeError('Missing unique Start button in Welcome')
-           click(640,int(start[0]['top'])+int(start[0]['height'])//2)
-           skip_rows,_=wait('LIVE_NETWORK_PAGE',lambda t:'连接到网络' in t and bool(re.search(r'跳过.{0,2}[稍委]后设置',t)))
-           skip=[r for r in skip_rows if '跳过' in r.get('text','')]
-           if len(skip)!=1:raise RuntimeError('Missing unique offline choice in Welcome')
-           click(640,int(skip[0]['top'])+int(skip[0]['height'])//2)
-           ready_rows,_=wait('LIVE_READY',lambda t:'一切就绪' in t and 'dock' in t)
-           ready=[r for r in ready_rows if '开始使用' in r.get('text','')]
-           if len(ready)!=1:raise RuntimeError('Missing unique Ready button in Welcome')
-           click(640,int(ready[0]['top'])+int(ready[0]['height'])//2)
-           wait('LIVE_DESKTOP',lambda t:'ming设置' in t and '一切就绪' not in t and '欢迎使用mingos' not in t)
+             mark('LIVE_MODE_CHOOSER');key('esc');chooser_dismissed=True;return False
+            try:
+             banner=cropped('900x125+198+8')
+             if '当前为live模式' not in banner or 'mingos尚未安装' not in banner:return False
+             modal=cropped('390x315+445+208')
+             if '未选择安装方式' in modal:
+              if not acknowledged and '不会启动' in modal and re.search(r'确定.[o0]',modal):
+               mark('LIVE_CANCEL_ACK_VISIBLE');click(640,465);acknowledged=True
+              return False
+             settings=cropped('100x107+20+88')
+             return 'ming设置' in settings
+            except subprocess.TimeoutExpired:return False
+           wait('LIVE_DESKTOP',graphical_live,660)
+           # Normal terminal keyboard shortcut: no root injection or login changes.
            key('ctrl','alt','t')
-           wait('LIVE_TERMINAL',lambda t:'user@ming-os' in t)
+           def terminal(t):
+            if 'user@ming-os' in t:return True
+            try:return 'user@ming-os' in cropped('650x300+0+0')
+            except subprocess.TimeoutExpired:return False
+           wait('LIVE_TERMINAL',terminal,100)
            type_line('sudo -n id')
            wait('LIVE_STOCK_SUDO',lambda t:bool(re.search(r'uid=0\(root\)',t)))
            type_line('sudo -n mount -o ro /dev/sr1 /mnt')
