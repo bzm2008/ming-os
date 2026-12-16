@@ -166,12 +166,13 @@ jobs:
           download /home/user/.config/ming-os/desktop-layout.json $scratch/desktop-layout.json
           EOF
           sudo python3 tools/qa/ming-store-installed-proof.py "$scratch/dpkg-status" "$scratch/store-backend.jsonl" --root-journal --require-download | tee "$out/installed-store-package-proof.log"
+          test -s "$out/installed-store-app-entries.png"
+          sudo python3 tools/qa/ming-store-installed-entries.py "$scratch" | tee "$out/installed-store-entry-proof.log"
+          sudo grep -E 'desktop_shell_recovered_after=' "$scratch/store-backend.jsonl" >"$out/installed-store-refresh-retries.log" || true
           if grep -q ' refresh_warning$' "$out/installed-store-package-proof.log"; then
             echo 'A package installed but desktop refresh reported a warning.' >&2
             exit 1
           fi
-          test -s "$out/installed-store-app-entries.png"
-          sudo python3 tools/qa/ming-store-installed-entries.py "$scratch" | tee "$out/installed-store-entry-proof.log"
       - name: Read only selected installed guest logs if graphical acceptance fails
         if: failure()
         timeout-minutes: 12
@@ -205,12 +206,18 @@ jobs:
           echo installed-polkit-autostart
           -cat /home/user/.config/autostart/lxpolkit.desktop
           -download /home/user/.xsession-errors $scratch/xsession-errors
+          -download /home/user/.cache/ming-os/ming-phone-desktop.log $scratch/native-desktop.log
           echo first-account-setup
           -cat /home/user/.local/state/ming-os/oobe-account.jsonl
           EOF
           if [[ "$MING_STORE_QA_ONLINE" == 1 ]] && sudo test -s "$scratch/dpkg-status" &&
               sudo test -s "$scratch/transactions.jsonl"; then
-            sudo python3 tools/qa/ming-store-installed-proof.py "$scratch/dpkg-status" "$scratch/transactions.jsonl" --root-journal --partial | tee "$out/installed-store-partial-proof.log"
+            sudo grep -E '"state"[[:space:]]*:[[:space:]]*"refresh_warning"|desktop_shell_recovered_after=' "$scratch/transactions.jsonl" >"$out/installed-store-refresh-diagnostics.log" || true
+            cat "$out/installed-store-refresh-diagnostics.log"
+            sudo python3 tools/qa/ming-store-installed-proof.py "$scratch/dpkg-status" "$scratch/transactions.jsonl" --root-journal --partial --require-download | tee "$out/installed-store-partial-proof.log"
+          fi
+          if sudo test -s "$scratch/native-desktop.log"; then
+            sudo grep -Ei 'sync|fail|transient|invalid|permission' "$scratch/native-desktop.log" | tail -35 >"$out/installed-native-desktop-diagnostics.log" || true
           fi
           if sudo test -s "$scratch/xsession-errors"; then
             sudo grep -Ei "lxpolkit|policykit|authenticat" "$scratch/xsession-errors" | tail -40 >"$out/installed-session-agent.log" || true

@@ -109,19 +109,43 @@ class MingStoreControlTests(unittest.TestCase):
         self.assertEqual([
             ("update-desktop-database", "/usr/share/applications"),
             ("gtk-update-icon-cache", "-f", "-t", "/usr/share/icons/hicolor"),
-            ("runuser", "-u", "alice", "--", "env", "XDG_RUNTIME_DIR=/run/user/1000",
+            ("timeout", "--kill-after=5s", "45s",
+             "runuser", "-u", "alice", "--", "env", "XDG_RUNTIME_DIR=/run/user/1000",
              "/usr/local/bin/ming-phone-desktop", "--sync"),
         ], calls)
 
     def test_refresh_still_reports_native_failure_and_missing_user_session(self):
         control = self.make_control(
-            lambda command, timeout=300: (int(command[0] == "runuser"), "", ""))
+            lambda command, timeout=300: (int(command[0] == "timeout"), "", ""))
         for runtime_active in (True, False):
             with self.subTest(runtime_active=runtime_active), patch.object(
                     pathlib.Path, "is_dir", return_value=runtime_active):
                 self.assertEqual({"desktop_database": True, "icon_cache": True,
                                   "desktop_shell": False},
                                  control._refresh_desktop(1000, "alice"))
+
+    def test_native_desktop_sync_retries_once_with_real_final_status(self):
+        for second_rc in (0, 1):
+            with self.subTest(second_rc=second_rc):
+                attempts = []
+                def runner(command, timeout=300):
+                    if command[0] == "timeout":
+                        attempts.append((command[2], timeout))
+                        if len(attempts) == 1:
+                            return 124, "", ""
+                        return second_rc, "", ""
+                    return 0, "", ""
+                control = self.make_control(runner)
+                with patch.object(pathlib.Path, "is_dir", return_value=True), patch.object(
+                        self.control_module.time, "sleep"):
+                    result = control._refresh_desktop(1000, "alice")
+                self.assertEqual([("45s", 57), ("60s", 72)], attempts)
+                self.assertEqual(second_rc == 0, result["desktop_shell"])
+                self.assertEqual("exit-124", control._desktop_refresh_diagnostics["desktop_shell_first"])
+                self.assertEqual(
+                    "exit-1" if second_rc else None,
+                    control._desktop_refresh_diagnostics.get("desktop_shell"),
+                )
 
     def test_install_uses_exact_resolved_apt_candidate_and_reads_back(self):
         calls = []

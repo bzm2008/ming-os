@@ -631,26 +631,47 @@ class StoreControl:
         }
 
     def _refresh_desktop(self, uid, user_name):
+        diagnostics = {}
+        self._desktop_refresh_diagnostics = diagnostics
+
         def refresh(command, timeout):
             try:
                 rc, _output, _error = self._call(command, timeout=timeout)
-                return rc == 0
-            except StoreControlError:
-                # A missing or timed-out desktop helper must not turn a
-                # verified package result into an installation failure.
-                return False
+                return None if rc == 0 else "exit-%d" % rc
+            except StoreControlError as exc:
+                # Record the category only; subprocess output is not public.
+                return exc.state
 
         checks = {
-            "desktop_database": refresh(("update-desktop-database", "/usr/share/applications"), 60),
-            "icon_cache": refresh(("gtk-update-icon-cache", "-f", "-t", "/usr/share/icons/hicolor"), 60),
+            "desktop_database": refresh(("update-desktop-database", "/usr/share/applications"), 60) is None,
+            "icon_cache": refresh(("gtk-update-icon-cache", "-f", "-t", "/usr/share/icons/hicolor"), 60) is None,
             "desktop_shell": False,
         }
         runtime = pathlib.Path("/run/user") / str(uid)
-        if runtime.is_dir():
-            prefix = ("runuser", "-u", user_name, "--", "env", "XDG_RUNTIME_DIR=" + str(runtime))
-            checks["desktop_shell"] = refresh((*prefix, "/usr/local/bin/ming-phone-desktop", "--sync"), 45)
-            # The native GTK taskbar reads application metadata itself.
-            # Its predecessor's Plank launcher generator is no longer installed.
+        if not runtime.is_dir():
+            diagnostics["desktop_shell"] = "no-session"
+            return checks
+
+        prefix = ("runuser", "-u", user_name, "--", "env", "XDG_RUNTIME_DIR=" + str(runtime))
+        native_sync = (*prefix, "/usr/local/bin/ming-phone-desktop", "--sync")
+        def sync_once(seconds):
+            # GNU timeout terminates the entire sync group before a retry.
+            # The Python deadline is only an outer guard for a wedged timeout.
+            command = ("timeout", "--kill-after=5s", "%ds" % seconds, *native_sync)
+            return refresh(command, seconds + 12)
+
+        result = sync_once(45)
+        # The live desktop shell may be handling the same launcher update.
+        # Retry this idempotent sync once as the same user; a real failure
+        # after the retry remains a warning rather than a fabricated success.
+        if result is not None:
+            diagnostics["desktop_shell_first"] = result
+            if result not in {"runtime_missing", "timeout"} and runtime.is_dir():
+                time.sleep(1)
+                result = sync_once(60)
+        if result is not None:
+            diagnostics["desktop_shell"] = result
+        checks["desktop_shell"] = result is None
         return checks
 
     @staticmethod
@@ -846,14 +867,22 @@ class StoreControl:
         refresh = self._refresh_desktop(uid, account.pw_name)
         failed = sorted(name for name, ready in refresh.items() if not ready)
         if failed:
-            self._journal(request, "refresh_warning", ",".join(failed))
+            diagnostics = getattr(self, "_desktop_refresh_diagnostics", {})
+            detail = ",".join(failed)
+            if diagnostics:
+                detail += ";" + ",".join("%s=%s" % pair for pair in sorted(diagnostics.items()))
+            self._journal(request, "refresh_warning", detail)
             return {
                 "ok": True, "state": "refresh_warning", "installed_state": state,
                 "provider": request.provider, "app_id": request.app_id,
                 "message": "软件操作已完成，但桌面入口刷新失败。可在商店中安全重试刷新。",
                 "refresh_failed": failed,
             }
-        self._journal(request, "succeeded")
+        retried = getattr(self, "_desktop_refresh_diagnostics", {}).get("desktop_shell_first")
+        if retried:
+            self._journal(request, "succeeded", "desktop_shell_recovered_after=" + retried)
+        else:
+            self._journal(request, "succeeded")
         return {
             "ok": True, "state": "succeeded", "installed_state": state,
             "provider": request.provider, "app_id": request.app_id,
