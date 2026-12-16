@@ -121,7 +121,7 @@ jobs:
             cat "$out/installed-store-refresh-warnings.log"
           fi
           if sudo test -s "$scratch/dpkg-status" && sudo test -s "$scratch/store-backend.jsonl"; then
-            sudo python3 tools/qa/ming-store-installed-proof.py "$scratch/dpkg-status" "$scratch/store-backend.jsonl" --root-journal --partial | tee "$out/installed-store-partial-proof.log"
+            sudo python3 tools/qa/ming-store-installed-proof.py "$scratch/dpkg-status" "$scratch/store-backend.jsonl" --root-journal --partial --require-download | tee "$out/installed-store-partial-proof.log"
           fi
           if sudo test -s "$scratch/xsession-errors"; then
             sudo grep -Ei "lxpolkit|policykit|authenticat" "$scratch/xsession-errors" | tail -40 >"$out/installed-session-agent.log" || true

@@ -529,6 +529,16 @@ wait_for_screen_text() {
     else
       convert "$evidence_dir/${capture_name}.png" -resize "${scale}%" png:- |
         timeout 15s tesseract stdin stdout -l chi_sim+eng --psm 11 >"$evidence_dir/${capture_name}.ocr.txt" 2>/dev/null || true
+      if [[ "$name" == debian-geany-installed ]]; then
+        # The success subtitle is too small for full-frame sparse OCR.
+        # A direct launcher and the terminal fallback differ by 300 px.
+        local result_x
+        for result_x in 345 645; do
+          convert "$evidence_dir/${capture_name}.png" -crop "390x110+${result_x}+110" +repage -resize 250% png:- |
+            timeout 15s tesseract stdin stdout -l chi_sim+eng --psm 11 \
+              2>/dev/null >>"$evidence_dir/${capture_name}.ocr.txt" || true
+        done
+      fi
       if [[ "$name" == admin-handoff ]]; then
         # Read the real LXPolkit dialog separately from the smaller full-frame text.
         for psm in 6 11; do
@@ -729,6 +739,7 @@ finish_first_run() {
   fi
 }
 open_store_on_installed_desktop() {
+  store_qa_terminal_open=0
   # The minimal image deliberately lacks xfce4-appfinder. Open the same
   # desktop launcher as the user, only after the first-run flow is done.
   if wait_for_screen_text installed-store-launcher 'Ming.*应用' 24 3 'Ming.*设置|Ming.*文件' &&
@@ -743,6 +754,7 @@ open_store_on_installed_desktop() {
   # command. This does not run a package transaction or use root.
   send_monitor_keys ctrl-alt-t || return 1
   wait_for_screen_text installed-store-terminal '^user[[:space:]]*@[[:space:]]*ming-os[[:space:]]*:[[:space:]]*~[$]' 40 3 || return 1
+  store_qa_terminal_open=1
   printf '%s\n' 'INSTALLED_STORE_TERMINAL_PROMPT_CONFIRMED'
   send_monitor_keys m i n g minus s t o r e ret || return 1
   wait_for_screen_text installed-store '找你常用的应用|浏览分类' 105 4 '软件管理|Ming 应用商店|首页' || return 1

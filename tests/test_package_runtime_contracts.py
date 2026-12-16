@@ -2,6 +2,7 @@ import os
 import pathlib
 import subprocess
 import tempfile
+import re
 import unittest
 
 
@@ -85,9 +86,11 @@ class PackageRuntimeContracts(unittest.TestCase):
             'elif action == "remove":', 1
         )[0]
         self.assertIn("apt-get", install)
-        self.assertIn('self._journal(request, "readback")', install)
-        self.assertIn("state = self._installed(package)", install)
-        self.assertIn("readback_failed", install)
+        readback = re.search(r'self\._journal\(request, "readback"(?:,|\))', install)
+        self.assertIsNotNone(readback)
+        installed_at = install.index("state = self._installed(package)")
+        self.assertLess(readback.start(), installed_at)
+        self.assertGreater(install.index("readback_failed"), installed_at)
 
     def test_store_remove_reads_back_absence_and_keeps_dependencies(self):
         execute = STORE_CONTROL.split("    def _execute_request", 1)[1].split(

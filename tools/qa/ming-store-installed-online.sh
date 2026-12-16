@@ -65,6 +65,16 @@ online_install_confirmation() {
   fi
 }
 
+close_store_for_online_qa() {
+  send_monitor_keys alt-f4 || return 1
+  if [[ "${store_qa_terminal_open:-0}" == 1 ]]; then
+    # Close only the ordinary-user terminal created by this QA.
+    wait_for_screen_text installed-store-terminal '^user[[:space:]]*@[[:space:]]*ming-os[[:space:]]*:[[:space:]]*~[$]' 20 2 || return 1
+    send_monitor_keys alt-f4 || return 1
+    store_qa_terminal_open=0
+  fi
+}
+
 run_online_store_qa() {
   [[ "${store_qa_secret:-}" =~ ^[a-f0-9]{32}$ ]] || {
     echo 'Online install QA requires the fresh OOBE administrator flow' >&2
@@ -101,7 +111,7 @@ run_online_store_qa() {
 
   # Reset the Store to its normal home page before the next sample, even
   # if the first was found via the all-source fallback.
-  send_monitor_keys alt-f4 || return 1
+  close_store_for_online_qa || return 1
   open_store_on_installed_desktop || return 1
 
   # Refresh the screenshot after the link switch. A Store window started via
@@ -135,7 +145,7 @@ run_online_store_qa() {
 
   # Close the Store before checking the user's actual desktop, so catalog
   # labels cannot be mistaken for native desktop entries.
-  send_monitor_keys alt-f4 || return 1
+  close_store_for_online_qa || return 1
   wait_for_screen_text installed-store-app-entries 'Geany' 35 2 '微[[:space:]]*信' || {
     printf '%s\n' 'Could not visually confirm both desktop entries after closing the Store' >&2
     return 1
