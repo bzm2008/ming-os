@@ -105,8 +105,15 @@ def main():
   if not exact(g.ocr()):raise RuntimeError("sole disposable disk summary changed")
   # This ISO has prompt-install:false; exact guard is checked immediately above.
   g.key("alt","i")
-  g.expect("complete",lambda t:anyof(t,"安装完成","安装完毕","installation has finished") and anyof(t,"完成","重启","done"),6200,True)
- finally:g.close((g.w/"complete.ppm").is_file())
+  # Verified directly against the official installer success screenshot.
+  completed=lambda: anyof(g.ocr("240x23+490+253"),"Ming OS 26.4.0 已安装在您的电脑上了") and anyof(g.ocr("42x20+961+519"),"完成")
+  g.expect("complete",lambda t:completed(),3000,True)
+  g.snap()
+  if not completed():raise RuntimeError("verified success view changed before restart")
+  g.click(982,529,"42x20+961+519",("完成",))
+  # The stock UI preselects reboot. -no-reboot makes this exit the ISO VM.
+  if g.p.wait(timeout=150)!=0:raise RuntimeError("installer VM exited abnormally")
+ finally:g.close()
  g=VM(out/"cold",disk,nvram)
  try:
   def installed(t):
