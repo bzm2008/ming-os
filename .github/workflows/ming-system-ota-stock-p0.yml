@@ -1,0 +1,59 @@
+name: P0 stock Ming OS system OTA baseline
+
+on:
+  push:
+    branches: ['qa/system-ota-stock-p0/20261216']
+
+permissions:
+  contents: read
+
+jobs:
+  installed-stock-baseline:
+    if: github.repository == 'bzm2008/ming-os'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install host-only disposable QA dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf imagemagick tesseract-ocr tesseract-ocr-chi-sim
+          df -h "$RUNNER_TEMP"
+      - name: Verify the original published Ming OS ISO
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          iso=ming-os-26.4.0-home-amd64-formal.iso
+          cd "$RUNNER_TEMP"
+          gh release download v26.4.0.1 --repo bzm2008/ming-os --pattern "$iso" --pattern "$iso.sha256"
+          test "$(stat -c %s "$iso")" = 2063597568
+          printf '%s  %s\n' '13ba69a727f28563a812f824f503ce0815cbd205523e9f488d4536e2d5d47a6e' "$iso" | sha256sum -c -
+          grep -Fx "13ba69a727f28563a812f824f503ce0815cbd205523e9f488d4536e2d5d47a6e  $iso" "$iso.sha256" ||
+            awk -v iso="$iso" '$1=="13ba69a727f28563a812f824f503ce0815cbd205523e9f488d4536e2d5d47a6e" && $2==iso{n++}END{exit n!=1}' "$iso.sha256"
+      - name: Run stock Calamares; cold-boot the completed 4 GiB guest with no installation media
+        run: |
+          set -Eeuo pipefail
+          python3 -u tools/qa/system-ota-stock/stock-install-runner.py \
+            "$RUNNER_TEMP/ming-os-26.4.0-home-amd64-formal.iso" \
+            "$RUNNER_TEMP/ota-stock-baseline" | tee "$RUNNER_TEMP/ota-stock-baseline.log"
+          grep -F 'MING_QA_INSTALL_PROOF' "$RUNNER_TEMP/ota-stock-baseline.log"
+      - name: Archive selected evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ota-stock-baseline-evidence
+          path: |
+            ${{ runner.temp }}/ota-stock-baseline.log
+            ${{ runner.temp }}/ota-stock-baseline/install/hardware.json
+            ${{ runner.temp }}/ota-stock-baseline/install/target-sole-blank-disk.txt
+            ${{ runner.temp }}/ota-stock-baseline/install/target-summary-directory-slot-baseline.txt
+            ${{ runner.temp }}/ota-stock-baseline/install/complete.ppm
+            ${{ runner.temp }}/ota-stock-baseline/install/current.ppm
+            ${{ runner.temp }}/ota-stock-baseline/cold/hardware.json
+            ${{ runner.temp }}/ota-stock-baseline/cold/serial.log
+            ${{ runner.temp }}/ota-stock-baseline/cold/native-installed-ui.ppm
+          if-no-files-found: ignore
+          retention-days: 2
