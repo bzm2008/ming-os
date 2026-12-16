@@ -1,0 +1,103 @@
+name: Isolated Wi-Fi candidate ISO QA
+on:
+  push:
+    branches: [qa/ming-wifi-p0/20261216]
+    paths: [.github/workflows/wifi-p0-iso-qa.yml]
+permissions:
+  contents: read
+concurrency:
+  group: wifi-p0-iso-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build-and-boot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      MING_STORE_QA_ONLINE: "0"
+      MING_STORE_QA_INSTALL_SECONDS: "3900"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+      - name: Verify and apply only the approved Wi-Fi patch in a disposable checkout
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          base=eae05fc38690f5355a480f19dce37ad89c35f10c
+          patch=6eeca67f3ca28dfd95dad84d5c4f337f8d3dd8e03f4a5c42226eec33279502b1
+          git merge-base --is-ancestor "$base" HEAD
+          test "$(git diff --name-only "$base" HEAD)" = "$(printf '%s\n' .github/workflows/wifi-p0-iso-qa.yml .github/workflows/wifi-p0-patch-qa.yml qa/patches/wifi-p0.patch)"
+          printf '%s  %s\n' "$patch" qa/patches/wifi-p0.patch | sha256sum --check --strict
+          stage="$RUNNER_TEMP/wifi-p0-source"
+          out="$RUNNER_TEMP/wifi-p0-iso"
+          mkdir -p "$out"
+          git clone --no-local "$GITHUB_WORKSPACE" "$stage"
+          git -C "$stage" checkout --detach "$base"
+          git -C "$stage" apply --check "$GITHUB_WORKSPACE/qa/patches/wifi-p0.patch"
+          git -C "$stage" apply --index "$GITHUB_WORKSPACE/qa/patches/wifi-p0.patch"
+          git -C "$stage" diff --cached --check
+          git -C "$stage" -c user.name='Wi-Fi QA' -c user.email='wifi-qa@users.noreply.github.com' commit -m 'Wi-Fi approved P0 test input'
+          printf 'base=%s\npatch_sha256=%s\nsource_commit=%s\nsource_tree=%s\n' "$base" "$patch" "$(git -C "$stage" rev-parse HEAD)" "$(git -C "$stage" rev-parse 'HEAD^{tree}')" | tee "$out/qa-source.txt"
+      - name: Build fresh non-release ISO with the established Debian 13 builder
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          out="$RUNNER_TEMP/wifi-p0-iso"
+          sudo docker run --rm --privileged \
+            -v "$RUNNER_TEMP/wifi-p0-source:/source" -v "$out:/qa-output" -w /source \
+            -e MING_OUTPUT_DIR=/qa-output -e MING_SKIP_XIAHAI=1 \
+            -e MING_CLEAN_ISO_WORKDIR=1 -e NODE_OPTIONS=--max-old-space-size=1536 \
+            debian:13-slim bash -Eeu -o pipefail -c '
+              export LC_ALL=C DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends git ca-certificates python3 util-linux mount
+              git config --global --add safe.directory /source
+              bash build_onion_os.sh --profile fast-test --fresh |& tee /qa-output/build.log
+            '
+          cd "$out"
+          sha256sum --check --strict SHA256SUMS
+          mapfile -t images < <(find . -maxdepth 1 -type f -name '*.iso')
+          [[ "${#images[@]}" == 1 && "${images[0]}" == *fast-test* ]]
+      - name: Verify packaged bytes and exercise this ISO in the offline 4 GiB guest
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          out="$RUNNER_TEMP/wifi-p0-iso"
+          stage="$RUNNER_TEMP/wifi-p0-source"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils imagemagick tesseract-ocr tesseract-ocr-chi-sim xorriso squashfs-tools
+          cd "$out"
+          sha256sum --check --strict SHA256SUMS
+          mapfile -t images < <(find "$out" -maxdepth 1 -type f -name '*.iso')
+          [[ "${#images[@]}" == 1 ]]
+          iso="${images[0]}"
+          mapfile -t lba < <(xorriso -indev "$iso" -find /live/filesystem.squashfs -exec report_lba -- 2>/dev/null |
+             sed -nE 's/^File data lba: *0 *, *([0-9]+) *, *[0-9]+ *, *[0-9]+ *,.*$/\1/p')
+          [[ "${#lba[@]}" == 1 ]]
+          offset=$((lba[0] * 2048))
+          unsquashfs -offset "$offset" -ll "$iso" > "$RUNNER_TEMP/wifi-iso-paths.txt"
+          for name in ming-settings.py ming-device-control.py; do
+            mapfile -t paths < <(awk -v n="$name" '$1 ~ /^-/ && $NF ~ ("/" n "$") {sub(/^squashfs-root\//,"",$NF); print $NF}' "$RUNNER_TEMP/wifi-iso-paths.txt")
+            [[ "${#paths[@]}" -ge 1 ]]
+            for path in "${paths[@]}"; do
+              unsquashfs -offset "$offset" -cat "$iso" "$path" | cmp - "$stage/assets/$name"
+              printf 'ISO_WIFI_FILE_MATCH %s\n' "$path"
+            done
+          done | tee "$out/packed-wifi-files.log"
+          cd "$stage"
+          bash tools/qa/ming-store-candidate-boot-test.sh "$iso" "$RUNNER_TEMP/ming-wifi-disposable.qcow2" "$out/qemu-evidence"
+          test -s "$out/qemu-evidence/installed-boot.png"
+      - name: Save QA evidence only (no ISO, disk image, or source archive)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ming-wifi-p0-iso-evidence-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/wifi-p0-iso/qa-source.txt
+            ${{ runner.temp }}/wifi-p0-iso/SHA256SUMS
+            ${{ runner.temp }}/wifi-p0-iso/build.log
+            ${{ runner.temp }}/wifi-p0-iso/packed-wifi-files.log
+            ${{ runner.temp }}/wifi-p0-iso/qemu-evidence/*.png
+          if-no-files-found: warn
+          retention-days: 3
