@@ -1,0 +1,32 @@
+name: Isolated Wi-Fi patch QA
+on:
+  push:
+    branches: [qa/ming-wifi-p0/20261216]
+    paths: [qa/patches/wifi-p0.patch, .github/workflows/wifi-p0-patch-qa.yml]
+permissions:
+  contents: read
+jobs:
+  wifi-contracts:
+    runs-on: ubuntu-24.04
+    container: debian:13
+    timeout-minutes: 15
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates python3
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify pinned base and exact Wi-Fi diff, then test
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = eae05fc38690f5355a480f19dce37ad89c35f10c
+          printf '%s  %s\n' 6eeca67f3ca28dfd95dad84d5c4f337f8d3dd8e03f4a5c42226eec33279502b1 qa/patches/wifi-p0.patch | sha256sum -c -
+          git apply --check qa/patches/wifi-p0.patch
+          git apply qa/patches/wifi-p0.patch
+          git diff --check
+          for suite in test_device_control.py test_settings_radio_audio.py test_radio_contracts.py test_welcome_wifi.py; do
+            PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p "$suite"
+          done

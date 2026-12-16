@@ -1,0 +1,635 @@
+diff --git a/assets/ming-device-control.py b/assets/ming-device-control.py
+index 41bca25..da94b61 100644
+--- a/assets/ming-device-control.py
++++ b/assets/ming-device-control.py
+@@ -1408,13 +1408,17 @@ class DeviceController:
+             suspicious_usb_output=self._suspicious_wireless_usb(usb_all),
+         )
+ 
+-    def wifi_scan(self):
++    def wifi_scan(self, *, force=True):
+         command = [
+             "nmcli", "-t", "-f",
+             "IN-USE,BSSID,SSID,CHAN,FREQ,SIGNAL,SECURITY,DEVICE",
+             "dev", "wifi", "list",
+         ]
+-        rc, output, error = self._run_c(command)
++        if force:
++            # The user explicitly asked to scan; the default auto mode can
++            # reuse up to 30 seconds of old results.
++            command.extend(("--rescan", "yes"))
++        rc, output, error = self._run(["env", "LC_ALL=C.UTF-8", *command], timeout=15 if force else 5)
+         if rc != 0:
+             return {
+                 "ok": False,
+@@ -1561,15 +1565,25 @@ class DeviceController:
+             "error": "" if ok else "NetworkManager：%s" % reason_text,
+         }
+ 
+-    def _wifi_readback_connected(self, ifname):
+-        rc, output, _error = self._run_c(
+-            ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status"])
++    def _wifi_readback_connected(self, ifname, ssid, bssid):
++        # An already-active connection on the interface may be a different AP.
++        # Verify association against NetworkManager's current, per-interface
++        # active AP without triggering a new scan during confirmation.
++        rc, output, _error = self._run(
++            ["env", "LC_ALL=C.UTF-8", "nmcli", "-t", "-f", "IN-USE,BSSID,SSID,DEVICE",
++             "device", "wifi", "list", "--rescan", "no", "ifname", ifname],
++            timeout=3)
+         if rc != 0:
+             return False
+         for line in output.splitlines():
+             fields = split_nmcli_terse(line)
+-            if len(fields) >= 3 and fields[0] == ifname and fields[1] == "wifi":
+-                return fields[2].strip().lower() in {"connected", "connected (externally)"}
++            if len(fields) != 4:
++                continue
++            in_use, active_bssid, active_ssid, device = fields
++            if (in_use.strip().lower() in {"*", "yes"} and device == ifname
++                    and active_ssid == ssid
++                    and (not bssid or active_bssid.upper() == bssid.upper())):
++                return True
+         return False
+ 
+     def _wifi_connect_record(self, ssid, bssid, ifname, password=None, network_id="",
+@@ -1586,11 +1600,21 @@ class DeviceController:
+             command.extend(("bssid", bssid))
+         command.extend(("ifname", ifname))
+         if password is not None:
++            if (not isinstance(password, str)
++                    or any(ord(char) < 32 or ord(char) == 127 for char in password)):
++                return self._wifi_result(
++                    False, "invalid", "E_WIFI_PASSWORD_INPUT",
++                    "密码包含无法安全输入的字符。", True,
++                    ssid=ssid, bssid=bssid, ifname=ifname, network_id=network_id)
+             command.insert(1, "--ask")
++            # nmcli's secret agent can prefill an old password in Readline.
++            # Clear that line before supplying the new one. Keep the default
++            # Ctrl-U binding independent of a user's customized .inputrc.
++            command = ["env", "INPUTRC=/dev/null", *command]
+         if use_c_locale:
+-            command = c_locale_command(command)
++            command = ["env", "LC_ALL=C.UTF-8", *command]
+         if password is not None:
+-            rc, output, error = self._run_with_input(command, password + "\n", timeout=35)
++            rc, output, error = self._run_with_input(command, "\x15" + password + "\n", timeout=35)
+         else:
+             rc, output, error = self._run(command, timeout=35)
+         if rc != 0:
+@@ -1598,10 +1622,10 @@ class DeviceController:
+             return self._wifi_result(
+                 False, "failed", code, text, retryable, ssid=ssid, bssid=bssid,
+                 ifname=ifname, network_id=network_id)
+-        if verify and not self._wifi_readback_connected(ifname):
++        if verify and not self._wifi_readback_connected(ifname, ssid, bssid):
+             return self._wifi_result(
+                 False, "verification_pending", "E_WIFI_READBACK_PENDING",
+-                "连接请求已提交，但尚未确认指定无线接口已连接。", True,
++                "连接请求已提交，但尚未确认已连到所选无线网络。", True,
+                 ssid=ssid, bssid=bssid, ifname=ifname, network_id=network_id)
+         return self._wifi_result(
+             True, "connected", "OK", "已连接。", False, ssid=ssid, bssid=bssid,
+@@ -1624,7 +1648,7 @@ class DeviceController:
+         generated_at = cache.get("generated_at") if cache else None
+         if (not cache or cache.get("schema") != 1 or not isinstance(generated_at, int) or
+                 generated_at < 1 or time.time() - generated_at > WIFI_SCAN_CACHE_MAX_AGE):
+-            self.wifi_scan()
++            self.wifi_scan(force=False)
+             cache = self._read_wifi_scan_cache()
+             generated_at = cache.get("generated_at") if cache else None
+             if (not cache or cache.get("schema") != 1 or not isinstance(generated_at, int) or
+diff --git a/assets/ming-settings.py b/assets/ming-settings.py
+index 04368cb..3d5a05e 100644
+--- a/assets/ming-settings.py
++++ b/assets/ming-settings.py
+@@ -2504,7 +2504,7 @@ class MingSettings(Adw.ApplicationWindow):
+                 entry.set_show_peek_icon(True)
+             elif hasattr(entry, "set_visibility"):
+                 entry.set_visibility(False)
+-            entry.set_placeholder_text("请输入无线网络密码")
++            entry.set_property("placeholder-text", "请输入无线网络密码")
+             dlg.set_extra_child(entry)
+             dlg.add_response("cancel", "取消")
+             dlg.add_response("ok", "连接")
+diff --git a/modules/03_desktop.sh b/modules/03_desktop.sh
+index 2bcf5fd..9e6734a 100755
+--- a/modules/03_desktop.sh
++++ b/modules/03_desktop.sh
+@@ -7967,7 +7967,7 @@ setup_welcome_wizard() {
+ 
+ import gi
+ gi.require_version('Gtk', '3.0')
+-from gi.repository import Gtk, Gdk, GLib
++from gi.repository import Gtk, Gdk, Gio, GLib
+ import os
+ import subprocess
+ import sys
+@@ -8098,7 +8098,7 @@ class WelcomeWindow(Gtk.ApplicationWindow):
+         wifi_btn = Gtk.Button(label='连接 Wi-Fi')
+         wifi_btn.get_style_context().add_class('big-button')
+         wifi_btn.set_size_request(280, 56)
+-        wifi_btn.connect('clicked', lambda w: self.open_wifi())
++        wifi_btn.connect('clicked', lambda w: self.open_wifi(w, skip_btn, status))
+         wifi_btn.set_can_default(True)
+         wifi_btn.set_receives_default(True)
+         wifi_btn.connect('key-press-event', self.activate_button_on_key)
+@@ -8113,8 +8113,13 @@ class WelcomeWindow(Gtk.ApplicationWindow):
+         dots.set_markup('<span size="12000" foreground="#2F8A7D">○ ● ○</span>')
+         dots.set_margin_top(24)
+ 
++        status = Gtk.Label()
++        status.set_line_wrap(True)
++        status.set_max_width_chars(42)
++        status.set_justify(Gtk.Justification.CENTER)
+         btn_box.pack_start(wifi_btn, False, False, 0)
+         btn_box.pack_start(skip_btn, False, False, 0)
++        btn_box.pack_start(status, False, False, 0)
+         vbox.pack_start(title, False, False, 0)
+         vbox.pack_start(subtitle, False, False, 0)
+         vbox.pack_start(btn_box, False, False, 0)
+@@ -8171,12 +8176,75 @@ class WelcomeWindow(Gtk.ApplicationWindow):
+             return True
+         return False
+ 
+-    def open_wifi(self):
++    def open_wifi(self, button, continue_button, status):
++        step = self.current
++        probe_in_flight = False
++
++        def settings_closed(proc, result):
++            if self.current != step:
++                return
++            button.set_sensitive(True)
++            try:
++                proc.wait_check_finish(result)
++            except GLib.Error:
++                self.set_keep_above(True)
++                status.set_text('网络设置未能打开。可重试，或先离线继续。')
++                return
++
++        def observe_connected():
++            nonlocal probe_in_flight
++            if self.current != step:
++                return False
++            if probe_in_flight:
++                return True
++            try:
++                probe = Gio.Subprocess.new(
++                    ['/usr/bin/env', 'LC_ALL=C', 'nmcli', '-t', '-f',
++                     'TYPE,STATE', 'device', 'status'],
++                    Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE)
++            except GLib.Error:
++                return True
++
++            def read_status(proc, result):
++                nonlocal probe_in_flight
++                probe_in_flight = False
++                if self.current != step:
++                    return
++                try:
++                    _success, output, _error = proc.communicate_utf8_finish(result)
++                except GLib.Error:
++                    return
++                if not proc.get_successful():
++                    return
++                if any(line in ('wifi:connected', 'wifi:connected (externally)')
++                       for line in (output or '').splitlines()):
++                    continue_button.set_label('继续')
++                    status.set_text('已建立无线连接，可以继续。')
++                elif continue_button.get_label() == '继续':
++                    continue_button.set_label('继续（可离线）')
++                    status.set_text('目前无线网络未连接。可返回网络设置重试。')
++
++            probe_in_flight = True
++            probe.communicate_utf8_async(None, None, read_status)
++            return True
++
+         try:
+-            subprocess.Popen(['nm-connection-editor'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+-        except:
+-            pass
+-        self.next_step()
++            proc = Gio.Subprocess.new(
++                ['/usr/local/bin/ming-settings', '--page', 'network'],
++                Gio.SubprocessFlags.NONE)
++        except GLib.Error:
++            status.set_text('网络设置未能打开。可重试，或先离线继续。')
++            return
++        button.set_sensitive(False)
++        self.set_keep_above(False)
++        continue_button.set_label('继续（可离线）')
++        status.set_text('请在网络设置中扫描，选择热点并连接，再回到这里继续。')
++        proc.wait_check_async(None, settings_closed)
++        # One observer per first-run step; repeatedly opening Settings does
++        # not create an unbounded number of polling sources.
++        if getattr(self, 'wifi_observer_step', None) != step:
++            self.wifi_observer_step = step
++            GLib.timeout_add_seconds(2, observe_connected)
+ 
+     def finish(self):
+         os.makedirs(os.path.dirname(WELCOME_DONE), exist_ok=True)
+diff --git a/tests/test_device_control.py b/tests/test_device_control.py
+index 33cd856..4bbcb04 100644
+--- a/tests/test_device_control.py
++++ b/tests/test_device_control.py
+@@ -36,7 +36,7 @@ class FakeRunner:
+         command = tuple(command)
+         self.commands.append(command)
+         response = self.responses.get(command)
+-        if response is None and command[:2] == ("env", "LC_ALL=C"):
++        if response is None and command[:2] in {("env", "LC_ALL=C"), ("env", "LC_ALL=C.UTF-8")}:
+             response = self.responses.get(command[2:])
+         if response is None:
+             response = (1, "", "not available")
+@@ -1362,6 +1362,10 @@ class DeviceControlTests(unittest.TestCase):
+         self.assertTrue(status["portable"])
+ 
+ 
++def wifi_command(*command):
++    return ("env", "LC_ALL=C.UTF-8", *command)
++
++
+ class WifiCliTests(unittest.TestCase):
+     @classmethod
+     def setUpClass(cls):
+@@ -1371,7 +1375,7 @@ class WifiCliTests(unittest.TestCase):
+         scan_command = (
+             "nmcli", "-t", "-f",
+             "IN-USE,BSSID,SSID,CHAN,FREQ,SIGNAL,SECURITY,DEVICE",
+-            "dev", "wifi", "list",
++            "dev", "wifi", "list", "--rescan", "yes",
+         )
+         runner = FakeRunner({
+             scan_command: (
+@@ -1399,7 +1403,7 @@ class WifiCliTests(unittest.TestCase):
+         scan_command = (
+             "nmcli", "-t", "-f",
+             "IN-USE,BSSID,SSID,CHAN,FREQ,SIGNAL,SECURITY,DEVICE",
+-            "dev", "wifi", "list",
++            "dev", "wifi", "list", "--rescan", "yes",
+         )
+         runner = FakeRunner({
+             scan_command: (0, ":AA\\:BB\\:CC\\:DD\\:EE\\:FF:家庭网络:1:2412 MHz:80:WPA2:wlan0", ""),
+@@ -1423,11 +1427,13 @@ class WifiCliTests(unittest.TestCase):
+         scan_command = (
+             "nmcli", "-t", "-f",
+             "IN-USE,BSSID,SSID,CHAN,FREQ,SIGNAL,SECURITY,DEVICE",
+-            "dev", "wifi", "list",
++            "dev", "wifi", "list", "--rescan", "yes",
+         )
+-        readback_command = c_command(
+-            "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status")
+-        connect_command = c_command(
++        readback_command = wifi_command(
++            "nmcli", "-t", "-f", "IN-USE,BSSID,SSID,DEVICE",
++            "device", "wifi", "list", "--rescan", "no", "ifname", "wlan0")
++        connect_command = wifi_command(
++            "env", "INPUTRC=/dev/null",
+             "nmcli", "--ask", "--wait", "30", "device", "wifi", "connect", "家庭网络",
+             "bssid", "AA:BB:CC:DD:EE:FF", "ifname", "wlan0",
+         )
+@@ -1440,7 +1446,7 @@ class WifiCliTests(unittest.TestCase):
+             network_id = scanner.wifi_scan()["networks"][0]["network_id"]
+             input_runner = FakeInputRunner({connect_command: (0, "Device activated", "")})
+             controller = self.device.DeviceController(
+-                runner=FakeRunner({readback_command: (0, "wlan0:wifi:connected:家庭网络", "")} ),
++                runner=FakeRunner({readback_command: (0, "*:AA\\:BB\\:CC\\:DD\\:EE\\:FF:家庭网络:wlan0", "")} ),
+                 input_runner=input_runner, executable=lambda _name: True,
+                 wifi_scan_cache_path=cache_path)
+             output = io.StringIO()
+@@ -1453,13 +1459,15 @@ class WifiCliTests(unittest.TestCase):
+         self.assertTrue(result["ok"])
+         self.assertEqual("connected", result["state"])
+         self.assertEqual("wlan0", result["ifname"])
+-        self.assertEqual([(connect_command, "secret\n")], input_runner.inputs)
++        self.assertEqual([(connect_command, "\x15secret\n")], input_runner.inputs)
+         self.assertNotIn("secret", output.getvalue())
+ 
+     def test_network_id_connect_allows_driver_scan_without_bssid(self):
+-        readback_command = c_command(
+-            "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status")
+-        connect_command = c_command(
++        readback_command = wifi_command(
++            "nmcli", "-t", "-f", "IN-USE,BSSID,SSID,DEVICE",
++            "device", "wifi", "list", "--rescan", "no", "ifname", "wlan0")
++        connect_command = wifi_command(
++            "env", "INPUTRC=/dev/null",
+             "nmcli", "--ask", "--wait", "30", "device", "wifi", "connect", "Hidden AP",
+             "ifname", "wlan0",
+         )
+@@ -1478,14 +1486,14 @@ class WifiCliTests(unittest.TestCase):
+             input_runner = FakeInputRunner({connect_command: (0, "Device activated", "")})
+             controller = self.device.DeviceController(
+                 runner=FakeRunner({
+-                    readback_command: (0, "wlan0:wifi:connected:Hidden AP", ""),
++                    readback_command: (0, "*:AA\\:BB\\:CC\\:DD\\:EE\\:FF:Hidden AP:wlan0", ""),
+                 }),
+                 input_runner=input_runner, executable=lambda _name: True,
+                 wifi_scan_cache_path=cache_path)
+             result = controller.wifi_connect_network_id(network_id, "wlan0", password="secret")
+ 
+         self.assertTrue(result["ok"])
+-        self.assertEqual([(connect_command, "secret\n")], input_runner.inputs)
++        self.assertEqual([(connect_command, "\x15secret\n")], input_runner.inputs)
+ 
+     def test_network_id_connect_refreshes_stale_cache_before_connecting(self):
+         scan_command = (
+@@ -1493,9 +1501,11 @@ class WifiCliTests(unittest.TestCase):
+             "IN-USE,BSSID,SSID,CHAN,FREQ,SIGNAL,SECURITY,DEVICE",
+             "dev", "wifi", "list",
+         )
+-        readback_command = c_command(
+-            "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status")
+-        connect_command = c_command(
++        readback_command = wifi_command(
++            "nmcli", "-t", "-f", "IN-USE,BSSID,SSID,DEVICE",
++            "device", "wifi", "list", "--rescan", "no", "ifname", "wlan0")
++        connect_command = wifi_command(
++            "env", "INPUTRC=/dev/null",
+             "nmcli", "--ask", "--wait", "30", "device", "wifi", "connect", "Office",
+             "bssid", "AA:BB:CC:DD:EE:FF", "ifname", "wlan0",
+         )
+@@ -1514,7 +1524,7 @@ class WifiCliTests(unittest.TestCase):
+             controller = self.device.DeviceController(
+                 runner=FakeRunner({
+                     scan_command: (0, ":AA\\:BB\\:CC\\:DD\\:EE\\:FF:Office:1:2412 MHz:75:WPA2:wlan0", ""),
+-                    readback_command: (0, "wlan0:wifi:connected:Office", ""),
++                    readback_command: (0, "*:AA\\:BB\\:CC\\:DD\\:EE\\:FF:Office:wlan0", ""),
+                 }),
+                 input_runner=input_runner, executable=lambda _name: True,
+                 wifi_scan_cache_path=cache_path)
+@@ -1522,13 +1532,38 @@ class WifiCliTests(unittest.TestCase):
+ 
+         self.assertTrue(result["ok"])
+         self.assertEqual("connected", result["state"])
+-        self.assertEqual([(connect_command, "secret\n")], input_runner.inputs)
++        self.assertEqual([(connect_command, "\x15secret\n")], input_runner.inputs)
++
++    def test_wifi_connect_does_not_accept_other_active_network_or_inactive_target(self):
++        readback = wifi_command(
++            "nmcli", "-t", "-f", "IN-USE,BSSID,SSID,DEVICE",
++            "device", "wifi", "list", "--rescan", "no", "ifname", "wlan0")
++        connect = wifi_command(
++            "env", "INPUTRC=/dev/null",
++            "nmcli", "--ask", "--wait", "30", "device", "wifi", "connect", "Office",
++            "bssid", "AA:BB:CC:DD:EE:FF", "ifname", "wlan0")
++        target = r"AA\:BB\:CC\:DD\:EE\:FF"
++        for rows in (
++                f"*:{target}:Other:wlan0\n:{target}:Office:wlan0",
++                r"*:AA\:BB\:CC\:DD\:EE\:01:Office:wlan0",
++                f"*:{target}:Office:wlan1",
++                f":{target}:Office:wlan0"):
++            with self.subTest(rows=rows):
++                controller = self.device.DeviceController(
++                    runner=FakeRunner({readback: (0, rows, "")}),
++                    input_runner=FakeInputRunner({connect: (0, "Device activated", "")}),
++                    executable=lambda _name: True)
++                result = controller._wifi_connect_record(
++                    "Office", "AA:BB:CC:DD:EE:FF", "wlan0", password="fixture",
++                    verify=True, use_c_locale=True)
++                self.assertFalse(result["ok"])
++                self.assertEqual("E_WIFI_READBACK_PENDING", result["reason_code"])
+ 
+     def test_lossy_ssid_scan_is_not_labeled_utf8_or_allowed_to_connect(self):
+         scan_command = (
+             "nmcli", "-t", "-f",
+             "IN-USE,BSSID,SSID,CHAN,FREQ,SIGNAL,SECURITY,DEVICE",
+-            "dev", "wifi", "list",
++            "dev", "wifi", "list", "--rescan", "yes",
+         )
+         runner = FakeRunner({
+             scan_command: (0, ":AA\\:BB\\:CC\\:DD\\:EE\\:01:\ufffd网络:1:2412 MHz:50:WPA2:wlan0", ""),
+@@ -1722,6 +1757,7 @@ class WifiCliLegacyTests(unittest.TestCase):
+ 
+     def test_password_stdin_uses_nmcli_ask_without_secret_in_argv_or_json(self):
+         command = (
++            "env", "INPUTRC=/dev/null",
+             "nmcli", "--ask", "--wait", "30", "device", "wifi", "connect", "Office",
+             "bssid", "AA:BB:CC:DD:EE:FF", "ifname", "wlan0",
+         )
+@@ -1738,15 +1774,26 @@ class WifiCliLegacyTests(unittest.TestCase):
+             controller=controller, stdout=output, stdin=io.StringIO(secret + "\n"))
+ 
+         self.assertEqual(0, rc)
+-        self.assertEqual([(command, secret + "\n")], input_runner.inputs)
++        self.assertEqual([(command, "\x15" + secret + "\n")], input_runner.inputs)
+         self.assertNotIn(secret, repr(input_runner.commands))
+         self.assertNotIn(secret, output.getvalue())
+ 
++    def test_non_printable_wifi_secret_is_not_sent_to_readline(self):
++        runner = FakeInputRunner({})
++        controller = self.device.DeviceController(
++            input_runner=runner, executable=lambda _name: True)
++        secret = "control\x1bpassword"
++        result = controller.wifi_connect(
++            "Office", "AA:BB:CC:DD:EE:FF", "wlan0", password=secret)
++        self.assertEqual("E_WIFI_PASSWORD_INPUT", result["reason_code"])
++        self.assertNotIn(secret, repr(result))
++        self.assertEqual([], runner.inputs)
++
+     def test_scan_orders_active_then_signal_then_bssid_deterministically(self):
+         command = (
+             "nmcli", "-t", "-f",
+             "IN-USE,BSSID,SSID,CHAN,FREQ,SIGNAL,SECURITY,DEVICE",
+-            "dev", "wifi", "list",
++            "dev", "wifi", "list", "--rescan", "yes",
+         )
+         runner = FakeRunner({
+             command: (
+@@ -1823,7 +1870,7 @@ class WifiCliLegacyTests(unittest.TestCase):
+         scan = c_command(
+             "nmcli", "-t", "-f",
+             "IN-USE,BSSID,SSID,CHAN,FREQ,SIGNAL,SECURITY,DEVICE",
+-            "dev", "wifi", "list",
++            "dev", "wifi", "list", "--rescan", "yes",
+         )
+         runner = FakeRunner({
+             scan: (0, "", ""),
+@@ -1838,10 +1885,10 @@ class WifiCliLegacyTests(unittest.TestCase):
+         self.assertEqual([], result["networks"])
+ 
+     def test_empty_scan_reports_no_hardware_state_after_successful_probes(self):
+-        scan = c_command(
++        scan = wifi_command(
+             "nmcli", "-t", "-f",
+             "IN-USE,BSSID,SSID,CHAN,FREQ,SIGNAL,SECURITY,DEVICE",
+-            "dev", "wifi", "list",
++            "dev", "wifi", "list", "--rescan", "yes",
+         )
+         runner = FakeRunner({
+             scan: (0, "", ""),
+diff --git a/tests/test_settings_radio_audio.py b/tests/test_settings_radio_audio.py
+index 0af805c..3fa8762 100644
+--- a/tests/test_settings_radio_audio.py
++++ b/tests/test_settings_radio_audio.py
+@@ -490,8 +490,10 @@ class SettingsAsyncBehaviorTests(unittest.TestCase):
+                 self.activate_handler = None
+                 entries.append(self)
+ 
+-            def set_placeholder_text(self, _text):
+-                pass
++            def set_property(self, name, value):
++                if name != "placeholder-text":
++                    raise AttributeError(name)
++                self.placeholder = value
+ 
+             def get_text(self):
+                 return self.text
+@@ -592,6 +594,20 @@ class SettingsAsyncBehaviorTests(unittest.TestCase):
+         self.assertNotIn("super-secret", repr(events))
+         self.assertEqual([], jobs)
+ 
++    def test_wifi_password_button_transports_secret_only_on_stdin(self):
++        connect, window, button, network, dialogs, entries, events, jobs = \
++            self._wifi_connect_fixture()
++        self.assertTrue(connect(window, button, network))
++        self.assertEqual("请输入无线网络密码", entries[0].placeholder)
++        dialogs[0].response_handler(dialogs[0], "ok")
++        self.assertEqual(1, len(jobs))
++        command, stdin, _timeout, _finished = jobs[0]
++        self.assertEqual("--password-stdin", command[-1])
++        self.assertEqual("super-secret\n", stdin)
++        self.assertNotIn("super-secret", repr(command))
++        self.assertNotIn("super-secret", repr(events))
++        self.assertEqual("", entries[0].text)
++
+     def test_open_wifi_connects_without_constructing_a_password_dialog(self):
+         connect, window, button, network, dialogs, entries, events, jobs = \
+             self._wifi_connect_fixture(security="--")
+diff --git a/tests/test_welcome_wifi.py b/tests/test_welcome_wifi.py
+new file mode 100644
+index 0000000..c8c8962
+--- /dev/null
++++ b/tests/test_welcome_wifi.py
+@@ -0,0 +1,130 @@
++import ast
++from pathlib import Path
++from types import SimpleNamespace
++import unittest
++
++ROOT = Path(__file__).resolve().parents[1]
++
++class ProcessError(Exception):
++    pass
++
++class Widget:
++    def __init__(self):
++        self.text = ""
++        self.sensitive = True
++
++    def set_sensitive(self, value):
++        self.sensitive = value
++
++    def set_text(self, value):
++        self.text = value
++
++    set_label = set_text
++
++    def get_label(self):
++        return self.text
++
++class Process:
++    def __init__(self):
++        self.output = ""
++        self.success = True
++
++    def wait_check_async(self, _cancellable, callback):
++        self.exit_callback = callback
++
++    def wait_check_finish(self, _result):
++        if not self.success:
++            raise ProcessError
++
++    def communicate_utf8_async(self, _stdin, _cancellable, callback):
++        self.probe_callback = callback
++
++    def communicate_utf8_finish(self, _result):
++        return (True, self.output, "")
++
++    def get_successful(self):
++        return self.success
++
++class TestWelcomeWifi(unittest.TestCase):
++    def setUp(self):
++        s = (ROOT / "modules/03_desktop.sh").read_text()
++        start = s.index("    def open_wifi(self, button, continue_button, status):")
++        end = s.index("    def finish(self):", start)
++        self.processes, self.callbacks = [], []
++        self.button, self.continue_button, self.status = Widget(), Widget(), Widget()
++        self.window = SimpleNamespace(current=1, set_keep_above=lambda _: None)
++        scope = dict(Gio=SimpleNamespace(
++            Subprocess=SimpleNamespace(new=self.new),
++            SubprocessFlags=SimpleNamespace(NONE=0, STDOUT_PIPE=1, STDERR_SILENCE=2)),
++            GLib=SimpleNamespace(Error=ProcessError, timeout_add_seconds=self.timeout))
++        exec(compile(ast.parse("class WelcomeWindow:\n" + s[start:end]),
++                     "welcome_wifi_method", "exec"), scope)
++        self.open_wifi = scope["WelcomeWindow"].open_wifi
++        self.fail_new = False
++
++    def new(self, args, _flags):
++        if self.fail_new:
++            raise ProcessError
++        proc = Process()
++        self.processes.append((args, proc))
++        return proc
++
++    def timeout(self, _seconds, callback):
++        self.callbacks.append(callback)
++
++    def open(self):
++        self.open_wifi(self.window, self.button, self.continue_button, self.status)
++
++    def test_opens_real_network_settings_without_advancing(self):
++        self.open()
++        self.assertEqual(self.processes[0][0], ["/usr/local/bin/ming-settings", "--page", "network"])
++        self.assertEqual(self.window.current, 1)
++        self.assertFalse(self.button.sensitive)
++        self.assertEqual(self.continue_button.text, "继续（可离线）")
++        self.processes[0][1].exit_callback(self.processes[0][1], None)
++        self.assertTrue(self.button.sensitive)
++        self.assertEqual(self.window.current, 1)
++        self.assertNotIn("已建立无线连接", self.status.text)
++
++    def test_reports_only_wifi_and_clears_success_if_disconnected(self):
++        self.open()
++        poll = self.callbacks[0]
++        poll()
++        self.processes[-1][1].output = "ethernet:connected\nwifi:disconnected\n"
++        self.processes[-1][1].probe_callback(self.processes[-1][1], None)
++        self.assertEqual(self.continue_button.text, "继续（可离线）")
++        poll()
++        self.processes[-1][1].output = "wifi:connected\n"
++        self.processes[-1][1].probe_callback(self.processes[-1][1], None)
++        self.assertEqual(self.continue_button.text, "继续")
++        poll()
++        self.processes[-1][1].output = "wifi:disconnected\n"
++        self.processes[-1][1].probe_callback(self.processes[-1][1], None)
++        self.assertEqual(self.continue_button.text, "继续（可离线）")
++        self.assertNotIn("已建立无线连接", self.status.text)
++
++    def test_probe_does_not_duplicate_or_continue_after_offline_choice(self):
++        self.open()
++        self.open()
++        self.assertEqual(len(self.callbacks), 1)
++        poll = self.callbacks[0]
++        poll()
++        n = len(self.processes)
++        poll()
++        self.assertEqual(len(self.processes), n)
++        p = self.processes[-1][1]
++        p.output = "wifi:connected"
++        self.window.current = 2
++        self.assertFalse(poll())
++        p.probe_callback(p, None)
++        self.assertNotIn("已建立无线连接", self.status.text)
++
++    def test_launch_failure_keeps_retry_visible(self):
++        self.fail_new = True
++        self.open()
++        self.assertEqual(self.window.current, 1)
++        self.assertTrue(self.button.sensitive)
++        self.assertIn("可重试", self.status.text)
++
++if __name__ == "__main__":
++    unittest.main()
