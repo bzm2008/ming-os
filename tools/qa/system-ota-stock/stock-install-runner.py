@@ -2,6 +2,9 @@
 """Read-only-media stock installation to one disposable 4 GiB guest."""
 import hashlib,json,os,re,select,shutil,subprocess,sys,time
 from pathlib import Path
+INSTALL_CAP=90*60
+INSTALL_STALL=20*60
+DISK_ID="stocklabdisk"
 SHA="13ba69a727f28563a812f824f503ce0815cbd205523e9f488d4536e2d5d47a6e"
 def norm(t):return re.sub(r"\s+","",t).casefold()
 def anyof(t,*ss):return any(norm(x) in norm(t) for x in ss)
@@ -10,7 +13,7 @@ class VM:
   assert not (iso and lab_network)
   argsnet=(["-netdev","user,id=lab,restrict=on,guestfwd=tcp:10.0.2.4:4444-cmd:nc 127.0.0.1 4444","-device","virtio-net-pci,netdev=lab,id=labnic,addr=0x8"] if lab_network else ["-nic","none"])
   w.mkdir();self.w=w;self.f=w/"current.ppm";self.b=b"";self.log=(w/"qemu.log").open("w")
-  self.p=subprocess.Popen(["qemu-system-x86_64","-machine","q35","-accel","tcg,thread=multi","-cpu","max","-m","4096","-smp","4",*argsnet,"-nodefaults","-no-reboot","-display","none","-device","virtio-vga","-device","qemu-xhci","-device","usb-tablet","-qmp","stdio","-serial",f"file:{w/'serial.log'}","-drive","if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd","-drive",f"if=pflash,unit=1,format=raw,file={v}","-drive",f"file={d},format=qcow2,if=virtio,discard=unmap,detect-zeroes=unmap","-boot","order="+("d" if iso else "c")]+(["-cdrom",str(iso)] if iso else []),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=self.log,bufsize=0)
+  self.p=subprocess.Popen(["qemu-system-x86_64","-machine","q35","-accel","tcg,thread=multi","-cpu","max","-m","4096","-smp","4",*argsnet,"-nodefaults","-no-reboot","-display","none","-device","virtio-vga","-device","qemu-xhci","-device","usb-tablet","-qmp","stdio","-serial",f"file:{w/'serial.log'}","-drive","if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd","-drive",f"if=pflash,unit=1,format=raw,file={v}","-drive",f"file={d},format=qcow2,if=virtio,id={DISK_ID},discard=unmap,detect-zeroes=unmap","-boot","order="+("d" if iso else "c")]+(["-cdrom",str(iso)] if iso else []),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=self.log,bufsize=0)
   assert "QMP" in self.recv(time.monotonic()+45)
   self.q("qmp_capabilities");mem=self.q("query-memory-size-summary")
   assert mem["base-memory"]==4096*1024**2 and not mem.get("plugged-memory")
@@ -44,7 +47,7 @@ class VM:
   except subprocess.TimeoutExpired:
    # A single slow frame is not proof of guest failure.
    return ""
- def expect(self,name,pred,seconds,wake=False):
+ def expect(self,name,pred,seconds,wake=False,observer=None):
   until=time.monotonic()+seconds;last=0;prior=None;t=""
   while time.monotonic()<until:
    if wake and time.monotonic()-last>25:self.key("shift");last=time.monotonic()
@@ -52,12 +55,13 @@ class VM:
    if now!=prior:
     t=self.ocr()
     if t:prior=now
-    if anyof(t,"安装失败","创建分区失败","installation failed","kernel panic"):raise RuntimeError(name+": guest error "+t[:400])
+    if anyof(t,"安装失败","创建分区失败","installation failed","kernel panic"):raise RuntimeError(name+": guest error recognized")
     if pred(t):
      shutil.copyfile(self.f,self.w/(name+".ppm"));(self.w/(name+".txt")).write_text(t)
      print("STOCK_OTA_PHASE "+name,flush=True);return
+   if observer:observer(t)
    time.sleep(2)
-  raise RuntimeError(name+": visible evidence missing: "+t[:400])
+  raise RuntimeError(name+": visible evidence missing" if observer else name+": visible evidence missing: "+t[:400])
  def click(self,x,y,crop,words,double=False,psm=7):
   self.snap()
   if subprocess.check_output(["identify","-format","%wx%h",str(self.f)]).decode()!="1280x800" or not anyof(self.ocr(crop,psm),*words):raise RuntimeError("control guard failed, no click")
@@ -75,6 +79,33 @@ class VM:
     try:self.p.wait(timeout=15)
     except subprocess.TimeoutExpired:self.p.kill();self.p.wait()
    self.log.close()
+def disk_counters(vm):
+ rows=[x["stats"] for x in vm.q("query-blockstats") if x.get("device")==DISK_ID]
+ if len(rows)!=1:raise RuntimeError("cannot identify sole QA install disk in QMP counters")
+ return tuple(rows[0][k] for k in ("wr_bytes","wr_operations","rd_bytes"))
+
+class InstallProgress:
+ def __init__(self,vm,clock=time.monotonic):
+  self.vm=vm; self.clock=clock
+  self.base=self.last=disk_counters(vm)
+  self.start=self.changed=clock(); self.next_sample=self.next_report=self.start
+ def __call__(self,screen):
+  now=self.clock()
+  if now<self.next_sample:return
+  self.next_sample=now+30
+  values=disk_counters(self.vm)
+  if values[:2]!=self.last[:2]:self.changed=now
+  self.last=values
+  stalled=now-self.changed>=INSTALL_STALL
+  if stalled or now>=self.next_report:
+   self.next_report=now+300
+   print("STOCK_OTA_INSTALL_PROGRESS "+json.dumps({
+      "elapsed_seconds":int(now-self.start),"seconds_without_writes":int(now-self.changed),
+      "write_bytes_since_confirm":values[0]-self.base[0],"write_ops_since_confirm":values[1]-self.base[1],
+      "read_bytes_since_confirm":values[2]-self.base[2],
+      "installer_progress_text":anyof(screen,"正在安装","安装中","installation in progress"),
+      "completion_detected":False,"stalled":stalled}),flush=True)
+  if stalled:raise RuntimeError("stock install diagnostic stopped: 20 minutes without target disk writes; completion unverified")
 def main():
  iso,out=map(lambda x:Path(x).resolve(),sys.argv[1:])
  with iso.open("rb") as f:assert hashlib.file_digest(f,"sha256").hexdigest()==SHA
@@ -106,10 +137,11 @@ def main():
   g.snap()
   if not exact(g.ocr()):raise RuntimeError("sole disposable disk summary changed")
   # This ISO has prompt-install:false; exact guard is checked immediately above.
+  progress=InstallProgress(g) # exactly after the sole disk summary and before confirming
   g.key("alt","i")
   # Verified directly against the official installer success screenshot.
   completed=lambda: anyof(g.ocr("240x23+490+253"),"Ming OS 26.4.0 已安装在您的电脑上了") and anyof(g.ocr("42x20+961+519"),"完成")
-  g.expect("complete",lambda t:completed(),3000,True)
+  g.expect("complete",lambda t:completed(),INSTALL_CAP,True,observer=progress)
   g.snap()
   if not completed():raise RuntimeError("verified success view changed before restart")
   g.click(982,529,"42x20+961+519",("完成",))
