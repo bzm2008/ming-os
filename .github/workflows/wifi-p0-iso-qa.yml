@@ -85,9 +85,150 @@ jobs:
           test -s "$RUNNER_TEMP/ming-welcome-expected"
           unsquashfs -offset "$offset" -cat "$iso" usr/local/bin/ming-welcome | cmp - "$RUNNER_TEMP/ming-welcome-expected"
           printf '%s\n' 'ISO_WIFI_FILE_MATCH usr/local/bin/ming-welcome' | tee -a "$out/packed-wifi-files.log"
-          cd "$stage"
-          bash tools/qa/ming-store-candidate-boot-test.sh "$iso" "$RUNNER_TEMP/ming-wifi-disposable.qcow2" "$out/qemu-evidence"
-          test -s "$out/qemu-evidence/installed-boot.png"
+          cd "$out"
+          mkdir -p wifi-live-frames seed/lib
+          docker run --rm -v "$out/seed:/seed" debian:13-slim bash -euc '
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends hostapd busybox-static
+            cp /usr/sbin/hostapd /usr/bin/busybox /seed/
+            ldd /usr/sbin/hostapd | awk "/=> \//{print \$3}" | xargs -r -I% cp -L % /seed/lib/
+          '
+          cat > seed/start.sh <<'SEED'
+          #!/bin/sh
+          set -eu
+          test "$(id -u)" = 0
+          test "$(findmnt -n -o FSTYPE /mnt)" = iso9660
+          findmnt -n -o OPTIONS /mnt | grep -Eq '(^|,)ro(,|$)'
+          test -z "$(ip -o link show | awk -F': ' '$2 != "lo" {print $2}')"
+          modprobe mac80211_hwsim radios=2
+          modprobe ccm
+          for attempt in 1 2 3 4 5; do
+            test -e /sys/class/net/wlan0 && test -e /sys/class/net/wlan1 && break
+            sleep 2
+          done
+          test -d /sys/class/ieee80211/phy0
+          test -d /sys/class/ieee80211/phy1
+          mkdir -p /run/ming-wifi-qa
+          cd /run/ming-wifi-qa
+          nmcli device set wlan0 managed no
+          ip address add 10.77.8.1/24 dev wlan0
+          cat > ap.conf <<'CONF'
+          interface=wlan0
+          driver=nl80211
+          ssid=MingWifiQA
+          hw_mode=g
+          channel=6
+          wpa=2
+          wpa_key_mgmt=WPA-PSK
+          rsn_pairwise=CCMP
+          wpa_passphrase=synthetic-fixture-only
+          CONF
+          LD_LIBRARY_PATH=/mnt/lib /mnt/hostapd -B -P /run/ming-wifi-qa/hostapd.pid ap.conf
+          cat > dhcp.conf <<'CONF'
+          interface wlan0
+          start 10.77.8.10
+          end 10.77.8.20
+          opt subnet 255.255.255.0
+          lease_file /run/ming-wifi-qa/leases
+          pidfile /run/ming-wifi-qa/udhcpd.pid
+          CONF
+          touch leases
+          /mnt/busybox udhcpd dhcp.conf
+          echo WIFI AP FIXTURE READY
+          SEED
+          xorriso -as mkisofs -quiet -V MING_WIFI_QA_RO -o fixture.iso seed
+          python3 - "$iso" "$out" <<'PY'
+          import csv,json,os,pathlib,re,subprocess,sys,time
+          iso,out=sys.argv[1:];frames=pathlib.Path(out)/'wifi-live-frames'
+          v=subprocess.Popen(['qemu-system-x86_64','-machine','q35,accel=kvm:tcg','-m','4096','-smp','2','-nic','none','-display','none','-qmp','stdio','-device','qemu-xhci','-device','usb-tablet','-boot','d','-drive',f'file={iso},media=cdrom,readonly=on','-drive',f'file={out}/fixture.iso,media=cdrom,readonly=on'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+          def req(e,a={}):
+           v.stdin.write(json.dumps({'execute':e,'arguments':a})+'\n');v.stdin.flush()
+           while True:
+            s=v.stdout.readline()
+            if not s: raise RuntimeError('QMP EOF')
+            j=json.loads(s)
+            if 'error' in j: raise RuntimeError(j)
+            if 'return' in j:return j['return']
+          def key(*ks):
+           req('send-key',{'keys':[{'type':'qcode','data':k} for k in ks],'hold-time':50});time.sleep(.18)
+          def type_line(s,submit=True):
+           for c in s: key({' ':'spc','-':'minus','/':'slash'}.get(c,c))
+           if submit:key('ret')
+          def click(x,y,count=1):
+           assert 0<=x<1280 and 0<=y<800
+           def move(x,y):req('input-send-event',{'events':[{'type':'abs','data':{'axis':'x','value':x*32767//1280}},{'type':'abs','data':{'axis':'y','value':y*32767//800}}]})
+           move(x,y);time.sleep(.2)
+           for _ in range(count):
+            for b in (True,False):req('input-send-event',{'events':[{'type':'btn','data':{'button':'left','down':b}}]});time.sleep(.08)
+           move(20,55)
+          def scan(path,english=False,psm=11):
+           return subprocess.check_output(['tesseract',str(path),'stdout','-l','eng' if english else 'chi_sim+eng','--psm',str(psm),'tsv'],stderr=subprocess.DEVNULL,text=True,timeout=14)
+          def read(path):
+           raw=scan(path); rows=list(csv.DictReader(raw.splitlines(),delimiter='\t'));return rows,''.join(r.get('text','') for r in rows).lower()
+          def wait(name,guard,seconds=110):
+           f=frames/(name+'.png');tmp=frames/'latest.png'; until=time.monotonic()+seconds
+           while time.monotonic()<until:
+            req('screendump',{'filename':str(tmp),'format':'png'})
+            try:rows,text=read(tmp)
+            except subprocess.TimeoutExpired:continue
+            if guard(text):
+             import shutil;shutil.copyfile(tmp,f); print(name,flush=True);return rows,text
+            time.sleep(4)
+           raise RuntimeError('Timed out at '+name)
+          def exact(rows,needle):
+           candidates=[r for r in rows if r.get('text','').lower()==needle]
+           if not candidates:raise RuntimeError('No unique visible label '+needle)
+           best=max(candidates,key=lambda r:float(r['conf']))
+           return int(best['left'])+int(best['width'])//2,int(best['top'])+int(best['height'])//2
+          try:
+           print(v.stdout.readline().strip(),flush=True);req('qmp_capabilities')
+           wait('LIVE_BOOT_MENU',lambda t:'livemode' in t and 'mingos' in t,90)
+           key('down');key('ret')
+           start_rows,_=wait('LIVE_WELCOME',lambda t:'欢迎使用mingos' in t and '让电脑更简单' in t and '开始设置' in t,600)
+           start=[r for r in start_rows if '开始设置' in r.get('text','')]
+           if len(start)!=1:raise RuntimeError('Missing unique Start button in Welcome')
+           click(640,int(start[0]['top'])+int(start[0]['height'])//2)
+           skip_rows,_=wait('LIVE_NETWORK_PAGE',lambda t:'连接到网络' in t and bool(re.search(r'跳过.{0,2}[稍委]后设置',t)))
+           skip=[r for r in skip_rows if '跳过' in r.get('text','')]
+           if len(skip)!=1:raise RuntimeError('Missing unique offline choice in Welcome')
+           click(640,int(skip[0]['top'])+int(skip[0]['height'])//2)
+           ready_rows,_=wait('LIVE_READY',lambda t:'一切就绪' in t and 'dock' in t)
+           ready=[r for r in ready_rows if '开始使用' in r.get('text','')]
+           if len(ready)!=1:raise RuntimeError('Missing unique Ready button in Welcome')
+           click(640,int(ready[0]['top'])+int(ready[0]['height'])//2)
+           wait('LIVE_DESKTOP',lambda t:'ming设置' in t and '一切就绪' not in t and '欢迎使用mingos' not in t)
+           key('ctrl','alt','t')
+           wait('LIVE_TERMINAL',lambda t:'user@ming-os' in t)
+           type_line('sudo -n id')
+           wait('LIVE_STOCK_SUDO',lambda t:bool(re.search(r'uid=0\(root\)',t)))
+           type_line('sudo -n mount -o ro /dev/sr1 /mnt')
+           time.sleep(6)
+           type_line('sudo -n sh /mnt/start.sh')
+           wait('LIVE_AP_FIXTURE_READY',lambda t:'wifiapfixtureready' in t)
+           type_line('ming-settings --page network')
+           rows,_=wait('LIVE_WIFI_SSID_VISIBLE',lambda t:'mingwifiqa' in t,100)
+           sx,sy=exact(rows,'mingwifiqa')
+           buttons=[r for r in rows if r.get('text','')=='连接' and int(r['left'])>sx+90 and abs(int(r['top'])+int(r['height'])//2-sy)<48]
+           if len(buttons)!=1:raise RuntimeError('Missing unique Connect beside the exact test SSID')
+           b=buttons[0];click(int(b['left'])+int(b['width'])//2,int(b['top'])+int(b['height'])//2)
+           dialog,_=wait('LIVE_WIFI_PASSWORD_DIALOG',lambda t:'连接到mingwifiqa' in t and '取消' in t)
+           # Gtk.PasswordEntry is the only text widget of this guarded password dialog.
+           cancel=[r for r in dialog if r.get('text','')=='取消']
+           submit=[r for r in dialog if r.get('text','')=='连接']
+           if len(cancel)!=1 or len(submit)!=1:raise RuntimeError('Missing expected native password dialog buttons')
+           cy=int(cancel[0]['top'])+int(cancel[0]['height'])//2
+           click(615,cy-45);type_line('synthetic-fixture-only',False)
+           ok=submit[0];click(int(ok['left'])+int(ok['width'])//2,int(ok['top'])+int(ok['height'])//2)
+           wait('LIVE_WIFI_UI_REPORTS_CONNECTED',lambda t:'mingwifiqa' in t and ('已连接' in t or '连接成功' in t),95)
+           key('alt','f4');wait('LIVE_TERMINAL_RETURNED',lambda t:'user@ming-os' in t)
+           type_line('ip -4 addr show wlan1')
+           wait('LIVE_WIFI_DHCP',lambda t:bool(re.search(r'10\.77\.8\.(?:1[0-9]|20)/24',t)),40)
+           print('LIVE_WIFI_GUI_WPA2_DHCP_PASS (installed OOBE and physical hardware not run)',flush=True)
+          finally:
+           if v.poll() is None:
+            try:req('quit');v.wait(timeout=8)
+            except Exception:v.kill()
+          PY
       - name: Save QA evidence only (no ISO, disk image, or source archive)
         if: always()
         uses: actions/upload-artifact@v4
@@ -98,6 +239,6 @@ jobs:
             ${{ runner.temp }}/wifi-p0-iso/SHA256SUMS
             ${{ runner.temp }}/wifi-p0-iso/build.log
             ${{ runner.temp }}/wifi-p0-iso/packed-wifi-files.log
-            ${{ runner.temp }}/wifi-p0-iso/qemu-evidence/*.png
+            ${{ runner.temp }}/wifi-p0-iso/wifi-live-frames/*.png
           if-no-files-found: warn
           retention-days: 3
