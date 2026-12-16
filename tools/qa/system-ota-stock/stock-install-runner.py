@@ -33,14 +33,23 @@ class VM:
  def snap(self):self.q("screendump",filename=str(self.f))
  def ocr(self,crop=None,psm=7):
   raw=subprocess.check_output(["convert",str(self.f),"-crop",crop,"+repage","-resize","300%","png:-"]) if crop else None
-  return subprocess.run(["tesseract","stdin" if crop else str(self.f),"stdout","-l","chi_sim+eng","--psm",str(psm if crop else 11)],input=raw,capture_output=True,timeout=25,check=True).stdout.decode(errors="replace")
+  if not crop:
+   colors=int(subprocess.check_output(["identify","-format","%k",str(self.f)],timeout=15))
+   if colors<12:return ""
+   raw=subprocess.check_output(["convert",str(self.f),"-resize","160%","png:-"],timeout=15)
+  try:
+   return subprocess.run(["tesseract","stdin","stdout","-l","chi_sim+eng","--dpi","96","--psm",str(psm if crop else 11)],input=raw,capture_output=True,timeout=40,check=True,env={**os.environ,"OMP_THREAD_LIMIT":"1","OMP_NUM_THREADS":"1"}).stdout.decode(errors="replace")
+  except subprocess.TimeoutExpired:
+   # A single slow frame is not proof of guest failure.
+   return ""
  def expect(self,name,pred,seconds,wake=False):
   until=time.monotonic()+seconds;last=0;prior=None;t=""
   while time.monotonic()<until:
    if wake and time.monotonic()-last>25:self.key("shift");last=time.monotonic()
    self.snap();now=hashlib.sha256(self.f.read_bytes()).digest()
    if now!=prior:
-    prior=now;t=self.ocr()
+    t=self.ocr()
+    if t:prior=now
     if anyof(t,"安装失败","创建分区失败","installation failed","kernel panic"):raise RuntimeError(name+": guest error "+t[:400])
     if pred(t):
      shutil.copyfile(self.f,self.w/(name+".ppm"));(self.w/(name+".txt")).write_text(t)
