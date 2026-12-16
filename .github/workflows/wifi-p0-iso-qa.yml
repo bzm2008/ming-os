@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 5
+          fetch-depth: 0
       - name: Verify and apply only the approved Wi-Fi patch in a disposable checkout
         shell: bash
         run: |
