@@ -182,9 +182,18 @@ jobs:
            return int(best['left'])+int(best['width'])//2,int(best['top'])+int(best['height'])//2
           try:
            print(v.stdout.readline().strip(),flush=True);req('qmp_capabilities')
-           wait('LIVE_BOOT_MENU',lambda t:'livemode' in t and 'mingos' in t,90)
-           key('down');key('ret')
-           start_rows,_=wait('LIVE_WELCOME',lambda t:'欢迎使用mingos' in t and '让电脑更简单' in t and '开始设置' in t,600)
+           # The BIOS menu may auto-boot before OCR captures it. Run 49807258944
+           # already showed guest systemd/live-config while the old menu guard timed out.
+           # Diskless QEMU has nothing to install to. Dismiss only the known mode chooser;
+           # no menu, console, or chooser is accepted as proof of graphical Live Welcome.
+           chooser_dismissed=False
+           def graphical_welcome(t):
+            global chooser_dismissed
+            if '欢迎使用mingos' in t and '让电脑更简单' in t and '开始设置' in t:return True
+            if not chooser_dismissed and re.search(r'选择安装方式|选择安装模式|请先选择安装方式',t) and 'mbr' in t:
+             key('esc');chooser_dismissed=True;print('LIVE_MODE_CHOOSER_DISMISSED',flush=True)
+            return False
+           start_rows,_=wait('LIVE_WELCOME',graphical_welcome,660)
            start=[r for r in start_rows if '开始设置' in r.get('text','')]
            if len(start)!=1:raise RuntimeError('Missing unique Start button in Welcome')
            click(640,int(start[0]['top'])+int(start[0]['height'])//2)
