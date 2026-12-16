@@ -1,4 +1,4 @@
-name: P0 stock Ming OS system OTA baseline
+name: P0 stock Ming OS system OTA isolated matrix
 
 on:
   push:
@@ -11,7 +11,7 @@ jobs:
   installed-stock-baseline:
     if: github.repository == 'bzm2008/ming-os'
     runs-on: ubuntu-24.04
-    timeout-minutes: 170
+    timeout-minutes: 290
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,7 +19,9 @@ jobs:
       - name: Install host-only disposable QA dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-system-gui qemu-utils ovmf imagemagick tesseract-ocr tesseract-ocr-chi-sim
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-system-gui qemu-utils ovmf imagemagick tesseract-ocr tesseract-ocr-chi-sim libguestfs-tools xorriso zstd gpgv python3-venv netcat-openbsd squashfs-tools
+          python3 -m venv "$RUNNER_TEMP/ota-venv"
+          "$RUNNER_TEMP/ota-venv/bin/python" -m pip install --no-cache-dir PGPy==0.6.0
           df -h "$RUNNER_TEMP"
       - name: Verify the original published Ming OS ISO
         env:
@@ -33,6 +35,20 @@ jobs:
           printf '%s  %s\n' '13ba69a727f28563a812f824f503ce0815cbd205523e9f488d4536e2d5d47a6e' "$iso" | sha256sum -c -
           grep -Fx "13ba69a727f28563a812f824f503ce0815cbd205523e9f488d4536e2d5d47a6e  $iso" "$iso.sha256" ||
             awk -v iso="$iso" '$1=="13ba69a727f28563a812f824f503ce0815cbd205523e9f488d4536e2d5d47a6e" && $2==iso{n++}END{exit n!=1}' "$iso.sha256"
+      - name: Verify the test-only fixture with the extracted stock OTA client
+        run: |
+          set -Eeuo pipefail
+          d="$RUNNER_TEMP/ota-stock-extracted"
+          o="$RUNNER_TEMP/ota-verified-fixture"
+          qemu-img create -f qcow2 "$RUNNER_TEMP/ota-guestfs-check.qcow2" 64M
+          sudo env LIBGUESTFS_BACKEND=direct guestfish -a "$RUNNER_TEMP/ota-guestfs-check.qcow2" run : list-devices | grep -Fx /dev/sda
+          rm -f "$RUNNER_TEMP/ota-guestfs-check.qcow2"
+          unsquashfs -no-xattrs -processors 2 -offset 19046400 -d "$d" \
+            "$RUNNER_TEMP/ming-os-26.4.0-home-amd64-formal.iso" usr/local/lib/ming-update
+          "$RUNNER_TEMP/ota-venv/bin/python" tools/qa/system-ota-stock/fixture.py "$o"
+          "$RUNNER_TEMP/ota-venv/bin/python" tools/qa/system-ota-stock/preflight.py \
+            "$d/usr/local/lib/ming-update/ming-update-cli.py" "$o"
+          rm -rf "$d"
       - name: Run stock Calamares; cold-boot the completed 4 GiB guest with no installation media
         run: |
           set -Eeuo pipefail
@@ -40,21 +56,10 @@ jobs:
             "$RUNNER_TEMP/ming-os-26.4.0-home-amd64-formal.iso" \
             "$RUNNER_TEMP/ota-stock-baseline" | tee "$RUNNER_TEMP/ota-stock-baseline.log"
           grep -F 'MING_QA_INSTALL_PROOF' "$RUNNER_TEMP/ota-stock-baseline.log"
-      - name: Archive selected evidence only
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ota-stock-baseline-evidence
-          path: |
-            ${{ runner.temp }}/ota-stock-baseline.log
-            ${{ runner.temp }}/ota-stock-baseline/install/qemu.log
-            ${{ runner.temp }}/ota-stock-baseline/install/hardware.json
-            ${{ runner.temp }}/ota-stock-baseline/install/target-sole-blank-disk.txt
-            ${{ runner.temp }}/ota-stock-baseline/install/target-summary-directory-slot-baseline.txt
-            ${{ runner.temp }}/ota-stock-baseline/install/complete.ppm
-            ${{ runner.temp }}/ota-stock-baseline/install/current.ppm
-            ${{ runner.temp }}/ota-stock-baseline/cold/hardware.json
-            ${{ runner.temp }}/ota-stock-baseline/cold/serial.log
-            ${{ runner.temp }}/ota-stock-baseline/cold/native-installed-ui.ppm
-          if-no-files-found: ignore
-          retention-days: 2
+      - name: Run normal upgrade and independent fault cases on disposable overlays
+        env:
+          LIBGUESTFS_BACKEND: direct
+        run: |
+          set -Eeuo pipefail
+          "$RUNNER_TEMP/ota-venv/bin/python" -u tools/qa/system-ota-stock/runtime.py \
+            "$RUNNER_TEMP/ota-stock-baseline" "$RUNNER_TEMP/ota-verified-fixture"
