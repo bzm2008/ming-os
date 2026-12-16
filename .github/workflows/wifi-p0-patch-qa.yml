@@ -16,13 +16,15 @@ jobs:
           apt-get install -y --no-install-recommends git ca-certificates python3
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Verify pinned base and exact Wi-Fi diff, then test
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = eae05fc38690f5355a480f19dce37ad89c35f10c
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD^^)" = eae05fc38690f5355a480f19dce37ad89c35f10c
+          test "$(git diff --name-only HEAD^^ HEAD)" = "$(printf '%s\n' .github/workflows/wifi-p0-patch-qa.yml qa/patches/wifi-p0.patch)"
           printf '%s  %s\n' 6eeca67f3ca28dfd95dad84d5c4f337f8d3dd8e03f4a5c42226eec33279502b1 qa/patches/wifi-p0.patch | sha256sum -c -
           git apply --check qa/patches/wifi-p0.patch
           git apply qa/patches/wifi-p0.patch
