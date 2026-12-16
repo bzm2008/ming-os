@@ -276,7 +276,7 @@ PYTITLE
         # A plain Debian card can be beside its header on the first row.
         x_offset=$((x_offset + 248))
         y_offset=$((y_offset + 108))
-        crop=(-crop "725x420+${x_offset}+${y_offset}" +repage -colorspace gray -contrast-stretch 1%x1%)
+        crop=(-crop "725x420+${x_offset}+${y_offset}" +repage)
         scale=280
       else
         x_offset=$((x_offset + 235))
@@ -381,9 +381,17 @@ for words in lines.values():
                 # against the guest screen edge. Require a unique Install
                 # control beside the expected provider, not just the text
                 # 安装 anywhere (e.g. in the compatibility note or sidebar).
-                ok = (.18 * width < x < .97 * width and .13 * height < y < .82 * height
-                      and any(.035 * width <= x - sx <= .21 * width
-                              and abs(sy - y) <= .031 * height for sx, sy in sources))
+                if region == "store-action-debian":
+                    # The actual button is on the card title line. The
+                    # explanatory "首次安装..." is on the provider subtitle
+                    # baseline and can be recognized as a standalone 安装.
+                    ok = (.18 * width < x < .97 * width and .13 * height < y < .82 * height
+                          and any(.035 * width <= x - sx <= .34 * width
+                                  and 6 <= sy - y <= 24 for sx, sy in sources))
+                else:
+                    ok = (.18 * width < x < .97 * width and .13 * height < y < .82 * height
+                          and any(.035 * width <= x - sx <= .21 * width
+                                  and abs(sy - y) <= .031 * height for sx, sy in sources))
             elif region == "store-sidebar":
                 ok = any(abs(x - hx) < .045 * width and 15 < y - hy < .11 * height
                          for hx, hy in home_titles)

@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 170
     env:
-      ISO_SOURCE: 'b79336d81eccccef16e5a909651d8dd099782712'
+      ISO_SOURCE: 'e82e9e339d2d2b01e770111f06382f94a3cbe87b'
       MING_STORE_QA_INSTALL_SECONDS: '6300'
       MING_STORE_QA_ONLINE: ${{ contains(github.event.head_commit.message, '[online-store-qa]') && '1' || '0' }}
     steps:
@@ -33,7 +33,7 @@ jobs:
           name: ming-store-test-iso-${{ env.ISO_SOURCE }}
           path: ${{ runner.temp }}/pinned-candidate
           repository: bzm2008/ming-os
-          run-id: '49498256739'
+          run-id: '49670965902'
           github-token: ${{ github.token }}
       - name: Verify image and install guest test tools
         shell: bash
@@ -72,7 +72,7 @@ jobs:
           mount-ro /dev/sda4 /home
           download /home/user/.config/ming-os/desktop-layout.json $scratch/desktop-layout.json
           EOF
-          sudo python3 tools/qa/ming-store-installed-proof.py "$scratch/dpkg-status" "$scratch/store-backend.jsonl" --root-journal | tee "$out/installed-store-package-proof.log"
+          sudo python3 tools/qa/ming-store-installed-proof.py "$scratch/dpkg-status" "$scratch/store-backend.jsonl" --root-journal --require-download | tee "$out/installed-store-package-proof.log"
           if grep -q ' refresh_warning$' "$out/installed-store-package-proof.log"; then
             echo 'A package installed but desktop refresh reported a warning.' >&2
             exit 1
