@@ -193,8 +193,9 @@ jobs:
             import shutil;shutil.copyfile(frames/'latest.png',frames/(name+'.png'));print(name,flush=True)
            chooser_dismissed=False
            acknowledged=False
+           clean_frames=0
            def graphical_live(t):
-            global chooser_dismissed,acknowledged
+            global chooser_dismissed,acknowledged,clean_frames
             if not chooser_dismissed and re.search(r'选择安装方式|选择安装模式|请先选择安装方式',t) and 'mbr' in t:
              mark('LIVE_MODE_CHOOSER');key('esc');chooser_dismissed=True;return False
             try:
@@ -202,20 +203,31 @@ jobs:
              if '当前为live模式' not in banner or 'mingos尚未安装' not in banner:return False
              modal=cropped('390x315+445+208')
              if '未选择安装方式' in modal:
+              clean_frames=0
               if not acknowledged and '不会启动' in modal and re.search(r'确定.[o0]',modal):
                mark('LIVE_CANCEL_ACK_VISIBLE');click(640,465);acknowledged=True
               return False
+             # Esc closes the chooser before its separate modal exists.
+             # Never advance through that temporary clean frame.
+             if chooser_dismissed and not acknowledged:return False
              settings=cropped('100x107+20+88')
-             return 'ming设置' in settings
+             clean_frames=clean_frames+1 if 'ming设置' in settings else 0
+             return clean_frames>=3
             except subprocess.TimeoutExpired:return False
            wait('LIVE_DESKTOP',graphical_live,660)
-           # Normal terminal keyboard shortcut: no root injection or login changes.
-           key('ctrl','alt','t')
+           # Actual dedicated Dock terminal icon visible in run 49831951925.
+           # No normal shell commands are sent until the guest prompt is read.
+           click(346,761)
            def terminal(t):
             if 'user@ming-os' in t:return True
-            try:return 'user@ming-os' in cropped('650x300+0+0')
+            try:
+             return any('user@ming-os' in cropped(r) for r in ('650x280+0+0','840x280+400+193'))
             except subprocess.TimeoutExpired:return False
-           wait('LIVE_TERMINAL',terminal,100)
+           try:wait('LIVE_TERMINAL',terminal,55)
+           except RuntimeError:
+            mark('LIVE_TERMINAL_DOCK_TIMEOUT')
+            key('ctrl','alt','t')
+            wait('LIVE_TERMINAL',terminal,75)
            type_line('sudo -n id')
            wait('LIVE_STOCK_SUDO',lambda t:bool(re.search(r'uid=0\(root\)',t)))
            type_line('sudo -n mount -o ro /dev/sr1 /mnt')
