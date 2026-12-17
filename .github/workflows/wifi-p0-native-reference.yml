@@ -231,7 +231,65 @@ jobs:
                   print('REFERENCE_NATIVE_UI_WPA2_DHCP_PASS',flush=True);break
               time.sleep(1)
           else:
-              save('failed');diag();raise RuntimeError('WPA2 association or DHCP missing')
+              save('failed');diag()
+              # Compare two distinct disposable profiles only after the native
+              # path failed. Both requests are from this same ordinary seat0
+              # user, with stock authorization and the synthetic AP only.
+              fs=('MingWifiQA','MingWifiQA-default-control','MingWifiQA-private-control')
+              def profile(name):
+                  return sp.run([NM,'-g','connection.permissions','connection','show',name],text=True,capture_output=True,timeout=5)
+              def clean_trials():
+                  return all(profile(n).returncode==10 for n in fs) and 'Not connected' in sp.check_output([IW,'dev','wlan1','link'],text=True,timeout=5)
+              def control(mode,name):
+                  import os
+                  cfg={**os.environ,'LC_ALL':'C.UTF-8','INPUTRC':'/dev/null','NO_COLOR':'1'}
+                  cmd=[NM,'--ask','--wait','18','device','wifi','connect','MingWifiQA','ifname','wlan1','name',name]
+                  if mode=='private':cmd+=['private','yes']
+                  proc=sp.Popen(cmd,stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.PIPE,text=True,env=cfg)
+                  proc.stdin.write('\x15synthetic-fixture-only\n');proc.stdin.close();proc.stdin=None
+                  prompt=False
+                  for _ in range(12):
+                      if proc.poll() is not None:break
+                      t=sp.run(['xdotool','getactivewindow','getwindowname'],text=True,capture_output=True,timeout=4)
+                      if re.search(r'polkit|authentication required|身份验证|系统授权|需要授权',t.stdout,re.I):
+                          prompt=True
+                          wid=sp.check_output(['xdotool','getactivewindow'],text=True).strip()
+                          save('auth-prompt',wid)
+                          break
+                      time.sleep(.5)
+                  try:
+                      out,err=proc.communicate(timeout=24)
+                  except sp.TimeoutExpired:
+                      proc.kill();out,err=proc.communicate()
+                  raw=(out+'\n'+err).lower()
+                  labels=[tag for tag,needle in [
+                      ('insufficient-privileges',r'insufficient privileges'),
+                      ('not-authorized',r'not authorized|not authorised|permission denied'),
+                      ('authorization',r'authorization|authorisation'),
+                      ('network-secrets',r'secrets were required|no secrets|secrets.*not provided'),
+                      ('agent-not-registered',r'no agents|no agents were available|no polkit agent|error registering'),
+                      ('password-question',r'password:|password for'),
+                      ('bad-psk',r'wrong key|incorrect password|4-way handshake'),
+                      ('profile-missing',r'unknown connection|no network with'),
+                      ('timeout',r'timeout|timed out')] if re.search(needle,raw)]
+                  print('REFERENCE_CONTROL_RESULT',mode,'rc',proc.returncode,'categories',','.join(labels) or '-', 'visible_auth_prompt',prompt,flush=True)
+                  pr=profile(name)
+                  own=(pr.returncode==0 and re.fullmatch(r'user:wifiqa:?',pr.stdout.strip()) is not None)
+                  iw=sp.check_output([IW,'dev','wlan1','link'],text=True,timeout=5)
+                  ip=sp.check_output([IP,'-4','addr','show','wlan1'],text=True,timeout=5)
+                  key=sp.run([NM,'-g','802-11-wireless-security.key-mgmt','connection','show',name],capture_output=True,text=True,timeout=5)
+                  wpa='SSID: MingWifiQA' in iw and key.stdout.strip()=='wpa-psk'
+                  dhcp=bool(re.search(r'inet 10\.77\.8\.(?:1[0-9]|20)/24',ip))
+                  print('REFERENCE_CONTROL_STATES',mode,'profile_rc',pr.returncode,'owned',own,'wpa2',wpa,'dhcp',dhcp,flush=True)
+                  return proc.returncode,wpa,dhcp,own
+              if clean_trials():
+                  public=control('default',fs[1])
+                  if clean_trials():
+                      private=control('private',fs[2])
+                      if private==(0,True,True,True): print('REFERENCE_PRIVATE_PROFILE_WPA2_DHCP_PASS',flush=True)
+                  else: print('REFERENCE_PRIVATE_CONTROL_SKIPPED_TO_AVOID_REUSING_A_PROFILE_OR_LINK',flush=True)
+              else: print('REFERENCE_CONTROL_SKIPPED_PREEXISTING_TEST_PROFILE_OR_LINK',flush=True)
+              raise RuntimeError('Native product Wi-Fi trial did not pass, regardless of comparator outcome')
           PY
           cat >seed/user-data <<'GUEST'
           #!/bin/bash
@@ -338,11 +396,11 @@ jobs:
           xorriso -as mkisofs -quiet -V cidata -J -r -o seed.iso seed
           qemu-img create -f qcow2 -F qcow2 -b "$work/debian-13-generic-amd64.qcow2" guest.qcow2
           ports=()
-          for item in scan ssid dialog dialog-window masked connected failed; do
+          for item in scan ssid dialog dialog-window masked connected failed auth-prompt; do
             ports+=(-chardev "file,id=$item,path=$item.xwd" -device "virtserialport,chardev=$item,name=frame.$item")
           done
           rc=0
-          timeout 760 qemu-system-x86_64 -m 4096 -smp 2 -accel tcg,thread=multi -nic none -display none -vga none -device virtio-vga -monitor none -no-reboot \
+          timeout 850 qemu-system-x86_64 -m 4096 -smp 2 -accel tcg,thread=multi -nic none -display none -vga none -device virtio-vga -monitor none -no-reboot \
             -drive file=guest.qcow2,if=virtio,format=qcow2 -drive file=seed.iso,media=cdrom,readonly=on \
             -serial file:guest.log -device virtio-serial "${ports[@]}" || rc=$?
           for f in *.xwd; do
