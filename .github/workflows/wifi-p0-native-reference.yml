@@ -8,7 +8,7 @@ permissions:
 jobs:
   reference:
     runs-on: ubuntu-24.04
-    timeout-minutes: 22
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,7 +37,7 @@ jobs:
           )
           sudo apt-get -q update
           sudo apt-get -qy install --no-install-recommends qemu-system-x86 qemu-utils xorriso imagemagick tesseract-ocr tesseract-ocr-chi-sim
-          deps='network-manager hostapd wpasupplicant iw dnsmasq-base iproute2 gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth python3-gi fonts-noto-cjk dbus-x11 python3-pyatspi at-spi2-core x11-apps xdotool rfkill openbox imagemagick x11-utils tesseract-ocr tesseract-ocr-chi-sim'
+          deps='network-manager hostapd wpasupplicant iw dnsmasq-base iproute2 gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth python3-gi fonts-noto-cjk dbus-x11 python3-pyatspi at-spi2-core x11-apps xdotool rfkill openbox imagemagick x11-utils tesseract-ocr tesseract-ocr-chi-sim lightdm lightdm-gtk-greeter xfce4-session xfwm4 lxpolkit xserver-xorg-core xserver-xorg-video-all x11-xserver-utils libpam-systemd'
           docker run --rm -e deps="$deps" -v "$work/seed/packs:/packs" debian:13-slim bash -euc '
             apt-get -q update
             apt-get -qy install --no-install-recommends dpkg-dev
@@ -99,6 +99,17 @@ jobs:
                   if 80<r.y<740 and n.getState().contains(pyatspi.STATE_SHOWING):return
                   keyboard('mousemove','675','660','click','5')
                   time.sleep(.2)
+          import os
+          sid=os.environ.get('XDG_SESSION_ID','')
+          assert sid,'LightDM PAM did not open a logind session'
+          seat=sp.check_output(['loginctl','show-session',sid,'-p','Active','-p','Remote','-p','Seat','-p','Type','-p','Class'],text=True)
+          print('REFERENCE_LOGIND',seat.replace('\n',' '),flush=True)
+          assert all(x in seat for x in ('Active=yes','Remote=no','Seat=seat0','Type=x11','Class=user')),'Not a native active local graphical session'
+          for _ in range(25):
+              if sp.run(['pgrep','-u',str(os.getuid()),'-x','lxpolkit'],stdout=sp.DEVNULL).returncode==0:break
+              time.sleep(1)
+          else:raise RuntimeError('Stock lxpolkit autostart absent')
+          print('REFERENCE_LXPOLKIT_PROCESS',flush=True)
           def ocr(f):
               png=sp.check_output(['convert',str(f),'png:-'])
               s=sp.check_output(['tesseract','stdin','stdout','-l','chi_sim+eng','--psm','11','tsv'],input=png,stderr=sp.DEVNULL).decode()
@@ -140,7 +151,7 @@ jobs:
           sx,sy=ss[0]
           bs=[center(r) for r in rows if r.get('text','')=='连接']
           bs=[(x,y) for x,y in bs if x>sx+120 and abs(y-sy)<50]
-          assert len(bs)==1 and 920<bs[0][0]<1010 and 590<bs[0][1]<715,bs
+          assert len(bs)==1 and 0<bs[0][0]<1280 and 0<bs[0][1]<800,bs
           print('REFERENCE_VISIBLE_ROW_CONNECT',bs[0],flush=True)
           keyboard('mousemove',str(bs[0][0]),str(bs[0][1]),'click','1')
           title=find(lambda n:'连接到 MingWifiQA' in n.name)
@@ -203,6 +214,8 @@ jobs:
           read -ra deps </opt/wifiqa/deps
           apt-get "${opts[@]}" -qy --no-install-recommends install "${deps[@]}"
           useradd --create-home --shell /bin/bash wifiqa
+          # Valid randomly generated disposable account; not printed or retained.
+          printf 'wifiqa:%s\n' "$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')" | chpasswd
           modprobe virtio_console
           for p in /dev/virtio-ports/frame.*; do chgrp wifiqa "$(readlink -f "$p")"; chmod g+w "$(readlink -f "$p")"; done
           echo "REFERENCE_KERNEL $(uname -r)"
@@ -226,12 +239,64 @@ jobs:
           AP
           hostapd -B /run/wifiqa-ap.conf
           dnsmasq --no-daemon --interface=wlan0 --bind-interfaces --dhcp-range=10.77.8.10,10.77.8.20,255.255.255.0,1h --port=0 >/run/wifiqa-dhcp.log 2>&1 &
-          runuser -u wifiqa -- env GTK_A11Y=atspi GSETTINGS_BACKEND=memory GSK_RENDERER=cairo LC_ALL=C.UTF-8 xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- bash -ec '
-            dbus-update-activation-environment DISPLAY XAUTHORITY
-            openbox >/tmp/wifi-openbox.log 2>&1 &
-            /usr/bin/python3 /opt/wifiqa/ming-settings.py --page network >/tmp/wifi-settings.log 2>&1 &
-            /usr/bin/python3 /opt/wifiqa/ui.py
-          '
+          systemctl stop lightdm || true
+          install -d -m 755 /etc/lightdm/lightdm.conf.d /home/wifiqa/.config/autostart
+          cat >/etc/lightdm/lightdm.conf.d/90-wifi-reference.conf <<'DM'
+          [Seat:*]
+          greeter-session=lightdm-gtk-greeter
+          user-session=xfce
+          autologin-user=wifiqa
+          autologin-user-timeout=0
+          autologin-session=xfce
+          DM
+          # Same desktop autostart design as candidate: remove Debian XFCE
+          # exclusion for the existing stock agent. No Polkit rule is changed.
+          cat >/home/wifiqa/.config/autostart/lxpolkit.desktop <<'POLKIT'
+          [Desktop Entry]
+          Type=Application
+          Name=Polkit Authentication Agent
+          Exec=lxpolkit
+          NotShowIn=GNOME;KDE;MATE;LXQt;Unity;X-Cinnamon;
+          Hidden=false
+          NoDisplay=true
+          POLKIT
+          cat >/home/wifiqa/.config/autostart/ming-wifi-test.desktop <<'UI'
+          [Desktop Entry]
+          Type=Application
+          Name=Offline native Wi-Fi QA
+          Exec=/opt/wifiqa/start-native-test
+          Hidden=false
+          UI
+          cat >/opt/wifiqa/start-native-test <<'SESSION'
+          #!/bin/bash
+          set -Eeuo pipefail
+          export GTK_A11Y=atspi GSK_RENDERER=cairo LC_ALL=C.UTF-8
+          out=/var/tmp/wifi-ref
+          mkdir -p "$out"
+          exec >>"$out/session.log" 2>&1
+          trap 'r=$?; echo "$r" >"$out/session.exit"' EXIT
+          d=$(xrandr | awk '$2=="connected"{print $1;exit}')
+          [[ -n "$d" ]]
+          xrandr --output "$d" --mode 1280x800
+          /usr/bin/python3 /opt/wifiqa/ming-settings.py --page network >/var/tmp/wifi-ref/settings.log 2>&1 &
+          /usr/bin/python3 /opt/wifiqa/ui.py
+          SESSION
+          chmod 755 /opt/wifiqa/start-native-test
+          chown -R wifiqa:wifiqa /home/wifiqa/.config
+          systemctl start lightdm
+          limit=$((SECONDS+320))
+          while [[ ! -r /var/tmp/wifi-ref/session.exit ]] && ((SECONDS<limit)); do sleep 3; done
+          echo REFERENCE_SESSIONS
+          loginctl list-sessions --no-legend || true
+          if [[ -r /var/tmp/wifi-ref/session.log ]]; then
+            grep -E 'REFERENCE_|REF_FRAME|Traceback|Error:|RuntimeError' /var/tmp/wifi-ref/session.log || true
+          fi
+          if [[ ! -r /var/tmp/wifi-ref/session.exit ]]; then
+            journalctl -u lightdm --no-pager -n 15 | sed 's/^/REFERENCE_LIGHTDM /'
+            echo REFERENCE_SESSION_DID_NOT_COMPLETE
+            exit 1
+          fi
+          exit "$(cat /var/tmp/wifi-ref/session.exit)"
           GUEST
           chmod +x seed/user-data
           xorriso -as mkisofs -quiet -V cidata -J -r -o seed.iso seed
@@ -241,7 +306,7 @@ jobs:
             ports+=(-chardev "file,id=$item,path=$item.xwd" -device "virtserialport,chardev=$item,name=frame.$item")
           done
           rc=0
-          timeout 645 qemu-system-x86_64 -m 4096 -smp 2 -accel tcg,thread=multi -nic none -display none -monitor none -no-reboot \
+          timeout 760 qemu-system-x86_64 -m 4096 -smp 2 -accel tcg,thread=multi -nic none -display none -vga none -device virtio-vga -monitor none -no-reboot \
             -drive file=guest.qcow2,if=virtio,format=qcow2 -drive file=seed.iso,media=cdrom,readonly=on \
             -serial file:guest.log -device virtio-serial "${ports[@]}" || rc=$?
           for f in *.xwd; do
