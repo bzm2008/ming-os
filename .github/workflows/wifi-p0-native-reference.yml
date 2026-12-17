@@ -203,11 +203,36 @@ jobs:
           print('REFERENCE_MASKED_INPUT_LENGTH_MATCH',flush=True)
           masked=save('masked',xid)
           assert hashlib.sha256(masked.read_bytes()).digest()!=hashlib.sha256(root_dialog.read_bytes()).digest(),'Masked field did not change visually'
+          def agent_windows():
+              # Enumerate mapped windows of the actual stock agent (same user),
+              # not Settings dialogs with a coincidental matching title.
+              ps=sp.run(['pgrep','-u',str(os.getuid()),'-x','lxpolkit'],capture_output=True,text=True,timeout=4)
+              ids=set()
+              for pid in ps.stdout.split():
+                  q=sp.run(['xdotool','search','--onlyvisible','--pid',pid],capture_output=True,text=True,timeout=4)
+                  ids.update(v for v in q.stdout.split() if v.isascii() and v.isdigit())
+              return ids
+          before_submit=agent_windows()
+          assert not before_submit,'Stock agent already has a visible window; action attribution unavailable'
           keyboard('key','Return')
           print('REFERENCE_GUI_SUBMIT_KEY',flush=True)
+          print('REFERENCE_NATIVE_AUTH_MONITOR_ARMED',flush=True)
           end=time.monotonic()+80
           last_rc=None
           while time.monotonic()<end:
+              prompted=agent_windows()-before_submit
+              if prompted:
+                  wid=sorted(prompted,key=int)[0]
+                  ar=save('native-auth-prompt',wid)
+                  _,auth=ocr(ar)
+                  nm=bool(re.search(r'networkmanager|modificationofnetworksettings|networkconnection|网络连接|修改网络',auth))
+                  auth_text=bool(re.search(r'authentication|required|authenticate|授权|认证|验证',auth))
+                  print('REFERENCE_NATIVE_STOCK_AGENT_WINDOW','nm_text',nm,'auth_text',auth_text,flush=True)
+                  if nm and auth_text:
+                      print('REFERENCE_NATIVE_NM_SYSTEM_AUTH_DIALOG_STOPPED_BEFORE_APPROVAL',flush=True)
+                  else:
+                      print('REFERENCE_NATIVE_AGENT_WINDOW_ACTION_UNVERIFIED_STOPPED_WITHOUT_APPROVAL',flush=True)
+                  raise RuntimeError('Stopped before entering anything into the stock authorization window')
               results=[]
               for name,args in (
                   ('nm',[NM,'-t','-f','DEVICE,TYPE,STATE,CONNECTION','device','status']),
@@ -231,13 +256,14 @@ jobs:
                   print('REFERENCE_NATIVE_UI_WPA2_DHCP_PASS',flush=True);break
               time.sleep(1)
           else:
+              print('REFERENCE_NATIVE_NO_MAPPED_STOCK_AGENT_WINDOW_OBSERVED',flush=True)
               save('failed');diag()
               # Compare two distinct disposable profiles only after the native
               # path failed. Both requests are from this same ordinary seat0
               # user, with stock authorization and the synthetic AP only.
               fs=('MingWifiQA','MingWifiQA-default-control','MingWifiQA-private-control')
               def profile(name):
-                  return sp.run([NM,'-g','connection.permissions','connection','show',name],text=True,capture_output=True,timeout=5)
+                  return sp.run([NM,'--escape','no','-g','connection.permissions','connection','show','id',name],text=True,capture_output=True,timeout=5)
               def clean_trials():
                   return all(profile(n).returncode==10 for n in fs) and 'Not connected' in sp.check_output([IW,'dev','wlan1','link'],text=True,timeout=5)
               def control(mode,name):
@@ -255,6 +281,7 @@ jobs:
                           prompt=True
                           wid=sp.check_output(['xdotool','getactivewindow'],text=True).strip()
                           save('auth-prompt',wid)
+                          proc.terminate()
                           break
                       time.sleep(.5)
                   try:
@@ -274,13 +301,13 @@ jobs:
                       ('timeout',r'timeout|timed out')] if re.search(needle,raw)]
                   print('REFERENCE_CONTROL_RESULT',mode,'rc',proc.returncode,'categories',','.join(labels) or '-', 'visible_auth_prompt',prompt,flush=True)
                   pr=profile(name)
-                  own=(pr.returncode==0 and re.fullmatch(r'user:wifiqa:?',pr.stdout.strip()) is not None)
+                  own=(pr.returncode==0 and re.fullmatch(r'user:'+re.escape(os.environ['USER'])+r'(?::[^,:\r\n]*)?',pr.stdout.strip()) is not None)
                   iw=sp.check_output([IW,'dev','wlan1','link'],text=True,timeout=5)
                   ip=sp.check_output([IP,'-4','addr','show','wlan1'],text=True,timeout=5)
                   key=sp.run([NM,'-g','802-11-wireless-security.key-mgmt','connection','show',name],capture_output=True,text=True,timeout=5)
                   wpa='SSID: MingWifiQA' in iw and key.stdout.strip()=='wpa-psk'
                   dhcp=bool(re.search(r'inet 10\.77\.8\.(?:1[0-9]|20)/24',ip))
-                  print('REFERENCE_CONTROL_STATES',mode,'profile_rc',pr.returncode,'owned',own,'wpa2',wpa,'dhcp',dhcp,flush=True)
+                  print('REFERENCE_CONTROL_STATES',mode,'profile_rc',pr.returncode,'acl_is_current_user_only',own,'wpa2',wpa,'dhcp',dhcp,flush=True)
                   return proc.returncode,wpa,dhcp,own
               if clean_trials():
                   public=control('default',fs[1])
@@ -396,7 +423,7 @@ jobs:
           xorriso -as mkisofs -quiet -V cidata -J -r -o seed.iso seed
           qemu-img create -f qcow2 -F qcow2 -b "$work/debian-13-generic-amd64.qcow2" guest.qcow2
           ports=()
-          for item in scan ssid dialog dialog-window masked connected failed auth-prompt; do
+          for item in scan ssid dialog dialog-window masked connected failed auth-prompt native-auth-prompt; do
             ports+=(-chardev "file,id=$item,path=$item.xwd" -device "virtserialport,chardev=$item,name=frame.$item")
           done
           rc=0
