@@ -37,7 +37,7 @@ jobs:
           )
           sudo apt-get -q update
           sudo apt-get -qy install --no-install-recommends qemu-system-x86 qemu-utils xorriso imagemagick tesseract-ocr tesseract-ocr-chi-sim
-          deps='network-manager hostapd wpasupplicant iw dnsmasq-base iproute2 gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth python3-gi fonts-noto-cjk dbus-x11 python3-pyatspi at-spi2-core x11-apps xdotool rfkill openbox'
+          deps='network-manager hostapd wpasupplicant iw dnsmasq-base iproute2 gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth python3-gi fonts-noto-cjk dbus-x11 python3-pyatspi at-spi2-core x11-apps xdotool rfkill openbox imagemagick x11-utils tesseract-ocr tesseract-ocr-chi-sim'
           docker run --rm -e deps="$deps" -v "$work/seed/packs:/packs" debian:13-slim bash -euc '
             apt-get -q update
             apt-get -qy install --no-install-recommends dpkg-dev
@@ -59,16 +59,17 @@ jobs:
           printf 'version: 2\nethernets: {}\n' >seed/network-config
           printf '%s\n' "$deps" >seed/probe/deps
           cat >seed/probe/ui.py <<'PY'
-          import pathlib,pyatspi,subprocess as sp,time,re,shutil
+          import pathlib,pyatspi,subprocess as sp,time,re,shutil,csv,json,hashlib
           out=pathlib.Path('/var/tmp/wifi-ref')
           out.mkdir(exist_ok=True)
-          def save(n):
+          def save(n,xid=None):
               time.sleep(2)
               f=out/(n+'.xwd')
-              sp.run(['xwd','-root','-silent','-out',str(f)],check=True)
+              sp.run(['xwd',*(['-id',xid] if xid else ['-root']),'-silent','-out',str(f)],check=True)
               with f.open('rb') as src, open('/dev/virtio-ports/frame.'+n,'wb') as dst:
                   shutil.copyfileobj(src,dst)
               print('REF_FRAME',n,flush=True)
+              return f
           def all_nodes(p,depth=0):
               if depth>25:return
               yield p
@@ -98,18 +99,59 @@ jobs:
                   if 80<r.y<740 and n.getState().contains(pyatspi.STATE_SHOWING):return
                   keyboard('mousemove','675','660','click','5')
                   time.sleep(.2)
+          def ocr(f):
+              png=sp.check_output(['convert',str(f),'png:-'])
+              s=sp.check_output(['tesseract','stdin','stdout','-l','chi_sim+eng','--psm','11','tsv'],input=png,stderr=sp.DEVNULL).decode()
+              rows=list(csv.DictReader(s.splitlines(),delimiter='\t'))
+              return rows,''.join(r.get('text','') for r in rows).replace(' ','').lower()
+          def center(r):
+              return int(r['left'])+int(r['width'])//2,int(r['top'])+int(r['height'])//2
+          def events():
+              p=pathlib.Path.home()/'.local/state/ming-os/wifi-connect.jsonl'
+              if not p.exists():return []
+              seen=[]
+              for line in p.read_text().splitlines():
+                  try:
+                      a=json.loads(line)
+                      e=a.get('event','')
+                      code=a.get('reason_code','')
+                      if re.fullmatch('[a-z_]{1,40}',e) and (not code or re.fullmatch('[A-Z0-9_]{1,64}',code)):
+                          seen.append((e,code))
+                  except (ValueError,TypeError):pass
+              return seen
+          def diag():
+              print('REFERENCE_UI_EVENTS',events(),flush=True)
+              for name,args in (
+                  ('NM',['nmcli','-t','-f','DEVICE,TYPE,STATE,CONNECTION','device','status']),
+                  ('PERMISSIONS',['nmcli','general','permissions']),
+                  ('IW',['iw','dev','wlan1','link']),
+                  ('IP',['ip','-4','addr','show','wlan1'])):
+                  p=sp.run(args,text=True,capture_output=True,timeout=6)
+                  keep=p.stdout.splitlines()
+                  if name=='PERMISSIONS':keep=[line for line in keep if 'wifi' in line or 'network-control' in line or 'modify.system' in line]
+                  print('REFERENCE_DIAG_'+name,' | '.join(keep),flush=True)
           scan=find(lambda n:button(n,'扫描并显示可用网络'),80)
           show(scan);save('scan');invoke(scan)
           ssid=find(lambda n:n.name.strip()=='MingWifiQA')
-          show(ssid);save('ssid')
-          p=ssid
-          for _ in range(6):
-              bs=[n for n in all_nodes(p) if button(n,'连接')]
-              if len(bs)==1:invoke(bs[0]);break
-              p=p.parent
-          else:raise RuntimeError('Ambiguous Connect button')
+          show(ssid);scan_img=save('ssid')
+          rows,t=ocr(scan_img)
+          ss=[center(r) for r in rows if r.get('text','').lower()=='mingwifiqa']
+          assert len(ss)==1 and '可用网络' in t,'Visible test SSID not uniquely read'
+          sx,sy=ss[0]
+          bs=[center(r) for r in rows if r.get('text','')=='连接']
+          bs=[(x,y) for x,y in bs if x>sx+120 and abs(y-sy)<50]
+          assert len(bs)==1 and 920<bs[0][0]<1010 and 590<bs[0][1]<715,bs
+          print('REFERENCE_VISIBLE_ROW_CONNECT',bs[0],flush=True)
+          keyboard('mousemove',str(bs[0][0]),str(bs[0][1]),'click','1')
           title=find(lambda n:'连接到 MingWifiQA' in n.name)
-          save('dialog')
+          root_dialog=save('dialog')
+          _,vis=ocr(root_dialog)
+          if '请输入无线网络密码' not in vis or '取消' not in vis:
+              xid=sp.check_output(['xdotool','getactivewindow'],text=True).strip()
+              root_dialog=save('dialog-window',xid)
+              _,vis=ocr(root_dialog)
+          assert 'mingwifiqa' in vis and '密码' in vis and '取消' in vis,'No visually confirmed native password modal'
+          assert hashlib.sha256(root_dialog.read_bytes()).digest()!=hashlib.sha256(scan_img.read_bytes()).digest()
           p=title
           for _ in range(6):
               es=[n for n in all_nodes(p) if n.getRoleName()=='password text']
@@ -123,9 +165,16 @@ jobs:
               keyboard('key','Tab')
               time.sleep(.4)
           else:raise RuntimeError('Native masked field did not receive keyboard focus')
-          keyboard('type','--clearmodifiers','--delay','60','synthetic-fixture-only')
-          save('masked');invoke(ok)
-          for _ in range(65):
+          kb='synthetic-fixture-only'
+          keyboard('type','--clearmodifiers','--delay','60',kb)
+          assert entry.queryText().characterCount==len(kb),'Keyboard did not populate the guarded masked field'
+          print('REFERENCE_MASKED_INPUT_LENGTH_MATCH',flush=True)
+          masked=save('masked',xid if root_dialog.name.startswith('dialog-window') else None)
+          assert hashlib.sha256(masked.read_bytes()).digest()!=hashlib.sha256(root_dialog.read_bytes()).digest(),'Masked field did not change visually'
+          keyboard('key','Return')
+          print('REFERENCE_GUI_SUBMIT_KEY',flush=True)
+          end=time.monotonic()+80
+          while time.monotonic()<end:
               nm=sp.check_output(['nmcli','-t','-f','DEVICE,TYPE,STATE,CONNECTION','device','status'],text=True)
               link=sp.check_output(['iw','dev','wlan1','link'],text=True)
               ip=sp.check_output(['ip','-4','addr','show','wlan1'],text=True)
@@ -135,13 +184,13 @@ jobs:
                   print('REFERENCE_NATIVE_UI_WPA2_DHCP_PASS',flush=True);break
               time.sleep(1)
           else:
-              save('failed');raise RuntimeError('WPA2 association or DHCP missing')
+              save('failed');diag();raise RuntimeError('WPA2 association or DHCP missing')
           PY
           cat >seed/user-data <<'GUEST'
           #!/bin/bash
           set -Eeuo pipefail
           export PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
-          trap 'rc=$?; echo "REFERENCE_EXIT=$rc"; sync; poweroff -f' EXIT
+          trap 'rc=$?; grep -E "DHCP(ACK|OFFER|DISCOVER|REQUEST)" /run/wifiqa-dhcp.log 2>/dev/null | sed "s/^/REFERENCE_DHCP /" || true; journalctl -u NetworkManager -u wpa_supplicant --no-pager 2>/dev/null | grep -E "(wrong key|no secrets|not authorized|4-Way Handshake|CTRL-EVENT-CONNECTED|CTRL-EVENT-SSID-TEMP-DISABLED)" | tail -12 | sed "s/^/REFERENCE_LINK /" || true; echo "REFERENCE_EXIT=$rc"; sync; poweroff -f' EXIT
           mkdir -p /mnt/wifi /opt/wifiqa /usr/local/lib/ming-os
           mount -o ro -L cidata /mnt/wifi
           cp /mnt/wifi/probe/* /opt/wifiqa/
@@ -188,7 +237,7 @@ jobs:
           xorriso -as mkisofs -quiet -V cidata -J -r -o seed.iso seed
           qemu-img create -f qcow2 -F qcow2 -b "$work/debian-13-generic-amd64.qcow2" guest.qcow2
           ports=()
-          for item in scan ssid dialog masked connected failed; do
+          for item in scan ssid dialog dialog-window masked connected failed; do
             ports+=(-chardev "file,id=$item,path=$item.xwd" -device "virtserialport,chardev=$item,name=frame.$item")
           done
           rc=0
