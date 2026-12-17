@@ -99,7 +99,16 @@ jobs:
                   if 80<r.y<740 and n.getState().contains(pyatspi.STATE_SHOWING):return
                   keyboard('mousemove','675','660','click','5')
                   time.sleep(.2)
-          import os
+          import os,sys
+          def safe_exception(kind,error,tb):
+              last=tb
+              while last and last.tb_next:last=last.tb_next
+              print('REFERENCE_EXCEPTION',kind.__name__,'line',last.tb_lineno if last else 0,'errno',getattr(error,'errno',None),'rc',getattr(error,'returncode',None),flush=True)
+          sys.excepthook=safe_exception
+          NM='/usr/bin/nmcli'; IW='/usr/sbin/iw'; IP='/usr/bin/ip'
+          for tool in (NM,IW,IP):
+              assert os.access(tool, os.X_OK),'Independent readback tool unavailable'
+          print('REFERENCE_READBACK_EXECUTABLES_OK','bare_iw='+str(shutil.which('iw') is not None),flush=True)
           sid=os.environ.get('XDG_SESSION_ID','')
           assert sid,'LightDM PAM did not open a logind session'
           seat=sp.check_output(['loginctl','show-session',sid,'-p','Active','-p','Remote','-p','Seat','-p','Type','-p','Class'],text=True)
@@ -133,10 +142,10 @@ jobs:
           def diag():
               print('REFERENCE_UI_EVENTS',events(),flush=True)
               for name,args in (
-                  ('NM',['nmcli','-t','-f','DEVICE,TYPE,STATE,CONNECTION','device','status']),
-                  ('PERMISSIONS',['nmcli','general','permissions']),
-                  ('IW',['iw','dev','wlan1','link']),
-                  ('IP',['ip','-4','addr','show','wlan1'])):
+                  ('NM',[NM,'-t','-f','DEVICE,TYPE,STATE,CONNECTION','device','status']),
+                  ('PERMISSIONS',[NM,'general','permissions']),
+                  ('IW',[IW,'dev','wlan1','link']),
+                  ('IP',[IP,'-4','addr','show','wlan1'])):
                   p=sp.run(args,text=True,capture_output=True,timeout=6)
                   keep=p.stdout.splitlines()
                   if name=='PERMISSIONS':keep=[line for line in keep if 'wifi' in line or 'network-control' in line or 'modify.system' in line]
@@ -197,11 +206,26 @@ jobs:
           keyboard('key','Return')
           print('REFERENCE_GUI_SUBMIT_KEY',flush=True)
           end=time.monotonic()+80
+          last_rc=None
           while time.monotonic()<end:
-              nm=sp.check_output(['nmcli','-t','-f','DEVICE,TYPE,STATE,CONNECTION','device','status'],text=True)
-              link=sp.check_output(['iw','dev','wlan1','link'],text=True)
-              ip=sp.check_output(['ip','-4','addr','show','wlan1'],text=True)
-              sec=sp.run(['nmcli','-g','802-11-wireless-security.key-mgmt','connection','show','MingWifiQA'],text=True,capture_output=True)
+              results=[]
+              for name,args in (
+                  ('nm',[NM,'-t','-f','DEVICE,TYPE,STATE,CONNECTION','device','status']),
+                  ('iw',[IW,'dev','wlan1','link']),
+                  ('ip',[IP,'-4','addr','show','wlan1']),
+                  ('psk-type',[NM,'-g','802-11-wireless-security.key-mgmt','connection','show','MingWifiQA'])):
+                  try:
+                      q=sp.run(args,text=True,capture_output=True,timeout=5)
+                  except (OSError,sp.TimeoutExpired) as exc:
+                      print('REFERENCE_READBACK_EXCEPTION',name,type(exc).__name__,getattr(exc,'errno',None),flush=True)
+                      raise
+                  results.append(q)
+              rc=tuple(q.returncode for q in results)
+              if rc!=last_rc:
+                  print('REFERENCE_READBACK_RC nm/iw/ip/profile',rc,flush=True)
+                  last_rc=rc
+              nm,link,ip=[q.stdout for q in results[:3]]
+              sec=results[3]
               if 'wlan1:wifi:connected:MingWifiQA' in nm and 'SSID: MingWifiQA' in link and sec.stdout.strip()=='wpa-psk' and re.search(r'inet 10\.77\.8\.(?:1[0-9]|20)/24',ip):
                   save('connected')
                   print('REFERENCE_NATIVE_UI_WPA2_DHCP_PASS',flush=True);break
