@@ -155,14 +155,26 @@ jobs:
           print('REFERENCE_VISIBLE_ROW_CONNECT',bs[0],flush=True)
           keyboard('mousemove',str(bs[0][0]),str(bs[0][1]),'click','1')
           title=find(lambda n:'连接到 MingWifiQA' in n.name)
-          root_dialog=save('dialog')
-          _,vis=ocr(root_dialog)
-          if '请输入无线网络密码' not in vis or '取消' not in vis:
-              xid=sp.check_output(['xdotool','getactivewindow'],text=True).strip()
-              root_dialog=save('dialog-window',xid)
-              _,vis=ocr(root_dialog)
-          assert 'mingwifiqa' in vis and '密码' in vis and '取消' in vis,'No visually confirmed native password modal'
-          assert hashlib.sha256(root_dialog.read_bytes()).digest()!=hashlib.sha256(scan_img.read_bytes()).digest()
+          save('dialog')
+          xid=sp.check_output(['xdotool','getactivewindow'],text=True).strip()
+          assert xid.isascii() and xid.isdigit(),'Invalid active X11 window ID'
+          root_dialog=save('dialog-window',xid)
+          geom=sp.check_output(['identify','-format','%w %h',str(root_dialog)],text=True).split()
+          w,h=map(int,geom)
+          print('REFERENCE_ACTIVE_DIALOG_SIZE',w,h,flush=True)
+          assert 425<=w<=620 and 310<=h<=500,'Unexpected normal-session dialog drawable'
+          # Frame 17068763559: sparse OCR sees the title but loses both
+          # button labels. These exact localized crops were replayed offline.
+          def read_region(f,region,scale,psm):
+              png=sp.check_output(['convert',str(f),'-crop',region,'+repage','-colorspace','gray','-resize',scale,'png:-'],timeout=12)
+              t=sp.check_output(['tesseract','stdin','stdout','-l','chi_sim+eng','--psm',str(psm)],input=png,stderr=sp.DEVNULL,timeout=13).decode()
+              return re.sub(r'\s+','',t).lower()
+          body=read_region(root_dialog,'350x110+71+82','250%',6)
+          cancel_label=read_region(root_dialog,'59x33+132+262','450%',7)
+          connect_label=read_region(root_dialog,'59x33+299+262','450%',7)
+          assert '连接到mingwifiqa' in body and '请输入无线网络密码' in body and cancel_label=='取消' and connect_label=='连接','Replay-proven dialog crop checks did not all match'
+          print('REFERENCE_DIALOG_TITLE_PASSWORD_AND_BUTTONS_VISIBLE',flush=True)
+          assert hashlib.sha256(root_dialog.read_bytes()).digest()!=hashlib.sha256(scan_img.read_bytes()).digest(),'Active dialog did not differ from scan view'
           p=title
           for _ in range(6):
               es=[n for n in all_nodes(p) if n.getRoleName()=='password text']
@@ -180,7 +192,7 @@ jobs:
           keyboard('type','--clearmodifiers','--delay','60',kb)
           assert entry.queryText().characterCount==len(kb),'Keyboard did not populate the guarded masked field'
           print('REFERENCE_MASKED_INPUT_LENGTH_MATCH',flush=True)
-          masked=save('masked',xid if root_dialog.name.startswith('dialog-window') else None)
+          masked=save('masked',xid)
           assert hashlib.sha256(masked.read_bytes()).digest()!=hashlib.sha256(root_dialog.read_bytes()).digest(),'Masked field did not change visually'
           keyboard('key','Return')
           print('REFERENCE_GUI_SUBMIT_KEY',flush=True)
@@ -289,7 +301,7 @@ jobs:
           echo REFERENCE_SESSIONS
           loginctl list-sessions --no-legend || true
           if [[ -r /var/tmp/wifi-ref/session.log ]]; then
-            grep -E 'REFERENCE_|REF_FRAME|Traceback|Error:|RuntimeError' /var/tmp/wifi-ref/session.log || true
+            grep -E 'REFERENCE_|REF_FRAME|Traceback|AssertionError:|RuntimeError:|Error:|CalledProcessError|TimeoutExpired' /var/tmp/wifi-ref/session.log || true
           fi
           if [[ ! -r /var/tmp/wifi-ref/session.exit ]]; then
             journalctl -u lightdm --no-pager -n 15 | sed 's/^/REFERENCE_LIGHTDM /'
@@ -314,7 +326,7 @@ jobs:
               tesseract "evidence/${f%.xwd}.png" "evidence/${f%.xwd}" -l chi_sim+eng --psm 11 2>/dev/null || true
             fi
           done
-          grep -E 'REFERENCE_|REF_FRAME|AP-ENABLED|Traceback|RuntimeError|Permission denied|Not authorized' guest.log | tee evidence/guest-summary.log || true
+          grep -E 'REFERENCE_|REF_FRAME|AP-ENABLED|Traceback|AssertionError:|RuntimeError:|CalledProcessError|TimeoutExpired|Permission denied|Not authorized' guest.log | tee evidence/guest-summary.log || true
           [[ "$rc" == 0 ]]
           grep -Fq REFERENCE_NATIVE_UI_WPA2_DHCP_PASS guest.log
           grep -Fq REFERENCE_EXIT=0 guest.log
