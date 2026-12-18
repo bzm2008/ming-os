@@ -137,6 +137,8 @@ def test_channel_failure_and_retry(tmp_path, monkeypatch, failure):
         if args[0] == 'curl':
             if 'github.com' in args[-1]:
                 return state['github']
+            assert '-fsSL' in args and args[args.index('--proto-redir') + 1] == '=https'
+            assert args[args.index('--max-redirs') + 1] == '1'
             return b'old' if failure == 'raw_cache' else state['gitee']
         if args[0] == 'gh':
             assert args[1:3] == ('release', 'upload')

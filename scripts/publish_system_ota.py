@@ -206,7 +206,8 @@ def update_channels(data, directory):
             run('gitee', 'api', GITEE, '-X', 'PUT' if previous else 'POST', '-f', 'branch=main',
                 '-f', 'message=Publish system OTA ' + data['build_id'],
                 '-f', 'content=' + base64.b64encode(payload).decode(), *fields)
-        if run('curl', '--disable', '-fsS', '--max-time', '30', '--max-filesize', '262144',
+        if run('curl', '--disable', '-fsSL', '--proto', '=https', '--proto-redir', '=https',
+               '--max-redirs', '1', '--max-time', '30', '--max-filesize', '262144',
                'https://gitee.com/bai-sca/ming-os-updates/raw/main/stable.json') != payload:
             raise ValueError('Gitee stable readback failed')
     except Exception as error:
