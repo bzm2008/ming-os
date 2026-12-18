@@ -216,6 +216,7 @@ jobs:
           assert not before_submit,'Stock agent already has a visible window; action attribution unavailable'
           keyboard('key','Return')
           print('REFERENCE_GUI_SUBMIT_KEY',flush=True)
+          print('REFERENCE_TRACE_UI_SUBMIT',time.time(),flush=True)
           print('REFERENCE_NATIVE_AUTH_MONITOR_ARMED',flush=True)
           end=time.monotonic()+80
           last_rc=None
@@ -404,6 +405,86 @@ jobs:
           SESSION
           chmod 755 /opt/wifiqa/start-native-test
           chown -R wifiqa:wifiqa /home/wifiqa/.config
+          # Header-only monitor in this disposable guest. Never read or retain message bodies.
+          cat >/opt/wifiqa/polkit-headers.py <<'PYTRACE'
+          import re, subprocess, time
+          matches = [
+              "type='method_call',interface='org.freedesktop.PolicyKit1.Authority',member='" + n + "'"
+              for n in ('RegisterAuthenticationAgent','RegisterAuthenticationAgentWithOptions','CheckAuthorization')
+          ] + ["type='method_call',interface='org.freedesktop.PolicyKit1.AuthenticationAgent',member='BeginAuthentication'"]
+          allowed = {'RegisterAuthenticationAgent','RegisterAuthenticationAgentWithOptions','CheckAuthorization','BeginAuthentication'}
+          roles = {'nmcli','lxpolkit','polkitd','NetworkManager'}
+          cache = {}
+          def role(name):
+              if name in cache: return cache[name]
+              if not re.fullmatch(r':\d+\.\d+',name): return '-'
+              try:
+                  r = subprocess.run(['busctl','--system','--no-pager','status',name],capture_output=True,text=True,timeout=0.75)
+                  m = re.search(r'^Comm=(.*)          limit=$((SECONDS+320))
+          while [[ ! -r /var/tmp/wifi-ref/session.exit ]] && ((SECONDS<limit)); do sleep 3; done
+          grep -E '^REFERENCE_TRACE_' /run/wifiqa-polkit-headers.log || true
+          echo REFERENCE_SESSIONS
+          loginctl list-sessions --no-legend || true
+          if [[ -r /var/tmp/wifi-ref/session.log ]]; then
+            grep -E 'REFERENCE_|REF_FRAME|Traceback|AssertionError:|RuntimeError:|Error:|CalledProcessError|TimeoutExpired' /var/tmp/wifi-ref/session.log || true
+          fi
+          if [[ ! -r /var/tmp/wifi-ref/session.exit ]]; then
+            journalctl -u lightdm --no-pager -n 15 | sed 's/^/REFERENCE_LIGHTDM /'
+            echo REFERENCE_SESSION_DID_NOT_COMPLETE
+            exit 1
+          fi
+          exit "$(cat /var/tmp/wifi-ref/session.exit)"
+          GUEST
+          chmod +x seed/user-data
+          xorriso -as mkisofs -quiet -V cidata -J -r -o seed.iso seed
+          qemu-img create -f qcow2 -F qcow2 -b "$work/debian-13-generic-amd64.qcow2" guest.qcow2
+          ports=()
+          for item in scan ssid dialog dialog-window masked connected failed auth-prompt native-auth-prompt; do
+            ports+=(-chardev "file,id=$item,path=$item.xwd" -device "virtserialport,chardev=$item,name=frame.$item")
+          done
+          rc=0
+          timeout 850 qemu-system-x86_64 -m 4096 -smp 2 -accel tcg,thread=multi -nic none -display none -vga none -device virtio-vga -monitor none -no-reboot \
+            -drive file=guest.qcow2,if=virtio,format=qcow2 -drive file=seed.iso,media=cdrom,readonly=on \
+            -serial file:guest.log -device virtio-serial "${ports[@]}" || rc=$?
+          for f in *.xwd; do
+            if [[ -s "$f" ]] && convert "$f" "evidence/${f%.xwd}.png"; then
+              tesseract "evidence/${f%.xwd}.png" "evidence/${f%.xwd}" -l chi_sim+eng --psm 11 2>/dev/null || true
+            fi
+          done
+          grep -E 'REFERENCE_|REF_FRAME|AP-ENABLED|Traceback|AssertionError:|RuntimeError:|CalledProcessError|TimeoutExpired|Permission denied|Not authorized' guest.log | tee evidence/guest-summary.log || true
+          [[ "$rc" == 0 ]]
+          grep -Fq REFERENCE_NATIVE_UI_WPA2_DHCP_PASS guest.log
+          grep -Fq REFERENCE_EXIT=0 guest.log
+      - name: Retain screenshots and short QA evidence, never guest or sources
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wifi-native-reference-evidence
+          path: ${{ runner.temp }}/wifi-reference/evidence/
+          if-no-files-found: warn
+          retention-days: 3
+,r.stdout,re.M)
+                  if m and m[1] in roles:
+                      cache[name] = m[1]
+                      return m[1]
+              except (OSError,subprocess.TimeoutExpired): pass
+              return 'unknown'
+          with subprocess.Popen(['stdbuf','-oL','dbus-monitor','--system','--profile',*matches],
+                                stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True) as p:
+              for line in p.stdout:
+                  fields=line.split()
+                  if line.startswith('#type'):
+                      print('REFERENCE_TRACE_HEADER_READY',flush=True)
+                  if len(fields)!=8 or fields[0]!='mc' or fields[-1] not in allowed: continue
+                  if not re.fullmatch(r'\d+\.\d+',fields[1]): continue
+                  print('REFERENCE_TRACE_HEADER',fields[1],fields[-1],role(fields[3]),role(fields[4]),flush=True)
+          PYTRACE
+          timeout 345 /usr/bin/python3 /opt/wifiqa/polkit-headers.py >/run/wifiqa-polkit-headers.log 2>&1 &
+          for i in {1..12}; do
+            grep -Fxq REFERENCE_TRACE_HEADER_READY /run/wifiqa-polkit-headers.log && break
+            sleep 1
+          done
+          grep -Fxq REFERENCE_TRACE_HEADER_READY /run/wifiqa-polkit-headers.log || { echo REFERENCE_TRACE_UNAVAILABLE; exit 1; }
           systemctl start lightdm
           limit=$((SECONDS+320))
           while [[ ! -r /var/tmp/wifi-ref/session.exit ]] && ((SECONDS<limit)); do sleep 3; done
