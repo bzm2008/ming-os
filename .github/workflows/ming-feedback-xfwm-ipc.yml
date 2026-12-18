@@ -1,0 +1,38 @@
+name: Ming XFWM persistent launch IPC feedback diagnostics
+on:
+  push:
+    branches:
+      - 'qa/ming-feedback-xfwm-ipc/20261218'
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Capture exact shipped feedback on Debian 13 X11 through real XFWM and launch socket
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p evidence
+          sudo docker run --rm \
+            -v "$PWD:/src:ro" -v "$PWD/evidence:/evidence" -w /src debian:13-slim \
+            bash -Eeuo pipefail -c '
+              apt-get update -qq
+              apt-get install -y -qq --no-install-recommends xvfb xauth x11-utils x11-xserver-utils imagemagick python3-gi gir1.2-gtk-4.0 libgl1-mesa-dri fonts-wqy-zenhei libgtk-4-1 python3-xlib python3-pil xfwm4 dbus-x11 x11-xserver-utils
+              useradd -m qof
+              chown qof:qof /evidence
+              runuser -u qof -- xvfb-run -a -s "-screen 0 1280x800x24 +extension GLX" dbus-run-session -- bash tools/qa/ming-feedback-xfwm-ipc.sh /evidence
+            '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: launch-feedback-native-x11
+          path: |
+            evidence/*.tsv
+            evidence/*.log
+            evidence/*.png
+          retention-days: 3
