@@ -3777,6 +3777,7 @@ migrate_installed_ming_profile() {
         # coordinator is copied by relative path below.
         ".config/autostart/ming-session-healthcheck.desktop"
         ".config/autostart/ming-apply-appearance.desktop"
+        ".config/autostart/ming-taskbar.desktop"
         ".config/autostart/ming-desktop-sync-once.desktop"
         ".config/autostart/ming-desktop-organizer.desktop"
         ".config/autostart/ming-phone-desktop.desktop"

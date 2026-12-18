@@ -81,9 +81,9 @@ REQUIRED_PROFILE_FILES = {
         "/usr/local/bin/ming-apply-appearance",
         "X-GNOME-Autostart-enabled=true",
     ),
-    ".config/plank/dock1/settings": (
-        "DockItems=",
-        "Theme=Ming",
+    ".config/autostart/ming-taskbar.desktop": (
+        "Exec=/usr/local/bin/ming-taskbar-watchdog",
+        "X-Ming-Managed-By=ming-session-healthcheck",
     ),
 }
 # ``ming-phone-desktop.desktop`` remains a compatibility entry, while
