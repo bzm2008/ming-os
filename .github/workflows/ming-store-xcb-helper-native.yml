@@ -1,0 +1,31 @@
+name: Actual XCB popup backing helper native QA
+on:
+  push:
+    branches:
+      - qa/ming-store-xcb-helper-native/20261218
+permissions:
+  contents: read
+jobs:
+  mechanism:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run display-server-only red-green-discriminant
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir evidence
+          sudo docker run --rm -v "$PWD:/source:ro" -v "$PWD/evidence:/evidence" -w /source debian:13-slim bash -Eeuo pipefail -c '
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends gcc libc6-dev python3 libxcb1 libxcb-render0 libx11-dev libxrender-dev xvfb xauth
+            gcc -O2 -Wall -Wextra -Werror tools/qa/ming-store-xcb-helper-fixture.c -lX11 -lXrender -o /tmp/mechanism
+            timeout 25 xvfb-run -a -s "-screen 0 1280x800x24 +extension RENDER" /tmp/mechanism | tee /evidence/backing-mechanism.log
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming-x11-backing-mechanism
+          path: evidence/backing-mechanism.log
