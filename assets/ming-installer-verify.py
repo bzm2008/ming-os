@@ -633,21 +633,26 @@ def _validate_target_entry_metadata(
         raise TargetReceiptError(f"unsafe target path (not a regular {'directory' if expect_directory else 'file'}): {relative}")
 
 
-def _validate_target_boundary_entry(root: Path, relative: str, *, expect_directory: bool) -> Path:
+def _validate_target_boundary_entry(
+    root: Path, relative: str, *, expect_directory: bool, allow_missing_leaf: bool = False
+) -> Path:
     current = root
     root_string = str(root)
-    for index, component in enumerate(relative.split("/")):
+    parts = relative.split("/")
+    for index, component in enumerate(parts):
         current = current / component
         try:
             metadata = os.lstat(current)
         except FileNotFoundError as exc:
+            if allow_missing_leaf and index == len(parts) - 1 and not expect_directory:
+                return current
             raise TargetReceiptError(f"unsafe target path (missing): {relative}") from exc
         except OSError as exc:
             raise TargetReceiptError(f"unsafe target path (cannot inspect): {relative}: {exc}") from exc
         _validate_target_entry_metadata(
             relative,
             metadata,
-            expect_directory=expect_directory if index == len(relative.split("/")) - 1 else True,
+            expect_directory=expect_directory if index == len(parts) - 1 else True,
         )
         try:
             resolved = current.resolve(strict=True)
@@ -660,7 +665,7 @@ def _validate_target_boundary_entry(root: Path, relative: str, *, expect_directo
     return current
 
 
-def validate_target_boundary(root: "Path | str") -> Path:
+def validate_target_boundary(root: "Path | str", *, allow_unwritten_grub: bool = False) -> Path:
     """Reject symlink, FIFO, and outside-target paths before installed reads/writes."""
     root_path = _safe_path(str(root), "installed target")
     try:
@@ -677,7 +682,14 @@ def validate_target_boundary(root: "Path | str") -> Path:
         # _validate_installed_profile below.
         if relative.startswith("home/user/") and not (root_path / "home/user").exists():
             continue
-        _validate_target_boundary_entry(root_path, relative, expect_directory=False)
+        _validate_target_boundary_entry(
+            root_path,
+            relative,
+            expect_directory=False,
+            # Only the final leaf may not exist before grub-mkconfig. An
+            # existing file and every parent always undergo all path checks.
+            allow_missing_leaf=allow_unwritten_grub and relative == "boot/grub/grub.cfg",
+        )
     return root_path
 
 
@@ -923,7 +935,7 @@ def ensure_target_root_fstab(root: "Path | str", root_uuid: str, root_fstype: st
     """Atomically normalize target fstab without following target-side links."""
     if not UUID_PATTERN.fullmatch(root_uuid) or not root_fstype or root_fstype in {"overlay", "tmpfs", "squashfs"}:
         raise TargetReceiptError("authoritative root filesystem identity is invalid")
-    root_path = validate_target_boundary(root)
+    root_path = validate_target_boundary(root, allow_unwritten_grub=True)
     fstab_path = root_path / "etc/fstab"
     if os.name == "nt":
         original = _read_text(fstab_path)
@@ -1635,7 +1647,7 @@ def verify_installed(
             desktop_session="incomplete",
         )
     try:
-        root_path = validate_target_boundary(root)
+        root_path = validate_target_boundary(root, allow_unwritten_grub=not final_boot)
     except TargetReceiptError as exc:
         return _result(
             [str(exc)],
@@ -1917,6 +1929,7 @@ def main(argv: "list[str] | None" = None) -> int:
     )
     boundary = commands.add_parser("boundary")
     boundary.add_argument("--target", required=True)
+    boundary.add_argument("--pre-bootloader", action="store_true", help="allow only missing grub.cfg before generation")
     fstab = commands.add_parser("fstab")
     fstab.add_argument("--target", required=True)
     fstab.add_argument("--uuid", required=True)
@@ -1926,7 +1939,7 @@ def main(argv: "list[str] | None" = None) -> int:
         result = verify_live(args.root, args.source)
     elif args.command == "boundary":
         try:
-            target = validate_target_boundary(args.target)
+            target = validate_target_boundary(args.target, allow_unwritten_grub=args.pre_bootloader)
         except TargetReceiptError as exc:
             print(f"ERROR: installed target boundary rejected: {exc}", file=sys.stderr)
             return 1
