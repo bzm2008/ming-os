@@ -198,3 +198,74 @@ def test_production_must_serve_correct_resume_bytes(release, monkeypatch, suppor
 
     monkeypatch.setattr(publisher.mirror, 'request', get)
     assert publisher.verify_remote(data) is supports_resume
+
+
+def test_gitee_publication_is_signed_and_repeatable(release, tmp_path, monkeypatch):
+    import hashlib
+    from scripts import gitee_ota_assets as gitee
+    data, image = release
+    monkeypatch.setattr(gitee, 'PART_SIZE', 8)
+    tag = publisher.tag(data['build_id'])
+    parts = gitee.describe(image, tag)
+    assert len(parts) >= 3
+    data['gitee_parts'] = parts
+    with pytest.raises(ValueError, match='signature'):
+        publisher.deliver(data, image, False)
+    del data['signature']
+    message = tmp_path / 'augmented'
+    message.write_bytes(subprocess.check_output(['jq', '.'], input=json.dumps(data).encode()))
+    subprocess.run(['minisign', '-S', '-s', tmp_path / 'test.key', '-m', message,
+                    '-t', data['trusted_comment']], check=True)
+    data['signature'] = (tmp_path / 'augmented.minisig').read_text()
+    publisher.deliver(data, image, False)
+    uploads = {}
+    def fake_inventory(repo, release_tag, group):
+        return 123, 'main', uploads
+    def fake_upload(repo, rid, name, chunk):
+        index = int(name[-3:]) - 1
+        assert name not in uploads and rid == 123
+        assert parts[index]['url'] == f'https://gitee.com/{repo}/releases/download/{tag}/{name}'
+        assert parts[index]['sha256'] == hashlib.sha256(chunk).hexdigest()
+        uploads[name] = chunk
+    monkeypatch.setattr(gitee, 'inventory', fake_inventory)
+    monkeypatch.setattr(gitee, 'upload', fake_upload)
+    gitee.stage(image, tag, parts)
+    gitee.stage(image, tag, parts)
+    assert b''.join(uploads.values()) == PAYLOAD
+    assert len({part['url'].split('/')[4] for part in parts}) == 3
+    assert gitee.describe(image, tag, 1)[0]['size'] == 8
+    with pytest.raises(ValueError):
+        gitee.stage(image, tag, [parts[0] | {'sha256': 'f' * 64}])
+
+
+@pytest.mark.parametrize('conflict', ['quota', 'name', 'private', 'ok'])
+def test_gitee_inventory_checks_all_releases(monkeypatch, conflict):
+    from scripts import gitee_ota_assets as gitee
+    repo = gitee.GITEE_REPOS[0]
+    part = dict(url='https://gitee.com/' + repo + '/releases/download/v1/iso.part001', size=100)
+    def api(path):
+        if '?' not in path:
+            return dict(private=conflict == 'private', full_name=repo, default_branch='main')
+        if '/attach_files' not in path:
+            return [dict(id=1, tag_name='old'), dict(id=2, tag_name='v1')]
+        if '/1/' in path:
+            return [dict(size=gitee.REPO_BYTES - 99 if conflict == 'quota' else 5)]
+        return [dict(name='iso.part001', size=101 if conflict == 'name' else 100,
+                     browser_download_url=part['url'])]
+    monkeypatch.setattr(gitee, 'api', api)
+    if conflict == 'ok':
+        rid, branch, existing = gitee.inventory(repo, 'v1', [part])
+        assert (rid, branch) == (2, 'main') and 'iso.part001' in existing
+    else:
+        with pytest.raises(ValueError):
+            gitee.inventory(repo, 'v1', [part])
+
+
+def test_failed_anonymous_gitee_readback_blocks_promotion(monkeypatch, tmp_path):
+    import io
+    part = dict(url='gitee', size=4, sha256='0' * 64)
+    monkeypatch.setattr(publisher, 'stage_assets', lambda *args: None)
+    monkeypatch.setattr(publisher.mirror, 'open_asset', lambda *args: io.BytesIO(b'fail'))
+    monkeypatch.setattr(publisher, 'update_channels', lambda *args: pytest.fail('unsafe promotion'))
+    with pytest.raises(ValueError, match='verification failed'):
+        publisher.publish(dict(gitee_parts=[part], github_parts=[]), tmp_path / 'unused')

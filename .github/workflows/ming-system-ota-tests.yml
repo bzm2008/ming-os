@@ -8,6 +8,7 @@ on:
       - 'modules/06_ota_update.sh'
       - 'assets/ming_ota_mirrors.py'
       - 'scripts/publish_system_ota.py'
+      - 'scripts/gitee_ota_assets.py'
       - 'tests/test_ota*.py'
       - 'tests/test_publish_system_ota.py'
       - '.github/workflows/ming-system-ota-tests.yml'

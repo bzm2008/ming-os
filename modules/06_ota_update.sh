@@ -1348,16 +1348,21 @@ download_manifest_iso() {
     candidates="$(ota_download_candidates "${manifest_path}")" || return 1
     while IFS= read -r entry; do
         case "${entry}" in
-            github_parts|https://github.com/*)
+            gitee_parts|github_parts|https://github.com/*)
                 python3 -I /usr/lib/ming-os/ming_ota_mirrors.py get \
                     "${manifest_path}" "${entry}" "${target}" || continue
+                # Gitee may publish only a signed prefix. Keep it for the next
+                # source; only a complete ISO can pass whole-image validation.
+                if [[ "${entry}" == gitee_parts && "$(stat -c '%s' -- "${target}")" -lt "${size}" ]]; then
+                    continue
+                fi
                 if [[ "$(stat -c '%s' -- "${target}")" != "${size}" ||
                       "$(sha256sum -- "${target}" | awk '{print $1}')" != "${digest,,}" ]]; then
                     rm -f -- "${target}"
                     continue
                 fi
-                if [[ "${entry}" == github_parts ]]; then
-                    entry="$(jq -r '.github_parts[0].url' "${manifest_path}")"
+                if [[ "${entry}" == gitee_parts || "${entry}" == github_parts ]]; then
+                    entry="$(jq -r --arg parts "${entry}" '.[$parts][0].url' "${manifest_path}")"
                 fi
                 ;;
             "${UPDATE_SERVER}/"*|"${DOWNLOAD_SERVER}/"*)

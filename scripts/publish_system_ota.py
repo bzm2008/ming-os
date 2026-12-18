@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 
 from assets import ming_ota_mirrors as mirror
+from scripts import gitee_ota_assets as gitee_assets
 
 PUBLIC_KEY = Path(__file__).resolve().parents[1] / 'assets/trusted-keys/ota-release.minisign.pub'
 PART_SIZE = 1024**3
@@ -91,6 +92,8 @@ def deliver(data, image, publish_now):
             or len(json.dumps(data).encode()) > 90000):
         raise ValueError('incompatible stable OTA manifest')
     mirror.validate_manifest(data)
+    if 'gitee_parts' in data and gitee_assets.describe(image, tag(build), len(data['gitee_parts'])) != data['gitee_parts']:
+        raise ValueError('Gitee asset list does not match ISO')
     if describe(image, build) != data['github_parts']:
         raise ValueError('GitHub asset list does not match ISO')
     digest = hashlib.sha256()
@@ -131,6 +134,8 @@ def stage_assets(data, image, directory):
     build = data['build_id']
     if describe(image, build, directory) != data['github_parts']:
         raise ValueError('ISO changed after validation')
+    if 'gitee_parts' in data:
+        gitee_assets.stage(image, tag(build), data['gitee_parts'])
     existing = ensure_release(tag(build))
     for part in data['github_parts']:
         name = part['url'].rsplit('/', 1)[1]
@@ -139,8 +144,8 @@ def stage_assets(data, image, directory):
 
 
 def verify_remote(data):
-    # Verify anonymous GitHub bytes and the production fallback, not just API metadata.
-    for part in data['github_parts']:
+    # Read back every advertised part anonymously, including pre-existing assets.
+    for part in [*data.get('gitee_parts', []), *data['github_parts']]:
         digest = hashlib.sha256()
         with mirror.open_asset(part['url'], 0, part['size']) as response:
             for chunk in iter(lambda: response.read(mirror.BLOCK), b''):
@@ -242,11 +247,18 @@ def main():
     inputs.add_argument('--describe', metavar='BUILD_ID')
     inputs.add_argument('--manifest', type=Path)
     parser.add_argument('--publish', action='store_true', help='write GitHub and Gitee channels')
+    parser.add_argument('--gitee-parts', type=int, metavar='N',
+                        help='limit Gitee to the first N parts during --describe (0 disables Gitee assets)')
     args = parser.parse_args()
+    if args.gitee_parts is not None and not args.describe:
+        parser.error('--gitee-parts requires --describe')
     if args.describe:
         if args.publish:
             parser.error('--publish requires --manifest')
-        print(json.dumps({'github_parts': describe(args.iso, args.describe)}, indent=2))
+        fields = {'github_parts': describe(args.iso, args.describe)}
+        if args.gitee_parts != 0:
+            fields['gitee_parts'] = gitee_assets.describe(args.iso, tag(args.describe), args.gitee_parts)
+        print(json.dumps(fields, indent=2))
     else:
         deliver(json.loads(args.manifest.read_bytes()), args.iso, args.publish)
         print('Published and read back both channels.' if args.publish else 'Verified locally. No remote changes.')
