@@ -12,7 +12,7 @@ static unsigned long pixel(XRenderDirectFormat f,unsigned r,unsigned g,unsigned 
  return (((r*f.redMask+127)/255ul)<<f.red)|(((g*f.greenMask+127)/255ul)<<f.green)|
         (((b*f.blueMask+127)/255ul)<<f.blue)|((unsigned long)f.alphaMask<<f.alpha);
 }
-static unsigned long sample(Display*d,Window root){XImage*i=XGetImage(d,640,110,1,1,AllPlanes,ZPixmap);assert(i); unsigned long p=XGetPixel(i,0,0);XDestroyImage(i);return p;}
+static unsigned long sample(Display*d,Window root){XImage*i=XGetImage(d,root,640,110,1,1,AllPlanes,ZPixmap);assert(i); unsigned long p=XGetPixel(i,0,0);XDestroyImage(i);return p;}
 int main(void){
  Display*d=XOpenDisplay(NULL);assert(d);int s=DefaultScreen(d);Window root=RootWindow(d,s);
  XSetWindowBackground(d,root,0x38678b);XClearWindow(d,root);XSelectInput(d,root,SubstructureNotifyMask);XSync(d,False);assert(sample(d,root)==0x38678b);
