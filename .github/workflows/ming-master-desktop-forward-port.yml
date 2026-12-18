@@ -1,0 +1,213 @@
+name: Ming master desktop and installer receipt 4 GiB verification
+on:
+  push:
+    branches:
+      - qa/ming-master-desktop-receipt-import/20261218
+permissions:
+  contents: read
+jobs:
+  nonrelease:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/qa/ming-master-desktop-receipt-import/20261218'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      MING_STORE_QA_INSTALL_SECONDS: '6300'
+      MING_STORE_QA_ONLINE: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Confirm the candidate checkout and local tools
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          git diff --exit-code
+          bash -n tools/qa/ming-master-forward-port-installer-replay.sh
+          bash -n modules/02_apps.sh modules/03_desktop.sh
+          python3 -m py_compile assets/ming-store.py assets/ming-phone-desktop.py assets/ming-glance-weather.py tools/qa/ming-pin-installed-store.py
+          python3 -m py_compile assets/ming-launch.py assets/ming-installer-verify.py
+          df -h .
+          python3 -m unittest discover -s tests -p test_account_control.py
+          docker version --format '{{.Server.Version}}'
+      - name: Build internal fast-test ISO in Debian 13
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          out="$RUNNER_TEMP/ming-store-isoqa"
+          mkdir -p "$out"
+          sudo docker run --rm --privileged \
+            -v "$GITHUB_WORKSPACE:/source" -v "$out:/qa-output" -w /source \
+            -e MING_OUTPUT_DIR=/qa-output -e MING_SKIP_XIAHAI=1 \
+            -e MING_CLEAN_ISO_WORKDIR=1 -e NODE_OPTIONS=--max-old-space-size=1536 \
+            debian:13-slim bash -Eeu -o pipefail -c '
+              export LC_ALL=C DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends git ca-certificates python3 util-linux mount
+              git config --global --add safe.directory /source
+              bash build_onion_os.sh --profile fast-test --fresh |& tee /qa-output/build.log
+            '
+          cd "$out"
+          sha256sum --check --strict SHA256SUMS
+          mapfile -t images < <(find . -maxdepth 1 -type f -name "*.iso")
+          [[ "${#images[@]}" == 1 && "${images[0]}" == *fast-test* ]]
+          printf 'source_commit=%s\niso=%s\n' "$GITHUB_SHA" "${images[0]}" >qa-source.txt
+      - name: Retain the verified test ISO for exact replay without rebuilding
+        uses: actions/upload-artifact@v4
+        with:
+          name: ming-master-forward-port-exact-iso-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/ming-store-isoqa/*.iso
+            ${{ runner.temp }}/ming-store-isoqa/SHA256SUMS
+            ${{ runner.temp }}/ming-store-isoqa/qa-source.txt
+          retention-days: 3
+          if-no-files-found: error
+          compression-level: 0
+      - name: Exercise this new image in a 4 GiB guest
+        timeout-minutes: 145
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          out="$RUNNER_TEMP/ming-store-isoqa"
+          cd "$out"
+          sha256sum --check --strict SHA256SUMS
+          mapfile -t images < <(find "$out" -maxdepth 1 -type f -name "*.iso")
+          [[ "${#images[@]}" == 1 ]]
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils imagemagick tesseract-ocr tesseract-ocr-chi-sim xorriso squashfs-tools libguestfs-tools
+          cd "$GITHUB_WORKSPACE"
+          iso="${images[0]}"
+          mapfile -t lba < <(xorriso -indev "$iso" -find /live/filesystem.squashfs -exec report_lba -- 2>/dev/null |
+            sed -nE 's/^File data lba: *0 *, *([0-9]+) *, *[0-9]+ *, *[0-9]+ *,.*$/\1/p')
+          [[ "${#lba[@]}" == 1 ]]
+          offset=$((lba[0] * 2048))
+          for pair in \
+            usr/local/bin/ming-store:assets/ming-store.py \
+            usr/local/bin/ming-launch:assets/ming-launch.py \
+            usr/local/lib/ming-os/ming-store-core.py:assets/ming-store-core.py \
+            usr/local/sbin/ming-store-control:assets/ming-store-control.py \
+            usr/local/sbin/ming-installer-verify:assets/ming-installer-verify.py \
+            usr/local/sbin/ming-admin-bootstrap:assets/ming-admin-bootstrap.py \
+            usr/share/ming-os/store/catalog/debian-apt.json:assets/ming-store-catalog/debian-apt.json \
+            usr/share/ming-os/store/catalog/featured.json:assets/ming-store-catalog/featured.json \
+            usr/local/bin/ming-phone-desktop:assets/ming-phone-desktop.py \
+            usr/local/lib/ming-os/ming-glance-weather.py:assets/ming-glance-weather.py; do
+            unsquashfs -offset "$offset" -cat "$iso" "${pair%%:*}" | cmp - "${pair#*:}"
+            printf 'ISO_FILE_MATCH %s\n' "${pair%%:*}"
+          done | tee "$out/packed-store-files.log"
+
+          for package in libxcb1 libxcb-render0 geoclue-2.0 xdg-desktop-portal; do
+            unsquashfs -offset "$offset" -cat "$iso" var/lib/dpkg/status |
+              awk -v name="$package" 'BEGIN{RS="";FS="\n"} {p=s=0; for(i=1;i<=NF;i++){if($i=="Package: " name)p=1;if($i=="Status: install ok installed")s=1} if(p&&s)found=1} END{exit !found}'
+            printf 'ISO_PACKAGE_INSTALLED %s\n' "$package"
+          done | tee "$out/packed-launch-libs.log"
+          printf '%s\n' 'Package presence only. QA guest remains offline; no weather opt-in, no public location request, and no install transaction.' >"$out/weather-scope.txt"
+          bash tools/qa/ming-master-forward-port-installer-replay.sh "$iso" \
+            "$RUNNER_TEMP/ming-isoqa-disposable.qcow2" "$out/qemu-evidence" | tee "$out/desktop-boot.log"
+          test -s "$out/qemu-evidence/installed-boot.png"
+          printf '%s\n' 'Guest screenshots captured; installation, boot, and shortcuts still require review.'
+      - name: Collect installed code hashes independent of screenshot verdict
+        if: always()
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          out="$RUNNER_TEMP/ming-store-isoqa"
+          d="$out/qemu-evidence"
+          test -s "$d/installed-media.txt"
+          tmp=$(mktemp -d)
+          trap 'sudo rm -rf -- "$tmp"' EXIT
+          sudo env LIBGUESTFS_BACKEND=direct timeout 300 guestfish --ro -a "$RUNNER_TEMP/ming-isoqa-disposable.qcow2" -m /dev/sda2 <<EOF
+          download /usr/local/bin/ming-launch $tmp/ming-launch.py
+          download /usr/local/bin/ming-store $tmp/ming-store.py
+          download /usr/local/bin/ming-phone-desktop $tmp/ming-phone-desktop.py
+          download /usr/local/lib/ming-os/ming-glance-weather.py $tmp/ming-glance-weather.py
+          EOF
+          for name in ming-launch.py ming-store.py ming-phone-desktop.py ming-glance-weather.py; do
+            sudo cmp "$tmp/$name" "assets/$name"
+            sha256sum "assets/$name"
+          done | tee "$d/installed-fingerprints.log"
+      - name: Verify explicit GUI route and timeline independently of package hashes
+        if: always()
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          out="$RUNNER_TEMP/ming-store-isoqa"
+          d="$out/qemu-evidence"
+          test -s "$out/desktop-boot.log"
+          grep -Ex 'INSTALLED_STORE_OPENED_FROM_(DESKTOP_ICON|QA_PINNED_MING_DESKTOP_TILE)|DEFAULT_DESKTOP_STORE_ICON_NOT_CONFIRMED' "$out/desktop-boot.log" >"$d/store-launch-path.txt"
+          grep -Eq '^INSTALLED_STORE_OPENED_FROM_(DESKTOP_ICON|QA_PINNED_MING_DESKTOP_TILE)$' "$d/store-launch-path.txt"
+          if grep -q '^INSTALLED_STORE_OPENED_FROM_QA_PINNED_MING_DESKTOP_TILE$' "$d/store-launch-path.txt"; then
+            test -s "$d/pinned-entry-proof.log"
+            test -s "$d/installed-replay-after-pin-media.txt"
+          fi
+          test -s "$d/installed-store-launch-sequence/seconds-since-click.tsv"
+          printf '%s\n' 'A fixture-pinned real Ming desktop launch of the installed stock entry is not a default-desktop pass. Compare top and main independently.' >>"$d/store-launch-path.txt"
+      - name: Assess original Store search and install entry only
+        if: always()
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          out="$RUNNER_TEMP/ming-store-isoqa"
+          grep -Ex 'STORE_SEARCH_RESULT_AND_INSTALL_ENTRY_VISIBLE_NO_TRANSACTION|STORE_SEARCH_INSTALL_ENTRY_UNVERIFIED' "$out/desktop-boot.log" >"$out/store-search-status.txt"
+          grep -Fxq 'STORE_SEARCH_RESULT_AND_INSTALL_ENTRY_VISIBLE_NO_TRANSACTION' "$out/store-search-status.txt"
+      - name: Retain bounded installer error fields independently
+        if: always()
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          d="$RUNNER_TEMP/ming-store-isoqa/qemu-evidence"
+          [[ -d "$d" ]] || exit 0
+          python3 - "$d" <<'PY'
+          import pathlib,re,sys
+          d=pathlib.Path(sys.argv[1])
+          keep=re.compile(r"calamares|unpackfs|\bmount\b|partit|error|failed|\bgrub\b|安装失败|主脚本|错误",re.I)
+          deny=re.compile(r"password|passwd|secret|bearer|access.token|authorization|api.key|密码|密钥|凭据",re.I)
+          with (d/"installer-diagnostics-limited.txt").open("w",encoding="utf-8") as output:
+              for name in ("install-failed.ocr.txt","install-expanded.ocr.txt","serial-install.log","qemu-install.log"):
+                  p=d/name
+                  if not p.is_file(): continue
+                  with p.open("rb") as f:
+                      f.seek(max(0,p.stat().st_size-131072))
+                      rows=f.read().decode("utf-8","replace").splitlines()
+                  safe=[]
+                  for row in rows:
+                      if not keep.search(row) or deny.search(row): continue
+                      row=re.sub(r"https?://[^\s]+","[URL]",row)
+                      row=re.sub(r"\b[a-fA-F0-9]{32,}\b","[hex redacted]",row)
+                      safe.append(row[:420])
+                  output.write(f"{name}: {len(safe[-40:])} allowlisted lines\n")
+                  output.write("\n".join(safe[-40:])+"\n")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming-master-desktop-receipt-import-evidence
+          path: |
+            ${{ runner.temp }}/ming-store-isoqa/SHA256SUMS
+            ${{ runner.temp }}/ming-store-isoqa/qa-source.txt
+            ${{ runner.temp }}/ming-store-isoqa/packed-store-files.log
+            ${{ runner.temp }}/ming-store-isoqa/packed-launch-libs.log
+            ${{ runner.temp }}/ming-store-isoqa/weather-scope.txt
+            ${{ runner.temp }}/ming-store-isoqa/store-search-status.txt
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/pinned-entry-proof.log
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/master-store-search*.png
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/install-failed.png
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/install-last-safe.png
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/installer-diagnostics-limited.txt
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/installed-desktop.png
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/installed-store.png
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/installed-stock-icon-not-confirmed.png
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/installed-drawer-route.png
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/clicks.log
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/installed-store-launcher.png
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/installed-last-screen.png
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/installed-store-launch-sequence/*.png
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/installed-store-launch-sequence/seconds-since-click.tsv
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/installed-media.txt
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/installed-replay-after-pin-media.txt
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/installed-after-pin.png
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/installed-fingerprints.log
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/store-launch-path.txt
+          if-no-files-found: warn
+          retention-days: 3
