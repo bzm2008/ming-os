@@ -1,0 +1,93 @@
+name: Three desktop fixes timed 4 GiB replay
+
+on:
+  push:
+    branches:
+      - 'qa/desktop-three-long/20261218'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  test-pinned-candidate:
+    # Product fixes marked for a fresh build must never replay the old ISO.
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/qa/desktop-three-long/20261218' && !contains(github.event.head_commit.message, '[fresh-store-iso]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    env:
+      ISO_SOURCE: '3986ba86fa8b42aec37f302e0e148f08d54c8b49'
+      MING_STORE_QA_INSTALL_SECONDS: '6300'
+      MING_STORE_QA_ONLINE: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ming-store-test-iso-${{ env.ISO_SOURCE }}
+          path: ${{ runner.temp }}/pinned-candidate
+          repository: bzm2008/ming-os
+          run-id: '50225986017'
+          github-token: ${{ github.token }}
+      - name: Verify image and install guest test tools
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          cd "$RUNNER_TEMP/pinned-candidate"
+          grep -Fx "source_commit=$ISO_SOURCE" qa-source.txt
+          sha256sum --check --strict SHA256SUMS | tee "$RUNNER_TEMP/ming-image-integrity.log"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils imagemagick tesseract-ocr tesseract-ocr-chi-sim
+      - name: Install the exact image, then boot a disk with no ISO attached
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mapfile -t images < <(find "$RUNNER_TEMP/pinned-candidate" -maxdepth 1 -type f -name '*.iso')
+          [[ "${#images[@]}" == 1 ]]
+          iso="${images[0]}"
+          bash tools/qa/ming-desktop-three-long-qa.sh "$iso" "$RUNNER_TEMP/ming-qa-empty.qcow2" "$RUNNER_TEMP/ming-qa-evidence" | tee "$RUNNER_TEMP/desktop-boot.log"
+      - name: Read four installed code fingerprints and capture default weather crop
+        if: always()
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          d="$RUNNER_TEMP/ming-qa-evidence"
+          test -s "$d/installed-media.txt"
+          sudo apt-get install -y --no-install-recommends libguestfs-tools
+          tmp=$(mktemp -d)
+          trap 'sudo rm -rf -- "$tmp"' EXIT
+          sudo env LIBGUESTFS_BACKEND=direct timeout 300 guestfish --ro -a "$RUNNER_TEMP/ming-qa-empty.qcow2" -m /dev/sda2 <<EOF
+          download /usr/local/bin/ming-launch $tmp/ming-launch.py
+          download /usr/local/bin/ming-store $tmp/ming-store.py
+          download /usr/local/bin/ming-phone-desktop $tmp/ming-phone-desktop.py
+          download /usr/local/lib/ming-os/ming-glance-weather.py $tmp/ming-glance-weather.py
+          EOF
+          for name in ming-launch.py ming-store.py ming-phone-desktop.py ming-glance-weather.py; do
+            sudo cmp "$tmp/$name" "assets/$name"
+            sha256sum "assets/$name"
+          done | tee "$d/installed-fingerprints.log"
+          convert "$d/installed-desktop.png" -gravity northeast -crop 430x265+0+0 +repage "$d/installed-glance-crop.png"
+          printf '%s\n' 'Default offline guest; not evidence of actual weather or location.' >"$d/weather-scope.txt"
+          grep -Fx 'INSTALLED_STORE_OPENED_FROM_DESKTOP_ICON' "$RUNNER_TEMP/desktop-boot.log" >"$d/store-launch-path.txt"
+          test -s "$d/installed-store-launch-sequence/seconds-since-click.tsv"
+          printf '%s\n' 'Judge first visible top overlay and first visible Store main window separately; report actual frame spacing.' >>"$d/store-launch-path.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-three-long-proof
+          path: |
+            ${{ runner.temp }}/ming-qa-evidence/installed-desktop.png
+            ${{ runner.temp }}/ming-qa-evidence/installed-glance-crop.png
+            ${{ runner.temp }}/ming-qa-evidence/installed-store-launcher.png
+            ${{ runner.temp }}/ming-qa-evidence/installed-store-launcher.ocr.txt
+            ${{ runner.temp }}/ming-qa-evidence/installed-store.png
+            ${{ runner.temp }}/ming-qa-evidence/installed-store-launch-sequence/*.png
+            ${{ runner.temp }}/ming-qa-evidence/installed-store-launch-sequence/seconds-since-click.tsv
+            ${{ runner.temp }}/ming-qa-evidence/installed-media.txt
+            ${{ runner.temp }}/ming-qa-evidence/installed-fingerprints.log
+            ${{ runner.temp }}/ming-qa-evidence/weather-scope.txt
+            ${{ runner.temp }}/ming-qa-evidence/store-launch-path.txt
+            ${{ runner.temp }}/ming-image-integrity.log
+          if-no-files-found: warn
+          retention-days: 3
