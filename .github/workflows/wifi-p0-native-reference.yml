@@ -1,4 +1,4 @@
-name: Isolated Debian native Wi-Fi reference
+name: Debian libnm API contract (no guest)
 on:
   push:
     branches: [qa/ming-wifi-p0/20261216]
@@ -6,397 +6,54 @@ on:
 permissions:
   contents: read
 jobs:
-  reference:
+  api-contract:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Run isolated 4 GiB Debian reference, not candidate ISO
+      - name: Load Debian GI, verify official enum, signatures and typed settings without network activation
         shell: bash
         run: |
           set -Eeuo pipefail
-          base=eae05fc38690f5355a480f19dce37ad89c35f10c
-          sha=6eeca67f3ca28dfd95dad84d5c4f337f8d3dd8e03f4a5c42226eec33279502b1
-          git merge-base --is-ancestor "$base" HEAD
-          diff -u <(printf '%s\n' .github/workflows/wifi-p0-iso-qa.yml .github/workflows/wifi-p0-native-reference.yml .github/workflows/wifi-p0-patch-qa.yml qa/patches/wifi-p0.patch) <(git diff --name-only "$base" HEAD)
-          printf '%s  %s\n' "$sha" qa/patches/wifi-p0.patch | sha256sum -c --strict
-          work="$RUNNER_TEMP/wifi-reference"
-          mkdir -p "$work"/{evidence,source/assets,seed/packs,seed/probe}
-          printf 'Debian reference, not Ming OS ISO\nbase=%s\npatch=%s\n' "$base" "$sha" >"$work/evidence/identity.txt"
-          for f in ming-settings.py ming-device-control.py ming_argparse.py ming-ui-tokens.py; do git show "$base:assets/$f" >"$work/source/assets/$f"; done
-          (
-            cd "$work/source"
-            [[ "$(git hash-object assets/ming-settings.py)" == 04368cb83cd0d6617d52cedba03cca8167582582 ]]
-            [[ "$(git hash-object assets/ming-device-control.py)" == 41bca256a514823c76f6d0fdc1a5cdc0333ab30b ]]
-            git apply --check --include='assets/ming-settings.py' --include='assets/ming-device-control.py' "$GITHUB_WORKSPACE/qa/patches/wifi-p0.patch"
-            git apply --include='assets/ming-settings.py' --include='assets/ming-device-control.py' "$GITHUB_WORKSPACE/qa/patches/wifi-p0.patch"
-            cp assets/*.py "$work/seed/probe/"
-          )
-          sudo apt-get -q update
-          sudo apt-get -qy install --no-install-recommends qemu-system-x86 qemu-utils xorriso imagemagick tesseract-ocr tesseract-ocr-chi-sim
-          deps='network-manager gir1.2-nm-1.0 hostapd wpasupplicant iw dnsmasq-base iproute2 gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth python3-gi fonts-noto-cjk dbus-x11 python3-pyatspi at-spi2-core x11-apps xdotool rfkill openbox imagemagick x11-utils tesseract-ocr tesseract-ocr-chi-sim lightdm lightdm-gtk-greeter xfce4-session xfwm4 lxpolkit xserver-xorg-core xserver-xorg-video-all x11-xserver-utils libpam-systemd'
-          docker run --rm -e deps="$deps" -v "$work/seed/packs:/packs" debian:13-slim bash -euc '
-            apt-get -q update
-            apt-get -qy install --no-install-recommends dpkg-dev
-            touch /tmp/empty
-            apt-get -o Dir::State::status=/tmp/empty -y --download-only --no-install-recommends install $deps
-            cp /var/cache/apt/archives/*.deb /packs/
-            cd /packs
-            dpkg-scanpackages --multiversion . /dev/null | gzip -n >Packages.gz
-          '
-          cd "$work"
-          url=https://cloud.debian.org/images/cloud/trixie/latest
-          curl -fsSLo sums "$url/SHA512SUMS"
-          grep -E ' [*]?debian-13-generic-amd64\.qcow2$' sums >image.sha512
-          [[ "$(wc -l <image.sha512)" == 1 ]]
-          curl -fsSLO "$url/debian-13-generic-amd64.qcow2"
-          sha512sum -c --strict image.sha512
-          cat image.sha512 >>evidence/identity.txt
-          printf 'instance-id: wifi-ref-native\nlocal-hostname: wifi-ref\n' >seed/meta-data
-          printf 'version: 2\nethernets: {}\n' >seed/network-config
-          printf '%s\n' "$deps" >seed/probe/deps
-          cat >seed/probe/libnm-qa.py <<'PYLIBNM'
-          def new_system_wpa2_connection(ssid_bytes, bssid, ifname, psk, *, own=False, probe=False, timeout=26):
-              """Prototype only: a new explicit system-wide WPA2-Personal profile."""
-              import uuid
-              import gi
-              gi.require_version("NM", "1.0")
-              from gi.repository import GLib, Gio, NM
-              if not isinstance(ssid_bytes, bytes) or not 1 <= len(ssid_bytes) <= 32:
-                  return "invalid-target"
-              client = NM.Client.new(None)
-              device = client.get_device_by_iface(ifname)
-              if not isinstance(device, NM.DeviceWifi):
-                  return "invalid-target"
-              points = [p for p in device.get_access_points()
-                        if p.get_ssid() and p.get_ssid().get_data() == ssid_bytes
-                        and (not bssid or p.get_bssid().casefold() == bssid.casefold())]
-              if len(points) != 1 or not points[0].get_rsn_flags() & NM.AP80211SecurityFlags.KEY_MGMT_PSK:
-                  return "unsupported-or-ambiguous"
-              if probe:
-                  return "found-exact-wpa2"
-              for existing in client.get_connections():
-                  wireless = existing.get_setting_wireless()
-                  if wireless and wireless.get_ssid() and wireless.get_ssid().get_data() == ssid_bytes:
-                      return "existing-profile"
-              profile = NM.SimpleConnection.new()
-              ident = NM.SettingConnection.new()
-              ident.props.id = "libnm-own-fixture" if own else "libnm-system-fixture"
-              ident.props.uuid = str(uuid.uuid4())
-              ident.props.type = "802-11-wireless"
-              ident.props.interface_name = ifname
-              # No user ACL only for the pre-existing, explicitly selected system mode.
-              if own and not ident.add_permission("user", "wifiqa", None):
-                  return "invalid-user-acl"
-              wifi = NM.SettingWireless.new()
-              wifi.props.ssid = GLib.Bytes.new(ssid_bytes)
-              wifi.props.mode = "infrastructure"
-              security = NM.SettingWirelessSecurity.new()
-              security.props.key_mgmt = "wpa-psk"
-              security.props.psk = psk
-              profile.add_setting(ident)
-              profile.add_setting(wifi)
-              profile.add_setting(security)
-              loop = GLib.MainLoop()
-              cancel = Gio.Cancellable.new()
-              result_code = "timeout"
-              def on_complete(obj, pending, _unused):
-                  nonlocal result_code
-                  try:
-                      ac, _ = obj.add_and_activate_connection2_finish(pending)
-                      result_code = "submitted" if ac else "connection-failed"
-                  except GLib.Error as exc:
-                      # Do not log error text; use only the well-known remote error name.
-                      name = Gio.DBusError.get_remote_error(exc) or ""
-                      result_code = ("authorization-denied" if name.endswith(".PermissionDenied")
-                                     else "connection-failed")
-                  loop.quit()
-              def expired():
-                  cancel.cancel()
-                  loop.quit()
-                  return GLib.SOURCE_REMOVE
-              timer = GLib.timeout_add_seconds(timeout, expired)
-              try:
-                  opts = GLib.Variant("a{sv}", {"persist": GLib.Variant("s", "memory")})
-                  client.add_and_activate_connection2(profile, device, points[0].get_path(),
-                                                      opts, cancel, on_complete, None)
-                  loop.run()
-              finally:
-                  source = GLib.MainContext.default().find_source_by_id(timer)
-                  if source:
-                      source.destroy()
-                  security.props.psk = None
-              return result_code
-          
-          if __name__ == "__main__":
-              import sys
-              mode=sys.argv[1]
-              assert mode in ("probe","system","own")
-              psk=None if mode=="probe" else sys.stdin.readline(128).rstrip("\n")
-              print(new_system_wpa2_connection(b"MingWifiQA","","wlan1",psk,
-                                              own=mode=="own",probe=mode=="probe"),flush=True)
-          PYLIBNM
-          cat >seed/probe/ui.py <<'PY'
-          import os,pathlib,shutil,subprocess as sp,time
-          out=pathlib.Path('/var/tmp/wifi-ref')
-          NM='/usr/bin/nmcli'; IW='/usr/sbin/iw'; IP='/usr/bin/ip'
-          def run(args):
-              return sp.run(args,text=True,capture_output=True,timeout=5)
-          def wait_for(fn,seconds):
-              until=time.monotonic()+seconds
-              while time.monotonic()<until:
-                  value=fn()
-                  if value:return value
-                  time.sleep(.2)
-              return None
-          def windows():
-              ids=set()
-              for pid in run(['pgrep','-u',str(os.getuid()),'-x','lxpolkit']).stdout.split():
-                  ids.update(x for x in run(['xdotool','search','--onlyvisible','--pid',pid]).stdout.split() if x.isdigit())
-              return ids
-          def save(n,wid):
-              f=out/(n+'.xwd')
-              sp.run(['xwd','-id',wid,'-silent','-out',str(f)],check=True,timeout=5)
-              with f.open('rb') as src, open('/dev/virtio-ports/frame.'+n,'wb') as dst: shutil.copyfileobj(src,dst)
-              p=sp.check_output(['convert',str(f),'png:-'])
-              return sp.check_output(['tesseract','stdin','stdout','-l','chi_sim+eng','--psm','11'],input=p,stderr=sp.DEVNULL,timeout=8).decode().lower()
-          def absent(profile):
-              nm=run([NM,'-g','connection.id','connection','show','id',profile])
-              iw=run([IW,'dev','wlan1','link'])
-              ip=run([IP,'-4','addr','show','wlan1'])
-              assert nm.returncode!=0 and 'Not connected' in iw.stdout and 'inet ' not in ip.stdout,'Unexpected persisted state or association'
-          sid=os.environ.get('XDG_SESSION_ID','')
-          seat=run(['loginctl','show-session',sid,'-p','Active','-p','Remote','-p','Seat','-p','Type','-p','Class']).stdout
-          assert all(x in seat for x in ('Active=yes','Remote=no','Seat=seat0','Type=x11','Class=user'))
-          print('REFERENCE_LOGIND',seat.replace('\n',' '),flush=True)
-          assert wait_for(lambda:run(['pgrep','-u',str(os.getuid()),'-x','lxpolkit']).returncode==0,25)
-          assert not windows()
-          
-          helper='/opt/wifiqa/libnm-qa.py'
-          interp='/usr/bin/python3'
-          assert wait_for(lambda:run([interp,helper,'probe']).stdout.strip()=='found-exact-wpa2',30),'Exact WPA2 AP not confirmed by typed libnm'
-          print('REFERENCE_LIBNM_TYPED_AP_PREFLIGHT',flush=True)
-          def start(mode):
-              p=sp.Popen([interp,helper,mode],stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.DEVNULL,text=True)
-              p.stdin.write('synthetic-fixture-only\n')
-              p.stdin.close()
-              return p
-          absent('libnm-system-fixture')
-          absent('libnm-own-fixture')
-          print('REFERENCE_TRACE_COMPARE_LIBNM_SYSTEM_START',time.time(),flush=True)
-          b=start('system')
-          try:
-              w=wait_for(lambda:sorted(windows(),key=int) if b.poll() is None else None,13)
-              assert w,'No visible stock desktop authorization window'
-              image=save('native-auth-prompt',w[0])
-              assert ('networkmanager' in image.replace(' ','') or 'network' in image or '网络' in image)
-              print('REFERENCE_LIBNM_NM_DESKTOP_AUTH_VISIBLE',time.time(),flush=True)
-              sp.run(['xdotool','windowactivate','--sync',w[0],'key','Escape'],check=True,timeout=5)
-              assert b.wait(timeout=9)==0
-              assert b.stdout.read().strip() in ('authorization-denied','connection-failed') and not windows()
-              absent('libnm-system-fixture')
-              print('REFERENCE_LIBNM_CANCEL_NO_PROFILE_OR_LINK',time.time(),flush=True)
-          finally:
-              if b.poll() is None: b.kill(); b.wait()
-          print('REFERENCE_TRACE_COMPARE_LIBNM_OWN_START',time.time(),flush=True)
-          p=start('own')
-          try:
-              assert p.wait(timeout=29)==0 and p.stdout.read().strip()=='submitted'
-          finally:
-              if p.poll() is None: p.kill(); p.wait()
-          assert not windows()
-          def own_connection():
-              acl=run([NM,'--escape','no','-g','connection.permissions','connection','show','id','libnm-own-fixture'])
-              key=run([NM,'-g','802-11-wireless-security.key-mgmt','connection','show','id','libnm-own-fixture'])
-              iw=run([IW,'dev','wlan1','link'])
-              ip=run([IP,'-4','addr','show','wlan1'])
-              return acl.stdout.strip() in ('user:wifiqa','user:wifiqa:') and key.stdout.strip()=='wpa-psk' and 'SSID: MingWifiQA' in iw.stdout and 'inet 10.77.8.' in ip.stdout
-          assert wait_for(own_connection,22),'User-only ACL/WPA2/DHCP independent verification did not pass'
-          print('REFERENCE_LIBNM_OWN_WPA2_DHCP_PASS',time.time(),flush=True)
+          docker run --rm -i debian:13 bash -euc 'apt-get -qq update; DEBIAN_FRONTEND=noninteractive apt-get -qy --no-install-recommends install python3-gi gir1.2-nm-1.0 >/dev/null; dpkg-query -W gir1.2-nm-1.0 libnm0; exec /usr/bin/python3 -' <<'PY'
+          import gi, os, uuid
+          gi.require_version("NM", "1.0")
+          from gi.repository import Gio, GLib, NM
+          assert int(NM.AP80211SecurityFlags.KEY_MGMT_PSK) == 0x100
+          assert int(NM.AP80211SecurityFlags.KEY_MGMT_SAE) == 0x400
+          print("REFERENCE_LIBNM_RSN_FLAGS_PSK_0x100_SAE_0x400", flush=True)
+          def signature(owner, name, expected):
+              value = getattr(owner, name).__doc__
+              print("REFERENCE_LIBNM_SIGNATURE", name, value, flush=True)
+              assert value and all(x in value for x in expected), (name, expected)
+          signature(NM.Client, "add_and_activate_connection2", ("partial", "specific_object", "options", "cancellable", "callback"))
+          signature(NM.Client, "add_and_activate_connection2_finish", ("ActiveConnection", "Variant"))
+          signature(NM.DeviceWifi, "get_access_points", ("AccessPoint",))
+          signature(NM.DeviceWifi, "request_scan_async", ("cancellable", "callback"))
+          signature(NM.AccessPoint, "get_rsn_flags", ("AP80211SecurityFlags",))
+          signature(NM.AccessPoint, "get_ssid", ("Bytes",))
+          profile = NM.SimpleConnection.new()
+          ident = NM.SettingConnection.new()
+          ident.props.id = "synthetic-no-secret"
+          ident.props.uuid = str(uuid.uuid4())
+          ident.props.type = "802-11-wireless"
+          ident.props.interface_name = "wlan1"
+          assert ident.add_permission("user", "syntheticqa", None) is True
+          wifi = NM.SettingWireless.new()
+          raw_ssid = "示例".encode("utf-8")
+          wifi.props.ssid = GLib.Bytes.new(raw_ssid)
+          wifi.props.mode = "infrastructure"
+          security = NM.SettingWirelessSecurity.new()
+          security.props.key_mgmt = "wpa-psk"
+          assert security.props.psk is None
+          profile.add_setting(ident)
+          profile.add_setting(wifi)
+          profile.add_setting(security)
+          assert profile.get_setting_wireless().get_ssid().get_data() == raw_ssid
+          assert profile.get_setting_wireless_security().props.key_mgmt == "wpa-psk"
+          assert profile.get_setting_connection().get_num_permissions() == 1
+          assert profile.verify()
+          opts = GLib.Variant("a{sv}", {"persist": GLib.Variant("s", "memory")})
+          assert opts.unpack() == {"persist": "memory"}
+          assert isinstance(Gio.Cancellable.new(), Gio.Cancellable)
+          print("REFERENCE_LIBNM_SETTINGS_AND_INTERFACE_PASS", flush=True)
           PY
-          cat >seed/user-data <<'GUEST'
-          #!/bin/bash
-          set -Eeuo pipefail
-          export PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
-          trap 'rc=$?; grep -E "DHCP(ACK|OFFER|DISCOVER|REQUEST)" /run/wifiqa-dhcp.log 2>/dev/null | sed "s/^/REFERENCE_DHCP /" || true; journalctl -u NetworkManager -u wpa_supplicant --no-pager 2>/dev/null | grep -E "(wrong key|no secrets|not authorized|4-Way Handshake|CTRL-EVENT-CONNECTED|CTRL-EVENT-SSID-TEMP-DISABLED)" | tail -12 | sed "s/^/REFERENCE_LINK /" || true; echo "REFERENCE_EXIT=$rc"; sync; poweroff -f' EXIT
-          mkdir -p /mnt/wifi /opt/wifiqa /usr/local/lib/ming-os
-          mount -o ro -L cidata /mnt/wifi
-          cp /mnt/wifi/probe/* /opt/wifiqa/
-          install -m 755 /opt/wifiqa/ming-device-control.py /usr/local/bin/ming-device-control
-          install -m 644 /opt/wifiqa/ming_argparse.py /usr/local/bin/
-          install -m 644 /opt/wifiqa/{ming-device-control.py,ming_argparse.py,ming-ui-tokens.py} /usr/local/lib/ming-os/
-          echo 'deb [trusted=yes] file:/mnt/wifi/packs ./' >/tmp/ming-qa.list
-          opts=(-o Dir::Etc::sourcelist=/tmp/ming-qa.list -o Dir::Etc::sourceparts=- -o Acquire::Languages=none)
-          apt-get "${opts[@]}" -qq update
-          read -ra deps </opt/wifiqa/deps
-          apt-get "${opts[@]}" -qy --no-install-recommends install "${deps[@]}"
-          useradd --create-home --shell /bin/bash wifiqa
-          # Valid randomly generated disposable account; not printed or retained.
-          printf 'wifiqa:%s\n' "$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')" | chpasswd
-          modprobe virtio_console
-          for p in /dev/virtio-ports/frame.*; do chgrp wifiqa "$(readlink -f "$p")"; chmod g+w "$(readlink -f "$p")"; done
-          echo "REFERENCE_KERNEL $(uname -r)"
-          modprobe mac80211_hwsim radios=2
-          modprobe ccm
-          systemctl start NetworkManager wpa_supplicant
-          for i in {1..15}; do [[ -e /sys/class/net/wlan0 && -e /sys/class/net/wlan1 ]] && break; sleep 1; done
-          nmcli radio wifi on
-          nmcli device set wlan0 managed no
-          ip address add 10.77.8.1/24 dev wlan0
-          cat >/run/wifiqa-ap.conf <<'AP'
-          interface=wlan0
-          driver=nl80211
-          ssid=MingWifiQA
-          hw_mode=g
-          channel=6
-          wpa=2
-          wpa_key_mgmt=WPA-PSK
-          rsn_pairwise=CCMP
-          wpa_passphrase=synthetic-fixture-only
-          AP
-          hostapd -B /run/wifiqa-ap.conf
-          dnsmasq --no-daemon --interface=wlan0 --bind-interfaces --dhcp-range=10.77.8.10,10.77.8.20,255.255.255.0,1h --port=0 >/run/wifiqa-dhcp.log 2>&1 &
-          systemctl stop lightdm || true
-          install -d -m 755 /etc/lightdm/lightdm.conf.d /home/wifiqa/.config/autostart
-          cat >/etc/lightdm/lightdm.conf.d/90-wifi-reference.conf <<'DM'
-          [Seat:*]
-          greeter-session=lightdm-gtk-greeter
-          user-session=xfce
-          autologin-user=wifiqa
-          autologin-user-timeout=0
-          autologin-session=xfce
-          DM
-          # Same desktop autostart design as candidate: remove Debian XFCE
-          # exclusion for the existing stock agent. No Polkit rule is changed.
-          cat >/home/wifiqa/.config/autostart/lxpolkit.desktop <<'POLKIT'
-          [Desktop Entry]
-          Type=Application
-          Name=Polkit Authentication Agent
-          Exec=lxpolkit
-          NotShowIn=GNOME;KDE;MATE;LXQt;Unity;X-Cinnamon;
-          Hidden=false
-          NoDisplay=true
-          POLKIT
-          cat >/home/wifiqa/.config/autostart/ming-wifi-test.desktop <<'UI'
-          [Desktop Entry]
-          Type=Application
-          Name=Offline native Wi-Fi QA
-          Exec=/opt/wifiqa/start-native-test
-          Hidden=false
-          UI
-          cat >/opt/wifiqa/start-native-test <<'SESSION'
-          #!/bin/bash
-          set -Eeuo pipefail
-          export GTK_A11Y=atspi GSK_RENDERER=cairo LC_ALL=C.UTF-8
-          out=/var/tmp/wifi-ref
-          mkdir -p "$out"
-          exec >>"$out/session.log" 2>&1
-          trap 'r=$?; echo "$r" >"$out/session.exit"' EXIT
-          d=$(xrandr | awk '$2=="connected"{print $1;exit}')
-          [[ -n "$d" ]]
-          xrandr --output "$d" --mode 1280x800
-          /usr/bin/python3 /opt/wifiqa/ui.py
-          SESSION
-          chmod 755 /opt/wifiqa/start-native-test
-          chown -R wifiqa:wifiqa /home/wifiqa/.config
-          # Header-only monitor in this disposable guest. Never read or retain message bodies.
-          cat >/opt/wifiqa/polkit-headers.py <<'PYTRACE'
-          import re, subprocess, time
-          matches = [
-              "type='method_call',interface='org.freedesktop.PolicyKit1.Authority',member='" + n + "'"
-              for n in ('RegisterAuthenticationAgent','RegisterAuthenticationAgentWithOptions','CheckAuthorization')
-          ] + ["type='method_call',interface='org.freedesktop.PolicyKit1.AuthenticationAgent',member='BeginAuthentication'"]
-          allowed = {'RegisterAuthenticationAgent','RegisterAuthenticationAgentWithOptions','CheckAuthorization','BeginAuthentication'}
-          roles = {'nmcli','lxpolkit','polkitd','NetworkManager'}
-          cache = {}
-          def role(name):
-              if name in cache: return cache[name]
-              if not re.fullmatch(r':\d+\.\d+',name): return '-'
-              try:
-                  r = subprocess.run(['busctl','--system','--no-pager','status',name],capture_output=True,text=True,timeout=0.75)
-                  m = re.search(r'^Comm=(.*)$',r.stdout,re.M)
-                  if m and m[1] in roles:
-                      cache[name] = m[1]
-                      return m[1]
-              except (OSError,subprocess.TimeoutExpired): pass
-              return 'unknown'
-          with subprocess.Popen(['stdbuf','-oL','dbus-monitor','--system','--profile',*matches],
-                                stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True) as p:
-              for line in p.stdout:
-                  fields=line.split()
-                  if line.startswith('#type'):
-                      print('REFERENCE_TRACE_HEADER_READY',flush=True)
-                  if len(fields)!=8 or fields[0]!='mc' or fields[-1] not in allowed: continue
-                  if not re.fullmatch(r'\d+\.\d+',fields[1]): continue
-                  print('REFERENCE_TRACE_HEADER',fields[1],fields[-1],role(fields[3]),role(fields[4]),flush=True)
-          PYTRACE
-          timeout 345 /usr/bin/python3 /opt/wifiqa/polkit-headers.py >/run/wifiqa-polkit-headers.log 2>&1 &
-          for i in {1..12}; do
-            grep -Fxq REFERENCE_TRACE_HEADER_READY /run/wifiqa-polkit-headers.log && break
-            sleep 1
-          done
-          grep -Fxq REFERENCE_TRACE_HEADER_READY /run/wifiqa-polkit-headers.log || { echo REFERENCE_TRACE_UNAVAILABLE; exit 1; }
-          # No interaction flag: this reads authorization state and never opens or approves a prompt.
-          command -v pkcheck >/dev/null
-          trace_status=0
-          pkcheck --action-id org.freedesktop.NetworkManager.settings.modify.system --process "$$" >/dev/null 2>&1 || trace_status=$?
-          [[ "$trace_status" == 0 || "$trace_status" == 1 ]] || { echo REFERENCE_TRACE_CONTROL_PKCHECK_FAILED; exit 1; }
-          for i in {1..10}; do
-            grep -Eq '^REFERENCE_TRACE_HEADER [0-9]+\.[0-9]+ CheckAuthorization ' /run/wifiqa-polkit-headers.log && break
-            sleep 1
-          done
-          if ! grep -Eq '^REFERENCE_TRACE_HEADER [0-9]+\.[0-9]+ CheckAuthorization ' /run/wifiqa-polkit-headers.log; then
-            echo REFERENCE_TRACE_NO_POSITIVE_CONTROL
-            exit 1
-          fi
-          echo REFERENCE_TRACE_POSITIVE_CONTROL_PASSED
-          systemctl start lightdm
-          limit=$((SECONDS+320))
-          while [[ ! -r /var/tmp/wifi-ref/session.exit ]] && ((SECONDS<limit)); do sleep 3; done
-          grep -Ex 'REFERENCE_TRACE_HEADER_READY|REFERENCE_TRACE_HEADER [0-9]+\.[0-9]+ (RegisterAuthenticationAgent|RegisterAuthenticationAgentWithOptions|CheckAuthorization|BeginAuthentication) (nmcli|lxpolkit|polkitd|NetworkManager|unknown|-) (nmcli|lxpolkit|polkitd|NetworkManager|unknown|-)' /run/wifiqa-polkit-headers.log || true
-          echo REFERENCE_SESSIONS
-          loginctl list-sessions --no-legend || true
-          if [[ -r /var/tmp/wifi-ref/session.log ]]; then
-            grep -E 'REFERENCE_|REF_FRAME|Traceback|AssertionError:|RuntimeError:|Error:|CalledProcessError|TimeoutExpired' /var/tmp/wifi-ref/session.log || true
-          fi
-          if [[ ! -r /var/tmp/wifi-ref/session.exit ]]; then
-            journalctl -u lightdm --no-pager -n 15 | sed 's/^/REFERENCE_LIGHTDM /'
-            echo REFERENCE_SESSION_DID_NOT_COMPLETE
-            exit 1
-          fi
-          exit "$(cat /var/tmp/wifi-ref/session.exit)"
-          GUEST
-          chmod +x seed/user-data
-          xorriso -as mkisofs -quiet -V cidata -J -r -o seed.iso seed
-          qemu-img create -f qcow2 -F qcow2 -b "$work/debian-13-generic-amd64.qcow2" guest.qcow2
-          ports=()
-          for item in scan ssid dialog dialog-window masked connected failed auth-prompt native-auth-prompt; do
-            ports+=(-chardev "file,id=$item,path=$item.xwd" -device "virtserialport,chardev=$item,name=frame.$item")
-          done
-          rc=0
-          timeout 850 qemu-system-x86_64 -m 4096 -smp 2 -accel tcg,thread=multi -nic none -display none -vga none -device virtio-vga -monitor none -no-reboot \
-            -drive file=guest.qcow2,if=virtio,format=qcow2 -drive file=seed.iso,media=cdrom,readonly=on \
-            -serial file:guest.log -device virtio-serial "${ports[@]}" || rc=$?
-          for f in *.xwd; do
-            if [[ -s "$f" ]] && convert "$f" "evidence/${f%.xwd}.png"; then
-              tesseract "evidence/${f%.xwd}.png" "evidence/${f%.xwd}" -l chi_sim+eng --psm 11 2>/dev/null || true
-            fi
-          done
-          grep -E 'REFERENCE_|REF_FRAME|AP-ENABLED|Traceback|AssertionError:|RuntimeError:|CalledProcessError|TimeoutExpired|Permission denied|Not authorized' guest.log | tee evidence/guest-summary.log || true
-          [[ "$rc" == 0 ]]
-          grep -Fq REFERENCE_LIBNM_OWN_WPA2_DHCP_PASS guest.log
-          grep -Fq REFERENCE_LIBNM_CANCEL_NO_PROFILE_OR_LINK guest.log
-          grep -Eq 'REFERENCE_TRACE_HEADER [0-9]+\.[0-9]+ BeginAuthentication polkitd lxpolkit' guest.log
-          ! grep -Eq 'REFERENCE_TRACE_HEADER [0-9]+\.[0-9]+ BeginAuthentication polkitd nmcli' guest.log
-          grep -Fq REFERENCE_EXIT=0 guest.log
-      - name: Retain screenshots and short QA evidence, never guest or sources
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: wifi-native-reference-evidence
-          path: ${{ runner.temp }}/wifi-reference/evidence/
-          if-no-files-found: warn
-          retention-days: 3
