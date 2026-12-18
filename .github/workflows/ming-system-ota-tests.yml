@@ -26,7 +26,7 @@ jobs:
         run: |
           bash -n modules/06_ota_update.sh
           minisign -v
-          /usr/bin/python3 -m pytest -q tests/test_ota*.py tests/test_update_single_flow.py
+          /usr/bin/python3 -m pytest -q tests/test_ota*.py tests/test_update_single_flow.py tests/test_publish_system_ota.py
   live-iso:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04

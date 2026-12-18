@@ -3042,7 +3042,7 @@ main() {
     deploy_ota_release_trust
     deploy_ota_backup_engine
     deploy_ota_ab_engine
-    deploy_ota_bundle_engine
+    deploy_ota_bundle_engine || return 1
     deploy_ota_cli
     deploy_systemd_services
     deploy_gui_tool

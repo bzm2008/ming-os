@@ -35,20 +35,57 @@ The stable updater reads the first applicable, ready, Minisign-verified
 2. [GitHub stable.json](https://github.com/bzm2008/ming-os/releases/download/ming-os-ota-stable/stable.json)
 3. [Production system OTA API](https://ming.sca-hub.cn/api/onion-update/check)
 
-All three are publication channels for signed system metadata. Publish only
-release metadata to the Gitee update repository. Keep the build source mirror
-private. Publish the ISO under a versioned, anonymous, resumable URL on
-`downloads.sca-hub.cn` or `ming.sca-hub.cn`. Each source may use a different URL
-on those hosts with the same version, build ID, byte size and SHA-256. A signed
-stable manifest uses a numeric `version` and `channel: "stable"`. Preview
-releases have separate GitHub release tags.
+Gitee carries signed metadata and the official installation link. Every new
+stable manifest includes `github_parts` in download order and a complete
+production ISO URL in `download_url`. The client tries the GitHub bytes first,
+then the production URL, then any additional signed `download_mirrors` URLs.
+The latter must be strings on the same allowed hosts. Old clients can still
+read the production URL. A production-only manifest remains supported.
 
-The release operation verifies the OTA build ID, complete ISO size and SHA-256,
-and signs the manifest with the dedicated Ming OS release key. Canonicalize the
+GitHub files belong to `bzm2008/ming-os` under a build-specific release tag.
+Only one HTTPS redirect to `release-assets.githubusercontent.com` is accepted.
+One file up to 1 GiB uses the ISO basename. Larger images use numbered 1 GiB
+parts (`.part001`, `.part002`, up to 32), with a final short part as needed.
+The client verifies each part and the assembled image. A partial transfer can
+resume from another source for the same release. Production ISO downloads
+stay on `downloads.sca-hub.cn` or `ming.sca-hub.cn` without redirects.
+
+### Preparing a release
+
+Run from the repository root on the release host. Use the final validated ISO
+and its actual build ID. Provide the production copy at an anonymous HTTPS URL
+with byte ranges and the correct `Content-Length`. Generate the unsigned part
+list before signing. Merge its `github_parts` field into the final discovery
+object. Set `filename`, `size`, `checksum`, `build_id`, `version` and the
+production `download_url`, plus `channel=stable`, `update_type=major`,
+`delivery=iso`, the client `capability`, `available=true`, `has_update=true`,
+`ready=true`, `schema=ming.update.discovery.v1` and `trusted_comment`.
+
+```sh
+python3 -m scripts.publish_system_ota "$ISO" --describe "$BUILD_ID" > github-parts.json
+```
+
+Verify the embedded build ID, complete ISO size and SHA-256. Sign the manifest
+offline with the dedicated Ming OS release key. Canonicalize the
 exact JSON object with `jq 'del(.signature, .minisign_signature)'` before
 signing. Add the resulting Minisign signature as `signature` and preserve the
 signed fields and their order. Verify the resulting manifest with the installed
 Ming OS public key. The test fixture keys serve isolated tests.
+
+The release CLI needs Python 3, jq, Minisign, gh, gitee and curl. Verify that
+`assets/trusted-keys/ota-release.minisign.pub` matches the installed system key.
+The default mode checks the signature, local image and every part without
+network writes. After acceptance, use the second invocation to upload the
+versioned assets, re-download and hash all GitHub and production bytes, then
+publish and read back GitHub stable followed by Gitee main. The publisher needs
+space for one temporary copy of the ISO. An interrupted publication can be
+retried with the same immutable build and signed manifest. Never reuse a build
+ID for different bytes. The CLI does not change production configuration.
+
+```sh
+python3 -m scripts.publish_system_ota "$ISO" --manifest stable.json
+python3 -m scripts.publish_system_ota "$ISO" --manifest stable.json --publish
+```
 
 Scallion serves signed bytes to supported installed clients from the absolute
 `MING_OS_OTA_STABLE_MANIFEST` path using `MING_OS_OTA_PUBLIC_KEY` and requires
