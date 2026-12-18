@@ -36,6 +36,8 @@ def load_ui_tokens():
         "text": "#1B2320", "muted": "#5B6B64", "success": "#2E8B68",
         "warning": "#B7791F", "danger": "#C24B4B", "focus": "#3AAE99",
         "border": "#D7E4DE", "shadow": "#17483C",
+        "focus_ring": "#187566", "radius_card": "16px", "radius_control": "10px",
+        "type_caption": "12px", "type_title": "20px",
     }
 
 
@@ -45,6 +47,8 @@ TOKENS = {
     "text": "#1B2320", "muted": "#5B6B64", "success": "#2E8B68",
     "warning": "#B7791F", "danger": "#C24B4B", "focus": "#3AAE99",
     "border": "#D7E4DE", "shadow": "#17483C",
+    "focus_ring": "#187566", "radius_card": "16px", "radius_control": "10px",
+    "type_caption": "12px", "type_title": "20px",
 }
 
 
@@ -458,6 +462,35 @@ window.ming-desktop {
   border-radius: 9px;
   padding: 8px 12px;
 }
+.ming-glance {
+    background-color: __MING_SURFACE_ELEVATED__;
+    border: 1px solid __MING_BORDER__; border-radius: __MING_RADIUS_CARD__;
+    padding: 5px 8px; color: __MING_TEXT__;
+}
+.ming-glance-clock {
+    color: __MING_ACCENT_STRONG__; font-size: __MING_TYPE_TITLE__; font-weight: 700;
+}
+.ming-glance-caption { color: __MING_MUTED__; font-size: __MING_TYPE_CAPTION__; }
+.ming-glance button {
+    min-width: 28px; min-height: 28px; padding: 1px 5px;
+    color: __MING_TEXT__; background: __MING_SURFACE_SUBTLE__;
+    border: 0; border-radius: __MING_RADIUS_CONTROL__;
+}
+.ming-glance button.ming-glance-shortcut {
+    background: transparent; color: __MING_ACCENT_STRONG__;
+}
+.ming-glance button.ming-glance-shortcut:hover, .ming-glance button:hover {
+    background: alpha(__MING_ACCENT__, 0.18);
+}
+.ming-glance button:focus { box-shadow: inset 0 0 0 2px __MING_FOCUS_RING__; }
+.ming-desktop-dark .ming-glance { background: #202C28; border-color: #446358; color: #F3F8F5; }
+.ming-desktop-dark .ming-glance button { background: #31453D; color: #F3F8F5; }
+.ming-desktop-dark .ming-glance-clock, .ming-desktop-dark .ming-glance button.ming-glance-shortcut { color: #9EF0D6; }
+.ming-desktop-dark .ming-glance button.ming-glance-shortcut { background: #2B3934; }
+.ming-desktop-dark .ming-glance button:hover,
+.ming-desktop-dark .ming-glance button.ming-glance-shortcut:hover { background: #3C5249; }
+.ming-desktop-dark .ming-glance button:focus { box-shadow: inset 0 0 0 2px #9EF0D6; }
+.ming-desktop-dark .ming-glance-caption { color: #C7D9D0; }
 .clock-widget {
   border-radius: 14px;
   padding: 8px 12px;
@@ -2374,6 +2407,415 @@ class WallpaperCanvas(Gtk.DrawingArea):
         return False
 
 
+def load_glance_weather():
+    for path in (Path(__file__).with_name("ming-glance-weather.py"),
+                 Path("/usr/local/lib/ming-os/ming-glance-weather.py")):
+        if path.is_file():
+            spec = importlib.util.spec_from_file_location("ming_glance_weather", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+    return None
+
+
+def glance_geometry(width):
+    size = min(320, max(180, width - 32))
+    return max(0, width - size - 16), 8, size
+
+
+def glance_covers_tile(rect, x, y):
+    gx, gy, gw, gh = rect
+    return x < gx + gw and gx < x + TILE_W and y < gy + gh and gy < y + TILE_H
+
+
+def glance_safe_positions(width, height, rect, *, relocation=False):
+    # A visual-only relocation can use the original rightmost grid column on
+    # narrow screens, as long as an 8px edge gap and Dock gutter remain.
+    last_x = max(PAD_X, width - TILE_W - (8 if relocation else PAD_X))
+    last_y = max(PAD_Y, height - TILE_H - (76 if relocation else PAD_Y))
+    return [(x, y) for y in range(PAD_Y, last_y + 1, GRID_H)
+            for x in range(PAD_X, last_x + 1, GRID_W)
+            if not glance_covers_tile(rect, x, y)]
+
+
+def displayed_glance_layout(items, width, height, rect):
+    """Relocate obscured tiles visually; leave the saved layout untouched."""
+    positions = {}
+    obscured = []
+    occupied = []
+    for item in items:
+        x = int(item.get("x", PAD_X))
+        y = int(item.get("y", PAD_Y))
+        if glance_covers_tile(rect, x, y):
+            obscured.append((item.get("id"), x, y))
+        else:
+            occupied.append((x, y))
+    if not obscured:
+        return True, {}
+    available = glance_safe_positions(width, height, rect, relocation=True)
+    for item_id, x, y in obscured:
+        choices = [(cx, cy) for cx, cy in available if not any(
+            abs(cx - ox) < TILE_W and abs(cy - oy) < TILE_H for ox, oy in occupied
+        )]
+        if not choices:
+            # Preserve all desktop targets on tiny, completely filled layouts.
+            return False, {}
+        position = min(choices, key=lambda point: (
+            (point[0] - x) ** 2 + (point[1] - y) ** 2, point[1], point[0]))
+        positions[item_id] = position
+        occupied.append(position)
+    return True, positions
+
+
+def glance_drop_position(x, y, width, height, rect, fallback):
+    x, y = clamp_grid_position(x, y, width, height)
+    if rect is None or not glance_covers_tile(rect, x, y):
+        return x, y
+    available = glance_safe_positions(width, height, rect)
+    if not available:
+        return fallback
+    return min(available, key=lambda point: (
+        (point[0] - x) ** 2 + (point[1] - y) ** 2, point[1], point[0]))
+
+
+class DesktopGlance(Gtk.EventBox):
+    """A desktop child, not a floating window; applications cover it normally."""
+
+    def __init__(self, desktop):
+        super().__init__()
+        self.desktop = desktop
+        self.set_visible_window(False)
+        self.weather = load_glance_weather()
+        self.snapshot = None
+        self.dialog = None
+        self.location = None
+        self.point = None
+        self.weather_busy = False
+        self.weather_status = ""
+        self.weather_cached = True
+        self.generation = 0
+        self.refresh_after = 0
+        self.last_request = -60
+        root = Path(GLib.get_user_config_dir()) / "ming-os"
+        self.config = root / "weather-snapshot.json"
+        self.preferences = root / "weather.json"
+        self.weather_mode, self.weather_city = ("off", None)
+        if self.weather:
+            self.weather_mode, self.weather_city = self.weather.load_preferences(self.preferences)
+            if self.weather_mode != "off":
+                try:
+                    self.snapshot = self.weather.read_snapshot(self.config)
+                except (OSError, ValueError, TypeError):
+                    pass
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        card.get_style_context().add_class("ming-glance")
+        self.add(card)
+        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        card.pack_start(top, False, False, 0)
+        self.clock = Gtk.Label(xalign=0)
+        self.clock.get_style_context().add_class("ming-glance-clock")
+        top.pack_start(self.clock, False, False, 0)
+        self.day = Gtk.Label(xalign=0)
+        self.day.set_ellipsize(Pango.EllipsizeMode.END)
+        self.day.get_style_context().add_class("ming-glance-caption")
+        top.pack_start(self.day, True, True, 0)
+        # Group shortcut targets visually without shrinking the hit areas.
+        shortcuts = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        shortcuts.set_valign(Gtk.Align.CENTER)
+        top.pack_end(shortcuts, False, False, 0)
+        for label, icon, identifier in (
+            ("系统设置", "preferences-system-symbolic", "ming-settings.desktop"),
+            ("文件管理", "system-file-manager-symbolic", "ming-files.desktop"),
+            ("铭录截图与录屏", "camera-photo-symbolic", "ming-recorder.desktop"),
+        ):
+            button = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
+            button.get_style_context().add_class("ming-glance-shortcut")
+            button.set_tooltip_text(label)
+            button.get_accessible().set_name(label)
+            button.connect("clicked", lambda _button, app=identifier: self.launch_desktop_entry(app))
+            shortcuts.pack_start(button, False, False, 0)
+        self.weather_button = Gtk.Button()
+        self.weather_button.set_tooltip_text("设置联网天气")
+        self.weather_button.get_accessible().set_name("天气设置与更新")
+        self.weather_button.set_sensitive(self.weather is not None)
+        self.weather_button.connect("clicked", self.configure_weather)
+        weather_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.forecast = Gtk.Label(xalign=0)
+        self.forecast.set_ellipsize(Pango.EllipsizeMode.END)
+        self.forecast.set_width_chars(14)
+        self.forecast.get_style_context().add_class("ming-glance-caption")
+        weather_row.pack_start(Gtk.Image.new_from_icon_name("weather-few-clouds-symbolic", Gtk.IconSize.BUTTON), False, False, 0)
+        weather_row.pack_start(self.forecast, True, True, 0)
+        self.weather_button.add(weather_row)
+        card.pack_start(self.weather_button, False, False, 0)
+        self.update()
+        self.timer = GLib.timeout_add_seconds(12, self.update)
+        self.connect("destroy", self.stop)
+        if self.weather_mode != "off":
+            self.connect("map", self.weather_mapped)
+
+    def weather_mapped(self, *_):
+        if not self.location and self.point is None and not self.weather_status:
+            self.start_weather()
+
+    def launch_desktop_entry(self, identifier):
+        try:
+            entry = Gio.DesktopAppInfo.new(identifier)
+            if entry and entry.launch([], None):
+                return
+        except GLib.Error:
+            pass
+        self.desktop._show_context_error({"message": "此应用未安装，或者暂时无法启动。"})
+
+    def stop(self, *_args):
+        self.generation += 1
+        if self.location:
+            self.location.close()
+            self.location = None
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = None
+
+    def update(self):
+        now = datetime.datetime.now()
+        clock = now.strftime("%H:%M")
+        day = f'{now.month}月{now.day}日'
+        if self.clock.get_text() != clock:
+            self.clock.set_text(clock)
+        if self.day.get_text() != day:
+            self.day.set_text(day)
+            self.day.set_tooltip_text(day)
+        self.update_weather()
+        self.maybe_fetch_weather()
+        return True
+
+    def update_weather(self):
+        details = self.weather_status or "天气 · 设置联网天气"
+        if self.snapshot:
+            stamp = datetime.datetime.fromtimestamp(self.snapshot["observed_at"]).strftime("%m-%d %H:%M")
+            details = self.snapshot["source"] + " · 观测于 " + stamp
+            if self.weather_status:
+                details += "\n" + self.weather_status
+        self.weather_button.set_tooltip_text(details)
+        forecast = (self.weather.weather_text(self.snapshot, status=self.weather_status,
+                                              cached=self.weather_cached)
+                    if self.weather else "天气组件未安装")
+        # Keep freshness and temperature before the part that can be
+        # ellipsized. Preserve the complete, stable screen-reader wording.
+        visible = (self.weather.weather_text(self.snapshot, status=self.weather_status,
+                                             cached=self.weather_cached, temperature_first=True)
+                   if self.weather and self.snapshot else forecast)
+        if self.forecast.get_text() != visible:
+            self.forecast.set_text(visible)
+        accessible = self.weather_button.get_accessible()
+        name = "天气设置与更新：" + forecast
+        if accessible.get_name() != name:
+            accessible.set_name(name)
+
+    def start_weather(self):
+        if self.weather_mode == "city":
+            self.position_changed(self.weather.CITIES[self.weather_city])
+        elif self.weather_mode == "auto":
+            self.weather_status = "正在获取大致位置…"
+            self.location = self.weather.DesktopLocation(self.position_changed, self.location_failed)
+            parent = ""
+            window = self.desktop.get_window()
+            try:
+                gi.require_version("GdkX11", "3.0")
+                from gi.repository import GdkX11
+                if isinstance(window, GdkX11.X11Window):
+                    parent = f"x11:{window.get_xid():x}"
+            except (ImportError, ValueError):
+                pass
+            self.location.start(parent)
+            self.update_weather()
+
+    def location_failed(self, message):
+        self.generation += 1
+        self.location = None
+        self.point = None
+        self.weather_cached = True
+        self.weather_status = message + " · 点击设置"
+        self.update_weather()
+
+    def position_changed(self, point):
+        point = self.weather.coarse_point(*point)
+        if point == self.point:
+            return
+        self.generation += 1
+        self.point = point
+        self.weather_cached = True
+        self.weather_status = "正在更新附近天气…"
+        self.refresh_after = 0
+        self.update_weather()
+        self.maybe_fetch_weather()
+
+    def maybe_fetch_weather(self):
+        now = time.monotonic()
+        if (self.weather_busy or self.weather_mode == "off" or self.point is None
+                or now < self.refresh_after or now - self.last_request < 60):
+            return
+        point, city, generation = self.point, self.weather_city, self.generation
+        self.weather_busy = True
+        self.last_request = now
+
+        def background():
+            observation, error = None, None
+            try:
+                observation = self.weather.fetch_observation(point, city)
+                if observation is None:
+                    error = "附近暂无观测数据"
+            except (OSError, ValueError, TypeError):
+                error = "天气暂时无法联网更新"
+            GLib.idle_add(self.finish_weather, generation, observation, error)
+
+        threading.Thread(target=background, name="ming-glance-weather", daemon=True).start()
+
+    def finish_weather(self, generation, observation, error):
+        self.weather_busy = False
+        if generation != self.generation:
+            return False
+        self.weather_status = error or ""
+        self.weather_cached = bool(error)
+        delay = self.weather.RETRY_SECONDS if error else self.weather.POLL_SECONDS
+        self.refresh_after = time.monotonic() + delay
+        if observation:
+            self.snapshot = observation
+            try:
+                self.weather.save_json(self.config, observation)
+            except OSError:
+                self.weather_status = "观测已更新，但无法保存离线缓存"
+        self.update_weather()
+        return False
+
+    def save_weather_mode(self, mode, city):
+        current = (self.weather_mode, self.weather_city)
+        if (mode, city) != current:
+            self.weather.save_json(self.preferences, {"mode": mode, "city": city})
+            self.generation += 1
+            if self.location:
+                self.location.close()
+                self.location = None
+            self.point = None
+            self.snapshot = None
+            self.weather_mode, self.weather_city = mode, city
+            self.weather_status = ""
+            self.config.unlink(missing_ok=True)
+        elif mode == "auto" and self.location:
+            self.location.close()
+            self.location = None
+            self.point = None
+            self.generation += 1
+        if mode != "off":
+            self.refresh_after = 0
+            if mode == "city" and self.point is not None:
+                self.maybe_fetch_weather()
+            else:
+                self.start_weather()
+        self.update_weather()
+
+    def request_system_location_opt_in(self, settings, owner):
+        # Changes the standard per-user system switch only after a distinct,
+        # affirmative action. Never replace policy or enable on startup/save.
+        if settings is None or not settings.is_writable("enabled"):
+            return False
+        if settings.get_boolean("enabled"):
+            return True
+        confirm = Gtk.MessageDialog(
+            transient_for=owner, modal=True, message_type=Gtk.MessageType.QUESTION,
+            buttons=Gtk.ButtonsType.NONE, text="开启系统定位？",
+        )
+        confirm.format_secondary_text(
+            "此开关也会影响其他有权使用系统定位的应用。"
+            "若不想开启，可继续使用固定城市。"
+        )
+        confirm.add_button("取消", Gtk.ResponseType.CANCEL)
+        confirm.add_button("开启系统定位", Gtk.ResponseType.OK)
+        confirm.set_default_response(Gtk.ResponseType.CANCEL)
+        try:
+            if confirm.run() != Gtk.ResponseType.OK:
+                return False
+            if not settings.is_writable("enabled"):
+                return False
+            return settings.set_boolean("enabled", True) and settings.get_boolean("enabled")
+        finally:
+            confirm.destroy()
+
+    def configure_weather(self, *_args):
+        if not self.weather or self.dialog:
+            return
+        dialog = Gtk.Dialog(title="联网天气", transient_for=self.desktop, modal=True)
+        self.dialog = dialog
+        dialog.add_button("取消", Gtk.ResponseType.CANCEL)
+        dialog.add_button("保存并更新", Gtk.ResponseType.OK)
+        dialog.set_default_response(Gtk.ResponseType.OK)
+        box = dialog.get_content_area()
+        box.set_spacing(10)
+        box.set_border_width(16)
+        description = Gtk.Label(label="开启后每小时更新附近观测站。自动定位沿用系统权限；只向 aviationweather.gov 发送大致天气查询区域，不发送精准位置或账户。也可以固定一个城市。", xalign=0)
+        description.set_line_wrap(True)
+        description.set_max_width_chars(32)
+        box.pack_start(description, False, False, 0)
+        mode = Gtk.ComboBoxText()
+        mode.get_accessible().set_name("天气定位方式")
+        for key, label in (("off", "关闭联网天气"), ("auto", "使用系统大致位置"), ("city", "固定城市")):
+            mode.append(key, label)
+        mode.set_active_id(self.weather_mode)
+        box.pack_start(mode, False, False, 0)
+        city = Gtk.ComboBoxText()
+        city.get_accessible().set_name("固定城市")
+        city.append("", "请选择城市")
+        for option in self.weather.CITIES:
+            city.append(option, option)
+        city.set_active_id(self.weather_city or "")
+        box.pack_start(city, False, False, 0)
+        scope = Gio.SettingsSchemaSource.get_default()
+        schema = scope.lookup("org.gnome.system.location", True) if scope else None
+        location_setting = Gio.Settings.new_full(schema, None, None) if schema and schema.has_key("enabled") else None
+        location_toggle = Gtk.Button(label="开启系统定位…")
+        location_toggle.set_no_show_all(True)
+        box.pack_start(location_toggle, False, False, 0)
+
+        def update_mode(*_args):
+            selected = mode.get_active_id()
+            city.set_sensitive(selected == "city")
+            offered = (selected == "auto" and location_setting is not None
+                       and location_setting.is_writable("enabled")
+                       and not location_setting.get_boolean("enabled"))
+            location_toggle.set_visible(offered)
+
+        mode.connect("changed", update_mode)
+        status = Gtk.Label(label=self.weather_status, xalign=0)
+        status.set_line_wrap(True)
+        status.set_max_width_chars(32)
+        box.pack_start(status, False, False, 0)
+
+        def enable_location(*_args):
+            if self.request_system_location_opt_in(location_setting, dialog):
+                status.set_text("系统定位已开启。点击「保存并更新」以启用自动天气。")
+            update_mode()
+
+        location_toggle.connect("clicked", enable_location)
+        dialog.show_all()
+        update_mode()
+        try:
+            while dialog.run() == Gtk.ResponseType.OK:
+                selected = mode.get_active_id()
+                chosen = city.get_active_id() if selected == "city" else None
+                if selected == "city" and not chosen:
+                    status.set_text("请先选择固定城市。")
+                    continue
+                try:
+                    self.save_weather_mode(selected, chosen)
+                except OSError:
+                    status.set_text("无法保存天气设置，请检查本地配置目录。")
+                    continue
+                break
+        finally:
+            self.dialog = None
+            dialog.destroy()
+
+
 class PhoneDesktop(Gtk.Window):
     def __init__(self):
         super().__init__(title="Ming 桌面")
@@ -2409,7 +2851,7 @@ class PhoneDesktop(Gtk.Window):
         self.resize(screen_w, screen_h)
         self.move(0, 0)
         self.connect("destroy", self.on_destroy)
-        # The taskbar owns system status controls; no floating status widget is created.
+        # The taskbar retains system controls; glance is only a desktop child.
         # Gtk.Fixed and transparent EventBox children can be no-window widgets
         # on the VirtualBox/Xrender path.  Receive root-window events as the
         # final, renderer-independent desktop input route.
@@ -2467,6 +2909,12 @@ class PhoneDesktop(Gtk.Window):
         self.layer_enforcement_pending = False
         self._context_menu = None
         self.last_context_result = None
+        self.glance = DesktopGlance(self)
+        self.glance.show_all()
+        self.glance.set_no_show_all(True)
+        self._glance_rect = None
+        self._glance_layout_key = None
+        self._glance_tile_positions = {}
         self.launch_feedback = LaunchFeedbackOverlay()
         self.launch_feedback.set_sensitive(False)
         self.connect("map-event", lambda *_args: self.enforce_desktop_layer())
@@ -2724,8 +3172,11 @@ class PhoneDesktop(Gtk.Window):
         fixed_window = self.fixed.get_window()
         if event_window is not None and event_window not in (root_window, fixed_window):
             return False
+        # Finish a drag already owned by the desktop even at a reserved edge.
+        if self.fixed_press_origin or self.fixed_touch_item:
+            return True
         x, y = self.fixed_event_coords(event)
-        for overlay in (self.launch_feedback,):
+        for overlay in (self.launch_feedback, self.glance):
             if not overlay.get_visible():
                 continue
             allocation = overlay.get_allocation()
@@ -2766,11 +3217,16 @@ class PhoneDesktop(Gtk.Window):
         preview = self.drag_positions.get(item.get("id"))
         if preview is not None:
             return preview
-        return int(item.get("x", PAD_X)), int(item.get("y", PAD_Y))
+        position = (int(item.get("x", PAD_X)), int(item.get("y", PAD_Y)))
+        return self._glance_tile_positions.get(item.get("id"), position)
+
+    def safe_drag_position(self, item, x, y):
+        screen = self.get_screen()
+        return glance_drop_position(x, y, screen.get_width(), screen.get_height(),
+                                    self._glance_rect, self.item_position(item))
 
     def preview_drag(self, item, x, y):
-        screen = self.get_screen()
-        x, y = clamp_grid_position(x, y, screen.get_width(), screen.get_height())
+        x, y = self.safe_drag_position(item, x, y)
         self.drag_positions[item.get("id")] = (x, y)
         tile = self.tiles.get(item.get("id"))
         if tile is not None:
@@ -3003,6 +3459,7 @@ class PhoneDesktop(Gtk.Window):
             self.fixed.remove(child)
         self.tiles = {}
         self.drag_positions = {}
+        self._glance_layout_key = None
         log(f"render desktop items={len(self.layout.get('items', []))} screen={screen_w}x{screen_h}")
         # Cairo remains the single visual source.  Transparent DesktopTile
         # widgets provide precise mouse/touch hit targets without painting a
@@ -3022,10 +3479,39 @@ class PhoneDesktop(Gtk.Window):
 
     def place_overlays(self):
         screen_w = max(320, self.get_screen().get_width())
+        screen_h = max(240, self.get_screen().get_height())
+        gx, gy, glance_w = glance_geometry(screen_w)
+        self.glance.set_size_request(glance_w, -1)
+        # Use the measured GTK minimum (font scaling can enlarge the card).
+        # Also reserve the original first-row gutter before the first map.
+        content = self.glance.get_child()
+        _minimum, preferred_h = content.get_preferred_height()
+        layout_h = max(PAD_Y - gy, preferred_h)
+        # An allocated size is authoritative if CSS previously enlarged it.
+        if self.glance.get_visible():
+            layout_h = max(layout_h, self.glance.get_allocated_height())
+        reserved = gx, gy, glance_w, layout_h
+        key = (screen_w, screen_h, reserved)
+        if key != self._glance_layout_key:
+            self._glance_layout_key = key
+            visible, positions = displayed_glance_layout(
+                self.layout.get("items", []), screen_w, screen_h, reserved)
+            self._glance_tile_positions = positions
+            self._glance_rect = reserved if visible else None
+            self.glance.set_visible(visible)
+            for item in self.layout.get("items", []):
+                tile = self.tiles.get(item.get("id"))
+                if tile is not None:
+                    self.fixed.move(tile, *self.item_position(item))
+            self.fixed.queue_draw()
+        if self.glance.get_parent() is None:
+            self.fixed.put(self.glance, gx, gy)
+        else:
+            self.fixed.move(self.glance, gx, gy)
         feedback_w = 340 if screen_w >= 900 else 250
         self.launch_feedback.set_size_request(feedback_w, 84)
         feedback_x = max(20, int((screen_w - feedback_w) / 2))
-        feedback_y = CLOCK_MARGIN_Y if screen_w >= 760 else CLOCK_MARGIN_Y + 150
+        feedback_y = CLOCK_MARGIN_Y if screen_w >= 1024 else CLOCK_MARGIN_Y + 150
         if self.launch_feedback.get_parent() is None:
             self.fixed.put(self.launch_feedback, feedback_x, feedback_y)
         else:
@@ -3073,8 +3559,7 @@ class PhoneDesktop(Gtk.Window):
         return best
 
     def finish_drag(self, item, x, y):
-        screen = self.get_screen()
-        x, y = clamp_grid_position(x, y, screen.get_width(), screen.get_height())
+        x, y = self.safe_drag_position(item, x, y)
         target = self.find_drop_target(item, x, y)
         if target and item.get("type") == "app":
             self.create_or_merge_folder(item, target)
@@ -3112,9 +3597,10 @@ class PhoneDesktop(Gtk.Window):
             self.show_folder(item)
             return
         origin_x, origin_y = self.window_origin
+        item_x, item_y = self.item_position(item)
         source_rect = {
-            "x": origin_x + int(item.get("x", PAD_X)),
-            "y": origin_y + int(item.get("y", PAD_Y)),
+            "x": origin_x + item_x,
+            "y": origin_y + item_y,
             "width": TILE_W,
             "height": TILE_H,
         }

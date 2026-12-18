@@ -43,6 +43,7 @@ readonly REQUIRED_DESKTOP_RUNTIME_PACKAGES=(
     pipewire-alsa
     gstreamer1.0-pipewire
     xdg-desktop-portal
+    geoclue-2.0
     gstreamer1.0-plugins-base
     gstreamer1.0-plugins-good
     ffmpeg

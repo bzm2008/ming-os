@@ -328,7 +328,7 @@ install_ming_shell_components() {
     mkdir -p "${lib_dir}" /usr/local/bin /usr/local/sbin /etc/udev/rules.d \
         "/home/${MING_USER}/.local/share/applications"
     install -d -o root -g root -m 0700 /var/cache/ming-os/store /run/ming-store-control
-    for asset in ming-ui-tokens.py ming-session-profile.py ming-shell-common.py ming-notifications.py ming-device-control.py ming-audio-session.py ming-hardware-status.py ming-storage-status.py ming-appearance-control.py ming-app-drawer.py ming-taskbar.py ming-launch.py ming-package-installer.py ming-appimage-installer.py ming-wine-installer.py ming-android-runtime.py ming-toolbox.py ming-store.py ming-store-core.py ming-store-control.py ming_argparse.py; do
+    for asset in ming-glance-weather.py ming-ui-tokens.py ming-session-profile.py ming-shell-common.py ming-notifications.py ming-device-control.py ming-audio-session.py ming-hardware-status.py ming-storage-status.py ming-appearance-control.py ming-app-drawer.py ming-taskbar.py ming-launch.py ming-package-installer.py ming-appimage-installer.py ming-wine-installer.py ming-android-runtime.py ming-toolbox.py ming-store.py ming-store-core.py ming-store-control.py ming_argparse.py; do
         if [[ ! -s "${asset_dir}/${asset}" ]]; then
             echo "ERROR: missing Ming shell asset: ${asset}" >&2
             return 1
@@ -426,6 +426,7 @@ install_ming_shell_components() {
     install -m 0644 "${asset_dir}/ming_argparse.py" /usr/local/sbin/ming_argparse.py
     install -m 0755 "${asset_dir}/ming-notifications.py" /usr/local/bin/ming-notifications
     install -m 0644 "${asset_dir}/ming-ui-tokens.py" "${lib_dir}/ming-ui-tokens.py"
+    install -m 0644 "${asset_dir}/ming-glance-weather.py" "${lib_dir}/ming-glance-weather.py"
     install -m 0755 "${asset_dir}/ming-session-profile.py" /usr/local/bin/ming-session-profile
     install -m 0755 "${asset_dir}/ming-device-control.py" /usr/local/bin/ming-device-control
     install -m 0755 "${asset_dir}/ming-audio-session.py" /usr/local/bin/ming-audio-session
