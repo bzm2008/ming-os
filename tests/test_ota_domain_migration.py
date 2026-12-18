@@ -35,6 +35,7 @@ def cli(tmp_path):
     shell = OTA.read_text(encoding="utf-8").split(
         "cat > /usr/local/bin/ming-update << 'OTACLI'\n", 1
     )[1].split("\nOTACLI\n", 1)[0]
+    shell = shell.replace("/usr/lib/ming-os/ming_ota_mirrors.py", str(OTA.parents[1] / "assets/ming_ota_mirrors.py"))
     shell = shell.replace("/etc/ming-update", str(tmp_path / "config"))
     shell = shell.replace("/var/cache/ming-update", str(tmp_path / "cache"))
     shell = shell.replace("${HOME}/.config/ming-update", str(tmp_path / "config"))
@@ -81,6 +82,27 @@ wget() {
     while [[ "${1:-}" != -O ]]; do shift; done
     target="$2"
     printf '%s\n' "${url##*/}" >> "${MING_OTA_FIXTURE}/downloads"
+    if [[ -n "${MING_OTA_TEST_TRANSFER:-}" ]]; then
+        if [[ "${url}" == */primary.iso ]]; then
+            case "${MING_OTA_TEST_PREFIX:-corrupt}" in
+                corrupt) printf '%s' 'Xing system ' >"${target}" ;;
+                valid) printf '%s' 'Ming system ' >"${target}" ;;
+                empty) : >"${target}" ;;
+            esac
+            return 4
+        fi
+        local offset=0 attempt
+        [[ ! -f "${target}" ]] || offset=$(stat -c '%s' -- "${target}")
+        printf '%s\n' "${offset}" >> "${MING_OTA_FIXTURE}/offsets"
+        attempt=$(wc -l < "${MING_OTA_FIXTURE}/offsets")
+        [[ "${MING_OTA_TEST_TRANSFER}" != network ]] || return 4
+        tail -c "+$((offset + 1))" "${MING_OTA_FIXTURE}/payload" >>"${target}"
+        case "${MING_OTA_TEST_TRANSFER}" in
+            hash-always) printf 'Xing system OTA test image\n' >"${target}" ;;
+            size-once) [[ "${attempt}" -ne 1 ]] || printf extra >>"${target}" ;;
+        esac
+        return 0
+    fi
     if [[ "${url}" == */primary.iso ]]; then
         printf '%s' 'Ming system ' >"${target}"
         return 4
@@ -162,6 +184,67 @@ def test_interrupted_download_retries_only_identical_release(cli, tmp_path, mism
         assert (tmp_path / "downloads").read_text().splitlines() == ["primary.iso", "backup.iso"]
 
 
+@pytest.mark.parametrize("mismatch", [
+    {"version": "27.0.1"}, {"build_id": "different"},
+    {"size": len(PAYLOAD) + 1}, {"checksum": "0" * 64},
+])
+def test_download_skips_mismatched_source_and_reaches_production(cli, tmp_path, mismatch):
+    write_source(tmp_path, "gitee", manifest())
+    write_source(tmp_path, "github", manifest(
+        download_url="https://downloads.sca-hub.cn/wrong-release.iso", **mismatch,
+    ))
+    write_source(tmp_path, "production", manifest(
+        download_url="https://downloads.sca-hub.cn/backup.iso",
+    ))
+    assert cli("check").returncode == 0
+    result = cli("download")
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "requests").read_text().splitlines() == list(SOURCES)
+    assert (tmp_path / "downloads").read_text().splitlines() == ["primary.iso", "backup.iso"]
+    state = json.loads((tmp_path / "config/state.json").read_text())
+    assert state["source"] == "production"
+    assert state["checksum"] == DIGEST
+    assert state["download_url"] == "https://downloads.sca-hub.cn/backup.iso"
+    assert (tmp_path / "cache/ming-os-27.0.0.iso").read_bytes() == PAYLOAD
+
+
+@pytest.mark.parametrize(("prefix", "transfer", "offsets", "success"), [
+    ("corrupt", "hash-once", [12, 0], True),
+    ("valid", "size-once", [12, 0], True),
+    ("corrupt", "hash-always", [12, 0], False),
+    ("empty", "hash-always", [0], False),
+    ("valid", "network", [12], False),
+    ("valid", "hash-once", [12], True),
+])
+def test_production_retries_validation_failure_only_with_resume_prefix(
+    cli, tmp_path, prefix, transfer, offsets, success,
+):
+    write_source(tmp_path, "gitee", manifest())
+    write_source(tmp_path, "production", manifest(
+        download_url="https://downloads.sca-hub.cn/backup.iso",
+    ))
+    assert cli("check").returncode == 0
+    result = cli("download", MING_OTA_TEST_PREFIX=prefix, MING_OTA_TEST_TRANSFER=transfer)
+    assert [int(value) for value in (tmp_path / "offsets").read_text().splitlines()] == offsets
+    assert (tmp_path / "requests").read_text().splitlines() == list(SOURCES)
+    assert (tmp_path / "downloads").read_text().splitlines() == ["primary.iso"] + ["backup.iso"] * len(offsets)
+    state_path = tmp_path / "config/state.json"
+    iso_path = tmp_path / "cache/ming-os-27.0.0.iso"
+    if success:
+        assert result.returncode == 0, result.stderr
+        state = json.loads(state_path.read_text())
+        assert state["source"] == "production"
+        assert state["checksum"] == DIGEST
+        assert state["download_url"] == "https://downloads.sca-hub.cn/backup.iso"
+        assert iso_path.read_bytes() == PAYLOAD
+    else:
+        assert result.returncode != 0
+        assert not state_path.exists()
+        assert not iso_path.exists()
+        if transfer != "network":
+            assert not list((tmp_path / "cache").glob("*.tmp"))
+
+
 def test_mirror_priority_uses_real_minisign_verification(cli, tmp_path):
     if not shutil.which("minisign"):
         pytest.skip("minisign required")
@@ -193,3 +276,22 @@ def test_mirror_priority_uses_real_minisign_verification(cli, tmp_path):
     assert (tmp_path / "requests").read_text().splitlines() == ["gitee", "github"]
     assert "签名验证失败" in result.stderr
     assert json.loads(cli("status", "--json").stdout)["source"] == "github"
+
+
+def test_signed_mirror_resumes_without_another_manifest(cli, tmp_path):
+    write_source(tmp_path, 'gitee', manifest(download_mirrors=['https://downloads.sca-hub.cn/backup.iso']))
+    assert cli('check').returncode == 0
+    result = cli('download')
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / 'requests').read_text().splitlines() == ['gitee']
+    assert (tmp_path / 'downloads').read_text().splitlines() == ['primary.iso', 'backup.iso']
+    assert json.loads((tmp_path / 'config/state.json').read_text())['download_url'].endswith('/backup.iso')
+
+
+def test_github_iso_is_accepted_only_for_official_release(cli, tmp_path):
+    url = 'https://github.com/bzm2008/ming-os/releases/download/ota-2700/ming-os-27.0.0.iso'
+    write_source(tmp_path, 'gitee', manifest(download_url=url.replace('bzm2008', 'other')))
+    write_source(tmp_path, 'github', manifest(download_url=url))
+    result = cli('check')
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / 'requests').read_text().splitlines() == ['gitee', 'github']
