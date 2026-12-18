@@ -2449,6 +2449,70 @@ def configure_store_renderer(environ=None):
         environ.setdefault("GSK_RENDERER", "cairo")
 
 
+def _prepare_x11_store_window_background(window):
+    """Paint the native Store surface with its canvas color before X11 maps it."""
+    try:
+        import ctypes
+        import gi
+        gi.require_version("GdkX11", "4.0")
+        from gi.repository import GdkX11
+        display = window.get_display()
+        if (not isinstance(display, GdkX11.X11Display) or display.is_composited()
+                or not window.has_css_class("ming-store")):
+            return False
+        found, canvas = window.get_style_context().lookup_color("canvas")
+        if not found:
+            return False
+
+        class XColor(ctypes.Structure):
+            _fields_ = (("pixel", ctypes.c_ulong), ("red", ctypes.c_ushort),
+                        ("green", ctypes.c_ushort), ("blue", ctypes.c_ushort),
+                        ("flags", ctypes.c_char), ("pad", ctypes.c_char))
+
+        x11 = ctypes.CDLL("libX11.so.6")
+        display_pointer = ctypes.c_void_p
+        xid_type = ctypes.c_ulong
+        signatures = (
+            ("XOpenDisplay", display_pointer, (ctypes.c_char_p,)),
+            ("XDefaultScreen", ctypes.c_int, (display_pointer,)),
+            ("XDefaultColormap", xid_type, (display_pointer, ctypes.c_int)),
+            ("XAllocColor", ctypes.c_int, (display_pointer, xid_type, ctypes.POINTER(XColor))),
+            ("XSetWindowBackground", ctypes.c_int, (display_pointer, xid_type, xid_type)),
+            ("XSync", ctypes.c_int, (display_pointer, ctypes.c_int)),
+            ("XCloseDisplay", ctypes.c_int, (display_pointer,)),
+        )
+        for name, result, arguments in signatures:
+            fn = getattr(x11, name)
+            fn.restype, fn.argtypes = result, arguments
+        # Cairo has not submitted its first frame when XFWM maps this window.
+        # Give the actual X drawable its existing CSS canvas, not an overlay.
+        window.realize()
+        surface = window.get_surface()
+        xid = surface.get_xid() if isinstance(surface, GdkX11.X11Surface) else 0
+        if not xid:
+            return False
+        # Flush GTK's window creation before opening a second X connection.
+        display.sync()
+        conn = x11.XOpenDisplay(display.get_name().encode())
+        if not conn:
+            return False
+        try:
+            colormap = x11.XDefaultColormap(conn, x11.XDefaultScreen(conn))
+            color = XColor(0, *(round(component * 65535)
+                               for component in (canvas.red, canvas.green, canvas.blue)),
+                           b"\x07", b"\x00")
+            if not x11.XAllocColor(conn, colormap, ctypes.byref(color)):
+                return False
+            x11.XSetWindowBackground(conn, xid, color.pixel)
+            x11.XSync(conn, 0)
+            return True
+        finally:
+            x11.XCloseDisplay(conn)
+    except (AttributeError, ImportError, OSError, TypeError, ValueError):
+        # With no native X11 helper, let GTK present normally.
+        return False
+
+
 def run_gui(initial_query="", local_deb=None):
     configure_store_renderer()
     status = gtk_dependency_status()
@@ -2474,6 +2538,7 @@ def run_gui(initial_query="", local_deb=None):
             window = Adw.ApplicationWindow(application=app)
             window.set_title(APP_NAME)
             window.set_content(Gtk.Label(label="商店暂不可用：%s" % exc, wrap=True))
+        _prepare_x11_store_window_background(window)
         window.present()
 
     application.connect("activate", activate)

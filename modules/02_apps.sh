@@ -45,6 +45,7 @@ readonly REQUIRED_DESKTOP_RUNTIME_PACKAGES=(
     gstreamer1.0-pipewire
     xdg-desktop-portal
     xdg-desktop-portal-gtk
+    geoclue-2.0
     xfce4-screenshooter
     gstreamer1.0-plugins-base
     gstreamer1.0-plugins-good
