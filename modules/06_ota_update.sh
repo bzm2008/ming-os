@@ -72,6 +72,9 @@ deploy_ota_bundle_engine() {
     fi
     install -d -o root -g root -m 0755 /usr/lib/ming-os
     install -o root -g root -m 0755 "${source}" /usr/lib/ming-os/ming-ota-bundle.py
+    install -o root -g root -m 0644 /tmp/ming-build/assets/ming_ota_mirrors.py \
+        /usr/lib/ming-os/ming_ota_mirrors.py || return 1
+    python3 -m py_compile /usr/lib/ming-os/ming_ota_mirrors.py || return 1
     python3 -m py_compile /usr/lib/ming-os/ming-ota-bundle.py
 }
 
@@ -1048,10 +1051,8 @@ ota_sources() {
     printf 'production %s\n' "${production}"
 }
 
-ota_download_url_is_trusted() {
-    local url="$1"
-    [[ ( "${url}" == "${UPDATE_SERVER}/"* || "${url}" == "${DOWNLOAD_SERVER}/"* ) &&
-       ! "${url}" =~ [[:space:]] && "${url}" != *'@'* && "${url}" != *'#'* ]]
+ota_download_candidates() {
+    python3 -I /usr/lib/ming-os/ming_ota_mirrors.py list "$1"
 }
 
 ota_manifest_has_update() {
@@ -1064,7 +1065,7 @@ ota_manifest_ready() {
 }
 
 read_ota_source() {
-    local url="$1" target="$2" channel version build_id ready available type size filename download_url
+    local url="$1" target="$2" channel version build_id ready available type size filename
     # Only HTTPS redirects are permitted for discovery. GitHub Release assets
     # redirect to its asset host. ISO downloads use a separate strict policy.
     if ! curl --disable -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-redirs 3 \
@@ -1099,13 +1100,12 @@ read_ota_source() {
     validate_update_route "$(current_version)" "${version}" "$(current_build_id)" "${build_id}" || return 1
     type="$(jq -r '.update_type // "major"' "${target}")"
     if [[ "${type}" == major ]]; then
-        download_url="$(jq -r '.download_url // .url // ""' "${target}")"
         filename="$(jq -r '.filename // .iso_name // empty' "${target}")"
         filename=${filename:-ming-os-${version}.iso}
         size="$(jq -r '.size // 0' "${target}")"
         [[ "${build_id}" =~ ^[a-zA-Z0-9._-]{1,160}$ &&
            "${filename}" =~ ^ming-os-[a-zA-Z0-9._-]+\.iso$ &&
-           "${size}" =~ ^[1-9][0-9]{0,12}$ ]] && ota_download_url_is_trusted "${download_url}" || return 1
+           "${size}" =~ ^[1-9][0-9]{0,12}$ ]] && ota_download_candidates "${target}" >/dev/null || return 1
     else
         local package
         jq -e '(.patch_script_url // "") == "" and
@@ -1330,6 +1330,36 @@ download_ota_iso() {
     fi
 }
 
+download_manifest_iso() {
+    local manifest_path="$1" target="$2" size="$3" digest="$4" tries="$5"
+    local candidates entry
+    candidates="$(ota_download_candidates "${manifest_path}")" || return 1
+    while IFS= read -r entry; do
+        case "${entry}" in
+            github_parts|https://github.com/*)
+                python3 -I /usr/lib/ming-os/ming_ota_mirrors.py get \
+                    "${manifest_path}" "${entry}" "${target}" || continue
+                if [[ "$(stat -c '%s' -- "${target}")" != "${size}" ||
+                      "$(sha256sum -- "${target}" | awk '{print $1}')" != "${digest,,}" ]]; then
+                    rm -f -- "${target}"
+                    continue
+                fi
+                if [[ "${entry}" == github_parts ]]; then
+                    entry="$(jq -r '.github_parts[0].url' "${manifest_path}")"
+                fi
+                ;;
+            "${UPDATE_SERVER}/"*|"${DOWNLOAD_SERVER}/"*)
+                download_ota_iso "${entry}" "${target}" "${size}" "${digest}" "${tries}" || continue
+                ;;
+            *) return 1 ;;
+        esac
+        # Return only the signed URL, never a short-lived CDN redirect.
+        downloaded_url="${entry}"
+        return 0
+    done <<< "${candidates}"
+    return 1
+}
+
 download_update() (
     log_step "下载更新"
     init_config
@@ -1374,9 +1404,8 @@ download_update() (
         return 1
     fi
 
-    local info url version build_id checksum expected_size iso_name safe_iso_name iso_file tmp_file retries
+    local info version build_id checksum expected_size iso_name safe_iso_name iso_file tmp_file retries
     info=$(cat "${manifest}")
-    url=$(printf '%s' "${info}" | jq -r '.download_url // .url // ""')
     version=$(printf '%s' "${info}" | jq -r '.version // .latest_version // "unknown"')
     build_id=$(printf '%s' "${info}" | jq -r '.build_id // ""')
     checksum=$(printf '%s' "${info}" | jq -r '.checksum // .sha256 // ""')
@@ -1403,7 +1432,7 @@ download_update() (
         fi
     fi
 
-    if ! ota_download_url_is_trusted "${url}"; then
+    if ! ota_download_candidates "${manifest}" >/dev/null; then
         log_error "OTA 下载地址不是受信任的 Ming OS HTTPS 地址。"
         return 1
     fi
@@ -1421,10 +1450,10 @@ download_update() (
     retries=$(get_config '.download_retries')
     [[ "${retries}" =~ ^[0-9]+$ ]] || retries=3
 
-    local identity sources candidate_source candidate_manifest_url candidate_url candidate downloaded=false
+    local identity sources candidate_source candidate_manifest_url downloaded_url candidate downloaded=false
     log_info "正在下载 ${version}"
     rm -f -- "${iso_file}"
-    if ! download_ota_iso "${url}" "${tmp_file}" "${expected_size}" "${checksum}" "${retries}"; then
+    if ! download_manifest_iso "${manifest}" "${tmp_file}" "${expected_size}" "${checksum}" "${retries}"; then
         identity="$(manifest_apply_identity "${manifest}")" || return 1
         sources="$(ota_sources)" || return 1
         candidate="$(mktemp)" || return 1
@@ -1446,11 +1475,9 @@ download_update() (
                 log_error "备用来源的更新内容已变化，请重新检查更新。"
                 return 1
             fi
-            candidate_url="$(jq -r '.download_url // .url // ""' "${candidate}")"
             log_info "尝试从 ${candidate_source} 继续下载。"
-            if download_ota_iso "${candidate_url}" "${tmp_file}" "${expected_size}" "${checksum}" "${retries}"; then
+            if download_manifest_iso "${candidate}" "${tmp_file}" "${expected_size}" "${checksum}" "${retries}"; then
                 source="${candidate_source}"
-                url="${candidate_url}"
                 downloaded=true
                 break
             fi
@@ -1472,7 +1499,7 @@ download_update() (
         return 1
     }
     if ! jq -n --arg version "${version}" --arg build_id "${build_id}" \
-        --arg iso_path "${iso_file}" --arg download_url "${url}" --arg checksum "${checksum}" \
+        --arg iso_path "${iso_file}" --arg download_url "${downloaded_url}" --arg checksum "${checksum}" \
         --arg source "${source}" --arg download_time "$(date -Iseconds)" \
         '{status: "downloaded", version: $version, build_id: $build_id, iso_path: $iso_path,
           download_url: $download_url, checksum: $checksum, source: $source, download_time: $download_time}' > "${state_tmp}"; then

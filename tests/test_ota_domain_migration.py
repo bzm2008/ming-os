@@ -35,6 +35,7 @@ def cli(tmp_path):
     shell = OTA.read_text(encoding="utf-8").split(
         "cat > /usr/local/bin/ming-update << 'OTACLI'\n", 1
     )[1].split("\nOTACLI\n", 1)[0]
+    shell = shell.replace("/usr/lib/ming-os/ming_ota_mirrors.py", str(OTA.parents[1] / "assets/ming_ota_mirrors.py"))
     shell = shell.replace("/etc/ming-update", str(tmp_path / "config"))
     shell = shell.replace("/var/cache/ming-update", str(tmp_path / "cache"))
     shell = shell.replace("${HOME}/.config/ming-update", str(tmp_path / "config"))
@@ -193,3 +194,22 @@ def test_mirror_priority_uses_real_minisign_verification(cli, tmp_path):
     assert (tmp_path / "requests").read_text().splitlines() == ["gitee", "github"]
     assert "签名验证失败" in result.stderr
     assert json.loads(cli("status", "--json").stdout)["source"] == "github"
+
+
+def test_signed_mirror_resumes_without_another_manifest(cli, tmp_path):
+    write_source(tmp_path, 'gitee', manifest(download_mirrors=['https://downloads.sca-hub.cn/backup.iso']))
+    assert cli('check').returncode == 0
+    result = cli('download')
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / 'requests').read_text().splitlines() == ['gitee']
+    assert (tmp_path / 'downloads').read_text().splitlines() == ['primary.iso', 'backup.iso']
+    assert json.loads((tmp_path / 'config/state.json').read_text())['download_url'].endswith('/backup.iso')
+
+
+def test_github_iso_is_accepted_only_for_official_release(cli, tmp_path):
+    url = 'https://github.com/bzm2008/ming-os/releases/download/ota-2700/ming-os-27.0.0.iso'
+    write_source(tmp_path, 'gitee', manifest(download_url=url.replace('bzm2008', 'other')))
+    write_source(tmp_path, 'github', manifest(download_url=url))
+    result = cli('check')
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / 'requests').read_text().splitlines() == ['gitee', 'github']
