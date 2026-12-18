@@ -442,9 +442,24 @@ jobs:
             sleep 1
           done
           grep -Fxq REFERENCE_TRACE_HEADER_READY /run/wifiqa-polkit-headers.log || { echo REFERENCE_TRACE_UNAVAILABLE; exit 1; }
+          # No interaction flag: this reads authorization state and never opens or approves a prompt.
+          command -v pkcheck >/dev/null
+          trace_status=0
+          pkcheck --action-id org.freedesktop.NetworkManager.settings.modify.system --process "$$" >/dev/null 2>&1 || trace_status=$?
+          [[ "$trace_status" == 0 || "$trace_status" == 1 ]] || { echo REFERENCE_TRACE_CONTROL_PKCHECK_FAILED; exit 1; }
+          for i in {1..10}; do
+            grep -Eq '^REFERENCE_TRACE_HEADER [0-9]+\.[0-9]+ CheckAuthorization ' /run/wifiqa-polkit-headers.log && break
+            sleep 1
+          done
+          if ! grep -Eq '^REFERENCE_TRACE_HEADER [0-9]+\.[0-9]+ CheckAuthorization ' /run/wifiqa-polkit-headers.log; then
+            echo REFERENCE_TRACE_NO_POSITIVE_CONTROL
+            exit 1
+          fi
+          echo REFERENCE_TRACE_POSITIVE_CONTROL_PASSED
           systemctl start lightdm
           limit=$((SECONDS+320))
           while [[ ! -r /var/tmp/wifi-ref/session.exit ]] && ((SECONDS<limit)); do sleep 3; done
+          grep -Ex 'REFERENCE_TRACE_HEADER_READY|REFERENCE_TRACE_HEADER [0-9]+\.[0-9]+ (RegisterAuthenticationAgent|RegisterAuthenticationAgentWithOptions|CheckAuthorization|BeginAuthentication) (nmcli|lxpolkit|polkitd|NetworkManager|unknown|-) (nmcli|lxpolkit|polkitd|NetworkManager|unknown|-)' /run/wifiqa-polkit-headers.log || true
           echo REFERENCE_SESSIONS
           loginctl list-sessions --no-legend || true
           if [[ -r /var/tmp/wifi-ref/session.log ]]; then
