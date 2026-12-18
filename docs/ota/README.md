@@ -35,14 +35,26 @@ The stable updater reads the first applicable, ready, Minisign-verified
 2. [GitHub stable.json](https://github.com/bzm2008/ming-os/releases/download/ming-os-ota-stable/stable.json)
 3. [Production system OTA API](https://ming.sca-hub.cn/api/onion-update/check)
 
-Gitee carries signed metadata and the official installation link. Its
-[standard release attachment quota](https://help.gitee.com/repository/release/create)
-is 100 MB per file and 1 GB per repository. Every new
-stable manifest includes `github_parts` in download order and a complete
-production ISO URL in `download_url`. The client tries the GitHub bytes first,
-then the production URL, then any additional signed `download_mirrors` URLs.
-The latter must be strings on the same allowed hosts. Old clients can still
-read the production URL. A production-only manifest remains supported.
+The signed `gitee_parts` array lists sequential ISO segments on the Gitee
+releases of `bai-sca/ming-os-updates`, `bai-sca/ming-os-updates-2` and
+`bai-sca/ming-os-updates-3`. One tag and one global `.part001` numbering
+sequence span the repositories. Only the originating repository's attachment
+redirect and the matching `foruda.gitee.com` HTTPS attachment are followed.
+The publisher balances consecutive 96,000,000-byte parts across these repos,
+up to ten per repo (2.88 GB combined). Check the [Gitee attachment limits](https://help.gitee.com/account/usage-quota)
+and any non-release attachments before staging. The publisher counts visible
+release attachments and refuses to overwrite existing files. Keep enough free
+space for the next build or explicitly use a shorter prefix before signing.
+Never remove files referenced by an active release.
+
+The client reads Gitee first, then `github_parts`, then the production
+`download_url`. A signed Gitee prefix may cover less than the ISO. On a
+missing part or a mid-part interruption, GitHub or production resumes the
+same image from the local byte offset. Gitee may ignore Range requests.
+The client never appends an HTTP 200 response at a nonzero offset. A partial
+file cannot become an installation receipt. Older manifests without
+`gitee_parts` remain supported. `download_mirrors` may include other signed
+URLs on the allowed hosts, with GitHub tried before production.
 
 GitHub files belong to `bzm2008/ming-os` under a build-specific release tag.
 Only one HTTPS redirect to `release-assets.githubusercontent.com` is accepted.
@@ -57,15 +69,20 @@ stay on `downloads.sca-hub.cn` or `ming.sca-hub.cn` without redirects.
 Run from the repository root on the release host. Use the final validated ISO
 and its actual build ID. Provide the production copy at an anonymous HTTPS URL
 with byte ranges and the correct `Content-Length`. Generate the unsigned part
-list before signing. Merge its `github_parts` field into the final discovery
+list before signing. Merge both `gitee_parts` and `github_parts` into the final discovery
 object. Set `filename`, `size`, `checksum`, `build_id`, `version` and the
 production `download_url`, plus `channel=stable`, `update_type=major`,
 `delivery=iso`, the client `capability`, `available=true`, `has_update=true`,
 `ready=true`, `schema=ming.update.discovery.v1` and `trusted_comment`.
 
 ```sh
-python3 -m scripts.publish_system_ota "$ISO" --describe "$BUILD_ID" > github-parts.json
+python3 -m scripts.publish_system_ota "$ISO" --describe "$BUILD_ID" > mirror-parts.json
 ```
+
+By default the command lists up to 30 Gitee parts. `--gitee-parts N` lists
+only the first N parts, redistributed over the repositories. Use `0` for a
+release without Gitee bytes. The stable manifest is still mirrored to Gitee.
+Each part contains its HTTPS `url`, byte `size` and hexadecimal `sha256`.
 
 Verify the embedded build ID, complete ISO size and SHA-256. Sign the manifest
 offline with the dedicated Ming OS release key. Canonicalize the
@@ -78,7 +95,7 @@ The release CLI needs Python 3, jq, Minisign, gh, gitee and curl. Verify that
 `assets/trusted-keys/ota-release.minisign.pub` matches the installed system key.
 The default mode checks the signature, local image and every part without
 network writes. After acceptance, use the second invocation to upload the
-versioned assets, re-download and hash all GitHub and production bytes, then
+versioned assets, re-download and hash all Gitee, GitHub and production bytes, then
 publish and read back GitHub stable followed by Gitee main. The publisher needs
 space for one temporary copy of the ISO. An interrupted publication can be
 retried with the same immutable build and signed manifest. Never reuse a build

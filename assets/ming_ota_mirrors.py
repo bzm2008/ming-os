@@ -1,4 +1,4 @@
-"""Bounded GitHub Release downloads for signed Ming OS ISO manifests."""
+"""Bounded release downloads for signed Ming OS ISO manifests."""
 import hashlib
 import http.client
 import json
@@ -10,27 +10,34 @@ from urllib.parse import urlsplit
 
 PREFIX = 'https://github.com/bzm2008/ming-os/releases/download/'
 ASSET = re.compile(re.escape(PREFIX) + r'([a-zA-Z0-9][a-zA-Z0-9._-]{0,180})/(ming-os-[a-zA-Z0-9._-]+\.iso)(\.part[0-9]{3})?')
+GITEE_REPOS = ('bai-sca/ming-os-updates', 'bai-sca/ming-os-updates-2', 'bai-sca/ming-os-updates-3')
+GITEE_PREFIX = f'https://gitee.com/{GITEE_REPOS[0]}/releases/download/'
+GITEE_ASSET = re.compile(
+    r'https://gitee\.com/(?:' + '|'.join(map(re.escape, GITEE_REPOS)) + r')/releases/download/'
+    r'([a-zA-Z0-9][a-zA-Z0-9._-]{0,180})/(ming-os-[a-zA-Z0-9._-]+\.iso)(\.part[0-9]{3})'
+)
 PRODUCTION = ('https://downloads.sca-hub.cn/', 'https://ming.sca-hub.cn/')
 BLOCK = 1024 * 1024
 
 
-def validate_parts(parts, filename, size):
+def validate_parts(parts, filename, size, source='github'):
     if not isinstance(parts, list) or not 1 <= len(parts) <= 32:
         raise ValueError('invalid part count')
     total = 0
     tag = None
     for index, part in enumerate(parts, 1):
-        match = ASSET.fullmatch(part['url'])
-        suffix = f'.part{index:03d}' if len(parts) > 1 else None
+        match = (GITEE_ASSET if source == 'gitee' else ASSET).fullmatch(part['url'])
+        suffix = f'.part{index:03d}' if source == 'gitee' or len(parts) > 1 else None
         if not match or match[2] != filename or match[3] != suffix or (tag and match[1] != tag):
-            raise ValueError('unexpected GitHub asset')
+            raise ValueError('unexpected release asset')
         tag = match[1]
-        if type(part['size']) is not int or not 0 < part['size'] < 2**31:
+        limit = 100000000 if source == 'gitee' else 2**31 - 1
+        if type(part['size']) is not int or not 0 < part['size'] <= limit:
             raise ValueError('invalid part size')
         if not re.fullmatch('[0-9a-fA-F]{64}', part['sha256']):
             raise ValueError('invalid part hash')
         total += part['size']
-    if total != size:
+    if type(size) is not int or size <= 0 or (total > size if source == 'gitee' else total != size):
         raise ValueError('part sizes do not match ISO')
 
 
@@ -41,6 +48,8 @@ def validate_manifest(doc):
         raise ValueError('invalid mirrors')
     if 'github_parts' in doc:
         validate_parts(doc['github_parts'], name, doc['size'])
+    if 'gitee_parts' in doc:
+        validate_parts(doc['gitee_parts'], name, doc['size'], 'gitee')
     urls = [doc.get('download_url') or doc['url'], *mirrors]
     for url in urls:
         if not isinstance(url, str) or re.search(r'[\s\x00-\x1f\x7f@#\\]', url):
@@ -64,10 +73,30 @@ def request(url, offset):
 
 
 def open_asset(url, offset, size):
-    if not ASSET.fullmatch(url):
-        raise ValueError('unexpected GitHub URL')
+    gitee = GITEE_ASSET.fullmatch(url)
+    if not gitee and not ASSET.fullmatch(url):
+        raise ValueError('unexpected release URL')
+    if gitee and offset:
+        raise ValueError('Gitee byte ranges are unsupported')
     response = request(url, offset)
-    if response.status in (301, 302, 303, 307, 308):
+    if gitee and response.status in (301, 302, 303, 307, 308):
+        repository = url.split('/releases/download/', 1)[0]
+        filename = re.escape(gitee[2] + gitee[3])
+        # Only the observed two-hop chain is allowed. The attachment must
+        # belong to the original repository and both hops keep the filename.
+        destinations = (
+            re.escape(repository) + r'/attach_files/[0-9]+/download/' + filename,
+            r'https://foruda\.gitee\.com/attach_file/[0-9]+/' + filename
+            + r'(?:\?[^\s\x00-\x1f\x7f#\\]*)?',
+        )
+        for destination in destinations:
+            location = response.headers.get('Location', '')
+            status = response.status
+            response.close()
+            if status != 302 or not re.fullmatch(destination, location):
+                raise ValueError('unexpected Gitee redirect')
+            response = request(location, 0)
+    elif not gitee and response.status in (301, 302, 303, 307, 308):
         location = response.headers.get('Location', '')
         response.close()
         if not re.fullmatch(r'https://release-assets\.githubusercontent\.com/[^\s#\\]+', location):
@@ -77,7 +106,7 @@ def open_asset(url, offset, size):
             or response.headers.get('Content-Length') != str(size - offset)
             or (offset and response.headers.get('Content-Range') != f'bytes {offset}-{size-1}/{size}')):
         response.close()
-        raise ValueError('invalid GitHub response or byte range')
+        raise ValueError('invalid release response or byte range')
     return response
 
 
@@ -101,15 +130,15 @@ def download_parts(parts, target):
                     while offset < size:
                         chunk = response.read(min(BLOCK, size - offset))
                         if not chunk:
-                            raise OSError('short GitHub response')
+                            raise OSError('short release response')
                         output.write(chunk)
                         digest.update(chunk)
                         offset += len(chunk)
             if digest.hexdigest() != part['sha256'].lower():
-                output.truncate(start)
+                if os.fstat(output.fileno()).st_size <= start + size:
+                    output.truncate(start)
                 raise ValueError('part checksum mismatch')
             start += size
-        output.truncate(start)
 
 
 def main(args):
@@ -117,19 +146,24 @@ def main(args):
     doc = json.loads(Path(manifest).read_bytes())
     urls = validate_manifest(doc)
     if action == 'list':
+        if 'gitee_parts' in doc:
+            print('gitee_parts')
         if 'github_parts' in doc:
             print('github_parts')
-        print(*urls, sep='\n')
+        for url in [url for url in urls if ASSET.fullmatch(url)] + [
+            url for url in urls if not ASSET.fullmatch(url)
+        ]:
+            print(url)
         return
     if action != 'get':
         raise ValueError('unknown operation')
     url, target = params
-    if url == 'github_parts':
-        parts = doc['github_parts']
+    if url in ('gitee_parts', 'github_parts'):
+        parts = doc[url]
     elif url in urls and ASSET.fullmatch(url):
         parts = [dict(url=url, size=doc['size'], sha256=doc.get('checksum') or doc['sha256'])]
     else:
-        raise ValueError('not a GitHub candidate')
+        raise ValueError('not a release candidate')
     download_parts(parts, target)
 
 
