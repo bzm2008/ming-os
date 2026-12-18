@@ -3,7 +3,6 @@
 
 
 import argparse
-from ming_argparse import add_required_subparsers
 import json
 import os
 import re
@@ -1896,6 +1895,7 @@ def verify_installed_from_receipt(
 
 
 def main(argv: "list[str] | None" = None) -> int:
+    from ming_argparse import add_required_subparsers
     parser = argparse.ArgumentParser(description="Verify Ming Calamares install contracts")
     commands = add_required_subparsers(parser, "command")
     live = commands.add_parser("live")
