@@ -70,3 +70,46 @@ def test_signed_publisher_output_reaches_generated_cli(release, mirror_cli, tmp_
     assert (tmp_path / 'requests').read_text().splitlines() == ['gitee']
     assert not (tmp_path / 'downloads').read_text()
     assert len((tmp_path / 'asset-requests').read_text().splitlines()) == 2
+
+
+@pytest.mark.parametrize('failure', [None, 'iso', 'manifest'])
+def test_ab_private_copy_rechecks_authority_after_mirror_download(release, mirror_cli, tmp_path, failure):
+    data, image = release
+    shutil.copyfile(publisher.PUBLIC_KEY, tmp_path / 'config/ota-release.minisign.pub')
+    write_source(tmp_path, 'gitee', data)
+    env = {'MING_OTA_REAL_SIGNATURE': '1'}
+    for command in ('check', 'download'):
+        result = mirror_cli(command, **env)
+        assert result.returncode == 0, result.stderr
+
+    # Invoke only the real pre-stage verifier. Replace root ownership and sync
+    # operations in its private temp directory. Never mount or write a slot.
+    staging = tmp_path / 'private'
+    script = tmp_path / 'ming-update'
+    marker = 'case "${1:-help}" in'
+    entry = '''install() {
+    if [[ "$1" == -d ]]; then mkdir -p "${!#}"; else cp "${@: -2}"; fi
+}
+sync() { :; }
+if [[ "$1" == verify-private-copy ]]; then
+    prepare_authoritative_ab_iso "${MING_OTA_FIXTURE}/config/state.json"
+    exit $?
+fi
+'''
+    script.write_text(script.read_text().replace('/var/lib/ming-update/ab-staging', str(staging))
+                      .replace(marker, entry + marker))
+    # The original manifest host has gone away. The production source supplies
+    # the same signed release, or an invalid substitute which must be rejected.
+    (tmp_path / 'gitee.json').unlink()
+    write_source(tmp_path, 'production', data if failure != 'manifest' else data | {'size': 1})
+    if failure == 'iso':
+        (tmp_path / 'cache' / image.name).write_bytes(b'X' + PAYLOAD[1:])
+    result = mirror_cli('verify-private-copy', **env)
+    assert (tmp_path / 'requests').read_text().splitlines() == ['gitee', 'gitee', 'github', 'production']
+    if failure:
+        assert result.returncode != 0
+        assert not list(staging.iterdir())
+    else:
+        assert result.returncode == 0, result.stderr
+        assert json.loads(result.stdout)['iso_path'] == str(staging / image.name)
+        assert (staging / image.name).read_bytes() == PAYLOAD

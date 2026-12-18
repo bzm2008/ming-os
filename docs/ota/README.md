@@ -35,7 +35,9 @@ The stable updater reads the first applicable, ready, Minisign-verified
 2. [GitHub stable.json](https://github.com/bzm2008/ming-os/releases/download/ming-os-ota-stable/stable.json)
 3. [Production system OTA API](https://ming.sca-hub.cn/api/onion-update/check)
 
-Gitee carries signed metadata and the official installation link. Every new
+Gitee carries signed metadata and the official installation link. Its
+[standard release attachment quota](https://help.gitee.com/repository/release/create)
+is 100 MB per file and 1 GB per repository. Every new
 stable manifest includes `github_parts` in download order and a complete
 production ISO URL in `download_url`. The client tries the GitHub bytes first,
 then the production URL, then any additional signed `download_mirrors` URLs.
