@@ -1,85 +1,84 @@
-name: Debian libnm saved and persistent API contract (no activation)
+name: Retained Ming ISO Wi-Fi module inspection (read only)
 on:
   push:
     branches: [qa/ming-wifi-p0/20261216]
     paths: [.github/workflows/wifi-p0-native-reference.yml]
 permissions:
+  actions: read
   contents: read
 jobs:
-  api-contract:
+  inspect:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
-      - name: Load Debian GI, verify official enum, signatures and typed settings without network activation
+      - name: Verify immutable artifact identity
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          set -Eeuo pipefail
-          docker run --rm -i debian:13 bash -euc 'apt-get -qq update; DEBIAN_FRONTEND=noninteractive apt-get -qy --no-install-recommends install python3-gi gir1.2-nm-1.0 >/dev/null; dpkg-query -W gir1.2-nm-1.0 libnm0; exec /usr/bin/python3 -' <<'PY'
-          import gi, os, uuid
-          gi.require_version("NM", "1.0")
-          from gi.repository import Gio, GLib, NM
-          import re
-          # Official Debian libnm 1.52.1 header: NM_802_11_AP_SEC_KEY_MGMT_PSK = 0x100;
-          # NM_802_11_AP_SEC_KEY_MGMT_SAE = 0x400. Discover the real GI return type.
-          doc = NM.AccessPoint.get_rsn_flags.__doc__
-          print("REFERENCE_LIBNM_RSN_RUNTIME_TYPE", doc, flush=True)
-          symbol = re.search(r"->\s*NM\.([A-Za-z0-9_]+)", doc).group(1)
-          flags = getattr(NM, symbol)
-          assert int(flags.KEY_MGMT_PSK) == 0x100
-          assert int(flags.KEY_MGMT_SAE) == 0x400
-          print("REFERENCE_LIBNM_RSN_FLAGS_PSK_0x100_SAE_0x400", flush=True)
-          def signature(owner, name, expected):
-              value = getattr(owner, name).__doc__
-              print("REFERENCE_LIBNM_SIGNATURE", name, value, flush=True)
-              assert value and all(x in value for x in expected), (name, expected)
-          signature(NM.Client, "add_and_activate_connection2", ("partial", "specific_object", "options", "cancellable", "callback"))
-          signature(NM.Client, "add_and_activate_connection2_finish", ("ActiveConnection", "Variant"))
-          signature(NM.DeviceWifi, "get_access_points", ("-> list",))
-          signature(NM.DeviceWifi, "request_scan_async", ("cancellable", "callback"))
-          signature(NM.AccessPoint, "get_rsn_flags", (symbol,))
-          signature(NM.AccessPoint, "get_ssid", ("Bytes",))
-          profile = NM.SimpleConnection.new()
-          ident = NM.SettingConnection.new()
-          ident.props.id = "synthetic-no-secret"
-          ident.props.uuid = str(uuid.uuid4())
-          ident.props.type = "802-11-wireless"
-          ident.props.interface_name = "wlan1"
-          assert ident.add_permission("user", "syntheticqa", None) is True
-          wifi = NM.SettingWireless.new()
-          raw_ssid = "示例".encode("utf-8")
-          wifi.props.ssid = GLib.Bytes.new(raw_ssid)
-          wifi.props.mode = "infrastructure"
-          security = NM.SettingWirelessSecurity.new()
-          security.props.key_mgmt = "wpa-psk"
-          assert security.props.psk is None
-          profile.add_setting(ident)
-          profile.add_setting(wifi)
-          profile.add_setting(security)
-          assert profile.get_setting_wireless().get_ssid().get_data() == raw_ssid
-          assert profile.get_setting_wireless_security().props.key_mgmt == "wpa-psk"
-          assert profile.get_setting_connection().get_num_permissions() == 1
-          assert profile.verify()
-          opts = GLib.Variant("a{sv}", {"persist": GLib.Variant("s", "memory")})
-          assert opts.unpack() == {"persist": "memory"}
-          assert isinstance(Gio.Cancellable.new(), Gio.Cancellable)
-          print("REFERENCE_LIBNM_SETTINGS_AND_INTERFACE_PASS", flush=True)
-          signature(NM.Client, "activate_connection_async", ("connection", "device", "specific_object", "cancellable", "callback"))
-          signature(NM.Client, "activate_connection_finish", ("AsyncResult", "ActiveConnection"))
-          signature(NM.Client, "get_connection_by_uuid", ("uuid", "RemoteConnection"))
-          signature(NM.Client, "get_active_connections", ("-> list",))
-          signature(NM.AccessPoint, "connection_valid", ("connection", "bool"))
-          signature(NM.SettingConnection, "permissions_user_allowed", ("uname", "bool"))
-          signature(NM.RemoteConnection, "get_unsaved", ("bool",))
-          signature(NM.ActiveConnection, "get_uuid", ("str",))
-          signature(NM.ActiveConnection, "get_ip4_config", ("IPConfig",))
-          signature(NM.ActiveConnection, "get_ip6_config", ("IPConfig",))
-          signature(NM.IPConfig, "get_addresses", ("-> list",))
-          signature(NM.IPAddress, "get_address", ("str",))
-          assert ident.permissions_user_allowed("syntheticqa")
-          assert not ident.permissions_user_allowed("another-synthetic-user")
-          shared = NM.SettingConnection.new()
-          assert shared.get_num_permissions() == 0 and shared.permissions_user_allowed("syntheticqa")
-          opts_disk = GLib.Variant("a{sv}", {"persist": GLib.Variant("s", "disk")})
-          assert opts_disk.unpack()=={"persist":"disk"}
-          print("REFERENCE_LIBNM_SAVED_CONTRACT_PASS_NO_ACTIVATION", flush=True)
-          PY
+          set -euo pipefail
+          gh api repos/bzm2008/ming-os/actions/artifacts/17234044310 |
+            jq -e '
+              .id == 17234044310 and
+              .workflow_run.id == 50315619077 and
+              .expired == false and
+              .name == "ming-store-backed-overlay-exact-iso-2c393576f5205f81fb2f29310e5f079785cc0e4b" and
+              .digest == "sha256:312b22e0fe7bec1db20219ce1811a793578b12c59d102fe005c05f4eafb08650"
+            ' >/dev/null
+          echo ARTIFACT_METADATA_MATCH
+      - name: Read the exact retained runner artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ming-store-backed-overlay-exact-iso-2c393576f5205f81fb2f29310e5f079785cc0e4b
+          run-id: 50315619077
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/retained-wifi-module-inspect
+      - name: Verify ISO SHA and inspect Wi-Fi module metadata without boot
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/retained-wifi-module-inspect"
+          grep -Fx 'source_commit=2c393576f5205f81fb2f29310e5f079785cc0e4b' qa-source.txt >/dev/null
+          iso=ming-os-26.4.2-home-amd64-rc4-fast-test.iso
+          printf '7c21a0dfccbdfcdb4bff9d2b213eebaf0be040fe451e739644d8d8527d89adef  %s\n' "$iso" | sha256sum --check --strict
+          sudo apt-get update -qq >"$RUNNER_TEMP/wifi-inspect-apt.log"
+          sudo apt-get install -y -qq --no-install-recommends xorriso squashfs-tools kmod >>"$RUNNER_TEMP/wifi-inspect-apt.log"
+          xorriso -osirrox on -indev "$iso" -extract /live/vmlinuz "$PWD/vmlinuz" -extract /live/filesystem.squashfs "$PWD/root.sqfs" >"$RUNNER_TEMP/wifi-inspect-iso.log" 2>&1
+          kernel=6.12.122+deb13-amd64
+          file vmlinuz | grep -F "version $kernel " >/dev/null
+          echo "BOOT_KERNEL_RELEASE=$kernel"
+          unsquashfs -ll root.sqfs >squashfs-manifest
+          list() {
+            awk -v suffix="$1" -v rel="$kernel" '
+              index($NF,"/lib/modules/" rel "/") && $1 ~ /^-/ && $NF ~ suffix "$" {
+                sub(/^squashfs-root\//, "", $NF); print $NF
+              }
+            ' squashfs-manifest
+          }
+          targets=()
+          for mod in mac80211_hwsim mac80211 cfg80211; do
+            mapfile -t found < <(list "/$mod[.]ko([.](xz|zst|gz))?")
+            if [ "${#found[@]}" -ne 1 ]; then
+              printf 'MODULE_NOT_UNIQUE_OR_ABSENT=%s\n' "$mod"
+              exit 1
+            fi
+            targets+=("${found[0]}")
+          done
+          mapfile -t depfiles < <(list '/modules[.]dep')
+          [ "${#depfiles[@]}" -eq 1 ]
+          unsquashfs -no-progress -d extracted root.sqfs "${targets[@]}" "${depfiles[0]}" >"$RUNNER_TEMP/wifi-inspect-squash.log" 2>&1
+          for path in "${targets[@]}"; do
+            name=$(modinfo -F name "extracted/$path")
+            vermagic=$(modinfo -F vermagic "extracted/$path")
+            [ "${vermagic%% *}" = "$kernel" ]
+            deps=$(modinfo -F depends "extracted/$path")
+            [[ "$deps" =~ ^[a-zA-Z0-9_,.-]*$ ]]
+            sig=absent
+            if [ -n "$(modinfo -F signer "extracted/$path")" ]; then sig=present; fi
+            printf 'MODULE=%s RELEASE=%s DEPENDS=%s SIGNER_FIELD=%s\n' "$name" "$kernel" "$deps" "$sig"
+          done
+          depfile="extracted/${depfiles[0]}"
+          direct=$(awk '/\/mac80211_hwsim[.]ko([.](xz|zst|gz))?: / {print}' "$depfile")
+          case "$direct" in *"/mac80211.ko"*"/cfg80211.ko"*|*"/cfg80211.ko"*"/mac80211.ko"*) ;; *) exit 1;; esac
+          echo HWSIM_DEPENDENCY_INDEX_MATCH
+          echo 'Signature metadata only; no cryptographic signature trust or module load asserted.'
