@@ -18,8 +18,15 @@ jobs:
           import gi, os, uuid
           gi.require_version("NM", "1.0")
           from gi.repository import Gio, GLib, NM
-          assert int(NM.AP80211SecurityFlags.KEY_MGMT_PSK) == 0x100
-          assert int(NM.AP80211SecurityFlags.KEY_MGMT_SAE) == 0x400
+          import re
+          # Official Debian libnm 1.52.1 header: NM_802_11_AP_SEC_KEY_MGMT_PSK = 0x100;
+          # NM_802_11_AP_SEC_KEY_MGMT_SAE = 0x400. Discover the real GI return type.
+          doc = NM.AccessPoint.get_rsn_flags.__doc__
+          print("REFERENCE_LIBNM_RSN_RUNTIME_TYPE", doc, flush=True)
+          symbol = re.search(r"->\s*NM\.([A-Za-z0-9_]+)", doc).group(1)
+          flags = getattr(NM, symbol)
+          assert int(flags.KEY_MGMT_PSK) == 0x100
+          assert int(flags.KEY_MGMT_SAE) == 0x400
           print("REFERENCE_LIBNM_RSN_FLAGS_PSK_0x100_SAE_0x400", flush=True)
           def signature(owner, name, expected):
               value = getattr(owner, name).__doc__
@@ -29,7 +36,7 @@ jobs:
           signature(NM.Client, "add_and_activate_connection2_finish", ("ActiveConnection", "Variant"))
           signature(NM.DeviceWifi, "get_access_points", ("AccessPoint",))
           signature(NM.DeviceWifi, "request_scan_async", ("cancellable", "callback"))
-          signature(NM.AccessPoint, "get_rsn_flags", ("AP80211SecurityFlags",))
+          signature(NM.AccessPoint, "get_rsn_flags", (symbol,))
           signature(NM.AccessPoint, "get_ssid", ("Bytes",))
           profile = NM.SimpleConnection.new()
           ident = NM.SettingConnection.new()
