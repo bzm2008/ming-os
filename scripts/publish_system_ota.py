@@ -112,6 +112,14 @@ def ensure_release(name):
     try:
         view = json.loads(gh('view', name, '--json', 'isDraft,assets'))
     except subprocess.CalledProcessError:
+        # 'gh release view' also fails on auth, rate limits and network errors.
+        try:
+            run('gh', 'api', '--include', f'repos/{REPO}/releases/tags/{name}')
+        except subprocess.CalledProcessError as exc:
+            if not re.match(rb'HTTP/\S+ 404(?: |\r?\n)', exc.output or b''):
+                raise
+        else:
+            raise
         gh('create', name, '--title', name, '--notes', 'Ming OS system OTA', '--latest=false')
         return {}
     if view['isDraft']:
@@ -140,32 +148,82 @@ def verify_remote(data):
         if digest.hexdigest() != part['sha256']:
             return False
     digest = hashlib.sha256()
+    last_byte = b''
     with mirror.request(data['download_url'], 0) as response:
         if response.status != 200 or response.headers.get('Content-Length') != str(data['size']):
             return False
         for chunk in iter(lambda: response.read(mirror.BLOCK), b''):
             digest.update(chunk)
-    return digest.hexdigest() == data['checksum'].lower()
+            last_byte = chunk[-1:]
+    size = data['size']
+    if digest.hexdigest() != data['checksum'].lower() or size < 2:
+        return False
+    # A proxy may ignore Range even when the origin supports it. Verify one
+    # actual nonzero resume request against the publicly advertised URL.
+    with mirror.request(data['download_url'], size - 1) as response:
+        return (response.status == 206 and response.headers.get('Content-Length') == '1'
+                and response.headers.get('Content-Range') == f'bytes {size-1}-{size-1}/{size}'
+                and response.read(2) == last_byte)
+
+
+def gitee_snapshot():
+    listing = json.loads(run('gitee', 'api', GITEE.rsplit('/', 1)[0] + '?ref=main'))
+    previous = next((item['sha'] for item in listing if item['name'] == 'stable.json'), None)
+    if previous is None:
+        return None, None
+    entry = json.loads(run('gitee', 'api', GITEE + '?ref=main'))
+    if entry['sha'] != previous:
+        raise ValueError('Gitee changed during preflight')
+    return previous, base64.b64decode(entry['content'])
+
+
+def github_snapshot():
+    if 'stable.json' not in ensure_release(CHANNEL):
+        return None
+    return run('curl', '--disable', '-fsSL', '--proto', '=https', '--proto-redir', '=https',
+               '--max-redirs', '3', '--max-time', '30', '--max-filesize', '262144',
+               mirror.PREFIX + CHANNEL + '/stable.json')
 
 
 def update_channels(data, directory):
     stable = directory / 'stable.json'
-    stable.write_bytes(json.dumps(data).encode())
-    ensure_release(CHANNEL)
-    gh('upload', CHANNEL, stable, '--clobber')
-    if run('curl', '--disable', '-fsSL', '--proto', '=https', '--proto-redir', '=https',
-           '--max-redirs', '3', '--max-time', '30', '--max-filesize', '262144',
-           mirror.PREFIX + CHANNEL + '/stable.json') != stable.read_bytes():
-        raise ValueError('GitHub stable readback failed')
-    listing = json.loads(run('gitee', 'api', GITEE.rsplit('/', 1)[0] + '?ref=main'))
-    previous = next((item['sha'] for item in listing if item['name'] == 'stable.json'), None)
-    fields = ['-f', 'sha=' + previous] if previous else []
-    run('gitee', 'api', GITEE, '-X', 'PUT' if previous else 'POST', '-f', 'branch=main',
-        '-f', 'message=Publish system OTA ' + data['build_id'],
-        '-f', 'content=' + base64.b64encode(stable.read_bytes()).decode(), *fields)
-    if run('curl', '--disable', '-fsS', '--max-time', '30', '--max-filesize', '262144',
-           'https://gitee.com/bai-sca/ming-os-updates/raw/main/stable.json') != stable.read_bytes():
-        raise ValueError('Gitee stable readback failed')
+    payload = json.dumps(data).encode()
+    previous, old_gitee = gitee_snapshot()
+    old_github = github_snapshot()
+    try:
+        if old_github != payload:
+            stable.write_bytes(payload)
+            gh('upload', CHANNEL, stable, '--clobber')
+            if github_snapshot() != payload:
+                raise ValueError('GitHub stable readback failed')
+        if old_gitee != payload:
+            fields = ['-f', 'sha=' + previous] if previous else []
+            run('gitee', 'api', GITEE, '-X', 'PUT' if previous else 'POST', '-f', 'branch=main',
+                '-f', 'message=Publish system OTA ' + data['build_id'],
+                '-f', 'content=' + base64.b64encode(payload).decode(), *fields)
+        if run('curl', '--disable', '-fsS', '--max-time', '30', '--max-filesize', '262144',
+               'https://gitee.com/bai-sca/ming-os-updates/raw/main/stable.json') != payload:
+            raise ValueError('Gitee stable readback failed')
+    except Exception as error:
+        # Gitee is the last write. A timeout may mean the write succeeded.
+        # Never undo an acknowledged promotion or overwrite a different release.
+        if old_github != payload and old_gitee != payload:
+            try:
+                if gitee_snapshot() == (previous, old_gitee):
+                    current = github_snapshot()
+                    if current != old_github:
+                        if current not in (None, payload):
+                            raise ValueError('another publisher changed GitHub')
+                        if old_github is None:
+                            gh('delete-asset', CHANNEL, 'stable.json', '--yes')
+                        else:
+                            stable.write_bytes(old_github)
+                            gh('upload', CHANNEL, stable, '--clobber')
+                        if github_snapshot() != old_github:
+                            raise ValueError('GitHub rollback readback failed')
+            except Exception as recovery:
+                raise RuntimeError('Channel state uncertain. Check both channels before retrying.') from recovery
+        raise RuntimeError('Publication incomplete. Verify channels and retry the same signed release.') from error
 
 
 def publish(data, image):

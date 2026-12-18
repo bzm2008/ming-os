@@ -1307,6 +1307,7 @@ check_update() {
 
 download_ota_iso() {
     local url="$1" target="$2" size="$3" checksum="$4" retries="$5"
+    local resumed=false
     if [[ -f "${target}" && "${size}" =~ ^[1-9][0-9]*$ ]] &&
        [[ "$(stat -c '%s' -- "${target}")" -ge "${size}" ]]; then
         if [[ "$(stat -c '%s' -- "${target}")" == "${size}" &&
@@ -1317,17 +1318,28 @@ download_ota_iso() {
         # Verify a complete partial file before reusing it.
         rm -f -- "${target}"
     fi
-    if ! wget --no-config -c --https-only --secure-protocol=TLSv1_2 \
-        --max-redirect=0 --tries="${retries}" --timeout=30 --read-timeout=30 --show-progress \
-        -O "${target}" "${url}"; then
-        return 1
-    fi
-    if [[ ( "${size}" =~ ^[1-9][0-9]*$ && "$(stat -c '%s' -- "${target}")" != "${size}" ) ||
-          "$(sha256sum -- "${target}" | awk '{print $1}')" != "${checksum,,}" ]]; then
-        rm -f -- "${target}"
-        log_error "OTA 文件的大小或 SHA256 不匹配。"
-        return 1
-    fi
+    [[ ! -s "${target}" ]] || resumed=true
+    while true; do
+        if ! wget --no-config -c --https-only --secure-protocol=TLSv1_2 \
+            --max-redirect=0 --tries="${retries}" --timeout=30 --read-timeout=30 --show-progress \
+            -O "${target}" "${url}"; then
+            return 1
+        fi
+        if [[ ( "${size}" =~ ^[1-9][0-9]*$ && "$(stat -c '%s' -- "${target}")" != "${size}" ) ||
+              "$(sha256sum -- "${target}" | awk '{print $1}')" != "${checksum,,}" ]]; then
+            rm -f -- "${target}"
+            # A failed mirror may leave a corrupt prefix. Retry this URL from
+            # zero only once, and only if this transfer resumed existing bytes.
+            if [[ "${resumed}" == true ]]; then
+                resumed=false
+                log_warn "OTA 续传文件的大小或 SHA256 不匹配，尝试重新下载。"
+                continue
+            fi
+            log_error "OTA 文件的大小或 SHA256 不匹配。"
+            return 1
+        fi
+        return 0
+    done
 }
 
 download_manifest_iso() {
@@ -1471,9 +1483,8 @@ download_update() (
             fi
             read_ota_source "${candidate_manifest_url}" "${candidate}" || continue
             if [[ "$(manifest_apply_identity "${candidate}")" != "${identity}" ]]; then
-                rm -f -- "${candidate}"
-                log_error "备用来源的更新内容已变化，请重新检查更新。"
-                return 1
+                log_warn "备用来源的更新内容已变化，跳过此来源。"
+                continue
             fi
             log_info "尝试从 ${candidate_source} 继续下载。"
             if download_manifest_iso "${candidate}" "${tmp_file}" "${expected_size}" "${checksum}" "${retries}"; then

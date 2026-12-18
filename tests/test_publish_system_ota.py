@@ -113,3 +113,88 @@ fi
         assert result.returncode == 0, result.stderr
         assert json.loads(result.stdout)['iso_path'] == str(staging / image.name)
         assert (staging / image.name).read_bytes() == PAYLOAD
+
+
+def test_release_lookup_errors_do_not_create_tags(monkeypatch):
+    def unavailable(*args):
+        assert 'create' not in args
+        raise subprocess.CalledProcessError(1, args, output=b'HTTP/2.0 503 Unavailable\n')
+    monkeypatch.setattr(publisher, 'run', unavailable)
+    with pytest.raises(subprocess.CalledProcessError):
+        publisher.ensure_release('example')
+
+
+@pytest.mark.parametrize('failure', ['preflight', 'write', 'lost_ack', 'raw_cache', 'none'])
+def test_channel_failure_and_retry(tmp_path, monkeypatch, failure):
+    from pathlib import Path
+    import base64
+    state = {'github': b'old', 'gitee': b'old'}
+    data = {'build_id': 'fixture'}
+    expected = json.dumps(data).encode()
+    writes = []
+
+    def remote(*args):
+        if args[0] == 'curl':
+            if 'github.com' in args[-1]:
+                return state['github']
+            return b'old' if failure == 'raw_cache' else state['gitee']
+        if args[0] == 'gh':
+            assert args[1:3] == ('release', 'upload')
+            state['github'] = Path(args[4]).read_bytes()
+            writes.append('github')
+            return b''
+        assert args[:2] == ('gitee', 'api')
+        if '-X' not in args:
+            if failure == 'preflight':
+                raise OSError('offline')
+            if 'stable.json?' in args[2]:
+                return json.dumps(dict(sha='abc', content=base64.b64encode(state['gitee']).decode()))
+            return json.dumps([dict(name='stable.json', sha='abc')])
+        assert 'sha=abc' in args and 'PUT' in args
+        if failure == 'write':
+            raise OSError('write rejected')
+        writes.append('gitee')
+        state['gitee'] = base64.b64decode(next(x[8:] for x in args if x.startswith('content=')))
+        if failure == 'lost_ack':
+            raise OSError('lost response')
+        return b''
+
+    monkeypatch.setattr(publisher, 'run', remote)
+    monkeypatch.setattr(publisher, 'ensure_release', lambda name: {'stable.json': {}})
+    if failure != 'none':
+        with pytest.raises((OSError, RuntimeError, ValueError)):
+            publisher.update_channels(data, tmp_path)
+        if failure == 'preflight':
+            assert not writes
+        if failure in ('write', 'preflight'):
+            assert state == {'github': b'old', 'gitee': b'old'}
+        else:
+            assert state == {'github': expected, 'gitee': expected}
+    failure = 'none'
+    publisher.update_channels(data, tmp_path)
+    assert state == {'github': expected, 'gitee': expected}
+    writes.clear()
+    publisher.update_channels(data, tmp_path)
+    assert not writes
+
+
+@pytest.mark.parametrize('supports_resume', [False, True])
+def test_production_must_serve_correct_resume_bytes(release, monkeypatch, supports_resume):
+    import io
+    data, image = release
+    payload = image.read_bytes()
+    monkeypatch.setattr(publisher.mirror, 'open_asset', lambda url, offset, size: io.BytesIO(
+        payload[:size] if url.endswith('001') else payload[-size:]))
+
+    def get(url, offset):
+        assert url == data['download_url']
+        if not supports_resume:
+            offset = 0
+        response = io.BytesIO(payload[offset:])
+        response.status = 206 if offset else 200
+        response.headers = {'Content-Length': str(len(payload) - offset),
+                            'Content-Range': f'bytes {offset}-{len(payload)-1}/{len(payload)}'}
+        return response
+
+    monkeypatch.setattr(publisher.mirror, 'request', get)
+    assert publisher.verify_remote(data) is supports_resume

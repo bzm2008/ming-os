@@ -89,6 +89,19 @@ python3 -m scripts.publish_system_ota "$ISO" --manifest stable.json
 python3 -m scripts.publish_system_ota "$ISO" --manifest stable.json --publish
 ```
 
+Scallion can host the complete production copy in a dedicated, read-only
+`MING_OS_OTA_IMAGE_DIR`. Stage only public, verified images there under
+`<lowercase-sha256>.iso`. Use the URL
+`https://ming.sca-hub.cn/api/onion-update/raw-download/ota/<lowercase-sha256>.iso`
+while keeping the signed `filename` as the actual `ming-os-*.iso` name.
+The publisher checks both full-body integrity and a real HTTP range request.
+
+Serialize stable releases. The two hosting services cannot commit atomically.
+The publisher reads both previous revisions before replacing stable assets.
+If Gitee did not advance, it attempts to restore GitHub. After an interruption,
+check both public URLs and retry the same signed release. A retry skips matching
+content. If another writer changed a channel, reconcile it before retrying.
+
 Scallion serves signed bytes to supported installed clients from the absolute
 `MING_OS_OTA_STABLE_MANIFEST` path using `MING_OS_OTA_PUBLIC_KEY` and requires
 `jq` and `minisign` in its runtime PATH. Install the verified manifest file
