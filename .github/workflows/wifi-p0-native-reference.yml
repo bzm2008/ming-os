@@ -30,6 +30,12 @@ jobs:
           git apply "$new"
           PYTHONPYCACHEPREFIX="$RUNNER_TEMP/pyc" python3 -m py_compile assets/ming-device-control.py assets/ming-settings.py
           bash -n modules/01_base.sh
+          git apply --numstat "$old" "$new" | cut -f3 | LC_ALL=C sort -u >"$RUNNER_TEMP/wifi-allowed-paths"
+          git add -u
+          git diff --cached --name-only | LC_ALL=C sort -u >"$RUNNER_TEMP/wifi-staged-paths"
+          cmp "$RUNNER_TEMP/wifi-allowed-paths" "$RUNNER_TEMP/wifi-staged-paths"
+          git -c user.name='Ming isolated QA' -c user.email='qa@localhost' -c commit.gpgsign=false commit -m 'QA: materialize exact WiFi patches locally'
+          test -z "$(git status --porcelain)"
       - name: Build nonrelease fast-test ISO
         run: |
           set -euo pipefail
@@ -58,6 +64,7 @@ jobs:
           offset=$((offset * 2048))
           {
             printf 'base=%s\nworkflow_commit=%s\npatch_sha256=%s\n' 2c393576f5205f81fb2f29310e5f079785cc0e4b "$GITHUB_SHA" f1ab1b4a68578b2791af8196cf0d5dd97d7feb86e43025f1cf4ea60db9714404
+            printf 'candidate_commit=%s\ncandidate_tree=%s\n' "$(git -C source rev-parse HEAD)" "$(git -C source rev-parse 'HEAD^{tree}')"
             for pair in usr/local/bin/ming-settings:ming-settings.py usr/local/bin/ming-device-control:ming-device-control.py usr/local/lib/ming-os/ming-device-control.py:ming-device-control.py; do
               unsquashfs -offset "$offset" -cat "$iso" "${pair%%:*}" | cmp - "source/assets/${pair#*:}"
               sha256sum "source/assets/${pair#*:}"
