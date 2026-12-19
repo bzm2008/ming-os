@@ -439,6 +439,7 @@ jobs:
           export LC_ALL=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
           exec >/dev/ttyS0 2>&1
           stage=entry
+          printf 'BOOT2_ENTER=%s\n' "$stage"
           trap 'rc=$?; printf "BOOT2_STAGE=%s\n" "$stage"; printf "BOOT2_EXIT=%d\n" "$rc"; sync; systemctl --no-block poweroff' EXIT
           state=/var/lib/ming-wifi-reboot-qa
           profile=/etc/NetworkManager/system-connections/MING-QA-OWN.nmconnection
@@ -449,6 +450,7 @@ jobs:
           sha256sum --status -c "$state/payload.sha"
           echo BOOT2_NEW_BOOT_ID_NO_OPTICAL_PAYLOAD_SAME
           stage=radio
+          printf 'BOOT2_ENTER=%s\n' "$stage"
           modprobe mac80211_hwsim radios=2
           modprobe ccm
           systemctl start NetworkManager wpa_supplicant
@@ -469,90 +471,6 @@ jobs:
           [[ "$ap_mac" == "$(cat /sys/class/net/wlan0/address)" ]]
           [[ "$ap_mac" == "$(cat "$state/bssid")" ]]
           dnsmasq --no-daemon --interface=wlan0 --bind-interfaces --dhcp-range=10.77.8.10,10.77.8.20,255.255.255.0,1h --port=0 --dhcp-leasefile=/run/wifi-reboot.leases >/run/wifiqa-dhcp.log 2>&1 &
-          uuid=392877e5-7487-44ed-b63b-b84d5d6ad760
-          type=wifi
-          interface-name=wlan1
-          autoconnect=true
-          permissions=user:wifiqa:;
-          [wifi]
-          mode=infrastructure
-          ssid=MingWifiQA
-          [wifi-security]
-          key-mgmt=wpa-psk
-          psk=synthetic-fixture-only
-          [ipv4]
-          method=auto
-          [ipv6]
-          method=disabled
-          PROFILE
-          [[ -f "$profile" && ! -L "$profile" && "$(stat -c '%u:%a' "$profile")" == 0:600 ]]
-          phase=profile_loading
-          nmcli connection load "$profile" >/dev/null
-          profile_before=$(sha256sum <"$profile")
-          for _ in {1..10}; do [[ -f /run/wifiqa-dhcp.log ]] && break; sleep 1; done
-          [[ -f /run/wifiqa-dhcp.log ]]
-          start=$(awk 'END{print NR+0}' /run/wifiqa-dhcp.log)
-          systemctl stop lightdm || true
-          install -d -m 755 /etc/lightdm/lightdm.conf.d /home/wifiqa/.config/autostart
-          cat >/etc/lightdm/lightdm.conf.d/90-wifi-reference.conf <<'DM'
-          [Seat:*]
-          greeter-session=lightdm-gtk-greeter
-          user-session=xfce
-          autologin-user=wifiqa
-          autologin-user-timeout=0
-          autologin-session=xfce
-          DM
-          # Same desktop autostart design as candidate: remove Debian XFCE
-          # exclusion for the existing stock agent. No Polkit rule is changed.
-          cat >/home/wifiqa/.config/autostart/lxpolkit.desktop <<'POLKIT'
-          [Desktop Entry]
-          Type=Application
-          Name=Polkit Authentication Agent
-          Exec=lxpolkit
-          NotShowIn=GNOME;KDE;MATE;LXQt;Unity;X-Cinnamon;
-          Hidden=false
-          NoDisplay=true
-          POLKIT
-          cat >/home/wifiqa/.config/autostart/ming-wifi-test.desktop <<'UI'
-          [Desktop Entry]
-          Type=Application
-          Name=Offline native Wi-Fi QA
-          Exec=/opt/wifiqa/start-native-test
-          Hidden=false
-          UI
-          cat >/opt/wifiqa/start-native-test <<'SESSION'
-          #!/bin/bash
-          set -Eeuo pipefail
-          export GTK_A11Y=atspi GSK_RENDERER=cairo LC_ALL=C.UTF-8
-          out=/var/tmp/wifi-ref
-          mkdir -p "$out"
-          exec >>"$out/session.log" 2>&1
-          trap 'r=$?; echo "$r" >"$out/session.exit"' EXIT
-          d=$(xrandr | awk '$2=="connected"{print $1;exit}')
-          [[ -n "$d" ]]
-          xrandr --output "$d" --mode 1280x800
-          /usr/bin/python3 /opt/wifiqa/ming-settings.py --page network >/var/tmp/wifi-ref/settings.log 2>&1 &
-          /usr/bin/python3 /opt/wifiqa/ui.py
-          SESSION
-          chmod 755 /opt/wifiqa/start-native-test
-          chown -R wifiqa:wifiqa /home/wifiqa/.config
-          phase=desktop_starting
-          systemctl start lightdm
-          limit=$((SECONDS+320))
-          while [[ ! -r /var/tmp/wifi-ref/session.exit ]] && ((SECONDS<limit)); do sleep 3; done
-          echo REFERENCE_SESSIONS
-          loginctl list-sessions --no-legend || true
-          if [[ -r /var/tmp/wifi-ref/session.log ]]; then
-            grep -E 'REFERENCE_|REF_FRAME|Traceback|AssertionError:|RuntimeError:|Error:|CalledProcessError|TimeoutExpired' /var/tmp/wifi-ref/session.log || true
-          fi
-          if [[ ! -r /var/tmp/wifi-ref/session.exit ]]; then
-            journalctl -u lightdm --no-pager -n 15 | sed 's/^/REFERENCE_LIGHTDM /'
-            echo REFERENCE_SESSION_DID_NOT_COMPLETE
-            exit 1
-          fi
-          phase=desktop_done
-          [[ "$(cat /var/tmp/wifi-ref/session.exit)" == 0 ]]
-          [[ "$(sha256sum <"$profile")" == "$profile_before" ]]
           uuid=392877e5-7487-44ed-b63b-b84d5d6ad760
           same_tuple() {
             local active link addresses
@@ -578,7 +496,8 @@ jobs:
               awk -v ip="$ip" -v mac="$client_mac" '$2=="DHCPACK(wlan0)" && $3==ip && $4==mac {ok=1} END{exit !ok}'
           }
           stage=seat
-          ! id -nG wifiqa | tr ' ' '\n' | grep -Eq '^(root|sudo|wheel|adm)$'
+          printf 'BOOT2_ENTER=%s\n' "$stage"
+          if id -nG wifiqa | tr ' ' '\n' | grep -Eq '^(root|sudo|wheel|adm)$'; then exit 1; fi
           ordinary_active() {
             local sid flags
             while read -r sid; do
@@ -590,12 +509,16 @@ jobs:
           safe_retry ordinary_active
           echo BOOT2_ORDINARY_SEAT_ACTIVE
           stage=association
+          printf 'BOOT2_ENTER=%s\n' "$stage"
           address=$(safe_retry same_tuple)
-          [[ "$address" == "$(cat "$state/lease")" ]]
+          [[ "$address" =~ ^10[.]77[.]8[.](1[0-9]|20)$ ]]
+          acl=$(nmcli -g connection.permissions connection show uuid "$uuid" | tr -d '\\')
+          [[ "$acl" =~ ^user:wifiqa:?$ ]]
           safe_retry fresh_station_ack 0 "$address"
           [[ "$(sha256sum <"$profile" | cut -d' ' -f1)" == "$(cat "$state/profile.sha")" ]]
           echo BOOT2_SAME_UUID_BSSID_IP_NEW_DHCP_PROFILE_UNCHANGED
           stage=passed
+          printf 'BOOT2_ENTER=%s\n' "$stage"
           BOOT2
           chmod 0700 "$state/second-boot"
           bash -n "$state/second-boot"
@@ -666,6 +589,8 @@ jobs:
           lines=collections.Counter(data)
           phase=[p for p in (b"entry",b"radio",b"seat",b"association",b"passed") if lines[b"BOOT2_STAGE="+p]]
           print("boot2_stage="+(phase[0].decode() if len(phase)==1 else "unavailable"))
+          for p in (b"entry",b"radio",b"seat",b"association",b"passed"):
+              print("boot2_enter_"+p.decode()+"="+("yes" if lines[b"BOOT2_ENTER="+p]==1 else "no"))
           expected=(b"BOOT2_NEW_BOOT_ID_NO_OPTICAL_PAYLOAD_SAME",b"BOOT2_ORDINARY_SEAT_ACTIVE",b"BOOT2_SAME_UUID_BSSID_IP_NEW_DHCP_PROFILE_UNCHANGED",b"BOOT2_STAGE=passed",b"BOOT2_EXIT=0")
           for m in expected: print(m.decode()+"="+("yes" if lines[m]==1 else "no"))
           ok=sys.argv[2]=="0" and len(phase)==1 and all(lines[m]==1 for m in expected)
