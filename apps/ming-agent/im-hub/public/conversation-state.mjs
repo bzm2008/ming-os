@@ -24,7 +24,7 @@ export function insertRecord(records, item, sessionId) {
 // Keep the raw records authoritative and rebuild if the projected prefix moved.
 function newView(records) {
   return {records, count: 0, rows: [], runs: new Map(), userIds: new Set(), echoed: new Set(),
-    steps: new Map(), recentSteps: [], running: new Set(), finished: new Set()};
+    steps: new Map(), recentSteps: [], running: new Map(), finished: new Set()};
 }
 
 function extendView(view) {
@@ -43,7 +43,9 @@ function extendView(view) {
       if (event.kind === 'end') {
         finished.add(event.runId);
         running.delete(event.runId);
-      } else if (!finished.has(event.runId)) running.add(event.runId);
+      } else if (!finished.has(event.runId) && event.status !== 'queued' && event.kind !== 'note') {
+        running.set(event.runId, event.kind);
+      }
     }
     if (event && ['tool', 'approval', 'artifact', 'task', 'end'].includes(event.kind)) {
       const key = [event.runId, event.kind, event.toolCallId || event.taskId || event.appId || ''].join(':');
@@ -97,7 +99,7 @@ function extendView(view) {
   if (stepsChanged) view.recentSteps = [...steps.values()].slice(-40).reverse();
   view.count = records.length;
   view.last = records.at(-1);
-  view.active = [...running].at(-1) || null;
+  view.active = [...running.keys()].at(-1) || null;
   return view;
 }
 
@@ -118,7 +120,11 @@ export function createConversationView() {
     if (current?.records !== records || current.count > records.length ||
         (current.count && records[current.count - 1] !== current.last)) current = newView(records);
     if (current.count < records.length) current = extendView(current);
-    return {...messageWindow(current, pending, limit), active: current.active ?? null, steps: current.recentSteps};
+    return {...messageWindow(current, pending, limit), active: current.active ?? null,
+      ...(current.active && {progress: current.running.get(current.active)}),
+      ...(current.last?.sender?.kind === 'user' && current.last.client_msg_id && !current.last.body?.event &&
+        !current.echoed.has(current.last.client_msg_id) && {awaitingHost: true}),
+      steps: current.recentSteps};
   };
 }
 
@@ -132,4 +138,39 @@ export function executionSteps(records) {
 
 export function activeRun(records) {
   return extendView(newView(records)).active;
+}
+
+export function conversationPet({active, steps, progress, awaitingHost}, receipt) {
+  if (!active) {
+    if (awaitingHost) return ['acknowledged', '已发送，等待主机接收', '消息已保留在当前会话'];
+    if (steps[0]?.status === 'queued') return ['waiting', '已排队，等待主机处理', '主机已接收'];
+    const end = steps.find(step => step.kind === 'end');
+    if (end?.status === 'completed') return ['completed', '本轮已完成', '可以继续对话', end];
+    if (end?.status === 'failed') return ['failed', '本轮处理失败', '可以查看活动记录', end];
+    if (end) return ['idle', '已停止', '已保留收到的内容', end];
+    return ['idle', '可以开始', '消息和任务状态会显示在这里'];
+  }
+  const current = steps.filter(step => step.runId === active);
+  const waiting = current.find(step => step.kind === 'approval' && step.status === 'waiting');
+  if (waiting) return ['waiting', '等待你确认', '请在桌面主机上确认', waiting];
+  const tool = current.find(step => step.kind === 'tool' && step.status === 'running');
+  if (tool) {
+    const names = {search_web: '联网搜索', computer_use: '操作电脑', delegate_task: '委派子代理',
+      propose_goal: '整理目标提案', create_app: '创建小程序', edit_app: '修改小程序', read: '读取文件',
+      create_pdf: '制作 PDF', create_docx: '编写文档', create_pptx: '制作演示文稿', create_xlsx: '制作表格'};
+    return ['working', '正在' + (names[tool.toolName] || '执行工具'), tool.title || tool.toolName || '执行中', tool];
+  }
+  if (progress === 'text') return ['working', '正在回复', '主机正在发送回复'];
+  if (current[0]?.toolName === 'propose_goal' && current[0].goalId) {
+    return ['thinking', '目标提案已保存，正在整理说明', '待你确认后生效', current[0]];
+  }
+  if (current[0]?.kind === 'task' && current[0].status === 'running') {
+    return current[0].taskGroup === 'queue' ? ['thinking', '正在思考', '运行主机已接收']
+      : ['working', '正在执行任务', current[0].title || '执行中', current[0]];
+  }
+  if (current.length) return ['thinking', '正在整理结果', '本轮仍在进行'];
+  if (['start', 'user'].includes(progress) && receipt?.runId === active) {
+    return ['acknowledged', receipt.hasFiles ? '收到，我先读一下附件' : '收到，我先看看你的问题', '运行主机已接收'];
+  }
+  return ['thinking', '正在思考', '运行主机已接收'];
 }

@@ -1,3 +1,4 @@
+import { assertAvailable, modelPolicy } from './model-policy.mjs';
 import { EventEmitter } from 'node:events';
 import { randomUUID, randomBytes, createHash } from 'node:crypto';
 import { closeSync, createReadStream, openSync, lstatSync } from 'node:fs';
@@ -281,15 +282,16 @@ export class DesktopImRelay extends EventEmitter {
         if (command.kind === 'send') {
           const identity = userId.length + command.id.length > 296 ? createHash('sha256').update(userId).digest('hex') : userId;
           const modelId = command.modelId;
-          if (modelId !== undefined && modelId !== 'auto') {
+          const policy = command.policy === undefined ? undefined : modelPolicy(command.policy, modelId);
+          const requested = policy ?? modelPolicy(undefined, modelId);
+          if (Object.values(requested).some(row => row.model !== 'auto')) {
             const account = await this.account();
-            if (!account.loggedIn || !account.models?.some(model => model.id === modelId && model.available !== false)) {
-              throw new Error('所选模型在主站暂不可用，请刷新模型列表后重新发送。');
-            }
+            if (!account.loggedIn) throw new Error('请先登录 SCA 账户。');
+            assertAvailable(requested, account);
           }
           const attachments = command.attachments ? await this.receiveFiles(mapping, command.attachments) : undefined;
           this.requestAbort?.signal.throwIfAborted();
-          this.controller.send(mapping.local_id, command.text, {dispatchId: `im:${identity}:${command.id}`, modelId, attachments});
+          this.controller.send(mapping.local_id, command.text, {dispatchId: `im:${identity}:${command.id}`, modelId, ...(policy && {policy}), attachments});
         } else if (command.kind === 'stop') {
           this.controller.stop(mapping.local_id, command.runId);
         } else throw new Error('远程操作无效。');

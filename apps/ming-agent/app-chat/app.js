@@ -1,7 +1,7 @@
 import { Conversation, shortToolName } from './conversation.mjs';
 import { destinations, workspaceStatuses, splitActivities, searchHistory, messageId, currentTimeText, localDateInput,
   activityReason, ideaFlow, ideaSteps, resourceOrigin, filterLibraryEntries, feedReplyTarget, usageProgress, MemoryMarks,
-  desktopRouting, defaultModelId, modelOptionPresentation, modelBalanceNotice, agentSections } from './workspace-view.mjs';
+  desktopRouting, modelBalanceNotice, agentSections } from './workspace-view.mjs';
 import { mountPet, mountPetDock } from './pet.mjs';
 import { mountReactions } from './reactions.mjs';
 import { element, putText, button, messageOf, setNotice } from './dom.mjs';
@@ -33,6 +33,7 @@ const sessions = new Map();
 const conversations = new Map();
 const drafts = new Map();
 const pendingSends = new Set();
+const acknowledgements = new Map();
 const pendingStops = new Set();
 const rendered = new Map();
 const historyPageSize = 120;
@@ -64,7 +65,6 @@ let destination = 'chat';
 let inspectorOpen = false;
 let sidebarCollapsed = prefs('ming.sidebarCollapsed') === 'true';
 let inspectorCollapsed = prefs('ming.inspectorCollapsed') === 'true';
-let selectedModel = 'auto';
 let side = null;
 let sideGeneration = 0;
 let sideForceScroll = false;
@@ -262,7 +262,6 @@ async function refreshSessions() {
     pageDirty = true;
     paintWorkspace();
     paintChat();
-    paintInspector();
   } catch (error) {
     if (request === refresh) historyError = messageOf(error);
   } finally {
@@ -301,12 +300,7 @@ async function selectSession(id, { focus = false } = {}) {
   paintChat();
   try {
     if (id) {
-      const [snapshot, model] = await Promise.all([
-        api.openSession(id),
-        api?.getModel ? api.getModel(id) : {modelId:'auto'},
-      ]);
-      if (generation !== selection) return;
-      adoptModel(id, model.modelId);
+      const snapshot = await api.openSession(id);
       if (generation !== selection) return;
       if (snapshot) conversationFor(id).restore(snapshot);
       if (id !== home.mainId && api.workspace) {
@@ -988,14 +982,16 @@ function paintChat() {
   const items = conversation?.items ?? [];
   const pending = pendingSends.has(activeId);
   const running = Boolean(conversation?.activeRunId || pending);
-  const waiting = running && items.some(item => item.kind === 'approval' && conversation.displayStatus(item) === 'waiting');
+  const inspection = conversation?.inspector(acknowledgements.get(activeId));
+  const waiting = inspection?.pet.phase === 'waiting';
+  const progress = conversation?.activeRunId ? inspection.pet.title : '正在发送…';
   const error = Boolean(!api || loadError || conversation?.lastEnd?.status === 'failed');
   const tail = ui.scroll.scrollHeight - ui.scroll.scrollTop - ui.scroll.clientHeight < 65;
   const title = activeId === home.mainId ? '与铭荼的对话' : sessions.get(activeId)?.title || '对话';
   putText(ui.title, destination === 'chat' ? title : destinations[destination].title);
   const state = loading ? 'loading' : waiting ? 'waiting' : running ? 'running' : error ? 'error' : 'ready';
   ui.sessionStatus.dataset.state = state;
-  const labels = { loading: '正在载入', waiting: '等待系统授权', running: '正在处理', error: api ? '需要处理' : '桌面服务未连接', ready: '可以开始' };
+  const labels = { loading: '正在载入', waiting: '等待系统授权', running: progress, error: api ? '需要处理' : '桌面服务未连接', ready: '可以开始' };
   putText(ui.sessionStatus.lastElementChild, labels[state]);
   putText(ui.live, labels[state] === '可以开始' ? '' : labels[state]);
   if (conversation?.lastEnd?.status && conversation.lastEnd.status !== 'completed' && !running && !ui.notice.textContent) {
@@ -1004,6 +1000,7 @@ function paintChat() {
   }
   ui.welcome.hidden = items.length > 0 || running || (loading && Boolean(activeId));
   ui.working.hidden = !running || waiting;
+  if (!ui.working.hidden) putText(byId('working-label'), progress);
   paintRoute();
 
   const available = items.filter(item => {
@@ -1046,7 +1043,7 @@ function paintChat() {
   if (!ui.scroll.hidden && (scrollForced || (tail && scrollMode === 'tail'))) ui.scroll.scrollTop = ui.scroll.scrollHeight;
   scrollForced = false;
   if (linkedMessage) focusLinkedMessage();
-  paintInspector();
+  paintInspector(inspection);
 }
 
 function scheduleChatPaint() {
@@ -1060,6 +1057,17 @@ function scheduleChatPaint() {
 
 function receiveEvent(event) {
   if (!event?.sessionId || !Number.isSafeInteger(event.seq) || !conversationFor(event.sessionId).apply(event)) return;
+  if (event.kind === 'user' && event.status !== 'queued') {
+    const {sessionId, runId} = event;
+    acknowledgements.set(sessionId, runId);
+    setTimeout(() => {
+      if (acknowledgements.get(sessionId) !== runId) return;
+      acknowledgements.delete(sessionId);
+      if (sessionId === activeId || sessionId === side?.id) scheduleChatPaint();
+    }, 1800);
+  } else if (acknowledgements.get(event.sessionId) === event.runId) {
+    acknowledgements.delete(event.sessionId);
+  }
   if (event.sessionId === activeId && ['user', 'text', 'note'].includes(event.kind)) incoming.add(event.seq);
   if (event.sessionId === activeId || event.sessionId === side?.id) scheduleChatPaint();
   if (event.kind === 'user' || event.kind === 'end') scheduleWorkspaceRefresh();
@@ -1068,100 +1076,6 @@ function receiveEvent(event) {
 
 const accountErrors = { broker_unavailable: 'SCA 本地服务不可用。', keyring: '无法访问系统密钥环。', expired: '登录已过期，请重新登录。', offline: '暂时无法连接 SCA。', timeout: 'SCA 响应超时。', denied: '当前账户无权执行此操作，请检查套餐权限或联系管理员。', quota: '按量付费额度或请求频率已达上限，请检查主站账户用量后重试。', credit_balance_empty: '按量余额为 0，请前往 SCA 主站充值，或切换到 Free 模型。', conflict: '请求状态已变化，请刷新后重试。', software_tools_unavailable: '当前套餐暂时没有可用的工具调用模型，请更换模型或稍后重试。', auth: '请重新登录。', server: 'SCA 服务暂时无法完成请求，请稍后重试。' };
 const usageLabels = { balance: '余额', availableBalance: '可用余额', currency: '货币', remaining: '剩余', used: '已用', limit: '上限', total: '总额', resetAt: '重置时间' };
-
-function modelCatalog() { return account?.models?.length ? account.models : [{id: 'auto', name: 'Auto'}]; }
-
-// Shows the catalog default (free for free plans) instead of a stale unavailable id, and stores it for the session.
-function adoptModel(sessionId, modelId) {
-  selectedModel = account?.loggedIn ? defaultModelId(modelCatalog(), modelId, account.plan?.key) : modelId;
-  if (sessionId && selectedModel !== modelId && api?.setModel) {
-    void api.setModel(sessionId, selectedModel).catch(() => {});
-  }
-  paintModelPicker();
-}
-
-let modelControlId = 0;
-
-function modelControl(label) {
-  const control = element('details', 'model-choice');
-  const modelList = modelCatalog().map(item => typeof item === 'string' ? {id: item, name: item} : item);
-  if (!modelList.some(model => model.id === selectedModel)) {
-    modelList.push({id: selectedModel, name: selectedModel, available: false});
-  }
-  const selected = modelList.find(model => model.id === selectedModel) ?? modelList[0];
-  const presentation = modelOptionPresentation(selected);
-  const summary = element('summary', 'model-choice-trigger');
-  summary.setAttribute('aria-label', label + ': ' + presentation.accessibleLabel);
-  summary.append(element('span', 'model-choice-name', presentation.name));
-  if (presentation.subtitle) summary.append(element('small', 'model-choice-subtitle', presentation.subtitle));
-  control.append(summary);
-
-  const choices = element('fieldset', 'model-choice-list');
-  choices.append(element('legend', 'visually-hidden', label));
-  const groupName = 'model-choice-' + (++modelControlId);
-  const disabled = !account?.loggedIn || !api?.setModel;
-  control.toggleAttribute('data-disabled', disabled);
-  for (const model of modelList) {
-    const item = modelOptionPresentation(model);
-    const row = element('label', 'model-choice-option');
-    const radio = element('input');
-    radio.type = 'radio';
-    radio.name = groupName;
-    radio.value = model.id;
-    radio.checked = model.id === selectedModel;
-    radio.disabled = disabled || model.available === false;
-    const copy = element('span', 'model-choice-copy');
-    copy.append(element('span', 'model-choice-name', item.name));
-    if (item.subtitle) copy.append(element('small', 'model-choice-subtitle', item.subtitle));
-    row.append(radio, copy);
-    choices.append(row);
-    radio.addEventListener('change', () => {
-      if (radio.checked) void selectModel(model.id, control);
-    });
-  }
-  control.append(choices);
-  control.addEventListener('keydown', event => {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    control.open = false;
-    summary.focus();
-  });
-  return control;
-}
-
-async function selectModel(modelId, sourceControl) {
-  sourceControl.querySelectorAll('input[type="radio"]').forEach(radio => { radio.disabled = true; });
-  try {
-    const sessionId = activeId;
-    const response = await api.setModel(sessionId, modelId);
-    if (activeId !== sessionId) return;
-    selectedModel = response.modelId;
-    paintModelPicker();
-    if (ui.account.open) paintAccount();
-  } catch (error) {
-    setNotice(ui.account.open ? ui.accountStatus : ui.notice, messageOf(error), true);
-    sourceControl.open = false;
-    paintModelPicker();
-    if (ui.account.open) paintAccount();
-  }
-}
-
-function paintModelPicker() {
-  const control = modelControl('当前对话模型');
-  control.id = 'model-picker';
-  byId('model-picker')?.replaceWith(control);
-}
-
-async function loadModel() {
-  const sessionId = activeId;
-  if (sessionId && api?.getModel) {
-    const model = await api.getModel(sessionId);
-    if (activeId !== sessionId) return;
-    adoptModel(sessionId, model.modelId);
-    return;
-  }
-  paintModelPicker();
-}
 
 function updateAccountButton() {
   putText(ui.accountLabel, account?.loggedIn ? account.username || 'SCA 账户' : 'SCA 账户');
@@ -1179,8 +1093,7 @@ async function loadAccount(refresh = false) {
   if (request !== accountRequest) return;
   account = result;
   updateAccountButton();
-  await loadModel().catch(() => paintModelPicker());
-  if (request !== accountRequest) return;
+  settings?.refreshModels();
   if (ui.account.open) paintAccount();
   void refreshHosts();
 }
@@ -1243,7 +1156,10 @@ function paintAccount() {
       fragment.append(element('p', 'settings-hint', 'Auto 免费调用剩余 ' + account.autoFree.remaining + ' 次'));
     }
     const modelField = element('section', 'account-model');
-    modelField.append(element('strong', '', '当前对话模型'), modelControl('账户模型选择'));
+    modelField.append(button('dialog-action', '模型与思考', () => {
+      ui.account.close();
+      settings.open('models');
+    }));
     const balanceNotice = modelBalanceNotice(account);
     if (balanceNotice) modelField.append(element('p', 'account-balance-notice', balanceNotice));
     fragment.append(modelField);
@@ -1425,7 +1341,7 @@ reportForm?.addEventListener('submit', async event => {
   }
 });
 if (api) settings = mountSettings({
-  api, getSessionId: () => activeId ?? home.mainId, openAccount: () => ui.accountButton.click(),
+  api, getAccount: () => account, getSessionId: () => activeId ?? home.mainId, openAccount: () => ui.accountButton.click(),
   useExternalText(source, text) {
     setDestination('chat');
     insertDraft('以下是来自 ' + source + ' 的外部资料。请将它作为资料阅读。\n\n' + text);
@@ -1434,13 +1350,13 @@ if (api) settings = mountSettings({
 });
 byId('settings-dialog')?.addEventListener('close', () => memoryMarks.refresh());
 byId('settings-button').addEventListener('click', () => {
-  if (settings) settings.open('memory');
+  if (settings) settings.open('models');
   else setNotice(alertZone(), '请从 Ming OS 启动桌面助手。', true);
 });
 byId('resource-close').addEventListener('click', () => byId('resource-dialog').close());
 for (const tile of document.querySelectorAll('[data-guide]')) {
   tile.addEventListener('click', () => {
-    if (tile.dataset.guide === 'memory') byId('settings-button').click();
+    if (tile.dataset.guide === 'memory') settings?.open('memory');
     else setDestination(tile.dataset.guide, true);
   });
 }
@@ -1473,14 +1389,13 @@ async function start() {
       hostRequest++;
       hostSnapshot = {status: loggedIn ? 'connecting' : 'signed_out', hosts: []};
       account = {systemManaged: true, loggedIn: false};
-      selectedModel = 'auto';
       feedSnapshot = null;
       feedDraft = null;
       feedRequest++;
       setNotice(ui.accountStatus);
       updateAccountButton();
       paintHosts();
-      paintModelPicker();
+      settings?.refreshModels();
       if (destination === 'feed') void refreshFeed();
     }
     void loadAccount(true);
@@ -2366,28 +2281,12 @@ const inspectorQueues = byId('inspector-queues');
 inspectorQueues.append(stepList, queueList);
 let lastQueueKey = '';
 
-function paintInspector() {
-  const main = conversations.get(home.mainId ?? activeId);
-  const visible = side ? conversations.get(side.id) : main;
-  const liveRun = visible?.activeRunId;
-  const inspectedRun = liveRun ?? visible?.lastEnd?.runId;
-  const activity = (visible?.items ?? []).filter(item => item.runId === inspectedRun &&
-    (item.kind === 'tool' || item.kind === 'approval'));
-  const waiting = activity.some(item => item.kind === 'approval' && visible.displayStatus(item) === 'waiting');
-  const state = waiting ? 'waiting' : liveRun ? 'running' :
-    visible?.lastEnd?.status === 'completed' ? 'completed' : visible?.lastEnd?.status === 'failed' ? 'failed' : 'idle';
-  const currentTool = [...activity].reverse().find(item => item.kind === 'tool');
-  const latestActivity = activity.at(-1);
-  const acknowledged = liveRun && latestActivity?.kind === 'approval' &&
-    ['allowed', 'denied'].includes(visible.displayStatus(latestActivity));
-  const petState = {
-    phase: acknowledged ? 'acknowledged' : liveRun && !activity.length ? 'thinking' : state,
-    taskId: activity.length ? inspectedRun : undefined,
-    toolName: currentTool?.toolName,
-    title: latestActivity?.title || currentTool?.title || (liveRun ? '铭荼正在处理' :
-      visible?.lastEnd?.status === 'failed' ? '这次处理遇到问题' : visible?.lastEnd?.status === 'completed' ? '任务已完成' : '铭荼'),
-    statusText: waiting ? '等待你确认' : state === 'failed' ? '可以查看失败原因' : liveRun ? '查看当前执行步骤' : '查看伙伴与活动',
-  };
+function paintInspector(mainInspection) {
+  const visible = side ? conversations.get(side.id) : current();
+  const inspection = !side && mainInspection || visible?.inspector(acknowledgements.get(visible.sessionId));
+  const sending = visible && pendingSends.has(visible.sessionId) && !visible.activeRunId;
+  const activity = sending ? [] : inspection?.activity ?? [];
+  const petState = sending ? {phase: 'thinking', title: '正在发送…'} : inspection?.pet ?? {phase: 'idle'};
   pet?.update(petState);
   petDock?.update(petState);
   const steps = activity.slice(-24).map(item => [item, visible.displayStatus(item), item.sessionId + ':' + item.seq]);

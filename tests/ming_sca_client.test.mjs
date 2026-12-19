@@ -58,6 +58,7 @@ test('SCA exposes actionable messages for quota, permission, conflict, and tool-
 test('SCA broker error responses preserve their public error codes', async t => {
   const cases = [
     [402, 'credit_balance_empty'],
+    [402, 'search_balance_empty'],
     [429, 'quota'],
     [403, 'denied'],
     [409, 'conflict'],
@@ -74,6 +75,7 @@ test('SCA broker error responses preserve their public error codes', async t => 
     await assert.rejects(account.searchWeb({query: 'news', topic: 'news', depth: 'deep'}),
       error => error.code === upstreamCode && error.message !== 'upstream detail');
   }
+  assert.match(new ScaError('search_balance_empty').message, /赠送搜索次数.*余额不足/u);
   assert.match(new ScaError('credit_balance_empty').message, /充值.*Free/u);
 });
 
@@ -173,6 +175,16 @@ test('web search sends a bounded request and returns only validated source field
     results: [{title: 'Fixture story', url: 'https://news.example.test/story', content: 'A recent development.',
       published: '2026-11-28T08:00:00Z', score: 0.93}]});
   assert.equal(JSON.stringify(result).includes(privateToken), false);
+});
+
+test('fast search keeps sources when the broker returns an empty summary', async t => {
+  const {connect} = await fixture(t, (_req, res) => {
+    res.end(JSON.stringify({answer: '', topic: 'news', depth: 'fast',
+      results: [{title: 'News', content: 'Source', url: 'https://example.org/'}]}));
+  });
+  const result = await createScaAccount({connect}).searchWeb({query: 'news', topic: 'news', depth: 'fast'});
+  assert.equal(result.results[0].title, 'News');
+  assert.equal(result.answer, undefined);
 });
 
 test('web search rejects unsafe URLs and malformed results from the broker', async t => {

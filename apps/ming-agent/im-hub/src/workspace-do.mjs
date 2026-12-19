@@ -375,7 +375,7 @@ export class WorkspaceDO extends DurableObject {
       const message = validateMessage(value);
       messageId = message.clientMsgId;
       const existing = this.ctx.storage.sql.exec('SELECT * FROM messages WHERE client_msg_id=?', message.clientMsgId).toArray()[0];
-      const payload = {text: message.body, ...(message.modelId !== undefined && {modelId: message.modelId})};
+      const payload = {text: message.body, ...(message.policy && {policy: message.policy}), ...(message.modelId !== undefined && {modelId: message.modelId})};
       const ids = value.attachments === undefined ? [] : attachmentIds(value.attachments);
       if (existing) {
         if (ids.length) payload.attachments = this.files.resolve(ids, attachment.sessionId, null, 'user');
@@ -506,7 +506,16 @@ export class WorkspaceDO extends DurableObject {
         const key = `${value.hostId}:${event.sessionId}:${event.seq}`;
         if (this.ctx.storage.sql.exec('SELECT 1 FROM event_keys WHERE id=?', key).toArray().length) continue;
         this.ctx.storage.sql.exec('INSERT INTO event_keys VALUES(?)', key);
-        if (event.kind === 'user' && validId(event.clientMsgId) && this.ctx.storage.sql.exec('SELECT 1 FROM messages WHERE client_msg_id=?', event.clientMsgId).toArray().length) continue;
+        if (event.kind === 'user' && validId(event.clientMsgId) && this.ctx.storage.sql.exec(
+          'SELECT 1 FROM messages WHERE session_id=? AND client_msg_id=?', event.sessionId, event.clientMsgId).toArray().length) {
+          // The chat bubble already exists. Keep the host's run ID so clients can
+          // show progress and stop the run before the first model token arrives.
+          const start = {kind: 'start', sessionId: event.sessionId, seq: event.seq, runId: event.runId,
+            hostId: value.hostId, clientMsgId: event.clientMsgId, hasFiles: Boolean(event.attachments?.length),
+            ...(event.status === 'queued' && {status: 'queued'})};
+          rows.push(this.insertMessage(event.sessionId, 'assistant', 'runtime', {event: start}));
+          continue;
+        }
         const publicEvent = event.sessionId === 'main' ? {...event, hostId: value.hostId} : {...event};
         if (event.kind === 'file') {
           const files = this.files.resolve([event.attachment?.id], event.sessionId, value.hostId, 'relay');

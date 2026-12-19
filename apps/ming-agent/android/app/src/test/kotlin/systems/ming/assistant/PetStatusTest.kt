@@ -16,8 +16,15 @@ class PetStatusTest {
     }
     @Test
     fun selectsTaskAnimationWithoutOverridingFailedOrCompletedStates() {
+        assertEquals("acknowledged", petActionForStatus("收到，我先看看你的问题"))
+        assertEquals("thinking", petActionForStatus(toolProgress("search_web", "completed")))
+        assertEquals("research", petActionForStatus(toolProgress("search_web", "running")))
+        assertEquals("document", petActionForStatus(toolProgress("create_pdf", "running")))
+        assertEquals("idle", petActionForStatus("已停止，已保留收到的回复"))
         assertEquals("document", petActionForStatus("正在编写 PDF"))
         assertEquals("organize", petActionForStatus("正在整理资源库"))
+        assertEquals("organize", petActionForStatus(toolProgress("propose_goal", "completed", goalSaved = true)))
+        assertEquals("thinking", petActionForStatus(toolProgress("propose_goal", "completed")))
         assertEquals("image", petActionForStatus("正在执行 ming_generate_image"))
         assertEquals("video", petActionForStatus("ming_video · running"))
         assertEquals("research", petActionForStatus("正在执行 search_web"))

@@ -1,3 +1,4 @@
+import { assertAvailable, modelPolicy } from '../lib/model-policy.mjs';
 import { app, BrowserWindow, dialog, ipcMain, nativeTheme, protocol, session, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import { copyFile, lstat, mkdir, readFile } from 'node:fs/promises';
@@ -13,7 +14,7 @@ import { attachWorkspace } from '../lib/workspace-runtime.mjs';
 import { createFeishuLink } from '../lib/connector-feishu-link.mjs';
 import { createConnectorLinks } from '../lib/connector-link.mjs';
 import { createConnectorRuntime } from '../lib/connector-runtime.mjs';
-import { accountModelId, getAccount, getAccountState, getImSession, startLogin, pollLogin, logout, transcribeSpeech } from '../lib/sca-account.mjs';
+import { getAccount, getAccountState, getImSession, startLogin, pollLogin, logout, transcribeSpeech } from '../lib/sca-account.mjs';
 import { openMingAccountSettings, usesMingSystemAccount, watchSystemAccount } from '../lib/system-account.mjs';
 import { normalizeVerification } from './shell-security.mjs';
 import { LibraryFiles } from '../lib/library-files.mjs';
@@ -43,7 +44,7 @@ const assets = new Map([
   ...['github','feishu','gitee'].map(provider => ['/assets/connector-' + provider + '.png', 'image/png']),
   ...['idle', 'thinking', 'working', 'waiting', 'completed', 'failed']
     .map(phase => ['/assets/ming-tea-' + phase + '.webp', 'image/webp']),
-  ...['idle', 'thinking', 'working', 'waiting', 'completed', 'failed', 'acknowledged', 'image', 'video', 'research']
+  ...['idle', 'thinking', 'working', 'waiting', 'completed', 'failed', 'acknowledged', 'image', 'video', 'research', 'document', 'organize', 'offline']
     .flatMap(action => [
       ['/assets/ming-tea-' + action + '.gif', 'image/gif'],
       ['/assets/ming-tea-' + action + '-still.png', 'image/png'],
@@ -56,7 +57,10 @@ const assetHeaders = {
 };
 protocol.registerSchemesAsPrivileged([{ scheme: 'ming-chat', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 
-const controller = new DesktopController();
+const controller = new DesktopController({account: getAccount, async createComputer(signal) {
+  const {createComputer} = await import('./computer.mjs');
+  return createComputer({BrowserWindow, session, dialog}, window, signal);
+}});
 const runtime = attachWorkspace(controller);
 const { workspace } = runtime;
 const library = await new LibraryFiles().initialize();
@@ -262,7 +266,7 @@ function publicAccount(account) {
       ...(typeof model.unavailableReason === 'string' ? {unavailableReason: model.unavailableReason} : {}),
     })) : [];
   return {loggedIn: account.loggedIn === true, username: displayValue(account.username),
-    usage: account.usage, plan: account.plan, autoFree: account.autoFree, models,
+    usage: account.usage, mode: account.mode, plan: account.plan, autoFree: account.autoFree, models,
     error: displayValue(account.error), ...(systemManagedAccount ? {systemManaged: true} : {})};
 }
 
@@ -273,6 +277,7 @@ function handle(channel, fn) {
     if (!contents || event.sender !== contents || !frame || frame.parent || frame.url !== pageUrl) {
       throw new Error('此窗口无法调用助理。');
     }
+    if (quitting) return;
     return fn(...args);
   });
 }
@@ -286,7 +291,11 @@ handle('send', async (sessionId, text, options = {}) => {
   const refs = options.attachments ?? [];
   if (!Array.isArray(refs) || refs.length > chatFileCount) throw new Error('最多可添加 5 个附件。');
   const attachments = await Promise.all(refs.map(async ref => (await controller.files.get(session, id(ref))).metadata));
-  return controller.send(session, message, {...options, attachments});
+  const policy = controller.getModelPolicy(session);
+  if (Object.values(policy).some(row => row.model !== 'auto')) {
+    assertAvailable(policy, await getAccount());
+  }
+  return controller.send(session, message, {replyToTarget: options.replyToTarget, attachments, policy});
 });
 handle('stop', sessionId => controller.stop(id(sessionId)));
 
@@ -533,17 +542,15 @@ handle('report-problem', async payload => {
 });
 handle('model-get', async sessionId => {
   const session = id(sessionId);
-  const previous = controller.getSessionModel(session);
-  const modelId = accountModelId(await getAccount(), previous);
-  if (modelId !== previous) controller.setSessionModel(session, modelId);
-  return {modelId};
+  const policy = controller.getModelPolicy(session);
+  return {modelId: policy.main.model, policy};
 });
-handle('model-set', async (sessionId, modelId) => {
+handle('model-set', async (sessionId, modelId, value) => {
   const account = await getAccount();
   if (!account.loggedIn) throw new Error('请先登录 SCA 账户。');
-  const model = account.models?.find(entry => entry.id === modelId);
-  if (!model || model.available === false) throw new Error('该模型目前不可用，请刷新主站模型列表。');
-  return controller.setSessionModel(id(sessionId), model.id);
+  const policy = modelPolicy(value, modelId);
+  assertAvailable(policy, account);
+  return controller.setModelPolicy(id(sessionId), policy);
 });
 handle('login-start', async () => {
   if (systemManagedAccount) throw new Error('请在 Ming 设置的账户页登录。');

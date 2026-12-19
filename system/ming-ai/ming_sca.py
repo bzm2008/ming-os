@@ -56,6 +56,7 @@ MESSAGES = {
     "expired": "SCA 登录已过期，请重新登录。",
     "denied": "SCA 拒绝了此请求。",
     "quota": "SCA 额度或频率已达上限。",
+    "search_balance_empty": "没有可用的赠送搜索次数，按次搜索余额不足。请在 SCA 查看搜索额度和余额。",
     "credit_balance_empty": "按量余额为 0，请先充值或选择 Free 模型。",
     "conflict": "SCA 已处理过此请求。",
     "offline": "暂时无法连接 SCA。",
@@ -264,8 +265,12 @@ def public_search(value, request):
             if not text:
                 raise BrokerError("server", 502)
             result[field] = text
-    if value.get("answer") is not None:
-        answer = search_content(value["answer"], 20_000)
+    # Fast searches return sources without a generated summary.
+    raw_answer = value.get("answer")
+    if isinstance(raw_answer, str) and len(raw_answer) <= 20_000 and not raw_answer.strip(" \r\n\t"):
+        return result
+    if raw_answer is not None:
+        answer = search_content(raw_answer, 20_000)
         if not answer:
             raise BrokerError("server", 502)
         result["answer"] = answer
@@ -666,20 +671,21 @@ class ScaBroker:
                 if token == self.rejected_token:
                     result = {"loggedIn": False, "error": "expired"}
                 else:
-                    cached = cached.copy()
-                    for value, key, project in [(models, "models", public_models), (usage, "usage", public_usage)]:
-                        if isinstance(value, Exception):
-                            raise value
-                        cached[key] = project(value)
-                        if key == "usage":
-                            plan = value.get("tier") or value.get("plan")
-                            if isinstance(plan, dict):
-                                cached["plan"] = {field: display_text(plan[field], 256) for field in ("key", "name", "expires_at")
-                                                  if display_text(plan.get(field), 256) is not None}
-                            auto = value.get("auto_free")
-                            if isinstance(auto, dict):
-                                cached["autoFree"] = {field: auto[field] for field in ("limit", "used", "remaining")
-                                                      if type(auto.get(field)) in (int, float)}
+                    if isinstance(models, Exception):
+                        raise models
+                    if isinstance(usage, Exception):
+                        raise usage
+                    cached = {"models": public_models(models), "usage": public_usage(usage)}
+                    if usage.get("mode") in ("free", "paid", "payg"):
+                        cached["mode"] = usage["mode"]
+                    plan = usage.get("tier") or usage.get("plan")
+                    if isinstance(plan, dict):
+                        cached["plan"] = {field: display_text(plan[field], 256) for field in ("key", "name", "expires_at")
+                                          if display_text(plan.get(field), 256) is not None}
+                    auto = usage.get("auto_free")
+                    if isinstance(auto, dict):
+                        cached["autoFree"] = {field: auto[field] for field in ("limit", "used", "remaining")
+                                              if type(auto.get(field)) in (int, float)}
                     self.metadata = token, cached
                     self.metadata_until = time.monotonic() + 15
             except (aiohttp.ClientError, OSError, asyncio.TimeoutError):
@@ -727,6 +733,8 @@ class ScaBroker:
         self.metadata_until = 0
         async with self.upstream("POST", "/api/ai-assistant/search", token=token, payload=search_request,
                                  timeout=SEARCH_TIMEOUT) as response:
+            if response.status == 402:
+                raise BrokerError("search_balance_empty", 402)
             await self.check_status(response, token)
             try:
                 result = await load_json(response.content, MAX_SEARCH_RESPONSE)
@@ -872,9 +880,11 @@ class ScaBroker:
 
             token, _ = await self.credentials(request)
             cached = self.metadata[1] if self.metadata and self.metadata[0] == token else {}
-            if (payload["model"] == "auto" and cached.get("plan", {}).get("key") == "free"
-                    and any(model.get("id") == "free" for model in cached.get("models", []))):
+            mode = cached.get("mode") or cached.get("plan", {}).get("key")
+            if payload["model"] == "auto" and mode == "free":
                 payload["model"] = "free"
+            if payload["model"] == "free":
+                payload.pop("auto_preference", None)
             stream = payload.get("stream", False)
             self.metadata_until = 0
             headers = {"X-Request-ID": request_id, "Cache-Control": "no-store"}
@@ -908,31 +918,29 @@ class ScaBroker:
         transport = request.transport
         await response.prepare(request)
         size = 0
-        # 2026-11-28 修：原来把每个 TCP chunk 当成「一整行」来判断流结束，
-        # 但真实分块并不对齐行边界（一帧可能被切成多块，多帧也可能挤在一块），
-        # 而服务端也不会在 `data: [DONE]` 之后再单独送一个空行块 ——
-        # 结果 complete 永远是 False，每个正常结束的流都被当成截断并 abort，
-        # 客户端看到的是连接被重置，而不是干净的 EOF。
-        # 正确做法：跨 chunk 累积，按 \n 切行后再判定 `data: [DONE]`。
-        buffer = b""
+        # SSE records can span chunks and individual tool argument lines can exceed
+        # aiohttp's readline limit. Stop at the final event even if the socket stays open.
+        pending = bytearray()
         complete = False
         try:
-            async for raw in upstream.content:
+            async for raw in upstream.content.iter_chunked(64 * 1024):
                 size += len(raw)
                 if size > MAX_RESPONSE:
                     break
                 await response.write(raw)
-                buffer += raw
-                while b"\n" in buffer:
-                    line, buffer = buffer.split(b"\n", 1)
-                    if line.rstrip(b"\r").strip() == b"data: [DONE]":
+                lines = raw.split(b"\n")
+                pending.extend(lines[0])
+                if len(lines) == 1:
+                    continue
+                lines[0] = pending
+                pending = bytearray(lines.pop())
+                for line in lines:
+                    if complete and not line.strip():
+                        await response.write_eof()
+                        return response
+                    if line.strip() == b"data: [DONE]":
                         complete = True
-                # 只在极端情况下兜底，避免没有换行的垃圾流把内存撑大
-                if len(buffer) > 1024 * 1024:
-                    buffer = b""
-            if buffer.rstrip(b"\r").strip() == b"data: [DONE]":
-                complete = True
-            if complete:
+            if size <= MAX_RESPONSE and (complete or pending.strip() == b"data: [DONE]"):
                 await response.write_eof()
                 return response
         except (aiohttp.ClientError, OSError, asyncio.TimeoutError, ValueError):

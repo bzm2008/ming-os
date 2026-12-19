@@ -78,7 +78,7 @@ export function remoteActiveRun(records = []) {
     const event = item.event;
     if (!event?.runId) continue;
     if (event.kind === 'end') { ended.add(event.runId); open.delete(event.runId); }
-    else if (!ended.has(event.runId) && !(event.kind === 'user' && event.status === 'queued')) open.set(event.runId, true);
+    else if (!ended.has(event.runId) && event.status !== 'queued' && event.kind !== 'note') open.set(event.runId, true);
   }
   return [...open.keys()].at(-1) ?? null;
 }

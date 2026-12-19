@@ -5,16 +5,16 @@ const labels = {
   waiting: '等待确认',
   completed: '已完成',
   failed: '处理失败',
-  acknowledged: '已收到回复',
+  acknowledged: '已收到',
   offline: '连接中断',
 };
 const taskPresentations = [
-  { kind: 'organize', match: /resource|library|archive|organize|collection|资源|归档|整理|收藏/u, prop: '', action: '正在整理资源' },
+  { kind: 'organize', match: /propose_goal|resource|library|archive|organize|collection|资源|归档|整理卡片|收藏/u, prop: '', action: '正在整理资源' },
   { kind: 'document', match: /pdf|word|excel|ppt|spreadsheet|presentation|document|docx|xlsx|pptx|文档|表格|幻灯片/u, prop: '', action: '正在编写文档' },
   { kind: 'image', match: /image|imagegen|illustrat|draw|paint|图像|图片|绘图|画/u, prop: '🎨', action: '正在画画' },
   { kind: 'video', match: /video|movie|clip|record|拍摄|视频|影片/u, prop: '📷', action: '正在拍摄' },
   { kind: 'notification', match: /notify|notification|message|send|reply|消息|通知|发送|回复/u, prop: '✉️', action: '正在处理消息' },
-  { kind: 'research', match: /search|browse|fetch|research|搜索|浏览|检索/u, prop: '🔎', action: '正在查找资料' },
+  { kind: 'research', match: /^read$|search|browse|fetch|research|搜索|浏览|检索/u, prop: '🔎', action: '正在查找资料' },
   { kind: 'code', match: /code|app|file|shell|terminal|ming_create|edit_app|代码|应用|文件/u, prop: '🛠️', action: '正在制作' },
 ];
 const stylesheet = new URL('./pet.css', import.meta.url).href;
@@ -22,7 +22,7 @@ let nextPetId = 0;
 
 const dockLabels = {
   idle: '可以开始', thinking: '正在思考', working: '正在处理', waiting: '等待确认',
-  completed: '已完成', failed: '处理失败', acknowledged: '已收到回复', offline: '连接中断',
+  completed: '已完成', failed: '处理失败', acknowledged: '已收到', offline: '连接中断',
 };
 
 export function mountPetDock(el, { state = 'idle', onOpenInspector } = {}) {
@@ -58,7 +58,7 @@ export function mountPetDock(el, { state = 'idle', onOpenInspector } = {}) {
     const value = typeof next === 'string' ? { phase: next } : next ?? {};
     const rawPhase = value.phase ?? value.status ?? value.state;
     const phase = rawPhase === 'running' ? 'working' : Object.hasOwn(dockLabels, rawPhase) ? rawPhase : 'idle';
-    const toolName = String(value.toolName || value.title || '').toLowerCase();
+    const toolName = String(value.toolName || '').toLowerCase();
     const taskKind = value.taskKind ?? taskPresentations.find(item => item.match.test(toolName))?.kind ?? '';
     const presentation = taskPresentations.find(item => item.kind === taskKind);
     const action = ['thinking', 'working'].includes(phase) && ['image', 'video', 'research', 'organize', 'document'].includes(taskKind)
@@ -67,7 +67,7 @@ export function mountPetDock(el, { state = 'idle', onOpenInspector } = {}) {
     const src = new URL('./assets/ming-tea-' + action + suffix, import.meta.url).href;
     if (image.src !== src) image.src = src;
     title.textContent = value.title || (presentation && ['thinking', 'working'].includes(phase) ? presentation.action : '铭荼');
-    status.textContent = value.statusText || dockLabels[phase];
+    status.textContent = value.statusText || (value.title ? '查看伙伴与活动' : dockLabels[phase]);
     button.dataset.phase = phase;
     button.dataset.motion = ['thinking', 'working'].includes(phase) && !view?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ? 'on' : 'off';
     button.setAttribute('aria-label', `${title.textContent}，${status.textContent}。打开活动边栏`);
@@ -159,7 +159,7 @@ export function mountPet(el, { state = 'idle', onLocate } = {}) {
     const value = typeof next === 'string' ? { phase: next } : next ?? {};
     const rawPhase = value.phase ?? value.status ?? value.state;
     const phase = rawPhase === 'running' ? 'working' : Object.hasOwn(labels, rawPhase) ? rawPhase : 'idle';
-    const toolName = String(value.toolName || value.title || '').toLowerCase();
+    const toolName = String(value.toolName || '').toLowerCase();
     const taskKind = value.taskKind ?? taskPresentations.find(item => item.match.test(toolName))?.kind ?? '';
     const presentation = taskPresentations.find(item => item.kind === taskKind);
     const animation = ['thinking', 'working'].includes(phase) && ['image', 'video', 'research', 'organize', 'document'].includes(taskKind)
@@ -171,8 +171,8 @@ export function mountPet(el, { state = 'idle', onLocate } = {}) {
     }
     root.dataset.task = taskKind || 'general';
     root.dataset.mood = phase;
-    const action = presentation && ['thinking', 'working'].includes(phase) ? ' · ' + presentation.action : '';
-    status.textContent = (value.statusText || labels[phase]) + action;
+    const action = ['thinking', 'working'].includes(phase) && presentation?.action;
+    status.textContent = value.statusText || value.title || action || labels[phase];
     prop.textContent = presentation && ['thinking', 'working'].includes(phase) ? presentation.prop : '';
     prop.hidden = !prop.textContent;
     locate.hidden = !current.taskId;

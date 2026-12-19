@@ -22,6 +22,18 @@ class MingOutboxTest {
     }
 
     @Test
+    fun queuedDelegationSettingsSurviveRestart() {
+        var disk: String? = null
+        val outbox = MingOutbox(null) { disk = it }
+        val policy = """{"main":{"model":"auto"},"child":{"effort":"medium"},"grandchild":{"effort":"high"}}"""
+        outbox.add("检查这份报告", "auto", emptyList(), "desktop-a", true, policy)
+        val settings = MingOutbox(disk) {}.items.single().envelope().getJSONObject("model_policy")
+        assertEquals("auto", settings.getJSONObject("main").getString("model"))
+        assertEquals("medium", settings.getJSONObject("child").getString("effort"))
+        assertEquals("high", settings.getJSONObject("grandchild").getString("effort"))
+    }
+
+    @Test
     fun queueWithdrawalAndAcknowledgementSurviveRestart() {
         var disk: String? = null
         val outbox = MingOutbox(null) { disk = it }

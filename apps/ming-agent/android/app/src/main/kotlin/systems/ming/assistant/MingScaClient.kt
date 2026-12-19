@@ -37,7 +37,8 @@ internal data class ScaUsage(
     val remaining: Double?,
     val currency: String?,
     val autoFreeRemaining: Long?,
-    val paid: Boolean
+    val paid: Boolean,
+    val mode: String = if (paid) "paid" else "free"
 )
 
 internal data class ScaModel(
@@ -221,20 +222,24 @@ internal class MingScaClient(private val origin: HttpUrl = "https://sca-hub.cn/"
     suspend fun usage(bearer: String): ScaUsage {
         val url = origin.newBuilder().addPathSegments("api/dev-api/software-auto/v1/usage").build()
         val value = request(url, "暂时无法读取主站套餐用量。", bearer, scaBearer = true)
-        val paid = value.optString("mode") == "paid"
+        val mode = value.optString("mode").ifBlank {
+            value.optJSONObject("tier")?.optString("key").orEmpty().ifBlank { value.optJSONObject("plan")?.optString("key").orEmpty() }
+        }
+        val paid = mode == "paid"
         val quota = if (paid) value.optJSONObject("quota") else value.optJSONObject("quota") ?: value
         val plan = if (paid) value.optJSONObject("tier") else value.optJSONObject("plan")
         val autoFree = value.optJSONObject("auto_free")
         return ScaUsage(
             planName = plan?.optString("name")?.takeIf(String::isNotBlank)
                 ?: plan?.optString("key")?.takeIf(String::isNotBlank)
-                ?: if (paid) "付费套餐" else "免费套餐",
+                ?: when (mode) { "paid" -> "付费套餐"; "payg" -> "按量付费"; else -> "免费套餐" },
             used = quota?.firstFinite("used_rmb", "monthly_used", "used"),
             limit = quota?.firstFinite("budget_rmb", "monthly_limit", "limit"),
             remaining = quota?.firstFinite("remaining_rmb", "monthly_remaining", "remaining"),
             currency = if (paid) "CNY" else null,
             autoFreeRemaining = autoFree?.optLong("remaining")?.takeIf { autoFree.has("remaining") },
-            paid = paid
+            paid = paid,
+            mode = mode
         )
     }
 

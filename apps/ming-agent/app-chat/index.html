@@ -41,7 +41,7 @@
             <span><strong id="account-label">SCA 账户</strong><small id="account-caption">账户与可用模型</small></span>
             <span class="chevron" aria-hidden="true">›</span>
           </button>
-          <button class="icon-button settings-button" id="settings-button" type="button" aria-haspopup="dialog" aria-label="设置：记忆与连接" title="记忆与连接"><span class="gear-icon" aria-hidden="true"></span></button>
+          <button class="icon-button settings-button" id="settings-button" type="button" aria-haspopup="dialog" aria-label="设置" title="设置"><span class="gear-icon" aria-hidden="true"></span></button>
         </div>
       </div>
     </aside>
@@ -106,7 +106,7 @@
             </details>
           </section>
           <div id="transcript" class="transcript" aria-label="对话消息"></div>
-          <p class="working" id="working" hidden><span aria-hidden="true"></span>铭荼正在处理</p>
+          <p class="working" id="working" hidden><span aria-hidden="true"></span><output id="working-label">正在发送…</output></p>
         </div>
       </div>
 
@@ -120,7 +120,6 @@
             <textarea id="message" rows="2" maxlength="40000" aria-label="给铭荼发消息" placeholder="给铭荼发消息…" autocomplete="off"></textarea>
             <div class="composer-footer">
               <button class="icon-button attach-button" id="attach-button" type="button" aria-label="添加附件" title="添加附件"><span aria-hidden="true">+</span></button>
-              <div class="model-picker"><span>模型</span><details id="model-picker" class="model-choice"><summary class="model-choice-trigger" aria-label="当前对话模型: Auto"><span class="model-choice-name">Auto</span></summary></details></div>
               <button class="icon-button mic-button" id="mic-button" type="button" aria-label="录音转文字" title="录音转文字"><span aria-hidden="true" class="mic-glyph"></span></button>
               <button class="stop-button" id="stop-button" type="button" hidden><span aria-hidden="true">■</span> 停止</button>
               <button class="send-button" id="send-button" type="submit" aria-label="发送消息" disabled><span>发送</span><span aria-hidden="true">↑</span></button>
@@ -170,6 +169,7 @@
     <header><h2 id="settings-title">设置</h2><button class="icon-button" id="settings-close" type="button" aria-label="关闭设置">×</button></header>
     <div class="settings-layout">
       <div class="settings-tabs" role="tablist" aria-label="设置分类" aria-orientation="vertical">
+        <button type="button" role="tab" data-settings-tab="models" aria-controls="settings-panel" aria-selected="false" tabindex="-1">模型与思考</button>
         <button type="button" role="tab" data-settings-tab="memory" aria-controls="settings-panel" aria-selected="true">记忆</button>
         <button type="button" role="tab" data-settings-tab="connections" aria-controls="settings-panel" aria-selected="false" tabindex="-1">连接与账户</button>
         <button type="button" role="tab" data-settings-tab="im" aria-controls="settings-panel" aria-selected="false" tabindex="-1">IM 助手</button>

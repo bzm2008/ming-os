@@ -17,7 +17,7 @@ from aiohttp import web
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "system/ming-ai"))
 try:
-    from ming_sca import DEVICE, MODEL_API, BrokerError, ScaBroker, ScaService, public_models
+    from ming_sca import DEVICE, MODEL_API, BrokerError, ScaBroker, ScaService, public_models, public_search
 finally:
     sys.path.pop(0)
 
@@ -108,6 +108,17 @@ async def document(client, method, path, **kwargs):
         return response.status, await response.json()
 
 
+def test_fast_search_accepts_sources_without_a_summary():
+    request = {"topic": "news", "depth": "fast"}
+    source = {"title": "News", "url": "https://news.example.test/story", "content": "Article"}
+    for answer in ("", "  \n", None):
+        result = public_search({"answer": answer, "results": [source]}, request)
+        assert "answer" not in result and result["results"][0]["url"] == source["url"]
+    for answer in (False, [], " " * 20001, "\x00"):
+        with pytest.raises(BrokerError):
+            public_search({"answer": answer, "results": [source]}, request)
+
+
 def test_search_uses_keyring_session_and_projects_only_public_source_fields(caplog):
     async def run():
         account_token = token(time.time() + 3600)
@@ -166,7 +177,7 @@ def test_search_rejects_invalid_requests_before_upstream(body):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize(("upstream_status", "expected_code"), [(401, "expired"), (429, "quota")])
+@pytest.mark.parametrize(("upstream_status", "expected_code"), [(401, "expired"), (402, "search_balance_empty"), (429, "quota")])
 def test_search_reports_upstream_auth_and_quota_errors_without_credentials(upstream_status, expected_code, caplog):
     async def run():
         account_token = token(time.time() + 3600)
@@ -499,10 +510,41 @@ def test_only_token_rejection_expires_session(rejection):
     asyncio.run(run())
 
 
+def test_auto_tracks_account_mode_without_overriding_explicit_models():
+    async def run():
+        sent = []
+
+        async def upstream(req):
+            if req.path.endswith("/models"):
+                return web.json_response({"data": [{"id": "auto"}, {"id": "free"}, {"id": "custom"}]})
+            if req.path.endswith("/usage"):
+                return web.json_response(usage)
+            assert req.path == f"{MODEL_API}/chat/completions"
+            payload = await req.json()
+            sent.append((payload["model"], payload.get("auto_preference")))
+            return web.json_response({"choices": []})
+
+        async with fixture(upstream) as (_, client, keyring):
+            keyring.entry = {"token": token(time.time() + 300)}
+            for usage in ({"mode": "paid", "tier": {"key": "pro"}}, {"mode": "free"}, {"mode": "payg"}):
+                status, profile = await document(client, "GET", "/account?refresh=1")
+                assert status == 200 and profile["mode"] == usage["mode"]
+                assert profile.get("plan") == usage.get("tier")
+                body = {"model": "auto", "auto_preference": "deepseek", "messages": []}
+                assert (await document(client, "POST", "/v1/chat/completions", json=body))[0] == 200
+                if usage["mode"] == "free":
+                    assert (await document(client, "POST", "/v1/chat/completions",
+                                           json={"model": "custom", "messages": []}))[0] == 200
+            assert sent == [("auto", "deepseek"), ("free", None), ("custom", None), ("auto", "deepseek")]
+
+    asyncio.run(run())
+
+
 def test_structured_stream_interruption_cancellation_and_redirect(caplog):
     async def run():
         jwt = token(time.time() + 300)
-        body = {"model": "auto", "stream": True, "messages": [
+        body = {"model": "auto", "stream": True, "reasoning_effort": "medium",
+                "auto_preference": "deepseek-v4.1-flash", "messages": [
             {"role": "assistant", "content": None, "tool_calls": [TOOL]},
             {"role": "tool", "tool_call_id": "call_1", "content": "已完成"},
         ], "tools": [{"type": "function", "function": {"name": "work"}}], "metadata": {"app_id": "ming-agent"}}
@@ -535,6 +577,11 @@ def test_structured_stream_interruption_cancellation_and_redirect(caplog):
             if mode == "success":
                 await release.wait()
                 await response.write(TOOLS + b"data: [DONE]\n\n")
+            if mode == "large-event":
+                await response.write(b"data: " + b"x" * 160000 + b"\n\ndata: [DO")
+                await asyncio.sleep(0)
+                await response.write(b"NE]\r\n\r\n")
+                await asyncio.Future()  # Upstream keeps the socket open after the final event.
             if mode == "done-without-final-newline":
                 await response.write(TOOLS + b"data: [DONE]")
             if mode == "cancel":
@@ -558,6 +605,9 @@ def test_structured_stream_interruption_cancellation_and_redirect(caplog):
             async with client.post("/v1/chat/completions", json=body) as response:
                 assert await response.content.readexactly(len(FIRST)) == FIRST
                 assert await response.read() == TOOLS + b"data: [DONE]"
+            mode = "large-event"
+            async with client.post("/v1/chat/completions", json=body) as response:
+                assert await asyncio.wait_for(response.read(), 2) == FIRST + b"data: " + b"x" * 160000 + b"\n\ndata: [DONE]\r\n\r\n"
             mode = "interrupt"
             async with client.post("/v1/chat/completions", json=body) as response:
                 assert await response.content.readexactly(len(FIRST)) == FIRST
@@ -576,7 +626,7 @@ def test_structured_stream_interruption_cancellation_and_redirect(caplog):
             mode = "json"
             status, reply = await document(client, "POST", "/v1/chat/completions", json={**body, "stream": False})
             assert status == 200 and reply["choices"][0]["message"]["tool_calls"] == [TOOL]
-            assert len(set(ids)) == len(ids) == 7
+            assert len(set(ids)) == len(ids) == 8
         assert jwt not in caplog.text
     asyncio.run(run())
 

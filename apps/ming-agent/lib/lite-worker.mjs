@@ -133,6 +133,8 @@ export async function runLiteWorker({workspace = '/workspace', state = '/ming-st
     let unsubscribe;
     let outcome;
     try {
+      const effort = command.effort ?? 'auto';
+      if (!['auto', 'low', 'medium', 'high'].includes(effort)) throw new Error('思考强度无效');
       const modelId = command.model || 'auto';
       if (typeof modelId !== 'string' || !modelId || modelId.length > 256 || /[\x00-\x1f\x7f]/u.test(modelId)) throw new Error('模型选择无效');
       const modelsPath = join(state, 'models.json');
@@ -149,6 +151,9 @@ export async function runLiteWorker({workspace = '/workspace', state = '/ming-st
       const loader = new DefaultResourceLoader({cwd: root, agentDir: state, settingsManager: settings,
         noExtensions: true, disabledBuiltinExtensions: ['mcp'], noContextFiles: true, noSkills: true,
         noPromptTemplates: true, noThemes: true,
+        extensionFactories: [pi => {
+          pi.on('before_provider_request', ({payload}) => ({...payload, reasoning_effort: effort}));
+        }],
         systemPrompt: '你是手机上的铭荼，运行在 Ming OS Lite。本机工具只能访问本机会话工作区。保存文件需要用户确认。远程主机的历史、工具和文件不可用。说明实际执行结果。'});
       await loader.reload();
       if (stopping || closed) throw new Error('Cancelled before session startup');

@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
 import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -58,6 +59,16 @@ class MingAndroidInteractionTest {
             instrumentation.uiAutomation.rootInActiveWindow
                 ?.findAccessibilityNodeInfosByText(text)?.isNotEmpty() == true
         }
+    }
+
+    private fun clickWindowText(text: String, index: Int = 0) {
+        val automation = instrumentation.uiAutomation
+        waitFor("clickable $text") {
+            val target = automation.rootInActiveWindow?.findAccessibilityNodeInfosByText(text)
+                ?.filter { it.text?.toString() == text && it.isClickable }?.getOrNull(index)
+            target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        }
+        instrumentation.waitForIdleSync()
     }
 
     private fun field(activity: MainActivity, name: String): Any? =
@@ -205,9 +216,10 @@ class MingAndroidInteractionTest {
             val read = window.findAccessibilityNodeInfosByText("再读").first()
             assertTrue(read.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
             waitForWindowText("第二段路线")
-            instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
-            waitForWindowText("周末小报")
-            instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            clickWindowText("关闭")
+            waitForWindowText("个人工作区")
+            clickWindowText("关闭")
+            waitFor("workspace closed") { activity.window.decorView.hasWindowFocus() }
             onMain {
                 activity.findViewById<EditText>(R.id.message).setText("整理完成后，再生成一份 PDF")
                 activity.findViewById<Button>(R.id.send).performClick()
@@ -220,6 +232,7 @@ class MingAndroidInteractionTest {
             instrumentation.waitForIdleSync()
             capture("connection")
             instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            waitFor("connection details closed") { activity.window.decorView.hasWindowFocus() }
             onMain { activity.findViewById<View>(R.id.navigationToggle).performClick() }
             waitFor("navigation menu") { (field(activity, "navigationDialog") as AppCompatDialog).isShowing }
             onMain {
@@ -239,8 +252,38 @@ class MingAndroidInteractionTest {
                 assertFalse(menu.isShowing)
             }
             instrumentation.waitForIdleSync()
-            waitForWindowText("当前会话模型")
-            instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            waitForWindowText("模型与思考")
+            for (label in listOf("主模型", "子代理", "孙代理")) waitForWindowText(label)
+            capture("model-policy")
+            fun reopenPolicy() {
+                waitFor("return to chat") { activity.window.decorView.hasWindowFocus() }
+                onMain {
+                    activity.findViewById<View>(R.id.navigationToggle).performClick()
+                    val menu = field(activity, "navigationDialog") as AppCompatDialog
+                    menu.findViewById<Button>(R.id.selectModel)!!.performClick()
+                }
+                waitForWindowText("孙代理")
+            }
+            clickWindowText("思考 · Auto", 1)
+            waitForWindowText("子代理 · 思考强度")
+            clickWindowText("高")
+            waitForWindowText("思考 · 高")
+            clickWindowText("保存")
+            reopenPolicy()
+            waitForWindowText("思考 · 高")
+            clickWindowText("思考 · 高")
+            clickWindowText("低")
+            waitForWindowText("思考 · 低")
+            clickWindowText("取消")
+            reopenPolicy()
+            waitForWindowText("思考 · 高")
+            clickWindowText("恢复 Auto")
+            reopenPolicy()
+            waitFor("three automatic efforts") {
+                instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText("思考 · Auto")?.size == 3
+            }
+            clickWindowText("取消")
+            waitFor("policy closed") { activity.window.decorView.hasWindowFocus() }
             onMain {
                 activity.findViewById<View>(R.id.navigationToggle).performClick()
                 val menu = field(activity, "navigationDialog") as AppCompatDialog

@@ -38,7 +38,8 @@ test('桌面会话在进程间恢复模型上下文和事件序号，并保留�
       assert.equal(request.headers.authorization, undefined);
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
-      const {model, messages, tools} = JSON.parse(Buffer.concat(chunks));
+      const {model, messages, tools, reasoning_effort} = JSON.parse(Buffer.concat(chunks));
+      if (expectedModel === 'fixture-model') assert.equal(reasoning_effort, 'medium');
       assert.equal(model, expectedModel);
       const toolNames = tools.map(({function: tool}) => tool.name).sort();
       const child = !toolNames.includes('create_app');
@@ -52,6 +53,10 @@ test('桌面会话在进程间恢复模型上下文和事件序号，并保留�
       const user = messages.filter(({role}) => role === 'user').map(({content}) =>
         typeof content === 'string' ? content : content.filter(({type}) => type === 'text').map(({text}) => text).join(''));
       const last = user.at(-1);
+      if (last === 'after cancellation') {
+        assert.ok(user.includes('first desktop input'));
+        assert.ok(!user.includes('stop after first chunk'));
+      }
       if (last === 'context demonstration') {
         assert.ok(system.includes('PRIVATE-SIDE-CONTEXT'));
         assert.ok(system.includes(contextUserId));
@@ -117,22 +122,30 @@ test('桌面会话在进程间恢复模型上下文和事件序号，并保留�
     await chmod(path, 0o600);
     controller = new DesktopController();
     const { id } = controller.createSession();
+    const legacy = new DatabaseSync(join(state, 'desktop', 'events.sqlite3'));
+    legacy.prepare('INSERT INTO session_models(session_id,model_id) VALUES(?,?)').run(id, 'free');
+    legacy.close();
+    assert.equal(controller.getModelPolicy(id).main.model, 'auto');
     const first = await sendAndSettle(controller, id, 'first desktop input');
     assert.deepEqual(first.map(({kind}) => kind), ['user', 'text', 'end']);
     assert.equal(first[1].text, 'FIRST');
     assert.equal(controller.getSessionModel(id), 'auto');
-    controller.setSessionModel(id, 'fixture-model');
+    controller.setModelPolicy(id, {main: {model: 'fixture-model', effort: 'medium'}, child: {effort: 'low'}});
     expectedModel = 'fixture-model';
     await controller.close();
 
     controller = new DesktopController();
     assert.equal(controller.getSessionModel(id), 'fixture-model');
+    assert.deepEqual(controller.getModelPolicy(id), {
+      main: {model: 'fixture-model', effort: 'medium'}, child: {model: 'auto', effort: 'low'},
+      grandchild: {model: 'auto', effort: 'auto'},
+    });
     assert.equal(controller.listSessions()[0].title, 'first desktop input');
     assert.deepEqual(controller.openSession(id), {sessionId: id, events: first, activeRunId: null});
     const second = await sendAndSettle(controller, id, 'second desktop input');
     assert.equal(second[1].text, 'RESTORED');
     assert.equal(second[2].status, 'completed');
-    controller.setSessionModel(id, 'auto');
+    controller.setModelPolicy(id, {});
     expectedModel = 'auto';
     assert.deepEqual(controller.openSession(id).events.map(({seq}) => seq), [1, 2, 3, 4, 5, 6]);
     const audit = new DatabaseSync(join(state, 'tasks.sqlite3'), {readOnly: true});
@@ -209,6 +222,8 @@ test('桌面会话在进程间恢复模型上下文和事件序号，并保留�
 
     const events = [];
     const done = Promise.withResolvers();
+    controller.prependOnceListener('event', () => { throw new Error('broken observer'); });
+    controller.prependOnceListener('event', async () => { throw new Error('broken async observer'); });
     controller.on('event', (event) => {
       events.push(event);
       if (event.text === 'PARTIAL') assert.equal(controller.stop(id), true);
@@ -233,6 +248,10 @@ test('桌面会话在进程间恢复模型上下文和事件序号，并保留�
     } finally {
       clearTimeout(timer);
     }
+    const after = controller.send(id, 'after cancellation');
+    await waitFor(() => controller.openSession(id).events.some(event => event.runId === after.runId && event.kind === 'end'));
+    assert.equal(controller.openSession(id).events.at(-1).status, 'completed');
+    assert.deepEqual(errors, []);
     const timeline = controller.createSession({title: 'Schedule'});
     const metadata = {title: 'Daily review', source: {type: 'schedule', id: 'goal-1'}, dispatchId: 'goal-1#1'};
     const goal = await controller.dispatchGoal(timeline.id, 'review scheduled work', metadata);
@@ -601,9 +620,10 @@ test('目标提案经工作区主进程持久化，并保持待确认状态', as
     if (!hasResult) response.end(frame({role: 'assistant', tool_calls: [{index: 0, id: 'save-goal', type: 'function',
       function: {name: 'propose_goal', arguments: JSON.stringify({title: '整理家庭账目', condition: '每周记录和复核收支',
         repeat: 'weekly', steps: ['记录收支', '复核分类'],
-        ...(userText === '每周一早上九点执行' ? {dueAt: '2027-01-04T09:00:00+08:00'} : {})})}}]}) +
+        ...(userText.startsWith('每周一早上九点执行') ? {dueAt: '2027-01-04T09:00:00+08:00'} : {})})}}]}) +
       frame({}, 'tool_calls') + 'data: [DONE]\n\n');
     else {
+      if (userText.endsWith('模拟断流')) return response.end(frame({role: 'assistant', content: '已保存'}));
       const reply = JSON.stringify(payload.messages.at(-1)).includes('目标提案已保存')
         ? '我已整理目标提案，请确认后开始追踪。' : '请告诉我开始时间和时区。';
       response.end(frame({role: 'assistant', content: reply}) + frame({}, 'stop') + 'data: [DONE]\n\n');
@@ -626,6 +646,7 @@ test('目标提案经工作区主进程持久化，并保持待确认状态', as
     const events = await sendAndSettle(controller, sessionId, '每周一早上九点执行');
     const proposalEvent = events.find(event => event.kind === 'goal-proposal');
     assert.ok(proposalEvent);
+    assert.equal(events.findLast(event => event.toolName === 'propose_goal').goalId, proposalEvent.goalId);
     assert.equal(proposalEvent.dueAt, '2027-01-04T01:00:00.000Z');
     const snapshot = attached.workspace.home();
     assert.equal(snapshot.goals.length, 1);
@@ -634,6 +655,9 @@ test('目标提案经工作区主进程持久化，并保持待确认状态', as
     assert.equal(snapshot.goals[0].sourceSessionId, sessionId);
     assert.equal(snapshot.goals[0].sourceMessageId, events.find(event => event.kind === 'user').messageId);
     assert.equal(attached.workspace.confirmGoal({id: snapshot.goals[0].id}).status, 'active');
+    const interrupted = await sendAndSettle(controller, controller.createSession().id, '每周一早上九点执行，模拟断流', {}, 'failed');
+    assert.equal(interrupted.filter(event => event.kind === 'goal-proposal').length, 1);
+    assert.match(interrupted.at(-1).detail, /目标提案已保存.*无需重复创建/u);
     await attached.close();
     attached = undefined;
     controller = undefined;
@@ -712,7 +736,7 @@ test('桌面打开小程序请求将 Sentinel 超时传给界面和审计', asyn
   }
 });
 
-test('只读子代理可有限嵌套并关联父任务和委派调用', async () => {
+for (const mode of ['paid', 'free', 'payg']) test(`只读子代理可有限嵌套并关联父任务和委派调用 · ${mode}`, async () => {
   const state = await mkdtemp(join(tmpdir(), 'ming-desktop-nested-agents-'));
   const runtime = await mkdtemp('/tmp/ming-desktop-nested-agents-');
   const previousState = process.env.MING_AGENT_STATE_DIR;
@@ -737,16 +761,19 @@ test('只读子代理可有限嵌套并关联父任务和委派调用', async ()
     if (isRoot && !names.includes('delegate_task')) return response.destroy();
     if (isChild && JSON.stringify(names) !== JSON.stringify(['delegate_task', 'read'])) return response.destroy();
     if (isGrandchild) assert.deepEqual(names, ['read']);
+    assert.equal(payload.model, mode === 'free' ? 'free' : 'auto');
+    assert.equal(payload.reasoning_effort, isRoot ? 'auto' : isChild ? 'medium' : 'high');
+    assert.equal(payload.auto_preference, mode === 'free' || isRoot ? undefined : isChild ? 'deepseek-v4.1-flash' : 'glm-5.3');
     const frame = (delta, finish_reason = null) => 'data: ' + JSON.stringify({id: 'nested-fixture',
       object: 'chat.completion.chunk', model: payload.model, choices: [{index: 0, delta, finish_reason}]}) + '\n\n';
     response.writeHead(200, {'content-type': 'text/event-stream'});
     if (isRoot && !hasToolResult) {
       response.end(frame({role: 'assistant', tool_calls: [{index: 0, id: 'same-pi-call-id', type: 'function',
-        function: {name: 'delegate_task', arguments: JSON.stringify({title: 'Research', prompt: 'nested child research'})}}]}) +
+        function: {name: 'delegate_task', arguments: JSON.stringify({title: 'Research', prompt: 'nested child research', model: 'deepseek-v4.1-flash', effort: 'medium'})}}]}) +
         frame({}, 'tool_calls') + 'data: [DONE]\n\n');
     } else if (isChild && !hasToolResult) {
       response.end(frame({role: 'assistant', tool_calls: [{index: 0, id: 'same-pi-call-id', type: 'function',
-        function: {name: 'delegate_task', arguments: JSON.stringify({title: 'Verify', prompt: 'grandchild research'})}}]}) +
+        function: {name: 'delegate_task', arguments: JSON.stringify({title: 'Verify', prompt: 'grandchild research', model: 'glm-5.3', effort: 'high'})}}]}) +
         frame({}, 'tool_calls') + 'data: [DONE]\n\n');
     } else {
       const result = isGrandchild ? 'DEEP RESULT' : isChild ? 'CHILD RESULT' : 'ROOT RESULT';
@@ -757,9 +784,11 @@ test('只读子代理可有限嵌套并关联父任务和委派调用', async ()
   await once(server, 'listening');
   await chmod(socketPath, 0o600);
   try {
-    controller = new (await import(controllerUrl)).DesktopController();
+    const account = async () => ({loggedIn: true, mode, plan: {key: 'free'}, models: [{id: 'free'}, {id: 'auto'}]});
+    controller = new (await import(controllerUrl)).DesktopController({account});
     const sessionId = controller.createSession().id;
     const events = await sendAndSettle(controller, sessionId, 'nested root research');
+    assert.equal(controller.getModelPolicy(sessionId).main.model, 'auto');
     assert.equal(events.at(-1).status, 'completed', JSON.stringify(events));
     assert.ok(events.some(({kind, text}) => kind === 'text' && text === 'ROOT RESULT'));
     const tasks = events.filter(({kind, taskGroup}) => kind === 'task' && taskGroup === 'child');
@@ -833,7 +862,7 @@ async function launchWorker(state, preload, text, {messageId, onEvent} = {}) {
   }
 }
 
-async function sendAndSettle(controller, sessionId, text, options = {}) {
+async function sendAndSettle(controller, sessionId, text, options = {}, expected = 'completed') {
   const events = [];
   const done = Promise.withResolvers();
   const listener = (event) => {
@@ -847,7 +876,7 @@ async function sendAndSettle(controller, sessionId, text, options = {}) {
     const {runId} = await controller.send(sessionId, text, options);
     await done.promise;
     assert.ok(events.every((event) => event.runId === runId));
-    assert.equal(events.at(-1).status, 'completed', JSON.stringify(events));
+    assert.equal(events.at(-1).status, expected, JSON.stringify(events));
     return events;
   } finally {
     clearTimeout(timeout);

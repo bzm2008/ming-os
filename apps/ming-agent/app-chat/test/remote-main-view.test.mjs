@@ -66,6 +66,9 @@ test('remote history and live runtime records project into deduplicated chat row
     ['user', '做一个记账本'], ['assistant', '我先创建记账本。'], ['user', 'pending'],
   ]);
   assert.equal(remoteActiveRun(records), 'run-1');
+  assert.equal(remoteActiveRun([...records,
+    {seq: 5, event: {kind: 'start', runId: 'run-2', status: 'queued'}},
+    {seq: 6, event: {kind: 'task', runId: 'run-2', status: 'queued'}}]), 'run-1');
   assert.equal(remoteActiveRun([...records, {seq: 5, event: {kind: 'end', runId: 'run-1'}}]), null);
 });
 

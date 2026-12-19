@@ -3006,7 +3006,9 @@ for desktop_field in ("Type=Application", "Name=Ming 助手", f"Exec=/{assistant
                       f"TryExec=/{assistant_entry}", "Icon=ming-assistant", "Terminal=false"):
     if desktop_field not in assistant_desktop.splitlines():
         errors.append(f"Ming Assistant desktop entry missing {desktop_field}")
-for chat_file in ["main.mjs", "preload.cjs", "index.html", "styles.css", "app.js",
+require_file(f"{agent_dir}/lib/computer-tool.mjs")
+for chat_file in ["computer.mjs", "computer-web.mjs", "computer-native.mjs", "computer-linux.py",
+                  "main.mjs", "preload.cjs", "index.html", "styles.css", "app.js",
                   "conversation.mjs", "shell-security.mjs", "workspace-view.mjs",
                   "reactions.mjs", "reactions.css", "pet.mjs", "pet.css", "settings.mjs", "settings.css", "dom.mjs", "nested-corners.mjs"]:
     require_file(f"{agent_dir}/app-chat/{chat_file}")

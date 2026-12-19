@@ -43,6 +43,7 @@ internal class MingLiteClient(context: Context, identity: String, private val to
     @Volatile private var starting = false
     private var currentRun: String? = null
     private var currentText = ""
+    private var replying = false
     private var modelFailure: String? = null
     private var sequence = 0L
     private var historyLoaded = false
@@ -119,6 +120,8 @@ internal class MingLiteClient(context: Context, identity: String, private val to
             "ready" -> post { ready = true; listener.onState("手机本机已连接 · Ming OS Lite") }
             "text" -> post {
                 val run = currentRun ?: return@post
+                if (!replying) listener.onRunState(run, true, "正在回复")
+                replying = true
                 currentText += value.getString("text")
                 val row = MingMessage(++sequence, run, "assistant", currentText, null)
                 history.removeAll { it.id == run }
@@ -132,9 +135,14 @@ internal class MingLiteClient(context: Context, identity: String, private val to
                 finishRun(when (value.optString("status")) { "failed" -> detail.ifBlank { "本机请求失败" }; "stopped" -> "已停止"; else -> "已完成" })
                 if (value.optString("status") == "failed") listener.onError(detail.ifBlank { "本机请求失败" })
             }
-            "tool" -> post { listener.onRunState(currentRun, true,
-                "${value.optString("toolName")} · ${value.optString("status")}") }
+            "tool" -> post {
+                val run = currentRun ?: return@post
+                replying = false
+                listener.onRunState(run, true, toolProgress(value.optString("toolName"), value.optString("status")))
+            }
             "approval" -> post {
+                val run = currentRun ?: return@post
+                listener.onRunState(run, true, "等待你确认保存文件")
                 val request = value.getString("requestId")
                 approve(value.getString("path"), value.getLong("size")) { allowed ->
                     if (!closed && currentRun != null) scope.launch {
@@ -202,7 +210,7 @@ internal class MingLiteClient(context: Context, identity: String, private val to
         output.write(value.toString()); output.newLine(); output.flush()
     }
 
-    override fun sendText(text: String, modelId: String, files: List<MingFile>, queued: Boolean): String? {
+    override fun sendText(text: String, modelId: String, files: List<MingFile>, queued: Boolean, policy: String?): String? {
         if (!ready || closed) { listener.onError("请等待本机引擎连接"); return null }
         if (isRunning) { listener.onError("请等待本轮完成，或先停止生成"); return null }
         if (files.isNotEmpty()) { listener.onError("请在远程模式发送云端附件"); return null }
@@ -217,13 +225,18 @@ internal class MingLiteClient(context: Context, identity: String, private val to
         modelFailure = null
         currentText = ""
         listener.onMessage(row)
-        listener.onRunState(run, true, "正在本机运行")
+        replying = false
+        listener.onRunState(run, true, "收到，我先在本机看看")
         saveAsync {
             if (!closed) scope.launch {
                 try {
                     synchronized(this@MingLiteClient) {
                         if (stopRequested) post { finishRun("已停止") }
-                        else send(JSONObject().put("type", "prompt").put("text", body).put("model", modelId))
+                        else {
+                            val effort = policy?.let { JSONObject(it).optJSONObject("main")?.optString("effort", "auto") }
+                            send(JSONObject().put("type", "prompt").put("text", body).put("model", modelId)
+                                .put("effort", effort ?: "auto"))
+                        }
                     }
                 }
                 catch (_: Exception) { post { finishRun("消息未送达本机引擎"); listener.onError("消息未送达，请重新连接后核对历史。") } }

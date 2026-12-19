@@ -9,7 +9,8 @@ import { desktopDirectory } from './state.mjs';
 
 const exporter = fileURLToPath(new URL('../office/ming-export.py', import.meta.url));
 const pptxRuntime = fileURLToPath(new URL('../office/vendor/pptx/__init__.py', import.meta.url));
-const python = '/usr/bin/python3';
+const bundledPython = fileURLToPath(new URL('../../../../python/bin/python3.12', import.meta.url));
+const python = process.platform === 'darwin' && existsSync(bundledPython) ? bundledPython : '/usr/bin/python3';
 export const officeTools = Object.freeze({pdf: 'create_pdf', docx: 'create_docx', pptx: 'create_pptx', xlsx: 'create_xlsx'});
 
 export function officeAvailable() {

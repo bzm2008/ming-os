@@ -1,5 +1,5 @@
 import { element, putText, button, messageOf, setNotice } from './dom.mjs';
-import { memoryBudgetText, currentTimeText } from './workspace-view.mjs';
+import { memoryBudgetText, currentTimeText, modelOptionPresentation } from './workspace-view.mjs';
 import { catalogView } from './catalog-view.mjs';
 
 const credentialPattern = '[A-Za-z][A-Za-z0-9_\\-]{0,63}';
@@ -15,7 +15,7 @@ const operationStates = {
   unknown: '结果未确认，请到服务端核对', expired: '预览已过期', revoked: '已撤销',
 };
 const riskLabels = { low: '低风险', medium: '中风险', high: '高风险' };
-const tabs = [['memory', '记忆'], ['connections', '连接与账户'], ['im', 'IM 助手'], ['updates', '检查更新']];
+const tabs = [['models', '模型与思考'], ['memory', '记忆'], ['connections', '连接与账户'], ['im', 'IM 助手'], ['updates', '检查更新']];
 
 function field(label, control, hint) {
   const node = element('label', 'settings-field');
@@ -104,7 +104,7 @@ function lines(value) {
   return value.split(/[\s,，]+/u).map(item => item.trim()).filter(Boolean);
 }
 
-export function mountSettings({ api, getSessionId, openAccount, useExternalText }) {
+export function mountSettings({ api, getAccount, getSessionId, openAccount, useExternalText }) {
   const dialog = document.getElementById('settings-dialog');
   const panel = document.getElementById('settings-panel');
   const status = document.getElementById('settings-status');
@@ -150,7 +150,7 @@ export function mountSettings({ api, getSessionId, openAccount, useExternalText 
     panel.setAttribute('aria-busy', 'true');
     let content;
     try {
-      content = tab === 'memory' ? await memoryPanel() : tab === 'im' ? await imPanel() : tab === 'updates' ? await updatesPanel() : await connectionsPanel();
+      content = tab === 'models' ? await modelsPanel() : tab === 'memory' ? await memoryPanel() : tab === 'im' ? await imPanel() : tab === 'updates' ? await updatesPanel() : await connectionsPanel();
     } catch (error) {
       content = element('p', 'settings-empty', '无法读取设置。' + messageOf(error));
     }
@@ -179,6 +179,77 @@ export function mountSettings({ api, getSessionId, openAccount, useExternalText 
     for (const timer of imTimers.values()) clearTimeout(timer);
     imTimers.clear();
   });
+
+  async function modelsPanel() {
+    const root = element('div', 'settings-page model-settings');
+    const account = getAccount();
+    const session = getSessionId();
+    root.append(element('h3', '', '模型与思考'));
+    if (!account?.loggedIn || !session) {
+      root.append(element('p', 'settings-description', '登录 SCA 后即可为当前对话设置模型。'),
+        button('dialog-action', '前往账户', () => { dialog.close(); openAccount(); }));
+      return root;
+    }
+    const {policy} = await api.getModel(session);
+    const mode = account.mode ?? account.plan?.key;
+    const free = mode === 'free' || (!mode && account.models?.some(item => item.id === 'free') && !account.models.some(item => item.id === 'auto'));
+    const models = [{id: 'auto', name: free ? 'Free（默认）' : 'Auto'}, ...(account.models ?? []).filter(item => item.id !== 'auto')];
+    root.append(element('p', 'settings-description', free ? '主模型、子代理和孙代理默认使用 Free 模型集。可单独选择按量付费模型。' : 'Auto 优先用 DeepSeek 处理日常任务，复杂任务会增加思考。更改从下一条消息生效。'));
+    const roles = [['main', '主模型', '按任务难度选择'], ['child', '子代理', '由主模型分派'], ['grandchild', '孙代理', '由子代理分派']];
+    const strengths = [['auto', 'Auto'], ['low', '低'], ['medium', '中'], ['high', '高']];
+    const fields = element('fieldset', 'model-fields');
+    async function save(next, control) {
+      fields.disabled = true;
+      const saved = await run(null, () => api.setModel(session, next.main.model, next), '已保存，下条消息生效');
+      fields.disabled = false;
+      if (saved) Object.assign(policy, next);
+      for (const select of fields.querySelectorAll('select')) {
+        select.value = policy[select.dataset.role][select.dataset.key];
+        const detail = select.closest('section').querySelector('small');
+        if (select.dataset.key === 'model') detail.textContent = select.selectedOptions[0]?.dataset.price || '';
+      }
+      control.focus();
+    }
+    for (const [level, label, hint] of roles) {
+      const row = element('section', 'model-setting');
+      const title = element('div', 'model-heading');
+      title.append(element('strong', '', label), element('span', 'settings-hint', hint));
+      const model = element('select');
+      const effort = element('select');
+      for (const item of models) {
+        const {name, subtitle, accessibleLabel} = modelOptionPresentation(item);
+        const option = new Option(accessibleLabel, item.id);
+        option.label = subtitle ? accessibleLabel : name;
+        option.dataset.price = subtitle;
+        option.disabled = item.available === false;
+        model.add(option);
+      }
+      if (!models.some(item => item.id === policy[level].model)) {
+        const option = new Option(policy[level].model + ' · 暂不可用', policy[level].model);
+        option.disabled = true;
+        model.add(option);
+      }
+      for (const [value, text] of strengths) effort.add(new Option(text, value));
+      row.append(title);
+      for (const [control, key, caption] of [[model, 'model', '模型'], [effort, 'effort', '思考强度']]) {
+        control.dataset.role = level;
+        control.dataset.key = key;
+        control.setAttribute('aria-label', label + ' · ' + caption);
+        control.value = policy[level][key];
+        control.addEventListener('change', () => void save({...policy, [level]: {...policy[level], [key]: control.value}}, control));
+        row.append(field(caption, control));
+      }
+      row.append(element('small', 'settings-hint', model.selectedOptions[0]?.dataset.price || ''));
+      fields.append(row);
+    }
+    const reset = button('dialog-action', '全部恢复 Auto', () => {
+      const defaults = Object.fromEntries(roles.map(([level]) => [level, {model: 'auto', effort: 'auto'}]));
+      void save(defaults, reset);
+    });
+    fields.append(reset);
+    root.append(fields, element('p', 'settings-hint', '手动选择优先。部分模型只支持开关思考，或使用模型默认强度。'));
+    return root;
+  }
 
   function budgetSelect(value, inherit, onChange) {
     const select = element('select');
@@ -1113,6 +1184,7 @@ export function mountSettings({ api, getSessionId, openAccount, useExternalText 
       selectTab(key);
     },
     close() { if (dialog.open) dialog.close(); },
+    refreshModels() { if (dialog.open && tab === 'models') void paint(); },
     refresh() { if (dialog.open) void paint(); },
   };
 }

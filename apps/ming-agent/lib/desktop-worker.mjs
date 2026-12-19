@@ -1,3 +1,5 @@
+import { computerChannel } from './computer-tool.mjs';
+import { efforts, modelPolicy, providerOptions } from './model-policy.mjs';
 import { browserToolNames, canUseBrowser } from './ming-browser.mjs';
 import { registerBrowserTools } from './browser-tools.mjs';
 import { lstatSync, writeFileSync } from 'node:fs';
@@ -48,7 +50,8 @@ export async function runDesktopWorker({ agentDir, extensionPath, systemPrompt, 
     throw new Error('Desktop session file must be private.');
   }
 
-  const selectedModel = process.env.MING_SCA_MODEL || 'auto';
+  const policy = modelPolicy(JSON.parse(process.env.MING_SCA_POLICY || '{}'), process.env.MING_SCA_MODEL);
+  const selectedModel = policy.main.model;
   if (selectedModel.length > 256 || /[\x00-\x1f\x7f]/u.test(selectedModel)) throw new Error('Invalid model selection.');
   const modelsPath = join(agentDir, 'models.json');
   writeFileSync(modelsPath, JSON.stringify({ providers: { [provider]: {
@@ -73,19 +76,24 @@ export async function runDesktopWorker({ agentDir, extensionPath, systemPrompt, 
   let delegated = 0;
   const runningChildren = new Set();
   let parentAbort = false;
+  const computer = !hosted && !process.env.MING_AGENT_DESKTOP_SOURCE && process.env.MING_COMPUTER_USE === '1'
+    ? computerChannel(output) : null;
   const browserEnabled = !hosted && canUseBrowser();
   const desktopTools = hosted ? tools : [...new Set([...tools, 'delegate_task', 'propose_goal', 'react_to_message',
-    ...(browserEnabled ? browserToolNames : [])])].sort();
+    ...(computer ? ['computer_use'] : []), ...(browserEnabled ? browserToolNames : [])])].sort();
   const restrictedResources = { noExtensions: true, disabledBuiltinExtensions: ['mcp'], noContextFiles: true,
     noPromptTemplates: true, noSkills: true, noThemes: true };
   const runtimeExtension = (pi, agent = {id: runId, depth: 0, parentId: null, parentToolCallId: null}) => {
     let runningChild;
+    const selection = providerOptions(policy, agent.depth, agent.proposal);
+    pi.on('before_provider_request', ({payload}) => ({...payload, ...selection}));
     pi.on('before_agent_start', (event) => {
       if (agent.depth === 0 && trustedContext) return {systemPrompt: `${event.systemPrompt}\n\n${trustedContext}`};
     });
     if (hosted) return;
     if (agent.depth === 0) {
       reaction(pi);
+      computer?.register(pi);
       if (browserEnabled) registerBrowserTools(pi);
     }
     if (agent.depth >= 2) return;
@@ -129,8 +137,13 @@ export async function runDesktopWorker({ agentDir, extensionPath, systemPrompt, 
       description: agent.depth === 0
         ? 'Delegate a substantial, independent read-only task. Include relevant context, user constraints, deliverable and acceptance criteria in the prompt. The child receives this brief and can delegate one bounded verification. Check its answer against the returned tool evidence.'
         : 'Delegate one bounded read-only verification task with the relevant context and acceptance criteria. The child cannot make changes or delegate again.',
-      parameters: objectSchema({title: {type: 'string', maxLength: 64}, prompt: {type: 'string', maxLength: 8000}}),
-      async execute(parentToolCallId, {title, prompt}, signal) {
+      parameters: objectSchema({
+        title: {type: 'string', maxLength: 64}, prompt: {type: 'string', maxLength: 8000},
+        model: {type: 'string', pattern: '^[a-zA-Z0-9._:/-]{1,256}$',
+          description: 'Choose the best eligible Auto model. Prefer deepseek-v4.1-flash for routine tasks, glm-5.3 for difficult reasoning, or auto if uncertain. User overrides take precedence.'},
+        effort: {type: 'string', enum: efforts, description: 'Choose low for extraction, medium for analysis, high for complex verification.'},
+      }, ['title', 'prompt']),
+      async execute(parentToolCallId, {title, prompt, model: preference, effort}, signal) {
         signal?.throwIfAborted();
         if (parentAbort || runningChild || delegated >= 4 || agent.depth >= 2 || !title.trim() || !prompt.trim()) {
           throw new Error('当前无法委托更多子任务。');
@@ -155,7 +168,7 @@ export async function runDesktopWorker({ agentDir, extensionPath, systemPrompt, 
             purposeSummary: title});
           const loader = new DefaultResourceLoader({cwd, agentDir, settingsManager, ...restrictedResources,
             systemPrompt: '你是铭助手的只读子任务代理。只处理明确委托的任务，返回简短结果和可验证依据。你不能执行命令、访问网络、写入文件、继承审批或与其他助理会话交互。',
-            extensionFactories: [(childPi) => runtimeExtension(childPi, {id: childId, depth, parentId: agent.id,
+            extensionFactories: [(childPi) => runtimeExtension(childPi, {id: childId, depth, proposal: {model: preference, effort}, parentId: agent.id,
               parentToolCallId})]});
           await loader.reload();
           const childTools = depth < 2 ? ['delegate_task', 'read'] : ['read'];
@@ -234,6 +247,16 @@ export async function runDesktopWorker({ agentDir, extensionPath, systemPrompt, 
     throw new Error('Pi could not load the restricted desktop extension.');
   }
   const manager = SessionManager.open(filename, directory, cwd);
+  // Pi omits aborted/error replies when serializing requests. Branch before the
+  // interrupted turn so its orphaned prompt cannot run again on the next send.
+  // The original JSONL branch and the desktop transcript remain readable.
+  const branch = manager.getBranch();
+  const last = branch.findLast(entry => entry.type === 'message')?.message;
+  if (last?.role === 'assistant' && ['aborted', 'error'].includes(last.stopReason)) {
+    const prompt = branch.findLast(entry => entry.type === 'message' && entry.message.role === 'user');
+    if (prompt?.parentId) manager.branch(prompt.parentId);
+    else if (prompt) manager.resetLeaf();
+  }
   const { session } = await createAgentSessionFromServices({ services, model, sessionManager: manager,
     thinkingLevel: 'off', noTools: 'builtin', tools: desktopTools });
   if (JSON.stringify(session.getActiveToolNames().sort()) !== JSON.stringify(desktopTools)) {
@@ -249,6 +272,7 @@ export async function runDesktopWorker({ agentDir, extensionPath, systemPrompt, 
   const abort = () => {
     aborting = true;
     parentAbort = true;
+    computer?.cancel();
     for (const child of runningChildren) void child.abort();
     void session.abort();
   };
@@ -288,6 +312,7 @@ export async function runDesktopWorker({ agentDir, extensionPath, systemPrompt, 
       let command;
       try { command = JSON.parse(line); } catch { continue; }
       if (command?.type === 'abort') abort();
+      if (command?.type === 'computer-result') computer?.settle(command);
       if (command?.type === 'goal-proposal-result' && typeof command.requestId === 'string') {
         const pending = pendingGoalProposals.get(command.requestId);
         if (pending) {

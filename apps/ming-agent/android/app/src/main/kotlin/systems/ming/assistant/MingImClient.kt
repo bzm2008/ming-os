@@ -233,7 +233,7 @@ internal class MingImClient(
     }
 
     override fun sendText(text: String, modelId: String, files: List<MingFile>,
-                 queued: Boolean): String? {
+                 queued: Boolean, policy: String?): String? {
         val body = text.trim().ifEmpty { if (files.isEmpty()) "" else "请查看这些附件。" }
         if (body.isEmpty()) return null
         if (body.length > 16_000) {
@@ -247,7 +247,7 @@ internal class MingImClient(
         return try {
             val host = files.firstOrNull()?.hostId ?: selectedHost.takeIf { sessionId == "main" }
             require(files.all { it.hostId == host }) { "附件属于不同主机，请分开发送" }
-            val entry = outbox.add(body, modelId, files, host, queued)
+            val entry = outbox.add(body, modelId, files, host, queued, policy)
             listener.onMessage(MingMessage(0, entry.id, "user", body, entry.id, files))
             publishOutbox()
             flushPending()
@@ -336,8 +336,8 @@ internal class MingImClient(
         eventClientId?.let { if (outbox.remove(it) != null) publishOutbox() }
         if (!conversation.accept(seq)) return
         lastSeq = maxOf(lastSeq, seq)
-        if (outbox.items.any { it.state == DeliveryState.ACCEPTED }) {
-            listener.onRunState(activeRunId, true, "云端已收取，等待主机接收")
+        if (activeRunId == null && outbox.items.any { it.state == DeliveryState.ACCEPTED }) {
+            listener.onRunState(null, true, "云端已收取，等待主机接收")
         }
         val body = value.optJSONObject("body")
         val event = value.optJSONObject("event") ?: body?.optJSONObject("event")
@@ -356,13 +356,21 @@ internal class MingImClient(
         val runId = event.optString("runId")
         val kind = event.optString("kind")
         when (kind) {
-            "user" -> {
-                val clientId = event.optString("clientMsgId").takeUnless { it.isBlank() || it == "null" }
-                clientId?.let { if (outbox.remove(it) != null) publishOutbox() }
-                listener.onMessage(MingMessage(seq, clientId ?: event.optString("messageId", "user-$seq"), "user", event.optString("text"), clientId,
-                    MingFile.parseList(event.optJSONArray("attachments")), replay))
-                if (event.optString("status") != "queued" && !conversation.isFinished(runId)) {
-                    updateRun(runId, true, "主机已接收，正在处理")
+            "user", "start" -> {
+                if (kind == "user") {
+                    val clientId = event.optString("clientMsgId").takeUnless { it.isBlank() || it == "null" }
+                    listener.onMessage(MingMessage(seq, clientId ?: event.optString("messageId", "user-$seq"), "user",
+                        event.optString("text"), clientId, MingFile.parseList(event.optJSONArray("attachments")), replay))
+                }
+                if (conversation.isFinished(runId)) return
+                if (event.optString("status") == "queued") {
+                    if (activeRunId == null) listener.onRunState(null, isRunning, "已排队，等待主机处理")
+                } else {
+                    updateRun(runId, true, when {
+                        replay -> "正在思考"
+                        event.optBoolean("hasFiles") || (event.optJSONArray("attachments")?.length() ?: 0) > 0 -> "收到，我先读一下附件"
+                        else -> "收到，我先看看你的问题"
+                    })
                 }
             }
             "file" -> MingFile.parse(event.optJSONObject("attachment"))?.let {
@@ -377,7 +385,8 @@ internal class MingImClient(
                 conversation.finish(runId)
                 val status = event.optString("status")
                 val label = when (status) {
-                    "failed" -> "执行失败，可查看已收到的回复"
+                    "failed" -> event.optString("detail").takeIf { it.startsWith("目标提案已保存") }
+                        ?.let { "回复失败，目标提案已保存，请到「目标」查看" } ?: "执行失败，可查看已收到的回复"
                     "cancelled", "stopped" -> "已停止，已保留收到的回复"
                     else -> "已完成"
                 }
@@ -388,21 +397,16 @@ internal class MingImClient(
                 if (conversation.isFinished(runId)) return
                 val label = when (kind) {
                     "approval" -> when (event.optString("status")) {
-                        "allowed" -> "电脑已批准"
-                        "denied" -> "电脑已拒绝"
-                        "timeout" -> "授权已超时"
+                        "allowed" -> "已允许，正在继续执行"
+                        "denied", "timeout" -> "正在整理结果"
                         else -> "等待电脑上的授权确认"
                     }
-                    "tool" -> {
-                        val title = event.optString("title").ifBlank { event.optString("toolName") }
-                        when (event.optString("status")) {
-                            "running" -> if (petPhaseForStatus(title) == PetPhase.IDLE) "正在执行 $title".trim() else title
-                            "failed" -> "$title 执行失败".trim()
-                            "completed" -> "$title 已完成".trim()
-                            else -> title.ifBlank { "正在执行" }
-                        }
+                    "tool" -> toolProgress(event.optString("toolName"), event.optString("status"), event.has("goalId"))
+                    "task" -> when {
+                        event.optString("status") != "running" -> "正在整理结果"
+                        event.optString("taskGroup") == "queue" -> "正在思考"
+                        else -> "正在执行任务"
                     }
-                    "task" -> event.optString("title", "正在执行")
                     else -> "正在执行"
                 }
                 if (event.optString("status") != "queued") updateRun(runId, true, label)
@@ -414,7 +418,9 @@ internal class MingImClient(
     private fun updateRun(runId: String, running: Boolean, label: String) {
         if (running) activeRunId = runId
         else if (activeRunId == runId) activeRunId = null
-        listener.onRunState(activeRunId, isRunning, label)
+        else if (activeRunId != null) return
+        val waitingForHost = activeRunId == null && isRunning
+        listener.onRunState(activeRunId, isRunning, if (waitingForHost) "云端已收取，等待主机接收" else label)
     }
 
     private fun fetchHistory(after: Long, access: ImAccess, current: Int) {

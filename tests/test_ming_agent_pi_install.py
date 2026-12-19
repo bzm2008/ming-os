@@ -14,6 +14,7 @@ from test_ming_agent_pi_config import ROOT
 
 
 CHAT_FILES = (
+    "computer.mjs", "computer-web.mjs", "computer-native.mjs", "computer-linux.py",
     "main.mjs", "preload.cjs", "index.html", "styles.css", "app.js",
     "conversation.mjs", "shell-security.mjs", "workspace-view.mjs", "reactions.mjs", "reactions.css", "pet.mjs", "pet.css", "settings.mjs", "settings.css", "catalog-view.mjs", "dom.mjs", "nested-corners.mjs",
 )
@@ -38,7 +39,7 @@ def assistant_installer(tmp_path):
     for name in ("bin", "lib", ".pi", "app-editor", "app-chat"):
         (source / name).mkdir(parents=True)
     for name in ("package.json", "mobile-server.py", "bin/pi", "app-editor/package.json",
-                 WORKSPACE_TICK, WORKSPACE_STORE, SCA_ACCOUNT, FEED_RUNTIME, SEARCH_TOOL,
+                 WORKSPACE_TICK, WORKSPACE_STORE, SCA_ACCOUNT, FEED_RUNTIME, SEARCH_TOOL, "lib/computer-tool.mjs",
                  "lib/office-export.mjs", ".pi/extensions/ming-office.ts", "office/ming-export.py"):
         fixture = source / name
         fixture.parent.mkdir(parents=True, exist_ok=True)

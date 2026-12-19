@@ -132,6 +132,7 @@ class MainActivity : AppCompatActivity() {
     private var modelCatalog: List<ScaModel> = listOf(ScaModel("auto", "Auto", true))
     private var currentModelId = "auto"
     private var currentPetPhase = PetPhase.IDLE
+    private var receiptJob: Job? = null
     private var currentPetStatus = "可以开始"
     private var petArtworkKey: String? = null
     private var petAnimation: Animatable? = null
@@ -434,7 +435,7 @@ class MainActivity : AppCompatActivity() {
             actions.add((if (localMode) "返回远程主对话" else "切换到主对话 (main)") to {
                 if (localMode) returnToRemote() else openSession(MingSession(MAIN_SESSION_ID, MAIN_SESSION_TITLE))
             })
-            actions.add("切换对话模型 ($modelName)" to { chooseModel() })
+            actions.add("模型与思考 · $modelName" to { chooseModel() })
             if (bearer != null) actions.add("刷新主站套餐与用量" to { refreshAccountUsage() })
             actions.add("连接详情与待发送消息" to { showConnectionDetails() })
             if (localMode) actions.add("查看手机本机文件" to { showLocalFiles() })
@@ -676,6 +677,8 @@ class MainActivity : AppCompatActivity() {
             petAnimation?.stop()
             petAnimation = null
             val artwork = when (action) {
+                "acknowledged" -> R.raw.ming_pet_acknowledged to R.drawable.ming_pet_acknowledged
+                "working" -> R.raw.ming_pet_working to R.drawable.ming_pet_working
                 "image" -> R.raw.ming_pet_image to R.drawable.ming_pet_image
                 "video" -> R.raw.ming_pet_video to R.drawable.ming_pet_video
                 "research" -> R.raw.ming_pet_research to R.drawable.ming_pet_research
@@ -1059,8 +1062,7 @@ class MainActivity : AppCompatActivity() {
         val account = workspace
         val userKey = account?.userId
         prefs.edit().putString(if (userKey == null) "session_id" else "session_$userKey", session.id).apply()
-        currentModelId = prefs.getString(modelPreferenceKey(userKey, session.id), "auto") ?: "auto"
-        currentUsage?.let { currentModelId = defaultModelId(modelCatalog, currentModelId, !it.paid) }
+        currentModelId = savedModel(modelPreferenceKey(userKey, session.id))
         val identity = account?.let { "${it.access.hub}|${it.userId}" }
             ?: legacy?.let { "${it.hub}|${it.token}" } ?: return
         val outbox = try { MingOutboxStore(this, identity, session.id).open() }
@@ -1097,9 +1099,6 @@ class MainActivity : AppCompatActivity() {
                     return
                 }
                 if (!message.replay) finishHistory()
-                if (message.sender != "user" && message.text.isNotBlank()) {
-                    updatePetStatus("已完成回复")
-                }
                 showMessage(message)
             }
             override fun onHosts(value: JSONObject) { applyHosts(MingHostState.parse(value)) }
@@ -1112,9 +1111,6 @@ class MainActivity : AppCompatActivity() {
                 stop.isEnabled = running
                 stop.visibility = if (running) View.VISIBLE else View.GONE
                 showRunStatus(label)
-                if (sendError.visibility != View.VISIBLE) {
-                    updatePetStatus(label.ifBlank { if (running) "正在执行" else "可以开始" })
-                }
             }
         })
         updateControls()
@@ -1142,7 +1138,7 @@ class MainActivity : AppCompatActivity() {
         localMode = true
         titleView.text = "铭荼 · 手机本机"
         sessions.text = "返回远程主对话"
-        currentModelId = prefs.getString(modelPreferenceKey(account.userId, "lite-main"), "auto") ?: "auto"
+        currentModelId = savedModel(modelPreferenceKey(account.userId, "lite-main"))
         client = MingLiteClient(this, "${account.access.hub}|${account.userId}", { bearer }, object : MingImClient.Listener {
             override fun onState(state: String) { status.text = state; updatePetStatus(state) }
             override fun onMessage(message: MingMessage) { showMessage(message) }
@@ -1249,6 +1245,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showRunStatus(label: String) {
+        receiptJob?.cancel()
+        receiptJob = null
+        if (petPhaseForStatus(label) == PetPhase.ACKNOWLEDGED) {
+            receiptJob = lifecycleScope.launch {
+                delay(1800)
+                receiptJob = null
+                if (runStatus.text == label && currentPetStatus == label) showRunStatus("正在思考")
+            }
+        }
         runStatus.text = label
         runStatus.visibility = if (label.isBlank() || outboxStatus.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         if (sendError.visibility != View.VISIBLE) {
@@ -1314,8 +1319,7 @@ class MainActivity : AppCompatActivity() {
                     modelCatalog
                 }
                 if (epoch != accountChange) return@launch
-                modelCatalog = models
-                currentModelId = defaultModelId(modelCatalog, currentModelId, !usage.paid)
+                modelCatalog = listOf(ScaModel("auto", if (usage.mode == "free") "Free（默认）" else "Auto", true)) + models.filter { it.id != "auto" }
                 updateModelButton()
                 renderUsage(usage)
             } catch (expired: ScaLoginExpired) {
@@ -1367,8 +1371,97 @@ class MainActivity : AppCompatActivity() {
         usageCaption.visibility = View.VISIBLE
     }
 
+    private fun savedModel(key: String): String {
+        val model = prefs.getString(key, "auto") ?: "auto"
+        // Before per-role settings, Free was the automatic route for a free account.
+        return if (model == "free" && !prefs.contains("${key}_main_effort")) "auto" else model
+    }
+
+    private fun currentPolicyKey() = modelPreferenceKey(workspace?.userId, client?.sessionId ?: MAIN_SESSION_ID)
+
+    private fun modelPolicy(): JSONObject {
+        val key = currentPolicyKey()
+        return JSONObject().apply {
+            for (role in listOf("main", "child", "grandchild")) {
+                val model = if (role == "main") currentModelId else prefs.getString("${key}_${role}", "auto")
+                put(role, JSONObject().put("model", model).put("effort", prefs.getString("${key}_${role}_effort", "auto")))
+            }
+        }
+    }
+
     private fun chooseModel() {
-        val selectedIndex = modelCatalog.indexOfFirst { it.id == currentModelId }.coerceAtLeast(0)
+        val key = currentPolicyKey()
+        val policy = modelPolicy()
+        val levels = listOf("main" to "主模型", "child" to "子代理", "grandchild" to "孙代理")
+        val efforts = linkedMapOf("auto" to "Auto", "low" to "低", "medium" to "中", "high" to "高")
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20f), dp(8f), dp(20f), dp(4f))
+        }
+        content.addView(TextView(this).apply {
+            text = if (currentUsage?.mode == "free") "默认使用 Free 模型集。手动选择的按量模型单独计费。"
+                else if (localMode) "本机模式仅使用主模型，按任务难度自动选择。"
+                else "日常任务优先使用可用的 DeepSeek。子代理和孙代理由各自的上级分派，手动选择优先。"
+        })
+        for ((role, title) in levels.take(if (localMode) 1 else 3)) {
+            val row = policy.getJSONObject(role)
+            content.addView(TextView(this).apply {
+                text = title
+                setPadding(0, dp(16f), 0, dp(4f))
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            })
+            val controls = LinearLayout(this)
+            val modelButton = Button(this).apply { isAllCaps = false }
+            val effortButton = Button(this).apply { isAllCaps = false }
+            fun refresh() {
+                val id = row.getString("model")
+                modelButton.text = modelCatalog.firstOrNull { it.id == id }?.name ?: id
+                effortButton.text = "思考 · ${efforts[row.getString("effort")]}"
+            }
+            refresh()
+            modelButton.setOnClickListener {
+                pickModel(title, row.getString("model")) { row.put("model", it); refresh() }
+            }
+            effortButton.setOnClickListener {
+                AlertDialog.Builder(this).setTitle("$title · 思考强度")
+                    .setSingleChoiceItems(efforts.values.toTypedArray(), efforts.keys.indexOf(row.getString("effort"))) { dialog, index ->
+                        row.put("effort", efforts.keys.elementAt(index))
+                        refresh()
+                        dialog.dismiss()
+                    }.show()
+            }
+            controls.addView(modelButton, LinearLayout.LayoutParams(0, -2, 1.4f))
+            controls.addView(effortButton, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                marginStart = dp(8f)
+            })
+            content.addView(controls)
+        }
+        fun save(reset: Boolean) {
+            if (key != currentPolicyKey()) return
+            val editor = prefs.edit()
+            for ((role, _) in levels) {
+                val row = policy.getJSONObject(role)
+                val id = if (reset) "auto" else row.getString("model")
+                if (role == "main") currentModelId = id
+                editor.putString(if (role == "main") key else "${key}_${role}", id)
+                editor.putString("${key}_${role}_effort", if (reset) "auto" else row.getString("effort"))
+            }
+            editor.apply()
+            updateModelButton()
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("模型与思考")
+            .setView(ScrollView(this).apply { addView(content) })
+            .setNeutralButton("恢复 Auto") { _, _ -> save(true) }
+            .setNegativeButton("取消", null)
+            .setPositiveButton("保存") { _, _ -> save(false) }.show()
+        val background = TypedValue()
+        if (dialog.context.theme.resolveAttribute(android.R.attr.colorBackground, background, true)) {
+            dialog.window?.setBackgroundDrawable(roundedBox(background.data, 0, 20f))
+        }
+    }
+
+    private fun pickModel(title: String, current: String, select: (String) -> Unit) {
+        val selectedIndex = modelCatalog.indexOfFirst { it.id == current }
         val adapter = object : ArrayAdapter<ScaModel>(this, android.R.layout.simple_list_item_single_choice, modelCatalog) {
             override fun isEnabled(position: Int): Boolean = getItem(position)?.available == true
 
@@ -1392,15 +1485,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
         AlertDialog.Builder(this)
-            .setTitle("当前会话模型")
+            .setTitle("$title · 选择模型")
             .setSingleChoiceItems(adapter, selectedIndex) { dialog, index ->
                 val model = modelCatalog[index]
                 if (!model.available) return@setSingleChoiceItems
-                currentModelId = model.id
-                val account = workspace
-                val sessionId = client?.sessionId ?: MAIN_SESSION_ID
-                prefs.edit().putString(modelPreferenceKey(account?.userId, sessionId), currentModelId).apply()
-                updateModelButton()
+                select(model.id)
                 dialog.dismiss()
             }
             .setNegativeButton("取消", null)
@@ -1412,7 +1501,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateModelButton() {
         val model = modelCatalog.firstOrNull { it.id == currentModelId }
-        selectModel.text = "模型：${model?.name ?: "Auto"}"
+        selectModel.text = "模型与思考 · ${model?.name ?: "Auto"}"
         val loggedIn = bearer != null || legacy != null
         selectModel.visibility = if (loggedIn) View.VISIBLE else View.GONE
         selectModel.isEnabled = loggedIn && modelCatalog.any { it.available }
@@ -1458,7 +1547,15 @@ class MainActivity : AppCompatActivity() {
         val restored = restoredFiles.toList()
         val raw = message.text.toString()
         if (raw.isBlank() && selected.isEmpty() && restored.isEmpty()) return
-        val model = currentModelId
+        val selection = modelPolicy()
+        if (currentUsage?.mode == "free") {
+            for (role in listOf("main", "child", "grandchild")) {
+                val row = selection.getJSONObject(role)
+                if (row.getString("model") == "auto") row.put("model", "free")
+            }
+        }
+        val model = selection.getJSONObject("main").getString("model")
+        val policy = selection.toString()
         val host = hostState.defaultHostId.takeIf { transport.sessionId == MAIN_SESSION_ID }
         send.isEnabled = false
         attach.isEnabled = false
@@ -1470,10 +1567,12 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (client !== transport) return@launch
                 val text = raw.ifBlank { "请查看这些附件。" }
-                val id = transport.sendText(text, model, uploaded, queued)
+                val id = transport.sendText(text, model, uploaded, queued, policy)
                 if (id != null) {
-                    showRunStatus(if (uploaded.isNotEmpty() && status.text == MingImClient.WAITING)
-                        "附件已上传 · 等待运行主机" else "")
+                    if (!localMode && !queued) showRunStatus(when {
+                        status.text == MingImClient.WAITING -> "已保存，等待运行主机"
+                        else -> "已发送，等待主机接收"
+                    })
                     sendError.visibility = View.GONE
                     if (message.text.toString() == raw) message.text.clear()
                     selectedFiles.removeAll(selected.toSet())

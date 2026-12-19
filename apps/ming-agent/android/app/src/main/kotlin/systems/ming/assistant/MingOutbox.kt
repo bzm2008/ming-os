@@ -15,7 +15,8 @@ internal data class PendingMessage(
     val files: List<MingFile>,
     val hostId: String?,
     val state: DeliveryState,
-    val reason: String = ""
+    val reason: String = "",
+    val policy: String? = null
 ) {
     fun envelope() = JSONObject().apply {
         put("type", "msg")
@@ -23,6 +24,7 @@ internal data class PendingMessage(
         put("client_msg_id", id)
         put("body", text)
         if (modelId.isNotBlank() && modelId != "auto") put("model_id", modelId)
+        if (policy != null) put("model_policy", JSONObject(policy))
         if (hostId != null) put("expected_host_id", hostId)
         if (files.isNotEmpty()) put("attachments", JSONArray(files.map { it.id }))
     }
@@ -33,13 +35,13 @@ internal class MingOutbox(raw: String?, private val save: (String) -> Unit) {
     private var entries = decode(raw)
     val items: List<PendingMessage> get() = entries.toList()
 
-    fun add(text: String, model: String, files: List<MingFile>, host: String?, queued: Boolean): PendingMessage {
+    fun add(text: String, model: String, files: List<MingFile>, host: String?, queued: Boolean, policy: String? = null): PendingMessage {
         require(text.isNotBlank() && text.length <= 16_000)
         require(files.size <= 5 && files.map { it.id }.distinct().size == files.size)
         require(host == null || imId.matches(host))
         require(entries.size < 20) { "待发送消息已满，请先处理已有消息" }
         val entry = PendingMessage(UUID.randomUUID().toString(), text, model, files.toList(), host,
-            if (queued) DeliveryState.QUEUED else DeliveryState.WAITING)
+            if (queued) DeliveryState.QUEUED else DeliveryState.WAITING, policy = policy)
         commit(entries + entry)
         return entry
     }
@@ -89,7 +91,8 @@ internal class MingOutbox(raw: String?, private val save: (String) -> Unit) {
                 require(host == null || imId.matches(host)) { "待发送主机记录无效" }
                 PendingMessage(id, text, value.optString("model_id", "auto"), attachments,
                     host,
-                    DeliveryState.valueOf(value.getString("state")), value.optString("reason"))
+                    DeliveryState.valueOf(value.getString("state")), value.optString("reason"),
+                    value.optJSONObject("model_policy")?.toString())
             }.also { require(it.map(PendingMessage::id).distinct().size == it.size) }
         }
     }

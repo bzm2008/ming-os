@@ -10,6 +10,7 @@ check_sources() {
     local file
     for file in package.json lib/workspace-tick.mjs lib/workspace-store.mjs lib/sca-account.mjs lib/feed-runtime.mjs lib/connector-catalog.mjs lib/connector-mcp.mjs lib/connector-mcp-oauth.mjs lib/connector-link.mjs lib/connector-feishu-link.mjs lib/im-binding.mjs lib/wechat-binding.mjs lib/wechat-ilink.mjs bin/connector.mjs .pi/extensions/ming-search.ts \
         bin/stage-office.sh lib/office-export.mjs office/ming-export.py .pi/extensions/ming-office.ts \
+        lib/computer-tool.mjs app-chat/{computer.mjs,computer-web.mjs,computer-native.mjs,computer-linux.py} \
         app-chat/assets/ming-tea-icon.png app-chat/{main.mjs,preload.cjs,index.html,styles.css,app.js,conversation.mjs,shell-security.mjs,workspace-view.mjs,settings.mjs,settings.css,dom.mjs,reactions.mjs,reactions.css,pet.mjs,pet.css,nested-corners.mjs}; do
         if [[ ! -f "${source_dir}/${file}" || ! -r "${source_dir}/${file}" ||
               ! -s "${source_dir}/${file}" || -L "${source_dir}/${file}" ]]; then
@@ -32,7 +33,7 @@ trap 'rm -rf -- "${stage}"' EXIT
 [[ -d "${stage}" ]]
 
 apt-get install -y --no-install-recommends nodejs npm python3-websockets rsync gh \
-    libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 xdg-utils fonts-noto-color-emoji \
+    python3-pyatspi libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 xdg-utils fonts-noto-color-emoji \
     curl python3-docx python3-openpyxl python3-reportlab python3-lxml python3-pil python3-xlsxwriter python3-typing-extensions fonts-noto-cjk
 python3 -c 'from websockets.asyncio.server import serve'
 

@@ -127,6 +127,19 @@ function fixture(t) {
   return {db, binding, controller, sockets, outbound, registered, secrets, state};
 }
 
+test('local chat receives every end event while the IM owner is unavailable', async t => {
+  const {controller, state, binding} = fixture(t);
+  const received = [];
+  controller.on('event', event => received.push(event.runId));
+  state.owner = undefined;
+  controller.emit('event', {kind: 'end', runId: 'first'});
+  state.owner = 'sca-owner';
+  await binding.drain();
+  state.owner = undefined;
+  controller.emit('event', {kind: 'end', runId: 'second'});
+  assert.deepEqual(received, ['first', 'second']);
+});
+
 test('QR pairing binds only the private sender who supplies the code, deduplicates, and relays a Pi reply once', async t => {
   const {db, binding, controller, sockets, outbound, registered, secrets, state} = fixture(t);
   const first = await binding.start(state.owner);

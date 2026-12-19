@@ -11,7 +11,7 @@ const exec = promisify(execFile);
 const devicePattern = /^[A-Za-z0-9_-]{1,128}$/;
 const publicErrors = new Set([
   'auth', 'bad_request', 'broker_unavailable', 'busy', 'conflict', 'denied', 'expired',
-  'software_tools_unavailable', 'keyring', 'not_found', 'offline', 'quota', 'credit_balance_empty', 'server', 'timeout', 'too_large',
+  'software_tools_unavailable', 'keyring', 'not_found', 'offline', 'quota', 'credit_balance_empty', 'search_balance_empty', 'server', 'timeout', 'too_large',
 ]);
 
 export class ScaError extends Error {
@@ -25,6 +25,7 @@ export class ScaError extends Error {
       timeout: 'SCA 响应超时。',
       denied: '当前账户无权执行此操作，请检查套餐权限或联系管理员。',
       quota: '按量付费额度或请求频率已达上限，请检查主站账户用量后重试。',
+      search_balance_empty: '没有可用的赠送搜索次数，按次搜索余额不足。请在 SCA 查看搜索额度和余额。',
       credit_balance_empty: '按量余额为 0，请先充值或选择 Free 模型。',
       conflict: '请求状态已变化，请刷新后重试。',
       software_tools_unavailable: '当前套餐暂时没有可用的工具调用模型，请更换模型或稍后重试。',
@@ -171,6 +172,7 @@ function publicAccount(value) {
   if (publicErrors.has(value.error)) result.error = value.error;
   if (!result.loggedIn) return result;
   if (text(value.username)) result.username = value.username;
+  if (['free', 'paid', 'payg'].includes(value.mode)) result.mode = value.mode;
   if (value.usage && typeof value.usage === 'object') {
     result.usage = {};
     for (const field of ['balance', 'availableBalance', 'remaining', 'used', 'limit', 'total']) {
@@ -202,7 +204,7 @@ function publicAccount(value) {
         .map(key => [key, item[key]]).reduce((fields, [key, value]) => ({ ...fields, [key]: value }), {})),
       ...(text(item.unavailableReason, 256) ? { unavailableReason: item.unavailableReason } : {}),
     }));
-    if (result.plan?.key === 'free' && result.models.length === 1 && result.models[0].id === 'auto') {
+    if ((result.mode ?? result.plan?.key) === 'free' && result.models.length === 1 && result.models[0].id === 'auto') {
       result.models = result.models.map(model => model.id === 'auto' ? {...model, id: 'free', name: 'Free'} : model);
     }
   }
@@ -211,7 +213,9 @@ function publicAccount(value) {
 
 export function accountModelId(account, requested = 'auto') {
   const models = account?.models ?? [];
-  if (account?.loggedIn && requested === 'auto' && models.some(model => model.id === 'free')) return 'free';
+  const mode = account?.mode ?? account?.plan?.key;
+  const freeOnly = !mode && models.some(model => model.id === 'free') && !models.some(model => model.id === 'auto');
+  if (account?.loggedIn && requested === 'auto' && (mode === 'free' || freeOnly)) return 'free';
   if (requested === 'free' && !models.some(model => model.id === 'free') &&
       models.some(model => model.id === 'auto')) return 'auto';
   return requested;
@@ -280,8 +284,8 @@ export function createScaAccount({ connect = connectBroker } = {}) {
         return {title: item.title, url: url.href, content: item.content,
           published: item.published ?? null, score: item.score ?? null};
       });
-      if (value.answer !== undefined && value.answer !== null && !text(value.answer, 20_000)) throw new ScaError('server');
-      return {topic: value.topic, depth: value.depth, ...(value.answer ? {answer: value.answer} : {}), results};
+      if (value.answer != null && value.answer !== '' && !text(value.answer, 20_000)) throw new ScaError('server');
+      return {topic: value.topic, depth: value.depth, ...(value.answer?.trim() ? {answer: value.answer} : {}), results};
     },
     async transcribeSpeech(audioBase64, mimeType) {
       const type = typeof mimeType === 'string' ? mimeType.split(';', 1)[0].trim().toLowerCase() : '';

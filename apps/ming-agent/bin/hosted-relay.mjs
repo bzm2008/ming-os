@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { getAccount } from '../lib/sca-account.mjs';
 import { DesktopController } from '../lib/desktop-controller.mjs';
 import { createFeedRuntime } from '../lib/feed-runtime.mjs';
 import { DesktopImRelay, ImRelayStore } from '../lib/im-relay.mjs';
@@ -15,7 +16,7 @@ if (store.hostId !== hostId) {
   store.close();
   throw new Error('The enrolled host ID differs from the existing relay state.');
 }
-const controller = new DesktopController();
+const controller = new DesktopController({account: getAccount});
 const runtime = attachWorkspace(controller);
 const feed = createFeedRuntime();
 const feedActions = new Map([

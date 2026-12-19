@@ -154,7 +154,12 @@
               <span class="brand-sub" id="host-summary" role="status">正在读取运行主机…</span>
               <div class="host-list" id="host-list" role="radiogroup" aria-labelledby="host-title"></div>
             </section>
-            <label class="account-field" for="settings-model-select"><span>当前对话模型</span><select id="settings-model-select" aria-label="设置中的对话模型"><option value="auto">Auto</option></select></label>
+            <details class="model-routing">
+              <summary>模型与思考 <span id="model-summary"></span></summary>
+              <p>日常任务优先使用可用的 DeepSeek，复杂任务会增加思考。手动选择优先。</p>
+              <div id="model-roles"></div>
+              <button id="model-reset" class="small-button" type="button">全部恢复 Auto</button>
+            </details>
             <span class="brand-sub" id="account-status" role="status" hidden></span>
             <div class="settings-actions">
               <button class="small-button" id="refresh-account" type="button">刷新套餐与模型</button>
@@ -194,7 +199,7 @@
         <div class="messages" id="messages" aria-live="polite" aria-relevant="additions text"></div>
       </div></section>
       <section class="page-view" id="page-view" hidden></section>
-      <div class="composer-wrap" id="composer-wrap"><form class="composer" id="send"><textarea id="body" rows="2" maxlength="16000" placeholder="给铭荼发消息…" aria-label="给铭荼发消息"></textarea><div class="attachment-list" id="attachment-list" aria-live="polite" hidden></div><div class="composer-footer"><input class="attachment-input" id="attachment-input" type="file" multiple><button class="icon-button attachment-button" id="attachment-button" type="button" aria-label="添加附件" title="添加附件">＋</button><label class="model-menu" id="model-menu">模型<select id="model-select" aria-label="当前对话模型"><option value="auto">Auto</option></select></label><span class="composer-hint">Enter 发送 · Shift + Enter 换行</span><button class="icon-button" id="mic-button" type="button" aria-label="开始语音输入" aria-pressed="false" title="语音输入" disabled><span class="mic-glyph" aria-hidden="true"></span></button><button class="stop-button" id="stop-button" type="button" hidden>■ 停止生成</button><button class="send" id="send-button" type="submit" disabled>发送 <span aria-hidden="true">↑</span></button></div></form></div>
+      <div class="composer-wrap" id="composer-wrap"><form class="composer" id="send"><textarea id="body" rows="2" maxlength="16000" placeholder="给铭荼发消息…" aria-label="给铭荼发消息"></textarea><div class="attachment-list" id="attachment-list" aria-live="polite" hidden></div><div class="composer-footer"><input class="attachment-input" id="attachment-input" type="file" multiple><button class="icon-button attachment-button" id="attachment-button" type="button" aria-label="添加附件" title="添加附件">＋</button><span class="composer-hint">Enter 发送 · Shift + Enter 换行</span><button class="icon-button" id="mic-button" type="button" aria-label="开始语音输入" aria-pressed="false" title="语音输入" disabled><span class="mic-glyph" aria-hidden="true"></span></button><button class="stop-button" id="stop-button" type="button" hidden>■ 停止生成</button><button class="send" id="send-button" type="submit" disabled>发送 <span aria-hidden="true">↑</span></button></div></form></div>
     </main>
     <aside class="inspector" id="inspector" aria-label="执行动态"><div class="inspector-head"><span>伙伴与执行动态</span><button class="icon-button inspector-close" id="inspector-close" type="button" aria-label="关闭动态">×</button></div><div class="pet-card"><div id="pet-slot"></div><p class="pet-caption" id="pet-caption">消息和任务状态会显示在这里</p></div><section class="inspector-section"><h3>最近活动</h3><div class="event-list" id="event-list"></div><div class="empty-state" id="event-empty" style="margin:0;padding:8px 0;border:0"><p>运行时会在这里显示工具、审批和成果。</p></div></section><section class="inspector-section"><h3>连接状态</h3><div class="connection-card" id="connection-card"><strong>尚未连接</strong><p>登录后在桌面、网页与 Android 共用主对话。</p></div></section></aside>
     <button class="mobile-shade" id="mobile-shade" type="button" hidden aria-label="关闭侧栏"></button>

@@ -78,6 +78,11 @@ test('SCA workspace queues once, relays runtime to the right session, persists F
   socket.send(JSON.stringify({type: 'hello', token: user, since_seq: 0}));
   await next('welcome');
   const request = {type: 'msg', kind: 'text', client_msg_id: 'message1', body: '做记账本', model_id: 'qa/ledger-model'};
+  request.model_policy = {
+    main: {model: request.model_id, effort: 'auto'},
+    child: {model: 'auto', effort: 'medium'},
+    grandchild: {model: 'auto', effort: 'high'},
+  };
   socket.send(JSON.stringify(request));
   const message = await next('msg');
   assert.equal(message.session_id, created.id);
@@ -91,6 +96,7 @@ test('SCA workspace queues once, relays runtime to the right session, persists F
   assert.equal(queued.commands.length, 1);
   assert.equal(queued.commands[0].id, 'message1');
   assert.equal(queued.commands[0].modelId, 'qa/ledger-model');
+  assert.deepEqual(queued.commands[0].policy, request.model_policy);
   const runId = crypto.randomUUID();
   const event = {sessionId: created.id, runId, seq: 1, kind: 'text', text: '已完成记账本'};
   const workspace = {feed: {preferences: {prompt: '科技'}, editions: [{id: 'ed1', title: '今日阅读', status: 'completed', units: [{id: 'unit1', title: '知识', summary: '摘要', content: '正文'}]}]}, ideas: [], resources: []};
@@ -500,6 +506,7 @@ test('the Hub round-trips remote chat and reading actions through DesktopImRelay
   chat(firstClient, 'book', '做记账本');
   const completed = await run(firstClient, first.id);
   assert.equal(completed.events.at(-1).status, 'completed', JSON.stringify({events: completed.events, chatRequests}));
+  assert.equal(completed.events.filter(event => event.kind === 'start').length, 1);
   assert.equal(completed.events.filter(event => event.kind === 'text').map(event => event.text).join(''), '开始记账');
   assert.equal((await api(`/api/history?session=${first.id}`)).messages.filter(item => item.sender.kind === 'user').length, 1);
   assert.equal((await api(`/api/history?session=${second.id}`)).messages.length, 0);
@@ -515,7 +522,12 @@ test('the Hub round-trips remote chat and reading actions through DesktopImRelay
 
   const accepted = await secondClient.next('msg');
   assert.equal(accepted.body.attachments[0].id, attachmentId);
+  const started = await secondClient.next('runtime');
+  assert.equal(started.event.kind, 'start');
+  assert.equal(started.event.hasFiles, true);
+  assert.equal(started.event.text, undefined);
   const partial = await secondClient.next('runtime');
+  assert.equal(started.event.runId, partial.event.runId);
   assert.equal(partial.event.kind, 'text');
   assert.equal(partial.session_id, second.id);
   secondClient.send({type: 'stop', client_msg_id: 'stop-remote', run_id: partial.event.runId});

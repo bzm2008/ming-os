@@ -52,3 +52,12 @@
   .page-inner .unit-reactions button { min-width: 36px; padding: 6px; }
   .reading-filters button { padding: .48rem .64rem; }
 }
+
+.model-routing { min-width: 0; padding-block: .65rem; border-block: 1px solid var(--line); }
+.model-routing summary { font-weight: 600; cursor: pointer; }
+.model-routing summary span { display: inline-block; max-width: 48%; vertical-align: bottom; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-weight: 400; }
+.model-routing p, .model-role small, .model-role label { color: var(--muted); font-size: .76rem; line-height: 1.6; }
+.model-role { display: grid; grid-template-columns: minmax(0, 1fr) 5rem; gap: .35rem .5rem; align-items: baseline; margin-block: .85rem; }
+.model-role small { grid-column: 1 / -1; grid-row: 2; }
+.model-role strong { grid-column: 1 / -1; }
+.model-role select { display: block; width: 100%; min-width: 0; min-height: 2.5rem; border-radius: .7rem; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font-size: .84rem; padding-inline: .35rem; text-overflow: ellipsis; }

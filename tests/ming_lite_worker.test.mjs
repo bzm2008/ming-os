@@ -21,7 +21,7 @@ async function runTask(directory, prompt, respond, allowed = true) {
     for await (const line of createInterface({input: child.stdout})) {
       const event = JSON.parse(line);
       events.push(event);
-      if (event.kind === 'ready') send({type: 'prompt', text: prompt});
+      if (event.kind === 'ready') send({type: 'prompt', text: prompt, effort: 'medium'});
       if (event.kind === 'model-request') {
         send({type: 'model-start', requestId: event.requestId, status: 200, contentType: 'text/event-stream'});
         const chunks = respond(event.body);
@@ -47,6 +47,7 @@ for (const allowed of [true, false]) test(`Lite real Pi tool loop, file approval
   try {
     const events = await runTask(directory, '保存笔记', body => {
       requests++;
+      assert.equal(body.reasoning_effort, 'medium');
       assert.ok(body.tools.some(tool => tool.function.name === 'write_file'));
       if (!body.messages.some(message => message.role === 'tool')) return [
         {delta: {role: 'assistant', tool_calls: [{index: 0, id: 'call-1', type: 'function',

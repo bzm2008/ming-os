@@ -22,7 +22,7 @@ contextBridge.exposeInMainWorld('mingChat', {
     return () => ipcRenderer.removeListener('ming-chat:workspace-changed', listener);
   },
   getModel: sessionId => ipcRenderer.invoke('ming-chat:model-get', sessionId),
-  setModel: (sessionId, modelId) => ipcRenderer.invoke('ming-chat:model-set', sessionId, modelId),
+  setModel: (sessionId, modelId, policy) => ipcRenderer.invoke('ming-chat:model-set', sessionId, modelId, policy),
   getAccount: options => ipcRenderer.invoke('ming-chat:account', options),
   openAccountSettings: () => ipcRenderer.invoke('ming-chat:account-settings-open'),
   onAccountChanged: callback => {

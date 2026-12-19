@@ -1,9 +1,8 @@
-import { insertRecord, conversationRows, createConversationView } from './conversation-state.mjs';
+import { insertRecord, conversationRows, createConversationView, conversationPet } from './conversation-state.mjs';
 import { mountPet } from './pet.mjs';
 import { clientErrorMessage } from './error-utils.mjs';
 import { matchNestedCorners } from './nested-corners.mjs';
-import { normalizeHosts, hostLabel, routingSummary, hostsFailure, verifiedDesktopRelease, desktopHosts, cloudHostPlaceholder,
-  defaultModelId } from './hosts-state.mjs';
+import { normalizeHosts, hostLabel, routingSummary, hostsFailure, verifiedDesktopRelease, desktopHosts, cloudHostPlaceholder } from './hosts-state.mjs';
 
 matchNestedCorners(document.documentElement, '.composer, .settings, .pet-card, .connection-card, .feed-preferences, .feed-unit, .collection-card, .starter-example, .goal-proposal, .goal-steps, .archive-dialog, .file-card');
 
@@ -67,7 +66,17 @@ const visibleImages = new IntersectionObserver(entries => {
 }, {rootMargin: '160px'});
 let accountMetadata;
 let accountRequest;
-let selectedModel = 'auto';
+const modelRoles = [['main', '主模型', '按任务难度选择'], ['child', '子代理', '由主模型分派'], ['grandchild', '孙代理', '由子代理分派']];
+const effortOptions = [['auto', 'Auto'], ['low', '低'], ['medium', '中'], ['high', '高']];
+function restorePolicy(saved = {}) {
+  return Object.fromEntries(modelRoles.map(([role]) => {
+    const row = saved.policy?.[role];
+    const model = row?.model ?? (role === 'main' && saved.selectedModel !== 'free' ? saved.selectedModel : undefined);
+    const effort = effortOptions.some(([id]) => id === row?.effort) ? row.effort : 'auto';
+    return [role, {model: typeof model === 'string' && model ? model : 'auto', effort}];
+  }));
+}
+let policy = restorePolicy();
 let archiveRequest;
 let archiveSession;
 let archiveCursor = 0;
@@ -107,7 +116,7 @@ function persist() {
   clearTimeout(persistTimer);
   persistTimer = undefined;
   if (!accountId) return;
-  writeJson(cacheKey(), {sessions: knownSessions, activeSession: activeSession || MAIN_SESSION_ID, messages: messagesBySession, sequences: seqBySession, historyCursors, outbox, workspace, selectedModel});
+  writeJson(cacheKey(), {sessions: knownSessions, activeSession: activeSession || MAIN_SESSION_ID, messages: messagesBySession, sequences: seqBySession, historyCursors, outbox, workspace, policy});
 }
 function restoreAccount(id) {
   if (accountId === id) return;
@@ -136,7 +145,7 @@ function restoreAccount(id) {
   historyCursors = saved.historyCursors && typeof saved.historyCursors === 'object' ? saved.historyCursors : {};
   outbox = saved.outbox && typeof saved.outbox === 'object' ? saved.outbox : {};
   workspace = saved.workspace && typeof saved.workspace === 'object' ? saved.workspace : {};
-  if (typeof saved.selectedModel === 'string' && saved.selectedModel) selectedModel = saved.selectedModel;
+  policy = restorePolicy(saved);
   notice = '';
   currentWorkspaceActionId = undefined;
   hostState = {state: 'unknown', defaultHostId: null, hosts: []};
@@ -330,34 +339,55 @@ async function checkUpdate({showDownloads = false} = {}) {
   }
 }
 
-function populateModelSelect(picker, models) {
-  if (!picker) return;
-  picker.replaceChildren(...models.map(model => {
-    const option = node('option', '', model.name + (model.available === false ? ' · 暂不可用' : ''));
-    option.value = model.id;
-    option.disabled = model.available === false;
-    return option;
+function drawModels() {
+  const catalog = accountMetadata?.models ?? [];
+  const models = [{id: 'auto', name: accountMetadata?.mode === 'free' ? 'Free（默认）' : 'Auto'}, ...catalog.filter(item => item.id !== 'auto')];
+  const summary = () => {
+    $('model-summary').textContent = models.find(item => item.id === policy.main.model)?.name ?? policy.main.model;
+  };
+  summary();
+  $('model-roles').replaceChildren(...modelRoles.map(([role, name, hint]) => {
+    const row = node('section', 'model-role');
+    row.append(node('strong', '', name), node('small', '', hint));
+    const model = node('select');
+    const effort = node('select');
+    const choices = models.slice();
+    if (!choices.some(item => item.id === policy[role].model)) {
+      choices.push({id: policy[role].model, name: policy[role].model, available: false});
+    }
+    for (const item of choices) {
+      const option = new Option(item.name + (item.available === false ? ' · 暂不可用' : ''), item.id);
+      option.disabled = item.available === false;
+      model.add(option);
+    }
+    for (const [id, text] of effortOptions) effort.add(new Option(text, id));
+    for (const [control, key, label] of [[model, 'model', '模型'], [effort, 'effort', '思考强度']]) {
+      control.value = policy[role][key];
+      control.setAttribute('aria-label', name + ' · ' + label);
+      control.addEventListener('change', () => {
+        policy[role][key] = control.value;
+        summary();
+        persist();
+      });
+      const field = node('label', '', label);
+      field.append(control);
+      row.append(field);
+    }
+    return row;
   }));
-  picker.value = selectedModel;
-  picker.disabled = !scaToken || !accountId;
 }
 
 function drawAccount(status = '') {
   const loggedIn = Boolean(scaToken && accountId);
   $('welcome-login').hidden = loggedIn;
   $('account-summary').hidden = !loggedIn;
-  $('model-menu').hidden = false;
   $('account-status').hidden = !status;
   $('account-status').textContent = status;
   if (loggedIn) {
     $('settings').hidden = false;
     $('connection-toggle').setAttribute('aria-expanded', 'true');
   }
-  const models = accountMetadata?.models ?? [{id: 'auto', name: 'Auto'}];
-  const planKey = (accountMetadata?.usage?.plan ?? accountMetadata?.usage?.tier)?.key;
-  selectedModel = defaultModelId(models, selectedModel, planKey);
-  populateModelSelect($('model-select'), models);
-  populateModelSelect($('settings-model-select'), models);
+  if (loggedIn) drawModels();
   const usage = accountMetadata?.usage ?? {};
   const paid = usage.mode === 'paid';
   const quota = usage.quota ?? usage;
@@ -454,7 +484,8 @@ async function refreshAccount() {
     const models = catalog.data.slice(0, 100).filter(model => typeof model?.id === 'string' && model.id.length <= 256)
       .map(model => ({id: model.id, name: String(model.display_name || model.id).slice(0, 256), available: model.available !== false}));
     if (!models.length) models.push({id: 'auto', name: 'Auto'});
-    accountMetadata = {models, usage};
+    const mode = usage.mode ?? catalog.software_auto?.mode ?? usage.tier?.key ?? usage.plan?.key;
+    accountMetadata = {models, usage, mode};
     drawAccount();
   } catch {
     if (active()) drawAccount(accountMetadata ? '刷新失败，当前显示上次读取的结果。' : '主站套餐与模型暂时无法读取。');
@@ -466,7 +497,7 @@ async function refreshAccount() {
   }
 }
 function setPetState(phase, status, caption, event = {}) {
-  pet.update({phase, statusText: status, taskKind: event.taskKind, toolName: event.toolName || event.title, taskId: event.taskId || event.runId});
+  pet.update({phase, statusText: status, taskKind: event.taskKind, toolName: event.toolName, taskId: event.taskId || event.runId});
   $('pet-caption').textContent = caption;
   syncPetDock();
 }
@@ -527,7 +558,10 @@ async function submitComposer() {
   const sessionId = activeSession;
   const epoch = accountEpoch;
   const draft = pendingAttachments;
-  const modelId = selectedModel && selectedModel !== 'auto' ? selectedModel : undefined;
+  const selection = structuredClone(policy);
+  if (accountMetadata?.mode === 'free') {
+    for (const row of Object.values(selection)) if (row.model === 'auto') row.model = 'free';
+  }
   const abort = new AbortController();
   const current = () => epoch === accountEpoch && sessionId === activeSession && !abort.signal.aborted;
   if (draft.length) {
@@ -554,11 +588,13 @@ async function submitComposer() {
     const clientId = crypto.randomUUID();
     liveRows.add(clientId);
     pendingMessages(sessionId).push({client_msg_id: clientId, body, attachments,
-      ...(modelId && {model_id: modelId}), created_at: Date.now()});
+      model_id: selection.main.model, model_policy: selection, created_at: Date.now()});
     persist();
     sendPending();
     renderMessages();
-    setPetState(relayOnline ? 'thinking' : 'offline', relayOnline ? '正在处理' : '等待运行主机', '消息已经保留在当前会话中。');
+    if (!chatView(sessionMessages()).active) {
+      setPetState(relayOnline ? 'acknowledged' : 'offline', relayOnline ? '已发送，等待主机接收' : '等待运行主机', '消息已经保留在当前会话中。');
+    }
     if (composer.value === initialText) composer.value = '';
     pendingAttachments = [];
     if (draft.length) setNotice(relayOnline ? '' : '附件已上传，等待运行主机连接。');
@@ -856,7 +892,7 @@ async function exchangeScaToken() {
       $('connection-toggle').setAttribute('aria-expanded', 'true');
       $('login-note').textContent = 'SCA 登录已过期，请重新登录。';
       accountMetadata = undefined;
-      selectedModel = 'auto';
+      policy = restorePolicy();
       drawAccount();
       throw new Error('SCA 登录已过期，请重新登录。');
     }
@@ -1119,8 +1155,13 @@ function goalProposalCard(proposal) {
 }
 const statusLabels = {running: '进行中', queued: '排队中', completed: '已完成', failed: '失败', stopped: '已停止', waiting: '等待系统确认', allowed: '已允许', denied: '已拒绝', timeout: '已超时'};
 let renderedSteps;
+let receipt;
 function renderEvents() {
-  const steps = chatView(sessionMessages()).steps;
+  const view = chatView(sessionMessages());
+  const {steps} = view;
+  if (!relayOnline) setPetState('offline', '等待运行主机', '主机重新上线后可以继续处理。');
+  else if (!view.active && pendingMessages().length) setPetState('acknowledged', '等待主机接收', '消息已保留在当前会话');
+  else setPetState(...conversationPet(view, receipt?.session === activeSession ? receipt : null));
   if (steps === renderedSteps) return;
   renderedSteps = steps;
   const list = $('event-list');
@@ -1140,13 +1181,7 @@ function renderEvents() {
     row.append(node('i', 'event-mark'), content);
     list.append(row);
   }
-  const latest = steps[0];
-  if (latest) {
-    const phase = latest.kind === 'approval' && latest.status === 'waiting' ? 'waiting' :
-      latest.kind === 'approval' && ['allowed', 'denied'].includes(latest.status) ? 'acknowledged' :
-        latest.status === 'failed' ? 'failed' : latest.status === 'completed' ? 'completed' : latest.status === 'running' ? 'working' : 'idle';
-    setPetState(phase, statusLabels[latest.status] || '可以继续', latest.title || latest.toolName || (latest.kind === 'end' ? '本轮处理已结束' : '执行状态已同步'), latest);
-  } else setPetState('idle', '可以开始', '消息和任务状态会显示在这里');
+
 }
 function emptyState(parent, title, description) {
   const empty = node('section', 'empty-state');
@@ -1551,6 +1586,15 @@ function appendMessage(value, sessionId, replay = false) {
   if (!replay && sessionId === activeSession && page === 'chat') {
     const event = value.body?.event;
     const echoed = pendingMessages(sessionId).some(message => message.client_msg_id === value.client_msg_id);
+    if (['start', 'user'].includes(event?.kind) && event.status !== 'queued') {
+      const current = {session: sessionId, runId: event.runId, hasFiles: Boolean(event.hasFiles || event.attachments?.length)};
+      receipt = current;
+      setTimeout(() => {
+        if (receipt !== current) return;
+        receipt = undefined;
+        if (sessionId === activeSession && page === 'chat') renderEvents();
+      }, 1800);
+    }
     if (event?.kind === 'text' || event?.kind === 'file') liveRows.add('run:' + event.runId);
     else if (event?.kind === 'note' || event?.kind === 'user') liveRows.add([event.kind, event.sessionId, event.seq].join(':'));
     else if (!event && !echoed) liveRows.add(value.msg_id || value.seq);
@@ -1628,7 +1672,7 @@ function sendPending() {
       kind: 'text',
       client_msg_id: item.client_msg_id,
       body: item.body,
-      ...(modelId ? {model_id: modelId} : {}),
+      ...(item.model_policy ? {model_id: item.model_policy.main.model, model_policy: item.model_policy} : modelId ? {model_id: modelId} : {}),
       ...(item.attachments?.length ? {attachments: item.attachments.map(file => file.id)} : {}),
     }));
   }
@@ -1836,7 +1880,7 @@ function logout() {
   activeSession = MAIN_SESSION_ID;
   hubTokenExpiresAt = 0;
   accountMetadata = undefined;
-  selectedModel = 'auto';
+  policy = restorePolicy();
   hostState = {state: 'unknown', defaultHostId: null, hosts: []};
   hostRequest++;
   hostSwitching = false;
@@ -1855,13 +1899,6 @@ function logout() {
   $('login-note').textContent = '授权后自动连接主对话。';
   $('body').value = '';
   setNotice(''); render(); setConnectionState('已退出 SCA 账户');
-}
-
-function handleModelChange(value) {
-  selectedModel = value || 'auto';
-  if ($('model-select').value !== selectedModel) $('model-select').value = selectedModel;
-  if ($('settings-model-select').value !== selectedModel) $('settings-model-select').value = selectedModel;
-  persist();
 }
 
 document.querySelectorAll('.nav [data-page]').forEach(item => item.addEventListener('click', () => {
@@ -1940,8 +1977,11 @@ $('reconnect-button')?.addEventListener('click', () => {
   reconnectAttempt = 0;
   void connect();
 });
-$('model-select').addEventListener('change', event => handleModelChange(event.currentTarget.value));
-$('settings-model-select')?.addEventListener('change', event => handleModelChange(event.currentTarget.value));
+$('model-reset').addEventListener('click', () => {
+  policy = restorePolicy();
+  drawModels();
+  persist();
+});
 $('connection-toggle').addEventListener('click', () => {
   $('settings').hidden = !$('settings').hidden;
   $('connection-toggle').setAttribute('aria-expanded', String(!$('settings').hidden));
