@@ -30,8 +30,13 @@ jobs:
           git apply "$new"
           PYTHONPYCACHEPREFIX="$RUNNER_TEMP/pyc" python3 -m py_compile assets/ming-device-control.py assets/ming-settings.py
           bash -n modules/01_base.sh
-          git apply --numstat "$old" "$new" | cut -f3 | LC_ALL=C sort -u >"$RUNNER_TEMP/wifi-allowed-paths"
-          git add -u
+          paths=(assets/ming-device-control.py assets/ming-settings.py modules/01_base.sh modules/03_desktop.sh tests/test_device_control.py tests/test_settings_radio_audio.py tests/test_welcome_wifi.py)
+          printf '%s\n' "${paths[@]}" | LC_ALL=C sort -u >"$RUNNER_TEMP/wifi-allowed-paths"
+          git apply --numstat "$old" "$new" | cut -f3 | LC_ALL=C sort -u | diff - "$RUNNER_TEMP/wifi-allowed-paths"
+          git add -- "${paths[@]}"
+          test "$(git ls-files -s -- modules/03_desktop.sh | cut -d' ' -f1)" = 100644
+          test "$(git ls-files -s -- tests/test_welcome_wifi.py | cut -d' ' -f1)" = 100644
+          [[ "$(git rev-parse ':tests/test_welcome_wifi.py')" == c8c8962* ]]
           git diff --cached --name-only | LC_ALL=C sort -u >"$RUNNER_TEMP/wifi-staged-paths"
           cmp "$RUNNER_TEMP/wifi-allowed-paths" "$RUNNER_TEMP/wifi-staged-paths"
           git -c user.name='Ming isolated QA' -c user.email='qa@localhost' -c commit.gpgsign=false commit -m 'QA: materialize exact WiFi patches locally'
