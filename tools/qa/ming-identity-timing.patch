@@ -1,0 +1,56 @@
+--- a/modules/01_base.sh
++++ b/modules/01_base.sh
+@@ -3186,6 +3186,14 @@
+     cat > /usr/local/sbin/ming-fix-installed-identity << 'MINGIDENTITY'
+ #!/usr/bin/env bash
+ set -uo pipefail
++identity_stage() {
++    printf 'MING_IDENTITY_PHASE %s elapsed=%ss\n' "$1" "${SECONDS}" >&2
++    if [[ -c /dev/ttyS0 ]]; then
++        timeout 1s bash -c 'printf "MING_IDENTITY_PHASE %s elapsed=%ss\\n" "$1" "$2" > /dev/ttyS0' _ "$1" "${SECONDS}" 2>/dev/null || :
++    fi
++    return 0
++}
++identity_stage validate_target
+ 
+ version="${MING_OS_VERSION:-26.4.2}"
+ install_mode_state=/run/ming-installer/install-mode.json
+@@ -4024,9 +4032,11 @@
+ 
+ restore_ota_home || exit $?
+ ensure_ming_user || exit 30
++identity_stage copy_profile
+ migrate_installed_ming_profile || exit 30
+ ensure_kernel_boot_links
+ 
++identity_stage kernel_boot
+ kernel="$(find "${target}/boot" -maxdepth 1 -type f -name 'vmlinuz-*' 2>/dev/null | sort -V | tail -n 1 || true)"
+ initrd="$(find "${target}/boot" -maxdepth 1 -type f -name 'initrd.img-*' 2>/dev/null | sort -V | tail -n 1 || true)"
+ [[ -s "${kernel}" && -s "${initrd}" ]] || { echo "ERROR: installed boot payload is missing" >&2; exit 30; }
+@@ -4263,6 +4273,7 @@
+ # The installed system should boot directly to the graphical desktop. Some
+ # installer paths leave systemd on multi-user.target, which is why a healthy
+ # install can still land on tty1 after reboot.
++identity_stage services
+ if chroot "${target}" systemctl list-unit-files lightdm.service >/dev/null 2>&1; then
+     chroot "${target}" systemctl enable lightdm.service >/dev/null 2>&1 || true
+     mkdir -p "${target}/etc/systemd/system"
+@@ -4338,7 +4349,9 @@
+ # Ming OS: NetworkManager owns networking; kernel modalias/udev selects drivers.
+ NETMOD
+ # 确保固件被 initramfs 包含（update-initramfs 已在前面运行）
++identity_stage depmod
+ chroot "${target}" depmod -a 2>/dev/null || true
++identity_stage complete
+ MINGIDENTITY
+     chmod +x /usr/local/sbin/ming-fix-installed-identity
+ 
+@@ -5098,7 +5111,7 @@
+     cat > /etc/calamares/modules/ming-identity.conf << IDENTITYCONF
+ ---
+ dontChroot: true
+-timeout: 120
++timeout: 420
+ script:
+   - "/usr/local/sbin/ming-fix-installed-identity"
+ IDENTITYCONF

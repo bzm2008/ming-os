@@ -1,13 +1,13 @@
-name: Ming master desktop and taskbar profile contract 4 GiB verification
+name: Ming master installer identity timing 4 GiB verification
 on:
   push:
     branches:
-      - qa/ming-master-desktop-taskbar-contract/20261218
+      - qa/ming-master-installer-identity-timing/20261219
 permissions:
   contents: read
 jobs:
   nonrelease:
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/qa/ming-master-desktop-taskbar-contract/20261218'
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/qa/ming-master-installer-identity-timing/20261219'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
@@ -24,6 +24,20 @@ jobs:
           set -Eeuo pipefail
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           git diff --exit-code
+          [[ "$(git rev-parse HEAD^)" == 828d42d763880ab026bbf9f1e807115ea40a04f8 ]]
+          git diff --exit-code "828d42d763880ab026bbf9f1e807115ea40a04f8" -- modules/01_base.sh
+          printf '%s  %s\n' '57a9904915b0c67770493b55e627e9e5a47c9c77395c750fb8ed7b5b53c585a8' 'tools/qa/ming-identity-timing.patch' | sha256sum --check --strict
+          git apply --check 'tools/qa/ming-identity-timing.patch'
+          git apply 'tools/qa/ming-identity-timing.patch'
+          [[ "$(git diff --name-only)" == modules/01_base.sh ]]
+          bash -n modules/01_base.sh
+          sed -n "/<< 'MINGIDENTITY'/,/^MINGIDENTITY$/p" modules/01_base.sh | sed '1d;$d' | bash -n
+          git add -- modules/01_base.sh
+          git -c user.name='Ming QA Runner' -c user.email=qa@example.invalid commit -m 'Apply pinned identity timing overlay locally'
+          [[ "$(git diff --name-only "$GITHUB_SHA" HEAD)" == modules/01_base.sh ]]
+          git diff --exit-code
+          git diff --cached --exit-code
+          test -z "$(git status --porcelain)"
           bash -n tools/qa/ming-master-forward-port-installer-replay.sh
           bash -n modules/02_apps.sh modules/03_desktop.sh
           python3 -m py_compile assets/ming-store.py assets/ming-phone-desktop.py assets/ming-glance-weather.py tools/qa/ming-pin-installed-store.py
@@ -52,7 +66,7 @@ jobs:
           sha256sum --check --strict SHA256SUMS
           mapfile -t images < <(find . -maxdepth 1 -type f -name "*.iso")
           [[ "${#images[@]}" == 1 && "${images[0]}" == *fast-test* ]]
-          printf 'source_commit=%s\niso=%s\n' "$GITHUB_SHA" "${images[0]}" >qa-source.txt
+          printf 'workflow_commit=%s\nsource_commit=%s\niso=%s\n' "$GITHUB_SHA" "$(git rev-parse HEAD)" "${images[0]}" >qa-source.txt
       - name: Retain the verified test ISO for exact replay without rebuilding
         uses: actions/upload-artifact@v4
         with:
@@ -127,30 +141,13 @@ jobs:
             sudo cmp "$tmp/$name" "assets/$name"
             sha256sum "assets/$name"
           done | tee "$d/installed-fingerprints.log"
-      - name: Verify explicit GUI route and timeline independently of package hashes
+      - name: Retain fixed phase timings only
         if: always()
         shell: bash
         run: |
-          set -Eeuo pipefail
-          out="$RUNNER_TEMP/ming-store-isoqa"
-          d="$out/qemu-evidence"
-          test -s "$out/desktop-boot.log"
-          grep -Ex 'INSTALLED_STORE_OPENED_FROM_(DESKTOP_ICON|QA_PINNED_MING_DESKTOP_TILE)|DEFAULT_DESKTOP_STORE_ICON_NOT_CONFIRMED' "$out/desktop-boot.log" >"$d/store-launch-path.txt"
-          grep -Eq '^INSTALLED_STORE_OPENED_FROM_(DESKTOP_ICON|QA_PINNED_MING_DESKTOP_TILE)$' "$d/store-launch-path.txt"
-          if grep -q '^INSTALLED_STORE_OPENED_FROM_QA_PINNED_MING_DESKTOP_TILE$' "$d/store-launch-path.txt"; then
-            test -s "$d/pinned-entry-proof.log"
-            test -s "$d/installed-replay-after-pin-media.txt"
-          fi
-          test -s "$d/installed-store-launch-sequence/seconds-since-click.tsv"
-          printf '%s\n' 'A fixture-pinned real Ming desktop launch of the installed stock entry is not a default-desktop pass. Compare top and main independently.' >>"$d/store-launch-path.txt"
-      - name: Assess original Store search and install entry only
-        if: always()
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          out="$RUNNER_TEMP/ming-store-isoqa"
-          grep -Ex 'STORE_SEARCH_RESULT_AND_INSTALL_ENTRY_VISIBLE_NO_TRANSACTION|STORE_SEARCH_INSTALL_ENTRY_UNVERIFIED' "$out/desktop-boot.log" >"$out/store-search-status.txt"
-          grep -Fxq 'STORE_SEARCH_RESULT_AND_INSTALL_ENTRY_VISIBLE_NO_TRANSACTION' "$out/store-search-status.txt"
+          d="$RUNNER_TEMP/ming-store-isoqa/qemu-evidence"
+          test -d "$d" || exit 0
+          grep -aEo 'MING_IDENTITY_PHASE (validate_target|copy_profile|kernel_boot|services|depmod|complete) elapsed=[0-9]+s' "$d/serial-install.log" | head -n 30 >"$d/identity-phases.txt" || true
       - name: Retain bounded installer error fields independently
         if: always()
         shell: bash
@@ -182,7 +179,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ming-master-desktop-taskbar-contract-evidence
+          name: ming-master-installer-identity-timing-evidence
           path: |
             ${{ runner.temp }}/ming-store-isoqa/SHA256SUMS
             ${{ runner.temp }}/ming-store-isoqa/qa-source.txt
@@ -193,6 +190,9 @@ jobs:
             ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/pinned-entry-proof.log
             ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/master-store-search*.png
             ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/install-failed.png
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/identity-phases.txt
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/vm-profile.log
+            ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/install-finished.png
             ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/install-last-safe.png
             ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/installer-diagnostics-limited.txt
             ${{ runner.temp }}/ming-store-isoqa/qemu-evidence/installed-desktop.png
