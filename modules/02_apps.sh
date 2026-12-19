@@ -1838,7 +1838,7 @@ install_xiahai_xiaoming() {
 }
 
 skip_xiahai() {
-    echo "[02_apps] Xiahai Xiaoming package unavailable; skipping for this explicitly requested internal build."
+    echo "[02_apps] Skipping optional Xiahai Xiaoming (MING_SKIP_XIAHAI=0 enables installation)."
     return 0
 }
 
@@ -2067,10 +2067,10 @@ main() {
     run_required_step install_firefox_esr || return 1
     run_optional_step install_wechat
     # Legacy contract marker: run_required_step install_papyrus || return 1
-    if [[ "${MING_SKIP_XIAHAI:-0}" == "1" ]]; then
-        run_optional_step skip_xiahai
-    else
+    if [[ "${MING_SKIP_XIAHAI:-1}" == "0" ]]; then
         run_required_step install_xiahai_xiaoming || return 1
+    else
+        skip_xiahai
     fi
     run_optional_step install_utilities
 

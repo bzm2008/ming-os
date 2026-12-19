@@ -252,7 +252,7 @@ CORE_NAMES = {
     "ming-firefox.desktop",
     "ming-store.desktop",
     "ming-toolbox.desktop",
-    "xiahai-xiaoming.desktop",
+    "ming-assistant.desktop",
     "Install Ming OS.desktop",
 }
 DESKTOP_ORDER = {name: idx for idx, name in enumerate([
@@ -261,7 +261,7 @@ DESKTOP_ORDER = {name: idx for idx, name in enumerate([
     "ming-firefox.desktop",
     "ming-store.desktop",
     "ming-toolbox.desktop",
-    "xiahai-xiaoming.desktop",
+    "ming-assistant.desktop",
     "Install Ming OS.desktop",
     "ming-terminal.desktop",
 ])}
@@ -288,6 +288,7 @@ CANONICAL_LAUNCHERS = {
     "firefox.desktop": "browser",
     "firefox esr.desktop": "browser",
     "firefox esr 浏览器.desktop": "browser",
+    "ming-assistant.desktop": "agent",
     "xiahai-xiaoming.desktop": "agent",
     "xiahai.desktop": "agent",
     "papyrus.desktop": "agent",
@@ -300,7 +301,7 @@ CANONICAL_PREFERENCE = {
     "store": "ming-store.desktop",
     "toolbox": "ming-toolbox.desktop",
     "browser": "ming-firefox.desktop",
-    "agent": "xiahai-xiaoming.desktop",
+    "agent": "ming-assistant.desktop",
 }
 
 # Xfce remains the implementation layer, but its individual utility windows
@@ -1155,7 +1156,10 @@ def deduplicate_apps(apps):
         if core_identity == "agent" and preferred:
             preferred_path = Path(SYSTEM_APPLICATION_DIR) / preferred
             legacy_path = Path(SYSTEM_APPLICATION_DIR) / "papyrus.desktop"
-            if not preferred_path.is_file() and legacy_path.is_file():
+            xiahai_path = Path(SYSTEM_APPLICATION_DIR) / "xiahai-xiaoming.desktop"
+            if not preferred_path.is_file() and xiahai_path.is_file():
+                preferred = xiahai_path.name
+            elif not preferred_path.is_file() and legacy_path.is_file():
                 preferred = legacy_path.name
         identity = core_identity if preferred else third_party_app_identity(
             app, package_owners
@@ -1770,7 +1774,10 @@ def legacy_managed_source_path(path):
     if family == "agent" and canonical_basename:
         preferred_path = Path(SYSTEM_APPLICATION_DIR) / canonical_basename
         legacy_path = Path(SYSTEM_APPLICATION_DIR) / "papyrus.desktop"
-        if not preferred_path.is_file() and legacy_path.is_file():
+        xiahai_path = Path(SYSTEM_APPLICATION_DIR) / "xiahai-xiaoming.desktop"
+        if not preferred_path.is_file() and xiahai_path.is_file():
+            canonical_basename = xiahai_path.name
+        elif not preferred_path.is_file() and legacy_path.is_file():
             canonical_basename = legacy_path.name
     if not canonical_basename:
         return None

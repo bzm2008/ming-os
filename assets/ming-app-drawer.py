@@ -80,7 +80,9 @@ CANONICAL_LAUNCHERS = {
     "ming-firefox.desktop": "browser",
     "firefox-esr.desktop": "browser",
     "firefox.desktop": "browser",
+    "ming-assistant.desktop": "agent",
     "xiahai-xiaoming.desktop": "agent",
+    "xiahai.desktop": "agent",
     "papyrus.desktop": "agent",
 }
 CANONICAL_PREFERENCE = {
@@ -88,7 +90,7 @@ CANONICAL_PREFERENCE = {
     "files": "ming-files.desktop",
     "terminal": "ming-terminal.desktop",
     "browser": "ming-firefox.desktop",
-    "agent": "xiahai-xiaoming.desktop",
+    "agent": "ming-assistant.desktop",
 }
 CORE_CANONICAL_NAMES = frozenset(
     set(CANONICAL_LAUNCHERS) | {

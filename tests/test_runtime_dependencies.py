@@ -1,3 +1,4 @@
+import os
 import pathlib
 import re
 import subprocess
@@ -76,7 +77,7 @@ def write_executable(root, relative_path, content="#!/bin/sh\nexit 0\n"):
     return path
 
 
-def write_core_desktops(root):
+def write_core_desktops(root, include_xiahai=False):
     targets = {
         "ming-settings.desktop": "/usr/local/bin/ming-control-center",
         "ming-files.desktop": "/usr/local/bin/ming-files",
@@ -84,8 +85,9 @@ def write_core_desktops(root):
         "ming-firefox.desktop": "/usr/local/bin/ming-firefox",
         "ming-store.desktop": "/usr/local/bin/ming-store",
         "ming-toolbox.desktop": "/usr/local/bin/ming-toolbox",
-        "xiahai-xiaoming.desktop": "/opt/xiahai-xiaoming/xiahai-xiaoming",
     }
+    if include_xiahai:
+        targets["xiahai-xiaoming.desktop"] = "/opt/xiahai-xiaoming/xiahai-xiaoming"
     applications = root / "usr/share/applications"
     applications.mkdir(parents=True, exist_ok=True)
     for desktop, command in targets.items():
@@ -96,17 +98,73 @@ def write_core_desktops(root):
         write_executable(root, command.lstrip("/"))
 
 
-def run_backend_validator(root):
+def run_backend_validator(root, skip_xiahai=None):
+    env = os.environ.copy()
+    env.pop("MING_SKIP_XIAHAI", None)
+    if skip_xiahai is not None:
+        env["MING_SKIP_XIAHAI"] = skip_xiahai
     return subprocess.run(
         [sys.executable, "-", str(root)],
         input=desktop_backend_validator_source(),
         text=True,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         check=False,
+        env=env,
     )
 
 
 class RequiredRuntimeDependencyContracts(unittest.TestCase):
+    def test_default_rootfs_needs_no_xiahai_and_explicit_include_requires_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            write_core_desktops(root)
+            write_executable(root, "usr/bin/firefox-esr")
+            for skip in (None, "1"):
+                result = run_backend_validator(root, skip)
+                self.assertEqual(0, result.returncode, result.stderr)
+            result = run_backend_validator(root, "0")
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("missing core desktop entry: xiahai-xiaoming.desktop", result.stderr)
+            write_core_desktops(root, include_xiahai=True)
+            result = run_backend_validator(root, "0")
+            self.assertEqual(0, result.returncode, result.stderr)
+            result = run_backend_validator(root)
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("default skip rootfs contains Xiahai payload or launcher", result.stderr)
+
+    def test_default_rootfs_rejects_installed_xiahai_package_but_allows_config_residue(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            write_core_desktops(root)
+            write_executable(root, "usr/bin/firefox-esr")
+            status = root / "var/lib/dpkg/status"
+            status.parent.mkdir(parents=True)
+            for state, rejected in (("install ok installed", True), ("deinstall ok config-files", False)):
+                status.write_text(f"Package: xiahai-xiaoming\nStatus: {state}\n\n", encoding="ascii")
+                result = run_backend_validator(root)
+                self.assertEqual(rejected, result.returncode != 0, result.stderr)
+                if rejected:
+                    self.assertIn("default skip rootfs contains installed Xiahai package", result.stderr)
+
+    def test_default_rootfs_rejects_ghost_shortcuts_without_deleting_user_data(self):
+        for relative_path, text in (
+            ("home/user/Desktop/xiahai-xiaoming.desktop", "[Desktop Entry]\nExec=/opt/xiahai-xiaoming/xiahai-xiaoming\n"),
+            ("etc/skel/桌面/custom.desktop", "[Desktop Entry]\nExec=ming-launch --desktop-file /usr/share/applications/xiahai-xiaoming.desktop\n"),
+            ("etc/skel/.config/plank/dock1/settings", "DockItems=xiahai-xiaoming.dockitem\n"),
+            ("home/user/.config/xfce4/panel/whiskermenu-1.rc", "favorites=xiahai-xiaoming.desktop\n"),
+        ):
+            with self.subTest(path=relative_path), tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory)
+                write_core_desktops(root)
+                write_executable(root, "usr/bin/firefox-esr")
+                shortcut = root / relative_path
+                shortcut.parent.mkdir(parents=True, exist_ok=True)
+                shortcut.write_text(text, encoding="utf-8")
+                result = run_backend_validator(root)
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn("default skip rootfs contains Xiahai shortcut", result.stderr)
+                self.assertEqual(text, shortcut.read_text(encoding="utf-8"))
+
     def test_package_installer_is_discoverable_from_a_normal_user_path(self):
         self.assertIn(
             'cat > /usr/local/bin/ming-package-installer <<',
