@@ -5,10 +5,13 @@ on:
     branches:
       - master
       - integration/rc4-next
+      - codex/ming-os-2645-preview-*
+      - feat/de-ming-2650
   pull_request:
     branches:
       - master
       - integration/rc4-next
+      - feat/de-ming-2650
       # Temporary target for the stacked recorder/CI draft.
       - codex/ming-recorder-capture-studio
   workflow_dispatch:
@@ -32,7 +35,7 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            ca-certificates git passwd util-linux desktop-file-utils rsync xz-utils \
+            ca-certificates git passwd util-linux desktop-file-utils rsync xz-utils jq minisign \
             python3 python3-pytest python3-aiohttp python3-websockets python3-yaml \
             python3-gi python3-gi-cairo python3-dbus python3-mlt libmlt-data \
             python3-docx python3-openpyxl python3-reportlab python3-pypdf \
