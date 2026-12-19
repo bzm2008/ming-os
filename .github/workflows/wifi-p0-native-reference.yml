@@ -273,7 +273,8 @@ jobs:
           #!/bin/bash
           set -Eeuo pipefail
           export PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
-          trap 'rc=$?; echo "REFERENCE_EXIT=$rc"; sync; poweroff -f' EXIT
+          phase=bootstrap
+          trap 'rc=$?; printf "REFERENCE_ROOT_STAGE=%s\n" "$phase"; echo "REFERENCE_EXIT=$rc"; sync; poweroff -f' EXIT
           mkdir -p /mnt/wifi /opt/wifiqa /usr/local/lib/ming-os
           mount -o ro -L cidata /mnt/wifi
           cp /mnt/wifi/probe/* /opt/wifiqa/
@@ -285,6 +286,7 @@ jobs:
           apt-get "${opts[@]}" -qq update
           read -ra deps </opt/wifiqa/deps
           apt-get "${opts[@]}" -qy --no-install-recommends install "${deps[@]}"
+          phase=packages_ready
           useradd --create-home --shell /bin/bash wifiqa
           # Valid randomly generated disposable account; not printed or retained.
           printf 'wifiqa:%s\n' "$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')" | chpasswd
@@ -292,6 +294,7 @@ jobs:
           for p in /dev/virtio-ports/frame.*; do chgrp wifiqa "$(readlink -f "$p")"; chmod g+w "$(readlink -f "$p")"; done
           echo "REFERENCE_KERNEL $(uname -r)"
           modprobe mac80211_hwsim radios=2
+          phase=hwsim_loaded
           modprobe ccm
           systemctl start NetworkManager wpa_supplicant
           for i in {1..15}; do [[ -e /sys/class/net/wlan0 && -e /sys/class/net/wlan1 ]] && break; sleep 1; done
@@ -309,6 +312,7 @@ jobs:
           rsn_pairwise=CCMP
           wpa_passphrase=synthetic-fixture-only
           AP
+          phase=ap_starting
           hostapd -B /run/wifiqa-ap.conf
           dnsmasq --no-daemon --interface=wlan0 --bind-interfaces --dhcp-range=10.77.8.10,10.77.8.20,255.255.255.0,1h --port=0 >/run/wifiqa-dhcp.log 2>&1 &
           profile=/etc/NetworkManager/system-connections/MING-QA-OWN.nmconnection
@@ -333,6 +337,7 @@ jobs:
           [ipv6]
           method=disabled
           PROFILE
+          phase=profile_loading
           nmcli connection load "$profile" >/dev/null
           profile_before=$(sha256sum <"$profile")
           for _ in {1..10}; do [[ -f /run/wifiqa-dhcp.log ]] && break; sleep 1; done
@@ -382,6 +387,7 @@ jobs:
           SESSION
           chmod 755 /opt/wifiqa/start-native-test
           chown -R wifiqa:wifiqa /home/wifiqa/.config
+          phase=desktop_starting
           systemctl start lightdm
           limit=$((SECONDS+320))
           while [[ ! -r /var/tmp/wifi-ref/session.exit ]] && ((SECONDS<limit)); do sleep 3; done
@@ -395,12 +401,14 @@ jobs:
             echo REFERENCE_SESSION_DID_NOT_COMPLETE
             exit 1
           fi
+          phase=desktop_done
           [[ "$(cat /var/tmp/wifi-ref/session.exit)" == 0 ]]
           [[ "$(sha256sum <"$profile")" == "$profile_before" ]]
           lease=$(cat /var/tmp/wifi-ref/saved-ip)
           [[ "$lease" =~ ^10[.]77[.]8[.](1[0-9]|20)$ ]]
           tail -n "+$((start+1))" /run/wifiqa-dhcp.log |
             awk -v ip="$lease" '$2=="DHCPACK(wlan0)" && $3==ip && $4=="02:00:00:00:01:00" {ok=1} END{exit !ok}'
+          phase=root_readback_passed
           echo REFERENCE_FRESH_DHCP_MATCH_AND_FIXTURE_UNCHANGED
           GUEST
           chmod +x seed/user-data
@@ -419,12 +427,21 @@ jobs:
               tesseract "evidence/${f%.xwd}.png" "evidence/${f%.xwd}" -l chi_sim+eng --psm 11 2>/dev/null || true
             fi
           done
-          [[ "$rc" == 0 ]]
-          for marker in REFERENCE_NO_AUTH_SAVED_GATE_PASSED REFERENCE_EXACT_SAVED_RESPONSE_ACTIVATED REFERENCE_SAVED_OWN_UUID_BSSID_IPV4_MATCH REFERENCE_FRESH_DHCP_MATCH_AND_FIXTURE_UNCHANGED REFERENCE_EXIT=0; do
-            grep -Eq "(^|: )${marker}$" guest.log
-            printf '%s\n' "$marker" | tee -a evidence/result.txt
-          done
+          capture() {
+            ok=1
+            if [[ "$rc" == 0 ]]; then echo qemu_exit_zero=yes; else echo qemu_exit_zero=no; ok=0; fi
+            raw=guest.log
+            for phase in bootstrap packages_ready hwsim_loaded ap_starting profile_loading desktop_starting desktop_done root_readback_passed; do
+              if grep -Eq "(^|: )REFERENCE_ROOT_STAGE=${phase}$" "$raw"; then printf 'root_last_phase=%s\n' "$phase"; fi
+            done
+            for marker in REFERENCE_LXPOLKIT_PROCESS REFERENCE_NO_AUTH_SAVED_GATE_PASSED REFERENCE_EXACT_SAVED_RESPONSE_ACTIVATED REFERENCE_SAVED_OWN_UUID_BSSID_IPV4_MATCH REFERENCE_FRESH_DHCP_MATCH_AND_FIXTURE_UNCHANGED REFERENCE_EXIT=0; do
+              if grep -Eq "(^|: )${marker}$" "$raw"; then printf '%s=yes\n' "$marker"; else printf '%s=no\n' "$marker"; [[ "$marker" == REFERENCE_LXPOLKIT_PROCESS ]] || ok=0; fi
+            done
+            [[ "$ok" == 1 ]]
+          }
+          capture | tee evidence/result.txt
       - name: Retain allowlisted evidence only
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: wifi-saved-reference-evidence
