@@ -1,0 +1,65 @@
+name: Distribute verified Ming OS 26.4.5 preview
+on:
+  push:
+    branches: [codex/distribute-ming-os-2645-preview-20261219]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ming-os-26.4.5-internal-preview-non-stable-no-xiahai-release-f2da76cb7785cb3399fea7404f0da50c59f7a5cd
+          run-id: 50485408735
+          github-token: ${{ github.token }}
+          path: image
+      - name: Verify exact build and produce GitHub compatible parts
+        run: |
+          set -euo pipefail
+          cd image
+          sha256sum -c SHA256SUMS
+          python3 - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          iso, = Path('.').glob('*.iso')
+          receipt, = Path('.').glob('*.build.json')
+          build = json.loads(receipt.read_text())
+          assert build['source_commit'] == 'f2da76cb7785cb3399fea7404f0da50c59f7a5cd'
+          assert build['version'] == '26.4.5-preview.1' and build['release_eligible'] is True
+          assert build['xiahai_included'] is False and build['ota_release_key_present'] is True
+          assert iso.stat().st_size == build['iso_size']
+          parts = []
+          whole = hashlib.sha256()
+          remaining = iso.stat().st_size
+          with iso.open('rb') as source:
+              while remaining:
+                  name = iso.name + f'.part{len(parts)+1:03}'
+                  digest = hashlib.sha256()
+                  size = min(1024**3, remaining)
+                  left = size
+                  with Path(name).open('xb') as out:
+                      while left:
+                          chunk = source.read(min(left, 1024**2))
+                          assert chunk
+                          digest.update(chunk)
+                          whole.update(chunk)
+                          out.write(chunk)
+                          left -= len(chunk)
+                  remaining -= size
+                  parts.append({'url': 'https://github.com/bzm2008/ming-os/releases/download/v26.4.5-preview/' + name,
+                                'size': size, 'sha256': digest.hexdigest()})
+          assert whole.hexdigest() == build['iso_sha256']
+          Path('github-parts.json').write_text(json.dumps(parts, indent=2) + '\n')
+          PY
+      - name: Stage the prerelease assets for independent verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create v26.4.5-preview --repo bzm2008/ming-os \
+            --target f2da76cb7785cb3399fea7404f0da50c59f7a5cd --draft --prerelease \
+            --title 'Ming OS 26.4.5 preview' \
+            --notes 'Ming OS 26.4.5 preview (26.4.5-preview.1). The ISO is split to meet GitHub asset limits.' \
+            image/*.iso.part* image/*.iso.sha256 image/*.build.json image/SHA256SUMS image/github-parts.json
