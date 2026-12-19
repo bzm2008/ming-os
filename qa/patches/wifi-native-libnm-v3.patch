@@ -1,0 +1,402 @@
+diff --git a/assets/ming-device-control.py b/assets/ming-device-control.py
+--- a/assets/ming-device-control.py
++++ b/assets/ming-device-control.py
+@@ -244,6 +244,66 @@
+     }
+ 
+ 
++import re, uuid
++from contextlib import contextmanager
++import fcntl, os, stat
++
++RSN_PSK=0x100
++RSN_8021X=0x200
++RSN_SAE=0x400
++MODELED_RSN=(RSN_PSK|RSN_8021X|RSN_SAE)
++def supported_wpa2(ap):
++    return int(ap.get_rsn_flags()) & MODELED_RSN == RSN_PSK
++
++def validate_request_mode(password, use_saved):
++    if use_saved and password is not None:
++        return "conflict"
++    return "saved" if use_saved else "new" if password is not None else "legacy"
++
++def unique_saved_wpa2(ap, connections, ssid_bytes, ifname, login):
++    if not supported_wpa2(ap):
++        return "unsupported", None
++    matches={}
++    for profile in connections:
++        s=profile.get_setting_connection()
++        w=profile.get_setting_wireless()
++        if not s or not w or not w.get_ssid() or w.get_ssid().get_data()!=ssid_bytes:
++            continue
++        if s.get_interface_name() not in (None,"",ifname):
++            continue
++        if not s.permissions_user_allowed(login) or not ap.connection_valid(profile):
++            continue
++        try:
++            u=str(uuid.UUID(profile.get_uuid()))
++        except (ValueError, TypeError, AttributeError):
++            continue
++        matches[u]=profile
++    if len(matches)!=1:
++        return "ambiguous" if matches else "no-saved-profile", None
++    return "saved", next(iter(matches.values()))
++
++@contextmanager
++def interface_slot(uid, ifname):
++    if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,15}", ifname):
++        raise ValueError("invalid-interface")
++    flags=os.O_RDONLY|os.O_DIRECTORY|os.O_CLOEXEC|os.O_NOFOLLOW
++    dirfd=os.open("/run/user/"+str(uid),flags)
++    try:
++        st=os.fstat(dirfd)
++        if st.st_uid!=uid or st.st_mode & 0o077:
++            raise PermissionError("invalid-runtime-dir")
++        fd=os.open("ming-wifi-"+ifname+".lock",os.O_RDWR|os.O_CREAT|os.O_CLOEXEC|os.O_NOFOLLOW,0o600,dir_fd=dirfd)
++        try:
++            fst=os.fstat(fd)
++            if not stat.S_ISREG(fst.st_mode) or fst.st_uid!=uid or stat.S_IMODE(fst.st_mode)!=0o600 or fst.st_nlink!=1:
++                raise PermissionError("invalid-lock")
++            fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
++            yield
++        finally:
++            os.close(fd)
++    finally:
++        os.close(dirfd)
++
+ class DeviceController:
+     def __init__(self, runner=run_command, executable=shutil.which,
+                  backlight_root=BACKLIGHT_ROOT, input_runner=run_command_with_input,
+@@ -1586,37 +1646,216 @@
+                 return True
+         return False
+ 
++    @staticmethod
++    def _wifi_libnm_wpa2_once(ssid, bssid, ifname, password, *, use_saved=False):
++        # New shared profiles use the existing system-wide Settings behavior.
++        # Only the normal desktop Polkit agent
++        # may authorize a system connection; never register a CLI agent.
++        import ipaddress
++        import uuid
++        try:
++            import gi
++            gi.require_version("NM", "1.0")
++            from gi.repository import Gio, GLib, NM
++        except (ImportError, ValueError):
++            return "dependency"
++        client = NM.Client.new(None)
++        device = client.get_device_by_iface(ifname)
++        if not isinstance(device, NM.DeviceWifi):
++            return "target"
++        raw = ssid.encode("utf-8")
++        points = [ap for ap in device.get_access_points()
++                  if ap.get_ssid() and ap.get_ssid().get_data() == raw
++                  and (not bssid or ap.get_bssid().casefold() == bssid.casefold())]
++        if len(points) != 1:
++            return "target"
++        selected = points[0]
++        # Official 1.52.1 NM80211ApSecurityFlags: PSK/802.1X/SAE.
++        flags = int(selected.get_rsn_flags())
++        if not flags & 0x100 or flags & (0x200 | 0x400):
++            return "unsupported"
++        if use_saved:
++            import pwd
++            login = pwd.getpwuid(os.getuid()).pw_name
++            status, profile = unique_saved_wpa2(selected, client.get_connections(), raw, ifname, login)
++            if not profile:
++                return status
++            profile_uuid = profile.get_uuid()
++            if profile.get_unsaved():
++                return "no-saved-profile"
++            security = None
++        else:
++            for existing in client.get_connections():
++                wifi = existing.get_setting_wireless()
++                if wifi and wifi.get_ssid() and wifi.get_ssid().get_data() == raw:
++                    return "existing"
++            profile = NM.SimpleConnection.new()
++            settings = NM.SettingConnection.new()
++            settings.props.id = ssid
++            profile_uuid = str(uuid.uuid4())
++            settings.props.uuid = profile_uuid
++            settings.props.type = "802-11-wireless"
++            settings.props.interface_name = ifname
++            settings.props.autoconnect = True
++            wifi = NM.SettingWireless.new()
++            wifi.props.mode = "infrastructure"
++            wifi.props.ssid = GLib.Bytes.new(raw)
++            security = NM.SettingWirelessSecurity.new()
++            security.props.key_mgmt = "wpa-psk"
++            security.props.psk = password
++            for setting in (settings, wifi, security):
++                profile.add_setting(setting)
++        previously_active = {c.get_uuid() for c in client.get_active_connections()}
++        loop, cancellable = GLib.MainLoop(), Gio.Cancellable.new()
++        result = "pending"
++        active = None
++        deadline = time.monotonic() + 29
++        settle_until = None
++        cancelled = False
++
++        def stored_exact():
++            saved = client.get_connection_by_uuid(profile_uuid)
++            if not saved:
++                return False
++            saved_settings = saved.get_setting_connection()
++            saved_wifi = saved.get_setting_wireless()
++            return (not saved.get_unsaved() and saved_settings is not None
++                    and (use_saved or saved_settings.get_num_permissions() == 0) and saved_wifi is not None
++                    and saved_wifi.get_ssid() is not None and saved_wifi.get_ssid().get_data() == raw)
++
++        def has_own_residue():
++            if use_saved:
++                return (profile_uuid not in previously_active and
++                        any(c.get_uuid() == profile_uuid for c in client.get_active_connections()))
++            return (client.get_connection_by_uuid(profile_uuid) is not None
++                    or any(c.get_uuid() == profile_uuid for c in client.get_active_connections()))
++
++        def finish(obj, response, _unused):
++            nonlocal result, active, settle_until
++            if cancelled:
++                return
++            try:
++                if use_saved:
++                    active = obj.activate_connection_finish(response)
++                else:
++                    active, _out = obj.add_and_activate_connection2_finish(response)
++            except GLib.Error as exc:
++                name = Gio.DBusError.get_remote_error(exc) or ""
++                result = ("authorization" if name.endswith(".PermissionDenied")
++                          else "failed")
++                settle_until = time.monotonic() + 1.0
++
++        def readback():
++            nonlocal result, settle_until, cancelled
++            now = time.monotonic()
++            if settle_until is not None:
++                if now < settle_until:
++                    return GLib.SOURCE_CONTINUE
++                if has_own_residue():
++                    result = "saved-pending"
++                loop.quit()
++                return GLib.SOURCE_REMOVE
++            if now >= deadline:
++                # Cancelling the local wait does not prove server rollback.
++                cancelled = True
++                cancellable.cancel()
++                settle_until = now + 1.0
++                return GLib.SOURCE_CONTINUE
++            if active and active.get_state() == NM.ActiveConnectionState.DEACTIVATED:
++                result = "failed"
++                settle_until = now + 1.0
++                return GLib.SOURCE_CONTINUE
++            current = device.get_active_access_point()
++            if (active and active.get_uuid() == profile_uuid
++                    and active.get_state() == NM.ActiveConnectionState.ACTIVATED
++                    and device.get_active_connection() == active and current
++                    and stored_exact()
++                    and current.get_bssid().casefold() == selected.get_bssid().casefold()):
++                for config in (active.get_ip4_config(), active.get_ip6_config()):
++                    if config and any(
++                            not ipaddress.ip_address(a.get_address()).is_link_local
++                            and not ipaddress.ip_address(a.get_address()).is_unspecified
++                            for a in config.get_addresses()):
++                        result = "connected"
++                        loop.quit()
++                        return GLib.SOURCE_REMOVE
++            return GLib.SOURCE_CONTINUE
++
++        timer = GLib.timeout_add(200, readback)
++        try:
++            options = GLib.Variant("a{sv}", {"persist": GLib.Variant("s", "disk")})
++            if use_saved:
++                client.activate_connection_async(profile, device, selected.get_path(),
++                                                 cancellable, finish, None)
++            else:
++                client.add_and_activate_connection2(profile, device, selected.get_path(),
++                                                    options, cancellable, finish, None)
++            loop.run()
++        finally:
++            source = GLib.MainContext.default().find_source_by_id(timer)
++            if source:
++                source.destroy()
++            if security is not None:
++                security.props.psk = None
++        return result
++
+     def _wifi_connect_record(self, ssid, bssid, ifname, password=None, network_id="",
+-                             verify=False, use_c_locale=False):
++                             verify=False, use_c_locale=False, use_saved=False):
++        if use_saved and password is not None:
++            return self._wifi_result(False, "invalid", "E_WIFI_MODE_CONFLICT",
++                                     "不能同时使用已保存配置和新密码。", False,
++                                     ssid=ssid, bssid=bssid, ifname=ifname, network_id=network_id)
++        try:
++            with interface_slot(os.getuid(), ifname):
++                return self._wifi_connect_locked(ssid, bssid, ifname, password, network_id,
++                                                 verify, use_c_locale, use_saved)
++        except BlockingIOError:
++            state, msg = "E_WIFI_BUSY", "该无线接口正在连接，请稍后再试。"
++        except (OSError, ValueError):
++            state, msg = "E_WIFI_CONFIRMATION_UNAVAILABLE", "无法确认当前会话可以安全连接。"
++        return self._wifi_result(False, "failed", state, msg, True,
++                                 ssid=ssid, bssid=bssid, ifname=ifname, network_id=network_id)
++
++    def _wifi_connect_locked(self, ssid, bssid, ifname, password, network_id,
++                             verify, use_c_locale, use_saved):
+         validation_error = self._wifi_connect_error(ssid, bssid, ifname)
+         if validation_error:
+             return self._wifi_result(
+                 False, "invalid", "E_WIFI_INVALID_TARGET", validation_error, False,
+                 ssid=ssid, bssid=bssid, ifname=ifname, network_id=network_id)
+-        command = [
+-            "nmcli", "--wait", "30", "device", "wifi", "connect", ssid,
+-        ]
++        if password is not None or use_saved:
++            common = dict(ssid=ssid, bssid=bssid, ifname=ifname, network_id=network_id)
++            if password is not None and (not isinstance(password, str)
++                                         or any(ord(c) < 32 or ord(c) == 127 for c in password)):
++                return self._wifi_result(False, "invalid", "E_WIFI_PASSWORD_INPUT",
++                                         "密码包含无法安全输入的字符。", True, **common)
++            try:
++                outcome = self._wifi_libnm_wpa2_once(ssid, bssid, ifname, password, use_saved=use_saved)
++            except Exception:
++                # Do not print exception details: bindings may include arguments.
++                outcome = "failed"
++            if outcome == "connected":
++                return self._wifi_result(True, "connected", "OK", "已连接。", False, **common)
++            states = {
++                "dependency": ("failed", "E_WIFI_LIBNM_UNAVAILABLE", "缺少系统网络接口组件。"),
++                "target": ("invalid", "E_WIFI_INVALID_TARGET", "未确认所选无线接入点，请重新扫描。"),
++                "unsupported": ("invalid", "E_WIFI_SECURITY_UNSUPPORTED", "此连接方式暂未在设置中支持。"),
++                "no-saved-profile": ("failed", "E_WIFI_NO_SAVED_PROFILE", "未找到可用于此接入点的已保存配置。"),
++                "ambiguous": ("failed", "E_WIFI_SAVED_PROFILE_AMBIGUOUS", "找到多个可用配置，请在系统网络界面选择。"),
++                "existing": ("failed", "E_WIFI_EXISTING_PROFILE", "已有同名配置，请用已保存的配置连接或在系统网络界面编辑。"),
++                "authorization": ("failed", "E_WIFI_AUTH_REQUIRED", "系统网络授权未完成。"),
++                "pending": ("verification_pending", "E_WIFI_READBACK_PENDING", "尚未确认无线接口已获取地址。"),
++                "saved-pending": ("verification_pending", "E_WIFI_PROFILE_PENDING", "已找到本次连接配置，但未确认已连接，请先检查系统网络。"),
++            }
++            state, code, message = states.get(outcome, ("failed", "E_WIFI_CONNECT_FAILED", "无法连接无线网络。"))
++            return self._wifi_result(False, state, code, message, True, **common)
++        command = ["nmcli", "--wait", "30", "device", "wifi", "connect", ssid]
+         if bssid:
+             command.extend(("bssid", bssid))
+         command.extend(("ifname", ifname))
+-        if password is not None:
+-            if (not isinstance(password, str)
+-                    or any(ord(char) < 32 or ord(char) == 127 for char in password)):
+-                return self._wifi_result(
+-                    False, "invalid", "E_WIFI_PASSWORD_INPUT",
+-                    "密码包含无法安全输入的字符。", True,
+-                    ssid=ssid, bssid=bssid, ifname=ifname, network_id=network_id)
+-            command.insert(1, "--ask")
+-            # nmcli's secret agent can prefill an old password in Readline.
+-            # Clear that line before supplying the new one. Keep the default
+-            # Ctrl-U binding independent of a user's customized .inputrc.
+-            command = ["env", "INPUTRC=/dev/null", *command]
+         if use_c_locale:
+             command = ["env", "LC_ALL=C.UTF-8", *command]
+-        if password is not None:
+-            rc, output, error = self._run_with_input(command, "\x15" + password + "\n", timeout=35)
+-        else:
+-            rc, output, error = self._run(command, timeout=35)
++        rc, output, error = self._run(command, timeout=35)
+         if rc != 0:
+             code, text, retryable = self._wifi_failure_reason(output, error)
+             return self._wifi_result(
+@@ -1635,7 +1874,7 @@
+         """Compatibility path for callers that already hold a validated scan record."""
+         return self._wifi_connect_record(ssid, bssid, ifname, password=password)
+ 
+-    def wifi_connect_network_id(self, network_id, ifname, password=None):
++    def wifi_connect_network_id(self, network_id, ifname, password=None, *, use_saved=False):
+         if not isinstance(network_id, str) or not NETWORK_ID_PATTERN.fullmatch(network_id):
+             return self._wifi_result(
+                 False, "invalid", "E_WIFI_NETWORK_ID_INVALID", "无线网络标识无效。", False,
+@@ -1679,7 +1918,7 @@
+                 ifname=ifname, network_id=network_id)
+         return self._wifi_connect_record(
+             ssid, str(record.get("bssid") or ""), ifname, password=password,
+-            network_id=network_id, verify=True, use_c_locale=True)
++            network_id=network_id, verify=True, use_c_locale=True, use_saved=use_saved)
+ 
+     @staticmethod
+     def _nmcli_device_rows(output):
+@@ -2130,7 +2369,9 @@
+     wifi_connect.add_argument("--ssid")
+     wifi_connect.add_argument("--bssid")
+     wifi_connect.add_argument("--ifname", required=True)
+-    wifi_connect.add_argument("--password-stdin", action="store_true")
++    credential_mode = wifi_connect.add_mutually_exclusive_group()
++    credential_mode.add_argument("--password-stdin", action="store_true")
++    credential_mode.add_argument("--use-saved", action="store_true")
+     ethernet_status = subparsers.add_parser("ethernet-status")
+     ethernet_status.add_argument("--json", action="store_true")
+     ethernet_repair = subparsers.add_parser("ethernet-repair")
+@@ -2182,8 +2423,9 @@
+                 password = None
+         if args.network_id and not args.ssid and not args.bssid:
+             result = controller.wifi_connect_network_id(
+-                args.network_id, args.ifname, password=password)
+-        elif not args.network_id and args.ssid and args.bssid:
++                args.network_id, args.ifname, password=password,
++                **({"use_saved": True} if args.use_saved else {}))
++        elif not args.use_saved and not args.network_id and args.ssid and args.bssid:
+             result = controller.wifi_connect(args.ssid, args.bssid, args.ifname, password=password)
+         else:
+             result = DeviceController._wifi_result(
+diff --git a/assets/ming-settings.py b/assets/ming-settings.py
+--- a/assets/ming-settings.py
++++ b/assets/ming-settings.py
+@@ -2447,7 +2447,7 @@
+         security = str(network.get("security") or "").strip().upper()
+         encrypted = security not in {"", "--", "NONE", "OPEN"}
+ 
+-        def start_connect(secret=None):
++        def start_connect(secret=None, *, use_saved=False):
+             generation = self.wifi_connect_state.begin()
+             if _btn:
+                 _btn.set_sensitive(False)
+@@ -2464,6 +2464,8 @@
+ 
+             command = wifi_connect_command(
+                 network_id, ifname, with_secret=secret is not None)
++            if use_saved:
++                command.append("--use-saved")
+             try:
+                 if secret is not None:
+                     run_capture_stdin_async(
+@@ -2507,6 +2509,7 @@
+             entry.set_property("placeholder-text", "请输入无线网络密码")
+             dlg.set_extra_child(entry)
+             dlg.add_response("cancel", "取消")
++            dlg.add_response("saved", "使用已保存配置")
+             dlg.add_response("ok", "连接")
+             dlg.set_response_appearance("ok", Adw.ResponseAppearance.SUGGESTED)
+             dlg.set_default_response("ok")
+@@ -2523,6 +2526,13 @@
+ 
+         def on_resp(_dialog, response):
+             self.wifi_connect_dialog = None
++            if response == "saved":
++                if entry.get_text():
++                    entry.set_text("")
++                    fail("E_WIFI_MODE_CONFLICT", "已清除新输入的密码；请选择使用已保存配置，或重新输入新密码连接。")
++                    return
++                start_connect(use_saved=True)
++                return
+             if response != "ok":
+                 write_wifi_connect_event("cancelled", network)
+                 restore_button()
+diff --git a/modules/01_base.sh b/modules/01_base.sh
+--- a/modules/01_base.sh
++++ b/modules/01_base.sh
+@@ -1120,6 +1120,7 @@
+ configure_network() {
+     apt install -y --no-install-recommends \
+         network-manager \
++        gir1.2-nm-1.0 \
+         network-manager-gnome \
+         wpasupplicant \
+         bluez \
