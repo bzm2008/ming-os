@@ -752,6 +752,7 @@ current_build_id() {
 }
 
 readonly OTA_2641_TARGET_VERSION="26.4.1"
+readonly OTA_FORWARD_MIN_VERSION="26.4.5-preview.1"
 
 is_2641_upgrade_source() {
     local source="$1"
@@ -768,42 +769,51 @@ is_2641_upgrade_source() {
 }
 
 ota_version_parts() {
-    local value="$1" major minor patch suffix stage
-    [[ "${value}" =~ ^([0-9]+)[.]([0-9]+)([.]([0-9]+))?([A-Za-z][A-Za-z0-9._-]*|-[A-Za-z0-9._-]+)?$ ]] || return 1
+    local value="$1" major minor patch revision suffix stage sequence=0
+    [[ "${value}" =~ ^([0-9]{1,9})[.]([0-9]{1,9})([.]([0-9]{1,9}))?([.]([0-9]{1,9}))?([A-Za-z][A-Za-z0-9._-]*|-[A-Za-z0-9._-]+)?$ ]] || return 1
     major="${BASH_REMATCH[1]}"
     minor="${BASH_REMATCH[2]}"
     patch="${BASH_REMATCH[4]:-0}"
-    suffix="${BASH_REMATCH[5]:-}"
+    revision="${BASH_REMATCH[6]:-0}"
+    suffix="${BASH_REMATCH[7]:-}"
     if [[ -z "${suffix}" ]]; then
         stage=9
-    elif [[ "${suffix}" =~ ^-?(alpha|preview|pre) ]]; then
-        stage=1
-    elif [[ "${suffix}" =~ ^-?beta ]]; then
-        stage=2
-    elif [[ "${suffix}" =~ ^-?rc ]]; then
-        stage=3
-    else
+    elif [[ "${suffix}" =~ ^-?(alpha|preview|pre|beta|rc)([.-]?([0-9]{1,9}))?$ ]]; then
+        sequence="${BASH_REMATCH[3]:-0}"
+        case "${BASH_REMATCH[1]}" in
+            alpha) stage=0 ;;
+            preview|pre) stage=1 ;;
+            beta) stage=2 ;;
+            rc) stage=3 ;;
+        esac
+    elif [[ "${suffix}" =~ ^-r([0-9]{1,9})$ ]] && is_2641_upgrade_source "${value}"; then
+        # Preserve the 26.3/26.4.0 maintenance source contract.
         stage=10
+        sequence="${BASH_REMATCH[1]}"
+    else
+        return 1
     fi
-    printf '%s %s %s %s %s\n' \
-        "${major}" "${minor}" "${patch}" "${stage}" "${suffix}"
+    printf '%s %s %s %s %s %s\n' \
+        "${major}" "${minor}" "${patch}" "${revision}" "${stage}" "${sequence}"
 }
 
 version_is_strictly_newer() {
     local source="$1" target="$2"
     local source_parts target_parts
-    local source_major source_minor source_patch source_stage source_suffix
-    local target_major target_minor target_patch target_stage target_suffix
+    local source_major source_minor source_patch source_revision source_stage source_sequence
+    local target_major target_minor target_patch target_revision target_stage target_sequence
     source_parts="$(ota_version_parts "${source}")" || return 1
     target_parts="$(ota_version_parts "${target}")" || return 1
-    read -r source_major source_minor source_patch source_stage source_suffix <<< "${source_parts}"
-    read -r target_major target_minor target_patch target_stage target_suffix <<< "${target_parts}"
+    read -r source_major source_minor source_patch source_revision source_stage source_sequence <<< "${source_parts}"
+    read -r target_major target_minor target_patch target_revision target_stage target_sequence <<< "${target_parts}"
     source_major=$((10#${source_major}))
     source_minor=$((10#${source_minor}))
     source_patch=$((10#${source_patch}))
     target_major=$((10#${target_major}))
     target_minor=$((10#${target_minor}))
     target_patch=$((10#${target_patch}))
+    source_revision=$((10#${source_revision}))
+    target_revision=$((10#${target_revision}))
     if (( target_major != source_major )); then
         (( target_major > source_major ))
         return
@@ -816,16 +826,20 @@ version_is_strictly_newer() {
         (( target_patch > source_patch ))
         return
     fi
+    if (( target_revision != source_revision )); then
+        (( target_revision > source_revision ))
+        return
+    fi
     if (( target_stage != source_stage )); then
         (( target_stage > source_stage ))
         return
     fi
-    [[ "${target_suffix}" != "${source_suffix}" ]] || return 1
-    local source_revision target_revision
-    source_revision="${source_suffix##*-}"
-    target_revision="${target_suffix##*-}"
-    [[ "${source_revision}" =~ ^[0-9]+$ && "${target_revision}" =~ ^[0-9]+$ ]] || return 1
-    (( 10#${target_revision} > 10#${source_revision} ))
+    (( 10#${target_sequence} > 10#${source_sequence} ))
+}
+
+is_forward_ota_version() {
+    ota_version_parts "$1" >/dev/null || return 1
+    ! version_is_strictly_newer "$1" "${OTA_FORWARD_MIN_VERSION}"
 }
 
 ota_release_key() {
@@ -866,6 +880,14 @@ validate_update_route() {
         return 1
     fi
 
+    if is_forward_ota_version "${target}"; then
+        if is_forward_ota_version "${source}"; then
+            return 0
+        fi
+        log_error "${target} 只接受 ${OTA_FORWARD_MIN_VERSION} 及以后的新发布线升级。"
+        return 1
+    fi
+
     case "${target}" in
         "${OTA_2641_TARGET_VERSION}")
             if [[ "${source}" == "${OTA_2641_TARGET_VERSION}" ]]; then
@@ -879,7 +901,7 @@ validate_update_route() {
             return 0
             ;;
         26.4|26.4.*|26.4-*)
-            log_error "当前发布线只允许升级到 ${OTA_2641_TARGET_VERSION}，拒绝目标版本 ${target}。"
+            log_error "26.4 只支持 ${OTA_2641_TARGET_VERSION} 兼容路由和 ${OTA_FORWARD_MIN_VERSION} 起的新发布线，拒绝 ${target}。"
             return 1
             ;;
         *)

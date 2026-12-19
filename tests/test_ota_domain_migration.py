@@ -18,7 +18,8 @@ def manifest(**extra):
         "schema": "ming.update.discovery.v1", "channel": "stable",
         "available": True, "has_update": True, "ready": True, "delivery": "iso",
         "capability": "transactional-slot-v1", "version": "27.0.0",
-        "build_id": "2700-final-test", "update_type": "major",
+        "build_id": "2700-final-550d0b83a3a2-20261219T103412Z", "update_type": "major",
+        "prerelease": False,
         "download_url": "https://downloads.sca-hub.cn/primary.iso",
         "filename": "ming-os-27.0.0.iso", "size": len(PAYLOAD), "checksum": DIGEST,
         "signature": "signed", "trusted_comment": "Ming OS OTA test",
@@ -47,7 +48,7 @@ def cli(tmp_path):
     (tmp_path / "requests").touch()
     (tmp_path / "downloads").touch()
     stubs = r'''
-current_version() { printf '%s\n' 26.4.2; }
+current_version() { printf '%s\n' 26.4.5; }
 current_build_id() { printf '%s\n' installed; }
 notify-send() { return 0; }
 home_preservation_status_json() { printf '%s\n' '{"ready":true}'; }
@@ -56,7 +57,7 @@ curl() {
     case "${url}" in
         https://gitee.com/bai-sca/ming-os-updates/raw/main/stable.json) source=gitee ;;
         https://github.com/bzm2008/ming-os/releases/download/ming-os-ota-stable/stable.json) source=github ;;
-        'https://ming.sca-hub.cn/api/onion-update/check?version=26.4.2&channel=stable') source=production ;;
+        'https://ming.sca-hub.cn/api/onion-update/check?version=26.4.5&channel=stable') source=production ;;
         *) return 22 ;;
     esac
     printf '%s\n' "${source}" >> "${MING_OTA_FIXTURE}/requests"
@@ -151,7 +152,7 @@ def test_ota_source_priority(cli, tmp_path, sources, attempts):
 
 def test_trusted_up_to_date_stops_and_clears_cache(cli, tmp_path):
     write_source(tmp_path, "gitee", manifest(
-        available=False, has_update=False, delivery="none", version="26.4.2", build_id="installed",
+        available=False, has_update=False, delivery="none", version="26.4.5", build_id="installed",
     ))
     write_source(tmp_path, "github", manifest())
     result = cli("check")

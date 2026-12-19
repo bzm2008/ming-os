@@ -92,6 +92,19 @@ def verify_signature(data):
             raise ValueError('invalid system OTA signature') from exc
 
 
+def supported_stable_build(version, build):
+    numbers = tuple(int(part) for part in version.split('.'))
+    numbers += (0,) * (4 - len(numbers))
+    if numbers >= (26, 4, 5, 0):
+        return bool(re.fullmatch(
+            re.escape(version.replace('.', ''))
+            + r'-[A-Za-z0-9][A-Za-z0-9._-]*-[A-Fa-f0-9]{7,40}-[0-9]{8}T[0-9]{6}Z', build))
+    if numbers[:2] == (26, 4):
+        return version == '26.4.1' and bool(re.fullmatch(
+            r'2641-rc[0-9]+-[A-Fa-f0-9]{7,40}-[0-9]{8}T[0-9]{6}Z', build))
+    return True
+
+
 def deliver(data, image, publish_now):
     verify_signature(data)
     version = data['version']
@@ -99,13 +112,12 @@ def deliver(data, image, publish_now):
     # Base64-encoded Gitee CLI fields must fit a single Linux argv entry.
     if (data['schema'] != 'ming.update.discovery.v1' or data['channel'] != 'stable'
             or data['delivery'] != 'iso' or data['update_type'] != 'major'
-            or not isinstance(data['capability'], str) or data.get('prerelease') or data.get('error')
+            or not isinstance(data['capability'], str) or data.get('prerelease') is not False or data.get('error')
             or 'patch_script_url' in data
             or not all(data[key] is True for key in ('has_update', 'available', 'ready'))
             or not re.fullmatch(r'Ming OS OTA(?:[ :/_-].*)?', data['trusted_comment'])
             or not re.fullmatch(r'\d+(?:\.\d+){1,3}', version, re.ASCII)
-            or (re.match(r'^26\.4(?:\.|$)', version) and (version != '26.4.1' or not re.fullmatch(
-                r'2641-rc[0-9]+-[A-Fa-f0-9]{7,40}-[0-9]{8}T[0-9]{6}Z', build)))
+            or not supported_stable_build(version, build)
             or not data['download_url'].startswith(mirror.PRODUCTION)
             or image.name != data['filename']
             or not re.fullmatch(r'ming-os-' + re.escape(version) + r'(?:[-_][a-zA-Z0-9._-]+)?\.iso', image.name)
