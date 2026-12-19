@@ -87,6 +87,8 @@ def create_installed_root(root, uuid="790ec0ef-1111-2222-3333-444444444444"):
         "usr/bin/xfwm4",
         "usr/local/bin/ming-phone-desktop",
         "usr/local/bin/ming-session-healthcheck",
+        "usr/local/bin/ming-taskbar",
+        "usr/local/bin/ming-taskbar-watchdog",
     ):
         write(root, relative, "#!/bin/sh\nexit 0\n", executable=True)
     write(root, "usr/share/xsessions/xfce.desktop", "[Desktop Entry]\nName=Xfce\n")
@@ -1234,6 +1236,56 @@ class InstallerReceiptContracts(unittest.TestCase):
                     result["errors"],
                 )
 
+    def test_stock_install_accepts_absent_grub_cfg_only_before_bootloader(self):
+        verifier = load_verifier()
+        uuid = "790ec0ef-1111-2222-3333-444444444444"
+        slot_b_uuid = "2eab8945-5555-6666-7777-888888888888"
+        with tempfile.TemporaryDirectory() as directory:
+            target = pathlib.Path(directory) / "target"
+            create_installed_root(target, uuid)
+            write_blank_ab_install_contract(target, uuid, slot_b_uuid)
+            config = target / "boot/grub/grub.cfg"
+            config.unlink()
+            self.assertEqual(target, verifier.validate_target_boundary(target, before_grub=True))
+            verifier.ensure_target_root_fstab(target, uuid, "ext4", before_grub=True)
+            result = verifier.verify_installed(target, target_mode="receipt", expected_root_uuid=uuid)
+            self.assertTrue(result["ok"], result)
+            self.assertFalse(config.exists())
+            for mode in ("receipt", "explicit"):
+                final = verifier.verify_installed(target, target_mode=mode,
+                                                  expected_root_uuid=uuid, final_boot=True)
+                self.assertFalse(final["ok"], final)
+                self.assertIn("unsafe target path (missing): boot/grub/grub.cfg", final["errors"])
+            self.assertFalse(verifier.verify_installed(target)["ok"])
+            write_final_blank_ab_grub(target, uuid, slot_b_uuid)
+            final = verifier.verify_installed(target, target_mode="receipt",
+                                              expected_root_uuid=uuid, final_boot=True)
+            self.assertTrue(final["ok"], final)
+            config.unlink()
+            config.parent.rmdir()
+            with self.assertRaisesRegex(verifier.TargetReceiptError, "boot/grub"):
+                verifier.validate_target_boundary(target, before_grub=True)
+            config.parent.mkdir()
+            (target / "etc/fstab").unlink()
+            with self.assertRaisesRegex(verifier.TargetReceiptError, "etc/fstab"):
+                verifier.validate_target_boundary(target, before_grub=True)
+
+    @unittest.skipIf(os.name == "nt", "real symlink/FIFO boundary coverage runs on POSIX")
+    def test_early_grub_cfg_leaf_still_rejects_non_regular_entries(self):
+        verifier = load_verifier()
+        with tempfile.TemporaryDirectory() as directory:
+            target = pathlib.Path(directory) / "target"
+            create_installed_root(target)
+            config = target / "boot/grub/grub.cfg"
+            config.unlink()
+            config.symlink_to(config.parent / "nonexistent")
+            with self.assertRaisesRegex(verifier.TargetReceiptError, "symlink.*boot/grub/grub.cfg"):
+                verifier.validate_target_boundary(target, before_grub=True)
+            config.unlink()
+            os.mkfifo(config)
+            with self.assertRaisesRegex(verifier.TargetReceiptError, "regular file.*boot/grub/grub.cfg"):
+                verifier.validate_target_boundary(target, before_grub=True)
+
     @unittest.skipIf(os.name == "nt", "real symlink boundary coverage runs on POSIX")
     def test_identity_fstab_rewrite_rejects_symlink_escape_without_modifying_outside_file(self):
         verifier = load_verifier()
@@ -1299,6 +1351,31 @@ class InstallerReceiptContracts(unittest.TestCase):
         self.assertIn("/dev", mount_conf)
         self.assertNotIn("mountPoint: /run", mount_conf)
         self.assertNotIn("device: /run", mount_conf)
+
+    def test_generated_receipt_job_loads_real_verifier_in_isolated_python(self):
+        desktop = DESKTOP_MODULE.read_text(encoding="utf-8")
+        source = desktop.split(
+            "cat > \"${receipt_module}/main.py\" << 'TARGETRECEIPTPY'\n", 1
+        )[1].split("\nTARGETRECEIPTPY", 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            job = write(
+                pathlib.Path(directory), "main.py",
+                source.replace('pathlib.Path("/usr/local/sbin/ming-installer-verify")',
+                               'pathlib.Path({!r})'.format(str(VERIFY_PATH))),
+            )
+            proof = (
+                "import runpy, sys, types; "
+                "sys.modules['libcalamares'] = types.ModuleType('libcalamares'); "
+                "job = runpy.run_path(sys.argv[1]); "
+                "assert callable(job['run']); "
+                "assert callable(job['VERIFIER'].capture_target_receipt); "
+                "assert 'ming_argparse' not in sys.modules"
+            )
+            loaded = subprocess.run(
+                [sys.executable, "-I", "-c", proof, str(job)], stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, universal_newlines=True, timeout=15,
+            )
+            self.assertEqual(0, loaded.returncode, loaded.stderr)
 
     def test_generated_receipt_job_executes_globalstorage_success_and_error_contracts(self):
         desktop = DESKTOP_MODULE.read_text(encoding="utf-8")
@@ -1478,8 +1555,8 @@ class InstallerReceiptContracts(unittest.TestCase):
         identity = base.split("cat > /usr/local/sbin/ming-fix-installed-identity", 1)[1].split(
             "\nMINGIDENTITY", 1
         )[0]
-        self.assertIn("ming-installer-verify boundary --target", identity)
-        self.assertIn("ming-installer-verify fstab --target", identity)
+        self.assertIn("ming-installer-verify boundary --before-grub --target", identity)
+        self.assertIn("ming-installer-verify fstab --before-grub --target", identity)
         original = (
             "# retained comment\n"
             "UUID=790ec0ef-1111-2222-3333-444444444444 / ext4 defaults 0 1\n"

@@ -70,6 +70,14 @@ class AppDrawerCoreTests(unittest.TestCase):
             empty.mkdir()
             self.assertEqual([], self.drawer.discover_apps((empty,)))
 
+    def test_calculator_prefers_ming_without_dropping_a_legacy_only_install(self):
+        native = FakeApp("铭算计算器", ("Utility",), path="/usr/share/applications/ming-calculator.desktop")
+        legacy = FakeApp("计算器", ("Utility",), path="/usr/share/applications/org.gnome.Calculator.desktop")
+        self.assertEqual(self.drawer.deduplicate_apps([legacy]), [legacy])
+        self.assertEqual(self.drawer.deduplicate_apps([legacy, native]), [native])
+        self.assertEqual(self.drawer.deduplicate_apps([native, legacy]), [native])
+        self.assertEqual(self.drawer.category_for(native), "工具")
+
     def test_recent_store_deduplicates_and_bounds_entries(self):
         with tempfile.TemporaryDirectory() as tempdir:
             path = pathlib.Path(tempdir) / "recent.json"

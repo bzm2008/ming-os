@@ -38,7 +38,9 @@ class InstalledDesktopMigrationTests(unittest.TestCase):
         verifier = VERIFY.read_text(encoding="utf-8")
         self.assertIn("ming-apply-appearance.desktop", verifier)
         self.assertIn("ming-phone-desktop.desktop", verifier)
-        self.assertIn("plank/dock1/settings", verifier)
+        self.assertNotIn("plank/dock1/settings", verifier)
+        self.assertIn("usr/local/bin/ming-taskbar", verifier)
+        self.assertIn("usr/local/bin/ming-taskbar-watchdog", verifier)
         self.assertIn("Ming-Mint", verifier)
 
     def test_finalize_uses_ming_mint_as_the_appearance_gate(self):
@@ -96,11 +98,6 @@ class InstalledDesktopMigrationTests(unittest.TestCase):
                 "[Desktop Entry]\nExec=/usr/local/bin/ming-session-healthcheck --session\n"
                 "Hidden=false\nX-GNOME-Autostart-enabled=true\n",
             )
-            write(
-                target,
-                "home/alice/.config/plank/dock1/settings",
-                "[PlankDockPreferences]\nTheme=Ming\nDockItems=ming-settings.dockitem\n",
-            )
             write(target, "home/alice/.config/ming-os/ming-mint-theme", "Ming-Mint\n")
             write(
                 target,
@@ -116,7 +113,12 @@ class InstalledDesktopMigrationTests(unittest.TestCase):
             ):
                 write(target, f"usr/share/applications/{launcher}", "[Desktop Entry]\nType=Application\n")
             result = verifier.verify_installed(target, require_desktop_profile=True)
+            self.assertFalse((target / "home/alice/.config/plank").exists())
+            (target / "usr/local/bin/ming-taskbar-watchdog").unlink()
+            missing_taskbar = verifier.verify_installed(target, require_desktop_profile=True)
         self.assertTrue(result["ok"], result)
+        self.assertFalse(missing_taskbar["ok"], missing_taskbar)
+        self.assertTrue(any("ming-taskbar-watchdog" in error for error in missing_taskbar["errors"]))
         self.assertEqual("alice", result["primary_user"])
         self.assertEqual("/home/alice", result["primary_home"])
 

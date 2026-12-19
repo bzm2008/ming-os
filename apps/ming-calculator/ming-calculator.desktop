@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Ming Calculator
+Name[zh_CN]=铭算计算器
+Comment=Calculate everyday expressions
+Comment[zh_CN]=日常四则运算与百分比计算
+Exec=/usr/bin/python3 /usr/local/lib/ming-os/ming-calculator/main.py
+Icon=ming-calculator
+Terminal=false
+Categories=Utility;Calculator;
+Keywords=calculate;arithmetic;calculator;
+Keywords[zh_CN]=算式;计算;计算器;
+StartupNotify=true

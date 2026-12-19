@@ -283,6 +283,7 @@ assert_source_tree_has_no_symlinks() {
         "${SCRIPT_DIR}/scripts"
         "${SCRIPT_DIR}/apps/ming-browser"
         "${SCRIPT_DIR}/apps/ming-recorder"
+        "${SCRIPT_DIR}/apps/ming-calculator"
         "${SCRIPT_DIR}/apps/ming-agent"
         "${SCRIPT_DIR}/system/ming-ai"
         "${SCRIPT_DIR}/system/ming-sentinel"
@@ -377,7 +378,7 @@ build_inputs_sha256() {
         return 1
     fi
     if ! find "${MODULES_DIR}" "${CONFIG_DIR}" "${SCRIPT_DIR}/assets" \
-        "${SCRIPT_DIR}/apps/ming-browser" "${SCRIPT_DIR}/apps/ming-recorder" "${SCRIPT_DIR}/apps/ming-agent" "${SCRIPT_DIR}/system/ming-ai" \
+        "${SCRIPT_DIR}/apps/ming-browser" "${SCRIPT_DIR}/apps/ming-recorder" "${SCRIPT_DIR}/apps/ming-calculator" "${SCRIPT_DIR}/apps/ming-agent" "${SCRIPT_DIR}/system/ming-ai" \
         "${SCRIPT_DIR}/system/ming-sentinel" \
         \( -name __pycache__ -o -name .pytest_cache -o \
         -path "${SCRIPT_DIR}/apps/ming-agent/node_modules" -o \
@@ -1114,7 +1115,7 @@ prepare_chroot_scripts() {
             "${SCRIPT_DIR}/assets/" "${CHROOT_DIR}/tmp/ming-build/assets/"
     fi
     local browser_input
-    for browser_input in apps/ming-browser apps/ming-recorder system/ming-ai system/ming-sentinel; do
+    for browser_input in apps/ming-browser apps/ming-recorder apps/ming-calculator system/ming-ai system/ming-sentinel; do
         mkdir -p "${CHROOT_DIR}/tmp/ming-build/${browser_input}" || return 1
         rsync -a --delete \
             --exclude='__pycache__/' --exclude='.pytest_cache/' --exclude='*.pyc' --exclude='*.pyo' \
@@ -2025,6 +2026,22 @@ if errors:
         print(f"CALAMARES_CONFIG_ERROR: {error}", file=sys.stderr)
     sys.exit(1)
 PY
+    # Check the actual deployed receipt job and verifier in isolated Python.
+    # The real Calamares bridge supplies libcalamares at runtime; this probe
+    # imports the job without invoking it or touching a disk.
+    if ! chroot_exec /usr/bin/python3 -I -c '
+import runpy
+import sys
+import types
+
+sys.modules["libcalamares"] = types.ModuleType("libcalamares")
+job = runpy.run_path("/usr/lib/x86_64-linux-gnu/calamares/modules/ming-installer-target-receipt/main.py")
+assert callable(job["run"])
+assert callable(job["VERIFIER"].capture_target_receipt)
+'; then
+        log_error "Calamares target receipt job could not load in isolated Python"
+        return 1
+    fi
     log_info "Calamares installer configuration validation passed"
 }
 
@@ -2820,10 +2837,34 @@ def validate_systemd_unit(relative_path):
         if not re.search(r"^(CPUWeight|IOWeight|MemoryMax|TasksMax|StartupCPUWeight|StartupIOWeight)=.+$", text, flags=re.MULTILINE):
             errors.append(f"{relative_path} has no slice directive")
         return
-    if "[Timer]" in text:
-        if "[Unit]" not in text or "[Timer]" not in text:
+    if relative_path.endswith(".timer"):
+        section = None
+        has_unit = False
+        has_timer = False
+        schedules = set()
+        for raw in text.splitlines():
+            line = raw.strip()
+            if line.startswith("[") and line.endswith("]"):
+                section = line[1:-1]
+                has_unit |= section == "Unit"
+                has_timer |= section == "Timer"
+                continue
+            if section != "Timer" or line.startswith(("#", ";")):
+                continue
+            directive, separator, value = line.partition("=")
+            directive = directive.strip()
+            if separator and directive in {
+                "OnActiveSec", "OnBootSec", "OnStartupSec", "OnUnitActiveSec",
+                "OnUnitInactiveSec", "OnCalendar",
+            }:
+                if value.strip():
+                    schedules.add(directive)
+                else:
+                    # systemd treats an empty timer assignment as a reset.
+                    schedules.clear()
+        if not has_unit or not has_timer:
             errors.append(f"{relative_path} is not a complete systemd timer unit")
-        if not re.search(r"^(OnBootSec|OnCalendar|OnUnitActiveSec)=.+$", text, flags=re.MULTILINE):
+        if not schedules:
             errors.append(f"{relative_path} has no timer schedule directive")
         return
     if "[Unit]" not in text or "[Service]" not in text:
@@ -3469,12 +3510,10 @@ for helper in [
 
 service_profile = require_file("usr/local/sbin/ming-service-profile", "status --json")
 for marker in [
-    "MING_KEEP_MODEMMANAGER", "/dev/cdc-wdm", "timeout --foreground 2s nmcli",
-    "timeout --foreground 2s lspci", "timeout --foreground 2s lsusb",
-    "systemctl enable --now ModemManager.service",
-    "systemctl disable --now ModemManager.service",
-    "systemctl enable cups.socket", "cups-browsed.service", "avahi-daemon.service",
-    "saned.service saned.socket", "serial-getty@ttyS0.service", "pgrep",
+    "MING_KEEP_MODEMMANAGER", "/dev/cdc-wdm", "timeout --kill-after=1s 2s nmcli",
+    "timeout --kill-after=1s 2s lspci", "timeout --kill-after=1s 2s lsusb",
+    'systemctl --no-block start "$@"', "queue_service_start cups.socket",
+    "queue_service_start ModemManager.service", "queue_service_start serial-getty@ttyS0.service", "pgrep",
 ]:
     if marker not in service_profile:
         errors.append(f"ming-service-profile missing service-policy marker {marker}")
@@ -3497,9 +3536,28 @@ for relative_path in [
     validate_generated_executable(relative_path, "bash")
 for relative_path in [
     "etc/systemd/system/ming-service-profile.service",
+    "etc/systemd/system/ming-service-profile.timer",
     "etc/systemd/system/ming-power-profile.service",
 ]:
     validate_systemd_unit(relative_path)
+profile_service = require_file("etc/systemd/system/ming-service-profile.service", "ConditionKernelCommandLine=!boot=live")
+if re.search(r"\bsystemctl[^\n]*(?:\benable\b|\bdisable\b|\bstop\b)", service_profile):
+    errors.append("optional service boot profile must not churn runtime unit links or stop services")
+cups_socket_wants = "etc/systemd/system/sockets.target.wants/cups.socket"
+cups_socket_path = rootfs_resolved_path(cups_socket_wants)
+if (not (root / cups_socket_wants).is_symlink() or cups_socket_path is None
+        or cups_socket_path.name != "cups.socket" or not cups_socket_path.is_file()):
+    errors.append("cups.socket must remain enabled for on-demand printing")
+profile_timer = require_file("etc/systemd/system/ming-service-profile.timer", "OnActiveSec=20s")
+profile_timer_wants = "etc/systemd/system/timers.target.wants/ming-service-profile.timer"
+if (not (root / profile_timer_wants).is_symlink()
+        or rootfs_resolved_path(profile_timer_wants) != root / "etc/systemd/system/ming-service-profile.timer"):
+    errors.append("ming-service-profile.timer must be enabled under system timers.target")
+if ("Unit=ming-service-profile.service" not in profile_timer or "WantedBy=timers.target" not in profile_timer
+        or "After=local-fs.target graphical.target" not in profile_service
+        or "Before=display-manager.service" in profile_service
+        or os.path.lexists(root / "etc/systemd/system/multi-user.target.wants/ming-service-profile.service")):
+    errors.append("optional service profile must be triggered by its timer without gating login")
 for relative_path, marker in [
     ("etc/systemd/system/ming-rfkill.service", "After=NetworkManager.service"),
     ("etc/systemd/system/ming-device-tune.service", "After=local-fs.target"),

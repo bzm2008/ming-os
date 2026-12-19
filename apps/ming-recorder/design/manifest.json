@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "od-design-system-project/v1",
+  "id": "ming-recorder",
+  "name": "铭录工作台",
+  "category": "Desktop utility",
+  "description": "本地截取、录屏和轻量剪辑的 Ming OS 设计系统",
+  "source": {"type": "bundled", "origin": "Ming OS native desktop design, using OpenDesign's design-system schema"},
+  "files": {"design": "DESIGN.md", "tokens": "tokens.css", "components": "components.html"},
+  "importMode": "normalized"
+}
