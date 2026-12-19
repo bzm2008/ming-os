@@ -35,7 +35,7 @@ def main():
             "dependencies": [],
             "license": license_name,
             "identity": {"type": "minisign", "signature": "external", "sha256": digest},
-            "download_url": f"https://github.com/{REPOSITORY}/releases/download/{args.release_tag}/{artifact.name}",
+            "download_url": f"https://github.com/{REPOSITORY}/releases/download/{args.release_tag}/{artifact.name.replace('~', '.')}",
             "sha256": digest,
             "release_tag": args.release_tag,
             "enabled": True,
@@ -54,8 +54,10 @@ def main():
         },
         "applications": applications,
     }
+    # Minisign authenticates bytes, not JSON values. Match the runtime
+    # MingOfficialProvider canonical payload exactly, including no trailing LF.
     args.output.write_text(
-        json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n",
+        json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
         encoding="utf-8",
     )
 

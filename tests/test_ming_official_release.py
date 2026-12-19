@@ -1,6 +1,9 @@
 import importlib.util
 import json
 import pathlib
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -170,6 +173,51 @@ class MingOfficialToolingTests(unittest.TestCase):
         self.assertIn("dpkg-deb", BUILD_TOOL.read_text(encoding="utf-8"))
         self.assertIn("release_tag", CATALOG_TOOL.read_text(encoding="utf-8"))
         self.assertIn('separators=(",", ":")', CATALOG_TOOL.read_text(encoding="utf-8"))
+
+    def _generated_catalog(self, root):
+        version = "26.4.5~preview1"
+        for package in ("ming-store", "ming-settings", "ming-diagnostic"):
+            (root / f"{package}_{version}_amd64.deb").write_bytes(b"fixture package")
+        output = root / "ming-official.json"
+        subprocess.run([
+            sys.executable, str(CATALOG_TOOL), "--release-tag", "test-preview",
+            "--version", version, "--public-key-fingerprint", "A" * 40,
+            "--input-dir", str(root), "--output", str(output),
+        ], check=True)
+        return output
+
+    def test_generator_bytes_match_runtime_signature_payload(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._generated_catalog(pathlib.Path(directory))
+            payload = self.core.MingOfficialProvider._canonical_manifest(json.loads(path.read_bytes()))
+            self.assertEqual(path.read_bytes(), payload.encode("utf-8"))
+            for item in json.loads(path.read_bytes())["applications"]:
+                self.assertNotIn("~", item["download_url"])
+                self.assertIn("26.4.5.preview1_amd64.deb", item["download_url"])
+
+    @unittest.skipUnless(shutil.which("minisign"), "requires minisign executable")
+    def test_generated_catalog_real_signature_is_accepted_and_tampering_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            catalog = self._generated_catalog(root)
+            public = root / "catalog.pub"
+            secret = root / "test-only.key"
+            subprocess.run(["minisign", "-G", "-W", "-p", str(public), "-s", str(secret)],
+                           check=True, capture_output=True)
+            subprocess.run(["minisign", "-S", "-W", "-s", str(secret), "-m", str(catalog)],
+                           check=True, capture_output=True)
+            digest = __import__("hashlib").sha256(public.read_bytes()).hexdigest()
+            provider = self.core.MingOfficialProvider(
+                catalog_root=root, public_key_path=public, public_key_sha256=digest)
+            self.assertEqual(provider.resolve("ming-store")["version"], "26.4.5~preview1")
+            self.assertTrue(provider.resolve("ming-store")["download_url"].endswith(
+                "ming-store_26.4.5.preview1_amd64.deb"))
+            document = json.loads(catalog.read_bytes())
+            document["applications"][0]["name"] = "tampered"
+            catalog.write_text(json.dumps(document), encoding="utf-8")
+            with self.assertRaises(self.core.InvalidCatalog):
+                self.core.MingOfficialProvider(
+                    catalog_root=root, public_key_path=public, public_key_sha256=digest).refresh_catalog()
 
     def test_release_build_requires_external_signed_catalog_inputs(self):
         build = (ROOT / "build_onion_os.sh").read_text(encoding="utf-8")
