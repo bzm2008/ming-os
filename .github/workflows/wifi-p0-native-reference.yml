@@ -213,13 +213,15 @@ jobs:
           assert re.fullmatch(r'user:wifiqa:?',acl)
           invoke(selection)
           print('REFERENCE_EXACT_SAVED_RESPONSE_ACTIVATED',flush=True)
+          expected_bssid=pathlib.Path('/run/wifiqa-ap-bssid').read_text().strip()
+          assert re.fullmatch(r'[a-f0-9][02468ace](?::[a-f0-9]{2}){5}',expected_bssid)
           for _ in range(45):
               active=sp.check_output([NM,'-t','-f','UUID,DEVICE','connection','show','--active'],text=True,timeout=8).splitlines()
               link=sp.check_output([IW,'dev','wlan1','link'],text=True,timeout=8)
               ip=sp.check_output([IP,'-4','-o','addr','show','dev','wlan1','scope','global'],text=True,timeout=8)
               addr=re.search(r'\binet (10\.77\.8\.(?:1[0-9]|20))/24\b',ip)
               if ([x for x in active if x.endswith(':wlan1')]==[configured+':wlan1']
-                    and re.search(r'^Connected to 02:00:00:00:00:00\b',link)
+                    and re.search(r'^Connected to '+re.escape(expected_bssid)+r'\b',link)
                     and 'SSID: MingWifiQA' in link and addr):
                   (out/'saved-ip').write_text(addr[1]+'\n')
                   print('REFERENCE_SAVED_OWN_UUID_BSSID_IPV4_MATCH',flush=True)
@@ -314,11 +316,25 @@ jobs:
           AP
           phase=ap_starting
           hostapd -B /run/wifiqa-ap.conf
+          phase=ap_returned
           dnsmasq --no-daemon --interface=wlan0 --bind-interfaces --dhcp-range=10.77.8.10,10.77.8.20,255.255.255.0,1h --port=0 >/run/wifiqa-dhcp.log 2>&1 &
           profile=/etc/NetworkManager/system-connections/MING-QA-OWN.nmconnection
-          [[ "$(cat /sys/class/net/wlan0/address)" == 02:00:00:00:00:00 ]]
-          [[ "$(cat /sys/class/net/wlan1/address)" == 02:00:00:00:01:00 ]]
-          install -m 0600 /dev/stdin "$profile" <<'PROFILE'
+          phase=radio_identity
+          ap_phy=$(readlink -e /sys/class/net/wlan0/phy80211)
+          client_phy=$(readlink -e /sys/class/net/wlan1/phy80211)
+          [[ "$ap_phy" != "$client_phy" && -d /sys/module/mac80211_hwsim ]]
+          for phy in "$ap_phy" "$client_phy"; do
+            [[ "$(readlink -e "$phy/device")" =~ /hwsim[0-9]+$ ]]
+          done
+          unicast() { [[ "$1" =~ ^[a-f0-9][02468ace](:[a-f0-9]{2}){5}$ && "$1" != 00:00:00:00:00:00 ]]; }
+          ap_mac=$(iw dev wlan0 info | awk '$1=="addr"{print $2}')
+          unicast "$ap_mac"
+          [[ "$ap_mac" == "$(cat /sys/class/net/wlan0/address)" ]]
+          printf '%s\n' "$ap_mac" >/run/wifiqa-ap-bssid
+          chmod 0644 /run/wifiqa-ap-bssid
+          phase=profile_write
+          [[ ! -e "$profile" && ! -L "$profile" ]]
+          (umask 077; set -o noclobber; cat >"$profile") <<'PROFILE'
           [connection]
           id=MING-QA-OWN
           uuid=392877e5-7487-44ed-b63b-b84d5d6ad760
@@ -337,6 +353,7 @@ jobs:
           [ipv6]
           method=disabled
           PROFILE
+          [[ -f "$profile" && ! -L "$profile" && "$(stat -c '%u:%a' "$profile")" == 0:600 ]]
           phase=profile_loading
           nmcli connection load "$profile" >/dev/null
           profile_before=$(sha256sum <"$profile")
@@ -406,8 +423,12 @@ jobs:
           [[ "$(sha256sum <"$profile")" == "$profile_before" ]]
           lease=$(cat /var/tmp/wifi-ref/saved-ip)
           [[ "$lease" =~ ^10[.]77[.]8[.](1[0-9]|20)$ ]]
+          client_mac=$(cat /sys/class/net/wlan1/address)
+          unicast "$client_mac"
+          [[ "$client_mac" != "$ap_mac" ]]
+          iw dev wlan0 station dump | awk -v mac="$client_mac" '$1=="Station" && $2==mac {seen++} END{exit seen!=1}'
           tail -n "+$((start+1))" /run/wifiqa-dhcp.log |
-            awk -v ip="$lease" '$2=="DHCPACK(wlan0)" && $3==ip && $4=="02:00:00:00:01:00" {ok=1} END{exit !ok}'
+            awk -v ip="$lease" -v mac="$client_mac" '$2=="DHCPACK(wlan0)" && $3==ip && $4==mac {ok=1} END{exit !ok}'
           phase=root_readback_passed
           echo REFERENCE_FRESH_DHCP_MATCH_AND_FIXTURE_UNCHANGED
           GUEST
@@ -430,7 +451,7 @@ jobs:
           python3 - guest.log "$rc" <<'COLLECTOR' | tee evidence/result.txt
           import collections,pathlib,re,sys
           def inspect(raw,rc):
-              root="bootstrap packages_ready hwsim_loaded ap_starting profile_loading desktop_starting desktop_done root_readback_passed".split()
+              root="bootstrap packages_ready hwsim_loaded ap_starting ap_returned radio_identity profile_write profile_loading desktop_starting desktop_done root_readback_passed".split()
               marks="REFERENCE_LXPOLKIT_PROCESS REFERENCE_NO_AUTH_SAVED_GATE_PASSED REFERENCE_EXACT_SAVED_RESPONSE_ACTIVATED REFERENCE_SAVED_OWN_UUID_BSSID_IPV4_MATCH REFERENCE_FRESH_DHCP_MATCH_AND_FIXTURE_UNCHANGED REFERENCE_EXIT=0".split()
               count=collections.Counter()
               ok=rc==0
