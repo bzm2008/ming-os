@@ -1,89 +1,71 @@
-name: WiFi-only candidate ISO and packed hashes
+name: Retained WiFi candidate offline install to first-run only
 on:
   push:
     branches: [qa/ming-wifi-p0/20261216]
     paths: [.github/workflows/wifi-p0-native-reference.yml]
-permissions:
-  contents: read
+permissions: {contents: read, actions: read}
 jobs:
-  candidate:
+  replay:
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
-        with: {path: qa, persist-credentials: false}
-      - uses: actions/checkout@v4
-        with: {path: source, ref: 2c393576f5205f81fb2f29310e5f079785cc0e4b, persist-credentials: false}
-      - uses: actions/checkout@v4
-        with: {path: harness, ref: 4cc07625e2aefdafba3044ff09b9d2f425234af0, persist-credentials: false}
-      - name: Apply only pinned patches and compile exact source
+        with: {ref: 4cc07625e2aefdafba3044ff09b9d2f425234af0, persist-credentials: false}
+      - name: Assert retained artifact identity
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cd source
-          old="$GITHUB_WORKSPACE/qa/qa/patches/wifi-p0.patch"
-          new="$GITHUB_WORKSPACE/qa/qa/patches/wifi-native-libnm-v3.patch"
-          printf '%s  %s\n' 6eeca67f3ca28dfd95dad84d5c4f337f8d3dd8e03f4a5c42226eec33279502b1 "$old" f1ab1b4a68578b2791af8196cf0d5dd97d7feb86e43025f1cf4ea60db9714404 "$new" | sha256sum -c
-          git apply --check "$old"
-          git apply "$old"
-          diff -u <(printf '%s\n' assets/ming-device-control.py assets/ming-settings.py modules/01_base.sh) <(git apply --numstat "$new" | cut -f3)
-          git apply --check "$new"
-          git apply "$new"
-          PYTHONPYCACHEPREFIX="$RUNNER_TEMP/pyc" python3 -m py_compile assets/ming-device-control.py assets/ming-settings.py
-          bash -n modules/01_base.sh
-          paths=(assets/ming-device-control.py assets/ming-settings.py modules/01_base.sh modules/03_desktop.sh tests/test_device_control.py tests/test_settings_radio_audio.py tests/test_welcome_wifi.py)
-          printf '%s\n' "${paths[@]}" | LC_ALL=C sort -u >"$RUNNER_TEMP/wifi-allowed-paths"
-          git apply --numstat "$old" "$new" | cut -f3 | LC_ALL=C sort -u | diff - "$RUNNER_TEMP/wifi-allowed-paths"
-          git add -- "${paths[@]}"
-          test "$(git ls-files -s -- modules/03_desktop.sh | cut -d' ' -f1)" = 100644
-          test "$(git ls-files -s -- tests/test_welcome_wifi.py | cut -d' ' -f1)" = 100644
-          [[ "$(git rev-parse ':tests/test_welcome_wifi.py')" == c8c8962* ]]
-          git diff --cached --name-only | LC_ALL=C sort -u >"$RUNNER_TEMP/wifi-staged-paths"
-          cmp "$RUNNER_TEMP/wifi-allowed-paths" "$RUNNER_TEMP/wifi-staged-paths"
-          git -c user.name='Ming isolated QA' -c user.email='qa@localhost' -c commit.gpgsign=false commit -m 'QA: materialize exact WiFi patches locally'
-          test -z "$(git status --porcelain)"
-      - name: Build nonrelease fast-test ISO
-        run: |
-          set -euo pipefail
-          out="$RUNNER_TEMP/wifi-candidate"
-          mkdir -p "$out"
-          sudo docker run --rm --privileged -v "$GITHUB_WORKSPACE/source:/source" -v "$out:/qa-output" -w /source -e MING_OUTPUT_DIR=/qa-output -e MING_SKIP_XIAHAI=1 -e MING_CLEAN_ISO_WORKDIR=1 -e NODE_OPTIONS=--max-old-space-size=1536 debian:13-slim bash -Eeu -o pipefail -c '
-             export LC_ALL=C DEBIAN_FRONTEND=noninteractive
-             apt-get update
-             apt-get install -y --no-install-recommends git ca-certificates python3 util-linux mount
-             git config --global --add safe.directory /source
-             bash build_onion_os.sh --profile fast-test --fresh
-          '
-          cd "$out"
-          sha256sum -c --strict SHA256SUMS
-      - name: Verify compiled bytes and GI packaging before exposing ISO
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends xorriso squashfs-tools
-          out="$RUNNER_TEMP/wifi-candidate"
-          mapfile -t img < <(find "$out" -maxdepth 1 -name '*fast-test.iso' -type f)
-          [ "${#img[@]}" -eq 1 ]
-          iso="${img[0]}"
-          offset=$(xorriso -indev "$iso" -find /live/filesystem.squashfs -exec report_lba -- 2>/dev/null | sed -nE 's/^File data lba: *0 *, *([0-9]+) *,.*$/\1/p')
-          [[ "$offset" =~ ^[0-9]+$ ]]
-          offset=$((offset * 2048))
-          {
-            printf 'base=%s\nworkflow_commit=%s\npatch_sha256=%s\n' 2c393576f5205f81fb2f29310e5f079785cc0e4b "$GITHUB_SHA" f1ab1b4a68578b2791af8196cf0d5dd97d7feb86e43025f1cf4ea60db9714404
-            printf 'candidate_commit=%s\ncandidate_tree=%s\n' "$(git -C source rev-parse HEAD)" "$(git -C source rev-parse 'HEAD^{tree}')"
-            for pair in usr/local/bin/ming-settings:ming-settings.py usr/local/bin/ming-device-control:ming-device-control.py usr/local/lib/ming-os/ming-device-control.py:ming-device-control.py; do
-              unsquashfs -offset "$offset" -cat "$iso" "${pair%%:*}" | cmp - "source/assets/${pair#*:}"
-              sha256sum "source/assets/${pair#*:}"
-            done
-            unsquashfs -offset "$offset" -cat "$iso" var/lib/dpkg/status | awk 'BEGIN{RS=""} /(^|\n)Package: gir1[.]2-nm-1[.]0(\n|$)/ && /Status: install ok installed/ {p=1} END{exit !p}'
-            unsquashfs -offset "$offset" -cat "$iso" usr/lib/x86_64-linux-gnu/girepository-1.0/NM-1.0.typelib | sha256sum
-          } | tee "$out/WIFI-CANDIDATE.txt"
-      - uses: actions/upload-artifact@v4
+          gh api repos/bzm2008/ming-os/actions/artifacts/17286875895 | jq -e '.id==17286875895 and .workflow_run.id==50431121268 and .expired==false and .name=="wifi-only-candidate-nonrelease" and .digest=="sha256:57a1c747c0aaac6c271be4d90d3c488447e5ed38cf299606ba2833d642360263"' >/dev/null
+      - uses: actions/download-artifact@v4
         with:
           name: wifi-only-candidate-nonrelease
+          run-id: 50431121268
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/wifi-retained
+      - name: Verify ISO and execute stopped-before-input offline runner
+        env:
+          MING_STORE_QA_ONLINE: '0'
+          MING_STORE_QA_INSTALL_SECONDS: '3900'
+        run: |
+          set -euo pipefail
+          pkg="$RUNNER_TEMP/wifi-retained"
+          (cd "$pkg"; sha256sum --check --strict SHA256SUMS)
+          iso="$pkg/ming-os-26.4.2-home-amd64-rc4-fast-test.iso"
+          test -s "$iso"
+          source=tools/qa/ming-store-backed-overlay-pinned.sh
+          test "$(git hash-object "$source")" = 21f077fb0a49a440248322e39c264064a7039182
+          runner="$RUNNER_TEMP/first-run-only.sh"
+          python3 - "$source" "$runner" <<'PY'
+          from pathlib import Path
+          import re,sys
+          p=Path(sys.argv[1]).read_text()
+          marker="printf '%s\\n' 'DISK_ONLY_SESSION_SCREEN_CAPTURED'"
+          assert p.count(marker)==1
+          p=p.split(marker)[0]+marker+"\nstop_guest\n"
+          p,n=re.subn(r'# This workflow prepares exactly one visible QA tile[\s\S]*?(?=launch_guest installed c\n)', '', p)
+          assert n==1
+          p,n=re.subn(r'        elif verb == "secret":\n[\s\S]*?(?=        elif verb == "blockstats":)', '', p)
+          assert n==1
+          p,n=re.subn(re.escape('欢迎使用 *Ming OS|开始设置|应用商店|欢迎回来|创建用户|用户账户|设置账户|显示名称|用户登录'), '欢迎使用 *Ming OS|创建用户|设置账户|显示名称',p)
+          assert n==1
+          assert not any(x in p for x in ('guestfish','finish_first_run','qmp secret','chfn','admin-first','open_store_on_installed_desktop'))
+          Path(sys.argv[2]).write_text(p)
+          PY
+          bash -n "$runner"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils imagemagick tesseract-ocr tesseract-ocr-chi-sim
+          out="$RUNNER_TEMP/wifi-first-run"
+          bash "$runner" "$iso" "$RUNNER_TEMP/wifi-fresh.qcow2" "$out" | tee "$RUNNER_TEMP/checkpoints.log"
+          grep -Fx INSTALLER_COMPLETION_SCREEN_CAPTURED "$RUNNER_TEMP/checkpoints.log"
+          grep -Fx DISK_ONLY_SESSION_SCREEN_CAPTURED "$RUNNER_TEMP/checkpoints.log"
+          grep -Fx 'one qcow2 disk; no optical media inserted' "$out/installed-media.txt"
+          test -s "$out/installed-boot.png"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wifi-candidate-disk-only-first-run-no-input
           path: |
-            ${{ runner.temp }}/wifi-candidate/*fast-test.iso
-            ${{ runner.temp }}/wifi-candidate/SHA256SUMS
-            ${{ runner.temp }}/wifi-candidate/WIFI-CANDIDATE.txt
+            ${{ runner.temp }}/wifi-first-run/installed-boot.png
+            ${{ runner.temp }}/wifi-first-run/installed-media.txt
           if-no-files-found: error
-          compression-level: 0
           retention-days: 5
