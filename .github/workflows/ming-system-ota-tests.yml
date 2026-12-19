@@ -1,0 +1,42 @@
+name: Ming OS signed ISO delivery
+on:
+  workflow_dispatch:
+  push:
+    branches: ['codex/fix-system-ota-delivery-*']
+  pull_request:
+    paths:
+      - 'modules/06_ota_update.sh'
+      - 'assets/ming_ota_mirrors.py'
+      - 'scripts/publish_system_ota.py'
+      - 'scripts/gitee_ota_assets.py'
+      - 'tests/test_ota*.py'
+      - 'tests/test_publish_system_ota.py'
+      - '.github/workflows/ming-system-ota-tests.yml'
+permissions:
+  contents: read
+jobs:
+  client:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y minisign jq python3-pytest wget openssl
+      - name: Exercise generated CLI and real Minisign
+        run: |
+          bash -n modules/06_ota_update.sh
+          minisign -v
+          /usr/bin/python3 -m pytest -q tests/test_ota*.py tests/test_update_single_flow.py tests/test_publish_system_ota.py
+  live-iso:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Resume original 26.4.0.1 ISO anonymously and verify every byte
+        env:
+          MING_OTA_LIVE_ASSET: '1'
+        run: python3 -B -m unittest -v tests.test_ota_live_asset
