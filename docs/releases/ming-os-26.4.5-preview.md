@@ -67,3 +67,18 @@ prove any particular existing installation can update.
   GitHub parts before advancing any signed stable channel.
 
 Do not reuse an older QA ISO under the new version name.
+
+## Integration scope
+
+- Forward-ported PR #22's installer receipt loading, native Dock verification,
+  UEFI mount handling, final GRUB validation, and bounded identity writes.
+- Forward-ported PR #20's calculator/files changes, PR #21's desktop/taskbar and
+  deferred optional services, and PR #18's recorder workbench, portal fallback,
+  and real-frame VFR capture. Existing newer recorder/OTA timer fixes are kept.
+- Integrated PR #24's Debian 13 CI (also covering PR #23's equivalent CI work),
+  with the preview/development targets and real Minisign test dependencies.
+- PR #19 is **not blindly merged**: its account/session protocol predates the
+  current `/account-state` broker and `account_generation` implementation.
+  Current settings already use `ming_sca_settings.py`; replacing that stack
+  would regress the newer account integration. Any remaining feature needs a
+  separate forward-port, not replacement by the older branch.
