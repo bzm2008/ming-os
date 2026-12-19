@@ -203,9 +203,9 @@ class MingOfficialToolingTests(unittest.TestCase):
             public = root / "catalog.pub"
             secret = root / "test-only.key"
             subprocess.run(["minisign", "-G", "-W", "-p", str(public), "-s", str(secret)],
-                           check=True, capture_output=True)
+                           check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             subprocess.run(["minisign", "-S", "-W", "-s", str(secret), "-m", str(catalog)],
-                           check=True, capture_output=True)
+                           check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             digest = __import__("hashlib").sha256(public.read_bytes()).hexdigest()
             provider = self.core.MingOfficialProvider(
                 catalog_root=root, public_key_path=public, public_key_sha256=digest)
