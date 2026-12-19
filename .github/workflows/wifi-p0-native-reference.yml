@@ -1,4 +1,4 @@
-name: Retained WiFi payload saved-only native reference
+name: Retained WiFi payload automatic reconnection reference
 on:
   push:
     branches: [qa/ming-wifi-p0/20261216]
@@ -179,56 +179,11 @@ jobs:
           finally:
               gate_proc.terminate()
               gate_proc.wait(timeout=5)
-          scan=find(lambda n:button(n,'扫描并显示可用网络'),80)
-          show(scan);save('scan');invoke(scan)
-          ssid=find(lambda n:n.name.strip()=='MingWifiQA')
-          show(ssid);scan_img=save('ssid')
-          rows,t=ocr(scan_img)
-          ss=[center(r) for r in rows if r.get('text','').lower()=='mingwifiqa']
-          assert len(ss)==1 and '可用网络' in t,'Visible test SSID not uniquely read'
-          sx,sy=ss[0]
-          bs=[center(r) for r in rows if r.get('text','')=='连接']
-          bs=[(x,y) for x,y in bs if x>sx+120 and abs(y-sy)<50]
-          assert len(bs)==1 and 0<bs[0][0]<1280 and 0<bs[0][1]<800,bs
-          print('REFERENCE_VISIBLE_ROW_CONNECT',bs[0],flush=True)
-          keyboard('mousemove',str(bs[0][0]),str(bs[0][1]),'click','1')
-          title=find(lambda n:'连接到 MingWifiQA' in n.name)
-          # Require a unique real accessibility response; no keyboard or PSK input.
-          def saved_button(title):
-              node=title
-              for _ in range(5):
-                  hits=[n for n in all_nodes(node) if button(n,'使用已保存配置')
-                    and n.getState().contains(pyatspi.STATE_SHOWING)]
-                  if len(hits)==1:
-                      return hits[0]
-                  node=node.parent
-              raise RuntimeError('Exact native Saved response not exposed')
-          save('dialog')
-          selection=saved_button(title)
-          assert selection.queryAction().nActions==1
-          initial=sp.check_output([NM,'-t','-f','UUID,DEVICE','connection','show','--active'],text=True,timeout=8)
-          assert not any(x.endswith(':wlan1') for x in initial.splitlines())
           configured='392877e5-7487-44ed-b63b-b84d5d6ad760'
-          acl=sp.check_output([NM,'-g','connection.permissions','connection','show','uuid',configured],text=True,timeout=8).strip().replace('\:',':')
+          acl=sp.check_output([NM,'-g','connection.permissions','connection','show','uuid',configured],text=True,timeout=8).strip().replace(chr(92)+':',':')
           assert re.fullmatch(r'user:wifiqa:?',acl)
-          invoke(selection)
-          print('REFERENCE_EXACT_SAVED_RESPONSE_ACTIVATED',flush=True)
-          expected_bssid=pathlib.Path('/run/wifiqa-ap-bssid').read_text().strip()
-          assert re.fullmatch(r'[a-f0-9][02468ace](?::[a-f0-9]{2}){5}',expected_bssid)
-          for _ in range(45):
-              active=sp.check_output([NM,'-t','-f','UUID,DEVICE','connection','show','--active'],text=True,timeout=8).splitlines()
-              link=sp.check_output([IW,'dev','wlan1','link'],text=True,timeout=8)
-              ip=sp.check_output([IP,'-4','-o','addr','show','dev','wlan1','scope','global'],text=True,timeout=8)
-              addr=re.search(r'\binet (10\.77\.8\.(?:1[0-9]|20))/24\b',ip)
-              if ([x for x in active if x.endswith(':wlan1')]==[configured+':wlan1']
-                    and re.search(r'^Connected to '+re.escape(expected_bssid)+r'\b',link)
-                    and 'SSID: MingWifiQA' in link and addr):
-                  (out/'saved-ip').write_text(addr[1]+'\n')
-                  print('REFERENCE_SAVED_OWN_UUID_BSSID_IPV4_MATCH',flush=True)
-                  break
-              time.sleep(1)
-          else:
-              raise RuntimeError('Exact saved activation not observed; no authorization entered')
+          assert sp.check_output([NM,'-g','connection.autoconnect','connection','show','uuid',configured],text=True,timeout=8).strip()=='yes'
+          print('REFERENCE_ORDINARY_OWN_AUTOCONNECT_READY',flush=True)
           PY
           cat >seed/probe/gate.py <<'GATE'
           import ast, pathlib
@@ -305,6 +260,7 @@ jobs:
           ip address add 10.77.8.1/24 dev wlan0
           cat >/run/wifiqa-ap.conf <<'AP'
           interface=wlan0
+          ctrl_interface=/run/wifiqa-hostapd
           driver=nl80211
           ssid=MingWifiQA
           hw_mode=g
@@ -340,7 +296,7 @@ jobs:
           uuid=392877e5-7487-44ed-b63b-b84d5d6ad760
           type=wifi
           interface-name=wlan1
-          autoconnect=false
+          autoconnect=true
           permissions=user:wifiqa:;
           [wifi]
           mode=infrastructure
@@ -421,16 +377,53 @@ jobs:
           phase=desktop_done
           [[ "$(cat /var/tmp/wifi-ref/session.exit)" == 0 ]]
           [[ "$(sha256sum <"$profile")" == "$profile_before" ]]
-          lease=$(cat /var/tmp/wifi-ref/saved-ip)
-          [[ "$lease" =~ ^10[.]77[.]8[.](1[0-9]|20)$ ]]
-          client_mac=$(cat /sys/class/net/wlan1/address)
-          unicast "$client_mac"
-          [[ "$client_mac" != "$ap_mac" ]]
-          iw dev wlan0 station dump | awk -v mac="$client_mac" '$1=="Station" && $2==mac {seen++} END{exit seen!=1}'
-          tail -n "+$((start+1))" /run/wifiqa-dhcp.log |
-            awk -v ip="$lease" -v mac="$client_mac" '$2=="DHCPACK(wlan0)" && $3==ip && $4==mac {ok=1} END{exit !ok}'
+          uuid=392877e5-7487-44ed-b63b-b84d5d6ad760
+          same_tuple() {
+            local active link addresses
+            active=$(nmcli -t -f UUID,DEVICE connection show --active | awk -F: '$2=="wlan1"{print $1}')
+            [[ "$active" == "$uuid" ]] || return 1
+            link=$(iw dev wlan1 link | awk '$1=="Connected" && $2=="to"{print $3}')
+            [[ "$link" == "$ap_mac" ]] || return 1
+            addresses=$(ip -4 -o addr show dev wlan1 scope global | awk '{print $4}')
+            [[ "$addresses" =~ ^10[.]77[.]8[.](1[0-9]|20)/24$ ]] || return 1
+            printf '%s\n' "${addresses%/24}"
+          }
+          safe_retry() {
+            local n=0
+            while (( n<70 )); do if "$@"; then return 0; fi; sleep 1; n=$((n+1)); done
+            return 1
+          }
+          fresh_station_ack() {
+            local cursor="$1" ip="$2" client_mac
+            client_mac=$(cat /sys/class/net/wlan1/address)
+            unicast "$client_mac" && [[ "$client_mac" != "$ap_mac" ]] || return 1
+            iw dev wlan0 station dump | awk -v mac="$client_mac" '$1=="Station" && $2==mac {seen++} END{exit seen!=1}' || return 1
+            tail -n "+$((cursor+1))" /run/wifiqa-dhcp.log |
+              awk -v ip="$ip" -v mac="$client_mac" '$2=="DHCPACK(wlan0)" && $3==ip && $4==mac {ok=1} END{exit !ok}'
+          }
+          phase=initial_auto_connect
+          lease=$(safe_retry same_tuple)
+          safe_retry fresh_station_ack "$start" "$lease"
+          echo REFERENCE_INITIAL_AUTO_UUID_BSSID_IP_DHCP
+          phase=ap_loss
+          [[ "$(hostapd_cli -p /run/wifiqa-hostapd -i wlan0 disable)" == OK ]]
+          down() {
+            [[ "$(hostapd_cli -p /run/wifiqa-hostapd -i wlan0 status | awk -F= '$1=="state"{print $2}')" == DISABLED ]] || return 1
+            [[ "$(iw dev wlan1 link)" == "Not connected." ]] || return 1
+            [[ -z "$(ip -4 -o addr show dev wlan1 scope global)" ]] || return 1
+            ! nmcli -t -f UUID,DEVICE connection show --active | grep -Eq ':wlan1$'
+          }
+          safe_retry down
+          echo REFERENCE_AP_DOWN_LINK_IPV4_GONE
+          restore_cursor=$(awk 'END{print NR+0}' /run/wifiqa-dhcp.log)
+          phase=ap_restore
+          [[ "$(hostapd_cli -p /run/wifiqa-hostapd -i wlan0 enable)" == OK ]]
+          restored=$(safe_retry same_tuple)
+          [[ "$restored" == "$lease" ]]
+          safe_retry fresh_station_ack "$restore_cursor" "$restored"
+          [[ "$(sha256sum <"$profile")" == "$profile_before" ]]
           phase=root_readback_passed
-          echo REFERENCE_FRESH_DHCP_MATCH_AND_FIXTURE_UNCHANGED
+          echo REFERENCE_RESTORED_AUTO_SAME_TUPLE_FRESH_DHCP_PROFILE_UNCHANGED
           GUEST
           chmod +x seed/user-data
           xorriso -as mkisofs -quiet -V cidata -J -r -o seed.iso seed
@@ -451,8 +444,8 @@ jobs:
           python3 - guest.log "$rc" <<'COLLECTOR' | tee evidence/result.txt
           import collections,pathlib,re,sys
           def inspect(raw,rc):
-              root="bootstrap packages_ready hwsim_loaded ap_starting ap_returned radio_identity profile_write profile_loading desktop_starting desktop_done root_readback_passed".split()
-              marks="REFERENCE_LXPOLKIT_PROCESS REFERENCE_NO_AUTH_SAVED_GATE_PASSED REFERENCE_EXACT_SAVED_RESPONSE_ACTIVATED REFERENCE_SAVED_OWN_UUID_BSSID_IPV4_MATCH REFERENCE_FRESH_DHCP_MATCH_AND_FIXTURE_UNCHANGED REFERENCE_EXIT=0".split()
+              root="bootstrap packages_ready hwsim_loaded ap_starting ap_returned radio_identity profile_write profile_loading desktop_starting desktop_done initial_auto_connect ap_loss ap_restore root_readback_passed".split()
+              marks="REFERENCE_LXPOLKIT_PROCESS REFERENCE_NO_AUTH_SAVED_GATE_PASSED REFERENCE_ORDINARY_OWN_AUTOCONNECT_READY REFERENCE_INITIAL_AUTO_UUID_BSSID_IP_DHCP REFERENCE_AP_DOWN_LINK_IPV4_GONE REFERENCE_RESTORED_AUTO_SAME_TUPLE_FRESH_DHCP_PROFILE_UNCHANGED REFERENCE_EXIT=0".split()
               count=collections.Counter()
               ok=rc==0
               print("qemu_exit_zero="+("yes" if ok else "no"))
@@ -479,10 +472,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: wifi-saved-reference-evidence
+          name: wifi-auto-reconnect-reference-evidence
           path: |
             ${{ runner.temp }}/wifi-reference/evidence/result.txt
             ${{ runner.temp }}/wifi-reference/evidence/identity.txt
-            ${{ runner.temp }}/wifi-reference/evidence/dialog.png
           if-no-files-found: error
           retention-days: 3
