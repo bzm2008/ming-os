@@ -1,4 +1,4 @@
-name: Retained WiFi payload automatic reconnection reference
+name: Retained WiFi payload automatic connection after disk reboot
 on:
   push:
     branches: [qa/ming-wifi-p0/20261216]
@@ -231,7 +231,7 @@ jobs:
           set -Eeuo pipefail
           export PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
           phase=bootstrap
-          trap 'rc=$?; printf "REFERENCE_ROOT_STAGE=%s\n" "$phase"; echo "REFERENCE_EXIT=$rc"; sync; poweroff -f' EXIT
+          trap 'rc=$?; printf "REFERENCE_ROOT_STAGE=%s\n" "$phase"; echo "REFERENCE_EXIT=$rc"; sync; systemctl --no-block poweroff' EXIT
           mkdir -p /mnt/wifi /opt/wifiqa /usr/local/lib/ming-os
           mount -o ro -L cidata /mnt/wifi
           cp /mnt/wifi/probe/* /opt/wifiqa/
@@ -424,6 +424,195 @@ jobs:
           [[ "$(sha256sum <"$profile")" == "$profile_before" ]]
           phase=root_readback_passed
           echo REFERENCE_RESTORED_AUTO_SAME_TUPLE_FRESH_DHCP_PROFILE_UNCHANGED
+          state=/var/lib/ming-wifi-reboot-qa
+          install -m 0700 -d "$state"
+          cat /proc/sys/kernel/random/boot_id >"$state/boot1"
+          printf '%s\n' "$lease" >"$state/lease"
+          printf '%s\n' "$ap_mac" >"$state/bssid"
+          (sha256sum <"$profile" | cut -d' ' -f1) >"$state/profile.sha"
+          sha256sum /opt/wifiqa/ming-settings.py /usr/local/lib/ming-os/ming-device-control.py >"$state/payload.sha"
+          install -m 0600 /run/wifiqa-ap.conf "$state/ap.conf"
+          systemctl is-enabled --quiet lightdm.service
+          cat >"$state/second-boot" <<'BOOT2'
+          #!/bin/bash
+          set -Eeuo pipefail
+          export LC_ALL=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          exec >/dev/ttyS0 2>&1
+          stage=entry
+          trap 'rc=$?; printf "BOOT2_STAGE=%s\n" "$stage"; printf "BOOT2_EXIT=%d\n" "$rc"; sync; systemctl --no-block poweroff' EXIT
+          state=/var/lib/ming-wifi-reboot-qa
+          profile=/etc/NetworkManager/system-connections/MING-QA-OWN.nmconnection
+          previous=$(cat "$state/boot1")
+          current=$(cat /proc/sys/kernel/random/boot_id)
+          [[ "$previous" =~ ^[0-9a-f-]{36}$ && "$current" =~ ^[0-9a-f-]{36}$ && "$previous" != "$current" ]]
+          [[ "$(lsblk -dnro TYPE | grep -c '^rom$' || true)" == 0 ]]
+          sha256sum --status -c "$state/payload.sha"
+          echo BOOT2_NEW_BOOT_ID_NO_OPTICAL_PAYLOAD_SAME
+          stage=radio
+          modprobe mac80211_hwsim radios=2
+          modprobe ccm
+          systemctl start NetworkManager wpa_supplicant
+          for i in {1..15}; do [[ -e /sys/class/net/wlan0 && -e /sys/class/net/wlan1 ]] && break; sleep 1; done
+          nmcli radio wifi on
+          nmcli device set wlan0 managed no
+          ip address add 10.77.8.1/24 dev wlan0
+          hostapd -B "$state/ap.conf"
+          ap_phy=$(readlink -e /sys/class/net/wlan0/phy80211)
+          client_phy=$(readlink -e /sys/class/net/wlan1/phy80211)
+          [[ "$ap_phy" != "$client_phy" && -d /sys/module/mac80211_hwsim ]]
+          for phy in "$ap_phy" "$client_phy"; do
+            [[ "$(readlink -e "$phy/device")" =~ /hwsim[0-9]+$ ]]
+          done
+          unicast() { [[ "$1" =~ ^[a-f0-9][02468ace](:[a-f0-9]{2}){5}$ && "$1" != 00:00:00:00:00:00 ]]; }
+          ap_mac=$(iw dev wlan0 info | awk '$1=="addr"{print $2}')
+          unicast "$ap_mac"
+          [[ "$ap_mac" == "$(cat /sys/class/net/wlan0/address)" ]]
+          [[ "$ap_mac" == "$(cat "$state/bssid")" ]]
+          dnsmasq --no-daemon --interface=wlan0 --bind-interfaces --dhcp-range=10.77.8.10,10.77.8.20,255.255.255.0,1h --port=0 --dhcp-leasefile=/run/wifi-reboot.leases >/run/wifiqa-dhcp.log 2>&1 &
+          uuid=392877e5-7487-44ed-b63b-b84d5d6ad760
+          type=wifi
+          interface-name=wlan1
+          autoconnect=true
+          permissions=user:wifiqa:;
+          [wifi]
+          mode=infrastructure
+          ssid=MingWifiQA
+          [wifi-security]
+          key-mgmt=wpa-psk
+          psk=synthetic-fixture-only
+          [ipv4]
+          method=auto
+          [ipv6]
+          method=disabled
+          PROFILE
+          [[ -f "$profile" && ! -L "$profile" && "$(stat -c '%u:%a' "$profile")" == 0:600 ]]
+          phase=profile_loading
+          nmcli connection load "$profile" >/dev/null
+          profile_before=$(sha256sum <"$profile")
+          for _ in {1..10}; do [[ -f /run/wifiqa-dhcp.log ]] && break; sleep 1; done
+          [[ -f /run/wifiqa-dhcp.log ]]
+          start=$(awk 'END{print NR+0}' /run/wifiqa-dhcp.log)
+          systemctl stop lightdm || true
+          install -d -m 755 /etc/lightdm/lightdm.conf.d /home/wifiqa/.config/autostart
+          cat >/etc/lightdm/lightdm.conf.d/90-wifi-reference.conf <<'DM'
+          [Seat:*]
+          greeter-session=lightdm-gtk-greeter
+          user-session=xfce
+          autologin-user=wifiqa
+          autologin-user-timeout=0
+          autologin-session=xfce
+          DM
+          # Same desktop autostart design as candidate: remove Debian XFCE
+          # exclusion for the existing stock agent. No Polkit rule is changed.
+          cat >/home/wifiqa/.config/autostart/lxpolkit.desktop <<'POLKIT'
+          [Desktop Entry]
+          Type=Application
+          Name=Polkit Authentication Agent
+          Exec=lxpolkit
+          NotShowIn=GNOME;KDE;MATE;LXQt;Unity;X-Cinnamon;
+          Hidden=false
+          NoDisplay=true
+          POLKIT
+          cat >/home/wifiqa/.config/autostart/ming-wifi-test.desktop <<'UI'
+          [Desktop Entry]
+          Type=Application
+          Name=Offline native Wi-Fi QA
+          Exec=/opt/wifiqa/start-native-test
+          Hidden=false
+          UI
+          cat >/opt/wifiqa/start-native-test <<'SESSION'
+          #!/bin/bash
+          set -Eeuo pipefail
+          export GTK_A11Y=atspi GSK_RENDERER=cairo LC_ALL=C.UTF-8
+          out=/var/tmp/wifi-ref
+          mkdir -p "$out"
+          exec >>"$out/session.log" 2>&1
+          trap 'r=$?; echo "$r" >"$out/session.exit"' EXIT
+          d=$(xrandr | awk '$2=="connected"{print $1;exit}')
+          [[ -n "$d" ]]
+          xrandr --output "$d" --mode 1280x800
+          /usr/bin/python3 /opt/wifiqa/ming-settings.py --page network >/var/tmp/wifi-ref/settings.log 2>&1 &
+          /usr/bin/python3 /opt/wifiqa/ui.py
+          SESSION
+          chmod 755 /opt/wifiqa/start-native-test
+          chown -R wifiqa:wifiqa /home/wifiqa/.config
+          phase=desktop_starting
+          systemctl start lightdm
+          limit=$((SECONDS+320))
+          while [[ ! -r /var/tmp/wifi-ref/session.exit ]] && ((SECONDS<limit)); do sleep 3; done
+          echo REFERENCE_SESSIONS
+          loginctl list-sessions --no-legend || true
+          if [[ -r /var/tmp/wifi-ref/session.log ]]; then
+            grep -E 'REFERENCE_|REF_FRAME|Traceback|AssertionError:|RuntimeError:|Error:|CalledProcessError|TimeoutExpired' /var/tmp/wifi-ref/session.log || true
+          fi
+          if [[ ! -r /var/tmp/wifi-ref/session.exit ]]; then
+            journalctl -u lightdm --no-pager -n 15 | sed 's/^/REFERENCE_LIGHTDM /'
+            echo REFERENCE_SESSION_DID_NOT_COMPLETE
+            exit 1
+          fi
+          phase=desktop_done
+          [[ "$(cat /var/tmp/wifi-ref/session.exit)" == 0 ]]
+          [[ "$(sha256sum <"$profile")" == "$profile_before" ]]
+          uuid=392877e5-7487-44ed-b63b-b84d5d6ad760
+          same_tuple() {
+            local active link addresses
+            active=$(nmcli -t -f UUID,DEVICE connection show --active | awk -F: '$2=="wlan1"{print $1}')
+            [[ "$active" == "$uuid" ]] || return 1
+            link=$(iw dev wlan1 link | awk '$1=="Connected" && $2=="to"{print $3}')
+            [[ "$link" == "$ap_mac" ]] || return 1
+            addresses=$(ip -4 -o addr show dev wlan1 scope global | awk '{print $4}')
+            [[ "$addresses" =~ ^10[.]77[.]8[.](1[0-9]|20)/24$ ]] || return 1
+            printf '%s\n' "${addresses%/24}"
+          }
+          safe_retry() {
+            local n=0
+            while (( n<70 )); do if "$@"; then return 0; fi; sleep 1; n=$((n+1)); done
+            return 1
+          }
+          fresh_station_ack() {
+            local cursor="$1" ip="$2" client_mac
+            client_mac=$(cat /sys/class/net/wlan1/address)
+            unicast "$client_mac" && [[ "$client_mac" != "$ap_mac" ]] || return 1
+            iw dev wlan0 station dump | awk -v mac="$client_mac" '$1=="Station" && $2==mac {seen++} END{exit seen!=1}' || return 1
+            tail -n "+$((cursor+1))" /run/wifiqa-dhcp.log |
+              awk -v ip="$ip" -v mac="$client_mac" '$2=="DHCPACK(wlan0)" && $3==ip && $4==mac {ok=1} END{exit !ok}'
+          }
+          stage=seat
+          ! id -nG wifiqa | tr ' ' '\n' | grep -Eq '^(root|sudo|wheel|adm)$'
+          ordinary_active() {
+            local sid flags
+            while read -r sid; do
+              flags=$(loginctl show-session "$sid" -p Name -p Seat -p Active -p Remote -p Type -p Class 2>/dev/null) || continue
+              if grep -Fxq Name=wifiqa <<<"$flags" && grep -Fxq Seat=seat0 <<<"$flags" && grep -Fxq Active=yes <<<"$flags" && grep -Fxq Remote=no <<<"$flags" && grep -Fxq Type=x11 <<<"$flags" && grep -Fxq Class=user <<<"$flags"; then return 0; fi
+            done < <(loginctl list-sessions --no-legend | awk '{print $1}')
+            return 1
+          }
+          safe_retry ordinary_active
+          echo BOOT2_ORDINARY_SEAT_ACTIVE
+          stage=association
+          address=$(safe_retry same_tuple)
+          [[ "$address" == "$(cat "$state/lease")" ]]
+          safe_retry fresh_station_ack 0 "$address"
+          [[ "$(sha256sum <"$profile" | cut -d' ' -f1)" == "$(cat "$state/profile.sha")" ]]
+          echo BOOT2_SAME_UUID_BSSID_IP_NEW_DHCP_PROFILE_UNCHANGED
+          stage=passed
+          BOOT2
+          chmod 0700 "$state/second-boot"
+          bash -n "$state/second-boot"
+          cat >/etc/systemd/system/ming-wifi-reboot-qa.service <<'UNIT'
+          [Unit]
+          Description=Disposable WiFi reboot test only
+          After=NetworkManager.service
+          Wants=NetworkManager.service
+          [Service]
+          Type=oneshot
+          ExecStart=/var/lib/ming-wifi-reboot-qa/second-boot
+          TimeoutStartSec=240
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
+          systemctl enable ming-wifi-reboot-qa.service
+          echo REFERENCE_BOOT2_ARMED
           GUEST
           chmod +x seed/user-data
           xorriso -as mkisofs -quiet -V cidata -J -r -o seed.iso seed
@@ -445,7 +634,7 @@ jobs:
           import collections,pathlib,re,sys
           def inspect(raw,rc):
               root="bootstrap packages_ready hwsim_loaded ap_starting ap_returned radio_identity profile_write profile_loading desktop_starting desktop_done initial_auto_connect ap_loss ap_restore root_readback_passed".split()
-              marks="REFERENCE_LXPOLKIT_PROCESS REFERENCE_NO_AUTH_SAVED_GATE_PASSED REFERENCE_ORDINARY_OWN_AUTOCONNECT_READY REFERENCE_INITIAL_AUTO_UUID_BSSID_IP_DHCP REFERENCE_AP_DOWN_LINK_IPV4_GONE REFERENCE_RESTORED_AUTO_SAME_TUPLE_FRESH_DHCP_PROFILE_UNCHANGED REFERENCE_EXIT=0".split()
+              marks="REFERENCE_LXPOLKIT_PROCESS REFERENCE_NO_AUTH_SAVED_GATE_PASSED REFERENCE_ORDINARY_OWN_AUTOCONNECT_READY REFERENCE_INITIAL_AUTO_UUID_BSSID_IP_DHCP REFERENCE_AP_DOWN_LINK_IPV4_GONE REFERENCE_RESTORED_AUTO_SAME_TUPLE_FRESH_DHCP_PROFILE_UNCHANGED REFERENCE_BOOT2_ARMED REFERENCE_EXIT=0".split()
               count=collections.Counter()
               ok=rc==0
               print("qemu_exit_zero="+("yes" if ok else "no"))
@@ -468,11 +657,26 @@ jobs:
               print("observed_at="+__import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat())
               sys.exit(0 if inspect(pathlib.Path(sys.argv[1]).read_bytes(),int(sys.argv[2])) else 1)
           COLLECTOR
+          rc=0
+          timeout 350 qemu-system-x86_64 -nodefaults -m 4096 -smp 2 -accel tcg,thread=multi -nic none -display none -vga none -device virtio-vga -monitor none -no-reboot \
+            -drive file=guest.qcow2,if=virtio,format=qcow2 -serial file:reboot.log || rc=$?
+          python3 - reboot.log "$rc" <<'REBOOT' | tee -a evidence/result.txt
+          import sys,re,pathlib,collections
+          data=pathlib.Path(sys.argv[1]).read_bytes().replace(b"\r\n",b"\n").split(b"\n")
+          lines=collections.Counter(data)
+          phase=[p for p in (b"entry",b"radio",b"seat",b"association",b"passed") if lines[b"BOOT2_STAGE="+p]]
+          print("boot2_stage="+(phase[0].decode() if len(phase)==1 else "unavailable"))
+          expected=(b"BOOT2_NEW_BOOT_ID_NO_OPTICAL_PAYLOAD_SAME",b"BOOT2_ORDINARY_SEAT_ACTIVE",b"BOOT2_SAME_UUID_BSSID_IP_NEW_DHCP_PROFILE_UNCHANGED",b"BOOT2_STAGE=passed",b"BOOT2_EXIT=0")
+          for m in expected: print(m.decode()+"="+("yes" if lines[m]==1 else "no"))
+          ok=sys.argv[2]=="0" and len(phase)==1 and all(lines[m]==1 for m in expected)
+          ok &= not any(k.startswith(b"BOOT2_EXIT=") and k!=b"BOOT2_EXIT=0" for k in lines)
+          sys.exit(0 if ok else 1)
+          REBOOT
       - name: Retain allowlisted evidence only
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: wifi-auto-reconnect-reference-evidence
+          name: wifi-reboot-reference-evidence
           path: |
             ${{ runner.temp }}/wifi-reference/evidence/result.txt
             ${{ runner.temp }}/wifi-reference/evidence/identity.txt
