@@ -427,19 +427,33 @@ jobs:
               tesseract "evidence/${f%.xwd}.png" "evidence/${f%.xwd}" -l chi_sim+eng --psm 11 2>/dev/null || true
             fi
           done
-          capture() {
-            ok=1
-            if [[ "$rc" == 0 ]]; then echo qemu_exit_zero=yes; else echo qemu_exit_zero=no; ok=0; fi
-            raw=guest.log
-            for phase in bootstrap packages_ready hwsim_loaded ap_starting profile_loading desktop_starting desktop_done root_readback_passed; do
-              if grep -Eq "(^|: )REFERENCE_ROOT_STAGE=${phase}$" "$raw"; then printf 'root_last_phase=%s\n' "$phase"; fi
-            done
-            for marker in REFERENCE_LXPOLKIT_PROCESS REFERENCE_NO_AUTH_SAVED_GATE_PASSED REFERENCE_EXACT_SAVED_RESPONSE_ACTIVATED REFERENCE_SAVED_OWN_UUID_BSSID_IPV4_MATCH REFERENCE_FRESH_DHCP_MATCH_AND_FIXTURE_UNCHANGED REFERENCE_EXIT=0; do
-              if grep -Eq "(^|: )${marker}$" "$raw"; then printf '%s=yes\n' "$marker"; else printf '%s=no\n' "$marker"; [[ "$marker" == REFERENCE_LXPOLKIT_PROCESS ]] || ok=0; fi
-            done
-            [[ "$ok" == 1 ]]
-          }
-          capture | tee evidence/result.txt
+          python3 - guest.log "$rc" <<'COLLECTOR' | tee evidence/result.txt
+          import collections,pathlib,re,sys
+          def inspect(raw,rc):
+              root="bootstrap packages_ready hwsim_loaded ap_starting profile_loading desktop_starting desktop_done root_readback_passed".split()
+              marks="REFERENCE_LXPOLKIT_PROCESS REFERENCE_NO_AUTH_SAVED_GATE_PASSED REFERENCE_EXACT_SAVED_RESPONSE_ACTIVATED REFERENCE_SAVED_OWN_UUID_BSSID_IPV4_MATCH REFERENCE_FRESH_DHCP_MATCH_AND_FIXTURE_UNCHANGED REFERENCE_EXIT=0".split()
+              count=collections.Counter()
+              ok=rc==0
+              print("qemu_exit_zero="+("yes" if ok else "no"))
+              kernel=cloud=False
+              for line in raw.replace(b"\r\n",b"\n").split(b"\n"):
+                  t=line.decode("utf-8","replace")
+                  kernel |= bool(re.match(r"^(?:\[\s*[0-9.]+\]\s*)?Linux version ",t))
+                  cloud |= bool(re.match(r"^(?:\[\s*[0-9.]+\]\s*)?cloud-init\[[0-9]+\]: ",t))
+                  m=re.fullmatch(r"(?:(?:\[\s*[0-9]+(?:\.[0-9]+)?\]\s*)?cloud-init\[[0-9]+\]: )?(REFERENCE_[A-Z0-9_=a-z]+)",t)
+                  if m:count[m[1]]+=1
+              print("guest_console="+("cloud-init" if cloud else "kernel" if kernel else "unclassified" if raw else "empty"))
+              phases=[p for p in root if count["REFERENCE_ROOT_STAGE="+p]]
+              print("root_last_phase="+(phases[0] if len(phases)==1 and count["REFERENCE_ROOT_STAGE="+phases[0]]==1 else "ambiguous" if phases else "none"))
+              for m in marks:
+                  good=count[m]==1
+                  print(m+"="+("yes" if good else "duplicate" if count[m]>1 else "no"))
+                  if m!=marks[0]: ok &= good
+              return ok and not any(k.startswith('REFERENCE_EXIT=') and k!='REFERENCE_EXIT=0' for k in count)
+          if __name__=="__main__":
+              print("observed_at="+__import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat())
+              sys.exit(0 if inspect(pathlib.Path(sys.argv[1]).read_bytes(),int(sys.argv[2])) else 1)
+          COLLECTOR
       - name: Retain allowlisted evidence only
         if: always()
         uses: actions/upload-artifact@v4
