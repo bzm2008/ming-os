@@ -17,14 +17,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 1
+          fetch-depth: 3
       - name: Confirm the candidate checkout and local tools
         shell: bash
         run: |
           set -Eeuo pipefail
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           git diff --exit-code
-          [[ "$(git rev-parse HEAD^)" == 828d42d763880ab026bbf9f1e807115ea40a04f8 ]]
+          [[ "$(git rev-parse HEAD^)" == 36561872b5ba0f41aa206c2970c4ef8beddf9e90 ]]
+          [[ "$(git rev-parse HEAD^^)" == 828d42d763880ab026bbf9f1e807115ea40a04f8 ]]
           git diff --exit-code "828d42d763880ab026bbf9f1e807115ea40a04f8" -- modules/01_base.sh
           printf '%s  %s\n' '57a9904915b0c67770493b55e627e9e5a47c9c77395c750fb8ed7b5b53c585a8' 'tools/qa/ming-identity-timing.patch' | sha256sum --check --strict
           git apply --check 'tools/qa/ming-identity-timing.patch'
