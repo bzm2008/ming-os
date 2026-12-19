@@ -1,90 +1,77 @@
-name: Paused QEMU read-only dummy SCSI transport smoke
+name: WiFi-only candidate ISO and packed hashes
 on:
   push:
     branches: [qa/ming-wifi-p0/20261216]
     paths: [.github/workflows/wifi-p0-native-reference.yml]
-permissions: {}
+permissions:
+  contents: read
 jobs:
-  qmp-dummy:
+  candidate:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 50
     steps:
-      - name: Install Ubuntu archive QEMU package on isolated CI runner
-        shell: bash
+      - uses: actions/checkout@v4
+        with: {path: qa, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {path: source, ref: 2c393576f5205f81fb2f29310e5f079785cc0e4b, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {path: harness, ref: 4cc07625e2aefdafba3044ff09b9d2f425234af0, persist-credentials: false}
+      - name: Apply only pinned patches and compile exact source
+        run: |
+          set -euo pipefail
+          cd source
+          old="$GITHUB_WORKSPACE/qa/qa/patches/wifi-p0.patch"
+          new="$GITHUB_WORKSPACE/qa/qa/patches/wifi-native-libnm-v3.patch"
+          printf '%s  %s\n' 6eeca67f3ca28dfd95dad84d5c4f337f8d3dd8e03f4a5c42226eec33279502b1 "$old" f1ab1b4a68578b2791af8196cf0d5dd97d7feb86e43025f1cf4ea60db9714404 "$new" | sha256sum -c
+          git apply --check "$old"
+          git apply "$old"
+          diff -u <(printf '%s\n' assets/ming-device-control.py assets/ming-settings.py modules/01_base.sh) <(git apply --numstat "$new" | cut -f3)
+          git apply --check "$new"
+          git apply "$new"
+          PYTHONPYCACHEPREFIX="$RUNNER_TEMP/pyc" python3 -m py_compile assets/ming-device-control.py assets/ming-settings.py
+          bash -n modules/01_base.sh
+      - name: Build nonrelease fast-test ISO
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/wifi-candidate"
+          mkdir -p "$out"
+          sudo docker run --rm --privileged -v "$GITHUB_WORKSPACE/source:/source" -v "$out:/qa-output" -w /source -e MING_OUTPUT_DIR=/qa-output -e MING_SKIP_XIAHAI=1 -e MING_CLEAN_ISO_WORKDIR=1 -e NODE_OPTIONS=--max-old-space-size=1536 debian:13-slim bash -Eeu -o pipefail -c '
+             export LC_ALL=C DEBIAN_FRONTEND=noninteractive
+             apt-get update
+             apt-get install -y --no-install-recommends git ca-certificates python3 util-linux mount
+             git config --global --add safe.directory /source
+             bash build_onion_os.sh --profile fast-test --fresh
+          '
+          cd "$out"
+          sha256sum -c --strict SHA256SUMS
+      - name: Verify compiled bytes and GI packaging before exposing ISO
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86
-      - name: Test dummy files with paused QEMU only
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          #!/usr/bin/python3
-          """No guest boot, input, secrets, real media, network, product or output artifacts."""
-          import json, os, socket, subprocess, tempfile, time
-          from pathlib import Path
-          
-          def main():
-              with tempfile.TemporaryDirectory(prefix="ming-qmp-dummy-") as tmp:
-                  p=Path(tmp)
-                  with (p/"blank.raw").open("wb") as f: f.truncate(16*1024*1024)
-                  with (p/"data.raw").open("wb") as f: f.truncate(8*1024*1024)
-                  before=(p/"data.raw").read_bytes()
-                  q=subprocess.Popen(["qemu-system-x86_64","-machine","q35,accel=tcg","-m","128",
-                      "-nodefaults","-S","-nic","none","-display","none","-serial","none","-monitor","none",
-                      "-no-reboot","-qmp",f"unix:{p/'qmp.sock'},server=on,wait=off",
-                      "-device","virtio-scsi-pci,id=fixture-scsi",
-                      "-drive",f"if=none,format=raw,id=blank,file={p/'blank.raw'}",
-                      "-device","virtio-blk-pci,drive=blank"],
-                      stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
-                  try:
-                      sock=socket.socket(socket.AF_UNIX)
-                      sock.settimeout(5)
-                      for i in range(40):
-                          try: sock.connect(str(p/"qmp.sock")); break
-                          except (FileNotFoundError,ConnectionRefusedError):
-                              if q.poll() is not None: raise RuntimeError("QEMU_START_FAILED")
-                              time.sleep(.1)
-                      else: raise RuntimeError("QMP_START_TIMEOUT")
-                      with sock, sock.makefile("rwb") as io:
-                          assert "QMP" in json.loads(io.readline())
-                          events=[]
-                          def call(op,**arguments):
-                              io.write(json.dumps({"execute":op,"arguments":arguments}).encode()+b"\n")
-                              io.flush()
-                              while True:
-                                  r=json.loads(io.readline())
-                                  if "event" in r: events.append(r); continue
-                                  if "error" in r: raise RuntimeError((op,r["error"]["class"]))
-                                  return r["return"]
-                          def profile():
-                              return [row["inserted"] for row in call("query-block") if row.get("inserted")]
-                          call("qmp_capabilities")
-                          assert call("query-status")["running"] is False and len(profile())==1
-                          call("blockdev-add",driver="raw",**{"node-name":"fixture-data","read-only":True},
-                                file={"driver":"file","filename":str(p/"data.raw"),"read-only":True})
-                          call("device_add",driver="scsi-hd",bus="fixture-scsi.0",
-                                id="fixture-dev",drive="fixture-data",serial="MINGWIFIQA")
-                          active=profile()
-                          matching=[r for r in active if r.get("node-name")=="fixture-data" and r.get("ro") is True]
-                          assert len(active)==2 and len(matching)==1
-                          call("device_del",id="fixture-dev")
-                          deadline=time.monotonic()+12
-                          while time.monotonic()<deadline:
-                              assert call("query-status")["running"] is False
-                              if any(e.get("event")=="DEVICE_DELETED" and e.get("data",{}).get("device")=="fixture-dev" for e in events):
-                                  break
-                              time.sleep(.2)
-                          else: raise RuntimeError("EXACT_DUMMY_DEVICE_DEL_EVENT_NOT_SEEN")
-                          call("blockdev-del",**{"node-name":"fixture-data"})
-                          assert len(profile())==1
-                          assert (p/"data.raw").read_bytes()==before
-                          print("PASS QMP dummy read-only nonboot device add/del while paused")
-                  finally:
-                      if q.poll() is None: q.terminate()
-                      try:q.communicate(timeout=5)
-                      except subprocess.TimeoutExpired:
-                          q.kill(); q.communicate()
-          if __name__=="__main__":main()
-          PY
+          sudo apt-get install -y --no-install-recommends xorriso squashfs-tools
+          out="$RUNNER_TEMP/wifi-candidate"
+          mapfile -t img < <(find "$out" -maxdepth 1 -name '*fast-test.iso' -type f)
+          [ "${#img[@]}" -eq 1 ]
+          iso="${img[0]}"
+          offset=$(xorriso -indev "$iso" -find /live/filesystem.squashfs -exec report_lba -- 2>/dev/null | sed -nE 's/^File data lba: *0 *, *([0-9]+) *,.*$/\1/p')
+          [[ "$offset" =~ ^[0-9]+$ ]]
+          offset=$((offset * 2048))
+          {
+            printf 'base=%s\nworkflow_commit=%s\npatch_sha256=%s\n' 2c393576f5205f81fb2f29310e5f079785cc0e4b "$GITHUB_SHA" f1ab1b4a68578b2791af8196cf0d5dd97d7feb86e43025f1cf4ea60db9714404
+            for pair in usr/local/bin/ming-settings:ming-settings.py usr/local/bin/ming-device-control:ming-device-control.py usr/local/lib/ming-os/ming-device-control.py:ming-device-control.py; do
+              unsquashfs -offset "$offset" -cat "$iso" "${pair%%:*}" | cmp - "source/assets/${pair#*:}"
+              sha256sum "source/assets/${pair#*:}"
+            done
+            unsquashfs -offset "$offset" -cat "$iso" var/lib/dpkg/status | awk 'BEGIN{RS=""} /(^|\n)Package: gir1[.]2-nm-1[.]0(\n|$)/ && /Status: install ok installed/ {p=1} END{exit !p}'
+            unsquashfs -offset "$offset" -cat "$iso" usr/lib/x86_64-linux-gnu/girepository-1.0/NM-1.0.typelib | sha256sum
+          } | tee "$out/WIFI-CANDIDATE.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wifi-only-candidate-nonrelease
+          path: |
+            ${{ runner.temp }}/wifi-candidate/*fast-test.iso
+            ${{ runner.temp }}/wifi-candidate/SHA256SUMS
+            ${{ runner.temp }}/wifi-candidate/WIFI-CANDIDATE.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
