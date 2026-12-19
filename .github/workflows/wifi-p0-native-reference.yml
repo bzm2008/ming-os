@@ -1,71 +1,436 @@
-name: Retained WiFi candidate offline install to first-run only
+name: Retained WiFi payload saved-only native reference
 on:
   push:
     branches: [qa/ming-wifi-p0/20261216]
     paths: [.github/workflows/wifi-p0-native-reference.yml]
-permissions: {contents: read, actions: read}
+permissions:
+  contents: read
+  actions: read
 jobs:
-  replay:
+  reference:
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
-        with: {ref: 4cc07625e2aefdafba3044ff09b9d2f425234af0, persist-credentials: false}
-      - name: Assert retained artifact identity
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify retained artifact metadata
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh api repos/bzm2008/ming-os/actions/artifacts/17286875895 | jq -e '.id==17286875895 and .workflow_run.id==50431121268 and .expired==false and .name=="wifi-only-candidate-nonrelease" and .digest=="sha256:57a1c747c0aaac6c271be4d90d3c488447e5ed38cf299606ba2833d642360263"' >/dev/null
+        run: gh api repos/bzm2008/ming-os/actions/artifacts/17286875895 | jq -e '.id==17286875895 and .workflow_run.id==50431121268 and .expired==false and .digest=="sha256:57a1c747c0aaac6c271be4d90d3c488447e5ed38cf299606ba2833d642360263"'
       - uses: actions/download-artifact@v4
         with:
           name: wifi-only-candidate-nonrelease
           run-id: 50431121268
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/wifi-retained
-      - name: Verify ISO and execute stopped-before-input offline runner
-        env:
-          MING_STORE_QA_ONLINE: '0'
-          MING_STORE_QA_INSTALL_SECONDS: '3900'
+      - name: Run isolated 4 GiB Debian reference, not candidate ISO
+        shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
           pkg="$RUNNER_TEMP/wifi-retained"
           (cd "$pkg"; sha256sum --check --strict SHA256SUMS)
+          grep -Fx 'patch_sha256=f1ab1b4a68578b2791af8196cf0d5dd97d7feb86e43025f1cf4ea60db9714404' "$pkg/WIFI-CANDIDATE.txt"
+          grep -Fx 'workflow_commit=171799e62d5e4deef1a4d4fb4fb7a1560a8a67b0' "$pkg/WIFI-CANDIDATE.txt"
           iso="$pkg/ming-os-26.4.2-home-amd64-rc4-fast-test.iso"
-          test -s "$iso"
-          source=tools/qa/ming-store-backed-overlay-pinned.sh
-          test "$(git hash-object "$source")" = 21f077fb0a49a440248322e39c264064a7039182
-          runner="$RUNNER_TEMP/first-run-only.sh"
-          python3 - "$source" "$runner" <<'PY'
-          from pathlib import Path
-          import re,sys
-          p=Path(sys.argv[1]).read_text()
-          marker="printf '%s\\n' 'DISK_ONLY_SESSION_SCREEN_CAPTURED'"
-          assert p.count(marker)==1
-          p=p.split(marker)[0]+marker+"\nstop_guest\n"
-          p,n=re.subn(r'# This workflow prepares exactly one visible QA tile[\s\S]*?(?=launch_guest installed c\n)', '', p)
-          assert n==1
-          p,n=re.subn(r'        elif verb == "secret":\n[\s\S]*?(?=        elif verb == "blockstats":)', '', p)
-          assert n==1
-          p,n=re.subn(re.escape('欢迎使用 *Ming OS|开始设置|应用商店|欢迎回来|创建用户|用户账户|设置账户|显示名称|用户登录'), '欢迎使用 *Ming OS|创建用户|设置账户|显示名称',p)
-          assert n==1
-          assert not any(x in p for x in ('guestfish','finish_first_run','qmp secret','chfn','admin-first','open_store_on_installed_desktop'))
-          Path(sys.argv[2]).write_text(p)
+          work="$RUNNER_TEMP/wifi-reference"
+          mkdir -p "$work"/{evidence,source/assets,seed/packs,seed/probe}
+          sudo apt-get -q update
+          sudo apt-get -qy install xorriso squashfs-tools
+          lba=$(xorriso -indev "$iso" -find /live/filesystem.squashfs -exec report_lba -- 2>/dev/null | sed -nE 's/^File data lba: *0 *, *([0-9]+) *,.*$/\1/p')
+          [[ "$lba" =~ ^[0-9]+$ ]]
+          for pair in usr/local/bin/ming-settings:ming-settings.py usr/local/lib/ming-os/ming-device-control.py:ming-device-control.py usr/local/lib/ming-os/ming_argparse.py:ming_argparse.py usr/local/lib/ming-os/ming-ui-tokens.py:ming-ui-tokens.py; do
+            unsquashfs -offset "$((2048*lba))" -cat "$iso" "${pair%%:*}" >"$work/seed/probe/${pair#*:}"
+            test -s "$work/seed/probe/${pair#*:}"
+          done
+          for f in ming-settings.py ming-device-control.py; do
+            sha=$(sha256sum "$work/seed/probe/$f" | cut -d' ' -f1)
+            grep -Fx "$sha  source/assets/$f" "$pkg/WIFI-CANDIDATE.txt"
+          done
+          python3 -m py_compile "$work/seed/probe/"*.py
+          rm -rf "$work/seed/probe/__pycache__"
+          printf '%s\n' 'Exact WiFi ISO Settings/controller in Debian reference; not candidate boot.' >"$work/evidence/identity.txt"
+          sudo apt-get -q update
+          sudo apt-get -qy install --no-install-recommends qemu-system-x86 qemu-utils xorriso imagemagick tesseract-ocr tesseract-ocr-chi-sim
+          deps='network-manager gir1.2-nm-1.0 hostapd wpasupplicant iw dnsmasq-base iproute2 gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth python3-gi fonts-noto-cjk dbus-x11 python3-pyatspi at-spi2-core x11-apps xdotool rfkill openbox imagemagick x11-utils tesseract-ocr tesseract-ocr-chi-sim lightdm lightdm-gtk-greeter xfce4-session xfwm4 lxpolkit xserver-xorg-core xserver-xorg-video-all x11-xserver-utils libpam-systemd'
+          docker run --rm -e deps="$deps" -v "$work/seed/packs:/packs" debian:13-slim bash -euc '
+            apt-get -q update
+            apt-get -qy install --no-install-recommends dpkg-dev
+            touch /tmp/empty
+            apt-get -o Dir::State::status=/tmp/empty -y --download-only --no-install-recommends install $deps
+            cp /var/cache/apt/archives/*.deb /packs/
+            cd /packs
+            dpkg-scanpackages --multiversion . /dev/null | gzip -n >Packages.gz
+          '
+          cd "$work"
+          url=https://cloud.debian.org/images/cloud/trixie/latest
+          curl -fsSLo sums "$url/SHA512SUMS"
+          grep -E ' [*]?debian-13-generic-amd64\.qcow2$' sums >image.sha512
+          [[ "$(wc -l <image.sha512)" == 1 ]]
+          curl -fsSLO "$url/debian-13-generic-amd64.qcow2"
+          sha512sum -c --strict image.sha512
+          cat image.sha512 >>evidence/identity.txt
+          printf 'instance-id: wifi-ref-native\nlocal-hostname: wifi-ref\n' >seed/meta-data
+          printf 'version: 2\nethernets: {}\n' >seed/network-config
+          printf '%s\n' "$deps" >seed/probe/deps
+          cat >seed/probe/ui.py <<'PY'
+          import pathlib,pyatspi,subprocess as sp,time,re,shutil,csv,json,hashlib
+          out=pathlib.Path('/var/tmp/wifi-ref')
+          out.mkdir(exist_ok=True)
+          def save(n,xid=None):
+              time.sleep(2)
+              f=out/(n+'.xwd')
+              sp.run(['xwd',*(['-id',xid] if xid else ['-root']),'-silent','-out',str(f)],check=True)
+              with f.open('rb') as src, open('/dev/virtio-ports/frame.'+n,'wb') as dst:
+                  shutil.copyfileobj(src,dst)
+              print('REF_FRAME',n,flush=True)
+              return f
+          def all_nodes(p,depth=0):
+              if depth>25:return
+              yield p
+              for i in range(p.childCount):
+                  try:
+                      c=p.getChildAtIndex(i)
+                      if c:yield from all_nodes(c,depth+1)
+                  except Exception:pass
+          def find(pred,seconds=60):
+              until=time.monotonic()+seconds
+              while time.monotonic()<until:
+                  for n in all_nodes(pyatspi.Registry.getDesktop(0)):
+                      try:
+                          if pred(n):return n
+                      except Exception:pass
+                  time.sleep(1)
+              raise RuntimeError('Expected native GTK control not found')
+          def button(n,label):return n.name.strip()==label and n.getRoleName() in ('push button','button')
+          def invoke(n):
+              a=n.queryAction()
+              assert a.nActions and a.doAction(0)
+          def keyboard(*args):
+              sp.run(['xdotool',*args],check=True,timeout=10)
+          def show(n):
+              for _ in range(25):
+                  r=n.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+                  if 80<r.y<740 and n.getState().contains(pyatspi.STATE_SHOWING):return
+                  keyboard('mousemove','675','660','click','5')
+                  time.sleep(.2)
+          import os,sys
+          def safe_exception(kind,error,tb):
+              last=tb
+              while last and last.tb_next:last=last.tb_next
+              print('REFERENCE_EXCEPTION',kind.__name__,'line',last.tb_lineno if last else 0,'errno',getattr(error,'errno',None),'rc',getattr(error,'returncode',None),flush=True)
+          sys.excepthook=safe_exception
+          NM='/usr/bin/nmcli'; IW='/usr/sbin/iw'; IP='/usr/bin/ip'
+          for tool in (NM,IW,IP):
+              assert os.access(tool, os.X_OK),'Independent readback tool unavailable'
+          print('REFERENCE_READBACK_EXECUTABLES_OK','bare_iw='+str(shutil.which('iw') is not None),flush=True)
+          sid=os.environ.get('XDG_SESSION_ID','')
+          assert sid,'LightDM PAM did not open a logind session'
+          seat=sp.check_output(['loginctl','show-session',sid,'-p','Active','-p','Remote','-p','Seat','-p','Type','-p','Class'],text=True)
+          print('REFERENCE_LOGIND',seat.replace('\n',' '),flush=True)
+          assert all(x in seat for x in ('Active=yes','Remote=no','Seat=seat0','Type=x11','Class=user')),'Not a native active local graphical session'
+          for _ in range(25):
+              if sp.run(['pgrep','-u',str(os.getuid()),'-x','lxpolkit'],stdout=sp.DEVNULL).returncode==0:break
+              time.sleep(1)
+          else:raise RuntimeError('Stock lxpolkit autostart absent')
+          print('REFERENCE_LXPOLKIT_PROCESS',flush=True)
+          def ocr(f):
+              png=sp.check_output(['convert',str(f),'png:-'])
+              s=sp.check_output(['tesseract','stdin','stdout','-l','chi_sim+eng','--psm','11','tsv'],input=png,stderr=sp.DEVNULL).decode()
+              rows=list(csv.DictReader(s.splitlines(),delimiter='\t'))
+              return rows,''.join(r.get('text','') for r in rows).replace(' ','').lower()
+          def center(r):
+              return int(r['left'])+int(r['width'])//2,int(r['top'])+int(r['height'])//2
+          def events():
+              p=pathlib.Path.home()/'.local/state/ming-os/wifi-connect.jsonl'
+              if not p.exists():return []
+              seen=[]
+              for line in p.read_text().splitlines():
+                  try:
+                      a=json.loads(line)
+                      e=a.get('event','')
+                      code=a.get('reason_code','')
+                      if re.fullmatch('[a-z_]{1,40}',e) and (not code or re.fullmatch('[A-Z0-9_]{1,64}',code)):
+                          seen.append((e,code))
+                  except (ValueError,TypeError):pass
+              return seen
+          def diag():
+              print('REFERENCE_UI_EVENTS',events(),flush=True)
+              for name,args in (
+                  ('NM',[NM,'-t','-f','DEVICE,TYPE,STATE,CONNECTION','device','status']),
+                  ('PERMISSIONS',[NM,'general','permissions']),
+                  ('IW',[IW,'dev','wlan1','link']),
+                  ('IP',[IP,'-4','addr','show','wlan1'])):
+                  p=sp.run(args,text=True,capture_output=True,timeout=6)
+                  keep=p.stdout.splitlines()
+                  if name=='PERMISSIONS':keep=[line for line in keep if 'wifi' in line or 'network-control' in line or 'modify.system' in line]
+                  print('REFERENCE_DIAG_'+name,' | '.join(keep),flush=True)
+          gate=out/'saved-no-auth-gate'
+          gate_proc=sp.Popen(['/usr/bin/python3','/opt/wifiqa/gate.py',str(gate)])
+          try:
+              g=find(lambda n: button(n,'使用已保存配置') and n.getState().contains(pyatspi.STATE_SHOWING),30)
+              invoke(g)
+              for _ in range(30):
+                  if gate.exists():break
+                  time.sleep(.2)
+              assert gate.read_text().strip()=='EXACT_SAVED_RESPONSE_DISPATCHED_NO_SECRET'
+              print('REFERENCE_NO_AUTH_SAVED_GATE_PASSED',flush=True)
+          finally:
+              gate_proc.terminate()
+              gate_proc.wait(timeout=5)
+          scan=find(lambda n:button(n,'扫描并显示可用网络'),80)
+          show(scan);save('scan');invoke(scan)
+          ssid=find(lambda n:n.name.strip()=='MingWifiQA')
+          show(ssid);scan_img=save('ssid')
+          rows,t=ocr(scan_img)
+          ss=[center(r) for r in rows if r.get('text','').lower()=='mingwifiqa']
+          assert len(ss)==1 and '可用网络' in t,'Visible test SSID not uniquely read'
+          sx,sy=ss[0]
+          bs=[center(r) for r in rows if r.get('text','')=='连接']
+          bs=[(x,y) for x,y in bs if x>sx+120 and abs(y-sy)<50]
+          assert len(bs)==1 and 0<bs[0][0]<1280 and 0<bs[0][1]<800,bs
+          print('REFERENCE_VISIBLE_ROW_CONNECT',bs[0],flush=True)
+          keyboard('mousemove',str(bs[0][0]),str(bs[0][1]),'click','1')
+          title=find(lambda n:'连接到 MingWifiQA' in n.name)
+          # Require a unique real accessibility response; no keyboard or PSK input.
+          def saved_button(title):
+              node=title
+              for _ in range(5):
+                  hits=[n for n in all_nodes(node) if button(n,'使用已保存配置')
+                    and n.getState().contains(pyatspi.STATE_SHOWING)]
+                  if len(hits)==1:
+                      return hits[0]
+                  node=node.parent
+              raise RuntimeError('Exact native Saved response not exposed')
+          save('dialog')
+          selection=saved_button(title)
+          assert selection.queryAction().nActions==1
+          initial=sp.check_output([NM,'-t','-f','UUID,DEVICE','connection','show','--active'],text=True,timeout=8)
+          assert not any(x.endswith(':wlan1') for x in initial.splitlines())
+          configured='392877e5-7487-44ed-b63b-b84d5d6ad760'
+          acl=sp.check_output([NM,'-g','connection.permissions','connection','show','uuid',configured],text=True,timeout=8).strip().replace('\:',':')
+          assert re.fullmatch(r'user:wifiqa:?',acl)
+          invoke(selection)
+          print('REFERENCE_EXACT_SAVED_RESPONSE_ACTIVATED',flush=True)
+          for _ in range(45):
+              active=sp.check_output([NM,'-t','-f','UUID,DEVICE','connection','show','--active'],text=True,timeout=8).splitlines()
+              link=sp.check_output([IW,'dev','wlan1','link'],text=True,timeout=8)
+              ip=sp.check_output([IP,'-4','-o','addr','show','dev','wlan1','scope','global'],text=True,timeout=8)
+              addr=re.search(r'\binet (10\.77\.8\.(?:1[0-9]|20))/24\b',ip)
+              if ([x for x in active if x.endswith(':wlan1')]==[configured+':wlan1']
+                    and re.search(r'^Connected to 02:00:00:00:00:00\b',link)
+                    and 'SSID: MingWifiQA' in link and addr):
+                  (out/'saved-ip').write_text(addr[1]+'\n')
+                  print('REFERENCE_SAVED_OWN_UUID_BSSID_IPV4_MATCH',flush=True)
+                  break
+              time.sleep(1)
+          else:
+              raise RuntimeError('Exact saved activation not observed; no authorization entered')
           PY
-          bash -n "$runner"
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils imagemagick tesseract-ocr tesseract-ocr-chi-sim
-          out="$RUNNER_TEMP/wifi-first-run"
-          bash "$runner" "$iso" "$RUNNER_TEMP/wifi-fresh.qcow2" "$out" | tee "$RUNNER_TEMP/checkpoints.log"
-          grep -Fx INSTALLER_COMPLETION_SCREEN_CAPTURED "$RUNNER_TEMP/checkpoints.log"
-          grep -Fx DISK_ONLY_SESSION_SCREEN_CAPTURED "$RUNNER_TEMP/checkpoints.log"
-          grep -Fx 'one qcow2 disk; no optical media inserted' "$out/installed-media.txt"
-          test -s "$out/installed-boot.png"
-      - uses: actions/upload-artifact@v4
+          cat >seed/probe/gate.py <<'GATE'
+          import ast, pathlib
+          import gi
+          gi.require_version('Adw','1')
+          gi.require_version('Gtk','4.0')
+          from gi.repository import Adw, Gtk
+          # Caller loads this as unprivileged inside a dedicated dbus-run-session.
+          def build_probe(source, output):
+              parsed=ast.parse(pathlib.Path(source).read_bytes())
+              methods=[n for n in ast.walk(parsed) if isinstance(n,ast.FunctionDef) and n.name=="on_wifi_connect"]
+              assert len(methods)==1
+              commands=[]
+              def capture(argv, **kw):
+                  assert argv[-1]=="--use-saved" and "--password-stdin" not in argv
+                  commands.append(argv)
+                  assert len(commands)==1
+                  pathlib.Path(output).write_text("EXACT_SAVED_RESPONSE_DISPATCHED_NO_SECRET\n")
+              ns=dict(Adw=Adw,Gtk=Gtk,write_wifi_connect_event=lambda *args:None,
+                  wifi_connect_command=lambda net_id,ifname,with_secret: ["qa-record",net_id,ifname] +
+                      (["--password-stdin"] if with_secret else []), run_capture_async=capture,
+                  run_capture_stdin_async=lambda *a,**k: (_ for _ in ()).throw(AssertionError("stdin unexpected")))
+              exec(compile(ast.Module(body=methods,type_ignores=[]),source,"exec"),ns)
+              return ns["on_wifi_connect"]
+          import sys,json
+          from types import SimpleNamespace
+          gi.require_version("Adw","1")
+          from gi.repository import GLib
+          app=Adw.Application(application_id="org.ming.qa.NoAuthSavedGate")
+          def run(app):
+              win=Adw.ApplicationWindow(application=app,title="QA exact Saved gate")
+              win.wifi_connect_state=SimpleNamespace(begin=lambda:1)
+              win.apply_wifi_connect_result=lambda *args:None
+              win.present()
+              fn=build_probe("/opt/wifiqa/ming-settings.py",sys.argv[1])
+              def launch():
+                  fn(win,None,dict(ssid="MingNoAuthGate",ifname="wlan1",network_id="fixture",security="WPA2"))
+                  return GLib.SOURCE_REMOVE
+              GLib.idle_add(launch)
+          app.connect("activate",run)
+          app.run([])
+          GATE
+          cat >seed/user-data <<'GUEST'
+          #!/bin/bash
+          set -Eeuo pipefail
+          export PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
+          trap 'rc=$?; echo "REFERENCE_EXIT=$rc"; sync; poweroff -f' EXIT
+          mkdir -p /mnt/wifi /opt/wifiqa /usr/local/lib/ming-os
+          mount -o ro -L cidata /mnt/wifi
+          cp /mnt/wifi/probe/* /opt/wifiqa/
+          install -m 755 /opt/wifiqa/ming-device-control.py /usr/local/bin/ming-device-control
+          install -m 644 /opt/wifiqa/ming_argparse.py /usr/local/bin/
+          install -m 644 /opt/wifiqa/{ming-device-control.py,ming_argparse.py,ming-ui-tokens.py} /usr/local/lib/ming-os/
+          echo 'deb [trusted=yes] file:/mnt/wifi/packs ./' >/tmp/ming-qa.list
+          opts=(-o Dir::Etc::sourcelist=/tmp/ming-qa.list -o Dir::Etc::sourceparts=- -o Acquire::Languages=none)
+          apt-get "${opts[@]}" -qq update
+          read -ra deps </opt/wifiqa/deps
+          apt-get "${opts[@]}" -qy --no-install-recommends install "${deps[@]}"
+          useradd --create-home --shell /bin/bash wifiqa
+          # Valid randomly generated disposable account; not printed or retained.
+          printf 'wifiqa:%s\n' "$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')" | chpasswd
+          modprobe virtio_console
+          for p in /dev/virtio-ports/frame.*; do chgrp wifiqa "$(readlink -f "$p")"; chmod g+w "$(readlink -f "$p")"; done
+          echo "REFERENCE_KERNEL $(uname -r)"
+          modprobe mac80211_hwsim radios=2
+          modprobe ccm
+          systemctl start NetworkManager wpa_supplicant
+          for i in {1..15}; do [[ -e /sys/class/net/wlan0 && -e /sys/class/net/wlan1 ]] && break; sleep 1; done
+          nmcli radio wifi on
+          nmcli device set wlan0 managed no
+          ip address add 10.77.8.1/24 dev wlan0
+          cat >/run/wifiqa-ap.conf <<'AP'
+          interface=wlan0
+          driver=nl80211
+          ssid=MingWifiQA
+          hw_mode=g
+          channel=6
+          wpa=2
+          wpa_key_mgmt=WPA-PSK
+          rsn_pairwise=CCMP
+          wpa_passphrase=synthetic-fixture-only
+          AP
+          hostapd -B /run/wifiqa-ap.conf
+          dnsmasq --no-daemon --interface=wlan0 --bind-interfaces --dhcp-range=10.77.8.10,10.77.8.20,255.255.255.0,1h --port=0 >/run/wifiqa-dhcp.log 2>&1 &
+          profile=/etc/NetworkManager/system-connections/MING-QA-OWN.nmconnection
+          [[ "$(cat /sys/class/net/wlan0/address)" == 02:00:00:00:00:00 ]]
+          [[ "$(cat /sys/class/net/wlan1/address)" == 02:00:00:00:01:00 ]]
+          install -m 0600 /dev/stdin "$profile" <<'PROFILE'
+          [connection]
+          id=MING-QA-OWN
+          uuid=392877e5-7487-44ed-b63b-b84d5d6ad760
+          type=wifi
+          interface-name=wlan1
+          autoconnect=false
+          permissions=user:wifiqa:;
+          [wifi]
+          mode=infrastructure
+          ssid=MingWifiQA
+          [wifi-security]
+          key-mgmt=wpa-psk
+          psk=synthetic-fixture-only
+          [ipv4]
+          method=auto
+          [ipv6]
+          method=disabled
+          PROFILE
+          nmcli connection load "$profile" >/dev/null
+          profile_before=$(sha256sum <"$profile")
+          for _ in {1..10}; do [[ -f /run/wifiqa-dhcp.log ]] && break; sleep 1; done
+          [[ -f /run/wifiqa-dhcp.log ]]
+          start=$(awk 'END{print NR+0}' /run/wifiqa-dhcp.log)
+          systemctl stop lightdm || true
+          install -d -m 755 /etc/lightdm/lightdm.conf.d /home/wifiqa/.config/autostart
+          cat >/etc/lightdm/lightdm.conf.d/90-wifi-reference.conf <<'DM'
+          [Seat:*]
+          greeter-session=lightdm-gtk-greeter
+          user-session=xfce
+          autologin-user=wifiqa
+          autologin-user-timeout=0
+          autologin-session=xfce
+          DM
+          # Same desktop autostart design as candidate: remove Debian XFCE
+          # exclusion for the existing stock agent. No Polkit rule is changed.
+          cat >/home/wifiqa/.config/autostart/lxpolkit.desktop <<'POLKIT'
+          [Desktop Entry]
+          Type=Application
+          Name=Polkit Authentication Agent
+          Exec=lxpolkit
+          NotShowIn=GNOME;KDE;MATE;LXQt;Unity;X-Cinnamon;
+          Hidden=false
+          NoDisplay=true
+          POLKIT
+          cat >/home/wifiqa/.config/autostart/ming-wifi-test.desktop <<'UI'
+          [Desktop Entry]
+          Type=Application
+          Name=Offline native Wi-Fi QA
+          Exec=/opt/wifiqa/start-native-test
+          Hidden=false
+          UI
+          cat >/opt/wifiqa/start-native-test <<'SESSION'
+          #!/bin/bash
+          set -Eeuo pipefail
+          export GTK_A11Y=atspi GSK_RENDERER=cairo LC_ALL=C.UTF-8
+          out=/var/tmp/wifi-ref
+          mkdir -p "$out"
+          exec >>"$out/session.log" 2>&1
+          trap 'r=$?; echo "$r" >"$out/session.exit"' EXIT
+          d=$(xrandr | awk '$2=="connected"{print $1;exit}')
+          [[ -n "$d" ]]
+          xrandr --output "$d" --mode 1280x800
+          /usr/bin/python3 /opt/wifiqa/ming-settings.py --page network >/var/tmp/wifi-ref/settings.log 2>&1 &
+          /usr/bin/python3 /opt/wifiqa/ui.py
+          SESSION
+          chmod 755 /opt/wifiqa/start-native-test
+          chown -R wifiqa:wifiqa /home/wifiqa/.config
+          systemctl start lightdm
+          limit=$((SECONDS+320))
+          while [[ ! -r /var/tmp/wifi-ref/session.exit ]] && ((SECONDS<limit)); do sleep 3; done
+          echo REFERENCE_SESSIONS
+          loginctl list-sessions --no-legend || true
+          if [[ -r /var/tmp/wifi-ref/session.log ]]; then
+            grep -E 'REFERENCE_|REF_FRAME|Traceback|AssertionError:|RuntimeError:|Error:|CalledProcessError|TimeoutExpired' /var/tmp/wifi-ref/session.log || true
+          fi
+          if [[ ! -r /var/tmp/wifi-ref/session.exit ]]; then
+            journalctl -u lightdm --no-pager -n 15 | sed 's/^/REFERENCE_LIGHTDM /'
+            echo REFERENCE_SESSION_DID_NOT_COMPLETE
+            exit 1
+          fi
+          [[ "$(cat /var/tmp/wifi-ref/session.exit)" == 0 ]]
+          [[ "$(sha256sum <"$profile")" == "$profile_before" ]]
+          lease=$(cat /var/tmp/wifi-ref/saved-ip)
+          [[ "$lease" =~ ^10[.]77[.]8[.](1[0-9]|20)$ ]]
+          tail -n "+$((start+1))" /run/wifiqa-dhcp.log |
+            awk -v ip="$lease" '$2=="DHCPACK(wlan0)" && $3==ip && $4=="02:00:00:00:01:00" {ok=1} END{exit !ok}'
+          echo REFERENCE_FRESH_DHCP_MATCH_AND_FIXTURE_UNCHANGED
+          GUEST
+          chmod +x seed/user-data
+          xorriso -as mkisofs -quiet -V cidata -J -r -o seed.iso seed
+          qemu-img create -f qcow2 -F qcow2 -b "$work/debian-13-generic-amd64.qcow2" guest.qcow2
+          ports=()
+          for item in scan ssid dialog; do
+            ports+=(-chardev "file,id=$item,path=$item.xwd" -device "virtserialport,chardev=$item,name=frame.$item")
+          done
+          rc=0
+          timeout 1000 qemu-system-x86_64 -m 4096 -smp 2 -accel tcg,thread=multi -nic none -display none -vga none -device virtio-vga -monitor none -no-reboot \
+            -drive file=guest.qcow2,if=virtio,format=qcow2 -drive file=seed.iso,media=cdrom,readonly=on \
+            -serial file:guest.log -device virtio-serial "${ports[@]}" || rc=$?
+          for f in *.xwd; do
+            if [[ -s "$f" ]] && convert "$f" "evidence/${f%.xwd}.png"; then
+              tesseract "evidence/${f%.xwd}.png" "evidence/${f%.xwd}" -l chi_sim+eng --psm 11 2>/dev/null || true
+            fi
+          done
+          [[ "$rc" == 0 ]]
+          for marker in REFERENCE_NO_AUTH_SAVED_GATE_PASSED REFERENCE_EXACT_SAVED_RESPONSE_ACTIVATED REFERENCE_SAVED_OWN_UUID_BSSID_IPV4_MATCH REFERENCE_FRESH_DHCP_MATCH_AND_FIXTURE_UNCHANGED REFERENCE_EXIT=0; do
+            grep -Eq "(^|: )${marker}$" guest.log
+            printf '%s\n' "$marker" | tee -a evidence/result.txt
+          done
+      - name: Retain allowlisted evidence only
+        uses: actions/upload-artifact@v4
         with:
-          name: wifi-candidate-disk-only-first-run-no-input
+          name: wifi-saved-reference-evidence
           path: |
-            ${{ runner.temp }}/wifi-first-run/installed-boot.png
-            ${{ runner.temp }}/wifi-first-run/installed-media.txt
+            ${{ runner.temp }}/wifi-reference/evidence/result.txt
+            ${{ runner.temp }}/wifi-reference/evidence/identity.txt
+            ${{ runner.temp }}/wifi-reference/evidence/dialog.png
           if-no-files-found: error
-          retention-days: 5
+          retention-days: 3
