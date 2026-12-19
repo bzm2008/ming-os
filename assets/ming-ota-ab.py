@@ -115,18 +115,34 @@ def layout_status(layout, root_uuid, home_uuid, boot_uuid):
     }
 
 
+def validate_identity(version, build_id):
+    if not VERSION_RE.fullmatch(version or ""):
+        raise ContractError("target version is invalid")
+    numeric = re.match(r"[0-9]+(?:\.[0-9]+){1,3}", version).group()
+    numbers = tuple(int(part) for part in numeric.split('.'))
+    numbers += (0,) * (4 - len(numbers))
+    if numbers >= (26, 4, 5, 0):
+        if not re.fullmatch(
+                r"[0-9]+(?:\.[0-9]+){1,3}(?:-?(?:alpha|preview|pre|beta|rc)(?:[.-]?[0-9]+)?)?",
+                version):
+            raise ContractError("target version is invalid")
+        pattern = (re.escape(numeric.replace('.', ''))
+                   + r"-[A-Za-z0-9][A-Za-z0-9._-]*-[A-Fa-f0-9]{7,40}-[0-9]{8}T[0-9]{6}Z")
+        if not re.fullmatch(pattern, build_id or ""):
+            raise ContractError("target build id is invalid")
+    elif build_id and not BUILD_ID_RE.fullmatch(build_id):
+        raise ContractError("target build id is invalid")
+
+
 def begin_transaction(layout, active_slot, target_slot, version, checksum, build_id=""):
     checked = validate_layout(layout)
     if active_slot not in ("A", "B") or target_slot not in ("A", "B"):
         raise ContractError("transaction slot is invalid")
     if active_slot == target_slot:
         raise ContractError("target must be the inactive slot")
-    if not VERSION_RE.fullmatch(version or ""):
-        raise ContractError("target version is invalid")
+    validate_identity(version, build_id)
     if not re.fullmatch(r"[A-Fa-f0-9]{64}", checksum or ""):
         raise ContractError("target checksum is invalid")
-    if build_id and not BUILD_ID_RE.fullmatch(build_id):
-        raise ContractError("target build id is invalid")
     return {
         "schema": 1,
         "status": "pending",
@@ -389,6 +405,10 @@ def build_parser():
     parser.add_argument("--layout", default=str(LAYOUT_PATH))
     parser.add_argument("--transaction", default=str(TRANSACTION_PATH))
     commands = add_required_subparsers(parser, "command")
+    identity = commands.add_parser("validate-identity")
+    identity.add_argument("--version", required=True)
+    identity.add_argument("--build-id", required=True)
+    identity.set_defaults(handler=lambda args: validate_identity(args.version, args.build_id))
     status = commands.add_parser("status")
     status.set_defaults(handler=command_status)
     begin = commands.add_parser("begin")

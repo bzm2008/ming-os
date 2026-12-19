@@ -21,7 +21,7 @@ except (ModuleNotFoundError, ValueError):
 
 
 class CapturePipelineDescriptionTests(unittest.TestCase):
-    def test_source_rate_is_fixed_before_the_preview_and_recording_split(self):
+    def test_source_rate_cap_precedes_split_without_preview_rate_negotiation(self):
         if GI_AVAILABLE:
             from lib.capture import capture_pipeline_description
         else:
@@ -38,18 +38,28 @@ class CapturePipelineDescriptionTests(unittest.TestCase):
 
         description = capture_pipeline_description('pipewiresrc ! ', '', 7)
 
+        # The VFR profiles supersede forced 30 FPS, but retain 260a507's
+        # invariant: preview sampling must not negotiate down recording input.
         self.assertTrue(description.startswith(
-            'pipewiresrc ! videorate ! video/x-raw,framerate=30/1 ! tee name=capture'
+            'pipewiresrc ! videorate drop-only=true max-rate=30 ! '
         ))
-        self.assertIn(
-            'videorate drop-only=true ! video/x-raw,framerate=10/1',
-            description,
-        )
+        self.assertLess(description.index('framerate=(fraction)[0/1,30/1]'),
+                        description.index('tee name=capture'))
+        preview = description.split('capture. ! queue leaky=downstream', 1)[1]
+        self.assertIn('identity name=preview_gate ! ', preview)
+        self.assertNotIn('framerate=', preview)
+        self.assertNotIn('videorate', preview)
+        if GI_AVAILABLE:
+            from lib.capture import Capture
+            self.assertEqual(description, Capture.pipeline_description('pipewiresrc ! ', '', 7))
+        else:
+            self.assertEqual(description, capture_module.Capture.pipeline_description('pipewiresrc ! ', '', 7))
+
 
 
 @unittest.skipUnless(GI_AVAILABLE, 'PyGObject is required for capture backend tests')
 class CaptureSelectionTests(unittest.TestCase):
-    def test_fixed_rate_sources_can_be_normalized_before_the_split(self):
+    def test_fixed_rate_sources_are_accepted_by_the_pre_split_rate_cap(self):
         from gi.repository import Gst
         from lib.capture import capture_pipeline_description
 
@@ -90,6 +100,8 @@ class CaptureSelectionTests(unittest.TestCase):
         portal.open_stream.return_value = (3, 42)
         encoder_factory = MagicMock()
         output_factory = MagicMock()
+        output_factory.return_value.destination = Path('capture.mp4')
+        output_factory.return_value.path = Path('capture.tmp')
         playing = threading.Event()
         release_startup = threading.Event()
 
@@ -117,7 +129,8 @@ class CaptureSelectionTests(unittest.TestCase):
         self.assertFalse(capture.thread.is_alive())
         self.assertEqual(capture.state, 'idle')
         on_error.assert_not_called()
-        output_factory.return_value.__enter__.return_value.publish.assert_not_called()
+        output_factory.return_value.publish.assert_not_called()
+        output_factory.return_value.__exit__.assert_called_once()
         encoder_factory.return_value.finish.assert_not_called()
         pipeline.set_state.assert_called_with(gst.State.NULL)
         portal.__exit__.assert_called_once()
@@ -130,7 +143,7 @@ class CaptureSelectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / 'capture.mp4'
             errors = []
-            capture = Capture(output, errors.append)
+            capture = Capture(output, errors.append, audio='system')
             with patch.object(Capture, 'source_description', return_value=(
                 'videotestsrc num-buffers=45 is-live=true ! video/x-raw,width=320,height=180 ! '
             )), patch.object(Capture, 'audio_description', return_value=(

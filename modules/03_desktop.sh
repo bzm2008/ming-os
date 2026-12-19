@@ -3756,7 +3756,7 @@ MINGDOCKPRESEED
 [PlankDockPreferences]
 # MingDockProfile=2641-calm-glass-rail
 #当前 Dock 上的启动器（顺序即显示顺序）
-DockItems=ming-settings.dockitem;;ming-app-library.dockitem;;ming-files.dockitem;;ming-firefox.dockitem;;ming-store.dockitem;;xiahai-xiaoming.dockitem;;ming-terminal.dockitem
+DockItems=ming-settings.dockitem;;ming-app-library.dockitem;;ming-files.dockitem;;ming-firefox.dockitem;;ming-store.dockitem;;ming-terminal.dockitem
 #停靠位置: 0=左 1=右 2=上 3=下
 Position=3
 #对齐: 3=居中
@@ -3789,10 +3789,6 @@ ItemsAlignment=3
 #淡入淡出
 FadeOpacity=1.0
 PLANKSETTINGS
-
-    if [[ "${MING_SKIP_XIAHAI:-0}" == "1" ]]; then
-        sed -i 's/;;xiahai-xiaoming\.dockitem//g' "${plank_dir}/settings"
-    fi
 
     # Late modules install some launchers after this module. Keep generation in
     # one idempotent helper and let 07_finalize run it again before seeding skel.
@@ -3866,7 +3862,7 @@ for launcher in \
     "ming-terminal:ming-terminal.desktop"; do
     _plank_launcher "${launcher%%:*}" "${launcher#*:}" || missing=1
 done
-if ! ${skip_xiahai}; then
+if ! ${skip_xiahai} && [[ -f /usr/share/applications/xiahai-xiaoming.desktop ]]; then
     _plank_launcher "xiahai-xiaoming" "xiahai-xiaoming.desktop" || missing=1
 else
     rm -f "${plank_dir}/launchers/xiahai-xiaoming.dockitem" \
@@ -3939,7 +3935,6 @@ APPS = [
     ('ming-files.desktop', 'ming-files', '文件'),
     ('ming-firefox.desktop', 'firefox-esr', 'Firefox ESR'),
     ('ming-store.desktop', 'ming-store', 'Ming 应用商店'),
-    ('xiahai-xiaoming.desktop', 'xiahai-xiaoming', '小明 AI 助手'),
     ('ming-terminal.desktop', 'ming-terminal', '终端'),
 ]
 
@@ -4222,7 +4217,7 @@ write_default_plank_settings() {
     cat >"${settings}" << 'PLANKRUNTIMESETTINGS'
 [PlankDockPreferences]
 # MingDockProfile=2641-calm-glass-rail
-DockItems=ming-settings.dockitem;;ming-app-library.dockitem;;ming-files.dockitem;;ming-firefox.dockitem;;ming-store.dockitem;;xiahai-xiaoming.dockitem;;ming-terminal.dockitem
+DockItems=ming-settings.dockitem;;ming-app-library.dockitem;;ming-files.dockitem;;ming-firefox.dockitem;;ming-store.dockitem;;ming-terminal.dockitem
 Position=3
 Alignment=3
 # Legacy RC3 Offset=12 is intentionally not active; zero keeps Alignment=3 centered.
@@ -4352,7 +4347,7 @@ migrate_responsive_dock_profile() {
     local settings="$1"
     grep -q '^# MingDockProfile=2641-calm-glass-rail$' "${settings}" 2>/dev/null && return 0
 
-    local dock_items='ming-settings.dockitem;;ming-app-library.dockitem;;ming-files.dockitem;;ming-firefox.dockitem;;ming-store.dockitem;;xiahai-xiaoming.dockitem;;ming-terminal.dockitem'
+    local dock_items='ming-settings.dockitem;;ming-app-library.dockitem;;ming-files.dockitem;;ming-firefox.dockitem;;ming-store.dockitem;;ming-terminal.dockitem'
     if grep -q '^DockItems=' "${settings}"; then
         sed -i "s|^DockItems=.*|DockItems=${dock_items}|" "${settings}" 2>/dev/null || true
     else
@@ -6961,7 +6956,6 @@ TASKS = [
     ('电源和电池', 'battery', '调节亮度、合盖和省电', 'xfce4-power-manager-settings'),
     ('外观主题', 'preferences-desktop-theme', '更换主题、字体和图标', 'xfce4-appearance-settings'),
      ('文件', 'ming-files', '打开文件和下载目录', 'ming-files'),
-     ('小明 AI 助手', 'ming-xiahai', '打开小明 AI 助手', 'ming-launch --desktop-file /usr/share/applications/xiahai-xiaoming.desktop --source settings'),
     ('高级设置', 'ming-settings', '窗口、Dock、动画和通知', 'ming-settings --page advanced'),
 ]
 
@@ -10346,7 +10340,7 @@ show-commands=true
 show-recent=true
 recent-items-max=6
 show-category-names=true
-favorites=ming-control-center.desktop,ming-files.desktop,ming-firefox.desktop,ming-store.desktop,xiahai-xiaoming.desktop,ming-terminal.desktop
+favorites=ming-control-center.desktop,ming-files.desktop,ming-firefox.desktop,ming-store.desktop,ming-terminal.desktop
 command-settings=ming-control-center
 command-lockscreen=ming-lock
 command-switchuser=dm-tool switch-to-greeter

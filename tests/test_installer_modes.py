@@ -121,7 +121,7 @@ class InstallerModeTests(unittest.TestCase):
         self.assertEqual("blank_ab", payload["mode"])
         self.assertEqual("ab_slot", payload["major_ota"])
         self.assertIn("A/B", payload["message"])
-        partition = mode.partition_config("blank_ab")
+        partition = mode.partition_config("blank_ab", firmware="bios")
         self.assertIn("defaultPartitionTableType: gpt", partition)
         self.assertIn("requiredPartitionTableType: gpt", partition)
         self.assertIn('name: "MING-BIOSBOOT"', partition)
@@ -140,6 +140,16 @@ class InstallerModeTests(unittest.TestCase):
         self.assertIn("enableLuksAutomatedPartitioning: false", partition)
         self.assertLess(partition.index('name: "MING-BIOSBOOT"'), partition.index('name: "MING-ESP"'))
         self.assertLess(partition.index('name: "MING-ESP"'), partition.index('name: "MING-BOOT"'))
+
+    def test_uefi_blank_ab_configures_only_the_calamares_managed_esp(self):
+        mode = load_mode()
+        partition = mode.partition_config("blank_ab", firmware="uefi")
+        efi, layout = partition.split("partitionLayout:", 1)
+        self.assertIn('efi:\n  mountPoint: "/boot/efi"\n  label: "MING-ESP"', efi)
+        self.assertNotIn('name: "MING-ESP"', layout)
+        self.assertNotIn('mountPoint: "/boot/efi"', layout)
+        for label in ("MING-BIOSBOOT", "MING-BOOT", "MING-ROOT-A", "MING-ROOT-B", "MING-HOME"):
+            self.assertIn(f'name: "{label}"', layout)
 
     def test_legacy_mbr_mode_exposes_an_explicit_msdos_manual_layout(self):
         mode = load_mode()

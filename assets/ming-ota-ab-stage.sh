@@ -37,7 +37,9 @@ done
 [[ -f "${ISO}" && ! -L "${ISO}" ]] || fail "ISO is missing or unsafe"
 [[ "${CHECKSUM}" =~ ^[A-Fa-f0-9]{64}$ ]] || fail "checksum is invalid"
 [[ "${VERSION}" =~ ^[0-9]+(\.[0-9]+){1,3}([A-Za-z0-9._-]*)?$ ]] || fail "version is invalid"
-[[ "${BUILD_ID}" =~ ^[0-9]+(\.[0-9]+){0,3}-rc[0-9]+-[A-Fa-f0-9]{7,40}-[0-9]{8}T[0-9]{6}Z$ ]] || fail "build id is invalid"
+[[ -n "${BUILD_ID}" ]] || fail "build id is invalid"
+ming-ota-ab validate-identity --version "${VERSION}" --build-id "${BUILD_ID}" \
+    || fail "build id is invalid"
 command -v grub-reboot >/dev/null 2>&1 || fail "grub-reboot is unavailable"
 command -v grub-editenv >/dev/null 2>&1 || fail "grub-editenv is unavailable"
 ISO="$(readlink -f -- "${ISO}")" || fail "cannot resolve trusted ISO staging path"

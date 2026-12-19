@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only validation for signed Ming offline OTA bundles."""
+"""Check offline OTA bundle structure/hashes; the update CLI verifies signatures."""
 
 import argparse
 import hashlib
@@ -13,11 +13,30 @@ import tempfile
 
 VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){1,3}(?:[A-Za-z0-9._-]*)?$")
 BUILD_ID_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){0,3}-rc[0-9]+-[A-Fa-f0-9]{7,40}-[0-9]{8}T[0-9]{6}Z$")
+FORWARD_BUILD_ID_RE = re.compile(
+    r"[0-9]+-[A-Za-z0-9][A-Za-z0-9._-]*-[A-Fa-f0-9]{7,40}-[0-9]{8}T[0-9]{6}Z"
+)
+FORWARD_VERSION_RE = re.compile(
+    r"([0-9]{1,9}(?:\.[0-9]{1,9}){1,3})"
+    r"(?:-?(alpha|preview|pre|beta|rc)(?:[.-]?([0-9]{1,9}))?)?"
+)
+FORWARD_MIN_VERSION = (26, 4, 5, 0, 1, 1)
 
 
 def _version(value):
+    # Preserve numeric-only ordering for bundles wholly on the legacy line.
     match = re.match(r"^([0-9]+(?:\.[0-9]+){0,3})", str(value or ""))
     return tuple(int(part) for part in match.group(1).split(".")) if match else ()
+
+
+def _forward_version(value):
+    match = FORWARD_VERSION_RE.fullmatch(str(value or ""))
+    if not match:
+        return None
+    numbers = tuple(int(part) for part in match[1].split("."))
+    numbers += (0,) * (4 - len(numbers))
+    stage = {None: 9, "alpha": 0, "preview": 1, "pre": 1, "beta": 2, "rc": 3}[match[2]]
+    return numbers + (stage, int(match[3] or 0))
 
 
 def _safe_member(member):
@@ -73,12 +92,26 @@ def scan_bundle(path, current_version=""):
             version = str(manifest.get("version"))
             build_id = str(manifest.get("build_id"))
             payload = str(manifest.get("payload"))
-            if not VERSION_RE.fullmatch(version) or not BUILD_ID_RE.fullmatch(build_id):
+            # Either new-line endpoint requires strict parsing of both versions:
+            # legacy sources must not enter the forward line via an offline bundle.
+            forward_route = (
+                _version(version) >= (26, 4, 5)
+                or _version(current_version) >= (26, 4, 5)
+            )
+            build_pattern = FORWARD_BUILD_ID_RE if forward_route else BUILD_ID_RE
+            if not VERSION_RE.fullmatch(version) or not build_pattern.fullmatch(build_id):
                 return _error("invalid_manifest")
             version_prefix = re.match(r"^[0-9]+(?:\.[0-9]+){1,3}", version).group(0).replace(".", "")
             if build_id.split("-", 1)[0] != version_prefix:
                 return _error("build_version_mismatch")
-            if current_version and _version(version) <= _version(current_version):
+            if forward_route:
+                source_parts = _forward_version(current_version)
+                target_parts = _forward_version(version)
+                if source_parts is None or target_parts is None:
+                    return _error("invalid_manifest")
+                if source_parts < FORWARD_MIN_VERSION or target_parts <= source_parts:
+                    return _error("version_not_forward")
+            elif current_version and _version(version) <= _version(current_version):
                 return _error("version_not_forward")
             if manifest.get("update_type") != "major" or payload.lower().endswith(".iso") is False:
                 return _error("unsupported_update_type")

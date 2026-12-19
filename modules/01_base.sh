@@ -937,12 +937,6 @@ install_hardware_support_packages() {
         sane-airscan; do
         apt install -y --no-install-recommends "${pkg}" || true
     done
-
-    # Printing is socket activated.  Discovery/scanning daemons remain
-    # installed for the Settings repair flow, but never join the boot path.
-    systemctl enable cups.socket 2>/dev/null || true
-    systemctl disable --now cups.service cups-browsed.service \
-        avahi-daemon.service saned.service saned.socket 2>/dev/null || true
 }
 
 configure_installer_password_policy() {
@@ -1305,6 +1299,34 @@ ff02::2         ip6-allrouters
 HOSTSCFG
 }
 
+# Apply the default unit-file policy to the image filesystem, never to the
+# running service manager. The root argument also allows isolated validation.
+bake_service_profile_links() {
+    local root=${1:-/} unit dir template
+    local -a disable=()
+    for unit in ModemManager.service cups.service cups-browsed.service \
+        avahi-daemon.service saned.service saned.socket serial-getty@ttyS0.service; do
+        template=$unit
+        if [[ "$unit" == serial-getty@ttyS0.service ]]; then
+            template=serial-getty@.service
+        fi
+        for dir in etc usr/lib lib; do
+            if [[ -f "$root/$dir/systemd/system/$unit" || -f "$root/$dir/systemd/system/$template" ]]; then
+                disable+=("$unit")
+                break
+            fi
+        done
+    done
+    local result=0
+    if (( ${#disable[@]} )); then
+        systemctl --root="$root" disable "${disable[@]}" || result=$?
+    fi
+    # cups.service can carry Also=cups.socket. Always enable the socket last,
+    # including after a disable failure; a failed write still fails the build.
+    systemctl --root="$root" enable cups.socket || result=$?
+    return "$result"
+}
+
 deploy_service_profile() {
     cat > /etc/default/ming-os << 'MINGOSDEFAULT'
 # Ming OS runtime profile switches.  Hardware-aware defaults keep optional
@@ -1351,17 +1373,17 @@ wwan_present() {
     done
     shopt -u nullglob
     if command -v nmcli >/dev/null 2>&1 \
-        && timeout --foreground 2s nmcli -t -f TYPE device status 2>/dev/null \
+        && timeout --kill-after=1s 2s nmcli -t -f TYPE device status 2>/dev/null \
             | grep -Eiq 'gsm|wwan'; then
         return 0
     fi
     if command -v lspci >/dev/null 2>&1 \
-        && timeout --foreground 2s lspci -nn 2>/dev/null \
+        && timeout --kill-after=1s 2s lspci -nn 2>/dev/null \
             | grep -Eiq 'wwan|mobile broadband|cellular|modem'; then
         return 0
     fi
     if command -v lsusb >/dev/null 2>&1 \
-        && timeout --foreground 2s lsusb 2>/dev/null \
+        && timeout --kill-after=1s 2s lsusb 2>/dev/null \
             | grep -Eiq 'wwan|mobile broadband|cellular|modem'; then
         return 0
     fi
@@ -1370,28 +1392,32 @@ wwan_present() {
 
 bool_json() { [[ "$1" == true ]] && printf true || printf false; }
 
-apply_optional_services() {
-    # This helper runs before graphical login. Queue jobs without waiting for
-    # services whose own startup may depend on later boot targets.
-    local modem=false
-    if [[ "${MING_KEEP_MODEMMANAGER}" == 1 ]] || wwan_present; then
-        modem=true
-        systemctl enable --now ModemManager.service --no-block 2>/dev/null || log "ModemManager enable/start failed"
-    else
-        systemctl disable --now ModemManager.service --no-block 2>/dev/null || true
+# Nonblocking jobs still need a service-manager round trip. Bound each one
+# and report errors while allowing later independent requests to proceed.
+POLICY_FAILED=0
+bounded_systemctl() {
+    timeout --kill-after=1s 2s "$@"
+}
+
+queue_service_start() {
+    local rc=0
+    bounded_systemctl systemctl --no-block start "$@" || rc=$?
+    if (( rc )); then
+        POLICY_FAILED=1
+        log "systemctl start $* failed (exit $rc)"
+        printf 'systemctl start %s failed (exit %s)\n' "$*" "$rc" >&2
     fi
+}
 
-    # CUPS stays available through its socket; browsing, mDNS and scanner
-    # daemons are explicitly on-demand so they cannot slow graphical login.
-    systemctl enable cups.socket 2>/dev/null || true
-    systemctl disable --no-block --now cups.service cups-browsed.service \
-        avahi-daemon.service saned.service saned.socket 2>/dev/null || true
-
+apply_optional_services() {
+    # Do not disable links, stop an admin-started service or stop cups.service
+    # at boot. The image already encodes the defaults; start CUPS's socket only.
+    queue_service_start cups.socket
+    if [[ "${MING_KEEP_MODEMMANAGER}" == 1 ]] || wwan_present; then
+        queue_service_start ModemManager.service
+    fi
     if [[ "${MING_DEBUG_SERIAL}" == 1 ]]; then
-        systemctl enable --now serial-getty@ttyS0.service --no-block 2>/dev/null || \
-            log "serial debug getty requested but unavailable"
-    else
-        systemctl disable --now serial-getty@ttyS0.service --no-block 2>/dev/null || true
+        queue_service_start serial-getty@ttyS0.service
     fi
 
     # Keep one owner for each graphical component.  Recovery is delegated to
@@ -1402,21 +1428,22 @@ apply_optional_services() {
         count=$(pgrep -u "${user}" -x "${process}" 2>/dev/null | wc -l | tr -d ' ')
         [[ "${count:-0}" -le 1 ]] || log "duplicate ${process} processes detected: ${count}"
     done
-    printf '%s\n' "${modem}"
 }
 
 status_json() {
     load_config
-    local modem_present=false modem_active=false serial_enabled=false
+    local modem_present=false modem_active=false serial_enabled=false serial_active=false
     wwan_present && modem_present=true
-    systemctl is-active --quiet ModemManager.service 2>/dev/null && modem_active=true
-    systemctl is-enabled --quiet serial-getty@ttyS0.service 2>/dev/null && serial_enabled=true
+    bounded_systemctl systemctl is-active --quiet ModemManager.service 2>/dev/null && modem_active=true
+    bounded_systemctl systemctl is-enabled --quiet serial-getty@ttyS0.service 2>/dev/null && serial_enabled=true
+    bounded_systemctl systemctl is-active --quiet serial-getty@ttyS0.service 2>/dev/null && serial_active=true
     jq -n \
         --argjson modem_present "$(bool_json "${modem_present}")" \
         --argjson modem_active "$(bool_json "${modem_active}")" \
         --argjson keep_modem "$(bool_json "${MING_KEEP_MODEMMANAGER}")" \
         --argjson serial_enabled "$(bool_json "${serial_enabled}")" \
-        '{schema_version:1, modem:{hardware_present:$modem_present,active:$modem_active,explicit_opt_in:$keep_modem}, serial_getty:{enabled:$serial_enabled}, optional_services:{cups_socket:true, cups:false, avahi:false, saned:false}}'
+        --argjson serial_active "$(bool_json "${serial_active}")" \
+        '{schema_version:1, modem:{hardware_present:$modem_present,active:$modem_active,explicit_opt_in:$keep_modem}, serial_getty:{enabled:$serial_enabled,active:$serial_active}, optional_services:{cups_socket:true, cups:false, avahi:false, saned:false}}'
 }
 
 load_config
@@ -1425,7 +1452,12 @@ case "${MODE}" in
         apply_optional_services >/dev/null
         # This is a Type=oneshot unit: without an explicit success the unit would
         # inherit the exit status of whatever command happened to run last.
-        log "optional service profile applied"
+        if [[ "$POLICY_FAILED" == 1 ]]; then
+            log "optional service profile incomplete: start request failed"
+            printf '%s\n' "Ming service profile incomplete; see $LOG for the failed command" >&2
+            exit 1
+        fi
+        log "optional service profile start requests submitted"
         exit 0
         ;;
     status)
@@ -1456,22 +1488,34 @@ ConditionPathExists=!/lib/live/mount/medium
 ConditionKernelCommandLine=!install
 ConditionPathExists=!/lib/live/boot/boot.sh
 ConditionPathExists=!/run/ming-installer
-After=local-fs.target
-Before=display-manager.service
+# Apply at boot without making the display manager wait for optional policy.
+After=local-fs.target graphical.target
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/ming-service-profile apply
+# Three bounded systemctl calls and three probes (3s maximum each).
+TimeoutStartSec=25s
 RemainAfterExit=yes
+MINGSERVICEPROFILESVC
+
+    cat > /etc/systemd/system/ming-service-profile.timer << 'MINGSERVICEPROFILETIMER'
+[Unit]
+Description=Apply Ming OS optional service policy after initial boot
+
+[Timer]
+OnActiveSec=20s
+AccuracySec=1s
+Unit=ming-service-profile.service
 
 [Install]
-WantedBy=multi-user.target
-MINGSERVICEPROFILESVC
-    systemctl disable --now ModemManager.service 2>/dev/null || true
-    systemctl enable ming-service-profile.service 2>/dev/null || true
-    # A chroot may not have a running systemd manager.  The best-effort apply
-    # still leaves the on-disk unit and is re-applied on the real first boot.
-    /usr/local/sbin/ming-service-profile apply >/dev/null 2>&1 || true
+WantedBy=timers.target
+MINGSERVICEPROFILETIMER
+    # Bake the timer link directly: the image chroot does not run PID 1.
+    rm -f /etc/systemd/system/multi-user.target.wants/ming-service-profile.service || return 1
+    mkdir -p /etc/systemd/system/timers.target.wants || return 1
+    ln -sfn ../ming-service-profile.timer \
+        /etc/systemd/system/timers.target.wants/ming-service-profile.timer || return 1
 }
 
 deploy_time_sync() {
@@ -3232,11 +3276,11 @@ case "${root_fstype}" in ""|overlay|tmpfs|squashfs) echo "ERROR: root filesystem
 }
 
 ensure_persistent_root_fstab() {
-    /usr/local/sbin/ming-installer-verify fstab --target "${target}" \
+    /usr/local/sbin/ming-installer-verify fstab --before-grub --target "${target}" \
         --uuid "${root_uuid}" --fstype "${root_fstype}"
 }
 
-/usr/local/sbin/ming-installer-verify boundary --target "${target}" || exit 30
+/usr/local/sbin/ming-installer-verify boundary --before-grub --target "${target}" || exit 30
 ensure_persistent_root_fstab || exit 30
 
 write_ota_ready_layout() {
@@ -4476,6 +4520,25 @@ mountpoint -q "${root}/run" || mount --bind /run "${root}/run"
 
 mkdir -p "${root}/boot/grub"
 
+# A fresh sysfs mount in the target chroot does not include the separate
+# efivarfs submount. Borrow the live kernel's mount for registration only.
+install_uefi_nvram_entry() (
+    local live_efivars=/sys/firmware/efi/efivars
+    local target_efivars="${root}${live_efivars}"
+    if [[ "$(findmnt -nro FSTYPE --mountpoint "${target_efivars}" 2>/dev/null)" != efivarfs ]]; then
+        [[ "$(findmnt -nro FSTYPE --mountpoint "${live_efivars}" 2>/dev/null)" == efivarfs ]] \
+            && [[ "$(findmnt -nro FSTYPE --mountpoint "${root}/sys" 2>/dev/null)" == sysfs ]] \
+            && [ -d "${target_efivars}" ] && ! mountpoint -q "${target_efivars}" || return 1
+        mount --bind "${live_efivars}" "${target_efivars}" || return 1
+        trap 'umount "${target_efivars}" || echo "WARN: could not unmount temporary target efivarfs" >&2' EXIT
+    fi
+    chroot "${root}" /usr/sbin/grub-install \
+        --target=x86_64-efi \
+        --efi-directory=/boot/efi \
+        --bootloader-id="Ming OS" \
+        --recheck
+)
+
 install_uefi_grub() {
     [ -d /sys/firmware/efi ] || return 1
     if [[ "${install_mode}" == "legacy_mbr" ]]; then
@@ -4504,11 +4567,7 @@ install_uefi_grub() {
     esac
     mkdir -p "${root}/boot/efi/EFI/Ming" "${root}/boot/efi/EFI/BOOT"
     if [ -x "${root}/usr/sbin/grub-install" ]; then
-        chroot "${root}" /usr/sbin/grub-install \
-            --target=x86_64-efi \
-            --efi-directory=/boot/efi \
-            --bootloader-id="Ming OS" \
-            --recheck || echo "WARN: UEFI NVRAM grub-install failed; keeping removable fallback"
+        install_uefi_nvram_entry || echo "WARN: UEFI NVRAM grub-install failed; keeping removable fallback"
         chroot "${root}" /usr/sbin/grub-install \
             --target=x86_64-efi \
             --efi-directory=/boot/efi \
@@ -5098,7 +5157,9 @@ SHOWQML
     cat > /etc/calamares/modules/ming-identity.conf << IDENTITYCONF
 ---
 dontChroot: true
-timeout: 120
+# This stage writes boot metadata and copies the kernel/initrd to both slots.
+# Preserve a finite cutoff while allowing slow disks to finish the writes.
+timeout: 300
 script:
   - "/usr/local/sbin/ming-fix-installed-identity"
 IDENTITYCONF
@@ -6208,11 +6269,8 @@ configure_boot_speed() {
     # of the display stack; remove legacy delayed overrides on resumed builds.
     rm -f /etc/systemd/system/bluetooth.service.d/delay.conf
 
-    # Printing/discovery/scanning stay socket/on-demand only.  The profile is
-    # idempotent and is also applied on the first real boot.
-    systemctl enable cups.socket 2>/dev/null || true
-    systemctl disable --now cups.service cups-browsed.service \
-        avahi-daemon.service saned.service saned.socket 2>/dev/null || true
+    # At image build time the links are set offline, not through PID 1.
+    bake_service_profile_links || return 1
 
     # Tracker 索引：全部屏蔽，用户搜索时不需要实时索引
     for svc in tracker-miner-fs-3.service tracker-extract-3.service tracker-writeback-3.service \
@@ -6235,9 +6293,6 @@ EOF
     # ming-time-sync helper retries after actual network events instead.
     systemctl disable --now NetworkManager-wait-online.service 2>/dev/null || true
     rm -rf /etc/systemd/system/NetworkManager-wait-online.service.d
-
-    systemctl enable ming-service-profile.service 2>/dev/null || true
-    /usr/local/sbin/ming-service-profile apply >/dev/null 2>&1 || true
 
     echo "开机加速配置完成"
 }
@@ -6730,7 +6785,7 @@ main() {
     configure_macbook_fan_and_disk_health
     optimize_system
     configure_seamless_storage
-    configure_boot_speed
+    configure_boot_speed || return 1
 
     echo "=====> [01_base] 基础系统配置完成 <====="
 }

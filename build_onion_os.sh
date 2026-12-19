@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Ming OS 26.4.2 Home Edition - 主构建脚本
+# Ming OS 26.4.5 preview Home Edition - 主构建脚本
 # ============================================================================
 # 设计意图：
 #   在 Debian 13 (Trixie) 宿主系统上，通过 debootstrap 构建一个完整的
@@ -27,11 +27,11 @@ set -euo pipefail
 
 # ======================== 项目常量 ========================
 readonly MING_OS_NAME="Ming OS"
-readonly MING_OS_VERSION="26.4.2"
-readonly MING_OS_BUILD_SUFFIX="rc4"
+readonly MING_OS_VERSION="26.4.5-preview.1"
+readonly MING_OS_BUILD_SUFFIX="preview1"
 readonly MING_OS_EDITION="Home"
 readonly MING_OS_CODENAME="ming"
-readonly ISO_VOLUME_ID="MING_OS_2642"
+readonly ISO_VOLUME_ID="MING_OS_2645_PREVIEW"
 readonly DEBIAN_MIRROR="${MING_DEBIAN_MIRROR:-https://deb.debian.org/debian/}"
 readonly DEBIAN_SECURITY_MIRROR="${MING_DEBIAN_SECURITY_MIRROR:-https://security.debian.org/debian-security}"
 readonly DEBIAN_SUITE="trixie"
@@ -57,7 +57,7 @@ readonly CONFIG_DIR="${SCRIPT_DIR}/config"
 readonly MING_USER="user"
 readonly MING_USER_PASS="${MING_USER_PASS:-}"
 readonly ROOT_PASS="${ROOT_PASS:-}"
-readonly MING_SKIP_XIAHAI="${MING_SKIP_XIAHAI:-0}"
+readonly MING_SKIP_XIAHAI="${MING_SKIP_XIAHAI:-1}"
 readonly MING_OTA_RELEASE_PUBLIC_KEY_SOURCE="${MING_OTA_RELEASE_PUBLIC_KEY_SOURCE:-}"
 readonly MING_OFFICIAL_CATALOG_SOURCE="${MING_OFFICIAL_CATALOG_SOURCE:-}"
 readonly MING_OFFICIAL_CATALOG_SIGNATURE_SOURCE="${MING_OFFICIAL_CATALOG_SIGNATURE_SOURCE:-}"
@@ -185,12 +185,12 @@ parse_build_args() {
 }
 
 configure_build_profile() {
+    case "${MING_SKIP_XIAHAI}" in
+        0|1) ;;
+        *) log_error "MING_SKIP_XIAHAI must be 0 (include) or 1 (skip)"; return 2 ;;
+    esac
     case "${MING_BUILD_PROFILE}" in
         "${PROFILE_RELEASE}")
-            if [[ "${MING_SKIP_XIAHAI}" == "1" ]]; then
-                log_error "release profile requires the verified Xiahai Xiaoming asset; use fast-test for an internal build without it"
-                return 2
-            fi
             if [[ -z "${MING_OTA_RELEASE_PUBLIC_KEY_SOURCE}" ||
                   ! -s "${MING_OTA_RELEASE_PUBLIC_KEY_SOURCE}" ||
                   -L "${MING_OTA_RELEASE_PUBLIC_KEY_SOURCE}" ]]; then
@@ -283,6 +283,7 @@ assert_source_tree_has_no_symlinks() {
         "${SCRIPT_DIR}/scripts"
         "${SCRIPT_DIR}/apps/ming-browser"
         "${SCRIPT_DIR}/apps/ming-recorder"
+        "${SCRIPT_DIR}/apps/ming-calculator"
         "${SCRIPT_DIR}/apps/ming-agent"
         "${SCRIPT_DIR}/system/ming-ai"
         "${SCRIPT_DIR}/system/ming-sentinel"
@@ -377,7 +378,7 @@ build_inputs_sha256() {
         return 1
     fi
     if ! find "${MODULES_DIR}" "${CONFIG_DIR}" "${SCRIPT_DIR}/assets" \
-        "${SCRIPT_DIR}/apps/ming-browser" "${SCRIPT_DIR}/apps/ming-recorder" "${SCRIPT_DIR}/apps/ming-agent" "${SCRIPT_DIR}/system/ming-ai" \
+        "${SCRIPT_DIR}/apps/ming-browser" "${SCRIPT_DIR}/apps/ming-recorder" "${SCRIPT_DIR}/apps/ming-calculator" "${SCRIPT_DIR}/apps/ming-agent" "${SCRIPT_DIR}/system/ming-ai" \
         "${SCRIPT_DIR}/system/ming-sentinel" \
         \( -name __pycache__ -o -name .pytest_cache -o \
         -path "${SCRIPT_DIR}/apps/ming-agent/node_modules" -o \
@@ -417,10 +418,13 @@ build_inputs_sha256() {
             return 1
         fi
     done < "${input_list}"
-    if ! xiahai_hash="$(file_sha256_or_missing "${MING_XIAHAI_DEB_SOURCE:-${SCRIPT_DIR}/assets/vendor/xiahai-xiaoming/xiahai-xiaoming_0.0.2-beta_amd64.deb}")"; then
-        cleanup_build_input_hash
-        log_error "cannot hash Xiahai build input"
-        return 1
+    xiahai_hash="missing"
+    if [[ "${MING_SKIP_XIAHAI}" == "0" ]]; then
+        if ! xiahai_hash="$(file_sha256_or_missing "${MING_XIAHAI_DEB_SOURCE:-${SCRIPT_DIR}/assets/vendor/xiahai-xiaoming/xiahai-xiaoming_0.0.2-beta_amd64.deb}")"; then
+            cleanup_build_input_hash
+            log_error "cannot hash Xiahai build input"
+            return 1
+        fi
     fi
     if ! ota_hash="$(file_sha256_or_missing "${MING_OTA_RELEASE_PUBLIC_KEY_SOURCE}")"; then
         cleanup_build_input_hash
@@ -495,9 +499,12 @@ initialize_build_state() {
         log_error "cannot calculate build input identity"
         return 1
     fi
-    if ! xiahai_hash="$(file_sha256_or_missing "${MING_XIAHAI_DEB_SOURCE:-${SCRIPT_DIR}/assets/vendor/xiahai-xiaoming/xiahai-xiaoming_0.0.2-beta_amd64.deb}")"; then
-        log_error "cannot hash Xiahai build input"
-        return 1
+    xiahai_hash="missing"
+    if [[ "${MING_SKIP_XIAHAI}" == "0" ]]; then
+        if ! xiahai_hash="$(file_sha256_or_missing "${MING_XIAHAI_DEB_SOURCE:-${SCRIPT_DIR}/assets/vendor/xiahai-xiaoming/xiahai-xiaoming_0.0.2-beta_amd64.deb}")"; then
+            log_error "cannot hash Xiahai build input"
+            return 1
+        fi
     fi
     if ! keyring_hash="$(file_sha256_or_missing "${DEBIAN_ARCHIVE_KEYRING}")"; then
         log_error "cannot hash Debian archive keyring"
@@ -695,7 +702,7 @@ capture_build_identity() {
         return 1
     fi
     BUILD_TIME_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    BUILD_ID="2642-rc4-${BUILD_SOURCE_COMMIT:0:12}-$(date -u +%Y%m%dT%H%M%SZ)"
+    BUILD_ID="2645-preview1-${BUILD_SOURCE_COMMIT:0:12}-$(date -u +%Y%m%dT%H%M%SZ)"
     export BUILD_SOURCE_COMMIT BUILD_TIME_UTC BUILD_ID
 }
 
@@ -1052,28 +1059,23 @@ prepare_chroot_scripts() {
         log_error "missing required build asset: assets/ming-os-logo.png"
         return 1
     fi
-    # Xiahai is a user-supplied binary input.  Copy it into the build asset
-    # tree only when explicitly provided, then let dpkg-deb validate it inside
-    # the rootfs.  A corrupt attachment must stop before any ISO is produced.
+    # Xiahai is an opt-in binary input. Validate it before chroot work only
+    # when the caller explicitly enables inclusion with MING_SKIP_XIAHAI=0.
     local xiahai_asset_path="${SCRIPT_DIR}/assets/vendor/xiahai-xiaoming/xiahai-xiaoming_0.0.2-beta_amd64.deb"
     local xiahai_asset="${MING_XIAHAI_DEB_SOURCE:-${xiahai_asset_path}}"
-    if [[ ! -s "${xiahai_asset}" || -L "${xiahai_asset}" ]]; then
-        if [[ "${MING_SKIP_XIAHAI}" == "1" ]]; then
-            XIAHAI_ASSET_SHA256="missing"
-        else
-            log_error "Xiahai Xiaoming build input is missing or is a symlink: ${xiahai_asset}"
-            return 1
-        fi
-    fi
     if [[ "${MING_SKIP_XIAHAI}" == "1" ]]; then
-        log_warn "MING_SKIP_XIAHAI=1: omitting Xiahai Xiaoming from this internal RC build"
+        log_info "MING_SKIP_XIAHAI=1: omitting optional Xiahai Xiaoming"
         install -d -m 0755 "${CHROOT_DIR}/etc/ming-os"
         : > "${CHROOT_DIR}/etc/ming-os/skip-xiahai"
         XIAHAI_ASSET_SHA256="missing"
     else
         rm -f "${CHROOT_DIR}/etc/ming-os/skip-xiahai"
     fi
-    if [[ "${MING_SKIP_XIAHAI}" != "1" ]]; then
+    if [[ "${MING_SKIP_XIAHAI}" == "0" ]]; then
+        if [[ ! -s "${xiahai_asset}" || -L "${xiahai_asset}" ]]; then
+            log_error "Xiahai Xiaoming build input is missing or is a symlink: ${xiahai_asset}"
+            return 1
+        fi
         if ! command -v dpkg-deb >/dev/null 2>&1; then
             log_error "dpkg-deb is required to validate the Xiahai build asset"
             return 1
@@ -1086,7 +1088,7 @@ prepare_chroot_scripts() {
         if [[ "$(dpkg-deb -f "${xiahai_asset}" Package 2>/dev/null || true)" != "xiahai-xiaoming" \
             || "$(dpkg-deb -f "${xiahai_asset}" Version 2>/dev/null || true)" != "0.0.2~beta" \
             || "$(dpkg-deb -f "${xiahai_asset}" Architecture 2>/dev/null || true)" != "amd64" ]]; then
-            log_error "Xiahai Xiaoming package metadata does not match RC4 requirements"
+            log_error "Xiahai Xiaoming package metadata does not match the approved build input"
             return 1
         fi
         local xiahai_sha
@@ -1113,7 +1115,7 @@ prepare_chroot_scripts() {
             "${SCRIPT_DIR}/assets/" "${CHROOT_DIR}/tmp/ming-build/assets/"
     fi
     local browser_input
-    for browser_input in apps/ming-browser apps/ming-recorder system/ming-ai system/ming-sentinel; do
+    for browser_input in apps/ming-browser apps/ming-recorder apps/ming-calculator system/ming-ai system/ming-sentinel; do
         mkdir -p "${CHROOT_DIR}/tmp/ming-build/${browser_input}" || return 1
         rsync -a --delete \
             --exclude='__pycache__/' --exclude='.pytest_cache/' --exclude='*.pyc' --exclude='*.pyo' \
@@ -2024,6 +2026,22 @@ if errors:
         print(f"CALAMARES_CONFIG_ERROR: {error}", file=sys.stderr)
     sys.exit(1)
 PY
+    # Check the actual deployed receipt job and verifier in isolated Python.
+    # The real Calamares bridge supplies libcalamares at runtime; this probe
+    # imports the job without invoking it or touching a disk.
+    if ! chroot_exec /usr/bin/python3 -I -c '
+import runpy
+import sys
+import types
+
+sys.modules["libcalamares"] = types.ModuleType("libcalamares")
+job = runpy.run_path("/usr/lib/x86_64-linux-gnu/calamares/modules/ming-installer-target-receipt/main.py")
+assert callable(job["run"])
+assert callable(job["VERIFIER"].capture_target_receipt)
+'; then
+        log_error "Calamares target receipt job could not load in isolated Python"
+        return 1
+    fi
     log_info "Calamares installer configuration validation passed"
 }
 
@@ -2337,13 +2355,44 @@ desktop_names = [
     "ming-store.desktop",
     "ming-toolbox.desktop",
 ]
-if os.environ.get("MING_SKIP_XIAHAI") != "1":
+if os.environ.get("MING_SKIP_XIAHAI", "1") == "0":
     desktop_names.append("xiahai-xiaoming.desktop")
 search_path = ":".join(str(root / item) for item in (
     "usr/local/bin", "usr/bin", "bin", "usr/local/sbin", "usr/sbin", "sbin"
 ))
 errors = []
 desktop_commands = {}
+if os.environ.get("MING_SKIP_XIAHAI", "1") != "0":
+    # Validate image contents without modifying any existing user files.
+    status_path = root / "var/lib/dpkg/status"
+    if status_path.is_file():
+        for stanza in status_path.read_text(encoding="utf-8", errors="replace").split("\n\n"):
+            fields = dict(line.split(": ", 1) for line in stanza.splitlines() if ": " in line)
+            package = fields.get("Package", "").split(":", 1)[0]
+            if package == "xiahai-xiaoming" and fields.get("Status", "").endswith(" installed"):
+                errors.append("default skip rootfs contains installed Xiahai package")
+    for relative_path in (
+        "opt/xiahai-xiaoming",
+        "usr/share/applications/xiahai-xiaoming.desktop",
+        "usr/share/applications/xiahai.desktop",
+        "usr/share/applications/ming-dock-xiahai-xiaoming.desktop",
+    ):
+        path = root / relative_path
+        if path.exists() or path.is_symlink():
+            errors.append(f"default skip rootfs contains Xiahai payload or launcher: {relative_path}")
+    for home in ("home/user", "etc/skel"):
+        default_launchers = []
+        for desktop in ("Desktop", "桌面"):
+            default_launchers.extend((root / home / desktop).glob("*.desktop"))
+        default_launchers.extend((root / home / ".config/plank").glob("**/settings"))
+        default_launchers.extend((root / home / ".config/plank").glob("**/*.dockitem"))
+        default_launchers.extend((root / home / ".config/xfce4/panel").glob("*.rc"))
+        for path in default_launchers:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if any(marker in text or marker in path.name for marker in (
+                "xiahai-xiaoming", "xiahai.desktop",
+            )):
+                errors.append(f"default skip rootfs contains Xiahai shortcut: {path.relative_to(root)}")
 for name in desktop_names:
     path = root / "usr/share/applications" / name
     if not path.is_file():
@@ -2421,7 +2470,7 @@ try:
                   "source_tree_sha256_prefix", "iso_sha256"):
         if field not in build_identity:
             errors.append(f"ming-os-build.json missing {field}")
-    if build_identity.get("version") != "26.4.2":
+    if build_identity.get("version") != "26.4.5-preview.1":
         errors.append("ming-os-build.json version mismatch")
     if build_identity.get("iso_sha256") is not None:
         errors.append("rootfs build identity must not claim a self-referential ISO hash")
@@ -2788,10 +2837,34 @@ def validate_systemd_unit(relative_path):
         if not re.search(r"^(CPUWeight|IOWeight|MemoryMax|TasksMax|StartupCPUWeight|StartupIOWeight)=.+$", text, flags=re.MULTILINE):
             errors.append(f"{relative_path} has no slice directive")
         return
-    if "[Timer]" in text:
-        if "[Unit]" not in text or "[Timer]" not in text:
+    if relative_path.endswith(".timer"):
+        section = None
+        has_unit = False
+        has_timer = False
+        schedules = set()
+        for raw in text.splitlines():
+            line = raw.strip()
+            if line.startswith("[") and line.endswith("]"):
+                section = line[1:-1]
+                has_unit |= section == "Unit"
+                has_timer |= section == "Timer"
+                continue
+            if section != "Timer" or line.startswith(("#", ";")):
+                continue
+            directive, separator, value = line.partition("=")
+            directive = directive.strip()
+            if separator and directive in {
+                "OnActiveSec", "OnBootSec", "OnStartupSec", "OnUnitActiveSec",
+                "OnUnitInactiveSec", "OnCalendar",
+            }:
+                if value.strip():
+                    schedules.add(directive)
+                else:
+                    # systemd treats an empty timer assignment as a reset.
+                    schedules.clear()
+        if not has_unit or not has_timer:
             errors.append(f"{relative_path} is not a complete systemd timer unit")
-        if not re.search(r"^(OnBootSec|OnCalendar|OnUnitActiveSec)=.+$", text, flags=re.MULTILINE):
+        if not schedules:
             errors.append(f"{relative_path} has no timer schedule directive")
         return
     if "[Unit]" not in text or "[Service]" not in text:
@@ -3282,10 +3355,11 @@ for appfinder_state in [
                 f"{appfinder_state} contains retired Spark command {retired_command}"
             )
 
-if os.environ.get("MING_SKIP_XIAHAI") != "1":
+if os.environ.get("MING_SKIP_XIAHAI", "1") == "0":
     xiahai_binary = require_file(
         "opt/xiahai-xiaoming/xiahai-xiaoming", "ELF")
-    if stat.S_IMODE((root / "opt/xiahai-xiaoming/xiahai-xiaoming").stat().st_mode) & 0o055 != 0o055:
+    _, xiahai_binary_info = _rootfs_lstat("opt/xiahai-xiaoming/xiahai-xiaoming")
+    if xiahai_binary_info is not None and stat.S_IMODE(xiahai_binary_info.st_mode) & 0o055 != 0o055:
         errors.append("Xiahai Xiaoming executable is not readable/executable by desktop users")
     xiahai_desktop = require_file(
         "usr/share/applications/xiahai-xiaoming.desktop",
@@ -3436,12 +3510,10 @@ for helper in [
 
 service_profile = require_file("usr/local/sbin/ming-service-profile", "status --json")
 for marker in [
-    "MING_KEEP_MODEMMANAGER", "/dev/cdc-wdm", "timeout --foreground 2s nmcli",
-    "timeout --foreground 2s lspci", "timeout --foreground 2s lsusb",
-    "systemctl enable --now ModemManager.service",
-    "systemctl disable --now ModemManager.service",
-    "systemctl enable cups.socket", "cups-browsed.service", "avahi-daemon.service",
-    "saned.service saned.socket", "serial-getty@ttyS0.service", "pgrep",
+    "MING_KEEP_MODEMMANAGER", "/dev/cdc-wdm", "timeout --kill-after=1s 2s nmcli",
+    "timeout --kill-after=1s 2s lspci", "timeout --kill-after=1s 2s lsusb",
+    'systemctl --no-block start "$@"', "queue_service_start cups.socket",
+    "queue_service_start ModemManager.service", "queue_service_start serial-getty@ttyS0.service", "pgrep",
 ]:
     if marker not in service_profile:
         errors.append(f"ming-service-profile missing service-policy marker {marker}")
@@ -3464,9 +3536,28 @@ for relative_path in [
     validate_generated_executable(relative_path, "bash")
 for relative_path in [
     "etc/systemd/system/ming-service-profile.service",
+    "etc/systemd/system/ming-service-profile.timer",
     "etc/systemd/system/ming-power-profile.service",
 ]:
     validate_systemd_unit(relative_path)
+profile_service = require_file("etc/systemd/system/ming-service-profile.service", "ConditionKernelCommandLine=!boot=live")
+if re.search(r"\bsystemctl[^\n]*(?:\benable\b|\bdisable\b|\bstop\b)", service_profile):
+    errors.append("optional service boot profile must not churn runtime unit links or stop services")
+cups_socket_wants = "etc/systemd/system/sockets.target.wants/cups.socket"
+cups_socket_path = rootfs_resolved_path(cups_socket_wants)
+if (not (root / cups_socket_wants).is_symlink() or cups_socket_path is None
+        or cups_socket_path.name != "cups.socket" or not cups_socket_path.is_file()):
+    errors.append("cups.socket must remain enabled for on-demand printing")
+profile_timer = require_file("etc/systemd/system/ming-service-profile.timer", "OnActiveSec=20s")
+profile_timer_wants = "etc/systemd/system/timers.target.wants/ming-service-profile.timer"
+if (not (root / profile_timer_wants).is_symlink()
+        or rootfs_resolved_path(profile_timer_wants) != root / "etc/systemd/system/ming-service-profile.timer"):
+    errors.append("ming-service-profile.timer must be enabled under system timers.target")
+if ("Unit=ming-service-profile.service" not in profile_timer or "WantedBy=timers.target" not in profile_timer
+        or "After=local-fs.target graphical.target" not in profile_service
+        or "Before=display-manager.service" in profile_service
+        or os.path.lexists(root / "etc/systemd/system/multi-user.target.wants/ming-service-profile.service")):
+    errors.append("optional service profile must be triggered by its timer without gating login")
 for relative_path, marker in [
     ("etc/systemd/system/ming-rfkill.service", "After=NetworkManager.service"),
     ("etc/systemd/system/ming-device-tune.service", "After=local-fs.target"),
@@ -4328,7 +4419,10 @@ stage_publish_artifacts() {
     iso_sha256="$(sha256sum "${OUTPUT_DIR}/${ISO_NAME}" | awk '{print $1}')"
     iso_size="$(stat -c '%s' "${OUTPUT_DIR}/${ISO_NAME}")"
     xiahai_hash_source="${MING_XIAHAI_DEB_SOURCE:-${SCRIPT_DIR}/assets/vendor/xiahai-xiaoming/xiahai-xiaoming_0.0.2-beta_amd64.deb}"
-    xiahai_sha256="$(file_sha256_or_missing "${xiahai_hash_source}")"
+    xiahai_sha256="missing"
+    if [[ "${MING_SKIP_XIAHAI}" == "0" ]]; then
+        xiahai_sha256="$(file_sha256_or_missing "${xiahai_hash_source}")"
+    fi
     ota_key_present=false
     if [[ -s "${CHROOT_DIR}/etc/ming-update/ota-release.minisign.pub" &&
           ! -L "${CHROOT_DIR}/etc/ming-update/ota-release.minisign.pub" ]]; then
@@ -4357,8 +4451,7 @@ pathlib.Path(sys.argv[1]).write_text(json.dumps({
     "xiahai_included": not skip_xiahai and xiahai_sha256 != "missing",
     "ota_release_key_present": ota_key_present,
     "release_eligible": (
-        sys.argv[8] == "release" and not skip_xiahai
-        and xiahai_sha256 != "missing" and ota_key_present
+        sys.argv[8] == "release" and ota_key_present
     ),
 }, ensure_ascii=True, sort_keys=True) + "\n", encoding="ascii")
 PY

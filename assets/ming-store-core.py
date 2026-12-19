@@ -785,11 +785,14 @@ class MingOfficialProvider(CatalogProvider):
         package = str(item.get("package_name") or "")
         filename = match.group(2) if match else ""
         expected_filename = "%s_%s_amd64.deb" % (package, version)
+        # GitHub normalizes '~' in uploaded asset names to '.'. Keep the
+        # Debian version in metadata, but bind either exact spelling to it.
+        allowed_filenames = {expected_filename, expected_filename.replace("~", ".")}
         if (
             parsed.scheme != "https" or parsed.hostname != MING_OFFICIAL_RELEASE_HOST
             or parsed.username or parsed.password or parsed.query or parsed.fragment
             or not match or match.group(1) != release_tag
-            or not release_tag or not version or filename != expected_filename
+            or not release_tag or not version or filename not in allowed_filenames
             or pathlib.PurePosixPath(filename).suffix != ".deb"
             or str(item.get("sha256") or "").lower() != str(item.get("identity", {}).get("sha256") or "").lower()
             or not SHA256.fullmatch(str(item.get("sha256") or "").lower())
