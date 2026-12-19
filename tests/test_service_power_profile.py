@@ -18,11 +18,16 @@ OTA = (ROOT / "modules" / "06_ota_update.sh").read_text(encoding="utf-8")
 class ServiceProfileContracts(unittest.TestCase):
     def test_service_profile_enqueues_jobs_without_waiting_for_boot_dependencies(self):
         helper = BASE.split("<< 'MINGSERVICEPROFILE'", 1)[1].split("\nMINGSERVICEPROFILE", 1)[0]
-        commands = [line.strip() for line in helper.splitlines()
-                    if "systemctl" in line and "--now" in line]
-        self.assertGreaterEqual(len(commands), 5)
-        for command in commands:
-            self.assertIn("--no-block", command)
+        queue = helper.split('queue_service_start() {', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('bounded_systemctl systemctl --no-block start "$@"', queue)
+        self.assertIn('timeout --kill-after=1s 2s "$@"', helper)
+        # The deferred profile starts services without changing persistent
+        # policy or stopping an administrator-started service at login.
+        self.assertNotIn('--now', helper)
+        self.assertNotIn('systemctl enable', helper)
+        self.assertNotIn('systemctl disable', helper)
+        for unit in ('cups.socket', 'ModemManager.service', 'serial-getty@ttyS0.service'):
+            self.assertIn(f'queue_service_start {unit}', helper)
 
     def test_background_update_delay_runs_in_timer_instead_of_service_start(self):
         boot_service = OTA.split("<< 'BOOTCHECK'", 1)[1].split("\nBOOTCHECK", 1)[0]

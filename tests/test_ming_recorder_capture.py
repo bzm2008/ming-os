@@ -21,7 +21,7 @@ except (ModuleNotFoundError, ValueError):
 
 
 class CapturePipelineDescriptionTests(unittest.TestCase):
-    def test_source_rate_is_fixed_before_the_preview_and_recording_split(self):
+    def test_source_rate_cap_precedes_split_without_preview_rate_negotiation(self):
         if GI_AVAILABLE:
             from lib.capture import capture_pipeline_description
         else:
@@ -38,19 +38,28 @@ class CapturePipelineDescriptionTests(unittest.TestCase):
 
         description = capture_pipeline_description('pipewiresrc ! ', '', 7)
 
+        # The VFR profiles supersede forced 30 FPS, but retain 260a507's
+        # invariant: preview sampling must not negotiate down recording input.
         self.assertTrue(description.startswith(
-            'pipewiresrc ! videoconvertscale ! videorate ! '
+            'pipewiresrc ! videorate drop-only=true max-rate=30 ! '
         ))
-        self.assertLess(description.index('framerate=30/1'), description.index('tee name=capture'))
-        self.assertIn(
-            'videorate drop-only=true ! video/x-raw,framerate=10/1',
-            description,
-        )
+        self.assertLess(description.index('framerate=(fraction)[0/1,30/1]'),
+                        description.index('tee name=capture'))
+        preview = description.split('capture. ! queue leaky=downstream', 1)[1]
+        self.assertIn('identity name=preview_gate ! ', preview)
+        self.assertNotIn('framerate=', preview)
+        self.assertNotIn('videorate', preview)
+        if GI_AVAILABLE:
+            from lib.capture import Capture
+            self.assertEqual(description, Capture.pipeline_description('pipewiresrc ! ', '', 7))
+        else:
+            self.assertEqual(description, capture_module.Capture.pipeline_description('pipewiresrc ! ', '', 7))
+
 
 
 @unittest.skipUnless(GI_AVAILABLE, 'PyGObject is required for capture backend tests')
 class CaptureSelectionTests(unittest.TestCase):
-    def test_fixed_rate_sources_can_be_normalized_before_the_split(self):
+    def test_fixed_rate_sources_are_accepted_by_the_pre_split_rate_cap(self):
         from gi.repository import Gst
         from lib.capture import capture_pipeline_description
 
