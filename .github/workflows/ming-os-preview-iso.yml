@@ -34,11 +34,13 @@ jobs:
       OTA_PUBLIC_KEY_SHA256: a6b66e6d1c7891479ac30e9ef79691a7b036f122421941b966c8295ddf91798a
       OFFICIAL_PUBLIC_KEY_SHA256: 624b170440d8819398594b2eb83cdebe410aa4376bc6c2760f84c7769adc0976
       RELEASE_INPUTS: inputs/release-26.4.5-preview
-      PREVIEW_ROOT: ${{ runner.temp }}/ming-os-2645-preview
     defaults:
       run:
         shell: bash
     steps:
+      - name: Initialize runner-local paths
+        run: echo "PREVIEW_ROOT=$RUNNER_TEMP/ming-os-2645-preview" >> "$GITHUB_ENV"
+
       - name: Checkout exact event commit
         uses: actions/checkout@v4
         with:

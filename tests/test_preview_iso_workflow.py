@@ -188,6 +188,12 @@ class PreviewIsoWorkflowTests(unittest.TestCase):
         self.assertNotIn('if [[', signature)
         self.assertIn('a6b66e6d1c7891479ac30e9ef79691a7b036f122421941b966c8295ddf91798a', self.text)
 
+    def test_runner_temp_is_resolved_at_step_runtime_not_job_env(self):
+        self.assertNotIn('PREVIEW_ROOT: ${{ runner.temp }}', self.text)
+        self.assertIn('PREVIEW_ROOT=$RUNNER_TEMP/ming-os-2645-preview', self.text)
+        self.assertLess(self.text.index('- name: Initialize runner-local paths'),
+                        self.text.index('- name: Validate checkout and pinned public inputs'))
+
     def test_runtime_preflight_uses_real_provider_and_default_verifier(self):
         code = self.python_block('Install verification tools and verify required catalog')
         self.assertIn('assets/ming-store-core.py', code)
