@@ -16,7 +16,8 @@ GITEE_ASSET = re.compile(
     r'https://gitee\.com/(?:' + '|'.join(map(re.escape, GITEE_REPOS)) + r')/releases/download/'
     r'([a-zA-Z0-9][a-zA-Z0-9._-]{0,180})/(ming-os-[a-zA-Z0-9._-]+\.iso)(\.part[0-9]{3})'
 )
-PRODUCTION = ('https://downloads.sca-hub.cn/', 'https://ming.sca-hub.cn/')
+R2_PREFIX = 'https://downloads.sca-hub.cn/'
+PRODUCTION = (R2_PREFIX, 'https://ming.sca-hub.cn/')
 BLOCK = 1024 * 1024
 
 
@@ -50,7 +51,10 @@ def validate_manifest(doc):
         validate_parts(doc['github_parts'], name, doc['size'])
     if 'gitee_parts' in doc:
         validate_parts(doc['gitee_parts'], name, doc['size'], 'gitee')
-    urls = [doc.get('download_url') or doc['url'], *mirrors]
+    urls = [doc[key] for key in ('download_url', 'url') if doc.get(key) is not None]
+    if not urls:
+        raise ValueError('missing ISO URL')
+    urls.extend(mirrors)
     for url in urls:
         if not isinstance(url, str) or re.search(r'[\s\x00-\x1f\x7f@#\\]', url):
             raise ValueError('invalid URL')
@@ -110,8 +114,9 @@ def open_asset(url, offset, size):
     return response
 
 
-def download_parts(parts, target):
+def download_parts(parts, target, iso_size=None):
     # Keep one checksum-bound partial file, including across mirror changes.
+    transferred = False
     fd = os.open(target, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, 'r+b') as output:
         start = 0
@@ -125,20 +130,45 @@ def download_parts(parts, target):
                     break
                 digest.update(chunk)
                 offset += len(chunk)
-            if offset < size:
+            if offset == size and digest.hexdigest() == part['sha256'].lower():
+                start += size
+                continue
+            # Repair a bad complete cache once. Gitee also restarts incomplete
+            # parts because it cannot serve byte ranges. Keep later cached data.
+            if offset == size or GITEE_ASSET.fullmatch(part['url']):
+                output.seek(start)
+                offset = 0
+                digest = hashlib.sha256()
+            while True:
+                request_offset = offset
                 with open_asset(part['url'], offset, size) as response:
                     while offset < size:
                         chunk = response.read(min(BLOCK, size - offset))
                         if not chunk:
                             raise OSError('short release response')
+                        transferred = True
                         output.write(chunk)
                         digest.update(chunk)
                         offset += len(chunk)
-            if digest.hexdigest() != part['sha256'].lower():
-                if os.fstat(output.fileno()).st_size <= start + size:
-                    output.truncate(start)
-                raise ValueError('part checksum mismatch')
+                if digest.hexdigest() == part['sha256'].lower():
+                    break
+                if not request_offset or not ASSET.fullmatch(part['url']):
+                    if os.fstat(output.fileno()).st_size <= start + size:
+                        output.truncate(start)
+                    raise ValueError('part checksum mismatch')
+                # A resumed GitHub part may contain a corrupt cached prefix.
+                # Restart once. The next request has offset zero and cannot retry.
+                output.seek(start)
+                offset = 0
+                digest = hashlib.sha256()
             start += size
+        # Legacy two-argument GitHub calls imply full coverage. An explicit
+        # signed size also identifies complete Gitee coverage.
+        if iso_size is None and parts and all(ASSET.fullmatch(part['url']) for part in parts):
+            iso_size = start
+        if start == iso_size:
+            output.truncate(start)
+    return transferred
 
 
 def main(args):
@@ -146,14 +176,13 @@ def main(args):
     doc = json.loads(Path(manifest).read_bytes())
     urls = validate_manifest(doc)
     if action == 'list':
-        if 'gitee_parts' in doc:
-            print('gitee_parts')
-        if 'github_parts' in doc:
-            print('github_parts')
-        for url in [url for url in urls if ASSET.fullmatch(url)] + [
-            url for url in urls if not ASSET.fullmatch(url)
-        ]:
-            print(url)
+        candidates = [url for url in urls if url.startswith(R2_PREFIX)]
+        candidates.extend(source for source in ('gitee_parts', 'github_parts') if source in doc)
+        candidates.extend(url for url in urls if ASSET.fullmatch(url))
+        # Legacy production URLs are only useful to manifests without any of
+        # the three current sources. They never join the new fallback chain.
+        for candidate in candidates or urls:
+            print(candidate)
         return
     if action != 'get':
         raise ValueError('unknown operation')
@@ -164,7 +193,8 @@ def main(args):
         parts = [dict(url=url, size=doc['size'], sha256=doc.get('checksum') or doc['sha256'])]
     else:
         raise ValueError('not a release candidate')
-    download_parts(parts, target)
+    if not download_parts(parts, target, iso_size=doc['size']):
+        print('cache')
 
 
 if __name__ == '__main__':

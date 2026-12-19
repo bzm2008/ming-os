@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import pytest
 
 from assets import ming_ota_mirrors as mirror
@@ -13,14 +14,149 @@ GITEE_BASE = 'https://gitee.com/bai-sca/ming-os-updates/releases/download/ota-27
 GITEE_PARTS = [part | {'url': f'{GITEE_BASE}.part{i:03}'} for i, part in enumerate(PARTS, 1)]
 
 
+@pytest.fixture(autouse=True)
+def forbid_network(monkeypatch):
+    monkeypatch.setattr(mirror, 'request', lambda *args: pytest.fail('unexpected network request'))
+
+
 def test_gitee_prefix_validation_and_candidate_order(tmp_path, capsys):
-    import json
+    r2 = mirror.PRODUCTION[0] + NAME
+    second_r2 = mirror.PRODUCTION[0] + 'releases/' + NAME
+    second_github = BASE.replace('ota-2700-test', 'ota-2700-backup')
     doc = dict(filename=NAME, size=sum(map(len, DATA)), download_url=mirror.PRODUCTION[0] + NAME,
-               download_mirrors=[BASE], gitee_parts=GITEE_PARTS[:1], github_parts=PARTS)
+               url=second_r2,
+               download_mirrors=[BASE, r2, mirror.PRODUCTION[1] + NAME, second_r2, second_github, BASE],
+               gitee_parts=GITEE_PARTS[:1], github_parts=PARTS)
     path = tmp_path / 'manifest.json'
     path.write_text(json.dumps(doc))
     mirror.main(['list', str(path)])
-    assert capsys.readouterr().out.splitlines() == ['gitee_parts', 'github_parts', BASE, doc['download_url']]
+    assert capsys.readouterr().out.splitlines() == [
+        r2, second_r2, 'gitee_parts', 'github_parts', BASE, second_github,
+    ]
+
+
+@pytest.mark.parametrize(('extra', 'expected'), [
+    ({}, [mirror.PRODUCTION[1] + NAME]),
+    ({'download_mirrors': [mirror.PRODUCTION[1] + NAME, mirror.PRODUCTION[1] + 'old/' + NAME]},
+     [mirror.PRODUCTION[1] + NAME, mirror.PRODUCTION[1] + 'old/' + NAME]),
+    ({'gitee_parts': GITEE_PARTS[:1]}, ['gitee_parts']),
+    ({'github_parts': PARTS}, ['github_parts']),
+    ({'download_mirrors': [BASE, BASE]}, [BASE]),
+    ({'gitee_parts': GITEE_PARTS[:1], 'github_parts': PARTS, 'download_mirrors': [BASE]},
+     ['gitee_parts', 'github_parts', BASE]),
+    ({'download_mirrors': [mirror.PRODUCTION[0] + NAME]}, [mirror.PRODUCTION[0] + NAME]),
+    ({'download_url': BASE, 'download_mirrors': [mirror.R2_PREFIX + NAME],
+      'gitee_parts': GITEE_PARTS[:1], 'github_parts': PARTS},
+     [mirror.R2_PREFIX + NAME, 'gitee_parts', 'github_parts', BASE]),
+])
+def test_legacy_production_only_without_current_sources(tmp_path, capsys, extra, expected):
+    doc = dict(filename=NAME, size=sum(map(len, DATA)), download_url=mirror.PRODUCTION[1] + NAME)
+    doc.update(extra)
+    path = tmp_path / 'manifest.json'
+    path.write_text(json.dumps(doc))
+    mirror.main(['list', str(path)])
+    assert capsys.readouterr().out.splitlines() == expected
+
+
+@pytest.mark.parametrize('field', ['download_url', 'url', 'download_mirrors'])
+@pytest.mark.parametrize('invalid', [
+    'https://downloads.sca-hub.cn.evil.org/file.iso',
+    'https://example.org/file.iso',
+    mirror.PRODUCTION[1] + NAME + '#fragment',
+])
+def test_validate_all_declared_urls_even_when_candidate_would_be_skipped(field, invalid):
+    doc = dict(filename=NAME, size=sum(map(len, DATA)), download_url=mirror.PRODUCTION[0] + NAME,
+               url=mirror.PRODUCTION[1] + NAME, download_mirrors=[BASE])
+    doc[field] = [invalid] if field == 'download_mirrors' else invalid
+    with pytest.raises(ValueError):
+        mirror.validate_manifest(doc)
+
+
+@pytest.mark.parametrize('field', ['gitee_parts', 'github_parts'])
+def test_r2_candidate_still_validates_declared_parts(field):
+    parts = GITEE_PARTS if field == 'gitee_parts' else PARTS
+    doc = dict(filename=NAME, size=sum(map(len, DATA)), download_url=mirror.PRODUCTION[0] + NAME)
+    doc[field] = [parts[0] | {'url': 'https://example.org/file.iso'}, *parts[1:]]
+    with pytest.raises(ValueError):
+        mirror.validate_manifest(doc)
+
+
+@pytest.mark.parametrize('url', [mirror.R2_PREFIX + NAME, mirror.PRODUCTION[1] + NAME, BASE])
+def test_manifest_legacy_url_alias(url):
+    assert mirror.validate_manifest(dict(filename=NAME, url=url)) == [url]
+
+
+@pytest.mark.parametrize('null_field', ['download_url', 'url'])
+@pytest.mark.parametrize('url', [mirror.R2_PREFIX + NAME, mirror.PRODUCTION[1] + NAME, BASE])
+def test_null_primary_alias_is_absent(tmp_path, capsys, null_field, url):
+    doc = dict(filename=NAME, download_url=url, url=url)
+    doc[null_field] = None
+    assert mirror.validate_manifest(doc) == [url]
+    path = tmp_path / 'manifest.json'
+    path.write_text(json.dumps(doc))
+    mirror.main(['list', str(path)])
+    assert capsys.readouterr().out.splitlines() == [url]
+
+
+@pytest.mark.parametrize('primaries', [
+    {}, {'download_url': None}, {'url': None}, {'download_url': None, 'url': None},
+])
+def test_manifest_requires_nonnull_primary_even_with_mirrors(primaries):
+    with pytest.raises(ValueError, match='missing ISO URL'):
+        mirror.validate_manifest(dict(filename=NAME, download_mirrors=[BASE], **primaries))
+
+
+@pytest.mark.parametrize('field', ['download_url', 'url', 'download_mirrors'])
+@pytest.mark.parametrize('invalid', ['', False, 0, [], {}, 'https://example.org/file.iso'])
+def test_nonnull_aliases_and_mirrors_still_strict(field, invalid):
+    doc = dict(filename=NAME, download_url=mirror.R2_PREFIX + NAME, url=BASE)
+    doc[field] = [invalid] if field == 'download_mirrors' else invalid
+    with pytest.raises(ValueError):
+        mirror.validate_manifest(doc)
+
+
+def test_null_mirror_is_rejected():
+    with pytest.raises(ValueError):
+        mirror.validate_manifest(dict(filename=NAME, download_url=BASE, url=None,
+                                      download_mirrors=[None]))
+
+
+@pytest.mark.parametrize('url', [mirror.PRODUCTION[0] + NAME, mirror.PRODUCTION[1] + NAME])
+def test_get_production_url_remains_shell_owned(tmp_path, url):
+    path = tmp_path / 'manifest.json'
+    path.write_text(json.dumps(dict(filename=NAME, size=sum(map(len, DATA)), download_url=url)))
+    with pytest.raises(ValueError, match='not a release candidate'):
+        mirror.main(['get', str(path), url, str(tmp_path / 'image.tmp')])
+    assert not (tmp_path / 'image.tmp').exists()
+
+
+@pytest.mark.parametrize('candidate', ['gitee_parts', 'github_parts', BASE])
+def test_get_release_candidates_through_main(tmp_path, monkeypatch, candidate):
+    payload = b''.join(DATA)
+    doc = dict(filename=NAME, size=len(payload), checksum=hashlib.sha256(payload).hexdigest(),
+               download_url=mirror.R2_PREFIX + NAME, download_mirrors=[BASE],
+               gitee_parts=GITEE_PARTS, github_parts=PARTS)
+    path = tmp_path / 'manifest.json'
+    path.write_text(json.dumps(doc))
+    calls = []
+
+    def fetch(url, offset, size):
+        calls.append((url, offset))
+        data = DATA[int(url[-3:]) - 1] if '.part' in url else payload
+        assert size == len(data)
+        return io.BytesIO(data[offset:])
+
+    monkeypatch.setattr(mirror, 'open_asset', fetch)
+    target = tmp_path / 'image.tmp'
+    mirror.main(['get', str(path), candidate, str(target)])
+    assert target.read_bytes() == payload
+    expected_urls = [BASE] if candidate == BASE else [part['url'] for part in doc[candidate]]
+    assert calls == [(url, 0) for url in expected_urls]
+
+
+def test_r2_prefix_preserves_production_interface():
+    assert mirror.R2_PREFIX == 'https://downloads.sca-hub.cn/'
+    assert mirror.PRODUCTION == (mirror.R2_PREFIX, 'https://ming.sca-hub.cn/')
 
 
 @pytest.mark.parametrize('change', [
@@ -55,16 +191,174 @@ def test_gitee_prefix_never_truncates_longer_target(tmp_path, monkeypatch, exist
     target = tmp_path / 'image.tmp'
     target.write_bytes(existing)
     monkeypatch.setattr(mirror, 'open_asset', lambda *args: pytest.fail('verified prefix needs no network'))
-    mirror.download_parts(GITEE_PARTS[:1], target)
+    assert mirror.download_parts(GITEE_PARTS[:1], target) is False
     assert target.read_bytes() == existing
 
 
-def test_bad_gitee_prefix_does_not_truncate_longer_target(tmp_path, monkeypatch):
+@pytest.mark.parametrize('parts', [GITEE_PARTS, PARTS])
+def test_bad_cached_part_is_repaired_and_later_parts_reused(tmp_path, monkeypatch, parts):
     target = tmp_path / 'image.tmp'
     data = b'X' + b''.join(DATA)[1:]
     target.write_bytes(data)
-    with pytest.raises(ValueError):
-        mirror.download_parts(GITEE_PARTS[:1], target)
+    calls = []
+
+    def fetch(url, offset, size):
+        calls.append((url, offset, size))
+        return io.BytesIO(DATA[0])
+
+    monkeypatch.setattr(mirror, 'open_asset', fetch)
+    mirror.download_parts(parts, target)
+    assert calls == [(parts[0]['url'], 0, len(DATA[0]))]
+    assert target.read_bytes() == b''.join(DATA)
+
+
+def test_bad_gitee_prefix_repair_preserves_longer_target(tmp_path, monkeypatch):
+    target = tmp_path / 'image.tmp'
+    tail = DATA[1] + b'extra'
+    target.write_bytes(b'X' * len(DATA[0]) + tail)
+    monkeypatch.setattr(mirror, 'open_asset', lambda *args: io.BytesIO(DATA[0]))
+    assert mirror.download_parts(GITEE_PARTS[:1], target) is True
+    assert target.read_bytes() == DATA[0] + tail
+
+
+@pytest.mark.parametrize('damaged', [False, True])
+@pytest.mark.parametrize('whole', [False, True])
+def test_github_overlong_cache_truncated_after_all_parts_verified(tmp_path, monkeypatch, damaged, whole):
+    payload = b''.join(DATA)
+    parts = [dict(url=BASE, size=len(payload), sha256=hashlib.sha256(payload).hexdigest())] if whole else PARTS
+    target = tmp_path / 'image.tmp'
+    target.write_bytes((b'X' + payload[1:] if damaged else payload) + b'x')
+    calls = []
+
+    def fetch(url, offset, size):
+        # Keep the tail until every signed part has passed validation.
+        assert target.read_bytes().endswith(b'x')
+        calls.append((url, offset))
+        return io.BytesIO(payload if whole else DATA[0])
+
+    monkeypatch.setattr(mirror, 'open_asset', fetch)
+    transferred = mirror.download_parts(parts, target)
+    assert target.read_bytes() == payload
+    assert transferred is damaged
+    assert calls == ([(parts[0]['url'], 0)] if damaged else [])
+
+
+@pytest.mark.parametrize('candidate', ['gitee_parts', 'github_parts', BASE])
+@pytest.mark.parametrize('state', ['cached', 'overlong', 'missing', 'corrupt'])
+def test_get_reports_cache_only_for_pure_local_reuse(tmp_path, monkeypatch, capsys, candidate, state):
+    payload = b''.join(DATA)
+    doc = dict(filename=NAME, download_url=BASE, size=len(payload),
+               checksum=hashlib.sha256(payload).hexdigest(),
+               gitee_parts=GITEE_PARTS, github_parts=PARTS)
+    path = tmp_path / 'manifest.json'
+    path.write_text(json.dumps(doc))
+    target = tmp_path / 'image.tmp'
+    existing = {'cached': payload, 'overlong': payload + b'x',
+                'corrupt': b'X' + payload[1:] + b'x'}
+    if state in existing:
+        target.write_bytes(existing[state])
+    calls = []
+
+    def fetch(url, offset, size):
+        calls.append((url, offset))
+        data = payload if url == BASE else DATA[int(url[-3:]) - 1]
+        return io.BytesIO(data[offset:])
+
+    monkeypatch.setattr(mirror, 'open_asset', fetch)
+    mirror.main(['get', str(path), candidate, str(target)])
+    assert capsys.readouterr().out == ('cache\n' if state in ('cached', 'overlong') else '')
+    assert bool(calls) is (state in ('missing', 'corrupt'))
+    assert target.read_bytes() == payload
+
+
+@pytest.mark.parametrize('parts', [GITEE_PARTS, PARTS])
+@pytest.mark.parametrize('count', [1, 2])
+@pytest.mark.parametrize('extra_size', [0, 1])
+def test_explicit_iso_size_controls_cache_truncation(tmp_path, parts, count, extra_size):
+    payload = b''.join(DATA)
+    iso_size = len(payload) + extra_size
+    target = tmp_path / 'image.tmp'
+    existing = payload + b'x'
+    target.write_bytes(existing)
+    assert mirror.download_parts(parts[:count], target, iso_size=iso_size) is False
+    assert target.read_bytes() == (payload if count == 2 and extra_size == 0 else existing)
+
+
+@pytest.mark.parametrize('damaged', [False, True])
+def test_main_partial_gitee_keeps_later_cache(tmp_path, monkeypatch, capsys, damaged):
+    payload = b''.join(DATA)
+    doc = dict(filename=NAME, download_url=mirror.R2_PREFIX + NAME,
+               size=len(payload), gitee_parts=GITEE_PARTS[:1])
+    path = tmp_path / 'manifest.json'
+    path.write_text(json.dumps(doc))
+    target = tmp_path / 'image.tmp'
+    target.write_bytes((b'X' + payload[1:] if damaged else payload) + b'x')
+    calls = []
+
+    def fetch(url, offset, size):
+        calls.append((url, offset))
+        return io.BytesIO(DATA[0])
+
+    monkeypatch.setattr(mirror, 'open_asset', fetch)
+    mirror.main(['get', str(path), 'gitee_parts', str(target)])
+    assert target.read_bytes() == payload + b'x'
+    assert calls == ([(GITEE_PARTS[0]['url'], 0)] if damaged else [])
+    assert capsys.readouterr().out == ('' if damaged else 'cache\n')
+
+
+@pytest.mark.parametrize('source', ['gitee_parts', 'github_parts'])
+@pytest.mark.parametrize('failure', ['unavailable', 'short', 'hash', 'overlong-header'])
+def test_failed_asset_keeps_later_cache_and_emits_no_success(tmp_path, monkeypatch, capsys, failure, source):
+    payload = b''.join(DATA)
+    doc = dict(filename=NAME, download_url=BASE, size=len(payload),
+               gitee_parts=GITEE_PARTS, github_parts=PARTS)
+    path = tmp_path / 'manifest.json'
+    path.write_text(json.dumps(doc))
+    target = tmp_path / 'image.tmp'
+    target.write_bytes(DATA[0] + b'X' * len(DATA[1]) + b'x')
+    replies = []
+    calls = []
+
+    def request(url, offset):
+        calls.append((url, offset))
+        if failure == 'unavailable':
+            raise OSError('unavailable fixture')
+        size = len(DATA[1])
+        body = DATA[1][:2] if failure == 'short' else b'X' * size
+        result = io.BytesIO(body)
+        result.status = 200
+        result.headers = {'Content-Length': str(size + 1 if failure == 'overlong-header' else size)}
+        replies.append(result)
+        return result
+
+    monkeypatch.setattr(mirror, 'request', request)
+    with pytest.raises((OSError, ValueError)):
+        mirror.main(['get', str(path), source, str(target)])
+    assert capsys.readouterr().out == ''
+    assert calls == [(doc[source][1]['url'], 0)]
+    assert target.read_bytes().startswith(DATA[0])
+    assert target.read_bytes()[len(payload):] == b'x'
+    assert target.read_bytes() != payload
+    assert all(reply.closed for reply in replies)
+
+
+@pytest.mark.parametrize('failure', ['unavailable', 'bad-response'])
+def test_bad_gitee_cache_repair_failure_keeps_tail_and_is_bounded(tmp_path, monkeypatch, failure):
+    target = tmp_path / 'image.tmp'
+    data = DATA[0] + b'X' * len(DATA[1]) + b'later cached data'
+    target.write_bytes(data)
+    calls = []
+
+    def fetch(url, offset, size):
+        calls.append((url, offset))
+        if failure == 'unavailable':
+            raise OSError('offline fixture')
+        return io.BytesIO(b'X' * size)
+
+    monkeypatch.setattr(mirror, 'open_asset', fetch)
+    with pytest.raises((OSError, ValueError)):
+        mirror.download_parts(GITEE_PARTS, target)
+    assert calls == [(GITEE_PARTS[1]['url'], 0)]
     assert target.read_bytes() == data
 
 
@@ -283,6 +577,190 @@ def test_resume_across_parts(tmp_path, monkeypatch):
     mirror.download_parts(PARTS, target)
     assert calls == [(PARTS[1]['url'], 3, len(DATA[1]))]
     assert target.read_bytes() == b''.join(DATA)
+
+
+@pytest.mark.parametrize('completed', [0, 1])
+def test_bad_r2_prefix_gitee_failure_github_resume_restarts_once(tmp_path, monkeypatch, completed):
+    target = tmp_path / 'image.tmp'
+    prefix = b''.join(DATA[:completed])
+    existing = prefix + b'X' + DATA[completed][1:2]
+    target.write_bytes(existing)
+    calls = []
+
+    def fetch(url, offset, size):
+        calls.append((url, offset))
+        if url.startswith(mirror.GITEE_PREFIX):
+            raise OSError('Gitee unavailable fixture')
+        return io.BytesIO(DATA[int(url[-3:]) - 1][offset:])
+
+    monkeypatch.setattr(mirror, 'open_asset', fetch)
+    with pytest.raises(OSError):
+        mirror.download_parts(GITEE_PARTS, target)
+    assert target.read_bytes() == existing
+    mirror.download_parts(PARTS, target)
+    assert target.read_bytes() == b''.join(DATA)
+    assert calls[:3] == [
+        (GITEE_PARTS[completed]['url'], 0),
+        (PARTS[completed]['url'], 2),
+        (PARTS[completed]['url'], 0),
+    ]
+    assert [offset for url, offset in calls if url == PARTS[completed]['url']] == [2, 0]
+
+
+@pytest.mark.parametrize('outcome', ['valid', 'bad-hash', 'short', 'unavailable'])
+def test_github_resume_restart_preserves_prefix_and_later_cache(tmp_path, monkeypatch, outcome):
+    target = tmp_path / 'image.tmp'
+    target.write_bytes(DATA[0] + b'X' + DATA[1][1:2])
+    tail = b'later cached bytes'
+    calls = []
+
+    def fetch(url, offset, size):
+        assert url == PARTS[1]['url']
+        calls.append(offset)
+        if offset:
+            # Later bytes may appear before the retry. Rewinding the part must
+            # preserve them even if the repair fails.
+            with target.open('r+b') as cached:
+                cached.seek(len(b''.join(DATA)))
+                cached.write(tail)
+            return io.BytesIO(DATA[1][offset:])
+        if outcome == 'unavailable':
+            raise OSError('unavailable fixture')
+        if outcome == 'short':
+            return io.BytesIO(DATA[1][:3])
+        return io.BytesIO(b'X' * size if outcome == 'bad-hash' else DATA[1])
+
+    monkeypatch.setattr(mirror, 'open_asset', fetch)
+    if outcome == 'valid':
+        mirror.download_parts(PARTS, target)
+        assert target.read_bytes() == b''.join(DATA)
+    else:
+        with pytest.raises(ValueError if outcome == 'bad-hash' else OSError):
+            mirror.download_parts(PARTS, target)
+    assert calls == [2, 0]
+    assert target.read_bytes().startswith(DATA[0])
+    assert target.read_bytes()[len(b''.join(DATA)):] == (b'' if outcome == 'valid' else tail)
+
+
+@pytest.mark.parametrize('existing', [b'', b'X' * len(DATA[1])])
+def test_github_zero_offset_bad_response_has_single_attempt(tmp_path, monkeypatch, existing):
+    target = tmp_path / 'image.tmp'
+    target.write_bytes(DATA[0] + existing)
+    calls = []
+
+    def fetch(url, offset, size):
+        calls.append((url, offset))
+        return io.BytesIO(b'X' * size)
+
+    monkeypatch.setattr(mirror, 'open_asset', fetch)
+    with pytest.raises(ValueError, match='part checksum mismatch'):
+        mirror.download_parts(PARTS, target)
+    assert calls == [(PARTS[1]['url'], 0)]
+    assert target.read_bytes() == DATA[0]
+
+
+@pytest.mark.parametrize('failure', ['short', 'unavailable'])
+def test_github_resume_incomplete_response_does_not_restart(tmp_path, monkeypatch, failure):
+    target = tmp_path / 'image.tmp'
+    existing = DATA[0] + b'X' + DATA[1][1:2]
+    target.write_bytes(existing)
+    calls = []
+
+    def fetch(url, offset, size):
+        calls.append((url, offset))
+        if failure == 'unavailable':
+            raise OSError('unavailable fixture')
+        return io.BytesIO(DATA[1][offset:offset + 1])
+
+    monkeypatch.setattr(mirror, 'open_asset', fetch)
+    with pytest.raises(OSError):
+        mirror.download_parts(PARTS, target)
+    assert calls == [(PARTS[1]['url'], 2)]
+    assert target.read_bytes().startswith(existing)
+
+
+def test_github_whole_asset_bad_prefix_restarts_through_main(tmp_path, monkeypatch):
+    payload = b''.join(DATA)
+    doc = dict(filename=NAME, download_url=BASE, url=None, size=len(payload),
+               checksum=hashlib.sha256(payload).hexdigest())
+    path = tmp_path / 'manifest.json'
+    path.write_text(json.dumps(doc))
+    target = tmp_path / 'image.tmp'
+    target.write_bytes(b'X' + payload[1:2])
+    calls = []
+
+    def fetch(url, offset, size):
+        assert url == BASE and size == len(payload)
+        calls.append(offset)
+        return io.BytesIO(payload[offset:])
+
+    monkeypatch.setattr(mirror, 'open_asset', fetch)
+    mirror.main(['get', str(path), BASE, str(target)])
+    assert calls == [2, 0]
+    assert target.read_bytes() == payload
+
+
+@pytest.mark.parametrize('completed', [0, 1])
+def test_gitee_incomplete_part_restarts_without_range(tmp_path, monkeypatch, completed):
+    target = tmp_path / 'image.tmp'
+    prefix = b''.join(DATA[:completed])
+    target.write_bytes(prefix + DATA[completed][:3])
+    calls = []
+
+    def fetch(url, offset, size):
+        assert target.read_bytes().startswith(prefix)
+        calls.append((url, offset, size))
+        return io.BytesIO(DATA[int(url[-3:]) - 1])
+
+    monkeypatch.setattr(mirror, 'open_asset', fetch)
+    mirror.download_parts(GITEE_PARTS, target)
+    assert target.read_bytes() == b''.join(DATA)
+    assert calls == [(part['url'], 0, part['size']) for part in GITEE_PARTS[completed:]]
+
+
+@pytest.mark.parametrize('failure', ['short', 'interrupted'])
+def test_gitee_interrupted_part_restarts_on_next_call(tmp_path, monkeypatch, failure):
+    target = tmp_path / 'image.tmp'
+    target.write_bytes(DATA[0])
+    calls = []
+
+    class Interrupted(io.BytesIO):
+        def read(self, size):
+            if self.tell():
+                raise OSError('interrupted fixture')
+            return super().read(size)
+
+    def fetch(url, offset, size):
+        calls.append((url, offset))
+        if len(calls) == 1:
+            stream = Interrupted if failure == 'interrupted' else io.BytesIO
+            return stream(DATA[1][:3])
+        return io.BytesIO(DATA[1])
+
+    monkeypatch.setattr(mirror, 'open_asset', fetch)
+    with pytest.raises(OSError):
+        mirror.download_parts(GITEE_PARTS, target)
+    assert target.read_bytes() == DATA[0] + DATA[1][:3]
+    mirror.download_parts(GITEE_PARTS, target)
+    assert target.read_bytes() == b''.join(DATA)
+    assert calls == [(GITEE_PARTS[1]['url'], 0)] * 2
+
+
+def test_gitee_partial_restart_failure_preserves_verified_prefix(tmp_path, monkeypatch):
+    target = tmp_path / 'image.tmp'
+    existing = DATA[0] + DATA[1][:3]
+    target.write_bytes(existing)
+    calls = []
+
+    def fetch(url, offset, size):
+        calls.append((url, offset))
+        raise OSError('unavailable fixture')
+
+    monkeypatch.setattr(mirror, 'open_asset', fetch)
+    with pytest.raises(OSError):
+        mirror.download_parts(GITEE_PARTS, target)
+    assert calls == [(GITEE_PARTS[1]['url'], 0)]
+    assert target.read_bytes() == existing
 
 
 def test_corrupt_part_is_not_resumed_into_production(tmp_path, monkeypatch):

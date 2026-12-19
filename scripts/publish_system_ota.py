@@ -16,6 +16,7 @@ PART_SIZE = 1024**3
 REPO = 'bzm2008/ming-os'
 CHANNEL = 'ming-os-ota-stable'
 GITEE = '/repos/bai-sca/ming-os-updates/contents/stable.json'
+R2_PREFIX = mirror.R2_PREFIX
 
 
 def run(*args, payload=None):
@@ -57,6 +58,26 @@ def describe(image, build, directory=None):
             parts.append(dict(url=mirror.PREFIX + tag(build) + '/' + name,
                               size=length, sha256=digest.hexdigest()))
     return parts
+
+
+def release_fields(image, build, gitee_parts=None):
+    """Generate the R2-first fields to include *before* signing a release.
+
+    The digest-addressed R2 key is immutable by convention. Provision that
+    public object separately; --publish verifies it but never guesses cloud
+    credentials or silently advertises a missing object.
+    """
+    fields = {'github_parts': describe(image, build)}
+    digest = hashlib.sha256()
+    with image.open('rb') as source:
+        for chunk in iter(lambda: source.read(mirror.BLOCK), b''):
+            digest.update(chunk)
+    fields.update(filename=image.name, size=image.stat().st_size,
+                  checksum=digest.hexdigest(),
+                  download_url=R2_PREFIX + 'ota/' + digest.hexdigest() + '.iso')
+    if gitee_parts != 0:
+        fields['gitee_parts'] = gitee_assets.describe(image, tag(build), gitee_parts)
+    return fields
 
 
 def verify_signature(data):
@@ -144,31 +165,56 @@ def stage_assets(data, image, directory):
 
 
 def verify_remote(data):
-    # Read back every advertised part anonymously, including pre-existing assets.
-    for part in [*data.get('gitee_parts', []), *data['github_parts']]:
-        digest = hashlib.sha256()
-        with mirror.open_asset(part['url'], 0, part['size']) as response:
-            for chunk in iter(lambda: response.read(mirror.BLOCK), b''):
-                digest.update(chunk)
-        if digest.hexdigest() != part['sha256']:
-            return False
-    digest = hashlib.sha256()
-    last_byte = b''
-    with mirror.request(data['download_url'], 0) as response:
-        if response.status != 200 or response.headers.get('Content-Length') != str(data['size']):
-            return False
+    def verified_body(response, size, checksum):
+        digest, length, last = hashlib.sha256(), 0, b''
         for chunk in iter(lambda: response.read(mirror.BLOCK), b''):
+            length += len(chunk)
+            if length > size:
+                return None
             digest.update(chunk)
-            last_byte = chunk[-1:]
-    size = data['size']
-    if digest.hexdigest() != data['checksum'].lower() or size < 2:
-        return False
-    # A proxy may ignore Range even when the origin supports it. Verify one
-    # actual nonzero resume request against the publicly advertised URL.
-    with mirror.request(data['download_url'], size - 1) as response:
-        return (response.status == 206 and response.headers.get('Content-Length') == '1'
-                and response.headers.get('Content-Range') == f'bytes {size-1}-{size-1}/{size}'
-                and response.read(2) == last_byte)
+            last = chunk[-1:]
+        return last if length == size and digest.hexdigest() == checksum.lower() else None
+
+    # Read back every advertised part anonymously, including pre-existing assets.
+    verified_complete = set()
+    for part in [*data.get('gitee_parts', []), *data['github_parts']]:
+        with mirror.open_asset(part['url'], 0, part['size']) as response:
+            if verified_body(response, part['size'], part['sha256']) is None:
+                return False
+        if part['size'] == data['size'] and part['sha256'].lower() == data['checksum'].lower():
+            verified_complete.add(part['url'])
+    # Verify every declared direct mirror too. A GitHub full image on another
+    # release tag is not covered by successful reads of numbered parts.
+    for url in mirror.validate_manifest(data):
+        if url in verified_complete:
+            continue
+        size = data['size']
+        if mirror.ASSET.fullmatch(url):
+            with mirror.open_asset(url, 0, size) as response:
+                if verified_body(response, size, data['checksum']) is None:
+                    return False
+            continue
+        if size < 2:
+            return False
+
+        def whole_response(response):
+            if response.status != 200 or response.headers.get('Content-Length') != str(size):
+                return None
+            return verified_body(response, size, data['checksum'])
+
+        with mirror.request(url, 0) as response:
+            last_byte = whole_response(response)
+        if last_byte is None:
+            return False
+        with mirror.request(url, size - 1) as response:
+            if response.status == 200 and url.startswith(R2_PREFIX):
+                if whole_response(response) is None:
+                    return False
+            elif not (response.status == 206 and response.headers.get('Content-Length') == '1'
+                      and response.headers.get('Content-Range') == f'bytes {size-1}-{size-1}/{size}'
+                      and response.read(2) == last_byte):
+                return False
+    return True
 
 
 def gitee_snapshot():
@@ -256,10 +302,7 @@ def main():
     if args.describe:
         if args.publish:
             parser.error('--publish requires --manifest')
-        fields = {'github_parts': describe(args.iso, args.describe)}
-        if args.gitee_parts != 0:
-            fields['gitee_parts'] = gitee_assets.describe(args.iso, tag(args.describe), args.gitee_parts)
-        print(json.dumps(fields, indent=2))
+        print(json.dumps(release_fields(args.iso, args.describe, args.gitee_parts), indent=2))
     else:
         deliver(json.loads(args.manifest.read_bytes()), args.iso, args.publish)
         print('Published and read back both channels.' if args.publish else 'Verified locally. No remote changes.')
