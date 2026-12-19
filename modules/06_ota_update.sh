@@ -101,7 +101,7 @@ resolve_home() {
 HOME="${HOME:-$(resolve_home)}"
 export HOME
 
-readonly SCRIPT_VERSION="1.3.0"
+readonly SCRIPT_VERSION="1.3.1"
 readonly CONFIG_DIR="/etc/ming-update"
 readonly CACHE_DIR="/var/cache/ming-update"
 readonly STATE_FILE="${CONFIG_DIR}/state.json"
@@ -1342,38 +1342,101 @@ download_ota_iso() {
     done
 }
 
+ota_iso_is_complete() {
+    local target="$1" size="$2" digest="$3"
+    [[ -f "${target}" && "$(stat -c '%s' -- "${target}")" == "${size}" &&
+       "$(sha256sum -- "${target}" | awk '{print $1}')" == "${digest,,}" ]]
+}
+
+download_ota_iso_preserving_cache() (
+    local url="$1" target="$2" size="$3" checksum="$4" retries="$5" fresh
+    fresh="$(mktemp "${target}.direct.XXXXXX")" || return 1
+    # Isolate this cleanup from download_update's manifest snapshot EXIT trap.
+    trap 'rm -f -- "${fresh}"' EXIT
+    download_ota_iso "${url}" "${fresh}" "${size}" "${checksum}" "${retries}" ||
+        ota_iso_is_complete "${fresh}" "${size}" "${checksum}" || return 1
+    mv -f -- "${fresh}" "${target}"
+)
+
 download_manifest_iso() {
     local manifest_path="$1" target="$2" size="$3" digest="$4" tries="$5"
-    local candidates entry
+    local candidates entry label helper_result
     candidates="$(ota_download_candidates "${manifest_path}")" || return 1
     while IFS= read -r entry; do
+        # A previous attempt may have finished writing before reporting an
+        # error. Revalidate before attributing any bytes to the next mirror.
+        if ota_iso_is_complete "${target}" "${size}" "${digest}"; then
+            downloaded_source=cache
+            downloaded_url=''
+            return 0
+        fi
+        case "${entry}" in
+            "${DOWNLOAD_SERVER}/"*) label="R2" ;;
+            gitee_parts) label="Gitee" ;;
+            github_parts|https://github.com/*) label="GitHub" ;;
+            "${UPDATE_SERVER}/"*) label="旧版生产镜像源" ;;
+            *) return 1 ;;
+        esac
+        log_info "尝试从 ${label} 下载系统镜像。"
         case "${entry}" in
             gitee_parts|github_parts|https://github.com/*)
-                python3 -I /usr/lib/ming-os/ming_ota_mirrors.py get \
-                    "${manifest_path}" "${entry}" "${target}" || continue
-                # Gitee may publish only a signed prefix. Keep it for the next
-                # source; only a complete ISO can pass whole-image validation.
-                if [[ "${entry}" == gitee_parts && "$(stat -c '%s' -- "${target}")" -lt "${size}" ]]; then
-                    continue
-                fi
-                if [[ "$(stat -c '%s' -- "${target}")" != "${size}" ||
-                      "$(sha256sum -- "${target}" | awk '{print $1}')" != "${digest,,}" ]]; then
+                helper_result="$(python3 -I /usr/lib/ming-os/ming_ota_mirrors.py get \
+                    "${manifest_path}" "${entry}" "${target}")" || {
+                        log_warn "${label} 下载未完成，尝试后续来源。"
+                        continue
+                    }
+                if ! ota_iso_is_complete "${target}" "${size}" "${digest}"; then
+                    # A signed Gitee prefix says nothing about the cached
+                    # tail, even when the target already has the full length.
+                    # Preserve it for GitHub's per-part validation and repair.
+                    if [[ "${entry}" == gitee_parts ]] &&
+                       jq -e --argjson size "${size}" \
+                           '([.gitee_parts[].size] | add) < $size' "${manifest_path}" >/dev/null; then
+                        continue
+                    fi
                     rm -f -- "${target}"
                     continue
+                fi
+                # Trust the helper's reuse marker only after whole-ISO checks.
+                if [[ "${helper_result}" == cache ]]; then
+                    downloaded_source=cache
+                    downloaded_url=''
+                    return 0
                 fi
                 if [[ "${entry}" == gitee_parts || "${entry}" == github_parts ]]; then
                     entry="$(jq -r --arg parts "${entry}" '.[$parts][0].url' "${manifest_path}")"
                 fi
                 ;;
             "${UPDATE_SERVER}/"*|"${DOWNLOAD_SERVER}/"*)
-                download_ota_iso "${entry}" "${target}" "${size}" "${digest}" "${tries}" || continue
+                # Preserve valid later parts of a complete-size damaged cache
+                # for the multipart helper if a fresh direct transfer fails.
+                if [[ -f "${target}" && "$(stat -c '%s' -- "${target}")" -ge "${size}" ]]; then
+                    download_ota_iso_preserving_cache "${entry}" "${target}" "${size}" "${digest}" "${tries}"
+                else
+                    download_ota_iso "${entry}" "${target}" "${size}" "${digest}" "${tries}"
+                fi || {
+                    log_warn "${label} 下载未完成，尝试后续来源。"
+                    continue
+                }
                 ;;
             *) return 1 ;;
         esac
         # Return only the signed URL, never a short-lived CDN redirect.
         downloaded_url="${entry}"
+        case "${entry}" in
+            "${DOWNLOAD_SERVER}/"*) downloaded_source=r2 ;;
+            https://gitee.com/*) downloaded_source=gitee ;;
+            https://github.com/*) downloaded_source=github ;;
+            *) downloaded_source=production ;;
+        esac
         return 0
     done <<< "${candidates}"
+    # Also recognize completion when the last candidate reports failure.
+    if ota_iso_is_complete "${target}" "${size}" "${digest}"; then
+        downloaded_source=cache
+        downloaded_url=''
+        return 0
+    fi
     return 1
 }
 
@@ -1465,9 +1528,11 @@ download_update() (
     fi
 
     retries=$(get_config '.download_retries')
-    [[ "${retries}" =~ ^[0-9]+$ ]] || retries=3
+    # wget treats zero as unlimited retries. A dead R2 source must not prevent
+    # the client from reaching Gitee or GitHub.
+    [[ "${retries}" =~ ^[1-5]$ ]] || retries=3
 
-    local identity sources candidate_source candidate_manifest_url downloaded_url candidate downloaded=false
+    local identity sources candidate_source candidate_manifest_url downloaded_url downloaded_source candidate downloaded=false
     log_info "正在下载 ${version}"
     rm -f -- "${iso_file}"
     if ! download_manifest_iso "${manifest}" "${tmp_file}" "${expected_size}" "${checksum}" "${retries}"; then
@@ -1517,8 +1582,10 @@ download_update() (
     if ! jq -n --arg version "${version}" --arg build_id "${build_id}" \
         --arg iso_path "${iso_file}" --arg download_url "${downloaded_url}" --arg checksum "${checksum}" \
         --arg source "${source}" --arg download_time "$(date -Iseconds)" \
+        --arg download_source "${downloaded_source}" \
         '{status: "downloaded", version: $version, build_id: $build_id, iso_path: $iso_path,
-          download_url: $download_url, checksum: $checksum, source: $source, download_time: $download_time}' > "${state_tmp}"; then
+          download_url: $download_url, checksum: $checksum, source: $source,
+          download_source: $download_source, download_time: $download_time}' > "${state_tmp}"; then
         rm -f -- "${state_tmp}"
         log_error "无法安全保存 OTA 下载状态。"
         rm -f -- "${iso_file}"

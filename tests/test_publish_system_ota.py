@@ -64,12 +64,15 @@ def test_signed_publisher_output_reaches_generated_cli(release, mirror_cli, tmp_
     shutil.copyfile(publisher.PUBLIC_KEY, tmp_path / 'config/ota-release.minisign.pub')
     write_source(tmp_path, 'gitee', data)
     for command in ('check', 'download'):
-        result = mirror_cli(command, MING_OTA_REAL_SIGNATURE='1')
+        result = mirror_cli(command, MING_OTA_REAL_SIGNATURE='1', MING_OTA_R2_MODE='success')
         assert result.returncode == 0, result.stderr
     assert (tmp_path / 'cache' / image.name).read_bytes() == PAYLOAD
     assert (tmp_path / 'requests').read_text().splitlines() == ['gitee']
-    assert not (tmp_path / 'downloads').read_text()
-    assert len((tmp_path / 'asset-requests').read_text().splitlines()) == 2
+    assert (tmp_path / 'downloads').read_text().splitlines() == [image.name]
+    state = json.loads((tmp_path / 'config/state.json').read_text())
+    assert state['download_source'] == 'r2'
+    assert state['download_url'] == data['download_url']
+    assert not (tmp_path / 'asset-requests').exists()
 
 
 @pytest.mark.parametrize('failure', [None, 'iso', 'manifest'])
@@ -180,10 +183,12 @@ def test_channel_failure_and_retry(tmp_path, monkeypatch, failure):
     assert not writes
 
 
+@pytest.mark.parametrize('host', ['downloads.sca-hub.cn', 'ming.sca-hub.cn'])
 @pytest.mark.parametrize('supports_resume', [False, True])
-def test_production_must_serve_correct_resume_bytes(release, monkeypatch, supports_resume):
+def test_direct_mirrors_verify_ranges_or_safe_r2_restart(release, monkeypatch, supports_resume, host):
     import io
     data, image = release
+    data['download_url'] = data['download_url'].replace('downloads.sca-hub.cn', host)
     payload = image.read_bytes()
     monkeypatch.setattr(publisher.mirror, 'open_asset', lambda url, offset, size: io.BytesIO(
         payload[:size] if url.endswith('001') else payload[-size:]))
@@ -199,7 +204,135 @@ def test_production_must_serve_correct_resume_bytes(release, monkeypatch, suppor
         return response
 
     monkeypatch.setattr(publisher.mirror, 'request', get)
-    assert publisher.verify_remote(data) is supports_resume
+    assert publisher.verify_remote(data) is (supports_resume or host == 'downloads.sca-hub.cn')
+
+
+@pytest.mark.parametrize('gitee_count', [None, 0])
+def test_describe_defaults_to_digest_addressed_r2(release, gitee_count):
+    import hashlib
+    data, image = release
+    fields = publisher.release_fields(image, data['build_id'], gitee_count)
+    digest = hashlib.sha256(image.read_bytes()).hexdigest()
+    assert fields['download_url'] == f'https://downloads.sca-hub.cn/ota/{digest}.iso'
+    assert fields['filename'] == image.name
+    assert fields['size'] == len(PAYLOAD)
+    assert fields['checksum'] == digest
+    assert fields['github_parts'] == data['github_parts']
+    assert ('gitee_parts' in fields) is (gitee_count != 0)
+    publisher.mirror.validate_manifest(fields)
+
+
+@pytest.mark.parametrize('failure', ['wrong-body', 'short-body', 'long-body', 'wrong-length', 'redirect'])
+def test_r2_range_ignored_still_requires_valid_full_body(release, monkeypatch, failure):
+    import io
+    data, image = release
+    payload = image.read_bytes()
+    monkeypatch.setattr(publisher.mirror, 'open_asset', lambda url, offset, size: io.BytesIO(
+        payload[:size] if url.endswith('001') else payload[-size:]))
+
+    def get(url, offset):
+        body = payload
+        if offset:
+            body = {'wrong-body': b'X' + payload[1:], 'short-body': payload[:-1],
+                    'long-body': payload + b'X'}.get(failure, payload)
+        response = io.BytesIO(body)
+        response.status = 302 if offset and failure == 'redirect' else 200
+        response.headers = {'Content-Length': str(len(payload) + (1 if offset and failure == 'wrong-length' else 0))}
+        return response
+
+    monkeypatch.setattr(publisher.mirror, 'request', get)
+    assert publisher.verify_remote(data) is False
+
+
+def test_r2_mirror_also_verified_when_not_primary(release, monkeypatch):
+    import io
+    data, image = release
+    payload = image.read_bytes()
+    r2_url = data['download_url']
+    data['download_url'] = r2_url.replace('downloads.sca-hub.cn', 'ming.sca-hub.cn')
+    data['download_mirrors'] = [r2_url]
+    monkeypatch.setattr(publisher.mirror, 'open_asset', lambda url, offset, size: io.BytesIO(
+        payload[:size] if url.endswith('001') else payload[-size:]))
+    calls = []
+
+    def get(url, offset):
+        calls.append((url, offset))
+        response = io.BytesIO(payload[offset:])
+        response.status = 503 if url == r2_url else 206 if offset else 200
+        response.headers = {'Content-Length': str(len(payload) - offset),
+                            'Content-Range': f'bytes {offset}-{len(payload)-1}/{len(payload)}'}
+        return response
+
+    monkeypatch.setattr(publisher.mirror, 'request', get)
+    assert publisher.verify_remote(data) is False
+    assert (r2_url, 0) in calls
+
+
+@pytest.mark.parametrize('field', ['download_mirrors', 'url'])
+@pytest.mark.parametrize('result', ['missing', 'wrong-body', 'short-body', 'long-body', 'valid'])
+def test_each_github_full_url_is_read_before_channel_promotion(release, monkeypatch, field, result):
+    import io
+    data, image = release
+    payload = image.read_bytes()
+    full_url = publisher.mirror.PREFIX + 'independent-release/' + image.name
+    data[field] = [full_url] if field == 'download_mirrors' else full_url
+    requests, writes = [], []
+
+    def asset(url, offset, size):
+        requests.append((url, offset, size))
+        if url == full_url:
+            if result == 'missing':
+                raise OSError('missing full GitHub image')
+            return io.BytesIO({'wrong-body': b'X' + payload[1:], 'short-body': payload[:-1],
+                               'long-body': payload + b'X'}.get(result, payload))
+        return io.BytesIO(payload[:size] if url.endswith('001') else payload[-size:])
+
+    def direct(url, offset):
+        response = io.BytesIO(payload[offset:])
+        response.status = 206 if offset else 200
+        response.headers = {'Content-Length': str(len(payload) - offset),
+                            'Content-Range': f'bytes {offset}-{len(payload)-1}/{len(payload)}'}
+        return response
+
+    monkeypatch.setattr(publisher, 'stage_assets', lambda *args: None)
+    monkeypatch.setattr(publisher.mirror, 'open_asset', asset)
+    monkeypatch.setattr(publisher.mirror, 'request', direct)
+    monkeypatch.setattr(publisher, 'update_channels', lambda *args: writes.append('stable'))
+    if result == 'valid':
+        publisher.publish(data, image)
+        assert writes == ['stable']
+    else:
+        with pytest.raises((OSError, ValueError)):
+            publisher.publish(data, image)
+        assert writes == []
+    assert requests[-1] == (full_url, 0, len(payload))
+
+
+def test_github_full_url_reuses_only_matching_verified_complete_asset(release, monkeypatch):
+    import io
+    data, image = release
+    payload = image.read_bytes()
+    monkeypatch.setattr(publisher, 'PART_SIZE', 1024)
+    data['github_parts'] = publisher.describe(image, data['build_id'])
+    url = data['github_parts'][0]['url']
+    data['download_mirrors'] = [url]
+    calls = []
+
+    def asset(address, offset, size):
+        calls.append((address, offset, size))
+        return io.BytesIO(payload)
+
+    def direct(address, offset):
+        response = io.BytesIO(payload[offset:])
+        response.status = 206 if offset else 200
+        response.headers = {'Content-Length': str(len(payload) - offset),
+                            'Content-Range': f'bytes {offset}-{len(payload)-1}/{len(payload)}'}
+        return response
+
+    monkeypatch.setattr(publisher.mirror, 'open_asset', asset)
+    monkeypatch.setattr(publisher.mirror, 'request', direct)
+    assert publisher.verify_remote(data)
+    assert calls == [(url, 0, len(payload))]
 
 
 def test_gitee_publication_is_signed_and_repeatable(release, tmp_path, monkeypatch):
