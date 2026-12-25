@@ -7,6 +7,12 @@ if [ "$#" -ne 3 ]; then
     exit 2
 fi
 
+# Reject existing paths and dangling links before canonicalizing. This
+# guard must work even on hosts without the GNU realpath -m option.
+if [ -e "$3" ] || [ -L "$3" ]; then
+    echo "Refusing to replace existing staging directory: $3" >&2
+    exit 2
+fi
 version=$1
 wheel=$(realpath -- "$2")
 destination=$(realpath -m -- "$3")

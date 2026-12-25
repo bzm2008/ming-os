@@ -17,7 +17,7 @@ OOBE = os.environ.get("MING_OOBE_BIN") or str(Path(__file__).resolve().parents[1
 
 
 def xdo(*args):
-    return subprocess.check_output(["xdotool", *map(str, args)], text=True, timeout=8).strip()
+    return subprocess.check_output(["xdotool", *map(str, args)], universal_newlines=True, timeout=8).strip()
 
 
 def capture(name):
@@ -77,7 +77,7 @@ def check(method):
             assert data["dock"] == original["dock"]
             assert data["care"] == original["care"]
             assert "account_created" not in data["oobe"]
-            assert subprocess.check_output([OOBE, "--print-next-step"], env=env, text=True).strip() == "done"
+            assert subprocess.check_output([OOBE, "--print-next-step"], env=env, universal_newlines=True).strip() == "done"
             print("welcome27 OK", method, width, height, "skip", x, y)
         finally:
             if proc.poll() is None:

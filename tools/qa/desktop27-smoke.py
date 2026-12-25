@@ -49,10 +49,10 @@ def main():
         else:
             raise RuntimeError('session or shell IPC not ready')
         time.sleep(3)
-        prop = subprocess.check_output(['xprop', '-root', '_NET_SUPPORTING_WM_CHECK'], text=True)
+        prop = subprocess.check_output(['xprop', '-root', '_NET_SUPPORTING_WM_CHECK'], universal_newlines=True)
         if 'window id # 0x' not in prop or prop.strip().endswith(' 0x0'):
             raise RuntimeError(prop)
-        tree = subprocess.check_output(['xwininfo', '-root', '-tree'], text=True)
+        tree = subprocess.check_output(['xwininfo', '-root', '-tree'], universal_newlines=True)
         (target / 'windows.txt').write_text(tree)
         subprocess.run(['import', '-window', 'root', str(target / 'desktop.png')], check=True)
         # An X window tree can be perfect while a broken compositor displays

@@ -54,7 +54,7 @@ def handler_for(paths, beats):
             self.wfile.write(PAGE)
 
         def do_POST(self):
-            path = self.path.removesuffix("/ready")
+            path = self.path[:-6] if self.path.endswith("/ready") else self.path
             if path == self.path or path not in paths:
                 return self.send_error(404)
             beats[path] = time.monotonic()
@@ -181,7 +181,7 @@ def run(name):
                                               "XDG_RUNTIME_DIR") if k in os.environ}
             env.update(PATH="/usr/bin:/bin", HOME=home, LANG="C.UTF-8", TMPDIR=home)
             result["version"] = subprocess.check_output(
-                [name, "--version"], text=True, env=env, timeout=10).strip()
+                [name, "--version"], universal_newlines=True, env=env, timeout=10).strip()
             urls = [f"http://127.0.0.1:{server.server_port}{p}" for p in sorted(paths)]
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
