@@ -243,10 +243,15 @@ class PackageInstaller:
             return "package_busy", "E_PACKAGE_BUSY", "软件安装器正在被其他任务使用，请稍后重试。"
         return "install_failed", "E_RESOLVER_FAILED", "无法满足软件包依赖或完成安装，请检查软件包和网络后重试。"
 
-    def _installed(self, package):
-        command = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", package)
-        returncode, output, _error = self._call(command, timeout=20)
-        return returncode == 0 and output.strip().startswith("ii")
+    def _installed(self, package, expected=None):
+        query = "-f=${db:Status-Abbrev}"
+        if expected is not None:
+            query += "\t${Version}\t${Architecture}"
+        returncode, output, _error = self._call(("dpkg-query", "-W", query, package), timeout=20)
+        fields = output.strip().split("\t")
+        if returncode != 0 or fields[0].strip() != "ii":
+            return False
+        return expected is None or fields[1:] == [expected["version"], expected["architecture"]]
 
     def _refresh_caches(self):
         refresh = {}
@@ -628,7 +633,9 @@ class PackageInstaller:
         command = self._apt_install_command(inspected["file"])
         returncode, _output, error = self._call(command, timeout=180)
         dependency_repair_attempted = False
-        if returncode != 0:
+        if returncode != 0 and any(reason in error.lower() for reason in (
+                "unmet dependencies", "broken dependencies", "dependency problems",
+                "apt --fix-broken install", "apt-get -f install")):
             dependency_repair_attempted = True
             fix_code, _fix_output, fix_error = self._call(self._apt_fix_command(), timeout=180)
             if fix_code == 0:
@@ -647,7 +654,7 @@ class PackageInstaller:
                 **{key: inspected[key] for key in ("file", "package", "version", "architecture")},
                 error=message,
             )
-        if not self._installed(inspected["package"]):
+        if not self._installed(inspected["package"], inspected):
             self._log("package verification failed for %s" % inspected["package"])
             return self._result(
                 False,
@@ -656,7 +663,7 @@ class PackageInstaller:
                 error_code="E_INSTALL_NOT_VERIFIED",
                 dependency_repair_attempted=dependency_repair_attempted,
                 **{key: inspected[key] for key in ("file", "package", "version", "architecture")},
-                error="软件包安装后未处于已安装状态。",
+                error="安装后未能确认软件包的安装状态、版本和架构，请检查后重试。",
             )
         launchers = self._package_launchers(inspected["package"])
         refresh = self._refresh_caches()

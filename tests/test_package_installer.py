@@ -294,11 +294,11 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
-            verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", "sample-app")
+            verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", "sample-app")
             runner = FakeRunner({
                 metadata: (0, "sample-app\n1.2.3\namd64\n", ""),
                 apt_install: (0, "", ""),
-                verify: (0, "ii ", ""),
+                verify: (0, "ii \t1.2.3\tamd64", ""),
             })
             events = []
             service = installer.PackageInstaller(
@@ -364,6 +364,17 @@ class PackageInstallerInstallTests(unittest.TestCase):
         self.assertEqual("E_PACKAGE_BUSY", result["error_code"])
         self.assertNotIn("secret", result["error"])
         self.assertNotIn("example.invalid", result["error"])
+        self.assertFalse(result["dependency_repair_attempted"])
+        self.assertNotIn(repair, runner.commands)
+
+    def test_verification_rejects_previous_version_or_wrong_architecture(self):
+        installer = load_installer()
+        query = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", "demo")
+        expected = {"version": "2.0", "architecture": "amd64"}
+        for readback in ("ii \t1.0\tamd64", "ii \t2.0\ti386", "ii "):
+            runner = FakeRunner({query: (0, readback, "")})
+            self.assertFalse(installer.PackageInstaller(runner=runner)._installed("demo", expected))
+
     def test_install_keeps_transaction_result_but_rejects_a_missing_gui_launcher(self):
         """A browser-downloaded desktop application is not ready until it can launch."""
         installer = load_installer()
@@ -384,7 +395,7 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
-            verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", "sample-app")
+            verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", "sample-app")
             list_files = ("dpkg-query", "-L", "sample-app")
             refresh_local_desktops = (
                 "update-desktop-database", "/usr/local/share/applications")
@@ -393,7 +404,7 @@ class PackageInstallerInstallTests(unittest.TestCase):
             runner = FakeRunner({
                 metadata: (0, "sample-app\n1.2.3\namd64\n", ""),
                 apt_install: (0, "", ""),
-                verify: (0, "ii ", ""),
+                verify: (0, "ii \t1.2.3\tamd64", ""),
                 refresh_local_desktops: (0, "", ""),
                 refresh_desktops: (0, "", ""),
                 refresh_icons: (0, "", ""),
@@ -429,7 +440,7 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
-            verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", "sample-app")
+            verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", "sample-app")
             list_files = ("dpkg-query", "-L", "sample-app")
             refresh_local_desktops = (
                 "update-desktop-database", "/usr/local/share/applications")
@@ -438,7 +449,7 @@ class PackageInstallerInstallTests(unittest.TestCase):
             runner = FakeRunner({
                 metadata: (0, "sample-app\n1.2.3\namd64\n", ""),
                 apt_install: (0, "", ""),
-                verify: (0, "ii ", ""),
+                verify: (0, "ii \t1.2.3\tamd64", ""),
                 refresh_local_desktops: (0, "", ""),
                 refresh_desktops: (0, "", ""),
                 refresh_icons: (0, "", ""),
@@ -475,7 +486,7 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "-f", "install",
             )
-            verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", "sample-app")
+            verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", "sample-app")
             list_files = ("dpkg-query", "-L", "sample-app")
             refresh_desktops = ("update-desktop-database", "/usr/share/applications")
             refresh_icons = ("gtk-update-icon-cache", "-f", "-t", "/usr/share/icons/hicolor")
@@ -483,7 +494,7 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 metadata: (0, "sample-app\n1.2.3\namd64\n", ""),
                 apt_install: [(100, "", "unmet dependencies"), (0, "", "")],
                 fix_dependencies: (0, "", ""),
-                verify: (0, "ii ", ""),
+                verify: (0, "ii \t1.2.3\tamd64", ""),
                 refresh_desktops: (0, "", ""),
                 refresh_icons: (0, "", ""),
             })
@@ -520,11 +531,11 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
-            verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", "sample-app")
+            verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", "sample-app")
             runner = FakeRunner({
                 metadata: (0, "sample-app\n1.2.3\namd64\n", ""),
                 apt_install: (0, "", ""),
-                verify: (0, "ii ", ""),
+                verify: (0, "ii \t1.2.3\tamd64", ""),
             })
             installer = installer.PackageInstaller(
                 runner=runner, uid_getter=lambda: 0,
@@ -560,11 +571,11 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
-            verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", "sample-app")
+            verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", "sample-app")
             runner = FakeRunner({
                 metadata: (0, "sample-app\n1.2.3\namd64\n", ""),
                 apt_install: (0, "", ""),
-                verify: (0, "ii ", ""),
+                verify: (0, "ii \t1.2.3\tamd64", ""),
             })
             service = installer_module.PackageInstaller(
                 runner=runner, uid_getter=lambda: 0,
@@ -617,11 +628,11 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
-            verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", "sample-app")
+            verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", "sample-app")
             runner = FakeRunner({
                 metadata: (0, "sample-app\n1.2.3\namd64\n", ""),
                 apt_install: (0, "", ""),
-                verify: (0, "hi ", ""),
+                verify: (0, "hi \t1.2.3\tamd64", ""),
             })
 
             result = installer.PackageInstaller(
