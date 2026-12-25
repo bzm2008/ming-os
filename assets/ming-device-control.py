@@ -1536,10 +1536,10 @@ class DeviceController:
             return "E_WIFI_RFKILL", "无线电被禁用，请检查 WLAN 开关或 rfkill。", True
         if ("secret" in normalized or "password" in normalized or
                 "authentication" in normalized):
-            return "E_WIFI_AUTH_REQUIRED", "需要正确的无线网络密码或认证信息。", True
+            return "E_WIFI_AUTH_REQUIRED", "认证失败，请检查密码并重新输入。", True
         if "not found" in normalized or "no network" in normalized:
             return "E_WIFI_NETWORK_GONE", "该无线热点已消失，请重新扫描。", True
-        if "timeout" in normalized:
+        if "timeout" in normalized or "timed out" in normalized:
             return "E_WIFI_TIMEOUT", "连接超时，请靠近热点后重试。", True
         if "permission" in normalized or "not authorized" in normalized:
             return "E_WIFI_PERMISSION", "NetworkManager 拒绝了本次连接请求。", False
@@ -1561,15 +1561,66 @@ class DeviceController:
             "error": "" if ok else "NetworkManager：%s" % reason_text,
         }
 
-    def _wifi_readback_connected(self, ifname):
-        rc, output, _error = self._run_c(
-            ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status"])
-        if rc != 0:
+    def saved_wifi_profiles(self):
+        # Connection names are editable and not unique. Keep the UUID for actions.
+        rc, output, _ = self._run_c([
+            "nmcli", "-t", "-f", "UUID,TYPE,DEVICE,AUTOCONNECT,NAME", "connection", "show"])
+        if rc:
+            return None
+        profiles = []
+        for line in output.splitlines():
+            fields = split_nmcli_terse(line)
+            if len(fields) != 5 or fields[1] not in ("wifi", "802-11-wireless"):
+                continue
+            uuid, _, device, auto, name = fields
+            if not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", uuid):
+                continue
+            profiles.append({"uuid": uuid, "name": name, "active": device not in ("", "--"),
+                             "auto": auto == "yes"})
+        return profiles
+
+    def change_wifi_profile(self, profile, action):
+        profiles = self.saved_wifi_profiles()
+        if not profiles or profile not in profiles:
+            return "网络配置已变化，请刷新后再试。"
+        uuid = profile["uuid"]
+        commands = {
+            "forget": ["delete", "uuid", uuid],
+            "connect": ["up", "uuid", uuid],
+            "auto": ["modify", "uuid", uuid, "connection.autoconnect",
+                     "no" if profile["auto"] else "yes"],
+        }
+        if action not in commands:
+            return "不支持此操作。"
+        rc, _, _ = self._run_c(
+            ["nmcli", "--wait", "30", "connection"] + commands[action], timeout=35)
+        if rc:
+            if action == "connect":
+                return "重连失败。若密码已更改，请返回可用网络重新输入密码。"
+            return "未能更新已保存的网络，请检查网络管理权限。"
+        updated = self.saved_wifi_profiles()
+        if updated is not None:
+            match = next((item for item in updated if item["uuid"] == uuid), None)
+            if ((action == "forget" and not match) or
+                    (action == "connect" and match and match["active"]) or
+                    (action == "auto" and match and match["auto"] != profile["auto"])):
+                return ""
+        return "操作已提交，尚未确认网络状态，请刷新。"
+
+    def _wifi_readback_connected(self, ifname, ssid, bssid):
+        # A failed attempt can leave the previous connection active on this
+        # interface. Verify the actual AP without triggering another scan.
+        rc, output, _ = self._run_c([
+            "nmcli", "-t", "-f", "IN-USE,BSSID,SSID,DEVICE",
+            "device", "wifi", "list", "ifname", ifname, "--rescan", "no"])
+        if rc:
             return False
         for line in output.splitlines():
             fields = split_nmcli_terse(line)
-            if len(fields) >= 3 and fields[0] == ifname and fields[1] == "wifi":
-                return fields[2].strip().lower() in {"connected", "connected (externally)"}
+            if (len(fields) == 4 and fields[0].lower() in ("*", "yes")
+                    and fields[3] == ifname and fields[2] == ssid
+                    and (not bssid or fields[1].upper() == bssid.upper())):
+                return True
         return False
 
     def _wifi_connect_record(self, ssid, bssid, ifname, password=None, network_id="",
@@ -1598,10 +1649,10 @@ class DeviceController:
             return self._wifi_result(
                 False, "failed", code, text, retryable, ssid=ssid, bssid=bssid,
                 ifname=ifname, network_id=network_id)
-        if verify and not self._wifi_readback_connected(ifname):
+        if verify and not self._wifi_readback_connected(ifname, ssid, bssid):
             return self._wifi_result(
                 False, "verification_pending", "E_WIFI_READBACK_PENDING",
-                "连接请求已提交，但尚未确认指定无线接口已连接。", True,
+                "尚未确认已连接到所选热点，请重新扫描后查看。", True,
                 ssid=ssid, bssid=bssid, ifname=ifname, network_id=network_id)
         return self._wifi_result(
             True, "connected", "OK", "已连接。", False, ssid=ssid, bssid=bssid,

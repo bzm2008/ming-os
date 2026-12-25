@@ -280,6 +280,12 @@ class SettingsRadioAudioContracts(unittest.TestCase):
         self.assertIn('dlg.set_default_response("ok")', source)
         self.assertIn('entry.connect("activate", lambda _entry: dlg.response("ok"))', source)
 
+    def test_wifi_repair_calls_installed_helper_without_root_gui_environment(self):
+        repair = function_source("on_wifi_repair", "MingSettings")
+        self.assertIn('["pkexec", "/usr/local/bin/ming-network-repair", "--use-wpa"]', repair)
+        self.assertNotIn("self.pkexec_cmd", repair)
+        self.assertNotIn("nmtui", function_source("open_network_manager", "MingSettings"))
+
     def test_normal_wifi_page_exposes_one_click_repair_without_sending_users_to_nmtui(self):
         source = function_source("build_network", "MingSettings")
 
@@ -1044,6 +1050,7 @@ class WifiNativeGtkTests(unittest.TestCase):
         self.assertIs(editor, window.wifi_editor)
         self.assertTrue(editor.row.get_sensitive())
         self.assertIn("密码错误", editor.message.get_text())
+        self.assertEqual("重试", editor.submit_button.get_label())
         editor.entry.set_text("retry-only")
         editor.submit_button.emit("clicked")
         self.assertEqual(1, len(jobs))
@@ -1052,6 +1059,51 @@ class WifiNativeGtkTests(unittest.TestCase):
         self.assertEqual(1, len(scans))
         self.assertNotIn("test-only", repr((events, messages)))
         self.assertNotIn("retry-only", repr((events, messages)))
+
+        # The saved-profile dialog must never call NetworkManager on cancellation.
+        profiles = [dict(name="Ming <Home>", uuid="00000001-1111-1111-1111-111111111111",
+                         active=True, auto=True)]
+        changes = []
+
+        def change(profile, action):
+            changes.append((profile["uuid"], action))
+            profiles.remove(profile)
+            return ""
+
+        controller = types.SimpleNamespace(
+            saved_wifi_profiles=lambda: profiles.copy(), change_wifi_profile=change)
+        module.load_device_control = lambda: types.SimpleNamespace(DeviceController=lambda: controller)
+        module.run_task_async = lambda task, done: (dispatch(task, done)
+            if task is module.wifi_scan_snapshot else done(task(), None))
+
+        def child_window(parent):
+            return next(item for item in module.Gtk.Window.list_toplevels()
+                        if item.get_transient_for() is parent and item.get_visible())
+
+        def descendants(widget):
+            child = widget.get_first_child()
+            while child:
+                yield child
+                yield from descendants(child)
+                child = child.get_next_sibling()
+
+        self.assertTrue(window.open_network_manager())
+        saved = child_window(window)
+        self.addCleanup(saved.destroy)
+        forget = next(item for item in descendants(saved)
+                      if isinstance(item, module.Gtk.Button) and item.get_label() == "忘记")
+        forget.emit("clicked")
+        confirm = child_window(saved)
+        self.assertEqual("cancel", confirm.get_default_response())
+        confirm.response("cancel")
+        pump()
+        self.assertEqual([], changes)
+        forget.emit("clicked")
+        child_window(saved).response("forget")
+        pump()
+        self.assertEqual([("00000001-1111-1111-1111-111111111111", "forget")], changes)
+        self.assertEqual([], profiles)
+
 
 
 if __name__ == "__main__":

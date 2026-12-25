@@ -1426,7 +1426,8 @@ class WifiCliTests(unittest.TestCase):
             "dev", "wifi", "list",
         )
         readback_command = c_command(
-            "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status")
+            "nmcli", "-t", "-f", "IN-USE,BSSID,SSID,DEVICE",
+            "device", "wifi", "list", "ifname", "wlan0", "--rescan", "no")
         connect_command = c_command(
             "nmcli", "--ask", "--wait", "30", "device", "wifi", "connect", "家庭网络",
             "bssid", "AA:BB:CC:DD:EE:FF", "ifname", "wlan0",
@@ -1440,7 +1441,7 @@ class WifiCliTests(unittest.TestCase):
             network_id = scanner.wifi_scan()["networks"][0]["network_id"]
             input_runner = FakeInputRunner({connect_command: (0, "Device activated", "")})
             controller = self.device.DeviceController(
-                runner=FakeRunner({readback_command: (0, "wlan0:wifi:connected:家庭网络", "")} ),
+                runner=FakeRunner({readback_command: (0, r"*:AA\:BB\:CC\:DD\:EE\:FF:家庭网络:wlan0", "")} ),
                 input_runner=input_runner, executable=lambda _name: True,
                 wifi_scan_cache_path=cache_path)
             output = io.StringIO()
@@ -1458,7 +1459,8 @@ class WifiCliTests(unittest.TestCase):
 
     def test_network_id_connect_allows_driver_scan_without_bssid(self):
         readback_command = c_command(
-            "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status")
+            "nmcli", "-t", "-f", "IN-USE,BSSID,SSID,DEVICE",
+            "device", "wifi", "list", "ifname", "wlan0", "--rescan", "no")
         connect_command = c_command(
             "nmcli", "--ask", "--wait", "30", "device", "wifi", "connect", "Hidden AP",
             "ifname", "wlan0",
@@ -1478,7 +1480,7 @@ class WifiCliTests(unittest.TestCase):
             input_runner = FakeInputRunner({connect_command: (0, "Device activated", "")})
             controller = self.device.DeviceController(
                 runner=FakeRunner({
-                    readback_command: (0, "wlan0:wifi:connected:Hidden AP", ""),
+                    readback_command: (0, r"*:AA\:BB\:CC\:DD\:EE\:FF:Hidden AP:wlan0", ""),
                 }),
                 input_runner=input_runner, executable=lambda _name: True,
                 wifi_scan_cache_path=cache_path)
@@ -1494,7 +1496,8 @@ class WifiCliTests(unittest.TestCase):
             "dev", "wifi", "list",
         )
         readback_command = c_command(
-            "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status")
+            "nmcli", "-t", "-f", "IN-USE,BSSID,SSID,DEVICE",
+            "device", "wifi", "list", "ifname", "wlan0", "--rescan", "no")
         connect_command = c_command(
             "nmcli", "--ask", "--wait", "30", "device", "wifi", "connect", "Office",
             "bssid", "AA:BB:CC:DD:EE:FF", "ifname", "wlan0",
@@ -1514,7 +1517,7 @@ class WifiCliTests(unittest.TestCase):
             controller = self.device.DeviceController(
                 runner=FakeRunner({
                     scan_command: (0, ":AA\\:BB\\:CC\\:DD\\:EE\\:FF:Office:1:2412 MHz:75:WPA2:wlan0", ""),
-                    readback_command: (0, "wlan0:wifi:connected:Office", ""),
+                    readback_command: (0, r"*:AA\:BB\:CC\:DD\:EE\:FF:Office:wlan0", ""),
                 }),
                 input_runner=input_runner, executable=lambda _name: True,
                 wifi_scan_cache_path=cache_path)
@@ -1523,6 +1526,72 @@ class WifiCliTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual("connected", result["state"])
         self.assertEqual([(connect_command, "secret\n")], input_runner.inputs)
+
+    def test_wifi_wrong_access_point_is_not_success_and_retry_verifies_new_ap(self):
+        scan = ("nmcli", "-t", "-f", "IN-USE,BSSID,SSID,CHAN,FREQ,SIGNAL,SECURITY,DEVICE",
+                "dev", "wifi", "list")
+        readback = ("nmcli", "-t", "-f", "IN-USE,BSSID,SSID,DEVICE", "device", "wifi",
+                    "list", "ifname", "wlan0", "--rescan", "no")
+        connect = ("nmcli", "--ask", "--wait", "30", "device", "wifi", "connect",
+                   "Cafe:测试", "bssid", "AA:BB:CC:DD:EE:FF", "ifname", "wlan0")
+        runner = FakeRunner({
+            scan: (0, r":AA\:BB\:CC\:DD\:EE\:FF:Cafe\:测试:1:2412 MHz:80:WPA2:wlan0", ""),
+            readback: [(0, r"*:AA\:BB\:CC\:DD\:EE\:01:Cafe\:测试:wlan0", ""),
+                       (0, r"*:AA\:BB\:CC\:DD\:EE\:FF:Cafe\:测试:wlan0", "")],
+        })
+        inputs = FakeInputRunner({connect: [(4, "", "Secrets were required"),
+                                            (0, "activated", ""), (0, "activated", "")]})
+        with tempfile.TemporaryDirectory() as directory:
+            control = self.device.DeviceController(
+                runner=runner, input_runner=inputs,
+                wifi_scan_cache_path=pathlib.Path(directory) / "scan.json")
+            network_id = control.wifi_scan()["networks"][0]["network_id"]
+            results = [control.wifi_connect_network_id(network_id, "wlan0", password=value)
+                       for value in ("test-wrong", "test-retry", "test-retry")]
+        self.assertEqual([result["reason_code"] for result in results],
+                         ["E_WIFI_AUTH_REQUIRED", "E_WIFI_READBACK_PENDING", "OK"])
+        self.assertTrue(results[0]["retryable"])
+        self.assertNotIn("test-retry", repr((results, inputs.commands)))
+        self.assertEqual([value for _, value in inputs.inputs],
+                         ["test-wrong\n", "test-retry\n", "test-retry\n"])
+
+    def test_saved_wifi_forget_uses_only_selected_uuid_and_checks_removal(self):
+        first = "00000001-1111-1111-1111-111111111111"
+        second = "00000002-1111-1111-1111-111111111111"
+        query = ("nmcli", "-t", "-f", "UUID,TYPE,DEVICE,AUTOCONNECT,NAME",
+                 "connection", "show")
+        delete = ("nmcli", "--wait", "30", "connection", "delete", "uuid", second)
+        keep = first + r":802-11-wireless:wlan0:yes:Cafe\:测试"
+        rows = "\n".join([keep, second + r":wifi::no:Cafe\:测试",
+                          "00000003-1111-1111-1111-111111111111:ethernet:eth0:yes:Office"])
+        runner = FakeRunner({query: [(0, rows, ""), (0, rows, ""), (0, keep, ""),
+                                     (0, keep, "")], delete: (0, "", "")})
+        controller = self.device.DeviceController(runner=runner)
+        profiles = controller.saved_wifi_profiles()
+        self.assertEqual(["Cafe:测试", "Cafe:测试"], [p["name"] for p in profiles])
+        self.assertTrue(profiles[0]["active"])
+        self.assertFalse(profiles[1]["auto"])
+        self.assertEqual("", controller.change_wifi_profile(profiles[1], "forget"))
+        self.assertTrue(controller.change_wifi_profile(profiles[1], "forget"))
+        self.assertEqual(1, runner.commands.count(c_command(*delete)))
+
+    def test_saved_wifi_reconnect_and_autoconnect_require_readback(self):
+        uuid = "00000001-1111-1111-1111-111111111111"
+        query = ("nmcli", "-t", "-f", "UUID,TYPE,DEVICE,AUTOCONNECT,NAME",
+                 "connection", "show")
+        inactive = (0, uuid + ":wifi::no:Test", "")
+        active = (0, uuid + ":wifi:wlan0:no:Test", "")
+        prefix = ("nmcli", "--wait", "30", "connection")
+        runner = FakeRunner({
+            query: [inactive, inactive, active, active, active, active],
+            prefix + ("up", "uuid", uuid): (0, "", ""),
+            prefix + ("modify", "uuid", uuid, "connection.autoconnect", "yes"): (0, "", ""),
+        })
+        control = self.device.DeviceController(runner=runner)
+        profile = control.saved_wifi_profiles()[0]
+        self.assertEqual("", control.change_wifi_profile(profile, "connect"))
+        profile = control.saved_wifi_profiles()[0]
+        self.assertIn("尚未确认", control.change_wifi_profile(profile, "auto"))
 
     def test_lossy_ssid_scan_is_not_labeled_utf8_or_allowed_to_connect(self):
         scan_command = (

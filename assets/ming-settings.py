@@ -884,6 +884,7 @@ class WifiPasswordEditor:
         self.set_busy(False)
         self.message.set_text(text)
         self.message.set_visible(True)
+        self.submit_button.set_label("重试")
         self.entry.grab_focus()
 
 
@@ -2670,7 +2671,7 @@ class MingSettings(Adw.ApplicationWindow):
             return False
 
         run_capture_async(
-            self.pkexec_cmd("ming-network-repair", "--use-wpa"),
+            ["pkexec", "/usr/local/bin/ming-network-repair", "--use-wpa"],
             timeout=55, on_done=done)
 
     def on_bt_toggle(self, sw, _p):
@@ -2932,9 +2933,9 @@ class MingSettings(Adw.ApplicationWindow):
                     network_id, ifname, with_secret=secret is not None)
                 if secret is not None:
                     run_capture_stdin_async(
-                        command, secret + "\n", timeout=40, on_done=parse_connected)
+                        command, secret + "\n", timeout=55, on_done=parse_connected)
                 else:
-                    run_capture_async(command, timeout=40, on_done=parse_connected)
+                    run_capture_async(command, timeout=55, on_done=parse_connected)
             except Exception as exc:
                 self.wifi_connect_busy = False
                 if self.wifi_editor:
@@ -3097,17 +3098,111 @@ class MingSettings(Adw.ApplicationWindow):
             write_wifi_connect_event("recovery_dialog_failure", network, "E_WIFI_RECOVERY_DIALOG", type(exc).__name__)
 
     def open_network_manager(self):
-        for command in (("nm-connection-editor",),
-                        ("xfce4-terminal", "--command", "nmtui"),
-                        ("x-terminal-emulator", "-e", "nmtui")):
-            if shutil.which(command[0]):
-                try:
-                    subprocess.Popen(command, start_new_session=True)
-                    return True
-                except OSError:
-                    continue
-        self.toast("系统网络设置组件不可用，请先重新扫描无线网络。", "error")
-        return False
+        if self.wifi_connect_busy or self.wifi_editor:
+            self.toast("请先完成或取消当前连接。", "info")
+            return False
+        window = Gtk.Window(transient_for=self, modal=True, destroy_with_parent=True,
+                            title="管理已保存的网络", default_width=490, default_height=420)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(content, "set_margin_" + side)(16)
+        window.set_child(content)
+        status = Gtk.Label(xalign=0, wrap=True)
+        content.append(status)
+        scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        rows.add_css_class("boxed-list")
+        scroll.set_child(rows)
+        content.append(scroll)
+        footer = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        content.append(footer)
+        if shutil.which("nm-connection-editor"):
+            advanced = Gtk.Button(label="高级设置")
+            advanced.connect("clicked", lambda _button: self.launch_first_available(
+                [("nm-connection-editor",)], "高级设置不可用。"))
+            footer.append(advanced)
+        refresh = Gtk.Button(label="刷新")
+        footer.append(refresh)
+
+        def controller():
+            return load_device_control().DeviceController()
+
+        def perform(profile, action):
+            if not window.get_visible() or not rows.get_sensitive():
+                return
+            rows.set_sensitive(False)
+            footer.set_sensitive(False)
+            status.set_text("正在重新连接…" if action == "connect" else "正在更新网络配置…")
+
+            def completed(message, error):
+                if self.network_page.get_root() is self:
+                    self.on_wifi_scan(None)
+                if window.get_visible():
+                    notice = {"forget": "已忘记此网络。", "connect": "无线网络已连接。",
+                              "auto": "自动连接设置已更新。"}[action]
+                    reload_profiles("无法更新网络配置。" if error else message or notice)
+                return False
+
+            run_task_async(lambda: controller().change_wifi_profile(profile, action), completed)
+
+        def confirm_forget(_button, profile):
+            message = "将移除此配置和保存的密码。"
+            if profile["active"]:
+                message += "当前无线连接将断开。"
+            dialog = Adw.MessageDialog(transient_for=window,
+                                       heading="忘记“%s”？" % profile["name"], body=message)
+            dialog.add_response("cancel", "取消")
+            dialog.add_response("forget", "忘记")
+            dialog.set_close_response("cancel")
+            dialog.set_default_response("cancel")
+            dialog.set_response_appearance("forget", Adw.ResponseAppearance.DESTRUCTIVE)
+            dialog.connect("response", lambda _dialog, response:
+                           perform(profile, "forget") if response == "forget" else None)
+            dialog.present()
+
+        def reload_profiles(notice=""):
+            rows.set_sensitive(False)
+            footer.set_sensitive(False)
+            status.set_text(notice or "正在读取已保存的网络…")
+
+            def loaded(profiles, error):
+                if not window.get_visible():
+                    return False
+                footer.set_sensitive(True)
+                while rows.get_first_child():
+                    rows.remove(rows.get_first_child())
+                if error or profiles is None:
+                    status.set_text("无法读取已保存的网络，请检查 NetworkManager。")
+                    return False
+                rows.set_sensitive(True)
+                status.set_text(notice or ("使用保存的密码连接，或管理自动连接。" if profiles
+                                           else "还没有已保存的无线网络。"))
+                for profile in profiles:
+                    row = Adw.ActionRow()
+                    row.set_use_markup(False)
+                    row.set_title(profile["name"])
+                    row.set_subtitle(("已连接" if profile["active"] else "未连接") +
+                                     " · " + profile["uuid"][:8])
+                    if not profile["active"]:
+                        connect = Gtk.Button(label="连接", valign=Gtk.Align.CENTER)
+                        connect.connect("clicked", lambda _button, item: perform(item, "connect"), profile)
+                        row.add_suffix(connect)
+                    auto = Gtk.CheckButton(label="自动连接", active=profile["auto"])
+                    auto.connect("toggled", lambda _button, item: perform(item, "auto"), profile)
+                    row.add_suffix(auto)
+                    forget = Gtk.Button(label="忘记", valign=Gtk.Align.CENTER)
+                    forget.add_css_class("flat")
+                    forget.connect("clicked", confirm_forget, profile)
+                    row.add_suffix(forget)
+                    rows.append(row)
+                return False
+
+            run_task_async(lambda: controller().saved_wifi_profiles(), loaded)
+
+        refresh.connect("clicked", lambda _button: reload_profiles())
+        window.present()
+        reload_profiles()
+        return True
 
     def apply_wifi_connect_result(self, generation, ssid, bssid, result, error, button=None,
                                   network=None):
@@ -4982,9 +5077,9 @@ class MingSettings(Adw.ApplicationWindow):
         box.append(net_grp)
         wpa = Gtk.Button(label="修复无线网络（推荐）")
         wpa.add_css_class("suggested-action")
-        wpa.connect("clicked", lambda _b: self.run_helper(self.pkexec_cmd("ming-network-repair", "--use-wpa"), "网络修复"))
+        wpa.connect("clicked", lambda _b: self.run_helper(["pkexec", "/usr/local/bin/ming-network-repair", "--use-wpa"], "网络修复"))
         iwd = Gtk.Button(label="切换为 iwd 后端")
-        iwd.connect("clicked", lambda _b: self.run_helper(self.pkexec_cmd("ming-network-repair", "--use-iwd"), "网络修复"))
+        iwd.connect("clicked", lambda _b: self.run_helper(["pkexec", "/usr/local/bin/ming-network-repair", "--use-iwd"], "网络修复"))
         scan = Gtk.Button(label="查看驱动检测")
         scan.connect("clicked", lambda _b: self.run_helper(["ming-driver-diagnose"], "驱动检测"))
         net_grp.add(self.button_row("无线网络修复", "解除 rfkill、重启网络服务、显示缺失固件提示。", wpa))
