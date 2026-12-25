@@ -514,21 +514,39 @@ def build_window(application, issue="manual", drafts=None, transport=None):
     def review(_button, confirm=False):
         record = snapshot()
         can_send = confirm and enabled and not record.receipt and not busy
-        dialog = Adw.MessageDialog.new(
-            window, "确认发送这份报告？" if can_send else "报告内容",
-            ("将向 " + HOST + " 发送以下字段。备注、附件和日志不会发送。"
-             if can_send else "下方是结构化内容，不含本机备注、附件或日志。"))
-        report = label(wire_bytes(record).decode("utf-8"), wrap=True, selectable=True)
-        report.add_css_class("monospace")
-        dialog.set_extra_child(report)
-        dialog.add_response("cancel", "取消" if can_send else "关闭")
-        dialog.set_close_response("cancel")
-        dialog.set_default_response("cancel")
+        dialog = Adw.Dialog(title="确认发送这份报告？" if can_send else "报告内容",
+                            content_width=520, content_height=465)
+        panel = Adw.ToolbarView()
+        panel.add_top_bar(Adw.HeaderBar())
+        content = box(True, 14)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(content, "set_margin_" + side)(18)
+        content.append(label(
+            "将向 " + HOST + " 发送以下字段。备注、附件和日志不会发送。"
+            if can_send else "下方是结构化内容，不含本机备注、附件或日志。", wrap=True))
+        report = label(wire_bytes(record).decode("utf-8"), "monospace", wrap=True,
+                       selectable=True, valign=Gtk.Align.START)
+        content.append(Gtk.ScrolledWindow(child=report, vexpand=True,
+                                          hscrollbar_policy=Gtk.PolicyType.NEVER))
+        actions = box(halign=Gtk.Align.END)
+        cancel = button("取消" if can_send else "关闭", css="secondary")
+        cancel.connect("clicked", lambda _button: dialog.close())
+        actions.append(cancel)
         if can_send:
-            dialog.add_response("send", "发送报告")
-            dialog.set_response_appearance("send", Adw.ResponseAppearance.SUGGESTED)
-            dialog.connect("response", lambda _dialog, response: transmit(record) if response == "send" else None)
-        dialog.present()
+            confirm_button = button("发送报告", css="primary")
+
+            def accept(_button):
+                confirm_button.set_sensitive(False)
+                dialog.close()
+                transmit(record)
+
+            confirm_button.connect("clicked", accept)
+            actions.append(confirm_button)
+        content.append(actions)
+        panel.set_content(content)
+        dialog.set_child(panel)
+        dialog.set_focus(cancel)
+        dialog.present(window)
 
     choices.connect("notify::selected", refresh)
     buffer.connect("changed", refresh)

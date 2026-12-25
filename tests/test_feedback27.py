@@ -154,9 +154,15 @@ class FeedbackGtk(unittest.TestCase):
                         if isinstance(item, Gtk.Button) and any(
                             isinstance(part, Gtk.Label) and part.get_text() == label for part in descendants(item)))
 
-        def dialog():
-            return next((item for item in Gtk.Window.list_toplevels()
-                         if isinstance(item, Adw.MessageDialog) and item.get_visible()), None)
+        def click_dialog_button(label):
+            wait(lambda: window.get_visible_dialog() is not None
+                 and window.get_visible_dialog().get_child().get_mapped())
+            panel = window.get_visible_dialog().get_child()
+            buttons = [item for item in descendants(panel) if isinstance(item, Gtk.Button)
+                       and item.get_label() == label and item.get_sensitive()]
+            self.assertEqual(len(buttons), 1)
+            buttons[0].emit("clicked")
+            wait(lambda: window.get_visible_dialog() is None)
 
         with mock.patch.object(feedback, "delivery_enabled", return_value=False), \
                 mock.patch.object(feedback, "system_version", return_value=EXAMPLE.version), \
@@ -179,22 +185,17 @@ class FeedbackGtk(unittest.TestCase):
             locate("保存到本机").emit("clicked")
             self.assertEqual(1, len(store.history()))
             locate("查看内容").emit("clicked")
-            wait(lambda: dialog() is not None)
-            dialog().response("cancel")
-            wait(lambda: dialog() is None)
+            click_dialog_button("关闭")
             window.destroy()
             window = feedback.build_window(app, "E_WIFI_INLINE", store, transport=fake)
             self.addCleanup(window.destroy)
             window.present()
             wait(lambda: window.get_mapped())
             locate("确认发送").emit("clicked")
-            wait(lambda: dialog() is not None)
-            dialog().response("cancel")
-            wait(lambda: dialog() is None)
+            click_dialog_button("取消")
             self.assertEqual([], sent)
             locate("确认发送").emit("clicked")
-            wait(lambda: dialog() is not None)
-            dialog().response("send")
+            click_dialog_button("发送报告")
             wait(lambda: any(record.receipt == RECEIPT for record in store.history()))
             self.assertEqual(1, len(sent))
             self.assertFalse(locate("确认发送").get_sensitive())
