@@ -145,7 +145,15 @@ def exercise(vm,iso):
     # First X11 click can be consumed to focus a new window. Check actual
     # button colour after each click, never apply the same toggle blindly.
     for step in range(3):
-        vm.click(533,267)
+        if step == 0:
+            vm.click(533,267)
+        elif step == 1:
+            vm.key('down')
+            vm.key('spc')
+        else:
+            vm.key('tab')
+            vm.key('down')
+            vm.key('spc')
         time.sleep(1)
         with Image.open(vm.capture('mode-'+str(step))) as im:
             r,g,b=im.getpixel((851,497))
@@ -153,7 +161,12 @@ def exercise(vm,iso):
                 break
     else:
         raise RuntimeError('whole disk policy was not selected')
-    vm.click(810,507)
+    if step == 0:
+        vm.click(810,507)
+    else:
+        vm.key('tab')
+        vm.key('tab')
+        vm.key('spc')
     time.sleep(4)
     vm.capture('after-mode')
     vm.wait('partition',r'/dev/vda|48[.,]00GiB|引导加载程序|擦除磁盘',25)
