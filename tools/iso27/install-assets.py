@@ -45,3 +45,12 @@ boot=identity[identity.index('kernel="$(find "${target}/boot" -maxdepth 1',ident
 write('/usr/lib/ming-os/layout27.sh',layout+boot,True)
 
 write('/usr/share/polkit-1/actions/org.mingos.store.manage.policy',heredoc(desktop,'MINGSTOREPOLICY'))
+
+# Run network repair without a privileged graphical window or a shared /tmp log.
+network = heredoc(base, 'NETREPAIR')
+network = network[:network.index('rfkill unblock all')]
+network = network.replace('LOG="/tmp/ming-network-repair.log"', 'umask 077\nLOG=/var/log/ming-network-repair.log')
+network = network.replace('mkdir -p /tmp', '[[ $EUID == 0 && $# == 1 ]] || exit 2')
+write('/usr/local/bin/ming-network-repair', network, True)
+write('/etc/polkit-1/rules.d/50-ming-network.rules', heredoc(base, 'MINGNETWORKPOLICY'))
+write('/usr/local/sbin/ming-radio-repair', heredoc(base, 'RADIOREPAIR'), True)

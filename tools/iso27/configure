@@ -5,11 +5,18 @@ set -Eeuo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export DEBIAN_FRONTEND=noninteractive
 cd /tmp/ming-build
-export MING_USER=minglive MING_OS_VERSION=27.0.0-alpha.1
+export MING_USER=minglive MING_OS_VERSION=27.0.0-alpha.2
 install -d /usr/lib/ming-os /usr/local/lib/ming-os /etc/ming-update /etc/lightdm/lightdm.conf.d /etc/skel/.config
 sed -i 's/^# *zh_CN.UTF-8 UTF-8/zh_CN.UTF-8 UTF-8/;s/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
 locale-gen
-apt-get install --no-install-recommends -yq gir1.2-lightdm-1 gpg
+editor=nm-connection-editor
+if ! apt-cache show "$editor" >/dev/null 2>&1; then
+    editor=network-manager-gnome
+fi
+apt-get install --no-install-recommends -yq gir1.2-lightdm-1 gpg libpam-gnome-keyring iwd "$editor"
+# Keep wpa_supplicant as the default. Switch only on an explicit Settings action.
+systemctl disable iwd.service
+ln -s /usr/local/sbin/ming-radio-repair /usr/local/bin/ming-radio-repair
 printf 'LANG=zh_CN.UTF-8\nLANGUAGE=zh_CN:zh\n' >/etc/default/locale
 ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime
 echo Asia/Shanghai >/etc/timezone

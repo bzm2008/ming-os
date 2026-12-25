@@ -1,0 +1,78 @@
+#!/bin/bash
+# Read back the actual compressed filesystem, not the pre-compression staging tree.
+set -Eeuo pipefail
+[[ -f /.dockerenv && ! -e /package-check && -s /disc/live/filesystem.squashfs ]]
+unsquashfs -no-progress -processors 3 -d /package-check /disc/live/filesystem.squashfs
+root=/package-check
+[[ $(cat "$root/etc/ming-version") == 27.0.0-alpha.2 ]]
+cp /etc/resolv.conf "$root/etc/resolv.conf"
+printf '#!/bin/sh\nexit 101\n' >"$root/usr/sbin/policy-rc.d"
+chmod 755 "$root/usr/sbin/policy-rc.d"
+for device in null zero random urandom; do
+    test -c "$root/dev/$device" || cp -a "/dev/$device" "$root/dev/$device"
+done
+mount -t proc proc "$root/proc"
+mkdir -p "$root/run/user"
+mount -t tmpfs -o size=2M tmpfs "$root/run/user"
+trap 'umount /package-check/run/user /package-check/proc' EXIT
+chroot "$root" /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=zh_CN.UTF-8 DEBIAN_FRONTEND=noninteractive python3 - <<'PY' | tee /out/package-check.json
+import json, os, pathlib, runpy, subprocess, shutil, time, pwd, secrets
+
+def run(*args):
+    p = subprocess.run(args, stdout=subprocess.PIPE, text=True, check=True, timeout=240)
+    return p.stdout.strip()
+
+for cmd in ('nmcli', 'nm-connection-editor', 'lxpolkit', 'pkexec', 'gtk-update-icon-cache',
+            'ming-radio-repair', 'ming-network-repair', 'ming-package-installer', 'ming-store-control'):
+    if not shutil.which(cmd):
+        raise SystemExit('missing program: ' + cmd)
+run('desktop-file-validate', '/usr/share/applications/ming-local-deb.desktop')
+core = runpy.run_path('/usr/local/lib/ming-os/ming-store-core.py')
+provider = core['DebianAptProvider'](catalog_root='/usr/share/ming-os/store/catalog')
+# No apt update here. Only the indexes delivered in the ISO may be used.
+info = provider.resolve('git')
+assert not provider.installed_state('git')['installed']
+folder = pathlib.Path('/tmp/ming-check')
+folder.mkdir()
+os.chdir(folder)
+run('apt-get', '-o', 'Acquire::Retries=3', 'download', info['apt_target'])
+deb, = folder.glob('git_*.deb')
+local = folder / '软件 安装测试.deb'
+deb.rename(local)
+meta = json.loads(run('ming-package-installer', 'inspect', str(local), '--json'))
+assert meta['ok'] and meta['package'] == 'git' and meta['version'] == info['resolved_version']
+result = json.loads(run('ming-authorized-action', 'package', 'install', str(local)))
+assert result['ok'], result.get('state')
+state = provider.installed_state('git')
+assert state['installed'] and state['version'] == info['resolved_version']
+program = run('git', '--version')
+# Exercise the installed transaction code on a separate runtime tmpfs.
+# This fixture starts at the post-authorization boundary, with no login data.
+control = runpy.run_path('/usr/local/sbin/ming-store-control')['StoreControl']()
+user = pwd.getpwnam('nobody')
+uid = user.pw_uid
+assert os.stat('/run/user').st_dev != os.stat('/run').st_dev
+folder = pathlib.Path('/run/user')
+for name in (str(uid), 'ming-os', 'store', 'requests'):
+    folder /= name
+    folder.mkdir(mode=0o700)
+    os.chown(folder, uid, user.pw_gid)
+def transaction(action):
+    key = secrets.token_hex(16)
+    path = folder / (key + '.json')
+    path.write_text(json.dumps(dict(schema=core['TRANSACTION_SCHEMA'], request_id=key, uid=uid,
+                        action=action, provider='debian-apt', app_id='git',
+                        expected_version=state['version'], created_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))))
+    path.chmod(0o600)
+    os.chown(path, uid, user.pw_gid)
+    with control._claim_request(uid, key):
+        reply = control._execute_request(uid, user, action, key)
+    assert reply['ok'] and not path.exists(), reply
+    return reply['state']
+operations = [transaction('remove'), transaction('install'), transaction('remove')]
+assert not provider.installed_state('git')['installed'] and not shutil.which('git')
+assert not run('dpkg', '--audit')
+print(json.dumps(dict(provider='debian-apt', target=info['apt_target'], locale='zh_CN.UTF-8',
+                      installed=state, launch=program, removed=True, authorization='isolated-root',
+                      store_operations=operations, source='squashfs', index_refresh=False), sort_keys=True))
+PY
