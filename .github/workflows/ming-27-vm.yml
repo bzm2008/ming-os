@@ -32,7 +32,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          read -r run sha < tools/vm27/candidate
+          read -r run sha digest < tools/vm27/candidate
           [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]]
           for attempt in $(seq 1 20); do
             state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .status)
@@ -44,6 +44,10 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e \
             'any(.jobs[]; .name=="image" and .conclusion=="success")'
           gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/media"
+          if [[ -n $digest ]]; then
+            [[ $digest =~ ^[a-f0-9]{64}$ ]]
+            jq -e --arg hash "$digest" '.iso_sha256==$hash' "$RUNNER_TEMP/media/build.json"
+          fi
           echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"
       - name: Offline installation on a new 48 GiB virtual disk
         run: |

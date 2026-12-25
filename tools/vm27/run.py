@@ -142,7 +142,10 @@ def signin(vm, secret, first):
     if not re.search('欢迎回来|mingtester|切换用户',page,re.I):
         for c in "mingtester":
             vm.key(c)
-        vm.key('ret')
+        if re.search('输入您的密码|取消.*登录|ming-pc|mingpc',page,re.I):
+            vm.key('tab')
+        else:
+            vm.key('ret')
         time.sleep(1.5)
         vm.capture('username' if first else 'username-again')
     time.sleep(2)
