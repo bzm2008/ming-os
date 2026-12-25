@@ -12,6 +12,12 @@ mkdir -p /target /disc/live /disc/boot/grub /disc/.disk
 tar --zstd -C /target -xf /cache/base.tar.zst
 bash tools/qa/stage-desktop27.sh /stage
 cp -a /stage/root/. /target/
+login=desktop/greeter/lightdm27
+install -Dm755 "$login/ming-lightdm-greeter" /target/usr/libexec/ming-lightdm-greeter
+install -Dm644 "$login/ming-lightdm-greeter.desktop" /target/usr/share/xgreeters/ming-lightdm-greeter.desktop
+install -d /target/usr/lib/ming-os/lightdm27/art
+install -m644 "$login/"*.py /target/usr/lib/ming-os/lightdm27/
+install -m644 "$login/art/"* /target/usr/lib/ming-os/lightdm27/art/
 python3 tools/iso27/install-assets.py /target
 stage=/target/tmp/ming-build
 mkdir -p "$stage/apps" "$stage/tools"

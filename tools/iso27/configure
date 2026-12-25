@@ -9,13 +9,14 @@ export MING_USER=minglive MING_OS_VERSION=27.0.0-alpha.1
 install -d /usr/lib/ming-os /usr/local/lib/ming-os /etc/ming-update /etc/lightdm/lightdm.conf.d /etc/skel/.config
 sed -i 's/^# *zh_CN.UTF-8 UTF-8/zh_CN.UTF-8 UTF-8/;s/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
 locale-gen
+apt-get install --no-install-recommends -yq gir1.2-lightdm-1
 printf 'LANG=zh_CN.UTF-8\nLANGUAGE=zh_CN:zh\n' >/etc/default/locale
 ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime
 echo Asia/Shanghai >/etc/timezone
 echo ming-os >/etc/hostname
 printf '127.0.0.1 localhost\n127.0.1.1 ming-os\n::1 localhost\n' >/etc/hosts
 printf 'KEYMAP=us\n' >/etc/vconsole.conf
-printf '[Seat:*]\nuser-session=ming-session\ngreeter-session=lightdm-gtk-greeter\nallow-guest=false\n' >/etc/lightdm/lightdm.conf.d/50-ming.conf
+printf '[Seat:*]\nuser-session=ming-session\ngreeter-session=ming-lightdm-greeter\nallow-guest=false\n' >/etc/lightdm/lightdm.conf.d/50-ming.conf
 printf '[greeter]\nbackground=/usr/share/backgrounds/ming/terrace.png\nshow-clock=true\n' >/etc/lightdm/lightdm-gtk-greeter.conf
 ln -sfn /lib/systemd/system/lightdm.service /etc/systemd/system/display-manager.service
 systemctl set-default graphical.target

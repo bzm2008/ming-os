@@ -2024,6 +2024,7 @@ static power_action_result request_power(bool reboot_requested)
     restore_save(ming_restore_reason_for(reboot_requested ? MING_RESTORE_TRIGGER_REBOOT
                                                           : MING_RESTORE_TRIGGER_SHUTDOWN), verb);
     if (logind_call(method, &rc) != 0) {
+        g_restore_saved = false;
         log_event("power-rejected", "session", method, rc, 0);
         return POWER_ACTION_FAILED;
     }
