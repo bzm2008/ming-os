@@ -169,10 +169,52 @@ def exercise(vm,iso):
         vm.key('spc')
     time.sleep(4)
     vm.capture('after-mode')
-    vm.wait('partition',r'/dev/vda|48[.,]00GiB|引导加载程序|擦除磁盘',25)
-    # Do not accept an unverified wizard page.
-    raise RuntimeError('partition screen needs review before advancing')
-
+    disk=vm.wait('partition',r'/dev/vda|48[.,]00GiB|引导加载程序|抹除磁盘',30)
+    if not re.search(r'48[.,]00|/dev/vda',disk) or vm.size!=(1280,800):
+        raise RuntimeError('no verified blank 48 GiB device in Calamares')
+    vm.click(334,133)
+    time.sleep(1.7)
+    vm.capture('layout')
+    vm.click(1009,632)
+    form=vm.wait('account',r'姓名|名字|登录名|密码|全名|password|[Uu]sername',15)
+    if not re.search(r'密码|password',form,re.I):
+        raise RuntimeError('not a user form')
+    print('Calamares user form detected',flush=True)
+    vm.key('ctrl+a')
+    for c in 'mingtester':
+        vm.key(c)
+    time.sleep(.8)
+    vm.capture('account-name')
+    for _ in range(3):
+        vm.key('tab')
+    # Only a disposable local test account. Never persist its input or the filled form.
+    import secrets
+    secret = ''.join(secrets.choice('abcdefghjkmnpqrstuvwx23456789') for _ in range(20))
+    for c in secret:
+        vm.key(c)
+    vm.key('tab')
+    for c in secret:
+        vm.key(c)
+    time.sleep(1)
+    vm.click(1009,632)
+    time.sleep(2)
+    # Do not write potentially incomplete account forms to the evidence directory.
+    p=vm.work/'check.ppm'
+    vm.call('screendump',filename=str(p))
+    summary=subprocess.check_output(['tesseract',str(p),'stdout','-l','chi_sim+eng','--psm','11'],
+                                     stderr=subprocess.DEVNULL,text=True,timeout=15)
+    if not re.search('Erase disk|安装引导|以下操作|安装到|创建分区|/dev/vda[123]',summary,re.I):
+        raise RuntimeError('summary not reached; review the unfilled form')
+    vm.capture('summary')
+    if not re.search(r'/dev/vda',summary) or '48' not in disk:
+        raise RuntimeError('target not confirmed in summary')
+    vm.click(1010,632)
+    vm.wait('confirm','现在开始安装|继续安装|InstallNow|ContinuewithInstallation|无法撤销|无法还原|cannotbeundone',15)
+    vm.key('alt+i')
+    time.sleep(5)
+    vm.capture('progress')
+    vm.wait('finished','安装完成|安装完毕|安装成功|已经安装|安装已完成|已成功安装|现在重启|安装程序完成|AllDone|installationhasfinished|finishedinstalling',320,8)
+    raise RuntimeError('inspect final installer receipt and power down before disk-only boot')
 
 def main():
     ap=argparse.ArgumentParser()
