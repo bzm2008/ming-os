@@ -1,0 +1,46 @@
+window.ming-login {
+    color: #1c3533;
+    background: linear-gradient(160deg, #b1d5ba, #075345);
+    font: 15px "Noto Sans CJK SC", sans-serif;
+}
+.ming-login .veil {
+    background: linear-gradient(rgba(0,62,57,.09), rgba(11,78,73,.20) 55%, rgba(0,41,35,.50));
+}
+.ming-login .top { margin: 29px 36px; font-size: 21px; font-weight: 600; }
+.ming-login .indicators, .ming-login .bottom button {
+    color: white; font-size: 15px; font-weight: 500; text-shadow: 0 1px 5px rgba(0,0,0,.4);
+}
+.ming-login .bottom { margin: 28px 32px; }
+.ming-login .panel {
+    background: rgba(249,255,251,.91); border-radius: 34px; padding: 42px 42px 30px;
+    border: 1px solid rgba(255,255,255,.80); box-shadow: 0 10px 32px rgba(0,44,43,.18);
+}
+.ming-login .face { border: 2px solid white; border-radius: 60px; box-shadow: 0 5px 12px rgba(0,44,43,.11); }
+.ming-login .username { font-size: 30px; font-weight: 600; margin: 15px 0 4px; }
+.ming-login .title { font-size: 23px; font-weight: 600; margin-bottom: 12px; }
+.ming-login .message { color: #526b65; font-size: 16px; }
+.ming-login .message.error { color: #a3312d; }
+.ming-login .input {
+    margin: 27px 0 18px; background: white; padding: 7px 8px 7px 17px;
+    min-height: 41px; border-radius: 17px; border: 1px solid #72b49f;
+}
+.ming-login .input:focus-within { box-shadow: 0 0 0 4px rgba(8,115,88,.09); }
+.ming-login .input entry, .ming-login .input passwordentry {
+    background: transparent; border: none; box-shadow: none; color: #1c3533;
+    font-size: 16px; padding: 0 4px; outline: none; caret-color: #108068;
+}
+.ming-login button {
+    min-height: 34px; padding: 2px 7px; color: #087358; border-radius: 12px;
+    background: transparent; box-shadow: none; text-shadow: none; border: none;
+}
+.ming-login button:hover, .ming-login button:focus-visible { background: rgba(8,115,88,.11); }
+.ming-login .bottom button:hover, .ming-login .bottom button:focus-visible { background: rgba(255,255,255,.14); }
+.ming-login button:focus-visible { outline: 2px solid #5ebda2; }
+.ming-login button.submit {
+    min-width: 39px; min-height: 39px; padding: 0; border-radius: 50%; background: #087358;
+}
+.ming-login button.submit:hover { background: #075946; }
+.ming-login.large label, .ming-login.large entry, .ming-login.large passwordentry { font-size: 20px; }
+.ming-login.large .panel { background: white; }
+.ming-login.compact .panel { padding: 22px 36px 16px; }
+.ming-login.compact .top, .ming-login.compact .bottom { margin: 10px 14px; }

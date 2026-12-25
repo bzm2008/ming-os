@@ -1113,8 +1113,7 @@ static bool client_is_csd(ming_wm_t *wm, xcb_window_t win)
  *
  * 参数说明：
  *   - ANY 修饰键：Alt+点击、Ctrl+点击 也要能切换窗口（用户不会先松修饰键）；
- *   - ButtonPress 掩码 + Async 模式：sync 模式会让指针彻底冻结直到我们
- *     allow_events，一旦哪条路径漏了 allow，整个桌面就点不动了；
+ *   - 同步冻结指针直到 WM 明确放行，这样 X11 才能重放客户端的点击；
  *   - confine_to / cursor = NONE：不限制指针、不换光标；
  *   - owner_events = false：事件发给我们，不是客户端。
  * 只 grab 左键（Button1）：右键/中键（应用菜单、粘贴）不需要 WM 介入，
@@ -1125,7 +1124,7 @@ static void grab_client_buttons(ming_wm_t *wm, ming_client_t *cl)
                     0,                          /* owner_events = false */
                     cl->win,                    /* grab_window */
                     XCB_EVENT_MASK_BUTTON_PRESS,
-                    XCB_GRAB_MODE_ASYNC,        /* pointer_mode */
+                    XCB_GRAB_MODE_SYNC,         /* pointer_mode: required for ReplayPointer */
                     XCB_GRAB_MODE_ASYNC,        /* keyboard_mode */
                     XCB_WINDOW_NONE,            /* confine_to */
                     XCB_CURSOR_NONE,            /* cursor */
@@ -5445,10 +5444,10 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
                 (void)handle_pointer_press(&wm, cl, false, bp->event_x, bp->event_y,
                                            bp->root_x, bp->root_y);
             } else if (cl != NULL && bp->event == cl->win) {
-                if (handle_pointer_press(&wm, cl, true, bp->event_x, bp->event_y,
-                                         bp->root_x, bp->root_y)) {
-                    xcb_allow_events(wm.c, XCB_ALLOW_REPLAY_POINTER, bp->time);
-                }
+                bool forward = handle_pointer_press(&wm, cl, true, bp->event_x, bp->event_y,
+                                                    bp->root_x, bp->root_y);
+                xcb_allow_events(wm.c, forward ? XCB_ALLOW_REPLAY_POINTER : XCB_ALLOW_ASYNC_POINTER,
+                                 bp->time);
             } else {
                 /* 不属于任何客户端的按下（root / 桌面 / OR 窗口）：被动 grab 已经
                  * 冻结了指针，这里必须放行，否则整块桌面会"点不动"（连桌面菜单

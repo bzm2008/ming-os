@@ -70,6 +70,14 @@ jobs:
             MING_UI_EVIDENCE_DIR=/home/mingci/evidence MING_OOBE_BIN=/usr/bin/ming-oobe \
             GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
             xvfb-run -a -s '-screen 0 1024x768x24' dbus-run-session -- python3 desktop/oobe/tests/native27.py
+      - name: Test the sign-in interface without a system session
+        if: always()
+        run: |
+          python3 -B -m unittest discover -s desktop/greeter/lightdm27/tests
+          runuser -u mingci -- env HOME=/home/mingci XDG_RUNTIME_DIR=/home/mingci/runtime \
+            MING_UI_EVIDENCE_DIR=/home/mingci/evidence GDK_BACKEND=x11 GSK_RENDERER=cairo \
+            GTK_A11Y=none LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
+            xvfb-run -a -s '-screen 0 1024x768x24' dbus-run-session -- python3 desktop/greeter/lightdm27/tests/native27.py
       - name: Meson native tests
         if: always()
         run: meson test -C /tmp/ming-stage/build --print-errorlogs --no-rebuild --num-processes 2

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Ming OS 27
+Name[zh_CN]=Ming OS 27 登录
+Comment=Start the Ming desktop sign-in screen
+Type=Application
+Exec=/usr/libexec/ming-lightdm-greeter
+TryExec=/usr/libexec/ming-lightdm-greeter

@@ -1,0 +1,9 @@
+#!/usr/bin/python3 -I
+"""LightDM greeter. No test backend or command-line overrides."""
+import sys
+
+sys.path.insert(0, "/usr/lib/ming-os/lightdm27")
+from login27 import run
+
+if __name__ == "__main__":
+    sys.exit(run())

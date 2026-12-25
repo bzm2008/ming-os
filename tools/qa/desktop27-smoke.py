@@ -72,6 +72,8 @@ def main():
         for title in ('Ming 桌面', 'Ming 开始', 'Ming dock', 'Ming 状态'):
             if title not in tree:
                 raise RuntimeError(f'expected Ming 27 surface missing: {title}: {tree}')
+        subprocess.run([sys.executable, str(Path(__file__).with_name("desktop27-pointer.py"))],
+                       check=True, timeout=12)
         if proc.poll() is not None or not ping(runtime / 'shell.sock'):
             raise RuntimeError('shell stopped during screenshot')
         print('Ming desktop: active session, shell, notifications, X11 WM', prop)
