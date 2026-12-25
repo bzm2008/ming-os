@@ -22,7 +22,7 @@ install -d "$bin" "$lib" "$apps" "$icons"
 for tool in files store settings; do
     install -m755 "assets/ming-$tool.py" "$bin/ming-$tool"
 done
-for module in ming-ui-tokens ming-files-model ming-store-core ming-device-control ming_sca_settings ming_argparse; do
+for module in ming-ui-tokens ming-storage27 ming-files-model ming-store-core ming-device-control ming_sca_settings ming_argparse; do
     install -m644 "assets/$module.py" "$lib/"
 done
 install -m755 assets/ming-settings-backend.py "$lib/ming-settings-backend"
@@ -31,6 +31,8 @@ install -m644 assets/ming-ui-tokens.py "$bin/"
 install -m644 assets/ming_sca_settings.py "$bin/"
 install -d "$lib/ming-store-catalog"
 install -m644 assets/ming-store-catalog/*.json "$lib/ming-store-catalog/"
+install -d "$lib/ming-store-art27"
+install -m644 assets/ming-store-art27/{*.svg,LUCIDE-LICENSE} "$lib/ming-store-art27/"
 entry() {
     local id=$1 label=$2 command=$3 category=$4
     install -m644 "assets/icons/ming-mint/$id.svg" "$icons/ming-$id.svg"

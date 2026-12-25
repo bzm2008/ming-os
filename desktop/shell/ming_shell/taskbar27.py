@@ -1,6 +1,7 @@
 """Ming 27 三段悬浮任务栏。只在 X11 的默认底部布局启用。"""
 
 import shutil
+import threading
 import time
 
 from gi.repository import Gdk, GLib, Gtk
@@ -100,29 +101,149 @@ class Status(panel.TopBar):
             image.set_pixel_size(18 if plan.compact else 21)
 
     def _build_center(self):
-        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        header = Gtk.Box(spacing=12)
-        title = Gtk.Label(label="控制中心", xalign=0, hexpand=True)
-        title.add_css_class("heading")
-        header.append(title)
+        self.center.add_css_class("control27")
+        content = column(12)
+        content.set_size_request(344, -1)
+        header = Gtk.Box(spacing=10)
+        header.append(text("控制中心", "heading", xalign=0, hexpand=True))
         if "settings" in self.owner.apps:
             header.append(button(icon("settings", 20), "全部设置", self._settings))
         self.power = PowerPanel(self)
         self.power_button = button(icon("power", 21), "电源与会话", self.open_power)
+        self.power_button.add_css_class("bubble")
         header.append(self.power_button)
-        column.append(header)
+        content.append(header)
         self.tiles = {}
-        grid = Gtk.Grid(column_spacing=10, row_spacing=10, column_homogeneous=True)
-        for index, (name, label) in enumerate((
-                ("network", "网络"), ("volume", "音量"), ("battery", "电池"), ("dnd", "勿扰模式"))):
-            widget = Gtk.Button(label=label)
+        self.tile_labels = {}
+        self.tile_icons = {}
+        grid = Gtk.Grid(column_spacing=11, row_spacing=11, column_homogeneous=True)
+        for index, (name, glyph, title, hint) in enumerate((
+                ("network", "wifi", "网络", "正在读取"),
+                ("bluetooth", "bluetooth", "蓝牙", "设备管理"),
+                ("dnd", "moon", "勿扰模式", "正在读取"),
+                ("display", "monitor", "显示", "屏幕设置"),
+                ("volume", "headphones", "声音", "输出设备"),
+                ("care", "leaf", "关怀模式", "辅助设置"))):
+            labels = column(2)
+            labels.append(text(title, xalign=0))
+            detail = text(hint, "detail", xalign=0, ellipsize=3)
+            detail.set_max_width_chars(10)
+            self.tile_labels[name] = detail
+            labels.append(detail)
+            row = Gtk.Box(spacing=12, valign=Gtk.Align.CENTER)
+            image = icon(glyph, 23)
+            self.tile_icons[name] = (image, glyph)
+            row.append(image)
+            row.append(labels)
+            widget = Gtk.Button(child=row)
             widget.add_css_class("tile")
-            widget.set_size_request(144, -1)
             widget.connect("clicked", self._tile_clicked, name)
             self.tiles[name] = widget
+            if name != "dnd" and not self._tool(name) and "settings" not in self.owner.apps:
+                widget.set_sensitive(False)
+                detail.set_text("未安装")
             grid.attach(widget, index % 2, index // 2, 1, 1)
-        column.append(grid)
-        self.center.set_child(column)
+        content.append(grid)
+        self.sliders = {}
+        self.pending = {}
+        self.writing = set()
+        self.stopped = False
+        for name, glyph, label in (("brightness", "sun", "亮度"), ("volume", "volume-2", "音量")):
+            row = Gtk.Box(spacing=10)
+            row.add_css_class("meter")
+            row.append(icon(glyph, 20))
+            scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+            scale.set_hexpand(True)
+            scale.set_draw_value(False)
+            scale.set_tooltip_text(label)
+            scale.set_sensitive(False)
+            row.append(scale)
+            value = text("不可用", "value", xalign=1)
+            row.append(value)
+            handler = scale.connect("value-changed", self._queue_change, name)
+            self.sliders[name] = (scale, value, handler)
+            content.append(row)
+        self.control_message = text("", "detail", visible=False, wrap=True)
+        self.control_message.set_max_width_chars(24)
+        content.append(self.control_message)
+        bottom = Gtk.Box(spacing=7)
+        self.battery_line = Gtk.Box(spacing=8, hexpand=True)
+        self.battery_line.append(icon("battery-full", 22))
+        self.remaining = text("")
+        self.battery_line.append(self.remaining)
+        bottom.append(self.battery_line)
+        if "settings" in self.owner.apps:
+            settings = Gtk.Button(label="全部设置　›", halign=Gtk.Align.END, hexpand=True)
+            settings.connect("clicked", lambda _: self._settings())
+            bottom.append(settings)
+        content.append(bottom)
+        self.center.set_child(content)
+
+    def _set_reading(self, name, number):
+        if name in self.writing or name in self.pending:
+            return
+        scale, value, handler = self.sliders[name]
+        scale.set_sensitive(number is not None)
+        scale.handler_block(handler)
+        try:
+            scale.set_value(number or 0)
+        finally:
+            scale.handler_unblock(handler)
+        value.set_text("%d%%" % number if number is not None else "不可用")
+
+    def _queue_change(self, scale, name):
+        number = int(round(scale.get_value()))
+        self.sliders[name][1].set_text("%d%%" % number)
+        if name in self.pending:
+            GLib.source_remove(self.pending[name])
+        self.pending[name] = GLib.timeout_add(120, self._commit, name)
+
+    def _commit(self, name):
+        # 一个控件同时只允许一个在途写入。继续拖动时合并为最后一个值。
+        if name in self.writing:
+            return True
+        self.pending.pop(name, None)
+        self.writing.add(name)
+        number = int(round(self.sliders[name][0].get_value()))
+
+        def write():
+            try:
+                if name == "brightness":
+                    ok, _ = status_collect.set_brightness_percent(number)
+                    actual = status_collect.read_brightness_percent()
+                else:
+                    before = self.collector.volume()
+                    ok, _ = status_collect.set_volume(number, self.collector.runner)
+                    if ok and number and before.get("muted"):
+                        ok, _ = status_collect.set_muted(False, self.collector.runner)
+                    after = self.collector.volume()
+                    actual = 0 if after.get("muted") else after.get("level")
+            except (OSError, ValueError, TypeError):
+                ok, actual = False, None
+            GLib.idle_add(self._readback, name, ok, actual)
+
+        threading.Thread(target=write, daemon=True).start()
+        return False
+
+    def _readback(self, name, ok, actual):
+        self.writing.discard(name)
+        if self.stopped or name in self.pending:
+            return False
+        self._set_reading(name, actual)
+        label = "亮度" if name == "brightness" else "音量"
+        self.control_message.set_text("无法调整%s，请检查设备和权限。" % label)
+        self.control_message.set_visible(not ok or actual is None)
+        return False
+
+    def stop_controls(self):
+        self.stopped = True
+        for source in self.pending.values():
+            GLib.source_remove(source)
+        self.pending.clear()
+        self.center.unparent()
+        self.history.unparent()
+        self.close_power()
+        self.power.window.destroy()
 
     def apply_menu(self, items):
         result = super().apply_menu(items)
@@ -159,6 +280,11 @@ class Status(panel.TopBar):
         self.center.popdown()
         self.owner.open_app("settings")
 
+    @staticmethod
+    def _tool(name):
+        program = {"bluetooth": "blueman-manager", "volume": "pavucontrol"}.get(name)
+        return shutil.which(program) if program else None
+
     def _tile_clicked(self, widget, name):
         if name == "dnd":
             service = self.owner.application.notifications
@@ -166,23 +292,36 @@ class Status(panel.TopBar):
                 service.model.set_dnd(not service.model.dnd)
                 self._update_dnd()
             return
-        tool = {"network": "nm-connection-editor", "volume": "pavucontrol"}.get(name)
-        if tool and shutil.which(tool):
+        tool = self._tool(name)
+        page = {"network": "network", "bluetooth": "network", "display": "display",
+                "volume": "advanced", "care": "care"}[name]
+        settings = self.owner.apps.get("settings")
+        argv = [tool] if tool else []
+        if not tool and settings:
+            argv = settings.exec_argv + ["--page", page]
+        if argv and dock.launch_argv(argv):
             self.center.popdown()
-            dock.launch_argv([tool])
         else:
-            self._settings()
+            self.control_message.set_text("无法打开设置，请检查是否已安装。")
+            self.control_message.set_visible(True)
+
+    def _mark_tile(self, name, active):
+        tile = self.tiles[name]
+        (tile.add_css_class if active else tile.remove_css_class)("on")
+        image, glyph = self.tile_icons[name]
+        path = ART / (glyph + ("-light" if active else "") + ".svg")
+        image.set_from_file(str(path))
 
     def _update_dnd(self):
         service = self.owner.application.notifications
-        tile = self.tiles["dnd"]
-        tile.set_sensitive(bool(service))
+        self.tiles["dnd"].set_sensitive(bool(service))
         on = bool(service and service.model.dnd)
-        tile.set_label("勿扰模式\n" + ("已开启" if on else "已关闭" if service else "不可用"))
-        (tile.add_css_class if on else tile.remove_css_class)("on")
+        self.tile_labels["dnd"].set_text("已开启" if on else "已关闭" if service else "不可用")
+        self._mark_tile("dnd", on)
 
     def open_center(self):
         self._update_dnd()
+        self._set_reading("brightness", status_collect.read_brightness_percent())
         self.center.popup()
 
     def open_history(self):
@@ -204,12 +343,19 @@ class Status(panel.TopBar):
 
     def _apply_view(self, widget, image, label, view):
         result = super()._apply_view(widget, image, None, view)
-        title = {"network": "网络", "volume": "音量", "battery": "电池"}[view.slot]
-        tile = self.tiles[view.slot]
-        tile.set_label(title + "\n" + (view.text if view.visible else "无电池"))
-        tile.set_tooltip_text(widget.get_tooltip_text())
-        tool = {"network": "nm-connection-editor", "volume": "pavucontrol"}.get(view.slot)
-        tile.set_sensitive("settings" in self.owner.apps or bool(tool and shutil.which(tool)))
+        if view.slot == "network":
+            self.tile_labels["network"].set_text(view.text)
+            self._mark_tile("network", view.icon == "net-wired" or view.icon.startswith("net-wireless"))
+        elif view.slot == "battery":
+            self.battery_line.set_visible(view.visible)
+            self.remaining.set_text("剩余 " + view.text)
+        elif view.slot == "volume":
+            number = 0 if view.icon == "vol-muted" else None
+            if view.text.endswith("%") and view.text[:-1].isdigit():
+                number = int(view.text[:-1])
+            self._set_reading("volume", number)
+            if self.tiles["volume"].get_sensitive():
+                self.tile_labels["volume"].set_text(view.text if number is not None else "输出设备")
         self.configure()
         return result
 
@@ -435,7 +581,7 @@ class Taskbar(dock.Dock):
             self._timer = None
         if self._xid:
             self._strut(False)
-        self.status.power.window.destroy()
+        self.status.stop_controls()
         for surface in self.surfaces:
             surface.destroy()
         if self.desktop:

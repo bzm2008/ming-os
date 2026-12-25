@@ -2,6 +2,7 @@
 """Ming Files, a GTK4/libadwaita file manager backed by Gio/GVfs."""
 
 import argparse
+from datetime import datetime
 import importlib.util
 import os
 from pathlib import Path
@@ -9,7 +10,7 @@ import sys
 import threading
 
 
-VERSION = "1.0"
+VERSION = "27.0.0"
 
 
 def _load_ui_tokens():
@@ -29,22 +30,23 @@ def _load_ui_tokens():
 MING_UI_TOKENS = _load_ui_tokens()
 
 
-def _load_model_module():
+def _load_module(filename):
     candidates = [
-        Path(__file__).with_name("ming-files-model.py"),
-        Path("/usr/local/lib/ming-os/ming-files-model.py"),
+        Path(__file__).with_name(filename),
+        Path("/usr/local/lib/ming-os") / filename,
     ]
     model_path = next((path for path in candidates if path.is_file()), None)
     if model_path is None:
         raise RuntimeError("Ming Files model is not installed")
-    spec = importlib.util.spec_from_file_location("ming_files_model", model_path)
+    spec = importlib.util.spec_from_file_location(model_path.stem.replace("-", "_"), model_path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
 
-MODEL = _load_model_module()
+MODEL = _load_module("ming-files-model.py")
+STORAGE = _load_module("ming-storage27.py")
 CancellationToken = MODEL.CancellationToken
 
 try:
@@ -62,7 +64,7 @@ except (ImportError, ValueError) as error:
     GTK_IMPORT_ERROR = error
 
 
-LOCATION_NAMES = {"Home": "主文件夹", "Desktop": "桌面", "Documents": "文档",
+LOCATION_NAMES = {"Home": "首页", "Desktop": "桌面", "Documents": "文档", "Pictures": "图片",
                   "Downloads": "下载", "Trash": "回收站"}
 
 
@@ -77,12 +79,14 @@ FILE_TYPE_NAMES = {
 }
 
 
-BUILTIN_LOCATIONS = (
-    ("Home", "user-home-symbolic"),
-    ("Desktop", "user-desktop-symbolic"),
-    ("Documents", "folder-documents-symbolic"),
-    ("Downloads", "folder-download-symbolic"),
-    ("Trash", "user-trash-symbolic"),
+CATEGORIES = (
+    ("pictures", "图片", "image-x-generic-symbolic", "blue"),
+    ("videos", "视频", "video-x-generic-symbolic", "purple"),
+    ("documents", "文档", "text-x-generic-symbolic", "green"),
+    ("music", "音乐", "audio-x-generic-symbolic", "pink"),
+    ("downloads", "下载", "folder-download-symbolic", "blue"),
+    ("packages", "安装包", "package-x-generic-symbolic", "orange"),
+    ("all", "所有文件", "folder-open-symbolic", "green"),
 )
 
 
@@ -115,7 +119,11 @@ if GTK_AVAILABLE:
                 self.add_css_class("ming-low-resource")
             if os.environ.get("MING_REDUCED_MOTION") == "1":
                 self.add_css_class("ming-reduced-motion")
-            self.model = MODEL.create_runtime_model()
+            self.model = MODEL.create_runtime_model(
+                STORAGE.HOME, STORAGE, Path(GLib.get_user_data_dir()))
+            self.star_file = self.model.data_dir / "ming-os/files-stars.json"
+            self.special = {}
+            self.on_home = False
             self.query_token = None
             self.query_generation = 0
             self.operation_token = None
@@ -134,7 +142,19 @@ if GTK_AVAILABLE:
             self._watch_volumes()
             self._watch_user_media()
             self.refresh_sidebar()
+            self.connect("close-request", self._stop_watchers)
             self.reload(initial_uri)
+
+        def _stop_watchers(self, *_args):
+            if self.query_token:
+                self.query_token.cancel()
+            for signal in self.volume_signal_ids:
+                self.volume_monitor.disconnect(signal)
+            self.volume_signal_ids.clear()
+            for monitor in (self.media_root_monitor, self.user_media_monitor):
+                if monitor:
+                    monitor.cancel()
+            return False
 
         def _build_ui(self):
             self.toast_overlay = Adw.ToastOverlay()
@@ -145,7 +165,10 @@ if GTK_AVAILABLE:
             sidebar_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             sidebar_box.add_css_class("ming-sidebar")
             sidebar_header = Adw.HeaderBar()
-            sidebar_header.set_title_widget(Adw.WindowTitle(title="Ming 文件", subtitle="位置与设备"))
+            brand = Gtk.Box(spacing=10)
+            brand.append(Gtk.Image(icon_name="folder", pixel_size=30))
+            brand.append(Gtk.Label(label="Ming 文件", css_classes=["title-3"]))
+            sidebar_header.set_title_widget(brand)
             sidebar_box.append(sidebar_header)
             self.sidebar = Gtk.ListBox()
             self.sidebar.set_selection_mode(Gtk.SelectionMode.SINGLE)
@@ -226,6 +249,7 @@ if GTK_AVAILABLE:
             self.location_button = self._icon_button("folder-open-symbolic", "前往位置（Ctrl+L）")
             self.location_button.connect("clicked", lambda _button: self._show_location_dialog())
             location_bar.append(self.location_button)
+            self.location_bar = location_bar
             content.append(location_bar)
 
             summary_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
@@ -241,7 +265,11 @@ if GTK_AVAILABLE:
             self.clear_button.set_visible(False)
             self.clear_button.connect("clicked", lambda _button: self._clear_search())
             summary_bar.append(self.clear_button)
+            self.summary_bar = summary_bar
             content.append(summary_bar)
+            self.home_page = Gtk.ScrolledWindow(vexpand=True, visible=False)
+            self.home_page.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            content.append(self.home_page)
             keys = Gtk.EventControllerKey()
             keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
             keys.connect("key-pressed", self._on_key_pressed)
@@ -355,6 +383,7 @@ if GTK_AVAILABLE:
             box.append(self.descending_check)
             box.append(Gtk.Separator())
             new_folder_button = Gtk.Button(label="新建文件夹")
+            self.new_folder_button = new_folder_button
             new_folder_button.connect(
                 "clicked", lambda _button: self._new_folder_dialog()
             )
@@ -369,7 +398,11 @@ if GTK_AVAILABLE:
             empty_button.connect(
                 "clicked", lambda _button: self._confirm_empty_trash()
             )
+            self.empty_button = empty_button
             box.append(empty_button)
+            refresh = Gtk.Button(label="刷新")
+            refresh.connect("clicked", lambda *_: (popover.popdown(), self.reload()))
+            box.append(refresh)
             popover.set_child(box)
             menu_button.set_popover(popover)
             return menu_button
@@ -516,31 +549,35 @@ if GTK_AVAILABLE:
                     break
                 self.sidebar.remove(row)
             home = Path.home()
-            special = {
-                "Home": home,
-                "Desktop": Path(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DESKTOP) or home / "Desktop"),
-                "Documents": Path(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS) or home / "Documents"),
-                "Downloads": Path(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD) or home / "Downloads"),
-            }
-            for name, icon in BUILTIN_LOCATIONS:
-                uri = MODEL.TRASH_URI if name == "Trash" else Gio.File.new_for_path(str(special[name])).get_uri()
-                self.sidebar.append(self._sidebar_row(LOCATION_NAMES[name], icon, uri=uri))
-            separator = Gtk.ListBoxRow(selectable=False, activatable=False)
-            section = Gtk.Label(label="设备与网络位置", xalign=0)
-            section.add_css_class("heading")
-            section.set_margin_start(14)
-            section.set_margin_top(12)
-            section.set_margin_bottom(6)
-            separator.set_child(section)
-            self.sidebar.append(separator)
+            for key, directory in (("Desktop", "DESKTOP"), ("Downloads", "DOWNLOAD"),
+                                   ("Documents", "DOCUMENTS"), ("Pictures", "PICTURES")):
+                path = GLib.get_user_special_dir(getattr(GLib.UserDirectory, "DIRECTORY_" + directory))
+                self.special[key] = Path(path or home / key)
+            for uri, icon in ((STORAGE.HOME, "user-home-symbolic"), (STORAGE.RECENT, "document-open-recent-symbolic"),
+                              (STORAGE.STARRED, "starred-symbolic"), (STORAGE.ALL, "drive-harddisk-symbolic")):
+                self.sidebar.append(self._sidebar_row(STORAGE.TITLES[uri], icon, uri))
+            self._section("常用位置")
+            for key, icon in (("Desktop", "user-desktop-symbolic"), ("Downloads", "folder-download-symbolic"),
+                              ("Documents", "folder-documents-symbolic"), ("Pictures", "folder-pictures-symbolic")):
+                self.sidebar.append(self._sidebar_row(LOCATION_NAMES[key], icon, self.special[key].as_uri()))
+            separator = self._section("外接设备")
             mounted_volumes = set()
             mounted_uris = set()
+            independent = []
             for mount in self.volume_monitor.get_mounts():
                 volume = mount.get_volume()
                 if volume:
                     mounted_volumes.add(volume)
                 mount_uri = mount.get_root().get_uri()
                 mounted_uris.add(mount_uri)
+                local = mount.get_root().get_path()
+                if local and (local in ("/", "/home", str(home), "/boot", "/boot/efi")
+                              or local.startswith("/mnt/ming-storage/")):
+                    continue
+                if local and not self._external_volume(volume) and not local.startswith(("/media/", "/run/media/")):
+                    independent.append(self._sidebar_row(mount.get_name(), "drive-harddisk-symbolic",
+                                                         uri=mount_uri, mount=mount, volume=volume))
+                    continue
                 self.sidebar.append(
                     self._sidebar_row(
                         mount.get_name(),
@@ -552,13 +589,9 @@ if GTK_AVAILABLE:
                 )
             for volume in self.volume_monitor.get_volumes():
                 if volume not in mounted_volumes and volume.get_mount() is None:
-                    self.sidebar.append(
-                        self._sidebar_row(
-                            volume.get_name(),
-                            "drive-removable-media-symbolic",
-                        volume=volume,
-                    )
-                )
+                    if self._external_volume(volume):
+                        self.sidebar.append(self._sidebar_row(
+                            volume.get_name(), "drive-removable-media-symbolic", volume=volume))
             if separator.get_next_sibling() is None:
                 no_devices = Gtk.ListBoxRow(selectable=False, activatable=False)
                 label = Gtk.Label(label="未连接设备", xalign=0, margin_start=14, margin_bottom=8)
@@ -570,15 +603,10 @@ if GTK_AVAILABLE:
                 location for location in user_media_locations(home)
                 if Gio.File.new_for_path(str(location)).get_uri() not in mounted_uris
             ]
-            if media_locations:
-                data_separator = Gtk.ListBoxRow(selectable=False, activatable=False)
-                data_section = Gtk.Label(label="已挂载数据", xalign=0)
-                data_section.add_css_class("heading")
-                data_section.set_margin_start(14)
-                data_section.set_margin_top(12)
-                data_section.set_margin_bottom(6)
-                data_separator.set_child(data_section)
-                self.sidebar.append(data_separator)
+            if media_locations or independent:
+                self._section("已挂载数据")
+                for entry in independent:
+                    self.sidebar.append(entry)
                 for location in media_locations:
                     self.sidebar.append(
                         self._sidebar_row(
@@ -588,7 +616,22 @@ if GTK_AVAILABLE:
                         )
                     )
 
+            self.sidebar.append(self._sidebar_row(LOCATION_NAMES["Trash"], "user-trash-symbolic", MODEL.TRASH_URI))
             self._sync_sidebar_selection()
+
+        @staticmethod
+        def _external_volume(volume):
+            if not volume:
+                return False
+            drive = volume.get_drive()
+            return volume.can_eject() or bool(drive and (drive.is_removable() or drive.is_media_removable()))
+
+        def _section(self, text):
+            header = Gtk.ListBoxRow(selectable=False, activatable=False)
+            header.set_child(Gtk.Label(label=text, xalign=0, css_classes=["dim-label", "caption"],
+                                       margin_start=14, margin_top=13, margin_bottom=4))
+            self.sidebar.append(header)
+            return header
 
         def _sync_sidebar_selection(self):
             row = self.sidebar.get_first_child()
@@ -617,7 +660,7 @@ if GTK_AVAILABLE:
             label = Gtk.Label(label=name, xalign=0, ellipsize=3)
             label.set_hexpand(True)
             box.append(label)
-            if mount:
+            if mount and (mount.can_unmount() or mount.can_eject()):
                 button = self._icon_button("media-eject-symbolic", "卸载或弹出")
                 button.connect("clicked", lambda _button: self._show_mount_menu(row, button))
                 box.append(button)
@@ -633,9 +676,15 @@ if GTK_AVAILABLE:
             ):
                 self.volume_signal_ids.append(
                     self.volume_monitor.connect(
-                        signal, lambda *_args: GLib.idle_add(self.refresh_sidebar)
+                        signal, lambda *_args: GLib.idle_add(self._volumes_changed)
                     )
                 )
+
+        def _volumes_changed(self):
+            self.refresh_sidebar()
+            if self.has_location and self.model.current_uri in STORAGE.TITLES and not self.pending_query:
+                self.reload()
+            return False
 
         def _watch_user_media(self):
             def changed(*_args):
@@ -667,10 +716,10 @@ if GTK_AVAILABLE:
                 self.user_media_monitor = None
 
         def _on_sidebar_activated(self, _listbox, row):
-            if row.location_uri:
+            if getattr(row, "location_uri", None):
                 self.navigate(row.location_uri)
                 return
-            volume = row.volume_object
+            volume = getattr(row, "volume_object", None)
             if volume:
                 operation = Gtk.MountOperation(parent=self)
 
@@ -694,7 +743,8 @@ if GTK_AVAILABLE:
             box.set_margin_end(8)
             unmount = Gtk.Button(label="卸载")
             unmount.connect("clicked", lambda _button: self._unmount(row.mount_object))
-            box.append(unmount)
+            if row.mount_object.can_unmount():
+                box.append(unmount)
             if row.mount_object.can_eject():
                 eject = Gtk.Button(label="弹出")
                 eject.connect("clicked", lambda _button: self._eject(row.mount_object))
@@ -848,8 +898,161 @@ if GTK_AVAILABLE:
             self._sync_sidebar_selection()
             self.back_button.set_sensitive(bool(self.model._back))
             self.forward_button.set_sensitive(bool(self.model._forward))
-            self.up_button.set_sensitive(bool(self.model.backend.parent(self.model.current_uri)))
+            self.up_button.set_sensitive(bool(self.model.parent()))
             return False
+
+        def _render_storage(self, items):
+            snapshot = self.model.snapshot
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=15,
+                           margin_start=26, margin_end=26, margin_top=10, margin_bottom=20)
+            self.home_page.set_child(page)
+            heading = Gtk.Box(spacing=8)
+            heading.append(Gtk.Label(label="我的存储", xalign=0, hexpand=True, css_classes=["title-1"]))
+            create = Gtk.Button(css_classes=["suggested-action", "storage-create"])
+            create.set_child(Adw.ButtonContent(icon_name="folder-new-symbolic", label="新建文件夹"))
+            create.connect("clicked", lambda *_: self._new_folder_dialog())
+            heading.append(create)
+            page.append(heading)
+            page.append(self._space_card(snapshot))
+
+            tiles = Gtk.FlowBox(homogeneous=True, selection_mode=Gtk.SelectionMode.NONE,
+                                min_children_per_line=2, max_children_per_line=7)
+            self.category_buttons = {}
+            for key, label, icon, color in CATEGORIES:
+                face = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7, halign=Gtk.Align.CENTER)
+                image = Gtk.Image(icon_name=icon, pixel_size=24, halign=Gtk.Align.CENTER,
+                                  css_classes=["storage-tile", color])
+                face.append(image)
+                face.append(Gtk.Label(label=label))
+                tile = Gtk.Button(child=face, css_classes=["flat", "storage-shortcut"])
+                uri = self.special["Downloads"].as_uri() if key == "downloads" else "ming:///" + key
+                tile.connect("clicked", lambda _, target=uri: self.navigate(target))
+                tiles.append(tile)
+                self.category_buttons[key] = tile
+            page.append(tiles)
+            recent = Gtk.Box()
+            title = "最近修改" if items and snapshot.modified_fallback else "最近使用"
+            recent.append(Gtk.Label(label=title, xalign=0, hexpand=True, css_classes=["title-3"]))
+            see_all = Gtk.Button(label="查看全部  ›", css_classes=["flat", "storage-link"])
+            see_all.connect("clicked", lambda *_: self.navigate(STORAGE.RECENT))
+            recent.append(see_all)
+            page.append(recent)
+            if not items:
+                page.append(Gtk.Label(label="暂无最近文件", margin_top=20, css_classes=["dim-label"]))
+                return
+            grid = Gtk.Grid(column_spacing=12, row_spacing=3)
+            page.append(grid)
+            for x, text in enumerate(("名称", "所在文件夹", "修改时间", "大小")):
+                grid.attach(Gtk.Label(label=text, xalign=0, ellipsize=3, css_classes=["dim-label"]),
+                            x, 0, 1, 1)
+            for index, item in enumerate(items):
+                y = index * 2 + 2
+                grid.attach(Gtk.Separator(), 0, y - 1, 5, 1)
+                path = STORAGE.local_path(item.uri)
+                kind = STORAGE.category(path)
+                badge, color = next(((icon, color) for key, _, icon, color in CATEGORIES if key == kind),
+                                    ("text-x-generic-symbolic", "blue"))
+                row = Gtk.Box(spacing=10)
+                row.append(Gtk.Image(icon_name=badge, pixel_size=18,
+                                     css_classes=["storage-file", color]))
+                row.append(Gtk.Label(label=item.display_name, xalign=0, ellipsize=3, hexpand=True))
+                open_file = Gtk.Button(child=row, hexpand=True, css_classes=["flat", "storage-row"])
+                open_file.file_object = FileObject(item)
+                open_file.set_tooltip_text(item.display_name)
+                self._attach_context_gestures(open_file)
+                open_file.connect("clicked", lambda _, entry=item: self.open_item(entry))
+                grid.attach(open_file, 0, y, 1, 1)
+                folder = next((LOCATION_NAMES[key] for key, place in self.special.items()
+                               if place == path.parent), path.parent.name)
+                if any(root.path == path.parent for root in snapshot.inventory.roots):
+                    folder = "我的存储"
+                try:
+                    modified = datetime.fromtimestamp(item.modified)
+                    date = ("今天 " + modified.strftime("%H:%M") if modified.date() == datetime.now().date()
+                            else modified.strftime("%Y-%m-%d"))
+                except (OSError, OverflowError, ValueError):
+                    date = "—"
+                for x, value in enumerate((folder, date, GLib.format_size(item.size)), 1):
+                    field = Gtk.Label(label=value, xalign=0, max_width_chars=12, ellipsize=3,
+                                      css_classes=["dim-label"])
+                    field.set_tooltip_text(value)
+                    grid.attach(field, x, y, 1, 1)
+                menu = self._icon_button("view-more-symbolic", "更多操作")
+                menu.file_object = open_file.file_object
+                menu.connect("clicked", lambda button: self._show_item_menu(button, 10, 20))
+                grid.attach(menu, 4, y, 1, 1)
+
+        def _space_card(self, snapshot):
+            inventory = snapshot.inventory
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                           css_classes=["storage-card"])
+            line = Gtk.Box(spacing=8)
+            card.append(line)
+            total = inventory.total
+            used = total - inventory.available
+            warnings = []
+            if total:
+                line.append(Gtk.Label(label=GLib.format_size(used), css_classes=["title-2"]))
+                line.append(Gtk.Label(label="已用，共 " + GLib.format_size(total), xalign=0,
+                                      hexpand=True, wrap=True))
+            elif inventory.roots:
+                line.append(Gtk.Label(label="主文件夹可用 " + GLib.format_size(inventory.roots[0].available),
+                                      xalign=0, hexpand=True, wrap=True, css_classes=["title-3"]))
+                warnings.append("未识别到独立的内置数据空间。系统和外接设备容量未计入。")
+            else:
+                line.append(Gtk.Label(label="暂时无法读取存储空间", xalign=0, hexpand=True, wrap=True))
+            manage = Gtk.Button(label="管理空间  ›", css_classes=["flat", "storage-link"])
+            manage.connect("clicked", lambda *_: self._manage_space(snapshot))
+            line.append(manage)
+            if total:
+                legend = Gtk.Box(spacing=12)
+                pos, stops = 0, []
+                for kind, label, color in (("videos", "视频", "#008567"), ("pictures", "图片", "#4a9cea"),
+                                           ("packages", "安装包", "#9981df"), ("documents", "文档", "#e7a128"),
+                                           ("other", "其他", "#88a19b")):
+                    end = used if kind == "other" else min(used, pos + snapshot.usage.get(kind, 0))
+                    if end > pos:
+                        stops.extend(("%s %.5f%%" % (color, pos * 100 / total),
+                                      "%s %.5f%%" % (color, end * 100 / total)))
+                    item = Gtk.Label()
+                    item.set_markup('<span foreground="%s">●</span> %s' % (color, label))
+                    item.set_tooltip_text(GLib.format_size(end - pos))
+                    legend.append(item)
+                    pos = end
+                stops.extend(("#cdded8 %.5f%%" % (used * 100 / total), "#cdded8 100%"))
+                bar = Gtk.Box(height_request=11, css_classes=["usage-bar"])
+                style = Gtk.CssProvider()
+                style.load_from_string(".usage-bar { border-radius: 8px; background-image: "
+                                       "linear-gradient(to right, " + ", ".join(stops) + "); }")
+                bar.get_style_context().add_provider(style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+                card.append(bar)
+                legend.append(Gtk.Label(label="可用 " + GLib.format_size(inventory.available),
+                                        xalign=1, hexpand=True, ellipsize=3))
+                card.append(legend)
+            if inventory.offline:
+                warnings.append("%d 个空间离线或不可写，已暂停自动分配。" % inventory.offline)
+            if inventory.invalid:
+                warnings.append("存储配置无法读取，已暂停自动分配。")
+            if snapshot.partial:
+                warnings.append("仅显示部分文件，未统计的占用归入其他。")
+            if warnings:
+                card.append(Gtk.Label(label=" ".join(warnings), wrap=True, xalign=0, css_classes=["caption"]))
+            return card
+
+        def _manage_space(self, snapshot):
+            text = ["选择“复制到我的存储”可将普通文件复制到已加入的数据空间。"
+                    "每个空间至少保留 5% 或 256 MiB，取较大值。"]
+            for index, root in enumerate(snapshot.inventory.eligible, 1):
+                text.append("数据空间 %d　可分配 %s" % (index, GLib.format_size(root.budget)))
+            if not snapshot.inventory.eligible:
+                text.append("当前没有可自动分配的空间。仍可进入主文件夹手动保存。")
+            dialog = Adw.MessageDialog(transient_for=self, heading="管理空间", body="\n\n".join(text))
+            dialog.add_response("close", "关闭")
+            dialog.add_response("large", "查看大文件（≥ 100 MiB）")
+            dialog.set_close_response("close")
+            dialog.connect("response", lambda _, response: self.navigate(STORAGE.LARGE)
+                           if response == "large" else None)
+            dialog.present()
 
         def _refresh_summary(self):
             location = self.model.breadcrumbs()
@@ -857,10 +1060,18 @@ if GTK_AVAILABLE:
             if self.model.current_uri == MODEL.TRASH_URI:
                 label = "回收站"
             elif self.model.current_uri == self.model.home_uri:
-                label = "主文件夹"
+                label = "我的存储"
+            elif (self.model.current_uri == STORAGE.RECENT and self.model.snapshot
+                  and self.model.snapshot.modified_fallback):
+                label = "最近修改"
             self.summary.set_text("搜索结果" if self.active_search else label)
             count = self.store.get_n_items()
             details = ("%d 个匹配项 · %s" % (count, label) if self.active_search else "%d 个项目" % count)
+            if self.model.current_uri in STORAGE.TITLES and self.model.snapshot:
+                if self.model.snapshot.partial:
+                    details += " · 仅显示部分结果"
+                if self.model.snapshot.inventory.offline:
+                    details += " · 有空间离线"
             self.summary_detail.set_text(details)
             self.summary_detail.set_tooltip_text(details)
             self.summary_detail.set_max_width_chars(36)
@@ -872,6 +1083,8 @@ if GTK_AVAILABLE:
                 "unavailable": ("dialog-warning-symbolic", "无法读取此位置", "检查位置是否可用，或从侧栏选择其他位置。", "前往位置…"),
                 "search": ("system-search-symbolic", "没有匹配的文件", "试试更短的文件名，或清除搜索返回文件夹。", "清除搜索"),
                 "trash": ("user-trash-symbolic", "回收站是空的", "移到回收站的项目会显示在这里。", ""),
+                "collection": ("folder-symbolic", "暂无项目", "这里会显示符合条件的文件。", ""),
+                "starred": ("starred-symbolic", "还没有收藏", "右键点击我的存储中的项目，选择“收藏”。", ""),
                 "folder": ("folder-symbolic", "这个文件夹是空的", "在这里新建文件夹，或将文件移到这里。", "新建文件夹"),
             }[kind]
             self.empty_kind = kind
@@ -895,12 +1108,29 @@ if GTK_AVAILABLE:
 
         def _render_items(self, items):
             self.store.remove_all()
+            uri = self.model.current_uri
+            self.on_home = uri == STORAGE.HOME and not self.active_search
+            self.home_page.set_visible(self.on_home)
+            for widget in (self.summary_bar, self.location_bar, self.up_button, self.list_toggle, self.grid_toggle):
+                widget.set_visible(not self.on_home)
+            self.search.props.placeholder_text = ("搜索我的存储   Ctrl + F" if uri in (STORAGE.HOME, STORAGE.ALL)
+                                                  else "搜索文件名，按回车")
+            writable = self._write_uri() is not None
+            self.new_folder_button.set_sensitive(writable)
+            self.paste_button.set_sensitive(writable and bool(self.clipboard_uri))
+            self.empty_button.set_visible(uri == MODEL.TRASH_URI)
+            if self.on_home:
+                self.view_stack.set_visible(False)
+                self.empty_state.set_visible(False)
+                self._render_storage(items)
+                return
             for item in items:
                 self.store.append(FileObject(item))
             self._refresh_summary()
             if not items:
                 kind = ("search" if self.active_search else "trash" if self.model.current_uri == MODEL.TRASH_URI
-                        else "folder")
+                        else "starred" if uri == STORAGE.STARRED else "collection"
+                        if uri in STORAGE.TITLES and uri != STORAGE.ALL else "folder")
                 self._show_empty_state(kind)
             else:
                 self.empty_state.set_visible(False)
@@ -957,7 +1187,8 @@ if GTK_AVAILABLE:
             items = self.model.set_sort(
                 keys[selected], self.descending_check.get_active()
             )
-            self._render_items(items)
+            if not self.on_home:
+                self._render_items(items)
 
         def set_view(self, mode):
             self.view_stack.set_visible_child_name(mode)
@@ -990,6 +1221,14 @@ if GTK_AVAILABLE:
             actions = [("打开", lambda: self.open_item(item))]
             if not item.is_directory:
                 actions.append(("打开方式…", lambda: self._open_with(item)))
+            if self.model.current_uri != MODEL.TRASH_URI and item.uri.startswith("file:///"):
+                if not item.is_directory:
+                    actions.append(("复制到我的存储", lambda: self.perform_operation("copy_to_storage", item.uri)))
+                if self.model.current_uri in STORAGE.TITLES or Path.home() in STORAGE.local_path(item.uri).parents:
+                    starred = item.uri in STORAGE.read_stars(self.star_file)
+                    actions.append(("取消收藏" if starred else "收藏", lambda: self._toggle_star(item)))
+                if self.model.current_uri in STORAGE.TITLES:
+                    actions.append(("打开所在文件夹", lambda: self.navigate(self.model.backend.parent(item.uri))))
             if self.model.current_uri == MODEL.TRASH_URI:
                 actions.extend(
                     [
@@ -1014,13 +1253,32 @@ if GTK_AVAILABLE:
                 box.append(button)
             popover.set_child(box)
             popover.set_parent(widget)
-            popover.set_pointing_to(Gdk.Rectangle(x=int(x), y=int(y), width=1, height=1))
+            rect = Gdk.Rectangle()
+            rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
+            popover.set_pointing_to(rect)
             popover.popup()
             self.current_popover = popover
 
+        def _toggle_star(self, item):
+            try:
+                added = STORAGE.toggle_star(self.star_file, item.uri)
+                self.toast("已收藏" if added else "已取消收藏")
+                if self.model.current_uri == STORAGE.STARRED:
+                    self.reload()
+            except (OSError, ValueError):
+                self.toast("无法更新收藏，请检查权限和收藏数量。")
+
+        def _write_uri(self):
+            uri = self.model.current_uri
+            if uri in (STORAGE.HOME, STORAGE.ALL):
+                return Path.home().as_uri()
+            if uri in STORAGE.TITLES or uri == MODEL.TRASH_URI:
+                return None
+            return uri
+
         def _show_background_menu(self, widget, x, y):
             """Show actions for the current directory rather than an item."""
-            if not self.has_location or self.pending_query or self.model.current_uri == MODEL.TRASH_URI:
+            if not self.has_location or self.pending_query or not self._write_uri():
                 return
             popover = Gtk.Popover()
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -1074,18 +1332,18 @@ if GTK_AVAILABLE:
         def _set_clipboard(self, item, cut):
             self.clipboard_uri = item.uri
             self.clipboard_cut = bool(cut)
-            self.paste_button.set_sensitive(True)
+            self.paste_button.set_sensitive(bool(self._write_uri()))
             self.toast("已剪切" if cut else "已复制")
 
         def _paste_clipboard(self):
             if not self.clipboard_uri:
                 return
-            if self.model.current_uri == MODEL.TRASH_URI:
-                self.toast("不能粘贴到回收站")
+            if not self._write_uri():
+                self.toast("请先进入文件夹")
                 return
             operation = "move" if self.clipboard_cut else "copy"
             self.perform_operation(
-                operation, self.clipboard_uri, self.model.current_uri
+                operation, self.clipboard_uri, self._write_uri()
             )
 
         def _new_folder_dialog(self):
@@ -1103,7 +1361,7 @@ if GTK_AVAILABLE:
             def response(_dialog, response_id):
                 if response_id == Gtk.ResponseType.OK:
                     self.perform_operation(
-                        "create_folder", self.model.current_uri, entry.get_text()
+                        "create_folder", self._write_uri(), entry.get_text()
                     )
                 dialog.destroy()
 
@@ -1125,7 +1383,7 @@ if GTK_AVAILABLE:
             def response(_dialog, response_id):
                 if response_id == Gtk.ResponseType.OK:
                     self.perform_operation(
-                        "create_file", self.model.current_uri, entry.get_text()
+                        "create_file", self._write_uri(), entry.get_text()
                     )
                 dialog.destroy()
 
@@ -1229,7 +1487,7 @@ if GTK_AVAILABLE:
             def worker():
                 method = getattr(self.model, name)
                 kwargs = {"token": token}
-                if name in {"copy", "move", "empty_trash", "delete"}:
+                if name in {"copy", "copy_to_storage", "move", "empty_trash", "delete"}:
                     kwargs["progress"] = progress
                 result = method(*args, **kwargs)
                 GLib.idle_add(self._finish_operation, token, result)
@@ -1259,7 +1517,10 @@ if GTK_AVAILABLE:
                     self.paste_button.set_sensitive(False)
                 self.toast("操作完成")
                 if not self.pending_query:
-                    self.reload()
+                    if self.on_home and result.operation == "create_folder":
+                        self.navigate(STORAGE.ALL)
+                    else:
+                        self.reload()
             elif result.error.code != "cancelled":
                 self.toast("操作失败：%s" % result.error.message)
             return False
@@ -1306,6 +1567,27 @@ if GTK_AVAILABLE:
         outline: 2px solid #17664f;
         outline-offset: -2px;
     }
+    .ming-sage .ming-content, .ming-sage .ming-content headerbar { background: white; color: #1e3836; }
+    window.ming-sage .ming-sidebar { background: #edf6f3; }
+    .ming-sage .ming-sidebar row:selected { background: #cbeae0; color: #006852; font-weight: bold; }
+    .ming-sage .ming-content searchentry { background: #f0f5f4; border-radius: 12px; }
+    .ming-content .storage-card { padding: 16px 20px; border-radius: 17px; background: alpha(currentColor,.07); }
+    .ming-sage .storage-card { background: linear-gradient(to right, #e3f3ed, #f2f8f6); }
+    .ming-sage .storage-link { color: #006e56; }
+    .ming-sage .storage-create { background: #087459; color: white; border-radius: 11px; padding: 8px 16px; }
+    .ming-sage .storage-create:hover { background: #005d47; }
+    .ming-content .storage-shortcut, .ming-content .storage-row { padding: 4px; font-weight: normal; }
+    .ming-content .storage-tile { padding: 13px; border-radius: 16px; background: alpha(currentColor,.10); }
+    .ming-content .storage-file { padding: 6px; border-radius: 8px; background: alpha(currentColor,.10); }
+    .ming-sage .storage-tile.blue { color: #267fd6; }
+    .ming-sage .storage-tile.purple { color: #8559cd; }
+    .ming-sage .storage-tile.green { color: #008e76; }
+    .ming-sage .storage-tile.orange { color: #d87715; }
+    .ming-sage .storage-tile.pink { color: #de5076; }
+    .ming-sage .storage-file { background: linear-gradient(#55acf8, #2565d9); color: white; }
+    .ming-sage .storage-file.blue { background: linear-gradient(#ffb54d, #eb6364); }
+    .ming-sage .storage-file.orange { background: linear-gradient(#ffba59, #e9852c); }
+    .ming-sage .storage-file.purple, .ming-sage .storage-file.pink { background: linear-gradient(#fb87ae, #de4173); }
     window.ming-window-surface.ming-reduced-motion * {
         transition-duration: 0ms;
         animation-duration: 0ms;

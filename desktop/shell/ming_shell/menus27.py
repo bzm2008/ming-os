@@ -6,7 +6,7 @@ import time
 
 from gi.repository import Gdk, Gio, GLib, Gtk
 
-from . import dock, launcher, launcher_model, status_model, x11
+from . import dock, launcher, launcher_model, x11
 from .desktop import button, icon, map_surface
 
 
@@ -35,9 +35,8 @@ def user_name():
     return name if name and name != "Unknown" else GLib.get_user_name()
 
 
-def focus_window(window):
-    # OR 窗口不经过 WM 的焦点策略。只给自己的已映射窗口焦点，
-    # 不改根窗口 _NET_ACTIVE_WINDOW。退出时由 WM 接续原应用。
+def focus_window(window, restore=False):
+    """OR 窗口不经过 WM。关闭时仅当焦点仍属于自己，才交还原应用。"""
     lib = x11._load_xlib()
     if lib is None:
         return
@@ -45,10 +44,21 @@ def focus_window(window):
     if not display:
         return
     try:
+        lib.XGetInputFocus.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong),
+                                        ctypes.POINTER(ctypes.c_int)]
         lib.XSetInputFocus.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int,
                                         ctypes.c_ulong]
         with x11._XErrorTrap(lib, display):
-            lib.XSetInputFocus(display, window.ming_xid, 2, 0)
+            current = ctypes.c_ulong()
+            revert = ctypes.c_int()
+            lib.XGetInputFocus(display, ctypes.byref(current), ctypes.byref(revert))
+            if restore:
+                if current.value == window.ming_xid:
+                    target, mode = getattr(window, "previous_focus", (1, 0))
+                    lib.XSetInputFocus(display, target, mode, 0)
+            elif current.value != window.ming_xid:
+                window.previous_focus = (current.value, revert.value)
+                lib.XSetInputFocus(display, window.ming_xid, 2, 0)
     finally:
         lib.XCloseDisplay(display)
 
@@ -79,13 +89,19 @@ def bind_dismiss(window, panel, dismiss):
     keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
     keys.connect("key-pressed", key)
     window.add_controller(keys)
-    window.connect("close-request", lambda _: (dismiss(), True)[1])
+    def close_request(_window):
+        dismiss()
+        return True
+
+    window.connect("close-request", close_request)
 
 
 def recent_files():
     """只列出本地且非私有的最近文档，不访问网络文件或虚构示例。"""
     manager = getattr(Gtk, "RecentManager", None)
-    if not manager or not Gtk.Settings.get_default().get_property("gtk-recent-files-enabled"):
+    settings = Gtk.Settings.get_default()
+    if (not manager or not settings or not settings.find_property("gtk-recent-files-enabled")
+            or not settings.get_property("gtk-recent-files-enabled")):
         return []
     items = []
     for item in manager.get_default().get_items():
@@ -100,7 +116,8 @@ def recent_files():
         modified = item.get_modified()
         if hasattr(modified, "to_unix"):
             modified = modified.to_unix()
-        items.append((modified, item.get_display_name(), item.get_uri()))
+        if isinstance(modified, int) and 0 <= modified < 253402300800:
+            items.append((modified, item.get_display_name() or file.get_basename(), item.get_uri()))
     return sorted(items, reverse=True)
 
 
@@ -173,9 +190,10 @@ class StartMenu(launcher.Launcher):
 
     def _fit(self):
         plan = self.owner.plan
-        width = min(566, self.owner.monitor[2] - 2 * plan.left[0] + 2 * self.owner.monitor[0])
+        edge = plan.left[0] - self.owner.monitor[0]
+        width = min(566, self.owner.monitor[2] - 2 * edge)
         bottom = plan.inset + plan.left[3] + 16
-        self.panel.set_margin_start(plan.left[0] - self.owner.monitor[0])
+        self.panel.set_margin_start(edge)
         self.panel.set_margin_bottom(bottom)
         self.panel.set_size_request(width, -1)
         height = min(466, self.owner.monitor[3] - bottom - 178)
@@ -227,7 +245,11 @@ class StartMenu(launcher.Launcher):
         self._render()
 
     def refresh_apps(self):
-        self.documents = recent_files()
+        try:
+            self.documents = recent_files()
+        except (GLib.Error, OSError, ValueError, TypeError, AttributeError):
+            # 最近文件数据库损坏或 GTK 构建未提供该接口时仍应能启动应用。
+            self.documents = []
         self._fit()
         return super().refresh_apps()
 
@@ -243,6 +265,7 @@ class StartMenu(launcher.Launcher):
             pinned = {pair[0]: index for index, pair in enumerate(self.owner._pinned)}
             self._apps.sort(key=lambda app: pinned.get(app.app_id, len(pinned)))
             self._apps = self._apps[:self.limit]
+        self.empty_label.set_text("没有匹配的应用")
         super()._render()
         self._render_docs()
         self.viewport.get_vadjustment().set_value(0)
@@ -250,7 +273,13 @@ class StartMenu(launcher.Launcher):
     def _build_row(self, app, index):
         box = column(7)
         art = self.owner.art.get(app.app_id)
-        image = icon(art, 50) if art else dock.make_icon(app.icon, 50)
+        theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
+        if art:
+            image = icon(art, 50)
+        elif app.icon and (theme.has_icon(app.icon) or os.path.isfile(app.icon)):
+            image = dock.make_icon(app.icon, 50)
+        else:
+            image = icon("app-mark", 50)
         box.append(image)
         label = text(app.name, "app-label", ellipsize=3)
         label.set_max_width_chars(8)
@@ -301,8 +330,14 @@ class StartMenu(launcher.Launcher):
         self._override_redirect = True
         return True
 
+    def _unpresent_window(self):
+        if self.window and self.window.get_mapped():
+            focus_window(self.window, restore=True)
+        return super()._unpresent_window()
+
     def stop(self):
         if self.window:
+            self._unpresent_window()
             self.window.destroy()
         return True
 
@@ -390,4 +425,6 @@ class PowerPanel:
 
     def close(self):
         self.status._show_confirm(None)
+        if self.window.get_mapped():
+            focus_window(self.window, restore=True)
         self.window.set_visible(False)

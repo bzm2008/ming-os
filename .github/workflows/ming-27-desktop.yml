@@ -48,7 +48,17 @@ jobs:
             runuser -u mingci -- env HOME=/home/mingci XDG_RUNTIME_DIR=/home/mingci/runtime \
               MING_UI_EVIDENCE_DIR="/home/mingci/evidence/$dim" MING_SESSION_DISABLE_POWER_SYSCALL=1 \
               GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
-              xvfb-run -a -s "-screen 0 ${dim}x24" dbus-run-session -- python3 desktop/shell/tests/native27.py
+              xvfb-run -a -s "-screen 0 ${dim}x24" dbus-run-session -- bash -ec 'ming-wm & wm=$!; sleep 1; python3 desktop/shell/tests/native27.py; kill "$wm"; wait "$wm" || true'
+          done
+      - name: Test installed file and store interfaces
+        if: always()
+        shell: bash
+        run: |
+          for test in tests/test_ming_files_gtk.py tests/test_store27_gui.py; do
+            runuser -u mingci -- env HOME=/home/mingci XDG_RUNTIME_DIR=/home/mingci/runtime \
+              TMPDIR=/home/mingci/tmp MING_UI_EVIDENCE_DIR=/home/mingci/evidence \
+              GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none PYTHONDONTWRITEBYTECODE=1 \
+              xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- python3 -m pytest -q -rs -p no:cacheprovider "$test"
           done
       - name: Meson native tests
         if: always()
@@ -60,7 +70,7 @@ jobs:
             TMPDIR=/home/mingci/tmp MING_UI_EVIDENCE_DIR=/home/mingci/evidence \
             GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none PYTHONDONTWRITEBYTECODE=1 \
             xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- python3 -m pytest -q -rs -p no:cacheprovider \
-             tests/test_ming_store_core.py tests/test_package_installer.py tests/test_settings_radio_audio.py tests/test_local_deb_ui27.py tests/test_desktop27_audit.py tests/test_settings_branding.py
+             tests/test_ming_store_core.py tests/test_package_installer.py tests/test_settings_radio_audio.py tests/test_local_deb_ui27.py tests/test_desktop27_audit.py tests/test_settings_branding.py tests/test_storage27.py tests/test_ming_files.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

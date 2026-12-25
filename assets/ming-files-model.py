@@ -108,6 +108,7 @@ class LocationQuery:
 class LocationQueryResult:
     query: LocationQuery
     items: "tuple[FileItem, ...]"
+    snapshot: object = None
 
 
 class _OperationCancelled(Exception):
@@ -686,7 +687,10 @@ class GioFileBackend:
 
 
 class LocationModel:
-    def __init__(self, backend=None, home_uri=""):
+    def __init__(self, backend=None, home_uri="", storage=None, data_dir=None):
+        self.storage = storage
+        self.data_dir = data_dir
+        self.snapshot = None
         self.backend = backend or LocalFileBackend()
         self.home_uri = home_uri
         self.current_uri = home_uri
@@ -777,9 +781,18 @@ class LocationModel:
                 back.append(self.current_uri)
             return self._prepare_query(target, back, forward)
 
+    def parent(self):
+        if self.storage:
+            if self.current_uri in self.storage.TITLES:
+                return None if self.current_uri == self.storage.HOME else self.storage.HOME
+            if self.snapshot and any(root.path.as_uri() == self.current_uri
+                                     for root in self.snapshot.inventory.roots):
+                return self.storage.ALL
+        return self.backend.parent(self.current_uri)
+
     def prepare_up(self):
         with self._state_lock:
-            parent = self.backend.parent(self.current_uri)
+            parent = self.parent()
             return (
                 self.prepare_navigate(parent)
                 if parent
@@ -799,6 +812,13 @@ class LocationModel:
 
     def execute_query(self, query, token=None):
         token = token or CancellationToken()
+        if self.storage and query.uri in self.storage.TITLES:
+            items, snapshot = self.storage.query(query, token, FileItem, Path.home(), self.data_dir)
+            if query.uri == self.storage.LARGE:
+                items.sort(key=lambda item: item.size, reverse=True)
+            elif query.uri not in {self.storage.HOME, self.storage.RECENT}:
+                items = self._sort_items(items, query.sort_key, query.sort_descending)
+            return LocationQueryResult(query, tuple(items), snapshot)
         if query.search_text:
             items = self.backend.search(
                 query.uri, query.search_text, query.show_hidden, token
@@ -812,6 +832,8 @@ class LocationModel:
 
     def commit_query(self, result):
         with self._state_lock:
+            if result.snapshot:
+                self.snapshot = result.snapshot
             self.current_uri = result.query.uri
             self._back = list(result.query.back)
             self._forward = list(result.query.forward)
@@ -842,7 +864,18 @@ class LocationModel:
         return self.current_uri
 
     def breadcrumbs(self):
-        return self.backend.breadcrumbs(self.current_uri)
+        if self.storage and self.current_uri in self.storage.TITLES:
+            trail = [Breadcrumb("首页", self.storage.HOME)]
+            if self.current_uri != self.storage.HOME:
+                trail.append(Breadcrumb(self.storage.TITLES[self.current_uri], self.current_uri))
+            return trail
+        crumbs = self.backend.breadcrumbs(self.current_uri)
+        if self.snapshot:
+            roots = {root.path.as_uri() for root in self.snapshot.inventory.roots}
+            for i, crumb in enumerate(crumbs):
+                if crumb.uri in roots:
+                    return [Breadcrumb("我的存储", self.storage.ALL)] + crumbs[i+1:]
+        return crumbs
 
     def search(self, query, token=None):
         return self.commit_query(
@@ -910,6 +943,27 @@ class LocationModel:
             ),
             token,
         )
+
+    def copy_to_storage(self, source_uri, token=None, progress=None):
+        def copy(active):
+            import stat
+            path = self.storage.local_path(source_uri)
+            if not path or not stat.S_ISREG(path.lstat().st_mode):
+                raise ValueError("只支持本地普通文件。请用“复制到…”选择文件夹。")
+            inventory = self.storage.discover(Path.home())
+            target = inventory.destination(path.name, path.lstat().st_size)
+            # Pin the verified directory through the whole copy. A disappearing
+            # mount must never redirect the destination to its empty mountpoint.
+            fd = os.open(target.path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+            try:
+                current = os.fstat(fd)
+                if (current.st_dev, current.st_ino) != (target.device, target.inode):
+                    raise ValueError("目标空间已变化，请刷新后重试。")
+                self.backend.copy(source_uri, Path("/proc/self/fd", str(fd)).as_uri(), active, progress)
+                return (target.path / path.name).as_uri()
+            finally:
+                os.close(fd)
+        return self._operation("copy_to_storage", source_uri, "", copy, token)
 
     def move(self, source_uri, destination_uri, token=None, progress=None):
         return self._operation(
@@ -986,9 +1040,9 @@ class LocationModel:
         )
 
 
-def create_runtime_model(home_uri=None):
+def create_runtime_model(home_uri=None, storage=None, data_dir=None):
     backend = GioFileBackend()
-    return LocationModel(backend, home_uri or backend.home_uri())
+    return LocationModel(backend, home_uri or backend.home_uri(), storage, data_dir)
 
 
 def _valid_uri(value):

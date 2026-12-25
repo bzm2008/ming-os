@@ -60,17 +60,20 @@ TOKENS = load_ui_tokens()
 
 APP_NAME = "Ming 应用商店"
 APP_ID = "cn.sca.ming.Store"
-NAVIGATION = ("home", "featured", "categories", "installed", "updates", "failures")
+NAVIGATION = ("home", "categories", "featured", "downloads", "installed", "updates", "local", "failures")
 NAVIGATION_LABELS = {
-    "home": "首页",
-    "featured": "精选 50 款",
+    "home": "发现",
+    "featured": "编辑精选",
+    "downloads": "下载管理",
+    "local": "本地安装",
     "categories": "分类",
     "installed": "已安装",
     "updates": "更新",
-    "failures": "失败记录",
+    "failures": "失败与帮助",
 }
 SOURCES = {
     "all": "全部来源",
+    "desktop": "本机应用",
     "ming-official": "Ming 官方",
     "debian-apt": "Debian / Ming 仓库",
     "vendor-official": "厂商官方",
@@ -147,10 +150,41 @@ MING_MINT_CSS = """
 /* background: #ffffff is the opaque app-card surface before token expansion. */
 /* #1f8a70 remains the historical Ming accent reference for compatibility. */
 
-window.ming-store { background: @canvas; color: @text; }
+window.ming-store { background: #ffffff; color: #1c3734; font: 15px "Noto Sans CJK SC", sans-serif; }
+window.ming-store .store-side { background: linear-gradient(145deg,#ecf6f2,#f0f4f2); padding: 10px 13px; }
+window.ming-store .store-side list { background: transparent; padding: 0; border: none; }
+window.ming-store .store-side row { color: #1c3734; min-height: 45px; padding: 0 14px; border-radius: 12px; }
+window.ming-store .store-side row:selected { background: #ccebe1; color: #006c51; }
+window.ming-store .store-side .brand { font-size: 20px; font-weight: 750; margin: 13px 11px 24px; }
+window.ming-store .store-side .manager { margin: 24px 14px 7px; font-size: 13px; color: #60746d; }
+window.ming-store .store-side .store-settings { padding: 12px 14px; margin: 6px 0; }
+window.ming-store .store-header { background: #ffffff; border: none; padding: 12px 17px; }
+window.ming-store .store-header entry { background: #eff5f3; color: #193a33; border-radius: 13px; min-height: 36px; }
+window.ming-store .store-page { padding: 0 31px 22px; }
+window.ming-store .store-hero {
+    background: linear-gradient(110deg,#dff4ec,#a9dccb);
+    border-radius: 18px; min-height: 212px;
+}
+window.ming-store .store-hero-copy { padding: 24px 2px 24px 30px; }
+window.ming-store .store-hero-title { font-size: 29px; font-weight: 800; color: #1b3933; }
+window.ming-store .store-kicker { font-size: 13px; color: #176753; font-weight: 700; letter-spacing: 3px; }
+window.ming-store .store-subtitle { color: #41685f; font-size: 16px; }
+window.ming-store .store-hero-link { background: #08745b; color: white; font-weight: 700; padding: 9px 20px; border-radius: 12px; margin-top: 10px; }
+window.ming-store .store-hero-link:hover { background: #045b48; }
+window.ming-store .store-heading { font-weight: 750; font-size: 20px; }
+window.ming-store .store-heading-row { margin: 17px 0 2px; }
+window.ming-store button.store-more { color: #08745b; padding: 4px 6px; }
+window.ming-store .store-app-list > flowboxchild { padding: 0; border-radius: 0; border-bottom: 1px solid #e2ece8; }
+window.ming-store .store-shortcut { padding: 9px 2px; min-height: 60px; }
+window.ming-store .store-title { font-size: 16px; font-weight: 700; color: #1c3734; }
+window.ming-store .store-summary { color: #59736d; font-size: 14px; }
+window.ming-store button.store-pill { color: #04674e; background: #e6f3ee; border-radius: 24px; font-weight: 700; min-width: 46px; padding: 6px 12px; }
+window.ming-store button.store-pill:hover { background: #cceadd; }
+window.ming-store .store-section { padding: 0; }
+window.ming-store .store-job { padding: 10px 0; border-bottom: 1px solid #e2ece8; }
 .ming-low-resource, .ming-reduced-motion { box-shadow: none; }
 .ming-reduced-motion * { transition-duration: 0ms; animation-duration: 0ms; }
-window.ming-store headerbar { background: @surface; border-bottom: 1px solid alpha(@text, .10); }
+window.ming-store headerbar { background: @surface; }
 .ming-store-sidebar { background: @sidebar; padding: 10px 8px; border-right: 1px solid alpha(@text, .08); }
 .ming-store-sidebar row { min-height: 38px; margin: 2px 0; padding: 0 10px; border-radius: 7px; color: @muted; }
 .ming-store-sidebar row:hover { background: alpha(@surface, .60); color: @text; }
@@ -165,7 +199,7 @@ window.ming-store headerbar { background: @surface; border-bottom: 1px solid alp
 .ming-store-section-toggle togglebutton:checked { background: @accent_soft; color: @accent; font-weight: 700; }
 .ming-store-results { padding: 16px; }
 .ming-store-card { background: @surface; border: 1px solid alpha(@text, .08); border-radius: 8px; padding: 12px; }
-.ming-store-app-card { width: 240px; min-width: 240px; max-width: 240px; min-height: 218px; }
+.ming-store-app-card { min-width: 220px; min-height: 218px; }
 .ming-store-card:hover { border-color: alpha(@accent, .45); box-shadow: 0 2px 8px alpha(@text, .08); }
 .ming-store-card:focus-within { border-color: alpha(@accent, .65); outline: 2px solid alpha(@accent, .22); outline-offset: 1px; }
 .ming-store-card-icon { min-width: 64px; min-height: 64px; margin-bottom: 2px; }
@@ -1547,25 +1581,275 @@ def _present_local_deb(window, controller, path, standalone=False):
     return dialog
 
 
-def _build_window(application, controller, initial_query="", local_deb=None):
-    from gi.repository import Adw, Gio, GLib, Gtk
+STORE_ART = pathlib.Path(__file__).with_name("ming-store-art27")
+if not STORE_ART.is_dir():
+    STORE_ART = pathlib.Path("/usr/local/lib/ming-os/ming-store-art27")
 
-    window = Adw.ApplicationWindow(application=application)
+# Editorial choices are just IDs. Missing applications never become store records.
+DISCOVERY = (
+    ("装机必备", ("wechat", "papyrus", "ming-browser", "vlc", "libreoffice", "firefox-esr",
+                "thunderbird", "wps", "qq", "dingtalk")),
+    ("轻量好用", ("ming-calculator", "ming-recorder", "ming-tea", "mpv", "flameshot",
+                "7zip", "simple-scan", "keepassxc", "remmina")),
+    ("影音与创作", ("audacity", "inkscape", "gimp", "obs-studio", "mpv", "vlc")),
+)
+DESKTOP_APPS = {
+    "ming-browser": ("ming-browser.desktop", "ruoheng-browser.desktop"),
+    "papyrus": ("papyrus.desktop", "papyrus-workbench.desktop"),
+    "ming-calculator": ("ming-calculator.desktop",),
+    "ming-recorder": ("ming-recorder.desktop",),
+    "ming-tea": ("ming-tea.desktop",),
+}
+STORE_COPY = {
+    "wechat": ("chat", "聊天、视频通话与文件传输"),
+    "papyrus": ("note", "文档、表格与 PDF 工作台"),
+    "ming-browser": ("world", "浏览网页，随时查找资料"),
+    "ming-calculator": ("calc", "日常计算与百分比换算"),
+    "ming-recorder": ("video", "截图、录屏与轻剪辑"),
+    "ming-tea": ("chat", "随时可用的个人助理"),
+    "firefox-esr": ("world", "浏览网页，管理书签与标签页"),
+    "libreoffice": ("note", "文档、表格与演示文稿"),
+    "vlc": ("play", "轻松播放本地影音文件"),
+    "mpv": ("media", "轻量视频播放器"),
+    "7zip": ("archive", "在终端压缩和解压文件"),
+    "flameshot": ("image", "区域截图与快速标注"),
+    "keepassxc": ("lock", "管理本地密码库"),
+    "simple-scan": ("scan", "扫描文档与照片"),
+    "audacity": ("music", "录制和编辑音频"),
+    "gimp": ("image", "修图与图像合成"),
+    "inkscape": ("note", "绘制矢量插图"),
+    "obs-studio": ("video", "录屏与直播推流"),
+    "thunderbird": ("mail", "收发邮件与管理日程"),
+    "wps": ("doc", "文档、表格与演示文稿"),
+}
+
+
+def _store_packages(runner=subprocess.run):
+    """One local read for all visible apps, including vendor-provided packages."""
+    try:
+        result = runner(["dpkg-query", "-W", "-f=${Package}\t${db:Status-Abbrev}\t${Version}\t${Architecture}\n"],
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+                        check=False, shell=False, timeout=10)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return None
+    if result.returncode:
+        return None
+    installed = {}
+    for line in result.stdout.splitlines():
+        fields = line.split("\t")
+        if len(fields) == 4 and fields[1].startswith(("ii", "hi")):
+            installed[fields[0]] = {"installed": True, "version": fields[2], "architecture": fields[3]}
+    return installed
+
+
+def _store_inventory(controller, query="", source_id="all", curated=False):
+    """Keep the first paint independent of the full on-disk AppStream index."""
+    packages = _store_packages()
+    items, statuses, identities = [], [], {}
+    section = "official"
+    for provider_id in controller.providers_for_section(section):
+        if source_id not in (None, "", "all", provider_id):
+            continue
+        try:
+            provider = controller.catalog.registry.get(provider_id)
+            if curated and isinstance(provider, controller.core.DebianAptProvider):
+                provider = controller.core.DebianAptProvider(provider.catalog_root, appstream_paths=())
+            matches = provider.search(query)
+        except (KeyError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            statuses.append({"ok": False, "source_id": provider_id, "message": str(exc)})
+            continue
+        for raw in matches:
+            item = dict(raw)
+            package = item.get("package_name") or item["app_id"]
+            state = (packages.get(package, {"installed": False}) if packages is not None
+                     else {"installed": False, "state": "status_unavailable"})
+            item["_installed_state"] = state
+            if package in identities:
+                identities[package].setdefault("_alternatives", []).append(item)
+                continue
+            identities[package] = item
+            items.append(item)
+    return {"items": items, "statuses": statuses}
+
+
+class StoreJobs:
+    """Serialize system package operations. Only waiting jobs may be cancelled."""
+    def __init__(self, controller, dispatch, changed):
+        self.controller = controller
+        self.dispatch = dispatch
+        self.changed = changed
+        self.jobs = []
+        self.active = None
+
+    def pending(self, item):
+        key = item.get("package_name") or item["app_id"]
+        return next((job for job in self.jobs if job["key"] == key and not job.get("result")), None)
+
+    def enqueue(self, item, action, notify=None):
+        if self.pending(item):
+            return False
+        job = {"item": item, "key": item.get("package_name") or item["app_id"],
+               "action": action, "notify": notify, "state": "queued", "label": "等待处理"}
+        self.jobs.append(job)
+        self._publish(job)
+        self._advance()
+        return True
+
+    def cancel(self, job):
+        if job["state"] != "queued":
+            return False
+        self._finish(job, {"state": "cancelled", "message": "已取消排队。"})
+        return True
+
+    def _publish(self, job):
+        if job["notify"]:
+            job["notify"](job)
+        self.changed()
+
+    def _finish(self, job, result):
+        if job.get("result"):
+            return
+        job["result"] = dict(result, action=job["action"])
+        job["state"] = result.get("state", "failed")
+        job["label"] = operation_presentation(job["result"])["message"]
+        self._publish(job)
+        job["notify"] = None
+        if self.active is job:
+            self.active = None
+        completed = [entry for entry in self.jobs if entry.get("result")]
+        for old in completed[:-50]:
+            self.jobs.remove(old)
+        self._advance()
+
+    def _progress(self, job, event):
+        if job.get("result"):
+            return
+        state = event.get("state")
+        if event.get("result") and state != "toolbox_handoff_pending":
+            self._finish(job, event["result"])
+            return
+        job["state"] = state
+        job["label"] = str(event.get("label") or TRANSACTION_PHASE_LABELS.get(state, "处理中"))
+        self._publish(job)
+
+    def _advance(self):
+        if self.active:
+            return
+        job = next((entry for entry in self.jobs if entry["state"] == "queued"), None)
+        if not job:
+            return
+        self.active = job
+        item = job["item"]
+        self._progress(job, {"state": "resolving"})
+
+        def worker():
+            try:
+                result = self.controller.run_transaction(
+                    job["action"], item["source_id"], item["app_id"],
+                    progress_callback=lambda event: self.dispatch(self._progress, job, event))
+            except Exception as exc:
+                result = {"state": "failed", "message": "操作未完成：%s" % exc}
+            if result.get("state") != "toolbox_handoff_pending":
+                self.dispatch(self._finish, job, result)
+
+        try:
+            threading.Thread(target=worker, name="ming-store-transaction", daemon=True).start()
+        except RuntimeError:
+            self._finish(job, {"state": "failed", "message": "无法启动软件任务，请重试。"})
+
+
+def _build_window(application, controller, initial_query="", local_deb=None):
+    from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
+
+    def text(value, style, **kwargs):
+        label = Gtk.Label(label=value, xalign=0, **kwargs)
+        label.add_css_class(style)
+        return label
+
+    def art(name, size, fallback="application-x-executable"):
+        path = STORE_ART / (name + ".svg")
+        image = (Gtk.Image.new_from_file(str(path)) if path.is_file()
+                 else Gtk.Image.new_from_icon_name(fallback))
+        image.set_pixel_size(size)
+        return image
+
+    def icon_button(name, tooltip, size=20):
+        button = Gtk.Button(child=art(name, size), tooltip_text=tooltip)
+        button.add_css_class("flat")
+        return button
+
+    window = Adw.ApplicationWindow(application=application, title=APP_NAME)
     if os.environ.get("MING_LOW_RESOURCE") == "1":
         window.add_css_class("ming-low-resource")
     if os.environ.get("MING_REDUCED_MOTION") == "1":
         window.add_css_class("ming-reduced-motion")
-    window.set_title(APP_NAME)
-    window.set_default_size(980, 680)
+    window.set_default_size(1136, 752)
     window.add_css_class("ming-store")
+    split = Adw.OverlaySplitView()
+    split.set_min_sidebar_width(202)
+    split.set_max_sidebar_width(232)
+    split.set_sidebar_width_fraction(.195)
+    window.set_content(split)
+    side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    side.add_css_class("store-side")
+    brand = Gtk.Box(spacing=12)
+    brand.add_css_class("brand")
+    brand.append(art("store", 34, "system-software-install"))
+    brand.append(Gtk.Label(label="应用商店"))
+    side.append(Gtk.WindowHandle(child=brand))
+    sidebar = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
+    sidebar.add_css_class("ming-store-sidebar")
+    nav = {}
+    nav_icons = {"home": "compass", "categories": "layout-grid", "featured": "chart-no-axes-column",
+                 "downloads": "download", "installed": "circle-check", "updates": "refresh-cw",
+                 "local": "folder-open", "failures": "circle-alert"}
+    for name in NAVIGATION:
+        row = Gtk.ListBoxRow()
+        row.add_css_class("ming-store-navigation-row")
+        line = Gtk.Box(spacing=14)
+        line.append(art(nav_icons[name], 20))
+        line.append(Gtk.Label(label=NAVIGATION_LABELS[name], xalign=0, hexpand=True))
+        if name == "downloads":
+            count_label = text("", "store-kicker", visible=False)
+            line.append(count_label)
+            row.set_header(text("管理", "manager"))
+        row.set_child(line)
+        row.page_name = name
+        sidebar.append(row)
+        nav[name] = row
+    side.append(Gtk.ScrolledWindow(child=sidebar, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER))
+    settings_box = Gtk.Box(spacing=14)
+    settings_box.append(art("settings", 20))
+    settings_box.append(Gtk.Label(label="商店设置"))
+    settings = Gtk.MenuButton(child=settings_box, always_show_arrow=False)
+    settings.add_css_class("flat")
+    settings.add_css_class("store-settings")
+    source = Gtk.DropDown.new_from_strings(list(source_labels_for_section("official")))
+    refresh_catalog = Gtk.Button(label="刷新目录")
+    options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    options.append(text("搜索范围", "store-title"))
+    options.append(source)
+    options.append(refresh_catalog)
+    menu = Gtk.Popover(child=options)
+    settings.set_popover(menu)
+    side.append(settings)
+    split.set_sidebar(side)
 
     header = Adw.HeaderBar()
-    title = Gtk.Label(label=APP_NAME)
-    title.add_css_class("title")
-    header.set_title_widget(title)
-    search = Gtk.SearchEntry(placeholder_text="搜索软件")
+    header.add_css_class("store-header")
+    fold = Gtk.Button(icon_name="open-menu-symbolic", tooltip_text="侧栏", visible=False)
+    fold.connect("clicked", lambda *_: split.set_show_sidebar(True))
+    header.pack_start(fold)
+    previous = icon_button("chevron-left", "后退")
+    following = icon_button("chevron-right", "前进")
+    header.pack_start(previous)
+    header.pack_start(following)
+    search = Gtk.SearchEntry(placeholder_text="搜索应用和游戏　　Ctrl + K", width_request=290)
     search.set_text(initial_query)
-    source = Gtk.DropDown.new_from_strings(list(source_labels_for_section("official")))
+    header.pack_start(search)
+    header.set_title_widget(Gtk.Box())
+    downloads = icon_button("download", "下载管理")
+    header.pack_end(downloads)
     try:
         featured_categories = tuple(dict.fromkeys(
             entry["category"] for entry in controller.featured_apps()))
@@ -1573,79 +1857,57 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         featured_categories = ()
     featured_category = Gtk.DropDown.new_from_strings(["全部分类", *featured_categories, "Wine 兼容入口"])
     featured_category.set_visible(False)
-    featured_back = Gtk.Button(icon_name="go-previous-symbolic")
-    featured_back.set_tooltip_text("返回精选清单")
-    featured_back.set_visible(False)
-    section_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-    section_box.add_css_class("ming-store-section-toggle")
-    section_official = Gtk.Label(label=STORE_SECTION_LABELS["official"])
-    section_official.add_css_class("ming-store-section-label")
-    section_box.append(section_official)
-    refresh_catalog = Gtk.Button(label="刷新目录")
-    refresh_catalog.set_tooltip_text("重新读取当前栏目的软件目录")
-    controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    controls.add_css_class("ming-store-controls")
-    for margin in ("start", "end", "top", "bottom"):
-        getattr(controls, "set_margin_" + margin)(8 if margin in ("top", "bottom") else 12)
-    search.set_hexpand(True)
-    controls.append(featured_back)
-    controls.append(section_box)
-    controls.append(search)
-    controls.append(source)
-    controls.append(featured_category)
-    controls.append(refresh_catalog)
-
-    split = Adw.OverlaySplitView()
-    split.set_collapsed(False)
-    sidebar = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
-    sidebar.add_css_class("ming-store-sidebar")
-    for name in NAVIGATION:
-        row = Gtk.ListBoxRow()
-        row.add_css_class("ming-store-navigation-row")
-        row.set_child(Gtk.Label(label=NAVIGATION_LABELS[name], xalign=0))
-        row.page_name = name
-        sidebar.append(row)
-    split.set_sidebar(sidebar)
-    results = Gtk.FlowBox()
-    results.set_selection_mode(Gtk.SelectionMode.NONE)
-    # Keep the catalogue dense on normal screens while allowing one column on
-    # genuinely narrow windows.  A fixed one-column minimum made every app
-    # consume an entire row on the installed system.
+    featured_back = Gtk.Button(icon_name="go-previous-symbolic", tooltip_text="返回精选清单", visible=False)
+    header.pack_end(featured_category)
+    header.pack_start(featured_back)
+    page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    page.add_css_class("store-page")
+    results = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE)
     results.set_min_children_per_line(2)
     results.set_max_children_per_line(5)
     results.set_row_spacing(12)
     results.set_column_spacing(12)
     results.set_homogeneous(False)
     results.add_css_class("ming-store-results")
-    scroller = Gtk.ScrolledWindow(child=results, hexpand=True, vexpand=True)
-    split.set_content(scroller)
+    scroller = Gtk.ScrolledWindow(child=page, hexpand=True, vexpand=True,
+                                  hscrollbar_policy=Gtk.PolicyType.NEVER)
+    toolbar = Adw.ToolbarView()
+    toolbar.set_top_bar_style(Adw.ToolbarStyle.FLAT)
+    toolbar.add_top_bar(header)
+    toolbar.set_content(scroller)
+    split.set_content(toolbar)
     current_page = {"name": "home"}
     current_section = {"name": "official"}
     page_generation = {"value": 0}
-
-    breakpoint = Adw.Breakpoint.new(
-        Adw.BreakpointCondition.parse("max-width: 699px"))
+    catalog_lock = threading.Lock()
+    history, future = [], []
+    breakpoint = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 840px"))
     breakpoint.add_setter(split, "collapsed", True)
+    breakpoint.add_setter(fold, "visible", True)
     window.add_breakpoint(breakpoint)
-    grid_breakpoint = Adw.Breakpoint.new(
-        Adw.BreakpointCondition.parse("max-width: 560px"))
+    grid_breakpoint = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 680px"))
     grid_breakpoint.add_setter(results, "min-children-per-line", 1)
     grid_breakpoint.add_setter(results, "max-children-per-line", 2)
+    grid_breakpoint.add_setter(search, "width-request", 120)
     window.add_breakpoint(grid_breakpoint)
 
     def clear_results():
         while results.get_first_child() is not None:
             results.remove(results.get_first_child())
+        while page.get_first_child() is not None:
+            page.remove(page.get_first_child())
+        scroller.get_vadjustment().set_value(0)
 
     def add_message(title_text, subtitle="", tone="neutral"):
-        row = Adw.ActionRow(title=title_text, subtitle=subtitle)
+        row = Adw.ActionRow()
+        row.set_use_markup(False)
+        row.set_title(str(title_text))
+        row.set_subtitle(str(subtitle))
         row.add_css_class("ming-store-card")
         row.add_css_class("ming-store-message")
         if tone in ("loading", "empty", "error", "warning", "success"):
             row.add_css_class("ming-store-message-" + tone)
-        child = Gtk.FlowBoxChild()
-        child.set_child(row)
-        results.append(child)
+        page.append(row)
         return row
 
     def load_page_async(loader, renderer, empty_title, empty_subtitle):
@@ -1739,30 +2001,100 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         button.set_sensitive(button.store_action is not None)
         return False
 
+    def job_changed():
+        count = sum(not job.get("result") for job in jobs.jobs)
+        count_label.set_text(str(count))
+        count_label.set_visible(bool(count))
+        if current_page["name"] == "downloads":
+            show_downloads()
+
+    jobs = StoreJobs(controller, GLib.idle_add, job_changed)
+
     def run_item_action(_clicked, row, button, item):
         action = str(getattr(button, "store_action", "install") or "")
         if action not in ("install", "update", "remove", "refresh"):
             return
-        button.set_sensitive(False)
-        update_progress(row, button, {"state": "resolving"})
+        if jobs.pending(item):
+            navigate("downloads")
+            return
 
-        def progress(event):
-            GLib.idle_add(update_progress, row, button, event)
+        def notify(job):
+            if job.get("result"):
+                if job["state"] == "cancelled":
+                    button.set_sensitive(True)
+                    button.set_label({"install": "安装", "update": "更新",
+                                      "refresh": "重试刷新", "remove": "卸载"}[action])
+                    if hasattr(row, "_status_label"):
+                        row._status_label.set_visible(False)
+                else:
+                    set_row_result(row, button, job["result"])
+            else:
+                button.set_sensitive(False)
+                update_progress(row, button, job)
 
-        def worker():
-            try:
-                result = controller.run_transaction(
-                    action, item["source_id"], item["app_id"],
-                    progress_callback=progress,
-                )
-            except Exception as exc:
-                result = {
-                    "ok": False, "state": "failed", "action": action,
-                    "message": "操作未完成：%s" % exc,
-                }
-            GLib.idle_add(set_row_result, row, button, result)
+        jobs.enqueue(item, action, notify)
 
-        threading.Thread(target=worker, name="ming-store-transaction", daemon=True).start()
+    def show_downloads():
+        page_generation["value"] += 1
+        clear_results()
+        heading("下载管理")
+        if not jobs.jobs:
+            add_message("暂无下载任务", "在应用页面选择安装或更新后，可在这里查看进度。", "empty")
+        for job in reversed(jobs.jobs):
+            item = job["item"]
+            action = {"install": "安装", "update": "更新", "remove": "卸载", "refresh": "刷新"}[job["action"]]
+            row = add_message("%s · %s" % (item.get("name") or job["key"], action), job["label"])
+            if job["state"] == "queued":
+                cancel = Gtk.Button(label="取消排队", valign=Gtk.Align.CENTER)
+                cancel.connect("clicked", lambda _button, selected=job: jobs.cancel(selected))
+                row.add_suffix(cancel)
+            elif not job.get("result"):
+                row.add_prefix(Gtk.Spinner(spinning=True))
+            elif job["state"] != "cancelled":
+                presentation = operation_presentation(job["result"])
+                retry = presentation["retry_action"]
+                if retry and not jobs.pending(item):
+                    button = Gtk.Button(label=presentation["retry_label"], valign=Gtk.Align.CENTER)
+                    button.connect("clicked", lambda _button, selected=item, act=retry: jobs.enqueue(selected, act))
+                    row.add_suffix(button)
+        history_link = Gtk.Button(label="查看历史失败记录与诊断", halign=Gtk.Align.START)
+        history_link.add_css_class("flat")
+        history_link.connect("clicked", lambda *_: navigate("failures"))
+        page.append(history_link)
+
+    def desktop_entry(item):
+        ids = item.get("desktop_ids") or []
+        if not ids and item.get("package_name"):
+            ids = [item["package_name"] + ".desktop"]
+        for desktop_id in ids:
+            if not SAFE_ICON_NAME.fullmatch(str(desktop_id)) or not desktop_id.endswith(".desktop"):
+                continue
+            for base in ("/usr/local/share/applications", "/usr/share/applications"):
+                path = pathlib.Path(base) / desktop_id
+                if not path.is_file():
+                    continue
+                info = Gio.DesktopAppInfo.new_from_filename(str(path))
+                if info and info.should_show():
+                    return info
+        return None
+
+    def open_app(_button, app):
+        try:
+            app.launch([], None)
+        except GLib.Error as exc:
+            add_message("无法打开软件", str(exc), "error")
+
+    def local_desktop_apps(query):
+        for key, ids in DESKTOP_APPS.items():
+            app = desktop_entry({"desktop_ids": ids})
+            if not app:
+                continue
+            title = app.get_display_name()
+            if query and query.casefold() not in (key + " " + title).casefold():
+                continue
+            yield {"app_id": key, "source_id": "desktop", "desktop_ids": ids,
+                   "name": title, "summary": app.get_description() or "",
+                   "_installed_state": {"installed": True}, "protected": True}
 
     def action_button(row, item, forced_action=None):
         installed = item.get("_installed_state") or {"installed": False}
@@ -1783,7 +2115,13 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 action_box.append(website_button)
             else:
                 row.add_suffix(website_button)
-        if controller.live_mode():
+        if jobs.pending(item):
+            button.set_label("查看进度")
+            button.connect("clicked", lambda *_: navigate("downloads"))
+        elif installed.get("state") == "status_unavailable":
+            button.set_label("状态未知")
+            button.set_sensitive(False)
+        elif controller.live_mode():
             button.set_sensitive(False)
             button.set_tooltip_text("Live 模式只能浏览，请先安装系统并完成账户设置。")
         elif action == "remove" and item.get("protected"):
@@ -1855,24 +2193,44 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         dialog.open(window, None, finish)
 
     def build_detail(item):
+        remember_detail(lambda: build_detail(item))
+        page_generation["value"] += 1
         clear_results()
-        name = str(item.get("name") or item.get("app_id") or "未知软件")
-        row = add_message(name, str(item.get("description") or "暂无软件介绍。"))
-        action_button(row, item)
-        source_name = SOURCES.get(item.get("source_id"), item.get("source_id", "未知来源"))
-        identity = item.get("identity") or {}
-        add_message("软件来源", "%s；安装前由系统重新解析并校验。" % source_name)
-        add_message(
-            "版本与身份",
-            "%s · %s · %s" % (
-                item.get("resolved_version") or item.get("version") or "待解析",
-                ", ".join(item.get("architectures") or ["未知架构"]),
-                identity.get("type") or "身份待确认",
-            ),
-        )
-        add_message("许可说明", str(item.get("license") or "请查看软件厂商许可协议。"))
-        if item.get("installation_note"):
-            add_message("安装说明", str(item["installation_note"]))
+        title = item.get("name") or item.get("app_id")
+        heading(title)
+        row = add_message("软件介绍", summary(item))
+        row.add_prefix(app_icon(item))
+        state = item.get("_installed_state") or {}
+        if state.get("installed"):
+            app = desktop_entry(item)
+            if app:
+                launch = Gtk.Button(label="打开", valign=Gtk.Align.CENTER)
+                launch.connect("clicked", open_app, app)
+                row.add_suffix(launch)
+        if item.get("source_id") != "desktop":
+            action_button(row, item)
+        for variant in [item] + item.get("_alternatives", []):
+            source_name = SOURCES.get(variant["source_id"], variant["source_id"])
+            parts = [variant.get("package_name"), "Wine 兼容环境" if variant["source_id"] == "wine-official"
+                     else "Linux 原生", "、".join(variant.get("architectures", []))]
+            version = variant.get("resolved_version") or variant.get("version")
+            if version and version != "candidate":
+                parts.append("可用版本 " + version)
+            if state.get("installed"):
+                parts.append("已安装 " + str(state.get("version") or ""))
+            source_row = add_message(source_name, " · ".join(filter(None, parts)))
+            if variant is not item:
+                action_button(source_row, variant)
+        for title_text, key in (("许可说明", "license"), ("安装说明", "installation_note"),
+                                ("软件依赖", "dependencies"), ("下载大小", "download_size"),
+                                ("安装后空间", "installed_size")):
+            value = item.get(key)
+            if value:
+                if isinstance(value, list):
+                    value = "、".join(value)
+                elif isinstance(value, int):
+                    value = GLib.format_size(value)
+                add_message(title_text, value)
 
     def add_software_row(item, forced_action=None, open_detail=None):
         source_name = SOURCES.get(item.get("source_id"), item.get("source_id", ""))
@@ -1931,133 +2289,207 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         detail.connect("clicked", lambda _button: open_detail() if open_detail else build_detail(item))
         action_box.append(detail)
         if item.get("app_id") and item.get("source_id"):
-            action_button(card, item, forced_action=forced_action)
+            if (item.get("_installed_state") or {}).get("installed"):
+                app = desktop_entry(item)
+                if app:
+                    launch = Gtk.Button(label="打开")
+                    launch.connect("clicked", open_app, app)
+                    action_box.append(launch)
+            if item.get("source_id") != "desktop":
+                action_button(card, item, forced_action=forced_action)
         child = Gtk.FlowBoxChild()
         child.set_halign(Gtk.Align.START)
         child.set_hexpand(False)
         child.set_vexpand(False)
         child.set_size_request(240, 218)
         child.set_child(card)
+        if results.get_parent() is None:
+            page.append(results)
         results.append(child)
         return card
 
-    def selected_source():
-        return source_id_for_selection(current_section["name"], source.get_selected())
+    def summary(item):
+        default = STORE_COPY.get(item.get("app_id"), ("", ""))[1]
+        return str(item.get("summary") or item.get("description") or default or
+                   "、".join(item.get("categories") or []) or SOURCES.get(item.get("source_id"), ""))
+
+    def app_icon(item):
+        installed = item.get("_installed_state", {}).get("installed")
+        entry = desktop_entry(item) if installed else None
+        if entry and entry.get_icon():
+            return Gtk.Image(gicon=entry.get_icon(), pixel_size=53)
+        name = app_icon_name(item)
+        theme = Gtk.IconTheme.get_for_display(window.get_display())
+        if name != "application-x-executable" and theme.has_icon(name):
+            return Gtk.Image(icon_name=name, pixel_size=53)
+        return art(STORE_COPY.get(item.get("app_id"), ("tools", ""))[0], 53)
+
+    def heading(title_text, more=None):
+        line = Gtk.Box(spacing=12)
+        line.add_css_class("store-heading-row")
+        line.append(text(title_text, "store-heading", hexpand=True, wrap=True))
+        if more:
+            button = Gtk.Button(label="查看全部")
+            button.add_css_class("flat")
+            button.add_css_class("store-more")
+            button.connect("clicked", lambda _button: more())
+            line.append(button)
+        page.append(line)
+
+    def shortcuts(items):
+        grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                           min_children_per_line=1, max_children_per_line=2, column_spacing=30)
+        grid.add_css_class("store-app-list")
+        for item in items:
+            row = Gtk.Box(spacing=8, width_request=305)
+            row.add_css_class("store-app")
+            body = Gtk.Box(spacing=12)
+            body.append(app_icon(item))
+            words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
+                            valign=Gtk.Align.CENTER, hexpand=True)
+            words.append(text(item["name"], "store-title", max_width_chars=16, ellipsize=Pango.EllipsizeMode.END))
+            words.append(text(summary(item), "store-summary", max_width_chars=18, ellipsize=Pango.EllipsizeMode.END))
+            body.append(words)
+            detail = Gtk.Button(child=body, hexpand=True, tooltip_text=item["name"] + " · " + summary(item))
+            detail.add_css_class("flat")
+            detail.add_css_class("store-shortcut")
+            detail.connect("clicked", lambda _button, selected=item: build_detail(selected))
+            row.append(detail)
+            button = Gtk.Button(valign=Gtk.Align.CENTER)
+            button.add_css_class("store-pill")
+            state = item["_installed_state"]
+            app = desktop_entry(item) if state.get("installed") else None
+            if jobs.pending(item):
+                button.set_label("进度")
+                button.connect("clicked", lambda *_: navigate("downloads"))
+            elif app:
+                button.set_label("打开")
+                button.connect("clicked", open_app, app)
+            else:
+                if state.get("installed"):
+                    caption = "已安装"
+                elif item.get("installation_mode") == "user-provided":
+                    caption = "获取"
+                elif not item.get("enabled") or state.get("state") == "status_unavailable" or controller.live_mode():
+                    caption = "详情"
+                else:
+                    caption = "安装"
+                button.set_label(caption)
+                button.connect("clicked", lambda _button, selected=item: build_detail(selected))
+            row.append(button)
+            grid.append(row)
+        page.append(grid)
+
+    def collection(title_text, items):
+        remember_detail(lambda: collection(title_text, items))
+        page_generation["value"] += 1
+        clear_results()
+        heading(title_text)
+        shortcuts(items)
+
+    def discovery(items):
+        lookup = {item["app_id"]: item for item in items}
+        office = [item for item in items if item["app_id"] in {"papyrus", "wps", "libreoffice"}
+                  or "办公" in (item.get("categories") or [])]
+        if office:
+            hero = Gtk.Box()
+            hero.add_css_class("store-hero")
+            copy = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7,
+                           valign=Gtk.Align.CENTER, hexpand=True)
+            copy.add_css_class("store-hero-copy")
+            copy.append(text("编辑精选", "store-kicker"))
+            copy.append(text("轻松办公，从这里开始", "store-hero-title", wrap=True))
+            copy.append(text("文档、表格、演示，一站配齐。", "store-subtitle", wrap=True))
+            link = Gtk.Box(spacing=8)
+            link.append(Gtk.Label(label="查看专题"))
+            link.append(art("arrow-right", 17))
+            button = Gtk.Button(child=link, halign=Gtk.Align.START)
+            button.add_css_class("store-hero-link")
+            button.connect("clicked", lambda *_: collection("办公专题", office))
+            copy.append(button)
+            hero.append(copy)
+            if (STORE_ART / "office.svg").is_file():
+                banner = Gtk.Picture.new_for_filename(str(STORE_ART / "office.svg"))
+                banner.set_can_shrink(True)
+                banner.set_content_fit(Gtk.ContentFit.CONTAIN)
+                banner.set_halign(Gtk.Align.FILL)
+                hero.append(banner)
+            page.append(hero)
+        used = set()
+        for caption, keys in DISCOVERY:
+            selected = [lookup[key] for key in keys if key in lookup]
+            visible = [item for item in selected if item["app_id"] not in used][:4]
+            if not visible:
+                continue
+            used.update(item["app_id"] for item in visible)
+            heading(caption, lambda name=caption, entries=selected: collection(name, entries))
+            shortcuts(visible)
+        heading("浏览软件目录")
+        all_apps = Gtk.Button(label="查看所有应用与游戏", halign=Gtk.Align.START)
+        all_apps.connect("clicked", lambda *_: navigate("catalog"))
+        page.append(all_apps)
 
     def show_home():
-        query = search.get_text()
-        source_id = selected_source()
+        query = search.get_text().strip()
         section = current_section["name"]
+        source_id = source_id_for_selection(section, source.get_selected())
+        curated = not query and source_id == "all" and current_page["name"] == "home"
         page_generation["value"] += 1
         generation = page_generation["value"]
         finished = {"value": False}
-        timeout_id = {"value": 0}
         clear_results()
         add_message(*home_empty_presentation([], [], refreshing=True), tone="loading")
 
-        def cancel_home_timeout():
-            source_id = timeout_id["value"]
-            if source_id:
-                try:
-                    GLib.source_remove(source_id)
-                except (TypeError, ValueError):
-                    pass
-                timeout_id["value"] = 0
-
         def on_home_timeout():
-            if generation != page_generation["value"] or finished["value"]:
-                return False
-            # A slow provider must not invalidate its own in-flight result:
-            # keep the generation valid and only tell the user loading is
-            # slow.  The late snapshot/refresh callbacks below still render
-            # normally and replace this notice.
-            add_message("来源响应较慢", "软件目录仍在加载，完成后会自动显示。", tone="warning")
-            timeout_id["value"] = 0
+            if generation == page_generation["value"] and not finished["value"]:
+                add_message("来源响应较慢", "软件目录仍在加载，完成后会自动显示。", tone="warning")
             return False
 
-        timeout_id["value"] = GLib.timeout_add_seconds(
-            STORE_HOME_TIMEOUT_SECONDS, on_home_timeout)
+        timeout_id = GLib.timeout_add_seconds(STORE_HOME_TIMEOUT_SECONDS, on_home_timeout)
 
-        def render_home_page(page, statuses=None, refreshing=False):
-            if generation != page_generation["value"] or finished["value"]:
-                return
-            statuses = controller.last_refresh_status if statuses is None else statuses
-            page = page if isinstance(page, dict) else {"items": []}
-            items = page.get("items") or []
+        def render_home_page(payload):
             clear_results()
+            items = payload["items"]
+            if source_id == "all":
+                items = list(local_desktop_apps(query)) + items
             if not items:
-                title_subtitle = home_empty_presentation(
-                    items, statuses, refreshing=refreshing)
-                if title_subtitle:
-                    tone = "loading" if refreshing else ("error" if any(
-                        not status.get("ok") for status in statuses or ()) else "empty")
-                    add_message(*title_subtitle, tone=tone)
-                return
-            warnings = [status for status in statuses or () if not status.get("ok")]
-            for item in items:
-                add_software_row(item)
-            if warnings:
-                add_message("来源暂不可用", warnings[0].get(
-                    "message", "正在使用缓存目录，请稍后重试。"), tone="warning")
-            if refreshing:
-                add_message("正在刷新目录", "已显示缓存或本地目录，联网刷新完成后会自动更新。", tone="loading")
-            if page.get("has_more"):
-                add_message(
-                    "目录较大",
-                    "已显示 %d/%d 个软件；请输入关键词继续搜索。" % (
-                        len(items), page["total"]),
-                )
+                add_message(*home_empty_presentation([], payload["statuses"]), tone="empty")
+            elif curated:
+                discovery(items)
+            else:
+                heading("搜索结果 · %d" % len(items) if query else "所有应用 · %d" % len(items))
+                offset = [0]
+                more = Gtk.Button(label="显示更多", halign=Gtk.Align.CENTER)
+
+                def next_page(*_args):
+                    if more.get_parent():
+                        page.remove(more)
+                    shortcuts(items[offset[0]:offset[0] + 32])
+                    offset[0] += 32
+                    if offset[0] < len(items):
+                        page.append(more)
+
+                more.connect("clicked", next_page)
+                next_page()
+            for status in payload["statuses"]:
+                add_message("部分来源暂不可用", status["message"], "warning")
 
         def worker():
             try:
-                snapshot = controller.inventory_page(
-                    query, source_id, limit=80, section=section)
-                snapshot_error = None
+                with catalog_lock:
+                    if generation != page_generation["value"]:
+                        return
+                    refreshed = _store_inventory(controller, query, source_id, curated)
             except Exception as exc:
-                snapshot, snapshot_error = {"items": []}, str(exc)
-
-            def apply_snapshot():
-                if generation != page_generation["value"] or finished["value"]:
-                    return False
-                clear_results()
-                if snapshot_error:
-                    add_message(*page_load_presentation(error=snapshot_error), tone="error")
-                else:
-                    render_home_page(snapshot, statuses=(), refreshing=True)
-                return False
-
-            GLib.idle_add(apply_snapshot)
-
-            statuses = []
-            for provider_id in controller.providers_for_section(section):
-                if source_id not in (None, "", "all") and provider_id != source_id:
-                    continue
-                try:
-                    statuses.append(controller.refresh_provider(provider_id))
-                except Exception as exc:
-                    statuses.append({
-                        "source_id": provider_id, "ok": False,
-                        "using_cache": False,
-                        "message": "来源暂不可用，请稍后重试：%s" % exc,
-                    })
-            controller.last_refresh_status = statuses
-            try:
-                refreshed = controller.inventory_page(
-                    query, source_id, limit=80, section=section)
-                refresh_error = None
-            except Exception as exc:
-                refreshed, refresh_error = {"items": []}, str(exc)
+                refreshed = {"items": [], "statuses": [{"ok": False, "message": str(exc)}]}
 
             def apply_refresh():
-                if generation != page_generation["value"] or finished["value"]:
+                if generation != page_generation["value"]:
                     return False
-                if refresh_error:
-                    clear_results()
-                    add_message("来源暂不可用", str(refresh_error), tone="error")
-                else:
-                    render_home_page(refreshed, statuses=statuses, refreshing=False)
+                if GLib.MainContext.default().find_source_by_id(timeout_id):
+                    GLib.source_remove(timeout_id)
+                render_home_page(refreshed)
                 finished["value"] = True
-                cancel_home_timeout()
                 return False
 
             GLib.idle_add(apply_refresh)
@@ -2117,42 +2549,76 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 open_detail=lambda selected_entry=entry: show_featured_detail(selected_entry),
             )
 
+    def full_index():
+        with catalog_lock:
+            return _store_inventory(controller)
+
     def show_categories():
-        page_generation["value"] += 1
-        clear_results()
-        grouped = controller.categories(section=current_section["name"])
-        if not grouped:
-            add_message("暂无分类", "软件目录当前为空。")
-        for category, items in sorted(grouped.items()):
-            row = add_message(category, "%d 个软件" % len(items))
-            button = Gtk.Button(label="查看", valign=Gtk.Align.CENTER)
+        def render(payload):
+            grouped = {}
+            for item in payload["items"]:
+                for group in item.get("categories") or ("其他",):
+                    grouped.setdefault(group, []).append(item)
+            heading("分类")
+            if not grouped:
+                add_message("暂无分类", "软件目录当前为空。")
+            for name, items in sorted(grouped.items()):
+                row = add_message(name, "%d 个软件" % len(items))
+                button = Gtk.Button(label="查看", valign=Gtk.Align.CENTER)
+                button.connect("clicked", lambda _, title=name, entries=items: collection(title, entries))
+                row.add_suffix(button)
+            for status in payload["statuses"]:
+                add_message("部分来源暂不可用", status["message"], "warning")
 
-            def open_category(_button, selected_category=category):
-                load_page_async(
-                    lambda: [
-                        item for item in controller.inventory("", section=current_section["name"])
-                        if selected_category in (item.get("categories") or ["其他"])
-                    ],
-                    lambda selected_items: [add_software_row(item) for item in selected_items],
-                    "分类为空", "该分类当前没有可用软件。",
-                )
-
-            button.connect("clicked", open_category)
-            row.add_suffix(button)
+        load_page_async(full_index, render, "暂无分类", "软件目录当前为空。")
 
     def show_installed():
-        load_page_async(
-            lambda: controller.installed_apps(section=current_section["name"]),
-            lambda items: [add_software_row(item, forced_action="remove") for item in items],
-            "暂无已安装软件", "从首页选择软件即可安装。",
-        )
+        def render(payload):
+            items = list(local_desktop_apps(""))
+            items.extend(item for item in payload["items"] if item["_installed_state"].get("installed"))
+            heading("已安装")
+            if items:
+                shortcuts(items)
+            elif any(item["_installed_state"].get("state") == "status_unavailable" for item in payload["items"]):
+                add_message("无法读取安装状态", "请检查系统软件包管理组件。", "error")
+            else:
+                add_message("未找到目录中的已安装软件", "可以在发现页浏览更多应用。")
+            for status in payload["statuses"]:
+                add_message("部分来源暂不可用", status["message"], "warning")
+
+        load_page_async(full_index, render, "暂无已安装软件", "可以在发现页浏览更多应用。")
 
     def show_updates():
-        load_page_async(
-            lambda: controller.available_updates(section=current_section["name"]),
-            lambda items: [add_software_row(item, forced_action="update") for item in items],
-            "暂无可用更新", "已安装软件当前没有可验证的新版本。",
-        )
+        def check_updates():
+            payload = full_index()
+            updates = []
+            unavailable = False
+            for item in payload["items"]:
+                state = item["_installed_state"]
+                if state.get("state") == "status_unavailable":
+                    unavailable = True
+                if not state.get("installed") or not item.get("enabled") or item.get("installation_mode") == "user-provided":
+                    continue
+                try:
+                    provider = controller.catalog.registry.get(item["source_id"])
+                    resolved = provider.resolve(item["app_id"])
+                    candidate = resolved.get("resolved_version") or resolved.get("version")
+                    if candidate and candidate != "candidate" and controller.version_comparator(state["version"], candidate):
+                        updates.append(dict(item, available_version=candidate, installed_version=state["version"]))
+                except (KeyError, OSError, RuntimeError, subprocess.SubprocessError, ValueError):
+                    unavailable = True
+            return {"items": updates, "partial": unavailable or bool(payload["statuses"])}
+
+        def render(payload):
+            heading("更新")
+            if payload["partial"]:
+                add_message("部分软件未能检查更新", "请稍后重试或在商店设置中刷新目录。", "warning")
+            elif not payload["items"]:
+                add_message("暂无可用更新", "已安装软件当前没有可验证的新版本。")
+            for item in payload["items"]:
+                add_software_row(item, forced_action="update")
+
+        load_page_async(check_updates, render, "暂无可用更新", "已安装软件当前没有可验证的新版本。")
 
     def show_logs(_button=None):
         page_generation["value"] += 1
@@ -2232,96 +2698,156 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     def load_local_deb_async(path):
         return _present_local_deb(window, controller, path, standalone=bool(local_deb))
 
-    def show_page(name):
+    def show_local():
+        page_generation["value"] += 1
+        clear_results()
+        heading("本地安装")
+        row = add_message("选择本地 DEB 软件包", "也可以把文件拖入窗口。检查文件信息后，由你确认是否安装。")
+        choose = Gtk.Button(label="选择文件", valign=Gtk.Align.CENTER)
+        choose.connect("clicked", choose_user_artifact, row, choose, {})
+        row.add_suffix(choose)
+
+    def dropped(_target, file, _x, _y):
+        path = file.get_path()
+        if not path or window.get_visible_dialog():
+            return False
+        load_local_deb_async(path)
+        return True
+
+    drop = Gtk.DropTarget.new(Gio.File, Gdk.DragAction.COPY)
+    drop.connect("drop", dropped)
+    window.add_controller(drop)
+    restoring = False
+    changing_selection = False
+    current_view = None
+
+    def update_history():
+        previous.set_sensitive(bool(history))
+        following.set_sensitive(bool(future))
+
+    def record(view):
+        nonlocal current_view
+        if not restoring and current_view and current_view != view:
+            history.append(current_view)
+            del history[:-24]
+            future.clear()
+        current_view = view
+        update_history()
+
+    def remember_detail(render):
+        if not restoring:
+            record((current_page["name"], search.get_text(), render))
+
+    def navigate(name, query="", render=None):
+        nonlocal changing_selection
+        changing_selection = True
+        try:
+            sidebar.select_row(nav.get(name, nav["home"]))
+            if query != search.get_text():
+                search.set_text(query)
+        finally:
+            changing_selection = False
         current_page["name"] = name
-        is_featured = name == "featured"
-        featured_category.set_visible(is_featured)
+        record((name, query, render))
+        featured_category.set_visible(name == "featured")
         featured_back.set_visible(False)
-        section_box.set_visible(not is_featured)
-        source.set_visible(not is_featured)
-        refresh_catalog.set_visible(not is_featured)
-        {
-            "home": show_home,
-            "featured": show_featured,
-            "categories": show_categories,
-            "installed": show_installed,
-            "updates": show_updates,
-            "failures": show_failures,
-        }.get(name, show_home)()
         if split.get_collapsed():
             split.set_show_sidebar(False)
+        if render:
+            render()
+            return
+        {
+            "home": show_home, "catalog": show_home, "featured": show_featured,
+            "categories": show_categories, "installed": show_installed, "updates": show_updates,
+            "downloads": show_downloads, "local": show_local, "failures": show_failures,
+        }[name]()
+
+    def travel(origin, destination):
+        nonlocal current_view, restoring
+        if not origin:
+            return
+        destination.append(current_view)
+        restoring = True
+        try:
+            navigate(*origin.pop())
+        finally:
+            restoring = False
+        update_history()
 
     def on_navigation(_listbox, row):
-        if row is not None:
-            show_page(getattr(row, "page_name", "home"))
+        if row is not None and not changing_selection:
+            navigate(row.page_name)
 
-    sidebar.connect("row-selected", on_navigation)
     def on_search_changed(*_args):
-        if current_page["name"] == "featured":
-            show_featured()
-        elif current_page["name"] == "home":
-            show_home()
+        if changing_selection or not current_view or search.get_text() == current_view[1]:
+            return
+        name = "featured" if current_page["name"] == "featured" else "home"
+        navigate(name, search.get_text())
 
+    def shortcut(_keys, key, _code, mods):
+        if key in (Gdk.KEY_k, Gdk.KEY_K) and mods & Gdk.ModifierType.CONTROL_MASK:
+            search.grab_focus()
+            search.select_region(0, -1)
+            return True
+        if key == Gdk.KEY_Left and mods & Gdk.ModifierType.ALT_MASK:
+            travel(history, future)
+            return True
+        return False
+
+    keys = Gtk.EventControllerKey()
+    keys.connect("key-pressed", shortcut)
+    window.add_controller(keys)
+    previous.connect("clicked", lambda *_: travel(history, future))
+    following.connect("clicked", lambda *_: travel(future, history))
+    sidebar.connect("row-selected", on_navigation)
+    sidebar.connect("row-activated", lambda _box, row: navigate(row.page_name)
+                    if current_view and (current_view[2] or current_view[1] or current_view[0] == "catalog") else None)
+    downloads.connect("clicked", lambda *_: navigate("downloads"))
     search.connect("search-changed", on_search_changed)
     featured_category.connect("notify::selected", lambda *_args: show_featured())
     featured_back.connect("clicked", lambda _button: show_featured())
-    source.connect("notify::selected", lambda *_args: show_home() if current_page["name"] == "home" else None)
+    source.connect("notify::selected", lambda *_: navigate("home", search.get_text()))
+
     def refresh_current_catalog(_button):
         refresh_catalog.set_sensitive(False)
+        menu.popdown()
         generation = page_generation["value"]
-        def worker():
-            error = None
-            try:
-                controller.refresh_section(current_section["name"])
-            except Exception as exc:
-                error = str(exc)
 
-            def finish():
-                refresh_catalog.set_sensitive(True)
-                if generation != page_generation["value"]:
-                    return False
-                if error:
-                    clear_results()
-                    add_message("来源暂不可用", error, tone="error")
-                else:
-                    show_page(current_page["name"])
+        def finish(statuses):
+            refresh_catalog.set_sensitive(True)
+            if generation != page_generation["value"]:
                 return False
+            failures = [status for status in statuses if not status["ok"]]
+            if failures:
+                add_message("部分来源暂不可用", failures[0]["message"], "warning")
+            else:
+                navigate(current_page["name"], search.get_text())
+            return False
 
-            GLib.idle_add(finish)
-        threading.Thread(target=worker, name="ming-store-catalog-refresh", daemon=True).start()
+        _warm_catalog(controller, catalog_lock, lambda statuses: GLib.idle_add(finish, statuses))
+
     refresh_catalog.connect("clicked", refresh_current_catalog)
-
-    content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-    content.append(controls)
-    content.append(split)
-    toolbar = Adw.ToolbarView()
-    toolbar.add_top_bar(header)
-    toolbar.set_content(content)
-    window.set_content(toolbar)
-    source.set_visible(True)
     if local_deb:
         window.connect("map", lambda _window: load_local_deb_async(local_deb)
                        if window.get_visible_dialog() is None else None)
     else:
-        sidebar.select_row(sidebar.get_row_at_index(0))
+        navigate("home", initial_query)
     return window
 
 
-def _warm_catalog(controller):
-    """Warm both sections in the background so switching tabs is instant.
-
-    The home page drives its own refresh for the active section; the other
-    section only needs its provider caches populated once.  Failures are
-    ignored here because the section pages surface their own per-source
-    status when the user actually opens them.
-    """
-
+def _warm_catalog(controller, lock, done):
+    """Rebuild the full local provider indexes only on explicit user refresh."""
     def warm():
-        for section in STORE_SECTIONS:
-            try:
-                controller.refresh_section(section)
-            except Exception:
-                continue
+        statuses = []
+        with lock:
+            for section in STORE_SECTIONS:
+                for provider_id in controller.providers_for_section(section):
+                    try:
+                        statuses.append(controller.refresh_provider(provider_id))
+                    except Exception as exc:
+                        statuses.append({"source_id": provider_id, "ok": False, "message": str(exc)})
+            controller.last_refresh_status = statuses
+        done(statuses)
 
     threading.Thread(target=warm, name="ming-store-catalog-warmup", daemon=True).start()
 
@@ -2348,8 +2874,6 @@ def run_gui(initial_query="", local_deb=None):
             controller = StoreController()
             window = _build_window(
                 app, controller, initial_query=initial_query, local_deb=local_deb)
-            if not local_deb:
-                _warm_catalog(controller)
         except Exception as exc:
             window = Adw.ApplicationWindow(application=app)
             window.set_title(APP_NAME)

@@ -10,7 +10,7 @@ from pathlib import Path
 import subprocess
 import sys
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import gi
 
@@ -86,6 +86,14 @@ def main():
         status.power.cancel.emit("clicked")
         assert not status.power.window.get_visible()
         dispatch.assert_not_called()
+        # 撤回能力必须清除已显示的确认，之后的确定事件也不得发出请求。
+        status.open_power("logout")
+        assert status._pending_item
+        status.apply_menu(status_model.menu_view({"reachable": False}))
+        assert not status._pending_item
+        status._confirm_ok_button.emit("clicked")
+        dispatch.assert_not_called()
+        status.close_power()
         status._network_button.emit("clicked")
         capture("dock")
         assert status.center.get_mapped()
@@ -93,6 +101,17 @@ def main():
         assert app.notifications.model.dnd
         status.tiles["dnd"].emit("clicked")
         assert not app.notifications.model.dnd
+        # 只写测试替身，验证快速拖动合并及真实读回值覆盖 UI 预览值。
+        with patch.object(taskbar27.status_collect, "set_brightness_percent",
+                          return_value=(True, "mock")) as setter, \
+                patch.object(taskbar27.status_collect, "read_brightness_percent", return_value=57):
+            status._set_reading("brightness", 50)
+            scale, value, _ = status.sliders["brightness"]
+            scale.set_value(55)
+            scale.set_value(58)
+            pump()
+            setter.assert_called_once_with(58)
+            assert value.get_text() == "57%"
         status.center.popdown()
         pump()
         print("native27 OK", taskbar.monitor, "apps", len(original), "session calls", dispatch.call_count)

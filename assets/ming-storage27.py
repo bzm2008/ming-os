@@ -1,0 +1,386 @@
+"""Read-only discovery and bounded, cancellable queries for Ming Files.
+
+The optional administrator allowlist /etc/ming-os/storage27.json contains
+{"joined": ["<filesystem UUID>", ...]}. A joined ext4/XFS filesystem must
+already be mounted at /mnt/ming-storage/<UUID> and have an existing private
+<login> directory. We never set up directories, mount devices or move files.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+import heapq
+import json
+import mimetypes
+import os
+from pathlib import Path
+import re
+import stat
+import tempfile
+import time
+from urllib.parse import unquote, urlsplit
+import xml.etree.ElementTree as ET
+
+HOME = "ming:///home"
+ALL = "ming:///all"
+RECENT = "ming:///recent"
+STARRED = "ming:///starred"
+LARGE = "ming:///large"
+TITLES = {HOME: "首页", ALL: "我的存储", RECENT: "最近使用", STARRED: "收藏",
+          LARGE: "大文件", "ming:///pictures": "图片", "ming:///videos": "视频",
+          "ming:///music": "音乐", "ming:///documents": "文档", "ming:///packages": "安装包"}
+EXTENSIONS = {
+    "pictures": "png jpg jpeg bmp webp avif heic tif tiff svg gif ico raw dng",
+    "videos": "mp4 mkv webm mov avi flv m4v mpeg mpg ts 3gp wmv",
+    "music": "mp3 wav m4a ogg flac aac opus wma amr",
+    "documents": "txt pdf md rtf doc docx ppt pptx xls xlsx csv odt odp ods epub wps et dps",
+    "packages": "deb appimage flatpak flatpakref rpm apk exe msi",
+}
+KINDS = {ext: kind for kind, entries in EXTENSIONS.items() for ext in entries.split()}
+MIB = 1024 ** 2
+UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+
+
+def category(path):
+    return KINDS.get(path.suffix[1:].casefold(), "other")
+
+
+@dataclass(frozen=True)
+class Root:
+    path: Path
+    device: int
+    inode: int
+    total: int
+    available: int
+    fast: bool
+    eligible: bool
+
+    @property
+    def budget(self):
+        # Leave room for ordinary writes and metadata on every target.
+        return max(0, self.available - max(256 * MIB, self.total // 20))
+
+
+@dataclass(frozen=True)
+class Inventory:
+    roots: tuple
+    boundaries: frozenset
+    offline: int = 0
+    invalid: bool = False
+
+    @property
+    def eligible(self):
+        return tuple(root for root in self.roots if root.eligible)
+
+    @property
+    def total(self):
+        return sum(root.total for root in self.eligible)
+
+    @property
+    def available(self):
+        return sum(root.available for root in self.eligible)
+
+    def destination(self, name, size):
+        if not name or name in (".", "..") or "/" in name or size < 0:
+            raise ValueError("文件名或大小无效。")
+        if self.offline or self.invalid:
+            raise ValueError("有已加入的空间离线或配置异常。请重新连接或用“复制到…”选择位置。")
+        if not self.eligible:
+            raise ValueError("没有可自动分配的独立数据空间。请用“复制到…”选择文件夹。")
+        if any(os.path.lexists(root.path / name) for root in self.roots):
+            raise FileExistsError("我的存储已有同名项目，请先改名或另选位置。")
+        choices = [root for root in self.eligible if root.budget >= size]
+        if not choices:
+            raise ValueError("单个空间不足，已保留安全余量。请清理大文件或另选位置。")
+        return max(choices, key=lambda root: (root.budget, root.fast) if size >= 512 * MIB
+                   else (root.fast, root.budget))
+
+
+def mounts(source=Path("/proc/self/mountinfo")):
+    result = {}
+    with source.open(encoding="utf-8", errors="surrogateescape") as stream:
+        for line in stream:
+            fields, separator, fs = line.partition(" - ")
+            parts = fields.split()
+            if separator and len(parts) >= 6 and fs.split():
+                path = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), parts[4])
+                result[Path(path)] = (parts[2], parts[3], fs.split()[0], parts[5].split(","))
+    return result
+
+
+def fixed_disk(number, sysfs=Path("/sys/dev/block")):
+    """Return SSD/HDD or None when physical origin cannot be proven."""
+    try:
+        node = (sysfs / number).resolve(strict=True)
+        if any(p.startswith(("usb", "mmc", "virtual", "firewire", "thunderbolt")) for p in node.parts):
+            return None
+        drive = node.parent if (node / "partition").exists() else node
+        if (drive / "removable").read_text().strip() != "0":
+            return None
+        speed = (drive / "queue/rotational").read_text().strip()
+        return {"0": True, "1": False}.get(speed)
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def inspect_root(path, mountpoint, table, uuid=None):
+    info = path.stat()
+    if not stat.S_ISDIR(info.st_mode) or path.resolve(strict=True) != path:
+        raise ValueError("数据目录不可用")
+    fs = os.statvfs(path)
+    block = fs.f_frsize or fs.f_bsize
+    # Kernel-reserved blocks are not user capacity.
+    available = max(0, fs.f_bavail) * block
+    total = max(0, fs.f_blocks - fs.f_bfree) * block + available
+    number = "%d:%d" % (os.major(info.st_dev), os.minor(info.st_dev))
+    disk, source, kind, options = table.get(mountpoint, ("", "", "", ()))
+    protected = {entry[0] for point, entry in table.items()
+                 if point == Path("/") or point.parts[1:2] in (("boot",), ("usr",), ("var",), ("recovery",))}
+    internal = (disk == number and source == "/" and disk not in protected
+                and kind in {"ext4", "xfs"} and "rw" in options
+                and not fs.f_flag & os.ST_RDONLY and os.access(path, os.W_OK | os.X_OK | os.R_OK))
+    fast = fixed_disk(disk) if internal else None
+    if uuid is not None:
+        device = (Path("/dev/disk/by-uuid") / uuid).stat()
+        if not (fast is not None and stat.S_ISBLK(device.st_mode) and device.st_rdev == info.st_dev
+                and info.st_uid == os.getuid() and path not in table
+                and not any((mountpoint / marker).exists()
+                            for marker in ("etc/os-release", "Windows", "EFI", "boot", "Recovery"))):
+            raise ValueError("已加入的空间无法核实")
+    return Root(path, info.st_dev, info.st_ino, total, available, bool(fast), fast is not None)
+
+
+def discover(home, config=Path("/etc/ming-os/storage27.json")):
+    try:
+        table = mounts()
+    except OSError:
+        table = {}
+    roots = []
+    try:
+        point = home if home in table else home.parent
+        roots.append(inspect_root(home, point, table))
+    except (OSError, RuntimeError, ValueError):
+        pass
+    invalid = False
+    try:
+        joined = json.loads(config.read_text(encoding="utf-8"))["joined"]
+        if not isinstance(joined, list) or len(joined) > 32 or not all(
+                isinstance(item, str) and UUID.fullmatch(item) for item in joined):
+            raise ValueError()
+    except FileNotFoundError:
+        joined = []
+    except (ValueError, KeyError, TypeError, OSError):
+        joined, invalid = [], True
+    offline = 0
+    for uuid in dict.fromkeys(joined):
+        point = Path("/mnt/ming-storage") / uuid
+        try:
+            if point not in table:
+                raise ValueError()
+            import pwd
+            root = inspect_root(point / pwd.getpwuid(os.getuid()).pw_name, point, table, uuid)
+            if all(item.device != root.device for item in roots):
+                roots.append(root)
+        except (OSError, RuntimeError, ValueError, KeyError):
+            offline += 1
+    return Inventory(tuple(roots), frozenset(table), offline, invalid)
+
+
+def local_path(uri):
+    parsed = urlsplit(uri)
+    if parsed.scheme == "file" and not parsed.netloc and parsed.path.startswith("/"):
+        path = Path(unquote(parsed.path))
+        if ".." not in path.parts and "\0" not in str(path):
+            return path
+    return None
+
+
+def read_stars(file):
+    try:
+        result = json.loads(file.read_text(encoding="utf-8"))
+        if isinstance(result, list):
+            return [uri for uri in result if isinstance(uri, str) and uri.startswith("file:///")][:1000]
+    except (OSError, ValueError):
+        pass
+    return []
+
+
+def toggle_star(file, uri):
+    items = read_stars(file)
+    if uri in items:
+        items.remove(uri)
+    else:
+        if len(items) >= 1000:
+            raise ValueError("最多收藏 1000 个项目。")
+        items.insert(0, uri)
+    file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=file.parent, delete=False) as out:
+        json.dump(items, out)
+    os.replace(out.name, file)
+    return uri in items
+
+
+def recent_uris(file):
+    try:
+        if file.stat().st_size > 4 * MIB:
+            return []
+        nodes = ET.parse(file).iter("bookmark")
+        def order(node):
+            try:
+                stamp = node.get("visited") or node.get("modified") or ""
+                return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+            except (ValueError, OverflowError, OSError):
+                return 0
+        return [node.get("href", "") for node in heapq.nlargest(256, nodes, key=order)]
+    except (OSError, ET.ParseError, LookupError, ValueError):
+        return []
+
+
+@dataclass
+class Snapshot:
+    inventory: Inventory
+    usage: dict
+    partial: bool = False
+    modified_fallback: bool = False
+
+
+def walk(snapshot, token, recursive, show_hidden, limit, seconds):
+    """Never descend through symlinks, nested mounts, or a replaced directory."""
+    deadline = time.monotonic() + seconds
+    pending = [(root.path, root.device, root.inode) for root in snapshot.inventory.roots]
+    visited = 0
+    while pending:
+        path, device, inode = pending.pop()
+        token.raise_if_cancelled()
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                current = os.fstat(fd)
+                if (device, inode) != (current.st_dev, current.st_ino):
+                    snapshot.partial = True
+                    continue
+                with os.scandir(fd) as entries:
+                    for entry in entries:
+                        visited += 1
+                        if visited > limit or (visited % 64 == 0 and time.monotonic() > deadline):
+                            snapshot.partial = True
+                            return
+                        if visited % 256 == 0:
+                            time.sleep(.002)
+                        token.raise_if_cancelled()
+                        if not show_hidden and entry.name.startswith("."):
+                            continue
+                        child = path / entry.name
+                        if child in snapshot.inventory.boundaries:
+                            continue
+                        try:
+                            info = entry.stat(follow_symlinks=False)
+                        except OSError:
+                            snapshot.partial = True
+                            continue
+                        if info.st_dev != device:
+                            continue
+                        if stat.S_ISDIR(info.st_mode):
+                            if recursive:
+                                pending.append((child, device, info.st_ino))
+                        elif not stat.S_ISREG(info.st_mode):
+                            continue
+                        yield child, info
+            finally:
+                os.close(fd)
+        except OSError:
+            snapshot.partial = True
+
+
+def find_entry(uri, inventory, show_hidden):
+    try:
+        path = local_path(uri)
+        if not path:
+            return None
+        for root in inventory.roots:
+            if root.path not in path.parents:
+                continue
+            rel = path.relative_to(root.path)
+            if not show_hidden and any(name.startswith(".") for name in rel.parts):
+                return None
+            if any(p in inventory.boundaries for p in (path, *rel_parents(path, root.path))):
+                return None
+            info = path.lstat()
+            if (info.st_dev == root.device and path.resolve(strict=True) == path
+                    and (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode))):
+                return path, info
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return None
+
+
+def rel_parents(path, root):
+    for parent in path.parents:
+        if parent == root:
+            break
+        yield parent
+
+
+def query(request, token, item_class, home, data_dir):
+    inventory = discover(home)
+    snapshot = Snapshot(inventory, {})
+    uri = request.uri
+    needle = request.search_text.casefold()
+    overview = uri == HOME and not needle
+    recent = overview or uri == RECENT
+    entries = []
+    if recent or uri == STARRED:
+        uris = (recent_uris(data_dir / "recently-used.xbel") if recent
+                else read_stars(data_dir / "ming-os/files-stars.json"))
+        for link in dict.fromkeys(uris):
+            token.raise_if_cancelled()
+            match = find_entry(link, inventory, request.show_hidden)
+            if match and (not recent or stat.S_ISREG(match[1].st_mode)):
+                entries.append(match)
+                if overview and len(entries) == 5:
+                    break
+    if recent and not entries:
+        snapshot.modified_fallback = True
+    if overview or snapshot.modified_fallback or (not recent and uri != STARRED):
+        newest = []
+        counted = set()
+        devices = {root.device for root in inventory.eligible}
+        recursive = uri != ALL or bool(needle)
+        for path, info in walk(snapshot, token, recursive, request.show_hidden,
+                               10000 if overview else 100000, 1.5 if overview else 12):
+            directory = stat.S_ISDIR(info.st_mode)
+            if recent:
+                if directory:
+                    continue
+                key = info.st_dev, info.st_ino
+                if overview and info.st_dev in devices and key not in counted:
+                    counted.add(key)
+                    kind = category(path)
+                    snapshot.usage[kind] = snapshot.usage.get(kind, 0) + info.st_blocks * 512
+                if snapshot.modified_fallback:
+                    heapq.heappush(newest, (info.st_mtime, path, info))
+                    if len(newest) > (5 if overview else 256):
+                        heapq.heappop(newest)
+                continue
+            if needle and needle not in path.name.casefold():
+                continue
+            if uri == LARGE and (directory or info.st_size < 100 * MIB):
+                continue
+            if uri not in {ALL, HOME, LARGE} and (directory or uri != "ming:///" + category(path)):
+                continue
+            if len(entries) >= 5000:
+                snapshot.partial = True
+                break
+            entries.append((path, info))
+        if snapshot.modified_fallback:
+            entries = [(path, info) for _, path, info in sorted(newest, reverse=True)]
+    items = []
+    for path, info in entries:
+        token.raise_if_cancelled()
+        if needle and needle not in path.name.casefold():
+            continue
+        name = path.name.encode("utf-8", "replace").decode()
+        content_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        items.append(item_class(path.as_uri(), name, name, stat.S_ISDIR(info.st_mode),
+                                path.name.startswith("."), info.st_size, info.st_mtime,
+                                content_type, content_type.split("/")[0] + "-x-generic-symbolic"))
+    return items, snapshot

@@ -1181,7 +1181,7 @@ install_ming_files() {
     local asset_dir="/tmp/ming-build/assets"
     local lib_dir="/usr/local/lib/ming-os"
     mkdir -p "${lib_dir}" /usr/local/bin "/home/${MING_USER}/.config"
-    for asset in ming-files.py ming-files-model.py; do
+    for asset in ming-files.py ming-files-model.py ming-storage27.py; do
         if [[ ! -s "${asset_dir}/${asset}" ]]; then
             echo "ERROR: missing Ming Files asset: ${asset}" >&2
             return 1
@@ -1190,6 +1190,7 @@ install_ming_files() {
 
     install -m 0755 "${asset_dir}/ming-files.py" "${lib_dir}/ming-files.py"
     install -m 0644 "${asset_dir}/ming-files-model.py" "${lib_dir}/ming-files-model.py"
+    install -m 0644 "${asset_dir}/ming-storage27.py" "${lib_dir}/ming-storage27.py"
     cat > /usr/local/bin/ming-files << 'MINGFILESWRAPPER'
 #!/usr/bin/env bash
 set -uo pipefail

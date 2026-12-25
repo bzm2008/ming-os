@@ -564,7 +564,7 @@ class MingStoreUiLogicTests(unittest.TestCase):
 
     def test_navigation_and_ming_mint_style_are_explicit(self):
         self.assertEqual(
-            ("home", "featured", "categories", "installed", "updates", "failures"),
+            ("home", "categories", "featured", "downloads", "installed", "updates", "local", "failures"),
             self.ui.NAVIGATION,
         )
         self.assertIn("Ming 应用商店", self.ui.APP_NAME)

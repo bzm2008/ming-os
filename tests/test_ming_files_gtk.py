@@ -91,3 +91,83 @@ class MingFilesGtkTest(unittest.TestCase):
                 self.wait_for(lambda: window.has_css_class("ming-sage") != style.get_high_contrast())
             finally:
                 style.set_color_scheme(original)
+
+    def test_storage_home_search_categories_stars_and_history(self):
+        import os
+        import shutil
+        import subprocess
+        from dataclasses import replace
+        from unittest import mock
+
+        if not UI.Gtk.init_check() or UI.Gdk.Display.get_default() is None:
+            self.skipTest("no GTK display")
+        with tempfile.TemporaryDirectory(prefix="ming-files-home-") as folder:
+            home = Path(folder).resolve()
+            data_dir = home / ".local/share"
+            data_dir.mkdir(parents=True)
+            names = ("文档/旅行计划.docx", "图片/西湖清晨.jpg", "文档/家庭收支表.xlsx",
+                     "下载/本地安装包.deb", "视频/家人聚会.mp4")
+            files = []
+            for index, name in enumerate(names):
+                path = home / name
+                path.parent.mkdir(exist_ok=True)
+                path.write_bytes(b"fixture" * (100 + index * 120))
+                files.append(path)
+            links = ''.join('<bookmark href="%s" visited="2026-12-2%dT12:00:00Z"/>'
+                            % (path.as_uri(), 5 - index) for index, path in enumerate(files))
+            (data_dir / "recently-used.xbel").write_text("<xbel>" + links + "</xbel>")
+            # A temporary directory stands in for a separately mounted home.
+            # statvfs still reports actual test filesystem bytes.
+            root = replace(UI.STORAGE.inspect_root(home, home, {}), eligible=True)
+            inv = UI.STORAGE.Inventory((root,), frozenset())
+            with mock.patch.dict(os.environ, {"HOME": str(home)}), \
+                    mock.patch.object(UI.GLib, "get_user_data_dir", return_value=str(data_dir)), \
+                    mock.patch.object(UI.STORAGE, "discover", return_value=inv):
+                app = UI.MingFilesApplication(new_window=True)
+                self.assertTrue(app.register(None))
+                app.activate()
+                window = app.get_active_window()
+                try:
+                    self.wait_for(lambda: window.on_home and not window.pending_query
+                                  and window.home_page.get_mapped())
+                    self.assertEqual([p.as_uri() for p in files], [i.uri for i in window.model.items])
+                    self.assertEqual(7, len(window.category_buttons))
+                    evidence = os.environ.get("MING_UI_EVIDENCE_DIR")
+                    if evidence and shutil.which("import"):
+                        until = time.monotonic() + .45
+                        self.wait_for(lambda: time.monotonic() >= until)
+                        directory = Path(evidence)
+                        directory.mkdir(parents=True, exist_ok=True)
+                        subprocess.run(["import", "-window", "root", str(directory / "files.png")],
+                                       check=True, timeout=10)
+                    window.category_buttons["packages"].emit("clicked")
+                    self.wait_for(lambda: not window.pending_query)
+                    self.assertEqual([files[3].as_uri()], [i.uri for i in window.model.items])
+                    window._toggle_star(window.model.items[0])
+                    window.navigate(UI.STORAGE.STARRED)
+                    self.wait_for(lambda: not window.pending_query)
+                    self.assertEqual([files[3].as_uri()], [i.uri for i in window.model.items])
+                    window.go_history("up")
+                    self.wait_for(lambda: not window.pending_query and window.on_home)
+                    window.search.set_text("西湖")
+                    window.search.emit("activate")
+                    self.wait_for(lambda: not window.pending_query)
+                    self.assertFalse(window.on_home)
+                    self.assertEqual([files[1].as_uri()], [i.uri for i in window.model.items])
+                    window._clear_search()
+                    self.wait_for(lambda: not window.pending_query and window.on_home)
+                    window._new_folder_dialog()
+                    dialog = next(d for d in UI.Gtk.Window.get_toplevels() if isinstance(d, UI.Gtk.Dialog))
+                    dialog.response(UI.Gtk.ResponseType.OK)
+                    self.wait_for(lambda: not window.pending_query and window.model.current_uri == UI.STORAGE.ALL)
+                    self.assertTrue((home / "新建文件夹").is_dir())
+                    window.go_history("back")
+                    self.wait_for(lambda: not window.pending_query and window.on_home)
+                    with mock.patch.object(UI.STORAGE, "discover",
+                                           return_value=UI.STORAGE.Inventory((), frozenset(), 1)):
+                        window.reload()
+                        self.wait_for(lambda: not window.pending_query)
+                        self.assertEqual([], window.model.items)
+                        self.assertTrue(window.home_page.get_visible())
+                finally:
+                    window.close()

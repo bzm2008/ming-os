@@ -85,3 +85,20 @@ window.ming27.power-veil { background: rgba(9,47,53,.28); }
 .ming27.compact .power-panel { padding: 20px 12px; }
 .ming27.compact .power-actions { padding: 10px 0 16px; }
 .ming27.compact .orb { padding: 11px; border-radius: 20px; }
+
+/* 控制中心 */
+.ming27 popover.control27 > contents {
+    padding: 22px; background: #e5f2ec; border-radius: 24px;
+}
+.ming27 .control27 .bubble { background: #fbfefd; border-radius: 24px; padding: 10px; }
+.ming27 .control27 .tile { min-height: 54px; padding: 10px 14px; font-weight: 600; }
+.ming27 .control27 .tile:disabled { opacity: .6; }
+.ming27 .control27 .detail { color: #627672; font-size: 13px; font-weight: 400; }
+.ming27 .control27 .tile.on .detail { color: #cff7e9; }
+.ming27 .control27 .meter {
+    background: #f9fcfb; min-height: 46px; padding: 0 14px; border-radius: 16px;
+}
+.ming27 .control27 .value { font-size: 14px; min-width: 44px; }
+.ming27 .control27 scale trough { background: #dceae4; min-height: 10px; border-radius: 8px; }
+.ming27 .control27 scale highlight { background: #56be9d; border-radius: 8px; }
+.ming27 .control27 scale slider { background: white; border: 1px solid #83cbb4; }
