@@ -760,12 +760,9 @@ def monitor_geometry():
         monitors = display.get_monitors()
         if monitors is None or monitors.get_n_items() == 0:
             return 0, 0, _FALLBACK_SCREEN_WIDTH, _FALLBACK_SCREEN_HEIGHT
-        # GTK4 移除了 Gdk.Monitor.is_primary()（实测 4.4.1 不存在）——
-        # 改成 Gdk.Display.get_primary_monitor()。原来遍历 monitors 找
-        # is_primary() 的那条路在 GTK4 下会直接 AttributeError。
-        chosen = display.get_primary_monitor()
-        if chosen is None:
-            chosen = monitors.get_item(0)
+        # 部分 GTK 4 后端只有显示器列表，首屏仍有真实几何。
+        primary = getattr(display, "get_primary_monitor", None)
+        chosen = primary() if primary else None
         if chosen is None:
             chosen = monitors.get_item(0)
         if chosen is None:

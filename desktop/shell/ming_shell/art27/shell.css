@@ -1,0 +1,33 @@
+window.ming27 { background: transparent; box-shadow: none; border: none; }
+window.ming27-desktop { background: #448370; }
+.ming27-desktop button, .ming27 button {
+    padding: 0; margin: 0; border: none; background: none; box-shadow: none;
+    min-width: 0; min-height: 0; border-radius: 12px; color: #1c3533;
+}
+.ming27-desktop button { font-size: 15px; font-weight: 600; text-shadow: 0 1px 4px white, 0 0 8px white; }
+.ming27-desktop button:hover { background: rgba(255,255,255,.35); }
+.ming27-desktop .hour, .ming27-desktop .day {
+    color: white; text-shadow: 0 2px 9px rgba(11,57,46,.45);
+}
+.ming27-desktop .hour { font-size: 83px; font-weight: 300; letter-spacing: -3px; }
+.ming27-desktop .day { font-size: 18px; }
+.ming27 .glass, .ming27 popover > contents {
+    background: rgba(239,250,245,.94); color: #1c3533;
+    border: 1px solid rgba(255,255,255,.8); border-radius: 24px;
+}
+.ming27 .glass { padding: 0; }
+.ming27 button:hover, .ming27 button:focus-visible { background: rgba(0,125,101,.11); }
+.ming27 button:active, .ming27 button.starting { background: rgba(0,125,101,.25); }
+.ming27 .ming-dock-item { padding: 0; margin: 0; min-width: 0; min-height: 0; }
+.ming27 .ming-dock-indicator { min-width: 12px; min-height: 4px; background: #007d65; border-radius: 4px; }
+.ming27 .ming-dock-item-active .ming-dock-indicator { min-width: 16px; }
+.ming27 .ming-dock-badge { font-size: 11px; color: white; background: #007d65; border-radius: 10px; padding: 1px 4px; }
+.ming27 .clock { font-size: 16px; font-weight: 600; }
+.ming27 .date { font-size: 13px; }
+.ming27 separator { min-width: 1px; min-height: 28px; background: rgba(18,60,56,.18); }
+.ming27 popover > contents { background: #e6f3ec; padding: 16px; }
+.ming27 popover button { padding: 8px; }
+.ming27 .heading { font-size: 20px; font-weight: 600; }
+.ming27 .tile { background: #fbfefd; border-radius: 16px; min-height: 50px; font-size: 15px; }
+.ming27 .tile:hover { background: #cdeae1; }
+.ming27 .tile.on { background: #0c7962; color: white; }

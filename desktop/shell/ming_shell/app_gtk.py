@@ -405,8 +405,10 @@ class ShellApplication(Gtk.Application):
 
     def do_activate(self):
         if self._topbar is None:
-            self._topbar = TopBar(self, tokens=self._tokens,
-                                  tokens_detail=self._tokens_detail)
+            self._topbar = getattr(self._dock, "status", None)
+            if self._topbar is None:
+                self._topbar = TopBar(self, tokens=self._tokens,
+                                      tokens_detail=self._tokens_detail)
             self._topbar.present()
             self._topbar.start_clock()
             # 状态区采集（M3 第 3 步）：网络/音量 2 s、电池 30 s、会话 10 s。
@@ -534,10 +536,27 @@ class ShellApplication(Gtk.Application):
             self._state.dock_present = False
             return False
         from .dock import Dock
+        config = settings.get("dock", {})
+        config = config if isinstance(config, dict) else {}
+        dock = None
+        if (config.get("position", "bottom") == "bottom"
+                and os.environ.get("MING_SHELL_LAYOUT") != "classic"
+                and os.environ.get("DISPLAY")):
+            try:
+                from .taskbar27 import Taskbar
+                dock = Taskbar(self, self._tokens, settings)
+                dock.present()
+                _log("Ming 27 taskbar: three surfaces ready")
+            except Exception as exc:
+                _log("Ming 27 taskbar failed, using classic layout: %r" % exc)
+                if dock is not None:
+                    dock.stop()
+                dock = None
         try:
-            dock = Dock(self, tokens=self._tokens,
-                        tokens_detail=self._tokens_detail)
-            dock.present()
+            if dock is None:
+                dock = Dock(self, tokens=self._tokens, settings=config,
+                            tokens_detail=self._tokens_detail)
+                dock.present()
         except Exception as exc:                # noqa: BLE001 - 外壳不能因此崩
             _log("dock failed: %s" % exc)
             self._dock = None
@@ -985,7 +1004,17 @@ class ShellApplication(Gtk.Application):
         """
         st = getattr(self, "_state", None)
         currently = bool(getattr(st, "dock_visible", True))
+        service = self.shell_service
+        if service:
+            visibility = service.visibility
+            visibility.intent = not visibility.intent
+            if st.fullscreen_count:
+                return
+            currently = not visibility.intent
         ok = self.apply_set_dock_visible(not currently)
+        if ok and service:
+            service.visibility.visible = not currently
+            service.emit_visibility_signal("DockVisibilityChanged", not currently)
         _log("shell-keys: toggle-dock %s -> %s（%s）"
              % (currently, not currently, "成功" if ok else "失败"))
 

@@ -1,0 +1,407 @@
+"""Ming 27 三段悬浮任务栏。只在 X11 的默认底部布局启用。"""
+
+import shutil
+import time
+
+from gi.repository import Gdk, GLib, Gtk
+
+from . import dock, dock_model as model, layout27, panel, tokens, topbar_model, x11
+from .desktop import ART, DesktopLayer, button, icon, map_surface, position
+
+
+# 仅选取实际安装的 .desktop；保留原应用身份以便匹配 WM_CLASS。
+APPS = (
+    ("files", ("ming-files",)),
+    ("world", ("ming-browser", "firefox-esr", "firefox", "chromium")),
+    ("store", ("ming-store",)),
+    ("tea", ("ming-assistant", "ming-tea", "ming-agent", "ming-agent-chat")),
+    ("note", ("papyrus-workbench", "ming-notes", "org.gnome.TextEditor", "mousepad", "gedit")),
+    ("photo", ("ming-photos", "org.gnome.Loupe", "org.gnome.eog", "feh")),
+    ("video", ("ming-recorder", "ming-video", "vlc", "mpv")),
+    ("terminal", ("ming-terminal",)),
+    ("settings", ("ming-settings", "ming-control-center")),
+)
+
+
+def separator():
+    line = Gtk.Separator(orientation=Gtk.Orientation.VERTICAL)
+    line.set_valign(Gtk.Align.CENTER)
+    return line
+
+
+def glass(window, gap):
+    window.add_css_class("ming27")
+    box = Gtk.Box(spacing=gap)
+    box.set_halign(Gtk.Align.CENTER)
+    box.set_valign(Gtk.Align.CENTER)
+    outer = Gtk.Box()
+    outer.add_css_class("glass")
+    outer.set_halign(Gtk.Align.FILL)
+    outer.set_valign(Gtk.Align.FILL)
+    box.set_hexpand(True)
+    outer.append(box)
+    window.set_child(outer)
+    return box
+
+
+class Status(panel.TopBar):
+    """复用原有采集器、时钟定时器、电源确认流程，状态槽移动到右下。"""
+
+    def __init__(self, owner, settings):
+        self.owner = owner
+        super().__init__(owner.application, settings=settings, tokens=owner.tokens)
+
+    def _build_content(self):
+        self.window.remove_css_class("ming-topbar")
+        self.window.set_title("Ming 状态")
+        self.row = glass(self.window, 15)
+        self._build_network(self.row)
+        self._build_volume(self.row)
+        self._build_battery(self.row)
+        self.divider = separator()
+        self.row.append(self.divider)
+        clocks = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self._clock_label = Gtk.Label()
+        self._clock_label.add_css_class("clock")
+        self._clock_label.set_max_width_chars(8)
+        self._clock_label.set_ellipsize(3)
+        self._date_label = Gtk.Label()
+        self._date_label.add_css_class("date")
+        clocks.append(self._clock_label)
+        clocks.append(self._date_label)
+        self.row.append(button(clocks, "控制中心", self.open_center))
+        self.bell = button(icon("bell", 19), "通知", self.open_history)
+        self.row.append(self.bell)
+        self.center = self._popover_for(self._network_button)
+        self.history = self._popover_for(self.bell)
+        self._build_center()
+        self.configure()
+
+    @staticmethod
+    def _popover_for(anchor):
+        popover = Gtk.Popover()
+        popover.set_position(Gtk.PositionType.TOP)
+        popover.set_has_arrow(False)
+        popover.set_parent(anchor)
+        return popover
+
+    def configure(self):
+        plan = self.owner.plan
+        self.row.set_spacing(6 if plan.compact else 15)
+        self.bell.set_visible(not plan.minimal)
+        self.divider.set_visible(not plan.minimal)
+        self._date_label.set_visible(not plan.compact)
+        self._volume_button.set_visible(not plan.minimal)
+        self._battery_button.set_visible(not plan.minimal and
+                                         bool(self._snapshot and self._snapshot.battery.visible))
+        for image in (self._network_image, self._volume_image, self._battery_image):
+            image.set_pixel_size(18 if plan.compact else 21)
+
+    def _build_center(self):
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        header = Gtk.Box(spacing=12)
+        title = Gtk.Label(label="控制中心", xalign=0, hexpand=True)
+        title.add_css_class("heading")
+        header.append(title)
+        if "settings" in self.owner.apps:
+            header.append(button(icon("settings", 20), "全部设置", self._settings))
+        self._build_power_menu(header)
+        column.append(header)
+        self.tiles = {}
+        grid = Gtk.Grid(column_spacing=10, row_spacing=10, column_homogeneous=True)
+        for index, (name, label) in enumerate((
+                ("network", "网络"), ("volume", "音量"), ("battery", "电池"), ("dnd", "勿扰模式"))):
+            widget = Gtk.Button(label=label)
+            widget.add_css_class("tile")
+            widget.set_size_request(144, -1)
+            widget.connect("clicked", self._tile_clicked, name)
+            self.tiles[name] = widget
+            grid.attach(widget, index % 2, index // 2, 1, 1)
+        column.append(grid)
+        self.center.set_child(column)
+
+    def _settings(self):
+        self.center.popdown()
+        self.owner.open_app("settings")
+
+    def _tile_clicked(self, widget, name):
+        if name == "dnd":
+            service = self.owner.application.notifications
+            if service:
+                service.model.set_dnd(not service.model.dnd)
+                self._update_dnd()
+            return
+        tool = {"network": "nm-connection-editor", "volume": "pavucontrol"}.get(name)
+        if tool and shutil.which(tool):
+            self.center.popdown()
+            dock.launch_argv([tool])
+        else:
+            self._settings()
+
+    def _update_dnd(self):
+        service = self.owner.application.notifications
+        tile = self.tiles["dnd"]
+        tile.set_sensitive(bool(service))
+        on = bool(service and service.model.dnd)
+        tile.set_label("勿扰模式\n" + ("已开启" if on else "已关闭" if service else "不可用"))
+        (tile.add_css_class if on else tile.remove_css_class)("on")
+
+    def open_center(self):
+        self._update_dnd()
+        self.center.popup()
+
+    def open_history(self):
+        service = self.owner.application.notifications
+        notifications = service.model.history if service else []
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.append(Gtk.Label(label="通知" if notifications else "暂无通知"))
+        for item in reversed(notifications[-6:]):
+            line = Gtk.Label(label="%s　%s" % (item.app_name, item.summary), xalign=0)
+            line.set_max_width_chars(32)
+            line.set_single_line_mode(True)
+            line.set_ellipsize(3)
+            box.append(line)
+        self.history.set_child(box)
+        self.history.popup()
+
+    def _on_status_clicked(self, _button):
+        self.open_center()
+
+    def _apply_view(self, widget, image, label, view):
+        result = super()._apply_view(widget, image, None, view)
+        title = {"network": "网络", "volume": "音量", "battery": "电池"}[view.slot]
+        tile = self.tiles[view.slot]
+        tile.set_label(title + "\n" + (view.text if view.visible else "无电池"))
+        tile.set_tooltip_text(widget.get_tooltip_text())
+        tool = {"network": "nm-connection-editor", "volume": "pavucontrol"}.get(view.slot)
+        tile.set_sensitive("settings" in self.owner.apps or bool(tool and shutil.which(tool)))
+        self.configure()
+        return result
+
+    def _refresh_clock(self):
+        now = time.localtime()
+        text, date = topbar_model.clock_text(now, self.settings)
+        marker = topbar_model.ampm_marker(now, self.settings)
+        self._last_text = text
+        self._clock_label.set_text((text + " " + marker).strip())
+        self._date_label.set_text("%d月%d日" % (now.tm_mon, now.tm_mday) if date else "")
+        if self.owner.desktop:
+            self.owner.desktop.tick(now)
+        return True
+
+    def _fit_to_screen(self):
+        return self.owner.plan.right
+
+    def _setup_autohide(self):
+        return False
+
+    def _apply_transparency(self):
+        return False
+
+    def _apply_tokens(self):
+        return True
+
+    def _apply_strut(self):
+        return True
+
+    def present(self):
+        # 统一交由 Taskbar 管理，以免再次激活 shell 时强行盖住全屏应用。
+        return True
+
+
+class Taskbar(dock.Dock):
+    def __init__(self, app, theme, settings):
+        self.monitor = dock.monitor_geometry()
+        self.plan = layout27.layout(self.monitor, 1)
+        self.desktop = None
+        self._timer = None
+        self._busy = {}
+        entries = dock.read_desktop_entries()
+        installed = {item.app_id: item for item in entries
+                     if item.exec_argv and not item.hidden and item.type == "Application"}
+        self.apps = {}
+        self.art = {model.TRASH_KEY: "app-bin"}
+        for name, stems in APPS:
+            for stem in stems:
+                item = installed.get(dock.derive_app_id(stem))
+                if item:
+                    self.apps[name] = item
+                    self.art[item.app_id] = "tea" if name == "tea" else "app-" + name
+                    break
+        config = settings.get("dock")
+        config = config if isinstance(config, dict) else {}
+        pinned = config.get("pinned")
+        if not isinstance(pinned, list):
+            pinned = [(entry.app_id, entry.desktop_file) for entry in self.apps.values()]
+        pinned = [pair for pair in model.normalize_pinned(pinned)
+                  if pair[0] not in model.UNREMOVABLE_APP_IDS]
+        super().__init__(app, tokens=theme, pinned=pinned, settings=config)
+        self._entries = entries
+        self._entries_loaded = True
+        self.left = Gtk.Window(title="Ming 开始")
+        self.left_box = glass(self.left, 17)
+        self._build_left()
+        self.status = Status(self, settings)
+        self.surfaces = (self.left, self.window, self.status.window)
+
+    def _apply_tokens(self):
+        return tokens.attach_window_css(
+            "ming27", Gtk, Gdk, Gtk.CssProvider(), (ART / "shell.css").read_text(),
+            priority=Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)[0]
+
+    def _build_left(self):
+        row = self.left_box
+        while row.get_first_child():
+            row.remove(row.get_first_child())
+        row.set_spacing(9 if self.plan.compact else 17)
+        app = self.application
+        row.append(button(icon("app-mark", 34 if self.plan.compact else 40),
+                          "应用菜单", app.apply_toggle_launcher))
+        if not self.plan.minimal:
+            row.append(separator())
+            row.append(button(icon("search", 24), "搜索应用", app.apply_show_launcher))
+            row.append(button(icon("panels-top-left", 23), "显示桌面", app.apply_show_desktop))
+
+    def _build_content(self):
+        self.window.remove_css_class("ming-dock")
+        self.box = glass(self.window, self.plan.gap)
+
+    def geometry(self):
+        return self.plan.middle
+
+    def icon_size(self):
+        return self.plan.icon
+
+    def _render(self, items):
+        self.plan = layout27.layout(self.monitor, len(items))
+        self._items = layout27.fold(items, self.plan.capacity)
+        for btn in self._buttons:
+            popover = getattr(btn, "_dock_popover", None)
+            if popover:
+                popover.unparent()
+        self._clear_box()
+        self._buttons = []
+        self.box.set_spacing(self.plan.gap)
+        for index, item in enumerate(self._items):
+            if (index and not self.plan.compact and self.settings["show_separator"]
+                    and (self.art.get(item.key) == "app-settings" or
+                         (item.region == model.REGION_TRASH and "settings" not in self.apps))):
+                self.box.append(separator())
+            widget = self._build_item(item, model.ItemSlot(index, 0, self.plan.icon))
+            widget.set_size_request(self.plan.icon, self.plan.icon + 10)
+            self.box.append(widget)
+            self._buttons.append(widget)
+        self._fit_to_screen()
+        if self._xid:
+            self.place()
+
+    def _build_item_content(self, item):
+        overlay = super()._build_item_content(item)
+        if item.key in self.art:
+            overlay.set_child(icon(self.art[item.key], self.plan.icon))
+        overlay.get_child().set_valign(Gtk.Align.CENTER)
+        return overlay
+
+    def open_app(self, name):
+        entry = self.apps[name]
+        item = next((i for i in self._items if i.key == entry.app_id), None)
+        if item:
+            return self._on_item_clicked(None, item)
+        return dock.launch_argv(entry.exec_argv)
+
+    def _on_item_clicked(self, widget, item):
+        if not item.running and not item.overflow and not item.invalid:
+            if self._busy.get(item.key, 0) > time.monotonic():
+                return model.ACTION_NONE
+            self._busy[item.key] = time.monotonic() + 1.5
+            if widget:
+                widget.add_css_class("starting")
+                GLib.timeout_add(1500, widget.remove_css_class, "starting")
+        return super()._on_item_clicked(widget, item)
+
+    def _strut(self, visible):
+        values = self.plan.strut(self.window.get_scale_factor()) if visible else [0] * 12
+        return x11.write_cardinal_array(self._xid, dock.NET_WM_STRUT_PARTIAL, values)
+
+    def place(self):
+        return position(self.window, self.plan.middle)
+
+    def set_visible(self, visible):
+        if not visible:
+            self._strut(False)
+            self.status.center.popdown()
+            self.status.history.popdown()
+        for surface in self.surfaces:
+            surface.set_visible(visible)
+        if visible:
+            self._place_all()
+        return True
+
+    def _place_all(self):
+        for surface, rect in zip(self.surfaces, (self.plan.left, self.plan.middle, self.plan.right)):
+            position(surface, rect)
+        self._strut(True)
+
+    def _read_windows(self):
+        if not self._open_display():
+            return []
+        with x11._XErrorTrap(self._lib, self._display):
+            return super()._read_windows()
+
+    def _check_screen(self):
+        monitor = dock.monitor_geometry()
+        if monitor != self.monitor:
+            self.monitor = monitor
+            self.refresh()
+            self._build_left()
+            self.status.configure()
+            self.desktop.resize(monitor)
+            if self.window.get_visible():
+                self._place_all()
+        app = self.application
+        service = app.shell_service
+        if not self._display or not service:
+            return True
+        # F11 不一定改变 _NET_ACTIVE_WINDOW，检测当前前台窗口自身的状态属性。
+        with x11._XErrorTrap(self._lib, self._display):
+            active = self._read_active()
+            states = dock.get_property(self._display, self._lib, active, dock.NET_WM_STATE)[2]
+            full = dock._intern(self._display, self._lib, "_NET_WM_STATE_FULLSCREEN") in states
+        state = app.shell_state
+        if bool(state.fullscreen_count) != full:
+            state.fullscreen_count = int(full)
+            if app.notifications:
+                app.notifications.set_fullscreen(full)
+            visible = service.visibility.intent and not full
+            if state.dock_visible != visible and app.apply_set_dock_visible(visible):
+                service.visibility.visible = visible
+                service.emit_visibility_signal("DockVisibilityChanged", visible)
+        return True
+
+    def present(self):
+        shortcuts = [(self.art[entry.app_id], {"files": "我的存储", "store": "应用商店",
+                      "tea": "铭荼"}.get(name, entry.display_name),
+                      lambda n=name: self.open_app(n))
+                     for name, entry in self.apps.items() if name in ("files", "world", "store", "tea")]
+        self.refresh()
+        self.desktop = DesktopLayer(self.status.settings, shortcuts, self.monitor)
+        for surface, rect in zip(self.surfaces, (self.plan.left, self.plan.middle, self.plan.right)):
+            map_surface(surface, rect)
+        self._xid = self.window.ming_xid
+        self._override_redirect = True
+        self._strut(True)
+        self.subscribe()
+        self._timer = GLib.timeout_add(350, self._check_screen)
+        return True
+
+    def stop(self):
+        if self._timer:
+            GLib.source_remove(self._timer)
+            self._timer = None
+        if self._xid:
+            self._strut(False)
+        for surface in self.surfaces:
+            surface.destroy()
+        if self.desktop:
+            self.desktop.window.destroy()
+        return super().stop()
