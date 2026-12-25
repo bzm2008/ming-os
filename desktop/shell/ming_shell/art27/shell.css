@@ -31,3 +31,57 @@ window.ming27-desktop { background: #448370; }
 .ming27 .tile { background: #fbfefd; border-radius: 16px; min-height: 50px; font-size: 15px; }
 .ming27 .tile:hover { background: #cdeae1; }
 .ming27 .tile.on { background: #0c7962; color: white; }
+
+/* 开始菜单 */
+.ming27 .start27 {
+    color: #1c3533; background: rgba(246,253,249,.97);
+    border: 1px solid rgba(255,255,255,.85); border-radius: 24px;
+    box-shadow: 0 7px 23px rgba(0,44,43,.20);
+}
+.ming27 .start27 searchentry {
+    background: white; color: #1c3533; border: 1px solid #d6e6df;
+    margin: 27px 27px 0; padding: 0 14px; min-height: 46px;
+    border-radius: 15px; font-size: 16px; outline-color: #148263;
+}
+.ming27 .start-body { padding: 0 27px; }
+.ming27 .start-footer {
+    background: rgba(201,229,218,.45); padding: 15px 28px;
+    border-radius: 0 0 23px 23px; border-top: 1px solid white;
+    font-size: 15px; font-weight: 600;
+}
+.ming27 .action27 { padding: 6px 9px; }
+.ming27 .section-row { margin: 22px 3px 14px; }
+.ming27 .section { font-size: 17px; font-weight: 600; }
+.ming27 .section-row button { color: #087358; font-size: 15px; padding: 4px; }
+.ming27 .muted { font-size: 13px; color: #627672; }
+.ming27 .start27 flowboxchild { margin: 0; padding: 0; }
+.ming27 .app27 { padding: 4px 0; font-size: 14px; }
+.ming27 .app27.ming-launcher-item-selected { background: rgba(0,125,101,.09); }
+.ming27 .recent27 { margin-top: 19px; border-top: 1px solid rgba(23,46,49,.11); }
+.ming27 .recent27 grid button { padding: 2px 4px; font-size: 15px; }
+/* 电源面板 */
+window.ming27.power-veil { background: rgba(9,47,53,.28); }
+.ming27 .power-panel {
+    padding: 34px 43px 30px; background: rgba(247,255,251,.97);
+    border: 1px solid white; border-radius: 34px; color: #1c3533;
+    box-shadow: 0 12px 34px rgba(0,44,43,.19);
+}
+.ming27 .power-title { font-size: 29px; font-weight: 600; }
+.ming27 .power-hint { color: #5c726c; font-size: 15px; }
+.ming27 .power-actions {
+    padding: 24px 0 30px; margin-bottom: 11px; border-bottom: 1px solid #e1ece6;
+}
+.ming27 .power-actions button { font-size: 17px; font-weight: 600; padding: 3px; }
+.ming27 .power-actions button:disabled { opacity: .55; }
+.ming27 .orb { border-radius: 28px; background: white; padding: 23px;
+    box-shadow: 0 6px 17px rgba(0,60,51,.09); }
+.ming27 .orb.shutdown { background: linear-gradient(150deg,#1c9b78,#026049); }
+.ming27 .cancel27, .ming27 .power-actions .confirm27 {
+    border: 1px solid #d7e9e1; min-width: 144px; min-height: 44px;
+    background: white; font-size: 16px; font-weight: 600;
+}
+.ming27 .cancel27:hover { background: #e5f4ee; }
+.ming27 .power-actions .confirm27 { background: #087358; color: white; }
+.ming27.compact .power-panel { padding: 20px 12px; }
+.ming27.compact .power-actions { padding: 10px 0 16px; }
+.ming27.compact .orb { padding: 11px; border-radius: 20px; }

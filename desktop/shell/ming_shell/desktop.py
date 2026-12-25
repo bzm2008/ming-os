@@ -36,12 +36,12 @@ def position(window, rect):
                            width * scale, height * scale)
 
 
-def map_surface(window, rect, desktop=False):
+def map_surface(window, rect, desktop=False, interactive=False):
     gi.require_version("GdkX11", "4.0")
     from gi.repository import GdkX11
     window.set_decorated(False)
     window.set_resizable(False)
-    window.set_can_focus(False)
+    window.set_can_focus(interactive)
     window.realize()
     Gdk.Display.get_default().sync()
     xid = GdkX11.X11Surface.get_xid(window.get_surface())
@@ -49,6 +49,8 @@ def map_surface(window, rect, desktop=False):
         raise RuntimeError("无法创建 X11 桌面表面")
     window.ming_xid = xid
     kind = "_NET_WM_WINDOW_TYPE_DESKTOP" if desktop else dock.WINDOW_TYPE_DOCK
+    if interactive:
+        kind = "_NET_WM_WINDOW_TYPE_POPUP_MENU"
     x11.set_window_type(xid, kind)
     position(window, rect)
     window.set_visible(True)

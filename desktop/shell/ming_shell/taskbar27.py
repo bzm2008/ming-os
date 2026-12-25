@@ -7,6 +7,8 @@ from gi.repository import Gdk, GLib, Gtk
 
 from . import dock, dock_model as model, layout27, panel, tokens, topbar_model, x11
 from .desktop import ART, DesktopLayer, button, icon, map_surface, position
+from . import status_collect, status_model
+from .menus27 import PowerPanel, column, text
 
 
 # 仅选取实际安装的 .desktop；保留原应用身份以便匹配 WM_CLASS。
@@ -105,7 +107,9 @@ class Status(panel.TopBar):
         header.append(title)
         if "settings" in self.owner.apps:
             header.append(button(icon("settings", 20), "全部设置", self._settings))
-        self._build_power_menu(header)
+        self.power = PowerPanel(self)
+        self.power_button = button(icon("power", 21), "电源与会话", self.open_power)
+        header.append(self.power_button)
         column.append(header)
         self.tiles = {}
         grid = Gtk.Grid(column_spacing=10, row_spacing=10, column_homogeneous=True)
@@ -119,6 +123,37 @@ class Status(panel.TopBar):
             grid.attach(widget, index % 2, index // 2, 1, 1)
         column.append(grid)
         self.center.set_child(column)
+
+    def apply_menu(self, items):
+        result = super().apply_menu(items)
+        hibernate = status_model.menu_item(items, "hibernate")
+        self._menu_buttons["hibernate"].set_visible(bool(hibernate and hibernate.enabled))
+        if self._pending_item:
+            current = status_model.menu_item(items, self._pending_item.key)
+            if not current or not current.enabled:
+                self._show_confirm(None)
+                self.show_reason(current.reason if current else "该操作已不可用")
+        return result
+
+    def dispatch_menu(self, key):
+        current = status_model.menu_item(self._snapshot.menu if self._snapshot else (), key)
+        if not current or not current.enabled:
+            self.show_reason(current.reason if current else "会话服务不可用")
+            return False
+        if super().dispatch_menu(key):
+            self.close_power()
+            return True
+        return False
+
+    def open_power(self, key=None):
+        self.power.show(key)
+
+    def close_power(self):
+        self.power.close()
+
+    def open_menu(self):
+        self.open_power()
+        return True
 
     def _settings(self):
         self.center.popdown()
@@ -400,6 +435,7 @@ class Taskbar(dock.Dock):
             self._timer = None
         if self._xid:
             self._strut(False)
+        self.status.power.window.destroy()
         for surface in self.surfaces:
             surface.destroy()
         if self.desktop:

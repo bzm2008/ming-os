@@ -598,6 +598,8 @@ class ShellApplication(Gtk.Application):
             self._state.launcher_available = False
             return False
         from .launcher import Launcher
+        if getattr(self._dock, "status", None) is not None:
+            from .menus27 import StartMenu as Launcher
         try:
             launcher = Launcher(
                 application=self, tokens=self._tokens,
@@ -1024,6 +1026,12 @@ class ShellApplication(Gtk.Application):
         **优先走已有钩子**：这几个动作在 `ming-session` 有对应接口，
         shell 侧不重复实现。拿不到就走本地降级（关机对话框在 shell 里）。
         """
+        status = getattr(self._dock, "status", None)
+        if status and action in ("session-shutdown-dialog", "session-logout",
+                                  "session-suspend", "session-lock"):
+            # 文件通道只打开电源面板或注销确认页，不直接执行会话终止。
+            status.open_power({"session-logout": "logout", "session-lock": "lock"}.get(action))
+            return
         hook = getattr(self, "_session_request", None)
         if callable(hook):
             try:

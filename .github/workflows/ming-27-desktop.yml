@@ -41,6 +41,15 @@ jobs:
             GSK_RENDERER=cairo GTK_A11Y=none LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
             xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- \
             python3 tools/qa/desktop27-smoke.py /home/mingci/evidence
+      - name: Native menu and power confirmation on two displays
+        shell: bash
+        run: |
+          for dim in 1440x900 1024x768; do
+            runuser -u mingci -- env HOME=/home/mingci XDG_RUNTIME_DIR=/home/mingci/runtime \
+              MING_UI_EVIDENCE_DIR="/home/mingci/evidence/$dim" MING_SESSION_DISABLE_POWER_SYSCALL=1 \
+              GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
+              xvfb-run -a -s "-screen 0 ${dim}x24" dbus-run-session -- python3 desktop/shell/tests/native27.py
+          done
       - name: Meson native tests
         if: always()
         run: meson test -C /tmp/ming-stage/build --print-errorlogs --no-rebuild --num-processes 2
