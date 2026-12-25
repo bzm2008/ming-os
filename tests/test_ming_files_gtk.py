@@ -124,6 +124,9 @@ class MingFilesGtkTest(unittest.TestCase):
                     mock.patch.object(UI.GLib, "get_user_data_dir", return_value=str(data_dir)), \
                     mock.patch.object(UI.STORAGE, "discover", return_value=inv):
                 app = UI.MingFilesApplication(new_window=True)
+                # NON_UNIQUE skips name ownership but still exports an object
+                # on the process-wide session bus connection.
+                app.set_application_id("org.mingos.Files.StorageTest")
                 self.assertTrue(app.register(None))
                 app.activate()
                 window = app.get_active_window()

@@ -14,6 +14,7 @@ import mimetypes
 import os
 from pathlib import Path
 import re
+import secrets
 import stat
 import tempfile
 import time
@@ -93,6 +94,56 @@ class Inventory:
             raise ValueError("单个空间不足，已保留安全余量。请清理大文件或另选位置。")
         return max(choices, key=lambda root: (root.budget, root.fast) if size >= 512 * MIB
                    else (root.fast, root.budget))
+
+
+def copy_file(source_uri, token, progress=None):
+    """Publish complete copies only, never overwrite a file created mid-copy."""
+    source = local_path(source_uri)
+    if not source or not stat.S_ISREG(source.lstat().st_mode):
+        raise ValueError("只支持本地普通文件。请用“复制到…”选择文件夹。")
+    with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as reader:
+        initial = os.fstat(reader.fileno())
+        if not stat.S_ISREG(initial.st_mode):
+            raise ValueError("源文件已变化。")
+        target = discover(Path.home()).destination(source.name, initial.st_size)
+        # Pin the verified directory through the whole copy. A disappearing
+        # mount must never redirect writes to its empty mountpoint.
+        directory = os.open(target.path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+        try:
+            current = os.fstat(directory)
+            if (current.st_dev, current.st_ino) != (target.device, target.inode):
+                raise ValueError("目标空间已变化，请刷新后重试。")
+            token.raise_if_cancelled()
+            name = ".ming-copy-" + secrets.token_hex(16)
+            out = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+            try:
+                with os.fdopen(out, "wb") as writer:
+                    copied = 0
+                    while copied < initial.st_size:
+                        token.raise_if_cancelled()
+                        chunk = reader.read(min(MIB, initial.st_size - copied))
+                        if not chunk:
+                            break
+                        writer.write(chunk)
+                        copied += len(chunk)
+                        if progress:
+                            progress(copied, initial.st_size)
+                    writer.flush()
+                    os.fsync(writer.fileno())
+                final = os.fstat(reader.fileno())
+                if (copied != initial.st_size or copied != final.st_size
+                        or initial.st_mtime_ns != final.st_mtime_ns):
+                    raise ValueError("复制时源文件发生变化，请重试。")
+                token.raise_if_cancelled()
+                try:
+                    os.link(name, source.name, src_dir_fd=directory, dst_dir_fd=directory)
+                except FileExistsError:
+                    raise FileExistsError("已有同名文件，请改名或另选位置。") from None
+            finally:
+                os.unlink(name, dir_fd=directory)
+            return (target.path / source.name).as_uri()
+        finally:
+            os.close(directory)
 
 
 def mounts(source=Path("/proc/self/mountinfo")):
@@ -280,8 +331,10 @@ def walk(snapshot, token, recursive, show_hidden, limit, seconds):
                         if info.st_dev != device:
                             continue
                         if stat.S_ISDIR(info.st_mode):
-                            if recursive:
+                            if recursive and len(pending) < 4096:
                                 pending.append((child, device, info.st_ino))
+                            elif recursive:
+                                snapshot.partial = True
                         elif not stat.S_ISREG(info.st_mode):
                             continue
                         yield child, info

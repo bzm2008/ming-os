@@ -200,6 +200,8 @@ if GTK_AVAILABLE:
             self.up_button.set_sensitive(False)
             self.up_button.connect("clicked", lambda _button: self.go_history("up"))
             header.pack_start(self.up_button)
+            self.loading = Gtk.Spinner(visible=False, tooltip_text="正在读取文件…")
+            header.pack_start(self.loading)
 
             self.search = Gtk.SearchEntry(placeholder_text="搜索文件名，按回车")
             self.search.set_tooltip_text("搜索当前位置及子文件夹中的文件名（Ctrl+F）")
@@ -446,7 +448,14 @@ if GTK_AVAILABLE:
             description = FILE_TYPE_NAMES.get(item.content_type)
             if description is None and item.content_type:
                 description = Gio.content_type_get_description(item.content_type)
-            row.type_label.set_label("文件夹" if item.is_directory else description or "")
+            kind = "文件夹" if item.is_directory else description or ""
+            if self.model.current_uri in STORAGE.TITLES:
+                folder = self._folder_label(STORAGE.local_path(item.uri))
+                row.type_label.set_label(folder)
+                row.type_label.set_tooltip_text(folder + " · " + kind)
+            else:
+                row.type_label.set_label(kind)
+                row.type_label.set_tooltip_text(kind)
             row.size_label.set_label("" if item.is_directory else self._format_size(item.size))
 
         def _make_grid_factory(self):
@@ -751,6 +760,7 @@ if GTK_AVAILABLE:
                 box.append(eject)
             popover.set_child(box)
             popover.set_parent(button)
+            popover.connect("closed", lambda obj: obj.unparent())
             popover.popup()
 
         def _unmount(self, mount):
@@ -849,6 +859,8 @@ if GTK_AVAILABLE:
             self.query_generation += 1
             generation = self.query_generation
             self.pending_query = True
+            self.loading.set_visible(True)
+            self.loading.start()
             self.pending_search = bool(query.search_text)
             same_location = query.uri == self.model.current_uri and self.has_location
             focus = self.get_focus()
@@ -874,6 +886,8 @@ if GTK_AVAILABLE:
             if generation != self.query_generation or token.cancelled:
                 return False
             self.pending_query = False
+            self.loading.stop()
+            self.loading.set_visible(False)
             self.pending_search = False
             self.empty_action.set_sensitive(True)
             self.search.set_sensitive(self.has_location or not error)
@@ -900,6 +914,18 @@ if GTK_AVAILABLE:
             self.forward_button.set_sensitive(bool(self.model._forward))
             self.up_button.set_sensitive(bool(self.model.parent()))
             return False
+
+        def _folder_label(self, path):
+            roots = self.model.snapshot.inventory.roots
+            for index, root in enumerate(roots, 1):
+                if root.path in path.parents:
+                    directory = "我的存储" if root.path == path.parent else str(path.parent.relative_to(root.path))
+                    directory = next((LOCATION_NAMES[key] for key, place in self.special.items()
+                                      if path.parent == place), directory)
+                    if len(roots) > 1:
+                        return "空间 %d · %s" % (index, directory)
+                    return directory
+            return path.parent.name
 
         def _render_storage(self, items):
             snapshot = self.model.snapshot
@@ -962,10 +988,7 @@ if GTK_AVAILABLE:
                 self._attach_context_gestures(open_file)
                 open_file.connect("clicked", lambda _, entry=item: self.open_item(entry))
                 grid.attach(open_file, 0, y, 1, 1)
-                folder = next((LOCATION_NAMES[key] for key, place in self.special.items()
-                               if place == path.parent), path.parent.name)
-                if any(root.path == path.parent for root in snapshot.inventory.roots):
-                    folder = "我的存储"
+                folder = self._folder_label(path)
                 try:
                     modified = datetime.fromtimestamp(item.modified)
                     date = ("今天 " + modified.strftime("%H:%M") if modified.date() == datetime.now().date()
@@ -1124,8 +1147,7 @@ if GTK_AVAILABLE:
                 self.empty_state.set_visible(False)
                 self._render_storage(items)
                 return
-            for item in items:
-                self.store.append(FileObject(item))
+            self.store.splice(0, 0, [FileObject(item) for item in items])
             self._refresh_summary()
             if not items:
                 kind = ("search" if self.active_search else "trash" if self.model.current_uri == MODEL.TRASH_URI
@@ -1224,7 +1246,8 @@ if GTK_AVAILABLE:
             if self.model.current_uri != MODEL.TRASH_URI and item.uri.startswith("file:///"):
                 if not item.is_directory:
                     actions.append(("复制到我的存储", lambda: self.perform_operation("copy_to_storage", item.uri)))
-                if self.model.current_uri in STORAGE.TITLES or Path.home() in STORAGE.local_path(item.uri).parents:
+                path = STORAGE.local_path(item.uri)
+                if path and (self.model.current_uri in STORAGE.TITLES or Path.home() in path.parents):
                     starred = item.uri in STORAGE.read_stars(self.star_file)
                     actions.append(("取消收藏" if starred else "收藏", lambda: self._toggle_star(item)))
                 if self.model.current_uri in STORAGE.TITLES:
@@ -1253,6 +1276,7 @@ if GTK_AVAILABLE:
                 box.append(button)
             popover.set_child(box)
             popover.set_parent(widget)
+            popover.connect("closed", lambda obj: obj.unparent())
             rect = Gdk.Rectangle()
             rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
             popover.set_pointing_to(rect)
@@ -1302,6 +1326,7 @@ if GTK_AVAILABLE:
                 box.append(button)
             popover.set_child(box)
             popover.set_parent(widget)
+            popover.connect("closed", lambda obj: obj.unparent())
             popover.set_pointing_to(
                 Gdk.Rectangle(x=int(x), y=int(y), width=1, height=1)
             )

@@ -166,3 +166,29 @@ class StorageTest(unittest.TestCase):
         with mock.patch.object(S, "discover", return_value=inventory):
             self.assertFalse(self.model.copy_to_storage(source.as_uri()).success)
         self.assertFalse((self.home / source.name).exists())
+
+    def test_explicit_copy_never_overwrites_a_concurrent_file_and_drops_partials(self):
+        source = self.outside / "notes"
+        source.write_bytes(b"private" * 1000)
+        destination = self.home / source.name
+        with mock.patch.object(S, "discover", return_value=self.inv):
+            result = self.model.copy_to_storage(source.as_uri(),
+                                                progress=lambda *_: destination.write_text("keep me"))
+            self.assertFalse(result.success)
+            self.assertEqual("already-exists", result.error.code)
+            self.assertEqual("keep me", destination.read_text())
+            self.assertFalse(list(self.home.glob(".ming-copy-*")))
+            another = self.outside / "another"
+            another.write_text("source")
+            token = M.CancellationToken()
+            result = self.model.copy_to_storage(another.as_uri(), token=token,
+                                                progress=lambda *_: token.cancel())
+            self.assertFalse(result.success)
+            self.assertEqual("cancelled", result.error.code)
+            self.assertFalse((self.home / another.name).exists())
+            self.assertFalse(list(self.home.glob(".ming-copy-*")))
+            result = self.model.copy_to_storage(another.as_uri())
+            self.assertTrue(result.success, result.error)
+            self.assertEqual((self.home / another.name).as_uri(), result.target_uri)
+            self.assertEqual("source", (self.home / another.name).read_text())
+            self.assertEqual("source", another.read_text())

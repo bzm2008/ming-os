@@ -945,25 +945,11 @@ class LocationModel:
         )
 
     def copy_to_storage(self, source_uri, token=None, progress=None):
-        def copy(active):
-            import stat
-            path = self.storage.local_path(source_uri)
-            if not path or not stat.S_ISREG(path.lstat().st_mode):
-                raise ValueError("只支持本地普通文件。请用“复制到…”选择文件夹。")
-            inventory = self.storage.discover(Path.home())
-            target = inventory.destination(path.name, path.lstat().st_size)
-            # Pin the verified directory through the whole copy. A disappearing
-            # mount must never redirect the destination to its empty mountpoint.
-            fd = os.open(target.path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
-            try:
-                current = os.fstat(fd)
-                if (current.st_dev, current.st_ino) != (target.device, target.inode):
-                    raise ValueError("目标空间已变化，请刷新后重试。")
-                self.backend.copy(source_uri, Path("/proc/self/fd", str(fd)).as_uri(), active, progress)
-                return (target.path / path.name).as_uri()
-            finally:
-                os.close(fd)
-        return self._operation("copy_to_storage", source_uri, "", copy, token)
+        return self._operation(
+            "copy_to_storage", source_uri, "",
+            lambda active: self.storage.copy_file(source_uri, active, progress),
+            token,
+        )
 
     def move(self, source_uri, destination_uri, token=None, progress=None):
         return self._operation(

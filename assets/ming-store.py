@@ -1749,6 +1749,8 @@ class StoreJobs:
                     progress_callback=lambda event: self.dispatch(self._progress, job, event))
             except Exception as exc:
                 result = {"state": "failed", "message": "操作未完成：%s" % exc}
+            if not isinstance(result, dict):
+                result = {"state": "failed", "message": "未收到可读取的操作结果。"}
             if result.get("state") != "toolbox_handoff_pending":
                 self.dispatch(self._finish, job, result)
 
@@ -1968,7 +1970,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
 
     def update_progress(row, button, event):
         state = str(event.get("state") or "failed")
-        button.set_label(TRANSACTION_PHASE_LABELS.get(state, "处理中"))
+        button.set_label("排队中" if state == "queued" else "处理中")
         message = str(event.get("label") or TRANSACTION_PHASE_LABELS.get(state, state))
         status_label = getattr(row, "_status_label", None)
         if status_label is not None:
@@ -2026,6 +2028,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                                       "refresh": "重试刷新", "remove": "卸载"}[action])
                     if hasattr(row, "_status_label"):
                         row._status_label.set_visible(False)
+                    elif hasattr(row, "set_subtitle"):
+                        row.set_subtitle(job["label"])
                 else:
                     set_row_result(row, button, job["result"])
             else:
@@ -2040,6 +2044,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         heading("下载管理")
         if not jobs.jobs:
             add_message("暂无下载任务", "在应用页面选择安装或更新后，可在这里查看进度。", "empty")
+        latest = {job["key"]: job for job in jobs.jobs}
         for job in reversed(jobs.jobs):
             item = job["item"]
             action = {"install": "安装", "update": "更新", "remove": "卸载", "refresh": "刷新"}[job["action"]]
@@ -2053,7 +2058,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             elif job["state"] != "cancelled":
                 presentation = operation_presentation(job["result"])
                 retry = presentation["retry_action"]
-                if retry and not jobs.pending(item):
+                if retry and latest[job["key"]] is job:
                     button = Gtk.Button(label=presentation["retry_label"], valign=Gtk.Align.CENTER)
                     button.connect("clicked", lambda _button, selected=item, act=retry: jobs.enqueue(selected, act))
                     row.add_suffix(button)
@@ -2341,7 +2346,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                            min_children_per_line=1, max_children_per_line=2, column_spacing=30)
         grid.add_css_class("store-app-list")
         for item in items:
-            row = Gtk.Box(spacing=8, width_request=305)
+            row = Gtk.Box(spacing=8, width_request=300)
             row.add_css_class("store-app")
             body = Gtk.Box(spacing=12)
             body.append(app_icon(item))
@@ -2380,12 +2385,29 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             grid.append(row)
         page.append(grid)
 
+    def paged_shortcuts(items):
+        # Bound GTK widget creation even for very large AppStream categories.
+        offset = 0
+        more = Gtk.Button(label="显示更多", halign=Gtk.Align.CENTER)
+
+        def next_page(*_args):
+            nonlocal offset
+            if more.get_parent():
+                page.remove(more)
+            shortcuts(items[offset:offset + 32])
+            offset += 32
+            if offset < len(items):
+                page.append(more)
+
+        more.connect("clicked", next_page)
+        next_page()
+
     def collection(title_text, items):
         remember_detail(lambda: collection(title_text, items))
         page_generation["value"] += 1
         clear_results()
         heading(title_text)
-        shortcuts(items)
+        paged_shortcuts(items)
 
     def discovery(items):
         lookup = {item["app_id"]: item for item in items}
@@ -2458,19 +2480,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 discovery(items)
             else:
                 heading("搜索结果 · %d" % len(items) if query else "所有应用 · %d" % len(items))
-                offset = [0]
-                more = Gtk.Button(label="显示更多", halign=Gtk.Align.CENTER)
-
-                def next_page(*_args):
-                    if more.get_parent():
-                        page.remove(more)
-                    shortcuts(items[offset[0]:offset[0] + 32])
-                    offset[0] += 32
-                    if offset[0] < len(items):
-                        page.append(more)
-
-                more.connect("clicked", next_page)
-                next_page()
+                paged_shortcuts(items)
             for status in payload["statuses"]:
                 add_message("部分来源暂不可用", status["message"], "warning")
 
@@ -2578,7 +2588,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             items.extend(item for item in payload["items"] if item["_installed_state"].get("installed"))
             heading("已安装")
             if items:
-                shortcuts(items)
+                paged_shortcuts(items)
             elif any(item["_installed_state"].get("state") == "status_unavailable" for item in payload["items"]):
                 add_message("无法读取安装状态", "请检查系统软件包管理组件。", "error")
             else:
@@ -2827,6 +2837,16 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         _warm_catalog(controller, catalog_lock, lambda statuses: GLib.idle_add(finish, statuses))
 
     refresh_catalog.connect("clicked", refresh_current_catalog)
+    def close_window(_window):
+        # Do not launch queued authorization requests after the user exits.
+        page_generation["value"] += 1
+        current_page["name"] = "closed"
+        for job in list(jobs.jobs):
+            if job["state"] == "queued":
+                jobs.cancel(job)
+        return False
+
+    window.connect("close-request", close_window)
     if local_deb:
         window.connect("map", lambda _window: load_local_deb_async(local_deb)
                        if window.get_visible_dialog() is None else None)
