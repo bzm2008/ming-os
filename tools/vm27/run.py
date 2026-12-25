@@ -201,7 +201,10 @@ def normal_power(vm,action):
     if not 30 <= len(ys) <= 62 or ys[-1]-ys[0] > 63:
         raise RuntimeError("confirmation button not located")
     vm.click(w//2,ys[len(ys)//2])
-    for index, seconds in enumerate((.65, 1.5, 4, 25, 55)):
+    started = time.monotonic()
+    # Preserve the original diagnostic frames. Observe past a 90s stop job
+    # without ever sending a second command or treating a black screen as success.
+    for index, seconds in enumerate((.65, 1.5, 4, 25, 55, 38, 45)):
         try:
             vm.proc.wait(timeout=seconds)
             break
@@ -214,6 +217,11 @@ def normal_power(vm,action):
                         raise
     else:
         raise RuntimeError(action+' not completed after confirmation')
+    elapsed = round(time.monotonic() - started, 2)
+    (vm.out/(action+'-timing.json')).write_text(json.dumps({
+        "seconds": elapsed, "slow": elapsed > 30, "action": action
+    }))
+    print("Guest transition", action, elapsed, "seconds", flush=True)
     if vm.proc.returncode!=0:
         raise RuntimeError("guest failed while powering down")
     events = []

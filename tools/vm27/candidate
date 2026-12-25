@@ -1,2 +1,2 @@
-51825151647 ea2bf0d734975bf42a03b2caae383c8b1fc52620 9220cff92972aeba4174d5aed6798f0930aaca983cb91d7dc98769e250520cc3
-# Recheck file manager, window overview and store on both boots.
+51828032705 8e7617fef4a2d3a45b3ad2a82e16114ea21b05eb 5de04b90c47cf54132ea4f5a91d00253751509756a396e84afd369e3cad7b35d
+# Measure both power actions on the nonblocking supervisor build.
