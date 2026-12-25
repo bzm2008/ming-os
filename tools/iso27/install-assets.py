@@ -43,3 +43,5 @@ start=identity.index('write_ota_ready_layout()')
 layout=identity[start:identity.index('\nwrite_file() {',start)]
 boot=identity[identity.index('kernel="$(find "${target}/boot" -maxdepth 1',identity.index('ensure_kernel_boot_links\n')):identity.index('# The Live root already carries')]
 write('/usr/lib/ming-os/layout27.sh',layout+boot,True)
+
+write('/usr/share/polkit-1/actions/org.mingos.store.manage.policy',heredoc(desktop,'MINGSTOREPOLICY'))

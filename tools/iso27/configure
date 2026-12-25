@@ -9,7 +9,7 @@ export MING_USER=minglive MING_OS_VERSION=27.0.0-alpha.1
 install -d /usr/lib/ming-os /usr/local/lib/ming-os /etc/ming-update /etc/lightdm/lightdm.conf.d /etc/skel/.config
 sed -i 's/^# *zh_CN.UTF-8 UTF-8/zh_CN.UTF-8 UTF-8/;s/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
 locale-gen
-apt-get install --no-install-recommends -yq gir1.2-lightdm-1
+apt-get install --no-install-recommends -yq gir1.2-lightdm-1 gpg
 printf 'LANG=zh_CN.UTF-8\nLANGUAGE=zh_CN:zh\n' >/etc/default/locale
 ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime
 echo Asia/Shanghai >/etc/timezone
@@ -72,6 +72,12 @@ install -d -m700 /var/cache/ming-os/store
 install -d /usr/share/ming-os/store/catalog
 install -m644 assets/ming-store-catalog/*.json /usr/share/ming-os/store/catalog/
 install -m644 assets/trusted-keys/ota-release.minisign.pub assets/ota-release.minisign.pub
+install -d /etc/ming-os/store
+echo "ec9613dcc9501d1e1c2e38e783b69c69f9158a4d26b876285d0a09fb6dc218cd  assets/trusted-keys/spark-store.asc" | sha256sum -c -
+gpg --batch --dearmor --output /etc/ming-os/store/spark-archive-keyring.gpg assets/trusted-keys/spark-store.asc
+echo "49dfc2d391822e0e50ac9d79b94ff2b5a4ebebff9939cea056733fef01b9baa4  /etc/ming-os/store/spark-archive-keyring.gpg" | sha256sum -c -
+chmod 644 /etc/ming-os/store/spark-archive-keyring.gpg
+ln -s /usr/local/bin/ming-settings /usr/local/bin/ming-control-center
 bash modules/06_ota_update.sh
 bash apps/ming-browser/install.sh --image
 printf '#!/bin/sh\nexec firefox-esr "$@"\n' > /usr/local/bin/ming-firefox

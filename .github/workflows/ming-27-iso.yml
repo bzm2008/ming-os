@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   image:
     runs-on: ubuntu-24.04
@@ -45,3 +46,6 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
+  acceptance:
+    needs: image
+    uses: ./.github/workflows/ming-27-vm.yml
