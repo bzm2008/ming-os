@@ -22,12 +22,18 @@ jobs:
             libx11-dev libpam0g-dev libaudit-dev libcap-ng-dev libselinux1-dev libcairo2-dev libpango1.0-dev libgtk-4-dev libadwaita-1-dev \
             python3-gi python3-gi-cairo python3-pytest python3-dbus gir1.2-vte-3.91 \
             xauth xvfb x11-utils dbus-x11 imagemagick fonts-noto-cjk adwaita-icon-theme \
-            desktop-file-utils procps librsvg2-common fcitx5 pipewire-bin xdotool
+            desktop-file-utils procps librsvg2-common fcitx5 pipewire-bin xdotool rsync
           useradd -m -s /bin/bash mingci
           install -d -m700 -o mingci -g mingci /home/mingci/runtime /home/mingci/evidence /home/mingci/tmp
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Exercise slot, backup and recovery logic in temporary directories
+        run: |
+          runuser -u mingci -- env HOME=/home/mingci TMPDIR=/home/mingci/tmp PYTHONDONTWRITEBYTECODE=1 \
+            python3 -m pytest -v -rs -p no:cacheprovider \
+              tests/test_ota_ab_contract.py tests/test_ota_backup.py \
+              tests/test_ota_target_guard.py tests/test_stability_recovery.py
       - name: Build, stage and test native desktop
         run: MING_DEFER_TESTS=1 bash tools/qa/stage-desktop27.sh /tmp/ming-stage
       - name: Exercise installed session in disposable Debian container
