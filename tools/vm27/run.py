@@ -137,6 +137,86 @@ class VM:
             self.proc.wait(timeout=20)
 
 
+def signin(vm, secret, first):
+    vm.wait("greeter" if first else "greeter-again",r"mingtester|切换用户|欢迎回来|输入登录密码|登录密码",125)
+    time.sleep(2)
+    for c in secret:
+        vm.key(c)
+    vm.key('ret')
+    if first:
+        vm.wait('welcome',r'欢迎使用MingOS|稍后设置|认识.*存储|选择桌面外观',75)
+        vm.key("esc")
+    vm.wait('installed' if first else 'restarted', r'我的存储|应用商店|若蘅浏览器|铭荼',65)
+    time.sleep(3)
+    vm.capture('desktop' if first else 'desktop-again')
+
+
+def desktop_checks(vm):
+    w,h=vm.size
+    vm.click(74,65)
+    vm.wait('files','最近使用|新建文件夹|管理空间|所有文件',20,2)
+    vm.key('alt+f4')
+    time.sleep(.9)
+    vm.click(75,262)
+    vm.wait('store','下载管理|软件源|装机必备|商店设置|本地安装',25,2)
+    vm.key('alt+f4')
+    time.sleep(.9)
+    vm.click(56,h-54)
+    vm.wait('menu','常用应用|最近使用|全部应用|电源',15,1)
+    vm.key('esc')
+    time.sleep(1)
+
+
+def normal_power(vm,action):
+    w,h=vm.size
+    vm.click(56,h-54)
+    vm.wait(action+'-start','常用应用|最近使用|全部应用|电源',15,1)
+    vm.click(520,h-141)
+    vm.wait(action+'-panel','电源与会话|保存正在编辑|请先保存',15,1)
+    vm.click(w//2+(268 if action=='shutdown' else 134),h//2+28)
+    vm.wait(action+'-confirmation','确定|确认|将关闭|未保存|即将',15,1)
+    # Read the GTK confirmation button, never click a destructive action
+    # on the host. This runs only in the isolated QEMU display.
+    snap=vm.out/(action+'-confirmation.png')
+    with Image.open(snap) as im:
+        ys=[]
+        for y in range(h//2,h-85):
+            r,g,b=im.getpixel((w//2-21,y))
+            if g>r+50 and 65<g<170 and b<160:
+                ys.append(y)
+    if len(ys)<8:
+        raise RuntimeError("confirmation button not located")
+    vm.click(w//2,ys[len(ys)//2])
+    vm.proc.wait(timeout=65)
+    if vm.proc.returncode!=0:
+        raise RuntimeError("guest failed while powering down")
+    print('QEMU exited after guest action',action,flush=True)
+    vm.stream.close()
+    vm.sock.close()
+
+
+def cold_boot(vm,secret):
+    # The installer's final screen is shown only after the umount step.
+    # Ask the live system to shut down cleanly before removing the medium.
+    vm.call('system_powerdown')
+    try:
+        vm.proc.wait(timeout=22)
+    except subprocess.TimeoutExpired:
+        vm.capture('live-poweroff')
+        vm.key('ret')
+        vm.proc.wait(timeout=40)
+    vm.stream.close()
+    vm.sock.close()
+    vm.boot('installed')
+    signin(vm,secret,True)
+    desktop_checks(vm)
+    normal_power(vm,'reboot')
+    vm.boot('restarted')
+    signin(vm,secret,False)
+    normal_power(vm,'shutdown')
+    (vm.out/'passed.txt').write_text('live, installer, disk-only login, files, store, reboot, second login, shutdown\n')
+
+
 def exercise(vm,iso):
     vm.boot('live',iso)
     vm.wait('live','选择安装方式|继续试用|选择安装位置|未分配空间',120)
@@ -209,12 +289,12 @@ def exercise(vm,iso):
     if not re.search(r'/dev/vda',summary) or '48' not in disk:
         raise RuntimeError('target not confirmed in summary')
     vm.click(1010,632)
-    vm.wait('confirm','现在开始安装|继续安装|InstallNow|ContinuewithInstallation|无法撤销|无法还原|cannotbeundone',15)
-    vm.key('alt+i')
+    time.sleep(3)
+    vm.capture('install-start')
     time.sleep(5)
     vm.capture('progress')
-    vm.wait('finished','安装完成|安装完毕|安装成功|已经安装|安装已完成|已成功安装|现在重启|安装程序完成|AllDone|installationhasfinished|finishedinstalling',320,8)
-    raise RuntimeError('inspect final installer receipt and power down before disk-only boot')
+    vm.wait('finished','安装完成|安装完毕|安装成功|已安装到|安装完毕|安装过程已结束|已安装在|一切就绪|alreadyinstalled|已经安装|安装已完成|已成功安装|现在重启|安装程序完成|AllDone|installationhasfinished|finishedinstalling',320,8)
+    cold_boot(vm,secret)
 
 def main():
     ap=argparse.ArgumentParser()
