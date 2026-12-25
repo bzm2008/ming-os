@@ -1,0 +1,110 @@
+#!/bin/bash
+# Invoked inside an isolated image filesystem only.
+set -Eeuo pipefail
+[[ -f /tmp/ming-build/iso27/.building && $EUID == 0 ]]
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export DEBIAN_FRONTEND=noninteractive
+cd /tmp/ming-build
+export MING_USER=minglive MING_OS_VERSION=27.0.0-alpha.1
+install -d /usr/lib/ming-os /usr/local/lib/ming-os /etc/ming-update /etc/lightdm/lightdm.conf.d /etc/skel/.config
+sed -i 's/^# *zh_CN.UTF-8 UTF-8/zh_CN.UTF-8 UTF-8/;s/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
+locale-gen
+printf 'LANG=zh_CN.UTF-8\nLANGUAGE=zh_CN:zh\n' >/etc/default/locale
+ln -sf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime
+echo Asia/Shanghai >/etc/timezone
+echo ming-os >/etc/hostname
+printf '127.0.0.1 localhost\n127.0.1.1 ming-os\n::1 localhost\n' >/etc/hosts
+printf 'KEYMAP=us\n' >/etc/vconsole.conf
+printf '[Seat:*]\nuser-session=ming-session\ngreeter-session=lightdm-gtk-greeter\nallow-guest=false\n' >/etc/lightdm/lightdm.conf.d/50-ming.conf
+printf '[greeter]\nbackground=/usr/share/backgrounds/ming/terrace.png\nshow-clock=true\n' >/etc/lightdm/lightdm-gtk-greeter.conf
+ln -sfn /lib/systemd/system/lightdm.service /etc/systemd/system/display-manager.service
+systemctl set-default graphical.target
+systemctl enable NetworkManager.service
+cat >/etc/systemd/system/ming-live.service <<'LIVE'
+[Unit]
+Description=Ming OS live boot environment
+ConditionKernelCommandLine=boot=live
+After=local-fs.target
+Before=display-manager.service lightdm.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ming-live-init
+RemainAfterExit=true
+[Install]
+WantedBy=multi-user.target
+LIVE
+systemctl enable ming-live.service
+install -m755 iso27/live-init /usr/local/sbin/ming-live-init
+install -m755 iso27/ming-live-install /usr/local/sbin/
+install -m755 iso27/ming-install /usr/local/bin/
+install -m755 iso27/target /usr/local/sbin/ming-target27
+cat >/usr/share/polkit-1/actions/os.ming.live.policy <<'POL'
+<?xml version="1.0" encoding="UTF-8"?>
+<policyconfig><vendor>Ming OS</vendor>
+<action id="os.ming.live.install">
+  <description>Install Ming OS from live media</description>
+  <message>确认启动 Ming OS 安装程序</message>
+  <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+  <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/ming-live-install</annotate>
+  <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
+</action></policyconfig>
+POL
+cat >/etc/xdg/autostart/ming-polkit.desktop <<'POL'
+[Desktop Entry]
+Type=Application
+Name=Ming authorization
+OnlyShowIn=Ming;
+Exec=lxpolkit
+POL
+install -Dm644 assets/ming-os-logo.png /usr/share/pixmaps/ming-os-logo.png
+install -m644 assets/ming_argparse.py /usr/local/sbin/
+for name in ming-package-installer ming-store-control ming-installer-verify ming-install-mode ming-account-control ming-admin-bootstrap ming-security-control; do
+    install -m755 "assets/$name.py" "/usr/local/sbin/$name"
+done
+install -m755 assets/ming-detect-other-os /usr/local/sbin/
+for name in ming-storage-status ming-display-control ming-device-control ming-appearance-control ming-input-repair ming-hardware-status ming-toolbox ming-audio-session ming-performance-status ming-performance-policy; do
+    install -m755 "assets/$name.py" "/usr/local/bin/$name"
+done
+install -m644 assets/ming-shell-common.py assets/ming-diagnostic-bundle.py /usr/local/lib/ming-os/
+install -m644 assets/ming_argparse.py /usr/lib/ming-os/
+install -d -m700 /var/cache/ming-os/store
+install -d /usr/share/ming-os/store/catalog
+install -m644 assets/ming-store-catalog/*.json /usr/share/ming-os/store/catalog/
+install -m644 assets/trusted-keys/ota-release.minisign.pub assets/ota-release.minisign.pub
+bash modules/06_ota_update.sh
+bash apps/ming-browser/install.sh --image
+printf '#!/bin/sh\nexec firefox-esr "$@"\n' > /usr/local/bin/ming-firefox
+chmod 755 /usr/local/bin/ming-firefox
+mv /usr/share/applications/ming-firefox.desktop /usr/share/applications/ming-browser.desktop
+bash modules/09_ai_services.sh
+for a in ming-recorder ming-calculator; do
+    cp -a "apps/$a" /usr/local/lib/ming-os/
+    install -m644 "apps/$a/$a.desktop" /usr/share/applications/
+done
+install -m644 apps/ming-calculator/ming-calculator.svg /usr/share/icons/hicolor/scalable/apps/
+cat >/usr/share/applications/ming-local-deb.desktop <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Ming 软件安装
+Exec=ming-store --local-deb %f
+Icon=ming-store
+NoDisplay=true
+MimeType=application/vnd.debian.binary-package;application/x-deb;
+DESKTOP
+cat >/etc/xdg/mimeapps.list <<'MIME'
+[Default Applications]
+inode/directory=ming-files.desktop
+application/vnd.debian.binary-package=ming-local-deb.desktop
+application/x-deb=ming-local-deb.desktop
+text/html=ming-browser.desktop
+x-scheme-handler/http=ming-browser.desktop
+x-scheme-handler/https=ming-browser.desktop
+MIME
+update-desktop-database /usr/share/applications
+bash iso27/calamares-config
+printf 'GRUB_DEFAULT=saved\nGRUB_TIMEOUT=3\nGRUB_DISTRIBUTOR="Ming OS"\nGRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >/etc/default/grub
+install -d /etc/grub.d
+printf 'COMPRESS=zstd\n' > /etc/initramfs-tools/conf.d/ming
+update-initramfs -u -k all
+apt-get clean
+test -z "$(dpkg --audit)"

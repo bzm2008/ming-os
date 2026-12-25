@@ -1,0 +1,18 @@
+#!/bin/bash
+set -euo pipefail
+[[ $# == 1 && $EUID == 0 && -n ${PKEXEC_UID:-} && $(id -un "$PKEXEC_UID") == minglive ]]
+grep -qw boot=live /proc/cmdline
+test -s /run/live/medium/live/filesystem.squashfs
+case "$1" in
+    blank_ab) test -d /sys/firmware/efi ;;
+    legacy_mbr) test ! -d /sys/firmware/efi ;;
+    dual_boot_preserve) ;;
+    *) exit 2 ;;
+esac
+install -d -m755 /run/ming-installer
+exec 9>/run/ming-installer/lock
+flock -n 9
+/usr/local/sbin/ming-install-mode write --mode "$1"
+/usr/local/sbin/ming-installer-verify receipt --begin-attempt
+export LANG=zh_CN.UTF-8 LANGUAGE=zh_CN:zh QT_QPA_PLATFORM=xcb
+exec /usr/bin/calamares -d > /run/ming-installer/calamares.log 2>&1

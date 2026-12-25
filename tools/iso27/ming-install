@@ -1,0 +1,108 @@
+#!/usr/bin/python3
+"""Only choose a policy here. Calamares asks for the target and confirms every write."""
+import os
+from pathlib import Path
+import subprocess
+import gi
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gtk, Gio, Gdk, GLib
+
+def activate(app):
+    if app.get_active_window():
+        app.get_active_window().present()
+        return
+    w = Adw.ApplicationWindow(application=app, title="安装 Ming OS 27.0.0")
+    w.set_default_size(910, 560)
+    outer = Gtk.Box()
+    w.set_content(outer)
+    css = Gtk.CssProvider()
+    css.load_from_data(b"""
+        .wizard {background:white;color:#183832}
+        .wizard label {font-size:16px}
+        .wizard .title {font-size:29px;font-weight:bold}
+        .wizard .brand {font-size:23px;font-weight:bold}
+        .wizard .side {background:#e0f4ed;}
+        .wizard .hint {font-size:14px;color:#4b6860}
+        .wizard .danger {color:#9a401b}
+        .wizard button {padding:11px 18px;border-radius:12px}
+        .wizard .primary {background:#087358;color:white}
+        .wizard .primary:disabled {background:#d4e5df;color:#526e65}
+        .wizard .choice {padding:17px;border-radius:14px;border:1px solid #cdded7}
+        .wizard .choice:checked {background:#e9f8f2;border:1px solid #138569}
+    """)
+    Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, 650)
+    outer.add_css_class("wizard")
+    def column(parent, gap=12):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=gap)
+        parent.append(box)
+        return box
+    def line(box, text, style=""):
+        lab=Gtk.Label(label=text,xalign=0,wrap=True)
+        if style: lab.add_css_class(style)
+        box.append(lab)
+        return lab
+    side=column(outer,0)
+    side.set_size_request(242,-1)
+    side.add_css_class("side")
+    brand=line(side,"Ming OS  27","brand")
+    brand.set_margin_top(36)
+    brand.set_margin_start(30)
+    for i, name in enumerate(["安装方式","选择磁盘","创建账户","确认安装","安装系统"]):
+        lab=line(side,f"{i+1}　{name}", "" if not i else "hint")
+        lab.set_margin_start(32)
+        lab.set_margin_top(28)
+    art=Gtk.Picture.new_for_filename("/usr/share/backgrounds/ming/terrace.png")
+    art.set_content_fit(Gtk.ContentFit.COVER)
+    art.set_can_shrink(True)
+    art.set_vexpand(True)
+    art.set_margin_top(30)
+    side.append(art)
+    right=column(outer,16)
+    right.set_hexpand(True)
+    for edge in ("top","bottom","start","end"):
+        getattr(right,"set_margin_"+edge)(30)
+    uefi=Path("/sys/firmware/efi").exists()
+    line(right,"选择安装方式","title")
+    line(right, "当前以 " + ("UEFI" if uefi else "传统 BIOS") + " 方式启动。请先备份重要资料。","hint")
+    preserve=Gtk.CheckButton(label="保留现有系统，手动分区")
+    erase=Gtk.CheckButton(label="清空所选磁盘，安装 Ming OS")
+    erase.set_group(preserve)
+    for button, msg, style in [(preserve,"自行选择空闲空间。此方式不提供大版本双槽升级。","hint"),
+          (erase,"删除所选盘上全部文件和系统。自动建立系统双槽及独立用户目录。","danger")]:
+        button.add_css_class("choice")
+        right.append(button)
+        line(right,msg,style)
+    msg=line(right,"下一步仍需选择目标磁盘并确认，当前不会写入磁盘。","hint")
+    footer=Gtk.Box(spacing=12,valign=Gtk.Align.END,vexpand=True)
+    right.append(footer)
+    trial=Gtk.Button(label="继续试用")
+    trial.connect("clicked",lambda *_:w.close())
+    footer.append(trial)
+    footer.append(Gtk.Box(hexpand=True))
+    go=Gtk.Button(label="选择安装位置",sensitive=False)
+    go.add_css_class("primary")
+    footer.append(go)
+    for b in (preserve,erase):
+        b.connect("toggled",lambda *_:go.set_sensitive(preserve.get_active() or erase.get_active()))
+    def begin(*_):
+        mode="dual_boot_preserve" if preserve.get_active() else ("blank_ab" if uefi else "legacy_mbr")
+        job=subprocess.Popen(["/usr/bin/pkexec","/usr/local/sbin/ming-live-install",mode])
+        w.set_visible(False)
+        def watch():
+            if job.poll() is None: return True
+            if job.returncode:
+                msg.set_text("安装程序未能启动或已退出。请重试。")
+                w.present()
+            else:
+                w.close()
+            return False
+        GLib.timeout_add(700,watch)
+    go.connect("clicked",begin)
+    w.present()
+
+if __name__=="__main__":
+    if "boot=live" not in Path("/proc/cmdline").read_text().split(): raise SystemExit(1)
+    application=Adw.Application(application_id="os.ming.Installer")
+    application.connect("activate",activate)
+    raise SystemExit(application.run())

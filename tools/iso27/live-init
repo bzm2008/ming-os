@@ -1,0 +1,38 @@
+#!/bin/bash
+# Only the live overlay gets a live user. Nothing is added to the squashfs account DB.
+set -euo pipefail
+grep -qw boot=live /proc/cmdline
+test -s /run/live/medium/live/filesystem.squashfs
+if ! getent passwd minglive >/dev/null; then
+    useradd -m -s /bin/bash -G audio,video,plugdev,netdev minglive
+fi
+install -d -o minglive -g minglive /home/minglive/.config/ming
+printf '%s\n' '{"oobe":{"completed":true}}' >/home/minglive/.config/ming/settings.json
+chown minglive:minglive /home/minglive/.config/ming/settings.json
+cat >/etc/lightdm/lightdm.conf.d/99-ming-live.conf <<'LIVE'
+[Seat:*]
+autologin-user=minglive
+autologin-user-timeout=0
+autologin-session=ming-session
+LIVE
+install -d /etc/polkit-1/rules.d
+cat >/etc/polkit-1/rules.d/47-ming-live.rules <<'POLICY'
+polkit.addRule(function(action, subject) {
+    if (subject.active && subject.local && subject.user == "minglive" &&
+        action.id == "os.ming.live.install" &&
+        action.lookup("program") == "/usr/local/sbin/ming-live-install")
+        return polkit.Result.YES;
+});
+POLICY
+cat >/usr/share/applications/ming-install.desktop <<'ENTRY'
+[Desktop Entry]
+Name=安装 Ming OS
+Type=Application
+Exec=/usr/local/bin/ming-install
+Icon=system-software-install
+Categories=System;
+ENTRY
+install -D -m644 /usr/share/applications/ming-install.desktop /etc/xdg/autostart/ming-install.desktop
+# Calamares before 3.4 still sends a trailing "write" instruction to util-linux.
+install -m755 /usr/sbin/sfdisk /usr/lib/ming-os/sfdisk.real
+install -m755 /usr/lib/ming-os/sfdisk-live /usr/sbin/sfdisk

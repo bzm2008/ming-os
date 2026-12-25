@@ -1,0 +1,33 @@
+#!/bin/bash
+set -Eeuo pipefail
+exec > >(tee -a /run/ming-installer/target.log) 2>&1
+trap 'echo "Ming target configuration failed at line $LINENO" >&2' ERR
+target=$(ming-installer-verify receipt --field target)
+root_source=$(ming-installer-verify receipt --field source)
+root_uuid=$(ming-installer-verify receipt --field uuid)
+[[ $target == /* && $target != / && -b $root_source && -n $root_uuid ]]
+[[ $(findmnt -nro UUID --mountpoint "$target") == "$root_uuid" ]]
+[[ $(cat "$target/etc/ming-version") == "$(cat /etc/ming-version)" ]]
+cmp "$target/etc/ming-os-build.json" /etc/ming-os-build.json
+for item in /etc /boot /etc/grub.d /etc/ming-update /usr/bin/ming-session /usr/bin/ming-wm /usr/bin/ming-shell; do
+    [[ -e $target$item && $(realpath "$target$item") == "$target$item" ]]
+done
+[[ ! -e $target/usr/bin/xfce4-session && ! -e $target/etc/lightdm/lightdm.conf.d/99-ming-live.conf ]]
+! grep -q '^minglive:' "$target/etc/passwd" || exit 21
+awk -F: '$3>=1000 && $3<60000 && $6 ~ /^\/home\// {found=1} END {exit !found}' "$target/etc/passwd"
+install_mode_state=/run/ming-installer/install-mode.json
+install_mode=$(ming-install-mode show | jq -er .mode)
+case "$install_mode" in blank_ab|legacy_mbr|dual_boot_preserve) ;; *) exit 23 ;; esac
+. /usr/lib/ming-os/layout27.sh
+# The generator above writes slot-specific menu entries and binds the selected root.
+if [[ $install_mode != dual_boot_preserve ]]; then
+    test -s "$target/etc/ming-update/slots.json"
+    for filename in vmlinuz initrd.img; do
+        cmp "$target/boot/ming-slots/A/$filename" "$target/boot/ming-slots/B/$filename"
+    done
+fi
+chroot "$target" update-grub
+chroot "$target" grub-script-check /boot/grub/grub.cfg
+grep -Fq "root=UUID=$root_uuid" "$target/boot/grub/grub.cfg"
+if grep -q 'boot=live' "$target/boot/grub/grub.cfg"; then exit 24; fi
+echo "MING27_TARGET_VERIFIED $install_mode"

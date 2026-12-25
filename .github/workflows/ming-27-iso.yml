@@ -32,3 +32,16 @@ jobs:
         with:
           key: ${{ steps.base.outputs.cache-primary-key }}
           path: ${{ runner.temp }}/base27/base.tar.zst
+      - name: Build and audit dual-boot test ISO
+        run: |
+          mkdir "$RUNNER_TEMP/iso27"
+          docker run --rm --privileged -w /src -e SOURCE_COMMIT="$GITHUB_SHA" \
+            -v "$RUNNER_TEMP/media27:/src:ro" -v "$RUNNER_TEMP/base27:/cache:ro" \
+            -v "$RUNNER_TEMP/iso27:/out" debian:13 bash tools/iso27/build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ming27-test-${{ github.sha }}
+          path: ${{ runner.temp }}/iso27/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,124 @@
+#!/bin/bash
+set -Eeuo pipefail
+[[ -f /tmp/ming-build/iso27/.building ]]
+cd /etc/calamares
+install -d branding/ming modules
+if [[ ! -e qml ]]; then ln -s /usr/share/calamares/qml qml; fi
+cp /usr/share/pixmaps/ming-os-logo.png branding/ming/icon.png
+cp /usr/share/backgrounds/ming/terrace.png branding/ming/welcome.png
+cat >branding/ming/branding.desc <<'EOF'
+---
+componentName: ming
+windowExpanding: normal
+windowSize: 900px,590px
+windowPlacement: center
+strings:
+    productName: "Ming OS"
+    shortProductName: "Ming OS"
+    version: "27.0.0 Alpha 1"
+    shortVersion: "27.0.0"
+    versionedName: "Ming OS 27.0.0 Alpha 1"
+    shortVersionedName: "Ming OS 27"
+    bootloaderEntryName: "Ming OS"
+    productUrl: "https://ming.sca-hub.cn/ming-os"
+    supportUrl: "https://github.com/bzm2008/ming-os/issues"
+    knownIssuesUrl: "https://github.com/bzm2008/ming-os/issues"
+    releaseNotesUrl: "https://github.com/bzm2008/ming-os"
+sidebar: widget
+navigation: widget
+images:
+    productLogo: "icon.png"
+    productIcon: "icon.png"
+    productWelcome: "welcome.png"
+slideshow: "show.qml"
+slideshowAPI: 2
+style:
+    SidebarBackground: "#e2f3ec"
+    SidebarText: "#193b32"
+    SidebarTextCurrent: "#ffffff"
+    SidebarBackgroundCurrent: "#087358"
+EOF
+cat >branding/ming/show.qml <<'EOF'
+import QtQuick 2.0
+Rectangle {
+    color: "#ecf7f1"
+    Image { anchors.fill: parent; source: "welcome.png"; fillMode: Image.PreserveAspectCrop; clip: true }
+    Text { anchors.centerIn: parent; text: "Ming OS 27"; font.pixelSize: 35; font.bold: true; color: "#153932" }
+}
+EOF
+cat >settings.conf <<'EOF'
+---
+modules-search: [ local, /usr/lib/calamares/modules ]
+instances:
+- id: ming-verify
+  module: ming-installer-target-receipt
+  config: ming-verify.conf
+- id: ming-types
+  module: shellprocess
+  config: ming-types.conf
+- id: ming-target
+  module: shellprocess
+  config: ming-target.conf
+branding: ming
+disable-cancel-during-exec: true
+prompt-install: false
+oem-setup: false
+quit-at-end: false
+dont-chroot: false
+sequence:
+- show:
+  - partition
+  - users
+  - summary
+- exec:
+  - partition
+  - shellprocess@ming-types
+  - mount
+  - ming-installer-target-receipt@ming-verify
+  - unpackfs
+  - machineid
+  - fstab
+  - users
+  - displaymanager
+  - networkcfg
+  - hwclock
+  - initramfs
+  - shellprocess@ming-target
+  - bootloader
+  - umount
+- show:
+  - finished
+EOF
+echo '---' > modules/ming-verify.conf
+printf '%s\n' '---' 'dontChroot: true' 'timeout: 120' 'script:' '  - "/usr/local/sbin/ming-fix-partition-types"' > modules/ming-types.conf
+printf '%s\n' '---' 'dontChroot: true' 'timeout: 360' 'script:' '  - "/usr/local/sbin/ming-target27"' > modules/ming-target.conf
+cat > modules/users.conf <<'EOF'
+---
+defaultGroups: [ users, sudo, audio, video, render, plugdev, netdev, lp ]
+sudoersGroup: sudo
+autologinGroup: autologin
+setRootPassword: false
+displayAutologin: true
+doAutologin: false
+doReusePassword: false
+passwordRequirements:
+    nonempty: true
+    minLength: 8
+    maxLength: -1
+user:
+    shell: /bin/bash
+    forbidden_names: [ root, nobody, minglive ]
+    home_permissions: "o700"
+hostname:
+    location: EtcFile
+    writeHostsFile: true
+    template: "ming-pc"
+EOF
+cat >modules/finished.conf <<'EOF'
+---
+restartNowEnabled: true
+restartNowChecked: false
+restartNowCommand: "systemctl reboot"
+EOF
+# The stock desktop shortcut is never used. Live-only launcher is created in the overlay.
+rm -f /usr/share/applications/calamares-install-debian.desktop /etc/xdg/autostart/calamares-install-debian.desktop
