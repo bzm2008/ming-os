@@ -38,8 +38,10 @@ def main():
             if proc.poll() is not None:
                 raise RuntimeError(f'session exited {proc.returncode}')
             try:
-                if all(ping(runtime / (name + '.sock')) for name in
-                       ('session', 'shell', 'notifications')):
+                # Session control is restricted to its managed child processes.
+                # Check its listener and process; ping the two public readiness endpoints.
+                if (runtime / 'session.sock').is_socket() and all(
+                        ping(runtime / (name + '.sock')) for name in ('shell', 'notifications')):
                     break
             except (OSError, struct.error):
                 pass
@@ -53,6 +55,9 @@ def main():
         tree = subprocess.check_output(['xwininfo', '-root', '-tree'], text=True)
         (target / 'windows.txt').write_text(tree)
         subprocess.run(['import', '-window', 'root', str(target / 'desktop.png')], check=True)
+        for title in ('Ming 桌面', 'Ming 开始', 'Ming dock', 'Ming 状态'):
+            if title not in tree:
+                raise RuntimeError(f'expected Ming 27 surface missing: {title}: {tree}')
         if proc.poll() is not None or not ping(runtime / 'shell.sock'):
             raise RuntimeError('shell stopped during screenshot')
         print('Ming desktop: active session, shell, notifications, X11 WM', prop)

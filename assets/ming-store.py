@@ -1295,7 +1295,7 @@ def _present_local_deb(window, controller, path, standalone=False):
     """Review an untrusted file without touching the install path until confirmation."""
     from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
-    dialog = Adw.Dialog(title="软件安装", content_width=596)
+    dialog = Adw.Dialog(title="软件安装", content_width=596, content_height=560)
     dialog.set_presentation_mode(Adw.DialogPresentationMode.FLOATING)
     body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
     body.add_css_class("ming-deb-review")
@@ -1326,7 +1326,7 @@ def _present_local_deb(window, controller, path, standalone=False):
     body.append(header)
 
     scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
-                                propagate_natural_height=True, max_content_height=465)
+                                vexpand=True, propagate_natural_height=True, max_content_height=465)
     content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=17)
     scroll.set_child(content)
     body.append(scroll)

@@ -3661,11 +3661,12 @@ int main(void)
         if (g_shutdown_requested)
             break;
         /* The 27 desktop opens the settings and store GUIs on demand.
-         * Notifications are served by the already running shell. Starting
+         * The shell owns notifications and checks OOBE completion at login. Starting
          * another shell here would create a supervised duplicate. */
-        if (i == COMP_SETTINGS || i == COMP_STORE || i == COMP_NOTIFICATIONS) {
+        if (i == COMP_SETTINGS || i == COMP_STORE || i == COMP_NOTIFICATIONS ||
+            i == COMP_OOBE) {
             log_event("spawn-skip", ming_component_table(NULL)[i].name,
-                      i == COMP_NOTIFICATIONS ? "owned-by-shell" : "on-demand", 0, 0);
+                      (i == COMP_NOTIFICATIONS || i == COMP_OOBE) ? "owned-by-shell" : "on-demand", 0, 0);
             continue;
         }
         if (launch_component((ming_component)i) < 0) {
