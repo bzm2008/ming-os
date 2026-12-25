@@ -23,7 +23,7 @@ jobs:
             xauth xvfb x11-utils dbus-x11 imagemagick fonts-noto-cjk adwaita-icon-theme \
             desktop-file-utils procps
           useradd -m -s /bin/bash mingci
-          install -d -m700 -o mingci -g mingci /home/mingci/runtime /home/mingci/evidence
+          install -d -m700 -o mingci -g mingci /home/mingci/runtime /home/mingci/evidence /home/mingci/tmp
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -44,8 +44,9 @@ jobs:
         if: always()
         run: |
           runuser -u mingci -- env HOME=/home/mingci XDG_RUNTIME_DIR=/home/mingci/runtime \
+            TMPDIR=/home/mingci/tmp MING_UI_EVIDENCE_DIR=/home/mingci/evidence \
             GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none PYTHONDONTWRITEBYTECODE=1 \
-            xvfb-run -a dbus-run-session -- python3 -m pytest -q -rs -p no:cacheprovider \
+            xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- python3 -m pytest -q -rs -p no:cacheprovider \
              tests/test_ming_store_core.py tests/test_package_installer.py tests/test_settings_radio_audio.py
       - uses: actions/upload-artifact@v4
         if: always()

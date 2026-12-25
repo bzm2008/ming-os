@@ -1,0 +1,92 @@
+[
+  {
+    "name": "Ming-27-desktop.png",
+    "label": "桌面",
+    "component": "shell",
+    "sha256": "a374ba07c4b58ed158fd51166ac308c8436be7740438fc3f7ae8cfd73143e44b"
+  },
+  {
+    "name": "Ming-27-dock.png",
+    "label": "三段悬浮栏与控制中心",
+    "component": "shell",
+    "sha256": "df85872971274c515439aec48c387e912ffb215ffa02c6f470a1a9d8759d0934"
+  },
+  {
+    "name": "Ming-27-start.png",
+    "label": "开始菜单",
+    "component": "shell",
+    "sha256": "98a175122bda68eda5def3950c3b2027e6ae0d65fddf7cdea6fe31f4faa9117c"
+  },
+  {
+    "name": "Ming-27-tasks.png",
+    "label": "多任务切换",
+    "component": "shell",
+    "sha256": "99f57cb60253f64fd43238b53f2d7be5006450ce105cf815107f0257ce43df89"
+  },
+  {
+    "name": "Ming-27-power.png",
+    "label": "电源与会话",
+    "component": "shell",
+    "sha256": "153140e9f6de564dfd0e1dd56c93c142c4f11744a9cc300ef7be010a3ae8f2cf"
+  },
+  {
+    "name": "Ming-27-files.png",
+    "label": "我的存储",
+    "component": "files",
+    "sha256": "d7571699a304f2fa446f058a2796fbadcb629595e3ef7e65f35bb855bbfda8ec"
+  },
+  {
+    "name": "Ming-27-store.png",
+    "label": "应用商店",
+    "component": "store",
+    "sha256": "6fd2768cb6b93de5b5431f40ceacdf60c06a1e58c8a1aac5f5d1b5a77bc83a3b"
+  },
+  {
+    "name": "Ming-27-settings.png",
+    "label": "无线网络",
+    "component": "settings",
+    "sha256": "7e93cd8e231f08410a63e89eecf69ba41654d14eab2e3effddcab2d39f9a2906"
+  },
+  {
+    "name": "Ming-27-login.png",
+    "label": "登录",
+    "component": "greeter",
+    "sha256": "f02bc8448934937191c869d690cf99cd6ca0f65b79d2280d389615030ec69713"
+  },
+  {
+    "name": "Ming-27-lock.png",
+    "label": "锁屏",
+    "component": "lock",
+    "sha256": "9c4ae5bcc778c19feb353848b14d2f025319af88c488c99c45d622b66e0d38dd"
+  },
+  {
+    "name": "Ming-27-installer.png",
+    "label": "安装向导",
+    "component": "installer",
+    "sha256": "9577a9e1ade05b7ef789fa26489eb23d9f876fa6f5c6b7df435374e71dde31cd"
+  },
+  {
+    "name": "Ming-27-update.png",
+    "label": "系统更新",
+    "component": "updated",
+    "sha256": "60f5f5f4416a884adafafc51b8bfaffe648e76ffe11b6248d74c1cf55e445009"
+  },
+  {
+    "name": "Ming-27-feedback.png",
+    "label": "错误反馈",
+    "component": "diagnostics",
+    "sha256": "ab926cbf0f831c8ac3533bca64b851821bad1d466e3fb2e8dbc8670408abb147"
+  },
+  {
+    "name": "Ming-27-package.png",
+    "label": "软件安装",
+    "component": "store",
+    "sha256": "c6d36435fd9240b2af4684cb8b16bd93e2183a4558b4aeac8e763d1490ef8b3b"
+  },
+  {
+    "name": "Ming-27-welcome.png",
+    "label": "首次引导",
+    "component": "oobe",
+    "sha256": "8a2ba01b08407c028ec2a9e52dfae7373ce8cd1134648104146fc40e21700796"
+  }
+]

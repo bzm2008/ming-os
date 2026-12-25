@@ -71,5 +71,5 @@ summary({
   'ming-greeter': 'M2: greetd-ipc client + GTK4/libadwaita login UI',
   'mock greetd': 'tests/mock-greetd.py (protocol conformance, --auth-flow)',
   'greeter tests': 'test-start-session-env (P2-2 bounded payload); '
-                   'test-greeter-power (shutdown/reboot request, no GTK)',
+                   + 'test-greeter-power (shutdown/reboot request, no GTK)',
 }, section: 'ming-greeter')
