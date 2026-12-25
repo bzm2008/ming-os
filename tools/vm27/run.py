@@ -138,7 +138,13 @@ class VM:
 
 
 def signin(vm, secret, first):
-    vm.wait("greeter" if first else "greeter-again",r"mingtester|切换用户|欢迎回来|输入登录密码|登录密码",125)
+    page=vm.wait("greeter" if first else "greeter-again",r"mingtester|切换用户|欢迎回来|输入登录密码|登录密码|输入您的密码|请输入您的密码|选择登录账户|输入用户名|ming-pc|mingpc|取消.*登录",90)
+    if not re.search('欢迎回来|mingtester|切换用户',page,re.I):
+        for c in "mingtester":
+            vm.key(c)
+        vm.key('ret')
+        time.sleep(1.5)
+        vm.capture('username' if first else 'username-again')
     time.sleep(2)
     for c in secret:
         vm.key(c)
