@@ -205,7 +205,18 @@ def main():
     if (sys.platform != "linux" or os.geteuid() == 0 or not os.getenv("DISPLAY")
             or os.getenv("MING_DISPOSABLE_X11") != "1"):
         sys.exit("Requires a disposable non-root Linux Xvfb session")
-    runs = [run(name) for name in ("firefox-esr", "chromium")]
+    runs = []
+    engines = ("firefox-esr", "chromium")
+    for pair in range(3):
+        order = engines if pair % 2 == 0 else engines[::-1]
+        for name in order:
+            result = run(name)
+            result["pair"] = pair + 1
+            runs.append(result)
+            if not result["ok"]:
+                break
+        if not runs[-1]["ok"]:
+            break
     print(json.dumps({"schema": "ming.browser27.v1", "workload": "local-table-svg-canvas",
                       "sha256": hashlib.sha256(PAGE).hexdigest(), "tabs": TABS,
                       "sample_window_seconds": SECONDS, "runs": runs}, indent=2))

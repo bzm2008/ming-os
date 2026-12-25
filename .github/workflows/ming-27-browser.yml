@@ -44,7 +44,7 @@ jobs:
             -nodefaults -display none -no-reboot -nic none -serial stdio -kernel kernel \
             -initrd root.cpio -append 'console=ttyS0 quiet panic=1 rdinit=/init' | tee guest.log
           tr -d '\r' < guest.log | sed -n '/^MING_RESULT_START$/,/^MING_RESULT_END$/p' | sed '1d;$d' > results.json
-          jq -e '.runs | length==2 and all(.[]; .ok and .loaded_tabs==5)' results.json
+          jq -e '.runs | length==6 and all(.[]; .ok and .loaded_tabs==5)' results.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
