@@ -40,6 +40,14 @@ if [[ $install_mode != dual_boot_preserve ]]; then
         cmp "$target/boot/ming-slots/A/$filename" "$target/boot/ming-slots/B/$filename"
     done
 fi
+# Unpackfs populates the separate /boot volume before GRUB installation.
+# On a clean disk it has a kernel but no GRUB state directory yet.
+[[ ! -L $target/boot/grub ]]
+install -d -m755 "$target/boot/grub"
+[[ ! -L $target/boot/grub/grubenv && ! -L $target/boot/grub/grub.cfg ]]
+if [[ ! -e $target/boot/grub/grubenv ]]; then
+    chroot "$target" /usr/bin/grub-editenv /boot/grub/grubenv create
+fi
 chroot "$target" update-grub
 chroot "$target" grub-script-check /boot/grub/grub.cfg
 grep -Fq "root=UUID=$root_uuid" "$target/boot/grub/grub.cfg"

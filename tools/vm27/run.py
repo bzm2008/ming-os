@@ -122,7 +122,7 @@ class VM:
             time.sleep(interval)
             p=self.capture(name)
             text=subprocess.check_output(['tesseract',str(p),'stdout','-l','chi_sim+eng','--psm','11'],
-                                         stderr=subprocess.DEVNULL,text=True,timeout=15)
+                                         stderr=subprocess.DEVNULL,universal_newlines=True,timeout=15)
             text=re.sub(r'\s+','',text)
             if re.search(pattern,text,re.I):
                 print('Observed',name,self.size,flush=True)
@@ -187,7 +187,11 @@ def normal_power(vm,action):
     if len(ys)<8:
         raise RuntimeError("confirmation button not located")
     vm.click(w//2,ys[len(ys)//2])
-    vm.proc.wait(timeout=65)
+    try:
+        vm.proc.wait(timeout=65)
+    except subprocess.TimeoutExpired:
+        vm.capture(action+'-timeout')
+        raise
     if vm.proc.returncode!=0:
         raise RuntimeError("guest failed while powering down")
     print('QEMU exited after guest action',action,flush=True)
@@ -282,7 +286,7 @@ def exercise(vm,iso):
     p=vm.work/'check.ppm'
     vm.call('screendump',filename=str(p))
     summary=subprocess.check_output(['tesseract',str(p),'stdout','-l','chi_sim+eng','--psm','11'],
-                                     stderr=subprocess.DEVNULL,text=True,timeout=15)
+                                     stderr=subprocess.DEVNULL,universal_newlines=True,timeout=15)
     if not re.search('Erase disk|安装引导|以下操作|安装到|创建分区|/dev/vda[123]',summary,re.I):
         raise RuntimeError('summary not reached; review the unfilled form')
     vm.capture('summary')
