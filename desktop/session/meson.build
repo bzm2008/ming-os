@@ -35,6 +35,7 @@ session_sources = files(
   'src/session-probe.c',
   'src/session-probe-live.c',
   'src/session-ipc.c',
+  'src/session-confirm.c',
   'src/session-autostart.c',
   'src/session-autostart-run.c',
   'src/session-lifecycle.c',
@@ -318,3 +319,9 @@ summary({
   'parent-death binding (B23)': 'ming_spawn: prctl(PR_SET_PDEATHSIG, SIGTERM) in the child (linux && in_child && single-threaded parent, unit-tested) + wm launched with --replace when a WM already exists / on EXIT_ALREADY_WM',
   'tests': get_option('tests'),
 }, section: 'ming-session')
+
+if get_option('tests')
+  test('session-confirm', executable('test-session-confirm',
+    files('tests/test-confirm.c', 'src/session-confirm.c'),
+    include_directories: include_directories('src'), install: false))
+endif

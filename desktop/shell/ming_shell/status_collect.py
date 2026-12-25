@@ -27,7 +27,7 @@
 #         —— 两者都没有就显示"未知"。
 #   电池：/sys/class/power_supply/*/type == "Battery" → capacity + status
 #         —— 台式机没有该目录 = 无电池 = 隐藏（契约 §2.2 show_battery 语义）。
-#   动作：Session1 D-Bus（Gio），**不**直接 systemctl/loginctl
+#   动作：由 ming-session 父进程提供 Session1 本地 IPC，保留独立的 D-Bus 适配器
 #         —— 契约 §2 第 246 行：本接口是唯一允许发起会话终止动作的入口。
 #
 # --- 轮询频率（"不要轮询狂转"）---
@@ -40,16 +40,18 @@
 # 或一次 pactl），并且 panel 侧"状态没变就不碰控件"（status_model.changed_slots）
 # 把重绘降到 0。想升级成信号推送时，只需替换本模块的 read_* 实现。
 import os
+import stat
 import subprocess
 import xml.etree.ElementTree as ElementTree
 
 from . import status_model
+from .session27 import NativeSessionClient
 
 # 轮询间隔（毫秒）。改小之前请先读文件头"轮询频率"一节。
 NETWORK_POLL_MS = 2000
 VOLUME_POLL_MS = 2000
 BATTERY_POLL_MS = 30000
-# 会话探测（NameHasOwner + 内省）比网络慢一档：它是一次总线往返，
+# 会话探测（get_status）比网络慢一档：它是一次本地 IPC 往返，
 # 10 s 足够让"会话服务刚起来/刚挂掉"在菜单上及时反映出来。
 SESSION_POLL_MS = 10000
 
@@ -494,28 +496,34 @@ def issue_token(directory=None, token_text=None):
     """
     directory = directory or tokens_dir()
     text = token_text or new_token_text()
-    try:
-        os.makedirs(directory, mode=0o700, exist_ok=True)
-        os.chmod(directory, 0o700)
-    except OSError as exc:
-        return None, "建 token 目录失败：%s" % exc
-    path = os.path.join(directory, text)
-    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    try:
-        fd = os.open(path, flags, 0o600)
-    except OSError as exc:
-        return None, "创建 token 文件失败：%s" % exc
+    if not text or os.path.basename(text) != text or text in (".", ".."):
+        return None, "创建 token 文件失败"
     try:
         try:
-            os.fchmod(fd, 0o600)
-        except OSError:
+            os.mkdir(directory, mode=0o700)
+        except FileExistsError:
             pass
-        os.write(fd, b"")
+        directory_fd = os.open(directory, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None, "建 token 目录失败"
+    try:
+        info = os.fstat(directory_fd)
+        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            return None, "确认凭证目录权限异常"
+        with os.scandir(directory_fd) as entries:
+            if any(i >= 256 for i, _ in enumerate(entries, 1)):
+                return None, "确认凭证数量已达上限"
+        flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
+        fd = os.open(text, flags, 0o600, dir_fd=directory_fd)
+        try:
+            os.fchmod(fd, 0o600)
+        finally:
+            os.close(fd)
+    except OSError:
+        return None, "创建 token 文件失败"
     finally:
-        os.close(fd)
-    return text, "token 已签发：%s" % path
+        os.close(directory_fd)
+    return text, "token 已签发"
 
 
 # ---------------------------------------------------------------------------
@@ -740,7 +748,7 @@ class StatusCollector:
                  token_directory=None, login1=None):
         self.fs = fs or RealFS()
         self.runner = runner or _run_command
-        self.session = session or SessionClient()
+        self.session = session if session is not None else NativeSessionClient()
         self.login1 = login1 or Login1Client()
         self.show_battery = bool(show_battery)
         self.low_pct = int(low_pct)
@@ -827,6 +835,8 @@ class StatusCollector:
         method = self.method_for(key)
         if method is None:
             return False, "未知的菜单动作：%r" % (key,)
+        if isinstance(self.session, NativeSessionClient):
+            return self.session.dispatch(method, issue_token)
         token = None
         if method in status_model.TOKEN_REQUIRED_METHODS:
             token, detail = issue_token(self.token_directory)
