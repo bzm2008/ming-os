@@ -1,0 +1,193 @@
+"""Local DEB review tests. Build only a fixture and replace privileged execution."""
+import importlib.util
+import json
+import os
+import pathlib
+import shutil
+import stat
+import subprocess
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("ming_store_deb_ui", ROOT / "assets/ming-store.py")
+STORE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(STORE)
+
+
+class DebReviewResults(unittest.TestCase):
+    def test_installed_warnings_do_not_offer_another_install(self):
+        for state in ("installed_without_launcher", "installed_with_refresh_warning"):
+            outcome, text = STORE._local_deb_outcome({
+                "ok": False, "state": state, "installed": True, "error": "已安装，桌面入口异常"})
+            self.assertEqual("warning", outcome)
+            self.assertIn("桌面入口异常", text)
+        for result in ({"ok": False, "state": "installed"}, {}, {"state": "authorization_failed"}):
+            self.assertEqual("retry", STORE._local_deb_outcome(result)[0])
+
+    def test_replaced_file_requires_fresh_review_even_with_same_size(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "demo.deb"
+            path.write_bytes(b"first")
+            stamp = STORE._local_deb_stamp(path)
+            other = path.with_name("other.deb")
+            other.write_bytes(b"other")
+            other.replace(path)
+            self.assertNotEqual(stamp, STORE._local_deb_stamp(path))
+
+
+def descendants(widget):
+    yield widget
+    child = widget.get_first_child()
+    while child:
+        yield from descendants(child)
+        child = child.get_next_sibling()
+
+
+@unittest.skipUnless(os.environ.get("DISPLAY") and shutil.which("dpkg-deb")
+                     and importlib.util.find_spec("gi"),
+                     "requires Xvfb, dpkg-deb and PyGObject")
+class LocalDebGtkReview(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not STORE.gtk_dependency_status()["ok"]:
+            raise unittest.SkipTest("requires GTK 4 and libadwaita")
+        from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+        Adw.init()
+        if not hasattr(Adw, "Dialog"):
+            raise unittest.SkipTest("requires libadwaita 1.5+")
+        cls.Gtk, cls.GLib = Gtk, GLib
+        cls.app = Adw.Application(flags=Gio.ApplicationFlags.NON_UNIQUE)
+        cls.app.register(None)
+        css = Gtk.CssProvider()
+        css.load_from_data(STORE.MING_MINT_CSS.encode("utf-8"))
+        display = Gdk.Display.get_default()
+        Gtk.StyleContext.add_provider_for_display(
+            display, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        cls.addClassCleanup(Gtk.StyleContext.remove_provider_for_display, display, css)
+
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = pathlib.Path(work.name).resolve()
+        self.source = self.root / "本地示例安装包.deb"
+        package = self.root / "build"
+        control = package / "DEBIAN" / "control"
+        control.parent.mkdir(parents=True)
+        control.write_text(
+            "Architecture: all\nDescription: 本地测试软件包\n 仅用于界面验证 <b>演示</b>\n"
+            "Maintainer: Test <test@example.invalid>\nVersion: 2:1.0~rc1-1\n"
+            "Package: ming+demo\n", encoding="utf-8")
+        subprocess.run(["dpkg-deb", "--build", "--root-owner-group", str(package), str(self.source)],
+                       check=True, capture_output=True, timeout=20)
+        runtime = mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(self.root)})
+        runtime.start()
+        self.addCleanup(runtime.stop)
+        self.calls = []
+
+        def authorize(command, **options):
+            staged = pathlib.Path(command[-1])
+            self.calls.append((command, options["shell"], staged.read_bytes(),
+                               stat.S_IMODE(staged.stat().st_mode)))
+            result = ({"ok": False, "state": "authorization_failed"} if len(self.calls) == 1
+                      else {"ok": True, "state": "installed", "installed": True})
+            return subprocess.CompletedProcess(command, int(not result["ok"]), json.dumps(result), "")
+
+        self.controller = STORE.StoreController(catalog=object(), command_runner=authorize)
+        self.controller.live_mode = lambda: False
+        self.controller.featured_apps = lambda: []
+
+    def wait(self, condition):
+        context = self.GLib.MainContext.default()
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            context.iteration(False)
+            if condition():
+                return
+            time.sleep(.002)
+        self.fail("GTK did not reach expected state: %s" % self.labels())
+
+    def labels(self):
+        if not hasattr(self, "body"):
+            return []
+        return [item.get_text() for item in descendants(self.body)
+                if isinstance(item, self.Gtk.Label)]
+
+    def widget(self, css):
+        return next(item for item in descendants(self.body) if item.has_css_class(css))
+
+    def open_review(self):
+        self.window = STORE._build_window(self.app, self.controller, local_deb=str(self.source))
+        self.addCleanup(self.window.destroy)
+        self.window.present()
+        self.wait(lambda: self.window.get_visible_dialog() is not None)
+        self.dialog = self.window.get_visible_dialog()
+        self.body = self.dialog.get_child()
+        self.confirm = self.widget("deb-confirm")
+        self.cancel = self.widget("deb-cancel")
+        self.wait(lambda: self.confirm.get_sensitive() and self.confirm.get_mapped())
+
+    def test_deb_preview_real_fields_details_and_cancel_without_staging(self):
+        self.open_review()
+        self.assertIn("安装 ming+demo", self.labels())
+        self.assertIn("版本 2:1.0~rc1-1　·　本地安装包", self.labels())
+        for value in (self.source.name, str(self.root), "all", self.GLib.format_size(self.source.stat().st_size)):
+            self.assertIn(value, self.labels())
+        self.assertIn("尚未验证发布者", "".join(self.labels()))
+        self.assertEqual([], self.calls)
+        evidence = os.environ.get("MING_UI_EVIDENCE_DIR")
+        if evidence and shutil.which("import"):
+            until = time.monotonic() + .55
+            self.wait(lambda: time.monotonic() >= until)
+            directory = pathlib.Path(evidence)
+            directory.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["import", "-window", "root", str(directory / "local-deb.png")],
+                           check=True, timeout=10)
+        self.widget("deb-details").emit("clicked")
+        self.assertTrue(any(isinstance(item, self.Gtk.Label) and item.get_visible()
+                            and "<b>演示</b>" in item.get_text() for item in descendants(self.body)))
+        self.cancel.emit("clicked")
+        self.wait(lambda: not self.window.get_visible())
+        self.assertFalse((self.root / "ming-os/store/local-deb").exists())
+        self.assertEqual([], self.calls)
+
+    def test_synthetic_authorization_retries_then_cleans_both_staged_files(self):
+        self.open_review()
+        self.confirm.emit("clicked")
+        self.confirm.emit("clicked")
+        self.assertFalse(self.confirm.get_sensitive())
+        self.wait(lambda: "重试安装" in self.labels())
+        self.assertEqual(1, len(self.calls))
+        self.assertTrue(self.confirm.get_sensitive())
+        self.confirm.emit("clicked")
+        self.wait(lambda: self.cancel.get_label() == "完成")
+        self.assertFalse(self.confirm.get_visible())
+        self.assertEqual(2, len(self.calls))
+        for command, shell, data, mode in self.calls:
+            self.assertEqual(["/usr/local/bin/ming-authorized-action", "package", "install"], command[:3])
+            self.assertFalse(shell)
+            self.assertEqual(self.source.read_bytes(), data)
+            self.assertEqual(0o600, mode)
+            staged = pathlib.Path(command[-1])
+            self.assertEqual(self.root / "ming-os/store/local-deb", staged.parent)
+            self.assertFalse(staged.exists())
+
+    def test_changed_file_needs_a_second_review_and_never_authorizes_bad_metadata(self):
+        self.open_review()
+        original = self.source.read_bytes()
+        self.source.write_bytes(b"broken")
+        self.confirm.emit("clicked")
+        self.wait(lambda: "重新读取" in self.labels())
+        self.confirm.emit("clicked")
+        self.wait(lambda: "无法读取安装包" in self.labels())
+        self.source.write_bytes(original)
+        self.confirm.emit("clicked")
+        self.wait(lambda: "授权并安装" in self.labels() and self.confirm.get_sensitive())
+        self.assertEqual([], self.calls)
+
+
+if __name__ == "__main__":
+    unittest.main()

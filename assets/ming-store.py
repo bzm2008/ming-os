@@ -186,6 +186,34 @@ window.ming-store headerbar { background: @surface; border-bottom: 1px solid alp
 .ming-store-status-warning { color: @warning; }
 .ming-store-status-error { color: @danger; }
 .ming-store-status-pending { color: @accent; }
+.ming-deb-review {
+    background: #fbfdfc;
+    color: #1c3632;
+    font-family: "Noto Sans CJK SC", sans-serif;
+    font-size: 15px;
+    padding: 18px 30px 24px;
+}
+.ming-deb-review .deb-caption { font-size: 16px; font-weight: 700; }
+.ming-deb-review .deb-heading { font-size: 26px; font-weight: 750; }
+.ming-deb-review .deb-muted { color: #59736c; }
+.ming-deb-review .deb-accent { color: #07745a; }
+.ming-deb-review .deb-icon {
+    background: linear-gradient(145deg, #20a37c, #087259);
+    color: white;
+    border-radius: 18px;
+    padding: 15px;
+    box-shadow: 0 2px 4px alpha(#113b2d, .14);
+}
+.ming-deb-review .deb-metadata { border: 1px solid #d7e6e0; border-radius: 16px; padding: 16px 18px; }
+.ming-deb-review .deb-notice { color: #88480c; background: #fff3e1; border-radius: 15px; padding: 15px 18px; }
+.ming-deb-review .deb-notice .deb-body { font-size: 14px; }
+.ming-deb-review .deb-error { color: #a43329; }
+.ming-deb-review .deb-actions button { min-height: 34px; padding: 5px 18px; border-radius: 11px; }
+.ming-deb-review .deb-actions button.deb-cancel { background: white; color: #24443b; border: 1px solid #c8dbd4; }
+.ming-deb-review .deb-actions button.deb-confirm { background: #08745b; color: white; font-weight: 700; }
+.ming-deb-review .deb-actions button.deb-confirm:hover { background: #065f4b; }
+.ming-deb-review .deb-actions button.deb-details { padding: 4px; color: #08745b; }
+.ming-deb-review .deb-actions button:disabled { opacity: .55; }
 """
 for _marker, _token_name in (
     ("#f4f8f6", "canvas"), ("#e6f1ec", "surface_subtle"),
@@ -1243,6 +1271,282 @@ class StoreController:
         return command
 
 
+def _local_deb_stamp(path):
+    """Notice replacements between displaying a local file and authorizing it."""
+    info = pathlib.Path(path).lstat()
+    return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
+
+
+def _local_deb_outcome(result):
+    """A launcher or refresh warning after install must not offer to reinstall."""
+    state = result.get("state")
+    if state == "installed" and result.get("ok") is True:
+        return "complete", "软件已安装。"
+    if result.get("installed") is True and state in (
+            "installed_without_launcher", "installed_with_refresh_warning"):
+        return "warning", result.get("error") or "软件已安装，请检查桌面启动入口。"
+    message = result.get("message") or result.get("error")
+    if state == "authorization_failed" and not message:
+        message = "授权未完成，请确认后重试。"
+    return "retry", message or "无法确认安装结果，请检查系统安装状态后重试。"
+
+
+def _present_local_deb(window, controller, path, standalone=False):
+    """Review an untrusted file without touching the install path until confirmation."""
+    from gi.repository import Adw, Gio, GLib, Gtk, Pango
+
+    dialog = Adw.Dialog(title="软件安装", content_width=596)
+    dialog.set_presentation_mode(Adw.DialogPresentationMode.FLOATING)
+    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+    body.add_css_class("ming-deb-review")
+    dialog.set_child(body)
+
+    def label(text, style="", **options):
+        widget = Gtk.Label(label=text, xalign=0, **options)
+        if style:
+            widget.add_css_class(style)
+        if options.get("wrap"):
+            widget.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        return widget
+
+    def package_icon(size):
+        icon = Gio.ThemedIcon.new_from_names([
+            "package-x-generic-symbolic", "application-x-addon-symbolic",
+            "system-software-install-symbolic", "folder-symbolic"])
+        return Gtk.Image(gicon=icon, pixel_size=size, valign=Gtk.Align.CENTER)
+
+    header = Gtk.Box(spacing=10)
+    symbol = package_icon(20)
+    symbol.add_css_class("deb-accent")
+    header.append(symbol)
+    header.append(label("软件安装", "deb-caption", hexpand=True))
+    close = Gtk.Button(icon_name="window-close-symbolic", tooltip_text="关闭")
+    close.add_css_class("flat")
+    header.append(close)
+    body.append(header)
+
+    scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                propagate_natural_height=True, max_content_height=465)
+    content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=17)
+    scroll.set_child(content)
+    body.append(scroll)
+    heading = Gtk.Box(spacing=18)
+    icon = package_icon(42)
+    icon.add_css_class("deb-icon")
+    heading.append(icon)
+    titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True,
+                     valign=Gtk.Align.CENTER)
+    name = label("正在读取安装包…", "deb-heading", ellipsize=Pango.EllipsizeMode.END)
+    version = label("", "deb-muted", ellipsize=Pango.EllipsizeMode.END)
+    titles.append(name)
+    titles.append(version)
+    heading.append(titles)
+    content.append(heading)
+
+    grid = Gtk.Grid(column_spacing=30, row_spacing=12, visible=False)
+    grid.add_css_class("deb-metadata")
+    values = []
+    for index, caption in enumerate(("文件名", "文件位置", "安装包大小", "软件包架构")):
+        grid.attach(label(caption, "deb-muted"), 0, index, 1, 1)
+        value = label("", hexpand=True, selectable=True, ellipsize=Pango.EllipsizeMode.MIDDLE)
+        values.append(value)
+        grid.attach(value, 1, index, 1, 1)
+    content.append(grid)
+    notice = Gtk.Box(spacing=12)
+    notice.add_css_class("deb-notice")
+    notice.append(Gtk.Image(icon_name="dialog-warning-symbolic", pixel_size=21, valign=Gtk.Align.START))
+    notice_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+    notice_text.append(label("请确认软件来源", "deb-caption"))
+    notice_text.append(label("此文件来自本地，尚未验证发布者。请仅安装从可信渠道获取的软件。",
+                             "deb-body", wrap=True))
+    notice.append(notice_text)
+    content.append(notice)
+    description = label("", wrap=True, selectable=True, visible=False)
+    content.append(description)
+    feedback = Gtk.Box(spacing=10, visible=False)
+    spinner = Gtk.Spinner()
+    feedback.append(spinner)
+    status = label("", wrap=True)
+    feedback.append(status)
+    body.append(feedback)
+
+    actions = Gtk.Box(spacing=12)
+    actions.add_css_class("deb-actions")
+    details = Gtk.ToggleButton(sensitive=False)
+    details.add_css_class("flat")
+    details.add_css_class("deb-details")
+    detail_title = Gtk.Box(spacing=5)
+    detail_title.append(label("查看安装详情"))
+    arrow = Gtk.Image(icon_name="pan-down-symbolic")
+    detail_title.append(arrow)
+    details.set_child(detail_title)
+    actions.append(details)
+    actions.append(Gtk.Box(hexpand=True))
+    cancel = Gtk.Button(label="取消")
+    cancel.add_css_class("deb-cancel")
+    actions.append(cancel)
+    confirm = Gtk.Button(sensitive=False)
+    confirm.add_css_class("deb-confirm")
+    confirm_title = Gtk.Box(spacing=7)
+    lock = Gtk.Image(icon_name="changes-prevent-symbolic")
+    confirm_title.append(lock)
+    confirm_text = label("授权并安装")
+    confirm_title.append(confirm_text)
+    confirm.set_child(confirm_title)
+    actions.append(confirm)
+    body.append(actions)
+
+    phase = "loading"
+    reviewed = None
+
+    def toggle_details(button):
+        expanded = button.get_active()
+        description.set_visible(expanded)
+        arrow.set_from_icon_name("pan-up-symbolic" if expanded else "pan-down-symbolic")
+        if expanded:
+            description.grab_focus()
+
+    def closed(_dialog):
+        nonlocal phase
+        phase = "closed"
+        if standalone:
+            window.close()
+
+    def set_status(message, style="deb-muted"):
+        for css_class in ("deb-muted", "deb-error", "deb-accent"):
+            status.remove_css_class(css_class)
+        status.add_css_class(style)
+        status.set_text(str(message)[:320])
+        spinner.set_visible(phase == "installing")
+        spinner.set_spinning(phase == "installing")
+        feedback.set_visible(bool(message))
+
+    def inspected(detail, stamp, error):
+        nonlocal reviewed, phase
+        if phase != "loading":
+            return False
+        if error:
+            phase = "inspection_failed"
+            name.set_text("无法读取安装包")
+            version.set_text(pathlib.Path(path).name)
+            set_status(error, "deb-error")
+            lock.set_visible(False)
+            confirm_text.set_text("重新读取")
+            confirm.set_sensitive(True)
+            return False
+        reviewed = stamp
+        source = pathlib.Path(detail["path"])
+        name.set_text("安装 " + detail["package"])
+        name.set_tooltip_text(detail["package"])
+        version.set_text("版本 " + detail["version"] + "　·　本地安装包")
+        fields = (source.name, str(source.parent), GLib.format_size(stamp[-1]),
+                  detail["architecture"])
+        for widget, value in zip(values, fields):
+            widget.set_text(value)
+            widget.set_tooltip_text(value)
+        grid.set_visible(True)
+        description.set_text("\n".join(filter(None, [
+            "包名　" + detail["package"], "版本　" + detail["version"],
+            "路径　" + str(source), detail["notice"], detail["description"][:4096]])))
+        details.set_sensitive(True)
+        phase = "review"
+        lock.set_visible(True)
+        confirm_text.set_text("授权并安装")
+        live = controller.live_mode()
+        set_status("Live 模式只能浏览，请先安装系统并完成账户设置。" if live else "")
+        confirm.set_sensitive(not live)
+        if live:
+            phase = "blocked"
+        return False
+
+    def inspect():
+        nonlocal phase
+        phase = "loading"
+        confirm.set_sensitive(False)
+        details.set_active(False)
+        details.set_sensitive(False)
+        grid.set_visible(False)
+        name.set_text("正在读取安装包…")
+        version.set_text("")
+        set_status("")
+
+        def worker():
+            try:
+                stamp = _local_deb_stamp(path)
+                detail = controller.local_deb_detail(path)
+                if stamp != _local_deb_stamp(path):
+                    raise ValueError("文件在读取时已变化，请重新读取。")
+                GLib.idle_add(inspected, detail, stamp, "")
+            except Exception as exc:
+                GLib.idle_add(inspected, None, None, str(exc) or "无法读取本地文件。")
+
+        try:
+            threading.Thread(target=worker, name="ming-store-deb-inspector", daemon=True).start()
+        except RuntimeError:
+            inspected(None, None, "无法启动安装包检查，请重试。")
+
+    def finished(result):
+        nonlocal phase
+        if phase != "installing":
+            return False
+        dialog.set_can_close(True)
+        close.set_sensitive(True)
+        cancel.set_sensitive(True)
+        outcome, message = _local_deb_outcome(result)
+        if outcome == "retry":
+            changed = result.get("state") == "file_changed"
+            phase = "inspection_failed" if changed else "review"
+            lock.set_visible(not changed)
+            confirm_text.set_text("重新读取" if changed else "重试安装")
+            confirm.set_sensitive(True)
+            set_status(message, "deb-error")
+        else:
+            phase = "complete"
+            set_status(message, "deb-accent" if outcome == "complete" else "deb-error")
+            cancel.set_label("完成")
+            confirm.set_visible(False)
+        return False
+
+    def submit(_button):
+        nonlocal phase
+        if phase == "inspection_failed":
+            inspect()
+            return
+        if phase != "review":
+            return
+        phase = "installing"
+        dialog.set_can_close(False)
+        for button in (cancel, confirm, close):
+            button.set_sensitive(False)
+        confirm_text.set_text("正在处理…")
+        set_status("正在请求系统授权并安装软件，请等待系统返回结果。")
+
+        def worker():
+            try:
+                if reviewed != _local_deb_stamp(path):
+                    result = {"state": "file_changed", "message": "安装包已变化，请重新读取并确认。"}
+                else:
+                    result = controller.install_local_deb(path)
+            except Exception as exc:
+                result = {"state": "failed", "message": str(exc)}
+            GLib.idle_add(finished, result)
+
+        try:
+            threading.Thread(target=worker, name="ming-store-local-deb", daemon=True).start()
+        except RuntimeError:
+            finished({"state": "failed", "message": "无法启动安装任务，请重试。"})
+
+    details.connect("toggled", toggle_details)
+    cancel.connect("clicked", lambda _button: dialog.close())
+    close.connect("clicked", lambda _button: dialog.close())
+    confirm.connect("clicked", submit)
+    dialog.connect("closed", closed)
+    dialog.set_focus(cancel)
+    dialog.present(window)
+    inspect()
+    return dialog
+
+
 def _build_window(application, controller, initial_query="", local_deb=None):
     from gi.repository import Adw, Gio, GLib, Gtk
 
@@ -1531,8 +1835,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 return
             if not path:
                 return
-            button.set_sensitive(False)
             if item.get("source_id") == "wine-official":
+                button.set_sensitive(False)
                 command = (
                     "/usr/local/bin/ming-toolbox", "--install-windows", path)
                 try:
@@ -1925,57 +2229,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 if action in ("install", "update", "remove", "refresh"):
                     action_button(row, item, forced_action=action)
 
-    def render_local_deb(path, detail):
-        clear_results()
-        row = add_message(
-            "本地 DEB：" + detail["package"],
-            "%s · %s" % (detail["version"], detail["architecture"]),
-        )
-        add_message("来源说明", "这是用户选择的本地文件，不属于受信软件目录；确认来源后才会请求授权。")
-        add_message("安装说明", detail["notice"])
-        button = Gtk.Button(label="确认并安装", valign=Gtk.Align.CENTER)
-        row.add_suffix(button)
-
-        def run_local_action(_clicked):
-            button.set_sensitive(False)
-            button.set_label("等待授权")
-
-            def worker():
-                try:
-                    result = controller.install_local_deb(path)
-                except Exception as exc:
-                    result = {"ok": False, "state": "failed", "message": str(exc)}
-                GLib.idle_add(set_row_result, row, button, result)
-
-            threading.Thread(target=worker, name="ming-store-local-deb", daemon=True).start()
-
-        button.connect("clicked", run_local_action)
-
     def load_local_deb_async(path):
-        page_generation["value"] += 1
-        generation = page_generation["value"]
-        clear_results()
-        add_message("正在检查本地 DEB", "正在读取包名、版本和架构，不会直接执行该文件。", tone="loading")
-
-        def worker():
-            try:
-                detail, error = controller.local_deb_detail(path), None
-            except Exception as exc:
-                detail, error = None, str(exc)
-
-            def apply():
-                if generation != page_generation["value"]:
-                    return False
-                if error:
-                    clear_results()
-                    add_message("无法读取本地 DEB", error, tone="error")
-                else:
-                    render_local_deb(path, detail)
-                return False
-
-            GLib.idle_add(apply)
-
-        threading.Thread(target=worker, name="ming-store-deb-inspector", daemon=True).start()
+        return _present_local_deb(window, controller, path, standalone=bool(local_deb))
 
     def show_page(name):
         current_page["name"] = name
@@ -2045,7 +2300,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     window.set_content(toolbar)
     source.set_visible(True)
     if local_deb:
-        load_local_deb_async(local_deb)
+        window.connect("map", lambda _window: load_local_deb_async(local_deb)
+                       if window.get_visible_dialog() is None else None)
     else:
         sidebar.select_row(sidebar.get_row_at_index(0))
     return window
@@ -2075,9 +2331,11 @@ def run_gui(initial_query="", local_deb=None):
     if not status["ok"]:
         print(json.dumps(status, ensure_ascii=False), file=sys.stderr)
         return 2
-    from gi.repository import Adw, Gdk, Gtk
+    from gi.repository import Adw, Gdk, Gio, Gtk
 
-    application = Adw.Application(application_id=APP_ID)
+    # A file opened while the store is already running needs its own review.
+    application = (Adw.Application(application_id=APP_ID, flags=Gio.ApplicationFlags.NON_UNIQUE)
+                   if local_deb else Adw.Application(application_id=APP_ID))
 
     def activate(app):
         provider = Gtk.CssProvider()
@@ -2090,7 +2348,8 @@ def run_gui(initial_query="", local_deb=None):
             controller = StoreController()
             window = _build_window(
                 app, controller, initial_query=initial_query, local_deb=local_deb)
-            _warm_catalog(controller)
+            if not local_deb:
+                _warm_catalog(controller)
         except Exception as exc:
             window = Adw.ApplicationWindow(application=app)
             window.set_title(APP_NAME)
