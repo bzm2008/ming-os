@@ -1,0 +1,51 @@
+#!/bin/bash
+# Stage a minimal, non-release Debian userland. Never install on the host.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/../.." && pwd -P)
+if [[ $# != 1 || $1 != /* || -e $1 || -L $1 ]]; then
+    echo 'Supply a new absolute staging directory' >&2
+    exit 2
+fi
+mkdir -- "$1"
+stage=$(cd "$1" && pwd -P)
+root=$stage/root
+export PYTHONDONTWRITEBYTECODE=1
+cd "$repo"
+meson setup "$stage/build" desktop --prefix=/usr --libdir=lib -Dtests=true
+meson compile -C "$stage/build" -j 3
+meson install -C "$stage/build" --destdir "$root" --no-rebuild
+bin="$root/usr/local/bin"
+lib="$root/usr/local/lib/ming-os"
+apps="$root/usr/share/applications"
+icons="$root/usr/share/icons/hicolor/scalable/apps"
+install -d "$bin" "$lib" "$apps" "$icons"
+for tool in files store settings; do
+    install -m755 "assets/ming-$tool.py" "$bin/ming-$tool"
+done
+for module in ming-ui-tokens ming-files-model ming-store-core ming-device-control ming_sca_settings ming_argparse; do
+    install -m644 "assets/$module.py" "$lib/"
+done
+install -m755 assets/ming-settings-backend.py "$lib/ming-settings-backend"
+install -m644 assets/ming_argparse.py "$bin/"
+install -m644 assets/ming-ui-tokens.py "$bin/"
+install -m644 assets/ming_sca_settings.py "$bin/"
+install -d "$lib/ming-store-catalog"
+install -m644 assets/ming-store-catalog/*.json "$lib/ming-store-catalog/"
+entry() {
+    local id=$1 label=$2 command=$3 category=$4
+    install -m644 "assets/icons/ming-mint/$id.svg" "$icons/ming-$id.svg"
+    printf '%s\n' '[Desktop Entry]' 'Type=Application' "Name=$label" "Exec=$command" \
+      "Icon=ming-$id" 'Terminal=false' "Categories=$category;" > "$apps/ming-$id.desktop"
+}
+entry settings 设置中心 ming-settings Settings
+entry files 'Ming 文件' ming-files Utility
+entry store 应用商店 ming-store System
+entry terminal 终端 ming-term System
+desktop-file-validate "$apps"/*.desktop "$root/usr/share/xsessions/ming-session.desktop"
+for program in ming-wm ming-session ming-shell ming-term ming-lock ming-updated ming-powerd ming-oobe; do
+    test -x "$root/usr/bin/$program"
+done
+test -x "$root/usr/libexec/ming-greeter"
+test -s "$root/etc/pam.d/ming-lock"
+test -s "$root/usr/share/backgrounds/ming/terrace.png"
+meson test -C "$stage/build" --print-errorlogs --no-rebuild --num-processes 2

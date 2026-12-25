@@ -8,7 +8,7 @@
 project(
   'ming-desktop',
   'c',
-  version: '26.5.0',
+  version: '27.0.0-dev',
   license: 'GPL-3.0-or-later',
   meson_version: '>= 1.1.0',
   default_options: [
@@ -32,6 +32,8 @@ subdir('terminal')  # M4：ming-term（GTK4 + VTE 终端；与 shell 共用 <pre
 subdir('oobe')      # M5：ming-oobe（首次启动引导；shell 在 oobe.completed!=true 时拉起）
 subdir('updated')   # M6 前置：ming-updated（更新守护；session 的 COMP_UPDATED 点名要它）
 subdir('powerd')    # M6 前置：ming-powerd（电源守护；session 的 COMP_POWER 点名要它）
+
+subdir('integration')
 
 summary({
   'components built': 'wm, session, greeter, lock, shell, terminal, oobe, updated, powerd',

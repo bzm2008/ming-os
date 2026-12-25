@@ -1,0 +1,66 @@
+"""Exercise an installed Ming session on a private Debian CI X display."""
+import json
+import os
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+
+def ping(path):
+    data = b'{"type":"ping"}'
+    with socket.socket(socket.AF_UNIX) as channel:
+        channel.settimeout(1)
+        channel.connect(str(path))
+        channel.sendall(struct.pack('<I', len(data)) + data)
+        with channel.makefile('rb') as response:
+            size, = struct.unpack('<I', response.read(4))
+            if not 0 < size <= 65536:
+                raise ValueError('invalid frame')
+            return json.loads(response.read(size))['result'] == 'ok'
+
+
+def main():
+    if os.getuid() == 0 or os.environ.get('MING_DISPOSABLE_X11') != '1':
+        sys.exit('requires an isolated non-root Xvfb session')
+    target = Path(sys.argv[1]).resolve()
+    runtime = Path(os.environ['XDG_RUNTIME_DIR']) / 'ming'
+    config = Path.home() / '.config/ming'
+    config.mkdir(parents=True, exist_ok=True)
+    with (config / 'settings.json').open('x') as f:
+        json.dump({'oobe': {'completed': True}}, f)
+    proc = subprocess.Popen(['ming-session'])
+    try:
+        until = time.monotonic() + 50
+        while time.monotonic() < until:
+            if proc.poll() is not None:
+                raise RuntimeError(f'session exited {proc.returncode}')
+            try:
+                if all(ping(runtime / (name + '.sock')) for name in
+                       ('session', 'shell', 'notifications')):
+                    break
+            except (OSError, struct.error):
+                pass
+            time.sleep(.5)
+        else:
+            raise RuntimeError('session or shell IPC not ready')
+        time.sleep(3)
+        prop = subprocess.check_output(['xprop', '-root', '_NET_SUPPORTING_WM_CHECK'], text=True)
+        if 'window id # 0x' not in prop or prop.strip().endswith(' 0x0'):
+            raise RuntimeError(prop)
+        tree = subprocess.check_output(['xwininfo', '-root', '-tree'], text=True)
+        (target / 'windows.txt').write_text(tree)
+        subprocess.run(['import', '-window', 'root', str(target / 'desktop.png')], check=True)
+        if proc.poll() is not None or not ping(runtime / 'shell.sock'):
+            raise RuntimeError('shell stopped during screenshot')
+        print('Ming desktop: active session, shell, notifications, X11 WM', prop)
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait(timeout=30)
+
+
+if __name__ == '__main__':
+    main()
