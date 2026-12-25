@@ -117,7 +117,9 @@ class NativeSessionClient:
                 return False, "无法生成确认凭证，操作已取消。"
             request["token"] = token
         try:
-            reply = _exchange(request, 1.5)
+            # logind has a 4 s reply budget. Allow time for the session's
+            # snapshot and IPC tick before classifying the result as unknown.
+            reply = _exchange(request, 6.0 if method in ("Reboot", "Shutdown") else 1.5)
         except (OSError, ValueError, struct.error, RecursionError):
             return False, _UNCERTAIN
         if reply == {"result": "ok"}:

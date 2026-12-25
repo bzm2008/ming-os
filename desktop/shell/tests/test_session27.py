@@ -106,6 +106,17 @@ class NativeSessionTests(unittest.TestCase):
                 expected = ('{"type":"%s","token":"%s"}' % (key, entry.name)).encode()
                 self.assertEqual([struct.pack("=I", len(expected)) + expected], action.sent)
 
+    def test_power_reply_budget_covers_logind_and_never_retries(self):
+        for method in ("Shutdown", "Reboot"):
+            issue = Mock(return_value=("token", ""))
+            with patch.object(native, "_exchange", side_effect=[status(), TimeoutError()]) as send:
+                ok, detail = self.session.dispatch(method, issue)
+            self.assertFalse(ok)
+            self.assertIn("未知", detail)
+            self.assertEqual(send.call_count, 2)
+            self.assertGreater(send.call_args.args[1], 4)
+            issue.assert_called_once_with()
+
     def test_denial_timeout_and_bad_ack_are_not_retried_or_logged_verbatim(self):
         for error in ({"result": "error", "error": "os.ming.Error.NotAuthorized", "message": "private"},
                       {"result": "ok", "unexpected": True}, {"unknown": True}, TimeoutError()):

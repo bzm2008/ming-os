@@ -86,4 +86,9 @@ bool ming_probe_ready_ex(ming_component comp, ming_child *child,
  * pgid 不可用（0 / 与 pid 不一致）时退化为单 pid 信号 —— 绝不用 kill(-1)。 */
 void ming_stop_child(ming_child *child, unsigned grace_ms);
 
+/* 按列表顺序通知所有组件退出，再并行等待同一个宽限期。
+ * children 是调用方提供的临时队列，每项必须是独立的运行中子进程。
+ * 完成清理的槽位会置为 NULL。 */
+void ming_stop_children(ming_child **children, size_t count, unsigned grace_ms);
+
 #endif /* MING_SESSION_PROC_H */

@@ -23,6 +23,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest.mock import Mock, patch
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _PKG_ROOT = os.path.dirname(_HERE)          # desktop/shell
@@ -522,6 +523,30 @@ class PowerMenuTest(unittest.TestCase):
             bar._menu_buttons[key].click()
             bar._confirm_ok_button.click()
             self.assertEqual(session.calls[-1], (method, "tok-%s" % key))
+
+    def test_native_power_waits_off_main_thread_and_dispatches_only_once(self):
+        bar = self.make_bar()
+        bar.refresh_status(battery=True, session=True)
+        bar.collector.session = collect_mod.NativeSessionClient()
+        bar.collector.dispatch = Mock(return_value=(False, "请求被拒绝"))
+        with patch.object(self.panel_mod.threading, "Thread") as worker, \
+                patch.object(self.panel_mod.GLib, "idle_add", create=True) as idle:
+            bar._menu_buttons["reboot"].click()
+            worker.assert_not_called()
+            bar._confirm_ok_button.click()
+            bar._confirm_ok_button.click()
+            bar._menu_buttons["shutdown"].click()
+            worker.return_value.start.assert_called_once_with()
+            self.assertFalse(bar._menu_box.sensitive)
+            bar.collector.dispatch.assert_not_called()
+            params = worker.call_args.kwargs
+            params["target"](*params["args"])
+            bar.collector.dispatch.assert_called_once_with("reboot")
+            self.assertFalse(bar._menu_box.sensitive)
+            callback, *args = idle.call_args.args
+            self.assertFalse(callback(*args))
+            self.assertTrue(bar._menu_box.sensitive)
+            self.assertEqual(bar._reason_label.text, "请求被拒绝")
 
     def test_confirm_cancel_does_not_call(self):
         session = SpySession()

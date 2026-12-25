@@ -269,6 +269,17 @@ class Status(panel.TopBar):
     def open_power(self, key=None):
         self.power.show(key)
 
+    def _set_power_busy(self, busy):
+        super()._set_power_busy(busy)
+        # 确认后关闭面板不能撤回已经提交的请求。
+        self.power.cancel.set_label("关闭面板" if busy else "取消")
+
+    def _power_finished(self, key, ok, detail):
+        super()._power_finished(key, ok, detail)
+        if ok and not self.stopped:
+            self.close_power()
+        return False
+
     def close_power(self):
         self.power.close()
 

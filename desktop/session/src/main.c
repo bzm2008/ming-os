@@ -54,9 +54,7 @@
 #define MING_SESSION_LOG_DIR  "%s/.local/state/ming"
 #define MING_SESSION_LOG_FILE "session.log"
 #define MING_SESSION_STOP_GRACE_MS 5000  /* 契约 2.6：TERM 后 5s 再 KILL */
-/* 关机/重启前的组件停止窗口比常规重启短：动作在 IPC 服务里同步执行，
- * 不能让一次 Shutdown 请求把方法面阻塞几十秒。超时的组件由
- * ming_stop_child 升级为 SIGKILL。 */
+/* 注销在 IPC 服务里同步执行，保留原有的较短宽限期。 */
 #define MING_SESSION_POWER_STOP_GRACE_MS 2000
 
 /* P1-2：IPC socket 与所在目录的权限。会话 IPC 只服务本用户（以及 root 的
@@ -1668,7 +1666,7 @@ static void supervise_once(void)
  * 决定（纯逻辑、可单测）：**先** stop_all_children，**再** 置退出标志。
  * 以前这里只置 g_shutdown_requested = 1，子进程（WM/shell/lock/greeter…）
  * 全变孤儿继续跑 → 下次登录撞 EXIT_ALREADY_WM。 */
-static void stop_all_children(const char *why);   /* 定义在电源一节 */
+static void stop_all_children(const char *why, unsigned grace_ms);   /* 定义在电源一节 */
 static int logind_call(const char *method, int *exit_code_out);
 /* B22：do_lock() 现在返回成败 —— 合盖路径必须能判断"锁屏到底起没起来"，
  * 起不来就不能静默（要走 D13 兜底并记 event=lid-lock-failed）。
@@ -1679,7 +1677,7 @@ static int lock_fallback_loginctl(void);          /* D13 兜底，定义在 do_l
 static void logout_stop_children(void *ud)
 {
     (void)ud;
-    stop_all_children("SIGTERM before logout");
+    stop_all_children("SIGTERM before logout", MING_SESSION_POWER_STOP_GRACE_MS);
 }
 
 static void logout_request_exit(void *ud)
@@ -2007,22 +2005,23 @@ static int logind_call(const char *method, int *exit_code_out)
     return (WIFEXITED(st) && rc == 0) ? 0 : -1;
 }
 
-static void stop_all_children(const char *why)
+static void stop_all_children(const char *why, unsigned grace_ms)
 {
     const ming_component_spec *table = ming_component_table(NULL);
+    ming_child *queue[COMP_COUNT + 1];
+    size_t count = 0;
     for (int i = COMP_COUNT - 1; i >= 0; i--) {
         if (!g_children[i].running)
             continue;
         log_event("stop", table[i].name, why, 0, g_children[i].sup.restart_count);
-        ming_stop_child(&g_children[i], MING_SESSION_POWER_STOP_GRACE_MS);
+        queue[count++] = &g_children[i];
     }
     if (g_lock_child.running) {
         log_event("stop", "lock", why, 0, 0);
-        ming_stop_child(&g_lock_child, MING_SESSION_POWER_STOP_GRACE_MS);
+        queue[count++] = &g_lock_child;
     }
+    ming_stop_children(queue, count, grace_ms);
     reap_all_orphans();
-    /* 关机/重启把锁屏也停了：状态位跟着复位（本进程随后就退，但 GetStatus
-     * 在 poweroff 落地前的窗口里仍可能被问到，不能报 locked:true）。 */
     sync_locked_state("lock stopped by stop_all_children");
 }
 
@@ -3605,6 +3604,9 @@ int main(void)
         supervise_once();
         for (int i = 0; i < 100 && !g_shutdown_requested; i++) {
             ipc_serve_once();
+            /* 已回复退出请求，跳过本轮锁屏、硬件电源键和定时快照。 */
+            if (g_shutdown_requested)
+                break;
             restart_due_tick();
             /* 每个 IPC tick 都回收一次：子进程随时可能死，不能等下一轮
              * 监督（10s）才收，否则 ps 里会堆 <defunct>。 */
@@ -3634,20 +3636,7 @@ int main(void)
         restore_save(ming_restore_reason_for(MING_RESTORE_TRIGGER_SIGTERM),
                      "session exit");
     log_event("shutdown", "session", "stopping children", 0, 0);
-    const ming_component_spec *table = ming_component_table(NULL);
-    for (int i = COMP_COUNT - 1; i >= 0; i--) {
-        if (g_children[i].running) {
-            log_event("stop", table[i].name, "SIGTERM", 0, 0);
-            ming_stop_child(&g_children[i], MING_SESSION_STOP_GRACE_MS);
-        }
-    }
-    if (g_lock_child.running) {
-        log_event("stop", "lock", "SIGTERM", 0, 0);
-        ming_stop_child(&g_lock_child, MING_SESSION_STOP_GRACE_MS);
-    }
-    /* 最后清一次孤儿：任何残留子进程都必须被回收（不许留 <defunct>）。 */
-    reap_all_orphans();
-    sync_locked_state("lock stopped by session shutdown");
+    stop_all_children("SIGTERM", MING_SESSION_STOP_GRACE_MS);
     /* 空闲引擎收尾：DPMS 交还 On + 背光还原。必须在 log 关闭之前做，
      * 这样失败原因能进日志。 */
     idle_shutdown();

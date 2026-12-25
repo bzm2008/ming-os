@@ -32,6 +32,7 @@
 #   - 托盘：StatusNotifierItem 宿主（状态区现在是网络/音量/电池/电源四项）
 #   - 工作区/窗口标题：读 _NET_CURRENT_DESKTOP / _NET_ACTIVE_WINDOW（左区占位）
 #   - 网络/音量改用 D-Bus 信号推送（现在是最低频轮询，见 status_collect 文件头）
+import threading
 import time
 
 import gi
@@ -156,6 +157,7 @@ class TopBar:
         self._reason_label = None
         self._menu_buttons = {}
         self._pending_item = None
+        self._power_busy = False
         # 采集节奏（互不相同的三个定时器，见 status_collect 的频率常量）。
         self._status_timers = []
         # 上一次快照：**只在变化时**才碰控件（status_model.changed_slots）。
@@ -474,6 +476,8 @@ class TopBar:
 
     def _on_menu_clicked(self, key):
         """点菜单项：置灰 → 只显示原因；需确认 → 进确认页；否则直接执行。"""
+        if self._power_busy:
+            return False
         item = status_mod.menu_item(self._snapshot.menu
                                     if self._snapshot else (), key)
         if item is None:
@@ -490,6 +494,18 @@ class TopBar:
 
     def dispatch_menu(self, key):
         """真正执行一项（路由到 Session1）。返回成功与否。"""
+        if self._power_busy:
+            return False
+        if (key in ("reboot", "shutdown") and
+                isinstance(getattr(self.collector, "session", None), collect_mod.NativeSessionClient)):
+            # 只把原生 socket 请求移出 GTK 线程。发出后不重试，所有界面更新回主线程。
+            self._set_power_busy(True)
+            self.show_reason("正在等待系统确认，请稍候…")
+            try:
+                threading.Thread(target=self._send_power, args=(key,), daemon=True).start()
+            except RuntimeError:
+                self._power_finished(key, False, "无法提交请求。")
+            return False  # 仅收到成功回执后才关闭面板
         try:
             ok, detail = self.collector.dispatch(key)
         except Exception as exc:                 # noqa: BLE001 - 外壳不能崩
@@ -503,6 +519,27 @@ class TopBar:
         else:
             self.show_reason(detail or "执行失败")
         return bool(ok)
+
+    def _set_power_busy(self, busy):
+        self._power_busy = busy
+        self._menu_box.set_sensitive(not busy)
+
+    def _send_power(self, key):
+        try:
+            ok, detail = self.collector.dispatch(key)
+        except Exception:                       # 异常可能发生在请求发出后
+            ok, detail = False, "操作结果未知，请先检查系统状态，避免重复操作。"
+        GLib.idle_add(self._power_finished, key, ok, detail)
+
+    def _power_finished(self, key, ok, detail):
+        _log("power-menu: %s -> %s" % (key, "ok" if ok else "failed"))
+        if getattr(self, "stopped", False):
+            return False
+        self._set_power_busy(False)
+        self.show_reason("" if ok else detail or "执行失败")
+        if ok and self._popover is not None:
+            self._popover.popdown()
+        return False
 
     def show_reason(self, text):
         """在菜单顶部显示一行原因（空字符串 = 隐藏）。返回是否显示。"""
@@ -548,7 +585,7 @@ class TopBar:
                 item.label, item.reason or "现在不能执行")
             button.set_tooltip_text(tip)
         disabled = [item for item in items or () if not item.enabled]
-        if disabled and self._snapshot is not None:
+        if disabled and self._snapshot is not None and not self._power_busy:
             # 六项全灰时把原因顶到菜单上方（例如 Session1 不可达）。
             # 只有一项灰时不打扰用户：tooltip 已经说清楚了。
             if len(disabled) == len(tuple(items or ())):
@@ -588,7 +625,8 @@ class TopBar:
         return True
 
     def _on_session_tick(self):
-        self.refresh_status(session=True)
+        if not self._power_busy:
+            self.refresh_status(session=True)
         return True
 
     def refresh_status(self, battery=False, session=False):

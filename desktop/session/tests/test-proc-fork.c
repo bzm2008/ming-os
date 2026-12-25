@@ -23,6 +23,7 @@
  * 状态：P0 修复（ming-session 从未成功拉起任何子进程）
  */
 #include <setjmp.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -156,6 +157,46 @@ static void test_child_is_its_own_process_group(void **state)
     (void)ming_reap(&child);
 }
 
+/* 第一个组件收到 TERM 后，要等第二个组件也收到 TERM 才能正常退出。
+ * 串行等待会耗尽第一个组件的宽限期。用管道同步，避免依赖毫秒计时。 */
+static void test_shutdown_signals_all_before_waiting(void **state)
+{
+    (void)state;
+    sigset_t term, previous;
+    sigemptyset(&term);
+    sigaddset(&term, SIGTERM);
+    int channel[2];
+    assert_int_equal(pipe(channel), 0);
+    assert_int_equal(sigprocmask(SIG_BLOCK, &term, &previous), 0);
+    ming_child children[2] = {0};
+    for (int i = 0; i < 2; i++) {
+        pid_t pid = fork();
+        if (pid == 0) {
+            alarm(5);
+            int sig;
+            if (sigwait(&term, &sig) || sig != SIGTERM)
+                _exit(1);
+            char byte = 'x';
+            if (i == 0)
+                _exit(read(channel[0], &byte, 1) == 1 ? 0 : 2);
+            _exit(write(channel[1], &byte, 1) == 1 ? 0 : 3);
+        }
+        assert_true(pid > 0);
+        children[i].pid = pid;
+        children[i].running = true;
+    }
+    assert_int_equal(sigprocmask(SIG_SETMASK, &previous, NULL), 0);
+    close(channel[0]);
+    close(channel[1]);
+    ming_child *queue[] = {&children[0], &children[1]};
+    ming_stop_children(queue, 2, 1500);
+    for (int i = 0; i < 2; i++) {
+        assert_false(children[i].running);
+        assert_true(children[i].has_exit);
+        assert_int_equal(children[i].last_exit, 0);
+    }
+}
+
 /* exec 失败必须是 127，不能是 125。
  * 这两个码混起来会让人误判"父死子亡逻辑有问题"，实际是路径写错。 */
 static void test_exec_failure_is_127_not_125(void **state)
@@ -267,6 +308,7 @@ int main(void)
         cmocka_unit_test(test_child_reaches_exec_and_exits_zero),
         cmocka_unit_test(test_child_actually_runs_its_program),
         cmocka_unit_test(test_child_is_its_own_process_group),
+        cmocka_unit_test(test_shutdown_signals_all_before_waiting),
         cmocka_unit_test(test_exec_failure_is_127_not_125),
         cmocka_unit_test(test_parent_gone_detector_still_discriminates),
         cmocka_unit_test(test_the_two_values_that_matter),
