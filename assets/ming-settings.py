@@ -2380,14 +2380,15 @@ class MingSettings(Adw.ApplicationWindow):
                 return False
             if self.network_page.get_root() is not self:
                 return False
-            if not isinstance(snapshot, dict):
+            required = {"title", "detail", "present", "available"}
+            if not isinstance(snapshot, dict) or not required <= snapshot.keys():
                 snapshot = None
             self.wifi_diagnostic = snapshot or {
                 "state": "no_hardware", "present": False, "available": False,
                 "title": "无线网络检测失败", "detail": error or "未知错误"}
             if self.wifi_diagnostic.get("firmware_policy") == "unredistributable_b43":
                 if self.wifi_diagnostic.get("state") == "firmware_external_required":
-                    pass
+                    self.wifi_diagnostic["action"] = "show_b43_help"
                 self.wifi_diagnostic["title"] = "Broadcom b43 需要兼容说明"
                 self.wifi_diagnostic["detail"] = (
                     self.wifi_diagnostic.get("detail") or
@@ -2407,7 +2408,8 @@ class MingSettings(Adw.ApplicationWindow):
             self.wifi_repair_btn.set_visible(
                 self.wifi_diagnostic.get("firmware_policy") != "unredistributable_b43")
             available = self.wifi_diagnostic["available"] and radio != "disabled"
-            self.wifi_rows.set_sensitive(available)
+            # Keep cancel reachable if a hardware refresh fails mid-edit.
+            self.wifi_rows.set_sensitive(available or self.wifi_editor is not None)
             self.wifi_scan_btn.set_sensitive(
                 available or
                 self.wifi_diagnostic.get("action") in {"compatibility_help", "show_b43_help"})
@@ -2586,8 +2588,10 @@ class MingSettings(Adw.ApplicationWindow):
                 snapshot = {"ok": False, "error": task_error or "无法扫描无线网络。"}
             records = snapshot.get("networks")
             fields = {"ssid", "network_id", "ifname", "signal", "band", "channel", "security", "bssid"}
-            networks = [item for item in records if isinstance(item, dict) and fields <= item.keys()
-                        ] if isinstance(records, list) else []
+            if not isinstance(records, list):
+                records = []
+            networks = [item for item in records
+                        if isinstance(item, dict) and fields <= item.keys()]
             self.clear_wifi_rows()
             self.wifi_list_state_row = None
             if not networks:
@@ -2702,7 +2706,8 @@ class MingSettings(Adw.ApplicationWindow):
             except Exception as exc:
                 self.wifi_connect_busy = False
                 if self.wifi_editor:
-                    restore_button()
+                    _btn.set_sensitive(True)
+                    _btn.set_label("收起")
                     self.wifi_editor.show_error("无法开始无线连接，请重试。")
                     write_wifi_connect_event("ui_failure", network, "E_WIFI_ASYNC_START", type(exc).__name__)
                 else:
@@ -2786,12 +2791,13 @@ class MingSettings(Adw.ApplicationWindow):
             fail(
                 "E_WIFI_DIALOG_CREATE",
                 "无法显示无线密码输入框，可点击“打开网络设置”或“重新扫描”后重试。",
-                "%s: %s" % (type(exc).__name__, exc))
+                type(exc).__name__)
             return False
 
         def on_resp(_dialog, response):
             self.wifi_connect_dialog = None
             if response != "ok":
+                entry.set_text("")
                 write_wifi_connect_event("cancelled", network)
                 restore_button()
                 return
@@ -2803,6 +2809,9 @@ class MingSettings(Adw.ApplicationWindow):
                         "E_WIFI_PASSWORD_EMPTY",
                         "该无线网络需要密码，请输入密码后再连接。")
                     return
+                if len(secret) > 256 or any(c in secret for c in ("\r", "\n", "\0")):
+                    fail("E_WIFI_PASSWORD_INVALID", "密码过长或含有换行符，请检查后重试。")
+                    return
                 start_connect(secret)
             except Exception as exc:
                 try:
@@ -2812,7 +2821,7 @@ class MingSettings(Adw.ApplicationWindow):
                 fail(
                     "E_WIFI_RESPONSE",
                     "无法开始无线连接，请重新扫描后再试。",
-                    "%s: %s" % (type(exc).__name__, exc))
+                    type(exc).__name__)
 
         try:
             dlg.connect("response", on_resp)
@@ -2827,7 +2836,7 @@ class MingSettings(Adw.ApplicationWindow):
             fail(
                 "E_WIFI_DIALOG_PRESENT",
                 "无法显示无线密码输入框，可点击“打开网络设置”或“重新扫描”后重试。",
-                "%s: %s" % (type(exc).__name__, exc))
+                type(exc).__name__)
             return False
         return True
 
@@ -2853,7 +2862,7 @@ class MingSettings(Adw.ApplicationWindow):
             window.present()
             self.wifi_recovery_dialog = window
         except Exception as exc:
-            write_wifi_connect_event("recovery_dialog_failure", network, "E_WIFI_RECOVERY_DIALOG", str(exc))
+            write_wifi_connect_event("recovery_dialog_failure", network, "E_WIFI_RECOVERY_DIALOG", type(exc).__name__)
 
     def open_network_manager(self):
         for command in (("nm-connection-editor",),

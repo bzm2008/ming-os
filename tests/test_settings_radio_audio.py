@@ -571,6 +571,58 @@ class SettingsAsyncBehaviorTests(unittest.TestCase):
         }
         return connect, window, button, network, dialogs, entries, events, jobs
 
+    def test_wifi_inline_submission_is_bound_to_scan_id_and_retry_survives_late_scan(self):
+        connect, window, button, network, dialogs, entries, events, jobs = self._wifi_connect_fixture()
+        scans = []
+        errors = []
+
+        def inline(button, entry, submit, cancel):
+            entry.connect("activate", submit)
+            return types.SimpleNamespace(
+                button=button, entry=entry, cancel=cancel, row=object(),
+                header=types.SimpleNamespace(get_index=lambda: 0, add_css_class=lambda _name: None,
+                                             remove_css_class=lambda _name: None),
+                set_busy=lambda busy: None, show_error=errors.append)
+
+        window.wifi_rows = types.SimpleNamespace(insert=lambda row, index: None, remove=lambda row: None)
+        window.network_page = Page(window)
+        window.wifi_probe_state = generation_state_type()()
+        window.wifi_scan_btn = Recorder()
+        window.wifi_diagnostic = {}
+        window.close_wifi_editor = types.MethodType(
+            executable_function("close_wifi_editor", {}, "MingSettings"), window)
+        button.grab_focus = lambda: True
+        namespace = connect.__globals__
+        namespace.update(WifiPasswordEditor=inline, re=re, wifi_scan_snapshot=object(),
+                         run_task_async=lambda task, done: scans.append(done))
+        window.on_wifi_scan = types.MethodType(
+            executable_function("on_wifi_scan", namespace, "MingSettings"), window)
+        window.apply_wifi_connect_result = types.MethodType(
+            executable_function("apply_wifi_connect_result", namespace, "MingSettings"), window)
+        window.on_wifi_scan(None)
+        connect(window, button, network)
+        self.assertFalse(dialogs)
+        entry = entries[0]
+        scans.pop()({"ok": True, "networks": []}, None)
+        self.assertIs(window.wifi_editor.entry, entry)
+        self.assertEqual("super-secret", entry.text)
+        entry.activate_handler(entry)
+        entry.activate_handler(entry)
+        self.assertEqual(1, len(jobs))
+        command, secret, _, done = jobs.pop()
+        self.assertEqual("super-secret\n", secret)
+        self.assertEqual("", entry.text)
+        self.assertIn(network["network_id"], command)
+        self.assertNotIn("super-secret", repr(command))
+        done(1, json.dumps({"ok": False, "reason_text": "认证失败"}), "super-secret")
+        self.assertIn("认证失败", errors)
+        entry.set_text("retry")
+        entry.activate_handler(entry)
+        jobs.pop()[-1](0, json.dumps(dict(network, ok=True, state="connected")), "")
+        self.assertIsNone(window.wifi_editor)
+        self.assertEqual(1, len(scans))
+        self.assertNotIn("super-secret", repr((events, window.toasts)))
+
     def test_wifi_connect_missing_scan_fields_is_visible_and_logged(self):
         connect, window, button, network, _dialogs, _entries, events, jobs = \
             self._wifi_connect_fixture()
