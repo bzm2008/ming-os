@@ -294,6 +294,8 @@ static bool load_auto_login(void)
     return true;
 }
 
+static void do_login(void)
+{
     if (g_app.started)
         return;
 

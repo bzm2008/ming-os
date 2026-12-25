@@ -1,3 +1,6 @@
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
+#endif
 /* 职责：ming_spawn 的**真 fork** 回归测试（cmocka）。
  *
  * 为什么需要这一份：`desktop/session/src/session-proc.c` 的父死子亡竞态复核

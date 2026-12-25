@@ -830,7 +830,7 @@ static int restore_launch_app(const char *app_id, const char *title)
             p = colon + 1;
         }
         for (size_t i = 0; i < nd && ncand < 6; i++)
-            snprintf(candidates[ncand++], 600, "%s/applications/%s", dirs[i], fname);
+            snprintf(candidates[ncand++], 600, "%.255s/applications/%s", dirs[i], fname);
     }
 
     for (size_t i = 0; i < ncand; i++) {

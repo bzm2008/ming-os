@@ -1,3 +1,6 @@
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
+#endif
 /* 职责：会话内调用方识别（契约 §0.5 allowed-peers）的单元测试。
  *       被测对象是 session-peers.c：集合增删、序列化/解析、uid+pid 双条件
  *       判定，以及 allowed-peers 文件的原子写/读/删除。

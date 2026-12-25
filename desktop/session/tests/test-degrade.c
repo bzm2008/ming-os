@@ -1,3 +1,6 @@
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
+#endif
 /* 职责：cmocka 单测 —— session-degrade.c 的**纯逻辑**（崩溃计数与"连续 3 次
  *       → D1"的窗口期 / 降级态的设置·到期·重试·清除 / degraded.json 的
  *       序列化与原子写）。**不依赖真进程、不依赖 X server**。
