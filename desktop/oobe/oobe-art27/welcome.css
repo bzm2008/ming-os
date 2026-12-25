@@ -1,0 +1,50 @@
+window.welcome27 {
+    background: #86ab99; color: #1c3533;
+    font-family: "Noto Sans CJK SC", sans-serif; font-size: 15px;
+}
+.welcome27 .veil { background: rgba(5,50,46,.17); }
+.welcome27 .card {
+    background: #fff; border-radius: 32px;
+    box-shadow: 0 25px 70px rgba(3,47,48,.27);
+}
+.welcome27 .landscape {
+    background-color: #bbdfcc;
+    background-size: cover;
+    background-position: 66% 47%;
+    border-radius: 32px 0 0 32px;
+}
+.welcome27 .brand { font-size: 21px; font-weight: 600; margin: 38px; }
+.welcome27 .stage-title { color: #087358; font-weight: 600; margin-right: 8px; }
+.welcome27 .dot { min-width: 7px; min-height: 7px; background: #d5e6df; border-radius: 9px; }
+.welcome27 .dot.current { min-width: 25px; background: #0c8567; }
+.welcome27 .title { margin-top: 15px; font-size: 34px; font-weight: 600; letter-spacing: -1px; }
+.welcome27 .oobe-body { font-size: 16px; color: #526d66; margin: 10px 0 24px; }
+.welcome27 button {
+    min-height: 42px; border: none; box-shadow: none; text-shadow: none;
+    border-radius: 12px; padding: 3px 12px; background: transparent;
+    font-weight: 500; color: #087358;
+}
+.welcome27 button:hover { background: #e5f3ee; }
+.welcome27 button:focus-visible, .welcome27 checkbutton:focus-visible {
+    outline: 2px solid #09826a; outline-offset: 1px;
+}
+.welcome27 button.primary {
+    background: #087358; color: white; padding: 4px 28px; font-weight: 600;
+}
+.welcome27 button.primary:hover { background: #065e49; }
+.welcome27 button.preview {
+    color: #1c3533; border-radius: 0; padding: 15px 0; font-size: 16px;
+}
+.welcome27 button.divided { border-top: 1px solid #e5eeeb; }
+.welcome27 .tile { padding: 13px; background: #e1f4ec; border-radius: 15px; }
+.welcome27 .description { font-size: 15px; color: #5c726c; font-weight: 400; }
+.welcome27 .note { color: #59716b; font-size: 14px; font-weight: 400; }
+.welcome27 .links button { min-height: 28px; padding: 0 4px; }
+.welcome27 .oobe-hint { color: #9e4223; font-size: 14px; }
+.welcome27 checkbutton { padding: 6px 8px; }
+.welcome27 checkbutton:checked { background: #e1f4ec; color: #087358; border-radius: 10px; }
+.welcome27.compact .title { font-size: 29px; }
+.welcome27.compact .oobe-body { font-size: 15px; margin: 8px 0 14px; }
+.welcome27.compact button.preview { padding: 12px 0; }
+.welcome27.compact .description { font-size: 14px; }
+.welcome27.compact .brand { margin: 28px; }

@@ -124,6 +124,8 @@ def next_step(settings, progress=None):
 
     这也是"中断续做"的唯一入口 —— UI 启动时先调它决定从哪一屏开始。
     """
+    if is_completed(settings):
+        return STEP_DONE
     oobe = _oobe_section(settings)
 
     if not _truthy_string(oobe.get("language")):

@@ -45,6 +45,8 @@ install_data(
   install_mode: 'rw-r--r--',
 )
 
+install_subdir('oobe-art27', install_dir: ming_oobe_libdir)
+
 # 依赖可见性检查：**构建期**给出可读提示，而不是等用户第一次开机时黑屏。
 # 不阻塞构建（构建机可能只编 C 组件）。
 python_gtk4 = run_command(
@@ -73,7 +75,7 @@ test(
 )
 
 summary({
-  'ming-oobe': 'M5-1: step machine + resumable + close-blocked',
+  'ming-oobe': 'Ming 27: offline welcome + resumable + skip',
   'entry': get_option('bindir') / 'ming-oobe',
   'python modules': ming_oobe_libdir / 'ming_oobe.py' + ', oobe_model.py',
   'pygobject gtk4': python_gtk4.returncode() == 0 ? 'ok' : 'MISSING (see warning above)',

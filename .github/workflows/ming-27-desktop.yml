@@ -2,6 +2,7 @@ name: Ming 27 Debian desktop lab
 on:
   push:
     branches: [codex/ming-os-27-dev]
+    paths-ignore: ['tools/vm27/**', 'tools/iso27/**', '.github/workflows/ming-27-vm.yml', '.github/workflows/ming-27-iso.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -60,6 +61,13 @@ jobs:
               GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none PYTHONDONTWRITEBYTECODE=1 \
               xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- python3 -m pytest -q -rs -p no:cacheprovider "$test"
           done
+      - name: Verify welcome on first login
+        if: always()
+        run: |
+          runuser -u mingci -- env HOME=/home/mingci XDG_RUNTIME_DIR=/home/mingci/runtime \
+            MING_UI_EVIDENCE_DIR=/home/mingci/evidence MING_OOBE_BIN=/usr/bin/ming-oobe \
+            GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
+            xvfb-run -a -s '-screen 0 1024x768x24' dbus-run-session -- python3 desktop/oobe/tests/native27.py
       - name: Meson native tests
         if: always()
         run: meson test -C /tmp/ming-stage/build --print-errorlogs --no-rebuild --num-processes 2

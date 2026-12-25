@@ -40,7 +40,8 @@ entry() {
       "Icon=ming-$id" 'Terminal=false' "Categories=$category;" > "$apps/ming-$id.desktop"
 }
 entry settings 设置中心 ming-settings Settings
-entry files 'Ming 文件' ming-files Utility
+entry files 'Ming 文件' 'ming-files %u' Utility
+printf 'MimeType=inode/directory;\n' >> "$apps/ming-files.desktop"
 entry store 应用商店 ming-store System
 entry terminal 终端 ming-term System
 desktop-file-validate "$apps"/*.desktop "$root/usr/share/xsessions/ming-session.desktop"
