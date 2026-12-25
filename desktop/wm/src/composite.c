@@ -461,7 +461,7 @@ typedef struct comp_client {
      * 所以这里只控制绘制循环要不要 composite 它，X 侧的映射状态一概不动。
      *
      * 为什么不用"把离屏 picture 的 alpha 设成 0"：root 的 pictformat 由
-     * query_root_pictformat() 按 screen->root_depth 取第一种 DIRECT 格式，
+     * visual_format() 按根窗口 visual 查得，
      * 24 位屏上**没有 alpha 通道**；XRender 在无 alpha 的目标上按 PictOpOver
      * 约定把源 alpha 当 1.0 处理，"alpha=0 即不可见"根本不成立。
      * 跳过绘制既确定正确，又省掉一次全屏混合（2GB 机器上正是要省的）。 */
@@ -538,32 +538,51 @@ static void composite_refresh_draw_order(comp_state_t *st);
 
 /* ---------------------------------------------------------------- 扩展探测 */
 
-static bool query_root_pictformat(xcb_connection_t *c, xcb_screen_t *screen,
-                                  xcb_render_pictformat_t *out)
+/* X11 desktops and GTK popovers commonly use a depth-32 ARGB visual
+ * over a depth-24 root. Render rejects a picture with the root format on
+ * such a pixmap. Resolve the exact visual, including its channel masks. */
+static bool visual_format(xcb_connection_t *c, xcb_visualid_t visual,
+                          xcb_render_pictformat_t *out)
 {
-    xcb_render_query_pict_formats_cookie_t ck;
-    xcb_render_query_pict_formats_reply_t *rep;
-    bool ok = false;
-
-    ck = xcb_render_query_pict_formats(c);
-    rep = xcb_render_query_pict_formats_reply(c, ck, NULL);
-    if (rep == NULL) {
+    xcb_render_query_pict_formats_reply_t *formats =
+        xcb_render_query_pict_formats_reply(c, xcb_render_query_pict_formats(c), NULL);
+    if (!formats)
         return false;
-    }
-    {
-        xcb_render_pictforminfo_iterator_t it =
-            xcb_render_query_pict_formats_formats_iterator(rep);
-        for (; it.rem > 0; xcb_render_pictforminfo_next(&it)) {
-            if (it.data->type == XCB_RENDER_PICT_TYPE_DIRECT
-                && it.data->depth == screen->root_depth) {
-                *out = it.data->id;
-                ok = true;
-                break;
+    xcb_render_pictscreen_iterator_t screens =
+        xcb_render_query_pict_formats_screens_iterator(formats);
+    for (; screens.rem; xcb_render_pictscreen_next(&screens)) {
+        xcb_render_pictdepth_iterator_t depths = xcb_render_pictscreen_depths_iterator(screens.data);
+        for (; depths.rem; xcb_render_pictdepth_next(&depths)) {
+            xcb_render_pictvisual_iterator_t visuals = xcb_render_pictdepth_visuals_iterator(depths.data);
+            for (; visuals.rem; xcb_render_pictvisual_next(&visuals)) {
+                if (visuals.data->visual == visual) {
+                    *out = visuals.data->format;
+                    free(formats);
+                    return true;
+                }
             }
         }
     }
-    free(rep);
-    return ok;
+    free(formats);
+    return false;
+}
+
+static xcb_render_picture_t window_picture(xcb_connection_t *c, xcb_visualid_t visual,
+                                            xcb_pixmap_t pixmap)
+{
+    xcb_render_pictformat_t format;
+    if (!visual_format(c, visual, &format))
+        return XCB_NONE;
+    xcb_render_picture_t picture = xcb_generate_id(c);
+    xcb_generic_error_t *err = xcb_request_check(c,
+        xcb_render_create_picture_checked(c, picture, pixmap, format, 0u, NULL));
+    if (err) {
+        fprintf(stderr, "[ming-wm] XRender picture failed: visual=%u error=%u\n",
+                visual, err->error_code);
+        free(err);
+        return XCB_NONE;
+    }
+    return picture;
 }
 
 /* ---------------------------------------------------------------------------
@@ -912,6 +931,7 @@ static void composite_aux_update(comp_state_t *st, comp_aux_t *ax)
         ax->drawable = false;
         return;             /* InputOnly 不占像素；unmapped 无内容可取 */
     }
+    xcb_visualid_t visual = arep->visual;
     free(arep);
     gck = xcb_get_geometry(st->c, ax->win);
     grep = xcb_get_geometry_reply(st->c, gck, NULL);
@@ -953,9 +973,11 @@ static void composite_aux_update(comp_state_t *st, comp_aux_t *ax)
             return;         /* 取 pixmap 失败（如 InputOutput 刚建立）：不致命 */
         }
     }
-    ax->pic = xcb_generate_id(st->c);
-    xcb_render_create_picture(st->c, ax->pic, ax->offscreen, st->root_format,
-                              0u, NULL);
+    ax->pic = window_picture(st->c, visual, ax->offscreen);
+    if (!ax->pic) {
+        ax->drawable = false;
+        return;
+    }
     ax->damage = xcb_generate_id(st->c);
     xcb_damage_create(st->c, ax->damage, ax->win,
                       XCB_DAMAGE_REPORT_LEVEL_NON_EMPTY);
@@ -1187,9 +1209,14 @@ void composite_update_window(xcb_connection_t *c, xcb_window_t win,
             return;     /* 该窗口暂不可捕获，不致命 */
         }
     }
-    cc->pic = xcb_generate_id(st->c);
-    xcb_render_create_picture(st->c, cc->pic, cc->offscreen, st->root_format,
-                              0u, NULL);
+    xcb_get_window_attributes_reply_t *attrs = xcb_get_window_attributes_reply(
+        st->c, xcb_get_window_attributes(st->c, win), NULL);
+    if (!attrs)
+        return;
+    cc->pic = window_picture(st->c, attrs->visual, cc->offscreen);
+    free(attrs);
+    if (!cc->pic)
+        return;
     /* DAMAGE：增量重绘的信号源（没有它就只能每帧全屏重画）。 */
     cc->damage = xcb_generate_id(st->c);
     xcb_damage_create(st->c, cc->damage, win, XCB_DAMAGE_REPORT_LEVEL_NON_EMPTY);
@@ -1200,8 +1227,7 @@ void composite_update_window(xcb_connection_t *c, xcb_window_t win,
  * 注意：damage 报告的 area 相对被监控的顶层窗口（win），SSD 时 frame 的
  * 客户端区在 (left,top)=(1,28) 偏移处 —— frame 的 damage 坐标即屏幕坐标
  * 减去 frame 原点，因此直接加 geom.x/y 就是屏幕坐标。
- * aux（OR 窗口）的内容变化 → 全量重绘 + 重建序列（取新 pixmap 才能看到
- * 新内容；OR 窗口数量少、出现频率低，全量重建不构成帧预算问题）。 */
+ * aux 窗口仅在几何或映射变化时重建，内容变化复用已命名的 pixmap。 */
 void composite_handle_damage_event(xcb_generic_event_t *ev)
 {
     comp_state_t *st = &g_comp;
@@ -1231,7 +1257,9 @@ void composite_handle_damage_event(xcb_generic_event_t *ev)
     for (it_aux = st->aux; it_aux != NULL; it_aux = it_aux->next) {
         if (it_aux->damage == dn->damage) {
             xcb_damage_subtract(st->c, it_aux->damage, XCB_NONE, XCB_NONE);
-            composite_note_root_change();   /* OR 窗口内容变了 */
+            /* Content damage preserves the named pixmap. Re-registering
+             * Damage here would create a continuous full-frame redraw loop. */
+            st->full_redraw = true;
             return;
         }
     }
@@ -1347,7 +1375,14 @@ bool composite_init(xcb_connection_t *c, xcb_screen_t *screen, bool enabled)
         return true;
     }
 
-    if (!query_root_pictformat(c, screen, &st->root_format)) {
+    xcb_damage_query_version_reply_t *damage = xcb_damage_query_version_reply(
+        c, xcb_damage_query_version(c, 1, 1), NULL);
+    xcb_composite_query_version_reply_t *composite = xcb_composite_query_version_reply(
+        c, xcb_composite_query_version(c, 0, 4), NULL);
+    bool usable = damage && composite && (composite->major_version || composite->minor_version >= 2);
+    free(damage);
+    free(composite);
+    if (!usable || !visual_format(c, screen->root_visual, &st->root_format)) {
         st->renderer = k_renderer_software;
         st->active = false;
         printf("[ming-wm] composite: no pictformat for depth %u -> no redirect\n",

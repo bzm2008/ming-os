@@ -55,6 +55,20 @@ def main():
         tree = subprocess.check_output(['xwininfo', '-root', '-tree'], text=True)
         (target / 'windows.txt').write_text(tree)
         subprocess.run(['import', '-window', 'root', str(target / 'desktop.png')], check=True)
+        # An X window tree can be perfect while a broken compositor displays
+        # a solid root. Reject both empty captures and flat taskbar regions.
+        def pixels(region):
+            return subprocess.check_output([
+                'convert', str(target / 'desktop.png'), '-crop', region, '+repage',
+                '-depth', '8', 'rgb:-'])
+        background = pixels('600x420+280+135')
+        if len(set(background)) < 48:
+            raise RuntimeError('Desktop capture is a flat image')
+        for left, width in ((22, 179), (620, 200), (1131, 287)):
+            rgb = pixels(f'{width}x60+{left}+817')
+            bright = sum(min(r, g, b) > 160 for r, g, b in zip(*[iter(rgb)] * 3))
+            if bright < width * 10:
+                raise RuntimeError(f'Floating surface at {left} not painted')
         for title in ('Ming 桌面', 'Ming 开始', 'Ming dock', 'Ming 状态'):
             if title not in tree:
                 raise RuntimeError(f'expected Ming 27 surface missing: {title}: {tree}')
