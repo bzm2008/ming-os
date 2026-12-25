@@ -55,12 +55,14 @@ jobs:
         if: always()
         shell: bash
         run: |
+          failures=0
           for test in tests/test_ming_files_gtk.py tests/test_store27_gui.py; do
             runuser -u mingci -- env HOME=/home/mingci XDG_RUNTIME_DIR=/home/mingci/runtime \
               TMPDIR=/home/mingci/tmp MING_UI_EVIDENCE_DIR=/home/mingci/evidence \
               GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none PYTHONDONTWRITEBYTECODE=1 \
-              xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- python3 -m pytest -q -rs -p no:cacheprovider "$test"
+              xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- python3 -m pytest -q -rs -p no:cacheprovider "$test" || failures=1
           done
+          exit "$failures"
       - name: Verify welcome on first login
         if: always()
         run: |

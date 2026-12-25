@@ -1542,7 +1542,7 @@ if GTK_AVAILABLE:
                     self.paste_button.set_sensitive(False)
                 self.toast("操作完成")
                 if not self.pending_query:
-                    if self.on_home and result.operation == "create_folder":
+                    if self.on_home and result.operation == "create-folder":
                         self.navigate(STORAGE.ALL)
                     else:
                         self.reload()
