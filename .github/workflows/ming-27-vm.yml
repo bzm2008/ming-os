@@ -3,7 +3,7 @@ on:
   workflow_call:
   push:
     branches: [codex/ming-os-27-dev]
-    paths: ['tools/vm27/**', '.github/workflows/ming-27-vm.yml']
+    paths: ['tools/vm27/candidate']
 permissions:
   actions: read
   contents: read
@@ -40,7 +40,9 @@ jobs:
             sleep 8
           done
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" \
-            '.head_sha==$sha and .head_branch=="codex/ming-os-27-dev" and .path==".github/workflows/ming-27-iso.yml" and .conclusion=="success"'
+            '.head_sha==$sha and .head_branch=="codex/ming-os-27-dev" and .path==".github/workflows/ming-27-iso.yml" and .status=="completed"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e \
+            'any(.jobs[]; .name=="image" and .conclusion=="success")'
           gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/media"
           echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"
       - name: Offline installation on a new 48 GiB virtual disk

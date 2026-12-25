@@ -89,6 +89,14 @@ sequence:
 - show:
   - finished
 EOF
+cat > modules/displaymanager.conf <<'DM'
+---
+displaymanagers: [ lightdm ]
+basicSetup: false
+sysconfigSetup: false
+lightdm:
+    preferred_greeters: [ ming-lightdm-greeter.desktop ]
+DM
 echo '---' > modules/ming-verify.conf
 printf '%s\n' '---' 'dontChroot: true' 'timeout: 120' 'script:' '  - "/usr/local/sbin/ming-fix-partition-types"' > modules/ming-types.conf
 printf '%s\n' '---' 'dontChroot: true' 'timeout: 360' 'script:' '  - "/usr/local/sbin/ming-target27"' > modules/ming-target.conf

@@ -16,6 +16,19 @@ done
 [[ ! -e $target/usr/bin/xfce4-session && ! -e $target/etc/lightdm/lightdm.conf.d/99-ming-live.conf ]]
 ! grep -q '^minglive:' "$target/etc/passwd" || exit 21
 awk -F: '$3>=1000 && $3<60000 && $6 ~ /^\/home\// {found=1} END {exit !found}' "$target/etc/passwd"
+# Debian Calamares rewrites the main config (which overrides drop-ins).
+# Fail the installation if another greeter would silently take precedence.
+test -x "$target/usr/libexec/ming-lightdm-greeter"
+test -s "$target/usr/share/xgreeters/ming-lightdm-greeter.desktop"
+test -s "$target/usr/share/xsessions/ming-session.desktop"
+for setting in greeter-session=ming-lightdm-greeter user-session=ming-session; do
+    key=${setting%%=*}
+    actual=$(awk -F= -v k="$key" '$1==k {v=$0} END {print v}' "$target"/etc/lightdm/lightdm.conf.d/*.conf "$target/etc/lightdm/lightdm.conf")
+    if [[ $actual != "$setting" ]]; then
+        echo "Ming login selection mismatch: $actual, expected $setting" >&2
+        exit 22
+    fi
+done
 install_mode_state=/run/ming-installer/install-mode.json
 install_mode=$(/usr/local/sbin/ming-install-mode show | jq -er .mode)
 case "$install_mode" in blank_ab|legacy_mbr|dual_boot_preserve) ;; *) exit 23 ;; esac
