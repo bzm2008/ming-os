@@ -142,13 +142,20 @@ def exercise(vm,iso):
     vm.wait('live','选择安装方式|继续试用|选择安装位置|未分配空间',120)
     if vm.size != (1280,800):
         raise RuntimeError('unexpected Live display size')
-    vm.click(435,268)
-    time.sleep(.8)
-    with Image.open(vm.capture('mode')) as im:
-        r,g,b=im.getpixel((851,497))
-        if g<=r+35 or g>=180:
-            raise RuntimeError('whole disk policy was not selected')
+    # First X11 click can be consumed to focus a new window. Check actual
+    # button colour after each click, never apply the same toggle blindly.
+    for step in range(3):
+        vm.click(533,267)
+        time.sleep(1)
+        with Image.open(vm.capture('mode-'+str(step))) as im:
+            r,g,b=im.getpixel((851,497))
+            if g>r+35 and g<180:
+                break
+    else:
+        raise RuntimeError('whole disk policy was not selected')
     vm.click(810,507)
+    time.sleep(4)
+    vm.capture('after-mode')
     vm.wait('partition',r'/dev/vda|48[.,]00GiB|引导加载程序|擦除磁盘',25)
     # Do not accept an unverified wizard page.
     raise RuntimeError('partition screen needs review before advancing')
