@@ -1,4 +1,8 @@
 import ast
+import importlib.util
+import os
+import shutil
+import subprocess
 import json
 import pathlib
 import re
@@ -165,6 +169,9 @@ class SettingsRadioAudioContracts(unittest.TestCase):
             def __init__(self):
                 self.active = True
 
+            def set_sensitive(self, sensitive):
+                self.sensitive = sensitive
+
             def get_active(self):
                 return self.active
 
@@ -172,7 +179,9 @@ class SettingsRadioAudioContracts(unittest.TestCase):
                 self.active = bool(value)
 
         switch = Switch()
-        window = types.SimpleNamespace(loading_wifi_state=False, toasts=[])
+        window = types.SimpleNamespace(
+            loading_wifi_state=False, toasts=[], close_wifi_editor=lambda: None,
+            on_wifi_status_refresh=lambda _button: None)
         window.toast = lambda text, severity="info": window.toasts.append((text, severity))
 
         toggle(window, switch, None)
@@ -398,17 +407,24 @@ class SettingsRadioAudioContracts(unittest.TestCase):
         refresh = executable_function("on_wifi_status_refresh", {
             "run_task_async": lambda _task, done: jobs.append(done),
             "wifi_diagnostic_snapshot": lambda: None,
+            "Adw": types.SimpleNamespace(ActionRow=lambda: types.SimpleNamespace(
+                set_use_markup=lambda _enabled: None, set_title=lambda _text: None,
+                set_subtitle=lambda _text: None)),
         }, "MingSettings")
         window = types.SimpleNamespace(
             wifi_probe_state=generation_state(),
             wifi_diagnostic_row=Recorder(),
             wifi_switch=Recorder(),
             wifi_scan_btn=Recorder(),
+            wifi_repair_btn=Recorder(), wifi_rows=Recorder(),
+            wifi_editor=None, wifi_connect_busy=False,
+            clear_wifi_rows=lambda: None,
             wifi_diagnostic={},
             wifi_list_state_row=None,
             network_page=Page(),
         )
         window.network_page.root = window
+        window.wifi_rows.append = lambda _row: None
 
         refresh(window, None)
         try:
@@ -417,7 +433,7 @@ class SettingsRadioAudioContracts(unittest.TestCase):
             self.fail("invalid Wi-Fi readback crashed the UI callback: %s" % exc)
 
         self.assertIn(("title", "无线网络检测失败"), window.wifi_diagnostic_row.calls)
-        self.assertFalse(window.wifi_switch.calls[-1][1])
+        self.assertIn(("sensitive", False), window.wifi_switch.calls)
 
     def test_input_method_readback_ignores_callback_after_page_close(self):
         callbacks = []
@@ -490,8 +506,16 @@ class SettingsAsyncBehaviorTests(unittest.TestCase):
                 self.activate_handler = None
                 entries.append(self)
 
-            def set_placeholder_text(self, _text):
-                pass
+            def set_show_peek_icon(self, visible):
+                self.peek = visible
+
+            def set_property(self, key, text):
+                if key != "placeholder-text":
+                    raise AttributeError(key)
+                self.placeholder = text
+
+            def grab_focus(self):
+                self.focused = True
 
             def get_text(self):
                 return self.text
@@ -522,6 +546,7 @@ class SettingsAsyncBehaviorTests(unittest.TestCase):
         connect = executable_function("on_wifi_connect", {
             "Adw": FakeAdw,
             "Gtk": FakeGtk,
+            "WifiPasswordEditor": None,  # explicitly exercise the compatibility dialog
             "json": json,
             "wifi_connect_command": lambda network_id, ifname, with_secret=False: [
                 "wifi-connect", network_id, ifname,
@@ -533,7 +558,8 @@ class SettingsAsyncBehaviorTests(unittest.TestCase):
         GenerationState = generation_state_type()
         button = Recorder()
         window = types.SimpleNamespace(
-            wifi_connect_state=GenerationState(), toasts=[], wifi_connect_dialog=None)
+            wifi_connect_state=GenerationState(), toasts=[], wifi_connect_dialog=None,
+            wifi_editor=None, wifi_connect_busy=False)
         window.toast = lambda text, severity="info": window.toasts.append((text, severity))
         window.apply_wifi_connect_result = lambda *_args: None
         network = {
@@ -581,10 +607,12 @@ class SettingsAsyncBehaviorTests(unittest.TestCase):
 
         connect(window, button, network)
         self.assertTrue(dialogs[0].presented)
-        self.assertEqual(1, len(entries))
+        self.assertEqual(2, len(entries))  # failed row, then fresh dialog entry
+        self.assertEqual("请输入无线网络密码", entries[-1].placeholder)
+        self.assertTrue(entries[-1].peek)
         dialogs[0].response_handler(dialogs[0], "ok")
 
-        self.assertEqual("", entries[0].text)
+        self.assertEqual("", entries[-1].text)
         self.assertIn(("sensitive", True), button.calls)
         self.assertIn(("label", "连接"), button.calls)
         self.assertTrue(window.toasts)
@@ -828,6 +856,117 @@ class SettingsAsyncBehaviorTests(unittest.TestCase):
         apply_result(window, generation, "Cafe", "00:11:22:33:44:55", {"ok": True}, "")
 
         self.assertEqual([], window.toasts)
+
+
+@unittest.skipUnless(os.environ.get("DISPLAY") and importlib.util.find_spec("gi"),
+                     "requires PyGObject and an X11 display, e.g. xvfb-run")
+class WifiNativeGtkTests(unittest.TestCase):
+    def test_wifi_inline_editor_with_real_gtk_and_mock_controller(self):
+        spec = importlib.util.spec_from_file_location("ming_settings_wifi_test", SETTINGS_PATH)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.Adw.init()
+        if not hasattr(module.Adw, "NavigationSplitView"):
+            self.skipTest("requires libadwaita 1.4+")
+        app = module.Adw.Application(flags=module.Gio.ApplicationFlags.NON_UNIQUE)
+        app.register(None)
+        scans, jobs, events, messages = [], [], [], []
+        networks = [
+            {"network_id": char * 32, "ssid": name, "bssid": "02:00:00:00:00:0" + char,
+             "signal": strength, "security": security, "channel": 36, "band": "5 GHz",
+             "ifname": "wlan0", "active": False}
+            for char, name, strength, security in (
+                ("1", "Ming Home", 95, "WPA2"), ("2", "书房_5G", 82, "WPA3"),
+                ("3", "Garden WiFi", 64, "WPA2"), ("4", "访客网络", 48, "--"))
+        ]
+        diagnostic = {"state": "ready", "present": True, "available": True,
+                      "radio": "enabled", "title": "无线网络可用", "detail": "wlan0"}
+
+        def dispatch(task, done):
+            if task is module.wifi_diagnostic_snapshot:
+                done(diagnostic.copy(), None)
+            elif task is module.wifi_scan_snapshot:
+                scans.append(done)
+            else:
+                self.fail("Unexpected probe")
+
+        def pump():
+            loop = module.GLib.MainLoop()
+            module.GLib.timeout_add(350, loop.quit)
+            loop.run()
+
+        # No subprocesses or real radios. Exercise the production page builder,
+        # row activation and widget signals, including a late scan completion.
+        module.run_task_async = dispatch
+        module.run_capture_async = lambda *a, **kw: self.fail("Unexpected command")
+        module.run_capture_stdin_async = lambda command, text, timeout, on_done: jobs.append(
+            (command, text, on_done))
+        module.write_wifi_connect_event = lambda *args: events.append(args)
+        module.write_feedback_detail_log = lambda text: messages.append(text)
+        module.MingSettings.refresh_ethernet_status = lambda _self: False
+        module.MingSettings.refresh_bluetooth_status = lambda _self: False
+        module.MingSettings.refresh_time_sync_status = lambda _self: False
+        module.MingSettings.toast = lambda _self, text, *args: messages.append(text)
+        window = module.MingSettings(app, "network")
+        self.addCleanup(window.destroy)
+        window.present()
+        pump()
+        self.assertEqual(len(scans), 1, messages)
+        scans.pop()({"ok": True, "networks": networks}, None)
+        window.wifi_scan_btn.emit("clicked")
+        row = window.wifi_rows.get_row_at_index(0)
+        row.activate()
+        pump()
+        editor = window.wifi_editor
+        self.assertIsNotNone(editor, (events, messages))
+        self.assertIsInstance(editor.entry, module.Gtk.PasswordEntry)
+        self.assertTrue(editor.entry.get_mapped())
+        self.assertTrue(editor.entry.get_show_peek_icon())
+        self.assertEqual("请输入无线网络密码", editor.entry.get_property("placeholder-text"))
+        self.assertIs(window.wifi_rows.get_row_at_index(1), editor.row)
+        evidence = os.environ.get("MING_UI_EVIDENCE_DIR")
+        if evidence and shutil.which("import"):
+            directory = pathlib.Path(evidence)
+            directory.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["import", "-window", "root", str(directory / "settings-wifi.png")],
+                           check=True, timeout=10)
+        editor.entry.set_text("test-only")
+        scans.pop()({"ok": True, "networks": []}, None)
+        self.assertIs(editor, window.wifi_editor)
+        self.assertEqual("test-only", editor.entry.get_text())
+        editor.cancel_button.emit("clicked")
+        self.assertIsNone(window.wifi_editor)
+        self.assertEqual("", editor.entry.get_text())
+        self.assertEqual([], jobs)
+
+        row.get_activatable_widget().emit("clicked")
+        editor = window.wifi_editor
+        editor.entry.emit("activate")
+        self.assertTrue(editor.message.get_visible())
+        self.assertEqual([], jobs)
+        editor.entry.set_text("test-only")
+        editor.entry.emit("activate")
+        editor.submit_button.emit("clicked")
+        self.assertEqual(1, len(jobs))
+        command, text, callback = jobs.pop()
+        self.assertEqual("test-only\n", text)
+        self.assertIn("--password-stdin", command)
+        self.assertIn(networks[0]["network_id"], command)
+        self.assertNotIn("test-only", repr(command))
+        self.assertEqual("", editor.entry.get_text())
+        callback(1, json.dumps({"ok": False, "reason_code": "E_WIFI_AUTH_REQUIRED",
+                                "reason_text": "密码错误，请重试。"}), "test-only")
+        self.assertIs(editor, window.wifi_editor)
+        self.assertTrue(editor.row.get_sensitive())
+        self.assertIn("密码错误", editor.message.get_text())
+        editor.entry.set_text("retry-only")
+        editor.submit_button.emit("clicked")
+        self.assertEqual(1, len(jobs))
+        jobs.pop()[2](0, json.dumps(dict(networks[0], ok=True, state="connected")), "")
+        self.assertIsNone(window.wifi_editor)
+        self.assertEqual(1, len(scans))
+        self.assertNotIn("test-only", repr((events, messages)))
+        self.assertNotIn("retry-only", repr((events, messages)))
 
 
 if __name__ == "__main__":

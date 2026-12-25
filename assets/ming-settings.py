@@ -453,6 +453,8 @@ def wifi_diagnostic_snapshot():
         }
     snapshot = {"wifi": module.DeviceController().wifi_status()}
     wifi = dict(snapshot["wifi"])
+    rc, radio, _error = run(["env", "LC_ALL=C", "nmcli", "radio", "wifi"], timeout=6)
+    wifi["radio"] = radio if rc == 0 and radio in ("enabled", "disabled") else None
     wifi.setdefault("state", "no_hardware")
     wifi.setdefault("present", False)
     wifi.setdefault("available", False)
@@ -797,6 +799,55 @@ PAGE_ALIASES = {
 }
 
 
+class WifiPasswordEditor:
+    """One short-lived editor, inserted directly below the selected access point."""
+    def __init__(self, button, entry, submit, cancel):
+        self.button = button
+        self.entry = entry
+        self.header = button.get_ancestor(Adw.ActionRow)
+        self.row = Gtk.ListBoxRow(activatable=False, selectable=False)
+        self.row.add_css_class("ming-wifi-expanded")
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        content.add_css_class("ming-wifi-editor")
+        self.row.set_child(content)
+        actions = Gtk.Box(spacing=8)
+        entry.set_hexpand(True)
+        actions.append(entry)
+        self.submit_button = Gtk.Button(label="连接")
+        self.submit_button.add_css_class("suggested-action")
+        self.cancel_button = Gtk.Button(label="取消")
+        actions.append(self.submit_button)
+        actions.append(self.cancel_button)
+        content.append(actions)
+        self.message = Gtk.Label(xalign=0, wrap=True, visible=False)
+        self.message.add_css_class("error")
+        content.append(self.message)
+        # wifi-connect does not accept an autoconnect flag. Only the saved
+        # NetworkManager profile can change that policy.
+        hint = Gtk.Label(label="可在“管理已保存的网络”中设置自动连接。", xalign=0, wrap=True)
+        hint.add_css_class("dim-label")
+        hint.add_css_class("caption")
+        content.append(hint)
+        self.submit_button.connect("clicked", submit)
+        entry.connect("activate", submit)
+        self.cancel_button.connect("clicked", cancel)
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", lambda _keys, key, _code, _mods:
+                     cancel(None) if key == Gdk.KEY_Escape else False)
+        self.row.add_controller(keys)
+
+    def set_busy(self, busy):
+        self.row.set_sensitive(not busy)
+        self.submit_button.set_label("正在连接…" if busy else "连接")
+        self.message.set_visible(False)
+
+    def show_error(self, text):
+        self.set_busy(False)
+        self.message.set_text(text)
+        self.message.set_visible(True)
+        self.entry.grab_focus()
+
+
 class MingSettings(Adw.ApplicationWindow):
     def __init__(self, app, initial_page=None):
         super().__init__(application=app, title="Ming 设置")
@@ -814,6 +865,8 @@ class MingSettings(Adw.ApplicationWindow):
         self.hardware_probe_state = GenerationState()
         self.wifi_probe_state = GenerationState()
         self.wifi_connect_state = GenerationState()
+        self.wifi_editor = None
+        self.wifi_connect_busy = False
         self.ethernet_probe_state = GenerationState()
         self.bluetooth_probe_state = GenerationState()
         self.audio_probe_state = GenerationState()
@@ -1130,6 +1183,24 @@ class MingSettings(Adw.ApplicationWindow):
             border-color: #FFB4AB;
         }
 
+        .ming-settings-window .ming-wifi-header,
+        .ming-settings-window .ming-wifi-expanded {
+            background: alpha(__MING_ACCENT__, 0.10);
+        }
+
+        .ming-settings-window .ming-wifi-header image {
+            color: __MING_ACCENT__;
+        }
+
+        .ming-settings-window .ming-wifi-editor {
+            padding: 4px 16px 16px 44px;
+        }
+
+        .ming-settings-window .ming-wifi-editor passwordentry:focus-within {
+            outline: 2px solid __MING_FOCUS__;
+            outline-offset: 1px;
+        }
+
         .ming-wifi-password-dialog {
             background: #FFFFFF;
             color: #1B2320;
@@ -1232,6 +1303,8 @@ class MingSettings(Adw.ApplicationWindow):
         self.hardware_probe_state.invalidate()
         self.wifi_probe_state.invalidate()
         self.wifi_connect_state.invalidate()
+        if self.wifi_editor:
+            self.wifi_editor.entry.set_text("")
         self.ethernet_probe_state.invalidate()
         self.bluetooth_probe_state.invalidate()
         self.audio_probe_state.invalidate()
@@ -1976,6 +2049,16 @@ class MingSettings(Adw.ApplicationWindow):
     def build_network(self):
         sc, box = self.page_scroller()
         self.network_page = sc
+        pages = Gtk.Stack(vhomogeneous=False, hhomogeneous=False)
+        tabs = Gtk.StackSwitcher(stack=pages, halign=Gtk.Align.START)
+        box.append(tabs)
+        box.append(pages)
+        wifi_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        ethernet_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        bt_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        pages.add_titled(wifi_box, "wifi", "无线网络")
+        pages.add_titled(ethernet_box, "ethernet", "有线网络")
+        pages.add_titled(bt_box, "bluetooth", "蓝牙")
 
         time_grp = Adw.PreferencesGroup(
             title="时间同步", description="联网后会自动校时；不会改动您选择的时区。")
@@ -1999,46 +2082,55 @@ class MingSettings(Adw.ApplicationWindow):
         ethernet_grp.add(self.ethernet_status_row)
         self.ethernet_detail_grp = ethernet_grp
         self.ethernet_rows = []
-        box.append(ethernet_grp)
+        ethernet_box.append(ethernet_grp)
 
         # WLAN 开关
         self.wifi_diagnostic = {
             "state": "checking", "present": False, "available": False,
             "title": "正在检测无线网络", "detail": "正在读取硬件与驱动状态..."}
-        wifi_grp = Adw.PreferencesGroup(
-            title="无线网络 (WLAN)",
-            description="没有可用网络时会同时显示硬件、驱动、rfkill 与固件状态；b43 私有固件不可内置时只显示兼容说明。")
-        self.wifi_diagnostic_row = Adw.ActionRow(
-            title=self.wifi_diagnostic["title"],
-            subtitle=self.wifi_diagnostic["detail"])
-        refresh_wifi = Gtk.Button(label="刷新状态")
-        refresh_wifi.set_valign(Gtk.Align.CENTER)
-        refresh_wifi.connect("clicked", self.on_wifi_status_refresh)
-        self.wifi_diagnostic_row.add_suffix(refresh_wifi)
-        wifi_grp.add(self.wifi_diagnostic_row)
-        self.wifi_switch = Adw.SwitchRow(title="启用 WLAN")
-        self.wifi_switch.set_active(False)
+        wifi_grp = Adw.PreferencesGroup()
+        self.wifi_switch = Adw.SwitchRow(title="无线网络", subtitle="正在读取无线开关状态…")
+        self.wifi_switch.add_css_class("ming-wifi-header")
+        self.wifi_switch.add_prefix(Gtk.Image.new_from_icon_name("network-wireless-symbolic"))
         self.wifi_switch.set_sensitive(False)
         self.loading_wifi_state = True
         self.wifi_switch.connect("notify::active", self.on_wifi_toggle)
         wifi_grp.add(self.wifi_switch)
-        self.wifi_scan_btn = Gtk.Button(label="扫描并显示可用网络")
-        self.wifi_scan_btn.set_margin_top(8)
-        self.wifi_scan_btn.set_sensitive(self.wifi_diagnostic["available"])
+        wifi_box.append(wifi_grp)
+
+        self.wifi_list_grp = Adw.PreferencesGroup(title="可用网络")
+        self.wifi_scan_btn = Gtk.Button(label="重新扫描")
+        self.wifi_scan_btn.add_css_class("flat")
+        self.wifi_scan_btn.set_sensitive(False)
         self.wifi_scan_btn.connect("clicked", self.on_wifi_scan)
-        wifi_grp.add(self.wifi_scan_btn)
+        self.wifi_list_grp.set_header_suffix(self.wifi_scan_btn)
+        self.wifi_rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self.wifi_rows.add_css_class("boxed-list")
+        self.wifi_list_state_row = Adw.ActionRow(title="正在检测无线网络")
+        self.wifi_list_state_row.set_use_markup(False)
+        self.wifi_rows.append(self.wifi_list_state_row)
+        self.wifi_list_grp.add(self.wifi_rows)
+        wifi_box.append(self.wifi_list_grp)
+
+        manage = Gtk.Button(label="管理已保存的网络", halign=Gtk.Align.END)
+        manage.add_css_class("flat")
+        manage.connect("clicked", lambda _button: self.open_network_manager())
+        wifi_box.append(manage)
+        diagnostics = Adw.PreferencesGroup(
+            title="无线诊断", description="检查硬件、驱动与固件状态。b43 私有固件不可内置。")
+        self.wifi_diagnostic_row = Adw.ActionRow(
+            title=self.wifi_diagnostic["title"],
+            subtitle=self.wifi_diagnostic["detail"])
+        self.wifi_diagnostic_row.set_use_markup(False)
+        refresh_wifi = Gtk.Button(label="刷新状态", valign=Gtk.Align.CENTER)
+        refresh_wifi.connect("clicked", self.on_wifi_status_refresh)
+        self.wifi_diagnostic_row.add_suffix(refresh_wifi)
+        diagnostics.add(self.wifi_diagnostic_row)
         self.wifi_repair_btn = Gtk.Button(label="修复无线网络")
         self.wifi_repair_btn.set_margin_top(6)
         self.wifi_repair_btn.connect("clicked", self.on_wifi_repair)
-        wifi_grp.add(self.wifi_repair_btn)
-        box.append(wifi_grp)
-
-        self.wifi_list_grp = Adw.PreferencesGroup(title="可用网络")
-        self.wifi_list_state_row = Adw.ActionRow(
-            title="正在检测无线网络",
-            subtitle="检测完成后会在这里显示网络或明确的不可用原因。")
-        self.wifi_list_grp.add(self.wifi_list_state_row)
-        box.append(self.wifi_list_grp)
+        diagnostics.add(self.wifi_repair_btn)
+        wifi_box.append(diagnostics)
 
         # 蓝牙状态与修复：全部来自 DeviceController 的结构化状态。
         bt_grp = Adw.PreferencesGroup(
@@ -2070,18 +2162,12 @@ class MingSettings(Adw.ApplicationWindow):
         open_blueman.set_margin_top(8)
         open_blueman.connect("clicked", lambda _b: subprocess.Popen(["blueman-manager"]))
         bt_grp.add(open_blueman)
-        box.append(bt_grp)
+        bt_box.append(bt_grp)
         GLib.idle_add(self.on_wifi_status_refresh, None)
         GLib.idle_add(self.refresh_ethernet_status)
         GLib.idle_add(self.refresh_bluetooth_status)
         GLib.idle_add(self.refresh_time_sync_status)
 
-        def wifi_radio_done(rc, output, _error):
-            if rc == 0:
-                self.wifi_switch.set_active(output.strip() == "enabled")
-            self.loading_wifi_state = False
-
-        run_capture_async(["env", "LC_ALL=C", "nmcli", "radio", "wifi"], timeout=6, on_done=wifi_radio_done)
         return sc
 
     def apply_time_sync_status(self, status):
@@ -2231,6 +2317,7 @@ class MingSettings(Adw.ApplicationWindow):
     def on_wifi_toggle(self, sw, _p):
         if self.loading_wifi_state:
             return
+        sw.set_sensitive(False)
         requested_enabled = bool(sw.get_active())
         previous_enabled = not requested_enabled
         state = "on" if requested_enabled else "off"
@@ -2244,6 +2331,7 @@ class MingSettings(Adw.ApplicationWindow):
 
         def write_done(rc, _output, write_error):
             def readback_done(read_rc, output, read_error):
+                sw.set_sensitive(True)
                 normalized = (output or "").strip().casefold()
                 known_states = {"enabled": True, "disabled": False}
                 if read_rc != 0 or normalized not in known_states:
@@ -2265,6 +2353,9 @@ class MingSettings(Adw.ApplicationWindow):
                         "无线网络命令返回失败，但已读回实际状态：%s" % (
                             write_error or "NetworkManager 未提供原因"),
                         "error")
+                if not actual_enabled:
+                    self.close_wifi_editor()
+                self.on_wifi_status_refresh(None)
                 return False
 
             run_capture_async(
@@ -2282,7 +2373,7 @@ class MingSettings(Adw.ApplicationWindow):
         self.wifi_diagnostic_row.set_subtitle("正在读取硬件、驱动、rfkill 与固件状态...")
         self.wifi_switch.set_sensitive(False)
         self.wifi_scan_btn.set_sensitive(False)
-        self.wifi_scan_btn.set_label("扫描并显示可用网络")
+        self.wifi_scan_btn.set_label("重新扫描")
 
         def done(snapshot, error):
             if not self.wifi_probe_state.accept(generation):
@@ -2304,13 +2395,33 @@ class MingSettings(Adw.ApplicationWindow):
                 self.wifi_scan_btn.set_label("查看兼容说明")
             self.wifi_diagnostic_row.set_title(self.wifi_diagnostic["title"])
             self.wifi_diagnostic_row.set_subtitle(self.wifi_diagnostic["detail"])
-            self.wifi_switch.set_sensitive(self.wifi_diagnostic["present"])
+            radio = self.wifi_diagnostic.get("radio")
+            self.loading_wifi_state = True
+            self.wifi_switch.set_active(radio == "enabled")
+            self.loading_wifi_state = False
+            self.wifi_switch.set_sensitive(self.wifi_diagnostic["present"] and radio is not None)
+            self.wifi_switch.set_subtitle({
+                "enabled": "已开启，选择下方网络进行连接",
+                "disabled": "已关闭",
+            }.get(radio, "无法读取无线开关状态"))
+            self.wifi_repair_btn.set_visible(
+                self.wifi_diagnostic.get("firmware_policy") != "unredistributable_b43")
+            available = self.wifi_diagnostic["available"] and radio != "disabled"
+            self.wifi_rows.set_sensitive(available)
             self.wifi_scan_btn.set_sensitive(
-                self.wifi_diagnostic["available"] or
+                available or
                 self.wifi_diagnostic.get("action") in {"compatibility_help", "show_b43_help"})
-            if self.wifi_list_state_row:
-                self.wifi_list_state_row.set_title(self.wifi_diagnostic["title"])
-                self.wifi_list_state_row.set_subtitle(self.wifi_diagnostic["detail"])
+            if available:
+                self.on_wifi_scan(None)
+            elif not self.wifi_editor and not self.wifi_connect_busy:
+                self.clear_wifi_rows()
+                self.wifi_list_state_row = Adw.ActionRow()
+                self.wifi_list_state_row.set_use_markup(False)
+                self.wifi_list_state_row.set_title(
+                    "无线网络已关闭" if radio == "disabled" else self.wifi_diagnostic["title"])
+                self.wifi_list_state_row.set_subtitle(
+                    "请先开启无线网络。" if radio == "disabled" else self.wifi_diagnostic["detail"])
+                self.wifi_rows.append(self.wifi_list_state_row)
             return False
 
         run_task_async(wifi_diagnostic_snapshot, done)
@@ -2330,7 +2441,6 @@ class MingSettings(Adw.ApplicationWindow):
                 return False
             self.toast("无线网络已修复，正在重新扫描。", "info")
             self.on_wifi_status_refresh(None)
-            GLib.timeout_add_seconds(2, self.on_wifi_scan, self.wifi_scan_btn)
             return False
 
         run_capture_async(
@@ -2435,7 +2545,28 @@ class MingSettings(Adw.ApplicationWindow):
 
         run_task_async(bluetooth_status_snapshot, checked)
 
+    def clear_wifi_rows(self):
+        while self.wifi_rows.get_first_child():
+            self.wifi_rows.remove(self.wifi_rows.get_first_child())
+
+    def close_wifi_editor(self):
+        editor = self.wifi_editor
+        if editor:
+            self.wifi_editor = None
+            editor.entry.set_text("")
+            editor.header.remove_css_class("ming-wifi-expanded")
+            editor.button.set_label("连接")
+            self.wifi_rows.remove(editor.row)
+            editor.button.grab_focus()
+
     def on_wifi_scan(self, _btn):
+        if self.wifi_diagnostic.get("action") in {"compatibility_help", "show_b43_help"}:
+            self.toast(self.wifi_diagnostic["detail"], "warning")
+            return False
+        if self.wifi_editor or self.wifi_connect_busy:
+            if _btn:
+                self.toast("请先完成或取消当前连接，再重新扫描。", "info")
+            return False
         generation = self.wifi_probe_state.begin()
         self.wifi_scan_btn.set_sensitive(False)
         self.wifi_scan_btn.set_label("正在扫描...")
@@ -2445,56 +2576,71 @@ class MingSettings(Adw.ApplicationWindow):
                 return False
             if self.network_page.get_root() is not self:
                 return False
-            self.wifi_scan_btn.set_label("扫描并显示可用网络")
-            snapshot = snapshot or {"ok": False, "error": task_error or "无法扫描无线网络。", "networks": []}
-            networks = snapshot.get("networks") or []
-            self.wifi_scan_btn.set_sensitive(
-                bool(networks) or self.wifi_diagnostic.get("available", False))
-            new_grp = Adw.PreferencesGroup(title="可用网络 (%d)" % len(networks))
+            self.wifi_scan_btn.set_label("重新扫描")
+            self.wifi_scan_btn.set_sensitive(True)
+            # The user can expand an old row while a rescan is in flight.
+            # Never detach the focused entry or retarget its password.
+            if self.wifi_editor or self.wifi_connect_busy:
+                return False
+            if not isinstance(snapshot, dict):
+                snapshot = {"ok": False, "error": task_error or "无法扫描无线网络。"}
+            records = snapshot.get("networks")
+            fields = {"ssid", "network_id", "ifname", "signal", "band", "channel", "security", "bssid"}
+            networks = [item for item in records if isinstance(item, dict) and fields <= item.keys()
+                        ] if isinstance(records, list) else []
+            self.clear_wifi_rows()
+            self.wifi_list_state_row = None
             if not networks:
                 if snapshot.get("ok"):
                     title = "未发现可用无线网络"
                     reason = "无线网卡可用，但本次扫描没有发现可连接的网络。"
                 else:
-                    title = self.wifi_diagnostic.get("title") or "无线网络不可用"
-                    reason = snapshot.get("error") or self.wifi_diagnostic.get("detail") or "无线扫描失败。"
-                self.wifi_list_state_row = Adw.ActionRow(title=title, subtitle=reason)
-                new_grp.add(self.wifi_list_state_row)
-            else:
-                self.wifi_list_state_row = None
-            for network in networks[:30]:
+                    title = "无线扫描失败"
+                    reason = snapshot.get("error") or "请检查无线网卡状态后重试。"
+                self.wifi_list_state_row = Adw.ActionRow()
+                self.wifi_list_state_row.set_use_markup(False)
+                self.wifi_list_state_row.set_title(title)
+                self.wifi_list_state_row.set_subtitle(reason)
+                self.wifi_rows.append(self.wifi_list_state_row)
+            for network in networks:
                 ssid = network["ssid"] or "（隐藏网络）"
                 bssid = network["bssid"] or "未知"
                 signal = network["signal"]
                 signal_text = "%s%%" % signal if signal is not None else "未知"
-                row = Adw.ActionRow(
-                    title=ssid,
-                    subtitle="频段 %s · 信道 %s · 信号 %s · 安全 %s · BSSID %s · 接口 %s" % (
-                        network["band"] or "未知", network["channel"] or "未知",
-                        signal_text, network["security"] or "开放网络", bssid,
-                        network["ifname"] or "未知"))
-                connect = Gtk.Button(label="连接")
-                connect.set_valign(Gtk.Align.CENTER)
-                # BSSID may be unavailable for hidden/driver-limited scans;
-                # the controller can recover it from the fresh network_id
-                # cache, so do not disable the only visible connect action.
-                connect.set_sensitive(bool(
+                security = str(network["security"] or "").strip()
+                encrypted = security.upper() not in {"", "--", "NONE", "OPEN"}
+                row = Adw.ActionRow()
+                row.set_use_markup(False)
+                row.set_title(ssid)
+                row.set_subtitle("信号 %s · %s · %s" % (
+                    signal_text, security if encrypted else "开放网络", network["band"] or "频段未知"))
+                row.set_tooltip_text("信道 %s · BSSID %s · 接口 %s" % (
+                    network["channel"] or "未知", bssid, network["ifname"] or "未知"))
+                row.add_prefix(Gtk.Image.new_from_icon_name("network-wireless-symbolic"))
+                if encrypted:
+                    row.add_suffix(Gtk.Image.new_from_icon_name("changes-prevent-symbolic"))
+                active = network.get("active") is True
+                connect = Gtk.Button(label="已连接" if active else "连接", valign=Gtk.Align.CENTER)
+                connect.add_css_class("flat")
+                connect.set_sensitive(bool(not active and
                     network["ssid"] and network["network_id"] and network["ifname"]))
                 connect.connect("clicked", self.on_wifi_connect, network)
                 row.add_suffix(connect)
-                new_grp.add(row)
-            parent = self.wifi_list_grp.get_parent()
-            if not parent:
-                return False
-            parent.remove(self.wifi_list_grp)
-            parent.append(new_grp)
-            self.wifi_list_grp = new_grp
+                row.set_activatable_widget(connect)
+                self.wifi_rows.append(row)
             return False
 
         run_task_async(wifi_scan_snapshot, done)
 
     def on_wifi_connect(self, _btn, network):
         network = network if isinstance(network, dict) else {}
+        if self.wifi_connect_busy:
+            return False
+        if self.wifi_editor:
+            same = self.wifi_editor.button is _btn
+            self.close_wifi_editor()
+            if same:
+                return False
 
         def restore_button():
             if _btn:
@@ -2525,7 +2671,12 @@ class MingSettings(Adw.ApplicationWindow):
         encrypted = security not in {"", "--", "NONE", "OPEN"}
 
         def start_connect(secret=None):
+            if self.wifi_connect_busy:
+                return False
             generation = self.wifi_connect_state.begin()
+            self.wifi_connect_busy = True
+            if self.wifi_editor:
+                self.wifi_editor.set_busy(True)
             if _btn:
                 _btn.set_sensitive(False)
                 _btn.set_label("正在连接...")
@@ -2535,23 +2686,27 @@ class MingSettings(Adw.ApplicationWindow):
                     result = json.loads(output) if output else None
                 except (TypeError, ValueError):
                     result = None
+                if not isinstance(result, dict) or (rc != 0 and result.get("ok")):
+                    result = {}
                 self.apply_wifi_connect_result(
-                    generation, ssid, bssid, result,
-                    error if rc != 0 else "", _btn, network)
+                    generation, ssid, bssid, result, "", _btn, network)
 
-            command = wifi_connect_command(
-                network_id, ifname, with_secret=secret is not None)
             try:
+                command = wifi_connect_command(
+                    network_id, ifname, with_secret=secret is not None)
                 if secret is not None:
                     run_capture_stdin_async(
                         command, secret + "\n", timeout=40, on_done=parse_connected)
                 else:
                     run_capture_async(command, timeout=40, on_done=parse_connected)
             except Exception as exc:
-                fail(
-                    "E_WIFI_ASYNC_START",
-                    "无法开始无线连接，请重新扫描后再试。",
-                    "%s: %s" % (type(exc).__name__, exc))
+                self.wifi_connect_busy = False
+                if self.wifi_editor:
+                    restore_button()
+                    self.wifi_editor.show_error("无法开始无线连接，请重试。")
+                    write_wifi_connect_event("ui_failure", network, "E_WIFI_ASYNC_START", type(exc).__name__)
+                else:
+                    fail("E_WIFI_ASYNC_START", "无法开始无线连接，请重新扫描后再试。", type(exc).__name__)
                 return False
             write_wifi_connect_event("connect_started", network)
             return True
@@ -2559,6 +2714,47 @@ class MingSettings(Adw.ApplicationWindow):
         if not encrypted:
             return start_connect()
 
+        def make_entry():
+            entry = Gtk.PasswordEntry()
+            entry.set_show_peek_icon(True)
+            entry.set_property("placeholder-text", "请输入无线网络密码")
+            return entry
+
+        def submit(_widget):
+            if self.wifi_editor is not editor or self.wifi_connect_busy:
+                return
+            secret = editor.entry.get_text()
+            if not secret:
+                editor.show_error("请输入无线网络密码。")
+                return
+            if len(secret) > 256 or any(c in secret for c in ("\r", "\n", "\0")):
+                editor.show_error("密码过长或含有换行符，请检查后重试。")
+                return
+            editor.entry.set_text("")
+            start_connect(secret)
+
+        def cancel(_widget):
+            if self.wifi_editor is editor and not self.wifi_connect_busy:
+                self.close_wifi_editor()
+                write_wifi_connect_event("cancelled", network)
+                return True
+            return False
+
+        try:
+            editor = WifiPasswordEditor(_btn, make_entry(), submit, cancel)
+            self.wifi_rows.insert(editor.row, editor.header.get_index() + 1)
+            self.wifi_editor = editor
+            editor.header.add_css_class("ming-wifi-expanded")
+            _btn.set_label("收起")
+            editor.entry.grab_focus()
+            write_wifi_connect_event("password_prompt_presented", network)
+            return True
+        except Exception as exc:
+            if self.wifi_editor:
+                self.close_wifi_editor()
+            write_wifi_connect_event("inline_failure", network, "E_WIFI_INLINE", type(exc).__name__)
+
+        # Older libadwaita builds may not provide an embeddable row.
         try:
             if callable(getattr(Adw.MessageDialog, "new", None)):
                 dlg = Adw.MessageDialog.new(
@@ -2576,12 +2772,7 @@ class MingSettings(Adw.ApplicationWindow):
                     and hasattr(self, "has_css_class")
                     and self.has_css_class("ming-settings-dark")):
                 dlg.add_css_class("ming-wifi-password-dialog-dark")
-            entry = Gtk.PasswordEntry()
-            if hasattr(entry, "set_show_peek_icon"):
-                entry.set_show_peek_icon(True)
-            elif hasattr(entry, "set_visibility"):
-                entry.set_visibility(False)
-            entry.set_placeholder_text("请输入无线网络密码")
+            entry = make_entry()
             dlg.set_extra_child(entry)
             dlg.add_response("cancel", "取消")
             dlg.add_response("ok", "连接")
@@ -2683,22 +2874,32 @@ class MingSettings(Adw.ApplicationWindow):
             return False
         if self.network_page.get_root() is not self:
             return False
+        self.wifi_connect_busy = False
         if button:
             button.set_sensitive(True)
-            button.set_label("连接")
-        result = result or {"ok": False, "error": error or "无线连接失败。"}
+            button.set_label("收起" if self.wifi_editor else "连接")
+        result = result if isinstance(result, dict) else {}
+        success = (result.get("ok") is True and result.get("state") == "connected"
+                   and result.get("network_id") == (network or {}).get("network_id")
+                   and result.get("ifname") == (network or {}).get("ifname"))
+        code = str(result.get("reason_code") or "")
+        if not re.fullmatch(r"E_WIFI_[A-Z_]+", code):
+            code = "E_WIFI_CONNECT_FAILED"
         write_wifi_connect_event(
-            "connected" if result.get("ok") else "connect_failed",
-            network or {"bssid": bssid},
-            result.get("reason_code") or ("" if result.get("ok") else "E_WIFI_CONNECT_FAILED"),
-            result.get("reason_text") or result.get("error") or error)
-        self.toast(
-            "已连接 %s（%s）。" % (ssid, bssid) if result.get("ok")
-            else "连接失败：%s" % (
-                result.get("reason_text") or result.get("error") or "NetworkManager 未返回可读原因。"),
-            "info" if result.get("ok") else "error")
-        if result.get("ok"):
+            "connected" if success else "connect_failed", network or {"bssid": bssid},
+            "OK" if success else code)
+        if success:
+            self.close_wifi_editor()
+            self.toast("无线网络已连接。", "info")
             self.on_wifi_scan(self.wifi_scan_btn)
+        else:
+            message = result.get("reason_text") if result.get("ok") is False else None
+            if not isinstance(message, str) or not message:
+                message = "未能确认无线网络连接，请重试。"
+            if self.wifi_editor:
+                self.wifi_editor.show_error(message)
+            else:
+                self.toast("连接失败：%s" % message, "error")
         return False
 
     def appearance_command(self, *arguments):
