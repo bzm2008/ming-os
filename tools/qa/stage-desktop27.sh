@@ -12,7 +12,7 @@ root=$stage/root
 export PYTHONDONTWRITEBYTECODE=1
 cd "$repo"
 meson setup "$stage/build" desktop --prefix=/usr --libdir=lib -Dtests=true
-meson compile -C "$stage/build" -j 3
+ninja -C "$stage/build" -k 0 -j 3
 meson install -C "$stage/build" --destdir "$root" --no-rebuild
 bin="$root/usr/local/bin"
 lib="$root/usr/local/lib/ming-os"

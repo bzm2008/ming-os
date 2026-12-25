@@ -519,7 +519,7 @@ static uint64_t now_ms(void)
  * 退回 manage 序而不是写空列表 —— 空 STACKING 会让面板把窗口全丢掉。 */
 static void publish_client_list(ming_wm_t *wm)
 {
-    xcb_window_t stack[MING_WM_MAX_CLIENTS];
+    xcb_window_t stack[MING_WM_MAX_CLIENTS] = { XCB_WINDOW_NONE };
     xcb_window_t tree_children[MING_WM_MAX_CLIENTS];
     ming_stack_client_t snap[MING_WM_MAX_CLIENTS];
     ming_client_t *it;
@@ -4174,7 +4174,7 @@ static bool cycle_eligible(const ming_wm_t *wm, const ming_client_t *cl)
  * 在两个窗口之间来回跳"（当前窗口被 raise 到顶，下一个永远是同一个）。 */
 static void cycle_windows(ming_wm_t *wm, bool reverse)
 {
-    bool eligible[MING_WM_MAX_CLIENTS];
+    bool eligible[MING_WM_MAX_CLIENTS] = { false };
     ming_client_t *ordered[MING_WM_MAX_CLIENTS];
     ming_client_t *it;
     size_t n = 0u;
