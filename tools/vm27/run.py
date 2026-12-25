@@ -211,13 +211,23 @@ def normal_power(vm,action):
 def cold_boot(vm,secret):
     # The installer's final screen is shown only after the umount step.
     # Ask the live system to shut down cleanly before removing the medium.
+    # Calamares has already unmounted the target. Close its finished page
+    # before the ACPI signal. Live shutdown can request media removal after
+    # draining the overlay and the delay varies with firmware.
+    vm.click(1103,633)
+    time.sleep(1.5)
     vm.call('system_powerdown')
-    try:
-        vm.proc.wait(timeout=22)
-    except subprocess.TimeoutExpired:
-        vm.capture('live-poweroff')
-        vm.key('ret')
-        vm.proc.wait(timeout=40)
+    for attempt in range(12):
+        try:
+            result = vm.proc.wait(timeout=12)
+            if result != 0:
+                raise RuntimeError('live VM failed to shut down')
+            break
+        except subprocess.TimeoutExpired:
+            vm.capture('live-poweroff')
+            vm.key('ret')
+    else:
+        raise RuntimeError('live shutdown exceeded 144 seconds')
     vm.stream.close()
     vm.sock.close()
     vm.boot('installed')
