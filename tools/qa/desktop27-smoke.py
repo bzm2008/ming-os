@@ -29,8 +29,8 @@ def main():
     runtime = Path(os.environ['XDG_RUNTIME_DIR']) / 'ming'
     config = Path.home() / '.config/ming'
     config.mkdir(parents=True, exist_ok=True)
-    with (config / 'settings.json').open('x') as f:
-        json.dump({'oobe': {'completed': True}}, f)
+    if (config / 'settings.json').exists():
+        raise RuntimeError('requires an unused profile')
     proc = subprocess.Popen(['ming-session'])
     try:
         until = time.monotonic() + 50
@@ -49,6 +49,18 @@ def main():
         else:
             raise RuntimeError('session or shell IPC not ready')
         time.sleep(3)
+        # First-run must actually be readable over the running compositor.
+        subprocess.run(['import', '-window', 'root', str(target / 'first-screen.png')], check=True)
+        (target / 'first-tree.txt').write_bytes(subprocess.check_output(['xwininfo', '-root', '-tree']))
+        raw = subprocess.check_output(['convert', str(target / 'first-screen.png'),
+                                       '-crop', '400x490+770+190', '+repage','-depth','8','rgb:-'])
+        bright = sum(min(r,g,b) > 236 for r,g,b in zip(*[iter(raw)] * 3))
+        if bright < 115000:
+            raise RuntimeError(f'first run card is not visible: {bright} light pixels')
+        subprocess.run(['xdotool','key','Escape'],check=True)
+        time.sleep(2)
+        if not json.loads((config/'settings.json').read_text())['oobe']['completed']:
+            raise RuntimeError('welcome failed to persist completion')
         prop = subprocess.check_output(['xprop', '-root', '_NET_SUPPORTING_WM_CHECK'], universal_newlines=True)
         if 'window id # 0x' not in prop or prop.strip().endswith(' 0x0'):
             raise RuntimeError(prop)

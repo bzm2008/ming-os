@@ -2417,7 +2417,7 @@ static void monitors_apply_layout_change(ming_wm_t *wm)
                                  | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, vals);
             it->client_geom = target;
             if (it->frame != XCB_WINDOW_NONE) {
-                composite_update_window(wm->c, it->frame, &target, it->mapped, true);
+                composite_update_window(wm->c, it->frame ? it->frame : it->win, &target, it->mapped, true);
             }
             printf("[ming-wm] monitors: refit fullscreen 0x%08x -> %dx%d+%d+%d\n",
                    it->win, target.w, target.h, target.x, target.y);
@@ -2557,7 +2557,7 @@ static void fullscreen_enter(ming_wm_t *wm, ming_client_t *cl)
     titlebar_redraw_all(wm);   /* 焦点颜色跟着变（全屏窗口无标题栏，其余要重画） */
     /* 契约 §8.2 步骤 9：全屏窗口跳过装饰 → 合成器切直接 blit 路径。
      * 全屏时 frame 与 client 同矩形（extents=0）。 */
-    composite_update_window(wm->c, cl->frame, &target, cl->mapped, true);
+    composite_update_window(wm->c, cl->frame ? cl->frame : cl->win, &target, cl->mapped, true);
     composite_notify_fullscreen(true);
     printf("[ming-wm] fullscreen enter 0x%08x -> %dx%d+%d+%d refcount=%u\n",
            cl->win, target.w, target.h, target.x, target.y, wm->fullscreen_refcount);
@@ -5657,6 +5657,14 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
         case XCB_CONFIGURE_NOTIFY: {
             xcb_configure_notify_event_t *cn = (xcb_configure_notify_event_t *)ev;
             if (cn->event == wm.root) {
+                /* GTK client-decorated windows have no frame. XComposite
+                 * replaces the backing pixmap on every resize. Refresh from
+                 * the actual ConfigureNotify geometry, including fullscreen. */
+                ming_client_t *client = find_client(&wm, cn->window);
+                if (client && !client->frame && client->win == cn->window && client->mapped) {
+                    ming_rect_t actual = {cn->x, cn->y, cn->width, cn->height};
+                    composite_update_window(wm.c, client->win, &actual, true, client->fullscreen);
+                }
                 /* 合成器：root 子窗口移动/缩放/转置（OR 定位）或栈序变化。 */
                 composite_note_root_change();
             }
