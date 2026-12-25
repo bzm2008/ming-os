@@ -140,12 +140,16 @@ class VM:
 def exercise(vm,iso):
     vm.boot('live',iso)
     vm.wait('live','选择安装方式|继续试用|选择安装位置|未分配空间',120)
-    w,h=vm.size
-    vm.click(w//2+48,h//2+2)
+    if vm.size != (1280,800):
+        raise RuntimeError('unexpected Live display size')
+    vm.click(435,268)
     time.sleep(.8)
-    vm.capture('mode')
-    vm.click(w//2+337,h//2+226)
-    vm.wait('partition',r'/dev/vda|48[.,]00GiB|引导加载程序|擦除磁盘',70)
+    with Image.open(vm.capture('mode')) as im:
+        r,g,b=im.getpixel((851,497))
+        if g<=r+35 or g>=180:
+            raise RuntimeError('whole disk policy was not selected')
+    vm.click(810,507)
+    vm.wait('partition',r'/dev/vda|48[.,]00GiB|引导加载程序|擦除磁盘',25)
     # Do not accept an unverified wizard page.
     raise RuntimeError('partition screen needs review before advancing')
 
