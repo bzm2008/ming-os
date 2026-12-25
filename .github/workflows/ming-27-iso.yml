@@ -1,0 +1,34 @@
+name: Ming 27 test media
+on:
+  push:
+    branches: [codex/ming-os-27-dev]
+    paths: ['tools/iso27/**', '.github/workflows/ming-27-iso.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare clean workspace
+        run: |
+          mkdir -p "$RUNNER_TEMP/base27" "$RUNNER_TEMP/media27"
+          git archive HEAD | tar -C "$RUNNER_TEMP/media27" -xf -
+      - uses: actions/cache/restore@v4
+        id: base
+        with:
+          key: ming27-debian13-v1-${{ hashFiles('tools/iso27/packages', 'tools/iso27/base.sh') }}
+          path: ${{ runner.temp }}/base27/base.tar.zst
+      - name: Debian system packages
+        if: steps.base.outputs.cache-hit != 'true'
+        run: |
+          docker run --rm --privileged -w /src -v "$RUNNER_TEMP/media27:/src:ro" -v "$RUNNER_TEMP/base27:/export" debian:13 bash tools/iso27/base.sh
+      - uses: actions/cache/save@v4
+        if: steps.base.outputs.cache-hit != 'true'
+        with:
+          key: ${{ steps.base.outputs.cache-primary-key }}
+          path: ${{ runner.temp }}/base27/base.tar.zst

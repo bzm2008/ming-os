@@ -1,0 +1,25 @@
+linux-image-amd64 initramfs-tools live-boot live-boot-initramfs-tools live-tools
+systemd-sysv systemd-timesyncd libpam-systemd dbus dbus-user-session dbus-x11
+locales tzdata keyboard-configuration console-setup kmod udev sudo ca-certificates
+calamares calamares-settings-debian grub2-common grub-pc-bin grub-efi-amd64-bin efibootmgr
+os-prober squashfs-tools e2fsprogs dosfstools gdisk fdisk parted eject libpwquality-tools
+xserver-xorg-core xserver-xorg-input-libinput xserver-xorg-video-all xinit xauth x11-utils
+x11-xserver-utils xinput xkb-data lightdm lightdm-gtk-greeter libgl1-mesa-dri mesa-utils
+xfonts-base fonts-noto-cjk fonts-noto-color-emoji fonts-dejavu-core fontconfig
+python3 python3-gi python3-gi-cairo python3-aiohttp python3-yaml python3-dbus python3-pil python3-psutil
+gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-vte-3.91 gir1.2-gtk-3.0 librsvg2-common
+libxcb-randr0 libxcb-composite0 libxcb-damage0 libxcb-render0 libxcb1 libx11-6 libx11-xcb1
+adwaita-icon-theme gsettings-desktop-schemas desktop-file-utils xdg-user-dirs xdg-utils
+xdg-desktop-portal xdg-desktop-portal-gtk gvfs gvfs-backends udisks2 shared-mime-info
+lxpolkit pkexec polkitd libsecret-tools gnome-keyring libnotify-bin at-spi2-core
+network-manager wireless-regdb wpasupplicant iw rfkill iproute2 iputils-ping pciutils usbutils
+bluez bluetooth upower power-profiles-daemon brightnessctl
+pipewire-audio pipewire-bin pulseaudio-utils alsa-utils wireplumber pavucontrol
+fcitx5 fcitx5-chinese-addons fcitx5-frontend-gtk4 fcitx5-frontend-gtk3 fcitx5-frontend-qt6 im-config
+firefox-esr firefox-esr-l10n-zh-cn ffmpeg python3-mlt libmlt-data gir1.2-gstreamer-1.0
+gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
+cups cups-client cups-filters printer-driver-gutenprint system-config-printer
+zram-tools earlyoom procps psmisc rsync wget curl jq minisign zenity yad nano zip unzip
+gnome-text-editor eog mpv file-roller xterm xdotool wmctrl scrot appstream
+firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211 firmware-amd-graphics
+firmware-misc-nonfree intel-microcode amd64-microcode
