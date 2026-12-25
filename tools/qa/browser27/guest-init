@@ -1,0 +1,29 @@
+#!/bin/bash
+# PID 1 only in the diskless, offline benchmark VM.
+set -eu
+[[ $$ == 1 ]] || exit 2
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin
+mkdir -p /dev /proc /sys /run
+
+mount -t devtmpfs devtmpfs /dev
+exec </dev/console >/dev/console 2>&1
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs tmpfs /run
+mkdir -p /dev/shm /dev/pts /run/dbus
+mount -t tmpfs tmpfs /dev/shm
+mount -t devpts devpts /dev/pts
+ip link set lo up
+hostname ming-lab
+dbus-uuidgen --ensure
+dbus-daemon --system
+install -d -o lab -g lab -m700 /run/user/1000
+echo "MING_BROWSER_BEGIN"
+grep -E 'MemTotal|MemAvailable' /proc/meminfo
+runuser -u lab -- env HOME=/home/lab XDG_RUNTIME_DIR=/run/user/1000 MING_DISPOSABLE_X11=1 \
+  xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- python3 /compare.py >/run/result.json || true
+echo MING_RESULT_START
+cat /run/result.json
+echo MING_RESULT_END
+# QEMU is started with -no-reboot. No host device or desktop session is attached.
+exec /bin/busybox reboot -f

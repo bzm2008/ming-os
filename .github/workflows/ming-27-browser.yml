@@ -1,0 +1,55 @@
+name: Ming 27 offline browser benchmark
+on:
+  push:
+    branches: [codex/ming-os-27-dev]
+    paths: ['tools/qa/browser27/**', '.github/workflows/ming-27-browser.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s tools/qa/browser27
+      - name: Prepare diskless Debian 13 guest
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get -y -qq install --no-install-recommends qemu-system-x86 cpio
+          mkdir -p "$RUNNER_TEMP/guest"
+          cp tools/qa/browser27/{compare.py,guest-init} "$RUNNER_TEMP/guest/"
+          docker run --rm -v "$RUNNER_TEMP/guest:/out" debian:13 bash -euc '
+            apt-get update -qq
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+              python3 firefox-esr chromium chromium-sandbox xvfb xauth dbus-x11 fonts-dejavu-core \
+              busybox cpio iproute2 procps linux-image-cloud-amd64
+            useradd -m -u 1000 lab
+            install -m755 /out/guest-init /init
+            install -m644 /out/compare.py /compare.py
+            cp /boot/vmlinuz-* /out/kernel
+            cd /
+            find . -xdev \( -path ./out -o -path ./proc -o -path ./sys -o -path ./dev -o -path ./boot -o -path ./usr/lib/modules -o -path ./var/lib/apt/lists -o -path ./var/cache/apt \) -prune -o -print0 | cpio --null -o -H newc > /out/root.cpio
+          '
+      - name: Compare real browsers under identical offline load
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/guest"
+          sudo timeout 240 qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m 4096 -smp 2 \
+            -nodefaults -display none -no-reboot -nic none -serial stdio -kernel kernel \
+            -initrd root.cpio -append 'console=ttyS0 quiet panic=1 rdinit=/init' | tee guest.log
+          tr -d '\r' < guest.log | sed -n '/^MING_RESULT_START$/,/^MING_RESULT_END$/p' | sed '1d;$d' > results.json
+          jq -e '.runs | length==2 and all(.[]; .ok and .loaded_tabs==5)' results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming-27-browser-evidence
+          path: |
+            ${{ runner.temp }}/guest/guest.log
+            ${{ runner.temp }}/guest/results.json
+          retention-days: 5
