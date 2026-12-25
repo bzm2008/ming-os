@@ -1,0 +1,88 @@
+#!/bin/bash
+# Run only in the target root after Ming OS identification, before unmounting /proc.
+set -Eeuo pipefail
+umask 022
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
+readonly tree=/tmp/ming-build
+readonly helpers="$tree/tools/iso27-apps"
+[[ $# == 0 && $EUID == 0 && -f "$tree/iso27/.building" ]]
+[[ $(dpkg --print-architecture) == amd64 && -d /proc/self ]]
+grep -Eq '^ID="?ming-os"?$' /etc/os-release
+cd "$tree"
+bash apps/ming-agent/bin/install-system.sh --check-sources
+readonly node_file=node-v22.19.0-linux-x64.tar.xz
+readonly electron_file=electron-v45.4.1-linux-x64.zip
+readonly wheel=python_pptx-1.0.2-py3-none-any.whl
+# Upstream SHA256 digests from the release manifests used by ming-tea-preview-build.
+readonly node_digest=c0649af18e6a24f6fe5535a3e86b341dd49a8e71117c8b68bde973ef834f16f2
+readonly electron_digest=e1d077c7a087d7e344350ea0c5cd2b7dc5af3d9bf7979474f38e0fc1a560b875
+readonly pptx_digest=160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba
+work=$(mktemp -d /var/tmp/ming-iso27-apps.XXXXXXXX)
+readonly work
+trap 'rm -rf -- "${work:?}"' EXIT
+chmod 755 "$work"
+readonly inputs="$work/archives"
+readonly src="$work/source"
+readonly out="$work/packages"
+install -d -m755 "$inputs" "$work/runtime"
+install -d -m700 -o nobody -g nogroup "$work/home"
+install -d -m755 -o nobody -g nogroup "$out"
+tea_version=$(python3 -I -B "$helpers/stage.py" "$tree" "$src")
+readonly tea_version
+[[ $tea_version =~ ^26\.4\.7~ming27dev\.[0-9a-f]{12}$ ]]
+
+# Install runtime libraries from the existing signed Debian sources. No global
+# Node, npm, pip, developer toolchain or background AI session is installed.
+apt-get -yq --no-install-recommends install ca-certificates curl xz-utils unzip perl \
+    desktop-file-utils libgtk-3-0t64 libnss3 libgbm1 libasound2t64 libxss1 libcups2t64 \
+    libxkbcommon0 libxshmfence1 libgl1 libglib2.0-bin xdg-utils python3-aiohttp \
+    python3-pyatspi python3-gi gir1.2-gtk-3.0 python3-pypdf python3-dbus \
+    python3-docx python3-openpyxl python3-reportlab python3-lxml python3-pil \
+    python3-xlsxwriter python3-typing-extensions fonts-noto-cjk fonts-noto-color-emoji
+command -v shasum >/dev/null
+
+fetch_pinned() {
+    local base=$1 name=$2 digest=$3
+    env -i PATH="$PATH" HOME="$work" curl --disable --proto '=https' --proto-redir '=https' \
+        --tlsv1.2 --fail --silent --show-error --location --retry 3 --connect-timeout 15 \
+        --max-time 360 "$base/$name" --output "$inputs/$name"
+    printf '%s  %s\n' "$digest" "$inputs/$name" | sha256sum --check -
+}
+fetch_pinned https://nodejs.org/dist/v22.19.0 "$node_file" "$node_digest"
+fetch_pinned https://github.com/electron/electron/releases/download/v45.4.1 "$electron_file" "$electron_digest"
+fetch_pinned https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49 "$wheel" "$pptx_digest"
+printf '%s  %s\n' "$node_digest" "$node_file" > "$inputs/node-SHASUMS256.txt"
+printf '%s *%s\n' "$electron_digest" "$electron_file" > "$inputs/electron-SHASUMS256.txt"
+tar --extract --xz --no-same-owner --file="$inputs/$node_file" --strip-components=1 --directory="$work/runtime"
+[[ $("$work/runtime/bin/node" --version) == v22.19.0 ]]
+chown -R nobody:nogroup "$src/apps/ming-agent/app-editor"
+
+# Use the Node distribution's own npm. Every dependency has a lockfile digest.
+# esbuild uses the lockfile's optional @esbuild/linux-x64 binary.
+runuser -u nobody -- env -i PATH="$work/runtime/bin:/usr/bin:/bin" HOME="$work/home" \
+    LC_ALL=C.UTF-8 TMPDIR="$work/home" GOMAXPROCS=2 NODE_OPTIONS=--max-old-space-size=768 \
+    npm_config_registry=https://registry.npmjs.org/ npm_config_strict_ssl=true \
+    npm_config_ignore_scripts=true npm_config_maxsockets=4 npm_config_update_notifier=false \
+    ELECTRON_SKIP_BINARY_DOWNLOAD=1 MING_OFFICE_PPTX_WHEEL="$inputs/$wheel" \
+    MING_TEA_UPDATE_PUBLIC_KEY_FILE="$src/assets/trusted-keys/ming-tea-update-public.pem" \
+    bash -euo pipefail -c '
+        cd "$1/apps/ming-agent"
+        npm --prefix app-editor ci --include=dev --ignore-scripts --no-audit --no-fund
+        npm --prefix app-editor run build
+        test -s app-editor/dist/editor-ui.js && test -s app-editor/dist/editor.worker.js
+        bash bin/package-linux.sh desktop 26.4.7 "$2" "$3/ming-tea.deb"
+        cd "$1/apps/papyrus"
+        sh build-workbench-deb.sh "$MING_OFFICE_PPTX_WHEEL" "$3"
+    ' bash "$src" "$inputs" "$out"
+
+readonly tea="$out/ming-tea.deb"
+readonly papyrus="$out/ming-papyrus-workbench_0.1.0~preview4_all.deb"
+[[ $(dpkg-deb -f "$tea" Package) == ming-tea && $(dpkg-deb -f "$tea" Version) == "$tea_version" ]]
+[[ $(dpkg-deb -f "$papyrus" Package) == ming-papyrus-workbench ]]
+apt-get install --no-install-recommends -yq "$tea" "$papyrus"
+ln -s /usr/bin/ming-tea /usr/local/bin/ming-assistant
+ln -s /usr/lib/ming-tea/bin/pi /usr/local/bin/ming-agent
+update-desktop-database /usr/share/applications
+bash "$helpers/verify"
+apt-get clean

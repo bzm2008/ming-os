@@ -14,10 +14,11 @@ bash tools/qa/stage-desktop27.sh /stage
 cp -a /stage/root/. /target/
 python3 tools/iso27/install-assets.py /target
 stage=/target/tmp/ming-build
-mkdir -p "$stage/apps"
+mkdir -p "$stage/apps" "$stage/tools"
+cp -a tools/iso27-apps "$stage/tools/"
 cp -a modules assets system tools/iso27 "$stage/"
 touch "$stage/iso27/.building"
-cp -a apps/{ming-browser,ming-recorder,ming-calculator} "$stage/apps/"
+cp -a apps/{ming-browser,ming-recorder,ming-calculator,ming-agent,papyrus} "$stage/apps/"
 mount -t proc proc /target/proc
 mount -t sysfs -o ro sysfs /target/sys
 mount --bind /dev /target/dev
@@ -25,14 +26,15 @@ cp /etc/resolv.conf /target/etc/resolv.conf
 chroot /target apt-get update -o APT::Update::Error-Mode=any -qq
 chroot /target apt-get -yqq --no-install-recommends full-upgrade
 chroot /target bash /tmp/ming-build/iso27/configure
+cp /target/etc/ming-release /target/etc/os-release.new
+mv -f /target/etc/os-release.new /target/etc/os-release
+chroot /target bash /tmp/ming-build/tools/iso27-apps/install
 umount /target/dev /target/sys /target/proc
 mv "$stage" /used-inputs
 rm -f /target/usr/sbin/policy-rc.d /target/var/lib/dbus/machine-id /target/var/lib/systemd/random-seed
 : >/target/etc/machine-id
 ln -s /etc/machine-id /target/var/lib/dbus/machine-id
 : >/target/etc/resolv.conf
-cp /target/etc/ming-release /target/etc/os-release.new
-mv -f /target/etc/os-release.new /target/etc/os-release
 echo 'Ming OS 27.0.0 Alpha 1 amd64' >/disc/.disk/info
 root=/target
 id="2700-alpha1-${SOURCE_COMMIT:0:12}-$(date -u +%Y%m%dT%H%M%SZ)"

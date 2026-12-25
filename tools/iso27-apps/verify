@@ -1,0 +1,45 @@
+#!/bin/bash
+# Installed image checks. No graphical session, network calls, personal data or keys.
+set -Eeuo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8
+[[ $# == 0 && $EUID == 0 && -f /tmp/ming-build/iso27/.building ]]
+cd /
+readonly tea=/usr/lib/ming-tea
+readonly runtime="$tea/app-editor/node_modules/electron/dist"
+for package in ming-tea ming-papyrus-workbench; do
+    [[ $(dpkg-query -W -f='${Status}' "$package") == 'install ok installed' ]]
+    dpkg-query -W "$package"
+done
+for entry in ming-tea papyrus-workbench papyrus-sca-account; do
+    test -x "/usr/bin/$entry"
+    desktop-file-validate "/usr/share/applications/$entry.desktop"
+done
+[[ $(readlink -f /usr/local/bin/ming-assistant) == /usr/bin/ming-tea ]]
+[[ $(readlink -f /usr/local/bin/ming-agent) == "$tea/bin/pi" ]]
+test -x "$runtime/electron"
+test -s "$tea/app-chat/main.mjs"
+test -s "$tea/app-chat/release-public.pem"
+test -s "$tea/app-editor/dist/editor-ui.js"
+test -s "$tea/app-editor/dist/editor.worker.js"
+test -s "$tea/office/vendor/pptx/__init__.py"
+test -s /usr/share/ming-papyrus/workbench/ui.py
+test -s /usr/share/ming-papyrus/vendor/pptx/__init__.py
+[[ $(stat -c %u:%a "$runtime/chrome-sandbox") == 0:4755 ]]
+scratch=$(mktemp -d /var/tmp/ming-apps-check.XXXXXXXX)
+readonly scratch
+trap 'rm -rf -- "${scratch:?}"' EXIT
+chown nobody:nogroup "$scratch"
+runuser -u nobody -- env -i PATH="$PATH" HOME="$scratch" LC_ALL=C.UTF-8 \
+    XDG_DATA_HOME="$scratch/data" XDG_STATE_HOME="$scratch/state" \
+    PYTHONDONTWRITEBYTECODE=1 NODE_OPTIONS=--max-old-space-size=768 \
+    bash -euo pipefail -c '
+        [[ $("$1/bin/node" --version) == v22.19.0 ]]
+        "$1/bin/node" --check "$1/app-chat/main.mjs"
+        ldd "$2/electron" > "$HOME/electron-libraries"
+        if grep -F "not found" "$HOME/electron-libraries"; then exit 1; fi
+        ming-agent --version
+        timeout 90 ming-agent --check
+        papyrus-workbench list </dev/null | jq -e ".ok == true and .version == 1" >/dev/null
+        python3 -I -B -c "import gi, docx, openpyxl, reportlab, lxml, PIL, xlsxwriter"
+    ' bash "$tea" "$runtime"
+du -sh /usr/lib/ming-tea /usr/share/ming-papyrus
