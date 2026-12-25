@@ -164,6 +164,11 @@ def desktop_checks(vm):
     w,h=vm.size
     vm.click(74,65)
     vm.wait('files','最近使用|新建文件夹|管理空间|所有文件',20,2)
+    vm.click(170,h-54)
+    time.sleep(1.3)
+    vm.capture('tasks')
+    vm.key('esc')
+    time.sleep(.6)
     vm.key('alt+f4')
     time.sleep(.9)
     vm.click(75,262)
@@ -189,11 +194,11 @@ def normal_power(vm,action):
     snap=vm.out/(action+'-confirmation.png')
     with Image.open(snap) as im:
         ys=[]
-        for y in range(h//2,h-85):
+        for y in range(h//2+10,h//2+128):
             r,g,b=im.getpixel((w//2-21,y))
-            if g>r+50 and 65<g<170 and b<160:
+            if abs(r-8)<=5 and abs(g-115)<=5 and abs(b-88)<=5:
                 ys.append(y)
-    if len(ys)<8:
+    if not 30 <= len(ys) <= 62 or ys[-1]-ys[0] > 63:
         raise RuntimeError("confirmation button not located")
     vm.click(w//2,ys[len(ys)//2])
     try:
@@ -203,6 +208,15 @@ def normal_power(vm,action):
         raise
     if vm.proc.returncode!=0:
         raise RuntimeError("guest failed while powering down")
+    events = []
+    for line in vm.stream:
+        event = json.loads(line)
+        if event.get('event') in ('SHUTDOWN', 'RESET'):
+            events.append(event)
+    (vm.out/(action+'-events.json')).write_text(json.dumps(events, indent=2))
+    expected = 'guest-reset' if action == 'reboot' else 'guest-shutdown'
+    if not any(e.get('data',{}).get('guest') and e['data'].get('reason') == expected for e in events):
+        raise RuntimeError('missing '+expected+' QMP evidence: '+str(events))
     print('QEMU exited after guest action',action,flush=True)
     vm.stream.close()
     vm.sock.close()
