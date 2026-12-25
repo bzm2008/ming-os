@@ -903,24 +903,44 @@ class StoreController:
 
     @staticmethod
     def _inspect_deb(path):
-        completed = subprocess.run(
-            [
-                "dpkg-deb", "--field", str(path),
-                "Package", "Version", "Architecture", "Description",
-            ],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=15, check=False, shell=False,
-        )
+        try:
+            completed = subprocess.run(
+                [
+                    "dpkg-deb", "--field", str(path),
+                    "Package", "Version", "Architecture", "Description",
+                ],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+                timeout=15, check=False, shell=False,
+            )
+        except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
+            raise ValueError("无法读取 DEB 软件信息。") from exc
         if completed.returncode != 0:
             raise ValueError("无法读取 DEB 软件信息。")
-        lines = completed.stdout.splitlines()
-        if len(lines) < 3:
+
+        required = {"package", "version", "architecture"}
+        expected = required | {"description"}
+        fields = {}
+        description = []
+        current = None
+        # dpkg-deb labels the fields and may emit them in a different order.
+        for line in completed.stdout.rstrip("\n").split("\n"):
+            if line.startswith((" ", "\t")):
+                if current != "description":
+                    raise ValueError("DEB 软件信息格式无效。")
+                continuation = line[1:].rstrip()
+                description.append("" if continuation == "." else continuation)
+                continue
+            name, separator, value = line.partition(":")
+            current = name.lower()
+            if not separator or current not in expected or current in fields:
+                raise ValueError("DEB 软件信息格式无效。")
+            fields[current] = value.strip()
+
+        if not all(fields.get(name) for name in required):
             raise ValueError("DEB 软件信息不完整。")
-        return {
-            "package": lines[0].strip(),
-            "version": lines[1].strip(),
-            "architecture": lines[2].strip(),
-            "description": "\n".join(lines[3:]).strip(),
-        }
+        if "description" in fields:
+            fields["description"] = "\n".join([fields["description"]] + description).strip()
+        return fields
 
     def local_deb_detail(self, source):
         raw = str(source)
@@ -937,9 +957,12 @@ class StoreController:
         if not isinstance(details, dict):
             raise ValueError("DEB 检查结果无效。")
         package = str(details.get("package") or "")
+        version = str(details.get("version") or "")
         architecture = str(details.get("architecture") or "")
-        if not self.core.SAFE_ID.fullmatch(package):
+        if not self.core.SAFE_PACKAGE.fullmatch(package):
             raise ValueError("DEB 包名无效。")
+        if not re.fullmatch(r"[0-9A-Za-z.+:~\-]+", version):
+            raise ValueError("DEB 版本无效。")
         if architecture not in ("amd64", "all"):
             raise ValueError("该 DEB 架构不受支持。")
         return {
@@ -948,7 +971,7 @@ class StoreController:
             "source_type": "local-deb",
             "path": str(path.resolve()),
             "package": package,
-            "version": str(details.get("version") or ""),
+            "version": version,
             "architecture": architecture,
             "description": str(details.get("description") or ""),
             "notice": "确认软件来源后，将通过 Ming 受限授权链安装。",

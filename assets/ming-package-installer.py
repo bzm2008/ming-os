@@ -107,7 +107,7 @@ class PackageInstaller:
             returncode, output, error = self.runner(command, timeout=timeout)
         except subprocess.TimeoutExpired:
             return 124, "", "命令执行超时。"
-        except OSError as exception:
+        except (OSError, UnicodeError) as exception:
             return 127, "", str(exception)
         return int(returncode), output or "", error or ""
 
@@ -154,16 +154,22 @@ class PackageInstaller:
 
     @staticmethod
     def _metadata_fields(output):
-        expected = ("Package", "Version", "Architecture")
+        expected = ("package", "version", "architecture")
+        lines = [line for line in output.split("\n") if line.strip()]
         labeled = {}
-        for line in output.splitlines():
+        for line in lines:
             name, separator, value = line.partition(":")
-            if separator and name.strip() in expected:
-                labeled[name.strip()] = value.strip()
-        if all(labeled.get(name) for name in expected):
-            return tuple(labeled[name] for name in expected)
-        fields = tuple(line.strip() for line in output.splitlines() if line.strip())
-        return fields if len(fields) == len(expected) else ()
+            name = name.lower()
+            if separator and name in expected:
+                if name in labeled:
+                    return ()
+                labeled[name] = value.strip()
+        if len(lines) != len(expected):
+            return ()
+        if labeled:
+            return tuple(labeled.get(name, "") for name in expected)
+        # Preserve the existing plain-value format for alternate runners.
+        return tuple(line.strip() for line in lines)
 
     def inspect(self, package_file):
         path, error = self._package_file(package_file)

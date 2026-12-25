@@ -2,7 +2,11 @@ import hashlib
 import importlib.util
 import inspect
 import json
+import os
 import pathlib
+import shutil
+import stat
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -713,6 +717,115 @@ class MingStoreUiLogicTests(unittest.TestCase):
         self.assertEqual("demo", result["package"])
         self.assertEqual(1, len(calls))
         self.assertNotIn("command", result)
+
+    def test_local_deb_reads_reordered_labels_and_description_continuations(self):
+        with CanonicalTempDirectory() as directory:
+            source = pathlib.Path(directory) / "metadata.deb"
+            source.write_bytes(b"local deb")
+            controller = self.ui.StoreController(catalog=object())
+            output = (
+                "Architecture: all\nDescription: Metadata test\n"
+                " Package: description text\n .\n   Preformatted text\n"
+                "Version: 2:1.0~rc1-1\nPackage: metadata+test\n"
+            )
+            completed = subprocess.CompletedProcess([], 0, output, "")
+            with mock.patch.object(self.ui.subprocess, "run", return_value=completed):
+                result = controller.local_deb_detail(source)
+
+        self.assertEqual("metadata+test", result["package"])
+        self.assertEqual("2:1.0~rc1-1", result["version"])
+        self.assertEqual("all", result["architecture"])
+        self.assertEqual("Metadata test\nPackage: description text\n\n  Preformatted text",
+                         result["description"])
+
+    def test_local_deb_rejects_incomplete_ambiguous_or_invalid_metadata(self):
+        with CanonicalTempDirectory() as directory:
+            source = pathlib.Path(directory) / "metadata.deb"
+            source.write_bytes(b"local deb")
+            controller = self.ui.StoreController(catalog=object())
+            cases = {
+                "Package: demo\nVersion: 1.0\n": "不完整",
+                "Package: demo\nArchitecture: all\nDescription: Summary\n Version: 1.0\n": "不完整",
+                "Package: demo\nPackage: other\nVersion: 1.0\nArchitecture: all\n": "格式无效",
+                "Package: demo\n continued\nVersion: 1.0\nArchitecture: all\n": "格式无效",
+                "Package: demo_unsafe\nVersion: 1.0\nArchitecture: all\n": "包名无效",
+                "Package: demo\nVersion: bad version\nArchitecture: all\n": "版本无效",
+                "Package: demo\nVersion: 1.0\nArchitecture: arm64\n": "架构不受支持",
+            }
+            for output, error in cases.items():
+                completed = subprocess.CompletedProcess([], 0, output, "")
+                with self.subTest(output=output), self.assertRaisesRegex(ValueError, error):
+                    with mock.patch.object(self.ui.subprocess, "run", return_value=completed):
+                        controller.local_deb_detail(source)
+
+    def test_local_deb_reports_dpkg_deb_timeout(self):
+        with CanonicalTempDirectory() as directory:
+            source = pathlib.Path(directory) / "metadata.deb"
+            source.write_bytes(b"local deb")
+            controller = self.ui.StoreController(catalog=object())
+            timeout = subprocess.TimeoutExpired("dpkg-deb", 15)
+            with mock.patch.object(self.ui.subprocess, "run", side_effect=timeout):
+                with self.assertRaisesRegex(ValueError, "无法读取 DEB 软件信息"):
+                    controller.local_deb_detail(source)
+
+    @unittest.skipUnless(shutil.which("dpkg-deb"), "requires dpkg-deb")
+    def test_real_local_deb_review_and_authorized_staging(self):
+        installer = load_module("ming_package_installer_for_store_test",
+                                ROOT / "assets" / "ming-package-installer.py")
+        with CanonicalTempDirectory() as directory:
+            root = pathlib.Path(directory)
+            build_dir = root / "build"
+            control_dir = build_dir / "DEBIAN"
+            control_dir.mkdir(parents=True)
+            (control_dir / "control").write_text(
+                "Architecture: all\n"
+                "Description: Metadata regression fixture\n"
+                " Package: this line is part of the description\n"
+                " .\n"
+                " Second paragraph\n"
+                "Maintainer: Ming Test <test@example.invalid>\n"
+                "Version: 2:1.0~rc1-1\n"
+                "Package: ming+metadata-test\n",
+                encoding="utf-8",
+            )
+            source = root / "sample package.deb"
+            subprocess.run(["dpkg-deb", "--build", "--root-owner-group", str(build_dir), str(source)],
+                           check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+
+            staged_paths = []
+
+            def authorize(command, **kwargs):
+                self.assertEqual(["/usr/local/bin/ming-authorized-action", "package", "install"],
+                                 command[:3])
+                self.assertEqual(4, len(command))
+                self.assertFalse(kwargs["shell"])
+                staged = pathlib.Path(command[3])
+                staged_paths.append(staged)
+                self.assertEqual(root / "ming-os/store/local-deb", staged.parent)
+                self.assertRegex(staged.name, r"^[0-9a-f]{32}\.deb$")
+                self.assertEqual(stat.S_IMODE(staged.stat().st_mode), 0o600)
+                self.assertEqual(source.read_bytes(), staged.read_bytes())
+                inspection = installer.PackageInstaller().inspect(staged)
+                self.assertTrue(inspection["ok"], inspection)
+                self.assertEqual(("ming+metadata-test", "2:1.0~rc1-1", "all"),
+                                 tuple(inspection[name] for name in ("package", "version", "architecture")))
+                return subprocess.CompletedProcess(command, 1, '{"state":"authorization_failed"}', "")
+
+            controller = self.ui.StoreController(catalog=object(), command_runner=authorize)
+            detail = controller.local_deb_detail(source)
+            self.assertEqual("review_required", detail["state"])
+            self.assertEqual("ming+metadata-test", detail["package"])
+            self.assertEqual("2:1.0~rc1-1", detail["version"])
+            self.assertEqual("all", detail["architecture"])
+            self.assertEqual("Metadata regression fixture\nPackage: this line is part of the description"
+                             "\n\nSecond paragraph", detail["description"])
+            self.assertEqual([], staged_paths)
+            with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(root)}), \
+                    mock.patch.object(controller, "live_mode", return_value=False):
+                install = controller.install_local_deb(source)
+            self.assertEqual("authorization_failed", install["state"])
+            self.assertEqual(1, len(staged_paths))
+            self.assertFalse(staged_paths[0].exists())
 
     def test_local_deb_rejects_urls_symlinks_and_non_deb_files(self):
         controller = self.ui.StoreController(catalog=object(), deb_inspector=lambda path: {})

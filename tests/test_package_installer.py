@@ -75,7 +75,7 @@ class PackageInstallerInspectTests(unittest.TestCase):
         self.assertIn("首次开机账户设置", result["error"])
         self.assertEqual([metadata, caller, password, groups], runner.commands)
 
-    def test_inspect_accepts_real_dpkg_deb_labeled_field_output(self):
+    def test_inspect_accepts_reordered_labeled_field_output(self):
         installer = load_installer()
         with CanonicalTempDirectory() as directory:
             package = pathlib.Path(directory) / "sample-app.deb"
@@ -87,7 +87,7 @@ class PackageInstallerInspectTests(unittest.TestCase):
             runner = FakeRunner({
                 command: (
                     0,
-                    "Package: sample-app\nVersion: 1.2.3\nArchitecture: amd64\n",
+                    "Version: 2:1.2.3~beta-1\nArchitecture: amd64\nPackage: sample+app\n",
                     "",
                 )
             })
@@ -98,9 +98,26 @@ class PackageInstallerInspectTests(unittest.TestCase):
             ).inspect(package)
 
         self.assertTrue(result["ok"])
-        self.assertEqual("sample-app", result["package"])
-        self.assertEqual("1.2.3", result["version"])
+        self.assertEqual("sample+app", result["package"])
+        self.assertEqual("2:1.2.3~beta-1", result["version"])
         self.assertEqual("amd64", result["architecture"])
+
+    def test_inspect_rejects_ambiguous_or_incomplete_labeled_output(self):
+        installer = load_installer()
+        with CanonicalTempDirectory() as directory:
+            package = pathlib.Path(directory) / "sample-app.deb"
+            package.write_bytes(b"local package")
+            command = (
+                "dpkg-deb", "--field", str(package),
+                "Package", "Version", "Architecture",
+            )
+            for output in (
+                    "Package: sample-app\nPackage: other-app\nVersion: 1.0\nArchitecture: all\n",
+                    "Package: sample-app\n Version: 1.0\nArchitecture: all\n",
+                    "Package: sample-app\nArchitecture: all\n"):
+                with self.subTest(output=output):
+                    result = installer.PackageInstaller(runner=FakeRunner({command: (0, output, "")}))
+                    self.assertEqual("validation_failed", result.inspect(package)["state"])
 
     def test_inspect_returns_verified_amd64_deb_metadata(self):
         installer = load_installer()
