@@ -160,23 +160,23 @@ def signin(vm, secret, first):
     vm.capture('desktop' if first else 'desktop-again')
 
 
-def desktop_checks(vm):
+def desktop_checks(vm, prefix=""):
     w,h=vm.size
     vm.click(74,65)
-    vm.wait('files','最近使用|新建文件夹|管理空间|所有文件',20,2)
+    vm.wait(prefix+'files','最近使用|新建文件夹|管理空间|所有文件',20,2)
     vm.click(170,h-54)
     time.sleep(1.3)
-    vm.capture('tasks')
+    vm.capture(prefix+'tasks')
     vm.key('esc')
     time.sleep(.6)
     vm.key('alt+f4')
     time.sleep(.9)
     vm.click(75,262)
-    vm.wait('store','下载管理|软件源|装机必备|商店设置|本地安装',25,2)
+    vm.wait(prefix+'store','下载管理|软件源|装机必备|商店设置|本地安装',25,2)
     vm.key('alt+f4')
     time.sleep(.9)
     vm.click(56,h-54)
-    vm.wait('menu','常用应用|最近使用|全部应用|电源',15,1)
+    vm.wait(prefix+'menu','常用应用|最近使用|全部应用|电源',15,1)
     vm.key('esc')
     time.sleep(1)
 
@@ -201,11 +201,19 @@ def normal_power(vm,action):
     if not 30 <= len(ys) <= 62 or ys[-1]-ys[0] > 63:
         raise RuntimeError("confirmation button not located")
     vm.click(w//2,ys[len(ys)//2])
-    try:
-        vm.proc.wait(timeout=65)
-    except subprocess.TimeoutExpired:
-        vm.capture(action+'-timeout')
-        raise
+    for index, seconds in enumerate((.65, 1.5, 4, 25, 55)):
+        try:
+            vm.proc.wait(timeout=seconds)
+            break
+        except subprocess.TimeoutExpired:
+            if vm.proc.poll() is None:
+                try:
+                    vm.capture(action+'-pending-'+str(index))
+                except (ConnectionError, RuntimeError, ValueError):
+                    if vm.proc.poll() is None:
+                        raise
+    else:
+        raise RuntimeError(action+' not completed after confirmation')
     if vm.proc.returncode!=0:
         raise RuntimeError("guest failed while powering down")
     events = []
@@ -250,6 +258,7 @@ def cold_boot(vm,secret):
     normal_power(vm,'reboot')
     vm.boot('restarted')
     signin(vm,secret,False)
+    desktop_checks(vm,'second-')
     normal_power(vm,'shutdown')
     (vm.out/'passed.txt').write_text('live, installer, disk-only login, files, store, reboot, second login, shutdown\n')
 
