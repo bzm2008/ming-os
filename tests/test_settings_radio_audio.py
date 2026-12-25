@@ -198,6 +198,36 @@ class SettingsRadioAudioContracts(unittest.TestCase):
         self.assertEqual("error", window.toasts[-1][1])
         self.assertIn("实际状态", window.toasts[-1][0])
 
+    def test_window_uses_reference_geometry_and_leaves_room_for_taskbar(self):
+        geometry = types.SimpleNamespace(width=1440, height=900)
+        monitor = types.SimpleNamespace(get_geometry=lambda: geometry)
+        monitors = types.SimpleNamespace(get_item=lambda index: monitor, get_n_items=lambda: 1)
+        display = types.SimpleNamespace(get_monitors=lambda: monitors)
+        gdk = types.SimpleNamespace(Display=types.SimpleNamespace(get_default=lambda: display))
+        size = executable_function("responsive_window_size", {"Gdk": gdk})
+        self.assertEqual(size(), (1136, 752))
+        for width, height in ((1024, 768), (800, 600), (640, 480)):
+            geometry.width, geometry.height = width, height
+            w, h = size()
+            self.assertLess(w, width)
+            self.assertLessEqual(h, height - (87 if height >= 680 else 66))
+
+    def test_network_details_are_explicit_and_do_not_cover_the_inline_editor_on_hover(self):
+        scan = function_source("on_wifi_scan", "MingSettings")
+        self.assertNotIn("row.set_tooltip_text", scan)
+        self.assertIn("info.set_popover(details)", scan)
+        self.assertIn("Gtk.PositionType.TOP", scan)
+
+    def test_settings_search_matches_wireless_aliases_and_clears_filters(self):
+        filter_categories = executable_function("filter_categories", {}, "MingSettings")
+        window = types.SimpleNamespace(nav_rows={"网络与蓝牙": Recorder(), "显示与无障碍": Recorder()})
+        for query in ("Wi-Fi", "无线", "蓝牙", "wifi"):
+            filter_categories(window, types.SimpleNamespace(get_text=lambda: query))
+            self.assertEqual(window.nav_rows["网络与蓝牙"].calls[-1], ("visible", True))
+            self.assertEqual(window.nav_rows["显示与无障碍"].calls[-1], ("visible", False))
+        filter_categories(window, types.SimpleNamespace(get_text=lambda: ""))
+        self.assertTrue(all(row.calls[-1] == ("visible", True) for row in window.nav_rows.values()))
+
     def test_settings_typography_uses_noto_and_static_spacing_without_effects(self):
         install_css = function_source("install_css", "MingSettings")
 
@@ -920,7 +950,7 @@ class WifiNativeGtkTests(unittest.TestCase):
         module.Adw.init()
         if not hasattr(module.Adw, "NavigationSplitView"):
             self.skipTest("requires libadwaita 1.4+")
-        app = module.Adw.Application(flags=module.Gio.ApplicationFlags.NON_UNIQUE)
+        app = module.Adw.Application(application_id="os.ming.Tests.Wireless", flags=module.Gio.ApplicationFlags.NON_UNIQUE)
         app.register(None)
         scans, jobs, events, messages = [], [], [], []
         networks = [
@@ -976,6 +1006,9 @@ class WifiNativeGtkTests(unittest.TestCase):
         self.assertTrue(editor.entry.get_show_peek_icon())
         self.assertEqual("请输入无线网络密码", editor.entry.get_property("placeholder-text"))
         self.assertIs(window.wifi_rows.get_row_at_index(1), editor.row)
+        self.assertFalse(row.get_has_tooltip())
+        self.assertGreater(editor.entry.get_width(), 0)
+        self.assertEqual(window.content_title.get_text(), "网络与蓝牙")
         evidence = os.environ.get("MING_UI_EVIDENCE_DIR")
         if evidence and shutil.which("import"):
             directory = pathlib.Path(evidence)

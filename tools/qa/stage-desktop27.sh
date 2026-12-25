@@ -48,4 +48,6 @@ done
 test -x "$root/usr/libexec/ming-greeter"
 test -s "$root/etc/pam.d/ming-lock"
 test -s "$root/usr/share/backgrounds/ming/terrace.png"
-meson test -C "$stage/build" --print-errorlogs --no-rebuild --num-processes 2
+if [[ ${MING_DEFER_TESTS:-0} != 1 ]]; then
+    meson test -C "$stage/build" --print-errorlogs --no-rebuild --num-processes 2
+fi

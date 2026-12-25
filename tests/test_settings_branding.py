@@ -35,7 +35,7 @@ class SettingsBrandingContracts(unittest.TestCase):
     def test_settings_css_declares_consistent_type_scale_and_spacing(self):
         self.assertIn("font-size: 15px;", self.settings)
         self.assertIn("line-height: 1.35;", self.settings)
-        self.assertIn("content_box.set_spacing(12)", self.settings)
+        self.assertIn("content_box.set_spacing(0)", self.settings)
         self.assertIn("min-height: 40px;", self.settings)
 
     def test_settings_css_uses_shared_mint_tokens_and_mac_surface_markers(self):
@@ -44,7 +44,9 @@ class SettingsBrandingContracts(unittest.TestCase):
         self.assertIn('("__MING_CANVAS__", "canvas")', self.settings)
         self.assertIn('("__MING_SURFACE__", "surface")', self.settings)
         self.assertIn('("__MING_FOCUS__", "focus")', self.settings)
-        self.assertIn("padding: 20px 24px 28px 24px;", self.settings)
+        self.assertIn("padding: 0 16px;", self.settings)
+        self.assertIn(".ming-compact .ming-settings-content { padding: 0; }", self.settings)
+        self.assertIn("self.split.set_max_sidebar_width(221)", self.settings)
         self.assertNotIn("linear-gradient", self.settings)
 
     def test_common_actions_home_simplifies_frequent_paths(self):

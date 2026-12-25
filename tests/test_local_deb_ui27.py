@@ -60,7 +60,7 @@ class LocalDebGtkReview(unittest.TestCase):
         if not hasattr(Adw, "Dialog"):
             raise unittest.SkipTest("requires libadwaita 1.5+")
         cls.Gtk, cls.GLib = Gtk, GLib
-        cls.app = Adw.Application(flags=Gio.ApplicationFlags.NON_UNIQUE)
+        cls.app = Adw.Application(application_id="os.ming.Tests.LocalDeb", flags=Gio.ApplicationFlags.NON_UNIQUE)
         cls.app.register(None)
         css = Gtk.CssProvider()
         css.load_from_data(STORE.MING_MINT_CSS.encode("utf-8"))

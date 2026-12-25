@@ -26,7 +26,7 @@ jobs:
           docker run --rm -v "$RUNNER_TEMP/guest:/out" debian:13 bash -euc '
             apt-get update -qq
             DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-              python3 firefox-esr chromium chromium-sandbox xvfb xauth dbus-x11 fonts-dejavu-core \
+              python3 firefox-esr chromium chromium-sandbox xvfb xauth dbus dbus-x11 fonts-dejavu-core \
               busybox cpio iproute2 procps linux-image-cloud-amd64
             useradd -m -u 1000 lab
             install -m755 /out/guest-init /init

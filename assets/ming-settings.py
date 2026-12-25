@@ -220,7 +220,46 @@ def load_device_control():
     return module
 
 
-def responsive_window_size(preferred_width=860, preferred_height=620):
+# 自绘轮廓图标，不依赖可选的桌面主题包。路径统一使用 24 × 24 视图框。
+SETTINGS_GLYPHS = {
+    "view-grid-symbolic": "M3 10 12 3 21 10V21H15V14H9V21H3Z",
+    "avatar-default-symbolic": "M16 7A4 4 0 1 1 8 7A4 4 0 1 1 16 7M4 21Q4 14 12 14T20 21",
+    "security-high-symbolic": "M12 2 21 6V11Q21 18 12 22Q3 18 3 11V6ZM8 12 11 15 16 9",
+    "network-wireless-symbolic": "M2 8Q12 0 22 8M5 12Q12 6 19 12M8 16Q12 12 16 16M12 20h.1",
+    "drive-harddisk-symbolic": "M2 14 6 5H18L22 14V20H2ZM2 14H22M6 17h.1M10 17h.1",
+    "preferences-desktop-theme-symbolic": "M12 2A10 10 0 1 0 12 22Q16 22 14 18Q12 14 17 14Q23 14 21 8Q19 2 12 2ZM7 9h.3M12 6h.3M17 9h.3M6 14h.3",
+    "software-update-available-symbolic": "M3 11A9 9 0 0 1 19 6L21 8M21 3V8H16M21 13A9 9 0 0 1 5 18L3 16M3 21V16H8",
+    "preferences-desktop-display-symbolic": "M2 4H22V17H2ZM12 17V21M8 21H16",
+    "preferences-desktop-accessibility-symbolic": "M14 4A2 2 0 1 1 10 4A2 2 0 1 1 14 4M3 8Q12 11 21 8M12 10V14L7 22M12 14 17 22",
+    "preferences-other-symbolic": "M3 5H21M3 12H21M3 19H21M8 3V7M16 10V14M10 17V21",
+    "applications-system-symbolic": "M5 5H19V19H5ZM9 9H15V15H9ZM9 2V5M15 2V5M9 19V22M15 19V22M2 9H5M2 15H5M19 9H22M19 15H22",
+    "view-refresh-symbolic": "M3 10A9 9 0 1 1 5 18M3 4V10H9M12 7V12L15 14",
+    "changes-prevent-symbolic": "M5 10H19V21H5ZM8 10V7A4 4 0 0 1 16 7V10M12 15V16",
+    "go-previous-symbolic": "M15 5 8 12 15 19",
+    "go-next-symbolic": "M9 5 16 12 9 19",
+}
+
+
+def settings_glyph(name, size=20, color="#286458"):
+    from gi.repository import GdkPixbuf
+    path = SETTINGS_GLYPHS[name]
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{size * 2}" height="{size * 2}" '
+           f'viewBox="0 0 24 24"><path d="{path}" fill="none" stroke="{color}" '
+           'stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></svg>')
+    try:
+        loader = GdkPixbuf.PixbufLoader.new_with_type("svg")
+        loader.write(svg.encode())
+        loader.close()
+        texture = Gdk.Texture.new_for_pixbuf(loader.get_pixbuf())
+        image = Gtk.Image.new_from_paintable(texture)
+    except GLib.Error:
+        image = Gtk.Image.new_from_icon_name(name)
+    image.set_pixel_size(size)
+    image.set_valign(Gtk.Align.CENTER)
+    return image
+
+
+def responsive_window_size(preferred_width=1136, preferred_height=752):
     """Fit the initial window inside the first monitor with usable margins."""
     display = Gdk.Display.get_default()
     if not display:
@@ -231,8 +270,8 @@ def responsive_window_size(preferred_width=860, preferred_height=620):
         return preferred_width, preferred_height
     geometry = monitor.get_geometry()
     return (
-        max(520, min(preferred_width, geometry.width - 64)),
-        max(420, min(preferred_height, geometry.height - 80)),
+        max(320, min(preferred_width, geometry.width - (64 if geometry.width >= 900 else 20))),
+        max(320, min(preferred_height, geometry.height - (108 if geometry.height >= 680 else 76))),
     )
 
 
@@ -876,9 +915,13 @@ class MingSettings(Adw.ApplicationWindow):
         self.pointer_mutations = PointerMutationSerial()
         self.connect("close-request", self.on_close_request)
         self.install_css()
+        self.apply_settings_theme("system")
 
         # Adw.NavigationSplitView：左导航 + 右内容（Android 风格单窗口）
         self.split = Adw.NavigationSplitView()
+        self.split.set_sidebar_width_unit(Adw.LengthUnit.PX)
+        self.split.set_min_sidebar_width(196)
+        self.split.set_max_sidebar_width(221)
         self.split.set_hexpand(True)
         self.split.set_vexpand(True)
         self.split.set_collapsed(window_width < 760)
@@ -889,17 +932,25 @@ class MingSettings(Adw.ApplicationWindow):
         sidebar_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         sidebar_box.add_css_class("ming-settings-sidebar")
         sb_header = Adw.HeaderBar()
-        sb_title = Adw.WindowTitle(title="Ming 设置", subtitle="小而美的系统入口")
-        sb_header.set_title_widget(sb_title)
+        sb_header.set_title_widget(Gtk.Box())
+        brand = Gtk.Box(spacing=12)
+        brand.add_css_class("ming-settings-brand")
+        brand.append(settings_glyph("preferences-other-symbolic", 21, "#ffffff"))
+        brand.append(Gtk.Label(label="设置中心"))
+        sb_header.pack_start(brand)
         sidebar_box.append(sb_header)
 
         self.nav_list = Gtk.ListBox()
         self.nav_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.nav_list.add_css_class("navigation-sidebar")
         self.nav_list.connect("row-selected", self.on_nav_selected)
-        self.nav_list.set_size_request(212, -1)
+        self.nav_list.set_size_request(190, -1)
         self.nav_list.set_vexpand(True)
-        sidebar_box.append(self.nav_list)
+        nav_scroll = Gtk.ScrolledWindow(vexpand=True)
+        nav_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        nav_scroll.set_child(self.nav_list)
+        sidebar_box.append(nav_scroll)
+        self.nav_list.connect("row-activated", lambda *_: self.split.set_show_content(True))
 
         sidebar_page = Adw.NavigationPage(title="Ming 设置", child=sidebar_box)
         self.split.set_sidebar(sidebar_page)
@@ -909,17 +960,34 @@ class MingSettings(Adw.ApplicationWindow):
         # Page changes are deliberately instantaneous: this keeps the settings
         # hub responsive on older GPUs and avoids transition flicker in VMs.
         self.content_stack.set_transition_type(Gtk.StackTransitionType.NONE)
+        self.content_stack.set_hhomogeneous(False)
+        self.content_stack.set_vhomogeneous(False)
         self.content_stack.set_hexpand(True)
         self.content_stack.set_vexpand(True)
         content_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        content_box.set_spacing(12)
+        content_box.set_spacing(0)
         content_box.set_hexpand(True)
         content_box.set_vexpand(True)
         content_box.add_css_class("ming-settings-content")
         c_header = Adw.HeaderBar()
-        self.content_title = Adw.WindowTitle(title="", subtitle="")
-        c_header.set_title_widget(self.content_title)
+        c_header.set_title_widget(Gtk.Box())
+        self.page_history = []
+        self.page_index = -1
+        self.history_buttons = []
+        for step, glyph, text in ((-1, "go-previous-symbolic", "上一页"),
+                                  (1, "go-next-symbolic", "下一页")):
+            action = Gtk.Button(child=settings_glyph(glyph, 18), tooltip_text=text)
+            action.connect("clicked", self.move_page, step)
+            c_header.pack_start(action)
+            self.history_buttons.append(action)
+        self.search = Gtk.SearchEntry(placeholder_text="搜索设置")
+        self.search.connect("search-changed", self.filter_categories)
+        self.search.connect("activate", self.open_search_result)
+        c_header.pack_start(self.search)
         content_box.append(c_header)
+        self.content_title = Gtk.Label(xalign=0)
+        self.content_title.add_css_class("ming-page-heading")
+        content_box.append(self.content_title)
         content_box.append(self.content_stack)
         content_page = Adw.NavigationPage(title="设置", child=content_box)
         self.split.set_content(content_page)
@@ -945,7 +1013,7 @@ class MingSettings(Adw.ApplicationWindow):
             hb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
             hb.set_margin_top(8); hb.set_margin_bottom(8)
             hb.set_margin_start(12); hb.set_margin_end(12)
-            img = Gtk.Image.new_from_icon_name(icon)
+            img = settings_glyph(icon)
             lbl = Gtk.Label(label=title, xalign=0)
             lbl.add_css_class("ming-nav-label")
             hb.append(img); hb.append(lbl)
@@ -991,18 +1059,20 @@ class MingSettings(Adw.ApplicationWindow):
         .ming-settings-sidebar {
             background: __MING_SURFACE_SUBTLE__;
             border-right: 1px solid alpha(__MING_ACCENT__, 0.08);
-            min-width: 220px;
+            min-width: 178px;
         }
 
         .ming-settings-content {
-            background: __MING_CANVAS__;
-            padding: 20px 24px 28px 24px;
+            background: __MING_SURFACE__;
+            padding: 0 16px;
+            color: #1c3533;
         }
 
         .ming-settings-window headerbar {
-            background: __MING_SURFACE__;
-            border-bottom: 1px solid alpha(__MING_BORDER__, 0.72);
-            min-height: 44px;
+            background: transparent;
+            border: none;
+            box-shadow: none;
+            min-height: 76px;
         }
 
         .ming-settings-window list.navigation-sidebar {
@@ -1012,8 +1082,8 @@ class MingSettings(Adw.ApplicationWindow):
 
         .ming-settings-window row.ming-nav-row {
             border-radius: 12px;
-            margin: 4px 0;
-            min-height: 48px;
+            margin: 2px 0;
+            min-height: 44px;
         }
 
         .ming-settings-window row.ming-nav-row:hover {
@@ -1021,8 +1091,8 @@ class MingSettings(Adw.ApplicationWindow):
         }
 
         .ming-settings-window row.ming-nav-row:selected {
-            background: alpha(__MING_ACCENT__, 0.10);
-            color: __MING_TEXT__;
+            background: #cdeae1;
+            color: #08674f;
         }
 
         .ming-settings-window row.ming-time-sync-ok {
@@ -1183,22 +1253,140 @@ class MingSettings(Adw.ApplicationWindow):
             border-color: #FFB4AB;
         }
 
-        .ming-settings-window .ming-wifi-header,
-        .ming-settings-window .ming-wifi-expanded {
-            background: alpha(__MING_ACCENT__, 0.10);
+        .ming-settings-window .ming-settings-brand label {
+            font-size: 20px;
+            font-weight: 600;
         }
-
+        .ming-settings-window .ming-settings-brand { margin-left: 16px; }
+        .ming-settings-window .ming-settings-brand image {
+            background: #536c7c;
+            padding: 6px;
+            border-radius: 9px;
+        }
+        .ming-settings-window .ming-page-heading {
+            margin: 0 18px 4px;
+            font-size: 28px;
+            font-weight: 600;
+        }
+        .ming-settings-window headerbar button {
+            padding: 0 4px;
+            min-width: 26px;
+            min-height: 32px;
+        }
+        .ming-settings-window headerbar searchentry {
+            border-radius: 13px;
+            min-height: 40px;
+            padding: 0 12px;
+        }
+        .ming-settings-window:not(.ming-settings-dark) headerbar searchentry {
+            background: #f1f5f4;
+        }
+        .ming-settings-window .ming-network-tabs button {
+            background: transparent;
+            border-radius: 0;
+            border: none;
+            box-shadow: none;
+            min-height: 38px;
+            min-width: 72px;
+            padding: 3px 4px;
+            margin-right: 22px;
+        }
+        .ming-settings-window .ming-network-tabs button:checked {
+            box-shadow: inset 0 -3px #118465;
+            color: #087358;
+        }
+        .ming-settings-window .ming-wifi-group > box {
+            padding: 0;
+            border: none;
+            background: transparent;
+        }
+        .ming-settings-window .ming-wifi-group list.boxed-list {
+            border: 1px solid alpha(__MING_BORDER__, .85);
+            box-shadow: none;
+            border-radius: 17px;
+        }
+        .ming-settings-window .ming-wifi-group button {
+            min-height: 32px;
+            padding: 2px 12px;
+        }
+        .ming-settings-window .ming-wifi-group button.flat {
+            color: #087358;
+        }
+        .ming-settings-window .ming-wifi-group .ming-signal button {
+            min-width: 24px;
+            padding: 0;
+        }
+        .ming-settings-window .ming-wifi-group .subtitle {
+            font-size: 14px;
+            font-weight: 400;
+        }
+        .ming-settings-window .ming-wifi-header {
+            min-height: 90px;
+            background: #e7f5ef;
+            border-radius: 16px;
+            padding: 0 20px;
+        }
+        .ming-settings-window .ming-wifi-header .title {
+            font-size: 19px;
+        }
+        .ming-settings-window .ming-wifi-header switch:checked { background: #118465; }
         .ming-settings-window .ming-wifi-header image {
-            color: __MING_ACCENT__;
+            background: #118465;
+            padding: 12px;
+            border-radius: 16px;
         }
-
+        .ming-settings-window .ming-wifi-expanded { background: #f3f9f6; }
         .ming-settings-window .ming-wifi-editor {
-            padding: 4px 16px 16px 44px;
+            padding: 4px 20px 14px 56px;
         }
-
+        .ming-settings-window .ming-wifi-editor button {
+            min-width: 58px;
+            min-height: 40px;
+            background: #e5f2ee;
+            color: #087358;
+            font-weight: 600;
+        }
+        .ming-settings-window .ming-wifi-editor button.suggested-action {
+            background: #087358;
+            color: white;
+        }
+        .ming-settings-window .ming-wifi-editor button:hover {
+            box-shadow: inset 0 0 0 2px alpha(__MING_ACCENT__, .4);
+        }
+        .ming-settings-window .ming-wifi-editor passwordentry {
+            min-height: 40px;
+            padding: 2px 12px;
+            border: 1px solid #b9d3ca;
+        }
         .ming-settings-window .ming-wifi-editor passwordentry:focus-within {
-            outline: 2px solid __MING_FOCUS__;
+            border-color: #00876b;
+            outline: 2px solid alpha(__MING_FOCUS__, .20);
             outline-offset: 1px;
+        }
+        .ming-settings-window .ming-wifi-editor .caption {
+            opacity: 1;
+            font-size: 13px;
+        }
+        .ming-settings-window.ming-compact .ming-settings-content { padding: 0; }
+        .ming-settings-window.ming-compact headerbar { min-height: 56px; }
+        .ming-settings-window.ming-compact .ming-page-heading { font-size: 22px; }
+        .ming-settings-window.ming-compact .ming-network-tabs button {
+            min-width: 60px;
+            margin-right: 8px;
+        }
+        .ming-settings-window.ming-compact .ming-wifi-editor { padding: 4px 8px 12px; }
+        .ming-settings-window.ming-compact .ming-wifi-editor button {
+            min-width: 32px;
+            padding: 2px 8px;
+        }
+        .ming-settings-window.ming-settings-dark .ming-wifi-header,
+        .ming-settings-window.ming-settings-dark .ming-wifi-expanded {
+            background: #213e36;
+            color: #e7eee9;
+        }
+        .ming-settings-window.ming-settings-dark .ming-wifi-group button.flat,
+        .ming-settings-window.ming-settings-dark .ming-network-tabs button:checked {
+            color: #86debf;
         }
 
         .ming-wifi-password-dialog {
@@ -1268,7 +1456,35 @@ class MingSettings(Adw.ApplicationWindow):
             self.content_stack.add_named(page_widget, title)
             self.page_built.add(title)
         self.content_stack.set_visible_child_name(title)
-        self.content_title.set_title(title)
+        self.content_title.set_text(title)
+        if self.page_index < 0 or self.page_history[self.page_index] != title:
+            self.page_history[self.page_index + 1:] = [title]
+            self.page_index += 1
+        self.history_buttons[0].set_sensitive(self.page_index > 0)
+        self.history_buttons[1].set_sensitive(self.page_index + 1 < len(self.page_history))
+
+    def move_page(self, _button, step):
+        index = self.page_index + step
+        if 0 <= index < len(self.page_history):
+            self.page_index = index
+            self.search.set_text("")
+            self.navigate_to_page(self.page_history[index])
+
+    def filter_categories(self, entry):
+        query = entry.get_text().strip().casefold()
+        for title, row in self.nav_rows.items():
+            terms = "无线 wifi wi-fi 有线 蓝牙" if title == "网络与蓝牙" else ""
+            row.set_visible(query in (title + " " + terms).casefold())
+
+    def open_search_result(self, entry):
+        self.filter_categories(entry)
+        match = next((title for title, row in self.nav_rows.items() if row.get_visible()), None)
+        if match:
+            entry.set_text("")
+            self.filter_categories(entry)
+            self.navigate_to_page(match)
+        else:
+            self.toast("没有匹配的设置分类。", "info")
 
     def build_page_error_placeholder(self, title):
         sc, box = self.page_scroller()
@@ -1287,7 +1503,11 @@ class MingSettings(Adw.ApplicationWindow):
         if width <= 0:
             width = self.get_default_size()[0]
         self.split.set_collapsed(width < 760)
-        self.nav_list.set_size_request(188 if width < 900 else 212, -1)
+        self.nav_list.set_size_request(170 if width < 900 else 190, -1)
+        self.search.set_size_request(320 if width >= 980 else 156, -1)
+        for action in self.history_buttons:
+            action.set_visible(width >= 900)
+        (self.add_css_class if width < 900 else self.remove_css_class)("ming-compact")
         return False
 
     def navigate_to_page(self, title):
@@ -2051,6 +2271,8 @@ class MingSettings(Adw.ApplicationWindow):
         self.network_page = sc
         pages = Gtk.Stack(vhomogeneous=False, hhomogeneous=False)
         tabs = Gtk.StackSwitcher(stack=pages, halign=Gtk.Align.START)
+        tabs.add_css_class("ming-network-tabs")
+        box.set_margin_top(6)
         box.append(tabs)
         box.append(pages)
         wifi_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
@@ -2091,7 +2313,8 @@ class MingSettings(Adw.ApplicationWindow):
         wifi_grp = Adw.PreferencesGroup()
         self.wifi_switch = Adw.SwitchRow(title="无线网络", subtitle="正在读取无线开关状态…")
         self.wifi_switch.add_css_class("ming-wifi-header")
-        self.wifi_switch.add_prefix(Gtk.Image.new_from_icon_name("network-wireless-symbolic"))
+        wifi_grp.add_css_class("ming-wifi-group")
+        self.wifi_switch.add_prefix(settings_glyph("network-wireless-symbolic", 30, "#ffffff"))
         self.wifi_switch.set_sensitive(False)
         self.loading_wifi_state = True
         self.wifi_switch.connect("notify::active", self.on_wifi_toggle)
@@ -2099,6 +2322,7 @@ class MingSettings(Adw.ApplicationWindow):
         wifi_box.append(wifi_grp)
 
         self.wifi_list_grp = Adw.PreferencesGroup(title="可用网络")
+        self.wifi_list_grp.add_css_class("ming-wifi-group")
         self.wifi_scan_btn = Gtk.Button(label="重新扫描")
         self.wifi_scan_btn.add_css_class("flat")
         self.wifi_scan_btn.set_sensitive(False)
@@ -2618,11 +2842,19 @@ class MingSettings(Adw.ApplicationWindow):
                 row.set_title(ssid)
                 row.set_subtitle("信号 %s · %s · %s" % (
                     signal_text, security if encrypted else "开放网络", network["band"] or "频段未知"))
-                row.set_tooltip_text("信道 %s · BSSID %s · 接口 %s" % (
-                    network["channel"] or "未知", bssid, network["ifname"] or "未知"))
-                row.add_prefix(Gtk.Image.new_from_icon_name("network-wireless-symbolic"))
+                # 设备详情只在点击信号图标时出现。行级悬浮提示会遮住下一行的密码框。
+                info = Gtk.MenuButton(has_frame=False)
+                info.add_css_class("ming-signal")
+                info.set_child(settings_glyph("network-wireless-symbolic", 23))
+                info.update_property([Gtk.AccessibleProperty.LABEL], ["网络详细信息"])
+                details = Gtk.Popover()
+                details.set_position(Gtk.PositionType.TOP)
+                details.set_child(Gtk.Label(label="信道 %s　接口 %s\nBSSID %s" % (
+                    network["channel"] or "未知", network["ifname"] or "未知", bssid)))
+                info.set_popover(details)
+                row.add_prefix(info)
                 if encrypted:
-                    row.add_suffix(Gtk.Image.new_from_icon_name("changes-prevent-symbolic"))
+                    row.add_suffix(settings_glyph("changes-prevent-symbolic", 16))
                 active = network.get("active") is True
                 connect = Gtk.Button(label="已连接" if active else "连接", valign=Gtk.Align.CENTER)
                 connect.add_css_class("flat")
