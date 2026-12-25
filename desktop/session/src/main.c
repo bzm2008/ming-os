@@ -1502,6 +1502,36 @@ static void degrade_auto_recover(ming_component comp, int64_t now)
     }
 }
 
+/* A crashed optional component must not stop the session IPC loop.
+ * Zero is idle. Only this thread schedules, cancels and consumes timers. */
+static int64_t g_restart_due[COMP_COUNT];
+
+static void restart_due_tick(void)
+{
+    if (g_shutdown_requested)
+        return;
+    const ming_component_spec *spec = ming_component_table(NULL);
+    int64_t now = now_ms_monotonic();
+    for (int i = 0; i < COMP_COUNT; i++) {
+        if (!g_restart_due[i] || g_restart_due[i] > now)
+            continue;
+        g_restart_due[i] = 0;
+        ming_child *c = &g_children[i];
+        if (c->running || c->sup.given_up)
+            continue;
+        if (ming_spawn(&spec[i], NULL, respawn_args_for((ming_component)i), c) != 0) {
+            log_event("respawn-failed", spec[i].name, "after crash", -1, c->sup.restart_count);
+            return;
+        }
+        peers_add_pid(c->pid, spec[i].name);
+        g_total_restarts++;
+        c->sup.last_restart_ms = now;
+        log_event("respawn", spec[i].name, "after crash", 0, c->sup.restart_count);
+        recheck_ready_after_respawn((ming_component)i);
+        return; /* Service IPC between restarts even for simultaneous exits. */
+    }
+}
+
 static void supervise_once(void)
 {
     const ming_component_spec *spec = ming_component_table(NULL);
@@ -1514,7 +1544,7 @@ static void supervise_once(void)
         ming_child *c = &g_children[i];
         int didx = degrade_index((ming_component)i);
 
-        if (strcmp(spec[i].binary, "(internal)") == 0)
+        if (g_restart_due[i] || strcmp(spec[i].binary, "(internal)") == 0)
             continue;
 
         /* 契约 §4.2 规则 4：**先**处理降级态到期的自动恢复，再处理存活判定。
@@ -1601,25 +1631,7 @@ static void supervise_once(void)
         int64_t backoff = ming_backoff_ms(c->sup.crash_streak);
         log_event("supervise-restart", spec[i].name, "backoff scheduled",
                   exit_code, c->sup.restart_count);
-        /* M2：退避等待放在重启前（阻塞等待期间不监督其他组件——组件数少，
-         * 周期 10s 足够；M6 换 event-driven 定时器）。 */
-        while (backoff > 0) {
-            int64_t chunk = backoff > 200 ? 200 : backoff;
-            usleep((useconds_t)chunk * 1000);
-            backoff -= chunk;
-            if (g_shutdown_requested)
-                return;
-        }
-        /* 契约 §4.1 D2：wm 崩溃重启走 --replace（保留 X 连接与已有窗口）。 */
-        if (ming_spawn(&spec[i], NULL, respawn_args_for((ming_component)i),
-                       c) == 0) {
-            peers_add_pid(c->pid, spec[i].name);  /* 崩溃重启：新 pid 入集合 */
-        }
-        g_total_restarts++;
-        c->sup.last_restart_ms = now_ms_monotonic();
-        log_event("respawn", spec[i].name, "after crash", 0, c->sup.restart_count);
-        /* 重启后必须重新验证就绪：否则 components_up 又会变成假象。 */
-        recheck_ready_after_respawn((ming_component)i);
+        g_restart_due[i] = now + backoff;
 
         /* 契约 §4.1 D2：**连续 3 次崩溃 → 进 D1**。窗口期判定在纯逻辑层
          * （session-degrade.c）：相邻两次崩溃间隔 > 60s 就不算"连续"。
@@ -2933,6 +2945,7 @@ static restart_comp_result do_restart_component(const char *name)
         return RESTART_COMP_NOT_FOUND;
     }
     ming_child *c = &g_children[comp];
+    g_restart_due[comp] = 0;
     log_event("restart-component", alias, "manual restart", 0, c->sup.restart_count);
     pid_t old_pid = c->pid;
     if (c->running)
@@ -3592,6 +3605,7 @@ int main(void)
         supervise_once();
         for (int i = 0; i < 100 && !g_shutdown_requested; i++) {
             ipc_serve_once();
+            restart_due_tick();
             /* 每个 IPC tick 都回收一次：子进程随时可能死，不能等下一轮
              * 监督（10s）才收，否则 ps 里会堆 <defunct>。 */
             reap_all_orphans();

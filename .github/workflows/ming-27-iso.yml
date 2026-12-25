@@ -2,7 +2,7 @@ name: Ming 27 test media
 on:
   push:
     branches: [codex/ming-os-27-dev]
-    paths: ['tools/iso27/**', '.github/workflows/ming-27-iso.yml']
+    paths: ['desktop/session/src/**', 'tools/iso27/**', '.github/workflows/ming-27-iso.yml']
   workflow_dispatch:
 permissions:
   contents: read

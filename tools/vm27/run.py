@@ -258,7 +258,7 @@ def cold_boot(vm,secret):
     normal_power(vm,'reboot')
     vm.boot('restarted')
     signin(vm,secret,False)
-    desktop_checks(vm,'second-')
+    # Exercise power during the first supervision interval after login.
     normal_power(vm,'shutdown')
     (vm.out/'passed.txt').write_text('live, installer, disk-only login, files, store, reboot, second login, shutdown\n')
 
