@@ -52,6 +52,7 @@ def _run(command, timeout=20):
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         check=False,
         text=True,
+        env=dict(os.environ, LC_ALL="C.UTF-8", DEBIAN_FRONTEND="noninteractive"),
         timeout=timeout,
     )
     return completed.returncode, completed.stdout, completed.stderr
@@ -264,6 +265,9 @@ class PackageInstaller:
         return refresh
 
     def _refresh_desktop_state(self):
+        # Ming Shell reads the desktop entries on each launcher open.
+        if pathlib.Path("/usr/bin/ming-shell").is_file():
+            return True
         helper = shutil.which("ming-refresh-desktop-state")
         if not helper:
             return False

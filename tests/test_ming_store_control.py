@@ -5,9 +5,11 @@ import json
 import os
 import pathlib
 import tempfile
+import time
 import types
 import unittest
 from contextlib import contextmanager
+from unittest import mock
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -320,6 +322,65 @@ class MingStoreControlTests(unittest.TestCase):
         self.assertIn("os.replace", loader)
         self.assertIn("claimed", loader)
         self.assertLess(loader.index("os.replace"), loader.index("os.open"))
+
+    @unittest.skipUnless(os.name == "posix", "POSIX desktop runtime")
+    def test_request_consumed_on_user_tmpfs_with_separate_root_lock(self):
+        control = self.make_control()
+        uid = os.getuid()
+        req_id = "a" * 32
+        with tempfile.TemporaryDirectory() as directory:
+            control.request_base = pathlib.Path(directory) / "user"
+            control.claim_base = pathlib.Path(directory) / "root-lock"
+            path = control._request_path(uid, req_id)
+            path.parent.mkdir(parents=True)
+            payload = dict(vars(self.request()), uid=uid, schema=control.core.TRANSACTION_SCHEMA,
+                           created_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+            path.write_text(json.dumps(payload))
+            path.chmod(0o600)
+            replace = os.replace
+
+            def same_mount(src, dest, *, src_dir_fd, dst_dir_fd):
+                self.assertEqual(src_dir_fd, dst_dir_fd)
+                self.assertFalse(os.path.isabs(dest))
+                replace(src, dest, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
+                path.write_text("next request")
+
+            with mock.patch.object(os, "replace", side_effect=same_mount):
+                claimed, request = control._load_request(uid, "install", req_id)
+            self.assertEqual(payload, request.to_dict())
+            self.assertFalse(claimed.exists())
+            self.assertEqual("next request", path.read_text())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX desktop runtime")
+    def test_request_parent_link_does_not_move_the_target(self):
+        control = self.make_control()
+        with tempfile.TemporaryDirectory() as directory:
+            control.request_base = pathlib.Path(directory) / "user"
+            path = control._request_path(os.getuid(), "a" * 32)
+            path.parent.parent.mkdir(parents=True)
+            path.parent.symlink_to(directory, target_is_directory=True)
+            path.write_text("unchanged")
+            with self.assertRaises(self.control_module.StoreControlError):
+                control._load_request(os.getuid(), "install", "a" * 32)
+            self.assertEqual("unchanged", path.read_text())
+
+    def test_ming_shell_refresh_does_not_invoke_old_desktop_tools(self):
+        runner = mock.Mock(return_value=(0, "", ""))
+        control = self.make_control(runner)
+        with mock.patch.object(pathlib.Path, "is_file", return_value=True):
+            checks = control._refresh_desktop(1000, "alice")
+        self.assertEqual({"desktop_database": True, "icon_cache": True}, checks)
+        self.assertEqual(2, runner.call_count)
+
+    def test_architecture_independent_apt_candidate_on_amd64(self):
+        control = self.make_control()
+        self.prepare(control, self.request(), None)
+        control._provider = lambda request: types.SimpleNamespace(
+            get=lambda _: {"package_name": "vlc"},
+            resolve=lambda _: {"resolved_version": "3.0.21", "resolved_architecture": "amd64",
+                               "apt_target": "vlc=3.0.21"})
+        control._installed = lambda _: {"installed": True, "version": "3.0.21", "architecture": "all"}
+        self.assertTrue(control.execute("install", "a" * 32)["ok"])
 
     def test_live_mode_blocks_before_loading_request(self):
         control = self.make_control()

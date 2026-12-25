@@ -5,6 +5,7 @@ import pathlib
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 
 class CanonicalTempDirectory(tempfile.TemporaryDirectory):
@@ -45,6 +46,12 @@ class FakeRunner:
 
 
 class PackageInstallerInspectTests(unittest.TestCase):
+    def test_native_shell_needs_no_legacy_desktop_sync(self):
+        service = load_installer().PackageInstaller(runner=FakeRunner({}))
+        with mock.patch.object(pathlib.Path, "is_file", return_value=True):
+            self.assertTrue(service._refresh_desktop_state())
+        self.assertEqual([], service.runner.commands)
+
     def test_pkexec_install_rejects_caller_without_ready_administrator_state(self):
         installer = load_installer()
         with CanonicalTempDirectory() as directory:

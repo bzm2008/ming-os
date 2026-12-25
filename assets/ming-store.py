@@ -1228,7 +1228,9 @@ class StoreController:
         self._report_progress(progress_callback, terminal, result=result)
         return result
 
-    def stage_local_deb(self, source, runtime_root=None):
+    def stage_local_deb(self, source, runtime_root=None, reviewed=None):
+        if reviewed is None:
+            reviewed = _local_deb_stamp(source)
         detail = self.local_deb_detail(source)
         source_path = pathlib.Path(detail["path"])
         request_id = secrets.token_hex(16)
@@ -1238,10 +1240,12 @@ class StoreController:
         ))
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         target = root / (request_id + ".deb")
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         source_fd = os.open(source_path, flags)
         try:
             source_stat = os.fstat(source_fd)
+            if not stat.S_ISREG(source_stat.st_mode) or _deb_stamp(source_stat) != reviewed:
+                raise LocalDebChanged()
             if not source_stat.st_size or source_stat.st_size > 2 * 1024 * 1024 * 1024:
                 raise ValueError("DEB 文件大小无效。")
             target_fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -1249,6 +1253,10 @@ class StoreController:
                 with os.fdopen(source_fd, "rb", closefd=False) as source_stream, \
                         os.fdopen(target_fd, "wb", closefd=True) as target_stream:
                     shutil.copyfileobj(source_stream, target_stream, 1024 * 1024)
+                    if (_deb_stamp(os.fstat(source_fd)) != reviewed
+                            or _local_deb_stamp(source) != reviewed
+                            or target_stream.tell() != source_stat.st_size):
+                        raise LocalDebChanged()
             except Exception:
                 _unlink_if_exists(target)
                 raise
@@ -1256,13 +1264,16 @@ class StoreController:
             os.close(source_fd)
         return target
 
-    def install_local_deb(self, source, timeout=960):
+    def install_local_deb(self, source, timeout=960, reviewed=None):
         if self.live_mode():
             return {
                 "ok": False, "state": "live_blocked",
                 "message": "Live 模式只能浏览。请先安装系统并完成账户设置。",
             }
-        staged = self.stage_local_deb(source)
+        try:
+            staged = self.stage_local_deb(source, reviewed=reviewed)
+        except LocalDebChanged:
+            return {"ok": False, "state": "file_changed", "message": "安装包已变化，请重新读取并确认。"}
         try:
             completed = self.command_runner(
                 ["/usr/local/bin/ming-authorized-action", "package", "install", str(staged)],
@@ -1305,9 +1316,16 @@ class StoreController:
         return command
 
 
+class LocalDebChanged(ValueError):
+    """The file being copied no longer matches the preview."""
+
+
 def _local_deb_stamp(path):
     """Notice replacements between displaying a local file and authorizing it."""
-    info = pathlib.Path(path).lstat()
+    return _deb_stamp(pathlib.Path(path).lstat())
+
+
+def _deb_stamp(info):
     return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
 
 
@@ -1560,7 +1578,7 @@ def _present_local_deb(window, controller, path, standalone=False):
                 if reviewed != _local_deb_stamp(path):
                     result = {"state": "file_changed", "message": "安装包已变化，请重新读取并确认。"}
                 else:
-                    result = controller.install_local_deb(path)
+                    result = controller.install_local_deb(path, reviewed=reviewed)
             except Exception as exc:
                 result = {"state": "failed", "message": str(exc)}
             GLib.idle_add(finished, result)

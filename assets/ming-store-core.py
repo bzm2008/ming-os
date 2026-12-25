@@ -181,7 +181,7 @@ def _default_runner(command, timeout=15):
     try:
         completed = subprocess.run(
             list(command), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout,
-            check=False, shell=False,
+            check=False, shell=False, env=dict(os.environ, LC_ALL="C.UTF-8"),
         )
     except (OSError, subprocess.SubprocessError) as exc:
         # A minimal Live/development environment may not ship dpkg, apt or
@@ -2431,7 +2431,7 @@ class TransactionJournal:
 class SecureDownloader:
     def __init__(self, opener=None, sleeper=None, attempts=3, timeout=30,
                  chunk_size=1024 * 256, max_bytes=8 * 1024 * 1024 * 1024,
-                 allowed_hosts=None):
+                 allowed_hosts=None, redirect_hosts=()):
         self.opener = opener or urllib.request.urlopen
         self.sleeper = sleeper or time.sleep
         self.attempts = attempts
@@ -2441,6 +2441,7 @@ class SecureDownloader:
         self.allowed_hosts = frozenset(
             str(host).casefold() for host in (allowed_hosts or ()) if str(host).strip()
         )
+        self.redirect_hosts = self.allowed_hosts.union(host.casefold() for host in redirect_hosts)
 
     @staticmethod
     def _validate(url, expected_sha256):
@@ -2525,7 +2526,7 @@ class SecureDownloader:
                                 or final_parts.password
                                 or (self.allowed_hosts and (
                                     not final_parts.hostname
-                                    or final_parts.hostname.casefold() not in self.allowed_hosts))):
+                                    or final_parts.hostname.casefold() not in self.redirect_hosts))):
                             raise DownloadRejected("下载地址被重定向到不安全的非 HTTPS 来源。")
                         status = response.getcode()
                         append = bool(offset and status == 206)

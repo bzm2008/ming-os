@@ -173,6 +173,14 @@ class MingStoreProviderRuntimeTests(unittest.TestCase):
     def setUpClass(cls):
         cls.core = load_module("ming_store_core_provider", CORE_PATH)
 
+    def test_policy_output_uses_stable_language_in_chinese_desktop(self):
+        with mock.patch.dict(os.environ, {"LC_ALL": "zh_CN.UTF-8"}), \
+                mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(
+                    [], 0, "Candidate: 1.2", "")) as run:
+            self.core._default_runner(["apt-cache", "policy", "vlc"])
+            self.assertEqual("C.UTF-8", run.call_args.kwargs["env"]["LC_ALL"])
+            self.assertEqual("zh_CN.UTF-8", os.environ["LC_ALL"])
+
     def test_debian_resolve_reads_exact_candidate_and_architecture(self):
         calls = []
 
@@ -370,6 +378,22 @@ class MingStoreDownloadTests(unittest.TestCase):
 
         def __exit__(self, *_args):
             return False
+
+    def test_official_release_cdn_is_a_redirect_target_only(self):
+        control = load_module("store_cdn_control", ROOT / "assets/ming-store-control.py").StoreControl()
+        downloader = control.official_downloader
+        payload = b"release"
+        cdn = "https://release-assets.githubusercontent.com/abc"
+        downloader.opener = mock.Mock(return_value=self.Response(payload, final_url=cdn))
+        digest = hashlib.sha256(payload).hexdigest()
+        with CanonicalTempDirectory() as directory:
+            target = pathlib.Path(directory) / "app.deb"
+            with self.assertRaises(control.core.DownloadRejected):
+                downloader.download(cdn, target, digest)
+            downloader.opener.assert_not_called()
+            downloader.download("https://github.com/bzm2008/ming-os/releases/download/v27/app.deb",
+                                target, digest)
+            self.assertEqual(payload, target.read_bytes())
 
     def test_download_retries_three_times_and_verifies_sha256(self):
         payload = b"trusted package bytes"

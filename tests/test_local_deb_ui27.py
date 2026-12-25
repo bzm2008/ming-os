@@ -28,6 +28,28 @@ class DebReviewResults(unittest.TestCase):
         for result in ({"ok": False, "state": "installed"}, {}, {"state": "authorization_failed"}):
             self.assertEqual("retry", STORE._local_deb_outcome(result)[0])
 
+    def test_source_changed_during_copy_is_cleaned_without_authorization(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(
+                os.environ, {"XDG_RUNTIME_DIR": directory}):
+            source = pathlib.Path(directory) / "sample.deb"
+            source.write_bytes(b"first")
+            stamp = STORE._local_deb_stamp(source)
+            authorize = mock.Mock()
+            controller = STORE.StoreController(
+                catalog=object(), command_runner=authorize, deb_inspector=lambda _: {
+                    "package": "demo", "version": "1.0", "architecture": "all"})
+            controller.live_mode = lambda: False
+
+            def copy_then_change(reader, writer, length):
+                writer.write(reader.read())
+                source.write_bytes(b"changed")
+
+            with mock.patch.object(STORE.shutil, "copyfileobj", side_effect=copy_then_change):
+                result = controller.install_local_deb(source, reviewed=stamp)
+            authorize.assert_not_called()
+            self.assertEqual("file_changed", result["state"])
+            self.assertFalse(list((source.parent / "ming-os/store/local-deb").iterdir()))
+
     def test_replaced_file_requires_fresh_review_even_with_same_size(self):
         with tempfile.TemporaryDirectory() as directory:
             path = pathlib.Path(directory) / "demo.deb"
