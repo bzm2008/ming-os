@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         firmware: [bios, uefi]
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,7 +54,7 @@ jobs:
           sudo apt-get -qq update
           sudo apt-get -yqq install --no-install-recommends qemu-system-x86 qemu-utils ovmf python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
           sudo env CANDIDATE_SHA="$CANDIDATE_SHA" /usr/bin/python3 tools/vm27/run.py \
-            "$RUNNER_TEMP/media" "$RUNNER_TEMP/frames" "${{ matrix.firmware }}"
+            "$RUNNER_TEMP/media" "$RUNNER_TEMP/frames" "${{ matrix.firmware }}" --cycles 10
       - uses: actions/upload-artifact@v4
         if: always()
         with:

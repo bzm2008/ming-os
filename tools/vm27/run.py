@@ -238,7 +238,35 @@ def normal_power(vm,action):
     vm.sock.close()
 
 
-def cold_boot(vm,secret):
+def repeat_power(vm, secret, cycles):
+    """Boot the same installed drive twice per pair. Keep evidence even on failure."""
+    root = vm.out
+    for number in range(2, cycles + 1):
+        for action in ('reboot', 'shutdown'):
+            label = 'cycle-%02d-%s' % (number, action)
+            print('Starting', label, flush=True)
+            with tempfile.TemporaryDirectory(dir=vm.work) as temp:
+                vm.out = Path(temp)
+                try:
+                    vm.boot(label)
+                    signin(vm, secret, False)
+                    normal_power(vm, action)
+                    # Avoid hundreds of duplicate frames. Keep one complete pair
+                    # at the end, plus media identity, timing and QMP events for all.
+                    dest = root / label
+                    dest.mkdir()
+                    for path in vm.out.iterdir():
+                        if path.suffix == '.json' or number == cycles:
+                            shutil.copyfile(path, dest/path.name)
+                except Exception:
+                    shutil.copytree(vm.out, root/(label+'-failed'))
+                    raise
+                finally:
+                    vm.out = root
+    (root/'cycles.json').write_text(json.dumps({'pairs':cycles,'boots':cycles*2}))
+
+
+def cold_boot(vm,secret,cycles):
     # The installer's final screen is shown only after the umount step.
     # Ask the live system to shut down cleanly before removing the medium.
     # Calamares has already unmounted the target. Close its finished page
@@ -268,10 +296,11 @@ def cold_boot(vm,secret):
     signin(vm,secret,False)
     # Exercise power during the first supervision interval after login.
     normal_power(vm,'shutdown')
+    repeat_power(vm, secret, cycles)
     (vm.out/'passed.txt').write_text('live, installer, disk-only login, files, store, reboot, second login, shutdown\n')
 
 
-def exercise(vm,iso):
+def exercise(vm,iso,cycles):
     vm.boot('live',iso)
     vm.wait('live','选择安装方式|继续试用|选择安装位置|未分配空间',120)
     if vm.size != (1280,800):
@@ -348,13 +377,14 @@ def exercise(vm,iso):
     time.sleep(5)
     vm.capture('progress')
     vm.wait('finished','安装完成|安装完毕|安装成功|已安装到|安装完毕|安装过程已结束|已安装在|一切就绪|alreadyinstalled|已经安装|安装已完成|已成功安装|现在重启|安装程序完成|AllDone|installationhasfinished|finishedinstalling',320,8)
-    cold_boot(vm,secret)
+    cold_boot(vm,secret,cycles)
 
 def main():
     ap=argparse.ArgumentParser()
     ap.add_argument('media',type=Path)
     ap.add_argument('out',type=Path)
     ap.add_argument('firmware',choices=['bios','uefi'])
+    ap.add_argument('--cycles', type=int, choices=range(1,11), default=1)
     args=ap.parse_args()
     iso=verified_iso(args.media.resolve())
     out=args.out.resolve()
@@ -363,7 +393,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='ming27-',dir='/tmp') as tmp:
         vm=VM(Path(tmp),out,args.firmware)
         try:
-            exercise(vm,iso)
+            exercise(vm,iso,args.cycles)
         finally:
             vm.stop()
             for serial in vm.work.glob('*.serial'):
