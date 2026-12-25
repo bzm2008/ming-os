@@ -397,6 +397,7 @@ class Taskbar(dock.Dock):
         self.desktop = None
         self._timer = None
         self._busy = {}
+        self.overview = None
         entries = dock.read_desktop_entries()
         installed = {item.app_id: item for item in entries
                      if item.exec_argv and not item.hidden and item.type == "Application"}
@@ -441,7 +442,13 @@ class Taskbar(dock.Dock):
         if not self.plan.minimal:
             row.append(separator())
             row.append(button(icon("search", 24), "搜索应用", app.apply_show_launcher))
-            row.append(button(icon("panels-top-left", 23), "显示桌面", app.apply_show_desktop))
+            row.append(button(icon("panels-top-left", 23), "多任务切换", self.toggle_overview))
+
+    def toggle_overview(self):
+        if self.overview is None:
+            from .tasks27 import Overview
+            self.overview = Overview(self)
+        self.overview.toggle()
 
     def _build_content(self):
         self.window.remove_css_class("ming-dock")
@@ -581,6 +588,8 @@ class Taskbar(dock.Dock):
             self._timer = None
         if self._xid:
             self._strut(False)
+        if self.overview is not None:
+            self.overview.stop()
         self.status.stop_controls()
         for surface in self.surfaces:
             surface.destroy()

@@ -1,0 +1,68 @@
+"""No X connection. Window metadata and raw pixels are synthetic values."""
+
+import ctypes as c
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import Mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from ming_shell import dock_model, tasks_model as model, window_preview as preview
+
+
+class TasksTests(unittest.TestCase):
+    def test_current_workspace_and_sticky_clients_remain_separate(self):
+        windows = [dock_model.WindowInfo(xid, wm_class="editor") for xid in (7, 8, 9)]
+        self.assertTrue(model.eligible(windows[0], 2, 2, False, set()))
+        self.assertTrue(model.eligible(windows[1], 2, 0xffffffff, False, set()))
+        self.assertFalse(model.eligible(windows[2], 2, 1, False, set()))
+
+    def test_exclude_shell_special_windows_hidden_and_duplicates(self):
+        for window in (dock_model.WindowInfo(7, skip_taskbar=True),
+                       dock_model.WindowInfo(7, wm_class="Ming-Lock"),
+                       dock_model.WindowInfo(7, wm_instance="ming-greeter"),
+                       dock_model.WindowInfo(7, window_type="_NET_WM_WINDOW_TYPE_DOCK"),
+                       dock_model.WindowInfo(7, window_type="_NET_WM_WINDOW_TYPE_DESKTOP"),
+                       dock_model.WindowInfo(7, window_type="_NET_WM_WINDOW_TYPE_TOOLTIP")):
+            self.assertFalse(model.eligible(window, 0, None, False, set()))
+        self.assertFalse(model.eligible(dock_model.WindowInfo(8), 0, 0, True, set()))
+        self.assertFalse(model.eligible(dock_model.WindowInfo(8), 0, 0, False, {8}))
+
+    def test_title_is_plain_single_line_bounded_and_handles_invalid_utf8(self):
+        self.assertEqual(model.decode_title("  文件\n<标题>\0ignored".encode()), "文件 <标题>")
+        self.assertEqual(model.decode_title(None), "")
+        self.assertEqual(model.decode_title(b"a\xff"), "a\ufffd")
+        self.assertEqual(len(model.decode_title(b"a" * 500)), 256)
+
+    def test_paging_and_keyboard_edges(self):
+        self.assertEqual(model.browse(0, 0, -1), 0)
+        self.assertEqual(model.browse(0, 5, -1), 4)
+        self.assertEqual(model.browse(4, 5, 1), 0)
+        self.assertEqual(model.browse(3, 6, 4), 5)
+        self.assertEqual(model.browse(5, 6, -4), 1)
+
+    def test_two_rows_fit_above_dock(self):
+        for width, height, dock in ((1440, 900, 87), (1024, 768, 66), (800, 600, 66)):
+            w, h = model.task_size(width, height, dock)
+            self.assertLessEqual(2 * w + 46, width - 48)
+            self.assertLessEqual(2 * (h + 46) + 12 + 56 + dock + 14, height)
+
+    def test_root_is_never_sampled(self):
+        reader = preview.WindowPreview(None, None)
+        reader.lib = Mock()
+        reader.lib.XDefaultRootWindow.return_value = 12
+        reader.composite = Mock()
+        self.assertIsNone(reader.read(12, (465, 308)))
+        reader.composite.XCompositeNameWindowPixmap.assert_not_called()
+
+    def test_synthetic_bgrx_with_padding_and_sampling(self):
+        data = c.create_string_buffer(bytes([7, 8, 9, 0, 4, 5, 6, 0, 3, 2, 1, 0]))
+        image = preview._Image(width=2, height=1, format=2, depth=24, bits_per_pixel=32,
+                               data=c.addressof(data), bytes_per_line=12)
+        self.assertEqual(preview._pixels(image, (2, 1)), (2, 1, bytes([9, 8, 7, 6, 5, 4])))
+        self.assertEqual(preview._pixels(image, (1, 1)), (1, 1, bytes([9, 8, 7])))
+        image.bytes_per_line = 3
+        self.assertIsNone(preview._pixels(image, (2, 1)))
+        image.bytes_per_line = 12
+        image.bits_per_pixel = 16
+        self.assertIsNone(preview._pixels(image, (2, 1)))

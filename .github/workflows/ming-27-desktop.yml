@@ -78,6 +78,11 @@ jobs:
             MING_UI_EVIDENCE_DIR=/home/mingci/evidence GDK_BACKEND=x11 GSK_RENDERER=cairo \
             GTK_A11Y=none LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
             xvfb-run -a -s '-screen 0 1024x768x24' dbus-run-session -- python3 desktop/greeter/lightdm27/tests/native27.py
+      - name: Render the locked state offline and exercise virtual GTK task switching
+        if: always()
+        run: |
+          /tmp/ming-stage/build/lock/test-lock-render desktop/design/wallpapers/terrace.png /home/mingci/evidence
+          runuser -u mingci -- env HOME=/home/mingci PYTHONDONTWRITEBYTECODE=1 python3 desktop/shell/tests/tasks27.py
       - name: Meson native tests
         if: always()
         run: meson test -C /tmp/ming-stage/build --print-errorlogs --no-rebuild --num-processes 2

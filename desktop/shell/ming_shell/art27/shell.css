@@ -102,3 +102,28 @@ window.ming27.power-veil { background: rgba(9,47,53,.28); }
 .ming27 .control27 scale trough { background: #dceae4; min-height: 10px; border-radius: 8px; }
 .ming27 .control27 scale highlight { background: #56be9d; border-radius: 8px; }
 .ming27 .control27 scale slider { background: white; border: 1px solid #83cbb4; }
+
+/* 多任务概览。真实窗口与回退图标共用同一选择轮廓。 */
+window.ming27.tasks27 { background: rgba(4,42,48,.77); color: #fff; }
+.tasks27 .tasks-heading { margin: 19px 40px 3px; min-height: 35px; }
+.tasks27 .keycap, .tasks27 .tasks-heading button {
+    border: 1px solid rgba(255,255,255,.4); background: rgba(255,255,255,.10);
+    border-radius: 8px; padding: 2px 8px; color: white; font-size: 14px;
+}
+.tasks27 .task-caption { color: white; font-weight: 600; font-size: 16px; }
+.tasks27 .task-close {
+    background: rgba(255,255,255,.20); min-width: 23px; min-height: 23px;
+    border-radius: 12px;
+}
+.tasks27 .task-close:disabled { opacity: .4; }
+.tasks27 .task-close:hover { background: #b8423d; }
+.tasks27 .tasks-heading button:hover { background: rgba(255,255,255,.24); }
+.tasks27 .thumbnail {
+    border-radius: 13px; background: #eff7f3; color: #1c3533;
+    box-shadow: 0 12px 27px rgba(0,47,57,.22);
+}
+.tasks27 .thumbnail.selected, .tasks27 .thumbnail:focus-visible {
+    outline: 3px solid #86ffdc; outline-offset: 4px;
+}
+.tasks27 .thumbnail:hover { outline: 2px solid white; outline-offset: 4px; }
+.tasks27 .task-error { color: white; font-weight: 600; }

@@ -14,7 +14,7 @@ pangocairo_dep = dependency('pangocairo')
 
 ming_lock = executable(
   'ming-lock',
-  files('src/main.c', 'src/auth.c'),
+  files('src/main.c', 'src/auth.c', 'src/lock-visual.c'),
   dependencies: [x11_dep, pam_dep, cairo_dep, pango_dep, pangocairo_dep],
   install: true,
   install_dir: get_option('bindir'),
@@ -57,4 +57,16 @@ test('lock-auth-wrong-password', test_auth,
 # ③ 失败计数与指数退避：0/0/2/4/8/16/30/30。
 test('lock-auth-backoff', test_auth,
   args: ['--backoff'],
+)
+
+# Offscreen rendering only. No X11 connection, grab, PAM or session required.
+test_lock_render = executable(
+  'test-lock-render',
+  files('tests/test-render.c', 'src/lock-visual.c'),
+  include_directories: include_directories('src'),
+  dependencies: [cairo_dep, pango_dep, pangocairo_dep],
+  install: false,
+)
+test('lock-render', test_lock_render,
+  args: [meson.project_source_root() / 'design/wallpapers/terrace.png'],
 )

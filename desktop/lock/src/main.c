@@ -47,8 +47,8 @@
 #include <unistd.h>
 
 #include "auth.h"
+#include "lock-visual.h"
 
-#define LOCK_FAIL_MSG "密码不正确"
 #define MAX_PW 64
 
 /* 退出码（会话侧靠它区分"用户解锁"和"锁失败"）：
@@ -61,13 +61,6 @@
 /* 字体族：中文用 Noto Sans CJK SC（发行版包 fonts-noto-cjk）。
  * 缺失时不崩，退回 Pango 默认字体并警告 —— 见 ensure_font。 */
 #define LOCK_FONT_FAMILY "Noto Sans CJK SC"
-
-/* 字号（像素）：时钟 / 提示 / 输入 / 错误。原来是 core font 的固定 13px，
- * 中文在这个尺寸下几乎不可读，统一提到正文尺寸（位置不变）。 */
-#define LOCK_FS_CLOCK 28.0
-#define LOCK_FS_HINT 20.0
-#define LOCK_FS_INPUT 24.0
-#define LOCK_FS_ERROR 20.0
 
 /* 失败计数与退避由 auth.c 管理（见 auth.h：lock_note_failure）。 */
 
@@ -90,7 +83,8 @@ static const char *current_username(void)
 
 static char g_input[MAX_PW];
 static size_t g_input_len;
-static char g_clock_text[64];
+static struct tm g_display_time;
+static cairo_surface_t *g_background;
 
 /* ---------------------------------------------------------------- */
 /* 安全辅助：口令掩码显示 / 内存清零 / 失败日志                       */
@@ -220,9 +214,7 @@ static void fail_grab_and_exit(Display *dpy, Window win, int kb_code,
 static void update_clock(void)
 {
     time_t now = time(NULL);
-    struct tm tm;
-    localtime_r(&now, &tm);
-    strftime(g_clock_text, sizeof(g_clock_text), "%H:%M  %Y-%m-%d %a", &tm);
+    localtime_r(&now, &g_display_time);
 }
 
 /* 全局字体描述（进程生命周期内复用）。ensure_font 在开窗后调用一次。 */
@@ -261,57 +253,20 @@ static void ensure_font(void)
                 LOCK_FONT_FAMILY);
 }
 
-/* 在 (cx, cy) 居中画一行 UTF-8 文字。整屏重绘一次只建一次 surface/cairo_t，
- * 由调用方持有；本函数只负责布局 + 着色 + 落笔。 */
-static void draw_text(cairo_t *cr, PangoLayout *layout, const char *utf8,
-                      int cx, int cy, double px, double r, double g, double b)
-{
-    PangoFontDescription *desc = pango_font_description_copy(g_font);
-    pango_font_description_set_absolute_size(desc, px * PANGO_SCALE);
-    pango_layout_set_font_description(layout, desc);
-    pango_layout_set_text(layout, utf8, -1);
-
-    /* 缺字检测：字体缺失/无该字形时 Pango 会记 unknown glyph，明确告警。 */
-    int unknown = pango_layout_get_unknown_glyphs_count(layout);
-    if (unknown > 0)
-        fprintf(stderr,
-                "ming-lock: warning: %d glyph(s) missing for \"%s\" "
-                "(font \"%s\" incomplete?)\n",
-                unknown, utf8, LOCK_FONT_FAMILY);
-
-    int tw = 0, th = 0;
-    pango_layout_get_pixel_size(layout, &tw, &th);
-    cairo_set_source_rgb(cr, r, g, b);
-    cairo_move_to(cr, cx - tw / 2.0, cy - th / 2.0);
-    pango_cairo_show_layout(cr, layout);
-
-    pango_font_description_free(desc);
-}
-
-/* 整屏重绘：黑底 + 时钟 + 提示 + 输入行 (+ 失败提示)。
- * 位置沿用 core font 时代的排布：时钟 h/2-40、提示 h/2、输入 h/2+40、
- * 失败提示 h/2+80，全部水平居中（原来是左边缘减去半行宽，等价）。 */
+/* Only a count derived from the existing masked display string reaches
+ * the renderer. The wallpaper is decoded once for this window. */
 static void redraw(Display *dpy, Window win, int w, int h, const char *status,
                    bool failed_shown)
 {
+    if (!g_background)
+        g_background = ming_lock_background(w, h, MING_LOCK_WALLPAPER);
     cairo_surface_t *surface = cairo_xlib_surface_create(
         dpy, win, DefaultVisual(dpy, DefaultScreen(dpy)), w, h);
     cairo_t *cr = cairo_create(surface);
-    PangoLayout *layout = pango_cairo_create_layout(cr);
-
-    cairo_set_source_rgb(cr, 0, 0, 0);
-    cairo_paint(cr);
-
-    draw_text(cr, layout, g_clock_text, w / 2, h / 2 - 40, LOCK_FS_CLOCK,
-              1, 1, 1);
-    draw_text(cr, layout, "请输入密码解锁，回车确认，Esc 清空", w / 2, h / 2,
-              LOCK_FS_HINT, 0.5333, 0.5333, 0.5333); /* #888888 */
-    draw_text(cr, layout, status, w / 2, h / 2 + 40, LOCK_FS_INPUT, 1, 1, 1);
-    if (failed_shown)
-        draw_text(cr, layout, LOCK_FAIL_MSG, w / 2, h / 2 + 80, LOCK_FS_ERROR,
-                  0.5333, 0.5333, 0.5333);
-
-    g_object_unref(layout);
+    size_t count = 0;
+    for (const char *p = status; (p = strstr(p, LOCK_MASK_CHAR)) != NULL; p += LOCK_MASK_CHAR_LEN)
+        ++count;
+    ming_lock_paint(cr, g_background, w, h, g_font, &g_display_time, count, failed_shown);
     cairo_destroy(cr);
     cairo_surface_flush(surface);
     cairo_surface_destroy(surface);
@@ -376,7 +331,7 @@ int main(void)
         while (XPending(dpy) > 0) {
             XNextEvent(dpy, &ev);
             if (ev.type == Expose && ev.xexpose.window == win) {
-                /* 全屏黑底 + 时钟 + 提示（最小可用；M6 换 GTK 视觉）。
+                /* 重绘壁纸、时钟和操作提示。
                  * 输入行只画掩码，绝不画 g_input 的内容。 */
                 update_clock();
                 build_mask_text(status, sizeof(status), "密码: ", g_input_len);
@@ -434,10 +389,13 @@ int main(void)
                 }
             }
         }
-        /* 每分钟刷新时钟（Expose 驱动即可，无定时器需求）。 */
+        /* 分钟变化时主动刷新，静止画面不依赖 Expose。 */
         time_t now = time(NULL);
         if (now / 60 != last_clock / 60) {
             last_clock = now;
+            update_clock();
+            build_mask_text(status, sizeof(status), "密码: ", g_input_len);
+            redraw(dpy, win, w, h, status, failed_shown);
         }
         usleep(50 * 1000);
     }
@@ -446,6 +404,8 @@ int main(void)
     XUngrabPointer(dpy, CurrentTime);
     XDestroyWindow(dpy, win);
     XCloseDisplay(dpy);
+    if (g_background)
+        cairo_surface_destroy(g_background);
     if (g_font != NULL)
         pango_font_description_free(g_font);
     /* 退出前最后一道：任何残留的口令字节都不许跟着进程映像留在内存里。 */
