@@ -1,0 +1,560 @@
+#!/usr/bin/env python3
+"""Ming feedback center. Private drafts, no log collection or automatic delivery."""
+import argparse
+import datetime as dt
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import ssl
+import stat
+import threading
+from typing import NamedTuple
+
+
+SCHEMA = "ming.diagnostic.v1"
+HOST = "ming.sca-hub.cn"
+ROUTE = "/api/ming-diagnostics/reports"
+ENDPOINT = "https://" + HOST + ROUTE
+POLICY = Path("/etc/ming-os/feedback27-policy.json")
+ID = re.compile(r"[0-9a-f]{32}")
+VERSION = re.compile(r"[0-9]{1,3}(?:\.[0-9]{1,3}){2}(?:-(?:alpha|beta|rc|preview)(?:\.[0-9]{1,3})?)?")
+LIMIT = 500
+MAX_RECORD = 8192
+
+
+class Issue(NamedTuple):
+    category: str
+    component: str
+    step: str
+    summary: str
+
+
+# Report vocabulary is closed. No arbitrary command line argument, file name,
+# description, pasted text, log property or attachment can supply a wire field.
+ISSUES = {
+    "manual": Issue("其他问题", "系统", "未指定", "反馈系统使用问题"),
+    "E_WIFI_INLINE": Issue("网络与蓝牙", "设置中心 · 无线网络", "显示密码输入框", "无法打开无线网络密码框"),
+    "E_WIFI_SCAN_RECORD": Issue("网络与蓝牙", "设置中心 · 无线网络", "读取扫描结果", "无法选择扫描到的网络"),
+    "E_WIFI_AUTH_REQUIRED": Issue("网络与蓝牙", "设置中心 · 无线网络", "身份验证", "无线网络认证未通过"),
+    "E_WIFI_TIMEOUT": Issue("网络与蓝牙", "设置中心 · 无线网络", "建立连接", "无线网络连接超时"),
+    "E_WIFI_CONNECT_FAILED": Issue("网络与蓝牙", "设置中心 · 无线网络", "建立连接", "无法连接无线网络"),
+    "E_PACKAGE_BUSY": Issue("应用商店", "软件安装", "申请安装锁", "软件安装器正忙"),
+    "E_RESOLVER_FAILED": Issue("应用商店", "软件安装", "解析安装依赖", "无法满足软件包依赖"),
+    "E_INSTALL_NOT_VERIFIED": Issue("应用商店", "软件安装", "确认安装状态", "无法确认软件是否安装成功"),
+    "E_LAUNCH_NOT_READY": Issue("应用商店", "软件安装", "验证启动入口", "软件安装后无法启动"),
+    "E_DESKTOP_REFRESH_FAILED": Issue("应用商店", "软件安装", "刷新桌面入口", "桌面未显示新安装的软件"),
+    "desktop": Issue("桌面与任务栏", "桌面", "使用桌面", "桌面或任务栏显示异常"),
+    "power": Issue("电源与关机", "电源管理", "关闭系统", "无法正常关机"),
+    "video": Issue("浏览器与视频", "浏览器", "播放视频", "网页视频无法正常播放"),
+}
+CODES = tuple(ISSUES)
+
+
+def system_version():
+    try:
+        version = Path("/etc/ming-version").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
+        return "unknown"
+    return version if VERSION.fullmatch(version) else "unknown"
+
+
+def current_minute():
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+
+
+# Additional defense for notes stored locally. Free text never leaves the device,
+# even if it contains an identifier that is impossible to recognize by pattern.
+PRIVATE = re.compile(
+    r"(?:password|passphrase|passwd|secret|authorization|cookie|token|api[_-]?key|"
+    r"credential|serial|b?ssid|hostname|user(?:name)?|account|密码|口令|账号|用户名|无线网络名称|密钥)"
+    r"\s*(?:[:=：]|是|为)\s*.+|(?:Bearer\s+|sk-)[A-Za-z0-9_.-]+|"
+    r"(?:https?://|file:|/|[a-z]:\\)\S+|[\w.+-]+@[\w.-]+\.[a-z]+|"
+    r"(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}|(?:[0-9]{1,3}\.){3}[0-9]{1,3}|"
+    r"(?<!\d)1[3-9]\d{9}(?!\d)|-----BEGIN .*PRIVATE KEY-----[\s\S]*", re.I)
+
+
+def scrub_note(text):
+    return PRIVATE.sub("〔已遮盖〕", str(text)[:LIMIT])[:LIMIT]
+
+
+class Draft(NamedTuple):
+    key: str
+    issue: str
+    version: str
+    recorded: str
+    repeated: bool = False
+    note: str = ""
+    receipt: str = ""
+
+
+def new_draft(issue="manual"):
+    return Draft(secrets.token_hex(16), issue, system_version(), current_minute())
+
+
+def payload(draft):
+    issue = ISSUES[draft.issue]
+    if not (type(draft.repeated) is bool and
+            (draft.version == "unknown" or VERSION.fullmatch(draft.version)) and
+            dt.datetime.strptime(draft.recorded, "%Y-%m-%dT%H:%MZ").strftime("%Y-%m-%dT%H:%MZ") == draft.recorded):
+        raise ValueError("报告字段无效。")
+    return {"schema": SCHEMA, "summary": issue.summary, "component": issue.component,
+            "step": issue.step, "error_code": draft.issue if draft.issue.startswith("E_") else None,
+            "version": draft.version, "recorded_at": draft.recorded, "reproduced": draft.repeated}
+
+
+def wire_bytes(draft):
+    return json.dumps(payload(draft), ensure_ascii=False, indent=2).encode("utf-8")
+
+
+class Drafts:
+    def __init__(self, path=None):
+        state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+        self.path = Path(path) if path is not None else state / "ming-os" / "feedback27"
+
+    def check(self):
+        self.path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = self.path.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077):
+            raise PermissionError("反馈目录需要由当前用户独占。")
+
+    def save(self, draft):
+        self.check()
+        payload(draft)
+        if not ID.fullmatch(draft.key) or (draft.receipt and not ID.fullmatch(draft.receipt)):
+            raise ValueError("报告编号无效。")
+        draft = draft._replace(note=scrub_note(draft.note))
+        data = json.dumps(draft._asdict(), ensure_ascii=False).encode("utf-8")
+        if len(data) > MAX_RECORD:
+            raise ValueError("报告过长。")
+        tmp = self.path / ("." + secrets.token_hex(16))
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, self.path / (draft.key + ".json"))
+        finally:
+            tmp.unlink(missing_ok=True)
+        return draft
+
+    def history(self):
+        self.check()
+        drafts = []
+        for path in self.path.glob("*.json"):
+            if not ID.fullmatch(path.stem):
+                continue
+            try:
+                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                with os.fdopen(fd, "rb") as handle:
+                    info = os.fstat(fd)
+                    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                            or info.st_mode & 0o077 or info.st_nlink != 1 or info.st_size > MAX_RECORD):
+                        continue
+                    draft = Draft(**json.loads(handle.read(MAX_RECORD + 1)))
+                if (draft.key != path.stem or not isinstance(draft.note, str)
+                        or not isinstance(draft.receipt, str) or (draft.receipt and not ID.fullmatch(draft.receipt))):
+                    continue
+                payload(draft)
+                drafts.append(draft._replace(note=scrub_note(draft.note)))
+            except (KeyError, TypeError, ValueError, OSError, RecursionError):
+                continue
+        return sorted(drafts, key=lambda record: record.recorded, reverse=True)
+
+
+def delivery_enabled():
+    """Only enable a reviewed deployment. No endpoint or credential overrides."""
+    try:
+        info = POLICY.lstat()
+        parent = POLICY.parent.lstat()
+        if not stat.S_ISREG(info.st_mode) or not stat.S_ISDIR(parent.st_mode) or info.st_size > 1024:
+            return False
+        if any(entry.st_uid != 0 or entry.st_mode & 0o022 for entry in (info, parent)):
+            return False
+        config = json.loads(POLICY.read_text(encoding="utf-8"))
+        return (isinstance(config, dict) and config.get("verified") is True and
+                config == {"verified": True, "schema": SCHEMA, "endpoint": ENDPOINT})
+    except (ValueError, OSError, RecursionError):
+        return False
+
+
+def post_report(body):
+    if not delivery_enabled():
+        raise PermissionError("上报服务尚未启用。")
+    # Scallion accepts JSON through express.json; no multipart file or bundle.
+    connection = http.client.HTTPSConnection(HOST, timeout=15, context=ssl.create_default_context())
+    try:
+        connection.request("POST", ROUTE, body=body, headers={
+            "Content-Type": "application/json; charset=utf-8", "Accept": "application/json"})
+        response = connection.getresponse()
+        return response.status, response.read(4097)
+    finally:
+        connection.close()
+
+
+def submit(draft, *, confirmed=False, transport=post_report):
+    if confirmed is not True or draft.receipt:
+        raise PermissionError("请先确认这份未发送的报告。")
+    status, raw = transport(wire_bytes(draft))
+    if status == 429:
+        raise ValueError("发送过于频繁，请稍后重试。")
+    if status != 201 or len(raw) > 4096:
+        raise ValueError("未取得有效回执。")
+    result = json.loads(raw)
+    if (not isinstance(result, dict) or result.get("ok") is not True
+            or not isinstance(result.get("report_id"), str) or not ID.fullmatch(result["report_id"])):
+        raise ValueError("服务端回执无效。")
+    return draft._replace(receipt=result["report_id"])
+
+
+CSS = """
+window.feedback27 { background: #ffffff; color: #1c3633; font-size: 15px; font-family: "Noto Sans CJK SC", sans-serif; }
+.feedback27 headerbar { background: #ffffff; border-bottom: 1px solid #dde9e4; padding: 10px 23px; }
+.feedback27 .brand { font-size: 20px; font-weight: bold; }
+.feedback27 .brand-icon { background: #e5f3ee; color: #08735b; border-radius: 10px; padding: 9px; }
+.feedback27 .sheet { padding: 22px 35px 30px; }
+.feedback27 .page-title { font-size: 28px; font-weight: bold; }
+.feedback27 .section-title { font-size: 16px; font-weight: bold; }
+.feedback27 .soft { color: #58726b; font-size: 14px; }
+.feedback27 .warn { color: #8b4b11; background: #fff3e1; border-radius: 16px; padding: 15px 20px; }
+.feedback27 .warn button { color: #8b4b11; }
+.feedback27 .preview { background: #f1f7f5; border-radius: 17px; padding: 19px 23px; }
+.feedback27 .preview separator { background: #d8e7e1; }
+.feedback27 .editor, .feedback27 dropdown > button {
+    background: white; color: #1c3633; border: 1px solid #c8dcd5; border-radius: 12px; padding: 10px 14px;
+}
+.feedback27 .editor:focus-within { border-color: #08745b; }
+.feedback27 textview, .feedback27 textview text { color: #1c3633; background: white; }
+.feedback27 .action { color: #08745b; }
+.feedback27 .footer { border-top: 1px solid #dce8e3; padding-top: 18px; }
+.feedback27 .primary, .feedback27 .secondary { border-radius: 12px; padding: 10px 19px; font-weight: bold; }
+.feedback27 .primary { background: #08745b; color: white; }
+.feedback27 .primary:disabled { background: #e6f0ec; color: #4f6f65; opacity: 1; }
+.feedback27 .secondary { color: #24453d; background: white; border: 1px solid #c8dbd4; }
+.feedback27 .secondary:hover { background: #eef7f2; }
+.feedback27 .primary:hover { background: #06644f; }
+.feedback27 .result { color: #086b54; background: #edf7f2; padding: 10px; border-radius: 10px; }
+"""
+
+
+def build_window(application, issue="manual", drafts=None, transport=None):
+    from gi.repository import Adw, Gdk, GLib, Gtk, Pango
+
+    store = drafts or Drafts()
+    enabled = transport is not None or delivery_enabled()
+    draft = new_draft(issue)
+    busy = False
+    window = Adw.ApplicationWindow(application=application, title="错误反馈中心")
+    window.set_default_size(1024, 696)
+    window.add_css_class("feedback27")
+    style = Gtk.CssProvider()
+    style.load_from_data(CSS.encode())
+    Gtk.StyleContext.add_provider_for_display(
+        Gdk.Display.get_default(), style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    def box(vertical=False, spacing=10, **options):
+        return Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL,
+                       spacing=spacing, **options)
+
+    def label(string, css=None, **options):
+        widget = Gtk.Label(label=string, xalign=0, **options)
+        if options.get("wrap"):
+            widget.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        if css:
+            widget.add_css_class(css)
+        return widget
+
+    def image(name, size=18):
+        return Gtk.Image(icon_name=name, pixel_size=size, valign=Gtk.Align.CENTER)
+
+    def button(string, icon=None, css="action"):
+        widget = Gtk.Button(valign=Gtk.Align.CENTER)
+        if icon:
+            content = box(spacing=8)
+            content.append(image(icon))
+            content.append(label(string))
+            widget.set_child(content)
+        else:
+            widget.set_label(string)
+        if css == "action":
+            widget.add_css_class("flat")
+        widget.add_css_class(css)
+        return widget
+
+    toolbar = Adw.ToolbarView()
+    toolbar.set_top_bar_style(Adw.ToolbarStyle.FLAT)
+    header = Adw.HeaderBar()
+    header.set_title_widget(Gtk.Box())
+    symbol = image("dialog-information-symbolic", 21)
+    symbol.add_css_class("brand-icon")
+    header.pack_start(symbol)
+    header.pack_start(label("错误反馈中心", "brand"))
+    toolbar.add_top_bar(header)
+    body = box(True, 19)
+    body.add_css_class("sheet")
+    toolbar.set_content(Gtk.ScrolledWindow(child=body, hscrollbar_policy=Gtk.PolicyType.NEVER))
+    window.set_content(toolbar)
+    top = box()
+    top.append(label("报告问题", "page-title", hexpand=True))
+    history = button("我的反馈", "document-open-recent-symbolic")
+    top.append(history)
+    body.append(top)
+
+    warning = box(spacing=13)
+    warning.add_css_class("warn")
+    warning.append(image("dialog-warning-symbolic", 24))
+    caption = box(True, 4, hexpand=True)
+    summary = label("", "section-title", wrap=True)
+    caption.append(summary)
+    caption.append(label("可以先保存报告，之后再由你确认发送。" if enabled else
+                         "上报服务尚未启用。你可以保存到本机，稍后在“我的反馈”中查看。", wrap=True))
+    warning.append(caption)
+    copy = button("复制错误码", "edit-copy-symbolic")
+    warning.append(copy)
+    body.append(warning)
+
+    columns = box(spacing=24)
+    columns.set_homogeneous(True)
+    body.append(columns)
+    left = box(True, 10, hexpand=True)
+    left.append(label("问题类型", "section-title"))
+    choices = Gtk.DropDown.new_from_strings(
+        [item.category + " · " + item.step for item in ISSUES.values()])
+    choices.set_selected(CODES.index(issue))
+    left.append(choices)
+    title = box()
+    title.set_margin_top(9)
+    title.append(label("当时发生了什么？", "section-title", hexpand=True))
+    title.append(label("仅保存在本机", "soft"))
+    left.append(title)
+    editor = box(True, 4)
+    editor.add_css_class("editor")
+    notes = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, accepts_tab=False, pixels_below_lines=4)
+    buffer = notes.get_buffer()
+    editor.append(Gtk.ScrolledWindow(child=notes, min_content_height=85,
+                                     hscrollbar_policy=Gtk.PolicyType.NEVER))
+    counter = label("", "soft", halign=Gtk.Align.END)
+    editor.append(counter)
+    left.append(editor)
+    left.append(label("请勿填写密码、姓名或联系方式。截图和日志不会上传。", "soft", wrap=True))
+    columns.append(left)
+    preview = box(True, 15, hexpand=True)
+    preview.add_css_class("preview")
+    columns.append(preview)
+    preview_title = box()
+    preview_title.append(image("document-properties-symbolic"))
+    preview_title.append(label("报告预览", "section-title", hexpand=True))
+    preview_title.append(label("发送前可检查", "soft"))
+    preview.append(preview_title)
+    grid = Gtk.Grid(column_spacing=22, row_spacing=16, vexpand=True)
+    fields = []
+    for index, field in enumerate(("系统版本", "故障模块", "错误码", "记录时间", "问题步骤")):
+        grid.attach(label(field, "soft"), 0, index, 1, 1)
+        value = label("", wrap=True, selectable=True, hexpand=True)
+        grid.attach(value, 1, index, 1, 1)
+        fields.append(value)
+    preview.append(grid)
+    preview.append(Gtk.Separator())
+    consent = box()
+    repeated = Gtk.CheckButton(label="可以重复出现", hexpand=True)
+    consent.append(repeated)
+    view = button("查看内容")
+    consent.append(view)
+    preview.append(consent)
+    result = label("", "result", visible=False, selectable=True, wrap=True)
+    body.append(result)
+    footer = box(spacing=12)
+    footer.add_css_class("footer")
+    footer.append(image("security-high-symbolic"))
+    footer.append(label("确认后只发送预览中的结构化信息。备注不会发送。" if enabled else
+                        "当前仅在本机保存，不会自动上传。", "soft", wrap=True, hexpand=True))
+    save = button("保存到本机", css="secondary")
+    send = button("确认发送" if enabled else "发送未启用", "mail-send-symbolic", "primary")
+    send.set_sensitive(enabled)
+    footer.append(save)
+    footer.append(send)
+    body.append(footer)
+    small = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 795px"))
+    small.add_setter(columns, "orientation", Gtk.Orientation.VERTICAL)
+    small.add_setter(columns, "homogeneous", False)
+    window.add_breakpoint(small)
+
+    def show_result(message):
+        result.set_text(message)
+        result.set_visible(True)
+
+    def note_text():
+        return buffer.get_text(*buffer.get_bounds(), True)
+
+    def refresh(*_args):
+        selected = CODES[choices.get_selected()]
+        item = ISSUES[selected]
+        summary.set_text(item.summary)
+        code = selected if selected.startswith("E_") else ""
+        copy.set_visible(bool(code))
+        values = ("Ming OS " + draft.version if draft.version != "unknown" else "未读取到版本",
+                  item.component, code or "未提供",
+                  dt.datetime.strptime(draft.recorded, "%Y-%m-%dT%H:%MZ").replace(
+                      tzinfo=dt.timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M"), item.step)
+        for widget, value in zip(fields, values):
+            widget.set_text(value)
+        count = buffer.get_char_count()
+        if count > LIMIT:
+            buffer.delete(buffer.get_iter_at_offset(LIMIT), buffer.get_end_iter())
+            return
+        counter.set_text("%d / %d" % (count, LIMIT))
+        result.set_visible(False)
+
+    def snapshot():
+        return draft._replace(issue=CODES[choices.get_selected()], repeated=repeated.get_active(),
+                              note=scrub_note(note_text()))
+
+    def controls():
+        for widget in (history, choices, notes, repeated, save):
+            widget.set_sensitive(not busy)
+        send.set_sensitive(enabled and not busy and not draft.receipt)
+        if draft.receipt:
+            for widget in (choices, notes, repeated, save):
+                widget.set_sensitive(False)
+
+    def load(record):
+        nonlocal draft
+        draft = record
+        choices.set_selected(CODES.index(record.issue))
+        buffer.set_text(record.note)
+        repeated.set_active(record.repeated)
+        controls()
+        refresh()
+        if record.receipt:
+            show_result("已发送，报告编号　" + record.receipt)
+
+    def save_draft(_button):
+        try:
+            record = store.save(snapshot())
+        except (OSError, ValueError):
+            show_result("无法保存，请检查个人目录权限和磁盘空间。")
+            return
+        changed = note_text() != record.note
+        load(record)
+        show_result(("已遮盖可能包含个人信息的内容。" if changed else "") +
+                    "报告已保存到本机，可在“我的反馈”中打开。")
+
+    def show_history(_button):
+        try:
+            records = store.history()
+        except OSError:
+            show_result("无法读取本机反馈目录，请检查目录权限。")
+            return
+        dialog = Adw.Dialog(title="我的反馈", content_width=520, content_height=430)
+        panel = Adw.ToolbarView()
+        panel.add_top_bar(Adw.HeaderBar())
+        listing = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        listing.add_css_class("boxed-list")
+        panel.set_content(Gtk.ScrolledWindow(child=listing))
+        dialog.set_child(panel)
+
+        def select(_row, record):
+            dialog.close()
+            load(record)
+
+        for record in [new_draft()] + records:
+            row = Adw.ActionRow(activatable=True)
+            row.set_use_markup(False)
+            if record is not None and record in records:
+                row.set_title(ISSUES[record.issue].summary)
+                row.set_subtitle(record.recorded + (" · 已发送 " + record.receipt if record.receipt else " · 本机草稿"))
+            else:
+                row.set_title("新建反馈")
+            row.connect("activated", select, record)
+            listing.append(row)
+        dialog.present(window)
+
+    def copied(_button):
+        window.get_clipboard().set(snapshot().issue)
+        show_result("错误码已复制。")
+
+    def delivered(record, message):
+        nonlocal busy
+        busy = False
+        if record:
+            load(record)
+            try:
+                store.save(record)
+            except (OSError, ValueError):
+                show_result("已发送，但无法保存回执。请记下报告编号　" + record.receipt)
+        else:
+            controls()
+            show_result(message)
+        return False
+
+    def transmit(record):
+        nonlocal busy
+        if busy or draft.receipt or not enabled or record != snapshot():
+            return
+        busy = True
+        controls()
+        show_result("正在发送已确认的报告…")
+
+        def worker():
+            try:
+                saved = submit(record, confirmed=True, transport=transport or post_report)
+            except Exception:
+                GLib.idle_add(delivered, None, "未收到有效回执，请检查网络。可以保存到本机，系统不会自动重试。")
+            else:
+                GLib.idle_add(delivered, saved, "")
+
+        try:
+            threading.Thread(target=worker, daemon=True, name="ming-feedback").start()
+        except RuntimeError:
+            delivered(None, "暂时无法启动发送任务，请稍后重试。")
+
+    def review(_button, confirm=False):
+        record = snapshot()
+        can_send = confirm and enabled and not record.receipt and not busy
+        dialog = Adw.MessageDialog.new(
+            window, "确认发送这份报告？" if can_send else "报告内容",
+            ("将向 " + HOST + " 发送以下字段。备注、附件和日志不会发送。"
+             if can_send else "下方是结构化内容，不含本机备注、附件或日志。"))
+        report = label(wire_bytes(record).decode("utf-8"), wrap=True, selectable=True)
+        report.add_css_class("monospace")
+        dialog.set_extra_child(report)
+        dialog.add_response("cancel", "取消" if can_send else "关闭")
+        dialog.set_close_response("cancel")
+        dialog.set_default_response("cancel")
+        if can_send:
+            dialog.add_response("send", "发送报告")
+            dialog.set_response_appearance("send", Adw.ResponseAppearance.SUGGESTED)
+            dialog.connect("response", lambda _dialog, response: transmit(record) if response == "send" else None)
+        dialog.present()
+
+    choices.connect("notify::selected", refresh)
+    buffer.connect("changed", refresh)
+    repeated.connect("toggled", refresh)
+    copy.connect("clicked", copied)
+    history.connect("clicked", show_history)
+    save.connect("clicked", save_draft)
+    view.connect("clicked", review)
+    send.connect("clicked", review, True)
+    window.connect("close-request", lambda *_: busy)
+    refresh()
+    return window
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Ming OS 错误反馈中心")
+    parser.add_argument("--issue", choices=CODES, default="manual")
+    args = parser.parse_args()
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    from gi.repository import Adw, Gio
+    app = Adw.Application(application_id="cn.sca.ming.Feedback", flags=Gio.ApplicationFlags.NON_UNIQUE)
+    app.connect("activate", lambda application: build_window(application, args.issue).present())
+    return app.run([])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -56,7 +56,7 @@ jobs:
         shell: bash
         run: |
           failures=0
-          for test in tests/test_ming_files_gtk.py tests/test_store27_gui.py; do
+          for test in tests/test_ming_files_gtk.py tests/test_store27_gui.py tests/test_feedback27.py tests/test_update27_ui.py; do
             runuser -u mingci -- env HOME=/home/mingci XDG_RUNTIME_DIR=/home/mingci/runtime \
               TMPDIR=/home/mingci/tmp MING_UI_EVIDENCE_DIR=/home/mingci/evidence \
               GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none PYTHONDONTWRITEBYTECODE=1 \

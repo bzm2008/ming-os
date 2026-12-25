@@ -3511,9 +3511,46 @@ class MingSettings(Adw.ApplicationWindow):
         except OSError:
             pass
 
-        grp = Adw.PreferencesGroup(
-            title="系统更新", description="当前版本：Ming OS %s" % cur)
-        box.append(grp)
+        # Use the installed wallpaper and the same lightweight layout when
+        # previewing the real GTK page from the source tree.
+        assets = Path(__file__).resolve().parent
+        theme = assets / "ming-update-art27/update.css"
+        if not theme.is_file():
+            theme = Path("/usr/local/lib/ming-os/ming-update-art27/update.css")
+        terrace = Path("/usr/share/backgrounds/ming/terrace.png")
+        if not terrace.is_file():
+            terrace = assets.parent / "desktop/design/wallpapers/terrace.png"
+        if theme.is_file():
+            art = 'url("%s")' % terrace.as_uri() if terrace.is_file() else "none"
+            provider = Gtk.CssProvider()
+            provider.load_from_data(theme.read_text(encoding="utf-8").replace("__TERRACE__", art).encode())
+            Gtk.StyleContext.add_provider_for_display(
+                self.get_display(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+
+        def text(label, style=None):
+            value = Gtk.Label(label=label, xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
+            if style:
+                value.add_css_class(style)
+            return value
+
+        def section(title):
+            line = Gtk.Box(spacing=12, margin_top=4)
+            heading = text(title, "ming-update-section")
+            heading.set_hexpand(True)
+            line.append(heading)
+            return line
+
+        def row(glyph, title, subtitle):
+            item = Gtk.Box(spacing=15, margin_top=13, margin_bottom=13)
+            icon = settings_glyph(glyph, size=21, color="#087459")
+            icon.add_css_class("update-glyph")
+            item.append(icon)
+            lines = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, hexpand=True)
+            lines.append(text(title, "row-heading"))
+            lines.append(text(subtitle, "row-subtitle"))
+            item.append(lines)
+            return item
+
         self.update_current_version = cur
         self.update_action_state = "check"
         self.update_manifest_path = ""
@@ -3521,51 +3558,141 @@ class MingSettings(Adw.ApplicationWindow):
 
         logo = Gtk.Picture.new_for_filename(MING_LOGO_PATH)
         logo.set_content_fit(Gtk.ContentFit.CONTAIN)
-        logo.set_size_request(320, 150)
-        logo.set_halign(Gtk.Align.CENTER)
-        logo.set_valign(Gtk.Align.CENTER)
+        logo.set_size_request(48, 28)
+        logo.set_visible(Path(MING_LOGO_PATH).is_file())
         logo.add_css_class("ming-update-logo")
-        grp.add(logo)
-
-        slogan = Gtk.Label(label="草木不争高，争的是生生不息。", xalign=0.5)
-        slogan.set_wrap(True)
-        slogan.set_justify(Gtk.Justification.CENTER)
-        slogan.set_margin_top(4)
-        slogan.set_margin_bottom(8)
+        slogan = text("草木不争高，争的是生生不息。", "dim-label")
         slogan.add_css_class("ming-update-slogan")
-        grp.add(slogan)
 
+        cover = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
+        cover.add_css_class("ming-update-cover")
+        box.append(cover)
+        badge = Gtk.Box(spacing=8)
+        badge.append(settings_glyph("software-update-available-symbolic", 18, "#078263"))
+        badge_text = text("当前系统", "badge")
+        badge.append(badge_text)
+        cover.append(badge)
+        version = text("Ming OS " + cur, "version")
+        cover.append(version)
+        metadata = text("")
+        metadata.set_visible(False)
+        cover.append(metadata)
         self.update_action_button = Gtk.Button(label="检查更新")
         self.update_action_button.add_css_class("suggested-action")
-        self.update_action_button.set_halign(Gtk.Align.CENTER)
-        self.update_action_button.set_margin_bottom(8)
+        self.update_action_button.set_halign(Gtk.Align.START)
         self.update_action_button.connect("clicked", self.on_update_action)
-        grp.add(self.update_action_button)
+        cover.append(self.update_action_button)
 
-        self.update_status = Gtk.Label(label="点击“检查更新”了解是否有新版本。", xalign=0, wrap=True)
-        self.update_status.set_margin_top(6)
-        grp.add(self.update_status)
-        self.update_detail = Gtk.Label(label="", xalign=0, wrap=True)
-        self.update_detail.set_margin_top(4)
-        self.update_detail.set_visible(False)
-        grp.add(self.update_detail)
+        self.update_status = text("正在读取本机更新状态…")
+        self.update_status.set_selectable(True)
+        box.append(self.update_status)
+        self.update_bar = Gtk.ProgressBar(show_text=True, visible=False)
+        box.append(self.update_bar)
 
-        self.update_bar = Gtk.ProgressBar()
-        self.update_bar.set_show_text(True)
-        self.update_bar.set_visible(False)
-        self.update_bar.set_margin_top(10)
-        grp.add(self.update_bar)
+        notes_heading = section("本次更新")
+        box.append(notes_heading)
+        details = Gtk.ToggleButton(label="完整说明  ›", css_classes=["flat", "ming-update-link"])
+        notes_heading.append(details)
+        preview = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["ming-update-box"])
+        box.append(preview)
+        full = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.update_detail = text("")
+        self.update_detail.set_selectable(True)
+        full.append(self.update_detail)
+        box.append(full)
+        safety = text("更新完成后系统会自动重启，请先保存正在编辑的文件。")
+        safety.set_visible(False)
+        box.append(safety)
+
+        def toggle_details(button):
+            expanded = button.get_active()
+            full.set_visible(expanded)
+            preview.set_visible(not expanded)
+            button.set_label("收起说明  ‹" if expanded else "完整说明  ›")
+
+        details.connect("toggled", toggle_details)
+        notes_heading.set_visible(False)
+        preview.set_visible(False)
+        full.set_visible(False)
+        box.append(section("更新选项"))
+        options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["ming-update-box"])
+        box.append(options)
+        source = text("正在读取…", "row-subtitle")
+        source_row = row("view-refresh-symbolic", "上次检查", "从已配置的更新源获取系统更新。")
+        source.set_valign(Gtk.Align.CENTER)
+        source_row.append(source)
+        options.append(source_row)
+        options.append(Gtk.Separator())
+        options.append(row("security-high-symbolic", "更新验证",
+                           "安装前会检查更新签名和版本。需要备份时，请按提示连接备份盘。"))
+
+        # Decorate the page's existing status renderer. It alone decides
+        # whether the manifest, version and backup conditions allow applying.
+        apply_status = self.apply_update_status
+
+        def show_status(status):
+            apply_status(status)
+            status = status or {}
+            current = str(status.get("current_version") or cur)
+            target = str(status.get("new_version") or "")
+            ready = self.update_action_state == "apply"
+            staged = self.update_action_state == "reboot"
+            source_name = {"production": "生产服务器", "github": "GitHub", "gitee": "Gitee"}.get(
+                status.get("source"), "")
+            checked = str(status.get("last_check") or "").replace("T", " ")[:16]
+            source.set_text("  ·  ".join(part for part in (source_name, checked) if part) or "暂无记录")
+            badge_text.set_text("发现新版本" if ready else "已准备重启" if staged else "当前系统")
+            version.set_text("Ming OS " + (target if target and (ready or staged) else current))
+            metadata.set_text("当前版本 " + current + ("    ·    来源 " + source_name if source_name else ""))
+            metadata.set_visible(ready or staged)
+            safety.set_visible(ready)
+            self.update_status.set_visible(not ready)
+            if not any((checked, source_name, status.get("available"), status.get("error"),
+                        status.get("action") in ("blocked", "reboot"))):
+                self.update_status.set_text("尚无检查记录。点击“检查更新”查看是否有新版本。")
+
+            # Major upgrades and blocked installations always display the
+            # original, unabridged backup or installation-mode explanation.
+            show = self.update_detail.get_visible()
+            essential = status.get("update_type") == "major" or status.get("action") == "blocked"
+            notes_heading.set_visible(show)
+            details.set_visible(show and not essential)
+            details.set_active(False)
+            full.set_visible(show and essential)
+            preview.set_visible(show and not essential)
+            while preview.get_first_child():
+                preview.remove(preview.get_first_child())
+            if show and not essential:
+                lines = [line.strip() for line in str(status.get("release_notes") or "").splitlines()
+                         if line.strip()]
+                for index, line in enumerate((lines or ["暂无更新说明。"])[:2]):
+                    if index:
+                        preview.append(Gtk.Separator())
+                    title, sep, body = line.partition("：")
+                    if not sep or not body or len(title) > 20:
+                        title, body = "更新说明" if not index else "其他改进", line
+                    glyph = {"无线网络": "network-wireless-symbolic", "安全": "security-high-symbolic",
+                             "存储": "drive-harddisk-symbolic", "应用商店": "view-grid-symbolic"}.get(
+                                 title, "software-update-available-symbolic")
+                    preview.append(row(glyph, title, body[:120] + ("…" if len(body) > 120 else "")))
+
+        self.apply_update_status = show_status
+        # Progress messages and command failures must always be visible, even
+        # when the previous status was summarized by the version banner.
+        self.update_status.connect("notify::label", lambda label, _: label.set_visible(True))
 
         offline = Adw.PreferencesGroup(
             title="离线更新",
-            description="在线更新不可用时，从 U 盘读取已签名的 Ming OTA bundle。不会执行 U 盘中的脚本或任意 ISO。")
+            description="在线更新不可用时，请插入存有已签名 .ming-ota 文件的 U 盘。不会执行 U 盘中的脚本或任意 ISO。")
+        offline.add_css_class("ming-wifi-group")
         box.append(offline)
         self.offline_bundle_path = ""
         self.offline_bundle_sha256 = ""
         self.offline_update_status = Adw.ActionRow(
             title="未扫描离线介质", subtitle="插入包含 .ming-ota 文件的 U 盘后扫描。")
         offline.add(self.offline_update_status)
-        offline_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        offline_actions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=8,
+                                      min_children_per_line=1, max_children_per_line=3)
         offline_actions.set_halign(Gtk.Align.END)
         self.offline_scan_button = Gtk.Button(label="扫描 U 盘")
         self.offline_scan_button.connect("clicked", self.on_offline_scan)
@@ -3579,7 +3706,11 @@ class MingSettings(Adw.ApplicationWindow):
         self.offline_reboot_button.set_sensitive(False)
         self.offline_reboot_button.connect("clicked", self.on_offline_reboot)
         offline_actions.append(self.offline_reboot_button)
-        offline.add(offline_actions)
+        box.append(offline_actions)
+        brand = Gtk.Box(spacing=10, halign=Gtk.Align.CENTER, margin_top=8)
+        brand.append(logo)
+        brand.append(slogan)
+        box.append(brand)
 
         GLib.idle_add(self.refresh_update_status)
         GLib.idle_add(self.refresh_offline_status)

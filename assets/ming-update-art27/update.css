@@ -1,0 +1,51 @@
+.ming-settings-window .ming-update-cover {
+    background-color: #e0f6ec;
+    background-image: linear-gradient(to right, #e0f6ec 4%, alpha(#e0f6ec,.97) 32%, alpha(#e0f6ec,.68) 57%, alpha(#e0f6ec,.06)), __TERRACE__;
+    background-size: cover;
+    background-position: center 64%;
+    border-radius: 20px;
+    padding: 23px 30px;
+    color: #1c3533;
+}
+.ming-settings-window.ming-settings-dark .ming-update-cover {
+    background-color: #143c34;
+    background-image: linear-gradient(to right, #143c34 4%, alpha(#143c34,.98) 32%, alpha(#143c34,.80) 57%, alpha(#143c34,.28)), __TERRACE__;
+    color: #f3fff9;
+}
+.ming-settings-window .ming-update-cover .version { font-size: 30px; font-weight: 650; }
+.ming-settings-window .ming-update-cover .badge { color: #076d55; font-weight: 600; }
+.ming-settings-window .ming-update-cover button.suggested-action {
+    background: #087459;
+    color: white;
+    padding: 2px 21px;
+    margin-top: 6px;
+    border-radius: 12px;
+}
+.ming-settings-window .ming-update-cover button.suggested-action:hover { background: #05624c; }
+.ming-settings-window .ming-update-section { font-size: 19px; font-weight: 600; }
+.ming-settings-window button.ming-update-link {
+    padding: 0 6px;
+    min-height: 30px;
+    color: #087459;
+}
+.ming-settings-window .ming-update-box {
+    border: 1px solid #dae9e3;
+    border-radius: 16px;
+    padding: 0 20px;
+}
+.ming-settings-window .ming-update-box separator { background: alpha(currentColor,.11); }
+.ming-settings-window .ming-update-box .update-glyph {
+    padding: 10px;
+    background: #e0f5ec;
+    border-radius: 13px;
+}
+.ming-settings-window .ming-update-box .row-heading { font-weight: 600; }
+.ming-settings-window .ming-update-box .row-subtitle { font-size: 14px; color: #516f67; }
+.ming-settings-window .ming-update-box button { padding: 3px 11px; min-height: 34px; }
+.ming-settings-window.ming-settings-dark .ming-update-box { border-color: #3f524c; }
+.ming-settings-window.ming-settings-dark .ming-update-box .row-subtitle { color: #bfdbd1; }
+.ming-settings-window.ming-settings-dark .ming-update-cover .badge,
+.ming-settings-window.ming-settings-dark button.ming-update-link { color: #9ee2c8; }
+.ming-settings-window.ming-compact .ming-update-cover { padding: 18px; background-image: none; }
+.ming-settings-window.ming-compact .ming-update-cover .version { font-size: 24px; }
+.ming-settings-window.ming-compact .ming-update-box { padding: 0 10px; }

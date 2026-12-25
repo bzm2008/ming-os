@@ -39,6 +39,17 @@ entry() {
     printf '%s\n' '[Desktop Entry]' 'Type=Application' "Name=$label" "Exec=$command" \
       "Icon=ming-$id" 'Terminal=false' "Categories=$category;" > "$apps/ming-$id.desktop"
 }
+install -Dm644 assets/ming-update-art27/update.css "$lib/ming-update-art27/update.css"
+install -m755 assets/ming-feedback27.py "$bin/ming-feedback"
+cat > "$apps/ming-feedback.desktop" <<'ENTRY'
+[Desktop Entry]
+Type=Application
+Name=错误反馈中心
+Exec=ming-feedback
+Icon=dialog-warning-symbolic
+Terminal=false
+Categories=Utility;
+ENTRY
 entry settings 设置中心 ming-settings Settings
 entry files 'Ming 文件' 'ming-files %u' Utility
 printf 'MimeType=inode/directory;\n' >> "$apps/ming-files.desktop"
