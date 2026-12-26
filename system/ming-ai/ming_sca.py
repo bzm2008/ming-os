@@ -47,6 +47,18 @@ LOGIN_TIMEOUT = 8
 SEARCH_TIMEOUT = 45
 CHAT_TIMEOUT = 120
 ACCOUNT_KEYRING_WAIT = 1.5
+# Local preferences for cooperating clients. X-Ming-App is a routing hint,
+# never an authenticated process identity or permission to access local data.
+# Tea and the browser predate this header. Keep their unlabelled requests in
+# the same switch as their labelled counterparts.
+SERVICE_ROUTES = {
+    "/v1/chat/completions": ("chat", ("ming-tea", "papyrus", "ming-search", "ming-media-assist")),
+    "/search": ("search", ("ming-browser",)),
+    "/speech/transcribe": ("speech", ("ming-tea", "ming-media-assist")),
+    "/im/session": ("im", ("ming-tea",)),
+    "/im/connect-session": ("im", ("ming-tea",)),
+}
+CAPABILITIES = {f"{app}.{action}" for action, apps in SERVICE_ROUTES.values() for app in apps}
 MESSAGES = {
     "bad_request": "请求格式无效。",
     "too_large": "请求超出大小限制。",
@@ -58,7 +70,8 @@ MESSAGES = {
     "quota": "SCA 额度或频率已达上限。",
     "search_balance_empty": "没有可用的赠送搜索次数，按次搜索余额不足。请在 SCA 查看搜索额度和余额。",
     "credit_balance_empty": "按量余额为 0，请先充值或选择 Free 模型。",
-    "conflict": "SCA 已处理过此请求。",
+    "conflict": "请求已处理或登录状态有变化，请检查账户后重试。",
+    "preferences": "无法读取或保存本机云服务偏好。",
     "offline": "暂时无法连接 SCA。",
     "software_tools_unavailable": "当前 SCA 套餐暂无可用的工具调用模型，请稍后重试或选择其他模型。",
     "timeout": "SCA 响应超时。",
@@ -296,13 +309,17 @@ async def load_json(stream, limit):
 def public_usage(value):
     if isinstance(value.get("quota"), dict):
         value = {**value, **value["quota"]}
-    fields = ({"balance": "remaining_rmb", "used": "used_rmb", "limit": "budget_rmb"}
-              if value.get("mode") == "paid" else
-              {"remaining": "monthly_remaining", "used": "monthly_used", "limit": "monthly_limit"})
-    usage = {name: value[key] for name, key in fields.items()
-             if isinstance(value.get(key), (int, float)) and not isinstance(value[key], bool)
-             and abs(value[key]) < 1e15}
-    if "balance" in usage:
+    money = value.get("mode") == "paid" or any(k in value for k in ("remaining_rmb", "used_rmb", "budget_rmb"))
+    fields = ({"balance": ("remaining_rmb", "remaining"), "used": ("used_rmb", "used"), "limit": ("budget_rmb", "limit")}
+              if money else {"remaining": ("monthly_remaining", "remaining"), "used": ("monthly_used", "used"),
+                             "limit": ("monthly_limit", "limit")})
+    usage = {}
+    for name, aliases in fields.items():
+        for key in aliases:
+            if type(value.get(key)) in (int, float) and abs(value[key]) < 1e15:
+                usage[name] = value[key]
+                break
+    if usage and money:
         usage["currency"] = "CNY"
     return usage
 
@@ -373,6 +390,58 @@ def ensure_private(path, file_type, mode):
     return info
 
 
+class ServicePreferences:
+    """Keep only service switches on disk. No identities, prompts or tokens."""
+
+    def __init__(self, directory):
+        self.directory = Path(directory)
+        self.path = self.directory / "services.json"
+
+    def read(self):
+        try:
+            ensure_private(self.directory, stat.S_IFDIR, 0o700)
+            fd = os.open(self.path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+            with os.fdopen(fd, "rb") as source:
+                info = os.fstat(fd)
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                        or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1):
+                    raise ValueError
+                raw = source.read(4097)
+                if len(raw) > 4096:
+                    raise ValueError
+                value = json.loads(raw)
+            if not isinstance(value, dict) or not all(type(flag) is bool for flag in value.values()):
+                raise ValueError
+        except FileNotFoundError:
+            value = {}
+        except (OSError, ValueError, BrokerError, RecursionError) as error:
+            raise BrokerError("preferences", 503) from error
+        # The pre-existing explicit send actions remain available by default.
+        return {name: value.get(name, True) for name in sorted(CAPABILITIES)}
+
+    def update(self, name, allowed):
+        if not isinstance(name, str) or name not in CAPABILITIES or type(allowed) is not bool:
+            raise BrokerError("bad_request", 400)
+        switches = self.read()
+        switches[name] = allowed
+        try:
+            self.directory.mkdir(parents=True, mode=0o700, exist_ok=True)
+            ensure_private(self.directory, stat.S_IFDIR, 0o700)
+            temp = self.directory / (".services-" + uuid.uuid4().hex)
+            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            try:
+                with os.fdopen(fd, "wb") as target:
+                    target.write(json.dumps(switches, sort_keys=True).encode())
+                    target.flush()
+                    os.fsync(fd)
+                os.replace(temp, self.path)
+            finally:
+                temp.unlink(missing_ok=True)
+        except (BrokerError, OSError) as error:
+            raise BrokerError("preferences", 503) from error
+        return self.read()
+
+
 class LocalServer(web.Server):
     def connection_made(self, handler, transport):
         local_socket = transport.get_extra_info("socket")
@@ -396,9 +465,12 @@ class LocalServer(web.Server):
 
 
 class ScaBroker:
-    def __init__(self, runtime_dir, *, keyring=None, request_upstream=None, host_proof=None):
+    def __init__(self, runtime_dir, *, keyring=None, request_upstream=None, host_proof=None,
+                 preferences_dir=None):
         self.runtime_dir = Path(runtime_dir)
         self.path = self.runtime_dir / "ming-ai" / "sca.sock"
+        self.preferences = ServicePreferences(preferences_dir or self.path.parent)
+        self.service_requests = {}
         self.keyring = keyring if keyring is not None else (MacKeyring() if sys.platform == "darwin" else SecretTool())
         self.host_proof = host_proof
         self.request_upstream = request_upstream if request_upstream is not None else (
@@ -499,6 +571,8 @@ class ScaBroker:
             ("GET", "/account"): self.account,
             ("GET", "/account?refresh=1"): self.account,
             ("GET", "/account-state"): self.account_state,
+            ("GET", "/preferences"): self.service_preferences,
+            ("POST", "/preferences"): self.service_preferences,
             ("POST", "/login/start"): self.start_login,
             ("POST", "/login/poll"): self.poll_login,
             ("POST", "/logout"): self.logout,
@@ -517,6 +591,15 @@ class ScaBroker:
                 raise BrokerError("bad_request", 400)
             if request.content_length and request.content_length > MAX_REQUEST:
                 raise BrokerError("too_large", 413)
+            if request.raw_path in SERVICE_ROUTES:
+                action, apps = SERVICE_ROUTES[request.raw_path]
+                app = request.headers.get("X-Ming-App", apps[0])
+                if app not in apps:
+                    raise BrokerError("bad_request", 400)
+                capability = f"{app}.{action}"
+                if not self.preferences.read()[capability]:
+                    raise BrokerError("denied", 403)
+                self.service_requests[asyncio.current_task()] = (capability, request.transport)
             async with asyncio.timeout(CHAT_TIMEOUT + 5):
                 result = await handler(request)
             result.force_close()
@@ -530,11 +613,31 @@ class ScaBroker:
         except Exception:
             result = error_response(BrokerError("server", 502))
         finally:
+            self.service_requests.pop(asyncio.current_task(), None)
             self.account_requests.pop(asyncio.current_task(), None)
             self.active -= 1
             self.last_activity = time.monotonic()
         result.force_close()
         return result
+
+    async def service_preferences(self, request):
+        if request.method == "POST":
+            try:
+                async with asyncio.timeout(5):
+                    data = await load_json(request.content, 1024)
+                if set(data) != {"capability", "allowed"}:
+                    raise ValueError
+            except (ValueError, RecursionError) as error:
+                raise BrokerError("bad_request", 400) from error
+            name = data["capability"]
+            switches = self.preferences.update(name, data["allowed"])
+            if not switches[name]:
+                for task, (capability, transport) in self.service_requests.items():
+                    if capability == name:
+                        self.stop_request(task, transport)
+        else:
+            switches = self.preferences.read()
+        return web.json_response({"capabilities": switches}, headers={"Cache-Control": "no-store"})
 
     def upstream(self, method, path, *, token=None, payload=None, request_id=None, timeout=LOGIN_TIMEOUT,
                  stream=False, data=None, content_type=None):
@@ -559,7 +662,7 @@ class ScaBroker:
             INVALID_BEARER.fullmatch(header.strip()) for header in response.headers.getall("WWW-Authenticate", [])
         ))
         if rejected and token:
-            self.rejected_token = token
+            self.reject_session(token)
             raise BrokerError("expired", 401)
         if status in (403, 409, 429):
             raise BrokerError({403: "denied", 409: "conflict", 429: "quota"}[status], status)
@@ -618,21 +721,43 @@ class ScaBroker:
         if entry is None:
             raise BrokerError("auth", 401)
         token = entry.get("token") if isinstance(entry, dict) else None
-        check_token(token)
+        try:
+            check_token(token)
+        except BrokerError as error:
+            if error.code == "expired":
+                self.reject_session(token)
+            raise
         if token == self.rejected_token:
             raise BrokerError("expired", 401)
         if request is not None:
+            expected = request.headers.get("X-Ming-Revision")
+            if expected is not None and expected != self.revision(token):
+                raise BrokerError("conflict", 409)
             self.account_requests[asyncio.current_task()] = (token, request.transport)
         return token, display_text(entry.get("username"), 256)
 
-    def cancel_account_requests(self, except_token=None):
+    def revision(self, token):
+        return hmac.digest(self.account_state_key, token.encode("ascii"), "sha256").hex()
+
+    @staticmethod
+    def stop_request(task, transport):
+        if transport is not None:
+            transport.abort()
+        task.cancel()
+
+    def reject_session(self, token):
+        self.rejected_token = token
+        for task, (active_token, transport) in self.account_requests.items():
+            if task in self.service_requests and task != asyncio.current_task() and token == active_token:
+                self.stop_request(task, transport)
+
+    def cancel_account_requests(self):
         self.account_generation += 1
-        for task, (token, transport) in self.account_requests.items():
-            if token == except_token:
-                continue
-            if transport is not None:
-                transport.abort()
-            task.cancel()
+        self.account_state_key = os.urandom(32)
+        # Include pre-authentication body reads. A slow unlabelled request
+        # started under A must never be completed using B's credentials.
+        for task, (_, transport) in (self.account_requests | self.service_requests).items():
+            self.stop_request(task, transport)
 
     async def account_state(self, _request):
         try:
@@ -642,8 +767,7 @@ class ScaBroker:
             if error.code != "auth":
                 result["error"] = error.code
         else:
-            result = {"loggedIn": True, "revision": hmac.digest(
-                self.account_state_key, token.encode("ascii"), "sha256").hex()}
+            result = {"loggedIn": True, "revision": self.revision(token)}
             if username:
                 result["username"] = username
         return web.json_response(result, headers={"Cache-Control": "no-store"})
@@ -842,7 +966,7 @@ class ScaBroker:
             username = display_text(user.get("username"), 256) if isinstance(user, dict) else None
             await self.cancel_lookup()
             await self.keyring.store({"token": token, **({"username": username} if username else {})})
-            self.cancel_account_requests(except_token=token)
+            self.cancel_account_requests()
             self.rejected_token = self.metadata = None
             return {"status": "approved", **({"username": username} if username else {})}
 
@@ -851,8 +975,13 @@ class ScaBroker:
             self.lookup_task.cancel()
             await asyncio.gather(self.lookup_task, return_exceptions=True)
 
-    async def logout(self, _request):
+    async def logout(self, request):
         async with self.login_lock:
+            expected = request.headers.get("X-Ming-Revision")
+            if expected is not None:
+                token, _ = await self.credentials()
+                if expected != self.revision(token):
+                    raise BrokerError("conflict", 409)
             self.login = None
             await self.cancel_lookup()
             await self.keyring.clear()
@@ -971,7 +1100,7 @@ class ScaService:
             self.thread.start()
 
         async def start():
-            broker = ScaBroker(runtime)
+            broker = ScaBroker(runtime, preferences_dir=Path.home() / ".config" / "ming-account")
             await broker.start()
             self.broker = broker
 

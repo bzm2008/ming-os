@@ -15,7 +15,22 @@ from urllib.parse import urlsplit
 _ACTIVATE = ("/usr/bin/gdbus", "call", "--session", "--dest", "os.ming.AI1",
              "--object-path", "/os/ming/AI1", "--method", "os.ming.AI1.InitializeSCA")
 _LIMIT = 512 * 1024
+SERVICES = {
+    "ming-tea.chat": ("铭荼 · 云端对话", "也适用于未标注应用名的兼容对话请求。"),
+    "ming-tea.speech": ("铭荼 · 语音转写", "允许将语音发给转写服务。"),
+    "ming-tea.im": ("铭荼 · 消息连接", "允许申请新连接。已有绑定请在铭荼中解除。"),
+    "papyrus.chat": ("Papyrus · 文档助手", "允许发送问题和主动附上的文档内容。"),
+    "ming-browser.search": ("若蘅 · 侧栏联网搜索", "仅通过账户服务发送搜索词。"),
+    "ming-search.chat": ("全局搜索 · 询问 AI", "仅发送确认页展示的文字。本机搜索始终可用。"),
+    "ming-media-assist.speech": ("媒体助手 · 语音转写", "允许发送选定的音频。"),
+    "ming-media-assist.chat": ("媒体助手 · 云端摘要", "允许发送需要摘要的文字。"),
+}
 ACCOUNT_ERRORS = {
+    "server": "未能读取 Scallion 服务信息，请稍后重试。",
+    "auth": "请先在设置中登录 Ming 账户。",
+    "conflict": "账户已变化，请刷新后重新确认。",
+    "preferences": "无法读取或保存本机云服务偏好。",
+    "credit_balance_empty": "当前账户余额不足。",
     "expired": "登录已过期，请重新授权。",
     "keyring": "请解锁系统密钥环后重试。",
     "offline": "暂时无法连接 Scallion，请检查网络后重试。",
@@ -54,7 +69,13 @@ class _BrokerConnection(http.client.HTTPConnection):
         self.sock = local
 
 
-def _request(method, route, payload=None, timeout=12):
+def _request(method, route, payload=None, timeout=12, *, app=None, content_type=None, revision=None):
+    if content_type is not None and (route != "/speech/transcribe"
+                                     or content_type not in {"audio/wav", "audio/ogg", "audio/webm", "audio/mp4"}
+                                     or not isinstance(payload, bytes) or not 0 < len(payload) <= 1024 * 1024):
+        raise AccountError("bad_request")
+    if revision is not None and (not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{64}", revision)):
+        raise AccountError("conflict")
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
     if not runtime.is_absolute():
         raise AccountError("broker_unavailable")
@@ -75,8 +96,14 @@ def _request(method, route, payload=None, timeout=12):
                                              timeout=4).returncode != 0:
                     raise AccountError("broker_unavailable")
         try:
-            body = None if payload is None else json.dumps(payload).encode("utf-8")
-            headers = {} if body is None else {"Content-Type": "application/json"}
+            body = payload if content_type or payload is None else json.dumps(payload).encode("utf-8")
+            headers = {} if body is None else {"Content-Type": content_type or "application/json"}
+            if route == "/v1/chat/completions" and app is None:
+                app = "ming-search"
+            if app:
+                headers["X-Ming-App"] = app
+            if revision is not None:
+                headers["X-Ming-Revision"] = revision
             conn.request(method, route, body=body, headers=headers)
             response = conn.getresponse()
             raw = response.read(_LIMIT + 1)
@@ -96,16 +123,103 @@ def _request(method, route, payload=None, timeout=12):
         raise AccountError("broker_unavailable") from error
 
 
-def status():
+def session():
+    """Read the opaque local revision. Never forward credentials to a client."""
     try:
         data = _request("GET", "/account-state")
     except AccountError as error:
         if error.code != "not_found":
             raise
         data = _request("GET", "/account")
-    username, error = data.get("username"), data.get("error")
-    return {"loggedIn": data.get("loggedIn") is True, "username": username if isinstance(username, str) else None,
-            "error": error if isinstance(error, str) else None}
+    result = display_state(data)
+    revision = data.get("revision")
+    if result["loggedIn"] and isinstance(revision, str) and re.fullmatch("[0-9a-f]{64}", revision):
+        result["revision"] = revision
+    return result
+
+
+def status():
+    state = session()
+    state.pop("revision", None)
+    return state
+
+
+def display_text(text):
+    return text if isinstance(text, str) and 0 < len(text) <= 256 and text.isprintable() else None
+
+
+def display_state(data):
+    logged = data.get("loggedIn") is True
+    error = data.get("error")
+    return {"loggedIn": logged, "username": display_text(data.get("username")) if logged else None,
+            "error": error if isinstance(error, str) and error in ACCOUNT_ERRORS else "server" if error else None}
+
+
+def usage_text(data):
+    """Only describe fields explicitly returned by the service, including zero."""
+    def amount(value, money=False):
+        if type(value) not in (int, float) or not 0 <= value < 1e15:
+            return None
+        return ("¥" if money else "") + str(value)
+
+    usage = data.get("usage")
+    free = data.get("autoFree")
+    parts = []
+    if isinstance(usage, dict):
+        money = usage.get("currency") == "CNY"
+        for key, caption in (("balance", "余额"), ("remaining", "剩余"), ("used", "已用"), ("limit", "上限")):
+            value = amount(usage.get(key), money)
+            if value is not None:
+                parts.append(f"{caption} {value}")
+    if isinstance(free, dict):
+        count = amount(free.get("remaining"))
+        if count is not None:
+            parts.append(f"Auto 免费剩余 {count} 次")
+    text = " · ".join(parts)
+    if data.get("error") and text:
+        return "上次获取的额度 · " + text
+    return text or "服务暂未提供额度信息"
+
+
+def profile(refresh=False, revision=None):
+    data = _request("GET", "/account?refresh=1" if refresh else "/account", revision=revision)
+    state = display_state(data)
+    if not state["loggedIn"]:
+        return state
+    plan = data.get("plan")
+    details = []
+    if isinstance(plan, dict):
+        name = display_text(plan.get("name")) or display_text(plan.get("key"))
+        if name:
+            details.append(name)
+        expires = display_text(plan.get("expires_at"))
+        if expires:
+            details.append("到期 " + expires)
+    mode = {"free": "免费", "paid": "付费", "payg": "按量计费"}.get(str(data.get("mode")))
+    if mode and mode not in details:
+        details.append(mode)
+    if isinstance(data.get("models"), list):
+        count = sum(1 for item in data["models"] if isinstance(item, dict) and item.get("available") is not False)
+        details.append(f"可选模型 {count} 个")
+    state["subscription"] = " · ".join(details) or "服务暂未提供订阅信息"
+    state["usage"] = usage_text(data)
+    return state
+
+
+def preferences(change=None):
+    if change is None:
+        data = _request("GET", "/preferences")
+    else:
+        name, allowed = change
+        if name not in SERVICES or type(allowed) is not bool:
+            raise AccountError("preferences")
+        data = _request("POST", "/preferences", {"capability": name, "allowed": allowed})
+    switches = data.get("capabilities")
+    if not isinstance(switches, dict):
+        raise AccountError("preferences")
+    if change is not None and switches.get(name) is not allowed:
+        raise AccountError("preferences")
+    return {key: switches[key] for key in SERVICES if type(switches.get(key)) is bool}
 
 
 def begin():
@@ -149,5 +263,5 @@ def poll(ticket, cancelled):
             raise AccountError("server")
 
 
-def logout():
-    return _request("POST", "/logout", timeout=62)
+def logout(revision=None):
+    return _request("POST", "/logout", timeout=62, revision=revision)

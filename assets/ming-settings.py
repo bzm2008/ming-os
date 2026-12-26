@@ -832,7 +832,8 @@ def hardware_probe_snapshot():
 
 PAGE_ALIASES = {
     "home": "常用操作",
-    "account": "账户",
+    "account": "Ming 账户",
+    "账户": "Ming 账户",
     "network": "网络与蓝牙",
     "storage": "存储",
     "appearance": "外观与指针",
@@ -1009,7 +1010,7 @@ class MingSettings(Adw.ApplicationWindow):
         # 注册分类页（图标, 标题, 构建函数）
         self.pages = [
             ("view-grid-symbolic", "常用操作", self.build_home),
-            ("avatar-default-symbolic", "账户", self.build_account),
+            ("avatar-default-symbolic", "Ming 账户", self.build_account),
             ("security-high-symbolic", "安全", self.build_security),
             ("network-wireless-symbolic", "网络与蓝牙", self.build_network),
             ("drive-harddisk-symbolic", "存储", self.build_storage),
@@ -1488,6 +1489,8 @@ class MingSettings(Adw.ApplicationWindow):
         query = entry.get_text().strip().casefold()
         for title, row in self.nav_rows.items():
             terms = "无线 wifi wi-fi 有线 蓝牙" if title == "网络与蓝牙" else ""
+            if title == "Ming 账户":
+                terms = "账号 登录 退出 密码 云服务 额度 授权 Scallion"
             row.set_visible(query in (title + " " + terms).casefold())
 
     def open_search_result(self, entry):
@@ -1899,22 +1902,21 @@ class MingSettings(Adw.ApplicationWindow):
         actions.add(self.button_row("修复声音", "选择输出设备或运行声音播放修复。", audio))
 
         account = Gtk.Button(label="打开账户")
-        account.connect("clicked", lambda _button: self.navigate_to_page("账户"))
+        account.connect("clicked", lambda _button: self.navigate_to_page("Ming 账户"))
         actions.add(self.button_row("重设密码", "设置本机管理员密码，用于安装软件和系统操作。", account))
         return sc
 
     def build_account(self):
         sc, box = self.page_scroller()
-        grp = Adw.PreferencesGroup(title="当前账户", description="用户名：%s" % USER)
-        box.append(grp)
-
-        sca = Adw.PreferencesGroup(title="Scallion 账户",
-                                   description="登录一次即可在支持的 Ming 应用中使用 Scallion AI。")
+        sca = Adw.PreferencesGroup(title="Ming 账户",
+                                   description="由 Scallion 提供。登录后，支持的应用共享订阅和额度。"
+                                               "跳过登录也能使用本机功能和系统更新。")
         self.build_sca_account(sca)
         box.append(sca)
 
-        pw_grp = Adw.PreferencesGroup(title="重设登录密码",
-                                      description="留空可保持免密自动登录。设置后开机仍自动进入桌面，密码仅用于授权操作。")
+        pw_grp = Adw.PreferencesGroup(title="本机用户 · %s" % USER,
+                                      description="此密码只用于本机授权，与 Ming 账户无关。"
+                                                  "设置后开机仍自动进入桌面。")
         self.pw1 = Adw.PasswordEntryRow(title="新密码")
         self.pw2 = Adw.PasswordEntryRow(title="确认新密码")
         pw_grp.add(self.pw1)
@@ -1927,58 +1929,140 @@ class MingSettings(Adw.ApplicationWindow):
         box.append(pw_grp)
         return sc
 
-    def build_sca_account(self, group):
+    def sca_client(self):
         account_module = Path("/usr/local/lib/ming-os/ming_sca_settings.py")
         if not account_module.is_file():
             account_module = Path(__file__).with_name("ming_sca_settings.py")
         spec = importlib.util.spec_from_file_location("ming_sca_settings", account_module)
         broker = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(broker)
+        return broker
 
-        status = Adw.ActionRow(title="Scallion 主站", subtitle="正在检查登录状态…")
+    def build_sca_account(self, group):
+        broker = self.sca_client()
+        status = Adw.ActionRow(title="登录状态", subtitle="正在检查登录状态…")
         status.set_use_markup(False)
         group.add(status)
-        sign_in = Gtk.Button(label="通过浏览器登录")
+        sign_in = Gtk.Button(label="浏览器登录")
         sign_in.add_css_class("suggested-action")
         sign_out = Gtk.Button(label="退出登录")
         refresh = Gtk.Button(label="刷新")
-        for control in (sign_in, sign_out, refresh):
+        actions = Gtk.Box(spacing=8, halign=Gtk.Align.START)
+        actions.set_margin_top(8)
+        actions.set_margin_bottom(8)
+        for control in (sign_in, sign_out):
             control.set_valign(Gtk.Align.CENTER)
-            status.add_suffix(control)
+            actions.append(control)
+        refresh.set_valign(Gtk.Align.CENTER)
+        status.add_suffix(refresh)
+        group.add(actions)
+        usage = Adw.ActionRow(title="订阅与共享额度", visible=False)
+        usage.set_use_markup(False)
+        group.add(usage)
+        services = Adw.ExpanderRow(title="应用与云服务", subtitle="正在读取本机偏好…")
+        group.add(services)
+        services.add_row(Adw.ActionRow(
+            title="仅适用于当前本机用户",
+            subtitle="这些偏好适用于使用系统账户服务的应用，不限制其他联网方式。"
+                     "登录本身不会上传文件、历史记录或录音，也不会开启同步。"
+                     "关闭服务会停止新请求，无法撤回已发送的内容。"))
         self.sca_login_cancelled = cancelled = threading.Event()
         busy = False
         logged_in = False
         can_sign_out = False
+        last_session = None
+        next_check = 0
+        checking = False
+        saving = False
+        switches = {}
+        saved = {}
+
+        def sync_preferences(change=None):
+            nonlocal saving
+            if saving or cancelled.is_set():
+                return
+            if change is not None and saved.get(change[0]) is change[1]:
+                return
+            saving = True
+            for row in switches.values():
+                row.set_sensitive(False)
+
+            def loaded(values, error):
+                nonlocal saving, saved
+                if cancelled.is_set():
+                    return
+                if error:
+                    services.set_subtitle("偏好未确认，请刷新后重试。" if not saved else "更改未确认，请刷新后重试。")
+                else:
+                    saved = values
+                    services.set_subtitle(f"{sum(saved.values())} 项已允许 · 本机用户偏好")
+                for key, row in switches.items():
+                    row.set_active(saved.get(key, False))
+                    row.set_sensitive(key in saved and not error)
+                saving = False
+
+            run_task_async(lambda: broker.preferences(change), loaded)
+
+        for key, (name, note) in broker.SERVICES.items():
+            row = Adw.SwitchRow(title=name, subtitle=note, sensitive=False)
+            switches[key] = row
+            services.add_row(row)
+            row.connect("notify::active", lambda switch, _prop, name=key:
+                        sync_preferences((name, switch.get_active())))
 
         def controls(pending):
             nonlocal busy
             busy = pending
-            sign_in.set_visible(not logged_in)
+            sign_in.set_label("切换账户" if logged_in else "浏览器登录")
             sign_out.set_visible(can_sign_out)
             sign_in.set_sensitive(not busy)
             sign_out.set_sensitive(not busy)
             refresh.set_sensitive(not busy)
 
-        def read_status(*_args):
-            if cancelled.is_set() or busy:
+        def read_status(*_args, automatic=False, refresh_cloud=False):
+            nonlocal checking
+            if cancelled.is_set() or busy or checking:
                 return
-            controls(True)
+            checking = True
+            if not automatic:
+                controls(True)
+                sync_preferences()
 
-            def loaded(value, error):
-                nonlocal logged_in, can_sign_out
+            def fetch():
+                session = broker.session()
+                if automatic and session == last_session and time.monotonic() < next_check:
+                    return None
+                details = broker.profile(refresh_cloud, session.get("revision")) if session["loggedIn"] else session
+                return session, details
+
+            def loaded(result, error):
+                nonlocal logged_in, can_sign_out, checking, last_session, next_check
+                checking = False
                 if cancelled.is_set():
                     return
+                if automatic and (busy or result is None and not error):
+                    return
                 if error:
+                    last_session = None
+                    logged_in = can_sign_out = False
+                    usage.set_visible(False)
                     status.set_subtitle(error)
                 else:
+                    last_session, value = result
+                    next_check = time.monotonic() + (20 if value["error"] else 60)
                     logged_in = value["loggedIn"]
                     can_sign_out = logged_in or value["error"] == "expired"
                     note = broker.ACCOUNT_ERRORS.get(value["error"])
-                    status.set_subtitle(note or ("已登录为 " + str(value["username"] or "Scallion 账户")
-                                                 if logged_in else "尚未登录"))
+                    if logged_in:
+                        identity = value["username"] or "Ming 账户"
+                        status.set_subtitle(identity + " · " + (note or "服务可用"))
+                        usage.set_subtitle(value["subscription"] + "\n" + value["usage"])
+                    else:
+                        status.set_subtitle(note or "尚未登录")
+                    usage.set_visible(logged_in)
                 controls(False)
 
-            run_task_async(broker.status, loaded)
+            run_task_async(fetch, loaded)
 
         def begin_login(_button):
             if busy:
@@ -2000,7 +2084,8 @@ class MingSettings(Adw.ApplicationWindow):
                     status.set_subtitle("无法打开浏览器，请检查默认浏览器后重试。")
                     controls(False)
                     return
-                status.set_subtitle("请在浏览器确认授权。授权码为 " + ticket["code"])
+                status.set_subtitle(("授权成功后将替换当前账户。" if logged_in else "") +
+                                    "请在浏览器确认授权。授权码为 " + ticket["code"])
 
                 def completed(result, failure):
                     if cancelled.is_set():
@@ -2016,8 +2101,10 @@ class MingSettings(Adw.ApplicationWindow):
             run_task_async(broker.begin, prepared)
 
         def end_login(_button):
-            dialog = Adw.MessageDialog(transient_for=self, heading="退出 Scallion 账户？",
-                                       body="共用此账户的应用将停止发起新的云端请求。")
+            revision = (last_session or {}).get("revision") if logged_in else None
+            dialog = Adw.MessageDialog(transient_for=self, heading="退出 Ming 账户？",
+                                       body="共用此账户的应用将停止发起新的账户请求。"
+                                            "本地文档、系统更新和本机登录不受影响。")
             dialog.add_response("cancel", "取消")
             dialog.add_response("logout", "退出")
             dialog.set_default_response("cancel")
@@ -2038,15 +2125,24 @@ class MingSettings(Adw.ApplicationWindow):
                     else:
                         read_status()
 
-                run_task_async(broker.logout, completed)
+                run_task_async(lambda: broker.logout(revision), completed)
 
             dialog.connect("response", confirmed)
             dialog.present()
 
         sign_in.connect("clicked", begin_login)
         sign_out.connect("clicked", end_login)
-        refresh.connect("clicked", read_status)
-        self.connect("notify::is-active", lambda window, _param: read_status() if window.is_active() else None)
+        refresh.connect("clicked", lambda _button: read_status(refresh_cloud=True))
+
+        def monitor(*_args):
+            if cancelled.is_set():
+                return False
+            if self.is_active() and group.get_mapped():
+                read_status(automatic=True)
+            return True
+
+        self.connect("notify::is-active", monitor)
+        GLib.timeout_add_seconds(5, monitor)
         read_status()
 
     def on_set_password(self, _btn):

@@ -2,6 +2,7 @@
 import csv
 from datetime import datetime
 import difflib
+import json
 from pathlib import Path
 import shutil
 import sqlite3
@@ -19,7 +20,8 @@ from .export import save_new
 from .readback import read_document
 from .office import ENGINES, export_manual, latest_copy, open_manual, open_native, work_copy
 from .theme import illustration, install, style
-from .sca import decide, desktop_ai_target, login_proof, request
+from .sca import (account_state, chat_payload, decide, desktop_ai_target, login_proof,
+                  open_settings, request, shared_settings)
 
 HELP = {
     "docx": "每行一个段落。行首加「# 」可标记小标题。",
@@ -96,6 +98,10 @@ class Workbench(Gtk.ApplicationWindow):
         self.library = library
         self.record = None
         self.history = []
+        self.shared_cloud = shared_settings() and desktop_ai_target() == "Scallion"
+        self.account_revision = None
+        self.account_ready = False
+        self.checking_account = False
         self.waiting = False
         self.office_waiting = False
         self.closed = False
@@ -113,6 +119,10 @@ class Workbench(Gtk.ApplicationWindow):
         self.content.show_all()
         self.reload_history()
         self.enter_page("home")
+        if self.shared_cloud:
+            self.check_account()
+            self.connect("notify::is-active", lambda *_: self.check_account() if self.is_active() else None)
+            GLib.timeout_add_seconds(5, self.check_account)
         keys = Gtk.AccelGroup()
         self.add_accel_group(keys)
         for chord, action in (("<Control>k", self.focus_search), ("<Control>f", self.focus_search),
@@ -169,7 +179,13 @@ class Workbench(Gtk.ApplicationWindow):
         item("导入网页摘录", symbol("insert-link"), self.preview_web_citation)
         item("PDF 批注助手", symbol("document-edit"), self.legacy)
         nav.pack_start(Gtk.Box(), True, True, 0)
-        item("Scallion 账户", symbol("avatar-default"), self.settings)
+        self.account_button = item("Ming 账户", symbol("avatar-default"), self.settings)
+        if self.shared_cloud:
+            self.account_label = style(label("正在检查…"), "pap-small")
+            self.account_label.set_ellipsize(Pango.EllipsizeMode.END)
+            self.account_label.set_max_width_chars(14)
+            self.account_label.set_margin_start(12)
+            nav.pack_start(self.account_label, False, False, 0)
 
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin=22, spacing=16)
         home.pack_start(body, True, True, 0)
@@ -949,17 +965,82 @@ class Workbench(Gtk.ApplicationWindow):
             except WorkbenchError as error:
                 popup(self, "没有修改原稿", str(error))
 
+    def check_account(self):
+        if self.closed:
+            return False
+        if self.checking_account:
+            return True
+        self.checking_account = True
+
+        def done(result, error):
+            self.checking_account = False
+            if self.closed:
+                return
+            self.account_ready = not error
+            if error:
+                # An unavailable keyring is not proof of a sign-out.
+                self.account_label.set_text("账户暂不可用")
+                self.account_button.set_tooltip_text(error)
+                return
+            revision, caption = result
+            if self.account_revision is not None and revision != self.account_revision:
+                self.history.clear()
+                self.transcript.get_buffer().set_text("")
+                self.transcript_scroll.hide()
+                self.attach.set_active(False)
+                self.welcome.set_visible(self.content.get_visible_child_name() == "edit")
+            self.account_revision = revision
+            self.account_label.set_text(caption)
+            self.account_button.set_tooltip_text("Ming 账户 · " + caption)
+
+        run_async(account_state, done)
+        return True
+
+    def confirm_cloud(self, payload):
+        dialog = Gtk.Dialog(title="发送给 Scallion？", transient_for=self, modal=True)
+        dialog.add_button("取消", Gtk.ResponseType.CANCEL)
+        dialog.add_button("确认发送", Gtk.ResponseType.OK)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        box = dialog.get_content_area()
+        box.set_border_width(14)
+        box.set_spacing(10)
+        box.pack_start(label(f"将使用 {self.account_label.get_text()} 的共享额度。"
+                             "请核对本次问题、最近对话和附上的内容。", wrap=True), False, False, 0)
+        view = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        view.get_buffer().set_text(json.dumps(payload, ensure_ascii=False, indent=2))
+        pane = Gtk.ScrolledWindow(min_content_height=260, min_content_width=460)
+        pane.add(view)
+        box.pack_start(pane, True, True, 0)
+        box.show_all()
+        try:
+            return dialog.run() == Gtk.ResponseType.OK
+        finally:
+            dialog.destroy()
+
     def send(self, *_):
         query = self.chat.get_text().strip()
         if self.waiting or not query:
+            return
+        revision = self.account_revision
+        if self.shared_cloud and (not revision or not self.account_ready):
+            if popup(self, "请检查 Ming 账户", "打开设置登录或检查账户？你仍可继续编辑本机草稿。", True):
+                self.settings()
             return
         context = None
         if self.content.get_visible_child_name() == "edit" and self.attach.get_active():
             if not self.save():
                 return
             context = self.record
-            self.attach.set_active(False)
         before = list(self.history)
+        if self.shared_cloud:
+            try:
+                preview = chat_payload(query, context, before)
+            except WorkbenchError as error:
+                popup(self, "未发送", str(error))
+                return
+            if not self.confirm_cloud(preview) or not self.account_ready or revision != self.account_revision:
+                return
+        self.attach.set_active(False)
         from_doc = self.record["id"] if self.record and self.content.get_visible_child_name() == "edit" else None
         self.tell("user", query)
         self.chat.set_text("")
@@ -973,6 +1054,8 @@ class Workbench(Gtk.ApplicationWindow):
             self.waiting = False
             self.send_button.set_sensitive(True)
             self.send_button.set_label("发送")
+            if self.shared_cloud and self.account_revision != revision:
+                return
             if error:
                 self.tell("assistant", error)
                 return
@@ -991,13 +1074,27 @@ class Workbench(Gtk.ApplicationWindow):
             except (WorkbenchError, OSError) as exc:
                 self.tell("assistant", str(exc))
 
-        run_async(lambda: decide(query, context, before), done)
+        def confirmed(method, route, payload):
+            if payload != preview:
+                raise WorkbenchError("内容已变化，请重新确认。")
+            response = request(method, route, payload, revision=revision)
+            if account_state()[0] != revision:
+                raise WorkbenchError("登录状态已变化，本次结果未写入。")
+            return response
+
+        if self.shared_cloud:
+            run_async(lambda: decide(query, context, before, transport=confirmed), done)
+        else:
+            run_async(lambda: decide(query, context, before), done)
 
     def settings(self, *_):
         try:
-            subprocess.Popen(["/usr/local/bin/ming-settings", "--page", "账户"])
+            if shared_settings():
+                open_settings()
+            else:
+                subprocess.Popen([sys.executable, "-P", "-m", "workbench", "account"])
         except OSError:
-            popup(self, "请在 Ming 设置登录", "打开 Ming 设置 → 账户 → Scallion 账户。")
+            popup(self, "无法打开账户页面", "请在设置 → Ming 账户中登录。")
 
     def legacy(self, *_):
         try:
@@ -1101,6 +1198,13 @@ class AccountWindow(Gtk.ApplicationWindow):
 
 
 def main(account=False):
+    if account and shared_settings():
+        try:
+            open_settings()
+        except OSError:
+            print("无法打开设置 → Ming 账户。", file=sys.stderr)
+            return 1
+        return 0
     app = Gtk.Application(application_id="cn.scahub.Papyrus" + (".Account" if account else ""))
     def activate(p):
         window = p.get_active_window()

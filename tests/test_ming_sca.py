@@ -3,6 +3,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import stat
 import sys
@@ -841,5 +842,217 @@ def test_production_compatible_device_route_and_plan_models():
             assert (await document(client, "GET", "/account"))[1]["usage"]["balance"] == 16
             assert (await document(client, "GET", "/account?refresh=1"))[1]["usage"]["balance"] == 12
             assert profile["models"][1] == {"id": "example/model", "name": "Example", "available": False, "contextTokens": 120000}
+
+    asyncio.run(run())
+
+
+def test_shared_ming_account_clients_and_revision_bound_requests(monkeypatch):
+    root = Path(__file__).resolve().parents[1]
+    monkeypatch.syspath_prepend(str(root / "assets"))
+    monkeypatch.syspath_prepend(str(root / "apps/papyrus"))
+    import ming_sca_settings as settings
+    from workbench import sca as papyrus
+    browser = runpy.run_path(str(root / "apps/ming-browser/native-host/ming-browser-host"))
+
+    async def run():
+        first, second = token(time.time() + 600), token(time.time() + 800)
+        state = {"current": first, "offline": False}
+        activity = []
+
+        async def upstream(req):
+            assert "X-Ming-App" not in req.headers and "X-Ming-Revision" not in req.headers
+            if req.path == DEVICE:
+                return web.json_response(dict(deviceCode=CODE, userCode="AB3DEF", expiresIn=600, interval=1,
+                                              verificationUrl="https://sca-hub.cn/device/authorize"))
+            if req.path == f"{DEVICE}/{CODE}":
+                return web.json_response({"status": "approved", "token": state["current"], "user": {"username": "同名"}})
+            assert req.headers["Authorization"] == "Bearer " + state["current"]
+            activity.append(req.path)
+            if state["offline"]:
+                return web.Response(status=503)
+            if req.path.endswith("/models"):
+                return web.json_response({"data": [{"id": "auto"}]})
+            if req.path.endswith("/usage"):
+                return web.json_response({"mode": "paid", "remaining_rmb": 12 if state["current"] == first else 7,
+                                          "tier": {"name": "Pro"}})
+            if req.path.endswith("/search"):
+                assert await req.json() == {"query": "合成搜索", "topic": "general", "depth": "basic"}
+                return web.json_response({"results": [{"title": "样本", "url": "https://example.test/", "content": "示例"}],
+                                          "answer": "结果"})
+            if req.path.endswith("/speech/transcribe"):
+                assert req.content_type == "audio/wav" and await req.read() == b"audio fixture"
+                return web.json_response({"text": "示例"})
+            assert req.path.endswith("/chat/completions")
+            return web.json_response({"choices": [{"message": {"content": "示例"}}]})
+
+        async with fixture(upstream) as (broker, client, ring):
+            monkeypatch.setenv("XDG_RUNTIME_DIR", str(broker.runtime_dir))
+            local = asyncio.to_thread
+            assert not (await local(settings.session))["loggedIn"]
+            assert await local(papyrus.account_state) == (None, "尚未登录")
+
+            async def login():
+                ticket = await local(settings.begin)
+                result = await local(settings._request, "POST", "/login/poll", {"deviceCode": ticket["device"]})
+                assert result == {"status": "approved", "username": "同名"}
+                revision, name = await local(papyrus.account_state)
+                assert name == "同名" and (await local(settings.session))["revision"] == revision
+                return revision
+
+            revision = await login()
+            assert not activity
+            assert (await local(settings.profile))["usage"] == "余额 ¥12"
+            state["offline"] = True
+            cached = await local(settings.profile, True)
+            assert cached["loggedIn"] and cached["error"] == "offline" and "上次获取" in cached["usage"]
+            assert await local(papyrus.account_state) == (revision, "同名")
+            state.update(current=second, offline=False)
+            new = await login()
+            assert new != revision
+            count = len(activity)
+            with pytest.raises(papyrus.WorkbenchError, match="登录状态已变化"):
+                await local(papyrus.request, "POST", "/v1/chat/completions", papyrus.chat_payload("旧问题"), revision=revision)
+            with pytest.raises(settings.AccountError) as old_logout:
+                await local(settings.logout, revision)
+            assert old_logout.value.code == "conflict"
+            assert len(activity) == count
+            assert (await local(settings.profile))["usage"] == "余额 ¥7"
+            await local(papyrus.request, "POST", "/v1/chat/completions", papyrus.chat_payload("新问题"), revision=new)
+            search = {"type": "search", "query": "合成搜索"}
+            assert (await local(browser["handle_search"], search))["answer"] == "结果"
+            audio = await local(settings._request, "POST", "/speech/transcribe", b"audio fixture",
+                                app="ming-media-assist", content_type="audio/wav", revision=new)
+            assert audio["text"] == "示例"
+            switches = await local(settings.preferences, ("papyrus.chat", False))
+            assert set(switches) == set(settings.SERVICES)
+            assert not switches["papyrus.chat"] and switches["ming-tea.chat"]
+            assert stat.S_IMODE(broker.preferences.path.stat().st_mode) == 0o600
+            assert json.loads(broker.preferences.path.read_text()) == switches
+            count = len(activity)
+            with pytest.raises(papyrus.WorkbenchError, match="未获准"):
+                await local(papyrus.request, "POST", "/v1/chat/completions", papyrus.chat_payload("禁止"))
+            await local(settings.preferences, ("ming-browser.search", False))
+            assert await local(browser["handle_search"], search) == {"ok": False, "error": "denied"}
+            await local(settings.preferences, ("ming-search.chat", False))
+            with pytest.raises(settings.AccountError) as denied:
+                await local(settings._request, "POST", "/v1/chat/completions", papyrus.chat_payload("禁止"))
+            assert denied.value.code == "denied" and len(activity) == count
+            # Prior versions of Ming Tea send no client header.
+            assert (await document(client, "POST", "/v1/chat/completions", json=papyrus.chat_payload("兼容")))[0] == 200
+            await local(settings.preferences, ("papyrus.chat", True))
+            await local(papyrus.request, "POST", "/v1/chat/completions", papyrus.chat_payload("允许"), revision=new)
+            assert await local(settings.logout, new) == {"loggedIn": False}
+            assert await local(papyrus.account_state) == (None, "尚未登录")
+            assert await login() != new  # even a repeated token gets a new login revision
+            ring.entry = {"token": token(time.time() - 10)}
+            assert await local(papyrus.account_state) == (None, "登录已过期")
+            assert (await local(settings.profile)) == {"loggedIn": False, "username": None, "error": "expired"}
+
+    asyncio.run(run())
+
+
+def test_revoke_cancels_inflight_before_another_send():
+    async def run():
+        started, cancelled = asyncio.Event(), asyncio.Event()
+
+        async def upstream(_req):
+            started.set()
+            try:
+                await asyncio.Future()
+            finally:
+                cancelled.set()
+
+        async with fixture(upstream) as (_, client, ring):
+            ring.entry = {"token": token(time.time() + 600)}
+            pending = asyncio.create_task(document(client, "POST", "/v1/chat/completions",
+                                                    headers={"X-Ming-App": "papyrus"},
+                                                    json={"model": "auto", "messages": []}))
+            await asyncio.wait_for(started.wait(), 2)
+            status, _ = await document(client, "POST", "/preferences", json={"capability": "papyrus.chat", "allowed": False})
+            assert status == 200
+            with pytest.raises(aiohttp.ClientConnectionError):
+                await asyncio.wait_for(pending, 2)
+            await asyncio.wait_for(cancelled.wait(), 2)
+
+    asyncio.run(run())
+
+
+def test_private_user_preferences_reject_bad_storage_and_unsupported_fields():
+    async def run():
+        async def unused(_req):
+            pytest.fail("no cloud request permitted")
+
+        async with fixture(unused) as (first, alice, _), fixture(unused) as (second, bob, _):
+            payload = {"capability": "ming-tea.chat", "allowed": False}
+            for invalid in ({**payload, "allowed": 1}, {**payload, "capability": "unknown"}, {**payload, "extra": 2}):
+                assert (await document(alice, "POST", "/preferences", json=invalid))[0] == 400
+            assert (await document(alice, "POST", "/preferences", json=payload))[0] == 200
+            assert (await document(alice, "POST", "/v1/chat/completions"))[0] == 403
+            assert (await document(bob, "GET", "/preferences"))[1]["capabilities"]["ming-tea.chat"]
+            assert not second.preferences.path.exists()
+            first.preferences.path.chmod(0o644)
+            assert (await document(alice, "GET", "/preferences"))[0] == 503
+            assert (await document(alice, "POST", "/v1/chat/completions"))[0] == 503
+            assert (await document(alice, "GET", "/account-state"))[1] == {"loggedIn": False}
+            assert (await document(alice, "POST", "/logout"))[0] == 200
+
+    asyncio.run(run())
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node runtime required")
+def test_live_tea_monitor_tracks_same_name_switch_lock_and_logout():
+    """Keep a Tea client running while the broker's synthetic keyring changes."""
+    async def run():
+        async def unused(_req):
+            pytest.fail("local sign-in monitoring must not contact an upstream")
+
+        async with fixture(unused) as (broker, client, ring):
+            script = """
+                import { createInterface } from 'node:readline';
+                import { createScaAccount, createBrokerConnection } from './sca-account.mjs';
+                import { watchSystemAccount } from './system-account.mjs';
+                const connect = createBrokerConnection({runtimeDir: process.argv[1],
+                  activate: () => { throw Error('test broker missing'); }});
+                const account = createScaAccount({connect});
+                const transitions = [];
+                const watcher = watchSystemAccount(() => account.getAccountState(),
+                  (...args) => transitions.push(args));
+                for await (const _line of createInterface({input: process.stdin})) {
+                    const state = await watcher.check();
+                    console.log(JSON.stringify([state, transitions.splice(0)]));
+                }
+            """
+            node = await asyncio.create_subprocess_exec(
+                "node", "--input-type=module", "-e", script, str(broker.runtime_dir),
+                cwd=Path(__file__).resolve().parents[1] / "apps/ming-agent/lib",
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+
+            async def check():
+                node.stdin.write(b"check\n")
+                await node.stdin.drain()
+                return json.loads(await asyncio.wait_for(node.stdout.readline(), 4))
+
+            try:
+                assert await check() == [False, []]
+                ring.entry = {"token": token(time.time() + 600), "username": "同名账户"}
+                assert await check() == [True, [[True, False]]]
+                lookup = ring.lookup
+
+                async def locked():
+                    raise BrokerError("keyring", 503)
+
+                ring.lookup = locked
+                assert await check() == [None, []]
+                ring.lookup = lookup
+                assert await check() == [True, []]
+                ring.entry = {"token": token(time.time() + 800), "username": "同名账户"}
+                assert await check() == [True, [[True, True]]]
+                assert (await document(client, "POST", "/logout"))[0] == 200
+                assert await check() == [False, [[False, True]]]
+            finally:
+                node.stdin.close()
+                if node.returncode is None:
+                    await asyncio.wait_for(node.wait(), 4)
+                assert node.returncode == 0, await node.stderr.read()
 
     asyncio.run(run())

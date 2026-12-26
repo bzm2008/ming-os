@@ -12,12 +12,37 @@ from .core import WorkbenchError, check_string, normalize
 
 COMMAND = ("/usr/bin/gdbus", "call", "--session", "--dest", "os.ming.AI1",
            "--object-path", "/os/ming/AI1", "--method", "os.ming.AI1.InitializeSCA")
-ERRORS = {"auth": "请在 Ming 设置 → 账户登录 Scallion 后重试。",
-          "expired": "登录已过期，请在 Ming 设置重新登录。",
+SETTINGS = Path("/usr/local/bin/ming-settings")
+ACCOUNT_MODULE = Path("/usr/local/lib/ming-os/ming_sca_settings.py")
+ERRORS = {"auth": "请先在设置 → Ming 账户登录。",
+          "expired": "登录已过期，请在设置 → Ming 账户重新登录。",
+          "conflict": "登录状态已变化，请检查 Ming 账户后重新确认发送。",
+          "denied": "请求未获准。请检查设置 → Ming 账户 → 应用与云服务。",
+          "preferences": "无法读取本机云服务偏好，请打开设置 → Ming 账户检查。",
           "offline": "Scallion 暂不可用，请检查网络。",
           "quota": "当前额度或请求频率已达上限。",
           "credit_balance_empty": "Scallion 余额不足。",
           "keyring": "系统密钥环不可用，请解锁桌面会话。"}
+
+
+def shared_settings():
+    return ACCOUNT_MODULE.is_file() and SETTINGS.is_file()
+
+
+def open_settings():
+    subprocess.Popen([str(SETTINGS), "--page", "account"])
+
+
+def account_state():
+    """Local-only check for an already open workbench. No model or profile query."""
+    data = request("GET", "/account-state", timeout=4)
+    if data.get("loggedIn") is False and data.get("error") in (None, "expired"):
+        return None, "登录已过期" if data.get("error") else "尚未登录"
+    revision = data.get("revision")
+    if data.get("loggedIn") is not True or not isinstance(revision, str) or not re.fullmatch("[a-f0-9]{64}", revision):
+        raise WorkbenchError(ERRORS.get(str(data.get("error")), "账户状态暂不可用。"))
+    name = data.get("username")
+    return revision, name if isinstance(name, str) and name.isprintable() and 0 < len(name) <= 256 else "已登录"
 
 
 class UnixConnection(http.client.HTTPConnection):
@@ -81,28 +106,38 @@ def desktop_ai_request(method, route, payload, timeout=110):
         conn.close()
 
 
-def request(method, route, payload=None, timeout=110):
+def request(method, route, payload=None, timeout=110, *, revision=None):
     runtime = os.environ.get("XDG_RUNTIME_DIR")
-    if not runtime:
+    if not runtime or not Path(runtime).is_absolute():
         raise WorkbenchError("需要已登录的 Ming OS 桌面会话。")
+    if revision is not None and (not isinstance(revision, str) or not re.fullmatch("[a-f0-9]{64}", revision)):
+        raise WorkbenchError(ERRORS["conflict"])
     base = Path(runtime)
     directory = base / "ming-ai"
     path = directory / "sca.sock"
     try:
         private(base, 0o700, stat.S_ISDIR)
-        if not path.exists():
-            proc = subprocess.run(COMMAND, capture_output=True, check=False, timeout=10)
-            if proc.returncode != 0:
-                raise WorkbenchError("无法启动系统 Scallion 服务。")
-        private(directory, 0o700, stat.S_ISDIR)
-        private(path, 0o600, stat.S_ISSOCK)
-        conn = UnixConnection(path, timeout)
+        for attempt in range(2):
+            conn = UnixConnection(path, timeout)
+            try:
+                private(directory, 0o700, stat.S_ISDIR)
+                private(path, 0o600, stat.S_ISSOCK)
+                conn.connect()
+                break
+            except (FileNotFoundError, ConnectionRefusedError):
+                conn.close()
+                if attempt or subprocess.run(COMMAND, capture_output=True, check=False, timeout=10).returncode:
+                    raise WorkbenchError("无法启动系统 Scallion 服务。")
         try:
-            kwargs = {} if payload is None else {
-                "body": json.dumps(payload, ensure_ascii=False).encode(),
-                "headers": {"Content-Type": "application/json"},
-            }
-            conn.request(method, route, **kwargs)
+            headers = {}
+            if route == "/v1/chat/completions":
+                headers["X-Ming-App"] = "papyrus"
+            if revision is not None:
+                headers["X-Ming-Revision"] = revision
+            if payload is not None:
+                headers["Content-Type"] = "application/json"
+            body = None if payload is None else json.dumps(payload, ensure_ascii=False).encode()
+            conn.request(method, route, body=body, headers=headers)
             r = conn.getresponse()
             raw = r.read(512 * 1024 + 1)
             if len(raw) > 512 * 1024:
@@ -149,7 +184,7 @@ def explicit_propose(text):
     return not question_only(text) and bool(re.search(r"改|增|加|删|调整|替换|更新|润色|合并|重写|\b(?:edit|revise|update|replace|add|remove)\b", text, re.I))
 
 
-def decide(text, context=None, history=(), transport=desktop_ai_request):
+def chat_payload(text, context=None, history=()):
     text = check_string(text.strip(), 6000, nonempty=True)
     messages = [{"role": "system", "content": SYSTEM}]
     for role, line in list(history)[-8:]:
@@ -162,8 +197,11 @@ def decide(text, context=None, history=(), transport=desktop_ai_request):
             raise WorkbenchError("当前草稿过大，不能一次附入对话。")
         current["attached_draft"] = content
     messages.append({"role": "user", "content": json.dumps(current, ensure_ascii=False)})
-    data = transport("POST", "/v1/chat/completions",
-                     {"model": "auto", "messages": messages, "stream": False, "max_tokens": 6000})
+    return {"model": "auto", "messages": messages, "stream": False, "max_tokens": 6000}
+
+
+def decide(text, context=None, history=(), transport=desktop_ai_request):
+    data = transport("POST", "/v1/chat/completions", chat_payload(text, context, history))
     try:
         answer = data["choices"][0]["message"]["content"].strip()
         fence = chr(96) * 3

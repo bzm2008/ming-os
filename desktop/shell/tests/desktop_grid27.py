@@ -140,7 +140,9 @@ def main(root):
         (registry / (stem + ".desktop")).write_text(
             f"[Desktop Entry]\nType=Application\nName={name}\nExec=/usr/bin/true\nIcon=accessories-text-editor\n")
     original = {p: p.read_bytes() for p in registry.iterdir()}
-    session()
+    # Release every X connection from the first process before the new
+    # desktop is mapped. A stopped GTK loop can still own an X surface.
+    subprocess.run([sys.executable, __file__, "--first"], check=True, timeout=60)
     # Exercise a fresh process and the real catalog lookup, not just JSON parsing.
     subprocess.run([sys.executable, __file__, "--reopen"], check=True, timeout=25)
     assert original == {p: p.read_bytes() for p in registry.iterdir()}
@@ -182,7 +184,9 @@ def session(reopen=False):
 if __name__ == "__main__":
     if os.getenv("MING_DISPOSABLE_X11") != "1":
         raise SystemExit("Use a disposable Xvfb session")
-    if sys.argv[1:] == ["--reopen"]:
+    if sys.argv[1:] == ["--first"]:
+        session()
+    elif sys.argv[1:] == ["--reopen"]:
         session(reopen=True)
     else:
         with tempfile.TemporaryDirectory() as directory:
