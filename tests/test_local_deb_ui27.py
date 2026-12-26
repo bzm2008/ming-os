@@ -159,6 +159,12 @@ class LocalDebGtkReview(unittest.TestCase):
         for value in (self.source.name, str(self.root), "all", self.GLib.format_size(self.source.stat().st_size)):
             self.assertIn(value, self.labels())
         self.assertIn("尚未验证发布者", "".join(self.labels()))
+        for action in (self.confirm, self.cancel, self.widget("deb-details")):
+            self.wait(lambda: action.get_width() > 0)
+            ok, rect = action.compute_bounds(self.window)
+            self.assertTrue(ok and rect.get_x() >= 0 and rect.get_y() >= 0)
+            self.assertLessEqual(rect.get_x() + rect.get_width(), self.window.get_width())
+            self.assertLessEqual(rect.get_y() + rect.get_height(), self.window.get_height())
         self.assertEqual([], self.calls)
         evidence = os.environ.get("MING_UI_EVIDENCE_DIR")
         if evidence and shutil.which("import"):

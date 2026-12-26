@@ -714,6 +714,22 @@ static void test_comp_intersection(void **state)
     assert_false(composite_intersects(&area, &(ming_rect_t){INT32_MAX, 0, 3, 2}));
 }
 
+static void test_comp_focus_transition(void **state)
+{
+    (void)state;
+    assert_true(composite_motion_allowed("{}"));
+    assert_false(composite_motion_allowed("{\"reduced_motion\":true}"));
+    assert_false(composite_motion_allowed("{\"appearance\":{\"lightweight\":true}}"));
+    assert_false(composite_motion_allowed("{\"appearance.animations\":false}"));
+    assert_false(composite_motion_allowed("{\"care\":{\"enabled\":true,\"motion\":\"reduced\"}}"));
+    assert_true(composite_motion_allowed("{\"care\":{\"enabled\":true,\"motion\":\"normal\"}}"));
+    assert_int_equal(composite_focus_step(0, true, 64), 64);
+    assert_int_equal(composite_focus_step(64, false, 16), 48);
+    assert_int_equal(composite_focus_step(48, true, 16), 64);
+    assert_int_equal(composite_focus_step(64, true, UINT64_MAX), MING_FOCUS_TRANSITION_MS);
+    assert_int_equal(composite_focus_step(64, false, UINT64_MAX), 0);
+}
+
 static void test_comp_frame_budget(void **state)
 {
     uint64_t last = 0u;
@@ -858,6 +874,7 @@ int main(void)
         cmocka_unit_test(test_comp_wallpaper_degenerate),
         cmocka_unit_test(test_initial_center),
         cmocka_unit_test(test_comp_intersection),
+        cmocka_unit_test(test_comp_focus_transition),
         cmocka_unit_test(test_comp_frame_budget),
         cmocka_unit_test(test_comp_wallpaper_path),
         cmocka_unit_test(test_comp_config_string),

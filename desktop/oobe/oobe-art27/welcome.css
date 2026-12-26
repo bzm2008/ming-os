@@ -4,23 +4,23 @@ window.welcome27 {
 }
 .welcome27 .veil { background: rgba(5,50,46,.17); }
 .welcome27 .card {
-    background: #fff; border-radius: 32px;
+    background: #fff; border-radius: 28px;
     box-shadow: 0 25px 70px rgba(3,47,48,.27);
 }
 .welcome27 .landscape {
     background-color: #bbdfcc;
     background-size: cover;
     background-position: 66% 47%;
-    border-radius: 32px 0 0 32px;
+    border-radius: 28px 0 0 28px;
 }
-.welcome27 .brand { font-size: 21px; font-weight: 600; margin: 38px; }
-.welcome27 .stage-title { color: #087358; font-weight: 600; margin-right: 8px; }
+.welcome27 .brand { font-size: 19px; font-weight: 600; margin: 34px; }
+.welcome27 .stage-title { color: #087358; font-weight: 600; font-size: 14px; margin-right: 6px; }
 .welcome27 .dot { min-width: 7px; min-height: 7px; background: #d5e6df; border-radius: 9px; }
 .welcome27 .dot.current { min-width: 25px; background: #0c8567; }
-.welcome27 .title { margin-top: 15px; font-size: 34px; font-weight: 600; letter-spacing: -1px; }
-.welcome27 .oobe-body { font-size: 16px; color: #526d66; margin: 10px 0 24px; }
+.welcome27 .title { margin-top: 14px; font-size: 31px; font-weight: 600; letter-spacing: -1px; }
+.welcome27 .oobe-body { font-size: 15px; color: #526d66; margin: 9px 0 22px; }
 .welcome27 button {
-    min-height: 42px; border: none; box-shadow: none; text-shadow: none;
+    min-height: 38px; border: none; box-shadow: none; text-shadow: none;
     border-radius: 12px; padding: 3px 12px; background: transparent;
     font-weight: 500; color: #087358;
 }
@@ -32,13 +32,12 @@ window.welcome27 {
     background: #087358; color: white; padding: 4px 28px; font-weight: 600;
 }
 .welcome27 button.primary:hover { background: #065e49; }
-.welcome27 button.preview {
-    color: #1c3533; border-radius: 0; padding: 15px 0; font-size: 16px;
-}
+.welcome27 button.preview { color: #1c3533; border-radius: 12px; padding: 14px 0; font-size: 15px; }
+.welcome27 .preview-title { font-weight: 650; }
 .welcome27 button.divided { border-top: 1px solid #e5eeeb; }
-.welcome27 .tile { padding: 13px; background: #e1f4ec; border-radius: 15px; }
-.welcome27 .description { font-size: 15px; color: #5c726c; font-weight: 400; }
-.welcome27 .note { color: #59716b; font-size: 14px; font-weight: 400; }
+.welcome27 .tile { padding: 11px; background: #e1f4ec; border-radius: 14px; }
+.welcome27 .description { font-size: 14px; color: #536d66; font-weight: 400; }
+.welcome27 .note { color: #506b63; font-size: 13px; font-weight: 400; }
 .welcome27 .links button { min-height: 28px; padding: 0 4px; }
 .welcome27 .oobe-hint { color: #9e4223; font-size: 14px; }
 .welcome27 checkbutton { padding: 6px 8px; }

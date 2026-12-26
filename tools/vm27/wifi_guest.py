@@ -50,7 +50,7 @@ def identify():
           and Path('/etc/ming-ota-slot').read_text().strip() == 'A')
     receipt = json.loads(Path('/etc/ming-os-build.json').read_bytes())
     check(receipt['profile'] == 'vm-test' and receipt['release_eligible'] is False
-          and receipt['version'] == '27.0.0-beta.1' and receipt['architecture'] == 'amd64'
+          and receipt['version'] == '27.0.0-beta.2' and receipt['architecture'] == 'amd64'
           and receipt['build_id'] == (LAB/'pending').read_text()
           and Path('/home/mingtester').is_dir() and int(command('id', '-u', 'mingtester')) >= 1000)
     for mount in ('/', '/home'):

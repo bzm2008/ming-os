@@ -172,6 +172,12 @@ class Store27NativeGtkTests(unittest.TestCase):
         self.assertIn("轻松办公，从这里开始", labels())
         self.assertIn("微信", labels())
         self.assertIn("下载管理", labels())
+        self.assertIn("管理", labels())
+        for page in ("downloads", "local", "sources"):
+            row = next(item for item in widgets() if getattr(item, "page_name", "") == page)
+            ok, rect = row.compute_bounds(window)
+            self.assertTrue(ok and row.get_mapped() and rect.get_y() >= 0, page)
+            self.assertLessEqual(rect.get_y() + rect.get_height(), window.get_height(), page)
         cards = named("store-app")
         self.assertGreater(cards[0].get_width(), 240)
         self.assertLess(cards[0].get_width(), window.get_width() / 2)
@@ -182,6 +188,7 @@ class Store27NativeGtkTests(unittest.TestCase):
             subprocess.run(["import", "-window", "root", str(directory / "store-home.png")],
                            check=True, timeout=10)
         search = next(item for item in widgets() if isinstance(item, Gtk.SearchEntry))
+        self.assertLessEqual(search.get_width(), 310)
         search.set_text("vlc")
         wait(lambda: len(named("store-shortcut")) == 1 and "VLC 媒体播放器" in labels())
         named("store-shortcut")[0].emit("clicked")

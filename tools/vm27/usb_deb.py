@@ -38,7 +38,7 @@ def fixture(vm):
 
 def find_name(path, name):
     with Image.open(path) as source:
-        rect = (37, 420, 205, 483) if name == 'mingtest' else (221, 80, 1010, 320)
+        rect = (0, 233, 352, 682) if name == 'mingtest' else (196, 76, 1180, 460)
         crop = source.crop(rect)
         crop = crop.resize((crop.width*3,crop.height*3))
         buf = io.BytesIO()
@@ -49,11 +49,10 @@ def find_name(path, name):
             if name in (row.get('text') or '').lower():
                 return (rect[0] + (int(row['left'])+int(row['width'])//2)//3,
                         rect[1] + (int(row['top'])+int(row['height'])//2)//3)
-        if name == 'mingtest':
-            # Fixed 1280x800 layout and one read-only fixture on this isolated VM.
-            return 91,450
+        # The removable row can move with window placement. Do not issue a
+        # blind click if the synthetic volume's label is not visible.
     result = subprocess.check_output(['tesseract', str(path), 'stdout', '-l', 'eng',
-                                      '--psm', '11', 'tsv'], text=True, timeout=12)
+                                      '--psm', '11', 'tsv'], universal_newlines=True, timeout=12)
     for row in csv.DictReader(io.StringIO(result), delimiter='\t', quoting=csv.QUOTE_NONE):
         if name in (row.get('text') or '').lower():
             return int(row['left'])+int(row['width'])//2, int(row['top'])+int(row['height'])//2

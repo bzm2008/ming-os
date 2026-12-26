@@ -9,6 +9,7 @@ TARGETS = (
     ('migrate','Windows迁移|选择用户|Windows用户|迁移文件|只读迁移'),
     ('reader','打开PDF|PDF阅读器|批注|铭阅'),
     ('share','手机和电脑|开启互传|手机互传|选择电脑所在的局域网'),
+    ('ime','铭言输入法|候选窗|试打框|拼音与中州韵'),
     ('calculator','计算器|本次计算记录|清除|退格'),
     ('checksum','文件校验|待校验文件|SHA-?256|校验值'),
     ('updates','软件与系统更新|检查更新|系统详情|软件源索引'),
@@ -37,7 +38,7 @@ def verify_apps(vm):
             if trigger=='shortcut':
                 vm.key('meta_l+spc')
             else:
-                vm.click(129,vm.size[1]-54)
+                vm.click(103,vm.size[1]-46)
             try:
                 vm.wait('finder',r'智能搜索|本机检索|搜索应用、文件|整理桌面图片|试试.*Wi-Fi|总结文档',10,1)
                 break

@@ -15,9 +15,9 @@ editor=nm-connection-editor
 if ! apt-cache show "$editor" >/dev/null 2>&1; then
     editor=network-manager-gnome
 fi
-apt-get install --no-install-recommends -yq gir1.2-lightdm-1 gpg libpam-gnome-keyring iwd "$editor" \
+apt-get -o Acquire::Retries=3 install --no-install-recommends -yq gir1.2-lightdm-1 gpg libpam-gnome-keyring iwd "$editor" \
     va-driver-all libva-drm2 libva-x11-2 vainfo gnome-disk-utility simple-scan gnome-calculator \
-    blueman nftables fcitx5-config-qt fcitx5-rime librime-data rime-data-luna-pinyin python3-apt gpgv clamav clamav-freshclam
+    blueman nftables libime-bin fcitx5-pinyin ddcutil fcitx5-config-qt fcitx5-rime librime-data rime-data-luna-pinyin python3-apt gpgv clamav clamav-freshclam
 # On shutdown the stateless Bluetooth media proxy can block an entire
 # desktop session until the 90s systemd user default expires. Bound that
 # single unit without changing application or system-wide shutdown limits.
@@ -42,7 +42,7 @@ printf '[Seat:*]\nuser-session=ming-session\ngreeter-session=ming-lightdm-greete
 printf '[greeter]\nbackground=/usr/share/backgrounds/ming/terrace.png\nshow-clock=true\n' >/etc/lightdm/lightdm-gtk-greeter.conf
 ln -sfn /lib/systemd/system/lightdm.service /etc/systemd/system/display-manager.service
 systemctl set-default graphical.target
-systemctl enable NetworkManager.service
+systemctl enable NetworkManager.service systemd-timesyncd.service
 # Store the previous boot locally with a small cap for low-capacity devices.
 install -d /etc/systemd/journald.conf.d
 printf '[Journal]\nStorage=persistent\nSystemMaxUse=48M\nSystemMaxFileSize=8M\nMaxRetentionSec=7day\n' >/etc/systemd/journald.conf.d/50-ming.conf

@@ -370,7 +370,7 @@ def main():
         os.chdir(dirname)
         try:
             images = [inspect_image(folder, version) for folder, version in
-                      zip(folders, ['27.0.0-alpha.4', '27.0.0-beta.1'])]
+                      zip(folders, ['27.0.0-alpha.4', '27.0.0-beta.2'])]
             result = evaluate(tmp, images, signer)
         finally:
             for home in (signer, verify):

@@ -12,10 +12,11 @@ window.ming-login {
 }
 .ming-login .bottom { margin: 28px 32px; }
 .ming-login .panel {
-    background: rgba(249,255,251,.91); border-radius: 34px; padding: 42px 42px 30px;
+    background: linear-gradient(145deg,rgba(245,253,247,.92),rgba(226,244,236,.93));
+    border-radius: 31px; padding: 42px 42px 30px;
     border: 1px solid rgba(255,255,255,.80); box-shadow: 0 10px 32px rgba(0,44,43,.18);
 }
-.ming-login .face { border: 2px solid white; border-radius: 60px; box-shadow: 0 5px 12px rgba(0,44,43,.11); }
+.ming-login .face { border: 2px solid white; border-radius: 50%; box-shadow: 0 5px 12px rgba(0,44,43,.11); }
 .ming-login .username { font-size: 30px; font-weight: 600; margin: 15px 0 4px; }
 .ming-login .title { font-size: 23px; font-weight: 600; margin-bottom: 12px; }
 .ming-login .message { color: #526b65; font-size: 16px; }

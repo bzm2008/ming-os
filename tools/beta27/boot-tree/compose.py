@@ -20,7 +20,7 @@ RUNNER = Path('/home/runner/work/_temp')
 LAB = RUNNER / 'boot-lab'
 REPO = LAB / 'repo'
 DEPLOY = LAB / 'deploy'
-VERSIONS = {'alpha': '27.0.0-alpha.4', 'beta': '27.0.0-beta.1'}
+VERSIONS = {'alpha': '27.0.0-alpha.4', 'beta': '27.0.0-beta.2'}
 BUILD_KEYS = ('version', 'architecture', 'source_commit', 'profile', 'build_id',
               'release_eligible', 'xiahai_included')
 

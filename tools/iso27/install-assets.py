@@ -31,7 +31,7 @@ write(mods+'main.py',heredoc(desktop,'TARGETRECEIPTPY'))
 write(mods+'module.desc',heredoc(desktop,'TARGETRECEIPTDESC'))
 write('/usr/lib/ming-os/sfdisk-live',heredoc(base,'SFDISKWRAPPER'),True)
 write('/usr/local/sbin/ming-fix-partition-types',heredoc(base,'MINGFIXPARTTYPES'),True)
-for key, filename in [('MINGTIMESYNC','sbin/ming-time-sync'),('DIAGUPLOAD','bin/ming-diagnostic-upload'),
+for key, filename in [('DIAGUPLOAD','bin/ming-diagnostic-upload'),
                       ('DIAGBUNDLE','bin/ming-diagnostic-bundle')]:
     write('/usr/local/'+filename,heredoc(base,key),True)
 auth=heredoc(desktop,'MINGAUTHORIZE')

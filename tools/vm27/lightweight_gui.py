@@ -5,6 +5,7 @@ import time
 
 from PIL import Image
 
+from coordinates import layout, settings_origin, box
 from run import normal_power, signin
 from update_fixture import identity, require
 from slot_check import check
@@ -14,7 +15,7 @@ from interaction_gui import blue, difference, visible
 def task_card(vm, label, light):
     vm.click(74, 65)
     vm.wait(label+'-files', '最近使用|新建文件夹|管理空间|所有文件', 30, 1)
-    vm.click(170, 746)
+    vm.click(*layout(vm).overview)
     vm.wait(label+'-tasks', '多任务切换|切换窗口|显示桌面|Alt.*Tab', 15, 1)
     time.sleep(1)
     with Image.open(vm.capture(label+'-tasks')) as frame:
@@ -30,9 +31,11 @@ def task_card(vm, label, light):
 
 
 def change_mode(vm):
-    vm.click(852, 746)
+    vm.click(*layout(vm).center(8))
     vm.wait('light-settings', '网络与蓝牙|高级设置|显示与无障碍|硬件与诊断', 30, 1)
-    vm.click(88, 571)
+    with Image.open(vm.out/'light-settings.png') as screen:
+        left,top=settings_origin(screen)
+    vm.click(left+88, top+571)
     vm.wait('light-off', '桌面轻量|老电脑|减少桌面动效|多任务切换只显示', 20, 1)
     time.sleep(1.6)
     with Image.open(vm.capture('light-off')) as frame:
@@ -40,11 +43,11 @@ def change_mode(vm):
     require(visible(before), 'Settings screen moved')
     # The action row and its switch are a single control. Click the text
     # once, away from the adjacent animation switch and from the sidebar.
-    vm.click(477, 352)
+    vm.click(left+477, top+352)
     time.sleep(2.5)
     with Image.open(vm.capture('light-on')) as frame:
         after = frame.convert('RGB')
-    delta = difference(before, after, (1008, 307, 1098, 430))
+    delta = difference(before, after, box((left,top),(1008,307,1098,430)))
     require(delta > 1.0, 'light mode switch did not change')
     vm.key('alt+f4')
     time.sleep(1.5)

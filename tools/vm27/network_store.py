@@ -70,7 +70,7 @@ def inspect(vm):
     raise RuntimeError('no installed system found')
 
 
-def completed(vm, beta):
+def completed(vm, beta, left, top):
     # The sidebar always contains "已安装". Check only the product row.
     # Large isolated text helps Tesseract with two-character GTK buttons.
     deadline=time.monotonic()+210
@@ -80,7 +80,8 @@ def completed(vm, beta):
         with Image.open(frame) as im:
             assert im.size==(1280,800)
             def read(rect, mode=7):
-                image=im.crop(rect)
+                shift=-126 if rect[0]>=850 else -25
+                image=im.crop((rect[0]+shift+left,rect[1]+top,rect[2]+shift+left,rect[3]+top))
                 tmp=vm.work/'detail.png'
                 image.resize((image.width*4,image.height*4)).save(tmp)
                 text=subprocess.check_output(['tesseract',str(tmp),'stdout','-l','chi_sim',
@@ -105,29 +106,32 @@ def exercise(vm,secret):
     assert vm.size==(1280,800)
     vm.click(75,262)
     vm.wait('online-store','下载管理|软件源|装机必备|商店设置|本地安装',32,1.5)
-    vm.click(430,35)
+    from coordinates import app_origin
+    time.sleep(.65)
+    left,top=app_origin(vm.capture('online-store'),1010)
+    vm.click(left+420,top+36)
     vm.key('ctrl+a')
     for letter in 'filezilla':
         vm.key(letter)
     vm.wait('online-search','搜索结果',35,2)
     time.sleep(2)
     vm.capture('online-results')
-    vm.click(371,147)
+    vm.click(left+350,top+147)
     text=vm.wait('online-detail','安装前检查|软件介绍|Linux原生',18,1)
     assert re.search('filezilla|filezil|filezi',text,re.I)
     time.sleep(4)
     vm.capture('online-plan')
-    vm.click(1053,151)
+    vm.click(left+927,top+151)
     authenticate(vm,secret)
     version=json.loads((vm.out/'build.json').read_text())['version']
     beta='-beta.' in version
-    completed(vm,beta)
+    completed(vm,beta,left,top)
     if beta:
-        vm.click(960,164)
+        vm.click(left+834,top+164)
     else:
-        vm.click(1095,36)
+        vm.click(left+969,top+36)
         time.sleep(1.5)
-        vm.click(129,746)
+        vm.click(103,754)
         vm.wait('online-finder',r'智能搜索|本机检索|搜索应用、文件|整理桌面图片|总结文档',20,1)
         for letter in 'filezilla':
             vm.key(letter)

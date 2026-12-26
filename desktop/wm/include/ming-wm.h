@@ -740,6 +740,7 @@ void composite_poll(void);
 /* 毫秒，空闲时不改变主循环的维护定时器。 */
 int composite_wait_ms(int idle_ms);
 void composite_note_configure(xcb_window_t win, xcb_window_t below);
+void composite_focus_frame(xcb_window_t frame, const char *settings_path);
 /* 合成器：管理/放弃一个客户端窗口（wm.c 的 manage/unmanage 调用）。 */
 void composite_track_window(xcb_connection_t *c, xcb_window_t win, bool tracked);
 /* 合成器：窗口几何/映射/全屏状态同步（wm.c 在几何变化后调用）。 */
@@ -780,6 +781,9 @@ void composite_wallpaper_fit_rect(const char *fit, int32_t img_w, int32_t img_h,
 bool composite_frame_budget(uint64_t *last_ms, uint64_t now_ms);
 int composite_frame_wait(uint64_t last_ms, uint64_t now_ms);
 bool composite_intersects(const ming_rect_t *a, const ming_rect_t *b);
+bool composite_motion_allowed(const char *text);
+#define MING_FOCUS_TRANSITION_MS 160u
+unsigned composite_focus_step(unsigned level, bool gain, uint64_t elapsed);
 /* 壁纸路径解析（"default"/相对 → assets 默认壁纸；绝对路径原样）。 */
 char *composite_wallpaper_path(const char *config_value, const char *assets_dir);
 /* settings.json 两层键的字符串/布尔值提取（零依赖 JSON 读取）。 */

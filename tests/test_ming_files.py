@@ -486,7 +486,7 @@ class MingFilesUiSourceTests(unittest.TestCase):
         for marker in [
             "ming-ui-tokens.py",
             "MING_UI_TOKENS",
-            "set_default_size(1020, 680)",
+            "set_default_size(min(1010, screen.width - 64), min(668, screen.height - 124))",
             "set_size_request(620, 440)",
             "ming-window-surface",
             "ming-reduced-motion",

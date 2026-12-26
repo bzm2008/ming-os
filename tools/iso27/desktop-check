@@ -1,0 +1,39 @@
+#!/bin/bash
+# Extra content checks on the decompressed, disposable readback only.
+set -eu
+[[ -f /.dockerenv && "$1" == /package-check && -f "$1/etc/ming-os-build.json" ]]
+root=$1
+cmp assets/ming_time27.py "$root/usr/local/sbin/ming-time-sync"
+cmp assets/clock27/network "$root/etc/NetworkManager/dispatcher.d/90-ming-time-sync"
+cmp assets/clock27/resume "$root/usr/lib/systemd/system-sleep/90-ming-time-sync"
+cmp assets/clock27/20-ming.conf "$root/etc/systemd/timesyncd.conf.d/20-ming.conf"
+for unit in ming-clock-check.service ming-clock-save.service ming-clock-save.path; do
+    cmp "assets/clock27/$unit" "$root/usr/lib/systemd/system/$unit"
+done
+test -L "$root/etc/systemd/system/paths.target.wants/ming-clock-save.path"
+test -L "$root/etc/systemd/system/multi-user.target.wants/ming-clock-check.service"
+test -L "$root/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service"
+test -x "$root/usr/local/sbin/ming-time-sync"
+test -x "$root/etc/NetworkManager/dispatcher.d/90-ming-time-sync"
+test -x "$root/usr/lib/systemd/system-sleep/90-ming-time-sync"
+for file in ming_datetime27.py ming_levels27.py; do
+    cmp "assets/$file" "$root/usr/local/lib/ming-os/$file"
+done
+cmp assets/ming-ime27/main.py "$root/usr/local/bin/ming-ime"
+cmp assets/ming-ime27/ming_ime.py "$root/usr/local/lib/ming-os/ming_ime.py"
+grep -q '^DefaultIM=pinyin$' "$root/etc/skel/.config/fcitx5/profile"
+for style in Ming-Candidate Ming-Candidate-Dark; do
+    for file in "assets/ming-ime27/$style"/*; do
+        cmp "$file" "$root/usr/share/fcitx5/themes/$style/${file##*/}"
+    done
+done
+for item in taskbar27 menus27 layout27 status_collect levels27 hotkeys27 osd; do
+    cmp "desktop/shell/ming_shell/$item.py" "$root/usr/lib/ming-os/ming_shell/$item.py"
+done
+for item in shell night; do
+    cmp "desktop/shell/ming_shell/art27/$item.css" "$root/usr/lib/ming-os/ming_shell/art27/$item.css"
+done
+for app in ddcutil pactl wpctl brightnessctl fcitx5 fcitx5-remote xrandr; do
+    test -x "$root/usr/bin/$app"
+done
+echo 'Verified exported Beta 2 clock, power controls, input methods and Shell files'

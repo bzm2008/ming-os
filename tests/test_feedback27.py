@@ -172,6 +172,12 @@ class FeedbackGtk(unittest.TestCase):
             window.present()
             wait(lambda: window.get_mapped())
             self.assertFalse(locate("发送未启用").get_sensitive())
+            for title in ("保存到本机", "发送未启用"):
+                action = locate(title)
+                wait(lambda: action.get_width() > 0)
+                ok, rect = action.compute_bounds(window)
+                self.assertTrue(ok and rect.get_y() >= 0)
+                self.assertLessEqual(rect.get_y() + rect.get_height(), window.get_height())
             editor = next(item for item in descendants(window) if isinstance(item, Gtk.TextView))
             editor.get_buffer().set_text("在设置里点击无线网络后，密码输入框没有出现。重新扫描后还是一样。")
             evidence = os.environ.get("MING_UI_EVIDENCE_DIR")

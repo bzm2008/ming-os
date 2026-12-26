@@ -46,7 +46,7 @@ def identify():
     check(not Path("/run/live/medium").exists() and "boot=live" not in Path("/proc/cmdline").read_text())
     build = json.loads(Path("/etc/ming-os-build.json").read_bytes())
     check(build["profile"] == "vm-test" and build["release_eligible"] is False
-          and build["version"] == "27.0.0-beta.1" and build["architecture"] == "amd64")
+          and build["version"] == "27.0.0-beta.2" and build["architecture"] == "amd64")
     for folder in (HOME / ".config/ming-os", DATA):
         check(folder.resolve() == folder)
     os.umask(0o077)

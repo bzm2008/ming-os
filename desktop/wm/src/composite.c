@@ -20,6 +20,8 @@
 #endif
 
 #include <stdio.h>
+#include <errno.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -383,6 +385,29 @@ uint32_t composite_config_uint_value(const char *text, const char *dotkey,
     return (uint32_t)value;
 }
 
+bool composite_motion_allowed(const char *text)
+{
+    size_t len = 0;
+    const char *care = composite_config_string_value(text, "care.motion", &len);
+    if (composite_config_bool_value(text, "care.enabled", false)
+        && (!care || len != 6u || memcmp(care, "normal", 6u))) {
+        return false;
+    }
+    return !composite_config_bool_value(text, "reduced_motion", false)
+        && !composite_config_bool_value(text, "appearance.lightweight", false)
+        && composite_config_bool_value(text, "appearance.animations", true);
+}
+
+unsigned composite_focus_step(unsigned level, bool gain, uint64_t elapsed)
+{
+    if (level > MING_FOCUS_TRANSITION_MS) { level = MING_FOCUS_TRANSITION_MS; }
+    if (gain) {
+        return elapsed >= MING_FOCUS_TRANSITION_MS - level
+            ? MING_FOCUS_TRANSITION_MS : level + (unsigned)elapsed;
+    }
+    return elapsed >= level ? 0u : level - (unsigned)elapsed;
+}
+
 /* 读 ~/.config/ming/settings.json：compositor.enabled（默认 true）+ 壁纸键。 */
 static void load_settings(bool *enabled, char *wallpaper, size_t wallpaper_cap,
                           char *fit, size_t fit_cap)
@@ -539,6 +564,10 @@ typedef struct {
     uint32_t frames;                  /* 统计 */
     bool trace;
     uint32_t captures, moves, releases;
+    xcb_window_t focus_frame;
+    unsigned focus_level;
+    bool focus_gain, focus_running;
+    uint64_t focus_last_ms;
 } comp_state_t;
 
 static comp_state_t g_comp;
@@ -554,6 +583,85 @@ static void dirty_rect(comp_state_t *st, const ming_rect_t *rect)
     if (!st->full_redraw && composite_intersects(rect, &st->screen_rect)) {
         ming_rect_t visible = composite_rect_clip(rect, st->screen_rect.w, st->screen_rect.h);
         st->dirty = composite_damage_merge(&st->dirty, &visible);
+    }
+}
+
+/* 仅在焦点变化时检查偏好。设置程序原子替换文件，未变化时不重读。 */
+static bool focus_animation_enabled(const char *path)
+{
+    static struct stat previous;
+    static bool allowed;
+    struct stat info;
+    const char *reduced = getenv("MING_REDUCED_MOTION");
+    if (g_comp.low_memory || (reduced && strcmp(reduced, "1") == 0) || !path || !*path) {
+        return false;
+    }
+    if (stat(path, &info) != 0) { return errno == ENOENT; }
+    if (!S_ISREG(info.st_mode) || info.st_size <= 0 || info.st_size > 1024 * 1024) {
+        return false;
+    }
+    if (previous.st_ino == info.st_ino && previous.st_size == info.st_size
+        && previous.st_mtime == info.st_mtime) {
+        return allowed;
+    }
+    FILE *f = fopen(path, "rb");
+    if (!f) { return false; }
+    size_t size = (size_t)info.st_size;
+    char *text = malloc(size + 1);
+    allowed = false;
+    if (text && fread(text, 1, size, f) == size) {
+        text[size] = '\0';
+        allowed = composite_motion_allowed(text);
+        previous = info;
+    }
+    free(text);
+    fclose(f);
+    return allowed;
+}
+
+static void dirty_focus(comp_state_t *st)
+{
+    comp_client_t *cc = comp_find(st, st->focus_frame);
+    if (cc && cc->mapped && !cc->fullscreen && !cc->showing_desktop_hidden) {
+        ming_rect_t strip = {cc->geom.x, cc->geom.y, cc->geom.w, 2};
+        dirty_rect(st, &strip);
+    } else {
+        st->focus_frame = XCB_NONE;
+        st->focus_running = false;
+        st->focus_level = 0;
+    }
+}
+
+/* 一次只过渡一条 2px 的标题栏高亮。切换到另一个 SSD 时立即擦除旧提示，
+ * 反向聚焦同一窗口则从已显示的亮度继续。没有离屏截图或客户端重绘。 */
+void composite_focus_frame(xcb_window_t frame, const char *settings_path)
+{
+    comp_state_t *st = &g_comp;
+    if (!st->active || (!frame && !st->focus_frame)) { return; }
+    dirty_focus(st);
+    if (frame && frame != st->focus_frame) {
+        st->focus_frame = frame;
+        st->focus_level = 0;
+    }
+    st->focus_gain = frame != XCB_NONE;
+    st->focus_last_ms = comp_now_ms();
+    st->focus_running = focus_animation_enabled(settings_path);
+    if (!st->focus_running) {
+        st->focus_frame = frame;
+        st->focus_level = frame ? MING_FOCUS_TRANSITION_MS : 0;
+    }
+    dirty_focus(st);
+}
+
+static void focus_tick(comp_state_t *st, uint64_t now)
+{
+    dirty_focus(st);
+    if (!st->focus_running) { return; }
+    st->focus_level = composite_focus_step(st->focus_level, st->focus_gain, now - st->focus_last_ms);
+    st->focus_last_ms = now;
+    if (st->focus_level == (st->focus_gain ? MING_FOCUS_TRANSITION_MS : 0u)) {
+        st->focus_running = false;
+        if (!st->focus_gain) { st->focus_frame = XCB_NONE; }
     }
 }
 
@@ -805,9 +913,9 @@ static void composite_repaint(comp_state_t *st)
     }
     st->frames++;
     if (st->trace) {
-        printf("[ming-wm] frame seq=%u pixels=%u captures=%u moves=%u releases=%u\n",
+        printf("[ming-wm] frame seq=%u pixels=%u captures=%u moves=%u releases=%u focus=%u\n",
                st->frames, (uint32_t)area.w * (uint32_t)area.h,
-               st->captures, st->moves, st->releases);
+               st->captures, st->moves, st->releases, st->focus_level);
         fflush(stdout);
     }
     if (st->any_fullscreen && direct_blit_fullscreen(st, &area)) {
@@ -839,6 +947,19 @@ static void composite_repaint(comp_state_t *st)
                                  st->backdrop_pic, 0, 0, 0, 0,
                                  (int16_t)cc->geom.x, (int16_t)cc->geom.y,
                                  (uint16_t)cc->geom.w, (uint16_t)cc->geom.h);
+            /* 直接在该 frame 的栈层绘制，锁屏等更高层始终覆盖此处。 */
+            if (cc->win == st->focus_frame && !cc->fullscreen && st->focus_level) {
+                unsigned t = st->focus_level;
+                xcb_render_color_t color = {
+                    (uint16_t)((46 + 90 * t / MING_FOCUS_TRANSITION_MS) * 257u),
+                    (uint16_t)((52 + 140 * t / MING_FOCUS_TRANSITION_MS) * 257u),
+                    (uint16_t)((64 + 144 * t / MING_FOCUS_TRANSITION_MS) * 257u), 65535u
+                };
+                xcb_rectangle_t line = {(int16_t)cc->geom.x, (int16_t)cc->geom.y,
+                                        (uint16_t)cc->geom.w, 2};
+                xcb_render_fill_rectangles(st->c, XCB_RENDER_PICT_OP_SRC,
+                                           st->backdrop_pic, color, 1, &line);
+            }
         } else {
             comp_aux_t *ax = composite_aux_find(st, st->order[i].win);
             if (ax == NULL || !ax->drawable || ax->pic == 0u
@@ -862,7 +983,8 @@ static void composite_repaint(comp_state_t *st)
 
 static bool frame_pending(const comp_state_t *st)
 {
-    return st->active && (st->full_redraw || (st->dirty.w > 0 && st->dirty.h > 0));
+    return st->active && (st->full_redraw || st->focus_running
+                          || (st->dirty.w > 0 && st->dirty.h > 0));
 }
 
 int composite_wait_ms(int idle_ms)
@@ -885,6 +1007,7 @@ void composite_poll(void)
     if (!composite_frame_budget(&st->last_commit_ms, comp_now_ms())) {
         return;             /* 60fps 上限 */
     }
+    if (st->focus_running) { focus_tick(st, st->last_commit_ms); }
     composite_repaint(st);
     st->dirty.x = st->dirty.y = st->dirty.w = st->dirty.h = 0;
     st->full_redraw = false;
@@ -1188,6 +1311,10 @@ void composite_track_window(xcb_connection_t *c, xcb_window_t win, bool tracked)
     }
     cc = comp_find(st, win);
     if (cc != NULL) {
+        if (st->focus_frame == win) {
+            st->focus_frame = XCB_NONE;
+            st->focus_running = false;
+        }
         release_capture(st, &cc->pic, &cc->offscreen, &cc->damage);
         if (st->clients == cc) {
             st->clients = cc->next;

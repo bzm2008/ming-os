@@ -124,6 +124,38 @@ def exercise(binary):
         wait("restore without re-centering", lambda: active(main) and position(main) == (192, 166)
              and pixel(310, 290) == 0x2463b2 and stats()[2] > moved[2])
         print("compositor27 OK", dict(before=before, moved=moved, panel=panel_frame, restored=stats()))
+
+        # The focus strip belongs to the SSD frame, below any higher OR window.
+        ssd = root.create_window(810, 201, 320, 240, 0, X.CopyFromParent, background_pixel=0x242424)
+        ssd.map()
+        d.flush()
+        wait("SSD map", lambda: ssd.id in prop(root, "_NET_CLIENT_LIST"))
+        outer = ssd.query_tree().parent
+        assert outer.id != root.id
+        x, y = position(outer)
+        request(ssd, "_NET_ACTIVE_WINDOW", 2)
+        wait("SSD focus cue", lambda: active(ssd) and pixel(x + 80, y) == 0x88c0d0)
+        assert position(outer) == (x, y)
+        print("SSD focus levels", re.findall(rb"focus=(\d+)", log.read_bytes())[-12:])
+        cover = root.create_window(x, y, 180, 36, 0, X.CopyFromParent,
+                                   override_redirect=True, background_pixel=0x4b1337)
+        cover.map()
+        d.flush()
+        wait("overlay above SSD", lambda: pixel(x + 80, y) == 0x4b1337)
+        request(main, "_NET_ACTIVE_WINDOW", 2)
+        wait("focus leaves SSD", lambda: active(main) and pixel(x + 220, y) == 0x2e3440)
+        assert pixel(x + 80, y) == 0x4b1337
+        cover.destroy()
+        d.flush()
+        settings = Path(os.environ["XDG_CONFIG_HOME"]) / "ming/settings.json"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text('{"appearance":{"animations":false}}')
+        start = log.stat().st_size
+        request(ssd, "_NET_ACTIVE_WINDOW", 2)
+        wait("reduced motion", lambda: active(ssd) and pixel(x + 80, y) == 0x88c0d0)
+        levels = set(map(int, re.findall(rb"focus=(\d+)", log.read_bytes()[start:])))
+        assert 160 in levels and levels <= {0, 160}, levels
+        print("compositor27 SSD OK", position(outer), "reduced levels", levels)
     finally:
         wm.terminate()
         wm.wait(timeout=5)

@@ -135,6 +135,14 @@ class MingFilesGtkTest(unittest.TestCase):
                                   and window.home_page.get_mapped())
                     self.assertEqual([p.as_uri() for p in files], [i.uri for i in window.model.items])
                     self.assertEqual(7, len(window.category_buttons))
+                    self.wait_for(lambda: window.trash_list.get_width() and
+                                  all(btn.get_width() for btn in window.category_buttons.values()))
+                    for widget in (window.search, window.trash_list, *window.category_buttons.values()):
+                        ok, rect = widget.compute_bounds(window)
+                        self.assertTrue(ok and rect.get_x() >= 0 and rect.get_y() >= 0)
+                        self.assertLessEqual(rect.get_x() + rect.get_width(), window.get_width() + 1)
+                        self.assertLessEqual(rect.get_y() + rect.get_height(), window.get_height() + 1)
+                    self.assertLessEqual(window.search.get_width(), 310)
                     evidence = os.environ.get("MING_UI_EVIDENCE_DIR")
                     if evidence and shutil.which("import"):
                         until = time.monotonic() + .45

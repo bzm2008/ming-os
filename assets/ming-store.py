@@ -158,35 +158,47 @@ MING_MINT_CSS = """
 /* background: #ffffff is the opaque app-card surface before token expansion. */
 /* #1f8a70 remains the historical Ming accent reference for compatibility. */
 
-window.ming-store { background: #ffffff; color: #1c3734; font: 15px "Noto Sans CJK SC", sans-serif; }
+window.ming-store { background: #ffffff; color: #1c3734; font: 14px "Noto Sans CJK SC", sans-serif; }
+window.ming-store:not(.maximized):not(.fullscreen) { border-radius: 20px; }
+window.ming-store windowcontrols button image { background: transparent; }
 window.ming-store .store-side { background: linear-gradient(145deg,#ecf6f2,#f0f4f2); padding: 10px 13px; }
 window.ming-store .store-side list { background: transparent; padding: 0; border: none; }
-window.ming-store .store-side row { color: #1c3734; min-height: 45px; padding: 0 14px; border-radius: 12px; }
+window.ming-store .store-side row { color: #1c3734; min-height: 40px; padding: 0 12px; border-radius: 11px; }
 window.ming-store .store-side row:selected { background: #ccebe1; color: #006c51; }
-window.ming-store .store-side .brand { font-size: 20px; font-weight: 750; margin: 13px 11px 24px; }
-window.ming-store .store-side .manager { margin: 24px 14px 7px; font-size: 13px; color: #60746d; }
+window.ming-store .store-side .brand { font-size: 18px; font-weight: 700; margin: 12px 10px 19px; }
+window.ming-store .store-side .manager { margin: 17px 12px 6px; font-size: 12px; color: #536e66; }
 window.ming-store .store-side .store-settings { padding: 12px 14px; margin: 6px 0; }
 window.ming-store .store-header { background: #ffffff; border: none; padding: 12px 17px; }
-window.ming-store .store-header entry { background: #eff5f3; color: #193a33; border-radius: 13px; min-height: 36px; }
-window.ming-store .store-page { padding: 0 31px 22px; }
+window.ming-store .store-header .search-field {
+    background: #eff5f3; color: #193a33; border-radius: 12px; min-height: 36px;
+}
+window.ming-store .store-header .search-field entry {
+    background: transparent; color: inherit; outline: none; box-shadow: none; border: none;
+}
+window.ming-store .store-header .search-field:focus-within {
+    outline: 2px solid #17664f; outline-offset: -2px;
+}
+window.ming-store .search-key { font-size: 12px; color: #536e66; margin: 0 12px 0 4px; }
+window.ming-store .store-page { padding: 0 30px 20px; }
 window.ming-store .store-hero {
     background: linear-gradient(110deg,#dff4ec,#a9dccb);
-    border-radius: 18px; min-height: 212px;
+    border-radius: 18px; min-height: 194px;
 }
-window.ming-store .store-hero-copy { padding: 24px 2px 24px 30px; }
-window.ming-store .store-hero-title { font-size: 29px; font-weight: 800; color: #1b3933; }
-window.ming-store .store-kicker { font-size: 13px; color: #176753; font-weight: 700; letter-spacing: 3px; }
-window.ming-store .store-subtitle { color: #41685f; font-size: 16px; }
-window.ming-store .store-hero-link { background: #08745b; color: white; font-weight: 700; padding: 9px 20px; border-radius: 12px; margin-top: 10px; }
+window.ming-store .store-hero-copy { padding: 20px 2px 20px 28px; }
+window.ming-store .store-hero-title { font-size: 27px; font-weight: 750; color: #1b3933; }
+window.ming-store .store-kicker { font-size: 12px; color: #176753; font-weight: 700; letter-spacing: 2px; }
+window.ming-store .store-subtitle { color: #41685f; font-size: 15px; }
+window.ming-store .store-hero-link { background: #08745b; color: white; font-weight: 700; padding: 8px 18px; border-radius: 11px; margin-top: 8px; }
 window.ming-store .store-hero-link:hover { background: #045b48; }
-window.ming-store .store-heading { font-weight: 750; font-size: 20px; }
-window.ming-store .store-heading-row { margin: 17px 0 2px; }
-window.ming-store button.store-more { color: #08745b; padding: 4px 6px; }
+window.ming-store .store-heading { font-weight: 700; font-size: 18px; }
+window.ming-store .store-heading-row { margin: 15px 0 2px; }
+window.ming-store .store-hint { color: #476961; font-size: 12px; }
+window.ming-store button.store-more { color: #08745b; padding: 3px 2px 3px 6px; font-weight: 500; }
 window.ming-store .store-app-list > flowboxchild { padding: 0; border-radius: 0; border-bottom: 1px solid #e2ece8; }
-window.ming-store .store-shortcut { padding: 9px 2px; min-height: 60px; }
-window.ming-store .store-title { font-size: 16px; font-weight: 700; color: #1c3734; }
-window.ming-store .store-summary { color: #59736d; font-size: 14px; }
-window.ming-store button.store-pill { color: #04674e; background: #e6f3ee; border-radius: 24px; font-weight: 700; min-width: 46px; padding: 6px 12px; }
+window.ming-store .store-shortcut { padding: 7px 0; min-height: 56px; border-radius: 12px; }
+window.ming-store .store-title { font-size: 15px; font-weight: 700; color: #1c3734; }
+window.ming-store .store-summary { color: #536e66; font-size: 13px; font-weight: 400; }
+window.ming-store button.store-pill { color: #04674e; background: #e6f3ee; border-radius: 22px; font-weight: 700; min-width: 42px; padding: 5px 11px; }
 window.ming-store button.store-pill:hover { background: #cceadd; }
 window.ming-store .store-section { padding: 0; }
 window.ming-store .store-job { padding: 10px 0; border-bottom: 1px solid #e2ece8; }
@@ -206,7 +218,7 @@ window.ming-store headerbar { background: @surface; }
 .ming-store-section-toggle togglebutton { min-height: 30px; padding: 0 10px; border-radius: 5px; }
 .ming-store-section-toggle togglebutton:checked { background: @accent_soft; color: @accent; font-weight: 700; }
 .ming-store-results { padding: 16px; }
-.ming-store-card { background: @surface; border: 1px solid alpha(@text, .08); border-radius: 8px; padding: 12px; }
+.ming-store-card { background: @surface; border: 1px solid alpha(@text, .09); border-radius: 15px; padding: 12px; }
 .ming-store-app-card { min-width: 220px; min-height: 218px; }
 .ming-store-card:hover { border-color: alpha(@accent, .45); box-shadow: 0 2px 8px alpha(@text, .08); }
 .ming-store-card:focus-within { border-color: alpha(@accent, .65); outline: 2px solid alpha(@accent, .22); outline-offset: 1px; }
@@ -215,9 +227,9 @@ window.ming-store headerbar { background: @surface; }
 .ming-store-card-summary { color: @muted; min-height: 42px; }
 .ming-store-card-meta { color: @muted; font-size: 11px; }
 .ming-store-card-actions { margin-top: 8px; }
-.ming-store-card button { min-height: 30px; border-radius: 6px; }
+.ming-store-card button { min-height: 30px; border-radius: 11px; }
 .ming-store-card button.suggested-action { background: @accent; color: white; }
-.ming-store-message { min-height: 62px; border-left: 3px solid alpha(@accent, .65); padding: 12px 14px; }
+.ming-store-message { min-height: 62px; padding: 12px 14px; margin-bottom: 8px; }
 .ming-store-message-loading { border-left-color: @accent; background: alpha(@accent_soft, .48); }
 .ming-store-message-empty { border-left-color: alpha(@muted, .55); background: alpha(@surface_soft, .70); }
 .ming-store-message-error { border-left-color: @danger; background: alpha(#f6dddd, .70); }
@@ -232,11 +244,11 @@ window.ming-store headerbar { background: @surface; }
     background: #fbfdfc;
     color: #1c3632;
     font-family: "Noto Sans CJK SC", sans-serif;
-    font-size: 15px;
-    padding: 18px 30px 24px;
+    font-size: 14px;
+    padding: 14px 28px 21px;
 }
 .ming-deb-review .deb-caption { font-size: 16px; font-weight: 700; }
-.ming-deb-review .deb-heading { font-size: 26px; font-weight: 750; }
+.ming-deb-review .deb-heading { font-size: 24px; font-weight: 750; }
 .ming-deb-review .deb-muted { color: #59736c; }
 .ming-deb-review .deb-accent { color: #07745a; }
 .ming-deb-review .deb-icon {
@@ -246,9 +258,9 @@ window.ming-store headerbar { background: @surface; }
     padding: 15px;
     box-shadow: 0 2px 4px alpha(#113b2d, .14);
 }
-.ming-deb-review .deb-metadata { border: 1px solid #d7e6e0; border-radius: 16px; padding: 16px 18px; }
-.ming-deb-review .deb-notice { color: #88480c; background: #fff3e1; border-radius: 15px; padding: 15px 18px; }
-.ming-deb-review .deb-notice .deb-body { font-size: 14px; }
+.ming-deb-review .deb-metadata { border: 1px solid #d7e6e0; border-radius: 15px; padding: 14px 16px; }
+.ming-deb-review .deb-notice { color: #88480c; background: #fff3e1; border-radius: 15px; padding: 13px 16px; }
+.ming-deb-review .deb-notice .deb-body { font-size: 13px; }
 .ming-deb-review .deb-error { color: #a43329; }
 .ming-deb-review .deb-actions button { min-height: 34px; padding: 5px 18px; border-radius: 11px; }
 .ming-deb-review .deb-actions button.deb-cancel { background: white; color: #24443b; border: 1px solid #c8dbd4; }
@@ -1478,9 +1490,9 @@ def _present_local_deb(window, controller, path, standalone=False):
     """Review an untrusted file without touching the install path until confirmation."""
     from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
-    dialog = Adw.Dialog(title="软件安装", content_width=596, content_height=560)
+    dialog = Adw.Dialog(title="软件安装", content_width=548, content_height=500)
     dialog.set_presentation_mode(Adw.DialogPresentationMode.FLOATING)
-    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+    body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
     body.add_css_class("ming-deb-review")
     dialog.set_child(body)
 
@@ -1510,11 +1522,11 @@ def _present_local_deb(window, controller, path, standalone=False):
 
     scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
                                 vexpand=True, propagate_natural_height=True, max_content_height=465)
-    content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=17)
+    content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
     scroll.set_child(content)
     body.append(scroll)
     heading = Gtk.Box(spacing=18)
-    icon = package_icon(42)
+    icon = package_icon(36)
     icon.add_css_class("deb-icon")
     heading.append(icon)
     titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True,
@@ -1526,7 +1538,7 @@ def _present_local_deb(window, controller, path, standalone=False):
     heading.append(titles)
     content.append(heading)
 
-    grid = Gtk.Grid(column_spacing=30, row_spacing=12, visible=False)
+    grid = Gtk.Grid(column_spacing=28, row_spacing=10, visible=False)
     grid.add_css_class("deb-metadata")
     values = []
     for index, caption in enumerate(("文件名", "文件位置", "安装包大小", "软件包架构")):
@@ -2045,6 +2057,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         image = (Gtk.Image.new_from_file(str(path)) if path.is_file()
                  else Gtk.Image.new_from_icon_name(fallback))
         image.set_pixel_size(size)
+        image.set_halign(Gtk.Align.CENTER)
+        image.set_valign(Gtk.Align.CENTER)
         return image
 
     def icon_button(name, tooltip, size=20):
@@ -2057,18 +2071,19 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         window.add_css_class("ming-low-resource")
     if os.environ.get("MING_REDUCED_MOTION") == "1":
         window.add_css_class("ming-reduced-motion")
-    window.set_default_size(1136, 752)
+    screen = window.get_display().get_monitors().get_item(0).get_geometry()
+    window.set_default_size(min(1010, screen.width - 64), min(668, screen.height - 124))
     window.add_css_class("ming-store")
     split = Adw.OverlaySplitView()
-    split.set_min_sidebar_width(202)
-    split.set_max_sidebar_width(232)
+    split.set_min_sidebar_width(180)
+    split.set_max_sidebar_width(196)
     split.set_sidebar_width_fraction(.195)
     window.set_content(split)
     side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
     side.add_css_class("store-side")
     brand = Gtk.Box(spacing=12)
     brand.add_css_class("brand")
-    brand.append(art("store", 34, "system-software-install"))
+    brand.append(art("store", 30, "system-software-install"))
     brand.append(Gtk.Label(label="应用商店"))
     side.append(Gtk.WindowHandle(child=brand))
     sidebar = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
@@ -2080,17 +2095,22 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     for name in NAVIGATION:
         row = Gtk.ListBoxRow()
         row.add_css_class("ming-store-navigation-row")
-        line = Gtk.Box(spacing=14)
-        line.append(art(nav_icons[name], 20))
+        line = Gtk.Box(spacing=12)
+        line.append(art(nav_icons[name], 18))
         line.append(Gtk.Label(label=NAVIGATION_LABELS[name], xalign=0, hexpand=True))
         if name == "downloads":
             count_label = text("", "store-kicker", visible=False)
             line.append(count_label)
-            row.set_header(text("管理", "manager"))
         row.set_child(line)
         row.page_name = name
         sidebar.append(row)
         nav[name] = row
+
+    def section_header(row, _previous):
+        if row.page_name == "downloads" and row.get_header() is None:
+            row.set_header(text("管理", "manager"))
+
+    sidebar.set_header_func(section_header)
     side.append(Gtk.ScrolledWindow(child=sidebar, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER))
     settings_box = Gtk.Box(spacing=14)
     settings_box.append(art("settings", 20))
@@ -2118,9 +2138,15 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     following = icon_button("chevron-right", "前进")
     header.pack_start(previous)
     header.pack_start(following)
-    search = Gtk.SearchEntry(placeholder_text="搜索应用和游戏　　Ctrl + K", width_request=290)
+    search_frame = Gtk.Box(width_request=300, valign=Gtk.Align.CENTER, css_classes=["search-field"])
+    search = Gtk.SearchEntry(placeholder_text="搜索应用和游戏", hexpand=True)
+    search.set_width_chars(1)
+    search_frame.append(search)
+    key_hint = text("Ctrl + K", "search-key")
+    search_frame.append(key_hint)
+    search.connect("notify::text", lambda entry, *_: key_hint.set_visible(not entry.get_text()))
     search.set_text(initial_query)
-    header.pack_start(search)
+    header.pack_start(search_frame)
     header.set_title_widget(Gtk.Box())
     downloads = icon_button("download", "下载管理")
     header.pack_end(downloads)
@@ -2158,11 +2184,14 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     breakpoint = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 840px"))
     breakpoint.add_setter(split, "collapsed", True)
     breakpoint.add_setter(fold, "visible", True)
+    breakpoint.add_setter(search_frame, "width-request", 210)
     window.add_breakpoint(breakpoint)
     grid_breakpoint = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 680px"))
     grid_breakpoint.add_setter(results, "min-children-per-line", 1)
     grid_breakpoint.add_setter(results, "max-children-per-line", 2)
-    grid_breakpoint.add_setter(search, "width-request", 120)
+    grid_breakpoint.add_setter(split, "collapsed", True)
+    grid_breakpoint.add_setter(fold, "visible", True)
+    grid_breakpoint.add_setter(search_frame, "width-request", 120)
     window.add_breakpoint(grid_breakpoint)
 
     def clear_results():
@@ -2667,22 +2696,31 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                    "、".join(item.get("categories") or []) or SOURCES.get(item.get("source_id"), ""))
 
     def app_icon(item):
+        if item.get("app_id") in ("ming-browser", "ming-calculator", "ming-recorder", "papyrus"):
+            return art(STORE_COPY[item["app_id"]][0], 48)
         installed = item.get("_installed_state", {}).get("installed")
         entry = desktop_entry(item) if installed else None
         if entry and entry.get_icon():
-            return Gtk.Image(gicon=entry.get_icon(), pixel_size=53)
+            return Gtk.Image(gicon=entry.get_icon(), pixel_size=48, valign=Gtk.Align.CENTER)
         name = app_icon_name(item)
         theme = Gtk.IconTheme.get_for_display(window.get_display())
         if name != "application-x-executable" and theme.has_icon(name):
-            return Gtk.Image(icon_name=name, pixel_size=53)
-        return art(STORE_COPY.get(item.get("app_id"), ("tools", ""))[0], 53)
+            return Gtk.Image(icon_name=name, pixel_size=48, valign=Gtk.Align.CENTER)
+        return art(STORE_COPY.get(item.get("app_id"), ("tools", ""))[0], 48)
 
-    def heading(title_text, more=None):
+    def heading(title_text, more=None, lightweight=False):
         line = Gtk.Box(spacing=12)
         line.add_css_class("store-heading-row")
-        line.append(text(title_text, "store-heading", hexpand=True, wrap=True))
+        line.append(text(title_text, "store-heading", hexpand=not lightweight, wrap=True))
+        if lightweight:
+            hint = text("为低内存电脑推荐", "store-hint", hexpand=True, ellipsize=Pango.EllipsizeMode.END)
+            hint.set_tooltip_text("优先展示轻量工具。安装前可在详情中检查依赖和磁盘空间。")
+            line.append(hint)
         if more:
-            button = Gtk.Button(label="查看全部")
+            more_label = Gtk.Box(spacing=6)
+            more_label.append(Gtk.Label(label="查看全部"))
+            more_label.append(art("chevron-right", 14))
+            button = Gtk.Button(child=more_label)
             button.add_css_class("flat")
             button.add_css_class("store-more")
             button.connect("clicked", lambda _button: more())
@@ -2701,7 +2739,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
                             valign=Gtk.Align.CENTER, hexpand=True)
             words.append(text(item["name"], "store-title", max_width_chars=16, ellipsize=Pango.EllipsizeMode.END))
-            words.append(text(summary(item), "store-summary", max_width_chars=18, ellipsize=Pango.EllipsizeMode.END))
+            words.append(text(summary(item), "store-summary", max_width_chars=15, ellipsize=Pango.EllipsizeMode.END))
             body.append(words)
             detail = Gtk.Button(child=body, hexpand=True, tooltip_text=item["name"] + " · " + summary(item))
             detail.add_css_class("flat")
@@ -2763,6 +2801,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                   or "办公" in (item.get("categories") or [])]
         if office:
             hero = Gtk.Box()
+            hero.set_overflow(Gtk.Overflow.HIDDEN)
             hero.add_css_class("store-hero")
             copy = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7,
                            valign=Gtk.Align.CENTER, hexpand=True)
@@ -2787,8 +2826,6 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             page.append(hero)
         used = set()
         low = _low_memory()
-        if low:
-            add_message("为低内存电脑推荐", "优先展示轻量工具。安装前可在详情中检查依赖和磁盘空间。")
         for caption, keys in (sorted(DISCOVERY, key=lambda pair: pair[0] != "轻量好用") if low else DISCOVERY):
             selected = [lookup[key] for key in keys if key in lookup]
             if caption == "轻量好用" and low:
@@ -2797,7 +2834,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             if not visible:
                 continue
             used.update(item["app_id"] for item in visible)
-            heading(caption, lambda name=caption, entries=selected: collection(name, entries))
+            heading(caption, lambda name=caption, entries=selected: collection(name, entries),
+                    lightweight=low and caption == "轻量好用")
             shortcuts(visible)
         heading("浏览软件目录")
         all_apps = Gtk.Button(label="查看所有应用与游戏", halign=Gtk.Align.START)

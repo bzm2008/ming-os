@@ -79,9 +79,9 @@ def identity(vm):
     build = json.loads((vm.out/'build.json').read_bytes())
     sha = os.environ.get('CANDIDATE_SHA', '')
     require(re.fullmatch('[a-f0-9]{40}', sha) and build['source_commit'] == sha
-            and build['version'] == '27.0.0-beta.1' and build['profile'] == 'vm-test'
+            and build['version'] == '27.0.0-beta.2' and build['profile'] == 'vm-test'
             and build['release_eligible'] is False and build['architecture'] == 'amd64'
-            and re.fullmatch('2700-beta1-'+sha[:12]+r'-[0-9]{8}T[0-9]{6}Z', build['build_id']),
+            and re.fullmatch('2700-beta2-'+sha[:12]+r'-[0-9]{8}T[0-9]{6}Z', build['build_id']),
             'unexpected update lab build')
     return build
 

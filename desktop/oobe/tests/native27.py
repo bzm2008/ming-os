@@ -47,11 +47,11 @@ def check(method):
             time.sleep(.55)
             width, height = map(int, xdo("getdisplaygeometry").split())
             compact = width < 1200 or height < 800
-            w = min(1120, width - (64 if compact else 80))
-            h = min(670, height - 54)
+            w = min(996, width - (64 if compact else 80))
+            h = min(596, height - 54)
             right = (width - w) // 2 + (round(.48 * w) if width >= 900 else 0)
-            x = right + (34 if compact else 57) + 42
-            y = (height + h) // 2 - (98 if compact else 122)
+            x = right + (34 if compact else 50) + 42
+            y = (height + h) // 2 - (93 if compact else 107)
             if method == "click":
                 capture("welcome")
                 xdo("mousemove", x, y, "click", 1)

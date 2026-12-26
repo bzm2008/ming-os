@@ -1,7 +1,7 @@
-"""Independently verify the exported Ming 27 Beta 1 media and four VM runs.
+"""Independently verify the exported Ming 27 Beta 2 media and four VM runs.
 
 Python 3.11+ standard library only. Keep metrics.py next to this script.
-Use --supplemental PATH to require all Beta 1 supplemental VM proofs.
+Use --supplemental PATH to require all Beta 2 supplemental VM proofs.
 """
 import argparse
 import hashlib
@@ -16,7 +16,7 @@ from pathlib import Path
 # in this evidence pack, including when the verifier is embedded in tests.
 evaluate_idle=runpy.run_path(str(Path(__file__).with_name("metrics.py")))["report"]
 
-TARGETS = set("care monitor backup migrate reader share calculator checksum updates compat "
+TARGETS = set("care monitor backup migrate reader share ime calculator checksum updates compat "
               "feedback mediaassist notes calendar photos video archive print".split())
 
 
@@ -75,14 +75,14 @@ def check_action(folder, action, previous):
 
 def verify_media(media):
     receipt = read(media / "build.json")
-    iso = media/"ming-os-27.0.0-beta.1-amd64.iso"
+    iso = media/"ming-os-27.0.0-beta.2-amd64.iso"
     with iso.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    require(receipt["version"] == "27.0.0-beta.1" and receipt["profile"] == "vm-test"
+    require(receipt["version"] == "27.0.0-beta.2" and receipt["profile"] == "vm-test"
             and receipt["release_eligible"] is False and receipt["iso_sha256"] == digest
             and receipt["iso_size"] == iso.stat().st_size and receipt["architecture"]=="amd64"
             and re.fullmatch("[0-9a-f]{40}",receipt["source_commit"])
-            and re.fullmatch("2700-beta1-"+receipt["source_commit"][:12]+r"-[0-9]{8}T[0-9]{6}Z",
+            and re.fullmatch("2700-beta2-"+receipt["source_commit"][:12]+r"-[0-9]{8}T[0-9]{6}Z",
                              receipt["build_id"]), "media identity")
     require((media / "SHA256SUMS").read_text().split() == [digest, iso.name], "checksum file")
     package = read(media / "package-check.json")

@@ -43,8 +43,8 @@ PROGRESS_RELPATH = ".local/state/ming/oobe-progress.json"
 OS_RELEASE_PATH = "/etc/os-release"
 
 #: 窗口尺寸。OOBE 是"第一次开机就要看懂"的界面，给足空间。
-WINDOW_WIDTH = 1120
-WINDOW_HEIGHT = 670
+WINDOW_WIDTH = 996
+WINDOW_HEIGHT = 596
 ART = pathlib.Path(__file__).resolve().with_name("oobe-art27")
 WALLPAPER = pathlib.Path("/usr/share/backgrounds/ming/terrace.png")
 
@@ -363,16 +363,16 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
             landscape.set_visible(geo.width >= 900)
             brand = Gtk.Box(spacing=13, halign=Gtk.Align.START)
             brand.add_css_class("brand")
-            brand.append(picture("app-mark", 46))
+            brand.append(picture("app-mark", 41))
             brand.append(label("Ming OS　27"))
             landscape.append(brand)
             card.append(landscape)
             right = column()
             right.set_hexpand(True)
-            right.set_margin_start(34 if compact else 57)
-            right.set_margin_end(34 if compact else 57)
-            right.set_margin_top(40 if compact else 60)
-            right.set_margin_bottom(24 if compact else 35)
+            right.set_margin_start(34 if compact else 50)
+            right.set_margin_end(34 if compact else 50)
+            right.set_margin_top(42 if compact else 54)
+            right.set_margin_bottom(24 if compact else 30)
             card.append(right)
             header = Gtk.Box(spacing=7)
             header.append(label("初次设置", "stage-title"))
@@ -412,7 +412,7 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
             self.set_default_widget(self._next_button)
             links = Gtk.Box(spacing=8)
             links.add_css_class("links")
-            links.set_margin_top(20 if compact else 33)
+            links.set_margin_top(18 if compact else 26)
             for name, title, step in (("accessibility", "辅助功能", model.STEP_CARE),
                                       ("languages", "简体中文", model.STEP_LANGUAGE)):
                 link = Gtk.Box(spacing=7)
@@ -465,11 +465,11 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
                     ("palette", "选择桌面外观", "选择主题，也可以开启关怀模式。", model.STEP_THEME),
                     ("folders", "认识「我的存储」", "了解本机文件和外接设备的位置。", model.STEP_ACCOUNT))):
                 row = Gtk.Box(spacing=16)
-                art = picture(name, 23)
+                art = picture(name, 21)
                 art.add_css_class("tile")
                 row.append(art)
                 details = column(4)
-                details.append(label(title))
+                details.append(label(title, "preview-title"))
                 details.append(label(note, "description"))
                 row.append(details)
                 btn = Gtk.Button(child=row)

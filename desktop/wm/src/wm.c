@@ -1922,8 +1922,7 @@ static void titlebar_redraw(ming_wm_t *wm, ming_client_t *cl)
  * 保留本注释而不是留一个死函数：死函数会被 -Werror=unused-function 拦下，
  * 而注释能解释"为什么这里少了一个函数"。 */
 
-/* 焦点变化后重画**所有**标题栏：焦点/非焦点用不同文字颜色，
- * 只重画新的焦点窗口会留下旧窗口的"看起来还是焦点"的假象。 */
+/* 接管窗口、布局重算与全屏状态切换后刷新全部可见标题栏。 */
 static void titlebar_redraw_all(ming_wm_t *wm)
 {
     ming_client_t *it;
@@ -1970,8 +1969,7 @@ static void raise_window(ming_wm_t *wm, ming_client_t *cl)
 }
 
 /* 设焦点窗口：更新 wm->active、_NET_ACTIVE_WINDOW、_NET_WM_STATE_FOCUSED，
- * 按 ICCCM 4.1.7 决定"强设 input focus"还是"发 WM_TAKE_FOCUS"，最后重画所有
- * 标题栏（焦点色 ≠ 非焦点色，只重画新焦点窗口会留下旧窗口的假焦点外观）。
+ * 按 ICCCM 4.1.7 决定"强设 input focus"还是"发 WM_TAKE_FOCUS"，刷新新旧标题栏。
  *
  * 注意 CSD 窗口（frame == NONE）：它自己就是顶层，没有标题栏可重画，
  * 但**焦点语义完全一样**（点击它也要变成 active）。 */
@@ -2021,6 +2019,7 @@ static void focus_window(ming_wm_t *wm, ming_client_t *cl)
     if (ft.changed) {
         /* 先把焦点交给应用，随后只为新旧焦点查标题、重绘文字。 */
         xcb_flush(wm->c);
+        composite_focus_frame(cl && !cl->fullscreen ? cl->frame : XCB_NONE, wm->settings_path);
         for (it = wm->clients; it != NULL; it = it->next) {
             if (it->mapped && (it->win == previous || it->win == ft.active)) {
                 titlebar_redraw(wm, it);
@@ -2677,6 +2676,7 @@ static void fullscreen_enter(ming_wm_t *wm, ming_client_t *cl)
     /* 12) 焦点 + FULLSCREEN_GRACE（grace 由 mapped_at_ms 之后的 ping 判定跳过） */
     wm->active = cl->win;
     publish_active(wm);
+    composite_focus_frame(XCB_NONE, NULL);
     titlebar_redraw_all(wm);   /* 焦点颜色跟着变（全屏窗口无标题栏，其余要重画） */
     /* 契约 §8.2 步骤 9：全屏窗口跳过装饰 → 合成器切直接 blit 路径。
      * 全屏时 frame 与 client 同矩形（extents=0）。 */
@@ -2722,6 +2722,7 @@ static void fullscreen_leave(ming_wm_t *wm, ming_client_t *cl)
     }
     /* 契约 §8.4 步骤 8：恢复合成器装饰（回到 alpha 合成路径）。 */
     composite_notify_fullscreen(wm->fullscreen_refcount != 0u);
+    if (wm->active == cl->win) { composite_focus_frame(cl->frame, wm->settings_path); }
     printf("[ming-wm] fullscreen leave 0x%08x -> %dx%d+%d+%d refcount=%u\n",
            cl->win, cl->saved_geom.w, cl->saved_geom.h,
            cl->saved_geom.x, cl->saved_geom.y, wm->fullscreen_refcount);

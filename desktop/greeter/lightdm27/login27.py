@@ -158,9 +158,11 @@ class Login:
     def _login_card(self):
         box = column()
         self.stack.add_named(box, "login")
-        face = image("avatar", 105)
-        face.set_halign(Gtk.Align.CENTER)
+        # 保持头像和输入区的外部尺寸。边框在父容器，圆角同时裁掉图像四角。
+        face = Gtk.Box(halign=Gtk.Align.CENTER)
+        face.set_overflow(Gtk.Overflow.HIDDEN)
         face.add_css_class("face")
+        face.append(image("avatar", 105))
         box.append(face)
         self.name = short_label("Ming OS", "username")
         self.name.set_max_width_chars(11)

@@ -8,6 +8,7 @@ import time
 
 from PIL import Image, ImageOps
 
+from coordinates import layout, settings_origin
 from run import normal_power, signin
 from update_fixture import require
 from update_gui import center, color, ocr
@@ -35,14 +36,11 @@ def bounds(origin, left, top, right, bottom):
 
 
 def find_settings(vm):
-    vm.click(852, 746)
+    vm.click(*layout(vm).center(8))
     vm.wait('wifi-settings', '网络与蓝牙|显示与亮度|硬件与诊断|系统还原|声音与音频', 35, 1)
     time.sleep(.6)
     with Image.open(vm.capture('wifi-settings')) as im:
-        logo, n = color(im, (0, 0, 220, 140), (83, 108, 124), tolerance=0)
-        require(im.size == (1280, 800) and 675 <= n <= 920 and 31 <= logo[2]-logo[0] <= 35
-                and 31 <= logo[3]-logo[1] <= 35, 'unrecognized Settings window')
-        origin = logo[0]-22, logo[1]-21
+        origin = settings_origin(im)
     vm.click(origin[0]+102, origin[1]+269)
     return origin
 

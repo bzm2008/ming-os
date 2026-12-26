@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import time
 from PIL import Image
+from coordinates import layout
 
 # QEMU and OCR share a small runner. Do not let Tesseract starve the VM.
 os.environ['OMP_THREAD_LIMIT'] = '1'
@@ -220,7 +221,8 @@ def desktop_checks(vm, prefix=""):
     w,h=vm.size
     from paint import open_window
     open_window(vm,prefix+'files',74,65,'最近使用|新建文件夹|管理空间|所有文件')
-    vm.click(170,h-54)
+    plan=layout(vm)
+    vm.click(*plan.overview)
     time.sleep(1.3)
     vm.capture(prefix+'tasks')
     vm.key('esc')
@@ -234,14 +236,15 @@ def desktop_checks(vm, prefix=""):
     # Pinned application coordinates on the verified 1280x800 desktop.
     if (w,h) != (1280,800):
         raise RuntimeError('unexpected dock layout')
-    for app, x, pattern in [
-            ('recorder',713,'开始录屏|准备录制|屏幕录制|录屏文件夹|录制声音'),
-            ('papyrus',591,'新建文档|全部草稿|搜索草稿|草稿保存在|最近编辑'),
-            ('settings',852,'网络与蓝牙|显示与亮度|硬件与诊断|系统还原|声音与音频')]:
+    for app, index, pattern in [
+            ('recorder',6,'开始录屏|准备录制|屏幕录制|录屏文件夹|录制声音'),
+            ('papyrus',4,'新建文档|全部草稿|搜索草稿|草稿保存在|最近编辑'),
+            ('settings',8,'网络与蓝牙|显示与亮度|硬件与诊断|系统还原|声音与音频')]:
+        x,y=plan.center(index)
         if app=='settings':
-            open_window(vm,prefix+app,x,h-54,pattern)
+            open_window(vm,prefix+app,x,y,pattern)
         else:
-            vm.click(x,h-54)
+            vm.click(x,y)
             vm.wait(prefix+app,pattern,32,2)
         vm.key('alt+f4')
         time.sleep(1.6)
@@ -256,7 +259,7 @@ def desktop_checks(vm, prefix=""):
     vm.wait(prefix+'tea','与铭荼的对话|从一句话开始|定一个小目标|MingTea|新建对话|新对话|登录铭荼|了解铭荼|交给铭荼|今天.*先做点什么',55,3)
     vm.key('alt+f4')
     time.sleep(2)
-    vm.click(56,h-54)
+    vm.click(*layout(vm).start)
     vm.wait(prefix+'menu','常用应用|最近使用|全部应用|电源',15,1)
     vm.key('esc')
     time.sleep(1)
@@ -264,9 +267,9 @@ def desktop_checks(vm, prefix=""):
 
 def normal_power(vm,action):
     w,h=vm.size
-    vm.click(56,h-54)
+    vm.click(*layout(vm).start)
     vm.wait(action+'-start','常用应用|最近使用|全部应用|电源',15,1)
-    vm.click(520,h-141)
+    vm.click(*layout(vm).power)
     vm.wait(action+'-panel','电源与会话|保存正在编辑|请先保存',15,1)
     # Do not send a click before the initial read-only session probe has
     # enabled the panel. Never retry the confirmation or power action.

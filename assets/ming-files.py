@@ -133,7 +133,8 @@ if GTK_AVAILABLE:
     class MingFiles(Adw.ApplicationWindow):
         def __init__(self, application, initial_uri=None):
             super().__init__(application=application, title="Ming 文件")
-            self.set_default_size(1020, 680)
+            screen = self.get_display().get_monitors().get_item(0).get_geometry()
+            self.set_default_size(min(1010, screen.width - 64), min(668, screen.height - 124))
             self.set_size_request(620, 440)
             self.add_css_class("ming-window-surface")
             if os.environ.get("MING_LOW_RESOURCE") == "1":
@@ -182,7 +183,8 @@ if GTK_AVAILABLE:
 
         def _build_ui(self):
             self.toast_overlay = Adw.ToastOverlay()
-            self.split = Adw.NavigationSplitView(min_sidebar_width=155, max_sidebar_width=215)
+            self.split = Adw.NavigationSplitView(min_sidebar_width=155, max_sidebar_width=196,
+                                                 sidebar_width_fraction=.195)
             self.toast_overlay.set_child(self.split)
             self.set_content(self.toast_overlay)
 
@@ -190,9 +192,14 @@ if GTK_AVAILABLE:
             sidebar_box.add_css_class("ming-sidebar")
             sidebar_header = Adw.HeaderBar()
             brand = Gtk.Box(spacing=10)
-            brand.append(Gtk.Image(icon_name="folder", pixel_size=30))
+            mark = Path("/usr/lib/ming-os/ming_shell/art27/app-files.svg")
+            folder = Gtk.Image.new_from_file(str(mark)) if mark.is_file() else Gtk.Image(icon_name="folder")
+            folder.set_pixel_size(30)
+            folder.set_valign(Gtk.Align.CENTER)
+            brand.append(folder)
             brand.append(Gtk.Label(label="Ming 文件", css_classes=["title-3"]))
-            sidebar_header.set_title_widget(brand)
+            sidebar_header.set_title_widget(Gtk.Box())
+            sidebar_header.pack_start(brand)
             sidebar_box.append(sidebar_header)
             self.sidebar = Gtk.ListBox()
             self.sidebar.set_selection_mode(Gtk.SelectionMode.SINGLE)
@@ -203,6 +210,11 @@ if GTK_AVAILABLE:
             sidebar_scroll.set_child(self.sidebar)
             sidebar_scroll.set_vexpand(True)
             sidebar_box.append(sidebar_scroll)
+            self.trash_list = Gtk.ListBox(css_classes=["navigation-sidebar", "trash-list"])
+            self.trash_list.append(self._sidebar_row(
+                LOCATION_NAMES["Trash"], "user-trash-symbolic", MODEL.TRASH_URI))
+            self.trash_list.connect("row-activated", self._on_sidebar_activated)
+            sidebar_box.append(self.trash_list)
             self.split.set_sidebar(
                 Adw.NavigationPage(title="位置", child=sidebar_box)
             )
@@ -231,11 +243,22 @@ if GTK_AVAILABLE:
             self.search.set_tooltip_text("搜索当前位置及子文件夹中的文件名（Ctrl+F）")
             self.search.update_property([Gtk.AccessibleProperty.LABEL], ["搜索文件名"])
             self.search.set_hexpand(True)
-            self.search.set_max_width_chars(34)
+            self.search.set_width_chars(1)
+            self.search.set_max_width_chars(28)
             self.search.connect("activate", lambda entry: self._begin_search(entry.get_text()))
             self.search.connect("stop-search", lambda _entry: self._clear_search())
             self.search.connect("notify::text", self._on_search_text_changed)
-            header.set_title_widget(self.search)
+            field = Gtk.Box(width_request=300, valign=Gtk.Align.CENTER, css_classes=["search-field"])
+            field.append(self.search)
+            key_hint = Gtk.Label(label="Ctrl + F", css_classes=["search-key"])
+            field.append(key_hint)
+            self.search.connect("notify::text", lambda entry, *_: key_hint.set_visible(not entry.get_text()))
+            header.pack_start(field)
+            header.set_title_widget(Gtk.Box())
+            small = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 880px"))
+            small.add_setter(field, "width-request", 154)
+            small.add_setter(key_hint, "visible", False)
+            self.add_breakpoint(small)
 
             self.list_toggle = Gtk.ToggleButton(icon_name="view-list-symbolic")
             self.list_toggle.set_tooltip_text("列表视图")
@@ -652,7 +675,6 @@ if GTK_AVAILABLE:
                         )
                     )
 
-            self.sidebar.append(self._sidebar_row(LOCATION_NAMES["Trash"], "user-trash-symbolic", MODEL.TRASH_URI))
             self._sync_sidebar_selection()
 
         @staticmethod
@@ -664,12 +686,16 @@ if GTK_AVAILABLE:
 
         def _section(self, text):
             header = Gtk.ListBoxRow(selectable=False, activatable=False)
-            header.set_child(Gtk.Label(label=text, xalign=0, css_classes=["dim-label", "caption"],
-                                       margin_start=14, margin_top=13, margin_bottom=4))
+            header.set_child(Gtk.Label(label=text, xalign=0, css_classes=["side-section"],
+                                       margin_start=14, margin_top=17, margin_bottom=5))
             self.sidebar.append(header)
             return header
 
         def _sync_sidebar_selection(self):
+            if self.has_location and self.model.current_uri == MODEL.TRASH_URI:
+                self.trash_list.select_row(self.trash_list.get_row_at_index(0))
+            else:
+                self.trash_list.unselect_all()
             row = self.sidebar.get_first_child()
             selected = None
             while row:
@@ -690,8 +716,8 @@ if GTK_AVAILABLE:
             box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
             box.set_margin_start(12)
             box.set_margin_end(8)
-            box.set_margin_top(8)
-            box.set_margin_bottom(8)
+            box.set_margin_top(9)
+            box.set_margin_bottom(9)
             box.append(Gtk.Image.new_from_icon_name(icon))
             label = Gtk.Label(label=name, xalign=0, ellipsize=3)
             label.set_hexpand(True)
@@ -957,7 +983,7 @@ if GTK_AVAILABLE:
         def _render_storage(self, items):
             snapshot = self.model.snapshot
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=15,
-                           margin_start=26, margin_end=26, margin_top=10, margin_bottom=20)
+                           margin_start=30, margin_end=30, margin_top=9, margin_bottom=18)
             self.home_page.set_child(page)
             heading = Gtk.Box(spacing=8)
             heading.append(Gtk.Label(label="我的存储", xalign=0, hexpand=True, css_classes=["title-1"]))
@@ -991,12 +1017,16 @@ if GTK_AVAILABLE:
             recent = Gtk.Box()
             title = "最近修改" if items and snapshot.modified_fallback else "最近使用"
             recent.append(Gtk.Label(label=title, xalign=0, hexpand=True, css_classes=["title-3"]))
-            see_all = Gtk.Button(label="查看全部  ›", css_classes=["flat", "storage-link"])
+            see_all = self._storage_link("查看全部")
             see_all.connect("clicked", lambda *_: self.navigate(STORAGE.RECENT))
             recent.append(see_all)
             page.append(recent)
             if not items:
-                page.append(Gtk.Label(label="暂无最近文件", margin_top=20, css_classes=["dim-label"]))
+                empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
+                                margin_top=16, css_classes=["empty-recent"])
+                empty.append(Gtk.Image(icon_name="document-open-recent-symbolic", pixel_size=30))
+                empty.append(Gtk.Label(label="暂无最近文件"))
+                page.append(empty)
                 return
             grid = Gtk.Grid(column_spacing=12, row_spacing=3)
             page.append(grid)
@@ -1037,6 +1067,13 @@ if GTK_AVAILABLE:
                 menu.connect("clicked", lambda button: self._show_item_menu(button, 10, 20))
                 grid.attach(menu, 4, y, 1, 1)
 
+        @staticmethod
+        def _storage_link(title):
+            row = Gtk.Box(spacing=7)
+            row.append(Gtk.Label(label=title))
+            row.append(Gtk.Image(icon_name="go-next-symbolic", pixel_size=14))
+            return Gtk.Button(child=row, css_classes=["flat", "storage-link"])
+
         def _space_card(self, snapshot):
             inventory = snapshot.inventory
             card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
@@ -1056,7 +1093,7 @@ if GTK_AVAILABLE:
                 warnings.append("未识别到独立的内置数据空间。系统和外接设备容量未计入。")
             else:
                 line.append(Gtk.Label(label="暂时无法读取存储空间", xalign=0, hexpand=True, wrap=True))
-            manage = Gtk.Button(label="管理空间  ›", css_classes=["flat", "storage-link"])
+            manage = self._storage_link("管理空间")
             manage.connect("clicked", lambda *_: self._manage_space(snapshot))
             line.append(manage)
             if total:
@@ -1247,7 +1284,7 @@ if GTK_AVAILABLE:
             self.home_page.set_visible(self.on_home)
             for widget in (self.summary_bar, self.location_bar, self.up_button, self.list_toggle, self.grid_toggle):
                 widget.set_visible(not self.on_home)
-            self.search.props.placeholder_text = ("搜索我的存储   Ctrl + F" if uri in (STORAGE.HOME, STORAGE.ALL)
+            self.search.props.placeholder_text = ("搜索我的存储" if uri in (STORAGE.HOME, STORAGE.ALL)
                                                   else "搜索文件名，按回车")
             writable = self._write_uri() is not None
             self.new_folder_button.set_sensitive(writable)
@@ -1823,6 +1860,17 @@ if GTK_AVAILABLE:
                 value /= 1024
 
     FILES_CSS = """
+    window.ming-window-surface:not(.maximized):not(.fullscreen) { border-radius: 20px; }
+    .ming-window-surface .ming-content headerbar,
+    .ming-window-surface .ming-sidebar headerbar {
+        padding: 9px 16px; border: none; box-shadow: none;
+    }
+    .ming-window-surface .ming-sidebar .navigation-sidebar { padding: 6px 12px; }
+    .ming-window-surface .ming-sidebar .navigation-sidebar row { border-radius: 11px; }
+    .ming-window-surface .ming-sidebar .trash-list { padding-bottom: 17px; }
+    .ming-window-surface .ming-sidebar .side-section { font-size: 12px; }
+    .ming-window-surface .search-field { min-height: 36px; }
+    .ming-window-surface .search-key { font-size: 12px; margin: 0 12px 0 4px; }
     window.ming-window-surface .ming-location-bar {
         padding: 3px 8px 3px 0;
         border-bottom: 1px solid alpha(currentColor, .16);
@@ -1834,7 +1882,9 @@ if GTK_AVAILABLE:
         padding: 10px 14px;
         border-top: 1px solid alpha(currentColor, .16);
     }
-    window.ming-window-surface.ming-sage .ming-sidebar { background-color: #e8f2ec; color: #18382f; }
+    window.ming-window-surface.ming-sage .ming-sidebar {
+        background: linear-gradient(145deg, #ecf6f2, #f0f4f2); color: #18382f; font-size: 14px;
+    }
     window.ming-window-surface.ming-sage .ming-sidebar headerbar,
     window.ming-window-surface.ming-sage .ming-sidebar list { background-color: transparent; color: #18382f; }
     window.ming-window-surface.ming-sage .ming-location-bar,
@@ -1844,14 +1894,18 @@ if GTK_AVAILABLE:
     window.ming-window-surface.ming-sage .ming-current-crumb:hover,
     window.ming-window-surface.ming-sage .ming-empty-action:hover { background-color: #d7ebe0; }
     window.ming-window-surface.ming-sage button:focus-visible,
-    window.ming-window-surface.ming-sage searchentry:focus-within {
+    window.ming-window-surface.ming-sage .search-field:focus-within {
         outline: 2px solid #17664f;
         outline-offset: -2px;
     }
     .ming-sage .ming-content, .ming-sage .ming-content headerbar { background: white; color: #1e3836; }
-    window.ming-sage .ming-sidebar { background: #edf6f3; }
+    .ming-sage .side-section, .ming-sage .search-key, .ming-sage .empty-recent { color: #536e66; }
+    .ming-sage windowcontrols button image { background: transparent; }
     .ming-sage .ming-sidebar row:selected { background: #cbeae0; color: #006852; font-weight: bold; }
-    .ming-sage .ming-content searchentry { background: #f0f5f4; border-radius: 12px; }
+    .ming-sage .ming-content .search-field { background: #eff5f3; border-radius: 12px; }
+    .ming-sage .ming-content .search-field entry {
+        background: transparent; border: none; box-shadow: none; outline: none; color: #193a33;
+    }
     .ming-content .storage-card { padding: 16px 20px; border-radius: 17px; background: alpha(currentColor,.07); }
     .ming-sage .storage-card { background: linear-gradient(to right, #e3f3ed, #f2f8f6); }
     .ming-sage .storage-link { color: #006e56; }

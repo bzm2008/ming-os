@@ -33,15 +33,20 @@ def exercise(vm):
     # this ISO. Exclude the blinking cursor and the surrounding clock.
     with Image.open(vm.capture('input-result')) as frame:
         im=frame.convert('RGB')
-    def matches(rect, text, reference):
+    from coordinates import box
+    def matches(rect, text, reference, origin):
+        rect=box(origin,rect)
         digest=hashlib.sha256(im.crop(rect).tobytes()).hexdigest()
         return digest==reference or text in ocr(im,rect,'chi_sim',7,5)
-    require(matches((65,62,101,96),'网络',
-                    'c8b6a9e1d405c2f58711318ff44407fbbc6b061b4828ca6b5abd64e2d15eadf5'),
-            'expected a committed Chinese search')
-    require(matches((80,183,163,209),'网络与蓝牙',
-                    '8e838e4acc69c94b8b33e0f07a6289c9e87292825f686e257f3425c88ea565d5'),
-            'expected network settings as top result')
+    # Test the translated regions of the two legitimate placements using
+    # one common origin. Do not accept a matching term elsewhere in the screen.
+    def committed(origin):
+        return (matches((65,62,101,96),'网络',
+                  'c8b6a9e1d405c2f58711318ff44407fbbc6b061b4828ca6b5abd64e2d15eadf5',origin)
+                and matches((80,183,163,209),'网络与蓝牙',
+                  '8e838e4acc69c94b8b33e0f07a6289c9e87292825f686e257f3425c88ea565d5',origin))
+    require(any(committed(pos) for pos in ((0,0),(292,99),(292,137))),
+            'missing Chinese query or network settings top result')
     vm.key('ret')
     vm.wait('input-settings', '管理已保存的网络|修复无线网络|重新扫描|打开蓝牙设备|无线网络开关|无线网络不可用', 28,1)
     vm.key('alt+f4')

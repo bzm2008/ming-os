@@ -9,6 +9,7 @@ import time
 
 from PIL import Image, ImageChops, ImageStat
 
+from coordinates import layout
 from run import normal_power
 from update_fixture import identity, require
 from update_gui import color
@@ -193,7 +194,7 @@ def fullscreen(vm):
     # Leave the pointer within the overlay's vertical band, away from the
     # bottom activation edge and any button. This defeats the 800 ms automatic
     # dismissal, so the Esc check cannot pass by simply waiting it out.
-    move(vm, 211, 747)
+    move(vm, 211, 754)
     home = '搜索网页|常用网站|输入关键词|Scallion|起始页|个人收藏'
     vm.wait(PREFIX+'browser', home, 55, 2)
     time.sleep(2)
@@ -271,9 +272,9 @@ def empty_lock(im):
 
 
 def lock_unlock(vm, secret, label=''):
-    vm.click(56, 746)
+    vm.click(*layout(vm).start)
     vm.wait(PREFIX+label+'menu', '常用应用|最近使用|全部应用|电源', 15, 1)
-    vm.click(520, 659)
+    vm.click(*layout(vm).power)
     vm.wait(PREFIX+label+'power', '电源与会话|保存正在编辑|请先保存', 15, 1)
     observe(vm, label+'lock-action', lambda im: (
         color(im, (342, 400, 386, 450), (49, 128, 111), 4)[1] > 40

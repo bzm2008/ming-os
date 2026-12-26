@@ -216,26 +216,31 @@ def submit(draft, *, confirmed=False, transport=post_report):
 
 
 CSS = """
-window.feedback27 { background: #ffffff; color: #1c3633; font-size: 15px; font-family: "Noto Sans CJK SC", sans-serif; }
-.feedback27 headerbar { background: #ffffff; border-bottom: 1px solid #dde9e4; padding: 10px 23px; }
-.feedback27 .brand { font-size: 20px; font-weight: bold; }
-.feedback27 .brand-icon { background: #e5f3ee; color: #08735b; border-radius: 10px; padding: 9px; }
-.feedback27 .sheet { padding: 22px 35px 30px; }
-.feedback27 .page-title { font-size: 28px; font-weight: bold; }
-.feedback27 .section-title { font-size: 16px; font-weight: bold; }
-.feedback27 .soft { color: #58726b; font-size: 14px; }
-.feedback27 .warn { color: #8b4b11; background: #fff3e1; border-radius: 16px; padding: 15px 20px; }
+window.feedback27 { background: #ffffff; color: #1c3633; font-size: 14px; font-family: "Noto Sans CJK SC", sans-serif; }
+window.feedback27:not(.maximized):not(.fullscreen) { border-radius: 20px; }
+.feedback27 headerbar { background: #ffffff; border-bottom: 1px solid #dde9e4; padding: 7px 21px; }
+.feedback27 windowcontrols button image { background: transparent; }
+.feedback27 .brand { font-size: 18px; font-weight: bold; }
+.feedback27 .brand-icon { background: #e5f3ee; color: #08735b; border-radius: 11px; padding: 8px; }
+.feedback27 .sheet { padding: 19px 31px 16px; }
+.feedback27 .page-title { font-size: 25px; font-weight: bold; }
+.feedback27 .section-title { font-size: 15px; font-weight: bold; }
+.feedback27 .soft { color: #506b64; font-size: 13px; }
+.feedback27 .warn { color: #8b4b11; background: #fff3e1; border-radius: 15px; padding: 12px 18px; }
 .feedback27 .warn button { color: #8b4b11; }
-.feedback27 .preview { background: #f1f7f5; border-radius: 17px; padding: 19px 23px; }
+.feedback27 .preview { background: #f1f7f5; border-radius: 16px; padding: 17px 20px; }
 .feedback27 .preview separator { background: #d8e7e1; }
 .feedback27 .editor, .feedback27 dropdown > button {
-    background: white; color: #1c3633; border: 1px solid #c8dcd5; border-radius: 12px; padding: 10px 14px;
+    background: white; color: #1c3633; border: 1px solid #c8dcd5; border-radius: 11px; padding: 9px 13px;
 }
-.feedback27 .editor:focus-within { border-color: #08745b; }
+.feedback27 .editor:focus-within, .feedback27 dropdown:focus-within > button {
+    border-color: #08745b; box-shadow: 0 0 0 3px rgba(8,116,91,.1);
+}
 .feedback27 textview, .feedback27 textview text { color: #1c3633; background: white; }
 .feedback27 .action { color: #08745b; }
-.feedback27 .footer { border-top: 1px solid #dce8e3; padding-top: 18px; }
-.feedback27 .primary, .feedback27 .secondary { border-radius: 12px; padding: 10px 19px; font-weight: bold; }
+.feedback27 .bottom-actions { background: white; padding: 0 31px 24px; }
+.feedback27 .footer { border-top: 1px solid #dce8e3; padding-top: 16px; }
+.feedback27 .primary, .feedback27 .secondary { border-radius: 12px; padding: 8px 18px; font-weight: bold; }
 .feedback27 .primary { background: #08745b; color: white; }
 .feedback27 .primary:disabled { background: #e6f0ec; color: #4f6f65; opacity: 1; }
 .feedback27 .secondary { color: #24453d; background: white; border: 1px solid #c8dbd4; }
@@ -253,7 +258,8 @@ def build_window(application, issue="manual", drafts=None, transport=None):
     draft = new_draft(issue)
     busy = False
     window = Adw.ApplicationWindow(application=application, title="错误反馈中心")
-    window.set_default_size(1024, 696)
+    screen = window.get_display().get_monitors().get_item(0).get_geometry()
+    window.set_default_size(min(912, screen.width - 64), min(620, screen.height - 124))
     window.add_css_class("feedback27")
     style = Gtk.CssProvider()
     style.load_from_data(CSS.encode())
@@ -291,6 +297,7 @@ def build_window(application, issue="manual", drafts=None, transport=None):
 
     toolbar = Adw.ToolbarView()
     toolbar.set_top_bar_style(Adw.ToolbarStyle.FLAT)
+    toolbar.set_bottom_bar_style(Adw.ToolbarStyle.FLAT)
     header = Adw.HeaderBar()
     header.set_title_widget(Gtk.Box())
     symbol = image("dialog-information-symbolic", 21)
@@ -298,7 +305,7 @@ def build_window(application, issue="manual", drafts=None, transport=None):
     header.pack_start(symbol)
     header.pack_start(label("错误反馈中心", "brand"))
     toolbar.add_top_bar(header)
-    body = box(True, 19)
+    body = box(True, 16)
     body.add_css_class("sheet")
     toolbar.set_content(Gtk.ScrolledWindow(child=body, hscrollbar_policy=Gtk.PolicyType.NEVER))
     window.set_content(toolbar)
@@ -331,7 +338,7 @@ def build_window(application, issue="manual", drafts=None, transport=None):
     choices.set_selected(CODES.index(issue))
     left.append(choices)
     title = box()
-    title.set_margin_top(9)
+    title.set_margin_top(5)
     title.append(label("当时发生了什么？", "section-title", hexpand=True))
     title.append(label("备注仅保存在本机", "soft"))
     left.append(title)
@@ -339,14 +346,14 @@ def build_window(application, issue="manual", drafts=None, transport=None):
     editor.add_css_class("editor")
     notes = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, accepts_tab=False, pixels_below_lines=4)
     buffer = notes.get_buffer()
-    editor.append(Gtk.ScrolledWindow(child=notes, min_content_height=85,
+    editor.append(Gtk.ScrolledWindow(child=notes, min_content_height=70,
                                      hscrollbar_policy=Gtk.PolicyType.NEVER))
     counter = label("", "soft", halign=Gtk.Align.END)
     editor.append(counter)
     left.append(editor)
     left.append(label("请勿填写密码、姓名或联系方式。截图和日志不会上传。", "soft", wrap=True))
     columns.append(left)
-    preview = box(True, 15, hexpand=True)
+    preview = box(True, 12, hexpand=True)
     preview.add_css_class("preview")
     columns.append(preview)
     preview_title = box()
@@ -354,7 +361,7 @@ def build_window(application, issue="manual", drafts=None, transport=None):
     preview_title.append(label("报告预览", "section-title", hexpand=True))
     preview_title.append(label("发送前可检查", "soft"))
     preview.append(preview_title)
-    grid = Gtk.Grid(column_spacing=22, row_spacing=16, vexpand=True)
+    grid = Gtk.Grid(column_spacing=20, row_spacing=12, vexpand=True)
     fields = []
     for index, field in enumerate(("系统版本", "故障模块", "错误码", "记录时间", "问题步骤")):
         grid.attach(label(field, "soft"), 0, index, 1, 1)
@@ -370,7 +377,9 @@ def build_window(application, issue="manual", drafts=None, transport=None):
     consent.append(view)
     preview.append(consent)
     result = label("", "result", visible=False, selectable=True, wrap=True)
-    body.append(result)
+    actions_area = box(True, 8)
+    actions_area.add_css_class("bottom-actions")
+    actions_area.append(result)
     footer = box(spacing=12)
     footer.add_css_class("footer")
     footer.append(image("security-high-symbolic"))
@@ -381,7 +390,8 @@ def build_window(application, issue="manual", drafts=None, transport=None):
     send.set_sensitive(enabled)
     footer.append(save)
     footer.append(send)
-    body.append(footer)
+    actions_area.append(footer)
+    toolbar.add_bottom_bar(actions_area)
     small = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 795px"))
     small.add_setter(columns, "orientation", Gtk.Orientation.VERTICAL)
     small.add_setter(columns, "homogeneous", False)
