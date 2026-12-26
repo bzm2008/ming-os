@@ -52,7 +52,8 @@ def collect(vm, summary):
         require(hashlib.sha256(g.read_file(PROGRAM)).hexdigest() == summary['observer_sha256'],
                 'guest program changed')
         report = json.loads(g.read_file(path))
-    require(type(report) is dict and set(report) == {'samples', 'mode_1024', 'restored', 'stage', 'error', 'line'}
+    require(type(report) is dict and set(report) == {'samples', 'mode_1024', 'restored', 'stage', 'error', 'line','portal'}
+            and report['portal'] in (None,dict(responded=True, active=True, override=True, stop_usec=5000000))
             and report['stage'] in guest.STAGES and report['error'] in guest.ERRORS
             and type(report['line']) is int and 0 <= report['line'] <= 512
             and type(report['mode_1024']) is bool and type(report['restored']) is bool,
@@ -66,6 +67,7 @@ def collect(vm, summary):
                                      'dark', 'compact', 'compositor_owner'], **report)
     require(report['stage'] == 'complete' and report['error'] == 'none' and report['line'] == 0,
             'guest visual check: %s (%s, line %d)' % (report['stage'], report['error'], report['line']))
+    require(report['portal'] is not None, 'document portal and effective stop deadline missing')
     light = [*guest.BASE, 100, 0, 0, 1]
     large = [*guest.BASE, 200, 1, 1, 1]
     small = [*guest.SMALL, 200, 1, 1, 1]

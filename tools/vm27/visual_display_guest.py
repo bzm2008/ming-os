@@ -23,7 +23,7 @@ BASE = (1280, 800)
 SMALL = (1024, 768)
 HOLD = 44
 PREFS = {'appearance.theme': 'dark', 'dock.size_mode': 'compact'}
-STAGES = ('settle', 'randr', 'load_settings', 'config', 'defaults', 'schema', 'writable',
+STAGES = ('settle', 'randr', 'load_settings', 'config', 'defaults', 'schema', 'writable', 'portal',
           'scale_100', 'baseline', 'write_prefs', 'scale_200', 'large', 'switch_small',
           'small', 'restore_mode', 'restore_text', 'restore_prefs', 'verify_restore', 'complete')
 ERRORS = ('none', 'check', 'import', 'missing', 'permission', 'timeout', 'command',
@@ -49,6 +49,30 @@ def failure(report, error):
 def check(value):
     if not value:
         raise RuntimeError('unexpected visual test environment')
+
+
+def portal_status(gio, glib):
+    # Only the isolated test account reaches this observer. Start the
+    # real D-Bus service, without exporting a document or saving its paths.
+    bus = gio.bus_get_sync(gio.BusType.SESSION, None)
+    def call(destination, path, interface, method, args=None):
+        response = bus.call_sync(destination, path, interface, method, args, None,
+                                 gio.DBusCallFlags.NONE, 6000, None)
+        return response.unpack()[0]
+    portal = 'org.freedesktop.portal.Documents'
+    mount = call(portal, '/org/freedesktop/portal/documents', portal, 'GetMountPoint')
+    check(bool(mount))
+    manager = 'org.freedesktop.systemd1'
+    obj = call(manager, '/org/freedesktop/systemd1', manager + '.Manager', 'GetUnit',
+               glib.Variant('(s)', ('xdg-document-portal.service',)))
+    def field(kind, prop):
+        return call(manager, obj, 'org.freedesktop.DBus.Properties', 'Get',
+                    glib.Variant('(ss)', (manager + '.' + kind, prop)))
+    seconds = field('Service', 'TimeoutStopUSec')
+    check(seconds == 5000000 and field('Unit', 'ActiveState') == 'active')
+    check('/etc/systemd/user/xdg-document-portal.service.d/50-ming-stop.conf'
+          in field('Unit', 'DropInPaths'))
+    return dict(responded=True, active=True, override=True, stop_usec=seconds)
 
 
 def display():
@@ -161,6 +185,8 @@ def exercise(report):
     check(text.is_writable(KEY))
     report['stage'] = 'scale_100'
     check(text.get_double(KEY) == 1.0)
+    report['stage'] = 'portal'
+    report['portal'] = portal_status(gio, settings['GLib'])
     start = time.monotonic()
 
     def sample(expected, enlarged):
@@ -246,7 +272,8 @@ def main():
         return
     os.umask(0o077)
     with REPORT.open('x', encoding='ascii') as fp:
-        report = dict(mode_1024=False, restored=False, samples=[], stage='settle', error='none', line=0)
+        report = dict(mode_1024=False, restored=False, samples=[], stage='settle', error='none', line=0,
+                      portal=None)
         try:
             # The host first confirms a settled, freshly signed-in 100% desktop.
             time.sleep(20)

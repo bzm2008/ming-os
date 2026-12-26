@@ -27,6 +27,12 @@ cat >/etc/systemd/user/mpris-proxy.service.d/50-ming-stop.conf <<'MPRIS'
 [Service]
 TimeoutStopSec=4s
 MPRIS
+# Bound only the document broker's teardown. Do not change the session's
+# global stop timeout or the stop policy of any document editor.
+test -f /usr/lib/systemd/user/xdg-document-portal.service
+test -x /usr/libexec/xdg-document-portal
+install -Dm644 iso27/document-portal-stop.conf \
+    /etc/systemd/user/xdg-document-portal.service.d/50-ming-stop.conf
 # On-demand scanning. No resident scanning or download at login.
 systemctl disable clamav-freshclam.service
 # Keep wpa_supplicant as the default. Switch only on an explicit Settings action.

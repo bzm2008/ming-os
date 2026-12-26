@@ -2,7 +2,7 @@ name: Ming 27 foreign architecture lab
 on:
   push:
     branches: [codex/ming-os-27-dev]
-    paths: ['tools/beta27/ports/cross', 'tools/beta27/ports/guest-*', '.github/workflows/ming-27-cross.yml']
+    paths: ['tools/iso27/package-check', 'tools/beta27/ports/cross', 'tools/beta27/ports/guest-*', '.github/workflows/ming-27-cross.yml']
 permissions:
   contents: read
 jobs:

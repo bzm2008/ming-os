@@ -34,6 +34,9 @@ for item in ming_levels27 ming_datetime27 ming_energy27; do
     cmp "assets/$item.py" "$root/usr/local/lib/ming-os/$item.py"
 done
 cmp assets/ming_time27.py "$root/usr/local/sbin/ming-time-sync"
+cmp tools/iso27/document-portal-stop.conf "$root/etc/systemd/user/xdg-document-portal.service.d/50-ming-stop.conf"
+test -x "$root/usr/libexec/xdg-document-portal"
+grep -Fxq 'BusName=org.freedesktop.portal.Documents' "$root/usr/lib/systemd/user/xdg-document-portal.service"
 for item in ming-search/broker.py ming-search/main.py ming-search/ming_search.py ming-reader/summary.py ming-tools/assistant.py; do
     cmp "apps/$item" "$root/usr/local/lib/ming-os/$item"
 done
@@ -89,6 +92,9 @@ else:
     raise AssertionError('feedback was not gated by explicit consent')
 assert 'TimeoutStopSec=4s' in pathlib.Path(
     '/etc/systemd/user/mpris-proxy.service.d/50-ming-stop.conf').read_text()
+portal = pathlib.Path('/etc/systemd/user/xdg-document-portal.service.d/50-ming-stop.conf')
+assert [s for s in portal.read_text().splitlines() if s and not s.startswith('#')] == [
+    '[Service]', 'TimeoutStopSec=5s']
 assert pathlib.Path('/usr/share/calamares/lang/calamares_zh_CN.qm').stat().st_size > 32000
 assert '将清空磁盘' in pathlib.Path('/usr/share/calamares/lang/calamares_zh_CN.ts').read_text()
 catalog=json.loads(pathlib.Path('/usr/share/ming-os/store/catalog/debian-apt.json').read_text())
