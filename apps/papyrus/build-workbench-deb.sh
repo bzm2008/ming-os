@@ -38,7 +38,7 @@ Architecture: all
 Section: office
 Priority: optional
 Maintainer: Ming OS Contributors
-Depends: python3, python3-gi, gir1.2-gtk-3.0, python3-docx, python3-openpyxl, python3-reportlab, python3-lxml, python3-pil, python3-xlsxwriter, python3-typing-extensions, fonts-noto-cjk
+Depends: python3, python3-gi, gir1.2-gtk-3.0, librsvg2-common, python3-docx, python3-openpyxl, python3-reportlab, python3-lxml, python3-pil, python3-xlsxwriter, python3-typing-extensions, fonts-noto-cjk
 Recommends: okular, python3-pyqt5, python3-pypdf, python3-dbus, libglib2.0-bin
 Suggests: libreoffice-writer, libreoffice-calc, libreoffice-impress, libreoffice-draw, inkscape, ffmpeg, xdg-utils
 Description: Papyrus Office and PDF draft workbench for Ming OS

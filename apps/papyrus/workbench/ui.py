@@ -1,6 +1,8 @@
 """GTK workbench: local drafts, Office export, Scallion conversation."""
+import csv
+from datetime import datetime
 import difflib
-import os
+import sqlite3
 import shutil
 from pathlib import Path
 import subprocess
@@ -12,10 +14,10 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gio, GLib, Gtk, Pango
 from .browser import import_citation, open_source, read_citation
-from .core import KINDS, Library, WorkbenchError, as_text, blank, from_text
+from .core import KINDS, Library, WorkbenchError, as_text, blank, from_text, normalize
 from .export import save_new
 from .office import ENGINES, export_manual, latest_copy, open_manual, open_native, work_copy
-from .theme import install, style
+from .theme import illustration, install, style
 from .sca import decide, desktop_ai_target, login_proof, request
 
 HELP = {
@@ -27,9 +29,19 @@ HELP = {
 SAMPLES = {"docx": "会议纪要", "pptx": "项目进度汇报", "xlsx": "预算表", "pdf": "活动通知"}
 
 
+NAMES = {"docx": "文字文档", "xlsx": "电子表格", "pptx": "演示文稿", "pdf": "PDF 文档"}
+TEMPLATES = {
+    "docx": "# 会议主题\n时间与地点：\n参会人员：\n# 讨论要点\n\n# 决议与分工\n负责人：\n完成时间：",
+    "pptx": "项目概况\n目标与范围\n---\n本周进展\n已完成事项\n---\n下一步计划\n负责人和时间节点",
+    "xlsx": "项目\t金额（元）\t备注\n场地\t0\t\n物料\t0\t\n交通\t0\t",
+    "pdf": "# 活动安排\n活动时间：\n活动地点：\n# 参与方式\n报名截止时间：\n联系方式：",
+}
+
+
 def label(text, wrap=False):
     node = Gtk.Label(label=text, xalign=0)
     node.set_line_wrap(wrap)
+    node.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
     return node
 
 
@@ -75,7 +87,10 @@ def popup(parent, title, detail, question=False):
 class Workbench(Gtk.ApplicationWindow):
     def __init__(self, app, library):
         super().__init__(application=app, title="Papyrus · 文档工作台")
-        self.set_default_size(1120, 800)
+        display = self.get_display()
+        monitor = display.get_primary_monitor() or display.get_monitor(0)
+        area = monitor.get_workarea()
+        self.set_default_size(min(1120, area.width - 48), min(710, area.height - 80))
         self.motion = install(self)
         self.library = library
         self.record = None
@@ -86,138 +101,211 @@ class Workbench(Gtk.ApplicationWindow):
         self.connect("destroy", self.on_close)
         self.connect("delete-event", lambda *_: not self.may_leave())
 
-        layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.add(layout)
-        header = style(Gtk.Box(spacing=10, margin_top=1), "pap-top")
-        header_row = Gtk.Box(spacing=10, margin=13)
-        header.pack_start(header_row, True, True, 0)
-        header_row.pack_start(style(label("P"), "pap-logo"), False, False, 0)
-        name = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
-        name.pack_start(style(label("Papyrus"), "pap-brand"), False, False, 0)
-        name.pack_start(style(label("文档工作台"), "pap-small"), False, False, 0)
-        header_row.pack_start(name, True, True, 0)
-        style(compact_button(header_row, "首页", self.show_home), "pap-secondary")
-        style(compact_button(header_row, "创作工作台…", self.open_studio), "pap-secondary")
-        style(compact_button(header_row, "PDF 批注助手…", self.legacy), "pap-secondary")
-        style(compact_button(header_row, "Scallion 账户", self.settings), "pap-secondary")
-        layout.pack_start(header, False, False, 0)
-
         self.content = Gtk.Stack()
         self.content.set_transition_type(Gtk.StackTransitionType.CROSSFADE if self.motion else Gtk.StackTransitionType.NONE)
-        self.content.set_transition_duration(155)
-        layout.pack_start(self.content, True, True, 0)
-        home = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=20)
-        self.content.add_named(home, "home")
-        hero = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6), "pap-hero")
-        hero_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=16)
-        hero.pack_start(hero_body, False, False, 0)
-        hero_body.pack_start(style(label("PAPYRUS  /  MING OS"), "pap-hero-kicker"), False, False, 0)
-        hero_body.pack_start(style(label("今天要做什么？"), "pap-hero-title"), False, False, 0)
-        hero_body.pack_start(style(label("从空白新建、继续手头的草稿，或用一句话交给 AI。", wrap=True), "pap-hero-copy"), False, False, 0)
-        home.pack_start(hero, False, False, 0)
+        self.content.set_transition_duration(150)
+        self.add(self.content)
+        self.kind_filter = None
+        self.build_library()
+        self.build_editor()
+        self.build_assistant()
+        self.content.show_all()
+        self.reload_history()
+        self.enter_page("home")
+        keys = Gtk.AccelGroup()
+        self.add_accel_group(keys)
+        for chord, action in (("<Control>k", self.focus_search), ("<Control>f", self.focus_search),
+                              ("<Control>s", self.save), ("<Control>e", self.export)):
+            key, mods = Gtk.accelerator_parse(chord)
+            keys.connect(key, mods, Gtk.AccelFlags.VISIBLE, lambda *_, act=action: self.shortcut(act))
 
-        create_header = Gtk.Box(spacing=8)
-        create_header.pack_start(style(label("新建"), "pap-heading"), True, True, 0)
-        create_header.pack_end(style(label("四种格式 · 原生文件"), "pap-small"), False, False, 0)
-        style(compact_button(create_header, "导入网页摘录…", self.preview_web_citation), "pap-secondary")
-        home.pack_start(create_header, False, False, 0)
-        cards = Gtk.FlowBox(column_spacing=10, row_spacing=8, min_children_per_line=2, max_children_per_line=4,
-                            selection_mode=Gtk.SelectionMode.NONE, homogeneous=True)
+    def shortcut(self, action):
+        if (self.content.get_visible_child_name() == "home") != (action == self.focus_search):
+            return False
+        action()
+        return True
+
+    def focus_search(self):
+        self.query.grab_focus()
+        self.query.select_region(0, -1)
+
+    def build_library(self):
+        home = Gtk.Box()
+        self.content.add_named(home, "home")
+        rail = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, width_request=182), "pap-rail")
+        home.pack_start(rail, False, False, 0)
+        nav = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin=12, spacing=4)
+        rail.pack_start(nav, True, True, 0)
+        brand = Gtk.Box(spacing=10, margin_start=10, margin_top=10, margin_bottom=20)
+        brand.pack_start(illustration("papyrus", 36), False, False, 0)
+        brand.pack_start(style(label("Papyrus"), "pap-brand"), False, False, 0)
+        nav.pack_start(brand, False, False, 0)
+
+        def item(name, icon, callback):
+            button = style(Gtk.Button(), "pap-nav")
+            button.get_accessible().set_name(name)
+            row = Gtk.Box(spacing=11)
+            row.pack_start(icon, False, False, 0)
+            row.pack_start(label(name), True, True, 0)
+            button.add(row)
+            button.connect("clicked", callback)
+            nav.pack_start(button, False, False, 0)
+            return button
+
+        def symbol(name):
+            return Gtk.Image.new_from_icon_name(name + "-symbolic", Gtk.IconSize.MENU)
+
+        self.filters = {None: item("全部草稿", symbol("folder"), lambda _: self.filter_by(None))}
+        for kind in NAMES:
+            self.filters[kind] = item(NAMES[kind], illustration(kind, 19), lambda _, k=kind: self.filter_by(k))
+        tools = style(label("工具"), "pap-small")
+        tools.set_margin_start(12)
+        tools.set_margin_top(22)
+        tools.set_margin_bottom(6)
+        nav.pack_start(tools, False, False, 0)
+        item("创作工作台", symbol("applications-graphics"), self.open_studio)
+        item("导入网页摘录", symbol("insert-link"), self.preview_web_citation)
+        item("PDF 批注助手", symbol("document-edit"), self.legacy)
+        nav.pack_start(Gtk.Box(), True, True, 0)
+        item("Scallion 账户", symbol("avatar-default"), self.settings)
+
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin=22, spacing=16)
+        home.pack_start(body, True, True, 0)
+        header = Gtk.Box(spacing=8)
+        header.pack_start(style(label("文档工作台"), "pap-heading"), True, True, 0)
+        self.query = style(Gtk.SearchEntry(placeholder_text="搜索草稿标题       Ctrl + K"), "pap-input")
+        self.query.set_max_length(120)
+        self.query.set_width_chars(28)
+        self.query.get_accessible().set_name("搜索草稿标题")
+        self.query.connect("search-changed", lambda *_: self.reload_history())
+        self.query.connect("activate", self.open_first)
+        header.pack_start(self.query, False, False, 0)
+        refresh = style(Gtk.Button.new_from_icon_name("view-refresh-symbolic", Gtk.IconSize.MENU), "pap-quiet")
+        refresh.set_tooltip_text("刷新草稿列表")
+        refresh.connect("clicked", lambda *_: self.reload_history())
+        header.pack_start(refresh, False, False, 0)
+        body.pack_start(header, False, False, 0)
+
+        hero = style(Gtk.Box(spacing=8), "pap-hero")
+        intro = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5, margin_start=24, valign=Gtk.Align.CENTER)
+        intro.pack_start(style(label("新建文档"), "pap-hero-title"), False, False, 0)
+        intro.pack_start(style(label("选择格式开始写作，草稿保存在这台电脑上。"), "pap-hero-copy"), False, False, 0)
+        hero.pack_start(intro, True, True, 0)
+        hero.pack_end(illustration("desk", 112), False, False, 16)
+        body.pack_start(hero, False, False, 0)
+
         self.new_buttons = {}
-        info = {"docx":("W", "写作 · 纪要"), "pptx":("P", "汇报 · 演示"),
-                "xlsx":("X", "预算 · 数据"), "pdf":("PDF", "通知 · 定稿")}
-        for kind, display in KINDS.items():
+        cards = Gtk.Box(homogeneous=True, spacing=12)
+        for kind, title in NAMES.items():
             btn = style(Gtk.Button(), "pap-card")
-            btn.get_accessible().set_name("新建" + display)
-            btn.set_size_request(148, 75)
-            face = Gtk.Box(spacing=9)
-            code, desc = info[kind]
-            mark = style(label(code), "pap-card-icon", "pap-" + kind)
-            mark.set_valign(Gtk.Align.CENTER)
-            face.pack_start(mark, False, False, 0)
-            words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-            words.pack_start(style(label("新建" + display), "pap-card-name"), False, False, 0)
-            words.pack_start(style(label(desc), "pap-small"), False, False, 0)
+            btn.get_accessible().set_name("新建" + title)
+            btn.set_tooltip_text("新建" + title + "草稿")
+            face = Gtk.Box(spacing=11)
+            face.pack_start(illustration(kind, 39), False, False, 0)
+            words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            words.pack_start(style(label(title), "pap-card-name"), False, False, 0)
+            words.pack_start(style(label(kind.upper()), "pap-small"), False, False, 0)
             face.pack_start(words, True, True, 0)
             btn.add(face)
-            btn.connect("clicked", lambda _, selected=kind: self.new_document(selected))
+            btn.connect("clicked", lambda _, k=kind: self.new_document(k))
             self.new_buttons[kind] = btn
-            cards.add(btn)
-        home.pack_start(cards, False, False, 0)
+            cards.pack_start(btn, True, True, 0)
+        body.pack_start(cards, False, False, 0)
 
-        history_shell = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8), "pap-surface")
-        home.pack_start(history_shell, True, True, 0)
-        row = Gtk.Box(spacing=8, margin=11)
-        row.pack_start(style(label("历史文档"), "pap-heading"), False, False, 0)
+        row = Gtk.Box(spacing=8)
+        self.history_heading = style(label("最近编辑"), "pap-section")
+        row.pack_start(self.history_heading, False, False, 0)
         self.history_count = style(label(""), "pap-badge")
         row.pack_start(self.history_count, False, False, 0)
-        self.query = style(Gtk.SearchEntry(placeholder_text="按标题搜索…"), "pap-input")
-        self.query.set_max_length(120)
-        self.query.set_width_chars(15)
-        self.query.connect("search-changed", lambda *_: self.reload_history())
-        row.pack_end(self.query, False, False, 0)
-        style(compact_button(row, "刷新", lambda *_: self.reload_history()), "pap-secondary")
-        history_shell.pack_start(row, False, False, 0)
+        row.pack_end(style(label("按修改时间排序"), "pap-small"), False, False, 0)
+        body.pack_start(row, False, False, 0)
         self.documents = style(Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE), "pap-list")
-        scroll = Gtk.ScrolledWindow(min_content_height=120, margin_start=11, margin_end=11, margin_bottom=10)
+        self.documents.connect("row-activated", lambda _, row: self.open(row.doc_id))
+        self.library_views = Gtk.Stack()
+        scroll = Gtk.ScrolledWindow(min_content_height=108)
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll.add(self.documents)
-        history_shell.pack_start(scroll, True, True, 0)
+        self.library_views.add_named(scroll, "list")
+        empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5, valign=Gtk.Align.CENTER,
+                        halign=Gtk.Align.CENTER)
+        empty.pack_start(illustration("empty", 38), False, False, 0)
+        self.empty_title = style(label(""), "pap-card-name")
+        self.empty_note = style(label(""), "pap-small")
+        for node in (self.empty_title, self.empty_note):
+            node.set_halign(Gtk.Align.CENTER)
+            empty.pack_start(node, False, False, 0)
+        self.library_views.add_named(empty, "empty")
+        body.pack_start(self.library_views, True, True, 0)
         self.home_chat = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        home.pack_end(self.home_chat, False, False, 0)
+        body.pack_end(self.home_chat, False, False, 0)
 
-        editor = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, margin=16)
-        editor.set_wide_handle(True)
-        self.content.add_named(editor, "edit")
-        left = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9, margin_end=8), "pap-surface")
-        editor.pack1(left, True, False)
-        editor.set_position(700)
-        header_editor = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9, margin=14)
-        left.pack_start(header_editor, False, False, 0)
-        doc_header = Gtk.Box(spacing=8)
-        self.kind_label = style(label("草稿"), "pap-badge")
-        doc_header.pack_start(self.kind_label, False, False, 0)
+    def filter_by(self, kind):
+        self.kind_filter = kind
+        self.reload_history()
+
+    def open_first(self, *_):
+        self.reload_history()
+        row = self.documents.get_row_at_index(0)
+        if row:
+            self.open(row.doc_id)
+
+    def build_editor(self):
+        page = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin=18), "pap-paper")
+        self.content.add_named(page, "edit")
+        bar = Gtk.Box(spacing=10)
+        style(compact_button(bar, "首页", self.show_home), "pap-secondary")
+        self.kind_label = style(label(""), "pap-badge")
+        bar.pack_start(self.kind_label, False, False, 0)
         self.revision_label = style(label(""), "pap-small")
-        doc_header.pack_start(self.revision_label, True, True, 0)
-        header_editor.pack_start(doc_header, False, False, 0)
-        self.editor_title = style(Gtk.Entry(max_length=100, placeholder_text="文档标题"), "pap-input", "pap-work-title")
+        bar.pack_start(self.revision_label, True, True, 0)
+        style(compact_button(bar, "保存草稿", self.save), "pap-secondary").set_tooltip_text("保存草稿  Ctrl + S")
+        style(compact_button(bar, "导出文件…", self.export), "pap-primary").set_tooltip_text("导出文件  Ctrl + E")
+        page.pack_start(bar, False, False, 0)
+        page.pack_start(style(Gtk.Separator(), "pap-divider"), False, False, 0)
+        workspace = Gtk.Box(spacing=18)
+        page.pack_start(workspace, True, True, 0)
+        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        workspace.pack_start(left, True, True, 0)
+        self.editor_title = style(Gtk.Entry(max_length=100, width_chars=12, placeholder_text="文档标题"),
+                                  "pap-input", "pap-work-title")
         self.editor_title.get_accessible().set_name("文档标题")
-        header_editor.pack_start(self.editor_title, False, False, 0)
-
-        edit_actions = Gtk.Box(spacing=7)
-        header_editor.pack_start(edit_actions, False, False, 0)
-        self.manual_btn = style(compact_button(edit_actions, "手动排版", self.manual_edit), "pap-primary")
-        style(compact_button(edit_actions, "保存草稿", self.save), "pap-secondary")
-        style(compact_button(edit_actions, "导出文件…", self.export), "pap-secondary")
-        style(compact_button(edit_actions, "审阅修改建议…", self.review), "pap-secondary")
-        copies = Gtk.Box(spacing=7)
-        self.open_copy_note = style(label("", wrap=True), "pap-small")
-        copies.pack_start(self.open_copy_note, True, True, 0)
-        self.new_copy_btn = style(compact_button(copies, "另建编辑副本", self.manual_edit_new), "pap-secondary")
-        self.export_copy_btn = style(compact_button(copies, "另存编辑副本…", self.export_copy), "pap-secondary")
-        header_editor.pack_start(copies, False, False, 0)
-        self.hint = style(label("", wrap=True), "pap-inline")
-        header_editor.pack_start(self.hint, False, False, 0)
-        switcher = style(Gtk.StackSwitcher(halign=Gtk.Align.START, margin_start=13, margin_bottom=7), "pap-view-switch")
-        self.draft_views = Gtk.Stack(margin_start=13, margin_end=13, margin_bottom=14)
-        self.draft_views.set_transition_type(Gtk.StackTransitionType.CROSSFADE if self.motion else Gtk.StackTransitionType.NONE)
-        self.draft_views.set_transition_duration(130)
+        self.editor_title.connect("activate", self.focus_body)
+        left.pack_start(self.editor_title, False, False, 0)
+        actions = Gtk.Box(spacing=6)
+        switcher = style(Gtk.StackSwitcher(), "pap-view-switch")
+        self.draft_views = Gtk.Stack()
         switcher.set_stack(self.draft_views)
-        left.pack_start(switcher, False, False, 0)
-        self.preview = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        self.draft_views.add_titled(self.preview, "preview", "文档预览")
-        left.pack_start(self.draft_views, True, True, 0)
-        self.editor = style(Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, left_margin=15, right_margin=14, top_margin=12), "pap-editor")
+        actions.pack_start(switcher, True, True, 0)
+        self.template_button = style(compact_button(actions, "套用模板", self.apply_template), "pap-secondary")
+        style(compact_button(actions, "审阅修改建议…", self.review), "pap-secondary")
+        left.pack_start(actions, False, False, 0)
+        self.hint = style(label("", wrap=True), "pap-inline")
+        self.hint.set_no_show_all(True)
+        left.pack_start(self.hint, False, False, 0)
+        self.editor = style(Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, left_margin=12, right_margin=14,
+                                         top_margin=12, pixels_below_lines=6), "pap-editor")
         self.editor.get_accessible().set_name("草稿内容")
         scroll = Gtk.ScrolledWindow()
         scroll.add(self.editor)
         self.draft_views.add_titled(scroll, "draft", "编辑草稿")
+        self.preview = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.draft_views.add_titled(self.preview, "preview", "文档预览")
+        left.pack_start(self.draft_views, True, True, 0)
+        self.draft_views.connect("notify::visible-child-name", self.view_changed)
+        self.editor.get_buffer().connect("changed", self.mark_changed)
+        self.editor_title.connect("changed", self.mark_changed)
+        left.pack_start(style(Gtk.Separator(), "pap-divider"), False, False, 0)
+        copies = Gtk.Box(spacing=6)
+        self.manual_btn = style(compact_button(copies, "手动排版", self.manual_edit), "pap-secondary")
+        self.new_copy_btn = style(compact_button(copies, "另建编辑副本", self.manual_edit_new), "pap-quiet")
+        self.export_copy_btn = style(compact_button(copies, "另存编辑副本…", self.export_copy), "pap-quiet")
+        left.pack_start(copies, False, False, 0)
+        self.open_copy_note = style(label("", wrap=True), "pap-small")
+        left.pack_start(self.open_copy_note, False, False, 0)
+        self.right_chat = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, width_request=312)
+        workspace.pack_end(self.right_chat, False, False, 0)
 
-        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_start=7)
-        right.set_size_request(328, -1)
-        self.right_chat = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, vexpand=True)
-        editor.pack2(right, False, False)
-        right.pack_start(self.right_chat, True, True, 0)
+    def build_assistant(self):
         self.chat_panel = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7), "pap-surface")
         self.chat_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7, margin=10)
         self.chat_panel.pack_start(self.chat_body, True, True, 0)
@@ -240,6 +328,18 @@ class Workbench(Gtk.ApplicationWindow):
         self.transcript_scroll = Gtk.ScrolledWindow(min_content_height=78)
         self.transcript_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.transcript_scroll.add(self.transcript)
+        self.welcome = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, valign=Gtk.Align.CENTER,
+                               halign=Gtk.Align.CENTER)
+        self.welcome.pack_start(illustration("papyrus", 38), False, False, 0)
+        for text, css in (("一起完善这份草稿", "pap-card-name"), ("选择上方提示，或在下方输入问题", "pap-small")):
+            line = style(label(text), css)
+            line.set_halign(Gtk.Align.CENTER)
+            self.welcome.pack_start(line, False, False, 0)
+        self.welcome.show_all()
+        self.welcome.set_no_show_all(True)
+        self.chat_body.pack_start(self.welcome, True, True, 0)
+        self.transcript_scroll.set_no_show_all(True)
+        self.transcript.show()
         self.chat_body.pack_start(self.transcript_scroll, True, True, 0)
         self.attach = Gtk.CheckButton.new_with_label("附上已保存草稿（仅本次）")
         self.attach.set_no_show_all(True)
@@ -251,8 +351,6 @@ class Workbench(Gtk.ApplicationWindow):
         chat.pack_start(self.chat, True, True, 0)
         self.send_button = style(compact_button(chat, "发送", self.send), "pap-primary")
         self.chat_body.pack_start(chat, False, False, 0)
-        self.reload_history()
-        self.enter_page("home")
 
     def enter_page(self, target):
         parent = self.chat_panel.get_parent()
@@ -264,9 +362,11 @@ class Workbench(Gtk.ApplicationWindow):
         self.content.set_visible_child_name(target)
         editing = target == "edit"
         self.attach.set_visible(editing)
-        self.transcript_scroll.set_min_content_height(120 if editing else 76)
-        self.chat_context.set_text("只辅助草稿；手动排版在独立办公窗口。" if editing else
-                                   "问个问题，或给出制作要求。只有明确要求才新建文件。")
+        self.transcript_scroll.set_min_content_height(120 if editing else 64)
+        self.transcript_scroll.set_visible(bool(self.history))
+        self.welcome.set_visible(editing and not self.history)
+        self.chat_context.set_text("仅在勾选后随本次消息发送草稿。" if editing else
+                                   "明确要求生成文档时才会新建草稿。")
         self.chat.set_placeholder_text("例如：把开场页改短…" if editing else "例如：生成一份带合计的活动预算表")
         for child in self.action_box.get_children():
             self.action_box.remove(child)
@@ -289,6 +389,8 @@ class Workbench(Gtk.ApplicationWindow):
         self.closed = True
 
     def tell(self, role, reply):
+        self.welcome.hide()
+        self.transcript_scroll.show()
         self.history.append((role, reply))
         self.history = self.history[-12:]
         text = "\n\n".join(("你：" if who == "user" else "Papyrus：") + value for who, value in self.history)
@@ -312,34 +414,54 @@ class Workbench(Gtk.ApplicationWindow):
     def show_home(self, *_):
         if not self.may_leave():
             return
+        self.attach.set_active(False)
         self.enter_page("home")
         self.reload_history()
 
     def reload_history(self):
         for old in self.documents.get_children():
             self.documents.remove(old)
+        for kind, item in self.filters.items():
+            context = item.get_style_context()
+            if kind == self.kind_filter:
+                context.add_class("pap-current")
+            else:
+                context.remove_class("pap-current")
+        query = self.query.get_text()
+        heading = NAMES.get(self.kind_filter, "最近编辑")
+        self.history_heading.set_text("搜索结果" if query else heading)
         try:
-            docs = self.library.list(self.query.get_text())
-        except (OSError, WorkbenchError) as error:
+            docs = self.library.list(query, kind=self.kind_filter)
+        except (OSError, WorkbenchError, sqlite3.Error) as error:
             docs = []
-            self.documents.insert(label(str(error), wrap=True), -1)
-        self.history_count.set_text(f"{len(docs)} 项")
-        if not docs:
-            blank = style(label("没有匹配的文档。"), "pap-small")
-            blank.set_margin_start(12)
-            blank.set_margin_top(8)
-            self.documents.insert(blank, -1)
+            self.empty_title.set_text("暂时无法读取草稿")
+            self.empty_note.set_text(str(error))
+        else:
+            if query:
+                self.empty_title.set_text("未找到匹配的草稿")
+                self.empty_note.set_text("换个标题关键词，或清空搜索后查看全部。")
+            else:
+                self.empty_title.set_text("还没有" + NAMES.get(self.kind_filter, "") + "草稿")
+                self.empty_note.set_text("在上方选择格式，新建后就能在这里继续编辑。")
+        self.history_count.set_text(str(len(docs)) + ("+" if len(docs) == 250 else ""))
         for doc in docs:
-            row = Gtk.Box(spacing=11, margin_top=4, margin_bottom=4, margin_start=8, margin_end=8)
-            row.pack_start(style(label(doc["kind"].upper()), "pap-card-icon", "pap-" + doc["kind"]), False, False, 0)
+            row = Gtk.Box(spacing=13, margin_top=5, margin_bottom=5)
+            row.pack_start(illustration(doc["kind"], 29), False, False, 0)
             title = style(label(doc["title"]), "pap-list-title")
             title.set_ellipsize(Pango.EllipsizeMode.END)
             title.set_tooltip_text(doc["title"])
             row.pack_start(title, True, True, 0)
-            row.pack_start(style(label(f"r{doc['revision']:02d}  ·  " + doc["updated"][:10]), "pap-small"), False, False, 0)
+            changed = datetime.fromisoformat(doc["updated"]).astimezone()
+            stamp = changed.strftime("今天 %H:%M" if changed.date() == datetime.now().date() else "%Y-%m-%d %H:%M")
+            row.pack_start(style(label(f"版本 {doc['revision']}"), "pap-small"), False, False, 0)
+            row.pack_start(style(label(stamp), "pap-small"), False, False, 0)
             style(compact_button(row, "打开", lambda _, key=doc["id"]: self.open(key)), "pap-secondary")
-            self.documents.insert(row, -1)
+            item = Gtk.ListBoxRow()
+            item.doc_id = doc["id"]
+            item.add(row)
+            self.documents.insert(item, -1)
         self.documents.show_all()
+        self.library_views.set_visible_child_name("list" if docs else "empty")
 
     def dirty(self):
         return (self.content.get_visible_child_name() == "edit" and self.record is not None
@@ -348,28 +470,86 @@ class Workbench(Gtk.ApplicationWindow):
 
     def may_leave(self):
         return not self.dirty() or popup(self, "保留当前修改？",
-                                         "点「是」先保存并继续；点「否」返回编辑。", True) and self.save()
+                                         "点「是」先保存并继续，点「否」返回编辑。", True) and self.save()
 
     def new_document(self, kind):
         if self.may_leave():
-            self.show_record(self.library.create(kind, "未命名" + KINDS[kind], blank(kind)))
+            try:
+                self.show_record(self.library.create(kind, "未命名" + KINDS[kind], blank(kind)), editing=True)
+                self.editor_title.grab_focus()
+                self.editor_title.select_region(0, -1)
+            except (OSError, WorkbenchError, sqlite3.Error) as error:
+                popup(self, "新建失败", str(error))
 
     def open(self, key):
         if self.may_leave():
-            self.show_record(self.library.get(key))
+            try:
+                self.show_record(self.library.get(key))
+            except (OSError, WorkbenchError, sqlite3.Error) as error:
+                popup(self, "无法打开草稿", str(error))
+                self.reload_history()
 
-    def show_record(self, record):
+    def show_record(self, record, editing=False):
         self.record = record
+        self.template_button.set_tooltip_text("在空白草稿中填入" + SAMPLES[record["kind"]] + "模板")
         self.editor_title.set_text(record["title"])
         self.editor.get_buffer().set_text(as_text(record["kind"], record["data"]))
         self.hint.set_text(HELP[record["kind"]])
         self.attach.set_active(False)
-        self.kind_label.set_text(KINDS[record["kind"]] + "  /  " + record["kind"].upper())
-        self.revision_label.set_text(f"AI 草稿 · 版本 {record['revision']}")
-        self.refresh_format_preview(record)
-        self.draft_views.set_visible_child_name("preview")
+        self.kind_label.set_text(NAMES[record["kind"]] + "  ·  " + record["kind"].upper())
         self.enter_page("edit")
+        target = "draft" if editing else "preview"
+        if self.draft_views.get_visible_child_name() == target:
+            self.view_changed()
+        else:
+            self.draft_views.set_visible_child_name(target)
+        self.mark_changed()
         self.update_office()
+
+    def focus_body(self, *_):
+        self.draft_views.set_visible_child_name("draft")
+        self.editor.grab_focus()
+
+    def apply_template(self, *_):
+        kind = self.record["kind"]
+        if get_text(self.editor) != as_text(kind, blank(kind)):
+            return
+        if self.editor_title.get_text() == "未命名" + KINDS[kind]:
+            self.editor_title.set_text(SAMPLES[kind])
+        self.editor.get_buffer().set_text(TEMPLATES[kind])
+        self.focus_body()
+
+    def mark_changed(self, *_):
+        if self.record is None:
+            return
+        kind = self.record["kind"]
+        state = "尚未保存" if self.dirty() else "已保存到本机"
+        self.revision_label.set_text(f"{state}   ·   版本 {self.record['revision']}")
+        initial = as_text(kind, blank(kind))
+        self.template_button.set_sensitive(get_text(self.editor, len(initial) + 1) == initial)
+
+    def current_draft(self):
+        kind = self.record["kind"]
+        previous = self.record["data"]
+        value = get_text(self.editor)
+        data = previous if value == as_text(kind, previous) else from_text(kind, value, previous.get("totals", []))
+        return normalize(kind, self.editor_title.get_text(), data)
+
+    def view_changed(self, *_):
+        if self.record is None:
+            return
+        preview = self.draft_views.get_visible_child_name() == "preview"
+        self.hint.set_visible(not preview)
+        if preview:
+            try:
+                title, data = self.current_draft()
+                self.refresh_format_preview(dict(self.record, title=title, data=data))
+            except (ValueError, csv.Error) as error:
+                for child in self.preview.get_children():
+                    self.preview.remove(child)
+                self.preview.pack_start(style(label("暂时无法预览，请检查草稿。\n" + str(error), True),
+                                              "pap-inline"), False, False, 0)
+                self.preview.show_all()
 
     def refresh_format_preview(self, record):
         for child in self.preview.get_children():
@@ -409,7 +589,10 @@ class Workbench(Gtk.ApplicationWindow):
                     body.set_text("\n\n".join("•  " + item for item in p["bullets"]) or "这一页还没有要点。")
             rail.connect("row-selected", selected)
             split.pack_start(rail_scroll, False, False, 0)
-            split.pack_start(stage, True, True, 0)
+            canvas = Gtk.ScrolledWindow()
+            canvas.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            canvas.add(stage)
+            split.pack_start(canvas, True, True, 0)
             self.preview.pack_start(split, True, True, 0)
             rail.select_row(rail.get_row_at_index(0))
         elif kind == "xlsx":
@@ -431,9 +614,10 @@ class Workbench(Gtk.ApplicationWindow):
             table.add(grid)
             self.preview.pack_start(table, True, True, 0)
             totals = [heading[i] for i in raw["totals"] if i < len(heading)]
-            self.preview.pack_end(style(label(f"{len(raw['rows'])} 行 · {len(heading)} 列" +
-                                               (" · 合计：" + "、".join(totals) if totals else "")), "pap-small"),
-                                  False, False, 0)
+            footer = style(label(f"{len(raw['rows'])} 行 · {len(heading)} 列" +
+                                 (" · 合计：" + "、".join(totals) if totals else "")), "pap-small")
+            footer.set_ellipsize(Pango.EllipsizeMode.END)
+            self.preview.pack_end(footer, False, False, 0)
         else:
             scroll = Gtk.ScrolledWindow()
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=11, margin=17)
@@ -458,20 +642,18 @@ class Workbench(Gtk.ApplicationWindow):
     def save(self, *_):
         if not self.record:
             return False
-        kind = self.record["kind"]
         try:
-            value = get_text(self.editor)
-            title = self.editor_title.get_text()
-            previous = self.record["data"]
-            if value != as_text(kind, previous):
-                data = from_text(kind, value, previous.get("totals", []))
-            else:
-                data = previous
-            if title != self.record["title"] or data != previous:
-                self.show_record(self.library.revise(self.record["id"], self.record["revision"], title, data))
-                self.tell("assistant", "已在本机保存草稿。")
+            title, data = self.current_draft()
+            if title != self.record["title"] or data != self.record["data"]:
+                self.record = self.library.revise(self.record["id"], self.record["revision"], title, data)
+            self.editor_title.set_text(title)
+            canonical = as_text(self.record["kind"], data)
+            if canonical != get_text(self.editor):
+                self.editor.get_buffer().set_text(canonical)
+            self.mark_changed()
+            self.view_changed()
             return True
-        except (WorkbenchError, OSError, ValueError) as error:
+        except (OSError, ValueError, csv.Error, sqlite3.Error) as error:
             popup(self, "未保存草稿", str(error))
             return False
 
@@ -479,7 +661,7 @@ class Workbench(Gtk.ApplicationWindow):
         if not self.save():
             return
         doc = self.record
-        chooser = Gtk.FileChooserNative.new("导出 AI 草稿", self, Gtk.FileChooserAction.SAVE, "导出", "取消")
+        chooser = Gtk.FileChooserNative.new("导出草稿", self, Gtk.FileChooserAction.SAVE, "导出", "取消")
         chooser.set_current_name(doc["title"].replace("/", "／") + "." + doc["kind"])
         try:
             path = chooser.get_filename() if chooser.run() == Gtk.ResponseType.ACCEPT else None
@@ -714,6 +896,7 @@ class Workbench(Gtk.ApplicationWindow):
         self.tell("user", query)
         self.chat.set_text("")
         self.send_button.set_sensitive(False)
+        self.send_button.set_label("等待中")
         self.waiting = True
 
         def done(decision, error):
@@ -721,6 +904,7 @@ class Workbench(Gtk.ApplicationWindow):
                 return
             self.waiting = False
             self.send_button.set_sensitive(True)
+            self.send_button.set_label("发送")
             if error:
                 self.tell("assistant", error)
                 return
@@ -731,7 +915,7 @@ class Workbench(Gtk.ApplicationWindow):
                     visible = self.record["id"] if self.record and self.content.get_visible_child_name() == "edit" else None
                     if visible == from_doc and not self.dirty():
                         self.show_record(draft)
-                    self.tell("assistant", f"已新建草稿「{draft['title']}」，可在历史文档中打开。")
+                    self.tell("assistant", f"已新建草稿「{draft['title']}」，可在全部草稿中打开。")
                 elif decision["action"] == "propose":
                     self.library.propose(context["id"], context["revision"], decision["title"], decision["data"])
                     self.tell("assistant", "已生成修改建议。打开原草稿的「审阅修改建议」查看，没有覆盖原稿。")

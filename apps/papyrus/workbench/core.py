@@ -156,13 +156,14 @@ class Library:
         if not isinstance(doc_id, str) or not ID_RE.fullmatch(doc_id):
             raise WorkbenchError("文档编号无效。")
 
-    def list(self, query=""):
+    def list(self, query="", *, kind=None):
         query = check_string(query, 120)
         # instr uses literal substring semantics: % and _ are ordinary characters.
         with closing(self.connect()) as c:
             return [self.unpack(x) for x in c.execute(
-                "SELECT id,kind,title,revision,updated FROM docs WHERE instr(lower(title),lower(?))>0 OR ?='' "
-                "ORDER BY updated DESC,id LIMIT 250", (query, query))]
+                "SELECT id,kind,title,revision,updated FROM docs WHERE (instr(lower(title),lower(?))>0 OR ?='') "
+                "AND (? IS NULL OR kind=?) "
+                "ORDER BY updated DESC,id LIMIT 250", (query, query, kind, kind))]
 
     def get(self, doc_id):
         self.id_guard(doc_id)

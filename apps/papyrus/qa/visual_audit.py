@@ -6,7 +6,7 @@ import tempfile
 import time
 
 from workbench import ui
-from workbench.core import KINDS, Library
+from workbench.core import KINDS, Library, as_text, blank
 from workbench.sca import decide as decide_sc
 from workbench.export import save_new
 import gi
@@ -59,6 +59,16 @@ def click(win, title):
     matches[0].clicked()
     pump()
 
+def check_size(w, width, height):
+    assert w.get_allocated_width() <= width, (w.get_allocated_width(), width)
+    assert w.get_allocated_height() <= height, (w.get_allocated_height(), height)
+    for item in [w.send_button, w.chat, w.editor_title, w.query, *w.new_buttons.values()]:
+        if item.get_mapped():
+            x, y = item.translate_coordinates(w, 0, 0)
+            assert 0 <= x < x + item.get_allocated_width() <= width, (item, x)
+            assert 0 <= y < y + item.get_allocated_height() <= height, (item, y)
+
+
 def open_window(app, lib):
     w = ui.Workbench(app, lib)
     w.show_all()
@@ -96,12 +106,34 @@ assert app.register(None)
 with tempfile.TemporaryDirectory(prefix="papyrus-samples-") as root:
     lib = Library(Path(root) / "buttons")
     w = open_window(app, lib)
+    w.resize(960, 670)
+    assert w.library_views.get_visible_child_name() == "empty"
+    screenshot(w, "papyrus-empty-compact.png")
+    check_size(w, 1024, 768)
     for kind, display in KINDS.items():
         w.new_buttons[kind].clicked()
         pump()
         assert w.record["kind"] == kind and w.content.get_visible_child_name() == "edit"
+        assert w.draft_views.get_visible_child_name() == "draft" and not w.attach.get_active()
+        assert ui.get_text(w.editor) == as_text(kind, blank(kind))
+        w.template_button.clicked()
+        assert w.dirty() and not w.template_button.get_sensitive()
+        assert ui.get_text(w.editor) == ui.TEMPLATES[kind]
+        w.draft_views.set_visible_child_name("preview")
+        assert lib.get(w.record["id"])["revision"] == 1
+        assert w.preview.get_children()
+        if kind == "docx":
+            screenshot(w, "papyrus-preview-compact.png")
+            check_size(w, 1024, 768)
+        w.draft_views.set_visible_child_name("draft")
+        click(w, "保存草稿")
+        assert w.draft_views.get_visible_child_name() == "draft" and not w.dirty()
+        assert lib.get(w.record["id"])["revision"] == 2
+        assert not w.history and not w.attach.get_active()
         click(w, "首页")
     assert len(lib.list()) == 4
+    screenshot(w, "papyrus-compact.png")
+    check_size(w, 1024, 768)
     report.append("四个新建按钮分别创建正确类型")
     w.destroy()
     pump()
@@ -118,8 +150,14 @@ with tempfile.TemporaryDirectory(prefix="papyrus-samples-") as root:
     w = open_window(app, lib)
     assert w.chat_panel.get_parent() == w.home_chat
     assert len(w.documents.get_children()) == 4
+    screenshot(w, "papyrus-home.png")
+    check_size(w, 1280, 800)
+    w.filters["docx"].clicked()
+    assert len(w.documents.get_children()) == 1
     w.query.set_text("预算")
     w.reload_history()
+    assert w.library_views.get_visible_child_name() == "empty"
+    w.filters[None].clicked()
     assert len(w.documents.get_children()) == 1
     w.query.set_text("")
     w.reload_history()
@@ -147,6 +185,7 @@ with tempfile.TemporaryDirectory(prefix="papyrus-samples-") as root:
     w.chat.set_text("修改第 3 页，补充交付时间和负责人")
     click(w, "发送")
     wait_for(lambda: not w.waiting)
+    assert not w.attach.get_active()
     assert lib.get(deck_id)["revision"] == 1
     assert len(lib.proposals(deck_id)) == 1
     nested = []

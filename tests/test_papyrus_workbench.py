@@ -31,6 +31,15 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(len(dispatch("list", {"query": "%"}, self.lib)), 4)
         self.assertEqual(dispatch("list", {"query": "_"}, self.lib), [])
 
+    def test_kind_and_literal_title_filters_compose_before_limit(self):
+        doc = self.lib.create("docx", "A_50%预算", blank("docx"))
+        self.lib.create("xlsx", "A_50%预算", blank("xlsx"))
+        self.lib.create("docx", "A150%预算", blank("docx"))
+        self.assertEqual([d["id"] for d in self.lib.list("a_50%", kind="docx")], [doc["id"]])
+        self.assertEqual(len(self.lib.list(kind="xlsx")), 1)
+        self.assertEqual(self.lib.list(kind="pdf"), [])
+        self.assertEqual(len(dispatch("list", {}, self.lib)), 3)
+
     def test_proposal_leaves_original_unchanged_and_revisioned(self):
         doc = self.lib.create("pptx", "原始汇报", blank("pptx"))
         response = dispatch("propose", {"id": doc["id"], "revision": 1,
