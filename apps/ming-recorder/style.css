@@ -1,40 +1,81 @@
-/* Native counterpart of design/DESIGN.md and design/tokens.css. */
-@define-color page #edf4ef;
-@define-color surface #ffffff;
-@define-color ink #172e25;
-@define-color muted #4d685d;
-@define-color line #bfcfc5;
-@define-color action #176346;
-@define-color action_hover #104b34;
-@define-color view #193b2e;
-@define-color view_ink #e1efe8;
-@define-color focus #186b55;
-
-.recorder-root { background-color: @page; color: @ink; }
-.recorder-root .toolbar { padding: 12px 20px 8px; background-color: @surface; border-bottom: 1px solid @line; }
-.recorder-root .brand { color: @action; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
-.recorder-root .brand-title { font-size: 26px; font-weight: 800; }
-.recorder-root .subtle { color: @muted; line-height: 1.35; }
-.recorder-root .mode-switch { margin: 11px 16px 0; }
-.recorder-root .capture-page { padding: 12px 16px 16px; }
-.recorder-root .card { padding: 12px; border-radius: 14px; border: 1px solid @line; background-color: @surface; }
-.recorder-root .section-title { font-size: 15px; font-weight: 800; }
-.recorder-root .state { color: @action; font-weight: 700; }
-.recorder-root .elapsed { color: @ink; font-family: monospace; font-size: 14px; font-weight: 700; }
-.recorder-root .preview-frame { background-color: @view; color: @view_ink; border-radius: 10px; }
-.recorder-root .preview-placeholder { color: @view_ink; }
-.recorder-root button { min-height: 34px; border-radius: 8px; }
-.recorder-root button.primary { background: @action; border-color: @action; color: white; text-shadow: none; }
-.recorder-root button.primary:hover { background: @action_hover; }
-.recorder-root button.primary:disabled { background: #d5e2db; border-color: #d5e2db; color: #5e7066; }
+/* Ming OS 27 native studio. Keep the navigation and title regions aligned. */
+@define-color studio_ink #1a3633;
+@define-color studio_hint #4c6b64;
+@define-color studio_rule #dce9e4;
+@define-color studio_green #08745c;
+.recorder-root {
+  background: #fff;
+  color: @studio_ink;
+  font-family: "Noto Sans CJK SC", sans-serif;
+  font-size: 14px;
+}
+.recorder-root .rail, .recorder-root .brand {
+  min-width: 146px;
+  padding: 10px 14px;
+  background: linear-gradient(115deg, #edf7f3, #edf5f1);
+  border-right: 1px solid @studio_rule;
+}
+.recorder-root .brand { padding: 16px 24px; min-width: 126px; }
+.recorder-root .rail { padding-bottom: 20px; }
+.recorder-root .heading { font-size: 20px; font-weight: 700; }
+.recorder-root .edition { font-weight: 700; font-size: 11px; letter-spacing: 1.3px; color: #52776b; margin-left: 12px; }
+.recorder-root .topbar { padding: 0 12px 0 26px; }
+.recorder-root .page { padding: 6px 26px 16px; }
+.recorder-root button:not(.titlebutton) {
+  background: #ebf5f0;
+  color: #155b4c;
+  border: 0;
+  border-radius: 11px;
+  min-height: 34px;
+  padding: 3px 14px;
+  font-weight: 600;
+  text-shadow: none;
+  box-shadow: none;
+}
+.recorder-root button:not(.titlebutton):hover { background: #d8eee5; }
+.recorder-root button.nav { background: transparent; min-height: 39px; color: @studio_ink; }
+.recorder-root button.nav:checked { background: #cdebe1; color: #006850; }
+.recorder-root button.primary, .recorder-root button.stop {
+  background: @studio_green;
+  color: white;
+  min-width: 100px;
+  min-height: 39px;
+  font-size: 15px;
+}
+.recorder-root button.primary:hover { background: #055944; }
+.recorder-root button.stop { background: #c53254; }
+.recorder-root button.stop:hover { background: #a62542; }
+.recorder-root button:disabled { background: #f1f5f3; color: #81948c; }
 .recorder-root button:focus-visible, .recorder-root dropdown:focus-visible, .recorder-root checkbutton:focus-visible {
-  outline: 2px solid @focus; outline-offset: 2px;
+  outline: 2px solid @studio_green;
+  outline-offset: 2px;
 }
-.recorder-root .clip-list { border-radius: 8px; background-color: @page; }
-.recorder-root .clip-list row + row { border-top: 1px solid @line; }
-.recorder-root .clip-list row:selected { background: #d1eadb; color: @ink; }
-.recorder-root .empty-timeline { color: @muted; padding: 14px 9px; }
-.recorder-root .statusbar { background-color: @surface; color: @muted; padding: 9px 16px; border-top: 1px solid @line; }
-.recorder-root .x11-fallback:checked {
-  background: @action; border-color: @action; color: white; text-shadow: none;
+.recorder-root .preview-frame { background: #173430; border-radius: 18px; }
+.recorder-root .intro { margin: 0 0 25px 40px; }
+.recorder-root .hero { color: #153a32; font-size: 32px; font-weight: 800; }
+.recorder-root .format { font-weight: 700; letter-spacing: 1px; font-size: 13px; color: #0e705d; }
+.recorder-root .hint { color: #295b50; font-size: 16px; }
+.recorder-root .state { color: @studio_green; background: #e5f6ee; padding: 5px 11px; border-radius: 20px; font-weight: 700; }
+.recorder-root .live { color: #aa2945; background: #ffebef; }
+.recorder-root .elapsed, .recorder-root .time { font-family: monospace; font-weight: 700; }
+.recorder-root .elapsed { font-size: 25px; }
+.recorder-root .time { font-size: 15px; }
+.recorder-root .section-title { font-size: 15px; font-weight: 700; }
+.recorder-root separator { background: @studio_rule; }
+.recorder-root dropdown > button { background: #f3f7f5; color: @studio_ink; font-weight: 400; }
+.recorder-root dropdown popover, .recorder-root dropdown list { background: #fff; color: @studio_ink; }
+.recorder-root .subtle, .recorder-root checkbutton, .recorder-root .statusbar {
+  color: @studio_hint;
+  font-size: 13px;
 }
+.recorder-root checkbutton check:checked { background: @studio_green; border-color: @studio_green; color: white; }
+.recorder-root .statusbar { padding: 10px 26px; border-top: 1px solid @studio_rule; }
+.recorder-root .clips { border-radius: 14px; border: 1px solid @studio_rule; }
+.recorder-root .clips, .recorder-root .clip-list { background: #f7fbf9; color: @studio_ink; }
+.recorder-root .clip-list row { padding: 5px 0; }
+.recorder-root .clip-list row + row { border-top: 1px solid @studio_rule; }
+.recorder-root .clip-list row:selected { background: #d8f2e8; color: @studio_ink; }
+.recorder-root .index { color: @studio_green; font-weight: 700; }
+.recorder-root .empty-timeline { color: @studio_hint; padding: 32px 18px; }
+.recorder-root spinbutton { background: #f3f7f5; color: @studio_ink; border: 0; border-radius: 10px; }
+.recorder-root spinbutton > button { min-width: 22px; padding: 0 4px; }

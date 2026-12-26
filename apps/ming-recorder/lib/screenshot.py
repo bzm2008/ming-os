@@ -101,12 +101,14 @@ def copy_valid_png(source, destination, cancelled):
 def capture_x11(target, mode, cancelled):
     if cancelled():
         raise CaptureCancelled()
-    args = ['xfce4-screenshooter', '--region' if mode == 'area' else '--fullscreen',
-            '--save', str(target)]
+    args = ['scrot']
+    if mode == 'area':
+        args.append('--select')
+    args.append(str(target))
     try:
         child = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except FileNotFoundError as error:
-        raise PortalUnavailable('Install xfce4-screenshooter for direct X11 screenshots.') from error
+        raise PortalUnavailable('Install scrot for direct X11 screenshots.') from error
     try:
         deadline = time.monotonic() + 180
         while child.poll() is None:
@@ -118,8 +120,8 @@ def capture_x11(target, mode, cancelled):
         if cancelled():
             raise CaptureCancelled()
         if child.returncode or not target.is_file():
-            # Xfce releases the selector without saving on Escape.
-            if mode == 'area' and child.returncode == 0:
+            # scrot aborts an interactive selection on Escape without output.
+            if mode == 'area' and not target.exists():
                 raise CaptureCancelled()
             raise ScreenshotError('X11 did not return a screenshot.')
     finally:

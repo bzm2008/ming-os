@@ -68,3 +68,141 @@ if errors:
     raise errors[0]
 """
     subprocess.run([sys.executable, '-B', '-c', smoke], cwd=APP, check=True, timeout=15)
+
+
+@pytest.mark.skipif(os.getenv('MING_RECORDER_TEST_GTK') != '1', reason='Requires isolated Debian GTK4 display')
+def test_studio_synthetic_recording_screenshot_and_edit(tmp_path):
+    """Run real GTK controls, capture, PNG validation, timeline and export on synthetic input only."""
+    smoke = r"""
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from unittest.mock import Mock
+
+import cairo
+import main
+from gi.repository import GLib
+from lib import screenshot
+from lib.encoder import video_stats
+
+out = Path(sys.argv[1])
+main.RECORD_DIR = out / 'video'
+main.SCREENSHOT_DIR = out / 'images'
+main.Capture.source_description = staticmethod(lambda: (
+    'videotestsrc is-live=true pattern=ball ! video/x-raw,width=320,height=180,framerate=30/1 ! '))
+main.Capture.audio_description = lambda self: ''
+fixture = out / 'synthetic.png'
+surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 640, 360)
+from lib.studio_art import illustration
+illustration(None, cairo.Context(surface), 640, 360, photo=True)
+surface.write_to_png(str(fixture))
+portal = Mock()
+portal.screenshot.return_value = fixture.as_uri()
+screenshot.ScreenshotPortal = Mock(return_value=portal)
+screenshot.capture_x11 = Mock(side_effect=AssertionError('No direct screen input in this test'))
+
+def snapshot(name):
+    directory = os.environ.get('MING_RECORDER_SHOTS')
+    if not directory:
+        return
+    # Never capture a real desktop even if the opt-in variable leaked to the host.
+    display = re.fullmatch(r':([0-9]+)(?:\.0)?', os.environ.get('DISPLAY', ''))
+    assert display
+    pid = int(Path(f'/tmp/.X{display[1]}-lock').read_text().strip())
+    assert Path(f'/proc/{pid}/comm').read_text().strip() == 'Xvfb'
+    dest = Path(directory)
+    dest.mkdir(exist_ok=True, parents=True)
+    subprocess.run(['scrot', '-o', str(dest / f'recorder-{name}.png')], timeout=5, check=True)
+
+app = main.Recorder()
+errors = []
+sys.excepthook = lambda kind, error, tb: errors.append(error.with_traceback(tb))
+app.show_error = lambda message, detail=None: errors.append(AssertionError((message, detail)))
+app.register()
+app.activate()
+
+def check_size():
+    assert 0 < app.window.get_width() <= 1024, app.window.get_width()
+    assert 0 < app.window.get_height() <= 768, app.window.get_height()
+    adjust = app.stack.get_visible_child().get_vadjustment()
+    assert adjust.get_upper() <= adjust.get_page_size() + 1, (adjust.get_upper(), adjust.get_page_size())
+
+def wait_until(condition):
+    end = time.monotonic() + 18
+    while not condition():
+        assert time.monotonic() < end, (app.record_state(), app.message.get_text())
+        yield
+    yield
+
+def exercise():
+    yield
+    check_size()
+    assert not app.is_busy() and not app.timeline.clips
+    snapshot('home')
+    app.start_button.emit('clicked')
+    yield from wait_until(lambda: app.preview.get_visible_child_name() == 'media')
+    assert app.stop_button.get_sensitive() and not app.timeline_mode.get_sensitive()
+    yield from wait_until(lambda: app.elapsed.get_text() != '00:00')
+    app.pause_button.emit('clicked')
+    yield from wait_until(lambda: app.pause_button.get_label() == '继续')
+    assert app.record_state() == 'paused'
+    app.pause_button.emit('clicked')
+    yield from wait_until(lambda: app.record_state() == 'recording')
+    check_size()
+    snapshot('recording')
+    app.stop_button.emit('clicked')
+    yield from wait_until(lambda: not app.is_busy() and len(app.timeline.clips) == 1)
+    assert int(video_stats(app.last_result)['nb_frames']) > 0
+    assert app.edit_result.get_sensitive()
+    app.edit_result.emit('clicked')
+    yield
+    assert app.stack.get_visible_child_name() == 'timeline'
+    app.edit_buttons[0].emit('clicked')
+    assert len(app.timeline.clips) == 2
+    app.undo_button.emit('clicked')
+    assert len(app.timeline.clips) == 1
+    app.redo_button.emit('clicked')
+    app.trim_in.set_value(1)
+    app.edit_buttons[-1].emit('clicked')
+    assert app.timeline.clips[0].start == 1
+    yield
+    check_size()
+    snapshot('edit')
+    exported = out / 'export.mp4'
+    app.export_to(exported)
+    yield from wait_until(lambda: not app.exporting)
+    assert int(video_stats(exported)['nb_frames']) == app.timeline.duration
+    app.screenshot_mode.set_active(True)
+    yield
+    check_size()
+    assert app.preview.get_visible_child_name() == 'empty'
+    app.screenshot_scope.set_selected(1)
+    app.start_button.emit('clicked')
+    yield from wait_until(lambda: not app.is_busy())
+    portal.screenshot.assert_called_once_with('area')
+    screenshot.capture_x11.assert_not_called()
+    assert app.last_result.read_bytes() == fixture.read_bytes()
+    assert app.preview.get_visible_child_name() == 'media'
+    snapshot('screenshot')
+
+steps = exercise()
+def tick():
+    if not errors:
+        try:
+            next(steps)
+            return GLib.SOURCE_CONTINUE
+        except StopIteration:
+            pass
+        except BaseException as error:
+            errors.append(error)
+    app.quit()
+    return GLib.SOURCE_REMOVE
+GLib.timeout_add(150, tick)
+app.run([])
+if errors:
+    raise errors[0]
+"""
+    subprocess.run([sys.executable, '-B', '-c', smoke, str(tmp_path)], cwd=APP, check=True, timeout=75)

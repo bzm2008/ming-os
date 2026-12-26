@@ -1,6 +1,5 @@
 #!/usr/bin/python3
 import logging
-import os
 import threading
 import time
 from datetime import datetime
@@ -13,10 +12,11 @@ gi.require_version('Gdk', '4.0')
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
 from lib.capture import Capture
+from lib.studio_art import clapper, illustration
 from lib.portal import CaptureCancelled, explicit_x11
 from lib.profiles import PROFILES
 from lib.screenshot import save_screenshot
-from lib.timeline import FPS, MltBackend, Timeline
+from lib.timeline import FPS, MAX_CLIPS, MltBackend, Timeline
 
 APP_ID = 'org.mingos.Recorder'
 RECORD_DIR = Path(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_VIDEOS) or Path.home() / 'Videos') / 'Ming Recorder'
@@ -45,44 +45,85 @@ class Recorder(Gtk.Application):
             self.window.present()
             return
         self.window = Gtk.ApplicationWindow(application=self, title='铭录工作台')
-        self.window.set_default_size(730, 700)
+        self.window.set_default_size(924, 614)
         self.window.connect('close-request', self.on_close)
         self.build_ui()
         self.window.present()
 
     def build_ui(self):
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        root = Gtk.Box()
         root.add_css_class('recorder-root')
         self.window.set_child(root)
+        # Both title regions are draggable and share the width of the navigation rail.
+        titlebar = Gtk.Box()
+        titlebar.add_css_class('recorder-root')
+        self.window.set_titlebar(titlebar)
+        rail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        rail.add_css_class('rail')
+        root.append(rail)
+        brand = Gtk.Box(spacing=10)
+        brand.add_css_class('brand')
+        icon = Gtk.DrawingArea(content_width=32, content_height=32, valign=Gtk.Align.CENTER)
+        icon.set_draw_func(clapper)
+        brand.append(icon)
+        brand.append(self.label('铭录', 'heading'))
+        self.widths = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)
+        for region in (rail, brand):
+            self.widths.add_widget(region)
+        titlebar.append(Gtk.WindowHandle(child=brand))
+        bar = Gtk.Box(spacing=12, hexpand=True)
+        bar.add_css_class('topbar')
+        self.title = self.label('屏幕录制', 'heading')
+        self.title.set_hexpand(True)
+        bar.append(self.title)
+        self.folder = self.button(bar, '录屏文件夹', self.open_folder)
+        self.folder.set_valign(Gtk.Align.CENTER)
+        bar.append(Gtk.WindowControls(side=Gtk.PackType.END, decoration_layout=':minimize,maximize,close'))
+        titlebar.append(Gtk.WindowHandle(child=bar, hexpand=True))
 
-        toolbar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        toolbar.add_css_class('toolbar')
-        mark = self.label('MING OS  /  本地工作台', 'brand')
-        toolbar.append(mark)
-        toolbar.append(self.label('铭录工作台', 'brand-title'))
-        toolbar.append(self.label('截图、录屏和轻量剪辑都在这里。', 'subtle'))
-        root.append(toolbar)
-
-        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
-        self.stack.set_vexpand(True)
-        # The hidden timeline page must not increase the Capture tab's minimum width.
-        self.stack.set_hhomogeneous(False)
-        self.stack.set_vhomogeneous(False)
-        switch = Gtk.StackSwitcher(stack=self.stack)
-        switch.add_css_class('mode-switch')
-        switch.set_halign(Gtk.Align.START)
-        root.append(switch)
-        self.stack.add_titled(self.scroll_page(self.build_capture_page()), 'capture', '截取屏幕')
-        self.stack.add_titled(self.scroll_page(self.build_timeline_page()), 'timeline', '时间线剪辑')
-        root.append(self.stack)
-
-        self.message = self.label('等待操作。应用启动时不会捕获屏幕或声音。', 'statusbar')
+        self.record_mode = self.nav(rail, '屏幕录制', 'media-record-symbolic')
+        self.record_mode.set_active(True)
+        self.screenshot_mode = self.nav(rail, '截图', 'camera-photo-symbolic')
+        self.timeline_mode = self.nav(rail, '视频剪辑', 'edit-cut-symbolic')
+        rail.append(Gtk.Box(vexpand=True))
+        rail.append(self.label('MING OS   /   27', 'edition'))
+        main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+        root.append(main)
+        self.stack = Gtk.Stack(vexpand=True, hhomogeneous=False, vhomogeneous=False)
+        self.stack.add_named(self.scroll_page(self.build_capture_page()), 'capture')
+        self.stack.add_named(self.scroll_page(self.build_timeline_page()), 'timeline')
+        main.append(self.stack)
+        self.message = self.label('开始录屏后，请在系统窗口选择要共享的屏幕或窗口。', 'statusbar')
         self.message.set_selectable(True)
-        self.message.set_wrap(True)
-        root.append(self.message)
-        self.window.set_focus(self.record_mode)
+        self.message.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        self.message.connect('notify::label', lambda label, *_: label.set_tooltip_text(label.get_text()))
+        main.append(self.message)
+        for item in (self.record_mode, self.screenshot_mode, self.timeline_mode):
+            item.connect('toggled', self.update_mode)
         self.load_style()
         self.refresh_actions()
+        self.window.set_focus(self.start_button)
+
+    def nav(self, parent, title, icon):
+        button = Gtk.ToggleButton()
+        if hasattr(self, 'record_mode'):
+            button.set_group(self.record_mode)
+        button.add_css_class('nav')
+        row = Gtk.Box(spacing=11)
+        row.append(Gtk.Image.new_from_icon_name(icon))
+        row.append(self.label(title))
+        button.set_child(row)
+        parent.append(button)
+        return button
+
+    def open_folder(self, *_):
+        path = RECORD_DIR if self.record_mode.get_active() else SCREENSHOT_DIR
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            self.show_error('无法打开保存文件夹。', str(error))
+            return
+        self.launch(path)
 
     @staticmethod
     def label(text, css=None):
@@ -98,135 +139,113 @@ class Recorder(Gtk.Application):
         scroller.set_child(box)
         return scroller
 
-    @staticmethod
-    def card():
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        box.add_css_class('card')
-        return box
+    def setting(self, parent, title, values):
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, hexpand=True)
+        column.append(self.label(title, 'section-title'))
+        menu = Gtk.DropDown.new_from_strings(values)
+        menu.update_property([Gtk.AccessibleProperty.LABEL], [title])
+        column.append(menu)
+        parent.append(column)
+        return menu
 
     def build_capture_page(self):
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        page.add_css_class('capture-page')
-
-        choices = self.card()
-        choices.append(self.label('01  选择截取方式', 'section-title'))
-        modes = Gtk.Box(spacing=6)
-        self.record_mode = Gtk.ToggleButton(label='录屏', active=True)
-        self.screenshot_mode = Gtk.ToggleButton(label='截图')
-        self.screenshot_mode.set_group(self.record_mode)
-        for button in (self.record_mode, self.screenshot_mode):
-            button.connect('toggled', self.update_mode)
-            modes.append(button)
-        choices.append(modes)
-        self.record_options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        audio_row = Gtk.Box(spacing=8)
-        audio_label = self.label('声音')
-        audio_row.append(audio_label)
-        self.audio = Gtk.DropDown.new_from_strings(['不录声音（默认）', '系统播放声音', '默认麦克风'])
-        self.audio.update_property([Gtk.AccessibleProperty.LABEL], ['录屏声音输入'])
-        audio_row.append(self.audio)
-        self.record_options.append(audio_row)
-        quality_row = Gtk.Box(spacing=8)
-        quality_row.append(self.label('画质'))
-        self.quality = Gtk.DropDown.new_from_strings([profile.label for profile in PROFILES])
-        self.quality.update_property([Gtk.AccessibleProperty.LABEL], ['录屏画质'])
-        quality_row.append(self.quality)
-        self.record_options.append(quality_row)
-        self.record_note = self.label(
-            '可在系统窗口选择显示器或窗口。声音仅在你选择后录制；文件只保存到本机。', 'subtle')
-        self.record_note.set_wrap(True)
-        self.record_options.append(self.record_note)
-        choices.append(self.record_options)
-        self.screenshot_options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        screenshot_row = Gtk.Box(spacing=8)
-        screenshot_row.append(self.label('范围'))
-        self.screenshot_scope = Gtk.DropDown.new_from_strings(['全屏', '选取区域'])
-        self.screenshot_scope.update_property([Gtk.AccessibleProperty.LABEL], ['截图范围'])
-        screenshot_row.append(self.screenshot_scope)
-        self.screenshot_options.append(screenshot_row)
-        shot_note = self.label('按「开始截图」后才截取。优先使用系统截图；区域选择视桌面支持情况而定。', 'subtle')
-        shot_note.set_wrap(True)
-        self.screenshot_options.append(shot_note)
-        self.screenshot_options.set_visible(False)
-        choices.append(self.screenshot_options)
-        self.x11_fallback = Gtk.ToggleButton()
-        self.x11_fallback.set_halign(Gtk.Align.START)
-        self.x11_fallback.add_css_class('x11-fallback')
-        self.x11_fallback.connect('toggled', self.update_x11_fallback)
-        self.x11_fallback.set_tooltip_text('仅在系统授权服务不可用时生效。拒绝授权或取消不会触发。录屏备用方式会录下整个桌面。')
-        self.x11_fallback.set_visible(explicit_x11())
-        self.update_x11_fallback(self.x11_fallback)
-        choices.append(self.x11_fallback)
-        page.append(choices)
-
-        preview = self.card()
-        header = Gtk.Box(spacing=8)
-        self.status = self.label('就绪', 'state')
-        self.status.set_hexpand(True)
-        header.append(self.label('02  取景与结果', 'section-title'))
-        header.append(self.status)
-        self.elapsed = self.label('00:00', 'elapsed')
-        header.append(self.elapsed)
-        preview.append(header)
-        self.preview = Gtk.Stack()
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        page.add_css_class('page')
+        self.preview = Gtk.Stack(vexpand=True, hhomogeneous=False, vhomogeneous=False)
+        self.preview.set_overflow(Gtk.Overflow.HIDDEN)
         self.preview.add_css_class('preview-frame')
-        self.preview.set_size_request(-1, 134)
-        self.preview.set_hhomogeneous(False)
-        self.preview.set_vhomogeneous(False)
-        empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
-                        valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER)
-        empty.append(Gtk.Image.new_from_icon_name('camera-photo-symbolic'))
-        empty.append(self.label('这里会显示截图或录屏预览', 'preview-placeholder'))
+        self.preview.set_size_request(-1, 218)
+        empty = Gtk.Overlay()
+        self.art = Gtk.DrawingArea()
+        self.art.set_draw_func(lambda *args: illustration(*args, photo=self.screenshot_mode.get_active()))
+        empty.set_child(self.art)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, valign=Gtk.Align.CENTER,
+                       halign=Gtk.Align.START)
+        text.add_css_class('intro')
+        self.format = self.label('MP4   /   H.264', 'format')
+        text.append(self.format)
+        self.prompt = self.label('准备录制', 'hero')
+        text.append(self.prompt)
+        self.hint = self.label('可选择屏幕或窗口', 'hint')
+        text.append(self.hint)
+        empty.add_overlay(text)
         self.preview.add_named(empty, 'empty')
         self.picture = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.CONTAIN)
         self.picture.set_alternative_text('最近截取的画面预览')
         self.preview.add_named(self.picture, 'media')
+        page.append(self.preview)
 
-        controls = Gtk.FlowBox(column_spacing=6, row_spacing=6,
-                               selection_mode=Gtk.SelectionMode.NONE,
-                               max_children_per_line=4)
-        self.start_button = self.button(controls, '开始录屏', self.start_capture)
-        self.start_button.add_css_class('primary')
+        controls = Gtk.Box(spacing=10)
+        self.status = self.label('就绪', 'state')
+        self.status.set_valign(Gtk.Align.CENTER)
+        controls.append(self.status)
+        self.elapsed = self.label('00:00', 'elapsed')
+        controls.append(self.elapsed)
+        controls.append(Gtk.Box(hexpand=True))
+        self.open_result_button = self.button(controls, '打开文件', self.open_result)
+        self.edit_result = self.button(controls, '前往剪辑', lambda *_: self.timeline_mode.set_active(True))
         self.pause_button = self.button(controls, '暂停', self.pause_recording)
         self.stop_button = self.button(controls, '停止并保存', self.stop_capture)
-        self.open_result_button = self.button(controls, '打开已保存文件', self.open_result)
-        preview.append(controls)
-        preview.append(self.preview)
-        page.append(preview)
+        self.stop_button.add_css_class('stop')
+        self.start_button = self.button(controls, '开始录屏', self.start_capture)
+        self.start_button.add_css_class('primary')
+        page.append(controls)
+        page.append(Gtk.Separator())
+        self.record_options = Gtk.Box(spacing=16, homogeneous=True)
+        self.audio = self.setting(self.record_options, '录制声音', ['不录声音', '系统播放声音', '默认麦克风'])
+        self.quality = self.setting(self.record_options, '录制画质', [profile.label for profile in PROFILES])
+        page.append(self.record_options)
+        self.screenshot_options = Gtk.Box(spacing=16, visible=False)
+        self.screenshot_scope = self.setting(self.screenshot_options, '截图范围', ['全屏', '选取区域'])
+        self.screenshot_options.append(self.label('选区功能取决于桌面支持', 'subtle'))
+        page.append(self.screenshot_options)
+        self.x11_fallback = Gtk.CheckButton()
+        self.x11_fallback.set_halign(Gtk.Align.START)
+        self.x11_fallback.connect('toggled', self.update_x11_fallback)
+        self.x11_fallback.set_tooltip_text('仅在系统授权服务不可用时生效。拒绝授权或取消不会触发。')
+        self.x11_fallback.set_visible(explicit_x11())
+        self.update_x11_fallback(self.x11_fallback)
+        page.append(self.x11_fallback)
         return page
 
     def build_timeline_page(self):
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        page.add_css_class('capture-page')
-        editor = self.card()
-        timeline_header = Gtk.Box(spacing=8)
-        timeline_header.append(self.label('片段与项目', 'section-title'))
-        self.time_label = self.label('00:00.000', 'elapsed')
-        self.time_label.set_hexpand(True)
-        self.time_label.set_xalign(1)
-        timeline_header.append(self.time_label)
-        editor.append(timeline_header)
-        note = self.label('导入本地视频，或停止录屏后自动添加。剪辑不会改写原始文件。', 'subtle')
-        note.set_wrap(True)
-        editor.append(note)
-        self.timeline_actions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6,
-                                            row_spacing=6, max_children_per_line=4)
-        self.import_button = self.button(self.timeline_actions, '导入视频', self.open_video)
-        self.load_project_button = self.button(self.timeline_actions, '打开项目', self.open_project)
-        self.save_project_button = self.button(self.timeline_actions, '另存项目', self.save_project)
-        self.export_button = self.button(self.timeline_actions, '导出视频', self.export)
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        page.add_css_class('page')
+        actions = Gtk.Box(spacing=8)
+        self.import_button = self.button(actions, '导入视频', self.open_video)
+        self.load_project_button = self.button(actions, '打开项目', self.open_project)
+        self.save_project_button = self.button(actions, '另存项目', self.save_project)
+        actions.append(Gtk.Box(hexpand=True))
+        self.export_button = self.button(actions, '导出视频', self.export)
         self.export_button.add_css_class('primary')
-        editor.append(self.timeline_actions)
-        controls = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=6,
-                               row_spacing=6, max_children_per_line=6)
+        page.append(actions)
+        header = Gtk.Box(spacing=10)
+        self.count = self.label('片段  ·  0', 'section-title')
+        self.count.set_hexpand(True)
+        header.append(self.count)
+        header.append(self.label('总时长', 'subtle'))
+        self.time_label = self.label('00:00.000', 'time')
+        header.append(self.time_label)
+        page.append(header)
+        self.clip_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
+        self.clip_list.set_placeholder(self.label('录屏结束后会自动添加片段，也可导入本地视频。', 'empty-timeline'))
+        self.clip_list.connect('row-selected', self.clip_selected)
+        self.clip_list.add_css_class('clip-list')
+        clips = self.scroll_page(self.clip_list)
+        clips.set_min_content_height(120)
+        clips.set_vexpand(True)
+        clips.add_css_class('clips')
+        page.append(clips)
+        controls = Gtk.Box(spacing=6)
         self.edit_buttons = []
         for title, action in [('拆分中点', self.split_clip), ('移除', self.remove_clip),
                               ('上移', lambda *_: self.move_clip(-1)), ('下移', lambda *_: self.move_clip(1))]:
             self.edit_buttons.append(self.button(controls, title, action))
+        controls.append(Gtk.Box(hexpand=True))
         self.undo_button = self.button(controls, '撤销', lambda *_: self.history('undo'))
         self.redo_button = self.button(controls, '重做', lambda *_: self.history('redo'))
-        editor.append(controls)
-        trim = Gtk.Box(spacing=6)
+        page.append(controls)
+        trim = Gtk.Box(spacing=8)
         trim.append(self.label('起始帧'))
         self.trim_in = Gtk.SpinButton.new_with_range(0, 1, 1)
         self.trim_in.update_property([Gtk.AccessibleProperty.LABEL], ['片段起始帧'])
@@ -235,28 +254,45 @@ class Recorder(Gtk.Application):
         self.trim_out = Gtk.SpinButton.new_with_range(1, 1, 1)
         self.trim_out.update_property([Gtk.AccessibleProperty.LABEL], ['片段结束帧'])
         trim.append(self.trim_out)
+        trim.append(Gtk.Box(hexpand=True))
         self.edit_buttons.append(self.button(trim, '应用裁剪', self.trim_clip))
-        editor.append(trim)
-        self.clip_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
-        self.clip_list.set_placeholder(self.label('暂无片段。请录屏或导入一个本地视频。', 'empty-timeline'))
-        self.clip_list.connect('row-selected', self.clip_selected)
-        self.clip_list.add_css_class('clip-list')
-        editor.append(self.clip_list)
-        page.append(editor)
+        page.append(trim)
+        page.append(self.label('结束帧不计入片段。导出为 720p / 30 帧，原视频保持不变。', 'subtle'))
         return page
 
-    @staticmethod
-    def update_x11_fallback(button):
+    def update_x11_fallback(self, button):
+        scope = '录制整个桌面' if self.record_mode.get_active() else '按所选范围截图'
         state = '本次已允许' if button.get_active() else '本次未允许'
-        button.set_label(f'X11 备用截取（录屏为整个桌面）：{state}')
+        button.set_label(f'系统服务不可用时，使用 X11 {scope}（{state}）')
 
-    def update_mode(self, *_):
+    def update_mode(self, button):
+        if not button.get_active():
+            return
+        editing = self.timeline_mode.get_active()
         recording = self.record_mode.get_active()
+        self.stack.set_visible_child_name('timeline' if editing else 'capture')
+        self.title.set_text('视频剪辑' if editing else '屏幕录制' if recording else '截图')
+        self.folder.set_visible(not editing)
+        self.folder.set_label('录屏文件夹' if recording else '截图文件夹')
+        self.x11_fallback.set_active(False)
+        self.update_x11_fallback(self.x11_fallback)
+        if editing:
+            self.message.set_text('项目只保存剪辑信息，请保留原始视频。')
+            return
+        if recording != self.record_options.get_visible():
+            self.clear_preview()
+            self.last_result = None
+            self.elapsed.set_text('00:00')
+            self.status.set_text('就绪')
         self.record_options.set_visible(recording)
         self.screenshot_options.set_visible(not recording)
         self.start_button.set_label('开始录屏' if recording else '开始截图')
+        self.format.set_text('MP4   /   H.264' if recording else 'PNG   /   无损')
+        self.hint.set_text('可选择屏幕或窗口' if recording else '全屏或自由选区')
+        self.message.set_text('开始录屏后，请在系统窗口选择要共享的屏幕或窗口。' if recording
+                              else '开始截图后，请按系统提示操作。图片只保存到本机。')
         self.elapsed.set_visible(recording)
-        self.x11_fallback.set_active(False)
+        self.art.queue_draw()
         self.refresh_actions()
 
     @staticmethod
@@ -332,10 +368,21 @@ class Recorder(Gtk.Application):
         self.quality.set_sensitive(not busy)
         self.x11_fallback.set_sensitive(not busy)
         self.screenshot_scope.set_sensitive(not busy)
-        recording_mode = self.record_mode.get_active()
-        self.pause_button.set_visible(recording_mode)
-        self.pause_button.get_parent().set_visible(recording_mode)
-        self.stop_button.get_parent().set_visible(recording_mode or self.screenshot_cancel is not None)
+        self.timeline_mode.set_sensitive(not busy)
+        running = state in ('starting', 'recording', 'paused', 'finishing')
+        taking = self.screenshot_cancel is not None
+        self.start_button.set_visible(not running and not taking)
+        self.pause_button.set_visible(state in ('recording', 'paused'))
+        self.stop_button.set_visible(running or taking)
+        self.open_result_button.set_visible(self.last_result is not None)
+        self.edit_result.set_visible(self.last_result is not None and self.record_mode.get_active()
+                                     and not busy and bool(self.timeline.clips))
+        self.prompt.set_text(self.status.get_text() if running or taking else
+                             '准备录制' if self.record_mode.get_active() else '准备截图')
+        if state == 'recording':
+            self.status.add_css_class('live')
+        else:
+            self.status.remove_css_class('live')
         self.stop_button.set_sensitive(
             (self.screenshot_cancel is not None and not self.screenshot_cancel.is_set())
             or (state in ('recording', 'paused', 'starting') and not self.stop_requested))
@@ -356,6 +403,12 @@ class Recorder(Gtk.Application):
         selected = self.clip_list.get_selected_row() is not None
         for item in self.edit_buttons + [self.trim_in, self.trim_out]:
             item.set_sensitive(not busy and selected)
+        if selected and not busy:
+            index = self.clip_list.get_selected_row().get_index()
+            clips = self.timeline.clips
+            self.edit_buttons[0].set_sensitive(len(clips) < MAX_CLIPS and clips[index].duration > 1)
+            self.edit_buttons[2].set_sensitive(index > 0)
+            self.edit_buttons[3].set_sensitive(index + 1 < len(clips))
         self.undo_button.set_sensitive(not busy and self.timeline.can_undo)
         self.redo_button.set_sensitive(not busy and self.timeline.can_redo)
 
@@ -509,16 +562,19 @@ class Recorder(Gtk.Application):
 
     def open_result(self, *_):
         if self.last_result:
-            file = Gio.File.new_for_path(str(self.last_result))
-            launcher = Gtk.FileLauncher(file=file)
+            self.launch(self.last_result)
 
-            def opened(source, result):
-                try:
-                    source.launch_finish(result)
-                except GLib.Error as error:
-                    self.show_error('打开文件失败。', str(error))
+    def launch(self, path):
+        file = Gio.File.new_for_path(str(path))
+        launcher = Gtk.FileLauncher(file=file)
 
-            launcher.launch(self.window, None, opened)
+        def opened(source, result):
+            try:
+                source.launch_finish(result)
+            except GLib.Error as error:
+                self.show_error('打开文件失败。', str(error))
+
+        launcher.launch(self.window, None, opened)
 
     def append_clip(self, path, automatic=False, partial=False):
         if not automatic and self.is_busy():
@@ -540,7 +596,9 @@ class Recorder(Gtk.Application):
 
     def import_complete(self, clip, path, automatic, partial, error=None):
         self.importing = False
-        if clip:
+        if clip and len(self.timeline.clips) >= MAX_CLIPS:
+            self.show_error(f'时间线已满（{MAX_CLIPS} 个片段），无法添加视频。')
+        elif clip:
             self.timeline.append(clip)
             self.refresh_list(len(self.timeline.clips) - 1)
             if automatic:
@@ -554,19 +612,22 @@ class Recorder(Gtk.Application):
         self.refresh_actions()
         return GLib.SOURCE_REMOVE
 
-    def append_row(self, clip):
+    def append_row(self, index, clip):
         row = Gtk.ListBoxRow()
         box = Gtk.Box(spacing=12)
         box.set_margin_top(8)
         box.set_margin_bottom(8)
         box.set_margin_start(12)
         box.set_margin_end(12)
-        label = self.label(f'{clip.path.name}　{clip.duration / FPS:.2f} 秒')
+        box.append(self.label(f'{index + 1:02d}', 'index'))
+        label = self.label(clip.path.name)
         label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
         label.set_tooltip_text(clip.path.name)
         label.set_hexpand(True)
         label.set_xalign(0)
         box.append(label)
+        box.append(self.label(f'{clip.start} – {clip.end} 帧', 'subtle'))
+        box.append(self.label(f'{clip.duration / FPS:.2f} 秒', 'time'))
         row.set_child(box)
         self.clip_list.append(row)
 
@@ -629,8 +690,9 @@ class Recorder(Gtk.Application):
     def refresh_list(self, selected):
         while child := self.clip_list.get_row_at_index(0):
             self.clip_list.remove(child)
-        for clip in self.timeline.clips:
-            self.append_row(clip)
+        self.count.set_text(f'片段  ·  {len(self.timeline.clips)}')
+        for index, clip in enumerate(self.timeline.clips):
+            self.append_row(index, clip)
         if self.timeline.clips:
             self.clip_list.select_row(self.clip_list.get_row_at_index(max(0, min(selected, len(self.timeline.clips) - 1))))
         self.update_duration()

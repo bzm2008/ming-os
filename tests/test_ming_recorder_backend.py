@@ -249,3 +249,23 @@ def test_recording_stop_or_source_loss_keeps_verified_video_without_audio(captur
         assert not list(tmp_path.glob('.ming-recorder-*'))
     finally:
         capture.stop()
+
+
+@pytest.mark.parametrize('mode, options', [('screen', []), ('area', ['--select'])])
+def test_x11_scrot_arguments(screenshots, tmp_path, monkeypatch, mode, options):
+    target = tmp_path / 'capture.png'
+    target.write_bytes(_png())
+    process = Mock(returncode=0)
+    process.poll.return_value = 0
+    launch = Mock(return_value=process)
+    monkeypatch.setattr(screenshots.subprocess, 'Popen', launch)
+    screenshots.capture_x11(target, mode, lambda: False)
+    assert launch.call_args.args[0] == ['scrot', *options, str(target)]
+
+
+def test_scrot_escape_never_publishes_a_result(screenshots, tmp_path, monkeypatch):
+    process = Mock(returncode=1)
+    process.poll.return_value = 1
+    monkeypatch.setattr(screenshots.subprocess, 'Popen', Mock(return_value=process))
+    with pytest.raises(screenshots.CaptureCancelled):
+        screenshots.capture_x11(tmp_path / 'capture.png', 'area', lambda: False)
