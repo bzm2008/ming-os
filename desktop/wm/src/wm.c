@@ -652,6 +652,10 @@ static void publish_active(ming_wm_t *wm)
 static ming_client_t *find_client(ming_wm_t *wm, xcb_window_t win)
 {
     ming_client_t *it;
+    /* A CSD client's frame is also NONE. An empty active XID is never a client. */
+    if (win == XCB_WINDOW_NONE) {
+        return NULL;
+    }
     for (it = wm->clients; it != NULL; it = it->next) {
         if (it->win == win || it->frame == win) {
             return it;
@@ -1006,6 +1010,7 @@ static void wm_screen_rect(ming_wm_t *wm, ming_rect_t *out);
 /* P0：交互三件事（拖动 / raise / 焦点）在 manage 流程与事件循环里都要用。 */
 static const ming_rect_t *client_monitor(ming_wm_t *wm, ming_client_t *cl);
 static void focus_window(ming_wm_t *wm, ming_client_t *cl);
+static void focus_fallback(ming_wm_t *wm);
 static void raise_window(ming_wm_t *wm, ming_client_t *cl);
 static bool handle_pointer_press(ming_wm_t *wm, ming_client_t *cl, bool from_client,
                                  int32_t px, int32_t py, int32_t root_x, int32_t root_y);
@@ -1596,17 +1601,9 @@ static void unmanage_window_from(ming_wm_t *wm, xcb_window_t win, const char *wh
      * 的默认回退语义），绝不留一个悬空的 focus 指向已销毁的 XID。
      * 注意必须在 free(cl) 之前取好 fallback 指针。 */
     if (wm->active == cl->win) {
-        ming_client_t *fallback = wm->clients;
         xcb_window_t gone = cl->win;
 
-        wm->active = (fallback != NULL) ? fallback->win : XCB_WINDOW_NONE;
-        if (fallback != NULL) {
-            focus_window(wm, fallback);
-        } else {
-            xcb_set_input_focus(wm->c, XCB_INPUT_FOCUS_POINTER_ROOT, XCB_WINDOW_NONE,
-                                XCB_CURRENT_TIME);
-            publish_active(wm);
-        }
+        focus_fallback(wm);
         printf("[ming-wm] focus fallback 0x%08x -> 0x%08x\n", gone, wm->active);
         fflush(stdout);
     }
@@ -1845,10 +1842,8 @@ static void focus_window(ming_wm_t *wm, ming_client_t *cl)
     ming_focus_transition_t ft;
     ming_client_t *it;
 
-    if (cl == NULL) {
-        return;
-    }
-    ming_focus_transition(wm->active, cl->win, cl->take_focus_supported, &ft);
+    ming_focus_transition(wm->active, cl ? cl->win : XCB_WINDOW_NONE,
+                          cl && cl->take_focus_supported, &ft);
 
     /* 内部状态是唯一真相（契约 §3.0）：focused 标志按 active 重算，
      * _NET_WM_STATE 从它派生。 */
@@ -1862,7 +1857,12 @@ static void focus_window(ming_wm_t *wm, ming_client_t *cl)
     wm->active = ft.active;
     publish_active(wm);
 
-    if (ft.mode == MING_FOCUS_SEND_TAKE_FOCUS) {
+    if (cl == NULL) {
+        /* EWMH 没有活动窗口时发布 NONE，但 X11 的 focus 不能是 NONE。
+         * 第 2 个参数仅指定回退方式，第 3 个才是当前键盘焦点。 */
+        xcb_set_input_focus(wm->c, XCB_INPUT_FOCUS_POINTER_ROOT,
+                            XCB_INPUT_FOCUS_POINTER_ROOT, XCB_CURRENT_TIME);
+    } else if (ft.mode == MING_FOCUS_SEND_TAKE_FOCUS) {
         /* ICCCM 4.1.7：客户端声明了 WM_TAKE_FOCUS → 由它自己决定焦点落点。
          * 时间戳用 XCB_CURRENT_TIME（无真实事件时间可用时 ICCCM 允许）。 */
         xcb_client_message_event_t tf;
@@ -4178,6 +4178,19 @@ static bool cycle_eligible(const ming_wm_t *wm, const ming_client_t *cl)
                                       cl->sticky) != 0;
 }
 
+/* 关闭窗口、移到其他工作区、切换到空工作区都需要真正移交键盘焦点。 */
+static void focus_fallback(ming_wm_t *wm)
+{
+    ming_client_t *it;
+
+    for (it = wm->clients; it != NULL; it = it->next) {
+        if (cycle_eligible(wm, it) && !it->showing_desktop_exempt) {
+            break;
+        }
+    }
+    focus_window(wm, it);
+}
+
 /* Alt+Tab / Shift+Alt+Tab：把焦点移到"下一个"可切窗口并 raise。
  *
  * 遍历顺序用 `wm->clients`（= manage 序 = `_NET_CLIENT_LIST` 序），
@@ -4280,14 +4293,7 @@ static void switch_workspace(ming_wm_t *wm, uint32_t target)
     {
         ming_client_t *cur = find_client(wm, wm->active);
         if (cur == NULL || !cycle_eligible(wm, cur)) {
-            ming_client_t *first = NULL;
-            for (it = wm->clients; it != NULL; it = it->next) {
-                if (cycle_eligible(wm, it)) {
-                    first = it;
-                    break;
-                }
-            }
-            focus_window(wm, first);   /* NULL 也接受：表示"无焦点" */
+            focus_fallback(wm);
         }
     }
 
@@ -4354,7 +4360,7 @@ static void move_client_to_workspace(ming_wm_t *wm, ming_client_t *cl,
         /* 被移走的窗口如果正有焦点，焦点必须交出去 —— 否则键盘输入会
          * 打进一个已 unmap 的窗口（用户看起来像"键盘坏了"）。 */
         if (wm->active == cl->win) {
-            focus_window(wm, NULL);
+            focus_fallback(wm);
         }
     }
 

@@ -23,6 +23,16 @@ def run_isolated():
         settings = Path(home) / ".config/ming/settings.json"
         settings.parent.mkdir(parents=True)
         settings.write_text(json.dumps({"oobe": {"completed": True}}))
+        # The only discoverable application is a short-lived X11 test window.
+        data = Path(home) / "share"
+        env["XDG_DATA_DIRS"] = str(data)
+        data.mkdir()
+        for name in ("glib-2.0", "icons", "mime", "themes"):
+            (data / name).symlink_to(Path("/usr/share") / name)
+        entry = Path(env["XDG_DATA_HOME"]) / "applications/ming-search-fixture.desktop"
+        entry.parent.mkdir(parents=True)
+        entry.write_text("[Desktop Entry]\nType=Application\nName=MingSearchFixture\n"
+                         "Exec=/usr/bin/xmessage -title MingSearchFixture -timeout 12 Test\n")
         subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1024x768x24", "dbus-run-session", "--",
                         sys.executable, "-c", "import runpy,sys; runpy.run_path(sys.argv[1])['exercise']()",
                         __file__], env=env, check=True, timeout=120)
@@ -36,7 +46,8 @@ def exercise():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from ming_shell import app_gtk, tasks27, x11
 
-    result = dict(rounds=30, sent=0, wm_requests=0, dispatched=0, opened=0, closed=0, open_ms=[])
+    result = dict(rounds=40, sent=0, wm_requests=0, dispatched=0, opened=0, closed=0,
+                  escape=0, fixture_opened=0, fixture_closed=0, open_ms=[])
     evidence = os.environ.get("MING_UI_EVIDENCE_DIR")
 
     def pump(ms):
@@ -55,11 +66,11 @@ def exercise():
         # Use XTEST, with an explicit release order, never XSendEvent to a window.
         subprocess.run(["xdotool", *args], check=True, timeout=4)
 
-    def searches():
-        return [t.xid for t in overview._scan() if t.title == "智能搜索"]
+    def windows(title="智能搜索"):
+        return [t.xid for t in overview._scan() if t.title == title]
 
-    def focused():
-        ids = searches()
+    def focused(title="智能搜索"):
+        ids = windows(title)
         return len(ids) == 1 and ids[0] == app.dock._read_active()
 
     def request():
@@ -93,11 +104,24 @@ def exercise():
             wait("one focused search window", focused)
             result["opened"] += 1
             result["open_ms"].append(round((time.monotonic() - start) * 1000))
-            if i % 3 == 0:
-                xdo("type", "--delay", "15", "mingcare")
-                pump(150)
-            xdo("key", "Escape")
-            wait("Escape did not close search", lambda: not searches())
+            # Match the VM sequence: initial Escape, then repeated app launches.
+            if 1 <= i <= 10:
+                xdo("key", "ctrl+2")
+                xdo("type", "--delay", "15", "mingsearchfixture")
+                xdo("key", "Return")
+                wait("fixture launch", lambda: focused("MingSearchFixture"))
+                result["fixture_opened"] += 1
+                wait("Return did not close search", lambda: not windows())
+                xdo("keydown", "Alt_L", "key", "F4", "keyup", "Alt_L")
+                wait("Alt+F4 did not close fixture", lambda: not windows("MingSearchFixture"))
+                result["fixture_closed"] += 1
+            else:
+                if i > 10 and i % 3 == 0:
+                    xdo("type", "--delay", "15", "mingcare")
+                    pump(150)
+                xdo("key", "Escape")
+                wait("Escape did not close search", lambda: not windows())
+                result["escape"] += 1
             result["closed"] += 1
     finally:
         wm.terminate()

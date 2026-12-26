@@ -2,7 +2,7 @@ name: Ming 27 Debian desktop lab
 on:
   push:
     branches: [codex/ming-os-27-dev]
-    paths-ignore: ['.github/workflows/ming-27-tree.yml', 'tools/beta27/**', '.github/workflows/ming-27-app-upgrade.yml', '.github/workflows/ming-27-distribution.yml', 'docs/**', 'tools/vm27/**', 'tools/iso27/**', '.github/workflows/ming-27-vm.yml', '.github/workflows/ming-27-iso.yml']
+    paths-ignore: ['.github/workflows/ming-27-apt.yml', '.github/workflows/ming-27-network.yml', '.github/workflows/ming-27-legacy.yml', '.github/workflows/ming-27-media.yml', '.github/workflows/ming-27-tree.yml', 'tools/beta27/**', '.github/workflows/ming-27-app-upgrade.yml', '.github/workflows/ming-27-distribution.yml', 'docs/**', 'tools/vm27/**', 'tools/iso27/**', '.github/workflows/ming-27-vm.yml', '.github/workflows/ming-27-iso.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -49,6 +49,27 @@ jobs:
             GSK_RENDERER=cairo GTK_A11Y=none LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
             xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- \
             python3 tools/qa/desktop27-smoke.py /home/mingci/evidence
+      - name: Check keyboard focus with no active windows or a hidden workspace
+        if: always()
+        run: |
+          runuser -u mingci -- env HOME=/home/mingci python3 -B desktop/wm/tests/focus27.py \
+            >/home/mingci/evidence/focus27.txt 2>&1 || { tail -25 /home/mingci/evidence/focus27.txt; exit 1; }
+          tail -2 /home/mingci/evidence/focus27.txt
+      - name: Reproduce the missing focus on the original Alpha 9 manager
+        if: always()
+        run: |
+          cp -a desktop /tmp/ming-old-desktop
+          git -c safe.directory="$PWD" fetch -q --depth 1 origin 4d0c3e14e57fb2969e3525cc4a2254ec28b07741
+          git -c safe.directory="$PWD" show 4d0c3e14e57fb2969e3525cc4a2254ec28b07741:desktop/wm/src/wm.c >/tmp/ming-old-desktop/wm/src/wm.c
+          echo "49ee73fc4508c60bc3c5f7b9b329a391d8c2d854d3a4270dc2e1dab98e067873  /tmp/ming-old-desktop/wm/src/wm.c" | sha256sum -c -
+          meson setup /tmp/ming-old-build /tmp/ming-old-desktop --prefix=/usr --libdir=lib -Dtests=true
+          ninja -C /tmp/ming-old-build wm/ming-wm
+          log=/home/mingci/evidence/focus-alpha9.txt
+          if runuser -u mingci -- env HOME=/home/mingci python3 -B desktop/wm/tests/focus27.py /tmp/ming-old-build/wm/ming-wm >"$log" 2>&1; then
+            echo 'Expected the old window manager to relinquish desktop focus.'; exit 1
+          fi
+          tail -22 "$log"
+          grep -q 'expected PointerRoot after close, XGetInputFocus=0x0' "$log"
       - name: Native menu and power confirmation at four resolutions and double scale
         shell: bash
         run: |
