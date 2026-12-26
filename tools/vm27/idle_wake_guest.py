@@ -21,6 +21,11 @@ def observed():
     return [time.clock_gettime_ns(time.CLOCK_BOOTTIME),time.monotonic_ns()]
 
 
+def counts():
+    base=Path('/sys/power/suspend_stats')
+    return [int((base/k).read_text()) for k in ('success','fail')]
+
+
 def main():
     if (os.geteuid()!=0 or not sys.flags.isolated or os.getenv('SYSTEMD_SLEEP_ACTION','suspend')!='suspend'
             or Path('/sys/firmware/efi').exists() or not BASE.is_dir() or set(os.listdir('/sys/class/net'))!={'lo'}
@@ -37,21 +42,26 @@ def main():
     if not profile.is_file() or profile.read_text()!='[Sleep]\nMemorySleepMode=s2idle\n':
         marker('NO_PROFILE')
         return
-    rtc=Path('/sys/class/rtc/rtc0/wakealarm')
     if sys.argv[1]=='pre':
-        if not rtc.is_file() or rtc.read_text().strip() or (BASE/'start').exists():
-            marker('ALARM_UNAVAILABLE')
+        if (BASE/'start').exists():
+            marker('REPEATED')
+            return
+        try:
+            record={'sleep_counts':counts(),'clock':observed()}
+        except (OSError,ValueError):
+            marker('NO_COUNTERS')
             return
         with (BASE/'start').open('x') as stream:
-            json.dump(observed(),stream)
+            json.dump(record,stream)
         if '[s2idle]' in Path('/sys/power/mem_sleep').read_text():
             marker('KERNEL_SELECTED')
-        rtc.write_text('+14\n')
         marker('ENTER')
     if sys.argv[1]=='post':
         now=observed()
         marker('POST_HOOK')
-        before=json.loads((BASE/'start').read_bytes())
+        original=json.loads((BASE/'start').read_bytes())
+        before=original['clock']
+        successes,failures=[a-b for a,b in zip(counts(),original['sleep_counts'])]
         delta=[(a-b)/1e9 for a,b in zip(now,before)]
         # Only the two state labels and numerical measurements are retained.
         try:
@@ -59,7 +69,10 @@ def main():
         except (OSError,subprocess.SubprocessError):
             log=b''
             marker('NO_JOURNAL')
-        result=dict(slept_s=round(delta[0]-delta[1],3),elapsed_s=round(delta[0],3),
+        # Virtual clocks can advance together. Preserve their difference
+        # as an observation, not as a measure of hardware residency.
+        result=dict(clock_delta_s=round(delta[0]-delta[1],3),elapsed_s=round(delta[0],3),
+                    successes=successes,failures=failures,
                     entry=b'PM: suspend entry (s2idle)' in log,exit=b'PM: suspend exit' in log,
                     supported='s2idle' in Path('/sys/power/mem_sleep').read_text())
         with (BASE/'observed.json').open('x') as stream:

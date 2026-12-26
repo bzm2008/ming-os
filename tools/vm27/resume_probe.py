@@ -293,7 +293,7 @@ def exercise(vm, secret):
     if idle:
         from idle_wake_probe import verify
         verify(vm,idle)
-        (vm.out/'passed.txt').write_text('Kernel s2idle, wake from RTC, lock, unlock, Settings and power off.\n')
+        (vm.out/'passed.txt').write_text('Kernel s2idle, virtual power button wake, lock, unlock, Settings and power off.\n')
         return
     (vm.out/'passed.txt').write_text(
         'GUI Sleep, QMP suspended and system_wakeup, lock, single unlock, Settings continuity, '

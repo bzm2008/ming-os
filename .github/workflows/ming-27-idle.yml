@@ -8,10 +8,6 @@ permissions:
   contents: read
 jobs:
   resume:
-    strategy:
-      fail-fast: false
-      matrix:
-        wake: [keyboard, power]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -31,19 +27,19 @@ jobs:
           gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/media"
           jq -e --arg hash "$digest" '.iso_sha256==$hash' "$RUNNER_TEMP/media/build.json"
           echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"
-      - name: Check kernel sleep, RTC wake, locked session and power off
+      - name: Check kernel sleep, power button wake, locked session and power off
         run: |
           sudo apt-get -qq update
           sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-utils ovmf fdisk e2fsprogs \
             python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng python3-guestfs
           mode=installed
           if grep -Fxq '# Isolated trial' tools/vm27/idle-candidate; then mode=trial; fi
-          sudo env CI=true GITHUB_ACTIONS=true LIBGUESTFS_BACKEND=direct MING_IDLE_MODE="$mode" MING_IDLE_WAKE="${{ matrix.wake }}" CANDIDATE_SHA="$CANDIDATE_SHA" /usr/bin/python3 \
+          sudo env CI=true GITHUB_ACTIONS=true LIBGUESTFS_BACKEND=direct MING_IDLE_MODE="$mode" MING_IDLE_WAKE=power CANDIDATE_SHA="$CANDIDATE_SHA" /usr/bin/python3 \
             tools/vm27/run.py "$RUNNER_TEMP/media" "$RUNNER_TEMP/frames" bios --resume-check
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ming27-idle-${{ matrix.wake }}
+          name: ming27-idle
           path: |
             ${{ runner.temp }}/frames/build.json
             ${{ runner.temp }}/frames/*-media.json

@@ -80,8 +80,9 @@ def wake(vm,stage):
             return
         if b'MING_IDLE_NO_PROFILE' in data:
             raise RuntimeError('runtime standby profile was not selected')
-        if b'MING_IDLE_ALARM_UNAVAILABLE' in data:
-            raise RuntimeError('virtual RTC is unavailable')
+        if b'MING_IDLE_NO_COUNTERS' in data or b'MING_IDLE_REPEATED' in data:
+            raise RuntimeError('virtual platform counters unavailable or repeated')
+
         time.sleep(.2)
     stage('idle-timeout',post=b'MING_IDLE_POST_HOOK' in data,vm_state=vm.call('query-status')['status'])
     raise RuntimeError('kernel did not return from the isolated idle cycle')
@@ -92,10 +93,16 @@ def verify(vm,mode):
         name=LAB+'/observed.json'
         require(g.is_file(name) and g.realpath(name)==name and g.filesize(name)<512,'no standby observation')
         row=json.loads(g.read_file(name))
-    require(set(row)=={'slept_s','elapsed_s','entry','exit','supported'} and
+    require(set(row)=={'successes','failures','clock_delta_s','elapsed_s','entry','exit','supported'} and
             all(type(a) in (int,bool,float) for a in row.values()),'invalid sample')
+    stages=json.loads((vm.out/'resume-stages.json').read_bytes())
+    pre,signal,post=[next(r for r in stages if r['stage']==name) for name in ('kernel-pre','wake-input','kernel-post')]
+    require(pre['selected'] and signal['method']=='power' and signal['vm_state']=='running'
+            and signal['elapsed_ms']-pre['elapsed_ms']>=6900 and post['elapsed_ms']>=signal['elapsed_ms'],
+            'not an observed Linux idle wake event')
     row['profile']=mode
     (vm.out/'resume-idle.json').write_text(json.dumps(row,indent=2))
     print('Guest idle',row,flush=True)
     require(row['entry'] and row['exit'] and row['supported']
-            and 5<=row['slept_s']<=row['elapsed_s']<=45,'no kernel idle evidence')
+            and row['successes']==1 and row['failures']==0 and 6.5<=row['elapsed_s']<=45,
+            'unsuccessful kernel standby or premature wake')

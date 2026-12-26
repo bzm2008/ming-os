@@ -1,3 +1,4 @@
 51927496692 1b86ff53f6cb8b0d342b9064e197e452a8614bc0 3947f6ff554e56669878791903e9e92aa27cfeb49e7bfdd5dd85106636d27418
 # Isolated trial
 # Distinguish a keyboard wake from a virtual power-button wake.
+# Require one real increment of the Linux success counter, zero errors and a confirmed power-button wake.
