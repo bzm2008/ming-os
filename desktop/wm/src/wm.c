@@ -1156,7 +1156,7 @@ static void placement_trace(const ming_wm_t *wm, xcb_window_t win, const char *e
 
 /* 同时检查 WM_CLASS 的 instance/class 和 GTK 应用 ID，避免将系统浮层、
  * 安装器或焦点辅助窗口误认作普通主窗口。 */
-static bool placement_app_name(const unsigned char *data, size_t size)
+static bool placement_app_name(const unsigned char *data, size_t size, bool search_main)
 {
     static const char *const reserved[] = {
         "shell", "desktop", "panel", "dock", "lock", "greeter", "installer", "calamares",
@@ -1169,6 +1169,12 @@ static bool placement_app_name(const unsigned char *data, size_t size)
         name[i] = data[i] ? (char)tolower(data[i]) : ' ';
     }
     name[size] = '\0';
+    /* WM_CLASS 是 instance\0class\0。只有 GTK ID 精确匹配时，才接受
+     * 主程序的一对同名字段。辅助窗口、同前缀应用均不继承例外。 */
+    if (search_main && (strcmp(name, "ming-search ming-search ") == 0
+                        || strcmp(name, "os.ming.search os.ming.search ") == 0)) {
+        return true;
+    }
     for (size_t i = 0; i < sizeof(reserved) / sizeof(reserved[0]); i++) {
         if (strstr(name, reserved[i])) { return false; }
     }
@@ -1179,19 +1185,20 @@ static bool placement_app_name(const unsigned char *data, size_t size)
  * X11 的 (0,0) 可以是明确位置，ICCCM 的 USPosition 和 PPosition 均须保留。 */
 static bool placement_allowed(ming_wm_t *wm, ming_client_t *cl, bool *maximize)
 {
-    enum { TYPE, CLASS, GTK_ID, HINTS, SIZE_HINTS, TRANSIENT, STATE, STRUT, PARTIAL, COUNT };
+    enum { TYPE, GTK_ID, CLASS, HINTS, SIZE_HINTS, TRANSIENT, STATE, STRUT, PARTIAL, COUNT };
     static const char *const reasons[COUNT] = {
-        "type", "class", "gtk-id", "hints", "size-hints", "transient", "state", "strut", "partial"
+        "type", "gtk-id", "class", "hints", "size-hints", "transient", "state", "strut", "partial"
     };
     xcb_window_t win = cl->win;
     const xcb_atom_t *a = wm->atoms.v;
     const xcb_atom_t properties[COUNT] = {
-        a[MING_ATOM_NET_WM_WINDOW_TYPE], XCB_ATOM_WM_CLASS, a[MING_ATOM_GTK_APPLICATION_ID],
+        a[MING_ATOM_NET_WM_WINDOW_TYPE], a[MING_ATOM_GTK_APPLICATION_ID], XCB_ATOM_WM_CLASS,
         XCB_ATOM_WM_HINTS, XCB_ATOM_WM_NORMAL_HINTS, XCB_ATOM_WM_TRANSIENT_FOR,
         a[MING_ATOM_NET_WM_STATE], a[MING_ATOM_NET_WM_STRUT], a[MING_ATOM_NET_WM_STRUT_PARTIAL]
     };
     xcb_get_property_cookie_t cookies[COUNT];
     bool allowed = true;
+    bool search_main = false;
     *maximize = false;
     for (int i = 0; i < COUNT; i++) {
         cookies[i] = xcb_get_property(wm->c, 0, win, properties[i],
@@ -1208,8 +1215,16 @@ static bool placement_allowed(ming_wm_t *wm, ming_client_t *cl, bool *maximize)
             if (i == TYPE) {
                 allowed &= r->type == XCB_ATOM_ATOM && r->format == 32 && bytes == 4
                            && values[0] == a[MING_ATOM_NET_WM_WINDOW_TYPE_NORMAL];
-            } else if (i == CLASS || (i == GTK_ID && r->type != XCB_NONE)) {
-                allowed &= r->format == 8 && placement_app_name((const unsigned char *)values, (size_t)bytes);
+            } else if (i == GTK_ID && r->type != XCB_NONE) {
+                static const char search_id[] = "os.ming.Search";
+                search_main = r->type == a[MING_ATOM_UTF8_STRING] && r->format == 8
+                    && bytes == (int)sizeof(search_id) - 1
+                    && !memcmp(values, search_id, sizeof(search_id) - 1u);
+                allowed &= search_main || (r->format == 8
+                    && placement_app_name((const unsigned char *)values, (size_t)bytes, false));
+            } else if (i == CLASS) {
+                allowed &= r->format == 8
+                    && placement_app_name((const unsigned char *)values, (size_t)bytes, search_main);
             } else if (i == SIZE_HINTS && r->type != XCB_NONE) {
                 allowed &= r->format == 32 && bytes >= 4 && !(values[0] & (1u | 4u));
             } else if (i == HINTS && r->type != XCB_NONE) {

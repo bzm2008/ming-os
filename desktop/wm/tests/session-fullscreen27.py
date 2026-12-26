@@ -312,6 +312,25 @@ def exercise():
         wait("minimize", lambda: atom("_NET_WM_STATE_HIDDEN") in prop(browser, "_NET_WM_STATE")
              and browser.get_attributes().map_state != X.IsViewable)
         snapshot("minimized")
+        if helper_mode == "clean":
+            # Launch the installed GTK entry through the shell. Validate
+            # placement independently of any fixed widget size or Dock inset.
+            xdo("key", "Super_L+space")
+            wait("search-open", lambda: any(title(w) == "智能搜索" for w in visible()))
+            search = next(w for w in visible() if title(w) == "智能搜索")
+            wait("search-focus", lambda: prop(root, "_NET_ACTIVE_WINDOW") == [search.id])
+            time.sleep(.3)
+            area = prop(root, "_NET_WORKAREA")[:4]
+            hints = placement_hints(search, area)
+            snapshot("search")
+            row = results["search"]
+            row["search_placement"] = dict(
+                hints=hints, rect=rect(search), gtk_id_exact=bytes(prop(search, "_GTK_APPLICATION_ID")) == b"os.ming.Search",
+                events=[event[1:] for event in events if event[0] == search.id][:32])
+            (evidence / "observations.json").write_text(json.dumps(results, indent=2, ensure_ascii=False))
+            assert hints["csd"] and hints["normal_type"] and hints["fits"] and hints["centered"], row["search_placement"]
+            xdo("key", "Escape")
+            wait("search-closed", lambda: search.id not in prop(root, "_NET_CLIENT_LIST"))
         print("session-fullscreen27 OK", normal, flush=True)
     finally:
         if session.poll() is None:

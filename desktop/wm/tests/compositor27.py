@@ -54,9 +54,11 @@ def exercise(binary):
         root.send_event(event, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
         d.flush()
 
-    def client(x=0, y=0, kind="NORMAL", name="ming-reader", hints=0, parent=None, states=()):
+    def client(x=0, y=0, kind="NORMAL", name="ming-reader", hints=0, parent=None, states=(), app_id=None):
         w = root.create_window(x, y, 320, 240, 0, X.CopyFromParent, background_pixel=0x2463b2)
         w.set_wm_class(name, name)
+        if app_id is not None:
+            w.change_property(atom("_GTK_APPLICATION_ID"), atom("UTF8_STRING"), 8, app_id.encode())
         w.change_property(atom("_GTK_FRAME_EXTENTS"), atom("CARDINAL"), 32, [0] * 4)
         if kind:
             w.change_property(atom("_NET_WM_WINDOW_TYPE"), atom("ATOM"), 32,
@@ -86,7 +88,9 @@ def exercise(binary):
         panel.map()
         d.flush()
         wait("work area", lambda: prop(root, "_NET_WORKAREA")[:4] == [0, 48, 1280, 752])
-        main = client()
+        # Reuse this exact search identity for the move/iconify/remap checks too.
+        search = dict(name="ming-search", app_id="os.ming.Search")
+        main = client(**search)
         axes = tuple(atom("_NET_WM_STATE_MAXIMIZED_" + axis) for axis in ("HORZ", "VERT"))
         wait("initial placement", lambda: position(main) == (480, 304) and active(main)
              and pixel(645, 401) == 0x2463b2)
@@ -97,6 +101,17 @@ def exercise(binary):
                 (dict(states=axes[:1]), (0, 0)), (dict(states=axes, hints=4), (0, 0)),
                 (dict(states=axes + (atom("_NET_WM_STATE_MODAL"),)), (0, 0)),
                 (dict(name="Ming-Lock"), (0, 0)), (dict(name="ming-shell"), (0, 0)),
+                (dict(name="ming-search"), (0, 0)),
+                (dict(search, app_id="os.ming.Search.Popup"), (0, 0)),
+                (dict(search, name="ming-search-helper"), (0, 0)),
+                (dict(search, name="ming-ime"), (0, 0)),
+                (dict(search, kind="POPUP_MENU"), (0, 0)),
+                (dict(search, kind="DIALOG"), (0, 0)),
+                (dict(search, parent=main), (0, 0)),
+                (dict(search, hints=1), (0, 0)),
+                (dict(search, hints=4), (0, 0)),
+                (dict(search, x=18, y=60), (18, 60)),
+                (dict(search, states=[atom("_NET_WM_STATE_FULLSCREEN")]), (0, 0)),
                 (dict(name="ming-settings"), (480, 304))]:
             peer = client(**args)
             assert position(peer) == expected and active(main), (args, position(peer))
