@@ -1,13 +1,17 @@
-"""Read-only discovery and bounded, cancellable queries for Ming Files.
+"""Read-only discovery, bounded queries and explicit local copies for Ming Files.
 
 The optional administrator allowlist /etc/ming-os/storage27.json contains
 {"joined": ["<filesystem UUID>", ...]}. A joined ext4/XFS filesystem must
 already be mounted at /mnt/ming-storage/<UUID> and have an existing private
-<login> directory. We never set up directories, mount devices or move files.
+<login> directory. Discovery never creates storage roots or mounts devices.
 """
 
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
 from datetime import datetime
+import errno
+import fcntl
+import hashlib
 import heapq
 import json
 import mimetypes
@@ -81,75 +85,343 @@ class Inventory:
     def available(self):
         return sum(root.available for root in self.eligible)
 
-    def destination(self, name, size):
-        if not name or name in (".", "..") or "/" in name or size < 0:
+    def destination(self, name, size, expected=None):
+        if not name or name in (".", "..") or "/" in name or "\0" in name or size < 0:
             raise ValueError("文件名或大小无效。")
         if self.offline or self.invalid:
             raise ValueError("有已加入的空间离线或配置异常。请重新连接或用“复制到…”选择位置。")
         if not self.eligible:
             raise ValueError("没有可自动分配的独立数据空间。请用“复制到…”选择文件夹。")
-        if any(os.path.lexists(root.path / name) for root in self.roots):
+        choices = self.eligible
+        if expected:
+            choices = [root for root in choices if root.path == expected.path and
+                       (root.device, root.inode) == (expected.device, expected.inode)]
+            if not choices:
+                raise ValueError("目标空间已变化，请重新连接并预览。")
+        for root in self.roots:
+            try:
+                (root.path / name).lstat()
+            except FileNotFoundError:
+                continue
             raise FileExistsError("我的存储已有同名项目，请先改名或另选位置。")
-        choices = [root for root in self.eligible if root.budget >= size]
+        choices = [root for root in choices if root.budget >= size]
         if not choices:
             raise ValueError("单个空间不足，已保留安全余量。请清理大文件或另选位置。")
         return max(choices, key=lambda root: (root.budget, root.fast) if size >= 512 * MIB
                    else (root.fast, root.budget))
 
 
-def copy_file(source_uri, token, progress=None):
-    """Publish complete copies only, never overwrite a file created mid-copy."""
+@dataclass(frozen=True)
+class CopyPlan:
+    source: Path
+    original: tuple
+    root: Root
+    name: str
+
+    @property
+    def target(self):
+        return self.root.path / self.name
+
+
+@dataclass(frozen=True)
+class CopyRecord:
+    source: Path
+    target: Path
+    original: tuple
+    directory: tuple
+    copied: tuple = ()
+    digest: str = ""
+
+    @property
+    def pending(self):
+        return not self.copied
+
+
+def _signature(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _check_file(path, expected):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or _signature(info) != expected:
+        raise ValueError("文件已修改或被替换。请检查原件和副本后重新预览。")
+
+
+def preview_copy(source_uri, keep_both=True):
+    """Choose a name across all roots without creating or reserving anything."""
     source = local_path(source_uri)
-    if not source or not stat.S_ISREG(source.lstat().st_mode):
-        raise ValueError("只支持本地普通文件。请用“复制到…”选择文件夹。")
-    with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as reader:
-        initial = os.fstat(reader.fileno())
-        if not stat.S_ISREG(initial.st_mode):
-            raise ValueError("源文件已变化。")
-        target = discover(Path.home()).destination(source.name, initial.st_size)
-        # Pin the verified directory through the whole copy. A disappearing
-        # mount must never redirect writes to its empty mountpoint.
-        directory = os.open(target.path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+    info = source.lstat() if source else None
+    if not info or not stat.S_ISREG(info.st_mode) or not str(source).isprintable():
+        raise ValueError("只支持名称可显示的本地普通文件。请用“复制到…”选择文件夹。")
+    inventory = discover(Path.home())
+    name = source.name
+    for index in range(1, 101):
+        try:
+            root = inventory.destination(name, info.st_size)
+            return CopyPlan(source, _signature(info), root, name)
+        except FileExistsError:
+            if not keep_both:
+                raise
+            suffix = " (副本)" if index == 1 else " (副本 %d)" % index
+            name = source.stem + suffix + source.suffix
+    raise FileExistsError("已有太多同名副本，请先改名或另选位置。")
+
+
+def _digest(reader, token):
+    result = hashlib.sha256()
+    while True:
+        token.raise_if_cancelled()
+        chunk = reader.read(MIB)
+        if not chunk:
+            return result.hexdigest()
+        result.update(chunk)
+
+
+@contextmanager
+def _temporary_copy(directory):
+    # ext4 and XFS support unnamed files. A crash before linkat then leaves
+    # no partial pathname to clean up, even across an unexpected shutdown.
+    if hasattr(os, "O_TMPFILE"):
+        try:
+            fd = os.open(".", os.O_TMPFILE | os.O_RDWR, 0o600, dir_fd=directory)
+        except OSError as exc:
+            if exc.errno not in (errno.EOPNOTSUPP, errno.EINVAL, errno.EISDIR):
+                raise
+        else:
+            with os.fdopen(fd, "w+b") as stream:
+                yield stream, "/proc/self/fd/%d" % fd
+            return
+    # Portable fallback. Never unlink a different entry at the same name.
+    name = ".ming-copy-" + secrets.token_hex(16)
+    fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+    with os.fdopen(fd, "w+b") as stream:
+        try:
+            yield stream, name
+        finally:
+            entry = os.stat(name, dir_fd=directory, follow_symlinks=False)
+            if os.path.samestat(entry, os.fstat(fd)):
+                os.unlink(name, dir_fd=directory)
+
+
+class CopyUncertain(ValueError):
+    """Publication may have happened. Keep the pending record for review."""
+
+
+def _copy(plan, token, progress):
+    token.raise_if_cancelled()
+    size = plan.original[2]
+    _check_file(plan.source, plan.original)
+    root = discover(Path.home()).destination(plan.name, size, plan.root)
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(plan.source, flags), "rb") as reader:
+        if _signature(os.fstat(reader.fileno())) != plan.original:
+            raise ValueError("原文件已变化，请重新预览。")
+        directory = os.open(root.path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+        published = False
         try:
             current = os.fstat(directory)
-            if (current.st_dev, current.st_ino) != (target.device, target.inode):
+            if (current.st_dev, current.st_ino) != (root.device, root.inode):
                 raise ValueError("目标空间已变化，请刷新后重试。")
-            token.raise_if_cancelled()
-            name = ".ming-copy-" + secrets.token_hex(16)
-            out = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
-            try:
-                with os.fdopen(out, "wb") as writer:
-                    copied = 0
-                    while copied < initial.st_size:
-                        token.raise_if_cancelled()
-                        chunk = reader.read(min(MIB, initial.st_size - copied))
-                        if not chunk:
-                            break
-                        writer.write(chunk)
-                        copied += len(chunk)
-                        if progress:
-                            progress(copied, initial.st_size)
-                    writer.flush()
-                    os.fsync(writer.fileno())
-                final = os.fstat(reader.fileno())
-                if (copied != initial.st_size or copied != final.st_size
-                        or initial.st_mtime_ns != final.st_mtime_ns):
-                    raise ValueError("复制时源文件发生变化，请重试。")
+            with _temporary_copy(directory) as (writer, name):
+                copied = 0
+                digest = hashlib.sha256()
+                while copied < size:
+                    token.raise_if_cancelled()
+                    chunk = reader.read(min(MIB, size - copied))
+                    if not chunk:
+                        raise ValueError("原文件已变化，请重新预览。")
+                    writer.write(chunk)
+                    digest.update(chunk)
+                    copied += len(chunk)
+                    if progress:
+                        progress(copied, size)
+                writer.flush()
+                os.fsync(writer.fileno())
+                writer.seek(0)
+                written = os.fstat(writer.fileno())
+                if written.st_size != size or _digest(writer, token) != digest.hexdigest():
+                    raise ValueError("副本校验失败，请检查磁盘后重试。")
+                # Recheck membership and collisions, without charging the
+                # already allocated bytes a second time or switching roots.
+                current_inventory = discover(Path.home())
+                if current_inventory.offline:
+                    raise CopyUncertain("复制时存储空间离线。请重新连接，检查保存位置后再预览。")
+                current_inventory.destination(plan.name, 0, root)
+                if not os.path.samestat(current, root.path.lstat()):
+                    raise ValueError("目标空间已变化，请重新连接并预览。")
+                _check_file(plan.source, plan.original)
                 token.raise_if_cancelled()
+                anonymous = name.startswith("/")
+                ready = os.stat(name, dir_fd=directory, follow_symlinks=anonymous)
+                if _signature(written) != _signature(ready):
+                    raise ValueError("临时文件已变化，请重新预览。")
                 try:
-                    os.link(name, source.name, src_dir_fd=directory, dst_dir_fd=directory)
+                    os.link(name, plan.name, src_dir_fd=directory, dst_dir_fd=directory,
+                            follow_symlinks=anonymous)
+                    published = True
                 except FileExistsError:
-                    raise FileExistsError("已有同名文件，请改名或另选位置。") from None
-            finally:
-                os.unlink(name, dir_fd=directory)
-            # The file data is already durable. Also persist the final directory entry.
-            try:
-                os.fsync(directory)
-            except OSError as exc:
-                raise ValueError("已写入文件，但无法确认目录已保存。请检查目标空间后再操作。") from exc
-            return (target.path / source.name).as_uri()
+                    raise FileExistsError("已有同名文件，请重新预览或另选位置。") from None
+            os.fsync(directory)
+            final = os.stat(plan.name, dir_fd=directory, follow_symlinks=False)
+            if (_signature(final)[:4] != _signature(written)[:4] or final.st_nlink != 1
+                    or not os.path.samestat(current, root.path.lstat())):
+                raise CopyUncertain("副本或目标空间已变化，请检查保存位置。")
+            if _signature(plan.source.lstat()) != plan.original:
+                raise CopyUncertain("保存时原文件已变化，请检查原件和副本。")
+            return CopyRecord(plan.source, plan.target, plan.original, (root.device, root.inode),
+                              _signature(final), digest.hexdigest())
+        except OSError as exc:
+            if published:
+                raise CopyUncertain("无法确认副本已保存，请重新连接并检查目标文件夹。") from exc
+            if exc.errno in (errno.EIO, errno.ENODEV, errno.ENXIO, errno.ESTALE):
+                raise CopyUncertain("复制时磁盘连接中断。请重新连接并检查保存位置。") from exc
+            raise
         finally:
             os.close(directory)
+
+
+def copy_file(source_uri, token, progress=None):
+    """Compatibility entry point. Unconfirmed conflicts always fail."""
+    return _copy(preview_copy(source_uri, keep_both=False), token, progress).target.as_uri()
+
+
+class InvalidCopyRecord(ValueError):
+    def __init__(self, signature):
+        super().__init__("复制记录损坏。清除记录后可以重新复制，原件和副本都会保留。")
+        self.signature = signature
+
+
+def read_copy_record(data_dir):
+    path = data_dir / "ming-os/storage-copy.json"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+                or info.st_mode & 0o077 or info.st_size > 65536):
+            raise ValueError("复制记录的权限或大小异常。")
+        try:
+            data = json.loads(stream.read(65537))
+            if data is None:
+                return None
+            record = CopyRecord(Path(data["source"]), Path(data["target"]), tuple(data["original"]),
+                                tuple(data["directory"]), tuple(data["copied"]), data["digest"])
+            if (not all(p.is_absolute() and p.name and ".." not in p.parts and str(p).isprintable()
+                        for p in (record.source, record.target))
+                    or record.source == record.target or len(record.directory) != 2
+                    or len(record.original) != 5 or len(record.copied) not in (0, 5)
+                    or not all(type(n) is int for n in record.original + record.directory + record.copied)
+                    or (not record.pending and (record.original[:2] == record.copied[:2]
+                        or record.copied[0] != record.directory[0] or record.original[2] != record.copied[2]))
+                    or not re.fullmatch("" if record.pending else "[0-9a-f]{64}", record.digest)):
+                raise ValueError()
+            return record
+        except (ValueError, KeyError, TypeError, RecursionError) as exc:
+            raise InvalidCopyRecord(_signature(info)) from exc
+
+
+@contextmanager
+def _copy_log(data_dir):
+    # Multiple Ming Files windows share a single most recent copy.
+    folder = data_dir / "ming-os"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(folder, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("其他窗口正在处理副本，请稍后再试。") from None
+
+        def save(record):
+            with tempfile.NamedTemporaryFile(mode="w", dir=folder, delete=False) as stream:
+                try:
+                    json.dump(asdict(record) if record else None, stream, default=str)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                    os.replace(stream.name, folder / "storage-copy.json")
+                except Exception:
+                    Path(stream.name).unlink(missing_ok=True)
+                    raise
+                os.fsync(fd)
+
+        yield save
+    finally:
+        os.close(fd)
+
+
+def commit_copy(plan, data_dir, token, progress=None, recover=None):
+    with _copy_log(data_dir) as save:
+        previous = read_copy_record(data_dir)
+        state = data_dir / "ming-os/storage-copy.json"
+        if state.exists() and state.samefile(plan.source):
+            raise ValueError("无法复制正在使用的复制记录。")
+        if recover and (recover != previous or not recover.pending or recover.source != plan.source):
+            raise ValueError("复制记录已变化，请重新查看上次复制。")
+        if previous and previous.pending and not recover:
+            raise CopyUncertain("上次复制可能中断。请先检查保存位置，再重新预览或清除记录。")
+        token.raise_if_cancelled()
+        save(CopyRecord(plan.source, plan.target, plan.original, (plan.root.device, plan.root.inode)))
+        try:
+            record = _copy(plan, token, progress)
+        except CopyUncertain:
+            raise
+        except Exception:
+            save(previous)
+            raise
+        try:
+            save(record)
+        except OSError as exc:
+            raise CopyUncertain("副本已写入，但未能保存撤销记录。请先检查目标文件夹。") from exc
+        return record
+
+
+def clear_copy_record(record, data_dir):
+    with _copy_log(data_dir) as save:
+        try:
+            current = read_copy_record(data_dir)
+            matches = current == record
+        except InvalidCopyRecord as error:
+            matches = isinstance(record, InvalidCopyRecord) and error.signature == record.signature
+        if not matches:
+            raise ValueError("复制记录已更新，请重新查看。")
+        save(None)
+
+
+def check_copy_location(record):
+    inventory = discover(Path.home())
+    for root in inventory.eligible:
+        if (root.path == record.target.parent and (root.device, root.inode) == record.directory
+                and not inventory.invalid and record.target not in inventory.boundaries):
+            info = root.path.lstat()
+            if stat.S_ISDIR(info.st_mode) and (info.st_dev, info.st_ino) == record.directory:
+                return root.path
+    raise ValueError("原目标空间离线或已变化。请重新连接并检查空间设置。")
+
+
+def undo_copy(record, data_dir, token, trash):
+    """Allow only the last verified copy to go to trash. Never fall back to delete."""
+    with _copy_log(data_dir) as save:
+        if not record or record.pending or read_copy_record(data_dir) != record:
+            raise ValueError("未找到可撤销的副本，请重新查看上次复制。")
+        check_copy_location(record)
+        for path, identity in ((record.source, record.original), (record.target, record.copied)):
+            token.raise_if_cancelled()
+            _check_file(path, identity)
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as reader:
+                if _signature(os.fstat(fd)) != identity or _digest(reader, token) != record.digest:
+                    raise ValueError("原件或副本内容已变化，无法安全撤销。")
+        check_copy_location(record)
+        _check_file(record.source, record.original)
+        _check_file(record.target, record.copied)
+        token.raise_if_cancelled()
+        trash(record.target.as_uri(), token)
+        try:
+            save(None)
+        except OSError as exc:
+            raise ValueError("副本已移到回收站，但复制记录未更新。请稍后清除记录。") from exc
 
 
 def mounts(source=Path("/proc/self/mountinfo")):
@@ -355,7 +627,10 @@ def discover(home, config=Path("/etc/ming-os/storage27.json")):
 def local_path(uri):
     parsed = urlsplit(uri)
     if parsed.scheme == "file" and not parsed.netloc and parsed.path.startswith("/"):
-        path = Path(unquote(parsed.path))
+        try:
+            path = Path(unquote(parsed.path, errors="strict"))
+        except UnicodeError:
+            return None
         if ".." not in path.parts and "\0" not in str(path):
             return path
     return None
@@ -408,6 +683,7 @@ class Snapshot:
     usage: dict
     partial: bool = False
     modified_fallback: bool = False
+    interrupted: bool = False
 
 
 def walk(snapshot, token, recursive, show_hidden, limit, seconds):
@@ -495,6 +771,12 @@ def query(request, token, item_class, home, data_dir):
     uri = request.uri
     needle = request.search_text.casefold()
     overview = uri == HOME and not needle
+    if overview:
+        try:
+            record = read_copy_record(data_dir)
+            snapshot.interrupted = bool(record and record.pending)
+        except (OSError, ValueError):
+            snapshot.interrupted = True
     recent = overview or uri == RECENT
     entries = []
     if recent or uri == STARRED:

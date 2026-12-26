@@ -155,6 +155,43 @@ class MingFilesGtkTest(unittest.TestCase):
                         subprocess.run(["import", "-window", "root", str(directory / "manage-space.png")],
                                        check=True, timeout=10)
                     dialog.response("close")
+                    # Actual native dialog and Linux temporary-file publish. All
+                    # paths are in this disposable directory and no real trash is used.
+                    original = files[0]
+                    before = original.read_bytes()
+                    other = home / original.name
+                    other.write_bytes(b"already here")
+                    def active_dialog(response):
+                        return next((w for w in UI.Gtk.Window.list_toplevels()
+                                     if w.get_transient_for() is window and isinstance(w, UI.Adw.MessageDialog)
+                                     and w.get_mapped() and w.has_response(response)), None)
+                    window._preview_storage_copy(original.as_uri())
+                    self.wait_for(lambda: active_dialog("copy") is not None)
+                    preview = active_dialog("copy")
+                    self.assertEqual(preview.get_response_label("copy"), "保留两份")
+                    if evidence and shutil.which("import"):
+                        until = time.monotonic() + .45
+                        self.wait_for(lambda: time.monotonic() >= until)
+                        subprocess.run(["import", "-window", "root", str(directory / "copy-preview.png")],
+                                       check=True, timeout=10)
+                    preview.response("copy")
+                    self.wait_for(lambda: not window.operation_token and not window.pending_query)
+                    record = UI.STORAGE.read_copy_record(window.model.data_dir)
+                    self.assertIsNotNone(record)
+                    self.assertFalse(record.pending)
+                    self.assertEqual(record.target.read_bytes(), before)
+                    window._last_copy()
+                    self.wait_for(lambda: active_dialog("undo") is not None)
+                    def trash(uri, _token):
+                        self.assertEqual(uri, record.target.as_uri())
+                        record.target.rename(home / ".fixture-trash")
+                    with mock.patch.object(window.model.backend, "trash", side_effect=trash):
+                        active_dialog("undo").response("undo")
+                        self.wait_for(lambda: not window.operation_token and not window.pending_query)
+                    self.assertEqual((home / ".fixture-trash").read_bytes(), before)
+                    self.assertEqual(other.read_bytes(), b"already here")
+                    self.assertEqual(original.read_bytes(), before)
+                    self.assertIsNone(UI.STORAGE.read_copy_record(window.model.data_dir))
                     window.category_buttons["packages"].emit("clicked")
                     self.wait_for(lambda: not window.pending_query)
                     self.assertEqual([files[3].as_uri()], [i.uri for i in window.model.items])

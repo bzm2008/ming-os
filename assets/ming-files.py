@@ -3,6 +3,7 @@
 
 import argparse
 from datetime import datetime
+import errno
 import importlib.util
 import os
 from pathlib import Path
@@ -102,6 +103,26 @@ def user_media_locations(home, media_base=Path("/media")):
         return []
 
 
+def storage_error_text(error):
+    """Keep system paths and untranslated I/O diagnostics out of dialogs."""
+    if isinstance(error, FileExistsError):
+        return "已出现同名项目，未覆盖原有文件。请重新预览副本名称。"
+    if isinstance(error, FileNotFoundError):
+        return "找不到文件或存储空间。请检查文件位置和磁盘连接。"
+    if isinstance(error, PermissionError):
+        return "没有访问权限。请检查文件和保存位置的权限。"
+    if isinstance(error, OSError):
+        if error.errno in (errno.ENOSPC, errno.EDQUOT):
+            return "空间不足。请清理大文件后重试，或用“复制到…”另选位置。"
+        if error.errno == errno.ENAMETOOLONG:
+            return "副本名称过长，请缩短文件名后重试。"
+        if error.errno == errno.EROFS:
+            return "保存位置已变为只读。请检查磁盘或另选位置。"
+    if isinstance(error, ValueError):
+        return str(error)
+    return "无法完成操作。请检查磁盘连接、剩余空间和访问权限。"
+
+
 if GTK_AVAILABLE:
     class FileObject(GObject.Object):
         def __init__(self, item):
@@ -148,6 +169,9 @@ if GTK_AVAILABLE:
         def _stop_watchers(self, *_args):
             if self.query_token:
                 self.query_token.cancel()
+            if self.operation_token:
+                self.operation_token.cancel()
+                self.operation_token = None
             for signal in self.volume_signal_ids:
                 self.volume_monitor.disconnect(signal)
             self.volume_signal_ids.clear()
@@ -396,6 +420,9 @@ if GTK_AVAILABLE:
                 "clicked", lambda _button: self._paste_clipboard()
             )
             box.append(self.paste_button)
+            last_copy = Gtk.Button(label="上次复制到我的存储…")
+            last_copy.connect("clicked", lambda *_: (popover.popdown(), self._last_copy()))
+            box.append(last_copy)
             empty_button = Gtk.Button(label="清空回收站")
             empty_button.connect(
                 "clicked", lambda _button: self._confirm_empty_trash()
@@ -939,6 +966,11 @@ if GTK_AVAILABLE:
             create.connect("clicked", lambda *_: self._new_folder_dialog())
             heading.append(create)
             page.append(heading)
+            if snapshot.interrupted and not self.operation_token:
+                notice = Adw.Banner(title="上次复制可能中断，请检查保存位置。",
+                                    button_label="查看记录", revealed=True)
+                notice.connect("button-clicked", lambda *_: self._last_copy())
+                page.append(notice)
             page.append(self._space_card(snapshot))
 
             tiles = Gtk.FlowBox(homogeneous=True, selection_mode=Gtk.SelectionMode.NONE,
@@ -1324,7 +1356,7 @@ if GTK_AVAILABLE:
                 actions.append(("打开方式…", lambda: self._open_with(item)))
             if self.model.current_uri != MODEL.TRASH_URI and item.uri.startswith("file:///"):
                 if not item.is_directory:
-                    actions.append(("复制到我的存储", lambda: self.perform_operation("copy_to_storage", item.uri)))
+                    actions.append(("复制到我的存储", lambda: self._preview_storage_copy(item.uri)))
                 path = STORAGE.local_path(item.uri)
                 if path and (self.model.current_uri in STORAGE.TITLES or Path.home() in path.parents):
                     starred = item.uri in STORAGE.read_stars(self.star_file)
@@ -1361,6 +1393,150 @@ if GTK_AVAILABLE:
             popover.set_pointing_to(rect)
             popover.popup()
             self.current_popover = popover
+
+        def _storage_task(self, title, action, done, retry=None):
+            if self.operation_token:
+                self.toast("正在处理其他文件，请稍后再试或先取消。")
+                return
+            token = self.operation_token = CancellationToken()
+            self.progress_label.set_label(title)
+            self.progress.set_fraction(0)
+            self.progress_revealer.set_reveal_child(True)
+
+            def finish(result, error):
+                if token is not self.operation_token:
+                    return False
+                self.operation_token = None
+                self.progress_revealer.set_reveal_child(False)
+                if not error:
+                    done(result)
+                elif isinstance(error, MODEL._OperationCancelled):
+                    self.toast("操作已取消")
+                else:
+                    dialog = Adw.MessageDialog(transient_for=self, heading="请检查我的存储",
+                                               body=storage_error_text(error))
+                    dialog.add_response("close", "关闭")
+                    dialog.set_close_response("close")
+                    if isinstance(error, STORAGE.InvalidCopyRecord):
+                        dialog.add_response("clear", "清除损坏记录")
+                        dialog.connect("response", lambda _, key: self._clear_copy(error) if key == "clear" else None)
+                    elif isinstance(error, STORAGE.CopyUncertain):
+                        dialog.add_response("review", "查看记录")
+                        dialog.connect("response", lambda _, key: self._last_copy() if key == "review" else None)
+                        self.reload()
+                    elif retry:
+                        dialog.add_response("retry", "重新预览")
+                        dialog.connect("response", lambda _, key: retry() if key == "retry" else None)
+                    dialog.present()
+                return False
+
+            def progress(current, total):
+                GLib.idle_add(self._set_progress, current, total)
+
+            def worker():
+                try:
+                    token.raise_if_cancelled()
+                    result = action(token, progress)
+                except Exception as error:
+                    GLib.idle_add(finish, None, error)
+                else:
+                    GLib.idle_add(finish, result, None)
+            threading.Thread(target=worker, daemon=True).start()
+
+        def _copy_dialog(self, title, message, source, target):
+            dialog = Adw.MessageDialog(transient_for=self, heading=title, body=message)
+            details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+            for label, path in (("原文件", source), ("保存为", target)):
+                details.append(Gtk.Label(label=label, xalign=0, css_classes=["dim-label", "caption"]))
+                value = Gtk.Label(label=str(path), xalign=0, selectable=True, ellipsize=2,
+                                  max_width_chars=42, hexpand=True)
+                value.set_tooltip_text(str(path))
+                details.append(value)
+            dialog.set_extra_child(details)
+            dialog.add_response("cancel", "取消")
+            dialog.set_default_response("cancel")
+            dialog.set_close_response("cancel")
+            return dialog
+
+        def _preview_storage_copy(self, uri, recover=None):
+            def show(plan):
+                conflict = plan.source.name != plan.name
+                body = ("已有同名项目，将给副本改名，保留两份。" if conflict else "将创建副本，原文件保留在原处。")
+                body += "\n%s  ·  %s  ·  可分配 %s" % (
+                    GLib.format_size(plan.original[2]), "SSD" if plan.root.fast else "HDD",
+                    GLib.format_size(plan.root.budget))
+                dialog = self._copy_dialog("复制到我的存储", body, plan.source, plan.target)
+                dialog.add_response("copy", "保留两份" if conflict else "确认复制")
+                dialog.set_response_appearance("copy", Adw.ResponseAppearance.SUGGESTED)
+
+                def response(_dialog, key):
+                    if key == "copy":
+                        self._storage_task(
+                            "正在复制并校验文件",
+                            lambda token, progress: STORAGE.commit_copy(
+                                plan, self.model.data_dir, token, progress, recover),
+                            self._copied_to_storage, lambda: self._preview_storage_copy(uri, recover))
+                dialog.connect("response", response)
+                dialog.present()
+
+            self._storage_task("正在检查保存位置", lambda *_: STORAGE.preview_copy(uri), show,
+                               lambda: self._preview_storage_copy(uri, recover))
+
+        def _copied_to_storage(self, record):
+            toast = Adw.Toast(title="已复制并校验，原文件保留在原处", button_label="撤销", timeout=7)
+            toast.connect("button-clicked", lambda *_: self._undo_copy(record))
+            self.toast_overlay.add_toast(toast)
+            self.reload()
+
+        def _last_copy(self):
+            self._storage_task("正在读取复制记录",
+                               lambda *_: STORAGE.read_copy_record(self.model.data_dir), self._show_copy_record)
+
+        def _show_copy_record(self, record):
+            if not record:
+                self.toast("还没有复制到我的存储的记录。")
+                return
+            message = ("上次复制可能中断。请先查看保存位置。重新预览会从头复制，不会覆盖已有文件。"
+                       if record.pending else "撤销会将未改动的副本移到回收站，保留原件。")
+            dialog = self._copy_dialog("上次复制到我的存储", message + "\n清除记录不会删除文件。",
+                                       record.source, record.target)
+            dialog.add_response("clear", "清除记录")
+            dialog.add_response("open", "查看位置")
+            if record.pending:
+                dialog.add_response("retry", "重新预览")
+            else:
+                dialog.add_response("undo", "撤销复制")
+
+            def response(_dialog, key):
+                if key == "open":
+                    self._storage_task("正在检查保存位置", lambda *_: STORAGE.check_copy_location(record),
+                                       lambda path: self.navigate(path.as_uri()))
+                elif key == "clear":
+                    self._clear_copy(record)
+                elif key == "retry":
+                    self._preview_storage_copy(record.source.as_uri(), record)
+                elif key == "undo":
+                    self._undo_copy(record)
+            dialog.connect("response", response)
+            dialog.present()
+
+        def _clear_copy(self, record):
+            self._storage_task("正在清除记录",
+                               lambda *_: STORAGE.clear_copy_record(record, self.model.data_dir),
+                               lambda _: self.reload())
+
+        def _undo_copy(self, record):
+            def undo(token, _progress):
+                try:
+                    STORAGE.undo_copy(record, self.model.data_dir, token, self.model.backend.trash)
+                except GLib.Error as exc:
+                    token.raise_if_cancelled()
+                    raise ValueError("无法将副本移到回收站，请检查目标盘权限和回收站支持。") from exc
+
+            def done(_result):
+                self.toast("已撤销复制，副本已移到回收站。")
+                self.reload()
+            self._storage_task("正在核对原件和副本", undo, done)
 
         def _toggle_star(self, item):
             try:
@@ -1577,7 +1753,8 @@ if GTK_AVAILABLE:
 
         def perform_operation(self, name, *args):
             if self.operation_token:
-                self.operation_token.cancel()
+                self.toast("正在处理其他文件，请稍后再试或先取消。")
+                return
             token = CancellationToken()
             self.operation_token = token
             self.progress.set_fraction(0.0)

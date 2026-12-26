@@ -21,6 +21,36 @@ APP=dict(name='ming-papyrus-workbench', label='Papyrus 文档工作台',
 
 
 class Inbox(unittest.TestCase):
+    def test_shared_desktop_packages_have_one_update_owner(self):
+        directory = LIB.parents[1]/'assets'/'ming-store-catalog'
+        packages = json.loads((directory/'debian-apt.json').read_text())['applications']
+        local = {app['package_name'] for app in packages if app.get('origin')=='ming-local'}
+        supported = {key for key in u.APP_LABELS if key.startswith('ming-')}
+        self.assertEqual(local - {'ming-updates'}, supported)
+        self.assertNotIn('ming-tea', supported)
+        self.assertNotIn('ming-updates', supported)
+        self.assertEqual(len(supported), 11)
+        for app in packages:
+            if app['package_name'] == 'ming-updates':
+                self.assertTrue(app['protected'])
+
+    def test_active_shared_entry_or_script_defers_one_package(self):
+        with TemporaryDirectory() as tmp:
+            proc = Path(tmp)
+            task = proc/str(os.getpid()+20)
+            task.mkdir()
+            path = task/'cmdline'
+            for app, alias in [('ming-care','/usr/local/bin/ming-monitor'),
+                               ('ming-backup','/usr/local/bin/ming-backup'),
+                               ('ming-tools','/usr/local/lib/ming-os/ming-tools/main.py'),
+                               ('ming-media-assist','/usr/local/bin/ming-media-assist'),
+                               ('ming-recorder','/usr/local/bin/ming-recorder')]:
+                path.write_bytes(b'/usr/bin/python3\0-I\0' + alias.encode() + b'\0')
+                self.assertTrue(u.busy(app, proc=proc))
+                self.assertFalse(u.busy('ming-reader', proc=proc))
+                path.write_bytes(b'/usr/bin/python3\0/tmp/something.py\0' + alias.encode() + b'\0')
+                self.assertFalse(u.busy(app, proc=proc))
+
     def test_reject_inconsistent_or_future_summary(self):
         with TemporaryDirectory() as tmp:
             d = Path(tmp)

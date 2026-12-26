@@ -1,11 +1,13 @@
-import importlib.util
 import ast
+import errno
+import importlib.util
 import os
 import pathlib
 import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import Mock, patch
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -579,6 +581,61 @@ class MingFilesUiSourceTests(unittest.TestCase):
             "empty_trash",
         ]:
             self.assertIn(marker, self.source)
+
+    def test_storage_errors_are_actionable_without_echoing_system_paths(self):
+        ui = load_ui()
+        for code, hint in ((errno.ENOSPC, "空间不足"), (errno.EROFS, "只读"),
+                           (errno.EACCES, "权限"), (errno.ENOENT, "位置"),
+                           (errno.EEXIST, "未覆盖"), (errno.EIO, "连接")):
+            message = ui.storage_error_text(OSError(code, "system failure", "/private/example"))
+            self.assertIn(hint, message)
+            self.assertNotIn("/private", message)
+            self.assertNotIn("system failure", message)
+
+    def test_preview_requires_confirmation_and_toast_undo_targets_only_the_copy(self):
+        # Exercise the window callbacks synchronously, without a desktop session.
+        repository = Mock()
+        repository.Adw.ApplicationWindow = repository.Adw.Application = repository.GObject.Object = object
+        with patch.dict(sys.modules, {"gi": Mock(), "gi.repository": repository}):
+            ui = load_ui()
+        window = object.__new__(ui.MingFiles)
+        window.model, window.toast_overlay, window.reload = Mock(), Mock(), Mock()
+        window._storage_task = lambda title, job, done, retry=None: done(job(ui.CancellationToken(), None))
+        dialog = ui.Adw.MessageDialog.return_value
+        with tempfile.TemporaryDirectory() as folder:
+            base = pathlib.Path(folder).resolve()
+            source, destination = base / "草稿.txt", base / "我的存储"
+            source.write_text("原文件")
+            destination.mkdir()
+            existing = destination / source.name
+            existing.write_text("同名文件")
+            window.model.data_dir = base / "data"
+            def trash(uri, token):
+                self.assertEqual(record.target.as_uri(), uri)
+                self.assertEqual(destination, record.target.parent)
+                record.target.rename(base / "模拟回收站")
+
+            window.model.backend.trash.side_effect = trash
+            root = ui.STORAGE.Root(destination, destination.stat().st_dev, destination.stat().st_ino,
+                                   2 ** 31, 2 ** 30, True, True)
+            inventory = ui.STORAGE.Inventory((root,), frozenset())
+            with patch.object(ui.STORAGE, "discover", return_value=inventory):
+                window._preview_storage_copy(source.as_uri())
+                dialog.set_default_response.assert_called_with("cancel")
+                dialog.add_response.assert_called_with("copy", "保留两份")
+                dialog.connect.call_args.args[1](dialog, "cancel")
+                self.assertFalse(window.model.data_dir.exists())
+                self.assertEqual([existing], list(destination.iterdir()))
+                window._preview_storage_copy(source.as_uri())
+                dialog.connect.call_args.args[1](dialog, "copy")
+                record = ui.STORAGE.read_copy_record(window.model.data_dir)
+                self.assertEqual("原文件", record.target.read_text())
+                toast = window.toast_overlay.add_toast.call_args.args[0]
+                toast.connect.call_args.args[1](toast)
+                self.assertFalse(record.target.exists())
+                self.assertEqual("原文件", (base / "模拟回收站").read_text())
+                self.assertEqual("原文件", source.read_text())
+                self.assertEqual("同名文件", existing.read_text())
 
     def test_cli_documents_runtime_check_and_location_argument(self):
         for marker in [

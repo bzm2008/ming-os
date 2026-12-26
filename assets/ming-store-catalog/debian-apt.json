@@ -50,6 +50,48 @@
       "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
     },
     {
+      "app_id": "ming-backup", "name": "铭备 · 备份与恢复", "package_name": "ming-backup",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["工具"], "desktop_ids": ["ming-backup.desktop", "ming-migrate.desktop"],
+      "summary": "预览、核验并恢复副本，含 Windows 文件迁移。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "ming-reader", "name": "铭阅 · PDF 阅读器", "package_name": "ming-reader",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["办公"], "desktop_ids": ["ming-reader.desktop"],
+      "summary": "阅读、批注、打印 PDF，也可选择文字提问。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "ming-media-assist", "name": "字幕与摘要", "package_name": "ming-media-assist",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["影音"], "desktop_ids": ["ming-media-assist.desktop"],
+      "summary": "选择片段后制作字幕、章节和摘要，保留原文件。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "ming-share", "name": "铭传 · 手机互传", "package_name": "ming-share",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["网络"], "desktop_ids": ["ming-share.desktop"],
+      "summary": "扫码配对，在局域网内确认收发文件。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "ming-tools", "name": "Ming 常用工具", "package_name": "ming-tools",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["工具"], "desktop_ids": ["ming-notes.desktop", "ming-calendar.desktop", "ming-photos.desktop", "ming-video.desktop", "ming-archive.desktop", "ming-print.desktop"],
+      "summary": "便签、日历、照片、视频、压缩、打印扫描六个入口随同一个包安装或卸载。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "ming-updates", "name": "更新中心", "package_name": "ming-updates",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["工具"], "desktop_ids": ["ming-updates.desktop"],
+      "summary": "查看系统和应用更新、稍后提醒及恢复方式。随系统组件维护。", "origin": "ming-local", "protected": true,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
       "app_id": "python3", "name": "Python 3", "package_name": "python3",
       "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
       "dependencies": [], "license": "PSF-2.0", "categories": ["开发"], "desktop_ids": [],

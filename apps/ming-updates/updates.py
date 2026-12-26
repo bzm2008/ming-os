@@ -21,6 +21,7 @@ APP_LABELS = {
     'ming-papyrus-workbench': 'Papyrus 文档工作台', 'ming-recorder': '铭录',
     'ming-calculator': '铭算', 'ming-checksum': '文件校验', 'ming-search': 'Ming 智能搜索',
     'ming-care': '铭卫', 'ming-tools': 'Ming 工具', 'ming-share': '铭传',
+    'ming-backup': '铭备与迁移助手', 'ming-reader': '铭阅', 'ming-media-assist': '字幕与摘要',
     'firefox-esr': '若蘅浏览器内核', 'eog': '照片', 'mpv': '视频',
     'gnome-text-editor': '文本编辑器', 'simple-scan': '扫描', 'file-roller': '压缩管理器',
 }
@@ -141,6 +142,10 @@ def busy(name, uid=None, proc=Path('/proc')):
     markers = {'ming-papyrus-workbench': ('ming-papyrus', 'papyrus-workbench'),
                'ming-recorder': ('ming-recorder/',), 'ming-calculator': ('ming-calculator/',),
                'ming-checksum': ('ming-checksum/',), 'ming-search': ('ming-search/',),
+               'ming-care': ('ming-care/', '/ming-monitor'),
+               'ming-backup': ('ming-backup/', '/ming-migrate'),
+               'ming-reader': ('ming-reader/',), 'ming-share': ('ming-share/',),
+               'ming-media-assist': ('ming-media-assist/',), 'ming-tools': ('ming-tools/',),
                'firefox-esr': ('firefox-esr', '/firefox')}
     for task in proc.iterdir():
         if not task.name.isdecimal() or int(task.name) == os.getpid():

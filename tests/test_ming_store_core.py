@@ -90,7 +90,8 @@ class MingStoreCatalogTests(unittest.TestCase):
                 "qbittorrent", "keepassxc", "flameshot", "simple-scan", "firefox-esr",
                 "git", "mpv", "7zip", "steam-installer", "python3",
                 "ming-checksum", "ming-recorder", "ming-calculator", "ming-papyrus-workbench",
-                "ming-search", "ming-care",
+                "ming-search", "ming-care", "ming-backup", "ming-reader", "ming-media-assist",
+                "ming-tools", "ming-share", "ming-updates",
             },
             packages,
         )
