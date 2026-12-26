@@ -393,7 +393,19 @@ def notice(data, now, prefs):
     data['notified'] = result is not None
 
 
-def check(directory=CACHEDIR, manual=False, local_only=False, clock=time.time):
+def index_revision():
+    """Watch only directory metadata and the dpkg status identity, never apt locks."""
+    revision = []
+    for name in ('/var/lib/apt/lists', '/var/lib/dpkg/status'):
+        try:
+            info = os.stat(name, follow_symlinks=False)
+            revision.append((info.st_dev, info.st_ino, info.st_mtime_ns))
+        except OSError:
+            revision.append(None)
+    return tuple(revision)
+
+
+def check(directory=CACHEDIR, manual=False, local_only=False, clock=time.time, index_changed=False):
     now = int(clock())
     prefs = preferences()
     path = directory/'summary-v1.json'
@@ -402,6 +414,24 @@ def check(directory=CACHEDIR, manual=False, local_only=False, clock=time.time):
             old = read_summary(directory, now)
             restart = restart_pending(directory)
             scheduled = not (manual or local_only)
+            apps = None
+            local_read = False
+            if scheduled and prefs['auto_check'] and index_changed:
+                # The signed local repository can have a new package even when
+                # the network is restricted. Do not wait for the system check
+                # to time out before the desktop can display a known candidate.
+                local_read = True
+                try:
+                    apps = available_apps()
+                except (ImportError, OSError, RuntimeError, ValueError, SystemError):
+                    pass
+                if apps:
+                    data = dict(old, **summary(old, now, None, apps, 'local', restart))
+                    if data['fingerprint'] != old.get('fingerprint'):
+                        if old.get('status') in ('partial', 'error', 'metered', 'offline'):
+                            data['status'] = old['status']
+                        write(path, data)
+                        old = data
             if scheduled and (not prefs['auto_check'] or now < old.get('next_check', 0) <= now+665280):
                 # Reconcile the badge even across boots with auto-check disabled.
                 data = old
@@ -428,8 +458,10 @@ def check(directory=CACHEDIR, manual=False, local_only=False, clock=time.time):
                         and pending.get('version') == system):
                     # A staged image is not reported as installed until the next boot.
                     system = ''
-            apps = None
-            if not paused:
+            if paused:
+                # Failed sources cannot clear a previous verified batch.
+                apps = None
+            elif not local_read:
                 try:
                     apps = available_apps()
                 except (ImportError, OSError, RuntimeError, ValueError, SystemError):
@@ -520,9 +552,12 @@ def watch():
     boot_seconds = float(Path('/proc/uptime').read_text().split()[0])
     time.sleep(max(0,120-boot_seconds)+secrets.randbelow(20))
     with exclusive(CACHEDIR,'watch.lock'):
+        before = None
         while True:
             try:
-                check()
+                current = index_revision()
+                if check(index_changed=current != before) != 2:
+                    before = current
             except Exception as e:
                 print('更新检查暂时不可用', type(e).__name__,flush=True)
             time.sleep(60)

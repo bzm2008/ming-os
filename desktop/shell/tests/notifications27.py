@@ -26,12 +26,13 @@ def run_isolated():
 
 
 def exercise():
+    from unittest.mock import patch
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("GdkX11", "4.0")
     from gi.repository import Gio, GLib, Gtk
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from ming_shell import notifications as notices, notify_contract as api, x11
+    from ming_shell import notifications as notices, notify_contract as api, session27, x11
 
     # PyGObject forwards callback exceptions to sys.excepthook and removes
     # the failing GLib source. A successful Notify reply alone misses this.
@@ -114,10 +115,27 @@ def exercise():
         pump(350)
         assert not service.bubbles
         assert closed.count((second, api.REASON_EXPIRED)) == 1
+        # Run real worker threads and GLib callbacks with a synthetic session
+        # transport. No requests ever leave the isolated test process.
+        state = {"phase": "running", "locked": False}
+        with patch.object(session27, "_exchange", return_value={
+                "result": "ok", "status": state}) as exchange:
+            service._session = session27.NativeSessionClient()
+            visible = send("会话核验")
+            wait(lambda: visible in service.bubbles)
+            assert service.bubbles[visible].window.get_mapped()
+            state["locked"] = True
+            wait(lambda: not service.bubbles)
+            private = send("临时锁屏内容", urgency=2, transient=True)
+            wait(lambda: service._checking is None)
+            assert private not in service.bubbles
+            assert all(call.args[0] == {"type": "get_status"}
+                       for call in exchange.call_args_list)
         assert service.flush_history() or Path(service.history_path).exists()
         history = Path(service.history_path)
         assert history.stat().st_mode & 0o777 == 0o600
-        assert "输入法" not in history.read_text(encoding="utf-8")
+        saved = history.read_text(encoding="utf-8")
+        assert "输入法" not in saved and "临时锁屏内容" not in saved
         print("GTK4/X11 synthetic notifications passed", flush=True)
     finally:
         service.unexport()

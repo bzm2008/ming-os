@@ -226,6 +226,36 @@ class Inbox(unittest.TestCase):
             u.check(directory,local_only=True)
             self.assertEqual(u.load(directory/'summary-v1.json')['count'],0)
 
+    def test_new_local_index_advertises_before_system_network_reply(self):
+        with TemporaryDirectory() as tmp, patch.object(u, 'preferences', return_value={
+                'auto_check': True, 'metered_ok': False, 'notify': False, 'check_interval_hours': 6}), \
+             patch.object(u, 'available_apps', return_value=[APP]) as packages, \
+             patch.object(u, 'network', return_value='online'):
+            d = Path(tmp)
+            def inspect_cache(directory, background):
+                self.assertEqual(u.read_summary(directory, 1234)['apps'], [APP])
+                self.assertTrue(background)
+                return None
+            with patch.object(u, 'check_system', side_effect=inspect_cache):
+                self.assertEqual(u.check(d, clock=lambda: 1234, index_changed=True), 0)
+            packages.assert_called_once_with()
+            self.assertEqual(u.read_summary(d, 1234)['status'], 'partial')
+
+    def test_isolated_file_source_badge_does_not_require_network_or_poll_every_minute(self):
+        with TemporaryDirectory() as tmp, patch.object(u, 'preferences', return_value={
+                'auto_check': True, 'metered_ok': False, 'notify': False, 'check_interval_hours': 6}) as pref, \
+             patch.object(u, 'available_apps', return_value=[APP]) as packages, \
+             patch.object(u, 'network', return_value='offline'), patch.object(u, 'check_system') as system:
+            d = Path(tmp)
+            u.check(d, clock=lambda: 1000, index_changed=True)
+            self.assertEqual(u.read_summary(d, 1000)['count'], 1)
+            self.assertEqual(u.read_summary(d, 1000)['status'], 'offline')
+            u.check(d, clock=lambda: 1080)
+            pref.return_value['auto_check'] = False
+            u.check(d, clock=lambda: 1100, index_changed=True)
+            packages.assert_called_once_with()
+            system.assert_not_called()
+
     def test_auto_check_off_metered_and_exclusive(self):
         with TemporaryDirectory() as tmp, patch.object(u,'preferences') as prefs, \
              patch.object(u,'network',return_value='metered') as network, \
