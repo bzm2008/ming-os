@@ -1,0 +1,154 @@
+"""Optional in-guest Pinyin timing. Keeps the separate QMP endurance run intact."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+
+from PIL import Image
+
+import candidate_latency_guest as guest
+from coordinates import box
+import performance_beta2 as perf
+import run
+from update_fixture import appliance, require
+from update_gui import color, ocr
+
+
+PROGRAM = '/usr/lib/ming-os/candidate-latency.py'
+ENTRY = '/etc/xdg/autostart/ming-qa-candidate.desktop'
+ORIGINS = ((292, 99), (292, 137), (0, 0))
+TARGET_US = 50000
+
+
+def prepare(vm):
+    source = Path(__file__).parent
+    files = {
+        guest.GUARD: (source / 'performance_agent.py').read_bytes(),
+        PROGRAM: (source / 'candidate_latency_guest.py').read_bytes(),
+        ENTRY: ('[Desktop Entry]\nType=Application\nOnlyShowIn=Ming;\n'
+                'Name=Ming QA candidate timing\nExec=/usr/bin/python3 -IB ' + PROGRAM + '\n').encode()
+    }
+    with appliance(vm, False) as (g, _):
+        require(g.realpath(str(guest.CACHE)) == str(guest.CACHE)
+                and all(not g.exists(p) and not g.is_symlink(p)
+                        for p in (*files, str(guest.REPORT), str(guest.PROOF))), 'unexpected fixture')
+        for path, content in files.items():
+            g.write(path, content)
+            g.chmod(0o644, path)
+
+
+def committed(image):
+    # Match the same two regions of one window as input_gui. The second
+    # label prevents a preedit of 网络 from passing as a committed query.
+    def match(origin, rect, text, digest):
+        region = box(origin, rect)
+        return (hashlib.sha256(image.crop(region).tobytes()).hexdigest() == digest
+                or text in ocr(image, region, 'chi_sim', 7, 5))
+
+    for origin in ORIGINS:
+        if (match(origin, (65, 62, 101, 96), '网络',
+                  'c8b6a9e1d405c2f58711318ff44407fbbc6b061b4828ca6b5abd64e2d15eadf5')
+                and match(origin, (80, 183, 163, 209), '网络与蓝牙',
+                          '8e838e4acc69c94b8b33e0f07a6289c9e87292825f686e257f3425c88ea565d5')
+                and color(image, box(origin, (42, 94, 268, 188)), (0, 119, 97), 2)[1] <= 780):
+            return image.crop(box(origin, (42, 52, 268, 215)))
+    return None
+
+
+def stats(rows):
+    require(isinstance(rows, list) and len(rows) == guest.ROUNDS
+            and all(isinstance(r, list) and len(r) == 6
+                    and all(type(n) is int and 0 <= n <= 32000000 for n in r)
+                    and r[0] < r[1] < r[2] and r[3] < r[4] < r[5] for r in rows),
+            'invalid candidate timing series')
+    warm = rows[1:]
+    values = [row[1] for row in warm]
+    p95 = perf.percentile(values, .95)
+    return dict(first_ms=rows[0][1]/1000, warm_n=len(warm),
+                p50_ms=perf.percentile(values, .50)/1000, p95_ms=p95/1000,
+                max_ms=max(values)/1000, target_ms=TARGET_US/1000,
+                warm_p95_by_target=p95 <= TARGET_US,
+                warm_seen_by_target=sum(v <= TARGET_US for v in values),
+                warm_unresolved_at_target=sum(lo <= TARGET_US < hi for lo, hi, *_ in warm),
+                warm_interval_p95_ms=perf.percentile([b-a for a,b,*_ in warm], .95)/1000,
+                dismissals=len(rows), warm_dismiss_p95_ms=perf.percentile([r[4] for r in warm], .95)/1000,
+                columns_us=['last_miss_start', 'first_seen', 'confirmed',
+                            'last_present_start', 'first_absent', 'absence_confirmed'],
+                rows_first_then_warm=rows)
+
+
+def collect(vm, summary):
+    def read(g, name, maximum):
+        path = str(name)
+        require(g.is_file(path) and g.realpath(path) == path and 0 < g.filesize(path) <= maximum,
+                'missing or oversized guest result')
+        return g.read_file(path)
+
+    with appliance(vm, True) as (g, _):
+        stage, rows = json.loads(read(g, guest.REPORT, 16384))
+        require(stage in ('x11', 'arm', 'baseline', 'show', 'dismiss', 'convert', 'complete')
+                and isinstance(rows, list) and len(rows) <= guest.ROUNDS, 'invalid guest state')
+        summary.update(guest_stage=stage, completed=len(rows))
+        require(stage == 'complete', 'guest did not finish')
+        summary['candidate'] = stats(rows)
+        raw = read(g, guest.PROOF, guest.SIZE[0] * guest.SIZE[1] * 3)
+    proof = Image.frombytes('RGB', guest.SIZE, raw)
+    require(any(color(proof, (0, y, 226, y+94), (0, 119, 97), 2)[1] > 780 for y in (0, 38)),
+            'first X11 highlight not confirmed independently')
+    return proof
+
+
+def exercise(vm, secret):
+    build = perf.check_vm(vm, 'installed')
+    require(vm.performance_check == 'short' and perf.visible(perf.frame(vm))
+            and re.fullmatch('[abcdefghjkmnpqrstuvwx23456789]{20}', secret),
+            'expected a disposable QA desktop')
+    summary = dict(schema=1, passed=False, source_commit=build['source_commit'],
+                   iso_sha256=build['iso_sha256'], build_id=build['build_id'],
+                   guest='offline installed KVM, BIOS, 2 GiB, 4 vCPU, std VGA, 1280x800',
+                   method='Guest monotonic XTEST w press to first of two matching XGetImage returns. '
+                          'Backspace resets each sample. First display after IM activation excluded '
+                          'from warm nearest-rank percentiles. No QMP in the timed path. '
+                          'This measures X11 pixels, not physical display or host latency.')
+    try:
+        perf.shutdown(vm)
+        prepare(vm)
+        vm.boot('performance')
+        perf.check_vm(vm, 'performance')
+        perf.login(vm, secret)
+        time.sleep(3)
+        vm.key('meta_l+spc')
+        vm.wait('search', perf.LABELS['search'], 22, 1)
+        vm.key('ctrl+spc')
+        # No guest control socket or QMP frame polling while XTEST runs.
+        # Leave headroom beyond the bounded 32-second guest measurement.
+        time.sleep(42)
+        result = committed(perf.frame(vm))
+        summary['committed_network'] = result is not None
+        vm.key('esc')
+        time.sleep(1)
+        perf.check_vm(vm, 'performance')
+        perf.shutdown(vm)
+        proof = collect(vm, summary)
+        require(result is not None, 'missing committed 网络 and matching local result')
+        proof.save(vm.out / 'candidate-first.png')
+        result.save(vm.out / 'candidate-commit.png')
+        summary['passed'] = True
+        sample = summary['candidate']
+        print('Guest X11 candidate (ms)', {k: sample[k] for k in (
+            'first_ms', 'warm_n', 'p50_ms', 'p95_ms', 'warm_p95_by_target')}, flush=True)
+    finally:
+        (vm.out / 'candidate-latency.json').write_text(json.dumps(summary, indent=2))
+
+
+if __name__ == '__main__':
+    require(os.environ.get('GITHUB_ACTIONS') == os.environ.get('CI') == 'true'
+            and len(sys.argv) == 3, 'offline CI runner only')
+    # Select this one post-install callback only in this standalone process.
+    # run.main still owns ISO verification, installation, login, and cleanup.
+    sys.argv.extend(['bios', '--memory', '2048', '--performance-check', 'short'])
+    perf.exercise = exercise
+    run.main()
