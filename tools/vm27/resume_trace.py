@@ -32,7 +32,9 @@ def stage(vm,secret):
         require(0<len(re.findall(command,text))<32 and b'console=ttyS0' not in text,'unrecognized kernel entry')
         # Limit variations to diagnostic measurements on this short-lived disk.
         variant=os.environ.get('SLEEP_VARIANT')
-        extra={'standard':b'', 'single':b' maxcpus=1','timers':b' clocksource=acpi_pm'}[variant]
+        extra={'standard':b'', 'single':b' maxcpus=1','timers':b' clocksource=acpi_pm',
+               'restore_sci':b' acpi_sleep=sci_force_enable', 'ordering':b' acpi_sleep=old_ordering',
+               'legacy_pc':b'', 'firmware':b' acpi_sleep=s3_bios'}[variant]
         traced=re.sub(command,lambda m:m.group(1)+
                       b' console=tty0 console=ttyS0,115200 systemd.show_status=yes loglevel=7 printk.time=1'+extra,text)
         g.write(path,traced)

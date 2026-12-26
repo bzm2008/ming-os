@@ -27,6 +27,8 @@ def check_vm(vm):
             '-qmp', f'unix:{vm.work}/qmp,server=on,wait=off',
             '-drive', f'file={vm.disk},if=virtio,format=qcow2',
             '-serial', f'file:{vm.work}/installed.serial', '-boot', 'order=c']
+    if os.environ.get('MING_SLEEP_TRACE')=='console' and os.environ.get('SLEEP_VARIANT')=='legacy_pc':
+        args[args.index('-machine')+1]='pc,accel=kvm'
     if vm.firmware=='uefi':
         args[-2:-2]=['-drive','if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd',
                      '-drive',f'if=pflash,format=raw,unit=1,file={vm.work}/nvram.fd']

@@ -67,6 +67,9 @@ class VM:
                 '-device','qemu-xhci','-device','usb-tablet','-qmp',f'unix:{self.monitor},server=on,wait=off',
                 '-drive',f'file={self.disk},if=virtio,format=qcow2',
                 '-serial',f'file:{self.work}/{name}.serial',*self.flags]
+        if (getattr(self,'resume_check',False) and os.environ.get('MING_SLEEP_TRACE')=='console'
+                and os.environ.get('SLEEP_VARIANT')=='legacy_pc'):
+            args[args.index('-machine')+1]='pc,accel=kvm'
         if getattr(self,"compat_check",False):
             from compat_probe import configure
             configure(self,name,args)
