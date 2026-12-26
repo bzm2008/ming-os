@@ -85,8 +85,10 @@ def run(tmp):
     threading.Thread(target=server.serve_forever,daemon=True).start()
     try:
         client('remote','add','--gpg-import='+str(pub),'fixture','http://127.0.0.1:%d'%server.server_port)
+        # bare-user-only does not preserve arbitrary owners or xattrs. Compose
+        # normalized root-owned payload trees at the origin, then fsck both.
         def transfer(source,checkout):
-            commit=origin('commit','--branch=lab','--subject='+source.name,
+            commit=origin('commit','--owner-uid=0','--owner-gid=0','--no-xattrs','--branch=lab','--subject='+source.name,
                           '--gpg-sign='+key,'--tree=dir='+str(source))
             before=Local.transferred
             start=time.monotonic()
@@ -101,6 +103,7 @@ def run(tmp):
         assert manifest(cache/'A')==ma and manifest(cache/'B')==mb
         shared=sum((cache/'A'/k).samefile(cache/'B'/k) for k in ma if mb.get(k)==ma[k])
         assert shared and second['transfer']<first['transfer']
+        origin('fsck','--quiet')
         client('fsck','--quiet')
         # Simulate an unhealthy candidate without modifying any bootloader.
         current=cache/'active'
