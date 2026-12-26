@@ -18,6 +18,11 @@ def require(condition):
         raise ValueError('unexpected guest environment')
 
 
+def mark(value):
+    with open('/dev/ttyS0', 'w') as fp:
+        fp.write('MING_DRIVE_STAGE=' + value + '\n')
+
+
 def emit(record):
     with open('/dev/ttyS0', 'w') as fp:
         fp.write('MING_STORAGE:' + json.dumps(record, separators=(',', ':')) + '\n')
@@ -52,6 +57,7 @@ def mount_extra(uid, target, user, phase, external):
 def exercise():
     require(os.geteuid() == 0 and (DMI/'sys_vendor').read_text().strip() == 'QEMU')
     require((DMI/'product_name').read_text().strip() == 'MingQAStorage')
+    mark('started')
     phase = (DMI/'product_serial').read_text().strip()
     require(phase in ('joined', 'absent', 'returned') and set(os.listdir('/sys/class/net')) == {'lo'})
     receipt = json.loads(Path('/etc/ming-os-build.json').read_bytes())
@@ -63,6 +69,7 @@ def exercise():
     require(user.pw_uid >= 1000 and user.pw_dir == '/home/mingtester')
     step = 'prepare'
     try:
+        mark('verified')
         present = phase != 'absent'
         if present:
             step = 'data'
@@ -74,11 +81,13 @@ def exercise():
         for key, attached in (('data', present), ('usb', phase == 'joined')):
             require((Path('/dev/disk/by-uuid')/fixed[key]).exists() == attached)
         step = 'program'
+        mark('mounted')
         process = subprocess.run(['runuser', '-u', 'mingtester', '--', '/usr/bin/env', '-i',
                                   'HOME=/home/mingtester', 'USER=mingtester', 'PATH=/usr/bin:/bin',
                                   'LC_ALL=C.UTF-8', '/usr/bin/python3', '-IB',
                                   '/usr/lib/ming-os/storage-user.py', phase], timeout=70,
                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        mark('completed')
         require(0 < len(process.stdout) < 3072)
         result = json.loads(process.stdout)
         require(result['phase'] == phase and (process.returncode == 0) == (result['passed'] is True))

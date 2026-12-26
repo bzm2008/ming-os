@@ -1,5 +1,8 @@
 """Test Pinyin and the local search route on the actual offline desktop."""
+import hashlib
 import json
+from PIL import Image
+from update_gui import ocr
 import os
 import time
 
@@ -25,8 +28,20 @@ def exercise(vm):
     vm.capture('input-candidates')
     vm.key('spc')
     time.sleep(1.1)
-    result = vm.wait('input-result', '网络与蓝牙|查看无线诊断|连接Wi-Fi或配对设备', 12,1)
-    require('wangluo' not in result.lower(), 'uncommitted Pinyin')
+    # The Pinyin preedit, caret and small mixed-script lines confuse
+    # full-screen OCR. These two immutable label regions were reviewed on
+    # this ISO. Exclude the blinking cursor and the surrounding clock.
+    with Image.open(vm.capture('input-result')) as frame:
+        im=frame.convert('RGB')
+    def matches(rect, text, reference):
+        digest=hashlib.sha256(im.crop(rect).tobytes()).hexdigest()
+        return digest==reference or text in ocr(im,rect,'chi_sim',7,5)
+    require(matches((65,62,101,96),'网络',
+                    'c8b6a9e1d405c2f58711318ff44407fbbc6b061b4828ca6b5abd64e2d15eadf5'),
+            'expected a committed Chinese search')
+    require(matches((80,183,163,209),'网络与蓝牙',
+                    '8e838e4acc69c94b8b33e0f07a6289c9e87292825f686e257f3425c88ea565d5'),
+            'expected network settings as top result')
     vm.key('ret')
     vm.wait('input-settings', '管理已保存的网络|修复无线网络|重新扫描|打开蓝牙设备|无线网络开关|无线网络不可用', 28,1)
     vm.key('alt+f4')

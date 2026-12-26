@@ -23,7 +23,8 @@ SERVICE = b"""[Unit]
 Description=Ming test-only device topology probe
 After=local-fs.target systemd-udev-trigger.service
 Before=display-manager.service
-ConditionVirtualization=kvm
+ConditionVirtualization=vm
+ConditionPathExists=/usr/lib/ming-os/qa-fixture.json
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 -IB /usr/lib/ming-os/storage-guest.py
@@ -127,11 +128,19 @@ def exercise(vm):
         vm.boot('storage-'+phase)
         path = vm.work/('storage-'+phase+'.serial')
         deadline = time.monotonic()+195
+        logged=set()
         while time.monotonic()<deadline:
             vm.alive()
             record = re.search(rb'MING_STORAGE:(\{[^\n]{1,3072}\})\r?\n',path.read_bytes())
+            for marker in re.findall(rb'MING_DRIVE_STAGE=([a-z]{1,12})',path.read_bytes()):
+                if marker not in logged:
+                    print('Storage',phase,marker.decode(),flush=True)
+                    logged.add(marker)
             if record:
                 break
+            if time.monotonic()>deadline-130 and not logged:
+                vm.capture('storage-boot-wait')
+                logged.add(b'timeout')
             time.sleep(1)
         else:
             raise RuntimeError('missing storage result '+phase)

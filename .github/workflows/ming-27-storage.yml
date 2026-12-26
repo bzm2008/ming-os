@@ -40,5 +40,6 @@ jobs:
           name: ming27-storage
           path: |
             ${{ runner.temp }}/frames/*.json
+            ${{ runner.temp }}/frames/storage-boot-wait.png
             ${{ runner.temp }}/frames/passed.txt
           retention-days: 7
