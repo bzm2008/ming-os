@@ -15,7 +15,7 @@ jobs:
       - name: Prepare Debian and publisher tools
         run: |
           apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends python3-apt gnupg apt-utils ca-certificates curl git desktop-file-utils jq
+          DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends python3-apt python3-gi gir1.2-gdkpixbuf-2.0 gnupg apt-utils ca-certificates curl git desktop-file-utils jq
       - uses: actions/checkout@v4
         with:
           persist-credentials: false

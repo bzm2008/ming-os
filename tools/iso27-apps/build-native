@@ -32,7 +32,13 @@ for app in "${apps[@]}"; do
             install -m644 apps/ming-recorder/lib/*.py "$lib/lib/"
             deps+=', python3-gi-cairo, python3-mlt, libmlt-data, ffmpeg, scrot, gir1.2-gstreamer-1.0, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, pulseaudio-utils' ;;
         ming-search)
-            python3 -IB tools/iso27-apps/header.py /usr/share/backgrounds/ming/terrace.png "$lib/terrace-preview.png"
+            # In the ISO chroot this is the same staged background. A
+            # standalone application build takes its art from the checkout.
+            wallpaper=desktop/design/wallpapers/terrace.png
+            if [[ ! -f "$wallpaper" && -e /tmp/ming-build/iso27/.building ]]; then
+                wallpaper=/usr/share/backgrounds/ming/terrace.png
+            fi
+            python3 -IB tools/iso27-apps/header.py "$wallpaper" "$lib/terrace-preview.png"
             deps+=', gir1.2-adw-1, ming-calculator, libglib2.0-bin' ;;
         ming-tools)
             deps+=', gir1.2-adw-1, python3-pil, mpv, file-roller, system-config-printer, simple-scan' ;;
