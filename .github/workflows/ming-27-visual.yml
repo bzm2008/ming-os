@@ -1,0 +1,53 @@
+name: Ming 27 installed visual regression
+on:
+  push:
+    branches: [codex/ming-os-27-dev]
+    paths: ['tools/vm27/visual-candidate']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the source run, ISO identity and receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r run sha digest < tools/vm27/visual-candidate
+          [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" \
+            '.head_sha==$sha and .head_branch=="codex/ming-os-27-dev" and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e \
+            'any(.jobs[]; .name=="image" and .conclusion=="success")'
+          gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/media"
+          jq -e --arg hash "$digest" --arg sha "$sha" \
+            '.iso_sha256==$hash and .source_commit==$sha and .profile=="vm-test" and .release_eligible==false' \
+            "$RUNNER_TEMP/media/build.json"
+          echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"
+      - name: Inspect the installed desktop with an offline, disposable KVM guest
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-utils fdisk e2fsprogs \
+            python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng python3-guestfs
+          sudo env CI=true GITHUB_ACTIONS=true CANDIDATE_SHA="$CANDIDATE_SHA" LIBGUESTFS_BACKEND=direct /usr/bin/python3 -B \
+            tools/vm27/visual_display.py "$RUNNER_TEMP/media" "$RUNNER_TEMP/frames"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-visual
+          path: |
+            ${{ runner.temp }}/frames/build.json
+            ${{ runner.temp }}/frames/wizard.json
+            ${{ runner.temp }}/frames/live-media.json
+            ${{ runner.temp }}/frames/installed-media.json
+            ${{ runner.temp }}/frames/performance-media.json
+            ${{ runner.temp }}/frames/shutdown-events.json
+            ${{ runner.temp }}/frames/shutdown-timing.json
+            ${{ runner.temp }}/frames/visual-summary.json
+            ${{ runner.temp }}/frames/visual-verified-*.png
+          retention-days: 7
