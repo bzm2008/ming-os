@@ -201,7 +201,21 @@ def fullscreen(vm):
             min(ImageStat.Stat(im.crop(box)).mean) > 205
             for box in ((5, 744, 29, 795), (1241, 744, 1265, 795), (380, 784, 900, 799)))
 
-    full = observe(vm, 'fullscreen', filled)
+    try:
+        full = observe(vm, 'fullscreen', filled)
+    except RuntimeError:
+        if vm.observe_display:
+            # A single controlled comparison to isolate initial focus. This
+            # run cannot produce a pass marker for the interaction workflow.
+            vm.key('f11')
+            time.sleep(2)
+            vm.click(488,216)
+            time.sleep(2)
+            vm.capture(PREFIX+'focused-compare')
+            vm.key('f11')
+            time.sleep(4)
+            vm.capture(PREFIX+'focused-full')
+        raise
     vm.key('meta_l+h')
     time.sleep(1.1)
     overlay = observe(vm, 'overlay', visible)

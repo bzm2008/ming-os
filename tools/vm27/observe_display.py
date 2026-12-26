@@ -38,7 +38,7 @@ def collect(vm):
     with appliance(vm,True) as (g,_):
         if not g.is_file(LOG):
             raise RuntimeError('missing display observations')
-        assert g.realpath(LOG)==LOG and g.filesize(LOG)<131072
+        assert g.realpath(LOG)==LOG and g.filesize(LOG)<524288
         records=[json.loads(s) for s in g.read_file(LOG).splitlines()]
         assert len(records)<=110
         (vm.out/'interaction-diagnostics.json').write_text(json.dumps(records,indent=2))
@@ -93,23 +93,30 @@ def preview(xid):
 
 
 def record():
-    root=cmd('xprop','-root','_NET_ACTIVE_WINDOW','_NET_CLIENT_LIST_STACKING','_NET_WORKAREA')
+    root=cmd('xprop','-root','_NET_ACTIVE_WINDOW','_NET_CLIENT_LIST','_NET_CLIENT_LIST_STACKING','_NET_WORKAREA')
     active=re.search(r'_NET_ACTIVE_WINDOW[^\n]+?(0x[a-f0-9]+)',root)
-    if not active or active[1]=='0x0':
-        return {}
-    xid=active[1]
-    props=cmd('xprop','-id',xid,'WM_CLASS','_NET_WM_STATE','_NET_FRAME_EXTENTS',
-              'WM_NORMAL_HINTS','WM_TRANSIENT_FOR')
-    if 'firefox' not in props.lower():
-        return {}
-    result=dict(active=xid,client=geometry(xid),stack=re.findall(r'0x[a-f0-9]+',root)[:22],
-                fullscreen='_NET_WM_STATE_FULLSCREEN' in props,focused='_NET_WM_STATE_FOCUSED' in props,
-                maximized='_NET_WM_STATE_MAXIMIZED' in props)
-    for label,raw in [('workarea',root),('hints',props)]:
-        result[label]=ints(raw)
-    parent=result['client'].get('parent')
-    if parent and parent!='0x0':
-        result['parent']=geometry(parent)
+    ordered=list(dict.fromkeys(re.findall(r'0x[a-f0-9]+',root)))[:12]
+    result=dict(active=active[1] if active else None,stack=ordered,
+                focus=ints(cmd('xdotool','getwindowfocus','-f'))[:1],workarea=ints(root.split('_NET_WORKAREA')[-1]))
+    windows={}
+    for xid in ordered:
+        if xid=='0x0':
+            continue
+        props=cmd('xprop','-id',xid,'WM_CLASS','_NET_WM_STATE','_NET_FRAME_EXTENTS',
+                  '_NET_WM_WINDOW_TYPE','WM_NORMAL_HINTS','WM_TRANSIENT_FOR')
+        known=('firefox','ming-shell','fcitx','blueman','ibus','lxpolkit','networkmanager','ming-')
+        kind=next((k for k in known if k in props.lower()),'unknown')
+        win=dict(kind=kind,geometry=geometry(xid),
+                 fullscreen='_NET_WM_STATE_FULLSCREEN' in props,focused='_NET_WM_STATE_FOCUSED' in props,
+                 maximized='_NET_WM_STATE_MAXIMIZED' in props,
+                 skip='_NET_WM_STATE_SKIP_TASKBAR' in props,hidden='_NET_WM_STATE_HIDDEN' in props,
+                 role=re.findall('_NET_WM_WINDOW_TYPE_([A-Z_]+)',props)[:3],
+                 hints=ints(props.split('WM_NORMAL_HINTS')[-1]))
+        parent=win['geometry'].get('parent')
+        if parent and parent!='0x0':
+            win['parent']=geometry(parent)
+        windows[xid]=win
+    result['windows']=windows
     lines=cmd('xwininfo','-root','-children').splitlines()
     children=[]
     for line in lines:
@@ -117,11 +124,13 @@ def record():
         if match and int(match[2])*int(match[3])>=3500:
             flag='firefox' if 'firefox' in line.lower() else 'shell' if 'ming-shell' in line.lower() else 'other'
             children.append([match[1],flag,*map(int,match.groups()[1:])])
-    result['children']=children[:18]
-    try:
-        result['app_pixmap']=preview(xid)
-    except Exception:
-        result['app_pixmap']=None
+    result['children']=children[:16]
+    for xid,win in windows.items():
+        if win['kind']=='firefox' and win['geometry'].get('visible'):
+            try:
+                win['app_pixmap']=preview(xid)
+            except Exception:
+                win['app_pixmap']=None
     return result
 
 
