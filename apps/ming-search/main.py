@@ -171,10 +171,12 @@ class SearchWindow(Adw.ApplicationWindow):
         self.notice = ""
         self.scope, self.hits, self.partial = "全部", [], False
         self.chosen = self.undo_plan = None
+        self.preedit = self.ime_confirming = False
         self.connect("close-request", self.close_search)
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self.key)
+        keys.connect("key-released", self.release_key)
         self.add_controller(keys)
 
         self.stack = Gtk.Stack()
@@ -200,7 +202,8 @@ class SearchWindow(Adw.ApplicationWindow):
                                max_length=1024, primary_icon_name="system-search-symbolic")
         self.entry.update_property([Gtk.AccessibleProperty.LABEL], ["搜索内容"])
         self.entry.connect("changed", self.refresh)
-        self.entry.connect("activate", lambda _: self.activate_row(self.results.get_selected_row()))
+        self.entry.connect("activate", self.submit_query)
+        self.entry.get_delegate().connect("preedit-changed", self.preedit_changed)
         self.entry.connect("icon-release", self.clear_query)
         bar.append(self.entry)
         self.ai = button("询问 AI", self.preview_ai, "ask")
@@ -208,7 +211,7 @@ class SearchWindow(Adw.ApplicationWindow):
         bar.append(self.ai)
         banner.append(bar)
 
-        tabs = Gtk.Box(spacing=4, css_classes=["tabs"])
+        self.tab_bar = tabs = Gtk.Box(spacing=4, css_classes=["tabs"])
         self.tabs = {}
         for name in SCOPES:
             tab = Gtk.ToggleButton(label=name, css_classes=["flat"])
@@ -383,8 +386,27 @@ class SearchWindow(Adw.ApplicationWindow):
             index = hits.index(self.chosen) if self.chosen in hits else 0
             self.results.select_row(self.results.get_row_at_index(index))
 
+    def preedit_changed(self, _delegate, composing):
+        self.preedit = bool(composing)
+        # Keep the first result at the same height while the candidate bar
+        # occupies the category strip. Do not leave clipped labels beneath it.
+        self.tab_bar.set_opacity(0.0 if self.preedit else 1.0)
+        self.tab_bar.set_can_target(not self.preedit)
+
+    def submit_query(self, _entry):
+        if not self.preedit and not self.ime_confirming:
+            self.activate_row(self.results.get_selected_row())
+
+    def release_key(self, _controller, code, _keycode, _state):
+        if code in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            self.ime_confirming = False
+
     def key(self, _controller, code, _keycode, state):
         main = self.stack.get_visible_child() == self.main
+        self.ime_confirming = self.preedit and code in (Gdk.KEY_Return, Gdk.KEY_KP_Enter)
+        if main and self.preedit:
+            # Esc and arrows belong to the input method until it commits or cancels.
+            return False
         if code == Gdk.KEY_Escape:
             self.close() if main else self.back()
             return True

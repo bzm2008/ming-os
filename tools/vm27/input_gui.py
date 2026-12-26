@@ -34,6 +34,14 @@ def pinyin(vm):
     vm.wait('input-search', '智能搜索|本机检索|询问AI|查应用|总结文档', 22,1)
     vm.key('ctrl+spc')
     time.sleep(.8)
+    # Cancelling composition must not close the search window, switch
+    # categories or submit stale text. Continue in the same instance.
+    for k in 'zhong':
+        vm.key(k)
+    time.sleep(.55)
+    vm.capture('input-before-cancel')
+    vm.key('esc')
+    vm.wait('input-cancelled', '智能搜索|本机检索|询问AI|查应用|总结文档', 12,1)
     for k in 'wangluo':
         vm.key(k)
     time.sleep(1.1)

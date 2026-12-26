@@ -186,6 +186,11 @@ def authenticate(vm, secret):
     # Do not type until the empty, centered lxpolkit dialog has the expected
     # guest identity and pkexec command. This helper uses the generic policy.
     vm.wait('update-auth', '需要授权|认证以|超级用户|身份[：:]|密码[：:]|Authentication|Password', 40, 1)
+    # The cursor may land on the entry after the confirmation dialog goes
+    # away. Park it on the desktop without clicking or changing focus, then
+    # require both the expected action and a genuinely empty input field.
+    vm.call('input-send-event',events=[
+        {'type':'abs','data':{'axis':axis,'value':512}} for axis in ('x','y')])
     time.sleep(.8)
     with Image.open(vm.capture('update-auth')) as im:
         bar = auth_bar(im)
@@ -201,7 +206,8 @@ def authenticate(vm, secret):
                 and 'ming-checksum' in command.lower() and 'upgrade' in command.lower(),
                 'unexpected account or authorization request')
         _, white = color(im, (600, 355, 680, 375), (255, 255, 255))
-        require(white > 1480, 'password field not empty')
+        _, content = color(im, (left+88, 362, left+248, 383), (255, 255, 255))
+        require(white > 1480 and content > 3320, 'password field not empty')
     vm.click(644, 365)
     for char in secret:
         vm.key(char)

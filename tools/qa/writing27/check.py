@@ -86,13 +86,40 @@ def start_editor(stack, target):
             raise ChildProcessError()
         if target == "firefox":
             title = command("xdotool", "getwindowname", wid)
+            if title.startswith("MingWriting-composing-"):
+                return {"composing": True, "focused": True}
             match = re.match(r"^MingWriting-active-(.*?)-end", title)
             return {"text": unquote(match[1]), "focused": True} if match else {}
         path = Path("state.json")
         return json.loads(path.read_text()) if path.exists() else {}
 
-    wait(lambda: state().get("focused") and state()["text"] == "")
+    wait(lambda: state().get("text") == "" and state().get("focused"))
     return state
+
+
+def firefox_comma_control(state, result):
+    """Failure-only control. Never turn a failed comma into a passing check."""
+    def punctuation():
+        value = state().get("text")
+        return {"网络，": "fullwidth", "网络,": "ascii", "网络": "missing"}.get(value, "other")
+
+    result["after_escape"] = punctuation()
+    result["pinyin_after_escape"] = command("fcitx5-remote", "-n") == "pinyin"
+    if not result["pinyin_after_escape"] or not state().get("focused"):
+        return
+    try:
+        xdo("key", "ctrl+a")
+        xdo("key", "BackSpace")
+        wait(lambda: state().get("text") == "")
+        xdo("type", "--delay", "70", "wangluo")
+        xdo("key", "space")
+        wait(lambda: state().get("text") == "网络")
+        xdo("key", "comma")
+        time.sleep(.6)
+        result["without_escape"] = punctuation()
+        subprocess.run(["scrot", "/proof/firefox-without-escape.png"], timeout=5, check=True)
+    except (TimeoutError, subprocess.SubprocessError, ChildProcessError):
+        result["without_escape"] = "control_failed"
 
 
 def candidate(root):
@@ -176,12 +203,25 @@ def exercise(stack, target, result):
     step("escape")
     xdo("type", "--delay", "60", "shi")
     wait(lambda: candidate(root))
+    if target == "firefox":
+        # Wait for Gecko's actual preedit, not just a mapped X11 popup.
+        wait(lambda: state().get("composing"))
     xdo("key", "Escape")
     wait(lambda: not candidate(root))
     expect("网络")
+    if target == "firefox":
+        time.sleep(.6)
+        wait(lambda: state().get("text") == "网络")
+        wait(lambda: command("fcitx5-remote", "-n") == "pinyin")
     step("chinese_comma")
     xdo("key", "comma")
-    expect("网络，")
+    try:
+        expect("网络，")
+    except TimeoutError:
+        if target == "firefox":
+            shot("failure")
+            firefox_comma_control(state, result)
+        raise
     step("mixed_latin_digits")
     xdo("key", "ctrl+space")
     wait(lambda: command("fcitx5-remote") == "1")
@@ -245,7 +285,7 @@ def main(target):
             exercise(stack, target, result)
         except Exception as exc:
             result["error"] = type(exc).__name__
-            if result["stage"] not in ("setup", "engine", "empty_editor"):
+            if result["stage"] not in ("setup", "engine", "empty_editor") and "after_escape" not in result:
                 subprocess.run(["scrot", f"/proof/{target}-failure.png"], timeout=5, check=False)
         finally:
             report = json.dumps(result, indent=2)
