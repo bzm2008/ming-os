@@ -42,7 +42,7 @@ deb.rename(local)
 meta = json.loads(run('ming-package-installer', 'inspect', str(local), '--json'))
 assert meta['ok'] and meta['package'] == 'git' and meta['version'] == info['resolved_version']
 result = json.loads(run('ming-authorized-action', 'package', 'install', str(local)))
-assert result['ok'], result.get('state')
+assert result['ok'] and result['version'] == meta['version'], result.get('state')
 state = provider.installed_state('git')
 assert state['installed'] and state['version'] == info['resolved_version']
 program = run('git', '--version')
@@ -67,7 +67,7 @@ def transaction(action):
     os.chown(path, uid, user.pw_gid)
     with control._claim_request(uid, key):
         reply = control._execute_request(uid, user, action, key)
-    assert reply['ok'] and not path.exists(), reply
+    assert reply['ok'] and reply['state'] == 'succeeded' and not path.exists(), reply
     return reply['state']
 operations = [transaction('remove'), transaction('install'), transaction('remove')]
 assert not provider.installed_state('git')['installed'] and not shutil.which('git')
