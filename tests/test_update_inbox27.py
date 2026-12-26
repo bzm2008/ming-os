@@ -315,10 +315,26 @@ class Display(unittest.TestCase):
                 subprocess.run(['import','-window','root',os.path.join(os.environ['MING_UI_EVIDENCE_DIR'],'update-inbox.png')],check=True,timeout=12)
             def respond(choice):
                 pump()
-                dialog=next(v for v in ui.Gtk.Window.list_toplevels()
-                            if v.get_visible() and v.get_transient_for() is w)
-                dialog.response(choice)
+                dialog = w.get_visible_dialog()
+                self.assertIsInstance(dialog, ui.Adw.AlertDialog)
+                self.assertTrue(dialog.has_response(choice))
+                def visit(widget):
+                    yield widget
+                    child = widget.get_first_child()
+                    while child:
+                        yield from visit(child)
+                        child = child.get_next_sibling()
+                expected = dialog.get_response_label(choice)
+                if dialog.has_response('upgrade') and 'MING_UI_EVIDENCE_DIR' in os.environ and shutil.which('import'):
+                    subprocess.run(['import', '-window', 'root', os.path.join(
+                        os.environ['MING_UI_EVIDENCE_DIR'], 'update-consent.png')], check=True, timeout=12)
+                target = next(widget for widget in visit(dialog) if isinstance(widget, ui.Gtk.Button)
+                              and widget.get_mapped() and (widget.get_label() == expected or
+                              any(isinstance(text, ui.Gtk.Label) and text.get_text() == expected
+                                  for text in visit(widget))))
+                target.emit('clicked')
                 pump()
+                self.assertIsNone(w.get_visible_dialog())
 
             with patch.object(w,'perform') as perform, patch.object(ui.subprocess, 'Popen') as opened:
                 w.confirm([APP])

@@ -791,6 +791,15 @@ class StatusCollector:
     def session_state(self):
         return self._session_raw
 
+    def accept_ready_session(self, baseline, reply):
+        """Apply a read-only probe only if a newer poll has not replaced it."""
+        if (self._session_raw is not baseline or not isinstance(reply, dict)
+                or reply.get("reachable") is not True or not isinstance(reply.get("methods"), list)):
+            return None
+        self._session_raw = dict(reply)
+        return status_model.menu_view(self._session_raw, self._battery_raw, low_pct=self.low_pct,
+                                      critical_pct=self.critical_pct, power_raw=self._power_raw)
+
     def probe_power(self):
         """查 logind 的 CanSuspend/CanHibernate（契约 §7.2：只决定按钮可用性）。"""
         try:

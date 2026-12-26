@@ -36,6 +36,18 @@ class Menus27Tests(unittest.TestCase):
         finally:
             _restore(saved)
 
+    def test_ready_session_cannot_override_a_more_recent_denial(self):
+        from ming_shell import status_collect
+        service = status_collect.StatusCollector()
+        first = service.session_state()
+        granted = {"reachable":True,"methods":list(status_model.CONTRACT_SESSION_METHODS)}
+        self.assertIsNone(service.accept_ready_session(first, {"reachable":False}))
+        service._session_raw = {"reachable":False,"methods":[]}
+        self.assertIsNone(service.accept_ready_session(first, granted))
+        self.assertFalse(service.session_state()["reachable"])
+        menu = service.accept_ready_session(service.session_state(), granted)
+        self.assertTrue(status_model.menu_item(menu,"shutdown").enabled)
+
     def test_disabled_action_never_dispatches_even_if_invoked_directly(self):
         collector = Mock()
         target = SimpleNamespace(

@@ -94,6 +94,22 @@ def main():
         status._confirm_ok_button.emit("clicked")
         dispatch.assert_not_called()
         status.close_power()
+        # The first login probe can run before the parent reaches "running".
+        # Discard the stale unavailable state without replaying a user action.
+        status.collector._session_raw = {"reachable":False,"methods":[]}
+        status.refresh_status()
+        response={"reachable": True,"methods":list(status_model.CONTRACT_SESSION_METHODS)}
+        with patch.object(status.collector.session, "probe", return_value=response) as probe:
+            status.open_power()
+            pump()
+            assert probe.called and status._menu_buttons["shutdown"].get_sensitive()
+            assert status._pending_item is None
+            dispatch.assert_not_called()
+            status._menu_buttons["shutdown"].emit("clicked")
+            assert "关机" in status._confirm_ok_button.get_label()
+            status.power.cancel.emit("clicked")
+            dispatch.assert_not_called()
+            status.close_power()
         status._network_button.emit("clicked")
         capture("dock")
         assert status.center.get_mapped()

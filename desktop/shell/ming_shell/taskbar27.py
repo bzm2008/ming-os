@@ -295,6 +295,7 @@ class Status(panel.TopBar):
         self.pending = {}
         self.writing = set()
         self.stopped = False
+        self._menu_check = None
         for name, glyph, label in (("brightness", "sun", "亮度"), ("volume", "volume-2", "音量")):
             row = Gtk.Box(spacing=10)
             row.add_css_class("meter")
@@ -430,6 +431,7 @@ class Status(panel.TopBar):
 
     def stop_controls(self):
         self.stopped = True
+        self._menu_check = None
         if self.clipboard_panel:
             self.clipboard_panel.stop()
         for source in self.pending.values():
@@ -475,10 +477,71 @@ class Status(panel.TopBar):
             return True
         return False
 
+    def start_status(self):
+        result = super().start_status()
+        # Session startup may still be in progress when the shell first maps.
+        # Fetch capabilities sooner than the ten-second background poll.
+        self._refresh_power_options(6)
+        return result
+
+    def _refresh_power_options(self, remaining):
+        if self.stopped or self._power_busy or not isinstance(
+                self.collector.session, status_collect.NativeSessionClient):
+            return False
+        baseline = self.collector.session_state()
+        if baseline.get("reachable"):
+            return False
+        if self._menu_check is not None:
+            return True
+        request = self._menu_check = object()
+
+        def receive(reply):
+            if self._menu_check is not request:
+                return False
+            self._menu_check = None
+            if self.stopped or self._power_busy:
+                return False
+            menu = self.collector.accept_ready_session(baseline, reply)
+            if menu is not None and self._snapshot:
+                old = self._snapshot
+                self._snapshot = status_model.StatusSnapshot(old.network, old.volume, old.battery, menu)
+                self.apply_menu(menu)
+            elif not self.collector.session_state().get("reachable"):
+                if remaining:
+                    GLib.timeout_add(450, retry)
+                elif self.power.window.get_visible() and self._snapshot:
+                    self.apply_menu(self._snapshot.menu)
+            return False
+
+        def retry():
+            self._refresh_power_options(remaining-1)
+            return False
+
+        def probe():
+            try:
+                reply = self.collector.session.probe()
+            except Exception:
+                reply = None
+            GLib.idle_add(receive, reply)
+
+        try:
+            threading.Thread(target=probe, daemon=True).start()
+        except RuntimeError:
+            self._menu_check = None
+            return False
+        return True
+
     def open_power(self, key=None):
         if self.clipboard_panel:
             self.clipboard_panel.close()
         self.power.show(key)
+        if self._refresh_power_options(5):
+            self.show_reason("正在检查可用的电源选项…")
+
+    def _show_confirm(self, item):
+        super()._show_confirm(item)
+        if item and self._confirm_ok_button:
+            self._confirm_ok_button.set_label("确认" + item.label)
 
     def _set_power_busy(self, busy):
         super()._set_power_busy(busy)

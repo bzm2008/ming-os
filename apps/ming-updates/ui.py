@@ -246,7 +246,7 @@ class Center(Adw.ApplicationWindow):
         self.perform(check, '正在检查系统版本和本地应用索引…')
 
     def ask(self, heading, body, choices, action):
-        dialog = Adw.MessageDialog(transient_for=self, heading=heading, body=body)
+        dialog = Adw.AlertDialog(heading=heading, body=body)
         dialog.add_response('cancel', '取消')
         for key, title in choices:
             dialog.add_response(key, title)
@@ -254,7 +254,7 @@ class Center(Adw.ApplicationWindow):
         dialog.set_close_response('cancel')
         dialog.set_response_appearance(choices[-1][0], Adw.ResponseAppearance.SUGGESTED)
         dialog.connect('response', lambda _, key: action(key) if key in dict(choices) else None)
-        dialog.present()
+        dialog.present(self)
 
     def confirm(self, apps):
         if u.space_warning(u.disk_free(), apps):
@@ -280,7 +280,7 @@ class Center(Adw.ApplicationWindow):
 
     def show_history(self):
         entries = u.history(self.directory)
-        dialog = Adw.MessageDialog(transient_for=self, heading='更新记录',
+        dialog = Adw.AlertDialog(heading='更新记录',
                                    body='本机最近的检查与操作，各保留 12 条。' if entries else '这台电脑还没有更新记录。')
         if entries:
             scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, min_content_width=360,
@@ -303,7 +303,7 @@ class Center(Adw.ApplicationWindow):
             dialog.set_extra_child(scroll)
         dialog.add_response('close', '关闭')
         dialog.set_close_response('close')
-        dialog.present()
+        dialog.present(self)
 
     def later(self):
         try:

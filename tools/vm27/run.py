@@ -235,6 +235,20 @@ def normal_power(vm,action):
     vm.wait(action+'-start','常用应用|最近使用|全部应用|电源',15,1)
     vm.click(520,h-141)
     vm.wait(action+'-panel','电源与会话|保存正在编辑|请先保存',15,1)
+    # Do not send a click before the initial read-only session probe has
+    # enabled the panel. Never retry the confirmation or power action.
+    waiting=time.monotonic()
+    while True:
+        with Image.open(vm.out/(action+'-panel.png')) as im:
+            pixels = im.crop((w//2+235,h//2-36,w//2+320,h//2+68)).convert('RGB')
+            ready=sum(1 for r,g,b in pixels.getdata() if r < 55 and 76<g<189 and g-r>64 and g-b>9)
+        if ready>2800:
+            break
+        if time.monotonic()-waiting>12:
+            raise RuntimeError('power menu remained unavailable')
+        time.sleep(.3)
+        vm.capture(action+'-panel')
+    menu_wait=round(time.monotonic()-waiting,2)
     vm.click(w//2+(268 if action=='shutdown' else 134),h//2+28)
     vm.wait(action+'-confirmation','确定|确认|将关闭|未保存|即将',15,1)
     # Read the GTK confirmation button, never click a destructive action
@@ -267,7 +281,7 @@ def normal_power(vm,action):
         raise RuntimeError(action+' not completed after confirmation')
     elapsed = round(time.monotonic() - started, 2)
     (vm.out/(action+'-timing.json')).write_text(json.dumps({
-        "seconds": elapsed, "slow": elapsed > 10, "action": action
+        "seconds": elapsed, "slow": elapsed > 10, "action": action, "ready_wait_seconds": menu_wait
     }))
     print("Guest transition", action, elapsed, "seconds", flush=True)
     if vm.proc.returncode!=0:

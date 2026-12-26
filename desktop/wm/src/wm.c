@@ -1586,6 +1586,8 @@ static void unmanage_window_from(ming_wm_t *wm, xcb_window_t win, const char *wh
         cl->dragging = false;
         xcb_ungrab_pointer(wm->c, XCB_CURRENT_TIME);
     }
+    /* Drop the named pixmap before clearing the frame XID. */
+    composite_track_window(wm->c, cl->frame ? cl->frame : cl->win, false);
     if (cl->frame != XCB_WINDOW_NONE) {
         /* 先置 NONE 再销毁：destroy 产生 DestroyNotify，不置 NONE 会二次 unmanage */
         xcb_window_t frame = cl->frame;
@@ -1603,9 +1605,6 @@ static void unmanage_window_from(ming_wm_t *wm, xcb_window_t win, const char *wh
         xcb_flush(wm->c);
         xcb_destroy_window(wm->c, frame);
     }
-    /* 合成器：释放捕获（离屏 pixmap / picture / damage）。 */
-    composite_track_window(wm->c, cl->frame != XCB_WINDOW_NONE ? cl->frame : cl->win,
-                           false);
     /* DE-MING-2650 P0：焦点窗口消失 → 把焦点交给剩下的第一个窗口，并且**真的**
      * 设 input focus（旧代码只改 wm->active，键盘焦点还留在已销毁的窗口上，
      * 之后整个桌面打不进字）。没有剩余窗口 → 焦点退回 PointerRoot（ICCCM
@@ -3336,21 +3335,16 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
             if (fl & (1u << 9))  { want.y = (int32_t)ev->data.data32[2]; }
             if (fl & (1u << 10)) { want.w = (int32_t)ev->data.data32[3]; }
             if (fl & (1u << 11)) { want.h = (int32_t)ev->data.data32[4]; }
-            cl->client_geom = want;
-            if (cl->frame != XCB_WINDOW_NONE) {
-                ming_rect_t fg = geometry_frame_rect(&want, MING_FRAME_LEFT, MING_FRAME_RIGHT,
-                                                     MING_FRAME_TOP, MING_FRAME_BOTTOM);
-                uint32_t ff[4] = { (uint32_t)fg.x, (uint32_t)fg.y,
-                                   (uint32_t)fg.w, (uint32_t)fg.h };
-                xcb_configure_window(wm->c, cl->frame,
-                                     XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                                     | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, ff);
-                xcb_configure_window(wm->c, cl->win,
-                                     XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, ff + 2);
-                titlebar_redraw(wm, cl);
-                composite_update_window(wm->c, cl->frame, &fg,
-                                        cl->mapped, cl->fullscreen);
+            /* A later fullscreen restore uses this geometry, so the
+             * server and the cached client rect must move together. */
+            if (want.w < 1 || want.h < 1 || want.w > UINT16_MAX || want.h > UINT16_MAX
+                || want.x < INT16_MIN || want.x > INT16_MAX
+                || want.y < INT16_MIN || want.y > INT16_MAX) {
+                return;
             }
+            configure_client_rect(wm, cl, want);
+            client_update_monitor(wm, cl);
+            titlebar_redraw(wm, cl);
         }
     } else if (ev->type == wm->atoms.v[MING_ATOM_NET_CLOSE_WINDOW]) {
         ming_client_t *cl = find_client(wm, ev->window);

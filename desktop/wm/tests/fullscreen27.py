@@ -55,9 +55,6 @@ def exercise(binary, firefox):
         root.send_event(msg, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
         d.flush()
 
-    def f11():
-        subprocess.run(["xdotool", "key", "F11"], timeout=3, check=True)
-
     def key(combo):
         subprocess.run(["xdotool", "key", combo], timeout=3, check=True)
 
@@ -115,6 +112,14 @@ def exercise(binary, firefox):
         parent = w.query_tree().parent
         assert (parent.id == root.id) == csd
         top = w if csd else parent
+        # StaticGravity, all four coordinates. A move of the outer frame alone
+        # is insufficient: restoration must use the actual client rectangle.
+        moved = (112, 117, 729, 468)
+        msg = protocol.event.ClientMessage(window=w, client_type=atom("_NET_MOVERESIZE_WINDOW"),
+                                           data=(32, [X.StaticGravity | 0xf00, *moved]))
+        root.send_event(msg, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+        d.flush()
+        wait("move and resize before fullscreen", lambda: rect(w) == moved)
         original = rect(w), rect(top)
         extents = prop(w, "_NET_FRAME_EXTENTS")
         assert len(extents) == 4 and bool(any(extents)) != csd
@@ -144,10 +149,10 @@ def exercise(binary, firefox):
         state(w, True, *maximized)
         wait("maximize", lambda: all(a in states(w) for a in maximized) and rect(top) == FULL)
         before = rect(w), rect(top)
-        f11()
+        key("F11")
         wait("F11 enter", lambda: fs in states(w) and rect(w) == rect(top) == FULL)
         assert all(a in states(w) for a in maximized)
-        f11()
+        key("F11")
         wait("F11 restore", lambda: fs not in states(w) and (rect(w), rect(top)) == before)
         state(w, False, *maximized)
         wait("unmaximize", lambda: (rect(w), rect(top)) == original)
@@ -219,7 +224,7 @@ def exercise(binary, firefox):
             original = rect(w)
             snapshot(w, "browser-normal")
             assert original != FULL and not filled()
-            f11()
+            key("F11")
             try:
                 wait("Firefox fullscreen state", lambda: fs in states(w))
                 panel.unmap()
@@ -239,7 +244,7 @@ def exercise(binary, firefox):
             panel.unmap()
             d.flush()
             wait("dismiss overlay", filled)
-            f11()
+            key("F11")
             try:
                 wait("exit Firefox fullscreen", lambda: fs not in states(w))
                 panel.map()
