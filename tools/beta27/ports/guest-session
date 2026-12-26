@@ -1,0 +1,50 @@
+#!/bin/sh
+# A single unprivileged, passwordless-process session, no login daemon.
+set -eu
+[ "$(id -u)" = 1000 ] && [ -n "$DBUS_SESSION_BUS_ADDRESS" ] || exit 2
+grep -qw ming.qemu_preview=1 /proc/cmdline
+echo "MING_GUEST_UID=$(id -u)"
+mkdir -p "$XDG_RUNTIME_DIR/ming" "$HOME/Desktop" "$HOME/Documents" "$HOME/Downloads" "$HOME/Pictures"
+ming-wm &
+wm=$!
+for i in $(seq 1 60); do
+    if xprop -root _NET_SUPPORTING_WM_CHECK | grep -q '0x'; then break; fi
+    kill -0 "$wm"
+    sleep .5
+done
+xprop -root _NET_SUPPORTING_WM_CHECK | grep '0x'
+echo "MING_GUEST_WM=$wm"
+ming-shell &
+shell=$!
+if grep -qw ming.qemu_qa=1 /proc/cmdline; then
+    # Only observe. The QA controller must actually click the shortcut and
+    # close the application through the virtual USB keyboard.
+    windows=$XDG_RUNTIME_DIR/windows
+    phase=desktop
+    while :; do
+        kill -0 "$wm" "$shell"
+        xwininfo -root -tree >"$windows"
+        case "$phase" in
+            desktop)
+                if grep -q 'Ming 桌面' "$windows" && grep -q 'Ming 开始' "$windows" \
+                    && grep -q 'Ming 状态' "$windows" && ! grep -q 'Ming 文件' "$windows"; then
+                    grep 'Ming ' "$windows" | head -20
+                    echo MING_GUEST_DESKTOP=ready
+                    phase=files
+                fi ;;
+            files)
+                if grep -q 'Ming 文件' "$windows"; then
+                    grep 'Ming 文件' "$windows" | head -3
+                    echo MING_GUEST_FILES=open
+                    phase=close
+                fi ;;
+            close)
+                if ! grep -q 'Ming 文件' "$windows"; then
+                    echo MING_GUEST_FILES=closed
+                    break
+                fi ;;
+        esac
+        sleep 1
+    done
+fi
+wait "$shell"

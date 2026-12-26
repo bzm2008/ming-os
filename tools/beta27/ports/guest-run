@@ -1,0 +1,37 @@
+#!/bin/sh
+# Offline Ming OS QEMU-only technology preview. Needs QEMU with a graphical
+# display and matching external EDK II firmware. Only RAM persists until exit.
+set -eu
+arch=TARGET
+cd "$(dirname "$0")"
+if [ "$(id -u)" = 0 ]; then echo '请使用普通用户运行此模拟器预览。' >&2; exit 2; fi
+case "$arch" in
+    loong64) machine=loongarch64; cpu=la464; tty=ttyS0
+        default=/usr/share/qemu-efi-loongarch64/QEMU_EFI.fd ;;
+    arm64) machine=aarch64; cpu=cortex-a72; tty=ttyAMA0
+        default=/usr/share/AAVMF/AAVMF_CODE.no-secboot.fd ;;
+    *) exit 2 ;;
+esac
+bios=${MING_QEMU_BIOS:-$default}
+if [ ! -f "$bios" ] || [ ! -r "$bios" ]; then
+    echo "请安装 qemu-efi-$machine，或通过 MING_QEMU_BIOS 指定适配的 EDK II 固件文件。" >&2
+    exit 2
+fi
+for f in kernel initramfs.gz desktop.squashfs; do [ -f "$f" ] && [ ! -L "$f" ] || exit 3; done
+cmdline="rdinit=/init console=$tty,115200 panic=3 quiet ming.qemu_preview=1"
+case "$#:${1:-}" in
+    0:) set -- -serial stdio ;;
+    1:--qa)
+        [ -f /.dockerenv ] && [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] || exit 4
+        cmdline="$cmdline ming.qemu_qa=1"
+        set -- -display none -serial stdio -qmp unix:/tmp/ming-port/proof/guest.sock,server=on,wait=off ;;
+    *) exit 2 ;;
+esac
+echo "Ming OS 27.0.0 Beta 2 · $arch · 仅供 QEMU 离线体验。关闭窗口后更改全部丢失。"
+exec "qemu-system-$machine" -machine virt -accel tcg -cpu "$cpu" -smp 2 -m 3072 \
+    -bios "$bios" -kernel kernel -initrd initramfs.gz -append "$cmdline" \
+    -no-reboot -nic none -monitor none -device virtio-rng-pci \
+    -drive file=desktop.squashfs,format=raw,if=none,id=live,readonly=on \
+    -device virtio-blk-pci,drive=live,serial=MingPreview \
+    -device virtio-gpu-pci,xres=1280,yres=800 -device qemu-xhci \
+    -device usb-kbd -device usb-tablet "$@"

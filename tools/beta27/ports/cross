@@ -1,7 +1,8 @@
 #!/bin/bash
 # An isolated foreign root only. No installation into a host or a target device.
 set -Eeuo pipefail
-[[ -f /.dockerenv && ${GITHUB_ACTIONS:-} == true && $EUID == 0 && ! -e /tmp/ming-port ]]
+[[ -f /.dockerenv && ${GITHUB_ACTIONS:-} == true && $EUID == 0 && ! -e /tmp/ming-port && ! -L /tmp/ming-port ]]
+[[ ${GITHUB_SHA:-} =~ ^[0-9a-f]{40}$ && ${RUNNER_ENVIRONMENT:-} == github-hosted ]]
 export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
 arch=${1:?}
 case "$arch" in
@@ -22,7 +23,8 @@ if [[ "$arch" == loong64 ]] && apt-cache show qemu-system-loongarch 2>/dev/null 
 fi
 apt-get -qq -y -o Acquire::Retries=3 --no-install-recommends install python3 ca-certificates \
     "gcc-$triplet" "binutils-$triplet" pkg-config meson ninja-build rsync python3-pil \
-    qemu-user "$emulator" "$bios" cpio file zstd xz-utils kmod libglib2.0-bin
+    qemu-user "$emulator" "$bios" cpio file zstd xz-utils kmod libglib2.0-bin \
+    squashfs-tools shared-mime-info tesseract-ocr tesseract-ocr-chi-sim
 command -v "qemu-system-$cpu"
 dpkg -L "$bios" | tee "$proof/firmware.txt"
 kernel="linux-image-$arch"
@@ -135,3 +137,5 @@ done
 grep -q "MING_PORT_BOOT=$cpu" "$proof/boot.txt"
 grep -q "MING_PORT_DONE" "$proof/boot.txt"
 printf 'Cross build and isolated direct kernel diagnostic boot passed.\n' >"$proof/passed.txt"
+# Keep the diagnostic and the graphical preview gates distinct.
+bash tools/beta27/ports/guest-build "$arch" "$triplet" "$cpu"

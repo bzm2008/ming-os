@@ -8,7 +8,7 @@ permissions:
 jobs:
   cross:
     runs-on: ubuntu-24.04
-    timeout-minutes: 47
+    timeout-minutes: 55
     container: ${{ matrix.arch == 'loong64' && 'debian:sid' || 'debian:13' }}
     strategy:
       fail-fast: false
@@ -19,10 +19,20 @@ jobs:
         with:
           persist-credentials: false
       - name: Check cross-compiled desktop and boot the foreign Linux kernel in a diskless emulator
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: bash tools/beta27/ports/cross "${{ matrix.arch }}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ming27-port-${{ matrix.arch }}
           path: /tmp/ming-port/proof/
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: ming27-experimental-${{ matrix.arch }}
+          path: /tmp/ming-port/export/*.tar
+          if-no-files-found: error
+          compression-level: 0
           retention-days: 7

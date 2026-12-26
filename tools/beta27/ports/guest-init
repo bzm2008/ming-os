@@ -1,0 +1,41 @@
+#!/bin/busybox sh
+# Static, foreign PID 1 entered through the diagnostic's native launcher.
+set -eu
+BB=/bin/busybox
+[ "$$" = 1 ] || exit 2
+"$BB" mount -t proc proc /proc
+case " $("$BB" cat /proc/cmdline) " in
+    *" ming.qemu_preview=1 "*) ;;
+    *) exit 2 ;;
+esac
+phase=initramfs
+trap 'echo "MING_GUEST_FAILURE=$phase"; "$BB" sleep 2; "$BB" poweroff -f' EXIT
+"$BB" mount -t sysfs sysfs /sys
+"$BB" mount -t devtmpfs devtmpfs /dev
+echo "MING_GUEST_CPU=$("$BB" uname -m)"
+echo "MING_GUEST_KERNEL=$("$BB" uname -r)"
+[ "$("$BB" ls /sys/class/net)" = lo ]
+phase=drivers
+while read -r module; do
+    echo "MING_GUEST_DRIVER=$module"
+    "$BB" insmod "/drivers/$module" || echo "MING_GUEST_MODULE_WARNING=$module"
+done </drivers/order
+for i in $("$BB" seq 1 60); do
+    if [ -b /dev/vda ]; then break; fi
+    "$BB" sleep .2
+done
+[ -b /dev/vda ] && [ ! -b /dev/vdb ] && [ "$("$BB" cat /sys/block/vda/ro)" = 1 ] || exit 5
+[ "$("$BB" cat /sys/block/vda/serial)" = MingPreview ] || exit 5
+phase=mount
+"$BB" mount -t tmpfs -o size=48%,mode=0755 tmpfs /run
+"$BB" mkdir -p /run/medium /run/upper /run/work
+"$BB" mount -t squashfs -o ro,nodev,nosuid /dev/vda /run/medium
+"$BB" mount -t overlay -o lowerdir=/run/medium,upperdir=/run/upper,workdir=/run/work,nosuid,nodev overlay /stage
+[ -x /stage/usr/bin/ming-wm ] && [ -x /stage/usr/bin/ming-shell ] && [ -x /stage/usr/local/bin/ming-files ] || exit 6
+echo MING_GUEST_ROOT=readonly-squashfs+tmpfs
+"$BB" cat /stage/etc/ming-os-build.json
+phase=handoff
+for fs in dev sys proc run; do
+    "$BB" mount -o move "/$fs" "/stage/$fs"
+done
+exec "$BB" switch_root /stage /usr/bin/dash /usr/lib/ming-port/guest-system

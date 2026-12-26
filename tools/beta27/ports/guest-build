@@ -1,0 +1,163 @@
+#!/bin/bash
+# Assemble a disposable QEMU workstation. Never install target packages into the
+# CI container, run their maintainer scripts or copy any of the host's /etc.
+set -Eeuo pipefail
+trap 'echo "guest-build failed at line $LINENO" >&2' ERR
+dir=/tmp/ming-port
+ports=tools/beta27/ports
+proof=$dir/proof
+[[ -f /.dockerenv && $EUID == 0 && $GITHUB_ACTIONS == true && $RUNNER_ENVIRONMENT == github-hosted ]]
+[[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ && $(cat "$proof/source.txt") == "$GITHUB_SHA" ]]
+[[ ! -L $dir && -f $proof/passed.txt && ! -e $dir/live && ! -L $dir/live ]]
+arch=$1 triplet=$2 cpu=$3
+case "$arch:$triplet:$cpu" in
+    loong64:loongarch64-linux-gnu:loongarch64) loader=ld-linux-loongarch-lp64d.so.1; lib=lib64; suite=sid ;;
+    arm64:aarch64-linux-gnu:aarch64) loader=ld-linux-aarch64.so.1; lib=lib; suite=trixie ;;
+    *) exit 2 ;;
+esac
+mapfile -t inputs <"$dir/boot-inputs"
+kernel=$(sed -n 's/^MING_PORT_KERNEL=//p' "$proof/boot.txt")
+[[ $kernel =~ ^[a-zA-Z0-9.+_-]+$ && -d $dir/root/lib/modules/$kernel ]]
+name=ming-os-27.0.0-beta.2-$arch-qemu-preview
+live=$dir/live
+vm=$dir/$name
+root=$live/system
+archive=$live/archive
+init=$live/init
+mkdir "$live" "$vm"
+install -d "$archive/partial" "$root/usr" "$init"/{bin,dev,sys,proc,run,stage,drivers}
+install -m644 "${inputs[0]}" "$vm/kernel"
+install -m755 "$dir/init/init" "$init/init"
+install -m755 "$dir/init/bin/busybox" "$init/bin/"
+install -m755 "$ports/guest-init" "$init/launch"
+
+# Resolve dependency order using the target kernel's own module metadata.
+# The host never loads a module. The initramfs has only uncompressed .ko files.
+depmod -b "$dir/root" "$kernel"
+mkdir "$live/modprobe.d"
+declare -A added
+: >"$init/drivers/order"
+for mod in binfmt_script virtio_pci virtio_blk virtio_rng squashfs overlay virtio_gpu \
+           evdev xhci_pci usbhid hid_generic; do
+    modprobe -C "$live/modprobe.d" -d "$dir/root" -S "$kernel" --show-depends "$mod" >"$live/modules" || {
+        # Modules compiled in may be absent from modules.builtin on some ports.
+        printf 'Checking built-in driver at boot: %s\n' "$mod"
+        continue
+    }
+    while read -r action module _; do
+        [[ "$action" == insmod ]] || continue
+        [[ "$module" == "$dir/root/"* && -f $module ]]
+        file=${module##*/}
+        file=${file%.zst}; file=${file%.xz}; file=${file%.gz}
+        [[ "$file" == *.ko ]]
+        if [[ -n ${added[$file]:-} ]]; then continue; fi
+        added[$file]=1
+        case "$module" in
+            *.xz) xzcat "$module" ;;
+            *.zst) zstd -dc "$module" ;;
+            *.gz) gzip -dc "$module" ;;
+            *.ko) cat "$module" ;;
+            *) exit 1 ;;
+        esac > "$init/drivers/$file"
+        echo "$file" >>"$init/drivers/order"
+    done <"$live/modules"
+done
+cp "$init/drivers/order" "$proof/guest-drivers.txt"
+cat "$proof/guest-drivers.txt"
+(cd "$init"; find . -print0 | LC_ALL=C sort -z | cpio --null -o -H newc -R 0:0 | gzip -1 > "$vm/initramfs.gz")
+
+# Resolve *runtime* packages separately, with an empty status database. Only
+# Debian main is allowed, including the kernel and BusyBox used above.
+if apt-cache policy | grep -Eq ' (contrib|non-free|non-free-firmware)(/| |$)|/(contrib|non-free|non-free-firmware) '; then
+    echo 'Expected a Debian main-only container' >&2
+    exit 1
+fi
+packages=(base-files coreutils dash libc-bin util-linux busybox-static kmod udev dbus-daemon
+          xserver-xorg-core xserver-xorg-input-libinput x11-xkb-utils x11-utils x11-xserver-utils xauth
+          fontconfig fonts-noto-cjk adwaita-icon-theme shared-mime-info libglib2.0-bin libgdk-pixbuf2.0-bin
+          python3 python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1
+          libxcb1 libxcb-randr0 libxcb-render0 libxcb-composite0 libxcb-damage0
+          libfreetype6 libfontconfig1 libsystemd0 libx11-6)
+if [[ $arch == arm64 ]]; then packages+=(librsvg2-common); else packages+=(glycin-loaders); fi
+apt-get -yqq -o Acquire::Retries=3 -o APT::Get::AllowUnauthenticated=false \
+    -o Dir::State::status="$dir/empty" -o APT::Architecture="$arch" \
+    -o Dir::Cache::archives="$archive/" --download-only --no-install-recommends install "${packages[@]}"
+for folder in bin sbin lib lib64; do
+    mkdir -p "$root/usr/$folder"
+    ln -s "usr/$folder" "$root/$folder"
+done
+record() {
+    dpkg-deb --show --showformat='${Package} ${Version} ${Architecture} ${source:Package} ${source:Version}\n' "$1" >>"$proof/guest-packages.txt"
+    (cd "$(dirname "$1")"; sha256sum "${1##*/}") >>"$proof/guest-debs.sha256"
+}
+for deb in "$archive"/*.deb; do
+    record "$deb"
+    dpkg-deb -x "$deb" "$root"
+done
+for deb in "$dir"/cache/linux-{image,binary,modules,base}*.deb; do
+    if [[ -e $deb ]]; then record "$deb"; fi
+done
+awk -v target="$arch" '$3!=target && $3!="all" { print; bad=1 }
+                       $1~/^firmware-|^qemu-efi-/ { print; bad=1 }
+                       END { exit bad }' "$proof/guest-packages.txt"
+[[ ! -e $root/usr/lib/firmware || -z $(find "$root/usr/lib/firmware" -type f -print -quit) ]]
+for folder in bin sbin lib lib64; do [[ $(readlink "$root/$folder") == "usr/$folder" ]]; done
+if [[ ! -e "$root/usr/bin/sh" && ! -L "$root/usr/bin/sh" ]]; then ln -s dash "$root/usr/bin/sh"; fi
+if [[ ! -e "$root/usr/$lib/$loader" && ! -L "$root/usr/$lib/$loader" ]]; then
+    test -e "$root/usr/lib/$triplet/$loader"
+    ln -s "../lib/$triplet/$loader" "$root/usr/$lib/$loader"
+fi
+# Only copy the installed WM, shell, artwork and Files. No host configuration,
+# build tree, GUI login service, installer, proprietary apps or firmware.
+mkdir -p "$root"/{dev,sys,proc,run,home,tmp,var/tmp,etc,usr/local/bin,usr/local/lib/ming-os}
+mkdir -p "$root/usr"/{lib/ming-port,share/doc/ming-port,share/applications,share/backgrounds/ming}
+install -m755 "$dir/staged/usr/bin"/{ming-wm,ming-shell} "$root/usr/bin/"
+mkdir -p "$root/usr/lib/ming-os"
+cp -a "$dir/staged/usr/lib/ming-os/ming_shell" "$root/usr/lib/ming-os/"
+cp -a "$dir/staged/usr/share/backgrounds/ming/terrace.png" "$root/usr/share/backgrounds/ming/"
+cp -a "$dir/root"/usr/share/doc/linux-* "$root/usr/share/doc/"
+cp LICENSE "$proof"/guest-{packages.txt,debs.sha256,drivers.txt} "$root/usr/share/doc/ming-port/"
+install -m644 assets/{ming-files.py,ming-files-model.py,ming-storage27.py,ming-ui-tokens.py} "$root/usr/local/lib/ming-os/"
+printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 /usr/local/lib/ming-os/ming-files.py "$@"' >"$root/usr/local/bin/ming-files"
+chmod 755 "$root/usr/local/bin/ming-files"
+cat >"$root/usr/share/applications/ming-files.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=我的存储
+Exec=/usr/local/bin/ming-files %U
+Icon=system-file-manager
+Terminal=false
+Categories=System;FileManager;
+MimeType=inode/directory;
+DESKTOP
+install -m755 "$ports/guest-system" "$ports/guest-session" "$root/usr/lib/ming-port/"
+cat >"$root/etc/ming-os-build.json" <<JSON
+{"version":"27.0.0-beta.2","profile":"qemu-preview","architecture":"$arch","source_commit":"$GITHUB_SHA","suite":"$suite","kernel":"$kernel","release_eligible":false,"xiahai_included":false}
+JSON
+cp "$root/etc/ming-os-build.json" "$proof/guest-build.json"
+printf '%s\n' "$triplet" >"$root/usr/lib/ming-port/triplet"
+# Keep the Debian main copyright files, including those of static BusyBox
+# and the exact kernel. Do not copy secrets or grant setuid powers in this VM.
+test -e "$root/usr/share/doc/busybox-static/copyright"
+test -e "$root/usr/lib/ming-os/ming_shell/art27/LUCIDE-LICENSE"
+test -e "$root/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
+find "$root" -type f -perm /6000 -exec chmod a-s {} +
+glib-compile-schemas "$root/usr/share/glib-2.0/schemas"
+update-mime-database "$root/usr/share/mime"
+mksquashfs "$root" "$vm/desktop.squashfs" -comp gzip -noappend -no-progress -all-root -processors 3 -no-xattrs
+sed "s/^arch=TARGET$/arch=$arch/" "$ports/guest-run" >"$vm/run"
+chmod 755 "$vm/run"
+(cd "$vm"; sha256sum kernel initramfs.gz desktop.squashfs run) >"$proof/guest-images.sha256"
+sha256sum "${inputs[1]}" >"$proof/guest-firmware.sha256"
+"qemu-system-$cpu" --version >"$proof/guest-emulator.txt"
+# The QA account has no write access to any input. Package exactly the four
+# boot-tested files, once QMP and the independent OCR checks have passed.
+runuser -u mingport -- env -i PATH=/usr/bin:/bin HOME=/home/mingport LC_ALL=C.UTF-8 \
+    GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted GITHUB_SHA="$GITHUB_SHA" \
+    python3 "$ports/guest-qa.py" "$vm"
+(cd "$vm"; sha256sum -c "$proof/guest-images.sha256")
+mkdir "$dir/export"
+tar -C "$dir" --owner=0 --group=0 -cf "$dir/export/$name.tar" \
+    "$name/kernel" "$name/initramfs.gz" "$name/desktop.squashfs" "$name/run"
+(cd "$dir/export"; sha256sum "$name.tar") >"$proof/guest-export.sha256"
+printf '%s\n' 'Diskless QEMU TCG desktop, Files click, Chinese OCR and keyboard close passed.' >"$proof/guest-passed.txt"

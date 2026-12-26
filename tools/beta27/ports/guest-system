@@ -1,0 +1,98 @@
+#!/bin/sh
+# This entry only exists in the RAM-backed, offline foreign QEMU appliance.
+set -eu
+export PATH=/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin LANG=C.UTF-8 LC_ALL=C.UTF-8
+BB=/usr/bin/busybox
+[ "$$" = 1 ] && [ "$("$BB" id -u)" = 0 ] || exit 2
+"$BB" grep -qw ming.qemu_preview=1 /proc/cmdline
+[ "$("$BB" cat /sys/block/vda/serial)" = MingPreview ] && [ "$("$BB" cat /sys/block/vda/ro)" = 1 ] || exit 2
+"$BB" grep -q '^overlay / overlay ' /proc/mounts
+phase=system
+finish() {
+    echo "MING_GUEST_FAILURE=$phase"
+    if [ -f /run/Xorg.log ]; then "$BB" tail -130 /run/Xorg.log; fi
+    "$BB" sleep 3
+    "$BB" poweroff -f
+}
+trap finish EXIT
+echo MING_GUEST_STAGE=system
+"$BB" mkdir -p /dev/pts /dev/shm /run/udev /run/user/1000 /run/dbus /var/lib/xkb \
+    /home/ming/.config/ming /var/cache/fontconfig /tmp/.X11-unix
+"$BB" mount -t devpts -o mode=0620,gid=5 devpts /dev/pts
+"$BB" mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /dev/shm
+"$BB" mount -t cgroup2 none /sys/fs/cgroup || :
+"$BB" chmod 1777 /tmp /tmp/.X11-unix /var/tmp
+"$BB" hostname ming-preview
+printf '%s\n' 'root:!:0:0:root:/root:/bin/sh' 'ming:!:1000:1000:Ming:/home/ming:/bin/sh' \
+    'nobody:!:65534:65534:nobody:/nonexistent:/usr/sbin/nologin' >/etc/passwd
+printf '%s\n' root:x:0: tty:x:5: disk:x:6: audio:x:29: video:x:44: input:x:104: render:x:105: \
+    ming:x:1000: nogroup:x:65534: >/etc/group
+printf '%s\n' '127.0.0.1 localhost ming-preview' >/etc/hosts
+printf '%s\n' '{"oobe":{"completed":true},"appearance":{"theme":"light"}}' >/home/ming/.config/ming/settings.json
+"$BB" chown -R 1000:1000 /home/ming /run/user/1000
+"$BB" chmod 0700 /home/ming /run/user/1000
+"$BB" cat /proc/sys/kernel/random/uuid | "$BB" tr -d '-' >/etc/machine-id
+if [ -x /sbin/ldconfig ]; then /sbin/ldconfig; fi
+phase=udev
+/usr/lib/systemd/systemd-udevd --daemon
+udevadm trigger --type=subsystems --action=add
+udevadm trigger --type=devices --action=add
+udevadm settle --timeout=25 || :
+ls -l /dev/dri /dev/input
+cat /proc/bus/input/devices
+card=
+for driver in /sys/class/drm/card*/device/driver; do
+    if [ "$(basename "$(readlink -f "$driver")")" = virtio_gpu ]; then
+        card=/dev/dri/$(basename "$(dirname "$(dirname "$driver")")")
+        break
+    fi
+done
+[ -c "$card" ]
+echo "MING_GUEST_GPU=$card"
+phase=graphics
+triplet=$(cat /usr/lib/ming-port/triplet)
+pixbuf=/usr/lib/$triplet/gdk-pixbuf-2.0
+if [ -x "$pixbuf/gdk-pixbuf-query-loaders" ]; then "$pixbuf/gdk-pixbuf-query-loaders" --update-cache; fi
+if command -v gio-querymodules >/dev/null; then gio-querymodules "/usr/lib/$triplet/gio/modules" || :; fi
+if command -v gtk-update-icon-cache >/dev/null; then gtk-update-icon-cache -q /usr/share/icons/Adwaita || :; fi
+fc-match :lang=zh-cn
+export DISPLAY=:0 XAUTHORITY=/home/ming/.Xauthority
+touch "$XAUTHORITY"
+chmod 600 "$XAUTHORITY"
+xauth -f "$XAUTHORITY" add :0 . "$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+chown 1000:1000 "$XAUTHORITY"
+cat >/etc/X11/xorg.conf <<EOF
+Section "Device"
+  Identifier "Ming GPU"
+  Driver "modesetting"
+  Option "kmsdev" "$card"
+  Option "AccelMethod" "none"
+  Option "SWcursor" "true"
+EndSection
+Section "Screen"
+  Identifier "Ming Display"
+  Device "Ming GPU"
+  DefaultDepth 24
+  SubSection "Display"
+    Depth 24
+    Modes "1280x800"
+  EndSubSection
+EndSection
+EOF
+/usr/lib/xorg/Xorg :0 vt1 -noreset -nolisten tcp -auth "$XAUTHORITY" -logfile /run/Xorg.log -s 0 -dpms &
+xorg=$!
+for i in $(seq 1 100); do
+    if xprop -root >/dev/null 2>&1; then break; fi
+    kill -0 "$xorg"
+    sleep .5
+done
+xrandr --current
+grep -E 'libinput|Keyboard|Tablet|^\[.*\(EE\)' /run/Xorg.log || :
+echo MING_GUEST_XORG=ready
+phase=session
+export HOME=/home/ming USER=ming LOGNAME=ming XDG_RUNTIME_DIR=/run/user/1000
+export GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none GSETTINGS_BACKEND=memory
+export XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=Ming PYTHONDONTWRITEBYTECODE=1
+cd "$HOME"
+setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
+    dbus-run-session -- /usr/bin/dash /usr/lib/ming-port/guest-session
