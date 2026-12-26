@@ -1,2 +1,2 @@
-51868354859 cadc384cf888836d78c8318889be592299277626 98bcb8378ae9f8ddfe9c1859fc244b4218ab83ddb7d681ef31b0b87ce027d15c
-# Read installed package status after guest poweroff.
+51872325801 cec369be2413a6d0877f94f3f2ce55ec4592bd84 6c1695a2cd0af61e89cb12f0045695d6c8ebcff0d5e6b2074acfaac665f65f21
+# Verify Alpha 3 from a read-only USB fixture on a separate new guest.
