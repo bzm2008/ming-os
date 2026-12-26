@@ -1,0 +1,45 @@
+name: Ming 27 legacy rehearsal
+on:
+  push:
+    branches: [codex/ming-os-27-dev]
+    paths: ['tools/vm27/legacy-candidate']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  legacy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare networkless guest runner
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -yqq qemu-system-x86 qemu-utils ovmf fdisk e2fsprogs \
+            python3-pil tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim minisign
+      - name: Authenticate the shipped preview
+        run: |
+          cd "$RUNNER_TEMP"
+          root=https://github.com/bzm2008/ming-os/releases/download/v26.4.5-preview
+          name=ming-os-26.4.5-preview.1-home-amd64-preview1.iso
+          for item in SHA256SUMS SHA256SUMS.minisig; do
+            curl -fsSL --retry 3 --proto-redir '=https' "$root/$item" -o "$item"
+          done
+          minisign -Vm SHA256SUMS -p "$GITHUB_WORKSPACE/assets/trusted-keys/ota-release.minisign.pub"
+          for number in 001 002 003; do
+            curl -fsSL --retry 3 --proto-redir '=https' "$root/$name.part$number" -o part
+            cat part >>"$name"
+          done
+          sha256sum --check --strict SHA256SUMS
+          echo "LEGACY_ISO=$RUNNER_TEMP/$name" >> "$GITHUB_ENV"
+      - name: Test the original installer and cold boot
+        run: sudo /usr/bin/python3 tools/vm27/legacy.py "$LEGACY_ISO" "$RUNNER_TEMP/legacy"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-legacy
+          path: ${{ runner.temp }}/legacy/
+          retention-days: 7
