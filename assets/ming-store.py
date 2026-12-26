@@ -1416,7 +1416,7 @@ class StoreController:
                     "provider": "local-deb", "action": "install",
                     "app_id": result.get("package") or "本地 DEB",
                     "state": result["state"], "version": result.get("version"),
-                    "message": "已安装" if result.get("ok") else "本地安装未完成",
+                    "message": _local_deb_outcome(result)[1],
                 })
             except OSError:
                 pass
@@ -2373,6 +2373,12 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 if app["app_id"] not in keys and not (app["app_id"] == "papyrus"
                                                        and "ming-papyrus-workbench" in keys)] + items
 
+    def open_website(url):
+        try:
+            Gio.AppInfo.launch_default_for_uri(url, None)
+        except GLib.Error:
+            add_message("暂时无法打开浏览器", "请检查默认浏览器后重试。", "warning")
+
     def action_button(row, item, forced_action=None):
         installed = item.get("_installed_state") or {"installed": False}
         action = forced_action or ("remove" if installed.get("installed") else "install")
@@ -2385,7 +2391,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             website_button.set_tooltip_text("打开软件官方页面；不会自动安装")
             website_button.connect(
                 "clicked",
-                lambda *_args: Gio.AppInfo.launch_default_for_uri(homepage, None),
+                lambda *_args: open_website(homepage),
             )
             action_box = getattr(row, "_action_box", None)
             if action_box is not None:
@@ -2485,6 +2491,9 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 row.add_suffix(launch)
         if item.get("source_id") != "desktop":
             action_button(row, item)
+        if item.get("origin") == "ming-local" and state.get("installed"):
+            managed = add_message("独立更新", "此应用的更新和版本检查由统一更新中心管理。")
+            row_button(managed, "打开更新中心", lambda: launch_helper("ming-updates"))
         if item["source_id"] == "debian-apt" and item.get("enabled") and not state.get("installed"):
             preview = add_message("安装前检查", "正在检查所需空间和其他软件包…")
             generation = page_generation["value"]
@@ -2519,7 +2528,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             source_row = add_message(source_name, " · ".join(filter(None, parts)))
             if variant is not item:
                 action_button(source_row, variant)
-            if variant.get("disabled_reason"):
+            if variant.get("disabled_reason") and not variant.get("compatibility_state"):
                 row_button(source_row, "检查软件源", lambda: navigate("sources"))
             if variant["source_id"] in {"wine-official", "vendor-official"} or variant.get("compatibility_state"):
                 row_button(source_row, "兼容助手", lambda selected=variant:
@@ -2781,7 +2790,10 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 row = add_message("星火公开目录", "缓存仅供浏览，联网核验后才能安装匹配签名的软件。")
                 row_button(row, "联网核验", check_spark)
             if not items:
-                add_message(*home_empty_presentation([], payload["statuses"]), tone="empty")
+                row = add_message(*home_empty_presentation([], payload["statuses"]), tone="empty")
+                row_button(row, "检查软件源", lambda: navigate("sources"))
+                if query:
+                    row_button(row, "查找兼容方案", lambda: launch_helper("ming-compat", "--search", query))
             elif curated:
                 discovery(items)
             else:
@@ -2817,7 +2829,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         if not entry["sources"]:
             page_generation["value"] += 1
             clear_results()
-            add_message(entry["name"], "尚未接入可用的商店来源。", tone="empty")
+            row = add_message(entry["name"], "尚未接入可用的商店来源。", tone="empty")
+            row_button(row, "查找兼容方案", lambda: launch_helper("ming-compat", "--search", entry["name"]))
             return
 
         def render_variants(variants):
@@ -2916,6 +2929,22 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         row.add_suffix(button)
         return button
 
+    def show_local_catalog():
+        remember_detail(show_local_catalog)
+
+        def read():
+            with catalog_lock:
+                payload = _store_inventory(controller, source_id="debian-apt", curated=True)
+            return [item for item in payload["items"] if item.get("origin") == "ming-local"]
+
+        def render(items):
+            heading("Ming 镜像内置")
+            row = add_message("随系统提供的独立应用", "卸载后可从镜像内置仓库重新安装，版本以本机索引为准。")
+            row_button(row, "更新中心", lambda: launch_helper("ming-updates"))
+            shortcuts(items)
+
+        load_page_async(read, render, "内置目录为空", "请检查软件源。")
+
     def show_sources():
         def read():
             with catalog_lock:
@@ -2938,6 +2967,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 key = info["source_id"]
                 count = " · %d 项" % info["count"] if info["count"] is not None else ""
                 row = add_message(SOURCES[key] + count + " · " + info["capability"], info["message"])
+                if key == "ming-local" and info["count"]:
+                    row_button(row, "浏览", show_local_catalog)
                 if key == "debian-apt":
                     row_button(row, "检查与修复", lambda: launch_helper("ming-mirrors"))
                 if key == "spark-public":
@@ -3113,7 +3144,9 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 str(record.get("app_id") or "未知软件"),
                 str(record.get("message") or record.get("state") or "操作未完成。"),
             )
-            if record.get("provider") and record.get("app_id"):
+            if record.get("provider") == "local-deb":
+                row_button(row, "重新选包", lambda: navigate("local"))
+            elif record.get("provider") in controller.core.ALLOWED_PROVIDERS and record.get("app_id"):
                 item = {
                     "app_id": record["app_id"], "source_id": record["provider"],
                     "enabled": True,
@@ -3249,7 +3282,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 return False
             failures = [status for status in statuses if not status["ok"]]
             if failures:
-                add_message("部分来源暂不可用", failures[0]["message"], "warning")
+                row = add_message("部分来源暂不可用", failures[0]["message"], "warning")
+                row_button(row, "查看软件源", lambda: navigate("sources"))
             else:
                 navigate(current_page["name"], search.get_text())
             return False

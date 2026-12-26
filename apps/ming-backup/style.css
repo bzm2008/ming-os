@@ -1,0 +1,35 @@
+window.backup { background: @window_bg_color; color: @window_fg_color; font-family:"Noto Sans CJK SC",sans-serif; font-size:14px; }
+.backup headerbar { border:none; box-shadow:none; background:transparent; padding:5px 11px; }
+.backup .brand { font-size:19px; font-weight:800; margin:0 5px; }
+.backup .nav { background:alpha(@window_fg_color,.06); padding:4px; border-radius:14px; }
+.backup button { border:none; box-shadow:none; padding:8px 17px; border-radius:10px; min-height:20px; }
+.backup .nav button { background:transparent; font-weight:500; padding:5px 20px; }
+.backup .nav button:hover { background:alpha(@window_fg_color,.05); }
+.backup .nav button:checked { box-shadow:0 1px 3px alpha(black,.09); background:@card_bg_color; color:#086850; font-weight:700; }
+.backup .hero { background-image:linear-gradient(106deg,#def5ec,#c0ebdf); color:#163f36; border-radius:18px; padding:0 0 0 23px; }
+.backup .hero .sub { color:#376659; }
+.backup .title { font-size:24px; font-weight:800; }
+.backup .heading { font-size:16px; font-weight:700; }
+.backup .sub { color:alpha(@window_fg_color,.72); font-size:13px; }
+.backup .card { background:@card_bg_color; border-radius:16px; box-shadow:0 1px 3px alpha(black,.07); padding:2px 18px; }
+.backup .row { padding:13px 0; }
+.backup .glyph { background:#dff5ec; color:#11755f; padding:11px; border-radius:12px; }
+.backup .info { color:#166b55; font-weight:600; }
+.backup .attention { color:#924811; }
+.backup .warning { background:#fff0d8; padding:12px 16px; color:#833d09; border-radius:12px; }
+.backup .file { padding:7px 0; font-size:13px; font-feature-settings:"tnum"; }
+.backup .footer { background:@card_bg_color; padding:14px 26px; }
+.backup button.primary { color:white; background:#08765e; font-weight:700; padding:9px 23px; }
+.backup button.primary:hover { background:#065e4d; }
+.backup button.pick { background:#e3f5ee; color:#09684f; font-weight:600; }
+.backup button.pick:hover { background:#c9ebdf; }
+.backup button:disabled { opacity:.48; }
+.backup checkbutton:checked check, .backup progressbar progress { background:#09836b; color:white; }
+.backup progressbar trough, .backup progressbar progress { border-radius:4px; min-height:6px; }
+.backup.dark .nav button:checked, .backup.dark .info { color:#86e7ca; }
+.backup.dark .hero { background-image:linear-gradient(106deg,#143f36,#22564e); color:#effff8; }
+.backup.dark .hero .sub { color:#c3e8de; }
+.backup.dark .glyph, .backup.dark button.pick { background:#264d42; color:#b4efde; }
+.backup.dark button.pick:hover { background:#335e52; }
+.backup.dark .attention { color:#ffce87; }
+.backup.dark .warning { background:#4f321c; color:#ffdfb1; }

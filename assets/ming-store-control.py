@@ -478,7 +478,8 @@ class StoreControl:
                     "runtime_missing", "软件包缓存目录不可用，请重新安装系统组件。", 2
                 ) from exc
             if (stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode)
-                    or (os.name != "nt" and stat.S_IMODE(info.st_mode) & 0o077)):
+                    or (os.name != "nt" and (
+                        info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077))):
                 raise StoreControlError("runtime_untrusted", "软件包缓存目录不可信。", 2)
         target = self.artifact_root / str(request_id)
         if target.exists() and target.is_symlink():
@@ -492,8 +493,8 @@ class StoreControl:
             ) from exc
         if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
             raise StoreControlError("runtime_untrusted", "软件包事务目录不可信。", 2)
-        if os.name != "nt" and stat.S_IMODE(info.st_mode) & 0o077:
-            raise StoreControlError("runtime_untrusted", "软件包事务目录权限过宽。", 2)
+        if os.name != "nt" and (info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077):
+            raise StoreControlError("runtime_untrusted", "软件包事务目录所有者或权限无效。", 2)
         return target
 
     @staticmethod

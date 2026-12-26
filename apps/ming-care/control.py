@@ -184,9 +184,10 @@ def update_signatures():
                                  stderr=subprocess.DEVNULL, cwd="/", check=False, timeout=600)
     except subprocess.TimeoutExpired as error:
         raise CareError("病毒库更新超时，请稍后检查库版本。") from error
-    if process.returncode or not signatures():
+    database = signatures() if process.returncode == 0 else None
+    if not database:
         raise CareError("更新未完成。请检查授权、网络及其他更新任务后重试。")
-    return signatures()[0]
+    return database[0]
 
 
 def scan(home, path, stop, launch=subprocess.Popen):
@@ -216,7 +217,10 @@ def scan(home, path, stop, launch=subprocess.Popen):
                     raise CareError("已取消扫描。" if stop.is_set() else "扫描超时，未完成检查。")
         if stop.is_set():
             raise CareError("已取消扫描。")
-        if process.returncode == 0 and b": OK" in output:
+        with source_file(home, path, ISOLATED) as (_, _, _, current):
+            if current != item:
+                raise CareError("扫描期间文件已变化，请重新扫描。")
+        if process.returncode == 0 and re.search(rb"^stdin: OK\s*$", output, re.M):
             return item, ""
         matched = re.search(rb"^stdin: ([^\r\n]{1,192}) FOUND\s*$", output, re.M)
         if process.returncode == 1 and matched:

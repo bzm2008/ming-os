@@ -72,3 +72,11 @@ window.ming-search { color: #1c3533; background: #f8fcfa; }
 }
 .ming-search.night .muted { color: #bdd7cf; }
 .ming-search.night .skip { color: #ffcc8b; }
+/* The secondary footer link must never tint the primary action text. */
+.ming-search .foot button.primary, .ming-search.night .foot button.primary,
+.ming-search .foot button.primary label, .ming-search.night .foot button.primary label {
+    color: #fff;
+}
+.ming-search .foot button.primary:disabled, .ming-search .foot button.primary:disabled label {
+    color: #496d62;
+}

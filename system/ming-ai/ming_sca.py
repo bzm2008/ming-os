@@ -52,7 +52,7 @@ ACCOUNT_KEYRING_WAIT = 1.5
 # Tea and the browser predate this header. Keep their unlabelled requests in
 # the same switch as their labelled counterparts.
 SERVICE_ROUTES = {
-    "/v1/chat/completions": ("chat", ("ming-tea", "papyrus", "ming-search", "ming-media-assist")),
+    "/v1/chat/completions": ("chat", ("ming-tea", "papyrus", "ming-search", "ming-media-assist", "ming-reader", "ming-tools")),
     "/search": ("search", ("ming-browser",)),
     "/speech/transcribe": ("speech", ("ming-tea", "ming-media-assist")),
     "/im/session": ("im", ("ming-tea",)),

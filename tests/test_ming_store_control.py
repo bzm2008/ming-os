@@ -19,9 +19,8 @@ CONTROL_PATH = ROOT / "assets" / "ming-store-control.py"
 def non_root_posix():
     """True when the runner cannot create root-owned trusted directories.
 
-    StoreControl rejects artifact and claim directories that are not owned by
-    uid 0 (correct for /var/lib/ming-os in production), so contracts whose
-    fixtures must look trusted can only be exercised as root.
+    Claim locks are root-only. Artifact tests run in private per-test
+    directories without writing to the system package cache.
     """
     return os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() != 0
 
@@ -246,7 +245,7 @@ class MingStoreControlTests(unittest.TestCase):
 
         def runner(command, timeout=30):
             calls.append(command)
-            return 0, "Remv ming-search [27]\\nRemv ming-calculator [27]\\n", ""
+            return 0, "Remv ming-search [27]\nRemv ming-calculator [27]\n", ""
 
         control = self.make_control(runner)
         request = self.request("remove")
@@ -459,7 +458,6 @@ class MingStoreControlTests(unittest.TestCase):
             control.execute("install", "a" * 32)
         self.assertEqual("live_blocked", caught.exception.state)
 
-    @unittest.skipIf(non_root_posix(), NEEDS_ROOT)
     def test_spark_public_package_downloads_verified_artifact_without_url_in_apt_command(self):
         calls = []
         digest = hashlib.sha256(b"verified deb").hexdigest()
@@ -497,6 +495,7 @@ class MingStoreControlTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = pathlib.Path(directory) / "request.json"
             path.write_text("{}", encoding="utf-8")
+            control.artifact_root = pathlib.Path(directory) / "cache"
             self.prepare(control, request, path)
             control._provider = lambda _request: provider
             control._is_protected = lambda _package: False
@@ -513,7 +512,6 @@ class MingStoreControlTests(unittest.TestCase):
         self.assertTrue(any("demo" in argument for argument in apt))
         self.assertNotIn("http", apt)
 
-    @unittest.skipIf(non_root_posix(), NEEDS_ROOT)
     def test_spark_public_rejects_download_result_when_file_hash_is_wrong(self):
         calls = []
 
@@ -550,6 +548,7 @@ class MingStoreControlTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = pathlib.Path(directory) / "request.json"
             path.write_text("{}", encoding="utf-8")
+            control.artifact_root = pathlib.Path(directory) / "cache"
             self.prepare(control, request, path)
             control._provider = lambda _request: provider
             control._is_protected = lambda _package: False

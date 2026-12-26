@@ -22,6 +22,8 @@ SERVICES = {
     "papyrus.chat": ("Papyrus · 文档助手", "允许发送问题和主动附上的文档内容。"),
     "ming-browser.search": ("若蘅 · 侧栏联网搜索", "仅通过账户服务发送搜索词。"),
     "ming-search.chat": ("全局搜索 · 询问 AI", "仅发送确认页展示的文字。本机搜索始终可用。"),
+    "ming-reader.chat": ("铭阅 · 选段摘要", "仅发送预览后主动确认的文字。"),
+    "ming-tools.chat": ("便签 · AI 整理", "仅发送本次选中并确认的便签文字。"),
     "ming-media-assist.speech": ("媒体助手 · 语音转写", "允许发送选定的音频。"),
     "ming-media-assist.chat": ("媒体助手 · 云端摘要", "允许发送需要摘要的文字。"),
 }

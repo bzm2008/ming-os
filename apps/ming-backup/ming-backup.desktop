@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=铭备 · 备份与恢复
+GenericName=备份与恢复
+Comment=在本地或外接硬盘备份文件，校验并恢复到新目录
+Exec=/usr/local/bin/ming-backup
+Icon=/usr/local/lib/ming-os/ming-backup/ming-backup.svg
+Categories=System;Utility;Archiving;
+Keywords=备份;恢复;还原;校验;迁移;ZIP;
+Terminal=false
+StartupWMClass=ming-backup
+Actions=Restore;
+
+[Desktop Action Restore]
+Name=恢复备份
+Exec=/usr/local/bin/ming-backup --restore

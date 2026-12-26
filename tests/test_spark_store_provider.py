@@ -234,6 +234,26 @@ signature
         self.assertTrue(items[0]["enabled"])
         self.assertIn("/store/Packages.xz", requested)
 
+    def test_mirrored_repository_prefers_signed_xz_and_can_recover_with_signed_plain(self):
+        packages = self._packages()
+        compressed = lzma.compress(packages.encode())
+        inrelease = self._inrelease(packages).replace(
+            "-----BEGIN PGP SIGNATURE-----",
+            " %s %s Packages.xz\n-----BEGIN PGP SIGNATURE-----" %
+            (hashlib.sha256(compressed).hexdigest(), len(compressed)))
+        provider = self.core.SparkPublicProvider()
+        provider._fetch_resource = mock.Mock(return_value={"raw_body": compressed})
+        digest, records = provider._verified_packages(inrelease, 100)
+        self.assertEqual(hashlib.sha256(compressed).hexdigest(), digest)
+        self.assertEqual(packages, records)
+        provider._fetch_resource.assert_called_once_with("store/Packages.xz", deadline=100)
+        provider._fetch_resource = mock.Mock(side_effect=[
+            {"raw_body": b"damaged"}, {"raw_body": packages.encode()}])
+        digest, records = provider._verified_packages(inrelease, 100)
+        self.assertEqual(hashlib.sha256(packages.encode()).hexdigest(), digest)
+        self.assertEqual(packages, records)
+        self.assertEqual(2, provider._fetch_resource.call_count)
+
     def test_default_fetcher_treats_compressed_packages_as_binary(self):
         compressed = b"\xfd\x37\x7a\x58\x5a\x00"
 

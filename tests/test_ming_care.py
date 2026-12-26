@@ -349,3 +349,27 @@ def test_net_status_and_driver_inventory_do_not_open_connections(home):
     (home / "proc/net/route").write_text("test0 00000000 00000000 0003\n")
     assert "有 IPv4 默认路由" in metrics.network(home / "class", home / "proc")
     assert "test-net" in dict(metrics.devices(home / "class"))["网卡"]
+
+
+def test_scan_does_not_report_a_stale_clean_result(home):
+    path = home / "sample"
+    path.write_bytes(b"fixture")
+    scanner = Scanner(0, b"stdin: OK\n")
+    def communicate(timeout):
+        path.write_bytes(b"different contents")
+        return scanner.output, b""
+    scanner.communicate = communicate
+    with pytest.raises(storage.CareError, match="已变化"):
+        control.scan(home, path.name, threading.Event(), scanner.launch)
+
+
+def test_rename_failure_leaves_source_and_no_phantom_records(home, monkeypatch):
+    path = cached(home)
+    item = storage.cache_preview(home)[0][0]
+    def failure(*args, **kwargs):
+        raise PermissionError
+    monkeypatch.setattr(storage.os, "rename", failure)
+    with pytest.raises(PermissionError):
+        storage.stage(home, item)
+    assert path.read_bytes() == b"synthetic"
+    assert storage.stored_items(home) == ([], 0)

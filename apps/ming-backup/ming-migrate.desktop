@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Windows 迁移助手
+GenericName=文件迁移
+Comment=从 Windows 用户文件夹只读导入个人文件、书签与字体，查看软件建议
+Exec=/usr/local/bin/ming-backup --migrate
+Icon=/usr/local/lib/ming-os/ming-backup/ming-migrate.svg
+Categories=System;Utility;
+Keywords=Windows;迁移;换机;导入;备份;书签;字体;
+Terminal=false
+StartupWMClass=ming-backup

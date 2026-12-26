@@ -159,11 +159,10 @@ SPARK_ALLOWED_HOSTS = frozenset({
 })
 SPARK_DEFAULT_CACHE_TTL = 30 * 24 * 60 * 60
 SPARK_CATEGORY_WORKERS = 4
-# Keep the first paint of the store bounded when a mirror, DNS resolver or
-# captive portal never completes.  These values are deliberately injectable
-# in tests and can be tuned by a future policy without changing the UI.
-SPARK_FETCH_TIMEOUT = 8.0
-SPARK_REFRESH_TIMEOUT = 20.0
+# Explicit source checks have a separate budget from the offline first paint.
+# Allow two independent signed-index attempts even on a slow connection.
+SPARK_FETCH_TIMEOUT = 18.0
+SPARK_REFRESH_TIMEOUT = 100.0
 MING_OFFICIAL_RELEASE_HOST = "github.com"
 MING_OFFICIAL_REPOSITORY = "bzm2008/ming-os"
 MING_OFFICIAL_RELEASE_PATH = re.compile(
@@ -1877,8 +1876,41 @@ class SparkPublicProvider(Provider):
             finally:
                 self._resource_snapshot = {}
 
+    def _verified_packages(self, inrelease, deadline):
+        # The public CDN sometimes serves a newer plain index than its signed
+        # release. Prefer the smaller compressed representation when available.
+        formats = ("Packages.xz", "Packages") if self.mirrored else ("Packages", "Packages.xz")
+        last_error = None
+        for filename in formats:
+            try:
+                advertised = parse_spark_inrelease(inrelease, filename)
+            except InvalidCatalog as exc:
+                last_error = last_error or exc
+                continue
+            try:
+                response = self._fetch_resource("store/" + filename, deadline=deadline)
+                raw = response["raw_body"]
+                if hashlib.sha256(raw).hexdigest() != advertised:
+                    raise IntegrityError("星火 %s 索引 SHA256 与 InRelease 不一致。" % filename)
+                if filename.endswith(".xz"):
+                    stream = lzma.LZMADecompressor(format=lzma.FORMAT_XZ)
+                    raw = stream.decompress(raw, max_length=self.max_response_bytes + 1)
+                    if len(raw) > self.max_response_bytes or not stream.eof or stream.unused_data:
+                        raise IntegrityError("星火 Packages.xz 解压结果超过安全限制。")
+                return advertised, raw.decode("utf-8", errors="replace")
+            except (IntegrityError, DownloadFailed, OSError, ProviderUnavailable) as exc:
+                last_error = exc
+            except lzma.LZMAError:
+                last_error = IntegrityError("星火 Packages.xz 解压失败。")
+        raise last_error
+
     def _refresh_origin(self, deadline):
-        self._resource_snapshot = self._load_resource_cache(required=False)
+        try:
+            self._resource_snapshot = self._load_resource_cache(required=False)
+        except IntegrityError:
+            # Recover by making unconditional requests. A 304 without a valid
+            # cache will still fail, and stale display data remains read-only.
+            self._resource_snapshot = {}
         policy = self._load_policy()
         policy_enabled = bool(policy.get("installation_enabled"))
         self._resource_updates = {}
@@ -1904,39 +1936,7 @@ class SparkPublicProvider(Provider):
                 previous_date = None
             if previous_date is not None and release_timestamp < previous_date:
                 raise IntegrityError("星火仓库 InRelease Date 回退，已拒绝重放。")
-            packages_response = self._fetch_resource("store/Packages", deadline=deadline)
-            packages = packages_response["body"]
-            # The signed InRelease digest covers the exact bytes served by
-            # the repository.  Keep the tolerant text view only for parsing
-            # stanzas; never hash a re-encoded replacement-decoded string.
-            packages_raw = packages_response.get("raw_body")
-            if not isinstance(packages_raw, (bytes, bytearray)):
-                packages_raw = packages.encode("utf-8")
-            advertised = parse_spark_inrelease(inrelease)
-            actual = hashlib.sha256(bytes(packages_raw)).hexdigest()
-            if actual != advertised:
-                compressed_response = self._fetch_resource(
-                    "store/Packages.xz", deadline=deadline)
-                compressed_raw = compressed_response.get("raw_body")
-                if not isinstance(compressed_raw, (bytes, bytearray)):
-                    raise IntegrityError("星火 Packages.xz 原始内容无效。")
-                compressed_raw = bytes(compressed_raw)
-                advertised = parse_spark_inrelease(inrelease, "Packages.xz")
-                compressed_actual = hashlib.sha256(compressed_raw).hexdigest()
-                if compressed_actual != advertised:
-                    raise IntegrityError(
-                        "星火 Packages.xz 索引 SHA256 与 InRelease 不一致。")
-                try:
-                    decompressor = lzma.LZMADecompressor(format=lzma.FORMAT_XZ)
-                    packages_raw = decompressor.decompress(
-                        compressed_raw, max_length=self.max_response_bytes + 1)
-                    if (len(packages_raw) > self.max_response_bytes
-                            or not decompressor.eof
-                            or decompressor.unused_data):
-                        raise IntegrityError("星火 Packages.xz 解压结果超过安全限制。")
-                except lzma.LZMAError as exc:
-                    raise IntegrityError("星火 Packages.xz 解压失败。") from exc
-                packages = packages_raw.decode("utf-8", errors="replace")
+            advertised, packages = self._verified_packages(inrelease, deadline)
             package_index = self._record_index(parse_spark_packages(packages))
         # Category JSON documents are independent presentation resources. Fetch
         # them with a small bounded pool so a slow category cannot make the

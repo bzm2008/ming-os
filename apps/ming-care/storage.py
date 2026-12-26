@@ -132,6 +132,18 @@ def vault(home, create=False):
         yield folder
 
 
+@contextmanager
+def vault_slot(folder, key):
+    fd = os.open(key, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise CareError("记录目录权限已变化。")
+        yield fd
+    finally:
+        os.close(fd)
+
+
 def stage(home, item):
     """One atomic, same-filesystem rename after persisting the recovery record."""
     with source_file(home, item.path, item.kind) as (parent, name, handle, current):
@@ -143,6 +155,7 @@ def stage(home, item):
             key = uuid.uuid4().hex
             os.mkdir(key, 0o700, dir_fd=folder)
             slot = os.open(key, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+            moved = False
             try:
                 fd = os.open("record.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=slot)
                 with os.fdopen(fd, "w", encoding="utf-8") as record:
@@ -154,12 +167,29 @@ def stage(home, item):
                 if snapshot(item.path, item.kind, os.stat(name, dir_fd=parent, follow_symlinks=False)) != item:
                     raise CareError("文件已变化，请重新检查。")
                 os.rename(name, "data", src_dir_fd=parent, dst_dir_fd=slot)
+                moved = True
+                placed = os.stat("data", dir_fd=slot, follow_symlinks=False)
+                if not os.path.samestat(placed, os.fstat(handle.fileno())):
+                    # Source changed in the final rename window. Return that entry
+                    # without ever overwriting anything that reappeared meanwhile.
+                    os.link("data", name, src_dir_fd=slot, dst_dir_fd=parent, follow_symlinks=False)
+                    os.unlink("data", dir_fd=slot)
+                    moved = False
+                    raise CareError("文件已变化，请重新检查。")
                 if item.kind == ISOLATED:
                     os.fchmod(handle.fileno(), 0o600)
                 os.fsync(slot)
                 os.fsync(parent)
             finally:
-                os.close(slot)
+                try:
+                    if not moved:
+                        try:
+                            os.unlink("record.json", dir_fd=slot)
+                        except FileNotFoundError:
+                            pass
+                        os.rmdir(key, dir_fd=folder)
+                finally:
+                    os.close(slot)
             return key
 
 
@@ -184,7 +214,7 @@ def stored_items(home):
                 if not re.fullmatch("[a-f0-9]{32}", key):
                     continue
                 try:
-                    with directory(home, VAULT + "/" + key) as slot:
+                    with vault_slot(folder, key) as slot:
                         results.append((key, read_item(slot)))
                 except (CareError, TypeError, ValueError, OSError):
                     unreadable += 1
@@ -196,7 +226,7 @@ def stored_items(home):
 def recover(home, key, expected, purge=False):
     if not re.fullmatch("[a-f0-9]{32}", key):
         raise CareError("记录不存在。")
-    with vault(home) as folder, directory(home, VAULT + "/" + key) as slot:
+    with vault(home) as folder, vault_slot(folder, key) as slot:
         item = read_item(slot)
         if item != expected:
             raise CareError("内容已变化，请重新选择。")
