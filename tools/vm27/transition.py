@@ -185,6 +185,56 @@ def inspect(vm, name, layout, receipt):
         return record
 
 
+# The optional diagnostic is run by a separate temporary QA unit. It reads
+# only boolean readiness, no credentials, session environment or command lines.
+OBSERVER = r"""#!/bin/bash
+set -u
+[[ $(cat /sys/class/dmi/id/product_name) == MingQAUpgrade && $(cat /etc/ming-ota-slot) == B ]] || exit 10
+yesno(){ if "$@" >/dev/null 2>&1; then printf 1; else printf 0; fi; }
+for ((n=0; n<24; n++)); do
+    sleep 6
+    system=$(systemctl is-system-running 2>/dev/null || true)
+    state=$(systemctl show -p ActiveState --value ming-ota-ab-health.service)
+    timer=$(systemctl show -p SubState --value ming-ota-ab-health.timer)
+    exitcode=$(systemctl show -p ExecMainStatus --value ming-ota-ab-health.service)
+    seen=$(loginctl list-users --no-legend --no-pager | awk '$1==19872{found=1}END{print (found ? 1 : 0)}')
+    dm=$(yesno systemctl is-active --quiet display-manager.service)
+    session=$(yesno pgrep -u 19872 -x ming-session)
+    wm=$(yesno pgrep -u 19872 -x ming-wm)
+    shmain=$(yesno pgrep -u 19872 -f '^((/usr/bin/)?python3[^ ]* )?(/usr/bin/)?ming-shell( |$)')
+    path=$(yesno pgrep -u 19872 -f '(^|/| )ming-shell( |$)')
+    files=$(yesno test -x /usr/local/bin/ming-files)
+    net=$(yesno systemctl is-active --quiet NetworkManager)
+    migrated=$(yesno test -f /etc/ming-update/account-migration.json)
+    stamp=$(cut -d. -f1 /proc/uptime)
+    tx=$(jq -r .status /home/.ming-ota/ab-transaction.json)
+    echo "MING_READY:$stamp $system $state $timer $exitcode $seen$dm$session$wm$shmain$path$files$net$migrated $tx" >/dev/ttyS0
+done
+"""
+OBSERVER_UNIT = """[Unit]
+Description=Read only disposable VM startup observations
+ConditionPathExists=/var/lib/ming-qa-check
+After=local-fs.target
+[Service]
+ExecStart=/bin/bash /var/lib/ming-qa-check
+StandardOutput=null
+StandardError=null
+[Install]
+WantedBy=multi-user.target
+"""
+
+
+def readiness(vm):
+    data=(vm.work/'upgraded.serial').read_text(errors='replace')
+    rows=re.findall(r'MING_READY:(\d+) ([a-z-]+) ([a-z-]+) ([a-z-]+) (\d+) ([01]{9}) ([a-z_]+)', data)
+    fields=['listed','display_manager','session','wm','shell','shell_program','files','network_manager','migrated']
+    report=[dict(uptime=int(stamp),system=system,health=health,timer=timer,code=int(code),
+                 **dict(zip(fields,[v=='1' for v in bits])),transaction=state)
+            for stamp,system,health,timer,code,bits,state in rows]
+    (vm.out/'readiness.json').write_text(json.dumps(report,indent=2))
+    return report
+
+
 def run(vm,media):
     image=verified_iso(media)
     receipt=json.loads((media/'build.json').read_text())
@@ -267,6 +317,14 @@ def run(vm,media):
     assert back['state']=='rolled_back' and back['default']=='A' and not back['next']
     vm.disk=staged_disk
     shutil.copyfile(clean_nvram,vm.work/'nvram.fd')
+    with appliance(vm) as (g,copy_parts):
+        assert parts==copy_parts
+        g.mount(copy_parts['B'],'/')
+        assert not g.exists('/var/lib/ming-qa-check')
+        g.write('/var/lib/ming-qa-check',OBSERVER.encode())
+        g.chmod(0o700,'/var/lib/ming-qa-check')
+        g.write('/etc/systemd/system/ming-lab-observer.service',OBSERVER_UNIT.encode())
+        g.ln_s('../ming-lab-observer.service','/etc/systemd/system/multi-user.target.wants/ming-lab-observer.service')
     vm.boot('upgraded')
     current=vm.wait('upgrade-login',r'选择登录账户|切换用户|欢迎回来|输入登录密码|aaccept|登录密码',100)
     if 'aaccept' not in current.lower() or '-beta.' in receipt['version']:
@@ -295,8 +353,28 @@ def run(vm,media):
     vm.wait('upgrade-welcome',r'欢迎使用MingOS|稍后设置|认识.*存储|选择桌面外观',70)
     vm.key('esc')
     vm.wait('upgrade-desktop',r'我的存储|应用商店|若蘅浏览器|铭荼',60)
-    time.sleep(60)
-    normal_power(vm,'shutdown')
+    for _ in range(26):
+        time.sleep(5)
+        rows=readiness(vm)
+        if rows and rows[-1]['transaction']=='confirmed':
+            break
+        if vm.proc.poll() is not None:
+            raise RuntimeError('unexpected shutdown during desktop readiness check')
+    print('Desktop observations',rows[-2:],flush=True)
+    normal_power(vm,'reboot')
     result=inspect(vm,'confirmed',parts,receipt)
     assert result['state']=='confirmed' and result['default']=='B' and not result['next']
-    (vm.out/'passed.txt').write_text('old install, actual staging, rejected B, restored A, clean B login, confirmed, unchanged fixture\n')
+    vm.boot('confirmed-return')
+    page=vm.wait('confirmed-greeter',r'aaccept',105,2)
+    assert vm.size==(1280,800) and 'aaccept' in page.lower()
+    vm.click(608,482)
+    time.sleep(1)
+    for c in password:
+        vm.key(c)
+    vm.key('ret')
+    vm.wait('confirmed-desktop',r'我的存储|应用商店|若蘅浏览器|铭荼',75,2)
+    time.sleep(3)
+    normal_power(vm,'shutdown')
+    persisted=inspect(vm,'persisted',parts,receipt)
+    assert result==persisted
+    (vm.out/'passed.txt').write_text('old install, actual staging, rejected B, restored A, clean B login, confirmed, reboot and login again, unchanged fixture\n')
