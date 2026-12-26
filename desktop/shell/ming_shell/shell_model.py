@@ -145,6 +145,19 @@ def validate_decision(decision):
     return problems
 
 
+def desktop_effects(settings):
+    """返回 (轻量模式, 减少动效)。关怀与动效偏好独立，不写回用户配置。"""
+    settings = settings if isinstance(settings, dict) else {}
+    appearance = settings.get("appearance")
+    appearance = appearance if isinstance(appearance, dict) else {}
+    care = settings.get("care")
+    lightweight = appearance.get("lightweight") is True
+    reduced = (lightweight or appearance.get("animations") is False
+               or (isinstance(care, dict) and care.get("enabled") is True
+                   and care.get("motion") != "normal"))
+    return lightweight, reduced
+
+
 def should_launch_oobe(settings):
     """`oobe.completed` 不为 True 时返回 True（键缺失也算未完成）。
 

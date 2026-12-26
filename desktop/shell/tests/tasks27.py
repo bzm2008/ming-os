@@ -73,7 +73,28 @@ def exercise():
         assert not overview._key(None, Gdk.KEY_Tab, 0, Gdk.ModifierType.ALT_MASK)
         overview.move(4)
         assert overview.selected == 4 and len(overview.cards) == 1
-        overview.move(-4)
+        # 翻页后、下一次 GLib idle 前热切换。取消待处理读取，不丢失焦点和页码。
+        reader = overview.reader
+        assert overview.draw_next
+        with patch.object(reader, "read") as read, patch("ming_shell.tasks27.WindowPreview") as create:
+            app.lightweight = True
+            overview.refresh_previews()
+            pump()
+            assert overview.reader is None and overview.draw_next is None
+            assert overview.selected == 4 and list(overview.cards) == [4]
+            overview.move(-4)
+            pump()
+            assert overview.selected == 0 and len(overview.cards) == 4
+            assert all(isinstance(card.get_child(), Gtk.Box) for card in overview.cards.values())
+            overview.close()
+            bar.toggle_overview()
+            pump()
+            assert overview.reader is None and overview.draw_next is None
+            read.assert_not_called()
+            create.assert_not_called()
+        app.lightweight = False
+        overview.refresh_previews()
+        assert overview.reader and overview.draw_next
         overview.move(1)
         with patch.object(dock, "send_active_window", return_value=True) as activate:
             overview.cards[1].emit("clicked")

@@ -106,6 +106,7 @@
 | `appearance.blur` | `b` | `false` | | 背景模糊（**默认关闭**：软件渲染下代价过高） | 合成器 |
 | `appearance.shadows` | `b` | `true` | | 窗口阴影 | 合成器 |
 | `appearance.animations` | `b` | `true` | | 界面动画总开关 | 重载 CSS |
+| `appearance.lightweight` | `b` | `false` | | 桌面轻量模式，保留原动效及关怀偏好，与铭卫的应用内开关独立 | Shell 热切换为图标和标题，暂停窗口缩略图与 GTK 动效。ming-launch 下次启动应用时使用静态反馈，沿用环境变量优先级 |
 | `appearance.cursor_theme` | `s` | `"Ming-Mint"` | 已安装光标主题 | 光标主题 | 全局 |
 | `appearance.cursor_size` | `u` | `24` | `16`–`64` | 光标大小（px） | 全局 |
 | `appearance.icon_theme` | `s` | `"Ming-Mint"` | 已安装图标主题 | 图标主题 | 重载 |

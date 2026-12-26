@@ -211,6 +211,8 @@ class ShellApplication(Gtk.Application):
         self._ipc_sources = []
         self._notifications = None
         self._dock = None
+        self.lightweight = False
+        self._motion_override = False
         # -- Shell1（M3 第 6 步）--------------------------------------
         # 两个可观察事实，供 shell_model.compute_ready() 判 Ready（§0.4）。
         self.startup_done = False
@@ -276,6 +278,25 @@ class ShellApplication(Gtk.Application):
         self.startup_done = True
         self._refresh_ready()
 
+    def _apply_desktop_effects(self, settings):
+        lightweight, reduced = shell_model_mod.desktop_effects(settings)
+        if self.lightweight != lightweight:
+            self.lightweight = lightweight
+            overview = getattr(self._dock, "overview", None)
+            if overview is not None:
+                overview.refresh_previews()
+        if reduced != self._motion_override:
+            try:
+                # 只影响本进程。解除覆盖后由 GTK 重新读取系统的辅助功能偏好。
+                gtk_settings = Gtk.Settings.get_default()
+                if reduced:
+                    gtk_settings.set_property("gtk-enable-animations", False)
+                else:
+                    gtk_settings.reset_property("gtk-enable-animations")
+                self._motion_override = reduced
+            except Exception as exc:
+                _log("桌面动效设置未应用: %s" % exc)
+
     def _attach_theme_watch(self):
         """主题热切换（M7）：监视 settings.json，改了立即生效，不用重启 shell。
 
@@ -314,6 +335,8 @@ class ShellApplication(Gtk.Application):
                              Gio.FileMonitorEvent.MOVED_IN,
                              Gio.FileMonitorEvent.DELETED):
                 return
+            # 缩略图读取由低优先级 idle 回调执行，不等 CSS 防抖结束再取消。
+            self._apply_desktop_effects(oobe_launch_mod.read_settings())
             now = int(time.monotonic() * 1000)
             if self._theme_gate.note_change(now):
                 GLib.timeout_add(tokens_mod.DEBOUNCE_MS, self._fire_theme_swap)
@@ -325,7 +348,8 @@ class ShellApplication(Gtk.Application):
         try:
             now = int(time.monotonic() * 1000)
             if not self._theme_gate.fire(now):
-                return False                     # 期间又变了，让新定时器处理
+                # 连续写入只顺延截止时间，没有第二个定时器。
+                return self._theme_gate.armed()
             dock_settings27.apply_dnd(self._notifications, oobe_launch_mod.read_settings())
             new_tokens, detail = tokens_mod.refresh(Gtk, Gdk)
             if new_tokens is None:
@@ -535,6 +559,7 @@ class ShellApplication(Gtk.Application):
         契约 `:433` components.dock 开关：关闭后 dock 不创建。
         """
         settings = oobe_launch_mod.read_settings()
+        self._apply_desktop_effects(settings)
         if not components_mod.dock_enabled(settings):
             _log("dock: disabled by components.dock=false")
             self._dock = None

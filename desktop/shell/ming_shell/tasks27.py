@@ -113,9 +113,8 @@ class Overview:
         self.initial = self.owner._read_active()
         self.selected = 0
         self.monitor = self.owner.monitor
-        self.reader = WindowPreview(self.owner._lib, self.owner._display)
         self.error.set_visible(False)
-        self._render()
+        self._render_overview()
         present_overlay(self.window)
         # 保持三段栏可点击，覆盖层本身不冒充全屏应用。
         for surface in self.owner.surfaces:
@@ -123,6 +122,16 @@ class Overview:
         self._highlight()
         self.watch = GLib.timeout_add(300, self._check)
         self._tick = 0
+
+    def _render_overview(self):
+        self.reader = (None if getattr(self.owner.application, "lightweight", False)
+                       else WindowPreview(self.owner._lib, self.owner._display))
+        self._render()
+
+    def refresh_previews(self):
+        if self.window.get_visible():
+            # _render 先撤销当前页的空闲回调，再替换已有缩略图。保留页码和选中项。
+            self._render_overview()
 
     def _check(self):
         # Alt+Tab 仍归 WM 抓取。焦点转移时退出概览，不抢回键盘焦点。
@@ -241,6 +250,8 @@ class Overview:
             card = self._card(task, first + offset, size)
             self.grid.attach(card, offset % 2, offset // 2, 1, 1)
         self._highlight()
+        if self.reader is None:
+            return
         pending = iter(self.cards.items())
 
         def load_preview():

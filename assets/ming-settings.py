@@ -1615,7 +1615,7 @@ class MingSettings(Adw.ApplicationWindow):
                 "外观与指针": "壁纸 背景 主题 字体 深色 触控板 鼠标",
                 "显示与无障碍": "缩放 屏幕 分辨率",
                 "关怀模式": "读屏 对比度 动效 大字",
-                "高级设置": "声音 音量 麦克风 音频 输入法 合盖 电源 通知 免打扰 默认应用 启动项 软件源 镜像 兼容 Wine EXE MSI",
+                "高级设置": "桌面轻量模式 老电脑 低内存 动效 省内存 声音 音量 麦克风 音频 输入法 合盖 电源 通知 免打扰 默认应用 启动项 软件源 镜像 兼容 Wine EXE MSI",
                 "硬件与诊断": "驱动 修复 打印 扫描 反馈",
                 "系统还原": "备份 恢复 迁移 Windows 铭备",
             }.get(title, "")
@@ -5280,6 +5280,10 @@ class MingSettings(Adw.ApplicationWindow):
                 ["auto", "software", "off"]))
 
         else:
+            intro.add(self.backend_switch_row(
+                "桌面轻量模式", "适合老电脑。多任务切换只显示图标和标题，减少桌面动效。"
+                "关闭后恢复原有偏好，不影响铭卫的应用内轻量模式。",
+                "appearance.lightweight", False))
             intro.add(self.backend_switch_row(
                 "界面动效", "控制支持 Ming 桌面样式的应用过渡效果。", "appearance.animations", True))
             intro.add(Adw.ActionRow(title="全屏时唤出任务栏",
