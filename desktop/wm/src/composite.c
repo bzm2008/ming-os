@@ -454,6 +454,7 @@ typedef struct comp_client {
     ming_rect_t geom;         /* 该顶层窗口的屏幕坐标（SSD=frame 矩形） */
     bool mapped;
     bool fullscreen;
+    bool root_visual;
     /* _NET_SHOWING_DESKTOP=1 期间"不绘制"（契约 §2.9）。
      *
      * 契约明文要求的效果是"合成器层……停止绘制，同时保持输入区域为空"，
@@ -740,10 +741,8 @@ static bool direct_blit_fullscreen(comp_state_t *st, const ming_rect_t *area)
     for (i = 0u; i < st->order_len; i++) {
         if (st->order[i].managed) {
             comp_client_t *cc = comp_find(st, st->order[i].win);
-            if (cc == NULL || !cc->mapped) { continue; }
-            if (cc->fullscreen) {
-                fs = cc;            /* 栈序更高处的全屏窗口覆盖低处 */
-            }
+            if (cc == NULL || !cc->mapped || cc->showing_desktop_hidden) { continue; }
+            fs = cc->fullscreen ? cc : NULL;
         } else {
             comp_aux_t *ax = composite_aux_find(st, st->order[i].win);
             if (ax != NULL && ax->drawable) {
@@ -751,7 +750,12 @@ static bool direct_blit_fullscreen(comp_state_t *st, const ming_rect_t *area)
             }
         }
     }
-    if (or_above || fs == NULL || fs->offscreen == 0u) {
+    /* CopyArea cannot convert a 32-bit ARGB browser pixmap to a 24-bit
+     * root (BadMatch leaves the previous frame on screen). Use XRender
+     * for unlike visuals and when other monitors also need compositing. */
+    if (or_above || fs == NULL || fs->offscreen == 0u || !fs->root_visual
+        || fs->geom.x != 0 || fs->geom.y != 0
+        || fs->geom.w != st->screen_rect.w || fs->geom.h != st->screen_rect.h) {
         return false;
     }
     xcb_copy_area(st->c, fs->offscreen, st->root, st->gc,
@@ -1172,7 +1176,7 @@ void composite_update_window(xcb_connection_t *c, xcb_window_t win,
             return;
         }
     }
-    geom_changed = (cc->geom.x != geom->x || cc->geom.y != geom->y
+    geom_changed = (!cc->mapped || cc->geom.x != geom->x || cc->geom.y != geom->y
                     || cc->geom.w != geom->w || cc->geom.h != geom->h);
     cc->mapped = mapped;
     cc->fullscreen = fullscreen;
@@ -1213,6 +1217,7 @@ void composite_update_window(xcb_connection_t *c, xcb_window_t win,
         st->c, xcb_get_window_attributes(st->c, win), NULL);
     if (!attrs)
         return;
+    cc->root_visual = attrs->visual == st->screen->root_visual;
     cc->pic = window_picture(st->c, attrs->visual, cc->offscreen);
     free(attrs);
     if (!cc->pic)

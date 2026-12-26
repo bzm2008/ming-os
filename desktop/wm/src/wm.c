@@ -481,7 +481,7 @@ static void cm_selection_release(ming_wm_t *wm)
 /* 合成器顶层窗口的屏幕矩形（SSD=frame；CSD=客户端自身）。 */
 static void client_top_rect(const ming_client_t *cl, ming_rect_t *out)
 {
-    if (cl->frame != XCB_WINDOW_NONE) {
+    if (cl->frame != XCB_WINDOW_NONE && !cl->fullscreen) {
         *out = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT,
                                    MING_FRAME_RIGHT, MING_FRAME_TOP,
                                    MING_FRAME_BOTTOM);
@@ -1733,7 +1733,7 @@ static void titlebar_redraw(ming_wm_t *wm, ming_client_t *cl)
     uint32_t v;
     xcb_rectangle_t bar, btn;
 
-    if (cl->frame == XCB_WINDOW_NONE) {
+    if (cl->frame == XCB_WINDOW_NONE || cl->fullscreen) {
         return;
     }
     titlebar_close_rect(cl, &r);
@@ -2380,6 +2380,32 @@ static bool monitors_refresh(ming_wm_t *wm)
     return changed;
 }
 
+/* Root coordinates belong to the top-level window. A reparented client
+ * uses offsets within its frame, including (0,0) on a secondary monitor
+ * while fullscreen. Change position and size in the same request. */
+static void configure_client_rect(ming_wm_t *wm, ming_client_t *cl, ming_rect_t rect)
+{
+    const uint16_t mask = XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
+                          | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT;
+    uint32_t client[4] = { (uint32_t)rect.x, (uint32_t)rect.y,
+                           (uint32_t)rect.w, (uint32_t)rect.h };
+    ming_rect_t top;
+
+    cl->client_geom = rect;
+    cl->geometry_settled = true;
+    client_top_rect(cl, &top);
+    if (cl->frame != XCB_WINDOW_NONE) {
+        uint32_t frame[4] = { (uint32_t)top.x, (uint32_t)top.y,
+                              (uint32_t)top.w, (uint32_t)top.h };
+        xcb_configure_window(wm->c, cl->frame, mask, frame);
+        client[0] = (uint32_t)(rect.x - top.x);
+        client[1] = (uint32_t)(rect.y - top.y);
+    }
+    xcb_configure_window(wm->c, cl->win, mask, client);
+    composite_update_window(wm->c, cl->frame ? cl->frame : cl->win,
+                            &top, cl->mapped, cl->fullscreen);
+}
+
 /* 显示器布局变化后的几何重算（契约 §9 热插拔）。
  *
  * 关键：**已经全屏的窗口按新布局重新铺**，而不是让它保持旧矩形。
@@ -2400,25 +2426,8 @@ static void monitors_apply_layout_change(ming_wm_t *wm)
             /* 全屏窗口：直接按新屏铺满。不重进 fullscreen_enter ——
              * 那会覆盖 saved_geom 快照（窗口退出全屏后就回不到原位置了）。 */
             ming_rect_t target = geometry_fullscreen_rect(mon);
-            uint32_t vals[4];
 
-            vals[0] = (uint32_t)target.x;
-            vals[1] = (uint32_t)target.y;
-            vals[2] = (uint32_t)target.w;
-            vals[3] = (uint32_t)target.h;
-            if (it->frame != XCB_WINDOW_NONE) {
-                xcb_configure_window(wm->c, it->frame,
-                                     XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                                     | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT,
-                                     vals);
-            }
-            xcb_configure_window(wm->c, it->win,
-                                 XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                                 | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, vals);
-            it->client_geom = target;
-            if (it->frame != XCB_WINDOW_NONE) {
-                composite_update_window(wm->c, it->frame ? it->frame : it->win, &target, it->mapped, true);
-            }
+            configure_client_rect(wm, it, target);
             printf("[ming-wm] monitors: refit fullscreen 0x%08x -> %dx%d+%d+%d\n",
                    it->win, target.w, target.h, target.x, target.y);
         } else if (it->maximized_v || it->maximized_h) {
@@ -2475,8 +2484,6 @@ static void fullscreen_enter(ming_wm_t *wm, ming_client_t *cl)
 {
     uint32_t extents_zero[4] = { 0u, 0u, 0u, 0u };
     ming_rect_t target;
-    uint32_t vals[4];
-    xcb_atom_t state;
 
     if (cl->fullscreen) {
         return;   /* §8.5：重复进入幂等，不覆盖快照 */
@@ -2500,42 +2507,10 @@ static void fullscreen_enter(ming_wm_t *wm, ming_client_t *cl)
                            extents_zero, 4u);
 
     /* 5) 再改几何 */
-    vals[0] = (uint32_t)target.x;
-    vals[1] = (uint32_t)target.y;
-    vals[2] = (uint32_t)target.w;
-    vals[3] = (uint32_t)target.h;
-    if (cl->frame != XCB_WINDOW_NONE) {
-        xcb_configure_window(wm->c, cl->frame,
-                             XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                             | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, vals);
-        /* client 在 frame 内的位置也要归零：extents 已写 0，client 若还停在
-         * 旧的 (left, top) 偏移上，屏幕绝对坐标就会差 (1, 28)（实测 bug01），
-         * xwininfo 读出 1280x800+1+28 而不是 +0+0。
-         *
-         * P1-7 修正：client 此刻 reparent 在 frame 里，它的 x/y 是**相对 frame**
-         * 的。以前直接写屏幕绝对坐标是对的，只因为目标恒为 +0+0 —— 单屏下
-         * 两者恰好相等。多屏后右屏目标是 +1280+0，再写绝对坐标就会让 client
-         * 在 frame 内偏移 1280px（窗口内容跑到屏外）。正确值是 frame 内的 (0,0)：
-         * frame 已经在 target 位置，client 填满它。 */
-        {
-            uint32_t inner[2] = { 0u, 0u };
-            uint32_t size[2] = { (uint32_t)target.w, (uint32_t)target.h };
-            xcb_configure_window(wm->c, cl->win,
-                                 XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, inner);
-            xcb_configure_window(wm->c, cl->win,
-                                 XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, size);
-        }
-    } else {
-        /* CSD：没有 frame，client 直接挂在 root 上 → 用屏幕绝对坐标。 */
-        xcb_configure_window(wm->c, cl->win,
-                             XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                             | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, vals);
-    }
-    cl->client_geom = target;
+    configure_client_rect(wm, cl, target);
 
-    /* 6) 最后写状态原子（整体替换） */
-    state = wm->atoms.v[MING_ATOM_NET_WM_STATE_FULLSCREEN];
-    ewmh_set_atom_list(wm->c, cl->win, wm->atoms.v[MING_ATOM_NET_WM_STATE], &state, 1u);
+    /* 6) 保留已有最大化和其他状态，不发布中间的单原子列表。 */
+    publish_wm_state(wm, cl);
 
     /* 7) _NET_WORKAREA 不变（契约明确要求） */
     /* 8) dock/顶栏引用计数 +1（M1：计数维护，SHELL 通知在 M2 接 D-Bus） */
@@ -2557,7 +2532,6 @@ static void fullscreen_enter(ming_wm_t *wm, ming_client_t *cl)
     titlebar_redraw_all(wm);   /* 焦点颜色跟着变（全屏窗口无标题栏，其余要重画） */
     /* 契约 §8.2 步骤 9：全屏窗口跳过装饰 → 合成器切直接 blit 路径。
      * 全屏时 frame 与 client 同矩形（extents=0）。 */
-    composite_update_window(wm->c, cl->frame ? cl->frame : cl->win, &target, cl->mapped, true);
     composite_notify_fullscreen(true);
     printf("[ming-wm] fullscreen enter 0x%08x -> %dx%d+%d+%d refcount=%u\n",
            cl->win, target.w, target.h, target.x, target.y, wm->fullscreen_refcount);
@@ -2567,46 +2541,19 @@ static void fullscreen_enter(ming_wm_t *wm, ming_client_t *cl)
 /* 契约 §8.4：9 步退出序列，顺序不可交换。 */
 static void fullscreen_leave(ming_wm_t *wm, ming_client_t *cl)
 {
-    uint32_t vals[4];
-
     if (!cl->fullscreen) {
         return;
     }
     /* 1) 先从状态里移除 FULLSCREEN */
-    ewmh_set_atom_list(wm->c, cl->win, wm->atoms.v[MING_ATOM_NET_WM_STATE], NULL, 0u);
     cl->fullscreen = false;
+    publish_wm_state(wm, cl);
 
     /* 2) 恢复 frame extents（必须在 resize 之前） */
     ewmh_set_cardinal_list(wm->c, cl->win, wm->atoms.v[MING_ATOM_NET_FRAME_EXTENTS],
                            cl->saved_extents, 4u);
 
     /* 3) 恢复几何 */
-    vals[0] = (uint32_t)cl->saved_geom.x;
-    vals[1] = (uint32_t)cl->saved_geom.y;
-    vals[2] = (uint32_t)cl->saved_geom.w;
-    vals[3] = (uint32_t)cl->saved_geom.h;
-    if (cl->frame != XCB_WINDOW_NONE) {
-        xcb_configure_window(wm->c, cl->frame,
-                             XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                             | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, vals);
-        /* client 仍在 frame 里 → 位置是**相对 frame**的。frame 已按 saved_geom
-         * 摆好，client 回到 frame 内的装饰偏移 (left, top)，尺寸取 saved_geom。
-         * （以前这里写屏幕绝对坐标，单屏 +0+0 时恰好蒙对，多屏就错位。） */
-        {
-            uint32_t inner[2] = { (uint32_t)MING_FRAME_LEFT, (uint32_t)MING_FRAME_TOP };
-            uint32_t size[2] = { (uint32_t)cl->saved_geom.w, (uint32_t)cl->saved_geom.h };
-            xcb_configure_window(wm->c, cl->win,
-                                 XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, inner);
-            xcb_configure_window(wm->c, cl->win,
-                                 XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, size);
-        }
-    } else {
-        /* CSD：client 挂在 root 上 → 屏幕绝对坐标。 */
-        xcb_configure_window(wm->c, cl->win,
-                             XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                             | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, vals);
-    }
-    cl->client_geom = cl->saved_geom;
+    configure_client_rect(wm, cl, cl->saved_geom);
     /* 退出全屏后归属可能变了（窗口回到别的屏上）→ 重算。 */
     client_update_monitor(wm, cl);
 
@@ -2626,12 +2573,7 @@ static void fullscreen_leave(ming_wm_t *wm, ming_client_t *cl)
         wm->fullscreen_refcount--;
     }
     /* 契约 §8.4 步骤 8：恢复合成器装饰（回到 alpha 合成路径）。 */
-    if (cl->frame != XCB_WINDOW_NONE) {
-        ming_rect_t tr;
-        client_top_rect(cl, &tr);
-        composite_update_window(wm->c, cl->frame, &tr, cl->mapped, false);
-    }
-    composite_notify_fullscreen(false);
+    composite_notify_fullscreen(wm->fullscreen_refcount != 0u);
     printf("[ming-wm] fullscreen leave 0x%08x -> %dx%d+%d+%d refcount=%u\n",
            cl->win, cl->saved_geom.w, cl->saved_geom.h,
            cl->saved_geom.x, cl->saved_geom.y, wm->fullscreen_refcount);
@@ -2660,9 +2602,6 @@ static void apply_maximized(ming_wm_t *wm, ming_client_t *cl)
     ming_rect_t screen;
     ming_rect_t area;
     ming_rect_t want;
-    ming_rect_t fg;
-    uint32_t ff[4];
-    uint32_t cw[2];
 
     if (cl->fullscreen || (!cl->maximized_v && !cl->maximized_h)) {
         return;
@@ -2703,26 +2642,8 @@ static void apply_maximized(ming_wm_t *wm, ming_client_t *cl)
     if (want.w < 1) { want.w = 1; }
     if (want.h < 1) { want.h = 1; }
 
-    cl->client_geom = want;
-    fg = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT, MING_FRAME_RIGHT,
-                             MING_FRAME_TOP, MING_FRAME_BOTTOM);
-    ff[0] = (uint32_t)fg.x; ff[1] = (uint32_t)fg.y;
-    ff[2] = (uint32_t)fg.w; ff[3] = (uint32_t)fg.h;
-    if (cl->frame != XCB_WINDOW_NONE) {
-        xcb_configure_window(wm->c, cl->frame,
-                             XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                             | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, ff);
-    }
-    cw[0] = (uint32_t)cl->client_geom.w;
-    cw[1] = (uint32_t)cl->client_geom.h;
-    xcb_configure_window(wm->c, cl->win,
-                         XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, cw);
-    if (cl->frame != XCB_WINDOW_NONE) {
-        ming_rect_t tr;
-        client_top_rect(cl, &tr);
-        composite_update_window(wm->c, cl->frame, &tr, cl->mapped, cl->fullscreen);
-        titlebar_redraw(wm, cl);
-    }
+    configure_client_rect(wm, cl, want);
+    titlebar_redraw(wm, cl);
     printf("[ming-wm] maximize 0x%08x mon=%d -> %dx%d+%d+%d (h=%d v=%d)\n",
            cl->win, cl->monitor_index, cl->client_geom.w, cl->client_geom.h,
            cl->client_geom.x, cl->client_geom.y,
@@ -2733,30 +2654,8 @@ static void apply_maximized(ming_wm_t *wm, ming_client_t *cl)
 /* 退出最大化：恢复快照（契约 §3：状态与几何必须一起回滚）。 */
 static void unmaximize(ming_wm_t *wm, ming_client_t *cl)
 {
-    ming_rect_t fg;
-    uint32_t ff[4];
-    uint32_t cw[2];
-
-    cl->client_geom = cl->maximized_saved_geom;
-    fg = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT, MING_FRAME_RIGHT,
-                             MING_FRAME_TOP, MING_FRAME_BOTTOM);
-    ff[0] = (uint32_t)fg.x; ff[1] = (uint32_t)fg.y;
-    ff[2] = (uint32_t)fg.w; ff[3] = (uint32_t)fg.h;
-    if (cl->frame != XCB_WINDOW_NONE) {
-        xcb_configure_window(wm->c, cl->frame,
-                             XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                             | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, ff);
-    }
-    cw[0] = (uint32_t)cl->client_geom.w;
-    cw[1] = (uint32_t)cl->client_geom.h;
-    xcb_configure_window(wm->c, cl->win,
-                         XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, cw);
-    if (cl->frame != XCB_WINDOW_NONE) {
-        ming_rect_t tr;
-        client_top_rect(cl, &tr);
-        composite_update_window(wm->c, cl->frame, &tr, cl->mapped, cl->fullscreen);
-        titlebar_redraw(wm, cl);
-    }
+    configure_client_rect(wm, cl, cl->maximized_saved_geom);
+    titlebar_redraw(wm, cl);
     client_update_monitor(wm, cl);
     printf("[ming-wm] unmaximize 0x%08x -> %dx%d+%d+%d\n", cl->win,
            cl->client_geom.w, cl->client_geom.h, cl->client_geom.x, cl->client_geom.y);
@@ -3058,6 +2957,30 @@ static void handle_map_request(ming_wm_t *wm, xcb_map_request_event_t *ev)
     workarea_recollect(wm);
 }
 
+/* ICCCM 4.1.5: when the WM refuses a ConfigureRequest there is no real
+ * ConfigureNotify. A client waiting for it may stop resizing or repainting. */
+static void confirm_client_geometry(ming_wm_t *wm, const ming_client_t *cl,
+                                    const xcb_configure_request_event_t *request)
+{
+    /* SendEvent always consumes 32 bytes, even for a shorter XCB struct. */
+    union {
+        char wire[32];
+        xcb_configure_notify_event_t notify;
+    } event = {0};
+    uint16_t border = (request->value_mask & XCB_CONFIG_WINDOW_BORDER_WIDTH)
+                      ? request->border_width : 0u;
+
+    event.notify.response_type = XCB_CONFIGURE_NOTIFY;
+    event.notify.event = event.notify.window = cl->win;
+    event.notify.x = (int16_t)(cl->client_geom.x - border);
+    event.notify.y = (int16_t)(cl->client_geom.y - border);
+    event.notify.width = (uint16_t)cl->client_geom.w;
+    event.notify.height = (uint16_t)cl->client_geom.h;
+    event.notify.border_width = border;
+    xcb_send_event(wm->c, 0, cl->win, XCB_EVENT_MASK_STRUCTURE_NOTIFY,
+                   event.wire);
+}
+
 static void handle_configure_request(ming_wm_t *wm, xcb_configure_request_event_t *ev)
 {
     ming_client_t *cl = find_client(wm, ev->window);
@@ -3103,36 +3026,16 @@ static void handle_configure_request(ming_wm_t *wm, xcb_configure_request_event_
         xcb_configure_window(wm->c, ev->window, mask, vals);
         return;
     }
-    /* 契约 §8.3：全屏期间忽略 restack/几何请求（全屏独占显示器） */
-    if (cl->fullscreen) {
+    if (cl->fullscreen || (cl->maximized_h && cl->maximized_v)) {
+        confirm_client_geometry(wm, cl, ev);
         return;
     }
-    /* 契约：reparent 后客户端会发一次 ConfigureRequest 报告它的真实尺寸。
-     * 这一次我们接受并标记 settled，但**不**主动反向 configure 它，
-     * 否则形成 655x606 ↔ 975x846 的几何震荡（实测 xfce4-terminal）。 */
-    if (!cl->geometry_settled) {
-        if (ev->value_mask & XCB_CONFIG_WINDOW_WIDTH) {
-            cl->client_geom.w = (int32_t)ev->width;
-        }
-        if (ev->value_mask & XCB_CONFIG_WINDOW_HEIGHT) {
-            cl->client_geom.h = (int32_t)ev->height;
-        }
+    /* A reparented client may report its preferred size as it settles.
+     * If we keep its real size, the restore snapshot must keep that size too.
+     * CSD windows are never reparented: process their first resize normally. */
+    if (!cl->geometry_settled && cl->frame != XCB_WINDOW_NONE) {
         cl->geometry_settled = true;
-        /* 只同步 frame 尺寸，不动客户端 */
-        if (cl->frame != XCB_WINDOW_NONE) {
-            ming_rect_t fg = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT,
-                                                 MING_FRAME_RIGHT, MING_FRAME_TOP,
-                                                 MING_FRAME_BOTTOM);
-            uint32_t ff[2] = { (uint32_t)fg.w, (uint32_t)fg.h };
-            xcb_configure_window(wm->c, cl->frame,
-                                 XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, ff);
-            titlebar_redraw(wm, cl);
-        }
-        if (cl->frame != XCB_WINDOW_NONE) {
-            ming_rect_t tr;
-            client_top_rect(cl, &tr);
-            composite_update_window(wm->c, cl->frame, &tr, cl->mapped, cl->fullscreen);
-        }
+        confirm_client_geometry(wm, cl, ev);
         return;
     }
     /* 受管窗口：只改尺寸（位置由 WM 决定），并重算外框 */
@@ -3176,29 +3079,11 @@ static void handle_configure_request(ming_wm_t *wm, xcb_configure_request_event_
                                                       wm->monitor_count);
         }
         want = geometry_clamp_to_screen(&want, client_monitor(wm, cl));
-        cl->client_geom = want;
-        {
-            uint32_t fv[4] = { (uint32_t)cl->client_geom.x, (uint32_t)cl->client_geom.y,
-                               (uint32_t)cl->client_geom.w, (uint32_t)cl->client_geom.h };
-            ming_rect_t fg = geometry_frame_rect(&cl->client_geom,
-                                                 MING_FRAME_LEFT, MING_FRAME_RIGHT,
-                                                 MING_FRAME_TOP, MING_FRAME_BOTTOM);
-            uint32_t ff[4] = { (uint32_t)fg.x, (uint32_t)fg.y,
-                               (uint32_t)fg.w, (uint32_t)fg.h };
-            if (cl->frame != XCB_WINDOW_NONE) {
-                xcb_configure_window(wm->c, cl->frame,
-                                     XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                                     | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, ff);
-            }
-            xcb_configure_window(wm->c, cl->win,
-                                 XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, fv + 2);
-            if (cl->frame != XCB_WINDOW_NONE) {
-                ming_rect_t tr;
-                client_top_rect(cl, &tr);
-                composite_update_window(wm->c, cl->frame, &tr,
-                                        cl->mapped, cl->fullscreen);
-            }
+        if (want.w == cl->client_geom.w && want.h == cl->client_geom.h) {
+            confirm_client_geometry(wm, cl, ev);
+            return;
         }
+        configure_client_rect(wm, cl, want);
     }
 }
 

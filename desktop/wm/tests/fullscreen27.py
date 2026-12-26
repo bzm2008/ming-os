@@ -77,9 +77,14 @@ def exercise(binary, firefox):
             (directory / "wm-fullscreen.json").write_text(json.dumps(results, indent=2))
             screen().save(directory / f"wm-{label}.png")
 
-    def synthetic(csd):
-        w = root.create_window(65, 73, 704, 430, 0, X.CopyFromParent, background_pixel=0x2463b2,
-                               event_mask=X.StructureNotifyMask)
+    def synthetic(csd, argb=False):
+        attrs = dict(background_pixel=0x2463b2, event_mask=X.StructureNotifyMask)
+        if argb:
+            visual = next(v.visual_id for depth in d.screen().allowed_depths if depth.depth == 32
+                          for v in depth.visuals if v.visual_class == X.TrueColor)
+            attrs.update(visual=visual, colormap=root.create_colormap(visual, X.AllocNone),
+                         border_pixel=0, background_pixel=0xff2463b2)
+        w = root.create_window(65, 73, 704, 430, 0, 32 if argb else X.CopyFromParent, **attrs)
         if csd:
             w.change_property(atom("_GTK_FRAME_EXTENTS"), atom("CARDINAL"), 32, [0]*4)
         w.map()
@@ -89,8 +94,12 @@ def exercise(binary, firefox):
         assert (parent.id == root.id) == csd
         top = w if csd else parent
         original = rect(w), rect(top)
+        extents = prop(w, "_NET_FRAME_EXTENTS")
+        assert len(extents) == 4 and bool(any(extents)) != csd
+        wait("initial paint", lambda: screen().getpixel((380, 300)) == COLOR and not filled())
         state(w, True, fs)
         wait("EWMH enter", lambda: fs in states(w) and rect(w) == rect(top) == FULL and filled())
+        assert prop(w, "_NET_FRAME_EXTENTS") == [0]*4
         state(w, True, fs)  # duplicate ADD cannot overwrite the restore snapshot
         while d.pending_events():
             d.next_event()
@@ -109,6 +118,7 @@ def exercise(binary, firefox):
         assert rect(w) == rect(top) == FULL
         state(w, False, fs)
         wait("restore original pair", lambda: fs not in states(w) and (rect(w), rect(top)) == original)
+        assert prop(w, "_NET_FRAME_EXTENTS") == extents
         state(w, True, *maximized)
         wait("maximize", lambda: all(a in states(w) for a in maximized) and rect(top) == FULL)
         before = rect(w), rect(top)
@@ -122,7 +132,7 @@ def exercise(binary, firefox):
         w.destroy()
         d.flush()
         wait("unmanage", lambda: w.id not in prop(root, "_NET_CLIENT_LIST"))
-        print("fullscreen27 OK", "CSD" if csd else "SSD", original, flush=True)
+        print("fullscreen27 OK", "CSD" if csd else "SSD", "argb", argb, original, flush=True)
 
     def browser():
         profile = Path.home() / "profile"
@@ -176,6 +186,7 @@ def exercise(binary, firefox):
             wait("Firefox cleanup", lambda: not prop(root, "_NET_CLIENT_LIST"))
         for csd in (True, False):
             synthetic(csd)
+        synthetic(True, argb=True)
     finally:
         wm.terminate()
         wm.wait(timeout=5)
