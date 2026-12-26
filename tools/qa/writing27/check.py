@@ -394,7 +394,7 @@ def exercise(stack, case, result):
 
 def main(target):
     control = target.startswith("control-")
-    case = target.removeprefix("control-")
+    case = target[len("control-"):] if target.startswith("control-") else target
     if (case not in (CONTROL_MODES if control else DEFAULT_CASES) or os.getuid() == 0
             or not Path("/.dockerenv").is_file() or os.listdir("/sys/class/net") != ["lo"]
             or not Path.home().match("/tmp/ming-writing.????????/" + target)

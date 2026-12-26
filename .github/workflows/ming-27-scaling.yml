@@ -1,0 +1,41 @@
+name: Ming 27 text scaling lab
+on:
+  push:
+    branches: [codex/ming-os-27-dev]
+    paths:
+      - '.github/workflows/ming-27-scaling.yml'
+      - 'tools/qa/scaling27/**'
+permissions:
+  contents: read
+jobs:
+  scaling:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container: debian:13
+    steps:
+      - name: Prepare a disposable GTK desktop
+        run: |
+          test -f /.dockerenv
+          apt-get -o Acquire::Retries=3 update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -yqq --no-install-recommends \
+            git ca-certificates python3 python3-gi python3-gi-cairo python3-pil \
+            gir1.2-gtk-4.0 gir1.2-gdkpixbuf-2.0 librsvg2-common gsettings-desktop-schemas \
+            libglib2.0-bin adwaita-icon-theme fonts-noto-cjk dbus-x11 xvfb xauth \
+            xdotool x11-xserver-utils scrot
+          useradd -m -s /bin/bash mingscale
+          install -d -m700 -o mingscale -g mingscale /home/mingscale/proof
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Measure Ming Shell labels, search focus, scrolling and popup bounds
+        run: |
+          runuser -u mingscale -- env -i PATH=/usr/bin:/bin HOME=/home/mingscale \
+            LANG=C.UTF-8 MING_DISPOSABLE_SCALE=1 MING_SESSION_DISABLE_POWER_SYSCALL=1 \
+            python3 -IB tools/qa/scaling27/run.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-scaling
+          path: /home/mingscale/proof
+          retention-days: 7
+          if-no-files-found: error
