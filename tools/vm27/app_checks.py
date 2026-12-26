@@ -27,24 +27,34 @@ TARGETS = (
 def verify_apps(vm):
     results={}
     for name,pattern in TARGETS:
-        vm.key('meta_l+spc')
-        vm.wait('finder',r'智能搜索|本机检索|搜索应用、文件|整理桌面图片|试试.*Wi-Fi|总结文档',14,1)
+        # Distinguish a missed shortcut from a missing application. Record
+        # every retry with the unmodified display; never start the app directly.
+        for attempt in (1,2):
+            vm.key('meta_l+spc')
+            try:
+                vm.wait('finder',r'智能搜索|本机检索|搜索应用、文件|整理桌面图片|试试.*Wi-Fi|总结文档',10,1)
+                break
+            except RuntimeError as err:
+                if attempt==2 or str(err)!='timed out at finder':
+                    raise
+                vm.capture('shortcut-retry-'+name)
+                print('Shortcut retry at',name,flush=True)
         vm.key('ctrl+a')
         for letter in 'ming'+name:
             vm.key(letter)
-        time.sleep(.65)
+        time.sleep(.95)
         vm.key('ret')
         start=time.monotonic()
         try:
             text=vm.wait('app-'+name,pattern,13,1.3)
             if '询问AI' in text and '本机检索' in text:
                 raise RuntimeError('still in search')
-            results[name]=dict(seen=True,observed_after_seconds=round(time.monotonic()-start,2))
+            results[name]=dict(seen=True,shortcut_attempts=attempt,observed_after_seconds=round(time.monotonic()-start,2))
         except RuntimeError:
-            results[name]=dict(seen=False)
+            results[name]=dict(seen=False,shortcut_attempts=attempt)
         (vm.out/'app-launch.json').write_text(json.dumps(results,indent=2))
         vm.key('alt+f4')
-        time.sleep(1.25)
+        time.sleep(2.5)
     missing=[k for k,r in results.items() if not r['seen']]
     if missing:
         raise RuntimeError('unverified app windows: '+','.join(missing))
