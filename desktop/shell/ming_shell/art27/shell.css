@@ -61,6 +61,7 @@ window.ming27-desktop { background: #448370; }
 .ming27 .action27 { padding: 6px 9px; min-height: 22px; }
 .ming27 .avatar27 { border: 1px solid white; border-radius: 50%; }
 .ming27 .section-row { margin: 16px 2px 10px; }
+.ming27 .start-body > .section-row { margin-top: 8px; }
 .ming27 .section { font-size: 16px; font-weight: 600; }
 .ming27 .section-row button { color: #087358; font-size: 14px; padding: 4px; }
 .ming27 .muted { font-size: 13px; color: #627672; }

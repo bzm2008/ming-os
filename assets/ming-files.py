@@ -931,7 +931,9 @@ if GTK_AVAILABLE:
                 except Exception as caught:
                     result = None
                     error = caught
-                GLib.idle_add(self._finish_query, generation, token, result, error)
+                # 慢速软件渲染下旋转指示器可能持续占用空闲周期。只提高完成通知优先级。
+                GLib.idle_add(self._finish_query, generation, token, result, error,
+                              priority=GLib.PRIORITY_DEFAULT)
 
             threading.Thread(target=worker, daemon=True).start()
 

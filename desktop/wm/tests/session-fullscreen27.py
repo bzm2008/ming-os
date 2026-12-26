@@ -57,6 +57,32 @@ def exercise():
                     state=[d.get_atom_name(t) for t in prop(w, "_NET_WM_STATE")],
                     extents=prop(w, "_NET_FRAME_EXTENTS"))
 
+    def placement_hints(w, area):
+        # Only numeric geometry and named protocol flags. Do not store titles,
+        # arbitrary property strings, icon data or command lines.
+        normal = prop(w, "WM_NORMAL_HINTS")
+        hints = prop(w, "WM_HINTS")
+        flags = hints[0] if hints else 0
+        position = normal[0] if normal else 0
+        x, y, width, height = rect(w)
+        left, top, available_w, available_h = area
+        center = [left + (available_w - width) // 2, top + (available_h - height) // 2]
+        return dict(
+            csd=w.query_tree().parent.id == root.id and prop(w, "_NET_FRAME_EXTENTS") == [0] * 4,
+            border=w.get_geometry().border_width,
+            normal_type=prop(w, "_NET_WM_WINDOW_TYPE") == [atom("_NET_WM_WINDOW_TYPE_NORMAL")],
+            user_position=bool(position & 1), program_position=bool(position & 4),
+            wm_hint_flags=flags,
+            accepts_input=bool(hints[1]) if flags & 1 and len(hints) >= 2 else None,
+            initial_state=hints[2] if flags & 2 and len(hints) >= 3 else None,
+            take_focus=atom("WM_TAKE_FOCUS") in prop(w, "WM_PROTOCOLS"),
+            gtk_id_present=bool(prop(w, "_GTK_APPLICATION_ID")),
+            transient=bool(prop(w, "WM_TRANSIENT_FOR")),
+            reserves_space=bool(prop(w, "_NET_WM_STRUT") or prop(w, "_NET_WM_STRUT_PARTIAL")),
+            fits=width <= available_w and height <= available_h,
+            center=center, centered=[x, y] == center,
+        )
+
     def visible():
         for w in root.query_tree().children:
             try:
@@ -122,6 +148,8 @@ def exercise():
             row["browser"] = describe(browser)
             row["normal_hints"] = prop(browser, "WM_NORMAL_HINTS")
             row["transient_for"] = prop(browser, "WM_TRANSIENT_FOR")
+            if name in ("windowed", "restored"):
+                row["placement"] = placement_hints(browser, row["workarea"])
             parent = browser.query_tree().parent
             top = browser if parent.id == root.id else parent
             row["top"] = describe(top)
@@ -193,6 +221,8 @@ def exercise():
         assert browser
         normal = rect(browser)
         snapshot("windowed")
+        initial = results["windowed"]
+        assert initial["placement"]["csd"] and initial["browser"]["rect"] == normal
         focused_before_f11 = browser_focused()
         assert normal != (0, 0, *SIZE)
         xdo("key", "F11")
@@ -220,6 +250,10 @@ def exercise():
         wait("restore", lambda: BARS <= surfaces() and fullscreen not in prop(browser, "_NET_WM_STATE")
              and rect(browser) == normal and not painted(screen()))
         snapshot("restored")
+        restored = results["restored"]
+        assert restored["placement"]["csd"]
+        assert restored["browser"]["rect"] == initial["browser"]["rect"]
+        assert restored["top"]["rect"] == initial["top"]["rect"]
         if helper_mode == "1":
             # A background remap without any user interaction must not take
             # the foreground application away from the user.

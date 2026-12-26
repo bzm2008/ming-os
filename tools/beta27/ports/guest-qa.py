@@ -115,11 +115,16 @@ def verify(vm, stream, build):
     require('MING_GUEST_FILES=open' not in SERIAL.read_text(errors='replace'), 'Unexpected open window')
     click(stream, desktop.size)
     wait_for(vm, stream, 'MING_GUEST_FILES=open', 100)
-    matches = []
+    start = time.monotonic()
+    matches, observations = [], []
     for _ in range(5):
         time.sleep(7)
         files = screen(stream, 'files')
+        elapsed = round(time.monotonic() - start, 2)
         matches = read_files(files)
+        observations.append(dict(seconds_since_window=elapsed, home_labels=matches))
+        (PROOF / 'guest-files-observations.json').write_text(
+            json.dumps(observations, ensure_ascii=False, indent=2) + '\n')
         if len(matches) >= 2:
             break
     keys = [{'type': 'qcode', 'data': key} for key in ('alt', 'f4')]

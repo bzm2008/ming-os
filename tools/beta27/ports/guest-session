@@ -30,6 +30,24 @@ shell=$!
 if grep -qw ming.qemu_qa=1 /proc/cmdline; then
     # Only observe. The QA controller must actually click the shortcut and
     # close the application through the virtual USB keyboard.
+    report_threads() {
+        # No paths, arguments, application buffers, or authentication data.
+        # Use the actual window PID to distinguish a pending directory query
+        # from a busy GTK loop after the short-lived worker has finished.
+        grep -m1 'Ming 文件' "$windows" | while read -r xid rest; do
+            property=$(xprop -id "$xid" _NET_WM_PID 2>/dev/null) || return 0
+            pid=${property##* }
+            case "$pid" in ''|*[!0-9]*) return 0 ;; esac
+            for task in "/proc/$pid"/task/*; do
+                [ -r "$task/status" ] || continue
+                state=$(grep '^State:' "$task/status" 2>/dev/null) || continue
+                ticks_ns=$(cut -d ' ' -f 1 "$task/schedstat" 2>/dev/null) || continue
+                wait_channel=$(cat "$task/wchan" 2>/dev/null) || continue
+                printf 'MING_FILES_THREAD=%s %s cpu_ns=%s wait=%s\n' \
+                    "${task##*/}" "$state" "$ticks_ns" "$wait_channel"
+            done
+        done
+    }
     windows=$XDG_RUNTIME_DIR/windows
     phase=desktop
     ticks=0
@@ -37,7 +55,11 @@ if grep -qw ming.qemu_qa=1 /proc/cmdline; then
         kill -0 "$wm" "$shell"
         xwininfo -root -tree >"$windows"
         ticks=$((ticks + 1))
-        if [ $((ticks % 20)) = 0 ]; then head -25 "$windows"; fi
+        if [ "$phase" = close ] && [ $((ticks % 5)) = 0 ]; then
+            report_threads || :
+        elif [ "$phase" != close ] && [ $((ticks % 20)) = 0 ]; then
+            head -25 "$windows"
+        fi
         case "$phase" in
             desktop)
                 if grep -q 'Ming 桌面' "$windows" && grep -q 'Ming 开始' "$windows" \

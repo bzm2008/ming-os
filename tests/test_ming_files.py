@@ -563,6 +563,15 @@ class MingFilesUiSourceTests(unittest.TestCase):
         self.assertIn("execute_query(query, token)", self.source)
         self.assertIn("commit_query(result)", self.source)
 
+    def test_query_completion_does_not_wait_for_idle_rendering(self):
+        query = self.source.split("def _run_query(self, query):", 1)[1].split("def _finish_query(", 1)[0]
+        worker, dispatch = query.split("threading.Thread(target=worker, daemon=True).start()")
+        task = worker.split("def worker():", 1)[1]
+        self.assertIn("self.model.execute_query(query, token)", task)
+        self.assertIn("GLib.idle_add(self._finish_query, generation, token, result, error,", task)
+        self.assertIn("priority=GLib.PRIORITY_DEFAULT", task)
+        self.assertNotIn("execute_query", dispatch)
+
     def test_search_is_an_explicit_enter_action_without_debounced_scans(self):
         self.assertIn('self.search.connect("activate"', self.source)
         self.assertNotIn('self.search.connect("search-changed"', self.source)

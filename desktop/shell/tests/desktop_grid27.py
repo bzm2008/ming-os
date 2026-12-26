@@ -77,6 +77,7 @@ def exercise(bar, menu):
     assert [call.args[0] for call in bar.open_app.call_args_list] == ["files", "world", "store", "tea"]
 
     assert menu.show()
+    send("mousemove", bar.monitor[2] - 2, 20)
     capture("desktop-grid-menu")
     fixed = [center(widget, menu.window) for widget in (menu.search_entry, menu.footer)]
     catalog = menu._catalog

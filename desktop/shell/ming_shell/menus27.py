@@ -237,6 +237,8 @@ class StartMenu(launcher.Launcher):
         self.search_area.set_margin_start(22)
         self.search_area.set_margin_end(22)
         self.search_area.set_margin_top(22)
+        # 独立于滚动内容，避免半行文字贴在搜索框的焦点环上。
+        self.search_area.set_margin_bottom(8)
         self.search_entry = Gtk.SearchEntry()
         self.search_entry.add_css_class("start-search")
         self.search_entry.set_hexpand(True)
@@ -302,7 +304,7 @@ class StartMenu(launcher.Launcher):
         self.panel.set_size_request(width, -1)
         fixed = sum(widget.measure(Gtk.Orientation.VERTICAL, width)[1]
                     for widget in (self.search_area, self.footer))
-        height = min(424, self.owner.monitor[3] - bottom - fixed - 22)
+        height = min(416, self.owner.monitor[3] - bottom - fixed - 22)
         self.viewport.set_min_content_height(max(56, height))
         columns = max(2, min(5, (width - 46) // 94))
         self.flow.set_min_children_per_line(1)
