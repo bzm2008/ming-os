@@ -160,6 +160,12 @@ jobs:
             MING_RECORDER_TEST_GTK=1 MING_RECORDER_SHOTS=/home/mingtest/shots/recorder GTK_A11Y=none \
             GSK_RENDERER=cairo XDG_SESSION_TYPE=x11 dbus-run-session -- xvfb-run -a -s '-screen 0 1024x768x24' \
             python3 -B -m pytest -q -rs -p no:cacheprovider tests/test_ming_recorder_ui.py
+      - name: Five minute synthetic recorder with audio and pause checks
+        if: always()
+        run: |
+          runuser -u mingtest -- env HOME=/home/mingtest XDG_RUNTIME_DIR=/home/mingtest/runtime \
+            MING_RECORDER_TEST_SUSTAINED=1 MING_RECORDER_SECONDS=300 \
+            xvfb-run -a -s '-screen 0 1024x768x24' python3 -B -m pytest -q -s -p no:cacheprovider tests/test_ming_recorder_sustained.py
       - name: Papyrus studio in a private display
         if: always()
         run: |

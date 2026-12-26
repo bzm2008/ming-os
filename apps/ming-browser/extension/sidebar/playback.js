@@ -53,7 +53,15 @@
       if (!result) throw new Error();
       const parts = [messages[result.state]];
       if (result.width) parts.push(`${result.width} × ${result.height}，累计丢帧 ${result.dropped} / ${result.total}。`);
-      if (result.total >= 30 && result.dropped / result.total >= 0.1) parts.push("丢帧较多，建议选择标清或关闭空闲标签。");
+      if (result.offline) {
+        parts.push("当前网络处于离线状态，请先恢复连接。");
+      } else if (["playing", "waiting"].includes(result.state)) {
+        if (Number.isFinite(result.ahead)) parts.push(`${result.live ? "直播" : "视频"}已缓冲 ${result.ahead} 秒。`);
+        if (result.state === "waiting" && result.ahead < 0.5)
+          parts.push("当前位置没有足够数据，请检查网络或降低直播清晰度。");
+        else if (result.total >= 30 && result.dropped / result.total >= 0.1)
+          parts.push(result.height > 720 ? "丢帧较多，建议切换到 720p 并关闭空闲标签。" : "丢帧较多，建议选择标清或关闭空闲标签。");
+      }
       const unsupported = [!result.h264 && "H.264", !result.aac && "AAC"].filter(Boolean);
       parts.push(unsupported.length ? `浏览器未报告支持 ${unsupported.join("、")} 分段播放，请检查系统更新。` : "浏览器报告支持 H.264 和 AAC 分段播放。");
       output.textContent = parts.join(" ");

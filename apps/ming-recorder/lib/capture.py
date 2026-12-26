@@ -1,4 +1,5 @@
 import re
+import shutil
 import subprocess
 import threading
 import time
@@ -12,12 +13,21 @@ from gi.repository import GLib, Gst
 from .encoder import Encoder, OutputFile, has_audio_stream, video_stats
 from .portal import CaptureCancelled, PortalUnavailable, ScreenCast, explicit_x11
 
-from .profiles import capture_pipeline, get_profile, preview_timestamp_allowed
+from .profiles import audio_pipeline, capture_pipeline, get_profile, preview_timestamp_allowed
 
 Gst.init(None)
 
 AUDIO_MODES = {'none', 'system', 'mic'}
 DEVICE_NAME = re.compile(r'[A-Za-z0-9_.-]{1,200}\Z')
+
+
+AUDIO_ERRORS = {
+    'system': '无法录制系统声音。请检查默认播放设备及其监听通道，或选择“不录声音”。',
+    'mic': '无法录制麦克风。请检查默认麦克风是否已连接，或选择“不录声音”。',
+    'service': '声音服务不可用。请检查声音服务，或选择“不录声音”。',
+}
+LOW_SPACE = '保存位置的可用空间不足。请腾出空间后再录制。'
+RESERVE_BYTES = 64 * 1024 * 1024
 
 
 class AudioUnavailable(RuntimeError):
@@ -77,20 +87,42 @@ class Capture:
                 name = self.pactl('get-default-sink').strip() + '.monitor'
             else:
                 name = self.pactl('get-default-source').strip()
-        except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-            raise AudioUnavailable('The requested audio service is unavailable.') from error
+        except (OSError, UnicodeError, subprocess.SubprocessError) as error:
+            raise AudioUnavailable(AUDIO_ERRORS['service']) from error
 
         # No fallback between audio modes: switching to a mic or a monitor is a
         # new user decision, and silently adding fake audio hides a real failure.
         monitor = name.endswith('.monitor')
         if not DEVICE_NAME.fullmatch(name) or name not in sources or monitor != (self.audio == 'system'):
-            if self.audio == 'system':
-                raise AudioUnavailable('The selected system output monitor is unavailable.')
-            raise AudioUnavailable('The selected microphone is unavailable.')
-        return (f'pulsesrc device="{name}" do-timestamp=true ! '
-                'queue max-size-time=250000000 max-size-buffers=8 max-size-bytes=262144 leaky=downstream ! '
-                'audioconvert ! audioresample ! '
-                'audio/x-raw,format=S16LE,rate=48000,channels=2 ! mux. ')
+            raise AudioUnavailable(AUDIO_ERRORS[self.audio])
+        return audio_pipeline(f'pulsesrc name=audio_input device="{name}" do-timestamp=true ! ')
+
+    def _check_progress(self, pipeline, path):
+        # Poll stats on the existing control thread, never on every sample.
+        # A disconnected device can stall the muxer without posting ERROR.
+        progress = pipeline.get_by_name('audio_progress') if self.audio != 'none' else None
+        samples = 0
+        last_audio = time.monotonic()
+        next_check = last_audio + 1
+
+        def check():
+            nonlocal samples, last_audio, next_check
+            now = time.monotonic()
+            if self.state == 'paused':
+                last_audio = now
+            if now < next_check:
+                return
+            next_check = now + 1
+            if shutil.disk_usage(path).free < RESERVE_BYTES:
+                raise RuntimeError(LOW_SPACE)
+            if progress is not None and self.state == 'recording':
+                count = progress.get_property('stats').get_value('num-buffers')
+                if count != samples:
+                    samples, last_audio = count, now
+                elif now - last_audio >= 8:
+                    raise AudioUnavailable(AUDIO_ERRORS[self.audio])
+
+        return check
 
     def start(self):
         with self.lock:
@@ -181,6 +213,8 @@ class Capture:
             output.__enter__()
             if output.destination.exists() or output.destination.is_symlink():
                 raise FileExistsError('The recording destination already exists.')
+            if shutil.disk_usage(output.destination.parent).free < RESERVE_BYTES:
+                raise RuntimeError(LOW_SPACE)
             source = self.source_description()
             if source.startswith(('pipewiresrc', 'ximagesrc')):
                 try:
@@ -196,6 +230,10 @@ class Capture:
             if self.cancel_event.is_set():
                 raise CaptureCancelled()
             audio = self.audio_description()
+            if self.cancel_event.is_set():
+                raise CaptureCancelled()
+            if audio and audio.startswith('pulsesrc ') and not Gst.ElementFactory.find('pulsesrc'):
+                raise AudioUnavailable(AUDIO_ERRORS['service'])
             encoder = Encoder(output.path, audio=bool(audio), variable_rate=True)
             pipeline = Gst.parse_launch(
                 self.pipeline_description(source, audio, encoder.process.stdin.fileno(), self.profile.key)
@@ -216,6 +254,7 @@ class Capture:
 
             eos = False
             try:
+                check_progress = self._check_progress(pipeline, output.path)
                 while not self.stop_event.is_set():
                     if portal:
                         portal.dispatch()
@@ -224,10 +263,13 @@ class Capture:
                     if encoder.process.poll() is not None:
                         raise RuntimeError(encoder.error())
                     self._change_pause(pipeline)
+                    check_progress()
                     message = self.bus.timed_pop_filtered(
                         100 * Gst.MSECOND, Gst.MessageType.ERROR | Gst.MessageType.EOS)
                     if message:
                         if message.type == Gst.MessageType.ERROR:
+                            if audio and message.src and message.src.get_name() == 'audio_input':
+                                raise AudioUnavailable(AUDIO_ERRORS[self.audio])
                             raise self._bus_error(message)
                         eos = True
                         break

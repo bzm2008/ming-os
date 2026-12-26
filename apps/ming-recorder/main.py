@@ -11,7 +11,7 @@ gi.require_version('Gtk', '4.0')
 gi.require_version('Gdk', '4.0')
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
-from lib.capture import Capture
+from lib.capture import AUDIO_ERRORS, LOW_SPACE, Capture
 from lib.studio_art import clapper, illustration
 from lib.portal import CaptureCancelled, explicit_x11
 from lib.profiles import PROFILES
@@ -511,7 +511,8 @@ class Recorder(Gtk.Application):
 
     def record_error(self, error):
         self.status.set_text('录屏失败')
-        self.show_error('无法完成录屏。请检查系统截取授权、声音输入及保存位置。', error)
+        known = error in AUDIO_ERRORS.values() or error == LOW_SPACE
+        self.show_error(error if known else '无法完成录屏。请检查系统截取授权、声音输入及保存位置。', error)
         return GLib.SOURCE_REMOVE
 
     def pause_recording(self, *_):

@@ -10,12 +10,15 @@ def recording_command(output, *, audio=True, variable_rate=False):
         '-f', 'matroska', '-probesize', '32768', '-analyzeduration', '100000',
         '-i', 'pipe:0', '-map', '0:v:0',
         *(['-map', '0:a:0'] if audio else ['-an']),
-        '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2',
+        '-filter_threads', '1', '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2',
         '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '20',
         '-pix_fmt', 'yuv420p', '-threads:v', '2',
-        *(['-c:a', 'aac', '-b:a', '128k'] if audio else []),
+        *(['-c:a', 'aac', '-threads:a', '1', '-b:a', '128k'] if audio else []),
         *(['-fps_mode', 'vfr'] if variable_rate else []),
-        '-movflags', '+faststart', '-f', 'mp4', str(output),
+        # Live VFR recordings can span hours. Leave the index at EOF so a
+        # slow disk never needs a full second pass within the stop timeout.
+        *([] if variable_rate else ['-movflags', '+faststart']),
+        '-f', 'mp4', str(output),
     ]
 
 

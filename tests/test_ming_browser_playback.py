@@ -58,6 +58,17 @@ for (const [code, name] of ["aborted","network","decode","format"].entries()) {
   main.error = {code:code+1};
   assert.equal(probe().state,name);
 }
+context.navigator = {onLine:true};
+main.error = null;
+main.currentTime = 4;
+main.duration = Infinity;
+main.buffered = {length:2,start:i=>[0,10][i],end:i=>[5.25,35][i]};
+assert.equal(probe().ahead, 1.3);
+assert.equal(probe().live, true);
+main.currentTime = 7;
+assert.equal(probe().ahead, 0);
+context.navigator.onLine = false;
+assert.equal(probe().offline, true);
 document.hidden = true;
 assert.equal(probe(), null);
 """, PROBE], check=True, timeout=15)
@@ -78,7 +89,7 @@ async function play() {
   const media = new MediaSource();
   video.src = URL.createObjectURL(media);
   await new Promise(resolve => media.addEventListener("sourceopen", resolve, {once:true}));
-  const buffer = media.addSourceBuffer('video/mp4; codecs="avc1.42C01E, mp4a.40.2"');
+  const buffer = media.addSourceBuffer('video/mp4; codecs="avc1.42C028, mp4a.40.2"');
   buffer.onerror = () => report({error:"source buffer"});
   const bytes = Uint8Array.from(atob("SAMPLE"), c => c.charCodeAt(0));
   buffer.appendBuffer(bytes);
@@ -94,13 +105,14 @@ play().catch(e => report({error:e.name}));
 
 
 @pytest.mark.skipif(os.getenv("MING_BROWSER_VIDEO_TEST") != "1", reason="opt in on disposable Debian")
-def test_esr_decodes_synthetic_silent_fragmented_mp4(tmp_path):
+@pytest.mark.parametrize("width,height,seconds", [(320,180,3), (1280,720,12), (1920,1080,12)])
+def test_esr_decodes_synthetic_silent_fragmented_mp4(tmp_path, width, height, seconds):
     # No external fixture, personal profile, automation port or sandbox exceptions.
     sample = subprocess.check_output([
-        "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=15",
-        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "3",
-        "-c:v", "libx264", "-threads", "1", "-profile:v", "baseline", "-level:v", "3.0",
-        "-pix_fmt", "yuv420p", "-g", "15", "-c:a", "aac", "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+        "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=s={width}x{height}:r=24",
+        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", str(seconds),
+        "-c:v", "libx264", "-threads", "1", "-profile:v", "baseline", "-level:v", "4.0", "-preset", "ultrafast", "-crf", "32",
+        "-pix_fmt", "yuv420p", "-g", "24", "-c:a", "aac", "-movflags", "frag_keyframe+empty_moov+default_base_moof",
         "-f", "mp4", "pipe:1",
     ], timeout=30)
     page = PAGE.replace("SAMPLE", base64.b64encode(sample).decode()).replace("PROBE", PROBE.read_text()).encode()
@@ -149,8 +161,8 @@ def test_esr_decodes_synthetic_silent_fragmented_mp4(tmp_path):
     print("Ruoheng ESR synthetic media", result)
     assert "error" not in result
     status = result["status"]
-    assert status["state"] == "ended" and result["elapsed"] >= 2.8
+    assert status["state"] == "ended" and result["elapsed"] >= seconds - .2
     assert status["h264"] and status["aac"]
-    assert (status["width"], status["height"]) == (320, 180)
-    assert status["total"] - status["dropped"] >= 5
+    assert (status["width"], status["height"]) == (width, height)
+    assert status["total"] - status["dropped"] >= 12 * seconds
     assert result["firstFrameMs"] >= 0

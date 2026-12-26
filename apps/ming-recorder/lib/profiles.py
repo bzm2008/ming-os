@@ -31,6 +31,15 @@ def get_profile(key):
     raise ValueError('Unsupported recording quality preset.')
 
 
+def audio_pipeline(source):
+    # Keep a bounded half-second of input for short encoder hiccups. Eight
+    # buffers alone can mean just 80 ms for a 10 ms PulseAudio quantum.
+    return (source +
+            'queue max-size-time=500000000 max-size-buffers=64 max-size-bytes=524288 leaky=downstream ! '
+            'audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! '
+            'identity name=audio_progress silent=true ! mux. ')
+
+
 def capture_pipeline(source, audio, fd, quality='standard'):
     profile = get_profile(quality)
     # A fixed output frequency would reject a slower source in drop-only mode.
