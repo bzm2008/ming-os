@@ -18,6 +18,7 @@ import guestfs
 from PIL import Image
 
 from run import verified_iso, normal_power
+from update_gui import color
 
 # Transfer only a public build and a disposable test identity. No credentials
 # are read back from the guest, printed to logs or included in the artifacts.
@@ -342,8 +343,12 @@ def run(vm,media):
         vm.click(608,482)
         time.sleep(.75)
         with Image.open(vm.capture('upgrade-account')) as im:
-            if all(max(abs(a-b) for a,b in zip(im.getpixel((473,y)),(217,233,225)))<6
-                   for y in (476,480,484)):
+            # Check the focused edge, prompt, empty input area and enabled
+            # button. The outer translucent halo varies with the wallpaper.
+            if (color(im, (474,468,477,496), (114,180,159), 12)[1] >= 22
+                    and color(im, (747,455,804,504), (8,115,88), 7)[1] > 900
+                    and color(im, (525,468,628,495), (132,148,146), 20)[1] > 120
+                    and color(im, (640,468,720,495), (255,255,255), 3)[1] > 2080):
                 break
     else:
         raise RuntimeError('the selected test account never received an active challenge')

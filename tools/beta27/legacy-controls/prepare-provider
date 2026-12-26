@@ -1,0 +1,20 @@
+#!/bin/bash
+# CI only. No host installation. The disconnected guest might lack an NTP provider.
+set -Eeuo pipefail
+[[ ${CI:-} == true && ${GITHUB_ACTIONS:-} == true && $# == 1 ]]
+[[ ${RUNNER_TEMP:-} == /* && $1 == "$RUNNER_TEMP/legacy-provider" ]]
+mkdir -m700 "$1"
+docker run --rm --platform linux/amd64 -v "$1:/out" debian:trixie-slim sh -ec '
+    apt-get -o APT::Update::Error-Mode=any update >&2
+    cd /out
+    apt-get download systemd-timesyncd:amd64 >&2
+    set -- systemd-timesyncd_*_amd64.deb
+    test "$#" = 1
+    test "$(dpkg-deb -f "$1" Package)" = systemd-timesyncd
+    test "$(dpkg-deb -f "$1" Architecture)" = amd64
+    v=$(dpkg-deb -f "$1" Version)
+    expected=$(apt-cache show "systemd-timesyncd:amd64=$v" | sed -n "s/^SHA256: //p" | head -1)
+    printf "%s  %s\n" "$expected" "$1" | sha256sum -c -
+    mv "$1" provider.deb
+    printf "%s\n" "$expected" > provider.sha256
+'
