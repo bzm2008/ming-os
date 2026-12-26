@@ -64,6 +64,7 @@ ShowPreeditForPassword=False
 0=cloudpinyin
 """,
     PINYIN: """PageSize=5
+PreeditMode=Commit preview
 CloudPinyinEnabled=False
 FirstRun=False
 Prediction=False
@@ -71,6 +72,7 @@ SymbolsEnabled=False
 """,
 }
 FUZZY = ("Z_ZH", "C_CH", "S_SH", "L_N", "AN_ANG", "EN_ENG", "IN_ING")
+PREEDIT_MODES = ("Commit preview", "Composing pinyin", "Do not show")
 TRIGGERS = ("Control+space", "Control+Shift_L", "Control+Shift_R")
 
 
@@ -261,6 +263,9 @@ class Settings:
     def migrate(self):
         changed = []
         legacy = {UI: LEGACY_UI, "config": "[Behavior]\nDefaultPageSize=7\n"}
+        # Only our untouched Pinyin seed qualifies. An edited scheme, a
+        # user-selected preedit style or a dictionary is never replaced.
+        legacy[PINYIN] = DEFAULTS[PINYIN].replace("PreeditMode=Commit preview\n", "")
         seeds = dict(DEFAULTS)
         # Avoid patching an existing Rime installation, even if it has no default.custom.yaml.
         if not (self.data / "rime").exists():
@@ -301,6 +306,7 @@ class Settings:
             "theme": theme, "size": size,
             "vertical": ui.get(("", "Vertical Candidate List")) == "True",
             "count": py.get(("", "PageSize"), "7"),
+            "preedit": py.get(("", "PreeditMode"), "Composing pinyin"),
             "shortcut": config.get(("Hotkey/TriggerKeys", "0"), "Control+space"),
             "hint": config.get(("Behavior", "ShowInputMethodInformation"), "True") == "True",
             "symbols": py.get(("", "SymbolsEnabled"), "True") == "True",
@@ -337,6 +343,10 @@ class Settings:
                 raise ValueError("字号应在 9 到 24 之间。")
             font = values(read(self.path(UI))).get(("", "Font"), "Noto Sans CJK SC 13")
             put(UI, "Font", re.sub(r"\s+\d+(?:\.\d+)?$", "", font) + f" {size}")
+        if "preedit" in changes:
+            if changes["preedit"] not in PREEDIT_MODES:
+                raise ValueError("不支持这种拼音预览方式。")
+            put(PINYIN, "PreeditMode", changes["preedit"])
         if "count" in changes:
             count = int(changes["count"])
             if not 3 <= count <= 10:

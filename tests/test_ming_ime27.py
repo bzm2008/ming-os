@@ -259,3 +259,23 @@ def test_file_write_failure_rolls_back_partial_settings(settings):
             settings.apply({"theme": ime.DARK, "count": 9})
     assert settings.options() == original
     assert "DefaultPageSize=5" in ime.read(settings.path("config"))
+
+
+def test_pinyin_preedit_uses_first_candidate_and_preserves_an_edited_profile(settings):
+    settings.migrate()
+    assert settings.options()["preedit"] == "Commit preview"
+    assert ime.read(settings.path(ime.PUNCT)) == ""
+    for option in ("Do not show", "Composing pinyin", "Commit preview"):
+        settings.apply({"preedit": option})
+        assert settings.options()["preedit"] == option
+    with pytest.raises(ValueError):
+        settings.apply({"preedit": "CommitPreview"})
+    prior = ime.DEFAULTS[ime.PINYIN].replace("PreeditMode=Commit preview\n", "")
+    ime.atomic(settings.path(ime.PINYIN), prior + "# Personal\n")
+    assert ime.PINYIN not in settings.migrate()
+    assert settings.options()["preedit"] == "Composing pinyin"
+    ime.atomic(settings.path(ime.PINYIN), prior)
+    assert settings.migrate() == [ime.PINYIN]
+    assert settings.options()["preedit"] == "Commit preview"
+    assert settings.path(ime.PINYIN).with_name("pinyin.conf.ming27.bak").read_text() == prior
+    assert not settings.migrate()

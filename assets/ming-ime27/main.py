@@ -9,7 +9,7 @@ import threading
 
 if Path(__file__).name == "ming-ime":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib/ming-os"))
-from ming_ime import (DARK, FUZZY, LIGHT, Settings, TRIGGERS, action, controller,
+from ming_ime import (DARK, FUZZY, LIGHT, PREEDIT_MODES, Settings, TRIGGERS, action, controller,
                       reload_settings)
 
 
@@ -113,6 +113,9 @@ def run_window(settings):
             group = self.group(typing, "键盘", "默认用数字选词，空格确认，Tab 移到下一项，Esc 取消。")
             self.choice(group, "中英文主切换键", "shortcut", list(TRIGGERS),
                         ["Ctrl + 空格", "Ctrl + 左 Shift", "Ctrl + 右 Shift"], "保留其他快捷键")
+            self.choice(group, "输入时预览", "preedit", list(PREEDIT_MODES),
+                        ["候选词预览", "正在输入的拼音", "仅在候选窗显示"],
+                        "词语确认后才会写入正文。若浏览器首个标点异常，请选候选词预览。")
             self.toggle(group, "中文标点", "chinese", "拼音下可用 Ctrl + 句号切换")
             self.toggle(group, "成对输入引号和括号", "paired")
             self.toggle(group, "在候选中显示符号", "symbols")
@@ -342,7 +345,7 @@ def run_window(settings):
 
         def reset(self):
             edits = {"theme": "system", "size": 13, "count": 5, "shortcut": TRIGGERS[0],
-                     "vertical": False, "hint": True, "prediction": False, "symbols": False,
+                     "vertical": False, "hint": True, "prediction": False, "symbols": False, "preedit": PREEDIT_MODES[0],
                      "chinese": True, "paired": False, "offline": True, **dict.fromkeys(FUZZY, False)}
             applied = reload_settings(settings.apply(edits))
             window = Window(self.get_application())

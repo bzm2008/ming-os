@@ -77,8 +77,11 @@ def gtk(target):
 
 if __name__ == "__main__":
     target = sys.argv[1]
+    names = {target, target + "-comma-first"}
+    if target == "qt6":
+        names.add("qt6-undo")
     if (target not in ("qt6", "papyrus", "notes") or not Path("/.dockerenv").exists()
-            or not Path.home().match("/tmp/ming-writing.????????/" + target)
+            or not Path.home().parent.match("/tmp/ming-writing.????????") or Path.home().name not in names
             or os.getuid() == 0 or Path.cwd() != Path.home()):
         raise SystemExit("CI session required")
     sys.exit(qt() if target == "qt6" else gtk(target))

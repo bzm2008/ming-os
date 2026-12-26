@@ -1,5 +1,6 @@
 """Synthetic GTK4 UI. Run under a private xvfb-run display, never a user's desktop."""
 import importlib.util
+import gc
 import os
 from pathlib import Path
 import shutil
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import weakref
 from unittest.mock import patch
 
 SOURCE = Path(__file__).resolve().parents[1] / "apps/ming-search"
@@ -15,6 +17,44 @@ SOURCE = Path(__file__).resolve().parents[1] / "apps/ming-search"
 @unittest.skipUnless(os.environ.get("DISPLAY") and importlib.util.find_spec("gi"),
                      "requires GTK4 / libadwaita and a private Xvfb display")
 class NativeSearch(unittest.TestCase):
+    def test_closed_windows_are_collectable(self):
+        with patch.object(sys, "path", [str(SOURCE), *sys.path]):
+            spec = importlib.util.spec_from_file_location("search_lifetime_ui", SOURCE / "main.py")
+            ui = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(ui)
+        ui.Adw.init()
+        app = ui.Adw.Application(application_id="os.ming.Tests.WindowLifetime",
+                                flags=ui.Gio.ApplicationFlags.NON_UNIQUE)
+        self.assertTrue(app.register(None))
+
+        class Fixture:
+            apps = [ui.Hit("示例", "Example", "app", "sample.desktop")]
+            recent, icons = [], {}
+
+        def pump():
+            loop = ui.GLib.MainLoop()
+            ui.GLib.timeout_add(100, loop.quit)
+            loop.run()
+
+        refs = []
+        for _ in range(6):
+            desktop = Fixture()
+            window = ui.SearchWindow(app, desktop)
+            window.present()
+            window.tabs["应用"].set_active(True)
+            window.entry.set_text("Example")
+            pump()
+            self.assertEqual(window.hits, desktop.apps)
+            refs.append([weakref.ref(obj) for obj in (window, desktop, window.entry, window.results)])
+            window.close()
+            del window, desktop
+            pump()
+            self.assertFalse(app.get_windows())
+        # Only the test requests collection. Do not impose a GC pause on users.
+        gc.collect()
+        remaining = [sum(ref() is not None for ref in column) for column in zip(*refs)]
+        self.assertEqual(remaining, [0, 0, 0, 0], "window, catalog, entry, rows still reachable")
+
     def test_runtime_budget(self):
         with patch.object(sys, "path", [str(SOURCE), *sys.path]):
             spec = importlib.util.spec_from_file_location("search_budget_ui", SOURCE / "main.py")

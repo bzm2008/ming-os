@@ -112,22 +112,39 @@ def clear_field(state):
 
 # The string representation is defined by FCITX_CONFIG_ENUM_NAME_WITH_I18N,
 # not the spelling of the C++ enumerators. Each case has a fresh HOME and bus.
-FIREFOX_OPTIONS = {
-    "firefox-strict-zh": ("punctuation", "HalfWidthPuncAfterLetterOrNumber", "False"),
-    "firefox-preview": ("pinyin", "PreeditMode", "Commit preview"),
-    "firefox-cursor-end": ("pinyin", "PreeditCursorPositionAtBeginning", "False"),
-    "firefox-external": ("pinyin", "PreeditMode", "Do not show"),
+APPS = {"qt6", "papyrus", "notes", "firefox"}
+DEFAULT_CASES = APPS | {app + "-comma-first" for app in APPS} | {
+    "qt6-undo", "firefox-ordinary", "firefox-toggle"}
+CONTROL_MODES = {
+    "firefox": {},
+    "firefox-ordinary": {},
+    "firefox-comma-first": {},
+    "firefox-toggle": {},
+    "firefox-strict-zh": {"HalfWidthPuncAfterLetterOrNumber": "False"},
+    "firefox-preview": {"PreeditMode": "Commit preview"},
+    "firefox-cursor-end": {"PreeditCursorPositionAtBeginning": "False"},
+    "firefox-external": {"PreeditMode": "Do not show"},
 }
-FIREFOX_CASES = {"firefox", "firefox-ordinary", "firefox-toggle", "firefox-comma-first",
-                 *FIREFOX_OPTIONS}
+ADDONS = {"punctuation": ("HalfWidthPuncAfterLetterOrNumber",),
+          "pinyin": ("PreeditMode", "PreeditCursorPositionAtBeginning")}
 
 
-def prepare_option(case):
+def expected_options(case, control):
+    settings = {"PreeditMode": "Commit preview", "HalfWidthPuncAfterLetterOrNumber": "True",
+                "PreeditCursorPositionAtBeginning": "True"}
+    if control:
+        settings.update(PreeditMode="Composing pinyin")
+        settings.update(CONTROL_MODES[case])
+    return settings
+
+
+def prepare_control(case):
     from ming_ime import atomic, patch, read
 
-    addon, key, value = FIREFOX_OPTIONS[case]
-    path = Path.home() / ".config/fcitx5/conf" / (addon + ".conf")
-    atomic(path, patch(read(path), {("", key): value}))
+    options = expected_options(case, True)
+    for addon, names in ADDONS.items():
+        path = Path.home() / ".config/fcitx5/conf" / (addon + ".conf")
+        atomic(path, patch(read(path), {("", key): options[key] for key in names}))
 
 
 def readback(case, result):
@@ -135,21 +152,18 @@ def readback(case, result):
 
     # Query after the first sequence so looking up a plugin cannot warm it up.
     settings = result["configured"] = {}
-    for addon, names in (("punctuation", ("HalfWidthPuncAfterLetterOrNumber",)),
-                         ("pinyin", ("PreeditMode", "PreeditCursorPositionAtBeginning"))):
+    for addon, names in ADDONS.items():
         config = controller("GetConfig", "(s)", "fcitx://config/addon/" + addon)[0]
         settings.update({name: config[name] for name in names})
-    if case in FIREFOX_OPTIONS:
-        _, name, expected = FIREFOX_OPTIONS[case]
-        result["option_verified"] = settings[name] == expected
-        if not result["option_verified"]:
-            raise ValueError("IME option readback failed")
+    result["option_verified"] = settings == expected_options(case, result["experimental"])
+    if not result["option_verified"]:
+        raise ValueError("IME option readback failed")
 
 
-def firefox_punctuation(case, state, root, shot, result):
+def punctuation(case, state, root, shot, result):
     # Start with exactly one committed 网络 and no prior punctuation.
     ordinary = case == "firefox-ordinary"
-    result["first_sequence"] = "comma" if case == "firefox-comma-first" else "escape"
+    result["first_sequence"] = "comma" if case.endswith("-comma-first") else "escape"
     result["delay_ms"] = [200, 200] if ordinary else [70, 60]
 
     def recommit():
@@ -162,7 +176,7 @@ def firefox_punctuation(case, state, root, shot, result):
         result["stage"] = name
         xdo("type", "--delay", "200" if ordinary else "60", "shi")
         wait(lambda: candidate(root))
-        if case != "firefox-external":
+        if case.startswith("firefox") and case != "firefox-external":
             wait(lambda: state().get("composing"))
         shot(name + "-shi")
         xdo("key", "Escape")
@@ -183,7 +197,7 @@ def firefox_punctuation(case, state, root, shot, result):
         shot(name + "-comma")
         return outcome
 
-    if case == "firefox-comma-first":
+    if case.endswith("-comma-first"):
         xdo("key", "comma")
         result["cold_without_escape"] = comma_result(state)
         shot("cold-comma")
@@ -224,18 +238,17 @@ def candidate(root):
 
 
 def exercise(stack, case, result):
-    target = "firefox" if case in FIREFOX_CASES else case
-    if target == "firefox":
-        sys.path.insert(0, "/ime")
-        if case in FIREFOX_OPTIONS:
-            prepare_option(case)
+    target = case.split("-", 1)[0]
+    sys.path.insert(0, "/ime")
+    if result["experimental"]:
+        prepare_control(case)
 
     def step(name):
         result["stage"] = name
         print(case, name, flush=True)
 
     def shot(name):
-        subprocess.run(["scrot", f"/proof/{case}-{name}.png"], check=True, timeout=5)
+        subprocess.run(["scrot", f"/proof/{result['target']}-{name}.png"], check=True, timeout=5)
 
     def expect(value):
         wait(lambda: state().get("text") == value)
@@ -274,15 +287,25 @@ def exercise(stack, case, result):
     if result["candidate_xywh"]:
         x, y, w, h = result["candidate_xywh"]
         visible = x >= 0 and y >= 0 and x + w <= 1440 and y + h <= 900
+        # With a dedicated spelling row, the popup must expand away from
+        # the text. Coordinates are physical pixels in this fixed 1440x900 lab.
+        if expected_options(case, result["experimental"])["PreeditMode"] != "Composing pinyin":
+            visible &= h >= 70
         if target == "qt6":
-            visible &= 620 <= y < result["editor_top"]
+            visible &= 620 <= y < result["editor_top"] and 820 <= y + h <= 852
+        elif target == "firefox":
+            visible &= 840 <= y + h <= 864
+        elif target == "papyrus":
+            visible &= 250 <= y <= 290 and y + h <= 610
+        elif target == "notes":
+            visible &= 200 <= y <= 245 and y + h <= 525
         if visible:
             result["checks"].append("candidate_placement")
 
     step("commit_wangluo")
     xdo("key", "space")
     expect("网络")
-    if target == "qt6":
+    if case == "qt6-undo":
         step("undo_commit")
         xdo("key", "ctrl+z")
         expect("")
@@ -291,16 +314,7 @@ def exercise(stack, case, result):
         xdo("key", "space")
         expect("网络")
 
-    if target == "firefox":
-        firefox_punctuation(case, state, root, shot, result)
-    else:
-        step("escape")
-        xdo("type", "--delay", "60", "shi")
-        wait(lambda: candidate(root))
-        xdo("key", "Escape")
-        wait(lambda: not candidate(root))
-        expect("网络")
-        xdo("key", "comma")
+    punctuation(case, state, root, shot, result)
     step("chinese_comma")
     expect("网络，")
     step("mixed_latin_digits")
@@ -348,28 +362,30 @@ def exercise(stack, case, result):
             else:
                 result["checks"].append("distinct_page_commits")
                 shot("page-2-commit")
-    if target == "firefox":
-        step("decimal")
-        clear_field(state)
-        xdo("key", "3")
-        wait(lambda: state().get("text") == "3")
-        xdo("key", "period")
-        time.sleep(.4)
-        result["after_digit"] = {"3.": "ascii", "3。": "fullwidth"}.get(state().get("text"), "other")
-        shot("decimal")
-        result["comma_after_escape_ok"] = (result["after_escape"] == "fullwidth"
-                                           and result["repeat_after_escape"] == "fullwidth")
-        # Grade experimental alternatives against the same punctuation rules.
-        # Record a completed comparison separately from a passing result.
-        result["comparison_complete"] = True
-        if result["after_digit"] != "ascii":
-            return
-        if case == "firefox-comma-first" and result["cold_without_escape"] != "fullwidth":
-            result["stage"] = "cold_without_escape"
-            return
-        if not result["comma_after_escape_ok"]:
-            result["stage"] = "comma_after_escape"
-            return
+    step("decimal")
+    clear_field(state)
+    xdo("key", "3")
+    wait(lambda: state().get("text") == "3")
+    xdo("key", "period")
+    time.sleep(.4)
+    result["after_digit"] = {"3.": "ascii", "3。": "fullwidth"}.get(state().get("text"), "other")
+    shot("decimal")
+    result["comma_after_escape_ok"] = (result["after_escape"] == "fullwidth"
+                                       and result["repeat_after_escape"] == "fullwidth")
+    # Grade experimental alternatives against the same punctuation rules.
+    # Record a completed comparison separately from a passing result.
+    result["comparison_complete"] = True
+    if result["comma_after_escape_ok"]:
+        result["checks"].append("both_escape_commas")
+    if result["after_digit"] != "ascii":
+        return
+    if case.endswith("-comma-first") and result["cold_without_escape"] != "fullwidth":
+        result["stage"] = "cold_without_escape"
+        return
+    if not result["comma_after_escape_ok"]:
+        result["stage"] = "comma_after_escape"
+        return
+    result["checks"].append("decimal")
     if "candidate_placement" not in result["checks"]:
         result["stage"] = "candidate_placement"
         return
@@ -377,16 +393,18 @@ def exercise(stack, case, result):
 
 
 def main(target):
-    if (target not in {"qt6", "papyrus", "notes", *FIREFOX_CASES} or os.getuid() == 0
+    control = target.startswith("control-")
+    case = target.removeprefix("control-")
+    if (case not in (CONTROL_MODES if control else DEFAULT_CASES) or os.getuid() == 0
             or not Path("/.dockerenv").is_file() or os.listdir("/sys/class/net") != ["lo"]
             or not Path.home().match("/tmp/ming-writing.????????/" + target)
             or Path.cwd() != Path.home() or not os.environ.get("DISPLAY")):
         raise SystemExit("CI session required")
     result = dict(target=target, passed=False, checks=[], stage="setup",
-                  experimental=target in FIREFOX_OPTIONS)
+                  experimental=control)
     with ExitStack() as stack:
         try:
-            exercise(stack, target, result)
+            exercise(stack, case, result)
         except Exception as exc:
             result["error"] = type(exc).__name__
             if result["stage"] not in ("setup", "engine", "empty_editor"):
@@ -395,10 +413,8 @@ def main(target):
             report = json.dumps(result, indent=2)
             Path(f"/proof/{target}.json").write_text(report + "\n")
             print(report, flush=True)
-    # A negative experimental control (notably strict-zh with a decimal) is
-    # expected. Production defaults and incomplete experiments still fail CI.
-    measured = result["experimental"] and result.get("comparison_complete")
-    return 0 if result["passed"] or measured else 1
+    # Report failing controls as failures even when the measurement completed.
+    return 0 if result["passed"] else 1
 
 
 if __name__ == "__main__":

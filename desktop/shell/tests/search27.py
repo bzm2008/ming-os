@@ -93,7 +93,12 @@ def exercise():
     def counters(pid):
         proc = Path("/proc") / str(pid)
         status = (proc / "status").read_text().splitlines()
+        rollup = {line.split(":")[0]: int(line.split()[1])
+                  for line in (proc / "smaps_rollup").read_text().splitlines()
+                  if line.startswith(("Pss:", "Private_Clean:", "Private_Dirty:"))}
         return {"rss_kib": int(next(s for s in status if s.startswith("VmRSS:")).split()[1]),
+                "pss_kib": rollup["Pss"],
+                "private_kib": rollup["Private_Clean"] + rollup["Private_Dirty"],
                 "fds": len(list((proc / "fd").iterdir()))}
 
     wm = subprocess.Popen(["ming-wm"])
@@ -145,10 +150,15 @@ def exercise():
                 wait("Escape did not close search", lambda: not windows())
                 result["escape"] += 1
             result["closed"] += 1
-            if i in (0, result["rounds"] - 1):
+            if i in (0, 10, 19, 29, result["rounds"] - 1):
                 pump(180)
-                assert not windows() and owner() == pid
-                result["first_idle" if i == 0 else "last_idle"] = counters(pid)
+                assert not windows()
+                same_runtime = owner() == pid
+                if i in (0, result["rounds"] - 1):
+                    assert same_runtime
+                    result["first_idle" if i == 0 else "last_idle"] = counters(pid)
+                elif same_runtime:
+                    result[f"idle_{i+1}"] = counters(pid)
         assert result["runtime_reopens"] > 0
         # Exercise the shipped deadline, not a shortened test-only timeout.
         started = time.monotonic()
