@@ -5,7 +5,7 @@ set -Eeuo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export DEBIAN_FRONTEND=noninteractive
 cd /tmp/ming-build
-export MING_USER=minglive MING_OS_VERSION=27.0.0-alpha.3
+export MING_USER=minglive MING_OS_VERSION=27.0.0-alpha.4
 install -d /usr/lib/ming-os /usr/local/lib/ming-os /etc/ming-update /etc/lightdm/lightdm.conf.d /etc/skel/.config
 sed -i 's/^# *zh_CN.UTF-8 UTF-8/zh_CN.UTF-8 UTF-8/;s/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
 locale-gen

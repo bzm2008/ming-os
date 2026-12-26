@@ -1,0 +1,86 @@
+"""Read back an offline, disposable install and exercise transaction logic in memory only."""
+import hashlib
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+
+
+def rehearsal(controller, layout, build, uuid):
+    status = controller['layout_status'](layout, uuid, layout['home']['uuid'], layout['boot']['uuid'])
+    if status['active_slot'] != 'A' or status['inactive_slot'] != 'B':
+        raise RuntimeError('fresh installation must start on A')
+    pending = controller['begin_transaction'](layout, 'A', 'B', build['version'],
+                                               build['iso_sha256'], build['build_id'])
+    observe = controller['observe_boot']
+    healthy = observe(pending, 'B', True, build['build_id'])
+    unhealthy = observe(pending, 'B', False, build['build_id'])
+    returned = observe(unhealthy, 'A', True)
+    if (healthy['status'], unhealthy['status'], returned['status'], returned['boot_target']) != (
+            'confirmed', 'rollback_required', 'rolled_back', 'A'):
+        raise RuntimeError('inconsistent activation decision')
+    try:
+        observe(pending, 'B', True, 'wrong-build')
+    except controller['ContractError']:
+        pass
+    else:
+        raise RuntimeError('unexpected identity was accepted')
+    return dict(simulated=True, healthy=healthy['status'], failed=unhealthy['status'],
+                fallback=returned['status'], mismatched_build_rejected=True)
+
+
+def check(vm):
+    if (vm.proc.poll() != 0 or vm.disk != vm.work/'disposable.qcow2'
+            or not vm.disk.is_file() or vm.disk.is_symlink()):
+        raise RuntimeError('expected a powered-off disposable VM')
+    build = json.loads((vm.out/'build.json').read_text())
+    assets = Path(__file__).resolve().parents[2]/'assets'
+    sys.path.insert(0, str(assets))
+    engine = assets/'ming-ota-ab.py'
+    controller = runpy.run_path(str(engine))
+    with tempfile.TemporaryDirectory(dir=vm.work) as temp:
+        raw = Path(temp)/'guest.raw'
+        subprocess.run(['qemu-img','convert','-O','raw',vm.disk,raw],check=True,timeout=120)
+        layout = None
+        uuid = None
+        volumes = set()
+        table = json.loads(subprocess.check_output(['sfdisk','--json',raw]))['partitiontable']
+        if table['unit'] != 'sectors':
+            raise RuntimeError('unexpected guest disk units')
+        sector = table['sectorsize']
+        for i, part in enumerate(table['partitions']):
+            fs = Path(temp)/('partition-%d.raw'%i)
+            opts = 'driver=raw,file.driver=file,file.filename=%s,offset=%d,size=%d'%(
+                raw,part['start']*sector,part['size']*sector)
+            subprocess.run(['qemu-img','convert','--image-opts','-O','raw',opts,fs],
+                           check=True,timeout=120)
+            info = subprocess.run(['blkid','-p','-o','value','-s','UUID',fs],
+                                  stdout=subprocess.PIPE,check=False)
+            if not info.stdout.strip():
+                continue
+            value = info.stdout.strip().decode().lower()
+            volumes.add(value)
+            if part['size']*sector < 5*1024**3:
+                continue
+            def read(path):
+                return subprocess.check_output(['debugfs','-R','cat '+path,fs],
+                                               stderr=subprocess.DEVNULL,timeout=20)
+            data = read('/etc/ming-update/slots.json')
+            if not data:
+                continue
+            if layout is not None or read('/usr/local/sbin/ming-ota-ab') != engine.read_bytes():
+                raise RuntimeError('installed slot controller mismatch')
+            receipt = json.loads(read('/etc/ming-os-build.json'))
+            if any(receipt.get(k)!=build[k] for k in ('build_id','source_commit','version')):
+                raise RuntimeError('installed system identity mismatch')
+            layout = controller['validate_layout'](json.loads(data))
+            uuid = value
+        if not layout or not {v['uuid'] for v in [*layout['slots'].values(), layout['home'], layout['boot']]} <= volumes:
+            raise RuntimeError('missing managed filesystems')
+        report = dict(build_id=build['build_id'], distinct_filesystems=4,
+                      controller_sha256=hashlib.sha256(engine.read_bytes()).hexdigest(),
+                      decisions=rehearsal(controller, layout, build, uuid))
+        (vm.out/'slot-rehearsal.json').write_text(json.dumps(report,indent=2))
+        print('Verified offline A/B layout and simulated activation and rollback decisions',flush=True)

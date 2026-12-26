@@ -323,6 +323,8 @@ def cold_boot(vm,secret,cycles):
     signin(vm,secret,False)
     # Exercise power during the first supervision interval after login.
     normal_power(vm,'shutdown')
+    from slot_check import check
+    check(vm)
     repeat_power(vm, secret, cycles)
     (vm.out/'passed.txt').write_text('live, installer, disk-only login, files, store, reboot, second login, shutdown\n')
 

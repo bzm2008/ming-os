@@ -40,7 +40,7 @@ def exercise(checkout):
                         conn.close()
 
                 draft = client['new_draft']('E_POWER_SLOW')._replace(
-                    version='27.0.0-alpha.3', note='local-only-synthetic-note')
+                    version='27.0.0-alpha.4', note='local-only-synthetic-note')
                 def refused(record):
                     try:
                         client['submit'](record, confirmed=bool(record.receipt), transport=send)

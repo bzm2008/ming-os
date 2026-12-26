@@ -4,7 +4,7 @@ set -Eeuo pipefail
 [[ -f /.dockerenv && ! -e /package-check && -s /disc/live/filesystem.squashfs ]]
 unsquashfs -no-progress -processors 3 -d /package-check /disc/live/filesystem.squashfs
 root=/package-check
-[[ $(cat "$root/etc/ming-version") == 27.0.0-alpha.3 ]]
+[[ $(cat "$root/etc/ming-version") == 27.0.0-alpha.4 ]]
 # Reject a stale copy in either the Settings library or the CLI used to connect.
 cmp assets/ming-device-control.py "$root/usr/local/bin/ming-device-control"
 cmp assets/ming-device-control.py "$root/usr/local/lib/ming-os/ming-device-control.py"
@@ -13,6 +13,10 @@ cmp assets/ming-store-control.py "$root/usr/local/sbin/ming-store-control"
 # Check both the bytes in the package and the exact allowed app resource.
 cmp apps/ming-agent/app-chat/assets/tea-hills.svg "$root/usr/lib/ming-tea/app-chat/assets/tea-hills.svg"
 grep -Fq "['/assets/tea-hills.svg', 'image/svg+xml']" "$root/usr/lib/ming-tea/app-chat/main.mjs"
+cmp apps/papyrus/workbench/readback.py "$root/usr/share/ming-papyrus/workbench/readback.py"
+cmp apps/ming-recorder/lib/capture.py "$root/usr/local/lib/ming-os/ming-recorder/lib/capture.py"
+cmp assets/ming-storage27.py "$root/usr/local/lib/ming-os/ming-storage27.py"
+cmp assets/ming-ota-ab.py "$root/usr/local/sbin/ming-ota-ab"
 cp /etc/resolv.conf "$root/etc/resolv.conf"
 printf '#!/bin/sh\nexit 101\n' >"$root/usr/sbin/policy-rc.d"
 chmod 755 "$root/usr/sbin/policy-rc.d"

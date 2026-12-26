@@ -15,9 +15,9 @@ windowPlacement: center
 strings:
     productName: "Ming OS"
     shortProductName: "Ming OS"
-    version: "27.0.0 Alpha 3"
+    version: "27.0.0 Alpha 4"
     shortVersion: "27.0.0"
-    versionedName: "Ming OS 27.0.0 Alpha 3"
+    versionedName: "Ming OS 27.0.0 Alpha 4"
     shortVersionedName: "Ming OS 27"
     bootloaderEntryName: "Ming OS"
     productUrl: "https://ming.sca-hub.cn/ming-os"

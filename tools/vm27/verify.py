@@ -1,4 +1,4 @@
-"""Independently check exported Ming 27 Alpha 3 media and both VM evidence sets."""
+"""Independently check exported Ming 27 Alpha 4 media and both VM evidence sets."""
 import argparse
 import hashlib
 import json
@@ -41,10 +41,10 @@ def check_action(folder, action):
 
 def verify(media, evidence):
     receipt = read(media / "build.json")
-    iso, = media.glob("ming-os-27.0.0-alpha.3-amd64.iso")
+    iso, = media.glob("ming-os-27.0.0-alpha.4-amd64.iso")
     with iso.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    require(receipt["version"] == "27.0.0-alpha.3" and receipt["profile"] == "vm-test"
+    require(receipt["version"] == "27.0.0-alpha.4" and receipt["profile"] == "vm-test"
             and receipt["release_eligible"] is False and receipt["iso_sha256"] == digest
             and receipt["iso_size"] == iso.stat().st_size, "media identity")
     require((media / "SHA256SUMS").read_text().split() == [digest, iso.name], "checksum file")
@@ -59,6 +59,10 @@ def verify(media, evidence):
         require(read(folder / "cycles.json") == {"pairs": 10, "boots": 20}, firmware)
         for name in ("recorder","papyrus","settings","tea","store","files","desktop","greeter"):
             require((folder/(name+".png")).stat().st_size > 10000, name)
+        slots = read(folder/"slot-rehearsal.json")
+        require(slots["build_id"] == receipt["build_id"] and slots["distinct_filesystems"] == 4 and
+                slots["decisions"] == dict(simulated=True, healthy="confirmed", failed="rollback_required",
+                                            fallback="rolled_back", mismatched_build_rejected=True), "slot rehearsal")
         check_boot(folder, "live", firmware, iso)
         check_boot(folder, "installed", firmware)
         check_boot(folder, "restarted", firmware)
