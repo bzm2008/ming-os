@@ -462,14 +462,25 @@ def exercise(vm,iso,cycles):
     # Do not write potentially incomplete account forms to the evidence directory.
     p=vm.work/'check.ppm'
     vm.call('screendump',filename=str(p))
-    summary=subprocess.check_output(['tesseract',str(p),'stdout','-l','chi_sim+eng','--psm','11'],
-                                     stderr=subprocess.DEVNULL,universal_newlines=True,timeout=15)
-    summary=re.sub(r'\s+','',summary)
-    if not re.search('Erasedisk|清空磁盘|上的全部数据|无法撤销|安装引导|以下操作|安装到|创建分区|/dev/vda[123]',summary,re.I):
+    def recognize(path):
+        text=subprocess.check_output(['tesseract',str(path),'stdout','-l','chi_sim+eng','--psm','11'],
+                                    stderr=subprocess.DEVNULL,universal_newlines=True,timeout=15)
+        return re.sub(r'\s+','',text)
+    summary=recognize(p)
+    markers='Erasedisk|清空磁盘|上的全部数据|无法撤销|安装引导|以下操作|安装到|创建分区|/dev/vda[123]'
+    if not re.search(markers,summary,re.I) or '/dev/vda' not in summary:
+        # A short red warning at 13 px is easy to miss. Enlarge only
+        # the heading for OCR inside private scratch; it is not exported.
+        with Image.open(p) as image:
+            heading=vm.work/'review-heading.png'
+            image.crop((320,64,1140,176)).resize((2460,336)).save(heading)
+        summary += recognize(heading)
+    if not re.search(markers,summary,re.I):
         raise RuntimeError('summary not reached; review the unfilled form')
-    vm.capture('summary')
     if not re.search(r'/dev/vda',summary) or '48' not in disk:
         raise RuntimeError('target not confirmed in summary')
+    vm.capture('summary')
+    print('Confirmed installer summary on the single empty virtual disk',flush=True)
     vm.click(1010,632)
     time.sleep(3)
     vm.capture('install-start')
