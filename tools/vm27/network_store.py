@@ -1,0 +1,116 @@
+"""Install and launch a Debian package through the real store in a fresh guest.
+
+Installation of Ming itself is offline. Only this opt-in cold boot uses QEMU
+user-mode networking. No guest command runner, host shares, or incoming ports.
+"""
+import json
+import re
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from PIL import Image
+
+
+def authenticate(vm, secret):
+    # Verify the prompt belongs to the expected disposable user and helper.
+    text = vm.wait('online-auth',r'需要授权|认证以|需要认证|认证身份|认证您|密码[：:]|[Aa]uthentication|[Pp]assword',50,1)
+    assert vm.size==(1280,800) and 'mingtester' in text.lower()
+    with Image.open(vm.out/'online-auth.png') as im:
+        x=[x for x in range(52,1228) if im.getpixel((x,232))[:3] == (46,52,64)]
+        if not x:
+            x=[x for x in range(52,1228) if max(im.getpixel((x,232))[:3])<80
+               and im.getpixel((x,232))[2]>im.getpixel((x,232))[0]]
+        assert x and max(x)-min(x)>400 and abs((max(x)+min(x))//2-640)<36
+        fragment=vm.work/'prompt.png'
+        im.crop((min(x),275,max(x),348)).resize(((max(x)-min(x))*2,146)).save(fragment)
+        caption=subprocess.check_output(['tesseract',str(fragment),'stdout','-l','eng','--psm','6'],
+                                        universal_newlines=True,stderr=subprocess.DEVNULL,timeout=12)
+        assert 'ming-store-control' in re.sub(r'\s+','',caption+text).lower()
+        confirm=max(x)-49
+    vm.click(644,365)
+    for ch in secret:
+        vm.key(ch)
+    vm.click(confirm,441)
+    time.sleep(4)
+
+
+def inspect(vm):
+    """Confirm the installed file, package status, apt log and desktop launcher on disk."""
+    assert vm.proc.poll()==0 and vm.disk==vm.work/'disposable.qcow2' and not vm.disk.is_symlink()
+    with tempfile.TemporaryDirectory(dir=vm.work) as scratch:
+        raw=Path(scratch)/'guest.raw'
+        subprocess.run(['qemu-img','convert','-O','raw',vm.disk,raw],check=True,timeout=120)
+        table=json.loads(subprocess.check_output(['sfdisk','--json',raw]))['partitiontable']
+        assert table['unit']=='sectors'
+        size=table['sectorsize']
+        for i,p in enumerate(table['partitions']):
+            if p['size']*size<5*1024**3:
+                continue
+            fs=Path(scratch)/('fs-%d.raw'%i)
+            opts='driver=raw,file.driver=file,file.filename=%s,offset=%d,size=%d'%(
+                raw,p['start']*size,p['size']*size)
+            subprocess.run(['qemu-img','convert','--image-opts','-O','raw',opts,fs],check=True,timeout=110)
+            def read(path):
+                return subprocess.check_output(['debugfs','-R','cat '+path,fs],
+                                                stderr=subprocess.DEVNULL,timeout=25)
+            if not read('/etc/ming-version'):
+                continue
+            build=json.loads((vm.out/'build.json').read_text())
+            assert json.loads(read('/etc/ming-os-build.json'))['build_id']==build['build_id']
+            records=read('/var/lib/dpkg/status').decode().split('\n\n')
+            record,=[r for r in records if r.startswith('Package: filezilla\n')]
+            assert 'Status: install ok installed' in record
+            version=re.search('^Version: (.*)$',record,re.M)[1]
+            assert 'filezilla:amd64 ('+version in read('/var/log/apt/history.log').decode()
+            assert read('/usr/bin/filezilla').startswith(b'\x7fELF')
+            assert b'Exec=filezilla' in read('/usr/share/applications/filezilla.desktop')
+            assert not read('/var/cache/apt/archives/filezilla_'+version+'_amd64.deb.partial')
+            return dict(package='filezilla', version=version, installed=True, launcher=True,
+                        launch_observed=True, store='ming-store', network='user-nat',
+                        build_id=build['build_id'])
+    raise RuntimeError('no installed system found')
+
+
+def exercise(vm,secret):
+    from run import normal_power
+    assert vm.size==(1280,800)
+    vm.click(75,262)
+    vm.wait('online-store','下载管理|软件源|装机必备|商店设置|本地安装',32,1.5)
+    vm.click(430,35)
+    vm.key('ctrl+a')
+    for letter in 'filezilla':
+        vm.key(letter)
+    vm.wait('online-search','搜索结果',35,2)
+    time.sleep(2)
+    vm.capture('online-results')
+    vm.click(371,147)
+    text=vm.wait('online-detail','安装前检查|软件介绍|Linux原生',18,1)
+    assert re.search('filezilla|filezil|filezi',text,re.I)
+    time.sleep(4)
+    vm.capture('online-plan')
+    vm.click(1053,151)
+    authenticate(vm,secret)
+    text=vm.wait('online-install','操作已完成|已安装|卸载|软件操作成功|版本读回|重试|操作失败',165,3)
+    assert not re.search('重试|操作失败|无法安装',text)
+    vm.key('alt+f4')
+    time.sleep(1.5)
+    vm.key('meta_l+spc')
+    vm.wait('online-finder',r'智能搜索|本机检索|搜索应用、文件|整理桌面图片|总结文档',20,1)
+    for letter in 'filezilla':
+        vm.key(letter)
+    time.sleep(1)
+    vm.capture('online-launcher')
+    vm.key('ret')
+    vm.wait('online-open','欢迎使用FileZilla|快速连接|Quickconnect|本地站点|站点管理|远程站点|LocalSite|RemoteSite|连接到服务器',30,2)
+    time.sleep(2)
+    vm.capture('online-app')
+    vm.key('esc')
+    time.sleep(.5)
+    vm.key('alt+f4')
+    time.sleep(2)
+    normal_power(vm,'shutdown')
+    proof=inspect(vm)
+    (vm.out/'network-install.json').write_text(json.dumps(proof,indent=2))
+    print('Verified graphical store installation and startup',proof,flush=True)

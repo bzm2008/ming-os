@@ -1,0 +1,46 @@
+name: Ming 27 online store verification
+on:
+  push:
+    branches: [codex/ming-os-27-dev]
+    paths: ['tools/vm27/network-candidate']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  network:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch and authenticate the exact ISO
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r run sha digest < tools/vm27/network-candidate
+          [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" \
+            '.head_sha==$sha and .head_branch=="codex/ming-os-27-dev" and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e \
+            'any(.jobs[]; .name=="image" and .conclusion=="success")'
+          gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/media"
+          jq -e --arg hash "$digest" '.iso_sha256==$hash' "$RUNNER_TEMP/media/build.json"
+          echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"
+      - name: Boot offline, then use the installed desktop and a virtual wired connection
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -yqq install --no-install-recommends qemu-system-x86 qemu-utils fdisk e2fsprogs xorriso python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
+          sudo env CANDIDATE_SHA="$CANDIDATE_SHA" /usr/bin/python3 tools/vm27/run.py \
+            "$RUNNER_TEMP/media" "$RUNNER_TEMP/frames" bios --online-check
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-network
+          path: |
+            ${{ runner.temp }}/frames/online-*.png
+            ${{ runner.temp }}/frames/network-install.json
+            ${{ runner.temp }}/frames/build.json
+            ${{ runner.temp }}/frames/*-media.json
+            ${{ runner.temp }}/frames/shutdown-events.json
+          retention-days: 7
