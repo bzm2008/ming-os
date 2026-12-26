@@ -1322,7 +1322,7 @@ check_update() {
     log_info "发现新版本：${new_version}"
     printf '\n新版本：%s\n当前版本：%s\n\n更新说明：\n%s\n\n' "${new_version}" "${version}" "${notes}"
 
-    if command -v notify-send >/dev/null 2>&1; then
+    if [[ "${MING_UPDATE_INBOX:-0}" != 1 ]] && command -v notify-send >/dev/null 2>&1; then
         notify-send -i ming-update-icon "Ming OS 有可用更新" "版本 ${new_version} 已就绪。" 2>/dev/null || true
     fi
 }

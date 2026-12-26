@@ -3867,7 +3867,7 @@ class MingSettings(Adw.ApplicationWindow):
         self.update_detail.set_selectable(True)
         full.append(self.update_detail)
         box.append(full)
-        safety = text("更新完成后系统会自动重启，请先保存正在编辑的文件。")
+        safety = text("更新后不会自动重启。需要重启时，请先保存工作，再从电源菜单操作。")
         safety.set_visible(False)
         box.append(safety)
 
@@ -3889,6 +3889,13 @@ class MingSettings(Adw.ApplicationWindow):
         source.set_valign(Gtk.Align.CENTER)
         source_row.append(source)
         options.append(source_row)
+        if os.access("/usr/local/bin/ming-updates", os.X_OK):
+            center = row("folder-download-symbolic", "应用更新与提醒", "单独更新应用，管理定时检查和桌面通知。")
+            open_center = Gtk.Button(label="打开更新中心", valign=Gtk.Align.CENTER)
+            open_center.connect("clicked", lambda *_: self.launch_first_available(
+                [["/usr/local/bin/ming-updates"]], "无法打开更新中心。"))
+            center.append(open_center)
+            options.append(center)
         options.append(Gtk.Separator())
         options.append(row("security-high-symbolic", "更新验证",
                            "安装前会检查更新签名和版本。需要备份时，请按提示连接备份盘。"))
@@ -4147,9 +4154,9 @@ class MingSettings(Adw.ApplicationWindow):
         self.update_action_button.set_sensitive(True)
         if action == "reboot":
             self.update_action_state = "reboot"
-            self.update_action_button.set_label("正在自动重启")
+            self.update_action_button.set_label("等待重启")
             self.update_action_button.set_sensitive(False)
-            self.update_status.set_label("新版本 %s 已准备完成，系统将自动重启并继续安装。%s" % (version or "", source_label))
+            self.update_status.set_label("新版本 %s 已准备完成，请保存工作并从电源菜单重启。%s" % (version or "", source_label))
             return
         if action == "blocked":
             self.update_action_state = "check"
@@ -4184,6 +4191,7 @@ class MingSettings(Adw.ApplicationWindow):
                         "发现新版本，但还不能安全开始 major OTA。" + source_label)
                     return
             self.update_action_state = "apply"
+            self.update_pending_type = update_type
             self.update_action_button.set_label("立即更新")
             self.update_status.set_label("发现新版本：Ming OS %s%s" % (version or "未知", source_label))
             if update_type != "major":
@@ -4237,7 +4245,9 @@ class MingSettings(Adw.ApplicationWindow):
             self.update_status.set_label("检查完成，正在读取结果…")
             self.refresh_update_status()
 
-        run_async(["ming-update", "check"], on_line=line, on_done=done)
+        command = (["/usr/local/bin/ming-updates", "--check"]
+                   if os.access("/usr/local/bin/ming-updates", os.X_OK) else ["ming-update", "check"])
+        run_async(command, on_line=line, on_done=done)
 
     def on_update_apply(self):
         if not self.update_manifest_path or not self.update_manifest_sha256:
@@ -4249,7 +4259,7 @@ class MingSettings(Adw.ApplicationWindow):
         self.update_bar.set_visible(True)
         self.update_bar.set_fraction(0.1)
         self.update_bar.set_text("正在更新…")
-        self.update_status.set_label("正在自动选择更新方式并执行；完成后会自动重启…")
+        self.update_status.set_label("正在验证并准备更新，不会自动重启。")
         self.update_last_error = ""
         self.update_last_output = ""
 
@@ -4267,9 +4277,15 @@ class MingSettings(Adw.ApplicationWindow):
             self.update_bar.set_fraction(1.0)
             if rc == 0:
                 self.update_bar.set_text("完成")
-                self.update_action_state = "reboot"
-                self.update_action_button.set_label("正在自动重启")
-                self.update_status.set_label("更新操作已完成，系统正在自动重启…")
+                reboot = (getattr(self, "update_pending_type", "") == "major"
+                          or os.path.exists("/run/reboot-required"))
+                self.update_action_state = "reboot" if reboot else "check"
+                self.update_action_button.set_sensitive(not reboot)
+                self.update_action_button.set_label("等待重启" if reboot else "检查更新")
+                self.update_status.set_label("已准备好更新。请先保存工作，然后从电源菜单重启。"
+                                             if reboot else "更新已完成。")
+                if os.access("/usr/local/bin/ming-updates", os.X_OK):
+                    run_async(["/usr/local/bin/ming-updates", "--conclude"])
             else:
                 self.update_bar.set_text("失败")
                 detail = self.update_last_error or self.update_last_output or "更新程序没有返回可用的失败原因。"
@@ -4280,7 +4296,6 @@ class MingSettings(Adw.ApplicationWindow):
             "pkexec", "ming-update", "apply",
             "--manifest", self.update_manifest_path,
             "--sha256", self.update_manifest_sha256,
-            "--restart-after-stage",
         ], on_line=line, on_done=done)
 
     # ---- 5. 显示与无障碍（真实 xrandr 模式 + 独立界面大小） ----

@@ -274,6 +274,11 @@ def main(argv=None):
         print(json.dumps(outcome, ensure_ascii=False, sort_keys=True))
         return 0
 
+    # On Ming 27 hand the one scheduler role to the shared update inbox.
+    # Retain the developer dry-run and the legacy CLI only for other installations.
+    center = "/usr/local/bin/ming-updates"
+    if not args.dry_run and not args.metered and os.access(center, os.X_OK):
+        os.execv(center, [center, "--watch"])
     _log("starting (interval=%ds, dry_run=%s)" % (args.interval_seconds, args.dry_run))
     while True:
         try:

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=更新中心
+Comment=查看应用与系统更新
+Exec=/usr/local/bin/ming-updates
+Icon=system-software-update
+Categories=System;Settings;
+Terminal=false

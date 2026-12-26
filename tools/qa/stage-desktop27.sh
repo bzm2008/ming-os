@@ -25,6 +25,16 @@ done
 for module in ming-ui-tokens ming-storage27 ming-files-model ming-store-core ming-device-control ming_sca_settings ming_argparse; do
     install -m644 "assets/$module.py" "$lib/"
 done
+install -d "$lib/ming-calculator" "$lib/ming-search" "$lib/ming-updates"
+install -m644 apps/ming-calculator/calculator.py "$lib/ming-calculator/"
+install -m644 apps/ming-search/*.py apps/ming-search/*.css "$lib/ming-search/"
+install -m755 apps/ming-search/main.py "$lib/ming-search/"
+install -m644 apps/ming-updates/*.py "$lib/ming-updates/"
+install -m755 apps/ming-updates/main.py "$lib/ming-updates/"
+ln -s ../lib/ming-os/ming-search/main.py "$bin/ming-search"
+ln -s ../lib/ming-os/ming-updates/main.py "$bin/ming-updates"
+install -m644 apps/ming-updates/ming-updates.desktop "$apps/"
+install -Dm755 apps/ming-updates/ming-app-update "$root/usr/local/sbin/ming-app-update"
 install -m755 assets/ming-settings-backend.py "$lib/ming-settings-backend"
 install -m644 assets/ming_argparse.py "$bin/"
 install -m644 assets/ming-ui-tokens.py "$bin/"

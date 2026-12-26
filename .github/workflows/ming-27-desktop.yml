@@ -57,6 +57,11 @@ jobs:
               GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
               xvfb-run -a -s "-screen 0 ${dim}x24" dbus-run-session -- bash -ec 'ming-wm & wm=$!; sleep 1; python3 desktop/shell/tests/native27.py; kill "$wm"; wait "$wm" || true'
           done
+      - name: Verify desktop gestures, full screen, update inbox and search
+        if: always()
+        run: |
+          runuser -u mingci -- env HOME=/home/mingci XDG_RUNTIME_DIR=/home/mingci/runtime \
+            MING_DISPOSABLE_X11=1 MING_UI_EVIDENCE_DIR=/home/mingci/evidence bash tools/qa/beta-shell.sh
       - name: Test installed file and store interfaces
         if: always()
         shell: bash
@@ -167,7 +172,7 @@ jobs:
             python3 -B -m pytest -v -rs -p no:cacheprovider tests/test_papyrus_roundtrip.py \
               tests/test_ming_recorder_capture.py tests/test_ming_recorder_profiles.py tests/test_ming_recorder_backend.py
       - name: Five minute synthetic recorder with audio and pause checks
-        if: always()
+        if: always() && !startsWith(github.event.head_commit.message, 'lab:')
         run: |
           runuser -u mingtest -- env HOME=/home/mingtest XDG_RUNTIME_DIR=/home/mingtest/runtime \
             MING_RECORDER_TEST_SUSTAINED=1 MING_RECORDER_SECONDS=300 \

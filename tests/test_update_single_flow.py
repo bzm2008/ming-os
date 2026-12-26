@@ -88,11 +88,11 @@ class UpdateSingleFlowContractTests(unittest.TestCase):
         self.assertIn("升级准备", update)
         self.assertIn("连接备份盘后重新检查", update)
 
-    def test_settings_one_click_apply_requests_restart_after_a_successful_stage(self):
+    def test_settings_install_never_requests_unattended_restart(self):
         apply = method_block(self.settings, "    def on_update_apply(self):", "    # ---- 5. 显示与无障碍")
 
-        self.assertIn('"--restart-after-stage"', apply)
-        self.assertIn("完成后会自动重启", apply)
+        self.assertNotIn('"--restart-after-stage"', apply)
+        self.assertIn("不会自动重启", apply)
 
     def test_cli_exposes_machine_readable_status_and_a_single_type_aware_apply(self):
         self.assertIn("show_status_json()", self.ota)
