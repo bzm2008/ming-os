@@ -63,6 +63,8 @@ def exercise(vm,secret):
     identity(vm)
     cpu,display,sse,avx,avx2=MODELS[vm.compat_check]
     desktop_checks(vm,'compat-')
+    from input_gui import pinyin
+    pinyin(vm)
     normal_power(vm,'shutdown')
     stage(vm)
     vm.boot('compat-hardware')
@@ -90,11 +92,13 @@ def exercise(vm,secret):
     with appliance(vm,True) as (g,_):
         require(g.is_file(RESULT) and not g.is_symlink(RESULT) and g.filesize(RESULT)<2048,'unexpected record')
         row=json.loads(g.read_file(RESULT))
-    require(set(row)<=set('phase cores sse2 ssse3 sse4_1 sse4_2 avx avx2 private_dhcp cairo render_node drm compat mesa_software ime frames_lower_bound browser_signal elapsed_ms'.split())
+    require(set(row)<=set('phase cores sse2 ssse3 sse4_1 sse4_2 avx avx2 private_dhcp default_route netdev detached cairo render_node drm compat mesa_software frames_lower_bound browser_signal elapsed_ms fault_line fault_code'.split())
             and all(type(v) in (bool,int) for k,v in row.items() if k!='phase')
-            and row.get('phase') in 'session cpu network graphics ime synthetic_media firefox done'.split(),'unexpected probe data')
+            and row.get('phase') in 'session cpu network graphics synthetic_media firefox done'.split(),'unexpected probe data')
+    row['ime']=json.loads((vm.out/'input-proof.json').read_bytes()).get('converted')=='网络'
     row.update(cpu_profile=cpu,adapter=display,display=list(size),private_network=True,first_boot_std=True)
     (vm.out/'compat.json').write_text(json.dumps(row,indent=2))
+    print('Profile measurements',row,flush=True)
     require(row['phase']=='done' and row['cores']==2 and row['sse2']
             and (row['sse4_2'],row['avx'],row['avx2'])==(sse,avx,avx2),'wrong CPU capabilities or phase')
     require(row.get('private_dhcp') and row['ime'] and row['browser_signal']==0

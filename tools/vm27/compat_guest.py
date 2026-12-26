@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import traceback
 import time
 
 HOME=Path('/home/mingtester')
@@ -44,7 +45,7 @@ def private_desktop():
 
 
 def output(*args,timeout=10):
-    return subprocess.check_output(args,timeout=timeout,text=True,stderr=subprocess.DEVNULL,env={**os.environ,'LC_ALL':'C'})
+    return subprocess.check_output(args,timeout=timeout,text=True,errors='replace',stderr=subprocess.DEVNULL,env={**os.environ,'LC_ALL':'C.UTF-8'})
 
 
 def sample(result):
@@ -55,8 +56,12 @@ def sample(result):
     for item in ('sse2','ssse3','sse4_1','sse4_2','avx','avx2'):
         result[item]=all(item in row for row in flags)
     result['phase']='network'
+    # A restricted slirp network can issue a DHCP lease without a usable gateway.
+    result['netdev']=len(list(Path('/sys/class/net').iterdir()))-1
     for _ in range(25):
-        if '10.0.2.' in output('ip','-4','address') and 'default via 10.0.2.2' in output('ip','-4','route'):
+        addresses=output('ip','-4','address')
+        result['default_route']='default via 10.0.2.2' in output('ip','-4','route')
+        if re.search(r'inet 10\.0\.2\.[0-9]+/24 ',addresses) and '10.0.2.0/24' in output('ip','-4','route'):
             result['private_dhcp']=True
             break
         time.sleep(.5)
@@ -70,8 +75,6 @@ def sample(result):
         result['mesa_software']='llvmpipe' in glx or 'softpipe' in glx
     except (OSError,subprocess.SubprocessError):
         result['mesa_software']=False
-    result['phase']='ime'
-    result['ime']=output('fcitx5-remote').strip() in ('1','2')
     result['phase']='synthetic_media'
     with tempfile.TemporaryDirectory(prefix='compat-',dir='/tmp') as tmp:
         page=Path(tmp,'demo.html')
@@ -89,8 +92,11 @@ def sample(result):
             started=time.monotonic()
             seen=0
             while time.monotonic()-started<65 and child.poll() is None:
-                titles=output('wmctrl','-l')
-                found=re.search(r'MING720P-(\d+)-OK',titles)
+                # The first window need not exist immediately. Ask X11 only
+                # about our own synthetic title, without listing the desktop.
+                probe=subprocess.run(['xdotool','search','--onlyvisible','--name','MING720P-[0-9]+-OK',
+                                      'getwindowname','%@'],capture_output=True,timeout=6)
+                found=re.search(rb'MING720P-(\d+)-OK',probe.stdout)
                 if found:
                     seen=max(seen,int(found.group(1)))
                 if seen>=60:
@@ -123,6 +129,9 @@ if __name__=='__main__' and private_desktop():
     try:
         time.sleep(8)
         sample(result)
-    except Exception:
+    except Exception as exc:
+        own=[frame.lineno for frame in traceback.extract_tb(exc.__traceback__) if frame.filename==__file__]
+        result['fault_line']=own[-1] if own else -1
+        result['fault_code']=int(getattr(exc,'returncode',None) or getattr(exc,'errno',None) or 0)
         if not OUT.exists():
             write(result)
