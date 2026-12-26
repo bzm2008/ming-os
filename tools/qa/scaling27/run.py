@@ -43,7 +43,7 @@ def launch(screen, percent, lane):
             (case / name).mkdir(mode=0o700)
             env[key] = str(case / name)
         try:
-            command = ["xvfb-run", "-a", "-s", f"-screen 0 {screen}x24 -dpi 96 -nolisten tcp",
+            command = ["xvfb-run", "-a", "-s", f"-screen 0 {screen}x24 -dpi 96 -nolisten tcp -noreset",
                        "dbus-run-session", "--", "/usr/bin/python3", "-IB", str(HERE / "probe.py"),
                        screen, str(percent), lane]
             result = subprocess.run(command, env=env, timeout=45, check=False)
@@ -82,7 +82,7 @@ def compare(row, reference, percent):
             "unmatched": [key for key in names if key not in matched]}
 
 
-def summarize(runs, dual):
+def summarize(runs, dual, live):
     failures, rows = [], []
     for lane in LANES:
         for screen in SCREENS:
@@ -116,6 +116,14 @@ def summarize(runs, dual):
         failures.append("incomplete matrix")
     if dual.get("error") or any(case["violations"] for case in dual.get("dock", {}).values()):
         failures.append("dual monitor probe failed")
+    changes = live.get("live_changes", [])
+    if live.get("error") or [row["percent"] for row in changes] != [100, 125, 150, 200, 100]:
+        failures.append("missing live changes")
+    for row in changes:
+        if row["violations"]:
+            failures.append("live switch at %d%%" % row["percent"])
+        print("live switch", row["percent"], row.get("larger_labels"), row.get("reflow"),
+              row["violations"], flush=True)
     summary = {
         "format": 1, "backend": "Debian 13 Xvfb / GTK 4 / X11 / Cairo",
         "scope": "Real Ming Shell widgets; synthetic app registry, network, battery and device readings.",
@@ -125,7 +133,7 @@ def summarize(runs, dual):
         "counts": {lane: dict(Counter(row["state"] for row in rows if row["lane"] == lane))
                    for lane in LANES},
         "layout_pass": sum(row["layout"] == "pass" for row in rows),
-        "cases": rows, "dual_display": dual, "failures": failures,
+        "cases": rows, "dual_display": dual, "live": live, "failures": failures,
     }
     (PROOF / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
     print("Measured", summary["counts"], "layout", summary["layout_pass"], "of", len(rows),
@@ -141,7 +149,8 @@ def main():
             for percent in PERCENT:
                 runs[lane, screen, percent] = launch(screen, percent, lane)
     dual = launch("2304x800", 100, "dual")
-    return int(summarize(runs, dual))
+    live = launch("1280x800", 100, "live")
+    return int(summarize(runs, dual, live))
 
 
 if __name__ == "__main__":

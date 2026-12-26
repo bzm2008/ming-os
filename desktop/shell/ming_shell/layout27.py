@@ -1,11 +1,42 @@
 """Ming 27 底栏。所有尺寸均为 GTK 逻辑像素，X11 边界再转换。"""
 
 from dataclasses import dataclass
+import math
+import re
 
 from . import dock_model as model
 
 
 SIZE_MODES = ("auto", "compact", "normal", "large", "custom")
+
+
+def text_factor(value):
+    if type(value) not in (float, int) or not math.isfinite(value):
+        return 1.0
+    return min(2.0, max(1.0, float(value)))
+
+
+def text_styles(css, factor):
+    """Apply only to typography. Do not scale the same px a second time."""
+    factor=text_factor(factor)
+    if factor==1:
+        return css
+    def replace(match):
+        number=int(match.group(1))
+        # The large decorative wallpaper clock is not a reading control.
+        return f"font-size: {number * factor:g}px" if number<50 else match[0]
+    adjusted=re.sub(r"font-size:\s*([0-9]+)px",replace,css)
+    adjusted += (f"\n.ming27 .control27, .ming27 .control27 button {{ font-size: {14*factor:g}px; }}"
+                 f"\n.ming27 .control27 .tile .detail {{ font-size: {12*factor:g}px; }}")
+    if factor>=1.5:
+        adjusted+="""
+.ming27 .control27 .tile { padding: 6px 9px; }
+.ming27 .control27 .meter { padding: 3px 8px; }
+.ming27 .start-footer { padding: 10px 20px; }
+.ming27 .power-actions { padding: 10px 0 16px; }
+.ming27 .power-panel { padding: 22px 24px; }
+"""
+    return adjusted
 
 
 def preferences(options):
@@ -32,6 +63,7 @@ class Layout:
     compact: bool
     minimal: bool
     monitor: tuple
+    text_scale: float = 1.0
 
     @property
     def stride(self):
@@ -73,7 +105,7 @@ class Layout:
 
     @property
     def panel_width(self):
-        return min(536, self.monitor[2] - 2 * self.panel_left)
+        return min(round(536+244*(self.text_scale-1)), self.monitor[2] - 2 * self.panel_left)
 
     @property
     def panel_bottom(self):
@@ -102,7 +134,7 @@ class Layout:
 
     @property
     def center_width(self):
-        return min(372, self.monitor[2] - 2 * self.panel_left)
+        return min(round(372+262*(self.text_scale-1)), self.monitor[2] - 2 * self.panel_left)
 
     def popup_offset(self, anchor, width):
         """anchor 位于状态段内部，弹层左右安全边距以当前显示器为准。"""
@@ -115,9 +147,10 @@ class Layout:
         return [0, 0, 0, (h + self.inset) * scale] + [0] * 6 + [x * scale, end * scale - 1]
 
 
-def layout(monitor, count, options=None):
+def layout(monitor, count, options=None, text_scale=1.0):
     x, y, width, height = monitor
     prefs = preferences(options)
+    text_scale = text_factor(text_scale)
     mode = prefs["size_mode"]
     if mode == "auto":
         mode = "compact" if width < 1160 or height < 680 else "normal"
@@ -133,6 +166,11 @@ def layout(monitor, count, options=None):
         edge, inset, h, left, right, gap = 20, 16, icon + 24, 176, 268, 12
     else:
         edge, inset, h, left, right, gap = 20, 16, icon + 22, 160, 252, 12
+    if not minimal and text_scale>1:
+        # Keep ten default icons at 1024 as long as their 44 px hit
+        # areas still fit. Small layouts recover the space from the gaps.
+        spare = max(0,width - left - right - 4*edge - 26 - 10*(icon+gap))
+        right += min(round((text_scale-1)*42),spare)
     lo = edge + left + edge
     hi = width - edge - right - edge
     # 两端留白和分隔线。中心区先居中，必要时向左平移让出状态栏。
@@ -143,7 +181,7 @@ def layout(monitor, count, options=None):
     bottom = y + height - h - inset
     return Layout((x + edge, bottom, left, h), (x + start, bottom, middle, h),
                   (x + width - edge - right, bottom, right, h),
-                  icon, gap, capacity, inset, compact, minimal, monitor)
+                  icon, gap, capacity, inset, compact, minimal, monitor, text_scale)
 
 
 def fold(items, capacity):

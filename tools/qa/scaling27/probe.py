@@ -29,7 +29,7 @@ def check_session():
 
 
 def command(*args):
-    return subprocess.check_output([str(s) for s in args], timeout=8, text=True).strip()
+    return subprocess.check_output([str(s) for s in args], timeout=8, universal_newlines=True).strip()
 
 
 def dual_setup():
@@ -38,7 +38,8 @@ def dual_setup():
     for name, shape, output in (("LEFT", "1024/271x768/203+0+0", "screen"),
                                 ("RIGHT", "1280/339x800/212+1024+0", "none")):
         proc = subprocess.run(["xrandr", "--setmonitor", name, shape, output],
-                              text=True, capture_output=True, timeout=5)
+                              universal_newlines=True, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, timeout=5)
         result.append({"monitor": name, "code": proc.returncode, "diagnostic": proc.stderr[:300]})
     return {"requests": result, "randr": command("xrandr", "--listmonitors")}
 
@@ -183,6 +184,17 @@ def check_menu(row, bar, menu, shot):
     check(row, len(menu._rows) == 60, "fixture registry incomplete")
     adj = menu.viewport.get_vadjustment()
     before = adj.get_value()
+    keys_seen = []
+
+    def observe(_controller, key, *_):
+        if key in (Gdk.KEY_End, Gdk.KEY_Home):
+            keys_seen.append({"name": Gdk.keyval_name(key), "keysym": key})
+        return False
+
+    observer = Gtk.EventControllerKey()
+    observer.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    observer.connect("key-pressed", observe)
+    menu.window.add_controller(observer)
     command("xdotool", "key", "End")
     pump()
     last = rect(menu._rows[-1], menu.window)
@@ -201,6 +213,11 @@ def check_menu(row, bar, menu, shot):
     shot("scroll")
     command("xdotool", "key", "Home")
     pump(140)
+    menu.window.remove_controller(observer)
+    row["scroll"].update(keys=keys_seen, after_home=adj.get_value(),
+                         first_row=rect(menu._rows[0], menu.window), home_selected=menu.selected_index)
+    check(row, [key["keysym"] for key in keys_seen] == [Gdk.KEY_End, Gdk.KEY_Home],
+          "real End/Home key events did not reach GTK")
     check(row, menu.selected_index == 0 and contains(viewport, rect(menu._rows[0], menu.window), -1),
           "first app cannot be reached after scrolling")
     command("xdotool", "key", "Escape")
@@ -262,6 +279,77 @@ def check_center(row, bar, shot):
     pump(160)
 
 
+def check_live(bar, menu, info):
+    """Keep the same mapped launcher and query throughout an external settings round trip."""
+    sequence = info["live_changes"] = []
+    schema, key = "org.gnome.desktop.interface", "text-scaling-factor"
+    observer = Gio.Settings.new(schema)
+    pump(250)
+    command("xdotool", "mousemove", *bar.plan.start, "click", 1, "mousemove", 2, 2)
+    pump(300)
+    if not menu.visible:
+        raise RuntimeError("live switch could not open launcher")
+    command("xdotool", "type", "Papyrus")
+    pump()
+    xid = menu.window.ming_xid
+    for i, percent in enumerate((100, 125, 150, 200, 100)):
+        row = {"mode": "normal", "percent": percent, "fonts": {}, "violations": [], "screenshots": {}}
+        sequence.append(row)
+        if i:
+            command("gsettings", "set", schema, key, str(percent / 100))
+            # The private keyfile backend sends an asynchronous change notification.
+            for _ in range(20):
+                pump(100)
+                if observer.get_double(key) == percent / 100:
+                    break
+            pump(400)
+        row["external_readback"] = float(command("gsettings", "get", schema, key))
+        row["process_readback"] = observer.get_double(key)
+        check(row, row["external_readback"] == row["process_readback"] == percent / 100,
+              "live GSettings readback mismatch")
+        check(row, menu.visible and menu.window.get_mapped() and menu.window.ming_xid == xid,
+              "launcher was closed or replaced by a settings change")
+        check(row, menu.query == "Papyrus" and len(menu.apps) == 1, "live query lost")
+        check(row, menu.window.get_focus() in (menu.search_entry, menu.search_entry.get_delegate())
+              and int(command("xdotool", "getwindowfocus", "-f")) == xid, "live focus lost")
+        check_dock(row, bar)
+        first = menu._rows[0]
+        title = first.get_child().get_last_child()
+        sample(row, "start_heading", menu.app_heading)
+        sample(row, "start_search", menu.search_entry.get_delegate())
+        sample(row, "start_app", title)
+        check_label(row, "live app title", title)
+        panel = rect(menu.panel, menu.window)
+        search = rect(menu.search_entry, menu.window)
+        view = rect(menu.viewport, menu.window)
+        footer = rect(menu.footer, menu.window)
+        row["geometry"] = dict(panel=panel, search=search, viewport=view, footer=footer,
+                               heading=rect(menu.app_heading, menu.window), title=rect(title, menu.window),
+                               first_row=rect(first, menu.window))
+        monitor = (0, 0, *bar.monitor[2:])
+        check(row, contains(monitor, panel, 12) and contains(panel, search, 20)
+              and contains(view, row["geometry"]["first_row"], -1) and contains(panel, footer)
+              and view[1] + view[3] <= footer[1] and search[1] + search[3] + 6 <= view[1]
+              and panel[1] + panel[3] + 10 <= bar.plan.left[1] - bar.monitor[1], "live layout clipped")
+        if i:
+            start = sequence[0]
+            names = ("start_heading", "start_search", "start_app")
+            row["larger_labels"] = [name for name in names if
+                row["fonts"][name]["sample_px"][1] > start["fonts"][name]["sample_px"][1]]
+            row["reflow"] = row["geometry"] != start["geometry"]
+            if percent != 100:
+                check(row, bool(row["larger_labels"]), "larger text was not measured in the open menu")
+                check(row, row["reflow"], "no live reallocation of the open menu")
+            else:
+                check(row, all(row["fonts"][name]["sample_px"] == start["fonts"][name]["sample_px"]
+                               for name in names), "return to baseline font failed")
+                check(row, not row["reflow"], "return to baseline geometry failed")
+        save_shot(OUTPUT, row, f"live-{i}-{percent}")
+    command("xdotool", "key", "Escape")
+    pump(180)
+    check(sequence[-1], not menu.visible, "Escape failed after live changes")
+
+
 def exercise(root, info):
     from ming_shell import notify_model, status_model, launcher_model, taskbar27
     from ming_shell.menus27 import StartMenu
@@ -275,7 +363,7 @@ def exercise(root, info):
     app.apply_show_launcher = lambda: app.launcher.show()
     app.apply_show_desktop = lambda: False
     config = {"appearance": {"wallpaper": str(root / "desktop/design/wallpapers/terrace.png")},
-              "dock": {"size_mode": "compact"}}
+              "dock": {"size_mode": "normal" if info["lane"] == "live" else "compact"}}
     settings = Gtk.Settings.get_default()
     if info["lane"] == "gtk-font":
         # This is an explicit intra-process control, never a system preference test.
@@ -306,7 +394,9 @@ def exercise(root, info):
             info["gtk_scale"] = bar.window.get_scale_factor()
             if info["gtk_scale"] != 1:
                 raise RuntimeError("unexpected integral window scaling")
-            for mode in ("compact", "normal"):
+            if info["lane"] == "live":
+                check_live(bar, menu, info)
+            for mode in (() if info["lane"] == "live" else ("compact", "normal")):
                 bar.apply_preferences({**config, "dock": {"size_mode": mode}})
                 pump(220)
                 row = info["dock"][mode] = {"mode": mode, "fonts": {}, "screenshots": {}, "violations": []}
@@ -336,11 +426,11 @@ def exercise(root, info):
 
 
 def main():
-    global Gtk, GLib, Gio, x11, OUTPUT
+    global Gdk, Gtk, GLib, Gio, x11, OUTPUT
     check_session()
     screen, requested, lane = sys.argv[1:]
     identifier = f"{screen}-{lane}-{requested}"
-    if not re.fullmatch(r"\d+x\d+-(system|gtk-font|dual)-(100|125|150|200)", identifier):
+    if not re.fullmatch(r"\d+x\d+-(system|gtk-font|dual|live)-(100|125|150|200)", identifier):
         raise SystemExit("invalid matrix request")
     if identifier != os.environ["MING_SCALE_CASE"]:
         raise SystemExit("case mismatch")

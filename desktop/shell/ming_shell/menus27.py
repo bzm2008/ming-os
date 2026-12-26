@@ -307,7 +307,8 @@ class StartMenu(launcher.Launcher):
                     for widget in (self.search_area, self.footer))
         height = min(416, self.owner.monitor[3] - bottom - fixed - 22)
         self.viewport.set_min_content_height(max(56, height))
-        columns = max(2, min(5, (width - 46) // 94))
+        cell = round(94 * plan.text_scale)
+        columns = max(2, min(5, (width - 46) // cell))
         self.flow.set_min_children_per_line(1)
         self.flow.set_max_children_per_line(columns)
         self.flow.set_min_children_per_line(columns)
@@ -607,8 +608,10 @@ class PowerPanel:
         bind_dismiss(self.window, panel, self.close)
         panel.append(avatar(62))
         panel.append(text("电源与会话", "power-title"))
-        reminder = text(user_name() + "，注销、重启或关机前，请先保存正在编辑的文件。",
-                        "power-hint", ellipsize=3)
+        hint = user_name() + "，注销、重启或关机前，请先保存正在编辑的文件。"
+        if os.path.isfile("/run/systemd/sleep.conf.d/30-ming-virtual-standby.conf"):
+            hint = "请先保存文件。睡眠后可轻按虚拟机的电源键唤醒。"
+        reminder = text(hint, "power-hint", ellipsize=3)
         reminder.set_max_width_chars(42)
         panel.append(reminder)
         actions = Gtk.Box(homogeneous=True)

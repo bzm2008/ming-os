@@ -263,6 +263,9 @@ class EnergyPage:
         box.append(self.batteries)
         self.batteries.set_visible(False)
         other = Adw.PreferencesGroup(title="其他选项")
+        if Path("/run/systemd/sleep.conf.d/30-ming-virtual-standby.conf").is_file():
+            other.add(Adw.ActionRow(title="虚拟机待机",
+                subtitle="已为当前虚拟机选择兼容待机。唤醒时请在虚拟机管理器中轻按电源键，避免强制断电。"))
         row = Adw.ActionRow(title="合上笔记本盖子", subtitle="在高级设置中查看和调整合盖行为。")
         lid = Gtk.Button(label="高级设置", valign=Gtk.Align.CENTER)
         lid.connect("clicked", lambda *_: window.navigate_to_page("高级设置"))

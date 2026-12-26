@@ -164,7 +164,8 @@ class Status(panel.TopBar):
             self.history.unparent()
             self.history.set_parent(anchor)
         self.divider.set_visible(not plan.minimal)
-        self._date_label.set_visible(not plan.compact)
+        self._date_label.set_visible(not plan.compact and plan.text_scale<1.25)
+        self._refresh_clock()
         self._volume_button.set_visible(not plan.minimal)
         self._battery_button.set_visible(not plan.minimal and
                                          bool(self._snapshot and self._snapshot.battery.visible))
@@ -866,6 +867,10 @@ class Status(panel.TopBar):
         self._last_text = text
         self._clock_label.set_text((text + " " + marker).strip())
         self._date_label.set_text("%d月%d日" % (now.tm_mon, now.tm_mday) if date else "")
+        if date and not self._date_label.get_visible():
+            self.clock_button.set_tooltip_text("%d月%d日 · 控制中心" % (now.tm_mon, now.tm_mday))
+        else:
+            self.clock_button.set_tooltip_text("控制中心")
         if self.owner.desktop:
             self.owner.desktop.tick(now)
         return True
@@ -894,7 +899,15 @@ class Taskbar(dock.Dock):
     def __init__(self, app, theme, settings):
         self.monitor = dock.monitor_geometry()
         self.preferences = layout27.preferences(settings.get("dock"))
-        self.plan = layout27.layout(self.monitor, 1, self.preferences)
+        self._text_settings = None
+        self._text_listener = None
+        self._text_pending = None
+        source = Gio.SettingsSchemaSource.get_default()
+        schema = source.lookup("org.gnome.desktop.interface", True) if source else None
+        if schema and schema.has_key("text-scaling-factor"):
+            self._text_settings = Gio.Settings.new_full(schema, None, None)
+        self.text_factor = self._read_text_factor()
+        self.plan = layout27.layout(self.monitor, 1, self.preferences, self.text_factor)
         self.night = night_mode(settings)
         self.reduced = shell_model.desktop_effects(settings)[1]
         self.desktop = None
@@ -931,14 +944,37 @@ class Taskbar(dock.Dock):
         self.status = Status(self, settings)
         self.surfaces = (self.left, self.window, self.status.window)
         self.status.watch_updates()
+        if self._text_settings is not None:
+            self._text_listener = self._text_settings.connect(
+                "changed::text-scaling-factor", self._queue_text_refresh)
         for surface in self.surfaces:
             keys = Gtk.EventControllerKey()
             keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
             keys.connect("key-pressed", self._overlay_key)
             surface.add_controller(keys)
 
+    def _read_text_factor(self):
+        try:
+            if self._text_settings is not None:
+                return layout27.text_factor(self._text_settings.get_double("text-scaling-factor"))
+        except (TypeError, ValueError, GLib.Error):
+            pass
+        return 1.0
+
+    def _queue_text_refresh(self, *_):
+        if not self._text_pending:
+            self._text_pending = GLib.idle_add(self._reload_text)
+
+    def _reload_text(self):
+        self._text_pending = None
+        requested = self._read_text_factor()
+        if self.text_factor != requested:
+            self.text_factor = requested
+            self._reflow()
+        return False
+
     def _apply_tokens(self):
-        css = (ART / "shell.css").read_text()
+        css = layout27.text_styles((ART / "shell.css").read_text(), self.text_factor)
         rgb = "31,60,56" if self.night else "239,250,245"
         css += "\n.ming27 .glass { background: rgba(%s, %.2f); border-radius: %dpx; }" % (
             rgb, self.preferences["opacity"] / 100, min(34, self.plan.left[3] // 2))
@@ -1061,7 +1097,7 @@ class Taskbar(dock.Dock):
         return self.plan.icon
 
     def _render(self, items):
-        self.plan = layout27.layout(self.monitor, len(items), self.preferences)
+        self.plan = layout27.layout(self.monitor, len(items), self.preferences, self.text_factor)
         self._items = layout27.fold(items, self.plan.capacity)
         overflow = getattr(self, "_overflow_popover", None)
         if overflow:
@@ -1271,6 +1307,12 @@ class Taskbar(dock.Dock):
         return True
 
     def stop(self):
+        if self._text_listener is not None:
+            self._text_settings.disconnect(self._text_listener)
+            self._text_listener = None
+        if self._text_pending:
+            GLib.source_remove(self._text_pending)
+            self._text_pending = None
         self._end_fullscreen()
         if self._timer:
             GLib.source_remove(self._timer)

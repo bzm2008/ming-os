@@ -154,6 +154,9 @@ def resume(folder, receipt, filename, firmware):
     require([s['stage'] for s in stages]==order and
             all(a['elapsed_ms']<b['elapsed_ms'] for a,b in zip(stages,stages[1:])), 'incomplete sleep')
     by={s['stage']:s for s in stages}
+    require(by['installed']['firmware']==firmware and by['installed']['kernel_diagnostics'] is False
+            and by['installed']['chipset']==('pc' if firmware=='bios' else 'q35'),
+            'diagnostic or mismatched guest')
     require(by['suspended']['qmp']==by['wake-request']['qmp']=='suspended'
             and by['installed']['qmp']==by['sleep-request']['qmp']==by['awake']['qmp']=='running'
             and by['wake-request']['elapsed_ms']-by['suspended']['elapsed_ms']>=1990
@@ -162,6 +165,29 @@ def resume(folder, receipt, filename, firmware):
     for name in ('before','locked','ready','restored','responsive'):
         picture(folder/('resume-'+name+'.png'))
     return {'stages':stages,'shutdown':clean_shutdown(folder)}
+
+
+def standby(folder, receipt, filename):
+    identity(folder,receipt)
+    boot(folder,'live','bios',4096,filename)
+    boot(folder,'installed','bios',4096)
+    states=read(folder/'resume-stages.json')
+    expected=['installed','settings-open','sleep-request','kernel-pre','wake-input','kernel-post',
+              'locked','unlock-once','restored','responsive','shutdown-start','guest-shutdown']
+    require([s['stage'] for s in states]==expected and states[0]['chipset']=='q35'
+            and not states[0]['kernel_diagnostics'] and states[3]['selected'] is True
+            and states[4]['method']=='power' and states[4]['vm_state']=='running'
+            and states[4]['elapsed_ms']-states[3]['elapsed_ms']>=6900
+            and all(a['elapsed_ms']<b['elapsed_ms'] for a,b in zip(states,states[1:]))
+            and states[8]['content_delta']<1.5 and states[9]['content_delta']>2,
+            'Q35 standby timeline')
+    check=read(folder/'resume-idle.json')
+    require(check['profile']=='installed' and check['successes']==1 and check['failures']==0
+            and all(check[k] is True for k in ('supported','entry','exit'))
+            and 6.5<=check['elapsed_s']<=45, 'Q35 kernel counters')
+    for name in ('before','locked','ready','restored','responsive'):
+        picture(folder/('resume-'+name+'.png'))
+    return dict(kernel=check,stages=states,shutdown=clean_shutdown(folder))
 
 
 def endurance(folder, receipt, filename, mode):
@@ -219,6 +245,7 @@ def review(path,iso):
     result['profiles']={p:compat(cases/'compat'/p,receipt,name,p) for p in PROFILES}
     result['recovery']={f:graphics(cases/'graphics'/f,receipt,name,f) for f in ('bios','uefi')}
     result['resume']={f:resume(cases/'resume'/f,receipt,name,f) for f in ('bios','uefi')}
+    result['standby_q35']=standby(cases/'idle',receipt,name)
     result['endurance']={k:endurance(cases/k,receipt,name,k) for k in ('limited','hour')}
     return result
 
