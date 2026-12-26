@@ -66,6 +66,9 @@ class VM:
                 '-device','qemu-xhci','-device','usb-tablet','-qmp',f'unix:{self.monitor},server=on,wait=off',
                 '-drive',f'file={self.disk},if=virtio,format=qcow2',
                 '-serial',f'file:{self.work}/{name}.serial',*self.flags]
+        if getattr(self,"compat_check",False):
+            from compat_probe import configure
+            configure(self,name,args)
         if player:
             args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQAPlayer',
                          '-audiodev','none,id=silent','-device','intel-hda','-device','hda-output,audiodev=silent'])
@@ -128,7 +131,7 @@ class VM:
         if sorted(d['drv'] for d in disks)!= (['qcow2','raw'] if iso else ['qcow2']+['raw']*extra):
             raise RuntimeError('unexpected virtual media')
         (self.out/f'{name}-media.json').write_text(json.dumps({
-            'phase':name,'firmware':self.firmware,'memory_mib':self.memory,'network':'restricted' if update else ('user-nat' if net else 'none'),
+            'phase':name,'firmware':self.firmware,'memory_mib':self.memory,'network':'restricted' if update or name=='compat-hardware' else ('user-nat' if net else 'none'),
             'drives':[{'name':Path(d['file']).name,'type':d['drv'],'readonly':d['ro']} for d in disks]},indent=2))
 
     def alive(self):
@@ -405,6 +408,10 @@ def cold_boot(vm,secret,cycles):
     vm.sock.close()
     vm.boot('installed')
     signin(vm,secret,True)
+    if vm.compat_check:
+        from compat_probe import exercise as compatibility
+        compatibility(vm,secret)
+        return
     if vm.performance_check:
         from performance_beta2 import exercise as performance
         performance(vm,secret)
@@ -587,6 +594,7 @@ def main():
     specialized.add_argument('--update-check', action='store_true')
     specialized.add_argument('--wifi-check', action='store_true')
     specialized.add_argument('--interaction-check', action='store_true')
+    specialized.add_argument('--compat-check',choices=('core2','westmere','sandy','haswell'))
     specialized.add_argument('--controls-check',action='store_true')
     specialized.add_argument('--performance-check',choices=('short','hour'))
     specialized.add_argument('--player-check', choices=('cctv1','cctv13'))
@@ -601,6 +609,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='ming27-',dir='/tmp') as tmp:
         vm=VM(Path(tmp),out,args.firmware,args.memory)
         vm.performance_check = args.performance_check
+        vm.compat_check = args.compat_check
         vm.controls_check = args.controls_check
         vm.player_check = args.player_check
         vm.input_check = args.input_check

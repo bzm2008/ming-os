@@ -8,13 +8,28 @@ MING_DISPOSABLE_X11=1 MING_UI_EVIDENCE_DIR=/tmp/evidence python3 -B desktop/wm/t
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 SIZE = (1280, 800)
 BARS = {"Ming 开始", "Ming dock", "Ming 状态"}
+
+
+def placement_events(stream, events):
+    """Discard all session output except scoped geometry decisions."""
+    pattern = re.compile(
+        rb"\[ming-wm\] placement (\d{1,10}) "
+        rb"(map|skip|type|class|gtk-id|hints|size-hints|transient|state|strut|partial|area|size|"
+        rb"center|request|move|actual) (-?\d{1,6}) (-?\d{1,6}) (\d{1,6}) (\d{1,6}) (\d{1,10})\n")
+    for line in stream:
+        match = pattern.fullmatch(line)
+        if match and len(events) < 1024:
+            xid, event, *values = match.groups()
+            events.append((int(xid), event.decode('ascii'), *map(int, values)))
 
 
 def exercise():
@@ -150,6 +165,7 @@ def exercise():
             row["transient_for"] = prop(browser, "WM_TRANSIENT_FOR")
             if name in ("windowed", "restored"):
                 row["placement"] = placement_hints(browser, row["workarea"])
+                row["placement_events"] = [event[1:] for event in events if event[0] == browser.id][:64]
             parent = browser.query_tree().parent
             top = browser if parent.id == root.id else parent
             row["top"] = describe(top)
@@ -192,7 +208,10 @@ def exercise():
         helper = root.create_window(0, 0, 1, 1, 0, X.CopyFromParent)
         helper.set_wm_class("ming-test-helper", "MingTestHelper")
         d.sync()
-    session = subprocess.Popen(["ming-session"])
+    events = []
+    session = subprocess.Popen(["ming-session"], stdout=subprocess.PIPE,
+                               env=dict(os.environ, MING_WM_FRAME_STATS="1"))
+    threading.Thread(target=placement_events, args=(session.stdout, events), daemon=True).start()
     try:
         runtime = Path(os.environ["XDG_RUNTIME_DIR"]) / "ming"
         wait("desktop", lambda: (runtime / "session.sock").is_socket()

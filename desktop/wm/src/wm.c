@@ -210,6 +210,7 @@ typedef struct {
      * 放在结构体里而不是逐层传参：decorate_and_map / publish_client_list /
      * handle_* 等深层函数都要问它一次，逐层传参漏一层就是"降级模式里建了 frame"。 */
     bool minimal;
+    bool frame_stats;
     uint32_t fullscreen_refcount;
 } ming_wm_t;
 
@@ -1143,6 +1144,16 @@ static void grab_client_buttons(ming_wm_t *wm, ming_client_t *cl)
 
 static bool client_visible_here(const ming_wm_t *wm, const ming_client_t *cl);
 
+/* QA 白名单：仅固定事件名、XID、几何与数字标志，绝不打印字符串属性。 */
+static void placement_trace(const ming_wm_t *wm, xcb_window_t win, const char *event,
+                            ming_rect_t geom, uint32_t flags)
+{
+    if (!wm->frame_stats) { return; }
+    printf("[ming-wm] placement %u %s %d %d %d %d %u\n", win, event,
+           geom.x, geom.y, geom.w, geom.h, flags);
+    fflush(stdout);
+}
+
 /* 同时检查 WM_CLASS 的 instance/class 和 GTK 应用 ID，避免将系统浮层、
  * 安装器或焦点辅助窗口误认作普通主窗口。 */
 static bool placement_app_name(const unsigned char *data, size_t size)
@@ -1166,9 +1177,13 @@ static bool placement_app_name(const unsigned char *data, size_t size)
 
 /* 只在第一次 MapRequest 上调用。将属性请求一起发出，避免每项一次同步往返。
  * X11 的 (0,0) 可以是明确位置，ICCCM 的 USPosition 和 PPosition 均须保留。 */
-static bool placement_allowed(ming_wm_t *wm, xcb_window_t win)
+static bool placement_allowed(ming_wm_t *wm, ming_client_t *cl)
 {
     enum { TYPE, CLASS, GTK_ID, HINTS, SIZE_HINTS, TRANSIENT, STATE, STRUT, PARTIAL, COUNT };
+    static const char *const reasons[COUNT] = {
+        "type", "class", "gtk-id", "hints", "size-hints", "transient", "state", "strut", "partial"
+    };
+    xcb_window_t win = cl->win;
     const xcb_atom_t *a = wm->atoms.v;
     const xcb_atom_t properties[COUNT] = {
         a[MING_ATOM_NET_WM_WINDOW_TYPE], XCB_ATOM_WM_CLASS, a[MING_ATOM_GTK_APPLICATION_ID],
@@ -1183,6 +1198,7 @@ static bool placement_allowed(ming_wm_t *wm, xcb_window_t win)
     }
     for (int i = 0; i < COUNT; i++) {
         xcb_get_property_reply_t *r = xcb_get_property_reply(wm->c, cookies[i], NULL);
+        bool prior = allowed;
         if (!r || r->bytes_after) {
             allowed = false;
         } else {
@@ -1203,6 +1219,22 @@ static bool placement_allowed(ming_wm_t *wm, xcb_window_t win)
                 allowed = false;
             }
         }
+        if (wm->frame_stats && prior && !allowed) {
+            uint32_t flags = 0;
+            if (r && r->format == 32 && xcb_get_property_value_length(r) >= 4) {
+                const uint32_t *v = xcb_get_property_value(r);
+                if (i == SIZE_HINTS || i == HINTS) { flags = v[0]; }
+                if (i == STATE) {
+                    for (int j = 0; j < xcb_get_property_value_length(r) / 4; j++) {
+                        if (v[j] == a[MING_ATOM_NET_WM_STATE_FULLSCREEN]) { flags |= 1u; }
+                        if (v[j] == a[MING_ATOM_NET_WM_STATE_MAXIMIZED_HORZ]) { flags |= 2u; }
+                        if (v[j] == a[MING_ATOM_NET_WM_STATE_MAXIMIZED_VERT]) { flags |= 4u; }
+                        if (v[j] == a[MING_ATOM_NET_WM_STATE_FOCUSED]) { flags |= 8u; }
+                    }
+                }
+            }
+            placement_trace(wm, win, reasons[i], cl->client_geom, flags);
+        }
         free(r);
     }
     return allowed;
@@ -1211,9 +1243,13 @@ static bool placement_allowed(ming_wm_t *wm, xcb_window_t win)
 static void place_initial_csd(ming_wm_t *wm, ming_client_t *cl)
 {
     if (cl->client_geom.x || cl->client_geom.y || cl->showing_desktop_exempt
-        || cl->desktop != wm->current_desktop || !placement_allowed(wm, cl->win)) {
+        || cl->desktop != wm->current_desktop) {
+        placement_trace(wm, cl->win, "skip", cl->client_geom,
+                        (cl->showing_desktop_exempt ? 1u : 0u)
+                        | (cl->desktop != wm->current_desktop ? 2u : 0u));
         return;
     }
+    if (!placement_allowed(wm, cl)) { return; }
     ming_client_t *active = find_client(wm, wm->active);
     const ming_rect_t *monitor = &wm->monitor;
     if (client_visible_here(wm, active)) {
@@ -1231,10 +1267,14 @@ static void place_initial_csd(ming_wm_t *wm, ming_client_t *cl)
     ming_rect_t screen;
     wm_screen_rect(wm, &screen);
     ming_rect_t area = ming_strut_workarea(&wm->struts, &screen, monitor);
+    placement_trace(wm, cl->win, "area", area, 0);
     if (geometry_center_initial(&cl->client_geom, &area)) {
         uint32_t xy[2] = {(uint32_t)cl->client_geom.x, (uint32_t)cl->client_geom.y};
         xcb_configure_window(wm->c, cl->win, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, xy);
         client_update_monitor(wm, cl);
+        placement_trace(wm, cl->win, "center", cl->client_geom, 0);
+    } else {
+        placement_trace(wm, cl->win, "size", cl->client_geom, 0);
     }
 }
 
@@ -1610,6 +1650,10 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now, bool ic
     }
     cl->client_geom.w = grep->width  > 1 ? grep->width  : 200;
     cl->client_geom.h = grep->height > 1 ? grep->height : 100;
+    if (initial && wm->frame_stats) {
+        ming_rect_t raw = {grep->x, grep->y, grep->width, grep->height};
+        placement_trace(wm, win, "map", raw, grep->border_width);
+    }
     initial = initial && grep->width > 1 && grep->height > 1 && !grep->border_width;
     cl->desktop = wm->new_window_primary ? 0u : wm->current_desktop;
     free(grep);
@@ -3187,6 +3231,10 @@ static void handle_configure_request(ming_wm_t *wm, xcb_configure_request_event_
     uint32_t vals[7];
     uint16_t mask = 0u;
     unsigned n = 0u;
+    if (wm->frame_stats && (!cl || !cl->frame)) {
+        ming_rect_t raw = {ev->x, ev->y, ev->width, ev->height};
+        placement_trace(wm, ev->window, "request", raw, ev->value_mask);
+    }
 
     /* 契约 §4.1 D1（--minimal）：几何照做、叠放一律拒绝。
      * 分诊逻辑在 minimal.c（纯逻辑，可单测）：哪个字段满足、哪个字段拒绝、
@@ -3480,6 +3528,7 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
             if (fl & (1u << 9))  { want.y = (int32_t)ev->data.data32[2]; }
             if (fl & (1u << 10)) { want.w = (int32_t)ev->data.data32[3]; }
             if (fl & (1u << 11)) { want.h = (int32_t)ev->data.data32[4]; }
+            placement_trace(wm, cl->win, "move", want, fl);
             /* A later fullscreen restore uses this geometry, so the
              * server and the cached client rect must move together. */
             if (want.w < 1 || want.h < 1 || want.w > UINT16_MAX || want.h > UINT16_MAX
@@ -5102,6 +5151,8 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
     wm.atoms = *atoms;
     wm.replace = replace;
     wm.minimal = minimal;
+    const char *stats = getenv("MING_WM_FRAME_STATS");
+    wm.frame_stats = stats && strcmp(stats, "1") == 0;
     wm_settings_load(&wm);
     wm.active = XCB_WINDOW_NONE;
     wm.fullscreen_refcount = 0u;
@@ -5760,6 +5811,7 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
                 ming_client_t *client = find_client(&wm, cn->window);
                 if (client && !client->frame && client->win == cn->window && client->mapped) {
                     ming_rect_t actual = {cn->x, cn->y, cn->width, cn->height};
+                    placement_trace(&wm, client->win, "actual", actual, client->fullscreen);
                     composite_update_window(wm.c, client->win, &actual, true, client->fullscreen);
                 }
                 composite_note_configure(cn->window, cn->above_sibling);
