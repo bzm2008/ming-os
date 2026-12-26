@@ -1,2 +1,3 @@
 51907614425 9c14c1adf7b6818c1db467151c36a6cadce91e33 48e140e77444ecc43c2b6cdeab9bff9cb017c3cd7aed6c51d2e30be557cdc913
 # Verify detached signatures on both commits with the documented field.
+# Require a devtmpfs mount instead of relying on the static initramfs console node.

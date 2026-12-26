@@ -5,11 +5,17 @@ BB=/qa/busybox
 export PATH=/sbin:/bin:/usr/sbin:/usr/bin
 [ "$$" = 1 ] || exit 2
 "$BB" mkdir -p /dev /proc /sys /run /stage
-[ -c /dev/console ] || "$BB" mount -t devtmpfs devtmpfs /dev
+# The initial archive already contains /dev/console. Its presence does
+# not mean that udev or devtmpfs has populated newly probed block devices.
+"$BB" mount -t proc proc /proc
+if ! "$BB" grep -q ' /dev devtmpfs ' /proc/mounts; then
+    "$BB" mount -t devtmpfs devtmpfs /dev
+fi
+[ -c /dev/ttyS0 ] || exit 3
 exec >/dev/ttyS0 2>&1
 phase=environment
 trap 'echo "MING_TREE_FAILURE=$phase"' EXIT
-"$BB" mount -t proc proc /proc
+echo MING_TREE_STAGE=devtmpfs
 "$BB" mount -t sysfs sysfs /sys
 [ "$("$BB" cat /sys/class/dmi/id/product_name)" = MingQATree ]
 [ "$("$BB" cat /sys/class/dmi/id/sys_vendor)" = QEMU ]
@@ -20,6 +26,7 @@ case " $("$BB" cat /proc/cmdline) " in
   *) exit 4 ;;
 esac
 phase=drivers
+echo MING_TREE_STAGE=drivers
 modprobe virtio_pci || :
 modprobe virtio_blk || :
 modprobe isofs || :
@@ -32,11 +39,13 @@ for i in $("$BB" seq 1 60); do
 done
 [ -b /dev/vda ] && [ ! -b /dev/vdb ] && [ "$("$BB" cat /sys/block/vda/ro)" = 1 ] || exit 5
 phase=media
+echo MING_TREE_STAGE=media
 "$BB" mount -t tmpfs -o mode=0755,size=45% tmpfs /run
 "$BB" mkdir -p /run/live/medium /run/trees /run/upper /run/work
 "$BB" mount -t iso9660 -o ro /dev/vda /run/live/medium
 [ -s /run/live/medium/live/filesystem.squashfs ]
 phase=deployments
+echo MING_TREE_STAGE=deployments
 "$BB" losetup -r /dev/loop0 /run/live/medium/live/filesystem.squashfs
 "$BB" mount -t squashfs -o ro /dev/loop0 /run/trees
 for tree in alpha beta; do
@@ -44,6 +53,7 @@ for tree in alpha beta; do
     [ -x "/run/trees/$tree/usr/bin/ming-wm" ]
 done
 phase=root
+echo MING_TREE_STAGE=root
 "$BB" mount -t overlay -o "lowerdir=/run/trees/$version,upperdir=/run/upper,workdir=/run/work" overlay /stage
 [ -e /stage/etc/ming-version ] && [ -x /stage/usr/lib/systemd/systemd ] || exit 7
 echo "MING_TREE_SELECTED=$version"
@@ -52,6 +62,7 @@ for name in etc/ming-os-build.json usr/bin/ming-wm usr/local/bin/ming-files; do
     echo "MING_TREE_ITEM=$name ${sum%% *}"
 done
 phase=handoff
+echo MING_TREE_STAGE=handoff
 for fs in run sys proc dev; do
     "$BB" mkdir -p "/stage/$fs"
     "$BB" mount -o move "/$fs" "/stage/$fs"
