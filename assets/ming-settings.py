@@ -1856,7 +1856,7 @@ class MingSettings(Adw.ApplicationWindow):
         box.append(intro)
         intro.add(Adw.ActionRow(
             title="从这里开始",
-            subtitle="网络、更新、屏幕、声音和账户设置都无需打开原始 Xfce 设置工具。"))
+            subtitle="在这里管理网络、更新、显示、声音和账户。"))
 
         actions = Adw.PreferencesGroup(title="快速入口")
         box.append(actions)
@@ -4607,7 +4607,7 @@ class MingSettings(Adw.ApplicationWindow):
         box.append(intro)
         intro.add(Adw.ActionRow(
             title="兼容模式说明",
-            subtitle="原生 Xfce 面板、桌面图标和工作区设置已由 Ming 桌面接管，因此不再显示无效的 Xfce 设置入口。"))
+            subtitle="桌面图标、工作区和悬浮任务栏由 Ming 桌面统一管理。"))
 
         input_grp = Adw.PreferencesGroup(
             title="输入法",

@@ -41,6 +41,7 @@ const assets = new Map([
   ['/pet.mjs', 'text/javascript'],
   ['/pet.css', 'text/css'],
   ['/assets/ming-tea-icon.png', 'image/png'],
+  ['/assets/tea-hills.svg', 'image/svg+xml'],
   ...['github','feishu','gitee'].map(provider => ['/assets/connector-' + provider + '.png', 'image/png']),
   ...['idle', 'thinking', 'working', 'waiting', 'completed', 'failed']
     .map(phase => ['/assets/ming-tea-' + phase + '.webp', 'image/webp']),

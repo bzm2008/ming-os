@@ -46,6 +46,18 @@ class ImageApps(unittest.TestCase):
             self.assertIn("npm ci --omit=dev --ignore-scripts", staged)
             self.assertEqual(2, staged.count("shasum -a 256 -c -"))
 
+    def test_tea_welcome_assets_have_protocol_routes(self):
+        import re
+        chat = TREE / 'apps/ming-agent/app-chat'
+        routes = (chat/'main.mjs').read_text().split('const assets = new Map([', 1)[1].split(']);', 1)[0]
+        images = re.findall(r'<img [^>]*src="\./(assets/[^"]+)"', (chat/'index.html').read_text())
+        self.assertIn('assets/tea-hills.svg', images)
+        for relative in images:
+            mime = {'.png': 'image/png', '.svg': 'image/svg+xml'}[Path(relative).suffix]
+            self.assertIn("['/%s', '%s']" % (relative, mime), routes)
+            self.assertIn('apps/ming-agent/app-chat/' + relative, (HERE/'inputs.list').read_text().splitlines())
+            self.assertTrue((chat/relative).is_file())
+
     def test_invalid_locks_are_rejected(self):
         original = json.loads((TREE / "apps/ming-agent/package-lock.json").read_text())
         record = next(item for key, item in original["packages"].items() if key)
