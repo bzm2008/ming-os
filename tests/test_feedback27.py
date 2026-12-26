@@ -57,7 +57,7 @@ class FeedbackPrivacy(unittest.TestCase):
             self.assertEqual("ming.sca-hub.cn", connect.call_args.args[0])
             self.assertEqual(("POST", "/api/ming-diagnostics/reports"), client.request.call_args.args)
             self.assertEqual(feedback.wire_bytes(EXAMPLE), client.request.call_args.kwargs["body"])
-            self.assertEqual({"Content-Type": "application/json; charset=utf-8", "Accept": "application/json"},
+            self.assertEqual({"Content-Type": "application/json; charset=utf-8", "Accept": "application/json", "X-Ming-Consent": "reviewed-v1"},
                              client.request.call_args.kwargs["headers"])
             client.close.assert_called_once()
             response.status = 307

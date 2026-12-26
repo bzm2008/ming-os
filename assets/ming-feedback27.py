@@ -193,7 +193,7 @@ def post_report(body):
     connection = http.client.HTTPSConnection(HOST, timeout=15, context=ssl.create_default_context())
     try:
         connection.request("POST", ROUTE, body=body, headers={
-            "Content-Type": "application/json; charset=utf-8", "Accept": "application/json"})
+            "Content-Type": "application/json; charset=utf-8", "Accept": "application/json", "X-Ming-Consent": "reviewed-v1"})
         response = connection.getresponse()
         return response.status, response.read(4097)
     finally:
@@ -527,7 +527,7 @@ def build_window(application, issue="manual", drafts=None, transport=None):
         for side in ("top", "bottom", "start", "end"):
             getattr(content, "set_margin_" + side)(18)
         content.append(label(
-            "将向 " + HOST + " 发送以下字段。备注、附件和日志不会发送。"
+            "将向 " + HOST + " 发送以下字段。备注、附件和日志不会发送。服务器保留报告 30 天。"
             if can_send else "下方是结构化内容，不含本机备注、附件或日志。", wrap=True))
         report = label(wire_bytes(record).decode("utf-8"), "monospace", wrap=True,
                        selectable=True, valign=Gtk.Align.START)

@@ -42,6 +42,15 @@ for cmd in ('ming-checksum','ming-tea','papyrus-workbench','ming-input-control',
 for app in ('ming-tea','ming-checksum','ming-recorder','ming-calculator','papyrus-workbench','ming-local-deb'):
     run('desktop-file-validate','/usr/share/applications/'+app+'.desktop')
 assert json.loads(run('ming-input-control','status','--json'))
+feedback = runpy.run_path('/usr/local/bin/ming-feedback')
+assert feedback['delivery_enabled']()
+assert feedback['system_version']() == '27.0.0-alpha.4'
+try:
+    feedback['submit'](feedback['new_draft'](), transport=lambda _: (_ for _ in ()).throw(AssertionError()))
+except PermissionError:
+    pass
+else:
+    raise AssertionError('feedback was not gated by explicit consent')
 core = runpy.run_path('/usr/local/lib/ming-os/ming-store-core.py')
 provider = core['DebianAptProvider'](catalog_root='/usr/share/ming-os/store/catalog')
 # No apt update here. Only the indexes delivered in the ISO may be used.

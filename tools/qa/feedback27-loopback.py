@@ -33,7 +33,7 @@ def exercise(checkout):
                     conn = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
                     try:
                         conn.request('POST', client['ROUTE'], body,
-                                     {'Content-Type': 'application/json; charset=utf-8'})
+                                     {'Content-Type': 'application/json; charset=utf-8', 'X-Ming-Consent':'reviewed-v1'})
                         response = conn.getresponse()
                         return response.status, response.read(4097)
                     finally:

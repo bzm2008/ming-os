@@ -85,6 +85,9 @@ install -d /usr/share/ming-os/store/catalog
 install -m644 assets/ming-store-catalog/*.json /usr/share/ming-os/store/catalog/
 install -m644 assets/trusted-keys/ota-release.minisign.pub assets/ota-release.minisign.pub
 install -d /etc/ming-os/store
+# The verified public API accepts only explicitly reviewed, closed-schema reports.
+# No automatic upload, attachments or log collection.
+install -m644 iso27/feedback27-policy.json /etc/ming-os/feedback27-policy.json
 echo "ec9613dcc9501d1e1c2e38e783b69c69f9158a4d26b876285d0a09fb6dc218cd  assets/trusted-keys/spark-store.asc" | sha256sum -c -
 gpg --batch --dearmor --output /etc/ming-os/store/spark-archive-keyring.gpg assets/trusted-keys/spark-store.asc
 echo "49dfc2d391822e0e50ac9d79b94ff2b5a4ebebff9939cea056733fef01b9baa4  /etc/ming-os/store/spark-archive-keyring.gpg" | sha256sum -c -
