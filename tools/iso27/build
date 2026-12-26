@@ -68,7 +68,9 @@ menuentry "__MING_TITLE__ - Live / Install" {
     initrd /live/initrd.img
 }
 menuentry "Ming OS 27.0.0 - Compatibility graphics" {
-    linux /live/vmlinuz boot=live noprompt nomodeset ming.graphics=compat locales=zh_CN.UTF-8
+    insmod all_video
+    set gfxpayload=1024x768,800x600,auto
+    linux /live/vmlinuz boot=live noprompt nomodeset ming.graphics=compat console=ttyS0,115200 console=tty0 quiet locales=zh_CN.UTF-8
     initrd /live/initrd.img
 }
 GRUB

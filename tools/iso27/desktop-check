@@ -16,7 +16,7 @@ test -L "$root/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service
 test -x "$root/usr/local/sbin/ming-time-sync"
 test -x "$root/etc/NetworkManager/dispatcher.d/90-ming-time-sync"
 test -x "$root/usr/lib/systemd/system-sleep/90-ming-time-sync"
-for file in ming_datetime27.py ming_levels27.py; do
+for file in ming_datetime27.py ming_levels27.py ming_energy27.py; do
     cmp "assets/$file" "$root/usr/local/lib/ming-os/$file"
 done
 cmp assets/ming-ime27/main.py "$root/usr/local/bin/ming-ime"
@@ -33,7 +33,8 @@ done
 for item in shell night; do
     cmp "desktop/shell/ming_shell/art27/$item.css" "$root/usr/lib/ming-os/ming_shell/art27/$item.css"
 done
-for app in ddcutil pactl wpctl brightnessctl fcitx5 fcitx5-remote xrandr; do
+test -s "$root/usr/local/lib/ming-os/ming-search/terrace-preview.png"
+for app in powerprofilesctl vainfo glxinfo ddcutil pactl wpctl brightnessctl fcitx5 fcitx5-remote xrandr; do
     test -x "$root/usr/bin/$app"
 done
 echo 'Verified exported Beta 2 clock, power controls, input methods and Shell files'

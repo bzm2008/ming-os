@@ -131,6 +131,9 @@ meson install -C "$dir/build" --no-rebuild --destdir "$dir/staged"
 for cmd in ming-wm ming-session ming-lock; do
     exe=$dir/staged/usr/bin/$cmd
     test -x "$exe"
+    if [[ "$cmd" == ming-session ]]; then
+        grep -aFq MING_UI_RENDER_MODE "$exe"
+    fi
     "$triplet-readelf" -h "$exe" |grep 'Machine:' |tee -a "$proof/elf.txt"
     sha256sum "$exe" >> "$proof/binaries.txt"
 done

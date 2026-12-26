@@ -13,7 +13,14 @@ def activate(app):
         app.get_active_window().present()
         return
     w = Adw.ApplicationWindow(application=app, title="安装 Ming OS 27.0.0")
-    w.set_default_size(910, 560)
+    monitor = Gdk.Display.get_default().get_monitors().get_item(0)
+    area = monitor.get_geometry() if monitor else None
+    compact = bool(area and (area.width < 980 or area.height < 660))
+    if compact:
+        w.set_default_size(max(360, min(690, area.width - 24)),
+                           max(320, min(530, area.height - 92)))
+    else:
+        w.set_default_size(910, 560)
     outer = Gtk.Box()
     w.set_content(outer)
     css = Gtk.CssProvider()
@@ -43,6 +50,7 @@ def activate(app):
         box.append(lab)
         return lab
     side=column(outer,0)
+    side.set_visible(not compact)
     side.set_size_request(242,-1)
     side.add_css_class("side")
     brand=line(side,"Ming OS  27","brand")
@@ -58,12 +66,24 @@ def activate(app):
     art.set_vexpand(True)
     art.set_margin_top(30)
     side.append(art)
-    right=column(outer,16)
+    if compact:
+        scroll = Gtk.ScrolledWindow(hexpand=True, vexpand=True)
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        outer.append(scroll)
+        right=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=9)
+        scroll.set_child(right)
+    else:
+        right=column(outer,16)
     right.set_hexpand(True)
     for edge in ("top","bottom","start","end"):
-        getattr(right,"set_margin_"+edge)(30)
+        getattr(right,"set_margin_"+edge)(18 if compact else 30)
     uefi=Path("/sys/firmware/efi").exists()
     line(right,"选择安装方式","title")
+    if "ming.graphics=compat" in Path("/proc/cmdline").read_text().split():
+        if os.environ.get("GSK_RENDERER") == "cairo" and os.environ.get("MING_UI_RENDER_MODE")=="boot":
+            line(right,"兼容图形模式已启用 · 软件绘制（Cairo）","hint")
+        else:
+            line(right,"兼容图形启动 · 请在显示设置中查看当前绘制方式。","hint")
     line(right, "当前以 " + ("UEFI" if uefi else "传统 BIOS") + " 方式启动。请先备份重要资料。","hint")
     preserve=Gtk.CheckButton(label="保留现有系统，手动分区")
     erase=Gtk.CheckButton(label="清空所选磁盘，安装 Ming OS")

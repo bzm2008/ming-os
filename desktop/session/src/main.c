@@ -3441,6 +3441,45 @@ static void on_term(int sig)
     g_shutdown_requested = 1;
 }
 
+/* Configure GTK before any client or desktop component is launched. Explicit
+ * application settings win. Do not force LIBGL or disable video acceleration. */
+static void apply_ui_renderer(void)
+{
+    const char *config = getenv("XDG_CONFIG_HOME");
+    const char *home = getenv("HOME");
+    char path[4096], cmdline[8192] = "";
+    int length = -1;
+    if (config && config[0] == '/')
+        length = snprintf(path, sizeof(path), "%s/ming/settings.json", config);
+    else if (home && home[0] == '/')
+        length = snprintf(path, sizeof(path), "%s/.config/ming/settings.json", home);
+    char *text = length > 0 && (size_t)length < sizeof(path)
+        ? idle_read_file(path, 1024 * 1024) : NULL;
+    ming_session_settings preferences;
+    ming_session_settings_load_json(text, &preferences);
+    free(text);
+
+    FILE *f = fopen("/proc/cmdline", "r");
+    if (f) {
+        if (!fgets(cmdline, sizeof(cmdline), f))
+            cmdline[0] = '\0';
+        fclose(f);
+    }
+    bool usable = false;
+    for (int i = 128; i < 144; i++) {
+        snprintf(path, sizeof(path), "/dev/dri/renderD%d", i);
+        if (access(path, R_OK | W_OK) == 0) {
+            usable = true;
+            break;
+        }
+    }
+    const char *mode = ming_session_ui_mode(cmdline, getenv("GSK_RENDERER"),
+                                            preferences.software_ui, usable);
+    setenv("MING_UI_RENDER_MODE", mode, 1);
+    if (strcmp(mode, "environment") && strcmp(mode, "automatic"))
+        setenv("GSK_RENDERER", "cairo", 1);
+}
+
 int main(void)
 {
     /* SIGPIPE 防线第 1 层（最先做，早于任何 socket 操作）：
@@ -3461,22 +3500,7 @@ int main(void)
      * OnlyShowIn/NotShowIn 的判断也以它为准。 */
     setenv("XDG_CURRENT_DESKTOP", MING_AUTOSTART_DESKTOP, 1);
     setenv("DESKTOP_SESSION", MING_AUTOSTART_SESSION, 1);
-    /* On older cards and virtual VGA there is no hardware render node.
-     * Avoid the cost and first-frame problems of GTK software GL in this
-     * case, without overriding an explicit renderer or changing video decode. */
-    if (!getenv("GSK_RENDERER")) {
-        bool accelerated = false;
-        for (int i = 128; i < 144; i++) {
-            char node[48];
-            snprintf(node, sizeof(node), "/dev/dri/renderD%d", i);
-            if (access(node, R_OK | W_OK) == 0) {
-                accelerated = true;
-                break;
-            }
-        }
-        if (!accelerated)
-            setenv("GSK_RENDERER", "cairo", 0);
-    }
+    apply_ui_renderer();
 
     /* 契约 §1.2：输入法环境变量。**必须在这里**（拉起第一个组件之前），
      * 理由见 ime_apply_at_startup() 的注释 —— 这是 26.5.0 "中文打不了字"的修复点。 */

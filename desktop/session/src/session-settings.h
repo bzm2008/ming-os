@@ -15,6 +15,7 @@ typedef struct {
     unsigned repeat_rate;
     bool tap_to_click;
     bool slow_keys;
+    bool software_ui;
     bool lock_on_screen_off;
     bool lock_on_resume;
     bool confirm_logout;
@@ -25,5 +26,9 @@ typedef struct {
 
 void ming_session_settings_default(ming_session_settings *out);
 void ming_session_settings_load_json(const char *text, ming_session_settings *out);
+
+/* The renderer choice is independent of video decoding and window compositing. */
+const char *ming_session_ui_mode(const char *cmdline, const char *configured,
+                                 bool user_choice, bool render_node);
 
 #endif

@@ -19,10 +19,13 @@ cmp assets/ming-storage27.py "$root/usr/local/lib/ming-os/ming-storage27.py"
 # Verify the active settings, lightweight task view and one-shot clients
 # after packaging, including both Deb and session-owned copies.
 cmp assets/ming-settings.py "$root/usr/local/bin/ming-settings"
-for item in app_gtk shell_model tasks27; do
+cmp tools/iso27/ming-install "$root/usr/local/bin/ming-install"
+cmp assets/ming-hardware-status.py "$root/usr/local/bin/ming-hardware-status"
+grep -aFq 'MING_UI_RENDER_MODE' "$root/usr/bin/ming-session"
+for item in app_gtk shell_model tasks27 window_preview; do
     cmp "desktop/shell/ming_shell/$item.py" "$root/usr/lib/ming-os/ming_shell/$item.py"
 done
-for item in ming-search/broker.py ming-search/main.py ming-reader/summary.py ming-tools/assistant.py; do
+for item in ming-search/broker.py ming-search/main.py ming-search/ming_search.py ming-reader/summary.py ming-tools/assistant.py; do
     cmp "apps/$item" "$root/usr/local/lib/ming-os/$item"
 done
 for item in ming-ai ming_sca.py; do
