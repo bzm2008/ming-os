@@ -3,6 +3,7 @@ from datetime import datetime
 import os
 from pathlib import Path
 import sqlite3
+import stat
 import time
 
 
@@ -29,7 +30,16 @@ def local_time(day, hour, minute):
 class Journal:
     def __init__(self, path):
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        path.touch(mode=0o600, exist_ok=True)
+        directory = path.parent.lstat()
+        if not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.getuid() or directory.st_mode & 0o077:
+            raise PermissionError("便签目录必须是当前用户的私有文件夹。")
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
+            info = path.lstat()
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+                    or info.st_mode & 0o077):
+                raise PermissionError("便签数据文件的所有者或权限不正确。")
         self.db = sqlite3.connect(path, timeout=1)
         self.db.row_factory = sqlite3.Row
         self.db.create_function("fold", 1, str.casefold)
@@ -68,7 +78,9 @@ class Journal:
         if not changes or changes.keys() - {"body", "task", "done", "archived", "due"}:
             raise ValueError("未知的便签操作。")
         if "due" in changes:
-            changes.update(task=True, done=False, notified=False)
+            changes.update(task=True, notified=False)
+            if changes["due"] is not None:
+                changes["done"] = False
         if "task" in changes and not changes["task"]:
             changes.update(done=False, due=None, notified=False)
         if changes.get("done") and not changes.get("task", row["task"]):
@@ -104,6 +116,12 @@ class Journal:
             SELECT * FROM entries WHERE archived=0 AND due>=? AND due<? ORDER BY due,id
         """, (datetime.fromordinal(start.toordinal()).timestamp(),
               datetime.fromordinal(end.toordinal()).timestamp())).fetchall()
+
+    def overdue(self, now):
+        return self.db.execute("""
+            SELECT count(*) AS total, min(due) AS first_due FROM entries
+            WHERE due<=? AND archived=0 AND done=0
+        """, (now,)).fetchone()
 
     def collect_due(self, now):
         """Atomically claim only overdue active tasks. Never include text in notifications."""

@@ -66,7 +66,7 @@ def read_only(text):
 
 
 def choose(window, title, callback, *, kind="open", extensions=None, name=None):
-    dialog = Gtk.FileDialog(title=title)
+    dialog = Gtk.FileDialog(title=title, modal=True)
     if name:
         dialog.set_initial_name(name)
     if extensions:
@@ -88,7 +88,8 @@ def choose(window, title, callback, *, kind="open", extensions=None, name=None):
                 return
             callback([Path(item.get_path()) for item in items])
         except GLib.Error as error:
-            if not error.matches(Gtk.dialog_error_quark(), Gtk.DialogError.DISMISSED):
+            if not (error.matches(Gtk.dialog_error_quark(), Gtk.DialogError.DISMISSED)
+                    or error.matches(Gtk.dialog_error_quark(), Gtk.DialogError.CANCELLED)):
                 window.notify("文件选择器未能打开，请重试。")
         except (ValueError, OSError) as error:
             window.notify(str(error) if isinstance(error, ValueError) else "无法访问文件，请检查路径和权限。")

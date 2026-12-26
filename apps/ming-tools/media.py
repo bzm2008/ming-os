@@ -1,6 +1,7 @@
 """Local media helpers. No thumbnail cache and no in-place writes."""
 from dataclasses import dataclass
 import os
+import stat
 from pathlib import Path
 
 
@@ -14,7 +15,7 @@ MAX_FILES = 500
 
 def checked(path, extensions=None):
     local = Path(path).absolute()
-    if not local.is_file():
+    if local.is_symlink() or not local.is_file():
         raise ValueError("找不到所选文件，请重新选择。")
     if extensions and local.suffix.lower() not in extensions:
         raise ValueError("不支持这种文件格式。")
@@ -30,7 +31,7 @@ def gallery(paths):
         else:
             candidates = (path,)
         for candidate in candidates:
-            if candidate.suffix.lower() in IMAGES and candidate.is_file():
+            if candidate.suffix.lower() in IMAGES and not candidate.is_symlink() and candidate.is_file():
                 result[candidate.absolute()] = None
                 if len(result) > MAX_FILES:
                     raise ValueError("图片太多，请分批选择，每批最多 500 张。")
@@ -56,16 +57,27 @@ class Edit:
         return left, top, left + w, top + h
 
 
-def render(path, edit=Edit(), *, size=None):
+def identity(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def render(path, edit=Edit(), *, size=None, expected=None):
     from PIL import Image, ImageOps
-    with Image.open(checked(path, IMAGES), formats=("JPEG", "PNG", "WEBP", "GIF", "TIFF", "BMP")) as image:
-        if image.width * image.height > MAX_PIXELS:
-            raise ValueError("图片超过 2500 万像素，请用专业图片工具打开。")
-        if getattr(image, "is_animated", False) and size is None:
-            raise ValueError("暂时只能预览动画或多页图片的第一页。")
-        if size:
-            image.draft("RGB", size)
-        result = ImageOps.exif_transpose(image)
+    fd = os.open(checked(path, IMAGES), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or (expected and expected != identity(info)):
+            raise ValueError("原图已更改，请重新预览后另存。")
+        with Image.open(stream, formats=("JPEG", "PNG", "WEBP", "GIF", "TIFF", "BMP")) as image:
+            if image.width * image.height > MAX_PIXELS:
+                raise ValueError("图片超过 2500 万像素，请用专业图片工具打开。")
+            if getattr(image, "is_animated", False) and size is None:
+                raise ValueError("暂时只能预览动画或多页图片的第一页。")
+            if size:
+                image.draft("RGB", size)
+            result = ImageOps.exif_transpose(image)
+        if identity(info) != identity(os.fstat(fd)):
+            raise ValueError("原图已更改，请重新预览后另存。")
     if edit.turns % 4:
         angle = (None, Image.Transpose.ROTATE_270, Image.Transpose.ROTATE_180,
                  Image.Transpose.ROTATE_90)[edit.turns % 4]
@@ -80,25 +92,26 @@ def render(path, edit=Edit(), *, size=None):
 
 
 def preview(path, edit, size=(1200, 800)):
-    result = render(path, edit, size=size)
-    return result.size, result.tobytes()
+    snapshot = identity(Path(path).lstat())
+    result = render(path, edit, size=size, expected=snapshot)
+    return result.size, result.tobytes(), snapshot
 
 
-def export(path, edit, destination):
+def export(path, edit, destination, expected=None):
     target = Path(destination)
     if target.suffix.lower() != ".png":
         target = target.with_name(target.name + ".png")
-    result = render(path, edit)
+    result = render(path, edit, expected=expected)
     # Create exclusively even if the chooser has offered to replace an existing file.
     with target.open("xb") as stream:
-        identity = os.fstat(stream.fileno())
+        created = os.fstat(stream.fileno())
         try:
             os.fchmod(stream.fileno(), 0o600)
             result.save(stream, format="PNG")
             stream.flush()
             os.fsync(stream.fileno())
         except Exception:
-            if target.exists() and os.path.samestat(identity, target.lstat()):
+            if target.exists() and os.path.samestat(created, target.lstat()):
                 target.unlink()
             raise
     return target

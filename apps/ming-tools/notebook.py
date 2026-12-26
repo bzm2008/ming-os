@@ -39,10 +39,11 @@ class Notebook:
         self.undo = button("撤销", self.revert, tooltip_text="撤销编辑  Ctrl+Z")
         self.ai = button("AI 整理", self.preview, tooltip_text="只整理选中的文字，发送前需确认")
         self.trash = button("移入回收站", self.archive)
-        self.alarm = label("", "accent", visible=False)
+        self.alarm = label("", "accent", visible=False, hexpand=True)
+        self.schedule = button("设置提醒", self.set_reminder, visible=False)
         self.fork = button("另存副本", self.fork_copy, visible=False)
         self.hint = label("写下第一条便签，或勾选「待办」记录任务。", "sub", wrap=True)
-        self.paper = column(box(self.task, self.done, self.status, self.fork), self.alarm,
+        self.paper = column(box(self.task, self.done, self.status, self.fork), box(self.alarm, self.schedule),
                             Gtk.Separator(), self.hint, scroll(self.text), Gtk.Separator(),
                             box(self.undo, self.ai, Gtk.Box(hexpand=True), self.trash), css="paper")
         self.panel = column(visible=False)
@@ -87,6 +88,8 @@ class Notebook:
                 self.current = self.db.change(self.current, body=text)
             self.status.set_text("已保存到本机")
             self.trash.set_sensitive(True)
+            self.done.set_visible(bool(self.current["task"]))
+            self.schedule.set_visible(True)
             self.refresh()
             return True
         except (sqlite3.Error, Conflict):
@@ -131,6 +134,8 @@ class Notebook:
         self.task.set_sensitive(not archived and not dated)
         self.done.set_sensitive(not archived)
         self.status.set_text("回收站" if archived else "保存在本机" if row else "新便签")
+        self.schedule.set_visible(row is not None and not archived)
+        self.schedule.set_label("更改提醒" if dated else "设置提醒")
         self.alarm.set_visible(dated)
         if dated:
             self.alarm.set_text("日历提醒   " + datetime.fromtimestamp(row["due"]).strftime("%Y 年 %m 月 %d 日   %H:%M"))
@@ -175,6 +180,11 @@ class Notebook:
             self.loading = True
             node.set_active(bool(self.current[field]))
             self.loading = False
+
+    def set_reminder(self):
+        if self.flush() and self.current:
+            self.window.navigate("calendar")
+            self.window.pages["calendar"].schedule(self.current)
 
     def archive(self):
         if not self.flush() or not self.current:

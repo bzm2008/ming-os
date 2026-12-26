@@ -240,6 +240,8 @@ class Window(Adw.ApplicationWindow):
             if not notes.flush():
                 return
             notes.cancel_ai()
+        if self.page == "calendar" and self.db:
+            self.pages["calendar"].reset()
         if self.page:
             self.nav[self.page].remove_css_class("selected")
         self.page = name

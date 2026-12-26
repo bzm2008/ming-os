@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Captions and Summary
+Name[zh_CN]=字幕与摘要
+Comment=Edit local SRT captions and transcribe selected audio
+Comment[zh_CN]=本地编辑字幕，按片段转写音频并生成章节与摘要
+Exec=/usr/local/bin/ming-media-assist %f
+Icon=media-view-subtitles-symbolic
+Terminal=false
+Categories=AudioVideo;Video;AudioVideoEditing;
+MimeType=application/x-subrip;
+StartupNotify=true

@@ -76,6 +76,8 @@ def main():
     style()
     win = Window(app)
     win.notifications = False
+    messages = []
+    win.notify = messages.append  # Check feedback without stale toasts hiding later screenshots.
     if sys.argv[2] == "1280x800":
         win.set_default_size(1120, 684)
     win.present()
@@ -117,12 +119,25 @@ def main():
     assert notes.panel.get_visible() and sent == [("account", {})]
     notes.cancel_ai()
     assert not notes.panel.get_visible()
-    notes.send("周末去看日出", "临时确认样例", "a" * 64)
+    notes.buffer.select_range(notes.buffer.get_start_iter(), notes.buffer.get_iter_at_offset(6))
+    notes.ai.emit("clicked")
+    capture(win, "notes-preview")
+    notes.panel.get_last_child().get_last_child().emit("clicked")
+    assert sent[-1][0] == "send" and "保温杯" not in sent[-1][1]["confirmed"]
+    assert sent[-1][1]["revision"] == "a" * 64
+
     notes.panel.get_last_child().get_last_child().emit("clicked")
     assert len(win.db.search()) == 3 and notes.current["body"] == "样例待办"
 
-    win.nav["calendar"].emit("clicked")
+    notes.schedule.emit("clicked")
     agenda = win.pages["calendar"]
+    assert agenda.selected["id"] == notes.current["id"]
+    agenda.add.emit("clicked")
+    assert win.db.fetch(notes.current["id"])["due"] is not None
+    win.nav["notes"].emit("clicked")
+    notes.schedule.emit("clicked")
+    agenda.unset.emit("clicked")
+    assert win.db.fetch(notes.current["id"])["due"] is None
     tomorrow = datetime.now() + timedelta(days=1)
     agenda.calendar.select_day(GLib.DateTime.new_from_unix_local(int(tomorrow.timestamp())))
     agenda.title.set_text("整理周末照片")
@@ -135,6 +150,7 @@ def main():
     win.next_check = 0
     win.tick()
     assert not win.db.collect_due(time.time())
+    assert "1 项日历提醒" in messages[-1] and "过期提醒样例" not in messages[-1]
 
     folder = base / "图片"
     samples(folder)

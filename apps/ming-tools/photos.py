@@ -1,13 +1,12 @@
 """One background decoder with bounded thumbnail and preview sizes."""
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 
 import media
 from widgets import Gdk, GLib, Gtk, box, column, button, label, choose, clear, icon
 
 
 def texture(image):
-    (w, h), pixels = image
+    (w, h), pixels, _ = image
     return Gdk.MemoryTexture.new(w, h, Gdk.MemoryFormat.R8G8B8A8, GLib.Bytes.new(pixels), w * 4)
 
 
@@ -19,6 +18,7 @@ class Photos:
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ming-photos")
         self.jobs = []
         self.saving = False
+        self.snapshot = None
         self.edit = media.Edit()
         self.title = label("", "name", hexpand=True)
         self.picture = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.CONTAIN, vexpand=True, hexpand=True)
@@ -133,6 +133,7 @@ class Photos:
         self.picture.set_paintable(None)
 
         def ready(image):
+            self.snapshot = image[2]
             self.picture.set_paintable(texture(image))
             self.tools.set_sensitive(True)
 
@@ -153,12 +154,12 @@ class Photos:
                            lambda image, t=thumb: t.set_paintable(texture(image)), quiet=True)
 
     def save(self):
-        path, edit = self.files[self.index], self.edit
+        path, edit, snapshot = self.files[self.index], self.edit, self.snapshot
 
         def picked(paths):
             self.saving = True
             self.widget.set_sensitive(False)
-            worker = self.pool.submit(media.export, path, edit, paths[0])
+            worker = self.pool.submit(media.export, path, edit, paths[0], snapshot)
             worker.add_done_callback(lambda job: GLib.idle_add(self.saved, job))
 
         choose(self.window, "另存为新图片", picked, kind="save", name=path.stem + " - 编辑.png")

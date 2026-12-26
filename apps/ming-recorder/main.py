@@ -221,6 +221,8 @@ class Recorder(Gtk.Application):
         self.load_project_button = self.button(actions, '打开项目', self.open_project)
         self.save_project_button = self.button(actions, '另存项目', self.save_project)
         actions.append(Gtk.Box(hexpand=True))
+        self.caption_button = self.button(actions, '字幕与摘要', self.open_captions)
+        self.caption_button.set_tooltip_text('用媒体助手打开选中片段，不会自动上传')
         self.export_button = self.button(actions, '导出视频', self.export)
         self.export_button.add_css_class('primary')
         page.append(actions)
@@ -419,6 +421,7 @@ class Recorder(Gtk.Application):
         self.save_project_button.set_sensitive(not busy and bool(self.timeline.clips))
         self.export_button.set_sensitive(not busy and bool(self.timeline.clips))
         selected = self.clip_list.get_selected_row() is not None
+        self.caption_button.set_sensitive(not busy and selected)
         for item in self.edit_buttons + [self.trim_in, self.trim_out]:
             item.set_sensitive(not busy and selected)
         self.cut_row.set_visible(selected)
@@ -691,6 +694,20 @@ class Recorder(Gtk.Application):
 
     def open_video(self, *_):
         self.select_path('导入视频片段', self.append_clip)
+
+    def open_captions(self, *_):
+        index = self.selected()
+        if index is None or self.is_busy():
+            return
+        clip = self.timeline.clips[index]
+        # Round inwards. The end frame is exclusive, even for a one-frame selection.
+        start = (clip.start * 1000 + FPS - 1) // FPS
+        end = clip.end * 1000 // FPS
+        try:
+            Gio.Subprocess.new(['/usr/local/bin/ming-media-assist', str(clip.path.absolute()),
+                                '--start-ms', str(start), '--end-ms', str(end)], Gio.SubprocessFlags.NONE)
+        except GLib.Error:
+            self.show_error('无法打开字幕与摘要，请检查媒体助手是否已安装。')
 
     def split_clip(self, *_):
         index = self.selected()
