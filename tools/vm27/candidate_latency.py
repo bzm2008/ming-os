@@ -150,7 +150,7 @@ def exercise(vm, secret):
                           'and first hit completion. No QMP in timed path. Pass indicates functional '
                           'completion only. Retain separate QMP and full-area results for comparison.')
     try:
-        perf.shutdown(vm)
+        summary['first_shutdown'] = perf.shutdown(vm)
         prepare(vm)
         vm.boot('performance')
         perf.check_vm(vm, 'performance')
@@ -167,7 +167,9 @@ def exercise(vm, secret):
         vm.key('esc')
         time.sleep(1)
         perf.check_vm(vm, 'performance')
-        perf.shutdown(vm)
+        # The performance helper consumes its own temporary evidence. Retain
+        # the final guest power event for independent offline verification.
+        run.normal_power(vm, 'shutdown')
         proof = collect(vm, summary)
         require(result is not None, 'missing committed 网络 and matching local result')
         proof.save(vm.out / 'candidate-first.png')
