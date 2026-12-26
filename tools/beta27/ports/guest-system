@@ -40,14 +40,14 @@ udevadm trigger --type=devices --action=add
 udevadm settle --timeout=25 || :
 ls -l /dev/dri /dev/input
 cat /proc/bus/input/devices
-card=
-for driver in /sys/class/drm/card*/device/driver; do
-    if [ "$(basename "$(readlink -f "$driver")")" = virtio_gpu ]; then
-        card=/dev/dri/$(basename "$(dirname "$(dirname "$driver")")")
-        break
-    fi
-done
-[ -c "$card" ]
+# DRM can expose its PCI parent rather than its virtio child in sysfs.
+# This launcher supplies exactly one graphics adapter. Check the loaded
+# module and take the one device node created for the guest.
+ls -l /sys/class/drm /sys/bus/virtio/drivers
+[ -d /sys/module/virtio_gpu ]
+set -- /dev/dri/card[0-9]*
+[ "$#" = 1 ] && [ -c "$1" ] || exit 5
+card=$1
 echo "MING_GUEST_GPU=$card"
 phase=graphics
 triplet=$(cat /usr/lib/ming-port/triplet)
@@ -92,6 +92,7 @@ echo MING_GUEST_XORG=ready
 phase=session
 export HOME=/home/ming USER=ming LOGNAME=ming XDG_RUNTIME_DIR=/run/user/1000
 export GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none GSETTINGS_BACKEND=memory
+export PANGO_LANGUAGE=zh-cn LANGUAGE=zh_CN:zh
 export XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=Ming PYTHONDONTWRITEBYTECODE=1
 cd "$HOME"
 setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \

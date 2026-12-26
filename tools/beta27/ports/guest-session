@@ -21,9 +21,12 @@ if grep -qw ming.qemu_qa=1 /proc/cmdline; then
     # close the application through the virtual USB keyboard.
     windows=$XDG_RUNTIME_DIR/windows
     phase=desktop
+    ticks=0
     while :; do
         kill -0 "$wm" "$shell"
         xwininfo -root -tree >"$windows"
+        ticks=$((ticks + 1))
+        if [ $((ticks % 20)) = 0 ]; then head -25 "$windows"; fi
         case "$phase" in
             desktop)
                 if grep -q 'Ming 桌面' "$windows" && grep -q 'Ming 开始' "$windows" \
