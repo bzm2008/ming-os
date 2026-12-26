@@ -1156,7 +1156,8 @@ static void placement_trace(const ming_wm_t *wm, xcb_window_t win, const char *e
 
 /* 同时检查 WM_CLASS 的 instance/class 和 GTK 应用 ID，避免将系统浮层、
  * 安装器或焦点辅助窗口误认作普通主窗口。 */
-static bool placement_app_name(const unsigned char *data, size_t size, bool search_main)
+static bool placement_app_name(const unsigned char *data, size_t size, bool search_main,
+                               bool installer_main)
 {
     static const char *const reserved[] = {
         "shell", "desktop", "panel", "dock", "lock", "greeter", "installer", "calamares",
@@ -1171,6 +1172,9 @@ static bool placement_app_name(const unsigned char *data, size_t size, bool sear
     name[size] = '\0';
     /* WM_CLASS 是 instance\0class\0。只有 GTK ID 精确匹配时，才接受
      * 主程序的一对同名字段。辅助窗口、同前缀应用均不继承例外。 */
+    if (installer_main) {
+        return strcmp(name, "ming-install ming-install ") == 0;
+    }
     if (search_main && (strcmp(name, "ming-search ming-search ") == 0
                         || strcmp(name, "os.ming.search os.ming.search ") == 0)) {
         return true;
@@ -1199,6 +1203,7 @@ static bool placement_allowed(ming_wm_t *wm, ming_client_t *cl, bool *maximize)
     xcb_get_property_cookie_t cookies[COUNT];
     bool allowed = true;
     bool search_main = false;
+    bool installer_main = false;
     *maximize = false;
     for (int i = 0; i < COUNT; i++) {
         cookies[i] = xcb_get_property(wm->c, 0, win, properties[i],
@@ -1217,14 +1222,19 @@ static bool placement_allowed(ming_wm_t *wm, ming_client_t *cl, bool *maximize)
                            && values[0] == a[MING_ATOM_NET_WM_WINDOW_TYPE_NORMAL];
             } else if (i == GTK_ID && r->type != XCB_NONE) {
                 static const char search_id[] = "os.ming.Search";
+                static const char installer_id[] = "os.ming.Installer";
                 search_main = r->type == a[MING_ATOM_UTF8_STRING] && r->format == 8
                     && bytes == (int)sizeof(search_id) - 1
                     && !memcmp(values, search_id, sizeof(search_id) - 1u);
-                allowed &= search_main || (r->format == 8
-                    && placement_app_name((const unsigned char *)values, (size_t)bytes, false));
+                installer_main = r->type == a[MING_ATOM_UTF8_STRING] && r->format == 8
+                    && bytes == (int)sizeof(installer_id) - 1
+                    && !memcmp(values, installer_id, sizeof(installer_id) - 1u);
+                allowed &= search_main || installer_main || (r->format == 8
+                    && placement_app_name((const unsigned char *)values, (size_t)bytes, false, false));
             } else if (i == CLASS) {
                 allowed &= r->format == 8
-                    && placement_app_name((const unsigned char *)values, (size_t)bytes, search_main);
+                    && placement_app_name((const unsigned char *)values, (size_t)bytes,
+                                          search_main, installer_main);
             } else if (i == SIZE_HINTS && r->type != XCB_NONE) {
                 allowed &= r->format == 32 && bytes >= 4 && !(values[0] & (1u | 4u));
             } else if (i == HINTS && r->type != XCB_NONE) {

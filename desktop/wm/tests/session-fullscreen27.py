@@ -19,6 +19,24 @@ SIZE = (1280, 800)
 BARS = {"Ming 开始", "Ming dock", "Ming 状态"}
 
 
+def installer_preview():
+    """Load only the GTK view, with no Live launcher or privileged dispatch."""
+    import runpy
+    if (os.getuid() == 0 or os.getuid() != os.geteuid() or not sys.flags.isolated
+            or os.getenv("MING_DISPOSABLE_X11") != "1" or not Path("/.dockerenv").is_file()
+            or Path("/usr/local/sbin/ming-live-install").exists() or Path("/usr/bin/calamares").exists()):
+        raise RuntimeError("expected a disposable non-root view-only session")
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    from gi.repository import Adw, GLib
+    GLib.set_prgname("ming-install")
+    view = runpy.run_path(str(Path(__file__).resolve().parents[3] / "assets/ming_install27.py"))
+    app = Adw.Application(application_id="os.ming.Installer")
+    app.connect("activate", view["activate"])
+    raise SystemExit(app.run(["ming-install"]))
+
+
 def placement_events(stream, events):
     """Discard all session output except scoped geometry decisions."""
     pattern = re.compile(
@@ -219,6 +237,30 @@ def exercise():
              and (runtime / "shell.sock").is_socket() and BARS | {"Ming 桌面"} <= surfaces(), 50)
         time.sleep(2)
         snapshot("desktop")
+        if helper_mode == "clean":
+            process = subprocess.Popen([
+                sys.executable, "-IB", "-c",
+                "import runpy,sys; runpy.run_path(sys.argv[1])['installer_preview']()", __file__])
+            try:
+                wait("installer-view", lambda: any(title(w) == "安装 Ming OS 27.0.0" for w in visible()))
+                installer = next(w for w in visible() if title(w) == "安装 Ming OS 27.0.0")
+                wait("installer-focus", lambda: prop(root, "_NET_ACTIVE_WINDOW") == [installer.id])
+                time.sleep(.7)  # include the view's own first-map XMoveWindow request
+                snapshot("installer")
+                row = results["installer"]
+                hints = placement_hints(installer, row["workarea"])
+                row["installer_placement"] = dict(
+                    hints=hints, rect=rect(installer),
+                    gtk_id_exact=bytes(prop(installer, "_GTK_APPLICATION_ID")) == b"os.ming.Installer",
+                    events=[event[1:] for event in events if event[0] == installer.id][:32])
+                (evidence / "observations.json").write_text(json.dumps(results, indent=2, ensure_ascii=False))
+                assert row["installer_placement"]["gtk_id_exact"] and hints["normal_type"] and hints["csd"]
+                assert hints["fits"] and hints["centered"] and BARS <= surfaces(), row["installer_placement"]
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                process.wait(timeout=5)
+            wait("installer-closed", lambda: installer.id not in prop(root, "_NET_CLIENT_LIST"))
         if helper_mode == "1":
             # A background application hides a window without destroying the XID.
             helper = root.create_window(200, 180, 230, 120, 0, X.CopyFromParent,

@@ -90,6 +90,7 @@ def exercise(binary):
         wait("work area", lambda: prop(root, "_NET_WORKAREA")[:4] == [0, 48, 1280, 752])
         # Reuse this exact search identity for the move/iconify/remap checks too.
         search = dict(name="ming-search", app_id="os.ming.Search")
+        installer = dict(name="ming-install", app_id="os.ming.Installer")
         main = client(**search)
         axes = tuple(atom("_NET_WM_STATE_MAXIMIZED_" + axis) for axis in ("HORZ", "VERT"))
         wait("initial placement", lambda: position(main) == (480, 304) and active(main)
@@ -101,6 +102,17 @@ def exercise(binary):
                 (dict(states=axes[:1]), (0, 0)), (dict(states=axes, hints=4), (0, 0)),
                 (dict(states=axes + (atom("_NET_WM_STATE_MODAL"),)), (0, 0)),
                 (dict(name="Ming-Lock"), (0, 0)), (dict(name="ming-shell"), (0, 0)),
+                (installer, (480, 304)),
+                (dict(installer, name="Calamares"), (0, 0)),
+                (dict(installer, name="ming-install-helper"), (0, 0)),
+                (dict(installer, name="other"), (0, 0)),
+                (dict(installer, app_id="os.ming.Installer.Dialog"), (0, 0)),
+                (dict(installer, kind="DIALOG"), (0, 0)),
+                (dict(installer, parent=main), (0, 0)),
+                (dict(installer, hints=1), (0, 0)),
+                (dict(installer, hints=4), (0, 0)),
+                (dict(installer, x=21, y=63), (21, 63)),
+                (dict(installer, states=[atom("_NET_WM_STATE_FULLSCREEN")]), (0, 0)),
                 (dict(name="ming-search"), (0, 0)),
                 (dict(search, app_id="os.ming.Search.Popup"), (0, 0)),
                 (dict(search, name="ming-search-helper"), (0, 0)),
@@ -122,6 +134,20 @@ def exercise(binary):
         def geometry(w):
             g = w.get_geometry()
             return g.x, g.y, g.width, g.height
+
+        peer = client(**installer)
+        request(peer, "_NET_MOVERESIZE_WINDOW", X.StaticGravity | 0x300, 181, 125)
+        wait("installer moved", lambda: position(peer) == (181, 125))
+        peer.unmap()
+        d.flush()
+        wait("installer unmapped", lambda: peer.get_attributes().map_state == X.IsUnmapped)
+        peer.map()
+        d.flush()
+        wait("installer remap", lambda: peer.get_attributes().map_state == X.IsViewable)
+        assert position(peer) == (181, 125) and active(main)
+        peer.destroy()
+        d.flush()
+        wait("installer cleanup", lambda: peer.id not in prop(root, "_NET_CLIENT_LIST"))
 
         for pair in (axes, axes[::-1]):
             peer = client(states=pair)
