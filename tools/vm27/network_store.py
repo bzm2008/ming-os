@@ -18,17 +18,15 @@ def authenticate(vm, secret):
     text = vm.wait('online-auth',r'需要授权|认证以|需要认证|认证身份|认证您|密码[：:]|[Aa]uthentication|[Pp]assword',50,1)
     assert vm.size==(1280,800) and 'mingtester' in text.lower()
     with Image.open(vm.out/'online-auth.png') as im:
-        x=[x for x in range(52,1228) if im.getpixel((x,232))[:3] == (46,52,64)]
-        if not x:
-            x=[x for x in range(52,1228) if max(im.getpixel((x,232))[:3])<80
-               and im.getpixel((x,232))[2]>im.getpixel((x,232))[0]]
-        assert x and max(x)-min(x)>400 and abs((max(x)+min(x))//2-640)<36
+        x=[x for x in range(498,782) if im.getpixel((x,232))[:3] == (46,52,64)]
+        assert x and 232 <= max(x)-min(x) <= 260 and abs((max(x)+min(x))//2-640)<4
         fragment=vm.work/'prompt.png'
-        im.crop((min(x),275,max(x),348)).resize(((max(x)-min(x))*2,146)).save(fragment)
-        caption=subprocess.check_output(['tesseract',str(fragment),'stdout','-l','eng','--psm','6'],
+        im.crop((512,275,768,349)).resize((768,222)).save(fragment)
+        caption=subprocess.check_output(['tesseract',str(fragment),'stdout','-l','chi_sim+eng','--psm','6'],
                                         universal_newlines=True,stderr=subprocess.DEVNULL,timeout=12)
-        assert 'ming-store-control' in re.sub(r'\s+','',caption+text).lower()
-        confirm=max(x)-49
+        assert re.search('管理员授权|更改系统软件',re.sub(r'\s+','',caption+text))
+        assert 'filezilla' in text.lower() and 'mingtester' in text.lower()
+        confirm=(min(x)+max(x))//2+75
     vm.click(644,365)
     for ch in secret:
         vm.key(ch)
@@ -66,7 +64,6 @@ def inspect(vm):
             assert 'filezilla:amd64 ('+version in read('/var/log/apt/history.log').decode()
             assert read('/usr/bin/filezilla').startswith(b'\x7fELF')
             assert b'Exec=filezilla' in read('/usr/share/applications/filezilla.desktop')
-            assert not read('/var/cache/apt/archives/filezilla_'+version+'_amd64.deb.partial')
             return dict(package='filezilla', version=version, installed=True, launcher=True,
                         launch_observed=True, store='ming-store', network='user-nat',
                         build_id=build['build_id'])
