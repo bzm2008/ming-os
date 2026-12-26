@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import time
 import guestfs
+from PIL import Image
 
 from run import verified_iso, normal_power
 
@@ -138,8 +139,24 @@ def wait_exit(vm, seconds):
 
 def shutdown_old(vm):
     vm.call('system_powerdown')
+    # 26.4.5 Preview's default XFCE power manager opens a choice panel
+    # on ACPI. Verify its red shutdown item in the disposable guest only.
     try:
-        return wait_exit(vm,95)
+        return wait_exit(vm,5)
+    except subprocess.TimeoutExpired:
+        pass
+    if vm.proc.poll() is not None:
+        return wait_exit(vm,5)
+    path=vm.capture('old-power-choice')
+    with Image.open(path) as im:
+        if im.size==(1280,800):
+            red=[(x,y) for x in range(674,748) for y in range(254,351)
+                 if (im.getpixel((x,y))[0]>155 and max(im.getpixel((x,y))[1:3])<85)]
+            if len(red)>350:
+                print('Preview power menu detected',flush=True)
+                vm.click(sum(x for x,y in red)//len(red),sum(y for x,y in red)//len(red))
+    try:
+        return wait_exit(vm,135)
     except subprocess.TimeoutExpired:
         vm.capture('old-shutdown-delay')
         raise
@@ -174,7 +191,6 @@ def run(vm,media):
     shutil.copyfile(media/'build.json',vm.out/'build.json')
     assert re.fullmatch(r'27\.0\.0-(?:alpha|beta)\.[0-9]+',receipt['version'])
     assert re.fullmatch(r'2700-[a-z]+[0-9]+-[a-f0-9]{12}-[0-9]{8}T[0-9]{6}Z',receipt['build_id'])
-    assert hashlib.sha256(DOC).hexdigest()
     shutdown_old(vm)
     password=secrets.token_hex(12)
     print('Preparing disposable slot fixture',flush=True)
@@ -182,7 +198,8 @@ def run(vm,media):
         g.mount(parts['A'],'/')
         g.mount(parts['home'],'/home')
         g.mount_ro(parts['B'],'/mnt')
-        assert not (set(g.ls('/mnt'))-{'lost+found'})
+        if set(g.ls('/mnt'))-{'lost+found'}:
+            raise RuntimeError('fresh standby filesystem is not empty')
         g.umount('/mnt')
         root='/var/lib/ming-acceptance'
         g.mkdir_mode(root,0o700)
@@ -233,7 +250,11 @@ def run(vm,media):
         # Deliberately fail the build identity check in this disposable overlay only.
         g.write('/etc/ming-os-build.json',b'{"build_id":"rehearsal-fault"}\n')
     vm.boot('rejected')
-    events=wait_exit(vm,200)
+    try:
+        events=wait_exit(vm,200)
+    except subprocess.TimeoutExpired:
+        vm.capture('failed-boot-still-running')
+        raise
     assert 'guest-reset' in events
     rejected=inspect(vm,'rollback-requested',parts,receipt)
     assert rejected['state']=='rollback_required' and rejected['default']=='A' and rejected['next']=='A'
