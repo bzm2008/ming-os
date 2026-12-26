@@ -1,6 +1,7 @@
 """Read back an offline, disposable install and exercise transaction logic in memory only."""
 import hashlib
 import json
+import re
 from pathlib import Path
 import runpy
 import subprocess
@@ -93,6 +94,16 @@ def check(vm):
                 'Too many open files', 'Connection refused', 'cannot open', 'ming-search',
                 'Resource temporarily unavailable','XIO:','GDBus.Error','X Error',
                 'Gtk-WARNING','Error','Failed to register','No space left on device')}
+            # Report only whitelisted Ming program names / Python error classes.
+            # Arbitrary command arguments and exception contents stay private.
+            failures=[]
+            for block in xlog.decode('utf-8','replace').split('Traceback (most recent call last):')[1:]:
+                lines=block.splitlines()[:24]
+                files=[Path(m[1]).name for line in lines
+                       if (m:=re.match(r'  File "(/usr/(?:local/)?(?:bin|lib)/[a-zA-Z0-9_/.-]+)"',line))]
+                names=[m[1] for line in lines if (m:=re.match(r'^([A-Za-z0-9_]{1,48}Error):',line))]
+                failures.append({'programs':files[:5],'class':names[:1]})
+            counts['errors']=failures[:5]
             counts['has_session_log']=bool(sl)
             counts['has_xlog']=bool(xlog)
             counts['child_exits']=sl.count(b'event=exit')

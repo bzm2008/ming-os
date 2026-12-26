@@ -1883,6 +1883,21 @@ def _low_memory():
         return False
 
 
+def completed_installation(item, result):
+    """Only update the visible product from its own confirmed dpkg state."""
+    state = result.get("installed_state")
+    if (result.get("ok") is not True or result.get("state") != "succeeded"
+            or result.get("provider") != item.get("source_id")
+            or result.get("app_id") != item.get("app_id")
+            or result.get("action") not in ("install", "update", "remove")
+            or not isinstance(state, dict)
+            or state.get("installed") is not (result["action"] != "remove")):
+        return None
+    if state["installed"] and (not isinstance(state.get("version"), str) or not state["version"]):
+        return None
+    return dict(state)
+
+
 class StoreJobs:
     """Serialize authorizations. A paused download relinquishes its place."""
     def __init__(self, controller, dispatch, changed):
@@ -2288,6 +2303,14 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                     elif hasattr(row, "set_subtitle"):
                         row.set_subtitle(job["label"])
                 else:
+                    confirmed = completed_installation(item, job["result"])
+                    if confirmed is not None:
+                        item["_installed_state"] = confirmed
+                        # Do not steal navigation from a user who has already left
+                        # the detail page, or open the application automatically.
+                        if (getattr(row, "_detail_item", None) is item and row.get_root() is window):
+                            build_detail(item, completion=job["result"]["action"])
+                            return
                     set_row_result(row, button, job["result"])
             else:
                 button.set_sensitive(False)
@@ -2474,23 +2497,30 @@ def _build_window(application, controller, initial_query="", local_deb=None):
 
         dialog.open(window, None, finish)
 
-    def build_detail(item):
-        remember_detail(lambda: build_detail(item))
+    def build_detail(item, completion=None):
+        if not completion:
+            remember_detail(lambda: build_detail(item))
         page_generation["value"] += 1
         clear_results()
         title = item.get("name") or item.get("app_id")
         heading(title)
-        row = add_message("软件介绍", summary(item))
-        row.add_prefix(app_icon(item))
         state = item.get("_installed_state") or {}
+        status = {"install": "已安装", "update": "已更新", "remove": "已卸载"}.get(completion)
+        if status and state.get("installed"):
+            status += " · " + str(state["version"])
+        row = add_message(status or "软件介绍", summary(item))
+        row._detail_item = item
+        row.add_prefix(app_icon(item))
         if state.get("installed"):
             app = desktop_entry(item)
             if app:
                 launch = Gtk.Button(label="打开", valign=Gtk.Align.CENTER)
+                launch.add_css_class("store-pill")
                 launch.connect("clicked", open_app, app)
                 row.add_suffix(launch)
+        primary_action = None
         if item.get("source_id") != "desktop":
-            action_button(row, item)
+            primary_action = action_button(row, item)
         if item.get("origin") == "ming-local" and state.get("installed"):
             managed = add_message("独立更新", "此应用的更新和版本检查由统一更新中心管理。")
             row_button(managed, "打开更新中心", lambda: launch_helper("ming-updates"))
@@ -2498,18 +2528,28 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             preview = add_message("安装前检查", "正在检查所需空间和其他软件包…")
             generation = page_generation["value"]
 
-            def apply_plan(message):
+            checking = primary_action.get_sensitive() and primary_action.get_label() == "安装"
+            if checking:
+                primary_action.set_sensitive(False)
+                primary_action.set_label("检查中")
+
+            def apply_plan(available, message):
                 if page_generation["value"] == generation:
                     preview.set_subtitle(message)
+                    if checking and not jobs.pending(item):
+                        primary_action.set_label("安装" if available else "暂不可安装")
+                        primary_action.set_sensitive(available)
+                        if not available:
+                            row_button(preview, "检查软件源", lambda: navigate("sources"))
                 return False
 
             def plan():
                 try:
                     provider = controller.catalog.registry.get("debian-apt")
-                    message = provider.preview(item["app_id"])
+                    available, message = provider.install_plan(item["app_id"])
                 except (KeyError, RuntimeError, OSError, ValueError, subprocess.SubprocessError):
-                    message = "暂时无法预估。请检查软件源后重试。"
-                GLib.idle_add(apply_plan, message)
+                    available, message = False, "暂时无法预估。请检查软件源后重试。"
+                GLib.idle_add(apply_plan, available, message)
 
             threading.Thread(target=plan, name="ming-store-apt-plan", daemon=True).start()
         for variant in [item] + item.get("_alternatives", []):
@@ -2523,8 +2563,9 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 parts.append("自备安装包" if variant["source_id"] == "wine-official" else "仅提供官网")
             elif version and version != "candidate":
                 parts.append("可用版本 " + version)
-            if state.get("installed"):
-                parts.append("已安装 " + str(state.get("version") or ""))
+            variant_state = variant.get("_installed_state") or {}
+            if variant_state.get("installed"):
+                parts.append("已安装 " + str(variant_state.get("version") or ""))
             source_row = add_message(source_name, " · ".join(filter(None, parts)))
             if variant is not item:
                 action_button(source_row, variant)

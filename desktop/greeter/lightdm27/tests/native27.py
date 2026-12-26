@@ -107,6 +107,13 @@ def main():
         assert view.field.get_mapped() and isinstance(view.field, Gtk.PasswordEntry)
         assert view.stack.get_height() < view.window.get_height()
         view.field.set_text("mock-input")
+        view._key(None, Gdk.KEY_F2, None, None)
+        view.manual.set_text("example")
+        view.manual.emit("activate")
+        pump()
+        assert view.field.get_text() == "" and view.input_box.get_sensitive()
+        assert view.auth.phase == "prompt" and greeter.calls == 0
+        view.field.set_text("mock-input")
         view.field.emit("activate")
         capture("login-error")
         assert not greeter.session and view.field.get_text() == ""

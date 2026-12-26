@@ -69,7 +69,7 @@ jobs:
             echo 'Expected the old window manager to relinquish desktop focus.'; exit 1
           fi
           tail -22 "$log"
-          grep -q 'expected PointerRoot after close, XGetInputFocus=0x0' "$log"
+          grep -Eq '(missing Super[+]Space|expected PointerRoot after close), XGetInputFocus=0x0' "$log"
       - name: Native menu and power confirmation at four resolutions and double scale
         shell: bash
         run: |

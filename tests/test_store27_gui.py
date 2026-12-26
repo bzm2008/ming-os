@@ -60,6 +60,18 @@ class Store27Tests(unittest.TestCase):
         for name, _summary in store.STORE_COPY.values():
             ET.parse(store.STORE_ART / (name + ".svg"))
 
+    def test_product_detail_requires_an_exact_readback_for_its_own_package(self):
+        item = {"app_id": "filezilla", "source_id": "debian-apt"}
+        result = dict(action="install", state="succeeded", ok=True, app_id="filezilla",
+                      provider="debian-apt", installed_state=dict(installed=True, version="3.68.1-1"))
+        self.assertEqual(store.completed_installation(item, result), result["installed_state"])
+        for changed in (dict(state="downloading"), dict(ok=False), dict(provider="spark-public"),
+                        dict(app_id="another-app"), dict(installed_state={}),
+                        dict(installed_state={"installed": True}), dict(action="remove")):
+            self.assertIsNone(store.completed_installation(item, dict(result, **changed)))
+        removed = dict(result, action="remove", installed_state={"installed": False})
+        self.assertEqual(store.completed_installation(item, removed), {"installed": False})
+
     def test_queue_serializes_deduplicates_and_cancels_only_waiting_jobs(self):
         release = threading.Event()
         calls = []
@@ -120,6 +132,7 @@ class Store27NativeGtkTests(unittest.TestCase):
         apt.appstream_paths = ()
         apt.runner = lambda *_, **kw: (0, "vlc:\n  Candidate: 3.0.1\n  Version table:\n     3.0.1 500\n"
                                       "        500 https://deb.debian.org/debian trixie/main amd64 Packages\n", "")
+        apt.install_plan = lambda _app_id: (True, "需处理 1 个包")
         controller.live_mode = lambda: False
         events = []
 
@@ -172,7 +185,7 @@ class Store27NativeGtkTests(unittest.TestCase):
         search.set_text("vlc")
         wait(lambda: len(named("store-shortcut")) == 1 and "VLC 媒体播放器" in labels())
         named("store-shortcut")[0].emit("clicked")
-        wait(lambda: "软件介绍" in labels())
+        wait(lambda: "软件介绍" in labels() and "需处理 1 个包" in labels())
         self.assertEqual([], events)
         install = next(item for item in widgets() if isinstance(item, Gtk.Button)
                        and item.get_label() == "安装" and item.get_mapped())
@@ -300,6 +313,16 @@ vlc:
         spark.fetcher.assert_not_called()
         with self.assertRaises(controller.core.ProviderUnavailable):
             apt.resolve("ming-search")
+
+    def test_steam_preflight_reports_missing_runtime_without_changing_architecture(self):
+        apt = store.StoreController().catalog.registry.get("debian-apt")
+        apt.runner = mock.Mock(return_value=(100, "", "Depends: steam-libs-i386 not installable"))
+        with mock.patch.object(apt, "resolve", return_value={"apt_target": "steam-installer=1"}):
+            ready, note = apt.install_plan("steam-installer")
+        self.assertFalse(ready)
+        self.assertIn("32 位运行库", note)
+        apt.runner.assert_called_once_with(["apt-get", "-s", "--no-remove", "--no-install-recommends",
+                                            "install", "steam-installer=1"], timeout=12)
 
     def test_vendor_release_is_bound_to_actual_vendor_and_version(self):
         controller = store.StoreController()

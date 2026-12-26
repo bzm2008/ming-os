@@ -39,7 +39,7 @@ def process(*args):
 
 
 def sink_running():
-    sinks = subprocess.check_output(["pactl", "list", "short", "sinks"], timeout=3, text=True)
+    sinks = subprocess.check_output(["pactl", "list", "short", "sinks"], timeout=3, universal_newlines=True)
     return any(line.split()[1] == "ming" and line.endswith("RUNNING") for line in sinks.splitlines())
 
 
@@ -53,7 +53,10 @@ class Marionette:
 
     def read(self):
         length = b""
-        while (char := self.stream.read(1)) != b":":
+        while True:
+            char = self.stream.read(1)
+            if char == b":":
+                break
             if not char.isdigit() or len(length) >= 7:
                 raise Failure("bad_response")
             length += char

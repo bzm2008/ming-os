@@ -28,7 +28,7 @@ FILES = {
 
 
 def inspect(*args):
-    return subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    return subprocess.run(args, universal_newlines=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                           timeout=3, errors="replace").stdout
 
 

@@ -81,7 +81,8 @@ class Login:
         self.pending_power = None
         self.field = None
         self.manual = None
-        self.auth = Conversation(greeter, self, backend.PromptType.SECRET, (GLib.Error,))
+        self.auth = Conversation(greeter, self, backend.PromptType.SECRET, (GLib.Error,),
+                                 schedule=GLib.timeout_add)
         self.window = Gtk.Window(title="Ming OS 登录", decorated=False)
         self.window.connect("close-request", lambda *_: True)
         self.window.add_css_class("ming-login")

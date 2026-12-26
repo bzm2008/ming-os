@@ -15,7 +15,7 @@ OPTIONAL = "steam-installer"
 
 
 def run(*args, timeout=60, check=True, cwd=None):
-    return subprocess.run(args, cwd=cwd, check=check, text=True, stdout=subprocess.PIPE,
+    return subprocess.run(args, cwd=cwd, check=check, universal_newlines=True, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=timeout)
 
 

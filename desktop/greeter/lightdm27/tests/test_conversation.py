@@ -74,6 +74,54 @@ class ConversationTests(unittest.TestCase):
         self.greeter.authenticate.assert_called_with("new-user")
         self.greeter.start_session_sync.assert_not_called()
 
+    def test_reselecting_active_account_keeps_only_a_blank_prompt(self):
+        self.prompt()
+        self.greeter.get_in_authentication.return_value = True
+        self.view.reset_mock()
+        self.auth.select("test-user")
+        self.view.clear.assert_called_once_with()
+        self.view.back.assert_called_once_with()
+        self.greeter.cancel_authentication.assert_not_called()
+        self.assertEqual(self.greeter.authenticate.call_count, 1)
+        self.assertEqual(self.auth.phase, "prompt")
+        self.greeter.start_session_sync.assert_not_called()
+
+    def test_missing_cancel_signal_starts_a_new_challenge_once(self):
+        queue = []
+        self.auth.schedule = lambda delay, cb, arg: queue.append((cb, arg))
+        self.prompt()
+        self.greeter.get_in_authentication.return_value = True
+        self.auth.select("other-user")
+        self.auth.select("new-user")
+        callback, request = queue[0]
+        callback(request)
+        callback(request)
+        self.assertEqual(self.greeter.authenticate.call_count, 2)
+        self.greeter.authenticate.assert_called_with("new-user")
+        self.greeter.respond.assert_not_called()
+        self.greeter.start_session_sync.assert_not_called()
+        self.prompt()
+        self.auth.submit()
+        self.complete(True)  # original user mismatch
+        self.greeter.start_session_sync.assert_not_called()
+
+    def test_timeout_for_previous_switch_cannot_interrupt_a_later_challenge(self):
+        queue = []
+        self.auth.schedule = lambda delay, cb, arg: queue.append((cb, arg))
+        self.prompt()
+        self.greeter.get_in_authentication.return_value = True
+        self.auth.select("other-user")
+        self.complete(False)
+        self.prompt()
+        self.auth.select("new-user")
+        callback, request = queue[0]
+        callback(request)
+        self.assertEqual(self.auth.phase, "cancelling")
+        self.assertEqual(self.greeter.authenticate.call_count, 2)
+        self.complete(False)
+        self.greeter.authenticate.assert_called_with("new-user")
+        self.greeter.start_session_sync.assert_not_called()
+
     def test_account_mismatch_is_not_accepted(self):
         self.prompt()
         self.auth.submit()

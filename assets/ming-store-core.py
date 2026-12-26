@@ -2197,20 +2197,25 @@ class DebianAptProvider(CatalogProvider):
             self.refresh_catalog()
 
     def preview(self, app_id):
+        return self.install_plan(app_id)[1]
+
+    def install_plan(self, app_id):
         """Use APT's solver in simulation mode. Never parse shell commands or URLs."""
         target = self.resolve(app_id)["apt_target"]
-        rc, output, _ = self.runner(["apt-get", "-s", "--no-remove",
-                                     "--no-install-recommends", "install", target], timeout=12)
+        rc, output, error = self.runner(["apt-get", "-s", "--no-remove",
+                                         "--no-install-recommends", "install", target], timeout=12)
         if rc or re.search(r"^Remv ", output, re.M):
-            return "目前无法在保留其他软件的情况下完成依赖检查。请检查软件源和依赖。"
+            if app_id == "steam-installer" and "steam-libs-i386" in (output or "") + (error or ""):
+                return False, "当前缺少 Steam 所需的 32 位运行库。请核对软件源与架构支持，系统不会自动添加其他架构。"
+            return False, "目前无法在保留其他软件的情况下完成依赖检查。请检查软件源和依赖。"
         targets = []
         for name, version in re.findall(r"^Inst (\S+)(?: \[[^\]]+\])? \((\S+)", output, re.M):
             if re.fullmatch(r"[a-z0-9+.-]+(?::[a-z0-9-]+)?", name) and re.fullmatch(r"[0-9A-Za-z.+:~-]+", version):
                 targets.append(name + "=" + version)
         if not targets:
-            return "安装计划为空，请刷新安装状态。"
+            return False, "安装计划为空，请刷新安装状态。"
         if len(targets) > 400:
-            return "需要处理 %d 个软件包，暂时无法估算空间。" % len(targets)
+            return True, "需要处理 %d 个软件包，暂时无法估算空间。" % len(targets)
         count = len(targets)
         dependencies = [entry.split("=")[0] for entry in targets if entry != target]
         parts = ["需处理 %d 个包" % count]
@@ -2225,9 +2230,11 @@ class DebianAptProvider(CatalogProvider):
                 expanded = 1024 * sum(map(int, installed))
                 parts.append("包大小 %.1f MiB，展开后约 %.1f MiB" %
                              (archive / 1024**2, expanded / 1024**2))
-                if archive + expanded > shutil.disk_usage("/").free:
-                    parts.append("可用空间可能不足")
-        return " · ".join(parts)
+                if archive + expanded + 64 * 1024**2 > min(
+                        shutil.disk_usage("/").free, shutil.disk_usage("/var").free):
+                    parts.append("可用空间不足，请清理后重新检查")
+                    return False, " · ".join(parts)
+        return True, " · ".join(parts)
 
     @staticmethod
     def _policies(output):

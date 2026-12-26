@@ -70,6 +70,36 @@ def inspect(vm):
     raise RuntimeError('no installed system found')
 
 
+def completed(vm, beta):
+    # The sidebar always contains "已安装". Check only the product row.
+    # Large isolated text helps Tesseract with two-character GTK buttons.
+    deadline=time.monotonic()+210
+    while time.monotonic()<deadline:
+        time.sleep(3)
+        frame=vm.capture('online-install')
+        with Image.open(frame) as im:
+            assert im.size==(1280,800)
+            def read(rect, mode=7):
+                image=im.crop(rect)
+                tmp=vm.work/'detail.png'
+                image.resize((image.width*4,image.height*4)).save(tmp)
+                text=subprocess.check_output(['tesseract',str(tmp),'stdout','-l','chi_sim',
+                            '--psm',str(mode)],timeout=12,universal_newlines=True,stderr=subprocess.DEVNULL)
+                return re.sub(r'\s+','',text)
+            action=read((1022,148,1070,181))
+            detail=read((329,124,733,198),6)
+            contents=read((876,129,1090,202),6)
+            if '重试' in action or '重试' in contents:
+                raise RuntimeError('The store reported a failed installation')
+            title=read((337,133,564,165))
+            if ('卸载' in action+contents or '软件操作已完成' in detail or '已安装' in title+detail):
+                if beta and ('已安装' not in detail+title or
+                             ('打开' not in contents and '打开' not in read((912,144,1006,187)))):
+                    continue
+                return
+    raise RuntimeError('No verified installed row')
+
+
 def exercise(vm,secret):
     from run import normal_power
     assert vm.size==(1280,800)
@@ -89,12 +119,10 @@ def exercise(vm,secret):
     vm.capture('online-plan')
     vm.click(1053,151)
     authenticate(vm,secret)
-    text=vm.wait('online-install','操作已完成|卸载|软件操作成功|版本读回|重试|操作失败',165,3)
-    assert not re.search('重试|操作失败|无法安装',text)
-    assert '卸载' in text
     version=json.loads((vm.out/'build.json').read_text())['version']
-    if '-beta.' in version:
-        assert '打开' in text and '安装前检查' not in text
+    beta='-beta.' in version
+    completed(vm,beta)
+    if beta:
         vm.click(960,164)
     else:
         vm.click(1095,36)

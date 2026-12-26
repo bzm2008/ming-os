@@ -4,7 +4,9 @@ SESSION = "ming-session"
 
 
 class Conversation:
-    def __init__(self, greeter, view, secret_type, errors):
+    def __init__(self, greeter, view, secret_type, errors, schedule=None):
+        self.schedule = schedule
+        self.cancellation = None
         self.greeter = greeter
         self.view = view
         self.secret_type = secret_type
@@ -29,6 +31,11 @@ class Conversation:
         self.view.clear()
         if not username or self.phase == "starting":
             return
+        if self.phase == "prompt" and self.user == username:
+            # Choosing the already active account must not cancel its pending
+            # challenge. Discard any input and return focus to the cleared field.
+            self.view.back()
+            return
         self.queued = username
         if self.phase == "cancelling":
             return
@@ -36,16 +43,28 @@ class Conversation:
         try:
             if self.greeter.get_in_authentication():
                 self.phase = "cancelling"
+                request = self.cancellation = object()
                 self.view.busy("正在切换用户…")
                 if not self.greeter.cancel_authentication():
                     self._fail("无法切换用户，请重试。")
+                elif self.phase == "cancelling" and self.schedule:
+                    self.schedule(1800, self._finish_switch, request)
                 return
         except self.errors:
             self._fail("无法取消验证，请重试。")
             return
         self._begin()
 
+    def _finish_switch(self, request):
+        # A cancel request need not result in a completion signal. A new
+        # LightDM authenticate() starts its own numbered conversation. Never
+        # replay an answer or promote the previous user's completion.
+        if self.phase == "cancelling" and request is self.cancellation and self.queued:
+            self._begin()
+        return False
+
     def _begin(self):
+        self.cancellation = None
         self.user, self.queued = self.queued or self.user, None
         self.responded = False
         self.phase = "waiting"

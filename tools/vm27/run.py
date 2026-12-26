@@ -113,6 +113,8 @@ class VM:
         time.sleep(.25)
         for pressed in (True,False):
             self.call('input-send-event',events=[{'type':'btn','data':{'button':'left','down':pressed}}])
+            if not pressed:
+                self.released=time.monotonic()
             time.sleep(.12)
 
     def capture(self,name):
@@ -174,8 +176,8 @@ def signin(vm, secret, first):
 
 def desktop_checks(vm, prefix=""):
     w,h=vm.size
-    vm.click(74,65)
-    vm.wait(prefix+'files','最近使用|新建文件夹|管理空间|所有文件',20,2)
+    from paint import open_window
+    open_window(vm,prefix+'files',74,65,'最近使用|新建文件夹|管理空间|所有文件')
     vm.click(170,h-54)
     time.sleep(1.3)
     vm.capture(prefix+'tasks')
@@ -194,8 +196,11 @@ def desktop_checks(vm, prefix=""):
             ('recorder',713,'开始录屏|准备录制|屏幕录制|录屏文件夹|录制声音'),
             ('papyrus',591,'新建文档|全部草稿|搜索草稿|草稿保存在|最近编辑'),
             ('settings',852,'网络与蓝牙|显示与亮度|硬件与诊断|系统还原|声音与音频')]:
-        vm.click(x,h-54)
-        vm.wait(prefix+app,pattern,32,2)
+        if app=='settings':
+            open_window(vm,prefix+app,x,h-54,pattern)
+        else:
+            vm.click(x,h-54)
+            vm.wait(prefix+app,pattern,32,2)
         vm.key('alt+f4')
         time.sleep(1.6)
     vm.key('meta_l+spc')
