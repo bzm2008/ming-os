@@ -1011,6 +1011,7 @@ static void wm_screen_rect(ming_wm_t *wm, ming_rect_t *out);
 static const ming_rect_t *client_monitor(ming_wm_t *wm, ming_client_t *cl);
 static void focus_window(ming_wm_t *wm, ming_client_t *cl);
 static void focus_fallback(ming_wm_t *wm);
+static void switch_workspace(ming_wm_t *wm, uint32_t target);
 static void raise_window(ming_wm_t *wm, ming_client_t *cl);
 static bool handle_pointer_press(ming_wm_t *wm, ming_client_t *cl, bool from_client,
                                  int32_t px, int32_t py, int32_t root_x, int32_t root_y);
@@ -1441,6 +1442,15 @@ static bool client_showing_desktop_exempt(ming_wm_t *wm, xcb_window_t win)
     return exempt;
 }
 
+/* ICCCM WM_STATE tracks iconification, not workspace visibility. */
+static void publish_icon_state(ming_wm_t *wm, const ming_client_t *cl)
+{
+    xcb_atom_t state = wm->atoms.v[MING_ATOM_WM_STATE];
+    uint32_t values[2] = { cl->hidden ? 3u : 1u, XCB_WINDOW_NONE };
+
+    xcb_change_property(wm->c, XCB_PROP_MODE_REPLACE, cl->win, state, state, 32u, 2u, values);
+}
+
 static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now)
 {
     ming_client_t *cl;
@@ -1515,6 +1525,7 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now)
     }
     wm->client_count++;
 
+    publish_icon_state(wm, cl);
     decorate_and_map(wm, cl, map_now);
     if (map_now) { titlebar_redraw(wm, cl); }
     /* 合成器：捕获 root 上的直接子窗口（SSD=frame / CSD=客户端）。 */
@@ -2491,7 +2502,6 @@ static void fullscreen_enter(ming_wm_t *wm, ming_client_t *cl)
     /* 1) 记录快照 */
     cl->saved_geom = cl->client_geom;
     cl->fullscreen = true;
-    cl->hidden = false;
 
     /* 2) 目标矩形 = **窗口所在显示器**的完整矩形（不扣 strut/dock）。
      * 契约 §8.3：只覆盖窗口所在的那一块屏，其它屏的窗口和 dock 不受影响。
@@ -2891,6 +2901,53 @@ static void wm_ping_sweep(ming_wm_t *wm)
 
 /* ------------------------------------------------------------ 事件处理 */
 
+/* Changing workspace or iconifying must also stop painting the frame.
+ * A remap creates a new composite pixmap even when its size is unchanged. */
+static void set_client_visible(ming_wm_t *wm, ming_client_t *cl, bool visible)
+{
+    xcb_window_t top = cl->frame ? cl->frame : cl->win;
+    ming_rect_t rect;
+
+    if (visible) {
+        if (cl->frame) {
+            xcb_map_window(wm->c, cl->win);
+        }
+        xcb_map_window(wm->c, top);
+    } else {
+        cl->ignore_unmap_self = true;
+        xcb_unmap_window(wm->c, top);
+        if (cl->frame && cl->hidden) {
+            /* An iconic client can request restoration with MapWindow. */
+            xcb_unmap_window(wm->c, cl->win);
+        }
+    }
+    cl->mapped = visible;
+    client_top_rect(cl, &rect);
+    composite_update_window(wm->c, top, &rect, visible, cl->fullscreen);
+}
+
+static void minimize_client(ming_wm_t *wm, ming_client_t *cl)
+{
+    if (!cl || cl->hidden || !cl->mapped || cl->showing_desktop_exempt) {
+        return;
+    }
+    cl->hidden = true;
+    set_client_visible(wm, cl, false);
+    publish_icon_state(wm, cl);
+    publish_wm_state(wm, cl);
+    if (wm->active == cl->win) {
+        focus_fallback(wm);
+    }
+}
+
+static void restore_client(ming_wm_t *wm, ming_client_t *cl)
+{
+    cl->hidden = false;
+    set_client_visible(wm, cl, true);
+    publish_icon_state(wm, cl);
+    publish_wm_state(wm, cl);
+}
+
 static void handle_map_request(ming_wm_t *wm, xcb_map_request_event_t *ev)
 {
     ming_client_t *cl;
@@ -2931,16 +2988,15 @@ static void handle_map_request(ming_wm_t *wm, xcb_map_request_event_t *ev)
      * 静默丢弃，窗口就永久不可见（旧行为的实际后果）。
      * 正确做法：已管理 → 只重新 map 它自己的窗口树，不重建 frame。 */
     if (cl != NULL) {
-        if (cl->frame != XCB_WINDOW_NONE) {
-            xcb_map_window(wm->c, cl->frame);
+        if (!ming_workspace_should_show(cl->desktop, wm->current_desktop, cl->sticky)) {
+            return;
         }
-        xcb_map_window(wm->c, cl->win);
-        xcb_flush(wm->c);
-        if (!cl->mapped) {
-            cl->mapped = true;
-            composite_update_window(wm->c,
-                                    cl->frame != XCB_WINDOW_NONE ? cl->frame : cl->win,
-                                    &cl->client_geom, true, cl->fullscreen);
+        if (cl->hidden) {
+            restore_client(wm, cl);
+            raise_window(wm, cl);
+            focus_window(wm, cl);
+        } else {
+            set_client_visible(wm, cl, true);
         }
         /* 抖动计数只在 unmap 侧做（一次 unmap 就是一轮抖动），这里不计数：
          * 否则"unmap + remap"会被算成 2，一轮就触发，正常程序的一次隐藏
@@ -3111,7 +3167,7 @@ static void handle_wm_state_request(ming_wm_t *wm, xcb_client_message_event_t *e
         else if (req[i] == wm->atoms.v[MING_ATOM_NET_WM_STATE_SHADED]) { tgt[i] = &cl->shaded; }
         else if (req[i] == wm->atoms.v[MING_ATOM_NET_WM_STATE_SKIP_TASKBAR]) { tgt[i] = &cl->skip_taskbar; }
         else if (req[i] == wm->atoms.v[MING_ATOM_NET_WM_STATE_SKIP_PAGER]) { tgt[i] = &cl->skip_pager; }
-        else if (req[i] == wm->atoms.v[MING_ATOM_NET_WM_STATE_HIDDEN]) { tgt[i] = &cl->hidden; }
+        /* HIDDEN is WM-owned. Iconification uses WM_CHANGE_STATE. */
         else if (req[i] == wm->atoms.v[MING_ATOM_NET_WM_STATE_ABOVE]) { tgt[i] = &cl->above; }
         else if (req[i] == wm->atoms.v[MING_ATOM_NET_WM_STATE_BELOW]) { tgt[i] = &cl->below; }
         else if (req[i] == wm->atoms.v[MING_ATOM_NET_WM_STATE_DEMANDS_ATTENTION]) { tgt[i] = &cl->demands_attention; }
@@ -3239,7 +3295,11 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
         return;
     }
 
-    if (ev->type == wm->atoms.v[MING_ATOM_NET_WM_STATE]) {
+    if (ev->type == wm->atoms.v[MING_ATOM_WM_CHANGE_STATE]) {
+        if (ev->format == 32 && ev->data.data32[0] == 3u) {
+            minimize_client(wm, find_client(wm, ev->window));
+        }
+    } else if (ev->type == wm->atoms.v[MING_ATOM_NET_WM_STATE]) {
         handle_wm_state_request(wm, ev);
     } else if (ev->type == wm->atoms.v[MING_ATOM_WM_PROTOCOLS] &&
                ev->data.data32[0] == wm->atoms.v[MING_ATOM_NET_WM_PING]) {
@@ -3247,6 +3307,19 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
     } else if (ev->type == wm->atoms.v[MING_ATOM_NET_ACTIVE_WINDOW]) {
         ming_client_t *cl = find_client(wm, ev->window);
         if (cl != NULL) {
+            if (!ming_workspace_should_show(cl->desktop, wm->current_desktop, cl->sticky)) {
+                /* Only a pager action may take the user to another workspace. */
+                if (ev->data.data32[0] != 2u || cl->desktop >= wm->ndesktops) {
+                    return;
+                }
+                switch_workspace(wm, cl->desktop);
+            }
+            if (cl->hidden) {
+                restore_client(wm, cl);
+            }
+            if (!cl->mapped || cl->showing_desktop_hidden) {
+                return;
+            }
             /* P0：外部请求激活（面板点任务栏、wmctrl -a）走**同一条**焦点路径 ——
              * 含 WM_TAKE_FOCUS 分派与 _NET_WM_STATE_FOCUSED 派生。以前这里
              * 无条件强设 input focus，对声明 WM_TAKE_FOCUS 的客户端是错的。
@@ -4148,11 +4221,7 @@ static void switch_workspace(ming_wm_t *wm, uint32_t target)
     for (it = wm->clients; it != NULL; it = it->next) {
         if (!ming_workspace_should_show(it->desktop, target, it->sticky)) {
             if (it->mapped) {
-                /* 标记"这条 unmap 是我发的"，避免被 csd_note_flicker 误判。 */
-                it->ignore_unmap_self = true;
-                xcb_unmap_window(wm->c, it->frame != XCB_WINDOW_NONE
-                                            ? it->frame : it->win);
-                it->mapped = false;
+                set_client_visible(wm, it, false);
                 hid++;
             }
         }
@@ -4165,10 +4234,8 @@ static void switch_workspace(ming_wm_t *wm, uint32_t target)
     /* 3) 显示新区里的窗口（原来的 unmap 导致 mapped == false）。 */
     for (it = wm->clients; it != NULL; it = it->next) {
         if (ming_workspace_should_show(it->desktop, target, it->sticky)
-            && !it->mapped) {
-            xcb_map_window(wm->c, it->frame != XCB_WINDOW_NONE
-                                        ? it->frame : it->win);
-            it->mapped = true;
+            && !it->hidden && !it->mapped) {
+            set_client_visible(wm, it, true);
             shown++;
         }
     }
@@ -4205,7 +4272,6 @@ static void move_client_to_workspace(ming_wm_t *wm, ming_client_t *cl,
 {
     xcb_atom_t prop;
     uint32_t val;
-    xcb_window_t w;
 
     if (cl == NULL) {
         return;
@@ -4230,18 +4296,12 @@ static void move_client_to_workspace(ming_wm_t *wm, ming_client_t *cl,
     }
 
     /* 立刻同步显隐（对偶于 switch_workspace 的第 1/3 步）。 */
-    w = (cl->frame != XCB_WINDOW_NONE) ? cl->frame : cl->win;
     if (ming_workspace_should_show(target, wm->current_desktop, cl->sticky)) {
-        if (!cl->mapped) {
-            xcb_map_window(wm->c, w);
-            cl->mapped = true;
+        if (!cl->mapped && !cl->hidden) {
+            set_client_visible(wm, cl, true);
         }
     } else if (cl->mapped) {
-        /* 标记"这条 unmap 是我发的" —— 与 switch_workspace 同款，
-         * 否则 csd_note_flicker 会把它当成客户端闪断。 */
-        cl->ignore_unmap_self = true;
-        xcb_unmap_window(wm->c, w);
-        cl->mapped = false;
+        set_client_visible(wm, cl, false);
         /* 被移走的窗口如果正有焦点，焦点必须交出去 —— 否则键盘输入会
          * 打进一个已 unmap 的窗口（用户看起来像"键盘坏了"）。 */
         if (wm->active == cl->win) {
@@ -4292,31 +4352,6 @@ static void toggle_fullscreen(ming_wm_t *wm, ming_client_t *cl)
     post_wm_state(wm, cl, 2u, fs, XCB_ATOM_NONE);
     printf("[ming-wm] fullscreen: win=0x%08x -> %s\n", cl->win,
            cl->fullscreen ? "fullscreen" : "normal");
-    fflush(stdout);
-}
-
-/* `window.minimize`：最小化（ICCCM 的 WM_CHANGE_STATE → IconicState）。
- *
- * 为什么走 WM_CHANGE_STATE 而不是自己 unmap：ICCCM 4.1.4 规定最小化必须让
- * **客户端知道**（它要保存"我曾被最小化"的状态，有些程序把它当暂停信号）。
- * 直接 unmap 客户端会以为是"被切走"，恢复时行为不一样。 */
-static void minimize_client(ming_wm_t *wm, ming_client_t *cl)
-{
-    xcb_client_message_event_t ev;
-
-    if (cl == NULL) {
-        return;
-    }
-    memset(&ev, 0, sizeof(ev));
-    ev.response_type = XCB_CLIENT_MESSAGE;
-    ev.format = 32u;
-    ev.window = cl->win;
-    ev.type = wm->atoms.v[MING_ATOM_WM_CHANGE_STATE];
-    ev.data.data32[0] = 3u;                 /* IconicState */
-    xcb_send_event(wm->c, 0, cl->win, 0u, (const char *)&ev);
-    xcb_flush(wm->c);
-    printf("[ming-wm] minimize: win=0x%08x -> WM_CHANGE_STATE(IconicState)\n",
-           cl->win);
     fflush(stdout);
 }
 
@@ -5551,7 +5586,8 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
              * 在这里计数会让每个 SSD 窗口刚加框就白拿 1 分（误判 CSD）。 */
             {
                 ming_client_t *cl = find_client(&wm, mn->window);
-                if (cl != NULL && mn->window == cl->win && !cl->mapped) {
+                if (cl != NULL && mn->window == cl->win && !cl->mapped && !cl->hidden
+                    && ming_workspace_should_show(cl->desktop, wm.current_desktop, cl->sticky)) {
                     cl->mapped = true;
                     composite_update_window(wm.c,
                                             cl->frame != XCB_WINDOW_NONE ? cl->frame : cl->win,

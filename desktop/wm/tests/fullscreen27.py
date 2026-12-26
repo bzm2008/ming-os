@@ -58,14 +58,36 @@ def exercise(binary, firefox):
     def f11():
         subprocess.run(["xdotool", "key", "F11"], timeout=3, check=True)
 
+    def key(combo):
+        subprocess.run(["xdotool", "key", combo], timeout=3, check=True)
+
+    def request(w, name, value):
+        msg = protocol.event.ClientMessage(window=w, client_type=atom(name),
+                                           data=(32, [value, 0, 0, 0, 0]))
+        root.send_event(msg, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+        d.flush()
+
+    def iconic(w):
+        return (w.id in prop(root, "_NET_CLIENT_LIST") and
+                w.get_attributes().map_state != X.IsViewable and
+                prop(w, "WM_STATE")[:1] == [3] and atom("_NET_WM_STATE_HIDDEN") in states(w))
+
+    def restored(w):
+        return (w.get_attributes().map_state == X.IsViewable and
+                prop(root, "_NET_ACTIVE_WINDOW") == [w.id] and prop(w, "WM_STATE")[:1] == [1]
+                and atom("_NET_WM_STATE_HIDDEN") not in states(w))
+
     def screen():
         raw = root.get_image(*FULL, X.ZPixmap, 0xffffffff)
         return Image.frombytes("RGB", FULL[2:], raw.data, "raw", "BGRX")
 
     def filled():
         im = screen()
+        # Include the tab strip and navigation toolbar as well as the Dock
+        # and the area to the right of the original window.
         return all(max(abs(a-b) for a, b in zip(im.getpixel(xy), COLOR)) < 8
-                   for xy in ((12, 760), (1262, 756), (640, 778), (1262, 351)))
+                   for xy in ((120, 25), (720, 25), (771, 75), (1262, 75),
+                              (12, 760), (1262, 756), (640, 778), (1262, 351)))
 
     def snapshot(w, label):
         results[label] = dict(rect=rect(w), depth=w.get_geometry().depth,
@@ -129,12 +151,46 @@ def exercise(binary, firefox):
         wait("F11 restore", lambda: fs not in states(w) and (rect(w), rect(top)) == before)
         state(w, False, *maximized)
         wait("unmaximize", lambda: (rect(w), rect(top)) == original)
+        peer = root.create_window(18, 38, 320, 190, 0, X.CopyFromParent, background_pixel=0x303030)
+        peer.map()
+        d.flush()
+        wait("second client", lambda: peer.id in prop(root, "_NET_CLIENT_LIST"))
+        request(w, "_NET_ACTIVE_WINDOW", 2)
+        wait("first active", lambda: restored(w))
+        request(w, "WM_CHANGE_STATE", 3)
+        wait("iconify and focus peer", lambda: iconic(w) and restored(peer))
+        key("Alt_L+Tab")
+        time.sleep(.15)
+        assert iconic(w) and restored(peer)
+        key("Super_L+2")
+        wait("other desktop", lambda: prop(root, "_NET_CURRENT_DESKTOP") == [1])
+        assert iconic(w) and peer.get_attributes().map_state != X.IsViewable
+        assert prop(peer, "WM_STATE")[:1] == [1]
+        key("Super_L+1")
+        wait("return with minimized client", lambda: iconic(w) and restored(peer))
+        w.map()
+        d.flush()
+        wait("client remap", lambda: restored(w))
+        assert (rect(w), rect(top)) == original
+        peer.destroy()
         w.destroy()
         d.flush()
-        wait("unmanage", lambda: w.id not in prop(root, "_NET_CLIENT_LIST"))
+        wait("unmanage", lambda: not prop(root, "_NET_CLIENT_LIST"))
         print("fullscreen27 OK", "CSD" if csd else "SSD", "argb", argb, original, flush=True)
 
     def browser():
+        # Keep a mapped desktop behind the client, as in the installed
+        # session. An override-redirect panel reserves the bottom strip.
+        desktop = root.create_window(*FULL, 0, X.CopyFromParent, override_redirect=True,
+                                     background_pixel=0x133632)
+        desktop.map()
+        panel = root.create_window(315, 713, 650, 68, 0, X.CopyFromParent, override_redirect=True,
+                                   background_pixel=0xb03636)
+        panel.change_property(atom("_NET_WM_STRUT_PARTIAL"), atom("CARDINAL"), 32,
+                              [0, 0, 0, 87, 0, 0, 0, 0, 0, 0, 315, 964])
+        panel.map()
+        d.flush()
+        wait("reserve panel", lambda: prop(root, "_NET_WORKAREA")[:4] == [0, 0, 1280, 713])
         profile = Path.home() / "profile"
         profile.mkdir()
         (profile / "user.js").write_text(
@@ -149,7 +205,7 @@ def exercise(binary, firefox):
         page = Path.home() / "fixture.html"
         page.write_text("<title>MingFullscreenFixture</title><style>html{background:#2463b2}</style>")
         proc = subprocess.Popen(["firefox-esr", "-no-remote", "-profile", str(profile),
-                                 "--width", "950", "--height", "570", page.as_uri()])
+                                 "--width", "1160", "--height", "650", page.as_uri()])
         try:
             def active():
                 ids = prop(root, "_NET_ACTIVE_WINDOW")
@@ -165,18 +221,48 @@ def exercise(binary, firefox):
             assert original != FULL and not filled()
             f11()
             try:
+                wait("Firefox fullscreen state", lambda: fs in states(w))
+                panel.unmap()
+                d.flush()
+                wait("release panel", lambda: prop(root, "_NET_WORKAREA")[:4] == list(FULL))
                 wait("Firefox fullscreen state, size and painted edges",
                      lambda: fs in states(w) and rect(w) == FULL and filled(), 10)
                 time.sleep(.6)
             finally:
                 snapshot(w, "browser-full")
             assert fs in states(w) and rect(w) == FULL and filled()
+            panel.configure(stack_mode=X.Above)
+            panel.map()
+            d.flush()
+            wait("overlay", lambda: screen().getpixel((640, 755)) == (176, 54, 54))
+            assert rect(w) == FULL and fs in states(w)
+            panel.unmap()
+            d.flush()
+            wait("dismiss overlay", filled)
             f11()
-            wait("Firefox restore", lambda: fs not in states(w) and rect(w) == original and not filled(), 8)
-            snapshot(w, "browser-restored")
+            try:
+                wait("exit Firefox fullscreen", lambda: fs not in states(w))
+                panel.map()
+                d.flush()
+                wait("Firefox restore", lambda: fs not in states(w) and rect(w) == original and not filled(), 8)
+                time.sleep(.6)
+            finally:
+                snapshot(w, "browser-restored")
+            assert fs not in states(w) and rect(w) == original and not filled()
+            key("Super_L+comma")
+            wait("Firefox minimize", lambda: iconic(w) and screen().getpixel((480, 390)) == (19, 54, 50))
+            snapshot(w, "browser-minimized")
+            request(w, "_NET_ACTIVE_WINDOW", 2)  # same source as the taskbar
+            wait("Firefox taskbar restore", lambda: restored(w) and rect(w) == original
+                 and screen().getpixel((480, 390)) == COLOR)
+            snapshot(w, "browser-reactivated")
         finally:
             proc.terminate()
             proc.wait(timeout=10)
+            panel.destroy()
+            desktop.destroy()
+            d.flush()
+            wait("panel cleanup", lambda: prop(root, "_NET_WORKAREA")[:4] == list(FULL))
 
     wm = subprocess.Popen([binary])
     try:
