@@ -67,6 +67,14 @@ class VM:
             phase = name[8:]
             if not getattr(self, 'storage_check',False) or iso or phase not in PHASES or nic!='none':
                 raise ValueError('expected disconnected storage test')
+            # SeaBIOS may treat an attached USB filesystem as hard disk
+            # zero. Only the real installed guest disk is bootable. Select
+            # it explicitly without adding any boot code to the data disks.
+            boot_disk=args.index('-drive')
+            assert args[boot_disk+1]==f'file={self.disk},if=virtio,format=qcow2'
+            args[boot_disk:boot_disk+2]=[
+                '-drive', f'file={self.disk},if=none,format=qcow2,id=installed',
+                '-device','virtio-blk-pci,drive=installed,bootindex=1']
             args.extend(arguments(self, phase))
             extra={'joined':2,'absent':0,'returned':1}[phase]
         if name=='wifi-local':
@@ -82,6 +90,8 @@ class VM:
             args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingLabBeta'])
         if iso:
             args.extend(['-cdrom',str(iso),'-boot','order=d'])
+        elif name.startswith('storage-'):
+            args.extend(['-boot','strict=on'])
         else:
             args.extend(['-boot','order=c'])
         self.proc = subprocess.Popen(args)
