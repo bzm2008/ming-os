@@ -23,6 +23,27 @@ BASE = (1280, 800)
 SMALL = (1024, 768)
 HOLD = 44
 PREFS = {'appearance.theme': 'dark', 'dock.size_mode': 'compact'}
+STAGES = ('settle', 'randr', 'load_settings', 'config', 'defaults', 'schema', 'writable',
+          'scale_100', 'baseline', 'write_prefs', 'scale_200', 'large', 'switch_small',
+          'small', 'restore_mode', 'restore_text', 'restore_prefs', 'verify_restore', 'complete')
+ERRORS = ('none', 'check', 'import', 'missing', 'permission', 'timeout', 'command',
+          'io', 'type', 'attribute', 'other')
+
+
+def failure(report, error):
+    # Nothing from exception text, environment, X output or preference values leaves the VM.
+    if report['error'] != 'none':
+        return
+    types = ((RuntimeError, 'check'), (ImportError, 'import'), (FileNotFoundError, 'missing'),
+             (PermissionError, 'permission'), (subprocess.TimeoutExpired, 'timeout'),
+             (subprocess.CalledProcessError, 'command'), (OSError, 'io'),
+             (TypeError, 'type'), (AttributeError, 'attribute'))
+    report['error'] = next((label for kind, label in types if isinstance(error, kind)), 'other')
+    trace = error.__traceback__
+    while trace:
+        if trace.tb_frame.f_code.co_filename == __file__ and trace.tb_frame.f_code.co_name != 'check':
+            report['line'] = trace.tb_lineno
+        trace = trace.tb_next
 
 
 def check(value):
@@ -31,7 +52,7 @@ def check(value):
 
 
 def display():
-    result = subprocess.run(['/usr/bin/xrandr', '--current'], check=True, timeout=5,
+    result = subprocess.run(['/usr/bin/xrandr', '--query'], check=True, timeout=5,
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             env=dict(os.environ, LC_ALL='C'), universal_newlines=True)
     return parse_display(result.stdout)
@@ -40,12 +61,13 @@ def display():
 def parse_display(text):
     # A single connected output at the origin. Never create or force a modeline.
     current = re.search(r'^Screen 0: .*current (\d+) x (\d+),', text, re.M)
-    connected = re.findall(r'^(\S+) connected\b', text, re.M)
+    connected = re.findall(r'^(\S+)[ \t]+connected\b', text, re.M)
     check(current and len(connected) == 1 and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,39}', connected[0]))
     size = int(current[1]), int(current[2])
     check(size in (BASE, SMALL))
     head = re.search('^' + re.escape(connected[0]) +
-                     r' connected (?:primary )?%dx%d\+0\+0 .*' % size, text, re.M)
+                     r'[ \t]+connected[ \t]+(?:primary[ \t]+)?%dx%d\+0\+0(?:[ \t].*)?$' % size,
+                     text, re.M)
     check(head)
     modes = set()
     for line in text[head.end():].splitlines()[1:]:
@@ -114,23 +136,31 @@ def restore_preferences(read, previous):
 
 
 def exercise(report):
+    report['stage'] = 'randr'
+    output, size, small = display()
+    check(size == BASE)
+    report['mode_1024'] = small
     # Use Ming Settings' native save API without constructing a window or launching a command.
-    settings = runpy.run_path(SETTINGS)
+    report['stage'] = 'load_settings'
+    settings = runpy.run_path(SETTINGS, run_name='ming_runtime_check')
+    report['stage'] = 'config'
     read, write = settings['read_preferences'], settings['save_preference']
     check(settings['native_config']('settings.json') == CONFIG)
     previous = read(CONFIG)
     original = original_keys(previous)
+    report['stage'] = 'defaults'
     check(original['appearance.theme'] in (None, 'auto', 'light') and
           original['dock.size_mode'] in (None, 'normal', 'auto'))
+    report['stage'] = 'schema'
     gio = settings['Gio']
     schema = gio.SettingsSchemaSource.get_default().lookup(SCHEMA, True)
     check(schema and schema.has_key(KEY))
     text = gio.Settings.new_full(schema, None, None)
     prior = text.get_user_value(KEY)
-    check(text.is_writable(KEY) and text.get_double(KEY) == 1.0)
-    output, size, small = display()
-    check(size == BASE)
-    report['mode_1024'] = small
+    report['stage'] = 'writable'
+    check(text.is_writable(KEY))
+    report['stage'] = 'scale_100'
+    check(text.get_double(KEY) == 1.0)
     start = time.monotonic()
 
     def sample(expected, enlarged):
@@ -152,33 +182,56 @@ def exercise(report):
         time.sleep(HOLD)
         sample(geometry, True)
 
+    report['stage'] = 'baseline'
     sample(BASE, False)
     try:
+        report['stage'] = 'write_prefs'
         for key, value in PREFS.items():
             write(CONFIG, key, value)
+        report['stage'] = 'scale_200'
         check(text.set_double(KEY, 2.0))
         gio.Settings.sync()
+        report['stage'] = 'large'
         hold(BASE)
         if small:
+            report['stage'] = 'switch_small'
             set_mode(output, SMALL)
+            report['stage'] = 'small'
             hold(SMALL)
+    except Exception as error:
+        failure(report, error)
+        raise
     finally:
         try:
+            if report['error'] == 'none':
+                report['stage'] = 'restore_mode'
             if small and display()[1] == SMALL:
                 set_mode(output, BASE)
+        except Exception as error:
+            failure(report, error)
+            raise
         finally:
             try:
+                if report['error'] == 'none':
+                    report['stage'] = 'restore_text'
                 if prior is None:
                     text.reset(KEY)
                 else:
                     check(text.set_value(KEY, prior))
                 gio.Settings.sync()
                 check(text.get_user_value(KEY) == prior)
+            except Exception as error:
+                failure(report, error)
+                raise
             finally:
+                if report['error'] == 'none':
+                    report['stage'] = 'restore_prefs'
                 restore_preferences(read, previous)
+    report['stage'] = 'verify_restore'
     time.sleep(2)
     sample(BASE, False)
     report['restored'] = True
+    report['stage'] = 'complete'
 
 
 def main():
@@ -193,11 +246,13 @@ def main():
         return
     os.umask(0o077)
     with REPORT.open('x', encoding='ascii') as fp:
-        report = dict(mode_1024=False, restored=False, samples=[])
+        report = dict(mode_1024=False, restored=False, samples=[], stage='settle', error='none', line=0)
         try:
             # The host first confirms a settled, freshly signed-in 100% desktop.
             time.sleep(20)
             exercise(report)
+        except Exception as error:
+            failure(report, error)
         finally:
             json.dump(report, fp)
 
