@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import time
 from run import VM
+from PIL import Image
 
 LEGACY_SHA='b81e2ffc02336b297a2a470df57dfd4f315a985325ee6ebaf645c51ac78c629c'
 
@@ -30,10 +31,15 @@ def old_install(vm,iso):
     # This preview maximizes Calamares. Only one blank target and its automatically selected layout.
     assert 'vda' in disk.lower() and '48' in disk and vm.size==(1280,800)
     time.sleep(2)
-    vm.capture('old-layout')
-    vm.click(1137,714)
-    vm.wait('old-summary',r'创建分区|/dev/vda[123]|将安装|安装到|以下操作|Erase disk',22,2)
-    vm.click(1137,714)
+    with Image.open(vm.capture('old-layout')) as image:
+        # Xfwm sometimes maximizes during startup. Inspect the title strip
+        # before clicking instead of assuming the compact or maximized frame.
+        maximized = max(image.getpixel((1120,15))[:3]) < 135
+        next_button=(1137,714) if maximized else (882,530)
+        end_button=(1232,714) if maximized else (979,530)
+    vm.click(*next_button)
+    vm.wait('old-summary',r'创建分区|/dev/vda[123]|将安装|安装到|以下操作|Erase disk|MING-ROOT-A.*MING-ROOT-B.*安装|将要执行|下一步操作|摘要',22,2)
+    vm.click(*next_button)
     time.sleep(3)
     vm.capture('old-install-start')
     text = subprocess.check_output(['tesseract',str(vm.out/'old-install-start.png'),'stdout','-l','chi_sim+eng','--psm','11'],stderr=subprocess.DEVNULL,universal_newlines=True)
@@ -42,7 +48,7 @@ def old_install(vm,iso):
         time.sleep(4)
         vm.capture('old-progress')
     vm.wait('old-finished','安装完成|安装完毕|安装成功|已安装到|安装过程已结束|已安装在|一切就绪|alreadyinstalled|已经安装|安装已完成|现在重启|AllDone|installationhasfinished|finishedinstalling',420,8)
-    vm.click(1232,714)
+    vm.click(*end_button)
     time.sleep(1.5)
     vm.call('system_powerdown')
     for _ in range(14):
