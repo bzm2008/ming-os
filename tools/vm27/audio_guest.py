@@ -1,0 +1,93 @@
+"""Unprivileged level and hotkey checks on the disposable HDA/null-output VM."""
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import time
+import traceback
+
+
+def require(ok):
+    if not ok:
+        raise RuntimeError('unexpected synthetic device state')
+
+
+def main():
+    dmi=Path('/sys/class/dmi/id')
+    home=Path('/home/mingtester')
+    receipt=json.loads(Path('/etc/ming-os-build.json').read_bytes())
+    require((dmi/'product_name').read_text().strip()=='MingQAControls'
+            and (dmi/'sys_vendor').read_text().strip()=='QEMU' and os.getuid()>=1000
+            and Path.home()==home and home.stat().st_uid==os.getuid()
+            and os.environ.get('XDG_CURRENT_DESKTOP')=='Ming' and receipt['profile']=='vm-test'
+            and not Path('/run/live/medium').exists() and receipt['release_eligible'] is False
+            and not (set(os.listdir('/sys/class/net'))-{'lo','clocklab0'}))
+    os.umask(0o077)
+    result={'passed':False}
+    cache=home/'.cache'
+    stage='start'
+    try:
+        sys.path.insert(0,'/usr/lib/ming-os')
+        from ming_shell import levels27
+        scripts=Path(__file__).resolve().parent
+        acceptance=runpy.run_path(str(scripts/'controls.py'))
+        time.sleep(7)
+        stage='initial'
+        def read():
+            return levels27.read_control('volume')
+        def wait_for(match,seconds=6):
+            end=time.monotonic()+seconds
+            while time.monotonic()<end:
+                state=read()
+                if state['ok'] and match(state):
+                    return state
+                time.sleep(.16)
+            raise RuntimeError('audio state timeout')
+        base=wait_for(lambda r:r['sink'].startswith('alsa_output.'),30)
+        result['virtual_hda']=True
+        result['backlight_missing']=not levels27.read_control('brightness')['ok']
+        stage='synthetic'
+        with contextlib.redirect_stdout(io.StringIO()):
+            acceptance['audio']()
+        result['isolated_sinks_and_signal']=True
+        stage='route'
+        current=wait_for(lambda r:r['sink']==base['sink'])
+        original=current['target']
+        start=levels27.write_control('volume',25,expected=original,muted=False)
+        require(start['ok'] and abs(start['level']-25)<=1 and not start['muted'])
+        result['initial']=start['level']
+        stage='hotkey'
+        def key(name):
+            subprocess.run(['xdotool','key',name],check=True,timeout=3)
+        key('XF86AudioRaiseVolume')
+        higher=wait_for(lambda r:r['target']==original and r['level']>=29)
+        result['up']=higher['level']
+        key('XF86AudioLowerVolume')
+        lower=wait_for(lambda r:r['target']==original and abs(r['level']-25)<=1)
+        result['down']=lower['level']
+        key('XF86AudioMute')
+        wait_for(lambda r:r['target']==original and r['muted'])
+        key('XF86AudioMute')
+        wait_for(lambda r:r['target']==original and not r['muted'])
+        result['toggle_confirmed']=True
+        stage='panel'
+        with (cache/'probe-levels-ready').open('x'):
+            pass
+        high=wait_for(lambda r:r['target']==original and 65<=r['level']<=85 and not r['muted'],75)
+        result['panel_high']=high['level']
+        low=wait_for(lambda r:r['target']==original and 15<=r['level']<=33 and not r['muted'],35)
+        result['panel_low']=low['level']
+        result['passed']=True
+    except Exception as exc:
+        result.update(failure=stage,exception=type(exc).__name__,
+                      lines=[frame.lineno for frame in traceback.extract_tb(exc.__traceback__)][-6:])
+    with (cache/'probe-levels.json').open('x') as stream:
+        json.dump(result,stream)
+
+
+if __name__=='__main__':
+    main()

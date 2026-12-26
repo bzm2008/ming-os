@@ -85,6 +85,15 @@ class VM:
                 '-device','virtio-blk-pci,drive=installed,bootindex=1']
             args.extend(arguments(self, phase))
             extra={'joined':2,'absent':0,'returned':1}[phase]
+        if name=='performance':
+            if not (self.performance_check in ('short','hour') and iso is None and nic=='none'):
+                raise ValueError('performance test requires an isolated offline guest')
+            args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQAPerformance'])
+        if name=='control-check':
+            if not (self.controls_check and iso is None and nic=='none'):
+                raise ValueError('system controls require a guest with no network')
+            args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQAControls',
+                         '-audiodev','none,id=silent','-device','intel-hda','-device','hda-output,audiodev=silent'])
         if name=='wifi-local':
             if not (getattr(self,'wifi_check',False) and iso is None and nic=='none'):
                 raise RuntimeError('virtual radio test requires a disconnected CI guest')
@@ -396,6 +405,14 @@ def cold_boot(vm,secret,cycles):
     vm.sock.close()
     vm.boot('installed')
     signin(vm,secret,True)
+    if vm.performance_check:
+        from performance_beta2 import exercise as performance
+        performance(vm,secret)
+        return
+    if vm.controls_check:
+        from controls_probe import exercise as controls
+        controls(vm,secret)
+        return
     if vm.player_check:
         from player_probe import exercise as check_player
         check_player(vm,secret)
@@ -570,6 +587,8 @@ def main():
     specialized.add_argument('--update-check', action='store_true')
     specialized.add_argument('--wifi-check', action='store_true')
     specialized.add_argument('--interaction-check', action='store_true')
+    specialized.add_argument('--controls-check',action='store_true')
+    specialized.add_argument('--performance-check',choices=('short','hour'))
     specialized.add_argument('--player-check', choices=('cctv1','cctv13'))
     specialized.add_argument('--input-check', action='store_true')
     specialized.add_argument('--storage-check', action='store_true')
@@ -581,6 +600,8 @@ def main():
     shutil.copyfile(iso.parent/'build.json',out/'build.json')
     with tempfile.TemporaryDirectory(prefix='ming27-',dir='/tmp') as tmp:
         vm=VM(Path(tmp),out,args.firmware,args.memory)
+        vm.performance_check = args.performance_check
+        vm.controls_check = args.controls_check
         vm.player_check = args.player_check
         vm.input_check = args.input_check
         vm.storage_check = args.storage_check

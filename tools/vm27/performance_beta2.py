@@ -1,0 +1,440 @@
+"""Offline, disposable Beta 2 desktop endurance run, driven only through QMP."""
+import json
+import hashlib
+import math
+import os
+from pathlib import Path
+import re
+import tempfile
+import time
+
+from PIL import Image
+
+from coordinates import layout, settings_origin
+from interaction_gui import visible
+from paint import change
+from run import normal_power
+from update_fixture import appliance, identity, require
+from update_gui import color, ocr
+
+
+PROGRAM = '/usr/lib/ming-os/performance-qa.py'
+ENTRY = '/etc/xdg/autostart/ming-qa-performance.desktop'
+LOG = '/home/mingtester/.cache/ming-qa-performance.jsonl'
+DMI = 'type=1,manufacturer=QEMU,product=MingQAPerformance'
+SIZE = (1280, 800)
+TARGETS_MS = dict(search=350, candidate=50, files=700, settings=700)
+LABELS = dict(menu='常用应用|最近使用|全部应用|电源',
+              search='智能搜索|本机检索|询问AI|查应用|总结文档',
+              files='最近使用|新建文件夹|管理空间|所有文件',
+              settings='网络与蓝牙|显示与亮度|硬件与诊断|系统还原|声音与音频|高级设置')
+
+
+def check_vm(vm, phase):
+    build = identity(vm)
+    require(os.environ.get('CI') == 'true' and vm.performance_check in ('short', 'hour')
+            and phase in ('installed', 'performance') and vm.size == SIZE
+            and vm.memory == 2048 and vm.firmware == 'bios' and not vm.flags
+            and not vm.metrics and not vm.extended and not vm.observe_display
+            and not any(value for key, value in vars(vm).items()
+                        if key.endswith('_check') and key != 'performance_check'), 'not the performance VM')
+    args = ['qemu-system-x86_64', '-machine', 'q35,accel=kvm', '-cpu', 'host', '-m', '2048',
+            '-smp', '4', '-vga', 'std', '-display', 'none', '-nic', 'none', '-no-reboot',
+            '-device', 'qemu-xhci', '-device', 'usb-tablet',
+            '-qmp', f'unix:{vm.work}/qmp,server=on,wait=off',
+            '-drive', f'file={vm.disk},if=virtio,format=qcow2', '-serial', f'file:{vm.work}/{phase}.serial']
+    if phase == 'performance':
+        args += ['-smbios', DMI]
+    media = json.loads((vm.out / f'{phase}-media.json').read_bytes())
+    require(vm.proc.args == args + ['-boot', 'order=c']
+            and media == dict(phase=phase, firmware='bios', memory_mib=2048, network='none',
+                              drives=[dict(name='disposable.qcow2', type='qcow2', readonly=False)])
+            and json.loads((vm.out / 'live-media.json').read_bytes())['network'] == 'none',
+            'unexpected performance hardware or media')
+    vm.alive()
+    return build
+
+
+def prepare(vm):
+    with appliance(vm, False) as (g, _):
+        require(not any(g.exists(path) for path in (PROGRAM, ENTRY, LOG))
+                and g.realpath('/home/mingtester/.cache') == '/home/mingtester/.cache',
+                'unexpected guest fixture')
+        g.write(PROGRAM, Path(__file__).with_name('performance_agent.py').read_bytes())
+        g.write(ENTRY, ('[Desktop Entry]\nType=Application\nOnlyShowIn=Ming;\n'
+                        'Name=Ming QA counters\nExec=/usr/bin/python3 -IB ' + PROGRAM + '\n').encode())
+        for path in (PROGRAM, ENTRY):
+            g.chmod(0o644, path)
+
+
+def percentile(values, fraction):
+    return sorted(values)[max(0, math.ceil(len(values) * fraction) - 1)]
+
+
+def resources(raw, duration):
+    # Input is a fixed-length numeric tuple. Never forward guest log text.
+    rows = [json.loads(line) for line in raw.splitlines()]
+    require(duration in (180, 3600) and 2 <= len(rows) <= 1501
+            and all(isinstance(r, list) and len(r) == 11 and all(
+                type(n) is int and 0 <= n < 2**48 for n in r) for r in rows), 'invalid samples')
+    require(rows[0][0] < 5000 and rows[-1][0] >= (duration - 6) * 1000
+            and all(0 < b[0] - a[0] <= 15000 and b[4] > a[4] and 0 <= b[5]-a[5] <= b[4]-a[4]
+                    for a, b in zip(rows, rows[1:])), 'incomplete or stalled sampler')
+    require(all(1536 * 1024 <= r[1] <= 2048 * 1024 and 0 < r[2] <= r[1]
+                and 1 <= r[6] < 4096 and r[7] and r[8] and r[9] <= r[6] and r[10] <= 1
+                for r in rows), 'impossible resource counters')
+    # Omit login warmup and shutdown. Use the lower quintile of each window
+    # to compare like-for-like low-water marks between application bursts.
+    observed = [r for r in rows if 30000 <= r[0] <= rows[-1][0] - 12000]
+    span = 45000 if duration == 180 else 300000
+    a, b = observed[0], observed[-1]
+    first = [r for r in observed if r[0] < a[0] + span]
+    last = [r for r in observed if r[0] > b[0] - span]
+    require(len(first) >= 10 and len(last) >= 10 and a[0] + span < b[0] - span,
+            'too few comparable observations')
+    result = dict(samples=len(rows), duration_ms=rows[-1][0], interval_ms=3000, comparison_ms=span,
+                  cpu_busy_pct=round(100 * (b[5]-a[5]) / (b[4]-a[4]), 3),
+                  skipped_fd_processes_max=max(r[9] for r in observed),
+                  session_continuous=all(r[10] == 1 for r in observed), growth_alerts=[])
+    fields = {'used_mib': lambda r: (r[1]-r[2])/1024, 'swap_mib': lambda r: r[3]/1024,
+              'user_processes': lambda r: r[6], 'user_rss_sum_mib': lambda r: r[7]/1024,
+              'user_fds': lambda r: r[8]}
+    for key, get in fields.items():
+        base, end = (percentile([get(row) for row in portion], .2) for portion in (first, last))
+        result[key] = dict(first_p20=round(base, 2), last_p20=round(end, 2),
+                           delta=round(end - base, 2), peak=round(max(map(get, observed)), 2))
+    # These are gross regression alarms, not proof that no allocation leaked.
+    limits = dict(user_processes=8, user_fds=96, user_rss_sum_mib=192, used_mib=192, swap_mib=128)
+    result['growth_limits'] = limits
+    result['growth_alerts'] = [key for key, limit in limits.items() if result[key]['delta'] > limit]
+    return result
+
+
+def shutdown(vm):
+    # Keep the existing actuator's confirmation and guest-shutdown QMP checks.
+    out = vm.out
+    with tempfile.TemporaryDirectory(dir=vm.work) as scratch:
+        vm.out = Path(scratch)
+        try:
+            normal_power(vm, 'shutdown')
+            timing = json.loads((vm.out / 'shutdown-timing.json').read_bytes())
+            return dict(guest_shutdown=True, seconds=timing['seconds'], within_10s=not timing['slow'])
+        finally:
+            vm.out = out
+
+
+def frame(vm):
+    vm.alive()
+    path = vm.work / 'performance.ppm'
+    vm.call('screendump', filename=str(path))
+    with Image.open(path) as source:
+        require(source.size == SIZE, 'unexpected guest display')
+        return source.convert('RGB')
+
+
+def login(vm, secret):
+    # First wait for the known empty account card. No retry, alternate
+    # credentials, or exported intermediate login screenshots.
+    deadline = time.monotonic() + 105
+    while time.monotonic() < deadline:
+        time.sleep(1)
+        vm.alive()
+        path = vm.work / 'performance-greeter.ppm'
+        vm.call('screendump', filename=str(path))
+        with Image.open(path) as image:
+            if image.size != SIZE:
+                continue
+            if (color(image, (580, 228, 700, 343), (15, 95, 85), 12)[1] > 850
+                    and color(image, (747, 455, 804, 504), (8, 115, 88), 7)[1] > 900
+                    and color(image, (525, 468, 628, 495), (132, 148, 146), 20)[1] > 120
+                    and color(image, (640, 468, 720, 495), (255, 255, 255), 3)[1] > 2080):
+                break
+    else:
+        raise RuntimeError('empty login card missing')
+    try:
+        for char in secret:
+            vm.key(char)
+        start = time.monotonic()
+        vm.key('ret')
+    except Exception:
+        raise RuntimeError('disposable login input interrupted') from None
+    deadline = start + 80
+    while time.monotonic() < deadline:
+        time.sleep(.5)
+        im = frame(vm)
+        if visible(im) and re.search('我的存储|应用商店|若蘅浏览器|铭荼', ocr(im, (0, 0, 250, 680), mode=11, scale=2)):
+            return round((time.monotonic()-start)*1000)
+    raise RuntimeError('normal desktop did not return')
+
+
+def thumbnail(image):
+    # Exclude the clock, taskbar, hover tips and desktop icons.
+    return image.crop((150, 142, 900, 504)).resize((220, 104))
+
+
+def mark(image, kind):
+    return bool(re.search(LABELS[kind], ocr(image, (0, 0, 1280, 724), mode=11, scale=1)))
+
+
+def key_start(vm, chord):
+    keys = [dict(type='qcode', data=key) for key in chord.split('+')]
+    start = time.monotonic()
+    vm.call('send-key', keys=keys, **{'hold-time': 55})
+    return start
+
+
+def distribution(pairs, target=None):
+    # The previous unmatched frame and the first of two matching frames
+    # bracket the observed change. Include the QMP capture cost, not OCR.
+    values = [right for _, right in pairs]
+    result = dict(n=len(pairs), p50_ms=percentile(values, .50), p95_ms=percentile(values, .95),
+                  max_ms=max(values), frame_intervals_ms=pairs)
+    if target:
+        result.update(target_ms=target, seen_by_target=sum(v <= target for v in values),
+                      unresolved_at_target=sum(a <= target < b for a, b in pairs))
+    return result
+
+
+class Trial:
+    def __init__(self, vm):
+        self.vm = vm
+        self.refs = {}
+        self.measures = {}
+        self.last_input = time.monotonic()
+        self.largest_gap = 0
+        self.rounds = 100 if vm.performance_check == 'hour' else 5
+
+    def acted(self, start):
+        self.largest_gap = max(self.largest_gap, start - self.last_input)
+        require(self.largest_gap <= 40, 'excessive gap between GUI actions')
+        self.last_input = start
+
+    def key(self, chord):
+        self.acted(time.monotonic())
+        self.vm.key(chord)
+
+    def click(self, point):
+        self.acted(time.monotonic())
+        self.vm.click(*point)
+
+    def ensure(self, name, expected, tolerance=4, timeout=12):
+        deadline = time.monotonic() + timeout
+        previous = False
+        while time.monotonic() < deadline:
+            image = frame(self.vm)
+            matched = change(thumbnail(image), expected) < tolerance
+            if matched and previous:
+                return image
+            previous = matched
+            time.sleep(.09)
+        raise RuntimeError('missing return to ' + name)
+
+    def open(self, kind, point=None, chord=None, confirm=False):
+        vm = self.vm
+        baseline = thumbnail(frame(vm))
+        if point:
+            self.click(point)
+            start = vm.released
+        else:
+            start = key_start(vm, chord)
+            self.acted(start)
+        points = [(0, baseline)]
+        reference = self.refs.get(kind)
+        # Learn the reference from an OCR-identified, settled real window.
+        # Reconfirm with OCR at the end and if the reference changes.
+        checked = False
+        last_ocr = 0
+        while time.monotonic() - start < 21:
+            image = frame(vm)
+            stamp = round((time.monotonic()-start)*1000)
+            current = thumbnail(image)
+            points.append((stamp, current))
+            stable = change(current, points[-2][1]) < 1.8
+            if (stable and stamp >= 600 and stamp - last_ocr >= 600
+                    and (reference is None or confirm or change(current, reference) > 4)):
+                last_ocr = stamp
+                if mark(image, kind):
+                    reference = current
+                    checked = True
+            if reference is not None and (not confirm or checked):
+                contrast = change(baseline, reference)
+                limit = min(4, contrast * .35)
+                if (contrast > 5 and stable and stamp >= 180
+                        and all(change(item, reference) <= limit for _, item in points[-2:])):
+                    break
+            time.sleep(.035 if stamp < 1800 else .12)
+        else:
+            raise RuntimeError('unconfirmed foreground: ' + kind)
+        first = next(i for i in range(1, len(points)-1)
+                     if all(change(item, reference) <= limit for _, item in points[i:i+2]))
+        pair = [points[first-1][0], points[first][0]]
+        self.measures.setdefault(kind, []).append(pair)
+        if kind not in self.refs:
+            image.save(vm.out / f'performance-{kind}.png')
+        self.refs[kind] = reference
+        return image
+
+    def candidate(self):
+        vm = self.vm
+        # The classic Fcitx Pinyin highlight at the entry caret, below the
+        # preedit. The search window can be at the origin or centered.
+        boxes = [(x+42, y+94, x+268, y+160) for x, y in ((0, 0), (292, 99), (292, 137))]
+
+        def highlighted(im):
+            return any(color(im, box, (0, 119, 97), 2)[1] > 780 for box in boxes)
+
+        self.key('ctrl+spc')
+        time.sleep(1.2)
+        require(not highlighted(frame(vm)), 'ambiguous candidate baseline')
+        for index in range(31 if self.rounds == 100 else 4):
+            start = key_start(vm, 'w')
+            self.acted(start)
+            previous = 0
+            first = None
+            while time.monotonic()-start < 5:
+                im = frame(vm)
+                stamp = round((time.monotonic()-start)*1000)
+                if highlighted(im):
+                    if first is not None:
+                        break
+                    first = stamp
+                else:
+                    previous, first = stamp, None
+                time.sleep(.003)
+            else:
+                raise RuntimeError('unconfirmed Pinyin candidate')
+            self.measures.setdefault('candidate', []).append([previous, first])
+            time.sleep(.08)
+            if index == 0:
+                im.save(vm.out / 'performance-candidate.png')
+            self.key('backspace')
+            deadline = time.monotonic()+3
+            while highlighted(frame(vm)):
+                require(time.monotonic() < deadline, 'candidate did not dismiss')
+                time.sleep(.05)
+        for char in 'wangluo':
+            self.key(char)
+        time.sleep(.5)
+        require(highlighted(frame(vm)), 'missing complete Pinyin candidate')
+        self.key('spc')
+        time.sleep(.85)
+        im = frame(vm)
+        # Same controlled text and two origins as input_gui, never submit an
+        # AI request, launch any result, or accept a placeholder as input.
+        def committed(x, y):
+            box = (x+65, y+62, x+101, y+96)
+            digest = hashlib.sha256(im.crop(box).tobytes()).hexdigest()
+            return (digest == 'c8b6a9e1d405c2f58711318ff44407fbbc6b061b4828ca6b5abd64e2d15eadf5'
+                    or '网络' in ocr(im, box, 'chi_sim', 7, 5))
+        require(any(committed(x, y) for x, y in ((0, 0), (292, 99), (292, 137))),
+                'Pinyin did not commit the expected text')
+        self.key('ctrl+spc')
+        time.sleep(.6)
+
+    def pair(self, confirm):
+        self.open('files', (74, 65), confirm=confirm)
+        settings = self.open('settings', layout(self.vm).center(8), confirm=confirm)
+        x, y = settings_origin(settings)
+        # A new application need not take focus. Click a neutral titlebar
+        # area once, then verify real Alt+Tab raises the other client.
+        self.click((x+480, y+20))
+        self.key('alt+tab')
+        files = self.ensure('raised Files', self.refs['files'])
+        require(mark(files, 'files'), 'Alt+Tab did not raise Files')
+        self.key('alt+tab')
+        self.ensure('raised Settings', self.refs['settings'])
+        self.key('alt+f4')
+        self.ensure('Files after Settings closed', self.refs['files'])
+        self.key('alt+f4')
+        self.ensure('desktop after Files', self.desktop)
+
+    def run(self, summary, save):
+        vm = self.vm
+        im = frame(vm)
+        require(visible(im), 'missing desktop surfaces')
+        self.desktop = thumbnail(im)
+        start = time.monotonic()
+
+        def wait_until(end):
+            while time.monotonic() < end:
+                vm.alive()
+                require(time.monotonic()-self.last_input < 40, 'missed action deadline')
+                time.sleep(min(1, max(0, end-time.monotonic())))
+
+        for index in range(self.rounds):
+            last = index == self.rounds - 1
+            self.open('menu', layout(vm).start, confirm=last)
+            self.key('esc')
+            self.ensure('desktop after menu', self.desktop)
+            wait_until(start + index*36 + 10)
+            self.open('search', chord='meta_l+spc', confirm=last)
+            if index == 0:
+                self.candidate()
+            self.key('esc')
+            self.ensure('desktop after search', self.desktop)
+            if index % 3 == 1 or last:
+                self.pair(last)
+            # A responsive desktop is required both before and after each
+            # pause. No idle-policy changes and no synthetic keepalive tools.
+            summary.update(completed_rounds=index+1, largest_input_gap_s=round(self.largest_gap, 2))
+            summary['latency'] = {name: dict(first_ms=pairs[0][1], **distribution(
+                pairs[1:] or pairs, TARGETS_MS.get(name))) for name, pairs in self.measures.items()}
+            save()
+            if index % 5 == 0 or last:
+                print('Desktop performance round', index+1, '/', self.rounds, flush=True)
+            end = start + (index+1)*36
+            wait_until(end)
+        final = self.ensure('end of trial', self.desktop)
+        require(visible(final), 'desktop exited')
+        final.save(vm.out / 'performance-final.png')
+        summary.update(elapsed_s=round(time.monotonic()-start, 2),
+                       largest_input_gap_s=round(self.largest_gap, 2), switches=2*len(self.measures['files']))
+        require(summary['elapsed_s'] >= self.rounds * 36, 'shortened performance session')
+
+
+def exercise(vm, secret):
+    build = check_vm(vm, 'installed')
+    require(isinstance(secret, str) and re.fullmatch('[abcdefghjkmnpqrstuvwx23456789]{20}', secret),
+            'expected the disposable account')
+    summary = dict(schema=1, mode=vm.performance_check, build_id=build['build_id'],
+                   source_commit=build['source_commit'], iso_sha256=build['iso_sha256'],
+                   guest='QEMU KVM BIOS, 2048 MiB, 4 vCPUs, std VGA, 1280x800, offline',
+                   observer='ordinary XDG process on the installed disposable disk only',
+                   latency_method='Host monotonic ms from QMP key request or button release to first '
+                                  'of two matching frames. First invocation reported separately. '
+                                  'Timing includes capture, not a hardware classification.',
+                   completed_rounds=0, passed=False)
+    path = vm.out / 'performance-summary.json'
+
+    def save():
+        temp = vm.out / 'performance-summary.tmp'
+        temp.write_text(json.dumps(summary, sort_keys=True, indent=2))
+        temp.replace(path)
+
+    try:
+        require(visible(frame(vm)), 'first normal desktop missing')
+        summary['first_shutdown'] = shutdown(vm)
+        save()
+        prepare(vm)
+        vm.boot('performance')
+        check_vm(vm, 'performance')
+        summary['relogin_observed_ms'] = login(vm, secret)
+        time.sleep(3)
+        trial = Trial(vm)
+        trial.run(summary, save)
+        check_vm(vm, 'performance')
+        summary['final_shutdown'] = shutdown(vm)
+        with appliance(vm, True) as (g, _):
+            require(g.is_file(LOG) and g.realpath(LOG) == LOG and 0 < g.filesize(LOG) <= 262144,
+                    'no bounded user counters')
+            summary['resources'] = resources(g.read_file(LOG), trial.rounds * 36)
+        require(summary['resources']['session_continuous'], 'session, WM or shell interrupted')
+        require(not summary['resources']['growth_alerts'], 'sustained resource growth above configured limit')
+        require(all(summary[key]['within_10s'] for key in ('first_shutdown', 'final_shutdown')),
+                'shutdown above ten seconds')
+        summary['passed'] = True
+        (vm.out / 'passed.txt').write_text(
+            f'Offline installed Beta 2, {trial.rounds} search and menu rounds, '
+            'Pinyin, app switching, relogin, shutdown and resource checks\n')
+    finally:
+        save()
