@@ -1,0 +1,46 @@
+window.tools { background:#fff; color:#183a33; font-family:"Noto Sans CJK SC",sans-serif; font-size:14px; }
+.tools headerbar { background:#fff; border:none; box-shadow:none; padding:6px 14px; }
+.tools .rail { background:#ebf6f1; padding:20px 10px 10px; }
+.tools .brand { font-size:21px; font-weight:800; margin:2px 12px 23px; }
+.tools .heading { font-size:18px; font-weight:700; }
+.tools .name { font-size:15px; font-weight:600; }
+.tools .headline { font-size:23px; font-weight:800; }
+.tools .clock { font-size:27px; font-weight:700; font-feature-settings:"tnum"; color:#03795f; }
+.tools .sub { font-size:13px; color:#536f68; }
+.tools .accent { color:#017059; font-weight:600; }
+.tools button { border:none; box-shadow:none; }
+.tools button.nav, .tools button.entry { background:transparent; color:#34564e; border-radius:11px; padding:10px 11px; font-weight:500; }
+.tools button.nav { font-size:15px; min-height:25px; }
+.tools button.nav:hover, .tools button.entry:hover { background:#deeee7; }
+.tools button.nav.selected, .tools button.entry.selected { background:#cef0e4; color:#00664f; font-weight:700; }
+.tools button.primary, .tools button.action { border-radius:11px; min-height:23px; padding:7px 13px; font-weight:600; }
+.tools button.primary { background:#08755e; color:white; }
+.tools button.primary:hover { background:#065f4e; }
+.tools button.action { background:#e5f5ee; color:#076a53; }
+.tools button.action:hover { background:#d1eee3; }
+.tools button:disabled { opacity:.48; }
+.tools .paper { background:#fff; border:1px solid #dbe9e3; border-radius:16px; padding:16px; }
+.tools .paper textview, .tools .paper textview text { background:transparent; color:#183a33; font-size:16px; }
+.tools textview text selection { background:#08755e; color:#fff; }
+.tools .banner { background-image:linear-gradient(115deg,#e5f8f1,#bfecdf); padding:22px 25px; border-radius:17px; }
+.tools .row { padding:17px 5px; border-bottom:1px solid #deebe6; }
+.tools entry, .tools searchentry, .tools dropdown button, .tools spinbutton { background:#eff6f3; color:#183e36; border-radius:10px; }
+.tools checkbutton:checked check, .tools calendar .day-number:selected { background:#08755e; color:white; }
+.tools calendar { padding:8px; border:1px solid #e0ede8; border-radius:13px; }
+.tools .stage { background:#f2f8f6; border-radius:17px; padding:12px; }
+.tools button.tile { padding:2px; border:2px solid transparent; border-radius:9px; background:transparent; }
+.tools button.tile:hover { background:#def4ec; }
+.tools button.tile.selected { border-color:#09866b; }
+window.tools.night, .tools.night headerbar { background:#172824; color:#ecfaf5; }
+.tools.night .rail, .tools.night .stage { background:#10211e; }
+.tools.night .sub { color:#adc9c0; }
+.tools.night .accent, .tools.night .clock { color:#91e5cc; }
+.tools.night button.nav, .tools.night button.entry { color:#d8ece4; }
+.tools.night button.nav:hover, .tools.night button.entry:hover, .tools.night button.tile:hover { background:#263e37; }
+.tools.night button.selected, .tools.night button.action { background:#264e44; color:#aff4dd; }
+.tools.night button.primary { background:#0b715b; color:white; }
+.tools.night button.action:hover, .tools.night button.primary:hover { background:#0b6250; }
+.tools.night .paper, .tools.night calendar, .tools.night .row { border-color:#39574e; }
+.tools.night .paper, .tools.night entry, .tools.night searchentry, .tools.night dropdown button, .tools.night spinbutton { background:#203730; color:#e4f6ef; }
+.tools.night .paper textview, .tools.night .paper textview text { color:#effbf7; }
+.tools.night .banner { background-image:linear-gradient(115deg,#244239,#235646); }

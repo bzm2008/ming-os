@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=压缩解压 · 铭解
+GenericName=压缩解压
+Comment=创建、查看和解压归档文件
+Exec=/usr/local/bin/ming-tools --page archive -- %f
+Icon=/usr/local/lib/ming-os/ming-tools/ming-archive.svg
+Categories=Utility;Archiving;
+Keywords=归档;压缩包;解压;ZIP;7z;铭解;
+Terminal=false
+StartupWMClass=ming-tools
+MimeType=application/zip;application/x-7z-compressed;application/x-tar;application/x-compressed-tar;

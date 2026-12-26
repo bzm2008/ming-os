@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="276" height="148" viewBox="0 0 276 148">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="276" height="148" viewBox="0 0 276 148">
   <defs>
     <linearGradient id="sky" x1="0" y1="0" x2=".2" y2="1">
       <stop stop-color="#ebfffb"/><stop offset="1" stop-color="#8edcca"/>
@@ -21,9 +21,9 @@
   <path fill="#5fae9c" d="M79 109h16l4 13H75z"/>
   <path d="M60 124h54" stroke="#318d79" stroke-width="5" stroke-linecap="round"/>
   <rect x="18" y="26" width="137" height="86" rx="11" fill="url(#glass)" stroke="#398e7b" stroke-width="2.8"/>
-  <g clip-path="url(#pc)"><use href="#lake" x="24" y="32"/></g>
+  <g clip-path="url(#pc)"><use xlink:href="#lake" x="24" y="32"/></g>
   <rect x="191" y="36" width="54" height="88" rx="13" fill="url(#glass)" stroke="#267460" stroke-width="2.8"/>
-  <g clip-path="url(#mobile)"><use href="#lake" x="140" y="44"/><path d="M211 45h14M211 114h14" stroke="#256c5d" stroke-width="3.5" stroke-linecap="round"/></g>
+  <g clip-path="url(#mobile)"><use xlink:href="#lake" x="140" y="44"/><path d="M211 45h14M211 114h14" stroke="#256c5d" stroke-width="3.5" stroke-linecap="round"/></g>
   <path d="M144 56h49l-10-10m10 34h-49l10 10" fill="none" stroke="#f4fffa" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M144 56h49l-10-10m10 34h-49l10 10" fill="none" stroke="#08755c" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M167 12v15m-7-8h14M257 82v12m-6-6h12" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"/>

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=视频 · 铭影
+GenericName=视频
+Comment=本地视频播放、选择外挂字幕并打开媒体助手
+Exec=/usr/local/bin/ming-tools --page video -- %f
+Icon=/usr/local/lib/ming-os/ming-tools/ming-video.svg
+Categories=AudioVideo;Video;Player;
+Keywords=视频;播放;mpv;字幕;铭影;
+Terminal=false
+StartupWMClass=ming-tools
+MimeType=video/mp4;video/webm;video/x-matroska;video/quicktime;video/x-msvideo;video/mpeg;video/ogg;

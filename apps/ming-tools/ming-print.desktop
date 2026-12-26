@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=打印扫描 · 铭印
+GenericName=打印扫描
+Comment=管理打印机、扫描文档或打印 PDF
+Exec=/usr/local/bin/ming-tools --page print
+Icon=/usr/local/lib/ming-os/ming-tools/ming-print.svg
+Categories=System;Printing;
+Keywords=打印;扫描;文档;PDF;铭印;
+Terminal=false
+StartupWMClass=ming-tools

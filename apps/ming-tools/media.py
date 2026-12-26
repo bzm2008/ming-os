@@ -1,0 +1,138 @@
+"""Local media helpers. No thumbnail cache and no in-place writes."""
+from dataclasses import dataclass
+import os
+from pathlib import Path
+
+
+IMAGES = frozenset((".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".gif"))
+VIDEOS = frozenset((".avi", ".flv", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".webm", ".ts", ".wmv", ".ogv"))
+SUBTITLES = frozenset((".ass", ".ssa", ".srt", ".vtt", ".sub"))
+RATIOS = {"原比例": None, "正方形": (1, 1), "4 ∶ 3": (4, 3), "16 ∶ 9": (16, 9)}
+MAX_PIXELS = 25_000_000
+MAX_FILES = 500
+
+
+def checked(path, extensions=None):
+    local = Path(path).absolute()
+    if not local.is_file():
+        raise ValueError("找不到所选文件，请重新选择。")
+    if extensions and local.suffix.lower() not in extensions:
+        raise ValueError("不支持这种文件格式。")
+    return local
+
+
+def gallery(paths):
+    """Enumerate only explicitly selected files or folders, without recursion."""
+    result = {}
+    for path in paths:
+        if path.is_dir():
+            candidates = (p for p in path.iterdir() if not p.name.startswith(".") and not p.is_symlink())
+        else:
+            candidates = (path,)
+        for candidate in candidates:
+            if candidate.suffix.lower() in IMAGES and candidate.is_file():
+                result[candidate.absolute()] = None
+                if len(result) > MAX_FILES:
+                    raise ValueError("图片太多，请分批选择，每批最多 500 张。")
+    if not result:
+        raise ValueError("没有找到可打开的图片，请选择其他文件或文件夹。")
+    return sorted(result, key=lambda p: p.name.casefold())
+
+
+@dataclass(frozen=True)
+class Edit:
+    turns: int = 0
+    crop: str = "原比例"
+
+    def box(self, width, height):
+        ratio = RATIOS[self.crop]
+        if not ratio:
+            return (0, 0, width, height)
+        x, y = ratio
+        w = min(width, max(1, height * x // y))
+        h = min(height, max(1, width * y // x))
+        left = (width - w) // 2
+        top = (height - h) // 2
+        return left, top, left + w, top + h
+
+
+def render(path, edit=Edit(), *, size=None):
+    from PIL import Image, ImageOps
+    with Image.open(checked(path, IMAGES), formats=("JPEG", "PNG", "WEBP", "GIF", "TIFF", "BMP")) as image:
+        if image.width * image.height > MAX_PIXELS:
+            raise ValueError("图片超过 2500 万像素，请用专业图片工具打开。")
+        if getattr(image, "is_animated", False) and size is None:
+            raise ValueError("暂时只能预览动画或多页图片的第一页。")
+        if size:
+            image.draft("RGB", size)
+        result = ImageOps.exif_transpose(image)
+    if edit.turns % 4:
+        angle = (None, Image.Transpose.ROTATE_270, Image.Transpose.ROTATE_180,
+                 Image.Transpose.ROTATE_90)[edit.turns % 4]
+        result = result.transpose(angle)
+    if RATIOS[edit.crop]:
+        result = result.crop(edit.box(*result.size))
+    if size:
+        result.thumbnail(size, Image.Resampling.LANCZOS)
+    result = result.convert("RGBA")
+    result.info.clear()  # Do not copy private camera/location tags to exports.
+    return result
+
+
+def preview(path, edit, size=(1200, 800)):
+    result = render(path, edit, size=size)
+    return result.size, result.tobytes()
+
+
+def export(path, edit, destination):
+    target = Path(destination)
+    if target.suffix.lower() != ".png":
+        target = target.with_name(target.name + ".png")
+    result = render(path, edit)
+    # Create exclusively even if the chooser has offered to replace an existing file.
+    with target.open("xb") as stream:
+        identity = os.fstat(stream.fileno())
+        try:
+            os.fchmod(stream.fileno(), 0o600)
+            result.save(stream, format="PNG")
+            stream.flush()
+            os.fsync(stream.fileno())
+        except Exception:
+            if target.exists() and os.path.samestat(identity, target.lstat()):
+                target.unlink()
+            raise
+    return target
+
+
+def play(video, subtitle=None):
+    argv = ["/usr/bin/mpv", "--no-config", "--load-scripts=no", "--ytdl=no",
+            "--sub-auto=no", "--access-references=no", "--keep-open=yes"]
+    if subtitle:
+        argv.append("--sub-file=" + str(checked(subtitle, SUBTITLES)))
+    return [*argv, "--", str(checked(video, VIDEOS))]
+
+
+def assist(video):
+    return ["/usr/local/bin/ming-media-assist", str(checked(video, VIDEOS))]
+
+
+def archive(paths=(), create=False):
+    argv = ["/usr/bin/file-roller"]
+    if create:
+        if not paths:
+            raise ValueError("请先选择要压缩的文件。")
+        argv.append("--add")
+    for path in paths:
+        if create and path.is_dir():
+            argv.append(str(path.absolute()))
+        else:
+            argv.append(str(checked(path)))
+    return argv
+
+
+def printer():
+    command = "/usr/bin/system-config-printer"
+    fallback = "/usr/share/system-config-printer/system-config-printer.py"
+    if not os.access(command, os.X_OK) and Path(fallback).is_file():
+        return ["/usr/bin/python3", fallback]
+    return [command]

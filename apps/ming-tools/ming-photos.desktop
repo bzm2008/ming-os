@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=照片 · 铭览
+GenericName=照片
+Comment=浏览图片、旋转、居中裁剪和另存新图
+Exec=/usr/local/bin/ming-tools --page photos -- %F
+Icon=/usr/local/lib/ming-os/ming-tools/ming-photos.svg
+Categories=Graphics;Viewer;
+Keywords=照片;图片;相册;裁剪;旋转;铭览;
+Terminal=false
+StartupWMClass=ming-tools
+MimeType=image/jpeg;image/png;image/webp;image/bmp;image/tiff;image/gif;

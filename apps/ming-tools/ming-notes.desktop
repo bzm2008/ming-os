@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=便签与待办 · 铭笺
+GenericName=便签与待办
+Comment=记录便签、搜索待办和恢复已删除的内容
+Exec=/usr/local/bin/ming-tools --page notes
+Icon=/usr/local/lib/ming-os/ming-tools/ming-notes.svg
+Categories=Office;Utility;
+Keywords=笔记;记录;清单;任务;提醒;铭笺;
+Terminal=false
+StartupWMClass=ming-tools

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=日历提醒 · 铭记
+GenericName=日历提醒
+Comment=查看日历、时钟和本机提醒
+Exec=/usr/local/bin/ming-tools --page calendar
+Icon=/usr/local/lib/ming-os/ming-tools/ming-calendar.svg
+Categories=Office;Calendar;
+Keywords=时钟;日程;提醒;待办;铭记;
+Terminal=false
+StartupWMClass=ming-tools

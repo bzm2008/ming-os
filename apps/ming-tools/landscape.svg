@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="140" height="124" viewBox="0 0 140 124">
+ <defs>
+  <linearGradient id="jade" x2="0" y2="1"><stop stop-color="#41a996"/><stop offset="1" stop-color="#91d6c3"/></linearGradient>
+  <linearGradient id="lake" x2="0" y2="1"><stop stop-color="#f7fff8"/><stop offset="1" stop-color="#b5e7dd"/></linearGradient>
+  <clipPath id="frame"><rect x="0" y="0" width="140" height="124" rx="13"/></clipPath>
+ </defs>
+ <g clip-path="url(#frame)" opacity=".84">
+  <circle cx="95" cy="39" r="20" fill="#ffce79"/>
+  <path d="M0 68 Q15 68 32 43 T56 32 Q70 53 88 61 Q102 71 119 48 T154 35V90H0Z" fill="#b8dfd5"/>
+  <path d="M-7 77 Q24 64 36 52 Q46 43 57 58 Q68 70 85 78 Q112 66 146 47V100H-7Z" fill="#8bcbb9"/>
+  <path d="M0 83 Q16 78 28 76 Q52 68 63 83 L108 74 Q122 62 144 60 V105H0Z" fill="url(#jade)"/>
+  <path d="M0 90 Q30 87 55 89T144 86 V128H0Z" fill="url(#lake)"/>
+  <path d="M0 97 Q28 80 52 89 T83 94 Q35 93 0 108ZM140 95Q87 98 68 109 Q103 104 141 110Z" fill="#68b6a4"/>
+  <path d="M19 112h32m26-13h18m-41 17h63m-9-25h14" stroke="#fff" stroke-linecap="round" stroke-width="2"/>
+  <path d="M63 20q4-2 7 2q3-5 7-5M78 26q3-2 5 1q1-3 4-3" fill="none" stroke="#438a76" stroke-width="1.3"/>
+ </g>
+</svg>

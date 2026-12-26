@@ -104,7 +104,7 @@ class Window(Adw.ApplicationWindow):
             self.body.append(row)
         self.scroll.get_vadjustment().set_value(0)
 
-    def notify(self, message):
+    def toast(self, message):
         self.overlay.add_toast(Adw.Toast(title=message))
 
     def hero(self, title, detail, eyebrow):
@@ -142,7 +142,7 @@ class Window(Adw.ApplicationWindow):
                 step(2, "逐个确认文件", "每次一部手机、一个文件，最大 64 MiB。双方选择后传输，不共享文件夹。"),
                 css="sheet"))
         if notice:
-            self.notify(notice)
+            self.toast(notice)
 
     def start(self):
         if self.starting or self.host or not self.choices:
@@ -254,7 +254,7 @@ class Window(Adw.ApplicationWindow):
             self.host.state.approve(code)
             self.tick()
         except ShareError as error:
-            self.notify(str(error))
+            self.toast(str(error))
 
     def paired(self, info):
         item = info["file"]
@@ -279,7 +279,7 @@ class Window(Adw.ApplicationWindow):
         if item["state"] == "offered":
             self.save_button = button("选择保存位置", lambda: self.choose(item), "primary")
             actions.append(self.save_button)
-            card.append(label("选择新文件名后才接收。不会覆盖已有文件，请勿打开来源不明的内容。", "hint"))
+            card.append(label("请选择本机目录和新文件名，已有文件不会被覆盖。保存位置须支持硬链接，请勿打开来源不明的内容。", "hint"))
         elif item["state"] == "active":
             self.progress = Gtk.ProgressBar()
             self.count = label("", "sub")
@@ -315,9 +315,9 @@ class Window(Adw.ApplicationWindow):
             except GLib.Error as error:
                 if not (error.matches(Gtk.dialog_error_quark(), Gtk.DialogError.DISMISSED)
                         or error.matches(Gtk.dialog_error_quark(), Gtk.DialogError.CANCELLED)):
-                    self.notify("无法打开文件选择器。")
+                    self.toast("无法打开文件选择器。")
             except (OSError, ShareError) as error:
-                self.notify(str(error) if isinstance(error, ShareError) else "无法访问，请检查权限或选择不含链接的本机路径。")
+                self.toast(str(error) if isinstance(error, ShareError) else "无法访问，请检查权限或选择不含链接的本机路径。")
 
         if item:
             dialog.set_initial_name(item["name"])
@@ -330,7 +330,7 @@ class Window(Adw.ApplicationWindow):
             self.host.state.cancel(key)
             self.tick()
         except ShareError as error:
-            self.notify(str(error))
+            self.toast(str(error))
 
     def stop(self, notice="已停止共享。"):
         if self.picker:
