@@ -1,0 +1,26 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+if [[ "${MING_DISPOSABLE_X11:-}" != 1 || "$EUID" == 0 || ! -r /etc/debian_version ]] ||
+    ! grep -qE '^13([.]|$)' /etc/debian_version; then
+    echo '{"passed":false,"status":"requires_disposable_debian13_user"}'
+    exit 2
+fi
+cd -- "$(dirname -- "$0")"
+home="$(mktemp -d /tmp/ming-media.XXXXXXXX)"
+trap 'rm -rf -- "$home"' EXIT
+mkdir "$home/runtime"
+# Keep Actions credentials and any pre-existing display, DBus and Pulse session out.
+if env -i PATH=/usr/bin:/bin HOME="$home" XDG_RUNTIME_DIR="$home/runtime" TMPDIR="$home" LANG=C.UTF-8 \
+    xvfb-run -a -s '-screen 0 1440x900x24 -nolisten tcp' dbus-run-session -- \
+    python3 -IB playback.py >"$home/result" 2>/dev/null; then
+    status=0
+else
+    status=$?
+fi
+if [[ ! -s "$home/result" ]]; then
+    echo '{"passed":false,"status":"session_failed"}'
+    exit 2
+fi
+cat "$home/result"
+exit "$status"

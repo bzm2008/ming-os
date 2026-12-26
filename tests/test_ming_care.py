@@ -373,3 +373,253 @@ def test_rename_failure_leaves_source_and_no_phantom_records(home, monkeypatch):
         storage.stage(home, item)
     assert path.read_bytes() == b"synthetic"
     assert storage.stored_items(home) == ([], 0)
+
+
+class FolderEngine:
+    """Treat ordinary fixture strings as synthetic verdicts. Never invoke a scanner."""
+
+    def __init__(self, verdicts=None, on_launch=None):
+        self.verdicts = verdicts or {}
+        self.on_launch = on_launch
+        self.calls = []
+        self.descriptors = []
+
+    def launch(self, argv, **kwargs):
+        descriptors = kwargs["pass_fds"]
+        paths = [f"/proc/self/fd/{fd}" for fd in descriptors]
+        assert argv == [control.CLAM, *control.SCAN_OPTIONS, "--follow-file-symlinks=1", *paths]
+        assert kwargs["stdin"] == subprocess.DEVNULL and kwargs["stdout"] == subprocess.PIPE
+        self.descriptors.extend(descriptors)
+        data = [os.read(fd, 128) for fd in descriptors]
+        self.calls.append(data)
+        lines = []
+        for path, value in zip(paths, data):
+            verdict = self.verdicts.get(value, "OK")
+            if verdict:
+                lines.append(f"{path}: {verdict}\n".encode())
+        output = b"".join(reversed(lines))
+        scanner = Scanner(int(b" FOUND\n" in output), output)
+        if self.on_launch:
+            self.on_launch(scanner)
+        return scanner
+
+
+def test_folder_scan_one_process_no_moves_and_confirms_individual_items(home):
+    folder = home / "下载"
+    nested = folder / "含 空格"
+    nested.mkdir(parents=True)
+    first, second = folder / "--remove", nested / "另一个文件"
+    first.write_bytes(b"alpha")
+    second.write_bytes(b"beta")
+    third = nested / "ordinary"
+    third.write_bytes(b"unmarked")
+    engine = FolderEngine({b"alpha": "Fixture.A FOUND", b"beta": "Fixture.B FOUND"})
+    updates = []
+    result = control.scan_folder(home, folder.name, threading.Event(), updates.append, engine.launch)
+    assert len(engine.calls) == 1 and set(engine.calls[0]) == {b"alpha", b"beta", b"unmarked"}
+    assert result.checked == 3 and not result.skipped and "扫描完成" in result.summary
+    assert any(" / 3" in s for s in updates)
+    assert {item.path: name for item, name in result.matches} == {
+        "下载/--remove": "Fixture.A", "下载/含 空格/另一个文件": "Fixture.B"}
+    assert all(p.exists() for p in (first, second, third)) and not (home / storage.VAULT).exists()
+    for fd in engine.descriptors:
+        with pytest.raises(OSError):
+            os.fstat(fd)
+
+    selected = next(item for item, match in result.matches if match == "Fixture.A")
+    key = storage.stage(home, selected)
+    assert not first.exists() and second.exists() and third.exists()
+    first.write_bytes(b"replacement")
+    with pytest.raises(storage.CareError, match="同名"):
+        storage.recover(home, key, selected)
+    assert first.read_bytes() == b"replacement"
+    first.unlink()
+    storage.recover(home, key, selected)
+    assert first.read_bytes() == b"alpha" and second.read_bytes() == b"beta"
+
+
+def test_folder_scan_skips_links_hidden_and_special_files_without_opening(home):
+    folder = home / "folder"
+    folder.mkdir()
+    external = home / "outside"
+    external.write_bytes(b"unselected")
+    (folder / "ordinary").write_bytes(b"text")
+    (folder / ".hidden").write_bytes(b"hidden")
+    hidden = folder / ".secret"
+    hidden.mkdir()
+    (hidden / "nested").write_bytes(b"nested")
+    (folder / "bad\nname").touch()
+    (folder / "empty").touch()
+    with (folder / "huge").open("wb") as stream:
+        stream.truncate(control.LIMIT + 1)
+    os.mkfifo(folder / "pipe")
+    (folder / "link").symlink_to(external)
+    (folder / "cycle").symlink_to(folder, target_is_directory=True)
+    os.link(external, folder / "hard")
+    engine = FolderEngine()
+    result = control.scan_folder(home, folder.name, threading.Event(), launch=engine.launch)
+    assert engine.calls == [[b"text"]] and result.checked == 1 and not result.matches
+    assert result.skipped.total() == 9 and "部分完成" in result.summary
+    assert external.read_bytes() == b"unselected" and not (home / storage.VAULT).exists()
+
+
+@pytest.mark.parametrize("folder", ["", ".", "..", "a/../b", "/tmp", ".hidden", "x/.hidden", "x\ny", "alias"])
+def test_folder_scan_rejects_out_of_scope_root(home, folder):
+    (home / "alias").symlink_to(home, target_is_directory=True)
+    engine = FolderEngine()
+    with pytest.raises((storage.CareError, OSError)):
+        control.scan_folder(home, folder, threading.Event(), launch=engine.launch)
+    assert not engine.calls
+
+
+@pytest.mark.parametrize("limit,value,checked", [
+    ("MAX_FILES", 3, 3), ("MAX_BYTES", 4, 2), ("MAX_ENTRIES", 1, 1)])
+def test_folder_scan_bounds_work_reports_remaining_and_batches(home, monkeypatch, limit, value, checked):
+    folder = home / "folder"
+    folder.mkdir()
+    for i in range(6):
+        (folder / str(i)).write_bytes(b"ab")
+    monkeypatch.setattr(control, limit, value)
+    monkeypatch.setattr(control, "BATCH_SIZE", 2)
+    engine = FolderEngine()
+    result = control.scan_folder(home, folder.name, threading.Event(), launch=engine.launch)
+    assert result.checked == checked and result.limit and "部分完成" in result.summary
+    assert len(engine.calls) == (checked + 1) // 2 and len(list(folder.iterdir())) == 6
+
+
+def test_folder_scan_empty_and_depth_limit(home, monkeypatch):
+    folder = home / "folder"
+    folder.mkdir()
+    engine = FolderEngine()
+    result = control.scan_folder(home, folder.name, threading.Event(), launch=engine.launch)
+    assert "没有可扫描" in result.summary and not engine.calls
+    nested = folder / "nested"
+    nested.mkdir()
+    (nested / "file").write_bytes(b"nested")
+    monkeypatch.setattr(control, "MAX_DEPTH", 0)
+    result = control.scan_folder(home, folder.name, threading.Event(), launch=engine.launch)
+    assert not engine.calls and not result.checked and result.skipped.total() == 1
+
+
+def test_folder_scan_revalidates_at_launch_completion_and_confirmation(home):
+    folder = home / "folder"
+    folder.mkdir()
+    a, b, c = (folder / name for name in "abc")
+    for file in (a, b, c):
+        file.write_bytes(file.name.encode())
+    def progress(_):
+        a.write_bytes(b"changed before launch")
+    engine = FolderEngine({b"c": "Fixture.C FOUND"}, lambda _: b.write_bytes(b"changed during scan"))
+    result = control.scan_folder(home, folder.name, threading.Event(), progress, engine.launch)
+    assert set(engine.calls[0]) == {b"b", b"c"}
+    assert result.checked == 1 and result.skipped.total() == 2 and len(result.matches) == 1
+    c.write_bytes(b"changed after scan")
+    with pytest.raises(storage.CareError):
+        storage.stage(home, result.matches[0][0])
+    assert c.read_bytes() == b"changed after scan"
+
+
+def test_folder_scan_does_not_claim_uncertain_results(home):
+    folder = home / "folder"
+    folder.mkdir()
+    for name in ("encrypted", "limits", "missing", "ambiguous", "normal"):
+        (folder / name).write_bytes(name.encode())
+    engine = FolderEngine({b"encrypted": "Heuristics.Encrypted.Zip FOUND",
+                           b"limits": "Heuristics.Limits.Exceeded FOUND",
+                           b"missing": "", b"ambiguous": "unknown status"})
+    result = control.scan_folder(home, folder.name, threading.Event(), launch=engine.launch)
+    assert result.checked == 1 and not result.matches and result.skipped.total() == 4
+    assert "部分完成" in result.summary and "扫描完成" not in result.summary
+
+
+@pytest.mark.parametrize("code,output", [(2, b""), (0, b"stdin: OK\n"), (1, b"")])
+def test_folder_scan_bad_engine_response_stops_before_next_batch(home, monkeypatch, code, output):
+    folder = home / "folder"
+    folder.mkdir()
+    for name in "abc":
+        (folder / name).write_bytes(b"ordinary")
+    monkeypatch.setattr(control, "BATCH_SIZE", 2)
+    def broken(scanner):
+        scanner.returncode = code
+        scanner.output = output
+    engine = FolderEngine(on_launch=broken)
+    result = control.scan_folder(home, folder.name, threading.Event(), launch=engine.launch)
+    assert len(engine.calls) == 1 and result.interruption and not result.checked and not result.matches
+    assert "扫描完成" not in result.summary
+
+
+def test_folder_scan_cancel_during_batch_keeps_verified_results_only(home, monkeypatch):
+    folder = home / "folder"
+    folder.mkdir()
+    for name in "abcde":
+        (folder / name).write_bytes(b"fixture")
+    monkeypatch.setattr(control, "BATCH_SIZE", 2)
+    stop = threading.Event()
+    launched = []
+    def launch(scanner):
+        launched.append(scanner)
+        if len(launched) == 2:
+            def timeout(timeout):
+                stop.set()
+                raise subprocess.TimeoutExpired("fake", timeout)
+            scanner.communicate = timeout
+    engine = FolderEngine({b"fixture": "Fixture.Match FOUND"}, launch)
+    result = control.scan_folder(home, folder.name, stop, launch=engine.launch)
+    assert len(launched) == 2 and launched[-1].terminated and not launched[0].terminated
+    assert "已取消" in result.summary and result.checked == len(result.matches) == 2
+    assert result.pending == 3 and "未完成 3 个" in result.summary
+    assert len(list(folder.iterdir())) == 5 and not (home / storage.VAULT).exists()
+    result = control.scan_folder(home, folder.name, stop, launch=engine.launch)
+    assert "已取消" in result.summary and not result.checked and len(launched) == 2
+
+
+def test_folder_progress_counts_once_and_times_out_without_a_clean_verdict(home, monkeypatch):
+    folder = home / "folder"
+    folder.mkdir()
+    for name in "abc":
+        (folder / name).write_bytes(b"fixture")
+    updates, processes = [], []
+    clock = iter((0, 1, 2, 245))
+    monkeypatch.setattr(control, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+
+    def launch(scanner):
+        processes.append(scanner)
+        def timeout(timeout):
+            partial = scanner.output.splitlines(keepends=True)[0]
+            raise subprocess.TimeoutExpired("fake", timeout, output=partial)
+        scanner.communicate = timeout
+
+    engine = FolderEngine(on_launch=launch)
+    result = control.scan_folder(home, folder.name, threading.Event(), updates.append, engine.launch)
+    assert processes[0].terminated and "超时" in result.summary
+    assert result.pending == 3 and not result.checked
+    assert sum("1 / 3" in message for message in updates) == 1
+
+
+def test_folder_cancellation_during_walk_starts_no_engine(home):
+    folder = home / "folder"
+    folder.mkdir()
+    for number in range(150):
+        (folder / f"item-{number}").write_bytes(b"plain text")
+    engine = FolderEngine()
+    stop = threading.Event()
+    result = control.scan_folder(home, folder.name, stop, lambda _: stop.set(), engine.launch)
+    assert not engine.calls and "已取消" in result.summary and result.pending < 150
+
+
+def test_folder_launch_failure_keeps_all_sources_and_closes_descriptors(home):
+    folder = home / "folder"
+    folder.mkdir()
+    path = folder / "fixture"
+    path.write_bytes(b"text")
+    seen = []
+
+    def missing(argv, **kwargs):
+        seen.extend(kwargs["pass_fds"])
+        raise FileNotFoundError
+
+    result = control.scan_folder(home, folder.name, threading.Event(), launch=missing)
+    assert result.pending == 1 and result.interruption and path.read_bytes() == b"text"
+    assert not (home / storage.VAULT).exists()
+    with pytest.raises(OSError):
+        os.fstat(seen[0])

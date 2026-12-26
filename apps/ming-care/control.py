@@ -255,8 +255,9 @@ def scan(home, path, stop, launch=subprocess.Popen):
 
 
 @dataclass
-class FolderReport:
+class ScanReport:
     checked: int = 0
+    pending: int = 0
     matches: list[tuple[Item, str]] = field(default_factory=list)
     skipped: Counter = field(default_factory=Counter)
     limit: str = ""
@@ -272,7 +273,10 @@ class FolderReport:
             state = "扫描完成"
         else:
             state = "没有可扫描的文件"
-        return f"{state} · 已查 {self.checked} 个文件 · 匹配 {len(self.matches)} 个 · 跳过 {self.skipped.total()} 项"
+        counts = f"已查 {self.checked} 个文件 · 匹配 {len(self.matches)} 个 · 跳过 {self.skipped.total()} 项"
+        if self.pending:
+            counts += f" · 未完成 {self.pending} 个"
+        return f"{state} · {counts}"
 
 
 def visible_path(path):
@@ -372,8 +376,13 @@ def _scan_batch(home, batch, stop, launch, progress, report):
         if not targets:
             return
 
+        reported = 0
         def partial(output):
-            progress(len(_batch_results(output, targets)))
+            nonlocal reported
+            count = len(_batch_results(output, targets))
+            if count > reported:
+                reported = count
+                progress(count)
 
         code, output = _run_engine(targets, stop, launch,
                                    descriptors=tuple(fd for fd, _ in targets.values()), progress=partial)
@@ -404,8 +413,9 @@ def _scan_batch(home, batch, stop, launch, progress, report):
 
 def scan_folder(home, path, stop, progress=lambda text: None, launch=subprocess.Popen):
     """Enumerate only the selected subtree. No writes, no daemon, one engine per batch."""
-    report = FolderReport()
+    report = ScanReport()
     files = _inventory(home, path, stop, report, progress)
+    skipped_before_scan = report.skipped.total()
     for start in range(0, len(files), BATCH_SIZE):
         if stop.is_set():
             break
@@ -425,4 +435,5 @@ def scan_folder(home, path, stop, progress=lambda text: None, launch=subprocess.
             break
     if stop.is_set():
         report.interruption = "已取消扫描"
+    report.pending = len(files) - report.checked - (report.skipped.total() - skipped_before_scan)
     return report

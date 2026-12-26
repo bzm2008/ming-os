@@ -397,7 +397,7 @@ class Window(Adw.ApplicationWindow):
                      symbol="software-update-available-symbolic"),
                 line("释放空间", "先预览缓存，再选择要清理的项目", button("查看缓存", lambda: self.navigate("cleanup")),
                      symbol="drive-harddisk-symbolic"),
-                line("文件扫描", "选择一个文件，用本机病毒库检查", button("安全防护", lambda: self.navigate("security")),
+                line("文件扫描", "用本机病毒库检查文件或文件夹", button("安全防护", lambda: self.navigate("security")),
                      symbol="security-high-symbolic"), gap=0))
 
     def check(self):
@@ -573,12 +573,17 @@ class Window(Adw.ApplicationWindow):
 
     def show_security(self):
         self.body.append(label("按需扫描", "heading"))
-        self.body.append(label("只扫描个人文件夹内选中的单个非隐藏文件，最大 64 MiB。文件留在本机。"
-                               "扫描可能占用较多内存，低内存电脑请先保存工作。", "hint", wrap=True))
+        self.body.append(label("在本机检查个人文件，单个文件最大 64 MiB。跳过隐藏项和链接。"
+                               "发现匹配项后由你逐个确认隔离，不会自动删除。", "hint", wrap=True))
+        scan = button("选择文件", self.choose)
+        folder = button("选择文件夹", lambda: self.choose(True), "primary")
+        actions = box(folder, scan)
+        actions.set_sensitive(False)
+        self.body.append(actions)
+        self.result = column(gap=6, visible=False)
+        self.body.append(self.result)
         rows = column(gap=0)
         self.body.append(rows)
-        self.result = column(gap=6)
-        self.body.append(self.result)
         self.body.append(label("系统保护与权限", "heading"))
         self.body.append(column(
             line("防火墙与安全更新", "可在系统设置中查看并授权变更", self.settings("安全"),
@@ -593,15 +598,13 @@ class Window(Adw.ApplicationWindow):
                 rows.append(line("ClamAV 未就绪", "可从应用商店安装或修复引擎",
                                  self.link("查找引擎", "ming-store", "--search=clamav")))
                 return
-            scan = button("选择文件", self.choose, "primary")
-            scan.set_sensitive(bool(db))
-            rows.append(line(engine, "仅在选择文件并确认后启动" if db else "请先更新病毒库", scan))
-            stamp = f"每日库 {db[0]} · {db[1]:%Y-%m-%d}" if db else "尚无可用的每日病毒库"
+            actions.set_sensitive(bool(db))
+            stamp = f"每日库 {db[0]} · {db[1]:%Y-%m-%d}" if db else "尚无每日病毒库，请先更新"
             if all(os.access(name, os.X_OK) for name in control.UPDATE[:2]):
                 update = button("更新病毒库", self.update)
             else:
                 update = self.link("查找更新工具", "ming-store", "--search=clamav-freshclam")
-            rows.append(line("病毒库", stamp, update))
+            rows.append(line(engine, stamp, update))
         self.run_job("读取本机引擎版本…", lambda: (control.engine_version(), control.signatures()), available)
 
     def update(self):
@@ -612,40 +615,107 @@ class Window(Adw.ApplicationWindow):
                      "系统会请求授权，本次更新不会扫描文件。", "更新",
                      lambda: self.run_job("正在等待授权或下载病毒库…", control.update_signatures, done))
 
-    def choose(self):
-        chooser = Gtk.FileDialog(title="选择要检查的文件", modal=True)
+    def choose(self, folder=False):
+        kind = "文件夹" if folder else "文件"
+        chooser = Gtk.FileDialog(title="选择要检查的" + kind, modal=True)
         def picked(dialog, result):
             try:
-                filename = dialog.open_finish(result).get_path()
+                selected = dialog.select_folder_finish(result) if folder else dialog.open_finish(result)
+                relative = Path(selected.get_path() or "").relative_to(self.home).as_posix()
+                if not control.visible_path(relative):
+                    raise ValueError
             except GLib.Error:
                 return
-            try:
-                relative = Path(filename or "").relative_to(self.home).as_posix()
             except ValueError:
-                self.notify("请选择个人文件夹中的本地文件。")
+                self.notify("请选择个人目录内的非隐藏" + kind + "。")
                 return
-            self.confirm("扫描这个文件？", "~/" + relative + "\n\n只检查这个文件，发现问题后由你决定是否隔离。",
-                         "扫描", lambda: self.scan(relative))
-        chooser.open(self, None, picked)
+            scope = (f"包含子文件夹，本次最多检查 {control.MAX_FILES} 个文件、共 1 GiB。"
+                     if folder else "只检查这个文件。")
+            self.confirm("扫描这个" + kind + "？", "~/" + relative + "\n\n" + scope +
+                         "扫描可能占用较多内存，可以随时取消。文件会保留在原处。",
+                         "扫描", lambda: self.scan(relative, folder))
+        if folder:
+            chooser.select_folder(self, None, picked)
+        else:
+            chooser.open(self, None, picked)
 
-    def scan(self, relative):
+    def scan(self, relative, folder=False):
         clear(self.result)
+        self.result.set_visible(False)
+        self.scroll.get_vadjustment().set_value(0)
         cancel = threading.Event()
-        def report(result):
-            item, signature = result
-            self.result.append(label("~/" + item.path, "secondary", wrap=True))
-            if not signature:
-                self.result.append(label("本次未发现匹配项。结果受病毒库和解包范围限制。", "accent", wrap=True))
-            else:
-                self.result.append(line("发现匹配项", signature, button("隔离", lambda: self.isolate(item))))
-        self.run_job("正在本机扫描所选文件…", lambda: control.scan(self.home, relative, cancel), report, cancel)
 
-    def isolate(self, item):
-        def done(_):
-            self.navigate("vault")
-            self.notify("已隔离所选文件。")
-        self.confirm("隔离所选文件？", "~/" + item.path + "\n\n移入当前用户的隔离区并移除可执行权限，可选择恢复。",
-                     "隔离", lambda: self.run_job("正在隔离…", lambda: storage.stage(self.home, item), done))
+        def update(text):
+            if self.cancel is cancel and not cancel.is_set():
+                self.busy_title.set_text(text)
+            return False
+
+        def worker():
+            try:
+                if folder:
+                    return control.scan_folder(self.home, relative, cancel,
+                                               progress=lambda text: GLib.idle_add(update, text))
+                item, signature = control.scan(self.home, relative, cancel)
+                return control.ScanReport(checked=1, matches=[(item, signature)] if signature else [])
+            except (CareError, OSError) as error:
+                return control.ScanReport(interruption=error_message(error))
+
+        self.run_job("正在统计文件…" if folder else "正在本机扫描所选文件…", worker,
+                     lambda report: self.scan_results(relative, report), cancel)
+
+    def scan_results(self, relative, report):
+        self.result.set_visible(True)
+        warn = report.matches or report.skipped or report.interruption or report.limit or not report.checked
+        self.result.append(label(report.summary, "warning" if warn else "accent", wrap=True))
+        self.result.append(label("~/" + relative, "secondary", wrap=True))
+        if report.skipped:
+            reasons = " · ".join(f"{reason} {count} 项" for reason, count in report.skipped.items())
+            self.result.append(label(reasons, "secondary", wrap=True))
+        if report.limit:
+            self.result.append(label(report.limit + "其余内容未检查，请分开选择子文件夹。", "warning", wrap=True))
+        if report.checked:
+            self.result.append(label("结果仅适用于已查文件，受病毒库和解包范围限制。", "secondary", wrap=True))
+        if not report.matches:
+            return
+        rows = column(gap=0)
+        self.result.append(rows)
+        changed = {}
+
+        def display(page):
+            clear(rows)
+            offset = page * 10
+            for item, signature in report.matches[offset:offset+10]:
+                if item not in changed:
+                    action = button("隔离", lambda i=item: handle(i, page), "danger")
+                elif changed[item]:
+                    action = button("恢复", lambda i=item: handle(i, page))
+                    signature += " · 已隔离"
+                else:
+                    action = label("已恢复", "secondary")
+                rows.append(line(signature, f"~/{item.path} · {size(item.size)}", action))
+            if len(report.matches) > 10:
+                back = button("上一页", lambda: display(page-1))
+                forth = button("下一页", lambda: display(page+1))
+                back.set_sensitive(page > 0)
+                forth.set_sensitive(offset+10 < len(report.matches))
+                rows.append(box(back, label(f"第 {page+1} 页", hexpand=True), forth))
+
+        def handle(item, page):
+            key = changed.get(item)
+            action = "恢复" if key else "隔离"
+            note = ("文件可能仍有风险。恢复到原位置，不覆盖同名文件，仍移除可执行权限。"
+                    if key else "移入个人隔离区并移除可执行权限。可在此处或“恢复与隔离”中恢复。")
+            def execute():
+                if key:
+                    return storage.recover(self.home, key, item)
+                return storage.stage(self.home, item)
+            def done(result):
+                changed[item] = result
+                display(page)
+                self.notify("已" + action + "所选文件。")
+            self.confirm(action + "所选文件？", "~/" + item.path + "\n\n" + note, action,
+                         lambda: self.run_job("正在" + action + "…", execute, done), danger=True)
+        display(0)
 
 
 def style():

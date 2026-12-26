@@ -46,16 +46,27 @@ def capture(window, name):
                        check=True, timeout=15)
 
 
-def labels(parent):
-    if isinstance(parent, Gtk.Label):
-        yield parent.get_text()
+def descendants(parent):
+    yield parent
     child = parent.get_first_child()
     while child:
-        yield from labels(child)
+        yield from descendants(child)
         child = child.get_next_sibling()
 
 
-def check_scanner():
+def labels(parent):
+    return (node.get_text() for node in descendants(parent) if isinstance(node, Gtk.Label))
+
+
+def click(parent, label):
+    button = next(node for node in descendants(parent)
+                  if isinstance(node, Gtk.Button) and node.get_label() == label)
+    assert button.is_sensitive()
+    button.emit("clicked")
+    pump(350)
+
+
+def check_scanner(care):
     """Offline, harmless plain-text rule. No download, auth or real signature database."""
     if not os.access(control.CLAM, os.X_OK):
         return "not installed"
@@ -93,10 +104,20 @@ def check_scanner():
     assert len(result.matches) == 1 and result.matches[0][1].startswith("MingCare.Fixture"), result
     hit = result.matches[0][0]
     assert Path.home() / hit.path == marked and marked.exists() and sample.exists()
-    key = storage.stage(Path.home(), hit)
+    care.scan_results(folder.name, result)
+    capture(care, "care-folder-scan")
+    assert result.summary in list(labels(care.body))
+    click(care.result, "隔离")
+    click(care.get_visible_dialog(), "取消")
+    assert marked.exists() and storage.stored_items(Path.home()) == ([], 0)
+    click(care.result, "隔离")
+    click(care.get_visible_dialog(), "隔离")
+    settle(care)
     assert not marked.exists() and sample.exists()
-    storage.recover(Path.home(), key, hit)
-    assert marked.read_bytes() == marker + b"\n"
+    click(care.result, "恢复")
+    click(care.get_visible_dialog(), "恢复")
+    settle(care)
+    assert marked.read_bytes() == marker + b"\n" and "已恢复" in list(labels(care.result))
     return "single file and folder matched benign rule, skipped link and restored"
 
 
@@ -104,7 +125,6 @@ def main():
     assert len(sys.argv) == 2 and Path.home() == Path(sys.argv[1]) / "home"
     assert Path(sys.argv[1]).name.startswith("ming-care-test.")
     assert os.environ.get("GSETTINGS_BACKEND") == "memory"
-    scanner = check_scanner()
     folder = Path.home() / ".cache/thumbnails/normal"
     folder.mkdir(parents=True, exist_ok=True)
     cache = folder / ("1" * 32 + ".png")
@@ -154,6 +174,8 @@ def main():
     settle(care)
     care.nav["security"].emit("clicked")
     capture(care, "care-security")
+    assert "选择文件夹" in list(labels(care.body))
+    scanner = check_scanner(care)
     care.notify("已完成界面检查")
     pump()
     care.close()

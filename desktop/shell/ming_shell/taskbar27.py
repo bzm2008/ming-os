@@ -938,7 +938,7 @@ class Taskbar(dock.Dock):
 
     def present(self):
         shortcuts = [(entry.app_id, {"files": "我的存储", "store": "应用商店",
-                      "tea": "铭荼"}.get(name, entry.display_name),
+                      "tea": "铭荼", "world": "若蘅浏览器" if entry.app_id in ("ming-browser", "ming-browser.desktop") else entry.display_name}.get(name, entry.display_name),
                       lambda n=name: self.open_app(n))
                      for name, entry in self.apps.items() if name in ("files", "world", "store", "tea")]
         self.refresh()
