@@ -8,16 +8,27 @@ import hashlib
 import json
 import math
 import re
+import runpy
 import struct
 from pathlib import Path
-from metrics import report as evaluate_idle
+
+# The system monitor also has a metrics module. Load only the sibling shipped
+# in this evidence pack, including when the verifier is embedded in tests.
+evaluate_idle=runpy.run_path(str(Path(__file__).with_name("metrics.py")))["report"]
 
 TARGETS = set("care monitor backup migrate reader share calculator checksum updates compat "
               "feedback mediaassist notes calendar photos video archive print".split())
 
 
+def unique_object(pairs):
+    result=dict(pairs)
+    if len(result)!=len(pairs):
+        raise ValueError("duplicate JSON field in test record")
+    return result
+
+
 def read(path):
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(path.read_text(encoding="utf-8"),object_pairs_hook=unique_object)
 
 
 def require(condition, message):
@@ -50,7 +61,8 @@ def check_action(folder, action, previous):
     stamps=[int(e["timestamp"]["seconds"])*1000000+int(e["timestamp"]["microseconds"])
             for e in events if e["event"] in ("SHUTDOWN","RESET")
             and e["data"].get("guest") is True and e["data"].get("reason")==reason]
-    require(stamps and min(stamps)>previous, f"{folder}: missing or repeated {reason}")
+    require(len(events)==len(stamps)==1 and stamps[0]>previous,
+            f"{folder}: missing or repeated {reason}")
     timing = read(folder / (action + "-timing.json"))
     seconds = timing["seconds"]
     require(timing["action"] == action and type(seconds) in (int,float)
@@ -111,6 +123,8 @@ def verify_media(media):
         for name,d in repo.items():
             entry=inventory['files']['usr/share/ming-os/packages/'+d['file']]
             require(entry['size']==d['size'] and entry['sha256']==d['sha256'],name)
+            require(name in packages and d["file"]==f"{name}_{d['version']}_all.deb"
+                    and re.fullmatch("[a-f0-9]{64}",d["sha256"]),name+" package identity")
     return receipt,iso,package
 
 
@@ -175,12 +189,26 @@ def verify(media, evidence, supplemental=None):
                     seconds,previous=check_action(current,action,previous)
                     result["power_seconds"].setdefault(group+"_"+action,[]).append(seconds)
     if supplemental is not None:
+        require(all((media/name).is_file() for name in
+                    ("verified.json","archive-proof.json","image-repository.json","index-check.json")),
+                "missing final image evidence")
+        archive=read(media/"archive-proof.json")
+        require(archive["source_commit"]==receipt["source_commit"]
+                and archive["name"]=="ming27-test-"+receipt["source_commit"]
+                and archive["size"]>receipt["iso_size"]
+                and re.fullmatch("[a-f0-9]{64}",archive["sha256"]),"archive identity")
+        inventory=read(media/"verified.json")
+        require(len(inventory["source_paths"])>=150 and len(inventory["files"])>=200,
+                "incomplete final image inventory")
+        for index in read(media/"index-check.json")["indexes"].values():
+            require(inventory["files"]["var/lib/apt/lists/"+index["filename"]]["sha256"]==index["sha256"],
+                    "index from different root image")
         result["specialized"]=verify_extras(supplemental,receipt,iso)
     return result
 
 
 def verify_extras(base,receipt,iso):
-    for name in ("usb","network","legacy","wifi","application","interaction"):
+    for name in ("usb","network","legacy","wifi","application","interaction","input","storage"):
         require(read(base/name/"build.json")==receipt, name+" ISO mismatch")
     usb=base/"usb"
     details=read(usb/"usb.json")
@@ -223,6 +251,10 @@ def verify_extras(base,receipt,iso):
     require(read(old/"persisted.json")==transactions[-1], "rollback or unconfirmed second boot")
     check_boot(old,"confirmed-return","uefi",4096)
     picture(old,"confirmed-desktop")
+    previous=0
+    for action in ("reboot","shutdown"):
+        seconds,previous=check_action(old,action,previous)
+        require(seconds<=10,"upgraded desktop exceeded the power budget")
     stages=read(old/"readiness.json")
     require(any(r["transaction"]=="confirmed" and all(r[k] for k in ("display_manager","listed",
                 "session","wm","shell","files","network_manager","migrated")) for r in stages),
@@ -303,6 +335,104 @@ def verify_extras(base,receipt,iso):
             seconds,prev=check_action(path,action,prev)
             require(seconds<=10,'lightweight power budget')
         result[path.name]={'idle':sample,'proof':proof}
+    for name in ("input","storage"):
+        path=base/name
+        require((path/"passed.txt").is_file(),name)
+        check_boot(path,"live","bios",4096,iso)
+        check_boot(path,"installed","bios",4096)
+        seconds,_=check_action(path,"shutdown",0)
+        require(seconds<=10,name+" power budget")
+    path=base/"input"
+    proof=read(path/"input-proof.json")
+    require(proof==dict(offline=True,shortcut=True,typed="wangluo",converted="网络",
+                        opened="network",method="ctrl+space"),"Chinese input readback")
+    for name in ("search","candidates","result","settings"):
+        picture(path,"input-"+name)
+    result["pinyin"]=proof
+    result["volumes"]=volume_receipts(base/"storage")
+    if (base/"defer").is_dir():
+        result["defer"]=verify_defer(base/"defer",receipt,iso)
+    if (base/"player").is_dir():
+        result["installed_playback"]=verify_playback(base/"player",receipt,iso)
+    return result
+
+
+def verify_defer(path,receipt,iso):
+    require(read(path/"build.json")==receipt and (path/"passed.txt").is_file(),"defer identity")
+    for name in ("live","installed","update-check","deferred"):
+        check_boot(path,name,"bios",4096,iso if name=="live" else None,
+                   "restricted" if name=="update-check" else "none")
+    data=read(path/"snooze-proof.json")
+    first,second=data["before"],data["after"]
+    require(abs(data["requested_seconds"]-14400)<=3
+            and first["deadline"]-first["written"]==data["requested_seconds"]
+            and first["installed"]==second["installed"]=="0.1.0"
+            and first["pending"]==second["pending"]=="0.1.0+lab1"
+            and first["deadline"]==second["deadline"]
+            and data["observed_seconds"]>=180 and data["observations"]>=30
+            and data["reminder_absent_after_login"] is True, "inconsistent deferral")
+    for shot in ("update-badge","update-options","update-cleared","update-postponed"):
+        picture(path,shot)
+    previous=0
+    for folder in (path/"before-update",path/"after-snooze",path):
+        seconds,previous=check_action(folder,"shutdown",previous)
+        require(seconds<=10,"defer session shutdown")
+    return data
+
+
+def verify_playback(base,receipt,iso):
+    # A service limitation or missing player is an explicit failed channel
+    # observation. Never count the synthetic fixture as a live result.
+    observations={}
+    for name in ("cctv1","cctv13"):
+        path=base/name
+        require(read(path/"build.json")==receipt,name+" playback identity")
+        check_boot(path,"live","bios",4096,iso)
+        check_boot(path,"installed","bios",4096)
+        check_boot(path,"playing","bios",4096,network="user-nat")
+        result=read(path/"media.json")
+        require(result["ruoheng_active"] is True and result["policy_present"] is True
+                and result["fixture"]["status"]=="passed", name+" installed playback baseline")
+        record=result[name]
+        passed=record["status"]=="passed"
+        require(result["passed"] is passed and (path/"passed.txt").exists() is passed,
+                name+" invalid live status")
+        if passed:
+            require(record["live_timeline"] is True and record["audio_track"] is True
+                    and record["elapsed_s"]>=1800 and record["progress_s"]>=1800
+                    and record["samples"]>0 and record["output_samples"]>=.95*record["samples"]
+                    and record["progressing_samples"]>=.95*record["samples"]
+                    and record["frames"]-record["dropped"]>=18000
+                    and 0<=record["dropped"]<record["frames"]*.1,name+" incomplete live evidence")
+        observations[name]=dict(passed=passed,observation=record)
+    return observations
+
+
+def volume_receipts(path):
+    expected=hashlib.sha256(bytes(range(256))*8192+b"ming-qa-storage").hexdigest()
+    result={}
+    for label,additional,required in (
+            ("joined",["data.raw","usb.raw"],["usb_rejected","duplicate_rejected",
+                "cross_device","kept_both","pending_after_exit"]),
+            ("absent",[],["offline_rejected","pending_preserved"]),
+            ("returned",["data.raw"],["uuid_rejoined","recovery_verified","leave_preserved"])):
+        name="storage-"+label
+        boot=read(path/(name+"-media.json"))
+        disks=[dict(name="disposable.qcow2",readonly=False,type="qcow2")]
+        disks.extend(dict(name=n,readonly=False,type="raw") for n in additional)
+        require(boot==dict(phase=name,firmware="bios",memory_mib=4096,network="none",drives=disks),
+                label+" disk topology")
+        row=read(path/(name+".json"))
+        require(row["phase"]==label and row["passed"] is True and row["source_sha256"]==expected
+                and row["capacity_unique"] is True and all(row[k] is True for k in required)
+                and row["eligible"]==(2 if additional else 1) and row["offline"]==(0 if additional else 1),
+                label+" volume checks")
+        if additional:
+            require(row["copy_sha256"]==expected,label+" cross-volume copy")
+        result[label]=row
+    require(result["joined"]["migrated_files"]==result["joined"]["backup_files"]==1 and
+            result["returned"]["restored_files"]==1 and result["returned"]["restored_sha256"]==expected,
+            "incomplete backup and recovery")
     return result
 
 

@@ -34,7 +34,8 @@ jobs:
           runuser -u mingci -- env HOME=/home/mingci TMPDIR=/home/mingci/tmp PYTHONDONTWRITEBYTECODE=1 \
             python3 -m pytest -v -rs -p no:cacheprovider \
               tests/test_ota_ab_contract.py tests/test_ming_boot_state27.py tests/test_ota_backup.py \
-              tests/test_ota_target_guard.py tests/test_stability_recovery.py
+              tests/test_ota_target_guard.py tests/test_stability_recovery.py \
+              tests/test_ming_metrics27.py tests/test_vm27_evidence.py tests/test_lightweight27.py
       - name: Confirm independent app processes observe account changes and revocation on loopback
         run: |
           runuser -u mingci -- env HOME=/home/mingci TMPDIR=/home/mingci/tmp PYTHONDONTWRITEBYTECODE=1 \
