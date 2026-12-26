@@ -137,6 +137,7 @@ DESKTOP
 cat >/etc/xdg/mimeapps.list <<'MIME'
 [Default Applications]
 inode/directory=ming-files.desktop
+application/pdf=ming-reader.desktop
 application/x-msi=ming-compat.desktop
 application/x-msdownload=ming-compat.desktop
 application/vnd.microsoft.portable-executable=ming-compat.desktop

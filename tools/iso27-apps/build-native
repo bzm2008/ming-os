@@ -5,7 +5,7 @@ umask 022
 out=${1:?supply an output directory}
 [[ "$out" == /* && "$out" != / && -d apps/ming-recorder && -d apps/ming-search ]]
 mkdir -p "$out"
-apps=(ming-recorder ming-calculator ming-search ming-updates ming-care ming-backup)
+apps=(ming-recorder ming-calculator ming-search ming-updates ming-care ming-backup ming-reader ming-share)
 for app in "${apps[@]}"; do
     version=$(cat "apps/$app/VERSION")
     dpkg --validate-version "$version"
@@ -32,6 +32,11 @@ for app in "${apps[@]}"; do
             deps+=', python3-gi-cairo, python3-mlt, libmlt-data, ffmpeg, scrot, gir1.2-gstreamer-1.0, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, pulseaudio-utils' ;;
         ming-search)
             deps+=', gir1.2-adw-1, ming-calculator, libglib2.0-bin' ;;
+        ming-reader)
+            deps+=', gir1.2-adw-1, python3-gi-cairo, python3-cairo, gir1.2-poppler-0.18, poppler-data' ;;
+        ming-share)
+            deps+=', gir1.2-adw-1, qrencode, openssl, iproute2'
+            install -m644 apps/ming-share/phone.html "$lib/" ;;
         ming-backup)
             deps+=', gir1.2-adw-1'
             install -m644 apps/ming-backup/ming-migrate.desktop "$tree/usr/share/applications/" ;;

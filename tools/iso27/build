@@ -4,7 +4,7 @@ set -Eeuo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -yqq --no-install-recommends zstd xorriso grub-pc-bin grub-efi-amd64-bin grub-common mtools squashfs-tools \
-    rsync jq minisign ca-certificates gnupg apt-utils python3-gi python3-gi-cairo meson ninja-build build-essential pkg-config libcmocka-dev \
+    rsync jq minisign ca-certificates gnupg gpgv apt-utils python3-gi python3-gi-cairo meson ninja-build build-essential pkg-config libcmocka-dev \
     libxcb1-dev libxcb-randr0-dev libxcb-render0-dev libxcb-composite0-dev libxcb-damage0-dev \
     libfreetype-dev libfontconfig-dev libsystemd-dev libx11-dev libpam0g-dev libaudit-dev libcap-ng-dev \
     libselinux1-dev libcairo2-dev libpango1.0-dev libgtk-4-dev libadwaita-1-dev desktop-file-utils
@@ -24,7 +24,7 @@ mkdir -p "$stage/apps" "$stage/tools"
 cp -a tools/iso27-apps "$stage/tools/"
 cp -a modules assets system tools/iso27 "$stage/"
 touch "$stage/iso27/.building"
-cp -a apps/{ming-browser,ming-recorder,ming-calculator,ming-checksum,ming-agent,papyrus,ming-updates,ming-search,ming-care,ming-backup,ming-mirrors,ming-compat} "$stage/apps/"
+cp -a apps/{ming-browser,ming-recorder,ming-calculator,ming-checksum,ming-agent,papyrus,ming-updates,ming-search,ming-care,ming-backup,ming-mirrors,ming-compat,ming-reader,ming-share} "$stage/apps/"
 mount -t proc proc /target/proc
 mount -t sysfs -o ro sysfs /target/sys
 mount --bind /dev /target/dev

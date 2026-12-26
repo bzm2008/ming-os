@@ -35,7 +35,7 @@ def run(*args):
     return p.stdout.strip()
 
 for cmd in ('ming-search','ming-updates','ming-care','ming-monitor','ming-backup',
-            'ming-mirrors','ming-compat','clamscan','ming-checksum','ming-tea','papyrus-workbench','ming-input-control','gnome-disks',
+            'ming-reader','ming-share','ming-mirrors','ming-compat','clamscan','ming-checksum','ming-tea','papyrus-workbench','ming-input-control','gnome-disks',
             'simple-scan','vainfo','scrot','ffmpeg','nmcli', 'nm-connection-editor', 'lxpolkit', 'pkexec', 'gtk-update-icon-cache',
             'ming-radio-repair', 'ming-network-repair', 'ming-package-installer', 'ming-store-control'):
     if not shutil.which(cmd):
