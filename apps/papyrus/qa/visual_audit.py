@@ -261,6 +261,45 @@ with tempfile.TemporaryDirectory(prefix="papyrus-samples-") as root:
     finally:
         Gtk.FileChooserNative.new, ui.popup = original_new, original_popup
     report.append("Excel 草稿可以改名并保存；点击导出生成真实 XLSX，回读合计公式通过（仅文件选择器用测试替身）")
+    click(w, "首页")
+    exported = Path(root) / "预算测试.xlsx"
+    before, count = exported.read_bytes(), len(lib.list())
+
+    class OpenDialog:
+        def set_local_only(self, value): assert value
+        def add_filter(self, value): assert value.get_name().startswith("DOCX")
+        def run(self): return Gtk.ResponseType.ACCEPT
+        def get_filename(self): return str(exported)
+        def destroy(self): pass
+
+    answers = []
+    def review_import():
+        dialog = next((x for x in Gtk.Window.list_toplevels()
+                       if x.get_mapped() and x.get_title() == "预览导入内容"), None)
+        if dialog is None:
+            return GLib.SOURCE_CONTINUE
+        try:
+            preview = next(x for x in all_widgets(dialog) if isinstance(x, Gtk.TextView))
+            answers.append(ui.get_text(preview))
+        finally:
+            dialog.response(response)
+        return GLib.SOURCE_REMOVE
+
+    Gtk.FileChooserNative.new = lambda *_: OpenDialog()
+    try:
+        for response in (Gtk.ResponseType.CANCEL, Gtk.ResponseType.ACCEPT):
+            assert len(lib.list()) == count
+            previous = len(answers)
+            GLib.timeout_add(100, review_import)
+            w.import_btn.clicked()
+            wait_for(lambda: len(answers) > previous)
+            assert "场地" in answers[-1] and "480" in answers[-1]
+        assert len(lib.list()) == count + 1 and w.record["id"] != xlsx["id"]
+        assert w.record["data"] == xlsx["data"] and not w.attach.get_active()
+        assert exported.read_bytes() == before
+    finally:
+        Gtk.FileChooserNative.new = original_new
+    report.append("Excel 导入预览取消后不写入，确认后只新建本地草稿，原文件不变")
     w.destroy()
     pump()
 

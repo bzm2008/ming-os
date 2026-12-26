@@ -23,7 +23,7 @@
 Excel 仅允许程序按指定列生成 SUM；模型给出的公式文本按文本保存。历史库和导出的文件不会自动上传或云同步。此版本是文档生成与结构化草稿编辑器，不重新排版任意既有 Office 文件，也不嵌入 WPS 的侧栏。Office 完整排版应交给桌面办公软件。
 
 ## 构建和验收
-- 可用 `python -m pip install python-docx openpyxl python-pptx reportlab pypdf` 准备功能测试环境；`python -m unittest discover -s tests -p 'test_papyrus*.py'`。
+- 可用 `python -m pip install python-docx openpyxl XlsxWriter python-pptx reportlab pypdf` 准备功能测试环境；`python -m unittest discover -s tests -p 'test_papyrus*.py'`。
 - 构建前通过 `python -m pip download --no-deps python-pptx==1.0.2` 获取纯 Python wheel。运行 `apps/papyrus/build-workbench-deb.sh /path/to/python_pptx-1.0.2-py3-none-any.whl /absolute/output`；脚本会核对固定 SHA-256，其余依赖来自 Debian 13。
 - 真机验收：登录一次，分别用两应用调用 Scallion。普通问答不新建；对话生成新文件自动出现在历史；铭荼新建和读写请求经 Sentinel；Papers 并排审核建议，另一个窗口同时保存时拒绝覆盖新版本；退出系统 Scallion 登录后云端请求失败但仍能离线新建、编辑和导出。
 - 用实际 WPS 或 LibreOffice 打开输出，再检查中文、预算合计、演示页数以及 PDF 打印版式。不要用生产私有文档做验收。
@@ -34,8 +34,19 @@ Excel 仅允许程序按指定列生成 SUM；模型给出的公式文本按文�
 - 选择文字、表格、演示或 PDF 后直接进入编辑页。输入标题后按回车可移到正文。空白文档可使用会议纪要、预算表、项目汇报或活动通知模板，无需登录或联网。
 - 切换到「文档预览」可检查尚未保存的修改。按 Ctrl + S 保存，Ctrl + E 保存并导出新文件。右栏的助手默认不附带草稿，每次勾选只对一次发送生效。
 
+### 导入本地文档
+
+在首页选「导入本地文档」，选中不超过 16 MB 的 DOCX、XLSX、PPTX 或 PDF 文件。核对提取的文字后选「新建本地草稿」。取消不会写入草稿库。导入全程离线，原件、手动副本和已有草稿保持不变。要保留复杂版式和图像，请保管好原文件。
+
+- DOCX 提取标题、正文和小标题，表格每行转为一段文字。导出使用 A4 纸和原生标题样式。
+- XLSX 支持一张可见工作表，最多 24 列、600 行数据，首行用作列名。仅识别末行的标准同列 SUM 合计，其他公式和日期转为文本。导出保留数字、布尔值和文本类型，合计同时带公式和缓存结果，打印时重复表头。
+- PPTX 读取每页标题和普通文本框，每页最多 8 个要点，最多 30 页。分组对象、备注、动画和图表不导入。导出使用可编辑的标题占位符和项目符号。
+- PDF 仅提取文字，最多 80 页，沿用工作台 300 段的草稿限制。阅读顺序、换行和分页可能变化。扫描件无 OCR，独立安装工作台时请一并安装 `python3-pypdf`。
+
+用 `python -m pytest -q -rs tests/test_papyrus_roundtrip.py` 在临时目录验证四种格式的离线导出、回读、新建和再次导出。请检查输出中是否有因缺少组件而跳过的测试。
+
 ### GTK 界面回归与截图
-Debian 13 安装 `python3-gi gir1.2-gtk-3.0 librsvg2-common fonts-noto-cjk python3-openpyxl xauth xvfb dbus-daemon adwaita-icon-theme` 后，可从项目根目录运行以下命令。
+Debian 13 安装 `python3-gi gir1.2-gtk-3.0 librsvg2-common fonts-noto-cjk python3-openpyxl python3-xlsxwriter xauth xvfb dbus-daemon adwaita-icon-theme` 后，可从项目根目录运行以下命令。
 
     PYTHONPATH=apps/papyrus xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- /usr/bin/python3 -B apps/papyrus/qa/visual_audit.py /tmp/papyrus-preview
 

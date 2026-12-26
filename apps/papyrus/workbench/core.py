@@ -95,23 +95,31 @@ def as_text(kind, data):
         writer = csv.writer(buffer, delimiter="\t", lineterminator="\n")
         writer.writerow(data["columns"])
         writer.writerows(data["rows"])
-        return buffer.getvalue().rstrip("\n")
+        return buffer.getvalue().removesuffix("\n")
     if kind == "pptx":
         return "\n---\n".join("\n".join([s["title"], *s["bullets"]]) for s in data["slides"])
     return "\n".join(("# " if b["style"] == "heading" else "") + b["text"] for b in data["blocks"])
 
 
-def from_text(kind, value, totals=()):
+def from_text(kind, value, totals=(), *, previous=None):
     if len(value.encode("utf-8")) > LIMIT:
         raise WorkbenchError("文档草稿过大。")
     if kind == "xlsx":
-        table = list(csv.reader(io.StringIO(value), delimiter="\t"))
+        table = list(csv.reader(io.StringIO(value + "\n"), delimiter="\t", strict=True))
+        original = previous["rows"] if previous else []
         columns = table[0] if table else []
-        def cell(text):
+        def cell(text, i, j):
+            # Editing a neighbouring field must not turn imported codes, booleans
+            # or blanks into numbers/strings just because TSV lost their type.
+            if i < len(original) and j < len(original[i]):
+                old = original[i][j]
+                if text == ("" if old is None else str(old)):
+                    return old
             if re.fullmatch(r"-?(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,8})?", text):
                 return float(text) if "." in text else int(text)
             return text
-        return {"columns": columns, "rows": [[cell(x) for x in row] for row in table[1:]],
+        return {"columns": columns, "rows": [[cell(x, i, j) for j, x in enumerate(row)]
+                                            for i, row in enumerate(table[1:])],
                 "totals": [x for x in totals if x < len(columns)]}
     if kind == "pptx":
         sections = [x.splitlines() for x in re.split(r"\n[ \t]*---[ \t]*\n", value)]

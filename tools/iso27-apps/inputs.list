@@ -183,6 +183,7 @@ apps/papyrus/workbench/export.py
 apps/papyrus/workbench/native_sca.py
 apps/papyrus/workbench/office.py
 apps/papyrus/workbench/office_chat_bridge.py
+apps/papyrus/workbench/readback.py
 apps/papyrus/workbench/sca.py
 apps/papyrus/workbench/theme.py
 apps/papyrus/workbench/ui.py

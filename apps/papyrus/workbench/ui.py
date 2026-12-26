@@ -16,6 +16,7 @@ from gi.repository import Gio, GLib, Gtk, Pango
 from .browser import import_citation, open_source, read_citation
 from .core import KINDS, Library, WorkbenchError, as_text, blank, from_text, normalize
 from .export import save_new
+from .readback import read_document
 from .office import ENGINES, export_manual, latest_copy, open_manual, open_native, work_copy
 from .theme import illustration, install, style
 from .sca import decide, desktop_ai_target, login_proof, request
@@ -164,6 +165,7 @@ class Workbench(Gtk.ApplicationWindow):
         tools.set_margin_bottom(6)
         nav.pack_start(tools, False, False, 0)
         item("创作工作台", symbol("applications-graphics"), self.open_studio)
+        self.import_btn = item("导入本地文档", symbol("document-open"), self.import_document)
         item("导入网页摘录", symbol("insert-link"), self.preview_web_citation)
         item("PDF 批注助手", symbol("document-edit"), self.legacy)
         nav.pack_start(Gtk.Box(), True, True, 0)
@@ -534,7 +536,8 @@ class Workbench(Gtk.ApplicationWindow):
         kind = self.record["kind"]
         previous = self.record["data"]
         value = get_text(self.editor)
-        data = previous if value == as_text(kind, previous) else from_text(kind, value, previous.get("totals", []))
+        data = previous if value == as_text(kind, previous) else from_text(
+            kind, value, previous.get("totals", []), previous=previous)
         return normalize(kind, self.editor_title.get_text(), data)
 
     def view_changed(self, *_):
@@ -676,6 +679,69 @@ class Workbench(Gtk.ApplicationWindow):
                 if not self.closed:
                     popup(self, "导出失败" if error else "导出完成", error or str(new_path))
             run_async(lambda: save_new(doc, path), done)
+
+    def import_document(self, *_):
+        chooser = Gtk.FileChooserNative.new(
+            "导入本地文档", self, Gtk.FileChooserAction.OPEN, "预览", "取消")
+        supported = Gtk.FileFilter()
+        supported.set_name("DOCX、XLSX、PPTX、PDF")
+        for kind in KINDS:
+            supported.add_pattern("*." + kind)
+            supported.add_pattern("*." + kind.upper())
+        chooser.add_filter(supported)
+        chooser.set_local_only(True)
+        try:
+            path = chooser.get_filename() if chooser.run() == Gtk.ResponseType.ACCEPT else None
+        finally:
+            chooser.destroy()
+        if not path:
+            return
+        self.import_btn.set_sensitive(False)
+
+        def ready(record, error):
+            if self.closed:
+                return
+            self.import_btn.set_sensitive(True)
+            if error:
+                popup(self, "无法导入文档", error)
+                return
+            self.review_document(record)
+        run_async(lambda: read_document(path), ready)
+
+    def review_document(self, record):
+        kind, data = record["kind"], record["data"]
+        notes = {
+            "docx": "提取正文和标题，表格按行转为文字。",
+            "xlsx": "首行作为列名。仅识别末行标准 SUM 合计，其他公式转为文本，日期按文本保留。",
+            "pptx": "提取每页标题和文本框中的要点，不含分组对象和备注。",
+            "pdf": "按阅读顺序提取文字，换行和分页可能变化。不识别扫描图片。",
+        }
+        dialog = Gtk.Dialog(title="预览导入内容", transient_for=self, modal=True)
+        dialog.set_default_size(620, 440)
+        dialog.add_button("取消", Gtk.ResponseType.CANCEL)
+        dialog.add_button("新建本地草稿", Gtk.ResponseType.ACCEPT)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
+        body = dialog.get_content_area()
+        body.set_spacing(10)
+        body.set_border_width(14)
+        body.pack_start(label(record["title"], wrap=True), False, False, 0)
+        scroll = Gtk.ScrolledWindow()
+        view = Gtk.TextView(editable=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        view.get_buffer().set_text(as_text(kind, data))
+        scroll.add(view)
+        body.pack_start(scroll, True, True, 0)
+        body.pack_start(label(notes[kind] + "不保留图片和原排版。仅在本机新建草稿，原文件保持不变。",
+                              wrap=True), False, False, 0)
+        dialog.show_all()
+        try:
+            answer = dialog.run()
+        finally:
+            dialog.destroy()
+        if answer == Gtk.ResponseType.ACCEPT and self.may_leave():
+            try:
+                self.show_record(self.library.create(kind, record["title"], data))
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                popup(self, "未创建草稿", str(exc))
 
     def preview_web_citation(self, *_):
         chooser = Gtk.FileChooserNative.new(
