@@ -25,7 +25,7 @@ def exercise(checkout):
     with tempfile.TemporaryDirectory(prefix='ming-reports-') as storage:
         with subprocess.Popen(['node', '--input-type=module', '-e', SERVER, storage],
                               cwd=checkout, env={'PATH': os.environ['PATH']},
-                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as server:
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, universal_newlines=True) as server:
             try:
                 port = int(server.stdout.readline())
 
