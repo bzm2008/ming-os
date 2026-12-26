@@ -84,7 +84,9 @@ def check_records(vm):
                         zone_round_trip initial_error_s received state network source_local
                         seconds final_error_s zone_unchanged last_sync_saved resume_hook failure exception
                         lines virtual_hda backlight_missing isolated_sinks_and_signal initial up down
-                        toggle_confirmed panel_high panel_low'''.split()),'unexpected probe metadata')
+                        toggle_confirmed panel_high panel_low guard restored_mute'''.split()) |
+                        {field+'_'+level for field in ('read','stable','signal','ok','muted','same')
+                         for level in ('0','25','75','mute')},'unexpected probe metadata')
                 for name,value in result.items():
                     if name=='lines':
                         require(isinstance(value,list) and all(type(item)==int for item in value),'invalid lines')

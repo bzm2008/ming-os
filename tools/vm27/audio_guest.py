@@ -1,6 +1,4 @@
 """Unprivileged level and hotkey checks on the disposable HDA/null-output VM."""
-import contextlib
-import io
 import json
 import os
 from pathlib import Path
@@ -51,9 +49,39 @@ def main():
         result['virtual_hda']=True
         result['backlight_missing']=not levels27.read_control('brightness')['ok']
         stage='synthetic'
-        with contextlib.redirect_stdout(io.StringIO()):
-            acceptance['audio']()
-        result['isolated_sinks_and_signal']=True
+        # Wait for WirePlumber to finish creating the two virtual routes.
+        # A temporary monitor is always bound to one of our own null sinks.
+        issues=[]
+        with acceptance['null_pair']() as (names,choose):
+            current=choose(names[0])
+            target=current['target']
+            time.sleep(.7)
+            def measure(label,state,value=None,mute=False):
+                result['read_'+label]=state.get('level') if state.get('available') else -1
+                result['ok_'+label]=state['ok']
+                result['same_'+label]=state.get('target')==target
+                result['muted_'+label]=state['muted']
+                if not (state['ok'] and state.get('target')==target and state['muted']==mute
+                        and (value is None or abs(state['level']-value)<=1)):
+                    issues.append(label)
+                time.sleep(.25)
+                stable=read()
+                result['stable_'+label]=stable['level'] if stable['available'] else -1
+                require(stable['target']==target)
+                if stable['muted']!=mute or (value is not None and abs(stable['level']-value)>1):
+                    issues.append('settled')
+                result['signal_'+label]=acceptance['monitor_peak'](names[0])
+            for value in (0,25,75):
+                state=levels27.write_control('volume',value,expected=target,muted=False)
+                measure(str(value),state,value)
+            state=levels27.write_control('volume',None,expected=target,toggle=True)
+            measure('mute',state,75,True)
+            other=choose(names[1])
+            blocked=levels27.write_control('volume',95,expected=target)
+            result['guard']=not blocked['ok'] and blocked['level']==other['level']
+            result['restored_mute']=choose(names[0])['muted']
+        result['isolated_sinks_and_signal']=bool(not issues and result['signal_75']>0
+                and result['guard'] and result['restored_mute'])
         stage='route'
         current=wait_for(lambda r:r['sink']==base['sink'])
         original=current['target']
@@ -81,7 +109,7 @@ def main():
         result['panel_high']=high['level']
         low=wait_for(lambda r:r['target']==original and 15<=r['level']<=33 and not r['muted'],35)
         result['panel_low']=low['level']
-        result['passed']=True
+        result['passed']=result['isolated_sinks_and_signal'] and result['backlight_missing']
     except Exception as exc:
         result.update(failure=stage,exception=type(exc).__name__,
                       lines=[frame.lineno for frame in traceback.extract_tb(exc.__traceback__)][-6:])
