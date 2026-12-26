@@ -34,6 +34,7 @@ def exercise():
     preview = window_preview.WindowPreview(lib, lib.XOpenDisplay(None))
     results = {}
     browser = None
+    helper = None
 
     def prop(w, name):
         p = w.get_full_property(atom(name), X.AnyPropertyType)
@@ -83,6 +84,16 @@ def exercise():
             except error.BadWindow:
                 continue
 
+    def browser_focused():
+        if prop(root, "_NET_ACTIVE_WINDOW") != [browser.id]:
+            return False
+        target = d.get_input_focus().focus
+        while hasattr(target, "id") and target.id != root.id:
+            if target.id == browser.id:
+                return True
+            target = target.query_tree().parent
+        return False
+
     def screen():
         raw = root.get_image(0, 0, *SIZE, X.ZPixmap, 0xffffffff)
         return Image.frombytes("RGB", SIZE, raw.data, "raw", "BGRX")
@@ -124,6 +135,8 @@ def exercise():
                     if frame.size == image.size:
                         delta = ImageChops.difference(image, frame).crop((50, 140, 1230, 660))
                         row["content_difference"] = round(sum(ImageStat.Stat(delta).mean) / 3, 3)
+        if helper:
+            row["helper"] = describe(helper)
         (evidence / "observations.json").write_text(json.dumps(results, indent=2, ensure_ascii=False))
         print(name, {k: v for k, v in row.items() if k != "visible_bottom_to_top"}, flush=True)
         return image
@@ -145,6 +158,12 @@ def exercise():
                 fullscreen in prop(browser, "_NET_WM_STATE") and rect(browser) == (0, 0, *SIZE)
                 and not BARS.intersection(surfaces()) and painted(screen()))
 
+    helper_mode = os.environ.get("MING_TEST_UNMAPPED_HELPER")
+    if helper_mode == "startup":
+        # A pre-session X client owns a helper that has never been mapped.
+        helper = root.create_window(0, 0, 1, 1, 0, X.CopyFromParent)
+        helper.set_wm_class("ming-test-helper", "MingTestHelper")
+        d.sync()
     session = subprocess.Popen(["ming-session"])
     try:
         runtime = Path(os.environ["XDG_RUNTIME_DIR"]) / "ming"
@@ -152,18 +171,35 @@ def exercise():
              and (runtime / "shell.sock").is_socket() and BARS | {"Ming 桌面"} <= surfaces(), 50)
         time.sleep(2)
         snapshot("desktop")
+        if helper_mode == "1":
+            # A background application hides a window without destroying the XID.
+            helper = root.create_window(200, 180, 230, 120, 0, X.CopyFromParent,
+                                        background_pixel=0x223344)
+            helper.set_wm_class("ming-test-helper", "MingTestHelper")
+            helper.change_property(atom("_GTK_FRAME_EXTENTS"), atom("CARDINAL"), 32, [0]*4)
+            helper.map()
+            d.flush()
+            wait("helper active", lambda: prop(root, "_NET_ACTIVE_WINDOW") == [helper.id])
+            helper.unmap()
+            d.flush()
+            time.sleep(.5)
+            assert helper.get_attributes().map_state == X.IsUnmapped
+            snapshot("unmapped-helper")
         xdo("mousemove", "74", "170", "click", "1")
         xdo("mousemove", "211", "747")
         wait("ruoheng", find_browser, 55)
         time.sleep(2)
         browser = find_browser()
-        assert browser and prop(root, "_NET_ACTIVE_WINDOW") == [browser.id]
+        assert browser
         normal = rect(browser)
         snapshot("windowed")
+        focused_before_f11 = browser_focused()
         assert normal != (0, 0, *SIZE)
         xdo("key", "F11")
         time.sleep(1.5)
         snapshot("after-f11")
+        assert focused_before_f11, "Firefox did not receive focus after desktop launch"
+        assert not helper or fullscreen not in prop(helper, "_NET_WM_STATE")
         wait("fullscreen", full)
         before = snapshot("fullscreen")
         assert results["fullscreen"].get("pixmap_painted")

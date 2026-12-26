@@ -48,8 +48,13 @@ jobs:
           if [[ -f /usr/share/applications/ming-firefox.desktop ]]; then
               mv /usr/share/applications/ming-firefox.desktop /usr/share/applications/ming-browser.desktop
           fi
-          runuser -u mingci -- env MING_DISPOSABLE_X11=1 MING_SESSION_DISABLE_POWER_SYSCALL=1 \
-            MING_UI_EVIDENCE_DIR=/home/mingci/evidence python3 -B desktop/wm/tests/session-fullscreen27.py
+          failures=0
+          for kind in clean startup 1; do
+            runuser -u mingci -- env MING_DISPOSABLE_X11=1 MING_SESSION_DISABLE_POWER_SYSCALL=1 \
+              MING_TEST_UNMAPPED_HELPER="$kind" MING_UI_EVIDENCE_DIR="/home/mingci/evidence/$kind" \
+              python3 -B desktop/wm/tests/session-fullscreen27.py || failures=$((failures+1))
+          done
+          test "$failures" -eq 0
       - uses: actions/upload-artifact@v4
         if: always()
         with:
