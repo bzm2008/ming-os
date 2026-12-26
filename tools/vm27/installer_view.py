@@ -21,7 +21,9 @@ def location(im):
             candidates.append((right-911,bottom-570))
     require(len(candidates)==1,'disabled primary action not located')
     x,y=candidates[0]
-    require(149<=x<=172 and 39<=y<=92,'uncentered installation wizard')
+    # The native window may be centered just before or just after the
+    # bottom strut appears. GTK uses either 0, 5 or 10 px of frame padding.
+    require(158<=x<=172 and (46<=y<=61 or 84<=y<=99),'uncentered installation wizard')
     title=ocr(im,box((x,y),(275,48,717,131)),lang='chi_sim',mode=11,scale=2)
     require('选择安装方式' in title,'missing installation header')
     return x,y

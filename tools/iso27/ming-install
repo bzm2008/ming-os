@@ -36,7 +36,8 @@ def dispatch(window, mode, failed):
 if __name__ == "__main__":
     if "boot=live" not in Path("/proc/cmdline").read_text().split():
         raise SystemExit(1)
+    GLib.set_prgname("ming-install")
     view = runpy.run_path("/usr/local/lib/ming-os/ming_install27.py")
     application = Adw.Application(application_id="os.ming.Installer")
     application.connect("activate", view["activate"], dispatch)
-    raise SystemExit(application.run())
+    raise SystemExit(application.run(["ming-install"]))
