@@ -41,7 +41,7 @@ def map_surface(window, rect, desktop=False, interactive=False):
     from gi.repository import GdkX11
     window.set_decorated(False)
     window.set_resizable(False)
-    window.set_can_focus(interactive)
+    window.set_can_focus(interactive or desktop)
     window.realize()
     Gdk.Display.get_default().sync()
     xid = GdkX11.X11Surface.get_xid(window.get_surface())
@@ -58,19 +58,24 @@ def map_surface(window, rect, desktop=False, interactive=False):
     position(window, rect)
     if desktop:
         # 在已登录的会话重启 shell 时也不能盖住用户窗口。
-        lib = x11._load_xlib()
-        lib.XLowerWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
-        display = lib.XOpenDisplay(None)
-        if display:
-            try:
-                lib.XLowerWindow(display, xid)
-            finally:
-                lib.XCloseDisplay(display)
+        lower_surface(window)
     return xid
 
 
+def lower_surface(window):
+    """Leave the underlying X surface mapped while a drag is in flight."""
+    lib = x11._load_xlib()
+    lib.XLowerWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    display = lib.XOpenDisplay(None)
+    if display:
+        try:
+            lib.XLowerWindow(display, window.ming_xid)
+        finally:
+            lib.XCloseDisplay(display)
+
+
 class DesktopLayer:
-    def __init__(self, settings, shortcuts, monitor):
+    def __init__(self, settings, shortcuts, monitor, art=None):
         self.window = Gtk.Window(title="Ming 桌面")
         self.window.add_css_class("ming27-desktop")
         stage = Gtk.Overlay()
@@ -85,24 +90,12 @@ class DesktopLayer:
         if hasattr(Gtk, "ContentFit"):
             background.set_content_fit(Gtk.ContentFit.COVER)
         stage.set_child(background)
-        self.icons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.icons.set_halign(Gtk.Align.START)
-        self.icons.set_valign(Gtk.Align.START)
-        self.icons.set_margin_start(24)
-        self.icons.set_margin_top(32)
-        stage.add_overlay(self.icons)
+        self.grid = None
         if components_model.component_enabled(settings, "desktop_icons", default=True):
-            for art, title, action in shortcuts:
-                col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-                col.append(icon(art, 55))
-                label = Gtk.Label(label=title)
-                label.set_max_width_chars(12)
-                label.set_ellipsize(3)
-                col.append(label)
-                item = button(col, title, action)
-                item.set_size_request(100, -1)
-                self.icons.append(item)
+            from .desktop_grid_gtk import DesktopGrid
+            self.grid = DesktopGrid(self.window, stage, shortcuts, art or {}, settings)
         clock = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        clock.set_can_target(False)
         clock.set_halign(Gtk.Align.END)
         clock.set_valign(Gtk.Align.START)
         clock.set_margin_end(60)
@@ -126,5 +119,6 @@ class DesktopLayer:
 
     def resize(self, monitor):
         position(self.window, monitor)
-        self.icons.set_spacing(27 if monitor[3] >= 620 else 8)
+        if self.grid:
+            self.grid.resize(*monitor[2:])
         self.clock.set_visible(monitor[2] >= 580)

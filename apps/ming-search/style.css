@@ -1,0 +1,74 @@
+window.ming-search { color: #1c3533; background: #f8fcfa; }
+.ming-search .banner, .ming-search .detail-head {
+    background-color: #def5eb;
+    background-image: linear-gradient(to right, #def5eb 2%, alpha(#def5eb,.92) 35%, alpha(#def5eb,.31)), __TERRACE__;
+    background-size: cover;
+    background-position: center 60%;
+    padding: 11px 22px 19px;
+}
+.ming-search .identity { font-weight: 650; font-size: 18px; }
+.ming-search .safe { color: #16674f; font-size: 13px; }
+.ming-search .banner entry {
+    background: #fff; color: #172e25; border: 1px solid alpha(#08684f,.18);
+    border-radius: 14px; min-height: 46px; padding: 0 15px; font-size: 17px;
+}
+.ming-search .banner entry image { color: #087358; padding-right: 8px; }
+.ming-search .banner entry:focus-within { outline: 2px solid #399f87; outline-offset: 0; }
+.ming-search .banner button.circular { color: #204b43; background: alpha(white,.66); }
+.ming-search button.ask, .ming-search button.primary {
+    background: #087358; color: white; min-height: 34px; border-radius: 12px;
+    font-size: 15px; padding: 3px 20px; font-weight: 600;
+}
+.ming-search button.ask:hover, .ming-search button.primary:hover { background: #065744; }
+.ming-search button.ask:disabled, .ming-search button.primary:disabled {
+    background: #d8eee6; color: #50766a; opacity: 1;
+}
+.ming-search .tabs { padding: 11px 22px 9px; }
+.ming-search .tabs button { min-height: 28px; border-radius: 11px; padding: 3px 13px; }
+.ming-search .tabs button:checked { background: #d8f1e7; color: #07664e; }
+.ming-search .tabs button:last-child, .ming-search .foot button { color: #087358; }
+.ming-search .results { padding: 0 16px 8px; background: transparent; color: inherit; }
+.ming-search .results row {
+    margin: 1px 0; padding: 8px 15px; border-radius: 14px; color: inherit;
+}
+.ming-search .results row:hover { background: #ecf5f1; }
+.ming-search .results row:selected { background: #daf2e9; color: #104c3d; }
+.ming-search .badge {
+    color: #087358; padding: 8px; border-radius: 11px; background: #edf5f1;
+}
+.ming-search row:selected .badge { background: #fff; }
+.ming-search .heading { font-size: 15px; font-weight: 600; }
+.ming-search .tag { color: #13735a; font-weight: 500; font-size: 13px; }
+.ming-search .muted { color: #536e66; font-size: 13px; }
+.ming-search .foot {
+    min-height: 32px; padding: 7px 24px; background: #eaf4ef;
+    border-top: 1px solid alpha(#184f40,.07);
+}
+.ming-search .detail-head { padding: 17px 20px; }
+.ming-search .interior { padding: 20px 24px; }
+.ming-search .explain { font-size: 15px; }
+.ming-search .skip { color: #a5570b; }
+.ming-search .change, .ming-search .skip {
+    padding: 10px 14px; border-radius: 12px; background: alpha(#33967b,.09);
+}
+.ming-search textview, .ming-search textview text { background: #fff; color: #15362d; }
+.ming-search textview { border: 1px solid #d5e5de; border-radius: 12px; font-size: 15px; }
+.ming-search.night { color: #f2fff9; background: #162a26; }
+.ming-search.night .banner, .ming-search.night .detail-head {
+    background-color: #143c34;
+    background-image: linear-gradient(to right, #143c34 2%, alpha(#143c34,.96) 35%, alpha(#143c34,.45)), __TERRACE__;
+}
+.ming-search.night .safe, .ming-search.night .tag, .ming-search.night .badge,
+.ming-search.night .tabs button:last-child, .ming-search.night .foot button,
+.ming-search.night .banner entry image { color: #9de6ce; }
+.ming-search.night .banner entry, .ming-search.night .badge, .ming-search.night .foot,
+.ming-search.night textview, .ming-search.night textview text {
+    background: #243d37; color: #f2fff9; border-color: #425d54;
+}
+.ming-search.night .results row:hover { background: #23483e; }
+.ming-search.night .results row:selected, .ming-search.night .tabs button:checked,
+.ming-search.night button.ask:disabled, .ming-search.night button.primary:disabled {
+    background: #2b5147; color: #dcfff4;
+}
+.ming-search.night .muted { color: #bdd7cf; }
+.ming-search.night .skip { color: #ffcc8b; }

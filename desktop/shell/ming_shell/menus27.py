@@ -217,6 +217,8 @@ class StartMenu(launcher.Launcher):
         self.owner.status.open_power(key)
 
     def _navigate(self, keys, code, keycode, modifiers):
+        if code == Gdk.KEY_d and modifiers & Gdk.ModifierType.CONTROL_MASK and self.selected_app:
+            return self._pin(self.selected_app.app_id)
         if code in (Gdk.KEY_Up, Gdk.KEY_Down):
             return self._on_key_pressed(keys, code, keycode, modifiers)
         if code in (Gdk.KEY_Left, Gdk.KEY_Right) and not self.search_entry.get_text():
@@ -251,7 +253,19 @@ class StartMenu(launcher.Launcher):
             # 最近文件数据库损坏或 GTK 构建未提供该接口时仍应能启动应用。
             self.documents = []
         self._fit()
-        return super().refresh_apps()
+        result = super().refresh_apps()
+        grid = getattr(self.owner.desktop, "grid", None)
+        if grid:
+            grid.update_catalog(self._entries)
+        return result
+
+    def _pin(self, key):
+        grid = getattr(self.owner.desktop, "grid", None)
+        if not grid:
+            return False
+        self.hide()
+        grid.pin(key)
+        return True
 
     def _render(self):
         # 每次从完整快照检索，避免退格时无法恢复之前被过滤掉的应用。
@@ -286,6 +300,20 @@ class StartMenu(launcher.Launcher):
         box.append(label)
         widget = button(box, app.name, lambda: self._on_row_clicked(None, index))
         widget.add_css_class("app27")
+        grid = getattr(self.owner.desktop, "grid", None)
+        if grid:
+            from .desktop_grid_gtk import popup
+            grid.attach_drag(widget, app.app_id, "launcher", self)
+            widget.set_tooltip_text(app.name + " · 拖到桌面或按 Ctrl+D 固定")
+            secondary = Gtk.GestureClick(button=3)
+            secondary.connect("pressed", lambda *_: popup(widget, [
+                ("打开", lambda: self._on_row_clicked(None, index)),
+                ("固定到桌面　Ctrl+D", lambda: self._pin(app.app_id))]))
+            widget.add_controller(secondary)
+            keys = Gtk.EventControllerKey()
+            keys.connect("key-pressed", lambda _c, code, _k, state: bool(
+                code == Gdk.KEY_d and state & Gdk.ModifierType.CONTROL_MASK and self._pin(app.app_id)))
+            widget.add_controller(keys)
         return widget
 
     def _render_docs(self):

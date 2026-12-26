@@ -44,6 +44,7 @@ import ctypes
 import os
 import shlex
 import subprocess
+from uuid import uuid4
 
 import gi
 
@@ -796,6 +797,7 @@ class Dock:
 
         self._items = []
         self._buttons = []
+        self._drag_pin = None
         self._entries = []
         self._entries_loaded = False
         self._last_index = {}                # item.key → 上次循环到的下标
@@ -1367,8 +1369,8 @@ class Dock:
         回到上次成功写入的状态，这是可以接受的降级。
         """
         try:
-            from . import settings as settings_mod
-            settings_mod.write_dock_pinned(self._pinned)
+            from .dock_settings27 import write_dock_option
+            write_dock_option("pinned", [app_id for app_id, _ in self._pinned])
         except Exception as exc:             # noqa: BLE001
             _log("warning: 固定列表写回失败: %s" % exc)
 
@@ -1380,6 +1382,7 @@ class Dock:
         source = Gtk.DragSource()
         source.set_actions(Gdk.DragAction.MOVE)
         source.connect("prepare", self._on_drag_prepare, item)
+        source.connect("drag-end", self._end_drag_pin)
         button.add_controller(source)
         # GObject 只在这里用到，不放模块顶部：测试用的假 gi 没有这个模块，
         # 放顶部会让整份呈现层测试无法导入。真 GTK 环境里它一定存在；
@@ -1389,17 +1392,25 @@ class Dock:
         except ImportError:
             return
         target = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
+        target.connect("accept", lambda *_: self._drag_pin is not None)
         target.connect("drop", self._on_drop, item)
         button.add_controller(target)
 
     def _on_drag_prepare(self, _source, _x, _y, item):
-        """开始拖动：把 app_id 放进拖动数据。"""
-        return Gdk.ContentProvider.new_for_value(item.app_id)
+        """仅本次本地拖动有效，不向其他应用发送应用 ID。"""
+        self._drag_pin = (item.app_id, uuid4().hex)
+        return Gdk.ContentProvider.new_for_value(self._drag_pin[1])
+
+    def _end_drag_pin(self, *_):
+        self._drag_pin = None
 
     def _on_drop(self, _target, value, _x, _y, item):
         """放下：把被拖的固定项插到目标位置，写回并重绘。"""
-        moved = str(value or "")
-        if not moved or moved == item.app_id:
+        if not self._drag_pin or value != self._drag_pin[1]:
+            return False
+        moved = self._drag_pin[0]
+        self._drag_pin = None
+        if moved == item.app_id or moved not in dict(self._pinned):
             return False
         self._pinned = model.reorder_pinned(self._pinned, moved, item.app_id)
         self._persist_pinned()

@@ -2664,7 +2664,7 @@ static void apply_maximized(ming_wm_t *wm, ming_client_t *cl)
     uint32_t ff[4];
     uint32_t cw[2];
 
-    if (!cl->maximized_v && !cl->maximized_h) {
+    if (cl->fullscreen || (!cl->maximized_v && !cl->maximized_h)) {
         return;
     }
     /* 该显示器扣除相交 strut 后的可用矩形（主屏 == wm->workarea）。 */
@@ -3212,6 +3212,7 @@ static void handle_wm_state_request(ming_wm_t *wm, xcb_client_message_event_t *e
     int i;
 
     if (cl == NULL) { return; }
+    const bool was_max = cl->maximized_v || cl->maximized_h;
     req[0] = ev->data.data32[1];
     req[1] = ev->data.data32[2];
 
@@ -3238,13 +3239,13 @@ static void handle_wm_state_request(ming_wm_t *wm, xcb_client_message_event_t *e
         want[i] = (action == 1u) ? true : (action == 0u ? false : !*tgt[i]);
     }
     for (i = 0; i < 2; i++) {
+        if (cl->fullscreen && (tgt[i] == &cl->maximized_v || tgt[i] == &cl->maximized_h)) { continue; }
         if (tgt[i] != NULL) { *tgt[i] = want[i]; }
     }
     /* P1-7：最大化必须真的改几何（以前只翻状态位，窗口尺寸不变 —— 双屏下
      * 这条路径等于什么都没做）。先拍快照再应用；退出时回滚。
      * 全屏优先：全屏期间忽略最大化请求（契约 §8.5 状态互斥）。 */
     {
-        bool was_max = (cl->maximized_v || cl->maximized_h);
         bool now_max = (cl->maximized_v || cl->maximized_h);
 
         if (!cl->fullscreen) {

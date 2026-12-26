@@ -1,0 +1,149 @@
+"""Synthetic GTK4 UI. Run under a private xvfb-run display, never a user's desktop."""
+import importlib.util
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SOURCE = Path(__file__).resolve().parents[1] / "apps/ming-search"
+
+
+@unittest.skipUnless(os.environ.get("DISPLAY") and importlib.util.find_spec("gi"),
+                     "requires GTK4 / libadwaita and a private Xvfb display")
+class NativeSearch(unittest.TestCase):
+    def test_navigation_preview_cancel_and_reversible_review(self):
+        with patch.object(sys, "path", [str(SOURCE), *sys.path]):
+            spec = importlib.util.spec_from_file_location("search_ui27", SOURCE / "main.py")
+            ui = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(ui)
+        ui.Adw.init()
+        app = ui.Adw.Application(application_id="os.ming.Tests.Search",
+                                flags=ui.Gio.ApplicationFlags.NON_UNIQUE)
+        self.assertTrue(app.register(None))
+        ui.style()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        folder = root / "Desktop"
+        folder.mkdir()
+        for name in ["春游.jpg", "山谷.png", "清晨的湖泊.jpg"]:
+            (folder / name).write_text("fixture", encoding="utf-8")
+        requests, opened, stopped, failures = [], [], [], []
+
+        class Fixture:
+            apps = [ui.Hit("铭算", "计算器", "app", "ming-calculator.desktop")]
+            icons = {}
+            recent = []
+            home = root
+            desktop = folder
+
+            def files(self, query, token):
+                return [], False
+
+            def send(self, payload, done):
+                requests.append((payload, done))
+                return lambda: stopped.append(True)
+
+            def open(self, hit):
+                opened.append(hit)
+                return False
+
+        def pump():
+            loop = ui.GLib.MainLoop()
+            ui.GLib.timeout_add(230, loop.quit)
+            loop.run()
+            if failures:
+                raise failures[0]
+
+        def shot(name):
+            pump()
+            self.assertLessEqual(window.get_width(), 800)
+            self.assertLessEqual(window.get_height(), 680)
+            evidence = os.environ.get("MING_UI_EVIDENCE_DIR")
+            if evidence and shutil.which("import"):
+                dest = Path(evidence)
+                dest.mkdir(parents=True, exist_ok=True)
+                subprocess.run(["import", "-window", "root", str(dest / f"search-{name}.png")],
+                               check=True, timeout=10)
+
+        def children(widget):
+            yield widget
+            child = widget.get_first_child()
+            while child:
+                yield from children(child)
+                child = child.get_next_sibling()
+
+        def click(title):
+            next(w for w in children(window.panel) if isinstance(w, ui.Gtk.Button)
+                 and w.get_label() == title).emit("clicked")
+            pump()
+
+        def content():
+            area = next(w for w in children(window.panel) if isinstance(w, ui.Gtk.TextView))
+            return area.get_buffer().get_property("text")
+
+        prev = sys.excepthook
+        sys.excepthook = lambda _type, error, _tb: failures.append(error)
+        self.addCleanup(setattr, sys, "excepthook", prev)
+        window = ui.SearchWindow(app, Fixture())
+        self.addCleanup(window.destroy)
+        window.present()
+        window.entry.grab_focus()
+        shot("home")
+        self.assertFalse(window.ai.get_sensitive())
+        window.entry.set_text("连不上 Wi-Fi")
+        shot("offline")
+        self.assertEqual("network", window.hits[0].target)
+        window.key(None, ui.Gdk.KEY_Down, 0, 0)
+        self.assertEqual("hardware", window.results.get_selected_row().hit.target)
+        window.key(None, ui.Gdk.KEY_Up, 0, 0)
+        window.entry.emit("activate")
+        self.assertEqual(["network"], [item.target for item in opened])
+        self.assertFalse(requests)
+        window.entry.set_text("我的网络为什么总是断开？")
+        window.ai.emit("clicked")
+        shot("consent")
+        preview = content()
+        self.assertIn("我的网络为什么", preview)
+        self.assertFalse(requests)
+        window.key(None, ui.Gdk.KEY_Escape, 0, 0)
+        self.assertFalse(requests)
+        window.ai.emit("clicked")
+        click("确认联网发送")
+        self.assertEqual([preview], [req[0] for req in requests])
+        click("停止等待")
+        self.assertEqual([True], stopped)
+        requests[0][1](True, "迟到的回复")
+        self.assertIs(window.main, window.stack.get_visible_child())
+        window.entry.set_text("总结文档")
+        window.entry.emit("activate")
+        area = next(w for w in children(window.panel) if isinstance(w, ui.Gtk.TextView))
+        area.get_buffer().set_text("只分享这一段")
+        click("预览发送内容")
+        self.assertIn("只分享这一段", content())
+        self.assertNotIn("我的网络为什么", content())
+        click("确认联网发送")
+        requests[1][1](True, "<b>普通文字</b> ming-store --search test")
+        self.assertEqual("<b>普通文字</b> ming-store --search test", content())
+        self.assertEqual(1, len(opened))
+        window.back()
+        window.entry.set_text("整理桌面图片")
+        window.entry.emit("activate")
+        shot("organize")
+        self.assertTrue((folder / "山谷.png").exists())
+        click("确认整理")
+        self.assertTrue((folder / "桌面图片/山谷.png").exists())
+        window.undo.emit("clicked")
+        self.assertTrue((folder / "山谷.png").exists())
+        window.entry.set_text("88 × 12.5%")
+        self.assertEqual("11", window.hits[0].target)
+        old = window.theme.get_color_scheme()
+        self.addCleanup(window.theme.set_color_scheme, old)
+        window.theme.set_color_scheme(ui.Adw.ColorScheme.FORCE_DARK)
+        shot("dark")
+        window.close()
+        pump()

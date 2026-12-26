@@ -4,11 +4,13 @@ import shutil
 import threading
 import time
 
-from gi.repository import Gdk, GLib, Gtk
+from gi.repository import Gdk, Gio, GLib, Gtk
 
 from . import dock, dock_model as model, layout27, panel, tokens, topbar_model, x11
 from .desktop import ART, DesktopLayer, button, icon, map_surface, position
-from . import status_collect, status_model
+from . import dock_updates27, status_collect, status_model
+from .dock_reveal27 import FullscreenInput, Reveal
+from .dock_settings27 import write_dock_option
 from .menus27 import PowerPanel, column, text
 
 
@@ -72,10 +74,12 @@ class Status(panel.TopBar):
         self._date_label.add_css_class("date")
         clocks.append(self._clock_label)
         clocks.append(self._date_label)
-        self.row.append(button(clocks, "控制中心", self.open_center))
+        self.clock_button = button(clocks, "控制中心", self.open_center)
+        self.row.append(self.clock_button)
+        self._build_updates()
         self.bell = button(icon("bell", 19), "通知", self.open_history)
         self.row.append(self.bell)
-        self.center = self._popover_for(self._network_button)
+        self.center = self._popover_for(self.clock_button)
         self.history = self._popover_for(self.bell)
         self._build_center()
         self.configure()
@@ -90,7 +94,10 @@ class Status(panel.TopBar):
 
     def configure(self):
         plan = self.owner.plan
-        self.row.set_spacing(6 if plan.compact else 15)
+        badge = self.update_button.get_visible()
+        self.row.set_spacing((4 if badge else 6) if plan.compact else (10 if badge else 15))
+        self._network_button.set_visible(not (plan.minimal and badge))
+        self.update_icon.set_pixel_size(16 if plan.compact else 19)
         self.bell.set_visible(not plan.minimal)
         self.divider.set_visible(not plan.minimal)
         self._date_label.set_visible(not plan.compact)
@@ -99,6 +106,94 @@ class Status(panel.TopBar):
                                          bool(self._snapshot and self._snapshot.battery.visible))
         for image in (self._network_image, self._volume_image, self._battery_image):
             image.set_pixel_size(18 if plan.compact else 21)
+
+    def _build_updates(self):
+        overlay = Gtk.Overlay()
+        self.update_icon = icon("rotate-cw", 19)
+        overlay.set_child(self.update_icon)
+        self.update_count = dock.Dock._build_badge("1")
+        overlay.add_overlay(self.update_count)
+        overlay.set_size_request(29, 30)
+        self.update_icon.set_halign(Gtk.Align.START)
+        self.update_icon.set_valign(Gtk.Align.END)
+        self.update_button = button(overlay, "更新中心", self.open_updates)
+        self.update_button.set_visible(False)
+        self.row.append(self.update_button)
+        self.updates = self._popover_for(self.update_button)
+        self.updates.add_css_class("control27")
+        self.summary = self._update_monitor = self._update_retry = None
+        self._update_path = dock_updates27.cache_path()
+
+    def watch_updates(self):
+        # 调度者以 rename 写入文件。监视目录，文件替换后仍能继续收到通知。
+        path = self._update_path
+        try:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            folder = Gio.File.new_for_path(str(path.parent))
+            self._update_monitor = folder.monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
+            self._update_monitor.connect("changed", self._updates_changed)
+        except (OSError, GLib.Error):
+            pass
+        self.refresh_updates()
+        # 覆盖“稍后”过期、目录被替换和监视不可用的情况，只读取本地缓存。
+        self._update_retry = GLib.timeout_add_seconds(30, self.refresh_updates)
+
+    def _updates_changed(self, monitor, file, other, event):
+        if any(f and f.get_basename() == self._update_path.name for f in (file, other)):
+            self.refresh_updates()
+
+    def refresh_updates(self):
+        current = dock_updates27.read_summary(self._update_path)
+        if current and current.snoozed_until > time.time():
+            current = None
+        if self.summary == current:
+            return True
+        self.summary = current
+        if not current:
+            self.updates.popdown()
+        else:
+            self.update_count.set_text(current.badge)
+            self.update_button.set_tooltip_text(current.title)
+            if self.updates.get_visible():
+                self._update_content()
+        self.update_button.set_visible(bool(current))
+        self.configure()
+        return True
+
+    def _update_content(self):
+        summary = self.summary
+        content = column(10)
+        content.set_size_request(min(300, self.owner.monitor[2] - 64), -1)
+        content.append(text(summary.title, "heading", xalign=0))
+        for line in summary.details:
+            detail = text(line, "detail", xalign=0, wrap=True, wrap_mode=2)
+            detail.set_max_width_chars(24)
+            content.append(detail)
+        self.update_error = text("无法打开更新中心", "detail", visible=False)
+        content.append(self.update_error)
+        actions = Gtk.Box(spacing=12, halign=Gtk.Align.END)
+        for label, later in (("稍后提醒", True), ("打开更新中心", False)):
+            action = Gtk.Button(label=label)
+            if not later:
+                action.add_css_class("tile")
+                action.add_css_class("on")
+            action.connect("clicked", self._update_action, later)
+            actions.append(action)
+        content.append(actions)
+        self.updates.set_child(content)
+
+    def open_updates(self):
+        self.refresh_updates()
+        if self.summary:
+            self._update_content()
+            self.updates.popup()
+
+    def _update_action(self, widget, later):
+        argv = [dock_updates27.UPDATE_CENTER] + (["--later"] if later else [])
+        if dock.launch_argv(argv):
+            self.updates.popdown()
+        else:
+            self.update_error.set_visible(True)
 
     def _build_center(self):
         self.center.add_css_class("control27")
@@ -144,6 +239,11 @@ class Status(panel.TopBar):
                 detail.set_text("未安装")
             grid.attach(widget, index % 2, index // 2, 1, 1)
         content.append(grid)
+        edge = Gtk.CheckButton(label="全屏时从底边唤出任务栏")
+        edge.set_tooltip_text("关闭后仍可按 Super + H 临时显示任务栏")
+        edge.set_active(self.owner.reveal.edge_enabled)
+        edge.connect("toggled", self._edge_changed)
+        content.append(edge)
         self.sliders = {}
         self.pending = {}
         self.writing = set()
@@ -178,6 +278,14 @@ class Status(panel.TopBar):
             bottom.append(settings)
         content.append(bottom)
         self.center.set_child(content)
+
+    def _edge_changed(self, widget):
+        self.owner.reveal.edge_enabled = widget.get_active()
+        try:
+            write_dock_option("fullscreen_edge", self.owner.reveal.edge_enabled)
+        except (OSError, ValueError, RecursionError):
+            self.control_message.set_text("无法保存底边设置，本次会话仍然生效。")
+            self.control_message.set_visible(True)
 
     def _set_reading(self, name, number):
         if name in self.writing or name in self.pending:
@@ -240,8 +348,13 @@ class Status(panel.TopBar):
         for source in self.pending.values():
             GLib.source_remove(source)
         self.pending.clear()
+        if self._update_monitor:
+            self._update_monitor.cancel()
+        if self._update_retry:
+            GLib.source_remove(self._update_retry)
         self.center.unparent()
         self.history.unparent()
+        self.updates.unparent()
         self.close_power()
         self.power.window.destroy()
 
@@ -423,6 +536,8 @@ class Taskbar(dock.Dock):
                     break
         config = settings.get("dock")
         config = config if isinstance(config, dict) else {}
+        self.reveal = Reveal(edge_enabled=config.get("fullscreen_edge") is not False)
+        self._fullscreen_input = self._hover_timer = None
         pinned = config.get("pinned")
         if not isinstance(pinned, list):
             pinned = [(entry.app_id, entry.desktop_file) for entry in self.apps.values()]
@@ -436,6 +551,12 @@ class Taskbar(dock.Dock):
         self._build_left()
         self.status = Status(self, settings)
         self.surfaces = (self.left, self.window, self.status.window)
+        self.status.watch_updates()
+        for surface in self.surfaces:
+            keys = Gtk.EventControllerKey()
+            keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            keys.connect("key-pressed", self._overlay_key)
+            surface.add_controller(keys)
 
     def _apply_tokens(self):
         return tokens.attach_window_css(
@@ -452,7 +573,8 @@ class Taskbar(dock.Dock):
                           "应用菜单", app.apply_toggle_launcher))
         if not self.plan.minimal:
             row.append(separator())
-            row.append(button(icon("search", 24), "搜索应用", app.apply_show_launcher))
+            search = getattr(app, "open_search", app.apply_show_launcher)
+            row.append(button(icon("search", 24), "全局搜索", search))
             row.append(button(icon("panels-top-left", 23), "多任务切换", self.toggle_overview))
 
     def toggle_overview(self):
@@ -464,6 +586,39 @@ class Taskbar(dock.Dock):
     def _build_content(self):
         self.window.remove_css_class("ming-dock")
         self.box = glass(self.window, self.plan.gap)
+        from gi.repository import GObject
+        target = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.COPY)
+        target.connect("accept", lambda *_: bool(getattr(self.desktop, "grid", None)
+                                                 and self.desktop.grid.drag))
+        target.connect("drop", self._drop_app)
+        self.window.add_controller(target)
+
+    def _drop_app(self, target, value, x, y):
+        """开始菜单或桌面可以把应用拖到中间栏，外部文本和整个文件夹均拒绝。"""
+        grid = getattr(self.desktop, "grid", None)
+        if not grid or not grid.drag or grid.drag[2] != value:
+            return False
+        key, origin, _ = grid.drag
+        tile = grid.layout.containing(key)
+        if origin == "desktop" and tile and tile.folder:
+            return False
+        if key in model.UNREMOVABLE_APP_IDS or key in dict(self._pinned):
+            return False
+        entries = dock.read_desktop_entries()
+        entry = next((item for item in entries if item.app_id == key and item.exec_argv
+                      and not item.hidden and item.type == "Application"), None)
+        if not entry:
+            return False
+        self._entries = entries
+        self._pinned = model.pin_item(self._pinned, entry)
+        for widget, item in zip(self._buttons, self._items):
+            ok, rect = widget.compute_bounds(self.window)
+            if ok and item.pinned and x < rect.get_x() + rect.get_width() / 2:
+                self._pinned = model.reorder_pinned(self._pinned, key, item.app_id)
+                break
+        self._persist_pinned()
+        self.refresh()
+        return True
 
     def geometry(self):
         return self.plan.middle
@@ -519,7 +674,8 @@ class Taskbar(dock.Dock):
         return super()._on_item_clicked(widget, item)
 
     def _strut(self, visible):
-        values = self.plan.strut(self.window.get_scale_factor()) if visible else [0] * 12
+        reserve = visible and self._fullscreen_input is None
+        values = self.plan.strut(self.window.get_scale_factor()) if reserve else [0] * 12
         return x11.write_cardinal_array(self._xid, dock.NET_WM_STRUT_PARTIAL, values)
 
     def place(self):
@@ -528,12 +684,16 @@ class Taskbar(dock.Dock):
     def set_visible(self, visible):
         if not visible:
             self._strut(False)
-            self.status.center.popdown()
-            self.status.history.popdown()
+            for popover in self._popovers():
+                popover.popdown()
         for surface in self.surfaces:
             surface.set_visible(visible)
         if visible:
+            Gdk.Display.get_default().sync()
             self._place_all()
+            if self._fullscreen_input:
+                for surface in self.surfaces:
+                    x11.raise_window(surface.ming_xid)
         return True
 
     def _place_all(self):
@@ -566,24 +726,98 @@ class Taskbar(dock.Dock):
             active = self._read_active()
             states = dock.get_property(self._display, self._lib, active, dock.NET_WM_STATE)[2]
             full = dock._intern(self._display, self._lib, "_NET_WM_STATE_FULLSCREEN") in states
+        current = self._fullscreen_input
+        if (current.xid if current else 0) == (active if full else 0):
+            return True
+        self._end_fullscreen()
         state = app.shell_state
         if bool(state.fullscreen_count) != full:
             state.fullscreen_count = int(full)
             if app.notifications:
                 app.notifications.set_fullscreen(full)
-            visible = service.visibility.intent and not full
-            if state.dock_visible != visible and app.apply_set_dock_visible(visible):
-                service.visibility.visible = visible
-                service.emit_visibility_signal("DockVisibilityChanged", visible)
+        if full:
+            self._fullscreen_input = FullscreenInput(self._lib, active)
+            self._hover_timer = GLib.timeout_add(50, self._sample_edge)
+        elif state.dock_visible and service.visibility.intent:
+            # 退出全屏时临时浮层可能仍然可见。即使不必重新 map，也要恢复工作区。
+            self._strut(True)
+        self._set_actual(service.visibility.intent and not full)
+        return True
+
+    def _end_fullscreen(self):
+        if self._hover_timer:
+            GLib.source_remove(self._hover_timer)
+            self._hover_timer = None
+        if self._fullscreen_input:
+            self._fullscreen_input.close()
+            self._fullscreen_input = None
+        self.reveal = Reveal(edge_enabled=self.reveal.edge_enabled)
+
+    def _set_actual(self, visible):
+        app = self.application
+        service = app.shell_service
+        if app.shell_state.dock_visible != visible and app.apply_set_dock_visible(visible):
+            service.visibility.visible = visible
+            service.emit_visibility_signal("DockVisibilityChanged", visible)
+        if self._fullscreen_input:
+            self._fullscreen_input.bind_escape(app.shell_state.dock_visible)
+
+    def toggle_fullscreen(self):
+        # 快捷键可能恰好在 F11 之后、下一次属性检查之前到达。
+        self._check_screen()
+        if not self._fullscreen_input:
+            return False
+        if self.application.shell_state.locked:
+            return True
+        if self.reveal.visible:
+            self.reveal.dismiss()
+        else:
+            self.reveal.show()
+        self._set_actual(self.reveal.visible)
+        return True
+
+    def _popovers(self):
+        yield from (self.status.center, self.status.history, self.status.updates)
+        for widget in self._buttons:
+            popover = getattr(widget, "_dock_popover", None)
+            if popover:
+                yield popover
+        overflow = getattr(self, "_overflow_popover", None)
+        if overflow:
+            yield overflow
+
+    def _interacting(self):
+        launcher = self.application.launcher
+        return (self._drag_pin is not None
+                or (launcher and launcher.visible)
+                or self.status.power.window.get_visible()
+                or (self.overview and self.overview.window.get_visible())
+                or any(p.get_visible() for p in self._popovers()))
+
+    def _overlay_key(self, keys, key, code, mods):
+        if key != Gdk.KEY_Escape or not self.reveal.visible:
+            return False
+        self.reveal.dismiss()
+        self._set_actual(False)
+        return True
+
+    def _sample_edge(self):
+        source = self._fullscreen_input
+        if self.application.shell_state.locked or source.escape_pressed():
+            self.reveal.dismiss()
+        elif self.reveal.visible or self.reveal.edge_enabled:
+            self.reveal.sample(GLib.get_monotonic_time() // 1000, self.monitor, self.plan,
+                               source.pointer(self.window.get_scale_factor()), self._interacting())
+        self._set_actual(self.reveal.visible)
         return True
 
     def present(self):
-        shortcuts = [(self.art[entry.app_id], {"files": "我的存储", "store": "应用商店",
+        shortcuts = [(entry.app_id, {"files": "我的存储", "store": "应用商店",
                       "tea": "铭荼"}.get(name, entry.display_name),
                       lambda n=name: self.open_app(n))
                      for name, entry in self.apps.items() if name in ("files", "world", "store", "tea")]
         self.refresh()
-        self.desktop = DesktopLayer(self.status.settings, shortcuts, self.monitor)
+        self.desktop = DesktopLayer(self.status.settings, shortcuts, self.monitor, art=self.art)
         for surface, rect in zip(self.surfaces, (self.plan.left, self.plan.middle, self.plan.right)):
             map_surface(surface, rect)
         self._xid = self.window.ming_xid
@@ -594,6 +828,7 @@ class Taskbar(dock.Dock):
         return True
 
     def stop(self):
+        self._end_fullscreen()
         if self._timer:
             GLib.source_remove(self._timer)
             self._timer = None

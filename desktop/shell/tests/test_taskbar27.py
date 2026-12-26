@@ -61,9 +61,15 @@ class LayoutTests(unittest.TestCase):
                 return True
             app = SimpleNamespace(shell_service=service, shell_state=state,
                                   notifications=mock.Mock(), apply_set_dock_visible=apply)
-            target = SimpleNamespace(application=app, monitor=(0, 0, 1024, 768),
-                                     _display=1, _lib=1, _read_active=lambda: 42)
-            with mock.patch.object(bar.dock, "monitor_geometry", return_value=target.monitor), \
+            target = bar.Taskbar.__new__(bar.Taskbar)
+            target.application, target.monitor = app, (0, 0, 1024, 768)
+            target._display = target._lib = 1
+            target._read_active = lambda: 42
+            target.reveal = bar.Reveal()
+            target._fullscreen_input = target._hover_timer = None
+            with mock.patch.object(bar, "FullscreenInput", side_effect=lambda lib, xid: mock.Mock(xid=xid)), \
+                    mock.patch.object(bar, "GLib"), \
+                    mock.patch.object(bar.dock, "monitor_geometry", return_value=target.monitor), \
                     mock.patch.object(bar.x11, "_XErrorTrap", return_value=nullcontext()), \
                     mock.patch.object(bar.dock, "_intern", return_value=33), \
                     mock.patch.object(bar.dock, "get_property") as read:

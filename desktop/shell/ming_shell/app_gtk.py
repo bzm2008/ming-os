@@ -93,7 +93,7 @@ SHELL_REQUEST_NAME = "shell-request"
 #: 每个名字 —— 少一条就是"用户按键后什么都没发生，而两边日志都说成功"。
 SHELL_REQUEST_ACTIONS = {
     "launcher-toggle": "apply_toggle_launcher",
-    "launcher-search": "apply_show_launcher",
+    "launcher-search": "open_search",
     "show-desktop": "apply_show_desktop",
     "toggle-dock": "_toggle_dock_from_key",
     "session-lock": "_session_action_from_key",
@@ -564,6 +564,8 @@ class ShellApplication(Gtk.Application):
             return False
         self._dock = dock
         self._state.dock_present = True
+        if dock.settings.get("visible") is False and self.apply_set_dock_visible(False):
+            self._state.dock_intent = False
         _log("dock presented (%s)" % (
             "override-redirect" if dock.override_redirect else "managed"))
         return True
@@ -967,7 +969,14 @@ class ShellApplication(Gtk.Application):
         """读一行动作名 → 调对应的处理器。未知动作记日志，不崩。"""
         try:
             with open(self._shell_request_path, "r", encoding="utf-8") as fp:
+                # WM 原子替换一次可能产生 CREATED 和 CHANGES_DONE_HINT 两个通知。
+                # 每次替换只执行一次，避免一次 Super+H 刚显示又收起。
+                info = os.fstat(fp.fileno())
+                event = (info.st_dev, info.st_ino, info.st_mtime_ns)
+                if getattr(self, "_last_shell_request", None) == event:
+                    return
                 text = fp.read(64)
+                self._last_shell_request = event
         except OSError:
             return
         action = text.strip().splitlines()[0].strip() if text.strip() else ""
@@ -987,38 +996,35 @@ class ShellApplication(Gtk.Application):
             self.apply_toggle_launcher()
             _log("shell-keys: launcher-toggle")
         elif action == "launcher-search":
-            # "打开并聚焦搜索"的后半句：apply_show_launcher 只负责打开。
-            # 聚焦搜索框由 launcher 自己在 present 时做（见 launcher.py）。
-            self.apply_show_launcher()
+            self.open_search()
             _log("shell-keys: launcher-search")
         elif action == "toggle-dock":
             self._toggle_dock_from_key()
         elif action.startswith("session-"):
             self._session_action_from_key(action)
 
-    def _toggle_dock_from_key(self):
-        """`shell.toggle_dock`：翻转 dock 的可见性。
+    def open_search(self):
+        from .dock import launch_argv
+        path = "/usr/local/bin/ming-search"
+        if os.access(path, os.X_OK) and launch_argv([path]):
+            return True
+        return self.apply_show_launcher()
 
-        可见性取自 `self._state.dock_visible` —— **那是唯一真相源**：
-        `apply_set_dock_visible()` 成功后会更新它，而契约 §1.5 的全屏抑制
-        走的也是它。自己再维护一个布尔就会跟它脱节（dock 被全屏程序藏起来
-        之后，用户按 Super+H 会"第一次没反应、第二次才出来"）。
-        """
-        st = getattr(self, "_state", None)
-        currently = bool(getattr(st, "dock_visible", True))
+    def _toggle_dock_from_key(self):
+        """全屏时只切换临时浮层，普通桌面才改变显示偏好。"""
+        if self._state.locked:
+            return
+        toggle = getattr(self.dock, "toggle_fullscreen", None)
+        if toggle and toggle():
+            return
+        state = self._state
         service = self.shell_service
-        if service:
-            visibility = service.visibility
-            visibility.intent = not visibility.intent
-            if st.fullscreen_count:
-                return
-            currently = not visibility.intent
-        ok = self.apply_set_dock_visible(not currently)
-        if ok and service:
-            service.visibility.visible = not currently
-            service.emit_visibility_signal("DockVisibilityChanged", not currently)
-        _log("shell-keys: toggle-dock %s -> %s（%s）"
-             % (currently, not currently, "成功" if ok else "失败"))
+        desired = not state.dock_visible
+        if self.apply_set_dock_visible(desired):
+            state.dock_intent = desired
+            if service:
+                service.visibility.intent = service.visibility.visible = desired
+                service.emit_visibility_signal("DockVisibilityChanged", desired)
 
     def _session_action_from_key(self, action):
         """会话动作（锁屏/关机/注销/挂起）—— 转给 session 的 D-Bus 或本地钩子。
