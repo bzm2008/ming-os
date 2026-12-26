@@ -304,6 +304,8 @@ def run_window(settings):
                                       if protected else "当前配置允许云拼音或密码框输入法。可一键关闭。")
 
         def select(self, engine):
+            if engine == "rime" and not (settings.data / "rime/build/default.yaml").is_file():
+                self.toast("中州韵首次使用时需要准备本地词库，请稍候再输入。")
             self.entry.grab_focus()
             def switch():
                 controller("SetCurrentIM", "(s)", engine)

@@ -156,11 +156,19 @@ xdotool key Escape
 fcitx5-remote -s rime
 sleep .6
 test "$(fcitx5-remote -n)" = rime
-for _ in {1..100}; do
-    [[ ! -f "$XDG_DATA_HOME/fcitx5/rime/build/default.yaml" ]] || break
+# A default.yaml can exist seconds before the first dictionary finishes.
+# Wait for deployed schema and table data; only then type the one test phrase.
+state="$XDG_DATA_HOME/fcitx5/rime/build"
+for _ in {1..130}; do
+    if [[ -s "$state/luna_pinyin_simp.schema.yaml" ]] && compgen -G "$state/*.prism.bin" >/dev/null; then
+        break
+    fi
     sleep .2
 done
-sleep 1
+ls -1 "$state" >"$PROOF/deployed.txt"
+test -s "$state/luna_pinyin_simp.schema.yaml"
+sleep 2
+test "$(fcitx5-remote -n)" = rime
 xdotool type --delay 80 wangluo
 sleep .4
 scrot "$PROOF/rime.png"
