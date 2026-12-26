@@ -35,6 +35,17 @@ def zones():
     return list(REGIONS) + sorted(names.difference(REGIONS))
 
 
+def clock_date(local):
+    """Use the local UTC offset. CST and other abbreviations can be ambiguous."""
+    day = time.strftime("%Y 年 %m 月 %d 日", local)
+    offset = time.strftime("%z", local)
+    if offset in ("+0000", "-0000"):
+        return day + "    UTC"
+    if len(offset) == 5 and offset[0] in "+-" and offset[1:].isdigit():
+        return day + "    UTC" + offset[:3] + ":" + offset[3:]
+    return day
+
+
 def button(name, callback, strong=False):
     widget = Gtk.Button(label=name, valign=Gtk.Align.CENTER)
     if strong:
@@ -116,8 +127,9 @@ class ClockPage:
             self.timer = None
 
     def tick(self):
-        self.clock.set_text(time.strftime("%H:%M:%S"))
-        self.date.set_text(time.strftime("%Y 年 %m 月 %d 日   %Z   UTC%z"))
+        here = time.localtime()
+        self.clock.set_text(time.strftime("%H:%M:%S", here))
+        self.date.set_text(clock_date(here))
         if time.monotonic() >= self.next_probe:
             self.probe()
         return True
@@ -162,8 +174,10 @@ class ClockPage:
             self.status.set_title(title)
             self.status.set_subtitle(message)
             stamp = data.get("last_sync")
-            latest = (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stamp))
-                      if type(stamp) is int and 0 < stamp < 4102444800 else "尚无成功记录")
+            if type(stamp) is int and 0 < stamp < 4102444800:
+                latest = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stamp))
+            else:
+                latest = "同步时间暂不可用" if state == "synced" else "尚无成功记录"
             if data.get("source"):
                 latest += "    当前时间源  " + str(data["source"])
             self.last.set_subtitle(latest)

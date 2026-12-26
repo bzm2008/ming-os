@@ -1203,6 +1203,14 @@ class MingSettings(Adw.ApplicationWindow):
             img = settings_glyph(icon)
             lbl = Gtk.Label(label=title, xalign=0, hexpand=True, wrap=True,
                             wrap_mode=Pango.WrapMode.WORD_CHAR)
+            # Keep short Chinese endings (还原、亮度、账户…) together on
+            # narrow displays. The label and its search text remain unchanged.
+            if len(title) >= 4 and hasattr(Pango, "attr_allow_breaks_new"):
+                attrs = Pango.AttrList()
+                tail = Pango.attr_allow_breaks_new(False)
+                tail.start_index = len(title[:-2].encode("utf-8"))
+                attrs.insert(tail)
+                lbl.set_attributes(attrs)
             lbl.add_css_class("ming-nav-label")
             hb.append(img); hb.append(lbl)
             row.set_child(hb)

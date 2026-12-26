@@ -41,6 +41,14 @@ def _level(name):
                 reason="未检测到可用的内屏背光。")
 
 
+def test_clock_date_uses_single_unambiguous_local_offset(tmp_path, monkeypatch):
+    module = load_module(tmp_path, monkeypatch).native_page_module("ming_datetime27")
+    for zone, shown in [("+0000", "    UTC"), ("+0800", "    UTC+08:00"),
+                        ("-0330", "    UTC-03:30"), ("", "")]:
+        module.time = SimpleNamespace(strftime=lambda pattern, _: zone if pattern == "%z" else "日期")
+        assert module.clock_date(None) == "日期" + shown
+
+
 def test_device_notes_use_plain_text_and_clear_model_after_disconnect(tmp_path, monkeypatch):
     module = _mock_modules(load_module(tmp_path, monkeypatch), monkeypatch)
     row = object.__new__(module.LevelRow)

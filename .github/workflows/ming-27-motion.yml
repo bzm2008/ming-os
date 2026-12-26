@@ -2,7 +2,7 @@ name: Ming 27 software motion lab
 on:
   push:
     branches: [codex/ming-os-27-dev]
-    paths: ['tools/qa/motion27/**', '.github/workflows/ming-27-motion.yml']
+    paths: ['tools/iso27/package-check', 'tools/qa/motion27/**', '.github/workflows/ming-27-motion.yml']
   workflow_dispatch:
 permissions:
   contents: read
