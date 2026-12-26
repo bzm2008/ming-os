@@ -109,8 +109,15 @@ def configure():
     for index, (mode, timing) in enumerate(definitions):
         randr("--newmode", mode, *timing.split())
         randr("--addmode", f"DUMMY{index}", mode)
+    # The dummy driver discovers an output when it first gets a CRTC. Exercise
+    # both connectors, force a full RandR poll and then turn DUMMY1 back off.
+    # This is setup only. No preflight geometry can satisfy a live phase.
+    randr("--output", "DUMMY0", "--mode", "QA1280", "--primary", "--pos", "1024x0",
+          "--output", "DUMMY1", "--mode", "QA1024", "--pos", "0x0")
+    RESULT["discovery"] = {"randr": topology(), "fresh_gdk": fresh_gdk()}
     randr("--output", "DUMMY0", "--mode", "QA1280", "--primary", "--pos", "0x0",
           "--output", "DUMMY1", "--off")
+    RESULT["prestart"] = topology()
 
 
 def gdk_layout(display):
@@ -123,25 +130,69 @@ def gdk_layout(display):
     return {"outputs": boxes, "primary": geometry(primary) if primary else None}
 
 
+def inspect_display():
+    guard(child=True)
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
+    gi.require_version("GdkX11", "4.0")
+    from gi.repository import Gtk, Gdk, GdkX11
+    Gtk.init()
+    print(json.dumps(gdk_layout(Gdk.Display.get_default())))
+    return 0
+
+
+def fresh_gdk():
+    # Diagnostic client only, independent of the persistent GTK/Ming Shell client.
+    return json.loads(checked(sys.executable, "-IB", str(Path(__file__).resolve()), "--inspect"))
+
+
 def phase(name, bar, menu, expected, primary, ids):
     target = expected[primary]
     info = dict(name=name, expected=expected, expected_primary=primary, violations=[],
                 screenshots={}, fonts={}, mode="compact" if target[2] < 1160 else "normal")
     RESULT["phases"].append(info)
-    deadline = time.monotonic() + 5
     display = bar.window.get_display()
-    while time.monotonic() < deadline:
-        qa.pump(120)
-        layout = gdk_layout(display)
-        if (sorted(layout["outputs"]) == sorted(expected.values()) and
-                layout["primary"] in (None, target) and bar.monitor == target):
-            break
-    qa.pump(240)
+    start = time.monotonic()
+    info["gdk_events"], info["observations"] = [], []
+
+    def elapsed():
+        return round(1000 * (time.monotonic() - start))
+
+    def changed(_model, position, removed, added):
+        info["gdk_events"].append(dict(ms=elapsed(), position=position, removed=removed, added=added))
+
+    model = display.get_monitors()
+    watcher = model.connect("items-changed", changed)
+    try:
+        # Poll *before* dispatching pending GDK events. A full --query updates
+        # the dummy driver's connected state; --current can return stale data.
+        info["randr_initial"] = topology()
+        previous = None
+        while elapsed() < 6000:
+            current = (gdk_layout(display), tuple(bar.monitor))
+            if current != previous:
+                info["observations"].append(dict(ms=elapsed(), gdk=current[0], shell=current[1]))
+                previous = current
+            if (sorted(current[0]["outputs"]) == sorted(expected.values()) and
+                    current[0]["primary"] in (None, target) and current[1] == target):
+                info["converged_ms"] = elapsed()
+                break
+            if elapsed() >= 1400 and "randr_repoll" not in info:
+                info["randr_repoll"] = dict(ms=elapsed(), state=topology())
+            qa.pump(80)
+        qa.pump(240)
+    finally:
+        model.disconnect(watcher)
     info["randr"] = topology()
     info["gdk"] = gdk_layout(display)
     info["shell_monitor"] = bar.monitor
     info["xids"] = [surface.ming_xid for surface in bar.surfaces]
     print("dual27", name, info["randr"], info["gdk"], bar.monitor, flush=True)
+    if (sorted(info["gdk"]["outputs"]) != sorted(expected.values()) or
+            info["gdk"]["primary"] not in (None, target) or bar.monitor != target):
+        info["fresh_gdk_diagnostic"] = fresh_gdk()
+        qa.save_shot(PROOF, info, name + "-not-converged")
     if info["randr"]["outputs"] != expected or info["randr"]["primary"] != primary:
         raise Unsupported(name + ": requested output geometry not confirmed by RandR")
     if sorted(info["gdk"]["outputs"]) != sorted(expected.values()):
@@ -336,4 +387,6 @@ def run():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--inspect"]:
+        sys.exit(inspect_display())
     sys.exit(session() if sys.argv[1:] == ["--session"] else run())
