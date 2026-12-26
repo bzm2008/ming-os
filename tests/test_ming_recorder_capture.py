@@ -20,21 +20,24 @@ except (ModuleNotFoundError, ValueError):
     GI_AVAILABLE = False
 
 
+def capture_library():
+    if GI_AVAILABLE:
+        return importlib.import_module('lib.capture')
+    gi_module = types.ModuleType('gi')
+    gi_module.require_version = lambda *_args: None
+    repository_module = types.ModuleType('gi.repository')
+    repository_module.GLib = types.SimpleNamespace()
+    repository_module.Gio = types.SimpleNamespace()
+    repository_module.Gst = types.SimpleNamespace(init=lambda _args: None)
+    gi_module.repository = repository_module
+    with patch.dict(sys.modules, {'gi': gi_module, 'gi.repository': repository_module}):
+        return importlib.import_module('lib.capture')
+
+
 class CapturePipelineDescriptionTests(unittest.TestCase):
     def test_source_rate_cap_precedes_split_without_preview_rate_negotiation(self):
-        if GI_AVAILABLE:
-            from lib.capture import capture_pipeline_description
-        else:
-            gi_module = types.ModuleType('gi')
-            gi_module.require_version = lambda *_args: None
-            repository_module = types.ModuleType('gi.repository')
-            repository_module.GLib = types.SimpleNamespace()
-            repository_module.Gio = types.SimpleNamespace()
-            repository_module.Gst = types.SimpleNamespace(init=lambda _args: None)
-            gi_module.repository = repository_module
-            with patch.dict(sys.modules, {'gi': gi_module, 'gi.repository': repository_module}):
-                capture_module = importlib.import_module('lib.capture')
-            capture_pipeline_description = capture_module.capture_pipeline_description
+        capture_module = capture_library()
+        capture_pipeline_description = capture_module.capture_pipeline_description
 
         description = capture_pipeline_description('pipewiresrc ! ', '', 7)
 
@@ -49,12 +52,70 @@ class CapturePipelineDescriptionTests(unittest.TestCase):
         self.assertIn('identity name=preview_gate ! ', preview)
         self.assertNotIn('framerate=', preview)
         self.assertNotIn('videorate', preview)
-        if GI_AVAILABLE:
-            from lib.capture import Capture
-            self.assertEqual(description, Capture.pipeline_description('pipewiresrc ! ', '', 7))
-        else:
-            self.assertEqual(description, capture_module.Capture.pipeline_description('pipewiresrc ! ', '', 7))
+        self.assertEqual(description, capture_module.Capture.pipeline_description('pipewiresrc ! ', '', 7))
 
+    def test_missing_selected_source_or_service_never_falls_back(self):
+        module = capture_library()
+        for mode, available in [('mic', 'speaker.monitor'), ('system', 'usb.mic')]:
+            with self.subTest(mode=mode):
+                session = module.Capture(Path('unused.mp4'), self.fail, audio=mode)
+                session.pactl = Mock(return_value=f'7\t{available}\tfixture')
+                with self.assertRaisesRegex(module.AudioUnavailable, module.AUDIO_ERRORS[mode]):
+                    session.audio_description()
+                session.pactl.assert_called_once_with('list', 'short', 'sources')
+                session.pactl = Mock(side_effect=subprocess.TimeoutExpired('pactl', 3))
+                with self.assertRaisesRegex(module.AudioUnavailable, module.AUDIO_ERRORS['service']):
+                    session.audio_description()
+
+    def test_real_audio_pipeline_bounds_queue_and_keeps_selected_source(self):
+        module = capture_library()
+        for mode, device in [('mic', 'usb.mic'), ('system', 'speaker.monitor')]:
+            session = module.Capture(Path('unused.mp4'), self.fail, audio=mode)
+            session.pactl = Mock(side_effect=['7\tusb.mic\tfixture\n8\tspeaker.monitor\tfixture',
+                                             'usb.mic' if mode == 'mic' else 'speaker'])
+            description = session.audio_description()
+            self.assertIn(f'pulsesrc name=audio_input device="{device}"', description)
+            self.assertLess(description.index('audio_progress'), description.index('queue'))
+            self.assertIn('max-size-time=500000000 max-size-buffers=64 max-size-bytes=524288', description)
+            self.assertIn('format=S16LE,rate=48000,channels=2 ! mux.', description)
+
+    def test_stalled_or_moved_audio_stops_but_a_long_pause_is_valid(self):
+        module = capture_library()
+        session = module.Capture(Path('unused.mp4'), self.fail, audio='mic')
+        pipeline, progress, source = Mock(), Mock(), Mock()
+        pipeline.get_by_name.side_effect = {'audio_progress': progress, 'audio_input': source}.get
+        progress.get_property.return_value.get_value.return_value = 42
+        source.get_property.return_value = 'usb.mic'
+        with patch.object(module, 'time') as clock, patch.object(module.shutil, 'disk_usage') as usage:
+            usage.return_value.free = module.RESERVE_BYTES * 2
+            clock.monotonic.side_effect = [0, 1, 65, 66, 73, 74]
+            check = session._progress_checker(pipeline, '.')
+            session.state = 'recording'
+            check()
+            session.state = 'paused'
+            check()
+            session.state = 'recording'
+            check()
+            with self.assertRaises(module.AudioUnavailable):
+                check()
+            source.get_property.return_value = 'speaker.monitor'
+            progress.get_property.return_value.get_value.return_value = 43
+            with self.assertRaises(module.AudioUnavailable):
+                check()
+
+    def test_disk_reserve_stops_silent_recording_before_disk_is_full(self):
+        module = capture_library()
+        session = module.Capture(Path('unused.mp4'), self.fail)
+        pipeline = Mock()
+        with patch.object(module, 'time') as clock, patch.object(module.shutil, 'disk_usage') as usage:
+            usage.return_value.free = module.RESERVE_BYTES - 1
+            clock.monotonic.side_effect = [0, 0.1, 1]
+            check = session._progress_checker(pipeline, '.')
+            check()
+            usage.assert_not_called()
+            with self.assertRaisesRegex(RuntimeError, module.LOW_SPACE):
+                check()
+            pipeline.get_by_name.assert_not_called()
 
 
 @unittest.skipUnless(GI_AVAILABLE, 'PyGObject is required for capture backend tests')

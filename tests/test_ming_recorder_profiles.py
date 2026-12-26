@@ -45,6 +45,14 @@ class RecordingProfileTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             get_profile('unsupported')
 
+    def test_live_recordings_never_rewrite_the_entire_file_on_stop(self):
+        command = recording_command('long.mp4', audio=True, variable_rate=True)
+        self.assertNotIn('+faststart', command)
+        self.assertEqual(command[command.index('-filter_threads') + 1], '1')
+        self.assertEqual(command[command.index('-threads:a') + 1], '1')
+        self.assertEqual(command[command.index('-threads:v') + 1], '2')
+        self.assertIn('0:a:0', command)
+
     def test_preview_is_sampled_independently_of_recording(self):
         self.assertTrue(preview_timestamp_allowed(None, 0, 3))
         self.assertFalse(preview_timestamp_allowed(0, 300_000_000, 3))

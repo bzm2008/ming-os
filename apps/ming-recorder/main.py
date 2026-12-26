@@ -627,6 +627,8 @@ class Recorder(Gtk.Application):
             self.refresh_list(len(self.timeline.clips) - 1)
             if automatic:
                 prefix = '录屏中断，已保留可播放的片段' if partial else '已保存录屏并添加到时间线'
+                if partial and self.capture and self.capture.notice:
+                    prefix = self.capture.notice
                 self.message.set_text(f'{prefix}：{path}')
             else:
                 self.message.set_text(f'已导入：{path.name}')

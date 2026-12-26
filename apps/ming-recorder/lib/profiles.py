@@ -34,10 +34,12 @@ def get_profile(key):
 def audio_pipeline(source):
     # Keep a bounded half-second of input for short encoder hiccups. Eight
     # buffers alone can mean just 80 ms for a 10 ms PulseAudio quantum.
+    # Measure before the queue so a static screen holding up the muxer
+    # doesn't look like a disconnected audio device.
     return (source +
+            'identity name=audio_progress silent=true signal-handoffs=false ! '
             'queue max-size-time=500000000 max-size-buffers=64 max-size-bytes=524288 leaky=downstream ! '
-            'audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! '
-            'identity name=audio_progress silent=true ! mux. ')
+            'audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! mux. ')
 
 
 def capture_pipeline(source, audio, fd, quality='standard'):

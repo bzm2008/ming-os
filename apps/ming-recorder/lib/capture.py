@@ -19,8 +19,6 @@ Gst.init(None)
 
 AUDIO_MODES = {'none', 'system', 'mic'}
 DEVICE_NAME = re.compile(r'[A-Za-z0-9_.-]{1,200}\Z')
-
-
 AUDIO_ERRORS = {
     'system': '无法录制系统声音。请检查默认播放设备及其监听通道，或选择“不录声音”。',
     'mic': '无法录制麦克风。请检查默认麦克风是否已连接，或选择“不录声音”。',
@@ -58,6 +56,7 @@ class Capture:
         self.stop_event = threading.Event()
         self.state = 'idle'
         self.warning = None
+        self.notice = None
         self.thread = None
         self.pipeline = None
         self.bus = None
@@ -81,6 +80,8 @@ class Capture:
         try:
             sources = {line.split('\t')[1] for line in self.pactl('list', 'short', 'sources').splitlines()
                        if len(line.split('\t')) > 1}
+            if not any(source.endswith('.monitor') == (self.audio == 'system') for source in sources):
+                raise AudioUnavailable(AUDIO_ERRORS[self.audio])
             if self.audio_device:
                 name = self.audio_device
             elif self.audio == 'system':
@@ -97,10 +98,12 @@ class Capture:
             raise AudioUnavailable(AUDIO_ERRORS[self.audio])
         return audio_pipeline(f'pulsesrc name=audio_input device="{name}" do-timestamp=true ! ')
 
-    def _check_progress(self, pipeline, path):
+    def _progress_checker(self, pipeline, path):
         # Poll stats on the existing control thread, never on every sample.
         # A disconnected device can stall the muxer without posting ERROR.
         progress = pipeline.get_by_name('audio_progress') if self.audio != 'none' else None
+        source = pipeline.get_by_name('audio_input') if progress is not None else None
+        expected = source.get_property('device') if source is not None else None
         samples = 0
         last_audio = time.monotonic()
         next_check = last_audio + 1
@@ -116,6 +119,11 @@ class Capture:
             if shutil.disk_usage(path).free < RESERVE_BYTES:
                 raise RuntimeError(LOW_SPACE)
             if progress is not None and self.state == 'recording':
+                # A sound server can move the live stream after a device is
+                # unplugged. Never continue on an unrequested replacement.
+                current = source.get_property('current-device') if source is not None else None
+                if current and current != expected:
+                    raise AudioUnavailable(AUDIO_ERRORS[self.audio])
                 count = progress.get_property('stats').get_value('num-buffers')
                 if count != samples:
                     samples, last_audio = count, now
@@ -132,6 +140,7 @@ class Capture:
             self.stop_event.clear()
             self._desired_pause = False
             self.warning = None
+            self.notice = None
             self.state = 'starting'
             self.thread = threading.Thread(target=self._record, name='ming-recorder-capture', daemon=True)
             self.thread.start()
@@ -179,13 +188,13 @@ class Capture:
             with self.lock:
                 self.state = 'paused' if desired else 'recording'
 
-    @staticmethod
-    def _bus_error(message):
+    def _bus_error(self, message):
+        if self.audio != 'none' and message.src and message.src.get_name() == 'audio_input':
+            return AudioUnavailable(AUDIO_ERRORS[self.audio])
         error, _debug = message.parse_error()
         return RuntimeError(error.message)
 
-    @staticmethod
-    def _end_pipeline(pipeline, bus):
+    def _end_pipeline(self, pipeline, bus):
         # Source tasks can be blocked on a full encoder pipe. Do not send EOS
         # synchronously on the worker's control path; bound the wait for it.
         def send_eos(element, _context):
@@ -197,7 +206,7 @@ class Capture:
         if not message:
             raise RuntimeError('Capture did not finish before the timeout.')
         if message.type == Gst.MessageType.ERROR:
-            raise Capture._bus_error(message)
+            raise self._bus_error(message)
 
     def _record(self):
         context = None
@@ -249,12 +258,15 @@ class Capture:
                 if self.cancel_event.is_set():
                     raise CaptureCancelled()
                 if startup_result == Gst.StateChangeReturn.FAILURE:
+                    message = self.bus.timed_pop_filtered(0, Gst.MessageType.ERROR)
+                    if message:
+                        raise self._bus_error(message)
                     raise RuntimeError('GStreamer could not start the capture pipeline.')
                 self.state = 'recording'
 
             eos = False
             try:
-                check_progress = self._check_progress(pipeline, output.path)
+                check_progress = self._progress_checker(pipeline, output.path)
                 while not self.stop_event.is_set():
                     if portal:
                         portal.dispatch()
@@ -268,8 +280,6 @@ class Capture:
                         100 * Gst.MSECOND, Gst.MessageType.ERROR | Gst.MessageType.EOS)
                     if message:
                         if message.type == Gst.MessageType.ERROR:
-                            if audio and message.src and message.src.get_name() == 'audio_input':
-                                raise AudioUnavailable(AUDIO_ERRORS[self.audio])
                             raise self._bus_error(message)
                         eos = True
                         break
@@ -303,6 +313,7 @@ class Capture:
             if audio:
                 try:
                     if not has_audio_stream(output.path):
+                        self.notice = '录屏未收到所选音源的声音，已保留画面'
                         warnings.append('The selected audio source produced no audio; the video was kept.')
                 except (OSError, subprocess.SubprocessError):
                     warnings.append('The audio track could not be verified; the video was kept.')
@@ -316,6 +327,10 @@ class Capture:
                 self.destination = output.publish()
                 warnings.append('The requested filename was taken; kept the recording under a new name.')
             if failure is not None:
+                if isinstance(failure, AudioUnavailable):
+                    self.notice = '所选音源中断，已保留可播放的片段'
+                elif str(failure) == LOW_SPACE:
+                    self.notice = '存储空间不足，已提前结束并保留录屏'
                 warnings.append(f'Recording interrupted; saved the playable portion. {failure}')
             self.warning = ' '.join(warnings) or None
             final = 'finished'

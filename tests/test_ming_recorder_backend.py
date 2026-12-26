@@ -196,7 +196,7 @@ def _wait(predicate, timeout=4):
     return False
 
 
-@pytest.mark.parametrize('scenario', ['normal', 'paused', 'source_lost', 'collision'])
+@pytest.mark.parametrize('scenario', ['normal', 'paused', 'source_lost', 'collision', 'disk_low'])
 def test_recording_stop_or_source_loss_keeps_verified_video_without_audio(capture_module, tmp_path, monkeypatch, scenario):
     if not shutil.which('ffmpeg') or not shutil.which('ffprobe'):
         pytest.skip('FFmpeg with H.264 support and FFprobe required')
@@ -210,6 +210,10 @@ def test_recording_stop_or_source_loss_keeps_verified_video_without_audio(captur
         'videotestsrc is-live=true ! video/x-raw,width=320,height=180,framerate=30/1 ! '
     ))
     starts = []
+    if scenario == 'disk_low':
+        disk = Mock()
+        disk.disk_usage.side_effect = [Mock(free=capture_module.RESERVE_BYTES * 2), Mock(free=1024)]
+        monkeypatch.setattr(capture_module, 'shutil', disk)
     if scenario == 'source_lost':
         normal = capture._change_pause
         def source_loss(pipeline):
@@ -222,7 +226,7 @@ def test_recording_stop_or_source_loss_keeps_verified_video_without_audio(captur
     capture.start()
     try:
         assert _wait(lambda: capture.state == 'recording')
-        if scenario != 'source_lost':
+        if scenario not in ('source_lost', 'disk_low'):
             assert _wait(lambda: capture.preview_frame() is not None)
             time.sleep(0.65)
             capture.pause()
@@ -237,7 +241,9 @@ def test_recording_stop_or_source_loss_keeps_verified_video_without_audio(captur
         assert not capture.thread.is_alive()
         assert capture.state == 'finished', errors
         assert errors == []
-        assert bool(capture.warning) is (scenario in ('collision', 'source_lost'))
+        assert bool(capture.warning) is (scenario in ('collision', 'source_lost', 'disk_low'))
+        if scenario == 'disk_low':
+            assert '存储空间不足' in capture.notice
         if scenario == 'collision':
             assert destination.read_bytes() == b'preexisting file must survive'
             assert capture.destination != destination
