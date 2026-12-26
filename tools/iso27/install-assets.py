@@ -54,3 +54,7 @@ network = network.replace('mkdir -p /tmp', '[[ $EUID == 0 && $# == 1 ]] || exit 
 write('/usr/local/bin/ming-network-repair', network, True)
 write('/etc/polkit-1/rules.d/50-ming-network.rules', heredoc(base, 'MINGNETWORKPOLICY'))
 write('/usr/local/sbin/ming-radio-repair', heredoc(base, 'RADIOREPAIR'), True)
+
+apps = Path('modules/02_apps.sh').read_text()
+write('/usr/local/sbin/ming-input-control', heredoc(apps, 'MINGINPUTCONTROL'), True)
+write('/usr/local/bin/ming-fcitx5-watchdog', heredoc(apps, 'MINGFCITXWATCHDOG'), True)

@@ -5,7 +5,7 @@ set -Eeuo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export DEBIAN_FRONTEND=noninteractive
 cd /tmp/ming-build
-export MING_USER=minglive MING_OS_VERSION=27.0.0-alpha.2
+export MING_USER=minglive MING_OS_VERSION=27.0.0-alpha.3
 install -d /usr/lib/ming-os /usr/local/lib/ming-os /etc/ming-update /etc/lightdm/lightdm.conf.d /etc/skel/.config
 sed -i 's/^# *zh_CN.UTF-8 UTF-8/zh_CN.UTF-8 UTF-8/;s/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
 locale-gen
@@ -13,7 +13,9 @@ editor=nm-connection-editor
 if ! apt-cache show "$editor" >/dev/null 2>&1; then
     editor=network-manager-gnome
 fi
-apt-get install --no-install-recommends -yq gir1.2-lightdm-1 gpg libpam-gnome-keyring iwd "$editor"
+apt-get install --no-install-recommends -yq gir1.2-lightdm-1 gpg libpam-gnome-keyring iwd "$editor" \
+    va-driver-all libva-drm2 libva-x11-2 vainfo gnome-disk-utility simple-scan gnome-calculator \
+    fcitx5-rime librime-data rime-data-luna-pinyin
 # Keep wpa_supplicant as the default. Switch only on an explicit Settings action.
 systemctl disable iwd.service
 ln -s /usr/local/sbin/ming-radio-repair /usr/local/bin/ming-radio-repair
@@ -28,6 +30,9 @@ printf '[greeter]\nbackground=/usr/share/backgrounds/ming/terrace.png\nshow-cloc
 ln -sfn /lib/systemd/system/lightdm.service /etc/systemd/system/display-manager.service
 systemctl set-default graphical.target
 systemctl enable NetworkManager.service
+# Store the previous boot locally with a small cap for low-capacity devices.
+install -d /etc/systemd/journald.conf.d
+printf '[Journal]\nStorage=persistent\nSystemMaxUse=48M\nSystemMaxFileSize=8M\nMaxRetentionSec=7day\n' >/etc/systemd/journald.conf.d/50-ming.conf
 cat >/etc/systemd/system/ming-live.service <<'LIVE'
 [Unit]
 Description=Ming OS live boot environment
@@ -91,6 +96,8 @@ printf '#!/bin/sh\nexec firefox-esr "$@"\n' > /usr/local/bin/ming-firefox
 chmod 755 /usr/local/bin/ming-firefox
 mv /usr/share/applications/ming-firefox.desktop /usr/share/applications/ming-browser.desktop
 bash modules/09_ai_services.sh
+sh apps/ming-checksum/build-deb.sh /tmp/ming-build/checksum-deb
+apt-get install -yqq --no-install-recommends /tmp/ming-build/checksum-deb/ming-checksum_0.1.0_all.deb
 for a in ming-recorder ming-calculator; do
     cp -a "apps/$a" /usr/local/lib/ming-os/
     install -m644 "apps/$a/$a.desktop" /usr/share/applications/
@@ -116,7 +123,7 @@ x-scheme-handler/https=ming-browser.desktop
 MIME
 update-desktop-database /usr/share/applications
 bash iso27/calamares-config
-printf 'GRUB_DEFAULT=saved\nGRUB_TIMEOUT=3\nGRUB_DISTRIBUTOR="Ming OS"\nGRUB_CMDLINE_LINUX_DEFAULT="quiet"\n' >/etc/default/grub
+printf 'GRUB_DEFAULT=saved\nGRUB_TIMEOUT=3\nGRUB_DISTRIBUTOR="Ming OS"\nGRUB_CMDLINE_LINUX_DEFAULT="quiet systemd.show_status=auto"\n' >/etc/default/grub
 install -d /etc/grub.d
 printf 'COMPRESS=zstd\n' > /etc/initramfs-tools/conf.d/ming
 update-initramfs -u -k all

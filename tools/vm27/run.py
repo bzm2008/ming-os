@@ -175,6 +175,21 @@ def desktop_checks(vm, prefix=""):
     vm.wait(prefix+'store','下载管理|软件源|装机必备|商店设置|本地安装',25,2)
     vm.key('alt+f4')
     time.sleep(.9)
+    # Pinned application coordinates on the verified 1280x800 desktop.
+    if (w,h) != (1280,800):
+        raise RuntimeError('unexpected dock layout')
+    for app, x, pattern in [
+            ('recorder',713,'开始录屏|准备录制|屏幕录制|录屏文件夹|录制声音'),
+            ('papyrus',591,'新建文档|全部草稿|搜索草稿|草稿保存在|最近编辑'),
+            ('settings',852,'网络与蓝牙|显示与亮度|硬件与诊断|系统还原|声音与音频')]:
+        vm.click(x,h-54)
+        vm.wait(prefix+app,pattern,32,2)
+        vm.key('alt+f4')
+        time.sleep(1.6)
+    vm.click(74,357)
+    vm.wait(prefix+'tea','与铭荼的对话|从一句话开始|定一个小目标|MingTea|新建对话|新对话|登录铭荼|了解铭荼|交给铭荼',55,3)
+    vm.key('alt+f4')
+    time.sleep(2)
     vm.click(56,h-54)
     vm.wait(prefix+'menu','常用应用|最近使用|全部应用|电源',15,1)
     vm.key('esc')
@@ -233,6 +248,13 @@ def normal_power(vm,action):
     expected = 'guest-reset' if action == 'reboot' else 'guest-shutdown'
     if not any(e.get('data',{}).get('guest') and e['data'].get('reason') == expected for e in events):
         raise RuntimeError('missing '+expected+' QMP evidence: '+str(events))
+    if elapsed > 30:
+        from slow_power import collect
+        try:
+            report = collect(vm, action)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            report = {'action':action, 'log_found':False, 'diagnostic_error':type(exc).__name__}
+        (vm.out/(action+'-slow.json')).write_text(json.dumps(report,indent=2))
     print('QEMU exited after guest action',action,flush=True)
     vm.stream.close()
     vm.sock.close()
@@ -256,7 +278,8 @@ def repeat_power(vm, secret, cycles):
                     dest = root / label
                     dest.mkdir()
                     for path in vm.out.iterdir():
-                        if path.suffix == '.json' or number == cycles:
+                        if (path.suffix == '.json' or number == cycles
+                                or (vm.out/(action+'-slow.json')).exists()):
                             shutil.copyfile(path, dest/path.name)
                 except Exception:
                     shutil.copytree(vm.out, root/(label+'-failed'))

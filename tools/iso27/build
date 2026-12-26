@@ -24,7 +24,7 @@ mkdir -p "$stage/apps" "$stage/tools"
 cp -a tools/iso27-apps "$stage/tools/"
 cp -a modules assets system tools/iso27 "$stage/"
 touch "$stage/iso27/.building"
-cp -a apps/{ming-browser,ming-recorder,ming-calculator,ming-agent,papyrus} "$stage/apps/"
+cp -a apps/{ming-browser,ming-recorder,ming-calculator,ming-checksum,ming-agent,papyrus} "$stage/apps/"
 mount -t proc proc /target/proc
 mount -t sysfs -o ro sysfs /target/sys
 mount --bind /dev /target/dev
@@ -41,10 +41,10 @@ rm -f /target/usr/sbin/policy-rc.d /target/var/lib/dbus/machine-id /target/var/l
 : >/target/etc/machine-id
 ln -s /etc/machine-id /target/var/lib/dbus/machine-id
 : >/target/etc/resolv.conf
-echo 'Ming OS 27.0.0 Alpha 2 amd64' >/disc/.disk/info
+echo 'Ming OS 27.0.0 Alpha 3 amd64' >/disc/.disk/info
 root=/target
-id="2700-alpha2-${SOURCE_COMMIT:0:12}-$(date -u +%Y%m%dT%H%M%SZ)"
-jq -n --arg id "$id" --arg sha "$SOURCE_COMMIT" '{build_id:$id,version:"27.0.0-alpha.2",source_commit:$sha,profile:"vm-test",release_eligible:false,architecture:"amd64",xiahai_included:false}' >/target/etc/ming-os-build.json
+id="2700-alpha3-${SOURCE_COMMIT:0:12}-$(date -u +%Y%m%dT%H%M%SZ)"
+jq -n --arg id "$id" --arg sha "$SOURCE_COMMIT" '{build_id:$id,version:"27.0.0-alpha.3",source_commit:$sha,profile:"vm-test",release_eligible:false,architecture:"amd64",xiahai_included:false}' >/target/etc/ming-os-build.json
 python3 tools/qa/audit-desktop27.py --rootfs /target --format json > /out/audit.json
 jq -e '.ok and .rootfs.errors==[]' /out/audit.json
 chroot /target dpkg-query -W > /out/packages.txt
@@ -56,7 +56,7 @@ mksquashfs /target /disc/live/filesystem.squashfs -noappend -no-progress -comp z
 cat >/disc/boot/grub/grub.cfg <<'GRUB'
 set timeout=3
 set default=0
-menuentry "Ming OS 27.0.0 Alpha 2 - Live / Install" {
+menuentry "Ming OS 27.0.0 Alpha 3 - Live / Install" {
     linux /live/vmlinuz boot=live noprompt console=ttyS0,115200 console=tty0 quiet locales=zh_CN.UTF-8
     initrd /live/initrd.img
 }
@@ -66,7 +66,7 @@ menuentry "Ming OS 27.0.0 - Compatibility graphics" {
 }
 GRUB
 bash tools/iso27/package-check
-iso=ming-os-27.0.0-alpha.2-amd64.iso
+iso=ming-os-27.0.0-alpha.3-amd64.iso
 grub-mkrescue -o /out/$iso /disc -- -volid MING_OS_2700
 cd /out
 xorriso -indev "$iso" -report_el_torito plain >boot.txt

@@ -4,7 +4,7 @@ set -Eeuo pipefail
 [[ -f /.dockerenv && ! -e /package-check && -s /disc/live/filesystem.squashfs ]]
 unsquashfs -no-progress -processors 3 -d /package-check /disc/live/filesystem.squashfs
 root=/package-check
-[[ $(cat "$root/etc/ming-version") == 27.0.0-alpha.2 ]]
+[[ $(cat "$root/etc/ming-version") == 27.0.0-alpha.3 ]]
 # Reject a stale copy in either the Settings library or the CLI used to connect.
 cmp assets/ming-device-control.py "$root/usr/local/bin/ming-device-control"
 cmp assets/ming-device-control.py "$root/usr/local/lib/ming-os/ming-device-control.py"
@@ -27,11 +27,14 @@ def run(*args):
     p = subprocess.run(args, stdout=subprocess.PIPE, text=True, check=True, timeout=240)
     return p.stdout.strip()
 
-for cmd in ('nmcli', 'nm-connection-editor', 'lxpolkit', 'pkexec', 'gtk-update-icon-cache',
+for cmd in ('ming-checksum','ming-tea','papyrus-workbench','ming-input-control','gnome-disks',
+            'simple-scan','vainfo','scrot','ffmpeg','nmcli', 'nm-connection-editor', 'lxpolkit', 'pkexec', 'gtk-update-icon-cache',
             'ming-radio-repair', 'ming-network-repair', 'ming-package-installer', 'ming-store-control'):
     if not shutil.which(cmd):
         raise SystemExit('missing program: ' + cmd)
-run('desktop-file-validate', '/usr/share/applications/ming-local-deb.desktop')
+for app in ('ming-tea','ming-checksum','ming-recorder','ming-calculator','papyrus-workbench','ming-local-deb'):
+    run('desktop-file-validate','/usr/share/applications/'+app+'.desktop')
+assert json.loads(run('ming-input-control','status','--json'))
 core = runpy.run_path('/usr/local/lib/ming-os/ming-store-core.py')
 provider = core['DebianAptProvider'](catalog_root='/usr/share/ming-os/store/catalog')
 # No apt update here. Only the indexes delivered in the ISO may be used.
