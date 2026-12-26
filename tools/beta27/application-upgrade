@@ -47,6 +47,18 @@ lab ming-updates --later
 jq -e '.snoozed_until>now' "$summary"
 if ming-app-update --upgrade ming-papyrus-workbench=0.2.0~wrong; then exit 4; fi
 spec=ming-papyrus-workbench=0.2.0~beta1-1
+# Simulate an unavailable payload after a valid catalog was already read.
+# Do not touch the signed index, global cache or a live application's data.
+deb=$work/repo/ming-papyrus-workbench_0.2.0~beta1-1_all.deb
+test -s "$deb"
+mv "$deb" "$work/offline.deb"
+if ming-app-update --upgrade "$spec" > "$work/unavailable"; then exit 5; fi
+grep -q '未完成更新' "$work/unavailable"
+dpkg-query -W -f='${Version}' ming-papyrus-workbench |grep -Fx '0.1.0~preview4'
+lab papyrus-workbench get <<<"$request" > "$work/interrupted.json"
+cmp "$work/before.json" "$work/interrupted.json"
+test -z "$(dpkg --audit)"
+mv "$work/offline.deb" "$deb"
 ming-app-update --download "$spec"
 ming-app-update --upgrade "$spec"
 lab ming-updates --local
@@ -55,7 +67,30 @@ jq -e 'all(.apps[]; .name!="ming-papyrus-workbench")' "$summary"
 lab papyrus-workbench get <<<"$request" >"$work/after.json"
 cmp "$work/before.json" "$work/after.json"
 lab papyrus-workbench export <<<"$request" |jq -e '.ok and .result.kind=="docx"'
+# Run the old executable against an isolated copy of the new draft library.
+# This does not downgrade the installed package or let it change the original.
+dpkg-deb --extract "$work"/previous/*.deb "$work/old-program"
+oldlib=$work/old-program/usr/share/ming-papyrus
+new=$(lab papyrus-workbench create \
+    <<<'{"kind":"docx","title":"升级后另建","data":{"blocks":[{"style":"paragraph","text":"保留两份内容。"}]}}')
+next=$(jq -ce '.result|{id}' <<<"$new")
+lab papyrus-workbench get <<<"$next" >"$work/new.json"
+lab mkdir -m700 /home/minglab/copied
+lab cp -a /home/minglab/.local/share/ming-papyrus /home/minglab/copied/
+old_reader() {
+    lab env XDG_DATA_HOME=/home/minglab/copied PYTHONPATH="$oldlib:$oldlib/vendor" \
+        /usr/bin/python3 -P -B -m workbench get
+}
+old_reader <<<"$request" >"$work/reopened.json"
+old_reader <<<"$next" >"$work/reopened-new.json"
+cmp "$work/before.json" "$work/reopened.json"
+cmp "$work/new.json" "$work/reopened-new.json"
 sha256sum --check "$work/host" --status
 test -z "$(dpkg --audit)"
 dpkg-query -W ming-papyrus-workbench
+jq -n --arg before "$(sha256sum "$work/before.json" |cut -d' ' -f1)" \
+    --arg after "$(sha256sum "$work/after.json" |cut -d' ' -f1)" \
+    --arg new "$(sha256sum "$work/new.json" |cut -d' ' -f1)" \
+    '{old_version_retained_on_unavailable:true, before:$before, after:$after, new:$new,
+       old_reader_on_copy:true, drafts_seen:2, exported_docx:true, same_os_and_boot:true}' >"$out/recovery.json"
 echo 'PASS: verified signed APT candidate, exact update, preserved draft, export and boot identity without ISO'
