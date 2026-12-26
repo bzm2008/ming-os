@@ -143,6 +143,18 @@ class MingFilesGtkTest(unittest.TestCase):
                         directory.mkdir(parents=True, exist_ok=True)
                         subprocess.run(["import", "-window", "root", str(directory / "files.png")],
                                        check=True, timeout=10)
+                    window._manage_space(window.model.snapshot)
+                    dialog = next(w for w in UI.Gtk.Window.list_toplevels()
+                                  if w.get_transient_for() is window and isinstance(w, UI.Adw.MessageDialog))
+                    self.wait_for(lambda: dialog.get_mapped())
+                    self.assertTrue(dialog.get_response_enabled("join"))
+                    self.assertFalse(dialog.has_response("remove"))
+                    if evidence and shutil.which("import"):
+                        until = time.monotonic() + .45
+                        self.wait_for(lambda: time.monotonic() >= until)
+                        subprocess.run(["import", "-window", "root", str(directory / "manage-space.png")],
+                                       check=True, timeout=10)
+                    dialog.response("close")
                     window.category_buttons["packages"].emit("clicked")
                     self.wait_for(lambda: not window.pending_query)
                     self.assertEqual([files[3].as_uri()], [i.uri for i in window.model.items])

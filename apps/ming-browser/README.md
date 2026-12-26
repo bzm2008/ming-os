@@ -177,3 +177,7 @@ MING_BROWSER_VIDEO_TEST=1 python3 -m pytest -q -s tests/test_ming_browser_playba
 ```
 
 测试从 FFmpeg 生成 3 秒 H.264 测试图与无声 AAC，通过回环页面交给全新临时配置的 Firefox ESR，用 Media Source Extensions 播放分片 MP4，核对首帧、尺寸、进度、帧计数和诊断代码。Node.js 可额外运行控件确认与页面切换保护测试。测试不连接直播源。网站脚本、真实硬件解码、直播流和长时间性能需要在目标机另验。
+
+## 0.7.4 当前缓冲区与高清播放检查
+
+只读统计播放位置所在时间段的剩余缓冲，后续不连续的片段不计入。区分离线、等待数据和持续丢帧。1080p 下丢帧明显时建议切换到 720p，由用户选择清晰度。离线回归使用 Firefox ESR 和本地生成的 H.264 + 静音 AAC 片段，不代表通过了线上频道验收。

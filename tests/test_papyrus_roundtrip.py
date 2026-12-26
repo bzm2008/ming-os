@@ -113,3 +113,32 @@ def test_reject_unsupported_invalid_large_and_linked_files(tmp_path):
         stream.truncate(MAX_FILE + 1)
     with pytest.raises(WorkbenchError, match="16 MB"):
         read_document(path)
+
+
+def test_external_word_table_stays_between_paragraphs(tmp_path):
+    docx = pytest.importorskip("docx")
+    original = docx.Document()
+    original.add_heading("清单", level=1)
+    table = original.add_table(rows=1, cols=2)
+    table.cell(0, 0).text = "纸张"
+    table.cell(0, 1).text = "10"
+    original.add_paragraph("结束")
+    source = tmp_path / "外部清单.docx"
+    original.save(source)
+    preview = read_document(source)
+    assert preview["title"] == source.stem
+    assert preview["data"]["blocks"] == [
+        {"style": "heading", "text": "清单"},
+        {"style": "paragraph", "text": "纸张\t10"},
+        {"style": "paragraph", "text": "结束"},
+    ]
+
+
+def test_multipage_pdf_reads_every_page_in_order(tmp_path):
+    pytest.importorskip("reportlab")
+    pypdf = pytest.importorskip("pypdf")
+    blocks = [{"style": "paragraph", "text": f"第 {i} 段 & 第一季度收支。"} for i in range(1, 101)]
+    path = save_new({"kind": "pdf", "title": "多页文本", "data": {"blocks": blocks}},
+                    tmp_path / "多页.pdf")
+    assert len(pypdf.PdfReader(path).pages) >= 2
+    assert read_document(path)["data"]["blocks"] == blocks

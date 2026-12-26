@@ -286,6 +286,7 @@ with tempfile.TemporaryDirectory(prefix="papyrus-samples-") as root:
         return GLib.SOURCE_REMOVE
 
     Gtk.FileChooserNative.new = lambda *_: OpenDialog()
+    ui.popup = lambda parent, title, detail, question=False: answers.append(f"{title} {detail}")
     try:
         for response in (Gtk.ResponseType.CANCEL, Gtk.ResponseType.ACCEPT):
             assert len(lib.list()) == count
@@ -298,7 +299,7 @@ with tempfile.TemporaryDirectory(prefix="papyrus-samples-") as root:
         assert w.record["data"] == xlsx["data"] and not w.attach.get_active()
         assert exported.read_bytes() == before
     finally:
-        Gtk.FileChooserNative.new = original_new
+        Gtk.FileChooserNative.new, ui.popup = original_new, original_popup
     report.append("Excel 导入预览取消后不写入，确认后只新建本地草稿，原文件不变")
     w.destroy()
     pump()

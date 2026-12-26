@@ -34,6 +34,8 @@ def _docx(stream):
             blocks.append({"style": style, "text": text})
         elif item.tag == qn("w:tbl"):
             for row in Table(item, document).rows:
+                if len(blocks) >= 300:
+                    raise WorkbenchError("正文超过 300 段，请拆分后再导入。")
                 blocks.append({"style": "paragraph", "text": "\t".join(c.text for c in row.cells)})
         if len(blocks) > 300:
             raise WorkbenchError("正文超过 300 段，请拆分后再导入。")
@@ -138,6 +140,8 @@ def _pdf(stream):
             raise WorkbenchError("PDF 正文过长，请先拆分。")
         for line in text.splitlines():
             if line.strip():
+                if len(blocks) >= 301:
+                    raise WorkbenchError("PDF 正文超过 300 段，请拆分后再导入。")
                 blocks.append({"style": "paragraph", "text": line})
     if not blocks:
         raise WorkbenchError("PDF 没有可提取的文字，暂不支持扫描件识别。")
@@ -170,7 +174,7 @@ def read_document(path):
                     raise WorkbenchError("暂不支持带宏或加密的文档。")
             stream.seek(0)
         title, data = {"docx": _docx, "xlsx": _xlsx, "pptx": _pptx, "pdf": _pdf}[kind](stream)
-        title = " ".join((title or path.stem).split()) or "导入文档"
+        title = " ".join((title or path.stem).splitlines()).strip() or "导入文档"
         title, data = normalize(kind, title[:TITLE], data)
         return {"kind": kind, "title": title, "data": data}
     except WorkbenchError:
