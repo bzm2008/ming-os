@@ -67,6 +67,7 @@ class Inventory:
     boundaries: frozenset
     offline: int = 0
     invalid: bool = False
+    personal: tuple = ()
 
     @property
     def eligible(self):
@@ -205,6 +206,100 @@ def inspect_root(path, mountpoint, table, uuid=None):
     return Root(path, info.st_dev, info.st_ino, total, available, bool(fast), fast is not None)
 
 
+def _preferences(home):
+    return home / ".config/ming-os/personal-storage.json"
+
+
+def personal_roots(home):
+    """Only store filesystem UUIDs and direct child names, never mount paths."""
+    try:
+        data = json.loads(_preferences(home).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return ()
+    if not isinstance(data, dict) or len(data) > 16:
+        raise ValueError("个人空间配置无效。")
+    for uuid, name in data.items():
+        if (not UUID.fullmatch(uuid) or not isinstance(name, str) or not name
+                or name.startswith(".") or "/" in name or not name.isprintable()):
+            raise ValueError("个人空间名称或设备编号无效。")
+    return tuple(data.items())
+
+
+def _write_preferences(home, entries):
+    path = _preferences(home)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         delete=False) as stream:
+            temp = Path(stream.name)
+            json.dump(entries, stream, ensure_ascii=False)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+    finally:
+        if temp is not None and temp.exists():
+            temp.unlink()
+
+
+def _mounted_data(table):
+    import pwd
+    name = pwd.getpwuid(os.getuid()).pw_name
+    parents = {Path("/mnt"), Path("/mnt/ming-storage"),
+               Path("/media") / name, Path("/run/media") / name}
+    numbers = {}
+    for point, (number, source, kind, options) in table.items():
+        if (point.parent in parents and source == "/" and kind in ("ext4", "xfs")
+                and "rw" in options and fixed_disk(number) is not None):
+            numbers.setdefault(number, []).append(point)
+    if not numbers:
+        return {}
+    result = {}
+    for entry in Path("/dev/disk/by-uuid").iterdir():
+        if not UUID.fullmatch(entry.name):
+            continue
+        try:
+            info = entry.stat()
+        except OSError:
+            continue
+        number = "%d:%d" % (os.major(info.st_rdev), os.minor(info.st_rdev))
+        if stat.S_ISBLK(info.st_mode) and len(numbers.get(number, ())) == 1:
+            result[entry.name] = numbers[number][0]
+    return result
+
+
+def join_folder(home, path):
+    """Opt in an existing private data directory. Never mount or create it."""
+    if (not path or not path.is_absolute() or path.name.startswith(".")
+            or not path.name.isprintable() or path.resolve(strict=True) != path):
+        raise ValueError("请选择已挂载内置盘上的普通文件夹。")
+    table = mounts()
+    uuid = next((u for u, point in _mounted_data(table).items() if path.parent == point), None)
+    if not uuid:
+        raise ValueError("请在已挂载内置数据盘的根目录选择自己的文件夹。支持 ext4 和 XFS。")
+    root = inspect_root(path, path.parent, table, uuid)
+    if path.stat().st_mode & 0o077:
+        raise ValueError("请选择仅自己有权访问的个人文件夹。")
+    inventory = discover(home)
+    if inventory.invalid or inventory.offline:
+        raise ValueError("请先处理离线空间或无效配置。")
+    if any(r.device == root.device for r in inventory.roots):
+        raise ValueError("该数据盘已经加入。")
+    entries = dict(personal_roots(home))
+    if len(entries) >= 16:
+        raise ValueError("已达到个人空间数量上限。")
+    entries[uuid] = path.name
+    _write_preferences(home, entries)
+
+
+def leave_folder(home, uuid, expected):
+    entries = dict(personal_roots(home))
+    if entries.get(uuid) != expected or uuid not in entries:
+        raise ValueError("空间配置已改变，请刷新后重试。")
+    del entries[uuid]
+    _write_preferences(home, entries)
+
+
 def discover(home, config=Path("/etc/ming-os/storage27.json")):
     try:
         table = mounts()
@@ -238,7 +333,23 @@ def discover(home, config=Path("/etc/ming-os/storage27.json")):
                 roots.append(root)
         except (OSError, RuntimeError, ValueError, KeyError):
             offline += 1
-    return Inventory(tuple(roots), frozenset(table), offline, invalid)
+    personal = ()
+    try:
+        personal = personal_roots(home)
+        points = _mounted_data(table) if personal else {}
+    except (OSError, ValueError, RuntimeError):
+        points, invalid = {}, True
+    for uuid, name in personal:
+        try:
+            point = points[uuid]
+            path = point / name
+            root = inspect_root(path, point, table, uuid)
+            if path.stat().st_mode & 0o077 or any(r.device == root.device for r in roots):
+                raise ValueError("目录权限或设备已改变")
+            roots.append(root)
+        except (KeyError, ValueError, RuntimeError, OSError):
+            offline += 1
+    return Inventory(tuple(roots), frozenset(table), offline, invalid, personal)
 
 
 def local_path(uri):

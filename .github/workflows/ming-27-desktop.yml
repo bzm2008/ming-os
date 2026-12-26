@@ -99,7 +99,7 @@ jobs:
             TMPDIR=/home/mingci/tmp MING_UI_EVIDENCE_DIR=/home/mingci/evidence \
             GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none PYTHONDONTWRITEBYTECODE=1 \
             xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- python3 -m pytest -q -rs -p no:cacheprovider \
-             tests/test_ming_store_core.py tests/test_ming_store_control.py tests/test_device_control.py tests/test_package_installer.py tests/test_settings_radio_audio.py tests/test_local_deb_ui27.py tests/test_desktop27_audit.py tests/test_settings_branding.py tests/test_storage27.py tests/test_ming_files.py
+             tests/test_ming_store_core.py tests/test_ming_store_control.py tests/test_device_control.py tests/test_package_installer.py tests/test_settings_radio_audio.py tests/test_local_deb_ui27.py tests/test_desktop27_audit.py tests/test_settings_branding.py tests/test_storage27.py tests/test_storage27_personal.py tests/test_ming_files.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -160,6 +160,12 @@ jobs:
             MING_RECORDER_TEST_GTK=1 MING_RECORDER_SHOTS=/home/mingtest/shots/recorder GTK_A11Y=none \
             GSK_RENDERER=cairo XDG_SESSION_TYPE=x11 dbus-run-session -- xvfb-run -a -s '-screen 0 1024x768x24' \
             python3 -B -m pytest -q -rs -p no:cacheprovider tests/test_ming_recorder_ui.py
+      - name: Audio device and Office round trips
+        if: always()
+        run: |
+          runuser -u mingtest -- env HOME=/home/mingtest PYTHONPATH=apps/papyrus:/tmp/vendor \
+            python3 -B -m pytest -v -rs -p no:cacheprovider tests/test_papyrus_roundtrip.py \
+              tests/test_ming_recorder_capture.py tests/test_ming_recorder_profiles.py tests/test_ming_recorder_backend.py
       - name: Five minute synthetic recorder with audio and pause checks
         if: always()
         run: |

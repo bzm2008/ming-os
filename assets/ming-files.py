@@ -1063,19 +1063,98 @@ if GTK_AVAILABLE:
             return card
 
         def _manage_space(self, snapshot):
-            text = ["选择“复制到我的存储”可将普通文件复制到已加入的数据空间。"
-                    "每个空间至少保留 5% 或 256 MiB，取较大值。"]
-            for index, root in enumerate(snapshot.inventory.eligible, 1):
-                text.append("数据空间 %d　可分配 %s" % (index, GLib.format_size(root.budget)))
-            if not snapshot.inventory.eligible:
-                text.append("当前没有可自动分配的空间。仍可进入主文件夹手动保存。")
+            inv = snapshot.inventory
+            text = ["复制到“我的存储”时，小文件优先使用固态盘，512 MiB 及以上优先选择剩余空间充足的磁盘。每个空间至少保留 5% 或 256 MiB。"]
+            for root in inv.eligible:
+                text.append("%s  ·  %s  ·  可分配 %s" % (root.path.name, "SSD" if root.fast else "HDD",
+                                                         GLib.format_size(root.budget)))
+            if not inv.eligible:
+                text.append("当前没有可自动分配的空间，可使用主文件夹。")
+            if inv.offline or inv.invalid:
+                text.append("存在离线空间或配置异常，自动分配已暂停。")
             dialog = Adw.MessageDialog(transient_for=self, heading="管理空间", body="\n\n".join(text))
             dialog.add_response("close", "关闭")
-            dialog.add_response("large", "查看大文件（≥ 100 MiB）")
+            dialog.add_response("large", "大文件")
+            dialog.add_response("join", "加入文件夹")
+            dialog.set_response_enabled("join", not inv.invalid and not inv.offline)
+            if inv.personal:
+                dialog.add_response("remove", "移除空间")
             dialog.set_close_response("close")
-            dialog.connect("response", lambda _, response: self.navigate(STORAGE.LARGE)
-                           if response == "large" else None)
+
+            def selected(_dialog, key):
+                if key == "large":
+                    self.navigate(STORAGE.LARGE)
+                elif key == "join":
+                    self._choose_storage()
+                elif key == "remove":
+                    self._choose_remove(inv.personal)
+            dialog.connect("response", selected)
             dialog.present()
+
+        def _choose_storage(self):
+            chooser = Gtk.FileChooserNative(
+                title="选择内置数据盘根目录中仅自己可访问的文件夹（ext4 / XFS）",
+                transient_for=self, action=Gtk.FileChooserAction.SELECT_FOLDER,
+                accept_label="选择", cancel_label="取消")
+
+            def selected(dialog, response):
+                file = dialog.get_file() if response == Gtk.ResponseType.ACCEPT else None
+                dialog.destroy()
+                if not file:
+                    return
+                if not file.get_path():
+                    self.toast("请选择本地内置数据盘上的文件夹。")
+                    return
+                path = Path(file.get_path())
+                self._confirm_storage("加入我的存储", str(path) +
+                    "\n\n此文件夹会加入搜索和自动分配。不会移动现有文件或修改磁盘分区。"
+                    "外接设备、系统盘和只读空间不支持加入。",
+                    lambda: STORAGE.join_folder(Path.home(), path))
+
+            chooser.connect("response", selected)
+            chooser.show()
+
+        def _choose_remove(self, personal):
+            dialog = Adw.MessageDialog(transient_for=self, heading="选择要移除的空间",
+                                       body="仅停止在我的存储中使用该目录，保留所有文件。")
+            choices = Gtk.DropDown.new_from_strings(
+                [name + "  ·  " + uuid[-8:] for uuid, name in personal])
+            dialog.set_extra_child(choices)
+            dialog.add_response("cancel", "取消")
+            dialog.add_response("remove", "移除")
+            dialog.set_close_response("cancel")
+            dialog.set_default_response("cancel")
+
+            def response(_dialog, key):
+                index = choices.get_selected()
+                if key == "remove" and index < len(personal):
+                    self._change_storage(lambda: STORAGE.leave_folder(Path.home(), *personal[index]))
+            dialog.connect("response", response)
+            dialog.present()
+
+        def _confirm_storage(self, title, message, operation):
+            dialog = Adw.MessageDialog(transient_for=self, heading=title, body=message)
+            dialog.add_response("cancel", "取消")
+            dialog.add_response("join", "确认加入")
+            dialog.set_close_response("cancel")
+            dialog.set_default_response("cancel")
+            dialog.connect("response", lambda _, key: self._change_storage(operation) if key == "join" else None)
+            dialog.present()
+
+        def _change_storage(self, operation):
+            def done(message):
+                self.toast(message)
+                self.reload()
+                return False
+
+            def worker():
+                try:
+                    operation()
+                    message = "已更新我的存储，原文件保留在原处。"
+                except (ValueError, OSError, RuntimeError) as exc:
+                    message = str(exc)
+                GLib.idle_add(done, message)
+            threading.Thread(target=worker, daemon=True).start()
 
         def _refresh_summary(self):
             location = self.model.breadcrumbs()
