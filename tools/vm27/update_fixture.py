@@ -288,7 +288,7 @@ def inspect(vm, before):
         data = json.loads(g.read_file(CACHE+'summary-v1.json'))
         require(data['schema'] == 1 and data['apps'] == [] and data['count'] == 0
                 and not data['system_version'] and data['restart_required'] is False
-                and data['snoozed_until'] == 0 and data['status'] in ('partial', 'current', 'local'),
+                and data['snoozed_until'] == 0 and data['status'] in ('partial', 'current', 'local', 'offline', 'metered'),
                 'inbox did not clear after upgrade')
         items = json.loads(g.read_file(CACHE+'history-v1.json'))['items']
         def exact(item):

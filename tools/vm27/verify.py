@@ -201,7 +201,42 @@ def verify_extras(base,receipt,iso):
         transactions.append(row)
     for name in ("old-finished","old-session","recovered-preview","upgrade-login","upgrade-desktop"):
         picture(old,name)
-    return {"usb":details,"network":download,"legacy":transactions}
+    require(read(old/"persisted.json")==transactions[-1], "rollback or unconfirmed second boot")
+    check_boot(old,"confirmed-return","uefi",4096)
+    picture(old,"confirmed-desktop")
+    stages=read(old/"readiness.json")
+    require(any(r["transaction"]=="confirmed" and all(r[k] for k in ("display_manager","listed",
+                "session","wm","shell","files","network_manager","migrated")) for r in stages),
+            "missing desktop health confirmation")
+    result={"usb":details,"network":download,"legacy":transactions}
+    for directory,filename in (("wifi","wifi-proof.json"),("application","update-proof.json")):
+        path=base/directory
+        if not path.is_dir():
+            continue
+        require(read(path/"build.json")==receipt,directory+" digest")
+        proof=read(path/filename)
+        require((path/"passed.txt").is_file(),directory+" incomplete")
+        if directory=="wifi":
+            check_boot(path,"wifi-local","bios",4096)
+            require(proof["build_id"]==receipt["build_id"] and proof["qemu_nic"]=="none" and
+                    proof["events"]==["password_prompt_presented","connect_started","connected"] and
+                    proof["security"]=="WPA2" and proof["driver"]=="mac80211_hwsim" and
+                    proof["radios"]==2 and proof["ap_authorized"] and proof["station_associated"]
+                    and proof["nm_state"]==100 and proof["prompt_visible"] and proof["connected_label"],
+                    "Wi-Fi readback")
+            picture(path,"wifi-prompt")
+        else:
+            check_boot(path,"update-check","bios",4096,network="restricted")
+            before=proof["before"]
+            after=proof["after"]
+            require(proof["source"]=="signed-local-file" and before["build_id"]==receipt["build_id"]
+                    and before["installed"]=="0.1.0" and after["installed"]==before["candidate"]=="0.1.0+lab1"
+                    and before["package"]=="ming-checksum" and after["apt_transaction"] and
+                    after["history"]=="ok" and proof["badge_cleared"] and not after["restart_required"]
+                    and after["count"]==0,"application readback")
+            picture(path,"update-popover")
+        result[directory]=proof
+    return result
 
 
 if __name__=="__main__":

@@ -460,7 +460,8 @@ def exercise(vm,iso,cycles):
     vm.call('screendump',filename=str(p))
     summary=subprocess.check_output(['tesseract',str(p),'stdout','-l','chi_sim+eng','--psm','11'],
                                      stderr=subprocess.DEVNULL,universal_newlines=True,timeout=15)
-    if not re.search('Erase disk|安装引导|以下操作|安装到|创建分区|/dev/vda[123]',summary,re.I):
+    summary=re.sub(r'\s+','',summary)
+    if not re.search('Erasedisk|清空磁盘|上的全部数据|无法撤销|安装引导|以下操作|安装到|创建分区|/dev/vda[123]',summary,re.I):
         raise RuntimeError('summary not reached; review the unfilled form')
     vm.capture('summary')
     if not re.search(r'/dev/vda',summary) or '48' not in disk:
