@@ -1107,7 +1107,7 @@ class MingSettings(Adw.ApplicationWindow):
         self.nav_list.connect("row-selected", self.on_nav_selected)
         self.nav_list.set_size_request(190, -1)
         self.nav_list.set_vexpand(True)
-        nav_scroll = Gtk.ScrolledWindow(vexpand=True)
+        self.nav_scroll = nav_scroll = Gtk.ScrolledWindow(vexpand=True)
         nav_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         nav_scroll.set_child(self.nav_list)
         sidebar_box.append(nav_scroll)
@@ -1663,6 +1663,22 @@ class MingSettings(Adw.ApplicationWindow):
             self.page_index += 1
         self.history_buttons[0].set_sensitive(self.page_index > 0)
         self.history_buttons[1].set_sensitive(self.page_index + 1 < len(self.page_history))
+        # A search result or an external --page link may target a row below
+        # the fold. Wait for the restored list to be allocated, without
+        # taking focus away from the search field or changing keyboard order.
+        ticks = 0
+        def reveal(_widget, _clock):
+            nonlocal ticks
+            if listbox.get_selected_row() is not row:
+                return False
+            ticks += 1
+            if ticks == 1:
+                return True
+            if row.get_visible() and row.get_mapped():
+                area = row.get_allocation()
+                self.nav_scroll.get_vadjustment().clamp_page(area.y, area.y+area.height)
+            return False
+        listbox.add_tick_callback(reveal)
 
     def move_page(self, _button, step):
         index = self.page_index + step

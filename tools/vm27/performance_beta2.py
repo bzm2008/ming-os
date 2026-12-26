@@ -303,8 +303,9 @@ class Trial:
     def candidate(self):
         vm = self.vm
         # The classic Fcitx Pinyin highlight at the entry caret, below the
-        # preedit. The search window can be at the origin or centered.
-        boxes = [(x+42, y+94, x+268, y+160) for x, y in ((0, 0), (292, 99), (292, 137))]
+        # preedit. Include both the phonetic row and the candidates in the
+        # Commit preview layout. Require the highlight to be absent at rest.
+        boxes = [(x+42, y+94, x+268, y+188) for x, y in ((0, 0), (292, 99), (292, 137))]
 
         def highlighted(im):
             return any(color(im, box, (0, 119, 97), 2)[1] > 780 for box in boxes)

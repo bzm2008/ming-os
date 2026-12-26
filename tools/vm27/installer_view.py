@@ -11,12 +11,17 @@ from update_gui import color,ocr
 
 def location(im):
     require(im.size==(1280,800),'unknown guest display')
-    bounds,n=color(im,(865,540,1156,681),(212,229,223),tolerance=3)
-    left,top,right,bottom=bounds
-    require(3500<n<7050 and 140<=right-left<=158 and 40<=bottom-top<=51,
-            'disabled primary action not located: '+str((bounds,n)))
-    x,y=left-761,top-526
-    require(154<=x<=166 and 41<=y<=90,'uncentered installation wizard')
+    # Adwaita can blend the disabled color with the white card. Accept
+    # the two measured paint variants only at the expected button region.
+    candidates=[]
+    for shade in ((233,242,239),(212,229,223)):
+        bounds,n=color(im,(879,564,1130,666),shade,tolerance=2)
+        left,top,right,bottom=bounds
+        if 3800<n<7050 and 144<=right-left<=157 and 41<=bottom-top<=48:
+            candidates.append((right-911,bottom-570))
+    require(len(candidates)==1,'disabled primary action not located')
+    x,y=candidates[0]
+    require(149<=x<=172 and 39<=y<=92,'uncentered installation wizard')
     title=ocr(im,box((x,y),(275,48,717,131)),lang='chi_sim',mode=11,scale=2)
     require('选择安装方式' in title,'missing installation header')
     return x,y
@@ -25,7 +30,7 @@ def location(im):
 def mode(im,origin):
     # Distinguish the two actual card states, not just the active primary action.
     selected=[]
-    for y in (226,324):
+    for y in (218,316):
         _,shade=color(im,box(origin,(292,y+2,909,y+84)),(239,250,245),tolerance=2)
         _,edge=color(im,box(origin,(289,y-1,914,y+88)),(12,136,104),tolerance=6)
         selected.append(shade>15500 and edge>850)
