@@ -13,7 +13,7 @@ dir=/tmp/ming-port
 proof=$dir/proof
 install -d "$dir" "$proof" "$dir/cache/partial" "$dir/root/usr" "$dir/init/bin" "$dir/init/dev" "$dir/init/sys" "$dir/init/proc"
 printf '%s\n' "$GITHUB_SHA" >"$proof/source.txt"
-for name in lib bin sbin; do ln -s "usr/$name" "$dir/root/$name"; done
+for name in lib bin sbin lib64; do ln -s "usr/$name" "$dir/root/$name"; done
 dpkg --add-architecture "$arch"
 apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
 apt-cache search --names-only '^qemu-(system|efi)-' > "$proof/emulators.txt"
@@ -47,9 +47,31 @@ find "$dir/root" -type f -name "vmlinu*" -ls
 type -p "qemu-$cpu"
 file "$dir/root/usr/bin/busybox"
 # Boot a foreign kernel and a diagnostic initramfs before the desktop build.
-busybox=$(find "$dir/root/usr" -name busybox -type f -print -quit)
+busybox=$dir/root/usr/bin/busybox
+find "$dir/root/usr" -name busybox -type f -exec file {} \;
+if [[ "$arch" == loong64 ]]; then
+    loader=ld-linux-loongarch-lp64d.so.1
+    install -d "$dir/root/usr/lib64"
+    if [[ ! -e "$dir/root/usr/lib64/$loader" && ! -L "$dir/root/usr/lib64/$loader" ]]; then
+        test -e "$dir/root/usr/lib/$triplet/$loader"
+        ln -s "../lib/$triplet/$loader" "$dir/root/usr/lib64/$loader"
+    fi
+fi
 install -m755 "$busybox" "$dir/init/bin/busybox"
-cat >"$dir/init/init" <<'INIT'
+cat >"$dir/launcher.c" <<'C'
+#include <unistd.h>
+#include <stdio.h>
+int main(void) {
+  if (getpid() != 1) return 1;
+  puts("MING_PORT_INIT");
+  fflush(stdout);
+  execl("/bin/busybox", "busybox", "sh", "/launch", NULL);
+  perror("MING_PORT_EXEC");
+  return 1;
+}
+C
+"$triplet-gcc" --sysroot="$dir/root" -static -O2 "$dir/launcher.c" -o "$dir/init/init"
+cat >"$dir/init/launch" <<'INIT'
 #!/bin/busybox sh
 set -eu
 BB=/bin/busybox
@@ -62,7 +84,7 @@ echo MING_PORT_DONE
 "$BB" sleep 1
 "$BB" poweroff -f
 INIT
-chmod 755 "$dir/init/init"
+chmod 755 "$dir/init/launch"
 (cd "$dir/init"; find . -print0 | cpio --null -o -H newc -R 0:0 |gzip -1 > "$dir/test.img")
 mapfile -t kernels < <(find "$dir/root" -type f -name "vmlinu*" -size +2M)
 [[ ${#kernels[@]} == 1 ]]
