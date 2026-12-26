@@ -2,7 +2,7 @@ name: Ming 27 source lab
 on:
   push:
     branches: [codex/ming-os-27-dev]
-    paths: ['tools/beta27/distribution.py', '.github/workflows/ming-27-distribution.yml', 'apps/ming-mirrors/mirrors.py']
+    paths: ['tools/iso27/package-check', 'tools/beta27/distribution.py', '.github/workflows/ming-27-distribution.yml', 'apps/ming-mirrors/mirrors.py']
   workflow_dispatch:
 permissions:
   contents: read

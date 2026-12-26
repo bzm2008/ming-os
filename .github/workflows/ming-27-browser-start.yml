@@ -2,7 +2,7 @@ name: Ming 27 browser startup
 on:
   push:
     branches: [codex/ming-os-27-dev]
-    paths: ['apps/ming-browser/**', 'tools/beta27/browser-start/**', '.github/workflows/ming-27-browser-start.yml']
+    paths: ['tools/iso27/package-check', 'apps/ming-browser/**', 'tools/beta27/browser-start/**', '.github/workflows/ming-27-browser-start.yml']
 permissions:
   contents: read
 jobs:
