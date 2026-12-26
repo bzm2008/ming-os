@@ -4,6 +4,17 @@ set -eu
 [ "$(id -u)" = 1000 ] && [ -n "$DBUS_SESSION_BUS_ADDRESS" ] || exit 2
 grep -qw ming.qemu_preview=1 /proc/cmdline
 echo "MING_GUEST_UID=$(id -u)"
+grep -Eq '^NoNewPrivs:[[:space:]]+1$' /proc/self/status
+if grep -qw ming.qemu_qa=1 /proc/cmdline; then
+    # Verify a real authorized connection, then require one without the
+    # ephemeral cookie to fail. Never print or archive the cookie.
+    xprop -root >/dev/null
+    if XAUTHORITY=/dev/null xprop -root >/dev/null 2>&1; then
+        echo MING_GUEST_FAILURE=xauthority
+        exit 4
+    fi
+    echo MING_GUEST_XAUTH=cookie-required
+fi
 mkdir -p "$XDG_RUNTIME_DIR/ming" "$HOME/Desktop" "$HOME/Documents" "$HOME/Downloads" "$HOME/Pictures"
 ming-wm &
 wm=$!

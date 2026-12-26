@@ -126,6 +126,7 @@ Type=Application
 Name=我的存储
 Exec=/usr/local/bin/ming-files %U
 Icon=system-file-manager
+StartupWMClass=ming-files.py
 Terminal=false
 Categories=System;FileManager;
 MimeType=inode/directory;
@@ -145,6 +146,16 @@ find "$root" -type f -perm /6000 -exec chmod a-s {} +
 glib-compile-schemas "$root/usr/share/glib-2.0/schemas"
 update-mime-database "$root/usr/share/mime"
 mksquashfs "$root" "$vm/desktop.squashfs" -comp gzip -noappend -no-progress -all-root -processors 3 -no-xattrs
+# Inspect the final filesystem itself. The session, machine identity and
+# authorization cookie must only come into existence in the RAM overlay.
+unsquashfs -ls "$vm/desktop.squashfs" > "$live/contents"
+grep -qx 'squashfs-root/usr/bin/ming-wm' "$live/contents"
+grep -qx 'squashfs-root/usr/local/bin/ming-files' "$live/contents"
+if grep -Eq '^squashfs-root/(home/.+|root/\.(ssh|gnupg|codex|config|cache)(/|$)|etc/(ssh/ssh_host_.+_key|ssl/private/.+)|usr/lib/firmware/.+)|/\.Xauthority$' "$live/contents"; then
+    echo 'Unexpected credentials, profile or firmware in the guest filesystem' >&2
+    exit 1
+fi
+printf '%s\n' 'SquashFS checked for user profiles, Xauthority, host keys and bundled firmware.' >"$proof/guest-inventory.txt"
 sed "s/^arch=TARGET$/arch=$arch/" "$ports/guest-run" >"$vm/run"
 chmod 755 "$vm/run"
 (cd "$vm"; sha256sum kernel initramfs.gz desktop.squashfs run) >"$proof/guest-images.sha256"
@@ -156,8 +167,76 @@ runuser -u mingport -- env -i PATH=/usr/bin:/bin HOME=/home/mingport LC_ALL=C.UT
     GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted GITHUB_SHA="$GITHUB_SHA" \
     python3 "$ports/guest-qa.py" "$vm"
 (cd "$vm"; sha256sum -c "$proof/guest-images.sha256")
+case "$arch" in
+    loong64) dependencies="qemu-system-misc qemu-efi-loongarch64 qemu-system-gui" ;;
+    arm64) dependencies="qemu-system-arm qemu-efi-aarch64 qemu-system-gui" ;;
+esac
+cat >"$vm/README.txt" <<EOF
+Ming OS 27.0.0 Beta 2 · $arch · 离线桌面技术预览
+==================================================
+
+此包仅用于 QEMU virt 模拟器。请勿写入磁盘、U 盘或真实主板。
+体验范围为 Ming 窗口管理器、桌面和文件管理器。请勿用于生产环境或保存重要资料。
+
+启动前
+------
+请先用可信发布渠道提供的 SHA-256 核对外层压缩包，再解包至独立目录。
+在本目录执行以下命令核对四个运行文件。四项均通过后再启动。
+
+    tail -n 4 README.txt | sha256sum -c -
+
+macOS 可使用 tail -n 4 README.txt | shasum -a 256 -c -
+
+包内校验清单用于发现文件损坏，无法单独验证下载来源。
+需要带图形界面的宿主机、qemu-system-$cpu 和匹配的 EDK II 固件。
+模拟器使用 TCG、2 个虚拟处理器和 3072 MiB 内存。Debian $suite 对应的软件包为
+
+    $dependencies
+
+在 Linux 上使用 GTK 窗口。启动脚本在 macOS 上选择 Cocoa，但未在 macOS 上验收。
+外部固件未随包提供。默认位置为
+
+    ${inputs[1]}
+
+运行和退出
+----------
+使用普通用户在解包目录运行下列命令，无需 sudo。
+
+    ./run
+
+若已安装的固件位于其他位置，可指定匹配本架构的固件文件。
+
+    MING_QEMU_BIOS=/path/to/firmware.fd ./run
+
+首次进入桌面可能需要几分钟。点击左上角“我的存储”查看中文文件首页。
+Alt+F4 关闭应用。退出预览请关闭 QEMU 窗口，所有临时更改都会丢失。
+该会话未启用完整电源管理、登录服务、系统安装器和在线更新，部分菜单不可用。
+
+隔离与平台范围
+--------------
+启动脚本只提供一个只读虚拟系统盘，关闭虚拟网络，不挂载宿主目录。
+桌面以临时普通用户 ming（UID 1000）直接启动，文件改动保存在内存。
+请勿输入真实账户、密钥或其他敏感资料。此预览不提供持久化或设备安装功能。
+测试使用无头 QEMU、虚拟键鼠和 1280 × 800 显示。尚未验证真实处理器、
+主板固件、显卡、外设、安装、升级、硬件关机或宿主图形前端兼容性。
+
+构建和许可
+----------
+源代码提交  $GITHUB_SHA
+目标内核    $kernel
+测试环境    $(head -n1 "$proof/guest-emulator.txt")
+具体测试包括启动、中文字体、X11 授权、鼠标打开文件首页、键盘关闭和模拟器退出。
+系统内 /usr/share/doc/ming-port/ 保存项目许可证和 Debian 软件包版本清单。
+第三方版权和许可证保留在 /usr/share/doc/ 及应用的资源目录中。
+
+运行文件 SHA-256
+----------------
+EOF
+cat "$proof/guest-images.sha256" >>"$vm/README.txt"
+(cd "$vm"; tail -n 4 README.txt | sha256sum -c -)
+cp "$vm/README.txt" "$proof/guest-README.txt"
 mkdir "$dir/export"
 tar -C "$dir" --owner=0 --group=0 -cf "$dir/export/$name.tar" \
-    "$name/kernel" "$name/initramfs.gz" "$name/desktop.squashfs" "$name/run"
+    "$name/kernel" "$name/initramfs.gz" "$name/desktop.squashfs" "$name/run" "$name/README.txt"
 (cd "$dir/export"; sha256sum "$name.tar") >"$proof/guest-export.sha256"
 printf '%s\n' 'Diskless QEMU TCG desktop, Files click, Chinese OCR and keyboard close passed.' >"$proof/guest-passed.txt"

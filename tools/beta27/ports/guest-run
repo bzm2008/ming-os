@@ -20,7 +20,15 @@ fi
 for f in kernel initramfs.gz desktop.squashfs; do [ -f "$f" ] && [ ! -L "$f" ] || exit 3; done
 cmdline="rdinit=/init console=$tty,115200 panic=3 quiet ming.qemu_preview=1"
 case "$#:${1:-}" in
-    0:) set -- -serial stdio ;;
+    0:)
+        # Explicit local windows only. Do not fall back to a VNC listener
+        # on a host where QEMU lacks a graphical frontend.
+        case "$(uname -s)" in
+            Darwin) display=cocoa ;;
+            *) display=gtk ;;
+        esac
+        export GSETTINGS_BACKEND=memory
+        set -- -display "$display" -serial stdio ;;
     1:--qa)
         [ -f /.dockerenv ] && [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] || exit 4
         cmdline="$cmdline ming.qemu_qa=1"
