@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "若蘅",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "description": "若蘅浏览器内置助手，可在你授权时读页面、搜索和改写。",
   "browser_specific_settings": {
     "gecko": {

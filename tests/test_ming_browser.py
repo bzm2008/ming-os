@@ -146,6 +146,8 @@ def test_xpi_is_reproducible_and_rejects_wrong_id(tmp_path, browser_source):
         assert archive.testzip() is None
         assert archive.read("sidebar/sidebar.js") == sidebar.read_bytes()
         assert "sidebar/citation.js" in archive.namelist()
+        assert "sidebar/playback.js" in archive.namelist()
+        assert "content_scripts/playback.js" in archive.namelist()
     manifest = browser_source / "extension/manifest.json"
     manifest.write_text(manifest.read_text(encoding="utf-8").replace("ming-browser@ming-os", "wrong@example.org"),
                         encoding="utf-8")
@@ -202,6 +204,17 @@ def test_browser_install_layout_and_policy(tmp_path, browser_source, install_mod
     assert (root / "usr/share/icons/hicolor/scalable/apps/ming-browser.svg").is_file()
     assert os.access(root / "usr/bin/ming-browserctl", os.X_OK)
     if install_mode != "standalone":
+        defaults = policies["Preferences"]
+        for key, value in {
+            "media.ffmpeg.enabled": True,
+            "media.mediasource.enabled": True,
+            "media.mediasource.mp4.enabled": True,
+            "dom.ipc.processPrelaunch.fission.number": 1,
+            "network.prefetch-next": False,
+            "browser.newtab.preload": False,
+        }.items():
+            assert defaults[key] == {"Value": value, "Status": "default"}
+        assert not any(key.startswith(("media.autoplay.", "media.eme.", "security.sandbox.")) for key in defaults)
         assert policies["3rdparty"]["Extensions"][extension_id]["showRuohengOnFirstInstall"] is True
         assert policies["Homepage"] == {"Locked": False, "StartPage": "homepage",
                                         "URL": "file:///usr/share/ming-os/homepage/index.html"}

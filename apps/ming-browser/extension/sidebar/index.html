@@ -6,6 +6,7 @@
   <title>若蘅</title>
   <link rel="stylesheet" href="sidebar.css">
   <script defer src="sidebar.js"></script>
+  <script defer src="playback.js"></script>
   <script defer src="citation.js"></script>
   <script defer src="assistant-search.js"></script>
 </head>
@@ -31,6 +32,15 @@
       <button type="button" data-question="请列出这篇网页提出的主要观点、给出的证据，以及仍需另外查证的说法。"><span class="tile-icon honey" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5M8.5 10.5l1.5 1.5 2.5-3"/></svg></span><span>核对依据</span></button>
     </div>
   </section>
+  <details class="search-assist">
+    <summary>直播与视频播放诊断</summary>
+    <p>仅在本机检查当前页主画面，不读取视频地址，不发送给 AI。</p>
+    <div class="actions">
+      <button id="playback-check" type="button">检查播放状态</button>
+      <button id="playback-controls" type="button" hidden>显示原生播放控件</button>
+    </div>
+    <p id="playback-status" role="status" aria-atomic="true"></p>
+  </details>
   <section class="card citation-card" aria-labelledby="citation-title">
     <div class="section-heading"><h2 id="citation-title">跨应用网页摘录</h2><span class="local-pill">仅本地</span></div>
     <p>保留选区和来源，交给铭荼或 Papyrus。</p>

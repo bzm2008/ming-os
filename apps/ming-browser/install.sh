@@ -98,6 +98,16 @@ extensions = {
     "ming-browser@ming-os": {"installation_mode": "allowed", "updates_disabled": True},
 }
 if mode == "image":
+    # Defaults only. Keep acceleration decisions with Firefox and the driver.
+    for key, value in {
+        "media.ffmpeg.enabled": True,
+        "media.mediasource.enabled": True,
+        "media.mediasource.mp4.enabled": True,
+        "dom.ipc.processPrelaunch.fission.number": 1,
+        "network.prefetch-next": False,
+        "browser.newtab.preload": False,
+    }.items():
+        policies["Preferences"][key] = {"Value": value, "Status": "default"}
     policies.setdefault("3rdparty", {}).setdefault("Extensions", {})["ming-browser@ming-os"] = {
         "showRuohengOnFirstInstall": True,
     }
