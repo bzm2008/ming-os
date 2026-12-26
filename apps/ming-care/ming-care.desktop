@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=铭卫 · 电脑管家
+GenericName=电脑管家
+Comment=电脑体检、缓存清理、文件扫描与安全设置
+Exec=/usr/local/bin/ming-care
+Icon=/usr/local/lib/ming-os/ming-care/ming-care.svg
+Categories=System;Utility;
+Keywords=体检;安全;缓存;清理;病毒;扫描;驱动;启动项;
+Terminal=false
+StartupWMClass=ming-care

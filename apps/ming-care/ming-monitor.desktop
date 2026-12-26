@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=铭察 · 任务管理器
+GenericName=任务管理器
+Comment=查看应用窗口、进程与资源占用
+Exec=/usr/local/bin/ming-monitor
+Icon=/usr/local/lib/ming-os/ming-care/ming-monitor.svg
+Categories=System;Monitor;
+Keywords=任务;卡死;无响应;内存;进程;CPU;
+Terminal=false
+StartupWMClass=ming-monitor

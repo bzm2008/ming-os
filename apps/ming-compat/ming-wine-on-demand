@@ -1,0 +1,8 @@
+#!/bin/bash
+set -Eeuo pipefail
+[[ $# == 0 && $EUID == 0 && ! -d /run/live/medium ]]
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive
+cd /
+apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=2 update
+apt-get -y --no-remove --no-install-recommends install wine wine64 fonts-wine
+command -v wine && command -v wineboot

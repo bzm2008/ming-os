@@ -1,0 +1,41 @@
+window.care { background:#ffffff; color:#193a34; font-family:"Noto Sans CJK SC",sans-serif; font-size:14px; }
+.care headerbar { background:#ffffff; border:none; box-shadow:none; padding:6px 15px; }
+.care headerbar .title { font-size:17px; font-weight:700; }
+.care .rail { background:#ecf6f2; padding:15px 11px 14px; }
+.care .brand { padding:4px 7px 20px; }
+.care .logo { font-size:21px; font-weight:800; }
+.care .secondary { font-size:13px; color:#57756d; }
+.care .heading { font-size:18px; font-weight:700; margin-top:7px; }
+.care .name { font-size:15px; font-weight:600; }
+.care .reading { font-size:20px; font-weight:700; font-feature-settings:"tnum"; }
+.care .number { font-feature-settings:"tnum"; }
+.care button { border:none; box-shadow:none; }
+.care button.nav { background:transparent; border-radius:11px; padding:9px 13px; color:#33524c; min-height:24px; font-size:15px; font-weight:500; }
+.care button.nav:hover { background:#deeee8; }
+.care button.nav.here { background:#cdece2; color:#006e57; font-weight:700; }
+.care .banner { background-image:linear-gradient(115deg,#def5ed,#b1e3d2); padding:0 18px 0 24px; border-radius:17px; }
+.care .banner .title { color:#133e35; font-size:24px; font-weight:800; }
+.care .banner .secondary { color:#40665c; font-size:14px; }
+.care button.primary, .care button.action, .care button.danger { padding:7px 16px; min-height:22px; border-radius:12px; font-weight:600; }
+.care button.primary { background:#08755e; color:white; }
+.care button.primary:hover { background:#06644f; }
+.care button.action { background:#e7f4ef; color:#076b56; }
+.care button.action:hover { background:#d1eee3; }
+.care button.danger { background:#fff1e9; color:#994421; }
+.care button.danger:hover { background:#ffe3d6; }
+.care button:disabled { opacity:.45; }
+.care .metric { background:#f2f8f6; padding:12px 17px; border-radius:14px; }
+.care .metric progressbar trough { background:#d9eae4; border:none; border-radius:4px; min-height:5px; margin-top:5px; }
+.care .metric progressbar progress { background:#16a384; border-radius:4px; min-height:5px; border:none; }
+.care .metric.blue progressbar progress { background:#539ec0; }
+.care .metric.gold progressbar progress { background:#dda346; }
+.care .line { padding:10px 1px; border-bottom:1px solid #e1ece8; }
+.care .symbol { background:#e6f6f0; color:#0a856b; padding:10px; border-radius:12px; }
+.care .hint { background:#edf6f3; color:#3b6057; padding:12px 15px; border-radius:12px; }
+.care .accent { color:#06775e; font-weight:600; }
+.care .warning { color:#914621; font-weight:600; }
+.care .toolbar { padding:0 24px 12px; }
+.care .gridhead { background:#f4f8f6; border-radius:9px; padding:7px 10px; color:#527269; }
+.care .tableline { border-bottom:1px solid #e3eee9; padding:6px 10px; }
+.care searchentry, .care dropdown button { background:#eff6f3; color:#183e36; border-radius:10px; }
+.care checkbutton:checked check, .care switch:checked { background:#08755e; color:white; }

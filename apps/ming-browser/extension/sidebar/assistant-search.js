@@ -9,7 +9,8 @@
   const list = id("assistant-search-results");
   const answer = id("assistant-search-answer");
   const errors = {
-    auth: "请先在系统的 Scallion 账户中登录。",
+    auth: "请先在设置 → Ming 账户登录。",
+    denied: "搜索未获准。请检查设置 → Ming 账户 → 应用与云服务中的若蘅搜索偏好及账户权限。",
     quota: "搜索额度或请求频率达到上限。",
     service_unavailable: "系统搜索服务暂不可用。可改用「在浏览器搜索」。",
     bad_request: "请输入有效的搜索词。",

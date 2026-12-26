@@ -116,7 +116,11 @@ def test_account_page_with_synthetic_service(monkeypatch, tmp_path):
         pump()
         assert window.content_stack.get_visible_child_name() == module.PAGE_ALIASES["账户"] == "Ming 账户"
         elements = list(widgets(window))
-        rows = {item.get_title(): item for item in elements if isinstance(item, module.Adw.PreferencesRow)}
+        rows = {}
+        for item in elements:
+            if isinstance(item,module.Adw.PreferencesRow):
+                # ExpanderRow contains an internal ActionRow with the same title.
+                rows.setdefault(item.get_title(),item)
         assert rows["登录状态"].get_subtitle() == "演示账户 · 服务可用"
         assert "¥14.8" in rows["订阅与共享额度"].get_subtitle()
         rows["应用与云服务"].set_expanded(True)

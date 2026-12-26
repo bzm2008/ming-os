@@ -300,8 +300,10 @@ def sca_search(query):
         payload = json.dumps({"query": query, "topic": "general", "depth": "basic"}).encode("utf-8")
         conn.request("POST", "/search", body=payload, headers={"Content-Type": "application/json"})
         resp = conn.getresponse()
-        if resp.status in (401, 403):
+        if resp.status == 401:
             raise ChatError("auth")
+        if resp.status == 403:
+            raise ChatError("denied")
         if resp.status == 429:
             raise ChatError("quota")
         if resp.status != 200:

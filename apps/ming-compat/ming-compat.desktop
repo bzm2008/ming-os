@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Windows 应用兼容助手
+Exec=/usr/local/bin/ming-compat %f
+Icon=application-x-executable
+Terminal=false
+Categories=Utility;
+MimeType=application/x-ms-dos-executable;application/x-msi;application/x-msdownload;application/vnd.microsoft.portable-executable;
