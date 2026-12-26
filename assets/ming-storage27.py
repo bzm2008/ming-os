@@ -141,6 +141,11 @@ def copy_file(source_uri, token, progress=None):
                     raise FileExistsError("已有同名文件，请改名或另选位置。") from None
             finally:
                 os.unlink(name, dir_fd=directory)
+            # The file data is already durable. Also persist the final directory entry.
+            try:
+                os.fsync(directory)
+            except OSError as exc:
+                raise ValueError("已写入文件，但无法确认目录已保存。请检查目标空间后再操作。") from exc
             return (target.path / source.name).as_uri()
         finally:
             os.close(directory)

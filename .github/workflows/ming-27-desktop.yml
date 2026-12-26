@@ -123,3 +123,49 @@ jobs:
           persist-credentials: false
       - name: Test NetworkManager settings with disposable profiles
         run: dbus-run-session -- python3 -B tools/qa/saved-networks27.py
+  apps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    container:
+      image: debian:13
+      options: --tmpfs /mnt/ming-qa:rw,size=640m,mode=1777
+    steps:
+      - name: Set up isolated application tests
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -yqq --no-install-recommends \
+            git ca-certificates python3-gi python3-gi-cairo python3-pytest python3-pil python3-mlt libmlt-data \
+            gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+            dbus-x11 xauth xvfb librsvg2-common fonts-noto-cjk firefox-esr ffmpeg nodejs scrot x11-utils \
+            python3-openpyxl python3-reportlab python3-docx python3-lxml python3-xlsxwriter python3-pptx python3-pypdf
+          useradd -m -s /bin/bash mingtest
+          install -d -o mingtest -g mingtest -m 700 /home/mingtest/runtime /home/mingtest/shots
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Cross-volume copies and offline media
+        run: runuser -u mingtest -- env GITHUB_ACTIONS=true python3 -B tools/qa/storage27-volumes.py
+      - name: Browser engine with synthetic media on loopback
+        if: always()
+        run: |
+          runuser -u mingtest -- env HOME=/home/mingtest MING_BROWSER_VIDEO_TEST=1 XDG_RUNTIME_DIR=/home/mingtest/runtime \
+            python3 -B -m pytest -q -s -p no:cacheprovider tests/test_ming_browser_playback.py
+      - name: Recorder studio in a private display
+        if: always()
+        run: |
+          runuser -u mingtest -- env HOME=/home/mingtest XDG_RUNTIME_DIR=/home/mingtest/runtime \
+            MING_RECORDER_TEST_GTK=1 MING_RECORDER_SHOTS=/home/mingtest/shots/recorder GTK_A11Y=none \
+            GSK_RENDERER=cairo XDG_SESSION_TYPE=x11 dbus-run-session -- xvfb-run -a -s '-screen 0 1024x768x24' \
+            python3 -B -m pytest -q -rs -p no:cacheprovider tests/test_ming_recorder_ui.py
+      - name: Papyrus studio in a private display
+        if: always()
+        run: |
+          runuser -u mingtest -- env HOME=/home/mingtest XDG_RUNTIME_DIR=/home/mingtest/runtime \
+            PYTHONPATH=apps/papyrus dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24' \
+            python3 -B apps/papyrus/qa/visual_audit.py /home/mingtest/shots/papyrus
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-apps
+          path: /home/mingtest/shots/
+          retention-days: 7

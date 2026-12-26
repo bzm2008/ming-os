@@ -4141,7 +4141,7 @@ class MingSettings(Adw.ApplicationWindow):
 
         scale_grp = Adw.PreferencesGroup(
             title="界面大小",
-            description="只改变文字、图标与 Dock 大小；不会改变屏幕分辨率。")
+            description="调整支持系统文字缩放的应用，不改变屏幕分辨率。")
         box.append(scale_grp)
         self.scale_options = [
             (100, "100% 标准"), (125, "125% 较大"), (150, "150% 很大"),
@@ -4150,6 +4150,8 @@ class MingSettings(Adw.ApplicationWindow):
         self.scale_choice_row = Adw.ComboRow(title="界面大小", subtitle="此选择会保留，不会被桌面修复覆盖。")
         self.scale_choice_row.set_model(Gtk.StringList.new([label for _percent, label in self.scale_options]))
         current_percent = load_scale_preference() or 100
+        if os.path.isfile("/usr/bin/ming-shell"):
+            current_percent = self.read_text_scale() or current_percent
         self.scale_choice_row.set_selected(next(
             index for index, (percent, _label) in enumerate(self.scale_options)
             if percent == current_percent))
@@ -4291,7 +4293,20 @@ class MingSettings(Adw.ApplicationWindow):
         dialog.connect("response", respond)
         dialog.present()
 
+    @staticmethod
+    def read_text_scale():
+        rc, raw, _ = run(["gsettings", "get", "org.gnome.desktop.interface",
+                          "text-scaling-factor"], timeout=3)
+        try:
+            value = float(raw) * 100
+            return None if rc else min((100, 125, 150, 175, 200),
+                                       key=lambda option: abs(option - value))
+        except ValueError:
+            return None
+
     def on_interface_scale_changed(self, row, _param):
+        if getattr(self, "_restoring_scale", False):
+            return
         selected = min(row.get_selected(), len(self.scale_options) - 1)
         self.apply_interface_scale(self.scale_options[selected][0])
 
@@ -4301,6 +4316,26 @@ class MingSettings(Adw.ApplicationWindow):
 
     def apply_interface_scale(self, percent):
         percent = min((100, 125, 150, 175, 200), key=lambda value: abs(value - int(percent)))
+        if os.path.isfile("/usr/bin/ming-shell"):
+            before = self.read_text_scale()
+            rc, _, _ = run(["gsettings", "set", "org.gnome.desktop.interface",
+                            "text-scaling-factor", "%.2f" % (percent / 100)], timeout=3)
+            actual = self.read_text_scale()
+            if rc or actual != percent:
+                fallback = actual or before or load_scale_preference() or 100
+                self._restoring_scale = True
+                try:
+                    self.scale_choice_row.set_selected(
+                        next(i for i, (v, _) in enumerate(self.scale_options) if v == fallback))
+                finally:
+                    self._restoring_scale = False
+                self.toast("未能确认文字大小，请检查桌面设置服务。", "error")
+                return
+            try:
+                save_scale_preference(percent)
+            except OSError:
+                self.toast("文字大小已更新，无法保存本地偏好。", "warning")
+            return
         size = int(round(11 * percent / 100.0))
         # 1) 系统字体
         run(["xfconf-query", "-c", "xsettings", "-p", "/Gtk/FontName", "-s", "Noto Sans CJK SC %d" % size])
@@ -5112,16 +5147,14 @@ class MingSettings(Adw.ApplicationWindow):
         box.append(diag_grp)
         bundle = Gtk.Button(label="生成诊断包")
         bundle.connect("clicked", lambda _b: self.run_helper(["ming-diagnostic-bundle"], "问题诊断"))
-        upload = Gtk.Button(label="上报问题")
+        upload = Gtk.Button(label="反馈问题")
         upload.add_css_class("suggested-action")
         upload.connect("clicked", self.confirm_diagnostic_upload)
         classic = Gtk.Button(label="切换经典轻量模式")
         classic.connect("clicked", lambda _b: self.run_helper(["ming-classic-mode"], "经典轻量模式"))
         disk_health = Gtk.Button(label="检查磁盘健康")
-        disk_health.connect(
-            "clicked",
-            lambda _b: self.run_helper(
-                self.pkexec_cmd("/usr/local/bin/ming-disk-health"), "磁盘健康检查"))
+        disk_health.connect("clicked", lambda _b: self.launch_first_available(
+            [["gnome-disks"]], "未找到磁盘工具。"))
         surface = Gtk.Button(label="安装 Surface 支持")
         surface.connect("clicked", self.on_surface_support)
         input_repair = Gtk.Button(label="修复输入法")
@@ -5131,11 +5164,13 @@ class MingSettings(Adw.ApplicationWindow):
                 self.pkexec_cmd("ming-input-repair", "--user", USER, "--json"),
                 "输入法修复"))
         diag_grp.add(self.button_row("问题诊断包", "把安装器、网络、驱动和启动日志打包到桌面。", bundle))
-        diag_grp.add(self.button_row("上报问题", "仅在你确认后上传脱敏设备和错误日志，服务器会返回报告编号。", upload))
-        diag_grp.add(self.button_row("经典轻量模式", "关闭模糊和重动画，更适合机械硬盘与老 CPU。", classic))
+        diag_grp.add(self.button_row("错误反馈", "预览报告并保存到本机。在线发送须经本人确认。", upload))
+        if shutil.which("ming-classic-mode"):
+            diag_grp.add(self.button_row("经典轻量模式", "关闭模糊和重动画，更适合机械硬盘与老 CPU。", classic))
         diag_grp.add(self.button_row("磁盘健康", "按需读取 SATA、SAS 和 NVMe 磁盘的 SMART 状态，不开启常驻监控。", disk_health))
         diag_grp.add(self.button_row("修复输入法", "备份旧 .xinputrc，恢复 Fcitx5 拼音/中州韵配置并避免 im-config 冲突。", input_repair))
-        diag_grp.add(self.button_row("Surface 支持", "仅 Surface 设备需要；会添加 linux-surface 第三方源。", surface))
+        if shutil.which("ming-surface-support"):
+            diag_grp.add(self.button_row("Surface 支持", "仅 Surface 设备需要；会添加 linux-surface 第三方源。", surface))
 
         raw_grp = Adw.PreferencesGroup(
             title="原始诊断",
@@ -5152,6 +5187,9 @@ class MingSettings(Adw.ApplicationWindow):
         return sc
 
     def confirm_diagnostic_upload(self, _button):
+        if os.path.isfile("/usr/local/bin/ming-feedback"):
+            self.launch_first_available([["/usr/local/bin/ming-feedback"]], "无法打开错误反馈中心。")
+            return
         dialog = Adw.MessageDialog(
             transient_for=self,
             heading="确认上报问题？",
@@ -5408,6 +5446,15 @@ class MingSettings(Adw.ApplicationWindow):
     # ---- 6. 一键还原系统（timeshift 回滚出厂快照） ----
     def build_restore(self):
         sc, box = self.page_scroller()
+        if not os.access("/usr/local/sbin/ming-timeshift-restore", os.X_OK):
+            group = Adw.PreferencesGroup(title="恢复与备份",
+                description="当前系统没有可用的出厂快照还原工具。重装前请先把个人文件复制到外接设备，并确认备份可读。")
+            box.append(group)
+            files = Gtk.Button(label="打开我的存储")
+            files.connect("clicked", lambda _b: self.launch_first_available(
+                [["ming-files"]], "无法打开文件管理器。"))
+            group.add(self.button_row("备份个人文件", "外接设备在文件管理器侧栏单独显示。", files))
+            return sc
         grp = Adw.PreferencesGroup(title="系统还原",
                                    description="把系统恢复到出厂初始状态。个人文件（主目录）不受影响。")
         box.append(grp)

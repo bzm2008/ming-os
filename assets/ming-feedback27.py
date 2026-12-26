@@ -48,6 +48,11 @@ ISSUES = {
     "E_DESKTOP_REFRESH_FAILED": Issue("应用商店", "软件安装", "刷新桌面入口", "桌面未显示新安装的软件"),
     "desktop": Issue("桌面与任务栏", "桌面", "使用桌面", "桌面或任务栏显示异常"),
     "power": Issue("电源与关机", "电源管理", "关闭系统", "无法正常关机"),
+    "E_POWER_SLOW": Issue("电源与关机", "电源管理", "等待重启或关机", "确认后等待超过 30 秒"),
+    "E_RECORDER_CAPTURE": Issue("铭录", "录制工作台", "开始录制", "无法开始录制"),
+    "E_RECORDER_SAVE": Issue("铭录", "录制工作台", "保存录制", "无法保存本次录制"),
+    "E_PAPYRUS_EXPORT": Issue("Papyrus", "文档工作台", "导出文档", "无法导出文档"),
+    "E_STORAGE_OFFLINE": Issue("我的存储", "文件管理器", "跨盘复制", "已加入的数据空间离线"),
     "video": Issue("浏览器与视频", "浏览器", "播放视频", "网页视频无法正常播放"),
 }
 CODES = tuple(ISSUES)

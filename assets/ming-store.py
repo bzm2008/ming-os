@@ -2678,6 +2678,12 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         threading.Thread(target=worker, name="ming-store-diagnostic", daemon=True).start()
 
     def confirm_diagnostic_upload(button):
+        if os.path.isfile("/usr/local/bin/ming-feedback"):
+            try:
+                subprocess.Popen(["/usr/local/bin/ming-feedback"], start_new_session=True)
+            except OSError:
+                add_message("无法打开错误反馈中心", "请稍后从开始菜单打开错误反馈。")
+            return
         dialog = Adw.MessageDialog.new(
             window, "上传脱敏诊断？",
             "只会在你确认后上传诊断包。上传前客户端会脱敏，服务器还会再次检查。",
@@ -2701,7 +2707,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         log_button.connect("clicked", show_logs)
         bundle_button = Gtk.Button(label="生成脱敏诊断", valign=Gtk.Align.CENTER)
         bundle_button.connect("clicked", run_diagnostic, False, False)
-        upload_button = Gtk.Button(label="上传脱敏诊断", valign=Gtk.Align.CENTER)
+        upload_button = Gtk.Button(label="反馈问题", valign=Gtk.Align.CENTER)
         upload_button.connect("clicked", confirm_diagnostic_upload)
         tools.add_suffix(log_button)
         tools.add_suffix(bundle_button)
