@@ -5,6 +5,7 @@ from pathlib import Path
 import runpy
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 
@@ -54,6 +55,33 @@ def main():
                 result['setter_rc']=rc
                 result['backend_pulse']=argv[0]=='pactl'
             return rc,text
+        stage='brightness'
+        # In addition to requiring the real VM to report no backlight, run
+        # the installed driver against an isolated stand-in with two panels.
+        def unexpected_command(_argv):
+            raise RuntimeError('no commands are allowed during the backlight simulation')
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder,'backlight')
+            panel=Path(folder,'drm/card0-eDP-1')
+            panel.mkdir(parents=True)
+            (panel/'status').write_text('connected')
+            for name,kind in [('first','firmware'),('panel','raw')]:
+                light=root/name
+                light.mkdir(parents=True)
+                (light/'brightness').write_text('50')
+                (light/'type').write_text(kind)
+                (light/'max_brightness').write_text('100')
+            (root/'panel/device').symlink_to(panel,target_is_directory=True)
+            chosen=levels27.read_control('brightness',unexpected_command,root)
+            require(chosen['device']=='panel')
+            for value in (0,25,75,100):
+                measured=levels27.write_control('brightness',value,unexpected_command,chosen['target'],fs_root=root)
+                require(measured['ok'] and measured['level']==max(5,value)
+                        and int((root/'panel/brightness').read_text())==max(5,value))
+            (panel/'status').write_text('disconnected')
+            require(not levels27.write_control('brightness',70,unexpected_command,chosen['target'],fs_root=root)['ok'])
+            require((root/'first/brightness').read_text()=='50')
+            result['simulated_backlight']=True
         stage='hda'
         for value in (0,25,75):
             state=levels27.write_control('volume',value,expected=base['target'],muted=False,runner=traced)
@@ -70,7 +98,10 @@ def main():
         with acceptance['null_pair']() as (names,choose):
             current=choose(names[0])
             target=current['target']
-            time.sleep(.7)
+            # A newly created PipeWire node has no running graph yet. Establish
+            # its format with one private monitor loop before measuring gain.
+            result['reference_peak']=acceptance['monitor_peak'](names[0])
+            time.sleep(.25)
             def measure(label,state,value=None,mute=False):
                 result['read_'+label]=state.get('level') if state.get('available') else -1
                 result['ok_'+label]=state['ok']
@@ -98,7 +129,8 @@ def main():
             blocked=levels27.write_control('volume',95,expected=target)
             result['guard']=not blocked['ok'] and blocked['level']==other['level']
             result['restored_mute']=choose(names[0])['muted']
-        result['isolated_sinks_and_signal']=bool(not issues and result['signal_75']>0
+        result['isolated_sinks_and_signal']=bool(not issues and result['signal_75']>result['signal_25']>0
+                and result['signal_mute']==0 and result['signal_0']==0
                 and result['guard'] and result['restored_mute'])
         stage='route'
         current=wait_for(lambda r:r['sink']==base['sink'])
@@ -129,6 +161,14 @@ def main():
         result['panel_high']=high['level']
         low=wait_for(lambda r:r['target']==original and 15<=r['level']<=33 and not r['muted'],35)
         result['panel_low']=low['level']
+        stage='restart'
+        subprocess.run(['systemctl','--user','restart','pipewire-pulse.service'],timeout=16,check=True)
+        new=wait_for(lambda r:r['sink']==base['sink'],24)
+        changed=levels27.write_control('volume',35,expected=new['target'],muted=False)
+        require(changed['ok'] and abs(changed['level']-35)<=1)
+        time.sleep(.3)
+        require(abs(read()['level']-35)<=1)
+        result['pulse_restart']=True
         result['passed']=(result['isolated_sinks_and_signal'] and result['backlight_missing']
                 and all(result['hda_ok_'+x] for x in ('0','25','75')))
     except Exception as exc:

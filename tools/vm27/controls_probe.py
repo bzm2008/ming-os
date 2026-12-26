@@ -84,7 +84,7 @@ def check_records(vm):
                         zone_round_trip initial_error_s received state network source_local
                         seconds final_error_s zone_unchanged last_sync_saved resume_hook failure exception
                         lines virtual_hda backlight_missing isolated_sinks_and_signal initial up down
-                        toggle_confirmed panel_high panel_low guard restored_mute setter_rc backend_pulse initial_ok'''.split()) |
+                        toggle_confirmed panel_high panel_low guard restored_mute setter_rc backend_pulse initial_ok simulated_backlight pulse_restart reference_peak'''.split()) |
                         {field+'_'+level for field in ('read','stable','signal','ok','muted','same','hda','after','hda_ok')
                          for level in ('0','25','75','mute')},'unexpected probe metadata')
                 for name,value in result.items():
