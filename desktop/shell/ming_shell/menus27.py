@@ -6,8 +6,33 @@ import time
 
 from gi.repository import Gdk, Gio, GLib, Gtk
 
-from . import dock, launcher, launcher_model, x11
-from .desktop import button, icon, map_surface
+from . import dock, dock_model, launcher, launcher_model, x11
+from .desktop import button, icon, map_surface, position
+
+
+def fade_in(widget, owner):
+    """跟随 GTK 帧时钟；焦点和点击立即生效，重复打开不会叠加计时器。"""
+    previous = getattr(widget, "_fade", None)
+    if previous:
+        widget.remove_tick_callback(previous)
+        widget._fade = None
+    if owner.reduced or not widget.get_settings().get_property("gtk-enable-animations"):
+        widget.set_opacity(1)
+        return
+    start = GLib.get_monotonic_time()
+    initial = widget.get_opacity() if previous else .35
+    widget.set_opacity(initial)
+
+    def frame(widget, clock):
+        elapsed = max(0, clock.get_frame_time() - start)
+        progress = min(1, elapsed / 150000) if not owner.reduced else 1
+        widget.set_opacity(1 - (1 - initial) * (1 - progress) ** 3)
+        if progress == 1:
+            widget._fade = None
+            return False
+        return True
+
+    widget._fade = widget.add_tick_callback(frame)
 
 
 def text(value, css="", **kwargs):
@@ -19,6 +44,19 @@ def text(value, css="", **kwargs):
 
 def column(gap=0, **kwargs):
     return Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=gap, **kwargs)
+
+
+def link_button(label, callback):
+    row = Gtk.Box(spacing=6)
+    row.append(text(label))
+    row.append(icon("chevron-right", 15))
+    return button(row, label, callback)
+
+
+def set_link(widget, label, forward):
+    widget.get_child().get_first_child().set_text(label)
+    widget.get_child().get_last_child().set_visible(forward)
+    widget.set_tooltip_text(label)
 
 
 def action(glyph, title, callback):
@@ -69,7 +107,7 @@ def present_overlay(window):
     focus_window(window)
 
 
-def bind_dismiss(window, panel, dismiss):
+def bind_dismiss(window, panel, dismiss, composing=lambda: False):
     def clicked(_gesture, _count, x, y):
         ok, rect = panel.compute_bounds(window)
         if ok and not (rect.get_x() <= x <= rect.get_x() + rect.get_width()
@@ -77,7 +115,7 @@ def bind_dismiss(window, panel, dismiss):
             dismiss()
 
     def key(_keys, code, _keycode, _mods):
-        if code == Gdk.KEY_Escape:
+        if code == Gdk.KEY_Escape and not composing():
             dismiss()
             return True
         return False
@@ -121,6 +159,30 @@ def recent_files():
     return sorted(items, reverse=True)
 
 
+SETTINGS_ROUTES = (
+    ("time", "日期与时间", ("日期", "时间", "校时", "时钟", "时区")),
+    ("levels", "声音与亮度", ("声音", "音量", "亮度", "静音", "耳机", "背光")),
+    ("network", "网络与蓝牙", ("网络", "蓝牙", "wifi", "wi-fi", "无线网络")),
+    ("display", "显示与无障碍", ("显示", "屏幕", "分辨率", "缩放", "无障碍")),
+    ("appearance", "外观与指针", ("外观", "主题", "壁纸", "指针")),
+    ("ime", "输入法", ("拼音", "rime", "候选词", "输入法设置")),
+    ("update", "系统更新", ("更新", "检查更新", "升级")),
+)
+
+
+def settings_result(entry, query):
+    needle = query.strip().casefold()
+    for page, title, aliases in SETTINGS_ROUTES:
+        if needle == title or needle in aliases:
+            if page == "ime" and os.access("/usr/local/bin/ming-ime", os.X_OK):
+                argv = ["/usr/local/bin/ming-ime"]
+            elif entry and entry.exec_argv:
+                argv = [*entry.exec_argv, "--page", page]
+            else:
+                return None
+            return launcher_model.LauncherApp(app_id="settings:" + page, name=title, exec_argv=argv)
+
+
 class StartMenu(launcher.Launcher):
     """沿用应用筛选、键盘选择、D-Bus 可见性状态和启动路径。"""
 
@@ -131,6 +193,7 @@ class StartMenu(launcher.Launcher):
         self.all_apps = False
         self.all_recent = False
         self.documents = []
+        self.preedit = self.confirming = False
 
     def _apply_tokens(self):
         # 和三段栏共用 art27/shell.css。
@@ -142,27 +205,44 @@ class StartMenu(launcher.Launcher):
         self.panel.set_halign(Gtk.Align.START)
         self.panel.set_valign(Gtk.Align.END)
         self.window.set_child(self.panel)
-        bind_dismiss(self.window, self.panel, self.hide)
+        bind_dismiss(self.window, self.panel, self.hide, lambda: self.preedit)
+        self.search_area = Gtk.Box()
+        self.search_area.set_margin_start(22)
+        self.search_area.set_margin_end(22)
+        self.search_area.set_margin_top(22)
         self.search_entry = Gtk.SearchEntry()
-        self.search_entry.set_property("placeholder-text", "搜索应用和最近文件")
+        self.search_entry.add_css_class("start-search")
+        self.search_entry.set_hexpand(True)
+        self.search_entry.set_property("placeholder-text", "搜索应用、文件和设置")
+        if self.search_entry.find_property("search-delay"):
+            self.search_entry.set_property("search-delay", 45)
+        # Gtk.SearchEntry 的 IM 上下文属于内部 Gtk.Text。预编辑文本不参与检索。
+        delegate = self.search_entry.get_delegate()
+        if delegate is not None:
+            delegate.connect("preedit-changed", self._preedit_changed)
         self.search_entry.connect("search-changed", self._on_search_changed)
         self.search_entry.connect("activate", self._activate_search)
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self._navigate)
         self.search_entry.add_controller(keys)
-        self.panel.append(self.search_entry)
+        self.search_area.append(self.search_entry)
+        self.panel.append(self.search_area)
         self.viewport = Gtk.ScrolledWindow()
-        self.viewport.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.viewport.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.AUTOMATIC)
         self.panel.append(self.viewport)
-        body = column()
+        self.body = body = column()
         body.add_css_class("start-body")
         self.viewport.set_child(body)
         self.app_heading = text("常用应用", "section", xalign=0, hexpand=True)
-        self.apps_link = Gtk.Button(label="全部应用　›")
-        self.apps_link.connect("clicked", self._toggle_apps)
-        body.append(self._header(self.app_heading, self.apps_link))
-        self.flow = Gtk.FlowBox(homogeneous=True, row_spacing=14, column_spacing=4)
+        self.apps_link = link_button("全部应用", self._toggle_apps)
+        self.search_link = link_button("智能搜索", self._search_more)
+        self.search_link.set_tooltip_text("将当前关键词传给本机智能搜索")
+        links = Gtk.Box()
+        links.append(self.apps_link)
+        links.append(self.search_link)
+        body.append(self._header(self.app_heading, links))
+        self.flow = Gtk.FlowBox(homogeneous=True, row_spacing=8, column_spacing=4)
         self.flow.set_selection_mode(Gtk.SelectionMode.NONE)
         body.append(self.flow)
         self.empty_label = text("没有匹配的应用", "muted")
@@ -170,15 +250,14 @@ class StartMenu(launcher.Launcher):
         self.recent = column()
         self.recent.add_css_class("recent27")
         body.append(self.recent)
-        self.recent_link = Gtk.Button(label="查看全部　›")
-        self.recent_link.connect("clicked", self._toggle_recent)
+        self.recent_link = link_button("查看全部", self._toggle_recent)
         self.recent.append(self._header(
             text("最近使用", "section", xalign=0, hexpand=True), self.recent_link))
         self.docs = Gtk.Grid(column_homogeneous=True, column_spacing=12, row_spacing=12)
         self.recent.append(self.docs)
-        footer = Gtk.Box(spacing=12)
+        self.footer = footer = Gtk.Box(spacing=10)
         footer.add_css_class("start-footer")
-        footer.append(icon("avatar", 35))
+        footer.append(icon("avatar", 32))
         user = text(user_name(), xalign=0, hexpand=True, ellipsize=3)
         user.set_max_width_chars(18)
         footer.append(user)
@@ -190,19 +269,33 @@ class StartMenu(launcher.Launcher):
 
     def _fit(self):
         plan = self.owner.plan
-        edge = plan.left[0] - self.owner.monitor[0]
-        width = min(566, self.owner.monitor[2] - 2 * edge)
-        bottom = plan.inset + plan.left[3] + 16
-        self.panel.set_margin_start(edge)
+        width, bottom = plan.panel_width, plan.panel_bottom
+        self.panel.set_margin_start(plan.panel_left)
         self.panel.set_margin_bottom(bottom)
         self.panel.set_size_request(width, -1)
-        height = min(466, self.owner.monitor[3] - bottom - 178)
-        self.viewport.set_min_content_height(max(104, height))
-        columns = max(2, min(5, (width - 52) // 95))
+        fixed = sum(widget.measure(Gtk.Orientation.VERTICAL, width)[1]
+                    for widget in (self.search_area, self.footer))
+        height = min(424, self.owner.monitor[3] - bottom - fixed - 22)
+        self.viewport.set_min_content_height(max(56, height))
+        columns = max(2, min(5, (width - 46) // 94))
         self.flow.set_min_children_per_line(1)
         self.flow.set_max_children_per_line(columns)
         self.flow.set_min_children_per_line(columns)
         self.limit = columns * 2
+        self.doc_columns = 2 if width >= 452 else 1
+
+    def refit(self):
+        self._fit()
+        self._render()
+        position(self.window, self.owner.monitor)
+
+    def _preedit_changed(self, _text, composing):
+        self.preedit = bool(composing)
+
+    def _search_more(self):
+        query = self.search_entry.get_text().strip()
+        if query and not self.preedit and dock.launch_argv(["/usr/local/bin/ming-search", "--query", query]):
+            self.hide()
 
     @staticmethod
     def _header(label, link):
@@ -217,16 +310,30 @@ class StartMenu(launcher.Launcher):
         self.owner.status.open_power(key)
 
     def _navigate(self, keys, code, keycode, modifiers):
+        self.confirming = self.preedit and code in (Gdk.KEY_Return, Gdk.KEY_KP_Enter)
+        if self.preedit:
+            return False
         if code == Gdk.KEY_d and modifiers & Gdk.ModifierType.CONTROL_MASK and self.selected_app:
             return self._pin(self.selected_app.app_id)
-        if code in (Gdk.KEY_Up, Gdk.KEY_Down):
+        if code in (Gdk.KEY_Up, Gdk.KEY_Down) or (
+                code in (Gdk.KEY_Home, Gdk.KEY_End) and not self.search_entry.get_text()):
             return self._on_key_pressed(keys, code, keycode, modifiers)
         if code in (Gdk.KEY_Left, Gdk.KEY_Right) and not self.search_entry.get_text():
             self._select(self._selected + (1 if code == Gdk.KEY_Right else -1))
             return True
         return False
 
+    def _select(self, index):
+        super()._select(index)
+        if 0 <= self._selected < len(self._rows):
+            ok, rect = self._rows[self._selected].compute_bounds(self.body)
+            if ok:
+                self.viewport.get_vadjustment().clamp_page(
+                    rect.get_y(), rect.get_y() + rect.get_height())
+
     def _activate_search(self, entry):
+        if self.preedit or self.confirming:
+            return
         if entry.get_text() != self._query:
             self._on_search_changed(entry)
         if self.selected_app:
@@ -234,15 +341,18 @@ class StartMenu(launcher.Launcher):
         elif self.matches:
             self._open_file(self.matches[0][2])
 
-    def _toggle_apps(self, _button):
+    def _toggle_apps(self):
         self.all_apps = not self.all_apps
         self._render()
+        self._focus_search()
 
-    def _toggle_recent(self, _button):
+    def _toggle_recent(self):
         self.all_recent = not self.all_recent
         self._render_docs()
 
     def _on_search_changed(self, entry):
+        if self.preedit:
+            return
         self._query = entry.get_text()
         self._render()
 
@@ -261,7 +371,7 @@ class StartMenu(launcher.Launcher):
 
     def _pin(self, key):
         grid = getattr(self.owner.desktop, "grid", None)
-        if not grid:
+        if not grid or key.startswith("settings:"):
             return False
         self.hide()
         grid.pin(key)
@@ -272,9 +382,13 @@ class StartMenu(launcher.Launcher):
         apps = launcher_model.build_apps(self._entries, query=self._query)
         self._apps = [app for app in apps if app.can_launch]
         query = self._query.strip()
+        route = settings_result(self.owner.apps.get("settings"), query) if query else None
+        if route:
+            self._apps.insert(0, route)
         self.app_heading.set_text("搜索结果" if query else "全部应用" if self.all_apps else "常用应用")
         self.apps_link.set_visible(not query and len(self._apps) > self.limit)
-        self.apps_link.set_label("返回常用" if self.all_apps else "全部应用　›")
+        set_link(self.apps_link, "返回常用" if self.all_apps else "全部应用", not self.all_apps)
+        self.search_link.set_visible(bool(query and os.access("/usr/local/bin/ming-search", os.X_OK)))
         if not query and not self.all_apps:
             pinned = {pair[0]: index for index, pair in enumerate(self.owner._pinned)}
             self._apps.sort(key=lambda app: pinned.get(app.app_id, len(pinned)))
@@ -284,36 +398,91 @@ class StartMenu(launcher.Launcher):
         self._render_docs()
         self.viewport.get_vadjustment().set_value(0)
 
+    def _manage(self, app, action):
+        owner = self.owner
+        current = owner._pinned
+        ids = [key for key, _ in current]
+        if action == "pin":
+            updated = dock_model.pin_item(current, app)
+        elif action == "unpin":
+            updated = dock_model.unpin_item(current, app.app_id)
+        elif action in ("earlier", "later") and app.app_id in ids:
+            index = ids.index(app.app_id)
+            offset = -1 if action == "earlier" else 1
+            if not 0 <= index + offset < len(ids):
+                return
+            updated = list(current)
+            updated.insert(index + offset, updated.pop(index))
+        else:
+            return
+        if updated == current:
+            return
+        owner._pinned = updated
+        owner._entries = self._entries
+        owner._persist_pinned()
+        owner.refresh()
+        self._render()
+        self._focus_search()
+        for index, candidate in enumerate(self._apps):
+            if candidate.app_id == app.app_id:
+                self._select(index)
+                break
+
+    def _row_menu(self, widget, app, index):
+        from .desktop_grid_gtk import popup
+        actions = [("打开", lambda: self._on_row_clicked(None, index))]
+        if getattr(self.owner.desktop, "grid", None):
+            actions.append(("固定到桌面　Ctrl+D", lambda: self._pin(app.app_id)))
+        ids = [key for key, _ in self.owner._pinned]
+        if app.app_id in ids:
+            actions.append(("从任务栏取消固定", lambda: self._manage(app, "unpin")))
+            if ids.index(app.app_id):
+                actions.append(("在任务栏左移", lambda: self._manage(app, "earlier")))
+            if ids[-1] != app.app_id:
+                actions.append(("在任务栏右移", lambda: self._manage(app, "later")))
+        elif app.app_id not in dock_model.UNREMOVABLE_APP_IDS:
+            actions.append(("固定到任务栏", lambda: self._manage(app, "pin")))
+        popup(widget, actions)
+
     def _build_row(self, app, index):
-        box = column(7)
-        art = self.owner.art.get(app.app_id)
+        box = column(5, valign=Gtk.Align.START)
+        route = app.app_id.startswith("settings:")
+        art = "app-settings" if route else self.owner.art.get(app.app_id)
         theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
         if art:
-            image = icon(art, 50)
+            image = icon(art, 44)
         elif app.icon and (theme.has_icon(app.icon) or os.path.isfile(app.icon)):
-            image = dock.make_icon(app.icon, 50)
+            image = dock.make_icon(app.icon, 44)
         else:
-            image = icon("app-mark", 50)
+            image = icon("app-mark", 44)
         box.append(image)
-        label = text(app.name, "app-label", ellipsize=3)
-        label.set_max_width_chars(8)
+        label = text(app.name, "app-label", wrap=True, wrap_mode=2, lines=2, ellipsize=3,
+                     justify=Gtk.Justification.CENTER)
+        label.set_max_width_chars(10)
         box.append(label)
         widget = button(box, app.name, lambda: self._on_row_clicked(None, index))
         widget.add_css_class("app27")
+        if route:
+            return widget
         grid = getattr(self.owner.desktop, "grid", None)
         if grid:
-            from .desktop_grid_gtk import popup
             grid.attach_drag(widget, app.app_id, "launcher", self)
             widget.set_tooltip_text(app.name + " · 拖到桌面或按 Ctrl+D 固定")
-            secondary = Gtk.GestureClick(button=3)
-            secondary.connect("pressed", lambda *_: popup(widget, [
-                ("打开", lambda: self._on_row_clicked(None, index)),
-                ("固定到桌面　Ctrl+D", lambda: self._pin(app.app_id))]))
-            widget.add_controller(secondary)
-            keys = Gtk.EventControllerKey()
-            keys.connect("key-pressed", lambda _c, code, _k, state: bool(
-                code == Gdk.KEY_d and state & Gdk.ModifierType.CONTROL_MASK and self._pin(app.app_id)))
-            widget.add_controller(keys)
+        secondary = Gtk.GestureClick(button=3)
+        secondary.connect("pressed", lambda *_: self._row_menu(widget, app, index))
+        widget.add_controller(secondary)
+
+        def row_key(_keys, code, _keycode, state):
+            if code == Gdk.KEY_Menu or (code == Gdk.KEY_F10 and state & Gdk.ModifierType.SHIFT_MASK):
+                self._row_menu(widget, app, index)
+                return True
+            if code == Gdk.KEY_d and state & Gdk.ModifierType.CONTROL_MASK:
+                return self._pin(app.app_id)
+            return False
+
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", row_key)
+        widget.add_controller(keys)
         return widget
 
     def _render_docs(self):
@@ -323,10 +492,10 @@ class StartMenu(launcher.Launcher):
         self.matches = [doc for doc in self.documents if query in doc[1].casefold()]
         self.recent.set_visible(not self.all_apps or bool(query))
         self.recent_link.set_visible(len(self.matches) > 4)
-        self.recent_link.set_label("收起" if self.all_recent else "查看全部　›")
+        set_link(self.recent_link, "收起" if self.all_recent else "查看全部", not self.all_recent)
         if not self.matches:
             self.docs.attach(text("未找到匹配的文件" if query else "暂无最近使用的文件", "muted",
-                                  xalign=0), 0, 0, 2, 1)
+                                  xalign=0), 0, 0, self.doc_columns, 1)
         for index, (stamp, name, uri) in enumerate(
                 self.matches if self.all_recent else self.matches[:4]):
             row = Gtk.Box(spacing=11)
@@ -340,7 +509,7 @@ class StartMenu(launcher.Launcher):
                                "muted", xalign=0))
             row.append(labels)
             self.docs.attach(button(row, name, lambda u=uri: self._open_file(u)),
-                             index % 2, index // 2, 1, 1)
+                             index % self.doc_columns, index // self.doc_columns, 1, 1)
 
     def _open_file(self, uri):
         try:
@@ -355,10 +524,12 @@ class StartMenu(launcher.Launcher):
         self.owner.status.center.popdown()
         self.owner.status.history.popdown()
         present_overlay(self.window)
+        fade_in(self.panel, self.owner)
         self._override_redirect = True
         return True
 
     def _unpresent_window(self):
+        self.preedit = self.confirming = False
         if self.window and self.window.get_mapped():
             focus_window(self.window, restore=True)
         return super()._unpresent_window()
@@ -447,6 +618,7 @@ class PowerPanel:
         compact = width < 800
         (self.window.add_css_class if compact else self.window.remove_css_class)("compact")
         present_overlay(self.window)
+        fade_in(self.window.get_child(), status.owner)
         self.cancel.grab_focus()
         if key:
             status._on_menu_clicked(key)

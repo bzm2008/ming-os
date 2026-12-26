@@ -75,7 +75,7 @@ def lower_surface(window):
 
 
 class DesktopLayer:
-    def __init__(self, settings, shortcuts, monitor, art=None):
+    def __init__(self, settings, shortcuts, monitor, art=None, reserve=87):
         self.window = Gtk.Window(title="Ming 桌面")
         self.window.add_css_class("ming27-desktop")
         stage = Gtk.Overlay()
@@ -110,15 +110,18 @@ class DesktopLayer:
         self.clock = clock
         self.tick(time.localtime())
         map_surface(self.window, monitor, desktop=True)
-        self.resize(monitor)
+        self.resize(monitor, reserve)
 
     def tick(self, now):
         self.hour.set_text(time.strftime("%H:%M", now))
         self.day.set_text("%d 月 %d 日　星期%s" % (
             now.tm_mon, now.tm_mday, "一二三四五六日"[now.tm_wday]))
 
-    def resize(self, monitor):
+    def resize(self, monitor, reserve=87):
         position(self.window, monitor)
         if self.grid:
-            self.grid.resize(*monitor[2:])
+            # 翻页条和提示始终位于任务栏上方，不挤占最后一排桌面快捷方式。
+            for strip in (self.grid.pager, self.grid.toast):
+                strip.set_margin_bottom(reserve + 17)
+            self.grid.resize(monitor[2], monitor[3] - max(0, reserve - 87))
         self.clock.set_visible(monitor[2] >= 580)

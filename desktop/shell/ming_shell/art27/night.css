@@ -1,0 +1,30 @@
+/* Ming 27 深色方案，随主题热切换。背景透明度只作用于玻璃层。 */
+.ming27 .glass, .ming27 .start27, .ming27 .power-panel,
+.ming27 popover > contents, .ming27 popover.control27 > contents {
+    color: #ebfff7; border-color: rgba(205,247,233,.25);
+}
+.ming27 .start27, .ming27 .power-panel, .ming27 popover > contents,
+.ming27 popover.control27 > contents { background: #173d37; }
+.ming27 button, .ming27 .start27 .start-search, .ming27 .control27 .tile,
+.ming27 .control27 .meter, .ming27 .control27 .bubble, .ming27 .cancel27 {
+    color: #ebfff7;
+}
+.ming27 .start27 .start-search, .ming27 .control27 .tile, .ming27 .control27 .meter,
+.ming27 .control27 .bubble, .ming27 .cancel27, .ming27 .orb {
+    background: #30544d; border-color: #486b64;
+}
+.ming27 .orb.shutdown, .ming27 .control27 .tile.on { background: #08795e; }
+.ming27 .start-footer { background: #204942; border-color: #426963; }
+.ming27 .control27 .detail, .ming27 .muted, .ming27 .power-hint { color: #bcd8cf; }
+.ming27 .section-row button { color: #97e1ca; }
+.ming27 .start27 .start-search:focus-within { border-color: #6dd7ae; }
+.ming27 .glass .ming-status-button image, .ming27 .glass button > image,
+.ming27 .control27 image, .ming27 .action27 image, .ming27 .power-panel .orb,
+.ming27 .section-row image { -gtk-icon-filter: brightness(2.4); }
+.ming27 .glass button.start-button > image { -gtk-icon-filter: none; }
+.ming27 button:hover, .ming27 .control27 .tile:hover, .ming27 button:focus-visible,
+.ming27 .app27.ming-launcher-item-selected { background: #426960; }
+.ming27 button:focus-visible { outline-color: #8fe2cc; }
+.ming27 .ming-dock-indicator { background: #96ebd3; }
+.ming27 separator { background: rgba(192,238,228,.34); }
+.ming27 .control27 scale trough { background: #173d37; }

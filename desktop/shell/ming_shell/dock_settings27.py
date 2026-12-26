@@ -10,14 +10,19 @@ from .oobe_launch import settings_path
 
 
 def write_dock_option(name, value):
-    _write_option("dock", name, value)
+    write_dock_options({name: value})
+
+
+def write_dock_options(options):
+    """编辑面板一次保存大小、透明度和排序，避免监听到不完整的中间状态。"""
+    _write_options("dock", options)
 
 
 def write_dnd(enabled):
-    _write_option("notifications", "dnd", enabled)
+    _write_options("notifications", {"dnd": enabled})
 
 
-def _write_option(section, name, value):
+def _write_options(section, options):
     path = Path(settings_path())
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     lock = os.open(str(path) + ".lock", os.O_CREAT | os.O_RDONLY | os.O_NOFOLLOW, 0o600)
@@ -29,7 +34,7 @@ def _write_option(section, name, value):
             data = {}
         if not isinstance(data, dict) or not isinstance(data.get(section, {}), dict):
             raise ValueError("无法识别现有设置")
-        data.setdefault(section, {})[name] = value
+        data.setdefault(section, {}).update(options)
         with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w",
                                          encoding="utf-8") as stream:
             temp = Path(stream.name)

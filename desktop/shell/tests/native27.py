@@ -19,7 +19,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ming_shell import notify_model, status_model, taskbar27
+from ming_shell import notify_model, status_model, taskbar27, x11
 from ming_shell.menus27 import StartMenu
 
 
@@ -37,6 +37,33 @@ def capture(name):
         path.mkdir(parents=True, exist_ok=True)
         subprocess.run(["import", "-window", "root", str(path / (name + ".png"))],
                        check=True, timeout=15)
+
+
+def bounds(widget, parent):
+    ok, rect = widget.compute_bounds(parent)
+    assert ok and rect.get_width() > 0 and rect.get_height() > 0
+    return rect.get_x(), rect.get_y(), rect.get_width(), rect.get_height()
+
+
+def assert_hits(widget, parent, point, origin):
+    x, y, w, h = bounds(widget, parent)
+    px, py = point[0] - origin[0], point[1] - origin[1]
+    assert x <= px < x + w and y <= py < y + h, (point, origin, x, y, w, h)
+
+
+def check_dock(taskbar):
+    plan = taskbar.plan
+    for surface, rect in zip(taskbar.surfaces, (plan.left, plan.middle, plan.right)):
+        actual = x11.get_geometry(surface.ming_xid)
+        assert actual == tuple(n * surface.get_scale_factor() for n in rect), (actual, rect)
+    assert_hits(taskbar.left_box.get_first_child(), taskbar.left, plan.start, plan.left)
+    if plan.overview:
+        assert_hits(taskbar.left_box.get_last_child(), taskbar.left, plan.overview, plan.left)
+    assert_hits(taskbar.status.clock_button, taskbar.status.window, plan.control, plan.right)
+    for index, widget in enumerate(taskbar._buttons):
+        assert_hits(widget, taskbar.window, plan.center(index, taskbar.separator_before), plan.middle)
+        _, _, width, height = bounds(widget, taskbar.window)
+        assert min(width, height) >= plan.hit
 
 
 def main():
@@ -61,11 +88,26 @@ def main():
         status.refresh_status(battery=True)
         assert menu.build()
         pump()
+        check_dock(taskbar)
         taskbar.left_box.get_first_child().emit("clicked")
         capture("start")
         assert menu.visible and menu.window.get_mapped() and menu._rows
         assert menu.panel.get_width() <= taskbar.monitor[2]
         assert menu.panel.get_height() + menu.panel.get_margin_bottom() <= taskbar.monitor[3]
+        x, y, w, h = bounds(menu.search_entry, menu.panel)
+        assert x >= 20 and y >= 20 and menu.panel.get_width() - x - w >= 20 and h >= 44
+        assert_hits(menu.footer.get_last_child(), menu.window, taskbar.plan.power, taskbar.monitor)
+        assert menu.window.get_focus() in (menu.search_entry, menu.search_entry.get_delegate())
+        with patch.object(menu, "activate_selected") as selected:
+            menu.search_entry.get_delegate().emit("preedit-changed", "wangluo")
+            assert not menu._navigate(None, Gdk.KEY_Down, 0, 0)
+            assert not menu._navigate(None, Gdk.KEY_Return, 0, 0)
+            menu.search_entry.get_delegate().emit("preedit-changed", "")
+            menu.search_entry.emit("activate")
+            selected.assert_not_called()
+            menu._navigate(None, Gdk.KEY_Return, 0, 0)
+            menu.search_entry.emit("activate")
+            selected.assert_called_once()
         original = [item.app_id for item in menu.apps]
         menu.search_entry.set_text("no-match-ming-27-zzzz")
         pump()
@@ -113,23 +155,35 @@ def main():
         status._network_button.emit("clicked")
         capture("dock")
         assert status.center.get_mapped()
+        popup = status.center.get_surface()
+        x, y, width, height = bounds(status.center_scroll, status.center)
+        right = taskbar.plan.right[0] + popup.get_position_x() + x + width + 21
+        assert right <= taskbar.monitor[0] + taskbar.monitor[2] - 16, (right, taskbar.monitor)
+        assert len(status.chosen) == 6
         status.tiles["dnd"].emit("clicked")
         assert app.notifications.model.dnd
         status.tiles["dnd"].emit("clicked")
         assert not app.notifications.model.dnd
         # 只写测试替身，验证快速拖动合并及真实读回值覆盖 UI 预览值。
-        with patch.object(taskbar27.status_collect, "set_brightness_percent",
-                          return_value=(True, "mock")) as setter, \
-                patch.object(taskbar27.status_collect, "read_brightness_percent", return_value=57):
-            status._set_reading("brightness", 50)
+        state = dict(ok=True, target="mock-panel", level=50, minimum=5, label="内屏")
+        with patch.object(taskbar27.status_collect, "write_control",
+                          return_value=dict(state, level=57)) as setter:
+            status._apply_reading("brightness", state)
             scale, value, _ = status.sliders["brightness"]
             scale.set_value(55)
             scale.set_value(58)
             pump()
-            setter.assert_called_once_with(58)
+            setter.assert_called_once_with("brightness", 58, runner=status.collector.runner,
+                                           expected="mock-panel", toggle=False)
             assert value.get_text() == "57%"
         status.center.popdown()
         pump()
+        for mode in ("large", "compact", "custom", "auto"):
+            taskbar.apply_preferences({"dock": {"size_mode": mode, "icon_size": 64, "opacity": 88},
+                                       "appearance": {"theme": "dark" if mode == "large" else "light",
+                                                      "lightweight": mode == "compact"}})
+            capture("dock-" + mode)
+            check_dock(taskbar)
         print("native27 OK", taskbar.monitor, "apps", len(original), "session calls", dispatch.call_count)
     finally:
         status.stop_clock()

@@ -33,7 +33,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 
-from gi.repository import Gdk, GLib, Gtk   # noqa: E402
+from gi.repository import Gdk, GLib, Gtk, Pango   # noqa: E402
 
 from . import osd_model as model           # noqa: E402
 from . import x11 as x11_mod               # noqa: E402
@@ -76,6 +76,7 @@ class Osd:
         window = Gtk.Window()
         window.set_decorated(False)
         window.set_resizable(False)
+        window.set_default_size(OSD_WIDTH, -1)
         window.set_can_focus(False)            # 焦点保证之一（真正保证是 OR）
         window.add_css_class("ming-osd")
         window.set_title("Ming 屏幕提示")
@@ -84,21 +85,29 @@ class Osd:
         box.add_css_class("ming-osd-body")
 
         self._icon = Gtk.Image()
+        self._icon.set_pixel_size(22)
         self._icon.add_css_class("ming-osd-icon")
         self._icon.set_valign(Gtk.Align.CENTER)
         box.append(self._icon)
 
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         text.set_valign(Gtk.Align.CENTER)
+        text.set_hexpand(True)
         self._title = Gtk.Label()
         self._title.add_css_class("ming-osd-title")
         self._title.set_halign(Gtk.Align.START)
+        self._title.set_ellipsize(Pango.EllipsizeMode.END)
+        self._title.set_max_width_chars(18)
+        self._title.set_xalign(0)
         text.append(self._title)
+        self._meter = Gtk.ProgressBar()
+        text.append(self._meter)
         self._value = Gtk.Label()
         self._value.add_css_class("ming-osd-value")
         self._value.set_halign(Gtk.Align.START)
-        text.append(self._value)
+        self._value.set_valign(Gtk.Align.CENTER)
         box.append(text)
+        box.append(self._value)
 
         window.set_child(box)
         self.window = window
@@ -123,18 +132,18 @@ class Osd:
         """屏幕宽高。拿不到就退 (800, 600) —— 只影响浮层落点，不影响功能。"""
         display = Gdk.Display.get_default()
         if display is None:
-            return 800, 600
+            return 0, 0, 800, 600
         try:
             monitors = display.get_monitors()
             if monitors is not None and monitors.get_n_items() > 0:
                 geo = monitors.get_item(0).get_geometry()
-                return geo.width, geo.height
+                return geo.x, geo.y, geo.width, geo.height
         except Exception:                      # noqa: BLE001
             pass
-        return 800, 600
+        return 0, 0, 800, 600
 
     # -- 展示 ----------------------------------------------------------
-    def show(self, kind, value):
+    def show(self, kind, value, *, error="", device=""):
         """显示浮层。返回 True = 真的画了（不是"消息发出去了"）。
 
         `kind` 必须是契约 §1.6 的冻结名；未知 kind 返回 False 并记日志 ——
@@ -149,6 +158,16 @@ class Osd:
                 self._build()
             title = model.title_for(kind)
             label = model.label_for(kind, value)
+            meter = kind in ("brightness", "volume") and not error
+            self._meter.set_visible(meter)
+            if meter:
+                self._meter.set_fraction(model.clamp_percent(value) / 100)
+            if error:
+                title, label = error, ""
+            elif device:
+                title += " · " + device
+            self._title.set_wrap(bool(error))
+            self._title.set_ellipsize(Pango.EllipsizeMode.NONE if error else Pango.EllipsizeMode.END)
             self._title.set_text(title)
             self._value.set_text(label)
             self._title.set_visible(bool(title))
@@ -165,30 +184,39 @@ class Osd:
             self._xid = self._lookup_xid()
             if self._xid:
                 if not x11_mod.set_override_redirect(self._xid):
-                    _log("warning: OSD 无法设置 override-redirect（可能抢焦点）")
+                    _log("osd: 无法设置 override-redirect，已取消显示。")
+                    return False
                 x11_mod.set_window_type(self._xid)
             else:
-                _log("warning: OSD 拿不到 X11 xid；退化为受管窗口")
+                _log("osd: 缺少 X11 xid，已取消显示。")
+                return False
 
-            self.window.present()
+            self.window.set_visible(True)
             self._place()
+            GLib.idle_add(self._place_after_layout)
             self._arm_timeout()
             return True
         except Exception as exc:               # noqa: BLE001
             _log("osd: 绘制失败 %s: %s" % (type(exc).__name__, exc))
             return False
 
+    def _place_after_layout(self):
+        if self.window and self.window.get_visible():
+            self._place()
+        return False
+
     def _place(self):
         """底部居中。GTK4 没有 set_position，走 X11 的 XMoveResizeWindow。"""
         if not self._xid:
             return False
-        width, height = self._screen_size()
+        left, top, width, height = self._screen_size()
         w = max(1, self.window.get_width() or OSD_WIDTH)
         h = max(1, self.window.get_height() or 72)
-        x = max(0, (width - w) // 2)
-        y = max(0, height - h - BOTTOM_MARGIN)
+        x = left + max(0, (width - w) // 2)
+        y = top + max(0, height - h - BOTTOM_MARGIN)
+        scale = self.window.get_scale_factor()
         try:
-            return x11_mod.move_resize(self._xid, x, y, w, h)
+            return x11_mod.move_resize(self._xid, x * scale, y * scale, w * scale, h * scale)
         except Exception:                      # noqa: BLE001
             return False
 
@@ -222,6 +250,6 @@ class Osd:
 
     def stop(self):
         """彻底关闭（do_shutdown 调用）。"""
-        self._disarm_timeout()
+        self.hide()
         self.window = None
         self._built = False

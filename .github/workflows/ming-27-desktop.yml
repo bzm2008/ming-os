@@ -86,7 +86,13 @@ jobs:
           fi
           grep -E 'AttributeError.*move_resize' "$log" || { tail -24 "$log"; exit 1; }
           runuser -u mingci -- env HOME=/home/mingci python3 -B desktop/shell/tests/notifications27.py
+      - name: Test level controls with a private display and synthetic endpoints
+        if: always()
+        run: |
+          runuser -u mingci -- env HOME=/home/mingci XDG_RUNTIME_DIR=/home/mingci/runtime GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none \
+            xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- python3 -B desktop/shell/tests/levels27_acceptance.py --gtk
       - name: Native menu and power confirmation at four resolutions and double scale
+        if: always()
         shell: bash
         run: |
           for dim in 1440x900 1024x768 1366x768 1920x1080 2560x1600; do

@@ -40,10 +40,10 @@ from gi.repository import Gdk, Gio, GLib, Gtk   # noqa: E402
 from . import components_model as components_mod  # noqa: E402
 from . import crash as crash_mod
 from . import dock_settings27
-from . import osd_model as osd_model_mod       # noqa: E402
+from .hotkeys27 import MediaKeys
+from .levels27 import AudioRoutes
 from . import shell_model as shell_model_mod   # noqa: E402
 from . import shell_service as shell_service_mod  # noqa: E402
-from . import status_collect as collect_mod    # noqa: E402
 from . import tokens as tokens_mod             # noqa: E402
 from . import x11 as x11_mod                   # noqa: E402
 from . import oobe_launch as oobe_launch_mod  # noqa: E402
@@ -240,6 +240,9 @@ class ShellApplication(Gtk.Application):
         self._osd = None
         self._osd_monitor = None
         self._osd_request_path = None
+        self._media_keys = MediaKeys(GLib.idle_add, self._show_control)
+        self._routes = AudioRoutes(report=lambda state: GLib.idle_add(
+            self._show_control, "volume", state))
 
     # -- 生命周期 -----------------------------------------------------
     def do_startup(self):
@@ -270,6 +273,7 @@ class ShellApplication(Gtk.Application):
         # OSD（M7）：放在 shell1 之前 —— osd_available 是 ShowOSD 的硬闸门，
         # 若 D-Bus 先起来了而能力位还是 False，第一个 ShowOSD 会误报 NotSupported。
         self._attach_osd()
+        self._routes.start()
         self._attach_shell_keys()
         self._attach_shell1()
         # 契约 §1.15：`oobe.completed` 不为 true → 必须自动拉起 OOBE。
@@ -279,6 +283,9 @@ class ShellApplication(Gtk.Application):
         self._refresh_ready()
 
     def _apply_desktop_effects(self, settings):
+        update_dock = getattr(getattr(self, "_dock", None), "apply_preferences", None)
+        if update_dock:
+            update_dock(settings)
         lightweight, reduced = shell_model_mod.desktop_effects(settings)
         if self.lightweight != lightweight:
             self.lightweight = lightweight
@@ -449,6 +456,12 @@ class ShellApplication(Gtk.Application):
         self._refresh_ready()
 
     def do_shutdown(self):
+        self._media_keys.stop()
+        self._routes.stop()
+        if self._osd_monitor is not None:
+            self._osd_monitor.cancel()
+        if self._osd is not None:
+            self._osd.stop()
         self._detach_ipc()
         if self._shell_service is not None:
             try:
@@ -919,22 +932,14 @@ class ShellApplication(Gtk.Application):
         契约 `:430` components.osd 开关：关闭后 OSD 不显示。
         """
         settings = oobe_launch_mod.read_settings()
-        if not components_mod.osd_enabled(settings):
-            _log("osd: disabled by components.osd=false")
-            self._osd = None
-            self._state.osd_available = False
-            return False
-        try:
-            from .osd import Osd
-            self._osd = Osd(application=self, tokens=getattr(self, "_tokens", None))
-            self._state.osd_available = True
-            _log("osd: 已接线（osd_available=True）")
-        except Exception as exc:               # noqa: BLE001
-            self._osd = None
-            self._state.osd_available = False
-            _log("osd: 接线失败 %s: %s（ShowOSD 会报 NotSupported）"
-                 % (type(exc).__name__, exc))
-            return False
+        # Turning off the overlay must leave physical keys functional.
+        if components_mod.osd_enabled(settings):
+            try:
+                from .osd import Osd
+                self._osd = Osd(application=self, tokens=getattr(self, "_tokens", None))
+                self._state.osd_available = True
+            except Exception as exc:
+                _log("osd: 无法创建提示 %s" % exc)
 
         try:
             self._osd_request_path = osd_request_path()
@@ -1103,61 +1108,17 @@ class ShellApplication(Gtk.Application):
             _log("osd: 处理请求异常 %s: %s" % (type(exc).__name__, exc))
 
     def _handle_osd_request(self):
-        """读请求 → 算数值 → 真的改系统状态 → 画 OSD。"""
-        try:
-            with open(self._osd_request_path, "r", encoding="utf-8") as fp:
-                text = fp.read(64)             # 只有一行短动作名
-        except OSError:
-            return
-        action, why = osd_model_mod.parse_request(text)
-        if action is None:
-            _log("osd: 忽略请求（%s）" % (why,))
-            return
-        kind = osd_model_mod.kind_for_action(action)
-        if kind is None:
-            return
+        self._media_keys.receive(self._osd_request_path)
 
-        # 音量类：读当前 → 步进 → 写回 → 显示新值。
-        # 亮度类：同理，但走 sysfs/brightnessctl。
-        value = 0
-        try:
-            if action in (osd_model_mod.OSD_ACTION_VOLUME_UP,
-                          osd_model_mod.OSD_ACTION_VOLUME_DOWN):
-                current = collect_mod.read_volume()
-                level = current.get("level") if current.get("available") else None
-                delta = (osd_model_mod.VOLUME_STEP
-                         if action == osd_model_mod.OSD_ACTION_VOLUME_UP
-                         else -osd_model_mod.VOLUME_STEP)
-                value = osd_model_mod.step_volume(level, delta)
-                ok, detail = collect_mod.set_volume(value, muted=False)
-                _log("osd: 音量 -> %d%%（%s：%s）"
-                     % (value, "成功" if ok else "失败", detail))
-            elif action == osd_model_mod.OSD_ACTION_VOLUME_MUTE:
-                current = collect_mod.read_volume()
-                muted = bool(current.get("muted")) if current.get("available") else False
-                new_muted = not muted
-                value = new_muted
-                ok, detail = collect_mod.set_muted(new_muted)
-                _log("osd: 静音 -> %r（%s：%s）"
-                     % (new_muted, "成功" if ok else "失败", detail))
-            elif action in (osd_model_mod.OSD_ACTION_BRIGHTNESS_UP,
-                            osd_model_mod.OSD_ACTION_BRIGHTNESS_DOWN):
-                current = collect_mod.read_brightness_percent()
-                delta = (osd_model_mod.BRIGHTNESS_STEP
-                         if action == osd_model_mod.OSD_ACTION_BRIGHTNESS_UP
-                         else -osd_model_mod.BRIGHTNESS_STEP)
-                value = osd_model_mod.step_brightness(current, delta)
-                ok, detail = collect_mod.set_brightness_percent(value)
-                _log("osd: 亮度 -> %d%%（%s：%s）"
-                     % (value, "成功" if ok else "失败", detail))
-        except Exception as exc:               # noqa: BLE001
-            _log("osd: 动作 %r 执行异常 %s: %s"
-                 % (action, type(exc).__name__, exc))
-
-        # **无论改没改成，都要显示** —— 用户按了键就必须有反馈；
-        # 改失败时 OSD 显示的仍是"目标值"，但日志里有明确的失败记录。
-        # （不显示反而更糟：用户会以为键盘坏了。）
-        self.apply_show_osd(kind, value)
+    def _show_control(self, name, result):
+        if not result["ok"]:
+            _log("osd: %s %s" % (name, result["reason"]))
+            if self._osd:
+                self._osd.show(name, result.get("level"), error=result["reason"])
+        elif result["muted"]:
+            self.apply_show_osd("volume-muted", True)
+        elif self._osd:
+            self._osd.show(name, result["level"], device=result["label"])
 
     def _attach_ipc(self):
         """把就绪 socket 的 fd 挂到 GLib 主循环。"""

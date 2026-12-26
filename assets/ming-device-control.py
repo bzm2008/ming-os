@@ -48,6 +48,7 @@ def run_command(command, timeout=8):
     try:
         result = subprocess.run(
             command,
+            env={**os.environ, "LC_ALL": "C.UTF-8"} if command[0] in {"pactl", "wpctl"} else None,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True,
             errors="replace",
@@ -88,40 +89,16 @@ def parse_percent(output):
     return max(0, min(100, int(matches[-1])))
 
 
-def volume_readback_matches_request(requested, actual, tolerance=1):
-    """Accept normal mixer rounding but reject an ineffective write."""
-    if actual is None:
-        return False
-    try:
-        return abs(int(requested) - int(actual)) <= int(tolerance)
-    except (TypeError, ValueError):
-        return False
-
-
-def brightnessctl_levels(output):
-    """Return the current and maximum raw levels from brightnessctl -m."""
-    for line in (output or "").splitlines():
-        fields = line.rsplit(",", 4)
-        if len(fields) != 5:
-            continue
-        try:
-            current = int(fields[-3])
-            maximum = int(fields[-2])
-        except ValueError:
-            continue
-        if maximum > 0 and 0 <= current <= maximum:
-            return current, maximum
+def _session_levels():
+    """Loaded only for level operations. Hardware diagnostics also run in chroots."""
+    for base in (Path(__file__).resolve().parents[1] / "desktop" / "shell",
+                 Path("/usr/lib/ming-os"), Path("/usr/local/lib/ming-os")):
+        if (base / "ming_shell" / "levels27.py").is_file():
+            if str(base) not in sys.path:
+                sys.path.insert(0, str(base))
+            from ming_shell import levels27
+            return levels27
     return None
-
-
-def brightnessctl_readback_matches_request(requested, actual_percent, levels):
-    """Accept only raw levels reachable by rounding the requested percentage."""
-    if levels is None:
-        return actual_percent == requested
-    current, maximum = levels
-    lower = requested * maximum // 100
-    upper = (requested * maximum + 99) // 100
-    return lower <= current <= upper
 
 
 def split_nmcli_terse(line):
@@ -1087,73 +1064,28 @@ class DeviceController:
                 requested = None
             return self._control_result(
                 False, requested=requested, error=str(exc), state="invalid")
-        errors = []
-        write_succeeded = False
-        last_backend = ""
-        commands = (
-            ("wpctl", ["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "%d%%" % value]),
-            ("pactl", ["pactl", "set-sink-volume", "@DEFAULT_SINK@", "%d%%" % value]),
-            ("amixer", ["amixer", "sset", "Master", "%d%%" % value]),
-        )
-        for backend, command in commands:
-            if not self._can_run(backend):
-                continue
-            rc, output, error = self._run(command)
-            if rc != 0:
-                errors.append(error or output or "%s 设置失败" % backend)
-                continue
-            write_succeeded = True
-            last_backend = backend
-            if backend == "wpctl":
-                mute_rc, mute_output, mute_error = self._run(
-                    ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"])
-                if mute_rc != 0:
-                    errors.append(mute_error or mute_output or "无法解除当前输出静音")
-                    continue
-            elif backend == "pactl":
-                mute_rc, mute_output, mute_error = self._run(
-                    ["pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"])
-                if mute_rc != 0:
-                    errors.append(mute_error or mute_output or "无法解除当前输出静音")
-                    continue
-            ok, effective, read_error = self._read_volume(backend)
-            if ok:
-                if backend == "wpctl":
-                    mute_rc, mute_output, mute_error = self._run(
-                        ["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"])
-                    if mute_rc != 0 or re.search(r"\[MUTED\]", mute_output or "", re.I):
-                        errors.append(mute_error or mute_output or "无法确认当前输出静音状态")
-                        continue
-                    effective = self._wpctl_volume(mute_output)
-                if not volume_readback_matches_request(value, effective):
-                    return self._control_result(
-                        False,
-                        requested=value,
-                        value=effective,
-                        error="音量读回与请求不一致：请求 %d%%，实际 %s%%。" % (
-                            value, effective if effective is not None else "未知"),
-                        backend=backend,
-                        available=True,
-                        state="error",
-                    )
-                elif backend == "pactl":
-                    mute_rc, mute_output, mute_error = self._run(
-                        ["pactl", "get-sink-mute", "@DEFAULT_SINK@"])
-                    if mute_rc != 0 or re.search(r"Mute:\s*yes", mute_output or "", re.I):
-                        errors.append(mute_error or mute_output or "无法确认当前输出静音状态")
-                        continue
-                return self._control_result(
-                    True, requested=value, value=effective, backend=backend,
-                    available=True)
-            errors.append(read_error or "%s 读回失败" % backend)
+        return self._session_level("volume", value)
+
+    def _level_command(self, argv):
+        if not self._can_run(argv[0]):
+            return 127, ""
+        rc, output, error = self._run_c(argv, timeout=2)
+        return rc, error if rc else output
+
+    def _session_level(self, name, value=None):
+        levels = _session_levels()
+        if levels is None:
+            return self._control_result(False, requested=value, error="设备控制组件不可用。")
+        if value is None:
+            state = levels.read_control(name, self._level_command, self.backlight_root)
+        else:
+            state = levels.write_control(name, value, self._level_command,
+                                         fs_root=self.backlight_root)
+        backend = state.get("backend", "brightnessctl" if name == "brightness" else "")
         return self._control_result(
-            False,
-            requested=value,
-            error="；".join(errors) or "未检测到音频输出设备",
-            backend=last_backend if write_succeeded else "",
-            available=write_succeeded,
-            state="error" if write_succeeded else "unavailable",
-        )
+            state["ok"], requested=value, value=state["level"], error=state["reason"],
+            backend=backend, available=state["available"],
+            state="error" if state.get("write_failed") else None)
 
     def _has_backlight(self):
         try:
@@ -1243,38 +1175,10 @@ class DeviceController:
             payload["output_values"] = {}
         return payload
 
-    def _physical_brightness_status(self):
-        if not self._has_backlight():
-            return self._software_brightness("software-status"), None
-        if not self._can_run("brightnessctl"):
-            return {
-                "available": False,
-                "value": None,
-                "error": "物理背光控制不可用。",
-                "backend": "brightnessctl",
-                "state": "unavailable",
-            }, None
-        rc, output, error = self._run(["brightnessctl", "-m"])
-        value = parse_percent(output)
-        if rc == 0 and value is not None:
-            return {
-                "available": True,
-                "value": value,
-                "error": "",
-                "backend": "brightnessctl",
-                "state": "ready",
-            }, brightnessctl_levels(output)
-        return {
-            "available": False,
-            "value": None,
-            "error": error or "读取亮度失败",
-            "backend": "brightnessctl",
-            "state": "error",
-        }, None
-
     def brightness_status(self):
-        status, _step = self._physical_brightness_status()
-        return status
+        if not self._has_backlight():
+            return self._software_brightness("software-status")
+        return self._session_level("brightness")
 
     def set_brightness(self, value):
         try:
@@ -1288,40 +1192,7 @@ class DeviceController:
                 False, requested=requested, error=str(exc), state="invalid")
         if not self._has_backlight():
             return self._software_brightness("software-set", value=value)
-        if not self._can_run("brightnessctl"):
-            return self._control_result(
-                False, requested=value, error="物理背光控制不可用。",
-                backend="brightnessctl", state="unavailable")
-        rc, output, error = self._run(["brightnessctl", "set", "%d%%" % value])
-        if rc != 0:
-            actual, _levels = self._physical_brightness_status()
-            write_error = error or output or "设置亮度失败"
-            if actual.get("error") and not actual.get("available"):
-                write_error = "%s；读回失败：%s" % (write_error, actual["error"])
-            return self._control_result(
-                False, requested=value,
-                value=actual.get("value"), error=write_error,
-                backend="brightnessctl", available=bool(actual.get("available")),
-                state="error")
-        status, levels = self._physical_brightness_status()
-        readback_matches_request = bool(
-            status["available"]
-            and status["value"] is not None
-            and brightnessctl_readback_matches_request(value, status["value"], levels)
-        )
-        readback_error = status["error"]
-        if status["available"] and status["value"] is not None and not readback_matches_request:
-            readback_error = "物理亮度读回与请求不一致：请求 %d%%，实际 %d%%。" % (
-                value, status["value"])
-        return self._control_result(
-            readback_matches_request,
-            requested=value,
-            value=status["value"],
-            error=readback_error,
-            backend="brightnessctl",
-            available=bool(status["available"]),
-            state=("ready" if readback_matches_request else "error"),
-        )
+        return self._session_level("brightness", value)
 
     def reapply_brightness(self, wait_seconds=0):
         if self._has_backlight():

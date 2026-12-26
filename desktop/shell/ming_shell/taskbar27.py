@@ -9,10 +9,10 @@ from gi.repository import Gdk, Gio, GLib, Gtk
 
 from . import dock, dock_model as model, layout27, panel, tokens, topbar_model, x11
 from .desktop import ART, DesktopLayer, button, icon, map_surface, position
-from . import dock_updates27, launcher_model, status_collect, status_model
+from . import dock_updates27, launcher_model, shell_model, status_collect, status_model
 from .dock_reveal27 import FullscreenInput, Reveal
-from .dock_settings27 import sync_dnd, write_dnd, write_dock_option
-from .menus27 import PowerPanel, column, text
+from .dock_settings27 import sync_dnd, write_dnd, write_dock_options
+from .menus27 import PowerPanel, column, fade_in, link_button, text
 
 
 # 仅选取实际安装的 .desktop；保留原应用身份以便匹配 WM_CLASS。
@@ -46,9 +46,16 @@ def quick_tiles(settings):
     config = settings.get("dock")
     chosen = config.get("quick_tiles") if isinstance(config, dict) else None
     names = [item[0] for item in QUICK_TILES]
-    if not isinstance(chosen, list):
-        return names
-    return [name for name in names if name in chosen] or names
+    chosen = chosen if isinstance(chosen, list) else ()
+    return list(dict.fromkeys(name for name in chosen if name in names)) or names[:6]
+
+
+def night_mode(settings):
+    appearance = settings.get("appearance")
+    appearance = appearance if isinstance(appearance, dict) else {}
+    theme = settings.get("appearance.theme", appearance.get("theme", "auto"))
+    return theme == "dark" or (theme == "auto" and bool(settings.get(
+        "appearance.dark", appearance.get("dark"))))
 
 
 def separator():
@@ -82,10 +89,14 @@ class Status(panel.TopBar):
     def _build_content(self):
         self.window.remove_css_class("ming-topbar")
         self.window.set_title("Ming 状态")
-        self.row = glass(self.window, 15)
-        self._build_network(self.row)
-        self._build_volume(self.row)
-        self._build_battery(self.row)
+        self.row = glass(self.window, 0)
+        self.signals = Gtk.Box(homogeneous=True, hexpand=True)
+        self.row.set_halign(Gtk.Align.FILL)
+        self.row.append(self.signals)
+        self._build_network(self.signals)
+        self._build_volume(self.signals)
+        self._build_battery(self.signals)
+        self._build_updates()
         self.divider = separator()
         self.row.append(self.divider)
         clocks = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -99,7 +110,6 @@ class Status(panel.TopBar):
         clocks.append(self._date_label)
         self.clock_button = button(clocks, "控制中心", self.open_center)
         self.row.append(self.clock_button)
-        self._build_updates()
         self.bell = button(icon("bell", 19), "通知", self.open_history)
         self.row.append(self.bell)
         self.center = self._popover_for(self.clock_button)
@@ -120,13 +130,25 @@ class Status(panel.TopBar):
         # GTK 默认贴着按钮顶边弹出。按钮在玻璃栏内居中，需再让出其上方的空隙。
         ok, rect = popover.get_parent().compute_bounds(self.window)
         top = round(rect.get_y()) if ok else self.owner.plan.right[3] // 2
-        popover.set_offset(0, -top - 10)
+        shift = 0
+        if ok:
+            anchor = rect.get_x() + rect.get_width() / 2
+            natural = popover.get_child().measure(Gtk.Orientation.HORIZONTAL, -1)[1]
+            padding = 42 if popover.has_css_class("control27") else 34
+            shift = self.owner.plan.popup_offset(anchor, natural + padding)
+        popover.set_offset(shift, -top - 12)
         popover.popup()
+        fade_in(popover.get_child(), self.owner)
 
     def configure(self):
         plan = self.owner.plan
         badge = self.update_button.get_visible()
-        self.row.set_spacing((4 if badge else 6) if plan.compact else (10 if badge else 15))
+        margin = 4 if plan.minimal else 8
+        self.row.set_margin_start(margin)
+        self.row.set_margin_end(margin)
+        self.clock_button.set_size_request(64 if plan.minimal else 74, plan.hit)
+        self.bell.set_size_request(34, plan.hit)
+        self._clock_label.set_max_width_chars(6 if plan.compact else 7)
         self._network_button.set_visible(not (plan.minimal and badge))
         self.update_icon.set_pixel_size(16 if plan.compact else 19)
         self.bell.set_visible(not plan.minimal)
@@ -137,6 +159,7 @@ class Status(panel.TopBar):
                                          bool(self._snapshot and self._snapshot.battery.visible))
         for image in (self._network_image, self._volume_image, self._battery_image):
             image.set_pixel_size(18 if plan.compact else 21)
+            image.get_parent().set_halign(Gtk.Align.CENTER)
 
     def _build_updates(self):
         overlay = Gtk.Overlay()
@@ -149,7 +172,7 @@ class Status(panel.TopBar):
         self.update_icon.set_valign(Gtk.Align.END)
         self.update_button = button(overlay, "更新中心", self.open_updates)
         self.update_button.set_visible(False)
-        self.row.append(self.update_button)
+        self.signals.append(self.update_button)
         self.updates = self._popover_for(self.update_button)
         self.updates.add_css_class("control27")
         self.summary = self._update_monitor = self._update_retry = None
@@ -233,47 +256,50 @@ class Status(panel.TopBar):
 
     def _build_center(self):
         self.center.add_css_class("control27")
-        content = column(12)
-        content.set_size_request(344, -1)
-        header = Gtk.Box(spacing=10)
+        content = column(10)
+        header = Gtk.Box(spacing=6)
         header.append(text("控制中心", "heading", xalign=0, hexpand=True))
         self.edit = Gtk.Button(label="编辑")
         self.edit.connect("clicked", self._edit_tiles)
         header.append(self.edit)
         if "settings" in self.owner.apps:
-            header.append(button(icon("settings", 20), "全部设置", self._settings))
+            header.append(button(icon("settings", 19), "全部设置", self._settings))
         self.power = PowerPanel(self)
-        self.power_button = button(icon("power", 21), "电源与会话", self.open_power)
+        self.power_button = button(icon("power", 20), "电源与会话", self.open_power)
         self.power_button.add_css_class("bubble")
         header.append(self.power_button)
         content.append(header)
-        self.tiles = {}
-        self.tile_labels = {}
-        self.tile_icons = {}
-        self.tile_grid = Gtk.Grid(column_spacing=11, row_spacing=11, column_homogeneous=True)
+
+        self.tiles, self.tile_labels, self.tile_icons = {}, {}, {}
+        self.tile_grid = Gtk.Grid(column_spacing=10, row_spacing=10, column_homogeneous=True)
         self.chosen = quick_tiles(self.settings)
+        self.editor = column(10, visible=False)
+        self._build_preferences()
+        self.editor.append(text("快捷项", "section", xalign=0))
+        self.options = column(2)
+        self.editor.append(self.options)
         self.choices = {}
-        self.editor = column(12, visible=False)
-        self.editor.append(text("选择要显示的快捷项，至少保留一项", "detail", xalign=0))
-        options = Gtk.Grid(column_spacing=11, row_spacing=11, column_homogeneous=True)
-        self.editor.append(options)
-        for index, (name, glyph, title, hint) in enumerate(QUICK_TILES):
-            choice = Gtk.CheckButton(label=title)
-            choice.set_size_request(-1, 40)
-            options.attach(choice, index % 2, index // 2, 1, 1)
+        self.choice_rows = {}
+        for name, glyph, title, hint in QUICK_TILES:
+            option = Gtk.Box()
+            choice = Gtk.CheckButton(label=title, hexpand=True)
+            option.append(choice)
+            up = button(icon("chevron-up", 17), "上移" + title, lambda n=name: self._raise_tile(n))
+            option.append(up)
             self.choices[name] = choice
-            labels = column(2)
-            labels.append(text(title, xalign=0))
+            self.choice_rows[name] = option
+            labels = column(1, hexpand=True)
+            labels.append(text(title, xalign=0, ellipsize=3))
             detail = text(hint, "detail", xalign=0, ellipsize=3)
-            detail.set_max_width_chars(10)
             self.tile_labels[name] = detail
             labels.append(detail)
-            row = Gtk.Box(spacing=12, valign=Gtk.Align.CENTER)
-            image = icon(glyph, 23)
+            row = Gtk.Box(spacing=9, valign=Gtk.Align.CENTER)
+            image = icon(glyph, 20)
             self.tile_icons[name] = (image, glyph)
             row.append(image)
             row.append(labels)
             widget = Gtk.Button(child=row)
+            widget.set_tooltip_text(title)
             widget.add_css_class("tile")
             widget.connect("clicked", self._tile_clicked, name)
             self.tiles[name] = widget
@@ -283,150 +309,270 @@ class Status(panel.TopBar):
                 widget.set_sensitive(False)
                 detail.set_text("未安装")
         self._layout_tiles()
-        content.append(self.tile_grid)
-        content.append(self.editor)
+        middle = column()
+        middle.append(self.tile_grid)
+        middle.append(self.editor)
+        self.tile_scroll = Gtk.ScrolledWindow(propagate_natural_height=True)
+        self.tile_scroll.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.AUTOMATIC)
+        self.tile_scroll.set_child(middle)
+        content.append(self.tile_scroll)
         self.center.connect("closed", lambda *_: self._set_editing(False))
-        edge = Gtk.CheckButton(label="全屏时从底边唤出任务栏")
-        edge.set_tooltip_text("关闭后仍可按 Super + H 临时显示任务栏")
-        edge.set_active(self.owner.reveal.edge_enabled)
-        edge.connect("toggled", self._edge_changed)
-        content.append(edge)
-        self.sliders = {}
-        self.pending = {}
+
+        self.sliders, self.devices, self.readings = {}, {}, {}
+        self.pending, self.targets, self.probes = {}, {}, {}
         self.writing = set()
         self.stopped = False
         self._menu_check = None
         for name, glyph, label in (("brightness", "sun", "亮度"), ("volume", "volume-2", "音量")):
-            row = Gtk.Box(spacing=10)
+            row = Gtk.Box(spacing=6)
             row.add_css_class("meter")
-            row.append(icon(glyph, 20))
+            if name == "volume":
+                self.mute = button(icon(glyph, 20), "静音或恢复声音", self._toggle_mute)
+                self.mute.set_sensitive(False)
+                row.append(self.mute)
+            else:
+                symbol = icon(glyph, 20)
+                symbol.set_size_request(36, -1)
+                row.append(symbol)
             scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
             scale.set_hexpand(True)
             scale.set_draw_value(False)
             scale.set_tooltip_text(label)
             scale.set_sensitive(False)
             row.append(scale)
+            reading = Gtk.Box(spacing=4)
             value = text("不可用", "value", xalign=1)
-            row.append(value)
+            reading.append(value)
+            reading.append(icon("chevron-right", 15))
+            device = button(reading, "选择" + label + "设备", lambda n=name: self._open_device(n))
+            device.set_sensitive("settings" in self.owner.apps or bool(self._tool(name)))
+            self.devices[name] = device
+            row.append(device)
             handler = scale.connect("value-changed", self._queue_change, name)
             self.sliders[name] = (scale, value, handler)
             content.append(row)
-        self.control_message = text("", "detail", visible=False, wrap=True)
-        self.control_message.set_max_width_chars(24)
+        self.control_message = text("", "detail", visible=False, wrap=True, wrap_mode=2)
+        self.control_message.set_lines(2)
+        self.control_message.set_ellipsize(3)
         content.append(self.control_message)
         bottom = Gtk.Box(spacing=7)
-        self.battery_line = Gtk.Box(spacing=8, hexpand=True)
-        self.battery_line.append(icon("battery-full", 22))
-        self.remaining = text("")
+        self.battery_line = Gtk.Box(spacing=8, hexpand=True, visible=False)
+        self.battery_line.append(icon("battery-full", 20))
+        self.remaining = text("", ellipsize=3)
         self.battery_line.append(self.remaining)
         bottom.append(self.battery_line)
         if "settings" in self.owner.apps:
-            settings = Gtk.Button(label="全部设置　›", halign=Gtk.Align.END, hexpand=True)
-            settings.connect("clicked", lambda _: self._settings())
+            settings = link_button("全部设置", self._settings)
+            settings.set_halign(Gtk.Align.END)
+            settings.set_hexpand(True)
             bottom.append(settings)
         content.append(bottom)
-        self.center_scroll = Gtk.ScrolledWindow(propagate_natural_height=True,
-                                                propagate_natural_width=True)
-        self.center_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.center_scroll = Gtk.ScrolledWindow(propagate_natural_height=True)
+        self.center_scroll.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.AUTOMATIC)
         self.center_scroll.set_child(content)
         self.center.set_child(self.center_scroll)
+
+    def _build_preferences(self):
+        row = Gtk.Box(spacing=8)
+        row.append(text("任务栏大小", "section", xalign=0, hexpand=True))
+        self.size_mode = Gtk.DropDown.new_from_strings(["智能", "紧凑", "常规", "大号", "自定义"])
+        row.append(self.size_mode)
+        self.editor.append(row)
+
+        def slider(label, low, high, suffix):
+            row = Gtk.Box(spacing=8)
+            row.append(text(label))
+            scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, low, high, 1)
+            scale.set_draw_value(False)
+            scale.set_hexpand(True)
+            scale.set_tooltip_text(label)
+            row.append(scale)
+            value = text("", "value", xalign=1)
+            row.append(value)
+            scale.connect("value-changed", lambda s: value.set_text(str(round(s.get_value())) + suffix))
+            value.set_text(str(low) + suffix)
+            self.editor.append(row)
+            return scale
+
+        self.size = slider("图标大小", 32, 96, " px")
+        self.opacity = slider("不透明度", 35, 100, "%")
+        self.size_mode.connect("notify::selected", self._size_changed)
+        self.edge = Gtk.CheckButton(label="全屏时从底边唤出任务栏")
+        self.edge.set_tooltip_text("关闭后仍可按 Super + H 临时显示任务栏")
+        self.editor.append(self.edge)
+
+    def _size_changed(self, *_):
+        self.size.get_parent().set_visible(
+            self.size_mode.get_selected() == layout27.SIZE_MODES.index("custom"))
 
     def _layout_tiles(self):
         grid = self.tile_grid
         while grid.get_first_child():
             grid.remove(grid.get_first_child())
+        cols = 1 if self.owner.plan.center_width < 325 else 2
         for index, name in enumerate(self.chosen):
-            grid.attach(self.tiles[name], index % 2, index // 2, 1, 1)
+            grid.attach(self.tiles[name], index % cols, index // cols, 1, 1)
+
+    def _raise_tile(self, name):
+        index = self.tile_order.index(name)
+        if index:
+            self.tile_order.insert(index - 1, self.tile_order.pop(index))
+            previous = self.choice_rows[self.tile_order[index - 2]] if index > 1 else None
+            self.options.reorder_child_after(self.choice_rows[name], previous)
 
     def _set_editing(self, editing):
         self.edit.set_label("完成" if editing else "编辑")
         self.editor.set_visible(editing)
         self.tile_grid.set_visible(not editing)
+        self.tile_scroll.get_vadjustment().set_value(0)
 
     def _edit_tiles(self, _button):
         self.control_message.set_visible(False)
         if not self.editor.get_visible():
-            for name, choice in self.choices.items():
-                choice.set_active(name in self.chosen)
+            self.tile_order = self.chosen + [name for name in self.choices if name not in self.chosen]
+            while self.options.get_first_child():
+                self.options.remove(self.options.get_first_child())
+            for name in self.tile_order:
+                self.choices[name].set_active(name in self.chosen)
+                self.options.append(self.choice_rows[name])
+            prefs = self.owner.preferences
+            self.size_mode.set_selected(layout27.SIZE_MODES.index(prefs["size_mode"]))
+            self.size.set_value(prefs["icon_size"])
+            self.opacity.set_value(prefs["opacity"])
+            self._size_changed()
+            self.edge.set_active(self.owner.reveal.edge_enabled)
             self._set_editing(True)
             return
-        chosen = [name for name, choice in self.choices.items() if choice.get_active()]
+        chosen = [name for name in self.tile_order if self.choices[name].get_active()]
         if not chosen:
-            self.control_message.set_text("请至少选择一个快捷项。")
-            self.control_message.set_visible(True)
+            self._message("请至少选择一个快捷项。")
             return
-        if chosen != self.chosen:
-            try:
-                write_dock_option("quick_tiles", chosen)
-            except (OSError, ValueError, RecursionError):
-                self.control_message.set_text("无法保存快捷项，本次会话仍然生效。")
-                self.control_message.set_visible(True)
-            self.chosen = chosen
-            self._layout_tiles()
-        self._set_editing(False)
-
-    def _edge_changed(self, widget):
-        self.owner.reveal.edge_enabled = widget.get_active()
+        options = dict(size_mode=layout27.SIZE_MODES[self.size_mode.get_selected()],
+                       icon_size=round(self.size.get_value()), opacity=round(self.opacity.get_value()),
+                       quick_tiles=chosen, fullscreen_edge=self.edge.get_active())
         try:
-            write_dock_option("fullscreen_edge", self.owner.reveal.edge_enabled)
+            write_dock_options(options)
         except (OSError, ValueError, RecursionError):
-            self.control_message.set_text("无法保存底边设置，本次会话仍然生效。")
-            self.control_message.set_visible(True)
+            self._message("无法保存，请检查设置文件后再试。")
+            return
+        self._set_editing(False)
+        old = self.settings.get("dock")
+        self.owner.apply_preferences({**self.settings, "dock": {
+            **(old if isinstance(old, dict) else {}), **options}})
+        self.edit.grab_focus()
 
-    def _set_reading(self, name, number):
+    def _message(self, message):
+        self.control_message.set_text(message)
+        self.control_message.set_tooltip_text(message or None)
+        self.control_message.set_visible(bool(message))
+
+    def _open_device(self, name):
+        settings = self.owner.apps.get("settings")
+        argv = settings.exec_argv + ["--page", "levels"] if settings else [self._tool(name)]
+        if argv[0] and dock.launch_argv(argv):
+            self.center.popdown()
+        else:
+            self._message("无法打开设备设置。")
+
+    def _set_reading(self, name, number, minimum=0):
         if name in self.writing or name in self.pending:
             return
         scale, value, handler = self.sliders[name]
         scale.set_sensitive(number is not None)
         scale.handler_block(handler)
         try:
+            scale.set_range(minimum, 100)
             scale.set_value(number or 0)
         finally:
             scale.handler_unblock(handler)
         value.set_text("%d%%" % number if number is not None else "不可用")
 
+    def _apply_reading(self, name, result):
+        if self.stopped or name in self.pending or name in self.writing:
+            return
+        self.readings[name] = result
+        number = 0 if result.get("muted") else result.get("level")
+        if not result.get("target"):
+            number = None
+        self._set_reading(name, number, result.get("minimum", 0))
+        label = "亮度" if name == "brightness" else "音量"
+        target = result.get("label") or result.get("reason") or "设备不可用"
+        self.devices[name].set_tooltip_text("选择%s设备 · %s" % (label, target))
+        self.sliders[name][0].set_tooltip_text(label + " · " + target)
+        if name == "volume":
+            self.mute.set_sensitive(number is not None)
+            self.mute.set_tooltip_text("恢复声音" if result.get("muted") else "静音")
+            self.mute.get_child().set_opacity(.48 if result.get("muted") else 1)
+            if self.tiles["volume"].get_sensitive():
+                self.tile_labels["volume"].set_text(result.get("label") or "输出设备")
+
+    def _probe(self, name):
+        if name in self.probes or name in self.pending or name in self.writing or self.stopped:
+            return
+        request = self.probes[name] = object()
+
+        def receive(result):
+            if self.probes.get(name) is request:
+                self.probes.pop(name)
+                self._apply_reading(name, result)
+            return False
+
+        def read():
+            try:
+                result = status_collect.read_control(name, runner=self.collector.runner)
+            except (OSError, ValueError, TypeError):
+                result = {"ok": False, "reason": "无法读取设备"}
+            GLib.idle_add(receive, result)
+
+        threading.Thread(target=read, daemon=True).start()
+
     def _queue_change(self, scale, name):
-        number = int(round(scale.get_value()))
-        self.sliders[name][1].set_text("%d%%" % number)
+        target = self.readings.get(name, {}).get("target")
+        if not target or self.stopped:
+            return
+        # 同一轮拖动只锁定一次。中途切换耳机或背光时拒绝向新设备套用旧值。
+        self.targets.setdefault(name, target)
+        self.probes.pop(name, None)
+        self.sliders[name][1].set_text("%d%%" % round(scale.get_value()))
         if name in self.pending:
             GLib.source_remove(self.pending[name])
-        self.pending[name] = GLib.timeout_add(120, self._commit, name)
+        self.pending[name] = GLib.timeout_add(90, self._commit, name)
 
-    def _commit(self, name):
-        # 一个控件同时只允许一个在途写入。继续拖动时合并为最后一个值。
+    def _toggle_mute(self):
+        if "volume" in self.pending or "volume" in self.writing or self.stopped:
+            return
+        target = self.readings.get("volume", {}).get("target")
+        if target:
+            self.targets["volume"] = target
+            self.probes.pop("volume", None)
+            self._commit("volume", toggle=True)
+
+    def _commit(self, name, toggle=False):
         if name in self.writing:
             return True
         self.pending.pop(name, None)
         self.writing.add(name)
-        number = int(round(self.sliders[name][0].get_value()))
+        number = None if toggle else round(self.sliders[name][0].get_value())
+        target = self.targets[name]
 
         def write():
             try:
-                if name == "brightness":
-                    ok, _ = status_collect.set_brightness_percent(number)
-                    actual = status_collect.read_brightness_percent()
-                else:
-                    before = self.collector.volume()
-                    ok, _ = status_collect.set_volume(number, self.collector.runner)
-                    if ok and number and before.get("muted"):
-                        ok, _ = status_collect.set_muted(False, self.collector.runner)
-                    after = self.collector.volume()
-                    actual = 0 if after.get("muted") else after.get("level")
+                result = status_collect.write_control(name, number, runner=self.collector.runner,
+                                                      expected=target, toggle=toggle)
             except (OSError, ValueError, TypeError):
-                ok, actual = False, None
-            GLib.idle_add(self._readback, name, ok, actual)
+                result = {"ok": False, "reason": "调节失败，请检查设备和权限。"}
+            GLib.idle_add(self._readback, name, result)
 
         threading.Thread(target=write, daemon=True).start()
         return False
 
-    def _readback(self, name, ok, actual):
+    def _readback(self, name, result):
         self.writing.discard(name)
         if self.stopped or name in self.pending:
             return False
-        self._set_reading(name, actual)
-        label = "亮度" if name == "brightness" else "音量"
-        self.control_message.set_text("无法调整%s，请检查设备和权限。" % label)
-        self.control_message.set_visible(not ok or actual is None)
+        self.targets.pop(name, None)
+        self._apply_reading(name, result)
+        self._message("" if result.get("ok") else result.get("reason") or "调节失败，请检查设备。")
         return False
 
     def stop_controls(self):
@@ -594,7 +740,7 @@ class Status(panel.TopBar):
             return
         tool = self._tool(name)
         page = {"network": "network", "bluetooth": "network", "display": "display",
-                "volume": "advanced", "care": "care"}[name]
+                "volume": "levels", "care": "care"}[name]
         settings = self.owner.apps.get("settings")
         argv = [tool] if tool else []
         if not tool and settings:
@@ -633,10 +779,17 @@ class Status(panel.TopBar):
         self.clipboard_panel.toggle()
 
     def open_center(self):
-        self.center_scroll.set_max_content_height(max(180, self.owner.monitor[3] - 180))
+        plan = self.owner.plan
+        available = self.owner.monitor[3] - plan.panel_bottom - 64
+        self.center_scroll.set_size_request(plan.center_width - 42, -1)
+        self.center_scroll.set_max_content_height(max(104, available))
+        # 标题、音量、亮度与底部操作固定，编辑项和过长的快捷列表独立滚动。
+        self.tile_scroll.set_max_content_height(max(56, available - 244))
         self._update_dnd()
-        self._set_reading("brightness", status_collect.read_brightness_percent())
+        self._message("")
         self._show_popover(self.center)
+        for name in self.sliders:
+            self._probe(name)
 
     def open_history(self):
         service = self.owner.application.notifications
@@ -667,9 +820,10 @@ class Status(panel.TopBar):
             number = 0 if view.icon == "vol-muted" else None
             if view.text.endswith("%") and view.text[:-1].isdigit():
                 number = int(view.text[:-1])
-            self._set_reading("volume", number)
-            if self.tiles["volume"].get_sensitive():
-                self.tile_labels["volume"].set_text(view.text if number is not None else "输出设备")
+            if self.center.get_visible():
+                current = self.readings.get("volume", {})
+                if current.get("level") != number or bool(current.get("muted")) != (view.icon == "vol-muted"):
+                    self._probe("volume")
         self.configure()
         return result
 
@@ -707,7 +861,10 @@ class Status(panel.TopBar):
 class Taskbar(dock.Dock):
     def __init__(self, app, theme, settings):
         self.monitor = dock.monitor_geometry()
-        self.plan = layout27.layout(self.monitor, 1)
+        self.preferences = layout27.preferences(settings.get("dock"))
+        self.plan = layout27.layout(self.monitor, 1, self.preferences)
+        self.night = night_mode(settings)
+        self.reduced = shell_model.desktop_effects(settings)[1]
         self.desktop = None
         self._timer = None
         self._busy = {}
@@ -737,7 +894,7 @@ class Taskbar(dock.Dock):
         self._entries = entries
         self._entries_loaded = True
         self.left = Gtk.Window(title="Ming 开始")
-        self.left_box = glass(self.left, 17)
+        self.left_box = glass(self.left, 0)
         self._build_left()
         self.status = Status(self, settings)
         self.surfaces = (self.left, self.window, self.status.window)
@@ -749,23 +906,76 @@ class Taskbar(dock.Dock):
             surface.add_controller(keys)
 
     def _apply_tokens(self):
+        css = (ART / "shell.css").read_text()
+        rgb = "31,60,56" if self.night else "239,250,245"
+        css += "\n.ming27 .glass { background: rgba(%s, %.2f); border-radius: %dpx; }" % (
+            rgb, self.preferences["opacity"] / 100, min(34, self.plan.left[3] // 2))
+        if self.night:
+            css += (ART / "night.css").read_text()
+        if self.reduced:
+            css += "\n.ming27 button, .ming27 button image { transition: none; }"
         return tokens.attach_window_css(
-            "ming27", Gtk, Gdk, Gtk.CssProvider(), (ART / "shell.css").read_text(),
+            "ming27", Gtk, Gdk, Gtk.CssProvider(), css,
             priority=Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)[0]
+
+    def apply_preferences(self, settings):
+        config = settings.get("dock")
+        config = config if isinstance(config, dict) else {}
+        prefs = layout27.preferences(config)
+        night = night_mode(settings)
+        reduced = shell_model.desktop_effects(settings)[1]
+        self.status.settings = settings
+        self.reveal.edge_enabled = config.get("fullscreen_edge") is not False
+        chosen = quick_tiles(settings)
+        if chosen != self.status.chosen:
+            self.status.chosen = chosen
+            self.status._layout_tiles()
+        if (prefs, night, reduced) == (self.preferences, self.night, self.reduced):
+            return
+        old = self.preferences
+        self.preferences, self.night, self.reduced = prefs, night, reduced
+        if any(prefs[key] != old[key] for key in ("size_mode", "icon_size")):
+            self._reflow()
+        else:
+            self._apply_tokens()
+
+    def _reflow(self):
+        for popover in self._popovers():
+            popover.popdown()
+        if self.status.clipboard_panel:
+            self.status.clipboard_panel.close()
+        self.refresh()
+        self._apply_tokens()
+        self._build_left()
+        self.status.configure()
+        self.status._layout_tiles()
+        if self.desktop:
+            self.desktop.resize(self.monitor, self.plan.reserve)
+        launcher = getattr(self.application, "launcher", None)
+        if launcher and launcher.visible:
+            launcher.refit()
+        if self.window.get_visible():
+            self._place_all()
 
     def _build_left(self):
         row = self.left_box
         while row.get_first_child():
             row.remove(row.get_first_child())
-        row.set_spacing(9 if self.plan.compact else 17)
+        row.set_spacing(2 if self.plan.compact else 4)
         app = self.application
-        row.append(button(icon("app-mark", 34 if self.plan.compact else 40),
-                          "应用菜单", app.apply_toggle_launcher))
+
+        def add(glyph, size, title, run):
+            item = button(icon(glyph, size), title, run)
+            item.set_size_request(self.plan.hit, self.plan.hit)
+            row.append(item)
+
+        add("app-mark", min(42, self.plan.icon), "应用菜单", app.apply_toggle_launcher)
+        row.get_first_child().add_css_class("start-button")
         if not self.plan.minimal:
             row.append(separator())
             search = getattr(app, "open_search", app.apply_show_launcher)
-            row.append(button(icon("search", 24), "全局搜索", search))
-            row.append(button(icon("panels-top-left", 23), "多任务切换", self.toggle_overview))
+            add("search", 21, "全局搜索", search)
+            add("panels-top-left", 21, "多任务切换", self.toggle_overview)
 
     def toggle_overview(self):
         if self.status.clipboard_panel:
@@ -777,7 +987,7 @@ class Taskbar(dock.Dock):
 
     def _build_content(self):
         self.window.remove_css_class("ming-dock")
-        self.box = glass(self.window, self.plan.gap)
+        self.box = glass(self.window, 0)
         from gi.repository import GObject
         target = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.COPY)
         target.connect("accept", lambda *_: bool(getattr(self.desktop, "grid", None)
@@ -819,22 +1029,30 @@ class Taskbar(dock.Dock):
         return self.plan.icon
 
     def _render(self, items):
-        self.plan = layout27.layout(self.monitor, len(items))
+        self.plan = layout27.layout(self.monitor, len(items), self.preferences)
         self._items = layout27.fold(items, self.plan.capacity)
+        overflow = getattr(self, "_overflow_popover", None)
+        if overflow:
+            overflow.unparent()
+            self._overflow_popover = None
         for btn in self._buttons:
             popover = getattr(btn, "_dock_popover", None)
             if popover:
                 popover.unparent()
         self._clear_box()
         self._buttons = []
-        self.box.set_spacing(self.plan.gap)
+        self.separator_before = None
         for index, item in enumerate(self._items):
             if (index and not self.plan.compact and self.settings["show_separator"]
                     and (self.art.get(item.key) == "app-settings" or
                          (item.region == model.REGION_TRASH and "settings" not in self.apps))):
-                self.box.append(separator())
+                line = separator()
+                line.set_margin_start(5)
+                line.set_margin_end(6)
+                self.box.append(line)
+                self.separator_before = index
             widget = self._build_item(item, model.ItemSlot(index, 0, self.plan.icon))
-            widget.set_size_request(self.plan.icon, self.plan.icon + 10)
+            widget.set_size_request(self.plan.stride, max(self.plan.hit, self.plan.icon + 12))
             self.box.append(widget)
             self._buttons.append(widget)
         self._fit_to_screen()
@@ -846,6 +1064,7 @@ class Taskbar(dock.Dock):
         if item.key in self.art:
             overlay.set_child(icon(self.art[item.key], self.plan.icon))
         overlay.get_child().set_valign(Gtk.Align.CENTER)
+        overlay.get_child().set_halign(Gtk.Align.CENTER)
         return overlay
 
     def open_app(self, name):
@@ -901,16 +1120,11 @@ class Taskbar(dock.Dock):
 
     def _check_screen(self):
         monitor = dock.monitor_geometry()
-        if monitor != self.monitor:
-            if self.status.clipboard_panel:
-                self.status.clipboard_panel.close()
+        scale = self.window.get_scale_factor() if hasattr(self, "_scale") else 1
+        if monitor != self.monitor or scale != getattr(self, "_scale", 1):
             self.monitor = monitor
-            self.refresh()
-            self._build_left()
-            self.status.configure()
-            self.desktop.resize(monitor)
-            if self.window.get_visible():
-                self._place_all()
+            self._scale = scale
+            self._reflow()
         app = self.application
         service = app.shell_service
         if not self._display or not service:
@@ -1012,10 +1226,12 @@ class Taskbar(dock.Dock):
                       lambda n=name: self.open_app(n))
                      for name, entry in self.apps.items() if name in ("files", "world", "store", "tea")]
         self.refresh()
-        self.desktop = DesktopLayer(self.status.settings, shortcuts, self.monitor, art=self.art)
+        self.desktop = DesktopLayer(self.status.settings, shortcuts, self.monitor, art=self.art,
+                                    reserve=self.plan.reserve)
         for surface, rect in zip(self.surfaces, (self.plan.left, self.plan.middle, self.plan.right)):
             map_surface(surface, rect)
         self._xid = self.window.ming_xid
+        self._scale = self.window.get_scale_factor()
         self._override_redirect = True
         self._strut(True)
         self.subscribe()

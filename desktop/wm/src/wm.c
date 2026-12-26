@@ -4037,12 +4037,8 @@ static void grab_wm_keys(ming_wm_t *wm)
            grabbed, failed, (int)MING_WMKEY_COUNT);
     fflush(stdout);
 
-    /* ---- XF86 媒体键（M7）----
-     *
-     * **不带任何修饰键、也不带 NumLock 变体** —— XF86 键在 keysym 层面
-     * 就已经是最终形态，没有大小写/NumLock 二义性（那四个变体是给
-     * "Super + 字母/箭头"这种会受布局与锁键影响的组合准备的）。
-     * 只 grab 0 修饰；用户按住 Super 再按音量键不是本功能要覆盖的场景。 */
+    /* X11 的被动 grab 精确匹配修饰位。NumLock / CapsLock 打开时
+     * 媒体键的 keysym 不变，但仍需抓取对应的锁键组合。 */
     osd_request_init();
     {
         int osd_grabbed = 0;
@@ -4063,20 +4059,22 @@ static void grab_wm_keys(ming_wm_t *wm)
                 continue;
             }
             g_osdkey_keycode[j] = kc;
-            err = xcb_request_check(
-                wm->c,
-                xcb_grab_key_checked(wm->c, 0, wm->root, 0u, kc,
-                                     XCB_GRAB_MODE_ASYNC,
-                                     XCB_GRAB_MODE_ASYNC));
-            if (err != NULL) {
-                printf("[ming-wm] keybind %s: grab 失败 error_code=%u%s\n",
-                       k_osdkeys[j].accel, (unsigned)err->error_code,
-                       (err->error_code == 10u) ? " (BadAccess: 被其它客户端占用)"
-                                                : "");
-                free(err);
-                osd_failed++;
-            } else {
-                osd_grabbed++;
+            for (v = 0u; v < nvar; v++) {
+                err = xcb_request_check(wm->c,
+                        xcb_grab_key_checked(wm->c, 0, wm->root,
+                                             (uint16_t)variant[v], kc,
+                                             XCB_GRAB_MODE_ASYNC,
+                                             XCB_GRAB_MODE_ASYNC));
+                if (err != NULL) {
+                    printf("[ming-wm] keybind %s: grab 失败 mods=0x%02x error_code=%u%s\n",
+                           k_osdkeys[j].accel, (unsigned)variant[v],
+                           (unsigned)err->error_code,
+                           err->error_code == 10u ? " (BadAccess: 被其它客户端占用)" : "");
+                    free(err);
+                    osd_failed++;
+                } else {
+                    osd_grabbed++;
+                }
             }
         }
         printf("[ming-wm] osd-keys: %d 个 grab 成功，%d 个失败（%d 个动作）；"

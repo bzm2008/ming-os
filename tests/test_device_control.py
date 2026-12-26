@@ -224,18 +224,25 @@ class DeviceControlTests(unittest.TestCase):
     def setUpClass(cls):
         cls.device = load_device_control()
 
+    @staticmethod
+    def pulse_sink(level, muted=False):
+        return (0, json.dumps([{"name": "speaker", "index": 21, "mute": muted,
+                                "volume": {"mono": {"value_percent": "%d%%" % level}}}]), "")
+
+    @staticmethod
+    def wpctl_record():
+        return (0, 'id 11, type PipeWire:Interface:Node\nnode.name = "speaker"\n'
+                   'object.serial = "27"\n', "")
+
     def test_volume_prefers_pactl_and_reads_back_effective_value(self):
         runner = FakeRunner({
-            ("pactl", "set-sink-volume", "@DEFAULT_SINK@", "63%"): (0, "", ""),
-            ("pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"): (0, "", ""),
-            ("pactl", "get-sink-volume", "@DEFAULT_SINK@"): (
-                0, "Volume: front-left: 41287 /  63% / -12.00 dB", ""),
-            ("pactl", "get-sink-mute", "@DEFAULT_SINK@"): (0, "Mute: no", ""),
+            ("pactl", "get-default-sink"): (0, "speaker", ""),
+            ("pactl", "--format=json", "list", "sinks"): [
+                self.pulse_sink(52), self.pulse_sink(63)],
+            ("pactl", "set-sink-volume", "21", "63%"): (0, "", ""),
         })
         controller = self.device.DeviceController(
-            runner=runner,
-            executable=lambda name: name in {"pactl", "amixer"},
-        )
+            runner=runner, executable=lambda name: name in {"pactl", "amixer"})
         result = controller.set_volume(63)
         self.assertTrue(result["ok"])
         self.assertEqual("pactl", result["backend"])
@@ -243,68 +250,55 @@ class DeviceControlTests(unittest.TestCase):
         self.assertTrue(result["available"])
         self.assertEqual("ready", result["state"])
         self.assertEqual(63, result["requested"])
-        self.assertTrue(0 <= result["value"] <= 100)
+        self.assertFalse(any("set-sink-mute" in cmd for cmd in runner.commands))
 
-    def test_volume_prefers_pipewire_wpctl_and_confirms_unmuted_readback(self):
+    def test_volume_uses_wpctl_node_and_confirms_unmuted_readback(self):
         runner = FakeRunner({
-            ("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "63%"): (0, "", ""),
-            ("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"): (0, "", ""),
-            ("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"): (0, "Volume: 0.63", ""),
+            ("wpctl", "inspect", "@DEFAULT_AUDIO_SINK@"): self.wpctl_record(),
+            ("wpctl", "set-volume", "11", "63%"): (0, "", ""),
+            ("wpctl", "set-mute", "11", "0"): (0, "", ""),
+            ("wpctl", "get-volume", "11"): [
+                (0, "Volume: 0.25 [MUTED]", ""), (0, "Volume: 0.63 [MUTED]", ""),
+                (0, "Volume: 0.63", "")],
         })
         controller = self.device.DeviceController(
             runner=runner, executable=lambda name: name in {"wpctl", "pactl", "amixer"})
-
         result = controller.set_volume(63)
-
         self.assertTrue(result["ok"])
         self.assertEqual("wpctl", result["backend"])
         self.assertEqual(63, result["value"])
-        self.assertEqual(
-            ("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "63%"),
-            runner.commands[0])
-        self.assertNotIn(
-            ("pactl", "set-sink-volume", "@DEFAULT_SINK@", "63%"),
-            runner.commands)
+        self.assertEqual([c_command("wpctl", "set-volume", "11", "63%"),
+                          c_command("wpctl", "set-mute", "11", "0")],
+                         [cmd for cmd in runner.commands if any(s.startswith("set-") for s in cmd)])
 
     def test_volume_readback_mismatch_is_reported_as_a_failed_write(self):
         runner = FakeRunner({
-            ("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "80%"): (0, "", ""),
-            ("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"): (0, "", ""),
-            ("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"): [
-                (0, "Volume: 0.80", ""),
-                (0, "Volume: 0.50", ""),
-            ],
+            ("wpctl", "inspect", "@DEFAULT_AUDIO_SINK@"): self.wpctl_record(),
+            ("wpctl", "set-volume", "11", "80%"): (0, "", ""),
+            ("wpctl", "get-volume", "11"): [(0, "Volume: 0.40", ""), (0, "Volume: 0.50", "")],
         })
         controller = self.device.DeviceController(
             runner=runner, executable=lambda name: name == "wpctl")
-
         result = controller.set_volume(80)
-
         self.assertFalse(result["ok"])
         self.assertEqual("error", result["state"])
         self.assertEqual("wpctl", result["backend"])
         self.assertEqual(50, result["value"])
         self.assertIn("读回", result["error"])
 
-    def test_wpctl_muted_readback_falls_through_instead_of_claiming_success(self):
+    def test_wpctl_muted_readback_does_not_write_other_mixers(self):
         runner = FakeRunner({
-            ("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "40%"): (0, "", ""),
-            ("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0"): (0, "", ""),
-            ("wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"): (0, "Volume: 0.40 [MUTED]", ""),
-            ("pactl", "set-sink-volume", "@DEFAULT_SINK@", "40%"): (1, "", "no server"),
-            ("amixer", "sset", "Master", "40%"): (0, "", ""),
-            ("amixer", "sget", "Master"): (0, "Front Left: Playback 26 [40%] [on]", ""),
+            ("wpctl", "inspect", "@DEFAULT_AUDIO_SINK@"): self.wpctl_record(),
+            ("wpctl", "set-mute", "11", "0"): (0, "", ""),
+            ("wpctl", "get-volume", "11"): (0, "Volume: 0.40 [MUTED]", ""),
         })
         controller = self.device.DeviceController(
             runner=runner, executable=lambda name: name in {"wpctl", "pactl", "amixer"})
-
         result = controller.set_volume(40)
-
-        self.assertTrue(result["ok"])
-        self.assertEqual("amixer", result["backend"])
-        self.assertLess(
-            runner.commands.index(("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "40%")),
-            runner.commands.index(("pactl", "set-sink-volume", "@DEFAULT_SINK@", "40%")))
+        self.assertFalse(result["ok"])
+        self.assertEqual("wpctl", result["backend"])
+        self.assertIn("静音", result["error"])
+        self.assertFalse(any("amixer" in cmd or "set-sink-volume" in cmd for cmd in runner.commands))
 
     def test_audio_status_keeps_wpctl_when_pactl_diagnostics_are_unavailable(self):
         runner = FakeRunner({
@@ -394,21 +388,21 @@ class DeviceControlTests(unittest.TestCase):
             ("amixer", "sget", "Master"),
         ], runner.commands)
 
-    def test_volume_unmutes_the_current_sink_and_reads_back_its_mute_state(self):
+    def test_volume_unmutes_the_current_sink_only_after_volume_readback(self):
         runner = FakeRunner({
-            ("pactl", "set-sink-volume", "@DEFAULT_SINK@", "63%"): (0, "", ""),
-            ("pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"): (0, "", ""),
-            ("pactl", "get-sink-volume", "@DEFAULT_SINK@"): (0, "Volume: 63%", ""),
-            ("pactl", "get-sink-mute", "@DEFAULT_SINK@"): (0, "Mute: no", ""),
+            ("pactl", "get-default-sink"): (0, "speaker", ""),
+            ("pactl", "--format=json", "list", "sinks"): [
+                self.pulse_sink(95, True), self.pulse_sink(63, True), self.pulse_sink(63)],
+            ("pactl", "set-sink-volume", "21", "63%"): (0, "", ""),
+            ("pactl", "set-sink-mute", "21", "0"): (0, "", ""),
         })
         controller = self.device.DeviceController(
             runner=runner, executable=lambda name: name == "pactl")
-
         result = controller.set_volume(63)
-
         self.assertTrue(result["ok"])
-        self.assertIn(("pactl", "set-sink-mute", "@DEFAULT_SINK@", "0"), runner.commands)
-        self.assertIn(("pactl", "get-sink-mute", "@DEFAULT_SINK@"), runner.commands)
+        self.assertEqual(c_command("pactl", "set-sink-volume", "21", "63%"), runner.commands[2])
+        self.assertEqual(c_command("pactl", "set-sink-mute", "21", "0"), runner.commands[5])
+        self.assertEqual(c_command("pactl", "--format=json", "list", "sinks"), runner.commands[-1])
 
     def test_volume_without_usable_backend_is_explicitly_unavailable(self):
         controller = self.device.DeviceController(
@@ -423,20 +417,16 @@ class DeviceControlTests(unittest.TestCase):
         self.assertIsNone(result["value"])
         self.assertEqual(63, result["requested"])
 
-    def test_volume_falls_back_to_amixer_when_pactl_fails(self):
+    def test_volume_never_writes_master_when_default_identity_unknown(self):
         runner = FakeRunner({
-            ("pactl", "set-sink-volume", "@DEFAULT_SINK@", "40%"): (1, "", "no server"),
+            ("pactl", "get-default-sink"): (1, "", "no server"),
             ("amixer", "sset", "Master", "40%"): (0, "", ""),
-            ("amixer", "sget", "Master"): (0, "Front Left: Playback 26 [40%] [on]", ""),
         })
         controller = self.device.DeviceController(
-            runner=runner,
-            executable=lambda name: name in {"pactl", "amixer"},
-        )
+            runner=runner, executable=lambda name: name in {"pactl", "amixer"})
         result = controller.set_volume(40)
-        self.assertTrue(result["ok"])
-        self.assertEqual("amixer", result["backend"])
-        self.assertEqual(40, result["value"])
+        self.assertFalse(result["ok"])
+        self.assertFalse(any("amixer" in command for command in runner.commands))
 
     def test_audio_status_reports_call_ready_input_and_duplex_profile(self):
         runner = FakeRunner({
@@ -1038,41 +1028,41 @@ class DeviceControlTests(unittest.TestCase):
         self.assertIn("between 1 and 100", result["error"])
         self.assertEqual([], runner.commands)
 
-    def test_brightness_is_read_back_after_setting(self):
-        runner = FakeRunner({
-            ("brightnessctl", "set", "72%"): (0, "", ""),
-            ("brightnessctl", "-m"): (0, "intel_backlight,backlight,720,1000,72%", ""),
-        })
+    def _brightness_case(self, request=72, limit=1000, actual=None, failure=None):
         with tempfile.TemporaryDirectory() as directory:
-            pathlib.Path(directory, "intel_backlight").mkdir()
+            panel = pathlib.Path(directory, "intel_backlight")
+            panel.mkdir()
+            (panel / "max_brightness").write_text(str(limit))
+            (panel / "brightness").write_text(str(round(.61 * limit)))
+            if actual is not None:
+                (panel / "actual_brightness").write_text(str(actual))
+
+            def runner(argv, timeout=0):
+                self.assertEqual(c_command("brightnessctl", "--class=backlight",
+                                           "--device=intel_backlight", "set", "720"), tuple(argv))
+                if failure == "unplug":
+                    (panel / "brightness").unlink()
+                return 1, "", "Permission denied"
+
             controller = self.device.DeviceController(
-                runner=runner,
-                executable=lambda name: name == "brightnessctl",
-                backlight_root=pathlib.Path(directory),
-            )
-            result = controller.set_brightness(72)
+                runner=runner, executable=lambda name: name == "brightnessctl",
+                backlight_root=pathlib.Path(directory))
+            if failure:
+                with mock.patch("os.open", side_effect=PermissionError()):
+                    return controller.set_brightness(request)
+            return controller.set_brightness(request)
+
+    def test_brightness_is_read_back_after_setting(self):
+        result = self._brightness_case()
         self.assertTrue(result["ok"])
         self.assertEqual(72, result["value"])
         self.assertTrue(result["available"])
         self.assertEqual("ready", result["state"])
-        self.assertEqual("brightnessctl", result["backend"])
+        self.assertEqual("sysfs", result["backend"])
         self.assertEqual(72, result["requested"])
 
     def test_brightness_readback_mismatch_reports_error_and_actual_value(self):
-        runner = FakeRunner({
-            ("brightnessctl", "set", "72%"): (0, "", ""),
-            ("brightnessctl", "-m"): (0, "intel_backlight,backlight,1000,1000,100%", ""),
-        })
-        with tempfile.TemporaryDirectory() as directory:
-            pathlib.Path(directory, "intel_backlight").mkdir()
-            controller = self.device.DeviceController(
-                runner=runner,
-                executable=lambda name: name == "brightnessctl",
-                backlight_root=pathlib.Path(directory),
-            )
-
-            result = controller.set_brightness(72)
-
+        result = self._brightness_case(actual=1000)
         self.assertFalse(result["ok"])
         self.assertTrue(result["available"])
         self.assertEqual("error", result["state"])
@@ -1082,61 +1072,24 @@ class DeviceControlTests(unittest.TestCase):
         self.assertIn("100%", result["error"])
 
     def test_hardware_brightness_write_failure_returns_actual_value_for_ui_rollback(self):
-        runner = FakeRunner({
-            ("brightnessctl", "set", "72%"): (1, "", "Permission denied"),
-            ("brightnessctl", "-m"): (0, "intel_backlight,backlight,610,1000,61%", ""),
-        })
-        with tempfile.TemporaryDirectory() as directory:
-            pathlib.Path(directory, "intel_backlight").mkdir()
-            controller = self.device.DeviceController(
-                runner=runner,
-                executable=lambda name: name == "brightnessctl",
-                backlight_root=pathlib.Path(directory),
-            )
-
-            result = controller.set_brightness(72)
-
+        result = self._brightness_case(failure="permission")
         self.assertFalse(result["ok"])
         self.assertTrue(result["available"])
         self.assertEqual("error", result["state"])
         self.assertEqual(72, result["requested"])
         self.assertEqual(61, result["value"])
-        self.assertIn("Permission denied", result["error"])
-        self.assertIn(("brightnessctl", "-m"), runner.commands)
+        self.assertIn("权限", result["error"])
+        self.assertEqual("brightnessctl", result["backend"])
 
     def test_hardware_brightness_write_and_read_failure_is_not_available(self):
-        runner = FakeRunner({
-            ("brightnessctl", "set", "72%"): (1, "", "Permission denied"),
-            ("brightnessctl", "-m"): (1, "", "read denied"),
-        })
-        with tempfile.TemporaryDirectory() as directory:
-            pathlib.Path(directory, "intel_backlight").mkdir()
-            controller = self.device.DeviceController(
-                runner=runner, executable=lambda name: name == "brightnessctl",
-                backlight_root=pathlib.Path(directory))
-
-            result = controller.set_brightness(72)
-
+        result = self._brightness_case(failure="unplug")
         self.assertFalse(result["ok"])
         self.assertFalse(result["available"])
         self.assertIsNone(result["value"])
         self.assertEqual("error", result["state"])
 
     def test_brightness_readback_accepts_a_single_hardware_quantization_step(self):
-        runner = FakeRunner({
-            ("brightnessctl", "set", "72%"): (0, "", ""),
-            ("brightnessctl", "-m"): (0, "intel_backlight,backlight,11,15,73%", ""),
-        })
-        with tempfile.TemporaryDirectory() as directory:
-            pathlib.Path(directory, "intel_backlight").mkdir()
-            controller = self.device.DeviceController(
-                runner=runner,
-                executable=lambda name: name == "brightnessctl",
-                backlight_root=pathlib.Path(directory),
-            )
-
-            result = controller.set_brightness(72)
-
+        result = self._brightness_case(limit=15)
         self.assertTrue(result["ok"])
         self.assertTrue(result["available"])
         self.assertEqual("ready", result["state"])
@@ -1144,49 +1097,18 @@ class DeviceControlTests(unittest.TestCase):
         self.assertEqual(72, result["requested"])
 
     def test_brightness_readback_rejects_a_nonmatching_coarse_hardware_step(self):
-        runner = FakeRunner({
-            ("brightnessctl", "set", "50%"): (0, "", ""),
-            ("brightnessctl", "-m"): (0, "intel_backlight,backlight,2,2,100%", ""),
-        })
-        with tempfile.TemporaryDirectory() as directory:
-            pathlib.Path(directory, "intel_backlight").mkdir()
-            controller = self.device.DeviceController(
-                runner=runner,
-                executable=lambda name: name == "brightnessctl",
-                backlight_root=pathlib.Path(directory),
-            )
-
-            result = controller.set_brightness(50)
-
+        result = self._brightness_case(request=50, actual=2, limit=2)
         self.assertFalse(result["ok"])
         self.assertEqual("error", result["state"])
         self.assertEqual(100, result["value"])
 
-    def test_brightness_invalid_readback_is_bounded_and_reports_error(self):
-        runner = FakeRunner({
-            ("brightnessctl", "set", "72%"): (0, "", ""),
-            ("brightnessctl", "-m"): (
-                0, "intel_backlight,backlight,1200,1000,120%", ""),
-        })
-        with tempfile.TemporaryDirectory() as directory:
-            pathlib.Path(directory, "intel_backlight").mkdir()
-            controller = self.device.DeviceController(
-                runner=runner,
-                executable=lambda name: name == "brightnessctl",
-                backlight_root=pathlib.Path(directory),
-            )
-
-            result = controller.set_brightness(72)
-
+    def test_brightness_invalid_readback_is_unavailable_instead_of_a_fake_percentage(self):
+        result = self._brightness_case(actual=1200)
         self.assertFalse(result["ok"])
-        self.assertEqual(100, result["value"])
-        self.assertTrue(0 <= result["value"] <= 100)
-        self.assertTrue(result["available"])
-        self.assertEqual("error", result["state"])
-        self.assertEqual("brightnessctl", result["backend"])
+        self.assertIsNone(result["value"])
+        self.assertFalse(result["available"])
+        self.assertEqual("unavailable", result["state"])
         self.assertEqual(72, result["requested"])
-        self.assertIn("72%", result["error"])
-        self.assertIn("100%", result["error"])
         self.assertEqual(
             {"ok", "available", "state", "backend", "requested", "value", "error"},
             set(result),
