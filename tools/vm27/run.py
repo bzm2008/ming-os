@@ -290,6 +290,10 @@ def cold_boot(vm,secret,cycles):
     vm.sock.close()
     vm.boot('installed')
     signin(vm,secret,True)
+    if vm.usb_check:
+        from usb_deb import install
+        install(vm, secret)
+        return
     desktop_checks(vm)
     normal_power(vm,'reboot')
     vm.boot('restarted')
@@ -385,6 +389,7 @@ def main():
     ap.add_argument('out',type=Path)
     ap.add_argument('firmware',choices=['bios','uefi'])
     ap.add_argument('--cycles', type=int, choices=range(1,11), default=1)
+    ap.add_argument('--usb-check', action='store_true')
     args=ap.parse_args()
     iso=verified_iso(args.media.resolve())
     out=args.out.resolve()
@@ -392,6 +397,7 @@ def main():
     shutil.copyfile(iso.parent/'build.json',out/'build.json')
     with tempfile.TemporaryDirectory(prefix='ming27-',dir='/tmp') as tmp:
         vm=VM(Path(tmp),out,args.firmware)
+        vm.usb_check = args.usb_check
         try:
             exercise(vm,iso,args.cycles)
         finally:
