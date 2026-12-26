@@ -61,8 +61,25 @@ def wait_badge(vm, present):
     # watch() has boot delay 120–139 s plus a bounded 180 s system check.
     deadline = time.monotonic()+(365 if present else 40)
     name = 'update-badge' if present else 'update-cleared'
+    motion=time.monotonic()
     while time.monotonic() < deadline:
         time.sleep(4 if present else 1)
+        if time.monotonic()-motion>40:
+            # The benchmark is a user present at the desktop. Keep a normal
+            # session active; do not relax the OS lock timeout.
+            vm.key('shift')
+            motion=time.monotonic()
+        rows=re.findall(r'MING_INBOX:(\d+) ([a-z]+) ([01]{6})',
+                        (vm.work/'update-check.serial').read_text(errors='replace'))
+        fields=('app_pending','watcher','system_query','connected','locked','candidate')
+        report=[dict(point=int(idx),status=state,**dict(zip(fields,[c=='1' for c in flags])))
+                for idx,state,flags in rows if state in ('missing','ready','offline','metered','partial','error','current','local','checking')]
+        (vm.out/'update-observations.json').write_text(json.dumps(report,indent=2))
+        if present and report and report[-1]['point']>=16 and (
+                report[-1]['status'] in ('offline','metered','partial','error','current')
+                and not report[-1]['app_pending']):
+            vm.capture('update-no-badge')
+            raise RuntimeError('no application in inbox after completed automatic check')
         with Image.open(vm.capture(name)) as im:
             pos = badge(im)
             if bool(pos) == present:

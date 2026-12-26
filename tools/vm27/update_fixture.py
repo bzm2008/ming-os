@@ -205,6 +205,46 @@ def repo(g, work):
     return deb
 
 
+OBSERVE = rb"""#!/bin/bash
+set -u
+[[ $(cat /sys/class/dmi/id/product_name) == MingQAUpdate && -f /var/lib/ming-qa-update/indexed ]] || exit 1
+home=/home/mingtester
+uid=$(id -u mingtester)
+for ((n=0; n<29; n++)); do
+    sleep 12
+    state=missing
+    flag=0
+    watch=0
+    source=0
+    lock=0
+    net=0
+    indexed=0
+    summary=$home/.cache/ming-update/summary-v1.json
+    if [[ -f "$summary" ]]; then
+        state=$(jq -r '.status' "$summary")
+        if jq -e 'any(.apps[]; .name=="ming-checksum")' "$summary" >/dev/null; then flag=1; fi
+    fi
+    pgrep -u "$uid" -f 'ming-updates.*--watch' >/dev/null && watch=1
+    pgrep -u "$uid" -f 'ming-update check' >/dev/null && source=1
+    LC_ALL=C.UTF-8 nmcli -g STATE general | grep -q '^connected' && net=1
+    pgrep -x -u "$uid" ming-lock >/dev/null && lock=1
+    LC_ALL=C apt-cache policy ming-checksum | grep -qF 'Candidate: 0.1.0+lab1' && indexed=1
+    echo "MING_INBOX:$n $state $flag$watch$source$net$lock$indexed" >/dev/ttyS0
+done
+"""
+OBSERVER_UNIT = b"""[Unit]
+Description=Count isolated lab status without changing user or update preferences
+After=ming-qa-update.service
+ConditionPathExists=/var/lib/ming-qa-update/indexed
+[Service]
+ExecStart=/bin/bash /var/lib/ming-qa-update/observe
+StandardOutput=null
+StandardError=null
+[Install]
+WantedBy=multi-user.target
+"""
+
+
 def prepare(vm):
     with appliance(vm, False) as (g, build), tempfile.TemporaryDirectory(dir=vm.work) as temp:
         require(version(g) == OLD and not any(g.exists(p) or g.is_symlink(p)
@@ -224,6 +264,9 @@ def prepare(vm):
         write(LAB+'/pending', b'once\n')
         write(LAB+'/index', INDEX.replace(b'@BUILD@', build['build_id'].encode()))
         write(UNIT, UNIT_TEXT)
+        write(LAB+'/observe',OBSERVE)
+        write('/etc/systemd/system/ming-qa-observe.service',OBSERVER_UNIT)
+        g.ln_s('../ming-qa-observe.service','/etc/systemd/system/multi-user.target.wants/ming-qa-observe.service')
         g.ln_s('../ming-qa-update.service', WANT)
         return dict(build_id=build['build_id'], package=APP, installed=OLD, candidate=NEW,
                     sha256=hashlib.sha256(deb.read_bytes()).hexdigest(),
