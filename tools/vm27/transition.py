@@ -264,18 +264,22 @@ def run(vm,media):
     vm.capture('recovered-preview')
     shutdown_old(vm)
     back=inspect(vm,'rollback-complete',parts,receipt)
-    assert back['default']=='A' and not back['next']
+    assert back['state']=='rolled_back' and back['default']=='A' and not back['next']
     vm.disk=staged_disk
     shutil.copyfile(clean_nvram,vm.work/'nvram.fd')
     vm.boot('upgraded')
-    vm.wait('upgrade-login',r'选择登录账户|切换用户|欢迎回来|输入登录密码|aaccept|登录密码',100)
-    vm.key('f2')
-    vm.wait('upgrade-switch',r'登录账户|输入用户名|aaccept',20,1)
-    vm.key('ctrl+a')
-    for c in 'aaccept':
-        vm.key(c)
-    vm.key('ret')
-    vm.wait('upgrade-account','aaccept',20,1)
+    current=vm.wait('upgrade-login',r'选择登录账户|切换用户|欢迎回来|输入登录密码|aaccept|登录密码',100)
+    if 'aaccept' not in current.lower() or '-beta.' in receipt['version']:
+        vm.key('f2')
+        vm.wait('upgrade-switch',r'选择登录账户|输入用户名',20,1)
+        vm.key('ctrl+a')
+        for c in 'aaccept':
+            vm.key(c)
+        vm.key('ret')
+    current=vm.wait('upgrade-account',r'欢迎回来',35,1)
+    assert 'aaccept' in current.lower() and '切换用户' in current
+    vm.click(608,482)
+    time.sleep(.75)
     for c in password:
         vm.key(c)
     vm.key('ret')
