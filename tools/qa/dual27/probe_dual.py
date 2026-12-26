@@ -216,14 +216,20 @@ def exercise():
                                     entries_provider=lambda: launcher_model.scan_entries([str(directory)]))
     collector = bar.status.collector
     collector.dispatch = Mock(return_value=(False, "unavailable"))
+    # check_center measures the battery label. Exercise the visible state using
+    # the same synthetic supply as scaling27; never query a physical device.
+    battery = {"present": True, "percent": 86, "state": "discharging"}
+    RESULT["synthetic_battery"] = battery
     collector.snapshot = lambda _: status_model.build_snapshot(
-        {"kind": "disconnected"}, {"available": False}, {"present": False}, {"reachable": False})
+        {"kind": "disconnected"}, {"available": False}, battery, {"reachable": False})
     with patch.object(taskbar27.status_collect, "read_control", return_value={"ok": False}), \
             patch.object(taskbar27.status_collect, "write_control") as write, \
             patch.object(taskbar27.dock, "launch_argv", return_value=False) as launch:
         try:
             bar.present()
             bar.status.refresh_status()
+            require(bar.status.battery_line.get_visible() and bool(bar.status.remaining.get_text()),
+                    "synthetic battery status not applied")
             require(menu.build(), "launcher did not build")
             ids = [surface.ming_xid for surface in bar.surfaces]
             single = {"DUMMY0": (0, 0, 1280, 800)}
