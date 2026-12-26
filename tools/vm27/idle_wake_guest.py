@@ -44,14 +44,21 @@ def main():
             return
         with (BASE/'start').open('x') as stream:
             json.dump(observed(),stream)
-        rtc.write_text('+10\n')
+        if '[s2idle]' in Path('/sys/power/mem_sleep').read_text():
+            marker('KERNEL_SELECTED')
+        rtc.write_text('+14\n')
         marker('ENTER')
     if sys.argv[1]=='post':
         now=observed()
+        marker('POST_HOOK')
         before=json.loads((BASE/'start').read_bytes())
         delta=[(a-b)/1e9 for a,b in zip(now,before)]
         # Only the two state labels and numerical measurements are retained.
-        log=subprocess.check_output(['journalctl','-k','-b','--no-pager','-o','cat'],timeout=6)
+        try:
+            log=subprocess.check_output(['journalctl','-k','-b','--no-pager','-o','cat'],timeout=6)
+        except (OSError,subprocess.SubprocessError):
+            log=b''
+            marker('NO_JOURNAL')
         result=dict(slept_s=round(delta[0]-delta[1],3),elapsed_s=round(delta[0],3),
                     entry=b'PM: suspend entry (s2idle)' in log,exit=b'PM: suspend exit' in log,
                     supported='s2idle' in Path('/sys/power/mem_sleep').read_text())

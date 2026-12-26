@@ -50,12 +50,30 @@ def wake(vm,stage):
     serial=vm.work/'installed.serial'
     start=time.monotonic()
     enter=None
+    signal_sent=False
+    hint=os.environ.get('MING_IDLE_WAKE','power')
+    require(hint in ('keyboard','power'),'invalid virtual wake source')
     while time.monotonic()-start<65:
         vm.alive()
         data=serial.read_bytes()
         if b'MING_IDLE_ENTER' in data and enter is None:
             enter=time.monotonic()
-            stage('kernel-pre')
+            stage('kernel-pre',selected=b'MING_IDLE_KERNEL_SELECTED' in data)
+        if enter and not signal_sent and time.monotonic()-enter>=7 and b'MING_IDLE_POST_HOOK' not in data:
+            # QMP remains running during Linux s2idle. A paused VM would
+            # imply real S3 and needs the separate suspend experiment.
+            running=vm.call('query-status')['status']
+            stage('wake-input',method=hint,vm_state=running)
+            if running!='running':
+                raise RuntimeError('unexpected platform sleep state: '+running)
+            if hint=='keyboard':
+                vm.key('shift')
+            else:
+                # A single ACPI power button event in the disposable guest.
+                # It cannot make the check pass without a subsequent unlock,
+                # Settings interaction and separate GUI-confirmed shutdown.
+                vm.call('system_powerdown')
+            signal_sent=True
         if b'MING_IDLE_EXIT' in data:
             require(enter is not None and 5<time.monotonic()-enter<45,'unexpected suspend duration')
             stage('kernel-post')
@@ -65,6 +83,7 @@ def wake(vm,stage):
         if b'MING_IDLE_ALARM_UNAVAILABLE' in data:
             raise RuntimeError('virtual RTC is unavailable')
         time.sleep(.2)
+    stage('idle-timeout',post=b'MING_IDLE_POST_HOOK' in data,vm_state=vm.call('query-status')['status'])
     raise RuntimeError('kernel did not return from the isolated idle cycle')
 
 
