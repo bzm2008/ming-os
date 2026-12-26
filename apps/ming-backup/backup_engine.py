@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import errno
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -37,6 +38,21 @@ class Entry:
     digest: str = ""
     identity: tuple = ()
     data: bytes | None = None
+    mtime_ns: int | None = None
+    source_name: str = ""
+
+
+class Skipped:
+    """Bound memory for directories with many excluded items."""
+
+    def __init__(self):
+        self.count = 0
+        self.examples = []
+
+    def add(self, path):
+        self.count += 1
+        if len(self.examples) < 3:
+            self.examples.append(path)
 
 
 @dataclass(frozen=True)
@@ -101,7 +117,7 @@ def directory(parent, relative="", create=False):
 
 @contextmanager
 def read_file(parent, item):
-    folder, _, name = item.path.rpartition("/")
+    folder, _, name = (item.source_name or item.path).rpartition("/")
     with directory(parent, folder) as fd:
         current = os.stat(name, dir_fd=fd, follow_symlinks=False)
         if not stat.S_ISREG(current.st_mode) or identity(current) != item.identity:
@@ -125,13 +141,13 @@ def walk(root, prefix, skipped, progress, accept=None):
                 raise BackupError("发现过长的路径或不支持的文件名，请缩小选择范围，或调整文件名。")
             info = child.stat(follow_symlinks=False)
             if info.st_dev != device or (accept and child.name.startswith(".")):
-                skipped.append(path)
+                skipped.add(path)
             elif stat.S_ISDIR(info.st_mode):
                 yield from walk(root, path, skipped, progress, accept)
             elif stat.S_ISREG(info.st_mode) and (not accept or accept(path)):
-                yield Entry(path, info.st_size, identity=identity(info))
+                yield Entry(path, info.st_size, identity=identity(info), mtime_ns=info.st_mtime_ns)
             else:
-                skipped.append(path)
+                skipped.add(path)
 
 
 def unique(items):
@@ -146,6 +162,11 @@ def unique(items):
             raise BackupError("一次最多处理 10 万个文件，请分批操作。")
     if not result:
         raise BackupError("没有找到可处理的文件。请检查所选文件夹和范围。")
+    for path in seen:
+        while "/" in path:
+            path = path.rpartition("/")[0]
+            if path in seen:
+                raise BackupError("同一路径被同时用作文件和文件夹。")
     return tuple(sorted(result, key=lambda file: file.path))
 
 
@@ -172,7 +193,7 @@ def transfer(stream, item, progress, phase, done, total, output=None):
 
 def manifest(entries):
     content = {"format": VERSION, "files": [
-        {"path": i.path, "size": i.size, "sha256": i.digest} for i in entries]}
+        {"path": i.path, "size": i.size, "sha256": i.digest, "mtime_ns": i.mtime_ns} for i in entries]}
     data = json.dumps(content, ensure_ascii=False, separators=(",", ":")).encode()
     if len(data) > MAX_MANIFEST:
         raise BackupError("文件清单过大，请分批备份。")
@@ -199,14 +220,33 @@ def archive_entries(archive):
                 or not isinstance(row.get("sha256"), str)
                 or not re.fullmatch("[0-9a-f]{64}", row["sha256"])):
             raise BackupError(CORRUPT)
-        items.append(Entry(row["path"], row["size"], row["sha256"]))
+        modified = row.get("mtime_ns")
+        if modified is not None and (type(modified) is not int or abs(modified) >= 2 ** 63):
+            raise BackupError(CORRUPT)
+        items.append(Entry(row["path"], row["size"], row["sha256"], mtime_ns=modified))
     return unique(items)
+
+
+class BoundedReader:
+    """Reject oversized ZIP metadata before the ZIP library allocates it."""
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.seek = stream.seek
+        self.tell = stream.tell
+        self.seekable = stream.seekable
+        self.size = os.fstat(stream.fileno()).st_size
+
+    def read(self, size=-1):
+        if (self.size - self.tell() if size < 0 else size) > MAX_MANIFEST + 16 * BLOCK:
+            raise BackupError(CORRUPT)
+        return self.stream.read(size)
 
 
 @contextmanager
 def archive_reader(stream):
     try:
-        with ZipFile(stream) as archive:
+        with ZipFile(BoundedReader(stream)) as archive:
             yield archive
     except (BadZipFile, ValueError, RuntimeError, EOFError, OverflowError) as exc:
         raise BackupError(CORRUPT) from exc
@@ -259,7 +299,7 @@ def preview(mode, source, destination, groups=(), progress=report):
     source, destination = selected(source), selected(destination)
     if destination.is_relative_to(source):
         raise BackupError("请在来源文件夹之外选择保存位置。")
-    skipped, notes = [], []
+    skipped, notes = Skipped(), []
     progress("正在检查磁盘空间")
     with directory(destination) as target:
         target_id = identity(os.fstat(target))[:2]
@@ -289,23 +329,27 @@ def preview(mode, source, destination, groups=(), progress=report):
         total = sum(i.size for i in entries)
         if mode == "backup":
             overhead = len(manifest(entries)) + 64 * len(entries)
+            if overhead > MAX_MANIFEST:
+                raise BackupError("文件清单过大，请分批备份。")
             overhead += sum(200 + len(i.path.encode()) * 2 for i in entries)
         else:
             overhead = os.fstatvfs(target).f_frsize * len(entries)
+        if skipped.count:
+            notes.append("跳过的项目包括 " + "、".join(skipped.examples))
         return Plan(mode, source, destination, origin_id, target_id, name, entries,
-                    len(skipped), tuple(notes), free, total + overhead + BLOCK, collision)
+                    skipped.count, tuple(notes), free, total + overhead + BLOCK, collision)
 
 
-def write_archive(plan, root, target, temporary, progress):
+def write_archive(plan, root, fd, progress):
     total, done = plan.total, 0
     records = []
-    with os.fdopen(os.open(temporary, CREATE, 0o600, dir_fd=target), "w+b") as raw:
+    with os.fdopen(os.dup(fd), "w+b") as raw:
         with ZipFile(raw, "w", compression=ZIP_STORED) as archive:
             for item in plan.entries:
                 with read_file(root, item) as stream, archive.open(
                         "files/" + item.path, "w", force_zip64=True) as output:
                     digest = transfer(stream, item, progress, "正在备份", done, total, output)
-                records.append(Entry(item.path, item.size, digest))
+                records.append(Entry(item.path, item.size, digest, mtime_ns=item.mtime_ns))
                 done += item.size
             archive.writestr("manifest.json", manifest(records))
         raw.flush()
@@ -318,17 +362,18 @@ def write_copy(folder, item, source, progress, done, total):
     path, _, name = item.path.rpartition("/")
     with directory(folder, path, create=True) as parent:
         with os.fdopen(os.open(name, CREATE, 0o600, dir_fd=parent), "w+b") as out:
-            digest = transfer(source, item, progress, "正在复制", done, total, out)
+            digest = transfer(source, item, progress, "正在复制", done * 2, total * 2, out)
             out.flush()
+            if item.mtime_ns is not None:
+                os.utime(out.fileno(), ns=(item.mtime_ns, item.mtime_ns))
             os.fsync(out.fileno())
             out.seek(0)
             check = Entry(item.path, item.size, digest)
-            transfer(out, check, progress, "正在回读副本", done, total)
+            transfer(out, check, progress, "正在回读副本", done * 2 + item.size, total * 2)
         os.fsync(parent)
 
 
 def copy_entries(plan, root, folder, progress):
-    from io import BytesIO
     total, done = plan.total, 0
     if plan.mode == "migrate":
         for item in plan.entries:
@@ -375,25 +420,38 @@ def execute(plan, progress=report):
             if plan.mode != "restore" and identity(os.fstat(root))[:2] != plan.origin_id:
                 raise BackupError(CHANGED)
             progress("正在准备写入")
-            if plan.mode != "backup":
+            if plan.mode == "backup":
+                staging = os.open(temporary, CREATE, 0o600, dir_fd=target)
+            else:
                 os.mkdir(temporary, 0o700, dir_fd=target)
+                staging = os.open(temporary, DIRECTORY, dir_fd=target)
+
+            def own_staging():
+                current = os.stat(temporary, dir_fd=target, follow_symlinks=False)
+                return os.path.samestat(current, os.fstat(staging))
+
             try:
                 if plan.mode == "backup":
-                    write_archive(plan, root, target, temporary, progress)
+                    write_archive(plan, root, staging, progress)
                 else:
-                    with directory(target, temporary) as folder:
-                        copy_entries(plan, root, folder, progress)
+                    copy_entries(plan, root, staging, progress)
                 progress("正在完成校验")
+                with directory(plan.destination) as current:
+                    if identity(os.fstat(current))[:2] != plan.target_id or not own_staging():
+                        raise BackupError(CHANGED)
                 publish(target, temporary, plan.name)
                 os.fsync(target)
             except Exception:
-                # Only our unpublished staging area is disposable.
+                # Never delete a collision or a replacement at our former staging path.
                 try:
-                    if plan.mode == "backup":
-                        os.unlink(temporary, dir_fd=target)
-                    else:
-                        shutil.rmtree(temporary, dir_fd=target)
+                    if own_staging():
+                        if plan.mode == "backup":
+                            os.unlink(temporary, dir_fd=target)
+                        else:
+                            shutil.rmtree(temporary, dir_fd=target)
                 except OSError:
                     pass
                 raise
+            finally:
+                os.close(staging)
     return plan.output

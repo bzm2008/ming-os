@@ -5,7 +5,9 @@ set -Eeuo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export DEBIAN_FRONTEND=noninteractive
 cd /tmp/ming-build
-export MING_USER=minglive MING_OS_VERSION=27.0.0-alpha.4
+MING_OS_VERSION=$(cat iso27/version)
+[[ "$MING_OS_VERSION" =~ ^27[.]0[.]0-(alpha|beta)[.][0-9]{1,2}$ ]]
+export MING_USER=minglive MING_OS_VERSION
 install -d /usr/lib/ming-os /usr/local/lib/ming-os /etc/ming-update /etc/lightdm/lightdm.conf.d /etc/skel/.config
 sed -i 's/^# *zh_CN.UTF-8 UTF-8/zh_CN.UTF-8 UTF-8/;s/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
 locale-gen
@@ -15,7 +17,9 @@ if ! apt-cache show "$editor" >/dev/null 2>&1; then
 fi
 apt-get install --no-install-recommends -yq gir1.2-lightdm-1 gpg libpam-gnome-keyring iwd "$editor" \
     va-driver-all libva-drm2 libva-x11-2 vainfo gnome-disk-utility simple-scan gnome-calculator \
-    fcitx5-rime librime-data rime-data-luna-pinyin
+    fcitx5-rime librime-data rime-data-luna-pinyin python3-apt gpgv clamav clamav-freshclam
+# On-demand scanning. No resident scanning or download at login.
+systemctl disable clamav-freshclam.service
 # Keep wpa_supplicant as the default. Switch only on an explicit Settings action.
 systemctl disable iwd.service
 ln -s /usr/local/sbin/ming-radio-repair /usr/local/bin/ming-radio-repair
@@ -94,6 +98,11 @@ echo "49dfc2d391822e0e50ac9d79b94ff2b5a4ebebff9939cea056733fef01b9baa4  /etc/min
 chmod 644 /etc/ming-os/store/spark-archive-keyring.gpg
 ln -s /usr/local/bin/ming-settings /usr/local/bin/ming-control-center
 bash modules/06_ota_update.sh
+# The per-login scheduler now owns all user notifications. Do not race
+# the retired root timers or start an upgrade without user confirmation.
+systemctl disable ming-update-check.timer ming-update-boot-check.timer
+# Refresh signed APT indexes only; package installation is always separate.
+printf 'APT::Periodic::Enable "1";\nAPT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "0";\n' >/etc/apt/apt.conf.d/25ming-indexes
 bash apps/ming-browser/install.sh --image
 printf '#!/bin/sh\nexec firefox-esr "$@"\n' > /usr/local/bin/ming-firefox
 chmod 755 /usr/local/bin/ming-firefox
@@ -101,11 +110,21 @@ mv /usr/share/applications/ming-firefox.desktop /usr/share/applications/ming-bro
 bash modules/09_ai_services.sh
 sh apps/ming-checksum/build-deb.sh /tmp/ming-build/checksum-deb
 apt-get install -yqq --no-install-recommends /tmp/ming-build/checksum-deb/ming-checksum_0.1.0_all.deb
-for a in ming-recorder ming-calculator; do
-    cp -a "apps/$a" /usr/local/lib/ming-os/
-    install -m644 "apps/$a/$a.desktop" /usr/share/applications/
+repo=/usr/share/ming-os/packages
+install -d -m755 "$repo"
+install -m644 checksum-deb/*.deb "$repo/"
+bash tools/iso27-apps/build-native "$repo"
+apt-get -yqq --no-install-recommends install "$repo"/*.deb
+for app in ming-compat ming-mirrors; do
+    dest=/usr/local/lib/ming-os/$app
+    install -d "$dest"
+    install -m644 apps/$app/*.py "$dest/"
+    chmod 755 "$dest/main.py"
+    ln -s "../lib/ming-os/$app/main.py" "/usr/local/bin/$app"
 done
-install -m644 apps/ming-calculator/ming-calculator.svg /usr/share/icons/hicolor/scalable/apps/
+install -m755 apps/ming-mirrors/ming-set-mirror apps/ming-compat/ming-wine-on-demand /usr/local/sbin/
+install -m755 assets/ming-wine-installer.py /usr/local/bin/ming-wine-installer
+install -m644 apps/ming-compat/ming-compat.desktop /usr/share/applications/
 cat >/usr/share/applications/ming-local-deb.desktop <<'DESKTOP'
 [Desktop Entry]
 Type=Application
@@ -118,6 +137,10 @@ DESKTOP
 cat >/etc/xdg/mimeapps.list <<'MIME'
 [Default Applications]
 inode/directory=ming-files.desktop
+application/x-msi=ming-compat.desktop
+application/x-msdownload=ming-compat.desktop
+application/vnd.microsoft.portable-executable=ming-compat.desktop
+application/x-ms-dos-executable=ming-compat.desktop
 application/vnd.debian.binary-package=ming-local-deb.desktop
 application/x-deb=ming-local-deb.desktop
 text/html=ming-browser.desktop

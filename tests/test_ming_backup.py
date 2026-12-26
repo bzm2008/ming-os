@@ -40,7 +40,7 @@ def snapshot(folder):
             for f in folder.rglob("*") if f.is_file() and not f.is_symlink()}
 
 
-def test_roundtrip_only_after_confirmation_no_overwrite(places, monkeypatch):
+def test_roundtrip_only_after_confirmation_no_overwrite(places):
     src, dst = places
     files = {"空白.txt": b"", "旅行/计划 1.txt": "出发".encode(), ".草稿": os.urandom(backup.BLOCK + 31)}
     for name, content in files.items():
@@ -69,6 +69,7 @@ def test_roundtrip_only_after_confirmation_no_overwrite(places, monkeypatch):
     for name, content in files.items():
         assert (output / name).read_bytes() == (src / name).read_bytes() == content
         assert stat.S_IMODE((output / name).stat().st_mode) == 0o600
+        assert (src / name).stat().st_mtime_ns == (output / name).stat().st_mtime_ns
     assert not (output / "别名").exists()
 
 
@@ -233,7 +234,7 @@ def test_windows_import_categories_read_only_and_inert(places):
     assert snapshot(profile) == before
     assert {str(f.relative_to(output)) for f in output.rglob("*") if f.is_file()} == {
         "Desktop/日程.txt", "Documents/示例.docx", "Pictures/合照.jpg", "OneDrive/Documents/报告.pdf",
-        "网页书签.html", "软件建议.txt", windows.FONTS + "/用户字体.ttf"}
+        "网页书签.html", "软件建议.txt", "字体/用户字体.ttf"}
     html = (output / "网页书签.html").read_text()
     assert "https://edge.invalid" in html and "https://example.invalid/中文" in html
     assert "&lt;script&gt;" in html and "&amp;" in html
@@ -265,3 +266,90 @@ def test_entry_points_and_smoke_scripts():
         assert (ROOT / (name + ".svg")).is_file()
         desktop = (ROOT / (name + ".desktop")).read_text()
         assert "Exec=/usr/local/bin/ming-backup" in desktop and "Terminal=false" in desktop
+
+
+def test_disconnect_during_write_does_not_publish_into_replacement(places):
+    src, dst = places
+    put(src, "example")
+    plan = backup.preview("backup", src, dst)
+    old = dst.with_name("original volume")
+
+    def disconnect(phase, *args):
+        if phase == "正在完成校验":
+            dst.rename(old)
+            dst.mkdir()
+            put(dst, plan.name, "保留新磁盘的文件")
+
+    with pytest.raises(backup.BackupError, match="变化"):
+        backup.execute(plan, disconnect)
+    assert plan.output.read_text() == "保留新磁盘的文件"
+    assert not list(old.iterdir())
+
+
+def test_interrupted_cleanup_keeps_a_replacement(places):
+    src, dst = places
+    put(src, "example")
+    plan = backup.preview("backup", src, dst)
+
+    def replace_partial(phase, *args):
+        if phase == "正在完成校验":
+            partial, = dst.glob("*.partial")
+            partial.rename(dst / "saved")
+            partial.write_text("other writer")
+
+    with pytest.raises(backup.BackupError, match="变化"):
+        backup.execute(plan, replace_partial)
+    assert not plan.output.exists()
+    assert next(dst.glob("*.partial")).read_text() == "other writer"
+
+
+def test_zip_metadata_memory_limit_and_scope(places, monkeypatch):
+    src, dst = places
+    put(src, "file", "12345")
+    monkeypatch.setattr(backup, "MAX_MANIFEST", 100)
+    with pytest.raises(backup.BackupError, match="过大"):
+        backup.preview("backup", src, dst)
+    with (src / "file").open("rb") as f:
+        with pytest.raises(backup.BackupError, match="损坏"):
+            backup.BoundedReader(f).read(1 << 31)
+    assert not list(dst.iterdir())
+
+
+def test_missing_and_excluded_windows_profile_items(places):
+    src, dst = places
+    put(src, "Documents/available")
+    put(src, "Favorites/unsafe.url", "URL=javascript:bad")
+    put(src, windows.BROWSERS[0] + "/Default/Bookmarks", "{")
+    (src / "Desktop").symlink_to(dst)
+    notes = backup.preview("migrate", src, dst, windows.GROUPS)
+    assert notes.skipped >= 2
+    assert [i.path for i in notes.entries] == ["Documents/available"]
+    assert any("未找到" in note for note in notes.notes)
+
+
+def test_software_inventory_only_uses_names(places, monkeypatch):
+    src, dst = places
+    put(src, "Downloads/Office.msi")
+    put(src, "Downloads/Chrome.exe")
+    put(src, "Desktop/不运行.lnk")
+
+    def reject_read(*args, **kwargs):
+        pytest.fail("Inventory must only read names, not file content.")
+
+    monkeypatch.setattr(backup, "read_file", reject_read)
+    monkeypatch.setattr(windows, "read_file", reject_read)
+    plan = backup.preview("migrate", src, dst, ["software"])
+    output = backup.execute(plan)
+    data = (output / "软件建议.txt").read_text()
+    assert "LibreOffice" in data and "Firefox" in data
+    assert len(list(output.rglob("*"))) == 1
+
+
+def test_large_batch_stops_before_any_write(places, monkeypatch):
+    src, dst = places
+    for idx in range(4):
+        put(src, f"{idx}.txt")
+    monkeypatch.setattr(backup, "MAX_FILES", 3)
+    with pytest.raises(backup.BackupError, match="分批"):
+        backup.preview("backup", src, dst)
+    assert not list(dst.iterdir())

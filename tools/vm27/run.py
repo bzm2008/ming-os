@@ -27,7 +27,8 @@ def verified_iso(folder):
 
 
 class VM:
-    def __init__(self, work, evidence, firmware):
+    def __init__(self, work, evidence, firmware, memory=4096):
+        self.memory = memory
         self.work, self.out, self.firmware = work, evidence, firmware
         self.disk = work/'disposable.qcow2'
         self.proc = None
@@ -47,7 +48,7 @@ class VM:
         if self.proc and self.proc.poll() is None:
             raise RuntimeError('VM is already running')
         self.monitor.unlink(missing_ok=True)
-        args = ['qemu-system-x86_64','-machine','q35,accel=kvm','-cpu','host','-m','4096',
+        args = ['qemu-system-x86_64','-machine','q35,accel=kvm','-cpu','host','-m',str(self.memory),
                 '-smp','4','-vga','std','-display','none','-nic','none','-no-reboot',
                 '-device','qemu-xhci','-device','usb-tablet','-qmp',f'unix:{self.monitor},server=on,wait=off',
                 '-drive',f'file={self.disk},if=virtio,format=qcow2',
@@ -73,7 +74,7 @@ class VM:
         if sorted(d['drv'] for d in disks)!= (['qcow2','raw'] if iso else ['qcow2']):
             raise RuntimeError('unexpected virtual media')
         (self.out/f'{name}-media.json').write_text(json.dumps({
-            'phase':name,'firmware':self.firmware,'memory_mib':4096,'network':'none',
+            'phase':name,'firmware':self.firmware,'memory_mib':self.memory,'network':'none',
             'drives':[{'name':Path(d['file']).name,'type':d['drv'],'readonly':d['ro']} for d in disks]},indent=2))
 
     def alive(self):
@@ -186,6 +187,10 @@ def desktop_checks(vm, prefix=""):
         vm.wait(prefix+app,pattern,32,2)
         vm.key('alt+f4')
         time.sleep(1.6)
+    vm.key('meta_l+spc')
+    vm.wait(prefix+'search',r'智能搜索|本机检索|搜索应用、文件|整理桌面图片|试试.*Wi-Fi|总结文档',22,1)
+    vm.key('esc')
+    time.sleep(1.2)
     vm.click(74,390)
     vm.wait(prefix+'tea','与铭荼的对话|从一句话开始|定一个小目标|MingTea|新建对话|新对话|登录铭荼|了解铭荼|交给铭荼|今天.*先做点什么',55,3)
     vm.key('alt+f4')
@@ -413,7 +418,8 @@ def main():
     ap.add_argument('media',type=Path)
     ap.add_argument('out',type=Path)
     ap.add_argument('firmware',choices=['bios','uefi'])
-    ap.add_argument('--cycles', type=int, choices=range(1,11), default=1)
+    ap.add_argument('--cycles', type=int, choices=range(1,21), default=1)
+    ap.add_argument('--memory',type=int,choices=[2048,4096],default=4096)
     ap.add_argument('--usb-check', action='store_true')
     args=ap.parse_args()
     iso=verified_iso(args.media.resolve())
@@ -421,7 +427,7 @@ def main():
     out.mkdir(exist_ok=False)
     shutil.copyfile(iso.parent/'build.json',out/'build.json')
     with tempfile.TemporaryDirectory(prefix='ming27-',dir='/tmp') as tmp:
-        vm=VM(Path(tmp),out,args.firmware)
+        vm=VM(Path(tmp),out,args.firmware,args.memory)
         vm.usb_check = args.usb_check
         try:
             exercise(vm,iso,args.cycles)

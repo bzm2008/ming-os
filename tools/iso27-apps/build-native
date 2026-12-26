@@ -5,7 +5,8 @@ umask 022
 out=${1:?supply an output directory}
 [[ "$out" == /* && "$out" != / && -d apps/ming-recorder && -d apps/ming-search ]]
 mkdir -p "$out"
-for app in ming-recorder ming-calculator ming-search ming-updates; do
+apps=(ming-recorder ming-calculator ming-search ming-updates ming-care ming-backup)
+for app in "${apps[@]}"; do
     version=$(cat "apps/$app/VERSION")
     dpkg --validate-version "$version"
     scratch=$(mktemp -d)
@@ -14,7 +15,10 @@ for app in ming-recorder ming-calculator ming-search ming-updates; do
     bin="$tree/usr/local/bin"
     install -d -m755 "$tree/DEBIAN" "$lib" "$bin" "$tree/usr/share/applications"
     deps='python3, python3-gi, gir1.2-gtk-4.0, librsvg2-common'
-    install -m644 apps/"$app"/*.py "$lib/"
+    for file in apps/"$app"/*.py; do
+        [[ "$file" == */smoke.py || "$file" == */test_*.py ]] || install -m644 "$file" "$lib/"
+    done
+    if compgen -G "apps/$app/*.svg" >/dev/null; then install -m644 apps/"$app"/*.svg "$lib/"; fi
     if compgen -G "apps/$app/*.css" >/dev/null; then install -m644 apps/"$app"/*.css "$lib/"; fi
     install -m755 "apps/$app/main.py" "$lib/"
     ln -s "../lib/ming-os/$app/main.py" "$bin/$app"
@@ -28,11 +32,18 @@ for app in ming-recorder ming-calculator ming-search ming-updates; do
             deps+=', python3-gi-cairo, python3-mlt, libmlt-data, ffmpeg, scrot, gir1.2-gstreamer-1.0, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, pulseaudio-utils' ;;
         ming-search)
             deps+=', gir1.2-adw-1, ming-calculator, libglib2.0-bin' ;;
+        ming-backup)
+            deps+=', gir1.2-adw-1'
+            install -m644 apps/ming-backup/ming-migrate.desktop "$tree/usr/share/applications/" ;;
+        ming-care)
+            deps+=', gir1.2-adw-1, python3-gi-cairo'
+            ln -s ../lib/ming-os/ming-care/main.py "$bin/ming-monitor"
+            install -m644 apps/ming-care/ming-monitor.desktop "$tree/usr/share/applications/" ;;
         ming-updates)
             deps+=', gir1.2-adw-1, python3-apt, pkexec, libnotify-bin, apt'
             install -Dm755 apps/ming-updates/ming-app-update "$tree/usr/local/sbin/ming-app-update" ;;
     esac
-    desktop-file-validate "$tree/usr/share/applications/$app.desktop"
+    desktop-file-validate "$tree/usr/share/applications/"*.desktop
     cat >"$tree/DEBIAN/control" <<EOF
 Package: $app
 Version: $version

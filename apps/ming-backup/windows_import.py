@@ -1,4 +1,6 @@
 """Windows profile reader. A user selects one profile and the categories to visit."""
+from dataclasses import replace
+import errno
 import html
 import json
 import os
@@ -7,7 +9,7 @@ import re
 import stat
 from urllib.parse import urlsplit
 
-from backup_engine import BackupError, Entry, directory, read_file, valid, walk
+from backup_engine import BackupError, Entry, Skipped, directory, identity, read_file, walk
 
 GROUPS = {"Desktop": "桌面", "Documents": "文档", "Pictures": "图片",
           "bookmarks": "书签", "fonts": "字体", "software": "软件建议"}
@@ -55,12 +57,11 @@ def existing(root, path, skipped):
     except FileNotFoundError:
         return False
     except NotADirectoryError:
-        skipped.append(path)
+        skipped.add(path)
         return False
     except OSError as exc:
-        import errno
         if exc.errno == errno.ELOOP:
-            skipped.append(path)
+            skipped.add(path)
             return False
         raise
 
@@ -115,20 +116,19 @@ def bookmarks(root, skipped, notes, progress):
                         continue
                     path = prefix + "/Bookmarks"
                     if not stat.S_ISREG(info.st_mode) or info.st_size > 8 * 1024 * 1024:
-                        skipped.append(path)
+                        skipped.add(path)
                         continue
-                    from backup_engine import identity
                     item = Entry(path, info.st_size, identity=identity(info))
                     with read_file(root, item) as stream:
                         try:
                             chromium(json.loads(stream.read(item.size)))
                         except (ValueError, RecursionError):
-                            skipped.append(path)
+                            skipped.add(path)
 
     if existing(root, "Favorites", skipped):
         for item in walk(root, "Favorites", skipped, progress, lambda p: p.lower().endswith(".url")):
             if item.size > 65536:
-                skipped.append(item.path)
+                skipped.add(item.path)
                 continue
             with read_file(root, item) as stream:
                 data = stream.read(item.size)
@@ -154,7 +154,7 @@ def software(root, skipped, notes, progress):
     for prefix in INVENTORY:
         if not existing(root, prefix, skipped):
             continue
-        for item in walk(root, prefix, [], progress, lambda p: PurePosixPath(p).suffix.lower() in PROGRAMS):
+        for item in walk(root, prefix, Skipped(), progress, lambda p: PurePosixPath(p).suffix.lower() in PROGRAMS):
             names.add(PurePosixPath(item.path).name)
             if len(names) > 5000:
                 raise BackupError("软件线索过多，请取消软件建议后重试。")
@@ -192,9 +192,8 @@ def windows_files(root, groups, skipped, notes, progress):
             def font(path):
                 return PurePosixPath(path).suffix.lower() in (".ttf", ".otf", ".ttc")
             for item in walk(root, FONTS, skipped, progress, font):
-                # Keep the original path for reads but never import unrelated app settings.
-                yield item
-            notes.append("用户字体按原路径复制到 AppData 下。请核实授权后自行安装。")
+                yield replace(item, source_name=item.path, path="字体/" + item.path[len(FONTS) + 1:])
+            notes.append("个人字体复制到「字体」文件夹。请核实授权后自行安装。")
         else:
             notes.append("未找到个人安装的字体。")
     if "bookmarks" in groups:

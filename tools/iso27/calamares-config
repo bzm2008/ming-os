@@ -15,9 +15,9 @@ windowPlacement: center
 strings:
     productName: "Ming OS"
     shortProductName: "Ming OS"
-    version: "27.0.0 Alpha 4"
+    version: "__MING_DISPLAY_VERSION__"
     shortVersion: "27.0.0"
-    versionedName: "Ming OS 27.0.0 Alpha 4"
+    versionedName: "Ming OS __MING_DISPLAY_VERSION__"
     shortVersionedName: "Ming OS 27"
     bootloaderEntryName: "Ming OS"
     productUrl: "https://ming.sca-hub.cn/ming-os"
@@ -38,6 +38,9 @@ style:
     SidebarTextCurrent: "#ffffff"
     SidebarBackgroundCurrent: "#087358"
 EOF
+channel=${MING_OS_VERSION#27.0.0-}
+channel=${channel/./ }
+sed -i "s|__MING_DISPLAY_VERSION__|27.0.0 ${channel^}|g" branding/ming/branding.desc
 cat >branding/ming/show.qml <<'EOF'
 import QtQuick 2.0
 Rectangle {

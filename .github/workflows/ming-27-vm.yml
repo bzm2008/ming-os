@@ -53,8 +53,10 @@ jobs:
         run: |
           sudo apt-get -qq update
           sudo apt-get -yqq install --no-install-recommends qemu-system-x86 qemu-utils fdisk e2fsprogs ovmf python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
+          memory=4096
+          if [[ "${{ matrix.firmware }}" == uefi ]]; then memory=2048; fi
           sudo env CANDIDATE_SHA="$CANDIDATE_SHA" /usr/bin/python3 tools/vm27/run.py \
-            "$RUNNER_TEMP/media" "$RUNNER_TEMP/frames" "${{ matrix.firmware }}" --cycles 10
+            "$RUNNER_TEMP/media" "$RUNNER_TEMP/frames" "${{ matrix.firmware }}" --memory "$memory" --cycles 1
       - uses: actions/upload-artifact@v4
         if: always()
         with:

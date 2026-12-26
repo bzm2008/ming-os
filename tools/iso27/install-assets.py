@@ -37,6 +37,9 @@ for key, filename in [('MINGTIMESYNC','sbin/ming-time-sync'),('DIAGUPLOAD','bin/
 auth=heredoc(desktop,'MINGAUTHORIZE')
 # Keep package management behind the exact Polkit command whitelist.
 auth=auth[:auth.index('    edit)')] + auth[auth.index('    store)'):]
+needle = 'if output="$(pkexec "${command[@]}" 2>&1)"; then'
+assert auth.count(needle)==1
+auth = auth.replace(needle, 'if [[ "${route}" == store ]]; then exec pkexec "${command[@]}"; fi\n'+needle)
 write('/usr/local/bin/ming-authorized-action',auth,True)
 identity=heredoc(base,'MINGIDENTITY')
 start=identity.index('write_ota_ready_layout()')

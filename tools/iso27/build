@@ -4,7 +4,7 @@ set -Eeuo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -yqq --no-install-recommends zstd xorriso grub-pc-bin grub-efi-amd64-bin grub-common mtools squashfs-tools \
-    rsync jq minisign ca-certificates python3-gi python3-gi-cairo meson ninja-build build-essential pkg-config libcmocka-dev \
+    rsync jq minisign ca-certificates gnupg apt-utils python3-gi python3-gi-cairo meson ninja-build build-essential pkg-config libcmocka-dev \
     libxcb1-dev libxcb-randr0-dev libxcb-render0-dev libxcb-composite0-dev libxcb-damage0-dev \
     libfreetype-dev libfontconfig-dev libsystemd-dev libx11-dev libpam0g-dev libaudit-dev libcap-ng-dev \
     libselinux1-dev libcairo2-dev libpango1.0-dev libgtk-4-dev libadwaita-1-dev desktop-file-utils
@@ -24,7 +24,7 @@ mkdir -p "$stage/apps" "$stage/tools"
 cp -a tools/iso27-apps "$stage/tools/"
 cp -a modules assets system tools/iso27 "$stage/"
 touch "$stage/iso27/.building"
-cp -a apps/{ming-browser,ming-recorder,ming-calculator,ming-checksum,ming-agent,papyrus} "$stage/apps/"
+cp -a apps/{ming-browser,ming-recorder,ming-calculator,ming-checksum,ming-agent,papyrus,ming-updates,ming-search,ming-care,ming-backup,ming-mirrors,ming-compat} "$stage/apps/"
 mount -t proc proc /target/proc
 mount -t sysfs -o ro sysfs /target/sys
 mount --bind /dev /target/dev
@@ -35,16 +35,22 @@ chroot /target bash /tmp/ming-build/iso27/configure
 cp /target/etc/ming-release /target/etc/os-release.new
 mv -f /target/etc/os-release.new /target/etc/os-release
 chroot /target bash /tmp/ming-build/tools/iso27-apps/install
+bash tools/iso27/local-repo
 umount /target/dev /target/sys /target/proc
 mv "$stage" /used-inputs
 rm -f /target/usr/sbin/policy-rc.d /target/var/lib/dbus/machine-id /target/var/lib/systemd/random-seed
 : >/target/etc/machine-id
 ln -s /etc/machine-id /target/var/lib/dbus/machine-id
 : >/target/etc/resolv.conf
-echo 'Ming OS 27.0.0 Alpha 4 amd64' >/disc/.disk/info
+version=$(cat tools/iso27/version)
+[[ $version =~ ^27[.]0[.]0-(alpha|beta)[.]([0-9]{1,2})$ ]]
+channel=${BASH_REMATCH[1]}
+number=${BASH_REMATCH[2]}
+title="Ming OS 27.0.0 ${channel^} $number"
+echo "$title amd64" >/disc/.disk/info
 root=/target
-id="2700-alpha4-${SOURCE_COMMIT:0:12}-$(date -u +%Y%m%dT%H%M%SZ)"
-jq -n --arg id "$id" --arg sha "$SOURCE_COMMIT" '{build_id:$id,version:"27.0.0-alpha.4",source_commit:$sha,profile:"vm-test",release_eligible:false,architecture:"amd64",xiahai_included:false}' >/target/etc/ming-os-build.json
+id="2700-${channel}${number}-${SOURCE_COMMIT:0:12}-$(date -u +%Y%m%dT%H%M%SZ)"
+jq -n --arg id "$id" --arg sha "$SOURCE_COMMIT" --arg version "$version" '{build_id:$id,version:$version,source_commit:$sha,profile:"vm-test",release_eligible:false,architecture:"amd64",xiahai_included:false}' >/target/etc/ming-os-build.json
 python3 tools/qa/audit-desktop27.py --rootfs /target --format json > /out/audit.json
 jq -e '.ok and .rootfs.errors==[]' /out/audit.json
 chroot /target dpkg-query -W > /out/packages.txt
@@ -56,7 +62,7 @@ mksquashfs /target /disc/live/filesystem.squashfs -noappend -no-progress -comp z
 cat >/disc/boot/grub/grub.cfg <<'GRUB'
 set timeout=3
 set default=0
-menuentry "Ming OS 27.0.0 Alpha 4 - Live / Install" {
+menuentry "__MING_TITLE__ - Live / Install" {
     linux /live/vmlinuz boot=live noprompt console=ttyS0,115200 console=tty0 quiet locales=zh_CN.UTF-8
     initrd /live/initrd.img
 }
@@ -66,7 +72,8 @@ menuentry "Ming OS 27.0.0 - Compatibility graphics" {
 }
 GRUB
 bash tools/iso27/package-check
-iso=ming-os-27.0.0-alpha.4-amd64.iso
+sed -i "s|__MING_TITLE__|$title|g" /disc/boot/grub/grub.cfg
+iso=ming-os-${version}-amd64.iso
 grub-mkrescue -o /out/$iso /disc -- -volid MING_OS_2700
 cd /out
 xorriso -indev "$iso" -report_el_torito plain >boot.txt

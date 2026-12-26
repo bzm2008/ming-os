@@ -81,6 +81,7 @@ readonly papyrus="$out/ming-papyrus-workbench_0.2.0~beta1-1_all.deb"
 [[ $(dpkg-deb -f "$tea" Package) == ming-tea && $(dpkg-deb -f "$tea" Version) == "$tea_version" ]]
 [[ $(dpkg-deb -f "$papyrus" Package) == ming-papyrus-workbench ]]
 apt-get install --no-install-recommends -yq "$tea" "$papyrus"
+install -m644 "$papyrus" /usr/share/ming-os/packages/
 ln -s /usr/bin/ming-tea /usr/local/bin/ming-assistant
 ln -s /usr/lib/ming-tea/bin/pi /usr/local/bin/ming-agent
 update-desktop-database /usr/share/applications

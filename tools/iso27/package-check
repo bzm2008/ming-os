@@ -4,7 +4,7 @@ set -Eeuo pipefail
 [[ -f /.dockerenv && ! -e /package-check && -s /disc/live/filesystem.squashfs ]]
 unsquashfs -no-progress -processors 3 -d /package-check /disc/live/filesystem.squashfs
 root=/package-check
-[[ $(cat "$root/etc/ming-version") == 27.0.0-alpha.4 ]]
+[[ $(cat "$root/etc/ming-version") == "$(cat tools/iso27/version)" ]]
 # Reject a stale copy in either the Settings library or the CLI used to connect.
 cmp assets/ming-device-control.py "$root/usr/local/bin/ming-device-control"
 cmp assets/ming-device-control.py "$root/usr/local/lib/ming-os/ming-device-control.py"
@@ -34,23 +34,27 @@ def run(*args):
     p = subprocess.run(args, stdout=subprocess.PIPE, text=True, check=True, timeout=240)
     return p.stdout.strip()
 
-for cmd in ('ming-checksum','ming-tea','papyrus-workbench','ming-input-control','gnome-disks',
+for cmd in ('ming-search','ming-updates','ming-care','ming-monitor','ming-backup',
+            'ming-mirrors','ming-compat','clamscan','ming-checksum','ming-tea','papyrus-workbench','ming-input-control','gnome-disks',
             'simple-scan','vainfo','scrot','ffmpeg','nmcli', 'nm-connection-editor', 'lxpolkit', 'pkexec', 'gtk-update-icon-cache',
             'ming-radio-repair', 'ming-network-repair', 'ming-package-installer', 'ming-store-control'):
     if not shutil.which(cmd):
         raise SystemExit('missing program: ' + cmd)
-for app in ('ming-tea','ming-checksum','ming-recorder','ming-calculator','papyrus-workbench','ming-local-deb'):
+for app in ('ming-search','ming-updates','ming-care','ming-monitor','ming-backup','ming-compat','ming-tea','ming-checksum','ming-recorder','ming-calculator','papyrus-workbench','ming-local-deb'):
     run('desktop-file-validate','/usr/share/applications/'+app+'.desktop')
 assert json.loads(run('ming-input-control','status','--json'))
 feedback = runpy.run_path('/usr/local/bin/ming-feedback')
 assert feedback['delivery_enabled']()
-assert feedback['system_version']() == '27.0.0-alpha.4'
+assert feedback['system_version']() == pathlib.Path('/etc/ming-version').read_text().strip()
 try:
     feedback['submit'](feedback['new_draft'](), transport=lambda _: (_ for _ in ()).throw(AssertionError()))
 except PermissionError:
     pass
 else:
     raise AssertionError('feedback was not gated by explicit consent')
+for app in ('ming-recorder','ming-checksum','ming-search','ming-care','ming-calculator','ming-papyrus-workbench'):
+    assert 'file:/usr/share/ming-os/packages' in run('apt-cache','policy',app), app
+run('ming-updates','--local')
 core = runpy.run_path('/usr/local/lib/ming-os/ming-store-core.py')
 provider = core['DebianAptProvider'](catalog_root='/usr/share/ming-os/store/catalog')
 # No apt update here. Only the indexes delivered in the ISO may be used.
