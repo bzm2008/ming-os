@@ -1,1 +1,2 @@
 51922710009 aa069a3a652acc5d463b9c81f6e3cc7a6b2cd52c 6491c5172d51994f3cfeb71328f203574b83b77a91f287ab75889dafb02c1fe6
+# Diagnose the single post-wake shutdown without retrying it.

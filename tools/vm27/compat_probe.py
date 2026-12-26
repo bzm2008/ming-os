@@ -7,7 +7,8 @@ from update_fixture import appliance, identity, require
 
 # CPUID masking on KVM exercises instruction dispatch. It cannot reproduce
 # the speed, firmware, silicon quirks or thermals of a physical machine.
-MODELS={'core2':('core2duo','std',False,False,False),
+MODELS={'opteron':('Opteron_G3','std',False,False,False),
+        'core2':('core2duo','std',False,False,False),
         'westmere':('Westmere','virtio',True,False,False),
         'sandy':('SandyBridge','qxl',True,True,False),
         'haswell':('Haswell-noTSX','std',True,True,True)}

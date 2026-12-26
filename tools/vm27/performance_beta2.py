@@ -23,6 +23,9 @@ ENTRY = '/etc/xdg/autostart/ming-qa-performance.desktop'
 LOG = '/home/mingtester/.cache/ming-qa-performance.jsonl'
 DMI = 'type=1,manufacturer=QEMU,product=MingQAPerformance'
 SIZE = (1280, 800)
+# Approximate a low-throughput disk with a QEMU bandwidth and IOPS ceiling.
+# This does not emulate a physical drive's rotational or seek latencies.
+THROTTLE = ',throttling.bps-total=41943040,throttling.iops-total=300'
 TARGETS_MS = dict(search=350, candidate=50, files=700, settings=700)
 LABELS = dict(menu='常用应用|最近使用|全部应用|电源',
               search='智能搜索|本机检索|询问AI|查应用|总结文档',
@@ -32,7 +35,7 @@ LABELS = dict(menu='常用应用|最近使用|全部应用|电源',
 
 def check_vm(vm, phase):
     build = identity(vm)
-    require(os.environ.get('CI') == 'true' and vm.performance_check in ('short', 'hour')
+    require(os.environ.get('CI') == 'true' and vm.performance_check in ('short', 'hour', 'limited')
             and phase in ('installed', 'performance') and vm.size == SIZE
             and vm.memory == 2048 and vm.firmware == 'bios' and not vm.flags
             and not vm.metrics and not vm.extended and not vm.observe_display
@@ -44,6 +47,8 @@ def check_vm(vm, phase):
             '-qmp', f'unix:{vm.work}/qmp,server=on,wait=off',
             '-drive', f'file={vm.disk},if=virtio,format=qcow2', '-serial', f'file:{vm.work}/{phase}.serial']
     if phase == 'performance':
+        if vm.performance_check == 'limited':
+            args[args.index('-drive')+1] += THROTTLE
         args += ['-smbios', DMI]
     media = json.loads((vm.out / f'{phase}-media.json').read_bytes())
     require(vm.proc.args == args + ['-boot', 'order=c']
@@ -410,6 +415,19 @@ class Trial:
         require(summary['elapsed_s'] >= self.rounds * 36, 'shortened performance session')
 
 
+def disk_sample(vm):
+    devices=[r for r in vm.call('query-block') if r.get('inserted',{}).get('drv')=='qcow2']
+    require(len(devices)==1,'unexpected virtual storage')
+    item=devices[0]
+    stats,=[r['stats'] for r in vm.call('query-blockstats') if r['device']==item['device']]
+    values={k:stats[k] for k in ('rd_bytes','wr_bytes','rd_operations','wr_operations')}
+    require(all(type(n) is int and n>=0 for n in values.values()),'non-numeric disk counters')
+    if vm.performance_check=='limited':
+        require(item['inserted']['bps']==41943040 and item['inserted']['iops']==300,
+                'storage throttle is not active')
+    return values
+
+
 def exercise(vm, secret):
     build = check_vm(vm, 'installed')
     require(isinstance(secret, str) and re.fullmatch('[abcdefghjkmnpqrstuvwx23456789]{20}', secret),
@@ -436,11 +454,17 @@ def exercise(vm, secret):
         prepare(vm)
         vm.boot('performance')
         check_vm(vm, 'performance')
+        if vm.performance_check=='limited':
+            summary['disk_limit']={'bytes_per_second':41943040,'operations_per_second':300}
         summary['relogin_observed_ms'] = login(vm, secret)
         time.sleep(3)
+        baseline = disk_sample(vm)
         trial = Trial(vm)
         trial.run(summary, save)
         check_vm(vm, 'performance')
+        after = disk_sample(vm)
+        summary['disk_activity'] = {key:after[key]-value for key,value in baseline.items()}
+        require(all(n>=0 for n in summary['disk_activity'].values()),'disk counter regressed')
         summary['final_shutdown'] = shutdown(vm)
         with appliance(vm, True) as (g, _):
             require(g.is_file(LOG) and g.realpath(LOG) == LOG and 0 < g.filesize(LOG) <= 262144,

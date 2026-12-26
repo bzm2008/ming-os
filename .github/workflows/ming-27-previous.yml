@@ -1,0 +1,60 @@
+name: Ming 27 Beta 1 to Beta 2 offline upgrade
+on:
+  push:
+    branches: [codex/ming-os-27-dev]
+    paths: ['tools/vm27/previous-candidate']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  previous:
+    if: github.ref == 'refs/heads/codex/ming-os-27-dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # Immutable Beta 1 installation media from aa069a3:tools/vm27/player-candidate.
+      BASELINE: 51907614425 9c14c1adf7b6818c1db467151c36a6cadce91e33 48e140e77444ecc43c2b6cdeab9bff9cb017c3cd7aed6c51d2e30be557cdc913
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Authenticate both archived test builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          fetch_iso() {
+            local run sha digest
+            read -r run sha digest <<< "$2"
+            [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" \
+              '.head_sha==$sha and .head_branch=="codex/ming-os-27-dev" and .path==".github/workflows/ming-27-iso.yml"'
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e \
+              'any(.jobs[]; .name=="image" and .conclusion=="success")'
+            gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/$1"
+            jq -e --arg sha "$sha" --arg hash "$digest" \
+              '.source_commit==$sha and .iso_sha256==$hash' "$RUNNER_TEMP/$1/build.json"
+          }
+          fetch_iso beta1 "$BASELINE"
+          fetch_iso beta2 "$(head -n1 tools/vm27/previous-candidate)"
+      - name: Prepare the isolated UEFI guest runner
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-utils ovmf \
+            fdisk e2fsprogs python3-pil tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim python3-guestfs
+          if ! compgen -G "/boot/vmlinuz-*" >/dev/null; then
+            sudo apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends linux-image-virtual
+          fi
+      - name: Install Beta 1, stage Beta 2, reject a faulty boot and verify the clean upgrade
+        run: |
+          sudo unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 GITHUB_ACTIONS=true LIBGUESTFS_BACKEND=direct \
+            BASELINE="$BASELINE" /usr/bin/python3 -B tools/vm27/previous_transition.py "$RUNNER_TEMP"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-previous
+          path: ${{ runner.temp }}/previous/report.json
+          if-no-files-found: error
+          retention-days: 7

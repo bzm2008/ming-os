@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [core2, westmere, sandy, haswell]
+        profile: [core2, westmere, sandy, haswell, opteron]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:

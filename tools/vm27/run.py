@@ -89,8 +89,11 @@ class VM:
             args.extend(arguments(self, phase))
             extra={'joined':2,'absent':0,'returned':1}[phase]
         if name=='performance':
-            if not (self.performance_check in ('short','hour') and iso is None and nic=='none'):
+            if not (self.performance_check in ('short','hour','limited') and iso is None and nic=='none'):
                 raise ValueError('performance test requires an isolated offline guest')
+            if self.performance_check=='limited':
+                from performance_beta2 import THROTTLE
+                args[args.index('-drive')+1]+=THROTTLE
             args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQAPerformance'])
         if name=='control-check':
             if not (self.controls_check and iso is None and nic=='none'):
@@ -322,6 +325,9 @@ def normal_power(vm,action):
             if vm.proc.poll() is None:
                 try:
                     vm.capture(action+'-pending-'+str(index))
+                    if getattr(vm,'resume_check',False) and action=='shutdown':
+                        from resume_probe import pending
+                        pending(vm,index,started)
                 except (ConnectionError, RuntimeError, ValueError):
                     if vm.proc.poll() is None:
                         raise
@@ -599,9 +605,9 @@ def main():
     specialized.add_argument('--wifi-check', action='store_true')
     specialized.add_argument('--interaction-check', action='store_true')
     specialized.add_argument('--resume-check', action='store_true')
-    specialized.add_argument('--compat-check',choices=('core2','westmere','sandy','haswell'))
+    specialized.add_argument('--compat-check',choices=('core2','westmere','sandy','haswell','opteron'))
     specialized.add_argument('--controls-check',action='store_true')
-    specialized.add_argument('--performance-check',choices=('short','hour'))
+    specialized.add_argument('--performance-check',choices=('short','hour','limited'))
     specialized.add_argument('--player-check', choices=('cctv1','cctv13'))
     specialized.add_argument('--input-check', action='store_true')
     specialized.add_argument('--storage-check', action='store_true')

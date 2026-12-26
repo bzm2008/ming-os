@@ -9,7 +9,7 @@ from PIL import Image
 from coordinates import box, layout, settings_origin
 from interaction_gui import difference, empty_lock, visible
 from run import normal_power
-from update_fixture import identity, require
+from update_fixture import appliance, identity, require
 from update_gui import color
 
 
@@ -73,6 +73,93 @@ def observe(vm, name, matches, timeout):
             im.save(vm.out/('resume-' + name + '.png'))
             return im
     raise RuntimeError('missing resume screen: ' + name)
+
+
+def pending(vm, index, started):
+    """Observe the existing wait loop only. No extra wake or power request."""
+    row = dict(index=index, elapsed_ms=round((time.monotonic()-started)*1000))
+    try:
+        status = vm.call('query-status')
+        row['status'] = status['status'] if status['status'] in (
+            'running', 'paused', 'suspended', 'shutdown', 'io-error', 'guest-panicked',
+            'internal-error', 'watchdog') else 'other'
+        row['running'] = status['running'] is True
+        if index > 0 and vm.proc.poll() is None:
+            disks = vm.call('query-blockstats')
+            for key in ('rd_bytes', 'wr_bytes', 'flush_operations'):
+                row[key] = sum(d['stats'].get(key, 0) for d in disks
+                               if type(d['stats'].get(key)) is int)
+    except (OSError, RuntimeError, KeyError, ValueError, TypeError):
+        # A guest can exit between capture and query. The original wait and
+        # guest-shutdown evidence requirements remain authoritative.
+        row['query_interrupted'] = True
+    (vm.out/f'resume-pending-{index}.json').write_text(json.dumps(row, indent=2))
+    print('Shutdown observation', row, flush=True)
+
+
+def classify(im):
+    # Only the known no-input power surface or an entirely black display may
+    # leave this CI runner. An error or busy reason shifts the panel vertically.
+    if im.getbbox() is None:
+        return 'black'
+    if im.size == (1280, 800):
+        avatar, n = color(im, (593, 122, 692, 285), (16, 94, 82), 15)
+        title, count = color(im, (560, 190, 720, 333), (28, 53, 51), 5)
+        if (540 <= n <= 710 and 1100 <= count <= 1430
+                and 17 <= title[1]-avatar[3] <= 26
+                and color(im, (606, 510, 673, 685), (28, 53, 51), 5)[1] > 70):
+            if color(im, (550, 396, 730, 524), (8, 115, 88), 4)[1] > 4000:
+                return 'confirmation'
+            return 'panel'
+        if empty_lock(im):
+            return 'locked'
+        if visible(im):
+            return 'desktop'
+    return 'other'
+
+
+def export_shutdown(vm):
+    screens = {}
+    for path in sorted(vm.out.glob('shutdown-*.png')):
+        if not re.fullmatch(r'shutdown-(?:panel|confirmation|pending-[0-6])', path.stem):
+            continue
+        with Image.open(path) as source:
+            im = source.convert('RGB')
+        kind = classify(im)
+        screens[path.stem] = dict(kind=kind, size=im.size)
+        if kind in ('confirmation', 'panel', 'black'):
+            if kind != 'black':
+                im = im.crop((277, 124, 1003, 681))
+            im.save(vm.out/('resume-' + path.name))
+    (vm.out/'resume-screens.json').write_text(json.dumps(screens, indent=2))
+
+
+def power_events(raw):
+    events = []
+    for line in raw.decode(errors='replace').splitlines():
+        match = re.match(r'[0-9T:.-]+ event=([a-z-]+) component=session detail=(\S+)', line)
+        if not match:
+            continue
+        name, detail = match.groups()
+        if name == 'ipc-request' and detail in ('shutdown', 'suspend'):
+            events.append('request-' + detail)
+        elif name in ('suspend', 'suspend-backend', 'suspend-failed', 'power-signal',
+                      'ipc-denied', 'ipc-not-authorized', 'ipc-write-failed', 'power-accepted',
+                      'power-rejected', 'shutdown', 'exit'):
+            events.append(name)
+    return events[-48:]
+
+
+def diagnose_timeout(vm):
+    # The original terminal failure has already occurred. Perform the same
+    # disposable QEMU cleanup as run.main before opening the disk read-only.
+    vm.stop()
+    with appliance(vm, True) as (g, _):
+        path = '/home/mingtester/.local/state/ming/session.log'
+        require(g.is_file(path) and g.realpath(path) == path and g.filesize(path) <= 1024*1024,
+                'missing session events')
+        events = power_events(g.read_file(path))
+    (vm.out/'resume-session.json').write_text(json.dumps(dict(events=events), indent=2))
 
 
 def exercise(vm, secret):
@@ -161,7 +248,23 @@ def exercise(vm, secret):
     stage('responsive', content_delta=delta)
     vm.key('alt+f4')
     time.sleep(1.5)
-    normal_power(vm, 'shutdown')
+    check_vm(vm)
+    stage('shutdown-start')
+    try:
+        normal_power(vm, 'shutdown')
+    except RuntimeError as exc:
+        if str(exc) == 'shutdown not completed after confirmation':
+            stage('shutdown-timeout')
+            try:
+                diagnose_timeout(vm)
+            except Exception as error:
+                stage('session-diagnostic-unavailable', error=type(error).__name__)
+        raise
+    finally:
+        try:
+            export_shutdown(vm)
+        except (OSError, ValueError) as error:
+            stage('screen-diagnostic-unavailable', error=type(error).__name__)
     stage('guest-shutdown')
     (vm.out/'passed.txt').write_text(
         'GUI Sleep, QMP suspended and system_wakeup, lock, single unlock, Settings continuity, '
