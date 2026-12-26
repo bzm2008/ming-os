@@ -5,6 +5,11 @@ set -Eeuo pipefail
 unsquashfs -no-progress -processors 3 -d /package-check /disc/live/filesystem.squashfs
 root=/package-check
 [[ $(cat "$root/etc/ming-version") == 27.0.0-alpha.2 ]]
+# Reject a stale copy in either the Settings library or the CLI used to connect.
+cmp assets/ming-device-control.py "$root/usr/local/bin/ming-device-control"
+cmp assets/ming-device-control.py "$root/usr/local/lib/ming-os/ming-device-control.py"
+cmp assets/ming-package-installer.py "$root/usr/local/sbin/ming-package-installer"
+cmp assets/ming-store-control.py "$root/usr/local/sbin/ming-store-control"
 cp /etc/resolv.conf "$root/etc/resolv.conf"
 printf '#!/bin/sh\nexit 101\n' >"$root/usr/sbin/policy-rc.d"
 chmod 755 "$root/usr/sbin/policy-rc.d"
