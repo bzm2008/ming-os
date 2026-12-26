@@ -85,6 +85,12 @@ jobs:
         run: |
           runuser -u mingci -- bash apps/ming-media-assist/smoke.sh /home/mingci/evidence
           runuser -u mingci -- env HOME=/home/mingci TMPDIR=/home/mingci/tmp python3 -B -m pytest -q -p no:cacheprovider tests/test_ming_media_assist.py tests/test_ming_tools.py
+      - name: Verify compact settings, privacy and appearance
+        if: always()
+        run: |
+          runuser -u mingci -- env HOME=/home/mingci XDG_RUNTIME_DIR=/home/mingci/runtime \
+            TMPDIR=/home/mingci/tmp MING_SETTINGS_GTK_SMOKE=1 GSK_RENDERER=cairo GTK_A11Y=none \
+            xvfb-run -a -s '-screen 0 1024x768x24' dbus-run-session -- python3 -B -m pytest -q -p no:cacheprovider tests/test_settings_beta27.py --tb=short
       - name: Test installed file and store interfaces
         if: always()
         shell: bash

@@ -20,7 +20,7 @@ def cache_path():
 class Summary:
     badge: str
     title: str
-    details: tuple[str, ...]
+    details: "tuple[str, ...]"
     snoozed_until: int
 
 

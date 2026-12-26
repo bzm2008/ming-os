@@ -10,9 +10,9 @@ from . import x11
 class Reveal:
     edge_enabled: bool = True
     visible: bool = False
-    edge_since: int | None = None
-    left_since: int | None = None
-    swipe_start: int | None = None
+    edge_since: "int | None" = None
+    left_since: "int | None" = None
+    swipe_start: "int | None" = None
     wait_for_exit: bool = False
 
     def show(self):

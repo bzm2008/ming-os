@@ -84,7 +84,13 @@ class PackageRuntimeContracts(unittest.TestCase):
         install = execute.split('if action in ("install", "update"):', 1)[1].split(
             'elif action == "remove":', 1
         )[0]
-        self.assertIn("apt-get", install)
+        apt_path = STORE_CONTROL.split("    def _apt_install(", 1)[1].split("    def _call(", 1)[0]
+        self.assertIn('command = ("apt-get",', apt_path)
+        self.assertIn('"--no-remove", "--no-install-recommends", "install", target', apt_path)
+        self.assertIn("self._call(command, timeout=None)", apt_path)
+        self.assertIn("self._apt_install(request, target)", install)
+        self.assertLess(install.index("self._apt_install(request, target)"),
+                        install.index("state = self._installed(package)"))
         self.assertIn('self._journal(request, "readback")', install)
         self.assertIn("state = self._installed(package)", install)
         self.assertIn("readback_failed", install)

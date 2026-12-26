@@ -94,6 +94,7 @@ class Center(Adw.ApplicationWindow):
         super().__init__(application=app, title='更新中心', default_width=800, default_height=682)
         self.directory = directory or u.CACHEDIR
         self.busy = False
+        self.message_timer = 0
         self.snapshot = None
         self.add_css_class('inbox')
         self.css = Gtk.CssProvider()
@@ -146,6 +147,8 @@ class Center(Adw.ApplicationWindow):
             self.monitor.cancel()
         if self.pending:
             GLib.source_remove(self.pending)
+        if self.message_timer:
+            GLib.source_remove(self.message_timer)
         GLib.source_remove(self.timer)
         self.style.disconnect(self.theme_id)
         Gtk.StyleContext.remove_provider_for_display(Gdk.Display.get_default(), self.css)
@@ -171,8 +174,17 @@ class Center(Adw.ApplicationWindow):
         return self.busy
 
     def message(self, text):
+        if self.message_timer:
+            GLib.source_remove(self.message_timer)
+            self.message_timer = 0
         self.alert.set_text(text)
         self.alert.set_visible(bool(text))
+        if text and not self.busy:
+            def dismiss():
+                self.message_timer = 0
+                self.alert.set_visible(False)
+                return GLib.SOURCE_REMOVE
+            self.message_timer = GLib.timeout_add_seconds(10, dismiss)
 
     def open(self, name, *args):
         try:
@@ -211,7 +223,7 @@ class Center(Adw.ApplicationWindow):
         args = ['--'+kind] + [a['name']+'='+a['candidate'] for a in apps]
         try:
             result = subprocess.run(['/usr/bin/pkexec', u.HELPER, *args], stdout=subprocess.PIPE,
-                                    stderr=subprocess.DEVNULL, text=True, errors='replace')
+                                    stderr=subprocess.DEVNULL, universal_newlines=True, errors='replace')
             status = {0: 'ok', 126: 'cancel', 127: 'cancel'}.get(result.returncode, 'failed')
             message = result.stdout.strip()[:300] or u.EVENTS[kind][status]
         except OSError:
@@ -249,7 +261,9 @@ class Center(Adw.ApplicationWindow):
             self.message('空间不足，请先释放空间。下载后需预留至少 512 MiB。')
             return
         text = '\n'.join(a['label']+'   '+a['installed']+' → '+a['candidate'] for a in apps)
-        text += '\n\n下载量约 %s。请保存工作并退出相关应用。不会安装系统镜像或重启电脑。' % package_size(apps)
+        size = package_size(apps)
+        estimate = '下载量约 '+size if all(a['size'] for a in apps) else size
+        text += '\n\n%s。请保存工作并退出相关应用。不会安装系统镜像或重启电脑。' % estimate
         self.ask('更新选中的应用？', text, [('download', '仅下载'), ('upgrade', '授权并更新')],
                  lambda kind: self.perform(lambda: self.run(kind, apps),
                                            '正在等待授权并下载…' if kind == 'download' else '正在等待授权并更新应用…'))
@@ -278,7 +292,8 @@ class Center(Adw.ApplicationWindow):
                 detail = [timestamp(item['at'])]
                 if kind == 'check':
                     if item['status'] == 'ready':
-                        title = '检查完成，发现 %d 项更新' % (len(apps)+bool(item['system']))
+                        count = len(apps)+bool(item['system'])
+                        title = '检查完成，发现 %d 项更新' % count if count else '检查完成，等待重启'
                 else:
                     detail.extend(a['label']+' '+a['candidate'] for a in apps)
                 if item['system']:
@@ -316,8 +331,10 @@ class Center(Adw.ApplicationWindow):
         prefs = u.preferences()
         state = u.condition(data, now, prefs['check_interval_hours'])
         free = u.disk_free()
-        low = u.space_warning(free)
-        restart = data.get('restart_required') or u.restart_pending(self.directory)
+        low = u.space_warning(free, data.get('apps', []))
+        restart = u.restart_pending(self.directory, data.get('restart_required', False))
+        if not restart and data.get('restart_required') and state == 'ready':
+            state = 'stale'
         snoozed = data.get('snoozed_until', 0) > now
         snapshot = (data, prefs, state, free//(1024**2) if low else None, restart, snoozed)
         if snapshot == self.snapshot:
@@ -353,7 +370,7 @@ class Center(Adw.ApplicationWindow):
         copy.append(label(title, 'lead'))
         if restart:
             copy.append(label('请保存工作，再从电源菜单重启电脑。', 'copy'))
-        if state not in ('current', 'ready'):
+        if state not in ('current', 'ready', 'unknown'):
             copy.append(label(u.reason(data, state), 'copy'))
         elif apps and not restart:
             copy.append(label('应用可单独更新，无需重启电脑。', 'copy'))
@@ -376,7 +393,7 @@ class Center(Adw.ApplicationWindow):
         hero.append(actions)
         self.body.append(hero)
         if low:
-            self.body.append(label('仅剩 %s 可用空间。请先清理磁盘，应用下载后需预留 512 MiB。' %
+            self.body.append(label('剩余空间 %s。下载后需预留 512 MiB，请清理磁盘或减少所选应用。' %
                                    GLib.format_size(free), 'notice'))
         system = self.section('系统')
         system.append(row('Ming OS '+version if version else 'Ming OS',
@@ -398,6 +415,8 @@ class Center(Adw.ApplicationWindow):
                            button('刷新索引', self.refresh_index), 'folder-download-symbolic'))
         sources.append(row('下载与修复', '检测软件源连接，选择可用的镜像站。',
                            button('检查与修复', lambda: self.open('ming-mirrors')), 'network-server-symbolic'))
+        sources.append(row('应用来源', '在商店的“软件源”中查看 Ming 应用源、星火和其他来源。',
+                           button('打开商店', lambda: self.open('ming-store')), 'software-install-symbolic'))
         choices = self.section('偏好与提醒')
         for key, title, note in [
                 ('auto_check', '自动检查', '联网时定期检查，不会自动安装或重启。'),

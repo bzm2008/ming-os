@@ -92,7 +92,18 @@ class MultimediaRuntimeContracts(unittest.TestCase):
         ).read_text(encoding="utf-8"))
         for item in catalog["applications"]:
             self.assertTrue(item["enabled"])
-            self.assertEqual("user-provided", item["installation_mode"])
+            if item.get("installation_mode") == "user-provided":
+                self.assertTrue(item["vendor_homepage"].startswith("https://"))
+                continue
+            self.assertEqual("catalog", item.get("installation_mode", "catalog"))
+            self.assertEqual("vendor-deb", item["install_method"])
+            self.assertTrue(item["version"])
+            self.assertTrue(item["download_url"].startswith("https://"))
+            self.assertIn(item["version"], item["download_url"])
+            self.assertEqual("sha256", item["identity"]["type"])
+            self.assertRegex(item["identity"]["sha256"], r"^[0-9a-f]{64}$")
+            self.assertGreater(item["download_size"], 0)
+            self.assertGreater(item["installed_size"], 0)
         resolve = STORE_CORE.split("class VendorOfficialProvider", 1)[1].split(
             "class DebianAptProvider", 1
         )[0]

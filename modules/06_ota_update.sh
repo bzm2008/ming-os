@@ -3018,7 +3018,7 @@ if [[ "${healthy}" == true && -x /usr/bin/ming-session ]]; then
     while read -r uid; do
         [[ $uid =~ ^[0-9]+$ && $uid -ge 1000 && $uid -lt 60000 ]] || continue
         if pgrep -u "$uid" -x ming-session >/dev/null && pgrep -u "$uid" -x ming-wm >/dev/null &&
-           pgrep -u "$uid" -f '^(/usr/bin/python3[^ ]* )?(/usr/bin/)?ming-shell( |$)' >/dev/null; then
+           pgrep -u "$uid" -f '^((/usr/bin/)?python3[^ ]* )?(/usr/bin/)?ming-shell( |$)' >/dev/null; then
             desktop_ready=true
             break
         fi

@@ -38,7 +38,7 @@ CHECK_STATUS = {
     'metered': '计费网络下已暂停自动检查，可手动检查。',
     'partial': '部分来源不可用，已保留已知结果。',
     'error': '未能完成检查，请检查网络和软件源。',
-    'local': '仅读取了本地应用索引，尚未检查系统。',
+    'local': '本次仅读取了本地应用索引，请联网检查系统。',
     'checking': '正在检查，暂时显示上次结果。',
     'ready': '检查完成',
     'current': '上次检查未发现更新。',
@@ -236,10 +236,11 @@ def read_summary(directory, now):
 
 def disk_free():
     """The archive cache and the installed applications may be on different volumes."""
-    try:
-        return min(shutil.disk_usage(path).free for path in ('/', '/var/cache/apt/archives'))
-    except OSError:
-        return None
+    readings = []
+    for path in ('/', '/var/cache/apt/archives'):
+        with contextlib.suppress(OSError):
+            readings.append(shutil.disk_usage(path).free)
+    return min(readings, default=None)
 
 
 def space_warning(free, apps=()):
@@ -248,9 +249,13 @@ def space_warning(free, apps=()):
     return free < RESERVE + sum(item['size'] for item in apps)
 
 
-def restart_pending(directory):
+def restart_pending(directory, reported=False):
     pending = load(directory/'pending-boot.json')
-    return REBOOT.exists() or bool(pending.get('boot') and pending['boot'] == boot_id())
+    if REBOOT.exists():
+        return True
+    if pending.get('boot'):
+        return pending['boot'] == boot_id()
+    return reported
 
 
 def condition(data, now, interval_hours):
@@ -258,8 +263,10 @@ def condition(data, now, interval_hours):
     status = data.get('status')
     checked = stamp(data.get('checked_at'))
     if status in ('ready', 'current') and checked:
-        expires = data.get('next_check') or checked + interval_hours * 3600
-        if now >= min(expires, checked + interval_hours * 3960):
+        interval = interval_hours * 3600
+        expires = data.get('next_check') or checked + interval
+        # The scheduler jitters the interval by at most ten percent.
+        if now >= min(expires, checked + interval + interval//10):
             return 'stale'
     return status if status in CHECK_STATUS else 'unknown'
 
@@ -290,7 +297,7 @@ def explanation(data, state, low_space=False):
 # Keep checks separate from transactions so regular checks cannot evict install results.
 EVENTS = {
     'check': CHECK_STATUS,
-    'upgrade': {'ok': '应用版本已核对', 'failed': '应用更新未完成', 'cancel': '应用更新未授权'},
+    'upgrade': {'ok': '应用已更新并核对版本', 'failed': '应用更新未完成', 'cancel': '应用更新未授权'},
     'download': {'ok': '仅下载，尚未安装', 'failed': '下载未完成', 'cancel': '下载未授权'},
     'refresh': {'ok': '应用索引已刷新', 'failed': '应用索引刷新失败', 'cancel': '刷新索引未授权'},
     'system': {'ok': '系统更新已完成', 'pending': '系统更新已准备，需重启'},
@@ -410,6 +417,12 @@ def check(directory=CACHEDIR, manual=False, local_only=False, clock=time.time):
             if paused and scheduled and old.get('status') == link and old['restart_required'] == restart:
                 return 0
             system = None if local_only or paused else check_system(directory, scheduled)
+            if restart and system:
+                pending = load(directory/'pending-boot.json')
+                if (pending.get('boot') and pending['boot'] == boot_id()
+                        and pending.get('version') == system):
+                    # A staged image is not reported as installed until the next boot.
+                    system = ''
             apps = None
             if not paused:
                 try:
@@ -424,8 +437,10 @@ def check(directory=CACHEDIR, manual=False, local_only=False, clock=time.time):
                 state = old.get('status')
                 if apps is None:
                     state = 'partial' if old.get('checked_at') else 'error'
-                elif state in ('current', 'ready') or old.get('issue') == 'apps':
+                elif state in ('current', 'ready'):
                     state = ''
+                elif old.get('issue') == 'apps':
+                    state = 'local'
             elif okay:
                 state = ''
             else:
@@ -457,7 +472,9 @@ def check(directory=CACHEDIR, manual=False, local_only=False, clock=time.time):
                 remember(directory, 'check', data['status'], data['apps'], data['system_version'], now)
             if manual and not okay:
                 print(CHECK_STATUS[data['status']])
-                return 1
+                # Settings reads the system manifest on success. An unavailable
+                # APT index must not hide a successfully verified OTA result.
+                return int(system is None)
             return 0
     except BlockingIOError:
         print('另一项更新检查正在运行，请稍后查看。')
@@ -479,7 +496,11 @@ def conclude(directory=CACHEDIR):
         info = load(directory/'check-result.json')
         restart = info.get('update_type') == 'major' or restart_pending(directory)
         if restart:
-            write(directory/'pending-boot.json', {'boot': boot_id()})
+            version = info.get('version')
+            write(directory/'pending-boot.json', {
+                'boot': boot_id(),
+                'version': version if isinstance(version, str) and VERSION.fullmatch(version) else '',
+            })
         data = summary(old, now, '', None, None, restart)
         data['next_check'] = now+300
         write(path, data)

@@ -100,6 +100,9 @@ def native_config(name):
 
 def read_preferences(path):
     try:
+        limit = 16384 if path.name == "search.json" else 1024 * 1024
+        if path.is_symlink() or path.stat().st_size > limit or not path.is_file():
+            raise ValueError("设置文件格式或大小不受支持。")
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
@@ -115,8 +118,6 @@ def save_preference(path, key, value):
     lock = os.open(str(path) + ".lock", os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     with os.fdopen(lock, "r") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if path.is_symlink():
-            raise ValueError("设置文件是链接，已取消写入。")
         data = read_preferences(path)
         section, _, name = key.rpartition(".")
         target = data.setdefault(section, {}) if section else data
@@ -132,6 +133,8 @@ def save_preference(path, key, value):
             try:
                 json.dump(data, stream, ensure_ascii=False, allow_nan=False, indent=2)
                 stream.flush()
+                if stream.tell() > (16384 if path.name == "search.json" else 1024 * 1024):
+                    raise ValueError("设置文件过大。")
                 os.fsync(stream.fileno())
                 os.replace(temporary, path)
             finally:
@@ -1969,7 +1972,12 @@ class MingSettings(Adw.ApplicationWindow):
                 result = json.loads(output) if rc == 0 else {}
             except (TypeError, ValueError):
                 result = {}
-            items = result.get("items", []) if result.get("ok") else []
+            if not isinstance(result, dict):
+                result = {}
+            items = result.get("items") if result.get("ok") is True else None
+            if not isinstance(items, list) or not all(
+                    isinstance(item, dict) and isinstance(item.get("id"), str) for item in items):
+                items = []
             if not items:
                 row.set_model(Gtk.StringList.new(["不可用"]))
                 row.set_subtitle(error or result.get("error") or subtitle)
@@ -1977,12 +1985,25 @@ class MingSettings(Adw.ApplicationWindow):
             row.choice_ids = [item["id"] for item in items]
             row.set_model(Gtk.StringList.new([item.get("label", item["id"]) for item in items]))
             selected = next(
-                (index for index, item in enumerate(items) if item.get("selected")), 0)
+                (index for index, item in enumerate(items) if item.get("selected")), Gtk.INVALID_LIST_POSITION)
             row.set_selected(selected)
 
             def changed(control, _prop):
-                index = min(control.get_selected(), len(control.choice_ids) - 1)
-                self.backend_command_async(set_args + [control.choice_ids[index]])
+                nonlocal selected
+                index = control.get_selected()
+                if index == selected or index >= len(control.choice_ids):
+                    return
+                control.set_sensitive(False)
+
+                def completed(success):
+                    nonlocal selected
+                    if success:
+                        selected = index
+                    else:
+                        control.set_selected(selected)
+                    control.set_sensitive(True)
+
+                self.backend_command_async(set_args + [control.choice_ids[index]], on_complete=completed)
 
             row.connect("notify::selected", changed)
             row.set_sensitive(True)
@@ -1990,17 +2011,24 @@ class MingSettings(Adw.ApplicationWindow):
         run_capture_async([SETTINGS_BACKEND] + list_args, timeout=8, on_done=loaded)
         return row
 
-    def backend_command_async(self, args, success_text=None):
+    def backend_command_async(self, args, success_text=None, on_complete=None):
+        expected = (args[-1] == "true") if args[0] == "autostart" else args[-1]
+
         def done(rc, output, error):
             try:
                 result = json.loads(output) if output else {}
             except (TypeError, ValueError):
                 result = {}
-            if rc == 0 and result.get("ok", True):
+            if not isinstance(result, dict):
+                result = {}
+            success = rc == 0 and result.get("ok") is True and result.get("value") == expected
+            if success:
                 if success_text:
                     self.toast(success_text)
-                return
-            self.toast(result.get("error") or error or "设置未生效")
+            else:
+                self.toast(result.get("error") or error or "设置未生效", "warning")
+            if on_complete:
+                on_complete(success)
 
         run_capture_async([SETTINGS_BACKEND] + list(args), timeout=10, on_done=done)
 
@@ -2008,13 +2036,35 @@ class MingSettings(Adw.ApplicationWindow):
         loading = Adw.ActionRow(title="正在读取登录启动项...")
         group.add(loading)
 
+        def changed(control, _param, name):
+            requested = control.get_active()
+            if requested == control.last_confirmed_value:
+                return
+            control.set_sensitive(False)
+
+            def completed(success):
+                if success:
+                    control.last_confirmed_value = requested
+                else:
+                    control.set_active(control.last_confirmed_value)
+                control.set_sensitive(True)
+
+            self.backend_command_async(["autostart", name, "true" if requested else "false"],
+                                       on_complete=completed)
+
         def loaded(rc, output, error):
             group.remove(loading)
             try:
                 result = json.loads(output) if rc == 0 else {}
             except (TypeError, ValueError):
                 result = {}
-            items = result.get("items", []) if result.get("ok") else []
+            if not isinstance(result, dict):
+                result = {}
+            items = result.get("items") if result.get("ok") is True else None
+            if not isinstance(items, list) or not all(
+                    isinstance(item, dict) and isinstance(item.get("id"), str)
+                    and isinstance(item.get("label"), str) for item in items):
+                items = []
             if not items:
                 group.add(Adw.ActionRow(
                     title="没有可管理的启动项",
@@ -2023,12 +2073,11 @@ class MingSettings(Adw.ApplicationWindow):
             for item in items:
                 row = Adw.SwitchRow(
                     title=item["label"], subtitle=item["id"])
-                row.set_active(bool(item.get("enabled")))
-                row.set_sensitive(not item.get("protected", False))
-                row.connect(
-                    "notify::active",
-                    lambda control, _prop, name=item["id"]: self.backend_command_async(
-                        ["autostart", name, "true" if control.get_active() else "false"]))
+                row.set_use_markup(False)
+                row.last_confirmed_value = bool(item.get("enabled"))
+                row.set_active(row.last_confirmed_value)
+                row.set_sensitive(not item.get("protected", False) and item["id"] != "ming-polkit.desktop")
+                row.connect("notify::active", changed, item["id"])
                 group.add(row)
 
         run_capture_async(
@@ -2362,6 +2411,9 @@ class MingSettings(Adw.ApplicationWindow):
         self.security_admin_button.set_valign(Gtk.Align.CENTER)
         self.security_admin_button.connect("clicked", self.on_security_admin_setup)
         self.security_summary_row.add_suffix(self.security_admin_button)
+        self.security_verify_button = Gtk.Button(label="授权核实", valign=Gtk.Align.CENTER, visible=False)
+        self.security_verify_button.connect("clicked", lambda _: self.refresh_security_status(verify=True))
+        self.security_summary_row.add_suffix(self.security_verify_button)
         summary.add(self.security_summary_row)
         self.agent_runtime_row = Adw.ActionRow(
             title="后台 AI Agent 接口",
@@ -2510,13 +2562,19 @@ class MingSettings(Adw.ApplicationWindow):
             ["/usr/local/bin/ming-agent", "foreground", "stop"],
             "Agent 前台控制已紧急停止。")
 
-    def refresh_security_status(self):
+    def refresh_security_status(self, verify=False, confirmed=None):
+        self.security_verify_button.set_sensitive(False)
+        for control in (self.firewall_switch, self.ssh_switch,
+                        self.security_updates_switch, self.home_profile_switch):
+            control.set_sensitive(False)
+
         def admin_done(rc, output, _error):
             try:
                 admin = json.loads(output or "{}") if rc == 0 else {}
             except ValueError:
                 admin = {}
-            self.security_admin_ready = bool(admin.get("ready"))
+            self.security_admin_ready = (isinstance(admin, dict) and admin.get("ok") is True
+                                         and admin.get("ready") is True)
             self.security_admin_button.set_visible(not self.security_admin_ready)
             load_security_status()
             return False
@@ -2524,34 +2582,64 @@ class MingSettings(Adw.ApplicationWindow):
         def done(rc, output, error):
             if self.security_page.get_root() is not self:
                 return False
+            self.security_verify_button.set_sensitive(True)
             try:
                 status = json.loads(output) if rc == 0 else {}
             except ValueError:
                 status = {}
-            if not status.get("ok"):
+            if (not isinstance(status, dict) or status.get("ok") is not True or
+                    not all(isinstance(status.get(key), dict)
+                            for key in ("firewall", "ssh", "security_updates", "profile"))):
                 self.security_summary_row.set_title("安全状态暂不可用")
                 self.security_summary_row.set_subtitle(error or "无法读取系统保护状态。")
+                self.security_verify_button.set_visible(self.native_shell and self.security_admin_ready)
                 return False
             firewall = status.get("firewall") or {}
             profile = status.get("profile") or {}
             updates = status.get("security_updates") or {}
             ssh = status.get("ssh") or {}
             self.loading_security_state = True
-            self.firewall_switch.set_active(bool(firewall.get("configured")))
-            self.ssh_switch.set_active(bool(ssh.get("active") and ssh.get("firewall_allowed")))
-            self.security_updates_switch.set_active(bool(updates.get("configured")))
-            self.home_profile_switch.set_active(profile.get("configured") == "home")
+            if self.native_shell:
+                # An unprivileged status probe may be unable to inspect the ruleset.
+                # Never substitute an installer default for effective protection.
+                have_nft = os.access("/usr/sbin/nft", os.X_OK)
+                have_updates = os.access("/usr/bin/unattended-upgrade", os.X_OK)
+                unverified = have_nft and not firewall.get("rules_loaded") and not verify and not confirmed
+                self.security_verify_button.set_visible(self.security_admin_ready and bool(unverified))
+                self.firewall_switch.set_active(have_nft and bool(firewall.get("effective")))
+                self.firewall_switch.set_subtitle(
+                    "阻止未经请求的外部连接" if firewall.get("rules_loaded") else
+                    "尚未确认防火墙规则，请先授权核实。" if unverified else
+                    "尚未加载 Ming 防火墙规则。" if have_nft else "未安装 nftables。")
+                self.home_profile_switch.set_active(profile.get("effective") == "home")
+                self.ssh_switch.set_active(bool(ssh.get("active")))
+                self.ssh_switch.set_subtitle(
+                    "管理 SSH 服务。网络可达性还取决于防火墙规则。" if ssh.get("installed")
+                    else "未安装 SSH 服务器。")
+                self.security_updates_switch.set_active(have_updates and bool(updates.get("effective")))
+                self.security_updates_switch.set_subtitle(
+                    "自动安装 Debian 安全修复" if have_updates else "未安装自动升级组件，仍可在更新中心手动检查。")
+                can_change = self.security_admin_ready and have_nft and not unverified
+                self.firewall_switch.set_sensitive(can_change)
+                self.home_profile_switch.set_sensitive(can_change)
+                self.ssh_switch.set_sensitive(can_change and bool(ssh.get("installed")))
+                self.security_updates_switch.set_sensitive(self.security_admin_ready and have_updates)
+            else:
+                self.firewall_switch.set_active(bool(firewall.get("configured")))
+                self.ssh_switch.set_active(bool(ssh.get("active") and ssh.get("firewall_allowed")))
+                self.security_updates_switch.set_active(bool(updates.get("configured")))
+                self.home_profile_switch.set_active(profile.get("configured") == "home")
+                for control in (self.firewall_switch, self.ssh_switch,
+                                self.security_updates_switch, self.home_profile_switch):
+                    control.set_sensitive(self.security_admin_ready)
             self.loading_security_state = False
-            for control in (self.firewall_switch, self.ssh_switch,
-                            self.security_updates_switch, self.home_profile_switch):
-                control.set_sensitive(self.security_admin_ready)
             if self.security_admin_ready:
                 self.security_summary_row.set_title("安全状态已更新")
                 self.security_summary_row.set_subtitle(
                     "防火墙%s · 远程终端%s · 安全更新%s" % (
-                        "已开启" if firewall.get("effective") else "未生效",
+                        "已开启" if self.firewall_switch.get_active() and firewall.get("effective") else "未确认生效",
                         "已开启" if ssh.get("active") else "已关闭",
-                        "已开启" if updates.get("effective") else "未生效"))
+                        "已开启" if self.security_updates_switch.get_active() and updates.get("effective") else "未生效"))
             else:
                 self.security_summary_row.set_title("需要设置本机管理员")
                 self.security_summary_row.set_subtitle(
@@ -2559,9 +2647,13 @@ class MingSettings(Adw.ApplicationWindow):
             return False
 
         def load_security_status():
-            run_capture_async(
-                ["/usr/local/sbin/ming-security-control", "status", "--json"],
-                timeout=10, on_done=done)
+            if confirmed:
+                done(0, confirmed, "")
+                return
+            command = ["/usr/local/sbin/ming-security-control", "status", "--json"]
+            if verify and self.security_admin_ready:
+                command.insert(0, "pkexec")
+            run_capture_async(command, timeout=45 if verify else 10, on_done=done)
 
         run_capture_async(
             ["/usr/local/sbin/ming-admin-bootstrap", "status", "--user", USER, "--json"],
@@ -2594,9 +2686,16 @@ class MingSettings(Adw.ApplicationWindow):
                 result = json.loads(output or "{}")
             except ValueError:
                 result = {}
-            if rc != 0 or not result.get("ok"):
+            if not isinstance(result, dict):
+                result = {}
+            if rc != 0 or result.get("ok") is not True:
                 self.toast("安全设置未能应用：%s" % (
                     result.get("error") or error or "授权被取消"))
+            elif self.native_shell and name != "security-updates":
+                # The privileged helper has already read the live rules. A new
+                # unprivileged nft probe cannot replace that observation.
+                self.refresh_security_status(confirmed=output)
+                return False
             self.refresh_security_status()
             return False
 
@@ -2727,7 +2826,8 @@ class MingSettings(Adw.ApplicationWindow):
         bt_grp.add(self.bt_repair_row)
         open_blueman = Gtk.Button(label="打开蓝牙设备管理器")
         open_blueman.set_margin_top(8)
-        open_blueman.connect("clicked", lambda _b: subprocess.Popen(["blueman-manager"]))
+        open_blueman.connect("clicked", lambda _b: self.launch_first_available(
+            [["blueman-manager"]], "无法打开蓝牙管理器，请检查是否已安装 Blueman。"))
         bt_grp.add(open_blueman)
         bt_box.append(bt_grp)
         self.bt_peers = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
@@ -3092,7 +3192,7 @@ class MingSettings(Adw.ApplicationWindow):
                 self.toast("无线修复未成功：%s" % (error or "授权或网络服务未返回结果。"), "error")
                 self.on_wifi_status_refresh(None)
                 return False
-            self.toast("无线网络已修复，正在重新扫描。", "info")
+            self.toast("无线服务已重新配置，正在检查连接状态。", "info")
             self.on_wifi_status_refresh(None)
             return False
 
@@ -4953,7 +5053,9 @@ class MingSettings(Adw.ApplicationWindow):
                 status = json.loads(output) if rc == 0 else {}
             except (TypeError, ValueError):
                 status = {}
-            if rc != 0 or not status.get("framework", {}).get("available"):
+            if (rc != 0 or not isinstance(status, dict)
+                    or not isinstance(status.get("framework"), dict)
+                    or not status["framework"].get("available")):
                 row.set_title("输入法未就绪")
                 row.set_subtitle(error or "Fcitx5 未运行，请点击修复输入法。")
                 return
@@ -4973,7 +5075,8 @@ class MingSettings(Adw.ApplicationWindow):
         def done(rc, output, error):
             button.set_sensitive(True)
             if rc == 0:
-                self.toast("已切换到%s。" % label, "info")
+                row = self.input_method_status_row
+                row.set_subtitle("正在确认%s是否生效…" % label)
             else:
                 detail = (error or output or "Fcitx5 未能切换输入法").strip()
                 self.toast("切换到%s失败：%s" % (label, detail[:180]), "error")
@@ -4992,19 +5095,11 @@ class MingSettings(Adw.ApplicationWindow):
                 ["/usr/local/bin/ming-launch", "--desktop-file", desktop_file, "--source", "settings"],
                 timeout=8,
                 on_done=lambda rc, output, error: self.toast(
-                    "输入法设置已打开。" if rc == 0 else
                     "无法打开输入法设置：%s" % (error or output or "启动代理失败"),
-                    "info" if rc == 0 else "error"))
+                    "error") if rc else None)
             return
-        if shutil.which("fcitx5-config-qt"):
-            try:
-                subprocess.Popen(["fcitx5-config-qt"], start_new_session=True)
-                self.toast("输入法设置已打开。", "info")
-                return
-            except OSError as exc:
-                self.toast("无法打开输入法设置：%s" % exc, "error")
-        else:
-            self.toast("系统未安装 Fcitx5 设置工具，请先点击修复输入法。", "error")
+        self.launch_first_available([["fcitx5-config-qt"], ["fcitx5-configtool"]],
+                                    "无法打开输入法设置，请检查是否已安装 Fcitx5 图形配置工具。")
 
     # ---- 5.5 关怀模式：契约 §5.10 的 care.* 键 ----
     def build_care(self):
@@ -5018,8 +5113,7 @@ class MingSettings(Adw.ApplicationWindow):
 
         master_grp = Adw.PreferencesGroup(
             title="关怀模式",
-            description="为视力、操作精度或对动效敏感的用户放大整个界面。"
-                        "开启后图标、文字、光标与点击区域都会变大，动效减弱。")
+            description="支持关怀模式的界面可以放大图标、文字和点击区域，减少动效。")
         box.append(master_grp)
         self.care_master_row = self.backend_switch_row(
             "开启关怀模式",
@@ -5032,7 +5126,7 @@ class MingSettings(Adw.ApplicationWindow):
             description="标准大小为 1.00 倍。开启关怀模式后，支持的应用采用以下倍率。")
         box.append(size_grp)
         size_grp.add(self.backend_float_scale_row(
-            "图标大小", "1.00–1.60 倍。Dock 与顶栏图标一起放大。",
+            "图标大小", "1.00–1.60 倍。部分任务栏图标会根据屏幕宽度自动调整。",
             "care.icon_scale", 1.0, 1.6, 0.05, 1.25, 2))
         size_grp.add(self.backend_float_scale_row(
             "文字大小", "1.00–2.00 倍。正文、标签与菜单一起放大。",
@@ -5165,7 +5259,7 @@ class MingSettings(Adw.ApplicationWindow):
         config_button.connect("clicked", self.open_input_method_settings)
         input_grp.add(self.button_row("切换输入法", "拼音适合普通中文输入，Rime 适合自定义词库。", pinyin_button))
         input_grp.add(self.button_row("切换输入法", "需要扩展词库时选择中州韵；组件未就绪会明确提示。", rime_button))
-        input_grp.add(self.button_row("高级输入法设置", "打开 Fcitx5 图形配置工具，不再误报已成功启动的窗口。", config_button))
+        input_grp.add(self.button_row("高级输入法设置", "打开 Fcitx5 图形配置工具。", config_button))
         self.refresh_input_method_status()
 
         if not self.native_shell:
@@ -5673,7 +5767,7 @@ class MingSettings(Adw.ApplicationWindow):
         iwd.connect("clicked", lambda _b: self.run_helper(["pkexec", "/usr/local/bin/ming-network-repair", "--use-iwd"], "网络修复"))
         scan = Gtk.Button(label="查看驱动检测")
         scan.connect("clicked", lambda _b: self.run_helper(["ming-driver-diagnose"], "驱动检测"))
-        net_grp.add(self.button_row("无线网络修复", "解除 rfkill、重启网络服务、显示缺失固件提示。", wpa))
+        net_grp.add(self.button_row("无线网络修复", "切换到 wpa_supplicant 并重启网络服务，连接可能短暂中断。", wpa))
         net_grp.add(self.button_row("无线后端切换", "少数新机器可尝试 iwd；老机器建议保持推荐模式。", iwd))
         if self.native_shell:
             self.add_tool(net_grp, "驱动检测", "查看显卡、声卡和网卡信息。", "ming-care", "--page", "devices")

@@ -56,7 +56,7 @@ def exercise():
     def publish(value, *flags):
         child = subprocess.Popen([sys.executable, "-c",
                                   "import runpy,sys; runpy.run_path(sys.argv[1])['producer']()",
-                                  str(Path(__file__).resolve()), value, *flags], stdout=subprocess.PIPE, text=True,
+                                  str(Path(__file__).resolve()), value, *flags], stdout=subprocess.PIPE, universal_newlines=True,
                                  cwd=Path(__file__).resolve().parent)
         providers.append(child)
         assert child.stdout.readline().strip() == "ready"

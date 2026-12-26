@@ -86,6 +86,20 @@ class Inbox(unittest.TestCase):
             self.assertEqual([entry['status'] for entry in u.history(d)],
                              ['current', 'partial', 'partial', 'offline', 'ready'])
 
+    def test_partial_apt_failure_keeps_settings_system_result(self):
+        with TemporaryDirectory() as tmp, patch.object(u, 'network', return_value='online'), \
+                patch.object(u, 'check_system', return_value='27.2'), \
+                patch.object(u, 'available_apps', side_effect=OSError) as apps:
+            d = Path(tmp)
+            self.assertEqual(u.check(d, manual=True), 0)
+            data = u.read_summary(d, int(time.time()))
+            self.assertEqual((data['status'], data['issue'], data['system_version']),
+                             ('partial', 'apps', '27.2'))
+            apps.side_effect = None
+            apps.return_value = []
+            u.check(d, local_only=True)
+            self.assertEqual(u.read_summary(d, int(time.time()))['status'], 'local')
+
     def test_restart_is_reconciled_without_a_new_check(self):
         with TemporaryDirectory() as tmp, patch.object(u, 'boot_id', return_value='first') as boot, \
                 patch.object(u, 'available_apps', return_value=[]), \
@@ -97,7 +111,14 @@ class Inbox(unittest.TestCase):
                 u.conclude(d)
                 self.assertTrue(u.read_summary(d, int(time.time()))['restart_required'])
                 self.assertEqual(u.history(d)[0]['status'], 'pending')
+                with patch.object(u, 'network', return_value='online'), \
+                        patch.object(u, 'check_system', return_value='27.1'), \
+                        patch.object(u, 'preferences', return_value={'check_interval_hours': 6}):
+                    u.check(d, manual=True)
+                    pending = u.read_summary(d, int(time.time()))
+                    self.assertEqual((pending['restart_required'], pending['count']), (True, 0))
                 boot.return_value = 'second'
+                self.assertFalse(u.restart_pending(d, reported=True))
                 u.check(d)
                 self.assertFalse(u.read_summary(d, int(time.time()))['restart_required'])
                 u.REBOOT.touch()
@@ -214,7 +235,7 @@ class Display(unittest.TestCase):
         self.assertTrue(app.register(None))
         with TemporaryDirectory() as tmp, patch.object(u, 'network') as network, \
                 patch.object(u, 'disk_free', return_value=10*u.RESERVE) as space, \
-                patch.object(u, 'restart_pending', return_value=False):
+                patch.object(u, 'REBOOT', Path(tmp)/'reboot-required'):
             d=Path(tmp)
             rows=[APP,dict(APP,name='ming-recorder',installed='27.0.0~alpha4',candidate='27.0.0~beta1')]
             now = int(time.time())
@@ -268,4 +289,21 @@ class Display(unittest.TestCase):
                 self.assertTrue(w.low)
                 self.assertEqual(w.data['checked_at'], now)
                 network.assert_not_called()
+                space.return_value = 10*u.RESERVE
+                perform.side_effect = lambda fn, progress: fn()
+                with patch.object(ui.subprocess, 'run') as helper, patch.object(u, 'check', return_value=0) as check:
+                    helper.return_value = subprocess.CompletedProcess([], 0, stdout='ok')
+                    w.confirm([APP])
+                    respond('upgrade')
+                    self.assertEqual(helper.call_args.args[0], ['/usr/bin/pkexec', u.HELPER,
+                                                               '--upgrade', APP['name']+'='+APP['candidate']])
+                    check.assert_called_once_with(d, local_only=True)
+                    self.assertEqual(u.history(d)[0]['kind'], 'upgrade')
+                    self.assertEqual(u.history(d)[0]['status'], 'ok')
+                    helper.return_value = subprocess.CompletedProcess([], 126, stdout='')
+                    w.refresh_index()
+                    respond('refresh')
+                    self.assertEqual(helper.call_args.args[0], ['/usr/bin/pkexec', u.HELPER, '--refresh'])
+                    self.assertEqual(u.history(d)[0]['status'], 'cancel')
+                    self.assertEqual(check.call_count, 1)
             w.destroy()
