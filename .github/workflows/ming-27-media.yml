@@ -11,6 +11,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     container: debian:13
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [cctv1, cctv2, cctv5, cctv13]
     steps:
       - name: Prepare a temporary display, audio sink and clean browser
         run: |
@@ -27,14 +31,14 @@ jobs:
           test -f /.dockerenv
           bash apps/ming-browser/install.sh --image
           dpkg-query -W firefox-esr ffmpeg >/tmp/browser-packages.txt
-      - name: Check synthetic H.264 and AAC, then observe the official news player for 30 minutes
+      - name: Check synthetic H.264 and AAC, then observe the official channel player for 30 minutes
         run: |
-          runuser -u mingmedia -- env MING_DISPOSABLE_X11=1 tools/beta27/media/run >/tmp/media.json
+          runuser -u mingmedia -- env MING_LIVE_CHANNEL=${{ matrix.channel }} MING_DISPOSABLE_X11=1 tools/beta27/media/run >/tmp/media.json
           python3 -c 'import json; d=json.load(open("/tmp/media.json")); assert d["passed"] and d["policy_present"] and d["ruoheng_active"]'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ming27-media
+          name: ming27-media-${{ matrix.channel }}
           path: |
             /tmp/media.json
             /tmp/browser-packages.txt

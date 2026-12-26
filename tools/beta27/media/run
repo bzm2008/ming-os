@@ -11,7 +11,7 @@ home="$(mktemp -d /tmp/ming-media.XXXXXXXX)"
 trap 'rm -rf -- "$home"' EXIT
 mkdir "$home/runtime"
 # Keep Actions credentials and any pre-existing display, DBus and Pulse session out.
-if env -i PATH=/usr/bin:/bin HOME="$home" XDG_RUNTIME_DIR="$home/runtime" TMPDIR="$home" LANG=C.UTF-8 \
+if env -i MING_LIVE_CHANNEL="${MING_LIVE_CHANNEL:-cctv13}" PATH=/usr/bin:/bin HOME="$home" XDG_RUNTIME_DIR="$home/runtime" TMPDIR="$home" LANG=C.UTF-8 \
     xvfb-run -a -s '-screen 0 1440x900x24 -nolisten tcp' dbus-run-session -- \
     python3 -IB playback.py >"$home/result" 2>/dev/null; then
     status=0

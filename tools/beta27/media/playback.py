@@ -14,8 +14,11 @@ import time
 
 
 HERE = Path(__file__).resolve().parent
-CHANNEL = "https://tv.cctv.com/live/cctv13/index.shtml"
-PROBE = (HERE / "sample.js").read_text()
+PROGRAM = os.environ.get("MING_LIVE_CHANNEL", "cctv13")
+if PROGRAM not in ("cctv1", "cctv2", "cctv5", "cctv13"):
+    raise ValueError("unknown channel")
+CHANNEL = "https://tv.cctv.com/live/" + PROGRAM + "/index.shtml"
+PROBE = (HERE / "sample.js").read_text().replace("cctv13", PROGRAM)
 ELEMENT = "element-6066-11e4-a52e-4f735466cecf"
 DURATION = 1800
 
@@ -381,7 +384,7 @@ def evaluate(check, driver):
 
 
 def main():
-    result = {"passed": False, "fixture": {"status": "not_run"}, "cctv13": {"status": "not_run"}}
+    result = {"passed": False, "fixture": {"status": "not_run"}, PROGRAM: {"status": "not_run"}}
     home = Path.home()
     if (sys.platform != "linux" or os.getuid() == 0 or not os.environ.get("DISPLAY")
             or not home.match("/tmp/ming-media.????????") or home != Path(os.environ.get("TMPDIR", ""))):
@@ -394,8 +397,8 @@ def main():
                 firefox(profile) as driver:
             result["fixture"] = evaluate(check_fixture, driver)
             result.update(component_status(profile))
-            result["cctv13"] = evaluate(check_channel, driver)
-            result["passed"] = all(result[key]["status"] == "passed" for key in ("fixture", "cctv13"))
+            result[PROGRAM] = evaluate(check_channel, driver)
+            result["passed"] = all(result[key]["status"] == "passed" for key in ("fixture", PROGRAM))
             result["status"] = "passed" if result["passed"] else "failed"
     except Failure as exc:
         result["status"] = str(exc)
