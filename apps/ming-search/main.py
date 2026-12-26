@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -I
 """Ming 智能搜索 — on-demand GTK4 launcher. Super+Space is bound by the shell."""
+from functools import cached_property
 from pathlib import Path
 import json
 import os
@@ -22,9 +23,12 @@ import pictures
 
 
 def style():
-    terrace = Path("/usr/share/backgrounds/ming/terrace.png")
-    if HERE.parent != LIB:
-        terrace = HERE.parents[1] / "desktop/design/wallpapers/terrace.png"
+    # Prefer the packaged header-sized image. Source runs and older packages
+    # still work with the shared wallpaper, or just the CSS color.
+    terrace = HERE / "terrace-preview.png"
+    if not terrace.is_file():
+        terrace = (Path("/usr/share/backgrounds/ming/terrace.png") if HERE.parent == LIB
+                   else HERE.parents[1] / "desktop/design/wallpapers/terrace.png")
     backdrop = f'url("{terrace.as_uri()}")' if terrace.is_file() else "none"
     css = (HERE / "style.css").read_text(encoding="utf-8").replace("__TERRACE__", backdrop)
     provider = Gtk.CssProvider()
@@ -90,19 +94,28 @@ class Desktop:
         self.home = Path.home()
         self.desktop = Path(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DESKTOP) or
                             self.home / "Desktop")
-        self.apps, self.icons, self.infos = [], {}, {}
+        self.icons, self.infos = {}, {}
         self.recent = []
+
+    @cached_property
+    def apps(self):
+        # The empty home view has four built-in actions. A query supplied
+        # before the first frame must still see the complete real catalog.
+        apps = []
         for info in Gio.AppInfo.get_all():
             key = info.get_id()
             if not key or key in self.infos or not info.should_show() or key == "ming-search.desktop":
                 continue
             self.infos[key] = info
             name = info.get_display_name() or key
-            self.apps.append(Hit(name, info.get_description() or key.removesuffix(".desktop"),
-                                 "app", key, "application-x-executable-symbolic"))
-            if isinstance(info.get_icon(), Gio.ThemedIcon):
-                self.icons[key] = info.get_icon()
-        self.apps.sort(key=lambda item: item.title.casefold())
+            apps.append(Hit(name, info.get_description() or key.removesuffix(".desktop"),
+                            "app", key, "application-x-executable-symbolic"))
+            icon = info.get_icon()
+            if isinstance(icon, Gio.ThemedIcon):
+                self.icons[key] = icon
+        return sorted(apps, key=lambda item: item.title.casefold())
+
+    def load_recents(self):
         settings = Gtk.Settings.get_default()
         if (files_allowed() and hasattr(Gtk, "RecentManager") and settings.find_property("gtk-recent-files-enabled")
                 and settings.get_property("gtk-recent-files-enabled")):
@@ -229,6 +242,25 @@ class SearchWindow(Adw.ApplicationWindow):
         self.theme = Adw.StyleManager.get_default()
         self.style_signal = self.theme.connect("notify::dark", self.dark)
         self.dark()
+        self.catalog_source = None
+        if isinstance(desktop, Desktop):
+            self.add_tick_callback(self.queue_catalog)
+
+    def queue_catalog(self, *_):
+        # Schedule below GTK frame processing. Neither calling present() nor
+        # constructing the window synchronously enumerates installed apps.
+        self.catalog_source = GLib.idle_add(self.prepare_catalog, priority=GLib.PRIORITY_LOW)
+        return False
+
+    def prepare_catalog(self):
+        self.catalog_source = None
+        self.desktop.load_recents()
+        if (self.desktop.recent and not self.job and not self.entry.get_text().strip()
+                and self.scope in ("全部", "文件") and self.stack.get_visible_child() == self.main):
+            self.refresh()
+        # Access the same per-window snapshot used by immediate keyboard input.
+        _ = self.desktop.apps
+        return False
 
     def dark(self, *_):
         (self.add_css_class if self.theme.get_dark() else self.remove_css_class)("night")
@@ -299,7 +331,8 @@ class SearchWindow(Adw.ApplicationWindow):
 
     def render(self, files):
         query = self.entry.get_text()
-        hits = search(query, self.scope, self.desktop.apps, files)
+        use_apps = self.scope == "应用" or (self.scope == "全部" and query.strip())
+        hits = search(query, self.scope, self.desktop.apps if use_apps else (), files)
         if self.notice:
             self.status.set_label(self.notice)
         elif self.job:
@@ -315,10 +348,17 @@ class SearchWindow(Adw.ApplicationWindow):
                              else "没有找到匹配项，请换个关键词或搜索商店")
         if self.hits == hits:
             return
+        # A file worker often appends results below the already selectable
+        # application and settings rows. Preserve their icons and selection.
+        prefix = 0
+        for old, new in zip(self.hits, hits):
+            if old != new:
+                break
+            prefix += 1
         self.hits = hits
-        while (row := self.results.get_row_at_index(0)) is not None:
+        while (row := self.results.get_row_at_index(prefix)) is not None:
             self.results.remove(row)
-        for hit in hits:
+        for hit in hits[prefix:]:
             row = Gtk.ListBoxRow()
             row.hit = hit
             line = Gtk.Box(spacing=13)
@@ -398,6 +438,9 @@ class SearchWindow(Adw.ApplicationWindow):
         self.inform("无法打开，请检查文件位置或应用是否已安装")
 
     def close_search(self, *_):
+        if self.catalog_source:
+            GLib.source_remove(self.catalog_source)
+            self.catalog_source = None
         self.cancel_files()
         self.cancel_ai()
         self.theme.disconnect(self.style_signal)

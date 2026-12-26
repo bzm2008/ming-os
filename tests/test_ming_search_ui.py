@@ -15,6 +15,54 @@ SOURCE = Path(__file__).resolve().parents[1] / "apps/ming-search"
 @unittest.skipUnless(os.environ.get("DISPLAY") and importlib.util.find_spec("gi"),
                      "requires GTK4 / libadwaita and a private Xvfb display")
 class NativeSearch(unittest.TestCase):
+    def test_deferred_catalog_and_fast_input(self):
+        with patch.object(sys, "path", [str(SOURCE), *sys.path]):
+            spec = importlib.util.spec_from_file_location("search_catalog_ui", SOURCE / "main.py")
+            ui = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(ui)
+        ui.Adw.init()
+        app = ui.Adw.Application(application_id="os.ming.Tests.Catalog",
+                                flags=ui.Gio.ApplicationFlags.NON_UNIQUE)
+        self.assertTrue(app.register(None))
+        events = []
+        entry = ui.Hit("日历", "Calendar", "app", "calendar.desktop")
+
+        class FakeDesktop(ui.Desktop):
+            def __init__(self):
+                self.recent, self.icons = [], {}
+
+            @ui.cached_property
+            def apps(self):
+                events.append("apps")
+                return [entry]
+
+            def load_recents(self):
+                events.append("recent")
+
+            def files(self, query, token):
+                return [], False
+
+        window = ui.SearchWindow(app, FakeDesktop())
+        self.addCleanup(window.destroy)
+        self.assertEqual(events, [])
+        self.assertEqual(window.hits[0].target, "network")
+        window.present()
+        # Command line prefill and fast typing can precede the first frame.
+        for query in ("日", "calendar", "日期", "CALENDAR", "日历"):
+            window.entry.set_text(query)
+        self.assertEqual(window.hits[0], entry)
+        self.assertEqual(events, ["apps"])
+        first = window.results.get_row_at_index(0)
+        window.render([ui.Hit("日历.txt", "本地", "file", "/fake/日历.txt")])
+        self.assertIs(first, window.results.get_row_at_index(0))
+        self.assertEqual(window.hits[0], entry)
+        loop = ui.GLib.MainLoop()
+        ui.GLib.timeout_add(400, loop.quit)
+        loop.run()
+        self.assertEqual(events, ["apps", "recent"])
+        self.assertEqual(window.hits[0], entry)
+        window.close()
+
     def test_navigation_preview_cancel_and_reversible_review(self):
         with patch.object(sys, "path", [str(SOURCE), *sys.path]):
             spec = importlib.util.spec_from_file_location("search_ui27", SOURCE / "main.py")

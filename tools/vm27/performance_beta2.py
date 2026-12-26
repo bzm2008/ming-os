@@ -103,6 +103,14 @@ def resources(raw, duration):
         base, end = (percentile([get(row) for row in portion], .2) for portion in (first, last))
         result[key] = dict(first_p20=round(base, 2), last_p20=round(end, 2),
                            delta=round(end - base, 2), peak=round(max(map(get, observed)), 2))
+    # Display the trend, not just two endpoints. Fixed minute buckets start
+    # after login warmup, with incomplete final minutes excluded.
+    result['minute_p20'] = {}
+    for offset in range(30000, b[0] - 59000, 60000):
+        bucket = [r for r in observed if offset <= r[0] < offset + 60000]
+        if len(bucket) >= 18:
+            result['minute_p20'][str(offset // 1000)] = {
+                key: round(percentile([get(r) for r in bucket], .2), 2) for key, get in fields.items()}
     # These are gross regression alarms, not proof that no allocation leaked.
     limits = dict(user_processes=8, user_fds=96, user_rss_sum_mib=192, used_mib=192, swap_mib=128)
     result['growth_limits'] = limits
@@ -239,14 +247,16 @@ class Trial:
             start = key_start(vm, chord)
             self.acted(start)
         points = [(0, baseline)]
+        starts = [0]
         reference = self.refs.get(kind)
         # Learn the reference from an OCR-identified, settled real window.
         # Reconfirm with OCR at the end and if the reference changes.
         checked = False
         last_ocr = 0
         while time.monotonic() - start < 21:
+            starts.append(math.floor((time.monotonic()-start)*1000))
             image = frame(vm)
-            stamp = round((time.monotonic()-start)*1000)
+            stamp = math.ceil((time.monotonic()-start)*1000)
             current = thumbnail(image)
             points.append((stamp, current))
             stable = change(current, points[-2][1]) < 1.8
@@ -262,12 +272,19 @@ class Trial:
                 if (contrast > 5 and stable and stamp >= 180
                         and all(change(item, reference) <= limit for _, item in points[-2:])):
                     break
-            time.sleep(.035 if stamp < 1800 else .12)
+            if kind == 'search' and 250 <= stamp <= 430:
+                # A 35ms pause here left the 350ms target inside every
+                # capture interval during the pilot. Bound the extra work.
+                time.sleep(.004)
+            else:
+                time.sleep(.035 if stamp < 1800 else .12)
         else:
             raise RuntimeError('unconfirmed foreground: ' + kind)
         first = next(i for i in range(1, len(points)-1)
                      if all(change(item, reference) <= limit for _, item in points[i:i+2]))
-        pair = [points[first-1][0], points[first][0]]
+        # QMP samples at some point *during* screendump. Use the start of
+        # the previous capture, not when its PPM finished decoding.
+        pair = [starts[first-1], points[first][0]]
         self.measures.setdefault(kind, []).append(pair)
         if kind not in self.refs:
             image.save(vm.out / f'performance-{kind}.png')
@@ -292,14 +309,15 @@ class Trial:
             previous = 0
             first = None
             while time.monotonic()-start < 5:
+                begin = math.floor((time.monotonic()-start)*1000)
                 im = frame(vm)
-                stamp = round((time.monotonic()-start)*1000)
+                stamp = math.ceil((time.monotonic()-start)*1000)
                 if highlighted(im):
                     if first is not None:
                         break
                     first = stamp
                 else:
-                    previous, first = stamp, None
+                    previous, first = begin, None
                 time.sleep(.003)
             else:
                 raise RuntimeError('unconfirmed Pinyin candidate')

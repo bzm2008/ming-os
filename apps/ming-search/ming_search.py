@@ -42,6 +42,7 @@ class Hit:
 
 # Title, explanation, extra terms, icon. Page IDs match MingSettings.PAGE_ALIASES.
 PAGES = {
+    "energy": ("电源与电池", "查看供电、电池健康和电源模式", "电池 电量 电源模式 节能 续航 充电 energy battery", "battery-good-symbolic"),
     "time": ("日期与时间", "自动校时、更改时区和手动设置时间", "时间同步 时区 电脑时间不准 NTP 校准 日期", "preferences-system-time-symbolic"),
     "levels": ("声音与亮度", "调节音量、内屏背光和外接屏", "亮度 声音 音量 扬声器 静音 外接屏 HDMI", "audio-volume-high-symbolic"),
     "network": ("网络与蓝牙", "查看无线诊断、连接 Wi-Fi 或配对设备",
@@ -75,6 +76,7 @@ FLOWS = {
     "summary": ("总结文档", "粘贴选段，预览后再交给 Scallion", "文档摘要 提取要点 总结", "text-x-generic-symbolic"),
 }
 INTENTS = (
+    ("energy", r"续航|电量|充电|电源模式|节能|电池健康|省电"),
     ("time", r"时间不准|校时|时间同步|同步时间|日期与时间|时区|时钟不对|系统时间"),
     ("levels", r"音量|亮度|没声音|没有声音|没声了|声音太|静音|屏幕太暗|屏幕太亮|调.*声音"),
     ("network", r"wifi|wlan|无线网|断网|网络|没网|连不上网|网连不上|无法上网|上不了网|不能上网"),
@@ -99,15 +101,21 @@ def normalize(text):
     return re.sub(r"[\s\-‐‑–—_]+", "", unicodedata.normalize("NFKC", text).casefold())
 
 
+@lru_cache(maxsize=1024)
+def catalog_terms(title, extra):
+    """Cache static app/settings labels only. No user queries, paths or history."""
+    return normalize(title), tuple(normalize(token) for token in extra.split())
+
+
 def match(term, title, extra):
-    name = normalize(title)
+    name, tokens = catalog_terms(title, extra) if extra else (normalize(title), ())
     if name == term:
         return 90
     if name.startswith(term):
         return 80
     if term in name:
         return 70
-    if any(term in normalize(token) for token in extra.split()):
+    if any(term in token for token in tokens):
         return 50
     return 0
 

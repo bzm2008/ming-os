@@ -50,6 +50,23 @@ class SearchTests(unittest.TestCase):
         self.assertEqual([app], results("Firefox", "全部", [app], []))
         self.assertEqual(file, results("", "全部", [], [file])[0])
 
+    def test_hot_catalog_normalization_excludes_queries_and_files(self):
+        search.catalog_terms.cache_clear()
+        self.addCleanup(search.catalog_terms.cache_clear)
+        apps = [search.Hit(f"应用 {n}", "桌面工具 Example", "app", f"sample-{n}.desktop")
+                for n in range(200)]
+        results("example", "应用", apps)
+        baseline = search.catalog_terms.cache_info()
+        self.assertEqual(baseline.misses, len(apps))
+        for term in ("应用", "SAMPLE", "Ｅｘａｍｐｌｅ", "工具", "查无此项"):
+            hits = results(term, "应用", apps)
+            self.assertEqual(hits, [] if term == "查无此项" else apps[:40])
+        private = search.Hit("仅此一份.txt", "临时目录", "file", "/fake/仅此一份.txt")
+        self.assertEqual([private], results("仅此", "文件", files=[private]))
+        after = search.catalog_terms.cache_info()
+        self.assertEqual(after.misses, baseline.misses)
+        self.assertEqual(after.hits - baseline.hits, 5 * len(apps))
+
     def test_store_handoff_treats_query_as_one_data_argument(self):
         for query, text in [("请帮我下载安装微信", "微信"), ("下载微信", "微信"),
                             ("安装 VS Code", "VS Code"), ("找一个浏览器", "浏览器"),

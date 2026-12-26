@@ -335,6 +335,7 @@ def load_device_control():
 
 # 自绘轮廓图标，不依赖可选的桌面主题包。路径统一使用 24 × 24 视图框。
 SETTINGS_GLYPHS = {
+    "battery-good-symbolic": "M2 7H20V17H2ZM22 10V14M6 10V14M10 10V14M14 10V14",
     "clock-symbolic": "M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M12 6V12L16 15",
     "volume-speaker-symbolic": "M3 9H7L12 5V19L7 15H3ZM16 9Q19 12 16 15M19 6Q25 12 19 18",
     "view-grid-symbolic": "M3 10 12 3 21 10V21H15V14H9V21H3Z",
@@ -356,7 +357,7 @@ SETTINGS_GLYPHS = {
 
 
 def native_page_module(name):
-    if name not in ("ming_levels27", "ming_datetime27"):
+    if name not in ("ming_levels27", "ming_datetime27", "ming_energy27"):
         raise ValueError("未知设置模块")
     path = Path(__file__).resolve().with_name(name + ".py")
     if not path.is_file():
@@ -972,6 +973,9 @@ PAGE_ALIASES = {
     "brightness": "声音与亮度",
     "time": "日期与时间",
     "datetime": "日期与时间",
+    "energy": "电源与电池",
+    "battery": "电源与电池",
+    "power": "电源与电池",
     "ime": "高级设置",
     "account": "Ming 账户",
     "账户": "Ming 账户",
@@ -1168,6 +1172,7 @@ class MingSettings(Adw.ApplicationWindow):
             self.pages.extend([
                 ("volume-speaker-symbolic", "声音与亮度", self.build_levels),
                 ("clock-symbolic", "日期与时间", self.build_time),
+                ("battery-good-symbolic", "电源与电池", self.build_energy),
             ])
         for icon, title, builder in self.pages:
             row = Gtk.ListBoxRow()
@@ -1189,7 +1194,7 @@ class MingSettings(Adw.ApplicationWindow):
 
         initial_title = PAGE_ALIASES.get(initial_page, initial_page)
         if not self.native_shell:
-            initial_title = {"声音与亮度":"高级设置","日期与时间":"网络与蓝牙"}.get(initial_title, initial_title)
+            initial_title = {"声音与亮度":"高级设置","日期与时间":"网络与蓝牙","电源与电池":"高级设置"}.get(initial_title, initial_title)
         initial_index = next(
             (index for index, (_icon, title, _builder) in enumerate(self.pages) if title == initial_title),
             0,
@@ -1650,6 +1655,7 @@ class MingSettings(Adw.ApplicationWindow):
                 "Ming 账户": "账号 登录 退出 密码 云服务 额度 授权 Scallion",
                 "安全": "隐私 剪贴板 剪切板 历史 近期 全局搜索 防火墙 远程 权限",
                 "网络与蓝牙": "无线 wifi wi-fi 有线 蓝牙 手机 互传 铭传",
+                "电源与电池": "电池 电量 充电 电源模式 节能 续航 电池健康 均衡 性能 energy battery",
                 "日期与时间": "时间同步 时间不准 时区 校时 时钟 NTP 自动 时间差 日期 双系统",
                 "声音与亮度": "音量 音频 耳机 静音 亮度 外接屏 显示器 背光 DDC 喇叭",
                 "存储": "空间 磁盘 容量 分区",
@@ -3905,6 +3911,11 @@ class MingSettings(Adw.ApplicationWindow):
         advanced.connect("clicked", lambda _: self.navigate_to_page("高级设置"))
         group.add(self.button_row("通话与诊断", "选择麦克风、测试录音或修复播放。", advanced))
         box.append(group)
+        return sc
+
+    def build_energy(self):
+        sc, box = self.page_scroller()
+        self.energy_page = native_page_module("ming_energy27").EnergyPage(self, box)
         return sc
 
     def build_time(self):
