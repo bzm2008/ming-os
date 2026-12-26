@@ -1,0 +1,28 @@
+name: Ming 27 foreign architecture lab
+on:
+  push:
+    branches: [codex/ming-os-27-dev]
+    paths: ['tools/beta27/ports/cross', 'tools/beta27/ports/guest-*', '.github/workflows/ming-27-cross.yml']
+permissions:
+  contents: read
+jobs:
+  cross:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 47
+    container: debian:sid
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [loong64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check cross-compiled desktop and boot the foreign Linux kernel in a diskless emulator
+        run: bash tools/beta27/ports/cross "${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-port-${{ matrix.arch }}
+          path: /tmp/ming-port/proof/
+          retention-days: 7

@@ -1,0 +1,115 @@
+#!/bin/bash
+# An isolated foreign root only. No installation into a host or a target device.
+set -Eeuo pipefail
+[[ -f /.dockerenv && ${GITHUB_ACTIONS:-} == true && $EUID == 0 && ! -e /tmp/ming-port ]]
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
+arch=${1:?}
+case "$arch" in
+    loong64) triplet=loongarch64-linux-gnu; cpu=loongarch64; bios=qemu-efi-loongarch64; emulator=qemu-system-misc ;;
+    arm64) triplet=aarch64-linux-gnu; cpu=aarch64; bios=qemu-efi-aarch64; emulator=qemu-system-arm ;;
+    *) exit 2 ;;
+esac
+dir=/tmp/ming-port
+proof=$dir/proof
+install -d "$dir" "$proof" "$dir/cache/partial" "$dir/root/usr" "$dir/init/bin" "$dir/init/dev" "$dir/init/sys" "$dir/init/proc"
+printf '%s\n' "$GITHUB_SHA" >"$proof/source.txt"
+for name in lib bin sbin; do ln -s "usr/$name" "$dir/root/$name"; done
+dpkg --add-architecture "$arch"
+apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
+apt-cache search --names-only '^qemu-(system|efi)-' > "$proof/emulators.txt"
+if [[ "$arch" == loong64 ]] && apt-cache show qemu-system-loongarch 2>/dev/null | grep -q '^Package: '; then
+    emulator=qemu-system-loongarch
+fi
+apt-get -qq -y -o Acquire::Retries=3 --no-install-recommends install python3 ca-certificates \
+    "gcc-$triplet" "binutils-$triplet" pkg-config meson ninja-build rsync python3-pil \
+    qemu-user "$emulator" "$bios" cpio file zstd xz-utils kmod libglib2.0-bin
+command -v "qemu-system-$cpu"
+dpkg -L "$bios" | tee "$proof/firmware.txt"
+kernel="linux-image-$arch"
+apt-cache policy "$kernel:$arch" "busybox-static:$arch" "grub-efi-$arch-bin:$arch"
+: > "$dir/empty"
+fetch() {
+    local pkgs=() pkg
+    for pkg in "$@"; do pkgs+=("$pkg:$arch"); done
+    apt-get -yqq --download-only --no-install-recommends -o Acquire::Retries=3 \
+        -o Dir::State::status="$dir/empty" -o APT::Architecture="$arch" \
+        -o Dir::Cache::archives="$dir/cache/" install "${pkgs[@]}"
+}
+fetch "$kernel" busybox-static "grub-efi-$arch-bin" \
+ libxcb1-dev libxcb-randr0-dev libxcb-render0-dev libxcb-composite0-dev libxcb-damage0-dev \
+ libfreetype-dev libfontconfig-dev libsystemd-dev libx11-dev libpam0g-dev libaudit-dev \
+ libcap-ng-dev libselinux1-dev libcairo2-dev libpango1.0-dev libgtk-4-dev libadwaita-1-dev
+for deb in "$dir"/cache/*.deb; do
+    dpkg-deb --show --showformat='${Package} ${Version} ${Architecture}\\n' "$deb" >>"$proof/packages.txt"
+    dpkg-deb -x "$deb" "$dir/root"
+done
+ls -lh "$dir/root/boot/"
+type -p "qemu-$cpu"
+file "$dir/root/usr/bin/busybox" "$dir/root/boot/"*
+# Boot a foreign kernel and a diagnostic initramfs before the desktop build.
+busybox=$(find "$dir/root/usr" -name busybox -type f -print -quit)
+install -m755 "$busybox" "$dir/init/bin/busybox"
+cat >"$dir/init/init" <<'INIT'
+#!/bin/busybox sh
+set -eu
+BB=/bin/busybox
+"$BB" mount -t devtmpfs devtmpfs /dev
+"$BB" mount -t proc proc /proc
+"$BB" mount -t sysfs sysfs /sys
+echo "MING_PORT_BOOT=$("$BB" uname -m)"
+echo "MING_PORT_KERNEL=$("$BB" uname -r)"
+echo MING_PORT_DONE
+"$BB" sleep 1
+"$BB" poweroff -f
+INIT
+chmod 755 "$dir/init/init"
+(cd "$dir/init"; find . -print0 | cpio --null -o -H newc -R 0:0 |gzip -1 > "$dir/test.img")
+mapfile -t kernels < <(find "$dir/root/boot" -type f -name 'vmlinu*')
+[[ ${#kernels[@]} == 1 ]]
+kernel_file=${kernels[0]}
+mapfile -t firmwares < <(dpkg -L "$bios" |grep -E '/(QEMU_EFI|.*CODE.*)\.fd$')
+[[ ${#firmwares[@]} -ge 1 ]]
+bios_file=${firmwares[0]}
+printf '%s\n' "$kernel_file" "$bios_file" >"$dir/boot-inputs"
+useradd -m mingport
+chown mingport:mingport "$proof"
+extra=()
+if [[ "$arch" == loong64 ]]; then
+    extra=(-cpu la464 -append 'rdinit=/init console=ttyS0,115200 quiet panic=1')
+else
+    extra=(-cpu cortex-a72 -append 'rdinit=/init console=ttyAMA0,115200 quiet panic=1')
+fi
+runuser -u mingport -- timeout 135 "qemu-system-$cpu" -machine virt -accel tcg -m 3072 -smp 2 \
+    -bios "$bios_file" -kernel "$kernel_file" -initrd "$dir/test.img" "${extra[@]}" \
+    -display none -monitor none -no-reboot -nic none -serial stdio > "$dir/boot.log" 2>&1 || true
+tr -d '\r' <"$dir/boot.log" |grep -aE 'MING_PORT_|EFI stub|EFI firmware|[Ee]rror|failed|qemu-system-|panic' |tail -19|cut -c1-195 | tee "$proof/boot.txt" || :
+cat > "$dir/cross.ini" <<EOF
+[binaries]
+c = '$triplet-gcc'
+ar = '$triplet-ar'
+strip = '$triplet-strip'
+pkg-config = 'pkg-config'
+[host_machine]
+system = 'linux'
+cpu_family = '$cpu'
+cpu = '$cpu'
+endian = 'little'
+[properties]
+sys_root = '$dir/root'
+pkg_config_libdir = ['$dir/root/usr/lib/$triplet/pkgconfig','$dir/root/usr/share/pkgconfig']
+[built-in options]
+c_args = ['--sysroot=$dir/root']
+c_link_args = ['--sysroot=$dir/root','-Wl,-rpath-link,$dir/root/usr/lib/$triplet']
+EOF
+meson setup --cross-file="$dir/cross.ini" "$dir/build" desktop --prefix=/usr --libdir=lib -Dtests=false
+ninja -C "$dir/build" -j3 -k0
+meson install -C "$dir/build" --no-rebuild --destdir "$dir/staged"
+for cmd in ming-wm ming-session ming-lock; do
+    exe=$dir/staged/usr/bin/$cmd
+    test -x "$exe"
+    "$triplet-readelf" -h "$exe" |grep 'Machine:' |tee -a "$proof/elf.txt"
+    sha256sum "$exe" >> "$proof/binaries.txt"
+done
+grep -q "MING_PORT_BOOT=$cpu" "$proof/boot.txt"
+grep -q "MING_PORT_DONE" "$proof/boot.txt"
+printf 'Cross build and isolated direct kernel diagnostic boot passed.\n' >"$proof/passed.txt"
