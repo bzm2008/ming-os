@@ -82,18 +82,49 @@ def install(vm, secret):
         vm.click(sum(p[0] for p in points)//len(points), sum(p[1] for p in points)//len(points))
     vm.wait('usb-auth',r'身份验证|需要认证|认证身份|认证以|认证您|认证密码|密码[：:]|[Aa]uthentication|[Pp]assword',25,1)
     # Only the random guest account. Do not export any input frames.
+    if vm.size != (1280,800):
+        raise RuntimeError('unexpected guest dimensions')
+    vm.click(644,365)  # password field on the verified lxpolkit dialog
     for ch in secret:
         vm.key(ch)
-    vm.key('ret')
-    for _ in range(20):
-        time.sleep(2)
+    vm.click(968,441)
+    for _ in range(12):
+        time.sleep(3)
         frame = vm.work/'auth-result.ppm'
         vm.call('screendump', filename=str(frame))
-        text = subprocess.check_output(['tesseract', str(frame), 'stdout', '-l', 'chi_sim+eng',
-                                        '--psm','11'],text=True,timeout=15)
-        if re.search('软件已安装|安装成功', re.sub(r'\s+', '',text)):
-            vm.capture('usb-installed')
-            (vm.out/'gui-passed.txt').write_text('USB, package review, Polkit, installed\n')
-            print('Verified graphical DEB installation',flush=True)
-            return
-    raise RuntimeError('no successful GUI install readback')
+        # Read only the footer, far below the authentication fields.
+        with Image.open(frame) as im:
+            strip = im.crop((280,478,855,655))
+            strip.save(vm.out/'usb-footer.png')
+            strip.resize((1150,354)).save(vm.work/'footer.png')
+        text = subprocess.check_output(['tesseract', str(vm.work/'footer.png'), 'stdout',
+                                        '-l', 'chi_sim+eng', '--psm','11'],text=True,timeout=15)
+        if re.search('软件已安装|安装成功|完成|重试安装', re.sub(r'\s+', '',text)):
+            break
+    vm.call('system_powerdown')
+    if vm.proc.wait(timeout=155) != 0:
+        raise RuntimeError('guest shutdown failed')
+    # Inspect only the offline disposable disk. No host device or mount.
+    image = vm.work/'offline.raw'
+    subprocess.run(['qemu-img','convert','-O','raw',vm.disk,image],check=True)
+    table = json.loads(subprocess.check_output(['sfdisk','--json',image]))['partitiontable']
+    assert table['unit'] == 'sectors'
+    sector = table['sectorsize']
+    for index, part in enumerate(table['partitions']):
+        if part['size']*sector < 5*1024**3:
+            continue
+        fs = vm.work/('partition-%d.raw'%index)
+        opts = 'driver=raw,file.driver=file,file.filename=%s,offset=%d,size=%d'%(
+            image, part['start']*sector, part['size']*sector)
+        subprocess.run(['qemu-img','convert','--image-opts','-O','raw',opts,fs],check=True)
+        def read(name):
+            return subprocess.check_output(['debugfs','-R','cat '+name,fs], stderr=subprocess.DEVNULL)
+        if read('/usr/share/doc/mingcheck/README') != b'Ming OS VM-only package verification.\n':
+            continue
+        records = read('/var/lib/dpkg/status').decode().split('\n\n')
+        record, = [r for r in records if r.startswith('Package: mingcheck\n')]
+        assert 'Status: install ok installed' in record and 'Version: 1.0' in record
+        (vm.out/'gui-passed.txt').write_text(record+'\n')
+        print('Verified graphical DEB installation on disk',flush=True)
+        return
+    raise RuntimeError('guest did not install the fixture')
