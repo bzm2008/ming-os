@@ -35,7 +35,7 @@ LABELS = dict(menu='常用应用|最近使用|全部应用|电源',
 
 def check_vm(vm, phase):
     build = identity(vm)
-    require(os.environ.get('CI') == 'true' and vm.performance_check in ('short', 'hour', 'limited')
+    require(os.environ.get('CI') == 'true' and vm.performance_check in ('short', 'hour', 'limited', 'pilot')
             and phase in ('installed', 'performance') and vm.size == SIZE
             and vm.memory == 2048 and vm.firmware == 'bios' and not vm.flags
             and not vm.metrics and not vm.extended and not vm.observe_display
@@ -79,7 +79,7 @@ def percentile(values, fraction):
 def resources(raw, duration):
     # Input is a fixed-length numeric tuple. Never forward guest log text.
     rows = [json.loads(line) for line in raw.splitlines()]
-    require(duration in (180, 3600) and 2 <= len(rows) <= 1501
+    require(duration in (180, 432, 3600) and 2 <= len(rows) <= 1501
             and all(isinstance(r, list) and len(r) == 11 and all(
                 type(n) is int and 0 <= n < 2**48 for n in r) for r in rows), 'invalid samples')
     require(rows[0][0] < 5000 and rows[-1][0] >= (duration - 6) * 1000
@@ -91,7 +91,7 @@ def resources(raw, duration):
     # Omit login warmup and shutdown. Use the lower quintile of each window
     # to compare like-for-like low-water marks between application bursts.
     observed = [r for r in rows if 30000 <= r[0] <= rows[-1][0] - 12000]
-    span = 45000 if duration == 180 else 300000
+    span = 45000 if duration <= 432 else 300000
     a, b = observed[0], observed[-1]
     first = [r for r in observed if r[0] < a[0] + span]
     last = [r for r in observed if r[0] > b[0] - span]
@@ -215,7 +215,8 @@ class Trial:
         self.measures = {}
         self.last_input = time.monotonic()
         self.largest_gap = 0
-        self.rounds = 100 if vm.performance_check == 'hour' else 5
+        self.rounds = 100 if vm.performance_check == 'hour' else (12 if vm.performance_check == 'pilot' else 5)
+        self.transitions = []
 
     def acted(self, start):
         self.largest_gap = max(self.largest_gap, start - self.last_input)
@@ -240,6 +241,7 @@ class Trial:
                 return image
             previous = matched
             time.sleep(.09)
+        image.save(self.vm.out / 'performance-return-failure.png')
         raise RuntimeError('missing return to ' + name)
 
     def open(self, kind, point=None, chord=None, confirm=False):
@@ -284,6 +286,8 @@ class Trial:
             else:
                 time.sleep(.035 if stamp < 1800 else .12)
         else:
+            image.save(vm.out / ('performance-unconfirmed-'+kind+'.png'))
+            print('Foreground check',kind,len(points),last_ocr,checked,flush=True)
             raise RuntimeError('unconfirmed foreground: ' + kind)
         first = next(i for i in range(1, len(points)-1)
                      if all(change(item, reference) <= limit for _, item in points[i:i+2]))
@@ -354,9 +358,34 @@ class Trial:
         self.key('ctrl+spc')
         time.sleep(.6)
 
+    def settings_button(self):
+        # A newly closed search window may briefly remain in the dynamic
+        # section of the centered Dock. Check the real gear icon against
+        # this same VM's clean initial frame before sending a single click.
+        start = time.monotonic()
+        stable, since = None, start
+        while time.monotonic()-start < 6:
+            image = frame(self.vm)
+            choices=[]
+            for count in range(10,15):
+                x,y=layout(self.vm,count).center(8)
+                patch=image.crop((x-15,y-15,x+15,y+15))
+                choices.append((change(patch,self.gear),count,x,y))
+            diff, count,x,y = min(choices)
+            now = time.monotonic()
+            if (x, y)!=stable or diff>=9:
+                stable, since = ((x,y) if diff < 9 else None), now
+            elif stable and now-since>=.32:
+                self.transitions.append(dict(x=x,y=y,visible_count=count,settle_ms=round(1000*(now-start))))
+                return (x,y)
+            time.sleep(.08)
+        image.save(self.vm.out/'performance-dock-failure.png')
+        raise RuntimeError('could not identify the visible Settings button')
+
     def pair(self, confirm):
         self.open('files', (74, 65), confirm=confirm)
-        settings = self.open('settings', layout(self.vm).center(8), confirm=confirm)
+        point=self.settings_button()
+        settings = self.open('settings', point, confirm=confirm)
         x, y = settings_origin(settings)
         # A new application need not take focus. Click a neutral titlebar
         # area once, then verify real Alt+Tab raises the other client.
@@ -376,6 +405,9 @@ class Trial:
         im = frame(vm)
         require(visible(im), 'missing desktop surfaces')
         self.desktop = thumbnail(im)
+        gx,gy=layout(self.vm).center(8)
+        self.gear=im.crop((gx-15,gy-15,gx+15,gy+15))
+        summary['settings_dock_positions']=self.transitions
         start = time.monotonic()
 
         def wait_until(end):

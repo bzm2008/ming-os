@@ -89,7 +89,7 @@ class VM:
             args.extend(arguments(self, phase))
             extra={'joined':2,'absent':0,'returned':1}[phase]
         if name=='performance':
-            if not (self.performance_check in ('short','hour','limited') and iso is None and nic=='none'):
+            if not (self.performance_check in ('short','hour','limited','pilot') and iso is None and nic=='none'):
                 raise ValueError('performance test requires an isolated offline guest')
             if self.performance_check=='limited':
                 from performance_beta2 import THROTTLE
@@ -607,7 +607,7 @@ def main():
     specialized.add_argument('--resume-check', action='store_true')
     specialized.add_argument('--compat-check',choices=('core2','westmere','sandy','haswell','opteron'))
     specialized.add_argument('--controls-check',action='store_true')
-    specialized.add_argument('--performance-check',choices=('short','hour','limited'))
+    specialized.add_argument('--performance-check',choices=('short','hour','limited','pilot'))
     specialized.add_argument('--player-check', choices=('cctv1','cctv13'))
     specialized.add_argument('--input-check', action='store_true')
     specialized.add_argument('--storage-check', action='store_true')
