@@ -100,11 +100,6 @@ jobs:
             GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none PYTHONDONTWRITEBYTECODE=1 \
             xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- python3 -m pytest -q -rs -p no:cacheprovider \
              tests/test_ming_store_core.py tests/test_ming_store_control.py tests/test_device_control.py tests/test_package_installer.py tests/test_settings_radio_audio.py tests/test_local_deb_ui27.py tests/test_desktop27_audit.py tests/test_settings_branding.py tests/test_storage27.py tests/test_ming_files.py
-      - name: Test NetworkManager settings with disposable profiles
-        if: always()
-        run: |
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends network-manager
-          dbus-run-session -- python3 -B tools/qa/saved-networks27.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -114,3 +109,17 @@ jobs:
             /home/mingci/evidence/
             /tmp/ming-stage/build/meson-logs/testlog.txt
             /tmp/desktop-audit.json
+  radio:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    container: debian:13
+    steps:
+      - name: Prepare a disposable network service
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git ca-certificates network-manager dbus-daemon python3
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test NetworkManager settings with disposable profiles
+        run: dbus-run-session -- python3 -B tools/qa/saved-networks27.py

@@ -29,7 +29,7 @@ BLUETOOTH_USB_VENDOR_IDS = {
 FIRMWARE_QUERY = (
     "firmware.*(failed|missing|not found)|failed to load.*firmware"
 )
-C_LOCALE_PREFIX = ("env", "LC_ALL=C")
+C_LOCALE_PREFIX = ("env", "LC_ALL=C.UTF-8")
 BSSID_PATTERN = re.compile(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}\Z")
 IFNAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,14}\Z")
 NETWORK_ID_PATTERN = re.compile(r"[a-f0-9]{32}\Z")

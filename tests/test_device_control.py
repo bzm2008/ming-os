@@ -24,7 +24,7 @@ def load_device_control():
 
 
 def c_command(*command):
-    return ("env", "LC_ALL=C", *command)
+    return ("env", "LC_ALL=C.UTF-8", *command)
 
 
 class FakeRunner:
@@ -36,7 +36,7 @@ class FakeRunner:
         command = tuple(command)
         self.commands.append(command)
         response = self.responses.get(command)
-        if response is None and command[:2] == ("env", "LC_ALL=C"):
+        if response is None and command[:2] == ("env", "LC_ALL=C.UTF-8"):
             response = self.responses.get(command[2:])
         if response is None:
             response = (1, "", "not available")

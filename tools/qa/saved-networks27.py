@@ -43,10 +43,14 @@ def exercise():
                 subprocess.run(['nmcli', 'connection', 'add', 'type', 'wifi', 'ifname',
                                 'mingqa0', 'ssid', name, 'con-name', name, 'autoconnect',
                                 'no', 'connection.uuid', uid], check=True, timeout=8)
+            for locale in ('C', 'C.UTF-8'):
+                values = subprocess.check_output(['env', 'LC_ALL=' + locale, 'nmcli', '-t',
+                        '-f', 'UUID,TYPE,DEVICE,AUTOCONNECT,NAME', 'connection', 'show'])
+                print(locale, repr(values), flush=True)
             profiles = {p['uuid']:p for p in controller.saved_wifi_profiles()}
             assert set(profiles) == set(ids)
             assert all(p['name'] == name and not p['active'] and not p['auto']
-                       for p in profiles.values())
+                       for p in profiles.values()), profiles
             assert not controller.change_wifi_profile(profiles[ids[0]], 'auto')
             assert controller.change_wifi_profile(profiles[ids[0]], 'forget')
             updated = {p['uuid']:p for p in controller.saved_wifi_profiles()}
