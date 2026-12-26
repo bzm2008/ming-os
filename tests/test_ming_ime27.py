@@ -268,6 +268,9 @@ def test_pinyin_preedit_uses_first_candidate_and_preserves_an_edited_profile(set
     for option in ("Do not show", "Composing pinyin", "Commit preview"):
         settings.apply({"preedit": option})
         assert settings.options()["preedit"] == option
+        path = settings.path(ime.PINYIN)
+        ime.atomic(path, ime.read(path).replace("PreeditMode="+option, 'PreeditMode="'+option+'"'))
+        assert settings.options()["preedit"] == option
     with pytest.raises(ValueError):
         settings.apply({"preedit": "CommitPreview"})
     prior = ime.DEFAULTS[ime.PINYIN].replace("PreeditMode=Commit preview\n", "")

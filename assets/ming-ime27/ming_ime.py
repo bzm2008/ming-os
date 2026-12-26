@@ -302,11 +302,16 @@ class Settings:
             theme = "system" if self.follows_system(ui) else "custom"
         font = ui.get(("", "Font"), "Sans 10")
         size = font.rsplit(" ", 1)[-1]
+        # Fcitx rewrites enum values that contain a space with double
+        # quotes when the engine saves its state. Preserve unrelated fields.
+        style = py.get(("", "PreeditMode"), "Composing pinyin")
+        if style in ('"'+name+'"' for name in PREEDIT_MODES):
+            style = style[1:-1]
         result = {
             "theme": theme, "size": size,
             "vertical": ui.get(("", "Vertical Candidate List")) == "True",
             "count": py.get(("", "PageSize"), "7"),
-            "preedit": py.get(("", "PreeditMode"), "Composing pinyin"),
+            "preedit": style,
             "shortcut": config.get(("Hotkey/TriggerKeys", "0"), "Control+space"),
             "hint": config.get(("Behavior", "ShowInputMethodInformation"), "True") == "True",
             "symbols": py.get(("", "SymbolsEnabled"), "True") == "True",

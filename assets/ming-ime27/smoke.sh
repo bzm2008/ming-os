@@ -201,6 +201,7 @@ xdotool type --delay 50 wangluo
 sleep .3
 test -f passed
 ming-ime --status >"$PROOF/status.json"
+python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); assert s["preferences"]["preedit"]=="Commit preview" and s["offline_defaults"]' "$PROOF/status.json"
 kill "$probe"
 echo 'PASS GTK4 Pinyin and Rime simplified conversion, password fallback, live theme reload and local dict import' | tee "$PROOF/passed.txt"
 SESSION
