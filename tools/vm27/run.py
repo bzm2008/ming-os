@@ -61,6 +61,10 @@ class VM:
                 '-device','qemu-xhci','-device','usb-tablet','-qmp',f'unix:{self.monitor},server=on,wait=off',
                 '-drive',f'file={self.disk},if=virtio,format=qcow2',
                 '-serial',f'file:{self.work}/{name}.serial',*self.flags]
+        if name=='wifi-local':
+            if not (getattr(self,'wifi_check',False) and iso is None and nic=='none'):
+                raise RuntimeError('virtual radio test requires a disconnected CI guest')
+            args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQAWifi'])
         if update:
             args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQAUpdate'])
         if name == 'restarted' and getattr(self,'metrics',False):
@@ -342,6 +346,10 @@ def cold_boot(vm,secret,cycles):
     vm.sock.close()
     vm.boot('installed')
     signin(vm,secret,True)
+    if vm.wifi_check:
+        from wifi_gui import exercise as check_wireless
+        check_wireless(vm,secret)
+        return
     if vm.update_check:
         from update_gui import exercise as application_update
         application_update(vm,secret)
@@ -474,6 +482,7 @@ def main():
     specialized.add_argument('--usb-check', action='store_true')
     specialized.add_argument('--online-check', action='store_true')
     specialized.add_argument('--update-check', action='store_true')
+    specialized.add_argument('--wifi-check', action='store_true')
     args=ap.parse_args()
     iso=verified_iso(args.media.resolve())
     out=args.out.resolve()
@@ -481,6 +490,7 @@ def main():
     shutil.copyfile(iso.parent/'build.json',out/'build.json')
     with tempfile.TemporaryDirectory(prefix='ming27-',dir='/tmp') as tmp:
         vm=VM(Path(tmp),out,args.firmware,args.memory)
+        vm.wifi_check = args.wifi_check
         vm.update_check = args.update_check
         vm.online_check = args.online_check
         vm.usb_check = args.usb_check
