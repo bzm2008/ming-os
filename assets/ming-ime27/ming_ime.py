@@ -1,0 +1,368 @@
+"""Fcitx 5 settings for Ming OS 27. No keyboard hooks, background loop or network."""
+import math
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+PROFILE = """[Groups/0]
+Name=Default
+Default Layout=us
+DefaultIM=pinyin
+
+[Groups/0/Items/0]
+Name=keyboard-us
+Layout=
+
+[Groups/0/Items/1]
+Name=pinyin
+Layout=
+
+[Groups/0/Items/2]
+Name=rime
+Layout=
+
+[GroupOrder]
+0=Default
+"""
+LIGHT, DARK = "Ming-Candidate", "Ming-Candidate-Dark"
+UI = "conf/classicui.conf"
+PINYIN = "conf/pinyin.conf"
+PUNCT = "conf/punctuation.conf"
+RIME = "rime/default.custom.yaml"
+LEGACY_UI = """Theme=Ming-Candidate
+Font=Noto Sans CJK SC 15
+MenuFont=Noto Sans CJK SC 16
+Vertical Candidate List=True
+"""
+DEFAULTS = {
+    "profile": PROFILE,
+    UI: """Theme=Ming-Candidate
+DarkTheme=Ming-Candidate-Dark
+UseDarkTheme=True
+UseAccentColor=False
+Font=Noto Sans CJK SC 13
+MenuFont=Noto Sans CJK SC 11
+Vertical Candidate List=False
+WheelForPaging=True
+""",
+    "config": """[Hotkey/TriggerKeys]
+0=Control+space
+
+[Behavior]
+DefaultPageSize=5
+ShowInputMethodInformation=True
+showInputMethodInformationWhenFocusIn=False
+CompactInputMethodInformation=True
+ShowFirstInputMethodInformation=True
+AllowInputMethodForPassword=False
+ShowPreeditForPassword=False
+
+[Behavior/DisabledAddons]
+0=cloudpinyin
+""",
+    PINYIN: """PageSize=5
+CloudPinyinEnabled=False
+FirstRun=False
+Prediction=False
+SymbolsEnabled=False
+""",
+}
+FUZZY = ("Z_ZH", "C_CH", "S_SH", "L_N", "AN_ANG", "EN_ENG", "IN_ING")
+TRIGGERS = ("Control+space", "Control+Shift_L", "Control+Shift_R")
+
+
+def rime_patch(count):
+    return f'# Ming OS 27\npatch:\n  "menu/page_size": {count}\n'
+
+
+def fields(text):
+    """Preserve Fcitx's unnamed root section, comments and extension keys."""
+    section = ""
+    for index, line in enumerate(text.splitlines()):
+        line = line.strip()
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1]
+            yield index, section, "", ""
+        elif "=" in line and not line.startswith(("#", ";")):
+            key, value = line.split("=", 1)
+            yield index, section, key.strip(), value.strip()
+
+
+def values(text):
+    return {(s, k): v for _, s, k, v in fields(text) if k}
+
+
+def patch(text, changes):
+    lines = text.splitlines(keepends=True)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    for (section, key), value in changes.items():
+        pos = 0 if section == "" else None
+        replacement = f"{key}={value}\n"
+        for index, current, name, _ in fields("".join(lines)):
+            if section != current:
+                continue
+            if name == key:
+                lines[index] = replacement
+                pos = -1
+            elif not name and pos != -1:
+                pos = index + 1
+        if pos is None:
+            lines.extend([f"\n[{section}]\n", replacement])
+        elif pos >= 0:
+            lines.insert(pos, replacement)
+    return "".join(lines)
+
+
+def read(path):
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ""
+
+
+def atomic(path, data, *, new=False, mode=0o600):
+    """Same-filesystem publish. A new file must never clobber a racing creator."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+        name = Path(temp.name)
+        try:
+            temp.write(data if isinstance(data, bytes) else data.encode())
+            temp.flush()
+            os.fchmod(temp.fileno(), mode)
+            if new:
+                os.link(name, path)
+            else:
+                os.replace(name, path)
+        finally:
+            name.unlink(missing_ok=True)
+
+
+def controller(method, signature=None, *args):
+    # Only address a running daemon on this user's session bus.
+    from gi.repository import Gio, GLib
+    params = GLib.Variant(signature, args) if signature else None
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        return bus.call_sync("org.fcitx.Fcitx5", "/controller",
+                             "org.fcitx.Fcitx.Controller1", method, params, None,
+                             Gio.DBusCallFlags.NO_AUTO_START, 2500, None).unpack()
+    except GLib.Error as error:
+        raise OSError("未能连接输入法，请重新登录后再试。") from error
+
+
+def action(name):
+    from gi.repository import GLib
+    controller("SetConfig", "(sv)", "fcitx://config/addon/" + name, GLib.Variant("a{sv}", {}))
+
+
+def reload_settings(changed):
+    if not changed:
+        return True
+    try:
+        if "config" in changed:
+            controller("ReloadConfig")
+        for filename, addon in ((UI, "classicui"), (PINYIN, "pinyin"), (PUNCT, "punctuation")):
+            if filename in changed:
+                controller("ReloadAddonConfig", "(s)", addon)
+        if RIME in changed:
+            action("rime/deploy")
+        # ResetIMList would discard custom groups. A restored profile is read at login.
+        return "profile" not in changed
+    except (OSError, ImportError):
+        return False
+
+
+class Settings:
+    def __init__(self, config, data):
+        self.config = Path(config) / "fcitx5"
+        self.data = Path(data) / "fcitx5"
+
+    @classmethod
+    def current(cls):
+        return cls(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config",
+                   os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+
+    def path(self, name):
+        return (self.data if name == RIME else self.config) / name
+
+    def migrate(self):
+        changed = []
+        legacy = {UI: LEGACY_UI, "config": "[Behavior]\nDefaultPageSize=7\n"}
+        seeds = dict(DEFAULTS)
+        # Avoid patching an existing Rime installation, even if it has no default.custom.yaml.
+        if not (self.data / "rime").exists():
+            seeds[RIME] = rime_patch(5)
+        for name, content in seeds.items():
+            path = self.path(name)
+            if path.is_symlink() or path.parent.is_symlink():
+                continue
+            if path.exists():
+                # Upgrade only the exact pair emitted by the old Ming repair tool.
+                if name not in legacy or path.read_bytes() != legacy[name].encode():
+                    continue
+                backup = path.with_name(path.name + ".ming27.bak")
+                if backup.exists() or backup.is_symlink():
+                    continue
+                atomic(backup, legacy[name], new=True)
+                atomic(path, content)
+            else:
+                try:
+                    atomic(path, content, new=True)
+                except FileExistsError:
+                    continue
+            changed.append(name)
+        return changed
+
+    def options(self):
+        ui, config, py, punct = (values(read(self.path(name))) for name in (UI, "config", PINYIN, PUNCT))
+        theme = ui.get(("", "Theme"), "default")
+        if theme == LIGHT and ui.get(("", "UseDarkTheme")) == "True":
+            theme = "system" if ui.get(("", "DarkTheme")) == DARK else "custom"
+        font = ui.get(("", "Font"), "Sans 10")
+        size = font.rsplit(" ", 1)[-1]
+        result = {
+            "theme": theme, "size": size,
+            "vertical": ui.get(("", "Vertical Candidate List")) == "True",
+            "count": py.get(("", "PageSize"), "7"),
+            "shortcut": config.get(("Hotkey/TriggerKeys", "0"), "Control+space"),
+            "hint": config.get(("Behavior", "ShowInputMethodInformation"), "True") == "True",
+            "symbols": py.get(("", "SymbolsEnabled"), "True") == "True",
+            "prediction": py.get(("", "Prediction")) == "True",
+            "paired": punct.get(("", "TypePairedPunctuationsTogether")) == "True",
+            "chinese": punct.get(("", "Enabled"), "True") == "True",
+        }
+        result.update({name: py.get(("Fuzzy", name)) == "True" for name in FUZZY})
+        return result
+
+    def apply(self, changes):
+        """Only touch controls explicitly edited in the window."""
+        updates = {}
+
+        def put(file, key, value, section=""):
+            updates.setdefault(file, {})[section, key] = value
+
+        if "theme" in changes:
+            theme = changes["theme"]
+            if theme not in (LIGHT, DARK, "system"):
+                raise ValueError("请选择铭言主题。")
+            put(UI, "Theme", DARK if theme == DARK else LIGHT)
+            put(UI, "DarkTheme", DARK)
+            put(UI, "UseDarkTheme", theme == "system")
+        if "size" in changes:
+            size = int(changes["size"])
+            if not 9 <= size <= 24:
+                raise ValueError("字号应在 9 到 24 之间。")
+            font = values(read(self.path(UI))).get(("", "Font"), "Noto Sans CJK SC 13")
+            put(UI, "Font", re.sub(r"\s+\d+(?:\.\d+)?$", "", font) + f" {size}")
+        if "count" in changes:
+            count = int(changes["count"])
+            if not 3 <= count <= 10:
+                raise ValueError("候选数应在 3 到 10 之间。")
+            put("config", "DefaultPageSize", count, "Behavior")
+            put(PINYIN, "PageSize", count)
+        if "shortcut" in changes:
+            if changes["shortcut"] not in TRIGGERS:
+                raise ValueError("切换键不可用。")
+            put("config", "0", changes["shortcut"], "Hotkey/TriggerKeys")
+        if changes.get("offline"):
+            put(PINYIN, "CloudPinyinEnabled", False)
+            put(PINYIN, "FirstRun", False)
+            for key in ("AllowInputMethodForPassword", "ShowPreeditForPassword"):
+                put("config", key, False, "Behavior")
+        for key, (file, section, field) in {
+            "hint": ("config", "Behavior", "ShowInputMethodInformation"),
+            "vertical": (UI, "", "Vertical Candidate List"),
+            "prediction": (PINYIN, "", "Prediction"),
+            "symbols": (PINYIN, "", "SymbolsEnabled"),
+            "chinese": (PUNCT, "", "Enabled"),
+            "paired": (PUNCT, "", "TypePairedPunctuationsTogether"),
+            **{name: (PINYIN, "Fuzzy", name) for name in FUZZY},
+        }.items():
+            if key in changes:
+                put(file, field, bool(changes[key]), section)
+
+        pending = {}
+        for name, edits in updates.items():
+            path = self.path(name)
+            old = read(path)
+            new = patch(old, edits)
+            if old != new:
+                pending[name] = new
+        if "count" in changes and self.managed_rime():
+            updated = rime_patch(count)
+            if read(self.path(RIME)) != updated:
+                pending[RIME] = updated
+        if any(self.path(name).is_symlink() for name in pending):
+            raise ValueError("配置使用了符号链接，已保留原文件。请使用高级设置修改。")
+        for name, content in pending.items():
+            atomic(self.path(name), content)
+        return list(pending)
+
+    def managed_rime(self):
+        path = self.path(RIME)
+        return not path.is_symlink() and read(path) in [rime_patch(i) for i in range(3, 11)]
+
+    def private(self):
+        global_config = values(read(self.path("config")))
+        py = values(read(self.path(PINYIN)))
+        return (py.get(("", "CloudPinyinEnabled"), "False") == "False" and
+                all(global_config.get(("Behavior", key), "False") == "False"
+                    for key in ("AllowInputMethodForPassword", "ShowPreeditForPassword")))
+
+    def status(self):
+        try:
+            engine, = controller("CurrentInputMethod")
+        except (ImportError, OSError):
+            engine = None
+        return {"engine": engine, "preferences": self.options(), "offline_defaults": self.private(),
+                "managed_rime": self.managed_rime()}
+
+    def import_dict(self, source):
+        # libime accepts malformed rows silently. Validate, then round-trip before publishing.
+        source = Path(source)
+        if not source.is_file() or source.stat().st_size > 8 * 1024 * 1024:
+            raise ValueError("请选择不超过 8 MB 的本地文本词库。")
+        rows = []
+        for line in source.read_text(encoding="utf-8-sig").splitlines():
+            cols = line.split()
+            if not cols or line.lstrip().startswith("#"):
+                continue
+            if (len(cols) not in (2, 3) or len(cols[0]) > 128 or
+                    not re.fullmatch(r"[a-z]+(?:'[a-z]+)*", cols[1]) or len(cols[1]) > 256 or
+                    (len(cols) == 3 and not math.isfinite(float(cols[2])))):
+                raise ValueError("词库格式不正确，请使用“词语 拼音 权重”。")
+            rows.append(" ".join(cols))
+        if not rows:
+            raise ValueError("没有可导入的词条。")
+        folder = self.data / "pinyin/dictionaries"
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=folder) as work:
+            txt, binary = Path(work) / "words.txt", Path(work) / "words.bin"
+            txt.write_text("\n".join(rows) + "\n", encoding="utf-8")
+            convert(txt, binary)
+            convert("-d", binary, txt)
+            if len(txt.read_bytes().splitlines()) != len(rows):
+                raise ValueError("词条重复或拼音无效，未导入。")
+            os.chmod(binary, 0o600)
+            os.link(binary, folder / (source.stem + ".dict"))
+        return len(rows)
+
+    def export_dict(self, destination):
+        # Export the engine's native user dictionary only, never history, Rime or system data.
+        source = self.data / "pinyin/user.dict"
+        if not source.is_file():
+            raise ValueError("暂无已保存的拼音学习词条。")
+        with tempfile.TemporaryDirectory() as work:
+            txt = Path(work) / "words.txt"
+            convert("-d", source, txt)
+            if not txt.stat().st_size:
+                raise ValueError("拼音学习词库为空。")
+            atomic(destination, txt.read_bytes(), new=True)
+
+
+def convert(*argv):
+    subprocess.run(["libime_pinyindict", *argv], check=True, timeout=30,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

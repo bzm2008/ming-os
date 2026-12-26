@@ -40,12 +40,12 @@ fetch "$kernel" busybox-static "grub-efi-$arch-bin" \
  libfreetype-dev libfontconfig-dev libsystemd-dev libx11-dev libpam0g-dev libaudit-dev \
  libcap-ng-dev libselinux1-dev libcairo2-dev libpango1.0-dev libgtk-4-dev libadwaita-1-dev
 for deb in "$dir"/cache/*.deb; do
-    dpkg-deb --show --showformat='${Package} ${Version} ${Architecture}\\n' "$deb" >>"$proof/packages.txt"
+    dpkg-deb --show --showformat='${Package} ${Version} ${Architecture}\n' "$deb" >>"$proof/packages.txt"
     dpkg-deb -x "$deb" "$dir/root"
 done
-ls -lh "$dir/root/boot/"
+find "$dir/root" -type f -name "vmlinu*" -ls
 type -p "qemu-$cpu"
-file "$dir/root/usr/bin/busybox" "$dir/root/boot/"*
+file "$dir/root/usr/bin/busybox"
 # Boot a foreign kernel and a diagnostic initramfs before the desktop build.
 busybox=$(find "$dir/root/usr" -name busybox -type f -print -quit)
 install -m755 "$busybox" "$dir/init/bin/busybox"
@@ -64,7 +64,7 @@ echo MING_PORT_DONE
 INIT
 chmod 755 "$dir/init/init"
 (cd "$dir/init"; find . -print0 | cpio --null -o -H newc -R 0:0 |gzip -1 > "$dir/test.img")
-mapfile -t kernels < <(find "$dir/root/boot" -type f -name 'vmlinu*')
+mapfile -t kernels < <(find "$dir/root" -type f -name "vmlinu*" -size +2M)
 [[ ${#kernels[@]} == 1 ]]
 kernel_file=${kernels[0]}
 mapfile -t firmwares < <(dpkg -L "$bios" |grep -E '/(QEMU_EFI|.*CODE.*)\.fd$')

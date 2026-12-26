@@ -9,7 +9,7 @@ jobs:
   cross:
     runs-on: ubuntu-24.04
     timeout-minutes: 47
-    container: debian:sid
+    container: ${{ matrix.arch == 'loong64' && 'debian:sid' || 'debian:13' }}
     strategy:
       fail-fast: false
       matrix:

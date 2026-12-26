@@ -1,0 +1,125 @@
+#!/bin/bash
+# Run on Debian 13 with Xvfb. No access to the caller's display, bus or IME files.
+set -euo pipefail
+[[ $# == 1 && "$1" = /* && "$1" != / && ! -L "$1" ]]
+mkdir -p "$1"
+export PROOF=$(cd "$1" && pwd -P)
+export IME_SRC=$(cd "$(dirname "$0")" && pwd -P)
+work=$(mktemp -d)
+trap 'rm -r -- "$work"' EXIT
+export HOME="$work/home" XDG_RUNTIME_DIR="$work/runtime" ROOT="$work/root"
+mkdir -m700 "$HOME" "$XDG_RUNTIME_DIR" "$ROOT"
+unset DISPLAY DBUS_SESSION_BUS_ADDRESS WAYLAND_DISPLAY XAUTHORITY XDG_SESSION_TYPE
+export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
+export XDG_STATE_HOME="$HOME/.local/state" XDG_CACHE_HOME="$HOME/.cache"
+export XDG_DATA_DIRS="$ROOT/usr/share:/usr/local/share:/usr/share"
+export FCITX_DATA_DIRS="$ROOT/usr/share/fcitx5:/usr/share/fcitx5"
+export GTK_IM_MODULE=fcitx XMODIFIERS=@im=fcitx GDK_BACKEND=x11 GSK_RENDERER=cairo
+export LC_ALL=C.UTF-8 GTK_A11Y=none PYTHONDONTWRITEBYTECODE=1
+python3 "$IME_SRC/install.py" "$ROOT"
+cp -R "$ROOT/etc/skel/." "$HOME/"
+export PATH="$ROOT/usr/local/bin:$PATH"
+cd "$HOME"
+timeout 90s dbus-run-session -- xvfb-run -a -s '-screen 0 1080x800x24' bash -eu -o pipefail <<'SESSION'
+fcitx5 -D -u classicui >"$PROOF/fcitx.log" 2>&1 &
+ime=$!
+trap 'kill "$ime" 2>/dev/null || true' EXIT
+for _ in {1..80}; do
+    if fcitx5-remote --check -n >/dev/null 2>&1; then break; fi
+    sleep .1
+done
+ming-ime --repair --json | tee "$PROOF/repair.json"
+ming-ime >"$PROOF/gui.log" 2>&1 &
+prefs=$!
+for _ in {1..70}; do
+    id=$(xdotool search --onlyvisible --name '铭言输入法' 2>/dev/null | head -1 || true)
+    [[ -z "$id" ]] || break
+    kill -0 "$prefs" || { cat "$PROOF/gui.log"; exit 1; }
+    sleep .1
+done
+[[ -n "$id" ]] || { cat "$PROOF/gui.log"; exit 1; }
+xdotool windowmove "$id" 120 38 windowfocus --sync "$id"
+sleep .6
+scrot "$PROOF/preferences.png"
+# A second process must reuse the preferences window.
+ming-ime
+test "$(xdotool search --onlyvisible --name '铭言输入法' | wc -l)" -eq 1
+export PYTHONPATH="$ROOT/usr/local/lib/ming-os"
+cat > probe.py <<'PY'
+import gi
+gi.require_version('Gtk', '4.0')
+from gi.repository import Gtk, GLib
+from pathlib import Path
+loop = GLib.MainLoop()
+w = Gtk.Window(title='IME27-Probe', default_width=650)
+text = Gtk.Entry(placeholder_text='输入 wangluo')
+password = Gtk.PasswordEntry()
+box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+w.set_child(box)
+box.append(text)
+box.append(password)
+# Compare synthetic input in memory, never persist password contents.
+text.connect('changed', lambda entry: Path('converted').touch() if entry.get_text() == '网络' else None)
+password.connect('changed', lambda entry: Path('passed').touch() if entry.get_text() == 'wangluo' else None)
+w.present()
+text.grab_focus()
+loop.run()
+PY
+python3 probe.py &
+probe=$!
+wid=$(timeout 10s xdotool search --sync --onlyvisible --name IME27-Probe | head -1)
+xdotool windowmove "$wid" 134 150 windowfocus --sync "$wid"
+sleep .5
+fcitx5-remote -c
+xdotool key ctrl+space
+sleep .15
+scrot "$PROOF/switch.png"
+test "$(fcitx5-remote -n)" = pinyin
+xdotool type --delay 60 wangluo
+sleep .3
+scrot "$PROOF/candidates.png"
+xdotool key space
+sleep .3
+test -f converted
+python3 - <<'PY'
+from ming_ime import Settings, DARK, reload_settings, controller, action
+from pathlib import Path
+s = Settings.current()
+assert s.private()
+assert s.options()["count"] == "5"
+assert reload_settings(s.apply({"vertical": True, "theme": DARK, "size": 15}))
+def config(addon):
+    return controller("GetConfig", "(s)", "fcitx://config/addon/" + addon)[0]
+assert config("classicui")["Theme"] == DARK
+assert config("pinyin")["PageSize"] == "5"
+Path("sample.txt").write_text("铭言 ming'yan -4\n")
+assert s.import_dict(Path("sample.txt")) == 1
+action("pinyin/dictmanager")
+controller("Save")
+PY
+xdotool type --delay 60 wangluo
+sleep .25
+scrot "$PROOF/dark-vertical.png"
+xdotool key Escape
+fcitx5-remote -s rime
+sleep .6
+test "$(fcitx5-remote -n)" = rime
+for _ in {1..100}; do
+    [[ ! -f "$XDG_DATA_HOME/fcitx5/rime/build/default.yaml" ]] || break
+    sleep .2
+done
+sleep 1
+xdotool type --delay 80 wangluo
+sleep .4
+scrot "$PROOF/rime.png"
+xdotool key Escape
+fcitx5-remote -s pinyin
+xdotool key Tab
+sleep .3
+xdotool type --delay 50 wangluo
+sleep .3
+test -f passed
+ming-ime --status >"$PROOF/status.json"
+kill "$probe" "$prefs"
+echo 'PASS GTK4 Pinyin conversion, password fallback, live theme reload, Rime selection and local dict import' | tee "$PROOF/passed.txt"
+SESSION
