@@ -73,11 +73,15 @@ if __name__=='__main__':
     ap=argparse.ArgumentParser()
     ap.add_argument('iso',type=Path)
     ap.add_argument('out',type=Path)
+    ap.add_argument('--media',type=Path)
     args=ap.parse_args()
     args.out.mkdir(exist_ok=False)
     with tempfile.TemporaryDirectory(prefix='ming-legacy-',dir='/tmp') as tmp:
         vm=VM(Path(tmp),args.out,'uefi')
         try:
             old_install(vm,args.iso)
+            if args.media:
+                import transition
+                transition.run(vm,args.media)
         finally:
             vm.stop()
