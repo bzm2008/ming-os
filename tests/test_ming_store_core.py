@@ -485,7 +485,7 @@ class MingStoreDownloadTests(unittest.TestCase):
         response = self.Response(
             payload, final_url="https://evil.example.invalid/app.json"
         )
-        with mock.patch.object(self.core.urllib.request, "urlopen", return_value=response):
+        with mock.patch.object(self.core.urllib.request.OpenerDirector, "open", return_value=response):
             with self.assertRaises(self.core.DownloadRejected):
                 provider._default_fetcher(
                     "https://cdn.d.store.deepinos.org.cn/store/tools/applist.json"
@@ -570,6 +570,56 @@ class MingStoreDownloadTests(unittest.TestCase):
             self.assertFalse(destination.exists())
             partial = destination.with_suffix(".deb.part")
             self.assertFalse(partial.exists())
+
+    def test_spark_mirror_reuses_partial_and_only_installs_an_exact_match(self):
+        data = b"abcdef"
+        digest = hashlib.sha256(data).hexdigest()
+        origin = self.core.SPARK_BASE_URL + "/store/tools/demo/demo_1_amd64.deb"
+        urls = self.core.spark_artifact_urls(origin)
+        calls = []
+
+        def opener(request, timeout):
+            calls.append((request.full_url, request.get_header("Range")))
+            if len(calls) == 1:
+                first = self.Response(data[:3], final_url=urls[0])
+                first.headers = {"Content-Length": "6"}
+                return first
+            return self.Response(data[3:], status=206, final_url=urls[1])
+
+        downloader = self.core.SecureDownloader(
+            opener=opener, sleeper=lambda _: None, allowed_hosts=self.core.SPARK_ALLOWED_HOSTS)
+        with CanonicalTempDirectory() as root:
+            destination = pathlib.Path(root) / "包 1.deb"
+            downloader.download(origin, destination, digest, mirrors=urls[1:])
+            self.assertEqual(data, destination.read_bytes())
+        self.assertEqual([(origin, None), (urls[1], "bytes=3-")], calls)
+        self.assertEqual(origin, self.core.spark_artifact_urls(urls[1])[1])
+
+    def test_spark_rejects_foreign_redirect_before_open_and_stops_on_bad_hash(self):
+        handler = self.core._CheckedRedirect(self.core.SPARK_ALLOWED_HOSTS)
+        with self.assertRaises(self.core.DownloadRejected):
+            handler.redirect_request(None, None, 302, "", {}, "https://example.invalid/path")
+        for url in ("https://other.invalid/store/a/b.deb",
+                    self.core.SPARK_BASE_URL + "/store/tools/../b.deb",
+                    self.core.SPARK_BASE_URL + "/store/tools/b.deb?url=other"):
+            with self.assertRaises(self.core.DownloadRejected):
+                self.core.spark_artifact_urls(url)
+        urls = self.core.spark_artifact_urls(self.core.SPARK_BASE_URL + "/store/tools/demo/a.deb")
+        seen = []
+
+        def corrupt(request, timeout):
+            seen.append(request.full_url)
+            return self.Response(b"bad", final_url=request.full_url)
+
+        downloader = self.core.SecureDownloader(opener=corrupt, attempts=2,
+                                                allowed_hosts=self.core.SPARK_ALLOWED_HOSTS)
+        with CanonicalTempDirectory() as root:
+            destination = pathlib.Path(root) / "app.deb"
+            with self.assertRaises(self.core.IntegrityError):
+                downloader.download(urls[0], destination, "b" * 64, mirrors=urls[1:])
+            self.assertFalse(destination.exists())
+            self.assertFalse(destination.with_suffix(".deb.part").exists())
+        self.assertEqual(list(urls), seen)
 
     def test_download_hashes_in_chunks_without_read_bytes(self):
         source = inspect.getsource(self.core.SecureDownloader.download)

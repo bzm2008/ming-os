@@ -191,6 +191,76 @@ class MingStoreControlTests(unittest.TestCase):
         self.assertEqual("amd64", result["architecture"])
         self.assertEqual(resolved["download_url"], calls[0][0])
 
+    def test_download_pause_preserves_partial_across_new_opaque_request(self):
+        import io
+        control = self.make_control()
+        data = b"abcdef"
+        digest = hashlib.sha256(data).hexdigest()
+        url = control.core.SPARK_BASE_URL + "/store/tools/demo/app.deb"
+        request = self.request()
+        request.provider = "spark-public"
+        seen = []
+
+        def opener(req, timeout):
+            offset = 3 if req.get_header("Range") else 0
+            seen.append(offset)
+            response = io.BytesIO(data[offset:])
+            response.headers = {"Content-Length": str(len(data) - offset)}
+            response.getcode = lambda: 206 if offset else 200
+            response.geturl = lambda: url
+            return response
+
+        def pause(received, total, host):
+            if received == 3:
+                raise self.control_module.StoreControlError("paused", "已暂停")
+
+        downloader = control.core.SecureDownloader(
+            opener=opener, chunk_size=3, allowed_hosts=control.core.SPARK_ALLOWED_HOSTS)
+        with tempfile.TemporaryDirectory() as directory:
+            control.artifact_root = pathlib.Path(directory) / "private"
+            destination = control._secure_artifact_dir(request.request_id) / "app.deb"
+            control._download_status = pause
+            with self.assertRaises(self.control_module.StoreControlError) as caught:
+                control._artifact(request, downloader, url, destination, digest)
+            self.assertEqual("paused", caught.exception.state)
+            self.assertFalse(destination.exists())
+            request.request_id = "b" * 32
+            destination = control._secure_artifact_dir(request.request_id) / "app.deb"
+            control._download_status = mock.Mock()
+            control._artifact(request, downloader, url, destination, digest)
+            self.assertEqual(data, destination.read_bytes())
+            self.assertEqual([0, 3], seen)
+
+    def test_apt_pause_cannot_enter_mutating_phase(self):
+        control = self.make_control()
+        control.streaming = True
+        control._apt_download = mock.Mock(side_effect=self.control_module.StoreControlError("paused", "已暂停"))
+        control._call = mock.Mock()
+        with self.assertRaises(self.control_module.StoreControlError):
+            control._apt_install(self.request(), "vlc=1")
+        self.assertIn("--no-remove", control._apt_download.call_args[0][0])
+        control._call.assert_not_called()
+
+    def test_remove_aborts_before_touching_dependent_app(self):
+        calls = []
+
+        def runner(command, timeout=30):
+            calls.append(command)
+            return 0, "Remv ming-search [27]\\nRemv ming-calculator [27]\\n", ""
+
+        control = self.make_control(runner)
+        request = self.request("remove")
+        request.app_id = "ming-calculator"
+        self.prepare(control, request, pathlib.Path("unused"))
+        control._is_protected = lambda _: False
+        control._provider = lambda _: types.SimpleNamespace(get=lambda _: {"package_name": request.app_id})
+        with self.assertRaises(self.control_module.StoreControlError) as caught:
+            control.execute("remove", request.request_id)
+        self.assertEqual("protected_package", caught.exception.state)
+        self.assertEqual(1, len(calls))
+        self.assertIn("-s", calls[0])
+        self.assertNotIn("-y", calls[0])
+
     def test_changed_candidate_is_rejected_before_apt(self):
         calls = []
         def runner(command, timeout=300):

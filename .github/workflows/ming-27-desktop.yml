@@ -21,7 +21,7 @@ jobs:
             libxcb-damage0-dev libfreetype-dev libfontconfig-dev libsystemd-dev \
             libx11-dev libpam0g-dev libaudit-dev libcap-ng-dev libselinux1-dev libcairo2-dev libpango1.0-dev libgtk-4-dev libadwaita-1-dev \
             python3-gi python3-gi-cairo python3-pytest python3-dbus gir1.2-vte-3.91 \
-            xauth xvfb x11-utils dbus-x11 imagemagick fonts-noto-cjk adwaita-icon-theme \
+            xauth xvfb x11-utils dbus-x11 clamav python3-aiohttp imagemagick fonts-noto-cjk adwaita-icon-theme \
             desktop-file-utils procps librsvg2-common fcitx5 pipewire-bin xdotool rsync
           useradd -m -s /bin/bash mingci
           install -d -m700 -o mingci -g mingci /home/mingci/runtime /home/mingci/evidence /home/mingci/tmp
@@ -62,6 +62,10 @@ jobs:
         run: |
           runuser -u mingci -- env HOME=/home/mingci XDG_RUNTIME_DIR=/home/mingci/runtime \
             MING_DISPOSABLE_X11=1 MING_UI_EVIDENCE_DIR=/home/mingci/evidence bash tools/qa/beta-shell.sh
+      - name: Exercise Ming Care and process monitor with a benign local test rule
+        if: always()
+        run: |
+          runuser -u mingci -- env HOME=/home/mingci MING_UI_EVIDENCE_DIR=/home/mingci/evidence bash apps/ming-care/smoke.sh
       - name: Test installed file and store interfaces
         if: always()
         shell: bash
@@ -104,7 +108,7 @@ jobs:
             TMPDIR=/home/mingci/tmp MING_ACCOUNT_SCREENSHOT=/home/mingci/evidence/account.png MING_UI_EVIDENCE_DIR=/home/mingci/evidence \
             GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none PYTHONDONTWRITEBYTECODE=1 \
             xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- python3 -m pytest -q -rs -p no:cacheprovider \
-             tests/test_ming_store_core.py tests/test_ming_store_control.py tests/test_device_control.py tests/test_package_installer.py tests/test_settings_radio_audio.py tests/test_local_deb_ui27.py tests/test_desktop27_audit.py tests/test_settings_branding.py tests/test_storage27.py tests/test_storage27_personal.py tests/test_ming_files.py
+             tests/test_ming_store_core.py tests/test_spark_store_provider.py tests/test_ming_care.py tests/test_ming_store_control.py tests/test_device_control.py tests/test_package_installer.py tests/test_settings_radio_audio.py tests/test_local_deb_ui27.py tests/test_desktop27_audit.py tests/test_settings_branding.py tests/test_storage27.py tests/test_storage27_personal.py tests/test_ming_files.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

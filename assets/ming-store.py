@@ -10,6 +10,7 @@ import os
 import pathlib
 import re
 import secrets
+import select
 import shutil
 import stat
 import subprocess
@@ -1183,7 +1184,18 @@ class StoreController:
                 pass
             final = b""
             pause = getattr(progress_callback, "pause_requested", None)
+            downloading = False
             while True:
+                if pause and downloading:
+                    if pause.is_set():
+                        try:
+                            process.stdin.write(b"p")
+                            process.stdin.flush()
+                        except BrokenPipeError:
+                            pass
+                        pause = None
+                    elif not select.select([process.stdout], [], [], .15)[0]:
+                        continue
                 line = process.stdout.readline(16384)
                 if not line:
                     break
@@ -1194,14 +1206,8 @@ class StoreController:
                 if not isinstance(event, dict):
                     continue
                 if event.get("event") == "progress" and event.get("state") in TRANSACTION_PHASE_LABELS:
+                    downloading = event["state"] == "downloading"
                     progress_callback(event)
-                    if pause and pause.is_set() and event["state"] == "downloading":
-                        try:
-                            process.stdin.write(b"p")
-                            process.stdin.flush()
-                        except BrokenPipeError:
-                            pass
-                        pause = None
                 elif "state" in event:
                     final = line
             return subprocess.CompletedProcess(command, process.wait(), final.decode(errors="replace"), "")
@@ -1932,7 +1938,7 @@ class StoreJobs:
         self.changed()
 
     def _finish(self, job, result):
-        if job.get("result") or job["state"] == "paused" and result.get("state") == "paused":
+        if job.get("result"):
             return
         if result.get("state") == "paused":
             job.update(state="paused", label="下载已暂停，继续时重新验证来源")
@@ -1957,7 +1963,7 @@ class StoreJobs:
             return
         state = event.get("state")
         if event.get("result") and state != "toolbox_handoff_pending":
-            if event["result"].get("provider") == "wine-official":
+            if state != "paused":
                 self._finish(job, event["result"])
             return
         if state == "downloading" and job["pause_requested"].is_set():
@@ -2479,6 +2485,24 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 row.add_suffix(launch)
         if item.get("source_id") != "desktop":
             action_button(row, item)
+        if item["source_id"] == "debian-apt" and item.get("enabled") and not state.get("installed"):
+            preview = add_message("安装前检查", "正在检查所需空间和其他软件包…")
+            generation = page_generation["value"]
+
+            def apply_plan(message):
+                if page_generation["value"] == generation:
+                    preview.set_subtitle(message)
+                return False
+
+            def plan():
+                try:
+                    provider = controller.catalog.registry.get("debian-apt")
+                    message = provider.preview(item["app_id"])
+                except (KeyError, RuntimeError, OSError, ValueError, subprocess.SubprocessError):
+                    message = "暂时无法预估。请检查软件源后重试。"
+                GLib.idle_add(apply_plan, message)
+
+            threading.Thread(target=plan, name="ming-store-apt-plan", daemon=True).start()
         for variant in [item] + item.get("_alternatives", []):
             source_name = variant.get("repository") or SOURCES.get(variant["source_id"], variant["source_id"])
             parts = [variant.get("package_name"), "Wine 兼容环境" if variant["source_id"] == "wine-official"
@@ -2964,7 +2988,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             unavailable = False
             for item in payload["items"]:
                 state = item["_installed_state"]
-                if item.get("origin") == "ming-local" or item["package_name"] in owners:
+                if item.get("origin") == "ming-local" or item.get("package_name") in owners:
                     continue
                 if state.get("state") == "status_unavailable" or (
                         state.get("installed") and not item.get("enabled")):
@@ -2972,9 +2996,14 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 if not state.get("installed") or not item.get("enabled") or item.get("installation_mode") == "user-provided":
                     continue
                 try:
-                    provider = controller.catalog.registry.get(item["source_id"])
-                    resolved = provider.resolve(item["app_id"])
-                    candidate = resolved.get("resolved_version") or resolved.get("version")
+                    # The inventory already queried APT in bulk. Authorization
+                    # still re-resolves the exact candidate on both sides.
+                    if item["source_id"] == "debian-apt":
+                        candidate = item.get("resolved_version")
+                    else:
+                        provider = controller.catalog.registry.get(item["source_id"])
+                        resolved = provider.resolve(item["app_id"])
+                        candidate = resolved.get("resolved_version") or resolved.get("version")
                     if candidate and candidate != "candidate" and controller.version_comparator(state["version"], candidate):
                         updates.append(dict(item, available_version=candidate, installed_version=state["version"]))
                 except (KeyError, OSError, RuntimeError, subprocess.SubprocessError, ValueError):
@@ -2989,8 +3018,11 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             if isinstance(cache.get("system_version"), str) and cache["system_version"]:
                 available.append("系统 " + cache["system_version"][:80])
             detail = "、".join(available) or "打开更新中心查看系统和独立应用状态。"
-            if cache.get("status") not in {"current", "ready"}:
+            if cache.get("status") not in ("current", "ready"):
                 detail = "检查未完成，已有结果可能过期。" + detail
+            checked = cache.get("checked_at")
+            if isinstance(checked, (float, int)) and 0 < checked <= time.time() + 300:
+                detail += " · 上次检查 " + time.strftime("%m 月 %d 日 %H:%M", time.localtime(checked))
             row = add_message("统一更新中心", detail)
             row_button(row, "打开更新中心", lambda: launch_helper("ming-updates"))
             heading("其他已安装软件")

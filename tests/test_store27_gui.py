@@ -185,3 +185,189 @@ class Store27NativeGtkTests(unittest.TestCase):
              and item.get_label() == "重试" and item.get_mapped()).emit("clicked")
         wait(lambda: "测试事务完成" in labels())
         self.assertEqual([("install", "debian-apt", "vlc")] * 2, events)
+
+        sidebar = next(item for item in widgets() if isinstance(item, Gtk.ListBox)
+                       and item.has_css_class("ming-store-sidebar"))
+        sidebar.select_row(next(item for item in widgets() if getattr(item, "page_name", "") == "sources"))
+        wait(lambda: "联网核验" in labels() and "检查与修复" in labels())
+        self.assertTrue(any("Ming 镜像内置" in label for label in labels()))
+        self.assertTrue(any("厂商直供" in label for label in labels()))
+        if evidence and shutil.which("import"):
+            until = time.monotonic() + .4
+            wait(lambda: time.monotonic() >= until)
+            subprocess.run(["import", "-window", "root", str(directory / "store-sources.png")],
+                           check=True, timeout=10)
+        controller.process_spawner = mock.Mock()
+        next(item for item in widgets() if isinstance(item, Gtk.Button)
+             and item.get_label() == "检查与修复" and item.get_mapped()).emit("clicked")
+        controller.process_spawner.assert_called_once_with(("/usr/local/bin/ming-mirrors",), shell=False)
+        sidebar.select_row(next(item for item in widgets() if getattr(item, "page_name", "") == "updates"))
+        wait(lambda: "打开更新中心" in labels())
+        window.open_search("Visual Studio Code")
+        wait(lambda: search.get_text() == "Visual Studio Code" and "VS Code" in labels())
+        self.assertEqual(2, len(events))
+
+    @unittest.skipUnless(os.environ.get("DBUS_SESSION_BUS_ADDRESS"), "requires a private session bus")
+    def test_secondary_process_forwards_search_to_first_window(self):
+        import sys
+        import tempfile
+        if not store.gtk_dependency_status()["ok"]:
+            self.skipTest("requires GTK 4 and libadwaita")
+        from gi.repository import Adw
+        if not hasattr(Adw, "Dialog"):
+            self.skipTest("requires libadwaita 1.5+")
+        # Use a separate application ID and never activate a user's real store.
+        program = """
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("ming_ui", sys.argv[1])
+ui = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ui)
+ui.APP_ID = "cn.sca.ming.StoreTest" + sys.argv[2]
+marker = pathlib.Path(sys.argv[3])
+build = ui._build_window
+def observe(app, controller, **kwargs):
+    window = build(app, controller, **kwargs)
+    search = window.open_search
+    def forward(query):
+        search(query)
+        marker.write_text(query)
+        app.quit()
+    window.open_search = forward
+    marker.write_text("ready")
+    return window
+ui._build_window = observe
+raise SystemExit(ui.main(sys.argv[4:]))
+"""
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "dispatch"
+            command = [sys.executable, "-c", program, str(ROOT / "assets/ming-store.py"),
+                       str(os.getpid()), str(path)]
+            process = subprocess.Popen(command)
+            try:
+                deadline = time.monotonic() + 10
+                while not path.exists() and process.poll() is None and time.monotonic() < deadline:
+                    time.sleep(.05)
+                self.assertEqual("ready", path.read_text())
+                subprocess.run([*command, "--search", "中文 Visual Studio Code"], check=True, timeout=8)
+                self.assertEqual("中文 Visual Studio Code", path.read_text())
+                self.assertEqual(0, process.wait(timeout=8))
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=5)
+
+
+class Store27SourceTests(unittest.TestCase):
+    def test_source_health_uses_only_real_local_candidates(self):
+        controller = store.StoreController()
+        apt = controller.catalog.registry.get("debian-apt")
+        apt.appstream_paths = ()
+        apt.runner = mock.Mock(return_value=(0, """ming-checksum:
+  Installed: 0.1.0
+  Candidate: 0.1.0
+  Version table:
+ *** 0.1.0 500
+        500 file:/usr/share/ming-os/packages/ ./ Packages
+        100 /var/lib/dpkg/status
+ming-search:
+  Candidate: 27
+  Version table:
+     27 500
+        500 https://example.invalid/debian trixie/main amd64 Packages
+git:
+  Candidate: 2
+  Version table:
+ *** 2 100
+        100 /var/lib/dpkg/status
+     1 500
+        500 https://deb.debian.org/debian trixie/main amd64 Packages
+vlc:
+  Candidate: 3
+  Version table:
+     3 500
+        500 https://deb.debian.org/debian trixie/main amd64 Packages
+""", ""))
+        spark = controller.catalog.registry.get("spark-public")
+        spark.fetcher = mock.Mock(side_effect=AssertionError("network"))
+        rows = {row["source_id"]: row for row in controller.source_health()}
+        apt.runner.assert_called_once()
+        self.assertEqual(1, rows["ming-local"]["candidates"])
+        self.assertEqual(1, rows["debian-apt"]["candidates"])
+        self.assertEqual(1, rows["vendor-official"]["candidates"])
+        self.assertEqual("不可用", rows["ming-official"]["capability"])
+        self.assertFalse(controller.refresh_provider("ming-official")["ok"])
+        self.assertEqual(0, rows["spark-public"]["candidates"])
+        spark.fetcher.assert_not_called()
+        with self.assertRaises(controller.core.ProviderUnavailable):
+            apt.resolve("ming-search")
+
+    def test_vendor_release_is_bound_to_actual_vendor_and_version(self):
+        controller = store.StoreController()
+        provider = controller.catalog.registry.get("vendor-official")
+        release = provider.resolve("dbeaver")
+        self.assertEqual(release["version"], release["resolved_version"])
+        self.assertEqual(release["identity"]["sha256"], release["sha256"])
+        self.assertTrue(release["download_url"].endswith("/" + release["artifact_filename"]))
+        for change in ({"download_url": release["download_url"].replace("dbeaver/", "other/")},
+                       {"version": "1.0.0"}, {"package_name": "another-application"}):
+            with mock.patch.object(provider, "get", return_value=dict(release, **change)):
+                with self.assertRaises(controller.core.ProviderUnavailable):
+                    provider.resolve("dbeaver")
+        self.assertTrue(provider.resolve("feishu")["requires_user_artifact"])
+        self.assertFalse(store.official_link({"vendor_homepage": "https://www.feishu.cn:8000/download"}))
+
+    def test_download_pause_releases_queue_and_retries_only_after_resume(self):
+        pause = threading.Event()
+        paused = threading.Event()
+        finished = threading.Event()
+        runs = []
+
+        def run(action, source, app_id, progress_callback):
+            runs.append(app_id)
+            if len(runs) == 1:
+                progress_callback({"state": "downloading", "received": 5, "total": 10})
+                pause.set()
+                progress_callback.pause_requested.wait(4)
+                return {"state": "paused"}
+            return {"ok": True, "state": "succeeded"}
+
+        def notify(job):
+            if job["state"] == "paused":
+                paused.set()
+            elif job["state"] == "succeeded":
+                finished.set()
+
+        jobs = store.StoreJobs(types.SimpleNamespace(run_transaction=run),
+                               lambda cb, *args: cb(*args), lambda: None)
+        item = {"app_id": "demo", "source_id": "spark-public"}
+        jobs.enqueue(item, "install", notify)
+        self.assertTrue(pause.wait(3))
+        job = jobs.jobs[0]
+        self.assertIn("50%", job["label"])
+        self.assertTrue(jobs.pause(job))
+        self.assertTrue(paused.wait(3))
+        self.assertFalse(jobs.enqueue(item, "install"))
+        self.assertTrue(jobs.resume(job))
+        self.assertTrue(finished.wait(3))
+        self.assertEqual(["demo", "demo"], runs)
+
+    def test_real_pipe_transfers_progress_pause_and_terminal_json(self):
+        import sys
+        events = []
+
+        def progress(event):
+            events.append(event)
+            progress.pause_requested.set()
+
+        progress.pause_requested = threading.Event()
+        helper = """
+import json, os, select
+assert os.read(0, 1) == b'1'
+print(json.dumps(dict(event='progress', state='downloading', percent=30)), flush=True)
+assert select.select([0], [], [], 4)[0] and os.read(0, 1) == b'p'
+print(json.dumps(dict(ok=False, state='paused')))
+"""
+        result = store.StoreController._stream_transaction([sys.executable, "-c", helper], progress)
+        self.assertEqual(0, result.returncode)
+        self.assertEqual(30, events[0]["percent"])
+        self.assertEqual("paused", __import__("json").loads(result.stdout)["state"])

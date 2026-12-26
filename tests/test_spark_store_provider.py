@@ -255,7 +255,7 @@ signature
             def __exit__(self, *_args):
                 return False
 
-        with mock.patch.object(self.core.urllib.request, "urlopen", return_value=Response()):
+        with mock.patch.object(self.core.urllib.request.OpenerDirector, "open", return_value=Response()):
             provider = self.core.SparkPublicProvider(cache_root=pathlib.Path(tempfile.mkdtemp()))
             response = provider._default_fetcher(
                 "https://cdn.d.store.deepinos.org.cn/store/Packages.xz")
@@ -538,6 +538,34 @@ signature
             self.assertIn("缓存", cached_items[0]["disabled_reason"])
             with self.assertRaises(self.core.ProviderUnavailable):
                 reader.resolve("spark-demo")
+
+    def test_fallback_requires_new_verification_and_preserves_signed_path(self):
+        packages = self._packages()
+        calls = []
+
+        def fetch(url, headers):
+            calls.append(url)
+            if url.startswith(self.core.SPARK_BASE_URL):
+                return {"status": 200, "body": "untrusted"}
+            path = url.split("/spark-store/store/")[1]
+            return {"status": 200, "body": {
+                "InRelease": self._inrelease(packages), "Packages": packages,
+                "tools/applist.json": json.dumps(self._applist()),
+            }[path]}
+
+        with tempfile.TemporaryDirectory() as directory:
+            verifier = mock.Mock(side_effect=lambda doc, _: doc == self._inrelease(packages))
+            provider = self.core.SparkPublicProvider(
+                cache_root=directory, categories=("tools",), release_verifier=verifier,
+                config_path=self._policy(directory, True))
+            provider.fetcher = fetch
+            provider.refresh_catalog()
+            self.assertEqual(2, verifier.call_count)
+            self.assertEqual(self.core.SPARK_MIRROR_URL, provider.base_url)
+            item = provider.resolve("spark-demo")
+            self.assertTrue(item["download_url"].startswith(self.core.SPARK_MIRROR_URL + "/store/tools/demo/"))
+            self.assertEqual(item["identity"]["sha256"], item["sha256"])
+            self.assertEqual(4, len(calls))
 
     def test_cache_root_symlink_is_rejected_before_reading_cached_files(self):
         with tempfile.TemporaryDirectory() as directory:

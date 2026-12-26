@@ -69,7 +69,8 @@ def metadata(raw, suite, now):
     text=raw.decode('utf-8')
     fields=dict(re.findall('^(Date|Valid-Until|Codename|Architectures|Components): (.+)$',text,re.M))
     if (fields.get('Codename')!=suite or 'amd64' not in fields.get('Architectures','').split()
-            or 'main' not in fields.get('Components','').split()):
+            or not (set(fields.get('Components','').split()) &
+                    ({'main','updates/main'} if suite=='trixie-security' else {'main'}))):
         raise ValueError('版本或架构不匹配')
     date=parsedate_to_datetime(fields['Date']).timestamp()
     if date>now+600 or (suite!='trixie' and (

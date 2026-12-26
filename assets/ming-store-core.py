@@ -126,6 +126,15 @@ SPARK_BASE_URL = "https://cdn.d.store.deepinos.org.cn"
 SPARK_MIRROR_URL = "https://mirrors.sdu.edu.cn/spark-store"
 
 
+def legacy_runtime_package(package):
+    value = str(package or "").strip().casefold()
+    bases = (
+        "spark-store", "ssinstall", "aptss", "apm", "amber-ce",
+        "bookworm-run", "trixie-run", "cn.flamescion.bookworm-compatibility-mode",
+    )
+    return any(value == base or value.startswith(base + "-") for base in bases)
+
+
 def spark_artifact_urls(url):
     """Only change the repository prefix. The signed path and digest stay fixed."""
     for origin, alternate in ((SPARK_BASE_URL, SPARK_MIRROR_URL),
@@ -1450,7 +1459,8 @@ class SparkPublicProvider(Provider):
             request_headers.update(dict(headers))
         request = urllib.request.Request(str(url), headers=request_headers, method="GET")
         try:
-            response = urllib.request.urlopen(request, timeout=self.fetch_timeout)
+            opener = urllib.request.build_opener(_CheckedRedirect(SPARK_ALLOWED_HOSTS))
+            response = opener.open(request, timeout=self.fetch_timeout)
         except urllib.error.HTTPError as exc:
             # urllib represents a conditional GET hit as an exception.
             with exc:
@@ -1831,6 +1841,7 @@ class SparkPublicProvider(Provider):
         item["resolved_architecture"] = match["architecture"]
         item["artifact_filename"] = filename
         item["download_size"] = match["size"]
+        item["sha256"] = match["sha256"]
         if install_method == "spark-wine-deb":
             item["compatibility_state"] = "toolbox_required"
             item["compatibility_reason"] = (
@@ -1839,6 +1850,12 @@ class SparkPublicProvider(Provider):
             )
             item["disabled_reason"] = "该星火 Wine 软件需要兼容声明/工具箱，不能通过普通 APT 安装。"
             item["enabled"] = False
+        elif legacy_runtime_package(package) or any(
+                legacy_runtime_package(atom.split("(", 1)[0].split(":", 1)[0])
+                for group in dependencies + pre_depends for atom in group.split("|")):
+            item["disabled_reason"] = "依赖已退役的兼容运行时，当前仅供浏览。"
+        elif not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+~ -]{0,127}\.deb", filename):
+            item["disabled_reason"] = "软件包文件名不符合安装要求。"
         else:
             item["enabled"] = True
         return item
@@ -2179,6 +2196,39 @@ class DebianAptProvider(CatalogProvider):
         if not self._items:
             self.refresh_catalog()
 
+    def preview(self, app_id):
+        """Use APT's solver in simulation mode. Never parse shell commands or URLs."""
+        target = self.resolve(app_id)["apt_target"]
+        rc, output, _ = self.runner(["apt-get", "-s", "--no-remove",
+                                     "--no-install-recommends", "install", target], timeout=12)
+        if rc or re.search(r"^Remv ", output, re.M):
+            return "目前无法在保留其他软件的情况下完成依赖检查。请检查软件源和依赖。"
+        targets = []
+        for name, version in re.findall(r"^Inst (\S+)(?: \[[^\]]+\])? \((\S+)", output, re.M):
+            if re.fullmatch(r"[a-z0-9+.-]+(?::[a-z0-9-]+)?", name) and re.fullmatch(r"[0-9A-Za-z.+:~-]+", version):
+                targets.append(name + "=" + version)
+        if not targets:
+            return "安装计划为空，请刷新安装状态。"
+        if len(targets) > 400:
+            return "需要处理 %d 个软件包，暂时无法估算空间。" % len(targets)
+        count = len(targets)
+        dependencies = [entry.split("=")[0] for entry in targets if entry != target]
+        parts = ["需处理 %d 个包" % count]
+        if dependencies:
+            parts.append("包括 " + "、".join(dependencies[:4]) + (" 等" if len(dependencies) > 4 else ""))
+        rc, metadata, _ = self.runner(["apt-cache", "show", *targets], timeout=12)
+        if not rc:
+            sizes = re.findall(r"^Size: (\d+)$", metadata, re.M)
+            installed = re.findall(r"^Installed-Size: (\d+)$", metadata, re.M)
+            if len(sizes) == count and len(installed) == count:
+                archive = sum(map(int, sizes))
+                expanded = 1024 * sum(map(int, installed))
+                parts.append("包大小 %.1f MiB，展开后约 %.1f MiB" %
+                             (archive / 1024**2, expanded / 1024**2))
+                if archive + expanded > shutil.disk_usage("/").free:
+                    parts.append("可用空间可能不足")
+        return " · ".join(parts)
+
     @staticmethod
     def _policies(output):
         """Ignore dpkg-only records, which APT reports as installed candidates."""
@@ -2204,7 +2254,7 @@ class DebianAptProvider(CatalogProvider):
 
     @staticmethod
     def _accept_candidate(item, candidate):
-        if not candidate:
+        if not candidate or not candidate.get("origins"):
             return False
         if item.get("origin") == "ming-local":
             return all(re.fullmatch(r"file:/+usr/share/ming-os/packages/*", source)
@@ -2553,13 +2603,25 @@ class TransactionJournal:
                 os.close(descriptor)
 
 
+class _CheckedRedirect(urllib.request.HTTPRedirectHandler):
+    """Check the next hop before sending an HTTP request, including 30x chains."""
+    def __init__(self, hosts):
+        self.hosts = hosts
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urlsplit(newurl)
+        if (target.scheme != "https" or not target.hostname or target.username or target.password
+                or (self.hosts and target.hostname not in self.hosts)):
+            raise DownloadRejected("下载地址被重定向到不受信任的来源。")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class SecureDownloader:
     def __init__(self, opener=None, sleeper=None, attempts=3, timeout=30,
                  chunk_size=1024 * 256, max_bytes=8 * 1024 * 1024 * 1024,
                  allowed_hosts=None, redirect_hosts=(), progress=None, reserve_bytes=0):
         self.progress = progress
         self.reserve_bytes = reserve_bytes
-        self.opener = opener or urllib.request.urlopen
         self.sleeper = sleeper or time.sleep
         self.attempts = attempts
         self.timeout = timeout
@@ -2569,6 +2631,7 @@ class SecureDownloader:
             str(host).casefold() for host in (allowed_hosts or ()) if str(host).strip()
         )
         self.redirect_hosts = self.allowed_hosts.union(host.casefold() for host in redirect_hosts)
+        self.opener = opener or urllib.request.build_opener(_CheckedRedirect(self.redirect_hosts)).open
 
     @staticmethod
     def _validate(url, expected_sha256):
@@ -2621,9 +2684,6 @@ class SecureDownloader:
                 raise DownloadRejected("下载来源主机不在受信白名单中。")
             self._validate(candidate, expected_sha256)
         expected = self._validate(url, expected_sha256)
-        source_host = urllib.parse.urlsplit(str(url)).hostname
-        if self.allowed_hosts and (not source_host or source_host.casefold() not in self.allowed_hosts):
-            raise DownloadRejected("下载来源主机不在受信白名单中。")
         destination = pathlib.Path(destination)
         partial = destination.with_suffix(destination.suffix + ".part")
         self._ensure_destination_parent(destination)

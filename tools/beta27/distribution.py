@@ -61,6 +61,7 @@ def debian(folder):
                 entry.update(download_error=type(exc).__name__)
                 print('direct mirror failed',key,type(exc).__name__,flush=True)
     (OUT/'debian.json').write_text(json.dumps(results,indent=2))
+    assert any(r.get('ran') for r in results if r['id']=='debian'), 'Debian direct download not verified'
     # Test the same list URI and native retry method used on installed systems.
     # First choice is an unavailable local directory for this test only.
     for archive,body in m.paths('auto',m.preferred(results)).items():
@@ -107,6 +108,7 @@ def spark(folder):
     items=provider.refresh_catalog()
     assert provider.cache_trusted and provider.catalog_state=='ready'
     item=provider.resolve('spark-pomodoro')
+    item['sha256']=item['identity']['sha256']
     deb=check_deb(item,folder,core.SPARK_ALLOWED_HOSTS,core.spark_artifact_urls(item['download_url'])[1:])
     proof=dict(origin=provider.base_url,verified=True,entries=len(items),filename=deb.name,sha256=item['sha256'])
     (OUT/'spark.json').write_text(json.dumps(proof,indent=2))

@@ -386,17 +386,10 @@ class StoreControl:
                     key_fingerprint=fingerprint,
                     installation_enabled=bool(document.get("installation_enabled")) and valid)
 
-    @staticmethod
-    def _legacy_package_name(package):
-        value = str(package or "").strip().casefold()
-        bases = (
-            "spark-store", "ssinstall", "aptss", "apm", "amber-ce",
-            "bookworm-run", "trixie-run", "cn.flamescion.bookworm-compatibility-mode",
-        )
-        return any(value == base or value.startswith(base + "-") for base in bases)
+    def _legacy_package_name(self, package):
+        return self.core.legacy_runtime_package(package)
 
-    @classmethod
-    def _has_legacy_spark_dependency(cls, dependency_text):
+    def _has_legacy_spark_dependency(self, dependency_text):
         lines = str(dependency_text or "").splitlines()
         has_dependency_label = any(
             re.match(r"^\s*(?:Pre-)?Depends:\s*", line, re.IGNORECASE)
@@ -429,7 +422,7 @@ class StoreControl:
                     atom = alternative.strip()
                     atom = re.sub(r"\s*\([^)]*\)", "", atom).strip()
                     atom = atom.split(":", 1)[0].strip().casefold()
-                    if cls._legacy_package_name(atom):
+                    if self._legacy_package_name(atom):
                         return True
         return False
 
@@ -800,6 +793,8 @@ class StoreControl:
                 9,
             )
         package = item["package_name"]
+        if not self.core.SAFE_PACKAGE.fullmatch(str(package)):
+            raise StoreControlError("provider_unavailable", "软件包名称无效。", 9)
         if action == "remove" and (
                 bool(item.get("protected")) or self._is_protected(package)):
             raise StoreControlError("protected_package", "该软件是系统核心组件，不能卸载。", 8)
@@ -819,6 +814,12 @@ class StoreControl:
             version = resolved.get("resolved_version") or resolved.get("version")
             if request.expected_version and request.expected_version != version:
                 raise StoreControlError("candidate_changed", "软件版本已变化，请刷新页面后重试。", 9)
+            archive_size = resolved.get("download_size")
+            installed_size = resolved.get("installed_size")
+            needed = sum(size for size in (archive_size, installed_size)
+                         if type(size) is int and size > 0)
+            if needed and min(shutil.disk_usage("/").free, shutil.disk_usage("/var").free) < needed + 64 * 1024**2:
+                raise StoreControlError("insufficient_space", "安装所需空间不足，请释放磁盘空间后重试。")
             if request.provider == "spark-public":
                 state = self._spark_install(request, item, resolved, action)
             elif request.provider in ("ming-official", "vendor-official") and not resolved.get("requires_user_artifact"):
