@@ -16,7 +16,7 @@ from ming_ime import (DARK, FUZZY, LIGHT, Settings, TRIGGERS, action, controller
 def main():
     parser = argparse.ArgumentParser()
     modes = parser.add_mutually_exclusive_group()
-    for flag in ("migrate", "repair", "status"):
+    for flag in ("migrate", "repair", "status", "sync-theme"):
         modes.add_argument("--" + flag, action="store_true")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
@@ -24,8 +24,8 @@ def main():
     try:
         if args.status:
             result = settings.status()
-        elif args.migrate or args.repair:
-            files = settings.migrate()
+        elif args.migrate or args.repair or args.sync_theme:
+            files = settings.sync_theme() if args.sync_theme else settings.migrate()
             applied = reload_settings(files)
             result = {"ok": True, "repairs": [{"ok": True, "changed": bool(files),
                       "files": files}], "login_required": not applied}
@@ -41,7 +41,7 @@ def main():
 
 CSS = b"""
 .ming-ime { --accent-bg-color: #007761; --accent-color: #007761; }
-.ming-ime .preview { padding: 14px; border-radius: 15px; background: #f8fcfa;
+.ming-ime .preview { padding: 10px 12px; border-radius: 15px; background: #f8fcfa;
   color: #183834; border: 1px solid #aecbc1; }
 .ming-ime .preview .chosen { background: #007761; color: white; }
 .ming-ime .preview.night { background: #1a302d; color: #ecf8f4; border-color: #577c72; }
@@ -80,24 +80,24 @@ def run_window(settings):
             panel = self.page("panel", "候选窗")
             typing = self.page("typing", "输入习惯")
             words = self.page("words", "词库与隐私")
-            self.preview = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, css_classes=["preview"])
-            self.group(panel).add(self.preview)
-            group = self.group(panel, "外观")
+            self.preview = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["preview"])
+            top = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            top.append(self.preview)
+            self.entry = Gtk.Entry(placeholder_text="试着输入 wangluo", height_request=40, enable_emoji_completion=False)
+            top.append(self.entry)
+            self.group(panel).add(top)
+            group = self.group(panel)
+            self.status = Adw.ActionRow(title="输入状态")
+            for name, label in [("pinyin", "拼音"), ("rime", "中州韵")]:
+                self.button(self.status, label, lambda engine=name: self.select(engine))
+            group.add(self.status)
             self.choice(group, "配色", "theme", ["system", LIGHT, DARK], ["跟随系统", "青瓷 · 浅色", "夜色 · 深色"])
             self.choice(group, "候选字号", "size", list(map(str, range(9, 25))))
             self.choice(group, "每页候选", "count", list(map(str, range(3, 11))),
                         note="" if settings.managed_rime() else "仅调整拼音。中州韵沿用你的自定义方案。")
             self.toggle(group, "竖排显示", "vertical", "适合长词、大字或窄屏")
-            self.toggle(group, "切换时显示简短提示", "hint", "在光标附近显示，切换窗口时不主动提示。")
-            group = self.group(panel, "试一试", "数字选词，空格确认，Tab 移到下一项，Esc 取消。")
-            self.entry = Gtk.Entry(placeholder_text="试着输入 wangluo", margin_top=3, margin_bottom=8,
-                                   height_request=40)
-            group.add(self.entry)
-            self.status = Adw.ActionRow(title="输入状态")
-            for name, label in [("pinyin", "拼音"), ("rime", "中州韵")]:
-                self.button(self.status, label, lambda engine=name: self.select(engine))
-            group.add(self.status)
-            group = self.group(typing, "键盘")
+            self.toggle(group, "切换时显示简短提示", "hint", "在光标附近显示，约一秒后消失")
+            group = self.group(typing, "键盘", "默认用数字选词，空格确认，Tab 移到下一项，Esc 取消。")
             self.choice(group, "中英文主切换键", "shortcut", list(TRIGGERS),
                         ["Ctrl + 空格", "Ctrl + 左 Shift", "Ctrl + 右 Shift"], "保留其他快捷键")
             self.toggle(group, "中文标点", "chinese", "拼音下可用 Ctrl + 句号切换")
@@ -119,15 +119,16 @@ def run_window(settings):
                      lambda: self.chooser(False))
             self.row(group, "清空拼音学习记录", "删除学到的词和使用频率，保留导入的扩展词库。",
                      "清空…", lambda: self.confirm("清空拼音学习记录？", "此操作不可撤销。建议先导出学习词库。", self.clear))
-            group = self.group(words, "中州韵 · Rime", "保留自定义方案和用户词典。修改方案后可在本机重新部署。")
+            group = self.group(words, "中州韵 · Rime", "默认可用 F4 切换简繁方案。修改方案后可在本机重新部署。")
             self.row(group, "方案及词典目录", "使用中州韵的原生文件格式。", "打开目录", self.open_rime)
             self.row(group, "重新部署", "首次部署可能需要一些时间。", "部署",
                      lambda: (action("rime/deploy"), self.toast("已请求中州韵重新部署。")))
             group = self.group(words, "隐私")
             self.privacy = self.row(group, "离线拼音和密码框保护", "", "启用保护", self.protect)
-            self.refresh()
             self.style = Adw.StyleManager.get_default()
-            self.style.connect("notify::dark", lambda *_: self.render())
+            self.refresh()
+            signal = self.style.connect("notify::dark", lambda *_: self.render())
+            self.connect("unrealize", lambda *_: self.style.disconnect(signal))
             self.render()
             self.connect("notify::is-active", lambda *_: self.refresh() if self.is_active() else None)
 
@@ -204,7 +205,8 @@ def run_window(settings):
             size = int(state["size"]) if state["size"].isdigit() else 13
             count = int(state["count"]) if state["count"].isdigit() else 5
             for i, word in enumerate("网络 网罗 王洛 网 往 王 望 忘 旺 汪".split()[:count]):
-                text = Gtk.Label(xalign=0, css_classes=["word", "chosen"] if not i else ["word"])
+                text = Gtk.Label(xalign=0, valign=Gtk.Align.CENTER,
+                                 css_classes=["word", "chosen"] if not i else ["word"])
                 text.set_markup(f'<span size="{max(9, min(24, size)) * 1024}"><small>{(i + 1) % 10}.</small> {word}</span>')
                 line.append(text)
 
@@ -218,6 +220,8 @@ def run_window(settings):
             return name
 
         def refresh(self):
+            scheme = {"dark": Adw.ColorScheme.FORCE_DARK, "light": Adw.ColorScheme.FORCE_LIGHT}
+            self.style.set_color_scheme(scheme.get(settings.native_theme(), Adw.ColorScheme.DEFAULT))
             self.show_engine()
             self.privacy.set_subtitle("云拼音已关闭。应用标记的密码框由键盘直接输入，不显示预编辑内容。"
                                       if settings.private() else "当前配置允许云拼音或密码框输入法。可一键关闭。")

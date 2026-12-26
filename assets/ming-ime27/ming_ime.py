@@ -1,4 +1,5 @@
 """Fcitx 5 settings for Ming OS 27. No keyboard hooks, background loop or network."""
+import json
 import math
 import os
 from pathlib import Path
@@ -74,7 +75,10 @@ TRIGGERS = ("Control+space", "Control+Shift_L", "Control+Shift_R")
 
 
 def rime_patch(count):
-    return f'# Ming OS 27\npatch:\n  "menu/page_size": {count}\n'
+    # Swap only the two Luna entries in Debian 13's prelude; keep all other schemas.
+    return (f'# Ming OS 27\npatch:\n  "menu/page_size": {count}\n'
+            '  "schema_list/@0/schema": luna_pinyin_simp\n'
+            '  "schema_list/@1/schema": luna_pinyin\n')
 
 
 def fields(text):
@@ -188,6 +192,33 @@ class Settings:
     def path(self, name):
         return (self.data if name == RIME else self.config) / name
 
+    def native_theme(self):
+        try:
+            prefs = json.loads(read(self.config.parent / "ming/settings.json"))
+            appearance = prefs.get("appearance", {})
+            name = prefs.get("appearance.theme", appearance.get("theme"))
+            if name in ("light", "dark"):
+                return name
+            if prefs.get("appearance.dark", appearance.get("dark")) is True:
+                return "dark"
+        except (ValueError, OSError, AttributeError):
+            pass
+        return "system"
+
+    @staticmethod
+    def follows_system(ui):
+        return (ui.get(("", "UseDarkTheme")) == "True" and
+                ui.get(("", "Theme")) in (LIGHT, DARK) and
+                ui.get(("", "DarkTheme")) in (LIGHT, DARK))
+
+    def sync_theme(self):
+        path = self.path(UI)
+        if path.is_symlink() or path.parent.is_symlink() or self.config.is_symlink():
+            return []
+        if self.follows_system(values(read(path))):
+            return self.apply({"theme": "system"})
+        return []
+
     def migrate(self):
         changed = []
         legacy = {UI: LEGACY_UI, "config": "[Behavior]\nDefaultPageSize=7\n"}
@@ -197,10 +228,11 @@ class Settings:
             seeds[RIME] = rime_patch(5)
         for name, content in seeds.items():
             path = self.path(name)
-            if path.is_symlink() or path.parent.is_symlink():
+            if (path.is_symlink() or path.parent.is_symlink() or
+                    (self.data if name == RIME else self.config).is_symlink()):
                 continue
             if path.exists():
-                # Upgrade only the exact pair emitted by the old Ming repair tool.
+                # Upgrade only exact templates emitted by the old Ming repair tool.
                 if name not in legacy or path.read_bytes() != legacy[name].encode():
                     continue
                 backup = path.with_name(path.name + ".ming27.bak")
@@ -214,13 +246,16 @@ class Settings:
                 except FileExistsError:
                     continue
             changed.append(name)
+        for name in self.sync_theme():
+            if name not in changed:
+                changed.append(name)
         return changed
 
     def options(self):
         ui, config, py, punct = (values(read(self.path(name))) for name in (UI, "config", PINYIN, PUNCT))
         theme = ui.get(("", "Theme"), "default")
-        if theme == LIGHT and ui.get(("", "UseDarkTheme")) == "True":
-            theme = "system" if ui.get(("", "DarkTheme")) == DARK else "custom"
+        if ui.get(("", "UseDarkTheme")) == "True":
+            theme = "system" if self.follows_system(ui) else "custom"
         font = ui.get(("", "Font"), "Sans 10")
         size = font.rsplit(" ", 1)[-1]
         result = {
@@ -248,8 +283,11 @@ class Settings:
             theme = changes["theme"]
             if theme not in (LIGHT, DARK, "system"):
                 raise ValueError("请选择铭言主题。")
-            put(UI, "Theme", DARK if theme == DARK else LIGHT)
-            put(UI, "DarkTheme", DARK)
+            # Native Ming stores explicit overrides in settings.json. When auto,
+            # let Fcitx track the desktop portal without another resident process.
+            native = self.native_theme() if theme == "system" else "system"
+            put(UI, "Theme", DARK if theme == DARK or native == "dark" else LIGHT)
+            put(UI, "DarkTheme", LIGHT if native == "light" else DARK)
             put(UI, "UseDarkTheme", theme == "system")
         if "size" in changes:
             size = int(changes["size"])

@@ -10,6 +10,7 @@ trap 'rm -r -- "$work"' EXIT
 export HOME="$work/home" XDG_RUNTIME_DIR="$work/runtime" ROOT="$work/root"
 mkdir -m700 "$HOME" "$XDG_RUNTIME_DIR" "$ROOT"
 unset DISPLAY DBUS_SESSION_BUS_ADDRESS WAYLAND_DISPLAY XAUTHORITY XDG_SESSION_TYPE
+unset FCITX_CONFIG_HOME FCITX_DATA_HOME FCITX_CONFIG_DIRS FCITX_ADDON_DIRS
 export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
 export XDG_STATE_HOME="$HOME/.local/state" XDG_CACHE_HOME="$HOME/.cache"
 export XDG_DATA_DIRS="$ROOT/usr/share:/usr/local/share:/usr/share"
@@ -44,6 +45,13 @@ scrot "$PROOF/preferences.png"
 # A second process must reuse the preferences window.
 ming-ime
 test "$(xdotool search --onlyvisible --name '铭言输入法' | wc -l)" -eq 1
+xdotool mousemove --window "$id" 300 78 click 1
+sleep .4
+scrot "$PROOF/typing.png"
+xdotool mousemove --window "$id" 445 78 click 1
+sleep .4
+scrot "$PROOF/privacy.png"
+kill "$prefs"
 export PYTHONPATH="$ROOT/usr/local/lib/ming-os"
 cat > probe.py <<'PY'
 import gi
@@ -60,6 +68,7 @@ box.append(text)
 box.append(password)
 # Compare synthetic input in memory, never persist password contents.
 text.connect('changed', lambda entry: Path('converted').touch() if entry.get_text() == '网络' else None)
+text.connect('changed', lambda entry: Path('simplified').touch() if entry.get_text() == '网络网络' else None)
 password.connect('changed', lambda entry: Path('passed').touch() if entry.get_text() == 'wangluo' else None)
 w.present()
 text.grab_focus()
@@ -71,6 +80,11 @@ wid=$(timeout 10s xdotool search --sync --onlyvisible --name IME27-Probe | head 
 xdotool windowmove "$wid" 134 150 windowfocus --sync "$wid"
 sleep .5
 fcitx5-remote -c
+# There is no window manager. Trigger a fresh GTK caret rectangle after xdotool moved the window.
+xdotool type x
+sleep .2
+xdotool key BackSpace
+sleep .2
 xdotool key ctrl+space
 sleep .15
 scrot "$PROOF/switch.png"
@@ -87,7 +101,10 @@ from pathlib import Path
 s = Settings.current()
 assert s.private()
 assert s.options()["count"] == "5"
-assert reload_settings(s.apply({"vertical": True, "theme": DARK, "size": 15}))
+Path(".config/ming").mkdir(parents=True, exist_ok=True)
+Path(".config/ming/settings.json").write_text('{"appearance":{"theme":"dark"}}')
+assert reload_settings(s.sync_theme())
+assert reload_settings(s.apply({"vertical": True, "size": 15}))
 def config(addon):
     return controller("GetConfig", "(s)", "fcitx://config/addon/" + addon)[0]
 assert config("classicui")["Theme"] == DARK
@@ -112,7 +129,9 @@ sleep 1
 xdotool type --delay 80 wangluo
 sleep .4
 scrot "$PROOF/rime.png"
-xdotool key Escape
+xdotool key space
+sleep .3
+test -f simplified
 fcitx5-remote -s pinyin
 xdotool key Tab
 sleep .3
@@ -120,6 +139,6 @@ xdotool type --delay 50 wangluo
 sleep .3
 test -f passed
 ming-ime --status >"$PROOF/status.json"
-kill "$probe" "$prefs"
-echo 'PASS GTK4 Pinyin conversion, password fallback, live theme reload, Rime selection and local dict import' | tee "$PROOF/passed.txt"
+kill "$probe"
+echo 'PASS GTK4 Pinyin and Rime simplified conversion, password fallback, live theme reload and local dict import' | tee "$PROOF/passed.txt"
 SESSION
