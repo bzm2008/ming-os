@@ -1,0 +1,274 @@
+"""Real watcher → Dock → update center → Polkit → offline package readback.
+
+Only for a new, disk-only vm27 CI installation. No guest command channel.
+"""
+import csv
+import io
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+
+from PIL import Image, ImageChops
+
+from run import normal_power, signin
+from update_fixture import identity, inspect, prepare, require
+
+
+def color(im, box, rgb, tolerance=2):
+    """Return the bounding box and pixel count of a known GTK paint color."""
+    delta = ImageChops.difference(im.crop(box).convert('RGB'), Image.new(
+        'RGB', (box[2]-box[0], box[3]-box[1]), rgb))
+    r, g, b = delta.split()
+    mask = ImageChops.lighter(r, ImageChops.lighter(g, b)).point(
+        lambda c: 255 if c <= tolerance else 0)
+    bounds = mask.getbbox()
+    if not bounds:
+        return (0, 0, 0, 0), 0
+    return tuple(v+box[i % 2] for i, v in enumerate(bounds)), mask.histogram()[255]
+
+
+def center(box):
+    return (box[0]+box[2])//2, (box[1]+box[3])//2
+
+
+def ocr(im, box, lang='chi_sim+eng', mode=6, scale=3, tsv=False):
+    crop = im.crop(box)
+    buf = io.BytesIO()
+    crop.resize((crop.width*scale, crop.height*scale)).save(buf, format='PNG')
+    args = ['tesseract', 'stdin', 'stdout', '-l', lang, '--psm', str(mode)]
+    if tsv:
+        args.append('tsv')
+    result = subprocess.check_output(args, input=buf.getvalue(), timeout=15, stderr=subprocess.DEVNULL)
+    return result.decode() if tsv else re.sub(r'\s+', '', result.decode())
+
+
+def badge(im):
+    require(im.size == (1280, 800), 'unexpected update desktop geometry')
+    bounds, n = color(im, (1110, 720, 1230, 755), (0, 125, 101))
+    if n < 10:
+        return None
+    require(55 <= n <= 240 and 10 <= bounds[2]-bounds[0] <= 22
+            and 10 <= bounds[3]-bounds[1] <= 19, 'unexpected Dock badge')
+    x, y = center(bounds)
+    return x-8, y+10
+
+
+def wait_badge(vm, present):
+    # watch() has boot delay 120–139 s plus a bounded 180 s system check.
+    deadline = time.monotonic()+(365 if present else 40)
+    name = 'update-badge' if present else 'update-cleared'
+    while time.monotonic() < deadline:
+        time.sleep(4 if present else 1)
+        with Image.open(vm.capture(name)) as im:
+            pos = badge(im)
+            if bool(pos) == present:
+                return pos
+    raise RuntimeError('timed out at '+name)
+
+
+def open_center(vm, point):
+    vm.click(*point)
+    time.sleep(1.2)
+    with Image.open(vm.capture('update-popover')) as im:
+        bounds, n = color(im, (1030, 500, 1280, 711), (12, 121, 98))
+        require(5400 < n < 9100 and 100 <= bounds[2]-bounds[0] <= 140, 'missing Dock open action')
+        label = ocr(im, (930, bounds[1]-136, 1279, bounds[3]+5), mode=11)
+        require(re.search('文件校验|应用可更新|打开更新中心|稍后提醒', label), 'unexpected Dock popover')
+    # The other button hides this badge for four hours. Preserve it so the
+    # disappearance below can be attributed to the upgrade, never a snooze.
+    vm.click(*center(bounds))
+    vm.wait('update-center', '更新记录|应用索引|系统详情|文件校验|尚无完整检查', 30, 1)
+    time.sleep(1)
+    with Image.open(vm.capture('update-center')) as im:
+        primary, n = color(im, (580, 55, 1080, 235), (8, 112, 85))
+        require(1700 <= n <= 3500 and 75 <= primary[2]-primary[0] <= 100,
+                'missing update center header action')
+        x, y = center(primary)
+        # Anchor the row relative to the window, which can open off-center.
+        row, n = color(im, (x-48, y+222, x+58, y+310), (232, 236, 235), tolerance=0)
+        require(1200 <= n <= 2300 and 49 <= row[2]-row[0] <= 63
+                and 33 <= row[3]-row[1] <= 45, 'missing single update action')
+        _, cy = center(row)
+        crop = (x-655, cy-29, x-344, cy+30)
+        details = ocr(im, crop)
+        versions = ocr(im, (x-651, cy+1, x-370, cy+27), 'eng', 7, 4)
+        require('文件校验' in details and re.search(r'0[.,]1[.,]0', details+versions)
+                and re.search(r'[lIi1]ab[1lIi]', details+versions, re.I),
+                'missing checksum app or lab candidate in the row')
+    vm.click(*center(row))
+    return x-715, y-103
+
+
+def confirmation(vm, origin):
+    # Adw.MessageDialog can be placed over the transitory parent or centered
+    # on the monitor. Locate the actual response label, not the default cancel.
+    vm.wait('update-confirm', '授权并更新|仅下载|选中的应用|保存工作|下载量约', 25, 1)
+    time.sleep(.6)
+    with Image.open(vm.capture('update-confirm')) as im:
+        for cx, cy in ((origin[0]+400, origin[1]+341), (640, 400)):
+            rect = (max(0, cx-280), max(0, cy-195), min(1280, cx+280), cy+205)
+            for mode in (11, 6):
+                raw = ocr(im, rect, 'chi_sim', mode, 2, True)
+                lines = {}
+                for r in csv.DictReader(io.StringIO(raw), delimiter='\t', quoting=csv.QUOTE_NONE):
+                    if r.get('text'):
+                        lines.setdefault((r['block_num'], r['par_num'], r['line_num']), []).append(r)
+                for line in lines.values():
+                    chars = [(char, r) for r in line for char in r['text'] if not char.isspace()]
+                    title = ''.join(c for c, _ in chars)
+                    match = re.search('授权并更新|授权并更|权并更新', title)
+                    if match:
+                        words = [r for _, r in chars[match.start():match.end()]]
+                        left = min(int(w['left']) for w in words)
+                        right = max(int(w['left'])+int(w['width']) for w in words)
+                        x = rect[0]+(left+right)//4
+                        y = rect[1]+(int(words[0]['top'])+int(words[0]['height'])//2)//2
+                        if 14 <= right-left <= 380 and y > cy-15:
+                            vm.click(x, y)
+                            return
+    raise RuntimeError('could not locate authorization response')
+
+
+def auth_bar(im):
+    bounds, n = color(im, (120, 232, 1160, 233), (46, 52, 64), tolerance=0)
+    if n > 400 and abs(center(bounds)[0]-640) <= 4:
+        return bounds
+    return None
+
+
+def authenticate(vm, secret):
+    # Do not type until the empty, centered lxpolkit dialog has the expected
+    # guest identity and pkexec command. This helper uses the generic policy.
+    vm.wait('update-auth', '需要授权|认证以|超级用户|身份[：:]|密码[：:]|Authentication|Password', 40, 1)
+    time.sleep(.8)
+    with Image.open(vm.capture('update-auth')) as im:
+        bar = auth_bar(im)
+        require(im.size == (1280, 800) and bar, 'missing lxpolkit title bar')
+        left, _, right, _ = bar
+        user = ocr(im, (left+65, 310, left+235, 343), 'eng', 7, 4)
+        command = ocr(im, (left+10, 277, right-10, 307), 'eng', 7, 3)
+        if 'mingtester' not in user.lower() or 'ming-app-update' not in command.lower():
+            context = ocr(im, (left+4, 274, right-4, 345))
+            user += context
+            command += context
+        require('mingtester' in user.lower() and 'ming-app-update' in command.lower()
+                and 'ming-checksum' in command.lower() and 'upgrade' in command.lower(),
+                'unexpected account or authorization request')
+        _, white = color(im, (600, 355, 680, 375), (255, 255, 255))
+        require(white > 1480, 'password field not empty')
+    vm.click(644, 365)
+    for char in secret:
+        vm.key(char)
+    vm.click(right-51, 441)
+
+
+def completed(vm, origin):
+    # While the prompt could be filled, do not export any full-screen frames.
+    # Inspect title bar pixels and read only the result banner at the top.
+    ox, oy = origin
+    deadline = time.monotonic()+105
+    frame = vm.work/'update-result.ppm'
+    while time.monotonic() < deadline:
+        time.sleep(1.25)
+        vm.call('screendump', filename=str(frame))
+        with Image.open(frame) as im:
+            if auth_bar(im):
+                continue
+            rect = (ox+4, oy+45, ox+795, oy+87)
+            text = ocr(im, rect, 'chi_sim', 7, 2)
+            im.crop(rect).save(vm.out/'update-banner.png')
+            if re.search('已核对|个应用版本', text):
+                im.save(vm.out/'update-result.png')
+                return
+            if re.search('未完成|未能|无法核实|未授权|版本已变化', text):
+                raise RuntimeError('update center reported a failed transaction')
+    raise RuntimeError('no verified version readback banner')
+
+
+def exercise(vm, secret):
+    identity(vm)
+    require(vm.size == (1280, 800) and vm.update_check and not vm.online_check
+            and vm.proc.args[vm.proc.args.index('-nic')+1] == 'none', 'unexpected initial guest')
+    stages = []
+    started = time.monotonic()
+    def stage(name):
+        print('Update GUI', name, flush=True)
+        stages.append(dict(stage=name, seconds=round(time.monotonic()-started, 2)))
+        (vm.out/'update-stages.json').write_text(json.dumps(stages, indent=2))
+
+    stage('first-shutdown')
+    out = vm.out
+    vm.out = out/'before-update'
+    vm.out.mkdir()
+    try:
+        normal_power(vm, 'shutdown')
+    finally:
+        vm.out = out
+    stage('local-signed-fixture')
+    before = prepare(vm)
+    (out/'update-fixture.json').write_text(json.dumps(before, indent=2))
+    stage('isolated-boot')
+    vm.boot('update-check')
+    args = vm.proc.args
+    require(args[args.index('-nic')+1] == 'user,restrict=yes,model=virtio-net-pci,ipv6=off'
+            and args[args.index('-smbios')+1] == 'type=1,manufacturer=QEMU,product=MingQAUpdate'
+            and '-cdrom' not in args, 'unexpected update VM configuration')
+    stage('index')
+    deadline = time.monotonic()+105
+    while time.monotonic() < deadline:
+        vm.alive()
+        marker = re.search(rb'MING_QA_UPDATE:(ready|identity|index|candidate)',
+                           (vm.work/'update-check.serial').read_bytes())
+        if marker:
+            stage('index-'+marker[1].decode())
+            require(marker[1] == b'ready', 'signed local APT source unavailable')
+            break
+        time.sleep(1)
+    else:
+        vm.capture('update-boot-timeout')
+        raise RuntimeError('missing QA service completion marker')
+    stage('second-login')
+    with tempfile.TemporaryDirectory(dir=vm.work) as temp:
+        vm.out = Path(temp)
+        try:
+            signin(vm, secret, False)
+        finally:
+            vm.out = out
+        for name in ('greeter-again.png', 'desktop-again.png'):
+            shutil.copyfile(Path(temp)/name, out/name)
+    stage('watcher')
+    with Image.open(out/'desktop-again.png') as im:
+        require(not badge(im), 'badge predates the automatic check')
+    point = wait_badge(vm, True)
+    elapsed = round(time.monotonic()-started-stages[-1]['seconds'], 2)
+    stage('dock-and-center')
+    origin = open_center(vm, point)
+    stage('confirmation')
+    confirmation(vm, origin)
+    stage('polkit')
+    authenticate(vm, secret)
+    stage('version-readback')
+    completed(vm, origin)
+    stage('history')
+    vm.click(origin[0]+50, origin[1]+23)
+    vm.wait('update-history', '应用已更新|核对版本|本机最近|各保留|检查与操作', 20, 1)
+    vm.key('esc')
+    time.sleep(1)
+    vm.key('alt+f4')
+    time.sleep(1.5)
+    stage('badge-cleared')
+    vm.wait('update-desktop', '我的存储|应用商店|若蘅浏览器|铭荼', 20, 1)
+    wait_badge(vm, False)
+    stage('final-shutdown')
+    normal_power(vm, 'shutdown')
+    stage('offline-readback')
+    after = inspect(vm, before)
+    proof = dict(before=before, after=after, watcher_seconds=elapsed, badge_cleared=True,
+                 authorization='lxpolkit', source='signed-local-file', snooze_exercised=False)
+    (out/'update-proof.json').write_text(json.dumps(proof, indent=2))
+    stage('passed')
+    (out/'passed.txt').write_text('watcher, Dock, center, Polkit, upgrade, badge cleared, offline readback\n')

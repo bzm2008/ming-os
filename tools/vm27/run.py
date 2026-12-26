@@ -52,12 +52,17 @@ class VM:
             raise RuntimeError('VM is already running')
         self.monitor.unlink(missing_ok=True)
         net = getattr(self,'online_check',False) and name == 'installed' and iso is None
+        update = getattr(self,'update_check',False) and name=='update-check' and iso is None
         nic = 'user,model=virtio-net-pci,ipv6=off' if net else 'none'
+        if update:
+            nic = 'user,restrict=yes,model=virtio-net-pci,ipv6=off'
         args = ['qemu-system-x86_64','-machine','q35,accel=kvm','-cpu','host','-m',str(self.memory),
                 '-smp','4','-vga','std','-display','none','-nic',nic,'-no-reboot',
                 '-device','qemu-xhci','-device','usb-tablet','-qmp',f'unix:{self.monitor},server=on,wait=off',
                 '-drive',f'file={self.disk},if=virtio,format=qcow2',
                 '-serial',f'file:{self.work}/{name}.serial',*self.flags]
+        if update:
+            args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQAUpdate'])
         if name == 'restarted' and getattr(self,'metrics',False):
             args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingLabBeta'])
         if iso:
@@ -81,7 +86,7 @@ class VM:
         if sorted(d['drv'] for d in disks)!= (['qcow2','raw'] if iso else ['qcow2']):
             raise RuntimeError('unexpected virtual media')
         (self.out/f'{name}-media.json').write_text(json.dumps({
-            'phase':name,'firmware':self.firmware,'memory_mib':self.memory,'network':'user-nat' if net else 'none',
+            'phase':name,'firmware':self.firmware,'memory_mib':self.memory,'network':'restricted' if update else ('user-nat' if net else 'none'),
             'drives':[{'name':Path(d['file']).name,'type':d['drv'],'readonly':d['ro']} for d in disks]},indent=2))
 
     def alive(self):
@@ -337,6 +342,10 @@ def cold_boot(vm,secret,cycles):
     vm.sock.close()
     vm.boot('installed')
     signin(vm,secret,True)
+    if vm.update_check:
+        from update_gui import exercise as application_update
+        application_update(vm,secret)
+        return
     if vm.online_check:
         from network_store import exercise as install_from_store
         install_from_store(vm,secret)
@@ -464,6 +473,7 @@ def main():
     specialized=ap.add_mutually_exclusive_group()
     specialized.add_argument('--usb-check', action='store_true')
     specialized.add_argument('--online-check', action='store_true')
+    specialized.add_argument('--update-check', action='store_true')
     args=ap.parse_args()
     iso=verified_iso(args.media.resolve())
     out=args.out.resolve()
@@ -471,6 +481,7 @@ def main():
     shutil.copyfile(iso.parent/'build.json',out/'build.json')
     with tempfile.TemporaryDirectory(prefix='ming27-',dir='/tmp') as tmp:
         vm=VM(Path(tmp),out,args.firmware,args.memory)
+        vm.update_check = args.update_check
         vm.online_check = args.online_check
         vm.usb_check = args.usb_check
         vm.metrics = args.metrics

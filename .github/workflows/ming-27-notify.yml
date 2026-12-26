@@ -1,0 +1,51 @@
+name: Ming 27 application notification VM
+on:
+  push:
+    branches: [codex/ming-os-27-dev]
+    paths: ['tools/vm27/update-candidate']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  notify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 27
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch and authenticate the exact ISO
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r run sha digest < tools/vm27/update-candidate
+          [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" \
+            '.head_sha==$sha and .head_branch=="codex/ming-os-27-dev" and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e \
+            'any(.jobs[]; .name=="image" and .conclusion=="success")'
+          gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/media"
+          jq -e --arg hash "$digest" '.iso_sha256==$hash' "$RUNNER_TEMP/media/build.json"
+          echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"
+      - name: Observe the automatic badge and update one app via a signed local lab source
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -yqq install --no-install-recommends qemu-system-x86 qemu-utils fdisk e2fsprogs \
+            python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng python3-guestfs \
+            apt-utils gnupg dpkg
+          if ! compgen -G "/boot/vmlinuz-*" >/dev/null; then
+            sudo apt-get install -yqq --no-install-recommends linux-image-virtual
+          fi
+          sudo env GITHUB_ACTIONS=true CANDIDATE_SHA="$CANDIDATE_SHA" LIBGUESTFS_BACKEND=direct \
+            /usr/bin/python3 tools/vm27/run.py "$RUNNER_TEMP/media" "$RUNNER_TEMP/frames" bios --update-check
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-application-vm
+          path: |
+            ${{ runner.temp }}/frames/*.json
+            ${{ runner.temp }}/frames/update*.png
+            ${{ runner.temp }}/frames/desktop-again.png
+            ${{ runner.temp }}/frames/before-update/*.json
+            ${{ runner.temp }}/frames/passed.txt
+          retention-days: 7
