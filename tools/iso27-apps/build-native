@@ -27,6 +27,7 @@ for app in "${apps[@]}"; do
         ming-calculator)
             install -Dm644 apps/ming-calculator/ming-calculator.svg "$tree/usr/share/icons/hicolor/scalable/apps/ming-calculator.svg" ;;
         ming-recorder)
+            install -Dm644 apps/ming-recorder/ming-recorder.svg "$tree/usr/share/icons/hicolor/scalable/apps/ming-recorder.svg"
             install -d "$lib/lib"
             install -m644 apps/ming-recorder/lib/*.py "$lib/lib/"
             deps+=', python3-gi-cairo, python3-mlt, libmlt-data, ffmpeg, scrot, gir1.2-gstreamer-1.0, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, pulseaudio-utils' ;;

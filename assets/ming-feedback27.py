@@ -333,7 +333,7 @@ def build_window(application, issue="manual", drafts=None, transport=None):
     title = box()
     title.set_margin_top(9)
     title.append(label("当时发生了什么？", "section-title", hexpand=True))
-    title.append(label("仅保存在本机", "soft"))
+    title.append(label("备注仅保存在本机", "soft"))
     left.append(title)
     editor = box(True, 4)
     editor.add_css_class("editor")
@@ -377,7 +377,7 @@ def build_window(application, issue="manual", drafts=None, transport=None):
     footer.append(label("确认后只发送预览中的结构化信息。备注不会发送。" if enabled else
                         "当前仅在本机保存，不会自动上传。", "soft", wrap=True, hexpand=True))
     save = button("保存到本机", css="secondary")
-    send = button("确认发送" if enabled else "发送未启用", "mail-send-symbolic", "primary")
+    send = button("预览并发送" if enabled else "发送未启用", "mail-send-symbolic", "primary")
     send.set_sensitive(enabled)
     footer.append(save)
     footer.append(send)

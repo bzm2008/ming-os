@@ -191,14 +191,14 @@ class FeedbackGtk(unittest.TestCase):
             self.addCleanup(window.destroy)
             window.present()
             wait(lambda: window.get_mapped())
-            locate("确认发送").emit("clicked")
+            locate("预览并发送").emit("clicked")
             click_dialog_button("取消")
             self.assertEqual([], sent)
-            locate("确认发送").emit("clicked")
+            locate("预览并发送").emit("clicked")
             click_dialog_button("发送报告")
             wait(lambda: any(record.receipt == RECEIPT for record in store.history()))
             self.assertEqual(1, len(sent))
-            self.assertFalse(locate("确认发送").get_sensitive())
+            self.assertFalse(locate("预览并发送").get_sensitive())
             network.assert_not_called()
 
 
