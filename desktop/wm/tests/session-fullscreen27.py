@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Verify the installed session, desktop launcher and Ruoheng start page.
+
+Run as the disposable non-root Debian desktop CI account, after stage-desktop27
+and installation of Firefox ESR, the bundled policy, homepage and desktop entry:
+MING_DISPOSABLE_X11=1 MING_UI_EVIDENCE_DIR=/tmp/evidence python3 -B desktop/wm/tests/session-fullscreen27.py
+"""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+SIZE = (1280, 800)
+BARS = {"Ming 开始", "Ming dock", "Ming 状态"}
+
+
+def exercise():
+    from PIL import Image, ImageChops, ImageStat
+    from Xlib import X, display, error
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "shell"))
+    from ming_shell import x11, window_preview
+
+    evidence = Path(os.environ["MING_UI_EVIDENCE_DIR"]) / "session-fullscreen"
+    evidence.mkdir(exist_ok=True, parents=True)
+    d = display.Display()
+    root = d.screen().root
+    atom = d.intern_atom
+    fullscreen = atom("_NET_WM_STATE_FULLSCREEN")
+    lib = x11._load_xlib()
+    preview = window_preview.WindowPreview(lib, lib.XOpenDisplay(None))
+    results = {}
+    browser = None
+
+    def prop(w, name):
+        p = w.get_full_property(atom(name), X.AnyPropertyType)
+        return list(p.value) if p else []
+
+    def title(w):
+        return bytes(prop(w, "_NET_WM_NAME")).decode("utf-8", "replace")
+
+    def rect(w):
+        g = w.get_geometry()
+        p = root.translate_coords(w, 0, 0)
+        return p.x, p.y, g.width, g.height
+
+    def describe(w):
+        g = w.get_geometry()
+        a = w.get_attributes()
+        return dict(xid=w.id, parent=w.query_tree().parent.id, rect=rect(w), offset=[g.x, g.y],
+                    depth=g.depth, visual=a.visual, mapped=a.map_state, override=bool(a.override_redirect),
+                    wm_class=w.get_wm_class(), type=[d.get_atom_name(t) for t in prop(w, "_NET_WM_WINDOW_TYPE")],
+                    state=[d.get_atom_name(t) for t in prop(w, "_NET_WM_STATE")],
+                    extents=prop(w, "_NET_FRAME_EXTENTS"))
+
+    def visible():
+        for w in root.query_tree().children:
+            try:
+                if w.get_attributes().map_state == X.IsViewable:
+                    yield w
+            except error.BadWindow:
+                continue
+
+    def surfaces():
+        names = set()
+        for w in visible():
+            try:
+                names.add(title(w))
+            except error.BadWindow:
+                pass
+        return names
+
+    def find_browser():
+        for xid in prop(root, "_NET_CLIENT_LIST"):
+            try:
+                w = d.create_resource_object("window", xid)
+                if ("firefox" in " ".join(w.get_wm_class() or ()).lower() and
+                        "若蘅" in title(w) and "起始页" in title(w)):
+                    return w
+            except error.BadWindow:
+                continue
+
+    def screen():
+        raw = root.get_image(0, 0, *SIZE, X.ZPixmap, 0xffffffff)
+        return Image.frombytes("RGB", SIZE, raw.data, "raw", "BGRX")
+
+    def painted(im):
+        # Same formerly uncovered wallpaper/Dock regions as vm27/interaction_gui.
+        return im.size == SIZE and all(min(ImageStat.Stat(im.crop(box)).mean) > 205 for box in (
+            (5, 744, 29, 795), (1241, 744, 1265, 795), (380, 784, 900, 799)))
+
+    def snapshot(name):
+        image = screen()
+        image.save(evidence / f"{name}.png")
+        focus = d.get_input_focus().focus
+        row = results[name] = dict(active=prop(root, "_NET_ACTIVE_WINDOW"),
+                                   focus=getattr(focus, "id", focus),
+                                   stacking=prop(root, "_NET_CLIENT_LIST_STACKING"),
+                                   workarea=prop(root, "_NET_WORKAREA")[:4],
+                                   bars=sorted(surfaces() & BARS), painted=painted(image),
+                                   visible_bottom_to_top=[])
+        for w in visible():
+            try:
+                row["visible_bottom_to_top"].append(describe(w))
+            except (error.BadWindow, error.BadDrawable):
+                pass
+        if browser:
+            row["browser"] = describe(browser)
+            row["normal_hints"] = prop(browser, "WM_NORMAL_HINTS")
+            row["transient_for"] = prop(browser, "WM_TRANSIENT_FOR")
+            parent = browser.query_tree().parent
+            top = browser if parent.id == root.id else parent
+            row["top"] = describe(top)
+            if top.get_attributes().map_state == X.IsViewable:
+                capture = preview.read(top.id, SIZE)
+                if capture:
+                    width, height, pixels = capture
+                    frame = Image.frombytes("RGB", (width, height), pixels)
+                    frame.save(evidence / f"{name}-pixmap.png")
+                    row["pixmap_painted"] = painted(frame)
+                    if frame.size == image.size:
+                        delta = ImageChops.difference(image, frame).crop((50, 140, 1230, 660))
+                        row["content_difference"] = round(sum(ImageStat.Stat(delta).mean) / 3, 3)
+        (evidence / "observations.json").write_text(json.dumps(results, indent=2, ensure_ascii=False))
+        print(name, {k: v for k, v in row.items() if k != "visible_bottom_to_top"}, flush=True)
+        return image
+
+    def wait(name, condition, timeout=10):
+        until = time.monotonic() + timeout
+        while session.poll() is None and time.monotonic() < until:
+            if condition():
+                return
+            time.sleep(.2)
+        snapshot(name + "-timeout")
+        raise AssertionError(f"{name}, session={session.poll()}")
+
+    def xdo(*args):
+        subprocess.run(["xdotool", *args], check=True, timeout=4)
+
+    def full():
+        return (prop(root, "_NET_ACTIVE_WINDOW") == [browser.id] and
+                fullscreen in prop(browser, "_NET_WM_STATE") and rect(browser) == (0, 0, *SIZE)
+                and not BARS.intersection(surfaces()) and painted(screen()))
+
+    session = subprocess.Popen(["ming-session"])
+    try:
+        runtime = Path(os.environ["XDG_RUNTIME_DIR"]) / "ming"
+        wait("desktop", lambda: (runtime / "session.sock").is_socket()
+             and (runtime / "shell.sock").is_socket() and BARS | {"Ming 桌面"} <= surfaces(), 50)
+        time.sleep(2)
+        snapshot("desktop")
+        xdo("mousemove", "74", "170", "click", "1")
+        xdo("mousemove", "211", "747")
+        wait("ruoheng", find_browser, 55)
+        time.sleep(2)
+        browser = find_browser()
+        assert browser and prop(root, "_NET_ACTIVE_WINDOW") == [browser.id]
+        normal = rect(browser)
+        snapshot("windowed")
+        assert normal != (0, 0, *SIZE)
+        xdo("key", "F11")
+        time.sleep(1.5)
+        snapshot("after-f11")
+        wait("fullscreen", full)
+        before = snapshot("fullscreen")
+        assert results["fullscreen"].get("pixmap_painted")
+        xdo("key", "Super_L+h")
+        wait("overlay", lambda: BARS <= surfaces())
+        time.sleep(1.1)
+        overlay = snapshot("overlay")
+        assert BARS <= surfaces() and rect(browser) == (0, 0, *SIZE)
+        xdo("key", "Escape")
+        wait("dismiss", full)
+        hidden = snapshot("dismissed")
+        for im in (overlay, hidden):
+            delta = ImageChops.difference(before, im).crop((52, 140, 1228, 660))
+            assert sum(ImageStat.Stat(delta).mean) / 3 < 1.5
+        xdo("key", "F11")
+        wait("restore", lambda: BARS <= surfaces() and fullscreen not in prop(browser, "_NET_WM_STATE")
+             and rect(browser) == normal and not painted(screen()))
+        snapshot("restored")
+        xdo("key", "Super_L+comma")
+        wait("minimize", lambda: atom("_NET_WM_STATE_HIDDEN") in prop(browser, "_NET_WM_STATE")
+             and browser.get_attributes().map_state != X.IsViewable)
+        snapshot("minimized")
+        print("session-fullscreen27 OK", normal, flush=True)
+    finally:
+        if session.poll() is None:
+            session.terminate()
+            session.wait(timeout=30)
+        lib.XCloseDisplay(preview.display)
+        d.close()
+
+
+if __name__ == "__main__":
+    if os.getuid() == 0 or os.environ.get("MING_DISPOSABLE_X11") != "1":
+        sys.exit("Requires the disposable non-root Debian X11 environment")
+    with tempfile.TemporaryDirectory(prefix="ming-session-f11-") as home:
+        env = dict(os.environ, HOME=home, XDG_RUNTIME_DIR=home, XDG_CONFIG_HOME=home + "/.config",
+                   XDG_DATA_HOME=home + "/.local/share", XDG_CACHE_HOME=home + "/.cache",
+                   XDG_STATE_HOME=home + "/.local/state", GDK_BACKEND="x11",
+                   MING_SESSION_DISABLE_POWER_SYSCALL="1", GTK_A11Y="none", PYTHONDONTWRITEBYTECODE="1")
+        for key in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "MING_SHELL_LAYOUT"):
+            env.pop(key, None)
+        settings = Path(home) / ".config/ming/settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text(json.dumps({"oobe": {"completed": True}}))
+        subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1280x800x24", "dbus-run-session", "--",
+                        sys.executable, "-B", "-c", "import runpy,sys; runpy.run_path(sys.argv[1])['exercise']()",
+                        __file__], env=env, check=True, timeout=210)
