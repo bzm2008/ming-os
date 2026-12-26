@@ -67,6 +67,9 @@ class VM:
             args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQAWifi'])
         if update:
             args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQAUpdate'])
+        if name == 'restarted' and getattr(self, 'observe_display',False):
+            assert self.interaction_check and not self.metrics and nic=='none' and not iso
+            args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQADisplay'])
         if name == 'restarted' and getattr(self,'metrics',False):
             args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingLabBeta'])
         if iso:
@@ -526,6 +529,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='ming27-',dir='/tmp') as tmp:
         vm=VM(Path(tmp),out,args.firmware,args.memory)
         vm.interaction_check = args.interaction_check
+        vm.observe_display = args.interaction_check and os.environ.get("OBSERVE_DISPLAY")=="1"
         vm.wifi_check = args.wifi_check
         vm.update_check = args.update_check
         vm.online_check = args.online_check

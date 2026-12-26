@@ -33,6 +33,8 @@ def check_vm(vm, phase):
                 '-qmp', f'unix:{vm.work}/qmp,server=on,wait=off',
                 '-drive', f'file={vm.disk},if=virtio,format=qcow2',
                 '-serial', f'file:{vm.work}/{phase}.serial', '-boot', 'order=c']
+    if vm.observe_display and phase=='restarted':
+        expected[-2:-2]=['-smbios','type=1,manufacturer=QEMU,product=MingQADisplay']
     media = json.loads((vm.out/f'{phase}-media.json').read_bytes())
     require(vm.proc.args == expected and media['phase'] == phase
             and media['firmware'] == 'bios' and media['memory_mib'] == 4096
@@ -272,6 +274,9 @@ def exercise(vm, secret):
     observe(vm, 'after-files', grouped)
     stage('group-launched-files')
     shutdown(vm, 'first-shutdown')
+    if vm.observe_display:
+        import observe_display
+        observe_display.prepare(vm)
     vm.boot('restarted')
     check_vm(vm, 'restarted')
     restarted = second_login(vm, secret)
@@ -282,6 +287,13 @@ def exercise(vm, secret):
     vm.key('esc')
     observe(vm, 'persisted', grouped)
     stage('group-persisted', cover_delta=cover_delta, folder_delta=folder_delta)
+    if vm.observe_display:
+        try:
+            stage('fullscreen-complete', **fullscreen(vm))
+        finally:
+            observe_display.collect(vm)
+        stage('diagnostic-only')
+        return
     stage('fullscreen-complete', **fullscreen(vm))
     check_vm(vm, 'restarted')
     lock_unlock(vm, secret)
