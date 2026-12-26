@@ -12,6 +12,7 @@ for dim in 1024x768 1280x800; do
         bash -ec 'ming-wm & wm=$!; trap "kill $wm 2>/dev/null || true" EXIT; sleep 1; python3 desktop/shell/tests/desktop_grid27.py' || failed=1
 done
 python3 desktop/shell/tests/fullscreen27.py || failed=1
+python3 desktop/shell/tests/clipboard27.py || failed=1
 xvfb-run -a -s '-screen 0 1024x768x24' dbus-run-session -- python3 -B -m unittest discover -s tests -p 'test_ming_search*.py' || failed=1
 xvfb-run -a -s '-screen 0 1024x768x24' dbus-run-session -- python3 -B -m unittest discover -s tests -p 'test_update_inbox*.py' || failed=1
 exit "$failed"

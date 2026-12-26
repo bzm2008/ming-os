@@ -95,6 +95,7 @@ SHELL_REQUEST_NAME = "shell-request"
 SHELL_REQUEST_ACTIONS = {
     "launcher-toggle": "apply_toggle_launcher",
     "launcher-search": "open_search",
+    "clipboard-history": "toggle_clipboard_history",
     "show-desktop": "apply_show_desktop",
     "toggle-dock": "_toggle_dock_from_key",
     "session-lock": "_session_action_from_key",
@@ -1002,10 +1003,17 @@ class ShellApplication(Gtk.Application):
         elif action == "launcher-search":
             self.open_search()
             _log("shell-keys: launcher-search")
+        elif action == "clipboard-history":
+            self.toggle_clipboard_history()
         elif action == "toggle-dock":
             self._toggle_dock_from_key()
         elif action.startswith("session-"):
             self._session_action_from_key(action)
+
+    def toggle_clipboard_history(self):
+        status = getattr(self._dock, "status", None)
+        if status:
+            status.toggle_clipboard()
 
     def open_search(self):
         from .dock import launch_argv

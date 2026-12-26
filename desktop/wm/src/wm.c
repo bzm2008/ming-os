@@ -3490,6 +3490,7 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
 #define MING_KEYSYM_A         0x0061u
 #define MING_KEYSYM_D         0x0064u
 #define MING_KEYSYM_H         0x0068u
+#define MING_KEYSYM_V         0x0076u
 #define MING_KEYSYM_L         0x006cu
 /* M7：契约 `:467` launcher.toggle 的**裸 <Super>**。
  * X11 只有左右两个 Super 键符（没有"任意 Super"）—— 两个都要抓，
@@ -3551,6 +3552,7 @@ typedef enum {
     MING_WMKEY_LAUNCHER_TOGGLE,   /* :467 launcher.toggle     <Super>       */
     MING_WMKEY_LAUNCHER_SEARCH,   /* :468 launcher.search     <Super>space  */
     MING_WMKEY_SHOW_DESKTOP,      /* :469 shell.show_desktop  <Super>d      */
+    MING_WMKEY_CLIPBOARD_HISTORY,
     MING_WMKEY_TOGGLE_DOCK,       /* :470 shell.toggle_dock   <Super>h      */
 
     /* ---- 会话动作：同样只转达（锁屏/关机/注销/挂起 属 ming-session）---- */
@@ -3659,6 +3661,7 @@ static const ming_wmkey_t k_wmkeys[MING_WMKEY_COUNT] = {
     /* ---- 外壳动作：WM 只把动作名递给 shell，不自己执行 ---- */
     [MING_WMKEY_LAUNCHER_SEARCH] = { MING_KEYSYM_SPACE, "launcher.search",    "<Super>space", MING_KEY_SUPER },
     [MING_WMKEY_SHOW_DESKTOP]    = { MING_KEYSYM_D,     "shell.show_desktop", "<Super>d",     MING_KEY_SUPER },
+    [MING_WMKEY_CLIPBOARD_HISTORY] = { MING_KEYSYM_V, "shell.clipboard_history", "<Super>v", MING_KEY_SUPER },
     [MING_WMKEY_TOGGLE_DOCK]     = { MING_KEYSYM_H,     "shell.toggle_dock",  "<Super>h",     MING_KEY_SUPER },
 
     /* ---- 会话动作 ---- */
@@ -4761,6 +4764,9 @@ static void wmkey_dispatch(ming_wm_t *wm, ming_client_t *cl,
         break;
     case MING_WMKEY_SHOW_DESKTOP:
         shell_write_request("show-desktop");
+        break;
+    case MING_WMKEY_CLIPBOARD_HISTORY:
+        shell_write_request("clipboard-history");
         break;
     case MING_WMKEY_TOGGLE_DOCK:
         shell_write_request("toggle-dock");

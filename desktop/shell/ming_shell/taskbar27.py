@@ -1,5 +1,6 @@
 """Ming 27 三段悬浮任务栏。只在 X11 的默认底部布局启用。"""
 
+from pathlib import Path
 import shutil
 import threading
 import time
@@ -26,6 +27,28 @@ APPS = (
     ("terminal", ("ming-terminal",)),
     ("settings", ("ming-settings", "ming-control-center")),
 )
+
+# 只允许这里列出的操作。录屏和截图共用铭录的工作台，绝不传入采集参数。
+RECORDER = Path("/usr/local/lib/ming-os/ming-recorder/main.py")
+QUICK_TILES = (
+    ("network", "wifi", "网络", "正在读取"),
+    ("bluetooth", "bluetooth", "蓝牙", "设备管理"),
+    ("dnd", "moon", "勿扰模式", "正在读取"),
+    ("display", "monitor", "显示", "屏幕设置"),
+    ("volume", "headphones", "声音", "输出设备"),
+    ("care", "leaf", "关怀模式", "辅助设置"),
+    ("recorder", "app-video", "录屏与截图", "打开铭录"),
+    ("clipboard", "app-note", "剪贴板历史", "Super + V"),
+)
+
+
+def quick_tiles(settings):
+    config = settings.get("dock")
+    chosen = config.get("quick_tiles") if isinstance(config, dict) else None
+    names = [item[0] for item in QUICK_TILES]
+    if not isinstance(chosen, list):
+        return names
+    return [name for name in names if name in chosen] or names
 
 
 def separator():
@@ -81,6 +104,7 @@ class Status(panel.TopBar):
         self.row.append(self.bell)
         self.center = self._popover_for(self.clock_button)
         self.history = self._popover_for(self.bell)
+        self.clipboard_panel = None
         self._build_center()
         self.configure()
 
@@ -206,6 +230,9 @@ class Status(panel.TopBar):
         content.set_size_request(344, -1)
         header = Gtk.Box(spacing=10)
         header.append(text("控制中心", "heading", xalign=0, hexpand=True))
+        self.edit = Gtk.Button(label="编辑")
+        self.edit.connect("clicked", self._edit_tiles)
+        header.append(self.edit)
         if "settings" in self.owner.apps:
             header.append(button(icon("settings", 20), "全部设置", self._settings))
         self.power = PowerPanel(self)
@@ -216,14 +243,18 @@ class Status(panel.TopBar):
         self.tiles = {}
         self.tile_labels = {}
         self.tile_icons = {}
-        grid = Gtk.Grid(column_spacing=11, row_spacing=11, column_homogeneous=True)
-        for index, (name, glyph, title, hint) in enumerate((
-                ("network", "wifi", "网络", "正在读取"),
-                ("bluetooth", "bluetooth", "蓝牙", "设备管理"),
-                ("dnd", "moon", "勿扰模式", "正在读取"),
-                ("display", "monitor", "显示", "屏幕设置"),
-                ("volume", "headphones", "声音", "输出设备"),
-                ("care", "leaf", "关怀模式", "辅助设置"))):
+        self.tile_grid = Gtk.Grid(column_spacing=11, row_spacing=11, column_homogeneous=True)
+        self.chosen = quick_tiles(self.settings)
+        self.choices = {}
+        self.editor = column(12, visible=False)
+        self.editor.append(text("选择要显示的快捷项，至少保留一项", "detail", xalign=0))
+        options = Gtk.Grid(column_spacing=11, row_spacing=11, column_homogeneous=True)
+        self.editor.append(options)
+        for index, (name, glyph, title, hint) in enumerate(QUICK_TILES):
+            choice = Gtk.CheckButton(label=title)
+            choice.set_size_request(-1, 40)
+            options.attach(choice, index % 2, index // 2, 1, 1)
+            self.choices[name] = choice
             labels = column(2)
             labels.append(text(title, xalign=0))
             detail = text(hint, "detail", xalign=0, ellipsize=3)
@@ -239,11 +270,15 @@ class Status(panel.TopBar):
             widget.add_css_class("tile")
             widget.connect("clicked", self._tile_clicked, name)
             self.tiles[name] = widget
-            if name != "dnd" and not self._tool(name) and "settings" not in self.owner.apps:
+            if (name == "recorder" and not RECORDER.is_file()) or (
+                    name not in ("dnd", "clipboard", "recorder")
+                    and not self._tool(name) and "settings" not in self.owner.apps):
                 widget.set_sensitive(False)
                 detail.set_text("未安装")
-            grid.attach(widget, index % 2, index // 2, 1, 1)
-        content.append(grid)
+        self._layout_tiles()
+        content.append(self.tile_grid)
+        content.append(self.editor)
+        self.center.connect("closed", lambda *_: self._set_editing(False))
         edge = Gtk.CheckButton(label="全屏时从底边唤出任务栏")
         edge.set_tooltip_text("关闭后仍可按 Super + H 临时显示任务栏")
         edge.set_active(self.owner.reveal.edge_enabled)
@@ -282,7 +317,45 @@ class Status(panel.TopBar):
             settings.connect("clicked", lambda _: self._settings())
             bottom.append(settings)
         content.append(bottom)
-        self.center.set_child(content)
+        self.center_scroll = Gtk.ScrolledWindow(propagate_natural_height=True,
+                                                propagate_natural_width=True)
+        self.center_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.center_scroll.set_child(content)
+        self.center.set_child(self.center_scroll)
+
+    def _layout_tiles(self):
+        grid = self.tile_grid
+        while grid.get_first_child():
+            grid.remove(grid.get_first_child())
+        for index, name in enumerate(self.chosen):
+            grid.attach(self.tiles[name], index % 2, index // 2, 1, 1)
+
+    def _set_editing(self, editing):
+        self.edit.set_label("完成" if editing else "编辑")
+        self.editor.set_visible(editing)
+        self.tile_grid.set_visible(not editing)
+
+    def _edit_tiles(self, _button):
+        self.control_message.set_visible(False)
+        if not self.editor.get_visible():
+            for name, choice in self.choices.items():
+                choice.set_active(name in self.chosen)
+            self._set_editing(True)
+            return
+        chosen = [name for name, choice in self.choices.items() if choice.get_active()]
+        if not chosen:
+            self.control_message.set_text("请至少选择一个快捷项。")
+            self.control_message.set_visible(True)
+            return
+        if chosen != self.chosen:
+            try:
+                write_dock_option("quick_tiles", chosen)
+            except (OSError, ValueError, RecursionError):
+                self.control_message.set_text("无法保存快捷项，本次会话仍然生效。")
+                self.control_message.set_visible(True)
+            self.chosen = chosen
+            self._layout_tiles()
+        self._set_editing(False)
 
     def _edge_changed(self, widget):
         self.owner.reveal.edge_enabled = widget.get_active()
@@ -350,6 +423,8 @@ class Status(panel.TopBar):
 
     def stop_controls(self):
         self.stopped = True
+        if self.clipboard_panel:
+            self.clipboard_panel.stop()
         for source in self.pending.values():
             GLib.source_remove(source)
         self.pending.clear()
@@ -362,6 +437,13 @@ class Status(panel.TopBar):
         self.updates.unparent()
         self.close_power()
         self.power.window.destroy()
+
+    def refresh_status(self, battery=False, session=False):
+        result = super().refresh_status(battery=battery, session=session)
+        # NativeSessionClient 对锁屏、注销和连接中断均返回不可达。
+        if session and self.clipboard_panel and not self.collector.session_state().get("reachable"):
+            self.clipboard_panel.reset()
+        return result
 
     def apply_menu(self, items):
         result = super().apply_menu(items)
@@ -379,12 +461,16 @@ class Status(panel.TopBar):
         if not current or not current.enabled:
             self.show_reason(current.reason if current else "会话服务不可用")
             return False
+        if self.clipboard_panel:
+            self.clipboard_panel.reset()
         if super().dispatch_menu(key):
             self.close_power()
             return True
         return False
 
     def open_power(self, key=None):
+        if self.clipboard_panel:
+            self.clipboard_panel.close()
         self.power.show(key)
 
     def _set_power_busy(self, busy):
@@ -415,6 +501,16 @@ class Status(panel.TopBar):
         return shutil.which(program) if program else None
 
     def _tile_clicked(self, widget, name):
+        if name == "clipboard":
+            self.toggle_clipboard()
+            return
+        if name == "recorder":
+            if RECORDER.is_file() and dock.launch_argv(["/usr/bin/python3", str(RECORDER)]):
+                self.center.popdown()
+            else:
+                self.control_message.set_text("无法打开铭录，请检查是否已安装。")
+                self.control_message.set_visible(True)
+            return
         if name == "dnd":
             service = self.owner.application.notifications
             if service:
@@ -456,7 +552,18 @@ class Status(panel.TopBar):
         self.tile_labels["dnd"].set_text(label)
         self._mark_tile("dnd", on)
 
+    def toggle_clipboard(self):
+        if self.owner.application.shell_state.locked:
+            if self.clipboard_panel:
+                self.clipboard_panel.reset()
+            return
+        if self.clipboard_panel is None:
+            from .clipboard_gtk27 import ClipboardPanel
+            self.clipboard_panel = ClipboardPanel(self)
+        self.clipboard_panel.toggle()
+
     def open_center(self):
+        self.center_scroll.set_max_content_height(max(180, self.owner.monitor[3] - 180))
         self._update_dnd()
         self._set_reading("brightness", status_collect.read_brightness_percent())
         self.center.popup()
@@ -591,6 +698,8 @@ class Taskbar(dock.Dock):
             row.append(button(icon("panels-top-left", 23), "多任务切换", self.toggle_overview))
 
     def toggle_overview(self):
+        if self.status.clipboard_panel:
+            self.status.clipboard_panel.close()
         if self.overview is None:
             from .tasks27 import Overview
             self.overview = Overview(self)
@@ -723,6 +832,8 @@ class Taskbar(dock.Dock):
     def _check_screen(self):
         monitor = dock.monitor_geometry()
         if monitor != self.monitor:
+            if self.status.clipboard_panel:
+                self.status.clipboard_panel.close()
             self.monitor = monitor
             self.refresh()
             self._build_left()
@@ -804,6 +915,7 @@ class Taskbar(dock.Dock):
         return (self._drag_pin is not None
                 or (launcher and launcher.visible)
                 or self.status.power.window.get_visible()
+                or (self.status.clipboard_panel and self.status.clipboard_panel.window.get_visible())
                 or (self.overview and self.overview.window.get_visible())
                 or any(p.get_mapped() for p in self._popovers()))
 
