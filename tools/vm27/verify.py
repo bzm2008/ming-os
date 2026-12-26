@@ -264,9 +264,14 @@ def verify_extras(base,receipt,iso):
                 'fullscreen-complete','unlock-complete','passed'], 'desktop interactions incomplete')
         require(records[3]['folder_delta']<3 and records[3]['cover_delta']<6,'folder persistence')
         fullscreen=records[4]
-        require(max(fullscreen['page_deltas']) < 1.5,'fullscreen content moved')
+        require(set(fullscreen['dock_pixels']) == {'windowed','fullscreen','overlay','dismissed',
+                'edge','auto-hidden','restored'}, 'missing desktop edge checks')
+        require(len(fullscreen['page_deltas']) == 4 and max(fullscreen['page_deltas']) < 1.5,
+                'fullscreen content moved')
+        require(300<=fullscreen['edge_seen_ms']<5500 and 800<=fullscreen['auto_hidden_ms']<6500,
+                'unconfirmed hover or idle detection')
         for name,values in fullscreen['dock_pixels'].items():
-            if name in ('fullscreen','dismissed'):
+            if name in ('fullscreen','dismissed','auto-hidden'):
                 require(max(values)<24,'unexpected Dock in fullscreen')
             else:
                 require(all(value>lower for value,lower in zip(values,[160,75,95])),name+' Dock missing')
@@ -277,7 +282,7 @@ def verify_extras(base,receipt,iso):
             require(event['timestamp']['seconds']>last,suffix)
             last=event['timestamp']['seconds']
         for name in ('group','expanded','files','reopened','persisted','fullscreen','overlay',
-                     'dismissed','restored','minimized','first-locked','first-unlocked','locked','unlocked'):
+                     'dismissed','edge','auto-hidden','restored','minimized','first-locked','first-unlocked','locked','unlocked'):
             picture(sessions,'interaction-'+name)
         result['interactions']=records
     for memory in (2048,4096):

@@ -233,7 +233,17 @@ def fullscreen(vm):
     overlay = observe(vm, 'overlay', visible)
     vm.key('esc')
     hidden = observe(vm, 'dismissed', filled)
-    deltas = [difference(full, im, (52, 140, 1228, 660)) for im in (overlay, hidden)]
+    # Independently exercise bottom-edge dwell and leave without pressing
+    # another key. The pointer never passes over a browser link or Dock icon.
+    edge_start = time.monotonic()
+    move(vm, 211, 799)
+    edge = observe(vm, 'edge', visible, timeout=4)
+    edge_seen_ms = round((time.monotonic() - edge_start) * 1000)
+    leave_start = time.monotonic()
+    move(vm, 211, 686)
+    away = observe(vm, 'auto-hidden', filled, timeout=5)
+    auto_hidden_ms = round((time.monotonic() - leave_start) * 1000)
+    deltas = [difference(full, im, (52, 140, 1228, 660)) for im in (overlay, hidden, edge, away)]
     require(max(deltas) < 1.5, 'browser content moved while toggling overlay')
     vm.key('f11')
     restored = observe(vm, 'restored', lambda im: (
@@ -243,7 +253,8 @@ def fullscreen(vm):
     observe(vm, 'minimized', grouped)
     return dict(dock_pixels={name: dock(image) for name, image in (
         ('windowed', browser), ('fullscreen', full), ('overlay', overlay),
-        ('dismissed', hidden), ('restored', restored))}, page_deltas=deltas)
+        ('dismissed', hidden), ('edge', edge), ('auto-hidden', away), ('restored', restored))},
+        page_deltas=deltas, edge_seen_ms=edge_seen_ms, auto_hidden_ms=auto_hidden_ms)
 
 
 def empty_lock(im):
