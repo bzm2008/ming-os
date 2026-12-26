@@ -2,7 +2,7 @@ name: Ming 27 app upgrade
 on:
   push:
     branches: [codex/ming-os-27-dev]
-    paths: ['tools/beta27/application-upgrade', 'tools/iso27-apps/build-native', 'apps/ming-updates/**', 'apps/papyrus/build-workbench-deb.sh', '.github/workflows/ming-27-app-upgrade.yml']
+    paths: ['tools/iso27/package-check', 'tools/beta27/application-upgrade', 'tools/iso27-apps/build-native', 'apps/ming-updates/**', 'apps/papyrus/build-workbench-deb.sh', '.github/workflows/ming-27-app-upgrade.yml']
   workflow_dispatch:
 permissions:
   contents: read

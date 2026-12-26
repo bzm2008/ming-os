@@ -2,7 +2,7 @@ name: Ming 27 browser playback
 on:
   push:
     branches: [codex/ming-os-27-dev]
-    paths: ['tools/beta27/media/**', '.github/workflows/ming-27-media.yml']
+    paths: ['tools/iso27/package-check', 'tools/beta27/media/**', '.github/workflows/ming-27-media.yml']
   workflow_dispatch:
 permissions:
   contents: read

@@ -2,7 +2,7 @@ name: Ming 27 browser window integration
 on:
   push:
     branches: [codex/ming-os-27-dev]
-    paths: ['desktop/wm/src/**', 'desktop/wm/tests/fullscreen27.py', '.github/workflows/ming-27-window.yml']
+    paths: ['tools/iso27/package-check', 'desktop/wm/src/**', 'desktop/wm/tests/fullscreen27.py', '.github/workflows/ming-27-window.yml']
 permissions:
   contents: read
 jobs:

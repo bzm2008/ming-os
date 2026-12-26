@@ -27,6 +27,10 @@ mount -t proc proc "$root/proc"
 mkdir -p "$root/run/user"
 mount -t tmpfs -o size=2M tmpfs "$root/run/user"
 trap 'umount /package-check/run/user /package-check/proc' EXIT
+# A read-only check on the shipped APT metadata, before any test install.
+chroot "$root" /usr/bin/env LC_ALL=C.UTF-8 /usr/bin/python3 -IB - \
+    < tools/qa/image_indexes27.py > /out/index-check.json
+jq -e '.installed > 0 and .security_candidates == 0' /out/index-check.json
 chroot "$root" /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=zh_CN.UTF-8 DEBIAN_FRONTEND=noninteractive python3 - <<'PY' | tee /out/package-check.json
 import json, os, pathlib, runpy, subprocess, shutil, time, pwd, secrets
 

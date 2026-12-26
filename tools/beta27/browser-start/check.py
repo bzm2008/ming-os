@@ -21,7 +21,7 @@ LOCAL_PAGE = "MingLocalStartProbe"
 
 
 def xdo(*args):
-    return subprocess.check_output(["xdotool", *args], text=True, timeout=5,
+    return subprocess.check_output(["xdotool", *args], universal_newlines=True, timeout=5,
                                    stderr=subprocess.DEVNULL).strip()
 
 

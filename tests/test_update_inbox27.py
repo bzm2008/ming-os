@@ -313,6 +313,9 @@ class Display(unittest.TestCase):
             self.assertLessEqual(w.get_height(),768)
             if 'MING_UI_EVIDENCE_DIR' in os.environ and shutil.which('import'):
                 subprocess.run(['import','-window','root',os.path.join(os.environ['MING_UI_EVIDENCE_DIR'],'update-inbox.png')],check=True,timeout=12)
+            # The application launcher is mocked during these actions. Keep
+            # screenshot collection separate from the launcher's call count.
+            capture_process = subprocess.Popen
             def respond(choice):
                 pump()
                 dialog = w.get_visible_dialog()
@@ -325,9 +328,11 @@ class Display(unittest.TestCase):
                         yield from visit(child)
                         child = child.get_next_sibling()
                 expected = dialog.get_response_label(choice)
-                if dialog.has_response('upgrade') and 'MING_UI_EVIDENCE_DIR' in os.environ and shutil.which('import'):
-                    subprocess.run(['import', '-window', 'root', os.path.join(
-                        os.environ['MING_UI_EVIDENCE_DIR'], 'update-consent.png')], check=True, timeout=12)
+                if (choice == 'cancel' and dialog.has_response('upgrade')
+                        and 'MING_UI_EVIDENCE_DIR' in os.environ and shutil.which('import')):
+                    with capture_process(['import', '-window', 'root', os.path.join(
+                            os.environ['MING_UI_EVIDENCE_DIR'], 'update-consent.png')]) as process:
+                        self.assertEqual(process.wait(timeout=12),0)
                 target = next(widget for widget in visit(dialog) if isinstance(widget, ui.Gtk.Button)
                               and widget.get_mapped() and (widget.get_label() == expected or
                               any(isinstance(text, ui.Gtk.Label) and text.get_text() == expected
