@@ -1,9 +1,11 @@
-#!/usr/bin/python3
+#!/usr/bin/python3 -I
 """Ming 智能搜索 — on-demand GTK4 launcher. Super+Space is bound by the shell."""
 from pathlib import Path
-import re
 import sys
 import threading
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gi
 gi.require_version("Gtk", "4.0")
@@ -136,7 +138,8 @@ class SearchWindow(Adw.ApplicationWindow):
         self.add_css_class("ming-search")
         self.desktop = desktop
         self.pending = self.job = self.cancel_request = None
-        self.file_lock = threading.Lock()
+        self.worker = None
+        self.notice = ""
         self.scope, self.hits, self.partial = "全部", [], False
         self.chosen = self.undo_plan = None
         self.connect("close-request", self.close_search)
@@ -235,6 +238,7 @@ class SearchWindow(Adw.ApplicationWindow):
     def refresh(self, *_):
         self.cancel_files()
         self.chosen = None
+        self.notice = ""
         query = self.entry.get_text().strip()
         self.entry.set_icon_from_icon_name(Gtk.EntryIconPosition.SECONDARY,
                                            "edit-clear-symbolic" if query else None)
@@ -247,22 +251,24 @@ class SearchWindow(Adw.ApplicationWindow):
         self.render([])
 
     def start_files(self, query, token):
+        # At most one worker and one debounced query, even on a stalled disk.
+        if self.worker and self.worker.is_alive():
+            self.pending = GLib.timeout_add(50, self.start_files, query, token)
+            return False
         self.pending = None
 
         def worker():
-            with self.file_lock:
-                if token.cancelled:
-                    return
-                try:
-                    files, partial = self.desktop.files(query, token)
-                except Cancelled:
-                    return
-                except (OSError, ImportError, ValueError, RuntimeError):
-                    files, partial = [], True
+            try:
+                files, partial = self.desktop.files(query, token)
+            except Cancelled:
+                return
+            except (OSError, ImportError, ValueError, RuntimeError):
+                files, partial = [], True
             if not token.cancelled:
                 GLib.idle_add(self.finish_files, token, files, partial)
 
-        threading.Thread(target=worker, name="ming-search-files", daemon=True).start()
+        self.worker = threading.Thread(target=worker, name="ming-search-files", daemon=True)
+        self.worker.start()
         return False
 
     def finish_files(self, token, files, partial):
@@ -271,10 +277,16 @@ class SearchWindow(Adw.ApplicationWindow):
             self.render(files)
         return False
 
+    def inform(self, message):
+        self.notice = message
+        self.status.set_label(message)
+
     def render(self, files):
         query = self.entry.get_text()
         hits = search(query, self.scope, self.desktop.apps, files)
-        if self.job:
+        if self.notice:
+            self.status.set_label(self.notice)
+        elif self.job:
             self.status.set_label("正在本机匹配文件名…")
         elif self.partial:
             self.status.set_label("只显示部分文件，可在「文件」中继续查找")
@@ -344,7 +356,7 @@ class SearchWindow(Adw.ApplicationWindow):
         hit = row.hit
         if hit.kind == "copy":
             self.get_clipboard().set(hit.target)
-            self.status.set_label("已复制计算结果")
+            self.inform("已复制计算结果")
         elif hit.kind == "preview":
             self.preview_pictures(hit.target)
         elif hit.kind == "summary":
@@ -367,7 +379,7 @@ class SearchWindow(Adw.ApplicationWindow):
         except (OSError, ValueError, GLib.Error, KeyError):
             pass
         self.back()
-        self.status.set_label("无法打开，请检查文件位置或应用是否已安装")
+        self.inform("无法打开，请检查文件位置或应用是否已安装")
 
     def close_search(self, *_):
         self.cancel_files()
@@ -434,7 +446,7 @@ class SearchWindow(Adw.ApplicationWindow):
         try:
             confirmed = broker.preview(question, summary)
         except ValueError as error:
-            self.status.set_label(str(error))
+            self.inform(str(error))
             return
         revise = (lambda: self.summary(selection)) if summary else self.back
         self.detail("发送给 Scallion？",
@@ -467,11 +479,18 @@ class SearchWindow(Adw.ApplicationWindow):
             self.cancel_request = stop
         except (OSError, GLib.Error):
             self.back()
-            self.status.set_label("系统 AI 服务暂不可用")
+            self.inform("系统 AI 服务暂不可用")
 
     def preview_pictures(self, mode):
         if self.undo_plan:
-            self.status.set_label("上次整理仍可撤销，关闭再打开搜索即可开始新整理")
+            def finish():
+                self.undo_plan = None
+                self.undo.set_visible(False)
+                self.preview_pictures(mode)
+
+            self.detail("开始下一次整理？", "继续后将无法在搜索中撤销上次整理。",
+                        Gtk.Box(vexpand=True), button("返回", self.back),
+                        button("撤销上次整理", self.undo_pictures), button("继续", finish, "primary"))
             return
         prefix = Gtk.Entry(text="照片", placeholder_text="文件名前缀", max_length=40)
         prefix.update_property([Gtk.AccessibleProperty.LABEL], ["文件名前缀"])
@@ -524,12 +543,17 @@ class SearchWindow(Adw.ApplicationWindow):
             completed, skipped = pictures.apply(plan, undo)
         except (OSError, ValueError, RuntimeError):
             self.back()
-            self.status.set_label("位置或权限已改变，请重新检查桌面")
+            self.inform("位置或权限已改变，请重新检查桌面")
             return
-        self.undo_plan = None if undo or not completed.changes else completed
+        if undo:
+            from dataclasses import replace
+            remaining = tuple(item for item in plan.changes if item.after in skipped)
+            self.undo_plan = replace(plan, changes=remaining) if remaining else None
+        else:
+            self.undo_plan = completed if completed.changes else None
         self.undo.set_visible(bool(self.undo_plan))
         self.back()
-        self.status.set_label(f"{'已撤销' if undo else '已整理'} {len(completed.changes)} 张，跳过 {len(skipped)} 张")
+        self.inform(f"{'已撤销' if undo else '已整理'} {len(completed.changes)} 张，跳过 {len(skipped)} 张")
         if skipped:
             self.detail("部分图片已跳过", "以下文件重名、已改变或无法移动，未强制覆盖。",
                         scroller(plain_text("\n".join(skipped))), button("返回搜索", self.back))

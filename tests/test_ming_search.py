@@ -52,12 +52,14 @@ class SearchTests(unittest.TestCase):
     def test_store_handoff_treats_query_as_one_data_argument(self):
         for query, text in [("请帮我下载安装微信", "微信"), ("下载微信", "微信"),
                             ("安装 VS Code", "VS Code"), ("找一个浏览器", "浏览器"),
+                            ("微信怎么下载？", "微信"), ("下载并安装 QQ", "QQ"),
                             ("下载 --local-deb=/tmp/x ; true", "--local-deb=/tmp/x ; true")]:
             with self.subTest(query=query):
                 hit = results(query)[0]
                 self.assertEqual("store", hit.kind)
                 self.assertEqual(["/usr/local/bin/ming-store", "--search=" + text], search.command(hit))
         self.assertFalse(results("--local-deb=/tmp/x"))
+        self.assertFalse(results("下载目录"))
 
     def test_safe_numeric_grammar_and_error_handling(self):
         for query, value in [("12 × (3+1) =", "48"), ("0.1+0.2", "0.3"), ("200×15%", "30"),
@@ -99,11 +101,12 @@ class LocalFiles(unittest.TestCase):
             file.parent.mkdir(exist_ok=True)
             file.write_text("账单", encoding="utf-8")
         (self.home / "账单.link").symlink_to(self.home / "一般.txt")
-        (self.home / "账单.pipe").parent.mkdir(exist_ok=True)
         os.mkfifo(self.home / "账单.pipe")
         matches, partial = self.query("账单")
         self.assertEqual({"账单.txt", "账单.pdf"}, {m.title for m in matches})
         self.assertFalse(partial)
+        self.assertEqual(matches, self.query("帮我找一下账单")[0])
+        self.assertEqual(2, len(results("帮我找一下账单", files=matches)))
         _, partial = self.query("账单", limit=1)
         self.assertTrue(partial)
         token = search.Token()

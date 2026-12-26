@@ -2966,6 +2966,7 @@ static void wm_ping_sweep(ming_wm_t *wm)
                 fflush(stdout);
             } else if (p.state == MING_PING_HUNG) {
                 /* 契约 §7.5 规则 4：永不自动 kill */
+                ewmh_set_cardinal(wm->c, it->win, wm->atoms.v[MING_ATOM_MING_WM_HUNG], 1u);
                 printf("[ming-wm] ping hung 0x%08x (user decides; never auto-kill)\n", it->win);
                 fflush(stdout);
             }
@@ -2977,8 +2978,8 @@ static void wm_ping_sweep(ming_wm_t *wm)
             ev.format = 32u;
             ev.window = it->win;
             ev.type = wm->atoms.v[MING_ATOM_WM_PROTOCOLS];
-            ev.data.data32[0] = (uint32_t)now;
-            ev.data.data32[1] = wm->atoms.v[MING_ATOM_NET_WM_PING];
+            ev.data.data32[0] = wm->atoms.v[MING_ATOM_NET_WM_PING];
+            ev.data.data32[1] = (uint32_t)now;
             ev.data.data32[2] = it->win;
             xcb_send_event(wm->c, 0, it->win, 0u, (const char *)&ev);
             it->ping_inflight = true;
@@ -3280,12 +3281,18 @@ static void handle_ping_reply(ming_wm_t *wm, xcb_client_message_event_t *ev)
 {
     ming_client_t *cl;
 
-    if (ev->data.data32[1] != wm->atoms.v[MING_ATOM_NET_WM_PING]) {
+    /* EWMH 6.1: WM_PROTOCOLS is returned to the root window. Match
+     * both the original client and the outstanding request timestamp. */
+    if (ev->format != 32 || ev->data.data32[0] != wm->atoms.v[MING_ATOM_NET_WM_PING]) {
         return;
     }
-    cl = find_client(wm, ev->window);
-    if (cl == NULL) {
+    cl = find_client(wm, ev->data.data32[2]);
+    if (cl == NULL || !cl->ping_supported || !cl->ping_inflight ||
+        ev->data.data32[1] != (uint32_t)cl->ping_sent_ms) {
         return;
+    }
+    if (cl->ping_missed) {
+        xcb_delete_property(wm->c, cl->win, wm->atoms.v[MING_ATOM_MING_WM_HUNG]);
     }
     cl->ping_inflight = false;
     cl->ping_ever_replied = true;
@@ -3349,7 +3356,8 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
 
     if (ev->type == wm->atoms.v[MING_ATOM_NET_WM_STATE]) {
         handle_wm_state_request(wm, ev);
-    } else if (ev->type == wm->atoms.v[MING_ATOM_NET_WM_PING]) {
+    } else if (ev->type == wm->atoms.v[MING_ATOM_WM_PROTOCOLS] &&
+               ev->data.data32[0] == wm->atoms.v[MING_ATOM_NET_WM_PING]) {
         handle_ping_reply(wm, ev);
     } else if (ev->type == wm->atoms.v[MING_ATOM_NET_ACTIVE_WINDOW]) {
         ming_client_t *cl = find_client(wm, ev->window);

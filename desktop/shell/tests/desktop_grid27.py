@@ -6,6 +6,7 @@ MING_DISPOSABLE_X11=1 GSK_RENDERER=cairo python3 desktop/shell/tests/desktop_gri
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -139,6 +140,13 @@ def main(root):
         (registry / (stem + ".desktop")).write_text(
             f"[Desktop Entry]\nType=Application\nName={name}\nExec=/usr/bin/true\nIcon=accessories-text-editor\n")
     original = {p: p.read_bytes() for p in registry.iterdir()}
+    session()
+    # Exercise a fresh process and the real catalog lookup, not just JSON parsing.
+    subprocess.run([sys.executable, __file__, "--reopen"], check=True, timeout=25)
+    assert original == {p: p.read_bytes() for p in registry.iterdir()}
+
+
+def session(reopen=False):
     Gtk.init()
     app = Gtk.Application(flags=Gio.ApplicationFlags.NON_UNIQUE)
     app.register(None)
@@ -154,8 +162,15 @@ def main(root):
     try:
         assert bar.present() and menu.build()
         pump(420)
-        exercise(bar, menu)
-        assert original == {p: p.read_bytes() for p in registry.iterdir()}
+        if reopen:
+            grid = bar.desktop.grid
+            assert not grid.layout.history
+            send("mousemove", 74, 65, "click", 1)
+            assert grid.folder and grid.folder.name == "文档与办公" and len(grid.folder.apps) == 10
+            assert grid.title(grid.folder.apps[1]) == "Papyrus"
+            capture("desktop-folder-reopened")
+        else:
+            exercise(bar, menu)
     except Exception:
         capture("desktop-grid-failure")
         raise
@@ -167,5 +182,8 @@ def main(root):
 if __name__ == "__main__":
     if os.getenv("MING_DISPOSABLE_X11") != "1":
         raise SystemExit("Use a disposable Xvfb session")
-    with tempfile.TemporaryDirectory() as directory:
-        main(Path(directory))
+    if sys.argv[1:] == ["--reopen"]:
+        session(reopen=True)
+    else:
+        with tempfile.TemporaryDirectory() as directory:
+            main(Path(directory))

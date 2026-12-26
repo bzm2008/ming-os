@@ -60,7 +60,7 @@ PAGES = {
 TOOLS = {
     "ming-updates": ("更新中心", "查看应用和系统更新", "系统更新 应用更新 更新 升级 update", "software-update-available-symbolic"),
     "ming-care": ("铭卫", "打开电脑管家", "体检 修复 清理 安全 管家", "security-high-symbolic"),
-    "ming-monitor": ("铭察", "查看进程和资源占用", "任务管理器 卡死 内存 cpu 无响应", "utilities-system-monitor-symbolic"),
+    "ming-monitor": ("铭察", "查看进程和资源占用", "任务管理器 进程 卡死 内存 cpu 无响应", "utilities-system-monitor-symbolic"),
     "ming-backup": ("铭备", "备份与恢复", "备份 迁移", "document-save-symbolic"),
     "ming-reader": ("铭阅", "打开 PDF 阅读器", "pdf 阅读 批注", "x-office-document-symbolic"),
     "ming-share": ("手机互传", "在电脑和手机间传送文件", "手机传文件 手机互传 铭传", "send-to-symbolic"),
@@ -76,7 +76,7 @@ INTENTS = (
     ("network", r"wifi|wlan|无线网|断网|网络|没网|连不上网|网连不上|无法上网|上不了网|不能上网"),
     ("ming-updates", r"更新|升级系统|升级软件"),
     ("ming-media-assist", r"字幕|转写|录音转文字"),
-    ("rename", r"重命名|改名"),
+    ("rename", r"重命名|改名|批量命名|统一命名"),
     ("sort", r"(整理|归类|分类|收拾).*(桌面|照片|图片|截图)|(桌面|照片|图片|截图).*(整理|归类|分类|收拾)"),
     ("summary", r"摘要|总结|概括|提取.*要点|提炼.*重点"),
     ("ming-share", r"手机.*传|传.*手机"),
@@ -87,7 +87,7 @@ ALIASES = {"ming-browser": "浏览器 若蘅 firefox", "ming-recorder": "铭录 
            "ming-calculator": "铭算 计算器 calculator", "papyrus-workbench": "文档 办公 表格 演示",
            "ming-agent": "铭荼 助手", "ming-terminal": "终端 terminal"}
 INSTALL = re.compile(r"^(?:(?:请|帮我|给我|我想|我要|怎么|如何|去商店|在商店|帮忙)\s*)*"
-                     r"(?:搜索软件|找软件|安装|下载|搜一下|商店搜索|查找应用|找一下|找个|找一款|找一个|商店|install\b|download\b)"
+                     r"(?:搜索软件|找软件|下载并?安装|安装|装个|装一下|下载(?!目录|文件夹|的文件)|商店搜索|查找应用|找个|找一款|找一个|商店|install\b|download\b)"
                      r"\s*(?:一个|一款|一下|个)?\s*(.*)$", re.I)
 
 
@@ -145,11 +145,25 @@ def arithmetic(text):
         return Hit(str(error), "修改算式后重新计算", "hint", "", "dialog-information-symbolic")
 
 
-def store_query(text):
+def installation(text):
     found = INSTALL.match(text)
     if found:
         return found.group(1).strip("「」“” ？?")
-    return text if text not in ("应用商店", "软件商店", "找应用") else ""
+    if text in ("应用商店", "软件商店", "找应用"):
+        return ""
+    suffix = re.fullmatch(r"(.{1,48}?)(?:怎么|如何|在哪|去哪里)(?:下载|安装)[？?]?", text)
+    if suffix:
+        return suffix.group(1).strip()
+    return None
+
+
+def store_query(text):
+    query = installation(text)
+    return text if query is None else query
+
+
+def file_query(text):
+    return re.sub(r"^(?:请|帮我|我想)*(?:找一下|查找|找|搜索)(?:文件名为|名为|文件)?[：: ]*", "", text.strip())
 
 
 def search(text, scope, apps, files):
@@ -169,8 +183,9 @@ def search(text, scope, apps, files):
             if score:
                 ranked.append((score + 1, app))
     if scope in ("全部", "文件"):
+        file_term = normalize(file_query(text)) or term
         for item in files:
-            score = match(term, item.title, "")
+            score = match(file_term, item.title, "")
             if score:
                 ranked.append((score, item))
     intent = next((key for key, pattern in INTENTS if re.search(pattern, term)), None)
@@ -188,8 +203,8 @@ def search(text, scope, apps, files):
                 score = 95
             if score:
                 ranked.append((score, destination(key)))
-    if scope in ("全部", "应用") and (INSTALL.match(text) or text in ("应用商店", "软件商店", "找应用")):
-        query = store_query(text)
+    query = installation(text)
+    if scope in ("全部", "应用") and query is not None:
         ranked.append((125, Hit(f"在商店搜索「{query}」" if query else "浏览应用商店",
                                 "可能联网，安装前需在商店确认", "store", query, "system-software-install-symbolic")))
     ranked.sort(key=lambda pair: -pair[0])
@@ -220,7 +235,7 @@ def local_files(home, recent_uris, text, token, *, inventory=None, limit=4500):
     inventory = inventory or storage.discover(home)
     snapshot = storage.Snapshot(inventory, {})
     items = {}
-    term = normalize(text)
+    term = normalize(file_query(text)) or normalize(text)
     for uri in recent_uris[:50]:
         token.raise_if_cancelled()
         if not uri.startswith("file:///"):

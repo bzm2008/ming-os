@@ -89,7 +89,7 @@ class ImageApps(unittest.TestCase):
                       if line.startswith("readonly pptx_digest="))
         self.assertIn(digest, (TREE / "apps/ming-agent/bin/stage-office.sh").read_text())
         self.assertIn(digest, (TREE / "apps/papyrus/build-workbench-deb.sh").read_text())
-        self.assertIn("0.1.0~preview4", (TREE / "apps/papyrus/build-workbench-deb.sh").read_text())
+        self.assertIn("0.2.0~beta1-1", (TREE / "apps/papyrus/build-workbench-deb.sh").read_text())
 
     def test_changed_package_template_is_rejected(self):
         with self.assertRaises(ValueError):

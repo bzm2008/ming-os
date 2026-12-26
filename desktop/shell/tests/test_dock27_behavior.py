@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
-from ming_shell import dock_model, dock_settings27, dock_updates27, layout27
+from ming_shell import dock_model, dock_settings27, dock_updates27, layout27, notify_model
 from ming_shell.dock_reveal27 import Reveal
 
 
@@ -118,6 +118,28 @@ class DockCacheTests(unittest.TestCase):
         pipe = self.path.with_suffix(".fifo")
         os.mkfifo(pipe)
         self.assertIsNone(dock_updates27.read_summary(pipe))
+
+    def test_dnd_startup_toggle_settings_reload_and_disabled_service(self):
+        service = SimpleNamespace(model=notify_model.NotificationModel())
+        marker = self.path.with_name("dnd")
+        marker.touch()
+        with patch.object(dock_settings27, "cache_path", return_value=self.path), \
+                patch.object(dock_settings27, "settings_path", return_value=self.path):
+            self.assertFalse(dock_settings27.apply_dnd(service, {}))
+            self.assertFalse(marker.exists())
+            dock_settings27.write_dnd(True)
+            saved = json.loads(self.path.read_text())
+            self.assertEqual(saved, {"notifications": {"dnd": True}})
+            self.assertTrue(dock_settings27.apply_dnd(service, saved))
+            self.assertTrue(marker.exists())
+            service.model.set_dnd(False)
+            self.assertFalse(dock_settings27.sync_dnd(service))
+            self.assertFalse(marker.exists())
+            with patch.object(service.model, "is_dnd_active", return_value=True):
+                self.assertTrue(dock_settings27.sync_dnd(service))
+                self.assertTrue(marker.exists())
+            self.assertFalse(dock_settings27.apply_dnd(None, saved))
+            self.assertFalse(marker.exists())
 
     def test_settings_preserve_unknown_values_and_refuse_invalid_json(self):
         with patch.object(dock_settings27, "settings_path", return_value=self.path):

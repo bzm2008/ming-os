@@ -13,6 +13,8 @@ def main():
         return 0
     if args == ['--check']:
         return updates.check(manual=True)
+    if args == ['--conclude']:
+        return updates.conclude()
     if args == ['--local']:
         return updates.check(local_only=True)
     if args == ['--watch']:

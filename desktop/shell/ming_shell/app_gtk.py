@@ -39,6 +39,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk   # noqa: E402
 
 from . import components_model as components_mod  # noqa: E402
 from . import crash as crash_mod
+from . import dock_settings27
 from . import osd_model as osd_model_mod       # noqa: E402
 from . import shell_model as shell_model_mod   # noqa: E402
 from . import shell_service as shell_service_mod  # noqa: E402
@@ -324,6 +325,7 @@ class ShellApplication(Gtk.Application):
             now = int(time.monotonic() * 1000)
             if not self._theme_gate.fire(now):
                 return False                     # 期间又变了，让新定时器处理
+            dock_settings27.apply_dnd(self._notifications, oobe_launch_mod.read_settings())
             new_tokens, detail = tokens_mod.refresh(Gtk, Gdk)
             if new_tokens is None:
                 # 换主题失败不该让整个界面失去样式 —— 旧 provider 还在。
@@ -473,9 +475,11 @@ class ShellApplication(Gtk.Application):
         if not components_mod.notifications_enabled(settings):
             _log("notifications: disabled by components.notifications=false")
             self._notifications = None
+            dock_settings27.sync_dnd(None)
             return False
         from .notifications import NotificationDaemon
         daemon = NotificationDaemon(application=self, tokens=self._tokens)
+        dock_settings27.apply_dnd(daemon, settings)
         ok, detail = daemon.export()
         _log("notifications: " + detail)
         if not ok:

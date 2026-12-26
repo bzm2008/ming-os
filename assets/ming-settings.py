@@ -3890,7 +3890,7 @@ class MingSettings(Adw.ApplicationWindow):
         source_row.append(source)
         options.append(source_row)
         if os.access("/usr/local/bin/ming-updates", os.X_OK):
-            center = row("folder-download-symbolic", "应用更新与提醒", "单独更新应用，管理定时检查和桌面通知。")
+            center = row("software-update-available-symbolic", "应用更新与提醒", "单独更新应用，管理定时检查和桌面通知。")
             open_center = Gtk.Button(label="打开更新中心", valign=Gtk.Align.CENTER)
             open_center.connect("clicked", lambda *_: self.launch_first_available(
                 [["/usr/local/bin/ming-updates"]], "无法打开更新中心。"))

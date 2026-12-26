@@ -10,7 +10,7 @@ from . import dock, dock_model as model, layout27, panel, tokens, topbar_model, 
 from .desktop import ART, DesktopLayer, button, icon, map_surface, position
 from . import dock_updates27, status_collect, status_model
 from .dock_reveal27 import FullscreenInput, Reveal
-from .dock_settings27 import write_dock_option
+from .dock_settings27 import sync_dnd, write_dnd, write_dock_option
 from .menus27 import PowerPanel, column, text
 
 
@@ -136,7 +136,12 @@ class Status(panel.TopBar):
             pass
         self.refresh_updates()
         # 覆盖“稍后”过期、目录被替换和监视不可用的情况，只读取本地缓存。
-        self._update_retry = GLib.timeout_add_seconds(30, self.refresh_updates)
+        self._update_retry = GLib.timeout_add_seconds(30, self._poll_updates)
+
+    def _poll_updates(self):
+        # 定时勿扰的开始和结束无需手动切换，更新中心也要感知。
+        self._update_dnd()
+        return self.refresh_updates()
 
     def _updates_changed(self, monitor, file, other, event):
         if any(f and f.get_basename() == self._update_path.name for f in (file, other)):
@@ -415,6 +420,11 @@ class Status(panel.TopBar):
             if service:
                 service.model.set_dnd(not service.model.dnd)
                 self._update_dnd()
+                try:
+                    write_dnd(service.model.dnd)
+                except (OSError, ValueError, RecursionError):
+                    self.control_message.set_text("无法保存勿扰设置，本次会话仍然生效。")
+                    self.control_message.set_visible(True)
             return
         tool = self._tool(name)
         page = {"network": "network", "bluetooth": "network", "display": "display",
@@ -439,8 +449,11 @@ class Status(panel.TopBar):
     def _update_dnd(self):
         service = self.owner.application.notifications
         self.tiles["dnd"].set_sensitive(bool(service))
-        on = bool(service and service.model.dnd)
-        self.tile_labels["dnd"].set_text("已开启" if on else "已关闭" if service else "不可用")
+        on = sync_dnd(service)
+        label = "已开启" if on else "已关闭" if service else "不可用"
+        if on and not service.model.dnd:
+            label = "定时开启"
+        self.tile_labels["dnd"].set_text(label)
         self._mark_tile("dnd", on)
 
     def open_center(self):
@@ -792,7 +805,7 @@ class Taskbar(dock.Dock):
                 or (launcher and launcher.visible)
                 or self.status.power.window.get_visible()
                 or (self.overview and self.overview.window.get_visible())
-                or any(p.get_visible() for p in self._popovers()))
+                or any(p.get_mapped() for p in self._popovers()))
 
     def _overlay_key(self, keys, key, code, mods):
         if key != Gdk.KEY_Escape or not self.reveal.visible:

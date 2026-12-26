@@ -149,7 +149,7 @@ def busy(name, uid=None, proc=Path('/proc')):
 
 def quiet():
     # Do not display a notification above a fullscreen application or a recording.
-    if busy('ming-recorder', os.getuid()):
+    if (CACHEDIR/'dnd').is_file() or busy('ming-recorder', os.getuid()):
         return True
     active = capture(['/usr/bin/xprop','-root','_NET_ACTIVE_WINDOW'],3) or ''
     window = re.search(r'0x[0-9a-fA-F]+', active)
@@ -245,7 +245,7 @@ def check(directory=CACHEDIR, manual=False, local_only=False, clock=time.time):
             old=load(path)
             if not (manual or local_only or prefs['auto_check']):
                 return 0
-            if not (manual or local_only) and now < min(stamp(old.get('next_check')),now+604800):
+            if not (manual or local_only) and now < stamp(old.get('next_check')) <= now+665280:
                 if (old.get('count') or old.get('restart_required')) and not old.get('notified'):
                     data = summary(old,now,None,None,old.get('status'),old.get('restart_required'))
                     notice(data,now,prefs)
@@ -257,12 +257,16 @@ def check(directory=CACHEDIR, manual=False, local_only=False, clock=time.time):
             if link == 'metered' and not (manual or prefs['metered_ok']):
                 return 0
             offline = link == 'offline'
+            if offline and old.get('status') == 'offline' and not manual:
+                return 0
             system = None if local_only or offline else check_system(directory, not manual)
             try:
                 apps = available_apps()
             except (ImportError, OSError, RuntimeError, ValueError, SystemError):
                 apps = None
-            restart = Path('/run/reboot-required').exists()
+            pending = load(directory/'pending-boot.json')
+            restart = Path('/run/reboot-required').exists() or bool(
+                pending.get('boot') and pending['boot'] == boot_id())
             state = (old.get('status') if local_only else 'offline' if offline else
                      'error' if system is None and apps is None else
                      'partial' if system is None or apps is None else '')
@@ -293,6 +297,27 @@ def check(directory=CACHEDIR, manual=False, local_only=False, clock=time.time):
     except BlockingIOError:
         print('另一项更新检查正在运行，请稍后查看。')
         return 2
+
+
+def boot_id():
+    try:
+        return Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    except OSError:
+        return ''
+
+
+def conclude(directory=CACHEDIR):
+    with exclusive(directory,'inbox.lock'):
+        path=directory/'summary-v1.json'
+        old=load(path)
+        info=load(directory/'check-result.json')
+        restart = info.get('update_type')=='major' or Path('/run/reboot-required').exists()
+        if restart:
+            write(directory/'pending-boot.json', {'boot':boot_id()})
+        data=summary(old,int(time.time()),'',None,None,restart)
+        data['next_check']=int(time.time())+300
+        write(path,data)
+    return check(directory,local_only=True)
 
 
 def watch():

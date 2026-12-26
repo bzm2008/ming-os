@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Ming 智能搜索
+Comment=搜索应用、文件、设置和常用操作
+Exec=/usr/local/bin/ming-search
+Icon=system-search
+Terminal=false
+Categories=Utility;

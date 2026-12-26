@@ -182,6 +182,7 @@ enum ming_wm_exit_code {
     XRAW(UTF8_STRING)                                             \
     /* --- EWMH（带 _NET_ 前缀）--- */ \
     XN(NET_WM_PING)                                              \
+    XN(MING_WM_HUNG)                                              \
     XN(NET_WM_CM_S0)                                             \
     XN(NET_WM_BYPASS_COMPOSITOR)                                 \
     /* --- WM 选择所有者（契约 §4.1 D2：--replace 的接管握手）---

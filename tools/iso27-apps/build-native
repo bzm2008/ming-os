@@ -1,0 +1,53 @@
+#!/bin/bash
+# Emit small independent packages without running maintainer code or touching the host.
+set -Eeuo pipefail
+umask 022
+out=${1:?supply an output directory}
+[[ "$out" == /* && "$out" != / && -d apps/ming-recorder && -d apps/ming-search ]]
+mkdir -p "$out"
+for app in ming-recorder ming-calculator ming-search ming-updates; do
+    version=$(cat "apps/$app/VERSION")
+    dpkg --validate-version "$version"
+    scratch=$(mktemp -d)
+    tree="$scratch/pkg"
+    lib="$tree/usr/local/lib/ming-os/$app"
+    bin="$tree/usr/local/bin"
+    install -d -m755 "$tree/DEBIAN" "$lib" "$bin" "$tree/usr/share/applications"
+    deps='python3, python3-gi, gir1.2-gtk-4.0, librsvg2-common'
+    install -m644 apps/"$app"/*.py "$lib/"
+    if compgen -G "apps/$app/*.css" >/dev/null; then install -m644 apps/"$app"/*.css "$lib/"; fi
+    install -m755 "apps/$app/main.py" "$lib/"
+    ln -s "../lib/ming-os/$app/main.py" "$bin/$app"
+    install -m644 "apps/$app/$app.desktop" "$tree/usr/share/applications/"
+    case "$app" in
+        ming-calculator)
+            install -Dm644 apps/ming-calculator/ming-calculator.svg "$tree/usr/share/icons/hicolor/scalable/apps/ming-calculator.svg" ;;
+        ming-recorder)
+            install -d "$lib/lib"
+            install -m644 apps/ming-recorder/lib/*.py "$lib/lib/"
+            deps+=', python3-gi-cairo, python3-mlt, libmlt-data, ffmpeg, scrot, gir1.2-gstreamer-1.0, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, pulseaudio-utils' ;;
+        ming-search)
+            deps+=', gir1.2-adw-1, ming-calculator, libglib2.0-bin' ;;
+        ming-updates)
+            deps+=', gir1.2-adw-1, python3-apt, pkexec, libnotify-bin, apt'
+            install -Dm755 apps/ming-updates/ming-app-update "$tree/usr/local/sbin/ming-app-update" ;;
+    esac
+    desktop-file-validate "$tree/usr/share/applications/$app.desktop"
+    cat >"$tree/DEBIAN/control" <<EOF
+Package: $app
+Version: $version
+Section: utils
+Priority: optional
+Architecture: all
+Maintainer: Ming OS Contributors
+Depends: $deps
+Description: Ming OS desktop application $app
+ Native application, independently upgradable on Ming OS.
+EOF
+    dpkg-deb --root-owner-group --build "$tree" "$out/${app}_${version}_all.deb"
+    # Each staging tree was created with mktemp within this loop.
+    python3 - "$scratch" <<'PY'
+import shutil, sys
+shutil.rmtree(sys.argv[1])
+PY
+done

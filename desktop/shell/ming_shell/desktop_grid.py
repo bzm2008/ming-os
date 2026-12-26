@@ -6,6 +6,7 @@ number of slots per page, without losing icons or rewriting the user's file.
 from dataclasses import asdict, dataclass
 import json
 import os
+import stat
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -18,10 +19,23 @@ TILE_WIDTH, TILE_HEIGHT = 100, 86
 
 def positions(width, height):
     """Keep the clock, taskbar and page controls clear at every resolution."""
-    rows = range(32, height - 96 - TILE_HEIGHT + 1, 110 if height >= 620 else 94)
-    return [(x, y) for x in range(24, width - TILE_WIDTH + 1, 112)
-            for y in rows if width < 580 or x + TILE_WIDTH < width - 295 or y >= 218
-            ] or [(0, 0)]
+    rows = range(32, height - 156 - TILE_HEIGHT + 1, 110 if height >= 620 else 94)
+    return [(x, y) for x in range(24, width - TILE_WIDTH + 1, 112) for y in rows
+            if width < 580 or x + TILE_WIDTH < width - 295 or y >= 218] or [(0, 0)]
+
+
+def neighbor(cells, visible, current, direction):
+    """Find an icon in the requested direction, favoring its own row or column."""
+    x, y = cells[current]
+    dx, dy = direction
+    candidates = []
+    for index in visible:
+        a, b = cells[index]
+        distance = (a - x) * dx + (b - y) * dy
+        offset = abs((a - x) * dy - (b - y) * dx)
+        if distance > 0:
+            candidates.append((offset, distance, index))
+    return min(candidates)[2] if candidates else current
 
 
 def intersects(start, end, point):
@@ -64,14 +78,14 @@ def _checked(tiles):
 
 
 def _load(path):
-    if path.is_symlink():
-        raise ValueError("unexpected symlink")
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError("expected regular layout file")
     with path.open("rb") as stream:
         raw = stream.read(4 * 1024 * 1024 + 1)
     if len(raw) > 4 * 1024 * 1024:
         raise ValueError("layout too large")
     data = json.loads(raw)
-    if data["version"] != 1 or not isinstance(data["tiles"], list):
+    if type(data["version"]) is not int or data["version"] != 1 or not isinstance(data["tiles"], list):
         raise ValueError("unsupported layout")
     items = []
     for item in data["tiles"]:

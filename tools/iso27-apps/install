@@ -73,11 +73,11 @@ runuser -u nobody -- env -i PATH="$work/runtime/bin:/usr/bin:/bin" HOME="$work/h
         test -s app-editor/dist/editor-ui.js && test -s app-editor/dist/editor.worker.js
         bash bin/package-linux.sh desktop 26.4.7 "$2" "$3/ming-tea.deb"
         cd "$1/apps/papyrus"
-        sh build-workbench-deb.sh "$MING_OFFICE_PPTX_WHEEL" "$3"
+        sh build-workbench-deb.sh --version 0.2.0~beta1-1 "$MING_OFFICE_PPTX_WHEEL" "$3"
     ' bash "$src" "$inputs" "$out"
 
 readonly tea="$out/ming-tea.deb"
-readonly papyrus="$out/ming-papyrus-workbench_0.1.0~preview4_all.deb"
+readonly papyrus="$out/ming-papyrus-workbench_0.2.0~beta1-1_all.deb"
 [[ $(dpkg-deb -f "$tea" Package) == ming-tea && $(dpkg-deb -f "$tea" Version) == "$tea_version" ]]
 [[ $(dpkg-deb -f "$papyrus" Package) == ming-papyrus-workbench ]]
 apt-get install --no-install-recommends -yq "$tea" "$papyrus"

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build an opt-in Debian package; does not install anything or modify an ISO.
 set -eu
-version=0.1.0~preview4
+version=0.2.0~beta1-1
 if [ "${1:-}" = "--version" ]; then
     [ "$#" -ge 3 ] || { echo "--version needs a Debian version and a verified wheel" >&2; exit 2; }
     version=$2

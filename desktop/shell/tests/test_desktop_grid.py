@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ming_shell.desktop_grid import FOLDER_SIZE, Layout, TILE_HEIGHT, TILE_WIDTH, Tile, intersects, positions
+from ming_shell.desktop_grid import FOLDER_SIZE, Layout, TILE_HEIGHT, TILE_WIDTH, Tile, intersects, neighbor, positions
 
 
 class Geometry(unittest.TestCase):
@@ -20,16 +20,23 @@ class Geometry(unittest.TestCase):
                 self.assertTrue(intersects((73, y - 1), (75, y + 1), pos))
             for i, (x, y) in enumerate(cells):
                 self.assertLessEqual(x + TILE_WIDTH, width)
-                self.assertLessEqual(y + TILE_HEIGHT, height - 96)
+                self.assertLessEqual(y + TILE_HEIGHT, height - 156)
                 self.assertFalse(intersects((width - 295, 0), (width, 218), (x, y)))
                 for other in cells[i + 1:]:
                     self.assertFalse(intersects((x, y), (x + TILE_WIDTH, y + TILE_HEIGHT), other))
+
+    def test_keyboard_movement_skips_holes(self):
+        cells = positions(1024, 768)
+        visible = [0, 2, 6, 7]
+        self.assertEqual(neighbor(cells, visible, 0, (0, 1)), 2)
+        self.assertEqual(neighbor(cells, visible, 2, (1, 0)), 7)
+        self.assertEqual(neighbor(cells, visible, 7, (1, 0)), 7)
 
     def test_selection_in_both_directions(self):
         cells = positions(1024, 768)
         for first, last in (((148, 465), (8, 132)), ((8, 132), (148, 465))):
             self.assertEqual([i for i, p in enumerate(cells) if intersects(first, last, p)],
-                             [1, 2, 3, 7, 8, 9])
+                             [1, 2, 3, 6, 7, 8])
 
     def test_same_slots_remain_accessible_when_monitor_changes(self):
         for dims in ((640, 480), (1024, 768), (1920, 1080)):

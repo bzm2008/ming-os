@@ -375,7 +375,6 @@ class DesktopGrid:
             (item.add_css_class if key in self.selected else item.remove_css_class)("picked")
 
     def _press(self, gesture, _count, x, y):
-        from .menus27 import focus_window
         focus_window(self.window)
         key = self._at(x, y)
         if gesture.get_current_button() == 3:
@@ -436,8 +435,12 @@ class DesktopGrid:
 
     def _remove(self, key):
         keys = self._selection() if not self.folder and key in self.selected else [key]
-        if keys and all(not self.layout.containing(app).folder or self.folder for app in keys):
+        if len(keys) == 1 and not self.folder and self.layout.containing(key).folder:
+            self.change("已解散分组，应用仍在桌面", self.layout.dissolve, self.layout.containing(key))
+        elif self.folder or all(not self.layout.containing(app).folder for app in keys):
             self.change("已移除快捷方式，应用仍保留", self.layout.unpin, keys)
+        else:
+            self.notice("所选图标中有文件夹，请先解散分组")
 
     def _extract(self, key):
         self.change("已移到桌面", self.layout.place, key, reveal=key)
@@ -532,8 +535,13 @@ class DesktopGrid:
                         self.open_folder(self.folder, i // model.FOLDER_SIZE)
                     self.members[self.folder.apps[i]].grab_focus()
             else:
-                index = list(items).index(key) + delta if key else 0
-                new = list(items)[min(len(items) - 1, max(0, index))]
+                visible = {item.slot % self.capacity: item.apps[0] for item in self.layout.tiles
+                           if item.apps[0] in self.icons}
+                vector = {Gdk.KEY_Up: (0, -1), Gdk.KEY_Down: (0, 1),
+                          Gdk.KEY_Left: (-1, 0), Gdk.KEY_Right: (1, 0)}
+                index = model.neighbor(self.cells, visible, tile.slot % self.capacity,
+                                       vector[code]) if tile else min(visible)
+                new = visible[index]
                 if shift and key:
                     self.selected.update((key, new))
                     self._paint_selection()
@@ -560,7 +568,8 @@ class DesktopGrid:
 
     def _begin_drag(self, source, _drag, widget, menu):
         self._hide_notice()
-        source.set_icon(Gtk.WidgetPaintable.new(widget), widget.get_width() // 2, 32)
+        # Offset the drag image so the live cover stays visible beneath the pointer.
+        source.set_icon(Gtk.WidgetPaintable.new(widget), 5, 5)
         if menu:
             self.close_folder()
             lower_surface(menu.window)
