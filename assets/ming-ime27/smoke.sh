@@ -87,11 +87,13 @@ xdotool mousemove --window "$id" 445 78 click 1
 sleep .4
 scrot "$PROOF/privacy.png"
 kill "$prefs"
+wait "$prefs" || [[ $? == 143 ]]
 export PYTHONPATH="$ROOT/usr/local/lib/ming-os"
 cat > probe.py <<'PY'
 import gi
 gi.require_version('Gtk', '4.0')
-from gi.repository import Gtk, GLib
+gi.require_version('GdkX11', '4.0')
+from gi.repository import Gtk, GLib, GdkX11
 from pathlib import Path
 loop = GLib.MainLoop()
 w = Gtk.Window(title='IME27-Probe', default_width=650)
@@ -105,13 +107,30 @@ box.append(password)
 text.connect('changed', lambda entry: Path('converted').touch() if entry.get_text() == '网络' else None)
 text.connect('changed', lambda entry: Path('simplified').touch() if entry.get_text() == '网络网络' else None)
 password.connect('changed', lambda entry: Path('passed').touch() if entry.get_text() == 'wangluo' else None)
+def announce_probe():
+    if not w.get_mapped():
+        return True
+    surface=w.get_surface()
+    assert isinstance(surface, GdkX11.X11Surface)
+    Path('probe.xid.tmp').write_text(str(surface.get_xid()))
+    Path('probe.xid.tmp').replace('probe.xid')
+    return False
 w.present()
 text.grab_focus()
+GLib.timeout_add(50,announce_probe)
 loop.run()
 PY
 python3 probe.py &
 probe=$!
-wid=$(timeout 10s xdotool search --sync --onlyvisible --name IME27-Probe | head -1)
+# Query the private GTK window itself. Traversing XQueryTree while Fcitx
+# removes a transient switch notification can fail with BadWindow.
+for _ in {1..100}; do
+    test ! -s probe.xid || break
+    kill -0 "$probe"
+    sleep .1
+done
+wid=$(cat probe.xid)
+[[ $wid =~ ^[0-9]+$ && $(xdotool getwindowname "$wid") == IME27-Probe ]]
 xdotool windowmove "$wid" 134 150 windowfocus --sync "$wid"
 sleep .5
 fcitx5-remote -c
