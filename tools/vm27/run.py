@@ -52,6 +52,10 @@ class VM:
             raise RuntimeError('VM is already running')
         self.monitor.unlink(missing_ok=True)
         net = getattr(self,'online_check',False) and name == 'installed' and iso is None
+        player = name=='playing' and getattr(self,'player_check',None) in ('cctv1','cctv13')
+        if player:
+            assert iso is None and not net and os.environ.get('GITHUB_ACTIONS')=='true'
+            net=True
         update = getattr(self,'update_check',False) and name=='update-check' and iso is None
         nic = 'user,model=virtio-net-pci,ipv6=off' if net else 'none'
         if update:
@@ -61,6 +65,9 @@ class VM:
                 '-device','qemu-xhci','-device','usb-tablet','-qmp',f'unix:{self.monitor},server=on,wait=off',
                 '-drive',f'file={self.disk},if=virtio,format=qcow2',
                 '-serial',f'file:{self.work}/{name}.serial',*self.flags]
+        if player:
+            args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQAPlayer',
+                         '-audiodev','none,id=silent','-device','intel-hda','-device','hda-output,audiodev=silent'])
         extra=0
         if name.startswith('storage-'):
             from storage_probe import arguments, PHASES
@@ -386,6 +393,10 @@ def cold_boot(vm,secret,cycles):
     vm.sock.close()
     vm.boot('installed')
     signin(vm,secret,True)
+    if vm.player_check:
+        from player_probe import exercise as check_player
+        check_player(vm,secret)
+        return
     if vm.input_check:
         from input_gui import exercise as check_input
         check_input(vm)
@@ -556,6 +567,7 @@ def main():
     specialized.add_argument('--update-check', action='store_true')
     specialized.add_argument('--wifi-check', action='store_true')
     specialized.add_argument('--interaction-check', action='store_true')
+    specialized.add_argument('--player-check', choices=('cctv1','cctv13'))
     specialized.add_argument('--input-check', action='store_true')
     specialized.add_argument('--storage-check', action='store_true')
     specialized.add_argument('--lightweight-check', action='store_true')
@@ -566,6 +578,7 @@ def main():
     shutil.copyfile(iso.parent/'build.json',out/'build.json')
     with tempfile.TemporaryDirectory(prefix='ming27-',dir='/tmp') as tmp:
         vm=VM(Path(tmp),out,args.firmware,args.memory)
+        vm.player_check = args.player_check
         vm.input_check = args.input_check
         vm.storage_check = args.storage_check
         vm.lightweight_check = args.lightweight_check
