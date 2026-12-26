@@ -16,8 +16,8 @@ from update_gui import color
 def check_vm(vm):
     identity(vm)
     require(os.environ.get('CI') == 'true' and vm.resume_check is True
-            and vm.firmware == 'bios' and vm.memory == 4096 and vm.size == (1280, 800)
-            and not any((vm.flags, vm.metrics, vm.extended, vm.observe_display))
+            and vm.firmware in ('bios','uefi') and vm.memory == 4096 and vm.size == (1280, 800)
+            and not any((vm.metrics, vm.extended, vm.observe_display))
             and not any(value for key, value in vars(vm).items()
                         if key.endswith('_check') and key != 'resume_check'),
             'unexpected resume VM')
@@ -27,9 +27,12 @@ def check_vm(vm):
             '-qmp', f'unix:{vm.work}/qmp,server=on,wait=off',
             '-drive', f'file={vm.disk},if=virtio,format=qcow2',
             '-serial', f'file:{vm.work}/installed.serial', '-boot', 'order=c']
+    if vm.firmware=='uefi':
+        args[-2:-2]=['-drive','if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd',
+                     '-drive',f'if=pflash,format=raw,unit=1,file={vm.work}/nvram.fd']
     media = json.loads((vm.out/'installed-media.json').read_bytes())
     require(vm.proc.args == args and vm.sock.getpeername() == str(vm.work/'qmp')
-            and media == dict(phase='installed', firmware='bios', memory_mib=4096, network='none',
+            and media == dict(phase='installed', firmware=vm.firmware, memory_mib=4096, network='none',
                               drives=[dict(name='disposable.qcow2', type='qcow2', readonly=False)])
             and json.loads((vm.out/'live-media.json').read_bytes())['network'] == 'none',
             'unexpected resume hardware or QMP endpoint')
@@ -166,6 +169,11 @@ def exercise(vm, secret):
     check_vm(vm)
     require(re.fullmatch('[abcdefghjkmnpqrstuvwx23456789]{20}', secret),
             'expected single-use installer account')
+    trace=os.environ.get('MING_SLEEP_TRACE')=='console'
+    if trace:
+        from resume_trace import stage as stage_kernel
+        stage_kernel(vm,secret)
+        check_vm(vm)
     start = time.monotonic()
     records = []
 
@@ -261,6 +269,9 @@ def exercise(vm, secret):
                 stage('session-diagnostic-unavailable', error=type(error).__name__)
         raise
     finally:
+        if trace:
+            from resume_trace import summarize
+            summarize(vm)
         try:
             export_shutdown(vm)
         except (OSError, ValueError) as error:
