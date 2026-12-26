@@ -163,6 +163,16 @@ def exercise():
         return im.size == SIZE and all(min(ImageStat.Stat(im.crop(box)).mean) > 205 for box in (
             (5, 744, 29, 795), (1241, 744, 1265, 795), (380, 784, 900, 799)))
 
+    def installer_painted(im, window):
+        # MapNotify may precede the first composited frame. Check both the
+        # white policy panel and text on its left rail on the actual root.
+        x, y, width, height = rect(window)
+        body = im.crop((x + width * 3 // 10, y + 30, x + width - 60, y + height - 76))
+        rail = im.crop((x + 16, y + 16, x + width // 4, y + height // 2)).convert("L")
+        return (min(ImageStat.Stat(body).mean) > 233 and
+                sum(body.convert("L").histogram()[:118]) > 2400 and
+                sum(rail.histogram()[:118]) > 800)
+
     def snapshot(name):
         image = screen()
         image.save(evidence / f"{name}.png")
@@ -245,16 +255,19 @@ def exercise():
                 wait("installer-view", lambda: any(title(w) == "安装 Ming OS 27.0.0" for w in visible()))
                 installer = next(w for w in visible() if title(w) == "安装 Ming OS 27.0.0")
                 wait("installer-focus", lambda: prop(root, "_NET_ACTIVE_WINDOW") == [installer.id])
-                time.sleep(.7)  # include the view's own first-map XMoveWindow request
-                snapshot("installer")
+                wait("installer-pixels", lambda: installer_painted(screen(), installer), 20)
+                time.sleep(.3)  # include the view's own first-map XMoveWindow request
+                image = snapshot("installer")
                 row = results["installer"]
                 hints = placement_hints(installer, row["workarea"])
                 row["installer_placement"] = dict(
                     hints=hints, rect=rect(installer),
+                    content_painted=installer_painted(image, installer),
                     gtk_id_exact=bytes(prop(installer, "_GTK_APPLICATION_ID")) == b"os.ming.Installer",
                     events=[event[1:] for event in events if event[0] == installer.id][:32])
                 (evidence / "observations.json").write_text(json.dumps(results, indent=2, ensure_ascii=False))
                 assert row["installer_placement"]["gtk_id_exact"] and hints["normal_type"] and hints["csd"]
+                assert row["installer_placement"]["content_painted"]
                 assert hints["fits"] and hints["centered"] and BARS <= surfaces(), row["installer_placement"]
             finally:
                 if process.poll() is None:
