@@ -51,6 +51,7 @@ class VM:
     def boot(self, name, iso=None):
         if self.proc and self.proc.poll() is None:
             raise RuntimeError('VM is already running')
+        self.terminal_events = []
         self.monitor.unlink(missing_ok=True)
         net = getattr(self,'online_check',False) and name == 'installed' and iso is None
         player = name=='playing' and getattr(self,'player_check',None) in ('cctv1','cctv13')
@@ -145,7 +146,14 @@ class VM:
         self.stream.write((json.dumps({'execute':command,'arguments':args})+'\n').encode())
         self.stream.flush()
         while True:
-            data = json.loads(self.stream.readline())
+            item = self.stream.readline()
+            if not item:
+                raise ConnectionError('QMP monitor closed before replying')
+            data = json.loads(item)
+            # The guest can shut down while a diagnostic screendump is
+            # outstanding. Keep terminal events received before its response.
+            if data.get('event') in ('SHUTDOWN','RESET'):
+                self.terminal_events.append(data)
             if 'error' in data:
                 raise RuntimeError(data['error'])
             if 'return' in data:
@@ -329,8 +337,14 @@ def normal_power(vm,action):
                         from resume_probe import pending
                         pending(vm,index,started)
                 except (ConnectionError, RuntimeError, ValueError):
-                    if vm.proc.poll() is None:
-                        raise
+                    # QEMU sometimes closes QMP just before the process exits.
+                    # A clean exit and the original guest event are BOTH still
+                    # required below. Never treat a broken pipe as a power event.
+                    try:
+                        vm.proc.wait(timeout=1.5)
+                    except subprocess.TimeoutExpired:
+                        raise RuntimeError('monitor unavailable with VM still running')
+                    break
     else:
         raise RuntimeError(action+' not completed after confirmation')
     elapsed = round(time.monotonic() - started, 2)
@@ -340,7 +354,7 @@ def normal_power(vm,action):
     print("Guest transition", action, elapsed, "seconds", flush=True)
     if vm.proc.returncode!=0:
         raise RuntimeError("guest failed while powering down")
-    events = []
+    events = list(vm.terminal_events)
     for line in vm.stream:
         event = json.loads(line)
         if event.get('event') in ('SHUTDOWN', 'RESET'):

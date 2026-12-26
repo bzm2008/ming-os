@@ -43,6 +43,7 @@ jobs:
         with:
           name: ming27-application-vm
           path: |
+            ${{ runner.temp }}/frames/live-poweroff.png
             ${{ runner.temp }}/frames/*.json
             ${{ runner.temp }}/frames/update*.png
             ${{ runner.temp }}/frames/desktop-again.png
