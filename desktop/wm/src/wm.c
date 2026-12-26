@@ -1376,13 +1376,13 @@ static bool wintype_is_unmanaged(const ming_wm_t *wm, xcb_window_t win)
 }
 
 /* 统一可管理性判定：两条路径必须走这里。 */
-static bool should_manage(ming_wm_t *wm, xcb_window_t win, uint8_t map_state)
+static bool should_manage(ming_wm_t *wm, xcb_window_t win, uint8_t map_state, bool *iconic)
 {
     xcb_get_window_attributes_cookie_t ack;
     xcb_get_window_attributes_reply_t *arep;
     bool ok = true;
 
-    (void)map_state;
+    *iconic = false;
     if (win == wm->root || win == XCB_WINDOW_NONE) {
         return false;
     }
@@ -1397,6 +1397,23 @@ static bool should_manage(ming_wm_t *wm, xcb_window_t win, uint8_t map_state)
     free(arep);
     if (!ok) {
         return false;
+    }
+    if (map_state != XCB_MAP_STATE_VIEWABLE) {
+        /* A withdrawn X11 helper is not an application to adopt. Preserve
+         * minimized or off-workspace clients from a previous WM. */
+        xcb_atom_t state = wm->atoms.v[MING_ATOM_WM_STATE];
+        xcb_get_property_reply_t *reply = xcb_get_property_reply(
+            wm->c, xcb_get_property(wm->c, 0, win, state, state, 0u, 2u), NULL);
+        uint32_t value = 0u;
+
+        if (reply && reply->format == 32 && xcb_get_property_value_length(reply) >= 4) {
+            value = *(const uint32_t *)xcb_get_property_value(reply);
+        }
+        free(reply);
+        if (value != 1u && value != 3u) {
+            return false;
+        }
+        *iconic = value == 3u;
     }
     return !wintype_is_unmanaged(wm, win);
 }
@@ -1451,7 +1468,13 @@ static void publish_icon_state(ming_wm_t *wm, const ming_client_t *cl)
     xcb_change_property(wm->c, XCB_PROP_MODE_REPLACE, cl->win, state, state, 32u, 2u, values);
 }
 
-static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now)
+static bool client_visible_here(const ming_wm_t *wm, const ming_client_t *cl)
+{
+    return cl && cl->mapped && !cl->hidden && !cl->showing_desktop_hidden
+           && ming_workspace_should_show(cl->desktop, wm->current_desktop, cl->sticky);
+}
+
+static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now, bool iconic)
 {
     ming_client_t *cl;
     xcb_get_geometry_cookie_t gck;
@@ -1473,6 +1496,7 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now)
         return;
     }
     cl->win = win;
+    cl->hidden = iconic;
     /* 契约 §5.3：reparent 前坐标相对原父窗口，必须 translate 到 root 坐标 */
     {
         xcb_translate_coordinates_cookie_t tck =
@@ -1538,11 +1562,13 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now)
         composite_update_window(wm->c, top, &tr, cl->mapped, cl->fullscreen);
     }
     publish_client_list(wm);
-    if (wm->active == XCB_WINDOW_NONE) {
-        /* 首个窗口成为焦点 → 走统一焦点路径（设 input focus / WM_TAKE_FOCUS +
-         * 按焦点色重画所有标题栏，DE-MING-2650 P0/P1-4）。
-         * 以前这里只改 wm->active，**从不设 input focus** —— 新窗口看着有
-         * 焦点色却打不进字。 */
+    if (iconic) {
+        publish_wm_state(wm, cl);
+    }
+    /* Keep an existing visible user's focus, but never let an unmapped
+     * helper capture the first application launch or its shortcuts. */
+    if (client_visible_here(wm, cl) && !cl->showing_desktop_exempt
+        && !client_visible_here(wm, find_client(wm, wm->active))) {
         focus_window(wm, cl);
     }
     printf("[ming-wm] manage 0x%08x frame=0x%08x geom=%dx%d+%d+%d ping=%s\n",
@@ -3005,7 +3031,7 @@ static void handle_map_request(ming_wm_t *wm, xcb_map_request_event_t *ev)
         workarea_recollect(wm);
         return;
     }
-    manage_window(wm, ev->window, true);
+    manage_window(wm, ev->window, true, false);
     /* DE-MING-2650 P0：manage 之后重算 workarea。新窗口自己可能是 dock
      * （DOCK 类型不走 manage，但 NORMAL 窗口也可能设 strut），更重要的是
      * "root 子树变了"这件事必须有统一的收口点，而不是散落在各事件分支。 */
@@ -4843,6 +4869,9 @@ static void handle_key_press(ming_wm_t *wm, xcb_key_press_event_t *ev)
             continue;
         }
         cl = find_client(wm, wm->active);
+        if (!client_visible_here(wm, cl)) {
+            cl = NULL;
+        }
         /* 窗口类动作（吸附/最大化/还原）需要聚焦窗口；循环与工作区不需要
          * —— 桌面上没窗口时按 Alt+Tab 也应该能切到第一个窗口，
          * Super+2 也应该能切工作区。 */
@@ -5192,8 +5221,9 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
                     map_state = arep->map_state;
                     free(arep);
                 }
-                if (!should_manage(&wm, children[i], map_state)) { continue; }
-                manage_window(&wm, children[i], map_state == XCB_MAP_STATE_VIEWABLE);
+                bool iconic;
+                if (!should_manage(&wm, children[i], map_state, &iconic)) { continue; }
+                manage_window(&wm, children[i], map_state == XCB_MAP_STATE_VIEWABLE, iconic);
                 adopted++;
             }
             free(trep);
@@ -5543,6 +5573,9 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
                     /* 合成器：unmap 的窗口释放离屏捕获（不占内存）。 */
                     composite_update_window(wm.c, cl->frame != XCB_WINDOW_NONE ? cl->frame : cl->win,
                                             &cl->client_geom, false, cl->fullscreen);
+                    if (wm.active == cl->win && !self_inflicted) {
+                        focus_fallback(&wm);
+                    }
                     if (!self_inflicted) {
                         csd_note_flicker(&wm, cl);
                     }

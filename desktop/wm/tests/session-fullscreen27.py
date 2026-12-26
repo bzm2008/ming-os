@@ -200,6 +200,8 @@ def exercise():
         snapshot("after-f11")
         assert focused_before_f11, "Firefox did not receive focus after desktop launch"
         assert not helper or fullscreen not in prop(helper, "_NET_WM_STATE")
+        if helper_mode == "startup":
+            assert helper.id not in prop(root, "_NET_CLIENT_LIST")
         wait("fullscreen", full)
         before = snapshot("fullscreen")
         assert results["fullscreen"].get("pixmap_painted")
@@ -218,6 +220,18 @@ def exercise():
         wait("restore", lambda: BARS <= surfaces() and fullscreen not in prop(browser, "_NET_WM_STATE")
              and rect(browser) == normal and not painted(screen()))
         snapshot("restored")
+        if helper_mode == "1":
+            # A background remap without any user interaction must not take
+            # the foreground application away from the user.
+            helper.change_property(atom("_NET_WM_USER_TIME"), atom("CARDINAL"), 32, [0])
+            helper.map()
+            d.flush()
+            wait("background reappeared", lambda: helper.get_attributes().map_state == X.IsViewable)
+            assert browser_focused()
+            helper.unmap()
+            d.flush()
+            wait("background hidden", lambda: helper.get_attributes().map_state == X.IsUnmapped)
+            assert browser_focused()
         xdo("key", "Super_L+comma")
         wait("minimize", lambda: atom("_NET_WM_STATE_HIDDEN") in prop(browser, "_NET_WM_STATE")
              and browser.get_attributes().map_state != X.IsViewable)
