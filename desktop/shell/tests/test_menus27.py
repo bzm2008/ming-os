@@ -15,6 +15,17 @@ from ming_shell import status_model
 
 
 class Menus27Tests(unittest.TestCase):
+    def test_status_popovers_clear_the_whole_tray_not_only_the_button(self):
+        target = SimpleNamespace(window=Mock())
+        for top in (0, 13, 19, 22):
+            popup = Mock()
+            rect = Mock()
+            rect.get_y.return_value = top
+            popup.get_parent.return_value.compute_bounds.return_value = True, rect
+            self.status._show_popover(target, popup)
+            popup.set_offset.assert_called_once_with(0, -top - 10)
+            popup.popup.assert_called_once_with()
+
     @classmethod
     def setUpClass(cls):
         saved, _ = _install_fake_gi([])

@@ -59,6 +59,35 @@ def desktop(name, extra="", argv=None, app_id=None):
 # ① .desktop 过滤（NoDisplay / Hidden / Terminal / Type / Exec / OnlyShowIn）
 # ---------------------------------------------------------------------------
 class FilterTest(unittest.TestCase):
+    def test_chinese_titles_keep_english_search_names_and_application_identity(self):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as registry:
+            for stem, original, localized in (
+                    ("sample", "Example", "示例程序"),
+                    ("ming-browser", "Ruoheng Browser", "若蘅浏览器"),
+                    ("ming-recorder", "Ming Recorder", "铭录工作台"),
+                    ("nm-connection-editor", "Advanced Network Configuration", "高级网络配置")):
+                with open(os.path.join(registry, stem + ".desktop"), "w", encoding="utf-8") as handle:
+                    handle.write(f"[Desktop Entry]\nName={original}\nName[zh_CN]={localized}\n"
+                                 f"Exec={stem} %U\n[Desktop Action New]\nName[zh_CN]=新建\n")
+                entries = lm.scan_entries([registry])
+                for query in (original, localized):
+                    with self.subTest(query=query):
+                        apps = lm.build_apps(entries, query=query)
+                        self.assertEqual([(a.name, a.app_id, a.exec_argv) for a in apps],
+                                         [(localized, lm.derive_app_id(stem), [stem])])
+
+    def test_fallback_labels_do_not_rename_unrelated_or_customized_apps(self):
+        for app_id, title, expected in (
+                ("os.ming.app.browser", "Ruoheng Browser", "若蘅浏览器"),
+                ("os.ming.app.recorder", "Ming Recorder", "铭录工作台"),
+                ("nm-connection-editor", "Advanced Network Configuration", "高级网络配置"),
+                ("os.ming.app.browser", "我的自定义浏览器", "我的自定义浏览器"),
+                ("firefox-esr", "Firefox ESR", "Firefox ESR")):
+            with self.subTest(app_id=app_id):
+                app_item = lm.build_apps([desktop(title, app_id=app_id)], query=title)[0]
+                self.assertEqual(app_item.name, expected)
+
     def test_plain_application_is_visible(self):
         visible, reason = lm.is_launcher_visible(desktop("Files"))
         self.assertTrue(visible)

@@ -1,0 +1,52 @@
+name: Ming 27 whole tree evaluation
+on:
+  push:
+    branches: [codex/ming-os-27-dev]
+    paths: ['tools/vm27/tree-candidate']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch and authenticate the exact ISO
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r run sha digest < tools/vm27/tree-candidate
+          [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" \
+            '.head_sha==$sha and .head_branch=="codex/ming-os-27-dev" and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e \
+            'any(.jobs[]; .name=="image" and .conclusion=="success")'
+          gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/beta"
+          jq -e --arg hash "$digest" '.iso_sha256==$hash' "$RUNNER_TEMP/beta/build.json"
+          echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"
+      - name: Fetch the verified Alpha 4 baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=935be669ab13e3f3a797886b1a9f144648455c58
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51880914229" | jq -e --arg sha "$sha" \
+            '.head_sha==$sha and .head_branch=="codex/ming-os-27-dev" and .conclusion=="success" and .path==".github/workflows/ming-27-iso.yml"'
+          gh run download 51880914229 -n "ming27-test-$sha" --dir "$RUNNER_TEMP/alpha"
+          echo 'ff474c230333b429d7b7cf0e692c0fef7691067ac17287bf87673eb8da2dd27a  ming-os-27.0.0-alpha.4-amd64.iso' | (cd "$RUNNER_TEMP/alpha" && sha256sum -c -)
+          read -r run sha digest < tools/vm27/tree-candidate
+          echo "$digest  ming-os-27.0.0-beta.1-amd64.iso" | (cd "$RUNNER_TEMP/beta" && sha256sum -c -)
+      - name: Compare the two deployments in an isolated repository
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get -yqq install --no-install-recommends ostree gnupg xorriso squashfs-tools
+          env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 GITHUB_ACTIONS=true RUNNER_TEMP="$RUNNER_TEMP" HOME="$RUNNER_TEMP" \
+            python3 -I -B tools/beta27/full-tree/evaluate.py "$RUNNER_TEMP/alpha" "$RUNNER_TEMP/beta" >"$RUNNER_TEMP/full-tree.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-whole-tree
+          path: ${{ runner.temp }}/full-tree.json
+          retention-days: 7

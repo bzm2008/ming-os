@@ -135,11 +135,49 @@ def scan_entries(dirs=None, reader=None):
                 continue
             # 先占坑再解析：同一个文件名在后面的目录里**不再覆盖**前面那个。
             seen.add(name)
-            entries.append(dock_model.parse_desktop(
+            entry = dock_model.parse_desktop(
                 text,
                 app_id=derive_app_id(dock_model.desktop_stem(name)),
-                desktop_file=path))
+                desktop_file=path)
+            localized = _chinese_name(text)
+            if localized and localized != entry.name:
+                if entry.name:
+                    entry.keywords.append(entry.name)
+                entry.name = localized
+                entry.missing_name = False
+            entries.append(entry)
     return entries
+
+
+def _chinese_name(text):
+    """中文启动器优先使用主条目的简体名称，不把桌面动作的名称当成应用名。"""
+    if "Name[zh" not in text:
+        return ""
+    in_main = False
+    fallback = ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+            in_main = line == "[Desktop Entry]"
+        elif in_main and line.startswith("Name[zh"):
+            key, _, value = line.partition("=")
+            if key.strip() == "Name[zh_CN]" and value.strip():
+                return value.strip()
+            if key.strip() == "Name[zh]" and not fallback:
+                fallback = value.strip()
+    return fallback
+
+
+# Dock 传入的旧条目可能只有默认 Name。仅替换已知的出厂名称，保留用户改名。
+_DEFAULT_NAMES = {
+    ("os.ming.app.browser", "Ruoheng Browser"): "若蘅浏览器",
+    ("os.ming.app.recorder", "Ming Recorder"): "铭录工作台",
+    ("nm-connection-editor", "Advanced Network Configuration"): "高级网络配置",
+}
+
+
+def display_name(entry):
+    return _DEFAULT_NAMES.get((entry.app_id, entry.display_name), entry.display_name)
 
 
 def _read_text(path):
@@ -271,14 +309,16 @@ class LauncherApp:
 
 def app_from_entry(entry):
     """DesktopEntry → LauncherApp（display_name 的三级回退已在 dock_model 里）。"""
+    name = display_name(entry)
+    aliases = [entry.display_name] if name != entry.display_name else []
     return LauncherApp(
         app_id=entry.app_id,
-        name=entry.display_name,
+        name=name,
         generic_name=entry.generic_name,
         icon=entry.icon,
         exec_argv=entry.exec_argv,
         desktop_file=entry.desktop_file,
-        keywords=entry.keywords,
+        keywords=entry.keywords + aliases,
     )
 
 

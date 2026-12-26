@@ -9,7 +9,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk
 
 from . import dock, dock_model as model, layout27, panel, tokens, topbar_model, x11
 from .desktop import ART, DesktopLayer, button, icon, map_surface, position
-from . import dock_updates27, status_collect, status_model
+from . import dock_updates27, launcher_model, status_collect, status_model
 from .dock_reveal27 import FullscreenInput, Reveal
 from .dock_settings27 import sync_dnd, write_dnd, write_dock_option
 from .menus27 import PowerPanel, column, text
@@ -116,6 +116,13 @@ class Status(panel.TopBar):
         popover.set_parent(anchor)
         return popover
 
+    def _show_popover(self, popover):
+        # GTK 默认贴着按钮顶边弹出。按钮在玻璃栏内居中，需再让出其上方的空隙。
+        ok, rect = popover.get_parent().compute_bounds(self.window)
+        top = round(rect.get_y()) if ok else self.owner.plan.right[3] // 2
+        popover.set_offset(0, -top - 10)
+        popover.popup()
+
     def configure(self):
         plan = self.owner.plan
         badge = self.update_button.get_visible()
@@ -215,7 +222,7 @@ class Status(panel.TopBar):
         self.refresh_updates()
         if self.summary:
             self._update_content()
-            self.updates.popup()
+            self._show_popover(self.updates)
 
     def _update_action(self, widget, later):
         argv = [dock_updates27.UPDATE_CENTER] + (["--later"] if later else [])
@@ -566,7 +573,7 @@ class Status(panel.TopBar):
         self.center_scroll.set_max_content_height(max(180, self.owner.monitor[3] - 180))
         self._update_dnd()
         self._set_reading("brightness", status_collect.read_brightness_percent())
-        self.center.popup()
+        self._show_popover(self.center)
 
     def open_history(self):
         service = self.owner.application.notifications
@@ -580,7 +587,7 @@ class Status(panel.TopBar):
             line.set_ellipsize(3)
             box.append(line)
         self.history.set_child(box)
-        self.history.popup()
+        self._show_popover(self.history)
 
     def _on_status_clicked(self, _button):
         self.open_center()
@@ -937,8 +944,8 @@ class Taskbar(dock.Dock):
         return True
 
     def present(self):
-        shortcuts = [(entry.app_id, {"files": "我的存储", "store": "应用商店",
-                      "tea": "铭荼", "world": "若蘅浏览器" if entry.app_id in ("ming-browser", "ming-browser.desktop") else entry.display_name}.get(name, entry.display_name),
+        labels = {"files": "我的存储", "store": "应用商店", "tea": "铭荼"}
+        shortcuts = [(entry.app_id, labels.get(name, launcher_model.display_name(entry)),
                       lambda n=name: self.open_app(n))
                      for name, entry in self.apps.items() if name in ("files", "world", "store", "tea")]
         self.refresh()

@@ -180,7 +180,8 @@ class DesktopGrid:
         key = child or tile.apps[0]
         folder = tile.folder and not child
         title = tile.name if folder else self.title(key)
-        body = column(5, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        # 让标签用满原来的 100px 格子，避免按七个拉丁字符的自然宽度截断中文。
+        body = column(5, valign=Gtk.Align.CENTER)
         body.append(self._cover(tile.apps) if folder else self._image(key, 51 if child else 55))
         label = text(title, ellipsize=3, single_line_mode=True)
         label.set_max_width_chars(7)

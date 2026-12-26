@@ -11,6 +11,20 @@ from ming_shell import dock_model, tasks_model as model, window_preview as previ
 
 
 class TasksTests(unittest.TestCase):
+    def test_only_anonymous_clients_without_any_identity_are_dropped(self):
+        blank = dock_model.WindowInfo(7)
+        self.assertIsNone(model.task_for(blank, "  ", {}, False))
+        self.assertEqual(model.task_for(blank, "文档", {}, False).title, "文档")
+        for window in (dock_model.WindowInfo(8, wm_class="Editor"),
+                       dock_model.WindowInfo(9, wm_instance="Editor"),
+                       dock_model.WindowInfo(10, title="Editor")):
+            self.assertEqual(model.task_for(window, "", {}, True).title, "Editor")
+        app_id = "org.example.Editor"
+        entries = {app_id: dock_model.DesktopEntry(app_id=app_id, name="编辑器")}
+        task = model.task_for(blank, "", entries, True, app_id)
+        self.assertEqual((task.title, task.app_id), ("编辑器", app_id))
+        self.assertEqual(model.task_for(blank, "", {}, False, app_id).title, app_id)
+
     def test_current_workspace_and_sticky_clients_remain_separate(self):
         windows = [dock_model.WindowInfo(xid, wm_class="editor") for xid in (7, 8, 9)]
         self.assertTrue(model.eligible(windows[0], 2, 2, False, set()))

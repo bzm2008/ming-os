@@ -173,7 +173,7 @@ def repo(g, work):
         for entry in files:
             if entry.isdir():
                 continue
-            name = entry.name.removeprefix('./')
+            name = entry.name[2:] if entry.name.startswith('./') else entry.name
             require(entry.isfile() and name in remaining, 'unexpected application payload')
             remaining.remove(name)
             out = payload/name

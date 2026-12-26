@@ -2,7 +2,7 @@
 
 from gi.repository import Gdk, GLib, Gtk
 
-from . import dock, dock_model, tasks_model as model, x11
+from . import dock, tasks_model as model, x11
 from .desktop import button, icon
 from .menus27 import column, focus_window, present_overlay, text
 from .window_preview import WindowPreview
@@ -86,16 +86,18 @@ class Overview:
                     continue
                 excluded.add(xid)
                 title = ""
-                for prop in ("_NET_WM_NAME", "WM_NAME"):
+                for prop in ("_NET_WM_NAME", "WM_NAME", "_NET_WM_VISIBLE_NAME"):
                     title = model.decode_title((self._property(xid, prop) or [b""])[0])
                     if title:
                         break
-                app_id = dock_model.resolve_app(window.wm_instance, window.wm_class, entries)
-                entry = entries.get(app_id)
-                fallback = entry.display_name if entry else window.wm_class or window.wm_instance
+                application_id = ""
+                if not window.wm_class and not window.wm_instance:
+                    application_id = model.decode_title(
+                        (self._property(xid, "_GTK_APPLICATION_ID") or [b""])[0])
                 closable = bool(delete and delete in self._property(xid, "WM_PROTOCOLS"))
-                tasks.append(model.Task(xid, title or fallback or "未命名窗口", app_id,
-                                        entry.icon if entry else "", closable))
+                task = model.task_for(window, title, entries, closable, application_id)
+                if task:
+                    tasks.append(task)
         return sorted(tasks, key=lambda item: item.xid != active)
 
     def toggle(self):

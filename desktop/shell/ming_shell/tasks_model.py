@@ -32,6 +32,19 @@ def decode_title(data):
     return " ".join(data.split(b"\0")[0].decode("utf-8", "replace").split())[:256]
 
 
+def task_for(window, title, entries, closable, application_id=""):
+    """只在读过窗口标题和应用标识之后，才排除完全无名的辅助窗口。"""
+    app_id = dock_model.resolve_app(window.wm_instance, window.wm_class, entries) or application_id.strip()
+    entry = entries.get(app_id)
+    caption = title.strip() or window.title.strip()
+    if not caption and entry:
+        caption = entry.display_name
+    caption = caption or window.wm_class or window.wm_instance or app_id
+    if not caption:
+        return None
+    return Task(window.xid, caption, app_id, entry.icon if entry else "", closable)
+
+
 def task_size(width, height, reserved):
     """以 465 × 308 为上限，底部让出三段栏；两行标题各留 48px。"""
     tile_width = max(128, min(465, (width - 114) // 2))

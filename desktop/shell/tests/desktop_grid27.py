@@ -53,6 +53,10 @@ def exercise(bar, menu):
     defaults = [tile.apps[0] for tile in layout.tiles]
     assert len(defaults) == 4
     capture("desktop-grid")
+    browser = grid.icons[defaults[1]]
+    label = browser.get_child().get_last_child()
+    assert label.get_text() == "若蘅浏览器" and not label.get_layout().is_ellipsized()
+    assert browser.get_width() == model.TILE_WIDTH, browser.get_width()
     clicks = [(74, 65), (74, 165), (74, 262), (74, 390)]
     for key, pos in zip(defaults, clicks):
         assert grid._at(*pos) == key, (key, pos, grid._at(*pos))
