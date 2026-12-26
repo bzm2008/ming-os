@@ -24,7 +24,7 @@ def placement_events(stream, events):
     pattern = re.compile(
         rb"\[ming-wm\] placement (\d{1,10}) "
         rb"(map|skip|type|class|gtk-id|hints|size-hints|transient|state|strut|partial|area|size|"
-        rb"center|request|move|actual) (-?\d{1,6}) (-?\d{1,6}) (\d{1,6}) (\d{1,6}) (\d{1,10})\n")
+        rb"center|maximize|request|move|actual) (-?\d{1,6}) (-?\d{1,6}) (\d{1,6}) (\d{1,6}) (\d{1,10})\n")
     for line in stream:
         match = pattern.fullmatch(line)
         if match and len(events) < 1024:
@@ -45,6 +45,7 @@ def exercise():
     root = d.screen().root
     atom = d.intern_atom
     fullscreen = atom("_NET_WM_STATE_FULLSCREEN")
+    maximized = {atom("_NET_WM_STATE_MAXIMIZED_" + axis) for axis in ("HORZ", "VERT")}
     lib = x11._load_xlib()
     preview = window_preview.WindowPreview(lib, lib.XOpenDisplay(None))
     results = {}
@@ -242,6 +243,21 @@ def exercise():
         snapshot("windowed")
         initial = results["windowed"]
         assert initial["placement"]["csd"] and initial["browser"]["rect"] == normal
+        area = tuple(initial["workarea"])
+        assert normal == area and area[1] + area[3] < SIZE[1] and BARS <= surfaces()
+        assert maximized <= set(prop(browser, "_NET_WM_STATE"))
+        # Use the actual client's pre-map size and the session's current strut,
+        # never hardcode a browser size, taskbar height or scale factor.
+        mapped = next(e for e in initial["placement_events"] if e[0] == "map")
+        width, height = mapped[3:5]
+        centered = (area[0] + (area[2] - width) // 2, area[1] + (area[3] - height) // 2, width, height)
+        xdo("key", "Alt_L+F10")
+        wait("centered", lambda: not maximized.intersection(prop(browser, "_NET_WM_STATE"))
+             and rect(browser) == centered and browser_focused() and BARS <= surfaces())
+        snapshot("centered")
+        xdo("key", "Alt_L+F10")
+        wait("maximized", lambda: maximized <= set(prop(browser, "_NET_WM_STATE"))
+             and rect(browser) == area and browser_focused() and BARS <= surfaces())
         focused_before_f11 = browser_focused()
         assert normal != (0, 0, *SIZE)
         xdo("key", "F11")
@@ -273,6 +289,13 @@ def exercise():
         assert restored["placement"]["csd"]
         assert restored["browser"]["rect"] == initial["browser"]["rect"]
         assert restored["top"]["rect"] == initial["top"]["rect"]
+        assert maximized <= set(prop(browser, "_NET_WM_STATE"))
+        xdo("key", "Alt_L+F10")
+        wait("centered-again", lambda: not maximized.intersection(prop(browser, "_NET_WM_STATE"))
+             and rect(browser) == centered and browser_focused())
+        xdo("key", "Alt_L+F10")
+        wait("maximized-again", lambda: maximized <= set(prop(browser, "_NET_WM_STATE"))
+             and rect(browser) == area and BARS <= surfaces())
         if helper_mode == "1":
             # A background remap without any user interaction must not take
             # the foreground application away from the user.

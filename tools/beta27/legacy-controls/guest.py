@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import socket
 import subprocess
 import sys
@@ -19,7 +18,9 @@ HELPER = "/usr/local/sbin/ming-time-sync"
 DISPATCH = "/etc/NetworkManager/dispatcher.d/90-ming-time-sync"
 DEVICE = "/usr/local/bin/ming-device-control"
 SETTINGS = "/usr/local/bin/ming-settings"
+TASKBAR = "/usr/local/bin/ming-taskbar"
 PINS = {
+    TASKBAR: "2aa85d627d4e7858cd54bc9cbe5257936bea5df022030bd54f4db1125e1acf76",
     HELPER: "e7d1cd1a2be4a83a5d12af2c03440216259a98466d0aa0b88e73b5c24b977dd7",
     DISPATCH: "35b35b87df72fe506ffca4a7fc920478f50420d0a9b63e5775bc6be81888e227",
     DEVICE: "e8a318355e61170b7bf562c8d71b21b0b508c484fcab56ae1e8506baeb8fb6ab",
@@ -78,7 +79,11 @@ def user_select(automatic):
 def experiment(report, ntp):
     zone = prop("Timezone")
     initial = status()
-    absent = run("systemctl", "show", SERVICE, "-p", "LoadState", "--value") == "not-found"
+    # "systemctl show" can return a nonzero status for an absent unit.
+    absent = not (Path("/usr/lib/systemd/system") / SERVICE).is_file()
+    if absent:
+        check(not os.path.lexists(Path("/etc/systemd/system") / SERVICE)
+              and not os.path.lexists(Path("/run/systemd/system") / SERVICE))
     report.update(provider_missing=absent, can_ntp=prop("CanNTP") == "yes",
                   initial_automatic=prop("NTP") == "yes", offline=initial["network"] == "offline")
     check(report["offline"] and bool(zone) and report["can_ntp"] != absent)
@@ -96,6 +101,7 @@ def experiment(report, ntp):
     report["legacy_reenabled"] = prop("NTP") == "yes"
     report["legacy_synced"] = status()["synchronized"]
     if absent:
+        run("flock", "-w", "15", "/run/ming-time-sync.lock", "true", timeout=18)
         report["legacy_retry_failed"] = run(HELPER, "sync", ok=False, timeout=35) != 0
         check(report["legacy_retry_failed"])
     else:
@@ -113,6 +119,9 @@ def experiment(report, ntp):
         deb = str(LAB / "provider.deb")
         check(run("dpkg-deb", "-f", deb, "Package") == "systemd-timesyncd"
               and run("dpkg-deb", "-f", deb, "Architecture") == "amd64")
+        report["provider_same_version"] = (run("dpkg-deb", "-f", deb, "Version")
+                                           == run("dpkg-query", "-W", "-f=${Version}", "systemd"))
+        # dpkg enforces the Debian package dependencies. Never force a mismatch.
         run("dpkg", "-i", deb, timeout=60)
         run("systemctl", "daemon-reload")
         run("systemctl", "restart", "systemd-timedated")
@@ -177,6 +186,9 @@ def main():
         check(all(hashlib.sha256(Path(p).read_bytes()).hexdigest() == h for p, h in PINS.items()))
         experiment(report, time_guest)
     except Exception as exc:
+        if isinstance(exc, (subprocess.CalledProcessError, subprocess.TimeoutExpired)):
+            report["command"] = Path(exc.cmd[0]).name
+            report["exit_code"] = getattr(exc, "returncode", -1)
         report.update(exception=type(exc).__name__,
                       lines=[f.lineno for f in traceback.extract_tb(exc.__traceback__) if f.filename == __file__])
     (LAB / "result.json").write_text(json.dumps(report))

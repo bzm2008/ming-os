@@ -2,7 +2,7 @@
 """Private Xvfb regression for initial placement, focus and XRender damage.
 
 python3 -B desktop/wm/tests/compositor27.py /path/to/ming-wm
-Requires Xvfb, xauth and python3-xlib. No real desktop is accessed.
+Requires Xvfb, xauth, xdotool and python3-xlib. No real desktop is accessed.
 """
 import os
 from pathlib import Path
@@ -54,7 +54,7 @@ def exercise(binary):
         root.send_event(event, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
         d.flush()
 
-    def client(x=0, y=0, kind="NORMAL", name="ming-reader", hints=0, parent=None):
+    def client(x=0, y=0, kind="NORMAL", name="ming-reader", hints=0, parent=None, states=()):
         w = root.create_window(x, y, 320, 240, 0, X.CopyFromParent, background_pixel=0x2463b2)
         w.set_wm_class(name, name)
         w.change_property(atom("_GTK_FRAME_EXTENTS"), atom("CARDINAL"), 32, [0] * 4)
@@ -65,6 +65,8 @@ def exercise(binary):
             w.change_property(atom("WM_NORMAL_HINTS"), atom("WM_SIZE_HINTS"), 32, [hints] + [0] * 17)
         if parent:
             w.set_wm_transient_for(parent)
+        if states:
+            w.change_property(atom("_NET_WM_STATE"), atom("ATOM"), 32, list(states))
         w.map()
         d.flush()
         wait("map", lambda: w.id in prop(root, "_NET_CLIENT_LIST")
@@ -85,12 +87,15 @@ def exercise(binary):
         d.flush()
         wait("work area", lambda: prop(root, "_NET_WORKAREA")[:4] == [0, 48, 1280, 752])
         main = client()
+        axes = tuple(atom("_NET_WM_STATE_MAXIMIZED_" + axis) for axis in ("HORZ", "VERT"))
         wait("initial placement", lambda: position(main) == (480, 304) and active(main)
              and pixel(645, 401) == 0x2463b2)
         for args, expected in [
                 (dict(x=19, y=76), (19, 76)), (dict(hints=1), (0, 0)), (dict(hints=4), (0, 0)),
                 (dict(kind="DIALOG"), (0, 0)), (dict(kind=None), (0, 0)),
                 (dict(parent=main), (0, 0)), (dict(name="Calamares"), (0, 0)),
+                (dict(states=axes[:1]), (0, 0)), (dict(states=axes, hints=4), (0, 0)),
+                (dict(states=axes + (atom("_NET_WM_STATE_MODAL"),)), (0, 0)),
                 (dict(name="Ming-Lock"), (0, 0)), (dict(name="ming-shell"), (0, 0)),
                 (dict(name="ming-settings"), (480, 304))]:
             peer = client(**args)
@@ -98,6 +103,23 @@ def exercise(binary):
             peer.destroy()
             d.flush()
             wait("peer cleanup", lambda: peer.id not in prop(root, "_NET_CLIENT_LIST") and active(main))
+
+        def geometry(w):
+            g = w.get_geometry()
+            return g.x, g.y, g.width, g.height
+
+        for pair in (axes, axes[::-1]):
+            peer = client(states=pair)
+            assert active(main) and geometry(peer) == (0, 48, 1280, 752)
+            request(peer, "_NET_ACTIVE_WINDOW", 2)
+            wait("activate maximized", lambda: active(peer))
+            subprocess.run(["xdotool", "key", "Alt_L+F10"], check=True, timeout=3)
+            wait("restore centered", lambda: geometry(peer) == (480, 304, 320, 240)
+                 and not set(pair).intersection(prop(peer, "_NET_WM_STATE")))
+            peer.destroy()
+            d.flush()
+            wait("maximized peer closed", lambda: peer.id not in prop(root, "_NET_CLIENT_LIST")
+                 and active(main))
 
         time.sleep(.2)
         before = stats()

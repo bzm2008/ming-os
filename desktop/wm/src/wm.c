@@ -1177,7 +1177,7 @@ static bool placement_app_name(const unsigned char *data, size_t size)
 
 /* 只在第一次 MapRequest 上调用。将属性请求一起发出，避免每项一次同步往返。
  * X11 的 (0,0) 可以是明确位置，ICCCM 的 USPosition 和 PPosition 均须保留。 */
-static bool placement_allowed(ming_wm_t *wm, ming_client_t *cl)
+static bool placement_allowed(ming_wm_t *wm, ming_client_t *cl, bool *maximize)
 {
     enum { TYPE, CLASS, GTK_ID, HINTS, SIZE_HINTS, TRANSIENT, STATE, STRUT, PARTIAL, COUNT };
     static const char *const reasons[COUNT] = {
@@ -1192,6 +1192,7 @@ static bool placement_allowed(ming_wm_t *wm, ming_client_t *cl)
     };
     xcb_get_property_cookie_t cookies[COUNT];
     bool allowed = true;
+    *maximize = false;
     for (int i = 0; i < COUNT; i++) {
         cookies[i] = xcb_get_property(wm->c, 0, win, properties[i],
                                       XCB_GET_PROPERTY_TYPE_ANY, 0, 64);
@@ -1215,6 +1216,14 @@ static bool placement_allowed(ming_wm_t *wm, ming_client_t *cl)
                 allowed &= r->format == 32 && bytes >= 12
                            && (!(values[0] & 1u) || values[1])   /* InputHint */
                            && (!(values[0] & 2u) || values[2] == 1u);
+            } else if (i == STATE && r->type == XCB_ATOM_ATOM && r->format == 32 && bytes == 8) {
+                /* Firefox 在映射前声明最大化。只接受完整的一对，其他状态
+                 * （如全屏、跳过任务栏或模态）仍交给原有窗口策略。 */
+                xcb_atom_t h = a[MING_ATOM_NET_WM_STATE_MAXIMIZED_HORZ];
+                xcb_atom_t v = a[MING_ATOM_NET_WM_STATE_MAXIMIZED_VERT];
+                *maximize = (values[0] == h && values[1] == v)
+                            || (values[0] == v && values[1] == h);
+                allowed &= *maximize;
             } else if (bytes) {
                 allowed = false;
             }
@@ -1249,7 +1258,8 @@ static void place_initial_csd(ming_wm_t *wm, ming_client_t *cl)
                         | (cl->desktop != wm->current_desktop ? 2u : 0u));
         return;
     }
-    if (!placement_allowed(wm, cl)) { return; }
+    bool maximize;
+    if (!placement_allowed(wm, cl, &maximize)) { return; }
     ming_client_t *active = find_client(wm, wm->active);
     const ming_rect_t *monitor = &wm->monitor;
     if (client_visible_here(wm, active)) {
@@ -1269,10 +1279,21 @@ static void place_initial_csd(ming_wm_t *wm, ming_client_t *cl)
     ming_rect_t area = ming_strut_workarea(&wm->struts, &screen, monitor);
     placement_trace(wm, cl->win, "area", area, 0);
     if (geometry_center_initial(&cl->client_geom, &area)) {
-        uint32_t xy[2] = {(uint32_t)cl->client_geom.x, (uint32_t)cl->client_geom.y};
-        xcb_configure_window(wm->c, cl->win, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, xy);
-        client_update_monitor(wm, cl);
         placement_trace(wm, cl->win, "center", cl->client_geom, 0);
+        uint16_t mask = XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y;
+        if (maximize) {
+            /* 先保存还原位置，再一次性配置最终几何。首次映射不显示
+             * 中间窗口，F11 使用独立的 saved_geom，互不覆盖。 */
+            cl->maximized_saved_geom = cl->client_geom;
+            cl->maximized_h = cl->maximized_v = true;
+            cl->client_geom = area;
+            mask |= XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT;
+            placement_trace(wm, cl->win, "maximize", area, 6u);
+        }
+        uint32_t geometry[4] = {(uint32_t)cl->client_geom.x, (uint32_t)cl->client_geom.y,
+                                (uint32_t)cl->client_geom.w, (uint32_t)cl->client_geom.h};
+        xcb_configure_window(wm->c, cl->win, mask, geometry);
+        client_update_monitor(wm, cl);
     } else {
         placement_trace(wm, cl->win, "size", cl->client_geom, 0);
     }
@@ -3624,6 +3645,7 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
 /* M7 补齐契约键位表时新增的键符（X11 keysymdef.h 的固定值）。
  * 都是 ASCII / 标准功能键，不随键盘布局变。 */
 #define MING_KEYSYM_F4        0xffc1u
+#define MING_KEYSYM_F10       0xffc7u
 #define MING_KEYSYM_F11       0xffc8u
 #define MING_KEYSYM_F7        0xffc4u
 #define MING_KEYSYM_F8        0xffc5u
@@ -3656,6 +3678,7 @@ typedef enum {
     MING_WMKEY_SNAP_LEFT = 0,
     MING_WMKEY_SNAP_RIGHT,
     MING_WMKEY_MAXIMIZE,      /* 契约 window.maximize：最大化/还原 */
+    MING_WMKEY_MAXIMIZE_ALT,
     MING_WMKEY_RESTORE,       /* 未在契约表内，作为还原的对称键 */
     MING_WMKEY_CYCLE,         /* 契约 `:490` window.cycle：Alt+Tab */
     MING_WMKEY_CYCLE_REVERSE, /* 契约 `:491` window.cycle_reverse：Shift+Alt+Tab */
@@ -3754,6 +3777,7 @@ static const ming_wmkey_t k_wmkeys[MING_WMKEY_COUNT] = {
     [MING_WMKEY_SNAP_LEFT]     = { MING_KEYSYM_LEFT,  "window.snap_left",     "<Super>Left",      MING_KEY_SUPER },
     [MING_WMKEY_SNAP_RIGHT]    = { MING_KEYSYM_RIGHT, "window.snap_right",    "<Super>Right",     MING_KEY_SUPER },
     [MING_WMKEY_MAXIMIZE]      = { MING_KEYSYM_UP,    "window.maximize",     "<Super>Up",        MING_KEY_SUPER },
+    [MING_WMKEY_MAXIMIZE_ALT]  = { MING_KEYSYM_F10,   "window.maximize",     "<Alt>F10",         MING_KEY_ALT },
     [MING_WMKEY_RESTORE]       = { MING_KEYSYM_DOWN,  "window.snap_restore", "<Super>Down",      MING_KEY_SUPER },
     [MING_WMKEY_CYCLE]         = { MING_KEYSYM_TAB,   "window.cycle",        "<Alt>Tab",         MING_KEY_ALT   },
     [MING_WMKEY_CYCLE_REVERSE] = { MING_KEYSYM_TAB,   "window.cycle_reverse", "<Shift><Alt>Tab", MING_KEY_ALT | XCB_MOD_MASK_SHIFT },
@@ -4812,6 +4836,7 @@ static void wmkey_dispatch(ming_wm_t *wm, ming_client_t *cl,
     case MING_WMKEY_SNAP_RIGHT:
         apply_snap(wm, cl, MING_SNAP_RIGHT);
         break;
+    case MING_WMKEY_MAXIMIZE_ALT:
     case MING_WMKEY_MAXIMIZE:
         /* 契约 :486 `window.maximize` = 最大化/还原。
          *
@@ -5045,6 +5070,7 @@ static void handle_key_press(ming_wm_t *wm, xcb_key_press_event_t *ev)
             bool needs_window = (i == (int)MING_WMKEY_SNAP_LEFT
                                  || i == (int)MING_WMKEY_SNAP_RIGHT
                                  || i == (int)MING_WMKEY_MAXIMIZE
+                                 || i == (int)MING_WMKEY_MAXIMIZE_ALT
                                  || i == (int)MING_WMKEY_RESTORE
                                  /* M7 补齐的五个窗口动作同样需要聚焦窗口。
                                   *

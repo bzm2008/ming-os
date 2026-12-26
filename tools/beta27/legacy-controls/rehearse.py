@@ -9,7 +9,8 @@ import subprocess
 import sys
 import tempfile
 
-from guest import LAB, PINS, check, identity
+from guest import DEVICE, LAB, PINS, SETTINGS, TASKBAR, check, identity
+from old_controls import analyse
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -63,6 +64,8 @@ def stage(g, provider, expected):
     # Sort *after* the old ming-ntp.conf. Clear both default and fallback addresses.
     g.write(LOCAL_TIME, b"[Time]\nNTP=\nNTP=192.0.2.123\nFallbackNTP=\nConnectionRetrySec=5s\n")
     g.write(UNIT, LAB_UNIT.encode())
+    for path in (UNIT, NETWORK_UNIT, LOCAL_TIME):
+        g.chmod(0o644, path)
     g.ln_s("../" + Path(UNIT).name, LINK)
 
 
@@ -73,11 +76,11 @@ def report_from(g):
     check(isinstance(report, dict) and set(report) <= set("""
         phase exception lines passed provider_missing can_ntp offline initial_automatic legacy_reenabled
         legacy_synced legacy_retry_failed manual_preserved offline_ms initial_error_s seconds received
-        final_error_s zone_preserved source_local
+        final_error_s zone_preserved source_local command exit_code provider_same_version
     """.split()))
     for key, value in report.items():
-        if key in ("phase", "exception"):
-            check(re.fullmatch(r"[a-zA-Z_]{1,40}", value))
+        if key in ("phase", "exception", "command"):
+            check(re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", value))
         elif key == "lines":
             check(isinstance(value, list) and all(type(i) is int for i in value))
         else:
@@ -99,6 +102,8 @@ def run(vm, iso, provider, expected):
     with appliance(vm) as (g, parts):
         g.mount(parts["A"], "/")
         stage(g, provider, expected)
+        static = analyse(*(g.read_file(path) for path in (SETTINGS, TASKBAR, DEVICE)))
+        (vm.out / "legacy-source-check.json").write_text(json.dumps(static, indent=2))
     vm.flags.extend(["-smbios", "type=1,manufacturer=QEMU,product=MingQALegacyClock"])
     vm.boot("legacy-clock")
     wait_exit(vm, 390)

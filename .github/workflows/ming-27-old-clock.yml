@@ -49,6 +49,10 @@ jobs:
           name: ming27-old-clock
           path: |
             ${{ runner.temp }}/legacy-controls/probe.json
+            ${{ runner.temp }}/legacy-controls/legacy-source-check.json
+            ${{ runner.temp }}/legacy-controls/legacy-clock-media.json
+            ${{ runner.temp }}/legacy-controls/old-session.png
+            ${{ runner.temp }}/legacy-controls/legacy.sha256
             ${{ runner.temp }}/legacy-controls/rollback.json
             ${{ runner.temp }}/legacy-controls/provider.sha256
             ${{ runner.temp }}/legacy-controls/*installed*.png
