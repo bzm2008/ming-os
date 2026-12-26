@@ -276,10 +276,19 @@ def run(vm,media):
         for c in 'aaccept':
             vm.key(c)
         vm.key('ret')
-    current=vm.wait('upgrade-account',r'欢迎回来',35,1)
-    assert 'aaccept' in current.lower() and '切换用户' in current
-    vm.click(608,482)
-    time.sleep(.75)
+    # The short grey greeting is not consistently recognized by OCR. The
+    # login field gains a green focus ring only once the challenge is ready.
+    current=vm.wait('upgrade-account',r'aaccept',35,1)
+    assert 'aaccept' in current.lower() and vm.size==(1280,800)
+    for _ in range(15):
+        vm.click(608,482)
+        time.sleep(.75)
+        with Image.open(vm.capture('upgrade-account')) as im:
+            if all(max(abs(a-b) for a,b in zip(im.getpixel((473,y)),(217,233,225)))<6
+                   for y in (476,480,484)):
+                break
+    else:
+        raise RuntimeError('the selected test account never received an active challenge')
     for c in password:
         vm.key(c)
     vm.key('ret')

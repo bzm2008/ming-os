@@ -1,9 +1,19 @@
-"""Independently check exported Ming 27 Alpha 4 media and both VM evidence sets."""
+"""Independently verify the exported Ming 27 Beta 1 media and four VM runs.
+
+Python 3.11+ standard library only. Keep metrics.py next to this script.
+Use --supplemental PATH to also require USB, online and legacy proofs.
+"""
 import argparse
 import hashlib
 import json
 import math
+import re
+import struct
 from pathlib import Path
+from metrics import report as evaluate_idle
+
+TARGETS = set("care monitor backup migrate reader share calculator checksum updates compat "
+              "feedback mediaassist notes calendar photos video archive print".split())
 
 
 def read(path):
@@ -12,73 +22,190 @@ def read(path):
 
 def require(condition, message):
     if not condition:
-        raise ValueError(message)
+        raise ValueError(str(message))
 
 
-def check_boot(folder, name, firmware, iso=None):
+def picture(folder, name):
+    path=folder/(name+".png")
+    with path.open("rb") as stream:
+        header=stream.read(24)
+    require(header.startswith(b"\x89PNG\r\n\x1a\n") and header[12:16]==b'IHDR'
+            and struct.unpack(">II",header[16:])==(1280,800) and path.stat().st_size>10000,path)
+
+
+def check_boot(folder, name, firmware, memory, iso=None, network="none"):
     path = folder / (name + "-media.json")
     media = read(path)
     expected = [{"name": "disposable.qcow2", "type": "qcow2", "readonly": False}]
     if iso:
         expected.append({"name": iso.name, "type": "raw", "readonly": True})
     require(media["phase"] == name and media["firmware"] == firmware
-            and media["network"] == "none" and media["memory_mib"] == 4096
-            and sorted(media["drives"], key=lambda item: item["name"]) == expected, str(path))
+            and media["network"] == network and media["memory_mib"] == memory
+            and sorted(media["drives"], key=lambda item: item["name"]) == expected, path)
 
 
-def check_action(folder, action):
+def check_action(folder, action, previous):
     reason = {"reboot": "guest-reset", "shutdown": "guest-shutdown"}[action]
     events = read(folder / (action + "-events.json"))
-    require(any(event["event"] in ("SHUTDOWN", "RESET")
-                and event["data"].get("guest") is True and event["data"]["reason"] == reason
-                for event in events), f"{folder}: no {reason}")
+    stamps=[int(e["timestamp"]["seconds"])*1000000+int(e["timestamp"]["microseconds"])
+            for e in events if e["event"] in ("SHUTDOWN","RESET")
+            and e["data"].get("guest") is True and e["data"].get("reason")==reason]
+    require(stamps and min(stamps)>previous, f"{folder}: missing or repeated {reason}")
     timing = read(folder / (action + "-timing.json"))
     seconds = timing["seconds"]
-    require(timing["action"] == action and math.isfinite(seconds) and 0 < seconds <= 175
+    require(timing["action"] == action and type(seconds) in (int,float)
+            and math.isfinite(seconds) and 0 < seconds <= 175
             and timing["slow"] is (seconds > 30), f"{folder}: bad timing")
-    return seconds
+    if timing["slow"]:
+        require((folder/(action+"-slow.json")).is_file(),"missing stop diagnostics")
+    return seconds,max(stamps)
 
 
-def verify(media, evidence):
+def verify_media(media):
     receipt = read(media / "build.json")
-    iso, = media.glob("ming-os-27.0.0-alpha.4-amd64.iso")
+    iso = media/"ming-os-27.0.0-beta.1-amd64.iso"
     with iso.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    require(receipt["version"] == "27.0.0-alpha.4" and receipt["profile"] == "vm-test"
+    require(receipt["version"] == "27.0.0-beta.1" and receipt["profile"] == "vm-test"
             and receipt["release_eligible"] is False and receipt["iso_sha256"] == digest
-            and receipt["iso_size"] == iso.stat().st_size, "media identity")
+            and receipt["iso_size"] == iso.stat().st_size and receipt["architecture"]=="amd64"
+            and re.fullmatch("[0-9a-f]{40}",receipt["source_commit"])
+            and re.fullmatch("2700-beta1-"+receipt["source_commit"][:12]+r"-[0-9]{8}T[0-9]{6}Z",
+                             receipt["build_id"]), "media identity")
     require((media / "SHA256SUMS").read_text().split() == [digest, iso.name], "checksum file")
     package = read(media / "package-check.json")
     require(package["removed"] and package["installed"]["installed"] and
-            package["store_operations"] == ["succeeded"] * 3 and not package["index_refresh"],
+            package["store_operations"] == ["succeeded"] * 3 and not package["index_refresh"]
+            and package["target"]=="git="+package["installed"]["version"]
+            and package["source"]=="squashfs" and package["launch"].startswith("git version "),
             "package transaction or launcher refresh failed")
-    result = {"build": receipt, "package": package, "power_seconds": {}}
-    for firmware in ("bios", "uefi"):
-        folder = evidence / ("ming27-vm-" + firmware)
-        require(read(folder / "build.json") == receipt and (folder / "passed.txt").is_file(), firmware)
-        require(read(folder / "cycles.json") == {"pairs": 10, "boots": 20}, firmware)
-        for name in ("recorder","papyrus","settings","tea","store","files","desktop","greeter"):
-            require((folder/(name+".png")).stat().st_size > 10000, name)
-        slots = read(folder/"slot-rehearsal.json")
-        require(slots["build_id"] == receipt["build_id"] and slots["distinct_filesystems"] == 4 and
-                slots["decisions"] == dict(simulated=True, healthy="confirmed", failed="rollback_required",
-                                            fallback="rolled_back", mismatched_build_rejected=True), "slot rehearsal")
-        check_boot(folder, "live", firmware, iso)
-        check_boot(folder, "installed", firmware)
-        check_boot(folder, "restarted", firmware)
-        for action in ("reboot", "shutdown"):
-            times = [check_action(folder, action)]
-            for index in range(2, 11):
-                name = f"cycle-{index:02d}-{action}"
-                check_boot(folder / name, name, firmware)
-                times.append(check_action(folder / name, action))
-            result["power_seconds"][firmware + "_" + action] = times
+    audit = read(media/"audit.json")
+    require(audit["ok"] and not any(audit["rootfs"][k] for k in ("errors","packages","sessions")),
+            "desktop audit")
+    boot = (media/"boot.txt").read_text()
+    for firmware in ("BIOS","UEFI"):
+        require(re.search(r"El Torito boot img .+\b"+firmware+r"\s+y\s+none",boot),firmware)
+    packages={line.split()[0].split(':')[0] for line in (media/'packages.txt').read_text().splitlines()}
+    missing={"ming-recorder","ming-calculator","ming-tea","ming-checksum","ming-papyrus-workbench",
+             "ming-search","ming-updates","ming-care","ming-backup","ming-reader","ming-share",
+             "ming-tools","ming-media-assist","firefox-esr","network-manager","lightdm","clamav"}-packages
+    require(not missing, "missing application: "+repr(sorted(missing)))
+    require(not any(re.match("^(?:xfce4|xfwm4|xfdesktop4|thunar|plank|libxfce|libxfconf)",name)
+                    for name in packages),"unexpected desktop package")
+    return receipt,iso,package
+
+
+def check_timing(folder):
+    data=read(folder/"window-timing.json")
+    require(set(data)=={"files","settings"},"missing cold window observations")
+    for name,d in data.items():
+        points=d["observations"]
+        require(points and points[0][0]==0 and d["initial_delta"]>=12
+                and abs(d["tolerance"]-min(3.5,d["initial_delta"]*.1))<.001,name)
+        require(all(type(t) is int and math.isfinite(x) and 0<=x<=255 for t,x in points)
+                and all(a[0]<b[0] for a,b in zip(points,points[1:])),name)
+        ready=next((a[0] for a,b in zip(points[1:],points[2:]) if
+                    max(a[1],b[1]) <= d["tolerance"]+.0001),None)
+        require(ready and ready==d["earliest_stable_ms"] and d["within_2s"] is (ready<=2000),name)
+    return {name:d["earliest_stable_ms"] for name,d in data.items()}
+
+
+def verify(media, evidence, supplemental=None):
+    receipt,iso,package=verify_media(media)
+    result={"build":receipt,"package":package,"power_seconds":{},"machines":{}}
+    for firmware in ("bios","uefi"):
+        for memory in (2048,4096):
+            group=firmware+"-"+str(memory)
+            folder=evidence/("ming27-vm-"+group)
+            require(read(folder/"build.json")==receipt and (folder/"passed.txt").is_file(),group)
+            pairs=20 if memory==4096 else 1
+            require(read(folder/"cycles.json")=={"pairs":pairs,"boots":pairs*2},group)
+            for name in ("live","layout","summary","finished","greeter","welcome","desktop","files",
+                         "store","settings","tea","recorder","papyrus","search","menu","tasks",
+                         "greeter-again","desktop-again","reboot-confirmation","shutdown-confirmation"):
+                picture(folder,name)
+            slots=read(folder/"slot-rehearsal.json")
+            require(slots["build_id"]==receipt["build_id"] and slots["distinct_filesystems"]==4 and
+                    slots["decisions"]==dict(simulated=True,healthy="confirmed",failed="rollback_required",
+                                             fallback="rolled_back",mismatched_build_rejected=True),"slot rehearsal")
+            check_boot(folder,"live",firmware,memory,iso)
+            check_boot(folder,"installed",firmware,memory)
+            check_boot(folder,"restarted",firmware,memory)
+            apps=read(folder/"app-launch.json")
+            require(set(apps)==TARGETS and not list(folder.glob("shortcut-retry*")),group+" launcher")
+            for key,item in apps.items():
+                require(item["seen"] is True and item["trigger"]=="shortcut" and item["attempts"]==1
+                        and 0<item["observed_after_seconds"]<30,key)
+                picture(folder,"app-"+key)
+            sample=read(folder/"idle-metrics.json")
+            require(evaluate_idle(json.dumps(sample["counters"]).encode(),memory)==sample,group+" idle")
+            result["machines"][group]={"pairs":pairs,"idle":sample,"extended_apps":sorted(apps),
+                                       "window_ms":check_timing(folder)}
+            previous=0
+            for i in range(1,pairs+1):
+                for action in ("reboot","shutdown"):
+                    current=folder
+                    if i>1:
+                        label=f"cycle-{i:02d}-{action}"
+                        current=folder/label
+                        check_boot(current,label,firmware,memory)
+                        if i==pairs:
+                            picture(current,action+"-confirmation")
+                    seconds,previous=check_action(current,action,previous)
+                    result["power_seconds"].setdefault(group+"_"+action,[]).append(seconds)
+    if supplemental is not None:
+        result["specialized"]=verify_extras(supplemental,receipt,iso)
     return result
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("media", type=Path)
-    parser.add_argument("evidence", type=Path)
-    args = parser.parse_args()
-    print(json.dumps(verify(args.media, args.evidence), indent=2))
+def verify_extras(base,receipt,iso):
+    for name in ("usb","network","legacy"):
+        require(read(base/name/"build.json")==receipt, name+" ISO mismatch")
+    usb=base/"usb"
+    details=read(usb/"usb.json")
+    status=(usb/"gui-passed.txt").read_text()
+    require(details["readonly"] is True and re.fullmatch("[a-f0-9]{64}",details["sha256"])
+            and "Package: mingcheck" in status and "Version: 1.0" in status
+            and "Status: install ok installed" in status,"local DEB")
+    for name in ("usb-folder","usb-review","usb-auth"):
+        picture(usb,name)
+    net=base/"network"
+    check_boot(net,"live","bios",4096,iso)
+    check_boot(net,"installed","bios",4096,network="user-nat")
+    download=read(net/"network-install.json")
+    require(download["package"]=="filezilla" and download["build_id"]==receipt["build_id"]
+            and download["version"] and download["store"]=="ming-store"
+            and all(download[k] is True for k in ("installed","launcher","launch_observed")),"online APT")
+    for name in ("online-detail","online-plan","online-auth","online-install","online-app"):
+        picture(net,name)
+    require(any(e["data"].get("guest") and e["data"].get("reason")=="guest-shutdown"
+                for e in read(net/"shutdown-events.json")),"network guest shutdown")
+    old=base/"legacy"
+    require((old/"legacy.sha256").read_text().split()[0]==
+            "b81e2ffc02336b297a2a470df57dfd4f315a985325ee6ebaf645c51ac78c629c","Preview baseline")
+    require(read(old/"stage-markers.json")==["fixture","stage","receipt","staged"]
+            and (old/"passed.txt").is_file(),"upgrade staging")
+    document=None
+    transactions=[]
+    for name,state,default,once in (
+            ("pending","pending",None,"B"), ("rollback-requested","rollback_required","A","A"),
+            ("rollback-complete","rolled_back","A",None), ("confirmed","confirmed","B",None)):
+        row=read(old/(name+".json"))
+        digest=row["document_sha256"]
+        require(row["state"]==state and row["build"]==receipt["build_id"]
+                and (not default or row["default"]==default) and row["next"]==once
+                and re.fullmatch("[0-9a-f]{64}",digest) and (not document or digest==document), name)
+        document=digest
+        transactions.append(row)
+    for name in ("old-finished","old-session","recovered-preview","upgrade-login","upgrade-desktop"):
+        picture(old,name)
+    return {"usb":details,"network":download,"legacy":transactions}
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser()
+    parser.add_argument("media",type=Path)
+    parser.add_argument("evidence",type=Path)
+    parser.add_argument("--supplemental",type=Path)
+    args=parser.parse_args()
+    print(json.dumps(verify(args.media,args.evidence,args.supplemental),indent=2))
