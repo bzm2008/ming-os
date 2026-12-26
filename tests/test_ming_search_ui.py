@@ -32,7 +32,8 @@ class NativeSearch(unittest.TestCase):
         folder.mkdir()
         for name in ["春游.jpg", "山谷.png", "清晨的湖泊.jpg"]:
             (folder / name).write_text("fixture", encoding="utf-8")
-        requests, opened, stopped, failures = [], [], [], []
+        checks, requests, opened, stopped, failures = [], [], [], [], []
+        account = {"username": "演示账户", "revision": "a" * 64}
 
         class Fixture:
             apps = [ui.Hit("铭算", "计算器", "app", "ming-calculator.desktop")]
@@ -44,9 +45,14 @@ class NativeSearch(unittest.TestCase):
             def files(self, query, token):
                 return [], False
 
-            def send(self, payload, done):
-                requests.append((payload, done))
-                return lambda: stopped.append(True)
+            def request_ai(self, mode, packet, done):
+                if mode == "account":
+                    assert packet is None
+                    checks.append(done)
+                else:
+                    assert mode == "send"
+                    requests.append((packet, done))
+                return lambda: stopped.append(mode)
 
             def open(self, hit):
                 opened.append(hit)
@@ -103,34 +109,60 @@ class NativeSearch(unittest.TestCase):
         window.key(None, ui.Gdk.KEY_Up, 0, 0)
         window.entry.emit("activate")
         self.assertEqual(["network"], [item.target for item in opened])
+        self.assertFalse(checks)
         self.assertFalse(requests)
         window.entry.set_text("我的网络为什么总是断开？")
         window.ai.emit("clicked")
+        click("取消")
+        self.assertEqual(["account"], stopped)
+        window.ai.emit("clicked")
+        checks[0](account)
+        self.assertIsNotNone(window.cancel_request)
+        self.assertFalse(any(isinstance(w, ui.Gtk.TextView) for w in children(window.panel)))
+        checks[1](account)
         shot("consent")
+        labels = " ".join(w.get_label() for w in children(window.panel) if isinstance(w, ui.Gtk.Label))
+        self.assertIn(account["username"], labels)
+        self.assertNotIn(account["revision"], labels)
         preview = content()
         self.assertIn("我的网络为什么", preview)
         self.assertFalse(requests)
         window.key(None, ui.Gdk.KEY_Escape, 0, 0)
         self.assertFalse(requests)
         window.ai.emit("clicked")
+        checks[-1](account)
         click("确认联网发送")
-        self.assertEqual([preview], [req[0] for req in requests])
+        self.assertEqual([{"confirmed": preview, "revision": account["revision"]}], [req[0] for req in requests])
         click("停止等待")
-        self.assertEqual([True], stopped)
-        requests[0][1](True, "迟到的回复")
+        self.assertEqual(["account", "send"], stopped)
+        requests[0][1]({"answer": "迟到的回复"})
         self.assertIs(window.main, window.stack.get_visible_child())
+        count = len(checks)
         window.entry.set_text("总结文档")
         window.entry.emit("activate")
         area = next(w for w in children(window.panel) if isinstance(w, ui.Gtk.TextView))
-        area.get_buffer().set_text("只分享这一段")
+        area.get_buffer().set_text("只分享这一段\u202e")
+        self.assertEqual(count, len(checks))
         click("预览发送内容")
+        account["revision"] = "b" * 64
+        checks[-1](account)
         self.assertIn("只分享这一段", content())
+        self.assertIn("\\u202e", content())
         self.assertNotIn("我的网络为什么", content())
+        summary = content()
         click("确认联网发送")
-        requests[1][1](True, "<b>普通文字</b> ming-store --search test")
+        self.assertEqual({"confirmed": summary, "revision": account["revision"]}, requests[1][0])
+        requests[1][1]({"answer": "<b>普通文字</b> ming-store --search test"})
         self.assertEqual("<b>普通文字</b> ming-store --search test", content())
         self.assertEqual(1, len(opened))
         window.back()
+        window.ai.emit("clicked")
+        checks[-1]({"error": "请先登录 Ming 账户。"})
+        self.assertIn("登录", content())
+        self.assertEqual(2, len(requests))
+        click("Ming 账户")
+        self.assertEqual("account", opened[-1].target)
+        self.assertIs(window.main, window.stack.get_visible_child())
         window.entry.set_text("整理桌面图片")
         window.entry.emit("activate")
         shot("organize")
@@ -145,5 +177,9 @@ class NativeSearch(unittest.TestCase):
         self.addCleanup(window.theme.set_color_scheme, old)
         window.theme.set_color_scheme(ui.Adw.ColorScheme.FORCE_DARK)
         shot("dark")
+        window.ai.emit("clicked")
         window.close()
         pump()
+        self.assertEqual(["account", "send", "account"], stopped)
+        checks[-1](account)
+        self.assertEqual(2, len(requests))

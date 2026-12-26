@@ -129,22 +129,21 @@ class Desktop:
             argv = command(hit)
         return Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE) is not None
 
-    def send(self, confirmed, done):
-        # No prompt on the process command line. Cancel closes the local socket
-        # by ending this one-shot client, even while a broker read is pending.
+    def request_ai(self, mode, packet, done):
+        # Only the operation name goes in argv. The account check gets no text.
         flags = Gio.SubprocessFlags
-        child = Gio.Subprocess.new([sys.executable, "-I", str(HERE / "broker.py")],
+        child = Gio.Subprocess.new([sys.executable, "-I", str(HERE / "broker.py"), mode],
                                    flags.STDIN_PIPE | flags.STDOUT_PIPE | flags.STDERR_SILENCE)
 
         def finished(process, result):
             try:
                 _, message, _ = process.communicate_utf8_finish(result)
-                success = process.get_successful() and bool(message)
-            except GLib.Error:
-                success, message = False, ""
-            done(success, message or "无法连接系统 AI 服务，本机搜索仍可使用。")
+                reply = json.loads(message) if process.get_successful() else None
+            except (GLib.Error, TypeError, ValueError):
+                reply = None
+            done(reply if isinstance(reply, dict) else {"error": broker.UNAVAILABLE})
 
-        child.communicate_utf8_async(confirmed, None, finished)
+        child.communicate_utf8_async(json.dumps(packet) if packet else "", None, finished)
         return child.force_exit
 
 
@@ -458,6 +457,8 @@ class SearchWindow(Adw.ApplicationWindow):
         area.grab_focus()
 
     def preview_ai(self, selection=None):
+        if self.cancel_request:
+            return
         summary = selection is not None
         question = selection if summary else self.entry.get_text()
         try:
@@ -466,37 +467,56 @@ class SearchWindow(Adw.ApplicationWindow):
             self.inform(str(error))
             return
         revise = (lambda: self.summary(selection)) if summary else self.back
-        self.detail("发送给 Scallion？",
-                    "下方是交给系统 AI 服务的完整请求。服务会附加请求编号，并按账户选择模型。"
-                    "不会附加搜索结果、文件或对话历史。发送后可能消耗额度。",
-                    scroller(plain_text(confirmed)), button("返回编辑", revise),
-                    button("确认联网发送", lambda: self.send_ai(confirmed), "primary"))
 
-    def send_ai(self, confirmed):
+        def ready(account):
+            revision = account["revision"]
+            hint = (f"将使用的账户　{account['username']}\n"
+                    "下方是完整请求，不含搜索结果、文件或历史记录。系统会添加请求编号并按账户选择模型。"
+                    "本次联网可能消耗额度。")
+            self.detail("发送给 Scallion？", hint, scroller(plain_text(confirmed)),
+                        button("Ming 账户", lambda: self.open(destination("account"))),
+                        button("返回编辑", revise),
+                        button("确认联网发送", lambda: self.send_ai(confirmed, revision), "primary"))
+
+        self.detail("正在核对 Ming 账户", "仅检查本机登录和授权状态，尚未发送文字。",
+                    Gtk.Spinner(spinning=True, vexpand=True), button("取消", self.back))
+        self.run_ai("account", None, ready)
+
+    def send_ai(self, confirmed, revision):
         if self.cancel_request:
             return
-        spinner = Gtk.Spinner(spinning=True, vexpand=True)
-        self.detail("等待 Scallion 回答", "停止等待会断开本机连接，已经发出的内容无法撤回。",
-                    spinner, button("停止等待", self.back))
 
-        def done(success, answer):
+        def answered(reply):
+            self.detail("AI 回答", "回答仅供参考。搜索不会运行回答中的命令。",
+                        scroller(plain_text(reply["answer"])), button("返回本机搜索", self.back, "primary"))
+
+        self.detail("等待 Scallion 回答", "停止等待会断开本机连接，已经发出的内容无法撤回。",
+                    Gtk.Spinner(spinning=True, vexpand=True), button("停止等待", self.back))
+        self.run_ai("send", {"confirmed": confirmed, "revision": revision}, answered)
+
+    def run_ai(self, mode, packet, ready):
+        def done(reply):
             if self.cancel_request is not stop:
                 return
             self.cancel_request = None
-            if success:
-                self.detail("AI 回答", "回答仅供参考。搜索不会运行回答中的命令。",
-                            scroller(plain_text(answer)), button("返回本机搜索", self.back, "primary"))
-            else:
-                self.detail("暂时无法回答", "本机搜索和系统设置仍可使用。", scroller(plain_text(answer)),
-                            button("Ming 账户", lambda: self.open(destination("account"))),
-                            button("返回本机搜索", self.back, "primary"))
+            if "error" in reply:
+                self.ai_error(reply["error"])
+                return
+            try:
+                ready(reply)
+            except (KeyError, TypeError):
+                self.ai_error(broker.UNAVAILABLE)
 
         try:
-            stop = self.desktop.send(confirmed, done)
+            stop = self.desktop.request_ai(mode, packet, done)
             self.cancel_request = stop
         except (OSError, GLib.Error):
-            self.back()
-            self.inform("系统 AI 服务暂不可用")
+            self.ai_error(broker.UNAVAILABLE)
+
+    def ai_error(self, message):
+        self.detail("暂时无法回答", "本机搜索和系统设置仍可使用。", scroller(plain_text(message)),
+                    button("Ming 账户", lambda: self.open(destination("account"))),
+                    button("返回本机搜索", self.back, "primary"))
 
     def preview_pictures(self, mode):
         if self.undo_plan:

@@ -1,5 +1,6 @@
 """Ming Search contracts. All directories, launch records and AI responses are synthetic."""
 import ast
+import io
 import json
 import os
 from pathlib import Path
@@ -145,10 +146,19 @@ class LocalFiles(unittest.TestCase):
 
 class FakeBroker:
     class AccountError(Exception):
-        code = "auth"
+        def __init__(self, code):
+            self.code = code
 
     def __init__(self):
         self.calls = []
+        self.state = {"loggedIn": True, "username": "演示账户", "revision": "a" * 64}
+        self.allowed = True
+
+    def session(self):
+        return dict(self.state)
+
+    def preferences(self):
+        return {"ming-search.chat": self.allowed}
 
     def _request(self, *args, **kwargs):
         self.calls.append((args, kwargs))
@@ -156,6 +166,26 @@ class FakeBroker:
 
 
 class ConsentTests(unittest.TestCase):
+    @staticmethod
+    def send(service, confirmed, revision="a" * 64):
+        packet = json.dumps({"confirmed": confirmed, "revision": revision}).encode()
+        return broker.run("send", io.BytesIO(packet), service)
+
+    def test_local_account_only_exposes_name_and_revision(self):
+        service = FakeBroker()
+        service.state["extra"] = "private"
+        self.assertEqual({"username": "演示账户", "revision": "a" * 64},
+                         broker.run("account", None, service))
+        del service.state["username"]
+        self.assertIn("未提供用户名", broker.account(service)["username"])
+        for revision in (None, "", "a" * 63, "g" * 64):
+            service.state["revision"] = revision
+            self.assertIn("重新预览", broker.run("account", None, service)["error"])
+        for code, message in ((None, "登录"), ("keyring", "密钥环"), ("expired", "过期"), ("offline", "网络")):
+            service.state = {"loggedIn": False, "error": code}
+            self.assertIn(message, broker.run("account", None, service)["error"])
+        self.assertFalse(service.calls)
+
     def test_confirmed_json_is_the_entire_request(self):
         service = FakeBroker()
         selection = "  只发这段\n保留空格。 "
@@ -166,28 +196,65 @@ class ConsentTests(unittest.TestCase):
             self.assertEqual({"role": "user", "content": selection}, payload["messages"][-1])
             self.assertEqual(2 if summary else 1, len(payload["messages"]))
             self.assertFalse(service.calls)
-            reply = broker.ask(body, service)
+            reply = self.send(service, body)["answer"]
             self.assertEqual("打开终端\n这是纯文本", reply)
             args, kwargs = service.calls.pop()
             self.assertEqual(("POST", "/v1/chat/completions", payload), args)
-            self.assertEqual({"timeout": 70}, kwargs)
+            self.assertEqual({"timeout": 70, "app": "ming-search", "revision": "a" * 64}, kwargs)
             payload["unreviewed"] = True
             with self.assertRaises(ValueError):
-                broker.ask(json.dumps(payload), service)
+                broker.ask(json.dumps(payload), service, revision="a" * 64)
+            self.assertFalse(service.calls)
+
+    def test_hidden_characters_are_visible_and_round_trip(self):
+        service = FakeBroker()
+        controls = "\u202e\u2069\u2028\u200b\u200d\ufeff\ufe0f\u034f\u2800\U000e0001"
+        for selection in ('测试"\\u202e' + controls + "\t\n", "\U000e0001" * 6000):
+            body = broker.preview(selection, True)
+            self.assertTrue(all(char not in body for char in controls))
+            self.assertIn("answer", self.send(service, body))
+            args, _ = service.calls.pop()
+            self.assertEqual(selection, args[2]["messages"][-1]["content"])
+        body = broker.preview("内容\u202e").replace("\\u202e", "\u202e")
+        self.assertIn("error", self.send(service, body))
+        self.assertFalse(service.calls)
+
+    def test_changed_login_or_revocation_invalidates_preview_and_answer(self):
+        body = broker.preview("问题")
+        for change, message in (("switch", "重新预览"), ("logout", "登录"), ("revoke", "授权")):
+            service = FakeBroker()
+
+            def invalidate():
+                if change == "switch":
+                    service.state["revision"] = "b" * 64  # Same display name.
+                elif change == "logout":
+                    service.state["loggedIn"] = False
+                else:
+                    service.allowed = False
+
+            def late(*args, **kwargs):
+                invalidate()
+                return {"choices": [{"message": {"content": "迟到的回答"}}]}
+
+            with patch.object(service, "_request", side_effect=late) as call:
+                result = self.send(service, body)
+                self.assertIn(message, result["error"])
+                self.assertNotIn("answer", result)
+                call.assert_called_once()
+            self.assertIn(message, self.send(service, body)["error"])
             self.assertFalse(service.calls)
 
     def test_offline_and_invalid_responses_are_not_retried(self):
         service = FakeBroker()
-        for invalid in ("", " ", "a" * 6001, "a\0b"):
+        for invalid in ("", " ", "a" * 6001, "a\0b", "\ud800"):
             with self.assertRaises(ValueError):
                 broker.preview(invalid)
-        with patch.object(service, "_request", side_effect=service.AccountError()) as call:
-            with self.assertRaisesRegex(ValueError, "登录"):
-                broker.ask(broker.preview("问题"), service)
-            call.assert_called_once()
+        for code, message in (("auth", "登录"), ("denied", "授权"), ("offline", "网络"), ("conflict", "重新预览")):
+            with patch.object(service, "_request", side_effect=service.AccountError(code)) as call:
+                self.assertIn(message, self.send(service, broker.preview("问题"))["error"])
+                call.assert_called_once()
         with patch.object(service, "_request", return_value={"choices": []}) as call:
-            with self.assertRaisesRegex(ValueError, "文字"):
-                broker.ask(broker.preview("问题"), service)
+            self.assertIn("文字", self.send(service, broker.preview("问题"))["error"])
             call.assert_called_once()
 
 
