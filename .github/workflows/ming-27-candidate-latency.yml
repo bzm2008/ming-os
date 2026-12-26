@@ -39,6 +39,13 @@ jobs:
         with:
           name: ming27-candidate-latency
           path: |
+            ${{ runner.temp }}/frames/build.json
+            ${{ runner.temp }}/frames/wizard.json
+            ${{ runner.temp }}/frames/live-media.json
+            ${{ runner.temp }}/frames/installed-media.json
+            ${{ runner.temp }}/frames/performance-media.json
+            ${{ runner.temp }}/frames/shutdown-events.json
+            ${{ runner.temp }}/frames/shutdown-timing.json
             ${{ runner.temp }}/frames/candidate-latency.json
             ${{ runner.temp }}/frames/candidate-first.png
             ${{ runner.temp }}/frames/candidate-commit.png
