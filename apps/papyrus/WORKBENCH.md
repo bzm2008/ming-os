@@ -28,12 +28,18 @@ Excel 仅允许程序按指定列生成 SUM；模型给出的公式文本按文�
 - 真机验收：登录一次，分别用两应用调用 Scallion。普通问答不新建；对话生成新文件自动出现在历史；铭荼新建和读写请求经 Sentinel；Papers 并排审核建议，另一个窗口同时保存时拒绝覆盖新版本；退出系统 Scallion 登录后云端请求失败但仍能离线新建、编辑和导出。
 - 用实际 WPS 或 LibreOffice 打开输出，再检查中文、预算合计、演示页数以及 PDF 打印版式。不要用生产私有文档做验收。
 
-### GTK 界面回归与截图（preview2）
-若开发机安装了 Xvfb、xauth、GTK 3 和前述 Office 导出依赖，可从项目根目录运行：
+### Ming OS 27 桌面工作台
 
-    PYTHONPATH=apps/papyrus xvfb-run -a -s '-screen 0 1280x960x24' /usr/bin/python3 apps/papyrus/qa/visual_audit.py /tmp/papyrus-preview
+- 首页左侧按格式筛选本机草稿。按 Ctrl + K 或 Ctrl + F 搜索标题，按回车打开第一条结果。列表最多显示最近修改的 250 条匹配记录。
+- 选择文字、表格、演示或 PDF 后直接进入编辑页。输入标题后按回车可移到正文。空白文档可使用会议纪要、预算表、项目汇报或活动通知模板，无需登录或联网。
+- 切换到「文档预览」可检查尚未保存的修改。按 Ctrl + S 保存，Ctrl + E 保存并导出新文件。右栏的助手默认不附带草稿，每次勾选只对一次发送生效。
 
-脚本驱动真实 GTK 窗口，使用临时文档库、模拟 Scallion 账号和模型响应。只模拟原生文件选择器的保存路径；Excel 按钮使用实际导出器，并回读合计公式。不会访问用户文档或提交真实 AI 请求。
+### GTK 界面回归与截图
+Debian 13 安装 `python3-gi gir1.2-gtk-3.0 librsvg2-common fonts-noto-cjk python3-openpyxl xauth xvfb dbus-daemon adwaita-icon-theme` 后，可从项目根目录运行以下命令。
+
+    PYTHONPATH=apps/papyrus xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- /usr/bin/python3 -B apps/papyrus/qa/visual_audit.py /tmp/papyrus-preview
+
+脚本驱动真实 GTK 窗口，使用临时文档库，检查小窗口和标准窗口中的首页、筛选、四个模板、编辑和预览。Scallion 账号、模型响应、办公软件启动和文件选择器均使用测试替身。Excel 按钮使用实际导出器，并回读合计公式。不会访问用户文档或提交真实 AI 请求。
 
 ### 手动排版和 AI 草稿（preview3）
 

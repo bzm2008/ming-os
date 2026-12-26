@@ -8,7 +8,6 @@ import time
 from workbench import ui
 from workbench.core import KINDS, Library, as_text, blank
 from workbench.sca import decide as decide_sc
-from workbench.export import save_new
 import gi
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gio, GLib, Gtk, Gdk
@@ -100,6 +99,9 @@ def transport(method, route, params):
     return {"choices":[{"message":{"content":json.dumps(decision,ensure_ascii=False)}}]}
 
 ui.decide = lambda text, context, history: decide_sc(text, context, history, transport=transport)
+# The audit never launches an installed Office suite, including desktopeditors.
+original_which = ui.shutil.which
+ui.shutil.which = lambda name: None if name == "desktopeditors" else original_which(name)
 
 app = Gtk.Application(application_id="cn.scahub.Papyrus.GuiAudit", flags=Gio.ApplicationFlags.NON_UNIQUE)
 assert app.register(None)
@@ -220,8 +222,8 @@ with tempfile.TemporaryDirectory(prefix="papyrus-samples-") as root:
     assert lib.get(xlsx["id"])["title"] == "更新后的预算表"
     from openpyxl import load_workbook
     handoffs = []
-    original_which, original_open = ui.shutil.which, ui.open_manual
-    ui.shutil.which = lambda name: "/usr/bin/libreoffice" if name == "libreoffice" else original_which(name)
+    audit_which, original_open = ui.shutil.which, ui.open_manual
+    ui.shutil.which = lambda name: "/usr/bin/libreoffice" if name == "libreoffice" else audit_which(name)
     ui.open_manual = lambda path, kind: handoffs.append((path,kind))
     try:
         click(w, "用 Calc 编辑")
@@ -238,7 +240,7 @@ with tempfile.TemporaryDirectory(prefix="papyrus-samples-") as root:
         assert lib.get(xlsx["id"])["data"]["rows"][0][1] == 480
         screenshot(w,"06-编辑副本和AI草稿.png")
     finally:
-        ui.shutil.which, ui.open_manual = original_which, original_open
+        ui.shutil.which, ui.open_manual = audit_which, original_open
     report.append("GTK 按钮通过：创建真实 XLSX 办公副本、重新打开同一份；副本改动不覆盖 AI 草稿（应用启动替身）")
     # Exercise the GUI export button with a scripted file dialog, never touch user's files.
     class SaveDialog:

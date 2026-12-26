@@ -160,8 +160,9 @@ def exercise():
     app.edit_result.emit('clicked')
     yield
     assert app.stack.get_visible_child_name() == 'timeline'
+    app.cut_point.set_value(4)
     app.edit_buttons[0].emit('clicked')
-    assert len(app.timeline.clips) == 2
+    assert len(app.timeline.clips) == 2 and app.timeline.clips[0].end == 4
     app.undo_button.emit('clicked')
     assert len(app.timeline.clips) == 1
     app.redo_button.emit('clicked')
@@ -186,6 +187,7 @@ def exercise():
     screenshot.capture_x11.assert_not_called()
     assert app.last_result.read_bytes() == fixture.read_bytes()
     assert app.preview.get_visible_child_name() == 'media'
+    check_size()
     snapshot('screenshot')
 
 steps = exercise()

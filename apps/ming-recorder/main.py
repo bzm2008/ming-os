@@ -172,7 +172,12 @@ class Recorder(Gtk.Application):
         self.preview.add_named(empty, 'empty')
         self.picture = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.CONTAIN)
         self.picture.set_alternative_text('最近截取的画面预览')
-        self.preview.add_named(self.picture, 'media')
+        # A full-size screenshot must never enlarge the scrolling page or
+        # push the active recording controls below the fold.
+        media = Gtk.Overlay()
+        media.set_child(Gtk.Box())
+        media.add_overlay(self.picture)
+        self.preview.add_named(media, 'media')
         page.append(self.preview)
 
         controls = Gtk.Box(spacing=10)
@@ -236,9 +241,22 @@ class Recorder(Gtk.Application):
         clips.set_vexpand(True)
         clips.add_css_class('clips')
         page.append(clips)
+        self.cut_row = Gtk.Box(spacing=10, visible=False)
+        self.cut_row.append(self.label('拆分点', 'section-title'))
+        self.cut_point = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 1, 1)
+        self.cut_point.set_hexpand(True)
+        self.cut_point.set_draw_value(False)
+        self.cut_point.update_property([Gtk.AccessibleProperty.LABEL], ['拆分位置（源文件帧号）'])
+        self.cut_row.append(self.cut_point)
+        self.cut_label = self.label('0 帧', 'time')
+        self.cut_label.set_width_chars(10)
+        self.cut_label.set_xalign(1)
+        self.cut_row.append(self.cut_label)
+        self.cut_point.connect('value-changed', self.cut_changed)
+        page.append(self.cut_row)
         controls = Gtk.Box(spacing=6)
         self.edit_buttons = []
-        for title, action in [('拆分中点', self.split_clip), ('移除', self.remove_clip),
+        for title, action in [('拆分片段', self.split_clip), ('移除', self.remove_clip),
                               ('上移', lambda *_: self.move_clip(-1)), ('下移', lambda *_: self.move_clip(1))]:
             self.edit_buttons.append(self.button(controls, title, action))
         controls.append(Gtk.Box(hexpand=True))
@@ -376,7 +394,7 @@ class Recorder(Gtk.Application):
         self.stop_button.set_visible(running or taking)
         self.open_result_button.set_visible(self.last_result is not None)
         self.edit_result.set_visible(self.last_result is not None and self.record_mode.get_active()
-                                     and not busy and bool(self.timeline.clips))
+                                     and not busy and any(c.path == self.last_result for c in self.timeline.clips))
         self.prompt.set_text(self.status.get_text() if running or taking else
                              '准备录制' if self.record_mode.get_active() else '准备截图')
         if state == 'recording':
@@ -403,10 +421,15 @@ class Recorder(Gtk.Application):
         selected = self.clip_list.get_selected_row() is not None
         for item in self.edit_buttons + [self.trim_in, self.trim_out]:
             item.set_sensitive(not busy and selected)
+        self.cut_row.set_visible(selected)
+        if not selected or busy:
+            self.cut_point.set_sensitive(False)
         if selected and not busy:
             index = self.clip_list.get_selected_row().get_index()
             clips = self.timeline.clips
-            self.edit_buttons[0].set_sensitive(len(clips) < MAX_CLIPS and clips[index].duration > 1)
+            can_split = len(clips) < MAX_CLIPS and clips[index].duration > 1
+            self.cut_point.set_sensitive(can_split)
+            self.edit_buttons[0].set_sensitive(can_split)
             self.edit_buttons[2].set_sensitive(index > 0)
             self.edit_buttons[3].set_sensitive(index + 1 < len(clips))
         self.undo_button.set_sensitive(not busy and self.timeline.can_undo)
@@ -636,11 +659,25 @@ class Recorder(Gtk.Application):
             self.refresh_actions()
             return
         clip = self.timeline.clips[row.get_index()]
+        self.cut_point.set_range(clip.start, clip.end)
+        self.cut_point.set_value(clip.start + clip.duration // 2)
+        self.cut_changed(self.cut_point)
         self.trim_in.set_range(0, max(0, clip.length - 1))
         self.trim_out.set_range(1, clip.length)
         self.trim_in.set_value(clip.start)
         self.trim_out.set_value(clip.end)
         self.refresh_actions()
+
+    def cut_changed(self, slider):
+        bounds = slider.get_adjustment()
+        lo, hi = int(bounds.get_lower()), int(bounds.get_upper())
+        if hi - lo < 2:
+            self.cut_label.set_text('不可拆分')
+            return
+        frame = min(hi - 1, max(lo + 1, round(slider.get_value())))
+        if slider.get_value() != frame:
+            slider.set_value(frame)
+        self.cut_label.set_text(f'{frame} 帧')
 
     def selected(self):
         row = self.clip_list.get_selected_row()
@@ -657,7 +694,7 @@ class Recorder(Gtk.Application):
         if index is None:
             return
         clip = self.timeline.clips[index]
-        frame = clip.start + clip.duration // 2
+        frame = round(self.cut_point.get_value())
         if frame <= clip.start or frame >= clip.end:
             self.show_error('片段至少要有两帧才能拆分。')
             return

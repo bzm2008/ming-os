@@ -137,7 +137,10 @@ jobs:
             git ca-certificates python3-gi python3-gi-cairo python3-pytest python3-pil python3-mlt libmlt-data \
             gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
             dbus-x11 xauth xvfb librsvg2-common fonts-noto-cjk firefox-esr ffmpeg nodejs scrot x11-utils \
-            python3-openpyxl python3-reportlab python3-docx python3-lxml python3-xlsxwriter python3-pptx python3-pypdf
+            python3-openpyxl python3-reportlab python3-docx python3-lxml python3-xlsxwriter python3-typing-extensions python3-pypdf curl
+          curl -fsSL --retry 3 https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-1.0.2-py3-none-any.whl -o /tmp/office.whl
+          echo '160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba  /tmp/office.whl' | sha256sum -c -
+          python3 -m zipfile -e /tmp/office.whl /tmp/vendor
           useradd -m -s /bin/bash mingtest
           install -d -o mingtest -g mingtest -m 700 /home/mingtest/runtime /home/mingtest/shots
       - uses: actions/checkout@v4
@@ -161,7 +164,7 @@ jobs:
         if: always()
         run: |
           runuser -u mingtest -- env HOME=/home/mingtest XDG_RUNTIME_DIR=/home/mingtest/runtime \
-            PYTHONPATH=apps/papyrus dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24' \
+            PYTHONPATH=apps/papyrus:/tmp/vendor dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24' \
             python3 -B apps/papyrus/qa/visual_audit.py /home/mingtest/shots/papyrus
       - uses: actions/upload-artifact@v4
         if: always()

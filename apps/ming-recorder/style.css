@@ -79,3 +79,6 @@
 .recorder-root .empty-timeline { color: @studio_hint; padding: 32px 18px; }
 .recorder-root spinbutton { background: #f3f7f5; color: @studio_ink; border: 0; border-radius: 10px; }
 .recorder-root spinbutton > button { min-width: 22px; padding: 0 4px; }
+.recorder-root scale trough { background: #d7eee6; min-height: 10px; border: 0; border-radius: 6px; }
+.recorder-root scale highlight { background: #149878; border: 0; border-radius: 6px; }
+.recorder-root scale slider { background: white; border: 2px solid @studio_green; }

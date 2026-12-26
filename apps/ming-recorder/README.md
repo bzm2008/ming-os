@@ -35,3 +35,16 @@ Wayland 需要与目标桌面匹配且提供 ScreenCast 的门户后端；GTK �
 录制端只把实际采集到、且不超过所选上限的帧送入尺寸转换和编码。标准画质不再补帧凑满 30 帧；低速来源会生成可变帧率 MP4，帧间隔保留录制画面的真实节奏。预览单独降频，不限制录像主路；录像队列仍有界，设备跟不上的时候仍可能少帧。编码器、声音选项、门户授权和 X11 备用许可未改。时间线导出仍按它自己的 720p / 30 帧设置。完整静止或中断期间没有帧时，文件的末尾以最后可编码画面为准，不承诺额外生成帧来补齐计时。
 
 针对标准档的改动，建议在同一 4 GiB 工作负载下分别采集修改前后录像，通过源帧数、补帧数、队列输入／输出、视频时长与实际解码帧率排查瓶颈；用带动作的低帧率样本检查前后画面变动，并比较暂停排除后的有效录制时长。软件模拟中的改善不能推断到真机帧率。
+
+### Ming OS 27 工作流回归
+
+在 Debian 13 上安装上述依赖与 `xvfb xauth dbus-x11 python3-pytest fonts-noto-cjk`，从仓库根目录运行：
+
+```sh
+MING_RECORDER_TEST_GTK=1 MING_RECORDER_SHOTS="$PWD/recorder-shots" \
+  GTK_A11Y=none GSK_RENDERER=cairo XDG_SESSION_TYPE=x11 \
+  dbus-run-session -- xvfb-run -a -s '-screen 0 1024x768x24' \
+  /usr/bin/python3 -m pytest -q tests/test_ming_recorder_ui.py
+```
+
+录制源为 GStreamer 测试视频，截图输入为合成 PNG。程序会在隔离的 Xvfb 中验证录制、暂停、继续、停止、按帧拆分、撤销、重做、裁剪、导出与截图。设置 `MING_RECORDER_SHOTS` 后，只有识别出 Xvfb 进程才会保存测试界面图。另可用 `1280x800x24` 复测。

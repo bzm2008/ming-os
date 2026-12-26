@@ -2,9 +2,9 @@
 import csv
 from datetime import datetime
 import difflib
-import sqlite3
-import shutil
 from pathlib import Path
+import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -24,7 +24,7 @@ HELP = {
     "docx": "每行一个段落。行首加「# 」可标记小标题。",
     "pdf": "每行一个段落。行首加「# 」可标记小标题；保存的是可再次编辑、导出 PDF 的草稿。",
     "pptx": "每页第一行写标题，其余行写要点。页之间用独占一行的 --- 分隔。",
-    "xlsx": "首行是列名。用 Tab 分隔列，也可以从现有表格复制后粘贴。AI 指定的合计列会在导出时计算。",
+    "xlsx": "首行是列名。用 Tab 分隔列，也可以从现有表格复制后粘贴。导出时自动计算已设置的合计列。",
 }
 SAMPLES = {"docx": "会议纪要", "pptx": "项目进度汇报", "xlsx": "预算表", "pdf": "活动通知"}
 
@@ -527,6 +527,8 @@ class Workbench(Gtk.ApplicationWindow):
         self.revision_label.set_text(f"{state}   ·   版本 {self.record['revision']}")
         initial = as_text(kind, blank(kind))
         self.template_button.set_sensitive(get_text(self.editor, len(initial) + 1) == initial)
+        if self.editor_title.has_focus() and self.draft_views.get_visible_child_name() == "preview":
+            self.draft_views.set_visible_child_name("draft")
 
     def current_draft(self):
         kind = self.record["kind"]
