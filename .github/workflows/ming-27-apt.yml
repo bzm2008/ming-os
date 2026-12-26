@@ -1,0 +1,39 @@
+name: Ming 27 application matrix
+on:
+  push:
+    branches: [codex/ming-os-27-dev]
+    paths: ['tools/beta27/apt-check/**', '.github/workflows/ming-27-apt.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  debian:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    container: debian:13
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: office
+            packages: libreoffice firefox-esr
+          - group: graphics
+            packages: gimp inkscape
+          - group: media
+            packages: vlc obs-studio
+          - group: core
+            packages: git python3 steam-installer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check exact signed candidates and observe actual application windows
+        env:
+          MING_APT_DISPOSABLE: '1'
+        run: bash tools/beta27/apt-check/run ${{ matrix.packages }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-install-${{ matrix.group }}
+          path: /tmp/ming-apt-check/*.json
+          retention-days: 7

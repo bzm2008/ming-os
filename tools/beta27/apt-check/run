@@ -1,0 +1,60 @@
+#!/bin/bash
+# One group per fresh official debian:13 Actions container.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
+if [[ ${GITHUB_ACTIONS:-} != true || ${MING_APT_DISPOSABLE:-} != 1 || $EUID != 0 ||
+      ! -f /.dockerenv || ! -f /etc/debian_version ]] ||
+   ! grep -Eq '^13([.]|$)' /etc/debian_version ||
+   ! grep -qx 'ID=debian' /etc/os-release || [[ $(dpkg --print-architecture) != amd64 ]]; then
+    echo "Requires a disposable Debian 13 amd64 GitHub Actions container." >&2
+    exit 2
+fi
+cd -- "$(dirname -- "$0")"
+(( $# > 0 )) || exit 2
+gui=()
+declare -A seen=()
+for app in "$@"; do
+    case "$app" in
+        steam-installer|git|python3) ;;
+        libreoffice|firefox-esr|vlc|obs-studio|gimp|inkscape)
+            gui=(xvfb xauth dbus dbus-x11 x11-utils openbox libgl1-mesa-dri
+                 fonts-dejavu-core adwaita-icon-theme gsettings-desktop-schemas) ;;
+        *) exit 2 ;;
+    esac
+    [[ ! ${seen[$app]+yes} ]] || exit 2
+    seen[$app]=1
+done
+
+umask 022
+out=/tmp/ming-apt-check
+mkdir -m 700 "$out"
+for app in "$@"; do
+    printf '{"app_id":"%s","status":"setup_incomplete","passed":false}\n' "$app" >"$out/$app.json"
+done
+tmp=$(mktemp -d /tmp/ming-apt.XXXXXXXX)
+chmod 755 "$tmp"
+install -m644 window.py "$tmp/window.py"
+export APT_CONFIG="$tmp/apt.conf"
+cat >"$APT_CONFIG" <<CONFIG
+Dir::Etc::sourcelist "$tmp/trixie.list";
+Dir::Etc::sourceparts "-";
+Dir::State::lists "$tmp/lists/";
+Acquire::Retries "3";
+APT::Update::Error-Mode "any";
+CONFIG
+mkdir "$tmp/lists"
+key=/usr/share/keyrings/debian-archive-keyring.gpg
+test -s "$key"
+if [[ ! -s /etc/ssl/certs/ca-certificates.crt ]]; then
+    echo "deb [signed-by=$key] http://deb.debian.org/debian trixie main" >"$tmp/trixie.list"
+    apt-get update -qq
+    apt-get install -yqq --no-remove --no-install-recommends ca-certificates
+fi
+cat >"$tmp/trixie.list" <<SOURCES
+deb [signed-by=$key] https://deb.debian.org/debian trixie main contrib non-free-firmware
+deb [signed-by=$key] https://deb.debian.org/debian trixie-updates main contrib non-free-firmware
+deb [signed-by=$key] https://deb.debian.org/debian-security trixie-security main contrib non-free-firmware
+SOURCES
+apt-get update -qq
+apt-get install -yqq --no-remove --no-install-recommends python3 "${gui[@]}"
+exec python3 -IBu check.py "$@"
