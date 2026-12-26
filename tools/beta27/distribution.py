@@ -140,19 +140,25 @@ def application(deb,package,key,proof):
     run(['runuser','-u','mingtest','--','env','HOME=/home/mingtest','QT_QPA_PLATFORM=xcb',
          'xvfb-run','-a','-s','-screen 0 1280x800x24','dbus-run-session','--','bash','-ec',
          """gio launch "$1"
-for n in {1..25}; do
+# Require a full application-sized window, not the 600x300 DBeaver splash.
+ready(){
+    xwininfo -root -tree | grep -Ei '([78][0-9]{2}|9[0-9]{2}|[1-9][0-9]{3})x([4-9][0-9]{2}|1[0-9]{3})[+-]' >/dev/null
+}
+for n in {1..60}; do
     sleep 1
-    if xwininfo -root -tree |grep -Eq '[0-9]{3,}x[0-9]{3,}[+-]' ; then
-       sleep 2
-       xwininfo -root -tree |grep -Eq '[0-9]{3,}x[0-9]{3,}[+-]'
+    if ready; then
+       sleep 5
+       ready || continue
        import -window root "$2"
        exit 0
     fi
 done
-exit 1""",'bash',entries[0],'/home/mingtest/'+key+'.png'],timeout=60)
+exit 1""",'bash',entries[0],'/home/mingtest/'+key+'.png'],timeout=90)
     import shutil
     shutil.copyfile('/home/mingtest/'+key+'.png',OUT/(key+'.png'))
     proof['x11_window']=True
+    proof['window_min_size']=[700,400]
+    proof['steady_seconds']=5
     run(['apt-get','-y','--no-auto-remove','remove',package])
     proof['removed']=not any(Path(p).exists() for p in entries)
     assert proof['removed']

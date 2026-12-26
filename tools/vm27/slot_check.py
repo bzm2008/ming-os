@@ -99,9 +99,15 @@ def check(vm):
             failures=[]
             for block in xlog.decode('utf-8','replace').split('Traceback (most recent call last):')[1:]:
                 lines=block.splitlines()[:24]
-                files=[Path(m[1]).name for line in lines
-                       if (m:=re.match(r'  File "(/usr/(?:local/)?(?:bin|lib)/[a-zA-Z0-9_/.-]+)"',line))]
-                names=[m[1] for line in lines if (m:=re.match(r'^([A-Za-z0-9_]{1,48}Error):',line))]
+                files=[]
+                names=[]
+                for line in lines:
+                    match=re.match(r'  File "(/usr/(?:local/)?(?:bin|lib)/[a-zA-Z0-9_/.-]+)"',line)
+                    error=re.match(r'^([A-Za-z0-9_]{1,48}Error):',line)
+                    if match:
+                        files.append(Path(match[1]).name)
+                    if error:
+                        names.append(error[1])
                 failures.append({'programs':files[:5],'class':names[:1]})
             counts['errors']=failures[:5]
             counts['has_session_log']=bool(sl)
