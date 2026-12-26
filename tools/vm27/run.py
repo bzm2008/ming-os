@@ -346,6 +346,10 @@ def cold_boot(vm,secret,cycles):
     vm.sock.close()
     vm.boot('installed')
     signin(vm,secret,True)
+    if vm.interaction_check:
+        from interaction_gui import exercise as check_interactions
+        check_interactions(vm,secret)
+        return
     if vm.wifi_check:
         from wifi_gui import exercise as check_wireless
         check_wireless(vm,secret)
@@ -488,6 +492,7 @@ def main():
     specialized.add_argument('--online-check', action='store_true')
     specialized.add_argument('--update-check', action='store_true')
     specialized.add_argument('--wifi-check', action='store_true')
+    specialized.add_argument('--interaction-check', action='store_true')
     args=ap.parse_args()
     iso=verified_iso(args.media.resolve())
     out=args.out.resolve()
@@ -495,6 +500,7 @@ def main():
     shutil.copyfile(iso.parent/'build.json',out/'build.json')
     with tempfile.TemporaryDirectory(prefix='ming27-',dir='/tmp') as tmp:
         vm=VM(Path(tmp),out,args.firmware,args.memory)
+        vm.interaction_check = args.interaction_check
         vm.wifi_check = args.wifi_check
         vm.update_check = args.update_check
         vm.online_check = args.online_check
