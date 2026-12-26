@@ -1,4 +1,4 @@
-"""Observe only the foreground window of one isolated X session. Never dismiss prompts."""
+"""Observe only the foreground window of one isolated X session. Decline only the optional OBS configuration wizard."""
 import json
 import os
 from pathlib import Path
@@ -15,7 +15,7 @@ APPS = {
                     r"libreoffice|soffice", r".+LibreOffice Writer$"),
     "firefox-esr": (["firefox-esr", "--no-remote", "--new-instance"],
                     r"firefox", r"MingProbe.*Firefox"),
-    "vlc": (["vlc", "--no-metadata-network-access"], r"vlc", r"^VLC media player$"),
+    "vlc": (["vlc", "--no-metadata-network-access", "--no-qt-privacy-ask"], r"vlc", r"^VLC media player$"),
     "obs-studio": (["obs"], r"obs", r"^OBS \d+.*Profile:.*Scenes:"),
     "gimp": (["gimp"], r"gimp", r"MingProbe.*GIMP"),
     "inkscape": (["inkscape"], r"inkscape", r"MingProbe.*Inkscape"),
@@ -73,6 +73,7 @@ def observe(name, app):
     last = None
     since = start = time.monotonic()
     seen = []
+    skipped_wizard = False
     while time.monotonic() - start < 45:
         window = foreground()
         status = classify(name, window) if window else "no_window"
@@ -81,6 +82,12 @@ def observe(name, app):
         if last != window:
             since = time.monotonic()
             last = window
+        if (name == "obs-studio" and not skipped_wizard and status == "first_run_prompt"
+                and window["class"] == '"obs", "obs"' and window["title"] == "Auto-Configuration Wizard"
+                and window["transient"] and time.monotonic() - since >= 1.5 and foreground()==window):
+            # ESC only. Do not choose streaming, licensing or account options.
+            subprocess.run(["xdotool", "key", "Escape"], check=True, timeout=4)
+            skipped_wizard = True
         if app.poll() is not None:
             status = "process_exited"
             break
@@ -90,7 +97,7 @@ def observe(name, app):
     else:
         if status == "main_window":
             status = "unstable_window"
-    return {"status": status, "main_window": status == "main_window", "windows": seen,
+    return {"status": status, "declined_setup": skipped_wizard, "metadata_disabled": name == "vlc", "main_window": status == "main_window", "windows": seen,
             "stable_seconds": round(time.monotonic() - since, 1), "exit_code": app.poll()}
 
 

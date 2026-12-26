@@ -17,7 +17,7 @@ for app in "$@"; do
     case "$app" in
         steam-installer|git|python3) ;;
         libreoffice|firefox-esr|vlc|obs-studio|gimp|inkscape)
-            gui=(xvfb xauth dbus dbus-x11 x11-utils openbox libgl1-mesa-dri
+            gui=(xvfb xauth dbus dbus-x11 x11-utils xdotool openbox libgl1-mesa-dri
                  fonts-dejavu-core adwaita-icon-theme gsettings-desktop-schemas) ;;
         *) exit 2 ;;
     esac
