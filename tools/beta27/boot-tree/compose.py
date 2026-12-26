@@ -170,7 +170,8 @@ def verify_commit(commit, home, fingerprint):
     require(sha256(obj) == commit, 'Commit checksum mismatch')
     raw = obj.with_suffix('.commitmeta').read_bytes()
     meta = GLib.Variant.new_from_bytes(GLib.VariantType.new('a{sv}'), GLib.Bytes.new(raw), False)
-    signatures = meta.unpack()['ostree.gpgs']
+    # libostree _OSTREE_METADATA_GPGSIGS_NAME, encoded as aay.
+    signatures = meta.unpack()['ostree.gpgsigs']
     require(len(signatures) == 1, 'Expected one detached OSTree signature')
     status = run('gpgv', '--keyring', home / 'public.gpg', '--status-fd=1', '-', obj,
                  payload=bytes(signatures[0]))

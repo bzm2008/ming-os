@@ -36,7 +36,7 @@ class DeployVM(VM):
         serial=self.work/'serial'
         source=root/'trees.iso'
         params=['qemu-system-x86_64','-machine','q35,accel=kvm','-cpu','host','-m','4096','-smp','4',
-                '-nodefaults','-vga','std','-display','none','-nic','none','-no-reboot',
+                '-nodefaults','-device','VGA','-display','none','-nic','none','-no-reboot',
                 '-device','qemu-xhci','-device','usb-tablet','-device','usb-kbd',
                 '-qmp','unix:'+str(self.monitor)+',server=on,wait=off',
                 '-drive','file='+str(source)+',if=virtio,format=raw,readonly=on',
