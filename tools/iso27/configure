@@ -98,6 +98,18 @@ echo "49dfc2d391822e0e50ac9d79b94ff2b5a4ebebff9939cea056733fef01b9baa4  /etc/min
 chmod 644 /etc/ming-os/store/spark-archive-keyring.gpg
 ln -s /usr/local/bin/ming-settings /usr/local/bin/ming-control-center
 bash modules/06_ota_update.sh
+bash iso27/upgrade-services
+# Only a laboratory VM explicitly marked in its DMI, with the synthetic test
+# account and the non-release profile, can run this one-shot local measurement.
+install -m755 iso27/metrics27 /usr/lib/ming-os/metrics27
+cat >/etc/xdg/autostart/ming-qa-metrics.desktop <<'QA'
+[Desktop Entry]
+Type=Application
+Name=Ming VM idle sample
+OnlyShowIn=Ming;
+Exec=/usr/lib/ming-os/metrics27
+NoDisplay=true
+QA
 # The per-login scheduler now owns all user notifications. Do not race
 # the retired root timers or start an upgrade without user confirmation.
 systemctl disable ming-update-check.timer ming-update-boot-check.timer
@@ -138,6 +150,12 @@ cat >/etc/xdg/mimeapps.list <<'MIME'
 [Default Applications]
 inode/directory=ming-files.desktop
 application/pdf=ming-reader.desktop
+image/png=ming-photos.desktop
+image/jpeg=ming-photos.desktop
+image/webp=ming-photos.desktop
+video/mp4=ming-video.desktop
+video/webm=ming-video.desktop
+video/x-matroska=ming-video.desktop
 application/x-msi=ming-compat.desktop
 application/x-msdownload=ming-compat.desktop
 application/vnd.microsoft.portable-executable=ming-compat.desktop

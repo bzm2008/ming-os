@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -30,6 +31,18 @@ CENTER = '/usr/local/bin/ming-updates'
 BACKOFF = (300, 900, 3600, 7200, 14400)
 CACHEDIR = Path.home() / '.cache/ming-update'
 PREFS = Path.home() / '.config/ming/update-inbox.json'
+REBOOT = Path('/run/reboot-required')
+RESERVE = 512 * 1024**2
+CHECK_STATUS = {
+    'offline': '上次检查时网络不可用，请联网后重试。',
+    'metered': '计费网络下已暂停自动检查，可手动检查。',
+    'partial': '部分来源不可用，已保留已知结果。',
+    'error': '未能完成检查，请检查网络和软件源。',
+    'local': '仅读取了本地应用索引，尚未检查系统。',
+    'checking': '正在检查，暂时显示上次结果。',
+    'ready': '检查完成',
+    'current': '上次检查未发现更新。',
+}
 
 
 def load(path):
@@ -186,20 +199,150 @@ def summary(old, now, system, apps, state, restart, checked=False):
     fingerprint = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
     same = fingerprint == old.get('fingerprint')
     count = len(rows) + bool(version)
+    last = now if checked else stamp(old.get('checked_at'))
+    if not state and not last:
+        state = 'local'
     return dict(schema=1,system_version=version,apps=rows,count=count,fingerprint=fingerprint,
                 restart_required=bool(restart), status=state or ('ready' if count or restart else 'current'),
-                checked_at=now if checked else stamp(old.get('checked_at')),
+                checked_at=last,
                 snoozed_until=stamp(old.get('snoozed_until')) if same else 0,
                 notified=old.get('notified') is True if same else False)
+
+
+def read_summary(directory, now):
+    """Validate the entire snapshot before using counts, timestamps or a retry deadline."""
+    raw = load(directory/'summary-v1.json')
+    status, rows = raw.get('status'), raw.get('apps')
+    checked, restart = raw.get('checked_at'), raw.get('restart_required')
+    if (type(raw.get('schema')) is not int or raw['schema'] != 1 or
+            not isinstance(status, str) or status not in CHECK_STATUS or
+            type(checked) is not int or checked != stamp(checked) or checked > now or
+            type(restart) is not bool or type(raw.get('count')) is not int or
+            not isinstance(rows, list) or len(rows) > len(APP_LABELS)):
+        return {}
+    data = summary(raw, now, None, None, status, restart)
+    if (len(data['apps']) != len(rows) or data['system_version'] != raw.get('system_version')
+            or data['count'] != raw['count'] or data['fingerprint'] != raw.get('fingerprint')):
+        return {}
+    if status in ('current', 'ready'):
+        if not checked or (status == 'ready') != bool(data['count'] or restart):
+            return {}
+    for key in ('next_check', 'failures'):
+        data[key] = stamp(raw.get(key))
+    if raw.get('issue') in ('apps', 'system'):
+        data['issue'] = raw['issue']
+    return data
+
+
+def disk_free():
+    """The archive cache and the installed applications may be on different volumes."""
+    try:
+        return min(shutil.disk_usage(path).free for path in ('/', '/var/cache/apt/archives'))
+    except OSError:
+        return None
+
+
+def space_warning(free, apps=()):
+    if free is None:
+        return False
+    return free < RESERVE + sum(item['size'] for item in apps)
+
+
+def restart_pending(directory):
+    pending = load(directory/'pending-boot.json')
+    return REBOOT.exists() or bool(pending.get('boot') and pending['boot'] == boot_id())
+
+
+def condition(data, now, interval_hours):
+    """Presentation only. An old or partial success is never a current result."""
+    status = data.get('status')
+    checked = stamp(data.get('checked_at'))
+    if status in ('ready', 'current') and checked:
+        expires = data.get('next_check') or checked + interval_hours * 3600
+        if now >= min(expires, checked + interval_hours * 3960):
+            return 'stale'
+    return status if status in CHECK_STATUS else 'unknown'
+
+
+def reason(data, state):
+    if state == 'stale':
+        return '检查结果已过期，请重新检查。'
+    if state == 'partial':
+        if data.get('issue') == 'system':
+            return '未能验证系统更新清单，请检查网络后重试。'
+        if data.get('issue') == 'apps':
+            return '无法读取应用索引，请检查软件源。'
+    return CHECK_STATUS.get(state, '暂无有效的检查结果。')
+
+
+def explanation(data, state, low_space=False):
+    """Only fixed phrases and aggregate counts may appear in a process argument."""
+    parts = [reason(data, state).rstrip('。'), '应用候选数 %d' % len(valid_apps(data.get('apps')))]
+    if data.get('system_version'):
+        parts.append('有系统候选版本')
+    if data.get('restart_required') is True:
+        parts.append('等待重启')
+    if low_space:
+        parts.append('可用空间较少')
+    return '请用简短的中文解释更新状态、影响和下一步注意事项，不提供命令。' + '，'.join(parts)
+
+
+# Keep checks separate from transactions so regular checks cannot evict install results.
+EVENTS = {
+    'check': CHECK_STATUS,
+    'upgrade': {'ok': '应用版本已核对', 'failed': '应用更新未完成', 'cancel': '应用更新未授权'},
+    'download': {'ok': '仅下载，尚未安装', 'failed': '下载未完成', 'cancel': '下载未授权'},
+    'refresh': {'ok': '应用索引已刷新', 'failed': '应用索引刷新失败', 'cancel': '刷新索引未授权'},
+    'system': {'ok': '系统更新已完成', 'pending': '系统更新已准备，需重启'},
+}
+
+
+def history(directory):
+    items = load(directory/'history-v1.json').get('items')
+    if not isinstance(items, list):
+        return []
+    result = []
+    for item in items[:24]:
+        if not isinstance(item, dict) or not stamp(item.get('at')):
+            continue
+        kind, status = item.get('kind'), item.get('status')
+        if (not isinstance(kind, str) or not isinstance(status, str)
+                or status not in EVENTS.get(kind, {})):
+            continue
+        version = item.get('system')
+        result.append(dict(at=item['at'], kind=kind, status=status,
+                           apps=valid_apps(item.get('apps')),
+                           system=version if isinstance(version, str) and VERSION.fullmatch(version) else ''))
+    return result
+
+
+def remember(directory, kind, status, apps=(), system='', at=None):
+    """A history write failure must never turn a completed installation into a retry."""
+    entry = dict(at=at or int(time.time()), kind=kind, status=status,
+                 apps=valid_apps(apps), system=system if isinstance(system, str) and VERSION.fullmatch(system) else '')
+    try:
+        with exclusive(directory, 'history.lock'):
+            items = history(directory)
+            checks = [i for i in items if i['kind'] == 'check']
+            changes = [i for i in items if i['kind'] != 'check']
+            (checks if kind == 'check' else changes).insert(0, entry)
+            recent = sorted(checks[:12] + changes[:12], key=lambda i: i['at'], reverse=True)
+            write(directory/'history-v1.json', {'items': recent})
+        return True
+    except OSError:
+        return False
 
 
 def defer(directory=CACHEDIR, clock=time.time):
     with exclusive(directory,'inbox.lock'):
         path=directory/'summary-v1.json'
-        data=load(path)
-        if data.get('schema') == 1:
-            data.update(notified=False,snoozed_until=int(clock())+4*3600)
+        now = int(clock())
+        data = read_summary(directory, now)
+        if data and (data['count'] or data['restart_required']):
+            data.update(notified=False,snoozed_until=now+4*3600)
             write(path,data)
+            return True
+        return False
 
 
 def check_system(directory, background):
@@ -207,13 +350,15 @@ def check_system(directory, background):
     env = dict(os.environ, MING_UPDATE_INBOX='1')
     if background:
         env['MING_UPDATE_BACKGROUND_CHECK']='1'
+    started = int(time.time())
     try:
         result = subprocess.run([SYSTEM,'check'],env=env,timeout=180,stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
     except (OSError,subprocess.SubprocessError):
         return None
     data = load(directory/'check-result.json')
-    if result.returncode or not isinstance(data.get('available'),bool):
+    if (result.returncode or not isinstance(data.get('available'),bool)
+            or not started <= stamp(data.get('checked_at_epoch')) <= int(time.time())):
         return None
     if not data['available']:
         return ''
@@ -241,57 +386,77 @@ def check(directory=CACHEDIR, manual=False, local_only=False, clock=time.time):
     prefs = preferences()
     path = directory/'summary-v1.json'
     try:
-        with exclusive(directory,'inbox.lock'):
-            old=load(path)
-            if not (manual or local_only or prefs['auto_check']):
+        with exclusive(directory, 'inbox.lock'):
+            old = read_summary(directory, now)
+            restart = restart_pending(directory)
+            scheduled = not (manual or local_only)
+            if scheduled and (not prefs['auto_check'] or now < old.get('next_check', 0) <= now+665280):
+                # Reconcile the badge even across boots with auto-check disabled.
+                data = old
+                if restart != old.get('restart_required', False):
+                    state = old.get('status')
+                    if state in ('ready', 'current'):
+                        state = ''
+                    data = dict(old, **summary(old, now, None, None, state, restart))
+                if prefs['auto_check'] and data and not data['notified']:
+                    data = dict(data)
+                    notice(data, now, prefs)
+                if data != old:
+                    write(path, data)
                 return 0
-            if not (manual or local_only) and now < stamp(old.get('next_check')) <= now+665280:
-                if (old.get('count') or old.get('restart_required')) and not old.get('notified'):
-                    data = summary(old,now,None,None,old.get('status'),old.get('restart_required'))
-                    notice(data,now,prefs)
-                    if data['notified']:
-                        old['notified']=True
-                        write(path,old)
-                return 0
+
             link = 'local' if local_only else network()
-            if link == 'metered' and not (manual or prefs['metered_ok']):
+            paused = link == 'offline' or (scheduled and link == 'metered' and not prefs['metered_ok'])
+            if paused and scheduled and old.get('status') == link and old['restart_required'] == restart:
                 return 0
-            offline = link == 'offline'
-            if offline and old.get('status') == 'offline' and not manual:
-                return 0
-            system = None if local_only or offline else check_system(directory, not manual)
-            try:
-                apps = available_apps()
-            except (ImportError, OSError, RuntimeError, ValueError, SystemError):
-                apps = None
-            pending = load(directory/'pending-boot.json')
-            restart = Path('/run/reboot-required').exists() or bool(
-                pending.get('boot') and pending['boot'] == boot_id())
-            state = (old.get('status') if local_only else 'offline' if offline else
-                     'error' if system is None and apps is None else
-                     'partial' if system is None or apps is None else '')
-            if local_only and state in ('current','ready'):
-                state=''
+            system = None if local_only or paused else check_system(directory, scheduled)
+            apps = None
+            if not paused:
+                try:
+                    apps = available_apps()
+                except (ImportError, OSError, RuntimeError, ValueError, SystemError):
+                    pass
+            now = int(clock())
             okay = system is not None and apps is not None
-            data=summary(old,now,system,apps,state,restart,okay)
-            failures = 0 if okay else min(5,stamp(old.get('failures'))+1)
-            data['failures'] = old.get('failures',0) if local_only else failures
-            if local_only:
-                data['next_check']=stamp(old.get('next_check'))
-            elif offline:
-                data['next_check']=now+60
-            elif failures:
-                data['next_check']=now+BACKOFF[failures-1]
+            if paused:
+                state = link
+            elif local_only:
+                state = old.get('status')
+                if apps is None:
+                    state = 'partial' if old.get('checked_at') else 'error'
+                elif state in ('current', 'ready') or old.get('issue') == 'apps':
+                    state = ''
+            elif okay:
+                state = ''
             else:
-                interval=prefs['check_interval_hours']*3600
-                data['next_check']=now+interval+secrets.randbelow(interval//5+1)-interval//10
+                state = 'error' if system is None and apps is None else 'partial'
+            data = summary(old, now, system, apps, state, restart, okay)
+            if not paused and apps is None:
+                data['issue'] = 'apps'
+            elif state == 'partial':
+                data['issue'] = 'system'
+            if local_only:
+                data['failures'] = old.get('failures', 0)
+                data['next_check'] = old.get('next_check', 0)
+            elif paused:
+                data['failures'] = old.get('failures', 0)
+                data['next_check'] = now + 60
+            elif not okay:
+                data['failures'] = min(len(BACKOFF), old.get('failures', 0)+1)
+                data['next_check'] = now + BACKOFF[data['failures']-1]
+            else:
+                data['failures'] = 0
+                interval = prefs['check_interval_hours']*3600
+                data['next_check'] = now+interval+secrets.randbelow(interval//5+1)-interval//10
             if manual:
-                data['notified']=True
-            elif not local_only:
-                notice(data,now,prefs)
-            write(path,data)
-            if manual and system is None:
-                print('未连接网络，显示上次结果。' if offline else '未能获取有效系统清单，已保留上次结果。')
+                data['notified'] = True
+            elif scheduled and not paused:
+                notice(data, now, prefs)
+            write(path, data)
+            if not local_only:
+                remember(directory, 'check', data['status'], data['apps'], data['system_version'], now)
+            if manual and not okay:
+                print(CHECK_STATUS[data['status']])
                 return 1
             return 0
     except BlockingIOError:
@@ -309,14 +474,16 @@ def boot_id():
 def conclude(directory=CACHEDIR):
     with exclusive(directory,'inbox.lock'):
         path=directory/'summary-v1.json'
-        old=load(path)
-        info=load(directory/'check-result.json')
-        restart = info.get('update_type')=='major' or Path('/run/reboot-required').exists()
+        now = int(time.time())
+        old = read_summary(directory, now)
+        info = load(directory/'check-result.json')
+        restart = info.get('update_type') == 'major' or restart_pending(directory)
         if restart:
-            write(directory/'pending-boot.json', {'boot':boot_id()})
-        data=summary(old,int(time.time()),'',None,None,restart)
-        data['next_check']=int(time.time())+300
-        write(path,data)
+            write(directory/'pending-boot.json', {'boot': boot_id()})
+        data = summary(old, now, '', None, None, restart)
+        data['next_check'] = now+300
+        write(path, data)
+        remember(directory, 'system', 'pending' if restart else 'ok', system=info.get('version'))
     return check(directory,local_only=True)
 
 

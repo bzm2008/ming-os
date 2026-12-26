@@ -185,3 +185,43 @@ def test_cancel_before_or_during_process(tmp_path):
         assert time.monotonic() - start < 3
     finally:
         timer.cancel()
+
+
+def test_large_wav_reaches_slow_local_reader_in_full():
+    audio = media.make_wav(bytes(960000))
+    # A busy system may take longer than a cancellation polling period to
+    # import the account module or initialize playback before reading stdin.
+    code = "import sys,time; time.sleep(.3); sys.stdout.buffer.write(sys.stdin.buffer.read())"
+    assert media.run([sys.executable, "-c", code], threading.Event(), data=audio, timeout=5) == audio
+
+
+def test_video_without_audio_still_supports_manual_cues(tmp_path, tools):
+    path = tmp_path / "silent-video.mp4"
+    subprocess.run([media.FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=c=teal:s=128x96:r=10",
+                    "-t", "2", "-c:v", "mpeg4", "-an", str(path)], check=True, timeout=15)
+    source = media.probe(path, tools)
+    with pytest.raises(media.MediaError):
+        media.extract(source, 0, 1000, tools)
+    text = media.cue("", source.start, source.end, "这是无声视频。")
+    assert "00:00:02,000" in text
+    assert media.export(tmp_path / "subtitle", text, ".srt").is_file()
+
+
+def test_recorder_forwards_clipped_range_inwards():
+    # Exercise the action without importing GTK, MLT or the capture stack.
+    import ast
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    source = ast.parse((APP.parent / "ming-recorder" / "main.py").read_text())
+    method = next(node for node in ast.walk(source) if isinstance(node, ast.FunctionDef)
+                  and node.name == "open_captions")
+    launch = Mock()
+    env = {"FPS": 30, "Gio": SimpleNamespace(Subprocess=SimpleNamespace(new=launch),
+                                             SubprocessFlags=SimpleNamespace(NONE=0))}
+    exec(compile(ast.Module(body=[method], type_ignores=[]), "recorder", "exec"), env)
+    clip = SimpleNamespace(start=1, end=5, path=Path("/tmp/fixture with spaces.mp4"))
+    recorder = SimpleNamespace(selected=lambda: 0, is_busy=lambda: False, timeline=SimpleNamespace(clips=[clip]))
+    env["open_captions"](recorder)
+    launch.assert_called_once_with(["/usr/local/bin/ming-media-assist", str(clip.path),
+                                    "--start-ms", "34", "--end-ms", "166"], 0)

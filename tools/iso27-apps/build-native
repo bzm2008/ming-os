@@ -5,7 +5,7 @@ umask 022
 out=${1:?supply an output directory}
 [[ "$out" == /* && "$out" != / && -d apps/ming-recorder && -d apps/ming-search ]]
 mkdir -p "$out"
-apps=(ming-recorder ming-calculator ming-search ming-updates ming-care ming-backup ming-reader ming-share)
+apps=(ming-recorder ming-calculator ming-search ming-updates ming-care ming-backup ming-reader ming-share ming-media-assist ming-tools)
 for app in "${apps[@]}"; do
     version=$(cat "apps/$app/VERSION")
     dpkg --validate-version "$version"
@@ -22,7 +22,7 @@ for app in "${apps[@]}"; do
     if compgen -G "apps/$app/*.css" >/dev/null; then install -m644 apps/"$app"/*.css "$lib/"; fi
     install -m755 "apps/$app/main.py" "$lib/"
     ln -s "../lib/ming-os/$app/main.py" "$bin/$app"
-    install -m644 "apps/$app/$app.desktop" "$tree/usr/share/applications/"
+    install -m644 apps/"$app"/*.desktop "$tree/usr/share/applications/"
     case "$app" in
         ming-calculator)
             install -Dm644 apps/ming-calculator/ming-calculator.svg "$tree/usr/share/icons/hicolor/scalable/apps/ming-calculator.svg" ;;
@@ -32,6 +32,10 @@ for app in "${apps[@]}"; do
             deps+=', python3-gi-cairo, python3-mlt, libmlt-data, ffmpeg, scrot, gir1.2-gstreamer-1.0, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, pulseaudio-utils' ;;
         ming-search)
             deps+=', gir1.2-adw-1, ming-calculator, libglib2.0-bin' ;;
+        ming-tools)
+            deps+=', gir1.2-adw-1, python3-pil, mpv, file-roller, system-config-printer, simple-scan' ;;
+        ming-media-assist)
+            deps+=', gir1.2-adw-1, ffmpeg' ;;
         ming-reader)
             deps+=', gir1.2-adw-1, python3-gi-cairo, python3-cairo, gir1.2-poppler-0.18, poppler-data' ;;
         ming-share)
@@ -39,11 +43,11 @@ for app in "${apps[@]}"; do
             install -m644 apps/ming-share/phone.html "$lib/" ;;
         ming-backup)
             deps+=', gir1.2-adw-1'
-            install -m644 apps/ming-backup/ming-migrate.desktop "$tree/usr/share/applications/" ;;
+            ;;
         ming-care)
             deps+=', gir1.2-adw-1, python3-gi-cairo'
             ln -s ../lib/ming-os/ming-care/main.py "$bin/ming-monitor"
-            install -m644 apps/ming-care/ming-monitor.desktop "$tree/usr/share/applications/" ;;
+            ;;
         ming-updates)
             deps+=', gir1.2-adw-1, python3-apt, pkexec, libnotify-bin, apt'
             install -Dm755 apps/ming-updates/ming-app-update "$tree/usr/local/sbin/ming-app-update" ;;

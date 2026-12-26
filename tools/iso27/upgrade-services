@@ -1,0 +1,38 @@
+#!/bin/bash
+# Provision only a disposable ISO root, never a build host.
+set -Eeuo pipefail
+[[ -f /tmp/ming-build/iso27/.building && $PWD == /tmp/ming-build && $EUID == 0 ]]
+install -m755 assets/ming-slot-users.py /usr/local/sbin/ming-slot-users
+cat >/etc/systemd/system/ming-slot-users.service <<'UNIT'
+[Unit]
+Description=Preserve local Ming logins on first boot of a pending slot
+After=local-fs.target
+RequiresMountsFor=/home /boot
+Before=display-manager.service lightdm.service
+ConditionPathExists=/home/.ming-ota/ab-transaction.json
+ConditionPathExists=/etc/ming-update/slots.json
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ming-slot-users
+RemainAfterExit=yes
+TimeoutStartSec=45
+PrivateMounts=yes
+[Install]
+WantedBy=multi-user.target
+UNIT
+# Avoid a cycle between the graphical target and the health service. The
+# timer is active only on a machine with a transaction on the shared /home.
+cat >/etc/systemd/system/ming-ota-ab-health.timer <<'UNIT'
+[Unit]
+Description=Check pending boot after graphical startup
+After=local-fs.target
+ConditionPathExists=/home/.ming-ota/ab-transaction.json
+[Timer]
+OnBootSec=25s
+OnUnitInactiveSec=45s
+AccuracySec=2s
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl disable ming-ota-ab-health.service
+systemctl enable ming-slot-users.service ming-ota-ab-health.timer

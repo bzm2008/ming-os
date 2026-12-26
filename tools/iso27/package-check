@@ -34,13 +34,13 @@ def run(*args):
     p = subprocess.run(args, stdout=subprocess.PIPE, text=True, check=True, timeout=240)
     return p.stdout.strip()
 
-for cmd in ('ming-search','ming-updates','ming-care','ming-monitor','ming-backup',
+for cmd in ('ming-tools','ming-media-assist','ming-search','ming-updates','ming-care','ming-monitor','ming-backup',
             'ming-reader','ming-share','ming-mirrors','ming-compat','clamscan','ming-checksum','ming-tea','papyrus-workbench','ming-input-control','gnome-disks',
             'simple-scan','vainfo','scrot','ffmpeg','nmcli', 'nm-connection-editor', 'lxpolkit', 'pkexec', 'gtk-update-icon-cache',
             'ming-radio-repair', 'ming-network-repair', 'ming-package-installer', 'ming-store-control'):
     if not shutil.which(cmd):
         raise SystemExit('missing program: ' + cmd)
-for app in ('ming-search','ming-updates','ming-care','ming-monitor','ming-backup','ming-compat','ming-tea','ming-checksum','ming-recorder','ming-calculator','papyrus-workbench','ming-local-deb'):
+for app in ('ming-notes','ming-calendar','ming-video','ming-print','ming-photos','ming-archive','ming-media-assist','ming-reader','ming-share','ming-search','ming-updates','ming-care','ming-monitor','ming-backup','ming-compat','ming-tea','ming-checksum','ming-recorder','ming-calculator','papyrus-workbench','ming-local-deb'):
     run('desktop-file-validate','/usr/share/applications/'+app+'.desktop')
 assert json.loads(run('ming-input-control','status','--json'))
 feedback = runpy.run_path('/usr/local/bin/ming-feedback')

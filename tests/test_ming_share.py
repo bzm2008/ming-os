@@ -244,7 +244,10 @@ def test_https_both_directions_and_disconnect(host, folder):
     for i, data in enumerate((b"", os.urandom(share.BLOCK + 17))):
         meta = json.dumps({"name": "手机 样本.txt", "size": len(data)}).encode()
         key = json.loads(request(host, "/offer", secret, meta)[1])["id"]
-        assert request(host, "/upload", secret, data, key)[0] == 403
+        # Withhold bytes until approval. A correctly rejected early request may
+        # close TLS before sendall finishes; verify denial at the headers instead.
+        assert request(host, "/upload", secret, b"", key, **{"Content-Length": str(len(data))})[0] == 403
+        assert not (folder / f"接收 {i}.txt").exists()
         target = folder / f"接收 {i}.txt"
         state.accept(key, target)
         assert request(host, "/upload", secret, data, key)[0] == 200

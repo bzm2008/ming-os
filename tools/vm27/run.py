@@ -56,6 +56,8 @@ class VM:
                 '-device','qemu-xhci','-device','usb-tablet','-qmp',f'unix:{self.monitor},server=on,wait=off',
                 '-drive',f'file={self.disk},if=virtio,format=qcow2',
                 '-serial',f'file:{self.work}/{name}.serial',*self.flags]
+        if name == 'restarted' and getattr(self,'metrics',False):
+            args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingLabBeta'])
         if iso:
             args.extend(['-cdrom',str(iso),'-boot','order=d'])
         else:
@@ -198,6 +200,9 @@ def desktop_checks(vm, prefix=""):
     vm.wait(prefix+'search',r'智能搜索|本机检索|搜索应用、文件|整理桌面图片|试试.*Wi-Fi|总结文档',22,1)
     vm.key('esc')
     time.sleep(1.2)
+    if getattr(vm, 'extended', False):
+        from app_checks import verify_apps
+        verify_apps(vm)
     vm.click(74,390)
     vm.wait(prefix+'tea','与铭荼的对话|从一句话开始|定一个小目标|MingTea|新建对话|新对话|登录铭荼|了解铭荼|交给铭荼|今天.*先做点什么',55,3)
     vm.key('alt+f4')
@@ -333,7 +338,9 @@ def cold_boot(vm,secret,cycles):
     normal_power(vm,'reboot')
     vm.boot('restarted')
     signin(vm,secret,False)
-    # Exercise power during the first supervision interval after login.
+    if vm.metrics:
+        time.sleep(70)
+    # Later cycles exercise power during the first supervision interval.
     normal_power(vm,'shutdown')
     from slot_check import check
     check(vm)
@@ -427,6 +434,8 @@ def main():
     ap.add_argument('firmware',choices=['bios','uefi'])
     ap.add_argument('--cycles', type=int, choices=range(1,21), default=1)
     ap.add_argument('--memory',type=int,choices=[2048,4096],default=4096)
+    ap.add_argument('--metrics',action='store_true')
+    ap.add_argument('--extended',action='store_true')
     ap.add_argument('--usb-check', action='store_true')
     args=ap.parse_args()
     iso=verified_iso(args.media.resolve())
@@ -436,6 +445,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix='ming27-',dir='/tmp') as tmp:
         vm=VM(Path(tmp),out,args.firmware,args.memory)
         vm.usb_check = args.usb_check
+        vm.metrics = args.metrics
+        vm.extended = args.extended
         try:
             exercise(vm,iso,args.cycles)
         finally:

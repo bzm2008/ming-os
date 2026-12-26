@@ -1,0 +1,102 @@
+#!/usr/bin/python3 -IS
+"""One idle window in the explicitly marked, installed Ming QA guest only."""
+import json
+import os
+from pathlib import Path
+import time
+
+
+HOME = Path("/home/mingtester")
+
+
+def enabled(uid, environ, dmi, build):
+    if (uid < 1000 or environ.get("HOME") != str(HOME)
+            or environ.get("XDG_CURRENT_DESKTOP") != "Ming"):
+        return False
+    if ((dmi / "product_name").read_text().strip() != "MingLabBeta"
+            or (dmi / "sys_vendor").read_text().strip() != "QEMU"):
+        return False
+    receipt = json.loads(build.read_bytes())
+    return (isinstance(receipt, dict) and receipt.get("profile") == "vm-test"
+            and receipt.get("release_eligible") is False)
+
+
+def memory(proc):
+    values = {}
+    with (proc / "meminfo").open("r", encoding="ascii") as stream:
+        for line in stream:
+            if line.startswith(("MemTotal:", "MemAvailable:")):
+                key, amount, unit = line.split()
+                if unit != "kB" or not amount.isdecimal() or key in values:
+                    raise ValueError("invalid memory counter")
+                values[key] = int(amount)
+    total = values.get("MemTotal:", 0)
+    available = values.get("MemAvailable:", -1)
+    if not 0 <= available <= total or not 0 < total <= 4096 * 1024:
+        raise ValueError("missing or inconsistent memory counters")
+    return total, available
+
+
+def cpu(proc):
+    # Linux counts guest and guest_nice in user and nice already.
+    with (proc / "stat").open("r", encoding="ascii") as stream:
+        fields = stream.readline().split()
+    if len(fields) < 9 or fields[0] != "cpu" or not all(v.isdecimal() for v in fields[1:9]):
+        raise ValueError("invalid aggregate CPU counters")
+    return [int(v) for v in fields[1:9]]
+
+
+def sample(proc, clock=time.monotonic, sleep=time.sleep):
+    start = clock()
+    times, available = [], []
+    for offset in range(30, 61, 2):
+        sleep(max(0, start + offset - clock()))
+        times.append(round((clock() - start) * 1000))
+        if not 0 <= times[-1] - offset * 1000 <= 1000:
+            raise ValueError("missed sample deadline")
+        if offset == 30:
+            before = cpu(proc)
+            total, amount = memory(proc)
+        else:
+            current, amount = memory(proc)
+            if current != total:
+                raise ValueError("memory configuration changed")
+        available.append(amount)
+    delta = [end - begin for end, begin in zip(cpu(proc), before)]
+    if min(delta) < 0 or not sum(delta):
+        raise ValueError("invalid CPU interval")
+    return dict(schema=1, elapsed_ms=times, total_kib=total, available_kib=available,
+                cpu_delta_ticks=delta)
+
+
+def record(home, sampler):
+    # A new private directory is also the one-shot marker. Neither follow
+    # cache symlinks nor open, replace or inspect an existing result.
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+    directory = os.open(home, flags)
+    try:
+        for component in (".cache", "ming-vm-qa"):
+            try:
+                os.mkdir(component, 0o700, dir_fd=directory)
+            except FileExistsError:
+                if component == "ming-vm-qa":
+                    return
+            child = os.open(component, flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        payload = json.dumps(sampler(Path("/proc")))
+        fd = os.open("timings.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                     0o600, dir_fd=directory)
+        with os.fdopen(fd, "w", encoding="ascii") as stream:
+            stream.write(payload)
+    finally:
+        os.close(directory)
+
+
+if __name__ == "__main__":
+    try:
+        if enabled(os.geteuid(), os.environ, Path("/sys/class/dmi/id"), Path("/etc/ming-os-build.json")):
+            record(HOME, sample)
+    except (OSError, ValueError):
+        # No logging or retries. The offline verifier requires a valid result.
+        raise SystemExit(1)

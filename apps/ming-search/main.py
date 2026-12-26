@@ -1,6 +1,8 @@
 #!/usr/bin/python3 -I
 """Ming 智能搜索 — on-demand GTK4 launcher. Super+Space is bound by the shell."""
 from pathlib import Path
+import json
+import os
 import sys
 import threading
 
@@ -70,6 +72,19 @@ def plain_text(value="", editable=False):
     return area
 
 
+def files_allowed():
+    config=Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config')/'ming/search.json'
+    try:
+        if config.is_symlink() or config.stat().st_size > 16384 or not config.is_file():
+            return False
+        data=json.loads(config.read_text())
+        return isinstance(data,dict) and data.get('files', True) is True
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError, RecursionError):
+        return False
+
+
 class Desktop:
     def __init__(self):
         self.home = Path.home()
@@ -89,7 +104,7 @@ class Desktop:
                 self.icons[key] = info.get_icon()
         self.apps.sort(key=lambda item: item.title.casefold())
         settings = Gtk.Settings.get_default()
-        if (hasattr(Gtk, "RecentManager") and settings.find_property("gtk-recent-files-enabled")
+        if (files_allowed() and hasattr(Gtk, "RecentManager") and settings.find_property("gtk-recent-files-enabled")
                 and settings.get_property("gtk-recent-files-enabled")):
             for item in Gtk.RecentManager.get_default().get_items():
                 if item.is_local() and not item.get_private_hint():
@@ -98,6 +113,8 @@ class Desktop:
                         break
 
     def files(self, query, token):
+        if not files_allowed():
+            return [], False
         return local_files(self.home, self.recent, query, token)
 
     def open(self, hit):
@@ -274,7 +291,7 @@ class SearchWindow(Adw.ApplicationWindow):
     def finish_files(self, token, files, partial):
         if token is self.job:
             self.job, self.partial = None, partial
-            self.render(files)
+            self.render(files if files_allowed() else [])
         return False
 
     def inform(self, message):

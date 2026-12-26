@@ -13,6 +13,7 @@ import hashlib
 import getpass
 import importlib.util
 import threading
+import tempfile
 import shutil
 import re
 import sys
@@ -90,6 +91,109 @@ FEEDBACK_LOG = os.path.join(HOME, ".cache", "ming-os", "settings-feedback.log")
 WIFI_CONNECT_LOG = os.path.join(
     HOME, ".local", "state", "ming-os", "wifi-connect.jsonl")
 MING_LOGO_PATH = "/usr/share/pixmaps/ming-os-logo.png"
+NATIVE_WALLPAPER = "/usr/share/backgrounds/ming/terrace.png"
+
+
+def native_config(name):
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "ming" / name
+
+
+def read_preferences(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError("无法识别原有设置。")
+    return data
+
+
+def save_preference(path, key, value):
+    """Share the shell/OOBE lock across read, merge, atomic replacement and verification."""
+    import fcntl
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock = os.open(str(path) + ".lock", os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(lock, "r") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if path.is_symlink():
+            raise ValueError("设置文件是链接，已取消写入。")
+        data = read_preferences(path)
+        section, _, name = key.rpartition(".")
+        target = data.setdefault(section, {}) if section else data
+        if not isinstance(target, dict):
+            raise ValueError("无法识别原有设置。")
+        target[name] = value
+        if section:
+            # Older flat keys take precedence in some components.
+            data.pop(key, None)
+        with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8",
+                                         delete=False) as stream:
+            temporary = Path(stream.name)
+            try:
+                json.dump(data, stream, ensure_ascii=False, allow_nan=False, indent=2)
+                stream.flush()
+                os.fsync(stream.fileno())
+                os.replace(temporary, path)
+            finally:
+                temporary.unlink(missing_ok=True)
+        if read_preferences(path) != data:
+            raise OSError("无法确认已保存的设置。")
+    return value
+
+
+def request_clipboard_panel():
+    """Send the same action as Super+V. Never read, copy or store clipboard text here."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if not runtime or not os.path.isabs(runtime):
+        raise OSError("桌面会话不可用。")
+    directory = Path(runtime) / "ming"
+    for folder in (directory.parent, directory):
+        info = folder.lstat()
+        if folder.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o022:
+            raise OSError("桌面会话目录不可用。")
+    with tempfile.NamedTemporaryFile(dir=directory, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(b"clipboard-history\n")
+            stream.close()
+            os.replace(temporary, directory / "shell-request")
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def native_appearance():
+    data = read_preferences(native_config("settings.json"))
+    appearance = data.get("appearance", {})
+    if not isinstance(appearance, dict):
+        raise ValueError("无法读取桌面外观。")
+    theme = data.get("appearance.theme", appearance.get("theme"))
+    size = appearance.get("font_size", 14)
+    return {"theme": theme if theme in ("light", "dark") else "system",
+            "font_size": size if type(size) is int and 10 <= size <= 24 else 14,
+            "wallpaper": data.get("appearance.wallpaper", appearance.get("wallpaper"))}
+
+
+def save_native_appearance(argument, value):
+    if argument == "--wallpaper":
+        from gi.repository import GdkPixbuf
+        image = Path(value)
+        if (not image.is_absolute() or image.suffix.lower() not in WALLPAPER_IMAGE_SUFFIXES
+                or not image.is_file() or not 0 < image.stat().st_size <= 32 * 1024 * 1024):
+            raise ValueError("请选择不超过 32 MiB 的本机 PNG 或 JPEG 图片。")
+        fmt, width, height = GdkPixbuf.Pixbuf.get_file_info(str(image))
+        if (not fmt or fmt.get_name() not in ("png", "jpeg") or width <= 0 or height <= 0
+                or width * height > 24_000_000 or max(width, height) > 8192):
+            raise ValueError("图片格式或尺寸不受支持，请换一张较小的图片。")
+        GdkPixbuf.Pixbuf.new_from_file_at_scale(str(image), 200, 120, True)
+        key = "appearance.wallpaper"
+    elif argument == "--theme" and value in APPEARANCE_THEMES:
+        key, value = "appearance.theme", "auto" if value == "system" else value
+    elif argument == "--font-size" and 10 <= int(value) <= 24:
+        key, value = "appearance.font_size", int(value)
+    else:
+        raise ValueError("不支持的外观选项。")
+    save_preference(native_config("settings.json"), key, value)
+    return native_appearance()
 
 
 def write_feedback_detail_log(text):
@@ -795,6 +899,8 @@ class PointerMutationSerial:
 
 def read_broadcom_status_snapshot():
     manager = "/usr/local/sbin/ming-broadcom-driver"
+    if not os.access(manager, os.X_OK):
+        return {"action": "error", "error": "未安装此驱动管理组件。"}
     rc, output, error = run([manager, "status", "--json"], timeout=8)
     if rc != 0:
         return {"action": "error", "model": "", "error": error or output}
@@ -832,6 +938,13 @@ def hardware_probe_snapshot():
 
 PAGE_ALIASES = {
     "home": "常用操作",
+    "security": "安全",
+    "privacy": "安全",
+    "search": "安全",
+    "clipboard": "安全",
+    "backup": "系统还原",
+    "sound": "高级设置",
+    "audio": "高级设置",
     "account": "Ming 账户",
     "账户": "Ming 账户",
     "network": "网络与蓝牙",
@@ -907,6 +1020,7 @@ class MingSettings(Adw.ApplicationWindow):
         if os.environ.get("MING_REDUCED_MOTION") == "1":
             self.add_css_class("ming-reduced-motion")
         self.backend_timers = {}
+        self.native_shell = os.path.isfile("/usr/bin/ming-shell")
         self.page_built = set()
         self.page_builders = {}
         self.nav_rows = {}
@@ -1466,10 +1580,11 @@ class MingSettings(Adw.ApplicationWindow):
                 write_feedback_detail_log(
                     "settings page builder failed (%s): %s" % (title, exc))
                 page_widget = self.build_page_error_placeholder(title)
+            else:
+                self.page_built.add(title)
             if placeholder:
                 self.content_stack.remove(placeholder)
             self.content_stack.add_named(page_widget, title)
-            self.page_built.add(title)
         self.content_stack.set_visible_child_name(title)
         self.content_title.set_text(title)
         if self.page_index < 0 or self.page_history[self.page_index] != title:
@@ -1488,9 +1603,19 @@ class MingSettings(Adw.ApplicationWindow):
     def filter_categories(self, entry):
         query = entry.get_text().strip().casefold()
         for title, row in self.nav_rows.items():
-            terms = "无线 wifi wi-fi 有线 蓝牙" if title == "网络与蓝牙" else ""
-            if title == "Ming 账户":
-                terms = "账号 登录 退出 密码 云服务 额度 授权 Scallion"
+            terms = {
+                "常用操作": "铭卫 电脑管家 体检 铭察 任务管理器 进程 无响应",
+                "Ming 账户": "账号 登录 退出 密码 云服务 额度 授权 Scallion",
+                "安全": "隐私 剪贴板 剪切板 历史 近期 全局搜索 防火墙 远程 权限",
+                "网络与蓝牙": "无线 wifi wi-fi 有线 蓝牙 时间 校时 手机 互传 铭传",
+                "存储": "空间 磁盘 容量 分区",
+                "外观与指针": "壁纸 背景 主题 字体 深色 触控板 鼠标",
+                "显示与无障碍": "缩放 屏幕 分辨率",
+                "关怀模式": "读屏 对比度 动效 大字",
+                "高级设置": "声音 音量 麦克风 音频 输入法 合盖 电源 通知 免打扰 默认应用 启动项 软件源 镜像 兼容 Wine EXE MSI",
+                "硬件与诊断": "驱动 修复 打印 扫描 反馈",
+                "系统还原": "备份 恢复 迁移 Windows 铭备",
+            }.get(title, "")
             row.set_visible(query in (title + " " + terms).casefold())
 
     def open_search_result(self, entry):
@@ -1600,13 +1725,25 @@ class MingSettings(Adw.ApplicationWindow):
         return result.get("value", default) if result.get("ok") else default
 
     def backend_get_async(self, key, default, callback):
+        if self.native_shell and key.startswith(("care.", "appearance.")):
+            def read():
+                section, name = key.split(".")
+                data = read_preferences(native_config("settings.json"))
+                value = data.get(section, {}).get(name, default)
+                if type(default) is float and type(value) in (int, float):
+                    return float(value)
+                return value if type(value) is type(default) else default
+
+            run_task_async(read, lambda value, error: callback(value if not error else None))
+            return
+
         def done(rc, output, _error):
-            value = default
+            value = None
             if rc == 0:
                 try:
                     result = json.loads(output)
-                    if result.get("ok"):
-                        value = result.get("value", default)
+                    if isinstance(result, dict) and result.get("ok") is True:
+                        value = result.get("value")
                 except (TypeError, ValueError):
                     pass
             callback(value)
@@ -1621,16 +1758,23 @@ class MingSettings(Adw.ApplicationWindow):
                 result = json.loads(output) if output else {}
             except (TypeError, ValueError):
                 result = {}
-            success = rc == 0 and result.get("ok", False)
+            if not isinstance(result, dict):
+                result = {}
+            success = rc == 0 and result.get("ok") is True and result.get("value") == value
             if success:
                 if success_text:
                     self.toast(success_text)
             else:
-                self.toast(result.get("error") or error or "设置后端未返回有效结果")
+                self.toast(result.get("error") or error or "无法确认设置已保存。", "warning")
             if on_complete:
                 on_complete(success, result)
 
-        run_capture_async(command, timeout=12, on_done=done)
+        if self.native_shell and key.startswith(("care.", "appearance.")):
+            def saved(actual, error):
+                done(1 if error else 0, json.dumps({"ok": not error, "value": actual}), error)
+            run_task_async(lambda: save_preference(native_config("settings.json"), key, value), saved)
+        else:
+            run_capture_async(command, timeout=12, on_done=done)
 
     def schedule_backend_value(self, key, value, delay=220):
         previous = self.backend_timers.pop(key, None)
@@ -1656,20 +1800,33 @@ class MingSettings(Adw.ApplicationWindow):
         row.set_sensitive(False)
 
         def loaded(value):
-            row.set_active(bool(value))
-            row.connect(
-                "notify::active",
-                lambda control, _prop: self.backend_set_async(key, control.get_active()))
+            if type(value) is not bool:
+                row.set_subtitle("无法读取此设置，请检查设置服务。")
+                return
+            row.set_active(value)
+
+            def changed(control, _prop):
+                nonlocal value
+                requested = control.get_active()
+                if requested == value:
+                    return
+                control.set_sensitive(False)
+
+                def completed(success, result):
+                    nonlocal value
+                    if success:
+                        value = requested
+                    else:
+                        control.set_active(value)
+                    control.set_sensitive(True)
+                    if on_change:
+                        on_change(value)
+
+                self.backend_set_async(key, requested, on_complete=completed)
+
+            row.connect("notify::active", changed)
             if on_change is not None:
-                # 放在"已连 notify"之后：程序性 set_active 发生在 loaded 之前，
-                # 所以不会触发；只有用户翻转才走到这里。
-                row.connect(
-                    "notify::active",
-                    lambda control, _prop: on_change(control.get_active()))
-                try:
-                    on_change(bool(value))
-                except Exception:            # noqa: BLE001 - 联动失败不能让行加载不出来
-                    pass
+                on_change(value)
             row.set_sensitive(True)
 
         self.backend_get_async(key, default, loaded)
@@ -1684,6 +1841,9 @@ class MingSettings(Adw.ApplicationWindow):
         row.last_confirmed_value = values[default_index]
 
         def loaded(current):
+            if current is None and key != "compositor_profile":
+                row.set_subtitle("无法读取此设置，请检查设置服务。")
+                return
             selected = values.index(current) if current in values else default_index
             row.set_selected(selected)
             row.last_confirmed_value = values[selected]
@@ -1700,6 +1860,9 @@ class MingSettings(Adw.ApplicationWindow):
                         control.set_sensitive(True)
                         return
                     if key != "compositor_profile":
+                        control.backend_reconciling = True
+                        control.set_selected(values.index(control.last_confirmed_value))
+                        control.backend_reconciling = False
                         control.set_sensitive(True)
                         return
 
@@ -1745,6 +1908,9 @@ class MingSettings(Adw.ApplicationWindow):
         scale.set_sensitive(False)
 
         def loaded(value):
+            if type(value) not in (int, float):
+                row.set_subtitle("无法读取此设置，请检查设置服务。")
+                return
             adjustment.set_value(float(value))
             scale.connect(
                 "value-changed",
@@ -1778,10 +1944,10 @@ class MingSettings(Adw.ApplicationWindow):
         scale.set_sensitive(False)
 
         def loaded(value):
-            try:
-                adjustment.set_value(float(value))
-            except (TypeError, ValueError):
-                adjustment.set_value(float(default))
+            if type(value) not in (int, float):
+                row.set_subtitle("无法读取此设置，请检查设置服务。")
+                return
+            adjustment.set_value(float(value))
             scale.connect(
                 "value-changed",
                 lambda control: self.schedule_backend_value(
@@ -1904,6 +2070,11 @@ class MingSettings(Adw.ApplicationWindow):
         account = Gtk.Button(label="打开账户")
         account.connect("clicked", lambda _button: self.navigate_to_page("Ming 账户"))
         actions.add(self.button_row("重设密码", "设置本机管理员密码，用于安装软件和系统操作。", account))
+        if self.native_shell:
+            tools = Adw.PreferencesGroup(title="电脑维护")
+            box.append(tools)
+            self.add_tool(tools, "电脑管家 · 铭卫", "体检、清理缓存、检查驱动和扫描文件。", "ming-care")
+            self.add_tool(tools, "任务管理器 · 铭察", "查看资源占用，处理无响应的应用。", "ming-monitor")
         return sc
 
     def build_account(self):
@@ -2208,8 +2379,13 @@ class MingSettings(Adw.ApplicationWindow):
         self.agent_runtime_row.add_suffix(self.agent_grant_button)
         self.agent_runtime_row.add_suffix(self.agent_revoke_button)
         self.agent_runtime_row.add_suffix(self.agent_stop_button)
-        summary.add(self.agent_runtime_row)
+        have_agent = (os.access("/usr/local/bin/ming-agent-bridge", os.X_OK)
+                      and os.access("/usr/local/bin/ming-agent", os.X_OK))
+        if have_agent:
+            summary.add(self.agent_runtime_row)
         box.append(summary)
+        if self.native_shell:
+            self.add_privacy_settings(box)
 
         controls = Adw.PreferencesGroup(
             title="保护设置", description="更改后会再次读取确认；失败会恢复原设置。")
@@ -2229,8 +2405,53 @@ class MingSettings(Adw.ApplicationWindow):
             controls.add(control)
         box.append(controls)
         GLib.idle_add(self.refresh_security_status)
-        GLib.idle_add(self.refresh_agent_runtime_status)
+        if have_agent:
+            GLib.idle_add(self.refresh_agent_runtime_status)
         return sc
+
+    def add_privacy_settings(self, box):
+        privacy = Adw.PreferencesGroup(
+            title="搜索与剪贴板", description="搜索默认在本机进行。使用 AI 时，先预览再确认发送。")
+        box.append(privacy)
+        row = Adw.SwitchRow(title="在全局搜索中显示文件",
+                            subtitle="包括本机文件名和最近文件。重新打开搜索后生效，不影响开始菜单。")
+        privacy.add(row)
+        path = native_config("search.json")
+        try:
+            value = read_preferences(path).get("files", True)
+            if type(value) is not bool:
+                raise ValueError
+        except (ValueError, OSError, RecursionError):
+            row.set_sensitive(False)
+            row.set_subtitle("无法读取搜索偏好，已暂停文件搜索。请检查 ming/search.json。")
+        else:
+            row.set_active(value)
+
+            def changed(control, _param):
+                nonlocal value
+                requested = control.get_active()
+                if requested == value:
+                    return
+                try:
+                    value = save_preference(path, "files", requested)
+                except (ValueError, OSError, RecursionError):
+                    control.set_active(value)
+                    self.toast("无法保存搜索偏好。请检查配置目录权限和剩余空间后重试。", "warning")
+
+            row.connect("notify::active", changed)
+        self.add_tool(privacy, "全局搜索", "查找应用、设置和修复工具，或输入算式。", "ming-search")
+        manage = Gtk.Button(label="管理历史")
+        manage.connect("clicked", self.open_clipboard_panel)
+        privacy.add(self.button_row(
+            "剪贴板历史 · Super + V",
+            "默认关闭。可在面板中开启、清空或停用。本次登录的历史只保存在内存中。"
+            "敏感标记无法识别所有密码和验证码，复制前请先停用。", manage))
+
+    def open_clipboard_panel(self, _button):
+        try:
+            request_clipboard_panel()
+        except OSError:
+            self.toast("无法联系桌面，请在 Ming 桌面按 Super + V 管理剪贴板历史。", "warning")
 
     def refresh_agent_runtime_status(self):
         row = getattr(self, "agent_runtime_row", None)
@@ -2347,6 +2568,9 @@ class MingSettings(Adw.ApplicationWindow):
             timeout=10, on_done=admin_done)
 
     def on_security_admin_setup(self, _button):
+        if not os.access("/usr/local/bin/ming-oobe-account", os.X_OK):
+            self.navigate_to_page("Ming 账户")
+            return
         def done(_rc, _output, _error):
             self.refresh_security_status()
         run_capture_async(
@@ -2407,6 +2631,10 @@ class MingSettings(Adw.ApplicationWindow):
         self.time_sync_row.add_suffix(self.time_sync_retry_btn)
         time_grp.add(self.time_sync_row)
         box.append(time_grp)
+        if self.native_shell:
+            share = Adw.PreferencesGroup(title="局域网")
+            self.add_tool(share, "手机互传 · 铭传", "同一局域网扫码配对，经电脑确认后收发文件。", "ming-share")
+            box.append(share)
 
         ethernet_grp = Adw.PreferencesGroup(
             title="有线网络", description="只检测和修复指定有线接口，不重启整个 NetworkManager。")
@@ -3530,10 +3758,11 @@ class MingSettings(Adw.ApplicationWindow):
             self.appearance_controls.append(dropdown)
 
         choice("主题", APPEARANCE_THEMES, ["跟随系统", "浅色", "深色"], "--theme")
-        choice("字体大小", APPEARANCE_FONT_SIZES,
-               [str(value) for value in APPEARANCE_FONT_SIZES], "--font-size")
+        sizes = list(range(10, 25)) if self.native_shell else APPEARANCE_FONT_SIZES
+        choice("字体大小", sizes, [str(value) for value in sizes], "--font-size")
         wallpaper_group = Adw.PreferencesGroup(
-            title="内置壁纸", description="点击缩略图后立即应用，并在写入后读取确认。")
+            title="内置壁纸", description="选择的壁纸在下次登录时显示。" if self.native_shell
+            else "点击缩略图后立即应用，并在写入后读取确认。")
         box.append(wallpaper_group)
         wallpaper_flow = Gtk.FlowBox()
         wallpaper_flow.set_selection_mode(Gtk.SelectionMode.NONE)
@@ -3541,13 +3770,19 @@ class MingSettings(Adw.ApplicationWindow):
         wallpaper_flow.set_column_spacing(10)
         wallpaper_flow.set_row_spacing(10)
         self.wallpaper_buttons = {}
-        self.available_wallpapers = discover_builtin_wallpapers()
+        if self.native_shell:
+            self.available_wallpapers = {
+                path.stem: str(path) for path in sorted(Path(NATIVE_WALLPAPER).parent.glob("*"))
+                if path.suffix.lower() in WALLPAPER_IMAGE_SUFFIXES and path.is_file()}
+        else:
+            self.available_wallpapers = discover_builtin_wallpapers()
         wallpaper_labels = {
+            "terrace": "梯田",
             "default": "默认", "light": "浅色", "dark": "深色",
             "2640": "26.4.0", "macos": "浅山",
         }
         for key, path in self.available_wallpapers.items():
-            apply_value = key if key in BUILTIN_WALLPAPERS else path
+            apply_value = key if not self.native_shell and key in BUILTIN_WALLPAPERS else path
             button = Gtk.Button()
             card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             picture = Gtk.Picture.new_for_filename(path)
@@ -3561,14 +3796,20 @@ class MingSettings(Adw.ApplicationWindow):
                 self.apply_appearance(["--wallpaper", wallpaper]))
             wallpaper_flow.append(button)
             self.wallpaper_buttons[key] = button
-        wallpaper_group.add(wallpaper_flow)
+        if self.wallpaper_buttons:
+            wallpaper_group.add(wallpaper_flow)
+        else:
+            wallpaper_group.add(Adw.ActionRow(title="未找到内置壁纸，请选择本地图片。"))
         restore = Gtk.Button(label="恢复默认壁纸")
-        restore.connect("clicked", lambda _button: self.apply_appearance(["--wallpaper", "default"]))
-        appearance.add(self.button_row("壁纸", "恢复当前 26.4.0 兼容的默认壁纸。", restore))
+        default = NATIVE_WALLPAPER if self.native_shell else "default"
+        restore.connect("clicked", lambda _button: self.apply_appearance(["--wallpaper", default]))
+        self.wallpaper_status = self.button_row("壁纸", "恢复系统默认壁纸。", restore)
+        appearance.add(self.wallpaper_status)
         choose_wallpaper = Gtk.Button(label="选择本地图片")
         choose_wallpaper.connect("clicked", self.on_choose_wallpaper)
         appearance.add(self.button_row(
-            "自定义壁纸", "支持静态 PNG、JPG 和 JPEG 图片，应用后会读取确认。",
+            "自定义壁纸", "使用本机 PNG 或 JPEG 图片的原路径，请保留原文件。下次登录生效。" if self.native_shell
+            else "支持静态 PNG、JPG 和 JPEG 图片，应用后会读取确认。",
             choose_wallpaper))
 
         pointer = Adw.PreferencesGroup(
@@ -3589,9 +3830,46 @@ class MingSettings(Adw.ApplicationWindow):
             row.add_suffix(switch)
             pointer.add(row)
             self.pointer_switches[setting] = switch
-        GLib.idle_add(self.refresh_appearance_status)
+        if self.native_shell:
+            self.appearance_groups = (appearance, wallpaper_group)
+            self.refresh_native_appearance()
+        else:
+            GLib.idle_add(self.refresh_appearance_status)
         GLib.idle_add(self.refresh_pointer_status)
         return sc
+
+    def refresh_native_appearance(self, arguments=None):
+        self.appearance_loading = True
+        for group in self.appearance_groups:
+            group.set_sensitive(False)
+
+        def done(status, error):
+            if not status and arguments:
+                self.toast(error or "无法保存外观设置。", "warning")
+                self.refresh_native_appearance()
+                return
+            if not status:
+                self.wallpaper_status.set_subtitle("无法读取桌面配置，请检查文件后重新打开设置。")
+                return
+            theme = status["theme"]
+            self.style_manager.set_color_scheme({
+                "dark": Adw.ColorScheme.FORCE_DARK, "light": Adw.ColorScheme.FORCE_LIGHT,
+                "system": Adw.ColorScheme.DEFAULT}[theme])
+            self.apply_settings_theme(theme)
+            self.appearance_controls[0].set_selected(APPEARANCE_THEMES.index(theme))
+            self.appearance_controls[1].set_selected(status["font_size"] - 10)
+            path = status["wallpaper"]
+            if not isinstance(path, str) or not path:
+                path = NATIVE_WALLPAPER
+            self.wallpaper_status.set_use_markup(False)
+            self.wallpaper_status.set_subtitle("下次登录使用「%s」。" % Path(path).name
+                                               if os.path.isfile(path) else "未找到壁纸，请重新选择。")
+            self.appearance_loading = False
+            for group in self.appearance_groups:
+                group.set_sensitive(True)
+
+        task = (lambda: save_native_appearance(*arguments)) if arguments else native_appearance
+        run_task_async(task, done)
 
     def refresh_appearance_status(self):
         def done(rc, output, error):
@@ -3632,6 +3910,9 @@ class MingSettings(Adw.ApplicationWindow):
         self.apply_appearance([argument, str(values[selected])])
 
     def apply_appearance(self, arguments):
+        if self.native_shell:
+            self.refresh_native_appearance(arguments)
+            return
         self.appearance_loading = True
         def done(rc, output, error):
             if rc != 0:
@@ -3679,6 +3960,9 @@ class MingSettings(Adw.ApplicationWindow):
 
     def import_custom_wallpaper(self, path):
         path = str(path or "")
+        if self.native_shell:
+            self.apply_appearance(["--wallpaper", path])
+            return
         if (not os.path.isfile(path)
                 or os.path.splitext(path)[1].lower() not in WALLPAPER_IMAGE_SUFFIXES):
             self.toast("请选择可读取的 PNG、JPG 或 JPEG 图片。", "warning")
@@ -3764,8 +4048,10 @@ class MingSettings(Adw.ApplicationWindow):
     def build_storage(self):
         sc, box = self.page_scroller()
         grp = Adw.PreferencesGroup(title="存储空间",
-                                   description="Ming OS 已把多块硬盘合并为一个空间，您无需关心分区。")
+                                   description="按文件系统显示用量。打开「我的存储」可浏览个人文件和外接设备。")
         box.append(grp)
+        if self.native_shell:
+            self.add_tool(grp, "我的存储", "浏览文件和各个磁盘位置。", "ming-files")
 
         # 读取 P2 写下的合并盘信息；回退到 / 的 df
         info = {}
@@ -3784,9 +4070,14 @@ class MingSettings(Adw.ApplicationWindow):
         targets.append(("系统空间", "/"))
         targets.append(("主目录", HOME))
 
+        seen = set()
         for label, path in targets:
             try:
+                device = os.stat(path).st_dev
+                if device in seen:
+                    continue
                 st = shutil.disk_usage(path)
+                seen.add(device)
                 used = st.used; total = st.total
             except Exception:
                 continue
@@ -4736,17 +5027,9 @@ class MingSettings(Adw.ApplicationWindow):
             "care.enabled", False)
         master_grp.add(self.care_master_row)
 
-        # tokens 依赖 settings.json，改完这里要重建令牌，否则当前窗口不会变。
-        def on_master_toggled(row, _prop):
-            if not row.get_sensitive():
-                return  # 初次加载时的 set_active，跳过
-            self.regenerate_tokens()
-
-        self.care_master_row.connect("notify::active", on_master_toggled)
-
         size_grp = Adw.PreferencesGroup(
             title="界面大小",
-            description="倍率以标准大小为 1.00。范围由契约 §5.10 规定，拖不出界。")
+            description="标准大小为 1.00 倍。开启关怀模式后，支持的应用采用以下倍率。")
         box.append(size_grp)
         size_grp.add(self.backend_float_scale_row(
             "图标大小", "1.00–1.60 倍。Dock 与顶栏图标一起放大。",
@@ -4776,67 +5059,38 @@ class MingSettings(Adw.ApplicationWindow):
             description="让键盘导航更清楚，并减少手抖造成的误触。")
         box.append(input_grp)
         input_grp.add(self.backend_switch_row(
-            "粗焦点框",
-            "用键盘切换焦点时显示明显的粗边框。",
-            "care.focus_ring", True))
-        input_grp.add(self.backend_switch_row(
-            "扩大可点击区域",
-            "按钮与开关至少 44 × 44 像素，更容易点中。",
+            "扩大可点击区域", "在支持的控件上增大点击范围。",
             "care.larger_hit_targets", True))
-        input_grp.add(self.backend_scale_row(
-            "点击防误触延迟",
-            "按下后延迟这么久才生效，用来过滤手抖。0 为关闭（毫秒）。",
-            "care.click_delay", 0, 1000, 50, 0))
-        input_grp.add(self.backend_switch_row(
-            "粘滞键",
-            "组合键（如 Ctrl+C）可以依次按下，不必同时按住。",
-            "care.sticky_keys", False))
+        if not self.native_shell:
+            input_grp.add(self.backend_switch_row(
+                "粗焦点框", "用键盘切换焦点时显示明显的粗边框。",
+                "care.focus_ring", True))
+            input_grp.add(self.backend_scale_row(
+                "点击防误触延迟", "按下后延迟这么久才生效。0 为关闭（毫秒）。",
+                "care.click_delay", 0, 1000, 50, 0))
+            input_grp.add(self.backend_switch_row(
+                "粘滞键", "组合键可以依次按下，不必同时按住。",
+                "care.sticky_keys", False))
 
         read_grp = Adw.PreferencesGroup(
             title="读屏",
             description="需要屏幕阅读器 orca。未安装时本项不可用，也不会假装成功。")
         box.append(read_grp)
         orca_available = bool(shutil.which("orca"))
-        # 不能直接用 backend_switch_row：它的 loaded() 收尾会 set_sensitive(True)，
-        # 那一步是异步的，会把下面按 orca 做的置灰覆盖掉 —— 结果就是
-        # "没装 orca 也能点"，写进一个永远不生效的设置。所以这里自建一行，
-        # 把 sensitive 的最终裁决放进 loaded() 里。
-        read_row = Adw.SwitchRow(
-            title="读屏朗读",
-            subtitle="需要安装 orca；未安装时不可用。" if orca_available
-            else "未检测到 orca，安装后本项才可用：sudo apt install orca")
-        read_row.set_active(False)
-        read_row.set_sensitive(False)
-
-        def read_loaded(value):
-            read_row.set_active(bool(value))
-            if orca_available:
-                read_row.connect(
-                    "notify::active",
-                    lambda control, _prop: self.backend_set_async(
-                        "care.read_aloud", control.get_active()))
-            # 契约 §5.10：依赖 orca，未安装时 NotSupported —— 置灰而不是静默无效。
-            read_row.set_sensitive(orca_available)
-
-        self.backend_get_async("care.read_aloud", False, read_loaded)
-        read_grp.add(read_row)
-        self.care_read_aloud_row = read_row
-        if not orca_available:
-            hint_row = Adw.ActionRow(
-                title="未检测到 orca",
-                subtitle="安装命令：sudo apt install orca（装好后重开设置）")
+        if orca_available:
+            read_grp.add(self.backend_switch_row("读屏朗读", "在下次登录时启动 Orca。",
+                                                 "care.read_aloud", False))
+        else:
+            hint_row = Adw.ActionRow(title="未检测到 Orca", subtitle="安装屏幕阅读器后重新打开设置。")
             hint_row.set_sensitive(False)
             read_grp.add(hint_row)
 
-        apply_grp = Adw.PreferencesGroup(
-            title="立即应用",
-            description="改动会马上写入设置；点下面按钮可立刻重建界面令牌，不用重启。")
+        apply_grp = Adw.PreferencesGroup(title="刷新外观")
         box.append(apply_grp)
-        regen_button = Gtk.Button(label="重建界面令牌")
+        regen_button = Gtk.Button(label="重新生成")
         regen_button.connect("clicked", lambda _b: self.regenerate_tokens())
         apply_grp.add(self.button_row(
-            "应用到顶栏与 Dock",
-            "把当前关怀模式设置立刻应用到顶栏、Dock 与所有窗口。",
+            "刷新桌面样式", "如果改动没有显示，可重新生成桌面样式。部分应用需要重新打开。",
             regen_button))
 
         return sc
@@ -4851,6 +5105,7 @@ class MingSettings(Adw.ApplicationWindow):
         here = os.path.dirname(os.path.realpath(__file__))     # …/assets
         repo = os.path.dirname(here)                            # 仓库根
         return [
+            "/usr/bin/ming-tokens-gen",
             TOKENS_GENERATOR,
             os.path.join(repo, "desktop", "lib", "ming-tokens-gen"),
             os.path.join(repo, "lib", "ming-tokens-gen"),
@@ -4864,7 +5119,7 @@ class MingSettings(Adw.ApplicationWindow):
         """
         generator = None
         for candidate in self._token_generator_candidates():
-            if os.path.exists(candidate):
+            if os.access(candidate, os.X_OK):
                 generator = candidate
                 break
         if not generator:
@@ -4873,11 +5128,14 @@ class MingSettings(Adw.ApplicationWindow):
 
         def done(rc, output, error):
             if rc == 0:
-                self.toast("界面令牌已重建，外观已更新。", "info")
+                self.toast("桌面样式已重新生成。部分应用需要重新打开。", "info")
             else:
                 self.toast("重建界面令牌失败：%s" % (error or output or rc), "error")
 
-        run_capture_async([generator], timeout=30, on_done=done)
+        cmd = [generator]
+        if self.native_shell:
+            cmd.extend(["--settings", str(native_config("settings.json"))])
+        run_capture_async(cmd, timeout=30, on_done=done)
 
     # ---- 6. 高级设置：只展示 Ming 桌面仍然支持的有效选项 ----
     def build_advanced(self):
@@ -4910,21 +5168,32 @@ class MingSettings(Adw.ApplicationWindow):
         input_grp.add(self.button_row("高级输入法设置", "打开 Fcitx5 图形配置工具，不再误报已成功启动的窗口。", config_button))
         self.refresh_input_method_status()
 
-        window_grp = Adw.PreferencesGroup(title="窗口行为")
-        box.append(window_grp)
-        window_grp.add(self.backend_combo_row(
-            "窗口聚焦方式", "单击更适合触屏；跟随鼠标适合传统桌面。",
-            "focus_mode", ["单击聚焦", "跟随鼠标"], ["click", "follows"]))
-        window_grp.add(self.backend_scale_row(
-            "窗口自动置顶延迟", "仅在跟随鼠标模式下生效，单位毫秒。",
-            "window_raise_delay", 0, 2000, 100, 250))
-        window_grp.add(self.backend_switch_row(
-            "减少动态效果", "关闭抽屉、应用启动和小组件的动态过渡。",
-            "reduced_motion", False))
-        window_grp.add(self.backend_combo_row(
-            "合成器模式", "自动模式优先；老显卡或虚拟机可选择软件模式。",
-            "compositor_profile", ["自动", "软件兼容", "关闭"],
-            ["auto", "software", "off"]))
+        if not self.native_shell:
+            window_grp = Adw.PreferencesGroup(title="窗口行为")
+            box.append(window_grp)
+            window_grp.add(self.backend_combo_row(
+                "窗口聚焦方式", "单击更适合触屏；跟随鼠标适合传统桌面。",
+                "focus_mode", ["单击聚焦", "跟随鼠标"], ["click", "follows"]))
+            window_grp.add(self.backend_scale_row(
+                "窗口自动置顶延迟", "仅在跟随鼠标模式下生效，单位毫秒。",
+                "window_raise_delay", 0, 2000, 100, 250))
+            window_grp.add(self.backend_switch_row(
+                "减少动态效果", "关闭抽屉、应用启动和小组件的动态过渡。",
+                "reduced_motion", False))
+            window_grp.add(self.backend_combo_row(
+                "合成器模式", "自动模式优先；老显卡或虚拟机可选择软件模式。",
+                "compositor_profile", ["自动", "软件兼容", "关闭"],
+                ["auto", "software", "off"]))
+
+        else:
+            intro.add(self.backend_switch_row(
+                "界面动效", "控制支持 Ming 桌面样式的应用过渡效果。", "appearance.animations", True))
+            intro.add(Adw.ActionRow(title="全屏时唤出任务栏",
+                subtitle="按 Super + H 临时显示任务栏。是否允许鼠标从底边唤出，可在控制中心调整。"))
+            tools = Adw.PreferencesGroup(title="软件来源与兼容性")
+            box.append(tools)
+            self.add_tool(tools, "软件源镜像", "查看并选择 Debian 软件包下载源。", "ming-mirrors")
+            self.add_tool(tools, "Windows 应用兼容助手", "选择 EXE 或 MSI，查找原生替代或查看兼容环境。", "ming-compat")
 
         power_grp = Adw.PreferencesGroup(title="电源策略")
         box.append(power_grp)
@@ -4992,46 +5261,47 @@ class MingSettings(Adw.ApplicationWindow):
             "文件管理器", "用于文件夹和磁盘位置。",
             ["default-app", "list", "files"], ["default-app", "set", "files"]))
 
-        dock_grp = Adw.PreferencesGroup(title="Ming 程序坞")
-        box.append(dock_grp)
-        dock_grp.add(self.backend_scale_row(
-            "图标大小", "调整 Dock 的基础图标尺寸。",
-            "dock_icon_size", 32, 96, 4, 48))
+        if not self.native_shell:
+            dock_grp = Adw.PreferencesGroup(title="Ming 程序坞")
+            box.append(dock_grp)
+            dock_grp.add(self.backend_scale_row(
+                "图标大小", "调整 Dock 的基础图标尺寸。",
+                "dock_icon_size", 32, 96, 4, 48))
 
-        # 契约 `:154` dock.zoom（总开关）与 `:155` dock.zoom_max（放大到多少）。
-        #
-        # **必须先开关后幅度**：关掉放大时下面那个滑条没有意义，置灰即可；
-        # 反过来先摆幅度再摆开关会让用户以为"拖到 110 就是关掉"（实际仍放大 10%）。
-        #
-        # 幅度滑条的范围从旧的 100–180 收到契约的 110–180（`:155`）——
-        # 原来 GUI 给 100，而后端已按契约拒 <110，用户拖到 100 会拿到
-        # "范围 110–180"的错误却看不出为什么。默认值同步成契约的 140。
-        #
-        # 联动用 `gate` 而不是"开关变了就 set_sensitive"：两条异步回读的完成
-        # 顺序不确定，谁后到谁说了算 —— 用 gate 让**滑条自己的 loaded()**
-        # 做最终裁决，与"哪个先回来"无关。
-        self._dock_zoom_enabled = True
-        zoom_row = self.backend_scale_row(
-            "放大幅度", "悬停时图标放大到多少。关闭上面的开关即完全不放大。",
-            "dock_zoom_percent", 110, 180, 5, 140,
-            gate=lambda: self._dock_zoom_enabled)
+            # 契约 `:154` dock.zoom（总开关）与 `:155` dock.zoom_max（放大到多少）。
+            #
+            # **必须先开关后幅度**：关掉放大时下面那个滑条没有意义，置灰即可；
+            # 反过来先摆幅度再摆开关会让用户以为"拖到 110 就是关掉"（实际仍放大 10%）。
+            #
+            # 幅度滑条的范围从旧的 100–180 收到契约的 110–180（`:155`）——
+            # 原来 GUI 给 100，而后端已按契约拒 <110，用户拖到 100 会拿到
+            # "范围 110–180"的错误却看不出为什么。默认值同步成契约的 140。
+            #
+            # 联动用 `gate` 而不是"开关变了就 set_sensitive"：两条异步回读的完成
+            # 顺序不确定，谁后到谁说了算 —— 用 gate 让**滑条自己的 loaded()**
+            # 做最终裁决，与"哪个先回来"无关。
+            self._dock_zoom_enabled = True
+            zoom_row = self.backend_scale_row(
+                "放大幅度", "悬停时图标放大到多少。关闭上面的开关即完全不放大。",
+                "dock_zoom_percent", 110, 180, 5, 140,
+                gate=lambda: self._dock_zoom_enabled)
 
-        def on_zoom_toggled(active):
-            # 记住状态（gate 读它），并把滑条立即同步成同一状态。
-            # 滑条若还没回读完成，它自己的 loaded() 会用 gate() 再裁一次。
-            self._dock_zoom_enabled = bool(active)
-            scale = getattr(zoom_row, "row_scale", None)
-            if scale is not None:
-                scale.set_sensitive(self._dock_zoom_enabled)
+            def on_zoom_toggled(active):
+                # 记住状态（gate 读它），并把滑条立即同步成同一状态。
+                # 滑条若还没回读完成，它自己的 loaded() 会用 gate() 再裁一次。
+                self._dock_zoom_enabled = bool(active)
+                scale = getattr(zoom_row, "row_scale", None)
+                if scale is not None:
+                    scale.set_sensitive(self._dock_zoom_enabled)
 
-        dock_grp.add(self.backend_switch_row(
-            "悬停放大", "鼠标悬停在 Dock 图标上时放大。关闭后图标尺寸恒定。",
-            "dock_zoom", True, on_change=on_zoom_toggled))
-        dock_grp.add(zoom_row)
-        dock_grp.add(self.backend_combo_row(
-            "隐藏方式", "智能隐藏只在窗口挡住 Dock 时收起。",
-            "dock_hide_mode", ["始终显示", "智能隐藏", "自动隐藏"],
-            ["never", "intellihide", "autohide"]))
+            dock_grp.add(self.backend_switch_row(
+                "悬停放大", "鼠标悬停在 Dock 图标上时放大。关闭后图标尺寸恒定。",
+                "dock_zoom", True, on_change=on_zoom_toggled))
+            dock_grp.add(zoom_row)
+            dock_grp.add(self.backend_combo_row(
+                "隐藏方式", "智能隐藏只在窗口挡住 Dock 时收起。",
+                "dock_hide_mode", ["始终显示", "智能隐藏", "自动隐藏"],
+                ["never", "intellihide", "autohide"]))
 
         notify_grp = Adw.PreferencesGroup(title="通知")
         box.append(notify_grp)
@@ -5047,6 +5317,9 @@ class MingSettings(Adw.ApplicationWindow):
             description="Ming 桌面必需服务会显示但不能禁用；其他项目可随时开关。")
         box.append(autostart_grp)
         self.load_autostart_group(autostart_grp)
+
+        if self.native_shell:
+            return sc
 
         repair_grp = Adw.PreferencesGroup(
             title="兼容性与修复",
@@ -5402,12 +5675,16 @@ class MingSettings(Adw.ApplicationWindow):
         scan.connect("clicked", lambda _b: self.run_helper(["ming-driver-diagnose"], "驱动检测"))
         net_grp.add(self.button_row("无线网络修复", "解除 rfkill、重启网络服务、显示缺失固件提示。", wpa))
         net_grp.add(self.button_row("无线后端切换", "少数新机器可尝试 iwd；老机器建议保持推荐模式。", iwd))
-        net_grp.add(self.button_row("驱动检测", "查看显卡、声卡、无线网卡和缺失 firmware 线索。", scan))
+        if self.native_shell:
+            self.add_tool(net_grp, "驱动检测", "查看显卡、声卡和网卡信息。", "ming-care", "--page", "devices")
+        elif shutil.which("ming-driver-diagnose"):
+            net_grp.add(self.button_row("驱动检测", "查看显卡、声卡、无线网卡和缺失 firmware 线索。", scan))
 
         broadcom_grp = Adw.PreferencesGroup(
             title="Broadcom 无线兼容",
             description="默认使用内核开源驱动；b43 私有固件不可内置到公开 ISO，仅显示兼容说明；只在官方支持设备没有无线接口时提供离线 STA 备选。")
-        box.append(broadcom_grp)
+        if os.access("/usr/local/sbin/ming-broadcom-driver", os.X_OK):
+            box.append(broadcom_grp)
         self.broadcom_row = Adw.ActionRow(title="Broadcom 无线驱动")
         self.broadcom_button = Gtk.Button()
         self.broadcom_button.set_valign(Gtk.Align.CENTER)
@@ -5426,7 +5703,7 @@ class MingSettings(Adw.ApplicationWindow):
         print_grp.add(self.button_row("添加打印机", "打开图形化打印机管理器。", printer))
         print_grp.add(self.button_row("扫描文档", "打开扫描工具。", scanner))
 
-        diag_grp = Adw.PreferencesGroup(title="诊断与可选增强", description="生成日志包、开启轻量模式或为 Surface 设备安装专用支持。")
+        diag_grp = Adw.PreferencesGroup(title="诊断与可选增强", description="按需生成诊断包、检查磁盘健康或修复输入法。")
         box.append(diag_grp)
         bundle = Gtk.Button(label="生成诊断包")
         bundle.connect("clicked", lambda _b: self.run_helper(["ming-diagnostic-bundle"], "问题诊断"))
@@ -5444,7 +5721,8 @@ class MingSettings(Adw.ApplicationWindow):
         input_repair.connect(
             "clicked",
             lambda _b: self.run_helper(
-                self.pkexec_cmd("ming-input-repair", "--user", USER, "--json"),
+                ["/usr/local/bin/ming-input-repair", "--current-user", "--json"] if self.native_shell
+                else self.pkexec_cmd("ming-input-repair", "--user", USER, "--json"),
                 "输入法修复"))
         diag_grp.add(self.button_row("问题诊断包", "把安装器、网络、驱动和启动日志打包到桌面。", bundle))
         diag_grp.add(self.button_row("错误反馈", "预览报告并保存到本机。在线发送须经本人确认。", upload))
@@ -5714,9 +5992,23 @@ class MingSettings(Adw.ApplicationWindow):
     def launch_first_available(self, candidates, missing_text):
         for cmd in candidates:
             if shutil.which(cmd[0]):
-                subprocess.Popen(cmd)
-                return
-        self.toast(missing_text)
+                try:
+                    subprocess.Popen(cmd)
+                    return
+                except OSError:
+                    continue
+        self.toast(missing_text, "warning")
+
+    def add_tool(self, group, title, subtitle, program, *args):
+        path = "/usr/local/bin/" + program
+        button = Gtk.Button(label="打开")
+        if os.access(path, os.X_OK):
+            button.connect("clicked", lambda _: self.launch_first_available(
+                [[path, *args]], "无法打开%s，请检查应用是否仍已安装。" % title))
+        else:
+            button.set_sensitive(False)
+            subtitle = "此组件未安装或不可执行，请检查软件包。"
+        group.add(self.button_row(title, subtitle, button))
 
     def open_printer_settings(self, _btn):
         candidates = [["system-config-printer"]]
@@ -5729,6 +6021,12 @@ class MingSettings(Adw.ApplicationWindow):
     # ---- 6. 一键还原系统（timeshift 回滚出厂快照） ----
     def build_restore(self):
         sc, box = self.page_scroller()
+        if self.native_shell:
+            backup = Adw.PreferencesGroup(title="文件备份与迁移")
+            self.add_tool(backup, "备份与恢复 · 铭备", "备份个人文件，校验备份或恢复到新目录。", "ming-backup")
+            self.add_tool(backup, "Windows 迁移助手", "从选定目录只读导入个人文件、书签和字体。",
+                          "ming-backup", "--migrate")
+            box.append(backup)
         if not os.access("/usr/local/sbin/ming-timeshift-restore", os.X_OK):
             group = Adw.PreferencesGroup(title="恢复与备份",
                 description="当前系统没有可用的出厂快照还原工具。重装前请先把个人文件复制到外接设备，并确认备份可读。")

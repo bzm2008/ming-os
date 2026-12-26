@@ -2964,6 +2964,10 @@ esac
 target_build_id="$(jq -r '.build_id // empty' "${transaction}" 2>/dev/null || true)"
 current_build_id="$(jq -r '.build_id // empty' /etc/ming-os-build.json 2>/dev/null || true)"
 if [[ "${current}" == "${target}" ]]; then
+    if [[ -x /usr/local/sbin/ming-slot-users && ! -f /etc/ming-update/account-migration.json ]]; then
+        rollback_ab_boot "无法确认本地用户迁移，返回原系统"
+        exit 1
+    fi
     if [[ -z "${target_build_id}" || -z "${current_build_id}" ||
           "${current_build_id}" != "${target_build_id}" ]]; then
         rollback_ab_boot "当前系统 build_id 与 OTA 事务不匹配"
@@ -3006,6 +3010,21 @@ if [[ "$(cat /etc/ming-version 2>/dev/null || true)" == "$(jq -r '.version' "${t
     done
 fi
 
+# Ming 27: never commit to a greeter-only boot. Absence of a login isn't
+# a failed update. Keep the previous slot as default until an actual desktop
+# runs. The timer checks again, without forcing a reboot while the user works.
+if [[ "${healthy}" == true && -x /usr/bin/ming-session ]]; then
+    desktop_ready=false
+    while read -r uid; do
+        [[ $uid =~ ^[0-9]+$ && $uid -ge 1000 && $uid -lt 60000 ]] || continue
+        if pgrep -u "$uid" -x ming-session >/dev/null && pgrep -u "$uid" -x ming-wm >/dev/null &&
+           pgrep -u "$uid" -f '^(/usr/bin/python3[^ ]* )?(/usr/bin/)?ming-shell( |$)' >/dev/null; then
+            desktop_ready=true
+            break
+        fi
+    done < <(loginctl list-users --no-legend --no-pager | awk '{print $1}')
+    [[ "$desktop_ready" == true ]] || exit 0
+fi
 if [[ "${healthy}" == true ]] && save_target_grub_entry; then
     if ! ming-ota-ab --layout "${layout}" --transaction "${transaction}" \
         observe-boot --health healthy --build-id "${current_build_id}" >/dev/null; then

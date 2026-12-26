@@ -24,7 +24,7 @@ mkdir -p "$stage/apps" "$stage/tools"
 cp -a tools/iso27-apps "$stage/tools/"
 cp -a modules assets system tools/iso27 "$stage/"
 touch "$stage/iso27/.building"
-cp -a apps/{ming-browser,ming-recorder,ming-calculator,ming-checksum,ming-agent,papyrus,ming-updates,ming-search,ming-care,ming-backup,ming-mirrors,ming-compat,ming-reader,ming-share} "$stage/apps/"
+cp -a apps/{ming-browser,ming-recorder,ming-calculator,ming-checksum,ming-agent,papyrus,ming-updates,ming-search,ming-care,ming-backup,ming-mirrors,ming-compat,ming-reader,ming-share,ming-tools,ming-media-assist} "$stage/apps/"
 mount -t proc proc /target/proc
 mount -t sysfs -o ro sysfs /target/sys
 mount --bind /dev /target/dev

@@ -46,6 +46,7 @@ def check(vm):
         layout = None
         uuid = None
         volumes = set()
+        readers = {}
         table = json.loads(subprocess.check_output(['sfdisk','--json',raw]))['partitiontable']
         if table['unit'] != 'sectors':
             raise RuntimeError('unexpected guest disk units')
@@ -62,11 +63,12 @@ def check(vm):
                 continue
             value = info.stdout.strip().decode().lower()
             volumes.add(value)
-            if part['size']*sector < 5*1024**3:
-                continue
-            def read(path):
+            def read(path, fs=fs):
                 return subprocess.check_output(['debugfs','-R','cat '+path,fs],
                                                stderr=subprocess.DEVNULL,timeout=20)
+            readers[value]=read
+            if part['size']*sector < 5*1024**3:
+                continue
             data = read('/etc/ming-update/slots.json')
             if not data:
                 continue
@@ -79,6 +81,9 @@ def check(vm):
             uuid = value
         if not layout or not {v['uuid'] for v in [*layout['slots'].values(), layout['home'], layout['boot']]} <= volumes:
             raise RuntimeError('missing managed filesystems')
+        if getattr(vm,'metrics',False):
+            from metrics import collect
+            collect(vm, readers[layout['home']['uuid']])
         report = dict(build_id=build['build_id'], distinct_filesystems=4,
                       controller_sha256=hashlib.sha256(engine.read_bytes()).hexdigest(),
                       decisions=rehearsal(controller, layout, build, uuid))
