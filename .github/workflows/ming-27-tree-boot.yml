@@ -1,0 +1,78 @@
+name: Ming 27 two deployment cold starts
+on:
+  push:
+    branches: [codex/ming-os-27-dev]
+    paths: ['tools/vm27/tree-boot-candidate']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  treeboot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 37
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch and authenticate the exact ISO
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r run sha digest < tools/vm27/tree-boot-candidate
+          [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" \
+            '.head_sha==$sha and .head_branch=="codex/ming-os-27-dev" and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e \
+            'any(.jobs[]; .name=="image" and .conclusion=="success")'
+          gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/beta"
+          jq -e --arg hash "$digest" '.iso_sha256==$hash' "$RUNNER_TEMP/beta/build.json"
+          echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"
+      - name: Fetch the verified Alpha 4 baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=935be669ab13e3f3a797886b1a9f144648455c58
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51880914229" | jq -e --arg sha "$sha" \
+            '.head_sha==$sha and .head_branch=="codex/ming-os-27-dev" and .conclusion=="success" and .path==".github/workflows/ming-27-iso.yml"'
+          gh run download 51880914229 -n "ming27-test-$sha" --dir "$RUNNER_TEMP/alpha"
+          echo 'ff474c230333b429d7b7cf0e692c0fef7691067ac17287bf87673eb8da2dd27a  ming-os-27.0.0-alpha.4-amd64.iso' | (cd "$RUNNER_TEMP/alpha" && sha256sum -c -)
+          read -r run sha digest < tools/vm27/tree-boot-candidate
+          echo "$digest  ming-os-27.0.0-beta.1-amd64.iso" | (cd "$RUNNER_TEMP/beta" && sha256sum -c -)
+          jq -e --arg s "$sha" --arg h "$digest" '.source_commit==$s and .iso_sha256==$h' "$RUNNER_TEMP/beta/build.json"
+          jq -e '.source_commit=="935be669ab13e3f3a797886b1a9f144648455c58"' "$RUNNER_TEMP/alpha/build.json"
+      - name: Prepare only the isolated composition and virtual hardware tools
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -yqq install --no-install-recommends ostree gnupg gpgv xorriso squashfs-tools \
+             python3-gi python3-pil libglib2.0-bin cpio qemu-system-x86 tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
+          stage="$(mktemp -d "$RUNNER_TEMP/tool-XXXXXXXX")"
+          cd "$stage"
+          apt-get -o Acquire::Retries=3 download busybox-static
+          dpkg-deb -x busybox-static_*.deb extracted
+          test ! -e "$RUNNER_TEMP/static-tool"
+          install -m 755 "$(find extracted -type f -name busybox -print -quit)" "$RUNNER_TEMP/static-tool"
+      - name: Verify the images, sign and read back two complete OSTree deployments
+        run: |
+          sudo unshare --net -- env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 MING_TREE_BOOT_QA=1 GITHUB_ACTIONS=true RUNNER_TEMP="$RUNNER_TEMP" \
+            /usr/bin/python3 -IB tools/beta27/boot-tree/compose.py
+      - name: Make a read-only test transport with both roots
+        run: |
+          sudo unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8 MING_TREE_BOOT_QA=1 GITHUB_ACTIONS=true RUNNER_TEMP="$RUNNER_TEMP" \
+            /bin/bash tools/beta27/boot-tree/assemble
+      - name: Boot Alpha, Beta and Alpha again with no network and no writable disk
+        run: |
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --groups="$(stat -c %g /dev/kvm)" --no-new-privs \
+            env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 MING_TREE_BOOT_QA=1 GITHUB_ACTIONS=true RUNNER_TEMP="$RUNNER_TEMP" HOME="$RUNNER_TEMP" \
+            /usr/bin/python3 -IB tools/beta27/boot-tree/observe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-boot-tree
+          path: |
+            ${{ runner.temp }}/boot-bundle/compose.json
+            ${{ runner.temp }}/boot-bundle/SHA256SUMS
+            ${{ runner.temp }}/boot-bundle/*-root.sha256
+            ${{ runner.temp }}/tree-observation/*.json
+            ${{ runner.temp }}/tree-observation/*.txt
+            ${{ runner.temp }}/tree-observation/*.png
+          retention-days: 7

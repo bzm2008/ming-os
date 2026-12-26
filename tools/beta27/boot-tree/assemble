@@ -1,0 +1,38 @@
+#!/bin/bash
+# Pack a two-deployment transport. No disk devices, mounts, users or host configuration.
+set -Eeuo pipefail
+[[ "$GITHUB_ACTIONS" == true && "$MING_TREE_BOOT_QA" == 1 && $EUID == 0 ]]
+[[ $RUNNER_TEMP == /home/runner/work/_temp && $(realpath "$RUNNER_TEMP") == "$RUNNER_TEMP" ]]
+root=$RUNNER_TEMP/boot-lab
+[[ -s $root/compose.json && -d $root/deploy && ! -L $root && ! -L $root/deploy ]]
+out=$RUNNER_TEMP/boot-bundle
+[[ ! -e "$out" && ! -L "$out" ]]
+umask 022
+install -d -m755 "$out"
+install -m644 "$root/compose.json" "$out/compose.json"
+df -h "$out"
+mksquashfs "$root/deploy" "$root/tree.squashfs" -noappend -no-progress -processors 3 -comp zstd -Xcompression-level 5
+xorriso -as mkisofs -quiet -r -iso-level 3 -V MING_QA_TREES -o "$out/trees.iso" -graft-points     "/live/filesystem.squashfs=$root/tree.squashfs"
+install -d "$root/hook/qa"
+test -f "$RUNNER_TEMP/static-tool"
+install -m755 "$RUNNER_TEMP/static-tool" "$root/hook/qa/busybox"
+install -m755 tools/beta27/boot-tree/boot-init "$root/hook/ming-tree-boot"
+(cd "$root/hook"; printf '%s\n' qa qa/busybox ming-tree-boot | cpio -o -H newc -R 0:0 > "$root/hook.cpio")
+for branch in alpha beta; do
+    rootfs=$root/deploy/$branch
+    [[ -f "$rootfs/etc/ming-os-build.json" && -f "$rootfs/usr/bin/ming-wm" && -f "$rootfs/usr/local/bin/ming-files" ]]
+    sha256sum "$rootfs/etc/ming-os-build.json" "$rootfs/usr/bin/ming-wm" "$rootfs/usr/local/bin/ming-files"       | cut -d' ' -f1 > "$out/$branch-root.sha256"
+    disks=( "$RUNNER_TEMP/$branch/"*.iso )
+    [[ ${#disks[@]} == 1 && -f ${disks[0]} && ! -L ${disks[0]} ]]
+    xorriso -osirrox on -indev "${disks[0]}"       -extract /live/vmlinuz "$out/$branch-kernel"       -extract /live/initrd.img "$root/$branch-initrd"
+    padding=$(( (4-$(stat -c %s "$root/$branch-initrd")%4)%4 ))
+    if (( padding )); then
+        python3 -IB -c 'import sys;open(sys.argv[1],"ab").write(bytes(int(sys.argv[2])))' "$root/$branch-initrd" "$padding"
+    fi
+    cat "$root/$branch-initrd" "$root/hook.cpio" > "$out/$branch-initrd"
+    chmod 644 "$out/$branch-kernel" "$out/$branch-initrd"
+done
+chmod 644 "$out/trees.iso"
+[[ $(stat -c %s "$out/trees.iso") -gt 1073741824 ]]
+(cd "$out"; sha256sum trees.iso alpha-kernel beta-kernel alpha-initrd beta-initrd >SHA256SUMS)
+df -h "$out"

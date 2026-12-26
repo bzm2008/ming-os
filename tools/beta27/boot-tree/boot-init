@@ -1,0 +1,60 @@
+#!/qa/busybox sh
+# PID 1 only in the directly booted laboratory kernel. One read-only drive.
+set -eu
+BB=/qa/busybox
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin
+[ "$$" = 1 ] || exit 2
+"$BB" mkdir -p /dev /proc /sys /run /stage
+[ -c /dev/console ] || "$BB" mount -t devtmpfs devtmpfs /dev
+exec >/dev/ttyS0 2>&1
+phase=environment
+trap 'echo "MING_TREE_FAILURE=$phase"' EXIT
+"$BB" mount -t proc proc /proc
+"$BB" mount -t sysfs sysfs /sys
+[ "$("$BB" cat /sys/class/dmi/id/product_name)" = MingQATree ]
+[ "$("$BB" cat /sys/class/dmi/id/sys_vendor)" = QEMU ]
+[ "$("$BB" ls /sys/class/net)" = lo ]
+case " $("$BB" cat /proc/cmdline) " in
+  *" ming.target=alpha "*) version=alpha ;;
+  *" ming.target=beta "*) version=beta ;;
+  *) exit 4 ;;
+esac
+phase=drivers
+modprobe virtio_pci || :
+modprobe virtio_blk || :
+modprobe isofs || :
+modprobe squashfs || :
+modprobe overlay || :
+modprobe loop max_loop=8 || :
+for i in $("$BB" seq 1 60); do
+    if [ -b /dev/vda ]; then break; fi
+    "$BB" sleep .2
+done
+[ -b /dev/vda ] && [ ! -b /dev/vdb ] && [ "$("$BB" cat /sys/block/vda/ro)" = 1 ] || exit 5
+phase=media
+"$BB" mount -t tmpfs -o mode=0755,size=45% tmpfs /run
+"$BB" mkdir -p /run/live/medium /run/trees /run/upper /run/work
+"$BB" mount -t iso9660 -o ro /dev/vda /run/live/medium
+[ -s /run/live/medium/live/filesystem.squashfs ]
+phase=deployments
+"$BB" losetup -r /dev/loop0 /run/live/medium/live/filesystem.squashfs
+"$BB" mount -t squashfs -o ro /dev/loop0 /run/trees
+for tree in alpha beta; do
+    [ -f "/run/trees/$tree/etc/ming-os-build.json" ]
+    [ -x "/run/trees/$tree/usr/bin/ming-wm" ]
+done
+phase=root
+"$BB" mount -t overlay -o "lowerdir=/run/trees/$version,upperdir=/run/upper,workdir=/run/work" overlay /stage
+[ -e /stage/etc/ming-version ] && [ -x /stage/usr/lib/systemd/systemd ] || exit 7
+echo "MING_TREE_SELECTED=$version"
+for name in etc/ming-os-build.json usr/bin/ming-wm usr/local/bin/ming-files; do
+    sum=$("$BB" sha256sum "/stage/$name")
+    echo "MING_TREE_ITEM=$name ${sum%% *}"
+done
+phase=handoff
+for fs in run sys proc dev; do
+    "$BB" mkdir -p "/stage/$fs"
+    "$BB" mount -o move "/$fs" "/stage/$fs"
+done
+echo "MING_TREE_SWITCH=$version"
+exec "$BB" switch_root /stage /sbin/init
