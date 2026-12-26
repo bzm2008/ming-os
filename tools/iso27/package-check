@@ -24,7 +24,7 @@ cmp assets/ming_install27.py "$root/usr/local/lib/ming-os/ming_install27.py"
 grep -Fq 'GLib.set_prgname("ming-install")' "$root/usr/local/bin/ming-install"
 cmp assets/ming-hardware-status.py "$root/usr/local/bin/ming-hardware-status"
 grep -aFq 'MING_UI_RENDER_MODE' "$root/usr/bin/ming-session"
-for item in app_gtk shell_model tasks27 window_preview menus27 launcher_model taskbar27 levels27 layout27; do
+for item in app_gtk shell_model tasks27 window_preview menus27 launcher_model taskbar27 levels27 layout27 desktop_grid_gtk; do
     cmp "desktop/shell/ming_shell/$item.py" "$root/usr/lib/ming-os/ming_shell/$item.py"
 done
 for item in shell night; do

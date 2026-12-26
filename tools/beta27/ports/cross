@@ -143,5 +143,5 @@ grep -q "MING_PORT_DONE" "$proof/boot.txt"
 printf 'Cross build and isolated direct kernel diagnostic boot passed.\n' >"$proof/passed.txt"
 # Keep the diagnostic and the graphical preview gates distinct.
 bash tools/beta27/ports/guest-build "$arch" "$triplet" "$cpu"
-sha256sum desktop/wm/src/wm.c desktop/shell/ming_shell/{app_gtk,layout27,menus27,taskbar27,levels27,launcher_model}.py \
+sha256sum desktop/wm/src/wm.c desktop/shell/ming_shell/{app_gtk,layout27,menus27,taskbar27,levels27,launcher_model,desktop_grid_gtk}.py \
     desktop/shell/ming_shell/art27/{shell,night}.css assets/ming-files.py > "$proof/ui-inputs.sha256"
