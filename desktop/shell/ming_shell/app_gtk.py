@@ -241,8 +241,9 @@ class ShellApplication(Gtk.Application):
         self._osd_monitor = None
         self._osd_request_path = None
         self._media_keys = MediaKeys(lambda *args: GLib.idle_add(*args), self._show_control)
-        self._routes = AudioRoutes(report=lambda state: GLib.idle_add(
-            self._show_control, "volume", state))
+        self._routes = AudioRoutes(
+            report=lambda state: GLib.idle_add(self._show_control, "volume", state),
+            route_changed=lambda state: GLib.idle_add(self._refresh_control, "volume", state))
 
     # -- 生命周期 -----------------------------------------------------
     def do_startup(self):
@@ -1133,11 +1134,15 @@ class ShellApplication(Gtk.Application):
     def _handle_osd_request(self):
         self._media_keys.receive(self._osd_request_path)
 
-    def _show_control(self, name, result):
-        # 热键已读回真实设备状态，面板打开时复用同一结果，不再发第二次探测。
+    def _refresh_control(self, name, result):
         status = getattr(self._dock, "status", None)
         if status and status.center.get_visible():
             status._apply_reading(name, result)
+        return False
+
+    def _show_control(self, name, result):
+        # 热键已读回真实设备状态，面板打开时复用同一结果，不再发第二次探测。
+        self._refresh_control(name, result)
         if not result["ok"]:
             _log("osd: %s %s" % (name, result["reason"]))
             if self._osd:

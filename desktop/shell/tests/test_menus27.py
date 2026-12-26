@@ -102,6 +102,24 @@ class Menus27Tests(unittest.TestCase):
         self.assertFalse(target.writing)
         self.assertFalse(target.targets)
 
+    def test_muting_is_distinct_from_zero_and_keeps_the_real_slider_position(self):
+        target = self.status.__new__(self.status)
+        scale, label = Mock(), Mock()
+        target.stopped = False
+        target.pending, target.readings, target.probes, target.writing = {}, {}, {}, set()
+        target.sliders = {"volume": (scale, label, 1)}
+        target.devices, target.tiles, target.tile_labels = ({"volume": Mock()} for _ in range(3))
+        target.mute = Mock()
+        reading = dict(level=47, muted=True, label="耳机", description="USB Audio", target="sink:4")
+        target._apply_reading("volume", reading)
+        scale.set_value.assert_called_once_with(47)
+        label.set_text.assert_called_with("已静音")
+        target.tile_labels["volume"].set_text.assert_called_once_with("耳机")
+        self.assertIn("USB Audio", target.devices["volume"].set_tooltip_text.call_args[0][0])
+        target._apply_reading("volume", dict(reading, level=0, muted=False))
+        label.set_text.assert_called_with("0%")
+        scale.set_value.assert_called_with(0)
+
     def test_drag_keeps_original_device_until_last_write(self):
         target = self.status.__new__(self.status)
         scale = Mock()

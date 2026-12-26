@@ -52,6 +52,10 @@ window.ming27-desktop { background: #448370; }
     border-color: #218769; outline: none; box-shadow: 0 0 0 3px rgba(23,139,107,.14);
 }
 .ming27 .start27 .start-search text { outline: none; background: none; color: inherit; }
+.ming27 .start27 .start-key {
+    font-size: 13px; font-weight: 500; color: #49665d;
+    padding: 2px 7px; border: 1px solid #bfd7ce; border-radius: 6px;
+}
 .ming27 .start-body { padding: 0 22px 12px; }
 .ming27 .start-footer {
     background: rgba(201,229,218,.45); padding: 13px 22px;
@@ -115,9 +119,11 @@ window.ming27.power-veil { background: rgba(9,47,53,.28); }
 .ming27 .control27 .tile-options check:checked { background: #08795e; border-color: #08795e; }
 .ming27 .control27 scale { padding: 8px; }
 .ming27 .control27 .value { font-size: 14px; min-width: 44px; }
-.ming27 .control27 scale trough { background: #dceae4; min-height: 14px; border-radius: 8px; }
-.ming27 .control27 scale highlight { background: #6dcdb1; border-radius: 8px; }
-.ming27 .control27 scale slider { background: white; border: 1px solid #83cbb4; }
+.ming27 .control27 scale trough { background: #dceae4; min-height: 14px; border-radius: 8px; border-color: #c5dcd3; }
+.ming27 .control27 scale highlight { background: #53b99f; border-color: #53b99f; border-radius: 8px; }
+.ming27 .control27 scale slider { background: white; border: 1px solid #56a28c; }
+.ming27 .control27 scale:disabled slider { border-color: #c5dcd3; }
+.ming27 .control27 scale:focus-visible { outline-color: #158568; }
 
 /* 多任务概览。真实窗口与回退图标共用同一选择轮廓。 */
 window.ming27.tasks27 { background: rgba(4,42,48,.77); color: #fff; }

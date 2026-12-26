@@ -18,6 +18,7 @@
 .ming27 .control27 .detail, .ming27 .muted, .ming27 .power-hint { color: #bcd8cf; }
 .ming27 .section-row button { color: #97e1ca; }
 .ming27 .start27 .start-search:focus-within { border-color: #6dd7ae; }
+.ming27 .start27 .start-key { color: #c5e6d9; border-color: #547d72; }
 .ming27 .glass .ming-status-button image, .ming27 .glass button > image,
 .ming27 .control27 image, .ming27 .action27 image, .ming27 .power-panel .orb,
 .ming27 .section-row image { -gtk-icon-filter: brightness(5.4); }
@@ -27,4 +28,5 @@
 .ming27 button:focus-visible { outline-color: #8fe2cc; }
 .ming27 .ming-dock-indicator { background: #96ebd3; }
 .ming27 separator { background: rgba(192,238,228,.34); }
-.ming27 .control27 scale trough { background: #173d37; }
+.ming27 .control27 scale trough { background: #173d37; border-color: #45695f; }
+.ming27 .control27 scale:focus-visible { outline-color: #8fe2cc; }

@@ -35,6 +35,21 @@ def _button(label, activate):
     return widget
 
 
+def _device_text(result):
+    """Show an actionable reason or a short label. Keep hardware identifiers out of the row."""
+    if not result:
+        return "设备暂时不可用。", None
+    reason = result.get("reason")
+    if reason:
+        return reason, None
+    if not result.get("available"):
+        return "设备暂时不可用。", None
+    label = result.get("label") or "当前设备"
+    description = result.get("description")
+    tooltip = description.strip() if isinstance(description, str) else ""
+    return label, tooltip if tooltip and tooltip != label else None
+
+
 class LevelRow:
     """Only one outstanding operation. A drag keeps its original target."""
 
@@ -43,13 +58,18 @@ class LevelRow:
         self.port = port
         self.pending = self.timer = self.target = None
         self.busy = self.closed = False
-        self.row = Adw.PreferencesRow(title=title, activatable=False)
+        self.row = Adw.PreferencesRow(title=title, activatable=False, use_markup=False)
+        self.row.add_css_class("ming-level-row")
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
                       margin_top=12, margin_bottom=12, margin_start=16, margin_end=16)
         self.row.set_child(box)
         header = Gtk.Box(spacing=8)
-        header.append(Gtk.Label(label=title, hexpand=True, xalign=0))
+        caption = Gtk.Label(label=title, hexpand=True, xalign=0, wrap=True,
+                            wrap_mode=Pango.WrapMode.WORD_CHAR)
+        caption.add_css_class("ming-level-title")
+        header.append(caption)
         self.value = Gtk.Label(label="—")
+        self.value.add_css_class("ming-level-value")
         header.append(self.value)
         self.action = None
         if name == "volume":
@@ -61,6 +81,7 @@ class LevelRow:
             header.append(self.action)
         box.append(header)
         self.scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+        self.scale.add_css_class("ming-level-scale")
         self.scale.set_hexpand(True)
         self.scale.set_draw_value(False)
         self.scale.set_sensitive(False)
@@ -72,11 +93,10 @@ class LevelRow:
         release.connect("released", lambda *_: self.flush())
         self.scale.add_controller(release)
         box.append(self.scale)
-        self.note = Gtk.Label(label="正在读取…", xalign=0, wrap=True)
+        self.note = Gtk.Label(label="正在读取…", xalign=0, wrap=True, hexpand=True, use_markup=False)
         self.note.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         self.note.set_max_width_chars(50)
-        self.note.add_css_class("dim-label")
-        self.note.add_css_class("caption")
+        self.note.add_css_class("ming-level-note")
         box.append(self.note)
         group.add(self.row)
         self.refresh()
@@ -139,7 +159,13 @@ class LevelRow:
         self.scale.set_sensitive(ready)
         if self.action:
             self.action.set_sensitive(ready)
-        self.note.set_text((result["reason"] or result["label"]) if result else "设备暂时不可用。")
+        note, description = _device_text(result)
+        self.note.set_text(note)
+        # Plain text only. Clear the previous device's tooltip on loss, error or replacement.
+        self.note.set_tooltip_text(description)
+        warning = not ready or bool(result.get("reason"))
+        (self.note.add_css_class if warning else self.note.remove_css_class)("ming-level-reason")
+        (self.value.remove_css_class if ready else self.value.add_css_class)("ming-level-offline")
         if not ready:
             self.value.set_text("不可用")
             return False
@@ -157,7 +183,7 @@ class LevelRow:
 
 class LevelControls:
     def __init__(self, box):
-        self.group = Adw.PreferencesGroup(title="声音与亮度")
+        self.group = Adw.PreferencesGroup(title="当前设备")
         self.group.set_header_suffix(_button("刷新设备", self.refresh))
         box.append(self.group)
         self.controls = [LevelRow(self.group, "volume", "输出音量"),
@@ -204,7 +230,7 @@ class LevelControls:
         self.rows.clear()
         self.external.set_visible(bool(ports))
         for port in ports:
-            row = Adw.ActionRow(title=port["label"])
+            row = Adw.ActionRow(title=port["label"], use_markup=False)
             for name, label in (("ddc", "检测 DDC/CI"), ("software", "软件调暗")):
                 row.add_suffix(_button(label, lambda n=name, p=port: self.choose(n, p)))
             self.external.add(row)

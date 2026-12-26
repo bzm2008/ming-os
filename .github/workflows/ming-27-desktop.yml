@@ -134,8 +134,9 @@ jobs:
         if: always()
         run: |
           runuser -u mingci -- env HOME=/home/mingci XDG_RUNTIME_DIR=/home/mingci/runtime \
+            MING_UI_EVIDENCE_DIR=/home/mingci/evidence \
             TMPDIR=/home/mingci/tmp MING_SETTINGS_GTK_SMOKE=1 GSK_RENDERER=cairo GTK_A11Y=none \
-            xvfb-run -a -s '-screen 0 1024x768x24' dbus-run-session -- python3 -B -m pytest -q -p no:cacheprovider tests/test_settings_beta27.py tests/test_energy_beta2.py --tb=short
+            xvfb-run -a -s '-screen 0 1024x768x24' dbus-run-session -- python3 -B -m pytest -q -p no:cacheprovider tests/test_settings_beta27.py tests/test_energy_beta2.py tests/test_settings_surface27.py --tb=short
       - name: Test installed file and store interfaces
         if: always()
         shell: bash

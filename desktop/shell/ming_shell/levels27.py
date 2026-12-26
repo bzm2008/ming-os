@@ -79,7 +79,7 @@ def backlight(root=BACKLIGHT):
         gpu = any(p.parent in real.parents or device in p.parents for p in connected)
         kind = {"raw": 3, "platform": 2, "firmware": 1}.get(_text(entry / "type"), 0)
         score = (direct, gpu, kind, limit, entry.name)
-        value = _state(level=round(100 * raw / limit), label="内屏 · " + entry.name,
+        value = _state(level=round(100 * raw / limit), label="内置显示屏", description=entry.name,
                        target=str(real), device=entry.name, maximum=limit, raw=raw,
                        minimum=min(99, max(MIN_LIGHT, round(100 / limit))), backend="sysfs")
         candidates.append((score, value))
@@ -127,32 +127,57 @@ def _light_write(before, value, runner, root):
     return _failed(after, "背光读回不一致，请求 %d%%，实际 %d%%。" % (value, after["level"]))
 
 
-def output_name(name, port, description, properties):
-    """Do not expose a missing driver string, index or Bluetooth address."""
-    route = (name + " " + port).lower()
-    headphones = "headphone" in route or "headset" in route
+def _device_description(name, description, properties):
+    """Keep a plain text model for the tooltip. Never expose a hardware address."""
     for label in (description, properties.get("node.description"),
                   properties.get("device.description"), properties.get("device.product.name")):
         if not isinstance(label, str):
             continue
-        label = " ".join(label.split())
+        label = " ".join(re.sub(r"[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]", " ", label).split())
         if (label.casefold() in {"", "(null)", "null", "none", "n/a", "unknown", "(unknown)", "undefined"}
-                or label == name or re.search(r"(?:[0-9a-fA-F]{2}[:_-]){5}[0-9a-fA-F]{2}",label)):
+                or label == name or label.isdecimal()
+                or re.match(r"(?:alsa_output|bluez_(?:output|sink))\.", label, re.I)
+                or re.search(r"(?:[0-9a-fA-F]{2}[:_-]){5}[0-9a-fA-F]{2}", label)):
             continue
-        return ("耳机 · " if headphones and "耳机" not in label else "") + label[:80]
+        return label if len(label) <= 192 else label[:191] + "…"
+    return ""
+
+
+def _output_label(name, port, model):
+    route = (name + " " + port).casefold()
+    headphones = any(part in route for part in ("headphone", "headset", "earphone"))
+    # PCI controllers often have a description longer than the entire tile.
+    # Prefer the active connector. Keep actual speaker and headset names.
+    technical = (len(model) > 21 or re.search(
+        r"audio controller|high definition audio|analog stereo|digital stereo|"
+        r"built[- ]in audio|generic audio|^hw:|^HDA |^[0-9A-F]{4,}(?:/| )", model, re.I))
+    if model and not technical:
+        return ("耳机 · " if headphones and "耳机" not in model else "") + model
     if headphones:
         return "耳机"
+    if "speaker" in port.casefold():
+        return "扬声器"
+    if "lineout" in route or "line-out" in route:
+        return "线路输出"
     if "hdmi" in route:
         return "HDMI 音频"
-    if "bluez" in route:
+    if "displayport" in route:
+        return "DP 音频"
+    if "bluez" in route or "bluetooth" in route:
         return "蓝牙音频"
     if "usb" in route:
         return "USB 音频"
-    if "speaker" in port:
-        return "扬声器"
+    if "iec958" in route or "spdif" in route:
+        return "数字音频"
+    if "built-in audio" in model.lower():
+        return "内置音频"
     if "analog" in route:
         return "模拟音频"
     return "当前输出设备"
+
+
+def output_name(name, port, description, properties):
+    return _output_label(name, port, _device_description(name, description, properties))
 
 
 def _pulse(runner, name):
@@ -170,10 +195,11 @@ def _pulse(runner, name):
         if isinstance(port, dict):
             port = port.get("name") or ""
         properties = sink.get("properties") or {}
-        label = output_name(name, port, sink.get("description"), properties)
+        description = _device_description(name, sink.get("description"), properties)
         serial = properties.get("object.serial", "")
         return _state(backend="pactl", device=str(index), sink=name, port=port,
-                      target=f"pulse:{index}:{serial}:{name}:{port}", label=label,
+                      target=f"pulse:{index}:{serial}:{name}:{port}", description=description,
+                      label=_output_label(name, port, description),
                       level=max(values), muted=muted)
     except (ValueError, KeyError, TypeError, AttributeError, StopIteration):
         return None
@@ -194,8 +220,9 @@ def _pipewire(runner):
     match = re.fullmatch(r"\s*Volume:\s*(\d+(?:\.\d+)?)\s*(\[MUTED\])?\s*", text or "")
     if rc or not match:
         return None
-    return _state(backend="wpctl", device=node, sink=name, port="",
-                  target=f"pw:{node}:{serial}:{name}", label=output_name(name, "", props.get("node.description"), props),
+    description = _device_description(name, props.get("node.description"), props)
+    return _state(backend="wpctl", device=node, sink=name, port="", description=description,
+                  target=f"pw:{node}:{serial}:{name}", label=_output_label(name, "", description),
                   level=round(float(match.group(1)) * 100), muted=bool(match.group(2)))
 
 
@@ -382,9 +409,11 @@ class AudioRoutes:
     neither a route nor a sink identity is left alone.
     """
 
-    def __init__(self, runner=run, report=None):
+    def __init__(self, runner=run, report=None, route_changed=None):
         self.runner = runner
         self.report = report
+        self.route_changed = route_changed
+        self.last_target = None
         self.previous = None
         self.saved = {}
         self.stopped = threading.Event()
@@ -403,6 +432,7 @@ class AudioRoutes:
                 return
             route = (state["sink"], state["port"])
             level = state["level"]
+            notified = False
             if self.previous and self.previous != route and self._headphones(route):
                 last = self.saved[self.previous]
                 # Same high setting on both sides of a route transition. Keep a
@@ -417,12 +447,19 @@ class AudioRoutes:
                         state = _sound_write(confirmed, lower, None, self.runner)
                         if self.report:
                             self.report(state)
+                            notified = True
                         if not state["ok"]:
                             self.previous = None
                             return
                         level = state["level"]
             self.saved[route] = level
             self.previous = route
+            # Moving between two outputs at the same level is invisible in
+            # the tray percentage. Refresh the open panel without an OSD.
+            if (self.last_target is not None and self.last_target != state["target"]
+                    and self.route_changed and not self.stopped.is_set() and not notified):
+                self.route_changed(state)
+            self.last_target = state["target"]
 
     def start(self):
         threading.Thread(target=self._listen, daemon=True, name="ming-audio-routes").start()

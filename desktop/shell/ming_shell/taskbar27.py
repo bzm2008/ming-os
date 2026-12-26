@@ -522,20 +522,28 @@ class Status(panel.TopBar):
         # 已提交的按键读回优先于开面板时仍在途的旧探测。
         self.probes.pop(name, None)
         self.readings[name] = result
-        number = 0 if result.get("muted") else result.get("level")
+        number = result.get("level")
         if not result.get("target"):
             number = None
         self._set_reading(name, number, result.get("minimum", 0))
         label = "亮度" if name == "brightness" else "音量"
-        target = result.get("label") or result.get("reason") or "设备不可用"
+        target = result.get("reason") or result.get("label") or "设备不可用"
+        details = result.get("description")
+        if details and details != target and not result.get("reason"):
+            target += "\n" + details
         self.devices[name].set_tooltip_text("选择%s设备 · %s" % (label, target))
-        self.sliders[name][0].set_tooltip_text(label + " · " + target)
+        muted = name == "volume" and number is not None and result.get("muted")
+        if muted:
+            self.sliders[name][1].set_text("已静音")
+        caption = "静音前音量 %d%%" % number if muted else label
+        self.sliders[name][0].set_tooltip_text(caption + " · " + target)
         if name == "volume":
             self.mute.set_sensitive(number is not None)
             self.mute.set_tooltip_text("恢复声音" if result.get("muted") else "静音")
             self.mute.get_child().set_opacity(.48 if result.get("muted") else 1)
             if self.tiles["volume"].get_sensitive():
                 self.tile_labels["volume"].set_text(result.get("label") or "输出设备")
+                self.tiles["volume"].set_tooltip_text("声音 · " + target)
 
     def _probe(self, name):
         if name in self.probes or name in self.pending or name in self.writing or self.stopped:

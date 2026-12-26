@@ -1041,6 +1041,20 @@ class WifiPasswordEditor:
         self.entry.grab_focus()
 
 
+def _nav_scroll_target(value, lower, upper, page, top, height):
+    """top is relative to the visible viewport, including the list's own CSS margins."""
+    if min(page, height) <= 0:
+        return value
+    inset = min(10, max(0, (page - height) / 2))
+    if top < inset or height >= page:
+        delta = top - inset
+    elif top + height > page - inset:
+        delta = top + height - page + inset
+    else:
+        delta = 0
+    return max(lower, min(value + delta, max(lower, upper - page)))
+
+
 class MingSettings(Adw.ApplicationWindow):
     def __init__(self, app, initial_page=None):
         super().__init__(application=app, title="Ming 设置")
@@ -1077,6 +1091,8 @@ class MingSettings(Adw.ApplicationWindow):
         self.connect("close-request", self.on_close_request)
         self.install_css()
         self.apply_settings_theme("system")
+        self._dark_listener = self.style_manager.connect(
+            "notify::dark", lambda *_: self.apply_settings_theme("system"))
 
         # Adw.NavigationSplitView：左导航 + 右内容（Android 风格单窗口）
         self.split = Adw.NavigationSplitView()
@@ -1110,6 +1126,9 @@ class MingSettings(Adw.ApplicationWindow):
         self.nav_scroll = nav_scroll = Gtk.ScrolledWindow(vexpand=True)
         nav_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         nav_scroll.set_child(self.nav_list)
+        self._nav_reveal = None
+        nav_scroll.connect("map", self._queue_nav_reveal)
+        nav_scroll.get_vadjustment().connect("changed", self._queue_nav_reveal)
         sidebar_box.append(nav_scroll)
         self.nav_list.connect("row-activated", lambda *_: self.split.set_show_content(True))
 
@@ -1182,7 +1201,8 @@ class MingSettings(Adw.ApplicationWindow):
             hb.set_margin_top(8); hb.set_margin_bottom(8)
             hb.set_margin_start(12); hb.set_margin_end(12)
             img = settings_glyph(icon)
-            lbl = Gtk.Label(label=title, xalign=0)
+            lbl = Gtk.Label(label=title, xalign=0, hexpand=True, wrap=True,
+                            wrap_mode=Pango.WrapMode.WORD_CHAR)
             lbl.add_css_class("ming-nav-label")
             hb.append(img); hb.append(lbl)
             row.set_child(hb)
@@ -1193,6 +1213,15 @@ class MingSettings(Adw.ApplicationWindow):
             placeholder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             self.content_stack.add_named(placeholder, title)
 
+        self._type_settings = self._type_listener = None
+        if self.native_shell:
+            source = Gio.SettingsSchemaSource.get_default()
+            schema = source.lookup("org.gnome.desktop.interface", True) if source else None
+            if schema and schema.has_key("text-scaling-factor"):
+                self._type_settings = Gio.Settings.new_full(schema, None, None)
+                self._type_listener = self._type_settings.connect(
+                    "changed::text-scaling-factor", self._sync_type_size)
+                self._sync_type_size()
         initial_title = PAGE_ALIASES.get(initial_page, initial_page)
         if not self.native_shell:
             initial_title = {"声音与亮度":"高级设置","日期与时间":"网络与蓝牙","电源与电池":"高级设置"}.get(initial_title, initial_title)
@@ -1373,6 +1402,7 @@ class MingSettings(Adw.ApplicationWindow):
 
         .ming-settings-window.ming-settings-dark .ming-settings-content {
             background: #151A18;
+            color: #E7EEE9;
         }
 
         .ming-settings-window.ming-settings-dark headerbar {
@@ -1589,6 +1619,117 @@ class MingSettings(Adw.ApplicationWindow):
             color: #86debf;
         }
 
+        window.ming-settings-window:not(.maximized):not(.fullscreen) { border-radius: 20px; }
+        .ming-settings-window headerbar button:not(:hover):not(:active),
+        .ming-settings-window windowcontrols button:not(:hover):not(:active) image {
+            background: transparent;
+            box-shadow: none;
+        }
+        .ming-settings-window row.ming-nav-row:selected .ming-nav-label { font-weight: 600; }
+        .ming-settings-window switch:checked,
+        .ming-settings-window scale highlight {
+            background: #118465;
+            border-color: #118465;
+            color: white;
+        }
+        .ming-settings-window .ming-detail-page preferencesgroup > box {
+            background: transparent;
+            padding: 0;
+            border: none;
+        }
+        .ming-settings-window .ming-detail-page list.boxed-list {
+            background: #ffffff;
+            color: #1c3533;
+            border: 1px solid #d7e6df;
+            border-radius: 16px;
+            box-shadow: none;
+        }
+        .ming-settings-window .ming-detail-page button {
+            border-radius: 12px;
+            min-height: 32px;
+            padding: 4px 12px;
+        }
+        .ming-settings-window .ming-detail-page button:not(.suggested-action),
+        .ming-settings-window .ming-shortcut-icon {
+            background: #e6f4ee;
+            color: #08674f;
+        }
+        .ming-settings-window .ming-detail-page button:not(.suggested-action):hover {
+            background: #d0ece2;
+        }
+        .ming-settings-window .ming-detail-page button:not(.suggested-action):active {
+            background: #bfe4d7;
+        }
+        .ming-settings-window .ming-shortcut-icon {
+            padding: 8px;
+            border-radius: 11px;
+        }
+        .ming-settings-window .ming-detail-page .subtitle,
+        .ming-settings-window .ming-level-note {
+            font-size: 14px;
+            font-weight: 400;
+            color: #405f57;
+            opacity: 1;
+        }
+        .ming-settings-window .ming-level-title { font-weight: 600; }
+        .ming-settings-window .ming-level-value {
+            font-feature-settings: "tnum";
+            font-weight: 600;
+            color: #08674f;
+        }
+        .ming-settings-window .ming-level-offline { color: #506861; }
+        .ming-settings-window .ming-level-reason { color: #784916; }
+        .ming-settings-window .ming-level-scale trough {
+            min-height: 7px;
+            background: #d8e8e2;
+            border-radius: 8px;
+        }
+        .ming-settings-window .ming-level-scale slider {
+            background: white;
+            border: 1px solid #118465;
+        }
+        .ming-settings-window .ming-level-scale:disabled slider { border-color: #91a99f; }
+        .ming-settings-window.ming-settings-dark .ming-nav-row image,
+        .ming-settings-window.ming-settings-dark .ming-shortcut-icon,
+        .ming-settings-window.ming-settings-dark headerbar button image:not(.window-control) {
+            -gtk-icon-filter: brightness(2.3);
+        }
+        .ming-settings-window.ming-settings-dark .ming-detail-page list.boxed-list {
+            background: #202c28;
+            border-color: #364e45;
+            color: #e7eee9;
+        }
+        .ming-settings-window.ming-settings-dark .ming-time-card,
+        .ming-settings-window.ming-settings-dark row.ming-time-sync-ok,
+        .ming-settings-window.ming-settings-dark .ming-shortcut-icon {
+            background: #1d4036;
+            color: #d6f7ec;
+        }
+        .ming-settings-window.ming-settings-dark row.ming-time-sync-waiting {
+            background: #4d3920;
+            color: #fff2cc;
+        }
+        .ming-settings-window.ming-settings-dark row.ming-time-sync-error {
+            background: #502b2b;
+            color: #ffe1df;
+        }
+        .ming-settings-window.ming-settings-dark .ming-detail-page button:not(.suggested-action) {
+            background: #274c40;
+            color: #a6f2d7;
+        }
+        .ming-settings-window.ming-settings-dark .ming-detail-page button:not(.suggested-action):hover {
+            background: #346052;
+        }
+        .ming-settings-window.ming-settings-dark .ming-detail-page button:not(.suggested-action):active {
+            background: #416d60;
+        }
+        .ming-settings-window.ming-settings-dark .ming-level-scale trough { background: #415950; }
+        .ming-settings-window.ming-settings-dark .ming-level-scale highlight { background: #63d2ad; }
+        .ming-settings-window.ming-settings-dark .ming-level-value { color: #91ebce; }
+        .ming-settings-window.ming-settings-dark .ming-level-note,
+        .ming-settings-window.ming-settings-dark .ming-level-offline { color: #c0dacf; }
+        .ming-settings-window.ming-settings-dark .ming-level-reason { color: #ffd397; }
+
         .ming-wifi-password-dialog {
             background: #FFFFFF;
             color: #1B2320;
@@ -1607,6 +1748,17 @@ class MingSettings(Adw.ApplicationWindow):
             color: #E7EEE9;
         }
         """
+        # Let text in flexible columns wrap, leaving the header and compact actions in place.
+        for percent in (125, 150, 175, 200):
+            scope = ".ming-settings-window.ming-type-%d" % percent
+            css += f"""
+            {scope} .ming-nav-label,
+            {scope} .ming-detail-page row .title,
+            {scope} .ming-level-title,
+            {scope} .ming-level-value {{ font-size: {15 * percent / 100:g}px; }}
+            {scope} .ming-level-note,
+            {scope} .ming-detail-page row .subtitle {{ font-size: {14 * percent / 100:g}px; }}
+            """
         for marker, token_name in (
             ("__MING_CANVAS__", "canvas"),
             ("__MING_SURFACE__", "surface"),
@@ -1639,6 +1791,15 @@ class MingSettings(Adw.ApplicationWindow):
         else:
             self.remove_css_class("ming-settings-dark")
 
+    def _sync_type_size(self, *_args):
+        scale = self._type_settings.get_double("text-scaling-factor") * 100
+        steps = (100, 125, 150, 175, 200)
+        nearest = min(steps, key=lambda step: abs(step - scale))
+        for step in steps[1:]:
+            toggle = self.add_css_class if step == nearest else self.remove_css_class
+            toggle("ming-type-%d" % step)
+        self._queue_nav_reveal()
+
     def on_nav_selected(self, listbox, row):
         if not row:
             return
@@ -1663,22 +1824,35 @@ class MingSettings(Adw.ApplicationWindow):
             self.page_index += 1
         self.history_buttons[0].set_sensitive(self.page_index > 0)
         self.history_buttons[1].set_sensitive(self.page_index + 1 < len(self.page_history))
-        # A search result or an external --page link may target a row below
-        # the fold. Wait for the restored list to be allocated, without
-        # taking focus away from the search field or changing keyboard order.
+        self._queue_nav_reveal()
+
+    def _queue_nav_reveal(self, *_args):
+        # Filtering and restoring the list may span more than one allocation.
+        # Read the selected row again on each frame. Never take focus from search.
+        if self._nav_reveal is not None:
+            return
         ticks = 0
-        def reveal(_widget, _clock):
+
+        def reveal(scroll, _clock):
             nonlocal ticks
-            if listbox.get_selected_row() is not row:
-                return False
             ticks += 1
-            if ticks == 1:
-                return True
-            if row.get_visible() and row.get_mapped():
-                area = row.get_allocation()
-                self.nav_scroll.get_vadjustment().clamp_page(area.y, area.y+area.height)
+            row = self.nav_list.get_selected_row()
+            if row is not None and row.get_visible() and ticks <= 6:
+                ok, area = row.compute_bounds(scroll)
+                adj = scroll.get_vadjustment()
+                if not ok or area.get_height() < 1 or adj.get_page_size() < 1:
+                    return True
+                target = _nav_scroll_target(adj.get_value(), adj.get_lower(), adj.get_upper(),
+                                            adj.get_page_size(), area.get_y(), area.get_height())
+                if abs(target - adj.get_value()) >= .5:
+                    adj.set_value(target)
+                    return True
+                if ticks < 3:
+                    return True
+            self._nav_reveal = None
             return False
-        listbox.add_tick_callback(reveal)
+
+        self._nav_reveal = self.nav_scroll.add_tick_callback(reveal)
 
     def move_page(self, _button, step):
         index = self.page_index + step
@@ -1750,8 +1924,18 @@ class MingSettings(Adw.ApplicationWindow):
             return
         self.nav_list.select_row(row)
         self.split.set_show_content(True)
+        self._queue_nav_reveal()
 
     def on_close_request(self, _window):
+        if self._nav_reveal is not None:
+            self.nav_scroll.remove_tick_callback(self._nav_reveal)
+            self._nav_reveal = None
+        if self._dark_listener is not None:
+            self.style_manager.disconnect(self._dark_listener)
+            self._dark_listener = None
+        if self._type_listener is not None:
+            self._type_settings.disconnect(self._type_listener)
+            self._type_listener = None
         self.hardware_probe_state.invalidate()
         self.radio_session.invalidate()
         if self.sleep_subscription:
@@ -2173,39 +2357,40 @@ class MingSettings(Adw.ApplicationWindow):
     # ---- 1. 账户管理：重设密码 ----
     def build_home(self):
         sc, box = self.page_scroller()
-        intro = Adw.PreferencesGroup(
-            title="常用操作",
-            description="把最常用的系统操作放在一起；点击后进入对应页面完成操作。")
-        box.append(intro)
-        intro.add(Adw.ActionRow(
-            title="从这里开始",
-            subtitle="在这里管理网络、更新、显示、声音和账户。"))
-
+        box.add_css_class("ming-detail-page")
         actions = Adw.PreferencesGroup(title="快速入口")
         box.append(actions)
+
+        def shortcut(icon, title, subtitle, button):
+            row = self.button_row(title, subtitle, button)
+            image = settings_glyph(icon, 19)
+            image.add_css_class("ming-shortcut-icon")
+            row.add_prefix(image)
+            actions.add(row)
+
         wifi = Gtk.Button(label="打开网络")
         wifi.connect("clicked", lambda _button: self.navigate_to_page("网络与蓝牙"))
-        actions.add(self.button_row("连接 Wi-Fi", "扫描网络、输入密码并查看连接结果。", wifi))
+        shortcut("network-wireless-symbolic", "连接 Wi-Fi", "扫描网络、输入密码并查看连接结果。", wifi)
 
         update = Gtk.Button(label="检查更新")
         update.connect("clicked", lambda _button: self.navigate_to_page("系统更新"))
-        actions.add(self.button_row("检查更新", "查看已签名的系统更新，不会自动安装。", update))
+        shortcut("software-update-available-symbolic", "系统更新", "查看已签名的系统更新，不会自动安装。", update)
 
         display = Gtk.Button(label="打开显示")
         display.connect("clicked", lambda _button: self.navigate_to_page("显示与无障碍"))
-        actions.add(self.button_row("调节屏幕", "调整分辨率、方向和界面大小。", display))
+        shortcut("preferences-desktop-display-symbolic", "调节屏幕", "调整分辨率、方向和界面大小。", display)
 
         appearance = Gtk.Button(label="打开外观")
         appearance.connect("clicked", lambda _button: self.navigate_to_page("外观与指针"))
-        actions.add(self.button_row("换壁纸", "选择主题、字体大小和内置壁纸。", appearance))
+        shortcut("preferences-desktop-theme-symbolic", "换壁纸", "选择主题、字体大小和内置壁纸。", appearance)
 
         audio = Gtk.Button(label="打开声音")
         audio.connect("clicked", lambda _button: self.navigate_to_page("声音与亮度" if self.native_shell else "高级设置"))
-        actions.add(self.button_row("修复声音", "选择输出设备或运行声音播放修复。", audio))
+        shortcut("volume-speaker-symbolic", "修复声音", "选择输出设备或运行声音播放修复。", audio)
 
         account = Gtk.Button(label="打开账户")
         account.connect("clicked", lambda _button: self.navigate_to_page("Ming 账户"))
-        actions.add(self.button_row("重设密码", "设置本机管理员密码，用于安装软件和系统操作。", account))
+        shortcut("avatar-default-symbolic", "重设密码", "设置本机管理员密码，用于安装软件和系统操作。", account)
         if self.native_shell:
             tools = Adw.PreferencesGroup(title="电脑维护")
             box.append(tools)
@@ -3953,6 +4138,7 @@ class MingSettings(Adw.ApplicationWindow):
 
     def build_levels(self):
         sc, box = self.page_scroller()
+        box.add_css_class("ming-detail-page")
         module = native_page_module("ming_levels27")
         self.level_controls = module.add_level_controls(box)
         group = Adw.PreferencesGroup(title="设备与修复")
@@ -3968,11 +4154,13 @@ class MingSettings(Adw.ApplicationWindow):
 
     def build_energy(self):
         sc, box = self.page_scroller()
+        box.add_css_class("ming-detail-page")
         self.energy_page = native_page_module("ming_energy27").EnergyPage(self, box)
         return sc
 
     def build_time(self):
         sc, box = self.page_scroller()
+        box.add_css_class("ming-detail-page")
         module = native_page_module("ming_datetime27")
         self.clock_page = module.ClockPage(self, box, time_sync_snapshot, run_task_async,
                                             run_capture_async, TIME_SYNC_HELPER)

@@ -103,6 +103,7 @@ def main():
         assert menu.window.get_focus() in (menu.search_entry, menu.search_entry.get_delegate())
         with patch.object(menu, "activate_selected") as selected:
             menu.search_entry.get_delegate().emit("preedit-changed", "wangluo")
+            assert not menu.search_hint.get_visible()
             assert not menu._navigate(None, Gdk.KEY_Down, 0, 0)
             assert not menu._navigate(None, Gdk.KEY_Return, 0, 0)
             menu.search_entry.get_delegate().emit("preedit-changed", "")
@@ -113,6 +114,7 @@ def main():
             selected.assert_called_once()
         original = [item.app_id for item in menu.apps]
         menu.search_entry.set_text("no-match-ming-27-zzzz")
+        assert not menu.search_hint.get_visible()
         pump()
         assert not menu.apps
         menu.search_entry.set_text("")

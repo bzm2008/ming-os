@@ -282,7 +282,15 @@ class StartMenu(launcher.Launcher):
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self._navigate)
         self.search_entry.add_controller(keys)
-        self.search_area.append(self.search_entry)
+        # The shortcut is a hint for the empty field only. Keep it out of
+        # the entry's input area, allocation and keyboard focus chain.
+        entry_wrap = Gtk.Overlay(hexpand=True)
+        entry_wrap.set_child(self.search_entry)
+        self.search_hint = text("Super + 空格", "start-key", can_target=False,
+                                halign=Gtk.Align.END, valign=Gtk.Align.CENTER, margin_end=14)
+        entry_wrap.add_overlay(self.search_hint)
+        self.search_entry.connect("changed", self._sync_hint)
+        self.search_area.append(entry_wrap)
         self.panel.append(self.search_area)
         self.viewport = Gtk.ScrolledWindow()
         self.viewport.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.AUTOMATIC)
@@ -329,6 +337,7 @@ class StartMenu(launcher.Launcher):
         self.panel.set_margin_start(plan.panel_left)
         self.panel.set_margin_bottom(bottom)
         self.panel.set_size_request(width, -1)
+        self._sync_hint()
         fixed = sum(widget.measure(Gtk.Orientation.VERTICAL, width)[1]
                     for widget in (self.search_area, self.footer))
         height = min(416, self.owner.monitor[3] - bottom - fixed - 22)
@@ -348,6 +357,14 @@ class StartMenu(launcher.Launcher):
 
     def _preedit_changed(self, _text, composing):
         self.preedit = bool(composing)
+        self._sync_hint()
+
+    def _sync_hint(self, *_):
+        # Hide before Gtk.SearchEntry's debounced search-changed. Otherwise
+        # the trailing hint can cover the first paste or an IME composition.
+        plan = self.owner.plan
+        self.search_hint.set_visible(bool(plan.panel_width >= 460 and plan.text_scale <= 1.25
+                                         and not self.preedit and not self.search_entry.get_text()))
 
     def _search_more(self):
         query = self.search_entry.get_text().strip()
@@ -532,7 +549,10 @@ class StartMenu(launcher.Launcher):
         else:
             image = icon("app-mark", 44)
         box.append(image)
-        label = text(app.name, "app-label", wrap=True, wrap_mode=2, lines=2, ellipsize=3,
+        title = app.name
+        if not self._query and not self.all_apps:
+            title = launcher_model.frequent_caption(app)
+        label = text(title, "app-label", wrap=True, wrap_mode=2, lines=2, ellipsize=3,
                      justify=Gtk.Justification.CENTER)
         label.set_max_width_chars(10)
         box.append(label)

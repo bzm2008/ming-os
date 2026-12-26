@@ -166,6 +166,17 @@ def check_menu(row, bar, menu, shot):
           "search or footer overlaps content")
     check(row, contains(panel, footer), "launcher footer clipped")
     text = menu.search_entry.get_delegate()
+    hint = menu.search_hint
+    if hint.get_visible():
+        hint_box = rect(hint, menu.window)
+        row["start"]["shortcut"] = hint_box
+        placeholder = text.create_pango_layout(menu.search_entry.get_property("placeholder-text"))
+        check(row, contains(search, hint_box, 5) and not hint.get_can_target(),
+              "search shortcut intercepts input or extends past the field")
+        check(row, search[0] + 54 + placeholder.get_pixel_size()[0] < hint_box[0],
+              "placeholder and shortcut overlap")
+    elif bar.plan.text_scale == 1 and bar.plan.panel_width >= 460:
+        check(row, False, "missing normal size empty entry hint")
     sample(row, "start_search", text)
     sample(row, "start_heading", menu.app_heading)
     sample(row, "start_app", menu._rows[0].get_child().get_last_child())
@@ -176,6 +187,7 @@ def check_menu(row, bar, menu, shot):
     # Test the actual input path. Never dispatch an application or a session operation.
     command("xdotool", "type", "Papyrus")
     pump()
+    check(row, not hint.get_visible(), "shortcut covers typed text")
     check(row, menu.query == "Papyrus" and len(menu.apps) == 1, "typing did not filter to Papyrus")
     menu.search_entry.set_text("")
     pump()

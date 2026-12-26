@@ -47,6 +47,51 @@ class Sound(unittest.TestCase):
         self.assertFalse(levels.write_control("volume", None, self.fake, toggle=True)["ok"])
         self.assertFalse(self.fake.writes)
 
+    def test_verbose_model_kept_in_plain_text_with_short_active_connector(self):
+        import json
+        model = "82801FB/FBM/FR/FW/FRW (ICH6 Family) High Definition Audio Controller (Stereo)"
+        def run(argv):
+            if argv[1] == "get-default-sink":
+                return 0, "alsa_output.pci.analog-stereo"
+            return 0, json.dumps([dict(index=19, name="alsa_output.pci.analog-stereo", description=model,
+                                       active_port={"name": "analog-output-lineout"}, mute=False,
+                                       volume={"left": {"value_percent": "42%"}})])
+        state = levels.volume(run)
+        self.assertEqual(("线路输出", model, 42), (state["label"], state["description"], state["level"]))
+        self.assertEqual("耳机", levels.output_name("sink", "analog-output-headphones", model, {}))
+        self.assertEqual("HDMI 音频", levels.output_name("hdmi", "hdmi-output-0", model, {}))
+        self.assertEqual("扬声器", levels.output_name("built-in", "analog-output-speaker", model, {}))
+        self.assertEqual("", levels._device_description("sink", "bluez_output.01_23_45_67_89_ab", {}))
+        self.assertEqual("", levels._device_description("sink", "120", {}))
+        self.assertEqual("可见 型号", levels._device_description("sink", "可见\u202e\n型号", {}))
+
+    def test_route_only_change_updates_panel_once_without_writing_or_an_osd(self):
+        events, adjusted = [], []
+        watcher = levels.AudioRoutes(self.fake, report=adjusted.append, route_changed=events.append)
+        watcher.observe()
+        watcher.observe()
+        self.assertFalse(events)
+        self.fake.port = "analog-output-headphones"
+        watcher.observe()
+        watcher.observe()
+        self.assertEqual(["耳机"], [state["label"] for state in events])
+        self.fake.index += 1
+        watcher.observe()
+        self.assertEqual(2, len(events))
+        self.assertNotEqual(events[0]["target"], events[1]["target"])
+        self.assertFalse(self.fake.writes or adjusted)
+
+    def test_guard_lowering_has_one_notification(self):
+        events, adjusted = [], []
+        watcher = levels.AudioRoutes(self.fake, report=adjusted.append, route_changed=events.append)
+        self.fake.level = 93
+        watcher.observe()
+        self.fake.port = "analog-output-headphones"
+        watcher.observe()
+        watcher.observe()
+        self.assertEqual([35], [r["level"] for r in adjusted])
+        self.assertFalse(events)
+
     def test_stale_drag_cannot_cross_ports_or_server_restart(self):
         original = levels.volume(self.fake)
         for index, port in ((27, "analog-output-headphones"), (93, self.fake.port)):

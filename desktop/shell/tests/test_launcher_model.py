@@ -563,6 +563,16 @@ class BuildAppsTest(unittest.TestCase):
 
 
 class FrequentApps(unittest.TestCase):
+    def test_factory_captions_do_not_change_search_names_or_user_labels(self):
+        for key, name, label in (("papyrus-workbench", "Papyrus 文档工作台", "Papyrus"),
+                                 ("os.ming.app.recorder", "铭录工作台", "铭录"),
+                                 ("os.ming.app.photos", "照片 · 铭览", "照片"),
+                                 ("os.ming.app.photos", "家人照片", "家人照片"),
+                                 ("other", "铭录工作台", "铭录工作台")):
+            app = lm.LauncherApp(app_id=key, name=name)
+            self.assertEqual(lm.frequent_caption(app), label)
+            self.assertEqual(app.name, name)
+
     def test_keep_pins_and_skip_missing_tools(self):
         ids = ["org.fcitx.Fcitx5", "os.ming.app.calculator", "store", "os.ming.app.ime", "files"]
         entries = [lm.LauncherApp(app_id=k) for k in ids]

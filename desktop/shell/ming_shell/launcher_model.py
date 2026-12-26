@@ -602,6 +602,15 @@ def should_close_after_launch(app):
     return bool(app is not None and getattr(app, "can_launch", False))
 
 
+def frequent_caption(app):
+    """Short factory captions only. Custom titles and full search names stay intact."""
+    return {
+        ("papyrus-workbench", "Papyrus 文档工作台"): "Papyrus",
+        ("os.ming.app.recorder", "铭录工作台"): "铭录",
+        ("os.ming.app.photos", "照片 · 铭览"): "照片",
+    }.get((app.app_id, app.name), app.name)
+
+
 def frequent_apps(catalog, pinned):
     """Preserve the user's order, then fill spare cells with everyday tools."""
     defaults = ("calculator", "notes", "calendar", "reader", "ime")
