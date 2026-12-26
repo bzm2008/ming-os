@@ -408,6 +408,10 @@ def cold_boot(vm,secret,cycles):
     vm.sock.close()
     vm.boot('installed')
     signin(vm,secret,True)
+    if vm.resume_check:
+        from resume_probe import exercise as resume
+        resume(vm,secret)
+        return
     if vm.compat_check:
         from compat_probe import exercise as compatibility
         compatibility(vm,secret)
@@ -594,6 +598,7 @@ def main():
     specialized.add_argument('--update-check', action='store_true')
     specialized.add_argument('--wifi-check', action='store_true')
     specialized.add_argument('--interaction-check', action='store_true')
+    specialized.add_argument('--resume-check', action='store_true')
     specialized.add_argument('--compat-check',choices=('core2','westmere','sandy','haswell'))
     specialized.add_argument('--controls-check',action='store_true')
     specialized.add_argument('--performance-check',choices=('short','hour'))
@@ -609,6 +614,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='ming27-',dir='/tmp') as tmp:
         vm=VM(Path(tmp),out,args.firmware,args.memory)
         vm.performance_check = args.performance_check
+        vm.resume_check = args.resume_check
         vm.compat_check = args.compat_check
         vm.controls_check = args.controls_check
         vm.player_check = args.player_check
