@@ -4,10 +4,36 @@ import json
 from pathlib import Path
 import runpy
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 TOOLS=Path(__file__).resolve().parents[1]/'tools/vm27'
+
+
+def test_shutdown_diagnostic_write_race_still_requires_guest_evidence(monkeypatch):
+    monkeypatch.syspath_prepend(str(TOOLS))
+    monkeypatch.setenv("OMP_THREAD_LIMIT", "1")
+    close = runpy.run_path(str(TOOLS/'run.py'))['finish_power_monitor']
+    vm = SimpleNamespace(proc=SimpleNamespace(returncode=0), stream=Mock(), sock=Mock())
+    vm.stream.close.side_effect = BrokenPipeError()
+    event = dict(event='SHUTDOWN', data=dict(guest=True, reason='guest-shutdown'))
+    for code, events in [(1, [event]), (None, [event]), (0, []),
+                         (0, [dict(event, data=dict(guest=False, reason='guest-shutdown'))]),
+                         (0, [dict(event, data=dict(guest=True, reason='guest-reset'))]),
+                         (0, [dict(event, event='STOP')])]:
+        vm.proc.returncode = code
+        with pytest.raises(RuntimeError):
+            close(vm, 'shutdown', events)
+    vm.stream.close.assert_not_called()
+    vm.sock.close.assert_not_called()
+    close(vm, 'shutdown', [event])
+    vm.stream.close.assert_called_once_with()
+    vm.sock.close.assert_called_once_with()
+    vm.stream.close.side_effect = OSError('different failure')
+    with pytest.raises(OSError, match='different failure'):
+        close(vm, 'shutdown', [event])
+    assert vm.sock.close.call_count == 2
 
 
 @pytest.fixture

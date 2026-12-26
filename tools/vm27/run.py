@@ -291,6 +291,26 @@ def desktop_checks(vm, prefix=""):
     time.sleep(1)
 
 
+def finish_power_monitor(vm, action, events):
+    """Close QMP only after a clean exit with the matching guest event."""
+    if vm.proc.returncode != 0:
+        raise RuntimeError("guest failed while powering down")
+    expected = {'shutdown': 'guest-shutdown', 'reboot': 'guest-reset'}[action]
+    if not any(e.get('event') in ('SHUTDOWN', 'RESET') and
+               e.get('data', {}).get('guest') is True and e['data'].get('reason') == expected
+               for e in events):
+        raise RuntimeError('missing '+expected+' QMP evidence: '+str(events))
+    try:
+        vm.stream.close()
+    except BrokenPipeError:
+        # BufferedRWPair.close() retries a pending diagnostic write that
+        # may have raced QEMU's exit. It cannot establish either condition
+        # checked above. Keep the interrupted diagnostic and terminal record.
+        print('QMP closed during post-exit cleanup', action, flush=True)
+    finally:
+        vm.sock.close()
+
+
 def normal_power(vm,action):
     w,h=vm.size
     vm.click(*layout(vm).start)
@@ -363,9 +383,7 @@ def normal_power(vm,action):
         if event.get('event') in ('SHUTDOWN', 'RESET'):
             events.append(event)
     (vm.out/(action+'-events.json')).write_text(json.dumps(events, indent=2))
-    expected = 'guest-reset' if action == 'reboot' else 'guest-shutdown'
-    if not any(e.get('data',{}).get('guest') and e['data'].get('reason') == expected for e in events):
-        raise RuntimeError('missing '+expected+' QMP evidence: '+str(events))
+    finish_power_monitor(vm, action, events)
     if elapsed > 10:
         from slow_power import collect
         try:
@@ -374,8 +392,6 @@ def normal_power(vm,action):
             report = {'action':action, 'log_found':False, 'diagnostic_error':type(exc).__name__}
         (vm.out/(action+'-slow.json')).write_text(json.dumps(report,indent=2))
     print('QEMU exited after guest action',action,flush=True)
-    vm.stream.close()
-    vm.sock.close()
 
 
 def repeat_power(vm, secret, cycles):

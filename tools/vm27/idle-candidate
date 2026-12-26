@@ -1,1 +1,2 @@
 52021015543 7aeb7b73ec8e810df0ecd34d0454b4b9028a7e3b fd10083fbf65beb7589a7478ebf8461ca0e99c65e11b603801552e5ec2a9ddce
+# Repeat the full standby cycle with post-exit QMP cleanup isolated from guest assertions.
