@@ -18,6 +18,15 @@ class Screen:
         self.now = 0
         self.change = change
         self.clicks = []
+        self.hovers = []
+        self.requests = []
+
+    def hover(self, element):
+        self.hovers.append(element)
+
+    def request_play(self, element):
+        self.requests.append(element)
+        return "NotAllowedError"
 
     def sleep(self, seconds):
         self.now += seconds
@@ -58,8 +67,29 @@ class PlaybackTests(unittest.TestCase):
         self.assertEqual(data["status"], "no_playback")
         self.assertEqual(screen.clicks, ["play"])
         self.assertLessEqual(screen.now, 60)
+        self.assertEqual(screen.hovers, ["player"])
         data, _ = simulate(lambda t: dict(state="missing", element=None))
-        self.assertEqual(data["status"], "no_playback")
+        self.assertEqual(data["status"], "no_visible_player")
+
+    def test_explicit_restriction_must_stop_before_interaction(self):
+        for notice in ("rights", "region", "authorization", "browser", "unavailable"):
+            data, screen = simulate(lambda t: dict(state="notice", notice=notice,
+                                                  play={playback.ELEMENT: "play"}))
+            self.assertEqual(data["status"], "site_" + notice)
+            self.assertFalse(screen.clicks or screen.hovers or screen.requests)
+
+    def test_empty_source_and_browser_rejection_are_distinct(self):
+        empty, screen = simulate(lambda t: dict(state="paused", source="empty", ready=0))
+        self.assertEqual(empty["status"], "no_media_source")
+        self.assertFalse(screen.requests)
+        blocked, screen = simulate(lambda t: dict(state="paused", source="attached", ready=4,
+                                                  play={playback.ELEMENT: "play"}))
+        self.assertEqual(screen.requests, ["player"])
+        self.assertEqual(screen.clicks, ["play"])
+        self.assertEqual(blocked["status"], "browser_play_denied")
+        self.assertEqual(blocked["play_result"], "NotAllowedError")
+        prompt, _ = simulate(lambda t: dict(state="paused", notice="prompt", ready=0))
+        self.assertEqual(prompt["status"], "awaiting_user_play")
 
     def test_stall_progress_without_frames_and_player_switch(self):
         frozen, screen = simulate(lambda t: dict(frames=min(t, 10) * 24))

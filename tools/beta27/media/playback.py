@@ -74,11 +74,26 @@ class Marionette:
             raise Failure("failed_" + name)
         return result
 
+    def hover(self, element):
+        self.command("PerformActions", actions=[{
+            "type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"},
+            "actions": [{"type": "pointerMove", "duration": 200, "origin": element, "x": 0, "y": 0}],
+        }])
+
+    def request_play(self, element):
+        response = self.command("ExecuteScript", script=PROBE, args=[False, element],
+                                sandbox="media", newSandbox=True)["value"]
+        attempt = response.get("attempt")
+        if attempt in ("resolved", "pending", "not_ready", "rejected", "NotAllowedError",
+                       "NotSupportedError", "AbortError", "SecurityError", "InvalidStateError"):
+            return attempt
+        return "player_changed"
+
     def sample(self, local):
         result = self.command("ExecuteScript", script=PROBE, args=[local],
                               sandbox="media", newSandbox=True)["value"]
         if result["state"] not in {"missing", "paused", "playing", "waiting", "media_error",
-                                   "ended", "background", "wrong_page", "fixture_error"}:
+                                   "ended", "background", "wrong_page", "fixture_error", "notice"}:
             raise Failure("unexpected_state")
         for key in ("at", "frames", "dropped", "edge", "width", "height", "error"):
             value = result.get(key, 0)
@@ -185,21 +200,81 @@ def advancing(a, b):
             and b["frames"] - b["dropped"] > a["frames"] - a["dropped"])
 
 
+def describe_player(s, report):
+    report["state"] = s["state"]
+    for key, choices in {
+        "notice": ("region", "rights", "authorization", "browser", "unavailable", "prompt", "none"),
+        "source": ("empty", "attached", "loading", "no_source"),
+        "center": ("video", "overlay"),
+        "trigger": ("label", "icon", "video"),
+    }.items():
+        if s.get(key) in choices:
+            report[key] = s[key]
+    if s["state"] == "notice":
+        raise Failure("site_" + report.get("notice", "notice"))
+    for key in ("activated", "controls", "muted", "track"):
+        if key in s:
+            report[key] = s[key] is True
+    if s.get("ready") in range(5):
+        report["ready"] = s["ready"]
+    if s.get("element"):
+        report.update(startup_frames=s["frames"], width=s["width"], height=s["height"])
+
+
+def startup_failure(report):
+    if "first_progress_s" in report:
+        return "live_timeline_unconfirmed"
+    if report["state"] == "missing":
+        return "no_visible_player"
+    if report.get("play_result") in ("NotAllowedError", "SecurityError"):
+        return "browser_play_denied"
+    if report.get("play_result") == "NotSupportedError":
+        return "unsupported_media"
+    if report.get("notice") == "prompt" and not report.get("clicked_play"):
+        return "awaiting_user_play"
+    if report.get("source") in ("empty", "no_source"):
+        return "no_media_source"
+    if report.get("ready") == 0:
+        return "no_media_metadata"
+    if report["state"] == "paused" and report.get("activated") is False:
+        return "awaiting_user_play" if report.get("trigger") else "paused_without_activation"
+    if report["state"] == "paused" and report.get("activated"):
+        return "paused_after_activation"
+    return "no_playback"
+
+
 def start_channel(driver, report):
     started = time.monotonic()
     driver.command("Navigate", url=CHANNEL)
-    deadline = time.monotonic() + 60
+    loaded = time.monotonic()
+    deadline = loaded + 60
     previous = anchor = None
+    clicked_at = loaded
     while time.monotonic() < deadline:
         s = driver.sample(False)
-        report["state"] = s["state"]
+        describe_player(s, report)
         if s["state"] in ("wrong_page", "background", "media_error"):
             report["media_error"] = s.get("error", 0)
             raise Failure(s["state"])
-        if s.get("play") and not report.get("clicked_play"):
-            driver.command("ElementClick", id=s["play"][ELEMENT])
-            report["clicked_play"] = True
-        if s["state"] == "playing" and s.get("unmute") and not report.get("clicked_unmute"):
+        now = time.monotonic()
+        if (s.get("element") and (s["state"] == "paused" or s.get("muted"))
+                and now - loaded >= 1 and "hovered" not in report):
+            try:
+                driver.hover(s["element"])
+                report["hovered"] = True
+            except Failure:
+                report["hovered"] = False
+        elif s.get("play") and "clicked_play" not in report and now - loaded >= 2:
+            clicked_at = now
+            try:
+                driver.command("ElementClick", id=s["play"][ELEMENT])
+                report["clicked_play"] = True
+            except Failure:
+                report["clicked_play"] = False
+        elif (s["state"] == "paused" and s.get("ready", 0) >= 1
+              and now - clicked_at >= 5 and "play_result" not in report):
+            report["play_result"] = driver.request_play(s["element"])
+        if s["state"] == "playing" and s.get("unmute") and "clicked_unmute" not in report:
             driver.command("ElementClick", id=s["unmute"][ELEMENT])
             report["clicked_unmute"] = True
         if (not previous or previous["element"] != s.get("element")
@@ -214,7 +289,7 @@ def start_channel(driver, report):
                 return s
         previous = s if s.get("element") else None
         time.sleep(1)
-    raise Failure("live_timeline_unconfirmed" if "first_progress_s" in report else "no_playback")
+    raise Failure(startup_failure(report))
 
 
 def check_channel(driver, report):
@@ -229,6 +304,8 @@ def check_channel(driver, report):
         now = time.monotonic()
         elapsed = now - start
         report.update(state=s["state"], elapsed_s=round(elapsed, 2))
+        if s["state"] == "notice":
+            describe_player(s, report)
         if s["state"] in ("media_error", "ended", "wrong_page", "background", "missing"):
             report["media_error"] = s.get("error", 0)
             raise Failure(s["state"])
