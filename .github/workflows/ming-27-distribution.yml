@@ -1,0 +1,30 @@
+name: Ming 27 source lab
+on:
+  push:
+    branches: [codex/ming-os-27-dev]
+    paths: ['tools/beta27/distribution.py', '.github/workflows/ming-27-distribution.yml', 'apps/ming-mirrors/mirrors.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sources:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    container: debian:13
+    steps:
+      - name: Install test dependencies
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends python3 python3-gi git ca-certificates curl gpg gpgv minisign xauth xvfb x11-utils imagemagick dbus-x11 fonts-noto-cjk libglib2.0-bin libgtk-3-0t64
+          useradd -m mingtest
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify repository signatures, candidate downloads and installed files
+        run: DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8 python3 -B tools/beta27/distribution.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-sources
+          path: /tmp/distribution/
+          retention-days: 7
