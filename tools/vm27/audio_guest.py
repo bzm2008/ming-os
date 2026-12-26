@@ -48,6 +48,21 @@ def main():
         base=wait_for(lambda r:r['sink'].startswith('alsa_output.'),30)
         result['virtual_hda']=True
         result['backlight_missing']=not levels27.read_control('brightness')['ok']
+        def traced(argv):
+            rc,text=levels27.run(argv)
+            if len(argv)>1 and argv[1].startswith('set-'):
+                result['setter_rc']=rc
+                result['backend_pulse']=argv[0]=='pactl'
+            return rc,text
+        stage='hda'
+        for value in (0,25,75):
+            state=levels27.write_control('volume',value,expected=base['target'],muted=False,runner=traced)
+            time.sleep(.3)
+            after=read()
+            result['hda_'+str(value)]=state['level'] if state['available'] else -1
+            result['after_'+str(value)]=after['level'] if after['available'] else -1
+            result['hda_ok_'+str(value)]=bool(state['ok'] and after['ok'] and after['target']==base['target']
+                    and abs(after['level']-value)<=1 and abs(state['level']-value)<=1)
         stage='synthetic'
         # Wait for WirePlumber to finish creating the two virtual routes.
         # A temporary monitor is always bound to one of our own null sinks.
@@ -70,9 +85,12 @@ def main():
                 require(stable['target']==target)
                 if stable['muted']!=mute or (value is not None and abs(stable['level']-value)>1):
                     issues.append('settled')
-                result['signal_'+label]=acceptance['monitor_peak'](names[0])
+                try:
+                    result['signal_'+label]=acceptance['monitor_peak'](names[0])
+                except (AssertionError,subprocess.SubprocessError):
+                    result['signal_'+label]=-1
             for value in (0,25,75):
-                state=levels27.write_control('volume',value,expected=target,muted=False)
+                state=levels27.write_control('volume',value,expected=target,muted=False,runner=traced)
                 measure(str(value),state,value)
             state=levels27.write_control('volume',None,expected=target,toggle=True)
             measure('mute',state,75,True)
@@ -86,6 +104,8 @@ def main():
         current=wait_for(lambda r:r['sink']==base['sink'])
         original=current['target']
         start=levels27.write_control('volume',25,expected=original,muted=False)
+        result['initial']=start['level'] if start['available'] else -1
+        result['initial_ok']=start['ok']
         require(start['ok'] and abs(start['level']-25)<=1 and not start['muted'])
         result['initial']=start['level']
         stage='hotkey'
@@ -109,7 +129,8 @@ def main():
         result['panel_high']=high['level']
         low=wait_for(lambda r:r['target']==original and 15<=r['level']<=33 and not r['muted'],35)
         result['panel_low']=low['level']
-        result['passed']=result['isolated_sinks_and_signal'] and result['backlight_missing']
+        result['passed']=(result['isolated_sinks_and_signal'] and result['backlight_missing']
+                and all(result['hda_ok_'+x] for x in ('0','25','75')))
     except Exception as exc:
         result.update(failure=stage,exception=type(exc).__name__,
                       lines=[frame.lineno for frame in traceback.extract_tb(exc.__traceback__)][-6:])

@@ -180,16 +180,16 @@ def null_pair():
 
 
 def monitor_peak(name):
-    raw = ["--raw", "--format=s16le", "--rate=48000", "--channels=1"]
+    raw = ["--raw", "--format=s16le", "--rate=48000", "--channels=1", "--latency-msec=40"]
     tone = b"".join(struct.pack("<h", round(3000 * math.sin(i * math.pi / 48)))
-                    for i in range(14400))
+                    for i in range(24000))
     with tempfile.TemporaryFile() as recording:
         process = subprocess.Popen(["parec", "--device=" + name + ".monitor", *raw],
                                    stdout=recording)
         try:
-            time.sleep(.25)
+            time.sleep(.55)
             subprocess.run(["paplay", "--device=" + name, *raw], input=tone, check=True, timeout=5)
-            time.sleep(.2)
+            time.sleep(.5)
         finally:
             process.terminate()
             process.wait(timeout=3)

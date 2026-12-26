@@ -78,14 +78,14 @@ def check_records(vm):
     results={}
     with appliance(vm,True) as (g,build):
         for key,path in [('time',DIR+'/time.json'),('audio',CACHE+'/probe-levels.json')]:
-            if g.is_file(path) and g.realpath(path)==path and g.filesize(path)<2048:
+            if g.is_file(path) and g.realpath(path)==path and g.filesize(path)<4096:
                 result=json.loads(g.read_file(path))
                 require(isinstance(result,dict) and set(result)<=set('''passed offline_ms manual_persisted
                         zone_round_trip initial_error_s received state network source_local
                         seconds final_error_s zone_unchanged last_sync_saved resume_hook failure exception
                         lines virtual_hda backlight_missing isolated_sinks_and_signal initial up down
-                        toggle_confirmed panel_high panel_low guard restored_mute'''.split()) |
-                        {field+'_'+level for field in ('read','stable','signal','ok','muted','same')
+                        toggle_confirmed panel_high panel_low guard restored_mute setter_rc backend_pulse initial_ok'''.split()) |
+                        {field+'_'+level for field in ('read','stable','signal','ok','muted','same','hda','after','hda_ok')
                          for level in ('0','25','75','mute')},'unexpected probe metadata')
                 for name,value in result.items():
                     if name=='lines':
@@ -95,6 +95,7 @@ def check_records(vm):
                                 (isinstance(value,str) and len(value)<60 and value.replace('_','').isalnum()),
                                 'not a measurement')
                 results[key]=result
+    print('Readback', results, flush=True)
     (vm.out/'control-readback.json').write_text(json.dumps(results,indent=2))
     require(all(results.get(k,{}).get('passed') is True for k in ('time','audio')),
             'incomplete device measurement')
@@ -131,7 +132,7 @@ def exercise(vm,secret):
         clock=marker(vm,('MING_CONTROLS_CLOCK=passed','MING_CONTROLS_CLOCK=failed'),176)
         print('Clock phase',clock,flush=True)
         signin(vm,secret,False)
-        ready=marker(vm,('MING_AUDIO_START','MING_AUDIO_END'),65)
+        ready=marker(vm,('MING_AUDIO_START','MING_AUDIO_END'),96)
         print('Audio phase',ready,flush=True)
         plan=layout(vm)
         if ready=='MING_AUDIO_START':
