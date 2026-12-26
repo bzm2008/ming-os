@@ -30,8 +30,11 @@ def stage(vm,secret):
         text=g.read_file(path)
         command=rb'(?m)^([ \t]*linux(?:efi)?[ \t]+[^\n]*vmlinuz[^\n]*)$'
         require(0<len(re.findall(command,text))<32 and b'console=ttyS0' not in text,'unrecognized kernel entry')
+        # Limit variations to diagnostic measurements on this short-lived disk.
+        variant=os.environ.get('SLEEP_VARIANT')
+        extra={'standard':b'', 'single':b' maxcpus=1','timers':b' clocksource=acpi_pm'}[variant]
         traced=re.sub(command,lambda m:m.group(1)+
-                      b' console=tty0 console=ttyS0,115200 systemd.show_status=yes loglevel=6 printk.time=1',text)
+                      b' console=tty0 console=ttyS0,115200 systemd.show_status=yes loglevel=7 printk.time=1'+extra,text)
         g.write(path,traced)
         require(g.read_file(path)==traced,'diagnostic copy not written')
     vm.boot('installed')
@@ -69,7 +72,24 @@ def summarize(vm):
                     events.append({'event':code,'n':1})
                 else:
                     events[-1]['n']+=1
-    after=serial[serial.lower().rfind('suspend exit'):]
+    pos=serial.lower().rfind('suspend exit')
+    end_at=max(serial.lower().rfind('systemd-shutdown'),serial.lower().rfind('power down'))
+    after=serial[(pos if pos>=0 else max(0,end_at-700)):]
+    # A private VM can report kernel component names on shutdown. Keep only
+    # function names with an explicit kernel trace offset. No arguments,
+    # pointers, unrelated log lines, machine identity or user data.
+    functions=[]
+    footer=serial[max(0,end_at-900):] if end_at>=0 else serial[-5000:]
+    for match in re.finditer(r'\b([A-Za-z_][A-Za-z_0-9]{2,61})(?:[.]\w+)*[+]0x[0-9a-f]+/0x[0-9a-f]+',footer):
+        name=match.group(1)
+        if name not in functions:
+            functions.append(name)
+    reasons=[item for item in ('soft lockup','hard LOCKUP','kernel NULL pointer','Call Trace:',
+        'general protection fault','NMI watchdog','RCU stall','stuck for','blocked for',
+        'unable to handle','kernel BUG at','panic - not syncing','RIP:','irq','kworker',
+        'invalid opcode','task:systemd-shutdow','CPUs failed to stop','async','ACPICA',
+        'BUG: sleeping function','SMP','KVM','Power down','BIOS','efivars','reboot:','BUG: workqueue')
+        if item.lower() in footer.lower()]
     # Only identifiers of known kernel subsystems. No arbitrary tokens.
     terms=['cpu_idle','idle_inject','async_synchronize','smp_call_function','on_each_cpu',
            'ata_port','__schedule','acpi_enter_sleep_state','machine_power_off','kvm_para',
@@ -80,7 +100,8 @@ def summarize(vm):
            'stop job','rcu','nmi','pci_pm','syscore_shutdown','__x64_sys_reboot','__do_sys_reboot',
            'futex','wait_for_completion','drm','Tainted:','stuck','blocked','panic','BUG:']
     result={'trace':True,'classes':events[-45:],
-            'wake_marker':len(after)>1,'terms':[term for term in terms if term.lower() in after.lower()],
+            'wake_marker':pos>=0,'variant':os.environ.get('SLEEP_VARIANT'),
+            'subsystems':functions[:56],'kernel_messages':reasons,'terms':[term for term in terms if term.lower() in after.lower()],
             'bytes_after_wake':len(after)}
     (vm.out/'resume-serial-summary.json').write_text(json.dumps(result,indent=2))
     print('Terminal markers',result,flush=True)

@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        firmware: [bios, uefi]
+        variant: [standard, single, timers]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -36,12 +36,12 @@ jobs:
           sudo apt-get -qq update
           sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-utils ovmf fdisk e2fsprogs \
             python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng python3-guestfs
-          sudo env CI=true GITHUB_ACTIONS=true MING_SLEEP_TRACE=console LIBGUESTFS_BACKEND=direct CANDIDATE_SHA="$CANDIDATE_SHA" /usr/bin/python3 \
-            tools/vm27/run.py "$RUNNER_TEMP/media" "$RUNNER_TEMP/frames" "${{ matrix.firmware }}" --resume-check
+          sudo env CI=true GITHUB_ACTIONS=true MING_SLEEP_TRACE=console SLEEP_VARIANT="${{ matrix.variant }}" LIBGUESTFS_BACKEND=direct CANDIDATE_SHA="$CANDIDATE_SHA" /usr/bin/python3 \
+            tools/vm27/run.py "$RUNNER_TEMP/media" "$RUNNER_TEMP/frames" bios --resume-check
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ming27-trace-${{ matrix.firmware }}
+          name: ming27-trace-${{ matrix.variant }}
           path: |
             ${{ runner.temp }}/frames/build.json
             ${{ runner.temp }}/frames/*-media.json
