@@ -471,6 +471,18 @@ class SettingsRadioAudioContracts(unittest.TestCase):
 
         self.assertIn(("title", "无线网络检测失败"), window.wifi_diagnostic_row.calls)
         self.assertIn(("sensitive", False), window.wifi_switch.calls)
+        # A network daemon may remember the global radio preference after
+        # a removable adapter has gone away. Never claim an active network.
+        for radio in ("enabled", "disabled", None):
+            window.wifi_switch.calls.clear()
+            refresh(window, None)
+            jobs[-1]({"title": "未检测到无线网卡", "detail": "请连接设备",
+                      "present": False, "available": True, "radio": radio}, None)
+            self.assertIn(("active", False), window.wifi_switch.calls)
+            self.assertIn(("sensitive", False), window.wifi_switch.calls)
+            self.assertIn(("subtitle", "未检测到无线网卡"), window.wifi_switch.calls)
+            self.assertNotIn(("active", True), window.wifi_switch.calls)
+            self.assertEqual(("sensitive", False), window.wifi_scan_btn.calls[-1])
 
     def test_input_method_readback_ignores_callback_after_page_close(self):
         callbacks = []

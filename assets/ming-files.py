@@ -984,8 +984,8 @@ if GTK_AVAILABLE:
 
         def _render_storage(self, items):
             snapshot = self.model.snapshot
-            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=15,
-                           margin_start=30, margin_end=30, margin_top=9, margin_bottom=18)
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                           margin_start=30, margin_end=30, margin_top=7, margin_bottom=10)
             self.home_page.set_child(page)
             heading = Gtk.Box(spacing=8)
             heading.append(Gtk.Label(label="我的存储", xalign=0, hexpand=True, css_classes=["title-1"]))
@@ -1022,7 +1022,9 @@ if GTK_AVAILABLE:
             see_all = self._storage_link("查看全部")
             see_all.connect("clicked", lambda *_: self.navigate(STORAGE.RECENT))
             recent.append(see_all)
-            page.append(recent)
+            recent_section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+            recent_section.append(recent)
+            page.append(recent_section)
             if not items:
                 empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
                                 margin_top=16, css_classes=["empty-recent"])
@@ -1030,10 +1032,10 @@ if GTK_AVAILABLE:
                 empty.append(Gtk.Label(label="暂无最近文件"))
                 page.append(empty)
                 return
-            grid = Gtk.Grid(column_spacing=12, row_spacing=3)
-            page.append(grid)
+            grid = Gtk.Grid(column_spacing=12, row_spacing=2, css_classes=["storage-table"])
+            recent_section.append(grid)
             for x, text in enumerate(("名称", "所在文件夹", "修改时间", "大小")):
-                grid.attach(Gtk.Label(label=text, xalign=0, ellipsize=3, css_classes=["dim-label"]),
+                grid.attach(Gtk.Label(label=text, xalign=0, ellipsize=3, css_classes=["metadata"]),
                             x, 0, 1, 1)
             for index, item in enumerate(items):
                 y = index * 2 + 2
@@ -1061,7 +1063,7 @@ if GTK_AVAILABLE:
                     date = "—"
                 for x, value in enumerate((folder, date, GLib.format_size(item.size)), 1):
                     field = Gtk.Label(label=value, xalign=0, max_width_chars=12, ellipsize=3,
-                                      css_classes=["dim-label"])
+                                      css_classes=["metadata"])
                     field.set_tooltip_text(value)
                     grid.attach(field, x, y, 1, 1)
                 menu = self._icon_button("view-more-symbolic", "更多操作")
@@ -1902,6 +1904,7 @@ if GTK_AVAILABLE:
     }
     .ming-sage .ming-content, .ming-sage .ming-content headerbar { background: white; color: #1e3836; }
     .ming-sage .side-section, .ming-sage .search-key, .ming-sage .empty-recent { color: #536e66; }
+    .ming-sage .storage-table .metadata { color: #506b64; }
     .ming-sage windowcontrols button image { background: transparent; }
     .ming-sage .ming-sidebar row:selected { background: #cbeae0; color: #006852; font-weight: bold; }
     .ming-sage .ming-content .search-field { background: #eff5f3; border-radius: 12px; }

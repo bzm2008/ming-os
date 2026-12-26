@@ -17,24 +17,32 @@ class _Image(c.Structure):
     ]
 
 
-def _pixels(image, size):
+def _pixels(image, size, *, rgba=False):
     w, h = image.width, image.height
-    if not (image.data and 0 < w <= 4096 and 0 < h <= 4096
+    if not (image.data and 0 < w <= 4096 and 0 < h <= 4096 and min(size) > 0
             and image.depth in (24, 32) and image.bits_per_pixel == 32
             and image.byte_order == 0 and image.format == 2
             and w * 4 <= image.bytes_per_line <= w * 4 + 64):
         return None
     # 缩采样后才交给 GTK。每次最多持有一张原图，不把 XImage 指针交给渲染器。
     step = max(1, w // size[0], h // size[1])
-    result = bytearray()
+    # XComposite 的 32 位 ARGB 表面已预乘，保留原始 alpha，避免圆角变成黑块。
+    # 24 位 XRGB 的第四个字节是填充，不能把它当透明度。诊断调用仍返回 RGB。
+    width = (w + step - 1) // step
+    height = (h + step - 1) // step
+    channels = 4 if rgba else 3
+    result = bytearray(width * height * channels)
+    opaque = b"\xff" * width if rgba and image.depth == 24 else None
     for y in range(0, h, step):
         line = c.string_at(image.data + image.bytes_per_line * y, w * 4)
-        rgb = bytearray(3 * ((w + step - 1) // step))
-        rgb[::3] = line[2::4 * step]
-        rgb[1::3] = line[1::4 * step]
-        rgb[2::3] = line[::4 * step]
-        result.extend(rgb)
-    return (w + step - 1) // step, (h + step - 1) // step, bytes(result)
+        offset = (y // step) * width * channels
+        end = offset + width * channels
+        result[offset:end:channels] = line[2::4 * step]
+        result[offset + 1:end:channels] = line[1::4 * step]
+        result[offset + 2:end:channels] = line[::4 * step]
+        if rgba:
+            result[offset + 3:end:channels] = opaque if opaque is not None else line[3::4 * step]
+    return width, height, bytes(result)
 
 
 def _parent(lib, display, xid):
@@ -78,7 +86,7 @@ class WindowPreview:
         except (OSError, AttributeError):
             pass
 
-    def read(self, xid, size):
+    def read(self, xid, size, *, rgba=False):
         lib, display = self.lib, self.display
         if not self.composite or not xid:
             return None
@@ -118,7 +126,7 @@ class WindowPreview:
                 if not raw:
                     return None
                 try:
-                    return _pixels(raw.contents, size)
+                    return _pixels(raw.contents, size, rgba=rgba)
                 finally:
                     lib.XDestroyImage(raw)
             finally:

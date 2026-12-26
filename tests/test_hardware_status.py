@@ -32,6 +32,15 @@ class GraphicsStatusTests(unittest.TestCase):
     def setUpClass(cls):
         cls.hardware = load_hardware_status()
 
+    def test_encode_only_does_not_count_as_decoding(self):
+        classify = load_hardware_status().HardwareStatus._codec_state
+        inventory = ("VAProfileH264High : VAEntrypointEncSlice\n"
+                     "VAProfileVP9Profile0 : VAEntrypointVLD\n"
+                     "VAProfileAV1Profile0 : VAEntrypointEncSliceLP")
+        self.assertEqual("available", classify(inventory, ["VP9"]))
+        self.assertEqual("unsupported", classify(inventory, ["H264"]))
+        self.assertEqual("unsupported", classify(inventory, ["AV1"]))
+
     def test_kaby_lake_i915_with_h264_and_vp9_is_ready_without_av1(self):
         runner = FakeRunner({
             ("lspci", "-nnk"): (

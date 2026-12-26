@@ -67,7 +67,13 @@ class HardwareStatus:
 
     @staticmethod
     def _codec_state(vainfo_output, names):
-        return "available" if any(re.search(name, vainfo_output or "", re.I) for name in names) else "unsupported"
+        # A codec can be advertised for encoding alone. Only the VLD entry
+        # point promises decoding. Older inventory snapshots have bare profiles.
+        lines = (vainfo_output or "").splitlines()
+        detailed = any("VAEntrypoint" in line for line in lines)
+        return "available" if any(
+            (not detailed or "VAEntrypointVLD" in line) and any(re.search(name, line, re.I) for name in names)
+            for line in lines) else "unsupported"
 
     @staticmethod
     def _can_access_render_node(path):
@@ -135,7 +141,7 @@ class HardwareStatus:
         renderer = renderer_match.group(1).strip() if renderer_match else "未检测到 Mesa 渲染器"
         virtual = virt_rc == 0
         safe_graphics = bool(re.search(
-            r"(?:^|\s)nomodeset(?:\s|$)|(?:i915|amdgpu|radeon|nouveau)\.modeset=0", cmdline))
+            r"(?:^|\s)(?:nomodeset|ming\.graphics=compat)(?:\s|$)|(?:i915|amdgpu|radeon|nouveau)\.modeset=0", cmdline))
         software = bool(re.search(r"llvmpipe|softpipe|software rasterizer", renderer, re.I))
         render_paths = list(self.render_nodes())
         render_node = bool(render_paths)
@@ -171,10 +177,10 @@ class HardwareStatus:
 
         if virtual:
             state = "attention"
-            recommendation = "检测到虚拟机，浏览器使用软件渲染以保证稳定。"
+            recommendation = "虚拟机使用模拟显卡。可在浏览器播放时查看实际解码方式。"
         elif safe_graphics:
             state = "attention"
-            recommendation = "当前处于安全显卡模式；重启到普通模式后可恢复硬件视频。"
+            recommendation = "当前使用兼容图形启动。可在普通模式下重新检测硬件视频能力。"
         elif software:
             state = "attention"
             recommendation = "Mesa 正在软件渲染；请检查内核显卡驱动和 render 节点。"
@@ -198,13 +204,13 @@ class HardwareStatus:
             recommendation = "内核 %s 与 Xorg %s 已检测到，但 VA-API 检查失败：%s" % (driver, xorg_backend, vaapi_error)
         elif edge_hardware_video:
             state = "normal"
-            recommendation = "桌面渲染和可用的视频硬解已通过验证；缺少的编解码能力属于硬件限制。"
+            recommendation = "检测到桌面渲染和视频解码支持。具体播放方式取决于视频格式与应用。"
         elif desktop_rendering:
             state = "normal"
             recommendation = "桌面 GPU 渲染正常；浏览器将为不支持的编解码自动使用软件解码。"
         else:
             state = "attention"
-            recommendation = "桌面图形路径尚未完整验证，Edge 会自动使用稳定的回退配置。"
+            recommendation = "暂时无法确认桌面图形加速。窗口异常时，可在显示设置中选择软件绘制。"
 
         evidence = [value for value in (pci_error, modules_error, glx_error, va_error) if value]
         return {

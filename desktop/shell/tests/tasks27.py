@@ -117,6 +117,11 @@ def exercise():
             pump()
             preview = reader.read(ids[0], (230, 150))
             assert preview and len(preview[2]) == preview[0] * preview[1] * 3
+            w, h, pixels = reader.read(ids[0], (230, 150), rgba=True)
+            assert (w, h) == preview[:2] and len(pixels) == w * h * 4
+            texture = Gdk.MemoryTexture.new(w, h, Gdk.MemoryFormat.R8G8B8A8_PREMULTIPLIED,
+                                            GLib.Bytes.new(pixels), 4 * w)
+            assert texture.get_width() == w and texture.get_height() == h
         overview._key(None, Gdk.KEY_Escape, 0, 0)
         assert not overview.window.get_visible()
         windows.clear()

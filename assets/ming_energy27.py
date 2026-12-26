@@ -29,7 +29,7 @@ def run_profile(*args):
     try:
         process = subprocess.run(
             ["/usr/bin/powerprofilesctl", *args], stdin=subprocess.DEVNULL,
-            capture_output=True, text=True, errors="replace",
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, errors="replace",
             env={**os.environ, "LC_ALL": "C", "TERM": "dumb", "NO_COLOR": "1"},
             timeout=45 if args[0] == "set" else 4)
         return process.returncode, process.stdout, process.stderr

@@ -257,11 +257,12 @@ class Overview:
         def load_preview():
             # 每个空闲回调只处理一个窗口。关闭或翻页同步撤销未处理请求。
             for index, target in pending:
-                pixels = self.reader.read(self.tasks[index].xid, size)
+                pixels = self.reader.read(self.tasks[index].xid, size, rgba=True)
                 if pixels:
                     w, h, data = pixels
                     texture = Gdk.MemoryTexture.new(
-                        w, h, Gdk.MemoryFormat.R8G8B8, GLib.Bytes.new(data), w * 3)
+                        w, h, Gdk.MemoryFormat.R8G8B8A8_PREMULTIPLIED,
+                        GLib.Bytes.new(data), w * 4)
                     picture = Gtk.Picture.new_for_paintable(texture)
                     picture.set_can_shrink(True)
                     if hasattr(Gtk, "ContentFit"):

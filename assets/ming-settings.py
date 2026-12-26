@@ -1137,11 +1137,12 @@ class MingSettings(Adw.ApplicationWindow):
         self.history_buttons = []
         for step, glyph, text in ((-1, "go-previous-symbolic", "上一页"),
                                   (1, "go-next-symbolic", "下一页")):
-            action = Gtk.Button(child=settings_glyph(glyph, 18), tooltip_text=text)
+            action = Gtk.Button(child=settings_glyph(glyph, 18), tooltip_text=text, valign=Gtk.Align.CENTER)
             action.connect("clicked", self.move_page, step)
             c_header.pack_start(action)
             self.history_buttons.append(action)
-        self.search = Gtk.SearchEntry(placeholder_text="搜索设置")
+        self.search = Gtk.SearchEntry(placeholder_text="搜索设置", valign=Gtk.Align.CENTER)
+        self.search.add_css_class("ming-settings-search")
         self.search.connect("search-changed", self.filter_categories)
         self.search.connect("activate", self.open_search_result)
         c_header.pack_start(self.search)
@@ -1449,13 +1450,36 @@ class MingSettings(Adw.ApplicationWindow):
             min-width: 26px;
             min-height: 32px;
         }
-        .ming-settings-window headerbar searchentry {
-            border-radius: 13px;
+        .ming-settings-window headerbar .ming-settings-search {
+            border-radius: 15px;
             min-height: 40px;
+            min-width: 170px;
             padding: 0 12px;
-        }
-        .ming-settings-window:not(.ming-settings-dark) headerbar searchentry {
+            margin: 6px 4px;
+            border: 1px solid alpha(__MING_BORDER__, .80);
             background: #f1f5f4;
+        }
+        .ming-settings-window.ming-settings-dark headerbar .ming-settings-search {
+            background: #1a3530;
+        }
+        .ming-settings-window headerbar .ming-settings-search:focus-within {
+            outline: 2px solid alpha(__MING_FOCUS__, .35);
+            outline-offset: 1px;
+            border-color: __MING_FOCUS__;
+        }
+        .ming-settings-window .ming-settings-content .subtitle {
+            color: #506b64;
+            opacity: 1;
+        }
+        .ming-settings-window.ming-settings-dark .ming-settings-content .subtitle {
+            color: #b5cec5;
+        }
+        .ming-settings-window .ming-wifi-header:disabled .title {
+            color: #345951;
+            opacity: 1;
+        }
+        .ming-settings-window.ming-settings-dark .ming-wifi-header:disabled .title {
+            color: #d4e6dc;
         }
         .ming-settings-window .ming-network-tabs button {
             background: transparent;
@@ -3184,7 +3208,9 @@ class MingSettings(Adw.ApplicationWindow):
             if self.network_page.get_root() is not self:
                 return False
             required = {"title", "detail", "present", "available"}
-            if not isinstance(snapshot, dict) or not required <= snapshot.keys():
+            if (not isinstance(snapshot, dict) or not required <= snapshot.keys()
+                    or any(type(snapshot[k]) is not bool for k in ("present", "available"))
+                    or any(not isinstance(snapshot[k], str) for k in ("title", "detail"))):
                 snapshot = None
             self.wifi_diagnostic = snapshot or {
                 "state": "no_hardware", "present": False, "available": False,
@@ -3205,19 +3231,30 @@ class MingSettings(Adw.ApplicationWindow):
                         title="无法确认无线开关状态", detail="请稍后刷新 NetworkManager 状态。", available=False)
             self.wifi_diagnostic_row.set_title(self.wifi_diagnostic["title"])
             self.wifi_diagnostic_row.set_subtitle(self.wifi_diagnostic["detail"])
+            # NetworkManager's global radio policy can be enabled with no
+            # adapter. Do not offer a connection without a usable device.
+            present = self.wifi_diagnostic["present"]
+            if not present:
+                radio = None
+            available = bool(present and self.wifi_diagnostic["available"] and radio == "enabled")
             self.loading_wifi_state = True
             self.wifi_switch.set_active(radio == "enabled")
             self.loading_wifi_state = False
-            self.wifi_switch.set_sensitive(self.wifi_diagnostic["present"] and radio is not None)
-            self.wifi_switch.set_subtitle({
-                "enabled": "已开启，选择下方网络进行连接",
-                "disabled": "已关闭",
-            }.get(radio, "无法读取无线开关状态"))
+            self.wifi_switch.set_sensitive(present and radio is not None)
+            if not present:
+                subtitle = "未检测到无线网卡" if snapshot is not None else "暂时无法确认无线设备"
+            elif radio == "enabled" and not available:
+                subtitle = "开关已打开，设备暂不可用"
+            else:
+                subtitle = {"enabled": "已开启，选择下方网络进行连接",
+                            "disabled": "已关闭"}.get(radio, "无法读取无线开关状态")
+            self.wifi_switch.set_subtitle(subtitle)
             self.wifi_repair_btn.set_visible(
                 self.wifi_diagnostic.get("firmware_policy") != "unredistributable_b43")
-            available = self.wifi_diagnostic["available"] and radio == "enabled"
-            # Keep cancel reachable if a hardware refresh fails mid-edit.
-            self.wifi_rows.set_sensitive(available or self.wifi_editor is not None)
+            # Leave the static diagnostic readable. Only stale, interactive
+            # rows are disabled. Cancel stays reachable during editing.
+            self.wifi_rows.set_sensitive(available or self.wifi_editor is not None
+                                         or not self.wifi_connect_busy)
             self.wifi_scan_btn.set_sensitive(
                 available or
                 self.wifi_diagnostic.get("action") in {"compatibility_help", "show_b43_help"})
@@ -4924,6 +4961,22 @@ class MingSettings(Adw.ApplicationWindow):
             if percent == current_percent))
         self.scale_choice_row.connect("notify::selected", self.on_interface_scale_changed)
         scale_grp.add(self.scale_choice_row)
+        if self.native_shell:
+            graphics = Adw.PreferencesGroup(title="图形兼容性",
+                description="如果窗口闪烁、透明或黑屏，可试用软件绘制。重新登录后生效。")
+            source = os.environ.get("MING_UI_RENDER_MODE", "")
+            current = {"boot": "本次使用兼容图形启动", "user": "已按个人设置启用软件绘制",
+                       "no-render-node": "未找到可用的渲染设备，已使用软件绘制",
+                       "automatic": "由图形工具包自动选择", "environment": "当前由会话环境指定"}.get(
+                           source, "软件绘制" if os.environ.get("GSK_RENDERER") == "cairo" else "由图形工具包自动选择")
+            graphics.add(Adw.ActionRow(title="当前界面绘制方式", subtitle=current))
+            graphics.add(self.backend_switch_row(
+                "优先使用软件绘制", "仅影响本账户的 GTK 4 界面。关闭后恢复自动选择，视频解码独立设置。",
+                "appearance.software_ui", False))
+            details = Gtk.Button(label="查看诊断", valign=Gtk.Align.CENTER)
+            details.connect("clicked", lambda _: self.navigate_to_page("硬件与诊断"))
+            graphics.add(self.button_row("显卡与视频", "查看已识别的驱动和视频解码能力。", details))
+            box.append(graphics)
         self.display_page = sc
         self.display_output_items = []
         self.display_mode_items = []

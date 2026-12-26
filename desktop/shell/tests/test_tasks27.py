@@ -67,7 +67,29 @@ class TasksTests(unittest.TestCase):
         reader.lib.XDefaultRootWindow.return_value = 12
         reader.composite = Mock()
         self.assertIsNone(reader.read(12, (465, 308)))
+        self.assertIsNone(reader.read(12, (465, 308), rgba=True))
         reader.composite.XCompositeNameWindowPixmap.assert_not_called()
+
+    def test_per_pixel_alpha_preserves_transparent_corners_and_antialiasing(self):
+        # Little-endian premultiplied ARGB: transparent, half-alpha, opaque.
+        data = c.create_string_buffer(bytes([0, 0, 0, 0, 16, 32, 64, 128, 4, 5, 6, 255]))
+        image = preview._Image(width=3, height=1, format=2, depth=32, bits_per_pixel=32,
+                               data=c.addressof(data), bytes_per_line=12)
+        self.assertEqual(preview._pixels(image, (3, 1), rgba=True),
+                         (3, 1, bytes([0, 0, 0, 0, 64, 32, 16, 128, 6, 5, 4, 255])))
+        self.assertEqual(preview._pixels(image, (3, 1))[2], bytes([0, 0, 0, 64, 32, 16, 6, 5, 4]))
+        self.assertIsNone(preview._pixels(image, (0, 1), rgba=True))
+
+    def test_alpha_sampling_respects_padded_rows_and_24_bit_filler(self):
+        rows = [bytes([1, 2, 3, alpha] * 3 + [99] * 4) for alpha in (50, 100, 150, 200)]
+        data = c.create_string_buffer(b"".join(rows))
+        image = preview._Image(width=3, height=4, format=2, depth=32, bits_per_pixel=32,
+                               data=c.addressof(data), bytes_per_line=16)
+        self.assertEqual(preview._pixels(image, (2, 2), rgba=True),
+                         (2, 2, bytes([3, 2, 1, 50] * 2 + [3, 2, 1, 150] * 2)))
+        image.depth = 24
+        self.assertEqual(preview._pixels(image, (2, 2), rgba=True),
+                         (2, 2, bytes([3, 2, 1, 255] * 4)))
 
     def test_synthetic_bgrx_with_padding_and_sampling(self):
         data = c.create_string_buffer(bytes([7, 8, 9, 0, 4, 5, 6, 0, 3, 2, 1, 0]))
