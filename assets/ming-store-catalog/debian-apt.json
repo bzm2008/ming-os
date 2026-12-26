@@ -8,6 +8,55 @@
   },
   "applications": [
     {
+      "app_id": "ming-checksum", "name": "文件校验", "package_name": "ming-checksum",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["工具"], "desktop_ids": ["ming-checksum.desktop"],
+      "summary": "校验文件摘要，确认下载是否完整。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "ming-recorder", "name": "铭录", "package_name": "ming-recorder",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["影音"], "desktop_ids": ["ming-recorder.desktop"],
+      "summary": "截图、录屏与轻剪辑。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "ming-calculator", "name": "铭算", "package_name": "ming-calculator",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["工具"], "desktop_ids": ["ming-calculator.desktop"],
+      "summary": "日常计算与百分比换算。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "ming-papyrus-workbench", "name": "Papyrus 文档工作台", "package_name": "ming-papyrus-workbench",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["办公"], "desktop_ids": ["papyrus-workbench.desktop", "papyrus.desktop"],
+      "summary": "文档、表格与 PDF 工作台。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "ming-search", "name": "Ming 智能搜索", "package_name": "ming-search",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["工具"], "desktop_ids": ["ming-search.desktop"],
+      "summary": "搜索应用、文件和设置。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "ming-care", "name": "铭卫", "package_name": "ming-care",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["工具"], "desktop_ids": ["ming-care.desktop"],
+      "summary": "检查电脑状态和修复常见问题。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
+      "app_id": "python3", "name": "Python 3", "package_name": "python3",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "PSF-2.0", "categories": ["开发"], "desktop_ids": [],
+      "summary": "Python 解释器及标准库，系统组件。", "protected": true,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
       "app_id": "firefox-esr",
       "name": "Firefox ESR",
       "package_name": "firefox-esr",

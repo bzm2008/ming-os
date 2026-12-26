@@ -291,7 +291,7 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "Package", "Version", "Architecture",
             )
             apt_install = (
-                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+                "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
             verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", "sample-app")
@@ -338,11 +338,11 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "Package", "Version", "Architecture",
             )
             apt_install = (
-                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+                "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
             repair = (
-                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+                "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "-f", "install",
             )
             sensitive_error = (
@@ -392,7 +392,7 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "Package", "Version", "Architecture",
             )
             apt_install = (
-                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+                "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
             verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", "sample-app")
@@ -437,7 +437,7 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "Package", "Version", "Architecture",
             )
             apt_install = (
-                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+                "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
             verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", "sample-app")
@@ -479,11 +479,11 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "Package", "Version", "Architecture",
             )
             apt_install = (
-                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+                "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
             fix_dependencies = (
-                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+                "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "-f", "install",
             )
             verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", "sample-app")
@@ -528,7 +528,7 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "Package", "Version", "Architecture",
             )
             apt_install = (
-                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+                "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
             verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", "sample-app")
@@ -568,7 +568,7 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "Package", "Version", "Architecture",
             )
             apt_install = (
-                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+                "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
             verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", "sample-app")
@@ -625,7 +625,7 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "Package", "Version", "Architecture",
             )
             apt_install = (
-                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+                "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
             verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", "sample-app")
@@ -651,7 +651,7 @@ class PackageInstallerRepairTests(unittest.TestCase):
         installer = load_installer()
         with CanonicalTempDirectory() as directory:
             reinstall = (
-                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0", "--reinstall",
+                "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0", "--reinstall",
                 "-o", "Dpkg::Lock::Timeout=30", "install", "sample-app",
             )
             verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", "sample-app")
@@ -684,7 +684,7 @@ class PackageInstallerRepairTests(unittest.TestCase):
         installer = load_installer()
         with CanonicalTempDirectory() as directory:
             reinstall = (
-                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0", "--reinstall",
+                "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0", "--reinstall",
                 "-o", "Dpkg::Lock::Timeout=30", "install", "sample-app",
             )
             verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}", "sample-app")

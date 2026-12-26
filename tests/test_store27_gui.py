@@ -32,7 +32,8 @@ class Store27Tests(unittest.TestCase):
         self.assertIn("vlc", entries)
         self.assertTrue(entries["wechat"]["_installed_state"]["installed"])
         self.assertFalse(entries["vlc"]["_installed_state"]["installed"])
-        self.assertNotIn("ming-calculator", entries)
+        self.assertEqual("ming-local", entries["ming-calculator"]["origin"])
+        self.assertFalse(entries["ming-calculator"]["_installed_state"]["installed"])
 
     def test_one_provider_failure_does_not_erase_another_source(self):
         controller = store.StoreController()
@@ -115,7 +116,10 @@ class Store27NativeGtkTests(unittest.TestCase):
         Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         self.addCleanup(Gtk.StyleContext.remove_provider_for_display, display, provider)
         controller = store.StoreController()
-        controller.catalog.registry.get("debian-apt").appstream_paths = ()
+        apt = controller.catalog.registry.get("debian-apt")
+        apt.appstream_paths = ()
+        apt.runner = lambda *_, **kw: (0, "vlc:\n  Candidate: 3.0.1\n  Version table:\n     3.0.1 500\n"
+                                      "        500 https://deb.debian.org/debian trixie/main amd64 Packages\n", "")
         controller.live_mode = lambda: False
         events = []
 

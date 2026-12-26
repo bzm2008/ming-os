@@ -6,8 +6,8 @@
       {"name": "QQ", "sources": [["vendor-official", "qq"], ["wine-official", "qq-wine"]]},
       {"name": "钉钉", "aliases": ["DingTalk"], "sources": [["vendor-official", "dingtalk"], ["wine-official", "dingtalk-wine"]]},
       {"name": "企业微信", "aliases": ["WeCom"]},
-      {"name": "飞书", "aliases": ["Feishu", "Lark"]},
-      {"name": "腾讯会议", "aliases": ["VooV Meeting"]},
+      {"name": "飞书", "aliases": ["Feishu", "Lark"], "sources": [["vendor-official", "feishu"]]},
+      {"name": "腾讯会议", "aliases": ["VooV Meeting"], "sources": [["vendor-official", "tencent-meeting"]]},
       {"name": "Zoom", "sources": [["vendor-official", "zoom"]]},
       {"name": "Telegram", "sources": [["debian-apt", "telegram-desktop"]]}
     ],
@@ -31,6 +31,7 @@
       {"name": "QQ 浏览器"}
     ],
     "开发": [
+      {"name": "Python 3", "aliases": ["Python", "Python3"], "sources": [["debian-apt", "python3"]]},
       {"name": "VS Code", "aliases": ["Visual Studio Code", "VSCode"], "sources": [["vendor-official", "vscode"]]},
       {"name": "JetBrains Toolbox"},
       {"name": "Xshell"},
@@ -41,6 +42,7 @@
       {"name": "Docker Desktop"}
     ],
     "影音": [
+      {"name": "OBS Studio", "aliases": ["录屏", "直播"], "sources": [["debian-apt", "obs-studio"]]},
       {"name": "网易云音乐", "aliases": ["NetEase Cloud Music"]},
       {"name": "QQ 音乐"},
       {"name": "爱奇艺", "aliases": ["iQIYI"]},
@@ -50,7 +52,8 @@
       {"name": "MPV", "sources": [["debian-apt", "mpv"]]}
     ],
     "工具": [
-      {"name": "百度网盘", "aliases": ["Baidu Netdisk"]},
+      {"name": "阿里云盘", "aliases": ["Alipan"], "sources": [["vendor-official", "alipan"]]},
+      {"name": "百度网盘", "aliases": ["Baidu Netdisk"], "sources": [["vendor-official", "baidunetdisk"]]},
       {"name": "迅雷", "aliases": ["Xunlei"]},
       {"name": "7-Zip", "aliases": ["7zip"], "sources": [["debian-apt", "7zip"], ["wine-official", "7zip-wine"]]},
       {"name": "Everything"},

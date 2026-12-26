@@ -88,7 +88,9 @@ class MingStoreCatalogTests(unittest.TestCase):
                 "vlc", "libreoffice", "gimp", "inkscape", "audacity",
                 "thunderbird", "filezilla", "remmina", "obs-studio",
                 "qbittorrent", "keepassxc", "flameshot", "simple-scan", "firefox-esr",
-                "git", "mpv", "7zip", "steam-installer",
+                "git", "mpv", "7zip", "steam-installer", "python3",
+                "ming-checksum", "ming-recorder", "ming-calculator", "ming-papyrus-workbench",
+                "ming-search", "ming-care",
             },
             packages,
         )
@@ -114,6 +116,13 @@ class MingStoreCatalogTests(unittest.TestCase):
         self.assertTrue({"wechat", "wps", "qq", "dingtalk", "spark-store"} <= {item["app_id"] for item in entries})
         for item in entries:
             self.assertTrue(item["enabled"])
+            if item["app_id"] == "dbeaver":
+                artifact = provider.resolve("dbeaver")
+                self.assertEqual("catalog", artifact["installation_mode"])
+                self.assertEqual("dbeaver-ce", artifact["package_name"])
+                self.assertRegex(artifact["sha256"], r"^[a-f0-9]{64}$")
+                self.assertIn("/dbeaver/dbeaver/releases/download/", artifact["download_url"])
+                continue
             self.assertEqual("user-provided", item["installation_mode"])
             self.assertIsNone(item["version"])
             self.assertIsNone(item["identity"]["sha256"])
@@ -588,19 +597,19 @@ class MingStoreUiLogicTests(unittest.TestCase):
 
     def test_navigation_and_ming_mint_style_are_explicit(self):
         self.assertEqual(
-            ("home", "categories", "featured", "downloads", "installed", "updates", "local", "failures"),
+            ("home", "categories", "featured", "downloads", "installed", "updates", "local", "sources", "failures"),
             self.ui.NAVIGATION,
         )
         self.assertIn("Ming 应用商店", self.ui.APP_NAME)
         self.assertIn("#1f8a70", self.ui.MING_MINT_CSS.lower())
 
-    def test_featured_list_filters_fifty_unique_apps_without_providers(self):
+    def test_featured_list_filters_unique_apps_without_providers(self):
         controller = self.ui.StoreController(catalog=object())
-        counts = {"社交": 8, "办公": 10, "浏览器": 5, "开发": 8, "影音": 7, "工具": 8, "游戏": 2, "设计": 2}
+        counts = {"社交": 8, "办公": 10, "浏览器": 5, "开发": 9, "影音": 8, "工具": 9, "游戏": 2, "设计": 2}
         entries = controller.featured_apps()
-        self.assertEqual(50, len(entries))
-        self.assertEqual(50, len({entry["name"] for entry in entries}))
-        self.assertEqual(24, sum(bool(entry["sources"]) for entry in entries))
+        self.assertEqual(53, len(entries))
+        self.assertEqual(53, len({entry["name"] for entry in entries}))
+        self.assertEqual(30, sum(bool(entry["sources"]) for entry in entries))
         for category, count in counts.items():
             self.assertEqual(count, len(controller.featured_apps(category=category)))
         self.assertEqual(["微信"], [entry["name"] for entry in controller.featured_apps("  WECHAT  ", "社交")])
@@ -629,7 +638,8 @@ class MingStoreUiLogicTests(unittest.TestCase):
                 item = items[(source_id, app_id)]
                 if source_id == "vendor-official":
                     self.assertTrue(self.ui.official_link(item))
-                    self.assertEqual("user-provided", item["installation_mode"])
+                    mode = "catalog" if app_id == "dbeaver" else "user-provided"
+                    self.assertEqual(mode, item.get("installation_mode", "catalog"))
 
     def test_featured_apt_variant_checks_candidate_unless_already_installed(self):
         commands = []
@@ -891,7 +901,7 @@ class MingStoreUiLogicTests(unittest.TestCase):
         self.assertEqual(
             {
                 "resolving", "downloading", "verifying", "awaiting_authorization",
-                "installing", "readback", "refreshing", "succeeded",
+                "installing", "readback", "refreshing", "succeeded", "pausing", "paused",
                 "refresh_warning", "failed", "toolbox_handoff_pending",
                 "toolbox_handoff_timeout", "toolbox_result_invalid",
             },

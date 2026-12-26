@@ -20,6 +20,7 @@ import shutil
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -122,6 +123,22 @@ ROOTFS_APPSTREAM_PACKAGE_INDEX = "var/lib/ming-os/appstream-apt-packages.txt"
 MIN_ROOTFS_APPSTREAM_APPS = 1000
 SPARK_SOURCE_ID = "spark-public"
 SPARK_BASE_URL = "https://cdn.d.store.deepinos.org.cn"
+SPARK_MIRROR_URL = "https://mirrors.sdu.edu.cn/spark-store"
+
+
+def spark_artifact_urls(url):
+    """Only change the repository prefix. The signed path and digest stay fixed."""
+    for origin, alternate in ((SPARK_BASE_URL, SPARK_MIRROR_URL),
+                              (SPARK_MIRROR_URL, SPARK_BASE_URL)):
+        prefix = origin + "/store/"
+        if url.startswith(prefix):
+            path = url[len(prefix):]
+            if (SparkPublicProvider._safe_index_filename(path) == path
+                    and re.fullmatch(r"[A-Za-z0-9._+~ /-]+", path)):
+                return (url, alternate + "/store/" + path)
+    raise DownloadRejected("星火下载路径不属于受信仓库。")
+
+
 SPARK_CATEGORIES = (
     "network", "chat", "music", "video", "image_graphics", "games",
     "office", "reading", "development", "tools", "themes", "others",
@@ -166,6 +183,10 @@ class InvalidTransition(StoreError):
 
 
 class DownloadRejected(StoreError):
+    pass
+
+
+class InsufficientSpace(StoreError):
     pass
 
 
@@ -634,7 +655,10 @@ class CatalogProvider(Provider):
             document = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise InvalidCatalog("软件目录无法读取：%s" % exc) from exc
-        if document.get("schema") != CATALOG_SCHEMA:
+        return self._load_document(document)
+
+    def _load_document(self, document):
+        if not isinstance(document, dict) or document.get("schema") != CATALOG_SCHEMA:
             raise InvalidCatalog("软件目录 schema 不受支持。")
         source = document.get("source")
         items = document.get("applications")
@@ -840,7 +864,8 @@ class MingOfficialProvider(CatalogProvider):
             or not self.verifier(self._canonical_manifest(document), signature, self.public_key_path)
         ):
             raise InvalidCatalog("Ming 官方签名目录未通过身份校验。")
-        return super()._load()
+        # Parse exactly the document we just authenticated.
+        return self._load_document(document)
 
     def _validate_item(self, raw):
         item = super()._validate_item(raw)
@@ -852,6 +877,7 @@ class MingOfficialProvider(CatalogProvider):
         item["sha256"] = artifact["sha256"]
         item["release_tag"] = str(item["release_tag"])
         item["download_url"] = artifact["url"]
+        item["artifact_filename"] = artifact["filename"]
         return item
 
     def resolve(self, app_id):
@@ -888,6 +914,7 @@ class MingOfficialProvider(CatalogProvider):
 class VendorOfficialProvider(CatalogProvider):
     def __init__(self, catalog_root=None):
         super().__init__("vendor-official", catalog_root=catalog_root)
+        self.runner = _default_runner
 
     def resolve(self, app_id):
         item = self.get(app_id)
@@ -906,7 +933,20 @@ class VendorOfficialProvider(CatalogProvider):
             or not isinstance(url, str) or not url.startswith("https://")
         ):
             raise ProviderUnavailable("厂商软件尚未固定官方版本与 SHA256，暂不可安装。")
-        return item
+        # The provider label and a digest alone cannot authorize arbitrary
+        # URLs. Each direct vendor integration binds its exact release layout.
+        version = str(item["version"])
+        filename = "dbeaver-ce-%s-linux-x86_64.deb" % version
+        expected = "https://github.com/dbeaver/dbeaver/releases/download/%s/%s" % (version, filename)
+        if (app_id != "dbeaver" or item["package_name"] != "dbeaver-ce"
+                or item.get("install_method") != "vendor-deb"
+                or not re.fullmatch(r"\d+\.\d+\.\d+", version) or url != expected):
+            raise ProviderUnavailable("尚未验证厂商软件包的发布路径，请访问官网。")
+        return dict(item, resolved_version=version, resolved_architecture="amd64",
+                    sha256=digest, artifact_filename=filename)
+
+    def installed_state(self, app_id):
+        return MingOfficialProvider.installed_state(self, app_id)
 
 
 class WineOfficialProvider(CatalogProvider):
@@ -1227,6 +1267,8 @@ class SparkPublicProvider(Provider):
         if unknown:
             raise ValueError("星火分类无效：%s" % ",".join(unknown))
         self.fetcher = fetcher or self._default_fetcher
+        self.mirrored = fetcher is None and base_url is None
+        self._resource_snapshot = {}
         self.release_verifier = release_verifier
         self.keyring_path = pathlib.Path(keyring_path or "/etc/ming-os/store/spark-archive-keyring.gpg")
         self.base_url = str(base_url or SPARK_BASE_URL).rstrip("/")
@@ -1407,7 +1449,15 @@ class SparkPublicProvider(Provider):
         if headers:
             request_headers.update(dict(headers))
         request = urllib.request.Request(str(url), headers=request_headers, method="GET")
-        with urllib.request.urlopen(request, timeout=30) as response:
+        try:
+            response = urllib.request.urlopen(request, timeout=self.fetch_timeout)
+        except urllib.error.HTTPError as exc:
+            # urllib represents a conditional GET hit as an exception.
+            with exc:
+                if exc.code != 304 or not self._safe_host(exc.geturl()):
+                    raise
+                return {"status": 304, "headers": dict(exc.headers.items()), "final_url": exc.geturl()}
+        with response:
             status = int(response.getcode() or 0)
             final_url = response.geturl() if hasattr(response, "geturl") else str(url)
             if not self._safe_host(final_url):
@@ -1532,6 +1582,8 @@ class SparkPublicProvider(Provider):
                 or document.get("schema") != "ming.store.spark-resources.v1"
                 or not isinstance(resources, dict)):
             raise IntegrityError("星火资源缓存 schema 无效。")
+        if document.get("origin", SPARK_BASE_URL) != self.base_url:
+            return {}
         checked = {}
         for key, entry in resources.items():
             if not isinstance(key, str) or not isinstance(entry, dict):
@@ -1567,8 +1619,7 @@ class SparkPublicProvider(Provider):
 
     def _fetch_resource(self, path, deadline=None):
         key = str(path).lstrip("/")
-        resources = self._load_resource_cache(required=False)
-        cached = resources.get(key)
+        cached = self._resource_snapshot.get(key)
         response = None
         retry_error = None
         for attempt in range(self.max_fetch_attempts):
@@ -1631,7 +1682,7 @@ class SparkPublicProvider(Provider):
         _catalog_path, _metadata_path, resources_path = self._cache_paths()
         self._atomic_write(resources_path, {
             "schema": "ming.store.spark-resources.v1",
-            "resources": resources,
+            "resources": resources, "origin": self.base_url,
         })
 
     def _verify_inrelease(self, inrelease):
@@ -1708,6 +1759,7 @@ class SparkPublicProvider(Provider):
                 "filename": filename,
                 "sha256": digest,
                 "sha512": str(record.get("SHA512") or "").strip().lower(),
+                "size": int(record["Size"]) if re.fullmatch(r"[0-9]{1,12}", record.get("Size", "")) else None,
                 "depends": str(record.get("Depends") or "").strip(),
                 "pre_depends": str(record.get("Pre-Depends") or "").strip(),
             })
@@ -1778,6 +1830,7 @@ class SparkPublicProvider(Provider):
         item["resolved_version"] = version
         item["resolved_architecture"] = match["architecture"]
         item["artifact_filename"] = filename
+        item["download_size"] = match["size"]
         if install_method == "spark-wine-deb":
             item["compatibility_state"] = "toolbox_required"
             item["compatibility_reason"] = (
@@ -1791,7 +1844,24 @@ class SparkPublicProvider(Provider):
         return item
 
     def _remote_refresh(self):
+        # Never combine indexes from out-of-sync mirrors or reuse a different
+        # server's ETag. A fallback has to pass the complete verification again.
+        origins = (SPARK_BASE_URL, SPARK_MIRROR_URL) if self.mirrored else (self.base_url,)
         deadline = time.monotonic() + self.refresh_timeout
+        for number, origin in enumerate(origins):
+            self.base_url = origin
+            try:
+                return self._refresh_origin(deadline - (self.refresh_timeout * .45
+                                                        if len(origins) > 1 and not number else 0))
+            except (DownloadRejected, DownloadFailed, IntegrityError, InvalidCatalog,
+                    ProviderUnavailable, OSError, ValueError):
+                if number == len(origins) - 1:
+                    raise
+            finally:
+                self._resource_snapshot = {}
+
+    def _refresh_origin(self, deadline):
+        self._resource_snapshot = self._load_resource_cache(required=False)
         policy = self._load_policy()
         policy_enabled = bool(policy.get("installation_enabled"))
         self._resource_updates = {}
@@ -2109,6 +2179,57 @@ class DebianAptProvider(CatalogProvider):
         if not self._items:
             self.refresh_catalog()
 
+    @staticmethod
+    def _policies(output):
+        """Ignore dpkg-only records, which APT reports as installed candidates."""
+        result = {}
+        package = candidate = None
+        selected = False
+        for line in output.splitlines():
+            if line and not line[0].isspace() and line.endswith(":"):
+                package = line.split(":", 1)[0]
+                candidate = None
+                selected = False
+            elif package and line.strip().startswith("Candidate:"):
+                candidate = line.split(":", 1)[1].strip()
+            elif candidate:
+                version = re.fullmatch(r"(?:\*\*\* )?(\S+)\s+-?\d+", line.strip())
+                if version:
+                    selected = version[1] == candidate
+                elif selected:
+                    origin = re.match(r"\s*-?\d+\s+(\S+)", line)
+                    if origin and not origin[1].startswith("/"):
+                        result.setdefault(package, {"version": candidate, "origins": []})["origins"].append(origin[1])
+        return result
+
+    @staticmethod
+    def _accept_candidate(item, candidate):
+        if not candidate:
+            return False
+        if item.get("origin") == "ming-local":
+            return all(re.fullmatch(r"file:/+usr/share/ming-os/packages/*", source)
+                       for source in candidate["origins"])
+        return True
+
+    def availability(self, items):
+        """One policy query per batch. Never use AppStream as install evidence."""
+        packages = [item["package_name"] for item in items]
+        policies = {}
+        for start in range(0, len(packages), 600):
+            rc, output, _ = self.runner(["apt-cache", "policy", *packages[start:start + 600]], timeout=15)
+            if not rc:
+                policies.update(self._policies(output))
+        for item in items:
+            policy = policies.get(item["package_name"])
+            if not self._accept_candidate(item, policy):
+                item["enabled"] = False
+                item["disabled_reason"] = ("镜像内置仓库缺少对应版本，请检查软件源。"
+                                           if item.get("origin") == "ming-local" else
+                                           "APT 索引中没有可获取的版本，请检查镜像并刷新索引。")
+            else:
+                item["resolved_version"] = policy["version"]
+                item["repository"] = "Ming 镜像内置" if item.get("origin") == "ming-local" else "系统 APT"
+
     def resolve(self, app_id):
         item = super().resolve(app_id)
         package = item["package_name"]
@@ -2117,6 +2238,10 @@ class DebianAptProvider(CatalogProvider):
         if rc != 0 or not match or match.group(1) in ("(none)", "none"):
             raise ProviderUnavailable("APT 仓库中没有可安装版本。")
         version = match.group(1)
+        if item.get("origin") == "ming-local" or "Version table:" in output:
+            policy = self._policies(output).get(package)
+            if not self._accept_candidate(item, policy):
+                raise ProviderUnavailable("该版本没有匹配的软件仓库，请检查镜像并刷新索引。")
         rc, output, error = self.runner(["dpkg", "--print-architecture"], timeout=15)
         architecture = (output or "").strip()
         if rc != 0 or architecture not in item["architectures"]:
@@ -2431,7 +2556,9 @@ class TransactionJournal:
 class SecureDownloader:
     def __init__(self, opener=None, sleeper=None, attempts=3, timeout=30,
                  chunk_size=1024 * 256, max_bytes=8 * 1024 * 1024 * 1024,
-                 allowed_hosts=None, redirect_hosts=()):
+                 allowed_hosts=None, redirect_hosts=(), progress=None, reserve_bytes=0):
+        self.progress = progress
+        self.reserve_bytes = reserve_bytes
         self.opener = opener or urllib.request.urlopen
         self.sleeper = sleeper or time.sleep
         self.attempts = attempts
@@ -2486,7 +2613,13 @@ class SecureDownloader:
             if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
                 raise DownloadRejected("下载目标父目录不得是符号链接或普通文件。")
 
-    def download(self, url, destination, expected_sha256):
+    def download(self, url, destination, expected_sha256, mirrors=()):
+        urls = tuple(dict.fromkeys((url, *mirrors)))
+        for candidate in urls:
+            if (self.allowed_hosts
+                    and urllib.parse.urlsplit(candidate).hostname not in self.allowed_hosts):
+                raise DownloadRejected("下载来源主机不在受信白名单中。")
+            self._validate(candidate, expected_sha256)
         expected = self._validate(url, expected_sha256)
         source_host = urllib.parse.urlsplit(str(url)).hostname
         if self.allowed_hosts and (not source_host or source_host.casefold() not in self.allowed_hosts):
@@ -2498,12 +2631,13 @@ class SecureDownloader:
             raise DownloadRejected("下载目标不能是符号链接。")
         last_error = None
         for attempt in range(1, self.attempts + 1):
+            url = urls[(attempt - 1) % len(urls)]
             flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0)
             flags |= getattr(os, "O_NOFOLLOW", 0)
             try:
                 descriptor = os.open(partial, flags, 0o600)
                 opened = os.fstat(descriptor)
-                if not stat.S_ISREG(opened.st_mode):
+                if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
                     os.close(descriptor)
                     raise DownloadRejected("下载临时目标不是普通文件。")
             except DownloadRejected:
@@ -2514,7 +2648,8 @@ class SecureDownloader:
             headers = {"User-Agent": "Ming-Store/1"}
             if offset:
                 headers["Range"] = "bytes=%d-" % offset
-            request = urllib.request.Request(str(url), headers=headers, method="GET")
+            escaped = urllib.parse.quote(str(url), safe=":/?&=%+@,;")
+            request = urllib.request.Request(escaped, headers=headers, method="GET")
             try:
                 stream = os.fdopen(descriptor, "r+b")
                 descriptor = None
@@ -2530,6 +2665,8 @@ class SecureDownloader:
                             raise DownloadRejected("下载地址被重定向到不安全的非 HTTPS 来源。")
                         status = response.getcode()
                         append = bool(offset and status == 206)
+                        if status not in (200, 206):
+                            raise DownloadFailed("下载服务器未返回软件包。")
                         if not append:
                             offset = 0
                         content_length = None
@@ -2541,6 +2678,12 @@ class SecureDownloader:
                                 content_length = None
                         if content_length is not None and offset + content_length > self.max_bytes:
                             raise DownloadRejected("下载文件超过允许大小。")
+                        expected_total = offset + content_length if content_length is not None else None
+                        if self.reserve_bytes and shutil.disk_usage(destination.parent).free < (
+                                self.reserve_bytes + max(0, content_length or 0)):
+                            raise InsufficientSpace("磁盘空间不足，请释放空间后继续。")
+                        if self.progress:
+                            self.progress(offset, expected_total, urllib.parse.urlsplit(url).hostname)
                         digest = hashlib.sha256()
                         if append:
                             stream.seek(0)
@@ -2560,6 +2703,10 @@ class SecureDownloader:
                                 raise DownloadRejected("下载文件超过允许大小。")
                             stream.write(chunk)
                             digest.update(chunk)
+                            if self.progress:
+                                self.progress(total, expected_total, urllib.parse.urlsplit(url).hostname)
+                        if expected_total is not None and total < expected_total:
+                            raise OSError("下载中断，保留已下载部分。")
                         stream.flush()
                         os.fsync(stream.fileno())
                         completed = os.fstat(stream.fileno())
@@ -2578,7 +2725,11 @@ class SecureDownloader:
                     "ok": True, "state": "verified", "sha256": actual,
                     "attempts": attempt, "bytes": destination.stat().st_size,
                 }
-            except (IntegrityError, DownloadRejected):
+            except IntegrityError:
+                if len(urls) > 1 and attempt < self.attempts:
+                    continue
+                raise
+            except DownloadRejected:
                 if descriptor is not None:
                     os.close(descriptor)
                 _unlink_if_exists(partial)
@@ -2588,6 +2739,8 @@ class SecureDownloader:
                 if descriptor is not None:
                     os.close(descriptor)
                 last_error = exc
+                if getattr(exc, "code", None) == 416:
+                    _unlink_if_exists(partial)
                 if attempt < self.attempts:
                     self.sleeper(min(attempt, 2))
         raise DownloadFailed("下载失败，已重试 %d 次：%s" % (self.attempts, redact(str(last_error))))
@@ -2600,4 +2753,5 @@ def default_catalog(catalog_root=None, runner=None):
         "debian-apt": DebianAptProvider(root, runner=runner),
         "vendor-official": VendorOfficialProvider(root),
         "wine-official": WineOfficialProvider(root),
+        SPARK_SOURCE_ID: SparkPublicProvider(config_path=root / "spark-public.json"),
     }))

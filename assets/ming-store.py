@@ -60,7 +60,7 @@ TOKENS = load_ui_tokens()
 
 APP_NAME = "Ming 应用商店"
 APP_ID = "cn.sca.ming.Store"
-NAVIGATION = ("home", "categories", "featured", "downloads", "installed", "updates", "local", "failures")
+NAVIGATION = ("home", "categories", "featured", "downloads", "installed", "updates", "local", "sources", "failures")
 NAVIGATION_LABELS = {
     "home": "发现",
     "featured": "编辑精选",
@@ -70,6 +70,7 @@ NAVIGATION_LABELS = {
     "installed": "已安装",
     "updates": "更新",
     "failures": "失败与帮助",
+    "sources": "软件源",
 }
 SOURCES = {
     "all": "全部来源",
@@ -78,13 +79,19 @@ SOURCES = {
     "debian-apt": "Debian / Ming 仓库",
     "vendor-official": "厂商官方",
     "wine-official": "Ming Wine 兼容目录",
+    "spark-public": "星火公开目录",
+    "ming-local": "Ming 镜像内置",
+    "local-deb": "本地 DEB",
+    "flatpak": "Flatpak（可选）",
 }
 STORE_SECTIONS = ("official",)
 STORE_SECTION_LABELS = {"official": "官方软件与下载"}
 SECTION_PROVIDERS = {
     "official": ("ming-official", "debian-apt", "vendor-official"),
+    "catalog": ("ming-official", "debian-apt", "vendor-official", "wine-official", "spark-public"),
 }
 OFFICIAL_LINK_HOSTS = {
+    "www.feishu.cn", "meeting.tencent.com", "pan.baidu.com", "www.alipan.com",
     "github.com", "linux.weixin.qq.com", "linux.wps.cn", "im.qq.com", "www.dingtalk.com",
     "www.google.com", "www.microsoft.com", "code.visualstudio.com", "dbeaver.io", "obsidian.md", "zoom.us",
 }
@@ -260,6 +267,8 @@ SAFE_REQUEST_ID = re.compile(r"[a-f0-9]{32}\Z")
 TRANSACTION_PHASE_LABELS = {
     "resolving": "正在解析可信软件来源",
     "downloading": "正在下载软件包",
+    "paused": "已暂停",
+    "pausing": "正在暂停下载",
     "verifying": "正在校验软件身份与完整性",
     "awaiting_authorization": "等待管理员授权",
     "installing": "正在执行软件操作",
@@ -290,8 +299,7 @@ def layout_mode(width):
 def source_options_for_section(section):
     """Return provider IDs exposed by the active top-level store section.
 
-    The UI exposes one official catalog. Live third-party repository adapters
-    are intentionally absent from this user-facing path.
+    Public repositories stay distinct from the official-only provider group.
     """
     try:
         providers = SECTION_PROVIDERS[str(section)]
@@ -307,7 +315,8 @@ def official_link(item):
         parsed = urllib.parse.urlsplit(value)
     except ValueError:
         return ""
-    if parsed.scheme != "https" or parsed.username or parsed.password or parsed.query or parsed.fragment:
+    if (parsed.scheme != "https" or parsed.username or parsed.password or parsed.query
+            or parsed.fragment or parsed.netloc.casefold() not in OFFICIAL_LINK_HOSTS):
         return ""
     return value if parsed.hostname in OFFICIAL_LINK_HOSTS else ""
 
@@ -768,6 +777,9 @@ class StoreController:
             }
         try:
             items = refresh()
+            if not items:
+                return {"source_id": source_id, "ok": False, "count": 0, "using_cache": False,
+                        "message": "%s目录为空，请检查软件源。" % SOURCES.get(source_id, source_id)}
             provider_state = str(getattr(provider, "catalog_state", "ready"))
             using_cache = provider_state in {"stale", "browse-only"}
             if using_cache:
@@ -800,6 +812,68 @@ class StoreController:
                     else "来源暂不可用，请稍后重试。"
                 ),
             }
+
+    def source_health(self):
+        """Local evidence only. Opening this page must not initiate network I/O."""
+        rows = []
+
+        def status(source, count, capability, reason, **more):
+            rows.append(dict(source_id=source, count=count, capability=capability,
+                             message=reason, **more))
+
+        for key in self.providers_for_section("catalog"):
+            try:
+                provider = self.catalog.registry.get(key)
+                items = provider.search("")
+                if key == "debian-apt":
+                    provider.availability(items)
+                    for local in (True, False):
+                        group = [item for item in items if (item.get("origin") == "ming-local") == local]
+                        ready = sum(bool(item.get("enabled")) for item in group)
+                        status("ming-local" if local else key, len(group),
+                               "有可获取版本" if ready else "仅可搜索" if group else "不可用",
+                               "本机索引匹配 %d 项。%s" % (ready,
+                                 ("由镜像随附，更新由更新中心管理。" if local else
+                                  "安装前由 APT 校验签名、依赖和空间。") if ready else
+                                 "请检查软件源并刷新索引。"), candidates=ready)
+                elif key == "spark-public":
+                    count = sum(bool(item.get("enabled")) for item in items)
+                    verified = provider.catalog_state == "ready" and provider.cache_trusted and count
+                    if verified:
+                        detail = "本轮签名索引匹配 %d 项 · %s" % (count, urllib.parse.urlsplit(provider.base_url).hostname)
+                    else:
+                        detail = provider.last_error or provider.cache_warning or "点击联网核验，检查星火索引签名。"
+                    status(key, len(items), "已验签" if verified else "仅可浏览" if items else "未就绪",
+                           detail, candidates=count if verified else 0)
+                elif not items:
+                    status(key, 0, "不可用", "目录为空。请检查发行镜像是否随附目录、签名及公钥。")
+                elif key == "wine-official":
+                    available = os.access("/usr/local/bin/ming-compat", os.X_OK)
+                    status(key, len(items), "兼容助手" if available else "仅可搜索",
+                           "自备 Windows 安装包，兼容性需另行检查。" if available else "兼容助手未安装。")
+                else:
+                    count = 0
+                    for item in items:
+                        if item.get("enabled") and item.get("installation_mode") == "catalog":
+                            try:
+                                provider.resolve(item["app_id"])
+                                count += 1
+                            except self.core.StoreError:
+                                pass
+                    websites = sum(bool(official_link(item)) for item in items
+                                   if item.get("installation_mode") == "user-provided")
+                    status(key, len(items), "有固定版本" if count else "仅官网" if websites else "仅可搜索",
+                           ("签名目录已验证，%d 个固定版本。" % count if key == "ming-official" else
+                            "厂商直供 %d 项，另有 %d 个官网入口。下载后校验 SHA256。" % (count, websites)),
+                           candidates=count)
+            except (KeyError, RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
+                status(key, 0, "不可用", str(exc)[:300])
+        local = bool(shutil.which("dpkg-deb") and os.access("/usr/local/sbin/ming-package-installer", os.X_OK))
+        status("local-deb", None, "可检查软件包" if local else "不可用",
+               "先核对包名、架构和来源，再授权安装。" if local else "缺少 DEB 管理组件。")
+        status("flatpak", None, "外部管理" if shutil.which("flatpak") else "未安装",
+               "本商店尚未接入 Flatpak 搜索及安装。")
+        return rows
 
     def inventory(self, query="", source_id=None, section=None):
         inventory = []
@@ -904,7 +978,8 @@ class StoreController:
             if isinstance(item, dict) and item.get("state") in {
                 "failed", "timeout", "runtime_missing", "authorization_failed",
                 "network_failed", "dependency_failed", "dpkg_lock",
-                "readback_failed", "refresh_warning", "live_blocked",
+                "readback_failed", "refresh_warning", "live_blocked", "integrity_failed",
+                "insufficient_space", "install_failed", "provider_unavailable", "paused",
             }:
                 records.append(item)
         return records[-100:]
@@ -1095,6 +1170,42 @@ class StoreController:
         if callback is not None:
             callback({"state": state, "label": TRANSACTION_PHASE_LABELS.get(state, state), **detail})
 
+    @staticmethod
+    def _stream_transaction(command, progress_callback):
+        # The helper accepts two fixed bytes: opt in, then optionally pause a
+        # download. Never apply a UI timeout to a live package installation.
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, shell=False) as process:
+            try:
+                process.stdin.write(b"1")
+                process.stdin.flush()
+            except BrokenPipeError:
+                pass
+            final = b""
+            pause = getattr(progress_callback, "pause_requested", None)
+            while True:
+                line = process.stdout.readline(16384)
+                if not line:
+                    break
+                try:
+                    event = json.loads(line)
+                except (ValueError, UnicodeError, RecursionError):
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                if event.get("event") == "progress" and event.get("state") in TRANSACTION_PHASE_LABELS:
+                    progress_callback(event)
+                    if pause and pause.is_set() and event["state"] == "downloading":
+                        try:
+                            process.stdin.write(b"p")
+                            process.stdin.flush()
+                        except BrokenPipeError:
+                            pass
+                        pause = None
+                elif "state" in event:
+                    final = line
+            return subprocess.CompletedProcess(command, process.wait(), final.decode(errors="replace"), "")
+
     def run_transaction(
             self, action, source_id, app_id, timeout=960,
             progress_callback=None):
@@ -1180,10 +1291,13 @@ class StoreController:
             payload = self.create_transaction(action, source_id, app_id)
             command = self.authorization_command(action, payload["request_id"])
             self._report_progress(progress_callback, "awaiting_authorization")
-            completed = self.command_runner(
-                command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout,
-                check=False, shell=False,
-            )
+            if self.command_runner is subprocess.run and progress_callback:
+                completed = self._stream_transaction(command, progress_callback)
+            else:
+                completed = self.command_runner(
+                    command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+                    timeout=timeout, check=False, shell=False,
+                )
             self._report_progress(progress_callback, "readback")
             raw = (completed.stdout or completed.stderr or "").strip().splitlines()
             try:
@@ -1239,6 +1353,8 @@ class StoreController:
             / "ming-os/store/local-deb"
         ))
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if shutil.disk_usage(root).free < reviewed[-1] + 8 * 1024**2:
+            raise ValueError("运行目录空间不足，无法暂存安装包。请释放空间后重试。")
         target = root / (request_id + ".deb")
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         source_fd = os.open(source_path, flags)
@@ -1289,6 +1405,15 @@ class StoreController:
                     "ok": False, "state": "authorization_failed",
                     "message": "授权被取消，或安装器没有返回可读结果。",
                 }
+            try:
+                self.core.TransactionJournal(self.result_journal_path()).write({
+                    "provider": "local-deb", "action": "install",
+                    "app_id": result.get("package") or "本地 DEB",
+                    "state": result["state"], "version": result.get("version"),
+                    "message": "已安装" if result.get("ok") else "本地安装未完成",
+                })
+            except OSError:
+                pass
             return result
         finally:
             _unlink_if_exists(staged)
@@ -1621,6 +1746,7 @@ DESKTOP_APPS = {
 STORE_COPY = {
     "wechat": ("chat", "聊天、视频通话与文件传输"),
     "papyrus": ("note", "文档、表格与 PDF 工作台"),
+    "ming-papyrus-workbench": ("note", "文档、表格与 PDF 工作台"),
     "ming-browser": ("world", "浏览网页，随时查找资料"),
     "ming-calculator": ("calc", "日常计算与百分比换算"),
     "ming-recorder": ("video", "截图、录屏与轻剪辑"),
@@ -1664,15 +1790,38 @@ def _store_inventory(controller, query="", source_id="all", curated=False):
     """Keep the first paint independent of the full on-disk AppStream index."""
     packages = _store_packages()
     items, statuses, identities = [], [], {}
-    section = "official"
+    section = "official" if curated else "catalog"
+    aliases = {}
+    if query:
+        try:
+            for entry in controller.featured_apps(query):
+                for provider_id, app_id in entry["sources"]:
+                    aliases.setdefault(provider_id, []).append(app_id)
+        except controller.core.StoreError:
+            pass
     for provider_id in controller.providers_for_section(section):
         if source_id not in (None, "", "all", provider_id):
             continue
         try:
             provider = controller.catalog.registry.get(provider_id)
             if curated and isinstance(provider, controller.core.DebianAptProvider):
-                provider = controller.core.DebianAptProvider(provider.catalog_root, appstream_paths=())
+                provider = controller.core.DebianAptProvider(provider.catalog_root, runner=provider.runner,
+                                                             appstream_paths=())
             matches = provider.search(query)
+            existing = {item["app_id"] for item in matches}
+            for app_id in aliases.get(provider_id, []):
+                if app_id not in existing:
+                    try:
+                        matches.append(provider.get(app_id))
+                    except KeyError:
+                        continue
+            if isinstance(provider, controller.core.DebianAptProvider):
+                provider.availability(matches)
+            if provider_id == "spark-public" and source_id == provider_id and not matches and not provider.cache_trusted:
+                statuses.append({"ok": False, "source_id": provider_id,
+                                 "message": provider.last_error or "请在「软件源」中联网核验星火目录。"})
+            if provider_id == "ming-official" and source_id == provider_id and not provider.search(""):
+                statuses.append({"ok": False, "source_id": provider_id, "message": "Ming 官方签名目录为空。"})
         except (KeyError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
             statuses.append({"ok": False, "source_id": provider_id, "message": str(exc)})
             continue
@@ -1681,6 +1830,13 @@ def _store_inventory(controller, query="", source_id="all", curated=False):
             package = item.get("package_name") or item["app_id"]
             state = (packages.get(package, {"installed": False}) if packages is not None
                      else {"installed": False, "state": "status_unavailable"})
+            if provider_id == "wine-official":
+                state = provider.installed_state(item["app_id"])
+            if provider_id == "vendor-official" and item.get("installation_mode") == "catalog":
+                try:
+                    provider.resolve(item["app_id"])
+                except controller.core.StoreError as exc:
+                    item.update(enabled=False, disabled_reason=str(exc))
             item["_installed_state"] = state
             if package in identities:
                 identities[package].setdefault("_alternatives", []).append(item)
@@ -1690,21 +1846,53 @@ def _store_inventory(controller, query="", source_id="all", curated=False):
     return {"items": items, "statuses": statuses}
 
 
+def _update_center_state():
+    # Share the update center's owner list and its bounded cache reader. The
+    # cache is display-only and can never contribute a transaction target.
+    for path in (pathlib.Path("/usr/local/lib/ming-os/ming-updates/updates.py"),
+                 pathlib.Path(__file__).resolve().parents[1] / "apps/ming-updates/updates.py"):
+        if not path.is_file():
+            continue
+        try:
+            spec = importlib.util.spec_from_file_location("ming_update_store_view", path)
+            center = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(center)
+            data = center.load(center.CACHEDIR / "summary-v1.json")
+            if data.get("schema") != 1:
+                data = {}
+            return set(center.APP_LABELS), data, center.valid_apps(data.get("apps"))
+        except (ImportError, OSError, AttributeError, ValueError, TypeError):
+            return set(), {}, []
+    return set(), {}, []
+
+
+def _low_memory():
+    if os.environ.get("MING_LOW_RESOURCE") == "1":
+        return True
+    try:
+        info = pathlib.Path("/proc/meminfo").read_text()
+        match = re.search(r"^MemTotal:\s+(\d+) kB", info, re.M)
+        return bool(match and int(match[1]) <= 4 * 1024**2)
+    except OSError:
+        return False
+
+
 class StoreJobs:
-    """Serialize system package operations. Only waiting jobs may be cancelled."""
+    """Serialize authorizations. A paused download relinquishes its place."""
     def __init__(self, controller, dispatch, changed):
         self.controller = controller
         self.dispatch = dispatch
         self.changed = changed
         self.jobs = []
         self.active = None
+        self.closed = False
 
     def pending(self, item):
         key = item.get("package_name") or item["app_id"]
         return next((job for job in self.jobs if job["key"] == key and not job.get("result")), None)
 
     def enqueue(self, item, action, notify=None):
-        if self.pending(item):
+        if self.closed or self.pending(item):
             return False
         job = {"item": item, "key": item.get("package_name") or item["app_id"],
                "action": action, "notify": notify, "state": "queued", "label": "等待处理"}
@@ -1713,8 +1901,27 @@ class StoreJobs:
         self._advance()
         return True
 
+    def pause(self, job):
+        if job["state"] == "queued":
+            job.update(state="paused", label="已暂停排队")
+        elif job["state"] == "downloading":
+            job["pause_requested"].set()
+            job.update(state="pausing", label="正在暂停下载")
+        else:
+            return False
+        self._publish(job)
+        return True
+
+    def resume(self, job):
+        if job["state"] != "paused" or self.closed:
+            return False
+        job.update(state="queued", label="等待继续")
+        self._publish(job)
+        self._advance()
+        return True
+
     def cancel(self, job):
-        if job["state"] != "queued":
+        if job["state"] not in ("queued", "paused"):
             return False
         self._finish(job, {"state": "cancelled", "message": "已取消排队。"})
         return True
@@ -1725,7 +1932,13 @@ class StoreJobs:
         self.changed()
 
     def _finish(self, job, result):
-        if job.get("result"):
+        if job.get("result") or job["state"] == "paused" and result.get("state") == "paused":
+            return
+        if result.get("state") == "paused":
+            job.update(state="paused", label="下载已暂停，继续时重新验证来源")
+            self.active = None
+            self._publish(job)
+            self._advance()
             return
         job["result"] = dict(result, action=job["action"])
         job["state"] = result.get("state", "failed")
@@ -1744,27 +1957,47 @@ class StoreJobs:
             return
         state = event.get("state")
         if event.get("result") and state != "toolbox_handoff_pending":
-            self._finish(job, event["result"])
+            if event["result"].get("provider") == "wine-official":
+                self._finish(job, event["result"])
+            return
+        if state == "downloading" and job["pause_requested"].is_set():
             return
         job["state"] = state
         job["label"] = str(event.get("label") or TRANSACTION_PHASE_LABELS.get(state, "处理中"))
+        if state == "downloading":
+            done, total = event.get("received"), event.get("total")
+            percent = event.get("percent")
+            if total and done is not None:
+                percent = 100 * done / total
+            if percent is not None:
+                job["label"] += " · %.0f%%" % percent
+            if done is not None:
+                job["label"] += " · %.1f MiB" % (done / 1024**2)
+            if event.get("host"):
+                job["label"] += " · " + event["host"]
         self._publish(job)
 
     def _advance(self):
-        if self.active:
+        if self.closed or self.active:
             return
         job = next((entry for entry in self.jobs if entry["state"] == "queued"), None)
         if not job:
             return
         self.active = job
+        job["pause_requested"] = threading.Event()
         item = job["item"]
         self._progress(job, {"state": "resolving"})
+
+        def progress(event):
+            self.dispatch(self._progress, job, event)
+
+        progress.pause_requested = job["pause_requested"]
 
         def worker():
             try:
                 result = self.controller.run_transaction(
                     job["action"], item["source_id"], item["app_id"],
-                    progress_callback=lambda event: self.dispatch(self._progress, job, event))
+                    progress_callback=progress)
             except Exception as exc:
                 result = {"state": "failed", "message": "操作未完成：%s" % exc}
             if not isinstance(result, dict):
@@ -1822,7 +2055,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     nav = {}
     nav_icons = {"home": "compass", "categories": "layout-grid", "featured": "chart-no-axes-column",
                  "downloads": "download", "installed": "circle-check", "updates": "refresh-cw",
-                 "local": "folder-open", "failures": "circle-alert"}
+                 "local": "folder-open", "sources": "sources", "failures": "circle-alert"}
     for name in NAVIGATION:
         row = Gtk.ListBoxRow()
         row.add_css_class("ming-store-navigation-row")
@@ -1844,7 +2077,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     settings = Gtk.MenuButton(child=settings_box, always_show_arrow=False)
     settings.add_css_class("flat")
     settings.add_css_class("store-settings")
-    source = Gtk.DropDown.new_from_strings(list(source_labels_for_section("official")))
+    source = Gtk.DropDown.new_from_strings(list(source_labels_for_section("catalog")))
     refresh_catalog = Gtk.Button(label="刷新目录")
     options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
     options.append(text("搜索范围", "store-title"))
@@ -1897,7 +2130,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     toolbar.set_content(scroller)
     split.set_content(toolbar)
     current_page = {"name": "home"}
-    current_section = {"name": "official"}
+    current_section = {"name": "catalog"}
     page_generation = {"value": 0}
     catalog_lock = threading.Lock()
     history, future = [], []
@@ -2067,7 +2300,13 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             item = job["item"]
             action = {"install": "安装", "update": "更新", "remove": "卸载", "refresh": "刷新"}[job["action"]]
             row = add_message("%s · %s" % (item.get("name") or job["key"], action), job["label"])
-            if job["state"] == "queued":
+            if job["state"] in ("paused", "queued", "downloading"):
+                paused = job["state"] == "paused"
+                toggle = Gtk.Button(label="继续" if paused else "暂停", valign=Gtk.Align.CENTER)
+                toggle.connect("clicked", lambda _button, selected=job, fn=jobs.resume if paused else jobs.pause:
+                               fn(selected))
+                row.add_suffix(toggle)
+            if job["state"] in ("queued", "paused"):
                 cancel = Gtk.Button(label="取消排队", valign=Gtk.Align.CENTER)
                 cancel.connect("clicked", lambda _button, selected=job: jobs.cancel(selected))
                 row.add_suffix(cancel)
@@ -2080,6 +2319,9 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                     button = Gtk.Button(label=presentation["retry_label"], valign=Gtk.Align.CENTER)
                     button.connect("clicked", lambda _button, selected=item, act=retry: jobs.enqueue(selected, act))
                     row.add_suffix(button)
+        past = Gtk.Button(label="安装与更新历史", halign=Gtk.Align.START)
+        past.connect("clicked", lambda *_: navigate("history", render=show_logs))
+        page.append(past)
         history_link = Gtk.Button(label="查看历史失败记录与诊断", halign=Gtk.Align.START)
         history_link.add_css_class("flat")
         history_link.connect("clicked", lambda *_: navigate("failures"))
@@ -2119,6 +2361,12 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                    "name": title, "summary": app.get_description() or "",
                    "_installed_state": {"installed": True}, "protected": True}
 
+    def with_desktop(items, query):
+        keys = {item["app_id"] for item in items}
+        return [app for app in local_desktop_apps(query)
+                if app["app_id"] not in keys and not (app["app_id"] == "papyrus"
+                                                       and "ming-papyrus-workbench" in keys)] + items
+
     def action_button(row, item, forced_action=None):
         installed = item.get("_installed_state") or {"installed": False}
         action = forced_action or ("remove" if installed.get("installed") else "install")
@@ -2126,7 +2374,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         button = Gtk.Button(label=labels[action], valign=Gtk.Align.CENTER)
         button.store_action = action
         homepage = official_link(item)
-        if homepage and item.get("installation_mode") == "user-provided":
+        if homepage and item.get("source_id") == "vendor-official":
             website_button = Gtk.Button(label="访问官网", valign=Gtk.Align.CENTER)
             website_button.set_tooltip_text("打开软件官方页面；不会自动安装")
             website_button.connect(
@@ -2151,7 +2399,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             button.set_sensitive(False)
             button.set_label("系统组件")
             button.set_tooltip_text("此软件由系统管理，不能卸载。")
-        elif (not item.get("enabled", True)
+        elif (not item.get("enabled", True) and action != "remove"
               and item.get("installation_mode") != "user-provided"):
             button.set_sensitive(False)
             button.set_label("暂不可安装")
@@ -2198,8 +2446,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 return
             if item.get("source_id") == "wine-official":
                 button.set_sensitive(False)
-                command = (
-                    "/usr/local/bin/ming-toolbox", "--install-windows", path)
+                command = ("/usr/local/bin/ming-compat", path)
                 try:
                     controller.process_spawner(command, shell=False)
                     set_row_result(row, button, {
@@ -2233,17 +2480,26 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         if item.get("source_id") != "desktop":
             action_button(row, item)
         for variant in [item] + item.get("_alternatives", []):
-            source_name = SOURCES.get(variant["source_id"], variant["source_id"])
+            source_name = variant.get("repository") or SOURCES.get(variant["source_id"], variant["source_id"])
             parts = [variant.get("package_name"), "Wine 兼容环境" if variant["source_id"] == "wine-official"
                      else "Linux 原生", "、".join(variant.get("architectures", []))]
             version = variant.get("resolved_version") or variant.get("version")
-            if version and version != "candidate":
+            if variant.get("disabled_reason"):
+                parts.append(variant["disabled_reason"])
+            elif variant.get("installation_mode") == "user-provided":
+                parts.append("自备安装包" if variant["source_id"] == "wine-official" else "仅提供官网")
+            elif version and version != "candidate":
                 parts.append("可用版本 " + version)
             if state.get("installed"):
                 parts.append("已安装 " + str(state.get("version") or ""))
             source_row = add_message(source_name, " · ".join(filter(None, parts)))
             if variant is not item:
                 action_button(source_row, variant)
+            if variant.get("disabled_reason"):
+                row_button(source_row, "检查软件源", lambda: navigate("sources"))
+            if variant["source_id"] in {"wine-official", "vendor-official"} or variant.get("compatibility_state"):
+                row_button(source_row, "兼容助手", lambda selected=variant:
+                           launch_helper("ming-compat", "--search", selected["name"]))
         for title_text, key in (("许可说明", "license"), ("安装说明", "installation_note"),
                                 ("软件依赖", "dependencies"), ("下载大小", "download_size"),
                                 ("安装后空间", "installed_size")):
@@ -2392,7 +2648,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 if state.get("installed"):
                     caption = "已安装"
                 elif item.get("installation_mode") == "user-provided":
-                    caption = "获取"
+                    caption = "兼容" if item["source_id"] == "wine-official" else "官网"
                 elif not item.get("enabled") or state.get("state") == "status_unavailable" or controller.live_mode():
                     caption = "详情"
                 else:
@@ -2456,8 +2712,13 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 hero.append(banner)
             page.append(hero)
         used = set()
-        for caption, keys in DISCOVERY:
+        low = _low_memory()
+        if low:
+            add_message("为低内存电脑推荐", "优先展示轻量工具。安装前可在详情中检查依赖和磁盘空间。")
+        for caption, keys in (sorted(DISCOVERY, key=lambda pair: pair[0] != "轻量好用") if low else DISCOVERY):
             selected = [lookup[key] for key in keys if key in lookup]
+            if caption == "轻量好用" and low:
+                selected = [app for app in selected if app.get("enabled") or app["_installed_state"].get("installed")]
             visible = [item for item in selected if item["app_id"] not in used][:4]
             if not visible:
                 continue
@@ -2491,7 +2752,10 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             clear_results()
             items = payload["items"]
             if source_id == "all":
-                items = list(local_desktop_apps(query)) + items
+                items = with_desktop(items, query)
+            elif source_id == "spark-public":
+                row = add_message("星火公开目录", "缓存仅供浏览，联网核验后才能安装匹配签名的软件。")
+                row_button(row, "联网核验", check_spark)
             if not items:
                 add_message(*home_empty_presentation([], payload["statuses"]), tone="empty")
             elif curated:
@@ -2602,8 +2866,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
 
     def show_installed():
         def render(payload):
-            items = list(local_desktop_apps(""))
-            items.extend(item for item in payload["items"] if item["_installed_state"].get("installed"))
+            items = with_desktop([item for item in payload["items"] if item["_installed_state"].get("installed")], "")
             heading("已安装")
             if items:
                 paged_shortcuts(items)
@@ -2616,14 +2879,95 @@ def _build_window(application, controller, initial_query="", local_deb=None):
 
         load_page_async(full_index, render, "暂无已安装软件", "可以在发现页浏览更多应用。")
 
+    def launch_helper(name, *args):
+        try:
+            controller.process_spawner(("/usr/local/bin/" + name, *args), shell=False)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            add_message("无法打开管理工具", "请检查系统是否已安装 " + name + "。", "error")
+
+    def row_button(row, label, callback):
+        button = Gtk.Button(label=label, valign=Gtk.Align.CENTER)
+        button.add_css_class("store-pill")
+        button.connect("clicked", lambda *_: callback())
+        row.add_suffix(button)
+        return button
+
+    def show_sources():
+        def read():
+            with catalog_lock:
+                return controller.source_health()
+
+        def browse(key):
+            options = source_options_for_section("catalog")
+            index = options.index(key)
+            if source.get_selected() == index:
+                navigate("home")
+            else:
+                search.set_text("")
+                source.set_selected(index)
+
+        def render(rows):
+            heading("软件源")
+            add_message("安装前会再次核验来源", "Live 模式只能浏览，安装系统后才能授权。" if controller.live_mode()
+                        else "以下为本机目录状态。实际下载还受网络、依赖和可用空间影响。")
+            for info in rows:
+                key = info["source_id"]
+                count = " · %d 项" % info["count"] if info["count"] is not None else ""
+                row = add_message(SOURCES[key] + count + " · " + info["capability"], info["message"])
+                if key == "debian-apt":
+                    row_button(row, "检查与修复", lambda: launch_helper("ming-mirrors"))
+                if key == "spark-public":
+                    row_button(row, "联网核验", check_spark)
+                if key == "local-deb":
+                    row_button(row, "本地安装", lambda: navigate("local"))
+                if key == "wine-official":
+                    row_button(row, "兼容助手", lambda: launch_helper("ming-compat"))
+                if info.get("count") and key in source_options_for_section("catalog"):
+                    row_button(row, "浏览", lambda selected=key: browse(selected))
+            again = Gtk.Button(label="重新读取本机状态", halign=Gtk.Align.START)
+            again.connect("clicked", lambda *_: show_sources())
+            page.append(again)
+
+        load_page_async(read, render, "没有软件源", "请检查系统目录。")
+
+    spark_running = False
+
+    def check_spark():
+        nonlocal spark_running
+        if spark_running:
+            return
+        spark_running = True
+        page_generation["value"] += 1
+        generation = page_generation["value"]
+        clear_results()
+        heading("星火公开目录")
+        add_message("正在联网核验", "检查签名、发布时间和软件包摘要。可以先浏览其他页面。", "loading")
+
+        def finish(status):
+            nonlocal spark_running
+            spark_running = False
+            if page_generation["value"] == generation:
+                show_sources()
+            return False
+
+        def worker():
+            status = controller.refresh_provider("spark-public")
+            GLib.idle_add(finish, status)
+
+        threading.Thread(target=worker, name="ming-store-spark-check", daemon=True).start()
+
     def show_updates():
         def check_updates():
+            owners, cache, managed = _update_center_state()
             payload = full_index()
             updates = []
             unavailable = False
             for item in payload["items"]:
                 state = item["_installed_state"]
-                if state.get("state") == "status_unavailable":
+                if item.get("origin") == "ming-local" or item["package_name"] in owners:
+                    continue
+                if state.get("state") == "status_unavailable" or (
+                        state.get("installed") and not item.get("enabled")):
                     unavailable = True
                 if not state.get("installed") or not item.get("enabled") or item.get("installation_mode") == "user-provided":
                     continue
@@ -2635,14 +2979,25 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                         updates.append(dict(item, available_version=candidate, installed_version=state["version"]))
                 except (KeyError, OSError, RuntimeError, subprocess.SubprocessError, ValueError):
                     unavailable = True
-            return {"items": updates, "partial": unavailable or bool(payload["statuses"])}
+            return {"items": updates, "partial": unavailable or bool(payload["statuses"]),
+                    "cache": cache, "managed": managed}
 
         def render(payload):
             heading("更新")
+            cache = payload["cache"]
+            available = ["%s %s" % (item["label"], item["candidate"]) for item in payload["managed"]]
+            if isinstance(cache.get("system_version"), str) and cache["system_version"]:
+                available.append("系统 " + cache["system_version"][:80])
+            detail = "、".join(available) or "打开更新中心查看系统和独立应用状态。"
+            if cache.get("status") not in {"current", "ready"}:
+                detail = "检查未完成，已有结果可能过期。" + detail
+            row = add_message("统一更新中心", detail)
+            row_button(row, "打开更新中心", lambda: launch_helper("ming-updates"))
+            heading("其他已安装软件")
             if payload["partial"]:
                 add_message("部分软件未能检查更新", "请稍后重试或在商店设置中刷新目录。", "warning")
             elif not payload["items"]:
-                add_message("暂无可用更新", "已安装软件当前没有可验证的新版本。")
+                add_message("本机目录未发现新版本", "可在软件源页面检查镜像与索引。")
             for item in payload["items"]:
                 add_software_row(item, forced_action="update")
 
@@ -2651,14 +3006,20 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     def show_logs(_button=None):
         page_generation["value"] += 1
         clear_results()
+        heading("安装与更新历史")
         records = controller.read_log(limit=100)
         if not records:
             add_message("暂无商店日志", "完成一次软件操作后会在这里显示脱敏记录。")
         for record in reversed(records):
-            add_message(
-                str(record.get("app_id") or "系统记录"),
-                "%s · %s" % (record.get("state", "unknown"), record.get("message") or record.get("detail") or ""),
-            )
+            action = {"install": "安装", "update": "更新", "remove": "卸载",
+                      "refresh": "刷新"}.get(record.get("action"), "操作")
+            origin = record.get("provider")
+            installed = record.get("installed_state") or {}
+            version = installed.get("version") if isinstance(installed, dict) else None
+            details = [record.get("timestamp"), SOURCES.get(origin, origin), version or record.get("version"),
+                       record.get("message") or record.get("detail") or record.get("state")]
+            add_message("%s · %s" % (record.get("app_id") or "系统记录", action),
+                        " · ".join(str(part) for part in details if part))
 
     def run_diagnostic(button, upload=False, confirmed=False):
         button.set_sensitive(False)
@@ -2736,6 +3097,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         page_generation["value"] += 1
         clear_results()
         heading("本地安装")
+        compat = add_message("Windows 安装包", "先搜索 Linux 原生版本，再检查 EXE 或 MSI 的兼容性。")
+        row_button(compat, "兼容助手", lambda: launch_helper("ming-compat"))
         row = add_message("选择本地 DEB 软件包", "也可以把文件拖入窗口。检查文件信息后，由你确认是否安装。")
         choose = Gtk.Button(label="选择文件", valign=Gtk.Align.CENTER)
         choose.connect("clicked", choose_user_artifact, row, choose, {})
@@ -2794,6 +3157,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             "home": show_home, "catalog": show_home, "featured": show_featured,
             "categories": show_categories, "installed": show_installed, "updates": show_updates,
             "downloads": show_downloads, "local": show_local, "failures": show_failures,
+            "sources": show_sources, "history": show_logs,
         }[name]()
 
     def travel(origin, destination):
@@ -2865,11 +3229,17 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         # Do not launch queued authorization requests after the user exits.
         page_generation["value"] += 1
         current_page["name"] = "closed"
+        jobs.closed = True
         for job in list(jobs.jobs):
-            if job["state"] == "queued":
+            if job["state"] in ("queued", "paused"):
                 jobs.cancel(job)
         return False
 
+    def open_search(query):
+        source.set_selected(0)
+        navigate("home", query)
+
+    window.open_search = open_search
     window.connect("close-request", close_window)
     if local_deb:
         window.connect("map", lambda _window: load_local_deb_async(local_deb)
@@ -2905,9 +3275,15 @@ def run_gui(initial_query="", local_deb=None):
 
     # A file opened while the store is already running needs its own review.
     application = (Adw.Application(application_id=APP_ID, flags=Gio.ApplicationFlags.NON_UNIQUE)
-                   if local_deb else Adw.Application(application_id=APP_ID))
+                   if local_deb else Adw.Application(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE))
 
-    def activate(app):
+    def activate(app, query=""):
+        existing = app.get_active_window()
+        if existing:
+            if query and hasattr(existing, "open_search"):
+                existing.open_search(query)
+            existing.present()
+            return
         provider = Gtk.CssProvider()
         provider.load_from_data(MING_MINT_CSS.encode("utf-8"))
         Gtk.StyleContext.add_provider_for_display(
@@ -2917,15 +3293,24 @@ def run_gui(initial_query="", local_deb=None):
         try:
             controller = StoreController()
             window = _build_window(
-                app, controller, initial_query=initial_query, local_deb=local_deb)
+                app, controller, initial_query=query, local_deb=local_deb)
         except Exception as exc:
             window = Adw.ApplicationWindow(application=app)
             window.set_title(APP_NAME)
             window.set_content(Gtk.Label(label="商店暂不可用：%s" % exc, wrap=True))
         window.present()
 
-    application.connect("activate", activate)
-    return application.run([])
+    if local_deb:
+        application.connect("activate", activate)
+        return application.run([])
+
+    def command_line(app, command):
+        arguments = command.get_arguments()
+        activate(app, arguments[-1] if len(arguments) > 1 else "")
+        return 0
+
+    application.connect("command-line", command_line)
+    return application.run([sys.argv[0], "--", initial_query])
 
 
 def main(argv=None):
@@ -2935,7 +3320,17 @@ def main(argv=None):
     parser.add_argument("--inspect-deb")
     parser.add_argument("--local-deb")
     parser.add_argument("--status", action="store_true")
+    parser.add_argument("--sources", action="store_true", help="输出本机软件源状态（不联网）")
+    parser.add_argument("--check-spark", action="store_true", help="联网核验星火目录并输出各来源状态")
     args = parser.parse_args(argv)
+    if args.sources or args.check_spark:
+        controller = StoreController()
+        if args.check_spark:
+            controller.refresh_provider("spark-public")
+        rows = controller.source_health()
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return int(args.check_spark and not any(row.get("candidates") for row in rows
+                                               if row["source_id"] == "spark-public"))
     if args.featured:
         try:
             print(json.dumps(StoreController().featured_apps(args.search), ensure_ascii=False, indent=2))

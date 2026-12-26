@@ -217,21 +217,21 @@ class PackageInstaller:
     @staticmethod
     def _apt_install_command(package_file):
         return (
-            "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+            "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
             "-o", "Dpkg::Lock::Timeout=30", "install", str(package_file),
         )
 
     @staticmethod
     def _apt_fix_command():
         return (
-            "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+            "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
             "-o", "Dpkg::Lock::Timeout=30", "-f", "install",
         )
 
     @staticmethod
     def _apt_reinstall_command(package):
         return (
-            "apt-get", "-y", "-o", "Dpkg::Use-Pty=0", "--reinstall",
+            "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0", "--reinstall",
             "-o", "Dpkg::Lock::Timeout=30", "install", package,
         )
 

@@ -16,6 +16,9 @@ import os
 import pathlib
 import re
 import secrets
+import select
+import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -36,7 +39,7 @@ PROTECTED_PACKAGES = {
     "apt", "dpkg", "systemd", "policykit-1", "network-manager",
     "xfce4-session", "xfwm4", "lightdm", "linux-image-amd64",
     "grub-pc", "grub-efi-amd64", "firefox-esr", "ming-store",
-    "ming-settings", "ming-toolbox",
+    "ming-settings", "ming-toolbox", "python3", "ming-updates",
 }
 
 
@@ -72,7 +75,8 @@ def _load_core():
 def default_runner(command, timeout=300):
     completed = subprocess.run(
         list(command), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout,
-        check=False, shell=False, env=dict(os.environ, LC_ALL="C.UTF-8", DEBIAN_FRONTEND="noninteractive"),
+        check=False, shell=False, stdin=subprocess.DEVNULL,
+        env=dict(os.environ, LC_ALL="C.UTF-8", DEBIAN_FRONTEND="noninteractive"),
     )
     return completed.returncode, completed.stdout, completed.stderr
 
@@ -114,6 +118,108 @@ class StoreControl:
             max_bytes=8 * 1024 * 1024 * 1024, allowed_hosts={"github.com"},
             redirect_hosts={"release-assets.githubusercontent.com"})
         self.artifact_root = pathlib.Path(artifact_root)
+        self.streaming = False
+        self.last_report = 0.0
+
+    def _emit(self, phase, **values):
+        if self.streaming:
+            try:
+                print(json.dumps(dict(event="progress", state=phase, **values)), flush=True)
+            except BrokenPipeError:
+                self.streaming = False
+
+    def _download_status(self, received=None, total=None, host=None, percent=None):
+        # Only the read-only download phase accepts a pause. Never forward the
+        # input stream to APT, dpkg or package scripts.
+        if not self.streaming:
+            return
+        if select.select([0], [], [], 0)[0]:
+            if os.read(0, 1) in (b"p", b""):
+                raise StoreControlError("paused", "下载已暂停。继续时将重新验证来源。")
+        now = time.monotonic()
+        if now - self.last_report >= .4 or received == 0:
+            self.last_report = now
+            self._emit("downloading", received=received, total=total, host=host, percent=percent)
+
+    def _artifact(self, request, downloader, url, destination, digest):
+        # A new request always gets a new private directory. Only a partial
+        # keyed by the same user, provider and authenticated SHA can resume.
+        key = "%s/%s/%s" % (request.uid, request.provider, digest)
+        resume = self.artifact_root / (hashlib.sha256(key.encode()).hexdigest() + ".part")
+        partial = destination.with_suffix(".deb.part")
+        try:
+            os.replace(resume, partial)
+        except FileNotFoundError:
+            pass
+        try:
+            if isinstance(downloader, self.core.SecureDownloader):
+                downloader.progress = self._download_status
+                downloader.reserve_bytes = 64 * 1024**2
+                mirrors = self.core.spark_artifact_urls(url)[1:] if request.provider == "spark-public" else ()
+                return downloader.download(url, destination, digest, mirrors=mirrors)
+            return downloader.download(url, destination, digest)
+        except self.core.InsufficientSpace as exc:
+            raise StoreControlError("insufficient_space", str(exc)) from exc
+        except (self.core.DownloadRejected, self.core.IntegrityError) as exc:
+            raise StoreControlError("integrity_failed", "软件包来源或 SHA256 校验失败，已停止安装。") from exc
+        except (self.core.DownloadFailed, OSError) as exc:
+            raise StoreControlError("network_failed", "下载中断，重试时将尝试续传。") from exc
+        finally:
+            if partial.is_file() and not partial.is_symlink():
+                os.replace(partial, resume)
+                try:
+                    destination.parent.rmdir()
+                except OSError:
+                    pass
+
+    def _apt_download(self, command):
+        # Keep the archive lock only while actually downloading. APT manages
+        # partial archives and re-verifies hashes on the next authorized run.
+        argv = ["apt-get", "--download-only", "-o", "APT::Status-Fd=1", *command[1:]]
+        with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, start_new_session=True,
+                              env=dict(os.environ, LC_ALL="C.UTF-8", DEBIAN_FRONTEND="noninteractive")) as proc:
+            tail = b""
+            try:
+                deadline = time.monotonic() + 900
+                percent = 0
+                while True:
+                    if time.monotonic() > deadline:
+                        raise StoreControlError("timeout", "下载超时，重试时将尝试续传。")
+                    self._download_status(percent=percent)
+                    if not select.select([proc.stdout], [], [], .25)[0]:
+                        continue
+                    block = os.read(proc.stdout.fileno(), 8192)
+                    if not block:
+                        break
+                    tail = (tail + block)[-16384:]
+                    status = re.findall(rb"dlstatus:[^:\n]*:(\d+)(?:\.\d+)?:", tail)
+                    if status:
+                        percent = min(100, int(status[-1][:3]))
+                if proc.wait(timeout=15):
+                    raise StoreControlError(*self._apt_error(tail.decode(errors="replace")))
+                self._download_status(percent=100)
+            finally:
+                if proc.poll() is None:
+                    # This process only fetches archives. Never signal the
+                    # separate installing process, even on a GUI disconnect.
+                    try:
+                        os.killpg(proc.pid, signal.SIGINT)
+                        proc.wait(timeout=5)
+                    except ProcessLookupError:
+                        pass
+                    except subprocess.TimeoutExpired:
+                        os.killpg(proc.pid, signal.SIGKILL)
+
+    def _apt_install(self, request, target):
+        command = ("apt-get", "-y", "-o", "Dpkg::Use-Pty=0", "-o", "Acquire::Retries=3",
+                   "--no-remove", "--no-install-recommends", "install", target)
+        if self.streaming:
+            self._apt_download(command)
+        self._journal(request, "installing")
+        rc, _output, error = self._call(command, timeout=None)
+        if rc:
+            raise StoreControlError(*self._apt_error(error))
 
     def _call(self, command, timeout=300):
         try:
@@ -224,6 +330,8 @@ class StoreControl:
         return path.parent / claimed, request
 
     def _journal(self, request, state, detail=""):
+        if state in {"resolving", "verifying", "installing", "readback", "refreshing"}:
+            self._emit(state)
         event = {
             "schema": "ming.store.transaction.event.v1",
             "request_id": request.request_id,
@@ -402,7 +510,7 @@ class StoreControl:
             filename = pathlib.PurePosixPath(
                 urllib.parse.urlsplit(str(resolved.get("download_url") or "")).path
             ).name
-        if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+ -]{0,127}\.deb", filename)
+        if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+~ -]{0,127}\.deb", filename)
                 or pathlib.PurePath(filename).name != filename):
             raise StoreControlError("provider_unavailable", "星火软件包文件名不安全。", 9)
         return filename
@@ -437,13 +545,7 @@ class StoreControl:
         artifact_dir = self._secure_artifact_dir(request.request_id)
         destination = artifact_dir / filename
         self._journal(request, "downloading")
-        try:
-            downloaded = self.downloader.download(url, destination, digest)
-        except StoreControlError:
-            raise
-        except Exception as exc:
-            state, message = self._apt_error(str(exc))
-            raise StoreControlError(state, message) from exc
+        downloaded = self._artifact(request, self.downloader, url, destination, digest)
         try:
             info = destination.lstat()
         except OSError as exc:
@@ -498,15 +600,7 @@ class StoreControl:
             raise StoreControlError(
                 "legacy_dependency", "该星火软件包依赖已退役的 Spark/APM/ACE 运行时，已拒绝安装。", 9)
         self._journal(request, "awaiting_authorization")
-        self._journal(request, "installing")
-        rc, _output, error = self._call((
-            "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
-            "-o", "Acquire::Retries=3", "--no-install-recommends",
-            "install", str(destination),
-        ), timeout=900)
-        if rc != 0:
-            state, message = self._apt_error(error)
-            raise StoreControlError(state, message)
+        self._apt_install(request, str(destination))
         self._journal(request, "readback")
         state = self._installed(package_name)
         if (not state["installed"] or state["version"] != expected_version
@@ -527,39 +621,37 @@ class StoreControl:
         digest = str(resolved.get("sha256") or "").strip().lower()
         filename = str(resolved.get("artifact_filename") or "")
         if not package_name or not version or architecture != "amd64":
-            raise StoreControlError("provider_unavailable", "Ming 官方软件解析结果不完整。", 9)
+            raise StoreControlError("provider_unavailable", "目录软件解析结果不完整。", 9)
         if pathlib.PurePosixPath(filename).name != filename or not filename.endswith(".deb"):
-            raise StoreControlError("provider_unavailable", "Ming 官方软件包文件名不安全。", 9)
+            raise StoreControlError("provider_unavailable", "目录软件包文件名不安全。", 9)
         if not self.core.SHA256.fullmatch(digest):
-            raise StoreControlError("provider_unavailable", "Ming 官方软件包缺少 SHA256。", 9)
+            raise StoreControlError("provider_unavailable", "目录软件包缺少 SHA256。", 9)
         artifact_dir = self._secure_artifact_dir(request.request_id)
         destination = artifact_dir / filename
         self._journal(request, "downloading")
-        try:
-            self.official_downloader.download(url, destination, digest)
-        except Exception as exc:
-            raise StoreControlError("network_failed", "Ming 官方软件包下载或校验失败。", 9) from exc
+        self._artifact(request, self.official_downloader, url, destination, digest)
+        self._journal(request, "verifying")
+        with destination.open("rb") as artifact:
+            actual = hashlib.sha256()
+            for chunk in iter(lambda: artifact.read(1024 * 1024), b""):
+                actual.update(chunk)
+        if actual.hexdigest() != digest:
+            _unlink_if_exists(destination)
+            raise StoreControlError("integrity_failed", "目录软件包 SHA256 校验失败。", 9)
         rc, metadata_output, _error = self._call((
             "dpkg-deb", "--field", str(destination), "Package", "Version", "Architecture",
             "Depends", "Pre-Depends",
         ), timeout=30)
         if rc != 0:
-            raise StoreControlError("invalid_package", "Ming 官方软件包元数据无法读取。", 9)
+            raise StoreControlError("invalid_package", "目录软件包元数据无法读取。", 9)
         metadata = self._deb_metadata(metadata_output)
         if (metadata.get("package") != package_name or metadata.get("version") != version
                 or metadata.get("architecture") != architecture):
-            raise StoreControlError("identity_mismatch", "Ming 官方软件包身份与签名目录不一致。", 9)
+            raise StoreControlError("identity_mismatch", "目录软件包身份与受信目录不一致。", 9)
         if self._has_legacy_spark_dependency("\n".join(metadata.get("dependencies") or [])):
             raise StoreControlError("legacy_dependency", "软件包依赖已退役运行时，已拒绝安装。", 9)
         self._journal(request, "awaiting_authorization")
-        self._journal(request, "installing")
-        rc, _output, error = self._call((
-            "apt-get", "-y", "-o", "Dpkg::Use-Pty=0", "-o", "Acquire::Retries=3",
-            "--no-install-recommends", "install", str(destination),
-        ), timeout=900)
-        if rc != 0:
-            state, message = self._apt_error(error)
-            raise StoreControlError(state, message)
+        self._apt_install(request, str(destination))
         self._journal(request, "readback")
         state = self._installed(package_name)
         if (not state["installed"] or state["version"] != version
@@ -629,6 +721,10 @@ class StoreControl:
     @staticmethod
     def _apt_error(stderr):
         detail = (stderr or "").casefold()
+        if any(part in detail for part in ("no space left", "not enough free space", "insufficient space")):
+            return "insufficient_space", "磁盘空间不足，请清理空间后重试。"
+        if "packages need to be removed" in detail or "removals" in detail:
+            return "dependency_failed", "安装会移除其他软件，已停止。请检查软件源和依赖。"
         if "could not get lock" in detail or "unable to acquire" in detail:
             return "dpkg_lock", "软件管理器正忙，请稍后重试。"
         if "temporary failure resolving" in detail or "failed to fetch" in detail:
@@ -709,6 +805,8 @@ class StoreControl:
             raise StoreControlError("protected_package", "该软件是系统核心组件，不能卸载。", 8)
 
         if action in ("install", "update"):
+            if min(shutil.disk_usage("/").free, shutil.disk_usage("/var").free) < 64 * 1024**2:
+                raise StoreControlError("insufficient_space", "可用空间不足 64 MiB，请清理后重试。")
             if self._legacy_package_name(package):
                 raise StoreControlError(
                     "legacy_dependency",
@@ -723,7 +821,7 @@ class StoreControl:
                 raise StoreControlError("candidate_changed", "软件版本已变化，请刷新页面后重试。", 9)
             if request.provider == "spark-public":
                 state = self._spark_install(request, item, resolved, action)
-            elif request.provider == "ming-official":
+            elif request.provider in ("ming-official", "vendor-official") and not resolved.get("requires_user_artifact"):
                 state = self._official_install(request, item, resolved, action)
             else:
                 target = resolved.get("apt_target")
@@ -736,16 +834,7 @@ class StoreControl:
                         "legacy_dependency",
                         "该软件包依赖已退役的 Spark/APM/ACE 运行时，已拒绝安装。", 9)
                 self._journal(request, "awaiting_authorization")
-                command = (
-                    "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
-                    "-o", "Acquire::Retries=3", "--no-install-recommends",
-                    "install", target,
-                )
-                self._journal(request, "installing")
-                rc, _output, error = self._call(command, timeout=900)
-                if rc != 0:
-                    state, message = self._apt_error(error)
-                    raise StoreControlError(state, message)
+                self._apt_install(request, target)
                 self._journal(request, "readback")
                 state = self._installed(package)
                 expected_architecture = str(
@@ -760,11 +849,18 @@ class StoreControl:
                     raise StoreControlError("readback_failed", "软件操作结束，但版本读回不一致。")
         elif action == "remove":
             self._journal(request, "awaiting_authorization")
+            rc, plan, error = self._call((
+                "apt-get", "-s", "--no-auto-remove", "remove", package), timeout=45)
+            if rc:
+                raise StoreControlError(*self._apt_error(error))
+            removals = {entry.split(":")[0] for entry in re.findall(r"^Remv\s+(\S+)", plan, re.M)}
+            if removals != {package}:
+                raise StoreControlError("protected_package", "卸载会影响其他软件或目标已改变，已停止。")
             self._journal(request, "installing")
             rc, _output, error = self._call((
                 "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
                 "remove", "--no-auto-remove", package,
-            ), timeout=900)
+            ), timeout=None)
             if rc != 0:
                 state, message = self._apt_error(error)
                 raise StoreControlError(state, message)
@@ -776,7 +872,7 @@ class StoreControl:
             self._journal(request, "awaiting_authorization")
             self._journal(request, "installing")
             rc, _output, error = self._call((
-                "apt-get", "update", "-o", "Acquire::Retries=3",
+                "apt-get", "update", "--error-on=any", "-o", "Acquire::Retries=3",
             ), timeout=300)
             if rc != 0:
                 state, message = self._apt_error(error)
@@ -821,6 +917,8 @@ def main(argv=None):
     parser.add_argument("request_id")
     args = parser.parse_args(argv)
     control = StoreControl()
+    if stat.S_ISFIFO(os.fstat(0).st_mode) and select.select([0], [], [], 0)[0]:
+        control.streaming = os.read(0, 1) == b"1"
     try:
         result = control.execute(args.action, args.request_id)
     except StoreControlError as exc:

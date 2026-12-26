@@ -8,6 +8,34 @@
   },
   "applications": [
     {
+      "app_id": "feishu", "name": "飞书", "package_name": "bytedance-feishu",
+      "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
+      "license": "厂商许可协议", "categories": ["社交"], "vendor_homepage": "https://www.feishu.cn/download",
+      "installation_note": "仅提供官网入口。请核对厂商当前是否提供适合本机的 Linux DEB，兼容性尚未验证。",
+      "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
+    },
+    {
+      "app_id": "tencent-meeting", "name": "腾讯会议", "package_name": "wemeet",
+      "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
+      "license": "厂商许可协议", "categories": ["社交"], "vendor_homepage": "https://meeting.tencent.com/download/",
+      "installation_note": "仅提供官网入口。请核对厂商当前是否提供适合本机的 Linux DEB，兼容性尚未验证。",
+      "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
+    },
+    {
+      "app_id": "baidunetdisk", "name": "百度网盘", "package_name": "baidunetdisk",
+      "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
+      "license": "厂商许可协议", "categories": ["工具"], "vendor_homepage": "https://pan.baidu.com/download",
+      "installation_note": "仅提供官网入口。请核对厂商当前是否提供适合本机的 Linux DEB，兼容性尚未验证。",
+      "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
+    },
+    {
+      "app_id": "alipan", "name": "阿里云盘", "package_name": "alipan",
+      "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
+      "license": "厂商许可协议", "categories": ["工具"], "vendor_homepage": "https://www.alipan.com/download",
+      "installation_note": "仅提供官网入口。请核对厂商当前是否提供适合本机的 Linux DEB，兼容性尚未验证。",
+      "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
+    },
+    {
       "app_id": "google-chrome", "name": "Chrome", "package_name": "google-chrome-stable",
       "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
       "license": "厂商许可协议", "categories": ["浏览器"], "vendor_homepage": "https://www.google.com/chrome/",
@@ -27,9 +55,13 @@
     },
     {
       "app_id": "dbeaver", "name": "DBeaver", "package_name": "dbeaver-ce",
-      "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
+      "version": "26.3.1", "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
       "license": "Apache-2.0（社区版）", "categories": ["开发"], "vendor_homepage": "https://dbeaver.io/download/",
-      "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
+      "download_url": "https://github.com/dbeaver/dbeaver/releases/download/26.3.1/dbeaver-ce-26.3.1-linux-x86_64.deb",
+      "download_size": 136678792, "installed_size": 230458368, "desktop_ids": ["dbeaver-ce.desktop"],
+      "installation_note": "厂商 GitHub 发布包，按系统随附目录固定版本并校验 SHA256。也可从官网下载后使用本地安装。",
+      "identity": {"type": "sha256", "sha256": "42f27e20e6adcb8652e5177a46a2cee10e7693e7d74894b5b6043da07ffb2a88"},
+      "enabled": true, "protected": false
     },
     {
       "app_id": "obsidian", "name": "Obsidian", "package_name": "obsidian",

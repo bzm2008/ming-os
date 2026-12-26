@@ -1,0 +1,15 @@
+#!/usr/bin/python3 -I
+import sys
+import subprocess
+sys.path.insert(0,'/usr/local/lib/ming-os/ming-mirrors')
+import mirrors
+if len(sys.argv)!=2:
+    raise SystemExit(2)
+try:
+    mirrors.apply(sys.argv[1])
+except (ValueError,RuntimeError) as exc:
+    print(str(exc))
+    raise SystemExit(1)
+except (OSError,subprocess.SubprocessError):
+    print('未完成切换，请检查网络、权限与其他软件安装任务。')
+    raise SystemExit(1)
