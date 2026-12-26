@@ -153,15 +153,19 @@ def exercise(vm,secret):
         with Image.open(vm.capture('controls-settings')) as image:
             left,top=settings_origin(image)
         # Navigate via the actual search field in the settings window.
-        vm.click(left+413,top+38)
-        vm.key('ctrl+a')
-        for char in 'ntp':
-            vm.key(char)
-        time.sleep(1)
-        vm.key('ret')
-        vm.wait('controls-time','最近成功校时|自动设置时间|当前时区|立即同步',20,1)
-        time.sleep(2)
-        vm.capture('controls-time')
+        for query,page,pattern in [
+                ('ntp','time','最近成功校时|自动设置时间|当前时区|立即同步'),
+                ('ddc','levels','外接显示器|设备与修复|选择设备|内屏背光|通话与诊断'),
+                ('energy','energy','电源模式|合上笔记本盖子|电源状态|电池信息')]:
+            vm.click(left+413,top+38)
+            vm.key('ctrl+a')
+            for char in query:
+                vm.key(char)
+            time.sleep(1)
+            vm.key('ret')
+            vm.wait('controls-'+page,pattern,20,1)
+            time.sleep(2)
+            vm.capture('controls-'+page)
         vm.key('alt+f4')
         time.sleep(1.5)
         marker(vm,('MING_AUDIO_END',),95)

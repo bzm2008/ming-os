@@ -68,8 +68,10 @@ class PlaybackTests(unittest.TestCase):
         self.assertEqual(screen.clicks, ["play"])
         self.assertLessEqual(screen.now, 60)
         self.assertEqual(screen.hovers, ["player"])
-        data, _ = simulate(lambda t: dict(state="missing", element=None))
+        data, screen = simulate(lambda t: dict(state="missing", element=None))
         self.assertEqual(data["status"], "no_visible_player")
+        self.assertFalse(screen.clicks or screen.hovers or screen.requests)
+        self.assertLessEqual(screen.now, 60)
 
     def test_explicit_restriction_must_stop_before_interaction(self):
         for notice in ("rights", "region", "authorization", "browser", "unavailable"):
