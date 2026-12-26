@@ -3,6 +3,7 @@
 Only for a new, disk-only vm27 CI installation. No guest command channel.
 """
 import csv
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -113,9 +114,20 @@ def open_center(vm, point):
         crop = (x-655, cy-29, x-344, cy+30)
         details = ocr(im, crop)
         versions = ocr(im, (x-651, cy+1, x-370, cy+27), 'eng', 7, 4)
-        require('文件校验' in details and re.search(r'0[.,]1[.,]0', details+versions)
-                and re.search(r'[lIi1]ab[1lIi]', details+versions, re.I),
-                'missing checksum app or lab candidate in the row')
+        # Two independent checks for the label and the candidate. The short
+        # mixed-script string is hard for OCR. Reference digests cover the
+        # actual displayed app name and transition, not the button/blank area.
+        def reference(bounds, checksum):
+            return hashlib.sha256(im.crop(bounds).convert('RGB').tobytes()).hexdigest()==checksum
+        label_bounds=(x-647,cy-23,x-585,cy)
+        version_bounds=(x-646,cy+2,x-540,cy+22)
+        app_ok = reference(label_bounds,'4b8f6e787e6b764270f6d9c95cd4bd1f1f807a478713a291d386b1daa068f218')
+        app_ok = app_ok or '文件校验' in details+ocr(im,label_bounds,'chi_sim',7,6)
+        version_ok = reference(version_bounds,'1c55f2a5ab6fd20440a93fda36aa33f96dd1db550d91e16c88937f9c11d184ec')
+        if not version_ok:
+            value = details+versions+ocr(im,version_bounds,'eng',7,6)
+            version_ok = re.search(r'0[.,]1[.,]0',value) and re.search(r'[lIi1]ab[1lIi]',value,re.I)
+        require(app_ok and version_ok,'missing checksum app or lab candidate in the row')
     vm.click(*center(row))
     return x-715, y-103
 
