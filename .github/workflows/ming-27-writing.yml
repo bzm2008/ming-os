@@ -1,0 +1,42 @@
+name: Ming 27 offline writing
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/ming-os-27-dev]
+    paths:
+      - '.github/workflows/ming-27-writing.yml'
+      - 'tools/qa/writing27/**'
+      - 'assets/ming-ime27/**'
+      - 'apps/papyrus/workbench/**'
+      - 'apps/ming-tools/**'
+permissions:
+  contents: read
+jobs:
+  writing:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Debian 13 and a disposable writing account
+        run: |
+          docker build --build-arg QA_UID="$(id -u)" -t ming-writing - < tools/qa/writing27/Dockerfile
+          install -d -m700 "$RUNNER_TEMP/writing"
+      - name: Exercise four editors on private X servers without network access
+        run: |
+          docker run --rm --network=none --shm-size=512m --cap-drop=ALL \
+            -v "$PWD/assets/ming-ime27:/ime:ro" \
+            -v "$PWD/apps/papyrus/workbench:/apps/papyrus/workbench:ro" \
+            -v "$PWD/apps/ming-tools:/apps/ming-tools:ro" \
+            -v "$PWD/tools/qa/writing27:/qa:ro" \
+            -v "$RUNNER_TEMP/writing:/proof:rw" ming-writing
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-writing
+          path: |
+            ${{ runner.temp }}/writing/*.png
+            ${{ runner.temp }}/writing/*.json
+          if-no-files-found: error
+          retention-days: 7

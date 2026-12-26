@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+body { font: 20px sans-serif; background: #f5f9f7; padding: 24px; color: #183834 }
+textarea { position: fixed; left: 2%; width: 95%; height: 32px; bottom: 3px; font: 20px sans-serif }
+</style>
+Firefox ESR · 离线输入测试
+<textarea autofocus spellcheck="false" aria-label="测试正文"></textarea>
+<script>
+const editor = document.querySelector('textarea')
+function observe() {
+  const active = document.activeElement === editor ? 'active' : 'idle'
+  document.title = 'MingWriting-' + active + '-' + encodeURIComponent(editor.value) + '-end'
+}
+for (const event of ['focus', 'blur', 'input', 'compositionend']) editor.addEventListener(event, observe)
+observe()
+</script>

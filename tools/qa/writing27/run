@@ -1,0 +1,26 @@
+#!/bin/bash
+# CI only. No inherited browser profile, IME history, display or session bus.
+set -euo pipefail
+umask 077
+[[ -f /.dockerenv && "$(id -un)" == mingwriting && "$EUID" != 0 && -O /proof ]]
+[[ -z "${DISPLAY:-}${DBUS_SESSION_BUS_ADDRESS:-}${WAYLAND_DISPLAY:-}" ]]
+[[ "$(ls /sys/class/net)" == lo ]]
+grep -qE '^13([.]|$)' /etc/debian_version
+
+root=$(mktemp -d /tmp/ming-writing.XXXXXXXX)
+python3 -B /ime/install.py "$root"
+status=0
+for target in qt6 papyrus notes firefox; do
+    home="$root/$target"
+    mkdir -m700 "$home" "$home/runtime"
+    cp -R "$root/etc/skel/." "$home/"
+    cd "$home"
+    env -i PATH=/usr/bin:/bin HOME="$home" XDG_RUNTIME_DIR="$home/runtime" \
+        XDG_DATA_DIRS="$root/usr/share:/usr/share" FCITX_DATA_DIRS="$root/usr/share/fcitx5:/usr/share/fcitx5" \
+        GTK_IM_MODULE=fcitx QT_IM_MODULE=fcitx XMODIFIERS=@im=fcitx \
+        GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none GSETTINGS_BACKEND=memory \
+        QT_QPA_PLATFORM=xcb LANG=C.UTF-8 MOZ_ENABLE_WAYLAND=0 \
+        timeout -k 5s 90s xvfb-run -a -s '-nolisten tcp -screen 0 1440x900x24 -dpi 96' \
+        dbus-run-session -- python3 -IB /qa/check.py "$target" || status=1
+done
+exit "$status"
