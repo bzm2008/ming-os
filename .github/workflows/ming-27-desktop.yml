@@ -49,12 +49,14 @@ jobs:
             GSK_RENDERER=cairo GTK_A11Y=none LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
             xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- \
             python3 tools/qa/desktop27-smoke.py /home/mingci/evidence
-      - name: Native menu and power confirmation on two displays
+      - name: Native menu and power confirmation at four resolutions and double scale
         shell: bash
         run: |
-          for dim in 1440x900 1024x768; do
+          for dim in 1440x900 1024x768 1366x768 1920x1080 2560x1600; do
+            scale=1
+            if [[ "$dim" == 2560x1600 ]]; then scale=2; fi
             runuser -u mingci -- env HOME=/home/mingci XDG_RUNTIME_DIR=/home/mingci/runtime \
-              MING_UI_EVIDENCE_DIR="/home/mingci/evidence/$dim" MING_SESSION_DISABLE_POWER_SYSCALL=1 \
+              GDK_SCALE="$scale" MING_UI_EVIDENCE_DIR="/home/mingci/evidence/$dim" MING_SESSION_DISABLE_POWER_SYSCALL=1 \
               GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
               xvfb-run -a -s "-screen 0 ${dim}x24" dbus-run-session -- bash -ec 'ming-wm & wm=$!; sleep 1; python3 desktop/shell/tests/native27.py; kill "$wm"; wait "$wm" || true'
           done

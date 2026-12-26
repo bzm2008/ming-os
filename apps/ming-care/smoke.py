@@ -74,7 +74,30 @@ def check_scanner():
     assert not sample.exists()
     storage.recover(Path.home(), key, item)
     assert sample.read_bytes() == marker + b"\n"
-    return "local benign rule matched and restored"
+    folder = Path.home() / "待检查"
+    nested = folder / "子目录"
+    nested.mkdir(parents=True)
+    marked = nested / "无害测试.txt"
+    marked.write_bytes(marker + b"\n")
+    (folder / "普通文件.txt").write_bytes(b"unmarked document\n")
+    (folder / "不跟随链接").symlink_to(sample)
+    launches = []
+
+    def batch_engine(argv, **kwargs):
+        launches.append(argv)
+        assert len(kwargs["pass_fds"]) == 2
+        return local_engine(argv, **kwargs)
+
+    result = control.scan_folder(Path.home(), folder.name, threading.Event(), launch=batch_engine)
+    assert len(launches) == 1 and result.checked == 2 and result.skipped.total() == 1, result
+    assert len(result.matches) == 1 and result.matches[0][1].startswith("MingCare.Fixture"), result
+    hit = result.matches[0][0]
+    assert Path.home() / hit.path == marked and marked.exists() and sample.exists()
+    key = storage.stage(Path.home(), hit)
+    assert not marked.exists() and sample.exists()
+    storage.recover(Path.home(), key, hit)
+    assert marked.read_bytes() == marker + b"\n"
+    return "single file and folder matched benign rule, skipped link and restored"
 
 
 def main():

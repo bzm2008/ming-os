@@ -1,6 +1,8 @@
 """Local preferences, XDG startup and explicitly requested ClamAV operations."""
+from collections import Counter
 from configparser import ConfigParser, Error as ConfigError
-from dataclasses import dataclass
+from contextlib import ExitStack
+from dataclasses import dataclass, field
 from datetime import datetime
 import os
 from pathlib import Path
@@ -10,7 +12,7 @@ import subprocess
 import time
 import uuid
 
-from storage import CareError, ISOLATED, directory, source_file, valid_path
+from storage import CareError, ISOLATED, Item, directory, snapshot, source_file, valid_path
 
 
 def read_local(folder, name):
@@ -151,6 +153,13 @@ def toggle_startup(home, item, config=".config"):
 CLAM = "/usr/bin/clamscan"
 UPDATE = ("/usr/bin/pkexec", "/usr/bin/freshclam", "--stdout", "--quiet")
 LIMIT = 64 * 1024 * 1024
+SCAN_OPTIONS = ("--stdout", "--no-summary", "--max-filesize=64M", "--max-scansize=128M",
+                "--alert-exceeds-max=yes", "--alert-encrypted=yes")
+BATCH_SIZE = 128
+MAX_FILES = 1024
+MAX_BYTES = 1024 ** 3
+MAX_ENTRIES = 8192
+MAX_DEPTH = 16
 
 
 def signatures(base=Path("/var/lib/clamav")):
@@ -190,42 +199,230 @@ def update_signatures():
     return database[0]
 
 
+def _run_engine(targets, stop, launch, stdin=subprocess.DEVNULL, descriptors=(), progress=None):
+    if stop.is_set():
+        raise CareError("已取消扫描。")
+    args = [CLAM, *SCAN_OPTIONS]
+    if descriptors:
+        # Only follow our explicitly named proc handles, never a user directory.
+        args.append("--follow-file-symlinks=1")
+    process = launch([*args, *targets], stdin=stdin, pass_fds=descriptors,
+                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                     env={**os.environ, "LC_ALL": "C"})
+    end = time.monotonic() + 240
+    while True:
+        try:
+            output, _ = process.communicate(timeout=0.35)
+            break
+        except subprocess.TimeoutExpired as error:
+            if stop.is_set() or time.monotonic() > end:
+                process.terminate()
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+                raise CareError("已取消扫描。" if stop.is_set() else "扫描超时，未完成检查。")
+            if progress and error.output:
+                progress(error.output)
+    if stop.is_set():
+        raise CareError("已取消扫描。")
+    return process.returncode, output
+
+
+def _incomplete(signature):
+    return signature.startswith(("Heuristics.Limits.Exceeded", "Heuristics.Encrypted"))
+
+
 def scan(home, path, stop, launch=subprocess.Popen):
     """Pass a single open file on stdin. Never pass a filename as a scanner option."""
     with source_file(home, path, ISOLATED) as (_, _, stream, item):
         if not 0 < item.size <= LIMIT:
             raise CareError("请选择非空且不超过 64 MiB 的文件。")
-        if stop.is_set():
-            raise CareError("已取消扫描。")
-        process = launch([CLAM, "--stdout", "--no-summary", "--max-filesize=64M",
-                          "--max-scansize=128M", "--alert-exceeds-max=yes", "--alert-encrypted=yes", "-"],
-                         stdin=stream, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                         env={**os.environ, "LC_ALL": "C"})
-        end = time.monotonic() + 240
-        while True:
-            try:
-                output, _ = process.communicate(timeout=0.35)
-                break
-            except subprocess.TimeoutExpired:
-                if stop.is_set() or time.monotonic() > end:
-                    process.terminate()
-                    try:
-                        process.wait(timeout=3)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait()
-                    raise CareError("已取消扫描。" if stop.is_set() else "扫描超时，未完成检查。")
-        if stop.is_set():
-            raise CareError("已取消扫描。")
+        code, output = _run_engine(["-"], stop, launch, stdin=stream)
         with source_file(home, path, ISOLATED) as (_, _, _, current):
             if current != item:
                 raise CareError("扫描期间文件已变化，请重新扫描。")
-        if process.returncode == 0 and re.search(rb"^stdin: OK\s*$", output, re.M):
+        if code == 0 and re.search(rb"^stdin: OK\s*$", output, re.M):
             return item, ""
         matched = re.search(rb"^stdin: ([^\r\n]{1,192}) FOUND\s*$", output, re.M)
-        if process.returncode == 1 and matched:
+        if code == 1 and matched:
             signature = matched[1].decode("utf-8", "replace")
-            if signature.startswith(("Heuristics.Limits.Exceeded", "Heuristics.Encrypted")):
+            if _incomplete(signature):
                 raise CareError("文件已加密或超出解包限制，无法完整扫描。")
             return item, signature
         raise CareError("扫描未完成。请检查病毒库、可用内存与引擎状态。")
+
+
+@dataclass
+class FolderReport:
+    checked: int = 0
+    matches: list[tuple[Item, str]] = field(default_factory=list)
+    skipped: Counter = field(default_factory=Counter)
+    limit: str = ""
+    interruption: str = ""
+
+    @property
+    def summary(self):
+        if self.interruption:
+            state = self.interruption
+        elif self.skipped or self.limit:
+            state = "部分完成"
+        elif self.checked:
+            state = "扫描完成"
+        else:
+            state = "没有可扫描的文件"
+        return f"{state} · 已查 {self.checked} 个文件 · 匹配 {len(self.matches)} 个 · 跳过 {self.skipped.total()} 项"
+
+
+def visible_path(path):
+    return valid_path(path) and not any(part.startswith(".") for part in path.split("/"))
+
+
+def _inventory(home, folder, stop, report, progress):
+    """Bound even a tree consisting entirely of directories or skipped items."""
+    if not visible_path(folder):
+        raise CareError("请选择个人目录内的非隐藏子文件夹。")
+    with directory(home, "") as root:
+        device = os.fstat(root).st_dev
+    files = []
+    seen = total = 0
+
+    def walk(path, depth, expected=None):
+        nonlocal seen, total
+        with directory(home, path) as parent, os.scandir(parent) as entries:
+            current = os.fstat(parent)
+            if (current.st_uid != os.getuid() or current.st_dev != device
+                    or (expected is not None and not os.path.samestat(current, expected))):
+                raise CareError("请选择本机个人目录中自己拥有的文件夹。")
+            for entry in entries:
+                if stop.is_set() or report.limit:
+                    return
+                if seen >= MAX_ENTRIES:
+                    report.limit = f"已达到 {MAX_ENTRIES} 个目录项的上限。"
+                    return
+                seen += 1
+                if seen % 128 == 0:
+                    progress(f"正在统计 · 已查看 {seen} 项 · 待查 {len(files)} 个文件")
+                if not visible_path(entry.name):
+                    report.skipped["隐藏项或特殊名称"] += 1
+                    continue
+                relative = path + "/" + entry.name
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                    if info.st_dev != device or info.st_uid != os.getuid():
+                        report.skipped["其他磁盘或用户"] += 1
+                    elif stat.S_ISDIR(info.st_mode):
+                        if depth >= MAX_DEPTH:
+                            report.skipped["目录层级过深"] += 1
+                        else:
+                            walk(relative, depth + 1, info)
+                    elif not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                        report.skipped["链接或特殊文件"] += 1
+                    elif not 0 < info.st_size <= LIMIT:
+                        report.skipped["空文件或超过 64 MiB"] += 1
+                    elif len(files) >= MAX_FILES or total + info.st_size > MAX_BYTES:
+                        report.limit = f"本次最多检查 {MAX_FILES} 个文件、共 1 GiB。"
+                        return
+                    else:
+                        files.append(snapshot(relative, ISOLATED, info))
+                        total += info.st_size
+                except (CareError, OSError):
+                    report.skipped["无法读取或已变化"] += 1
+
+    walk(folder, 0)
+    return files
+
+
+def _batch_results(output, targets):
+    """Only accept unambiguous reports for the exact descriptors handed to ClamAV."""
+    results = {}
+    for line in output.splitlines():
+        name, _, status = line.partition(b": ")
+        target = name.decode("ascii", "replace")
+        if target not in targets:
+            continue
+        match = re.fullmatch(rb"([^\r\n]{1,192}) FOUND", status)
+        if target in results:
+            results[target] = None
+        elif status == b"OK":
+            results[target] = ""
+        elif match:
+            results[target] = match[1].decode("utf-8", "replace")
+        else:
+            results[target] = None
+    return results
+
+
+def _scan_batch(home, batch, stop, launch, progress, report):
+    targets = {}
+    with ExitStack() as handles:
+        for item in batch:
+            if stop.is_set():
+                return
+            try:
+                with source_file(home, item.path, ISOLATED) as (_, _, stream, current):
+                    if current != item:
+                        raise CareError("文件已变化。")
+                    fd = os.dup(stream.fileno())
+                    handles.callback(os.close, fd)
+                    targets[f"/proc/self/fd/{fd}"] = (fd, item)
+            except (CareError, OSError):
+                report.skipped["无法读取或已变化"] += 1
+        if not targets:
+            return
+
+        def partial(output):
+            progress(len(_batch_results(output, targets)))
+
+        code, output = _run_engine(targets, stop, launch,
+                                   descriptors=tuple(fd for fd, _ in targets.values()), progress=partial)
+        results = _batch_results(output, targets)
+        if code not in (0, 1) or not results or bool(code) != any(results.values()):
+            raise CareError("引擎未完成检查，请核对病毒库和可用内存。")
+        for target, (_, item) in targets.items():
+            if stop.is_set():
+                return
+            signature = results.get(target)
+            if signature is None:
+                report.skipped["引擎未返回明确结果"] += 1
+                continue
+            if _incomplete(signature):
+                report.skipped["已加密或超过解包限制"] += 1
+                continue
+            try:
+                with source_file(home, item.path, ISOLATED) as (_, _, _, current):
+                    if current != item:
+                        raise CareError("文件已变化。")
+            except (CareError, OSError):
+                report.skipped["无法读取或已变化"] += 1
+                continue
+            report.checked += 1
+            if signature:
+                report.matches.append((item, signature))
+
+
+def scan_folder(home, path, stop, progress=lambda text: None, launch=subprocess.Popen):
+    """Enumerate only the selected subtree. No writes, no daemon, one engine per batch."""
+    report = FolderReport()
+    files = _inventory(home, path, stop, report, progress)
+    for start in range(0, len(files), BATCH_SIZE):
+        if stop.is_set():
+            break
+        batch = files[start:start+BATCH_SIZE]
+
+        def update(count):
+            progress(f"正在扫描 · {start+count} / {len(files)} · 跳过 {report.skipped.total()} 项")
+
+        update(0)
+        try:
+            _scan_batch(home, batch, stop, launch, update, report)
+        except CareError as error:
+            report.interruption = str(error)
+            break
+        except OSError:
+            report.interruption = "引擎无法启动，扫描未完成。"
+            break
+    if stop.is_set():
+        report.interruption = "已取消扫描"
+    return report
