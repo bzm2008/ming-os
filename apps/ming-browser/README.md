@@ -26,8 +26,8 @@ xdg-settings get default-web-browser
 - `ExtensionSettings` 的 `file:///` 提供本地 XPI，Mozilla 安装代码仍将它作为普通配置文件扩展处理。保留签名校验时，该路径会拒绝未签名 XPI。依据见 [ExtensionSettings](https://firefox-admin-docs.mozilla.org/reference/policies/extensionsettings/)、[策略安装实现](https://raw.githubusercontent.com/mozilla/gecko-dev/master/browser/components/enterprisepolicies/Policies.sys.mjs)和[本地 XPI 安装实现](https://raw.githubusercontent.com/mozilla/gecko-dev/master/toolkit/mozapps/extensions/internal/XPIInstall.sys.mjs)。
 - Firefox ESR 支持 `xpinstall.signatures.required=false`。从 ESR 102.10 起可用 `Preferences` 策略设置，也可在未锁定的单个 ESR 配置文件的 `user.js` 写入 `user_pref("xpinstall.signatures.required", false);`。这会放宽该配置文件的扩展签名检查。Ming OS 镜像保留签名校验。依据见 [Mozilla ESR 签名说明](https://support.mozilla.org/en-US/kb/add-on-signing-in-firefox)和 [Preferences 策略](https://firefox-admin-docs.mozilla.org/reference/policies/preferences/)。
 - 发布默认使用 Debian 的系统作用域。这样 若蘅 扩展的打包和安装可以离线完成，无需 Mozilla 账号或签名服务。Debian Firefox ESR 使用 `--with-unsigned-addon-scopes=app,system` 和 `--allow-addon-sideload` 支持这条路径。镜像保留 Firefox 的签名校验设置。见 [Debian ESR 构建配置](https://sources.debian.org/src/firefox-esr/153.7.0esr-1/debian/browser.mozconfig.in/)。
-- Firefox ESR 的基本作用域位为 `PROFILE=1`、`USER=2`、`APPLICATION=4`、`SYSTEM=8`。`/usr/share/mozilla/extensions` 属于 `SYSTEM`，`enabledScopes=13` 包含该位。Firefox 对新发现的外部扩展按 `autoDisableScopes` 与安装作用域的交集判断是否默认禁用。`7 & 8` 为零，若蘅 不会被此设置自动禁用。见 Mozilla ESR 140 的 [作用域定义](https://github.com/mozilla-firefox/firefox/blob/esr140/toolkit/mozapps/extensions/AddonManager.sys.mjs)、[目录映射](https://github.com/mozilla-firefox/firefox/blob/esr140/toolkit/mozapps/extensions/internal/XPIProvider.sys.mjs)、[Linux 系统目录](https://github.com/mozilla-firefox/firefox/blob/esr140/toolkit/xre/nsXREDirProvider.cpp)和[自动禁用判断](https://github.com/mozilla-firefox/firefox/blob/esr140/toolkit/mozapps/extensions/internal/XPIDatabase.sys.mjs)。
-- 全新配置文件首次启动时，Firefox 用 `SCOPE_ALL` 扫描已注册的扩展位置，包含系统目录。同一浏览器构建再次启动时，`startupScanScopes=8` 让 Firefox 继续扫描系统目录。见 [Mozilla ESR 140 启动扫描实现](https://github.com/mozilla-firefox/firefox/blob/esr140/toolkit/mozapps/extensions/internal/XPIProvider.sys.mjs)。
+- Firefox ESR 的基本作用域位为 `PROFILE=1`、`USER=2`、`APPLICATION=4`、`SYSTEM=8`。`/usr/share/mozilla/extensions` 属于 `SYSTEM`，`enabledScopes=13` 包含该位。[Debian 中文语言包](https://packages.debian.org/trixie/all/firefox-esr-l10n-zh-cn/filelist) 在 `browser/extensions` 下，属于 `APPLICATION`。Firefox 对新发现的外部扩展按 `autoDisableScopes` 与安装作用域的交集判断是否默认禁用。镜像沿用 Debian ESR 的发行版默认值，保留签名检查。见 Mozilla ESR 140 的 [作用域定义](https://github.com/mozilla-firefox/firefox/blob/esr140/toolkit/mozapps/extensions/AddonManager.sys.mjs)、[目录映射](https://github.com/mozilla-firefox/firefox/blob/esr140/toolkit/mozapps/extensions/internal/XPIProvider.sys.mjs)、[Linux 系统目录](https://github.com/mozilla-firefox/firefox/blob/esr140/toolkit/xre/nsXREDirProvider.cpp)和[自动禁用判断](https://github.com/mozilla-firefox/firefox/blob/esr140/toolkit/mozapps/extensions/internal/XPIDatabase.sys.mjs)。
+- 全新配置文件首次启动时，Firefox 用 `SCOPE_ALL` 扫描已注册的扩展位置，包含系统目录。同一浏览器构建再次启动时，`startupScanScopes=12` 让 Firefox 继续扫描 Debian 应用目录和系统目录。见 [Mozilla ESR 140 启动扫描实现](https://github.com/mozilla-firefox/firefox/blob/esr140/toolkit/mozapps/extensions/internal/XPIProvider.sys.mjs)。
 
 ### 配置系统 AI
 
@@ -155,9 +155,9 @@ Ming OS 镜像默认安装系统组件，用户无需去扩展商店找或手动
 - Ming OS 的签名整机镜像继续搭载若蘅。若要通过系统 patch/minor OTA 发送若蘅专属文件，现有 OTA 只接受签名清单里的 APT 软件包；发布时要把若蘅资源做成可安装的包并列进正式清单。它不会自行拉取 GitHub 源码或给若蘅开一条单独通道。
 - 当前验收不发布清单，不安装真实 OTA。切换 ESR 版本时，至少回归全新配置和旧配置的启动页、助手唤起与签名检查。
 
-## 0.7.1：首次启动可打开若蘅
+## 0.7.1 的首启行为（0.7.5 已调整）
 
-Ming OS 镜像给预装组件提供一次性启动策略。全新配置首次安装内置组件时，浏览器前台切到完整的本地若蘅起始页，左侧按钮可直接打开侧栏，不需先按 Ctrl+T。组件只有访问它自己的设置权限，不读取当前网页、历史或标签地址，也不关闭或覆盖原有标签；首次启动的静态备用页可能留在背景中。手动安装的扩展没有系统策略，不会主动开标签；升级已有组件也不会抢焦点。没有改变内核签名验证、独立更新策略或 AI 的页面授权方式。
+0.7.1 至 0.7.4 的镜像给预装组件提供一次性启动策略。全新配置首次安装内置组件时，浏览器前台切到完整的本地若蘅起始页，左侧按钮可直接打开侧栏，不需先按 Ctrl+T。组件只有访问它自己的设置权限，不读取当前网页、历史或标签地址，也不关闭或覆盖原有标签；首次启动的静态备用页可能留在背景中。手动安装的扩展没有系统策略，不会主动开标签；升级已有组件也不会抢焦点。没有改变内核签名验证、独立更新策略或 AI 的页面授权方式。
 
 已在 Debian Firefox ESR 153.8 的隔离图形配置观察到首启前台为完整若蘅页、点击左侧标志可唤起侧栏；普通重启和新标签页仍使用同一页。发行版系统目录由镜像安装验收，隔离 GUI 测试使用 Debian 浏览器应用域，不代表完成完整 ISO 实机验收。
 
@@ -181,3 +181,21 @@ MING_BROWSER_VIDEO_TEST=1 python3 -m pytest -q -s tests/test_ming_browser_playba
 ## 0.7.4 当前缓冲区与高清播放检查
 
 只读统计播放位置所在时间段的剩余缓冲，后续不连续的片段不计入。区分离线、等待数据和持续丢帧。1080p 下丢帧明显时建议切换到 720p，由用户选择清晰度。离线回归使用 Firefox ESR 和本地生成的 H.264 + 静音 AAC 片段，不代表通过了线上频道验收。
+
+## 0.7.5 单标签首启和简体中文界面
+
+Firefox 负责打开可由用户更改的主页。镜像不再指定额外的欢迎页，若蘅安装时也不再新建标签。旧镜像明确要求打开标签时，组件会先检查窗口是否已有标签，有则直接返回。若组件尚未完成注册，静态备用页仍可搜索。工具栏可以打开助手，Ctrl+T 进入完整起始页。
+
+Debian 13 的 [Firefox ESR 153.9 打包补丁](https://deb.debian.org/debian-security/pool/updates/main/f/firefox-esr/firefox-esr_153.9.0esr-1~deb13u1.debian.tar.xz) 将 `extensions.autoDisableScopes` 设为 3。旧镜像覆盖为 7，会默认禁用应用目录中新发现的语言包。0.7.5 不覆盖此值，也不改写已有配置中的启用状态。旧配置中已禁用的语言包可能需要在“附加组件和主题”的“语言”中重新启用。
+
+在一次性 Debian 13 图形会话中，使用装有镜像策略、系统若蘅组件和匹配中文语言包的普通测试账户。无需登录网站。
+
+```sh
+dpkg-query -W firefox-esr firefox-esr-l10n-zh-cn
+profile="$(mktemp -d)"
+firefox-esr -no-remote -profile "$profile"
+```
+
+1. 不传 URL，等待组件加载，确认只出现一个若蘅起始标签，地址栏提示和菜单为简体中文。用 `about:support` 核对实际应用语言、语言包和若蘅组件。检查 Ctrl+T、Alt+Home 和工具栏助手。
+2. 在临时配置选择恢复上次会话，打开两个不同的本地测试页并正常退出。用相同的 `$profile` 重启，确认标签和选中位置保留。
+3. 另用全新临时配置，首次启动时传入本地测试页地址，确认没有被若蘅抢占。不要使用个人配置或更改签名、沙盒和隐私设置。

@@ -1,0 +1,35 @@
+name: Ming 27 browser startup
+on:
+  push:
+    branches: [codex/ming-os-27-dev]
+    paths: ['apps/ming-browser/**', 'tools/beta27/browser-start/**', '.github/workflows/ming-27-browser-start.yml']
+permissions:
+  contents: read
+jobs:
+  startup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    container: debian:13
+    steps:
+      - name: Prepare browser and language pack
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -yqq --no-install-recommends \
+            git ca-certificates python3 firefox-esr firefox-esr-l10n-zh-cn dbus dbus-x11 \
+            xvfb xauth xdotool fonts-dejavu-core fonts-noto-cjk util-linux passwd
+          useradd -m qa
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test first-run tabs, settings language, new tabs and a requested URL
+        run: |
+          test -f /.dockerenv
+          bash apps/ming-browser/install.sh --image
+          runuser -u qa -- env MING_DISPOSABLE_X11=1 tools/beta27/browser-start/run >/tmp/browser-start.json
+          python3 -c 'import json; assert json.load(open("/tmp/browser-start.json"))["passed"]'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-browser-start
+          path: /tmp/browser-start.json
+          retention-days: 7

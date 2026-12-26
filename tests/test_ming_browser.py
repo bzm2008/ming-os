@@ -181,7 +181,8 @@ def test_browser_install_layout_and_policy(tmp_path, browser_source, install_mod
     policy = (root / "etc/firefox-esr/policies/policies.json").read_text(encoding="utf-8")
     assert policy == (root / "usr/lib/firefox-esr/distribution/policies.json").read_text(encoding="utf-8")
     policies = json.loads(policy)["policies"]
-    assert policies["RequestedLocales"][0] == "zh-CN"
+    assert policies["RequestedLocales"] == ["zh-CN", "en-US"]
+    assert "extensions.autoDisableScopes" not in policies["Preferences"]
     assert policies["DisablePocket"] and policies["DisableTelemetry"]
     assert policies["DisableAppUpdate"] is True
     assert policies["FirefoxHome"]["Stories"] is False
@@ -215,10 +216,10 @@ def test_browser_install_layout_and_policy(tmp_path, browser_source, install_mod
         }.items():
             assert defaults[key] == {"Value": value, "Status": "default"}
         assert not any(key.startswith(("media.autoplay.", "media.eme.", "security.sandbox.")) for key in defaults)
-        assert policies["3rdparty"]["Extensions"][extension_id]["showRuohengOnFirstInstall"] is True
+        assert policies["3rdparty"]["Extensions"][extension_id]["showRuohengOnFirstInstall"] is False
         assert policies["Homepage"] == {"Locked": False, "StartPage": "homepage",
                                         "URL": "file:///usr/share/ming-os/homepage/index.html"}
-        assert policies["OverrideFirstRunPage"] == policies["Homepage"]["URL"]
+        assert policies["OverrideFirstRunPage"] == ""
         for name in ("index.html", "start.css", "start.js", "mark.svg", "ruoheng-browser.png", "favorites.js"):
             assert (root / "usr/share/ming-os/homepage" / name).read_bytes() == (BROWSER / "extension/start" / name).read_bytes()
         assert policies["ExtensionSettings"]["uBlock0@raymondhill.net"]["installation_mode"] == "force_installed"
@@ -231,10 +232,9 @@ def test_browser_install_layout_and_policy(tmp_path, browser_source, install_mod
     elif install_mode == "system":
         assert policies["ExtensionSettings"][extension_id] == {"installation_mode": "allowed", "updates_disabled": True}
         prefs = policies["Preferences"]
-        system_scope = 8
-        assert prefs["extensions.enabledScopes"]["Value"] & system_scope
-        assert not (prefs["extensions.autoDisableScopes"]["Value"] & system_scope)
-        assert prefs["extensions.startupScanScopes"]["Value"] & system_scope
+        for scope in (4, 8):  # Debian application language pack and system extension
+            assert prefs["extensions.enabledScopes"]["Value"] & scope
+            assert prefs["extensions.startupScanScopes"]["Value"] & scope
         assert (root / SYSTEM_XPI).read_bytes() == (browser_source / "ming-ai.xpi").read_bytes()
         verify = [sys.executable, str(BROWSER / "verify-image.py"), str(root)]
         fallback_css = root / "usr/share/ming-os/homepage/start.css"
@@ -266,6 +266,77 @@ def test_browser_install_layout_and_policy(tmp_path, browser_source, install_mod
         assert "Homepage" not in policies
         assert policies["ExtensionSettings"][extension_id] == {"installation_mode": "allowed", "updates_disabled": True}
         assert "Exec=firefox-esr %U" in (root / "usr/share/applications/ming-browser.desktop").read_text()
+
+
+def test_image_gate_rejects_duplicate_startup_and_disabled_language_pack(tmp_path, browser_source):
+    root = tmp_path / "root"
+    subprocess.run(["bash", browser_source / "install.sh", "--image"],
+                   env={**os.environ, "DESTDIR": str(root)}, check=True, timeout=15)
+    paths = [root / "etc/firefox-esr/policies/policies.json",
+             root / "usr/lib/firefox-esr/distribution/policies.json"]
+    original = paths[0].read_text()
+    verify = [sys.executable, BROWSER / "verify-image.py", root]
+    for key, expected in (
+        ("first_run", b"first launch, home, and post-update"),
+        ("second_tab", b"must not open a second tab"),
+        ("disable_locale", b"default extension scopes"),
+        ("wrong_locale", b"request Simplified Chinese first"),
+    ):
+        config = json.loads(original)
+        policies = config["policies"]
+        if key == "first_run":
+            policies["OverrideFirstRunPage"] = policies["Homepage"]["URL"]
+        elif key == "second_tab":
+            policies["3rdparty"]["Extensions"]["ming-browser@ming-os"]["showRuohengOnFirstInstall"] = True
+        elif key == "disable_locale":
+            policies["Preferences"]["extensions.autoDisableScopes"] = {"Value": 7, "Status": "default"}
+        else:
+            policies["RequestedLocales"].reverse()
+        for policy_path in paths:
+            policy_path.write_text(json.dumps(config))
+        result = subprocess.run(verify, stderr=subprocess.PIPE, timeout=15)
+        assert result.returncode and expected in result.stderr
+
+    for policy_path in paths:
+        policy_path.write_text(original)
+    firefox = root / "usr/lib/firefox-esr"
+    (firefox / "firefox-esr").touch()
+    result = subprocess.run(verify, stderr=subprocess.PIPE, timeout=15)
+    assert result.returncode and b"firefox-esr-l10n-zh-cn" in result.stderr
+
+
+def test_legacy_first_install_does_not_touch_existing_tabs_or_read_their_addresses():
+    node = shutil.which("node") or pytest.skip("Node.js is required for browser script tests")
+    subprocess.run([node, "-e", r"""
+const assert = require("node:assert/strict");
+const {registerFirstLaunch} = require(process.argv[1]);
+(async () => {
+  for (const managed of [false, true]) {
+    let install;
+    let windows = 0;
+    let created = 0;
+    let reads = 0;
+    const tab = {get url() { reads++; return "about:blank"; }};
+    const api = {
+      runtime: {onInstalled: {addListener(fn) {install = fn;}}, getURL: path => path},
+      storage: {
+        managed: {get: async () => ({showRuohengOnFirstInstall: managed})},
+        local: {get: async () => ({})},
+      },
+      windows: {async getLastFocused(opts) {
+        windows++;
+        return {type: "normal", id: 7, tabs: opts.populate ? [tab] : undefined};
+      }},
+      tabs: {create() {created++;}},
+    };
+    registerFirstLaunch(api);
+    await install({reason: "install"});
+    assert.equal(windows, managed ? 1 : 0);
+    assert.equal(created, 0);
+    assert.equal(reads, 0);
+  }
+})().catch(error => {console.error(error); process.exitCode = 1;});
+""", BROWSER / "extension/first-launch.js"], check=True, timeout=10)
 
 
 def test_extension_behaviors():

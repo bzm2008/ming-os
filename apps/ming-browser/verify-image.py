@@ -25,14 +25,24 @@ def verify(root):
     policies = config["policies"]
     fallback_url = f"file:///{START_FALLBACK}/index.html"
     if (policies.get("Homepage") != {"URL": fallback_url, "Locked": False, "StartPage": "homepage"}
-            or policies.get("OverrideFirstRunPage") != fallback_url or policies.get("OverridePostUpdatePage") != ""):
+            or policies.get("OverrideFirstRunPage") != "" or policies.get("OverridePostUpdatePage") != ""):
         raise ValueError("first launch, home, and post-update defaults must preserve the Ruoheng start page")
     managed = policies.get("3rdparty", {}).get("Extensions", {}).get(EXTENSION_ID, {})
-    if managed.get("showRuohengOnFirstInstall") is not True:
-        raise ValueError("Ruoheng's first-launch assistant handoff must be enabled on the system image")
+    if managed.get("showRuohengOnFirstInstall") is not False:
+        raise ValueError("Ruoheng must not open a second tab on first launch")
+    if policies.get("RequestedLocales") != ["zh-CN", "en-US"]:
+        raise ValueError("Firefox ESR must request Simplified Chinese first")
+    # A DESTDIR used only to stage the extension may not include Firefox yet.
+    firefox = root / "usr/lib/firefox-esr"
+    if (firefox / "firefox-esr").is_file():
+        language_pack = firefox / "browser/extensions/langpack-zh-CN@firefox-esr.mozilla.org.xpi"
+        if not zipfile.is_zipfile(language_pack):
+            raise ValueError("missing or invalid Debian firefox-esr-l10n-zh-cn package")
     if policies.get("DisableAppUpdate") is not True:
         raise ValueError("browser application updates must be delivered through system packages")
     preferences = policies["Preferences"]
+    if "extensions.autoDisableScopes" in preferences:
+        raise ValueError("Keep Debian's default extension scopes for the zh-CN language pack")
     if "xpinstall.signatures.required" in preferences:
         raise ValueError("Ming Browser must preserve Firefox ESR signature checks")
     settings = policies["ExtensionSettings"].get(EXTENSION_ID)
@@ -42,7 +52,7 @@ def verify(root):
     if not signed:
         if settings != {"installation_mode": "allowed", "updates_disabled": True}:
             raise ValueError("unexpected browser system add-on policy")
-        system_preferences = {"enabledScopes": 13, "autoDisableScopes": 7, "startupScanScopes": 8}
+        system_preferences = {"enabledScopes": 13, "startupScanScopes": 12}
         for name, value in system_preferences.items():
             if preferences.get("extensions." + name) != {"Value": value, "Status": "default"}:
                 raise ValueError(f"Firefox ESR has the wrong extensions.{name} for system add-ons")

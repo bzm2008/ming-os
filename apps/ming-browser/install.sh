@@ -109,7 +109,8 @@ if mode == "image":
     }.items():
         policies["Preferences"][key] = {"Value": value, "Status": "default"}
     policies.setdefault("3rdparty", {}).setdefault("Extensions", {})["ming-browser@ming-os"] = {
-        "showRuohengOnFirstInstall": True,
+        # Firefox opens the homepage. Older extension builds must not add a tab.
+        "showRuohengOnFirstInstall": False,
     }
     extensions["uBlock0@raymondhill.net"] = {
         "installation_mode": "force_installed",
@@ -117,7 +118,6 @@ if mode == "image":
     }
 else:
     policies.pop("Homepage")
-    policies["OverrideFirstRunPage"] = ""
 if (root / "usr/share/ming-os/ming-browser/ming-ai.xpi").is_file():
     extensions["ming-browser@ming-os"] = {
         "installation_mode": "normal_installed",
@@ -126,8 +126,9 @@ if (root / "usr/share/ming-os/ming-browser/ming-ai.xpi").is_file():
     }
 elif mode == "image":
     policies["Preferences"]["extensions.enabledScopes"] = {"Value": 13, "Status": "default"}
-    policies["Preferences"]["extensions.autoDisableScopes"] = {"Value": 7, "Status": "default"}
-    policies["Preferences"]["extensions.startupScanScopes"] = {"Value": 8, "Status": "default"}
+    # Leave autoDisableScopes to Debian. The zh-CN pack lives in APPLICATION
+    # (4), while the Ming extension is in SYSTEM (8). Rescan both on updates.
+    policies["Preferences"]["extensions.startupScanScopes"] = {"Value": 12, "Status": "default"}
 policies["ExtensionSettings"] = extensions
 for directory in ("etc/firefox-esr/policies", "usr/lib/firefox-esr/distribution"):
     (root / directory / "policies.json").write_text(

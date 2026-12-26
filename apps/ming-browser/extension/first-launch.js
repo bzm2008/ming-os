@@ -12,7 +12,7 @@ function registerFirstLaunch(api) {
       if ((await api.storage.local.get(key))[key] === true) return;
       let target;
       try {
-        target = await api.windows.getLastFocused({windowTypes: ["normal"]});
+        target = await api.windows.getLastFocused({windowTypes: ["normal"], populate: true});
       } catch {
         // The regular browser window can appear just after this install event.
       }
@@ -28,7 +28,10 @@ function registerFirstLaunch(api) {
         }
         return;
       }
-      // Open only our packaged local page; never inspect, close or overwrite user tabs.
+      // Older images explicitly requested a tab on install. Firefox may already
+      // have loaded the homepage, a command-line URL or a restored session.
+      // Only count tabs, never inspect their URLs or replace the active one.
+      if (target.tabs?.length) return;
       await api.tabs.create({windowId: target.id, url: api.runtime.getURL("start/index.html"), active: true});
       await api.storage.local.set({[key]: true});
     } catch {

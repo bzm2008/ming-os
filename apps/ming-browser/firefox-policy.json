@@ -5,7 +5,7 @@
       "Locked": false,
       "StartPage": "homepage"
     },
-    "OverrideFirstRunPage": "file:///usr/share/ming-os/homepage/index.html",
+    "OverrideFirstRunPage": "",
     "OverridePostUpdatePage": "",
     "RequestedLocales": ["zh-CN", "en-US"],
     "SearchEngines": {
