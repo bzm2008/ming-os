@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>手机互传 · 铭传</title>
+<style nonce="MING_NONCE">
+* { box-sizing:border-box }
+:root { --mint:#08725d; --soft:#ddf4ec; --paper:white; --ink:#16352e; --note:#546960; --bg:#f3f7f5 }
+@media(prefers-color-scheme:dark) {
+  :root { --mint:#80e5c7; --soft:#194637; --paper:#202c29; --ink:#effef9; --note:#bbcec7; --bg:#13201e }
+}
+body { margin:0 auto; max-width:500px; padding:24px 18px; font:16px/1.55 system-ui,sans-serif;
+       color:var(--ink); background:var(--bg); overflow-wrap:anywhere }
+header, .row { display:flex; align-items:center; justify-content:space-between; gap:10px }
+header b { font-size:19px }
+header span { color:var(--mint); font-variant-numeric:tabular-nums }
+section { margin:16px 0; padding:22px; border-radius:23px; background:var(--paper); box-shadow:0 3px 16px #093a2410 }
+section.tint { background:var(--soft); box-shadow:none }
+h1,h2,p { margin:0 }
+h1 { font-size:23px }
+h2 { font-size:18px }
+p, footer { color:var(--note); font-size:14px; margin-top:8px }
+svg { width:60px; color:var(--mint); margin-bottom:14px }
+strong { display:block; margin:14px 0 6px; font:bold 36px monospace; letter-spacing:.12em; color:var(--mint) }
+button,a { text-align:center; font:600 16px system-ui,sans-serif; border:0; border-radius:14px;
+           padding:13px 16px; background:#08725d; color:white; display:block; width:100%;
+           margin-top:16px; cursor:pointer; text-decoration:none }
+button.alt { color:var(--mint); background:var(--soft) }
+button.end { color:var(--note); background:transparent }
+button:disabled { opacity:.48; cursor:default }
+[hidden] { display:none!important }
+#message { color:var(--mint); font-weight:600 }
+#filename,#staged,#saved { margin-top:10px; unicode-bidi:isolate; font-weight:600 }
+footer { text-align:center; padding:0 10px }
+</style>
+<header><b>铭传 · 手机互传</b><span id="timer">局域网</span></header>
+<main>
+<section class="tint" id="intro">
+  <svg viewBox="0 0 68 56" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="2" y="2" width="27" height="51" rx="6"/><path d="M13 46h5M40 18h25l-7-7M65 36H40l7 7"/>
+  </svg>
+  <h1 id="title">连接这台电脑</h1>
+  <strong hidden id="code"></strong>
+  <p id="hint">请先核对电脑显示的 HTTPS 证书指纹。指纹不符或无法核对时，请关闭页面。</p>
+  <button id="pair">请求配对</button>
+</section>
+<section hidden id="outbox">
+  <h2>发送到电脑</h2>
+  <p>每次一个文件，最多 64 MiB。电脑同意后才上传。</p>
+  <input hidden type="file" id="picker">
+  <div id="staged"></div>
+  <button class="alt" id="choose">选择文件</button>
+  <button hidden id="send">发送到电脑</button>
+</section>
+<section hidden id="box">
+  <h2 id="direction"></h2>
+  <div id="filename"></div>
+  <p id="progress"></p>
+  <button hidden id="get">接收文件</button>
+  <button class="alt" id="cancel">取消传输</button>
+</section>
+<section hidden id="save">
+  <h2>文件已接收</h2>
+  <div id="saved"></div>
+  <p>断开前请保存文件。不要打开来源不明的内容。</p>
+  <a id="link">保存到手机</a>
+  <button class="alt" id="clear">清除临时文件</button>
+</section>
+<p id="message" role="status"></p>
+<button class="end" hidden id="leave">断开连接</button>
+</main>
+<footer>本次只连接一部手机，文件通过局域网直传。请保持页面打开，刷新后需要重新配对。</footer>
+<script nonce="MING_NONCE">
+"use strict";
+const $ = id => document.getElementById(id);
+const show = (id, visible) => { $(id).hidden = !visible; };
+const text = (id, value) => { $(id).textContent = value; };
+const describe = file => file.name + " · " + (file.size < 1024 ? file.size + " B" :
+  file.size < 1048576 ? Math.ceil(file.size / 1024) + " KiB" : (file.size / 1048576).toFixed(1) + " MiB");
+let secret = location.hash.slice(1), closed = false;
+let selected, offerId, current, blobUrl, timer, failures = 0, busy = false, revision = 0;
+history.replaceState(null, "", "/");
+function clearBlob() {
+  if (blobUrl) URL.revokeObjectURL(blobUrl);
+  blobUrl = null;
+  $("link").removeAttribute("href");
+  text("saved", "");
+  show("save", false);
+}
+function unselect() {
+  selected = offerId = null;
+  $("picker").value = "";
+  text("staged", "");
+  show("send", false);
+}
+function end(message) {
+  closed = true;
+  secret = current = null;
+  clearTimeout(timer);
+  clearBlob();
+  unselect();
+  for (const id of ["code","pair","box","leave","outbox"]) show(id, false);
+  text("title", "连接已结束");
+  text("hint", message);
+  text("message", "");
+  text("timer", "已断开");
+  text("filename", "");
+  text("code", "");
+}
+async function post(path, body = "", fileId = "") {
+  if (closed) throw Error();
+  const headers = {Authorization:"Bearer " + secret};
+  if (fileId) headers["X-Ming-File"] = fileId;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), ["upload","download"].includes(path) ? 600000 : 8000);
+  try {
+    const response = await fetch("/" + path, {method:"POST", headers, body,
+      credentials:"omit", cache:"no-store", redirect:"error", signal:controller.signal});
+    if (!response.ok || closed) throw Error();
+    return await (path === "download" ? response.blob() : response.json());
+  } finally { clearTimeout(timeout); }
+}
+function render(state) {
+  const sec = state.seconds;
+  text("timer", Math.floor(sec/60) + ":" + String(sec%60).padStart(2,"0") + " 后断开");
+  if (state.phase === "pending") return;
+  if (state.phase !== "paired") return end("请在电脑上重新开启互传。");
+  show("code", false);
+  text("code", "");
+  text("title", "已连接电脑");
+  text("hint", "在电脑上选择文件，或从这里发送到电脑。");
+  current = state.file;
+  if (offerId && (!current || current.id !== offerId)) unselect();
+  show("box", !!current);
+  show("outbox", !current);
+  if (state.notice) text("message", state.notice);
+  if (!current) return;
+  const incoming = current.direction === "download";
+  text("direction", incoming ? "电脑发来文件" : "发送到电脑");
+  text("filename", describe(current));
+  text("progress", current.state === "offered" ? "等待电脑选择保存位置…" :
+    current.state === "active" ? "传输中…" : incoming ? "确认文件后接收" : "电脑已同意");
+  show("get", incoming && current.state === "ready" && !blobUrl);
+  if (incoming && blobUrl) text("progress", "请先保存并清除上一个临时文件，再接收新文件。");
+}
+async function poll() {
+  clearTimeout(timer);
+  if (closed || busy) return;
+  const cycle = ++revision;
+  try {
+    const state = await post("status");
+    if (closed || cycle !== revision) return;
+    failures = 0;
+    render(state);
+    if (state.file && state.file.id === offerId && state.file.state === "ready" && selected) {
+      text("progress", "正在上传…");
+      try {
+        await post("upload", selected, offerId);
+        text("message", "文件已保存到电脑。");
+      } catch {
+        if (!closed) text("message", "传输未完成，请在电脑上检查结果。");
+      }
+      unselect();
+    }
+  }
+  catch {
+    if (closed || cycle !== revision) return;
+    if (++failures >= 3) return end("连接已中断、被拒绝或到期。请在电脑上重新开启互传。");
+    text("message", "暂时无法连接电脑，正在重试…");
+  }
+  if (!closed && cycle === revision) timer = setTimeout(poll, 1600);
+}
+async function action(callback, error) {
+  if (busy || closed) return;
+  revision++;
+  busy = true;
+  clearTimeout(timer);
+  text("message", "");
+  try { await callback(); }
+  catch { if (!closed) text("message", error); }
+  finally { busy = false; if (!closed) poll(); }
+}
+$("pair").onclick = async () => {
+  $("pair").disabled = true;
+  try {
+    const result = await post("pair");
+    secret = result.secret;
+    show("pair", false);
+    show("leave", true);
+    show("code", true);
+    text("title", "请在电脑上确认");
+    text("hint", "核对两边的六位数字。若不一致，请断开连接。");
+    text("code", result.code);
+    poll();
+  } catch { end("配对码已失效或连接不可用，请重新扫码。"); }
+};
+$("choose").onclick = () => $("picker").click();
+$("picker").onchange = () => {
+  const file = $("picker").files[0];
+  if (!file) return;
+  unselect();
+  if (file.size > 64 * 1048576) return text("message", "文件超过 64 MiB，请重新选择。");
+  selected = file;
+  text("staged", describe(file));
+  text("message", "");
+  show("send", true);
+};
+$("send").onclick = () => action(async () => {
+  const file = selected;
+  $("choose").disabled = true;
+  try { offerId = (await post("offer", JSON.stringify({name:file.name, size:file.size}))).id; }
+  finally { $("choose").disabled = false; }
+}, "发送请求失败。请检查文件名，或等当前传输完成。");
+$("get").onclick = () => action(async () => {
+  const file = current;
+  text("progress", "正在接收…");
+  show("get", false);
+  const blob = await post("download", "", file.id);
+  if (closed || blob.size !== file.size) throw Error();
+  clearBlob();
+  blobUrl = URL.createObjectURL(blob);
+  $("link").href = blobUrl;
+  $("link").download = file.name;
+  text("saved", describe(file));
+  show("save", true);
+}, "接收失败，请在电脑上重新选择文件。");
+$("clear").onclick = clearBlob;
+$("cancel").onclick = async () => {
+  if (!current) return;
+  try { await post("cancel", "", current.id); unselect(); }
+  catch { text("message", "文件状态已改变。"); }
+};
+$("leave").onclick = () => {
+  post("disconnect").catch(() => {});
+  end("已清除本页配对信息。请确认电脑已停止共享。");
+};
+if (!/^[A-Za-z0-9_-]{32}$/.test(secret)) end("请使用手机相机重新扫码。");
+</script>
+</html>

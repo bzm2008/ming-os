@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=PDF 阅读器 · 铭阅
+GenericName=PDF 阅读器
+Comment=阅读、查找、批注与打印本机 PDF
+Exec=/usr/local/bin/ming-reader %F
+Icon=/usr/local/lib/ming-os/ming-reader/ming-reader.svg
+Categories=Office;Viewer;
+Keywords=PDF;文档;阅读;批注;打印;铭阅;
+MimeType=application/pdf;
+Terminal=false
+StartupWMClass=ming-reader

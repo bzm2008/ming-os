@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=手机互传 · 铭传
+GenericName=手机互传
+Comment=同一局域网内扫码配对，经电脑确认后收发所选文件
+Exec=/usr/local/bin/ming-share
+Icon=/usr/local/lib/ming-os/ming-share/ming-share.svg
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=手机;互传;文件;扫码;局域网;铭传;Share;
+StartupWMClass=ming-share
