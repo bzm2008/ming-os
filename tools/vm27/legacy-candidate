@@ -1,2 +1,3 @@
 Verify installation of the original preview in a fresh UEFI guest
 Use the original maximized 26.4.5 installer UI.
+Wait for the old boot display and limit OCR CPU consumption.

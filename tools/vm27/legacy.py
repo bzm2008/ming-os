@@ -17,6 +17,7 @@ def old_install(vm,iso):
         assert hashlib.file_digest(stream,'sha256').hexdigest()==LEGACY_SHA
     (vm.out/'legacy.sha256').write_text(LEGACY_SHA+'  '+iso.name+'\n')
     vm.boot('preview',iso)
+    time.sleep(17)
     page=vm.wait('old-live',r'安装模式|选择安装方式|空白盘|整块磁盘|保留双系统|自动配置系统',165)
     time.sleep(1.8)
     vm.capture('old-mode')
@@ -27,7 +28,7 @@ def old_install(vm,iso):
     disk=vm.wait('old-partition',r'/dev/vda|48[.,]00GiB|抹除磁盘|引导加载程序',40)
     assert re.search('48[.,]00|/dev/vda',disk)
     # This preview maximizes Calamares. Only one blank target and its automatically selected layout.
-    assert "vda" in disk.lower() and "48" in disk
+    assert 'vda' in disk.lower() and '48' in disk and vm.size==(1280,800)
     time.sleep(2)
     vm.capture('old-layout')
     vm.click(1137,714)

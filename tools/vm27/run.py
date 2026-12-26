@@ -12,6 +12,9 @@ import tempfile
 import time
 from PIL import Image
 
+# QEMU and OCR share a small runner. Do not let Tesseract starve the VM.
+os.environ['OMP_THREAD_LIMIT'] = '1'
+
 
 def verified_iso(folder):
     receipt = json.loads((folder/'build.json').read_text())
@@ -122,8 +125,12 @@ class VM:
         while time.monotonic()<deadline:
             time.sleep(interval)
             p=self.capture(name)
-            text=subprocess.check_output(['tesseract',str(p),'stdout','-l','chi_sim+eng','--psm','11'],
-                                         stderr=subprocess.DEVNULL,universal_newlines=True,timeout=15)
+            try:
+                text=subprocess.check_output(['tesseract',str(p),'stdout','-l','chi_sim+eng','--psm','11'],
+                                             stderr=subprocess.DEVNULL,universal_newlines=True,timeout=15)
+            except subprocess.TimeoutExpired:
+                print('OCR timeout, observing the next frame', name, flush=True)
+                continue
             text=re.sub(r'\s+','',text)
             if re.search(pattern,text,re.I):
                 print('Observed',name,self.size,flush=True)
