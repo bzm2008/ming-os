@@ -38,7 +38,8 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/frames"
           docker run --rm --network=none --device=/dev/kvm --cap-drop=ALL \
-            -e CI=true -e GITHUB_ACTIONS=true -e CANDIDATE_SHA \
+            --user "$(id -u):$(id -g)" --group-add "$(stat --format=%g /dev/kvm)" \
+            -e HOME=/tmp -e CI=true -e GITHUB_ACTIONS=true -e CANDIDATE_SHA \
             -v "$PWD/tools/vm27:/src/tools/vm27:ro" -v "$PWD/desktop/shell:/src/desktop/shell:ro" \
             -v "$RUNNER_TEMP/media:/media:ro" -v "$RUNNER_TEMP/frames:/reports" \
             -w /src ming-qa-bios sh -ec 'dpkg-query -W qemu-system-x86 seabios >/reports/versions.txt

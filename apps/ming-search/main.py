@@ -76,16 +76,25 @@ def text(value, css="muted", wrap=False):
     return widget
 
 
-def button(title, callback, css="flat"):
+def connect_click(widget, callback, owner):
+    def clicked(_):
+        callback()
+    if owner is None:
+        widget.connect("clicked", clicked)
+    else:
+        owner.bind_signal(widget, "clicked", clicked)
+
+
+def button(title, callback, css="flat", *, owner=None):
     widget = Gtk.Button(label=title, css_classes=[css])
-    widget.connect("clicked", lambda _: callback())
+    connect_click(widget, callback, owner)
     return widget
 
 
-def icon_button(name, title, callback):
+def icon_button(name, title, callback, *, owner=None):
     widget = Gtk.Button(icon_name=name, tooltip_text=title, css_classes=["flat", "circular"])
     widget.update_property([Gtk.AccessibleProperty.LABEL], [title])
-    widget.connect("clicked", lambda _: callback())
+    connect_click(widget, callback, owner)
     return widget
 
 
@@ -186,6 +195,11 @@ class Desktop:
 
 
 class SearchWindow(Adw.ApplicationWindow):
+    def bind_signal(self, widget, name, callback, *args):
+        # GTK holds Python callbacks outside the Python GC's reference graph.
+        # Disconnect exactly the handlers installed for this window at close.
+        self.handlers.append((widget, widget.connect(name, callback, *args)))
+
     def __init__(self, application, desktop):
         super().__init__(application=application, title="智能搜索")
         self.set_default_size(696, 526)
@@ -198,11 +212,12 @@ class SearchWindow(Adw.ApplicationWindow):
         self.chosen = self.undo_plan = None
         self.preedit = self.ime_confirming = False
         self.closed = self.private = False
-        self.connect("close-request", self.close_search)
+        self.handlers = []
+        self.bind_signal(self, "close-request", self.close_search)
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        keys.connect("key-pressed", self.key)
-        keys.connect("key-released", self.release_key)
+        self.bind_signal(keys, "key-pressed", self.key)
+        self.bind_signal(keys, "key-released", self.release_key)
         self.add_controller(keys)
 
         self.stack = Gtk.Stack()
@@ -221,18 +236,18 @@ class SearchWindow(Adw.ApplicationWindow):
         local = text("本机检索", "safe")
         local.set_hexpand(True)
         title.append(local)
-        title.append(icon_button("window-close-symbolic", "关闭搜索", self.close))
+        title.append(icon_button("window-close-symbolic", "关闭搜索", self.close, owner=self))
         banner.append(title)
         bar = Gtk.Box(spacing=10)
         self.entry = Gtk.Entry(hexpand=True, placeholder_text="查应用、文件、设置，或输入算式",
                                max_length=1024, primary_icon_name="system-search-symbolic")
         self.entry.update_property([Gtk.AccessibleProperty.LABEL], ["搜索内容"])
-        self.entry.connect("changed", self.refresh)
-        self.entry.connect("activate", self.submit_query)
-        self.entry.get_delegate().connect("preedit-changed", self.preedit_changed)
-        self.entry.connect("icon-release", self.clear_query)
+        self.bind_signal(self.entry, "changed", self.refresh)
+        self.bind_signal(self.entry, "activate", self.submit_query)
+        self.bind_signal(self.entry.get_delegate(), "preedit-changed", self.preedit_changed)
+        self.bind_signal(self.entry, "icon-release", self.clear_query)
         bar.append(self.entry)
-        self.ai = button("询问 AI", self.preview_ai, "ask")
+        self.ai = button("询问 AI", self.preview_ai, "ask", owner=self)
         self.ai.set_tooltip_text("先查看将发往 Scallion 的内容，再决定是否发送")
         bar.append(self.ai)
         banner.append(bar)
@@ -243,16 +258,16 @@ class SearchWindow(Adw.ApplicationWindow):
             tab = Gtk.ToggleButton(label=name, css_classes=["flat"])
             if self.tabs:
                 tab.set_group(self.tabs["全部"])
-            tab.connect("toggled", self.set_scope, name)
+            self.bind_signal(tab, "toggled", self.set_scope, name)
             self.tabs[name] = tab
             tabs.append(tab)
         tabs.append(Gtk.Box(hexpand=True))
-        self.shop = button("商店搜索", self.open_store)
+        self.shop = button("商店搜索", self.open_store, owner=self)
         self.shop.set_tooltip_text("在应用商店打开此搜索，可能联网")
         tabs.append(self.shop)
         self.main.append(tabs)
         self.results = Gtk.ListBox(activate_on_single_click=True, css_classes=["results"])
-        self.results.connect("row-activated", lambda _, row: self.activate_row(row))
+        self.bind_signal(self.results, "row-activated", lambda _, row: self.activate_row(row))
         self.empty = text("没有找到匹配项", "muted", wrap=True)
         self.empty.set_halign(Gtk.Align.CENTER)
         self.results.set_placeholder(self.empty)
@@ -262,20 +277,20 @@ class SearchWindow(Adw.ApplicationWindow):
         self.status = text("")
         self.status.set_hexpand(True)
         foot.append(self.status)
-        self.undo = button("撤销整理", self.undo_pictures)
+        self.undo = button("撤销整理", self.undo_pictures, owner=self)
         self.undo.set_visible(False)
         foot.append(self.undo)
         foot.append(text("↑ ↓ 选择     ↵ 打开     Esc 关闭"))
         self.main.append(foot)
         self.tabs["全部"].set_active(True)
         self.theme = Adw.StyleManager.get_default()
-        self.style_signal = self.theme.connect("notify::dark", self.dark)
+        self.bind_signal(self.theme, "notify::dark", self.dark)
         self.dark()
         self.catalog_source = None
-        if isinstance(desktop, Desktop):
-            self.add_tick_callback(self.queue_catalog)
+        self.catalog_tick = self.add_tick_callback(self.queue_catalog) if isinstance(desktop, Desktop) else None
 
     def queue_catalog(self, *_):
+        self.catalog_tick = None
         # Schedule below GTK frame processing. Neither calling present() nor
         # constructing the window synchronously enumerates installed apps.
         if not self.closed:
@@ -496,12 +511,17 @@ class SearchWindow(Adw.ApplicationWindow):
         self.closed = True
         private = (self.private or self.preedit or self.cancel_request is not None
                    or self.worker is not None and self.worker.is_alive())
+        if self.catalog_tick:
+            self.remove_tick_callback(self.catalog_tick)
+            self.catalog_tick = None
         if self.catalog_source:
             GLib.source_remove(self.catalog_source)
             self.catalog_source = None
         self.cancel_files()
         self.cancel_ai()
-        self.theme.disconnect(self.style_signal)
+        for widget, handler in reversed(self.handlers):
+            widget.disconnect(handler)
+        self.handlers.clear()
         # Destroy this window normally. The runtime never reuses a widget,
         # a query, a result row, a file inventory or an account preview.
         self.entry.set_enable_undo(False)
