@@ -1,0 +1,53 @@
+name: Ming 27 dual display lab
+on:
+  push:
+    branches: [codex/ming-os-27-dev]
+    paths:
+      - '.github/workflows/ming-27-dual-display.yml'
+      - 'tools/qa/dual27/**'
+permissions:
+  contents: read
+jobs:
+  dual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the private dummy display image
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -cf - tools/qa/dual27 tools/qa/scaling27/probe.py desktop/shell/ming_shell \
+            desktop/design/wallpapers/terrace.png | \
+            docker build -t ming-dual27 -f tools/qa/dual27/Dockerfile -
+      - name: Verify virtual outputs and move the active desktop without real devices
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/dual27-proof"
+          mkdir -m 700 "$evidence"
+          instance=$(docker create --user mingdual --network none --cap-drop ALL \
+            --security-opt=no-new-privileges --pids-limit 192 \
+            --tmpfs /sys/class:rw,nosuid,nodev,noexec,size=1m \
+            --tmpfs /sys/devices:rw,nosuid,nodev,noexec,size=1m \
+            --tmpfs /sys/bus:rw,nosuid,nodev,noexec,size=1m ming-dual27)
+          trap 'docker rm -f "$instance" >/dev/null' EXIT
+          docker start "$instance" >/dev/null
+          result=$(docker wait "$instance")
+          docker logs "$instance"
+          docker cp "$instance:/home/mingdual/proof/." "$evidence/"
+          test -s "$evidence/dual.json"
+          if [[ "$result" == 77 ]]; then
+            echo "::warning::Dummy dual outputs not supported in this environment. No dual-display acceptance."
+          elif [[ "$result" != 0 ]]; then
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-dual-display
+          path: ${{ runner.temp }}/dual27-proof
+          retention-days: 7
+          if-no-files-found: error
