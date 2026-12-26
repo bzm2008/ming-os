@@ -1,0 +1,150 @@
+"""Attach distinct synthetic filesystems on internal and removable virtual buses.
+
+Only use the newly installed, powered-down, authenticated CI test disk as a
+read-only source for the empty filesystem template. Never operate on a host
+disk, a partition device, the actual inactive slot or an existing file.
+"""
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import time
+
+from run import normal_power
+from update_fixture import appliance, identity, require
+
+
+UNIT = '/etc/systemd/system/ming-storage-fixture.service'
+WANT = '/etc/systemd/system/multi-user.target.wants/ming-storage-fixture.service'
+CONFIG = '/usr/lib/ming-os/qa-fixture.json'
+SERVICE = b"""[Unit]
+Description=Ming test-only device topology probe
+After=local-fs.target systemd-udev-trigger.service
+Before=display-manager.service
+ConditionVirtualization=kvm
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /usr/lib/ming-os/storage-guest.py
+TimeoutStartSec=175
+StandardOutput=null
+StandardError=null
+"""
+PHASES = ('joined','absent','returned')
+
+
+def checked(vm, phase):
+    build = identity(vm)
+    require(os.environ.get('CI')=='true' and vm.storage_check and not vm.metrics and not vm.extended
+            and phase in (*PHASES,'setup') and vm.firmware=='bios' and not vm.flags
+            and not any([vm.online_check,vm.usb_check,vm.wifi_check,vm.update_check,vm.interaction_check])
+            and vm.memory==4096, 'unexpected storage setup')
+    return build
+
+
+def image(vm, name):
+    require(name in ('data','usb'), 'not a test image')
+    path = vm.work/(name+'.raw')
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink==1 and info.st_uid==os.geteuid()
+            and path.resolve()==path and 4*1024**3 <= info.st_size <= 24*1024**3, 'not a new private file')
+    return path
+
+
+def templates(vm, offset, size):
+    require(type(offset) is int and type(size) is int and offset>0 and size>=4*1024**3
+            and offset+size <= 48*1024**3, 'bad template extent')
+    params = ('driver=raw,file.driver=qcow2,file.file.driver=file,file.file.filename='+
+              str(vm.disk)+',offset='+str(offset)+',size='+str(size))
+    labels = {}
+    for name in ('data','usb'):
+        dest=vm.work/(name+'.raw')
+        require(not dest.exists() and not dest.is_symlink(), 'expected fresh scratch directory')
+        subprocess.run(['qemu-img','convert','-O','raw','--image-opts',params,str(dest)],
+                       check=True,timeout=95)
+        path = image(vm,name)
+        require(path.stat().st_size==size and path.stat().st_blocks*512<512*1024**2,'template not empty')
+        # Only these private regular-file copies need new identities. No
+        # filesystem creation, disk formatting or host mounting takes place.
+        subprocess.run(['tune2fs','-U','random',str(path)],check=True,timeout=65,
+                       stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL)
+        label=subprocess.check_output(['blkid','-p','-o','value','-s','UUID',str(path)],timeout=8)
+        labels[name]=label.decode().strip()
+    require(len(set(labels.values()))==2 and all(re.fullmatch('[a-f0-9-]{36}',v)
+            for v in labels.values()), 'test filesystems must be distinct')
+    return labels
+
+
+def prepare(vm):
+    build = checked(vm,'setup')
+    with appliance(vm,True) as (g,orig):
+        require(build==orig,'image changed')
+        slots=json.loads(g.read_file('/etc/ming-update/slots.json'))
+        device, = g.list_devices()
+        partition, = [part for part in g.list_partitions() if g.vfs_type(part)=='ext4'
+                      and g.vfs_uuid(part)==slots['slots']['B']['uuid']]
+        part, = [p for p in g.part_list(device) if p['part_num']==g.part_to_partnum(partition)]
+        start,size=part['part_start'],part['part_size']
+    identities=templates(vm,start,size)
+    originals={slots['slots'][key]['uuid'] for key in ('A','B')} | {slots['boot']['uuid'],slots['home']['uuid']}
+    require(originals.isdisjoint(identities.values()), 'duplicate UUID')
+    with appliance(vm,False) as (g,orig):
+        require(build==orig, 'image changed')
+        paths={UNIT:SERVICE,CONFIG:json.dumps(dict(identities,build=build['build_id'])).encode()}
+        for role in ('guest','user'):
+            path='/usr/lib/ming-os/storage-'+role+'.py'
+            paths[path]=Path(__file__).with_name('storage_'+role+'.py').read_bytes()
+        for path,data in paths.items():
+            require(not g.exists(path),'fixture already exists')
+            g.write(path,data)
+            g.chmod(0o644,path)
+        require(not g.exists(WANT),'service already present')
+        g.ln_s(UNIT,WANT)
+
+
+def arguments(vm, phase):
+    checked(vm,phase)
+    args=['-smbios','type=1,manufacturer=QEMU,product=MingQAStorage,serial='+phase]
+    if phase!='absent':
+        args+=['-drive','file='+str(image(vm,'data'))+',if=none,id=dataset,format=raw']
+        if phase=='joined':
+            args+=['-device','virtio-blk-pci,drive=dataset,serial=MingData',
+                   '-drive','file='+str(image(vm,'usb'))+',if=none,id=portable,format=raw',
+                   '-device','usb-storage,drive=portable,serial=MingPortable,removable=on']
+        else:
+            args+=['-device','virtio-scsi-pci,id=data_scsi',
+                   '-device','scsi-hd,drive=dataset,bus=data_scsi.0,serial=MingData']
+    return args
+
+
+def exercise(vm):
+    check = checked(vm,'setup')
+    normal_power(vm,'shutdown')
+    prepare(vm)
+    results = {}
+    for phase in PHASES:
+        vm.boot('storage-'+phase)
+        path = vm.work/('storage-'+phase+'.serial')
+        deadline = time.monotonic()+195
+        while time.monotonic()<deadline:
+            vm.alive()
+            record = re.search(rb'MING_STORAGE:(\{[^\n]{1,3072}\})\r?\n',path.read_bytes())
+            if record:
+                break
+            time.sleep(1)
+        else:
+            raise RuntimeError('missing storage result '+phase)
+        item = json.loads(record[1])
+        (vm.out/('storage-'+phase+'.json')).write_text(json.dumps(item,indent=2))
+        require(item['phase']==phase and item.get('passed') is True, 'guest storage test failed '+phase)
+        print('Verified storage phase',phase,flush=True)
+        results[phase]=item
+        vm.wait('storage-'+phase+'-ready','欢迎回来|mingtester|切换用户|输入登录密码',95,2)
+        vm.call('system_powerdown')
+        require(vm.proc.wait(timeout=100)==0, 'guest did not shut down')
+        vm.stream.close()
+        vm.sock.close()
+    require(len({r['source_sha256'] for r in results.values()})==1,'changed document')
+    require(checked(vm,'setup')==check,'identity changed')
+    (vm.out/'passed.txt').write_text('Separate ext4 volumes, one USB disk, disconnect, reattach by UUID and restore\n')

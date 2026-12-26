@@ -1,0 +1,99 @@
+"""Disposable storage host in the marked guest. No hardware or external network."""
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import stat
+import subprocess
+import time
+
+
+DMI = Path('/sys/class/dmi/id')
+DATA = Path('/usr/lib/ming-os/qa-fixture.json')
+
+
+def require(condition):
+    if not condition:
+        raise ValueError('unexpected guest environment')
+
+
+def emit(record):
+    with open('/dev/ttyS0', 'w') as fp:
+        fp.write('MING_STORAGE:' + json.dumps(record, separators=(',', ':')) + '\n')
+
+
+def mount_extra(uid, target, user, phase, external):
+    require(re.fullmatch('[a-f0-9-]{36}', uid) and target in ('extra', 'rejoined', 'portable'))
+    link = Path('/dev/disk/by-uuid') / uid
+    deadline = time.monotonic() + 35
+    while not link.exists() and time.monotonic() < deadline:
+        time.sleep(.2)
+    disk = link.resolve(strict=True)
+    require(stat.S_ISBLK(disk.stat().st_mode))
+    # Only standalone filesystems on designated non-boot drives can be used.
+    require(disk.name == ('sda' if phase == 'returned' or external else 'vdb'))
+    path = Path('/sys/class/block', disk.name).resolve(strict=True)
+    require(any(c.startswith('usb') for c in path.parts) == external)
+    require(not (path/'partition').exists())
+    directory = Path('/mnt') / target
+    require(not directory.exists())
+    directory.mkdir()
+    subprocess.run(['mount', '-t', 'ext4', '-o', 'nodev,nosuid,noexec', str(disk),
+                    str(directory)], timeout=20, check=True)
+    require(directory.stat().st_dev == disk.stat().st_rdev)
+    if phase == 'joined':
+        require(set(os.listdir(directory)) <= {'lost+found'})
+        library = directory/'Library'
+        library.mkdir(mode=0o700)
+        os.chown(library, user.pw_uid, user.pw_gid)
+
+
+def exercise():
+    require(os.geteuid() == 0 and (DMI/'sys_vendor').read_text().strip() == 'QEMU')
+    require((DMI/'product_name').read_text().strip() == 'MingQAStorage')
+    phase = (DMI/'product_serial').read_text().strip()
+    require(phase in ('joined', 'absent', 'returned') and set(os.listdir('/sys/class/net')) == {'lo'})
+    receipt = json.loads(Path('/etc/ming-os-build.json').read_bytes())
+    fixed = json.loads(DATA.read_bytes())
+    require(receipt['profile'] == 'vm-test' and receipt['release_eligible'] is False
+            and receipt['build_id'] == fixed['build'] and not Path('/run/live/medium').exists()
+            and Path('/etc/ming-ota-slot').read_text().strip() == 'A')
+    user = pwd.getpwnam('mingtester')
+    require(user.pw_uid >= 1000 and user.pw_dir == '/home/mingtester')
+    step = 'prepare'
+    try:
+        present = phase != 'absent'
+        if present:
+            step = 'data'
+            mount_extra(fixed['data'], 'extra' if phase == 'joined' else 'rejoined', user, phase, False)
+        if phase == 'joined':
+            step = 'usb'
+            mount_extra(fixed['usb'], 'portable', user, phase, True)
+        step = 'check'
+        for key, attached in (('data', present), ('usb', phase == 'joined')):
+            require((Path('/dev/disk/by-uuid')/fixed[key]).exists() == attached)
+        step = 'program'
+        process = subprocess.run(['runuser', '-u', 'mingtester', '--', '/usr/bin/env', '-i',
+                                  'HOME=/home/mingtester', 'USER=mingtester', 'PATH=/usr/bin:/bin',
+                                  'LC_ALL=C.UTF-8', '/usr/bin/python3', '-IB',
+                                  '/usr/lib/ming-os/storage-user.py', phase], timeout=70,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        require(0 < len(process.stdout) < 3072)
+        result = json.loads(process.stdout)
+        require(result['phase'] == phase and (process.returncode == 0) == (result['passed'] is True))
+        # Only fixed-name measurements and generated content checksums.
+        require(all(re.fullmatch('[a-z_0-9]+', key) and (type(value) in (bool,int) or
+            (key == 'phase' and value == phase) or (key.endswith('_sha256') and
+            re.fullmatch('[a-f0-9]{64}', value))) for key,value in result.items()))
+        os.sync()
+        emit(result)
+    except Exception as exc:
+        import traceback
+        emit({'phase':phase, 'passed':False, 'step':step, 'type':type(exc).__name__,
+              'lines':[f.lineno for f in traceback.extract_tb(exc.__traceback__) if f.filename == __file__]})
+        raise SystemExit(1) from None
+
+
+if __name__ == '__main__':
+    exercise()

@@ -61,6 +61,14 @@ class VM:
                 '-device','qemu-xhci','-device','usb-tablet','-qmp',f'unix:{self.monitor},server=on,wait=off',
                 '-drive',f'file={self.disk},if=virtio,format=qcow2',
                 '-serial',f'file:{self.work}/{name}.serial',*self.flags]
+        extra=0
+        if name.startswith('storage-'):
+            from storage_probe import arguments, PHASES
+            phase = name[8:]
+            if not getattr(self, 'storage_check',False) or iso or phase not in PHASES or nic!='none':
+                raise ValueError('expected disconnected storage test')
+            args.extend(arguments(self, phase))
+            extra={'joined':2,'absent':0,'returned':1}[phase]
         if name=='wifi-local':
             if not (getattr(self,'wifi_check',False) and iso is None and nic=='none'):
                 raise RuntimeError('virtual radio test requires a disconnected CI guest')
@@ -90,7 +98,7 @@ class VM:
         self.call('qmp_capabilities')
         disks = [d['inserted'] for d in self.call('query-block') if 'inserted' in d]
         disks = [d for d in disks if not d['file'].endswith('.fd')]
-        if sorted(d['drv'] for d in disks)!= (['qcow2','raw'] if iso else ['qcow2']):
+        if sorted(d['drv'] for d in disks)!= (['qcow2','raw'] if iso else ['qcow2']+['raw']*extra):
             raise RuntimeError('unexpected virtual media')
         (self.out/f'{name}-media.json').write_text(json.dumps({
             'phase':name,'firmware':self.firmware,'memory_mib':self.memory,'network':'restricted' if update else ('user-nat' if net else 'none'),
@@ -368,6 +376,10 @@ def cold_boot(vm,secret,cycles):
     vm.sock.close()
     vm.boot('installed')
     signin(vm,secret,True)
+    if vm.storage_check:
+        from storage_probe import exercise as check_storage
+        check_storage(vm)
+        return
     if vm.lightweight_check:
         from lightweight_gui import exercise as check_lightweight
         check_lightweight(vm,secret)
@@ -530,6 +542,7 @@ def main():
     specialized.add_argument('--update-check', action='store_true')
     specialized.add_argument('--wifi-check', action='store_true')
     specialized.add_argument('--interaction-check', action='store_true')
+    specialized.add_argument('--storage-check', action='store_true')
     specialized.add_argument('--lightweight-check', action='store_true')
     args=ap.parse_args()
     iso=verified_iso(args.media.resolve())
@@ -538,6 +551,7 @@ def main():
     shutil.copyfile(iso.parent/'build.json',out/'build.json')
     with tempfile.TemporaryDirectory(prefix='ming27-',dir='/tmp') as tmp:
         vm=VM(Path(tmp),out,args.firmware,args.memory)
+        vm.storage_check = args.storage_check
         vm.lightweight_check = args.lightweight_check
         vm.interaction_check = args.interaction_check
         vm.observe_display = args.interaction_check and os.environ.get("OBSERVE_DISPLAY")=="1"
