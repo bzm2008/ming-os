@@ -1,0 +1,63 @@
+"""Closed-loop mode selection for the empty 48 GiB disk in the installer lab."""
+import json
+from pathlib import Path
+import time
+
+from PIL import Image
+from coordinates import box
+from update_fixture import require
+from update_gui import color,ocr
+
+
+def location(im):
+    require(im.size==(1280,800),'unknown guest display')
+    bounds,n=color(im,(865,540,1156,681),(212,229,223),tolerance=3)
+    left,top,right,bottom=bounds
+    require(3500<n<7050 and 140<=right-left<=158 and 40<=bottom-top<=51,
+            'disabled primary action not located: '+str((bounds,n)))
+    x,y=left-761,top-526
+    require(154<=x<=166 and 41<=y<=90,'uncentered installation wizard')
+    title=ocr(im,box((x,y),(275,48,717,131)),lang='chi_sim',mode=11,scale=2)
+    require('选择安装方式' in title,'missing installation header')
+    return x,y
+
+
+def mode(im,origin):
+    # Distinguish the two actual card states, not just the active primary action.
+    selected=[]
+    for y in (226,324):
+        _,shade=color(im,box(origin,(292,y+2,909,y+84)),(239,250,245),tolerance=2)
+        _,edge=color(im,box(origin,(289,y-1,914,y+88)),(12,136,104),tolerance=6)
+        selected.append(shade>15500 and edge>850)
+    _,primary=color(im,box(origin,(758,521,915,574)),(8,115,88),tolerance=4)
+    if not any(selected) and primary<20:
+        return 'empty'
+    require(primary>3100 and sum(selected)==1,'ambiguous selected card or action')
+    return 'clean' if selected[1] else 'preserve'
+
+
+def select(vm,iso):
+    require(vm.disk==vm.work/'disposable.qcow2' and vm.proc.poll() is None
+            and vm.work.parent==Path('/tmp') and iso.name=='ming-os-27.0.0-beta.2-amd64.iso',
+            'new Beta 2 installer test outside its disposable disk')
+    media=json.loads((vm.out/'live-media.json').read_bytes())
+    require(media['network']=='none' and len(media['drives'])==2 and
+            [d['name'] for d in media['drives'] if not d['readonly']]==['disposable.qcow2'],
+            'unexpected writable media')
+    time.sleep(1)
+    with Image.open(vm.capture('live')) as raw:
+        im=raw.convert('RGB')
+        origin=location(im)
+        require(mode(im,origin)=='empty','installer default must not erase anything')
+    x,y=origin
+    for attempt in range(2):
+        vm.click(x+495,y+364)
+        time.sleep(.8)
+        with Image.open(vm.capture('mode-'+str(attempt))) as raw:
+            result=mode(raw.convert('RGB'),origin)
+        if result!='empty':
+            break
+    require(result=='clean','whole disk option not selected')
+    (vm.out/'wizard.json').write_text(json.dumps(dict(origin=origin,default='empty',
+        chosen=result,attempts=attempt+1,blank_disk_only=True)))
+    vm.click(x+828,y+548)

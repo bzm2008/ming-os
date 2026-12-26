@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/ming-27-installer-view.yml'
       - 'tools/qa/installer27_view.py'
+      - 'tools/vm27/installer_view.py'
       - 'assets/ming_install27.py'
 permissions:
   contents: read
@@ -21,7 +22,7 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends \
             git ca-certificates python3 python3-gi python3-gi-cairo python3-pil gir1.2-gtk-4.0 gir1.2-adw-1 \
             libgtk-4-bin gir1.2-gdkpixbuf-2.0 librsvg2-common fonts-noto-cjk adwaita-icon-theme \
-            dbus-x11 xvfb xauth scrot xdotool
+            dbus-x11 xvfb xauth scrot xdotool tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
           useradd -m -s /bin/bash mingpreview
           install -d -m700 -o mingpreview -g mingpreview /home/mingpreview/proof /home/mingpreview/runtime
       - uses: actions/checkout@v4

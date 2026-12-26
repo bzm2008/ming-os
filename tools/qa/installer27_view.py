@@ -102,6 +102,20 @@ def main():
         for x,y,width,height in report['choices']+[report['accept'],report['trial']]:
             require(x>=0 and y>=0 and x+width<=g['WIDTH']+1 and y+height<=g['HEIGHT']+1,
                     'unreachable control')
+    if name=='1280x800':
+        # Run the same read-only identification as the physical-size virtual
+        # machine checks, without a dispatcher or installation binary.
+        from PIL import Image
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'vm27'))
+        from installer_view import location,mode
+        for stage,target in [('welcome','empty'),('preserve','preserve'),('erase','clean')]:
+            with Image.open(root/(name+'-'+stage+'.png')) as frame:
+                im=frame.convert('RGB')
+                if stage=='welcome':
+                    origin=location(im)
+                require(mode(im,origin)==target,'wizard readback '+stage)
+        report['identified']=True
+        (root/(name+'.json')).write_text(json.dumps(report,indent=2))
     # Close the trial only. Never start an installer, even in the preview.
     trial.emit('clicked')
     settle()

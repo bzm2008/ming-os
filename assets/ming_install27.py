@@ -43,7 +43,7 @@ window.ming-install { background: white; border-radius: 21px; }
 .wizard button { color: #25453e; background: transparent; border: none; box-shadow: none;
     padding: 0 10px; border-radius: 11px; min-height: 34px; }
 .wizard button:hover { background: #e8f5ef; }
-.wizard .toolbar button { color: #48645e; font-weight: 500; }
+.wizard .installer-bar button { color: #48645e; font-weight: 500; }
 .wizard .primary { background: #087358; color: white; font-weight: 700; }
 .wizard .primary:hover { background: #065d49; }
 .wizard .primary:disabled { background: #d4e5df; color: #425f56; opacity: 1; }
@@ -184,7 +184,7 @@ def build_page(window, compact, uefi, graphics_hint):
                     margin_start=inset, margin_end=inset)
     outer.append(right)
     toolbar = Gtk.Box(spacing=4, height_request=32 if compact else 38, margin_top=4 if compact else 10)
-    toolbar.add_css_class("toolbar")
+    toolbar.add_css_class("installer-bar")
     if compact:
         toolbar.append(_icon("computer-symbolic", 24, "app-mark.svg"))
         toolbar.append(_label("Ming OS  27", "strong"))
@@ -262,14 +262,25 @@ def _center_on_first_map(window, monitor):
     if not monitor:
         return
 
-    def move():
+    last_size = None
+
+    def move(widget, clock):
+        nonlocal last_size
         if not window.get_mapped():
             return False
+        # map 时 GTK 仍可能只分配了 1×1 的原生表面。按帧等候真实分配，
+        # 连续两次一致后仅移动一次；不在后续 resize 或用户拖动时重新定位。
+        surface = widget.get_surface()
+        size = surface.get_width(), surface.get_height()
+        if min(size) < 100 or widget.get_width() < 100 or widget.get_height() < 100:
+            return True
+        if size != last_size:
+            last_size = size
+            return True
         try:
             import ctypes as c
             gi.require_version("GdkX11", "4.0")
             from gi.repository import GdkX11
-            surface = window.get_surface()
             if not isinstance(surface, GdkX11.X11Surface):
                 return False
             bounds = monitor.get_geometry()
@@ -277,8 +288,8 @@ def _center_on_first_map(window, monitor):
             # 自动启动时桌面栏可能尚未写入工作区。沿用 Live 桌面的逻辑像素预留。
             reserve = 56 if bounds.width < 720 else 64 if bounds.width < 1160 or bounds.height < 680 else 76
             height = work.height if work.height < bounds.height else bounds.height - reserve
-            x = work.x + max(0, (work.width - surface.get_width()) // 2)
-            y = work.y + max(0, (height - surface.get_height()) // 2)
+            x = work.x + max(0, (work.width - size[0]) // 2)
+            y = work.y + max(0, (height - size[1]) // 2)
             scale = window.get_scale_factor()
             xid = GdkX11.X11Surface.get_xid(surface)
             if not xid:
@@ -302,7 +313,7 @@ def _center_on_first_map(window, monitor):
 
     def mapped(widget):
         widget.disconnect(handler)
-        GLib.idle_add(move, priority=GLib.PRIORITY_DEFAULT)
+        widget.add_tick_callback(move)
 
     handler = window.connect("map", mapped)
 

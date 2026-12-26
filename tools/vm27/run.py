@@ -520,31 +520,37 @@ def exercise(vm,iso,cycles):
     vm.wait('live','选择安装方式|继续试用|选择安装位置|未分配空间',120)
     if vm.size != (1280,800):
         raise RuntimeError('unexpected Live display size')
-    # First X11 click can be consumed to focus a new window. Check actual
-    # button colour after each click, never apply the same toggle blindly.
-    for step in range(3):
+    # The immutable previous media uses a different installer layout.
+    earlier = {'aa069a3a652acc5d463b9c81f6e3cc7a6b2cd52c','1b86ff53f6cb8b0d342b9064e197e452a8614bc0'}
+    if iso.name=='ming-os-27.0.0-beta.2-amd64.iso' and os.environ.get('CANDIDATE_SHA') not in earlier:
+        from installer_view import select
+        select(vm,iso)
+    else:
+        # First X11 click can be consumed to focus a new window. Check actual
+        # button colour after each click, never apply the same toggle blindly.
+        for step in range(3):
+            if step == 0:
+                vm.click(533,267)
+            elif step == 1:
+                vm.key('down')
+                vm.key('spc')
+            else:
+                vm.key('tab')
+                vm.key('down')
+                vm.key('spc')
+            time.sleep(1)
+            with Image.open(vm.capture('mode-'+str(step))) as im:
+                r,g,b=im.getpixel((851,497))
+                if g>r+35 and g<180:
+                    break
+        else:
+            raise RuntimeError('whole disk policy was not selected')
         if step == 0:
-            vm.click(533,267)
-        elif step == 1:
-            vm.key('down')
-            vm.key('spc')
+            vm.click(810,507)
         else:
             vm.key('tab')
-            vm.key('down')
+            vm.key('tab')
             vm.key('spc')
-        time.sleep(1)
-        with Image.open(vm.capture('mode-'+str(step))) as im:
-            r,g,b=im.getpixel((851,497))
-            if g>r+35 and g<180:
-                break
-    else:
-        raise RuntimeError('whole disk policy was not selected')
-    if step == 0:
-        vm.click(810,507)
-    else:
-        vm.key('tab')
-        vm.key('tab')
-        vm.key('spc')
     time.sleep(4)
     vm.capture('after-mode')
     disk=vm.wait('partition',r'/dev/vda|48[.,]00GiB|引导加载程序|抹除磁盘',30)
