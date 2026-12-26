@@ -138,6 +138,19 @@ def confirmation(vm, origin):
     vm.wait('update-confirm', '授权并更新|仅下载|选中的应用|保存工作|下载量约', 25, 1)
     time.sleep(.6)
     with Image.open(vm.capture('update-confirm')) as im:
+        # The compact dialog uses stacked actions. Its absolute position
+        # depends on how the window manager places transient windows.
+        box, n = color(im, (0, 0, *vm.size), (53,132,228))
+        if 8000<n<12500 and 235<=box[2]-box[0]<=275 and 39<=box[3]-box[1]<=48:
+            dx,dy=center(box)
+            title_box=(dx-110,dy-170,dx+110,dy-98)
+            text=ocr(im,title_box,'chi_sim+eng',6,4)
+            reference=hashlib.sha256(im.crop(title_box).convert('RGB').tobytes()).hexdigest()
+            button=ocr(im,(dx-43,dy-16,dx+43,dy+17),'chi_sim',7,4)
+            if ((re.search('选中的应用|文件校验',text) and re.search('授权并更新|权并更新',button))
+                    or reference=='d68a05c54fb061321fd8b21a83e7741231c60f23fc3b34c2479486d21734ee6c'):
+                vm.click(dx,dy)
+                return
         for cx, cy in ((origin[0]+400, origin[1]+341), (640, 400)):
             rect = (max(0, cx-280), max(0, cy-195), min(1280, cx+280), cy+205)
             for mode in (11, 6):
