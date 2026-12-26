@@ -6,9 +6,45 @@ on:
       - 'tools/iso27/package-check'
       - '.github/workflows/ming-27-scaling.yml'
       - 'tools/qa/scaling27/**'
+      - 'tests/test_settings_surface27.py'
 permissions:
   contents: read
 jobs:
+  settings:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    container: debian:13
+    steps:
+      - name: Prepare GTK and an isolated display
+        run: |
+          test -f /.dockerenv
+          apt-get -qq -o Acquire::Retries=3 update
+          DEBIAN_FRONTEND=noninteractive apt-get -qq -y --no-install-recommends -o Acquire::Retries=3 install \
+            git ca-certificates python3-gi python3-gi-cairo python3-pytest gir1.2-gtk-4.0 gir1.2-adw-1 \
+            gir1.2-gdkpixbuf-2.0 gsettings-desktop-schemas librsvg2-common fonts-noto-cjk adwaita-icon-theme \
+            dbus-x11 xvfb xauth imagemagick
+          useradd -m -s /bin/bash mingui
+          install -d -m700 -o mingui -g mingui /home/mingui/records /home/mingui/runtime
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise navigation, device details and 200 percent text without real devices
+        run: |
+          runuser -u mingui -- env -i PATH=/usr/bin:/bin HOME=/home/mingui LANG=C.UTF-8 \
+            XDG_RUNTIME_DIR=/home/mingui/runtime MING_UI_EVIDENCE_DIR=/home/mingui/records \
+            MING_SETTINGS_GTK_SMOKE=1 GSK_RENDERER=cairo GTK_A11Y=none GDK_BACKEND=x11 \
+            xvfb-run -a -s '-screen 0 1280x800x24 -dpi 96 -nolisten tcp' dbus-run-session -- \
+            python3 -B -m pytest -q -p no:cacheprovider tests/test_settings_surface27.py --tb=short
+          for tag in home ntp energy ddc levels-dark levels-compact-200; do
+            test -s "/home/mingui/records/settings-fixture-$tag.png"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-settings
+          path: /home/mingui/records/settings-fixture-*.png
+          retention-days: 7
+          if-no-files-found: error
   scaling:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

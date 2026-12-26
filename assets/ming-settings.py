@@ -1649,6 +1649,8 @@ class MingSettings(Adw.ApplicationWindow):
             min-height: 32px;
             padding: 4px 12px;
         }
+        .ming-settings-window .ming-detail-page button.suggested-action { background: #087358; }
+        .ming-settings-window .ming-detail-page button.suggested-action:hover { background: #075c47; }
         .ming-settings-window .ming-detail-page button:not(.suggested-action),
         .ming-settings-window .ming-shortcut-icon {
             background: #e6f4ee;
@@ -1691,7 +1693,7 @@ class MingSettings(Adw.ApplicationWindow):
         .ming-settings-window .ming-level-scale:disabled slider { border-color: #91a99f; }
         .ming-settings-window.ming-settings-dark .ming-nav-row image,
         .ming-settings-window.ming-settings-dark .ming-shortcut-icon,
-        .ming-settings-window.ming-settings-dark headerbar button image:not(.window-control) {
+        .ming-settings-window.ming-settings-dark headerbar button image {
             -gtk-icon-filter: brightness(2.3);
         }
         .ming-settings-window.ming-settings-dark .ming-detail-page list.boxed-list {

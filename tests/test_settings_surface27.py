@@ -55,6 +55,7 @@ def test_device_notes_use_plain_text_and_clear_model_after_disconnect(tmp_path, 
     assert module._device_text(dict(audio, description=audio["label"])) == (audio["label"], None)
     assert module._device_text(dict(audio, description="  ")) == (audio["label"], None)
     assert module._device_text(dict(audio, reason="写入失败", ok=False)) == ("写入失败", None)
+    assert module._device_text(dict(audio, ok=False)) == ("设备暂时不可用。", None)
     row._show(_level("brightness"))
     row.note.set_text.assert_called_with("未检测到可用的内屏背光。")
     row.note.set_tooltip_text.assert_called_with(None)
@@ -162,14 +163,21 @@ def test_settings_search_visibility_and_dark_large_text(tmp_path, monkeypatch):
         pump()
         check_selected("常用操作")
         _capture(window, "home")
+        # These are also the window-relative click targets in the VM acceptance flows.
+        for widget, x, y in ((window.search, 413, 38),
+                             (window.nav_rows["网络与蓝牙"], 102, 269),
+                             (window.nav_rows["高级设置"], 88, 571)):
+            ok, area = widget.compute_bounds(window.split)
+            assert ok and area.get_x() < x < area.get_x() + area.get_width()
+            assert area.get_y() < y < area.get_y() + area.get_height()
         for term, title in (("ntp", "日期与时间"), ("energy", "电源与电池"), ("ddc", "声音与亮度")):
             window.search.grab_focus()
             window.search.set_text(term)
             pump()
             window.search.emit("activate")
             pump()
-            check_selected(title)
             _capture(window, term)
+            check_selected(title)
         volume, panel = window.level_controls.controls
         assert volume.note.get_text() == _level("volume")["label"]
         assert volume.note.get_tooltip_text() == _level("volume")["description"]
@@ -189,10 +197,10 @@ def test_settings_search_visibility_and_dark_large_text(tmp_path, monkeypatch):
         finally:
             window._type_settings = original
         pump()
+        _capture(window, "levels-compact-200")
         check_selected("声音与亮度")
         assert volume.note.get_height() > old_height
         assert window.get_width() <= 850 and window.get_height() <= 550
-        _capture(window, "levels-compact-200")
         window.navigate_to_page("常用操作")
         pump()
         check_selected("常用操作")

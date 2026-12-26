@@ -42,7 +42,7 @@ def _device_text(result):
     reason = result.get("reason")
     if reason:
         return reason, None
-    if not result.get("available"):
+    if not result.get("available") or result.get("ok") is False:
         return "设备暂时不可用。", None
     label = result.get("label") or "当前设备"
     description = result.get("description")
@@ -59,7 +59,6 @@ class LevelRow:
         self.pending = self.timer = self.target = None
         self.busy = self.closed = False
         self.row = Adw.PreferencesRow(title=title, activatable=False, use_markup=False)
-        self.row.add_css_class("ming-level-row")
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
                       margin_top=12, margin_bottom=12, margin_start=16, margin_end=16)
         self.row.set_child(box)
@@ -163,7 +162,7 @@ class LevelRow:
         self.note.set_text(note)
         # Plain text only. Clear the previous device's tooltip on loss, error or replacement.
         self.note.set_tooltip_text(description)
-        warning = not ready or bool(result.get("reason"))
+        warning = not ready or bool(result.get("reason")) or result.get("ok") is False
         (self.note.add_css_class if warning else self.note.remove_css_class)("ming-level-reason")
         (self.value.remove_css_class if ready else self.value.add_css_class)("ming-level-offline")
         if not ready:
