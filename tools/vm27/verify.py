@@ -354,6 +354,8 @@ def verify_extras(base,receipt,iso):
         result["defer"]=verify_defer(base/"defer",receipt,iso)
     if (base/"player").is_dir():
         result["installed_playback"]=verify_playback(base/"player",receipt,iso)
+    if (base/"boot-tree").is_dir():
+        result["experimental_boot"]=verify_boot_tree(base/"boot-tree",receipt)
     return result
 
 
@@ -406,6 +408,47 @@ def verify_playback(base,receipt,iso):
                     and 0<=record["dropped"]<record["frames"]*.1,name+" incomplete live evidence")
         observations[name]=dict(passed=passed,observation=record)
     return observations
+
+
+def verify_boot_tree(base,receipt):
+    # Distinguish the original ISO from the separate read-only lab medium.
+    # These receipts confirm a live boot, not production bootloader support.
+    bundle=base/"boot-bundle"
+    records=base/"tree-observation"
+    data=read(bundle/"compose.json")
+    independent=read(base/"original-roots.json")
+    boots=read(records/"observations.json")
+    sums={row.split()[1]:row.split()[0] for row in (bundle/"SHA256SUMS").read_text().splitlines()}
+    require(data["scope"]=="full-root" and data["repo_mode"]=="bare" and
+            all(data["verified"][k] is True for k in ("signatures","fsck","checkouts","parent"))
+            and data["beta"]["parent"]==data["alpha"]["commit"] and data["shared_regular_paths"]>0,
+            "invalid deployment pair")
+    require((records/"passed.txt").is_file() and boots["mode"]=="isolated-direct-kernel-squashfs"
+            and not any(boots[k] for k in ("same_physical_install","persistent_home","native_ostree_admin",
+                                           "iso_replaced"))
+            and sums["trees.iso"]==boots["transport_sha256"]!=receipt["iso_sha256"]
+            and len(boots["starts"])==3,"invalid experimental medium")
+    pinned={"alpha":"ff474c230333b429d7b7cf0e692c0fef7691067ac17287bf87673eb8da2dd27a",
+            "beta":receipt["iso_sha256"]}
+    for row,(phase,label) in zip(boots["starts"],(("first","alpha"),("upgrade","beta"),("return","alpha"))):
+        root=data[label]
+        reference=independent[label]
+        markers=(bundle/(label+"-root.sha256")).read_text().splitlines()
+        require(root["signature_verified"] is True and root["checkout_verified"] is True
+                and root["identity"]["iso_sha256"]==pinned[label]==row["iso_sha256"]==reference["iso_sha256"]
+                and sums[label+"-kernel"]==reference["kernel"] and row["root_sha256"]==reference["root_sha256"]
+                and [row["root_sha256"][k] for k in ("etc/ming-os-build.json","usr/bin/ming-wm",
+                                                     "usr/local/bin/ming-files")]==markers,phase+" root mismatch")
+        require(row["phase"]==phase and row["deployment"]==label and row["commit"]==root["commit"]
+                and row["files_opened"] is True and row["disks"]==1 and row["readonly"] is True
+                and row["network"] is False and 0<row["boot_to_live_observed_seconds"]<120,
+                phase+" incomplete boot")
+        for suffix in ("live","desktop","files"):
+            picture(records,phase+"-"+suffix)
+    require(boots["starts"][0]["root_sha256"]!=boots["starts"][1]["root_sha256"]
+            and boots["starts"][0]["root_sha256"]==boots["starts"][2]["root_sha256"],
+            "deployment did not change and return")
+    return dict(observations=boots,shared_regular_paths=data["shared_regular_paths"],disk=data["disk"])
 
 
 def volume_receipts(path):
