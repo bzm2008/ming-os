@@ -24,7 +24,12 @@ cd "$HOME"
 timeout 90s dbus-run-session -- xvfb-run -a -s '-screen 0 1080x800x24' bash -eu -o pipefail <<'SESSION'
 fcitx5 -D -u classicui >"$PROOF/fcitx.log" 2>&1 &
 ime=$!
-trap 'kill "$ime" 2>/dev/null || true' EXIT
+stop_engine() {
+    fcitx5-remote --check -e >/dev/null 2>&1 || kill "$ime" 2>/dev/null || true
+    wait "$ime" || true
+}
+trap stop_engine EXIT
+trap 'echo "IME test failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 for _ in {1..80}; do
     if fcitx5-remote --check -n >/dev/null 2>&1; then break; fi
     sleep .1

@@ -124,13 +124,37 @@ def run_window(settings):
             self.row(group, "重新部署", "首次部署可能需要一些时间。", "部署",
                      lambda: (action("rime/deploy"), self.toast("已请求中州韵重新部署。")))
             group = self.group(words, "隐私")
-            self.privacy = self.row(group, "离线拼音和密码框保护", "", "启用保护", self.protect)
+            self.privacy = Adw.ActionRow(title="离线拼音和密码框保护")
+            self.protection = self.button(self.privacy, "启用保护", self.protect)
+            group.add(self.privacy)
             self.style = Adw.StyleManager.get_default()
             self.refresh()
             signal = self.style.connect("notify::dark", lambda *_: self.render())
             self.connect("unrealize", lambda *_: self.style.disconnect(signal))
             self.render()
             self.connect("notify::is-active", lambda *_: self.refresh() if self.is_active() else None)
+            # The controller has no per-engine switch signal. Only check the state
+            # while the user is trying input here. No key events or text are read.
+            focus = Gtk.EventControllerFocus()
+            self.status_timer = None
+            focus.connect("enter", self.start_status)
+            focus.connect("leave", self.stop_status)
+            self.entry.add_controller(focus)
+            self.connect("unrealize", self.stop_status)
+
+        def start_status(self, *_):
+            self.stop_status()
+            self.status_timer = GLib.timeout_add(450, self.status_tick)
+
+        def status_tick(self):
+            if self.is_active():
+                self.show_engine()
+            return True
+
+        def stop_status(self, *_):
+            if self.status_timer:
+                GLib.source_remove(self.status_timer)
+                self.status_timer = None
 
         def page(self, key, label):
             page = Adw.PreferencesPage()
@@ -155,6 +179,7 @@ def run_window(settings):
             button = Gtk.Button(label=text, valign=Gtk.Align.CENTER)
             button.connect("clicked", lambda *_: self.guarded(callback))
             row.add_suffix(button)
+            return button
 
         def row(self, group, title, note, label, callback):
             row = Adw.ActionRow(title=title, subtitle=note)
@@ -214,17 +239,22 @@ def run_window(settings):
             try:
                 name, = controller("CurrentInputMethod")
             except (OSError, GLib.Error):
-                name = ""
-            label = {"pinyin": "拼音", "rime": "中州韵", "keyboard-us": "英文"}.get(name, name or "未连接")
-            self.status.set_subtitle(GLib.markup_escape_text(label))
+                name = None
+            label = {"pinyin": "拼音", "rime": "中州韵", "keyboard-us": "英文",
+                     "": "点击上方试打框查看", None: "未连接"}.get(name, name)
+            if self.status.get_subtitle() != label:
+                self.status.set_subtitle(GLib.markup_escape_text(label))
             return name
 
         def refresh(self):
             scheme = {"dark": Adw.ColorScheme.FORCE_DARK, "light": Adw.ColorScheme.FORCE_LIGHT}
             self.style.set_color_scheme(scheme.get(settings.native_theme(), Adw.ColorScheme.DEFAULT))
             self.show_engine()
+            protected = settings.private()
+            self.protection.set_label("已启用" if protected else "启用保护")
+            self.protection.set_sensitive(not protected)
             self.privacy.set_subtitle("云拼音已关闭。应用标记的密码框由键盘直接输入，不显示预编辑内容。"
-                                      if settings.private() else "当前配置允许云拼音或密码框输入法。可一键关闭。")
+                                      if protected else "当前配置允许云拼音或密码框输入法。可一键关闭。")
 
         def select(self, engine):
             self.entry.grab_focus()
