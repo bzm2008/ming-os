@@ -27,7 +27,7 @@ def check_vm(vm):
             '-qmp', f'unix:{vm.work}/qmp,server=on,wait=off',
             '-drive', f'file={vm.disk},if=virtio,format=qcow2',
             '-serial', f'file:{vm.work}/installed.serial', '-boot', 'order=c']
-    if os.environ.get('MING_SLEEP_TRACE')=='console' and os.environ.get('SLEEP_VARIANT')=='legacy_pc':
+    if vm.firmware=='bios' and os.environ.get('SLEEP_VARIANT')=='legacy_pc':
         args[args.index('-machine')+1]='pc,accel=kvm'
     if vm.firmware=='uefi':
         args[-2:-2]=['-drive','if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd',
@@ -186,7 +186,9 @@ def exercise(vm, secret):
         print('Resume', row, flush=True)
 
     wait_state(vm, 'running', 0)
-    stage('installed', qmp='running')
+    stage('installed', qmp='running', firmware=vm.firmware,
+          chipset=vm.proc.args[vm.proc.args.index('-machine')+1].split(',')[0],
+          kernel_diagnostics=trace)
     # Preserve a non-default Settings page and compare its content, excluding
     # the titlebar, pointer, sidebar and clock. Do not toggle any controls.
     plan = layout(vm)
