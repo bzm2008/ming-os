@@ -81,6 +81,23 @@ def check(vm):
             uuid = value
         if not layout or not {v['uuid'] for v in [*layout['slots'].values(), layout['home'], layout['boot']]} <= volumes:
             raise RuntimeError('missing managed filesystems')
+        if getattr(vm,'extended',False):
+            # Only count fixed event names in this synthetic account. Never
+            # include raw desktop output, arbitrary names or arguments.
+            read_home=readers[layout['home']['uuid']]
+            xlog=read_home('/mingtester/.xsession-errors')
+            sl=read_home('/mingtester/.local/state/ming/session.log')
+            counts={tag:xlog.count(tag.encode()) for tag in (
+                'keybind <Super>space', 'launcher.search', 'shell-keys: launcher-search',
+                'Traceback (most recent call last)', 'Unable to acquire', 'cannot open display',
+                'Too many open files', 'Connection refused', 'cannot open', 'ming-search',
+                'Resource temporarily unavailable','XIO:','GDBus.Error','X Error',
+                'Gtk-WARNING','Error','Failed to register','No space left on device')}
+            counts['has_session_log']=bool(sl)
+            counts['has_xlog']=bool(xlog)
+            counts['child_exits']=sl.count(b'event=exit')
+            print('Shortcut counts',counts,flush=True)
+            (vm.out/'shortcut-counts.json').write_text(json.dumps(counts,indent=2))
         if getattr(vm,'metrics',False):
             from metrics import collect
             collect(vm, readers[layout['home']['uuid']])

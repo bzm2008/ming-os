@@ -26,11 +26,18 @@ TARGETS = (
 
 def verify_apps(vm):
     results={}
-    for name,pattern in TARGETS:
+    # Use different order on UEFI to distinguish a broken preceding app from
+    # a shortcut failing after a fixed number of invocations.
+    ordered = TARGETS if vm.firmware=='bios' else TARGETS[7:]+TARGETS[:7]
+    trigger='shortcut'
+    for name,pattern in ordered:
         # Distinguish a missed shortcut from a missing application. Record
         # every retry with the unmodified display; never start the app directly.
         for attempt in (1,2):
-            vm.key('meta_l+spc')
+            if trigger=='shortcut':
+                vm.key('meta_l+spc')
+            else:
+                vm.click(129,vm.size[1]-54)
             try:
                 vm.wait('finder',r'智能搜索|本机检索|搜索应用、文件|整理桌面图片|试试.*Wi-Fi|总结文档',10,1)
                 break
@@ -38,20 +45,22 @@ def verify_apps(vm):
                 if attempt==2 or str(err)!='timed out at finder':
                     raise
                 vm.capture('shortcut-retry-'+name)
-                print('Shortcut retry at',name,flush=True)
+                print('No search after',trigger,name,flush=True)
+                trigger='dock' if trigger=='shortcut' else 'shortcut'
         vm.key('ctrl+a')
         for letter in 'ming'+name:
             vm.key(letter)
         time.sleep(.95)
+        vm.capture('match-'+name)
         vm.key('ret')
         start=time.monotonic()
         try:
             text=vm.wait('app-'+name,pattern,13,1.3)
             if '询问AI' in text and '本机检索' in text:
                 raise RuntimeError('still in search')
-            results[name]=dict(seen=True,shortcut_attempts=attempt,observed_after_seconds=round(time.monotonic()-start,2))
+            results[name]=dict(seen=True,trigger=trigger,attempts=attempt,observed_after_seconds=round(time.monotonic()-start,2))
         except RuntimeError:
-            results[name]=dict(seen=False,shortcut_attempts=attempt)
+            results[name]=dict(seen=False,trigger=trigger,attempts=attempt)
         (vm.out/'app-launch.json').write_text(json.dumps(results,indent=2))
         vm.key('alt+f4')
         time.sleep(2.5)

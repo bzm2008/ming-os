@@ -340,7 +340,19 @@ def cold_boot(vm,secret,cycles):
         from usb_deb import install
         install(vm, secret)
         return
-    desktop_checks(vm)
+    try:
+        desktop_checks(vm)
+    except RuntimeError:
+        if vm.extended and vm.proc.poll() is None:
+            try:
+                vm.call('system_powerdown')
+                if not vm.proc.wait(timeout=65):
+                    vm.metrics = False
+                    from slot_check import check
+                    check(vm)
+            except Exception as error:
+                print('Failed to inspect stopped guest',type(error).__name__,flush=True)
+        raise
     normal_power(vm,'reboot')
     vm.boot('restarted')
     signin(vm,secret,False)
@@ -350,6 +362,8 @@ def cold_boot(vm,secret,cycles):
     normal_power(vm,'shutdown')
     from slot_check import check
     check(vm)
+    if list(vm.out.glob('shortcut-retry-*.png')):
+        raise RuntimeError('a required search shortcut did not open the launcher')
     repeat_power(vm, secret, cycles)
     (vm.out/'passed.txt').write_text('live, installer, disk-only login, files, store, reboot, second login, shutdown\n')
 
