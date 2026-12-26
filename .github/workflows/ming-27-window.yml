@@ -35,6 +35,10 @@ jobs:
           ninja -C /tmp/wm-trial wm/ming-wm
           runuser -u mingci -- env HOME=/home/mingci MING_UI_EVIDENCE_DIR=/home/mingci/evidence \
             python3 -B desktop/wm/tests/fullscreen27.py --wm /tmp/wm-trial/wm/ming-wm --firefox
+      - name: Verify initial placement, restacking and compositor resource lifecycle
+        if: always()
+        run: |
+          runuser -u mingci -- env HOME=/home/mingci python3 -B desktop/wm/tests/compositor27.py /tmp/wm-trial/wm/ming-wm
       - name: Check the browser within an actual Ming desktop session
         if: always()
         shell: bash

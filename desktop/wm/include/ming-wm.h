@@ -179,6 +179,7 @@ enum ming_wm_exit_code {
      * wm.c 的 client_is_csd() 两个判定恒为 false，所有 CSD 应用被多套 28px 外框。 */ \
     XN(MOTIF_WM_HINTS)                                            \
     XN(GTK_FRAME_EXTENTS)                                         \
+    XN(GTK_APPLICATION_ID)                                        \
     XRAW(UTF8_STRING)                                             \
     /* --- EWMH（带 _NET_ 前缀）--- */ \
     XN(NET_WM_PING)                                              \
@@ -340,6 +341,7 @@ void geometry_apply_size_hints(int32_t *w, int32_t *h,
 
 /* 契约 §6.2：把矩形约束在给定屏幕内（窗口不越界，T-MON-04/06）。 */
 ming_rect_t geometry_clamp_to_screen(const ming_rect_t *rect, const ming_rect_t *screen);
+bool geometry_center_initial(ming_rect_t *client, const ming_rect_t *area);
 
 /* ---------------------------------------------------------------------------
  * strut.c —— _NET_WM_STRUT(_PARTIAL) 的收集与汇总（纯逻辑，无 X 依赖）
@@ -735,6 +737,9 @@ const char *composite_profile_name(void);
 bool composite_is_active(void);
 /* 合成器主循环钩子：由 wm_run 在事件轮空闲时调用（damage 合并 + 60fps 节流）。 */
 void composite_poll(void);
+/* 毫秒，空闲时不改变主循环的维护定时器。 */
+int composite_wait_ms(int idle_ms);
+void composite_note_configure(xcb_window_t win, xcb_window_t below);
 /* 合成器：管理/放弃一个客户端窗口（wm.c 的 manage/unmanage 调用）。 */
 void composite_track_window(xcb_connection_t *c, xcb_window_t win, bool tracked);
 /* 合成器：窗口几何/映射/全屏状态同步（wm.c 在几何变化后调用）。 */
@@ -773,6 +778,8 @@ void composite_wallpaper_fit_rect(const char *fit, int32_t img_w, int32_t img_h,
                                   ming_rect_t *out);
 /* 帧预算（60fps 节流；可注入时钟单测）。 */
 bool composite_frame_budget(uint64_t *last_ms, uint64_t now_ms);
+int composite_frame_wait(uint64_t last_ms, uint64_t now_ms);
+bool composite_intersects(const ming_rect_t *a, const ming_rect_t *b);
 /* 壁纸路径解析（"default"/相对 → assets 默认壁纸；绝对路径原样）。 */
 char *composite_wallpaper_path(const char *config_value, const char *assets_dir);
 /* settings.json 两层键的字符串/布尔值提取（零依赖 JSON 读取）。 */

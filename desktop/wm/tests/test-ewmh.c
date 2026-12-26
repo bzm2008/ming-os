@@ -686,6 +686,34 @@ static void test_comp_wallpaper_degenerate(void **state)
 }
 
 /* 帧预算：60fps → 16ms 间隔 */
+static void test_initial_center(void **state)
+{
+    (void)state;
+    ming_rect_t area = {1280, 32, 1365, 707};
+    ming_rect_t client = {0, 0, 800, 600};
+    assert_true(geometry_center_initial(&client, &area));
+    assert_int_equal(client.x, 1562);
+    assert_int_equal(client.y, 85);
+    assert_int_equal(client.w, 800);
+    assert_int_equal(client.h, 600);
+    assert_false(geometry_center_initial(&client, &area));
+    assert_false(geometry_center_initial(&(ming_rect_t){0, 0, 1366, 600}, &area));
+    assert_false(geometry_center_initial(&(ming_rect_t){0, 0, 800, 708}, &area));
+    assert_false(geometry_center_initial(&(ming_rect_t){0, 0, 1, 1}, &area));
+    assert_false(geometry_center_initial(&(ming_rect_t){0, 1, 800, 600}, &area));
+}
+
+static void test_comp_intersection(void **state)
+{
+    (void)state;
+    ming_rect_t area = {0, 0, 128, 128};
+    assert_true(composite_intersects(&area, &(ming_rect_t){-2, 120, 3, 8}));
+    assert_false(composite_intersects(&area, &(ming_rect_t){-2, 120, 2, 8}));
+    assert_false(composite_intersects(&area, &(ming_rect_t){0, 128, 5, 7}));
+    assert_false(composite_intersects(&area, &(ming_rect_t){0, 0, 5, 0}));
+    assert_false(composite_intersects(&area, &(ming_rect_t){INT32_MAX, 0, 3, 2}));
+}
+
 static void test_comp_frame_budget(void **state)
 {
     uint64_t last = 0u;
@@ -693,6 +721,11 @@ static void test_comp_frame_budget(void **state)
 
     /* 首帧允许（last==0） */
     assert_true(composite_frame_budget(&last, 100u));
+    assert_int_equal(composite_frame_wait(0, 1), 0);
+    assert_int_equal(composite_frame_wait(last, 100), 16);
+    assert_int_equal(composite_frame_wait(last, 115), 1);
+    assert_int_equal(composite_frame_wait(last, 116), 0);
+    assert_int_equal(composite_wait_ms(250), 250);  /* 未启用合成，无帧定时器 */
     assert_int_equal(last, 100u);
     /* 15ms 后不允许 */
     assert_false(composite_frame_budget(&last, 115u));
@@ -823,6 +856,8 @@ int main(void)
         cmocka_unit_test(test_comp_wallpaper_contain),
         cmocka_unit_test(test_comp_wallpaper_stretch_center),
         cmocka_unit_test(test_comp_wallpaper_degenerate),
+        cmocka_unit_test(test_initial_center),
+        cmocka_unit_test(test_comp_intersection),
         cmocka_unit_test(test_comp_frame_budget),
         cmocka_unit_test(test_comp_wallpaper_path),
         cmocka_unit_test(test_comp_config_string),

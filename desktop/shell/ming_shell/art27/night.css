@@ -20,7 +20,7 @@
 .ming27 .start27 .start-search:focus-within { border-color: #6dd7ae; }
 .ming27 .glass .ming-status-button image, .ming27 .glass button > image,
 .ming27 .control27 image, .ming27 .action27 image, .ming27 .power-panel .orb,
-.ming27 .section-row image { -gtk-icon-filter: brightness(2.4); }
+.ming27 .section-row image { -gtk-icon-filter: brightness(5.4); }
 .ming27 .glass button.start-button > image { -gtk-icon-filter: none; }
 .ming27 button:hover, .ming27 .control27 .tile:hover, .ming27 button:focus-visible,
 .ming27 .app27.ming-launcher-item-selected { background: #426960; }

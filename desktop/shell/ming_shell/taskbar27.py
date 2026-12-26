@@ -299,6 +299,7 @@ class Status(panel.TopBar):
         self._build_preferences()
         self.editor.append(text("快捷项", "section", xalign=0))
         self.options = column(2)
+        self.options.add_css_class("tile-options")
         self.editor.append(self.options)
         self.choices = {}
         self.choice_rows = {}
@@ -813,7 +814,7 @@ class Status(panel.TopBar):
         self.center_scroll.set_size_request(plan.center_width - 42, -1)
         self.center_scroll.set_max_content_height(max(104, available))
         # 标题、音量、亮度与底部操作固定，编辑项和过长的快捷列表独立滚动。
-        self.tile_scroll.set_max_content_height(max(56, available - 244))
+        self.tile_scroll.set_max_content_height(max(56, available - 220))
         self._update_dnd()
         self._message("")
         self._show_popover(self.center)

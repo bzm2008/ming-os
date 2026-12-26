@@ -46,6 +46,14 @@ def column(gap=0, **kwargs):
     return Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=gap, **kwargs)
 
 
+def avatar(size):
+    frame = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+    frame.add_css_class("avatar27")
+    frame.set_overflow(Gtk.Overflow.HIDDEN)
+    frame.append(icon("avatar", size))
+    return frame
+
+
 def link_button(label, callback):
     row = Gtk.Box(spacing=6)
     row.append(text(label))
@@ -276,7 +284,7 @@ class StartMenu(launcher.Launcher):
         self.recent.append(self.docs)
         self.footer = footer = Gtk.Box(spacing=10)
         footer.add_css_class("start-footer")
-        footer.append(icon("avatar", 32))
+        footer.append(avatar(32))
         user = text(user_name(), xalign=0, hexpand=True, ellipsize=3)
         user.set_max_width_chars(18)
         footer.append(user)
@@ -592,7 +600,7 @@ class PowerPanel:
         panel.add_css_class("power-panel")
         self.window.set_child(panel)
         bind_dismiss(self.window, panel, self.close)
-        panel.append(icon("avatar", 62))
+        panel.append(avatar(62))
         panel.append(text("电源与会话", "power-title"))
         reminder = text(user_name() + "，注销、重启或关机前，请先保存正在编辑的文件。",
                         "power-hint", ellipsize=3)

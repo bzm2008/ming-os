@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Private Xvfb regression for initial placement, focus and XRender damage.
+
+python3 -B desktop/wm/tests/compositor27.py /path/to/ming-wm
+Requires Xvfb, xauth and python3-xlib. No real desktop is accessed.
+"""
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def exercise(binary):
+    from Xlib import X, display, protocol
+
+    d = display.Display()
+    root = d.screen().root
+    atom = d.intern_atom
+    frame = re.compile(rb"frame seq=(\d+) pixels=(\d+) captures=(\d+) moves=(\d+) releases=(\d+)")
+
+    def stats():
+        rows = frame.findall(log.read_bytes())
+        return tuple(map(int, rows[-1])) if rows else (0,) * 5
+
+    def prop(w, name):
+        value = w.get_full_property(atom(name), X.AnyPropertyType)
+        return list(value.value) if value else []
+
+    def wait(reason, test):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and wm.poll() is None:
+            if test():
+                return
+            time.sleep(.020)
+        raise AssertionError((reason, wm.poll(), stats(), log.read_text(errors="replace")[-3500:]))
+
+    def pixel(x, y):
+        return int.from_bytes(root.get_image(x, y, 1, 1, X.ZPixmap, 0xffffff).data[:3], "little")
+
+    def position(w):
+        g = w.get_geometry()
+        return g.x, g.y
+
+    def active(w):
+        return (prop(root, "_NET_ACTIVE_WINDOW") == [w.id]
+                and getattr(d.get_input_focus().focus, "id", None) == w.id)
+
+    def request(w, name, *data):
+        event = protocol.event.ClientMessage(window=w, client_type=atom(name),
+                                             data=(32, list(data) + [0] * (5 - len(data))))
+        root.send_event(event, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+        d.flush()
+
+    def client(x=0, y=0, kind="NORMAL", name="ming-reader", hints=0, parent=None):
+        w = root.create_window(x, y, 320, 240, 0, X.CopyFromParent, background_pixel=0x2463b2)
+        w.set_wm_class(name, name)
+        w.change_property(atom("_GTK_FRAME_EXTENTS"), atom("CARDINAL"), 32, [0] * 4)
+        if kind:
+            w.change_property(atom("_NET_WM_WINDOW_TYPE"), atom("ATOM"), 32,
+                              [atom("_NET_WM_WINDOW_TYPE_" + kind)])
+        if hints:
+            w.change_property(atom("WM_NORMAL_HINTS"), atom("WM_SIZE_HINTS"), 32, [hints] + [0] * 17)
+        if parent:
+            w.set_wm_transient_for(parent)
+        w.map()
+        d.flush()
+        wait("map", lambda: w.id in prop(root, "_NET_CLIENT_LIST")
+             and w.get_attributes().map_state == X.IsViewable)
+        return w
+
+    log = Path.home() / "wm.log"
+    with log.open("wb") as output:
+        wm = subprocess.Popen([binary], stdout=output, stderr=subprocess.STDOUT,
+                              env=dict(os.environ, MING_WM_FRAME_STATS="1"))
+    try:
+        wait("WM startup", lambda: stats()[0] and prop(root, "_NET_WORKAREA"))
+        panel = root.create_window(0, 0, 1280, 48, 0, X.CopyFromParent,
+                                   override_redirect=True, background_pixel=0x174848)
+        panel.change_property(atom("_NET_WM_STRUT_PARTIAL"), atom("CARDINAL"), 32,
+                              [0, 0, 48, 0, 0, 0, 0, 0, 0, 1279, 0, 0])
+        panel.map()
+        d.flush()
+        wait("work area", lambda: prop(root, "_NET_WORKAREA")[:4] == [0, 48, 1280, 752])
+        main = client()
+        wait("initial placement", lambda: position(main) == (480, 304) and active(main)
+             and pixel(645, 401) == 0x2463b2)
+        for args, expected in [
+                (dict(x=19, y=76), (19, 76)), (dict(hints=1), (0, 0)), (dict(hints=4), (0, 0)),
+                (dict(kind="DIALOG"), (0, 0)), (dict(kind=None), (0, 0)),
+                (dict(parent=main), (0, 0)), (dict(name="Calamares"), (0, 0)),
+                (dict(name="Ming-Lock"), (0, 0)), (dict(name="ming-shell"), (0, 0)),
+                (dict(name="ming-settings"), (480, 304))]:
+            peer = client(**args)
+            assert position(peer) == expected and active(main), (args, position(peer))
+            peer.destroy()
+            d.flush()
+            wait("peer cleanup", lambda: peer.id not in prop(root, "_NET_CLIENT_LIST") and active(main))
+
+        time.sleep(.2)
+        before = stats()
+        time.sleep(.3)
+        assert before == stats(), ("idle redraw", before, stats())
+        request(main, "_NET_MOVERESIZE_WINDOW", X.StaticGravity | 0x300, 192, 166)
+        wait("move and clear old pixels", lambda: position(main) == (192, 166)
+             and pixel(310, 290) == 0x2463b2 and pixel(645, 401) != 0x2463b2)
+        moved = stats()
+        assert moved[2] == before[2] and moved[3] > before[3], (before, moved)
+        assert moved[1] < 1280 * 800, moved
+
+        panel.change_attributes(background_pixel=0x938452)
+        panel.clear_area()
+        d.flush()
+        wait("panel damage", lambda: pixel(600, 25) == 0x938452)
+        panel_frame = stats()
+        assert panel_frame[1] == 1280 * 48, panel_frame
+        request(main, "WM_CHANGE_STATE", 3)
+        wait("discard iconified picture", lambda: main.get_attributes().map_state != X.IsViewable
+             and stats()[4] > moved[4] and pixel(310, 290) != 0x2463b2)
+        main.map()
+        d.flush()
+        wait("restore without re-centering", lambda: active(main) and position(main) == (192, 166)
+             and pixel(310, 290) == 0x2463b2 and stats()[2] > moved[2])
+        print("compositor27 OK", dict(before=before, moved=moved, panel=panel_frame, restored=stats()))
+    finally:
+        wm.terminate()
+        wm.wait(timeout=5)
+        d.close()
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="ming-compositor-") as home:
+        env = dict(os.environ, HOME=home, XDG_CONFIG_HOME=home + "/.config", XDG_RUNTIME_DIR=home)
+        env.pop("DISPLAY", None)
+        binary = sys.argv[1] if len(sys.argv) > 1 else "ming-wm"
+        subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1280x800x24", sys.executable, "-B",
+                        "-c", "import runpy,sys; runpy.run_path(sys.argv[1])['exercise'](sys.argv[2])",
+                        __file__, binary], env=env, check=True, timeout=60)

@@ -12,6 +12,7 @@
 #endif
 
 #include <stdio.h>
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -19,6 +20,7 @@
 /* M7：XF86 媒体键 → osd-request 文件（open/write/rename/unlink + errno）。 */
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/stat.h>
 
 #include <xcb/xcb.h>
@@ -195,6 +197,7 @@ typedef struct {
     bool randr_available;        /* RandR 扩展存在（决定要不要选 ScreenChange） */
     uint8_t randr_event_base;    /* RandR 事件编号基址 */
     uint64_t last_monitor_poll_ms;  /* 显示器轮询兜底的上次时间 */
+    uint64_t next_ping_sweep_ms;
     bool showing_desktop;
     /* 进入显示桌面时按**叠放序**拍下的隐藏名单（契约 §2.9 最后一条：
      * "退出时必须恢复进入前的叠放顺序与焦点"）。退出时只按这张名单恢复，
@@ -1138,8 +1141,105 @@ static void grab_client_buttons(ming_wm_t *wm, ming_client_t *cl)
                     XCB_MOD_MASK_ANY);          /* modifiers */
 }
 
+static bool client_visible_here(const ming_wm_t *wm, const ming_client_t *cl);
+
+/* 同时检查 WM_CLASS 的 instance/class 和 GTK 应用 ID，避免将系统浮层、
+ * 安装器或焦点辅助窗口误认作普通主窗口。 */
+static bool placement_app_name(const unsigned char *data, size_t size)
+{
+    static const char *const reserved[] = {
+        "shell", "desktop", "panel", "dock", "lock", "greeter", "installer", "calamares",
+        "oobe", "helper", "popup", "notification", "launcher", "osd", "ming-search",
+        "ming.search", "ming-ime", "focus-proxy", "splash", "tooltip"
+    };
+    char name[257];
+    if (size == 0 || size >= sizeof(name) || !data[0]) { return false; }
+    for (size_t i = 0; i < size; i++) {
+        name[i] = data[i] ? (char)tolower(data[i]) : ' ';
+    }
+    name[size] = '\0';
+    for (size_t i = 0; i < sizeof(reserved) / sizeof(reserved[0]); i++) {
+        if (strstr(name, reserved[i])) { return false; }
+    }
+    return true;
+}
+
+/* 只在第一次 MapRequest 上调用。将属性请求一起发出，避免每项一次同步往返。
+ * X11 的 (0,0) 可以是明确位置，ICCCM 的 USPosition 和 PPosition 均须保留。 */
+static bool placement_allowed(ming_wm_t *wm, xcb_window_t win)
+{
+    enum { TYPE, CLASS, GTK_ID, HINTS, SIZE_HINTS, TRANSIENT, STATE, STRUT, PARTIAL, COUNT };
+    const xcb_atom_t *a = wm->atoms.v;
+    const xcb_atom_t properties[COUNT] = {
+        a[MING_ATOM_NET_WM_WINDOW_TYPE], XCB_ATOM_WM_CLASS, a[MING_ATOM_GTK_APPLICATION_ID],
+        XCB_ATOM_WM_HINTS, XCB_ATOM_WM_NORMAL_HINTS, XCB_ATOM_WM_TRANSIENT_FOR,
+        a[MING_ATOM_NET_WM_STATE], a[MING_ATOM_NET_WM_STRUT], a[MING_ATOM_NET_WM_STRUT_PARTIAL]
+    };
+    xcb_get_property_cookie_t cookies[COUNT];
+    bool allowed = true;
+    for (int i = 0; i < COUNT; i++) {
+        cookies[i] = xcb_get_property(wm->c, 0, win, properties[i],
+                                      XCB_GET_PROPERTY_TYPE_ANY, 0, 64);
+    }
+    for (int i = 0; i < COUNT; i++) {
+        xcb_get_property_reply_t *r = xcb_get_property_reply(wm->c, cookies[i], NULL);
+        if (!r || r->bytes_after) {
+            allowed = false;
+        } else {
+            int bytes = xcb_get_property_value_length(r);
+            const uint32_t *values = xcb_get_property_value(r);
+            if (i == TYPE) {
+                allowed &= r->type == XCB_ATOM_ATOM && r->format == 32 && bytes == 4
+                           && values[0] == a[MING_ATOM_NET_WM_WINDOW_TYPE_NORMAL];
+            } else if (i == CLASS || (i == GTK_ID && r->type != XCB_NONE)) {
+                allowed &= r->format == 8 && placement_app_name((const unsigned char *)values, (size_t)bytes);
+            } else if (i == SIZE_HINTS && r->type != XCB_NONE) {
+                allowed &= r->format == 32 && bytes >= 4 && !(values[0] & (1u | 4u));
+            } else if (i == HINTS && r->type != XCB_NONE) {
+                allowed &= r->format == 32 && bytes >= 12
+                           && (!(values[0] & 1u) || values[1])   /* InputHint */
+                           && (!(values[0] & 2u) || values[2] == 1u);
+            } else if (bytes) {
+                allowed = false;
+            }
+        }
+        free(r);
+    }
+    return allowed;
+}
+
+static void place_initial_csd(ming_wm_t *wm, ming_client_t *cl)
+{
+    if (cl->client_geom.x || cl->client_geom.y || cl->showing_desktop_exempt
+        || cl->desktop != wm->current_desktop || !placement_allowed(wm, cl->win)) {
+        return;
+    }
+    ming_client_t *active = find_client(wm, wm->active);
+    const ming_rect_t *monitor = &wm->monitor;
+    if (client_visible_here(wm, active)) {
+        monitor = client_monitor(wm, active);
+    } else if (wm->monitor_count > 1) {
+        xcb_query_pointer_reply_t *p = xcb_query_pointer_reply(
+            wm->c, xcb_query_pointer(wm->c, wm->root), NULL);
+        if (p && p->same_screen) {
+            ming_rect_t point = {p->root_x, p->root_y, 1, 1};
+            int idx = ming_monitor_for_rect(&point, wm->monitors, wm->monitor_count);
+            if (idx >= 0 && (size_t)idx < wm->monitor_count) { monitor = &wm->monitors[idx]; }
+        }
+        free(p);
+    }
+    ming_rect_t screen;
+    wm_screen_rect(wm, &screen);
+    ming_rect_t area = ming_strut_workarea(&wm->struts, &screen, monitor);
+    if (geometry_center_initial(&cl->client_geom, &area)) {
+        uint32_t xy[2] = {(uint32_t)cl->client_geom.x, (uint32_t)cl->client_geom.y};
+        xcb_configure_window(wm->c, cl->win, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, xy);
+        client_update_monitor(wm, cl);
+    }
+}
+
 /* 契约 §5.3 顺序硬约束：写 _NET_FRAME_EXTENTS → Reparent → Map → 首个 ConfigureNotify。 */
-static void decorate_and_map(ming_wm_t *wm, ming_client_t *cl, bool map_now)
+static void decorate_and_map(ming_wm_t *wm, ming_client_t *cl, bool map_now, bool initial)
 {
     uint32_t extents[4];
     uint32_t mask = XCB_CW_BACK_PIXEL | XCB_CW_EVENT_MASK;
@@ -1177,6 +1277,7 @@ static void decorate_and_map(ming_wm_t *wm, ming_client_t *cl, bool map_now)
          * 也不能 raise）。与 SSD 分支同一个函数，见那里的详细说明。 */
         grab_client_buttons(wm, cl);
         if (map_now) {
+            if (initial) { place_initial_csd(wm, cl); }
             xcb_map_window(wm->c, cl->win);
             cl->mapped = true;
             cl->mapped_at_ms = now_ms();
@@ -1474,7 +1575,7 @@ static bool client_visible_here(const ming_wm_t *wm, const ming_client_t *cl)
            && ming_workspace_should_show(cl->desktop, wm->current_desktop, cl->sticky);
 }
 
-static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now, bool iconic)
+static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now, bool iconic, bool initial)
 {
     ming_client_t *cl;
     xcb_get_geometry_cookie_t gck;
@@ -1509,6 +1610,7 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now, bool ic
     }
     cl->client_geom.w = grep->width  > 1 ? grep->width  : 200;
     cl->client_geom.h = grep->height > 1 ? grep->height : 100;
+    initial = initial && grep->width > 1 && grep->height > 1 && !grep->border_width;
     cl->desktop = wm->new_window_primary ? 0u : wm->current_desktop;
     free(grep);
 
@@ -1550,7 +1652,7 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now, bool ic
     wm->client_count++;
 
     publish_icon_state(wm, cl);
-    decorate_and_map(wm, cl, map_now);
+    decorate_and_map(wm, cl, map_now, initial);
     if (map_now) { titlebar_redraw(wm, cl); }
     /* 合成器：捕获 root 上的直接子窗口（SSD=frame / CSD=客户端）。 */
     {
@@ -1877,6 +1979,7 @@ static void focus_window(ming_wm_t *wm, ming_client_t *cl)
 {
     ming_focus_transition_t ft;
     ming_client_t *it;
+    xcb_window_t previous = wm->active;
 
     ming_focus_transition(wm->active, cl ? cl->win : XCB_WINDOW_NONE,
                           cl && cl->take_focus_supported, &ft);
@@ -1916,7 +2019,13 @@ static void focus_window(ming_wm_t *wm, ming_client_t *cl)
                             XCB_CURRENT_TIME);
     }
     if (ft.changed) {
-        titlebar_redraw_all(wm);
+        /* 先把焦点交给应用，随后只为新旧焦点查标题、重绘文字。 */
+        xcb_flush(wm->c);
+        for (it = wm->clients; it != NULL; it = it->next) {
+            if (it->mapped && (it->win == previous || it->win == ft.active)) {
+                titlebar_redraw(wm, it);
+            }
+        }
     }
     xcb_flush(wm->c);
 }
@@ -2010,6 +2119,10 @@ static void drag_motion(ming_wm_t *wm, ming_client_t *cl, int32_t pointer_root_x
     ming_drag_target(frame.w, frame.h, cl->drag_dx, cl->drag_dy,
                      pointer_root_x, pointer_root_y, mon, &frame);
 
+    if (cl->client_geom.x == frame.x + (int32_t)MING_FRAME_LEFT
+        && cl->client_geom.y == frame.y + (int32_t)MING_FRAME_TOP) {
+        return;   /* 指针已到边缘，钳制后的坐标没有变化 */
+    }
     cl->client_geom.x = frame.x + (int32_t)MING_FRAME_LEFT;
     cl->client_geom.y = frame.y + (int32_t)MING_FRAME_TOP;
     pos[0] = (uint32_t)frame.x;
@@ -2868,6 +2981,11 @@ static void wm_ping_sweep(ming_wm_t *wm)
     ming_client_t *it;
     uint64_t now = now_ms();
     uint32_t inflight = 0u;
+    /* 每一轮检查都要读 WM_CLASS。短于心跳周期的事件流不必反复同步查询。 */
+    if (now < wm->next_ping_sweep_ms) {
+        return;
+    }
+    wm->next_ping_sweep_ms = now + 250u;
     bool grab = input_grab_active();
 
     for (it = wm->clients; it != NULL; it = it->next) {
@@ -3031,7 +3149,7 @@ static void handle_map_request(ming_wm_t *wm, xcb_map_request_event_t *ev)
         workarea_recollect(wm);
         return;
     }
-    manage_window(wm, ev->window, true, false);
+    manage_window(wm, ev->window, true, false, true);
     /* DE-MING-2650 P0：manage 之后重算 workarea。新窗口自己可能是 dock
      * （DOCK 类型不走 manage，但 NORMAL 窗口也可能设 strut），更重要的是
      * "root 子树变了"这件事必须有统一的收口点，而不是散落在各事件分支。 */
@@ -5221,7 +5339,7 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
                 }
                 bool iconic;
                 if (!should_manage(&wm, children[i], map_state, &iconic)) { continue; }
-                manage_window(&wm, children[i], map_state == XCB_MAP_STATE_VIEWABLE, iconic);
+                manage_window(&wm, children[i], map_state == XCB_MAP_STATE_VIEWABLE, iconic, false);
                 adopted++;
             }
             free(trep);
@@ -5283,10 +5401,8 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
         fflush(stdout);
     }
 
-    /* 主事件循环。
-     * 空闲等待策略（CPU 预算）：无合成任务时 20ms 轮询（ping 精度足够）；
-     * 有待合成 damage 时 2ms 轮询 + composite_poll 的 60fps 节流保证
-     * 帧率上限，damage 清零后回到 20ms。 */
+    /* X 事件直接唤醒。帧预算和维护周期只决定无输入时的最长等待。 */
+    struct pollfd xfd = { .fd = xcb_get_file_descriptor(c), .events = POLLIN };
     for (;;) {
         xcb_generic_event_t *ev = xcb_poll_for_event(c);
         if (ev == NULL) {
@@ -5323,11 +5439,24 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
             if (!wm.minimal) {
                 composite_poll();
             }
-            {
-                struct timespec ts = { 0, 20 * 1000 * 1000 };  /* 20 ms */
-                nanosleep(&ts, NULL);
+            /* 上面的同步 X 查询可能已把事件读入 XCB 内部队列，此时 fd 不可读。 */
+            ev = xcb_poll_for_queued_event(c);
+            if (ev == NULL) {
+                int timeout = -1;
+                if (!wm.minimal) {
+                    uint64_t now = now_ms();
+                    uint64_t due = wm.next_ping_sweep_ms;
+                    if (wm.randr_available && wm.last_monitor_poll_ms + MING_MONITOR_POLL_MS < due) {
+                        due = wm.last_monitor_poll_ms + MING_MONITOR_POLL_MS;
+                    }
+                    timeout = composite_wait_ms(now < due ? (int)(due - now) : 0);
+                }
+                if (xcb_connection_has_error(c)
+                    || (poll(&xfd, 1, timeout) < 0 && errno != EINTR)) {
+                    break;
+                }
+                continue;
             }
-            continue;
         }
         switch (ev->response_type & ~0x80u) {
         case XCB_KEY_PRESS:
@@ -5632,8 +5761,7 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
                     ming_rect_t actual = {cn->x, cn->y, cn->width, cn->height};
                     composite_update_window(wm.c, client->win, &actual, true, client->fullscreen);
                 }
-                /* 合成器：root 子窗口移动/缩放/转置（OR 定位）或栈序变化。 */
-                composite_note_root_change();
+                composite_note_configure(cn->window, cn->above_sibling);
             }
             break;
         }

@@ -195,16 +195,25 @@ void composite_wallpaper_fit_rect(const char *fit, int32_t img_w, int32_t img_h,
     out->y = (screen_h - out->h) / 2;
 }
 
+bool composite_intersects(const ming_rect_t *a, const ming_rect_t *b)
+{
+    return a->w > 0 && a->h > 0 && b->w > 0 && b->h > 0
+        && a->x < (int64_t)b->x + b->w && b->x < (int64_t)a->x + a->w
+        && a->y < (int64_t)b->y + b->h && b->y < (int64_t)a->y + a->h;
+}
+
+int composite_frame_wait(uint64_t last_ms, uint64_t now_ms)
+{
+    const uint64_t interval = 1000u / MING_COMPOSITE_MAX_FPS;
+    uint64_t elapsed = now_ms - last_ms;
+    return last_ms && elapsed < interval ? (int)(interval - elapsed) : 0;
+}
+
 /* 帧预算：距上次提交不足 1000/max_fps 毫秒时不允许提交。
  * 返回 true 表示现在可以提交（并顺带更新 *last_ms）。 */
 bool composite_frame_budget(uint64_t *last_ms, uint64_t now_ms)
 {
-    const uint64_t interval = 1000u / MING_COMPOSITE_MAX_FPS;
-
-    if (last_ms == NULL) {
-        return false;
-    }
-    if (*last_ms != 0u && now_ms - *last_ms < interval) {
+    if (last_ms == NULL || composite_frame_wait(*last_ms, now_ms) > 0) {
         return false;
     }
     *last_ms = now_ms;
@@ -455,6 +464,7 @@ typedef struct comp_client {
     bool mapped;
     bool fullscreen;
     bool root_visual;
+    xcb_window_t below;       /* query_tree 中紧邻的下层窗口（含 InputOnly） */
     /* _NET_SHOWING_DESKTOP=1 期间"不绘制"（契约 §2.9）。
      *
      * 契约明文要求的效果是"合成器层……停止绘制，同时保持输入区域为空"，
@@ -527,6 +537,8 @@ typedef struct {
     bool any_fullscreen;
     uint64_t last_commit_ms;          /* 帧预算节流 */
     uint32_t frames;                  /* 统计 */
+    bool trace;
+    uint32_t captures, moves, releases;
 } comp_state_t;
 
 static comp_state_t g_comp;
@@ -536,6 +548,14 @@ static comp_state_t g_comp;
 static comp_client_t *comp_find(comp_state_t *st, xcb_window_t win);
 static comp_aux_t *composite_aux_find(comp_state_t *st, xcb_window_t win);
 static void composite_refresh_draw_order(comp_state_t *st);
+
+static void dirty_rect(comp_state_t *st, const ming_rect_t *rect)
+{
+    if (!st->full_redraw && composite_intersects(rect, &st->screen_rect)) {
+        ming_rect_t visible = composite_rect_clip(rect, st->screen_rect.w, st->screen_rect.h);
+        st->dirty = composite_damage_merge(&st->dirty, &visible);
+    }
+}
 
 /* ---------------------------------------------------------------- 扩展探测 */
 
@@ -737,7 +757,6 @@ static bool direct_blit_fullscreen(comp_state_t *st, const ming_rect_t *area)
     uint32_t i;
     bool or_above = false;
 
-    composite_refresh_draw_order(st);
     for (i = 0u; i < st->order_len; i++) {
         if (st->order[i].managed) {
             comp_client_t *cc = comp_find(st, st->order[i].win);
@@ -762,7 +781,6 @@ static bool direct_blit_fullscreen(comp_state_t *st, const ming_rect_t *area)
                   (int16_t)area->x, (int16_t)area->y,
                   (int16_t)area->x, (int16_t)area->y,
                   (uint16_t)area->w, (uint16_t)area->h);
-    st->frames++;
     return true;
 }
 
@@ -777,6 +795,8 @@ static void composite_repaint(comp_state_t *st)
     xcb_rectangle_t clip;
     uint32_t i;
 
+    /* 栈序重建本身可能要求全屏重画，必须先重建再决定裁剪范围。 */
+    composite_refresh_draw_order(st);
     area = st->full_redraw
         ? st->screen_rect
         : composite_rect_clip(&st->dirty, st->screen_rect.w, st->screen_rect.h);
@@ -784,7 +804,13 @@ static void composite_repaint(comp_state_t *st)
         return;
     }
     st->frames++;
-    if (direct_blit_fullscreen(st, &area)) {
+    if (st->trace) {
+        printf("[ming-wm] frame seq=%u pixels=%u captures=%u moves=%u releases=%u\n",
+               st->frames, (uint32_t)area.w * (uint32_t)area.h,
+               st->captures, st->moves, st->releases);
+        fflush(stdout);
+    }
+    if (st->any_fullscreen && direct_blit_fullscreen(st, &area)) {
         return;             /* §8.2 步骤 9：全屏跳过装饰，直接 blit */
     }
     /* 把 backdrop 裁剪到重绘区域：壁纸 fill/composite 与窗口合成只写这块。 */
@@ -795,7 +821,6 @@ static void composite_repaint(comp_state_t *st)
     xcb_render_set_picture_clip_rectangles(st->c, st->backdrop_pic, 0, 0, 1u, &clip);
 
     draw_backdrop(st);
-    composite_refresh_draw_order(st);
     for (i = 0u; i < st->order_len; i++) {
         if (st->order[i].managed) {
             comp_client_t *cc = comp_find(st, st->order[i].win);
@@ -807,7 +832,7 @@ static void composite_repaint(comp_state_t *st)
              * （IsViewable 但像素不含其内容）与 T-STA-25（不含 HIDDEN）成立。
              * 放在 mapped 判断之后、composite 之前：隐藏窗口的离屏 pixmap 与
              * damage 全部保留，退出时无需重建（2GB 机器上的关键取舍）。 */
-            if (cc->showing_desktop_hidden) {
+            if (cc->showing_desktop_hidden || !composite_intersects(&cc->geom, &area)) {
                 continue;
             }
             xcb_render_composite(st->c, XCB_RENDER_PICT_OP_OVER, cc->pic, XCB_NONE,
@@ -816,7 +841,8 @@ static void composite_repaint(comp_state_t *st)
                                  (uint16_t)cc->geom.w, (uint16_t)cc->geom.h);
         } else {
             comp_aux_t *ax = composite_aux_find(st, st->order[i].win);
-            if (ax == NULL || !ax->drawable || ax->pic == 0u) {
+            if (ax == NULL || !ax->drawable || ax->pic == 0u
+                || !composite_intersects(&ax->geom, &area)) {
                 continue;
             }
             xcb_render_composite(st->c, XCB_RENDER_PICT_OP_OVER, ax->pic, XCB_NONE,
@@ -834,15 +860,26 @@ static void composite_repaint(comp_state_t *st)
     xcb_render_set_picture_clip_rectangles(st->c, st->backdrop_pic, 0, 0, 0u, NULL);
 }
 
+static bool frame_pending(const comp_state_t *st)
+{
+    return st->active && (st->full_redraw || (st->dirty.w > 0 && st->dirty.h > 0));
+}
+
+int composite_wait_ms(int idle_ms)
+{
+    if (!frame_pending(&g_comp)) {
+        return idle_ms;
+    }
+    int wait = composite_frame_wait(g_comp.last_commit_ms, comp_now_ms());
+    return wait < idle_ms ? wait : idle_ms;
+}
+
 /* 合成帧调度：damage 合并 + 60fps 节流。由 wm 主事件循环在空闲时调用。 */
 void composite_poll(void)
 {
     comp_state_t *st = &g_comp;
 
-    if (!st->active) {
-        return;
-    }
-    if (!st->full_redraw && st->dirty.w <= 0 && st->dirty.h <= 0) {
+    if (!frame_pending(st)) {
         return;             /* 硬指标：无 damage 不重绘 */
     }
     if (!composite_frame_budget(&st->last_commit_ms, comp_now_ms())) {
@@ -905,12 +942,20 @@ static bool composite_aux_is_helper(const comp_state_t *st, xcb_window_t win)
     return ret;
 }
 
-/* 释放单个 aux 槽位（不重排链表，调用方负责摘除）。 */
+/* Unmap 后旧 pixmap 依然被命名引用持有，再次 Map 必须取新的。
+ * 当场释放，避免最小化和切换工作区之后仍持有整幅窗口图像。 */
+static void release_capture(comp_state_t *st, xcb_render_picture_t *pic,
+                            xcb_pixmap_t *pixmap, xcb_damage_damage_t *damage)
+{
+    if (*pic) { xcb_render_free_picture(st->c, *pic); }
+    if (*pixmap) { xcb_free_pixmap(st->c, *pixmap); }
+    if (*damage) { xcb_damage_destroy(st->c, *damage); }
+    *pic = *pixmap = *damage = XCB_NONE;
+}
+
 static void composite_aux_free(comp_state_t *st, comp_aux_t *ax)
 {
-    if (ax->pic != 0u) { xcb_render_free_picture(st->c, ax->pic); }
-    if (ax->offscreen != 0u) { xcb_free_pixmap(st->c, ax->offscreen); }
-    if (ax->damage != 0u) { xcb_damage_destroy(st->c, ax->damage); }
+    release_capture(st, &ax->pic, &ax->offscreen, &ax->damage);
     free(ax);
 }
 
@@ -932,6 +977,7 @@ static void composite_aux_update(comp_state_t *st, comp_aux_t *ax)
         || arep->_class == XCB_WINDOW_CLASS_INPUT_ONLY) {
         free(arep);
         if (ax->drawable) { st->full_redraw = true; }
+        release_capture(st, &ax->pic, &ax->offscreen, &ax->damage);
         ax->drawable = false;
         return;             /* InputOnly 不占像素；unmapped 无内容可取 */
     }
@@ -953,18 +999,7 @@ static void composite_aux_update(comp_state_t *st, comp_aux_t *ax)
         return;
     }
 
-    if (ax->pic != 0u) {
-        xcb_render_free_picture(st->c, ax->pic);
-        ax->pic = 0u;
-    }
-    if (ax->offscreen != 0u) {
-        xcb_free_pixmap(st->c, ax->offscreen);
-        ax->offscreen = 0u;
-    }
-    if (ax->damage != 0u) {
-        xcb_damage_destroy(st->c, ax->damage);
-        ax->damage = 0u;
-    }
+    release_capture(st, &ax->pic, &ax->offscreen, &ax->damage);
     ax->offscreen = xcb_generate_id(st->c);
     {
         xcb_void_cookie_t ck = xcb_composite_name_window_pixmap_checked(
@@ -1038,7 +1073,9 @@ static void composite_refresh_draw_order(comp_state_t *st)
     {
         for (i = 0u; i < (uint32_t)nchild; i++) {
             xcb_window_t w = wins[i];
-            if (comp_find(st, w) != NULL) {
+            comp_client_t *cc = comp_find(st, w);
+            if (cc != NULL) {
+                cc->below = i ? wins[i - 1u] : XCB_NONE;
                 st->order[st->order_len].win = w;
                 st->order[st->order_len].managed = true;
                 st->order_len++;
@@ -1111,6 +1148,19 @@ void composite_note_root_change(void)
     st->full_redraw = true;
 }
 
+/* ConfigureNotify.above_sibling 是该窗口紧邻的下层窗口。只有已跟踪的
+ * 窗口且前驱未变时才能复用栈序。OR、重排和结构变化仍查真实树，保留
+ * 锁屏、输入法与弹出菜单的原有合成顺序。 */
+void composite_note_configure(xcb_window_t win, xcb_window_t below)
+{
+    comp_state_t *st = &g_comp;
+    comp_client_t *cc = comp_find(st, win);
+    if (cc && !st->order_dirty && cc->below == below) {
+        return;
+    }
+    composite_note_root_change();
+}
+
 /* manage/unmanage 时由 wm.c 调用；tracked=true 建（或复用）捕获槽位。 */
 void composite_track_window(xcb_connection_t *c, xcb_window_t win, bool tracked)
 {
@@ -1138,9 +1188,7 @@ void composite_track_window(xcb_connection_t *c, xcb_window_t win, bool tracked)
     }
     cc = comp_find(st, win);
     if (cc != NULL) {
-        if (cc->pic != 0u) { xcb_render_free_picture(st->c, cc->pic); }
-        if (cc->offscreen != 0u) { xcb_free_pixmap(st->c, cc->offscreen); }
-        if (cc->damage != 0u) { xcb_damage_destroy(st->c, cc->damage); }
+        release_capture(st, &cc->pic, &cc->offscreen, &cc->damage);
         if (st->clients == cc) {
             st->clients = cc->next;
         } else {
@@ -1162,7 +1210,6 @@ void composite_update_window(xcb_connection_t *c, xcb_window_t win,
 {
     comp_state_t *st = &g_comp;
     comp_client_t *cc;
-    bool geom_changed;
 
     (void)c;
     if (!st->active) {
@@ -1176,8 +1223,21 @@ void composite_update_window(xcb_connection_t *c, xcb_window_t win,
             return;
         }
     }
-    geom_changed = (!cc->mapped || cc->geom.x != geom->x || cc->geom.y != geom->y
-                    || cc->geom.w != geom->w || cc->geom.h != geom->h);
+    /* XComposite 只在重新映射或大小改变时更换 backing pixmap。
+     * 移动期间保留原有 Damage 和 Picture，重画旧位置与新位置的并集。 */
+    if (mapped && cc->mapped && cc->fullscreen == fullscreen
+        && cc->geom.w == geom->w && cc->geom.h == geom->h
+        && cc->offscreen && cc->pic && cc->damage) {
+        if (cc->geom.x != geom->x || cc->geom.y != geom->y) {
+            st->moves++;
+            dirty_rect(st, &cc->geom);
+            cc->geom = *geom;
+            dirty_rect(st, &cc->geom);
+        }
+        return;
+    }
+    if (!mapped && cc->offscreen) { st->releases++; }
+    release_capture(st, &cc->pic, &cc->offscreen, &cc->damage);
     cc->mapped = mapped;
     cc->fullscreen = fullscreen;
     cc->geom = *geom;
@@ -1185,22 +1245,7 @@ void composite_update_window(xcb_connection_t *c, xcb_window_t win,
         st->full_redraw = true;
         return;         /* unmap 的窗口不占离屏内存 */
     }
-    if (!geom_changed && cc->offscreen != 0u && cc->damage != 0u) {
-        return;
-    }
     /* 重建离屏捕获（root redirect 已覆盖全部子窗口，无需再逐窗 redirect）。 */
-    if (cc->pic != 0u) {
-        xcb_render_free_picture(st->c, cc->pic);
-        cc->pic = 0u;
-    }
-    if (cc->offscreen != 0u) {
-        xcb_free_pixmap(st->c, cc->offscreen);
-        cc->offscreen = 0u;
-    }
-    if (cc->damage != 0u) {
-        xcb_damage_destroy(st->c, cc->damage);
-        cc->damage = 0u;
-    }
     cc->offscreen = xcb_generate_id(st->c);
     {
         xcb_void_cookie_t ck = xcb_composite_name_window_pixmap_checked(
@@ -1225,6 +1270,7 @@ void composite_update_window(xcb_connection_t *c, xcb_window_t win,
     /* DAMAGE：增量重绘的信号源（没有它就只能每帧全屏重画）。 */
     cc->damage = xcb_generate_id(st->c);
     xcb_damage_create(st->c, cc->damage, win, XCB_DAMAGE_REPORT_LEVEL_NON_EMPTY);
+    st->captures++;
     st->full_redraw = true;
 }
 
@@ -1248,23 +1294,29 @@ void composite_handle_damage_event(xcb_generic_event_t *ev)
     }
     dn = (xcb_damage_notify_event_t *)ev;
     for (it = st->clients; it != NULL; it = it->next) {
-        if (it->damage == dn->damage) {
+        if (it->damage && it->damage == dn->damage) {
             ming_rect_t d;
             d.x = it->geom.x + dn->area.x;
             d.y = it->geom.y + dn->area.y;
             d.w = dn->area.width;
             d.h = dn->area.height;
-            st->dirty = composite_damage_merge(&st->dirty, &d);
+            if (it->mapped && !it->showing_desktop_hidden) {
+                dirty_rect(st, &d);
+            }
             xcb_damage_subtract(st->c, it->damage, XCB_NONE, XCB_NONE);
             return;
         }
     }
     for (it_aux = st->aux; it_aux != NULL; it_aux = it_aux->next) {
-        if (it_aux->damage == dn->damage) {
+        if (it_aux->damage && it_aux->damage == dn->damage) {
             xcb_damage_subtract(st->c, it_aux->damage, XCB_NONE, XCB_NONE);
             /* Content damage preserves the named pixmap. Re-registering
              * Damage here would create a continuous full-frame redraw loop. */
-            st->full_redraw = true;
+            if (it_aux->drawable) {
+                /* NonEmpty 可能合并多次绘制。整个浮层已覆盖后续变化，
+                 * 无需为了一个候选窗、时钟或音量提示刷全屏。 */
+                dirty_rect(st, &it_aux->geom);
+            }
             return;
         }
     }
@@ -1330,6 +1382,8 @@ bool composite_init(xcb_connection_t *c, xcb_screen_t *screen, bool enabled)
     char fit_cfg[16];
 
     memset(st, 0, sizeof(*st));
+    const char *trace = getenv("MING_WM_FRAME_STATS");
+    st->trace = trace && strcmp(trace, "1") == 0;
     st->c = c;
     st->screen = screen;
     st->enabled = enabled;
@@ -1504,9 +1558,7 @@ void composite_shutdown(void)
     }
     for (cit = st->clients; cit != NULL; ) {
         comp_client_t *next = cit->next;
-        if (cit->pic != 0u) { xcb_render_free_picture(st->c, cit->pic); }
-        if (cit->offscreen != 0u) { xcb_free_pixmap(st->c, cit->offscreen); }
-        if (cit->damage != 0u) { xcb_damage_destroy(st->c, cit->damage); }
+        release_capture(st, &cit->pic, &cit->offscreen, &cit->damage);
         free(cit);
         cit = next;
     }
