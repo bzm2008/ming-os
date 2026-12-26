@@ -30,7 +30,9 @@ def download(target, archive):
     size = re.search(r"^Size: (\d+)$", metadata, re.M)
     require(digest and size, "missing_signed_metadata")
     archive.mkdir()
-    apt = ["apt-get", "-o", f"Dir::Cache::archives={archive}/", "-y",
+    # Use the same bounded retry policy as the shipping store control.
+    # APT still verifies the dependency metadata and all acquired files.
+    apt = ["apt-get", "-o", "Acquire::Retries=3", "-o", f"Dir::Cache::archives={archive}/", "-y",
            "--no-install-recommends", "--no-remove"]
     run(*apt, "--download-only", "--reinstall", "install", target, timeout=900)
     package = target.split("=")[0]

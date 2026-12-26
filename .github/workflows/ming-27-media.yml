@@ -14,7 +14,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        channel: [cctv1, cctv2, cctv5, cctv13]
+        # An explicit follow-up repeats one complete observation after a
+        # player disappears. Image checks and ordinary pushes keep all four.
+        channel: >-
+          ${{ fromJSON(contains(github.event.head_commit.message, '[observe-cctv1]') && '["cctv1"]' || '["cctv1","cctv2","cctv5","cctv13"]') }}
     steps:
       - name: Prepare a temporary display, audio sink and clean browser
         run: |
