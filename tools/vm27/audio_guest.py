@@ -161,6 +161,8 @@ def main():
         result['panel_high']=high['level']
         low=wait_for(lambda r:r['target']==original and 15<=r['level']<=33 and not r['muted'],35)
         result['panel_low']=low['level']
+        # Keep the real low value on screen until the host has recorded it.
+        time.sleep(5)
         stage='restart'
         subprocess.run(['systemctl','--user','restart','pipewire-pulse.service'],timeout=16,check=True)
         new=wait_for(lambda r:r['sink']==base['sink'],24)
