@@ -10,7 +10,9 @@ grep -qE '^13([.]|$)' /etc/debian_version
 root=$(mktemp -d /tmp/ming-writing.XXXXXXXX)
 python3 -B /ime/install.py "$root"
 status=0
-for target in qt6 papyrus notes firefox; do
+# Keep the very first Firefox composition independent of the trial order.
+for target in qt6 papyrus notes firefox firefox-ordinary firefox-comma-first firefox-toggle \
+    firefox-preview firefox-cursor-end firefox-external firefox-strict-zh; do
     home="$root/$target"
     mkdir -m700 "$home" "$home/runtime"
     cp -R "$root/etc/skel/." "$home/"
