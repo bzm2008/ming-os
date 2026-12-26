@@ -262,10 +262,10 @@ def verify_extras(base,receipt,iso):
         check_boot(sessions,'installed','bios',4096)
         check_boot(sessions,'restarted','bios',4096)
         records=read(sessions/'interaction-stages.json')
-        require([r['stage'] for r in records]==['desktop','group-launched-files','group-persisted',
+        require([r['stage'] for r in records]==['desktop','group-launched-files','first-unlock','group-persisted',
                 'fullscreen-complete','unlock-complete','passed'], 'desktop interactions incomplete')
-        require(records[2]['folder_delta']<3 and records[2]['cover_delta']<6,'folder persistence')
-        fullscreen=records[3]
+        require(records[3]['folder_delta']<3 and records[3]['cover_delta']<6,'folder persistence')
+        fullscreen=records[4]
         require(max(fullscreen['page_deltas']) < 1.5,'fullscreen content moved')
         for name,values in fullscreen['dock_pixels'].items():
             if name in ('fullscreen','dismissed'):
@@ -279,7 +279,7 @@ def verify_extras(base,receipt,iso):
             require(event['timestamp']['seconds']>last,suffix)
             last=event['timestamp']['seconds']
         for name in ('group','expanded','files','reopened','persisted','fullscreen','overlay',
-                     'dismissed','restored','minimized','locked','unlocked'):
+                     'dismissed','restored','minimized','first-locked','first-unlocked','locked','unlocked'):
             picture(sessions,'interaction-'+name)
         result['interactions']=records
     return result

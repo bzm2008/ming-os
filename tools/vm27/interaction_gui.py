@@ -247,21 +247,21 @@ def empty_lock(im):
             and color(im, (530, 730, 750, 756), (255, 255, 255), 35)[1] > 105)
 
 
-def lock_unlock(vm, secret):
+def lock_unlock(vm, secret, label=''):
     vm.click(56, 746)
-    vm.wait(PREFIX+'menu', '常用应用|最近使用|全部应用|电源', 15, 1)
+    vm.wait(PREFIX+label+'menu', '常用应用|最近使用|全部应用|电源', 15, 1)
     vm.click(520, 659)
-    vm.wait(PREFIX+'power', '电源与会话|保存正在编辑|请先保存', 15, 1)
-    observe(vm, 'lock-action', lambda im: (
+    vm.wait(PREFIX+label+'power', '电源与会话|保存正在编辑|请先保存', 15, 1)
+    observe(vm, label+'lock-action', lambda im: (
         color(im, (342, 400, 386, 450), (49, 128, 111), 4)[1] > 40
         and color(im, (340, 480, 388, 508), (28, 53, 51), 4)[1] > 85))
     vm.click(363, 425)
     time.sleep(1)
-    observe(vm, 'locked', empty_lock, timeout=20)
-    submit_once(vm, secret, 'unlocked')
-    open_group(vm, 'interactive-again')
+    observe(vm, label+'locked', empty_lock, timeout=20)
+    submit_once(vm, secret, label+'unlocked')
+    open_group(vm, label+'interactive-again')
     vm.key('esc')
-    observe(vm, 'final-desktop', grouped)
+    observe(vm, label+'final-desktop', grouped)
 
 
 def exercise(vm, secret):
@@ -287,6 +287,8 @@ def exercise(vm, secret):
     vm.key('alt+f4')
     observe(vm, 'after-files', grouped)
     stage('group-launched-files')
+    lock_unlock(vm, secret, 'first-')
+    stage('first-unlock')
     shutdown(vm, 'first-shutdown')
     if vm.observe_display:
         import observe_display
