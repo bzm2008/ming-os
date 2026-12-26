@@ -1,0 +1,61 @@
+#!/bin/bash
+# Full independent upgrade in a throwaway CI container. The signing key is born
+# inside its private temporary directory; only the local fixture consumes it.
+set -Eeuo pipefail
+[[ -e /.dockerenv && $EUID == 0 && ${GITHUB_ACTIONS:-} == true && -d _old/apps/papyrus ]]
+export LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+work=$(mktemp -d)
+chmod 755 "$work"
+out=/tmp/update-result
+install -d "$work/packages" "$work/previous" "$work/repo" "$out"
+export GNUPGHOME="$work/key"
+install -d -m700 "$GNUPGHOME"
+trap 'gpgconf --kill gpg-agent || true; python3 -c "import shutil,sys; shutil.rmtree(sys.argv[1])" "$GNUPGHOME"' EXIT
+wheel=$work/pptx.whl
+curl --retry 4 --fail -sS -o "$wheel" https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-1.0.2-py3-none-any.whl
+echo "160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba  $wheel" |sha256sum -c -
+sh _old/apps/papyrus/build-workbench-deb.sh "$wheel" "$work/previous"
+sh apps/papyrus/build-workbench-deb.sh "$wheel" "$work/repo"
+bash tools/iso27-apps/build-native "$work/packages"
+# Desktop packages are built, but this upgrade needs only the inbox and the old app.
+apt-get install -yqq --no-install-recommends "$work"/previous/*.deb "$work"/packages/ming-updates_*.deb
+dpkg-query -W -f='${Version}' ming-papyrus-workbench |grep -Fx '0.1.0~preview4'
+useradd -m minglab
+lab() { runuser -u minglab -- env HOME=/home/minglab "$@"; }
+lab papyrus-workbench create <<<'{"kind":"docx","title":"升级前未完成","data":{"blocks":[{"style":"paragraph","text":"保留这份草稿。"}]}}' >"$work/created"
+request=$(jq -ce '.result|{id}' "$work/created")
+lab papyrus-workbench get <<<"$request" >"$work/before.json"
+jq -e '.ok and .result.title=="升级前未完成"' "$work/before.json"
+sha256sum /etc/os-release /etc/debian_version /proc/sys/kernel/random/boot_id >"$work/host"
+gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key 'Ming disposable QA <test@example.invalid>' ed25519 sign 1d
+gpg --batch --export >"$work/test.gpg"
+(
+  cd "$work/repo"
+  apt-ftparchive packages . >Packages
+  gzip -kn Packages
+  apt-ftparchive release . >Release
+  gpg --batch --clearsign -o InRelease Release
+)
+printf 'deb [signed-by=%s/test.gpg] file:%s/repo ./\n' "$work" "$work" >/etc/apt/sources.list.d/ming-disposable.list
+apt-get -o Dir::Etc::sourcelist=sources.list.d/ming-disposable.list -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=false -o APT::Update::Error-Mode=any update
+summary=/home/minglab/.cache/ming-update/summary-v1.json
+lab ming-updates --local
+jq -e 'any(.apps[]; .name=="ming-papyrus-workbench" and .installed=="0.1.0~preview4" and .candidate=="0.2.0~beta1-1")' "$summary"
+cp "$summary" "$out/inbox-before.json"
+lab ming-updates --later
+jq -e '.snoozed_until>now' "$summary"
+if ming-app-update --upgrade ming-papyrus-workbench=0.2.0~wrong; then exit 4; fi
+spec=ming-papyrus-workbench=0.2.0~beta1-1
+ming-app-update --download "$spec"
+ming-app-update --upgrade "$spec"
+lab ming-updates --local
+cp "$summary" "$out/inbox-after.json"
+jq -e 'all(.apps[]; .name!="ming-papyrus-workbench")' "$summary"
+lab papyrus-workbench get <<<"$request" >"$work/after.json"
+cmp "$work/before.json" "$work/after.json"
+lab papyrus-workbench export <<<"$request" |jq -e '.ok and .result.kind=="docx"'
+sha256sum --check "$work/host" --status
+test -z "$(dpkg --audit)"
+dpkg-query -W ming-papyrus-workbench
+echo 'PASS: verified signed APT candidate, exact update, preserved draft, export and boot identity without ISO'

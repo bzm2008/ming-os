@@ -1,0 +1,35 @@
+name: Ming 27 app upgrade
+on:
+  push:
+    branches: [codex/ming-os-27-dev]
+    paths: ['tools/beta27/application-upgrade', 'tools/iso27-apps/build-native', 'apps/ming-updates/**', 'apps/papyrus/build-workbench-deb.sh', '.github/workflows/ming-27-app-upgrade.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  application:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    container: debian:13
+    steps:
+      - name: Prepare Debian and publisher tools
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends python3-apt gnupg apt-utils ca-certificates curl git desktop-file-utils jq
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 935be669ab13e3f3a797886b1a9f144648455c58
+          path: _old
+          sparse-checkout: apps/papyrus
+          persist-credentials: false
+      - name: Upgrade Papyrus without an OS image or a reboot
+        run: bash tools/beta27/application-upgrade
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming-app-upgrade
+          path: /tmp/update-result/
+          retention-days: 7
