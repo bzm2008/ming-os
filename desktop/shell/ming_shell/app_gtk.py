@@ -1048,9 +1048,32 @@ class ShellApplication(Gtk.Application):
     def open_search(self):
         from .dock import launch_argv
         path = "/usr/local/bin/ming-search"
-        if os.access(path, os.X_OK) and launch_argv([path]):
-            return True
-        return self.apply_show_launcher()
+        if self._state.locked:
+            return False
+        if not os.access(path, os.X_OK):
+            return self.apply_show_launcher()
+
+        def launch():
+            if self._state.locked:
+                return False
+            return launch_argv([path]) or self.apply_show_launcher()
+
+        def activated(connection, result, _data):
+            try:
+                connection.call_finish(result)
+            except GLib.Error:
+                # No owner, older package or a race with idle shutdown.
+                launch()
+
+        bus = self.get_dbus_connection()
+        if bus is None:
+            return launch()
+        # No text, file paths or environment are forwarded. The bus must
+        # never start a service on our behalf. Cold starts use the fixed path.
+        bus.call("os.ming.Search", "/os/ming/Search", "org.freedesktop.Application",
+                 "Activate", GLib.Variant("(a{sv})", ({},)), GLib.VariantType.new("()"),
+                 Gio.DBusCallFlags.NO_AUTO_START, 1200, None, activated, None)
+        return True
 
     def _toggle_dock_from_key(self):
         """全屏时只切换临时浮层，普通桌面才改变显示偏好。"""

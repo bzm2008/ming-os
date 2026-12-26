@@ -16,10 +16,35 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
-from ming_search import (BIN, HERE, LIB, SCOPES, Cancelled, Hit, Token, command,
+from ming_search import (BIN, HERE, LIB, SCOPES, Cancelled, Hit, Token, catalog_terms, command,
                          destination, file_action, local_files, search, store_query)
 import broker
 import pictures
+
+
+IDLE_MS = 50_000
+MIN_AVAILABLE_KIB = 768 * 1024
+
+
+def reuse_budget(settings_path, meminfo_path):
+    """Decide at close, never during startup. Uncertain memory or settings fail closed."""
+    if os.environ.get("MING_WM_LOW_MEMORY") == "1":
+        return 0
+    try:
+        with meminfo_path.open(encoding="ascii") as source:
+            available = next(int(line.split()[1]) for line in source if line.startswith("MemAvailable:"))
+        if available < MIN_AVAILABLE_KIB or settings_path.is_symlink():
+            return 0
+        if settings_path.exists():
+            if not settings_path.is_file() or settings_path.stat().st_size > 1024 * 1024:
+                return 0
+            data = json.loads(settings_path.read_bytes())
+            if (not isinstance(data, dict) or not isinstance(data.get("appearance", {}), dict)
+                    or data.get("appearance.lightweight") or data.get("appearance", {}).get("lightweight")):
+                return 0
+    except (OSError, ValueError, IndexError, RecursionError, StopIteration):
+        return 0
+    return IDLE_MS
 
 
 def style():
@@ -172,6 +197,7 @@ class SearchWindow(Adw.ApplicationWindow):
         self.scope, self.hits, self.partial = "全部", [], False
         self.chosen = self.undo_plan = None
         self.preedit = self.ime_confirming = False
+        self.closed = self.private = False
         self.connect("close-request", self.close_search)
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
@@ -252,7 +278,8 @@ class SearchWindow(Adw.ApplicationWindow):
     def queue_catalog(self, *_):
         # Schedule below GTK frame processing. Neither calling present() nor
         # constructing the window synchronously enumerates installed apps.
-        self.catalog_source = GLib.idle_add(self.prepare_catalog, priority=GLib.PRIORITY_LOW)
+        if not self.closed:
+            self.catalog_source = GLib.idle_add(self.prepare_catalog, priority=GLib.PRIORITY_LOW)
         return False
 
     def prepare_catalog(self):
@@ -287,6 +314,8 @@ class SearchWindow(Adw.ApplicationWindow):
             self.job = None
 
     def refresh(self, *_):
+        if self.closed:
+            return
         self.cancel_files()
         self.chosen = None
         self.notice = ""
@@ -307,10 +336,12 @@ class SearchWindow(Adw.ApplicationWindow):
             self.pending = GLib.timeout_add(50, self.start_files, query, token)
             return False
         self.pending = None
+        desktop = self.desktop
 
         def worker():
             try:
-                files, partial = self.desktop.files(query, token)
+                token.raise_if_cancelled()
+                files, partial = desktop.files(query, token)
             except Cancelled:
                 return
             except (OSError, ImportError, ValueError, RuntimeError):
@@ -460,12 +491,32 @@ class SearchWindow(Adw.ApplicationWindow):
         self.inform("无法打开，请检查文件位置或应用是否已安装")
 
     def close_search(self, *_):
+        if self.closed:
+            return False
+        self.closed = True
+        private = (self.private or self.preedit or self.cancel_request is not None
+                   or self.worker is not None and self.worker.is_alive())
         if self.catalog_source:
             GLib.source_remove(self.catalog_source)
             self.catalog_source = None
         self.cancel_files()
         self.cancel_ai()
         self.theme.disconnect(self.style_signal)
+        # Destroy this window normally. The runtime never reuses a widget,
+        # a query, a result row, a file inventory or an account preview.
+        self.entry.set_enable_undo(False)
+        self.entry.set_text("")
+        self.clear_panel()
+        while (row := self.results.get_row_at_index(0)) is not None:
+            self.results.remove(row)
+        self.hits = []
+        self.chosen = self.plan = self.undo_plan = None
+        self.notice = ""
+        self.desktop = self.worker = None
+        catalog_terms.cache_clear()
+        app = self.get_application()
+        if isinstance(app, SearchApplication):
+            app.prepare_exit(private)
         return False
 
     def cancel_ai(self):
@@ -485,6 +536,7 @@ class SearchWindow(Adw.ApplicationWindow):
             self.panel.remove(child)
 
     def detail(self, title, hint, body, *actions):
+        self.private = True
         self.cancel_files()
         self.clear_panel()
         header = Gtk.Box(spacing=10, css_classes=["detail-head"])
@@ -664,6 +716,28 @@ class SearchWindow(Adw.ApplicationWindow):
 class SearchApplication(Adw.Application):
     def __init__(self):
         super().__init__(application_id="os.ming.Search", flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        self.monitor = None
+        self.pressure = False
+
+    def low_memory(self, *_):
+        self.pressure = True
+        self.set_inactivity_timeout(0)
+        if not self.get_windows():
+            self.quit()
+
+    def prepare_exit(self, private):
+        budget = 0
+        if not private and not self.pressure and self.get_dbus_connection():
+            config = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
+            budget = reuse_budget(config / "ming/settings.json", Path("/proc/meminfo"))
+        if budget and self.monitor is None:
+            # Signal-driven, no polling while idle. Never terminate an active window.
+            try:
+                self.monitor = Gio.MemoryMonitor.dup_default()
+                self.monitor.connect("low-memory-warning", self.low_memory)
+            except (AttributeError, GLib.Error):
+                budget = 0
+        self.set_inactivity_timeout(budget)
 
     def do_startup(self):
         Adw.Application.do_startup(self)
@@ -673,16 +747,24 @@ class SearchApplication(Adw.Application):
         args = line.get_arguments()[1:]
         if args and (len(args) != 2 or args[0] != "--query"):
             return 2
+        self.present_search(args[1] if args else None)
+        return 0
+
+    def do_activate(self):
+        self.present_search()
+
+    def present_search(self, query=None):
         window = self.get_active_window()
         if window is None:
             window = SearchWindow(self, Desktop())
-        if args and window.stack.get_visible_child() == window.main:
-            window.entry.set_text(args[1])
-            window.entry.set_position(-1)
+        if query is not None:
+            window.private = True
+            if window.stack.get_visible_child() == window.main:
+                window.entry.set_text(query)
+                window.entry.set_position(-1)
         window.present()
         if window.stack.get_visible_child() == window.main:
             window.entry.grab_focus_without_selecting()
-        return 0
 
 
 if __name__ == "__main__":

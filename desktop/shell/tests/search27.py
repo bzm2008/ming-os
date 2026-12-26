@@ -42,12 +42,12 @@ def exercise():
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Gdk", "4.0")
-    from gi.repository import GLib, Gtk
+    from gi.repository import Gio, GLib, Gtk
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from ming_shell import app_gtk, tasks27, x11
 
     result = dict(rounds=40, sent=0, wm_requests=0, dispatched=0, opened=0, closed=0,
-                  escape=0, fixture_opened=0, fixture_closed=0, open_ms=[])
+                  escape=0, fixture_opened=0, fixture_closed=0, open_ms=[], runtime_reopens=0)
     evidence = os.environ.get("MING_UI_EVIDENCE_DIR")
 
     def pump(ms):
@@ -55,12 +55,12 @@ def exercise():
         GLib.timeout_add(ms, loop.quit)
         loop.run()
 
-    def wait(reason, test):
-        deadline = time.monotonic() + 6
+    def wait(reason, test, timeout=6, interval_ms=15):
+        deadline = time.monotonic() + timeout
         while not test():
             if wm.poll() is not None or time.monotonic() >= deadline:
                 raise AssertionError(f"{reason} at round {result['sent']}, wm={wm.poll()}")
-            pump(15)
+            pump(interval_ms)
 
     def xdo(*args):
         # Use XTEST, with an explicit release order, never XSendEvent to a window.
@@ -79,6 +79,23 @@ def exercise():
         except FileNotFoundError:
             return None
 
+    def owner():
+        try:
+            return app.get_dbus_connection().call_sync(
+                "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                "GetConnectionUnixProcessID", GLib.Variant("(s)", ("os.ming.Search",)),
+                GLib.VariantType.new("(u)"), Gio.DBusCallFlags.NO_AUTO_START, 2000, None).unpack()[0]
+        except GLib.Error as exc:
+            if Gio.DBusError.get_remote_error(exc) == "org.freedesktop.DBus.Error.NameHasNoOwner":
+                return None
+            raise
+
+    def counters(pid):
+        proc = Path("/proc") / str(pid)
+        status = (proc / "status").read_text().splitlines()
+        return {"rss_kib": int(next(s for s in status if s.startswith("VmRSS:")).split()[1]),
+                "fds": len(list((proc / "fd").iterdir()))}
+
     wm = subprocess.Popen(["ming-wm"])
     try:
         wait("WM startup", lambda: x11.read_cardinal_array("_NET_WORKAREA"))
@@ -90,6 +107,7 @@ def exercise():
         pump(450)
         overview = tasks27.Overview(app.dock)
         path = Path(app_gtk.shell_request_path())
+        previous = None
         for i in range(result["rounds"]):
             before = request()
             last = getattr(app, "_last_shell_request", None)
@@ -104,6 +122,10 @@ def exercise():
             wait("one focused search window", focused)
             result["opened"] += 1
             result["open_ms"].append(round((time.monotonic() - start) * 1000))
+            pid = owner()
+            assert pid is not None
+            result["runtime_reopens"] += int(pid == previous)
+            previous = pid
             # Match the VM sequence: initial Escape, then repeated app launches.
             if 1 <= i <= 10:
                 xdo("key", "ctrl+2")
@@ -123,6 +145,25 @@ def exercise():
                 wait("Escape did not close search", lambda: not windows())
                 result["escape"] += 1
             result["closed"] += 1
+            if i in (0, result["rounds"] - 1):
+                pump(180)
+                assert not windows() and owner() == pid
+                result["first_idle" if i == 0 else "last_idle"] = counters(pid)
+        assert result["runtime_reopens"] > 0
+        # Exercise the shipped deadline, not a shortened test-only timeout.
+        started = time.monotonic()
+        wait("idle runtime did not exit", lambda: owner() is None, 56, 500)
+        result["idle_exit_s"] = round(time.monotonic() - started, 2)
+        assert 46 <= result["idle_exit_s"] <= 56
+        settings = Path(os.environ["XDG_CONFIG_HOME"]) / "ming/settings.json"
+        config = json.loads(settings.read_text())
+        config["appearance"] = {"lightweight": True}
+        settings.write_text(json.dumps(config))
+        xdo("keydown", "Super_L", "key", "space", "keyup", "Super_L")
+        wait("lightweight restart", focused)
+        xdo("key", "Escape")
+        wait("lightweight runtime remained", lambda: not windows() and owner() is None)
+        result["lightweight_exit"] = True
     finally:
         wm.terminate()
         wm.wait(timeout=5)

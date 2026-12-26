@@ -15,6 +15,26 @@ SOURCE = Path(__file__).resolve().parents[1] / "apps/ming-search"
 @unittest.skipUnless(os.environ.get("DISPLAY") and importlib.util.find_spec("gi"),
                      "requires GTK4 / libadwaita and a private Xvfb display")
 class NativeSearch(unittest.TestCase):
+    def test_runtime_budget(self):
+        with patch.object(sys, "path", [str(SOURCE), *sys.path]):
+            spec = importlib.util.spec_from_file_location("search_budget_ui", SOURCE / "main.py")
+            ui = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(ui)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"MING_WM_LOW_MEMORY": "0"}):
+            settings, memory = Path(tmp) / "settings.json", Path(tmp) / "memory"
+            memory.write_text("MemTotal: 2000000 kB\nMemAvailable: 1190000 kB\n")
+            self.assertEqual(ui.reuse_budget(settings, memory), 50_000)
+            for doc in ('{"appearance":{"lightweight":true}}', '{"appearance.lightweight":true}', '{'):
+                settings.write_text(doc)
+                self.assertEqual(ui.reuse_budget(settings, memory), 0)
+            settings.write_text('{"appearance":{"lightweight":false}}')
+            with patch.dict(os.environ, {"MING_WM_LOW_MEMORY": "1"}):
+                self.assertEqual(ui.reuse_budget(settings, memory), 0)
+            memory.write_text("MemAvailable: 524288 kB\n")
+            self.assertEqual(ui.reuse_budget(settings, memory), 0)
+            memory.write_text("MemAvailable: invalid\n")
+            self.assertEqual(ui.reuse_budget(settings, memory), 0)
+
     def test_deferred_catalog_and_fast_input(self):
         with patch.object(sys, "path", [str(SOURCE), *sys.path]):
             spec = importlib.util.spec_from_file_location("search_catalog_ui", SOURCE / "main.py")
@@ -61,7 +81,24 @@ class NativeSearch(unittest.TestCase):
         loop.run()
         self.assertEqual(events, ["apps", "recent"])
         self.assertEqual(window.hits[0], entry)
+        window.entry.set_text("新的非公开关键词")
+        stale = window.job
+        self.assertIsNotNone(stale)
         window.close()
+        self.assertTrue(stale.cancelled)
+        self.assertIsNone(window.pending)
+        self.assertIsNone(window.desktop)
+        self.assertFalse(window.entry.get_text())
+        self.assertFalse(window.hits)
+        self.assertIsNone(window.results.get_row_at_index(0))
+        window.finish_files(stale, [entry], False)
+        self.assertFalse(window.hits)
+        self.assertEqual(ui.catalog_terms.cache_info().currsize, 0)
+        reopened = ui.SearchWindow(app, FakeDesktop())
+        self.addCleanup(reopened.destroy)
+        self.assertFalse(reopened.entry.get_text())
+        self.assertEqual(reopened.hits[0].target, "network")
+        self.assertFalse(reopened.preedit or reopened.ime_confirming)
 
     def test_navigation_preview_cancel_and_reversible_review(self):
         with patch.object(sys, "path", [str(SOURCE), *sys.path]):
@@ -243,5 +280,10 @@ class NativeSearch(unittest.TestCase):
         window.close()
         pump()
         self.assertEqual(["account", "send", "account"], stopped)
+        self.assertTrue(window.private)
+        self.assertIsNone(window.panel.get_first_child())
+        self.assertIsNone(window.undo_plan)
+        self.assertFalse(window.entry.get_text())
         checks[-1](account)
         self.assertEqual(2, len(requests))
+        self.assertIsNone(window.panel.get_first_child())
