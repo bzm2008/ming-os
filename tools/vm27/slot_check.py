@@ -115,6 +115,12 @@ def check(vm):
             counts['child_exits']=sl.count(b'event=exit')
             print('Shortcut counts',counts,flush=True)
             (vm.out/'shortcut-counts.json').write_text(json.dumps(counts,indent=2))
+        if getattr(vm,'lightweight_check',False):
+            read_home=readers[layout['home']['uuid']]
+            data=json.loads(read_home('/mingtester/.config/ming/settings.json'))
+            # Only a boolean from this disposable fixture leaves the guest.
+            enabled=data.get('appearance',{}).get('lightweight') is True
+            (vm.out/'light-settings.json').write_text(json.dumps({'enabled':enabled}))
         if getattr(vm,'metrics',False):
             from metrics import collect
             collect(vm, readers[layout['home']['uuid']])

@@ -6,6 +6,7 @@ from pathlib import Path
 import runpy
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -853,6 +854,20 @@ def test_shared_ming_account_clients_and_revision_bound_requests(monkeypatch):
     import ming_sca_settings as settings
     from workbench import sca as papyrus
     browser = runpy.run_path(str(root / "apps/ming-browser/native-host/ming-browser-host"))
+    monkeypatch.syspath_prepend(str(root / "apps/ming-search"))
+    programs = [root / "apps" / name for name in
+                ("ming-search/broker.py", "ming-reader/summary.py", "ming-tools/assistant.py")]
+
+    def helper(program, operation, packet=None):
+        # Launch each application's actual one-shot process against the same
+        # temporary service. Never inherit the operator's session or HOME.
+        runtime = os.environ["XDG_RUNTIME_DIR"]
+        env = {"HOME": runtime, "XDG_RUNTIME_DIR": runtime, "LC_ALL": "C.UTF-8",
+               "PATH": "/usr/bin:/bin", "XDG_CONFIG_HOME": runtime + "/config"}
+        output = subprocess.run([sys.executable, "-IB", str(program), operation], env=env,
+                                input=json.dumps(packet).encode() if packet else b"",
+                                stdout=subprocess.PIPE, check=True, timeout=12)
+        return json.loads(output.stdout)
 
     async def run():
         first, second = token(time.time() + 600), token(time.time() + 800)
@@ -901,6 +916,11 @@ def test_shared_ming_account_clients_and_revision_bound_requests(monkeypatch):
 
             revision = await login()
             assert not activity
+            # The three independently installed apps must see the same
+            # account, even across a switch between equal display names.
+            for program in programs:
+                assert await local(helper, program, "account") == {"revision": revision, "username": "同名"}
+            assert not activity
             assert (await local(settings.profile))["usage"] == "余额 ¥12"
             state["offline"] = True
             cached = await local(settings.profile, True)
@@ -910,12 +930,23 @@ def test_shared_ming_account_clients_and_revision_bound_requests(monkeypatch):
             new = await login()
             assert new != revision
             count = len(activity)
+            packets = []
+            for program in programs:
+                account = await local(helper, program, "account")
+                assert account == {"username": "同名", "revision": new}
+                packet = {"revision": revision,
+                          "confirmed": runpy.run_path(str(program))["preview"]("只发送这个合成选段")}
+                assert "error" in await local(helper, program, "send", packet)
+                packets.append(dict(packet, revision=new))
             with pytest.raises(papyrus.WorkbenchError, match="登录状态已变化"):
                 await local(papyrus.request, "POST", "/v1/chat/completions", papyrus.chat_payload("旧问题"), revision=revision)
             with pytest.raises(settings.AccountError) as old_logout:
                 await local(settings.logout, revision)
             assert old_logout.value.code == "conflict"
             assert len(activity) == count
+            for program, packet in zip(programs, packets):
+                assert await local(helper, program, "send", packet) == {"answer": "示例"}
+            assert len(activity) == count + len(programs)
             assert (await local(settings.profile))["usage"] == "余额 ¥7"
             await local(papyrus.request, "POST", "/v1/chat/completions", papyrus.chat_payload("新问题"), revision=new)
             search = {"type": "search", "query": "合成搜索"}
@@ -934,6 +965,11 @@ def test_shared_ming_account_clients_and_revision_bound_requests(monkeypatch):
             await local(settings.preferences, ("ming-browser.search", False))
             assert await local(browser["handle_search"], search) == {"ok": False, "error": "denied"}
             await local(settings.preferences, ("ming-search.chat", False))
+            for program, packet, capability in zip(programs, packets, (
+                    "ming-search.chat", "ming-reader.chat", "ming-tools.chat")):
+                await local(settings.preferences, (capability, False))
+                assert "error" in await local(helper, program, "send", packet)
+            assert len(activity) == count
             with pytest.raises(settings.AccountError) as denied:
                 await local(settings._request, "POST", "/v1/chat/completions", papyrus.chat_payload("禁止"))
             assert denied.value.code == "denied" and len(activity) == count
@@ -943,6 +979,8 @@ def test_shared_ming_account_clients_and_revision_bound_requests(monkeypatch):
             await local(papyrus.request, "POST", "/v1/chat/completions", papyrus.chat_payload("允许"), revision=new)
             assert await local(settings.logout, new) == {"loggedIn": False}
             assert await local(papyrus.account_state) == (None, "尚未登录")
+            for program in programs:
+                assert "error" in await local(helper, program, "account")
             assert await login() != new  # even a repeated token gets a new login revision
             ring.entry = {"token": token(time.time() - 10)}
             assert await local(papyrus.account_state) == (None, "登录已过期")

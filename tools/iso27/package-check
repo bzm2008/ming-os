@@ -16,6 +16,25 @@ grep -Fq "['/assets/tea-hills.svg', 'image/svg+xml']" "$root/usr/lib/ming-tea/ap
 cmp apps/papyrus/workbench/readback.py "$root/usr/share/ming-papyrus/workbench/readback.py"
 cmp apps/ming-recorder/lib/capture.py "$root/usr/local/lib/ming-os/ming-recorder/lib/capture.py"
 cmp assets/ming-storage27.py "$root/usr/local/lib/ming-os/ming-storage27.py"
+# Verify the active settings, lightweight task view and one-shot clients
+# after packaging, including both Deb and session-owned copies.
+cmp assets/ming-settings.py "$root/usr/local/bin/ming-settings"
+for item in app_gtk shell_model tasks27; do
+    cmp "desktop/shell/ming_shell/$item.py" "$root/usr/lib/ming-os/ming_shell/$item.py"
+done
+for item in ming-search/broker.py ming-search/main.py ming-reader/summary.py ming-tools/assistant.py; do
+    cmp "apps/$item" "$root/usr/local/lib/ming-os/$item"
+done
+for item in ming-ai ming_sca.py; do
+    cmp "system/ming-ai/$item" "$root/usr/local/lib/ming-os/$item"
+    cmp "system/ming-ai/$item" "$root/usr/lib/ming-os/$item"
+done
+for path in bin lib/ming-os; do
+    cmp assets/ming_sca_settings.py "$root/usr/local/$path/ming_sca_settings.py"
+done
+for name in ming-search ming-reader; do
+    [[ $(chroot "$root" dpkg-query -W -f='${Version}' "$name") == "$(cat "apps/$name/VERSION")" ]]
+done
 cmp assets/ming-ota-ab.py "$root/usr/local/sbin/ming-ota-ab"
 cp /etc/resolv.conf "$root/etc/resolv.conf"
 printf '#!/bin/sh\nexit 101\n' >"$root/usr/sbin/policy-rc.d"

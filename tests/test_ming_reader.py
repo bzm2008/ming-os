@@ -199,6 +199,20 @@ class ReaderSummaryTests(unittest.TestCase):
                 summary.request(preview, "a" * 64, broker)
         self.assertFalse(broker.calls)
 
+    def test_discard_late_answer_after_an_account_change(self):
+        broker = Broker()
+        request = broker._request
+
+        def switching(*args, **options):
+            result = request(*args, **options)
+            broker.state["revision"] = "b" * 64
+            return result
+
+        broker._request = switching
+        with self.assertRaises(Broker.AccountError):
+            summary.request(summary.preview("合成选段"), "a" * 64, broker)
+        self.assertEqual(len(broker.calls), 1)
+
     def test_bad_service_response_cannot_be_saved_as_summary(self):
         broker = Broker()
         for result in (None, [], " ", "\x00", "x" * 32001):

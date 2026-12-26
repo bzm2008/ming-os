@@ -175,6 +175,11 @@ def signin(vm, secret, first):
         time.sleep(1.5)
         vm.capture('username' if first else 'username-again')
     time.sleep(2)
+    if first and getattr(vm, 'interaction_check', False):
+        # The first OCR hit may be during LightDM's account selection.
+        # Require the settled, empty password field before both submissions.
+        from interaction_gui import ready_login
+        ready_login(vm)
     for c in secret:
         vm.key(c)
     vm.key('ret')
@@ -363,6 +368,10 @@ def cold_boot(vm,secret,cycles):
     vm.sock.close()
     vm.boot('installed')
     signin(vm,secret,True)
+    if vm.lightweight_check:
+        from lightweight_gui import exercise as check_lightweight
+        check_lightweight(vm,secret)
+        return
     if vm.interaction_check:
         from interaction_gui import exercise as check_interactions
         check_interactions(vm,secret)
@@ -521,6 +530,7 @@ def main():
     specialized.add_argument('--update-check', action='store_true')
     specialized.add_argument('--wifi-check', action='store_true')
     specialized.add_argument('--interaction-check', action='store_true')
+    specialized.add_argument('--lightweight-check', action='store_true')
     args=ap.parse_args()
     iso=verified_iso(args.media.resolve())
     out=args.out.resolve()
@@ -528,6 +538,7 @@ def main():
     shutil.copyfile(iso.parent/'build.json',out/'build.json')
     with tempfile.TemporaryDirectory(prefix='ming27-',dir='/tmp') as tmp:
         vm=VM(Path(tmp),out,args.firmware,args.memory)
+        vm.lightweight_check = args.lightweight_check
         vm.interaction_check = args.interaction_check
         vm.observe_display = args.interaction_check and os.environ.get("OBSERVE_DISPLAY")=="1"
         vm.wifi_check = args.wifi_check

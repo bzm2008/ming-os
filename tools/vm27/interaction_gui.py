@@ -161,10 +161,22 @@ def submit_once(vm, secret, name):
     return observe(vm, name, grouped, timeout=70, private=True)
 
 
+def ready_login(vm):
+    check_vm(vm, 'installed')
+    # Account avatar, submit button, empty-field hint and active outline.
+    # Do not take an intermediate greeter animation as the baseline.
+    def empty(im):
+        return (color(im, (580, 228, 700, 343), (15, 95, 85), 12)[1] > 850
+                and color(im, (747, 455, 804, 504), (8, 115, 88), 7)[1] > 900
+                and color(im, (525, 468, 628, 495), (132, 148, 146), 20)[1] > 120
+                and color(im, (640, 468, 720, 495), (255, 255, 255), 3)[1] > 2080)
+    observe(vm, 'first-greeter', empty, timeout=35, private=True)
+
+
 def second_login(vm, secret):
     # Match the same account card and *empty* focused password field seen on
     # this install's successful first login. Only the caret should blink.
-    with Image.open(vm.out/'greeter.png') as frame:
+    with Image.open(vm.out/'interaction-first-greeter.png') as frame:
         reference = frame.convert('RGB')
     require(reference.size == SIZE
             and color(reference, (747, 455, 804, 504), (8, 115, 88), 7)[1] > 900,

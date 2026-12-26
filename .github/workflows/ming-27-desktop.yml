@@ -35,6 +35,10 @@ jobs:
             python3 -m pytest -v -rs -p no:cacheprovider \
               tests/test_ota_ab_contract.py tests/test_ming_boot_state27.py tests/test_ota_backup.py \
               tests/test_ota_target_guard.py tests/test_stability_recovery.py
+      - name: Confirm independent app processes observe account changes and revocation on loopback
+        run: |
+          runuser -u mingci -- env HOME=/home/mingci TMPDIR=/home/mingci/tmp PYTHONDONTWRITEBYTECODE=1 \
+            python3 -m pytest -v -p no:cacheprovider tests/test_ming_sca.py::test_shared_ming_account_clients_and_revision_bound_requests
       - name: Build, stage and test native desktop
         run: MING_DEFER_TESTS=1 bash tools/qa/stage-desktop27.sh /tmp/ming-stage
       - name: Exercise installed session in disposable Debian container

@@ -1,7 +1,7 @@
 """Independently verify the exported Ming 27 Beta 1 media and four VM runs.
 
 Python 3.11+ standard library only. Keep metrics.py next to this script.
-Use --supplemental PATH to also require USB, online and legacy proofs.
+Use --supplemental PATH to require all Beta 1 supplemental VM proofs.
 """
 import argparse
 import hashlib
@@ -180,7 +180,7 @@ def verify(media, evidence, supplemental=None):
 
 
 def verify_extras(base,receipt,iso):
-    for name in ("usb","network","legacy"):
+    for name in ("usb","network","legacy","wifi","application","interaction"):
         require(read(base/name/"build.json")==receipt, name+" ISO mismatch")
     usb=base/"usb"
     details=read(usb/"usb.json")
@@ -230,8 +230,6 @@ def verify_extras(base,receipt,iso):
     result={"usb":details,"network":download,"legacy":transactions}
     for directory,filename in (("wifi","wifi-proof.json"),("application","update-proof.json")):
         path=base/directory
-        if not path.is_dir():
-            continue
         require(read(path/"build.json")==receipt,directory+" digest")
         proof=read(path/filename)
         require((path/"passed.txt").is_file(),directory+" incomplete")
@@ -282,6 +280,24 @@ def verify_extras(base,receipt,iso):
                      'dismissed','restored','minimized','first-locked','first-unlocked','locked','unlocked'):
             picture(sessions,'interaction-'+name)
         result['interactions']=records
+    for memory in (2048,4096):
+        path=base/('light-'+str(memory))
+        require(read(path/'build.json')==receipt and (path/'passed.txt').is_file(),path)
+        for phase in ('live','installed','restarted'):
+            check_boot(path,phase,'bios',memory,iso if phase=='live' else None)
+        proof=read(path/'light-proof.json')
+        require(proof['enabled'] is True and read(path/'light-settings.json')=={'enabled':True}
+                and 0<=proof['normal_icon_pixels']<350 and proof['after_icon_pixels']>1200
+                and proof['cold_icon_pixels']>1200 and proof['toggle_delta']>1,'lightweight mode')
+        sample=read(path/'idle-metrics.json')
+        require(evaluate_idle(json.dumps(sample["counters"]).encode(),memory)==sample,path)
+        for name in ('normal-tasks','light-off','light-on','light-tasks','light-cold-tasks'):
+            picture(path,name)
+        prev=0
+        for action in ('reboot','shutdown'):
+            seconds,prev=check_action(path,action,prev)
+            require(seconds<=10,'lightweight power budget')
+        result[path.name]={'idle':sample,'proof':proof}
     return result
 
 

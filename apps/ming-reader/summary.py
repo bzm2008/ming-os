@@ -34,6 +34,8 @@ def request(confirmed, revision, broker):
         raise broker.AccountError("conflict")
     data = broker._request("POST", "/v1/chat/completions", payload, timeout=70,
                            app="ming-reader", revision=revision)
+    if account(broker)["revision"] != revision:
+        raise broker.AccountError("conflict")
     answer = data["choices"][0]["message"]["content"]
     if not isinstance(answer, str) or not answer.strip() or len(answer) > 32000 or "\0" in answer:
         raise ValueError
