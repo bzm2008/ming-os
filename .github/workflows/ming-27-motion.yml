@@ -1,0 +1,39 @@
+name: Ming 27 software motion lab
+on:
+  push:
+    branches: [codex/ming-os-27-dev]
+    paths: ['tools/qa/motion27/**', '.github/workflows/ming-27-motion.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  motion:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    container: debian:13
+    steps:
+      - name: Prepare an isolated software display
+        run: |
+          test -f /.dockerenv
+          apt-get -o Acquire::Retries=3 update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -yqq --no-install-recommends \
+            git ca-certificates python3 python3-gi python3-gi-cairo python3-pil \
+            gir1.2-gtk-4.0 gir1.2-gdkpixbuf-2.0 librsvg2-common gsettings-desktop-schemas \
+            libglib2.0-bin adwaita-icon-theme fonts-noto-cjk dbus-x11 xvfb xauth xdotool
+          useradd -m -s /bin/bash mingmotion
+          install -d -m700 -o mingmotion -g mingmotion /home/mingmotion/proof
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Observe GTK tick delivery on real Shell widgets
+        run: |
+          runuser -u mingmotion -- env -i PATH=/usr/bin:/bin HOME=/home/mingmotion \
+            LANG=C.UTF-8 MING_DISPOSABLE_MOTION=1 MING_SESSION_DISABLE_POWER_SYSCALL=1 \
+            /usr/bin/python3 -IB tools/qa/motion27/run.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-motion
+          path: /home/mingmotion/proof/motion.json
+          retention-days: 7
+          if-no-files-found: error
