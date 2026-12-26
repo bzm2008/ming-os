@@ -26,16 +26,22 @@ def old_install(vm,iso):
     vm.capture('old-selected')
     disk=vm.wait('old-partition',r'/dev/vda|48[.,]00GiB|抹除磁盘|引导加载程序',40)
     assert re.search('48[.,]00|/dev/vda',disk)
-    vm.click(334,133)
+    # This preview maximizes Calamares. Only one blank target and its automatically selected layout.
+    assert "vda" in disk.lower() and "48" in disk
     time.sleep(2)
     vm.capture('old-layout')
-    vm.click(1009,632)
+    vm.click(1137,714)
     vm.wait('old-summary',r'创建分区|/dev/vda[123]|将安装|安装到|以下操作|Erase disk',22,2)
-    vm.click(1010,632)
+    vm.click(1137,714)
     time.sleep(3)
     vm.capture('old-install-start')
+    text = subprocess.check_output(['tesseract',str(vm.out/'old-install-start.png'),'stdout','-l','chi_sim+eng','--psm','11'],stderr=subprocess.DEVNULL,universal_newlines=True)
+    if re.search('确定安装|立即安装|现在安装|Installnow|InstallNow|不能撤销|不可撤消|无法撤销',re.sub(r'\s+','',text),re.I):
+        vm.key('ret')
+        time.sleep(4)
+        vm.capture('old-progress')
     vm.wait('old-finished','安装完成|安装完毕|安装成功|已安装到|安装过程已结束|已安装在|一切就绪|alreadyinstalled|已经安装|安装已完成|现在重启|AllDone|installationhasfinished|finishedinstalling',420,8)
-    vm.click(1103,633)
+    vm.click(1232,714)
     time.sleep(1.5)
     vm.call('system_powerdown')
     for _ in range(14):
