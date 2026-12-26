@@ -97,29 +97,92 @@ def start_editor(stack, target):
     return state
 
 
-def firefox_comma_control(state, result):
-    """Failure-only control. Never turn a failed comma into a passing check."""
-    def punctuation():
-        value = state().get("text")
-        return {"网络，": "fullwidth", "网络,": "ascii", "网络": "missing"}.get(value, "other")
+def comma_result(state):
+    wait(lambda: state().get("text") != "网络" and state().get("focused"))
+    time.sleep(.25)
+    return {"网络，": "fullwidth", "网络,": "ascii"}.get(state().get("text"), "other")
 
-    result["after_escape"] = punctuation()
-    result["pinyin_after_escape"] = command("fcitx5-remote", "-n") == "pinyin"
-    if not result["pinyin_after_escape"] or not state().get("focused"):
-        return
-    try:
-        xdo("key", "ctrl+a")
-        xdo("key", "BackSpace")
-        wait(lambda: state().get("text") == "")
-        xdo("type", "--delay", "70", "wangluo")
+
+def clear_field(state):
+    xdo("key", "ctrl+a")
+    # BackSpace can trigger the Pinyin engine's punctuation correction.
+    xdo("key", "Delete")
+    wait(lambda: state().get("text") == "")
+
+
+def firefox_trials(state, root, shot, result):
+    """Matched trials on the CI-only page. Never export raw event or buffer logs."""
+    sys.path.insert(0, "/ime")
+    from ming_ime import controller
+    from gi.repository import GLib
+
+    half = ("punctuation", "HalfWidthPuncAfterLetterOrNumber")
+    mode = ("pinyin", "PreeditMode")
+    cursor = ("pinyin", "PreeditCursorPositionAtBeginning")
+
+    def option(key, value=None):
+        addon, name = key
+        uri = "fcitx://config/addon/" + addon
+        if value is not None:
+            data = GLib.Variant("a{sv}", {name: GLib.Variant("s", value)})
+            controller("SetConfig", "(sv)", uri, data)
+        actual = controller("GetConfig", "(s)", uri)[0][name]
+        if value is not None and actual != value:
+            raise ValueError("IME option readback failed")
+        return actual
+
+    defaults = {key: option(key) for key in (half, mode, cursor)}
+    result["configured"] = {key[1]: value for key, value in defaults.items()}
+    trials = result["firefox_trials"] = {}
+
+    def trial(name, toggle=False):
+        # Keep both the committed Chinese text and the discarded spelling fixed.
+        data = trials[name] = {}
+        clear_field(state)
+        xdo("type", "--delay", "200", "wangluo")
         xdo("key", "space")
         wait(lambda: state().get("text") == "网络")
-        xdo("key", "comma")
+        xdo("type", "--delay", "200", "shi")
+        wait(lambda: candidate(root))
+        time.sleep(.4)
+        data["inline_composition"] = bool(state().get("composing"))
+        shot(name + "-preedit")
+        xdo("key", "Escape")
+        wait(lambda: not candidate(root) and state().get("text") == "网络")
         time.sleep(.6)
-        result["without_escape"] = punctuation()
-        subprocess.run(["scrot", "/proof/firefox-without-escape.png"], timeout=5, check=True)
-    except (TimeoutError, subprocess.SubprocessError, ChildProcessError):
-        result["without_escape"] = "control_failed"
+        if toggle:
+            xdo("key", "ctrl+space")
+            wait(lambda: command("fcitx5-remote") == "1")
+            xdo("key", "ctrl+space")
+            time.sleep(1.5)
+        wait(lambda: command("fcitx5-remote", "-n") == "pinyin")
+        xdo("key", "comma")
+        data["after_escape"] = comma_result(state)
+        shot(name + "-comma")
+        if data["after_escape"] == "ascii":
+            # Pinyin's cancelLast() has a special correction for a punctuation
+            # bypass after Latin/digit input. A plain editor undo cannot do this.
+            xdo("key", "BackSpace")
+            time.sleep(.4)
+            data["backspace_corrected"] = state().get("text") == "网络，"
+        clear_field(state)
+        xdo("key", "3")
+        wait(lambda: state().get("text") == "3")
+        xdo("key", "period")
+        time.sleep(.4)
+        data["after_digit"] = {"3.": "ascii", "3。": "fullwidth"}.get(state().get("text"), "other")
+
+    trial("ordinary-pace")
+    trial("toggle", toggle=True)
+    # A/B using official Fcitx options in this one disposable account. Restore
+    # each before testing the next. These trials cannot replace baseline results.
+    for name, key, value in (("strict-zh", half, "False"), ("preview", mode, "CommitPreview"),
+                             ("cursor-end", cursor, "False"), ("external", mode, "No")):
+        try:
+            option(key, value)
+            trial(name)
+        finally:
+            option(key, defaults[key])
 
 
 def candidate(root):
@@ -204,8 +267,9 @@ def exercise(stack, target, result):
     xdo("type", "--delay", "60", "shi")
     wait(lambda: candidate(root))
     if target == "firefox":
-        # Wait for Gecko's actual preedit, not just a mapped X11 popup.
+        # Capture the actual synthetic preedit before cancelling it.
         wait(lambda: state().get("composing"))
+        shot("shi-preedit")
     xdo("key", "Escape")
     wait(lambda: not candidate(root))
     expect("网络")
@@ -213,15 +277,25 @@ def exercise(stack, target, result):
         time.sleep(.6)
         wait(lambda: state().get("text") == "网络")
         wait(lambda: command("fcitx5-remote", "-n") == "pinyin")
+        result["pinyin_after_escape"] = True
+        step("comma_after_escape")
+        shot("cancelled-shi")
+        xdo("key", "comma")
+        result["after_escape"] = comma_result(state)
+        shot("after-escape")
+        if result["after_escape"] == "fullwidth":
+            result["checks"].append("comma_after_escape")
+        step("control_without_escape")
+        clear_field(state)
+        xdo("type", "--delay", "70", "wangluo")
+        xdo("key", "space")
+        wait(lambda: state().get("text") == "网络")
     step("chinese_comma")
     xdo("key", "comma")
-    try:
-        expect("网络，")
-    except TimeoutError:
-        if target == "firefox":
-            shot("failure")
-            firefox_comma_control(state, result)
-        raise
+    if target == "firefox":
+        result["without_escape"] = comma_result(state)
+        shot("without-escape")
+    expect("网络，")
     step("mixed_latin_digits")
     xdo("key", "ctrl+space")
     wait(lambda: command("fcitx5-remote") == "1")
@@ -267,6 +341,13 @@ def exercise(stack, target, result):
             else:
                 result["checks"].append("distinct_page_commits")
                 shot("page-2-commit")
+    if target == "firefox":
+        step("punctuation_trials")
+        firefox_trials(state, root, shot, result)
+        if (result["after_escape"] != "fullwidth"
+                or result["firefox_trials"]["ordinary-pace"]["after_escape"] != "fullwidth"):
+            result["stage"] = "comma_after_escape"
+            return
     if "candidate_placement" not in result["checks"]:
         result["stage"] = "candidate_placement"
         return
@@ -285,7 +366,7 @@ def main(target):
             exercise(stack, target, result)
         except Exception as exc:
             result["error"] = type(exc).__name__
-            if result["stage"] not in ("setup", "engine", "empty_editor") and "after_escape" not in result:
+            if result["stage"] not in ("setup", "engine", "empty_editor"):
                 subprocess.run(["scrot", f"/proof/{target}-failure.png"], timeout=5, check=False)
         finally:
             report = json.dumps(result, indent=2)
