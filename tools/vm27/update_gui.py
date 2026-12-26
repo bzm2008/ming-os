@@ -287,6 +287,10 @@ def exercise(vm, secret):
         require(not badge(im), 'badge predates the automatic check')
     point = wait_badge(vm, True)
     elapsed = round(time.monotonic()-started-stages[-1]['seconds'], 2)
+    if getattr(vm, 'snooze_check',False):
+        from snooze_gui import defer
+        defer(vm,secret,before,point,stage)
+        return
     stage('dock-and-center')
     origin = open_center(vm, point)
     stage('confirmation')

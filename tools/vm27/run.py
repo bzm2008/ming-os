@@ -586,6 +586,7 @@ def main():
         vm.observe_display = args.interaction_check and os.environ.get("OBSERVE_DISPLAY")=="1"
         vm.wifi_check = args.wifi_check
         vm.update_check = args.update_check
+        vm.snooze_check = args.update_check and os.environ.get("MING_QA_SNOOZE")=="1"
         vm.online_check = args.online_check
         vm.usb_check = args.usb_check
         vm.metrics = args.metrics
