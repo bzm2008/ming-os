@@ -127,6 +127,34 @@ def _light_write(before, value, runner, root):
     return _failed(after, "背光读回不一致，请求 %d%%，实际 %d%%。" % (value, after["level"]))
 
 
+def output_name(name, port, description, properties):
+    """Do not expose a missing driver string, index or Bluetooth address."""
+    route = (name + " " + port).lower()
+    headphones = "headphone" in route or "headset" in route
+    for label in (description, properties.get("node.description"),
+                  properties.get("device.description"), properties.get("device.product.name")):
+        if not isinstance(label, str):
+            continue
+        label = " ".join(label.split())
+        if (label.casefold() in {"", "(null)", "null", "none", "n/a", "unknown", "(unknown)", "undefined"}
+                or label == name or re.search(r"(?:[0-9a-fA-F]{2}[:_-]){5}[0-9a-fA-F]{2}",label)):
+            continue
+        return ("耳机 · " if headphones and "耳机" not in label else "") + label[:80]
+    if headphones:
+        return "耳机"
+    if "hdmi" in route:
+        return "HDMI 音频"
+    if "bluez" in route:
+        return "蓝牙音频"
+    if "usb" in route:
+        return "USB 音频"
+    if "speaker" in port:
+        return "扬声器"
+    if "analog" in route:
+        return "模拟音频"
+    return "当前输出设备"
+
+
 def _pulse(runner, name):
     rc, text = runner(["pactl", "--format=json", "list", "sinks"])
     if rc:
@@ -141,10 +169,9 @@ def _pulse(runner, name):
         port = sink.get("active_port") or ""
         if isinstance(port, dict):
             port = port.get("name") or ""
-        label = str(sink.get("description") or name)
-        if "headphone" in port.lower() or "headset" in port.lower():
-            label = "耳机 · " + label
-        serial = (sink.get("properties") or {}).get("object.serial", "")
+        properties = sink.get("properties") or {}
+        label = output_name(name, port, sink.get("description"), properties)
+        serial = properties.get("object.serial", "")
         return _state(backend="pactl", device=str(index), sink=name, port=port,
                       target=f"pulse:{index}:{serial}:{name}:{port}", label=label,
                       level=max(values), muted=muted)
@@ -168,7 +195,7 @@ def _pipewire(runner):
     if rc or not match:
         return None
     return _state(backend="wpctl", device=node, sink=name, port="",
-                  target=f"pw:{node}:{serial}:{name}", label=props.get("node.description", name),
+                  target=f"pw:{node}:{serial}:{name}", label=output_name(name, "", props.get("node.description"), props),
                   level=round(float(match.group(1)) * 100), muted=bool(match.group(2)))
 
 

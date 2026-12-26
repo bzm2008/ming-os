@@ -560,5 +560,17 @@ class BuildAppsTest(unittest.TestCase):
         self.assertFalse(app("b", "B", argv=[]).can_launch)
 
 
+
+
+class FrequentApps(unittest.TestCase):
+    def test_keep_pins_and_skip_missing_tools(self):
+        ids = ["org.fcitx.Fcitx5", "os.ming.app.calculator", "store", "os.ming.app.ime", "files"]
+        entries = [lm.LauncherApp(app_id=k) for k in ids]
+        ordered = lm.frequent_apps(entries, {"files":0, "store":1})
+        self.assertEqual([a.app_id for a in ordered], [ids[i] for i in (4,2,1,3,0)])
+        self.assertEqual([a.app_id for a in entries], ids)
+        self.assertEqual(lm.frequent_apps(entries, {ids[0]:0})[0].app_id, ids[0])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

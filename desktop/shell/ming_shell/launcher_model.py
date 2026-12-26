@@ -600,3 +600,14 @@ def should_close_after_launch(app):
     · 没有可启动的 argv → **不关**（关掉会留下"点了没反应"的观感）
     """
     return bool(app is not None and getattr(app, "can_launch", False))
+
+
+def frequent_apps(catalog, pinned):
+    """Preserve the user's order, then fill spare cells with everyday tools."""
+    defaults = ("calculator", "notes", "calendar", "reader", "ime")
+    priority = dict(pinned)
+    for suffix in defaults:
+        app_id = "os.ming.app." + suffix
+        if app_id not in priority:
+            priority[app_id] = len(priority)
+    return sorted(catalog, key=lambda app: priority.get(app.app_id, len(priority)))

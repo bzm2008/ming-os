@@ -28,6 +28,17 @@ class Sound(unittest.TestCase):
             self.assertEqual(expected, state["muted"])
             self.assertEqual(75, state["level"])
 
+    def test_missing_or_private_output_name_is_not_displayed(self):
+        for raw in (None, "", " (null) ", "null", "N/A", "unDEFINED"):
+            self.assertEqual("模拟音频", levels.output_name(
+                "alsa_output.pci.analog-stereo", "analog-output", raw, {}))
+            self.assertEqual("耳机", levels.output_name("alsa_output", "analog-output-headphones", raw, {}))
+        self.assertEqual("蓝牙音频", levels.output_name("bluez_output.AA_BB_CC_DD_EE_FF", "",
+                                                   "AA:BB:CC:DD:EE:FF", {}))
+        self.assertEqual("USB 音频", levels.output_name("usb-audio", "", "usb-audio", {}))
+        self.assertEqual("客厅音箱", levels.output_name("s", "", "(null)", {"device.description":"客厅音箱"}))
+        self.assertEqual("耳机 · 桌面声卡", levels.output_name("s", "headset", "桌面声卡", {}))
+
     def test_no_hotkey_guess_with_missing_default_or_auto_null(self):
         run = Mock(return_value=(1, ""))
         self.assertFalse(levels.write_control("volume", None, run, delta=5)["ok"])

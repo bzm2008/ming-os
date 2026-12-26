@@ -438,7 +438,9 @@ class StartMenu(launcher.Launcher):
         self.search_link.set_visible(bool(query and os.access("/usr/local/bin/ming-search", os.X_OK)))
         if not query and not self.all_apps:
             pinned = {pair[0]: index for index, pair in enumerate(self.owner._pinned)}
-            self._apps.sort(key=lambda app: pinned.get(app.app_id, len(pinned)))
+            # Only fill unused cells after user pins. Desktop helpers
+            # remain accessible from All Apps and normal search.
+            self._apps = launcher_model.frequent_apps(self._apps, pinned)
             self._apps = self._apps[:self.limit]
         self.empty_label.set_text("没有匹配的应用")
         super()._render()
