@@ -43,6 +43,8 @@ jobs:
           MING_DEFER_TESTS=1 bash tools/qa/stage-desktop27.sh /tmp/ming-stage
           cp -a /tmp/ming-stage/root/usr/. /usr/
           bash apps/ming-browser/install.sh --image
+          printf '#!/bin/sh\nexec firefox-esr "$@"\n' > /usr/local/bin/ming-firefox
+          chmod 755 /usr/local/bin/ming-firefox
           if [[ -f /usr/share/applications/ming-firefox.desktop ]]; then
               mv /usr/share/applications/ming-firefox.desktop /usr/share/applications/ming-browser.desktop
           fi
