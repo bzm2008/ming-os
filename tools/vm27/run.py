@@ -376,6 +376,10 @@ def cold_boot(vm,secret,cycles):
     vm.sock.close()
     vm.boot('installed')
     signin(vm,secret,True)
+    if vm.input_check:
+        from input_gui import exercise as check_input
+        check_input(vm)
+        return
     if vm.storage_check:
         from storage_probe import exercise as check_storage
         check_storage(vm)
@@ -542,6 +546,7 @@ def main():
     specialized.add_argument('--update-check', action='store_true')
     specialized.add_argument('--wifi-check', action='store_true')
     specialized.add_argument('--interaction-check', action='store_true')
+    specialized.add_argument('--input-check', action='store_true')
     specialized.add_argument('--storage-check', action='store_true')
     specialized.add_argument('--lightweight-check', action='store_true')
     args=ap.parse_args()
@@ -551,6 +556,7 @@ def main():
     shutil.copyfile(iso.parent/'build.json',out/'build.json')
     with tempfile.TemporaryDirectory(prefix='ming27-',dir='/tmp') as tmp:
         vm=VM(Path(tmp),out,args.firmware,args.memory)
+        vm.input_check = args.input_check
         vm.storage_check = args.storage_check
         vm.lightweight_check = args.lightweight_check
         vm.interaction_check = args.interaction_check
