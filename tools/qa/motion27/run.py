@@ -129,6 +129,7 @@ class FadeObserver:
         self.unregister = widget.remove_tick_callback
         self.live = set()
         self.peak = self.stale = self.removed = self.total = 0
+        self.unmapped = self.unmapped_changes = 0
         self.serial = 0
         self.times = []
         self.levels = []
@@ -139,11 +140,16 @@ class FadeObserver:
 
         def tick(view, clock, *data):
             now = GLib.get_monotonic_time()
+            mapped = view.get_mapped()
+            before = view.get_opacity()
             self.total += 1
             if serial != self.serial or handle not in self.live:
                 self.stale += 1
             self.times.append(now)
             keep = callback(view, clock, *data)
+            if not mapped:
+                self.unmapped += 1
+                self.unmapped_changes += int(view.get_opacity() != before)
             self.levels.append(round(view.get_opacity() * 1000))
             if not keep:
                 self.live.discard(handle)
@@ -199,6 +205,13 @@ def measure(bar, menu, panel, report):
             row["action_us"] = now() - start
             if mode == "switch_off":
                 preferences("reduced")
+                # Mirror the in-process GTK preference in ShellApplication.
+                # No XSETTINGS daemon or user preference store is involved.
+                settings.set_property("gtk-enable-animations", False)
+                row["synchronous_finish"] = int(observer.done())
+                require(row["synchronous_finish"], "disabled fade still scheduled")
+        if mode == "reopen":
+            require(abs(row["opening_opacity_permille"] - 350) <= 3, "stale initial opacity")
         if mode != "interrupt":
             until(observer.done)
             row["ready_us"] = now() - start
@@ -222,10 +235,13 @@ def measure(bar, menu, panel, report):
         dismiss()
         until(lambda: not surface.get_mapped() and not content.get_mapped())
         row["close_us"] = now() - closing
-        row["suspended"] = int(bool(observer.live))
+        row["suspended"] = int(bool(observer.live or getattr(content, "_fade", None)))
+        row["settings_listener"] = int(bool(getattr(content, "_fade_preference", None)))
+        opacity = content.get_opacity()
         count = observer.total
         pump(42 if mode == "interrupt" else 25)
         row["hidden_ticks"] = observer.total - count
+        row["hidden_opacity_changed"] = int(content.get_opacity() != opacity)
         rows[mode].append(row)
         require(not surface.get_mapped() and not other.get_mapped(), "overlay returned after close")
         require(not is_start or not menu.visible, "launcher remained visible")
@@ -252,6 +268,8 @@ def measure(bar, menu, panel, report):
                 cycle("reopen")
             for _ in range(5):
                 cycle("switch_off")
+                settings.reset_property("gtk-enable-animations")
+                require(settings.get_property("gtk-enable-animations"), "GTK did not restore animations")
                 preferences("normal")
             for mode, count in (("reduced", 15), ("lightweight", 10), ("restored", 10)):
                 preferences(mode)
@@ -263,8 +281,12 @@ def measure(bar, menu, panel, report):
             require(sum(len(items) for items in rows.values()) == 100, "incomplete openings")
             require(not any(r["hidden_ticks"] for group in rows.values() for r in group),
                     "tick observed after unmap")
+            require(not observer.unmapped and not any(
+                r["suspended"] or r["settings_listener"] or r["hidden_opacity_changed"]
+                for group in rows.values() for r in group), "animation state retained after unmap")
         finally:
             report.update(elapsed_us=now() - start, peak_live=observer.peak, stale_ticks=observer.stale,
+                          unmapped_ticks=observer.unmapped, unmapped_changes=observer.unmapped_changes,
                           removed=observer.removed, remaining=len(observer.live),
                           modes={key: summarize(value) for key, value in rows.items()})
 

@@ -10,29 +10,55 @@ from . import dock, dock_model, launcher, launcher_model, x11
 from .desktop import button, icon, map_surface, position
 
 
+def _clear_fade(widget, *, remove=True):
+    """Popover 隐藏时可能仍在共享时钟上收到回调，不能只等下一次打开。"""
+    previous = getattr(widget, "_fade", None)
+    if isinstance(previous, int) and previous:
+        widget._fade = None
+        if remove:
+            widget.remove_tick_callback(previous)
+        settings, signal = widget._fade_preference
+        widget._fade_preference = None
+        settings.disconnect(signal)
+
+
 def fade_in(widget, owner):
     """跟随 GTK 帧时钟；焦点和点击立即生效，重复打开不会叠加计时器。"""
-    previous = getattr(widget, "_fade", None)
-    if previous:
-        widget.remove_tick_callback(previous)
-        widget._fade = None
-    if owner.reduced or not widget.get_settings().get_property("gtk-enable-animations"):
+    initial = widget.get_opacity() if getattr(widget, "_fade", None) else .35
+    _clear_fade(widget)
+    settings = widget.get_settings()
+    if owner.reduced or not widget.get_mapped() or not settings.get_property("gtk-enable-animations"):
         widget.set_opacity(1)
         return
+    if not getattr(widget, "_fade_unmap", None):
+        widget._fade_unmap = widget.connect("unmap", _clear_fade)
     start = GLib.get_monotonic_time()
-    initial = widget.get_opacity() if previous else .35
     widget.set_opacity(initial)
 
+    def preference_changed(settings, _property):
+        if not settings.get_property("gtk-enable-animations"):
+            _clear_fade(widget)
+            widget.set_opacity(1)
+
     def frame(widget, clock):
+        if widget._fade != handle:
+            return False
+        if not widget.get_mapped():
+            _clear_fade(widget, remove=False)
+            return False
         elapsed = max(0, clock.get_frame_time() - start)
         progress = min(1, elapsed / 150000) if not owner.reduced else 1
         widget.set_opacity(1 - (1 - initial) * (1 - progress) ** 3)
+        if widget._fade != handle:
+            return False
         if progress == 1:
-            widget._fade = None
+            _clear_fade(widget, remove=False)
             return False
         return True
 
-    widget._fade = widget.add_tick_callback(frame)
+    signal = settings.connect("notify::gtk-enable-animations", preference_changed)
+    widget._fade_preference = (settings, signal)
+    widget._fade = handle = widget.add_tick_callback(frame)
 
 
 def text(value, css="", **kwargs):

@@ -8,13 +8,15 @@
 |---|---:|---|
 | normal | 30 | 完整淡入，关闭 |
 | interrupt / reopen | 各 15 | 第二个回调后请求关闭，隐藏后再打开 |
-| switch_off | 5 | 淡入中关闭动效，检查收敛 |
+| switch_off | 5 | 淡入中切换减少动效并在私有 GTK 进程关闭动画，检查同步收敛后还原 |
 | reduced | 15 | 应用 `appearance.animations=false` |
 | lightweight | 10 | 应用 `appearance.lightweight=true` |
 | restored | 10 | 恢复普通配置后重新打开 |
 
 每次打开分别记录注册在面板上的真实 GTK tick 回调到达时间。观察器用 GLib 单调时钟计时，转发原函数、原返回值和原取消操作，不添加额外的帧驱动。每个模式的 `intervals.n` 是同一次打开内相邻回调的有效间隔数，P50/P95 用最近秩法计算。没有回调或不足两帧时不给出间隔分位数。`intervals_le_20ms` 仅统计不超过 20 毫秒的样本。时长单位为微秒，不透明度为千分数。
 
-`ready_us` 表示已映射、淡入已结束且内容完全不透明时的观测值。`close_us` 表示请求关闭到观察到取消映射。产品的退出动作直接隐藏，未另外实现反向淡出。`suspended_on_hide` 表示隐藏瞬间尚有回调登记，重开时验证旧登记已被替换。`hidden_ticks`、`stale_ticks`、`peak_live` 和 `remaining` 用于区分隐藏后仍执行、重开后旧回调执行、同时登记峰值和收尾残留。
+`ready_us` 表示已映射、淡入已结束且内容完全不透明时的观测值。`close_us` 表示请求关闭到观察到取消映射。产品的退出动作直接隐藏，未另外实现反向淡出。每次关闭后要求没有挂起登记、偏好监听或隐藏期间的透明度变化。快速重开应从原始 35% 不透明度开始。
+
+`suspended_on_hide` 统计隐藏瞬间尚有回调登记的次数。`hidden_ticks`、`stale_ticks`、`peak_live` 和 `remaining` 分别表示隐藏后仍执行、重开后旧回调执行、同时登记峰值和收尾残留。`unmapped_ticks` 与 `unmapped_changes` 在每次回调内直接检查映射状态及不透明度改变。`switch_off` 另要求 `synchronous_finish=1`。
 
 没有运行真实 GPU、显示器、硬件同步或完整窗口管理器。单调时钟测到的是进程内回调间隔，不等同于屏幕刷新率、最终像素显示时间或硬件掉帧率。CI 成功只说明行为断言通过，不能由此认定 GPU 60 Hz 指标达标。
