@@ -48,7 +48,10 @@ def parse(data):
     if apps:
         names = [_label(a.get("label")) or _label(a.get("name")) for a in apps[:3]]
         details.append("、".join(filter(None, names)) + (" 等" if len(apps) > 3 else ""))
-    if restart:
+    if restart and Path("/run/ming-rollback-required").exists():
+        title = "重启后返回上一版系统"
+        details.append("本次升级未通过启动检查，请先保存工作。")
+    elif restart:
         title = "重启后更新生效"
         details.append("请先保存正在处理的工作。")
     elif version:

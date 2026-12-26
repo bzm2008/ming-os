@@ -267,7 +267,7 @@ def normal_power(vm,action):
         raise RuntimeError(action+' not completed after confirmation')
     elapsed = round(time.monotonic() - started, 2)
     (vm.out/(action+'-timing.json')).write_text(json.dumps({
-        "seconds": elapsed, "slow": elapsed > 30, "action": action
+        "seconds": elapsed, "slow": elapsed > 10, "action": action
     }))
     print("Guest transition", action, elapsed, "seconds", flush=True)
     if vm.proc.returncode!=0:
@@ -281,7 +281,7 @@ def normal_power(vm,action):
     expected = 'guest-reset' if action == 'reboot' else 'guest-shutdown'
     if not any(e.get('data',{}).get('guest') and e['data'].get('reason') == expected for e in events):
         raise RuntimeError('missing '+expected+' QMP evidence: '+str(events))
-    if elapsed > 30:
+    if elapsed > 10:
         from slow_power import collect
         try:
             report = collect(vm, action)
@@ -387,7 +387,11 @@ def cold_boot(vm,secret,cycles):
     if list(vm.out.glob('shortcut-retry-*.png')):
         raise RuntimeError('a required search shortcut did not open the launcher')
     repeat_power(vm, secret, cycles)
-    (vm.out/'passed.txt').write_text('live, installer, disk-only login, files, store, reboot, second login, shutdown\n')
+    if list(vm.out.rglob('*-slow.json')):
+        raise RuntimeError('a confirmed restart or power-off exceeded the ten-second test budget')
+    if vm.extended and json.loads((vm.out/'shortcut-counts.json').read_text()).get('errors'):
+        raise RuntimeError('unhandled desktop error on the first login')
+    (vm.out/'passed.txt').write_text('live, installer, disk-only login, files, store, search, apps, reboot, second login, shutdown, all requested cycles\n')
 
 
 def exercise(vm,iso,cycles):

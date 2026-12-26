@@ -2938,6 +2938,13 @@ rollback_ab_boot() {
         printf 'ming-ota-ab-health: GRUB rollback was not confirmed; refusing reboot\n' >&2
         return 1
     fi
+    if [[ -x /usr/bin/ming-session ]] && pgrep -x ming-session >/dev/null; then
+        # Both GRUB entries are already verified. Avoid an involuntary reset
+        # of a logged-in desktop, including during a temporarily failed check.
+        install -m 0644 /dev/null /run/ming-rollback-required
+        sync
+        return 1
+    fi
     sync
     if ! systemctl reboot --no-wall --message="${reason}; returning to the previous Ming OS slot."; then
         printf 'ming-ota-ab-health: reboot request failed\n' >&2
@@ -2992,38 +2999,59 @@ if [[ "${transaction_status}" == rollback_required ]]; then
     exit 1
 fi
 
+# A oneshot health check can itself hold the global system state at
+# "starting". Check the actual targets instead. Offline is fine, a missing
+# network daemon is not. Every predicate is rechecked before committing.
+desktop_services_ready() {
+    local state="$1" unit
+    case "$state" in
+        running|degraded) ;;
+        starting) [[ -x /usr/bin/ming-session ]] || return 1 ;;
+        *) return 1 ;;
+    esac
+    systemctl is-active --quiet display-manager.service || return 1
+    if [[ -x /usr/bin/ming-session ]]; then
+        [[ -x /usr/bin/ming-shell && -x /usr/bin/ming-wm && -x /usr/local/bin/ming-files ]] || return 1
+        for unit in local-fs.target multi-user.target graphical.target NetworkManager.service; do
+            systemctl is-active --quiet "$unit" || return 1
+        done
+    fi
+    return 0
+}
+
+desktop_login_ready() {
+    local uid
+    while read -r uid; do
+        [[ $uid =~ ^[0-9]+$ && $uid -ge 1000 && $uid -lt 60000 ]] || continue
+        if pgrep -u "$uid" -x ming-session >/dev/null && pgrep -u "$uid" -x ming-wm >/dev/null &&
+           pgrep -u "$uid" -f '^((/usr/bin/)?python3[^ ]* )?(/usr/bin/)?ming-shell( |$)' >/dev/null; then
+            return 0
+        fi
+    done < <(loginctl list-users --no-legend --no-pager | awk '{print $1}')
+    return 1
+}
+
 healthy=false
 if [[ "$(cat /etc/ming-version 2>/dev/null || true)" == "$(jq -r '.version' "${transaction}")" ]] \
    && [[ "$(findmnt -nro UUID -T /home 2>/dev/null || true)" == "$(jq -r '.home.uuid' "${layout}")" ]]; then
     health_deadline=$(( SECONDS + HEALTH_READY_TIMEOUT_SECONDS ))
     while (( SECONDS < health_deadline )); do
         system_state="$(systemctl is-system-running 2>/dev/null || true)"
-        case "${system_state}" in
-            running|degraded)
-                if systemctl is-active --quiet display-manager.service; then
-                    healthy=true
-                    break
-                fi
-                ;;
-        esac
+        if desktop_services_ready "$system_state"; then
+            healthy=true
+            break
+        fi
         sleep 2
     done
 fi
 
-# Ming 27: never commit to a greeter-only boot. Absence of a login isn't
-# a failed update. Keep the previous slot as default until an actual desktop
-# runs. The timer checks again, without forcing a reboot while the user works.
+# The greeter alone is not a successful login. Leave the previous default
+# intact and retry on the timer if the user has not reached the desktop yet.
 if [[ "${healthy}" == true && -x /usr/bin/ming-session ]]; then
-    desktop_ready=false
-    while read -r uid; do
-        [[ $uid =~ ^[0-9]+$ && $uid -ge 1000 && $uid -lt 60000 ]] || continue
-        if pgrep -u "$uid" -x ming-session >/dev/null && pgrep -u "$uid" -x ming-wm >/dev/null &&
-           pgrep -u "$uid" -f '^((/usr/bin/)?python3[^ ]* )?(/usr/bin/)?ming-shell( |$)' >/dev/null; then
-            desktop_ready=true
-            break
-        fi
-    done < <(loginctl list-users --no-legend --no-pager | awk '{print $1}')
-    [[ "$desktop_ready" == true ]] || exit 0
+    desktop_login_ready || exit 0
+    sleep 4
+    desktop_services_ready "$(systemctl is-system-running 2>/dev/null || true)" || exit 0
+    desktop_login_ready || exit 0
 fi
 if [[ "${healthy}" == true ]] && save_target_grub_entry; then
     if ! ming-ota-ab --layout "${layout}" --transaction "${transaction}" \

@@ -33,6 +33,7 @@ BACKOFF = (300, 900, 3600, 7200, 14400)
 CACHEDIR = Path.home() / '.cache/ming-update'
 PREFS = Path.home() / '.config/ming/update-inbox.json'
 REBOOT = Path('/run/reboot-required')
+ROLLBACK = Path('/run/ming-rollback-required')
 RESERVE = 512 * 1024**2
 CHECK_STATUS = {
     'offline': '上次检查时网络不可用，请联网后重试。',
@@ -98,7 +99,7 @@ def exclusive(directory, name):
 def capture(argv, timeout=8):
     try:
         r = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout,
-                           env=dict(os.environ, LC_ALL='C.UTF-8'), universal_newlines=True, errors='replace')
+                           env=dict(os.environ, LC_ALL='C.UTF-8', LANGUAGE='C'), universal_newlines=True, errors='replace')
         return r.stdout.strip() if r.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
         return None
@@ -256,7 +257,7 @@ def space_warning(free, apps=()):
 
 def restart_pending(directory, reported=False):
     pending = load(directory/'pending-boot.json')
-    if REBOOT.exists():
+    if REBOOT.exists() or ROLLBACK.exists():
         return True
     if pending.get('boot'):
         return pending['boot'] == boot_id()

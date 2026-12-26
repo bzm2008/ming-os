@@ -15,4 +15,4 @@ flock -n 9
 /usr/local/sbin/ming-install-mode write --mode "$1"
 /usr/local/sbin/ming-installer-verify receipt --begin-attempt
 export LANG=zh_CN.UTF-8 LANGUAGE=zh_CN:zh QT_QPA_PLATFORM=xcb
-exec /usr/bin/calamares -d > /run/ming-installer/calamares.log 2>&1
+exec /usr/bin/calamares > /run/ming-installer/calamares.log 2>&1

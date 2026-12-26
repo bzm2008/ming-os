@@ -2,7 +2,7 @@ name: Ming 27 Debian desktop lab
 on:
   push:
     branches: [codex/ming-os-27-dev]
-    paths-ignore: ['.github/workflows/ming-27-whole-tree.yml', '.github/workflows/ming-27-notify.yml', '.github/workflows/ming-27-apt.yml', '.github/workflows/ming-27-network.yml', '.github/workflows/ming-27-legacy.yml', '.github/workflows/ming-27-media.yml', '.github/workflows/ming-27-tree.yml', 'tools/beta27/**', '.github/workflows/ming-27-app-upgrade.yml', '.github/workflows/ming-27-distribution.yml', 'docs/**', 'tools/vm27/**', 'tools/iso27/**', '.github/workflows/ming-27-vm.yml', '.github/workflows/ming-27-iso.yml']
+    paths-ignore: ['.github/workflows/ming-27-wifi.yml', '.github/workflows/ming-27-whole-tree.yml', '.github/workflows/ming-27-notify.yml', '.github/workflows/ming-27-apt.yml', '.github/workflows/ming-27-network.yml', '.github/workflows/ming-27-legacy.yml', '.github/workflows/ming-27-media.yml', '.github/workflows/ming-27-tree.yml', 'tools/beta27/**', '.github/workflows/ming-27-app-upgrade.yml', '.github/workflows/ming-27-distribution.yml', 'docs/**', 'tools/vm27/**', 'tools/iso27/**', '.github/workflows/ming-27-vm.yml', '.github/workflows/ming-27-iso.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,7 +33,7 @@ jobs:
         run: |
           runuser -u mingci -- env HOME=/home/mingci TMPDIR=/home/mingci/tmp PYTHONDONTWRITEBYTECODE=1 \
             python3 -m pytest -v -rs -p no:cacheprovider \
-              tests/test_ota_ab_contract.py tests/test_ota_backup.py \
+              tests/test_ota_ab_contract.py tests/test_ming_boot_state27.py tests/test_ota_backup.py \
               tests/test_ota_target_guard.py tests/test_stability_recovery.py
       - name: Build, stage and test native desktop
         run: MING_DEFER_TESTS=1 bash tools/qa/stage-desktop27.sh /tmp/ming-stage

@@ -4,7 +4,7 @@ set -Eeuo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -yqq --no-install-recommends zstd xorriso grub-pc-bin grub-efi-amd64-bin grub-common mtools squashfs-tools \
-    rsync jq minisign ca-certificates gnupg gpgv apt-utils python3-gi python3-gi-cairo meson ninja-build build-essential pkg-config libcmocka-dev \
+    rsync jq minisign ca-certificates gnupg gpgv apt-utils qt6-l10n-tools python3-gi python3-gi-cairo meson ninja-build build-essential pkg-config libcmocka-dev \
     libxcb1-dev libxcb-randr0-dev libxcb-render0-dev libxcb-composite0-dev libxcb-damage0-dev \
     libfreetype-dev libfontconfig-dev libsystemd-dev libx11-dev libpam0g-dev libaudit-dev libcap-ng-dev \
     libselinux1-dev libcairo2-dev libpango1.0-dev libgtk-4-dev libadwaita-1-dev desktop-file-utils
@@ -32,6 +32,7 @@ cp /etc/resolv.conf /target/etc/resolv.conf
 chroot /target apt-get update -o APT::Update::Error-Mode=any -qq
 chroot /target apt-get -yqq --no-install-recommends full-upgrade
 chroot /target bash /tmp/ming-build/iso27/configure
+python3 -IB tools/qa/calamares_zh27.py /target
 cp /target/etc/ming-release /target/etc/os-release.new
 mv -f /target/etc/os-release.new /target/etc/os-release
 chroot /target bash /tmp/ming-build/tools/iso27-apps/install

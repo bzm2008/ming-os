@@ -4,7 +4,7 @@ set -Eeuo pipefail
 cd /etc/calamares
 install -d branding/ming modules
 if [[ ! -e qml ]]; then ln -s /usr/share/calamares/qml qml; fi
-cp /usr/share/pixmaps/ming-os-logo.png branding/ming/icon.png
+cp /usr/lib/ming-os/ming_shell/art27/app-mark.svg branding/ming/icon.svg
 cp /usr/share/backgrounds/ming/terrace.png branding/ming/welcome.png
 cat >branding/ming/branding.desc <<'EOF'
 ---
@@ -27,8 +27,8 @@ strings:
 sidebar: widget
 navigation: widget
 images:
-    productLogo: "icon.png"
-    productIcon: "icon.png"
+    productLogo: "icon.svg"
+    productIcon: "icon.svg"
     productWelcome: "welcome.png"
 slideshow: "show.qml"
 slideshowAPI: 2
@@ -41,6 +41,21 @@ EOF
 channel=${MING_OS_VERSION#27.0.0-}
 channel=${channel/./ }
 sed -i "s|__MING_DISPLAY_VERSION__|27.0.0 ${channel^}|g" branding/ming/branding.desc
+cat >branding/ming/stylesheet.qss <<'QSS'
+#sidebarApp {background:#e2f3ec; color:#193b32}
+#view-button-next, #view-button-back, #view-button-cancel {
+    min-height:24px; min-width:68px; padding:4px 8px;
+    font-size:14px; font-weight:500; border:1px solid #c3d9d2;
+    border-radius:8px; background:#ffffff; color:#214c43;
+}
+#view-button-next {background:#087358; color:white; border-color:#087358}
+#view-button-next:hover {background:#08664f}
+#view-button-back:hover,#view-button-cancel:hover {background:#ecf7f1}
+#view-button-next:focus, #view-button-back:focus, #view-button-cancel:focus {border-color:#29b898}
+#view-button-next:disabled, #view-button-back:disabled, #view-button-cancel:disabled {
+    background:#e7edea; color:#788b85; border-color:#e7edea
+}
+QSS
 cat >branding/ming/show.qml <<'EOF'
 import QtQuick 2.0
 Rectangle {

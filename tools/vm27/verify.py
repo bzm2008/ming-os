@@ -55,7 +55,7 @@ def check_action(folder, action, previous):
     seconds = timing["seconds"]
     require(timing["action"] == action and type(seconds) in (int,float)
             and math.isfinite(seconds) and 0 < seconds <= 175
-            and timing["slow"] is (seconds > 30), f"{folder}: bad timing")
+            and timing["slow"] is (seconds > 10), f"{folder}: bad timing")
     if timing["slow"]:
         require((folder/(action+"-slow.json")).is_file(),"missing stop diagnostics")
     return seconds,max(stamps)
@@ -120,6 +120,7 @@ def verify(media, evidence, supplemental=None):
             require(read(folder/"build.json")==receipt and (folder/"passed.txt").is_file(),group)
             pairs=20 if memory==4096 else 1
             require(read(folder/"cycles.json")=={"pairs":pairs,"boots":pairs*2},group)
+            require(not list(folder.rglob("*-slow.json")),group+" slow power transitions")
             for name in ("live","layout","summary","finished","greeter","welcome","desktop","files",
                          "store","settings","tea","recorder","papyrus","search","menu","tasks",
                          "greeter-again","desktop-again","reboot-confirmation","shutdown-confirmation"):
@@ -131,6 +132,7 @@ def verify(media, evidence, supplemental=None):
             check_boot(folder,"live",firmware,memory,iso)
             check_boot(folder,"installed",firmware,memory)
             check_boot(folder,"restarted",firmware,memory)
+            require(read(folder/"shortcut-counts.json")["errors"]==[],group+" unhandled errors")
             apps=read(folder/"app-launch.json")
             require(set(apps)==TARGETS and not list(folder.glob("shortcut-retry*")),group+" launcher")
             for key,item in apps.items():

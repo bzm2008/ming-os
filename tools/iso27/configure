@@ -18,6 +18,15 @@ fi
 apt-get install --no-install-recommends -yq gir1.2-lightdm-1 gpg libpam-gnome-keyring iwd "$editor" \
     va-driver-all libva-drm2 libva-x11-2 vainfo gnome-disk-utility simple-scan gnome-calculator \
     blueman nftables fcitx5-config-qt fcitx5-rime librime-data rime-data-luna-pinyin python3-apt gpgv clamav clamav-freshclam
+# On shutdown the stateless Bluetooth media proxy can block an entire
+# desktop session until the 90s systemd user default expires. Bound that
+# single unit without changing application or system-wide shutdown limits.
+test -f /usr/lib/systemd/user/mpris-proxy.service
+install -d -m755 /etc/systemd/user/mpris-proxy.service.d
+cat >/etc/systemd/user/mpris-proxy.service.d/50-ming-stop.conf <<'MPRIS'
+[Service]
+TimeoutStopSec=4s
+MPRIS
 # On-demand scanning. No resident scanning or download at login.
 systemctl disable clamav-freshclam.service
 # Keep wpa_supplicant as the default. Switch only on an explicit Settings action.

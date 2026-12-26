@@ -52,7 +52,14 @@ except PermissionError:
     pass
 else:
     raise AssertionError('feedback was not gated by explicit consent')
-for app in ('ming-recorder','ming-checksum','ming-search','ming-care','ming-calculator','ming-papyrus-workbench'):
+assert 'TimeoutStopSec=4s' in pathlib.Path(
+    '/etc/systemd/user/mpris-proxy.service.d/50-ming-stop.conf').read_text()
+assert pathlib.Path('/usr/share/calamares/lang/calamares_zh_CN.qm').stat().st_size > 32000
+assert '将清空磁盘' in pathlib.Path('/usr/share/calamares/lang/calamares_zh_CN.ts').read_text()
+catalog=json.loads(pathlib.Path('/usr/share/ming-os/store/catalog/debian-apt.json').read_text())
+apps={item['package_name'] for item in catalog['applications'] if item.get('origin')=='ming-local'}
+assert len(apps)==12
+for app in sorted(apps):
     assert 'file:/usr/share/ming-os/packages' in run('apt-cache','policy',app), app
 run('ming-updates','--local')
 core = runpy.run_path('/usr/local/lib/ming-os/ming-store-core.py')

@@ -336,7 +336,8 @@ class Center(Adw.ApplicationWindow):
         if not restart and data.get('restart_required') and state == 'ready':
             state = 'stale'
         snoozed = data.get('snoozed_until', 0) > now
-        snapshot = (data, prefs, state, free//(1024**2) if low else None, restart, snoozed)
+        rollback = u.ROLLBACK.exists()
+        snapshot = (data, prefs, state, free//(1024**2) if low else None, restart, snoozed, rollback)
         if snapshot == self.snapshot:
             return
         self.snapshot = snapshot
@@ -356,7 +357,9 @@ class Center(Adw.ApplicationWindow):
         hero.append(icon)
         copy = column(4)
         copy.set_hexpand(True)
-        if restart:
+        if rollback:
+            title = '重启后返回上一版系统'
+        elif restart:
             title = '重启后更新生效'
         elif state == 'ready':
             title = ('系统和 %d 个应用可更新' % len(apps) if version and apps else
@@ -368,7 +371,9 @@ class Center(Adw.ApplicationWindow):
         else:
             title = '上次记录有 %d 项更新' % count if count else '需要重新检查'
         copy.append(label(title, 'lead'))
-        if restart:
+        if rollback:
+            copy.append(label('本次升级未通过启动检查。请先保存工作，再从电源菜单重启。', 'copy'))
+        elif restart:
             copy.append(label('请保存工作，再从电源菜单重启电脑。', 'copy'))
         if state not in ('current', 'ready', 'unknown'):
             copy.append(label(u.reason(data, state), 'copy'))
