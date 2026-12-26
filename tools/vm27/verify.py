@@ -92,6 +92,25 @@ def verify_media(media):
     require(not missing, "missing application: "+repr(sorted(missing)))
     require(not any(re.match("^(?:xfce4|xfwm4|xfdesktop4|thunar|plank|libxfce|libxfconf)",name)
                     for name in packages),"unexpected desktop package")
+    if (media/'index-check.json').exists():
+        metadata=read(media/'index-check.json')
+        require(metadata['scope']=='unpacked-squashfs' and metadata['installed']>0
+                and metadata['security_candidates']==0 and not any(r['security'] for r in metadata['upgradable']),
+                'pending security candidate')
+        require(set(metadata['indexes'])=={'trixie','trixie-updates','trixie-security'},'Debian metadata')
+        for name,record in metadata['indexes'].items():
+            require(record['verified'] is True and record['date']<=metadata['checked_at']+600
+                    and (name=='trixie' or record['valid_until']>metadata['checked_at'])
+                    and re.fullmatch('[a-f0-9]{64}',record['sha256']), name+' metadata')
+    if (media/'verified.json').exists():
+        inventory=read(media/'verified.json')
+        require(inventory['receipt']==receipt and len(inventory['files'])>=180 and
+                all(path in inventory['files'] for path in inventory['source_paths']), 'ISO inventory')
+        repo=read(media/'image-repository.json')
+        require(len(repo)==12,'independent package count')
+        for name,d in repo.items():
+            entry=inventory['files']['usr/share/ming-os/packages/'+d['file']]
+            require(entry['size']==d['size'] and entry['sha256']==d['sha256'],name)
     return receipt,iso,package
 
 
@@ -236,6 +255,33 @@ def verify_extras(base,receipt,iso):
                     and after["count"]==0,"application readback")
             picture(path,"update-popover")
         result[directory]=proof
+    sessions=base/'interaction'
+    if sessions.is_dir():
+        require(read(sessions/'build.json')==receipt and (sessions/'passed.txt').is_file(),'desktop identity')
+        check_boot(sessions,'live','bios',4096,iso)
+        check_boot(sessions,'installed','bios',4096)
+        check_boot(sessions,'restarted','bios',4096)
+        records=read(sessions/'interaction-stages.json')
+        require([r['stage'] for r in records]==['desktop','group-launched-files','group-persisted',
+                'fullscreen-complete','unlock-complete','passed'], 'desktop interactions incomplete')
+        require(records[2]['folder_delta']<3 and records[2]['cover_delta']<6,'folder persistence')
+        fullscreen=records[3]
+        require(max(fullscreen['page_deltas']) < 1.5,'fullscreen content moved')
+        for name,values in fullscreen['dock_pixels'].items():
+            if name in ('fullscreen','dismissed'):
+                require(max(values)<24,'unexpected Dock in fullscreen')
+            else:
+                require(all(value>lower for value,lower in zip(values,[160,75,95])),name+' Dock missing')
+        last=0
+        for suffix in ('first-shutdown','final-shutdown'):
+            events=read(sessions/('interaction-'+suffix+'-events.json'))
+            event=next(e for e in events if e['data'].get('guest') is True and e['data']['reason']=='guest-shutdown')
+            require(event['timestamp']['seconds']>last,suffix)
+            last=event['timestamp']['seconds']
+        for name in ('group','expanded','files','reopened','persisted','fullscreen','overlay',
+                     'dismissed','restored','minimized','locked','unlocked'):
+            picture(sessions,'interaction-'+name)
+        result['interactions']=records
     return result
 
 
