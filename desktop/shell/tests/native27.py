@@ -120,6 +120,22 @@ def main():
         menu.search_entry.set_text("")
         pump()
         assert [item.app_id for item in menu.apps] == original
+        # Exercise both context handlers on the replacement row. The old
+        # widget may already have been finalized when the menu was filtered.
+        current = menu._rows[0]
+        controls = current.observe_controllers()
+        active = [controls.get_item(i) for i in range(controls.get_n_items())]
+        secondary = next(item for item in active
+                         if isinstance(item, Gtk.GestureClick) and item.get_button() == 3)
+        with patch.object(menu, "_row_menu") as context:
+            secondary.emit("pressed", 1, 1., 1.)
+            context.assert_called_once_with(current, menu.apps[0], 0)
+            context.reset_mock()
+            for item in active:
+                if isinstance(item, Gtk.EventControllerKey):
+                    item.emit("key-pressed", Gdk.KEY_Menu, 0, Gdk.ModifierType(0))
+            context.assert_called_once_with(current, menu.apps[0], 0)
+        del current, controls, active, secondary
         menu.panel.get_last_child().get_last_child().emit("clicked")
         capture("power")
         assert not menu.visible and status.power.window.get_mapped()

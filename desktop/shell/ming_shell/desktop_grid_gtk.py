@@ -560,7 +560,9 @@ class DesktopGrid:
         source = Gtk.DragSource()
         source.set_actions(Gdk.DragAction.COPY)
         source.connect("prepare", self._prepare, key, origin)
-        source.connect("drag-begin", self._begin_drag, widget, menu)
+        # The drag source belongs to this widget. Pass no strong reference
+        # to the widget as signal data, even while no drag is in progress.
+        source.connect("drag-begin", self._begin_drag, menu)
         source.connect("drag-end", self._end_drag, menu)
         widget.add_controller(source)
 
@@ -568,7 +570,10 @@ class DesktopGrid:
         self.drag = (key, origin, uuid4().hex)
         return Gdk.ContentProvider.new_for_value(self.drag[2])
 
-    def _begin_drag(self, source, _drag, widget, menu):
+    def _begin_drag(self, source, _drag, menu):
+        widget = source.get_widget()
+        if widget is None:
+            return
         self._hide_notice()
         # Offset the drag image so the live cover stays visible beneath the pointer.
         source.set_icon(Gtk.WidgetPaintable.new(widget), 5, 5)

@@ -2,7 +2,7 @@ name: Ming 27 Shell row lifetime
 on:
   push:
     branches: [codex/ming-os-27-dev]
-    paths: ['tools/qa/memory27/**', '.github/workflows/ming-27-memory.yml']
+    paths: ['tools/iso27/package-check', 'tools/qa/memory27/**', '.github/workflows/ming-27-memory.yml']
   workflow_dispatch:
 permissions:
   contents: read

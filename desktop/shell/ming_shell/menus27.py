@@ -564,14 +564,22 @@ class StartMenu(launcher.Launcher):
         if grid:
             grid.attach_drag(widget, app.app_id, "launcher", self)
             widget.set_tooltip_text(app.name + " · 拖到桌面或按 Ctrl+D 固定")
+        # The row owns its controllers. Capturing the row in one of their
+        # signal handlers would keep the old button and icon alive on reflow.
+        def open_context(controller, *_):
+            row = controller.get_widget()
+            if row is None:
+                return False
+            self._row_menu(row, app, index)
+            return True
+
         secondary = Gtk.GestureClick(button=3)
-        secondary.connect("pressed", lambda *_: self._row_menu(widget, app, index))
+        secondary.connect("pressed", open_context)
         widget.add_controller(secondary)
 
         def row_key(_keys, code, _keycode, state):
             if code == Gdk.KEY_Menu or (code == Gdk.KEY_F10 and state & Gdk.ModifierType.SHIFT_MASK):
-                self._row_menu(widget, app, index)
-                return True
+                return open_context(_keys)
             if code == Gdk.KEY_d and state & Gdk.ModifierType.CONTROL_MASK:
                 return self._pin(app.app_id)
             return False

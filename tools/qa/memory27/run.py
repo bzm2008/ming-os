@@ -142,6 +142,19 @@ def main():
         with ThreadPoolExecutor(max_workers=len(batch)) as pool:
             codes.extend(pool.map(launch, batch))
     require(not any(codes), "incomplete GTK workload")
+    if not compare:
+        # The old A/B run is retained as a measurement. On a subsequent
+        # product build no in-process substitutions are allowed. Inspect
+        # both Python wrappers and native objects after widgets leave the grid.
+        for case in ("menu-product", "mixed-product"):
+            report = json.loads((OUTPUT / (case + ".json")).read_bytes())
+            refs = report["after_gc"]["weak"]
+            require(set(refs) == {"button", "gesture", "keys", "icon", "drag"},
+                    "incomplete row observation")
+            for key, values in refs.items():
+                require(values["sampled"] >= ROUNDS // 10
+                        and values["native"] == values["wrapper"] == 0,
+                        case + ": retired " + key + " still alive")
 
 
 def counters():
