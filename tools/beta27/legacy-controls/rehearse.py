@@ -43,8 +43,10 @@ def digest(path):
 def inspect(g):
     identity(json.loads(g.read_file("/etc/ming-os-build.json")),
              g.read_file("/etc/ming-version").decode().strip(), g.read_file("/etc/ming-ota-slot").decode().strip())
+    print("Verified 26.4.5 Preview release identity",flush=True)
     for path, value in PINS.items():
-        check(g.realpath(path) == path and g.checksum("sha256", path) == value)
+        if not (g.is_file(path) and g.realpath(path)==path and g.checksum("sha256",path)==value):
+            raise RuntimeError('unexpected public release file '+path)
     for path in (str(LAB), UNIT, LINK, NETWORK_UNIT, LOCAL_TIME):
         check(not g.exists(path) and not g.is_symlink(path)
               and g.realpath(str(Path(path).parent)) == str(Path(path).parent))

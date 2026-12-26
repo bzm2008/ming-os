@@ -45,7 +45,7 @@ def private_desktop():
 
 
 def output(*args,timeout=10):
-    return subprocess.check_output(args,timeout=timeout,text=True,errors='replace',stderr=subprocess.DEVNULL,env={**os.environ,'LC_ALL':'C.UTF-8'})
+    return subprocess.check_output(args,timeout=timeout,universal_newlines=True,errors='replace',stderr=subprocess.DEVNULL,env={**os.environ,'LC_ALL':'C.UTF-8'})
 
 
 def sample(result):
@@ -95,7 +95,7 @@ def sample(result):
                 # The first window need not exist immediately. Ask X11 only
                 # about our own synthetic title, without listing the desktop.
                 probe=subprocess.run(['xdotool','search','--onlyvisible','--name','MING720P-[0-9]+-OK',
-                                      'getwindowname','%@'],capture_output=True,timeout=6)
+                                      'getwindowname','%@'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=6)
                 found=re.search(rb'MING720P-(\d+)-OK',probe.stdout)
                 if found:
                     seen=max(seen,int(found.group(1)))

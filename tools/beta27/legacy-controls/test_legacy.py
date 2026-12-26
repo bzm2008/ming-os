@@ -16,7 +16,7 @@ import rehearse
 class Checks(unittest.TestCase):
     def test_identity(self):
         build = dict(version=guest.VERSION, source_commit=guest.COMMIT, iso_sha256=None,
-                     build_id="2645-preview1-e6c822a4c3d2-20261212T000000Z")
+                     build_id="2645-preview1-f2da76cb7785-20261219T120836Z")
         guest.identity(build, guest.VERSION, "A")
         for change, slot in (({}, "B"), ({"version": "26.4.5-preview.2"}, "A"),
                              ({"source_commit": "a"*40}, "A"), ({"build_id": "arbitrary"}, "A")):
@@ -119,7 +119,7 @@ sync_test() {
         # macOS Bash 3 does not support the case conversion operator.
         output = subprocess.check_output(["/bin/bash", "--noprofile", "--norc", "-c",
                                           script.replace("synchronized,,", "synchronized")],
-                                         timeout=3, env={}, text=True)
+                                         timeout=3, env={}, universal_newlines=True)
         self.assertIn("timedatectl set-ntp true", output)
         self.assertIn("still waiting after 45 seconds", output)
 

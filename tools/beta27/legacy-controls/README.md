@@ -4,7 +4,7 @@
 
 ## 可以复现的旧行为
 
-基线为 `e6c822a4c3d22cc04e50b9d8caba402d70862846`。本地从仓库根目录运行以下命令，仅执行源码和假环境测试。浅克隆缺少该对象时会跳过 3 项历史测试。
+基线为 `f2da76cb7785cb3399fea7404f0da50c59f7a5cd`。本地从仓库根目录运行以下命令，仅执行源码和假环境测试。浅克隆缺少该对象时会跳过 3 项历史测试。
 
 ```sh
 python3 -B -m unittest discover -s tools/beta27/legacy-controls -v

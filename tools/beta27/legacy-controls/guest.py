@@ -12,7 +12,7 @@ import time
 import traceback
 
 VERSION = "26.4.5-preview.1"
-COMMIT = "e6c822a4c3d22cc04e50b9d8caba402d70862846"
+COMMIT = "f2da76cb7785cb3399fea7404f0da50c59f7a5cd"
 LAB = Path("/var/lib/ming-legacy-clock-lab")
 HELPER = "/usr/local/sbin/ming-time-sync"
 DISPATCH = "/etc/NetworkManager/dispatcher.d/90-ming-time-sync"
@@ -38,12 +38,12 @@ def check(value):
 def identity(build, version, slot):
     check(version == build["version"] == VERSION and slot == "A"
           and build["source_commit"] == COMMIT and build["iso_sha256"] is None
-          and re.fullmatch(r"2645-preview1-" + COMMIT[:12] + r"-\d{8}T\d{6}Z", build["build_id"]))
+          and build["build_id"] == "2645-preview1-f2da76cb7785-20261219T120836Z")
 
 
 def run(*args, timeout=15, ok=True):
     result = subprocess.run(args, cwd="/", env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, text=True, timeout=timeout, check=ok)
+                            stderr=subprocess.DEVNULL, universal_newlines=True, timeout=timeout, check=ok)
     return result.stdout.strip() if ok else result.returncode
 
 
