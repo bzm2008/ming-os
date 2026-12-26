@@ -3441,8 +3441,9 @@ static void on_term(int sig)
     g_shutdown_requested = 1;
 }
 
-/* Configure GTK before any client or desktop component is launched. Explicit
- * application settings win. Do not force LIBGL or disable video acceleration. */
+/* Configure GTK before launching clients. A per-user choice affects GTK
+ * alone. A one-boot compatibility request also covers OpenGL and Qt Quick.
+ * Video playback policy and the regular boot are independent. */
 static void apply_ui_renderer(void)
 {
     const char *config = getenv("XDG_CONFIG_HOME");
@@ -3476,6 +3477,10 @@ static void apply_ui_renderer(void)
     const char *mode = ming_session_ui_mode(cmdline, getenv("GSK_RENDERER"),
                                             preferences.software_ui, usable);
     setenv("MING_UI_RENDER_MODE", mode, 1);
+    if (!strcmp(mode, "boot")) {
+        setenv("LIBGL_ALWAYS_SOFTWARE", "1", 0);
+        setenv("QT_QUICK_BACKEND", "software", 0);
+    }
     if (strcmp(mode, "environment") && strcmp(mode, "automatic"))
         setenv("GSK_RENDERER", "cairo", 1);
 }

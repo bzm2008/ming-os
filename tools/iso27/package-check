@@ -20,6 +20,7 @@ cmp assets/ming-storage27.py "$root/usr/local/lib/ming-os/ming-storage27.py"
 # after packaging, including both Deb and session-owned copies.
 cmp assets/ming-settings.py "$root/usr/local/bin/ming-settings"
 cmp tools/iso27/ming-install "$root/usr/local/bin/ming-install"
+cmp assets/ming_install27.py "$root/usr/local/lib/ming-os/ming_install27.py"
 cmp assets/ming-hardware-status.py "$root/usr/local/bin/ming-hardware-status"
 grep -aFq 'MING_UI_RENDER_MODE' "$root/usr/bin/ming-session"
 for item in app_gtk shell_model tasks27 window_preview; do

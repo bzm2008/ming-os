@@ -29,6 +29,24 @@ class LayoutTests(unittest.TestCase):
         with self.assertRaises(IndexError):
             plan.center(10)
 
+    def test_ming_text_size_does_not_scale_gaps_or_reduce_pointer_targets(self):
+        css = ".section { font-size: 16px; padding: 8px; }"
+        self.assertEqual(layout27.text_styles(css,1), css)
+        self.assertIn("font-size: 20px; padding: 8px",layout27.text_styles(css,1.25))
+        self.assertIn("font-size: 32px; padding: 8px",layout27.text_styles(css,2.0))
+        for invalid in (None,False,"1.5",float("nan"),float("inf"),-.2):
+            self.assertEqual(layout27.text_factor(invalid),1)
+        for width,height in [(1024,768),(1280,800),(1366,768),(1920,1080)]:
+            for mode in ("normal", "compact"):
+                for scale in (1,1.25,1.5,1.75,2):
+                    d=layout27.layout((130,44,width,height),10,{"size_mode":mode},scale)
+                    self.assertGreaterEqual(d.capacity,10)
+                    self.assertGreaterEqual(d.hit,44)
+                    self.assertLess(d.middle[0]+d.middle[2],d.right[0])
+                    self.assertLessEqual(d.panel_width+2*d.panel_left,width)
+                    self.assertLessEqual(d.center_width+2*d.panel_left,width)
+                    self.assertEqual(d.left[3],52 if mode=="compact" else 60)
+
     def test_smart_custom_and_touch_sizes(self):
         monitor = (125, 25, 1024, 768)
         small = layout27.layout(monitor, 10)

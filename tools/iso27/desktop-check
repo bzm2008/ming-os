@@ -14,6 +14,11 @@ test -L "$root/etc/systemd/system/paths.target.wants/ming-clock-save.path"
 test -L "$root/etc/systemd/system/multi-user.target.wants/ming-clock-check.service"
 test -L "$root/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service"
 test -x "$root/usr/local/sbin/ming-time-sync"
+cmp assets/standby27/mode.py "$root/usr/local/lib/ming-os/standby27"
+cmp assets/standby27/ming-standby-mode.service "$root/usr/lib/systemd/system/ming-standby-mode.service"
+test -L "$root/etc/systemd/system/multi-user.target.wants/ming-standby-mode.service"
+test -x "$root/usr/local/lib/ming-os/standby27"
+grep -Fqx 'PreeditMode=Commit preview' "$root/etc/skel/.config/fcitx5/conf/pinyin.conf"
 test -x "$root/etc/NetworkManager/dispatcher.d/90-ming-time-sync"
 test -x "$root/usr/lib/systemd/system-sleep/90-ming-time-sync"
 for file in ming_datetime27.py ming_levels27.py ming_energy27.py; do
@@ -27,7 +32,7 @@ for style in Ming-Candidate Ming-Candidate-Dark; do
         cmp "$file" "$root/usr/share/fcitx5/themes/$style/${file##*/}"
     done
 done
-for item in taskbar27 menus27 layout27 status_collect levels27 hotkeys27 osd; do
+for item in taskbar27 menus27 layout27 launcher launcher_model dock_settings27 status_collect levels27 hotkeys27 osd; do
     cmp "desktop/shell/ming_shell/$item.py" "$root/usr/lib/ming-os/ming_shell/$item.py"
 done
 for item in shell night; do

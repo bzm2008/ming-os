@@ -3,6 +3,7 @@ on:
   push:
     branches: [codex/ming-os-27-dev]
     paths:
+      - 'tools/iso27/package-check'
       - '.github/workflows/ming-27-scaling.yml'
       - 'tools/qa/scaling27/**'
 permissions:

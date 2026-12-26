@@ -131,6 +131,7 @@ meson install -C "$dir/build" --no-rebuild --destdir "$dir/staged"
 for cmd in ming-wm ming-session ming-lock; do
     exe=$dir/staged/usr/bin/$cmd
     test -x "$exe"
+    # Include the desktop sources used in the matching image receipt.
     if [[ "$cmd" == ming-session ]]; then
         grep -aFq MING_UI_RENDER_MODE "$exe"
     fi
@@ -142,3 +143,4 @@ grep -q "MING_PORT_DONE" "$proof/boot.txt"
 printf 'Cross build and isolated direct kernel diagnostic boot passed.\n' >"$proof/passed.txt"
 # Keep the diagnostic and the graphical preview gates distinct.
 bash tools/beta27/ports/guest-build "$arch" "$triplet" "$cpu"
+sha256sum desktop/shell/ming_shell/{layout27,menus27,taskbar27,levels27}.py assets/ming-files.py > "$proof/ui-inputs.sha256"

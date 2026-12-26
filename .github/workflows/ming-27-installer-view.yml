@@ -3,6 +3,7 @@ on:
   push:
     branches: [codex/ming-os-27-dev]
     paths:
+      - 'tools/iso27/package-check'
       - '.github/workflows/ming-27-installer-view.yml'
       - 'tools/qa/installer27_view.py'
       - 'tools/vm27/installer_view.py'

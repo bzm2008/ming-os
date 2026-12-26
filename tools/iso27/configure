@@ -43,6 +43,10 @@ printf '[greeter]\nbackground=/usr/share/backgrounds/ming/terrace.png\nshow-cloc
 ln -sfn /lib/systemd/system/lightdm.service /etc/systemd/system/display-manager.service
 systemctl set-default graphical.target
 systemctl enable NetworkManager.service systemd-timesyncd.service
+# Narrowly scoped runtime sleep selection for Q35 VMs using SeaBIOS.
+install -m755 assets/standby27/mode.py /usr/local/lib/ming-os/standby27
+install -m644 assets/standby27/ming-standby-mode.service /usr/lib/systemd/system/
+systemctl enable ming-standby-mode.service
 # Store the previous boot locally with a small cap for low-capacity devices.
 install -d /etc/systemd/journald.conf.d
 printf '[Journal]\nStorage=persistent\nSystemMaxUse=48M\nSystemMaxFileSize=8M\nMaxRetentionSec=7day\n' >/etc/systemd/journald.conf.d/50-ming.conf
@@ -63,6 +67,7 @@ systemctl enable ming-live.service
 install -m755 iso27/live-init /usr/local/sbin/ming-live-init
 install -m755 iso27/ming-live-install /usr/local/sbin/
 install -m755 iso27/ming-install /usr/local/bin/
+install -m644 assets/ming_install27.py /usr/local/lib/ming-os/
 install -m755 iso27/target /usr/local/sbin/ming-target27
 cat >/usr/share/polkit-1/actions/os.ming.live.policy <<'POL'
 <?xml version="1.0" encoding="UTF-8"?>
