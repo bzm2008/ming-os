@@ -11,8 +11,8 @@ import tempfile
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from native27 import GLib, Gio, Gtk, StartMenu, capture, notify_model, taskbar27
-from ming_shell import desktop_grid as model
+from native27 import GLib, Gio, Gtk, StartMenu, capture, check_dock, notify_model, taskbar27
+from ming_shell import desktop_grid as model, dock_model, launcher_model
 
 
 def pump(ms=170):
@@ -53,6 +53,19 @@ def exercise(bar, menu):
     defaults = [tile.apps[0] for tile in layout.tiles]
     assert len(defaults) == 4
     capture("desktop-grid")
+    check_dock(bar)
+    # 本地测试条目模拟超额运行项，不启动程序，不改实际固定列表。
+    original_items = list(bar._items)
+    extra = [dock_model.DockItem(f"qa-{i}", name=f"窗口 {i}", running=True, count=i + 1,
+                                 icon="accessories-text-editor") for i in range(14)]
+    crowded = original_items[:-1] + extra + original_items[-1:]
+    bar._render(crowded)
+    capture("desktop-dock-overflow-fixture")
+    check_dock(bar)
+    assert len(bar._items) == bar.plan.capacity and bar._items[-1].overflow
+    assert bar._items[:-1] + bar._items[-1].folded == crowded
+    bar.refresh()
+    pump()
     browser = grid.icons[defaults[1]]
     label = browser.get_child().get_last_child()
     assert label.get_text() == "若蘅浏览器" and not label.get_layout().is_ellipsized()
@@ -64,6 +77,20 @@ def exercise(bar, menu):
     assert [call.args[0] for call in bar.open_app.call_args_list] == ["files", "world", "store", "tea"]
 
     assert menu.show()
+    capture("desktop-grid-menu")
+    fixed = [center(widget, menu.window) for widget in (menu.search_entry, menu.footer)]
+    catalog = menu._catalog
+    menu._catalog = catalog + [launcher_model.LauncherApp(
+        app_id=f"qa-{i}", name=f"测试应用长标题{i}", exec_argv=["true"]) for i in range(42)]
+    menu.apps_link.emit("clicked")
+    pump()
+    menu._select(len(menu._rows) - 1)
+    pump()
+    assert menu.viewport.get_vadjustment().get_value() > 0
+    assert fixed == [center(widget, menu.window) for widget in (menu.search_entry, menu.footer)]
+    capture("desktop-grid-scroll-fixture")
+    menu._catalog = catalog
+    menu.apps_link.emit("clicked")
     menu.search_entry.set_text("Papyrus")
     pump(520)
     index = next(i for i, app in enumerate(menu.apps) if app.name == "Papyrus")
@@ -167,6 +194,8 @@ def session(reopen=False):
     menu = app.launcher = StartMenu(application=app, launcher=Mock())
     try:
         assert bar.present() and menu.build()
+        bar.status.start_clock()
+        bar.status.refresh_status(battery=True)
         pump(420)
         if reopen:
             grid = bar.desktop.grid
@@ -181,6 +210,7 @@ def session(reopen=False):
         capture("desktop-grid-failure")
         raise
     finally:
+        bar.status.stop_clock()
         menu.stop()
         bar.stop()
 

@@ -93,21 +93,29 @@ def _light_write(before, value, runner, root):
     raw = max(1, (MIN_LIGHT * limit + 99) // 100, round(value * limit / 100))
     if raw == before["raw"]:
         return before
-    path = Path(root) / before["device"] / "brightness"
+    # Resolve once. In particular, do not follow a replacement class symlink
+    # between discovery and the write when a GPU disappears during resume.
+    path = Path(before["target"]) / "brightness"
     backend = "sysfs"
     try:
-        # Never create missing attributes when a driver disappears.
-        with os.fdopen(os.open(path, os.O_WRONLY | os.O_TRUNC), "w") as stream:
-            stream.write(str(raw))
-    except OSError:
+        fd = os.open(path, os.O_WRONLY | os.O_TRUNC)
+    except PermissionError:
+        if backlight(root)["target"] != before["target"]:
+            return _failed(backlight(root), _CHANGE)
         backend = "brightnessctl"
-        rc, detail = runner(["brightnessctl", "--class=backlight",
+        rc, _ = runner(["brightnessctl", "--class=backlight",
                         "--device=" + before["device"], "set", str(raw)])
         if rc:
-            error = "背光写入失败，请检查设备权限。"
-            if "Permission denied" in detail:
-                error += " (Permission denied)"
-            return _failed(dict(backlight(root), backend=backend), error)
+            return _failed(dict(backlight(root), backend=backend), "背光写入失败，请检查设备权限。")
+    except OSError:
+        return _failed(backlight(root), "背光接口不可用，请检查内屏连接。")
+    else:
+        try:
+            with os.fdopen(fd, "w") as stream:
+                stream.write(str(raw))
+        except OSError:
+            # The driver may have received the value even if close failed.
+            return _failed(backlight(root), "写入背光失败，请检查设备状态。")
     for delay in (0, .04, .1):
         if delay:
             time.sleep(delay)
@@ -190,10 +198,10 @@ def _sound_write(before, value, mute, runner):
             return _failed(state, _CHANGE)
         if rc:
             return _failed(state, "无法调整音量或静音，请检查音频服务。")
-        if action == "volume" and abs(state["level"] - desired) > 1:
+        if value is not None and abs(state["level"] - value) > (1 if value else 0):
             return _failed(state, "音量读回不一致，已显示实际值。")
-        if action == "mute" and state["muted"] != desired:
-            return _failed(state, "静音状态未改变。")
+    if mute is not None and state["muted"] != mute:
+        return _failed(state, "静音状态未改变。")
     return state
 
 

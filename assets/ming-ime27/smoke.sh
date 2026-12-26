@@ -19,6 +19,20 @@ export GTK_IM_MODULE=fcitx XMODIFIERS=@im=fcitx GDK_BACKEND=x11 GSK_RENDERER=cai
 export LC_ALL=C.UTF-8 GTK_A11Y=none PYTHONDONTWRITEBYTECODE=1
 python3 "$IME_SRC/install.py" "$ROOT"
 cp -R "$ROOT/etc/skel/." "$HOME/"
+mkdir -p "$XDG_DATA_HOME/fcitx5/themes/Ink"
+cat > "$XDG_DATA_HOME/fcitx5/themes/Ink/theme.conf" <<'THEME'
+[Metadata]
+Name=Ink
+Name[zh_CN]=墨蓝
+Version=1
+[InputPanel]
+NormalColor=#213451
+HighlightCandidateColor=#ffffff
+[InputPanel/Background]
+Color=#edf5ff
+[InputPanel/Highlight]
+Color=#224987
+THEME
 export PATH="$ROOT/usr/local/bin:$PATH"
 cd "$HOME"
 timeout 90s dbus-run-session -- xvfb-run -a -s '-screen 0 1080x800x24' bash -eu -o pipefail <<'SESSION'
@@ -50,6 +64,22 @@ scrot "$PROOF/preferences.png"
 # A second process must reuse the preferences window.
 ming-ime
 test "$(xdotool search --onlyvisible --name '铭言输入法' | wc -l)" -eq 1
+# Exercise the actual user theme selector, in-memory preview and one-step undo.
+ui="$XDG_CONFIG_HOME/fcitx5/conf/classicui.conf"
+cp "$ui" before-theme
+xdotool mousemove --window "$id" 530 385 click 1
+sleep .3
+scrot "$PROOF/themes.png"
+xdotool key End Return
+sleep .4
+scrot "$PROOF/personal.png"
+cmp before-theme "$ui"
+xdotool mousemove --window "$id" 451 28 click 1
+sleep .4
+grep -Fxq 'Theme=Ink' "$ui"
+xdotool mousemove --window "$id" 36 28 click 1
+sleep .4
+cmp before-theme "$ui"
 xdotool mousemove --window "$id" 300 78 click 1
 sleep .4
 scrot "$PROOF/typing.png"

@@ -333,7 +333,7 @@ class DeviceControlTests(unittest.TestCase):
         status = controller.audio_status()
 
         self.assertEqual("pactl", status["backend"])
-        self.assertEqual("wpctl", status["control_backend"])
+        self.assertEqual("pactl", status["control_backend"])
         self.assertTrue(status["physical_input_present"])
         self.assertEqual("source", status["default_source"])
 

@@ -178,21 +178,19 @@ class Osd:
             except Exception:                  # noqa: BLE001 - 图标缺失不影响浮层
                 pass
 
-            # 先 realize（不 map）→ 设 OR → 设窗口类型 → present。
-            # X11 只在 map 时读 override_redirect，顺序不能变。
-            self.window.realize()
-            self._xid = self._lookup_xid()
-            if self._xid:
-                if not x11_mod.set_override_redirect(self._xid):
+            # Xlib uses a separate connection. Flush window creation before
+            # setting override-redirect, and keep the existing XID on repeats.
+            if not self.window.get_visible():
+                self.window.realize()
+                self.window.get_display().sync()
+                xid = self._lookup_xid()
+                if not xid or not x11_mod.set_override_redirect(xid):
                     _log("osd: 无法设置 override-redirect，已取消显示。")
                     return False
-                x11_mod.set_window_type(self._xid)
-            else:
-                _log("osd: 缺少 X11 xid，已取消显示。")
-                return False
-
-            self.window.set_visible(True)
-            self._place()
+                self._xid = xid
+                x11_mod.set_window_type(xid)
+                self.window.set_visible(True)
+                self._place()
             GLib.idle_add(self._place_after_layout)
             self._arm_timeout()
             return True

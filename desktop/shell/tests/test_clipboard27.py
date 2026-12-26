@@ -161,16 +161,27 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(self.bar.quick_tiles({"dock": {"quick_tiles":
                          ["/usr/bin/other", [], "display", "display"]}}), ["display"])
         for config in ({}, {"dock": None}, {"dock": {"quick_tiles": []}}):
-            self.assertEqual(len(self.bar.quick_tiles(config)), len(self.bar.QUICK_TILES))
+            self.assertEqual(self.bar.quick_tiles(config), [t[0] for t in self.bar.QUICK_TILES[:6]])
+        self.assertEqual(self.bar.quick_tiles({"dock": {"quick_tiles":
+                         ["clipboard", "display", "network", "display"]}}),
+                         ["clipboard", "display", "network"])
         target = Mock()
         target.choices = {name: Mock() for name in ("display", "clipboard")}
         target.chosen = list(target.choices)
+        target.tile_order = target.chosen[:]
+        target.settings = {}
+        target.size_mode.get_selected.return_value = 4
+        target.size.get_value.return_value = 54
+        target.opacity.get_value.return_value = 88
+        target.edge.get_active.return_value = False
         for option in target.choices.values():
             option.get_active.return_value = False
-        with patch.object(self.bar, "write_dock_option") as save:
+        with patch.object(self.bar, "write_dock_options") as save:
             self.bar.Status._edit_tiles(target, None)
             save.assert_not_called()
             target.choices["clipboard"].get_active.return_value = True
             self.bar.Status._edit_tiles(target, None)
-            save.assert_called_once_with("quick_tiles", ["clipboard"])
-            target._layout_tiles.assert_called_once()
+            options = dict(size_mode="custom", icon_size=54, opacity=88,
+                           quick_tiles=["clipboard"], fullscreen_edge=False)
+            save.assert_called_once_with(options)
+            target.owner.apply_preferences.assert_called_once_with({"dock": options})

@@ -42,6 +42,8 @@ class Hit:
 
 # Title, explanation, extra terms, icon. Page IDs match MingSettings.PAGE_ALIASES.
 PAGES = {
+    "time": ("日期与时间", "自动校时、更改时区和手动设置时间", "时间同步 时区 电脑时间不准 NTP 校准 日期", "preferences-system-time-symbolic"),
+    "levels": ("声音与亮度", "调节音量、内屏背光和外接屏", "亮度 声音 音量 扬声器 静音 外接屏 HDMI", "audio-volume-high-symbolic"),
     "network": ("网络与蓝牙", "查看无线诊断、连接 Wi-Fi 或配对设备",
                 "wifi wlan 无线网 蓝牙 连接网络 上网 断网 没网 热点 网卡 网速 耳机 network bluetooth", "network-wireless-symbolic"),
     "hardware": ("硬件与诊断", "查看驱动、网络修复和打印机", "驱动 网卡 修复 网络故障 打印机 诊断 显卡", "applications-system-symbolic"),
@@ -73,6 +75,8 @@ FLOWS = {
     "summary": ("总结文档", "粘贴选段，预览后再交给 Scallion", "文档摘要 提取要点 总结", "text-x-generic-symbolic"),
 }
 INTENTS = (
+    ("time", r"时间不准|校时|时间同步|同步时间|日期与时间|时区|时钟不对|系统时间"),
+    ("levels", r"音量|亮度|没声音|没有声音|没声了|声音太|静音|屏幕太暗|屏幕太亮|调.*声音"),
     ("network", r"wifi|wlan|无线网|断网|网络|没网|连不上网|网连不上|无法上网|上不了网|不能上网"),
     ("ming-updates", r"更新|升级系统|升级软件"),
     ("ming-media-assist", r"字幕|转写|录音转文字"),

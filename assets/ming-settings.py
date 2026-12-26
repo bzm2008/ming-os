@@ -196,6 +196,12 @@ def save_native_appearance(argument, value):
     else:
         raise ValueError("不支持的外观选项。")
     save_preference(native_config("settings.json"), key, value)
+    if argument == "--theme" and os.access("/usr/local/bin/ming-ime", os.X_OK):
+        try:
+            subprocess.Popen(["/usr/local/bin/ming-ime", "--sync-theme"],
+                             stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
     return native_appearance()
 
 
@@ -329,6 +335,8 @@ def load_device_control():
 
 # 自绘轮廓图标，不依赖可选的桌面主题包。路径统一使用 24 × 24 视图框。
 SETTINGS_GLYPHS = {
+    "clock-symbolic": "M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M12 6V12L16 15",
+    "volume-speaker-symbolic": "M3 9H7L12 5V19L7 15H3ZM16 9Q19 12 16 15M19 6Q25 12 19 18",
     "view-grid-symbolic": "M3 10 12 3 21 10V21H15V14H9V21H3Z",
     "avatar-default-symbolic": "M16 7A4 4 0 1 1 8 7A4 4 0 1 1 16 7M4 21Q4 14 12 14T20 21",
     "security-high-symbolic": "M12 2 21 6V11Q21 18 12 22Q3 18 3 11V6ZM8 12 11 15 16 9",
@@ -345,6 +353,18 @@ SETTINGS_GLYPHS = {
     "go-previous-symbolic": "M15 5 8 12 15 19",
     "go-next-symbolic": "M9 5 16 12 9 19",
 }
+
+
+def native_page_module(name):
+    if name not in ("ming_levels27", "ming_datetime27"):
+        raise ValueError("未知设置模块")
+    path = Path(__file__).resolve().with_name(name + ".py")
+    if not path.is_file():
+        path = Path("/usr/local/lib/ming-os") / (name + ".py")
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def settings_glyph(name, size=20, color="#286458"):
@@ -808,7 +828,7 @@ def time_sync_snapshot():
     status["state"] = legacy_states.get(state, state)
     if status["state"] not in {
             "synced", "waiting_network", "service_inactive",
-            "dbus_unavailable", "failed"}:
+            "dbus_unavailable", "failed", "manual", "unsupported", "checking", "waiting_server"}:
         status["state"] = "failed"
         status.setdefault("error", "校时服务返回了未知状态。")
     return status
@@ -946,8 +966,13 @@ PAGE_ALIASES = {
     "search": "安全",
     "clipboard": "安全",
     "backup": "系统还原",
-    "sound": "高级设置",
-    "audio": "高级设置",
+    "sound": "声音与亮度",
+    "audio": "声音与亮度",
+    "levels": "声音与亮度",
+    "brightness": "声音与亮度",
+    "time": "日期与时间",
+    "datetime": "日期与时间",
+    "ime": "高级设置",
     "account": "Ming 账户",
     "账户": "Ming 账户",
     "network": "网络与蓝牙",
@@ -1139,6 +1164,11 @@ class MingSettings(Adw.ApplicationWindow):
             ("applications-system-symbolic", "硬件与诊断", self.build_hardware),
             ("view-refresh-symbolic", "系统还原", self.build_restore),
         ]
+        if self.native_shell:
+            self.pages.extend([
+                ("volume-speaker-symbolic", "声音与亮度", self.build_levels),
+                ("clock-symbolic", "日期与时间", self.build_time),
+            ])
         for icon, title, builder in self.pages:
             row = Gtk.ListBoxRow()
             row.add_css_class("ming-nav-row")
@@ -1158,6 +1188,8 @@ class MingSettings(Adw.ApplicationWindow):
             self.content_stack.add_named(placeholder, title)
 
         initial_title = PAGE_ALIASES.get(initial_page, initial_page)
+        if not self.native_shell:
+            initial_title = {"声音与亮度":"高级设置","日期与时间":"网络与蓝牙"}.get(initial_title, initial_title)
         initial_index = next(
             (index for index, (_icon, title, _builder) in enumerate(self.pages) if title == initial_title),
             0,
@@ -1227,6 +1259,13 @@ class MingSettings(Adw.ApplicationWindow):
             color: #08674f;
         }
 
+        .ming-settings-window .ming-time-card {
+            background: #dff3eb;
+            color: #16584b; padding: 16px 22px; border-radius: 21px;
+        }
+        .ming-settings-window .ming-time-clock {
+            font-size: 36px; font-weight: 600; font-feature-settings: "tnum";
+        }
         .ming-settings-window row.ming-time-sync-ok {
             background: #DDF5EC;
             color: #123B35;
@@ -1610,12 +1649,14 @@ class MingSettings(Adw.ApplicationWindow):
                 "常用操作": "铭卫 电脑管家 体检 铭察 任务管理器 进程 无响应",
                 "Ming 账户": "账号 登录 退出 密码 云服务 额度 授权 Scallion",
                 "安全": "隐私 剪贴板 剪切板 历史 近期 全局搜索 防火墙 远程 权限",
-                "网络与蓝牙": "无线 wifi wi-fi 有线 蓝牙 时间 校时 手机 互传 铭传",
+                "网络与蓝牙": "无线 wifi wi-fi 有线 蓝牙 手机 互传 铭传",
+                "日期与时间": "时间同步 时间不准 时区 校时 时钟 NTP 自动 时间差 日期 双系统",
+                "声音与亮度": "音量 音频 耳机 静音 亮度 外接屏 显示器 背光 DDC 喇叭",
                 "存储": "空间 磁盘 容量 分区",
-                "外观与指针": "壁纸 背景 主题 字体 深色 触控板 鼠标",
+                "外观与指针": "壁纸 背景 主题 字体 深色 触控板 鼠标 Dock 任务栏 程序坞 大小 透明度",
                 "显示与无障碍": "缩放 屏幕 分辨率",
                 "关怀模式": "读屏 对比度 动效 大字",
-                "高级设置": "桌面轻量模式 老电脑 低内存 动效 省内存 声音 音量 麦克风 音频 输入法 合盖 电源 通知 免打扰 默认应用 启动项 软件源 镜像 兼容 Wine EXE MSI",
+                "高级设置": "桌面轻量模式 老电脑 低内存 动效 省内存 麦克风 铭言 中州韵 拼音 输入法 合盖 电源 通知 免打扰 默认应用 启动项 软件源 镜像 兼容 Wine EXE MSI",
                 "硬件与诊断": "驱动 修复 打印 扫描 反馈",
                 "系统还原": "备份 恢复 迁移 Windows 铭备",
             }.get(title, "")
@@ -1728,7 +1769,7 @@ class MingSettings(Adw.ApplicationWindow):
         return result.get("value", default) if result.get("ok") else default
 
     def backend_get_async(self, key, default, callback):
-        if self.native_shell and key.startswith(("care.", "appearance.")):
+        if self.native_shell and key.startswith(("care.", "appearance.", "dock.")):
             def read():
                 section, name = key.split(".")
                 data = read_preferences(native_config("settings.json"))
@@ -1772,7 +1813,7 @@ class MingSettings(Adw.ApplicationWindow):
             if on_complete:
                 on_complete(success, result)
 
-        if self.native_shell and key.startswith(("care.", "appearance.")):
+        if self.native_shell and key.startswith(("care.", "appearance.", "dock.")):
             def saved(actual, error):
                 done(1 if error else 0, json.dumps({"ok": not error, "value": actual}), error)
             run_task_async(lambda: save_preference(native_config("settings.json"), key, value), saved)
@@ -2113,7 +2154,7 @@ class MingSettings(Adw.ApplicationWindow):
         actions.add(self.button_row("换壁纸", "选择主题、字体大小和内置壁纸。", appearance))
 
         audio = Gtk.Button(label="打开声音")
-        audio.connect("clicked", lambda _button: self.navigate_to_page("高级设置"))
+        audio.connect("clicked", lambda _button: self.navigate_to_page("声音与亮度" if self.native_shell else "高级设置"))
         actions.add(self.button_row("修复声音", "选择输出设备或运行声音播放修复。", audio))
 
         account = Gtk.Button(label="打开账户")
@@ -2729,6 +2770,10 @@ class MingSettings(Adw.ApplicationWindow):
         self.time_sync_retry_btn.connect("clicked", self.on_time_sync_retry)
         self.time_sync_row.add_suffix(self.time_sync_retry_btn)
         time_grp.add(self.time_sync_row)
+        if self.native_shell:
+            settings = Gtk.Button(label="日期与时间", valign=Gtk.Align.CENTER)
+            settings.connect("clicked",lambda _button: self.navigate_to_page("日期与时间"))
+            time_grp.add(self.button_row("时区与自动校时", "查看时间源和最近一次确认。", settings))
         box.append(time_grp)
         if self.native_shell:
             share = Adw.PreferencesGroup(title="局域网")
@@ -2916,6 +2961,13 @@ class MingSettings(Adw.ApplicationWindow):
             network = (status or {}).get("network")
             self.time_sync_row.set_subtitle(
                 "网络连接后会自动重试。" if network != "online" else "网络已连接，正在等待校时服务响应。")
+            self.time_sync_row.add_css_class("ming-time-sync-waiting")
+        elif state in ("manual", "unsupported", "checking", "waiting_server"):
+            labels = {"manual": "手动设置时间", "unsupported": "无可用时间服务",
+                      "checking": "等待校时确认", "waiting_server": "正在查找时间服务器"}
+            self.time_sync_row.set_title(labels[state])
+            self.time_sync_row.set_subtitle("请在日期与时间中检查自动校时开关和时间源。")
+            self.time_sync_retry_btn.set_sensitive(state not in ("manual", "unsupported"))
             self.time_sync_row.add_css_class("ming-time-sync-waiting")
         elif state == "service_inactive":
             self.time_sync_row.set_title("校时服务尚未启动")
@@ -3840,8 +3892,38 @@ class MingSettings(Adw.ApplicationWindow):
         return [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                               "ming-appearance-control.py")] + list(arguments)
 
+    def build_levels(self):
+        sc, box = self.page_scroller()
+        module = native_page_module("ming_levels27")
+        self.level_controls = module.add_level_controls(box)
+        group = Adw.PreferencesGroup(title="设备与修复")
+        route = Gtk.Button(label="选择设备", valign=Gtk.Align.CENTER)
+        route.connect("clicked", lambda _button: self.launch_first_available(
+            [["pavucontrol","-t","3"],["pavucontrol"]], "请在高级设置中选择音频设备。"))
+        group.add(self.button_row("声音输出", "查看扬声器、耳机和其他音频输出。", route))
+        advanced = Gtk.Button(label="高级设置", valign=Gtk.Align.CENTER)
+        advanced.connect("clicked", lambda _: self.navigate_to_page("高级设置"))
+        group.add(self.button_row("通话与诊断", "选择麦克风、测试录音或修复播放。", advanced))
+        box.append(group)
+        return sc
+
+    def build_time(self):
+        sc, box = self.page_scroller()
+        module = native_page_module("ming_datetime27")
+        self.clock_page = module.ClockPage(self, box, time_sync_snapshot, run_task_async,
+                                            run_capture_async, TIME_SYNC_HELPER)
+        return sc
+
     def build_appearance_pointer(self):
         sc, box = self.page_scroller()
+        if self.native_shell:
+            group = Adw.PreferencesGroup(title="悬浮任务栏",
+                description="三段同时生效。手动设置图标大小时，请将显示大小选为自定义。")
+            group.add(self.backend_combo_row("显示大小", "自动根据屏幕空间选择大小。", "dock.size_mode",
+                ["自动", "紧凑", "标准", "大号", "自定义"], ["auto", "compact", "normal", "large", "custom"]))
+            group.add(self.backend_scale_row("自定义图标", "逻辑像素", "dock.icon_size", 32, 96, 2, 38))
+            group.add(self.backend_scale_row("不透明度", "35% 至 100%", "dock.opacity", 35, 100, 1, 94))
+            box.append(group)
         self.appearance_loading = True
         self.appearance_controls = []
         appearance = Adw.PreferencesGroup(
@@ -5060,17 +5142,17 @@ class MingSettings(Adw.ApplicationWindow):
                 row.set_subtitle(error or "Fcitx5 未运行，请点击修复输入法。")
                 return
             engine = status.get("current_engine") or status.get("profile", {}).get("default")
-            label = {"pinyin": "拼音", "rime": "中州韵"}.get(engine, engine or "未知")
+            label = {"pinyin": "拼音", "rime": "中州韵", "keyboard-us": "英文"}.get(engine, engine or "未知")
             rime = status.get("rime", {}).get("available")
             suffix = "，中州韵已就绪" if rime else "，中州韵组件未就绪"
             row.set_title("当前输入法：%s" % label)
-            row.set_subtitle("可用快捷键：Ctrl+Space；也可在此页直接切换%s。" % suffix)
+            row.set_subtitle("默认使用 Ctrl+Space；也可在此页直接切换%s。" % suffix)
 
         run_capture_async([INPUT_CONTROL_PATH, "status", "--json"], timeout=8, on_done=done)
 
     def set_input_method_engine(self, button, engine):
         button.set_sensitive(False)
-        label = {"pinyin": "拼音", "rime": "中州韵"}.get(engine, engine)
+        label = {"pinyin": "拼音", "rime": "中州韵", "keyboard-us": "英文"}.get(engine, engine)
 
         def done(rc, output, error):
             button.set_sensitive(True)
@@ -5085,6 +5167,9 @@ class MingSettings(Adw.ApplicationWindow):
         run_capture_async([INPUT_CONTROL_PATH, "set-engine", engine], timeout=10, on_done=done)
 
     def open_input_method_settings(self, _button):
+        if self.native_shell and os.access("/usr/local/bin/ming-ime", os.X_OK):
+            self.launch_first_available([["/usr/local/bin/ming-ime"]], "无法启动铭言输入法设置。")
+            return
         candidates = (
             "/usr/share/applications/fcitx5-configtool.desktop",
             "/usr/share/applications/fcitx5-config-qt.desktop",
@@ -5253,7 +5338,7 @@ class MingSettings(Adw.ApplicationWindow):
         input_grp.add(self.input_method_status_row)
         pinyin_button = Gtk.Button(label="拼音")
         rime_button = Gtk.Button(label="中州韵（Rime）")
-        config_button = Gtk.Button(label="输入法设置")
+        config_button = Gtk.Button(label="铭言输入法" if self.native_shell else "输入法设置")
         pinyin_button.connect("clicked", self.set_input_method_engine, "pinyin")
         rime_button.connect("clicked", self.set_input_method_engine, "rime")
         config_button.connect("clicked", self.open_input_method_settings)
@@ -5819,7 +5904,7 @@ class MingSettings(Adw.ApplicationWindow):
         input_repair.connect(
             "clicked",
             lambda _b: self.run_helper(
-                ["/usr/local/bin/ming-input-repair", "--current-user", "--json"] if self.native_shell
+                ["/usr/local/bin/ming-ime", "--repair", "--json"] if self.native_shell
                 else self.pkexec_cmd("ming-input-repair", "--user", USER, "--json"),
                 "输入法修复"))
         diag_grp.add(self.button_row("问题诊断包", "把安装器、网络、驱动和启动日志打包到桌面。", bundle))
@@ -5827,7 +5912,8 @@ class MingSettings(Adw.ApplicationWindow):
         if shutil.which("ming-classic-mode"):
             diag_grp.add(self.button_row("经典轻量模式", "关闭模糊和重动画，更适合机械硬盘与老 CPU。", classic))
         diag_grp.add(self.button_row("磁盘健康", "按需读取 SATA、SAS 和 NVMe 磁盘的 SMART 状态，不开启常驻监控。", disk_health))
-        diag_grp.add(self.button_row("修复输入法", "备份旧 .xinputrc，恢复 Fcitx5 拼音/中州韵配置并避免 im-config 冲突。", input_repair))
+        diag_grp.add(self.button_row("修复输入法", "补齐缺失的拼音和中州韵配置，保留个人词库和自定义键位。"
+                                     if self.native_shell else "备份旧 .xinputrc，恢复 Fcitx5 拼音/中州韵配置并避免 im-config 冲突。", input_repair))
         if shutil.which("ming-surface-support"):
             diag_grp.add(self.button_row("Surface 支持", "仅 Surface 设备需要；会添加 linux-surface 第三方源。", surface))
 

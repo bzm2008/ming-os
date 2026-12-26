@@ -1,0 +1,14 @@
+[Unit]
+Description=Recheck network time when the connection becomes usable
+After=NetworkManager.service systemd-timesyncd.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ming-time-sync event
+TimeoutStartSec=25
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/run
+PrivateTmp=yes
+[Install]
+WantedBy=multi-user.target

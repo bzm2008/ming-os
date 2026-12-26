@@ -59,6 +59,9 @@ def check_dock(taskbar):
     assert_hits(taskbar.left_box.get_first_child(), taskbar.left, plan.start, plan.left)
     if plan.overview:
         assert_hits(taskbar.left_box.get_last_child(), taskbar.left, plan.overview, plan.left)
+        overview = taskbar.left_box.get_last_child().get_child()
+        assert max(overview.get_width(), overview.get_height()) <= 21
+        assert taskbar.status.bell.get_child().get_width() <= 19
     assert_hits(taskbar.status.clock_button, taskbar.status.window, plan.control, plan.right)
     for index, widget in enumerate(taskbar._buttons):
         assert_hits(widget, taskbar.window, plan.center(index, taskbar.separator_before), plan.middle)

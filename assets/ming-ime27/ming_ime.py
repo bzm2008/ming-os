@@ -219,6 +219,45 @@ class Settings:
             return self.apply({"theme": "system"})
         return []
 
+    def personal_themes(self):
+        """Discover local theme IDs. Never load user CSS, images or executable code."""
+        result = {}
+        directory = self.data / "themes"
+        try:
+            paths = sorted(directory.iterdir(), key=lambda p: p.name.casefold())
+        except OSError:
+            return result
+        for folder in paths:
+            name = folder.name
+            if (name in ("system", "custom", LIGHT, DARK) or
+                    not re.fullmatch(r"[\w-][\w. -]{0,95}", name) or name != name.strip()):
+                continue
+            path = folder / "theme.conf"
+            try:
+                if (folder.is_symlink() or path.is_symlink() or not path.is_file()
+                        or path.stat().st_size > 256 * 1024):
+                    continue
+                conf = values(read(path))
+            except (OSError, UnicodeError):
+                continue
+            if not any(section.startswith("InputPanel") for section, _ in conf):
+                continue
+            label = conf.get(("Metadata", "Name[zh_CN]")) or conf.get(("Metadata", "Name")) or name
+            if not label.isprintable() or len(label) > 36:
+                label = name
+
+            def color(section, key, default):
+                value = conf.get((section, key), "")
+                return value if re.fullmatch(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", value) else default
+
+            result[name] = (label, (
+                color("InputPanel/Background", "Color", "#f8fcfa"),
+                color("InputPanel", "NormalColor", "#183834"),
+                color("InputPanel/Highlight", "Color", "#007761"),
+                color("InputPanel", "HighlightCandidateColor", "#ffffff"),
+            ))
+        return result
+
     def migrate(self):
         changed = []
         legacy = {UI: LEGACY_UI, "config": "[Behavior]\nDefaultPageSize=7\n"}
@@ -272,7 +311,7 @@ class Settings:
         result.update({name: py.get(("Fuzzy", name)) == "True" for name in FUZZY})
         return result
 
-    def apply(self, changes):
+    def apply(self, changes, journal=None):
         """Only touch controls explicitly edited in the window."""
         updates = {}
 
@@ -281,13 +320,16 @@ class Settings:
 
         if "theme" in changes:
             theme = changes["theme"]
-            if theme not in (LIGHT, DARK, "system"):
-                raise ValueError("请选择铭言主题。")
+            if theme not in (LIGHT, DARK, "system") and theme not in self.personal_themes():
+                raise ValueError("主题不可用，请重新打开铭言并选择已安装的主题。")
             # Native Ming stores explicit overrides in settings.json. When auto,
             # let Fcitx track the desktop portal without another resident process.
             native = self.native_theme() if theme == "system" else "system"
-            put(UI, "Theme", DARK if theme == DARK or native == "dark" else LIGHT)
-            put(UI, "DarkTheme", LIGHT if native == "light" else DARK)
+            if theme == "system":
+                put(UI, "Theme", DARK if native == "dark" else LIGHT)
+                put(UI, "DarkTheme", LIGHT if native == "light" else DARK)
+            else:
+                put(UI, "Theme", theme)
             put(UI, "UseDarkTheme", theme == "system")
         if "size" in changes:
             size = int(changes["size"])
@@ -322,26 +364,58 @@ class Settings:
             if key in changes:
                 put(file, field, bool(changes[key]), section)
 
-        pending = {}
+        pending, before = {}, {}
         for name, edits in updates.items():
             path = self.path(name)
-            old = read(path)
+            before[name] = path.read_bytes() if path.exists() else None
+            old = (before[name] or b"").decode()
             new = patch(old, edits)
             if old != new:
                 pending[name] = new
-        if "count" in changes and self.managed_rime():
-            updated = rime_patch(count)
-            if read(self.path(RIME)) != updated:
-                pending[RIME] = updated
+        if "count" in changes:
+            before[RIME] = self.managed_patch()
+            if before[RIME] and before[RIME] != rime_patch(count).encode():
+                pending[RIME] = rime_patch(count)
         if any(self.path(name).is_symlink() for name in pending):
             raise ValueError("配置使用了符号链接，已保留原文件。请使用高级设置修改。")
-        for name, content in pending.items():
-            atomic(self.path(name), content)
+        completed = {}
+        try:
+            for name, content in pending.items():
+                path = self.path(name)
+                if before[name] is not None and path.read_bytes() != before[name]:
+                    raise ValueError("配置已在其他地方修改，请重新打开铭言。")
+                atomic(path, content, new=before[name] is None)
+                completed[name] = (before[name], content.encode())
+        except (OSError, ValueError):
+            self.undo(completed)
+            raise
+        if journal is not None:
+            journal.update(completed)
         return list(pending)
 
-    def managed_rime(self):
+    def undo(self, journal):
+        """One in-memory undo step. Never roll back external edits or personal data."""
+        for name, (_, applied) in journal.items():
+            path = self.path(name)
+            if (name not in (UI, PINYIN, PUNCT, "config", RIME) or path.is_symlink()
+                    or not path.is_file() or path.read_bytes() != applied):
+                raise ValueError("配置已在其他地方修改，已保留当前设置。")
+        for name, (previous, _) in journal.items():
+            if previous is None:
+                self.path(name).unlink()
+            else:
+                atomic(self.path(name), previous)
+        return list(journal)
+
+    def managed_patch(self):
         path = self.path(RIME)
-        return not path.is_symlink() and read(path) in [rime_patch(i) for i in range(3, 11)]
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 256:
+            return None
+        data = path.read_bytes()
+        return data if data in (rime_patch(i).encode() for i in range(3, 11)) else None
+
+    def managed_rime(self):
+        return self.managed_patch() is not None
 
     def private(self):
         global_config = values(read(self.path("config")))

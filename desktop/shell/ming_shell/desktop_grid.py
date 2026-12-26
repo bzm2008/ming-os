@@ -17,9 +17,9 @@ MAX_ITEMS = 4096
 TILE_WIDTH, TILE_HEIGHT = 100, 86
 
 
-def positions(width, height):
+def positions(width, height, reserve=87):
     """Keep the clock, taskbar and page controls clear at every resolution."""
-    rows = range(32, height - 156 - TILE_HEIGHT + 1, 110 if height >= 620 else 94)
+    rows = range(32, height - reserve - 69 - TILE_HEIGHT + 1, 110 if height >= 620 else 94)
     return [(x, y) for x in range(24, width - TILE_WIDTH + 1, 112) for y in rows
             if width < 580 or x + TILE_WIDTH < width - 295 or y >= 218] or [(0, 0)]
 

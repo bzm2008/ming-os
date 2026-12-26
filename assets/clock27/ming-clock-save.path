@@ -1,0 +1,6 @@
+[Unit]
+Description=Notice a confirmed timesyncd synchronisation
+[Path]
+PathChanged=/run/systemd/timesync/synchronized
+[Install]
+WantedBy=paths.target

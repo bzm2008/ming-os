@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<policyconfig><vendor>Ming OS</vendor>
+  <action id="os.ming.clock.configure">
+    <description>Manage date, time, and time zone</description>
+    <description xml:lang="zh_CN">更改日期、时间或时区</description>
+    <message>Authenticate to change time settings</message>
+    <message xml:lang="zh_CN">请确认允许设置中心更改时间设置</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active></defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/ming-time-sync</annotate>
+  </action>
+</policyconfig>

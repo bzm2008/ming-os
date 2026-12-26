@@ -150,7 +150,7 @@ def gtk_controls(root, runner):
 @contextmanager
 def null_pair():
     def pactl(*args):
-        return subprocess.check_output(["pactl", *args], text=True, timeout=8).strip()
+        return subprocess.check_output(["pactl", *args], universal_newlines=True, timeout=8).strip()
 
     old = pactl("get-default-sink")
     names = [f"ming27_lab_{os.getpid()}_{i}" for i in (1, 2)]

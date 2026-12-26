@@ -32,6 +32,11 @@ class Geometry(unittest.TestCase):
         self.assertEqual(neighbor(cells, visible, 2, (1, 0)), 7)
         self.assertEqual(neighbor(cells, visible, 7, (1, 0)), 7)
 
+    def test_custom_dock_leaves_a_clear_row_for_page_controls(self):
+        for reserve in (56, 64, 76, 84, 136):
+            for x, y in positions(1024, 768, reserve=reserve):
+                self.assertLessEqual(y + TILE_HEIGHT, 768 - reserve - 69)
+
     def test_selection_in_both_directions(self):
         cells = positions(1024, 768)
         for first, last in (((148, 465), (8, 132)), ((8, 132), (148, 465))):

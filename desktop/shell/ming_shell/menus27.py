@@ -116,6 +116,9 @@ def bind_dismiss(window, panel, dismiss, composing=lambda: False):
 
     def key(_keys, code, _keycode, _mods):
         if code == Gdk.KEY_Escape and not composing():
+            focus = window.get_focus()
+            if focus and focus.get_ancestor(Gtk.Popover):
+                return False
             dismiss()
             return True
         return False
@@ -194,6 +197,22 @@ class StartMenu(launcher.Launcher):
         self.all_recent = False
         self.documents = []
         self.preedit = self.confirming = False
+        self._catalog = []
+        self._rescan_after = 0
+        self._monitors = []
+        if self._entries_provider is None:
+            for folder in launcher_model.applications_dirs():
+                try:
+                    monitor = Gio.File.new_for_path(folder).monitor_directory(
+                        Gio.FileMonitorFlags.WATCH_MOVES, None)
+                    monitor.connect("changed", self._catalog_changed)
+                    self._monitors.append(monitor)
+                except GLib.Error:
+                    # 目录尚未创建或不支持监视时，下一次打开仍会定期重取。
+                    pass
+
+    def _catalog_changed(self, *_):
+        self._rescan_after = 0
 
     def _apply_tokens(self):
         # 和三段栏共用 art27/shell.css。
@@ -313,8 +332,17 @@ class StartMenu(launcher.Launcher):
         self.confirming = self.preedit and code in (Gdk.KEY_Return, Gdk.KEY_KP_Enter)
         if self.preedit:
             return False
+        if code == Gdk.KEY_Menu or (code == Gdk.KEY_F10 and modifiers & Gdk.ModifierType.SHIFT_MASK):
+            app = self.selected_app
+            if app and not app.app_id.startswith("settings:"):
+                self._row_menu(self._rows[self._selected], app, self._selected)
+                return True
         if code == Gdk.KEY_d and modifiers & Gdk.ModifierType.CONTROL_MASK and self.selected_app:
             return self._pin(self.selected_app.app_id)
+        if code in (Gdk.KEY_Up, Gdk.KEY_Down) and self.search_entry.get_text():
+            # 有查询时左右键留给插入点，上下键依次遍历结果，避免跳过同排应用。
+            self._select(self._selected + (1 if code == Gdk.KEY_Down else -1))
+            return True
         if code in (Gdk.KEY_Up, Gdk.KEY_Down) or (
                 code in (Gdk.KEY_Home, Gdk.KEY_End) and not self.search_entry.get_text()):
             return self._on_key_pressed(keys, code, keycode, modifiers)
@@ -363,11 +391,20 @@ class StartMenu(launcher.Launcher):
             # 最近文件数据库损坏或 GTK 构建未提供该接口时仍应能启动应用。
             self.documents = []
         self._fit()
-        result = super().refresh_apps()
-        grid = getattr(self.owner.desktop, "grid", None)
-        if grid:
-            grid.update_catalog(self._entries)
-        return result
+        # 登录预扫和连续开关复用同一份目录。安装、删除、改名后下次打开即刷新。
+        if self._entries_provider is not None or time.monotonic() >= self._rescan_after:
+            try:
+                entries = list(self._provider()())
+                apps = launcher_model.build_apps(entries)
+            except (OSError, ValueError, TypeError):
+                return self._catalog
+            self._entries = entries
+            self._catalog = [app for app in apps if app.can_launch]
+            self._rescan_after = time.monotonic() + (60 if self._monitors else 5)
+            grid = getattr(self.owner.desktop, "grid", None)
+            if grid:
+                grid.update_catalog(entries)
+        return self._catalog
 
     def _pin(self, key):
         grid = getattr(self.owner.desktop, "grid", None)
@@ -379,9 +416,8 @@ class StartMenu(launcher.Launcher):
 
     def _render(self):
         # 每次从完整快照检索，避免退格时无法恢复之前被过滤掉的应用。
-        apps = launcher_model.build_apps(self._entries, query=self._query)
-        self._apps = [app for app in apps if app.can_launch]
         query = self._query.strip()
+        self._apps = launcher_model.filter_apps(self._catalog, query) if query else list(self._catalog)
         route = settings_result(self.owner.apps.get("settings"), query) if query else None
         if route:
             self._apps.insert(0, route)
@@ -535,6 +571,9 @@ class StartMenu(launcher.Launcher):
         return super()._unpresent_window()
 
     def stop(self):
+        for monitor in getattr(self, "_monitors", ()):
+            monitor.cancel()
+        self._monitors = []
         if self.window:
             self._unpresent_window()
             self.window.destroy()

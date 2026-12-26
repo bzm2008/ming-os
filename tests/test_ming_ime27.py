@@ -204,3 +204,58 @@ def test_rime_upgrade_does_not_add_patches_to_existing_user_data(settings):
     assert not settings.path(ime.RIME).exists()
     settings.apply({"count": 7})
     assert not settings.path(ime.RIME).exists()
+
+
+def test_personal_themes_are_local_validated_and_reversible(settings):
+    settings.migrate()
+    folder = settings.data / "themes"
+    conf = ("[Metadata]\nName=Ink\nName[zh_CN]=墨蓝\n"
+            "[InputPanel]\nNormalColor=#231456\nHighlightCandidateColor=not-a-color\n"
+            "[InputPanel/Background]\nColor=#e7e9ec\n"
+            "[InputPanel/Highlight]\nColor=#5745d4ff\n")
+    ime.atomic(folder / "Ink/theme.conf", conf)
+    ime.atomic(folder / "bad\nName/theme.conf", conf)
+    ime.atomic(folder / "empty/theme.conf", "# incomplete")
+    (folder / "link").symlink_to(folder / "Ink", target_is_directory=True)
+    assert settings.personal_themes() == {"Ink": ("墨蓝", ("#e7e9ec", "#231456", "#5745d4ff", "#ffffff"))}
+    before = settings.path(ime.UI).read_bytes()
+    journal = {}
+    settings.apply({"theme": "Ink", "paired": True}, journal)
+    assert settings.options()["theme"] == "Ink"
+    assert settings.sync_theme() == []
+    assert settings.options()["paired"]
+    assert set(settings.undo(journal)) == {ime.UI, ime.PUNCT}
+    assert settings.path(ime.UI).read_bytes() == before
+    assert not settings.path(ime.PUNCT).exists()
+    assert (folder / "Ink/theme.conf").read_text() == conf
+    with pytest.raises(ValueError):
+        settings.apply({"theme": "../../Ink"})
+
+
+def test_undo_refuses_to_erase_intervening_changes(settings):
+    settings.migrate()
+    journal = {}
+    settings.apply({"theme": ime.DARK, "count": 7}, journal)
+    path = settings.path(ime.UI)
+    ime.atomic(path, "# user comment\n" + ime.read(path))
+    with pytest.raises(ValueError):
+        settings.undo(journal)
+    assert ime.read(path).startswith("# user comment")
+    assert settings.options()["count"] == "7"
+
+
+def test_file_write_failure_rolls_back_partial_settings(settings):
+    settings.migrate()
+    original = settings.options()
+    write = ime.atomic
+
+    def fail_second(path, *args, **kwargs):
+        if path == settings.path(ime.PINYIN):
+            raise PermissionError()
+        return write(path, *args, **kwargs)
+
+    with patch.object(ime, "atomic", side_effect=fail_second):
+        with pytest.raises(PermissionError):
+            settings.apply({"theme": ime.DARK, "count": 9})
+    assert settings.options() == original
+    assert "DefaultPageSize=5" in ime.read(settings.path("config"))

@@ -1,0 +1,11 @@
+[Unit]
+Description=Remember the last verified clock synchronisation
+ConditionPathExists=/run/systemd/timesync/synchronized
+[Service]
+Type=oneshot
+StateDirectory=ming-time27
+ExecStart=/usr/local/sbin/ming-time-sync record
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes

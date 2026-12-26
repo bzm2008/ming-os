@@ -141,7 +141,6 @@ class DesktopGrid:
     def _strip(self):
         strip = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER, valign=Gtk.Align.END)
         strip.add_css_class("desk-strip")
-        strip.set_margin_bottom(104)
         self.stage.add_overlay(strip)
         return strip
 
@@ -193,8 +192,10 @@ class DesktopGrid:
         self.attach_drag(item, key, "member" if child else "desktop")
         return item
 
-    def resize(self, width, height):
-        self.cells = model.positions(width, height)
+    def resize(self, width, height, reserve=87):
+        for strip in (self.pager, self.toast):
+            strip.set_margin_bottom(reserve + 17)
+        self.cells = model.positions(width, height, reserve)
         self.capacity = len(self.cells)
         self.render()
         if self.layout.read_only:

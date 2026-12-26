@@ -63,6 +63,14 @@ def run_window(settings):
             self.add_css_class("ming-ime")
             self.base = settings.options()
             self.edits = {}
+            self.journal = {}
+            self.setters = {}
+            self.themes = settings.personal_themes()
+            self.colors = Gtk.CssProvider()
+            Gtk.StyleContext.add_provider_for_display(self.get_display(), self.colors,
+                                                      Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+            self.connect("unrealize", lambda *_: Gtk.StyleContext.remove_provider_for_display(
+                self.get_display(), self.colors))
             self.stack = Gtk.Stack(vexpand=True)
             self.overlay = Adw.ToastOverlay()
             self.set_content(self.overlay)
@@ -73,6 +81,9 @@ def run_window(settings):
             self.save = Gtk.Button(label="应用", sensitive=False, css_classes=["suggested-action"])
             self.save.connect("clicked", lambda *_: self.apply())
             bar.pack_end(self.save)
+            self.undo_button = Gtk.Button(label="撤销", sensitive=False)
+            self.undo_button.connect("clicked", lambda *_: self.guarded(self.undo))
+            bar.pack_start(self.undo_button)
             body.append(bar)
             switcher = Gtk.StackSwitcher(stack=self.stack, halign=Gtk.Align.CENTER, margin_top=10)
             body.append(switcher)
@@ -91,7 +102,9 @@ def run_window(settings):
             for name, label in [("pinyin", "拼音"), ("rime", "中州韵")]:
                 self.button(self.status, label, lambda engine=name: self.select(engine))
             group.add(self.status)
-            self.choice(group, "配色", "theme", ["system", LIGHT, DARK], ["跟随系统", "青瓷 · 浅色", "夜色 · 深色"])
+            names = ["跟随系统", "青瓷 · 浅色", "夜色 · 深色"]
+            names.extend("个人 · " + label for label, _ in self.themes.values())
+            self.choice(group, "配色", "theme", ["system", LIGHT, DARK, *self.themes], names)
             self.choice(group, "候选字号", "size", list(map(str, range(9, 25))))
             self.choice(group, "每页候选", "count", list(map(str, range(3, 11))),
                         note="" if settings.managed_rime() else "仅调整拼音。中州韵沿用你的自定义方案。")
@@ -190,6 +203,7 @@ def run_window(settings):
         def toggle(self, group, title, key, note=""):
             row = Adw.ActionRow(title=title, subtitle=note)
             switch = Gtk.Switch(active=self.base[key], valign=Gtk.Align.CENTER)
+            self.setters[key] = switch.set_active
             row.add_suffix(switch)
             row.set_activatable_widget(switch)
             switch.connect("notify::active", lambda *_: self.changed(key, switch.get_active()))
@@ -201,6 +215,7 @@ def run_window(settings):
                 choices.append(self.base[key])
                 labels.append("当前自定义值")
             row = Adw.ComboRow(title=title, subtitle=note, model=Gtk.StringList.new(labels))
+            self.setters[key] = lambda value: row.set_selected(choices.index(value))
             row.set_selected(choices.index(self.base[key]))
             row.connect("notify::selected", lambda *_: self.changed(key, choices[row.get_selected()]))
             group.add(row)
@@ -210,18 +225,50 @@ def run_window(settings):
                 self.edits.pop(key, None)
             else:
                 self.edits[key] = value
-            self.save.set_sensitive(bool(self.edits))
+            self.update_buttons()
             self.render()
+
+        def update_buttons(self):
+            self.save.set_sensitive(bool(self.edits))
+            self.undo_button.set_sensitive(bool(self.edits or self.journal))
+            self.undo_button.set_tooltip_text("放弃未应用的修改" if self.edits else "撤销上次应用")
+
+        def undo(self):
+            if self.edits:
+                keys = list(self.edits)
+                message = "已放弃未应用的修改。"
+            elif self.journal:
+                applied = reload_settings(settings.undo(self.journal))
+                self.journal.clear()
+                keys = list(self.previous)
+                self.base.update(self.previous)
+                message = "已撤销上次应用。" if applied else "已还原，重新登录后生效。"
+            else:
+                return
+            for key in keys:
+                self.setters[key](self.base[key])
+            self.edits.clear()
+            self.update_buttons()
+            self.render()
+            self.toast(message)
 
         def render(self):
             state = {**self.base, **self.edits}
             dark = state["theme"] == DARK or (state["theme"] == "system" and self.style.get_dark())
-            self.preview.set_css_classes(["preview", "night"] if dark else ["preview"])
+            personal = self.themes.get(state["theme"])
+            if personal:
+                bg, fg, accent, selected = personal[1]
+                css = (f".ming-ime .preview.personal {{background: {bg}; color: {fg};}}"
+                       f".ming-ime .preview.personal .chosen {{background: {accent}; color: {selected};}}")
+                self.colors.load_from_data(css.encode())
+                self.preview.set_css_classes(["preview", "personal"])
+            else:
+                self.preview.set_css_classes(["preview", "night"] if dark else ["preview"])
             while self.preview.get_first_child():
                 self.preview.remove(self.preview.get_first_child())
             head = Gtk.Box()
             head.append(Gtk.Label(label="wang luo", xalign=0, hexpand=True, css_classes=["keys"]))
-            head.append(Gtk.Label(label="排版预览  ·  拼音", css_classes=["keys"]))
+            head.append(Gtk.Label(label="个人配色示意" if personal else "排版预览  ·  拼音", css_classes=["keys"]))
             self.preview.append(head)
             viewport = Gtk.ScrolledWindow(max_content_height=204, propagate_natural_height=True)
             line = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if state["vertical"] else Gtk.Orientation.HORIZONTAL)
@@ -266,10 +313,13 @@ def run_window(settings):
 
         def apply(self):
             def save():
-                applied = reload_settings(settings.apply(self.edits))
+                journal = {}
+                applied = reload_settings(settings.apply(self.edits, journal))
+                self.journal = journal
+                self.previous = {key: self.base[key] for key in self.edits}
                 self.base.update(self.edits)
                 self.edits.clear()
-                self.save.set_sensitive(False)
+                self.update_buttons()
                 self.toast("设置已应用。" if applied else "设置已保存，重新登录后生效。")
             self.guarded(save)
 

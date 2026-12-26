@@ -90,16 +90,21 @@ class Status(panel.TopBar):
         self.window.remove_css_class("ming-topbar")
         self.window.set_title("Ming 状态")
         self.row = glass(self.window, 0)
-        self.signals = Gtk.Box(homogeneous=True, hexpand=True)
+        self.signals = Gtk.Box(hexpand=True)
         self.row.set_halign(Gtk.Align.FILL)
         self.row.append(self.signals)
         self._build_network(self.signals)
         self._build_volume(self.signals)
         self._build_battery(self.signals)
+        for image, glyph in ((self._network_image, "wifi"), (self._volume_image, "volume-2")):
+            image.set_from_file(str(ART / (glyph + ".svg")))
+            image.set_opacity(.45)
+        for slot in (self._network_button, self._volume_button, self._battery_button):
+            slot.set_hexpand(True)
         self._build_updates()
         self.divider = separator()
         self.row.append(self.divider)
-        clocks = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        clocks = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
         self._clock_label = Gtk.Label()
         self._clock_label.add_css_class("clock")
         self._clock_label.set_max_width_chars(8)
@@ -117,6 +122,7 @@ class Status(panel.TopBar):
         self.clipboard_panel = None
         self._build_center()
         self.configure()
+        self._refresh_clock()
 
     @staticmethod
     def _popover_for(anchor):
@@ -152,6 +158,11 @@ class Status(panel.TopBar):
         self._network_button.set_visible(not (plan.minimal and badge))
         self.update_icon.set_pixel_size(16 if plan.compact else 19)
         self.bell.set_visible(not plan.minimal)
+        self.extras.set_visible(plan.minimal)
+        anchor = self.clock_button if plan.minimal else self.bell
+        if self.history.get_parent() is not anchor:
+            self.history.unparent()
+            self.history.set_parent(anchor)
         self.divider.set_visible(not plan.minimal)
         self._date_label.set_visible(not plan.compact)
         self._volume_button.set_visible(not plan.minimal)
@@ -270,6 +281,17 @@ class Status(panel.TopBar):
         header.append(self.power_button)
         content.append(header)
 
+        # 超窄逻辑屏（例如小屏 200%）从控制中心保留被折叠的三项操作。
+        self.extras = Gtk.Box(homogeneous=True)
+        for label, callback in (
+                ("全局搜索", getattr(self.owner.application, "open_search",
+                                   self.owner.application.apply_show_launcher)),
+                ("多任务", self.owner.toggle_overview), ("通知", self.open_history)):
+            action = Gtk.Button(label=label)
+            action.connect("clicked", self._open_extra, callback)
+            self.extras.append(action)
+        content.append(self.extras)
+
         self.tiles, self.tile_labels, self.tile_icons = {}, {}, {}
         self.tile_grid = Gtk.Grid(column_spacing=10, row_spacing=10, column_homogeneous=True)
         self.chosen = quick_tiles(self.settings)
@@ -332,7 +354,8 @@ class Status(panel.TopBar):
                 row.append(self.mute)
             else:
                 symbol = icon(glyph, 20)
-                symbol.set_size_request(36, -1)
+                symbol.set_margin_start(8)
+                symbol.set_margin_end(8)
                 row.append(symbol)
             scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
             scale.set_hexpand(True)
@@ -375,7 +398,7 @@ class Status(panel.TopBar):
     def _build_preferences(self):
         row = Gtk.Box(spacing=8)
         row.append(text("任务栏大小", "section", xalign=0, hexpand=True))
-        self.size_mode = Gtk.DropDown.new_from_strings(["智能", "紧凑", "常规", "大号", "自定义"])
+        self.size_mode = Gtk.DropDown.new_from_strings(["自动", "紧凑", "标准", "大号", "自定义"])
         row.append(self.size_mode)
         self.editor.append(row)
 
@@ -400,6 +423,10 @@ class Status(panel.TopBar):
         self.edge = Gtk.CheckButton(label="全屏时从底边唤出任务栏")
         self.edge.set_tooltip_text("关闭后仍可按 Super + H 临时显示任务栏")
         self.editor.append(self.edge)
+
+    def _open_extra(self, _button, callback):
+        self.center.popdown()
+        callback()
 
     def _size_changed(self, *_):
         self.size.get_parent().set_visible(
@@ -490,6 +517,8 @@ class Status(panel.TopBar):
     def _apply_reading(self, name, result):
         if self.stopped or name in self.pending or name in self.writing:
             return
+        # 已提交的按键读回优先于开面板时仍在途的旧探测。
+        self.probes.pop(name, None)
         self.readings[name] = result
         number = 0 if result.get("muted") else result.get("level")
         if not result.get("target"):
@@ -810,6 +839,8 @@ class Status(panel.TopBar):
 
     def _apply_view(self, widget, image, label, view):
         result = super()._apply_view(widget, image, None, view)
+        if image is not None:
+            image.set_opacity(1)
         if view.slot == "network":
             self.tile_labels["network"].set_text(view.text)
             self._mark_tile("network", view.icon == "net-wired" or view.icon.startswith("net-wireless"))
@@ -913,7 +944,7 @@ class Taskbar(dock.Dock):
         if self.night:
             css += (ART / "night.css").read_text()
         if self.reduced:
-            css += "\n.ming27 button, .ming27 button image { transition: none; }"
+            css += "\n.ming27 button, .ming27 .glass button image { transition: none; }"
         return tokens.attach_window_css(
             "ming27", Gtk, Gdk, Gtk.CssProvider(), css,
             priority=Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)[0]
@@ -1120,8 +1151,8 @@ class Taskbar(dock.Dock):
 
     def _check_screen(self):
         monitor = dock.monitor_geometry()
-        scale = self.window.get_scale_factor() if hasattr(self, "_scale") else 1
-        if monitor != self.monitor or scale != getattr(self, "_scale", 1):
+        scale = self.window.get_scale_factor()
+        if monitor != self.monitor or scale != self._scale:
             self.monitor = monitor
             self._scale = scale
             self._reflow()

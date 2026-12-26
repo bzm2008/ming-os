@@ -696,6 +696,22 @@ class ShowDesktopCapabilityTest(unittest.TestCase):
         app._state.wm_showing_desktop = False
         self.assertFalse(app.apply_show_desktop())
 
+    def test_media_keys_reuse_readback_only_in_an_open_center(self):
+        app = self.app_gtk.ShellApplication()
+        app._dock, app._osd = Mock(), Mock()
+        status = app._dock.status
+        status.center.get_visible.return_value = False
+        result = dict(ok=True, level=62, label="内屏", target="display", muted=False)
+        app._show_control("brightness", result)
+        status._apply_reading.assert_not_called()
+        status.center.get_visible.return_value = True
+        app._show_control("brightness", result)
+        status._apply_reading.assert_called_once_with("brightness", result)
+        app._osd.show.assert_called_with("brightness", 62, device="内屏")
+        app._dock = None
+        app._show_control("volume", dict(result, label="耳机", target="headset"))
+        app._osd.show.assert_called_with("volume", 62, device="耳机")
+
     def test_apply_show_desktop_sends_explicit_target_state(self):
         """切换 = 读当前状态 → 发**显式**目标值（0/1，不是取反）。"""
         app = self.app_gtk.ShellApplication()

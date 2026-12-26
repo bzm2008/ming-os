@@ -631,7 +631,7 @@ class DeviceController:
                 and input_muted is False and output_muted is False)
             return self._audio_status_result(
                 available=True, state=state, backend="pactl", value=value,
-                control_backend="wpctl" if wpctl_status is not None else "pactl",
+                control_backend="pactl",
                 server_available=True, playback_ready=playback_ready,
                 default_sink=default_sink, default_sink_present=True,
                 playback_profile_valid=playback_profile_valid,

@@ -15,12 +15,51 @@ from ming_shell import dock_model, layout27, shell_model
 
 class LayoutTests(unittest.TestCase):
     def test_reference(self):
-        plan = layout27.layout((0, 0, 1440, 900), 9)
-        self.assertEqual(plan.left, (22, 813, 179, 68))
-        self.assertEqual(plan.middle, (433, 813, 573, 68))
-        self.assertEqual(plan.right, (1131, 813, 287, 68))
-        self.assertEqual(plan.strut(), [0, 0, 0, 87] + [0] * 6 + [22, 1417])
-        self.assertEqual(plan.strut(2), [0, 0, 0, 174] + [0] * 6 + [44, 2835])
+        plan = layout27.layout((0, 0, 1280, 800), 10)
+        self.assertEqual(plan.left, (20, 724, 160, 60))
+        self.assertEqual(plan.middle, (377, 724, 526, 60))
+        self.assertEqual(plan.right, (1008, 724, 252, 60))
+        self.assertEqual(plan.strut(), [0, 0, 0, 76] + [0] * 6 + [20, 1259])
+        self.assertEqual(plan.strut(2), [0, 0, 0, 152] + [0] * 6 + [40, 2519])
+        self.assertEqual((plan.icon, plan.gap, plan.inset), (38, 12, 16))
+        self.assertEqual((plan.start, plan.overview), ((50, 754), (150, 754)))
+        self.assertEqual((plan.control, plan.power), ((1185, 754), (492, 679)))
+        self.assertEqual([plan.center(i) for i in (0, 4, 6, 8)],
+                         [(409, 754), (609, 754), (709, 754), (821, 754)])
+        with self.assertRaises(IndexError):
+            plan.center(10)
+
+    def test_smart_custom_and_touch_sizes(self):
+        monitor = (125, 25, 1024, 768)
+        small = layout27.layout(monitor, 10)
+        self.assertEqual((small.left[3], small.icon, small.inset), (52, 32, 12))
+        big = layout27.layout(monitor, 10, dict(size_mode="large"))
+        self.assertEqual((big.left[3], big.icon, big.hit), (68, 44, 48))
+        self.assertEqual(big.middle_y, 25 + 768 - 16 - 34)
+        self.assertEqual(layout27.layout(monitor, 10, {"icon_size": 60}).icon, 60)
+        self.assertEqual(layout27.preferences({"size_mode": [], "icon_size": True, "opacity": []}),
+                         dict(size_mode="auto", icon_size=38, opacity=94))
+        self.assertEqual(layout27.preferences({"icon_size": 200, "opacity": -5}),
+                         dict(size_mode="custom", icon_size=96, opacity=35))
+
+    def test_mixed_monitors_scaling_and_popover_edges(self):
+        for width, height in ((1024, 768), (1280, 800), (1366, 768), (1920, 1080), (3840, 2160)):
+            for factor in (1, 1.25, 1.5, 2):
+                monitor = (240, 12, int(width / factor), int(height / factor))
+                for mode in layout27.SIZE_MODES:
+                    plan = layout27.layout(monitor, 100, dict(size_mode=mode, icon_size=96))
+                    self.assertLess(plan.left[0] + plan.left[2], plan.middle[0])
+                    self.assertLess(plan.middle[0] + plan.middle[2], plan.right[0])
+                    self.assertEqual(plan.middle[1] + plan.reserve, monitor[1] + monitor[3])
+                    for index in range(plan.capacity):
+                        x, y = plan.center(index)
+                        self.assertLessEqual(plan.middle[0], x - plan.hit // 2)
+                        self.assertLessEqual(x + plan.hit // 2, plan.middle[0] + plan.middle[2])
+                    for anchor in (32, plan.right[2] - 18):
+                        shift = plan.popup_offset(anchor, plan.center_width)
+                        x = plan.right[0] + anchor + shift - plan.center_width / 2
+                        self.assertGreaterEqual(x, monitor[0] + 16)
+                        self.assertLessEqual(x + plan.center_width, monitor[0] + monitor[2] - 16)
 
     def test_no_overlap(self):
         for width in (320, 480, 640, 719, 720, 800, 1024, 1159, 1160, 1280, 1920):
@@ -63,6 +102,8 @@ class LayoutTests(unittest.TestCase):
                                   notifications=mock.Mock(), apply_set_dock_visible=apply)
             target = bar.Taskbar.__new__(bar.Taskbar)
             target.application, target.monitor = app, (0, 0, 1024, 768)
+            target.window = mock.Mock()
+            target._scale = target.window.get_scale_factor.return_value = 1
             target._display = target._lib = 1
             target._read_active = lambda: 42
             target.reveal = bar.Reveal()

@@ -11,19 +11,23 @@ sys.path.insert(0, _HERE)
 sys.path.insert(0, os.path.dirname(_HERE))
 
 from test_dock_render import _install_fake_gi, _restore
-from ming_shell import status_model
+from ming_shell import status_model, layout27
 
 
 class Menus27Tests(unittest.TestCase):
     def test_status_popovers_clear_the_whole_tray_not_only_the_button(self):
-        target = SimpleNamespace(window=Mock())
+        plan = layout27.layout((0, 0, 1280, 800), 10)
+        target = SimpleNamespace(window=Mock(), owner=SimpleNamespace(plan=plan, reduced=True))
         for top in (0, 13, 19, 22):
             popup = Mock()
             rect = Mock()
             rect.get_y.return_value = top
+            rect.get_x.return_value = 132
+            rect.get_width.return_value = 74
+            popup.get_child.return_value.measure.return_value = (330, 330, -1, -1)
             popup.get_parent.return_value.compute_bounds.return_value = True, rect
             self.status._show_popover(target, popup)
-            popup.set_offset.assert_called_once_with(0, -top - 10)
+            popup.set_offset.assert_called_once_with(plan.popup_offset(169, 372), -top - 12)
             popup.popup.assert_called_once_with()
 
     @classmethod
@@ -90,8 +94,67 @@ class Menus27Tests(unittest.TestCase):
 
     def test_failed_write_reads_actual_value_and_shows_error(self):
         target = SimpleNamespace(writing={"volume"}, stopped=False, pending={},
-                                 control_message=Mock(), _set_reading=Mock())
-        self.status._readback(target, "volume", False, 12)
-        target._set_reading.assert_called_once_with("volume", 12)
-        target.control_message.set_visible.assert_called_once_with(True)
+                                 targets={"volume": "speaker"}, _message=Mock(), _apply_reading=Mock())
+        result = dict(ok=False, level=12, target="headphones", reason="设备已切换")
+        self.status._readback(target, "volume", result)
+        target._apply_reading.assert_called_once_with("volume", result)
+        target._message.assert_called_once_with("设备已切换")
         self.assertFalse(target.writing)
+        self.assertFalse(target.targets)
+
+    def test_drag_keeps_original_device_until_last_write(self):
+        target = self.status.__new__(self.status)
+        scale = Mock()
+        scale.get_value.return_value = 60
+        target.stopped = False
+        target.pending, target.targets, target.probes, target.writing = {}, {}, {}, set()
+        target.sliders = {"volume": (scale, Mock(), 1)}
+        target.readings = {"volume": {"target": "speaker"}}
+        with patch.object(self.menus.GLib, "timeout_add", return_value=42, create=True):
+            target._queue_change(scale, "volume")
+            target._apply_reading("volume", {"target": "earphones", "level": 5})
+            target._queue_change(scale, "volume")
+            self.assertEqual(target.targets["volume"], "speaker")
+            self.assertEqual(target.readings["volume"]["target"], "speaker")
+            self.assertEqual(target.pending, {"volume": 42})
+
+    def test_search_routes_use_fixed_page_ids_and_leave_composition_to_ime(self):
+        app = SimpleNamespace(exec_argv=["ming-settings"])
+        for query, page in (("时间", "time"), ("音量", "levels"), ("屏幕", "display"),
+                            (" Wi-Fi ", "network")):
+            hit = self.menus.settings_result(app, query)
+            self.assertEqual(hit.exec_argv, ["ming-settings", "--page", page])
+        self.assertIsNone(self.menus.settings_result(app, "时间 --page hardware"))
+        self.assertIsNone(self.menus.settings_result(None, "网络"))
+        target = SimpleNamespace(preedit=True, activate_selected=Mock())
+        self.menus.StartMenu._activate_search(target, Mock())
+        target.activate_selected.assert_not_called()
+
+    def test_reopening_reuses_catalog_and_rescans_after_change(self):
+        start = self.menus.StartMenu.__new__(self.menus.StartMenu)
+        start._entries_provider = None
+        start._monitors, start._rescan_after = [Mock()], 0
+        start._fit, start.owner = Mock(), Mock()
+        app = self.menus.dock_model.parse_desktop(
+            "[Desktop Entry]\nType=Application\nName=文档\nExec=editor\n", app_id="editor")
+        with patch.object(self.menus, "recent_files", return_value=[]), patch.object(
+                self.menus.launcher_model, "scan_entries", side_effect=[[app], []]) as scan:
+            self.assertEqual(start.refresh_apps()[0].name, "文档")
+            self.assertEqual(start.refresh_apps()[0].name, "文档")
+            scan.assert_called_once()
+            start._catalog_changed()
+            self.assertEqual(start.refresh_apps(), [])
+            self.assertEqual(scan.call_count, 2)
+
+    def test_pin_move_remove_keeps_the_dock_order(self):
+        menu = self.menus.StartMenu.__new__(self.menus.StartMenu)
+        menu.owner = Mock()
+        menu.owner._pinned = [("a", "a.desktop"), ("b", "b.desktop")]
+        menu._entries = menu._apps = []
+        menu._render = menu._focus_search = Mock()
+        app = SimpleNamespace(app_id="c", desktop_file="c.desktop")
+        for operation, order in (("pin", "abc"), ("earlier", "acb"), ("later", "abc"),
+                                 ("later", "abc"), ("unpin", "ab")):
+            menu._manage(app, operation)
+            self.assertEqual(list(dict(menu.owner._pinned)), list(order))
+        self.assertEqual(menu.owner._persist_pinned.call_count, 4)
