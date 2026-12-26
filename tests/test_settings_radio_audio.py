@@ -181,6 +181,7 @@ class SettingsRadioAudioContracts(unittest.TestCase):
         switch = Switch()
         window = types.SimpleNamespace(
             loading_wifi_state=False, toasts=[], close_wifi_editor=lambda: None,
+            wifi_probe_state=generation_state_type()(), wifi_scan_btn=Recorder(), wifi_toggle_busy=False,
             on_wifi_status_refresh=lambda _button: None)
         window.toast = lambda text, severity="info": window.toasts.append((text, severity))
 
@@ -448,7 +449,7 @@ class SettingsRadioAudioContracts(unittest.TestCase):
                 set_subtitle=lambda _text: None)),
         }, "MingSettings")
         window = types.SimpleNamespace(
-            wifi_probe_state=generation_state(),
+            wifi_probe_state=generation_state(), wifi_toggle_busy=False,
             wifi_diagnostic_row=Recorder(),
             wifi_switch=Recorder(),
             wifi_scan_btn=Recorder(),
@@ -622,6 +623,7 @@ class SettingsAsyncBehaviorTests(unittest.TestCase):
 
         window.wifi_rows = types.SimpleNamespace(insert=lambda row, index: None, remove=lambda row: None)
         window.network_page = Page(window)
+        window.wifi_toggle_busy = False
         window.wifi_probe_state = generation_state_type()()
         window.wifi_scan_btn = Recorder()
         window.wifi_diagnostic = {}
@@ -844,6 +846,75 @@ class SettingsAsyncBehaviorTests(unittest.TestCase):
 
         self.assertEqual([{"action": "none", "detected": False}], window.applied_broadcom)
 
+    def test_resume_invalidates_old_callbacks_and_only_schedules_bounded_reads(self):
+        timers, probes = [], []
+        state = generation_state_type()
+        signal = executable_function("on_radio_sleep", {
+            "GLib": types.SimpleNamespace(timeout_add_seconds=lambda delay, cb: timers.append((delay, cb)))
+        }, "MingSettings")
+        window = types.SimpleNamespace(
+            radio_session=state(), network_page=Page(), wifi_probe_state=state(),
+            wifi_connect_state=state(), bluetooth_probe_state=state(),
+            wifi_switch=Recorder(), wifi_scan_btn=Recorder(), bt_switch=Recorder(),
+            bt_status_row=Recorder(), bt_detail_row=Recorder(), bt_repair_row=Recorder(),
+            bt_repair_button=Recorder(), wifi_repair_btn=Recorder(), wifi_editor=None,
+            close_wifi_editor=lambda: None, clear_wifi_rows=lambda: None,
+            wifi_connect_dialog=None, saved_wifi_window=None, wifi_diagnostic_row=Recorder(),
+            bt_peers=types.SimpleNamespace(get_first_child=lambda: None),
+            on_wifi_status_refresh=lambda _: probes.append("wifi"),
+            refresh_bluetooth_status=lambda: probes.append("bluetooth"))
+        window.network_page.root = window
+        old = [(item, item.begin()) for item in (
+            window.wifi_probe_state, window.wifi_connect_state, window.bluetooth_probe_state)]
+
+        def emit(sleeping):
+            signal(window, None, None, None, None, None,
+                   types.SimpleNamespace(unpack=lambda: (sleeping,)))
+
+        cancelled = []
+        window.wifi_connect_dialog = types.SimpleNamespace(response=cancelled.append)
+        window.saved_wifi_window = types.SimpleNamespace(close=lambda: cancelled.append("closed"))
+        emit(True)
+        self.assertEqual(["cancel", "closed"], cancelled)
+        self.assertEqual([], timers)
+        self.assertTrue(all(not item.accept(token) for item, token in old))
+        emit(False)
+        self.assertEqual([1, 9], [delay for delay, _ in timers])
+        self.assertFalse(timers[0][1]())
+        self.assertEqual(["wifi", "bluetooth"], probes)
+        window.bt_busy = window.wifi_connect_busy = True
+        self.assertFalse(timers[1][1]())
+        emit(False)
+        emit(True)
+        self.assertFalse(timers[-1][1]())
+        emit(False)
+        window.radio_session.invalidate()
+        self.assertFalse(timers[-1][1]())
+        self.assertEqual(["wifi", "bluetooth"], probes)
+
+    def test_failed_bluetooth_power_command_still_refreshes_and_stale_result_is_ignored(self):
+        jobs, refreshes, toasts = [], [], []
+        toggle = executable_function("on_bt_toggle", {
+            "run_capture_async": lambda command, timeout, on_done: jobs.append(on_done)
+        }, "MingSettings")
+        window = types.SimpleNamespace(
+            bluetooth_probe_state=generation_state_type()(), network_page=Page(),
+            loading_bt_state=False, bt_busy=False, bt_peers=Recorder(),
+            toast=lambda *args: toasts.append(args),
+            refresh_bluetooth_status=lambda **kw: refreshes.append(kw))
+        window.network_page.root = window
+        switch = Recorder()
+        switch.get_active = lambda: True
+        toggle(window, switch, None)
+        jobs.pop()(1, "", "timeout")
+        self.assertFalse(window.bt_busy)
+        self.assertEqual([{"expected_power": None}], refreshes)
+        self.assertEqual(1, len(toasts))
+        toggle(window, switch, None)
+        window.bluetooth_probe_state.begin()
+        jobs.pop()(0, "", "")
+        self.assertEqual(1, len(refreshes))
+
     def test_bluetooth_repair_refuses_hard_rfkill_after_current_state_recheck(self):
         queued, commands = [], []
         GenerationState = generation_state_type()
@@ -873,7 +944,7 @@ class SettingsAsyncBehaviorTests(unittest.TestCase):
         }, "MingSettings")
         window = types.SimpleNamespace(
             bluetooth_probe_state=GenerationState(), network_page=Page(),
-            bt_repair_button=Recorder(), toasts=[])
+            bt_busy=False, refresh_bluetooth_status=lambda: None, bt_repair_button=Recorder(), toasts=[])
         window.network_page.root = window
         window.toast = lambda text, severity: window.toasts.append((text, severity))
 
@@ -901,6 +972,7 @@ class SettingsAsyncBehaviorTests(unittest.TestCase):
         }, "MingSettings")
         window = types.SimpleNamespace(
             bluetooth_probe_state=GenerationState(), audio_probe_state=GenerationState(),
+            bt_busy=False, bt_peers=types.SimpleNamespace(get_first_child=lambda: None, set_sensitive=lambda _: None),
             network_page=Page(), bt_status_row=Recorder(), bt_detail_row=Recorder(),
             bt_switch=Recorder(), bt_repair_row=Recorder(), loading_bt_state=False,
             call_audio_status_row=Recorder(), audio_repair_button=Recorder(), audio_test_button=Recorder(),
@@ -1074,7 +1146,7 @@ class WifiNativeGtkTests(unittest.TestCase):
             saved_wifi_profiles=lambda: profiles.copy(), change_wifi_profile=change)
         module.load_device_control = lambda: types.SimpleNamespace(DeviceController=lambda: controller)
         module.run_task_async = lambda task, done: (dispatch(task, done)
-            if task is module.wifi_scan_snapshot else done(task(), None))
+            if task in (module.wifi_scan_snapshot, module.wifi_diagnostic_snapshot) else done(task(), None))
 
         def child_window(parent):
             return next(item for item in module.Gtk.Window.list_toplevels()

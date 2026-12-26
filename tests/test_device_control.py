@@ -134,6 +134,13 @@ class WifiClassificationTests(unittest.TestCase):
         )
         self.assertEqual("rfkill_blocked", status["state"])
 
+    def test_resume_waits_for_one_managed_wifi_device(self):
+        devices = [("wlan0", "unavailable"), ("wlan1", "unmanaged")]
+        waiting = self.classify(wifi_devices=devices)
+        self.assertFalse(waiting["available"])
+        self.assertTrue(waiting["present"])
+        self.assertTrue(self.classify(wifi_devices=devices + [("wlan2", "disconnected")])["available"])
+
     def test_unblocked_networkmanager_interface_is_ready(self):
         status = self.classify(wifi_devices=[("wlan0", "disconnected")])
         self.assertEqual("ready", status["state"])
@@ -1558,11 +1565,11 @@ class WifiCliTests(unittest.TestCase):
     def test_saved_wifi_forget_uses_only_selected_uuid_and_checks_removal(self):
         first = "00000001-1111-1111-1111-111111111111"
         second = "00000002-1111-1111-1111-111111111111"
-        query = ("nmcli", "-t", "-f", "UUID,TYPE,DEVICE,AUTOCONNECT,NAME",
+        query = ("nmcli", "-t", "-f", "UUID,TYPE,DEVICE,AUTOCONNECT,NAME,STATE",
                  "connection", "show")
         delete = ("nmcli", "--wait", "30", "connection", "delete", "uuid", second)
-        keep = first + r":802-11-wireless:wlan0:yes:Cafe\:测试"
-        rows = "\n".join([keep, second + r":wifi::no:Cafe\:测试",
+        keep = first + r":802-11-wireless:wlan0:yes:Cafe\:测试:activated"
+        rows = "\n".join([keep, second + r":wifi::no:Cafe\:测试:",
                           "00000003-1111-1111-1111-111111111111:ethernet:eth0:yes:Office"])
         runner = FakeRunner({query: [(0, rows, ""), (0, rows, ""), (0, keep, ""),
                                      (0, keep, "")], delete: (0, "", "")})
@@ -1577,13 +1584,14 @@ class WifiCliTests(unittest.TestCase):
 
     def test_saved_wifi_reconnect_and_autoconnect_require_readback(self):
         uuid = "00000001-1111-1111-1111-111111111111"
-        query = ("nmcli", "-t", "-f", "UUID,TYPE,DEVICE,AUTOCONNECT,NAME",
+        query = ("nmcli", "-t", "-f", "UUID,TYPE,DEVICE,AUTOCONNECT,NAME,STATE",
                  "connection", "show")
-        inactive = (0, uuid + ":wifi::no:Test", "")
-        active = (0, uuid + ":wifi:wlan0:no:Test", "")
+        inactive = (0, uuid + ":wifi::no:Test:", "")
+        active = (0, uuid + ":wifi:wlan0:no:Test:activated", "")
         prefix = ("nmcli", "--wait", "30", "connection")
         runner = FakeRunner({
             query: [inactive, inactive, active, active, active, active],
+            ("nmcli", "radio", "wifi"): (0, "enabled", ""),
             prefix + ("up", "uuid", uuid): (0, "", ""),
             prefix + ("modify", "uuid", uuid, "connection.autoconnect", "yes"): (0, "", ""),
         })
@@ -1592,6 +1600,25 @@ class WifiCliTests(unittest.TestCase):
         self.assertEqual("", control.change_wifi_profile(profile, "connect"))
         profile = control.saved_wifi_profiles()[0]
         self.assertIn("尚未确认", control.change_wifi_profile(profile, "auto"))
+
+    def test_saved_wifi_reconnect_never_enables_wifi_or_confuses_activating_with_active(self):
+        uuid = "00000001-1111-1111-1111-111111111111"
+        query = ("nmcli", "-t", "-f", "UUID,TYPE,DEVICE,AUTOCONNECT,NAME,STATE", "connection", "show")
+        inactive = (0, uuid + ":wifi::yes:Test:", "")
+        pending = (0, uuid + ":wifi:wlan0:yes:Test:activating", "")
+        connect = ("nmcli", "--wait", "30", "connection", "up", "uuid", uuid)
+        for radio in ("disabled", "", "enabled"):
+            with self.subTest(radio=radio):
+                runner = FakeRunner({
+                    ("nmcli", "radio", "wifi"): (0, radio, ""),
+                    connect: (0, "", ""), query: [inactive, inactive, pending]})
+                control = self.device.DeviceController(runner=runner)
+                profile = control.saved_wifi_profiles()[0]
+                self.assertTrue(control.change_wifi_profile(profile, "connect"))
+                expected = [c_command(*query)] * 2 + [c_command("nmcli", "radio", "wifi")]
+                if radio == "enabled":
+                    expected.extend([c_command(*connect), c_command(*query)])
+                self.assertEqual(expected, runner.commands)
 
     def test_lossy_ssid_scan_is_not_labeled_utf8_or_allowed_to_connect(self):
         scan_command = (
@@ -1949,6 +1976,7 @@ class BluetoothStatusTests(unittest.TestCase):
         stopped_status = stopped.bluetooth_status()
         self.assertIn("state", stopped_status)
         self.assertEqual("service_stopped", stopped_status["state"])
+        self.assertFalse(any("bluetoothctl" in cmd for cmd in stopped.runner.commands))
 
         absent = self.controller_for({
             c_command("lspci", "-nnk"): (0, "", ""),
@@ -2042,6 +2070,48 @@ class BluetoothStatusTests(unittest.TestCase):
         self.assertEqual("ready", status["state"])
         self.assertEqual("none", status["action"])
         self.assertTrue(status["controller"]["powered"])
+
+    def test_resume_absent_or_transient_controller_is_not_a_power_off(self):
+        for show in ((1, "Controller AA:BB:CC:DD:EE:FF\n Powered: no", "timeout"),
+                     (0, "No default controller available", "")):
+            control = self.controller_for({
+                ("lsusb",): (0, self.bluetooth_usb(), ""),
+                ("lsmod",): (0, "btusb 65536 0", ""),
+                ("systemctl", "is-active", "bluetooth.service"): (0, "active", ""),
+                ("bluetoothctl", "list"): (0, "Controller AA:BB:CC:DD:EE:FF Built-in", ""),
+                ("bluetoothctl", "show"): show})
+            self.assertEqual("diagnostic_unavailable", control.bluetooth_status()["state"])
+
+    def test_paired_list_excludes_unknown_peers_and_does_not_start_discovery(self):
+        control = self.controller_for({
+            ("bluetoothctl", "devices", "Paired"): (0, "Device 01:02:03:04:05:06 My <Headset>", ""),
+            ("bluetoothctl", "devices", "Connected"): (0, "Device 02:02:03:04:05:07 Other", "")})
+        self.assertEqual([dict(address="01:02:03:04:05:06", name="My <Headset>", connected=False)],
+                         control.paired_bluetooth_devices())
+        self.assertEqual(2, len(control.runner.commands))
+
+    def test_bluetooth_reconnect_checks_adapter_pair_block_and_connection_readback(self):
+        address, adapter = "01:02:03:04:05:06", "AA:BB:CC:DD:EE:FF"
+        info = ("bluetoothctl", "info", address)
+        connect = ("bluetoothctl", "connect", address)
+        disconnected = "Device %s (public)\n Paired: yes\n Blocked: no\n Connected: no" % address
+        connected = disconnected.replace("Connected: no", "Connected: yes")
+        for state, before, after, success in (
+                ("controller_off", disconnected, None, False),
+                ("ready", disconnected.replace("Paired: yes", "Paired: no"), None, False),
+                ("ready", disconnected.replace("Blocked: no", "Blocked: yes"), None, False),
+                ("ready", connected, None, True),
+                ("ready", disconnected, disconnected, False),
+                ("ready", disconnected, connected, True)):
+            with self.subTest(state=state, before=before, after=after):
+                control = self.controller_for({
+                    info: [(0, before, ""), (0, after, "")], connect: (0, "", "")})
+                control.bluetooth_status = lambda: {"state": state, "controller": {"id": adapter}}
+                self.assertEqual(success, control.reconnect_bluetooth(address, adapter) == "")
+                expected = [c_command(*info)] if state == "ready" else []
+                if after:
+                    expected.extend([c_command(*connect), c_command(*info)])
+                self.assertEqual(expected, control.runner.commands)
 
     def test_rich_bluetooth_status_is_embedded_in_top_level_status(self):
         controller = self.controller_for({})

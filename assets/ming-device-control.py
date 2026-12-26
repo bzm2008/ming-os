@@ -208,6 +208,11 @@ def classify_wifi(
         state = "rfkill_blocked"
         title = "无线网卡已被禁用"
         detail = "请检查硬件无线开关或 BIOS，或解除 rfkill 阻止。"
+    elif wifi_devices and all(status in {"unavailable", "unmanaged", "unknown"}
+                              for _, status in wifi_devices):
+        state = "interface_unavailable"
+        title = "无线网卡暂不可用"
+        detail = "NetworkManager 尚未接管可用接口，请稍后刷新状态。"
     elif wifi_devices:
         state = "ready"
         title = "无线网络可用"
@@ -233,7 +238,7 @@ def classify_wifi(
         detail = "%s NetworkManager: %s" % (detail, network_error)
     return {
         "state": state,
-        "present": state in {"ready", "rfkill_blocked"},
+        "present": state in {"ready", "rfkill_blocked", "interface_unavailable"},
         "available": state == "ready",
         "title": title,
         "detail": detail,
@@ -1458,7 +1463,7 @@ class DeviceController:
         self._write_wifi_scan_cache(networks)
         if not networks:
             status = self.wifi_status()
-            if status["state"] in {"no_hardware", "diagnostic_unavailable"}:
+            if not status["available"]:
                 return {
                     "ok": False,
                     "state": status["state"],
@@ -1564,23 +1569,27 @@ class DeviceController:
     def saved_wifi_profiles(self):
         # Connection names are editable and not unique. Keep the UUID for actions.
         rc, output, _ = self._run_c([
-            "nmcli", "-t", "-f", "UUID,TYPE,DEVICE,AUTOCONNECT,NAME", "connection", "show"])
+            "nmcli", "-t", "-f", "UUID,TYPE,DEVICE,AUTOCONNECT,NAME,STATE", "connection", "show"])
         if rc:
             return None
         profiles = []
         for line in output.splitlines():
             fields = split_nmcli_terse(line)
-            if len(fields) != 5 or fields[1] not in ("wifi", "802-11-wireless"):
+            if len(fields) != 6 or fields[1] not in ("wifi", "802-11-wireless"):
                 continue
-            uuid, _, device, auto, name = fields
+            uuid, _, device, auto, name, state = fields
             if not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", uuid):
                 continue
-            profiles.append({"uuid": uuid, "name": name, "active": device not in ("", "--"),
-                             "auto": auto == "yes"})
+            # DEVICE may already be assigned during activation after wake.
+            profiles.append({"uuid": uuid, "name": name, "auto": auto == "yes",
+                             "active": device not in ("", "--") and state == "activated",
+                             "pending": state in {"activating", "deactivating"}})
         return profiles
 
     def change_wifi_profile(self, profile, action):
         profiles = self.saved_wifi_profiles()
+        if profiles is None:
+            return "无法读取已保存的网络，请检查 NetworkManager。"
         if not profiles or profile not in profiles:
             return "网络配置已变化，请刷新后再试。"
         uuid = profile["uuid"]
@@ -1592,6 +1601,13 @@ class DeviceController:
         }
         if action not in commands:
             return "不支持此操作。"
+        if action == "connect":
+            if profile.get("pending"):
+                return "网络正在切换，请稍后刷新。"
+            rc, radio, _ = self._run_c(["nmcli", "radio", "wifi"])
+            if rc or radio != "enabled":
+                return ("无线网络已关闭，请先开启。" if not rc and radio == "disabled"
+                        else "无法确认无线开关状态，请刷新后再试。")
         rc, _, _ = self._run_c(
             ["nmcli", "--wait", "30", "connection"] + commands[action], timeout=35)
         if rc:
@@ -1951,8 +1967,8 @@ class DeviceController:
 
     @staticmethod
     def _bluetooth_controller(list_output, show_output):
-        pattern = re.compile(r"^Controller\s+([0-9A-F:]+)(?:\s+(.*))?$", re.I | re.M)
-        match = pattern.search(list_output or "") or pattern.search(show_output or "")
+        pattern = re.compile(r"^Controller[ \t]+([0-9A-F:]+)(?:[ \t]+(.*))?$", re.I | re.M)
+        match = pattern.search(show_output or "") or pattern.search(list_output or "")
         present = match is not None
         return {
             "present": present,
@@ -1960,6 +1976,53 @@ class DeviceController:
             "id": match.group(1) if match else "",
             "model": (match.group(2) or "").strip() if match else "",
         }
+
+    def paired_bluetooth_devices(self):
+        """Keep paired device names out of general hardware diagnostics."""
+        snapshots = []
+        for kind in ("Paired", "Connected"):
+            rc, output, _ = self._run_c(["bluetoothctl", "devices", kind])
+            if rc:
+                return None
+            devices = {}
+            for line in output.splitlines():
+                parts = line.split(maxsplit=2)
+                if len(parts) >= 2 and parts[0] == "Device" and BSSID_PATTERN.fullmatch(parts[1]):
+                    devices[parts[1].upper()] = parts[2] if len(parts) == 3 else parts[1]
+            snapshots.append(devices)
+        paired, connected = snapshots
+        return [{"address": address, "name": name, "connected": address in connected}
+                for address, name in paired.items()]
+
+    def reconnect_bluetooth(self, address, controller_id):
+        """Only reconnect an explicitly selected peer on the same powered adapter."""
+        if not BSSID_PATTERN.fullmatch(address or "") or not BSSID_PATTERN.fullmatch(controller_id or ""):
+            return "设备信息已失效，请刷新。"
+        status = self.bluetooth_status()
+        if status["state"] != "ready" or status["controller"]["id"] != controller_id:
+            return "蓝牙控制器已变化或不可用，请刷新后再试。"
+
+        def connected():
+            rc, output, _ = self._run_c(["bluetoothctl", "info", address])
+            if rc or not re.match(r"^Device\s+" + re.escape(address) + r"\b", output, re.I):
+                return None
+            fields = dict(re.findall(r"^\s*(Paired|Blocked|Connected):\s*(yes|no)\s*$",
+                                     output, re.M))
+            if fields.get("Paired") != "yes" or fields.get("Blocked") != "no":
+                return None
+            return fields.get("Connected")
+
+        before = connected()
+        if before == "yes":
+            return ""
+        if before != "no":
+            return "无法确认设备仍已配对且未被阻止，请检查蓝牙设备管理器。"
+        rc, _, _ = self._run_c(["bluetoothctl", "connect", address], timeout=25)
+        if connected() == "yes":
+            return ""
+        if rc:
+            return "蓝牙重连失败，请确认设备已开启且在附近。"
+        return "尚未确认蓝牙连接，请稍后刷新。"
 
     def bluetooth_status(self):
         pci_rc, pci_output, _pci_error = self._run_c(["lspci", "-nnk"])
@@ -1970,8 +2033,11 @@ class DeviceController:
             ["systemctl", "is-active", "bluetooth.service"])
         enabled_rc, enabled_output, _enabled_error = self._run_c(
             ["systemctl", "is-enabled", "bluetooth.service"])
-        _list_rc, list_output, _list_error = self._run_c(["bluetoothctl", "list"])
-        _show_rc, show_output, _show_error = self._run_c(["bluetoothctl", "show"])
+        # A read-only wake probe must not D-Bus activate a stopped BlueZ.
+        list_rc, show_rc, list_output, show_output = 1, 1, "", ""
+        if active_rc == 0 and active_output.strip() == "active":
+            list_rc, list_output, _ = self._run_c(["bluetoothctl", "list"])
+            show_rc, show_output, _ = self._run_c(["bluetoothctl", "show"])
         _firmware_rc, firmware_output, _firmware_error = self._run_c([
             "journalctl", "-k", "-b", "--no-pager", "-g", FIRMWARE_QUERY,
             "-n", "16",
@@ -1992,7 +2058,8 @@ class DeviceController:
                 "enabled", "static", "indirect", "generated",
             },
         }
-        controller = self._bluetooth_controller(list_output, show_output)
+        controller = self._bluetooth_controller(
+            list_output if not list_rc else "", show_output if not show_rc else "")
         if controller["present"]:
             hardware.append({
                 "bus": "controller",
@@ -2023,22 +2090,33 @@ class DeviceController:
             title = "蓝牙已被禁用"
             detail = "请解除蓝牙的 rfkill 软件或硬件阻止。"
             action = "unblock_rfkill"
-        elif not modules:
+        elif not modules and not controller["present"]:
             state = "driver_missing"
             title = "蓝牙硬件未绑定驱动"
             detail = "未检测到 btusb、btintel、btrtl、btbcm 或 ath3k 驱动模块。"
             action = "install_driver"
-        elif firmware_evidence:
+        elif firmware_evidence and not controller["present"]:
             state = "firmware_missing"
             title = "蓝牙硬件缺少固件"
             detail = "；".join(firmware_evidence)
             action = "install_firmware"
+        elif not service["active"] and active_output.strip() not in {"inactive", "failed"}:
+            state = "diagnostic_unavailable"
+            title = "蓝牙服务状态暂不可用"
+            detail = "无法确认蓝牙服务状态，请稍后刷新。"
+            action = "retry_diagnostic"
         elif not service["active"]:
             state = "service_stopped"
             title = "蓝牙服务未运行"
             detail = "bluetooth.service 未处于 active 状态。"
             action = "start_service"
-        elif not controller["present"] or not controller["powered"]:
+        elif (show_rc or not controller["present"] or
+              not re.search(r"^\s*Powered:\s*(?:yes|no)\s*$", show_output, re.I | re.M)):
+            state = "diagnostic_unavailable"
+            title = "蓝牙控制器尚未就绪"
+            detail = "蓝牙服务已运行，暂时无法确认控制器状态，请稍后刷新。"
+            action = "retry_diagnostic"
+        elif not controller["powered"]:
             state = "controller_off"
             title = "蓝牙控制器已关闭"
             detail = "蓝牙服务已运行，但没有已开启的蓝牙控制器。"

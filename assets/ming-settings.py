@@ -600,12 +600,19 @@ def bluetooth_status_snapshot():
             "controller": {"present": False, "powered": False, "id": "", "model": ""},
         }
     controller = module.DeviceController()
-    return controller.bluetooth_status()
+    status = controller.bluetooth_status()
+    if status.get("state") == "ready":
+        status["paired"] = controller.paired_bluetooth_devices()
+    return status
 
 
 def bluetooth_repair_allowed(status):
     """The privileged repair may only clear a soft radio block or start BlueZ."""
-    state = (status or {}).get("state")
+    if not isinstance(status, dict) or not isinstance(status.get("rfkill"), dict):
+        return False
+    state = status.get("state")
+    if status["rfkill"].get("hard_blocked"):
+        return False
     if state == "service_stopped":
         return True
     rfkill = (status or {}).get("rfkill") or {}
@@ -903,6 +910,12 @@ class MingSettings(Adw.ApplicationWindow):
         self.page_builders = {}
         self.nav_rows = {}
         self.hardware_probe_state = GenerationState()
+        self.radio_session = GenerationState()
+        self.sleep_subscription = None
+        self.saved_wifi_window = None
+        self.wifi_connect_dialog = None
+        self.bt_busy = False
+        self.wifi_toggle_busy = False
         self.wifi_probe_state = GenerationState()
         self.wifi_connect_state = GenerationState()
         self.wifi_editor = None
@@ -1522,6 +1535,11 @@ class MingSettings(Adw.ApplicationWindow):
 
     def on_close_request(self, _window):
         self.hardware_probe_state.invalidate()
+        self.radio_session.invalidate()
+        if self.sleep_subscription:
+            bus, subscription = self.sleep_subscription
+            bus.signal_unsubscribe(subscription)
+            self.sleep_subscription = None
         self.wifi_probe_state.invalidate()
         self.wifi_connect_state.invalidate()
         if self.wifi_editor:
@@ -2388,12 +2406,78 @@ class MingSettings(Adw.ApplicationWindow):
         open_blueman.connect("clicked", lambda _b: subprocess.Popen(["blueman-manager"]))
         bt_grp.add(open_blueman)
         bt_box.append(bt_grp)
+        self.bt_peers = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self.bt_peers.add_css_class("boxed-list")
+        bt_box.append(self.bt_peers)
+        self.watch_radio_sleep()
         GLib.idle_add(self.on_wifi_status_refresh, None)
         GLib.idle_add(self.refresh_ethernet_status)
         GLib.idle_add(self.refresh_bluetooth_status)
         GLib.idle_add(self.refresh_time_sync_status)
 
         return sc
+
+    def watch_radio_sleep(self):
+        def ready(_source, result, *_args):
+            try:
+                bus = Gio.bus_get_finish(result)
+                if not self.radio_session.active:
+                    return
+                subscription = bus.signal_subscribe(
+                    "org.freedesktop.login1", "org.freedesktop.login1.Manager",
+                    "PrepareForSleep", "/org/freedesktop/login1", None,
+                    Gio.DBusSignalFlags.NONE, self.on_radio_sleep)
+                self.sleep_subscription = (bus, subscription)
+            except GLib.Error:
+                # Manual refresh still works in sessions without a system bus.
+                return
+        Gio.bus_get(Gio.BusType.SYSTEM, None, ready)
+
+    def on_radio_sleep(self, _bus, _sender, _path, _interface, _signal, parameters, *_args):
+        if not self.radio_session.active or self.network_page.get_root() is not self:
+            return
+        session = self.radio_session.begin()
+        self.wifi_probe_state.begin()
+        self.wifi_connect_state.begin()
+        self.bluetooth_probe_state.begin()
+        self.wifi_connect_busy = self.wifi_toggle_busy = self.bt_busy = False
+        self.close_wifi_editor()
+        if self.wifi_connect_dialog:
+            self.wifi_connect_dialog.response("cancel")
+        if self.saved_wifi_window:
+            self.saved_wifi_window.close()
+        self.clear_wifi_rows()
+        while self.bt_peers.get_first_child():
+            self.bt_peers.remove(self.bt_peers.get_first_child())
+        self.bt_repair_row.set_visible(False)
+        self.bt_repair_button.set_label("修复蓝牙")
+        self.bt_repair_button.set_sensitive(True)
+        self.wifi_repair_btn.set_label("修复无线网络")
+        self.wifi_repair_btn.set_sensitive(True)
+        for control in (self.wifi_switch, self.wifi_scan_btn, self.bt_switch):
+            control.set_sensitive(False)
+        self.wifi_switch.set_subtitle("等待无线网络恢复…")
+        self.wifi_diagnostic_row.set_title("等待无线网络恢复…")
+        self.wifi_diagnostic_row.set_subtitle("正在等待无线网卡和网络服务就绪。")
+        self.bt_status_row.set_title("等待蓝牙恢复…")
+        self.bt_status_row.set_subtitle("正在等待蓝牙服务和控制器就绪。")
+        self.bt_detail_row.set_subtitle("等待刷新…")
+        if parameters.unpack()[0]:
+            return
+
+        def refresh():
+            if not self.radio_session.accept(session) or self.network_page.get_root() is not self:
+                return False
+            if not (self.wifi_editor or self.wifi_connect_busy or self.wifi_toggle_busy):
+                self.on_wifi_status_refresh(None)
+            if not self.bt_busy:
+                self.refresh_bluetooth_status()
+            return False
+
+        # NetworkManager and BlueZ restore connections independently. Re-read
+        # once more after enumeration, without enabling radios or changing policy.
+        GLib.timeout_add_seconds(1, refresh)
+        GLib.timeout_add_seconds(9, refresh)
 
     def apply_time_sync_status(self, status):
         state = (status or {}).get("state", "failed")
@@ -2540,9 +2624,12 @@ class MingSettings(Adw.ApplicationWindow):
             timeout=30, on_done=done)
 
     def on_wifi_toggle(self, sw, _p):
-        if self.loading_wifi_state:
+        if self.loading_wifi_state or self.wifi_toggle_busy:
             return
+        self.wifi_toggle_busy = True
+        generation = self.wifi_probe_state.begin()
         sw.set_sensitive(False)
+        self.wifi_scan_btn.set_sensitive(False)
         requested_enabled = bool(sw.get_active())
         previous_enabled = not requested_enabled
         state = "on" if requested_enabled else "off"
@@ -2555,7 +2642,13 @@ class MingSettings(Adw.ApplicationWindow):
                 self.loading_wifi_state = False
 
         def write_done(rc, _output, write_error):
+            if not self.wifi_probe_state.accept(generation):
+                return False
+
             def readback_done(read_rc, output, read_error):
+                if not self.wifi_probe_state.accept(generation):
+                    return False
+                self.wifi_toggle_busy = False
                 sw.set_sensitive(True)
                 normalized = (output or "").strip().casefold()
                 known_states = {"enabled": True, "disabled": False}
@@ -2563,6 +2656,7 @@ class MingSettings(Adw.ApplicationWindow):
                     update_switch(previous_enabled)
                     detail = read_error or output or "NetworkManager 未返回 enabled/disabled。"
                     self.toast("无法确认无线网络实际状态：%s" % detail, "error")
+                    self.on_wifi_status_refresh(None)
                     return False
 
                 actual_enabled = known_states[normalized]
@@ -2593,6 +2687,8 @@ class MingSettings(Adw.ApplicationWindow):
             on_done=write_done)
 
     def on_wifi_status_refresh(self, _button):
+        if self.wifi_toggle_busy:
+            return False
         generation = self.wifi_probe_state.begin()
         self.wifi_diagnostic_row.set_title("正在检测无线网络")
         self.wifi_diagnostic_row.set_subtitle("正在读取硬件、驱动、rfkill 与固件状态...")
@@ -2619,9 +2715,14 @@ class MingSettings(Adw.ApplicationWindow):
                     self.wifi_diagnostic.get("detail") or
                     "检测到 b43 固件缺失；该固件不可内置到公开 ISO。")
                 self.wifi_scan_btn.set_label("查看兼容说明")
+            radio = self.wifi_diagnostic.get("radio")
+            if radio not in ("enabled", "disabled"):
+                radio = None
+                if self.wifi_diagnostic["available"]:
+                    self.wifi_diagnostic.update(
+                        title="无法确认无线开关状态", detail="请稍后刷新 NetworkManager 状态。", available=False)
             self.wifi_diagnostic_row.set_title(self.wifi_diagnostic["title"])
             self.wifi_diagnostic_row.set_subtitle(self.wifi_diagnostic["detail"])
-            radio = self.wifi_diagnostic.get("radio")
             self.loading_wifi_state = True
             self.wifi_switch.set_active(radio == "enabled")
             self.loading_wifi_state = False
@@ -2632,7 +2733,7 @@ class MingSettings(Adw.ApplicationWindow):
             }.get(radio, "无法读取无线开关状态"))
             self.wifi_repair_btn.set_visible(
                 self.wifi_diagnostic.get("firmware_policy") != "unredistributable_b43")
-            available = self.wifi_diagnostic["available"] and radio != "disabled"
+            available = self.wifi_diagnostic["available"] and radio == "enabled"
             # Keep cancel reachable if a hardware refresh fails mid-edit.
             self.wifi_rows.set_sensitive(available or self.wifi_editor is not None)
             self.wifi_scan_btn.set_sensitive(
@@ -2654,11 +2755,12 @@ class MingSettings(Adw.ApplicationWindow):
         run_task_async(wifi_diagnostic_snapshot, done)
 
     def on_wifi_repair(self, _button):
+        session = self.radio_session.generation
         self.wifi_repair_btn.set_sensitive(False)
         self.wifi_repair_btn.set_label("正在修复...")
 
         def done(rc, _output, error):
-            if self.network_page.get_root() is not self:
+            if not self.radio_session.accept(session) or self.network_page.get_root() is not self:
                 return False
             self.wifi_repair_btn.set_sensitive(True)
             self.wifi_repair_btn.set_label("修复无线网络")
@@ -2675,8 +2777,11 @@ class MingSettings(Adw.ApplicationWindow):
             timeout=55, on_done=done)
 
     def on_bt_toggle(self, sw, _p):
-        if self.loading_bt_state:
+        if self.loading_bt_state or self.bt_busy:
             return
+        self.bt_busy = True
+        sw.set_sensitive(False)
+        self.bt_peers.set_sensitive(False)
         generation = self.bluetooth_probe_state.begin()
         state = "on" if sw.get_active() else "off"
 
@@ -2687,14 +2792,19 @@ class MingSettings(Adw.ApplicationWindow):
                 return False
             if rc != 0:
                 self.toast("蓝牙切换失败：%s" % (error or "蓝牙服务不可用"), "error")
-            else:
-                self.refresh_bluetooth_status()
+            self.bt_busy = False
+            self.refresh_bluetooth_status(expected_power=(state == "on") if rc == 0 else None)
             return False
 
         run_capture_async(
             ["bluetoothctl", "power", state], timeout=8, on_done=done)
 
-    def refresh_bluetooth_status(self):
+    def refresh_bluetooth_status(self, expected_power=None):
+        if self.bt_busy:
+            return False
+        while self.bt_peers.get_first_child():
+            self.bt_peers.remove(self.bt_peers.get_first_child())
+        self.bt_peers.set_sensitive(True)
         generation = self.bluetooth_probe_state.begin()
         self.bt_status_row.set_title("正在检测蓝牙")
         self.bt_status_row.set_subtitle("正在读取硬件、驱动、服务、rfkill 与控制器状态...")
@@ -2706,6 +2816,11 @@ class MingSettings(Adw.ApplicationWindow):
                 return False
             if self.network_page.get_root() is not self:
                 return False
+            if (not isinstance(status, dict)
+                    or any(not isinstance(status.get(key), dict) for key in ("controller", "service", "rfkill"))
+                    or not isinstance(status.get("hardware"), list)
+                    or not isinstance(status.get("modules"), list)):
+                status = None
             status = status or {
                 "state": "diagnostic_unavailable", "title": "蓝牙诊断不可用",
                 "detail": error or "无法读取蓝牙状态。", "hardware": [], "modules": [],
@@ -2729,13 +2844,58 @@ class MingSettings(Adw.ApplicationWindow):
             self.loading_bt_state = True
             self.bt_switch.set_active(bool(controller.get("powered")))
             self.loading_bt_state = False
-            self.bt_switch.set_sensitive(state not in {"no_hardware", "diagnostic_unavailable"})
+            self.bt_switch.set_sensitive(state in {"ready", "controller_off"})
+            if expected_power is not None and (
+                    state not in {"ready", "controller_off"} or controller.get("powered") != expected_power):
+                self.toast("未能确认蓝牙切换，已重新读取控制器状态。", "warning")
+            if state == "ready":
+                self.show_bluetooth_peers(status.get("paired"), controller.get("id"))
             self.bt_repair_row.set_visible(bluetooth_repair_allowed(status))
             return False
 
         run_task_async(bluetooth_status_snapshot, done)
 
+    def show_bluetooth_peers(self, peers, controller_id):
+        if peers is None:
+            self.bt_peers.append(Adw.ActionRow(title="无法读取已配对的设备，请刷新。"))
+            return
+        for peer in peers:
+            row = Adw.ActionRow()
+            row.set_use_markup(False)
+            row.set_title(peer["name"])
+            row.set_subtitle("已连接" if peer["connected"] else "已配对 · 未连接")
+            if not peer["connected"]:
+                button = Gtk.Button(label="重连", valign=Gtk.Align.CENTER)
+                button.connect("clicked", self.on_bluetooth_reconnect, peer["address"], controller_id)
+                row.add_suffix(button)
+            self.bt_peers.append(row)
+
+    def on_bluetooth_reconnect(self, button, address, controller_id):
+        if self.bt_busy:
+            return
+        generation = self.bluetooth_probe_state.begin()
+        self.bt_busy = True
+        self.bt_peers.set_sensitive(False)
+        self.bt_switch.set_sensitive(False)
+        button.set_label("正在重连…")
+
+        def done(message, error):
+            if not self.bluetooth_probe_state.accept(generation) or self.network_page.get_root() is not self:
+                return False
+            self.bt_busy = False
+            if error or message is None:
+                message = "无法读取蓝牙设备，请刷新后再试。"
+            self.toast(message or "蓝牙设备已连接。", "error" if message else "info")
+            self.refresh_bluetooth_status()
+            return False
+
+        run_task_async(lambda: load_device_control().DeviceController().reconnect_bluetooth(
+            address, controller_id), done)
+
     def on_bluetooth_repair(self, _button):
+        if self.bt_busy:
+            return
+        self.bt_busy = True
         generation = self.bluetooth_probe_state.begin()
         self.bt_repair_button.set_sensitive(False)
         self.bt_repair_button.set_label("正在修复...")
@@ -2747,8 +2907,10 @@ class MingSettings(Adw.ApplicationWindow):
                 return False
             status = status or {"state": "diagnostic_unavailable", "rfkill": {}}
             if not bluetooth_repair_allowed(status):
+                self.bt_busy = False
                 self.bt_repair_button.set_label("修复蓝牙")
                 self.bt_repair_button.set_sensitive(True)
+                self.refresh_bluetooth_status()
                 self.toast("蓝牙修复未执行：当前状态不允许此修复。", "warning")
                 return False
 
@@ -2757,6 +2919,7 @@ class MingSettings(Adw.ApplicationWindow):
                     return False
                 if self.network_page.get_root() is not self:
                     return False
+                self.bt_busy = False
                 self.bt_repair_button.set_label("修复蓝牙")
                 self.bt_repair_button.set_sensitive(True)
                 self.toast(
@@ -2787,6 +2950,8 @@ class MingSettings(Adw.ApplicationWindow):
             editor.button.grab_focus()
 
     def on_wifi_scan(self, _btn):
+        if self.wifi_toggle_busy:
+            return False
         if self.wifi_diagnostic.get("action") in {"compatibility_help", "show_b43_help"}:
             self.toast(self.wifi_diagnostic["detail"], "warning")
             return False
@@ -3098,11 +3263,14 @@ class MingSettings(Adw.ApplicationWindow):
             write_wifi_connect_event("recovery_dialog_failure", network, "E_WIFI_RECOVERY_DIALOG", type(exc).__name__)
 
     def open_network_manager(self):
-        if self.wifi_connect_busy or self.wifi_editor:
+        if self.wifi_toggle_busy or self.wifi_connect_busy or self.wifi_editor:
             self.toast("请先完成或取消当前连接。", "info")
             return False
         window = Gtk.Window(transient_for=self, modal=True, destroy_with_parent=True,
                             title="管理已保存的网络", default_width=490, default_height=420)
+        session = self.radio_session.generation
+        self.saved_wifi_window = window
+        window.connect("hide", lambda _window: setattr(self, "saved_wifi_window", None))
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         for side in ("top", "bottom", "start", "end"):
             getattr(content, "set_margin_" + side)(16)
@@ -3128,15 +3296,17 @@ class MingSettings(Adw.ApplicationWindow):
             return load_device_control().DeviceController()
 
         def perform(profile, action):
-            if not window.get_visible() or not rows.get_sensitive():
+            if not self.radio_session.accept(session) or not window.get_visible() or not rows.get_sensitive():
                 return
             rows.set_sensitive(False)
             footer.set_sensitive(False)
             status.set_text("正在重新连接…" if action == "connect" else "正在更新网络配置…")
 
             def completed(message, error):
+                if not self.radio_session.accept(session):
+                    return False
                 if self.network_page.get_root() is self:
-                    self.on_wifi_scan(None)
+                    self.on_wifi_status_refresh(None)
                 if window.get_visible():
                     notice = {"forget": "已忘记此网络。", "connect": "无线网络已连接。",
                               "auto": "自动连接设置已更新。"}[action]
@@ -3149,7 +3319,7 @@ class MingSettings(Adw.ApplicationWindow):
             message = "将移除此配置和保存的密码。"
             if profile["active"]:
                 message += "当前无线连接将断开。"
-            dialog = Adw.MessageDialog(transient_for=window,
+            dialog = Adw.MessageDialog(transient_for=window, destroy_with_parent=True,
                                        heading="忘记“%s”？" % profile["name"], body=message)
             dialog.add_response("cancel", "取消")
             dialog.add_response("forget", "忘记")
@@ -3166,7 +3336,7 @@ class MingSettings(Adw.ApplicationWindow):
             status.set_text(notice or "正在读取已保存的网络…")
 
             def loaded(profiles, error):
-                if not window.get_visible():
+                if not self.radio_session.accept(session) or not window.get_visible():
                     return False
                 footer.set_sensitive(True)
                 while rows.get_first_child():
@@ -3181,9 +3351,11 @@ class MingSettings(Adw.ApplicationWindow):
                     row = Adw.ActionRow()
                     row.set_use_markup(False)
                     row.set_title(profile["name"])
-                    row.set_subtitle(("已连接" if profile["active"] else "未连接") +
-                                     " · " + profile["uuid"][:8])
-                    if not profile["active"]:
+                    state = "已连接" if profile["active"] else "未连接"
+                    if profile.get("pending"):
+                        state = "正在切换，请稍后刷新"
+                    row.set_subtitle(state + " · " + profile["uuid"][:8])
+                    if not profile["active"] and not profile.get("pending"):
                         connect = Gtk.Button(label="连接", valign=Gtk.Align.CENTER)
                         connect.connect("clicked", lambda _button, item: perform(item, "connect"), profile)
                         row.add_suffix(connect)
