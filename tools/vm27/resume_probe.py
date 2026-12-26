@@ -172,6 +172,11 @@ def exercise(vm, secret):
     require(re.fullmatch('[abcdefghjkmnpqrstuvwx23456789]{20}', secret),
             'expected single-use installer account')
     trace=os.environ.get('MING_SLEEP_TRACE')=='console'
+    idle=os.environ.get('MING_IDLE_MODE')
+    if idle:
+        from idle_wake_probe import stage as idle_stage
+        idle_stage(vm,secret,idle)
+        check_vm(vm)
     if trace:
         from resume_trace import stage as stage_kernel
         stage_kernel(vm,secret)
@@ -214,14 +219,18 @@ def exercise(vm, secret):
     wait_state(vm, 'running', 0)
     stage('sleep-request', qmp='running')
     vm.click(641, 425)
-    wait_state(vm, 'suspended', 60)
-    stage('suspended', qmp='suspended')
-    time.sleep(2)
-    wait_state(vm, 'suspended', 0)
-    stage('wake-request', qmp='suspended')
-    vm.call('system_wakeup')
-    wait_state(vm, 'running', 20)
-    stage('awake', qmp='running')
+    if idle:
+        from idle_wake_probe import wake
+        wake(vm,stage)
+    else:
+        wait_state(vm, 'suspended', 60)
+        stage('suspended', qmp='suspended')
+        time.sleep(2)
+        wait_state(vm, 'suspended', 0)
+        stage('wake-request', qmp='suspended')
+        vm.call('system_wakeup')
+        wait_state(vm, 'running', 20)
+        stage('awake', qmp='running')
 
     # Do not rely on a stale VGA buffer from just before sleep. Wait for the
     # display to settle and recheck the empty lock before sending any input.
@@ -281,6 +290,11 @@ def exercise(vm, secret):
         except (OSError, ValueError) as error:
             stage('screen-diagnostic-unavailable', error=type(error).__name__)
     stage('guest-shutdown')
+    if idle:
+        from idle_wake_probe import verify
+        verify(vm,idle)
+        (vm.out/'passed.txt').write_text('Kernel s2idle, wake from RTC, lock, unlock, Settings and power off.\n')
+        return
     (vm.out/'passed.txt').write_text(
         'GUI Sleep, QMP suspended and system_wakeup, lock, single unlock, Settings continuity, '
         'navigation and confirmed guest shutdown\n')

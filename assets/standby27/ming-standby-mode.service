@@ -1,0 +1,25 @@
+[Unit]
+Description=Select a compatible sleep mode on virtual Q35 systems using SeaBIOS
+ConditionVirtualization=vm
+ConditionPathExists=!/sys/firmware/efi
+ConditionPathExists=/sys/power/mem_sleep
+After=local-fs.target
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/ming-os/standby27
+TimeoutStartSec=5
+UMask=0022
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/run/systemd
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
