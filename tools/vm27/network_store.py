@@ -89,17 +89,23 @@ def exercise(vm,secret):
     vm.capture('online-plan')
     vm.click(1053,151)
     authenticate(vm,secret)
-    text=vm.wait('online-install','操作已完成|已安装|卸载|软件操作成功|版本读回|重试|操作失败',165,3)
+    text=vm.wait('online-install','操作已完成|卸载|软件操作成功|版本读回|重试|操作失败',165,3)
     assert not re.search('重试|操作失败|无法安装',text)
-    vm.key('alt+f4')
-    time.sleep(1.5)
-    vm.key('meta_l+spc')
-    vm.wait('online-finder',r'智能搜索|本机检索|搜索应用、文件|整理桌面图片|总结文档',20,1)
-    for letter in 'filezilla':
-        vm.key(letter)
-    time.sleep(1)
-    vm.capture('online-launcher')
-    vm.key('ret')
+    assert '卸载' in text
+    version=json.loads((vm.out/'build.json').read_text())['version']
+    if '-beta.' in version:
+        assert '打开' in text and '安装前检查' not in text
+        vm.click(960,164)
+    else:
+        vm.click(1095,36)
+        time.sleep(1.5)
+        vm.click(129,746)
+        vm.wait('online-finder',r'智能搜索|本机检索|搜索应用、文件|整理桌面图片|总结文档',20,1)
+        for letter in 'filezilla':
+            vm.key(letter)
+        time.sleep(1)
+        vm.capture('online-launcher')
+        vm.key('ret')
     vm.wait('online-open','欢迎使用FileZilla|快速连接|Quickconnect|本地站点|站点管理|远程站点|LocalSite|RemoteSite|连接到服务器',30,2)
     time.sleep(2)
     vm.capture('online-app')
