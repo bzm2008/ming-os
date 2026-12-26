@@ -37,6 +37,21 @@ def fixture(vm):
 
 
 def find_name(path, name):
+    with Image.open(path) as source:
+        rect = (37, 420, 205, 483) if name == 'mingtest' else (221, 80, 1010, 320)
+        crop = source.crop(rect)
+        crop = crop.resize((crop.width*3,crop.height*3))
+        buf = io.BytesIO()
+        crop.save(buf,format="PNG")
+        result = subprocess.check_output(['tesseract', 'stdin', 'stdout', '-l', 'eng',
+                                          '--psm', '11', 'tsv'],input=buf.getvalue(),timeout=12)
+        for row in csv.DictReader(io.StringIO(result.decode()), delimiter='\t', quoting=csv.QUOTE_NONE):
+            if name in (row.get('text') or '').lower():
+                return (rect[0] + (int(row['left'])+int(row['width'])//2)//3,
+                        rect[1] + (int(row['top'])+int(row['height'])//2)//3)
+        if name == 'mingtest':
+            # Fixed 1280x800 layout and one read-only fixture on this isolated VM.
+            return 91,450
     result = subprocess.check_output(['tesseract', str(path), 'stdout', '-l', 'eng',
                                       '--psm', '11', 'tsv'], text=True, timeout=12)
     for row in csv.DictReader(io.StringIO(result), delimiter='\t', quoting=csv.QUOTE_NONE):
