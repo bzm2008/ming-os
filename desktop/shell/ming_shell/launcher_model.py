@@ -613,10 +613,16 @@ def frequent_caption(app):
 
 def frequent_apps(catalog, pinned):
     """Preserve the user's order, then fill spare cells with everyday tools."""
-    defaults = ("calculator", "notes", "calendar", "reader", "ime")
+    defaults = ("calculator", "notes", "calendar", "reader", "music", "ime",
+                "open-package", "updates", "care", "backup", "monitor","checksum")
     priority = dict(pinned)
     for suffix in defaults:
         app_id = "os.ming.app." + suffix
         if app_id not in priority:
             priority[app_id] = len(priority)
-    return sorted(catalog, key=lambda app: priority.get(app.app_id, len(priority)))
+    def rank(app):
+        if app.app_id in priority:
+            return priority[app.app_id]
+        helper = app.app_id.casefold().startswith(("org.fcitx.", "fcitx5", "display-im", "im-config"))
+        return len(priority)+int(helper)
+    return sorted(catalog, key=rank)

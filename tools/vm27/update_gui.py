@@ -175,11 +175,34 @@ def confirmation(vm, origin):
     raise RuntimeError('could not locate authorization response')
 
 
-def auth_bar(im):
-    bounds, n = color(im, (120, 232, 1160, 233), (46, 52, 64), tolerance=0)
-    if n > 400 and abs(center(bounds)[0]-640) <= 4:
-        return bounds
-    return None
+def auth_bar(im, *, focused=False):
+    # Keep command, user and empty entry checks independent of WM chrome.
+    # The old 27px bar had one color. The jade 28px bar additionally
+    # distinguishes focused and backdrop. Confirm both edges and the area,
+    # not just one matching pixel or a title string.
+    if im.size!=(1280,800):
+        return None
+    old=(46,52,64)
+    tones=(old,(232,246,241)) if focused else (old,(232,246,241),(240,244,243))
+    found=[]
+    for tone in tones:
+        scan=232 if tone==old else 227
+        edge,n=color(im,(120,scan,1160,scan+1),tone,0)
+        left,_,right,_=edge
+        bounds=(left,232,right,233)
+        if n<=400 or abs(center(bounds)[0]-640)>4:
+            continue
+        if tone!=old:
+            if n < .94*(right-left):
+                continue
+            if any(color(im,(left,y,right,y+1),tone,0)[1] < .9*(right-left) for y in (227,252)):
+                continue
+            if color(im,(left+80,232,right-104,233),tone,0)[1] != right-left-184:
+                continue
+            if any(im.getpixel((left+150,y))[:3]==tone for y in (225,254)):
+                continue
+        found.append(bounds)
+    return found[0] if len(found)==1 else None
 
 
 def authenticate(vm, secret):

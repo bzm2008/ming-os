@@ -573,6 +573,13 @@ class FrequentApps(unittest.TestCase):
             self.assertEqual(lm.frequent_caption(app), label)
             self.assertEqual(app.name, name)
 
+    def test_launcher_prefers_music_over_background_tools_but_keeps_pins(self):
+        ids=["org.fcitx.Fcitx5","org.fcitx.fcitx5-config-qt","display-im7.q16","other","os.ming.app.music"]
+        entries=[lm.LauncherApp(app_id=key,name=key) for key in ids]
+        apps=lm.frequent_apps(entries,{})
+        self.assertEqual([e.app_id for e in apps],[ids[i] for i in (4,3,0,1,2)])
+        self.assertEqual(lm.frequent_apps(entries,{ids[0]:0})[0].app_id,ids[0])
+
     def test_keep_pins_and_skip_missing_tools(self):
         ids = ["org.fcitx.Fcitx5", "os.ming.app.calculator", "store", "os.ming.app.ime", "files"]
         entries = [lm.LauncherApp(app_id=k) for k in ids]
