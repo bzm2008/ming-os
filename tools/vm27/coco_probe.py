@@ -1,0 +1,286 @@
+"""Offline KVM candidate only. Export a single restricted report, never guest files or frames."""
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+import tempfile
+import time
+
+import coco_guest as guest
+from update_fixture import appliance, identity, require
+
+HERE = Path(__file__).resolve().parent
+SMBIOS = "type=1,manufacturer=QEMU,product=MingQACoCo"
+ENTRY = "/etc/xdg/autostart/ming-qa-coco.desktop"
+
+
+def ci_only():
+    return (os.environ.get("GITHUB_ACTIONS") == os.environ.get("CI") == "true"
+            and os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os"
+            and os.environ.get("GITHUB_REF") == "refs/heads/codex/ming-os-27-dev"
+            and Path("/dev/kvm").is_char_device())
+
+
+def candidate(media, memory, mode):
+    run_id, sha, digest, size, default = (HERE / "coco-candidate").read_text().split()
+    build = json.loads((media / "build.json").read_bytes())
+    require(memory in (2048, 4096) and default in guest.MODES and mode in guest.MODES
+            and run_id.isdecimal() and re.fullmatch("[a-f0-9]{64}", digest)
+            and re.fullmatch("[a-f0-9]{40}", sha) and sha == os.environ["CANDIDATE_SHA"]
+            and build["source_commit"] == sha and build["iso_sha256"] == digest
+            and build["iso_size"] == int(size) and build["architecture"] == "amd64"
+            and build["version"] in ("27.0.0-beta.2", "27.0.0-beta.3", "27.0.0-rc.1")
+            and build["release_eligible"] is False and build["profile"] == "vm-test",
+            "candidate identity mismatch")
+    return dict(schema=1, run_id=run_id, source_commit=sha, iso_sha256=digest, iso_size=int(size),
+                memory_mib=memory, mode=mode, network="none", version=build["version"],
+                package="cocomusic", upstream="0.1.8", deb_size=guest.SIZE, deb_sha256=guest.DIGEST,
+                close_behavior="quit", test_seconds=guest.MODES[mode][1], passed=False)
+
+
+def stage(vm, name):
+    vm.report["stage"] = name
+    write_report(vm.report_path, vm.report)
+    print("CoCo offline:", name, flush=True)
+
+
+def write_report(path, data):
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n")
+    temporary.replace(path)
+
+
+def check_guest(data):
+    require(type(data) is dict and data.get("status") in guest.STATUS, "invalid phase")
+    for key, value in data.items():
+        if key == "status":
+            continue
+        require((key in guest.FLAGS and type(value) is bool)
+                or (key in guest.NUMBERS and type(value) in (int, float)
+                    and math.isfinite(value) and -256 <= value < 10**9), "unexpected guest output")
+    return data
+
+
+def passed(data, mode):
+    count, duration = guest.MODES[mode]
+    return (data.get("status") == "passed" and all(data.get(key) is True for key in
+            ("offline", "user", "package_verified", "store_started", "installed", "desktop",
+             "renderer_restricted"))
+            and data.get("opens") == data.get("exits") == count
+            and data.get("observations", 0) >= count and data.get("first_window_ms", 0) > 0
+            and data.get("first_pss_kib", 0) > 0 and data.get("cpu_peak_pct", -1) >= 0
+            and "x11_diagnostic_window" not in data
+            and (not duration or (data.get("tone_verified") is True
+                 and data.get("elapsed_s", 0) >= duration
+                 and data.get("signal_hits", 0) >= (300 if duration == 3600 else 3)
+                 and data.get("signal_samples") == data["signal_hits"]
+                 and min(data.get("left_peak", 0), data.get("right_peak", 0)) > 30)))
+
+
+def package_records(g):
+    return [entry.splitlines() for entry in g.read_file("/var/lib/dpkg/status").split(b"\n\n")
+            if entry.startswith(b"Package: cocomusic\n")]
+
+
+def prepare(vm):
+    # Offline upload to slot A after a real clean installation. Never execute package code here.
+    with appliance(vm, False) as (g, build):
+        unit = "/etc/systemd/system/ming-coco-finished"
+        link = "/etc/systemd/system/multi-user.target.wants/ming-coco-finished.path"
+        for path in (str(guest.ROOT), str(guest.RESULT), ENTRY, unit + ".path", unit + ".service", link):
+            require(not g.exists(path) and not g.is_symlink(path), "unexpected disposable fixture")
+        require(not package_records(g) and not g.exists(str(guest.BINARY)), "CoCo already present")
+        g.mkdir(str(guest.ROOT))
+        g.chmod(0o755, str(guest.ROOT))
+        g.upload(str(vm.deb), str(guest.DEB))
+        g.chmod(0o644, str(guest.DEB))
+        require(g.filesize(str(guest.DEB)) == guest.SIZE
+                and g.checksum("sha256", str(guest.DEB)) == guest.DIGEST, "guest DEB mismatch")
+        script = str(guest.ROOT / "coco_guest.py")
+        g.write(script, (HERE / "coco_guest.py").read_bytes())
+        g.write(ENTRY, f"""[Desktop Entry]
+Type=Application
+OnlyShowIn=Ming;
+Name=Ming offline music player test
+Exec=/usr/bin/python3 -IB {script} {vm.coco_check} {build['source_commit']}
+""".encode())
+        # A fixed lifecycle event only, never forward guest text or commands to the runner.
+        g.write(unit + ".path", f"""[Unit]
+Description=Observe offline CoCo test
+ConditionVirtualization=vm
+[Path]
+PathExists={guest.RESULT}
+""".encode())
+        g.write(unit + ".service", b"""[Unit]
+Description=Report end of offline CoCo test
+ConditionVirtualization=vm
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -ec 'test "$(cat /sys/class/dmi/id/product_name)" = MingQACoCo && echo MING_COCO_DONE >/dev/ttyS0'
+""")
+        for path in (script, ENTRY, unit + ".path", unit + ".service"):
+            g.chmod(0o644, path)
+        g.ln_s("../ming-coco-finished.path", link)
+
+
+def authorize(vm, secret):
+    from performance_beta2 import frame
+    from download_gui import matches
+    from update_gui import auth_bar, center, color, ocr
+
+    stage(vm, "store_review")
+    vm.wait("review", "授权并安装|本地安装包|请确认软件来源", 65, 1)
+    time.sleep(.8)
+    im = frame(vm)
+    title = ocr(im, (460, 170, 908, 287), "eng", 11, 4).lower()
+    if "cocomusic" not in title or "0.1.8" not in title:
+        title += ocr(im, (375, 162, 915, 421), "chi_sim+eng", 11, 3).lower()
+    vm.report.update(package_label="cocomusic" in title, version_label="0.1.8" in title)
+    require("cocomusic" in title and "0.1.8" in title, "unexpected software")
+    bounds, n = color(im, (735, 500, 914, 656), (8, 116, 91), 2)
+    require(n > 1800 and 90 < bounds[2] - bounds[0] < 175 and 28 < bounds[3] - bounds[1] < 65,
+            "no installation confirmation")
+    vm.report["review_geometry"] = True
+    known = any(matches(im, (760, 548+dy, 872, 586+dy),
+                        "17ff347deee4521988307aeade5f116d49a9f6eba0808722d4264eb18f41a324")
+                for dy in (0, 38))
+    require(known or "授权并安装" in ocr(im, bounds, "chi_sim", 7, 4), "unverified install button")
+    vm.report["store_review"] = True
+    vm.click(*center(bounds))
+    stage(vm, "polkit")
+    vm.wait("auth", "需要授权|超级用户|身份[：:]|密码[：:]|Authentication|Password", 40, 1)
+    time.sleep(.8)
+    im = frame(vm)
+    bar = auth_bar(im)
+    require(bar and 695 < bar[2] - bar[0] < 860, "unexpected authentication dialog")
+    left, _, right, _ = bar
+    # Verified empty lxpolkit field and the package helper + disposable user crops
+    # from the existing download_gui.authorize test. No password frames are exported.
+    helper = matches(im, (left+308, 288, left+465, 310),
+                     "bc899cbc986639e16b994240f81abf64c601cb79d63ee605ec28cbe1c328f79c")
+    user = matches(im, (left+69, 318, left+147, 345),
+                   "3c0e5eb7995add2c3ea864ea1d5675e5cde1a4b45b6cbe0be970a2a5c0c4c80b")
+    if not helper or not user:
+        context = ocr(im, (left+4, 274, right-4, 345), "eng", 11, 4).lower()
+        helper = "ming-package-installer" in context
+        user = "mingtester" in context
+    vm.report.update(helper_label=helper, user_label=user)
+    require(helper and user and color(im, (left+80, 357, right-31, 386), (255, 255, 255))[1]
+            >= (right-left-111)*29-50, "unverified local authorization")
+    vm.click(644, 365)
+    for char in secret:
+        vm.key(char)
+    vm.click(right-51, 441)
+    vm.report["submitted_once"] = True
+
+
+def wait_done(vm):
+    deadline = time.monotonic() + guest.MODES[vm.coco_check][1] + 1350
+    last = time.monotonic()
+    while time.monotonic() < deadline:
+        vm.alive()
+        if b"MING_COCO_DONE" in (vm.work / "coco.serial").read_bytes():
+            return
+        if time.monotonic() - last > 42:
+            vm.key("shift")  # Keep the virtual seat active without changing its lock policy.
+            last = time.monotonic()
+            print("Observing offline player", flush=True)
+        time.sleep(2)
+    raise RuntimeError("guest test timeout")
+
+
+def inspect(vm):
+    path = str(guest.RESULT)
+    with appliance(vm, True) as (g, _):
+        records = package_records(g)
+        vm.report["installed_on_disk"] = len(records) == 1 and {
+            b"Architecture: amd64", b"Status: install ok installed", b"Version: 0.1.8"
+        } <= set(records[0]) and g.is_file(str(guest.BINARY))
+        require(g.is_file(path) and g.realpath(path) == path and 2 < g.filesize(path) < 4096,
+                "missing offline measurements")
+        vm.report["guest"] = check_guest(json.loads(g.read_file(path)))
+
+
+def install_and_measure(vm, secret):
+    import run
+    from performance_beta2 import login
+
+    identity(vm)
+    require(ci_only() and vm.memory in (2048, 4096) and vm.coco_check in guest.MODES
+            and vm.firmware == "bios" and vm.size == (1280, 800) and not vm.flags
+            and not any(v for k, v in vars(vm).items() if k.endswith("_check") and k != "coco_check")
+            and re.fullmatch("[abcdefghjkmnpqrstuvwx23456789]{20}", secret), "wrong test environment")
+    for name in ("live", "installed"):
+        require(json.loads((vm.out / f"{name}-media.json").read_bytes())["network"] == "none",
+                "expected offline installation")
+    stage(vm, "fresh_shutdown")
+    run.normal_power(vm, "shutdown")
+    stage(vm, "local_package_staging")
+    prepare(vm)
+    vm.flags = ["-smbios", SMBIOS, "-audiodev", "none,id=silent",
+                "-device", "intel-hda", "-device", "hda-output,audiodev=silent"]
+    stage(vm, "offline_login")
+    vm.boot("coco")
+    args = vm.proc.args
+    require(args[args.index("-nic")+1] == "none" and SMBIOS in args
+            and "hda-output,audiodev=silent" in args and "none,id=silent" in args,
+            "unexpected virtual hardware")
+    login(vm, secret)
+    authorize(vm, secret)
+    del secret
+    stage(vm, "offline_observation")
+    wait_done(vm)
+    stage(vm, "guest_shutdown")
+    vm.call("system_powerdown")
+    require(vm.proc.wait(timeout=145) == 0, "guest shutdown failed")
+    vm.stream.close()
+    vm.sock.close()
+    stage(vm, "disk_readback")
+    inspect(vm)
+    ok = vm.report["installed_on_disk"] and passed(vm.report["guest"], vm.coco_check)
+    vm.report["passed"] = ok
+    stage(vm, "verified" if ok else "guest_failed")
+    require(ok, "incomplete offline candidate")
+
+
+def main(root, memory, mode):
+    import run
+
+    require(ci_only(), "GitHub KVM only")
+    media = root / "media"
+    report_path = root / "report/report.json"
+    report = candidate(media, memory, mode)
+    report["stage"] = "local_verification"
+    write_report(report_path, report)
+    deb = root / "coco.deb"
+    guest.verify_deb(deb)
+    iso = run.verified_iso(media)
+    require(iso.name == f"ming-os-{report['version']}-amd64.iso", "wrong filename")
+    with tempfile.TemporaryDirectory(prefix="ming27-", dir="/tmp") as temp:
+        work = Path(temp)
+        out = work / "private"
+        out.mkdir()
+        shutil.copyfile(media / "build.json", out / "build.json")
+        vm = run.VM(work, out, "bios", memory)
+        vm.coco_check = mode
+        vm.deb, vm.report, vm.report_path = deb, report, report_path
+        vm.interaction_check = vm.metrics = vm.extended = vm.observe_display = False
+        try:
+            stage(vm, "clean_install")
+            run.exercise(vm, iso, 1)
+            require(report["passed"], "missing test result")
+        finally:
+            vm.stop()
+            write_report(report_path, report)
+
+
+if __name__ == "__main__":
+    try:
+        main(Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3])
+    except Exception as exc:
+        print("CoCo offline probe stopped:", type(exc).__name__, flush=True)
+        raise SystemExit(1) from None
