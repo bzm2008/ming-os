@@ -280,7 +280,16 @@ def slide_text(page):
 
 def impress_edit(doc, remote, case):
     pages = doc.getDrawPages()
-    inserted = pages.insertNewByIndex(1)
+    require(pages.getCount() == 2, "source fixture slide count")
+    source_titles = [slide_text(pages.getByIndex(i)) for i in range(2)]
+    step(case, "source_slide_titles", source_titles)
+    require(any("青岚流光" in text and "进度汇报" in text for text in source_titles[0])
+            and any("本周计划" in text for text in source_titles[1]), "source fixture slide text")
+    # Impress inserts AFTER its zero-based argument. Index 0 inserts between
+    # the two existing fixture slides, preserving their relative order.
+    inserted = pages.insertNewByIndex(0)
+    require(pages.getCount() == 3 and slide_text(pages.getByIndex(0)) == source_titles[0]
+            and slide_text(pages.getByIndex(2)) == source_titles[1], "slide order immediately after insertion")
     # Remove automatic layout placeholders only from the newly inserted synthetic slide.
     for shape in page_shapes(inserted):
         inserted.remove(shape)
@@ -301,25 +310,40 @@ def impress_edit(doc, remote, case):
     require(title is not None, "original slide after insertion could not be found")
     title.String = "本周计划 MingSlideReview"
     doc.CurrentController.setCurrentPage(inserted)
-    require(pages.getCount() == 3 and "MingSlideInserted" in slide_text(inserted),
-            "new middle slide and editable title")
-    step(case, "slide_inserted", {"page_index": 1, "objects": ["text", "rectangle", "generated image"]})
+    require("MingSlideInserted" in slide_text(pages.getByIndex(1))
+            and "本周计划 MingSlideReview" in slide_text(pages.getByIndex(2)),
+            "new middle slide and edited original title")
+    step(case, "slide_inserted", {"page_index": 1, "objects": ["text", "rectangle", "generated image"],
+                                   "slide_texts_after_edit": [slide_text(pages.getByIndex(i)) for i in range(3)]})
 
 
 def picture(page):
     return next((shape for shape in page_shapes(page) if "GraphicObjectShape" in shape.ShapeType), None)
 
 
+def rectangle_type(shape):
+    if shape.ShapeType.endswith(".RectangleShape"):
+        return "native_rectangle"
+    # The PPTX importer may represent an Office preset rectangle as a custom
+    # shape. Verify its actual geometry type, not any shape with matching text.
+    if shape.ShapeType.endswith(".CustomShape"):
+        geometry = {prop.Name: prop.Value for prop in shape.CustomShapeGeometry}
+        if geometry.get("Type") in ("ooxml-rect", "rectangle"):
+            return str(geometry["Type"])
+    return None
+
+
 def impress_verify(doc):
     pages = doc.getDrawPages()
     require(pages.getCount() == 3, "reopened slide count")
     first, inserted, last = (pages.getByIndex(i) for i in range(3))
-    require(any("青岚" in text for text in slide_text(first)) and picture(first) is not None,
-            "original first slide lost")
+    require(any("青岚流光" in text and "进度汇报" in text for text in slide_text(first))
+            and picture(first) is not None, "original first slide lost")
     require("MingSlideInserted" in slide_text(inserted), "reopened inserted slide text")
-    require(any("MingSlideReview" in text for text in slide_text(last)) and picture(last) is not None,
-            "last slide edit/original image lost")
-    rectangle = next((shape for shape in page_shapes(inserted) if "RectangleShape" in shape.ShapeType), None)
+    require(any("本周计划" in text and "MingSlideReview" in text for text in slide_text(last))
+            and picture(last) is not None, "last slide edit/original image lost")
+    rectangle = next((shape for shape in page_shapes(inserted)
+                      if getattr(shape, "String", "") == "MingShape" and rectangle_type(shape)), None)
     require(rectangle is not None and rectangle.FillColor == 0x2B9587 and rectangle.String == "MingShape",
             "reopened colored editable rectangle")
     image = picture(inserted)
@@ -331,7 +355,7 @@ def impress_verify(doc):
     return {"slides": 3, "original_slide_order_preserved": True, "inserted_slide_index": 1,
             "new_picture_size_mm100": [size.Width, size.Height],
             "new_picture_position_mm100": [point.X, point.Y], "colored_rectangle": True,
-            "editable_text": True}
+            "rectangle_type": rectangle_type(rectangle), "editable_text": True}
 
 
 def pdf_verify(path, family):
@@ -366,9 +390,9 @@ CONFIG = (
 )
 
 
-def edit_and_verify(desktop, remote, family, source, kind, pdf_filter, case):
+def edit_and_verify(desktop, remote, library, family, source, kind, pdf_filter, case):
     digest = qa.sha(source)
-    copy = files.acquire(qa.LIB, source, title="Extended-" + kind)
+    copy = files.acquire(library, source, title="Extended-" + kind)
     require(qa.sha(copy.original) == qa.sha(copy.file) == digest, "protected duplicate is not byte-exact")
     require(copy.original.stat().st_ino != copy.file.stat().st_ino and copy.original.stat().st_mode & 0o777 == 0o400,
             "backup is not an independent read-only inode")
@@ -413,19 +437,21 @@ def edit_and_verify(desktop, remote, family, source, kind, pdf_filter, case):
         step(case, "protection", {"source_preserved": True, "backup_preserved": True,
                                   "saved_sha256": qa.sha(saved)})
     finally:
-        if doc is not None:
-            # Only our disposable working duplicate: discard unfinished edits
-            # so a failed assertion cannot leave a modal save prompt.
-            doc.setModified(False)
-            doc.close(True)
-        case["source_and_backup_unchanged_at_exit"] = qa.sha(source) == qa.sha(copy.original) == digest
-        qa.checkpoint()
+        try:
+            if doc is not None:
+                # Only our disposable working duplicate: discard unfinished edits
+                # so a failed assertion cannot leave a modal save prompt.
+                doc.setModified(False)
+                doc.close(True)
+        finally:
+            case["source_and_backup_unchanged_at_exit"] = qa.sha(source) == qa.sha(copy.original) == digest
+            qa.checkpoint()
 
 
-def native_source(desktop, source, kind, conversion):
+def native_source(desktop, library, source, kind, conversion):
     # Convert an unedited working duplicate to a pristine native test source.
     digest = qa.sha(source)
-    copy = files.acquire(qa.LIB, source)
+    copy = files.acquire(library, source)
     doc = qa.load(desktop, copy.file, hidden=True)
     native = ROOT / ("Baseline-" + kind + "." + kind)
     try:
@@ -436,18 +462,17 @@ def native_source(desktop, source, kind, conversion):
     return native
 
 
-def run_cases(engine):
-    office(ROOT)
-    seed = files.acquire(qa.LIB, ROOT / "Paper27.docx")
+def start_office(engine, library):
+    seed = files.acquire(library, ROOT / "Paper27.docx")
     pipe = "papyrusextended" + uuid.uuid4().hex
-    profile_arg = "-env:UserInstallation=" + files.profile(qa.LIB).as_uri()
+    profile_arg = "-env:UserInstallation=" + files.profile(library).as_uri()
 
     def controlled(command):
         require(command[1] == profile_arg and command[-1] == str(seed.file), "unexpected production launch command")
         return engine.start(command[:-1] + ["--norestore", "--accept=pipe,name=" + pipe +
                                              ";urp;StarOffice.ComponentContext", command[-1]])
 
-    files.launch(qa.LIB, seed.file, start=controlled)
+    files.launch(library, seed.file, start=controlled)
     ctx = uno.getComponentContext()
     resolver = ctx.ServiceManager.createInstanceWithContext("com.sun.star.bridge.UnoUrlResolver", ctx)
 
@@ -470,27 +495,45 @@ def run_cases(engine):
     engine.ready()
     blank = desktop.loadComponentFromURL("private:factory/swriter", "_blank", 0, (qa.prop("Hidden", True),))
     first.close(True)
-    try:
-        for family, stem, original, native, conversion, pdf_filter in CONFIG:
-            baseline = ROOT / (stem + "." + original)
-            for kind in (original, native):
-                print("Extended office case", family, kind, flush=True)
-                case = REPORT["cases"][kind] = {"family": family, "passed": False, "checks": {}}
-                start = time.monotonic()
-                qa.checkpoint()
+    return remote, desktop, blank
+
+
+def run_cases():
+    office(ROOT)
+    for family, stem, original, native, conversion, pdf_filter in CONFIG:
+        baseline = ROOT / (stem + "." + original)
+        for kind in (original, native):
+            print("Extended office case", family, kind, flush=True)
+            case = REPORT["cases"][kind] = {"family": family, "passed": False, "checks": {}}
+            start = time.monotonic()
+            qa.checkpoint()
+            # The first CI run exposed a disposed URP bridge after a failed
+            # Impress case. Give each format its own engine and product profile
+            # so a crashing process cannot contaminate subsequent verification.
+            engine = qa.Engine("extended_" + kind)
+            blank = None
+            try:
+                library = qa.Library(ROOT / ("library-" + kind))
+                remote, desktop, blank = start_office(engine, library)
+                source = baseline if kind == original else native_source(desktop, library, baseline, kind, conversion)
+                edit_and_verify(desktop, remote, library, family, source, kind, pdf_filter, case)
+                case["passed"] = True
+            except Exception as error:
+                # Only synthetic data exist in this session. Keep error categories and local diagnostics.
+                case["error"] = {"type": type(error).__name__, "message": str(error)[:500]}
+                traceback.print_exc()
+            finally:
                 try:
-                    source = baseline if kind == original else native_source(desktop, baseline, kind, conversion)
-                    edit_and_verify(desktop, remote, family, source, kind, pdf_filter, case)
-                    case["passed"] = True
+                    if blank is not None:
+                        blank.close(True)
                 except Exception as error:
-                    # Only synthetic data exist in this session. Keep error categories and local diagnostics.
-                    case["error"] = {"type": type(error).__name__, "message": str(error)[:500]}
+                    case["passed"] = False
+                    case["cleanup_error"] = {"type": type(error).__name__, "message": str(error)[:500]}
                     traceback.print_exc()
                 finally:
+                    engine.close()
                     case["elapsed_ms"] = round((time.monotonic() - start) * 1000)
                     qa.checkpoint()
-    finally:
-        blank.close(True)
 
 
 def main():
@@ -499,15 +542,13 @@ def main():
             "extended tests require isolated loopback-only network namespace")
     qa.checkpoint()
     wm = subprocess.Popen(["openbox"], **qa.QUIET)
-    engine = qa.Engine("extended_office")
     try:
         time.sleep(.7)
-        run_cases(engine)
+        run_cases()
     except Exception as error:
         REPORT["fatal"] = {"type": type(error).__name__, "message": str(error)[:500]}
         traceback.print_exc()
     finally:
-        engine.close()
         wm.terminate()
         wm.wait(timeout=4)
         peak = Path("/sys/fs/cgroup/memory.peak")
