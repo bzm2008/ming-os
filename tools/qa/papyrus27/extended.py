@@ -3,12 +3,16 @@
 Run with the environment of papyrus27/run: a fresh temporary HOME, non-root
 user, private Xvfb/session bus, a random local UNO pipe and no network.
 """
+import hashlib
 from pathlib import Path
+import posixpath
 import re
 import subprocess
 import time
 import traceback
 import uuid
+import xml.etree.ElementTree as ET
+import zipfile
 
 import probe as qa
 import uno
@@ -297,8 +301,16 @@ def impress_edit(doc, remote, case):
     text.String = "MingSlideInserted"
     text.CharHeight = 28.0
     rect = add_shape(doc, inserted, "RectangleShape", 16200, 4200, 5500, 5400)
+    # Set the actual solid fill (rather than relying on the template's prior
+    # fill style or opacity) alongside the explicit RGB value.
+    rect.FillStyle = uno.Enum("com.sun.star.drawing.FillStyle", "SOLID")
     rect.FillColor = 0x2B9587
+    rect.FillTransparence = 0
     rect.String = "MingShape"
+    step(case, "rectangle_before_store", shape_details(rect))
+    require(rectangle_type(rect) and rect.FillColor == 0x2B9587
+            and rect.FillStyle.value == "SOLID" and rect.FillTransparence == 0,
+            "original editable rectangle did not acquire the requested solid RGB fill")
     provider = remote.ServiceManager.createInstanceWithContext("com.sun.star.graphic.GraphicProvider", remote)
     graphic = provider.queryGraphic((qa.prop("URL", (ROOT / "mountains.png").as_uri()),))
     require(graphic is not None, "local generated image failed to load")
@@ -333,7 +345,119 @@ def rectangle_type(shape):
     return None
 
 
-def impress_verify(doc):
+def shape_details(shape):
+    position, size = shape.getPosition(), shape.getSize()
+    props = shape.getPropertySetInfo()
+    details = {"shape_type": shape.ShapeType, "text": getattr(shape, "String", ""),
+               "position_mm100": [position.X, position.Y], "size_mm100": [size.Width, size.Height]}
+    for name in ("FillColor", "FillStyle", "FillTransparence", "CornerRadius"):
+        if props.hasPropertyByName(name):
+            value = shape.getPropertyValue(name)
+            details[name] = getattr(value, "value", value)
+    if props.hasPropertyByName("CustomShapeGeometry"):
+        geometry = {prop.Name: prop.Value for prop in shape.CustomShapeGeometry}
+        details["custom_geometry_type"] = str(geometry.get("Type"))
+    details["rectangle_type"] = rectangle_type(shape)
+    return details
+
+
+OOXML_NS = {"p": "http://schemas.openxmlformats.org/presentationml/2006/main",
+            "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+            "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+            "pkg": "http://schemas.openxmlformats.org/package/2006/relationships"}
+
+
+def xml_summary(node):
+    return ET.tostring(node, encoding="unicode")[:1200] if node is not None else None
+
+
+def pptx_rectangle_evidence(path):
+    # Read the serialized second slide in presentation order, independently
+    # of the live UNO model. Our package contains only synthetic test content.
+    with zipfile.ZipFile(path) as archive:
+        manifest = ET.fromstring(archive.read("ppt/presentation.xml"))
+        entries = manifest.findall("./p:sldIdLst/p:sldId", OOXML_NS)
+        require(len(entries) == 3, "OOXML does not list three slides")
+        relation = entries[1].get("{" + OOXML_NS["r"] + "}id")
+        rels = ET.fromstring(archive.read("ppt/_rels/presentation.xml.rels"))
+        targets = [item.get("Target") for item in rels.findall("pkg:Relationship", OOXML_NS)
+                   if item.get("Id") == relation and item.get("TargetMode", "Internal") == "Internal"]
+        require(len(targets) == 1 and targets[0], "OOXML middle-slide relationship")
+        target = targets[0]
+        slide_path = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join("ppt", target))
+        require(re.fullmatch(r"ppt/slides/slide[0-9]+\.xml", slide_path) is not None, "OOXML middle-slide path")
+        content = archive.read(slide_path)
+    slide = ET.fromstring(content)
+    matches = [shape for shape in slide.findall("./p:cSld/p:spTree/p:sp", OOXML_NS)
+               if "".join(node.text or "" for node in shape.findall(".//a:t", OOXML_NS)) == "MingShape"]
+    evidence = {"slide_part": slide_path, "slide_sha256": hashlib.sha256(content).hexdigest(),
+                "editable_rectangle_matches": len(matches)}
+    if len(matches) != 1:
+        return evidence
+    shape = matches[0]
+    properties = shape.find("p:spPr", OOXML_NS)
+    if properties is None:
+        return evidence
+    transform = properties.find("a:xfrm", OOXML_NS)
+    preset = properties.find("a:prstGeom", OOXML_NS)
+    custom_geometry = properties.find("a:custGeom", OOXML_NS)
+    fill = properties.find("a:solidFill", OOXML_NS)
+    rgb = fill.find("a:srgbClr", OOXML_NS) if fill is not None else None
+    offset = transform.find("a:off", OOXML_NS) if transform is not None else None
+    extent = transform.find("a:ext", OOXML_NS) if transform is not None else None
+    evidence.update({
+        "shape_xml_sha256": hashlib.sha256(ET.tostring(shape)).hexdigest(),
+        "preset_geometry": preset.get("prst") if preset is not None else None,
+        "custom_geometry_xml": xml_summary(custom_geometry),
+        "fill_xml": xml_summary(fill),
+        "shape_style_xml": xml_summary(shape.find("p:style", OOXML_NS)),
+        "solid_rgb": rgb.get("val") if rgb is not None else None,
+        "rgb_transforms": [{node.tag.rsplit("}", 1)[-1]: dict(node.attrib)} for node in rgb] if rgb is not None else None,
+        "transform_xml": xml_summary(transform),
+        "position_emu": [int(offset.get("x")), int(offset.get("y"))] if offset is not None else None,
+        "size_emu": [int(extent.get("cx")), int(extent.get("cy"))] if extent is not None else None,
+    })
+    return evidence
+
+
+def impress_evidence(doc, path):
+    pages = doc.getDrawPages()
+    evidence = {"middle_slide_shapes": [shape_details(shape) for shape in page_shapes(pages.getByIndex(1))]
+                if pages.getCount() >= 2 else []}
+    if path.suffix.lower() == ".pptx":
+        evidence["pptx"] = pptx_rectangle_evidence(path)
+    return evidence
+
+
+def require_rectangle_evidence(evidence):
+    expected_position, expected_size = [16200, 4200], [5500, 5400]
+    shapes = [shape for shape in evidence["middle_slide_shapes"] if shape["text"] == "MingShape"]
+    require(len(shapes) == 1, "reopened rectangle text is not a single editable shape")
+    rect = shapes[0]
+    require(rect["rectangle_type"], "reopened UNO rectangle geometry/type: " + str(rect["shape_type"])
+            + " / " + str(rect.get("custom_geometry_type")))
+    require(rect.get("FillStyle") == "SOLID" and rect.get("FillColor") == 0x2B9587
+            and rect.get("FillTransparence") == 0, "reopened UNO rectangle fill: "
+            + str([rect.get(key) for key in ("FillStyle", "FillColor", "FillTransparence")]))
+    require(all(abs(actual - expected) <= 120 for actual, expected in zip(rect["position_mm100"], expected_position))
+            and all(abs(actual - expected) <= 120 for actual, expected in zip(rect["size_mm100"], expected_size)),
+            "reopened UNO rectangle placement/size")
+    if "pptx" in evidence:
+        serialized = evidence["pptx"]
+        require(serialized["editable_rectangle_matches"] == 1 and serialized.get("preset_geometry") == "rect",
+                "serialized OOXML editable preset rectangle missing")
+        require(str(serialized.get("solid_rgb") or "").upper() == "2B9587" and
+                all(item == {"alpha": {"val": "100000"}} for item in serialized.get("rgb_transforms") or []),
+                "serialized OOXML rectangle fill differs")
+        position, size = serialized.get("position_emu"), serialized.get("size_emu")
+        require(position is not None and size is not None
+                and all(abs(actual - expected * 360) <= 120 * 360 for actual, expected in zip(position, expected_position))
+                and all(abs(actual - expected * 360) <= 120 * 360 for actual, expected in zip(size, expected_size)),
+                "serialized OOXML rectangle transform")
+    return rect
+
+
+def impress_verify(doc, evidence):
     pages = doc.getDrawPages()
     require(pages.getCount() == 3, "reopened slide count")
     first, inserted, last = (pages.getByIndex(i) for i in range(3))
@@ -342,10 +466,7 @@ def impress_verify(doc):
     require("MingSlideInserted" in slide_text(inserted), "reopened inserted slide text")
     require(any("本周计划" in text and "MingSlideReview" in text for text in slide_text(last))
             and picture(last) is not None, "last slide edit/original image lost")
-    rectangle = next((shape for shape in page_shapes(inserted)
-                      if getattr(shape, "String", "") == "MingShape" and rectangle_type(shape)), None)
-    require(rectangle is not None and rectangle.FillColor == 0x2B9587 and rectangle.String == "MingShape",
-            "reopened colored editable rectangle")
+    rectangle = require_rectangle_evidence(evidence)
     image = picture(inserted)
     require(image is not None and image.Graphic is not None, "reopened inserted embedded image")
     size, point = image.getSize(), image.getPosition()
@@ -355,7 +476,9 @@ def impress_verify(doc):
     return {"slides": 3, "original_slide_order_preserved": True, "inserted_slide_index": 1,
             "new_picture_size_mm100": [size.Width, size.Height],
             "new_picture_position_mm100": [point.X, point.Y], "colored_rectangle": True,
-            "rectangle_type": rectangle_type(rectangle), "editable_text": True}
+            "rectangle_type": rectangle["rectangle_type"], "rectangle_geometry_mm100": {
+                "position": rectangle["position_mm100"], "size": rectangle["size_mm100"]},
+            "editable_text": True}
 
 
 def pdf_verify(path, family):
@@ -409,21 +532,27 @@ def edit_and_verify(desktop, remote, library, family, source, kind, pdf_filter, 
             verify = calc_verify
         else:
             impress_edit(doc, remote, case)
-            verify = impress_verify
+
+            def verify(doc, path, phase):
+                evidence = impress_evidence(doc, path)
+                step(case, phase + "_shape_evidence", evidence)
+                return impress_verify(doc, evidence)
         qa.shot("Extended-" + kind, kind + "-edited")
         doc.store()
         doc.close(True)
         doc = None
         require(qa.sha(copy.file) != digest, "editing did not change the working file")
         doc = qa.load(desktop, copy.file)
-        step(case, "working_copy_reopened", verify(doc))
+        result = verify(doc, copy.file, "working_copy") if family == "impress" else verify(doc)
+        step(case, "working_copy_reopened", result)
         doc.close(True)
         doc = None
 
         saved = files.save_as(copy.file, OUT / ("extended." + kind))
         require(qa.sha(saved) == qa.sha(copy.file), "same-format save-as differs from saved working file")
         doc = qa.load(desktop, saved)
-        step(case, "save_as_reopened", verify(doc))
+        result = verify(doc, saved, "save_as") if family == "impress" else verify(doc)
+        step(case, "save_as_reopened", result)
         if family == "calc":
             doc.CurrentController.setActiveSheet(doc.getSheets().getByName("QAData"))
         elif family == "impress":
