@@ -2,7 +2,7 @@ name: Ming 27 instruction set compatibility
 on:
   push:
     branches: [codex/ming-os-27-rc2]
-    paths: ['tools/vm27/compat-candidate']
+    paths: ['tools/vm27/compat-candidate','tools/vm27/compat-checkpoint']
   workflow_dispatch:
     inputs:
       mode:
@@ -34,7 +34,11 @@ jobs:
           [[ -z "$extra" && $(wc -l < tools/vm27/compat-candidate) == 1 ]]
           [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ && "$bytes" =~ ^[1-9][0-9]{8,9}$ ]]
           [[ -z "$mode" || "$mode" =~ ^(short|full)$ ]]
-          matrix=$(python3 -B tools/qa/amd27/matrix.py "${MODE:-${mode:-short}}")
+          mode=${MODE:-${mode:-short}}
+          matrix=$(python3 -B tools/qa/amd27/matrix.py "$mode")
+          if [[ "$mode" == short && $(head -n1 tools/vm27/compat-checkpoint) == zen ]]; then
+            matrix=$(jq -c '{include:[.include[]|select(.profile=="amd-zen")]}' <<< "$matrix")
+          fi
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
   compat:
     if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
@@ -104,6 +108,7 @@ jobs:
             ${{ runner.temp }}/frames/input*.png
             ${{ runner.temp }}/frames/desktop*.png
             ${{ runner.temp }}/frames/live.png
+            ${{ runner.temp }}/frames/mode-*.png
             ${{ runner.temp }}/frames/account.png
             ${{ runner.temp }}/frames/finished.png
             ${{ runner.temp }}/frames/installed.png

@@ -95,12 +95,12 @@ def mark_authorization(label):
 
 
 def cmd(*args):
-    return subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=10, text=True).strip()
+    return subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=10, universal_newlines=True).strip()
 
 
 def package(name, version, arch):
     result = subprocess.run(['dpkg-query', '-W', '-f=${Status} ${Version} ${Architecture}', name],
-                            capture_output=True, timeout=10, text=True)
+                            capture_output=True, timeout=10, universal_newlines=True)
     return result.returncode == 0 and result.stdout == f'install ok installed {version} {arch}'
 
 

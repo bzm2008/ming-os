@@ -62,9 +62,25 @@ def select(vm,iso):
     x,y=origin
     for attempt in range(2):
         vm.click(x+495,y+364)
-        time.sleep(.8)
-        with Image.open(vm.capture('mode-'+str(attempt))) as raw:
-            result=mode(raw.convert('RGB'),origin)
+        # The WM can still be painting the focus/selection transition on
+        # instruction-emulated machines. Never send another click based on
+        # a partial frame. Require the card and action to agree twice.
+        emulation=str(getattr(vm,"compat_check","")).startswith("amd-")
+        time.sleep(1.6 if emulation else .8)
+        until=time.monotonic()+(12 if emulation else 3)
+        previous=None
+        while True:
+            with Image.open(vm.capture('mode-'+str(attempt))) as raw:
+                current=raw.convert('RGB')
+            try:
+                result=mode(current,origin)
+            except RuntimeError:
+                result=None
+            if result and previous==result:
+                break
+            require(time.monotonic()<until,'unstable installer selection; no continuation')
+            previous=result
+            time.sleep(.45 if emulation else .18)
         if result!='empty':
             break
     require(result=='clean','whole disk option not selected')
