@@ -122,12 +122,30 @@ class ProbeTest(unittest.TestCase):
                     home+b'XDG_DATA_HOME=/home/mingtester/../other', b'XDG_STATE_HOME=/private'):
             self.assertEqual(proof.session_home(bad), 'rejected')
 
+    def test_runtime_display_is_not_launch(self):
+        exe, app, flag = proof.ELECTRON_ARGV
+        for known in (b' '.join((exe,flag,app)), b'electron '+flag+b' '+app,
+                      b'Ming Tea', b'electron', exe):
+            self.assertTrue(proof.permitted_title(known))
+            self.assertEqual(proof.citation_command(known), 'tea_argv_rejected')
+        for hostile in (b'', b'\0\0', b'Ming Tea malicious', b'other',
+                        b' '.join((exe, flag, app, b'--extra')),
+                        b'\0'.join((exe, app, flag, b'--extra')),
+                        b' '.join((exe, flag, b'/tmp/substitute'))):
+            self.assertFalse(proof.permitted_title(hostile))
+
     def test_reject_partial(self):
         sha = 'f'*40
+        steps = ('installed_pins empty_profiles browser_profile toolbar_pointer '
+                 'preview_found preview_pointer preview_pressed transfer_found review_verified '
+                 'watch_ready transfer_pointer transfer_pressed watch_candidate watch_pidfd '
+                 'watch_exact tea_argv watch_home tea_runtime watch_epoch tea_started '
+                 'watch_continuity tea_title_rewrite tea_title_reordered tea_home tea_state tea_lock '
+                 'tea_identity tea_window tea_ocr tea_action_rechecked save_pointer '
+                 'sentinel_bus_owner create_verified create_pointer write_verified write_pointer '
+                 'editor_pointer writer_home writer_identity writer_copy writer_saved').split()
         report = dict(schema=1, passed=True, product='MingQAWorkspace', phase='passed', source_commit=sha,
-                      interaction='pointer', events=[k for k in proof.EVENTS if not k.startswith('pin_mismatch_') and k not in
-                      ('tea_argv_rejected','tea_home_rejected','tea_lock_mismatch','writer_home_rejected',
-                       'tea_home_missing','tea_argv_flat')])
+                      interaction='pointer', events=steps)
         report.update({k:True for k in proof.FLAGS})
         report.update({k:proof.digest(k.encode()) for k in proof.HASHES})
         proof.validate(report, sha)
@@ -135,6 +153,14 @@ class ProbeTest(unittest.TestCase):
         proof.validate({**report, 'events': missing}, sha)
         with self.assertRaises(RuntimeError):
             proof.validate({**report, 'events':[k for k in missing if k != 'tea_lock']}, sha)
+        for event in ('watch_ready','watch_exact','watch_home','watch_epoch','watch_pidfd',
+                      'watch_continuity','tea_argv','tea_lock','tea_action_rechecked'):
+            with self.assertRaises(RuntimeError):
+                proof.validate({**report,'events':[k for k in steps if k != event]},sha)
+        for event in ('tea_argv_rejected','tea_title_unknown','tea_title_extra','watch_error',
+                      'watch_missed_argv','watch_replaced','watch_timeout','watch_wrong_home'):
+            with self.assertRaises(RuntimeError):
+                proof.validate({**report,'events':steps+[event]},sha)
         for field in list(report):
             with self.assertRaises(RuntimeError):
                 proof.validate({k:v for k,v in report.items() if k != field}, sha)

@@ -72,6 +72,14 @@ EVENTS = ('toolbar_pressed', 'preview_found', 'preview_pressed', 'transfer_found
           'chooser_native', 'chooser_portal', 'sentinel_candidate', 'sentinel_executable',
           'sentinel_bus_owner', 'writer_candidate', 'writer_runtime', 'writer_home',
           'writer_home_rejected', 'writer_profile', 'writer_identity', 'writer_copy')
+EVENTS += ('watch_ready','watch_candidate','watch_timeout','watch_error','watch_exact',
+           'watch_home','watch_wrong_home','watch_missed_argv','watch_memfd','watch_pidfd',
+           'watch_epoch','watch_continuity','watch_replaced','tea_title_reordered','tea_title_short',
+           'tea_title_main','tea_title_blank','tea_title_unknown','tea_title_extra','tea_title_unexpected',
+           'tea_title_rewrite','tea_screenshot','tea_wait_ocr','chooser_typed','chooser_gone',
+           'chooser_still_open','sentinel_create_audited','sentinel_write_audited',
+           'writer_save_requested','writer_format_dialog','writer_format_accepted','writer_saved_copy',
+           'writer_stable_window','tea_action_rechecked')
 EVENTS += tuple(f'pin_mismatch_{i:02d}' for i in range(1,len(PINNED)+1))
 CONTROLS = ('extensions', 'toolbar', 'preview', 'transfer', 'save', 'create', 'write', 'editor', 'format')
 ACTIONS = ('hidden', 'offscreen', 'no_geometry', 'scroll', 'focus', 'unstable',
@@ -96,14 +104,41 @@ def session_home(raw):
     return 'verified' if b'HOME' in found else 'missing'
 
 
+ELECTRON_ARGV = (b'/usr/lib/ming-tea/app-editor/node_modules/electron/dist/electron',
+                 b'/usr/lib/ming-tea/app-chat', b'--ming-citation-stdin')
+
+
 def citation_command(raw):
-    command = (b'/usr/lib/ming-tea/app-editor/node_modules/electron/dist/electron',
-               b'/usr/lib/ming-tea/app-chat', b'--ming-citation-stdin')
-    if raw.rstrip(b'\0') == b'\0'.join(command):
+    if raw == b'\0'.join(ELECTRON_ARGV)+b'\0':
         return 'tea_argv'
-    if raw.rstrip(b'\0') == b' '.join(command):
+    if raw.rstrip(b'\0') == b' '.join(ELECTRON_ARGV):
         return 'tea_argv_flat'
     return 'tea_argv_rejected'
+
+
+def runtime_title(raw):
+    # A display title is never proof of launch. These forms are considered
+    # only AFTER the exact exec vector and the original pidfd were captured.
+    exe, app, flag = ELECTRON_ARGV
+    title = raw.rstrip(b'\0')
+    if title in (b' '.join((exe,flag,app)), b'\0'.join((exe,flag,app))):
+        return 'tea_title_reordered'
+    if title in (b'electron '+flag+b' '+app, b'electron '+app+b' '+flag):
+        return 'tea_title_short'
+    if title in (exe, b'electron', b'Ming Tea', b'ming-agent-chat'):
+        return 'tea_title_main'
+    if not title:
+        return 'tea_title_blank'
+    if app in title and flag in title:
+        return 'tea_title_extra'
+    if exe in title:
+        return 'tea_title_unexpected'
+    return 'tea_title_unknown'
+
+
+def permitted_title(raw):
+    return (citation_command(raw) != 'tea_argv_rejected'
+            or runtime_title(raw) in ('tea_title_reordered', 'tea_title_short', 'tea_title_main'))
 
 
 def locate(control, window, button, showing):
@@ -199,7 +234,11 @@ def validate(data, sha):
               and all(k in events for k in ('installed_pins','empty_profiles','browser_profile',
                   'tea_identity','tea_started','tea_runtime','tea_state','tea_ocr',
                   'sentinel_bus_owner','writer_home','writer_identity','writer_copy'))
-              and ('tea_argv' in events or 'tea_argv_flat' in events)
+              and all(tag in events for tag in ('watch_ready','watch_exact','watch_home','watch_pidfd',
+                  'watch_epoch','watch_continuity','tea_lock','tea_argv','tea_action_rechecked'))
+              and not set(events).intersection({'watch_replaced','watch_wrong_home','watch_error',
+                  'watch_timeout','watch_missed_argv','tea_title_unknown','tea_title_blank',
+                  'tea_title_extra','tea_title_unexpected'})
               and ('tea_home' in events or ('tea_home_missing' in events and 'tea_lock' in events))
               and not set(events).intersection({'tea_argv_rejected','tea_home_rejected',
                                                'tea_lock_mismatch','writer_home_rejected'})

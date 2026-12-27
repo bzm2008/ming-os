@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import select
+import threading
 import sqlite3
 import subprocess
 import sys
@@ -23,7 +25,7 @@ import base
 from base import HOME, OUT, REPORT, ELECTRON, QUIET, wait, output, phase
 from fixture import QUOTE, URL, SOURCE, TITLE, SEED, fixture
 from proof import (EDIT, EVENTS, FAILURES, PINNED, accessible_text, check, citation_command,
-                   digest, document, locate, session_home)
+                   digest, document, locate, permitted_title, runtime_title, session_home)
 
 SENTINEL = '/usr/local/lib/ming-os/ming-sentinel'
 AUDIT = HOME/'.config/ming/sentinel.db'
@@ -161,7 +163,7 @@ def bounds(pair):
     return tuple(int(rows[key]) for key in ('X','Y','WIDTH','HEIGHT'))
 
 
-def press(pair, node, kind):
+def press(pair, node, kind, *, before=None):
     # Some Gecko controls expose an Action object but return false on
     # do_action(0). Use AT-SPI only to locate and observe a control. Actual
     # activation always goes through the normal X11 pointer / keyboard path.
@@ -204,6 +206,9 @@ def press(pair, node, kind):
                 record('unstable')
                 continue
             owned()
+            if before:
+                before()
+                owned()
             x('click','1')
             record('pointer')
             return 'pointer'
@@ -226,6 +231,8 @@ def press(pair, node, kind):
             # node before sending a key. Never use a blind key for Sentinel.
             if node.get_state_set().contains(Atspi.StateType.FOCUSED):
                 owned()
+                if before:
+                    before()
                 key(pair,'space')
                 record('keyboard')
                 return 'keyboard'
@@ -288,7 +295,7 @@ def diagnose_sidebar(pair):
         mark('sidebar_diagnostic_unavailable')
 
 
-def selection(browser, root, server):
+def selection(browser, root, server, launch):
     phase('https')
     def ready():
         check(browser.poll() is None)
@@ -331,14 +338,14 @@ def selection(browser, root, server):
     mark('toolbar_pressed')
     phase('sidebar')
     try:
-        start = sidebar(browser, pair)
-        return pair, start
+        sidebar(browser, pair, launch)
+        return pair
     except Exception:
         diagnose_sidebar(pair)
         raise
 
 
-def sidebar(browser, pair):
+def sidebar(browser, pair, launch):
     preview = wait(lambda: button(browser.pid, ('预览选中文字和出处',)), 16)
     mark('preview_found')
     press(pair, preview, 'preview')
@@ -387,10 +394,9 @@ def sidebar(browser, pair):
     check(not windows('Ming Tea') and not audit() and not DEST.exists())
     REPORT.update(no_early_handoff=True, review_before_transfer=True)
     phase('handoff')
-    start = int(time.clock_gettime(time.CLOCK_BOOTTIME)*os.sysconf('SC_CLK_TCK'))
-    press(pair, transfer, 'transfer')
+    press(pair, transfer, 'transfer', before=launch.arm)
     mark('transfer_pressed')
-    return start
+    launch.finish()
 
 
 def fresh_user(root):
@@ -408,18 +414,119 @@ def fresh_user(root):
     mark('empty_profiles')
 
 
-def tea_identity(pid, start):
-    proc = Path('/proc',str(pid))
-    check(proc.stat().st_uid == os.getuid() and (proc/'exe').resolve(strict=True) == ELECTRON
-          and os.getpgid(pid) == os.getsid(pid) == pid)
-    mark('tea_runtime')
-    # Linux stat field 22 counts clock ticks since boot. Start just before
-    # the trusted sidebar click, not when we first discover a matching title.
-    check(int((proc/'stat').read_text().rsplit(')',1)[1].split()[19]) >= start)
-    mark('tea_started')
-    cmd = citation_command((proc/'cmdline').read_bytes())
-    mark(cmd)
-    check(cmd != 'tea_argv_rejected')
+def start_tick(proc):
+    return int((proc/'stat').read_text().rsplit(')',1)[1].split()[19])
+
+
+class TeaLaunch:
+    """Bounded non-privileged observation only. No tracing or process modification."""
+    def __init__(self):
+        self.ready = threading.Event()
+        self.cancel = threading.Event()
+        self.worker = None
+        self.handle = None
+        self.pid = None
+        self.tick = None
+        self.events = []
+
+    def arm(self):
+        check(self.worker is None)
+        self.old = set(os.listdir('/proc'))
+        self.minimum = int(time.clock_gettime(time.CLOCK_BOOTTIME)*os.sysconf('SC_CLK_TCK'))
+        self.worker = threading.Thread(target=self.observe, daemon=True)
+        self.worker.start()
+        check(self.ready.wait(1))
+        mark('watch_ready')
+
+    def observe(self):
+        try:
+            end = time.monotonic()+8
+            self.ready.set()
+            while time.monotonic() < end and not self.cancel.is_set():
+                # New PID names only. Never inspect other processes' command
+                # lines, environments, file contents, or desktop state.
+                for name in set(os.listdir('/proc')).difference(self.old):
+                    if not name.isdecimal():
+                        continue
+                    pid = int(name)
+                    proc = Path('/proc', name)
+                    try:
+                        if (os.getsid(pid) != pid or os.getpgid(pid) != pid
+                                or proc.stat().st_uid != os.getuid() or os.readlink(proc/'exe') != str(ELECTRON)):
+                            continue
+                        born = start_tick(proc)
+                        if born < self.minimum:
+                            continue
+                        fd = os.pidfd_open(pid)
+                    except (FileNotFoundError, PermissionError, ProcessLookupError):
+                        continue
+                    self.events.append('watch_candidate')
+                    self.handle = fd
+                    self.pid, self.tick = pid, born
+                    self.events.append('watch_pidfd')
+                    if citation_command((proc/'cmdline').read_bytes()) != 'tea_argv':
+                        self.events.append('watch_missed_argv')
+                        return
+                    self.events.extend(('watch_exact','tea_argv'))
+                    if session_home((proc/'environ').read_bytes()) != 'verified':
+                        self.events.append('watch_wrong_home')
+                        return
+                    self.events.append('watch_home')
+                    # Do not open the anonymous selection or read its contents.
+                    try:
+                        if os.readlink(proc/'fd/0') == '/memfd:ming-citation (deleted)':
+                            self.events.append('watch_memfd')
+                    except FileNotFoundError:
+                        pass
+                    return
+                self.cancel.wait(.002)
+            self.events.append('watch_timeout')
+        except Exception:
+            self.events.append('watch_error')
+
+    def finish(self):
+        self.worker.join(9)
+        check(not self.worker.is_alive())
+        for event in self.events:
+            mark(event)
+        check('watch_home' in self.events and 'watch_error' not in self.events)
+        self.verify(self.pid)
+
+    def verify(self, pid):
+        proc = Path('/proc', str(pid))
+        if self.handle is None or pid != self.pid or select.select([self.handle], [], [], 0)[0]:
+            mark('watch_replaced')
+            raise RuntimeError('original process gone')
+        check(proc.stat().st_uid == os.getuid() and (proc/'exe').resolve(strict=True) == ELECTRON
+              and os.getpgid(pid) == os.getsid(pid) == pid)
+        mark('tea_runtime')
+        if start_tick(proc) != self.tick or self.tick < self.minimum:
+            mark('watch_replaced')
+            raise RuntimeError('birth epoch changed')
+        mark('watch_epoch')
+        mark('tea_started')
+        return proc
+
+    def close(self):
+        self.cancel.set()
+        if self.worker:
+            self.worker.join(1)
+        if self.handle is not None:
+            os.close(self.handle)
+            self.handle = None
+
+
+def tea_identity(pid, launch):
+    proc = launch.verify(pid)
+    mark('watch_continuity')
+    raw = (proc/'cmdline').read_bytes()
+    cmd = citation_command(raw)
+    if cmd != 'tea_argv':
+        mark('tea_title_rewrite')
+        mark(runtime_title(raw) if cmd == 'tea_argv_rejected' else cmd)
+    if not permitted_title(raw):
+        mark('tea_argv_rejected')
+    del raw
     env = session_home((proc/'environ').read_bytes())
     mark({'verified':'tea_home','missing':'tea_home_missing','rejected':'tea_home_rejected'}[env])
     check(env != 'rejected')
@@ -439,26 +546,34 @@ def tea_identity(pid, start):
             raise RuntimeError('unexpected profile owner')
         bound = True
         mark('tea_lock')
-    check(env == 'verified' or bound)
+    check(bound and 'tea_argv_rejected' not in REPORT['events'])
+    launch.verify(pid)
     mark('tea_identity')
 
 
-def ming_tea(start):
+def ming_tea(launch):
     def owned_window():
         for wid in windows('Ming Tea'):
             mark('tea_candidate')
             pid = pid_of(wid)
-            tea_identity(pid, start)
+            tea_identity(pid, launch)
             return foreground(wid, pid)
     pair = wait(owned_window, 55)
     mark('tea_window')
     phase('tea')
-    wait(lambda: ocr(pair, 'CEDAR') or ocr(pair, 'ALPINE'), 12)
+    wait(lambda: 'Ming Tea' in x('getwindowname',pair[0]), 5)
+    time.sleep(.7)
+    snapshot(pair, 'tea')
+    mark('tea_screenshot')
+    mark('tea_wait_ocr')
+    wait(lambda: ocr(pair, 'CEDAR') or ocr(pair, 'ALPINE'), 18)
     mark('tea_ocr')
     check(not audit() and not DEST.exists())
     REPORT.update(no_early_document=True, tea_preview=True)
     snapshot(pair, 'tea')
     phase('choose')
+    tea_identity(pair[1], launch)
+    mark('tea_action_rechecked')
     try:
         save = wait(lambda: button(pair[1], ('选择位置并另存',)), 6)
     except TimeoutError:
@@ -494,9 +609,12 @@ def choose(tea):
     key(chooser, 'ctrl+a')
     active(chooser)
     x('type','--clearmodifiers','--delay',25,str(DEST))
+    mark('chooser_typed')
     time.sleep(.8)
     key(chooser,'Return')
     mark('chooser_submitted')
+    time.sleep(.6)
+    mark('chooser_still_open' if chooser[0] in windows('用 Papyrus 保存为新文档') else 'chooser_gone')
 
 
 def approval(expected):
@@ -554,6 +672,7 @@ def save_document():
     phase('create')
     approval('create')
     wait(lambda: [r[:3] for r in audit()] == [('document.create','allow','once')], 8)
+    mark('sentinel_create_audited')
     REPORT['create_once'] = True
     phase('write')
     prefix, size = approval('write')
@@ -566,6 +685,7 @@ def save_document():
     mark('destination_verified')
     rows = audit()
     check([r[:3] for r in rows] == [('document.create','allow','once'),('file.write','allow','once')])
+    mark('sentinel_write_audited')
     mark('audit_verified')
     data = DEST.read_bytes()
     args = json.dumps({'bytes':size,'path':str(DEST),'sha256':digest(data)},sort_keys=True,separators=(',',':'))
@@ -623,15 +743,18 @@ def edit(tea):
     active(pair)
     x('type','--delay',70,EDIT)
     key(pair,'ctrl+s')
+    mark('writer_save_requested')
     # LibreOffice may ask explicitly whether to keep the source format.
     # Only act in the Writer PID and only on the exact format confirmation.
     time.sleep(.9)
     modal = x('getactivewindow')
     if modal != pair[0] and pid_of(modal) == pair[1]:
+        mark('writer_format_dialog')
         confirm = button(pair[1], ('使用 Word 2007–365 格式', '使用 Word 2007-365 格式',
                                    'Use Word 2007–365 Format', 'Use Word 2007-365 Format', '保持当前格式'))
         if confirm:
             press((modal, pair[1]), confirm, 'format')
+            mark('writer_format_accepted')
     def changed():
         try:
             raw = work.read_bytes()
@@ -639,11 +762,14 @@ def edit(tea):
             return raw
         except (RuntimeError,zipfile.BadZipFile):
             return None
-    raw = wait(changed, 15)
+    raw = wait(changed, 18)
+    mark('writer_saved_copy')
     check(digest(DEST.read_bytes()) == digest(original.read_bytes()) == REPORT['document'])
     (OUT/'Edited.docx').write_bytes(raw)
     REPORT.update(protected_copy_changed=True, original_unchanged=True, edited=digest(raw))
     mark('writer_saved')
+    wait(lambda: x('getactivewindow') == pair[0], 6)
+    mark('writer_stable_window')
     snapshot(pair, 'writer')
     key(pair,'ctrl+w')
 
@@ -658,24 +784,31 @@ def exercise(root):
                       XDG_CACHE_HOME=str(HOME/'.cache'), TMPDIR=str(root), PATH='/usr/local/bin:/usr/bin:/bin',
                       GTK_IM_MODULE='gtk-im-context-simple', XMODIFIERS='@im=none', OMP_THREAD_LIMIT='1')
     tea = None
+    launch = TeaLaunch()
     with fixture() as server:
         browser = start_browser(root, server.server_address[1])
         try:
-            pair, start = selection(browser, root, server)
+            pair = selection(browser, root, server, launch)
             try:
-                tea = ming_tea(start)
+                tea = ming_tea(launch)
             except Exception:
                 if REPORT.get('phase') == 'handoff':
                     diagnose_sidebar(pair)
                 raise
+            launch.verify(tea[1])
             choose(tea)
             save_document()
+            tea_identity(tea[1], launch)
             edit(tea)
         finally:
-            base.stop(browser)
-            if tea and Path('/proc',str(tea[1]),'exe').resolve() == ELECTRON and os.getpgid(tea[1]) == tea[1]:
-                os.killpg(tea[1], signal.SIGTERM)
-                time.sleep(1)
+            try:
+                base.stop(browser)
+                if tea and not select.select([launch.handle], [], [], 0)[0]:
+                    launch.verify(tea[1])
+                    signal.pidfd_send_signal(launch.handle, signal.SIGTERM)
+                    select.select([launch.handle], [], [], 3)
+            finally:
+                launch.close()
 
 
 def main():
