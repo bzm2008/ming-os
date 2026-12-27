@@ -25,7 +25,12 @@ jobs:
           mode=$(cat tools/vm27/tinglan-mode)
           case "$mode" in
             short) matrix='{"memory":[2048,4096],"scenario":["pair"]}' ;;
-            hour) matrix='{"memory":[2048,4096],"scenario":["coco","tinglan"]}' ;;
+            hour)
+              case "$(awk '{print $2}' tools/vm27/tinglan-checkpoint)" in
+                hournative*) matrix='{"memory":[2048,4096],"scenario":["tinglan"]}' ;;
+                hourreference*) matrix='{"memory":[2048,4096],"scenario":["coco"]}' ;;
+                *) matrix='{"memory":[2048,4096],"scenario":["coco","tinglan"]}' ;;
+              esac ;;
             *) exit 1 ;;
           esac
           printf 'mode=%s\nmatrix=%s\n' "$mode" "$matrix" >> "$GITHUB_OUTPUT"

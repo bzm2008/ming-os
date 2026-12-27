@@ -156,13 +156,23 @@ def window(session):
 def await_window(process, start, report):
     deadline = start + 55
     while time.monotonic() < deadline and process.poll() is None:
-        wid = window(process.pid)
+        try:
+            wid = window(process.pid)
+        except subprocess.CalledProcessError as exc:
+            # With no other clients, the window manager may not yet expose an
+            # EWMH client list. This is an observation failure, never a visible
+            # window. Keep the original start time and process; no relaunch.
+            if not exc.cmd or exc.cmd[0] not in ('wmctrl','xwininfo'):
+                raise
+            report['pending_client_list'] = True
+            wid = None
         if wid:
             ms = round((time.monotonic() - start) * 1000)
             report.setdefault('first_window_ms', ms)
             report['max_window_ms'] = max(report.get('max_window_ms', 0), ms)
             return wid
         time.sleep(.3)
+    report['startup_failure'] = 'early_exit' if process.poll() is not None else 'window_timeout'
     raise RuntimeError('window timeout')
 
 
@@ -246,6 +256,15 @@ def native(coco, report, mode):
     config.read(DESKTOP)
     require(config['Desktop Entry']['Exec'] == 'ming-music %F' and config['Desktop Entry']['Icon'] == 'ming-music')
     report['desktop'] = True
+    # The pair job creates these parents while starting CoCo. Make the
+    # isolated environment explicit too. Never create the product profile,
+    # import data or supply an app preference on its behalf.
+    for name in ('config', 'cache', 'data', 'state'):
+        directory = PROFILE / name
+        directory.mkdir(mode=0o700, exist_ok=True)
+        require(directory.resolve(strict=True) == directory and directory.is_dir()
+                and directory.stat().st_uid == os.getuid())
+    require(not (PROFILE / 'config/os.ming.Music').exists())
     env = env_for(PROFILE)
     report['status'] = 'cycles'
     for i in range(coco.MODES[mode][0]):
@@ -662,7 +681,15 @@ def run(report, mode, scenario, coco):
         tinglan = report['tinglan'] = {'opens': 0, 'exits': 0}
         try:
             native(coco, tinglan, mode)
-        except Exception:
+        except Exception as exc:
+            # Keep only finite error codes and our own source line numbers.
+            import traceback
+            frames = [f.lineno for f in traceback.extract_tb(exc.__traceback__) if f.filename == __file__]
+            tinglan['failure_line'] = frames[-1] if frames else 0
+            tinglan['failure_call'] = frames[-2] if len(frames) >= 2 else 0
+            name = type(exc).__name__
+            tinglan['failure_type'] = name if name in ('CalledProcessError','TimeoutExpired','FileNotFoundError',
+                'RuntimeError','ValueError','TimeoutError','PermissionError','OSError','AttributeError','KeyError') else 'other'
             report.setdefault('failures', []).append(report['stage'])
         atomic_report(report)
         report['stage'] = 'tinglan_ui'

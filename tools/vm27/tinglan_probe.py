@@ -35,8 +35,8 @@ TOP_FLAGS = ('offline', 'native_installed', 'original_absent_before', 'original_
              'coco_removed', 'coco_data_retained', 'dpkg_clean')
 STAGES = ('session', 'installed_identity', 'coco_install', 'coco_playback', 'tinglan_playback', 'tinglan_ui',
           'coexistence', 'tinglan_removal', 'coco_removal', 'dpkg_readback', 'done', 'failed')
-NATIVE_FLAGS = ('desktop', 'renderer_restricted', 'partial_pss', 'audio_hda', 'tone_verified', 'reopened_existing_profile')
-NATIVE_NUMBERS = ('opens', 'exits', 'first_window_ms', 'max_window_ms', 'max_renderers', 'max_processes',
+NATIVE_FLAGS = ('pending_client_list', 'desktop', 'renderer_restricted', 'partial_pss', 'audio_hda', 'tone_verified', 'reopened_existing_profile')
+NATIVE_NUMBERS = ('failure_line', 'failure_call', 'opens', 'exits', 'first_window_ms', 'max_window_ms', 'max_renderers', 'max_processes',
                   'first_pss_kib', 'max_pss_kib', 'last_pss_kib', 'pss_processes', 'cpu_peak_pct', 'observations',
                   'left_peak', 'right_peak', 'elapsed_s', 'signal_samples', 'audio_first_signal_ms')
 UI_FLAGS = ('electron_45_4_1', 'profile_saved', 'passed')
@@ -274,7 +274,13 @@ def verify_guest(data, mode, scenario):
         coco_probe.check_guest(data['coco'])
     if 'tinglan' in data:
         native = data['tinglan']
-        scalar_fields(native, NATIVE_FLAGS, NATIVE_NUMBERS, ('status',))
+        scalar_fields(native, NATIVE_FLAGS, NATIVE_NUMBERS, ('status','startup_failure','failure_type'))
+        require(native.get('startup_failure') in (None,'early_exit','window_timeout') and
+                native.get('failure_type') in (None,'CalledProcessError','TimeoutExpired','FileNotFoundError',
+                    'RuntimeError','ValueError','TimeoutError','PermissionError','OSError','AttributeError','KeyError','other'),
+                'unrecognized startup diagnostic')
+        if native.get('status')=='passed':
+            require(not {'failure_line','failure_call','startup_failure','failure_type'}.intersection(native), 'failed startup')
         require(native.get('status') in ('launcher', 'cycles', 'audio', 'passed'), 'unexpected native phase')
     if 'ui' in data:
         ui = data['ui']
