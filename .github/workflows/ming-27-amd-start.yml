@@ -1,0 +1,66 @@
+name: Ming 27 isolated installer diagnosis
+on:
+  push:
+    branches: [codex/ming-os-27-rc2]
+    paths: ['tools/qa/amd-start27/request']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  startup:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check real input identity and download the base in isolation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/diagnosis"
+          mkdir -m700 "$work"
+          read -r run sha digest bytes mode <tools/vm27/compat-candidate
+          [[ "$run $sha $digest $bytes" == '52137395155 a7f9e8b49d0be2a2066ae8d1f707f8657c6efc17 596f7840321e04a463871c62c1b099bab5bf4feff35291be9152a9e26f1cebe2 1859129344' ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '
+            .head_sha==$sha and .head_branch=="codex/ming-os-27-rc2" and .head_repository.full_name=="bzm2008/ming-os" and
+            .path==".github/workflows/ming-27-iso.yml" and .conclusion=="success"'
+          gh run download "$run" -n "ming27-test-$sha" --dir "$work/media"
+          cd "$work/media"
+          echo "$digest  ming-os-27.0.0-rc.2-amd64.iso" | sha256sum -c -
+          jq -e --arg sha "$sha" --arg digest "$digest" '.profile=="vm-test" and .release_eligible==false and .source_commit==$sha and .iso_sha256==$digest and .iso_size==1859129344' build.json
+          printf 'CANDIDATE_SHA=%s\nCANDIDATE_DIGEST=%s\nCANDIDATE_BYTES=%s\n' "$sha" "$digest" "$bytes" >> "$GITHUB_ENV"
+      - name: Build a non-deliverable diagnostic copy with installer exit reporting only
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sudo apt-get update -qq
+          sudo apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends xorriso squashfs-tools qemu-system-x86 qemu-utils ovmf python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
+          work="$RUNNER_TEMP/diagnosis"
+          iso="$work/media/ming-os-27.0.0-rc.2-amd64.iso"
+          xorriso -osirrox on -indev "$iso" -extract /live/filesystem.squashfs "$work/original.squashfs"
+          sudo unsquashfs -no-progress -d "$work/extracted" "$work/original.squashfs" > /dev/null
+          sudo env RUNNER_TEMP="$RUNNER_TEMP" GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            /usr/bin/python3 -IB tools/qa/amd-start27/observe.py "$work" prepare
+          sudo bash -n "$work/extracted/usr/local/sbin/ming-live-install"
+          sudo mksquashfs "$work/extracted" "$work/debug.squashfs" -noappend -no-progress -comp zstd -Xcompression-level 3 -processors 2
+          printf 'NOT FOR ACCEPTANCE OR DISTRIBUTION\n' > "$work/observation"
+          xorriso -indev "$iso" -outdev "$work/diagnostic.iso" \
+            -map "$work/debug.squashfs" /live/filesystem.squashfs \
+            -map "$work/observation" /.disk/ming-boot-observation -boot_image any replay
+          echo "$CANDIDATE_DIGEST  $iso" | sha256sum -c -
+      - name: Observe both first launches as the ordinary Live session, no disk selection
+        run: |
+          set -euo pipefail
+          for profile in amd-fx amd-piledriver; do
+            timeout 550s python3 -IB tools/qa/amd-start27/observe.py "$RUNNER_TEMP/diagnosis" "$profile"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-boot-diagnosis
+          path: ${{ runner.temp }}/diagnosis/amd-*.json
+          if-no-files-found: warn
+          retention-days: 7
