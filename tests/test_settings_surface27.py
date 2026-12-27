@@ -155,13 +155,24 @@ def test_settings_search_visibility_and_dark_large_text(tmp_path, monkeypatch):
         page = window.content_stack.get_visible_child()
         assert not any(isinstance(widget, m.Adw.PreferencesGroup) and widget.get_title() == title
                        for widget in _widgets(page))
+        # On a compact surface verify the active detail, then expose the
+        # list before measuring it. A hidden page retains its old allocation.
+        compact = window.split.get_collapsed()
+        if compact:
+            assert window.split.get_show_content() and window.content_stack.get_mapped()
+            window.split.set_show_content(False)
+            pump()
         row = window.nav_list.get_selected_row()
-        assert row is window.nav_rows[title]
+        assert row is window.nav_rows[title] and row.get_mapped()
         ok, bounds = row.compute_bounds(window.nav_scroll)
         assert ok and bounds.get_height() > 0
         y, bottom = bounds.get_y(), bounds.get_y() + bounds.get_height()
         page_size = window.nav_scroll.get_vadjustment().get_page_size()
         assert y >= 4 and bottom <= page_size - 4, (title, y, bottom, page_size)
+        if compact:
+            window.split.set_show_content(True)
+            pump()
+            assert window.content_stack.get_visible_child_name() == title and page.get_mapped()
 
     window = m.MingSettings(app)
     previous = window.style_manager.get_color_scheme()

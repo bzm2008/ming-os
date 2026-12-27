@@ -49,8 +49,9 @@ def test_native_settings_pilot(tmp_path, monkeypatch):
     assert app.register(None)
     errors = []
     monkeypatch.setattr(sys, "excepthook", lambda t, e, tb: errors.append(str(e)))
-    m.os = Mock(wraps=os)
-    m.os.path = Mock(wraps=os.path)
+    # Keep real O_NOFOLLOW / O_CREAT / descriptor types for the settings writer.
+    m.os = SimpleNamespace(**vars(os))
+    m.os.path = SimpleNamespace(**vars(os.path))
     m.os.path.isfile = lambda p: str(p) == "/usr/bin/ming-shell" or os.path.isfile(p)
     m.run = lambda *_a, **_kw: (1, "", "")
     m.run_async = m.run_capture_async = lambda *_a, **_kw: None
