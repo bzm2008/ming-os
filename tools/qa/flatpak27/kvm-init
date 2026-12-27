@@ -1,0 +1,31 @@
+#!/bin/bash
+# PID 1 only in the private diskless lab. No device, account or data from a host.
+set -euo pipefail
+test $$ == 1 || exit 2
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin LANG=C.UTF-8
+mkdir -p /dev /proc /sys /run
+mount -t devtmpfs devtmpfs /dev
+exec </dev/console >/dev/console 2>&1
+trap '/bin/busybox reboot -f' EXIT
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs tmpfs /run
+mkdir -p /dev/shm /dev/pts /run/dbus /tmp
+mount -t tmpfs tmpfs /dev/shm
+mount -t devpts devpts /dev/pts
+mount -t tmpfs -o mode=1777,size=1050m tmpfs /tmp
+ip link set lo up
+hostname pkg-lab
+dbus-uuidgen --ensure
+dbus-daemon --system
+test "$(ls /sys/class/net)" = lo
+cd /lab
+if runuser -u sandboxuser -- env HOME=/home/sandboxuser timeout --kill-after=5s 170s \
+    bash tools/qa/flatpak27/offline.sh >/run/flatpak.log 2>&1; then
+    grep -E '^PASS:' /run/flatpak.log
+    echo MING_FLATPAK_OK
+else
+    # Only diagnostics from trusted, synthetic test objects. Exclude ephemeral key data.
+    grep -viE 'GPG|gnupg|trustdb|^pub |^uid |fingerprint|[0-9a-fA-F]{40}' /run/flatpak.log | tail -32 || true
+    echo MING_FLATPAK_ERROR
+fi
