@@ -10,6 +10,7 @@ import { createFeedRuntime } from '../lib/feed-runtime.mjs';
 import { DesktopImRelay } from '../lib/im-relay.mjs';
 import { fileURLToPath } from 'node:url';
 import { DesktopController } from '../lib/desktop-controller.mjs';
+import { workflowDesk, receiveCitation } from '../lib/workflow.mjs';
 import { attachWorkspace } from '../lib/workspace-runtime.mjs';
 import { createFeishuLink } from '../lib/connector-feishu-link.mjs';
 import { createConnectorLinks } from '../lib/connector-link.mjs';
@@ -34,6 +35,7 @@ const assets = new Map([
   ['/settings.css', 'text/css'],
   ['/conversation.mjs', 'text/javascript'],
   ['/nested-corners.mjs', 'text/javascript'],
+  ['/workflow-view.mjs', 'text/javascript'],
   ['/workspace-view.mjs', 'text/javascript'],
   ['/remote-main-view.mjs', 'text/javascript'],
   ['/reactions.mjs', 'text/javascript'],
@@ -57,6 +59,64 @@ const assetHeaders = {
   'Referrer-Policy': 'no-referrer',
 };
 protocol.registerSchemesAsPrivileged([{ scheme: 'ming-chat', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+
+
+// Register before the first top-level await. On Linux, re-entry must not start a
+// second workspace, relay, or background scheduler. Ignore additional argv.
+const workflows = workflowDesk({
+  changed: initial => notify('ming-chat:workflow-changed', {initial}),
+  async choosePath() {
+    const result = await dialog.showSaveDialog(window, {
+      title:'用 Papyrus 保存为新文档', defaultPath:join(app.getPath('documents'), '网页整理.docx'),
+      filters:[{name:'Word 文档', extensions:['docx']}],
+    });
+    return result.canceled ? undefined : result.filePath;
+  },
+  async confirmCloud(record) {
+    const {response} = await dialog.showMessageBox(window, {
+      type:'question', title:'铭荼 · 单次联网授权', message:'仅将以下标题、网址和选区发给 Scallion 免费模型？',
+      detail:[record.source.title,record.source.url,record.quote.text].join('\n\n'),
+      buttons:['取消','确认本次发送'], defaultId:0, cancelId:0,
+    });
+    return response === 1;
+  },
+  async confirmUndo(path) {
+    const {response} = await dialog.showMessageBox(window, {
+      type:'question', title:'撤销另存', message:'将本次生成的未修改文件移入回收站？',
+      detail:path, buttons:['保留','移入回收站'], defaultId:0, cancelId:0,
+    });
+    return response === 1;
+  },
+  trash:path => shell.trashItem(path),
+});
+let window;
+let queuedCitation;
+let rejectedCitation = false;
+function receiveHandoff(data) {
+  if (data?.record) {
+    try { workflows.incoming(data.record); }
+    catch { rejectedCitation = true; notify('ming-chat:workflow-changed', {rejected:true}); }
+  }
+  if (data?.invalid) {
+    rejectedCitation = true;
+    notify('ming-chat:workflow-changed', {rejected:true});
+  }
+  if (window && !window.isDestroyed()) {
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+  }
+}
+if (process.platform === 'linux') {
+  if (process.argv.includes('--ming-citation-stdin')) {
+    try { queuedCitation = {record: receiveCitation()}; }
+    catch { queuedCitation = {invalid:true}; }
+  }
+  if (!app.requestSingleInstanceLock(queuedCitation ?? {})) app.exit(0);
+  app.on('second-instance', (_event, _argv, _cwd, data) => receiveHandoff(data));
+  if (queuedCitation) receiveHandoff(queuedCitation);
+  queuedCitation = undefined;
+}
 
 const controller = new DesktopController({account: getAccount, async createComputer(signal) {
   const {createComputer} = await import('./computer.mjs');
@@ -188,7 +248,6 @@ try {
 }
 const connectorLinks = connectors ? createConnectorLinks({runtime: connectors}) : null;
 const feishuLink = connectors ? createFeishuLink({runtime:connectors}) : null;
-let window;
 let login;
 let loginEpoch = 0;
 let quitting = false;
@@ -283,6 +342,19 @@ function handle(channel, fn) {
   });
 }
 
+handle('workflow', async (action, payload) => {
+  if (process.platform !== 'linux') return {unsupported:true};
+  try {
+    if (action === 'prepare') workflows.prepare(payload);
+    else if (action === 'run') await workflows.run(payload?.id, payload?.action);
+    else if (action !== 'snapshot') throw new Error('无效操作。');
+    const rejection = rejectedCitation;
+    rejectedCitation = false;
+    return {tasks:workflows.snapshot(), rejected:rejection};
+  } catch {
+    return {tasks:workflows.snapshot(), error:'无法执行这次操作。请核对输入、当前任务和可用空间。'};
+  }
+});
 handle('list', () => controller.listSessions());
 handle('create', () => controller.createSession());
 handle('open', sessionId => controller.openSession(id(sessionId)));
@@ -768,6 +840,7 @@ app.on('window-all-closed', () => {
 app.on('before-quit', event => {
   if (quitting) return;
   quitting = true;
+  workflows.close();
   connectorLinks?.close();
   feishuLink?.close();
   event.preventDefault();

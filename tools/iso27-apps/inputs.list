@@ -79,6 +79,7 @@ apps/ming-agent/app-chat/settings.mjs
 apps/ming-agent/app-chat/shell-security.mjs
 apps/ming-agent/app-chat/start.mjs
 apps/ming-agent/app-chat/styles.css
+apps/ming-agent/app-chat/workflow-view.mjs
 apps/ming-agent/app-chat/workspace-view.mjs
 apps/ming-agent/app-editor/editor-ui.js
 apps/ming-agent/app-editor/editor.css
@@ -153,6 +154,8 @@ apps/ming-agent/lib/wechat-binding.mjs
 apps/ming-agent/lib/wechat-ilink.mjs
 apps/ming-agent/lib/wecom-binding.mjs
 apps/ming-agent/lib/wecom-transport.mjs
+apps/ming-agent/lib/workflow-policy.py
+apps/ming-agent/lib/workflow.mjs
 apps/ming-agent/lib/workspace-runtime.mjs
 apps/ming-agent/lib/workspace-store.mjs
 apps/ming-agent/lib/workspace-tick.mjs

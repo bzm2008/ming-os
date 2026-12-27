@@ -365,6 +365,38 @@ def open_ming_tea(message, launch=subprocess.Popen):
     return {"ok": False, "error": "not_installed"}
 
 
+def prepare_citation(message, launch=subprocess.Popen, validate=subprocess.run):
+    """Transfer one checked selection via an anonymous in-memory descriptor, never argv."""
+    if set(message) != {"type", "record"} or message.get("type") != "prepare-citation":
+        return {"ok": False, "error": "bad_request"}
+    try:
+        body = json.dumps(message["record"], ensure_ascii=False).encode()
+        if len(body) > 32768:
+            raise ValueError
+        result = validate(["/usr/bin/ming-browserctl", "validate-citation"], input=body,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}, timeout=5, check=True)
+        data = json.loads(result.stdout)
+        if (data.get("schema") != "os.ming.browser.v1" or data.get("ok") is not True
+                or data.get("result") != message["record"]):
+            raise ValueError
+        # The installed Ming Tea launcher consumes exactly this regular anonymous fd.
+        # No file path, clipboard item, shell, network address or command from the page.
+        with os.fdopen(os.memfd_create("ming-citation", os.MFD_CLOEXEC), "w+b") as descriptor:
+            descriptor.write(body)
+            descriptor.seek(0)
+            env = {key: os.environ[key] for key in (
+                "HOME", "LANG", "LC_ALL", "LC_CTYPE", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY",
+                "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "XDG_DATA_HOME", "XDG_CONFIG_HOME",
+                "XDG_CACHE_HOME", "XDG_CURRENT_DESKTOP", "XMODIFIERS", "GTK_IM_MODULE", "QT_IM_MODULE")
+                if key in os.environ}
+            launch(["/usr/bin/ming-tea", "--ming-citation-stdin"], env={**env, "PATH": "/usr/local/bin:/usr/bin:/bin"},
+                   stdin=descriptor, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        return {"ok": True}
+    except (OSError, ValueError, TypeError, AttributeError, RecursionError, subprocess.SubprocessError):
+        return {"ok": False, "error": "launch_failed"}
+
+
 def main(*, ndjson=False):
     def emit(event):
         write_message(sys.stdout.buffer, event, ndjson=ndjson)
@@ -378,6 +410,8 @@ def main(*, ndjson=False):
         stream(message, sys.stdin.buffer.fileno(), emit)
     elif message is not None and message.get("type") == "search":
         emit(handle_search(message))
+    elif message is not None and message.get("type") == "prepare-citation":
+        emit(prepare_citation(message))
     elif message is not None and message.get("type") == "open-ming-tea":
         emit(open_ming_tea(message))
     elif message is not None:

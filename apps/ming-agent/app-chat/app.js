@@ -1,3 +1,4 @@
+import { mountWorkflow } from './workflow-view.mjs';
 import { Conversation, shortToolName } from './conversation.mjs';
 import { destinations, workspaceStatuses, splitActivities, searchHistory, messageId, currentTimeText, localDateInput,
   activityReason, ideaFlow, ideaSteps, resourceOrigin, filterLibraryEntries, feedReplyTarget, usageProgress, MemoryMarks,
@@ -11,6 +12,7 @@ import { matchNestedCorners } from './nested-corners.mjs';
 matchNestedCorners(document.documentElement, '.composer, .suggestion, .guide-tile, .activity, .agent-section, .model-choice-list, .account-dialog, .workspace-card, .chat-file-card, .connector-card, .connector-form, .connector-tile, .catalog-card, .memory-row, .operation-preview, .ming-reaction-picker, .ming-reaction-bar');
 
 const api = window.mingChat ?? window.ming;
+if (api?.localWorkflow) mountWorkflow(api);
 const byId = id => document.getElementById(id);
 const ui = {
   sidebar: byId('sidebar'), workspace: document.querySelector('.workspace'), shade: byId('sidebar-shade'),

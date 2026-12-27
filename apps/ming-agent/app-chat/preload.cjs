@@ -1,6 +1,12 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('mingChat', {
+  localWorkflow: (action, payload) => ipcRenderer.invoke('ming-chat:workflow', action, payload),
+  onLocalWorkflow: callback => {
+    const listener = (_event, value) => callback(value);
+    ipcRenderer.on('ming-chat:workflow-changed', listener);
+    return () => ipcRenderer.removeListener('ming-chat:workflow-changed', listener);
+  },
   listSessions: () => ipcRenderer.invoke('ming-chat:list'),
   createSession: () => ipcRenderer.invoke('ming-chat:create'),
   openSession: sessionId => ipcRenderer.invoke('ming-chat:open', sessionId),

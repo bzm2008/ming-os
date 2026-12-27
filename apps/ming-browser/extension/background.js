@@ -260,6 +260,21 @@ async function fill(message) {
 
 browser.runtime.onMessage.addListener((message, sender) => {
   if (sender.url !== sidebarURL || !Number.isInteger(message?.windowId)) return undefined;
+  if (message.type === "prepare-citation") {
+    if (!Number.isInteger(message.tabId) || sender.tab ||
+        Object.keys(message).some(k => !["type", "windowId", "tabId", "record"].includes(k))) return undefined;
+    return readCitation(message).then(fresh => {
+      // Only forward a fresh value read from the same active tab, never caller fields.
+      const review = message.record;
+      if (!fresh?.record || fresh.record.schema !== review?.schema ||
+          fresh.record.source.url !== review?.source?.url || fresh.record.source.title !== review?.source?.title ||
+          fresh.record.quote.text !== review?.quote?.text || fresh.record.quote.truncated !== review?.quote?.truncated) {
+        return {ok: false, error: "page_changed"};
+      }
+      return browser.runtime.sendNativeMessage(HOST, {type: "prepare-citation", record: fresh.record})
+        .catch(() => ({ok: false, error: "launch_failed"}));
+    });
+  }
   if (message.type === "open-ming-tea") {
     if (Object.keys(message).some(key => !["type", "windowId"].includes(key))) return undefined;
     return currentTab(message.windowId).then(tab => tab && !tab.incognito ?

@@ -752,3 +752,30 @@ details[open] > summary.activity-summary::after { transform: rotate(90deg); }
 .page-body .feed-actions { gap: .65rem; flex-wrap: wrap; }
 .page-body .feed-read-state { margin-inline-start: auto; }
 .page-body .goal-step:has(input:checked) span { text-decoration: line-through; color: var(--muted); }
+
+/* The desktop handoff is confined to the trusted Ming Tea window. */
+.workflow-trigger { display:inline-flex; align-items:center; gap:.3rem; white-space:nowrap; }
+.workflow-trigger[data-pending=yes] { color:var(--accent); background:var(--tint); border-color:var(--accent); }
+.workflow-dialog { width:min(40rem,calc(100% - 1rem)); padding:1.25rem; overflow:auto; }
+.workflow-note { margin:.6rem 0; font-size:.83rem; color:var(--muted); }
+.workflow-dialog form { display:flex; flex-wrap:wrap; gap:.55rem; align-items:end; }
+.workflow-dialog label { display:grid; flex:1 1 8rem; gap:.3rem; font-size:.83rem; }
+.workflow-dialog label:nth-child(2) { flex-basis:14rem; }
+.workflow-dialog input, .workflow-dialog select {
+  width:100%; min-width:0; height:2.3rem; padding:.4rem .6rem; font:inherit;
+  color:var(--text); background:var(--panel); border:1px solid var(--line-strong); border-radius:.5rem;
+}
+.workflow-dialog input:focus-visible, .workflow-dialog select:focus-visible { outline:2px solid var(--focus); }
+.workflow-dialog .dialog-action { margin:0; }
+.workflow-card { margin:1rem 0; border:1px solid var(--line); padding:1rem; border-radius:.8rem;
+  background:linear-gradient(155deg,var(--tint),var(--panel) 8rem); overflow-wrap:anywhere; }
+.workflow-card h3 { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; font-size:1rem; margin:0 0 .8rem; }
+.workflow-card h3 span { color:var(--accent); font-size:.8rem; }
+.workflow-card h4 { margin:.8rem 0 .3rem; color:var(--muted); font-size:.84rem; }
+.workflow-text { unicode-bidi:plaintext; white-space:pre-wrap; margin:.25rem 0; font-size:.91rem; }
+.workflow-state { color:var(--accent); margin:.75rem 0; font-size:.84rem; }
+.workflow-actions { display:flex; gap:.5rem; flex-wrap:wrap; }
+@media (max-width: 680px) {
+  .workflow-trigger span:last-child {display:none}
+  .workflow-trigger {padding:.25rem .45rem}
+}
