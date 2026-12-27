@@ -75,6 +75,19 @@ class Authlab(unittest.TestCase):
             self.api.consume(b"", events)
         self.assertNotIn("unrelated", json.dumps(events))
 
+    def test_only_allowlisted_details_survive_failure(self):
+        trace = (b"MING_AUTHSTEP:skip/loader;MING_AUTHSTEP:skip/display;MING_AUTHSTEP:skip/error-content;"
+                 b"MING_AUTHSTEP:other/identity;MING_AUTHLAB:failed;")
+        self.assertEqual(self.api.diagnostics(trace), {"skip": ["loader", "display"]})
+        with self.assertRaises(RuntimeError):
+            self.api.consume(trace, [])
+        with mock.patch.object(self.api.guest, "detail") as detail:
+            allowed = self.api.guest.checks("skip", b"unknown\nAUTHSTEP:private-content\nAUTHSTEP:gtk\n")
+            self.assertEqual(allowed, "gtk")
+            detail.assert_called_once_with("skip", "gtk")
+        self.assertEqual(self.api.guest.wrapper_hint(b"dbus-run-session: details"), "bus-failed")
+        self.assertEqual(self.api.guest.wrapper_hint(b"unrecognized"), "wrapper")
+
     def test_unit_and_scope(self):
         unit = self.api.unit(BUILD["build_id"]).decode()
         for value in ("Before=display-manager.service", "PrivateNetwork=yes", "ProtectSystem=strict",

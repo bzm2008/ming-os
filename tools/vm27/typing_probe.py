@@ -36,9 +36,9 @@ FLAGS = ('offline','ordinary_before','ordinary_after','installed_engine','electr
          'clipboard_default_off','clipboard_consent','clipboard_text_captured','clipboard_search',
          'clipboard_pin','clipboard_password_filtered','clipboard_sensitive_mime_filtered',
          'clipboard_cross_app_paste','clipboard_clear','clipboard_disabled_no_capture')
-PHASES = ('services','engine_service','gtk_context','electron_sandbox',
+PHASES = ('services','engine_service','gtk_context','electron_preflight','electron_sandbox',
           *(app+'_'+method for app in ('gtk','electron','browser')
-            for method in ('start','window','focus','pinyin_activate','pinyin','pinyin_commit',
+            for method in ('start','launch','window','focus','pinyin_activate','pinyin','pinyin_commit',
                            'wubi_activate','wubi','wubi_commit','english_activate','english','proof')),
           'clipboard_consent','clipboard_enable','clipboard_capture','clipboard_search','clipboard_pin',
           'clipboard_privacy','clipboard_password_transfer','clipboard_password_filter','clipboard_mime_transfer',
@@ -48,6 +48,15 @@ ENUMS = {
     'engine_status_exit': ('zero','nonzero','unavailable'),
     'engine_before_context': ('no_context','closed','active','other','unavailable'),
     'engine_before_context_exit': ('zero','nonzero','unavailable'),
+    'electron_page_stage': ('not_observed','invalid','script_entered','source_bound','runtime_loaded',
+                            'waiting_ready','app_ready','window_created','page_loading','page_loaded',
+                            'page_script_ready','window_shown','state_ready'),
+    'electron_page_failure': ('not_observed','invalid','none','source_argument','source_mismatch',
+                              'runtime_setup','unexpected_exception','unexpected_rejection','session_setup',
+                              'window_creation','page_load','renderer_gone','page_script','page_state','ready_rejected'),
+    'electron_runtime_error': ('none','sandbox','shared_library','app_entry','display','argument','gpu','other'),
+    **{'electron_'+item+'_check': ('ready','missing','untrusted','unreadable')
+       for item in ('runtime','script','default_app')},
     'engine_method': ('pinyin','wbx','keyboard_us','none','other','unavailable'),
     **{app+'_child_state': ('running','exit_zero','exit_nonzero','signalled')
        for app in ('gtk','electron','browser')},
@@ -182,7 +191,10 @@ def validated(raw, sha, memory):
     if raw['passed']:
         require(raw['phase'] == 'passed' and 'exception_type' not in raw
                 and all(raw.get(flag) is True for flag in FLAGS)
-                and all(field in raw for field in (*hashes,'memory_kib','minimum_available_kib')),
+                and all(field in raw for field in (*hashes,'memory_kib','minimum_available_kib'))
+                and raw.get('electron_page_stage') == 'state_ready'
+                and raw.get('electron_page_failure') == 'none'
+                and raw.get('electron_runtime_check') == raw.get('electron_script_check') == 'ready',
                 'incomplete successful report')
     return raw
 

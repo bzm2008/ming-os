@@ -118,15 +118,17 @@ def prepare(vm):
                     and g.realpath(str(Path(path).parent)) == str(Path(path).parent), "unsafe location")
         g.mkdir(str(guest.BASE))
         g.chmod(0o755, str(guest.BASE))
-        # Copy the runner's distro-signed virtual display tools, never install a
+        # Copy the Debian 13 archive's virtual display tools, never install a
         # package or use the real greeter display. They run as the synthetic UID.
-        for src in (Path("/usr/bin/Xvfb"), Path("/usr/bin/xvfb-run"), HERE/"authlab_guest.py",
+        display = vm.report_path.parent/"display"
+        require(display.resolve(strict=True) == display and display.is_dir(), "unsafe tool path")
+        for src in (display/"Xvfb", display/"xvfb-run", HERE/"authlab_guest.py",
                     HERE.parent/"qa/account27/authlab_session.py"):
             require(src.is_file() and not src.is_symlink() and 0 < src.stat().st_size < 12*1024**2,
                     "invalid lab tool")
             dest = str(guest.BASE/src.name)
             g.upload(str(src), dest)
-            g.chmod(0o755 if src.parent == Path("/usr/bin") else 0o644, dest)
+            g.chmod(0o755 if src.parent == display else 0o644, dest)
         g.write(UNIT, unit(build["build_id"]))
         g.chmod(0o644, UNIT)
         g.ln_s("../ming-authlab.service", LINK)
@@ -139,6 +141,16 @@ def consume(raw, previous):
             and records == [v.encode() for v in guest.ORDER[:len(records)]]
             and previous == list(guest.ORDER[:len(previous)]), "unexpected stage")
     return list(guest.ORDER[:len(records)])
+
+
+def diagnostics(raw):
+    known_cases = {s.encode(): s for s in guest.CASES}
+    known_steps = {s.encode(): s for s in guest.STEPS}
+    output = {}
+    for case, step in re.findall(rb"MING_AUTHSTEP:([a-z]{1,10})/([a-z-]{1,22});", raw)[:256]:
+        if case in known_cases and step in known_steps:
+            output.setdefault(known_cases[case], []).append(known_steps[step])
+    return output
 
 
 def exercise_authlab(vm, secret):
@@ -156,7 +168,14 @@ def exercise_authlab(vm, secret):
         require(time.monotonic() < deadline, "fixture timeout")
         time.sleep(.35)
         old = vm.report["events"]
-        events = consume((vm.work/"authlab.serial").read_bytes(), old)
+        raw = (vm.work/"authlab.serial").read_bytes()
+        details = diagnostics(raw)
+        if details != vm.report.get("checks"):
+            vm.report["checks"] = details
+            # Persist partial diagnostic state even when the same serial read
+            # also contains a failure, which consume() must always reject.
+            owner.save(vm, "checking-"+guest.ORDER[len(old)])
+        events = consume(raw, old)
         if events != old:
             vm.report["events"] = events
             owner.save(vm, "checked-"+events[-1])

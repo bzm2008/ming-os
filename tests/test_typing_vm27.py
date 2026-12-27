@@ -23,6 +23,8 @@ BUILD = dict(source_commit=SHA,iso_sha256=HASH,iso_size=1852088320,
 def result():
     return dict(schema=1,passed=True,source_commit=SHA,product=guest.DMI,phase='passed',
                 memory_kib=1960000,minimum_available_kib=190000,
+                electron_page_stage='state_ready',electron_page_failure='none',
+                electron_runtime_check='ready',electron_script_check='ready',
                 **{flag:True for flag in probe.FLAGS},
                 **{field:HASH for field,_marker in probe.PROOFS.values()})
 
@@ -58,7 +60,9 @@ class IdentityTests(unittest.TestCase):
         for field,value in (('password','private'),('text','private'),('electron_sandbox',1),
                             ('minimum_available_kib',0),('memory_kib',4096000),('gtk_sha256','bad'),
                             ('phase','clipboard_capture'),('source_commit','c'*40),
-                            ('engine_state','private'),('engine_status_exit',1)):
+                            ('engine_state','private'),('engine_status_exit',1),
+                            ('electron_page_stage','private'),('electron_page_failure','page_load'),
+                            ('electron_runtime_check','missing'),('electron_script_check','missing')):
             with self.assertRaises(RuntimeError):
                 probe.validated(dict(data,**{field:value}),SHA,2048)
         fail = dict(data,passed=False,phase='clipboard_capture',exception_type='private message')

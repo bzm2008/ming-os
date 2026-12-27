@@ -9,6 +9,7 @@ import runpy
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from urllib.parse import unquote
 
@@ -21,6 +22,12 @@ SHELLS = (Path('/usr/local/bin/ming-shell'),Path('/usr/bin/ming-shell'))
 QUIET = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 REPORT = dict(schema=1, passed=False)
 PROCESS = []
+EDITORS = []
+ELECTRON_STAGES = ('script_entered','source_bound','runtime_loaded','waiting_ready','app_ready',
+                   'window_created','page_loading','page_loaded','page_script_ready','window_shown','state_ready')
+ELECTRON_FAILURES = ('none','source_argument','source_mismatch','runtime_setup','unexpected_exception',
+                     'unexpected_rejection','session_setup','window_creation','page_load',
+                     'renderer_gone','page_script','page_state','ready_rejected')
 
 # Remote state 0 can mean a running service without a focused input context.
 # No daemon address, process id, command output or actual text is exported.
@@ -69,8 +76,9 @@ def memory():
     REPORT['minimum_available_kib'] = min(available, REPORT.get('minimum_available_kib', available))
 
 
-def launch(*args):
-    child = subprocess.Popen(args, start_new_session=True, **QUIET)
+def launch(*args, stderr=subprocess.DEVNULL):
+    child = subprocess.Popen(args,start_new_session=True,stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL,stderr=stderr)
     PROCESS.append(child)
     return child
 
@@ -166,15 +174,40 @@ def visible_ids(pattern):
         return []
 
 
+def provided(path, executable=False):
+    if not path.is_file():
+        return 'missing'
+    if path.resolve() != path or path.stat().st_uid != 0 or path.stat().st_mode & 0o022:
+        return 'untrusted'
+    if not os.access(str(path), os.X_OK if executable else os.R_OK):
+        return 'unreadable'
+    return 'ready'
+
+
+def electron_preflight():
+    REPORT['electron_runtime_check'] = provided(ELECTRON, True)
+    REPORT['electron_script_check'] = provided(ROOT / 'electron.cjs')
+    REPORT['electron_default_app_check'] = provided(ELECTRON.parent / 'resources/default_app.asar')
+    check(REPORT['electron_runtime_check'] == REPORT['electron_script_check'] == 'ready')
+
+
 class Editor:
     def __init__(self, kind, sha):
         self.kind = kind
         self.root = OUT / kind
         self.root.mkdir(mode=0o700)
+        self.proc = None
+        self.stderr = None
+        EDITORS.append(self)
         if kind == 'gtk':
             args = ['/usr/bin/python3', '-IB', str(ROOT / 'gtk.py'), sha, str(self.root)]
         elif kind == 'electron':
-            args = [str(ELECTRON), '--ozone-platform=x11', str(ROOT / 'electron.cjs'), sha]
+            phase('electron_preflight')
+            electron_preflight()
+            self.stderr = tempfile.TemporaryFile(dir=str(self.root))
+            # The installed Tinglan/UI probe uses this same direct Electron
+            # script entry and ordinary X11 environment with sandbox enabled.
+            args = [str(ELECTRON), str(ROOT / 'electron.cjs'), sha]
         else:
             profile = self.root / 'profile'
             profile.mkdir(mode=0o700)
@@ -186,18 +219,62 @@ class Editor:
                 'user_pref("browser.newtabpage.enabled", false);\n')
             args = ['/usr/bin/firefox-esr', '--no-remote', '--new-instance', '--profile',
                     str(profile), (ROOT / 'browser.html').as_uri()]
-        self.proc = launch(*args)
+        phase(self.kind+'_launch')
+        self.proc = launch(*args, stderr=self.stderr if self.stderr is not None else subprocess.DEVNULL)
         REPORT[self.kind+'_child_state'] = 'running'
         pattern = '^MingTyping-' + {'gtk':'GTK$', 'electron':'Electron$', 'browser':'Firefox-'}[kind]
         phase(self.kind+'_window')
         self.wid = wait(lambda: self.window(pattern), 45)
         phase(self.kind+'_focus')
         self.activate()
+        if self.kind == 'electron':
+            self.electron_diagnostic()
+            check(REPORT.get('electron_page_stage') == 'state_ready'
+                  and REPORT.get('electron_page_failure') == 'none')
+
+    def electron_diagnostic(self):
+        if self.kind != 'electron':
+            return
+        path = self.root / 'diagnostic.json'
+        REPORT['electron_page_stage'] = 'not_observed'
+        REPORT['electron_page_failure'] = 'not_observed'
+        if path.exists():
+            try:
+                check(path.is_file() and not path.is_symlink() and path.stat().st_uid == os.getuid()
+                      and 0 < path.stat().st_size <= 1024)
+                info = json.loads(path.read_bytes())
+                check(type(info) is dict and set(info) == {'stage','failure'}
+                      and info['stage'] in ELECTRON_STAGES and info['failure'] in ELECTRON_FAILURES)
+                REPORT['electron_page_stage'],REPORT['electron_page_failure'] = info['stage'],info['failure']
+            except Exception:
+                REPORT['electron_page_stage'] = REPORT['electron_page_failure'] = 'invalid'
+        if self.proc is not None and self.proc.poll() is not None:
+            code = self.proc.returncode
+            REPORT[self.kind+'_child_state'] = 'signalled' if code < 0 else 'exit_zero' if code == 0 else 'exit_nonzero'
+        if self.stderr is not None:
+            # Keep stderr on the guest and reduce it to a fixed category.
+            # Use pread so the child's inherited write offset is untouched.
+            # Raw paths, application state and command output never leave it.
+            fd = self.stderr.fileno()
+            size = os.fstat(fd).st_size
+            tail = os.pread(fd,min(size,65536),max(0,size-65536)).lower()
+            categories = (
+                ('sandbox', (b'no usable sandbox',b'suid sandbox',b'zygote_host_impl_linux',b'sandbox_linux')),
+                ('shared_library',(b'error while loading shared libraries',)),
+                ('app_entry',(b'unable to find electron app',b'cannot find module',b'no such file or directory')),
+                ('display',(b'missing x server',b'failed to initialize the platform',b'cannot open display')),
+                ('argument',(b'bad option',b'unknown option',b'invalid command line')),
+                ('gpu',(b'gpu process isn',b'gpu process launch failed')),
+            )
+            REPORT['electron_runtime_error'] = next((category for category,needles in categories
+                                                        if any(token in tail for token in needles)),
+                                                       'other' if tail else 'none')
 
     def window(self, pattern):
         code = self.proc.poll()
         if code is not None:
             REPORT[self.kind+'_child_state'] = 'signalled' if code < 0 else 'exit_zero' if code == 0 else 'exit_nonzero'
+            self.electron_diagnostic()
             raise ChildProcessError()
         windows = visible_ids(pattern)
         if len(windows) == 1:
@@ -591,6 +668,8 @@ def main():
         phase('passed')
     except Exception as error:
         REPORT['exception_type'] = type(error).__name__
+        for editor in EDITORS:
+            editor.electron_diagnostic()
         service_observation()
         phase(REPORT['phase'])
     finally:
@@ -606,6 +685,9 @@ def main():
             pass
         for child in reversed(PROCESS):
             stop(child)
+        for editor in EDITORS:
+            if editor.stderr is not None:
+                editor.stderr.close()
         X.close()
     return 0 if REPORT['passed'] else 1
 

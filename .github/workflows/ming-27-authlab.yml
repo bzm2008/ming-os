@@ -47,8 +47,22 @@ jobs:
           test -c /dev/kvm
           sudo apt-get -qq update
           sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-utils \
-            fdisk e2fsprogs python3-pil python3-guestfs xvfb tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
-          test -z "$(dpkg -V xvfb)"
+            fdisk e2fsprogs python3-pil python3-guestfs tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
+          # Use the Debian 13 image digest from the D02 build. Only the two
+          # virtual display executables cross into the lab, with no host mount.
+          display=$(docker create --platform linux/amd64 debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c \
+            sh -ec 'apt-get -qq update
+              cd /tmp
+              apt-get -o Acquire::Retries=3 download xvfb
+              dpkg-deb -x xvfb_*_amd64.deb /display
+              test -x /display/usr/bin/Xvfb && test -x /display/usr/bin/xvfb-run')
+          trap 'docker rm -f "$display" >/dev/null' EXIT
+          timeout 150s docker start -a "$display"
+          test "$(docker inspect -f '{{.State.ExitCode}}' "$display")" = 0
+          install -d -m700 "$RUNNER_TEMP/display"
+          for tool in Xvfb xvfb-run; do
+            docker cp "$display:/display/usr/bin/$tool" "$RUNNER_TEMP/display/$tool"
+          done
           if ! compgen -G "/boot/vmlinuz-*" >/dev/null; then
             sudo apt-get -yqq --no-install-recommends install linux-image-virtual
           fi

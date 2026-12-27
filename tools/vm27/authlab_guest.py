@@ -16,6 +16,13 @@ USER = "minglabnp27"
 UID = 45927
 HOME = Path("/home") / USER
 ORDER = ("private", "standard", "skip", "shade", "set", "unlock", "expired", "locked", "complete")
+CASES = ORDER[2:-1]
+STEPS = ("start", "identity", "home", "runtime", "tools", "loader", "display", "bus", "session",
+         "status", "status-locked", "status-password", "status-empty", "status-expired", "status-unavailable",
+         "gtk", "mapped", "warning", "declined", "language", "later", "returned", "receipt", "np-preserved",
+         "passwd", "changed", "age", "surface", "no-return", "manual", "prompt", "rejection", "accepted",
+         "blocked", "finished", "timeout", "failed", "wrapper", "xauth", "server", "bus-failed",
+         "library", "timeout-display", "incomplete")
 
 
 def require(ok):
@@ -67,6 +74,30 @@ def mark(code):
     print("MING_AUTHLAB:"+code+";", flush=True)
 
 
+def detail(case, step):
+    require(case in CASES and step in STEPS)
+    print("MING_AUTHSTEP:"+case+"/"+step+";", flush=True)
+
+
+def checks(case, raw):
+    # Only explicit finite labels. Never forward an arbitrary output line,
+    # exception, package error, credential or return code to the serial port.
+    last = None
+    for step in re.findall(rb"^AUTHSTEP:([a-z-]{1,22})$", raw or b"", re.MULTILINE)[:32]:
+        if step.decode("ascii") in STEPS:
+            last = step.decode("ascii")
+            detail(case, last)
+    return last
+
+
+def wrapper_hint(errors):
+    for needle, name in ((b"error while loading shared libraries", "library"), (b"Xvfb failed", "server"),
+                         (b"xauth:", "xauth"), (b"dbus-run-session:", "bus-failed")):
+        if needle in errors:
+            return name
+    return "wrapper"
+
+
 def command(args):
     subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                    check=True, timeout=12, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"})
@@ -109,8 +140,12 @@ def provision(build):
     gid = standard()
     command(["/usr/bin/passwd", "-d", USER])
     mark("standard")
+    runtime = Path("/run") / USER
+    runtime.mkdir(mode=0o700)
+    os.chown(runtime, UID, gid)
     secret = "".join(secrets.choice(string.ascii_lowercase) for _ in range(32)).encode("ascii")
-    for case in ("skip", "shade", "set", "unlock", "expired", "locked"):
+    for case in CASES:
+        detail(case, "start")
         require(standard() == gid)
         if case == "expired":
             command(["/usr/bin/chage", "-E", "1", USER])
@@ -121,18 +156,41 @@ def provision(build):
             command(["/usr/bin/chage", "-E", "-1", USER])
         env = dict(PATH=str(BASE)+":/usr/bin:/bin", HOME=str(HOME), USER=USER, LOGNAME=USER,
                    LANG="C.UTF-8", GDK_BACKEND="x11", GTK_A11Y="none", GSK_RENDERER="cairo",
-                   XDG_RUNTIME_DIR=str(HOME), GSETTINGS_BACKEND="memory")
+                   XDG_RUNTIME_DIR=str(runtime), GSETTINGS_BACKEND="memory",
+                   XDG_CONFIG_HOME=str(HOME/".config"), XDG_STATE_HOME=str(HOME/".local/state"),
+                   XDG_CACHE_HOME=str(HOME/".cache"), XDG_DATA_HOME=str(HOME/".local/share"))
+        drop = dict(env=env, user=UID, group=gid, extra_groups=[], cwd=str(HOME))
+        if case == "skip":
+            require(all(os.access(p, os.X_OK) for p in (BASE/"xvfb-run", BASE/"Xvfb", "/usr/bin/xauth",
+                                                       "/usr/bin/xdpyinfo", "/usr/bin/dbus-run-session")))
+            detail(case, "tools")
+            loaded = subprocess.run(["/lib64/ld-linux-x86-64.so.2", "--list", str(BASE/"Xvfb")],
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, timeout=6, **drop)
+            require(loaded.returncode == 0)
+            detail(case, "loader")
         args = ["/usr/bin/python3", "-IB", str(BASE/"authlab_session.py"), case]
         if case != "set":
-            args = [str(BASE/"xvfb-run"), "-n", "93", "-s", "-screen 0 1280x800x24",
-                    "/usr/bin/dbus-run-session", "--"] + args
+            if case == "skip":
+                args = ["/usr/bin/dbus-run-session", "--"] + args
+            # Avoid racing the old display's lockfile on the next case.
+            number = str(93+CASES.index(case))
+            args = [str(BASE/"xvfb-run"), "-n", number, "-s", "-noreset -screen 0 1280x800x24"] + args
         # Debian 13's Popen drops uid, gid and supplementary groups before exec.
         # Only one-way inputs. No result from this process can choose a command,
         # a UID, a path or an operation to execute as root.
-        proc = subprocess.run(args, input=b"" if case in ("skip", "shade") else secret,
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
-                              user=UID, group=gid, extra_groups=[], cwd=str(HOME), timeout=30)
-        require(proc.returncode == 0 and proc.stdout.strip() == b"ok")
+        try:
+            proc = subprocess.run(args, input=b"" if case in ("skip", "shade") else secret,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE if case == "skip"
+                                  else subprocess.DEVNULL, timeout=30, **drop)
+        except subprocess.TimeoutExpired as exc:
+            checks(case, exc.stdout)
+            detail(case, "timeout")
+            raise
+        last = checks(case, proc.stdout)
+        if last is None:
+            detail(case, wrapper_hint(proc.stderr or b""))
+        require(proc.returncode == 0 and last == "finished")
         mark(case)
     mark("complete")
 
