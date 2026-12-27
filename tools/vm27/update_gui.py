@@ -257,7 +257,9 @@ def authenticate(vm, secret):
         require(white > 1480 and content > 3320, 'password field not empty')
     vm.click(644, 365)
     from performance_beta2 import frame
-    time.sleep(.4)
+    vm.call('input-send-event',events=[
+        {'type':'abs','data':{'axis':axis,'value':512}} for axis in ('x','y')])
+    time.sleep(.5)
     # Recheck active window and the same, still empty challenge after the click.
     active=frame(vm)
     require(auth_bar(active,focused=True)==bar

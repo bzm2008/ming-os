@@ -47,7 +47,11 @@ def authenticate(vm, secret, origin):
         time.sleep(.35)
         image=frame(vm)
     vm.click(644,365)
-    time.sleep(.4)
+    # VNC/QMP captures also contain the I-beam. Park it OFF the entry
+    # before doing the second strict action/user/blank-field check.
+    vm.call('input-send-event',events=[
+        {'type':'abs','data':{'axis':axis,'value':512}} for axis in ('x','y')])
+    time.sleep(.5)
     if not verified_request(frame(vm),bar,origin):
         raise RuntimeError('Store authorization changed before input')
     for ch in secret:
@@ -98,9 +102,14 @@ def completed(vm, has_open_button, left, top):
     deadline=time.monotonic()+210
     while time.monotonic()<deadline:
         time.sleep(3)
-        frame=vm.capture('online-install')
-        with Image.open(frame) as im:
+        # Do not persist any full frame while an authorization window
+        # could still be on screen. Inspect only the package detail row.
+        from performance_beta2 import frame as current_frame
+        from update_gui import auth_bar
+        with current_frame(vm) as im:
             assert im.size==(1280,800)
+            if auth_bar(im,narrow=True):
+                continue
             def read(rect, mode=7):
                 shift=-126 if rect[0]>=850 else -25
                 image=im.crop((rect[0]+shift+left,rect[1]+top,rect[2]+shift+left,rect[3]+top))
