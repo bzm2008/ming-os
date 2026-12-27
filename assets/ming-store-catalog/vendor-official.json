@@ -16,10 +16,14 @@
     },
     {
       "app_id": "tencent-meeting", "name": "腾讯会议", "package_name": "wemeet",
-      "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
+      "version": "3.26.10.401", "architectures": ["amd64"], "install_method": "vendor-deb",
+      "dependencies": ["libnss3", "libx11-6", "desktop-file-utils", "libpulse0", "libgcrypt20", "libdbus-1-3", "libsystemd0", "libudev1"],
       "license": "厂商许可协议", "categories": ["社交"], "vendor_homepage": "https://meeting.tencent.com/download/",
-      "installation_note": "仅提供官网入口。请核对厂商当前是否提供适合本机的 Linux DEB，兼容性尚未验证。",
-      "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
+      "download_url": "https://updatecdn.meeting.qq.com/cos/72e0e0023e1d1e6d4123fba28821aea1/TencentMeeting_0300000000_3.26.10.401_x86_64_default.publish.officialwebsite.deb",
+      "download_size": 197268516, "installed_size": 694069866, "desktop_ids": ["wemeetapp.desktop"],
+      "installation_note": "安装、更新或卸载前请先退出会议。按项目记录的 SHA256 校验官方 DEB，入会与音视频设备需单独验证。",
+      "identity": {"type": "sha256", "sha256": "70f37b029209c0ef91be9813eebf6650c6cb9a00f7c718490158773e2fe6acaf"},
+      "enabled": true, "protected": false
     },
     {
       "app_id": "baidunetdisk", "name": "百度网盘", "package_name": "baidunetdisk",
@@ -92,20 +96,15 @@
       "protected": false
     },
     {
-      "app_id": "wechat",
-      "name": "微信",
-      "package_name": "wechat",
-      "version": null,
-      "architectures": ["amd64"],
-      "install_method": "vendor-deb",
-      "dependencies": [],
-      "license": "厂商许可协议",
+      "app_id": "wechat", "name": "微信", "package_name": "wechat",
+      "version": "4.1.13.29", "architectures": ["amd64"], "install_method": "vendor-deb",
+      "dependencies": ["fonts-noto-cjk"], "license": "厂商许可协议", "categories": ["社交"],
       "vendor_homepage": "https://linux.weixin.qq.com/",
-      "identity": {"type": "sha256", "sha256": null},
-      "enabled": true,
-      "installation_mode": "user-provided",
-      "installation_note": "请从官方渠道取得安装文件后，通过 Ming Store 或 Ming Wine 工具箱确认安装。",
-      "protected": false
+      "download_url": "https://dldir1v6.qq.com/weixin/Universal/Linux/WeChatLinux_x86_64.deb",
+      "download_size": 231889724, "installed_size": 790129664, "desktop_ids": ["wechat.desktop"],
+      "installation_note": "官网下载地址会随版本更新。只安装与商店记录的 SHA256 一致的版本。登录与通信需按微信提示操作。",
+      "identity": {"type": "sha256", "sha256": "d5b21c6e21186a58b2c2fd41712a4ef90f9452735931a6b8500e85c5b0913b0b"},
+      "enabled": true, "protected": false
     },
     {
       "app_id": "wps",
@@ -120,24 +119,19 @@
       "identity": {"type": "sha256", "sha256": null},
       "enabled": true,
       "installation_mode": "user-provided",
-      "installation_note": "请从官方渠道取得安装文件后，通过 Ming Store 或 Ming Wine 工具箱确认安装。",
+      "installation_note": "厂商下载链接有时效。请在 WPS Linux 官网选择 x64 DEB，下载后从本地安装入口确认。使用范围以厂商许可为准。",
       "protected": false
     },
     {
-      "app_id": "qq",
-      "name": "QQ",
-      "package_name": "linuxqq",
-      "version": null,
-      "architectures": ["amd64"],
-      "install_method": "vendor-deb",
-      "dependencies": [],
-      "license": "厂商许可协议",
-      "vendor_homepage": "https://im.qq.com/linuxqq/index.shtml",
-      "identity": {"type": "sha256", "sha256": null},
-      "enabled": true,
-      "installation_mode": "user-provided",
-      "installation_note": "请从官方渠道取得安装文件后，通过 Ming Store 或 Ming Wine 工具箱确认安装。",
-      "protected": false
+      "app_id": "qq", "name": "QQ", "package_name": "linuxqq",
+      "version": "3.2.36-55723", "architectures": ["amd64"], "install_method": "vendor-deb",
+      "dependencies": ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0"],
+      "license": "厂商许可协议", "categories": ["社交"], "vendor_homepage": "https://im.qq.com/linuxqq/index.shtml",
+      "download_url": "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/1f13231a/QQ_3.2.36_261216_amd64_01.deb",
+      "download_size": 189613316, "installed_size": 647193600, "desktop_ids": ["qq.desktop"],
+      "installation_note": "每次下载均通过 QQ 官网申请临时地址，再核对项目记录的 SHA256。登录与通信需按 QQ 提示操作。",
+      "identity": {"type": "sha256", "sha256": "68da7d61a0798f79e65788fb8c07497e1800954c3b7110e510a576d21312f48c"},
+      "enabled": true, "protected": false
     },
     {
       "app_id": "dingtalk",
@@ -154,6 +148,20 @@
       "installation_mode": "user-provided",
       "installation_note": "请从官方渠道取得安装文件后，通过 Ming Store 或 Ming Wine 工具箱确认安装。",
       "protected": false
+    },
+    {
+      "app_id": "youdao-dict", "name": "网易有道词典", "package_name": "youdao-dict",
+      "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
+      "license": "厂商许可协议", "categories": ["办公", "学习"], "vendor_homepage": "https://fanyi.youdao.com/download-multi",
+      "installation_note": "官网 Linux 版提供 Ubuntu amd64 DEB。依赖旧版 Qt WebKit 和多个 OCR 组件，安装前请核对依赖，当前系统兼容性未验证。",
+      "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
+    },
+    {
+      "app_id": "nutstore", "name": "坚果云", "package_name": "nautilus-nutstore-public",
+      "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
+      "license": "厂商许可协议", "categories": ["工具", "网盘"], "vendor_homepage": "https://www.jianguoyun.com/s/downloads/linux",
+      "installation_note": "官网 Debian 包用于 Nautilus 集成，依赖特定桌面组件。请查阅厂商桌面环境说明，Ming OS 同步功能未验证。",
+      "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
     },
     {
       "app_id": "cocomusic",

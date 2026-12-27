@@ -15,7 +15,7 @@
       {"name": "WPS Office", "sources": [["vendor-official", "wps"], ["wine-official", "wps-wine"]]},
       {"name": "LibreOffice", "sources": [["debian-apt", "libreoffice"]]},
       {"name": "福昕阅读器", "aliases": ["Foxit Reader"]},
-      {"name": "网易有道词典", "aliases": ["Youdao"]},
+      {"name": "网易有道词典", "aliases": ["Youdao"], "sources": [["vendor-official", "youdao-dict"]]},
       {"name": "钉钉文档"},
       {"name": "石墨文档", "aliases": ["Shimo"]},
       {"name": "腾讯文档", "aliases": ["Tencent Docs"]},
@@ -54,6 +54,7 @@
     ],
     "工具": [
       {"name": "阿里云盘", "aliases": ["Alipan"], "sources": [["vendor-official", "alipan"]]},
+      {"name": "坚果云", "aliases": ["Nutstore"], "sources": [["vendor-official", "nutstore"]]},
       {"name": "百度网盘", "aliases": ["Baidu Netdisk"], "sources": [["vendor-official", "baidunetdisk"]]},
       {"name": "迅雷", "aliases": ["Xunlei"]},
       {"name": "7-Zip", "aliases": ["7zip"], "sources": [["debian-apt", "7zip"], ["wine-official", "7zip-wine"]]},

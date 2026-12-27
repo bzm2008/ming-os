@@ -919,6 +919,68 @@ class MingOfficialProvider(CatalogProvider):
         }
 
 
+# Direct DEB sources that do not publish a signed APT index here. Bind the
+# amd64 package, version and exact website release URL independently of the
+# catalog. Each catalog SHA256 is a project pin, not a publisher signature.
+# WeChat rotates the same URL. Never accept a new hash on first use.
+VENDOR_AMD64_DEBS = {
+    "qq": ("linuxqq", "3.2.36-55723",
+           "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/1f13231a/QQ_3.2.36_261216_amd64_01.deb"),
+    "wechat": ("wechat", "4.1.13.29",
+               "https://dldir1v6.qq.com/weixin/Universal/Linux/WeChatLinux_x86_64.deb"),
+    "tencent-meeting": ("wemeet", "3.26.10.401",
+                        "https://updatecdn.meeting.qq.com/cos/72e0e0023e1d1e6d4123fba28821aea1/"
+                        "TencentMeeting_0300000000_3.26.10.401_x86_64_default.publish.officialwebsite.deb"),
+}
+
+
+class _NoVendorRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise DownloadRejected("厂商下载路径已更改，请检查商店更新。")
+
+
+def vendor_opener(app_id):
+    """Request only vetted files. QQ issues a short-lived URL for each GET.
+
+    The public im.qq.com/index/#/linux button submits the URL from
+    pcConfig.json to its same-origin service. Never accept a caller-supplied
+    base URL, follow a redirect, fall back to HTTP, or persist the query.
+    """
+    base = VENDOR_AMD64_DEBS[app_id][2]
+    client = urllib.request.build_opener(_NoVendorRedirect())
+
+    def open_deb(request, timeout):
+        if request.full_url != base or request.get_method() != "GET":
+            raise DownloadRejected("请求与厂商发布路径不一致。")
+        if app_id != "qq":
+            return client.open(request, timeout=timeout)
+        endpoint = "https://im.qq.com/http2rpc/gotrpc/noauth/trpc.qqntv2.urlsign.UrlSign/GetSign"
+        ticket = urllib.request.Request(
+            endpoint, data=json.dumps({"url": base}, separators=(",", ":")).encode("ascii"),
+            headers={"Content-Type": "application/json", "User-Agent": "Ming-Store/1",
+                     "x-oidb": '{"uint32_command":"0x9b8e","uint32_service_type":1}'})
+        with client.open(ticket, timeout=min(timeout, 12)) as response:
+            raw = response.read(16385)
+            if response.geturl() != endpoint or response.getcode() != 200 or len(raw) > 16384:
+                raise DownloadRejected("QQ 官网下载响应无效。")
+        try:
+            reply = json.loads(raw)
+            if type(reply["retcode"]) is not int or reply["retcode"] != 0:
+                raise DownloadFailed("QQ 官网暂未授予本次下载，请稍后再试。")
+            url = reply["data"]["url"]
+        except (KeyError, TypeError, ValueError, RecursionError):
+            raise DownloadRejected("无法确认 QQ 官网下载信息。") from None
+        if not isinstance(url, str) or not re.fullmatch(re.escape(base) + r"\?[!-~]{1,4096}", url) or "#" in url:
+            raise DownloadRejected("QQ 下载地址与已核对的厂商路径不符。")
+        # Preserve only the standard Store identity and any resume range.
+        headers = {"User-Agent": "Ming-Store/1"}
+        if request.has_header("Range"):
+            headers["Range"] = request.get_header("Range")
+        return client.open(urllib.request.Request(url, headers=headers), timeout=timeout)
+
+    return open_deb
+
+
 class VendorOfficialProvider(CatalogProvider):
     def __init__(self, catalog_root=None):
         super().__init__("vendor-official", catalog_root=catalog_root)
@@ -944,11 +1006,17 @@ class VendorOfficialProvider(CatalogProvider):
         # The provider label and a digest alone cannot authorize arbitrary
         # URLs. Each direct vendor integration binds its exact release layout.
         version = str(item["version"])
-        filename = "dbeaver-ce-%s-linux-x86_64.deb" % version
-        expected = "https://github.com/dbeaver/dbeaver/releases/download/%s/%s" % (version, filename)
-        if (app_id != "dbeaver" or item["package_name"] != "dbeaver-ce"
+        if app_id == "dbeaver" and re.fullmatch(r"\d+\.\d+\.\d+", version):
+            filename = "dbeaver-ce-%s-linux-x86_64.deb" % version
+            expected_url = "https://github.com/dbeaver/dbeaver/releases/download/%s/%s" % (version, filename)
+            expected = ("dbeaver-ce", version, expected_url)
+        else:
+            expected = VENDOR_AMD64_DEBS.get(app_id)
+            filename = url.rsplit("/", 1)[-1]
+        if (expected != (item["package_name"], version, url)
+                or item.get("architectures") != ["amd64"]
                 or item.get("install_method") != "vendor-deb"
-                or not re.fullmatch(r"\d+\.\d+\.\d+", version) or url != expected):
+                or type(item.get("download_size")) is not int or item["download_size"] <= 0):
             raise ProviderUnavailable("尚未验证厂商软件包的发布路径，请访问官网。")
         return dict(item, resolved_version=version, resolved_architecture="amd64",
                     sha256=digest, artifact_filename=filename)

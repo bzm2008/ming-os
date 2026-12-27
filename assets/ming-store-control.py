@@ -161,8 +161,16 @@ class StoreControl:
         except self.core.InsufficientSpace as exc:
             raise StoreControlError("insufficient_space", str(exc)) from exc
         except (self.core.DownloadRejected, self.core.IntegrityError) as exc:
+            if request.provider == "vendor-official":
+                raise StoreControlError(
+                    "integrity_failed", "厂商来源或安装包与目录不符，已停止安装。请检查商店更新，等待新版通过校验。"
+                ) from exc
             raise StoreControlError("integrity_failed", "软件包来源或 SHA256 校验失败，已停止安装。") from exc
         except (self.core.DownloadFailed, OSError) as exc:
+            if request.provider == "vendor-official":
+                raise StoreControlError(
+                    "network_failed", "未能从厂商下载，请检查网络或稍后重试。商店不会切换到第三方来源。"
+                ) from exc
             raise StoreControlError("network_failed", "下载中断，重试时将尝试续传。") from exc
         finally:
             if partial.is_file() and not partial.is_symlink():
@@ -620,10 +628,23 @@ class StoreControl:
             raise StoreControlError("provider_unavailable", "目录软件包文件名不安全。", 9)
         if not self.core.SHA256.fullmatch(digest):
             raise StoreControlError("provider_unavailable", "目录软件包缺少 SHA256。", 9)
+        downloader = self.official_downloader
+        if request.provider == "vendor-official":
+            rc, native, _ = self._call(("dpkg", "--print-architecture"), timeout=10)
+            if rc or native.strip() != architecture:
+                raise StoreControlError("unsupported_architecture", "此厂商安装包仅适用于 amd64 系统。", 9)
+            if request.app_id in self.core.VENDOR_AMD64_DEBS:
+                release = self.core.VENDOR_AMD64_DEBS[request.app_id]
+                if (package_name, version, url) != release:
+                    raise StoreControlError("identity_mismatch", "厂商发布地址与软件不匹配。", 9)
+                # Do not extend the GitHub or Spark downloader's redirect allowlist.
+                downloader = self.core.SecureDownloader(
+                    opener=self.core.vendor_opener(request.app_id), max_bytes=resolved["download_size"],
+                    allowed_hosts={urllib.parse.urlsplit(url).hostname})
         artifact_dir = self._secure_artifact_dir(request.request_id)
         destination = artifact_dir / filename
         self._journal(request, "downloading")
-        self._artifact(request, self.official_downloader, url, destination, digest)
+        self._artifact(request, downloader, url, destination, digest)
         self._journal(request, "verifying")
         with destination.open("rb") as artifact:
             actual = hashlib.sha256()

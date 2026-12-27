@@ -12,15 +12,19 @@ import json
 import os
 import pathlib
 import re
+import runpy
 import subprocess
 import tempfile
 import time
 import urllib.error
 import urllib.request
+import urllib.parse
 
 CATALOG = pathlib.Path(__file__).resolve().parents[3] / "assets/ming-store-catalog/vendor-official.json"
 # Sources checked 2026-12-27. Keep the audit inputs independent of the catalog.
-# QQ link from https://im.qq.com/linuxqq/index.shtml -> linuxConfig.js, x64DownloadUrl.deb
+# QQ: https://im.qq.com/index/#/linux uses the Linux.x64DownloadUrl.deb field in
+# https://qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/pcConfig.json and issues
+# a short-lived query per download. Never log or persist it in a CI artifact.
 # Tencent Meeting link from the download page's web-service/query-download-info
 # for channel 0300000000, linux, x86_64, decorators=["deb"]. MD5 is informational.
 SOURCES = {
@@ -33,18 +37,17 @@ SOURCES = {
 LIMIT = 400 * 1024**2
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise ValueError("unexpected_redirect")
-
-
-def fetch(url, dest):
-    opener = urllib.request.build_opener(NoRedirect())
+def fetch(app, url, dest):
+    # Exercise the exact vendor transport used on installed systems.
+    core = runpy.run_path(str(CATALOG.parents[1] / "ming-store-core.py"))
+    opener = core["vendor_opener"](app)
     req = urllib.request.Request(url, headers={"User-Agent": "Ming-Store/1"})
     start = time.monotonic()
     digest = hashlib.sha256()
-    with opener.open(req, timeout=30) as source, dest.open("xb") as out:
-        if source.status != 200 or source.geturl() != url:
+    with opener(req, timeout=30) as source, dest.open("xb") as out:
+        final = urllib.parse.urlsplit(source.geturl())
+        if (source.status != 200 or final._replace(query="").geturl() != url
+                or bool(final.query) != (app == "qq")):
             raise ValueError("unexpected_response")
         size = int(source.headers.get("Content-Length", 0))
         if not (0 < size <= LIMIT):
@@ -108,7 +111,16 @@ def main():
         try:
             with tempfile.TemporaryDirectory(prefix="vendor27-") as directory:
                 path = pathlib.Path(directory) / "candidate.deb"
-                row.update(fetch(url, path))
+                for attempt in range(1, 4):
+                    row["attempts"] = attempt
+                    try:
+                        row.update(fetch(app, url, path))
+                        break
+                    except OSError as exc:
+                        if attempt == 3 or getattr(exc, "code", None) in (401, 403, 404):
+                            raise
+                        path.unlink(missing_ok=True)
+                        time.sleep(attempt)
                 row.update(inspect(path))
                 if row["fields"].get("Package") != package or row["fields"].get("Architecture") != "amd64":
                     raise ValueError("identity_mismatch")
@@ -116,8 +128,8 @@ def main():
                 row["ok"] = bool(row["desktop_ids"]) and (not args.require_pins or row["catalog_match"])
         except urllib.error.HTTPError as exc:
             row["error"] = "http_%d" % exc.code
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            row["error"] = str(exc) if type(exc) is ValueError else type(exc).__name__
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+            row["error"] = type(exc).__name__
         args.output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
         print(app, json.dumps(row, ensure_ascii=False), flush=True)
     return int(not all(row["ok"] for row in results.values()))

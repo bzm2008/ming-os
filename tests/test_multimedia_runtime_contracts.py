@@ -99,7 +99,21 @@ class MultimediaRuntimeContracts(unittest.TestCase):
             self.assertEqual("vendor-deb", item["install_method"])
             self.assertTrue(item["version"])
             self.assertTrue(item["download_url"].startswith("https://"))
-            self.assertIn(item["version"], item["download_url"])
+            if item["app_id"] == "wechat":
+                # WeChat replaces this URL in place. Never trust the latest
+                # response without the exact reviewed package identity.
+                self.assertEqual("https://dldir1v6.qq.com/weixin/Universal/Linux/WeChatLinux_x86_64.deb",
+                                 item["download_url"])
+                self.assertEqual("4.1.13.29", item["version"])
+                self.assertEqual("d5b21c6e21186a58b2c2fd41712a4ef90f9452735931a6b8500e85c5b0913b0b",
+                                 item["identity"]["sha256"])
+            elif item["app_id"] == "qq":
+                self.assertEqual("3.2.36-55723", item["version"])
+                self.assertTrue(item["download_url"].endswith("/1f13231a/QQ_3.2.36_261216_amd64_01.deb"))
+                self.assertEqual("68da7d61a0798f79e65788fb8c07497e1800954c3b7110e510a576d21312f48c",
+                                 item["identity"]["sha256"])
+            else:
+                self.assertIn(item["version"], item["download_url"])
             self.assertEqual("sha256", item["identity"]["type"])
             self.assertRegex(item["identity"]["sha256"], r"^[0-9a-f]{64}$")
             self.assertGreater(item["download_size"], 0)

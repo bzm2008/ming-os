@@ -92,6 +92,7 @@ class MingStoreCatalogTests(unittest.TestCase):
                 "ming-checksum", "ming-recorder", "ming-calculator", "ming-papyrus-workbench",
                 "ming-search", "ming-care", "ming-backup", "ming-reader", "ming-media-assist",
                 "ming-tools", "ming-share", "ming-updates",
+                "deepin-movie", "deepin-screen-recorder", "deepin-album", "deepin-calculator",
             },
             packages,
         )
@@ -123,6 +124,13 @@ class MingStoreCatalogTests(unittest.TestCase):
                 self.assertEqual("dbeaver-ce", artifact["package_name"])
                 self.assertRegex(artifact["sha256"], r"^[a-f0-9]{64}$")
                 self.assertIn("/dbeaver/dbeaver/releases/download/", artifact["download_url"])
+                continue
+            if item["app_id"] in {"wechat", "qq", "tencent-meeting"}:
+                artifact = provider.resolve(item["app_id"])
+                self.assertEqual("catalog", artifact["installation_mode"])
+                self.assertEqual("amd64", artifact["resolved_architecture"])
+                self.assertEqual(item["version"], artifact["resolved_version"])
+                self.assertRegex(artifact["sha256"], r"^[a-f0-9]{64}$")
                 continue
             self.assertEqual("user-provided", item["installation_mode"])
             self.assertIsNone(item["version"])
@@ -656,11 +664,11 @@ class MingStoreUiLogicTests(unittest.TestCase):
 
     def test_featured_list_filters_unique_apps_without_providers(self):
         controller = self.ui.StoreController(catalog=object())
-        counts = {"社交": 8, "办公": 10, "浏览器": 5, "开发": 9, "影音": 9, "工具": 9, "游戏": 2, "设计": 2}
+        counts = {"社交": 8, "办公": 10, "浏览器": 5, "开发": 9, "影音": 9, "工具": 10, "游戏": 2, "设计": 2}
         entries = controller.featured_apps()
-        self.assertEqual(54, len(entries))
-        self.assertEqual(54, len({entry["name"] for entry in entries}))
-        self.assertEqual(31, sum(bool(entry["sources"]) for entry in entries))
+        self.assertEqual(55, len(entries))
+        self.assertEqual(55, len({entry["name"] for entry in entries}))
+        self.assertEqual(33, sum(bool(entry["sources"]) for entry in entries))
         self.assertEqual(["CoCo Music"], [entry["name"] for entry in controller.featured_apps("cocomusic")])
         for category, count in counts.items():
             self.assertEqual(count, len(controller.featured_apps(category=category)))
@@ -690,7 +698,7 @@ class MingStoreUiLogicTests(unittest.TestCase):
                 item = items[(source_id, app_id)]
                 if source_id == "vendor-official":
                     self.assertTrue(self.ui.official_link(item))
-                    mode = "catalog" if app_id == "dbeaver" else "user-provided"
+                    mode = "catalog" if app_id in {"dbeaver", "wechat", "qq", "tencent-meeting"} else "user-provided"
                     self.assertEqual(mode, item.get("installation_mode", "catalog"))
 
     def test_featured_apt_variant_checks_candidate_unless_already_installed(self):

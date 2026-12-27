@@ -92,7 +92,7 @@ SECTION_PROVIDERS = {
     "catalog": ("ming-official", "debian-apt", "vendor-official", "wine-official", "spark-public"),
 }
 OFFICIAL_LINK_HOSTS = {
-    "www.feishu.cn", "meeting.tencent.com", "pan.baidu.com", "www.alipan.com",
+    "fanyi.youdao.com", "www.jianguoyun.com", "www.feishu.cn", "meeting.tencent.com", "pan.baidu.com", "www.alipan.com",
     "github.com", "linux.weixin.qq.com", "linux.wps.cn", "im.qq.com", "www.dingtalk.com",
     "www.google.com", "www.microsoft.com", "code.visualstudio.com", "dbeaver.io", "obsidian.md", "zoom.us",
 }
@@ -1759,7 +1759,7 @@ if not STORE_ART.is_dir():
 # Editorial choices are just IDs. Missing applications never become store records.
 DISCOVERY = (
     ("装机必备", ("wechat", "papyrus", "ming-browser", "vlc", "libreoffice", "firefox-esr",
-                "thunderbird", "wps", "qq", "dingtalk")),
+                "thunderbird", "wps", "qq", "tencent-meeting", "dingtalk")),
     ("轻量好用", ("ming-calculator", "ming-recorder", "ming-tea", "mpv", "flameshot",
                 "7zip", "simple-scan", "keepassxc", "remmina")),
     ("影音与创作", ("audacity", "inkscape", "gimp", "obs-studio", "mpv", "vlc")),
@@ -1772,7 +1772,6 @@ DESKTOP_APPS = {
     "ming-tea": ("ming-tea.desktop",),
 }
 STORE_COPY = {
-    "wechat": ("chat", "聊天、视频通话与文件传输"),
     "papyrus": (MING_APP_ICONS["papyrus"][1], "文档、表格与 PDF 工作台"),
     "ming-papyrus-workbench": (MING_APP_ICONS["ming-papyrus-workbench"][1], "文档、表格与 PDF 工作台"),
     "ming-browser": (MING_APP_ICONS["ming-browser"][1], "浏览网页，随时查找资料"),
@@ -1792,6 +1791,9 @@ STORE_COPY = {
     "inkscape": ("note", "绘制矢量插图"),
     "obs-studio": ("video", "录屏与直播推流"),
     "thunderbird": ("mail", "收发邮件与管理日程"),
+    "wechat": ("chat", "微信 Linux 版，聊天与文件传输"),
+    "qq": ("chat", "QQ Linux 版，消息与群聊"),
+    "tencent-meeting": ("video", "腾讯会议 Linux 版，参加和安排会议"),
     "wps": ("doc", "文档、表格与演示文稿"),
 }
 
@@ -2324,6 +2326,30 @@ def _build_window(application, controller, initial_query="", local_deb=None):
 
     jobs = StoreJobs(controller, GLib.idle_add, job_changed)
 
+    def confirm_or_enqueue(item, action, notify=None):
+        if (item.get("source_id") != "vendor-official" or action not in ("install", "update")
+                or item.get("installation_mode") != "catalog"):
+            jobs.enqueue(item, action, notify)
+            return
+        host = urllib.parse.urlsplit(item["download_url"]).hostname
+        dialog = Adw.MessageDialog.new(
+            window, "从厂商下载并安装%s？" % item["name"],
+            "%s · amd64 · %s\n%s\n\n商店通过 HTTPS 下载并核对项目记录的 SHA256，未验证厂商签名。"
+            "授权后会安装软件及所需依赖。请阅读并遵守厂商许可，首次启动时由你确认相关协议。"
+            % (item["version"], GLib.format_size(item["download_size"]), host),
+        )
+        dialog.add_response("cancel", "取消")
+        dialog.add_response("accept", "继续授权")
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+
+        def response(_dialog, response_id):
+            if response_id == "accept" and not jobs.pending(item):
+                jobs.enqueue(item, action, notify)
+
+        dialog.connect("response", response)
+        dialog.present()
+
     def run_item_action(_clicked, row, button, item):
         action = str(getattr(button, "store_action", "install") or "")
         if action not in ("install", "update", "remove", "refresh"):
@@ -2356,7 +2382,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 button.set_sensitive(False)
                 update_progress(row, button, job)
 
-        jobs.enqueue(item, action, notify)
+        confirm_or_enqueue(item, action, notify)
 
     def show_downloads():
         page_generation["value"] += 1
@@ -2386,7 +2412,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 retry = presentation["retry_action"]
                 if retry and latest[job["key"]] is job:
                     button = Gtk.Button(label=presentation["retry_label"], valign=Gtk.Align.CENTER)
-                    button.connect("clicked", lambda _button, selected=item, act=retry: jobs.enqueue(selected, act))
+                    button.connect("clicked", lambda _button, selected=item, act=retry: confirm_or_enqueue(selected, act))
                     row.add_suffix(button)
         past = Gtk.Button(label="安装与更新历史", halign=Gtk.Align.START)
         past.connect("clicked", lambda *_: navigate("history", render=show_logs))

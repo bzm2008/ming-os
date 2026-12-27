@@ -334,6 +334,34 @@
       "identity": {"type": "apt-repository-signature", "required": true},
       "enabled": true,
       "protected": false
+    },
+    {
+      "app_id": "deepin-movie", "name": "深度影院", "package_name": "deepin-movie",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["影音"], "desktop_ids": ["deepin-movie.desktop"],
+      "summary": "本地视频播放与字幕。由 Debian 仓库提供，可能需要额外桌面组件。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "deepin-screen-recorder", "name": "深度录屏", "package_name": "deepin-screen-recorder",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["影音"], "desktop_ids": ["deepin-screen-recorder.desktop"],
+      "summary": "截图和屏幕录制。由 Debian 仓库提供，可能需要额外桌面组件。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "deepin-album", "name": "深度相册", "package_name": "deepin-album",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["影音"], "desktop_ids": ["deepin-album.desktop"],
+      "summary": "浏览和整理本地图片。由 Debian 仓库提供，可能需要额外桌面组件。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "deepin-calculator", "name": "深度计算器", "package_name": "deepin-calculator",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "请查看软件包许可说明", "categories": ["办公"], "desktop_ids": ["deepin-calculator.desktop"],
+      "summary": "日常与科学计算。由 Debian 仓库提供，可能需要额外桌面组件。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
     }
   ]
 }
