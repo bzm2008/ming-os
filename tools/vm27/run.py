@@ -99,6 +99,10 @@ class VM:
                 from performance_beta2 import THROTTLE
                 args[args.index('-drive')+1]+=THROTTLE
             args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQAPerformance'])
+        if name in ('owner-check','owner-reboot'):
+            if not (getattr(self, 'owner_check', False) and iso is None and nic == 'none'):
+                raise RuntimeError('owner checks require an offline disposable guest')
+            args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQAOwner'])
         if name=='control-check':
             if not (self.controls_check and iso is None and nic=='none'):
                 raise ValueError('system controls require a guest with no network')
@@ -454,6 +458,10 @@ def cold_boot(vm,secret,cycles):
     vm.sock.close()
     vm.boot('installed')
     signin(vm,secret,True)
+    if getattr(vm, "owner_check", False):
+        from owner_probe import exercise_owner
+        exercise_owner(vm, secret)
+        return
     if getattr(vm, "layout_check", False):
         from layout_probe import exercise as check_layout
         check_layout(vm, secret)

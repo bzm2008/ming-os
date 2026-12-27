@@ -142,7 +142,7 @@ def test_original_media_and_guest_commands(qa):
         "52026451619 12e35b9c888fc156fdadee61848f85d665b7aa7b "
         "81764c8d0c833094b3a9463ceaaf766c14fa3e61ba07854685420859b76355b8")
     for script in (previous.OBSERVE, previous.STAGE):
-        subprocess.run(["bash", "-n"], input=script, text=True, check=True, timeout=5)
+        subprocess.run(["bash", "-n"], input=script, universal_newlines=True, check=True, timeout=5)
     assert "ming-ota-ab-stage" in previous.STAGE
     assert "runuser -u mingtester" in previous.OBSERVE and "grub-reboot" in previous.OBSERVE
     assert all(token not in previous.OBSERVE for token in
@@ -216,7 +216,8 @@ def test_transaction_and_grub_are_both_required(qa, monkeypatch, phase, state, s
     env += "next_entry=wrong\n"
     with pytest.raises(AssertionError):
         transition.read_state(StoppedDisk(), parts, new, phase, incompatible=incompatible)
-    env = env.removesuffix("next_entry=wrong\n")
+    assert env.endswith("next_entry=wrong\n")
+    env = env[:-len("next_entry=wrong\n")]
     tx["status"] = "pending" if state != "pending" else "confirmed"
     with pytest.raises(AssertionError):
         transition.read_state(StoppedDisk(), parts, new, phase, incompatible=incompatible)

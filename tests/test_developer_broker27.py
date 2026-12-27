@@ -102,7 +102,8 @@ def test_only_fixed_actions_are_exposed_and_authorized_individually():
     policy = ET.parse(SOURCE/"org.mingos.developer.policy").getroot()
     actions = {}
     for action in policy.findall("action"):
-        name = action.attrib["id"].removeprefix("org.mingos.developer.")
+        assert action.attrib["id"].startswith("org.mingos.developer.")
+        name = action.attrib["id"][len("org.mingos.developer."): ]
         assert action.findtext("defaults/allow_inactive") == "no"
         assert action.findtext("defaults/allow_any") == "no"
         actions[name] = action.findtext("defaults/allow_active")

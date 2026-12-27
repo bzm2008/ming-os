@@ -179,7 +179,7 @@ def test_only_sanitized_summary_is_exported():
     assert steps[-1]["with"]["path"] == "${{ runner.temp }}/owner-report.json"
     for step in steps:
         if "run" in step:
-            subprocess.run(["bash", "-n"], input=step["run"], text=True, check=True)
+            subprocess.run(["bash", "-n"], input=step["run"], universal_newlines=True, check=True)
     assert "unshare --net -- env -i" in steps[-2]["run"]
 
 

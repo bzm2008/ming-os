@@ -183,6 +183,22 @@ class Login:
         self.switch = action("切换用户", self.choose_user, "users-round")
         self.switch.add_css_class("switch")
         box.append(self.switch)
+        self.help_button = action("登录帮助", self.login_help, "circle-alert")
+        self.help_button.add_css_class("switch")
+        self.help_button.set_visible(False)
+        box.append(self.help_button)
+
+    def login_help(self):
+        if not self._page("登录帮助"):
+            return
+        for message in ("无需联网。请使用安装时设置的本机密码，Scallion 账户与本机登录分开。",
+                        "忘记密码时可使用其他已授权的本机账户恢复，或使用可信恢复介质。请先保护个人资料。"):
+            self.chooser.append(Gtk.Label(label=message, wrap=True, xalign=0, max_width_chars=23))
+        if self.manual_allowed:
+            self.chooser.append(action("使用其他账户 · F2", self.choose_user, "users-round"))
+        back = action("返回登录", self.back)
+        self.chooser.append(back)
+        back.grab_focus()
 
     def begin(self):
         self.window.present()
@@ -195,6 +211,7 @@ class Login:
         # The sole local owner can sign in directly. The existing F2 path
         # is still available for a different valid account and for recovery.
         self.switch.set_visible(len(self.users) != 1)
+        self.help_button.set_visible(len(self.users) == 1)
         if len(self.users) == 1:
             self.name.set_tooltip_text("按 F2 使用其他本机账户登录")
         for lang in self.backend.get_languages() or ():

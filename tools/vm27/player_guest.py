@@ -32,7 +32,7 @@ def installed_guest():
         return False
     receipt = json.loads(Path("/etc/ming-os-build.json").read_bytes())
     return (receipt.get("profile") == "vm-test" and receipt.get("release_eligible") is False
-            and receipt.get("version") == "27.0.0-beta.2")
+            and receipt.get("version") == "27.0.0-rc.1")
 
 
 def ming_x11(runtime):

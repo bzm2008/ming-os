@@ -18,7 +18,7 @@ esac
 mapfile -t inputs <"$dir/boot-inputs"
 kernel=$(sed -n 's/^MING_PORT_KERNEL=//p' "$proof/boot.txt")
 [[ $kernel =~ ^[a-zA-Z0-9.+_-]+$ && -d $dir/root/lib/modules/$kernel ]]
-name=ming-os-27.0.0-beta.2-$arch-qemu-preview
+name=ming-os-27.0.0-rc.1-$arch-qemu-preview
 live=$dir/live
 vm=$dir/$name
 root=$live/system
@@ -133,7 +133,7 @@ MimeType=inode/directory;
 DESKTOP
 install -m755 "$ports/guest-system" "$ports/guest-session" "$root/usr/lib/ming-port/"
 cat >"$root/etc/ming-os-build.json" <<JSON
-{"version":"27.0.0-beta.2","profile":"qemu-preview","architecture":"$arch","source_commit":"$GITHUB_SHA","suite":"$suite","kernel":"$kernel","release_eligible":false,"xiahai_included":false}
+{"version":"27.0.0-rc.1","profile":"qemu-preview","architecture":"$arch","source_commit":"$GITHUB_SHA","suite":"$suite","kernel":"$kernel","release_eligible":false,"xiahai_included":false}
 JSON
 cp "$root/etc/ming-os-build.json" "$proof/guest-build.json"
 printf '%s\n' "$triplet" >"$root/usr/lib/ming-port/triplet"
@@ -172,7 +172,7 @@ case "$arch" in
     arm64) dependencies="qemu-system-arm qemu-efi-aarch64 qemu-system-gui" ;;
 esac
 cat >"$vm/README.txt" <<EOF
-Ming OS 27.0.0 Beta 2 · $arch · 离线桌面技术预览
+Ming OS 27.0.0 RC 1 · 青岚流光 · $arch · 离线桌面技术预览
 ==================================================
 
 此包仅用于 QEMU virt 模拟器。请勿写入磁盘、U 盘或真实主板。

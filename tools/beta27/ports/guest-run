@@ -35,7 +35,7 @@ case "$#:${1:-}" in
         set -- -display none -serial stdio -qmp unix:/tmp/ming-port/proof/guest.sock,server=on,wait=off ;;
     *) exit 2 ;;
 esac
-echo "Ming OS 27.0.0 Beta 2 · $arch · 仅供 QEMU 离线体验。关闭窗口后更改全部丢失。"
+echo "Ming OS 27.0.0 RC 1 · 青岚流光 · $arch · 仅供 QEMU 离线体验。关闭窗口后更改全部丢失。"
 exec "qemu-system-$machine" -machine virt -accel tcg -cpu "$cpu" -smp 2 -m 3072 \
     -bios "$bios" -kernel kernel -initrd initramfs.gz -append "$cmdline" \
     -no-reboot -nic none -monitor none -device virtio-rng-pci \

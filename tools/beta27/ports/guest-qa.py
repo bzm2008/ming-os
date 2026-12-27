@@ -153,8 +153,8 @@ def main():
             and os.getenv('RUNNER_ENVIRONMENT') == 'github-hosted', 'Requires disposable, unprivileged CI')
     build = json.loads((PROOF / 'guest-build.json').read_bytes())
     path = Path(sys.argv[1])
-    require(path == BASE / ('ming-os-27.0.0-beta.2-' + build['architecture'] + '-qemu-preview') and
-            build['source_commit'] == os.environ['GITHUB_SHA'] and not SOCKET.exists(), 'Unexpected VM')
+    require(path == BASE / ('ming-os-27.0.0-rc.1-' + build['architecture'] + '-qemu-preview') and
+            build['version'] == '27.0.0-rc.1' and build['source_commit'] == os.environ['GITHUB_SHA'] and not SOCKET.exists(), 'Unexpected VM')
     with SERIAL.open('xb') as serial, (PROOF / 'guest-qemu.log').open('xb') as errors, \
             socket.socket(socket.AF_UNIX) as sock:
         vm = subprocess.Popen([str(path / 'run'), '--qa'], stdin=subprocess.DEVNULL, stdout=serial, stderr=errors)

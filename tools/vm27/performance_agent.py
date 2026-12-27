@@ -28,7 +28,7 @@ def permitted():
         return False
     build = json.loads(Path('/etc/ming-os-build.json').read_bytes())
     return (build.get('profile') == 'vm-test' and build.get('release_eligible') is False
-            and build.get('architecture') == 'amd64' and build.get('version') == '27.0.0-beta.2')
+            and build.get('architecture') == 'amd64' and build.get('version') == '27.0.0-rc.1')
 
 
 def counters():

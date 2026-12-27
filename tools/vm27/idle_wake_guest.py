@@ -36,7 +36,7 @@ def main():
             or sys.argv[1:] not in (['pre','suspend'],['post','suspend'])):
         return
     receipt=json.loads(Path('/etc/ming-os-build.json').read_bytes())
-    if receipt.get('profile')!='vm-test' or receipt.get('version')!='27.0.0-beta.2' or receipt.get('release_eligible') is not False:
+    if receipt.get('profile')!='vm-test' or receipt.get('version')!='27.0.0-rc.1' or receipt.get('release_eligible') is not False:
         return
     profile=Path('/run/systemd/sleep.conf.d/30-ming-virtual-standby.conf')
     if not profile.is_file() or profile.read_text()!='[Sleep]\nMemorySleepMode=s2idle\n':
