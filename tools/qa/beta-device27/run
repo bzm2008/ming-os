@@ -13,6 +13,7 @@ WORKDIR /lab
 IMAGE
 id=$(docker create --init --network none --memory=2g --cpus=2 --cap-drop=ALL --security-opt=no-new-privileges \
     -v "$PWD/system/ming-ai:/lab/system/ming-ai:ro" -v "$PWD/apps/ming-updates:/lab/apps/ming-updates:ro" \
+    -v "$PWD/assets/ming-ota-ab-stage.sh:/lab/assets/ming-ota-ab-stage.sh:ro" \
     -v "$PWD/tests/test_beta_device27.py:/lab/tests/test_beta_device27.py:ro" \
     -v "$PWD/tools/qa/beta-device27:/lab/qa:ro" ming-beta-device timeout --kill-after=5s 100s xvfb-run -a \
     -s '-screen 0 1024x768x24 -nolisten tcp' dbus-run-session -- bash /lab/qa/session)
