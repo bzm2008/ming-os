@@ -37,7 +37,7 @@ jobs:
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           sudo apt-get update -qq
-          sudo apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends xorriso squashfs-tools qemu-system-x86 qemu-utils ovmf python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
+          sudo apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends xorriso squashfs-tools libarchive-tools grub-pc-bin grub-efi-amd64-bin grub-common mtools qemu-system-x86 qemu-utils ovmf python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
           work="$RUNNER_TEMP/diagnosis"
           iso="$work/media/ming-os-27.0.0-rc.2-amd64.iso"
           xorriso -osirrox on -indev "$iso" -extract /live/filesystem.squashfs "$work/original.squashfs"
@@ -45,11 +45,19 @@ jobs:
           sudo env RUNNER_TEMP="$RUNNER_TEMP" GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
             /usr/bin/python3 -IB tools/qa/amd-start27/observe.py "$work" prepare
           sudo bash -n "$work/extracted/usr/local/sbin/ming-live-install"
-          sudo mksquashfs "$work/extracted" "$work/debug.squashfs" -noappend -no-progress -comp zstd -Xcompression-level 3 -processors 2
-          printf 'NOT FOR ACCEPTANCE OR DISTRIBUTION\n' > "$work/observation"
-          xorriso -indev "$iso" -outdev "$work/diagnostic.iso" \
-            -map "$work/debug.squashfs" /live/filesystem.squashfs \
-            -map "$work/observation" /.disk/ming-boot-observation -boot_image any replay
+          mkdir -p "$work/disc/live" "$work/disc/boot/grub" "$work/disc/.disk"
+          for name in live/vmlinuz live/initrd.img boot/grub/grub.cfg; do
+            bsdtar -xOf "$iso" "$name" >"$work/disc/$name"
+            test -s "$work/disc/$name"
+          done
+          sudo mksquashfs "$work/extracted" "$work/disc/live/filesystem.squashfs" -noappend -no-progress -comp zstd -Xcompression-level 3 -processors 2
+          printf 'NOT FOR ACCEPTANCE OR DISTRIBUTION\n' > "$work/disc/.disk/ming-boot-observation"
+          # Rebuild a new El Torito layout. Replaying the original GPT after
+          # changing the compressed filesystem size overlaps its EFI extent.
+          grub-mkrescue -o "$work/diagnostic.iso" "$work/disc" -- -volid MING_DIAG_27
+          xorriso -indev "$work/diagnostic.iso" -report_el_torito plain >"$work/boot.txt"
+          grep -q BIOS "$work/boot.txt"
+          grep -q UEFI "$work/boot.txt"
           echo "$CANDIDATE_DIGEST  $iso" | sha256sum -c -
       - name: Observe both first launches as the ordinary Live session, no disk selection
         run: |
