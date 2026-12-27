@@ -78,7 +78,8 @@ class Timing(unittest.TestCase):
         raw = Image.new('RGB', guest.PATCH, (0,119,97)).tobytes('raw','BGRX')
         p.capture = lambda *args: (100, 200, raw)
         p.read = lambda: (210, 220, Image.new('RGB', guest.SIZE, 'white'))
-        self.assertRaises(RuntimeError, p.transition, 1, True)
+        with patch.object(guest.time,"monotonic_ns",return_value=100):
+            self.assertRaises(RuntimeError, p.transition, 1, True)
 
     def test_verifier_rejects_self_declared_pass(self):
         with tempfile.TemporaryDirectory() as scratch:

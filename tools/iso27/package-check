@@ -8,6 +8,9 @@ root=/package-check
 # Reject a stale copy in either the Settings library or the CLI used to connect.
 cmp assets/ming-device-control.py "$root/usr/local/bin/ming-device-control"
 cmp assets/ming-device-control.py "$root/usr/local/lib/ming-os/ming-device-control.py"
+cmp tools/iso27/login-preflight.py "$root/usr/lib/x86_64-linux-gnu/calamares/modules/ming-login-preflight/main.py"
+grep -Fq 'qproperty-checkable: false' "$root/etc/calamares/branding/ming/stylesheet.qss"
+grep -Fxq 'doAutologin: false' "$root/etc/calamares/modules/users.conf"
 cmp apps/ming-compat/center.py "$root/usr/local/lib/ming-os/ming-compat/center.py"
 cmp apps/ming-compat/packages.py "$root/usr/local/lib/ming-os/ming-compat/packages.py"
 cmp apps/ming-compat/ming-open-package.desktop "$root/usr/share/applications/ming-open-package.desktop"

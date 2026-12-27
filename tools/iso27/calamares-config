@@ -44,6 +44,16 @@ channel=${channel/rc /RC }
 sed -i "s|__MING_DISPLAY_VERSION__|27.0.0 ${channel^}|g" branding/ming/branding.desc
 cat >branding/ming/stylesheet.qss <<'QSS'
 #sidebarApp {background:#e2f3ec; color:#193b32}
+/* Debian's 3.3.14 users widget only reads doAutologin. Make its static
+   checkbox an explanation; the pre-partition job enforces the same rule. */
+QCheckBox#checkBoxDoAutoLogin {
+    qproperty-enabled: false;
+    qproperty-checkable: false;
+    qproperty-text: "登录和锁屏都使用上方的本机密码，请妥善保管。";
+    color: #326052; background: #e2f3ec; padding: 7px 12px;
+    border-radius: 8px; spacing: 0px;
+}
+QCheckBox#checkBoxDoAutoLogin::indicator { width:0px; height:0px; border:none }
 #view-button-next, #view-button-back, #view-button-cancel {
     min-height:24px; min-width:68px; padding:4px 8px;
     font-size:14px; font-weight:500; border:1px solid #c3d9d2;
@@ -69,6 +79,9 @@ cat >settings.conf <<'EOF'
 ---
 modules-search: [ local, /usr/lib/calamares/modules ]
 instances:
+- id: ming-login
+  module: ming-login-preflight
+  config: ming-login.conf
 - id: ming-verify
   module: ming-installer-target-receipt
   config: ming-verify.conf
@@ -93,6 +106,7 @@ sequence:
   - users
   - summary
 - exec:
+  - ming-login-preflight@ming-login
   - partition
   - shellprocess@ming-types
   - mount
@@ -121,6 +135,16 @@ lightdm:
     preferred_greeters: [ ming-lightdm-greeter.desktop ]
 DM
 echo '---' > modules/ming-verify.conf
+echo '---' > modules/ming-login.conf
+preflight=/usr/lib/x86_64-linux-gnu/calamares/modules/ming-login-preflight
+install -Dm644 /tmp/ming-build/iso27/login-preflight.py "$preflight/main.py"
+cat > "$preflight/module.desc" <<'PREFLIGHT'
+---
+type: "job"
+name: "ming-login-preflight"
+interface: "python"
+script: "main.py"
+PREFLIGHT
 printf '%s\n' '---' 'dontChroot: true' 'timeout: 120' 'script:' '  - "/usr/local/sbin/ming-fix-partition-types"' > modules/ming-types.conf
 printf '%s\n' '---' 'dontChroot: true' 'timeout: 360' 'script:' '  - "/usr/local/sbin/ming-target27"' > modules/ming-target.conf
 printf '%s\n' '---' 'dontChroot: false' 'timeout: 20' 'script:' '  - "/usr/libexec/ming-first-run inspect-empty-home"' > modules/ming-first.conf
@@ -130,11 +154,10 @@ defaultGroups: [ users, sudo, audio, video, render, plugdev, netdev, lp ]
 sudoersGroup: sudo
 autologinGroup: autologin
 setRootPassword: false
-displayAutologin: false
 doAutologin: false
+allowWeakPasswords: false
 doReusePassword: false
 passwordRequirements:
-    nonempty: true
     minLength: 8
     maxLength: 127
 user:

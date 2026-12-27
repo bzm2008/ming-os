@@ -12,10 +12,45 @@ export function mountWorkflow(api) {
   const form = get('form');
   const {action, query, name} = form.elements;
   const items = get('items');
+  const scroll = get('scroll');
+  const paging = get('paging');
+  const more = get('more');
+
+  function updatePaging() {
+    // Test against the full body space including the pager's own row, so
+    // shrinking content cannot leave behind a self-sustaining scrollbar.
+    const available = scroll.clientHeight + paging.offsetHeight;
+    paging.hidden = !dialog.open || scroll.scrollHeight <= available + 1;
+    const atEnd = scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 2;
+    more.textContent = atEnd ? '返回顶部 ↑' : '继续向下 ↓';
+  }
+  const observer = new ResizeObserver(updatePaging);
+  observer.observe(scroll);
+  observer.observe(get('content'));
+  scroll.addEventListener('scroll', updatePaging, {passive:true});
+  more.addEventListener('click', () => {
+    const last = scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 2;
+    scroll.scrollTop = last ? 0 : scroll.scrollTop + Math.max(1, scroll.clientHeight - 48);
+    updatePaging();
+  });
+  scroll.addEventListener('focusin', event => {
+    const control = event.target;
+    if (control === scroll) return;
+    const bounds = scroll.getBoundingClientRect();
+    const group = control.closest('.workflow-actions, #workflow-form');
+    const target = group && group.getBoundingClientRect().height <= bounds.height - 24 ? group : control;
+    const rect = target.getBoundingClientRect();
+    if (rect.top < bounds.top + 8 || rect.bottom > bounds.bottom - 8) {
+      target.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+    }
+  });
   let generation = 0;
   let expiry;
   function reveal() {
-    if (!dialog.open && !document.querySelector('dialog[open]')) dialog.showModal();
+    if (!dialog.open && !document.querySelector('dialog[open]')) {
+      dialog.showModal();
+      updatePaging();
+    }
   }
   function render(tasks) {
     clearTimeout(expiry);
@@ -65,7 +100,11 @@ export function mountWorkflow(api) {
       card.append(actions);
       items.append(card);
     }
-    if (focus) [...items.querySelectorAll('button')].find(node => node.dataset.workflow === focus)?.focus();
+    updatePaging();
+    if (focus) {
+      const restored = [...items.querySelectorAll('button')].find(node => node.dataset.workflow === focus && !node.disabled);
+      (restored ?? scroll).focus({preventScroll:true});
+    }
     trigger.dataset.pending = tasks.length ? 'yes' : 'no';
     if (tasks.length) expiry = setTimeout(() => void invoke('snapshot'), 60000);
   }

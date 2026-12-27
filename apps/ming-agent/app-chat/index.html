@@ -202,27 +202,34 @@
       <h2 id="workflow-title">跨应用任务</h2>
       <button type="button" class="icon-button" id="workflow-close" aria-label="收起任务">×</button>
     </header>
-    <p class="workflow-note">在若蘅中框选网页文字，打开侧栏预览并交给铭荼。默认仅在本机提取原句，不写入对话或记忆。</p>
-    <form id="workflow-form">
-      <label>本机操作
-        <select name="action">
-          <option value="files">查找文件</option>
-          <option value="search">听岚找歌</option>
-          <option value="playlist">整理歌单</option>
-        </select>
-      </label>
-      <label>查找内容
-        <input required name="query" maxlength="150" placeholder="帮我找上周报告的文件" autocomplete="off">
-      </label>
-      <label hidden id="workflow-name">歌单名称
-        <input name="name" maxlength="40" placeholder="清晨" autocomplete="off">
-      </label>
-      <button type="submit" class="dialog-action">预览操作</button>
-    </form>
-    <p class="workflow-note">搜索词会交给对应应用，可能出现在本机进程参数中。请勿输入敏感信息。</p>
-    <p id="workflow-status" role="status" class="dialog-status"></p>
-    <div id="workflow-items"></div>
-    <p class="workflow-note">收起后保留当前预览 15 分钟。保存后 30 分钟内可撤销本次另存。退出铭荼会清空任务列表。</p>
+    <div id="workflow-scroll" role="region" aria-label="本机操作与任务详情" tabindex="0">
+      <div id="workflow-content">
+        <form id="workflow-form">
+          <label>本机操作
+            <select name="action">
+              <option value="files">查找文件</option>
+              <option value="search">听岚找歌</option>
+              <option value="playlist">整理歌单</option>
+            </select>
+          </label>
+          <label>查找内容
+            <input required name="query" maxlength="150" placeholder="例如：上周报告" autocomplete="off">
+          </label>
+          <label hidden id="workflow-name">歌单名称
+            <input name="name" maxlength="40" placeholder="清晨" autocomplete="off">
+          </label>
+          <button type="submit" class="dialog-action">预览操作</button>
+        </form>
+        <p class="workflow-note">搜索词对本机进程可见，请勿输入敏感信息。</p>
+        <p class="workflow-note workflow-intro">在若蘅中框选网页文字，打开侧栏预览并交给铭荼。默认仅在本机提取原句，不写入对话或记忆。</p>
+        <p id="workflow-status" role="status" class="dialog-status"></p>
+        <div id="workflow-items"></div>
+        <p class="workflow-note">收起后保留当前预览 15 分钟。保存后 30 分钟内可撤销本次另存。退出铭荼会清空任务列表。</p>
+      </div>
+    </div>
+    <footer id="workflow-paging" hidden>
+      <button id="workflow-more" type="button" aria-controls="workflow-scroll">继续向下 ↓</button>
+    </footer>
   </dialog>
 </body>
 </html>

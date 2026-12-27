@@ -178,8 +178,17 @@ class VM:
 
     def key(self,chord):
         keys = [{'type':'qcode','data':x} for x in chord.split('+')]
-        self.call('send-key', keys=keys, **{'hold-time':65})
-        time.sleep(.32 if getattr(self, "compat_check", None) in AMD_PROFILES else .15)
+        if getattr(self, "compat_check", None) in AMD_PROFILES:
+            # A held key is released on QEMU's virtual timer. During TCG
+            # startup it may still be down when another monitor request
+            # arrives. Explicit release is independent of timer progress.
+            self.call("input-send-event",events=[
+                {"type":"key","data":{"down":state,"key":key}}
+                for state, sequence in ((True,keys),(False,reversed(keys))) for key in sequence])
+            time.sleep(.27)
+        else:
+            self.call('send-key', keys=keys, **{'hold-time':65})
+            time.sleep(.15)
 
     def click(self,x,y):
         w,h=self.size
@@ -640,17 +649,27 @@ def exercise(vm,iso,cycles):
         vm.key(c)
     time.sleep(.8)
     vm.capture('account-name')
-    for _ in range(3):
-        vm.key('tab')
+    if emulated:
+        from installer_view import confirm_entry, field_origin
+        form_origin=field_origin(vm)
+        confirm_entry(vm,form_origin,0)
+    else:
+        for _ in range(3):
+            vm.key('tab')
     # Only a disposable local test account. Never persist its input or the filled form.
     import secrets
     secret = ''.join(secrets.choice('abcdefghjkmnpqrstuvwx23456789') for _ in range(20))
     for c in secret:
         vm.key(c)
-    vm.key('tab')
+    if emulated:
+        confirm_entry(vm,form_origin,1)
+    else:
+        vm.key('tab')
     for c in secret:
         vm.key(c)
-    time.sleep(4 if emulated else 1)
+    if emulated:
+        confirm_entry(vm,form_origin,2)
+    time.sleep(2 if emulated else 1)
     vm.click(1009,632)
     time.sleep(3 if emulated else 2)
     # Do not write potentially incomplete account forms to the evidence directory.

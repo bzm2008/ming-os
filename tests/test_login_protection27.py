@@ -82,3 +82,25 @@ def test_denied_operations_never_invoke_mutation(action,secret):
         assert control.main([action,"--user","visitor"],stdin=io.StringIO(secret),stdout=output) == 2
         assert json.loads(output.getvalue())["ok"] is False
         assert not (clear.called or migration.called or change.called)
+
+
+def test_login_precondition_before_any_partition_job():
+    import runpy
+    from types import SimpleNamespace
+    allow=runpy.run_path("tools/iso27/login-preflight.py")["allowed"]
+    seen=[]
+    def verify(user,auto):
+        info={"username":user,"autoLoginUser":auto}
+        def read(key):
+            seen.append(key)
+            return info.get(key)
+        return allow(SimpleNamespace(value=read))
+    assert verify("local",None)
+    for name in ("root","",None,"nobody","minglive","/unsafe","-help"):
+        assert not verify(name,None)
+    assert not verify("local","local")
+    assert sorted(set(seen))==["autoLoginUser","username"]
+    conf=(ROOT/"tools/iso27/calamares-config").read_text()
+    assert "- exec:\n  - ming-login-preflight@ming-login\n  - partition" in conf
+    assert "qproperty-enabled: false" in conf and "qproperty-checkable: false" in conf
+    assert "minLength: 8" in conf and "doAutologin: false" in conf

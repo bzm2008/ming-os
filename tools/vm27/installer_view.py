@@ -87,3 +87,48 @@ def select(vm,iso):
     (vm.out/'wizard.json').write_text(json.dumps(dict(origin=origin,default='empty',
         chosen=result,attempts=attempt+1,blank_disk_only=True)))
     vm.click(x+828,y+548)
+
+
+def field_origin(vm):
+    # Only the empty form and the synthetic name are allowed on disk.
+    with Image.open(vm.out/"account-name.png") as im:
+        rect,n=color(im,(295,68,533,160),(38,112,158),5)
+        x,y,r,b=rect
+        require(n>280 and 185<=r-x<=210 and 19<=b-y<=32, "full name did not receive focus")
+        import hashlib
+        name_pixels=im.convert("RGB").crop((x+3,y+4,x+69,y+20))
+        require(hashlib.sha256(name_pixels.tobytes()).hexdigest()=="4a97815ff340086cf8694b59d7cebf4c45d72e799055b66d0df4bee11827e855"
+                or "mingtester" in ocr(im,(x+1,y+1,r-1,b-1),lang="eng",mode=7,scale=3).lower(),
+                "synthetic account name not confirmed")
+        for delta in (0,61,122):
+            require(color(im,(x+200,y+delta-7,x+240,y+delta+33),(39,174,96),8)[1]>160,
+                    "invalid local account fields")
+    return x,y+183
+
+
+def confirm_entry(vm,origin,index):
+    """Verify the target field in private RAM. No frame or text is exported."""
+    import os
+    x,y=origin
+    x+=206*min(index,1)
+    if index in (0,1):
+        vm.click(x+70,y+12)
+    deadline=time.monotonic()+16
+    while time.monotonic()<deadline:
+        time.sleep(.55)
+        with os.fdopen(os.memfd_create("fixture-selection",os.MFD_CLOEXEC),"w+b") as buf:
+            vm.call("screendump",filename=f"/proc/{os.getpid()}/fd/{buf.fileno()}")
+            buf.seek(0)
+            with Image.open(buf) as im:
+                require(im.size==(1280,800),"unexpected guest geometry")
+                if index in (0,1):
+                    border=color(im,(x-4,y-6,x+205,y+31),(38,112,158),5)[1]
+                    if border>280:
+                        return
+                else:
+                    # A green validation icon proves Calamares itself found
+                    # matching acceptable entries. Do not infer it from timing.
+                    if color(im,(x+200,y-9,x+245,y+34),(39,174,96),10)[1]>150:
+                        return
+    raise RuntimeError(("first field not focused","second field not focused",
+                        "Calamares did not confirm the two entries")[index])

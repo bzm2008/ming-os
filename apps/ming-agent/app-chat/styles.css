@@ -756,17 +756,39 @@ details[open] > summary.activity-summary::after { transform: rotate(90deg); }
 /* The desktop handoff is confined to the trusted Ming Tea window. */
 .workflow-trigger { display:inline-flex; align-items:center; gap:.3rem; white-space:nowrap; }
 .workflow-trigger[data-pending=yes] { color:var(--accent); background:var(--tint); border-color:var(--accent); }
-.workflow-dialog { width:min(40rem,calc(100% - 1rem)); padding:1.25rem; overflow:auto; }
+.workflow-dialog {
+  --wf-pad:clamp(14px, 3vw, 22px);
+  width:min(40rem,calc(100vw - 24px)); max-width:calc(100vw - 16px);
+  max-height:calc(100dvh - 20px); padding:0; overflow:hidden;
+}
+.workflow-dialog[open] { display:grid; grid-template-rows:auto minmax(0,1fr) auto; grid-template-columns:minmax(0,1fr); }
+.workflow-dialog header { padding:8px var(--wf-pad); border-bottom:1px solid var(--line); }
+.workflow-dialog header .icon-button { width:clamp(40px,2.35rem,54px); min-height:44px; line-height:1.15; }
+#workflow-scroll { min-height:0; overflow:auto; overscroll-behavior:contain; scroll-padding-block:10px; }
+#workflow-scroll:focus-visible { outline:2px solid var(--focus); outline-offset:-3px; }
+#workflow-content { display:flow-root; padding:12px var(--wf-pad); }
+#workflow-content > :first-child { margin-top:0; }
+#workflow-content > :last-child { margin-bottom:0; }
+#workflow-paging { border-top:1px solid var(--line); background:var(--shell); }
+#workflow-more {
+  display:block; width:100%; min-height:42px; padding:5px var(--wf-pad); border:0;
+  color:var(--accent); background:transparent; line-height:1.25; font-size:.83rem; font-weight:600;
+}
+#workflow-more:hover { background:var(--tint); }
+#workflow-more:focus-visible { outline-offset:-4px; }
 .workflow-note { margin:.6rem 0; font-size:.83rem; color:var(--muted); }
 .workflow-dialog form { display:flex; flex-wrap:wrap; gap:.55rem; align-items:end; }
-.workflow-dialog label { display:grid; flex:1 1 8rem; gap:.3rem; font-size:.83rem; }
-.workflow-dialog label:nth-child(2) { flex-basis:14rem; }
+.workflow-dialog label { display:grid; min-width:0; flex:1 1 8rem; gap:6px; font-size:.83rem; line-height:1.3; }
+.workflow-dialog label:nth-child(2) { flex-basis:12rem; }
 .workflow-dialog input, .workflow-dialog select {
-  width:100%; min-width:0; height:2.3rem; padding:.4rem .6rem; font:inherit;
+  width:100%; min-width:0; min-height:44px; padding:8px .5rem; font:inherit;
   color:var(--text); background:var(--panel); border:1px solid var(--line-strong); border-radius:.5rem;
 }
 .workflow-dialog input:focus-visible, .workflow-dialog select:focus-visible { outline:2px solid var(--focus); }
-.workflow-dialog .dialog-action { margin:0; }
+.workflow-dialog .dialog-action { margin:0; min-height:44px; line-height:1.35; padding:8px .55rem; overflow-wrap:anywhere; }
+#workflow-form .dialog-action { flex:1 0 auto; }
+.workflow-dialog :is(button,input,select) { scroll-margin-block:6px; }
+.workflow-dialog:has(.workflow-card) .workflow-intro { display:none; }
 .workflow-card { margin:1rem 0; border:1px solid var(--line); padding:1rem; border-radius:.8rem;
   background:linear-gradient(155deg,var(--tint),var(--panel) 8rem); overflow-wrap:anywhere; }
 .workflow-card h3 { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; font-size:1rem; margin:0 0 .8rem; }
@@ -781,9 +803,9 @@ details[open] > summary.activity-summary::after { transform: rotate(90deg); }
 }
 
 @media (max-width: 480px) {
-  .workflow-dialog { padding:clamp(.7rem, 3vw, .8rem); width:calc(100% - 1rem); }
-  .workflow-card { padding:.7rem; }
+  .workflow-dialog { --wf-pad:14px; }
   .workflow-dialog h2 { font-size:.875rem; }
-  .workflow-dialog:has(.workflow-card) > .workflow-note:first-of-type { display:none; }
-  .workflow-dialog header .icon-button { min-height:2rem; min-width:2rem; }
+  .workflow-dialog form, .workflow-actions { gap:10px; }
+  .workflow-actions .dialog-action { flex:1 1 100%; }
+  .workflow-card { padding:14px; }
 }
