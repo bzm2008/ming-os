@@ -181,3 +181,20 @@ def test_only_sanitized_summary_is_exported():
         if "run" in step:
             subprocess.run(["bash", "-n"], input=step["run"], text=True, check=True)
     assert "unshare --net -- env -i" in steps[-2]["run"]
+
+
+def test_lingering_autostart_waits_for_new_revoke_and_rechecks_original_connection(probe, monkeypatch):
+    guest = probe.guest
+    events, calls = ["locked"], []
+    bus = SimpleNamespace(close_sync=lambda *_: calls.append("disconnected"))
+
+    def observe(condition, timeout):
+        assert timeout == 95 and not condition()
+        events.append("locked")
+        assert condition()
+
+    monkeypatch.setattr(guest, "mark", calls.append)
+    monkeypatch.setattr(guest, "wait", observe)
+    monkeypatch.setattr(guest, "request", lambda sender, action: calls.append((sender, action)))
+    guest.wait_for_exit("logout-ready", bus, events)
+    assert calls == ["logout-ready", (bus, "verify-firewall"), "disconnected"]

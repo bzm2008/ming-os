@@ -10,6 +10,7 @@ from pathlib import Path
 import pwd
 import re
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -61,10 +62,20 @@ def relay():
     # The separate, unprivileged service has no system-bus role. Its stdout
     # is connected to the test serial console and accepts only these enums.
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as channel:
+        channel.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
         channel.bind(WIRE)
         channel.settimeout(600)
         for _ in range(40):
-            event = channel.recv(64)
+            event, metadata, flags, _ = channel.recvmsg(64, socket.CMSG_SPACE(12))
+            require(not flags and len(metadata) == 1)
+            level, kind, data = metadata[0]
+            require(level == socket.SOL_SOCKET and kind == socket.SCM_CREDENTIALS)
+            pid, uid, _gid = struct.unpack("iII", data)
+            require(uid == os.getuid() and pid > 1)
+            if event in (name.encode() for name in PROMPTS + ("locked-denied",)):
+                # Never relay an input-ready message from a different client.
+                args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+                require(args == [b"/usr/bin/python3", b"-IB", PROBE.encode(), sys.argv[1].encode(), b""])
             if event in (name.encode() for name in EVENTS):
                 print("MING_OWNER:" + event.decode() + ";", flush=True)
 
@@ -223,6 +234,7 @@ def authorize(bus, stage):
             reason = inspect_prompt(message)
             if reason == "ready" and not future.done():
                 # End all field inspection before QMP may send any input.
+                require(focused_agent() and not future.done())
                 mark(stage)
                 answer = future.result(timeout=50)
                 wait(lambda: focused_agent() is None)
@@ -238,11 +250,15 @@ def authorize(bus, stage):
         raise RuntimeError("unverified prompt")
 
 
-def wait_for_exit(event):
-    # Keep this exact D-Bus sender alive until the real desktop session ends.
+def wait_for_exit(event, bus, events):
+    # Keep the connection alive into logout/reboot. Some session managers
+    # terminate clients; others leave autostarts running after sign-out.
+    # In the latter case require explicit revocation and a denial before exit.
+    events.clear()
     mark(event)
-    time.sleep(95)
-    raise TimeoutError()
+    wait(lambda: "locked" in events, timeout=95)
+    require(request(bus, CHECK) is None)
+    bus.close_sync(None)
 
 
 def desktop():
@@ -268,6 +284,9 @@ def desktop():
             raise RuntimeError()
     require(subprocess.run(["pgrep", "-u", str(os.getuid()), "-f", r"(^|/)ming-oobe( |$)"],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3).returncode == 1)
+    events = []
+    bus.signal_subscribe(SERVICE, SERVICE, "Closed", OBJECT, None, Gio.DBusSignalFlags.NONE,
+                         lambda _bus, _src, _path, _iface, _name, params, *_: events.append(params.unpack()[0]))
     if STATE.exists():
         saved = json.loads(STATE.read_bytes())
         require(saved["uid"] == os.getuid())
@@ -285,13 +304,10 @@ def desktop():
         Atspi.init()
         authorize(bus, "prereboot")
         STATE.write_text(json.dumps(dict(uid=os.getuid(), boot=boot, step="reboot")))
-        wait_for_exit("reboot-ready")
+        return wait_for_exit("reboot-ready", bus, events)
 
     mark("session")
     Atspi.init()
-    events = []
-    bus.signal_subscribe(SERVICE, SERVICE, "Closed", OBJECT, None, Gio.DBusSignalFlags.NONE,
-                         lambda _bus, _src, _path, _iface, _name, params, *_: events.append(params.unpack()[0]))
     require(request(bus, CHECK) is None)
     mark("initial-denied")
     authorize(bus, "cancel")
@@ -325,7 +341,7 @@ def desktop():
     authorize(bus, "prelogout")
     with STATE.open("x") as stream:
         json.dump(dict(step="logout", path=path, sender=bus.get_unique_name(), uid=os.getuid(), boot=boot), stream)
-    wait_for_exit("logout-ready")
+    wait_for_exit("logout-ready", bus, events)
 
 
 if __name__ == "__main__":
