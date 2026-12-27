@@ -138,7 +138,7 @@ def save_settings(settings, settings_path=None):
         return False
 
 
-def record_choice(path, step=None, value=None, version=None):
+def record_choice(path, step=None, value=None, version=None, *, dock_layout=None):
     """锁内读取最新值并只合并本次选择。损坏的配置不得被空字典覆盖。"""
     path = pathlib.Path(path)
     with _lock(path, fcntl.LOCK_EX):
@@ -148,6 +148,12 @@ def record_choice(path, step=None, value=None, version=None):
             current = {}
         if not isinstance(current, dict):
             raise ValueError("设置文件不是对象")
+        if dock_layout is not None:
+            dock = current.setdefault("dock", {})
+            if not isinstance(dock, dict) or dock_layout not in ("split", "classic", "unified"):
+                raise ValueError("无法识别任务栏设置")
+            dock["layout"] = dock_layout
+            current.pop("dock.layout", None)
         if step is not None:
             current = model.apply_step(current, step, value)
         if version is not None:
@@ -610,12 +616,29 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
             self.choice_unsaved = not self._persist(self.step, value)
 
         def _render_appearance(self, oobe):
-            # 欢迎页快捷入口和正常流程共用此页。后续 Dock 布局选择器也只在这里挂载。
+            # 欢迎页快捷入口和正常流程共用此页。
             self._add_heading(model.STEP_THEME)
             appearance = state["settings"].get("appearance")
             existing = appearance.get("theme") if isinstance(appearance, dict) else None
             current = oobe.get("theme_choice") or existing or "auto"
             self._add_choices(model.STEP_THEME, THEME_CHOICES, model.normalize_theme(current))
+            source = pathlib.Path(__file__).resolve().parents[2] / "assets"
+            if (not ART.with_name("ming_dock_layout27.py").exists()
+                    and (source / "ming_dock_layout27.py").is_file() and str(source) not in sys.path):
+                sys.path.insert(0, str(source))
+            from ming_dock_layout27 import build_picker
+            dock = load_settings(settings_path_obj).get("dock")
+            initial = dock.get("layout") if isinstance(dock, dict) else None
+            self.dock_picker = build_picker(self, initial=initial, save=self._save_layout)
+            self._content.append(self.dock_picker)
+
+        def _save_layout(self, mode):
+            try:
+                state["settings"] = record_choice(settings_path_obj, dock_layout=mode)
+            except (ValueError, OSError):
+                self._flash_hint("未能保存任务栏布局。请重试，或稍后在设置中更改。")
+                return False
+            return True
 
         def _render_step(self, step):
             self._clear_content()
@@ -688,6 +711,8 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
             return True
 
         def _flush_choice(self):
+            if self.step == model.STEP_THEME and not self.dock_picker.commit():
+                return False
             return not self.choice_unsaved or self._persist(self.step, state["choice"])
 
         def _skip(self, _button=None):
@@ -716,6 +741,8 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
                 if self._persist(completion="finish"):
                     state["progress"] = model.progress_mark(state["progress"], step)
                     self.refresh(model.STEP_DONE)
+                return
+            if step == model.STEP_THEME and not self.dock_picker.commit():
                 return
             if step in model.CHOICE_STEPS and not self._persist(step, state["choice"]):
                 return
