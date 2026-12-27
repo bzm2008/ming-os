@@ -9,6 +9,7 @@ gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 from gi.repository import Gtk, Gio, GLib, Adw, Gdk, Pango
 import updates as u
+from beta import Panel as DeviceUpdates, paired
 
 
 CSS = """
@@ -121,8 +122,7 @@ class Center(Adw.ApplicationWindow):
         clamp = Adw.Clamp(maximum_size=900, tightening_threshold=740)
         clamp.set_child(self.body)
         scroll.set_child(clamp)
-        from beta import Panel
-        self.beta = Panel(self,button,row)
+        self.beta = DeviceUpdates(self,button,row)
         self.render()
         # APT and OTA stay in the scheduler. Observe atomic file replacements
         # and coalesce their create/move/change events into one GTK update.
@@ -212,7 +212,6 @@ class Center(Adw.ApplicationWindow):
             self.ai.set_sensitive(True)
             self.message(message)
             self.render()
-            from beta import paired
             if paired() and not self.beta.staging and not self.beta.pending and not self.beta.download and not self.beta.pair:
                 self.beta.run('check')
             return GLib.SOURCE_REMOVE
