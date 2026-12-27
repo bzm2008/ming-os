@@ -73,6 +73,9 @@ class VM:
         if (getattr(self,'resume_check',False) and self.firmware=='bios'
                 and os.environ.get('SLEEP_VARIANT')=='legacy_pc'):
             args[args.index('-machine')+1]='pc,accel=kvm'
+        if name == "vendor-session":
+            from vendor_probe import configure as vendor_machine
+            vendor_machine(self, iso, args)
         if getattr(self,"compat_check",False):
             from compat_probe import configure
             configure(self,name,args)
@@ -145,7 +148,7 @@ class VM:
         if sorted(d['drv'] for d in disks)!= (['qcow2','raw'] if iso else ['qcow2']+['raw']*extra):
             raise RuntimeError('unexpected virtual media')
         (self.out/f'{name}-media.json').write_text(json.dumps({
-            'phase':name,'firmware':self.firmware,'memory_mib':self.memory,'network':'restricted' if update or name=='compat-hardware' else ('user-nat' if net else 'none'),
+            'phase':name,'firmware':self.firmware,'memory_mib':self.memory,'network':'restricted' if update or name in ('compat-hardware','vendor-session') else ('user-nat' if net else 'none'),
             'drives':[{'name':Path(d['file']).name,'type':d['drv'],'readonly':d['ro']} for d in disks]},indent=2))
 
     def alive(self):
@@ -172,7 +175,7 @@ class VM:
     def key(self,chord):
         keys = [{'type':'qcode','data':x} for x in chord.split('+')]
         self.call('send-key', keys=keys, **{'hold-time':65})
-        time.sleep(.15)
+        time.sleep(.32 if getattr(self, "compat_check", None) in AMD_PROFILES else .15)
 
     def click(self,x,y):
         w,h=self.size
@@ -465,6 +468,10 @@ def cold_boot(vm,secret,cycles):
     vm.sock.close()
     vm.boot('installed')
     signin(vm,secret,True)
+    if getattr(vm, "vendor_check", False):
+        from vendor_probe import exercise_vendor
+        exercise_vendor(vm, secret)
+        return
     if getattr(vm, "owner_check", False):
         from owner_probe import exercise_owner
         exercise_owner(vm, secret)
@@ -613,6 +620,9 @@ def exercise(vm,iso,cycles):
     if not re.search(r'密码|password',form,re.I):
         raise RuntimeError('not a user form')
     print('Calamares user form detected',flush=True)
+    emulated = getattr(vm, "compat_check", None) in AMD_PROFILES
+    if emulated:
+        time.sleep(2)
     vm.key('ctrl+a')
     for c in 'mingtester':
         vm.key(c)
@@ -628,9 +638,9 @@ def exercise(vm,iso,cycles):
     vm.key('tab')
     for c in secret:
         vm.key(c)
-    time.sleep(1)
+    time.sleep(4 if emulated else 1)
     vm.click(1009,632)
-    time.sleep(2)
+    time.sleep(3 if emulated else 2)
     # Do not write potentially incomplete account forms to the evidence directory.
     p=vm.work/'check.ppm'
     vm.call('screendump',filename=str(p))
@@ -647,6 +657,16 @@ def exercise(vm,iso,cycles):
             heading=vm.work/'review-heading.png'
             image.crop((320,64,1140,176)).resize((2460,336)).save(heading)
         summary += recognize(heading)
+    # TCG may still be redrawing. Wait for the actual summary without
+    # replaying the submit click, copying the account form or logging text.
+    if emulated and not (re.search(markers,summary,re.I) and '/dev/vda' in summary):
+        until=time.monotonic()+25
+        while time.monotonic()<until:
+            time.sleep(2)
+            vm.call('screendump',filename=str(p))
+            summary=recognize(p)
+            if re.search(markers,summary,re.I) and '/dev/vda' in summary:
+                break
     if not re.search(markers,summary,re.I):
         raise RuntimeError('summary not reached; review the unfilled form')
     if not re.search(r'/dev/vda',summary) or '48' not in disk:

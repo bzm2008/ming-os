@@ -52,7 +52,8 @@ plan=pkg.inspect(image)
 assert plan.route=="appimage" and not (Path.home()/".local/opt/appimages").exists()
 mark("appimage")
 folder=root/"demo/DEBIAN"
-folder.mkdir(mode=0o700,parents=True)
+folder.mkdir(mode=0o755,parents=True)
+folder.chmod(0o755)
 (folder/"control").write_text("Package: sample27\nVersion: 1.0\nArchitecture: all\nMaintainer: Fixture <n@example.invalid>\nDescription: controlled preview\n")
 deb=root/"软件 示例.deb"
 run("dpkg-deb","--root-owner-group","--build",folder.parent,deb)
