@@ -104,3 +104,17 @@ def test_login_precondition_before_any_partition_job():
     assert "- exec:\n  - ming-login-preflight@ming-login\n  - partition" in conf
     assert "qproperty-enabled: false" in conf and "qproperty-checkable: false" in conf
     assert "minLength: 8" in conf and "doAutologin: false" in conf
+
+
+def test_ephemeral_installer_has_no_unusable_idle_password_gate():
+    import re
+    import json
+    source=(ROOT/"tools/iso27/live-init").read_text()
+    raw,=re.findall(r"""'([{}].+)' >/home/minglive/\.config/ming/settings.json""",source)
+    options=json.loads(raw)
+    assert options["session"]["lock_timeout"]==0
+    assert options["power"]["idle_suspend"]==0
+    assert "boot=live" in source and "passwd -S minglive" in source and "passwd -d" not in source
+    assert "/etc/skel" not in source
+    assert "minglive" in (ROOT/"tools/iso27/target").read_text()
+    assert "s.lock_after = 300u" in (ROOT/"desktop/session/src/session-idle.c").read_text()

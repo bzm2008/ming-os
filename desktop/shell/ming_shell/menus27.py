@@ -669,6 +669,8 @@ class PowerPanel:
         hint = user_name() + "，重启或关机前，请先保存正在编辑的文件。"
         if os.path.isfile("/run/systemd/sleep.conf.d/30-ming-virtual-standby.conf"):
             hint = "请先保存文件。睡眠后可轻按虚拟机的电源键唤醒。"
+        if getattr(status,"install_media",False):
+            hint = "当前为试用环境，没有个人密码保护。安装过程中请勿关机。"
         reminder = text(hint, "power-hint", ellipsize=3)
         reminder.set_max_width_chars(42)
         self.reminder, self.default_hint = reminder, hint

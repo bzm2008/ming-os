@@ -234,6 +234,8 @@ class VM:
                 return text
             if re.search('安装失败|InstallationFailed|InstallationError',text,re.I):
                 raise RuntimeError('Calamares reported failure')
+            if name=='finished' and re.search('输入密码.*解锁|密码不正确.*重试',text):
+                raise RuntimeError('unexpected idle lock on the unattended live installer')
         raise RuntimeError('timed out at '+name)
 
     def stop(self):
@@ -671,7 +673,11 @@ def exercise(vm,iso,cycles):
         confirm_entry(vm,form_origin,2)
     time.sleep(2 if emulated else 1)
     vm.click(1009,632)
-    time.sleep(3 if emulated else 2)
+    if emulated:
+        from installer_view import await_summary
+        await_summary(vm)
+    else:
+        time.sleep(2)
     # Do not write potentially incomplete account forms to the evidence directory.
     p=vm.work/'check.ppm'
     vm.call('screendump',filename=str(p))

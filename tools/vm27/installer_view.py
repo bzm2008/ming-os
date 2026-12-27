@@ -132,3 +132,49 @@ def confirm_entry(vm,origin,index):
                         return
     raise RuntimeError(("first field not focused","second field not focused",
                         "Calamares did not confirm the two entries")[index])
+
+
+def page_state(im):
+    """Classify only the sidebar and footer. Never log or save account form text."""
+    require(im.size==(1280,800),"unexpected form size")
+    active=(8,115,88)
+    selected=[]
+    for step,y in (("user",209),("summary",250),("install",291)):
+        if color(im,(141,y-9,191,y+9),active,7)[1]>720:
+            selected.append(step)
+    return dict(step=selected[0] if len(selected)==1 else "other",
+                action_green=color(im,(945,603,1052,665),active,25)[1]>750,
+                action_disabled=color(im,(945,603,1052,665),(231,237,234),2)[1]>950)
+
+
+def await_summary(vm):
+    """Observe form progress without replaying the destructive confirmation."""
+    import os
+    states=[]
+    end=time.monotonic()+75
+    repeated=False
+    while time.monotonic()<end:
+        time.sleep(1.25)
+        with os.fdopen(os.memfd_create("fixture-review",os.MFD_CLOEXEC),"w+b") as buf:
+            vm.call('screendump',filename=f"/proc/{os.getpid()}/fd/{buf.fileno()}")
+            buf.seek(0)
+            with Image.open(buf) as im:
+                state=page_state(im)
+                if states and all(states[-1].get(k)==v for k,v in state.items()):
+                    states[-1]["frames"]+=1
+                else:
+                    states.append(dict(state,frames=1))
+                (vm.out/"compat-form.json").write_text(json.dumps(states))
+                if state["step"]=="summary" and states[-1]["frames"]>=2:
+                    return
+                if state["step"]=="install":
+                    raise RuntimeError("unexpected installer transition")
+                if (not repeated and state["step"]=="user" and state["action_green"]
+                        and not state["action_disabled"] and states[-1]["frames"]>=5):
+                    # Both the user step and its own marked Next button must
+                    # still be present. Never retry Install or any other key.
+                    caption=ocr(im,(950,613,1049,656),"chi_sim",7,4)
+                    if "下一步" in caption:
+                        repeated=True
+                        vm.key("alt+n")
+    raise RuntimeError("TCG account form did not reach the summary safely")

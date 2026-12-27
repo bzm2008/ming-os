@@ -84,6 +84,14 @@ class Status(panel.TopBar):
 
     def __init__(self, owner, settings):
         self.owner = owner
+        self.install_media=False
+        try:
+            import pwd, os
+            self.install_media = (pwd.getpwuid(os.getuid()).pw_name=="minglive"
+                                  and "boot=live" in Path("/proc/cmdline").read_text().split()
+                                  and Path("/run/live/medium/live/filesystem.squashfs").is_file())
+        except (ImportError, KeyError, OSError):
+            pass
         super().__init__(owner.application, settings=settings, tokens=owner.tokens)
 
     def _build_content(self):
@@ -645,7 +653,8 @@ class Status(panel.TopBar):
     def apply_menu(self, items):
         result = super().apply_menu(items)
         sleep = status_model.menu_item(items, "suspend")
-        self._menu_buttons["suspend"].set_visible(bool(sleep and sleep.enabled))
+        self._menu_buttons["lock"].set_visible(not self.install_media)
+        self._menu_buttons["suspend"].set_visible(not self.install_media and bool(sleep and sleep.enabled))
         if self._pending_item:
             current = status_model.menu_item(items, self._pending_item.key)
             if not current or not current.enabled:
@@ -722,8 +731,11 @@ class Status(panel.TopBar):
     def open_power(self, key=None):
         if self.clipboard_panel:
             self.clipboard_panel.close()
-        self.power.show(key)
-        if self._refresh_power_options(5):
+        unavailable = self.install_media and key in ("lock","suspend","hibernate")
+        self.power.show(None if unavailable else key)
+        if unavailable:
+            self.show_reason("试用环境没有个人密码。请完成安装后使用锁屏和睡眠。")
+        elif self._refresh_power_options(5):
             self.show_reason("正在检查可用的电源选项…")
 
     def _show_confirm(self, item):

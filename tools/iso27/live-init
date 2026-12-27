@@ -7,7 +7,12 @@ if ! getent passwd minglive >/dev/null; then
     useradd -m -s /bin/bash -G audio,video,plugdev,netdev minglive
 fi
 install -d -o minglive -g minglive /home/minglive/.config/ming
-printf '%s\n' '{"oobe":{"completed":true}}' >/home/minglive/.config/ming/settings.json
+# This account exists only on the live overlay and has no login credential.
+# The live installer may run unattended for longer than the desktop idle timer.
+# Never write these choices to skel, the target, or an existing user's home.
+test "$(getent passwd minglive | cut -d: -f6)" = /home/minglive
+test "$(LC_ALL=C passwd -S minglive | awk '{print $2}')" = L
+printf '%s\n' '{"oobe":{"completed":true},"session":{"lock_timeout":0},"power":{"idle_suspend":0,"idle_sleep_display":0,"idle_dim":0}}' >/home/minglive/.config/ming/settings.json
 chown minglive:minglive /home/minglive/.config/ming/settings.json
 cat >/etc/lightdm/lightdm.conf.d/99-ming-live.conf <<'LIVE'
 [Seat:*]

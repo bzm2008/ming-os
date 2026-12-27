@@ -111,6 +111,9 @@ jobs:
             ${{ runner.temp }}/frames/mode-*.png
             ${{ runner.temp }}/frames/account.png
             ${{ runner.temp }}/frames/finished.png
+            ${{ runner.temp }}/frames/summary.png
+            ${{ runner.temp }}/frames/install-start.png
+            ${{ runner.temp }}/frames/progress.png
             ${{ runner.temp }}/frames/installed.png
             ${{ runner.temp }}/frames/compat-hardware*.png
           retention-days: 7
