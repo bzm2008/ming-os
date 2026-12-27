@@ -78,3 +78,26 @@ jobs:
           path: ${{ runner.temp }}/proof/
           if-no-files-found: error
           retention-days: 14
+  private-copy:
+    # Only this one internal handoff. The ordinary readback never consumes
+    # a delta; it still boots and hashes the original GitHub media.
+    if: >-
+      github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-dev' &&
+      startsWith(github.event.head_commit.message, 'lab: verify review against rc-02 96ae6b7820f3')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Recheck both complete archives and each reconstructed block
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -IB tools/vm27/archive_diff.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qinglan-private-archive-transfer
+          path: ${{ runner.temp }}/transfer/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
