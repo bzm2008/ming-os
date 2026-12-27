@@ -73,7 +73,8 @@ def candidate(pin, build, sha):
 def save(vm, stage):
     vm.report["stage"] = stage
     tmp = vm.report_path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(vm.report, indent=2) + "\n")
+    with tmp.open("x") as stream:
+        stream.write(json.dumps(vm.report, indent=2) + "\n")
     tmp.replace(vm.report_path)
     print("Owner acceptance:", stage, flush=True)
 
@@ -319,9 +320,7 @@ def exercise_owner(vm, secret):
 
 
 def main(folder):
-    folder.joinpath("owner-report.json").write_text('{"stage":"isolation","passed":false}\n')
     require(ci_only(), "CI only")
-    folder.joinpath("owner-report.json").write_text('{"stage":"media","passed":false}\n')
     media = folder/"media"
     require(media.resolve() == media and (media/"build.json").is_file() and
             not (media/"build.json").is_symlink() and not PIN.is_symlink(), "invalid input")

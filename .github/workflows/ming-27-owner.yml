@@ -2,7 +2,7 @@ name: Ming 27 local owner and developer authorization
 on:
   push:
     branches: [codex/ming-os-27-dev]
-    paths: ['tools/vm27/owner-candidate', 'tools/vm27/owner_probe.py', 'tools/vm27/owner_guest.py']
+    paths: ['tools/vm27/owner-candidate', 'tools/vm27/owner-checkpoint']
 permissions:
   actions: read
   contents: read
@@ -20,6 +20,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # Only the unprivileged runner may initialize the diagnostics.
+          test ! -e "$RUNNER_TEMP/owner-report.json"
+          printf '%s\n' '{"stage":"isolation","passed":false}' >"$RUNNER_TEMP/owner-report.json"
           pin=tools/vm27/owner-candidate
           [[ -f "$pin" && ! -L "$pin" && $(awk 'END {print NR}' "$pin") == 1 ]]
           [[ $(cat "$pin") =~ ^[1-9][0-9]{5,15}\ [0-9a-f]{40}\ [0-9a-f]{64}$ ]]
