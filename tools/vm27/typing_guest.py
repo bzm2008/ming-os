@@ -52,7 +52,7 @@ def identity(sha):
           and build['profile'] == 'vm-test' and build['architecture'] == 'amd64'
           and build['release_eligible'] is False
           and re.fullmatch('2700-rc2-' + sha[:12] + r'-[0-9]{8}T[0-9]{6}Z', build['build_id']))
-    for path in (PROGRAM, ROOT / 'typing.py', ROOT / 'gtk.py', ROOT / 'electron.cjs', ROOT / 'browser.html'):
+    for path in (PROGRAM, ROOT / 'typing.py', ROOT / 'gtk.py', ROOT / 'electron.cjs', ROOT / 'browser.html', ROOT / 'panel.py'):
         check(path.resolve(strict=True) == path and path.is_file() and path.stat().st_uid == 0
               and not path.stat().st_mode & 0o022)
 

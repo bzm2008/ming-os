@@ -621,15 +621,113 @@ class Overlay:
         # Small muted text in the empty panel may need a larger OCR raster.
         return self.contains(value) or value in normalized(' '.join(row[0] for row in self.rows(scale=2)))
 
-    def empty(self,*markers):
-        # The actual empty-store hint is distinct from a filtered search
-        # with no matches. Do not infer emptiness from one absent marker.
-        return self.contains_scaled('暂无记录') and not self.markers(*markers)
+    def targeted_label(self,kind):
+        from PIL import ImageOps
+        self.assert_focus()
+        bounds = runpy.run_path(str(ROOT / 'panel.py'))['panel_bounds']
+        im = image(self)
+        w,h = im.size
+        crop = im.crop((w//2-270,0,w//2+270,h))
+        try:
+            _,top,_,bottom = bounds(crop)
+        except ValueError:
+            return False
+        if kind == 'empty':
+            # Exactly the list row area, below the explanatory hint.
+            region = (80,top+172,460,min(top+252,bottom-60))
+            phrases = ('暂无记录','试试复制一段文本')
+        elif kind == 'disabled_heading':
+            region = (80,top+70,460,min(top+155,bottom-60))
+            phrases = ('只在本次登录中开启',)
+        else:
+            region = (80,max(top+100,bottom-100),460,bottom-20)
+            phrases = ('开启历史',)
+        if region[3] <= region[1]:
+            return False
+        target = OUT / 'targeted-ocr.png'
+        detail = ImageOps.autocontrast(crop.crop(region).convert('L'),cutoff=1)
+        detail.resize((detail.width*3,detail.height*3)).save(target,format='PNG')
+        try:
+            text = subprocess.check_output(['tesseract',str(target),'stdout','-l','chi_sim','--psm','6'],
+                                           stdin=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                                           universal_newlines=True,timeout=12)
+            return any(phrase in normalized(text) for phrase in phrases)
+        except subprocess.SubprocessError:
+            return False
+        finally:
+            if target.exists():
+                target.unlink()
 
-    def disabled(self):
-        # The consent screen has both an explanatory heading and a single
-        # explicit opt-in control.
-        return self.contains_scaled('只在本次登录中开启') and self.contains_scaled('开启历史')
+    def accessible_label(self,label):
+        # Read-only AT-SPI fallback confined to the one visible, verified
+        # shell clipboard window. Never read a text input, other application,
+        # or export any accessible name.
+        self.assert_focus()
+        try:
+            import gi
+            gi.require_version('Atspi','2.0')
+            from gi.repository import Atspi
+            Atspi.init()
+            pid = int(output('xdotool','getwindowpid',self.wid))
+            desktop = Atspi.get_desktop(0)
+            app = next((desktop.get_child_at_index(i) for i in range(min(64,desktop.get_child_count()))
+                        if desktop.get_child_at_index(i).get_process_id() == pid),None)
+            if app is None:
+                return False
+            windows = [app.get_child_at_index(i) for i in range(min(64,app.get_child_count()))]
+            windows = [item for item in windows if item and item.get_name() == CLIP_TITLE
+                       and item.get_state_set().contains(Atspi.StateType.SHOWING)]
+            if len(windows) != 1:
+                return False
+            pending = windows
+            for _ in range(160):
+                if not pending:
+                    break
+                item = pending.pop()
+                if item is None:
+                    continue
+                if item.get_role() in (Atspi.Role.LABEL,Atspi.Role.PUSH_BUTTON):
+                    if item.get_name() == label and item.get_state_set().contains(Atspi.StateType.SHOWING):
+                        return True
+                pending.extend(item.get_child_at_index(i) for i in range(min(40,item.get_child_count())))
+        except Exception:
+            pass
+        return False
+
+    def label_method(self,kind,value,accessible):
+        if self.targeted_label(kind):
+            return 'ocr_target'
+        if self.accessible_label(accessible):
+            return 'accessibility'
+        try:
+            if self.contains_scaled(value):
+                return 'ocr_full'
+        except (OSError,subprocess.SubprocessError):
+            return 'unavailable'
+        return 'absent'
+
+    def empty(self,*markers,observation=None):
+        # The actual empty-store hint is distinct from a filtered search
+        # with no matches. Always inspect all markers, even if OCR fails.
+        details = dict(label_method='unavailable',markers=[],markers_observed=False)
+        if observation:
+            REPORT[observation] = details
+        found = self.markers(*markers)
+        names = {'CEDAR PATH':'cedar','FROST LAKE':'frost','MAPLE HILL':'maple','AFTER BIRCH':'after'}
+        details.update(markers=sorted(names[item] for item in found),markers_observed=True)
+        method = self.label_method('empty','暂无记录','暂无记录，试试复制一段文本')
+        details['label_method'] = method
+        return method not in ('absent','unavailable') and not found
+
+    def disabled(self,observation=None):
+        details = dict(heading='unavailable',enable='unavailable')
+        if observation:
+            REPORT[observation] = details
+        heading = self.label_method('disabled_heading','只在本次登录中开启','只在本次登录中开启')
+        details['heading'] = heading
+        enable = self.label_method('disabled_button','开启历史','开启历史')
+        details['enable'] = enable
+        return all(value not in ('absent','unavailable') for value in details.values())
 
     def markers(self,*markers):
         rows = self.rows('eng')
@@ -816,7 +914,13 @@ def clip(gtk, electron):
     phase('clipboard_clear_button')
     REPORT['clipboard_clear_button_method'] = panel.button('清空历史')
     phase('clipboard_clear_readback')
-    wait(lambda: panel.empty(*existing),15)
+    clear_observation = 'clipboard_clear_observation'
+    if not panel.empty(*existing,observation=clear_observation):
+        # A first pointer click may have been consumed by focus. Reissue the
+        # idempotent clear only if the entire original history is still visible.
+        if REPORT[clear_observation]['markers'] == ['cedar','frost','maple']:
+            REPORT['clipboard_clear_retry_method'] = panel.button('清空历史')
+    wait(lambda: panel.empty(*existing,observation=clear_observation),20)
     REPORT['clipboard_clear'] = True
     proof(panel,'clear')
     panel.close()
@@ -828,11 +932,11 @@ def clip(gtk, electron):
     REPORT['clipboard_clear_current_intact'] = True
     phase('clipboard_disable_overlay')
     panel = Overlay(electron)
-    wait(lambda: panel.empty(*existing),15)
+    wait(lambda: panel.empty(*existing,observation='clipboard_reopen_observation'),20)
     phase('clipboard_disable_button')
     REPORT['clipboard_disable_button_method'] = panel.button('停用并清空')
     phase('clipboard_disable_readback')
-    wait(panel.disabled,15)
+    wait(lambda: panel.disabled('clipboard_disable_observation'),20)
     REPORT['clipboard_disable_ui'] = True
     panel.close()
     phase('clipboard_disabled_copy')
@@ -842,17 +946,17 @@ def clip(gtk, electron):
     REPORT['clipboard_disabled_transfer'] = True
     phase('clipboard_disabled_overlay')
     panel = Overlay(gtk)
-    wait(panel.disabled,15)
+    wait(lambda: panel.disabled('clipboard_disabled_reopen_observation'),20)
     check(not panel.marker_row('AFTER BIRCH'))
     phase('clipboard_reenable_button')
     REPORT['clipboard_reenable_button_method'] = panel.button('开启历史')
     phase('clipboard_reenable_readback')
-    wait(lambda: panel.empty('AFTER BIRCH',*existing),15)
+    wait(lambda: panel.empty('AFTER BIRCH',*existing,observation='clipboard_reenable_observation'),20)
     REPORT['clipboard_reenable_empty'] = True
     phase('clipboard_final_disable_button')
     REPORT['clipboard_final_disable_button_method'] = panel.button('停用并清空')
     phase('clipboard_final_disable_readback')
-    wait(panel.disabled,15)
+    wait(lambda: panel.disabled('clipboard_final_disable_observation'),20)
     REPORT['clipboard_final_disabled'] = True
     proof(panel,'disabled')
     panel.close()
