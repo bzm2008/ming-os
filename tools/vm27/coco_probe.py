@@ -245,15 +245,8 @@ def authorize(vm, secret):
     require(helper and user and color(im, (left+80, 357, right-31, 386), (255, 255, 255))[1]
             >= (right-left-111)*29-50, "unverified local authorization")
     vm.click(644, 365)
-    time.sleep(.5)
-    active=frame(vm)
-    require(auth_bar(active,focused=True)==bar and
-            matches(active, (left+308, 288, left+465, 310),
-                    'bc899cbc986639e16b994240f81abf64c601cb79d63ee605ec28cbe1c328f79c')
-            and matches(active,(left+69,318,left+147,345),
-                        '3c0e5eb7995add2c3ea864ea1d5675e5cde1a4b45b6cbe0be970a2a5c0c4c80b')
-            and color(active,(left+80,357,right-31,386),(255,255,255))[1]
-            >= (right-left-111)*29-50,'authorization window lost focus or input was not empty')
+    from download_gui import confirm_local_prompt
+    confirm_local_prompt(vm,bar)
     for char in secret:
         vm.key(char)
     vm.click(right-51, 441)

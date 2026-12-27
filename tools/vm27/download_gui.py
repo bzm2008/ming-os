@@ -161,6 +161,29 @@ def open_file(vm):
     raise RuntimeError('missing downloaded Debian package row')
 
 
+def confirm_local_prompt(vm,bar):
+    """Verify only before any input. The mouse and caret must not obscure the check."""
+    left,_,right,_=bar
+    vm.call("input-send-event",events=[
+        {"type":"abs","data":{"axis":axis,"value":512}} for axis in ("x","y")])
+    deadline=time.monotonic()+6
+    evidence={}
+    while time.monotonic()<deadline:
+        time.sleep(.32)
+        active=perf.frame(vm)
+        evidence = dict(
+            focused=auth_bar(active,focused=True)==bar,
+            agent=matches(active, (left+308,288,left+465,310),
+                          'bc899cbc986639e16b994240f81abf64c601cb79d63ee605ec28cbe1c328f79c'),
+            owner=matches(active,(left+69,318,left+147,345),
+                          '3c0e5eb7995add2c3ea864ea1d5675e5cde1a4b45b6cbe0be970a2a5c0c4c80b'),
+            empty=color(active,(left+80,357,right-31,386),(255,255,255))[1] >= (right-left-111)*29-50,
+        )
+        if all(evidence.values()):
+            return
+    raise RuntimeError("Local authorization withheld: "+",".join(k for k,v in evidence.items() if not v))
+
+
 def authorize(vm, secret):
     vm.wait('download-review', '授权并安装|请确认软件来源|本地安装包', 30, 1)
     time.sleep(.9)
@@ -194,15 +217,7 @@ def authorize(vm, secret):
             >= (right-left-111)*29-50, 'unexpected command, account or nonempty prompt')
     im.save(vm.out / 'download-auth.png')
     vm.click(644, 365)
-    time.sleep(.5)
-    active=perf.frame(vm)
-    require(auth_bar(active,focused=True)==bar and
-            matches(active, (left+308, 288, left+465, 310),
-                    'bc899cbc986639e16b994240f81abf64c601cb79d63ee605ec28cbe1c328f79c')
-            and matches(active,(left+69,318,left+147,345),
-                        '3c0e5eb7995add2c3ea864ea1d5675e5cde1a4b45b6cbe0be970a2a5c0c4c80b')
-            and color(active,(left+80,357,right-31,386),(255,255,255))[1]
-            >= (right-left-111)*29-50,'authorization window lost focus or input was not empty')
+    confirm_local_prompt(vm,bar)
     try:
         for char in secret:
             vm.key(char)
