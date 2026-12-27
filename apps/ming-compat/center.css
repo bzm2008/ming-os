@@ -1,0 +1,21 @@
+window.ming-pack { color:#183e35; background:#f4f9f7; }
+.ming-pack headerbar { background:transparent; box-shadow:none; }
+.ming-pack .pack-summary { background-image:linear-gradient(112deg,#d5f3e9,#e8f6f4);
+  padding:18px; border:1px solid #d1eae2; border-radius:20px; }
+.ming-pack .pack-name { color:#104d3e; font-size:1.35em; font-weight:700; }
+.ming-pack .pack-detail { color:#315e51; }
+.ming-pack .pack-tag { font-weight:600; color:#176950; }
+.ming-pack .pack-status { color:#374e49; }
+.ming-pack .pack-warning { color:#73421b; background:#fff0d7; border-radius:14px; padding:12px 15px; }
+.ming-pack .pack-primary { color:white; background:#086e57; border-radius:14px; }
+.ming-pack .pack-primary:hover { background:#045642; }
+.ming-pack .pack-primary:active { background:#024536; }
+.ming-pack .pack-actions button { font-weight:600; border-radius:14px; }
+.ming-pack .pack-actions button:focus-visible { outline:2px solid #0d8b70; outline-offset:2px; }
+window.ming-pack.dark { color:#ecfaf5; background:#15221f; }
+.ming-pack.dark .pack-summary { background-image:linear-gradient(110deg,#1b493e,#203a37); border-color:#2d564a; }
+.ming-pack.dark .pack-name, .ming-pack.dark .pack-tag { color:#9df4d1; }
+.ming-pack.dark .pack-detail, .ming-pack.dark .pack-status { color:#dbebe4; }
+.ming-pack.dark .pack-warning { color:#ffe2b5; background:#4c351d; }
+.ming-pack.dark .pack-primary { color:#0c3026; background:#77ddbd; }
+.ming-pack.dark .pack-primary:hover { background:#9cead0; }

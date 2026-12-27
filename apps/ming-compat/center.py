@@ -34,9 +34,17 @@ def show(filename):
 
     class Installer(Adw.ApplicationWindow):
         def __init__(self, app):
-            super().__init__(application=app, title="软件安装", icon_name="ming-store")
+            super().__init__(application=app, title="软件安装", icon_name="ming-open-package")
+            self.closed=False
+            self.add_css_class("ming-pack")
+            self.style = Adw.StyleManager.get_default()
+            self.css = Gtk.CssProvider()
+            self.css.load_from_path(str(Path(__file__).resolve().with_name("center.css")))
+            self.css_attached = False
+            self.styles = [self.style.connect("notify::"+prop,self.update_style)
+                           for prop in ("dark","high-contrast")]
+            self.update_style()
             self.set_default_size(562,548)
-            self.closed = False
             self.busy = False
             self.serial = 0
             self.connect("close-request", self.closed_window)
@@ -53,16 +61,32 @@ def show(filename):
             main.append(self.scroll)
             self.footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
                                   margin_start=20,margin_end=20,margin_bottom=20,margin_top=8)
+            self.footer.add_css_class('pack-actions')
             main.append(self.footer)
             if filename:
                 self.load(filename)
             else:
                 self.library()
 
+        def update_style(self,*_):
+            (self.add_css_class if self.style.get_dark() else self.remove_css_class)("dark")
+            enabled=not self.style.get_high_contrast() and not self.closed
+            if enabled and not self.css_attached:
+                Gtk.StyleContext.add_provider_for_display(self.get_display(),self.css,
+                                                          Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+                self.css_attached=True
+            elif not enabled and self.css_attached:
+                Gtk.StyleContext.remove_provider_for_display(self.get_display(),self.css)
+                self.css_attached=False
+
         def closed_window(self, *_):
             if self.busy:
                 return True
             self.closed = True
+            for handler in self.styles:
+                self.style.disconnect(handler)
+            self.styles=[]
+            self.update_style()
             self.serial += 1
             return False
 
@@ -83,18 +107,29 @@ def show(filename):
 
         def heading(self, title, detail, icon):
             self.clear()
-            art = Gtk.Image.new_from_icon_name(icon)
-            art.set_pixel_size(54)
-            art.set_halign(Gtk.Align.START)
-            self.content_box.append(art)
-            self.label(title, "title-1")
-            self.label(detail)
+            banner = Gtk.Box(spacing=16,css_classes=["pack-summary"])
+            if icon in ("ming-store","application-x-executable-symbolic"):
+                art = Gtk.Image.new_from_file(str(Path(__file__).resolve().with_name("ming-open-package.svg")))
+                art.set_pixel_size(58)
+            else:
+                art = Gtk.Image.new_from_icon_name(icon)
+                art.set_pixel_size(34)
+            art.set_valign(Gtk.Align.START)
+            banner.append(art)
+            copy = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=6,hexpand=True)
+            for value,style in ((title,"pack-name"),(detail,"pack-detail")):
+                safe="".join(c for c in str(value) if c.isprintable() or c=="\n")
+                copy.append(Gtk.Label(label=safe,wrap=True,wrap_mode=Pango.WrapMode.WORD_CHAR,
+                                      max_width_chars=34,xalign=0,css_classes=[style]))
+            banner.append(copy)
+            self.content_box.append(banner)
 
         def button(self, text, callback, primary=False, danger=False):
             tile = Gtk.Button()
             tile.set_child(Gtk.Label(label=text, wrap=True, justify=Gtk.Justification.CENTER))
             tile.set_size_request(-1,42)
-            tile.add_css_class("pill")
+            if primary:
+                tile.add_css_class("pack-primary")
             if primary or danger:
                 tile.add_css_class("destructive-action" if danger else "suggested-action")
             tile.connect("clicked",lambda _:callback())
@@ -255,12 +290,12 @@ def show(filename):
                 self.close()
                 return
             self.heading(plan.name,plan.description,"application-x-executable-symbolic")
-            self.label(pkg.NAMES[plan.kind]+"  ·  "+GLib.format_size(plan.stamp[2]),"heading")
-            self.label(str(plan.file),"dim-label",True)
+            self.label(pkg.NAMES[plan.kind]+"  ·  "+GLib.format_size(plan.stamp[2]),"pack-tag")
+            self.label(str(plan.file),"pack-status",True)
             if plan.digest:
                 self.label("SHA256  "+plan.digest,"caption",True)
             if plan.route=="appimage":
-                self.label("无法确认发布者。打开后应用可访问你的个人文件，仅安装来自可信来源的程序。")
+                self.label("无法确认发布者。应用运行后可以访问个人文件，请确认来源可信。","pack-warning")
                 if replace:
                     self.label("更新将替换「"+replace["name"]+"」的程序文件，保留原来的图标入口。")
                 def apply():

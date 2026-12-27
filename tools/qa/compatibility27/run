@@ -6,7 +6,7 @@ lab=$(mktemp -d "$RUNNER_TEMP/center.XXXXXXXX")
 install -m755 assets/ming-{appimage-installer,package-installer,wine-installer}.py "$lab/"
 install -m644 assets/ming_argparse.py tools/qa/compatibility27/center.py "$lab/"
 install -d "$lab/compat" "$lab/sample"
-install -m644 apps/ming-compat/{center,packages}.py apps/ming-compat/ming-open-package.desktop apps/ming-compat/ming-installable.xml "$lab/compat/"
+install -m644 apps/ming-compat/{center,packages}.py apps/ming-compat/{center.css,ming-open-package.svg} apps/ming-compat/ming-open-package.desktop apps/ming-compat/ming-installable.xml "$lab/compat/"
 if test -f apps/ming-compat/flatpak27.py;then install -m644 apps/ming-compat/flatpak27.py "$lab/compat/";fi
 install -m644 tools/qa/appimage27/{guest.py,runtime.c} "$lab/sample/"
 sed -n '/^\[Default Applications\]/,/^MIME$/p' tools/iso27/configure | sed '$d' > "$lab/mimeapps.list"
@@ -14,7 +14,7 @@ docker build -t ming-compat-qa -f- "$lab" <<'IMAGE'
 FROM debian:13
 RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -o Acquire::Retries=3 --no-install-recommends -yqq \
     libarchive-tools rpm python3-gi python3-yaml gir1.2-gtk-4.0 gir1.2-adw-1 xauth xvfb dbus-x11 xdotool \
-    fonts-noto-cjk adwaita-icon-theme shared-mime-info desktop-file-utils libglib2.0-bin \
+    fonts-noto-cjk adwaita-icon-theme librsvg2-common shared-mime-info desktop-file-utils libglib2.0-bin \
     imagemagick gcc libc6-dev squashfs-tools gir1.2-flatpak-1.0 flatpak msitools
 COPY ming-appimage-installer.py /usr/local/bin/ming-appimage-installer
 COPY ming-package-installer.py /usr/local/sbin/ming-package-installer
