@@ -22,12 +22,16 @@ import workspace_guest
 import base
 from base import HOME, OUT, REPORT, ELECTRON, QUIET, wait, output, phase
 from fixture import QUOTE, URL, SOURCE, TITLE, SEED, fixture
-from proof import EDIT, EVENTS, FAILURES, accessible_text, check, digest, document, locate
+from proof import (EDIT, EVENTS, FAILURES, PINNED, accessible_text, check, citation_command,
+                   digest, document, locate, session_home)
 
 SENTINEL = '/usr/local/lib/ming-os/ming-sentinel'
 AUDIT = HOME/'.config/ming/sentinel.db'
 DEST = OUT/'Cedar.docx'
 ROLE = 'os.ming.Sentinel1'
+DESKTOP = HOME/'.local/state/ming-agent/desktop'
+PAPYRUS = HOME/'.local/share/ming-papyrus'
+USERDATA = (HOME/'.config/Ming Tea', HOME/'.config/ming-agent-chat')
 
 
 def mark(event):
@@ -246,6 +250,7 @@ def audit():
 def start_browser(root, port):
     profile = root/'firefox'
     profile.mkdir(mode=0o700)
+    mark('browser_profile')
     for name in ('cert9.db','key4.db'):
         shutil.copyfile(SEED/name, profile/name)
     prefs = {'network.proxy.type':1, 'network.proxy.ssl':'127.0.0.1', 'network.proxy.ssl_port':port,
@@ -326,8 +331,8 @@ def selection(browser, root, server):
     mark('toolbar_pressed')
     phase('sidebar')
     try:
-        sidebar(browser, pair)
-        return pair
+        start = sidebar(browser, pair)
+        return pair, start
     except Exception:
         diagnose_sidebar(pair)
         raise
@@ -382,22 +387,74 @@ def sidebar(browser, pair):
     check(not windows('Ming Tea') and not audit() and not DEST.exists())
     REPORT.update(no_early_handoff=True, review_before_transfer=True)
     phase('handoff')
+    start = int(time.clock_gettime(time.CLOCK_BOOTTIME)*os.sysconf('SC_CLK_TCK'))
     press(pair, transfer, 'transfer')
     mark('transfer_pressed')
+    return start
 
 
-def ming_tea(root):
+def fresh_user(root):
+    # The TLS trust store and Firefox stay under the new throwaway profile.
+    # The desktop and its D-Bus services use the same ordinary account HOME.
+    check(HOME == Path('/home/mingtester') == Path.home() == HOME.resolve(strict=True)
+          and root.parent == OUT and root.resolve() == root and not any(root.iterdir())
+          and root.stat().st_uid == os.getuid() and not root.stat().st_mode & 0o077)
+    for path in (DESKTOP, PAPYRUS, *USERDATA):
+        check(not path.is_symlink() and path.resolve() == path)
+        if path.exists():
+            check(path.is_dir() and path.stat().st_uid == os.getuid() and not any(path.iterdir()))
+    check(not windows('Ming Tea') and not bus.name_has_owner('cn.scahub.Papyrus') and not audit())
+    check(not DEST.exists() and not DEST.is_symlink())
+    mark('empty_profiles')
+
+
+def tea_identity(pid, start):
+    proc = Path('/proc',str(pid))
+    check(proc.stat().st_uid == os.getuid() and (proc/'exe').resolve(strict=True) == ELECTRON
+          and os.getpgid(pid) == os.getsid(pid) == pid)
+    mark('tea_runtime')
+    # Linux stat field 22 counts clock ticks since boot. Start just before
+    # the trusted sidebar click, not when we first discover a matching title.
+    check(int((proc/'stat').read_text().rsplit(')',1)[1].split()[19]) >= start)
+    mark('tea_started')
+    cmd = citation_command((proc/'cmdline').read_bytes())
+    mark(cmd)
+    check(cmd != 'tea_argv_rejected')
+    env = session_home((proc/'environ').read_bytes())
+    mark({'verified':'tea_home','missing':'tea_home_missing','rejected':'tea_home_rejected'}[env])
+    check(env != 'rejected')
+    check(DESKTOP.is_dir() and DESKTOP.resolve() == DESKTOP and DESKTOP.stat().st_uid == os.getuid()
+          and not DESKTOP.stat().st_mode & 0o077)
+    mark('tea_state')
+    # When a runtime has cleared the kernel environment snapshot, require
+    # an independent live binding of this very PID to the clean profile.
+    bound = False
+    for directory in USERDATA:
+        lock = directory/'SingletonLock'
+        if not lock.is_symlink():
+            continue
+        if not (directory.resolve() == directory and directory.stat().st_uid == os.getuid()
+                and lock.lstat().st_uid == os.getuid() and os.readlink(lock) == f'{os.uname().nodename}-{pid}'):
+            mark('tea_lock_mismatch')
+            raise RuntimeError('unexpected profile owner')
+        bound = True
+        mark('tea_lock')
+    check(env == 'verified' or bound)
+    mark('tea_identity')
+
+
+def ming_tea(start):
     def owned_window():
         for wid in windows('Ming Tea'):
+            mark('tea_candidate')
             pid = pid_of(wid)
-            proc = Path('/proc', str(pid))
-            if (proc/'exe').resolve() == ELECTRON and os.getpgid(pid) == pid:
-                check(b'HOME='+os.fsencode(root) in (proc/'environ').read_bytes().split(b'\0'))
-                return foreground(wid, pid)
+            tea_identity(pid, start)
+            return foreground(wid, pid)
     pair = wait(owned_window, 55)
     mark('tea_window')
     phase('tea')
     wait(lambda: ocr(pair, 'CEDAR') or ocr(pair, 'ALPINE'), 12)
+    mark('tea_ocr')
     check(not audit() and not DEST.exists())
     REPORT.update(no_early_document=True, tea_preview=True)
     snapshot(pair, 'tea')
@@ -421,10 +478,15 @@ def ming_tea(root):
 def choose(tea):
     def dialog():
         for wid in windows('用 Papyrus 保存为新文档'):
+            mark('chooser_candidate')
             pid = pid_of(wid)
             exe = Path('/proc',str(pid),'exe').resolve()
-            if pid == tea[1] or exe == Path('/usr/libexec/xdg-desktop-portal-gtk'):
-                return foreground(wid, pid)
+            if pid == tea[1] and exe == ELECTRON:
+                mark('chooser_native')
+                return foreground(wid,pid)
+            if exe == Path('/usr/libexec/xdg-desktop-portal-gtk'):
+                mark('chooser_portal')
+                return foreground(wid,pid)
     chooser = wait(dialog, 13)
     mark('chooser_found')
     check(not DEST.exists() and not DEST.is_symlink())
@@ -442,10 +504,14 @@ def approval(expected):
         for wid in windows('^Ming 权限审批$'):
             pid = pid_of(wid)
             proc = Path('/proc',str(pid))
-            if (SENTINEL.encode() in (proc/'cmdline').read_bytes().split(b'\0')
-                    and bus.get_unix_user(ROLE) == os.getuid()
+            mark('sentinel_candidate')
+            if SENTINEL.encode() not in (proc/'cmdline').read_bytes().split(b'\0'):
+                continue
+            mark('sentinel_executable')
+            if (bus.get_unix_user(ROLE) == os.getuid()
                     and int(bus.get_object('org.freedesktop.DBus','/org/freedesktop/DBus')
                             .GetConnectionUnixProcessID(ROLE,dbus_interface='org.freedesktop.DBus',timeout=4)) == pid):
+                mark('sentinel_bus_owner')
                 return foreground(wid,pid)
     pair = wait(visible, 24)
     mark(expected+'_window')
@@ -510,7 +576,7 @@ def save_document():
                   canaries_excluded=True, document=digest(data))
 
 
-def edit(tea, root):
+def edit(tea):
     phase('open')
     foreground(*tea)
     time.sleep(.7)
@@ -524,17 +590,29 @@ def edit(tea, root):
         press(tea, opener, 'editor')
     mark('editor_pressed')
     phase('writer')
-    folder = root/'.local/share/ming-papyrus/documents'
+    folder = PAPYRUS/'documents'
     def writer():
         for wid in windows('Cedar'):
             pid = pid_of(wid)
             proc = Path('/proc',str(pid))
-            if (proc/'exe').resolve().name == 'soffice.bin' and b'HOME='+os.fsencode(root) in (proc/'environ').read_bytes().split(b'\0'):
-                return foreground(wid,pid)
+            mark('writer_candidate')
+            if (proc/'exe').resolve() != Path('/usr/lib/libreoffice/program/soffice.bin'):
+                continue
+            mark('writer_runtime')
+            env = session_home((proc/'environ').read_bytes())
+            mark('writer_home' if env == 'verified' else 'writer_home_rejected')
+            check(env == 'verified')
+            profile = PAPYRUS/'office-profile'
+            check(profile.is_dir() and profile.resolve() == profile and profile.stat().st_uid == os.getuid())
+            mark('writer_profile')
+            check(folder.resolve() == folder and folder.stat().st_uid == os.getuid())
+            mark('writer_identity')
+            return foreground(wid,pid)
     pair = wait(writer, 42)
     mark('writer_window')
     time.sleep(1.7)
     work, = folder.glob('*/Cedar · 副本.docx')
+    mark('writer_copy')
     original = work.parent/'original.docx'
     check(work.resolve() == work and original.resolve() == original and work.stat().st_ino != original.stat().st_ino
           and digest(work.read_bytes()) == digest(original.read_bytes()) == REPORT['document'])
@@ -571,28 +649,28 @@ def edit(tea, root):
 
 
 def exercise(root):
+    fresh_user(root)
     env = {k:os.environ[k] for k in ('DISPLAY','XAUTHORITY','DBUS_SESSION_BUS_ADDRESS',
            'XDG_RUNTIME_DIR','LANG','XDG_CURRENT_DESKTOP') if k in os.environ}
     env.setdefault('XAUTHORITY',str(HOME/'.Xauthority'))
     os.environ.clear()
-    os.environ.update(env, HOME=str(root), XDG_DATA_HOME=str(root/'.local/share'), XDG_CONFIG_HOME=str(root/'.config'),
-                      XDG_CACHE_HOME=str(root/'.cache'), TMPDIR=str(root), PATH='/usr/local/bin:/usr/bin:/bin',
+    os.environ.update(env, HOME=str(HOME), XDG_DATA_HOME=str(HOME/'.local/share'), XDG_CONFIG_HOME=str(HOME/'.config'),
+                      XDG_CACHE_HOME=str(HOME/'.cache'), TMPDIR=str(root), PATH='/usr/local/bin:/usr/bin:/bin',
                       GTK_IM_MODULE='gtk-im-context-simple', XMODIFIERS='@im=none', OMP_THREAD_LIMIT='1')
-    check(not windows('Ming Tea') and not bus.name_has_owner('cn.scahub.Papyrus') and not audit())
     tea = None
     with fixture() as server:
         browser = start_browser(root, server.server_address[1])
         try:
-            pair = selection(browser, root, server)
+            pair, start = selection(browser, root, server)
             try:
-                tea = ming_tea(root)
+                tea = ming_tea(start)
             except Exception:
                 if REPORT.get('phase') == 'handoff':
                     diagnose_sidebar(pair)
                 raise
             choose(tea)
             save_document()
-            edit(tea, root)
+            edit(tea)
         finally:
             base.stop(browser)
             if tea and Path('/proc',str(tea[1]),'exe').resolve() == ELECTRON and os.getpgid(tea[1]) == tea[1]:
@@ -619,6 +697,13 @@ def main():
         bus = dbus.SessionBus()
         for path in (base.XPI, base.HOST, ELECTRON, Path(SENTINEL), Path('/usr/bin/ming-tea'), Path('/usr/bin/papyrus-workbench')):
             check(path.is_file() and path.resolve() == path and path.stat().st_uid == 0 and not path.stat().st_mode & 0o022)
+        for index, (name, sha) in enumerate(PINNED.items(), 1):
+            file = Path(name)
+            if not (file.is_file() and file.resolve() == file and file.stat().st_uid == 0
+                    and not file.stat().st_mode & 0o022 and digest(file.read_bytes()) == sha):
+                mark(f'pin_mismatch_{index:02d}')
+                raise RuntimeError('installed source differs')
+        mark('installed_pins')
         REPORT.update(extension=digest(base.XPI.read_bytes()), sentinel=digest(Path(SENTINEL).read_bytes()))
         with base.private_profile() as tmp:
             exercise(Path(tmp))

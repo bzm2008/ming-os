@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1]/'vm27')]
 import workspace_probe as lab
 from fixture import SEED
-from proof import PICTURES, check, digest, document, validate
+from proof import PINNED, PICTURES, check, digest, document, validate
 
 ORIGINAL_PREPARE = lab.prepare
 SENTINEL = '/usr/local/lib/ming-os/ming-sentinel'
@@ -72,6 +72,11 @@ def inspect(vm):
         for key, installed in [('extension', lab.EXTENSION), ('sentinel', SENTINEL)]:
             if key in data:
                 check(g.realpath(installed) == installed and g.checksum('sha256', installed) == data[key])
+        if 'installed_pins' in data.get('events', []):
+            for target, expected in PINNED.items():
+                check(g.realpath(target) == target and g.is_file(target)
+                      and g.checksum('sha256', target) == expected)
+            vm.report['installed_files_verified'] = len(PINNED)
         outputs = vm.report['sanitized_png_sha256'] = {}
         for key in PICTURES:
             if key not in data:

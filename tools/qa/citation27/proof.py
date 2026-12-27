@@ -7,6 +7,37 @@ from xml.etree import ElementTree
 
 from fixture import EXCLUDED, QUOTE, SOURCE, TITLE
 
+# Fixed RC2 source a7f9e8b49d0be2a2066ae8d1f707f8657c6efc17. Launchers are the
+# literal LAUNCH / WRAPPER heredocs of the two candidate packaging scripts.
+PINNED = {
+    '/usr/lib/mozilla/native-messaging-hosts/os.ming.browser.json':
+        'ca66c66fd5606b1324cec06a42036b79542b483728c381b5348ef1765e94e394',
+    '/usr/lib/ming-os/ming-browser-host':
+        '05831aa41a7f02689180b14b9c793ccefeae019d8ababfafd97ff989280d9b0a',
+    '/usr/bin/ming-tea':
+        '094c82cbc0305b358ae66dc24433cfef734f35d0240957d3c782d2e6059624fa',
+    '/usr/lib/ming-tea/app-chat/main.mjs':
+        '5eefa439f0016080732af35b6c3764cd96ea10c72aa49c07adce1bc2dbea9602',
+    '/usr/lib/ming-tea/app-chat/workflow-view.mjs':
+        '3430400ab6f0dc5f7562d0b58bbad0f61d22a7208cae6c39a7a12d8328801690',
+    '/usr/lib/ming-tea/lib/workflow.mjs':
+        'c1fd67a9d7ffb1c6080f1809fceeb854876f9e9b01adf9d503ed51dbb56d1a06',
+    '/usr/lib/ming-tea/lib/workflow-policy.py':
+        'a83e7117b04c5084cdc8a75a03847311541cd6924e3b22ceccf6ff0fe3bdd58e',
+    '/usr/local/lib/ming-os/ming-sentinel':
+        '40f8fbc0b097fdbd487842e7ede4771cc0f0ca636c2f45128ffde52c2d1d5dea',
+    '/usr/lib/systemd/user/ming-sentinel.service':
+        'db8109787d0248bcc898e21b9b899a3a658d476a17d45df84aaf25b9828cfc85',
+    '/usr/share/dbus-1/services/os.ming.Sentinel1.service':
+        '2b5bd9522e51424edf3ea599054f90bf0d709ed43b19848cd4896172a7baf149',
+    '/usr/bin/papyrus-workbench':
+        '671a39f1c0554d423dcb5a9ce5eb98de6d8147776dda76ea1f36e6ea06c557d5',
+    '/usr/share/ming-papyrus/workbench/__main__.py':
+        'a3ef441ca1d504eac998df7fc5e450768999d31e8892b8a315d1614239a51535',
+    '/usr/share/ming-papyrus/workbench/documents.py':
+        'dbb4758ee84bbb04281790bd3459cf4e095647785e65606fb1251f377adbd20f',
+}
+
 STAGES = ('installed', 'https', 'selection', 'toolbar', 'sidebar', 'review', 'handoff',
           'tea', 'choose', 'create', 'write', 'readback', 'open', 'writer', 'edit', 'cleanup', 'passed')
 FLAGS = ('ordinary_offline_before', 'ordinary_offline_after', 'extension_active', 'https_served',
@@ -34,11 +65,45 @@ EVENTS = ('toolbar_pressed', 'preview_found', 'preview_pressed', 'transfer_found
           'create_operation', 'create_scope', 'create_deny', 'create_identity', 'create_allow',
           'write_operation', 'write_scope', 'write_deny', 'write_identity', 'write_allow',
           'write_prefix', 'write_size', 'destination_exists', 'destination_verified', 'audit_verified',
-          'digest_verified', 'copy_verified')
+          'digest_verified', 'copy_verified', 'installed_pins', 'empty_profiles',
+          'browser_profile', 'tea_candidate', 'tea_runtime', 'tea_started', 'tea_argv', 'tea_argv_flat',
+          'tea_argv_rejected', 'tea_home', 'tea_home_missing', 'tea_home_rejected', 'tea_state',
+          'tea_lock', 'tea_lock_mismatch', 'tea_identity', 'tea_ocr', 'chooser_candidate',
+          'chooser_native', 'chooser_portal', 'sentinel_candidate', 'sentinel_executable',
+          'sentinel_bus_owner', 'writer_candidate', 'writer_runtime', 'writer_home',
+          'writer_home_rejected', 'writer_profile', 'writer_identity', 'writer_copy')
+EVENTS += tuple(f'pin_mismatch_{i:02d}' for i in range(1,len(PINNED)+1))
 CONTROLS = ('extensions', 'toolbar', 'preview', 'transfer', 'save', 'create', 'write', 'editor', 'format')
 ACTIONS = ('hidden', 'offscreen', 'no_geometry', 'scroll', 'focus', 'unstable',
            'visible', 'pointer', 'keyboard', 'unreachable', 'changed', 'lost_focus')
 EVENTS += tuple(control+'_'+action for control in CONTROLS for action in ACTIONS)
+
+
+def session_home(raw):
+    # Kernel snapshots may no longer expose HOME after runtime initialization.
+    # An unexpected or duplicate HOME/XDG value always fails closed.
+    home = b'/home/mingtester'
+    expected = {b'HOME':home, b'XDG_CONFIG_HOME':home+b'/.config',
+                b'XDG_DATA_HOME':home+b'/.local/share', b'XDG_STATE_HOME':home+b'/.local/state',
+                b'XDG_CACHE_HOME':home+b'/.cache'}
+    found = set()
+    for item in raw.split(b'\0'):
+        key, _, value = item.partition(b'=')
+        if key in expected:
+            if value != expected[key] or key in found:
+                return 'rejected'
+            found.add(key)
+    return 'verified' if b'HOME' in found else 'missing'
+
+
+def citation_command(raw):
+    command = (b'/usr/lib/ming-tea/app-editor/node_modules/electron/dist/electron',
+               b'/usr/lib/ming-tea/app-chat', b'--ming-citation-stdin')
+    if raw.rstrip(b'\0') == b'\0'.join(command):
+        return 'tea_argv'
+    if raw.rstrip(b'\0') == b' '.join(command):
+        return 'tea_argv_flat'
+    return 'tea_argv_rejected'
 
 
 def locate(control, window, button, showing):
@@ -129,7 +194,15 @@ def validate(data, sha):
         check(data['phase'] == 'passed' and 'failure' not in data and 'line' not in data
               and all(key in events for key in ('preview_found', 'preview_pressed', 'transfer_found',
                   'review_verified', 'transfer_pressed', 'create_verified', 'write_verified', 'writer_saved'))
+              and not any(evt.startswith('pin_mismatch_') for evt in events)
               and 'create_pointer' in events and 'write_pointer' in events
+              and all(k in events for k in ('installed_pins','empty_profiles','browser_profile',
+                  'tea_identity','tea_started','tea_runtime','tea_state','tea_ocr',
+                  'sentinel_bus_owner','writer_home','writer_identity','writer_copy'))
+              and ('tea_argv' in events or 'tea_argv_flat' in events)
+              and ('tea_home' in events or ('tea_home_missing' in events and 'tea_lock' in events))
+              and not set(events).intersection({'tea_argv_rejected','tea_home_rejected',
+                                               'tea_lock_mismatch','writer_home_rejected'})
               and all(any(control+'_'+kind in events for kind in ('pointer', 'keyboard'))
                       for control in ('toolbar', 'preview', 'transfer', 'create', 'write', 'save', 'editor'))
               and data.get('interaction') and all(data.get(key) is True for key in FLAGS)

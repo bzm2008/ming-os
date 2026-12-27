@@ -107,21 +107,42 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(proof.locate('write', modal, (440,550,72,34),True), (476,567))
         self.assertEqual(proof.locate('write', modal, (20,200,72,34),True), 'offscreen')
 
+    def test_identity(self):
+        exe = b'/usr/lib/ming-tea/app-editor/node_modules/electron/dist/electron'
+        command = (exe, b'/usr/lib/ming-tea/app-chat', b'--ming-citation-stdin')
+        self.assertEqual(proof.citation_command(b'\0'.join(command)+b'\0'), 'tea_argv')
+        self.assertEqual(proof.citation_command(b' '.join(command)+b'\0'), 'tea_argv_flat')
+        for wrong in (command[:2], command+(b'--extra',),
+                      (exe,b'/other/app-chat',command[-1]),(b'/tmp/electron',*command[1:])):
+            self.assertEqual(proof.citation_command(b'\0'.join(wrong)), 'tea_argv_rejected')
+        home = b'HOME=/home/mingtester\0'
+        self.assertEqual(proof.session_home(home), 'verified')
+        self.assertEqual(proof.session_home(b'\0'*128), 'missing')
+        for bad in (home+home, b'HOME=/home/other', b'HOME=',home+b'XDG_CONFIG_HOME=/tmp',
+                    home+b'XDG_DATA_HOME=/home/mingtester/../other', b'XDG_STATE_HOME=/private'):
+            self.assertEqual(proof.session_home(bad), 'rejected')
+
     def test_reject_partial(self):
         sha = 'f'*40
         report = dict(schema=1, passed=True, product='MingQAWorkspace', phase='passed', source_commit=sha,
-                      interaction='pointer', events=list(proof.EVENTS))
+                      interaction='pointer', events=[k for k in proof.EVENTS if not k.startswith('pin_mismatch_') and k not in
+                      ('tea_argv_rejected','tea_home_rejected','tea_lock_mismatch','writer_home_rejected',
+                       'tea_home_missing','tea_argv_flat')])
         report.update({k:True for k in proof.FLAGS})
         report.update({k:proof.digest(k.encode()) for k in proof.HASHES})
         proof.validate(report, sha)
+        missing = [k for k in report['events'] if k != 'tea_home'] + ['tea_home_missing']
+        proof.validate({**report, 'events': missing}, sha)
+        with self.assertRaises(RuntimeError):
+            proof.validate({**report, 'events':[k for k in missing if k != 'tea_lock']}, sha)
         for field in list(report):
             with self.assertRaises(RuntimeError):
                 proof.validate({k:v for k,v in report.items() if k != field}, sha)
         for wrong in ({'write_once':False},{'create_once':1},{'edited':report['document']},
                       {'log':'private'},{'interaction':'injected'},{'source_commit':'0'*40},
                       {'events':['raw exception text']},{'events':['preview_pressed']*2},
-                      {'events':list(set(proof.EVENTS)-{'write_verified'})},
-                      {'events':list(set(proof.EVENTS)-{'create_pointer'})}):
+                      {'events':list(set(report['events'])-{'write_verified'})},
+                      {'events':list(set(report['events'])-{'create_pointer'})}):
             with self.assertRaises(RuntimeError):
                 proof.validate({**report, **wrong}, sha)
 
