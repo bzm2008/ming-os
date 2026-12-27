@@ -232,15 +232,56 @@ def report_button(image):
     raise RuntimeError("missing the local compatibility report entry")
 
 
+def report_markers(image):
+    # A fullscreen parent need not have a centered transient on every WM.
+    # Keep only recognized categories, never the OCR output. All required
+    # labels must be visible on the *same* frame.
+    tags = set()
+    for box, mode, scale in (((285, 56, 995, 628), 11, 2),
+                             ((0, 0, *SIZE), 11, 2),
+                             ((0, 0, *SIZE), 6, 2)):
+        text = ocr(image, box, lang="chi_sim", mode=mode, scale=scale)
+        for key, label in (
+            ("scope", "虚拟环境|本机检测|逐项查看结果|项受限"),
+            ("cpu", "处理器|指令集|计算与存储"),
+            ("devices", "内存|磁盘|图形与声音"),
+            ("state", "已识别|驱动已加载|尚未检测|未测试|不适用|检查通过|受限"),
+            ("modal", "仅在本机读取|不修改设备|查看检测依据|兼容性报告|重测复制"),
+            ("busy", "正在检查本机"),
+            ("error", "未能完成检测|暂时无法显示报告|稍后重测"),
+            ("storage", "认识.*我的存储|本机兼容性|本机文件|查找文档")):
+            if re.search(label, text):
+                tags.add(key)
+        if {"scope", "cpu", "devices", "state"} <= tags:
+            break
+    return tags
+
+
 def report_visible(image):
-    for mode in (11, 6):
-        text = ocr(image, (285, 56, 995, 628), lang="chi_sim", mode=mode, scale=2)
-        if (re.search("虚拟环境|本机检测|受限|逐项查看结果", text) and
-                re.search("处理器|指令集|计算与存储", text) and
-                re.search("内存|磁盘|图形与声音", text) and
-                re.search("已识别|驱动已加载|尚未检测|未测试|不适用|检查通过|受限", text)):
-            return True
-    return False
+    return {"scope", "cpu", "devices", "state"} <= report_markers(image)
+
+
+def open_report(vm, storage):
+    target = report_button(storage)
+    vm.click(*target)
+    stage(vm, "waiting-compatibility", report_target=target)
+    deadline = time.monotonic() + 39
+    while time.monotonic() < deadline:
+        time.sleep(.55)
+        image = frame(vm)
+        tags = report_markers(image)
+        if {"scope", "cpu", "devices", "state"} <= tags:
+            keep(vm, "compatibility", image)
+            return
+        if sorted(tags) != vm.layout_report.get("report_markers"):
+            stage(vm, "inspecting-compatibility", report_markers=sorted(tags))
+    # A diagnostic is limited to an identified, noninteractive local report
+    # or to the *same* previously accepted storage page. Never accept these
+    # as proof of a successful probe or save uncertain surfaces.
+    if ("modal" in tags and tags & {"cpu", "devices", "state", "error", "busy"}
+            or "storage" in tags and oobe_page(image, "我的存储|文件管理器")):
+        keep(vm, "report-incomplete", image)
+    raise RuntimeError("local report did not show all required fields")
 
 
 def onboarding(vm):
@@ -260,8 +301,7 @@ def onboarding(vm):
                        ("complete", "准备就绪|设置完成|以后可以在设置中心")):
         current = wait(vm, name, lambda im: oobe_page(im, text))
         if name == "storage":
-            vm.click(*report_button(current))
-            wait(vm, "compatibility", report_visible, timeout=34)
+            open_report(vm, current)
             vm.key("esc")
             resumed = wait(vm, "storage-return", lambda im: oobe_page(im, text))
             vm.click(*footer(resumed))

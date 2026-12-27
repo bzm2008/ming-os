@@ -225,3 +225,14 @@ def test_storage_report_uses_unfilled_text_action_and_requires_the_caption(probe
     draw.line((924, 345, 924, 366), "#087358")
     with pytest.raises(RuntimeError):
         probe.report_button(im)
+
+
+def test_noncentered_report_must_show_the_whole_evidence_set(probe, monkeypatch):
+    image = Image.new("RGB", probe.SIZE, "white")
+    def simulated(_image, box, **kw):
+        return "本机检测 计算与存储 内存 已识别" if box[0] == 0 else "查看本机兼容性"
+    monkeypatch.setattr(probe, "ocr", simulated)
+    assert probe.report_visible(image)
+    monkeypatch.setattr(probe, "ocr", lambda *_a, **kw: "未能完成检测，请稍后重测。重测复制")
+    assert not probe.report_visible(image)
+    assert "error" in probe.report_markers(image)
