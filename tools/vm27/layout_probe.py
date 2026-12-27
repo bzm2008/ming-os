@@ -86,6 +86,19 @@ def wait(vm, name, matches, timeout=16):
         if matches(image):
             keep(vm, name, image)
             return image
+    desktop_checks = {"first-desktop", "unified-desktop", "split-desktop", "settings-classic",
+                      "settings-unified", "settings-split", "restarted-without-oobe"}
+    if vm.layout_report.get("offline_skip") and (name in desktop_checks or "-to-" in name):
+        # The disposable guest has no network. Keep only a positively
+        # identified desktop or appearance panel, never an unknown prompt.
+        known = next((m for m in MODES if picker(image, m)), None)
+        visible = [m for m, plan in plans(vm).items() if dock_visible(image, plan)]
+        clean = (blue(image, (42, 32, 105, 91)) > 600
+                 and green(image, (42, 250, 105, 312)) > 700
+                 and color(image, (350, 120, 940, 650), (255, 255, 255), 5)[1] < 1200)
+        if known or clean:
+            keep(vm, "partial-" + name, image)
+        stage(vm, "failed-" + name, observed_picker=known, observed_docks=visible)
     raise RuntimeError("unverified guest state: " + name)
 
 
@@ -284,6 +297,27 @@ def open_report(vm, storage):
     raise RuntimeError("local report did not show all required fields")
 
 
+def skip_login_target(image):
+    # The trailing arrow and keyboard focus ring are not part of the
+    # caption. Compare the actual four glyphs to the independent GTK
+    # reference (setup/welcome-scallion.png from native run 52094577018).
+    # Try caption-only OCR as well for changes in font rasterization.
+    bounds = footer_bounds(image)
+    x, y, right, bottom = bounds
+    require(139 <= right-x <= 166, "missing skip action")
+    red = image.crop((x+19, y+6, right-54, bottom-6)).getchannel("R")
+    ink = red.point(lambda n: 255 if n > 191 else 0)
+    require(ink.getbbox() is not None, "empty skip action")
+    label = ink.crop(ink.getbbox())
+    exact = (label.size == (58, 14) and hashlib.sha256(label.tobytes()).hexdigest() ==
+             "3cf09ba10c02e5cfddcda8b2ed83821cc1d39e82202f84cdef114af81d87fa5c")
+    if not exact:
+        dark = red.point(lambda n: 255-n)
+        require(any("跳过登录" in ocr(dark, (0, 0, *dark.size), lang="chi_sim", mode=7, scale=s)
+                    for s in (4, 3)), "missing offline skip label")
+    return center(bounds)
+
+
 def onboarding(vm):
     proof = check_vm(vm, "installed")
     vm.layout_report = dict(**proof, passed=False, memory_mib=2048, network="none", frames={})
@@ -308,9 +342,8 @@ def onboarding(vm):
             stage(vm, "optional-report-returned", offline_compatibility=True)
             continue
         if name == "offline-account":
-            bounds = footer_bounds(current)
-            require(re.search("跳过|登录", ocr(current, bounds, mode=7, scale=4)),
-                    "missing offline skip button")
+            vm.click(*skip_login_target(current))
+            continue
         vm.key("ret")
     stage(vm, "first-login-completed", offline_skip=True)
 

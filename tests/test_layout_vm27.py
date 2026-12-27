@@ -236,3 +236,18 @@ def test_noncentered_report_must_show_the_whole_evidence_set(probe, monkeypatch)
     monkeypatch.setattr(probe, "ocr", lambda *_a, **kw: "未能完成检测，请稍后重测。重测复制")
     assert not probe.report_visible(image)
     assert "error" in probe.report_markers(image)
+
+
+def test_skip_login_requires_real_four_glyph_caption(probe, monkeypatch):
+    image = Image.new("RGB", probe.SIZE, "white")
+    pen = ImageDraw.Draw(image)
+    pen.rounded_rectangle((940, 622, 1087, 667), 12, "#065e49")
+    monkeypatch.setattr(probe, "ocr", lambda *_a, **_kw: "跳过登录")
+    with pytest.raises(RuntimeError, match="empty skip"):
+        probe.skip_login_target(image)
+    pen.rectangle((970,641,1026,651),"white")
+    assert probe.skip_login_target(image) == (1014,645)
+    for other in ("打开账户设置", "稍后设置", "登录", "跳过", "下一步"):
+        monkeypatch.setattr(probe, "ocr", lambda *_a, **_kw: other)
+        with pytest.raises(RuntimeError, match="missing offline"):
+            probe.skip_login_target(image)
