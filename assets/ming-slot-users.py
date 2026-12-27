@@ -46,6 +46,35 @@ def records(etc, name, width):
 
 
 def check_login(etc):
+    # The 26.4.5 boot-time generator also runs when an old root is
+    # selected for rollback and can silently re-enable passwordless login
+    # for a different user. An empty LightDM configuration alone is not proof.
+    units = etc / "systemd/system"
+    generator = units / "ming-autologin-setup.service"
+    if generator.is_symlink():
+        require(os.readlink(generator) == "/dev/null", LOGIN)
+    elif generator.exists():
+        for directory in (etc/"systemd", units, units/"ming-autologin-setup.service.d"):
+            require(not directory.is_symlink(), LOGIN)
+        rules = sorted((units/"ming-autologin-setup.service.d").glob("*.conf"))
+        require(len(rules) <= 32, LOGIN)
+        live_only = False
+        for path in [generator, *rules]:
+            info = path.lstat()
+            require(stat.S_ISREG(info.st_mode) and not info.st_mode & 0o022 and
+                    info.st_uid == os.geteuid() and info.st_size <= 65536, LOGIN)
+            section = ""
+            for raw in path.read_text().splitlines():
+                line = raw.strip()
+                if line.startswith("["):
+                    section = line
+                elif section == "[Unit]" and re.match(r"ConditionKernelCommandLine\s*=", line):
+                    value = line.split("=", 1)[1].strip()
+                    if value == "boot=live":
+                        live_only = True
+                    elif not value:
+                        live_only = False
+        require(live_only, LOGIN)
     directory = etc/'lightdm'
     includes = directory/'lightdm.conf.d'
     for folder in (directory, includes):

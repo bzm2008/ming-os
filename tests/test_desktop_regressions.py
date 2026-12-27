@@ -1878,8 +1878,8 @@ class HardwareAndWirelessContractTests(unittest.TestCase):
             "设备卡片",
             "ming-hardware-status",
             "型号：%s · 驱动：%s · 建议：%s",
-            "正常、注意或失败",
-            "原始诊断",
+            "已识别", "驱动已加载", "尚未验证", "不适用", "功能受限",
+            "脱敏摘要", "查看兼容报告",
         ]:
             self.assertIn(marker, self.settings)
 

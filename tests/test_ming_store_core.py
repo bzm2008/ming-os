@@ -656,11 +656,12 @@ class MingStoreUiLogicTests(unittest.TestCase):
 
     def test_featured_list_filters_unique_apps_without_providers(self):
         controller = self.ui.StoreController(catalog=object())
-        counts = {"社交": 8, "办公": 10, "浏览器": 5, "开发": 9, "影音": 8, "工具": 9, "游戏": 2, "设计": 2}
+        counts = {"社交": 8, "办公": 10, "浏览器": 5, "开发": 9, "影音": 9, "工具": 9, "游戏": 2, "设计": 2}
         entries = controller.featured_apps()
-        self.assertEqual(53, len(entries))
-        self.assertEqual(53, len({entry["name"] for entry in entries}))
-        self.assertEqual(30, sum(bool(entry["sources"]) for entry in entries))
+        self.assertEqual(54, len(entries))
+        self.assertEqual(54, len({entry["name"] for entry in entries}))
+        self.assertEqual(31, sum(bool(entry["sources"]) for entry in entries))
+        self.assertEqual(["CoCo Music"], [entry["name"] for entry in controller.featured_apps("cocomusic")])
         for category, count in counts.items():
             self.assertEqual(count, len(controller.featured_apps(category=category)))
         self.assertEqual(["微信"], [entry["name"] for entry in controller.featured_apps("  WECHAT  ", "社交")])

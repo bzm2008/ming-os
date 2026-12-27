@@ -154,6 +154,23 @@
       "installation_mode": "user-provided",
       "installation_note": "请从官方渠道取得安装文件后，通过 Ming Store 或 Ming Wine 工具箱确认安装。",
       "protected": false
+    },
+    {
+      "app_id": "cocomusic",
+      "name": "CoCo Music",
+      "package_name": "cocomusic",
+      "architectures": ["amd64"],
+      "version": null,
+      "install_method": "vendor-deb",
+      "categories": ["影音"],
+      "dependencies": [],
+      "license": "GPL-3.0-only",
+      "vendor_homepage": "https://github.com/markcxx/CoCoMusic/releases/tag/v0.1.8",
+      "identity": {"type": "sha256", "sha256": null},
+      "installation_mode": "user-provided",
+      "installation_note": "本地音乐候选。可在项目发布页取得 0.1.8 版 amd64 DEB，再选择本地安装。仅播放有权使用的文件，在线平台功能和地区可用性未验证。",
+      "enabled": true,
+      "protected": false
     }
   ]
 }

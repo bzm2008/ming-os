@@ -929,7 +929,7 @@ class VendorOfficialProvider(CatalogProvider):
         if item.get("installation_mode") == "user-provided":
             resolved = copy.deepcopy(item)
             resolved["requires_user_artifact"] = True
-            resolved["installation_note"] = (
+            resolved["installation_note"] = item.get("installation_note") or (
                 "请从软件厂商官方渠道下载 DEB，再通过 Ming Store 的本地安装入口确认安装。"
             )
             return resolved

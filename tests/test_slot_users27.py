@@ -130,3 +130,20 @@ def test_equivalent_system_group_moves_only_when_permissions_are_unaffected(tree
                         lambda path, gids: calls.append((path, gids)))
     assert 'video:x:47:alice' in prepare(*trees, lambda *_: True)['group']
     assert calls == [(home, {44, 47})]
+
+
+def test_autologin_generator_must_stay_disabled_on_old_slot_rollback(trees):
+    old, _, _ = trees
+    system = old / "systemd/system"
+    system.mkdir(parents=True)
+    generator = system / "ming-autologin-setup.service"
+    generator.write_text("[Unit]\nConditionPathExists=/etc/lightdm\n[Service]\nExecStart=/usr/local/bin/ming-autologin-setup\n")
+    with pytest.raises(Refused, match="自动登录"):
+        module["check_login"](old)
+    drop = system / (generator.name + ".d")
+    drop.mkdir()
+    (drop/"90-protect.conf").write_text("[Unit]\nConditionKernelCommandLine=boot=live\n")
+    module["check_login"](old)
+    (drop/"99-reset.conf").write_text("[Unit]\nConditionKernelCommandLine=\n")
+    with pytest.raises(Refused, match="自动登录"):
+        module["check_login"](old)
