@@ -1,0 +1,484 @@
+"""Ordinary offline X11 guest. No injected scripts, application IPC commands or policy overrides."""
+from collections import deque
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import time
+import traceback
+import zipfile
+
+ROOT = Path('/usr/local/lib/ming-qa-workspace')
+if not (__debug__ and sys.flags.isolated and Path(__file__) == ROOT/'workflow.py'
+        and ROOT.resolve() == ROOT and ROOT.stat().st_uid == 0 and not ROOT.stat().st_mode & 0o022):
+    raise SystemExit(1)
+sys.path.insert(0, str(ROOT))
+import workspace_guest
+import base
+from base import HOME, OUT, REPORT, ELECTRON, QUIET, wait, output, phase
+from fixture import QUOTE, URL, SOURCE, TITLE, SEED, fixture
+from proof import EDIT, check, digest, document
+
+SENTINEL = '/usr/local/lib/ming-os/ming-sentinel'
+AUDIT = HOME/'.config/ming/sentinel.db'
+DEST = OUT/'Cedar.docx'
+ROLE = 'os.ming.Sentinel1'
+
+
+def x(*args):
+    return output('xdotool', *map(str, args))
+
+
+def windows(name):
+    try:
+        return x('search', '--onlyvisible', '--name', name).splitlines()
+    except subprocess.CalledProcessError:
+        return []
+
+
+def pid_of(wid):
+    pid = int(x('getwindowpid', wid))
+    check(pid > 1 and Path('/proc', str(pid)).stat().st_uid == os.getuid())
+    return pid
+
+
+def active(pair):
+    wid, pid = pair
+    check(x('getactivewindow') == wid and pid_of(wid) == pid)
+
+
+def foreground(wid, pid):
+    check(pid_of(wid) == pid)
+    if x('getactivewindow') != wid:
+        x('windowactivate', '--sync', wid)
+    active((wid, pid))
+    return wid, pid
+
+
+def key(pair, *actions):
+    for action in actions:
+        active(pair)
+        x('key', '--clearmodifiers', action)
+        time.sleep(.22)
+
+
+def snapshot(pair, name=None):
+    from PIL import Image
+    active(pair)
+    display = Gdk.Display.get_default() or Gdk.Display.open(os.environ['DISPLAY'])
+    handle = GdkX11.X11Window.foreign_new_for_display(display, int(pair[0]))
+    w, h = handle.get_width(), handle.get_height()
+    check(300 <= w <= 1280 and 180 <= h <= 1000)
+    raw = Gdk.pixbuf_get_from_window(handle, 0, 0, w, h)
+    active(pair)
+    check(raw is not None)
+    image = Image.frombytes('RGBA' if raw.get_has_alpha() else 'RGB', (w,h),
+                            raw.get_pixels(), 'raw', 'RGBA' if raw.get_has_alpha() else 'RGB',
+                            raw.get_rowstride()).convert('RGB')
+    if name:
+        path = OUT/(name+'.png')
+        image.save(path)
+        REPORT[name] = digest(path.read_bytes())
+        phase(REPORT['phase'])
+    return image
+
+
+def ocr(pair, marker):
+    import io
+    image = snapshot(pair)
+    stream = io.BytesIO()
+    image.save(stream, format='PNG')
+    raw = subprocess.run(['tesseract','stdin','stdout','-l','eng','--psm','11'],
+                         input=stream.getvalue(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                         timeout=12, check=True).stdout.decode()
+    return marker in re.sub('[^A-Z]', '', raw.upper())
+
+
+def items(pid):
+    # Match the real application *before* traversing any descendants.
+    for _ in range(100):
+        if not GLib.MainContext.default().pending():
+            break
+        GLib.MainContext.default().iteration(False)
+    desktop = Atspi.get_desktop(0)
+    queue = deque()
+    for i in range(min(80, desktop.get_child_count())):
+        try:
+            app = desktop.get_child_at_index(i)
+            if app and app.get_process_id() == pid:
+                queue.append(app)
+        except GLib.Error:
+            continue
+    for _ in range(1300):
+        if not queue:
+            return
+        item = queue.popleft()
+        if not item:
+            continue
+        try:
+            role = item.get_role()
+            if role == Atspi.Role.PASSWORD_TEXT:
+                continue
+            name = item.get_name() or ''
+            if not name and role in (Atspi.Role.PARAGRAPH, Atspi.Role.LABEL, Atspi.Role.TEXT):
+                text = item.get_text_iface()
+                if text and 0 < text.get_character_count() <= 256:
+                    name = text.get_text(0, -1)
+            yield item, name, role
+            queue.extend(item.get_child_at_index(i) for i in range(min(100,item.get_child_count())))
+        except GLib.Error:
+            continue
+
+
+def button(pid, labels):
+    roles = (Atspi.Role.PUSH_BUTTON, Atspi.Role.TOGGLE_BUTTON, Atspi.Role.MENU_ITEM,
+             getattr(Atspi.Role, 'PUSH_BUTTON_MENU', None))
+    for item, name, role in items(pid):
+        if role in roles and name.strip().rstrip('…') in labels:
+            if any(item.get_state_set().contains(state) for state in (Atspi.StateType.ENABLED, Atspi.StateType.SENSITIVE)):
+                return item
+
+
+def press(pair, node, physical=False):
+    active(pair)
+    if physical:
+        rect = node.get_component_iface().get_extents(Atspi.CoordType.SCREEN)
+        a, b = rect.x + rect.width//2, rect.y + rect.height//2
+        if 0 < a < 1280 and 0 < b < 800 and node.get_state_set().contains(Atspi.StateType.SHOWING):
+            x('mousemove', a, b)
+            active(pair)
+            x('click', '1')
+            return
+    # These are real platform accessibility actions. No DOM dispatchEvent or
+    # executeScript. Firefox itself gates activeTab and event.isTrusted.
+    action = node.get_action_iface()
+    check(action and action.get_n_actions() and action.do_action(0))
+
+
+def audit():
+    if not AUDIT.exists():
+        return []
+    check(AUDIT.resolve() == AUDIT and AUDIT.stat().st_uid == os.getuid())
+    with sqlite3.connect(AUDIT.as_uri()+'?mode=ro', uri=True) as db:
+        return db.execute("SELECT operation,decision,scope,details_digest FROM audit "
+                          "WHERE operation in ('document.create','file.write') ORDER BY rowid").fetchall()
+
+
+def start_browser(root, port):
+    profile = root/'firefox'
+    profile.mkdir(mode=0o700)
+    for name in ('cert9.db','key4.db'):
+        shutil.copyfile(SEED/name, profile/name)
+    prefs = {'network.proxy.type':1, 'network.proxy.ssl':'127.0.0.1', 'network.proxy.ssl_port':port,
+             'accessibility.force_disabled':-1}
+    (profile/'user.js').write_text(''.join(f'user_pref("{k}", {json.dumps(v)});\n' for k,v in prefs.items()))
+    return subprocess.Popen(['/usr/bin/firefox-esr','--no-remote','--new-instance','--profile',str(profile),URL],
+                            start_new_session=True, **QUIET)
+
+
+def selection(browser, root, server):
+    phase('https')
+    def ready():
+        check(browser.poll() is None)
+        if server.served.is_set():
+            addons = json.loads((root/'firefox/extensions.json').read_bytes())['addons']
+            if any(a['id'] == 'ming-browser@ming-os' and a.get('active') and not a.get('appDisabled')
+                   and not a.get('userDisabled') and a.get('version') == '0.7.6' for a in addons):
+                for wid in windows(TITLE):
+                    if pid_of(wid) == browser.pid:
+                        return foreground(wid, browser.pid)
+    pair = wait(ready, 45)
+    REPORT.update(extension_active=True, https_served=True)
+    phase('selection')
+    time.sleep(1.1)
+    def region():
+        image = snapshot(pair)
+        # Only the isolated paragraph has this background. Locate in actual
+        # window pixels, independent of zoom, panel height and toolbar size.
+        for b in range(90, image.height-22, 5):
+            if all(image.getpixel((a,b)) == (246,216,146) for a in range(90,300,10)):
+                return b
+    top = wait(region, 12)
+    active(pair)
+    x('mousemove', '--window', pair[0], 118, top+29)
+    active(pair)
+    x('click', '--repeat', 3, '--delay', 95, 1)
+    clipboard = Gtk.Clipboard.get(Gdk.SELECTION_PRIMARY)
+    wait(lambda: (clipboard.wait_for_text() or '').strip() == QUOTE, 6)
+    REPORT.update(selected_exact=True, user_gesture=True)
+    snapshot(pair, 'selection')
+    phase('toolbar')
+    labels = ('若蘅：打开助手并授权当前页', '若蘅')
+    try:
+        opener = wait(lambda: button(browser.pid, labels), 6)
+    except TimeoutError:
+        extensions = wait(lambda: button(browser.pid, ('扩展','扩展管理','Extensions','扩展程序')), 5)
+        press(pair, extensions, True)
+        opener = wait(lambda: button(browser.pid, labels), 6)
+    press(pair, opener, True)
+    phase('sidebar')
+    preview = wait(lambda: button(browser.pid, ('预览选中文字和出处',)), 16)
+    press(pair, preview)
+    phase('review')
+    transfer = wait(lambda: button(browser.pid, ('仅将以上选区和出处交给铭荼整理',)), 12)
+    time.sleep(.45)
+    # The source and quotation must appear together in the sidebar, not
+    # just once on the initial web page or in the URL bar.
+    def reviewed():
+        # Scope the check to the revealer containing the review button.
+        # Firefox can flatten non-semantic containers at different depths.
+        node = transfer
+        for _ in range(8):
+            node = node.get_parent()
+            if not node:
+                break
+            names = []
+            queue = deque([node])
+            for _ in range(160):
+                if not queue:
+                    break
+                child = queue.popleft()
+                if not child or child.get_role() == Atspi.Role.PASSWORD_TEXT:
+                    continue
+                value = child.get_name() or ''
+                text = child.get_text_iface()
+                if text and 0 < text.get_character_count() <= 512:
+                    value += text.get_text(0,-1)
+                names.append(value)
+                queue.extend(child.get_child_at_index(j) for j in range(min(48,child.get_child_count())))
+            review = ''.join(names)
+            if QUOTE in review and SOURCE in review and TITLE in review and 'QUERYCANARY' not in review:
+                return True
+            if node.get_role() == Atspi.Role.DOCUMENT_WEB:
+                break
+    snapshot(pair, 'review')
+    wait(reviewed, 7)
+    check(not windows('Ming Tea') and not audit() and not DEST.exists())
+    REPORT.update(no_early_handoff=True, review_before_transfer=True)
+    phase('handoff')
+    press(pair, transfer)
+
+
+def ming_tea(root):
+    def owned_window():
+        for wid in windows('Ming Tea'):
+            pid = pid_of(wid)
+            proc = Path('/proc', str(pid))
+            if (proc/'exe').resolve() == ELECTRON and os.getpgid(pid) == pid:
+                check(b'HOME='+os.fsencode(root) in (proc/'environ').read_bytes().split(b'\0'))
+                return foreground(wid, pid)
+    pair = wait(owned_window, 55)
+    phase('tea')
+    wait(lambda: ocr(pair, 'CEDAR') or ocr(pair, 'ALPINE'), 12)
+    check(not audit() and not DEST.exists())
+    REPORT.update(no_early_document=True, tea_preview=True)
+    snapshot(pair, 'tea')
+    phase('choose')
+    try:
+        save = wait(lambda: button(pair[1], ('选择位置并另存',)), 6)
+    except TimeoutError:
+        # The packaged dialog initially focuses Close, followed by the
+        # scroll region, action selector, query, preview and local save.
+        key(pair, *(['Tab']*5))
+        REPORT['interaction'] = 'keyboard'
+        key(pair, 'Return')
+    else:
+        REPORT['interaction'] = 'atspi'
+        press(pair, save)
+    return pair
+
+
+def choose(tea):
+    def dialog():
+        for wid in windows('用 Papyrus 保存为新文档'):
+            pid = pid_of(wid)
+            exe = Path('/proc',str(pid),'exe').resolve()
+            if pid == tea[1] or exe == Path('/usr/libexec/xdg-desktop-portal-gtk'):
+                return foreground(wid, pid)
+    chooser = wait(dialog, 13)
+    check(not DEST.exists() and not DEST.is_symlink())
+    time.sleep(.45)
+    key(chooser, 'ctrl+a')
+    active(chooser)
+    x('type','--clearmodifiers','--delay',25,str(DEST))
+    time.sleep(.8)
+    key(chooser,'Return')
+
+
+def approval(expected):
+    def visible():
+        for wid in windows('^Ming 权限审批$'):
+            pid = pid_of(wid)
+            proc = Path('/proc',str(pid))
+            if (SENTINEL.encode() in (proc/'cmdline').read_bytes().split(b'\0')
+                    and bus.get_unix_user(ROLE) == os.getuid()
+                    and int(bus.get_object('org.freedesktop.DBus','/org/freedesktop/DBus')
+                            .GetConnectionUnixProcessID(ROLE,dbus_interface='org.freedesktop.DBus',timeout=4)) == pid):
+                return foreground(wid,pid)
+    pair = wait(visible, 24)
+    time.sleep(.5)
+    snapshot(pair, expected)
+    def prompt():
+        fields = {name for _,name,_ in items(pair[1])}
+        needed = {'生成办公文档','铭荼 · 网页整理','Word (.docx)'} if expected == 'create' else {'file.write',str(DEST)}
+        if not needed <= fields or '仅本次' not in fields or '拒绝' not in fields:
+            return
+        if expected == 'write':
+            prefixes = [f for f in fields if re.fullmatch('[0-9a-f]{16}', f)]
+            sizes = [int(f) for f in fields if re.fullmatch('[0-9]{4,6}', f)]
+            if len(prefixes) != 1 or len(sizes) != 1:
+                return
+            return prefixes[0], sizes[0]
+        return True
+    details = wait(prompt, 7)
+    allow = wait(lambda: button(pair[1], ('允许',)), 5)
+    check(not DEST.exists() and not DEST.is_symlink())
+    press(pair, allow, True)
+    return details
+
+
+def save_document():
+    phase('create')
+    approval('create')
+    wait(lambda: [r[:3] for r in audit()] == [('document.create','allow','once')], 8)
+    REPORT['create_once'] = True
+    phase('write')
+    prefix, size = approval('write')
+    REPORT['path_selected'] = True
+    phase('readback')
+    wait(DEST.is_file, 10)
+    check(DEST.resolve() == DEST and DEST.stat().st_uid == os.getuid() and DEST.stat().st_mode & 0o777 == 0o600
+          and DEST.stat().st_nlink == 1 and DEST.stat().st_size == size <= 350000)
+    rows = audit()
+    check([r[:3] for r in rows] == [('document.create','allow','once'),('file.write','allow','once')])
+    data = DEST.read_bytes()
+    args = json.dumps({'bytes':size,'path':str(DEST),'sha256':digest(data)},sort_keys=True,separators=(',',':'))
+    check(digest(data).startswith(prefix) and rows[-1][3] == digest(args.encode()))
+    document(data)
+    REPORT.update(write_once=True, digest_matches=True, exclusive_docx=True, local_extract=True,
+                  canaries_excluded=True, document=digest(data))
+
+
+def edit(tea, root):
+    phase('open')
+    foreground(*tea)
+    time.sleep(.7)
+    try:
+        opener = wait(lambda: button(tea[1], ('用 Papyrus 编辑',)), 6)
+    except TimeoutError:
+        # After saving, the removed Save action returns focus to the scroll area.
+        key(tea, *(['Tab']*4), 'Return')
+    else:
+        press(tea, opener)
+    phase('writer')
+    folder = root/'.local/share/ming-papyrus/documents'
+    def writer():
+        for wid in windows('Cedar'):
+            pid = pid_of(wid)
+            proc = Path('/proc',str(pid))
+            if (proc/'exe').resolve().name == 'soffice.bin' and b'HOME='+os.fsencode(root) in (proc/'environ').read_bytes().split(b'\0'):
+                return foreground(wid,pid)
+    pair = wait(writer, 42)
+    time.sleep(1.7)
+    work, = folder.glob('*/Cedar · 副本.docx')
+    original = work.parent/'original.docx'
+    check(work.resolve() == work and original.resolve() == original and work.stat().st_ino != original.stat().st_ino
+          and digest(work.read_bytes()) == digest(original.read_bytes()) == REPORT['document'])
+    REPORT['writer_open'] = True
+    phase('edit')
+    key(pair,'ctrl+Home')
+    active(pair)
+    x('type','--delay',70,EDIT)
+    key(pair,'ctrl+s')
+    # LibreOffice may ask explicitly whether to keep the source format.
+    # Only act in the Writer PID and only on the exact format confirmation.
+    time.sleep(.9)
+    modal = x('getactivewindow')
+    if modal != pair[0] and pid_of(modal) == pair[1]:
+        confirm = button(pair[1], ('使用 Word 2007–365 格式', '使用 Word 2007-365 格式',
+                                   'Use Word 2007–365 Format', 'Use Word 2007-365 Format', '保持当前格式'))
+        if confirm:
+            press((modal, pair[1]), confirm)
+    def changed():
+        try:
+            raw = work.read_bytes()
+            document(raw, edited=True)
+            return raw
+        except (RuntimeError,zipfile.BadZipFile):
+            return None
+    raw = wait(changed, 15)
+    check(digest(DEST.read_bytes()) == digest(original.read_bytes()) == REPORT['document'])
+    (OUT/'Edited.docx').write_bytes(raw)
+    REPORT.update(protected_copy_changed=True, original_unchanged=True, edited=digest(raw))
+    snapshot(pair, 'writer')
+    key(pair,'ctrl+w')
+
+
+def exercise(root):
+    env = {k:os.environ[k] for k in ('DISPLAY','XAUTHORITY','DBUS_SESSION_BUS_ADDRESS',
+           'XDG_RUNTIME_DIR','LANG','XDG_CURRENT_DESKTOP') if k in os.environ}
+    env.setdefault('XAUTHORITY',str(HOME/'.Xauthority'))
+    os.environ.clear()
+    os.environ.update(env, HOME=str(root), XDG_DATA_HOME=str(root/'.local/share'), XDG_CONFIG_HOME=str(root/'.config'),
+                      XDG_CACHE_HOME=str(root/'.cache'), TMPDIR=str(root), PATH='/usr/local/bin:/usr/bin:/bin',
+                      GTK_IM_MODULE='gtk-im-context-simple', XMODIFIERS='@im=none', OMP_THREAD_LIMIT='1')
+    check(not windows('Ming Tea') and not bus.name_has_owner('cn.scahub.Papyrus') and not audit())
+    tea = None
+    with fixture() as server:
+        browser = start_browser(root, server.server_address[1])
+        try:
+            selection(browser, root, server)
+            tea = ming_tea(root)
+            choose(tea)
+            save_document()
+            edit(tea, root)
+        finally:
+            base.stop(browser)
+            if tea and Path('/proc',str(tea[1]),'exe').resolve() == ELECTRON and os.getpgid(tea[1]) == tea[1]:
+                os.killpg(tea[1], signal.SIGTERM)
+                time.sleep(1)
+
+
+def main():
+    global bus, Gdk, GdkX11, Gtk, Atspi, GLib
+    os.umask(0o077)
+    workspace_guest.identity(sys.argv[1])
+    check(workspace_guest.session_ready())
+    REPORT.clear()
+    REPORT.update(schema=1,passed=False)
+    base.guard(sys.argv[1])
+    phase('installed')
+    try:
+        import gi
+        import dbus
+        for key, version in [('Atspi','2.0'), ('Gtk','3.0'), ('Gdk','3.0'), ('GdkX11','3.0')]:
+            gi.require_version(key, version)
+        from gi.repository import Atspi, GLib, Gdk, GdkX11, Gtk
+        Atspi.init()
+        bus = dbus.SessionBus()
+        for path in (base.XPI, base.HOST, ELECTRON, Path(SENTINEL), Path('/usr/bin/ming-tea'), Path('/usr/bin/papyrus-workbench')):
+            check(path.is_file() and path.resolve() == path and path.stat().st_uid == 0 and not path.stat().st_mode & 0o022)
+        REPORT.update(extension=digest(base.XPI.read_bytes()), sentinel=digest(Path(SENTINEL).read_bytes()))
+        with base.private_profile() as tmp:
+            exercise(Path(tmp))
+            phase('cleanup')
+        REPORT.update(profile_removed=not Path(tmp).exists(), ordinary_offline_after=base.offline(), passed=True)
+        phase('passed')
+    except Exception as exc:
+        frames = [frame.lineno for frame in traceback.extract_tb(exc.__traceback__) if frame.filename == __file__]
+        name = type(exc).__name__
+        REPORT.update(line=frames[-1] if frames else 0, failure=name if name in {
+            'TimeoutError','RuntimeError','CalledProcessError','Error','TimeoutExpired','FileNotFoundError',
+            'AssertionError','AttributeError','DBusException'} else 'other', passed=False)
+        phase(REPORT['phase'])
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
