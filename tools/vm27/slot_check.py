@@ -87,7 +87,7 @@ def check(vm):
             # include raw desktop output, arbitrary names or arguments.
             read_home=readers[layout['home']['uuid']]
             xlog=read_home('/mingtester/.xsession-errors')
-            if build['version'] in ('27.0.0-beta.3', '27.0.0-rc.1'):
+            if build['version'] in ('27.0.0-beta.3', '27.0.0-rc.1', '27.0.0-rc.2'):
                 enrollment=json.loads(read_home('/.ming-first-run/installation.json'))
                 answer=read_home('/.ming-first-run/answer')
                 completed=json.loads(read_home('/mingtester/.config/ming/settings.json'))['oobe']

@@ -76,7 +76,7 @@ def check_action(folder, action, previous):
 def verify_media(media):
     receipt = read(media / "build.json")
     version=receipt["version"]
-    require(version in {"27.0.0-beta.2","27.0.0-beta.3","27.0.0-rc.1"}, "unsupported lab version")
+    require(version in {"27.0.0-beta.2","27.0.0-beta.3","27.0.0-rc.1","27.0.0-rc.2"}, "unsupported lab version")
     channel=version.split("-")[1].replace(".", "")
     iso = media/f"ming-os-{version}-amd64.iso"
     with iso.open("rb") as stream:
@@ -122,7 +122,10 @@ def verify_media(media):
         require(inventory['receipt']==receipt and len(inventory['files'])>=180 and
                 all(path in inventory['files'] for path in inventory['source_paths']), 'ISO inventory')
         repo=read(media/'image-repository.json')
-        require(len(repo)==12,'independent package count')
+        if version == '27.0.0-rc.2':
+            require(len(repo)==13 and 'ming-music' in repo, 'missing music or changed package count')
+        else:
+            require(len(repo)==12,'independent package count')
         for name,d in repo.items():
             entry=inventory['files']['usr/share/ming-os/packages/'+d['file']]
             require(entry['size']==d['size'] and entry['sha256']==d['sha256'],name)

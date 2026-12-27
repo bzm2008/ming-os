@@ -1,8 +1,12 @@
 name: Ming 27 VM acceptance
 on:
   workflow_call:
+    inputs:
+      diagnostic:
+        type: boolean
+        default: false
   push:
-    branches: [codex/ming-os-27-dev]
+    branches: [codex/ming-os-27-rc2]
     paths: ['tools/vm27/candidate']
 permissions:
   actions: read
@@ -13,8 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        firmware: [bios, uefi]
-        memory: [2048, 4096]
+        include: ${{ fromJSON(inputs.diagnostic && '[{"firmware":"bios","memory":2048},{"firmware":"uefi","memory":4096}]' || '[{"firmware":"bios","memory":2048},{"firmware":"uefi","memory":2048},{"firmware":"bios","memory":4096},{"firmware":"uefi","memory":4096}]') }}
     timeout-minutes: 85
     steps:
       - uses: actions/checkout@v4
@@ -36,7 +39,7 @@ jobs:
           read -r run sha digest < tools/vm27/candidate
           [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" \
-            '.head_sha==$sha and .head_branch=="codex/ming-os-27-dev" and .path==".github/workflows/ming-27-iso.yml"'
+            '.head_sha==$sha and .head_branch=="codex/ming-os-27-rc2" and .path==".github/workflows/ming-27-iso.yml"'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e \
             'any(.jobs[]; .name=="image" and .conclusion=="success")'
           gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/media"
@@ -49,7 +52,7 @@ jobs:
           sudo apt-get -yqq install --no-install-recommends qemu-system-x86 qemu-utils fdisk e2fsprogs ovmf python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
           memory="${{ matrix.memory }}"
           cycles=1
-          if [[ "$memory" == 4096 ]]; then cycles=20; fi
+          if [[ "$memory" == 4096 && "${{ inputs.diagnostic }}" != true ]]; then cycles=20; fi
           sudo env CANDIDATE_SHA="$CANDIDATE_SHA" /usr/bin/python3 tools/vm27/run.py \
             "$RUNNER_TEMP/media" "$RUNNER_TEMP/frames" "${{ matrix.firmware }}" --memory "$memory" --cycles "$cycles" --metrics --extended
       - uses: actions/upload-artifact@v4

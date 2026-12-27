@@ -30,6 +30,9 @@ def verified_iso(folder):
     return iso
 
 
+AMD_PROFILES = ('amd-k8','amd-k10','amd-bobcat','amd-fx','amd-piledriver','amd-zen')
+
+
 class VM:
     def __init__(self, work, evidence, firmware, memory=4096):
         self.memory = memory
@@ -195,6 +198,10 @@ class VM:
         return self.out/(name+'.png')
 
     def wait(self,name,pattern,timeout=100,interval=3):
+        # Instruction-level emulation takes longer than hardware virtualization.
+        # Preserve the content assertions and the measured power-off budget.
+        if getattr(self, "compat_check", None) in AMD_PROFILES:
+            timeout = min(timeout * 3, 960)
         deadline=time.monotonic()+timeout
         while time.monotonic()<deadline:
             time.sleep(interval)
@@ -563,7 +570,8 @@ def exercise(vm,iso,cycles):
     earlier = {'aa069a3a652acc5d463b9c81f6e3cc7a6b2cd52c','1b86ff53f6cb8b0d342b9064e197e452a8614bc0'}
     if iso.name in ('ming-os-27.0.0-beta.2-amd64.iso',
                               'ming-os-27.0.0-beta.3-amd64.iso',
-                              'ming-os-27.0.0-rc.1-amd64.iso') and os.environ.get('CANDIDATE_SHA') not in earlier:
+                              'ming-os-27.0.0-rc.1-amd64.iso',
+                              'ming-os-27.0.0-rc.2-amd64.iso') and os.environ.get('CANDIDATE_SHA') not in earlier:
         from installer_view import select
         select(vm,iso)
     else:
@@ -670,7 +678,7 @@ def main():
     specialized.add_argument('--wifi-check', action='store_true')
     specialized.add_argument('--interaction-check', action='store_true')
     specialized.add_argument('--resume-check', action='store_true')
-    specialized.add_argument('--compat-check',choices=('core2','westmere','sandy','haswell','opteron'))
+    specialized.add_argument('--compat-check',choices=('core2','westmere','sandy','haswell','opteron')+AMD_PROFILES)
     specialized.add_argument('--controls-check',action='store_true')
     specialized.add_argument('--performance-check',choices=('short','hour','limited','pilot'))
     specialized.add_argument('--player-check', choices=('cctv1','cctv13'))

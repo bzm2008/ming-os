@@ -1,7 +1,7 @@
 name: Ming 27 test media
 on:
   push:
-    branches: [codex/ming-os-27-dev]
+    branches: [codex/ming-os-27-rc2]
     # Build only explicit integration checkpoints, not every installer change.
     paths: ['tools/iso27/build-request']
   workflow_dispatch:
@@ -11,11 +11,23 @@ permissions:
 jobs:
   image:
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 54
+    outputs:
+      diagnostic: ${{ steps.mode.outputs.diagnostic }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - id: mode
+        name: Keep diagnostic builds distinct from final acceptance
+        run: |
+          test "$(cat tools/iso27/version)" = '27.0.0-rc.2'
+          grep -Eq '^27[.]0[.]0-rc[.]2 / (diagnostic|acceptance) ' tools/iso27/build-request
+          if grep -q ' / diagnostic ' tools/iso27/build-request; then
+            echo diagnostic=true >> "$GITHUB_OUTPUT"
+          else
+            echo diagnostic=false >> "$GITHUB_OUTPUT"
+          fi
       - name: Prepare clean workspace
         run: |
           mkdir -p "$RUNNER_TEMP/base27" "$RUNNER_TEMP/media27"
@@ -50,3 +62,5 @@ jobs:
   acceptance:
     needs: image
     uses: ./.github/workflows/ming-27-vm.yml
+    with:
+      diagnostic: ${{ needs.image.outputs.diagnostic == 'true' }}

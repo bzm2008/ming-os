@@ -6,7 +6,7 @@ from update_gui import ocr
 import os
 import time
 
-from run import normal_power
+from run import AMD_PROFILES, normal_power
 from update_fixture import identity, require
 
 
@@ -25,7 +25,11 @@ def exercise(vm):
 
 def pinyin(vm):
     """Commit a real Chinese query on the original offline desktop."""
-    require(vm.size==(1280,800) and vm.firmware=='bios' and not vm.flags and
+    uefi = (vm.firmware == "uefi" and vm.compat_check in AMD_PROFILES and not vm.input_check
+            and os.environ.get("CI") == "true" and identity(vm)["version"] == "27.0.0-rc.2"
+            and vm.flags == ["-drive", "if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd",
+                             "-drive", f"if=pflash,format=raw,unit=1,file={vm.work/'nvram.fd'}"])
+    require(vm.size==(1280,800) and ((vm.firmware=='bios' and not vm.flags) or uefi) and
             (vm.input_check or vm.compat_check) and vm.memory in (2048,4096),
             'unexpected display for input lab')
     require(json.loads((vm.out/'installed-media.json').read_bytes())['network']=='none',

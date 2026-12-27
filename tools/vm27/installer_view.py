@@ -47,7 +47,8 @@ def select(vm,iso):
     require(vm.disk==vm.work/'disposable.qcow2' and vm.proc.poll() is None
             and vm.work.parent==Path('/tmp') and iso.name in ('ming-os-27.0.0-beta.2-amd64.iso',
                               'ming-os-27.0.0-beta.3-amd64.iso',
-                              'ming-os-27.0.0-rc.1-amd64.iso'),
+                              'ming-os-27.0.0-rc.1-amd64.iso',
+                              'ming-os-27.0.0-rc.2-amd64.iso'),
             'new Ming 27 installer test outside its disposable disk')
     media=json.loads((vm.out/'live-media.json').read_bytes())
     require(media['network']=='none' and len(media['drives'])==2 and
