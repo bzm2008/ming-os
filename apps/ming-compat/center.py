@@ -1,0 +1,280 @@
+#!/usr/bin/python3 -IB
+"""Ming 软件安装. This process runs as the desktop user; never a privileged loader."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+import threading
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import packages as pkg
+
+
+def dispatch(plan, start=subprocess.Popen):
+    pkg.check(plan)
+    if plan.route == "deb":
+        argv = ["/usr/local/bin/ming-store", "--local-deb", str(plan.file)]
+    elif plan.route == "windows":
+        argv = ["/usr/local/bin/ming-compat", str(plan.file)]
+    elif plan.route == "archive":
+        argv = ["/usr/bin/file-roller", str(plan.file)]
+    elif plan.route == "store":
+        argv = ["/usr/local/bin/ming-store", "--search="+plan.name.split()[0][:96]]
+    else:
+        raise pkg.Problem("无法打开此类软件。")
+    return start(argv, cwd=Path.home(), stdin=subprocess.DEVNULL, close_fds=True)
+
+
+def show(filename):
+    import gi
+    gi.require_version("Gtk","4.0")
+    gi.require_version("Adw","1")
+    from gi.repository import Adw, Gio, GLib, Gtk, Pango
+
+    class Installer(Adw.ApplicationWindow):
+        def __init__(self, app):
+            super().__init__(application=app, title="软件安装", icon_name="ming-store")
+            self.set_default_size(562,548)
+            self.closed = False
+            self.busy = False
+            self.serial = 0
+            self.connect("close-request", self.closed_window)
+            main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            self.set_content(main)
+            top = Adw.HeaderBar()
+            top.set_title_widget(Adw.WindowTitle(title="软件安装"))
+            top.add_css_class("flat")
+            main.append(top)
+            self.content_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16,
+                                       margin_top=10, margin_bottom=20, margin_start=20, margin_end=20)
+            self.scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+            self.scroll.set_child(Adw.Clamp(child=self.content_box, maximum_size=628))
+            main.append(self.scroll)
+            self.footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
+                                  margin_start=20,margin_end=20,margin_bottom=20,margin_top=8)
+            main.append(self.footer)
+            if filename:
+                self.load(filename)
+            else:
+                self.library()
+
+        def closed_window(self, *_):
+            if self.busy:
+                return True
+            self.closed = True
+            self.serial += 1
+            return False
+
+        def clear(self):
+            self.serial += 1
+            for box in (self.content_box,self.footer):
+                while box.get_first_child():
+                    box.remove(box.get_first_child())
+            self.scroll.get_vadjustment().set_value(0)
+
+        def label(self, value, css="", selectable=False):
+            item = Gtk.Label(label=str(value), xalign=0, wrap=True, selectable=selectable,
+                             wrap_mode=Pango.WrapMode.WORD_CHAR, max_width_chars=48)
+            if css:
+                item.add_css_class(css)
+            self.content_box.append(item)
+            return item
+
+        def heading(self, title, detail, icon):
+            self.clear()
+            art = Gtk.Image.new_from_icon_name(icon)
+            art.set_pixel_size(54)
+            art.set_halign(Gtk.Align.START)
+            self.content_box.append(art)
+            self.label(title, "title-1")
+            self.label(detail)
+
+        def button(self, text, callback, primary=False, danger=False):
+            tile = Gtk.Button()
+            tile.set_child(Gtk.Label(label=text, wrap=True, justify=Gtk.Justification.CENTER))
+            tile.set_size_request(-1,42)
+            tile.add_css_class("pill")
+            if primary or danger:
+                tile.add_css_class("destructive-action" if danger else "suggested-action")
+            tile.connect("clicked",lambda _:callback())
+            self.footer.append(tile)
+            return tile
+
+        def failure(self, message):
+            self.heading("暂时无法完成",message,"dialog-warning-symbolic")
+            self.button("选择其他文件",lambda:self.choose(),True)
+            self.button("返回软件安装",self.library)
+
+        def work(self, msg, task, done):
+            self.clear()
+            self.busy = True
+            serial = self.serial
+            self.content_box.append(Gtk.Spinner(spinning=True, margin_top=88))
+            self.label(msg,"title-3")
+
+            def finish(result,error):
+                self.busy = False
+                if self.closed or serial != self.serial:
+                    return False
+                if error:
+                    self.failure(error)
+                else:
+                    try:
+                        done(result)
+                    except (KeyError, OSError, ValueError):
+                        self.failure("无法打开处理程序，请检查本机软件组件。")
+                return False
+
+            def worker():
+                try:
+                    outcome = task()
+                except pkg.Problem as exc:
+                    GLib.idle_add(finish,None,str(exc)[:330])
+                except (FileNotFoundError, ImportError):
+                    GLib.idle_add(finish,None,"文件或所需组件不存在。请重新选择文件或检查系统更新。")
+                except Exception:
+                    GLib.idle_add(finish,None,"未能核对软件包。请检查文件格式、权限、剩余空间和运行环境。")
+                else:
+                    GLib.idle_add(finish,outcome,None)
+            threading.Thread(target=worker,daemon=True).start()
+
+        def choose(self, replace=None):
+            picker=Gtk.FileChooserNative.new("选择软件包",self,Gtk.FileChooserAction.OPEN,"检查","取消")
+            picker.set_modal(True)
+            def selected(dialog,response):
+                file = dialog.get_file() if response == Gtk.ResponseType.ACCEPT else None
+                if file and file.get_path():
+                    self.load(file.get_path(), replace)
+                dialog.destroy()
+                self.picker = None
+            picker.connect("response",selected)
+            self.picker=picker
+            picker.show()
+
+        def library(self):
+            def ready(results):
+                self.heading("安装本地软件","选择文件后先核对格式和运行环境，再由你决定是否安装。","ming-store")
+                group=Adw.PreferencesGroup(title="管理应用")
+                self.content_box.append(group)
+                def row(name,detail,label,cb):
+                    item=Adw.ActionRow()
+                    item.set_use_markup(False)
+                    item.set_title(name)
+                    item.set_subtitle(detail)
+                    btn=Gtk.Button(label=label,valign=Gtk.Align.CENTER)
+                    btn.connect("clicked",lambda _:cb())
+                    item.add_suffix(btn)
+                    item.set_activatable_widget(btn)
+                    group.add(item)
+                row("应用商店","管理已安装的 Debian 和商店应用","打开",
+                    lambda:subprocess.Popen(["/usr/local/bin/ming-store"]))
+                row("Windows 兼容助手","安装程序、便携应用和独立 Wine 环境","管理",
+                    lambda:subprocess.Popen(["/usr/local/bin/ming-compat"]))
+                for item in results.get("apps",[]):
+                    if item.get("ok"):
+                        row(item["name"],"AppImage · 当前账户","管理",lambda value=item:self.manage(value))
+                    else:
+                        self.label("部分个人应用的记录不完整。请检查原始文件。","dim-label")
+                self.button("选择软件包…",self.choose,True)
+            self.work("正在核对个人应用…",lambda:pkg.read_object([pkg.APPIMAGE,"list"]),ready)
+
+        def manage(self, item):
+            def confirm():
+                self.heading("移除这个应用？","将移除 "+item["name"]+" 和它的启动入口，保留个人配置与原下载文件。",
+                             "user-trash-symbolic")
+                self.button("移除应用",lambda:self.work("正在移除…",
+                    lambda:pkg.read_object([pkg.APPIMAGE,"remove",item["app_id"]]),lambda _:self.library()),danger=True)
+                self.button("取消",lambda:self.manage(item)).grab_focus()
+            def launch():
+                try:
+                    subprocess.Popen([pkg.APPIMAGE,"run",item["app_id"]],stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                except OSError:
+                    self.failure("不能启动应用。请核对文件完整性与运行环境。")
+            self.heading(item["name"],"AppImage · 已安装到当前账户。更新前请关闭正在使用的窗口。",
+                         "application-x-executable-symbolic")
+            self.label(item["sha256"],"dim-label",True)
+            self.button("打开",launch,True)
+            self.button("选择新版本…",lambda:self.choose(item))
+            self.button("卸载…",confirm)
+            self.button("返回",self.library)
+
+        def load(self, file, replace=None):
+            self.work("正在检查软件包…",lambda:pkg.inspect(file),lambda plan:self.preview(plan,replace))
+
+        def preview(self, plan, replace=None):
+            if replace and plan.route!="appimage":
+                self.failure("请选择同一个应用的新 AppImage 文件。")
+                return
+            if plan.route in ("deb","windows"):
+                dispatch(plan)
+                self.close()
+                return
+            self.heading(plan.name,plan.description,"application-x-executable-symbolic")
+            self.label(pkg.NAMES[plan.kind]+"  ·  "+GLib.format_size(plan.stamp[2]),"heading")
+            self.label(str(plan.file),"dim-label",True)
+            if plan.digest:
+                self.label("SHA256  "+plan.digest,"caption",True)
+            if plan.route=="appimage":
+                self.label("无法确认发布者。打开后应用可访问你的个人文件，仅安装来自可信来源的程序。")
+                if replace:
+                    self.label("更新将替换「"+replace["name"]+"」的程序文件，保留原来的图标入口。")
+                def apply():
+                    pkg.check(plan)
+                    command = [pkg.APPIMAGE,"upgrade" if replace else "install","--sha256",plan.digest,"--"]
+                    if replace:
+                        command.append(replace["app_id"])
+                    return pkg.read_object(command+[str(plan.file)])
+                self.button("确认替换" if replace else "安装到我的账户",
+                    lambda:self.work("正在复制并校验…",apply,self.manage),True)
+            elif plan.route=="unpack":
+                def extract():
+                    directory = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
+                    folder=Path(directory) if directory and Path(directory).is_dir() else Path.home()
+                    self.work("正在解出已选文件…",lambda:pkg.unpack(plan,folder),self.preview)
+                self.button("解出并查看安装包",extract,True)
+            elif plan.route=="flatpak":
+                from flatpak27 import install_ref
+                def applied(_result):
+                    self.heading("已安装到当前账户",plan.name+" 已可在启动器查找。","emblem-ok-symbolic")
+                    self.button("完成",self.close,True)
+                self.button("确认安装",lambda:self.work("正在安装…",lambda:install_ref(plan),applied),True)
+            elif plan.route in ("archive","store"):
+                def handle():
+                    try:
+                        dispatch(plan)
+                        self.close()
+                    except (OSError,ValueError):
+                        self.failure("暂时无法打开，请重新检查文件。")
+                self.button("浏览压缩文件" if plan.route=="archive" else "在商店查找",handle,True)
+            self.button("取消",self.close).grab_focus()
+
+    app=Adw.Application(application_id="os.ming.PackageCenter",flags=Gio.ApplicationFlags.NON_UNIQUE)
+    def activate(application):
+        window=Installer(application)
+        window.present()
+    app.connect("activate",activate)
+    return app.run([])
+
+
+def main(argv=None):
+    parser=argparse.ArgumentParser()
+    parser.add_argument("file",nargs="?")
+    args=parser.parse_args(argv)
+    if os.getuid()!=os.geteuid() or not os.getuid():
+        return 3
+    if args.file and Path(args.file).suffix.lower() in (".deb",".exe",".msi"):
+        try:
+            plan=pkg.inspect(args.file)
+            dispatch(plan)
+            return 0
+        except (ValueError,KeyError,OSError,subprocess.SubprocessError):
+            # Present the inspection error on the desktop. No fallback that
+            # might execute the unknown file through a different default app.
+            pass
+    return show(args.file)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

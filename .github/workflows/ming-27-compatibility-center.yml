@@ -2,12 +2,12 @@ name: Ming 27 compatibility center
 on:
   push:
     branches: [codex/ming-os-27-rc2]
-    paths: ['tools/qa/compatibility-request']
+    paths: ['tools/qa/compatibility-request', 'tools/qa/compatibility27/request']
 permissions:
   contents: read
 jobs:
   windows:
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    if: "!contains(github.event.head_commit.message, '[center-only]') && github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'"
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
@@ -24,7 +24,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   appimage:
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    if: "!contains(github.event.head_commit.message, '[center-only]') && github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'"
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -54,4 +54,21 @@ jobs:
           name: ming27-appimage
           path: ${{ runner.temp }}/appimage27.json
           if-no-files-found: error
+          retention-days: 7
+  center:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check user actions, MIME routing, RPM, Snap, archives and real AppImage previews
+        run: bash tools/qa/compatibility27/run
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-center
+          path: ${{ runner.temp }}/center27
+          if-no-files-found: warn
           retention-days: 7

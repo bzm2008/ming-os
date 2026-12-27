@@ -8,6 +8,9 @@ root=/package-check
 # Reject a stale copy in either the Settings library or the CLI used to connect.
 cmp assets/ming-device-control.py "$root/usr/local/bin/ming-device-control"
 cmp assets/ming-device-control.py "$root/usr/local/lib/ming-os/ming-device-control.py"
+cmp apps/ming-compat/center.py "$root/usr/local/lib/ming-os/ming-compat/center.py"
+cmp apps/ming-compat/packages.py "$root/usr/local/lib/ming-os/ming-compat/packages.py"
+cmp apps/ming-compat/ming-open-package.desktop "$root/usr/share/applications/ming-open-package.desktop"
 cmp assets/ming-appimage-installer.py "$root/usr/local/bin/ming-appimage-installer"
 cmp assets/ming-wine-installer.py "$root/usr/local/bin/ming-wine-installer"
 cmp assets/ming-package-installer.py "$root/usr/local/sbin/ming-package-installer"
@@ -81,12 +84,12 @@ def run(*args):
     return p.stdout.strip()
 
 for cmd in ('ming-tools','ming-media-assist','ming-search','ming-updates','ming-care','ming-monitor','ming-backup',
-            'ming-reader','ming-share','ming-mirrors','ming-compat','clamscan','ming-checksum','ming-tea','ming-music','papyrus-workbench','ming-input-control','gnome-disks',
+            'ming-reader','ming-share','ming-mirrors','ming-compat','ming-open-package','ming-appimage-installer','ming-wine-installer','msiinfo','bsdtar','rpm','flatpak','clamscan','ming-checksum','ming-tea','ming-music','papyrus-workbench','ming-input-control','gnome-disks',
             'simple-scan','vainfo','scrot','ffmpeg','nmcli', 'nm-connection-editor', 'lxpolkit', 'pkexec', 'gtk-update-icon-cache',
             'ming-radio-repair', 'ming-network-repair', 'ming-package-installer', 'ming-store-control'):
     if not shutil.which(cmd):
         raise SystemExit('missing program: ' + cmd)
-for app in ('ming-notes','ming-calendar','ming-video','ming-print','ming-photos','ming-archive','ming-media-assist','ming-reader','ming-share','ming-search','ming-updates','ming-care','ming-monitor','ming-backup','ming-compat','ming-tea','ming-music','ming-checksum','ming-recorder','ming-calculator','papyrus-workbench','ming-local-deb'):
+for app in ('ming-notes','ming-calendar','ming-video','ming-print','ming-photos','ming-archive','ming-media-assist','ming-reader','ming-share','ming-search','ming-updates','ming-care','ming-monitor','ming-backup','ming-compat','ming-open-package','ming-tea','ming-music','ming-checksum','ming-recorder','ming-calculator','papyrus-workbench','ming-local-deb'):
     run('desktop-file-validate','/usr/share/applications/'+app+'.desktop')
 assert json.loads(run('ming-input-control','status','--json'))
 feedback = runpy.run_path('/usr/local/bin/ming-feedback')

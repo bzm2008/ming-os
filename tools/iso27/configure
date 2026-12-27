@@ -18,7 +18,7 @@ if ! apt-cache show "$editor" >/dev/null 2>&1; then
     editor=network-manager-gnome
 fi
 apt-get -o Acquire::Retries=3 install --no-install-recommends -yq gir1.2-lightdm-1 gpg libpam-gnome-keyring iwd "$editor" \
-    va-driver-all libva-drm2 libva-x11-2 vainfo gnome-disk-utility simple-scan gnome-calculator \
+    libarchive-tools rpm flatpak gir1.2-flatpak-1.0 va-driver-all libva-drm2 libva-x11-2 vainfo gnome-disk-utility simple-scan gnome-calculator \
     blueman nftables libime-bin fcitx5-pinyin ddcutil fcitx5-config-qt fcitx5-rime librime-data rime-data-luna-pinyin python3-apt gpgv clamav clamav-freshclam
 # On shutdown the stateless Bluetooth media proxy can block an entire
 # desktop session until the 90s systemd user default expires. Bound that
@@ -166,7 +166,11 @@ done
 install -m755 apps/ming-mirrors/ming-set-mirror apps/ming-compat/ming-wine-on-demand /usr/local/sbin/
 install -m755 assets/ming-appimage-installer.py /usr/local/bin/ming-appimage-installer
 install -m755 assets/ming-wine-installer.py /usr/local/bin/ming-wine-installer
-install -m644 apps/ming-compat/ming-compat.desktop /usr/share/applications/
+install -m644 apps/ming-compat/{ming-compat,ming-open-package}.desktop /usr/share/applications/
+chmod 755 /usr/local/lib/ming-os/ming-compat/center.py
+ln -s ../lib/ming-os/ming-compat/center.py /usr/local/bin/ming-open-package
+install -Dm644 apps/ming-compat/ming-installable.xml /usr/share/mime/packages/ming-installable.xml
+update-mime-database /usr/share/mime
 cat >/usr/share/applications/ming-local-deb.desktop <<'DESKTOP'
 [Desktop Entry]
 Type=Application
@@ -186,12 +190,20 @@ image/webp=ming-photos.desktop
 video/mp4=ming-video.desktop
 video/webm=ming-video.desktop
 video/x-matroska=ming-video.desktop
-application/x-msi=ming-compat.desktop
-application/x-msdownload=ming-compat.desktop
-application/vnd.microsoft.portable-executable=ming-compat.desktop
-application/x-ms-dos-executable=ming-compat.desktop
-application/vnd.debian.binary-package=ming-local-deb.desktop
-application/x-deb=ming-local-deb.desktop
+application/vnd.debian.binary-package=ming-open-package.desktop
+application/x-deb=ming-open-package.desktop
+application/x-rpm=ming-open-package.desktop
+application/vnd.appimage=ming-open-package.desktop
+application/x-iso9660-appimage=ming-open-package.desktop
+application/x-appimage=ming-open-package.desktop
+application/vnd.flatpak=ming-open-package.desktop
+application/vnd.flatpak.ref=ming-open-package.desktop
+application/vnd.snap=ming-open-package.desktop
+application/x-snap=ming-open-package.desktop
+application/x-msi=ming-open-package.desktop
+application/x-msdownload=ming-open-package.desktop
+application/vnd.microsoft.portable-executable=ming-open-package.desktop
+application/x-ms-dos-executable=ming-open-package.desktop
 text/html=ming-browser.desktop
 x-scheme-handler/http=ming-browser.desktop
 x-scheme-handler/https=ming-browser.desktop

@@ -1378,7 +1378,15 @@ if GTK_AVAILABLE:
                 self.navigate(item.uri)
                 return
             try:
-                Gio.AppInfo.launch_default_for_uri(item.uri, None)
+                path = STORAGE.local_path(item.uri)
+                if (path and path.suffix.lower() in
+                        (".deb", ".rpm", ".appimage", ".flatpak", ".flatpakref", ".snap", ".exe", ".msi")):
+                    # The extension chooses the inspector. It never authorizes
+                    # installation or execution of the selected item.
+                    Gio.Subprocess.new(["/usr/local/bin/ming-open-package", str(path)],
+                                       Gio.SubprocessFlags.NONE)
+                else:
+                    Gio.AppInfo.launch_default_for_uri(item.uri, None)
             except GLib.Error as error:
                 self.toast("无法打开：%s" % error)
 
@@ -1396,6 +1404,16 @@ if GTK_AVAILABLE:
             actions = [("打开", lambda: self.open_item(item))]
             if not item.is_directory:
                 actions.append(("打开方式…", lambda: self._open_with(item)))
+                archive_path = STORAGE.local_path(item.uri)
+                if archive_path and archive_path.name.lower().endswith((".zip", ".7z", ".tgz", ".tar", ".tar.gz",
+                                                                        ".tar.xz", ".tar.zst", ".tar.bz2", ".rar")):
+                    def inspect_archive():
+                        try:
+                            Gio.Subprocess.new(["/usr/local/bin/ming-open-package", str(archive_path)],
+                                               Gio.SubprocessFlags.NONE)
+                        except GLib.Error:
+                            self.toast("无法检查压缩文件。")
+                    actions.append(("检查包内软件…", inspect_archive))
             if self.model.current_uri != MODEL.TRASH_URI and item.uri.startswith("file:///"):
                 if not item.is_directory:
                     actions.append(("复制到我的存储", lambda: self._preview_storage_copy(item.uri)))

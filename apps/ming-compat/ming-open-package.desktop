@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=软件安装
+Name[zh_CN]=软件安装
+GenericName=应用兼容中心
+Comment=检查、安装或移除本机软件
+Exec=/usr/local/bin/ming-open-package %f
+TryExec=/usr/local/bin/ming-open-package
+Icon=ming-store
+Terminal=false
+Categories=System;PackageManager;
+Keywords=安装;兼容;软件包;DEB;RPM;Flatpak;Snap;Windows;AppImage;
+MimeType=application/vnd.debian.binary-package;application/x-deb;application/x-rpm;application/vnd.appimage;application/x-iso9660-appimage;application/x-appimage;application/vnd.flatpak;application/vnd.flatpak.ref;application/vnd.snap;application/x-snap;application/x-msi;application/x-msdownload;application/vnd.microsoft.portable-executable;application/x-ms-dos-executable;
