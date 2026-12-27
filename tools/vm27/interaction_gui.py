@@ -9,7 +9,7 @@ import time
 
 from PIL import Image, ImageChops, ImageStat
 
-from coordinates import layout
+from coordinates import layout, power_tiles
 import qinglan_pixels as ql
 from run import normal_power
 from update_fixture import identity, require
@@ -299,10 +299,16 @@ def lock_unlock(vm, secret, label=''):
     vm.wait(PREFIX+label+'menu', '常用应用|最近使用|全部应用|电源', 15, 1)
     vm.click(*layout(vm).power)
     vm.wait(PREFIX+label+'power', '电源与会话|保存正在编辑|请先保存', 15, 1)
-    observe(vm, label+'lock-action', lambda im: (
-        color(im, (342, 400, 386, 450), (49, 128, 111), 4)[1] > 40
-        and color(im, (340, 480, 388, 508), (28, 53, 51), 4)[1] > 85))
-    vm.click(363, 425)
+    def can_lock(im):
+        buttons = power_tiles(im)
+        if "lock" not in buttons or "logout" in buttons:
+            return False
+        x, y = buttons["lock"]
+        return color(im, (x-24,y-26,x+24,y+26), (49,128,111), 4)[1] > 40
+    observe(vm, label+'lock-action', can_lock)
+    with Image.open(vm.capture(label+"lock-verified-target")) as im:
+        require(can_lock(im), "lock menu changed before request")
+        vm.click(*power_tiles(im)["lock"])
     time.sleep(1)
     observe(vm, label+'locked', empty_lock, timeout=20)
     submit_once(vm, secret, label+'unlocked')

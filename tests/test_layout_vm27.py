@@ -294,3 +294,29 @@ def test_mid_setup_requires_pending_ticket_choices_and_correct_page(probe):
         with pytest.raises(RuntimeError):
             probe.pending_setup(g)
         files.update(saved)
+
+
+def test_power_buttons_use_visible_actions_instead_of_old_fixed_coordinates():
+    import runpy
+    from pathlib import Path
+    import pytest
+    Image = pytest.importorskip("PIL.Image")
+    ImageDraw = pytest.importorskip("PIL.ImageDraw")
+    source = Path(__file__).resolve().parents[1]/"tools/vm27/coordinates.py"
+    read = runpy.run_path(str(source))["power_tiles"]
+    for count in (3,4,5):
+        image = Image.new("RGB",(1280,800),"white")
+        pen = ImageDraw.Draw(image)
+        centers = [round(640+(k-(count-1)/2)*(692/count)) for k in range(count)]
+        for x in centers:
+            pen.rectangle((x-17,485,x+17,491),(28,53,51))
+        assert read(image) == {}  # grey/absent power affordance is not actionable
+        pen.rounded_rectangle((x-40,386,x+40,466),27,fill=(19,134,101))
+        buttons = read(image)
+        assert buttons["lock"]==(centers[0],426)
+        assert buttons["reboot"]==(centers[-2],426)
+        assert buttons["shutdown"]==(centers[-1],426)
+        assert ("suspend" in buttons) == (count != 3)
+        assert ("logout" in buttons) == (count == 5)
+        pen.rectangle((centers[-2]-25,480,centers[-2]+25,510),"white")
+        assert not read(image)

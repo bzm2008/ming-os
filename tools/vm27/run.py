@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import time
 from PIL import Image
-from coordinates import layout
+from coordinates import layout, power_tiles
 
 # QEMU and OCR share a small runner. Do not let Tesseract starve the VM.
 os.environ['OMP_THREAD_LIMIT'] = '1'
@@ -334,16 +334,15 @@ def normal_power(vm,action,plan=None):
     waiting=time.monotonic()
     while True:
         with Image.open(vm.out/(action+'-panel.png')) as im:
-            pixels = im.crop((w//2+235,h//2-36,w//2+320,h//2+68)).convert('RGB')
-            ready=sum(1 for r,g,b in pixels.getdata() if r < 55 and 76<g<189 and g-r>64 and g-b>9)
-        if ready>2800:
+            tiles = power_tiles(im)
+        if action in ("reboot", "shutdown") and action in tiles:
             break
         if time.monotonic()-waiting>12:
             raise RuntimeError('power menu remained unavailable')
         time.sleep(.3)
         vm.capture(action+'-panel')
     menu_wait=round(time.monotonic()-waiting,2)
-    vm.click(w//2+(268 if action=='shutdown' else 134),h//2+28)
+    vm.click(*tiles[action])
     vm.wait(action+'-confirmation','确定|确认|将关闭|未保存|即将',15,1)
     # Read the GTK confirmation button, never click a destructive action
     # on the host. This runs only in the isolated QEMU display.

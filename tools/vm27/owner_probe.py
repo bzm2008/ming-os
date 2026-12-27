@@ -261,18 +261,6 @@ def authorize(vm, secret, stage):
         submit(vm, secret)
 
 
-def logout_target(im):
-    # On this VM five actions are supported. Suspended/disabled actions
-    # can alter the spacing; require the selected tile's own icon and label.
-    require(im.size == SIZE and
-            color(im, (477, 397, 528, 453), (49, 128, 111), 6)[1] > 38 and
-            color(im, (476, 476, 531, 510), (28, 53, 51), 7)[1] > 80,
-            "logout tile unavailable")
-    require(any("注销" in ocr(im, (462, 474, 542, 511), "chi_sim", 7, s)
-                for s in (4, 3)), "unidentified logout tile")
-    return (502, 426)
-
-
 def logout_confirmation(im):
     require(im.size == SIZE, "unexpected confirmation surface")
     bounds, count = color(im, (523, 398, 757, 533), (8, 115, 88), 5)
@@ -290,15 +278,9 @@ def logout_confirmation(im):
 
 
 def logout(vm):
-    # Same menu and confirmation as run.normal_power; only accept logout.
-    plan = run.layout(vm)
-    vm.click(*plan.start)
-    vm.wait("logout-start", "常用应用|最近使用|全部应用|电源", 15, 1)
-    vm.click(*plan.power)
-    vm.wait("logout-panel", "电源与会话|保存正在编辑|请先保存", 15, 1)
-    save(vm, "checking-logout-tile")
-    time.sleep(1)
-    vm.click(*logout_target(frame(vm)))
+    # Dedicated advanced shortcut opens the very same Shell confirmation as
+    # Settings → Login and Recovery. Never issue a direct session command.
+    vm.key("meta_l+shift+q")
     save(vm, "checking-logout-confirmation")
     vm.wait("logout-confirmation", "确定|确认", 15, 1)
     vm.click(*logout_confirmation(frame(vm)))

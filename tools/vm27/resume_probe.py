@@ -6,7 +6,7 @@ import time
 
 from PIL import Image
 
-from coordinates import box, layout, settings_origin
+from coordinates import box, layout, settings_origin, power_tiles
 from interaction_gui import difference, empty_lock, visible
 from run import normal_power
 from update_fixture import appliance, identity, require
@@ -42,12 +42,14 @@ def check_vm(vm):
 
 
 def sleep_enabled(im):
-    # On this disk-only build Hibernate is hidden. Require the five-button
-    # layout, active moon and opaque Sleep label before the only power click.
-    return (color(im, (342, 400, 386, 450), (49, 128, 111), 4)[1] > 40
-            and color(im, (615, 400, 666, 452), (28, 53, 51), 22)[1] > 35
-            and color(im, (614, 478, 668, 507), (28, 53, 51), 4)[1] > 100
-            and color(im, (900, 480, 936, 508), (28, 53, 51), 4)[1] > 75)
+    tiles = power_tiles(im)
+    if set(tiles) != {"lock", "suspend", "reboot", "shutdown"}:
+        return False
+    lock, y = tiles["lock"]
+    moon, _ = tiles["suspend"]
+    return (color(im, (lock-24, y-26, lock+24, y+26), (49, 128, 111), 4)[1] > 40
+            and color(im, (moon-25, y-26, moon+25, y+26), (28, 53, 51), 22)[1] > 35
+            and color(im, (moon-26, y+50, moon+26, y+82), (28, 53, 51), 5)[1] > 100)
 
 
 def wait_state(vm, target, timeout):
@@ -218,7 +220,9 @@ def exercise(vm, secret):
     observe(vm, 'sleep-enabled', sleep_enabled, 15)
     wait_state(vm, 'running', 0)
     stage('sleep-request', qmp='running')
-    vm.click(641, 425)
+    with Image.open(vm.capture("resume-verified-target")) as im:
+        require(sleep_enabled(im), "sleep menu changed before request")
+        vm.click(*power_tiles(im)["suspend"])
     if idle:
         from idle_wake_probe import wake
         wake(vm,stage)

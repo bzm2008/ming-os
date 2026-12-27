@@ -666,18 +666,18 @@ class PowerPanel:
         bind_dismiss(self.window, panel, self.close)
         panel.append(avatar(62))
         panel.append(text("电源与会话", "power-title"))
-        hint = user_name() + "，注销、重启或关机前，请先保存正在编辑的文件。"
+        hint = user_name() + "，重启或关机前，请先保存正在编辑的文件。"
         if os.path.isfile("/run/systemd/sleep.conf.d/30-ming-virtual-standby.conf"):
             hint = "请先保存文件。睡眠后可轻按虚拟机的电源键唤醒。"
         reminder = text(hint, "power-hint", ellipsize=3)
         reminder.set_max_width_chars(42)
+        self.reminder, self.default_hint = reminder, hint
         panel.append(reminder)
         actions = Gtk.Box(homogeneous=True)
         actions.add_css_class("power-actions")
         status._menu_box = actions
         for key, glyph, label in (
-                ("lock", "lock-keyhole", "锁屏"), ("logout", "log-out", "注销"),
-                ("suspend", "moon", "睡眠"), ("hibernate", "moon", "休眠"),
+                ("lock", "lock-keyhole", "锁屏"), ("suspend", "moon", "睡眠"),
                 ("reboot", "rotate-cw", "重启"), ("shutdown", "power-light", "关机")):
             col = column(13)
             orb = icon(glyph, 36)
@@ -689,6 +689,7 @@ class PowerPanel:
             col.append(text(label))
             widget = button(col, label, lambda k=key: status._on_menu_clicked(k))
             widget.set_sensitive(False)
+            widget.set_visible(key != "suspend")
             status._menu_buttons[key] = widget
             actions.append(widget)
         panel.append(actions)

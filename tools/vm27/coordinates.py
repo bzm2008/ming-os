@@ -69,3 +69,45 @@ def app_origin(path, expected_width):
     if left is None or right is None or not expected_width-28<=right-left+1<=expected_width+28:
         raise ValueError('unrecognized window dimensions '+str((left,right,top)))
     return left,top
+
+
+def power_tiles(image):
+    """Use the actually painted active labels and shutdown orb, never a guessed tile.
+
+    CI also opens retained pre-RC2 systems on the other slot. Those menus had
+    a logout tile, and the OS may omit sleep when logind does not offer it.
+    """
+    w, h = image.size
+    cx, cy = w//2, h//2
+    box_image = image.crop((cx-364, cy-41, cx+364, cy+120)).convert("RGB")
+    pixel = box_image.load()
+    groups = []
+    for x in range(box_image.width):
+        matches = 0
+        for y in range(110, 158):
+            r,g,b = pixel[x,y]
+            if abs(r-28)<19 and abs(g-53)<19 and abs(b-51)<19:
+                matches += 1
+        if matches >= 2:
+            if not groups or x - groups[-1][-1] > 11:
+                groups.append([])
+            groups[-1].append(x)
+    groups = [g for g in groups if len(g) >= 10 and 20 <= g[-1]-g[0] <= 60]
+    count = len(groups)
+    if count not in (3,4,5):
+        return {}
+    xs = [(g[0]+g[-1])//2 for g in groups]
+    spacing = [(b-a) for a,b in zip(xs,xs[1:])]
+    if not (100 <= min(spacing) <= max(spacing) <= 260 and
+            max(spacing)-min(spacing) <= 10 and abs(xs[-1]+xs[0]-728) <= 12):
+        return {}
+    x = xs[-1]
+    if x < 430 or x+43 >= box_image.width:
+        return {}
+    active = sum(1 for r,g,b in box_image.crop((x-43,5,x+43,109)).getdata()
+                 if r<55 and 76<g<189 and g-r>64 and g-b>9)
+    if active <= 2800:
+        return {}
+    names = {3:("lock","reboot","shutdown"),4:("lock","suspend","reboot","shutdown"),
+             5:("lock","logout","suspend","reboot","shutdown")}[count]
+    return {name:(x+cx-364,cy+26) for name,x in zip(names,xs)}

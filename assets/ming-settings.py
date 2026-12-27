@@ -2657,6 +2657,35 @@ class MingSettings(Adw.ApplicationWindow):
             rescue.add_row(Adw.ActionRow(
                 title="忘记本机密码",
                 subtitle="如有其他已授权的管理账户，可从该账户请求恢复。否则请使用可信恢复介质，先备份资料。加密资料仍需要原有凭据或恢复密钥。"))
+            leave = Gtk.Button(label="注销…", valign=Gtk.Align.CENTER)
+
+            def show_logout(_button):
+                # Ask the existing Shell to present its own confirmation only.
+                # Session1 retains the trusted peer check and decides the action.
+                runtime = os.environ.get("XDG_RUNTIME_DIR")
+                try:
+                    if not runtime or not Path(runtime).is_absolute():
+                        raise OSError()
+                    directory = Path(runtime) / "ming"
+                    if (directory.resolve(strict=True) != directory or
+                            any(path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o022
+                                for path in (Path(runtime), directory))):
+                        raise OSError()
+                    with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as request:
+                        request.write("session-logout\n")
+                    try:
+                        os.replace(request.name, directory / "shell-request")
+                    finally:
+                        if os.path.exists(request.name):
+                            os.unlink(request.name)
+                    self.toast("请在桌面确认注销。取消后可继续使用当前应用。")
+                except OSError:
+                    self.toast("无法打开注销确认。可在桌面按 Super + Shift + Q 重试。", "warning")
+
+            leave.connect("clicked", show_logout)
+            advanced = Adw.ActionRow(title="注销本机账户", subtitle="先保存文件。注销后可选择其他已有的本机账户。")
+            advanced.add_suffix(leave)
+            rescue.add_row(advanced)
             pw_grp.add(rescue)
             self.developer_panel = native_page_module("ming_developer27").build_panel(self)
             box.append(self.developer_panel)

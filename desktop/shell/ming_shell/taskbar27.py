@@ -644,8 +644,8 @@ class Status(panel.TopBar):
 
     def apply_menu(self, items):
         result = super().apply_menu(items)
-        hibernate = status_model.menu_item(items, "hibernate")
-        self._menu_buttons["hibernate"].set_visible(bool(hibernate and hibernate.enabled))
+        sleep = status_model.menu_item(items, "suspend")
+        self._menu_buttons["suspend"].set_visible(bool(sleep and sleep.enabled))
         if self._pending_item:
             current = status_model.menu_item(items, self._pending_item.key)
             if not current or not current.enabled:
@@ -728,6 +728,10 @@ class Status(panel.TopBar):
 
     def _show_confirm(self, item):
         super()._show_confirm(item)
+        if getattr(self, "power", None):
+            self.power.reminder.set_text(
+                "注销将关闭此账户的应用，请先保存正在编辑的文件。"
+                if item and item.key == "logout" else self.power.default_hint)
         if item and self._confirm_ok_button:
             self._confirm_ok_button.set_label("确认" + item.label)
 

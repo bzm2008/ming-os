@@ -140,6 +140,13 @@ def main():
         capture("power")
         assert not menu.visible and status.power.window.get_mapped()
         assert status.power.window.get_child().get_width() <= taskbar.monitor[2]
+        assert set(status._menu_buttons) == {"lock", "suspend", "reboot", "shutdown"}
+        assert status._menu_buttons["suspend"].get_visible()
+        assert "注销" not in status.power.reminder.get_text()
+        restricted = {"reachable": True, "methods": ["Lock", "Reboot", "Shutdown", "Hibernate", "Logout"]}
+        status.apply_menu(status_model.menu_view(restricted))
+        assert not status._menu_buttons["suspend"].get_visible()
+        status.apply_menu(status._snapshot.menu)
         assert status._menu_buttons["shutdown"].get_sensitive()
         status._menu_buttons["shutdown"].emit("clicked")
         assert status._pending_item and status._pending_item.key == "shutdown"
@@ -151,7 +158,8 @@ def main():
         dispatch.assert_not_called()
         # 撤回能力必须清除已显示的确认，之后的确定事件也不得发出请求。
         status.open_power("logout")
-        assert status._pending_item
+        assert "请先保存" in status.power.reminder.get_text()
+        assert status._pending_item and status._pending_item.key == "logout"
         status.apply_menu(status_model.menu_view({"reachable": False}))
         assert not status._pending_item
         status._confirm_ok_button.emit("clicked")
