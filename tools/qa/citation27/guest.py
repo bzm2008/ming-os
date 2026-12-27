@@ -25,7 +25,7 @@ import base
 from base import HOME, OUT, REPORT, ELECTRON, QUIET, wait, output, phase
 from fixture import QUOTE, URL, SOURCE, TITLE, SEED, fixture
 from proof import (EDIT, EVENTS, FAILURES, PINNED, accessible_text, check, citation_command,
-                   approval_target, digest, document, locate, painted, permitted_title, runtime_title, session_home)
+                   approval_target, digest, document, locate, painted, permitted_title, runtime_title, session_home, word_format_button, reopen_work)
 
 SENTINEL = '/usr/local/lib/ming-os/ming-sentinel'
 AUDIT = HOME/'.config/ming/sentinel.db'
@@ -840,6 +840,109 @@ def save_document():
                   canaries_excluded=True, document=digest(data))
 
 
+def writer_focused(pair):
+    active(pair)
+    # As in the installed owner test, require the actual X11 keyboard
+    # recipient, including a client child, not just the WM active flag.
+    check(int(x('getwindowfocus','getwindowpid')) == pair[1]
+          and Path('/proc',str(pair[1]),'exe').resolve() == Path('/usr/lib/libreoffice/program/soffice.bin'))
+    mark('writer_focus')
+
+
+def writer_snapshot(pair, event):
+    writer_focused(pair)
+    wait(lambda: painted(snapshot(pair)), 8)
+    snapshot(pair,'writer')
+    mark(event)
+    phase('edit')
+
+
+def selection_is(pair, expected):
+    # Read only the dedicated synthetic Writer selection, never log it.
+    # GTK3 can expose it through PRIMARY or only on an explicit copy.
+    for atom in (Gdk.SELECTION_PRIMARY, Gdk.SELECTION_CLIPBOARD):
+        writer_focused(pair)
+        if atom == Gdk.SELECTION_CLIPBOARD:
+            key(pair,'ctrl+c')
+        clipboard = Gtk.Clipboard.get(atom)
+        for _ in range(3):
+            writer_focused(pair)
+            value = clipboard.wait_for_text() or ''
+            if value.strip().casefold() == expected.casefold():
+                mark('writer_selection')
+                return True
+            time.sleep(.18)
+    return False
+
+
+def writer_input(pair):
+    # Avoid typing during Writer's initial import, welcome surfaces or
+    # toolbar focus. Verify the complete first line before any edit.
+    time.sleep(.8)
+    writer_snapshot(pair,'writer_initial_frame')
+    for _ in range(3):
+        writer_focused(pair)
+        key(pair,'ctrl+Home','shift+End')
+        if selection_is(pair,TITLE):
+            mark('writer_title')
+            break
+        time.sleep(.55)
+    else:
+        mark('writer_title_missing')
+        writer_snapshot(pair,'writer_initial_frame')
+        raise RuntimeError('missing synthetic title')
+    # Deselect explicitly before typing, then independently verify only
+    # the new prefix, without replacing or modifying any original text.
+    writer_focused(pair)
+    key(pair,'ctrl+Home')
+    time.sleep(.45)
+    writer_focused(pair)
+    x('type','--clearmodifiers','--delay',85,EDIT)
+    mark('writer_typed')
+    time.sleep(.55)
+    writer_focused(pair)
+    key(pair,'shift+Home')
+    writer_snapshot(pair,'writer_edited_frame')
+    if not selection_is(pair,EDIT):
+        mark('writer_marker_missing')
+        raise RuntimeError('marker not entered in Writer')
+    mark('writer_marker')
+    key(pair,'ctrl+Home')
+    time.sleep(.45)
+    writer_focused(pair)
+    key(pair,'ctrl+s')
+    mark('writer_save_requested')
+
+
+def keep_docx(pair, active_window):
+    if 'writer_format_accepted' in REPORT['events']:
+        return
+    # LibreOffice can draw its confirmation inside the same top-level
+    # window. Accept only a visible, uniquely identified Word format button.
+    if pid_of(active_window) != pair[1]:
+        mark('writer_foreign_focus')
+        return
+    if active_window != pair[0]:
+        mark('writer_other_modal')
+    controls = []
+    for item,label,role in items(pair[1]):
+        if role != Atspi.Role.PUSH_BUTTON or not word_format_button(label):
+            continue
+        state = item.get_state_set()
+        if state.contains(Atspi.StateType.SHOWING) and state.contains(Atspi.StateType.SENSITIVE):
+            controls.append(item)
+    if len(controls) != 1:
+        return
+    if active_window == pair[0]:
+        mark('writer_same_window')
+    mark('writer_format_dialog')
+    mark('writer_format_control')
+    modal = (active_window,pair[1])
+    active(modal)
+    press(modal, controls[0], 'format')
+    mark('writer_format_accepted')
+
+
 def edit(tea):
     phase('open')
     foreground(*tea)
@@ -883,44 +986,56 @@ def edit(tea):
     mark('copy_verified')
     REPORT['writer_open'] = True
     phase('edit')
-    key(pair,'ctrl+Home')
-    active(pair)
-    x('type','--delay',70,EDIT)
-    key(pair,'ctrl+s')
-    mark('writer_save_requested')
-    # LibreOffice may ask explicitly whether to keep the source format.
-    # Only act in the Writer PID and only on the exact format confirmation.
-    time.sleep(.6)
+    check(work.stat().st_uid == os.getuid() and work.stat().st_mode & 0o777 == 0o600
+          and original.stat().st_mode & 0o777 == 0o400 and work.stat().st_nlink == 1)
+    mark('writer_ready')
+    writer_input(pair)
+    time.sleep(.8)
+    checked_at = 0
     def changed():
-        modal = x('getactivewindow')
-        if modal != pair[0]:
-            if pid_of(modal) == pair[1] and 'writer_format_accepted' not in REPORT['events']:
-                mark('writer_format_dialog')
-                confirm = button(pair[1], ('使用 Word 2007–365 格式', '使用 Word 2007-365 格式',
-                                           'Use Word 2007–365 Format', 'Use Word 2007-365 Format',
-                                           '使用 Word 2010–365 格式', '使用 Word 2010-365 格式',
-                                           'Use Word 2010–365 Format', 'Use Word 2010-365 Format',
-                                           '保持当前格式'))
-                if confirm:
-                    press((modal, pair[1]), confirm, 'format')
-                    mark('writer_format_accepted')
-            return None
+        nonlocal checked_at
+        current = x('getactivewindow')
         try:
+            check(work.resolve() == work and work.stat().st_uid == os.getuid()
+                  and 0 < work.stat().st_size <= 350000)
             raw = work.read_bytes()
-            document(raw, edited=True)
-            return raw
-        except (RuntimeError,zipfile.BadZipFile):
-            return None
-    raw = wait(changed, 18)
+            if digest(raw) != REPORT['document']:
+                mark('writer_new_bytes')
+                document(raw,edited=True)
+                mark('writer_content_valid')
+                return raw
+            mark('writer_unmodified')
+        except zipfile.BadZipFile:
+            mark('writer_partial_zip')
+        except RuntimeError:
+            mark('writer_xml_incomplete')
+        # Inspect only our Writer UI while the working copy remains unsaved.
+        if time.monotonic() > checked_at+1:
+            checked_at = time.monotonic()
+            keep_docx(pair,current)
+        return None
+    try:
+        raw = wait(changed, 24)
+    except TimeoutError:
+        if x('getactivewindow') == pair[0]:
+            writer_snapshot(pair,'writer_edited_frame')
+        raise
     mark('writer_saved_copy')
+    time.sleep(.55)
+    check(work.resolve() == work and work.stat().st_nlink == 1 and work.read_bytes() == raw)
+    mark('writer_saved_stable')
+    reopen_work(work.read_bytes(),mark)
     check(digest(DEST.read_bytes()) == digest(original.read_bytes()) == REPORT['document'])
-    (OUT/'Edited.docx').write_bytes(raw)
+    mark('writer_original_verified')
+    with (OUT/'Edited.docx').open('xb') as stream:
+        stream.write(raw)
+    check(digest((OUT/'Edited.docx').read_bytes()) == digest(raw))
+    mark('writer_checked_disk')
     REPORT.update(protected_copy_changed=True, original_unchanged=True, edited=digest(raw))
     mark('writer_saved')
     wait(lambda: x('getactivewindow') == pair[0], 6)
     mark('writer_stable_window')
-    wait(lambda: painted(snapshot(pair)), 8)
-    snapshot(pair, 'writer')
+    writer_snapshot(pair,'writer_post_save_frame')
     key(pair,'ctrl+w')
 
 

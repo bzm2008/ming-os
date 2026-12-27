@@ -54,12 +54,43 @@ class ProbeTest(unittest.TestCase):
         content = io.BytesIO()
         copy.save(content)
         proof.document(content.getvalue(), edited=True)
+        stages = []
+        proof.reopen_work(content.getvalue(),stages.append)
+        self.assertEqual(stages,['writer_reopened','writer_styles'])
+        # Splitting a sentence across runs is harmless. Mutating a paragraph
+        # or replacing its heading style must never be accepted.
+        para = copy.paragraphs[3]
+        text = para.text
+        para.text = text[:7]
+        para.add_run(text[7:])
+        split = io.BytesIO()
+        copy.save(split)
+        proof.reopen_work(split.getvalue(),stages.append)
+        copy.paragraphs[1].style = 'Normal'
+        plain = io.BytesIO()
+        copy.save(plain)
+        with self.assertRaises(RuntimeError):
+            proof.reopen_work(plain.getvalue(),stages.append)
+        copy.paragraphs[1].style = 'Heading 1'
+        para.text = '2. Extra text.'
+        altered = io.BytesIO()
+        copy.save(altered)
+        with self.assertRaises(RuntimeError):
+            proof.document(altered.getvalue(), edited=True)
+        para.text = text
         for word in EXCLUDED:
             copy.paragraphs[-1].text = word
             content = io.BytesIO()
             copy.save(content)
             with self.assertRaises(RuntimeError):
                 proof.document(content.getvalue(), edited=True)
+
+    def test_format_prompt(self):
+        for label in ('使用 Word 2007–365 格式(_U)', 'Use Word 2010-365 Format',
+                      '使用 Microsoft Word 2007-365 格式'):
+            self.assertTrue(proof.word_format_button(label))
+        for label in ('使用 ODF 格式','取消','保存','使用 Word 2007–365 格式并上传','Unknown'):
+            self.assertFalse(proof.word_format_button(label))
 
     def test_atspi_text_interface(self):
         # Some GI bindings resolve Accessible.get_text to the no-argument
@@ -163,7 +194,10 @@ class ProbeTest(unittest.TestCase):
                  'watch_continuity tea_title_rewrite tea_title_reordered tea_home tea_state tea_lock '
                  'tea_identity tea_window tea_ocr tea_action_rechecked save_pointer '
                  'sentinel_bus_owner create_verified create_pointer write_verified write_pointer '
-                 'editor_pointer writer_home writer_identity writer_copy writer_saved').split()
+                 'editor_pointer writer_home writer_identity writer_copy writer_saved '
+                 'writer_focus writer_title writer_typed writer_marker writer_save_requested '
+                 'writer_new_bytes writer_content_valid writer_reopened writer_styles '
+                 'writer_original_verified writer_saved_stable writer_post_save_frame writer_checked_disk').split()
         for op in ('create','write'):
             steps.extend(op+'_'+tag for tag in ('identity','focused','frame','scope','deny','allow',
                          'buttons_visible','labels_drawn','window_coords','hover','stable','pressed','closed'))
@@ -176,7 +210,8 @@ class ProbeTest(unittest.TestCase):
         proof.validate({**report, 'events': missing}, sha)
         with self.assertRaises(RuntimeError):
             proof.validate({**report, 'events':[k for k in missing if k != 'tea_lock']}, sha)
-        for event in ('create_hover','write_deny','write_stable','create_frame','write_window_coords',
+        for event in ('writer_marker','writer_new_bytes','writer_original_verified','writer_styles',
+                      'create_hover','write_deny','write_stable','create_frame','write_window_coords',
                       'watch_ready','watch_exact','watch_home','watch_epoch','watch_pidfd',
                       'watch_continuity','tea_argv','tea_lock','tea_action_rechecked'):
             with self.assertRaises(RuntimeError):

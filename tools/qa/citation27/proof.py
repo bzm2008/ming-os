@@ -80,6 +80,12 @@ EVENTS += ('watch_ready','watch_candidate','watch_timeout','watch_error','watch_
            'chooser_still_open','sentinel_create_audited','sentinel_write_audited',
            'writer_save_requested','writer_format_dialog','writer_format_accepted','writer_saved_copy',
            'writer_stable_window','tea_action_rechecked')
+EVENTS += ('writer_ready','writer_focus','writer_selection','writer_title','writer_title_missing',
+           'writer_typed','writer_marker','writer_marker_missing','writer_initial_frame',
+           'writer_unmodified','writer_new_bytes','writer_partial_zip','writer_xml_incomplete',
+           'writer_content_valid','writer_reopened','writer_styles','writer_original_verified',
+           'writer_foreign_focus','writer_other_modal','writer_format_control','writer_same_window',
+           'writer_saved_stable','writer_post_save_frame','writer_edited_frame','writer_checked_disk')
 EVENTS += tuple(op+'_'+event for op in ('create','write') for event in (
     'focused', 'focus_wait', 'unmapped', 'black', 'frame', 'window_coords', 'screen_coords',
     'buttons_missing', 'buttons_visible', 'labels_drawn', 'hover', 'obscured', 'stable',
@@ -236,10 +242,43 @@ def document(data, edited=False):
             check(not any(word.encode() in body for word in EXCLUDED) and b'<!DOCTYPE' not in body)
         root = ElementTree.fromstring(container.read('word/document.xml'))
         lines = [''.join(t.text or '' for t in p.findall('.//{*}t')) for p in root.findall('.//{*}p')]
-    check(QUOTE in lines and TITLE in lines and SOURCE in lines and '要点 · 本机原句提取' in lines
-          and '1. ALPINE paths open at noon.' in lines and '选区原文' in lines
-          and not any(word in ''.join(lines) for word in EXCLUDED)
-          and (EDIT in ''.join(lines).lower()) == edited)
+    expected = [TITLE, '要点 · 本机原句提取', '1. ALPINE paths open at noon.',
+                '2. Preserve this quotation.', '选区原文', QUOTE, '来源', TITLE, SOURCE]
+    check(not any(word in ''.join(lines) for word in EXCLUDED))
+    # Compare complete paragraph text across arbitrary run boundaries. An
+    # edit is permitted only at the start of the first title, exactly once.
+    if edited:
+        check(len(lines) == len(expected) and lines[0][:len(EDIT)].casefold() == EDIT)
+        lines[0] = lines[0][len(EDIT):]
+    check(lines == expected)
+    return lines
+
+
+def reopen_work(raw,mark):
+    from docx import Document
+    # Parse the persisted package again with a distinct OOXML reader.
+    # Preserve title and level-one heading roles, even after run splitting.
+    expected = document(raw, edited=True)
+    package = Document(io.BytesIO(raw))
+    paras = package.paragraphs
+    text = [p.text for p in paras]
+    check(text and text[0][:len(EDIT)].casefold() == EDIT)
+    text[0] = text[0][len(EDIT):]
+    check(text == expected)
+    mark('writer_reopened')
+    for number in (0,1,4,6):
+        style = paras[number].style
+        check(style is not None)
+        allowed = {'title','标题'} if number == 0 else {'heading1','标题1'}
+        check(any(value.replace(' ','').casefold() in allowed for value in (style.style_id,style.name)))
+    mark('writer_styles')
+
+
+def word_format_button(caption):
+    text = re.sub(r'[ _~&\u200e\u200f\u2066-\u2069]', '', caption)
+    text = re.sub(r'[(（][A-Za-z][)）]$', '', text).replace('–','-').replace('—','-')
+    return bool(re.fullmatch(r'(?:使用(?:Microsoft)?Word(?:2007|2010)-365格式|'
+                             r'Use(?:Microsoft)?Word(?:2007|2010)-365Format)', text))
 
 
 def validate(data, sha):
@@ -262,6 +301,10 @@ def validate(data, sha):
         check(data['phase'] == 'passed' and 'failure' not in data and 'line' not in data
               and all(key in events for key in ('preview_found', 'preview_pressed', 'transfer_found',
                   'review_verified', 'transfer_pressed', 'create_verified', 'write_verified', 'writer_saved'))
+              and all(key in events for key in ('writer_focus','writer_title','writer_typed',
+                  'writer_marker','writer_save_requested','writer_new_bytes','writer_content_valid',
+                  'writer_reopened','writer_styles','writer_original_verified','writer_saved_stable',
+                  'writer_post_save_frame','writer_checked_disk'))
               and not any(evt.startswith('pin_mismatch_') for evt in events)
               and all(op+'_'+tag in events for op in ('create','write') for tag in
                       ('identity','focused','frame','scope','deny','allow','verified','buttons_visible',
