@@ -62,6 +62,31 @@ report
 ! getent passwd 19872 >/dev/null || exit 7
 ! getent group 19872 >/dev/null || exit 8
 [[ ! -e /home/aaccept ]]
+# A completed 26.4.5 enrollment uses password authentication. Set up
+# only this disposable disk, before the original OS stages the upgrade.
+mapfile -t owners < <(awk -F: '$3>=1000 && $3<60000 && $6=="/home/"$1 {print $1}' /etc/passwd)
+[[ ${#owners[@]} == 1 && ${owners[0]} =~ ^[a-z_][a-z0-9_-]*$ ]]
+owner=${owners[0]}
+[[ $(id -u "$owner") == 1000 && -d /home/$owner ]]
+python3 -I -c 'import secrets,sys; print(sys.argv[1]+":"+secrets.token_hex(24))' "$owner" | chpasswd
+for group in autologin nopasswdlogin; do
+    if id -nG "$owner" | tr ' ' '\n' | grep -Fx "$group" >/dev/null; then
+        gpasswd -d "$owner" "$group" >/dev/null
+    fi
+done
+for file in /etc/lightdm/lightdm.conf /etc/lightdm/lightdm.conf.d/*.conf; do
+    [[ -f "$file" ]] || continue
+    [[ ! -L "$file" ]]
+    sed -i '/^[[:space:]]*autologin-user[[:space:]]*=/d' "$file"
+done
+[[ $(passwd -S "$owner"|awk '{print $2}') == P ]]
+runuser -u "$owner" -- sh -ec '
+    cd "$HOME"
+    umask 077
+    mkdir -p .config/ming-os
+    printf "%s\n" configured >.config/ming-os/oobe-account-done
+    printf "%s\n" "original owner data" >qa-owner-note.txt'
+groupadd -g 19872 aaccept
 newusers account
 rm -f account
 usermod -a -G sudo,video,audio,netdev aaccept
@@ -86,7 +111,7 @@ def appliance(vm, *, readonly=False):
     if (os.getenv('GITHUB_ACTIONS') != 'true' or vm.proc.poll() is None
             or vm.work.parent!=Path('/tmp') or not vm.work.name.startswith('ming-legacy-')
             or vm.disk.parent!=vm.work or not vm.disk.is_file() or vm.disk.is_symlink()
-            or vm.disk.name not in ('disposable.qcow2','failure.qcow2')):
+            or vm.disk.name not in ('disposable.qcow2','failure.qcow2','login.qcow2')):
         raise RuntimeError('expected private stopped guest')
     g=guestfs.GuestFS(python_return_dict=True)
     g.set_backend('direct')
@@ -170,6 +195,18 @@ def inspect(vm, name, layout, receipt):
         transaction=json.loads(g.read_file('/.ming-ota/ab-transaction.json'))
         doc=g.read_file('/aaccept/Documents/fixture.txt')
         assert doc==DOC
+        info=g.stat('/aaccept/Documents/fixture.txt')
+        assert info['uid']==info['gid']==19872 and info['mode'] & 0o7777 == 0o600
+        owners=g.glob_expand('/*/qa-owner-note.txt')
+        assert len(owners)==1 and g.read_file(owners[0])==b'original owner data\n'
+        owner_info=g.stat(owners[0])
+        assert owner_info['uid']==1000 and owner_info['mode'] & 0o7777 == 0o600
+        if name=='login-rejected':
+            assert '自动登录' in transaction.get('failure_reason','')
+        if name in ('confirmed','persisted'):
+            assert not g.exists('/.ming-first-run')
+            xlog=g.read_file('/aaccept/.xsession-errors') if g.exists('/aaccept/.xsession-errors') else b''
+            assert b'oobe: launched' not in xlog
         assert transaction['checksum']==receipt['iso_sha256']
         assert transaction['previous_slot']=='A' and transaction['target_slot']=='B'
         assert transaction['build_id']==receipt['build_id']
@@ -180,7 +217,8 @@ def inspect(vm, name, layout, receipt):
         once=re.search(r'^next_entry=.*Ming OS slot ([AB])$',saved,re.M)
         record={'state':transaction['status'],'next':once[1] if once else None,
                 'default':default[1] if default else None,'build':transaction['build_id'],
-                'document_sha256':hashlib.sha256(doc).hexdigest()}
+                'document_sha256':hashlib.sha256(doc).hexdigest(),
+                'two_owner_documents_verified': True, 'private_permissions': True}
         (vm.out/(name+'.json')).write_text(json.dumps(record,indent=2))
         print(name,record,flush=True)
         return record
@@ -192,6 +230,7 @@ OBSERVER = r"""#!/bin/bash
 set -u
 [[ $(cat /sys/class/dmi/id/product_name) == MingQAUpgrade && $(cat /etc/ming-ota-slot) == B ]] || exit 10
 yesno(){ if "$@" >/dev/null 2>&1; then printf 1; else printf 0; fi; }
+observe_readiness() {
 for ((n=0; n<24; n++)); do
     sleep 6
     system=$(systemctl is-system-running 2>/dev/null || true)
@@ -211,11 +250,15 @@ for ((n=0; n<24; n++)); do
     tx=$(jq -r .status /home/.ming-ota/ab-transaction.json)
     echo "MING_READY:$stamp $system $state $timer $exitcode $seen$dm$session$wm$shmain$path$files$net$migrated $tx" >/dev/ttyS0
 done
+}
+observe_readiness &
+exec /usr/bin/python3 -IB -c 'import runpy; runpy.run_path("/var/lib/ming-qa-watch.py")["observe_oobe"]()' >/dev/ttyS0
 """
 OBSERVER_UNIT = """[Unit]
 Description=Read only disposable VM startup observations
 ConditionPathExists=/var/lib/ming-qa-check
-After=local-fs.target
+After=local-fs.target ming-slot-users.service
+Before=display-manager.service
 [Service]
 ExecStart=/bin/bash /var/lib/ming-qa-check
 StandardOutput=null
@@ -223,6 +266,14 @@ StandardError=null
 [Install]
 WantedBy=multi-user.target
 """
+
+
+def no_welcome(vm, boot):
+    data = (vm.work/(boot+'.serial')).read_bytes()
+    assert data.count(b'PREVIOUS_WATCH_READY') == 1 and data.count(b'PREVIOUS_WATCH_END') == 1
+    assert b'PREVIOUS_OOBE_OPEN' not in data
+    (vm.out/(boot+'-first-run.json')).write_text(json.dumps({
+        'started_before_login': True, 'observed_until_shutdown': True, 'launches': 0}))
 
 
 def readiness(vm):
@@ -240,7 +291,7 @@ def run(vm,media):
     image=verified_iso(media)
     receipt=json.loads((media/'build.json').read_text())
     shutil.copyfile(media/'build.json',vm.out/'build.json')
-    assert re.fullmatch(r'27\.0\.0-(?:alpha|beta)\.[0-9]+',receipt['version'])
+    assert re.fullmatch(r'27\.0\.0-(?:beta\.3|rc\.1)',receipt['version'])
     assert re.fullmatch(r'2700-[a-z]+[0-9]+-[a-f0-9]{12}-[0-9]{8}T[0-9]{6}Z',receipt['build_id'])
     shutdown_old(vm)
     password=secrets.token_hex(12)
@@ -292,6 +343,24 @@ def run(vm,media):
     staged_disk=vm.disk
     clean_nvram=vm.work/'clean.nvram'
     shutil.copyfile(vm.work/'nvram.fd',clean_nvram)
+    # An independent copy with an unresolved legacy auto-login setting
+    # must reject migration before LightDM or the account writer can run.
+    vm.disk=vm.work/'login.qcow2'
+    subprocess.run(['qemu-img','create','-f','qcow2','-F','qcow2','-b',staged_disk,vm.disk],check=True)
+    with appliance(vm) as (g,copy_parts):
+        assert parts==copy_parts
+        g.mount(copy_parts['A'],'/')
+        conf='/etc/lightdm/lightdm.conf.d/99-legacy-fixture.conf'
+        assert not g.exists(conf)
+        g.write(conf,b'[Seat:*]\nautologin-user=aaccept\n')
+    vm.boot('unsafe-login')
+    assert 'guest-reset' in wait_exit(vm,200)
+    login=inspect(vm,'login-rejected',parts,receipt)
+    assert login['state']=='rollback_required' and login['default']==login['next']=='A'
+    with appliance(vm,readonly=True) as (g,copy_parts):
+        g.mount_ro(copy_parts['B'],'/')
+        assert not g.exists('/etc/ming-update/account-migration.json')
+    shutil.copyfile(clean_nvram,vm.work/'nvram.fd')
     vm.disk=vm.work/'failure.qcow2'
     subprocess.run(['qemu-img','create','-f','qcow2','-F','qcow2','-b',staged_disk,vm.disk],check=True)
     with appliance(vm) as (g,copy_parts):
@@ -310,7 +379,7 @@ def run(vm,media):
     rejected=inspect(vm,'rollback-requested',parts,receipt)
     assert rejected['state']=='rollback_required' and rejected['default']=='A' and rejected['next']=='A'
     vm.boot('recovered')
-    vm.wait('returned-to-preview',r'欢迎|账户|密码|用户名|安装完成|首次使用|下一步将|显示名称',115)
+    vm.wait('returned-to-preview',r'欢迎|账户|密码|用户名|安装完成|首次使用|下一步将|显示名称|aaccept|MingOSUser|登录|Password|MingOS',115)
     time.sleep(5)
     vm.capture('recovered-preview')
     shutdown_old(vm)
@@ -322,13 +391,14 @@ def run(vm,media):
         assert parts==copy_parts
         g.mount(copy_parts['B'],'/')
         assert not g.exists('/var/lib/ming-qa-check')
+        g.write('/var/lib/ming-qa-watch.py',Path(__file__).with_name('continuity_guest.py').read_bytes())
         g.write('/var/lib/ming-qa-check',OBSERVER.encode())
         g.chmod(0o700,'/var/lib/ming-qa-check')
         g.write('/etc/systemd/system/ming-lab-observer.service',OBSERVER_UNIT.encode())
         g.ln_s('../ming-lab-observer.service','/etc/systemd/system/multi-user.target.wants/ming-lab-observer.service')
     vm.boot('upgraded')
     current=vm.wait('upgrade-login',r'选择登录账户|切换用户|欢迎回来|输入登录密码|aaccept|登录密码',100)
-    if 'aaccept' not in current.lower() or '-beta.' in receipt['version']:
+    if 'aaccept' not in current.lower() or re.search(r'-(beta|rc)\.',receipt['version']):
         vm.key('f2')
         vm.wait('upgrade-switch',r'选择登录账户|输入用户名',20,1)
         vm.key('ctrl+a')
@@ -355,9 +425,8 @@ def run(vm,media):
     for c in password:
         vm.key(c)
     vm.key('ret')
-    vm.wait('upgrade-welcome',r'欢迎使用MingOS|稍后设置|认识.*存储|选择桌面外观',70)
-    vm.key('esc')
-    vm.wait('upgrade-desktop',r'我的存储|应用商店|若蘅浏览器|铭荼',60)
+    desktop = vm.wait('upgrade-desktop',r'我的存储|应用商店|若蘅浏览器|铭荼|稍后设置|选择桌面外观',75)
+    assert not re.search('欢迎使用MingOS|稍后设置|选择桌面外观',desktop)
     for _ in range(26):
         time.sleep(5)
         rows=readiness(vm)
@@ -367,6 +436,7 @@ def run(vm,media):
             raise RuntimeError('unexpected shutdown during desktop readiness check')
     print('Desktop observations',rows[-2:],flush=True)
     normal_power(vm,'reboot')
+    no_welcome(vm,'upgraded')
     result=inspect(vm,'confirmed',parts,receipt)
     assert result['state']=='confirmed' and result['default']=='B' and not result['next']
     vm.boot('confirmed-return')
@@ -380,6 +450,7 @@ def run(vm,media):
     vm.wait('confirmed-desktop',r'我的存储|应用商店|若蘅浏览器|铭荼',75,2)
     time.sleep(3)
     normal_power(vm,'shutdown')
+    no_welcome(vm,'confirmed-return')
     persisted=inspect(vm,'persisted',parts,receipt)
     assert result==persisted
-    (vm.out/'passed.txt').write_text('old install, actual staging, rejected B, restored A, clean B login, confirmed, reboot and login again, unchanged fixture\n')
+    (vm.out/'passed.txt').write_text('real preview install, unsafe login blocked, actual staging, rejected B, restored A, two logins without first-run, both profiles retained\n')
