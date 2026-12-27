@@ -2,7 +2,7 @@ name: Ming 27 offline first-login and Dock VM
 on:
   push:
     branches: [codex/ming-os-27-dev]
-    paths: ['tools/vm27/layout-candidate', 'tools/vm27/layout_probe.py']
+    paths: ['tools/vm27/layout-candidate']
 permissions:
   contents: read
   actions: read
