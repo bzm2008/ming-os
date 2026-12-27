@@ -1,0 +1,26 @@
+#!/bin/bash
+# Run ONLY as a non-root disposable guest user. No installation or network required.
+set -euo pipefail
+umask 077
+[[ ${MING_PAPYRUS_DISPOSABLE:-} = 1 && $EUID -ne 0 && $# = 1 && ! -e $1 ]] || {
+    echo 'Use a disposable non-root session, set MING_PAPYRUS_DISPOSABLE=1 and supply a new output directory.' >&2
+    exit 2
+}
+here=$(cd "$(dirname "$0")" && pwd)
+mkdir -m700 -- "$1"
+out=$(cd "$1" && pwd)
+root=$(mktemp -d /tmp/papyrus-qa.XXXXXXXX)
+trap 'rm -rf -- "$root"' EXIT
+export HOME="$root" XDG_RUNTIME_DIR="$root/run" XDG_CONFIG_HOME="$root/config" XDG_DATA_HOME="$root/data"
+export XDG_CACHE_HOME="$root/cache" TMPDIR="$root/tmp" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
+mkdir -m700 "$XDG_RUNTIME_DIR" "$TMPDIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
+export PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 SAL_USE_VCLPLUGIN=gtk3
+export PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}/usr/share/ming-papyrus:/usr/share/ming-papyrus/vendor"
+unset PAPYRUS_LOCAL_MODEL_PORT PAPYRUS_LOCAL_MODEL_NAME SESSION_MANAGER DESKTOP_STARTUP_ID DBUS_SESSION_BUS_ADDRESS WAYLAND_DISPLAY
+dpkg-query -W 'libreoffice*' okular poppler-utils tesseract-ocr qpdf python3-uno python3-pypdf > "$out/packages.txt"
+timeout --kill-after=10s 340s xvfb-run -a -s '-screen 0 1366x768x24 -nolisten tcp' dbus-run-session -- \
+    /usr/bin/python3 "$here/probe.py" "$out" > "$out/probe.log" 2>&1 || {
+        tail -40 "$out/probe.log" >&2
+        exit 1
+    }
+cat "$out/report.json"

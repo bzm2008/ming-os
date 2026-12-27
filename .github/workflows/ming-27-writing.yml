@@ -2,14 +2,8 @@ name: Ming 27 offline writing
 on:
   workflow_dispatch:
   push:
-    branches: [codex/ming-os-27-dev]
-    paths:
-      - 'tools/iso27/package-check'
-      - '.github/workflows/ming-27-writing.yml'
-      - 'tools/qa/writing27/**'
-      - 'assets/ming-ime27/**'
-      - 'apps/papyrus/workbench/**'
-      - 'apps/ming-tools/**'
+    branches: [codex/ming-os-27-dev, codex/ming-os-27-rc2]
+    paths: ['tools/qa/writing27/request', 'tools/qa/papyrus27/request', '.github/workflows/ming-27-writing.yml']
 permissions:
   contents: read
 jobs:
@@ -39,5 +33,38 @@ jobs:
           path: |
             ${{ runner.temp }}/writing/*.png
             ${{ runner.temp }}/writing/*.json
+          if-no-files-found: error
+          retention-days: 7
+  suite:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        ram: [2048, 4096]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Debian office engines and a disposable non-root user
+        run: |
+          docker build --build-arg QA_UID="$(id -u)" -t ming-office-qa - <tools/qa/papyrus27/Dockerfile
+          install -d -m700 "$RUNNER_TEMP/writing"
+      - name: Edit, save and reopen synthetic documents without networking
+        run: |
+          docker run --rm --network=none --cap-drop=ALL --security-opt=no-new-privileges --cpus=2 \
+            --memory=${{ matrix.ram }}m --memory-swap=${{ matrix.ram }}m --shm-size=256m \
+            -v "$PWD/apps/papyrus:/apps/papyrus:ro" -v "$PWD/tools/qa/papyrus27:/test:ro" \
+            -v "$RUNNER_TEMP/writing:/evidence:rw" ming-office-qa
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-papyrus-native-${{ matrix.ram }}
+          path: |
+            ${{ runner.temp }}/writing/office/*.png
+            ${{ runner.temp }}/writing/office/report.json
+            ${{ runner.temp }}/writing/office/packages.txt
+            ${{ runner.temp }}/writing/office/probe.log
           if-no-files-found: error
           retention-days: 7

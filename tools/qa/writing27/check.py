@@ -389,6 +389,34 @@ def exercise(stack, case, result):
     if "candidate_placement" not in result["checks"]:
         result["stage"] = "candidate_placement"
         return
+    if not result["experimental"] and case in APPS:
+        # Keep the punctuation trial independent. Select wbx only afterwards.
+        # A full four-key code can commit automatically when unambiguous.
+        step("wubi_activate")
+        clear_field(state)
+        subprocess.run(["fcitx5-remote", "-s", "wbx"], timeout=5, check=True)
+        wait(lambda: command("fcitx5-remote", "-n") == "wbx")
+        time.sleep(1.5)
+        wait(lambda: not candidate(root))
+        step("wubi_placement")
+        xdo("type", "--delay", "70", "wq")
+        x, y, w, h = wait(lambda: candidate(root))
+        result["wubi_xywh"] = [x, y, w, h]
+        shot("wubi-candidates")
+        if not (x >= 0 and y >= 0 and x+w <= 1440 and y+h <= 900):
+            raise ValueError("wbx candidates off-screen")
+        result["checks"].append("wubi_visible")
+        step("wubi_commit")
+        xdo("type", "--delay", "70", "vb")
+        if candidate(root):
+            xdo("key", "space")
+        expect("你好")
+        shot("wubi-committed")
+        if target in ("papyrus", "notes"):
+            step("wubi_save")
+            xdo("key", "ctrl+s")
+            wait(lambda: state().get("saved") == "你好")
+            result["checks"].append("wubi_save")
     result.update(passed=True, stage="done")
 
 

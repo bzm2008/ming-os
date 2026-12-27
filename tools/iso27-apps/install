@@ -39,7 +39,9 @@ apt-get -yq --no-install-recommends install ca-certificates curl xz-utils unzip 
     libxkbcommon0 libxshmfence1 libgl1 libglib2.0-bin xdg-utils python3-aiohttp \
     python3-pyatspi python3-gi gir1.2-gtk-3.0 python3-pypdf python3-dbus \
     python3-docx python3-openpyxl python3-reportlab python3-lxml python3-pil \
-    python3-xlsxwriter python3-typing-extensions fonts-noto-cjk fonts-noto-color-emoji
+    python3-xlsxwriter python3-typing-extensions fonts-noto-cjk fonts-noto-color-emoji \
+    libreoffice-writer libreoffice-calc libreoffice-impress libreoffice-gtk3 libreoffice-l10n-zh-cn \
+    okular poppler-utils qpdf tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim
 command -v shasum >/dev/null
 
 fetch_pinned() {

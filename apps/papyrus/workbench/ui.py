@@ -18,7 +18,8 @@ from .browser import import_citation, open_source, read_citation
 from .core import KINDS, Library, WorkbenchError, as_text, blank, from_text, normalize
 from .export import save_new
 from .readback import read_document
-from .office import ENGINES, export_manual, latest_copy, open_manual, open_native, work_copy
+from .office import export_manual, latest_copy, work_copy
+from .documents import FORMATS, launch
 from .theme import illustration, install, style
 from .sca import (account_state, chat_payload, decide, desktop_ai_target, login_proof,
                   open_settings, request, shared_settings)
@@ -106,6 +107,7 @@ class Workbench(Gtk.ApplicationWindow):
         self.waiting = False
         self.office_waiting = False
         self.closed = False
+        self.desk = None
         self.connect("destroy", self.on_close)
         self.connect("delete-event", lambda *_: not self.may_leave())
 
@@ -126,6 +128,8 @@ class Workbench(Gtk.ApplicationWindow):
             GLib.timeout_add_seconds(5, self.check_account)
         keys = Gtk.AccelGroup()
         self.add_accel_group(keys)
+        key, mods = Gtk.accelerator_parse("<Control>o")
+        keys.connect(key, mods, Gtk.AccelFlags.VISIBLE, lambda *_: self.file_desk(prompt=True))
         for chord, action in (("<Control>k", self.focus_search), ("<Control>f", self.focus_search),
                               ("<Control>s", self.save), ("<Control>e", self.export)):
             key, mods = Gtk.accelerator_parse(chord)
@@ -176,9 +180,12 @@ class Workbench(Gtk.ApplicationWindow):
         tools.set_margin_bottom(6)
         nav.pack_start(tools, False, False, 0)
         item("创作工作台", symbol("applications-graphics"), self.open_studio)
-        self.import_btn = item("导入本地文档", symbol("document-open"), self.import_document)
+        self.files_btn = item("本地办公文件", symbol("document-open"), self.file_desk)
+        self.files_btn.set_tooltip_text("原格式编辑、最近副本、恢复、PDF 工具和选区助手    Ctrl + O")
+        self.import_btn = item("提取文字草稿", symbol("document-new"), self.import_document)
         item("导入网页摘录", symbol("insert-link"), self.preview_web_citation)
-        item("PDF 批注助手", symbol("document-edit"), self.legacy)
+        if shutil.which("okular") and Path("/usr/lib/python3/dist-packages/PyQt5").is_dir():
+            item("旧版 PDF 助手", symbol("document-edit"), self.legacy)
         nav.pack_start(Gtk.Box(), True, True, 0)
         self.account_button = item("Ming 账户", symbol("avatar-default"), self.settings)
         if self.shared_cloud:
@@ -211,6 +218,7 @@ class Workbench(Gtk.ApplicationWindow):
         intro.pack_start(style(label("选择格式开始写作，草稿保存在这台电脑上。"), "pap-hero-copy"), False, False, 0)
         hero.pack_start(intro, True, True, 0)
         hero.pack_end(illustration("desk", 112), False, False, 16)
+        style(compact_button(hero, "打开文件…", lambda _: self.file_desk(prompt=True)), "pap-primary")
         body.pack_start(hero, False, False, 0)
 
         self.new_buttons = {}
@@ -697,6 +705,15 @@ class Workbench(Gtk.ApplicationWindow):
                     popup(self, "导出失败" if error else "导出完成", error or str(new_path))
             run_async(lambda: save_new(doc, path), done)
 
+    def file_desk(self, *_, source=None, prompt=False):
+        from .documents_ui import FileDesk
+        if self.desk is None or self.desk.closed:
+            self.desk = FileDesk(self)
+        self.desk.present()
+        if source is not None or prompt:
+            self.desk.open_file(source=source)
+        return True
+
     def import_document(self, *_):
         chooser = Gtk.FileChooserNative.new(
             "导入本地文档", self, Gtk.FileChooserAction.OPEN, "预览", "取消")
@@ -836,8 +853,7 @@ class Workbench(Gtk.ApplicationWindow):
     def update_office(self):
         if not self.record:
             return
-        native = bool(shutil.which("desktopeditors"))
-        engine = "办公编辑器" if native else ENGINES[self.record["kind"]][0]
+        engine = FORMATS[self.record["kind"]][0]
         try:
             path = latest_copy(self.library, self.record)
         except WorkbenchError as error:
@@ -846,13 +862,11 @@ class Workbench(Gtk.ApplicationWindow):
         else:
             if path:
                 self.open_copy_note.set_text("已有手动副本 · 保存后可重新打开或另存。")
-            elif native:
-                self.open_copy_note.set_text("用简体中文办公编辑器打开工作副本。")
             elif self.record["kind"] == "pdf":
-                self.open_copy_note.set_text("Draw 适合简单排版；改完要导出 PDF，复杂版式可能变化。")
+                self.open_copy_note.set_text("在 Okular 中阅读、标注或填写表单，请保存独立副本。")
             else:
                 self.open_copy_note.set_text(f"在 LibreOffice {engine} 调字体和排版，保留独立工作副本。")
-        self.manual_btn.set_label(("继续编辑" if path else "打开办公编辑器") if native else f"{'继续' if path else '用'} {engine} 编辑")
+        self.manual_btn.set_label(f"{'继续' if path else '用'} {engine} 编辑")
         self.manual_btn.set_sensitive(not self.office_waiting)
         self.new_copy_btn.set_sensitive(bool(path and not self.office_waiting))
         self.export_copy_btn.set_sensitive(bool(path and not self.office_waiting))
@@ -869,11 +883,6 @@ class Workbench(Gtk.ApplicationWindow):
         if self.office_waiting or not self.save():
             return
         record = self.record
-        native = bool(shutil.which("desktopeditors"))
-        if not native and not shutil.which("libreoffice"):
-            popup(self, "需要 LibreOffice",
-                  f"请先安装 LibreOffice {ENGINES[record['kind']][0]}。也可以导出文件到已经安装的办公软件手动编辑。")
-            return
         self.office_waiting = True
         self.open_copy_note.set_text("正在准备独立的办公副本…")
         self.manual_btn.set_sensitive(False)
@@ -881,10 +890,7 @@ class Workbench(Gtk.ApplicationWindow):
         self.export_copy_btn.set_sensitive(False)
         def prepare():
             path = work_copy(self.library, record, new=new)
-            if native:
-                open_native(path)
-            else:
-                open_manual(path, record["kind"])
+            launch(self.library, path)
             return path
         def done(path, error):
             if not self.closed:
@@ -1198,7 +1204,7 @@ class AccountWindow(Gtk.ApplicationWindow):
         run_async(lambda: request("POST", "/logout", timeout=65), removed)
 
 
-def main(account=False):
+def main(account=False, source=None):
     if account and shared_settings():
         try:
             open_settings()
@@ -1206,12 +1212,24 @@ def main(account=False):
             print("无法打开设置 → Ming 账户。", file=sys.stderr)
             return 1
         return 0
-    app = Gtk.Application(application_id="cn.scahub.Papyrus" + (".Account" if account else ""))
+    app = Gtk.Application(application_id="cn.scahub.Papyrus" + (".Account" if account else ""),
+                          flags=Gio.ApplicationFlags.FLAGS_NONE if account else Gio.ApplicationFlags.HANDLES_OPEN)
     def activate(p):
         window = p.get_active_window()
         if window is None:
             window = AccountWindow(p) if account else Workbench(p, Library())
         window.show_all()
         window.present()
+        return window
+
+    def open_local(app, files, count, hint):
+        window = activate(app)
+        if count != 1 or not files[0].get_path():
+            popup(window, "无法打开", "请选择单个本机文件。")
+            return
+        window.file_desk(source=Path(files[0].get_path()))
+
     app.connect("activate", activate)
-    return app.run([sys.argv[0]])
+    if not account:
+        app.connect("open", open_local)
+    return app.run([sys.argv[0]] + ([str(source.absolute())] if source else []))

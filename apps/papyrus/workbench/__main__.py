@@ -73,8 +73,12 @@ def dispatch(command, data, library):
     if command == "export":
         doc = library.get(data.get("id"))
         export_path = library.exports / f'{doc["id"]}-v{doc["revision"]}.{doc["kind"]}'
-        # Returning a file of the same revision on retry is safe; do not rewrite it.
-        if not export_path.is_file():
+        # Retries may use a previous export, never a symlink or another user's file.
+        from .office import _existing_file, _private_dir
+        _private_dir(library.exports)
+        if data.get("revision", doc["revision"]) != doc["revision"]:
+            raise WorkbenchError("草稿版本已变化，请重新预览。")
+        if not _existing_file(export_path):
             save_new(doc, export_path)
         return {"id": doc["id"], "kind": doc["kind"], "revision": doc["revision"], "path": str(export_path)}
     raise WorkbenchError("不支持的文档操作。")
@@ -84,7 +88,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", nargs="?", choices=("ui", "account", "list", "get", "create", "propose", "export", *DESIGN_COMMANDS),
                         default="ui")
+    parser.add_argument("--open", dest="local_file", type=Path, help="在本地界面以工作副本打开文件")
+    parser.add_argument("filename", nargs="?", type=Path)
     args = parser.parse_args()
+    source = args.local_file or args.filename
+    if (source and args.command != "ui") or (args.local_file and args.filename):
+        parser.error("只有本地界面允许指定单个文件。")
     if args.command in ("ui", "account"):
         if args.command == "ui":
             # Set the X11 identity before importing GTK, which would otherwise
@@ -92,6 +101,8 @@ def main():
             from gi.repository import GLib
             GLib.set_prgname("papyrus-workbench")
         from .ui import main as show
+        if source is not None:
+            return show(account=False, source=source)
         return show(account=args.command == "account")
     try:
         raw = sys.stdin.buffer.read(256_001)

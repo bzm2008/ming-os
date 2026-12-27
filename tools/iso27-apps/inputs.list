@@ -180,6 +180,8 @@ apps/papyrus/workbench/__init__.py
 apps/papyrus/workbench/__main__.py
 apps/papyrus/workbench/browser.py
 apps/papyrus/workbench/core.py
+apps/papyrus/workbench/documents.py
+apps/papyrus/workbench/documents_ui.py
 apps/papyrus/workbench/export.py
 apps/papyrus/workbench/native_sca.py
 apps/papyrus/workbench/office.py

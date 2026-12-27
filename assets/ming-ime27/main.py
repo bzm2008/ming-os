@@ -46,7 +46,7 @@ CSS = b"""
 .ming-ime .preview .chosen { background: #007761; color: white; }
 .ming-ime .preview.night { background: #1a302d; color: #ecf8f4; border-color: #577c72; }
 .ming-ime .preview.night .chosen { background: #87e2c2; color: #10342b; }
-.ming-ime .preview .word { padding: 5px 9px; border-radius: 8px; }
+.ming-ime .preview .word { padding: 6px 8px; border-radius: 8px; }
 .ming-ime .preview .keys { font-size: .92em; opacity: .82; }
 """
 
@@ -94,7 +94,7 @@ def run_window(settings):
             self.preview = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["preview"])
             top = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
             top.append(self.preview)
-            self.entry = Gtk.Entry(placeholder_text="试着输入 wangluo", height_request=40, enable_emoji_completion=False)
+            self.entry = Gtk.Entry(placeholder_text="全拼 wangluo · 五笔 wqvb", height_request=40, enable_emoji_completion=False)
             top.append(self.entry)
             self.group(panel).add(top)
             group = self.group(panel)
@@ -133,13 +133,14 @@ def run_window(settings):
             self.toggle(group, "常见拼写纠错", "typo", "例如把误写的 gn 识别成 ng")
             self.choice(group, "相邻键纠错", "correction", ["None", "QWERTY"],
                         ["关闭", "QWERTY 26 键"], "低配置设备建议先用常见拼写纠错。")
-            group = self.group(typing, "五笔 · wbx", "输入 wqvb 试打“你好”，用左右键选词、上下键翻页。"
+            group = self.group(typing, "五笔 · wbx", "使用系统 libime 码表，输入 wqvb 试打“你好”。左右键选词、上下键翻页。"
                                "以下选项在重新登录后生效。")
             self.choice(group, "五笔每页候选", "wubi_count", list(map(str, range(3, 11))))
             self.choice(group, "候选排序", "wubi_order", list(WUBI_ORDERS), ["按词频", "快速调序", "码表顺序"])
             self.toggle(group, "本机学习", "wubi_learning", "按使用情况学习，关闭不会删除已有词库。")
-            self.group(typing, "简繁转换与自定义词", "全拼和五笔默认用 Ctrl + Shift + F 切换简繁。"
-                       "五笔用 Ctrl + 8 编辑词条，五笔和全拼用 Ctrl + 7 选择要忘记的候选。")
+            group.add(Adw.ActionRow(title="简繁转换与自定义词",
+                       subtitle="全拼和五笔默认用 Ctrl + Shift + F 切换简繁。五笔用 Ctrl + 8 编辑词条，"
+                                "五笔和全拼用 Ctrl + 7 选择要忘记的候选。"))
             group = self.group(typing, "模糊拼音", "允许以下发音互换，逐项生效。")
             for name in FUZZY:
                 self.toggle(group, name.lower().replace("_", "  ↔  "), name)
@@ -292,7 +293,8 @@ def run_window(settings):
                 self.preview.remove(self.preview.get_first_child())
             head = Gtk.Box()
             head.append(Gtk.Label(label="wang luo", xalign=0, hexpand=True, css_classes=["keys"]))
-            head.append(Gtk.Label(label="个人配色示意" if personal else "排版预览  ·  拼音", css_classes=["keys"]))
+            head.append(Gtk.Label(label="个人配色示意" if personal else "排版预览  ·  拼音",
+                                  xalign=1, ellipsize=3, css_classes=["keys"]))
             self.preview.append(head)
             viewport = Gtk.ScrolledWindow(max_content_height=204, propagate_natural_height=True)
             line = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if state["vertical"] else Gtk.Orientation.HORIZONTAL)

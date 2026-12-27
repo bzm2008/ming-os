@@ -1,9 +1,11 @@
 """剪贴板历史和控制中心的无显示器测试。所有内容均为合成样例。"""
 from pathlib import Path
+import struct
 import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+import zlib
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
@@ -12,6 +14,100 @@ from test_dock_render import _install_fake_gi, _restore
 
 
 class PolicyTests(unittest.TestCase):
+    @staticmethod
+    def png(width=1, height=1, extra=b""):
+        def chunk(kind, data):
+            return (struct.pack(">I", len(data)) + kind + data +
+                    struct.pack(">I", zlib.crc32(kind + data)))
+        head = chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        pixels = chunk(b"IDAT", zlib.compress(b"\0\x11\x88\x66"))
+        return b"\x89PNG\r\n\x1a\n" + head + extra + pixels + chunk(b"IEND", b"")
+
+    def setUp(self):
+        self.now = 0
+        self.history = model.History(lambda: self.now)
+        self.history.enabled = True
+
+    def test_multiple_mime_types_cannot_bypass_sensitive_marker(self):
+        for target in (model.URI, model.GNOME_FILES, model.PNG):
+            self.assertIsNone(model.choose_target([target]))
+            self.assertEqual(model.choose_target([target], True), target)
+            for extra in ("application/x-kde-passwordManagerHint", "application/x-secret",
+                          "application/x-keepassxc", "text/html", "custom"):
+                self.assertIsNone(model.choose_target([target, extra], True))
+        self.assertIsNone(model.choose_target([model.PNG, "text/plain"], True))
+        self.assertEqual(model.choose_target([model.PNG, "image/jpeg"], True), model.PNG)
+        self.assertEqual(model.choose_target([model.URI, model.GNOME_FILES, "text/plain"], True),
+                         model.GNOME_FILES)
+
+    def test_attachment_opt_in_and_metadata_and_size_guards(self):
+        h = self.history
+        self.assertFalse(h.accept(h.changed(), self.png(), model.PNG))
+        h.set_media(True)
+        valid = self.png()
+        for data in (b"not png", valid[:-1], valid + b"x", valid[:-6] + b"X" + valid[-5:],
+                     self.png(4096, 4096), self.png(0, 1),
+                     self.png(extra=struct.pack(">I4sI", 0, b"tEXt", zlib.crc32(b"tEXt"))),
+                     valid + b" " * model.MAX_PNG):
+            self.assertFalse(h.accept(h.changed(), data, model.PNG))
+        self.assertTrue(h.accept(h.changed(), valid, model.PNG))
+        self.assertEqual(h.items[0].data, valid)
+        self.assertIn("1 × 1", model.preview(h.items[0]))
+        self.assertTrue(h.pin(h.items[0]))
+        pending = h.changed()
+        h.set_media(False)
+        self.assertFalse(h.items or h.when or h.pins)
+        self.assertFalse(h.accept(pending, valid, model.PNG))
+
+    def test_local_references_only_no_cuts_no_hidden_or_credential_paths(self):
+        h = self.history
+        h.set_media(True)
+        uri = b"file:///tmp/Plain%20file.txt"
+        for data in (b"file://remote/path", b"smb://remote/share", b"file:////remote/path",
+                     b"file:///tmp/.ssh/public", b"file:///tmp/%2E%2e/x", b"file:///tmp/test%00.txt",
+                     b"file:///tmp/api%5Fkey.txt", b"file:///tmp/key%2Epem", b"file:///a?x=1",
+                     b"file:///%ff", b"file:///%xx", b"\xff", (uri+b"\r\n") * 17):
+            self.assertFalse(h.accept(h.changed(), data, model.URI), data)
+        self.assertFalse(h.accept(h.changed(), b"cut\n" + uri, model.GNOME_FILES))
+        self.assertTrue(h.accept(h.changed(), b"copy\n" + uri, model.GNOME_FILES))
+        self.assertEqual(h.items[0].mime, model.URI)
+        self.assertEqual(h.items[0].data, uri + b"\r\n")
+        self.assertEqual(h.matching("ＰＬＡＩＮ"), h.items)
+        self.assertFalse(h.matching("tmp"))
+        h.disable()
+        self.assertFalse(h.media or h.items or h.when)
+
+    def test_pin_search_recency_expiry_removal_and_clear(self):
+        h = self.history
+        for i in range(model.LIMIT + 2):
+            self.assertTrue(h.accept(h.changed(), f"草稿 {i}".encode()))
+            if i < model.MAX_PINNED:
+                self.assertTrue(h.pin(h.items[0]))
+        self.assertFalse(h.pin(h.items[0]))
+        self.assertEqual(h.matching("草稿")[0], f"草稿 {model.MAX_PINNED - 1}")
+        self.assertNotIn(f"草稿 {model.MAX_PINNED}", h.items)
+        self.assertEqual(len(h.items), len(h.when))
+        self.now = model.TTL
+        self.assertTrue(h.expire())
+        self.assertEqual(set(h.items), h.pins)
+        h.remove("草稿 0")
+        self.assertNotIn("草稿 0", h.pins)
+        self.now = model.PIN_TTL
+        self.assertTrue(h.expire())
+        self.assertFalse(h.items or h.pins or h.when)
+        self.assertFalse(h.pin("草稿 1"))
+
+    def test_total_quota_and_duplicate_refresh(self):
+        h = self.history
+        with patch.object(model, "MAX_TOTAL", 8):
+            self.assertTrue(h.accept(h.changed(), b"abcd"))
+            h.pin("abcd")
+            self.assertTrue(h.accept(h.changed(), b"abcd"))
+            self.assertTrue(h.accept(h.changed(), b"123"))
+            self.assertFalse(h.accept(h.changed(), b"hello"))
+            self.assertTrue(h.accept(h.changed(), b"test"))
+        self.assertEqual(h.matching(), ["abcd", "test"])
+
     def test_only_explicit_plain_text(self):
         utf8 = "text/plain;charset=utf-8"
         for flags in ((), ("STRING",), ("image/png",), ("text/plain;charset=utf-16",)):
@@ -114,6 +210,36 @@ class IntegrationTests(unittest.TestCase):
         panel._changed(client)
         client.read_async.assert_not_called()
         panel._unlocked.assert_not_called()
+
+    def test_declines_stale_copy_and_timed_out_read(self):
+        panel = self.panel()
+        panel._enable()
+        panel.notice = panel.rows = None
+        panel.history.accept(panel.history.changed(), b"draft")
+        panel._unlocked = lambda k, cb: panel.pending.update({k: cb})
+        panel._copy(0)
+        panel.history.remove("draft")
+        panel.pending["copy"]()
+        panel.clipboard.set.assert_not_called()
+        generation = panel.history.changed()
+        panel.cancel = cancel = Mock()
+        panel._expired()
+        cancel.cancel.assert_called_once()
+        panel._received(generation, b"stale")
+        self.assertFalse(panel.history.items)
+
+    def test_no_duplicate_rows_for_recopied_pins_and_disable_revokes_copy(self):
+        panel = self.panel()
+        panel._enable()
+        panel.history.accept(panel.history.changed(), b"draft")
+        panel.history.pin("draft")
+        panel.history.accept(panel.history.changed(), b"draft")
+        self.assertEqual(panel.history.matching(), ["draft"])
+        panel._unlocked = lambda k, cb: panel.pending.update({k: cb})
+        panel._copy(0)
+        panel._disable()
+        self.assertNotIn("copy", panel.pending)
+        self.assertFalse(panel.history.pins)
 
     def test_lock_denial_clears_history_and_cancels_display(self):
         panel = self.panel()
