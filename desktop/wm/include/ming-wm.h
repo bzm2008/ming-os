@@ -758,6 +758,7 @@ void composite_set_showing_desktop_hidden(xcb_connection_t *c, xcb_window_t win,
  * Configure/Circulate/Unmap/Destroy/Damage）→ 下一帧重建绘制序列。
  * OR 窗口不进 manage 流程，这是合成器看见它们的唯一入口（DE-MING-2650）。 */
 void composite_note_root_change(void);
+void composite_note_popup_change(xcb_window_t win);
 /* 合成器：连接断开前释放全部离屏资源（离屏 pixmap/picture/damage）。 */
 void composite_shutdown(void);
 

@@ -554,6 +554,9 @@ typedef struct {
     comp_aux_t *aux;                  /* 未 manage 的 root 子窗口（OR 等） */
     comp_order_entry_t *order;        /* 本轮绘制序列（栈序缓存，脏标记重建） */
     uint32_t order_len;
+    /* Only one root popup is eligible for a local stacking change. Bursts
+     * involving unrelated windows conservatively rebuild the full frame. */
+    xcb_window_t popup_change;
     bool order_dirty;                 /* true=下帧重跑 collect_draw_order() */
     xcb_atom_t wm_check_atom;         /* _NET_SUPPORTING_WM_CHECK（跳过辅助窗口） */
     ming_rect_t dirty;                /* 合并的待重绘区域（屏幕坐标） */
@@ -983,7 +986,7 @@ static void composite_repaint(comp_state_t *st)
 
 static bool frame_pending(const comp_state_t *st)
 {
-    return st->active && (st->full_redraw || st->focus_running
+    return st->active && (st->full_redraw || st->order_dirty || st->focus_running
                           || (st->dirty.w > 0 && st->dirty.h > 0));
 }
 
@@ -1099,7 +1102,7 @@ static void composite_aux_update(comp_state_t *st, comp_aux_t *ax)
     if (arep->map_state == XCB_MAP_STATE_UNMAPPED
         || arep->_class == XCB_WINDOW_CLASS_INPUT_ONLY) {
         free(arep);
-        if (ax->drawable) { st->full_redraw = true; }
+        if (ax->drawable) { dirty_rect(st, &ax->geom); }
         release_capture(st, &ax->pic, &ax->offscreen, &ax->damage);
         ax->drawable = false;
         return;             /* InputOnly 不占像素；unmapped 无内容可取 */
@@ -1112,6 +1115,7 @@ static void composite_aux_update(comp_state_t *st, comp_aux_t *ax)
         ax->drawable = false;
         return;
     }
+    if (grep->border_width) { st->full_redraw = true; }
     ax->geom.x = (int32_t)grep->x;
     ax->geom.y = (int32_t)grep->y;
     ax->geom.w = (int32_t)grep->width;
@@ -1146,9 +1150,30 @@ static void composite_aux_update(comp_state_t *st, comp_aux_t *ax)
     ax->drawable = true;
 }
 
-/* 绘制序列缓存重建：xcb_query_tree(root) 的 children 顺序即 bottom→top。
- * managed 子窗口走既有 comp_client 槽位；其余子窗口建/复用 comp_aux 槽位
- * 并同步捕获；已消失的窗口清槽。任何结构性变化 → full_redraw。 */
+/* The only admissible difference for a partial redraw is one popup
+ * appearing, disappearing or moving within an otherwise identical stack.
+ * Compare the actual, filtered root order, not the sequence of events. */
+static bool same_stack_except(const comp_order_entry_t *before, uint32_t old_len,
+                              const comp_state_t *st, xcb_window_t popup)
+{
+    uint32_t i = 0, j = 0;
+    while (i < old_len || j < st->order_len) {
+        if (i < old_len && !before[i].managed && before[i].win == popup) {
+            ++i;
+        } else if (j < st->order_len && !st->order[j].managed && st->order[j].win == popup) {
+            ++j;
+        } else if (i == old_len || j == st->order_len ||
+                   before[i].win != st->order[j].win || before[i].managed != st->order[j].managed) {
+            return false;
+        } else {
+            ++i;
+            ++j;
+        }
+    }
+    return true;
+}
+
+/* Always resolve order from QueryTree, even during popup-only updates. */
 static void composite_refresh_draw_order(comp_state_t *st)
 {
     xcb_query_tree_cookie_t tck;
@@ -1158,7 +1183,10 @@ static void composite_refresh_draw_order(comp_state_t *st)
     uint32_t i;
     comp_aux_t **axp;
     comp_aux_t *ax;
-    bool structure_changed = false;
+    comp_order_entry_t *previous = st->order;
+    uint32_t previous_len = st->order_len;
+    xcb_window_t popup = st->popup_change;
+    bool local = previous && popup != XCB_NONE && !st->full_redraw;
 
     if (!st->order_dirty && st->order != NULL) {
         return;
@@ -1189,7 +1217,6 @@ static void composite_refresh_draw_order(comp_state_t *st)
         free(wins);
         return;             /* 内存降级：保留旧序列，不致命 */
     }
-    free(st->order);
     st->order = norder;
     st->order_len = 0u;
 
@@ -1204,10 +1231,11 @@ static void composite_refresh_draw_order(comp_state_t *st)
                 st->order_len++;
                 continue;
             }
-            if (composite_aux_is_helper(st, w)) {
-                continue;   /* 跳过辅助窗口（_NET_SUPPORTING_WM_CHECK 等） */
-            }
             ax = composite_aux_find(st, w);
+            bool refresh = !local || w == popup || !ax;
+            if (refresh && composite_aux_is_helper(st, w)) {
+                continue;
+            }
             if (ax == NULL) {
                 ax = calloc(1u, sizeof(*ax));
                 if (ax == NULL) {
@@ -1216,9 +1244,14 @@ static void composite_refresh_draw_order(comp_state_t *st)
                 ax->win = w;
                 ax->next = st->aux;
                 st->aux = ax;
-                structure_changed = true;
             }
-            composite_aux_update(st, ax);
+            if (refresh) {
+                /* A same-size remap still has a new pixmap. Keep unrelated
+                 * panels and their Damage subscriptions intact. */
+                if (ax->drawable) { dirty_rect(st, &ax->geom); }
+                composite_aux_update(st, ax);
+                if (ax->drawable) { dirty_rect(st, &ax->geom); }
+            }
             if (ax->drawable) {
                 st->order[st->order_len].win = w;
                 st->order[st->order_len].managed = false;
@@ -1245,15 +1278,17 @@ static void composite_refresh_draw_order(comp_state_t *st)
             continue;
         }
         *axp = ax->next;
+        if (ax->drawable) { dirty_rect(st, &ax->geom); }
         composite_aux_free(st, ax);
-        structure_changed = true;
     }
     free(wins);
 
-    st->order_dirty = false;
-    if (structure_changed) {
+    if (!local || !same_stack_except(previous, previous_len, st, popup)) {
         st->full_redraw = true;
     }
+    free(previous);
+    st->popup_change = XCB_NONE;
+    st->order_dirty = false;
 }
 
 /* 根子窗口栈序/映射/内容发生变化 → 下一帧重建绘制序列。
@@ -1271,6 +1306,23 @@ void composite_note_root_change(void)
     st->full_redraw = true;
 }
 
+/* OR windows are not managed. The geometry before the event is in
+ * the capture cache. The post-event rectangle comes from GetGeometry.
+ * Repaint their union in normal stack order, including any cover above.
+ * Never use this path for a managed frame, a reparent or an unknown restack. */
+void composite_note_popup_change(xcb_window_t win)
+{
+    comp_state_t *st = &g_comp;
+    if (!st->active) { return; }
+    if (win == XCB_NONE || comp_find(st, win) || st->full_redraw ||
+        (st->order_dirty && st->popup_change != win)) {
+        composite_note_root_change();
+        return;
+    }
+    st->popup_change = win;
+    st->order_dirty = true;
+}
+
 /* ConfigureNotify.above_sibling 是该窗口紧邻的下层窗口。只有已跟踪的
  * 窗口且前驱未变时才能复用栈序。OR、重排和结构变化仍查真实树，保留
  * 锁屏、输入法与弹出菜单的原有合成顺序。 */
@@ -1278,10 +1330,11 @@ void composite_note_configure(xcb_window_t win, xcb_window_t below)
 {
     comp_state_t *st = &g_comp;
     comp_client_t *cc = comp_find(st, win);
-    if (cc && !st->order_dirty && cc->below == below) {
-        return;
+    if (!cc) {
+        composite_note_popup_change(win);
+    } else if (st->order_dirty || cc->below != below) {
+        composite_note_root_change();
     }
-    composite_note_root_change();
 }
 
 /* manage/unmanage 时由 wm.c 调用；tracked=true 建（或复用）捕获槽位。 */

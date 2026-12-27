@@ -188,6 +188,54 @@ def exercise(binary):
              and pixel(310, 290) == 0x2463b2 and stats()[2] > moved[2])
         print("compositor27 OK", dict(before=before, moved=moved, panel=panel_frame, restored=stats()))
 
+        # Typical X11 candidate geometry. Check the pixels on the root and
+        # every submitted frame in each transition, not just the final damage.
+        def popup_step(label, action, check, budget):
+            start = log.stat().st_size
+            action()
+            d.sync()
+            wait(label, check)
+            time.sleep(.10)
+            assert check(), label
+            sizes = [int(row[1]) for row in frame.findall(log.read_bytes()[start:])]
+            assert sizes and 0 < max(sizes) <= budget, (label, sizes, budget)
+            print("popup:", label, "submitted pixels", sizes, flush=True)
+
+        time.sleep(.24)
+        popup = root.create_window(225, 201, 226, 94, 0, X.CopyFromParent,
+                                   override_redirect=True, background_pixel=0x007761)
+        area = 226 * 94
+        popup_step("map", popup.map, lambda: pixel(255, 245) == 0x007761, area)
+        popup_step("dismiss", popup.unmap, lambda: pixel(255, 245) == 0x2463b2, area)
+        popup.change_attributes(background_pixel=0x5466ac)
+        popup_step("remap", popup.map, lambda: pixel(255, 245) == 0x5466ac, area)
+        popup_step("move and resize", lambda: popup.configure(x=292, y=251, width=185, height=86),
+                   lambda: pixel(255, 245) == 0x2463b2 and pixel(320, 290) == 0x5466ac,
+                   (292 + 185 - 225) * (251 + 86 - 201))
+
+        # Simulate a full-screen cover such as a lock surface. The popup's
+        # damage and unmap cannot punch through the higher window.
+        cover = root.create_window(0, 0, 1280, 800, 0, X.CopyFromParent,
+                                   override_redirect=True, background_pixel=0x382542)
+        popup_step("cover", cover.map,
+                   lambda: all(pixel(x, y) == 0x382542 for x, y in
+                               [(0, 0), (1279, 799), (320, 290), (660, 25)]), 1280 * 800)
+        popup.change_attributes(background_pixel=0x007761)
+        popup.clear_area()
+        d.sync()
+        time.sleep(.08)
+        assert pixel(320, 290) == 0x382542
+        popup.destroy()
+        d.sync()
+        time.sleep(.10)
+        assert pixel(320, 290) == 0x382542
+        popup_step("uncover", cover.destroy,
+                   lambda: pixel(320, 290) == 0x2463b2 and pixel(660, 25) == 0x938452,
+                   1280 * 800)
+        idle = stats()
+        time.sleep(.2)
+        assert stats() == idle, ("popup idle redraw", idle, stats())
+
         # The focus strip belongs to the SSD frame, below any higher OR window.
         ssd = root.create_window(810, 201, 320, 240, 0, X.CopyFromParent, background_pixel=0x242424)
         ssd.map()

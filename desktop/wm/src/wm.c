@@ -5821,7 +5821,7 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
             if (dn_ev->event == wm.root) {
                 /* 合成器：root 直接子窗口（含 override-redirect）从栈序
                  * 消失（DE-MING-2650；对 managed 窗口是幂等置位）。 */
-                composite_note_root_change();
+                composite_note_popup_change(dw);
                 /* DE-MING-2650 P0：root 子窗口没了 → 可能少了一条 strut
                  * （dock 退出）。注意 managed 客户端的窗口此刻在 frame 里，
                  * 它们的销毁走下面的 unmanage 分支（那里也会重算）。 */
@@ -5848,7 +5848,7 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
             }
             if (un->event == wm.root) {
                 /* 合成器：OR 窗口（锁屏/菜单/tooltip/IME 候选）隐藏。 */
-                composite_note_root_change();
+                composite_note_popup_change(un->window);
                 /* DE-MING-2650 P0：契约 §2.8/T-SUP-27 —— dock 自动隐藏
                  * （unmap）后 workarea 必须回到整屏。struts_recollect 只认
                  * mapped 的窗口，所以重扫一次就能正确地把这条 strut 去掉。 */
@@ -5894,7 +5894,7 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
             if (mn->event == wm.root) {
                 /* 合成器：OR 窗口（锁屏/菜单/tooltip/IME 候选）出现。
                  * OR 窗口不走 MapRequest/manage，只有这里能看见。 */
-                composite_note_root_change();
+                composite_note_popup_change(mn->window);
                 /* DE-MING-2650 P0：OR 窗口 map 是它"开始占位"的时刻 ——
                  * dock/顶栏**不会**触发 MapRequest（override-redirect），
                  * 所以这里是没有 MapRequest 的那条路径上唯一的触发点。 */
