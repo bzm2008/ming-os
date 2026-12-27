@@ -2,7 +2,7 @@ name: Ming 27 independent media and VM readback
 on:
   push:
     branches: [codex/ming-os-27-dev]
-    paths: ['tools/vm27/review-candidate']
+    paths: ['tools/vm27/review-candidate', 'tools/vm27/review-checkpoint']
 permissions:
   actions: read
   contents: read

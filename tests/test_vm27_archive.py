@@ -65,3 +65,21 @@ def test_previews_are_separate_from_system_installer_and_from_each_other(arch):
         for other in (None, "amd64", "arm64" if arch=="loong64" else "loong64"):
             with pytest.raises(ValueError):
                 API["check_media"](proof, pin, other)
+
+
+def test_preview_transfer_counts_the_member_without_the_zip_envelope(tmp_path,monkeypatch):
+    previous = tmp_path / "before.tar"
+    current = tmp_path / "after.tar"
+    previous.write_bytes(b"A"*69)
+    current.write_bytes(b"B"*70)
+    dest = tmp_path / "delivery"
+    dest.mkdir()
+    monkeypatch.setitem(API["encode"].__globals__, "BLOCK", 32)
+    # Test framing on local fixtures. CLI round trips are required in the CI runner.
+    monkeypatch.setattr(API["subprocess"], "check_output", lambda *a, **kw: kw["input"])
+    API["encode"](previous,current,{"target":{"tar":"fixture", "size":290}},dest)
+    manifest = json.loads((dest/"manifest.json").read_bytes())
+    assert manifest["payload_size"] == 70
+    assert [p["size"] for p in manifest["parts"]] == [32,32,6]
+    with pytest.raises(ValueError,match="payload length"):
+        API["encode"](previous,current,{"target":{"size":290}},dest)

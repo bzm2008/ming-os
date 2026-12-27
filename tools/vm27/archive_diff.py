@@ -100,7 +100,12 @@ def fetch_preview(arch, pin, version, path):
 
 
 def encode(source, target, proof, out):
-    n = proof["target"]["size"]
+    # System handoff uses the whole ZIP. The two bootable previews are
+    # exact TAR members, whose bytes exclude GitHub's enclosing ZIP headers.
+    n = target.stat().st_size
+    outer = proof["target"]["size"]
+    require((0 < n < outer) if "tar" in proof["target"] else (n == outer),
+            "unexpected transfer payload length")
     parts = []
     with source.open("rb") as left, target.open("rb") as right:
         for offset in range(0, n, BLOCK):
@@ -120,7 +125,7 @@ def encode(source, target, proof, out):
                 file.write(part)
             parts.append(dict(offset=offset, reference=sha(base), size=len(data),
                               sha256=sha(data), encoded_bytes=len(part), encoded_sha256=sha(part)))
-    (out / "manifest.json").write_text(json.dumps(dict(schema=1, block_size=BLOCK,
+    (out / "manifest.json").write_text(json.dumps(dict(schema=1, block_size=BLOCK, payload_size=n,
                                                        pair=proof, parts=parts), indent=2)+"\n")
     print(len(parts), "verified archive blocks,", sum(x["encoded_bytes"] for x in parts), "bytes")
 
