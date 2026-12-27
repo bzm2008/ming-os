@@ -20,7 +20,7 @@ finally:
 
 
 def test_pinned_candidate_and_identity_rejection(tmp_path, monkeypatch):
-    run, sha, digest, size, mode = (VM / "coco-candidate").read_text().split()
+    run, sha, digest, size, mode = (VM / "coco-candidate").read_text().splitlines()[0].split()
     build = dict(profile="vm-test", release_eligible=False, architecture="amd64", version="27.0.0-beta.2",
                  source_commit=sha, iso_sha256=digest, iso_size=int(size))
     monkeypatch.setenv("CANDIDATE_SHA", sha)
@@ -103,6 +103,7 @@ def test_report_rejects_raw_text_injected_fields_and_nonfinite_values():
 
 def test_independent_acceptance_conditions():
     base = dict(status="passed", offline=True, user=True, package_verified=True, store_started=True,
+                store_state="installed", store_installed=True, store_named_coco=True,
                 installed=True, desktop=True, renderer_restricted=True, opens=20, exits=20, observations=20,
                 first_window_ms=3300, first_pss_kib=120001, cpu_peak_pct=2.1)
     assert probe.passed(probe.check_guest(dict(base, opens=1, exits=1)), "smoke")
@@ -112,7 +113,9 @@ def test_independent_acceptance_conditions():
     assert probe.passed(probe.check_guest(complete), "hour")
     for changes in (dict(exits=19), dict(elapsed_s=3599), dict(x11_diagnostic_window=True),
                     dict(signal_hits=349), dict(offline=False), dict(installed=False),
-                    dict(first_pss_kib=0), dict(left_peak=0), dict(renderer_restricted=False)):
+                    dict(first_pss_kib=0), dict(left_peak=0), dict(renderer_restricted=False),
+                    dict(debian_installed=True), dict(debian_diagnostic=True),
+                    dict(store_state="install_failed"), dict(store_installed=False)):
         assert not probe.passed(probe.check_guest(dict(complete, **changes)), "hour")
 
 
@@ -134,3 +137,64 @@ def test_workflow_limits_network_artifacts_and_authentication():
         src = path.read_text()
         assert "no-" + "sandbox" not in src and "chmod 4755" not in src
         assert "sudo " not in src and "shell=True" not in src
+
+
+def test_only_new_local_transaction_is_classified(tmp_path, monkeypatch):
+    journal = tmp_path / "events"
+    monkeypatch.setattr(guest, "JOURNAL", journal)
+    previous = dict(action="install", provider="local-deb", app_id="cocomusic", state="installed")
+    journal.write_text(json.dumps(previous) + "\n")
+    pos = journal.stat().st_size
+    assert guest.journal_update(pos) is None
+    with journal.open("a") as handle:
+        handle.write(json.dumps(dict(previous, app_id="another")) + "\n")
+        handle.write(json.dumps(dict(previous, provider="remote")) + "\n")
+        handle.write(json.dumps(dict(previous, state="install_failed", message="private")) + "\n")
+    assert guest.journal_update(pos) == ("install_failed", True)
+    journal.write_text(json.dumps(dict(previous, state="private")))
+    assert guest.journal_update(0) == ("unknown", True)
+    for injected in ({"store_state": "private"}, {"apt_plan_libraries": ["private"]},
+                     {"minimal_plan": "private"}, {"debian_result": "private"}):
+        with pytest.raises(RuntimeError):
+            probe.check_guest(dict(status="install", **injected))
+
+
+def test_apt_plan_requires_only_pinned_version():
+    plan = "Inst cocomusic (0.1.8 local-deb [amd64])\nConf cocomusic (0.1.8 local-deb [amd64])\n"
+    def check(code, text):
+        return guest.plan_summary(subprocess.CompletedProcess([], code, text, ""))
+    assert check(0, plan) == ("ok", 0, 1, True)
+    for body in (plan + "Inst extra (1.0)\n", "Remv other\n"+plan, plan.replace("0.1.8", "1.0"),
+                 plan + "Conf other\n", "", "Conf cocomusic (0.1.8 local-deb [amd64])\n"):
+        assert not check(0, body)[3]
+    assert not check(100, plan)[3]
+    assert check(100, "Depends: libnotify4")[0] == "dependency"
+
+
+def test_diagnostic_installer_never_follows_ambiguous_or_rejected_authorization():
+    data = dict(store_state="install_failed", store_installed=False, minimal_plan="ok",
+                offline=True, user=True, admin_group=True, password_configured=True,
+                package_metadata=True, package_verified=True, store_named_coco=True,
+                dpkg_absent=True, minimal_plan_only_coco=True)
+    assert guest.eligible_for_diagnostic(data)
+    for key in data:
+        assert not guest.eligible_for_diagnostic({k: v for k, v in data.items() if k != key})
+    for state in guest.STORE_STATES:
+        if state != "install_failed":
+            assert not guest.eligible_for_diagnostic(dict(data, store_state=state))
+    with patch.object(guest.subprocess, "run") as run:
+        with pytest.raises(RuntimeError):
+            guest.debian_diagnostic(dict(data, package_verified=False))
+        run.assert_not_called()
+
+
+def test_diagnostics_never_emit_freeform_content():
+    assert probe.feedback("空间不足，请检查 private") == "space"
+    assert probe.feedback("授权被取消 private") == "authorization"
+    assert probe.feedback("任意内容") == "unrecognized"
+    assert guest.apt_reason("Failed to fetch https://invalid.example/private") == "repository"
+    assert guest.apt_reason("dpkg: post-installation script returned 1") == "maintainer_script"
+    assert guest.apt_reason("No space left on device") == "disk"
+    assert guest.apt_reason("Could not get lock /private") == "lock"
+    assert guest.apt_reason("Permission denied: /private") == "permission"
+    assert guest.apt_reason("private") == "other"

@@ -25,7 +25,7 @@ def ci_only():
 
 
 def candidate(media, memory, mode):
-    run_id, sha, digest, size, default = (HERE / "coco-candidate").read_text().split()
+    run_id, sha, digest, size, default = (HERE / "coco-candidate").read_text().splitlines()[0].split()
     build = json.loads((media / "build.json").read_bytes())
     require(memory in (2048, 4096) and default in guest.MODES and mode in guest.MODES
             and run_id.isdecimal() and re.fullmatch("[a-f0-9]{64}", digest)
@@ -35,7 +35,7 @@ def candidate(media, memory, mode):
             and build["version"] in ("27.0.0-beta.2", "27.0.0-beta.3", "27.0.0-rc.1")
             and build["release_eligible"] is False and build["profile"] == "vm-test",
             "candidate identity mismatch")
-    return dict(schema=1, run_id=run_id, source_commit=sha, iso_sha256=digest, iso_size=int(size),
+    return dict(schema=2, run_id=run_id, source_commit=sha, iso_sha256=digest, iso_size=int(size),
                 memory_mib=memory, mode=mode, network="none", version=build["version"],
                 package="cocomusic", upstream="0.1.8", deb_size=guest.SIZE, deb_sha256=guest.DIGEST,
                 close_behavior="quit", test_seconds=guest.MODES[mode][1], passed=False)
@@ -56,7 +56,12 @@ def write_report(path, data):
 def check_guest(data):
     require(type(data) is dict and data.get("status") in guest.STATUS, "invalid phase")
     for key, value in data.items():
-        if key == "status":
+        if key in guest.CHOICES:
+            require(type(value) is str and value in guest.CHOICES[key], "unexpected category")
+            continue
+        if key in ("apt_plan_libraries", "minimal_plan_libraries"):
+            require(type(value) is list and len(value) <= len(guest.LIBRARIES)
+                    and all(v in guest.LIBRARIES for v in value), "unexpected library")
             continue
         require((key in guest.FLAGS and type(value) is bool)
                 or (key in guest.NUMBERS and type(value) in (int, float)
@@ -66,7 +71,10 @@ def check_guest(data):
 
 def passed(data, mode):
     count, duration = guest.MODES[mode]
-    return (data.get("status") == "passed" and all(data.get(key) is True for key in
+    return (data.get("status") == "passed" and data.get("store_state") == "installed"
+            and data.get("store_installed") is True and data.get("store_named_coco") is True
+            and not data.get("debian_diagnostic") and not data.get("debian_installed")
+            and all(data.get(key) is True for key in
             ("offline", "user", "package_verified", "store_started", "installed", "desktop",
              "renderer_restricted"))
             and data.get("opens") == data.get("exits") == count
@@ -88,9 +96,7 @@ def package_records(g):
 def prepare(vm):
     # Offline upload to slot A after a real clean installation. Never execute package code here.
     with appliance(vm, False) as (g, build):
-        unit = "/etc/systemd/system/ming-coco-finished"
-        link = "/etc/systemd/system/multi-user.target.wants/ming-coco-finished.path"
-        for path in (str(guest.ROOT), str(guest.RESULT), ENTRY, unit + ".path", unit + ".service", link):
+        for path in (str(guest.ROOT), str(guest.RESULT), str(guest.APT_MARKER), ENTRY):
             require(not g.exists(path) and not g.is_symlink(path), "unexpected disposable fixture")
         require(not package_records(g) and not g.exists(str(guest.BINARY)), "CoCo already present")
         g.mkdir(str(guest.ROOT))
@@ -107,24 +113,32 @@ OnlyShowIn=Ming;
 Name=Ming offline music player test
 Exec=/usr/bin/python3 -IB {script} {vm.coco_check} {build['source_commit']}
 """.encode())
-        # A fixed lifecycle event only, never forward guest text or commands to the runner.
-        g.write(unit + ".path", f"""[Unit]
+        for path in (script, ENTRY):
+            g.chmod(0o644, path)
+        # Fixed lifecycle events only. Never forward guest text or commands to the runner.
+        for label, marker in (("DONE", guest.RESULT), ("APT", guest.APT_MARKER)):
+            name = "ming-coco-" + label.lower()
+            unit = "/etc/systemd/system/" + name
+            link = "/etc/systemd/system/multi-user.target.wants/" + name + ".path"
+            for path in (unit + ".path", unit + ".service", link):
+                require(not g.exists(path) and not g.is_symlink(path), "unexpected observer")
+            g.write(unit + ".path", f"""[Unit]
 Description=Observe offline CoCo test
 ConditionVirtualization=vm
 [Path]
-PathExists={guest.RESULT}
+PathExists={marker}
 """.encode())
-        g.write(unit + ".service", b"""[Unit]
+            g.write(unit + ".service", f"""[Unit]
 Description=Report end of offline CoCo test
 ConditionVirtualization=vm
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -ec 'test "$(cat /sys/class/dmi/id/product_name)" = MingQACoCo && echo MING_COCO_DONE >/dev/ttyS0'
-""")
-        for path in (script, ENTRY, unit + ".path", unit + ".service"):
-            g.chmod(0o644, path)
-        g.ln_s("../ming-coco-finished.path", link)
+ExecStart=/bin/sh -ec 'test "$(cat /sys/class/dmi/id/product_name)" = MingQACoCo && echo MING_COCO_{label} >/dev/ttyS0'
+""".encode())
+            for path in (unit + ".path", unit + ".service"):
+                g.chmod(0o644, path)
+            g.ln_s("../" + name + ".path", link)
 
 
 def authorize(vm, secret):
@@ -178,13 +192,81 @@ def authorize(vm, secret):
     vm.report["submitted_once"] = True
 
 
-def wait_done(vm):
+def feedback(text):
+    for state, words in (
+            ("installed", ("软件已安装",)),
+            ("admin", ("首次开机", "管理员权限")),
+            ("authorization", ("授权被取消", "授权未完成", "安装器没有返回")),
+            ("busy", ("其他任务", "正在被")),
+            ("dependency_or_install", ("软件包依赖", "软件包和网络", "无法满足")),
+            ("validation", ("安装包已变化", "软件包元数据", "重新读取")),
+            ("space", ("空间不足", "无法暂存")),
+            ("verification", ("安装后未能", "安装状态")),
+            ("retry", ("重试安装",)), ("processing", ("正在处理", "正在请求"))):
+        if any(word in text for word in words):
+            return state
+    return "unrecognized"
+
+
+def observe_feedback(vm):
+    from performance_beta2 import frame
+    from update_gui import auth_bar, ocr
+
+    vm.report["store_ui"] = "prompt_still_open"
+    for delay in (1, 2, 4, 5, 8):
+        time.sleep(delay)
+        im = frame(vm)
+        if auth_bar(im):
+            continue
+        vm.report["store_dialog_dismissed"] = True
+        # Read only the lower feedback region, never any credentials or full-screen text.
+        tone = feedback(ocr(im, (350, 476, 930, 654), "chi_sim", 11, 3))
+        vm.report["store_ui"] = tone
+        if tone not in ("unrecognized", "processing"):
+            break
+
+
+def diagnostic_prompt(vm, secret):
+    """One separate normal pkexec prompt for the exact previously reviewed Debian file."""
+    from performance_beta2 import frame
+    from update_gui import auth_bar, color, ocr
+
+    stage(vm, "debian_diagnostic")
+    vm.report["debian_prompt_approved"] = False
+    for _ in range(10):
+        time.sleep(1)
+        im = frame(vm)
+        bar = auth_bar(im)
+        if not bar:
+            continue
+        left, _, right, _ = bar
+        context = ocr(im, (left+4, 274, right-4, 345), "eng", 11, 4).lower()
+        command = all(token in context for token in ("apt-get", "install", "cocomusic.deb"))
+        user = "mingtester" in context
+        empty = color(im, (left+80, 357, right-31, 386), (255, 255, 255))[1] >= (right-left-111)*29-50
+        vm.report.update(debian_command_verified=command, debian_identity_verified=user,
+                         debian_prompt_empty=empty)
+        if not (command and user and empty):
+            return  # Fail closed. Never type or retry in an ambiguous/password-filled dialog.
+        vm.click(644, 365)
+        for char in secret:
+            vm.key(char)
+        vm.click(right-51, 441)
+        vm.report["debian_prompt_approved"] = True
+        return
+
+
+def wait_done(vm, secret):
     deadline = time.monotonic() + guest.MODES[vm.coco_check][1] + 1350
     last = time.monotonic()
     while time.monotonic() < deadline:
         vm.alive()
-        if b"MING_COCO_DONE" in (vm.work / "coco.serial").read_bytes():
+        events = (vm.work / "coco.serial").read_bytes()
+        if b"MING_COCO_DONE" in events:
             return
+        if b"MING_COCO_APT" in events and "debian_prompt_approved" not in vm.report:
+            diagnostic_prompt(vm, secret)
+            stage(vm, "debian_observation")
         if time.monotonic() - last > 42:
             vm.key("shift")  # Keep the virtual seat active without changing its lock policy.
             last = time.monotonic()
@@ -200,7 +282,32 @@ def inspect(vm):
         vm.report["installed_on_disk"] = len(records) == 1 and {
             b"Architecture: amd64", b"Status: install ok installed", b"Version: 0.1.8"
         } <= set(records[0]) and g.is_file(str(guest.BINARY))
-        require(g.is_file(path) and g.realpath(path) == path and 2 < g.filesize(path) < 4096,
+        vm.report["dpkg_record"] = bool(records)
+        vm.report["dpkg_incomplete"] = any(
+            line.startswith(b"Status:") and any(word in line for word in
+                (b"unpacked", b"half-configured", b"half-installed", b"reinstreq", b"triggers-pending"))
+            for record in records for line in record)
+        logfile = "/var/log/ming-package-installer.log"
+        if g.is_file(logfile) and g.realpath(logfile) == logfile:
+            tail = g.pread(logfile, 65536, max(0, g.filesize(logfile) - 65536)).decode(errors="replace")
+            # Classify the most recent Store-local staged DEB only. No log text leaves the probe.
+            matches = list(re.finditer(r"install failed for /run/user/[0-9]+/ming-os/store/local-deb/"
+                                       r"[0-9a-f]{32}\.deb:", tail))
+            if matches:
+                error = tail[matches[-1].end():].split("\n[", 1)[0]
+                # APT can warn about access by its _apt download user even when
+                # the failing step is later in dpkg. Never label that warning as the cause.
+                vm.report["apt_staging_warning"] = "unsandboxed as root" in error.lower()
+                failure = "\n".join(line for line in error.splitlines()
+                                    if "unsandboxed as root" not in line.lower())
+                vm.report["installer_log"] = guest.apt_reason(failure)
+            elif "cocomusic" in tail:
+                vm.report["installer_log"] = "package_recorded"
+            else:
+                vm.report["installer_log"] = "no_matching_failure"
+        else:
+            vm.report["installer_log"] = "missing"
+        require(g.is_file(path) and g.realpath(path) == path and 2 < g.filesize(path) < 8192,
                 "missing offline measurements")
         vm.report["guest"] = check_guest(json.loads(g.read_file(path)))
 
@@ -231,9 +338,11 @@ def install_and_measure(vm, secret):
             "unexpected virtual hardware")
     login(vm, secret)
     authorize(vm, secret)
-    del secret
+    stage(vm, "store_feedback")
+    observe_feedback(vm)
     stage(vm, "offline_observation")
-    wait_done(vm)
+    wait_done(vm, secret)
+    del secret
     stage(vm, "guest_shutdown")
     vm.call("system_powerdown")
     require(vm.proc.wait(timeout=145) == 0, "guest shutdown failed")
@@ -241,7 +350,11 @@ def install_and_measure(vm, secret):
     vm.sock.close()
     stage(vm, "disk_readback")
     inspect(vm)
-    ok = vm.report["installed_on_disk"] and passed(vm.report["guest"], vm.coco_check)
+    vm.report["store_passed"] = (vm.report["installed_on_disk"]
+                                 and vm.report["guest"].get("store_state") == "installed"
+                                 and vm.report["guest"].get("store_installed") is True
+                                 and "debian_prompt_approved" not in vm.report)
+    ok = vm.report["store_passed"] and passed(vm.report["guest"], vm.coco_check)
     vm.report["passed"] = ok
     stage(vm, "verified" if ok else "guest_failed")
     require(ok, "incomplete offline candidate")

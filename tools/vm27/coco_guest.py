@@ -1,6 +1,7 @@
 """One-shot unprivileged CoCo diagnostic, only in a disconnected disposable login."""
 import array
 import configparser
+import grp
 import hashlib
 import json
 import math
@@ -9,6 +10,7 @@ from pathlib import Path
 import pwd
 import re
 import shlex
+import shutil
 import struct
 import subprocess
 import sys
@@ -22,18 +24,40 @@ DEB = ROOT / "cocomusic.deb"
 SIZE = 106603516
 DIGEST = "8028cc4c80a2ffd8c16dce6b57c3f0e2332b92223106906fd097e24e71a857da"
 RESULT = HOME / ".cache/ming-coco-result.json"
+JOURNAL = HOME / ".local/state/ming-os/store/transactions.jsonl"
+APT_MARKER = HOME / ".cache/ming-coco-apt-request"
 BINARY = Path("/opt/CoCo Music/cocomusic")
 MODES = {"smoke": (1, 0), "short": (20, 12), "hour": (20, 3600)}
 STATUS = ("identity", "session", "package", "store", "install", "launcher", "profile",
-          "launch", "window", "renderer", "metrics", "audio_route", "tone", "exit", "passed")
+          "launch", "window", "renderer", "metrics", "audio_route", "tone", "exit", "passed",
+          "preflight", "debian_install", "diagnostic_complete")
+STORE_STATES = ("not_observed", "unknown", "installed", "installed_with_refresh_warning",
+                "installed_without_launcher", "file_changed", "validation_failed",
+                "authorization_failed", "permission_denied", "administrator_not_ready",
+                "package_busy", "install_failed", "verification_failed", "failed")
+APT_REASONS = ("ok", "dependency", "no_candidate", "lock", "permission", "disk",
+               "repository", "archive", "maintainer_script", "dpkg", "interrupted",
+               "timeout", "unavailable", "other")
+CHOICES = {"status": STATUS, "store_state": STORE_STATES, "apt_plan": APT_REASONS,
+           "minimal_plan": APT_REASONS, "debian_result": APT_REASONS}
+LIBRARIES = ("libappindicator3-1", "libayatana-appindicator3-1", "libnotify4", "libnss3",
+             "libxss1", "libxtst6", "libgtk-3-0", "libgtk-3-0t64", "libatspi2.0-0",
+             "libasound2", "libasound2t64", "libuuid1", "libsecret-1-0", "xdg-utils",
+             "libgbm1", "libnspr4", "libappindicator1", "libayatana-appindicator1")
 FLAGS = ("offline", "user", "package_verified", "store_started", "installed", "desktop",
          "helper_suid", "exec_error", "sandbox_error", "display_error", "library_error",
          "failed_dependency", "x11_diagnostic_window", "x11_diagnostic_exit",
-         "renderer_restricted", "partial_pss", "tone_verified")
+         "renderer_restricted", "partial_pss", "tone_verified",
+         "admin_group", "password_configured", "helper_executable", "package_metadata",
+         "store_installed", "store_returned", "debian_diagnostic", "debian_installed",
+         "dpkg_absent", "apt_plan_only_coco", "minimal_plan_only_coco", "store_named_coco")
 NUMBERS = ("opens", "exits", "first_window_ms", "max_window_ms", "observations",
            "max_pss_kib", "first_pss_kib", "last_pss_kib", "max_processes", "pss_processes",
            "cpu_peak_pct", "elapsed_s", "signal_samples", "signal_hits", "left_peak",
-           "right_peak", "last_launcher_exit", "renderer_count")
+           "right_peak", "last_launcher_exit", "renderer_count", "root_free_mib",
+           "runtime_free_mib", "home_free_mib", "available_ram_mib", "deb_installed_kib",
+           "apt_plan_count", "minimal_plan_count", "apt_plan_rc", "minimal_plan_rc",
+           "debian_rc", "store_wait_s")
 
 
 def check(ok):
@@ -75,6 +99,116 @@ def installed():
     result = subprocess.run(["dpkg-query", "-W", "--showformat=${Status} ${Version} ${Architecture}",
                              "cocomusic"], capture_output=True, timeout=6)
     return result.returncode == 0 and result.stdout == b"install ok installed 0.1.8 amd64"
+
+
+def apt_reason(body):
+    """Return a category, never a package-manager line, path, URL or parameter."""
+    text = body.lower()
+    for reason, patterns in (
+            ("disk", ("no space left", "not enough free space", "don't have enough free space")),
+            ("lock", ("could not get lock", "unable to acquire", "held by process")),
+            ("interrupted", ("dpkg was interrupted", "not fully installed or removed")),
+            ("maintainer_script", ("post-installation script", "pre-installation script", "postinst")),
+            ("no_candidate", ("no installation candidate", "unable to locate package", "not installable")),
+            ("dependency", ("depends:", "unmet dependencies", "held broken packages", "dependency problems")),
+            ("repository", ("failed to fetch", "unable to fetch", "temporary failure resolving",
+                            "could not resolve", "network is unreachable", "connection failed")),
+            ("archive", ("unsupported file", "invalid archive", "not a debian", "unexpected end of file",
+                         "hash sum mismatch", "unexpected end of stream")),
+            ("permission", ("permission denied", "operation not permitted", "not authorized")),
+            ("dpkg", ("dpkg:", "dpkg-deb:", "dpkg returned", "error processing archive")),
+            ("timeout", ("timed out", "超时"))):
+        if any(pattern in text for pattern in patterns):
+            return reason
+    return "other"
+
+
+def journal_update(offset):
+    # Only this test's new local-deb event in the verified disposable profile.
+    if not JOURNAL.is_file() or JOURNAL.resolve() != JOURNAL or JOURNAL.stat().st_uid != os.getuid():
+        return None
+    with JOURNAL.open("rb") as handle:
+        handle.seek(offset)
+        for line in handle.read(32768).splitlines():
+            try:
+                item = json.loads(line)
+            except ValueError:
+                continue
+            if (isinstance(item, dict) and item.get("provider") == "local-deb"
+                    and item.get("action") == "install" and item.get("app_id") in ("", "cocomusic")):
+                state = item.get("state")
+                return state if state in STORE_STATES else "unknown", item.get("app_id") == "cocomusic"
+    return None
+
+
+def apt_args(minimal):
+    return ["/usr/bin/apt-get", "--no-download", "--no-remove",
+            *(["--no-install-recommends"] if minimal else []), "install", str(DEB)]
+
+
+def plan_summary(result):
+    text = result.stdout + "\n" + result.stderr
+    installs = re.findall(r"^Inst (\S+)", text, re.M)
+    actions = re.findall(r"^(?:Inst|Remv|Conf|Purg) (\S+)", text, re.M)
+    only = (result.returncode == 0 and installs == ["cocomusic"]
+            and actions == ["cocomusic", "cocomusic"]
+            and re.search(r"^Inst cocomusic \(0\.1\.8\s", text, re.M) is not None
+            and re.search(r"^Conf cocomusic \(0\.1\.8\s", text, re.M) is not None
+            and not re.search(r"^(?:Remv|Purg) ", text, re.M))
+    reason = "ok" if result.returncode == 0 else apt_reason(text)
+    return reason, result.returncode, len(installs), only
+
+
+def diagnose_install(report):
+    env = dict(os.environ, LC_ALL="C")
+    status = subprocess.run(["dpkg-query", "-s", "cocomusic"], env=env, capture_output=True, timeout=8)
+    report["dpkg_absent"] = (status.returncode == 1 and not status.stdout
+                             and b"is not installed" in status.stderr and not BINARY.exists())
+    for label in ("apt_plan", "minimal_plan"):
+        args = apt_args(label == "minimal_plan")
+        try:
+            sim = subprocess.run([args[0], "-s", *args[1:]], capture_output=True,
+                                 env=env, text=True, errors="replace", timeout=25)
+            reason, code, count, only = plan_summary(sim)
+            report.update({label: reason, label + "_rc": code, label + "_count": count,
+                           label + "_only_coco": only})
+            mentioned = set(re.findall(r"[\w.+-]+", sim.stdout + "\n" + sim.stderr))
+            report[label + "_libraries"] = [lib for lib in LIBRARIES if lib in mentioned]
+        except (OSError, subprocess.TimeoutExpired) as error:
+            report[label] = "timeout" if isinstance(error, subprocess.TimeoutExpired) else "unavailable"
+    report["failed_dependency"] = report["apt_plan"] in ("no_candidate", "dependency")
+
+
+def eligible_for_diagnostic(report):
+    # Never continue after a failed or ambiguous authorization, a partial installation,
+    # or a plan that calls for *any* additional package change.
+    return (report.get("store_state") == "install_failed" and report.get("store_installed") is False
+            and report.get("minimal_plan") == "ok" and all(report.get(field) is True for field in
+                ("offline", "user", "admin_group", "password_configured", "package_metadata",
+                 "package_verified", "store_named_coco", "dpkg_absent", "minimal_plan_only_coco")))
+
+
+def debian_diagnostic(report):
+    check(eligible_for_diagnostic(report))
+    verify_deb(DEB)
+    check(DEB.resolve() == DEB and DEB.stat().st_uid == ROOT.stat().st_uid == 0
+          and not (DEB.stat().st_mode | ROOT.stat().st_mode) & 0o022
+          and set(os.listdir("/sys/class/net")) == {"lo"} and not installed())
+    report.update(status="debian_install", debian_diagnostic=True)
+    time.sleep(10)  # Allow the Store feedback strip to be classified before another prompt.
+    APT_MARKER.touch(exist_ok=False)
+    args = apt_args(True)
+    # Normal Debian authentication for the same confirmed, pinned file. No policy changes.
+    command = ["/usr/bin/pkexec", "--disable-internal-agent", args[0], "-y", *args[1:]]
+    try:
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
+                                text=True, errors="replace", timeout=180)
+        report["debian_rc"] = result.returncode
+        report["debian_result"] = ("ok" if result.returncode == 0
+                                   else apt_reason(result.stdout + "\n" + result.stderr))
+        report["debian_installed"] = result.returncode == 0 and installed()
+    except (OSError, subprocess.TimeoutExpired) as error:
+        report["debian_result"] = "timeout" if isinstance(error, subprocess.TimeoutExpired) else "unavailable"
 
 
 def launcher():
@@ -319,26 +453,51 @@ def measure(report, mode):
     verify_deb(DEB)
     check(not installed())
     report["package_verified"] = True
+    report["status"] = "preflight"
+    runtime = Path(f"/run/user/{os.getuid()}")
+    for label, path in (("root", "/"), ("runtime", runtime), ("home", HOME)):
+        report[label + "_free_mib"] = shutil.disk_usage(path).free // (1024 ** 2)
+    report["available_ram_mib"] = int(re.search(
+        r"^MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text(), re.M)[1]) // 1024
+    report["admin_group"] = grp.getgrnam("sudo").gr_gid in os.getgroups()
+    password = subprocess.run(["passwd", "-S"], capture_output=True, timeout=6)
+    report["password_configured"] = password.returncode == 0 and password.stdout.split()[1:2] == [b"P"]
+    report["helper_executable"] = os.access("/usr/local/sbin/ming-package-installer", os.X_OK)
+    report["package_metadata"] = all(checked_output("dpkg-deb", "-f", str(DEB), key) == value
+                                     for key, value in (("Package", "cocomusic"), ("Version", "0.1.8"),
+                                                        ("Architecture", "amd64")))
+    check(report["package_metadata"])
+    size = checked_output("dpkg-deb", "-f", str(DEB), "Installed-Size")
+    if size.isdecimal():
+        report["deb_installed_kib"] = int(size)
+    offset = JOURNAL.stat().st_size if JOURNAL.is_file() else 0
     report["status"] = "store"
     store = subprocess.Popen(["ming-store", "--local-deb", str(DEB)], stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL)
     report["store_started"] = True
     report["status"] = "install"
-    deadline = time.monotonic() + 160
-    while not installed():
-        if time.monotonic() >= deadline:
-            # Resolution only. Never install through an alternate route after Store failure.
-            sim = subprocess.run(["apt-get", "-s", "--no-download", "--no-remove", "install", str(DEB)],
-                                 capture_output=True, env=dict(os.environ, LC_ALL="C"), timeout=15)
-            report["failed_dependency"] = b"Depends:" in sim.stdout + sim.stderr
+    start = time.monotonic()
+    report["store_state"] = "not_observed"
+    while time.monotonic() - start < 220:
+        event = journal_update(offset)
+        if event:
+            report["store_state"], report["store_named_coco"] = event
+            break
+        time.sleep(1)
+    report.update(store_wait_s=int(time.monotonic() - start), store_returned=store.poll() is not None,
+                  store_installed=installed())
+    if not report["store_installed"]:
+        diagnose_install(report)
+        if eligible_for_diagnostic(report):
+            debian_diagnostic(report)
+        if not report.get("debian_installed"):
             return
-        time.sleep(1.5)
     report["installed"] = True
     time.sleep(4)
     with tempfile.TemporaryDirectory(prefix="coco-lab-", dir=RESULT.parent) as folder:
         cycles(report, mode, Path(folder))
     store.poll()
-    report["status"] = "passed"
+    report["status"] = "diagnostic_complete" if report.get("debian_diagnostic") else "passed"
 
 
 def main():
