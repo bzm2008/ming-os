@@ -462,8 +462,9 @@ def native_source(desktop, library, source, kind, conversion):
     return native
 
 
-def start_office(engine, library):
-    seed = files.acquire(library, ROOT / "Paper27.docx")
+def start_office(engine, library, kind):
+    anchor_title = "Anchor-" + kind
+    seed = files.acquire(library, ROOT / "Paper27.docx", title=anchor_title)
     pipe = "papyrusextended" + uuid.uuid4().hex
     profile_arg = "-env:UserInstallation=" + files.profile(library).as_uri()
 
@@ -491,11 +492,14 @@ def start_office(engine, library):
 
     first = qa.wait_for(initial)
     require(Path(uno.fileUrlToSystemPath(first.URL)) == seed.file, "initial GUI document mismatch")
-    qa.wait_for(lambda: qa.window("Paper27"))
+    qa.wait_for(lambda: qa.window(anchor_title))
     engine.ready()
-    blank = desktop.loadComponentFromURL("private:factory/swriter", "_blank", 0, (qa.prop("Hidden", True),))
-    first.close(True)
-    return remote, desktop, blank
+    # Keep the initial, visible working duplicate open for this whole case.
+    # Closing it immediately after creating a hidden blank crashed the real
+    # LibreOffice process in CI before the actual format test began. A visible
+    # anchor makes closing/reopening the tested files independent of the
+    # engine's last-visible-document lifecycle.
+    return remote, desktop, first, seed
 
 
 def run_cases():
@@ -511,29 +515,27 @@ def run_cases():
             # Impress case. Give each format its own engine and product profile
             # so a crashing process cannot contaminate subsequent verification.
             engine = qa.Engine("extended_" + kind)
-            blank = None
             try:
                 library = qa.Library(ROOT / ("library-" + kind))
-                remote, desktop, blank = start_office(engine, library)
+                remote, desktop, anchor, seed = start_office(engine, library, kind)
+                step(case, "session_anchor", {"visible": True, "format_specific_profile": True})
                 source = baseline if kind == original else native_source(desktop, library, baseline, kind, conversion)
                 edit_and_verify(desktop, remote, library, family, source, kind, pdf_filter, case)
+                require(Path(uno.fileUrlToSystemPath(anchor.URL)) == seed.file and not anchor.isModified()
+                        and qa.sha(seed.file) == qa.sha(seed.original) == seed.checksum,
+                        "independent session anchor was closed or changed during the case")
+                step(case, "session_anchor_preserved", True)
                 case["passed"] = True
             except Exception as error:
                 # Only synthetic data exist in this session. Keep error categories and local diagnostics.
                 case["error"] = {"type": type(error).__name__, "message": str(error)[:500]}
                 traceback.print_exc()
             finally:
-                try:
-                    if blank is not None:
-                        blank.close(True)
-                except Exception as error:
-                    case["passed"] = False
-                    case["cleanup_error"] = {"type": type(error).__name__, "message": str(error)[:500]}
-                    traceback.print_exc()
-                finally:
-                    engine.close()
-                    case["elapsed_ms"] = round((time.monotonic() - start) * 1000)
-                    qa.checkpoint()
+                # Do not close the anchor through UNO: no work has been written
+                # to it, and the isolated engine is stopped after each format.
+                engine.close()
+                case["elapsed_ms"] = round((time.monotonic() - start) * 1000)
+                qa.checkpoint()
 
 
 def main():
