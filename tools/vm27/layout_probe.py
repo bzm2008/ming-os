@@ -30,7 +30,7 @@ def check_vm(vm, phase):
     fields = PIN.read_text().split()
     require(len(fields) == 3 and re.fullmatch("[0-9]+", fields[0])
             and fields[1:] == [build["source_commit"], build["iso_sha256"]]
-            and build["version"] == "27.0.0-rc.1", "incorrect layout candidate")
+            and build["version"] == "27.0.0-rc.2", "incorrect layout candidate")
     require(phase in ("installed", "setup-resume", "restarted") and os.environ.get("CI") == "true"
             and vm.layout_check and not any((vm.metrics, vm.extended, vm.flags))
             and (phase == "restarted" or vm.size == SIZE) and vm.memory == 2048 and vm.firmware == "bios",

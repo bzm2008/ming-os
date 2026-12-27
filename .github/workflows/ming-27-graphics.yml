@@ -1,7 +1,7 @@
 name: Ming 27 recovery graphics
 on:
   push:
-    branches: [codex/ming-os-27-dev]
+    branches: [codex/ming-os-27-rc2]
     paths: ['tools/vm27/graphics-candidate']
 permissions:
   actions: read
@@ -25,11 +25,11 @@ jobs:
           read -r run sha digest < tools/vm27/graphics-candidate
           [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" \
-            '.head_sha==$sha and .head_branch=="codex/ming-os-27-dev" and .path==".github/workflows/ming-27-iso.yml"'
+            '.head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and .head_branch=="codex/ming-os-27-rc2" and .path==".github/workflows/ming-27-iso.yml"'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e \
             'any(.jobs[]; .name=="image" and .conclusion=="success")'
           gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/media"
-          jq -e --arg hash "$digest" '.iso_sha256==$hash' "$RUNNER_TEMP/media/build.json"
+          jq -e --arg hash "$digest" --arg sha "$sha" '.iso_sha256==$hash and .source_commit==$sha and .version=="27.0.0-rc.2" and .profile=="vm-test" and .architecture=="amd64" and .release_eligible==false' "$RUNNER_TEMP/media/build.json"
           echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"
       - name: Choose the second GRUB entry and observe the software-rendered installer
         run: |

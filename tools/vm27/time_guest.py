@@ -60,7 +60,7 @@ def main():
     validate(os.geteuid()==0 and (DMI/'sys_vendor').read_text().strip()=='QEMU'
              and (DMI/'product_name').read_text().strip()=='MingQAControls')
     build=json.loads(Path('/etc/ming-os-build.json').read_bytes())
-    validate(build['profile']=='vm-test' and build['version']=='27.0.0-rc.1' and
+    validate(build['profile']=='vm-test' and build['version']=='27.0.0-rc.2' and
              build['release_eligible'] is False and not Path('/run/live/medium').exists()
              and Path('/etc/ming-ota-slot').read_text().strip()=='A' and not RECORD.exists()
              and set(os.listdir('/sys/class/net'))=={'lo'})

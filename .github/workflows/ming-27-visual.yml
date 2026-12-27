@@ -1,7 +1,7 @@
 name: Ming 27 installed visual regression
 on:
   push:
-    branches: [codex/ming-os-27-dev]
+    branches: [codex/ming-os-27-rc2]
     paths: ['tools/vm27/visual-candidate']
 permissions:
   actions: read
@@ -21,7 +21,7 @@ jobs:
           read -r run sha digest < tools/vm27/visual-candidate
           [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" \
-            '.head_sha==$sha and .head_branch=="codex/ming-os-27-dev" and .path==".github/workflows/ming-27-iso.yml"'
+            '.head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and .head_branch=="codex/ming-os-27-rc2" and .path==".github/workflows/ming-27-iso.yml"'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e \
             'any(.jobs[]; .name=="image" and .conclusion=="success")'
           gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/media"

@@ -1,7 +1,7 @@
 name: Ming 27 independent media and VM readback
 on:
   push:
-    branches: [codex/ming-os-27-dev]
+    branches: [codex/ming-os-27-rc2]
     paths: ['tools/vm27/review-candidate', 'tools/vm27/review-checkpoint']
 permissions:
   actions: read
@@ -24,7 +24,7 @@ jobs:
           mkdir "$RUNNER_TEMP/proof"
           for id in "$run" "$matrix"; do
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" | jq -e --arg repo "$GITHUB_REPOSITORY" \
-              '.head_repository.full_name==$repo and .head_branch=="codex/ming-os-27-dev" and
+              '.head_repository.full_name==$repo and .head_branch=="codex/ming-os-27-rc2" and
                (.path==".github/workflows/ming-27-iso.yml" or .path==".github/workflows/ming-27-vm.yml")'
           done
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" \

@@ -385,9 +385,9 @@ def home_empty_presentation(items, statuses, refreshing=False):
 
 
 def authorization_error(returncode):
-    """For an empty helper response only. Never display raw pkexec output."""
+    """For an empty helper response only. Never display raw authorization output."""
     if returncode == 126:
-        # pkexec(1) reserves 126 for a dismissed challenge. Exit 127 is
+        # The authorization bridge returns 126 on dismissal. Exit 127 is
         # ambiguous and must not be reported as a deliberate cancellation.
         return {"ok": False, "state": "authorization_cancelled", "message": "已取消授权，未开始操作。"}
     if returncode == 5:
@@ -2043,7 +2043,7 @@ class StoreJobs:
         self._advance()
 
     def _authorization_reminder(self, job):
-        # No timeout may terminate pkexec or an APT transaction. Keep this
+        # No timeout may terminate authentication or an APT transaction. Keep this
         # job pending and deduplicated until its actual terminal response.
         if self.schedule is None:
             return

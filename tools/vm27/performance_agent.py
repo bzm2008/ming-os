@@ -29,7 +29,7 @@ def permitted(*, candidate_latency=False):
     build = json.loads(Path('/etc/ming-os-build.json').read_bytes())
     return (build.get('profile') == 'vm-test' and build.get('release_eligible') is False
             and build.get('architecture') == 'amd64' and build.get('version') ==
-            ('27.0.0-rc.2' if candidate_latency else '27.0.0-rc.1'))
+            '27.0.0-rc.2')
 
 
 def counters():

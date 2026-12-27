@@ -390,7 +390,7 @@ class RemovalFailure(RuntimeError):
 
 
 def read_command(*args):
-    result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=4, text=True)
+    result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=4, universal_newlines=True)
     if result.returncode not in (0, 1):
         return ''
     return result.stdout.strip()
