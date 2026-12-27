@@ -252,8 +252,8 @@ def exercise():
                 sys.executable, "-IB", "-c",
                 "import runpy,sys; runpy.run_path(sys.argv[1])['installer_preview']()", __file__])
             try:
-                wait("installer-view", lambda: any(title(w) == "安装 Ming OS 27.0.0" for w in visible()))
-                installer = next(w for w in visible() if title(w) == "安装 Ming OS 27.0.0")
+                wait("installer-view", lambda: any(title(w) == "安装 Ming OS 27.0.0 · 青岚流光" for w in visible()))
+                installer = next(w for w in visible() if title(w) == "安装 Ming OS 27.0.0 · 青岚流光")
                 wait("installer-focus", lambda: prop(root, "_NET_ACTIVE_WINDOW") == [installer.id])
                 wait("installer-pixels", lambda: installer_painted(screen(), installer), 20)
                 time.sleep(.3)  # include the view's own first-map XMoveWindow request
